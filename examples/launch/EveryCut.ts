@@ -491,26 +491,36 @@ const light: Record<Feature, boolean> = {
   frames: false, text: true, effects: false, motion: true, media: false, sound: true, voices: false, render: true,
 }
 
-/** What "corte" means this time: the definition, its number, and the capybara who did it. */
-const card = (h: Video.H, index: number, age: number, dark = false): Video.Content => {
-  const segment = segments[index]
-  const cut = segment?.cut.kind ?? "take"
-  // In the dark, the sign flickers on like a neon tube.
-  const neon = dark ? ([0, 1, 0, 1, 1, 0, 1][Math.floor(age / 2)] ?? 1) : 1
+// The director's place in every cut, once he gets there: the right of the frame, in the light.
+const home = { x: 1110, y: 220, size: 780 }
+
+/** The capybara, in the pose of one cut. */
+const capybara = (h: Video.H, cut: Cut, x: number, y: number, size = home.size, opacity = 1): Video.Content =>
+  h.group.opacity(opacity).children(h.image.paint({ asset: pose(cut), x, y, width: size, height: size }))
+
+/** What "corte" means this time: the definition and its number, in the dark where the director shines. */
+const card = (h: Video.H, index: number, age: number, neon = false): Video.Content => {
+  // In a power cut, the words flicker on like a neon tube.
+  const flicker = neon ? ([0, 1, 0, 1, 1, 0, 1][Math.floor(age / 2)] ?? 1) : 1
   return h.group(
-    solid(h, dark ? "#000000" : red),
-    h.group.transform({ scale: mix(1.06, 1, ease(age / 8)), origin: { x: 600, y: 540 } }).opacity(neon).children(
-      h.label.paint({ x: 150, y: 290, fontSize: 36, fill: dark ? lime : white, family: mono, letterSpacing: 4, opacity: 0.85 })
+    h.rect.paint({
+      x: 0, y: 0, width, height,
+      fill: { kind: "radial", center: { x: 1500, y: 600 }, radius: 1300, radiusY: 900, stops: [
+        { offset: 0, color: neon ? "#17121F" : "#2C1B45" }, { offset: 1, color: neon ? "#000000" : night },
+      ] },
+    }),
+    h.group.transform({ scale: mix(1.06, 1, ease(age / 8)), origin: { x: 600, y: 540 } }).opacity(flicker).children(
+      h.label.paint({ x: 150, y: 290, fontSize: 36, fill: lime, family: mono, letterSpacing: 4, opacity: 0.9 })
         .children("CORTE  /ˈkor.te/  n."),
-      h.label.paint({ x: 150, y: 520, fontSize: 210, fill: dark ? lime : ink }).children(`${index + 1}.`),
-      h.label.paint({ x: 150, y: 660, fontSize: 104, fill: white, maxWidth: 860, lineHeight: 1.05 }).children(segment?.definition ?? ""),
-      ...Array.from({ length: 8 }, (_, dot) => h.ellipse.paint({
-        cx: 166 + dot * 56, cy: 930, rx: dot === index ? 16 * back(age / 6) : 16, ry: dot === index ? 16 * back(age / 6) : 16,
-        fill: dot <= index ? (dark ? lime : white) : tint(white, 0), stroke: { color: dark ? lime : white, width: 4 },
-      })),
-    ),
-    h.group.transform({ scale: back(age / 9), rotation: 4 * Math.sin(age / 4), origin: { x: 1420, y: 980 } }).children(
-      h.image.paint({ asset: pose(cut), x: 1020, y: 180, width: 820, height: 820 }),
+      h.label.paint({ x: 150, y: 520, fontSize: 210, fill: red }).children(`${index + 1}.`),
+      h.label.paint({ x: 150, y: 660, fontSize: 104, fill: white, maxWidth: 860, lineHeight: 1.05 }).children(segments[index]?.definition ?? ""),
+      ...Array.from({ length: 8 }, (_, dot) => {
+        const size = dot === index ? 16 * back(age / 6) : 16
+        return h.ellipse.paint({
+          cx: 166 + dot * 56, cy: 930, rx: size, ry: size,
+          fill: dot <= index ? red : tint(white, 0), stroke: { color: dot <= index ? red : muted, width: 4 },
+        })
+      }),
     ),
   )
 }
@@ -525,50 +535,39 @@ const frozen = (h: Video.H, picture: Video.Content, amount: number): Video.Conte
 const flash = (h: Video.H, age: number): ReadonlyArray<Video.Content> =>
   age >= 0 && age < 4 ? [h.rect.paint({ x: 0, y: 0, width, height, fill: "#FFFFFF", opacity: 0.6 * (1 - age / 4) })] : []
 
+/** A comic-book burst: a jagged star with a word in it. */
+const burst = (h: Video.H, text: string, x: number, y: number, scale: number, rotation: number): Video.Content => {
+  const points = Array.from({ length: 26 }, (_, point) => {
+    const angle = (point / 26) * 2 * Math.PI
+    const reach = point % 2 === 0 ? 1 : 0.7
+    return `${x + Math.cos(angle) * 390 * reach} ${y + Math.sin(angle) * 230 * reach}`
+  })
+  return h.group.transform({ scale, rotation, origin: { x, y } }).shadow({ x: 0, y: 14, blur: 16, color: "#000000", opacity: 0.5 }).children(
+    h.path.paint({ d: `M ${points.join(" L ")} Z`, fill: red, stroke: { color: ink, width: 10 } }),
+    h.label.paint({ x, y: y + 64, fontSize: 190, fill: white, anchor: "middle" }).children(text),
+  )
+}
+
 type CutDrawing = (h: Video.H, age: number, picture: Video.Content, index: number) => Video.Content
 const cardAt = (index: number) => segments[index]?.cut.card ?? 0
 
-// 1. The end of a take: the clapper comes down on it.
+// 1. The end of a take: the director storms in and yells it through his megaphone.
 const take: CutDrawing = (h, age, picture, index) => {
-  if (age >= cardAt(index)) return card(h, index, age - cardAt(index))
-  const rise = ease(age / 6)
-  const arm = age < 8 ? -28 * (1 - easeIn((age - 4) / 4)) : 0
-  const stripes = (y: number) => h.group.clip({ x: 0, y, width: 760, height: 60 }).children(
-    h.rect.paint({ x: 0, y, width: 760, height: 60, fill: white }),
-    ...Array.from({ length: 11 }, (_, stripe) => h.path.paint({
-      d: `M ${stripe * 80 - 60} ${y} L ${stripe * 80 - 20} ${y} L ${stripe * 80 + 20} ${y + 60} L ${stripe * 80 - 20} ${y + 60} Z`, fill: ink,
-    })),
-  )
+  const arrive = back(age / 7)
+  const yell = age < 18 ? Math.sin(age * 3.1) * 8 * (1 - age / 18) : 0
   return h.group(
-    frozen(h, picture, ease(age / 8)),
-    h.group.translateBy({ x: 580, y: mix(1200, 420, rise) }).shadow({ x: 0, y: 20, blur: 20, color: "#000000", opacity: 0.5 }).children(
-      stripes(-62),
-      h.group.transform({ rotation: arm, origin: { x: 0, y: -64 } }).children(stripes(-126)),
-      h.rect.paint({ x: 0, y: 0, width: 760, height: 360, radius: 10, fill: "#1A1826" }),
-      h.label.paint({ x: 30, y: 110, fontSize: 84, fill: white }).children("every cut", h.span.paint({ fill: lime }).children(".")),
-      h.label.paint({ x: 30, y: 230, fontSize: 44, fill: muted, family: mono }).children(`SCENE ${index + 1}  ·  TAKE 1`),
-      h.label.paint({ x: 30, y: 320, fontSize: 30, fill: muted, family: mono }).children("DIRECTOR: CAPYBARA"),
-    ),
-    ...flash(h, age - 8),
+    age >= cardAt(index) ? card(h, index, age - cardAt(index)) : frozen(h, picture, ease((age - 4) / 4)),
+    ...(age >= 4 && age < cardAt(index) + 8 ? [burst(h, "CUT!", 640, 470, back((age - 4) / 6) * (1 - easeIn((age - cardAt(index)) / 8)), -8)] : []),
+    capybara(h, "take", home.x + 900 * (1 - arrive) + yell, home.y),
+    ...flash(h, age - 4),
   )
 }
 
-// 2. A snip: scissors along a dotted line, and the halves fall away.
-const scissors = (h: Video.H, x: number, y: number, open: number): Video.Content => h.group.transform({ scale: 1.7, origin: { x, y } }).children(scissorsAt(h, x, y, open))
-
-const scissorsAt = (h: Video.H, x: number, y: number, open: number): Video.Content => {
-  const blade = (side: -1 | 1) => h.group.transform({ rotation: side * open * 16, origin: { x, y } }).children(
-    h.path.paint({ d: `M ${x} ${y - 12 * side} L ${x + 250} ${y - 2 * side} L ${x + 250} ${y + 3 * side} L ${x} ${y + 14 * side} Z`, fill: "#D8DCE6", stroke: { color: ink, width: 4 } }),
-    h.ellipse.paint({ cx: x - 92, cy: y + 34 * side, rx: 54, ry: 36, fill: tint(white, 0), stroke: { color: orange, width: 16 } }),
-    h.path.paint({ d: `M ${x - 40} ${y + 22 * side} L ${x} ${y + 4 * side}`, stroke: { color: orange, width: 16, cap: "round" } }),
-  )
-  return h.group.shadow({ x: 0, y: 10, blur: 12, color: "#000000", opacity: 0.5 }).children(
-    blade(-1), blade(1), h.ellipse.paint({ cx: x, cy: y, rx: 10, ry: 10, fill: ink }),
-  )
-}
-
+// 2. A snip: he runs the dotted line with his scissors, and the halves fall away.
 const snip: CutDrawing = (h, age, picture, index) => {
-  const x = mix(-420, 2300, ease((age - 2) / 18))
+  const size = 600
+  const tip = mix(-300, 2500, ease((age - 2) / 18))
+  const hop = Math.abs(Math.sin(age * 0.9)) * 16
   const fall = easeIn((age - 19) / 10)
   const half = (top: boolean) => h.group
     .translateBy({ x: 0, y: (top ? -700 : 900) * fall })
@@ -579,17 +578,19 @@ const snip: CutDrawing = (h, age, picture, index) => {
     half(true),
     half(false),
     ...(age < 20 ? [
-      h.path.paint({ d: `M ${Math.max(0, x + 420)} 540 L 1920 540`, stroke: { color: "#FFFFFF", width: 10 } }),
-      h.path.paint({ d: `M ${Math.max(0, x + 420)} 540 L 1920 540`, stroke: { color: ink, width: 5, dash: [28, 18] } }),
-      h.rect.paint({ x: 0, y: 538, width: Math.max(0, x), height: 4, fill: red }),
-      scissors(h, x, 540, Math.abs(Math.sin(age * 0.8))),
+      h.path.paint({ d: `M ${Math.max(0, tip)} 540 L 1920 540`, stroke: { color: "#FFFFFF", width: 10 } }),
+      h.path.paint({ d: `M ${Math.max(0, tip)} 540 L 1920 540`, stroke: { color: ink, width: 5, dash: [28, 18] } }),
+      h.rect.paint({ x: 0, y: 537, width: Math.max(0, tip), height: 6, fill: red }),
+      // In the picture, the blades' tips are at 96% across and 40% down.
+      capybara(h, "snip", tip - 0.96 * size, 540 - 0.4 * size - hop, size),
     ] : []),
+    ...(age >= cardAt(index) + 2 ? [capybara(h, "snip", home.x + 900 * (1 - back((age - cardAt(index) - 2) / 8)), home.y)] : []),
   )
 }
 
-// 3. ⌘X: select it all, cut it to the clipboard.
+// 3. ⌘X: he comes up at the keyboard and cuts the lot to the clipboard.
 const keycap = (h: Video.H, x: number, label: string, pressed: boolean, shown: number): Video.Content =>
-  h.group.opacity(shown).translateBy({ x, y: pressed ? 452 : 440 }).children(
+  h.group.opacity(shown).translateBy({ x, y: pressed ? 412 : 400 }).children(
     h.rect.paint({ x: 0, y: pressed ? 4 : 16, width: 200, height: 200, radius: 32, fill: "#BDB6A6" }),
     h.rect.paint({ x: 0, y: 0, width: 200, height: 200, radius: 32, fill: "#FFFFFF", stroke: { color: ink, width: 5 } }),
     h.label.paint({ x: 100, y: 138, fontSize: 110, fill: ink, anchor: "middle" }).children(label),
@@ -599,31 +600,34 @@ const clipboard: CutDrawing = (h, age, picture, index) => {
   const selected = ease(age / 7)
   const gone = easeIn((age - 16) / 6)
   const board = back((age - 12) / 8)
+  const slam = (age >= 10 && age < 13) || (age >= 14 && age < 17) ? 22 : 0
   return h.group(
-    ...(age >= cardAt(index) ? [card(h, index, age - cardAt(index))] : [solid(h, white)]),
+    age >= cardAt(index) ? card(h, index, age - cardAt(index)) : solid(h, night),
     ...(gone < 1 ? [h.group.transform({ scale: 1 - gone, origin: { x: 1800, y: 110 } }).opacity(1 - gone * 0.5).children(
       picture,
       h.rect.paint({ x: 0, y: 0, width: width * selected, height: height * Math.min(1, selected * 1.4), fill: tint(blue, 0.38) }),
     )] : []),
-    ...(age >= 8 && age < 20 ? [keycap(h, 720, "⌘", age >= 10, ease((age - 8) / 3)), keycap(h, 1000, "X", age >= 14, ease((age - 11) / 3))] : []),
+    ...(age >= 8 && age < 22 ? [keycap(h, 420, "⌘", age >= 10, ease((age - 8) / 3)), keycap(h, 690, "X", age >= 14, ease((age - 11) / 3))] : []),
     ...(age >= 12 && age < cardAt(index) + 4 ? [h.group.transform({ scale: board + 0.15 * bump((age - 20) / 4), origin: { x: 1800, y: 110 } }).children(
       h.rect.paint({ x: 1740, y: 40, width: 120, height: 150, radius: 14, fill: "#B97A4B", stroke: { color: ink, width: 5 } }),
       h.rect.paint({ x: 1756, y: 70, width: 88, height: 104, radius: 6, fill: "#FFFFFF" }),
       h.rect.paint({ x: 1772, y: 26, width: 56, height: 30, radius: 8, fill: muted, stroke: { color: ink, width: 4 } }),
     )] : []),
+    capybara(h, "clipboard", home.x, home.y + 900 * (1 - spring(age, 2, 12)) + slam),
   )
 }
 
-// 4. A clean slash: one stroke of a katana, and the top half slides off.
+// 4. A clean slash: he crosses the frame in four frames, and only then does the picture fall apart.
 const slash: CutDrawing = (h, age, picture, index) => {
   const from = { x: -100, y: 1180 }
   const to = { x: 2020, y: -100 }
   const drawn = ease(age / 3)
-  // First the top half slips along the blade's line, then both halves fly apart across it.
+  const dash = Animation.Easing.easeOut(clamp(age / 4))
   const slip = ease((age - 8) / 6)
   const part = easeIn((age - 12) / 12)
   const along = { x: -0.856, y: 0.517 }
   const across = { x: -0.517, y: -0.856 }
+  const x = mix(-900, home.x, dash)
   return h.group(
     ...(age >= cardAt(index) ? [card(h, index, age - cardAt(index))] : []),
     h.group.translateBy({ x: -across.x * 1500 * part, y: -across.y * 1500 * part }).children(
@@ -639,61 +643,71 @@ const slash: CutDrawing = (h, age, picture, index) => {
         stroke: { color: "#FFFFFF", width: 14, cap: "round" },
       }),
     )] : []),
+    // Too fast to see: two ghosts trail him across.
+    ...(age < 4 ? [0.3, 0.15].map((opacity, ghost) => capybara(h, "slash", x - 300 * (ghost + 1), home.y, home.size, opacity)) : []),
+    capybara(h, "slash", x, home.y),
   )
 }
 
-// 5. A power cut: the lights flicker, and go.
+// 5. A power cut: the lights flicker and go, and he's left holding a candle.
 const blackout: CutDrawing = (h, age, picture, index) => {
-  if (age >= cardAt(index)) return card(h, index, age - cardAt(index), true)
+  if (age >= cardAt(index)) {
+    const lit = ease((age - cardAt(index) - 6) / 8)
+    return h.group(card(h, index, age - cardAt(index), true), capybara(h, "blackout", home.x, home.y, home.size, lit))
+  }
   const darkness = [0, 0.92, 0, 0, 0.75, 0, 0.96, 0.4, 0, 0.97, 0.2, 0.95, 0.98, 1][age] ?? 1
   return h.group(frozen(h, picture, age / 12), h.rect.paint({ x: 0, y: 0, width, height, fill: "#000000", opacity: darkness }))
 }
 
-// 6. A cut of beef: the butcher's lines, and every cut on its own.
+// 6. A cut of beef: the asador comes in, and every chop of his cleaver marks a third of the cuts.
 const regions = [
   { name: "bife de chorizo", d: "M 0 0 L 640 0 L 700 560 L 0 520 Z", at: { x: 300, y: 260 } },
   { name: "lomo", d: "M 640 0 L 1300 0 L 1240 500 L 700 560 Z", at: { x: 960, y: 250 } },
-  { name: "matambre", d: "M 1300 0 L 1920 0 L 1920 480 L 1240 500 Z", at: { x: 1600, y: 240 } },
+  { name: "matambre", d: "M 1300 0 L 1920 0 L 1920 480 L 1240 500 Z", at: { x: 1330, y: 150 } },
   { name: "vacío", d: "M 0 520 L 700 560 L 760 1080 L 0 1080 Z", at: { x: 340, y: 800 } },
   { name: "entraña", d: "M 700 560 L 1240 500 L 1180 1080 L 760 1080 Z", at: { x: 970, y: 790 } },
-  { name: "asado de tira", d: "M 1240 500 L 1920 480 L 1920 1080 L 1180 1080 Z", at: { x: 1560, y: 780 } },
+  { name: "asado de tira", d: "M 1240 500 L 1920 480 L 1920 1080 L 1180 1080 Z", at: { x: 1330, y: 620 } },
 ] as const
+const chops = [6, 11, 16]
 
 const butcher: CutDrawing = (h, age, picture, index) => {
-  const drawn = ease(age / 12)
+  const swung = chops.filter((at) => age >= at).length
+  const chopping = chops.some((at) => age >= at && age < at + 3)
   return h.group(
     ...(age >= cardAt(index) ? [card(h, index, age - cardAt(index))] : []),
     ...regions.map((region, piece) => {
-      const apart = ease((age - 14) / 5)
-      const drop = easeIn((age - 18 - piece) / 12)
+      const apart = ease((age - 17) / 5)
+      const drop = easeIn((age - 19 - piece) / 12)
       const dx = (region.at.x - 960) / 960
       const dy = (region.at.y - 540) / 540
       return h.group.translateBy({ x: dx * 50 * apart, y: dy * 40 * apart + 1300 * drop })
         .transform({ rotation: (piece % 2 === 0 ? -1 : 1) * 14 * drop, origin: region.at })
         .children(h.group.clip({ d: region.d }).children(picture))
     }),
-    ...(age < 17 ? [h.group.clip({ x: 0, y: 0, width: width * drawn, height }).children(
-      ...regions.map((region) => h.path.paint({ d: region.d, stroke: { color: "#FFFFFF", width: 6, dash: [22, 14] } })),
-    )] : []),
-    ...(age < 22 ? regions.map((region, piece) => h.group.transform({ scale: back((age - 6 - piece * 1.5) / 6), origin: region.at }).children(
-      h.label.paint({
-        x: region.at.x, y: region.at.y, fontSize: 30, fill: white, family: mono, anchor: "middle",
-        box: { fill: ink, padding: { x: 14, y: 8 }, radius: 10 },
-      }).children(region.name),
-    )) : []),
+    // Each chop marks two of the six cuts.
+    ...(age < 18 ? regions.slice(0, swung * 2).flatMap((region, piece) => [
+      h.path.paint({ d: region.d, stroke: { color: "#FFFFFF", width: 6, dash: [22, 14] } }),
+      h.group.transform({ scale: back((age - (chops[Math.floor(piece / 2)] ?? 0)) / 5), origin: region.at }).children(
+        h.label.paint({
+          x: region.at.x, y: region.at.y, fontSize: 30, fill: white, family: mono, anchor: "middle",
+          box: { fill: ink, padding: { x: 14, y: 8 }, radius: 10 },
+        }).children(region.name),
+      ),
+    ]) : []),
+    capybara(h, "butcher", home.x + 800 * (1 - back(age / 6)), home.y + (chopping ? 28 : 0)),
   )
 }
 
-// 7. A price cut: the tag swings in, the price is struck, and it was free all along.
+// 7. A price cut: he tags the price with his labeler, and it was free all along.
 const price: CutDrawing = (h, age, picture, index) => {
-  if (age >= cardAt(index)) return card(h, index, age - cardAt(index))
   const swing = age < 14 ? 30 * Math.cos(age * 0.55) * Math.exp(-age * 0.13) * (1 - ease(age / 30)) : 2 * Math.sin(age / 3)
   const drop = ease(age / 6)
   const struck = ease((age - 12) / 3)
-  const free = back((age - 15) / 8)
+  const tagged = back((age - 15) / 6)
+  const recoil = (age >= 12 && age < 14) || (age >= 15 && age < 17) ? 18 : 0
   return h.group(
-    frozen(h, picture, 0.6),
-    h.group.translateBy({ x: 0, y: mix(-700, 0, drop) }).transform({ rotation: swing, origin: { x: 960, y: -40 } }).children(
+    age >= cardAt(index) ? card(h, index, age - cardAt(index)) : frozen(h, picture, 0.6),
+    ...(age < cardAt(index) ? [h.group.translateBy({ x: -300, y: mix(-700, 0, drop) }).transform({ rotation: swing, origin: { x: 960, y: -40 } }).children(
       h.rect.paint({ x: 957, y: -40, width: 6, height: 380, fill: ink }),
       h.group.shadow({ x: 0, y: 16, blur: 18, color: "#000000", opacity: 0.4 }).children(
         h.path.paint({ d: "M 700 400 L 1220 400 L 1300 540 L 1220 680 L 700 680 Z", fill: "#FFFFFF", stroke: { color: ink, width: 8 } }),
@@ -701,22 +715,23 @@ const price: CutDrawing = (h, age, picture, index) => {
       h.ellipse.paint({ cx: 1210, cy: 540, rx: 18, ry: 18, fill: tint(white, 0), stroke: { color: ink, width: 6 } }),
       h.label.paint({ x: 940, y: 590, fontSize: 140, fill: ink, anchor: "middle" }).children("$99.99"),
       ...(struck > 0 ? [h.path.paint({ d: `M 700 600 L ${mix(700, 1190, struck)} ${mix(600, 470, struck)}`, stroke: { color: red, width: 20, cap: "round" } })] : []),
-    ),
-    ...(free > 0 ? [h.group.transform({ scale: free, rotation: -8, origin: { x: 1480, y: 840 } }).children(
-      h.label.paint({ x: 1480, y: 900, fontSize: 200, fill: lime, anchor: "middle", box: { fill: ink, padding: { x: 36, y: 6 }, radius: 28 } }).children("$0"),
-      h.label.paint({ x: 1480, y: 990, fontSize: 40, fill: white, family: mono, anchor: "middle" }).children("FREE · MIT"),
+      ...(tagged > 0 ? [h.group.transform({ scale: tagged, rotation: -10, origin: { x: 1000, y: 700 } }).children(
+        h.label.paint({ x: 1000, y: 760, fontSize: 96, fill: ink, anchor: "middle", box: { fill: lime, stroke: { color: ink, width: 6 }, padding: { x: 26, y: 4 }, radius: 16 } })
+          .children("$0 · MIT"),
+      )] : []),
     )] : []),
+    capybara(h, "price", home.x + recoil, home.y + 900 * (1 - spring(age, 0, 12))),
   )
 }
 
 /** A rubber stamp slammed onto the frame. */
-const stamp = (h: Video.H, text: string, age: number): Video.Content => {
+const stamp = (h: Video.H, text: string, x: number, age: number): Video.Content => {
   const slam = 1 + 1.6 * (1 - easeIn(age / 6))
-  return h.group.translateBy({ x: 960, y: 520 }).transform({ rotation: -8, scale: slam })
+  return h.group.translateBy({ x, y: 500 }).transform({ rotation: -8, scale: slam })
     .shadow({ x: 0, y: 10, blur: 12, color: "#000000", opacity: 0.5 }).opacity(clamp(age / 2)).children(
       h.label.paint({
-        x: 0, y: 60, fontSize: 170, fill: red, anchor: "middle", letterSpacing: 4,
-        box: { fill: tint(red, 0.16), stroke: { color: red, width: 12 }, padding: { x: 46, y: 16 }, radius: 22 },
+        x: 0, y: 60, fontSize: 150, fill: red, anchor: "middle", letterSpacing: 4,
+        box: { fill: tint(red, 0.16), stroke: { color: red, width: 12 }, padding: { x: 40, y: 14 }, radius: 22 },
       }).children(text),
     )
 }
@@ -724,10 +739,8 @@ const stamp = (h: Video.H, text: string, age: number): Video.Content => {
 // 8. ¡Corten!: what the director yells, in his own language at last.
 const corten: CutDrawing = (h, age, picture) => h.group(
   frozen(h, picture, 1),
-  ...(age >= 2 ? [stamp(h, "¡CORTEN!", age - 2)] : []),
-  h.group.translateBy({ x: 0, y: 460 * (1 - back((age - 4) / 8)) }).children(
-    h.image.paint({ asset: pose("corten"), x: 1360, y: 560, width: 540, height: 540 }),
-  ),
+  capybara(h, "corten", 1000, 160 + 900 * (1 - back(age / 8)), 880),
+  ...(age >= 2 ? [stamp(h, "¡CORTEN!", 620, age - 2)] : []),
 )
 
 const cuts: Record<Cut, CutDrawing> = { take, snip, clipboard, slash, blackout, butcher, price, corten }
@@ -759,17 +772,18 @@ const Intro = Video.view({
       })),
     )
     return h.group(
-      solid(h, paper),
+      h.rect.paint({
+        x: 0, y: 0, width, height,
+        fill: { kind: "radial", center: { x: 1500, y: 600 }, radius: 1300, radiusY: 900, stops: [{ offset: 0, color: "#2C1B45" }, { offset: 1, color: night }] },
+      }),
       h.group.transform({ scale: mix(1.15, 1, back((frame - 4) / 10)), origin: { x: 160, y: 470 } }).opacity(ease((frame - 4) / 6)).children(
-        h.label.paint({ x: 160, y: 470, fontSize: 280, fill: ink }).children("corte", h.span.paint({ fill: red }).children(".")),
+        h.label.paint({ x: 160, y: 470, fontSize: 280, fill: white }).children("corte", h.span.paint({ fill: red }).children(".")),
       ),
       h.label.paint({ x: 172, y: 572, fontSize: 44, fill: muted, family: mono, opacity: ease((frame - 14) / 8) })
         .children("/ˈkor.te/  ·  noun  ·  Spanish"),
-      h.label.paint({ x: 168, y: 730, fontSize: 110, fill: ink }).children(definition),
-      h.group.translateBy({ x: 1000 * (1 - ease((frame - 66) / 12)), y: 0 }).children(
-        h.image.paint({ asset: pose("take"), x: 1080, y: 160, width: 780, height: 780 }),
-      ),
-      ...(frame >= 96 ? [h.group.translateBy({ x: 580, y: mix(1200, 380, rise) }).shadow({ x: 0, y: 20, blur: 20, color: "#000000", opacity: 0.5 }).children(
+      h.label.paint({ x: 168, y: 730, fontSize: 110, fill: white }).children(definition),
+      capybara(h, "take", home.x + 1000 * (1 - back((frame - 66) / 10)), home.y),
+      ...(frame >= 96 ? [h.group.translateBy({ x: 200, y: mix(1200, 600, rise) }).shadow({ x: 0, y: 20, blur: 20, color: "#000000", opacity: 0.5 }).children(
         stripes(-62),
         h.group.transform({ rotation: arm, origin: { x: 0, y: -64 } }).children(stripes(-126)),
         h.rect.paint({ x: 0, y: 0, width: 760, height: 360, radius: 10, fill: "#1A1826" }),
@@ -787,26 +801,27 @@ const Finale = Video.view({
   name: "Finale",
   props: Schema.Struct({ frame: Composition.FrameIndex }),
   view: (h, { frame }) => h.group(
-    solid(h, paper),
-    h.label.paint({ x: 150, y: 220, fontSize: 150, fill: ink }).children("corte", h.span.paint({ fill: red }).children(".")),
+    h.rect.paint({
+      x: 0, y: 0, width, height,
+      fill: { kind: "radial", center: { x: 1440, y: 560 }, radius: 1300, radiusY: 900, stops: [{ offset: 0, color: "#2C1B45" }, { offset: 1, color: night }] },
+    }),
+    h.label.paint({ x: 150, y: 220, fontSize: 150, fill: white }).children("corte", h.span.paint({ fill: red }).children(".")),
     h.label.paint({ x: 158, y: 290, fontSize: 34, fill: muted, family: mono }).children("/ˈkor.te/  ·  noun  ·  Spanish"),
     ...segments.map((segment, index) => {
       const shown = ease((frame - 8 - index * 5) / 8)
       const last = index === segments.length - 1
       return h.group.opacity(shown).children(h.label.paint({
-        x: 150 + 40 * (1 - shown), y: 380 + index * 64, fontSize: 42, fill: ink,
+        x: 150 + 40 * (1 - shown), y: 380 + index * 64, fontSize: 42, fill: last ? ink : white,
         ...(last ? { box: { fill: lime, padding: { x: 14, y: 6 }, radius: 10 } } : {}),
       }).children(h.span.paint({ fill: red }).children(`${index + 1}. `), segment.definition))
     }),
     h.label.paint({ x: 1440, y: 920, fontSize: 22, fill: muted, family: mono, anchor: "middle", opacity: ease((frame - 60) / 10), maxWidth: 720, lineHeight: 1.4 })
       .children("Every voice in this film is AI, made on a laptop with Speech.say: Kokoro, Kitten TTS and Supertonic 3."),
-    h.group.transform({ scale: back((frame - 4) / 10), origin: { x: 1440, y: 900 } }).children(
-      h.image.paint({ asset: pose("corten"), x: 1060, y: 120, width: 760, height: 760 }),
-    ),
+    h.group.transform({ scale: back((frame - 4) / 10), origin: { x: 1440, y: 900 } }).children(capybara(h, "corten", 1060, 120, 760)),
     h.group.opacity(ease((frame - 40) / 8)).children(h.label.paint({
-      x: 150, y: 930, fontSize: 44, fill: white, family: mono,
-      box: { fill: ink, padding: { x: 30, y: 14 }, radius: 999 },
-    }).children(h.span.paint({ fill: lime }).children("$ "), "bun add corte")),
+      x: 150, y: 930, fontSize: 44, fill: ink, family: mono,
+      box: { fill: lime, padding: { x: 30, y: 14 }, radius: 999 },
+    }).children(h.span.paint({ fill: violet }).children("$ "), "bun add corte")),
   ),
 })
 

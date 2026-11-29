@@ -157,13 +157,13 @@ const chime: Sound = (age) => [60, 64, 67, 72, 76].reduce((sum, note, index) => 
 
 // What each kind of cut sounds like, frames after it starts.
 const cutSounds: Record<(typeof segments)[number]["cut"]["kind"], ReadonlyArray<readonly [number, Sound]>> = {
-  take: [[8, clack]],
+  take: [[4, thump]],
   snip: [[6, snip], [10, snip], [14, snip], [18, snip], [20, whoosh]],
   clipboard: [[10, key], [14, key], [17, poof]],
   slash: [[0, shing], [10, whoosh]],
   blackout: [[0, zap], [3, zap], [7, zap], [10, zap], [13, powerDown]],
   butcher: [[6, chop], [11, chop], [16, chop], [21, whoosh]],
-  price: [[0, whoosh], [12, snip], [16, kaching]],
+  price: [[0, whoosh], [12, key], [15, key], [18, kaching]],
   corten: [[2, thump]],
 }
 
