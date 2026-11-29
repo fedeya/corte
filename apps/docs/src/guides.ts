@@ -4,6 +4,7 @@ import audio, { frontmatter as audioMeta } from "./content/audio-and-captions.md
 import compositions, { frontmatter as compositionsMeta } from "./content/compositions.md"
 import drawing, { frontmatter as drawingMeta } from "./content/drawing.md"
 import gettingStarted, { frontmatter as gettingStartedMeta } from "./content/getting-started.md"
+import pixels, { frontmatter as pixelsMeta } from "./content/pixels-and-3d.md"
 import rendering, { frontmatter as renderingMeta } from "./content/rendering.md"
 import text, { frontmatter as textMeta } from "./content/text-and-layout.md"
 
@@ -12,6 +13,7 @@ const entries = [
   { slug: "getting-started", document: gettingStarted, meta: gettingStartedMeta },
   { slug: "compositions", document: compositions, meta: compositionsMeta },
   { slug: "drawing", document: drawing, meta: drawingMeta },
+  { slug: "pixels-and-3d", document: pixels, meta: pixelsMeta },
   { slug: "text-and-layout", document: text, meta: textMeta },
   { slug: "animation", document: animation, meta: animationMeta },
   { slug: "audio-and-captions", document: audio, meta: audioMeta },

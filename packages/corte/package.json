@@ -33,6 +33,7 @@
     "./Skia": "./src/Skia.ts",
     "./Speech": "./src/Speech.ts",
     "./Sound": "./src/Sound.ts",
+    "./Space": "./src/Space.ts",
     "./Strip": "./src/Strip.ts",
     "./Svg": "./src/Svg.ts",
     "./Video": "./src/Video.ts",

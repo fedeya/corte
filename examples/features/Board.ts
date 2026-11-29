@@ -1,0 +1,99 @@
+import { Schema } from "effect"
+import { Animation, Composition, Space, Video, VideoUI } from "corte"
+import type { Thing } from "corte/Space"
+import { inter } from "../hello-video/settings.ts"
+
+// A chessboard in 3D, drawn in one bit: the camera turns a quarter of the way round the board,
+// a pawn jumps from e2 to e4, and a label follows it. The board and its pieces are meshes the
+// layer around them dithers; the label and the captions, projected from the world, stay sharp.
+
+const video = { width: 1920, height: 1080, fps: 30, durationInFrames: 210 }
+const { width, height } = video
+const ink = "#2A1A17"
+const paper = "#E9DEC8"
+
+// Pieces turned on a lathe, from their outlines; a repeated point keeps an edge sharp.
+const pawn = Space.lathe({ profile: [[0, 0], [0.34, 0], [0.34, 0.08], [0.3, 0.12], [0.16, 0.3], [0.12, 0.52], [0.2, 0.58], [0.2, 0.58], [0.16, 0.66], [0.17, 0.76], [0.12, 0.86], [0, 0.9]] })
+const king = Space.lathe({ profile: [[0, 0], [0.38, 0], [0.38, 0.1], [0.32, 0.14], [0.2, 0.4], [0.15, 0.9], [0.26, 0.98], [0.26, 0.98], [0.18, 1.06], [0.24, 1.22], [0.08, 1.3], [0.08, 1.3], [0.06, 1.46], [0, 1.5]] })
+const rook = Space.lathe({ profile: [[0, 0], [0.36, 0], [0.36, 0.1], [0.24, 0.22], [0.22, 0.7], [0.3, 0.76], [0.3, 0.98], [0.3, 0.98], [0, 0.98]] })
+const Board = Space.source("board", { meshes: { square: Space.box(), base: Space.box(), pawn, king, rook } })
+
+const at = (file: number, rank: number, y = 0.1): readonly [number, number, number] => [file - 3.5, y, 3.5 - rank]
+const light = "#FFFFFF"
+const dark = "#262626"
+
+/** The pieces at the start of a game, as files and ranks counted from 0. */
+const lineup: ReadonlyArray<readonly [string, number, number, string]> = [
+  ...Array.from({ length: 8 }, (_, file) => ["pawn", file, 1, light] as const),
+  ...Array.from({ length: 8 }, (_, file) => ["pawn", file, 6, dark] as const),
+  ["rook", 0, 0, light], ["rook", 7, 0, light], ["king", 4, 0, light],
+  ["rook", 0, 7, dark], ["rook", 7, 7, dark], ["king", 4, 7, dark],
+]
+
+const ease = (value: number) => Animation.Easing.easeInOut(Math.max(0, Math.min(1, value)))
+const turnFrom = 30
+const jumpFrom = 120
+
+/** Where the camera is: up and away at an isometric slant, turned round the board over a second and a half. */
+const cameraAt = (frame: number): Space.Camera => {
+  const angle = (45 + 90 * ease((frame - turnFrom) / 45)) * Math.PI / 180
+  return { position: [12 * Math.cos(angle), 10, 12 * Math.sin(angle)], target: [0, -0.7, 0], projection: { kind: "orthographic", height: 9 } }
+}
+
+/** The e-pawn's jump from e2 to e4: along the files, and up in an arc. */
+const jumpAt = (progress: number): readonly [number, number, number] => {
+  const [x, , z] = at(4, 1 + 2 * progress)
+  return [x, 0.1 + 2 * Math.sin(Math.PI * progress), z]
+}
+
+const Chess = Video.view({
+  name: "Chess",
+  props: Schema.Struct({ frame: Composition.FrameIndex }),
+  view: (h, { frame }) => {
+    const camera = cameraAt(frame)
+    const box = { x: 0, y: 0, width, height }
+    const jumped = ease((frame - jumpFrom) / 24)
+    const squares: ReadonlyArray<Thing> = Array.from({ length: 64 }, (_, index) => ({
+      mesh: "square", position: at(index % 8, Math.floor(index / 8), 0), scale: [1, 0.2, 1],
+      color: (index % 8 + Math.floor(index / 8)) % 2 === 0 ? "#5A4A3C" : "#CBBFA9",
+    }))
+    const pieces: ReadonlyArray<Thing> = lineup.map(([mesh, file, rank, color]) => ({
+      mesh, color, position: mesh === "pawn" && file === 4 && rank === 1 ? jumpAt(jumped) : at(file, rank),
+    }))
+    // The arc the pawn flies, as dots drawn where the camera sees them.
+    const trail = frame < jumpFrom ? [] : Array.from({ length: 9 }, (_, step) => step / 8)
+      .filter((progress) => progress <= jumped)
+      .flatMap((progress) => {
+        const point = Space.project(camera, box, jumpAt(progress))
+        return point === undefined ? [] : [h.ellipse.paint({ cx: point.x, cy: point.y, rx: 12, ry: 12, fill: ink })]
+      })
+    const [px, py, pz] = jumpAt(jumped)
+    const top = Space.project(camera, box, [px, py + 1, pz])
+    const caption = frame < jumpFrom - 10 ? "Then I rotate the board." : "Pawn to e4."
+    return h.group(
+      h.layer.resolution(1 / 3).pixelated().filters({ kind: "dither", palette: [ink, paper] }).children(
+        h.pixels.paint(Board.paint({
+          camera, background: "#FFFFFF", light: { direction: [-0.6, 1.4, 0.8], ambient: 0.35 },
+          things: [{ mesh: "base", position: [0, -0.35, 0], scale: [8.6, 0.5, 8.6], color: "#2E211C" }, ...squares, ...pieces],
+        }, box)),
+        ...trail,
+      ),
+      // The label follows the pawn, from the point above it the camera sees.
+      ...(top === undefined || frame < jumpFrom ? [] : [
+        h.path.paint({ d: `M ${top.x} ${top.y} L ${top.x + 60} ${top.y - 70}`, stroke: { color: ink, width: 3 } }),
+        h.label.paint({ x: top.x + 66, y: top.y - 74, fontSize: 28, fill: paper, box: { fill: ink, padding: { x: 12, y: 8 } } }).children("PAWN TO E4"),
+      ]),
+      h.label.paint({
+        x: width / 2, y: 1010, fontSize: 44, fill: ink, anchor: "middle",
+        box: { fill: paper, padding: { x: 26, y: 14 }, stroke: { color: ink, width: 3 } },
+      }).children(caption),
+    )
+  },
+})
+
+export default VideoUI.composition({
+  video,
+  assets: { fonts: { Inter: inter }, sources: [Board] },
+  component: Chess,
+  props: (frame) => ({ frame }),
+})

@@ -19,6 +19,8 @@ export * as Sequence from "./sequence.ts"
 export * as Speech from "./speech/speech.ts"
 /** Sound effects synthesized in TypeScript, each a clip to place by frame: whooshes, impacts, clicks, chimes. */
 export * as Sound from "./sound.ts"
+/** 3D as a source of pixels: meshes, a world of them per frame, and a camera to draw and project it. */
+export * as Space from "./space.ts"
 export * as Strip from "./render/strip.ts"
 export * as Svg from "./render/svg.ts"
 /** The Effect UI vocabulary: `Video.view`, `Video.component` and their `h.group`, `h.rect`, `h.label`, … */

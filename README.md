@@ -55,6 +55,10 @@ The [docs site](apps/docs) has the guides and the API reference.
   Skia, while the rest of the frame stays sharp.
 - **Media**: PNG, JPEG, WebP and GIF images, and video clips decoded with FFmpeg, scaled smoothly
   or pixelated.
+- **Pixels and 3D**: sources that draw pixels from code, as pure functions of their params, and 3D
+  worlds drawn by one of them: boxes, spheres, lathed and extruded meshes, an orthographic or
+  perspective camera, a light, a depth buffer, all in TypeScript, and `Space.project` for labels
+  that follow 3D things.
 - **Animation**: easing, interpolation, physical springs, keyframes, staggers, typewriter text,
   and random numbers and smooth noise that are the same on every render.
   Values that animation pushes past their range are clamped, not rejected.
@@ -147,6 +151,9 @@ bun run corte render examples/showcase/Showcase.ts --input props.json --output o
 - [`examples/features/Features.ts`](examples/features/Features.ts) tours what corte lays out and
   draws on its own: a stack, wrapped text in a box, blur, a shadow, a blend, a mask, a line that
   draws itself, a video clip, and a pixelated layer.
+- [`examples/features/Board.ts`](examples/features/Board.ts) draws a chessboard in 3D, in one bit:
+  the camera turns a quarter of the way round it, a pawn jumps from e2 to e4 along a dotted arc,
+  and a label projected from the world follows it.
 - [`examples/showcase/Showcase.ts`](examples/showcase/Showcase.ts) replays recorded title edits
   from its `--input`, with `Replay`.
 - [`examples/hello-video`](examples/hello-video) is the smallest one, and compares Effect UI's

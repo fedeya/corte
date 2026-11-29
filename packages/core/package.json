@@ -21,6 +21,7 @@
     "./Sequence": "./src/sequence.ts",
     "./Speech": "./src/speech/speech.ts",
     "./Sound": "./src/sound.ts",
+    "./Space": "./src/space.ts",
     "./Strip": "./src/render/strip.ts",
     "./Svg": "./src/render/svg.ts",
     "./Video": "./src/effect-ui/vocabulary.ts",
