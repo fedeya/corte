@@ -166,6 +166,16 @@ bun run corte render examples/showcase/Showcase.ts --input props.json --output o
   modeled by [`assets/logo/make.py`](examples/cuadro/assets/logo/make.py). In Spanish a "cuadro"
   is a frame of film, and a painting.
   `bun run corte render examples/cuadro/Cuadro.ts --backend skia-cpu --output out/cuadro.mp4`.
+- [`examples/cubo/Cubo.ts`](examples/cubo/Cubo.ts) is the default cube, asked to make itself
+  better. It does, one version at a time, each through a bubble onto the next and each the line
+  of corte that made it: twelve edges projected, the gray cube on a grid, light from the sky,
+  shadows, round edges and darker corners, legs and arms that swing in groups, tiles and a
+  pixel-art photo as textures, fog over a forest, a portrait in focus, a dash in motion blur, and
+  copies combined into one mesh. Then it doesn't stop: a Cubo made of Cubos made of Cubos, a
+  meadow of them marching, a terminal where "stop" doesn't, and "delete the default cube". The
+  score is synthesized in [TypeScript](examples/cubo/score.ts) and gets better with it, until
+  the tape stops. In Spanish a "cubo" is a cube, and a bucket.
+  `examples/cubo/render.sh out/cubo.mp4` renders it scene by scene, several at once.
 - [`examples/launch/Launch.ts`](examples/launch/Launch.ts) and
   [`MakeItPop.ts`](examples/launch/MakeItPop.ts) are shorter cuts.
 - [`examples/features/Features.ts`](examples/features/Features.ts) tours what corte lays out and
