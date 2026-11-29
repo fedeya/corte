@@ -7,10 +7,12 @@ import everyCut from "./EveryCut.ts"
 import everyCutVertical from "./EveryCutVertical.ts"
 import finalFinal from "./FinalFinal.ts"
 import launch from "./Launch.ts"
+import mano from "./Mano.ts"
 import trama from "./Trama.ts"
 import { output as cortenOutput } from "./corten-timeline.ts"
 import { output as everyCutOutput } from "./cuts-timeline.ts"
 import { output as finalOutput } from "./final-final-timeline.ts"
+import { output as manoOutput } from "./mano-timeline.ts"
 import { output as tramaOutput } from "./trama-timeline.ts"
 
 const backend = Flag.Literals("backend", ["resvg", "skia-cpu"]).pipe(
@@ -18,12 +20,12 @@ const backend = Flag.Literals("backend", ["resvg", "skia-cpu"]).pipe(
   Flag.withDefault("resvg"),
 )
 
-const cut = Flag.Literals("cut", ["escaped", "final-final", "corten", "every-cut", "every-cut-vertical", "trama"]).pipe(
+const cut = Flag.Literals("cut", ["escaped", "final-final", "corten", "every-cut", "every-cut-vertical", "trama", "mano"]).pipe(
   Flag.withDescription("Launch trailer cut"),
   Flag.withDefault("escaped"),
 )
 
-const cuts: Record<"escaped" | "final-final" | "corten" | "every-cut" | "every-cut-vertical" | "trama", {
+const cuts: Record<"escaped" | "final-final" | "corten" | "every-cut" | "every-cut-vertical" | "trama" | "mano", {
   readonly composition: Composition.Composition
   readonly output: string
   readonly title: string
@@ -57,6 +59,11 @@ const cuts: Record<"escaped" | "final-final" | "corten" | "every-cut" | "every-c
     composition: trama,
     output: tramaOutput,
     title: "Trama | corte",
+  },
+  mano: {
+    composition: mano,
+    output: manoOutput,
+    title: "Mano | corte",
   },
 }
 

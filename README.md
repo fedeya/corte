@@ -135,6 +135,13 @@ bun run corte render examples/showcase/Showcase.ts --input props.json --output o
   every layer, stay sharp; the chiptune under it is synthesized in TypeScript and crushed under
   the mosaic. In Spanish a "trama" is a plot and the dots a picture is printed in.
   `bun examples/launch/render.ts --cut trama`.
+- [`examples/launch/Mano.ts`](examples/launch/Mano.ts) is a skit: two capybaras play rock,
+  paper, scissors on an isometric table, and one has scissors that cut everything, the rock, the
+  paper, the table and at last the film. All of it is primitives: the table is projected paths,
+  the scissors and the paper lie flat by a transform, the titles arch along curves over focus
+  lines drawn at random, the cuts shake by noise and flash in negative, and one layer draws it in
+  one bit under sharp captions. A "mano" is a hand, and one round of a game.
+  `bun examples/launch/render.ts --cut mano`.
 - [`examples/launch/Launch.ts`](examples/launch/Launch.ts) and
   [`MakeItPop.ts`](examples/launch/MakeItPop.ts) are shorter cuts.
 - [`examples/features/Features.ts`](examples/features/Features.ts) tours what corte lays out and
