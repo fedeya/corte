@@ -254,10 +254,6 @@ const drawText = Effect.fnUntraced(function* (node: Scene.TextNode, context: Con
     }))).join("")
   const align = !layout.simple || anchor === undefined || anchor === "start" ? "" : ` text-anchor="${anchor}"`
   const position = layout.simple ? ` x="${x}" y="${y}"` : ""
-  // Keep spaces as written: a caption or a code line means its double spaces.
-  const text = `<text${position} font-size="${fontSize}" fill="${paint(fill, defs)}" opacity="${opacity}"` +
-    `${faceAttributes(lineFace)}${align}${letterSpacing === undefined ? "" : ` letter-spacing="${letterSpacing}"`}` +
-    `${strokeOf(stroke)} xml:space="preserve">${body}</text>`
   const { bounds } = layout
   const textBox = box === undefined ? "" : rectAround(box, {
     left: bounds.left, top: bounds.top, width: bounds.width, height: bounds.bottom - bounds.top,
@@ -265,7 +261,13 @@ const drawText = Effect.fnUntraced(function* (node: Scene.TextNode, context: Con
   const badges = layout.lines.flatMap(({ pieces }) => pieces).flatMap(({ run, x, baseline, ascent, descent, width }) =>
     run.box === undefined ? [] : [rectAround(run.box, { left: x, top: baseline - ascent, width, height: ascent + descent }, defs)])
     .join("")
-  return textBox === "" && badges === "" ? text : `<g>${textBox}${badges}${text}</g>`
+  const boxed = textBox !== "" || badges !== ""
+  // Keep spaces as written: a caption or a code line means its double spaces.
+  const text = `<text${position} font-size="${fontSize}" fill="${paint(fill, defs)}"${boxed ? "" : ` opacity="${opacity}"`}` +
+    `${faceAttributes(lineFace)}${align}${letterSpacing === undefined ? "" : ` letter-spacing="${letterSpacing}"`}` +
+    `${strokeOf(stroke)} xml:space="preserve">${body}</text>`
+  // A label fades as one: its text with its box and badges.
+  return boxed ? `<g${opacity === 1 ? "" : ` opacity="${opacity}"`}>${textBox}${badges}${text}</g>` : text
 })
 
 // Bounds: the box a node covers in its parent's coordinates, for stacks.

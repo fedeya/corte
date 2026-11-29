@@ -97,24 +97,24 @@ export const segments: ReadonlyArray<Segment> = [
     ],
   },
   {
-    feature: "voices", title: "Voices", bit: 288, cut: { kind: "price", frames: 58, card: 26 },
+    feature: "voices", title: "Voices", bit: 254, cut: { kind: "price", frames: 58, card: 26 },
     definition: "a price cut: free, MIT.",
     lines: [
       { speaker: "NARRATOR", text: "And voices, made right on your machine.", frame: 6 },
-      { speaker: "KITTEN", text: "I'm Kitten. Twenty-eight megabytes!", frame: 80, caption: "I'm Kitten. 28 megabytes!" },
-      { speaker: "KOKORO", text: "I'm Kokoro. Smooth, isn't it?", frame: 172 },
-      { speaker: "SUPERTONIC", text: "Y yo hablo treinta y un idiomas.", frame: 236, caption: "And I speak 31 languages." },
-      { speaker: "DIRECTOR", text: "Cut! We'll call you.", frame: 288 },
+      { speaker: "KITTEN", text: "Kitten. Twenty-eight megs!", frame: 74, caption: "Kitten. 28 megs!" },
+      { speaker: "KOKORO", text: "I'm Kokoro. Smooth, isn't it?", frame: 140 },
+      { speaker: "SUPERTONIC", text: "Y yo hablo treinta y un idiomas.", frame: 203, caption: "And I speak 31 languages." },
+      { speaker: "DIRECTOR", text: "Cut! We'll call you.", frame: 254 },
     ],
   },
   {
-    feature: "render", title: "Native rendering", bit: 210, cut: { kind: "corten", frames: 30, card: 30 },
+    feature: "render", title: "Native rendering", bit: 180, cut: { kind: "corten", frames: 30, card: 30 },
     definition: "TypeScript in. MP4 out.",
     lines: [
       { speaker: "NARRATOR", text: "All rendered natively. No browser.", frame: 6 },
-      { speaker: "BROWSER", text: "Can I come in?", frame: 84 },
-      { speaker: "DIRECTOR", text: "No.", frame: 132 },
-      { speaker: "DIRECTOR_ES", text: "¡Corten!", frame: 210, caption: "¡Corten! (Cut!)" },
+      { speaker: "BROWSER", text: "Can I come in?", frame: 50 },
+      { speaker: "DIRECTOR", text: "No.", frame: 98 },
+      { speaker: "DIRECTOR_ES", text: "¡Corten!", frame: 180, caption: "¡Corten! (Cut!)" },
     ],
   },
 ]

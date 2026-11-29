@@ -4,6 +4,7 @@ import { CliError, Command, Flag } from "effect/cli"
 import { Composition, Movie, Resvg, Skia, Speech } from "corte"
 import corten from "./Corten.ts"
 import everyCut from "./EveryCut.ts"
+import everyCutVertical from "./EveryCutVertical.ts"
 import finalFinal from "./FinalFinal.ts"
 import launch from "./Launch.ts"
 import { output as cortenOutput } from "./corten-timeline.ts"
@@ -15,12 +16,12 @@ const backend = Flag.Literals("backend", ["resvg", "skia-cpu"]).pipe(
   Flag.withDefault("resvg"),
 )
 
-const cut = Flag.Literals("cut", ["escaped", "final-final", "corten", "every-cut"]).pipe(
+const cut = Flag.Literals("cut", ["escaped", "final-final", "corten", "every-cut", "every-cut-vertical"]).pipe(
   Flag.withDescription("Launch trailer cut"),
   Flag.withDefault("escaped"),
 )
 
-const cuts: Record<"escaped" | "final-final" | "corten" | "every-cut", {
+const cuts: Record<"escaped" | "final-final" | "corten" | "every-cut" | "every-cut-vertical", {
   readonly composition: Composition.Composition
   readonly output: string
   readonly title: string
@@ -44,6 +45,11 @@ const cuts: Record<"escaped" | "final-final" | "corten" | "every-cut", {
     composition: everyCut,
     output: everyCutOutput,
     title: "Every Cut | corte",
+  },
+  "every-cut-vertical": {
+    composition: everyCutVertical,
+    output: everyCutOutput.replace(".mp4", "-vertical.mp4"),
+    title: "Every Cut (vertical) | corte",
   },
 }
 

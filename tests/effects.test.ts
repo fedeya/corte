@@ -85,6 +85,25 @@ it.effect("adjusts saturation, brightness, contrast and hue", () =>
     near(at(75, 75), [255, 0, 0])
   }).pipe(Effect.provide(BunServices.layer)))
 
+it.effect("fades a label's box and badges along with its text", () =>
+  Effect.gen(function* () {
+    const { look } = yield* resvg()
+    const label = (opacity: number) => frame(Scene.text({
+      x: 20, y: 70, fontSize: 30, fill: white, opacity,
+      box: { fill: "#FF0000", padding: { x: 12, y: 12 } },
+    }, "Hi"), {
+      kind: "text", text: "Yo",
+      paint: { x: 120, y: 70, fontSize: 30, fill: white, opacity },
+      runs: [{ text: "Yo", box: { fill: "#00FF00", padding: { x: 10, y: 6 } } }],
+    })
+    const hidden = yield* look(label(0))
+    expect(hidden.at(12, 70)).toEqual([0, 0, 0])
+    expect(hidden.at(140, 50)).toEqual([0, 0, 0])
+    const shown = yield* look(label(1))
+    expect(shown.at(12, 70)).toEqual([255, 0, 0])
+    expect(shown.at(140, 50)).toEqual([0, 255, 0])
+  }).pipe(Effect.provide(BunServices.layer)))
+
 const skiaBuild = process.platform === "darwin" && process.arch === "arm64" &&
   existsSync(fileURLToPath(new URL("../packages/skia-darwin-arm64/corte_skia.node", import.meta.url)))
 

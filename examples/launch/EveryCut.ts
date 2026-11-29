@@ -1,5 +1,5 @@
 import { Schema } from "effect"
-import { Animation, Captions, Composition, Sequence, Speech, Video, VideoUI } from "corte"
+import { Animation, Audio, Captions, Composition, Sequence, Speech, Video, VideoUI } from "corte"
 import { AssetId } from "corte/Scene"
 import { inter } from "../hello-video/settings.ts"
 import { soundtrack } from "./cuts-score.ts"
@@ -74,12 +74,27 @@ const chips = (h: Video.H, y: number, list: ReadonlyArray<readonly [string, stri
 const star = (x: number, y: number, size: number) =>
   `M ${x} ${y - size} Q ${x} ${y} ${x + size} ${y} Q ${x} ${y} ${x} ${y + size} Q ${x} ${y} ${x - size} ${y} Q ${x} ${y} ${x} ${y - size} Z`
 
-/** The feature's number and name, in the corner. */
-const hud = (h: Video.H, index: number, light: boolean): Video.Content =>
-  h.label.paint({ x: 72, y: 92, fontSize: 24, fill: light ? ink : white, family: mono, letterSpacing: 3, opacity: 0.9 }).children(
-    h.span.paint({ fill: white, box: { fill: red, padding: { x: 10, y: 5 }, radius: 6 } }).children(`${index + 1}/8`),
-    `  ${(segments[index]?.title ?? "").toUpperCase()}`,
+/** The feature's name: on a band across the frame as it starts, for anyone watching muted, then in the corner. */
+const hud = (h: Video.H, index: number, light: boolean, at: number): Video.Content => {
+  const title = (segments[index]?.title ?? "").toUpperCase()
+  // In from the left, a beat to read, out to the right.
+  const x = width * (easeIn((at - 16) / 6) - (1 - ease(at / 6)))
+  return h.group(
+    ...(at < 22 ? [h.group.translateBy({ x, y: 0 }).children(
+      h.rect.paint({ x: 0, y: 430, width, height: 190, fill: tint(night, 0.92) }),
+      h.rect.paint({ x: 0, y: 430, width, height: 6, fill: red }),
+      h.rect.paint({ x: 0, y: 614, width, height: 6, fill: red }),
+      h.label.paint({ x: width / 2, y: 557, fontSize: 88, fill: white, anchor: "middle" }).children(
+        h.span.paint({ fontSize: 40, fill: white, family: mono, box: { fill: red, padding: { x: 14, y: 8 }, radius: 8 } }).children(`${index + 1}/8`),
+        `  ${title}`,
+      ),
+    )] : []),
+    h.label.paint({ x: 72, y: 92, fontSize: 24, fill: light ? ink : white, family: mono, letterSpacing: 3, opacity: 0.9 * ease((at - 18) / 6) }).children(
+      h.span.paint({ fill: white, box: { fill: red, padding: { x: 10, y: 5 }, radius: 6 } }).children(`${index + 1}/8`),
+      `  ${title}`,
+    ),
   )
+}
 
 // 1. Every frame is a function: the ball rolls on, and the playhead keeps dragging it back to 42.
 const scrub = (at: number) => {
@@ -364,9 +379,9 @@ const sound = (h: Video.H, at: number): Video.Content => {
 
 // 7. Voices: a casting call for the three models that speak on your machine.
 const contestants = [
-  { name: "kitten-nano", specs: ["15M params · 28 MB", "English · 8 voices"], from: 80, to: 168, call: "\"kitten-nano\", voice: \"Bella\"" },
-  { name: "kokoro", specs: ["82M params", "English · 28 voices"], from: 172, to: 232, call: "\"kokoro\", voice: \"af_bella\"" },
-  { name: "supertonic-3", specs: ["31 languages", "español incluido"], from: 236, to: 285, call: "\"supertonic-3\", language: \"es\"" },
+  { name: "kitten-nano", specs: ["15M params · 28 MB", "English · 8 voices"], from: 74, to: 138, call: "\"kitten-nano\", voice: \"Bella\"" },
+  { name: "kokoro", specs: ["82M params", "English · 28 voices"], from: 140, to: 201, call: "\"kokoro\", voice: \"af_bella\"" },
+  { name: "supertonic-3", specs: ["31 languages", "español incluido"], from: 203, to: 252, call: "\"supertonic-3\", language: \"es\"" },
 ] as const
 
 const voices = (h: Video.H, at: number): Video.Content => {
@@ -418,18 +433,20 @@ const voices = (h: Video.H, at: number): Video.Content => {
 
 // 8. Native rendering: a browser tries to get on stage, and gets the hook.
 const render = (h: Video.H, at: number): Video.Content => {
-  const walk = ease((at - 40) / 30)
-  const yank = easeIn((at - 140) / 18)
+  // Everything hangs on the director's "No.": the hook, then the frames, the file and the formats.
+  const no = 98
+  const walk = ease((at - 10) / 30)
+  const yank = easeIn((at - no - 8) / 18)
   const browserX = mix(2200, 1240, walk) - 2600 * yank
-  const bob = at < 70 ? Math.abs(Math.sin(at * 0.6)) * -14 : 0
-  const hookTip = at < 132 ? -600 : mix(-600, browserX - 250, ease((at - 132) / 8)) - (at >= 140 ? 2600 * yank : 0)
+  const bob = at < 40 ? Math.abs(Math.sin(at * 0.6)) * -14 : 0
+  const hookTip = at < no ? -600 : mix(-600, browserX - 250, ease((at - no) / 8)) - (at >= no + 8 ? 2600 * yank : 0)
   const stream = Array.from({ length: 24 }, (_, index) => {
-    const flight = ease((at - 150 - index * 2) / 14)
+    const flight = ease((at - no - 18 - index * 2) / 14)
     return { index, flight }
   })
-  const typed = "$ corte render EveryCut.ts -o every-cut.mp4".slice(0, Math.max(0, Math.floor((at - 150) * 1.8)))
-  const fileIn = back((at - 146) / 10)
-  const fan = back((at - 184) / 12)
+  const typed = "$ corte render EveryCut.ts -o every-cut.mp4".slice(0, Math.max(0, Math.floor((at - no - 18) * 1.8)))
+  const fileIn = back((at - no - 14) / 10)
+  const fan = back((at - no - 52) / 12)
   // A hand of cards, pivoting on a point under the MP4.
   const file = (label: string, x: number, y: number, rotation: number, fill: string) =>
     h.group.transform({ rotation, origin: { x: 1300, y: 900 } }).shadow({ x: 0, y: 12, blur: 16, color: "#000000", opacity: 0.35 }).children(
@@ -454,22 +471,22 @@ const render = (h: Video.H, at: number): Video.Content => {
       }).children("NO BROWSERS ALLOWED"),
     ),
     h.group.translateBy({ x: browserX, y: 470 + bob }).transform({ rotation: -18 * yank, origin: { x: 0, y: 160 } }).children(
-      h.rect.paint({ x: -40, y: 160, width: 8, height: 200, fill: ink, opacity: at < 92 ? 1 : 1 }),
+      h.rect.paint({ x: -40, y: 160, width: 8, height: 200, fill: ink }),
       h.rect.paint({ x: 32, y: 160, width: 8, height: 200, fill: ink }),
       h.rect.paint({ x: -220, y: -160, width: 440, height: 320, radius: 22, fill: "#FFFFFF", stroke: { color: ink, width: 6 } }),
       h.rect.paint({ x: -220, y: -160, width: 440, height: 56, radius: 22, fill: "#D9D4C7" }),
       ...[red, solar, "#3FCB6B"].map((fill, index) => h.ellipse.paint({ cx: -188 + index * 30, cy: -132, rx: 10, ry: 10, fill })),
       h.label.paint({ x: -90, y: -122, fontSize: 22, fill: ink, family: mono, box: { fill: "#FFFFFF", padding: { x: 12, y: 4 }, radius: 999 } })
         .children("localhost:3000"),
-      ...eyes(h, 0, 0, 26, { x: at < 132 ? -0.8 : -1, y: at >= 132 ? 0.6 : 0 }),
-      h.path.paint({ d: at < 132 ? "M -40 70 Q 0 96 40 70" : "M -40 90 Q 0 64 40 90", stroke: { color: ink, width: 6, cap: "round" } }),
+      ...eyes(h, 0, 0, 26, { x: at < no ? -0.8 : -1, y: at >= no ? 0.6 : 0 }),
+      h.path.paint({ d: at < no ? "M -40 70 Q 0 96 40 70" : "M -40 90 Q 0 64 40 90", stroke: { color: ink, width: 6, cap: "round" } }),
     ),
-    ...(at >= 132 ? [h.path.paint({
+    ...(at >= no ? [h.path.paint({
       d: `M ${hookTip - 2400} 530 L ${hookTip} 530 Q ${hookTip + 90} 530 ${hookTip + 90} 610 Q ${hookTip + 90} 690 ${hookTip + 10} 690`,
       stroke: { color: "#6B3B1F", width: 26, cap: "round" },
     })] : []),
-    ...(at >= 184 ? [file("GIF", 1190, 330, 33 * fan, lilac), file("WebM", 1190, 330, 22 * fan, solar), file("MOV", 1190, 330, 11 * fan, lime)] : []),
-    ...(at >= 146 ? [h.group.transform({ scale: fileIn, origin: { x: 1300, y: 470 } }).children(file("MP4", 1190, 330, 0, "#FFFFFF"))] : []),
+    ...(at >= no + 52 ? [file("GIF", 1190, 330, 33 * fan, lilac), file("WebM", 1190, 330, 22 * fan, solar), file("MOV", 1190, 330, 11 * fan, lime)] : []),
+    ...(at >= no + 14 ? [h.group.transform({ scale: fileIn, origin: { x: 1300, y: 470 } }).children(file("MP4", 1190, 330, 0, "#FFFFFF"))] : []),
     ...stream.filter(({ flight }) => flight > 0 && flight < 1).map(({ index, flight }) => {
       const x = mix(-160, 1300, flight)
       const y = mix(300 + (index % 5) * 90, 470, flight) - 180 * bump(flight)
@@ -482,7 +499,7 @@ const render = (h: Video.H, at: number): Video.Content => {
     ...(typed === "" ? [] : [h.label.paint({
       x: 220, y: 700, fontSize: 32, fill: white, family: mono, lineHeight: 1.6,
       box: { fill: ink, padding: { x: 26, y: 18 }, radius: 14 },
-    }).children(typed, ...(at >= 184 ? ["\n", h.span.paint({ fill: lime }).children(`✓ ${video.durationInFrames.toLocaleString("en")} frames · Skia · no browser`)] : []))]),
+    }).children(typed, ...(at >= no + 52 ? ["\n", h.span.paint({ fill: lime }).children(`✓ ${video.durationInFrames.toLocaleString("en")} frames · Skia · no browser`)] : []))]),
   )
 }
 
@@ -526,11 +543,8 @@ const card = (h: Video.H, index: number, age: number, neon = false): Video.Conte
 }
 
 /** The picture of a feature as it was cut: black and white, a little darker. */
-const frozen = (h: Video.H, picture: Video.Content, amount: number): Video.Content => h.group(
-  picture,
-  h.group.blend("saturation").opacity(amount).children(h.rect.paint({ x: 0, y: 0, width, height, fill: "#808080" })),
-  h.rect.paint({ x: 0, y: 0, width, height, fill: night, opacity: 0.25 * amount }),
-)
+const frozen = (h: Video.H, picture: Video.Content, amount: number): Video.Content =>
+  h.group.grayscale(amount).brightness(1 - 0.25 * amount).children(picture)
 
 const flash = (h: Video.H, age: number): ReadonlyArray<Video.Content> =>
   age >= 0 && age < 4 ? [h.rect.paint({ x: 0, y: 0, width, height, fill: "#FFFFFF", opacity: 0.6 * (1 - age / 4) })] : []
@@ -745,23 +759,17 @@ const corten: CutDrawing = (h, age, picture) => h.group(
 
 const cuts: Record<Cut, CutDrawing> = { take, snip, clipboard, slash, blackout, butcher, price, corten }
 
-const Segment = Video.view({
-  name: "Segment",
-  props: Schema.Struct({ frame: Composition.FrameIndex, index: Schema.Int }),
-  view: (h, { frame, index }) => {
-    const segment = segments[index]
-    if (segment === undefined) return h.group()
-    const draw = bits[segment.feature]
-    if (frame < segment.bit) return h.group(draw(h, frame), hud(h, index, light[segment.feature]))
-    return cuts[segment.cut.kind](h, frame - segment.bit, draw(h, segment.bit), index)
-  },
-})
+/** A feature at a frame of its segment: playing, or being cut. */
+export const segmentPicture = (h: Video.H, frame: number, index: number): Video.Content => {
+  const segment = segments[index]
+  if (segment === undefined) return h.group()
+  const draw = bits[segment.feature]
+  if (frame < segment.bit) return h.group(draw(h, frame), hud(h, index, light[segment.feature], frame))
+  return cuts[segment.cut.kind](h, frame - segment.bit, draw(h, segment.bit), index)
+}
 
-// The cold open: a dictionary entry, and the director calling the first take.
-const Intro = Video.view({
-  name: "Intro",
-  props: Schema.Struct({ frame: Composition.FrameIndex }),
-  view: (h, { frame }) => {
+/** The cold open: a dictionary entry, and the director calling the first take. */
+export const introPicture = (h: Video.H, frame: number): Video.Content => {
     const definition = "1. a cut.".slice(0, Math.max(0, Math.floor((frame - 30) / 2.5)))
     const rise = ease((frame - 96) / 12)
     const arm = frame < intro.clap ? -28 * (1 - easeIn((frame - intro.clap + 4) / 4)) : 0
@@ -793,14 +801,10 @@ const Intro = Video.view({
       )] : []),
       ...flash(h, frame - intro.clap),
     )
-  },
-})
+}
 
-// The dictionary, complete: every cut in the film, and the last one is this library.
-const Finale = Video.view({
-  name: "Finale",
-  props: Schema.Struct({ frame: Composition.FrameIndex }),
-  view: (h, { frame }) => h.group(
+/** The dictionary, complete: every cut in the film, and the last one is this library. */
+export const finalePicture = (h: Video.H, frame: number): Video.Content => h.group(
     h.rect.paint({
       x: 0, y: 0, width, height,
       fill: { kind: "radial", center: { x: 1440, y: 560 }, radius: 1300, radiusY: 900, stops: [{ offset: 0, color: "#2C1B45" }, { offset: 1, color: night }] },
@@ -822,10 +826,28 @@ const Finale = Video.view({
       x: 150, y: 930, fontSize: 44, fill: ink, family: mono,
       box: { fill: lime, padding: { x: 30, y: 14 }, radius: 999 },
     }).children(h.span.paint({ fill: violet }).children("$ "), "bun add corte")),
-  ),
+)
+
+const Segment = Video.view({
+  name: "Segment",
+  props: Schema.Struct({ frame: Composition.FrameIndex, index: Schema.Int }),
+  view: (h, { frame, index }) => segmentPicture(h, frame, index),
 })
 
-const speakerColor: Record<string, string> = {
+const Intro = Video.view({
+  name: "Intro",
+  props: Schema.Struct({ frame: Composition.FrameIndex }),
+  view: (h, { frame }) => introPicture(h, frame),
+})
+
+const Finale = Video.view({
+  name: "Finale",
+  props: Schema.Struct({ frame: Composition.FrameIndex }),
+  view: (h, { frame }) => finalePicture(h, frame),
+})
+
+/** Who says what, by the color of the tag before their line. */
+export const speakerColor: Record<string, string> = {
   NARRATOR: lilac, DIRECTOR: orange, BALL: lime, TEXT: solar, DUCK: solar, ANNOUNCER: pink, KITTEN: lime, KOKORO: lilac, SUPERTONIC: sky, BROWSER: white,
 }
 
@@ -834,9 +856,7 @@ const Caption = Video.view({
   name: "Caption",
   props: Schema.Struct({ caption: Captions.Active }),
   view: (h, { caption }) => {
-    const match = /^([A-Z_]+): (.*)$/s.exec(caption.text)
-    const speaker = (match?.[1] ?? "").replace("_ES", "")
-    const words = match?.[2] ?? caption.text
+    const speaker = caption.speaker ?? ""
     return h.group.transform({ scale: mix(0.86, 1, back(caption.age / 7)), origin: { x: width / 2, y: 1000 } }).children(
       h.label.paint({
         x: width / 2, y: 1018, fontSize: 40, fill: white, anchor: "middle",
@@ -844,7 +864,7 @@ const Caption = Video.view({
       }).children(
         h.span.paint({ fontSize: 22, fill: ink, family: mono, box: { fill: speakerColor[speaker] ?? lilac, padding: { x: 14, y: 7 }, radius: 8 } })
           .children(speaker),
-        `  ${words}`,
+        `  ${caption.text}`,
       ),
     )
   },
@@ -853,8 +873,9 @@ const Caption = Video.view({
 // The cast: two Kokoro voices to run the show, Kitten for the small parts, Supertonic for Spanish.
 const cast: Record<Speaker, Parameters<typeof Speech.say>[1]> = {
   NARRATOR: { model: "kokoro", voice: "af_heart" },
-  DIRECTOR: { model: "kokoro", voice: "am_michael", gain: 1.1 },
-  DIRECTOR_ES: { model: "supertonic-3", voice: "M2", language: "es", gain: 1.6 },
+  // The director yells through his megaphone, in either language.
+  DIRECTOR: { model: "kokoro", voice: "am_michael", gain: 1.3, filters: Audio.megaphone },
+  DIRECTOR_ES: { model: "supertonic-3", voice: "M2", language: "es", gain: 1.8, filters: Audio.megaphone },
   BALL: { model: "kitten-nano", voice: "Kiki", speed: 1.25, gain: 1.6 },
   TEXT: { model: "kitten-nano", voice: "Kiki", speed: 1.25, gain: 1.6 },
   DUCK: { model: "kitten-nano", voice: "Bruno", speed: 1.25, gain: 1.6 },
@@ -865,33 +886,42 @@ const cast: Record<Speaker, Parameters<typeof Speech.say>[1]> = {
   BROWSER: { model: "kitten-nano", voice: "Leo", speed: 1.25, gain: 1.6 },
 }
 
-const lines = (list: ReadonlyArray<Line>) => list.map((line) =>
-  Speech.say(line.text, { ...cast[line.speaker], startFrame: line.frame, caption: `${line.speaker}: ${line.caption ?? line.text}` }))
+const lines = (list: ReadonlyArray<Line>) => list.map((line) => Speech.say(line.text, {
+  ...cast[line.speaker], startFrame: line.frame, speaker: line.speaker.replace("_ES", ""), caption: line.caption ?? line.text,
+}))
 
 const image = (file: string) => new URL(`./assets/${file}`, import.meta.url)
+
+/** Everything the film draws with: its fonts, the capybara's poses, the pictures and the dailies. */
+export const assets = {
+  fonts: { Inter: inter, [mono]: image("final-final/JetBrainsMono-Medium.ttf") },
+  defaultFont: "Inter",
+  images: {
+    orbita: image("orbita.png"), terminal: image("terminal.png"), rupture: image("rupture.png"), piloto: image("piloto.png"),
+    duck: image("cuts/duck.webp"),
+    ...Object.fromEntries(poses.map((cut) => [`director-${cut}`, image(`cuts/${cut}.webp`)])),
+  },
+  videos: { dailies: image("corten/dailies.mp4") },
+}
+
+/** Which picture draws a scene: the intro, the finale, or a feature's segment by its index. */
+export type SceneName = "intro" | "finale" | number
+
+/** The film's scenes in order, with their lines, each drawn by what `draw` makes of its name. */
+export const scenes = <R>(draw: (scene: SceneName) => R) => [
+  { name: "intro", durationInFrames: intro.durationInFrames, clips: lines(intro.lines), render: draw("intro") },
+  ...segments.map((segment, index) => ({
+    name: segment.feature, durationInFrames: segment.bit + segment.cut.frames, clips: lines(segment.lines), render: draw(index),
+  })),
+  { name: "finale", durationInFrames: finale.durationInFrames, clips: lines(finale.lines), render: draw("finale") },
+] as const
 
 export default Sequence.make({
   format: { width, height, fps },
   audio: soundtrack,
   captions: { lingerFrames: 6, draw: VideoUI.overlay(Caption, (caption) => ({ caption })) },
-  assets: {
-    fonts: { Inter: inter, [mono]: image("final-final/JetBrainsMono-Medium.ttf") },
-    defaultFont: "Inter",
-    images: {
-      orbita: image("orbita.png"), terminal: image("terminal.png"), rupture: image("rupture.png"), piloto: image("piloto.png"),
-      duck: image("cuts/duck.webp"),
-      ...Object.fromEntries(poses.map((cut) => [`director-${cut}`, image(`cuts/${cut}.webp`)])),
-    },
-    videos: { dailies: image("corten/dailies.mp4") },
-  },
-  scenes: [
-    { name: "intro", durationInFrames: intro.durationInFrames, clips: lines(intro.lines), render: VideoUI.shot(Intro, (frame) => ({ frame })) },
-    ...segments.map((segment, index) => ({
-      name: segment.feature,
-      durationInFrames: segment.bit + segment.cut.frames,
-      clips: lines(segment.lines),
-      render: VideoUI.shot(Segment, (frame) => ({ frame, index })),
-    })),
-    { name: "finale", durationInFrames: finale.durationInFrames, clips: lines(finale.lines), render: VideoUI.shot(Finale, (frame) => ({ frame })) },
-  ],
+  assets,
+  scenes: scenes((scene) => scene === "intro" ? VideoUI.shot(Intro, (frame) => ({ frame }))
+    : scene === "finale" ? VideoUI.shot(Finale, (frame) => ({ frame }))
+    : VideoUI.shot(Segment, (frame) => ({ frame, index: scene }))),
 })
