@@ -9,3 +9,4 @@ coverage/
 .DS_Store
 apps/docs/dist/
 apps/docs/src/generated/
+.claude/worktrees/
