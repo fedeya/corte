@@ -127,7 +127,7 @@ it.effect("checks every line's model, voice and language before loading anything
 it.effect("says how to install a model that isn't there", () =>
   withCache(() => Effect.gen(function* () {
     const synthesizer = yield* Speech.Synthesizer.pipe(Effect.provide(Speech.layer({ model: "kitten-nano" })))
-    expect(synthesizer.id({ text: "Hi." })).toBe("kitten-nano@84781d7/Leo/en")
+    expect(synthesizer.id({ text: "Hi." })).toBe("kitten-nano@84781d7.2/Leo/en")
     expect(synthesizer.id({ text: "Hi.", model: "kokoro", voice: "bm_george" })).toBe("kokoro@1939ad2/bm_george/en")
     const error = yield* Effect.flip(synthesizer.speak([{ text: "Hi." }]))
     expect(error.message).toBe("Kitten TTS Nano is not installed. Run `corte install speech kitten-nano` to download it once (28 MB)")
@@ -151,6 +151,37 @@ const cache = process.env["CORTE_CACHE"] ?? join(homedir(), ".cache", "corte")
 const present = (name: Speech.Model) => Option.fromNullishOr(Speech.models.find((model) => model.name === name)).pipe(
   Option.exists((model) => existsSync(join(cache, "models", `${model.name}-${model.revision.slice(0, 7)}`))),
 )
+/** How much of a mono 16-bit take has a pitch between 80 and 400 Hz, among its loud 30 ms frames. */
+const voiced = (wav: Uint8Array | undefined) => {
+  if (wav === undefined) return 0
+  const rate = new DataView(wav.buffer, wav.byteOffset, wav.byteLength).getUint32(24, true)
+  const view = new DataView(wav.buffer, wav.byteOffset + 44, wav.byteLength - 44)
+  const samples = Float32Array.from({ length: Math.floor(view.byteLength / 2) }, (_, index) => view.getInt16(index * 2, true) / 32_768)
+  const size = Math.round(0.03 * rate)
+  const [shortest, longest] = [Math.round(rate / 400), Math.round(rate / 80)]
+  let loud = 0
+  let pitched = 0
+  for (let start = 0; start + size + longest < samples.length; start += Math.round(size / 2)) {
+    let energy = 0
+    for (let index = 0; index < size; index++) energy += (samples[start + index] ?? 0) ** 2
+    if (energy / size < 1e-4) continue
+    loud++
+    let best = 0
+    for (let lag = shortest; lag < longest; lag += 2) {
+      let product = 0
+      let other = 0
+      for (let index = 0; index < size; index++) {
+        const later = samples[start + lag + index] ?? 0
+        product += (samples[start + index] ?? 0) * later
+        other += later * later
+      }
+      best = Math.max(best, product / (Math.sqrt(energy * other) || 1))
+    }
+    if (best > 0.6) pitched++
+  }
+  return loud === 0 ? 0 : pitched / loud
+}
+
 const lines: ReadonlyArray<readonly [Speech.Model, Speech.Line, Speech.Line]> = [
   ["supertonic-3", { text: "Hello." }, { text: "¡Corten!", language: "es", voice: "M1" }],
   ["kokoro", { text: "Hello.", model: "kokoro" }, { text: "Cut! That's the one.", model: "kokoro", voice: "bm_george" }],
@@ -164,6 +195,8 @@ for (const [name, first, second] of lines) {
       const [one, two] = yield* synthesizer.speak([first, second])
       const [again] = yield* synthesizer.speak([first])
       const seconds = (wav: Uint8Array | undefined) => wav === undefined ? 0 : Captions.audioSeconds(wav) ?? 0
+      // Speech has unvoiced sounds and pauses; a voice pitched all the way through is a drone.
+      expect(voiced(two)).toBeLessThan(0.95)
       expect(seconds(one)).toBeGreaterThan(0.3)
       expect(seconds(two)).toBeGreaterThan(0.5)
       expect(one?.length).toBe(again?.length)

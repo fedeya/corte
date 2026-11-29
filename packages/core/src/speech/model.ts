@@ -38,6 +38,11 @@ export interface Model {
   /** The voice and language of a line that names none. */
   readonly voice: string
   readonly language: string
+  /**
+   * Raised when corte changes how the model says a line, as a fix does: it keys the cache, so
+   * takes said the old way are said again.
+   */
+  readonly takes?: number
   /** Says the takes, in order, with the model's files in `directory`. */
   readonly speak: (directory: string, takes: ReadonlyArray<Take>) => Effect.Effect<
     ReadonlyArray<Uint8Array>,
@@ -112,8 +117,14 @@ export const run = (title: string, session: Session, feeds: Record<string, Tenso
     }),
   )
 
-/** Reads a file of the model as little-endian float32s. */
-export const floats = (bytes: Uint8Array) => new Float32Array(bytes.slice().buffer, 0, Math.floor(bytes.length / 4))
+/**
+ * Reads bytes of a model as little-endian float32s, into an array of their own. Bun reads files
+ * into Buffers, whose `slice` shares memory instead of copying, so the bytes are read one by one.
+ */
+export const floats = (bytes: Uint8Array) => {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+  return Float32Array.from({ length: Math.floor(bytes.length / 4) }, (_, index) => view.getFloat32(index * 4, true))
+}
 
 /** Long text is said a few sentences at a time: parts of at most `limit` characters where sentences allow. */
 export const chunks = (text: string, limit: number): ReadonlyArray<string> => {

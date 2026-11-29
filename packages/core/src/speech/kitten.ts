@@ -125,5 +125,7 @@ export const model: Model.Model = {
   languages: ["en"],
   voice: "Leo",
   language: "en",
+  // 2: its voices were read from the wrong bytes before, and droned instead of speaking.
+  takes: 2,
   speak,
 }

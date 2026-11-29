@@ -123,7 +123,8 @@ export const layer = (options: { readonly model?: Model } = {}): Layer.Layer<Syn
         const model = Option.getOrUndefined(Schema.decodeUnknownOption(Model)(name))
         if (model === undefined) return `unknown/${name}`
         const engine = registry[model]
-        return `${engine.name}@${engine.revision.slice(0, 7)}/${line.voice ?? engine.voice}/${line.language ?? engine.language}`
+        const takes = engine.takes === undefined ? "" : `.${engine.takes}`
+        return `${engine.name}@${engine.revision.slice(0, 7)}${takes}/${line.voice ?? engine.voice}/${line.language ?? engine.language}`
       },
       speak: (lines) => lines.length === 0
         ? Effect.succeed([])
