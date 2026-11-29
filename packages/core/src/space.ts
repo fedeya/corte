@@ -1,12 +1,14 @@
-import { Effect, FileSystem, Path, Schema } from "effect"
+import { Effect, FileSystem, Path, Schema, Stream } from "effect"
 import { Base64 } from "effect/encoding"
+import { ChildProcess, ChildProcessSpawner } from "effect/process"
+import * as Raster from "./internal/space-raster.ts"
 import * as Pixels from "./pixels.ts"
 import { Color } from "./scene.ts"
 
 // 3D as a source of pixels: meshes made in TypeScript, a world of them described per frame as
-// data, and a rasterizer with a depth buffer that draws it into a canvas, light and all. It runs
-// in TypeScript on any machine, needs no GPU, and draws the same frame the same way every time.
-// Inside a layer it's drawn at the layer's resolution, and the layer's filters apply to it.
+// data, and a rasterizer with a depth buffer that draws it into a canvas, light, shadows and all.
+// It runs in TypeScript on any machine, needs no GPU, and draws the same frame the same way every
+// time. Inside a layer it's drawn at the layer's resolution, and the layer's filters apply to it.
 
 // Meshes: vertex positions and normals, three numbers each, and three vertex indices a triangle,
 // wound counterclockwise seen from outside.
@@ -19,8 +21,14 @@ export interface Mesh {
   /** Colors of its own, three numbers from 0 to 1 a vertex, which a thing's `color` tints. */
   readonly colors?: Float32Array
   /**
+   * Texture coordinates, two numbers a vertex: `u` across a texture from its left edge, `v` down
+   * from its top, 0 to 1 across the whole of it and repeated past that. A thing with a `texture`
+   * is painted by them. Every mesh Space makes has them; files have them when they say.
+   */
+  readonly uvs?: Float32Array
+  /**
    * Draws both sides of every triangle: for meshes made elsewhere, whose triangles may face
-   * either way or leave holes to look through. Imported meshes are.
+   * either way or leave holes to look through. Imported meshes are, and so are planes.
    */
   readonly doubleSided?: boolean
 }
@@ -40,10 +48,12 @@ const normalize = (a: Vec3): Vec3 => {
 const builder = () => {
   const positions: Array<number> = []
   const normals: Array<number> = []
+  const uvs: Array<number> = []
   const triangles: Array<number> = []
-  const vertex = (point: Vec3, normal: Vec3) => {
+  const vertex = (point: Vec3, normal: Vec3, uv: readonly [number, number] = [0, 0]) => {
     positions.push(...point)
     normals.push(...normal)
+    uvs.push(...uv)
     return positions.length / 3 - 1
   }
   const point = (index: number): Vec3 => [positions[index * 3] ?? 0, positions[index * 3 + 1] ?? 0, positions[index * 3 + 2] ?? 0]
@@ -52,48 +62,124 @@ const builder = () => {
     if (outward !== undefined && dot(facing, outward) < 0) triangles.push(a, c, b)
     else triangles.push(a, b, c)
   }
-  const build = (): Mesh => ({ positions: Float32Array.from(positions), normals: Float32Array.from(normals), triangles: Uint32Array.from(triangles) })
+  const build = (): Mesh => ({
+    positions: Float32Array.from(positions),
+    normals: Float32Array.from(normals),
+    uvs: Float32Array.from(uvs),
+    triangles: Uint32Array.from(triangles),
+  })
   return { vertex, point, triangle, build, positions, normals, triangles }
 }
 
-/** A box, `width` across x, `height` up y and `depth` along z, its faces flat. */
-export const box = ({ width = 1, height = 1, depth = 1 }: {
+// A box's faces: each one's outward normal, and which ways are right and up seen from outside,
+// which its texture is laid by.
+const boxFaces: ReadonlyArray<readonly [Vec3, Vec3, Vec3]> = [
+  [[1, 0, 0], [0, 0, -1], [0, 1, 0]],
+  [[-1, 0, 0], [0, 0, 1], [0, 1, 0]],
+  [[0, 1, 0], [1, 0, 0], [0, 0, -1]],
+  [[0, -1, 0], [1, 0, 0], [0, 0, 1]],
+  [[0, 0, 1], [1, 0, 0], [0, 1, 0]],
+  [[0, 0, -1], [-1, 0, 0], [0, 1, 0]],
+]
+
+/**
+ * A box, `width` across x, `height` up y and `depth` along z. Its edges are sharp, or rounded to
+ * `radius` in `segments` steps, smooth all round: toys, bricks, soft-cornered characters. Each
+ * face shows a whole texture, upright seen from outside.
+ */
+export const box = ({ width = 1, height = 1, depth = 1, radius = 0, segments = 4 }: {
   readonly width?: number
   readonly height?: number
   readonly depth?: number
+  readonly radius?: number
+  readonly segments?: number
 } = {}): Mesh => {
   const mesh = builder()
-  const [x, y, z] = [width / 2, height / 2, depth / 2]
-  const faces: ReadonlyArray<readonly [Vec3, ReadonlyArray<Vec3>]> = [
-    [[1, 0, 0], [[x, -y, -z], [x, y, -z], [x, y, z], [x, -y, z]]],
-    [[-1, 0, 0], [[-x, -y, -z], [-x, -y, z], [-x, y, z], [-x, y, -z]]],
-    [[0, 1, 0], [[-x, y, -z], [-x, y, z], [x, y, z], [x, y, -z]]],
-    [[0, -1, 0], [[-x, -y, -z], [x, -y, -z], [x, -y, z], [-x, -y, z]]],
-    [[0, 0, 1], [[-x, -y, z], [x, -y, z], [x, y, z], [-x, y, z]]],
-    [[0, 0, -1], [[-x, -y, -z], [-x, y, -z], [x, y, -z], [x, -y, -z]]],
-  ]
-  for (const [normal, corners] of faces) {
-    const [a = 0, b = 0, c = 0, d = 0] = corners.map((corner) => mesh.vertex(corner, normal))
-    mesh.triangle(a, b, c, normal)
-    mesh.triangle(a, c, d, normal)
+  const half: Vec3 = [width / 2, height / 2, depth / 2]
+  const round = Math.max(0, Math.min(radius, ...half))
+  const steps = Math.max(1, Math.round(segments))
+  const inner: Vec3 = [half[0] - round, half[1] - round, half[2] - round]
+  const extent = (axis: Vec3) => Math.abs(axis[0]) * half[0] + Math.abs(axis[1]) * half[1] + Math.abs(axis[2]) * half[2]
+  const reach = (axis: Vec3) => Math.abs(axis[0]) * inner[0] + Math.abs(axis[1]) * inner[1] + Math.abs(axis[2]) * inner[2]
+  // Where a face's rows and columns fall: its edges, and the start of each rounded edge, with
+  // steps between that turn the rounding by even angles once pushed out to it.
+  const marks = (axis: Vec3) => {
+    const flat = reach(axis)
+    if (round === 0) return [-extent(axis), extent(axis)]
+    const bends = Array.from({ length: steps }, (_, step) => flat + round * Math.tan(((step + 1) / steps) * Math.PI / 4))
+    const all = [...bends.map((bend) => -bend).reverse(), -flat, flat, ...bends]
+    return all.filter((mark, index) => index === 0 || mark - (all[index - 1] ?? 0) > 1e-9)
+  }
+  for (const [normal, right, up] of boxFaces) {
+    const [across, upward] = [marks(right), marks(up)]
+    const [wide, tall] = [extent(right), extent(up)]
+    const distance = extent(normal)
+    const grid = upward.map((v) => across.map((u) => {
+      const flat: Vec3 = [
+        normal[0] * distance + right[0] * u + up[0] * v,
+        normal[1] * distance + right[1] * u + up[1] * v,
+        normal[2] * distance + right[2] * u + up[2] * v,
+      ]
+      const uv = [(u + wide) / (2 * wide), (tall - v) / (2 * tall)] as const
+      if (round === 0) return mesh.vertex(flat, normal, uv)
+      // Pushed out from the box inside to the rounding's distance, the way it bulges there.
+      const core: Vec3 = [
+        Math.max(-inner[0], Math.min(inner[0], flat[0])),
+        Math.max(-inner[1], Math.min(inner[1], flat[1])),
+        Math.max(-inner[2], Math.min(inner[2], flat[2])),
+      ]
+      const bulge = normalize(subtract(flat, core))
+      return mesh.vertex([core[0] + bulge[0] * round, core[1] + bulge[1] * round, core[2] + bulge[2] * round], bulge, uv)
+    }))
+    for (let row = 0; row + 1 < grid.length; row++) {
+      for (let column = 0; column + 1 < across.length; column++) {
+        const [a = 0, b = 0, c = 0, d = 0] = [grid[row]?.[column], grid[row]?.[column + 1], grid[row + 1]?.[column + 1], grid[row + 1]?.[column]]
+        mesh.triangle(a, b, c, normal)
+        mesh.triangle(a, c, d, normal)
+      }
+    }
   }
   return mesh.build()
+}
+
+/**
+ * A flat rectangle, `width` across x and `height` up y, facing +z and drawn on both sides: a
+ * card, a poster, a sprite stood up in the world, a floor laid down. Its texture shows once, or
+ * `repeat` times across and down, tiled.
+ */
+export const plane = ({ width = 1, height = 1, repeat = [1, 1] }: {
+  readonly width?: number
+  readonly height?: number
+  readonly repeat?: readonly [number, number]
+} = {}): Mesh => {
+  const mesh = builder()
+  const [x, y] = [width / 2, height / 2]
+  const [across, down] = repeat
+  const normal: Vec3 = [0, 0, 1]
+  const a = mesh.vertex([-x, -y, 0], normal, [0, down])
+  const b = mesh.vertex([x, -y, 0], normal, [across, down])
+  const c = mesh.vertex([x, y, 0], normal, [across, 0])
+  const d = mesh.vertex([-x, y, 0], normal, [0, 0])
+  mesh.triangle(a, b, c, normal)
+  mesh.triangle(a, c, d, normal)
+  return { ...mesh.build(), doubleSided: true }
 }
 
 /**
  * A solid of revolution: `profile` is its outline as `[radius, height]` points from bottom to top,
  * turned around the y axis in `segments` steps, smooth all round. Start and end at radius 0 to
  * close it; repeat a point to keep a sharp edge there, as the rim of a cup has. Chess pieces,
- * vases, bottles, columns.
+ * vases, bottles, columns. A texture wraps round it once, its top at the top.
  */
 export const lathe = ({ profile, segments = 32 }: {
   readonly profile: ReadonlyArray<readonly [number, number]>
   readonly segments?: number
 }): Mesh => {
   const mesh = builder()
-  const rings = profile.map(([radius, height]) => Array.from({ length: segments }, (_, step) => {
+  // One more step than the turn takes: the seam's two copies hold either edge of the texture.
+  const rings = profile.map(([radius, height], index) => Array.from({ length: segments + 1 }, (_, step) => {
     const angle = (step / segments) * Math.PI * 2
-    return mesh.vertex([radius * Math.cos(angle), height, radius * Math.sin(angle)], [0, 0, 0])
+    return mesh.vertex([radius * Math.cos(angle), height, radius * Math.sin(angle)], [0, 0, 0], [step / segments, 1 - index / Math.max(1, profile.length - 1)])
   }))
   // Normals: the sum of the faces around each vertex, so the surface shades smooth.
   const normals = mesh.normals
@@ -108,10 +194,18 @@ export const lathe = ({ profile, segments = 32 }: {
     const lower = rings[ring] ?? []
     const upper = rings[ring + 1] ?? []
     for (let step = 0; step < segments; step++) {
-      const next = (step + 1) % segments
-      const [a = 0, b = 0, c = 0, d = 0] = [lower[step], lower[next], upper[step], upper[next]]
+      const [a = 0, b = 0, c = 0, d = 0] = [lower[step], lower[step + 1], upper[step], upper[step + 1]]
       face(a, c, b)
       face(b, c, d)
+    }
+  }
+  // The seam's copies share their faces' sum, so it doesn't show.
+  for (const ring of rings) {
+    const [first = 0, last = 0] = [ring[0], ring[segments]]
+    for (let axis = 0; axis < 3; axis++) {
+      const sum = (normals[first * 3 + axis] ?? 0) + (normals[last * 3 + axis] ?? 0)
+      normals[first * 3 + axis] = sum
+      normals[last * 3 + axis] = sum
     }
   }
   for (let index = 0; index < normals.length; index += 3) {
@@ -179,7 +273,8 @@ const triangulate = (shape: ReadonlyArray<readonly [number, number]>): ReadonlyA
 
 /**
  * A flat shape made solid: `shape` is a simple polygon in the x-y plane, as `[x, y]` points,
- * pushed `depth` along z and centered there. Arrows, logos, a slab cut to any outline.
+ * pushed `depth` along z and centered there. Arrows, logos, a slab cut to any outline. A texture
+ * covers its front and back once, and runs round its sides.
  */
 export const extrude = ({ shape, depth = 0.2 }: {
   readonly shape: ReadonlyArray<readonly [number, number]>
@@ -193,21 +288,90 @@ export const extrude = ({ shape, depth = 0.2 }: {
   const outline = signed < 0 ? [...shape].reverse() : shape
   const mesh = builder()
   const half = depth / 2
+  const [left, right] = [Math.min(...outline.map(([x]) => x)), Math.max(...outline.map(([x]) => x))]
+  const [bottom, top] = [Math.min(...outline.map(([, y]) => y)), Math.max(...outline.map(([, y]) => y))]
+  const capUv = (x: number, y: number) => [(x - left) / Math.max(1e-9, right - left), (top - y) / Math.max(1e-9, top - bottom)] as const
   for (const [z, normal] of [[half, [0, 0, 1]], [-half, [0, 0, -1]]] as const) {
-    const indices = outline.map(([x, y]) => mesh.vertex([x, y, z], normal))
+    const indices = outline.map(([x, y]) => mesh.vertex([x, y, z], normal, capUv(x, y)))
     for (const [a, b, c] of triangulate(outline)) mesh.triangle(indices[a] ?? 0, indices[b] ?? 0, indices[c] ?? 0, normal)
   }
+  const lengths = outline.map(([x, y], index) => {
+    const [nx, ny] = outline[(index + 1) % outline.length] ?? [0, 0]
+    return Math.hypot(nx - x, ny - y)
+  })
+  const perimeter = Math.max(1e-9, lengths.reduce((sum, length) => sum + length, 0))
+  let along = 0
   outline.forEach(([x, y], index) => {
     const [nx, ny] = outline[(index + 1) % outline.length] ?? [0, 0]
     const normal = normalize([ny - y, -(nx - x), 0])
-    const a = mesh.vertex([x, y, half], normal)
-    const b = mesh.vertex([nx, ny, half], normal)
-    const c = mesh.vertex([nx, ny, -half], normal)
-    const d = mesh.vertex([x, y, -half], normal)
+    const [from, to] = [along / perimeter, (along + (lengths[index] ?? 0)) / perimeter]
+    along += lengths[index] ?? 0
+    const a = mesh.vertex([x, y, half], normal, [from, 0])
+    const b = mesh.vertex([nx, ny, half], normal, [to, 0])
+    const c = mesh.vertex([nx, ny, -half], normal, [to, 1])
+    const d = mesh.vertex([x, y, -half], normal, [from, 1])
     mesh.triangle(a, b, c, normal)
     mesh.triangle(a, c, d, normal)
   })
   return mesh.build()
+}
+
+/** A part of a combined mesh: a mesh placed, turned, sized and colored as a thing is. */
+export interface Part {
+  readonly mesh: Mesh
+  readonly position?: Vec3
+  /** Turns in degrees around x, then y, then z. */
+  readonly rotation?: Vec3
+  readonly scale?: number | Vec3
+  /** Its color, which its own colors are tinted by: white by default. */
+  readonly color?: string
+}
+
+/**
+ * Meshes put together into one, each part placed and colored: a character built from boxes, a
+ * tree from a trunk and a crown. One mesh draws as one thing, so a crowd of a thousand built from
+ * one costs a thousand things, not a thousand times its parts. Texture coordinates come along.
+ */
+export const combine = (parts: ReadonlyArray<Part>): Mesh => {
+  const positions: Array<number> = []
+  const normals: Array<number> = []
+  const colors: Array<number> = []
+  const uvs: Array<number> = []
+  const triangles: Array<number> = []
+  let doubleSided = false
+  for (const part of parts) {
+    const matrix = Raster.affine(part)
+    const { normal, mirrored } = Raster.normalsOf(matrix)
+    const m = (index: number) => matrix[index] ?? 0
+    const k = (index: number) => normal[index] ?? 0
+    const tint = Raster.channels(part.color ?? "#FFFFFF")
+    const { mesh } = part
+    const base = positions.length / 3
+    for (let index = 0; index < mesh.positions.length; index += 3) {
+      const [x, y, z] = [mesh.positions[index] ?? 0, mesh.positions[index + 1] ?? 0, mesh.positions[index + 2] ?? 0]
+      positions.push(m(0) * x + m(1) * y + m(2) * z + m(3), m(4) * x + m(5) * y + m(6) * z + m(7), m(8) * x + m(9) * y + m(10) * z + m(11))
+      const [nx, ny, nz] = [mesh.normals[index] ?? 0, mesh.normals[index + 1] ?? 0, mesh.normals[index + 2] ?? 0]
+      normals.push(...normalize([k(0) * nx + k(1) * ny + k(2) * nz, k(3) * nx + k(4) * ny + k(5) * nz, k(6) * nx + k(7) * ny + k(8) * nz]))
+      for (let channel = 0; channel < 3; channel++) colors.push((tint[channel] ?? 1) * (mesh.colors?.[index + channel] ?? 1))
+      const vertex = index / 3
+      uvs.push(mesh.uvs?.[vertex * 2] ?? 0, mesh.uvs?.[vertex * 2 + 1] ?? 0)
+    }
+    for (let index = 0; index + 2 < mesh.triangles.length; index += 3) {
+      const [a, b, c] = [base + (mesh.triangles[index] ?? 0), base + (mesh.triangles[index + 1] ?? 0), base + (mesh.triangles[index + 2] ?? 0)]
+      // A mirrored part's triangles turn the other way: turn them back.
+      if (mirrored) triangles.push(a, c, b)
+      else triangles.push(a, b, c)
+    }
+    doubleSided ||= mesh.doubleSided === true
+  }
+  return {
+    positions: Float32Array.from(positions),
+    normals: Float32Array.from(normals),
+    colors: Float32Array.from(colors),
+    uvs: Float32Array.from(uvs),
+    triangles: Uint32Array.from(triangles),
+    ...(doubleSided ? { doubleSided } : {}),
+  }
 }
 
 // Meshes made elsewhere: OBJ and glTF files, read once when their source gets ready.
@@ -240,15 +404,16 @@ const smoothNormals = (positions: ArrayLike<number>, triangles: ArrayLike<number
 
 /**
  * A mesh from the text of an OBJ file: its vertices, with colors when they have them
- * (`v x y z r g b`), its faces, split into triangles, and its normals, or smooth ones when it has
- * none. Texture coordinates and materials are left out.
+ * (`v x y z r g b`), its faces, split into triangles, its texture coordinates, and its normals,
+ * or smooth ones when it has none. Materials are left out.
  */
 export const obj = (text: string): Effect.Effect<Mesh, MeshError> => Effect.try({
   try: () => {
     const points: Array<number> = []
     const shades: Array<number> = []
     const given: Array<number> = []
-    const corners: Array<{ readonly point: number; readonly normal: number | undefined }> = []
+    const coordinates: Array<number> = []
+    const corners: Array<{ readonly point: number; readonly uv: number | undefined; readonly normal: number | undefined }> = []
     let colored = false
     const resolve = (field: string | undefined, count: number) => {
       const index = Number.parseInt(field ?? "", 10)
@@ -269,12 +434,19 @@ export const obj = (text: string): Effect.Effect<Mesh, MeshError> => Effect.try(
         shades.push(...(shade ? [r ?? 1, g ?? 1, b ?? 1] : [1, 1, 1]))
       } else if (tag === "vn") {
         given.push(values[0] ?? 0, values[1] ?? 0, values[2] ?? 0)
+      } else if (tag === "vt") {
+        // OBJ counts v up from the bottom; textures here count it down from the top.
+        coordinates.push(values[0] ?? 0, 1 - (values[1] ?? 0))
       } else if (tag === "f") {
         const refs = fields.map((field) => {
-          const [point, , normal] = field.split("/")
+          const [point, uv, normal] = field.split("/")
           const resolved = resolve(point, points.length / 3)
           if (resolved === undefined) throw new MeshError({ message: `Line ${number + 1} has a face corner without a vertex` })
-          return { point: resolved, normal: normal === undefined || normal === "" ? undefined : resolve(normal, given.length / 3) }
+          return {
+            point: resolved,
+            uv: uv === undefined || uv === "" ? undefined : resolve(uv, coordinates.length / 2),
+            normal: normal === undefined || normal === "" ? undefined : resolve(normal, given.length / 3),
+          }
         })
         const [first] = refs
         // A face of any number of corners, as a fan of triangles from its first.
@@ -289,7 +461,10 @@ export const obj = (text: string): Effect.Effect<Mesh, MeshError> => Effect.try(
     const positions = new Float32Array(corners.length * 3)
     const normals = new Float32Array(corners.length * 3)
     const colors = new Float32Array(corners.length * 3)
-    corners.forEach(({ point, normal }, index) => {
+    const uvs = new Float32Array(corners.length * 2)
+    const textured = corners.some(({ uv }) => uv !== undefined)
+    corners.forEach(({ point, uv, normal }, index) => {
+      if (uv !== undefined) uvs.set([coordinates[uv * 2] ?? 0, coordinates[uv * 2 + 1] ?? 0], index * 2)
       for (let axis = 0; axis < 3; axis++) {
         positions[index * 3 + axis] = points[point * 3 + axis] ?? 0
         colors[index * 3 + axis] = shades[point * 3 + axis] ?? 1
@@ -302,6 +477,7 @@ export const obj = (text: string): Effect.Effect<Mesh, MeshError> => Effect.try(
     return {
       positions, normals, triangles: Uint32Array.from({ length: corners.length }, (_, index) => index), doubleSided: true,
       ...(colored ? { colors } : {}),
+      ...(textured ? { uvs } : {}),
     }
   },
   catch: meshError,
@@ -415,6 +591,8 @@ const fromGltf = (document: GltfDocument, buffers: ReadonlyArray<Uint8Array>): M
   const positions: Array<number> = []
   const normals: Array<number> = []
   const colors: Array<number> = []
+  const uvs: Array<number> = []
+  let textured = false
   const triangles: Array<number> = []
   const place = (meshIndex: number, matrix: Matrix4) => {
     const mesh = document.meshes[meshIndex]
@@ -449,6 +627,9 @@ const fromGltf = (document: GltfDocument, buffers: ReadonlyArray<Uint8Array>): M
       for (let item = 0; item < position.count; item++) {
         colors.push(r * (shade?.value(item, 0) ?? 1), g * (shade?.value(item, 1) ?? 1), b * (shade?.value(item, 2) ?? 1))
       }
+      const coordinates = primitive.attributes["TEXCOORD_0"] === undefined ? undefined : read(primitive.attributes["TEXCOORD_0"])
+      textured ||= coordinates !== undefined
+      for (let item = 0; item < position.count; item++) uvs.push(coordinates?.value(item, 0) ?? 0, coordinates?.value(item, 1) ?? 0)
       for (const corner of corners) {
         if (corner < 0 || corner >= position.count) throw new MeshError({ message: `A glTF triangle names vertex ${corner}, and there are ${position.count}` })
         triangles.push(base + corner)
@@ -469,6 +650,7 @@ const fromGltf = (document: GltfDocument, buffers: ReadonlyArray<Uint8Array>): M
   return {
     positions: Float32Array.from(positions), normals: Float32Array.from(normals), colors: Float32Array.from(colors),
     triangles: Uint32Array.from(triangles), doubleSided: true,
+    ...(textured ? { uvs: Float32Array.from(uvs) } : {}),
   }
 }
 
@@ -551,10 +733,81 @@ const load = Effect.fnUntraced(function* (reference: MeshFile) {
   return reference.size === undefined ? mesh : fit(mesh, { size: reference.size })
 }, (effect) => effect.pipe(Effect.mapError((cause) => cause instanceof MeshError ? cause : new MeshError({ message: String(cause), cause }))))
 
+// Textures: pictures painted over meshes by their texture coordinates.
+
+/**
+ * A picture to paint meshes with: straight RGBA, `width` by `height`, row by row from the top.
+ * Make one in code, or read one from a file with `Space.image`. Its clear parts are holes.
+ */
+export interface Texture {
+  readonly width: number
+  readonly height: number
+  readonly rgba: Uint8Array
+  /** `smooth` blends neighboring texels, the default; `pixelated` keeps them square, for pixel art. */
+  readonly sampling?: "smooth" | "pixelated"
+}
+
+/** A picture in a file, read when its source gets ready: PNG, JPEG, WebP or GIF, decoded with FFmpeg. */
+export interface ImageFile {
+  readonly kind: "image"
+  readonly path: string | URL
+  readonly sampling?: "smooth" | "pixelated"
+}
+
+/** A texture from an image file, `pixelated` to keep its pixels square. */
+export const image = (path: string | URL, options: { readonly sampling?: "smooth" | "pixelated" } = {}): ImageFile => ({ kind: "image", path, ...options })
+
+/** A texture file couldn't be read: it's missing, or FFmpeg can't decode it. */
+export class TextureError extends Schema.TaggedError<TextureError>()("TextureError", {
+  message: Schema.String,
+  cause: Schema.optionalKey(Schema.Defect()),
+}) {}
+
+const Probe = Schema.fromJsonString(Schema.Struct({
+  streams: Schema.NonEmptyArray(Schema.Struct({ width: Schema.Int, height: Schema.Int })),
+}))
+const decodeProbe = Schema.decodeUnknownEffect(Probe)
+
+/** Reads an image file into a texture: its size from ffprobe, its pixels from FFmpeg as raw RGBA. */
+const decodeImage = Effect.fnUntraced(function* (reference: ImageFile) {
+  const path = yield* Path.Path
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
+  const file = typeof reference.path === "string" ? path.resolve(reference.path) : yield* path.fromFileUrl(reference.path)
+  const failed = (message: string) => (cause: unknown) => new TextureError({ message, cause })
+  const probed = yield* spawner.string(ChildProcess.make("ffprobe", [
+    "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height", "-of", "json", file,
+  ])).pipe(
+    Effect.mapError(failed(`Cannot run ffprobe on ${file}. Install FFmpeg and make it available on PATH.`)),
+    Effect.flatMap(decodeProbe),
+    Effect.mapError((cause) => cause instanceof TextureError ? cause : failed(`Cannot read the size of ${file}`)(cause)),
+  )
+  const [{ width, height }] = probed.streams
+  const bytes = yield* Effect.scoped(Effect.gen(function* () {
+    const handle = yield* spawner.spawn(ChildProcess.make("ffmpeg", [
+      "-v", "error", "-nostdin", "-i", file, "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgba", "-",
+    ]))
+    const [chunks, code] = yield* Effect.all([Stream.runCollect(handle.stdout), handle.exitCode], { concurrency: 2 })
+    if (code !== 0) return yield* new TextureError({ message: `FFmpeg exited with code ${code} decoding ${file}` })
+    const joined = new Uint8Array(chunks.reduce((sum, chunk) => sum + chunk.length, 0))
+    let offset = 0
+    for (const chunk of chunks) {
+      joined.set(chunk, offset)
+      offset += chunk.length
+    }
+    return joined
+  })).pipe(Effect.mapError((cause) => cause instanceof TextureError ? cause : failed(`Cannot decode ${file} with FFmpeg`)(cause)))
+  if (bytes.length !== width * height * 4) {
+    return yield* new TextureError({ message: `${file} decoded to ${bytes.length} bytes; expected ${width * height * 4}` })
+  }
+  const texture: Texture = { width, height, rgba: bytes, ...(reference.sampling === undefined ? {} : { sampling: reference.sampling }) }
+  return texture
+})
+
 // The world: a camera, a light and the things in it, as data a frame holds.
 
 const Vector = Schema.Tuple([Schema.Finite, Schema.Finite, Schema.Finite])
 const Positive = Schema.Finite.check(Schema.isGreaterThan(0))
+const NonNegative = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0))
 const Share = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }))
 
 /**
@@ -572,65 +825,118 @@ export const Camera = Schema.Struct({
     Schema.Struct({ kind: Schema.Literal("orthographic"), height: Positive }),
     Schema.Struct({ kind: Schema.Literal("perspective"), fov: Schema.Finite.check(Schema.isBetween({ minimum: 1, maximum: 179 })) }),
   ]),
+  /**
+   * Depth of field: what's `distance` in front of the camera is sharp, the target's distance by
+   * default, and the rest blurs the farther it is from there. `blur` is how wide the blur of
+   * something infinitely far away is, as a share of the picture's height: 0.01 is a soft
+   * background, 0.03 a portrait's. Things nearer than the focus blur faster.
+   */
+  focus: Schema.optionalKey(Schema.Struct({ distance: Schema.optionalKey(Positive), blur: Positive })),
 })
 export type Camera = typeof Camera.Type
 
-/** Light from one direction, the way the sun's comes, plus `ambient` light from everywhere. */
+/**
+ * Light from one direction, the way the sun's comes, plus `ambient` light from everywhere: from
+ * the `sky` above and the `ground` below, which can each be colored.
+ */
 export const Light = Schema.Struct({
   /** Where the light comes from, as a direction from the world toward it. */
   direction: Vector,
   /** The share of light every surface gets whichever way it faces: 0.3 by default. */
   ambient: Schema.optionalKey(Share),
+  /** The sunlight's color: white by default. */
+  color: Schema.optionalKey(Color),
+  /** The color of the ambient light that comes from above: white by default. */
+  sky: Schema.optionalKey(Color),
+  /** The color of the ambient light that comes from below: the sky's by default. */
+  ground: Schema.optionalKey(Color),
+  /**
+   * Things cast shadows where they block the sunlight. `softness` is how far a shadow's edge
+   * spreads, in world units: 0.05 by default, 0 for a hard edge.
+   */
+  shadow: Schema.optionalKey(Schema.Struct({ softness: Schema.optionalKey(NonNegative) })),
 })
 export type Light = typeof Light.Type
 
-/** One thing in the world: a mesh by name, placed, turned, sized and colored. */
-export const Thing = Schema.Struct({
-  mesh: Schema.NonEmptyString,
+const placed = {
   position: Schema.optionalKey(Vector),
   /** Turns in degrees around x, then y, then z. */
   rotation: Schema.optionalKey(Vector),
   /** One factor for every axis, or one each. */
   scale: Schema.optionalKey(Schema.Union([Schema.Finite, Vector])),
+}
+
+/** One thing in the world: a mesh by name, placed, turned, sized and colored. */
+export const Thing = Schema.Struct({
+  mesh: Schema.NonEmptyString,
+  ...placed,
   color: Color,
+  /** A texture by name, painted over the mesh by its texture coordinates and tinted by `color`. */
+  texture: Schema.optionalKey(Schema.NonEmptyString),
+  /** Whether it casts a shadow when the light casts them: true by default. A floor needn't. */
+  shadow: Schema.optionalKey(Schema.Boolean),
 })
 export type Thing = typeof Thing.Type
+
+/**
+ * Things placed together: moved, turned and sized as one, each inside it placed relative to it.
+ * A character whose arms swing from its shoulders is a group of a body and two arms, each arm a
+ * group turned at the shoulder.
+ */
+export interface Group {
+  readonly things: ReadonlyArray<Thing | Group>
+  readonly position?: Vec3
+  readonly rotation?: Vec3
+  readonly scale?: number | Vec3
+}
+
+export const Group: Schema.Codec<Group> = Schema.Struct({
+  things: Schema.Array(Schema.Union([Thing, Schema.suspend((): Schema.Codec<Group> => Group)])),
+  ...placed,
+})
 
 /** What a 3D source draws each frame. */
 export const World = Schema.Struct({
   camera: Camera,
   light: Schema.optionalKey(Light),
-  things: Schema.Array(Thing),
+  things: Schema.Array(Schema.Union([Thing, Group])),
   /** Paints what no thing covers; clear by default. */
   background: Schema.optionalKey(Color),
   /** Draws each pixel from this many samples a side and averages them, for smooth edges: 1 by default. */
   samples: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 4 }))),
+  /**
+   * Things fade into `color` with distance from the camera: not at all up to `near`, wholly past
+   * `far`. Make the background the same color and the world goes on into a haze.
+   */
+  fog: Schema.optionalKey(Schema.Struct({ color: Color, near: NonNegative, far: Positive }).check(
+    Schema.makeFilter((fog) => fog.far > fog.near || "Fog's far must be beyond its near"),
+  )),
+  /**
+   * Ambient occlusion: surfaces darken where other things crowd them, within `radius` world
+   * units: in corners, under arms, where a thing stands on the ground. `strength` is how much,
+   * 1 by default.
+   */
+  occlusion: Schema.optionalKey(Schema.Struct({ radius: Positive, strength: Schema.optionalKey(Share) })),
 })
 export type World = typeof World.Type
 
-// The camera's view: where it is, which way is right, up and forward, and how it projects.
+/** A world seen at several moments, averaged into one picture: what moves blurs along its path. */
+export const Exposures = Schema.Struct({ exposures: Schema.NonEmptyArray(World) })
+export type Exposures = typeof Exposures.Type
 
-interface View {
-  readonly eye: Vec3
-  readonly right: Vec3
-  readonly up: Vec3
-  readonly forward: Vec3
-  readonly perspective: boolean
-  /** Pixels a world unit (orthographic), or the focal length in pixels (perspective), per pixel of height. */
-  readonly scale: number
-}
-
-const viewOf = (camera: Camera): View => {
-  const eye = camera.position
-  const forward = normalize(subtract(camera.target ?? [0, 0, 0], eye))
-  const wanted = camera.up ?? [0, 1, 0]
-  // Looking straight along `up` leaves no right: take another up.
-  const across = cross(forward, wanted)
-  const right = normalize(Math.hypot(...across) < 1e-9 ? cross(forward, [0, 0, -1]) : across)
-  const up = cross(right, forward)
-  return camera.projection.kind === "orthographic"
-    ? { eye, right, up, forward, perspective: false, scale: 1 / camera.projection.height }
-    : { eye, right, up, forward, perspective: true, scale: 0.5 / Math.tan((camera.projection.fov * Math.PI / 180) / 2) }
+/**
+ * Motion blur: the world as a camera sees it with its shutter open for `open` of a frame, half by
+ * default. `world` is asked for the world at `samples` moments, 8 by default, each as an offset in
+ * frames from the frame's own moment, from `-open / 2` to `open / 2`; the source averages them.
+ *
+ * ```ts
+ * Hero.paint(Space.shutter({ samples: 8 }, (offset) => worldAt(frame + offset)), box)
+ * ```
+ */
+export const shutter = ({ samples = 8, open = 0.5 }: { readonly samples?: number; readonly open?: number }, world: (offset: number) => World): Exposures => {
+  const count = Math.max(1, Math.round(samples))
+  const at = (index: number) => world(open * ((index + 0.5) / count - 0.5))
+  return { exposures: [at(0), ...Array.from({ length: count - 1 }, (_, index) => at(index + 1))] }
 }
 
 /**
@@ -644,7 +950,7 @@ export const project = (camera: Camera, box: {
   readonly width: number
   readonly height: number
 }, point: readonly [number, number, number]): { readonly x: number; readonly y: number; readonly depth: number } | undefined => {
-  const view = viewOf(camera)
+  const view = Raster.viewOf(camera)
   const relative = subtract(point, view.eye)
   const [vx, vy, vz] = [dot(relative, view.right), dot(relative, view.up), dot(relative, view.forward)]
   if (view.perspective && vz <= 1e-6) return undefined
@@ -652,183 +958,39 @@ export const project = (camera: Camera, box: {
   return { x: box.x + box.width / 2 + vx * factor, y: box.y + box.height / 2 - vy * factor, depth: vz }
 }
 
-const channels = (color: string): Vec3 => [
-  Number.parseInt(color.slice(1, 3), 16) / 255,
-  Number.parseInt(color.slice(3, 5), 16) / 255,
-  Number.parseInt(color.slice(5, 7), 16) / 255,
-]
-
-const radians = (degrees: number) => degrees * Math.PI / 180
-
-/** A thing's map from its mesh to the world: scaled, turned around x, y, then z, and moved. */
-const placement = (thing: Thing) => {
-  const [sx, sy, sz] = typeof thing.scale === "number" ? [thing.scale, thing.scale, thing.scale] : thing.scale ?? [1, 1, 1]
-  const [rx, ry, rz] = (thing.rotation ?? [0, 0, 0]).map(radians)
-  const [cx, sxr] = [Math.cos(rx ?? 0), Math.sin(rx ?? 0)]
-  const [cy, syr] = [Math.cos(ry ?? 0), Math.sin(ry ?? 0)]
-  const [cz, szr] = [Math.cos(rz ?? 0), Math.sin(rz ?? 0)]
-  // Rz · Ry · Rx, row by row.
-  const turn = [
-    cz * cy, cz * syr * sxr - szr * cx, cz * syr * cx + szr * sxr,
-    szr * cy, szr * syr * sxr + cz * cx, szr * syr * cx - cz * sxr,
-    -syr, cy * sxr, cy * cx,
-  ]
-  const [px, py, pz] = thing.position ?? [0, 0, 0]
-  const row = (index: number) => turn[index] ?? 0
-  return {
-    point: (x: number, y: number, z: number): Vec3 => {
-      const [ax, ay, az] = [x * sx, y * sy, z * sz]
-      return [row(0) * ax + row(1) * ay + row(2) * az + px, row(3) * ax + row(4) * ay + row(5) * az + py, row(6) * ax + row(7) * ay + row(8) * az + pz]
-    },
-    // Normals take the inverse of the scale, so a squashed sphere still shades right.
-    normal: (x: number, y: number, z: number): Vec3 => {
-      const [ax, ay, az] = [sx === 0 ? 0 : x / sx, sy === 0 ? 0 : y / sy, sz === 0 ? 0 : z / sz]
-      return normalize([row(0) * ax + row(1) * ay + row(2) * az, row(3) * ax + row(4) * ay + row(5) * az, row(6) * ax + row(7) * ay + row(8) * az])
-    },
-  }
-}
-
-/** Draws a world into a canvas: every thing's triangles, nearest in front, lit per pixel. */
-const draw = (canvas: Pixels.Canvas, world: World, meshes: Readonly<Record<string, Mesh>>) => {
-  const samples = world.samples ?? 1
-  const width = canvas.width * samples
-  const height = canvas.height * samples
-  const view = viewOf(world.camera)
-  const light = normalize(world.light?.direction ?? [-1, 2, 1.5])
-  const ambient = world.light?.ambient ?? 0.3
-  const depth = new Float32Array(width * height).fill(Number.POSITIVE_INFINITY)
-  const color = new Float32Array(width * height * 3)
-  const factor = view.scale * height
-  for (const thing of world.things) {
-    const mesh = meshes[thing.mesh]
-    if (mesh === undefined) throw new Error(`No mesh is named "${thing.mesh}"; there are ${Object.keys(meshes).join(", ")}`)
-    const place = placement(thing)
-    const tint = channels(thing.color)
-    const own = mesh.colors
-    const count = mesh.positions.length / 3
-    const worldPoints = new Float32Array(count * 3)
-    const screen = new Float32Array(count * 3)
-    const normals = new Float32Array(count * 3)
-    for (let index = 0; index < count; index++) {
-      const p = place.point(mesh.positions[index * 3] ?? 0, mesh.positions[index * 3 + 1] ?? 0, mesh.positions[index * 3 + 2] ?? 0)
-      const n = place.normal(mesh.normals[index * 3] ?? 0, mesh.normals[index * 3 + 1] ?? 0, mesh.normals[index * 3 + 2] ?? 0)
-      worldPoints.set(p, index * 3)
-      normals.set(n, index * 3)
-      const relative = subtract(p, view.eye)
-      const [vx, vy, vz] = [dot(relative, view.right), dot(relative, view.up), dot(relative, view.forward)]
-      const scale = view.perspective ? (vz > 1e-6 ? factor / vz : Number.NaN) : factor
-      screen[index * 3] = width / 2 + vx * scale
-      screen[index * 3 + 1] = height / 2 - vy * scale
-      screen[index * 3 + 2] = vz
-    }
-    const at = (array: Float32Array, index: number, axis: number) => array[index * 3 + axis] ?? 0
-    for (let triangle = 0; triangle < mesh.triangles.length; triangle += 3) {
-      const i0 = mesh.triangles[triangle] ?? 0
-      const i1 = mesh.triangles[triangle + 1] ?? 0
-      const i2 = mesh.triangles[triangle + 2] ?? 0
-      const [x0, y0, z0] = [at(screen, i0, 0), at(screen, i0, 1), at(screen, i0, 2)]
-      const [x1, y1, z1] = [at(screen, i1, 0), at(screen, i1, 1), at(screen, i1, 2)]
-      const [x2, y2, z2] = [at(screen, i2, 0), at(screen, i2, 1), at(screen, i2, 2)]
-      if (!Number.isFinite(x0 + x1 + x2)) continue
-      // Faces turned away from the camera are behind the ones turned toward it: skip them.
-      const w0: Vec3 = [at(worldPoints, i0, 0), at(worldPoints, i0, 1), at(worldPoints, i0, 2)]
-      const facing = cross(subtract([at(worldPoints, i1, 0), at(worldPoints, i1, 1), at(worldPoints, i1, 2)], w0),
-        subtract([at(worldPoints, i2, 0), at(worldPoints, i2, 1), at(worldPoints, i2, 2)], w0))
-      const toward = view.perspective ? subtract(view.eye, w0) : [-view.forward[0], -view.forward[1], -view.forward[2]] as const
-      // A mesh drawn on both sides lights a face turned away by its other side.
-      const away = dot(facing, toward) <= 0
-      if (away && mesh.doubleSided !== true) continue
-      const side = away ? -1 : 1
-      const area = (x1 - x0) * (y2 - y0) - (y1 - y0) * (x2 - x0)
-      if (area === 0) continue
-      const left = Math.max(0, Math.floor(Math.min(x0, x1, x2)))
-      const right = Math.min(width - 1, Math.ceil(Math.max(x0, x1, x2)))
-      const top = Math.max(0, Math.floor(Math.min(y0, y1, y2)))
-      const bottom = Math.min(height - 1, Math.ceil(Math.max(y0, y1, y2)))
-      // Perspective interpolates by the reciprocal of depth; orthographic, straight.
-      const [q0, q1, q2] = view.perspective ? [1 / z0, 1 / z1, 1 / z2] : [1, 1, 1]
-      for (let y = top; y <= bottom; y++) {
-        const py = y + 0.5
-        for (let x = left; x <= right; x++) {
-          const px = x + 0.5
-          const b0 = ((x1 - px) * (y2 - py) - (y1 - py) * (x2 - px)) / area
-          const b1 = ((x2 - px) * (y0 - py) - (y2 - py) * (x0 - px)) / area
-          const b2 = 1 - b0 - b1
-          if (b0 < 0 || b1 < 0 || b2 < 0) continue
-          const weight = b0 * q0 + b1 * q1 + b2 * q2
-          const z = view.perspective ? 1 / weight : b0 * z0 + b1 * z1 + b2 * z2
-          const pixel = y * width + x
-          if (z >= (depth[pixel] ?? Number.POSITIVE_INFINITY) || z <= 0 && view.perspective) continue
-          depth[pixel] = z
-          const [c0, c1, c2] = [b0 * q0 / weight, b1 * q1 / weight, b2 * q2 / weight]
-          const normal = normalize([
-            side * (c0 * at(normals, i0, 0) + c1 * at(normals, i1, 0) + c2 * at(normals, i2, 0)),
-            side * (c0 * at(normals, i0, 1) + c1 * at(normals, i1, 1) + c2 * at(normals, i2, 1)),
-            side * (c0 * at(normals, i0, 2) + c1 * at(normals, i1, 2) + c2 * at(normals, i2, 2)),
-          ])
-          const shade = ambient + (1 - ambient) * Math.max(0, dot(normal, light))
-          for (let channel = 0; channel < 3; channel++) {
-            const vertex = own === undefined ? 1
-              : c0 * (own[i0 * 3 + channel] ?? 1) + c1 * (own[i1 * 3 + channel] ?? 1) + c2 * (own[i2 * 3 + channel] ?? 1)
-            color[pixel * 3 + channel] = (tint[channel] ?? 1) * vertex * shade
-          }
-        }
-      }
-    }
-  }
-  // Averages each pixel's samples, and the share of them a thing covers is its alpha.
-  const background = world.background === undefined ? undefined : channels(world.background)
-  const area = samples * samples
-  for (let y = 0; y < canvas.height; y++) {
-    for (let x = 0; x < canvas.width; x++) {
-      let [r, g, b, covered] = [0, 0, 0, 0]
-      for (let dy = 0; dy < samples; dy++) {
-        for (let dx = 0; dx < samples; dx++) {
-          const pixel = (y * samples + dy) * width + x * samples + dx
-          if ((depth[pixel] ?? Number.POSITIVE_INFINITY) === Number.POSITIVE_INFINITY) {
-            if (background === undefined) continue
-            r += background[0]
-            g += background[1]
-            b += background[2]
-          } else {
-            r += color[pixel * 3] ?? 0
-            g += color[pixel * 3 + 1] ?? 0
-            b += color[pixel * 3 + 2] ?? 0
-          }
-          covered++
-        }
-      }
-      if (covered === 0) continue
-      const out = (y * canvas.width + x) * 4
-      canvas.rgba[out] = Math.round(255 * Math.min(1, r / covered))
-      canvas.rgba[out + 1] = Math.round(255 * Math.min(1, g / covered))
-      canvas.rgba[out + 2] = Math.round(255 * Math.min(1, b / covered))
-      canvas.rgba[out + 3] = Math.round(255 * covered / area)
-    }
-  }
-}
-
 /**
  * A source of pixels that draws a 3D world of these meshes, by name: made in TypeScript, or read
- * from files with `Space.file` when the composition's assets load. Declare it in the
- * composition's `assets.sources` and show a world with `h.pixels.paint(source.paint(world, box))`.
+ * from files with `Space.file` when the composition's assets load, and textures to paint them
+ * with, made in code or read with `Space.image`. Declare it in the composition's
+ * `assets.sources` and show a world with `h.pixels.paint(source.paint(world, box))`; give it
+ * `Space.shutter`'s exposures instead for motion blur.
  *
  * ```ts
  * const Table = Space.source("table", {
  *   meshes: { top: Space.box({ width: 4, height: 0.2, depth: 4 }), cow: Space.file(new URL("./spot.obj", import.meta.url), { size: 1 }) },
+ *   textures: { wood: Space.image(new URL("./wood.jpg", import.meta.url)) },
  * })
- * h.pixels.paint(Table.paint({ camera, things: [{ mesh: "top", color: "#C9B79C" }] }, { x: 0, y: 0, width: 1920, height: 1080 }))
+ * h.pixels.paint(Table.paint({ camera, things: [{ mesh: "top", color: "#FFFFFF", texture: "wood" }] }, { x: 0, y: 0, width: 1920, height: 1080 }))
  * ```
  */
-export const source = (name: string, { meshes }: { readonly meshes: Readonly<Record<string, Mesh | MeshFile>> }): Pixels.Source<World> =>
+export const source = (name: string, { meshes, textures = {} }: {
+  readonly meshes: Readonly<Record<string, Mesh | MeshFile>>
+  readonly textures?: Readonly<Record<string, Texture | ImageFile>>
+}): Pixels.Source<World | Exposures> =>
   Pixels.source(name, {
-    params: World,
+    params: Schema.Union([World, Exposures]),
     prepare: Effect.gen(function* () {
       const loaded: Record<string, Mesh> = {}
       for (const [key, mesh] of Object.entries(meshes)) {
         loaded[key] = "kind" in mesh ? yield* load(mesh).pipe(Effect.mapError((cause) =>
           new Pixels.SourceFailed({ source: name, message: `Cannot load the mesh "${key}": ${cause.message}`, cause }))) : mesh
       }
-      return (canvas: Pixels.Canvas, world: World) => draw(canvas, world, loaded)
+      const pictures: Record<string, Texture> = {}
+      for (const [key, texture] of Object.entries(textures)) {
+        pictures[key] = "kind" in texture ? yield* decodeImage(texture).pipe(Effect.mapError((cause) =>
+          new Pixels.SourceFailed({ source: name, message: `Cannot load the texture "${key}": ${cause.message}`, cause }))) : texture
+      }
+      const memory = Raster.scratch()
+      return (canvas: Pixels.Canvas, shot: World | Exposures) => Raster.draw(canvas, shot, loaded, pictures, memory)
     }),
   })

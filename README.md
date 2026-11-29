@@ -56,9 +56,11 @@ The [docs site](apps/docs) has the guides and the API reference.
 - **Media**: PNG, JPEG, WebP and GIF images, and video clips decoded with FFmpeg, scaled smoothly
   or pixelated.
 - **Pixels and 3D**: sources that draw pixels from code, as pure functions of their params, and 3D
-  worlds drawn by one of them: boxes, spheres, lathed and extruded meshes, models read from OBJ,
-  glTF and GLB files, an orthographic or perspective camera, a light, a depth buffer, all in
-  TypeScript, and `Space.project` for labels that follow 3D things.
+  worlds drawn by one of them: boxes sharp or rounded, planes, spheres, lathed and extruded meshes,
+  parts combined into one, models read from OBJ, glTF and GLB files, nested groups, textures made
+  in code or read from images, an orthographic or perspective camera with focus, sunlight that
+  casts soft shadows, sky light, ambient occlusion, fog and motion blur, all in TypeScript, and
+  `Space.project` for labels that follow 3D things.
 - **Animation**: easing, interpolation, physical springs, keyframes, staggers, typewriter text,
   and random numbers and smooth noise that are the same on every render.
   Values that animation pushes past their range are clamped, not rejected.
