@@ -1,12 +1,12 @@
 import type { Spec } from "corte/Composition"
 
-// Every Cut: eight features, and each one is cut off, every time by a different kind of cut,
+// Every Cut: nine features, and each one is cut off, every time by a different kind of cut,
 // since in Spanish "corte" is all of them. 30 fps; the music is 120 BPM, a beat every 15 frames.
 
 export const fps = 30
 
 // The director is a capybara, and at the very end he turns out to speak Spanish.
-export const Speakers = ["NARRATOR", "DIRECTOR", "DIRECTOR_ES", "BALL", "TEXT", "DUCK", "ANNOUNCER", "KITTEN", "KOKORO", "SUPERTONIC", "BROWSER"] as const
+export const Speakers = ["NARRATOR", "DIRECTOR", "DIRECTOR_ES", "BALL", "TEXT", "DUCK", "ANNOUNCER", "KITTEN", "KOKORO", "SUPERTONIC", "PIXEL", "BROWSER"] as const
 export type Speaker = typeof Speakers[number]
 
 /**
@@ -29,8 +29,8 @@ export interface Line {
   readonly language?: string
 }
 
-export type Feature = "frames" | "text" | "effects" | "motion" | "media" | "sound" | "voices" | "render"
-export type Cut = "take" | "snip" | "clipboard" | "slash" | "blackout" | "butcher" | "price" | "corten"
+export type Feature = "frames" | "text" | "effects" | "motion" | "media" | "sound" | "voices" | "layers" | "render"
+export type Cut = "take" | "snip" | "clipboard" | "slash" | "blackout" | "butcher" | "price" | "court" | "corten"
 
 /**
  * A feature shown for `bit` frames, then cut: the cut takes `cut.frames`, and its card shows from
@@ -136,6 +136,20 @@ export const segments: ReadonlyArray<Segment> = [
       { speaker: "SUPERTONIC", text: "Ciao!", at: "hallo", offset: 10, language: "it", speed: 1.5, id: "ciao" },
       { speaker: "SUPERTONIC", text: "こんにちは！", at: "ciao", offset: 10, language: "ja", speed: 1.6, caption: "Konnichiwa!", id: "konnichiwa" },
       { speaker: "DIRECTOR", text: "Cut! We'll call you.", frame: 258 },
+    ],
+  },
+  {
+    // The security camera caught someone at the stage door. "Enhance." And every time, it gets worse.
+    feature: "layers", title: "Layers", bit: 298, cut: { kind: "court", frames: 62, card: 28 },
+    definition: "a court of law. Order!",
+    cues: ["layers", "enhance-1", "enhance-2", "enhance-3", "one-pixel"],
+    lines: [
+      { speaker: "NARRATOR", text: "Layers: anything, drawn to pixels of its own.", frame: 6, id: "layers" },
+      { speaker: "DIRECTOR", text: "Enhance.", after: "layers", gap: 8, id: "enhance-1" },
+      { speaker: "DIRECTOR", text: "Enhance!", after: "enhance-1", gap: 20, id: "enhance-2" },
+      { speaker: "DIRECTOR", text: "Enhance!!", after: "enhance-2", gap: 20, caption: "ENHANCE!!", id: "enhance-3" },
+      { speaker: "PIXEL", text: "It's one pixel.", after: "enhance-3", gap: 26, id: "one-pixel" },
+      { speaker: "DIRECTOR", text: "Order! Order in the cut!", frame: 298 },
     ],
   },
   {

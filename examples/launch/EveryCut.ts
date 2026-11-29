@@ -52,7 +52,7 @@ const asset = {
   dailies: AssetId.make("dailies"),
   duck: AssetId.make("duck"),
 }
-const poses: ReadonlyArray<Cut> = ["take", "snip", "clipboard", "slash", "blackout", "butcher", "price", "corten"]
+const poses: ReadonlyArray<Cut> = ["take", "snip", "clipboard", "slash", "blackout", "butcher", "price", "court", "corten"]
 const pose = (cut: Cut) => AssetId.make(`director-${cut}`)
 
 const solid = (h: Video.H, fill: string) => h.rect.paint({ x: 0, y: 0, width, height, fill })
@@ -92,12 +92,12 @@ const hud = (h: Video.H, index: number, light: boolean, at: number): Video.Conte
       h.rect.paint({ x: 0, y: 430, width, height: 6, fill: red }),
       h.rect.paint({ x: 0, y: 614, width, height: 6, fill: red }),
       h.label.paint({ x: width / 2, y: 557, fontSize: 88, fill: white, anchor: "middle" }).children(
-        h.span.paint({ fontSize: 40, fill: white, family: mono, box: { fill: red, padding: { x: 14, y: 8 }, radius: 8 } }).children(`${index + 1}/8`),
+        h.span.paint({ fontSize: 40, fill: white, family: mono, box: { fill: red, padding: { x: 14, y: 8 }, radius: 8 } }).children(`${index + 1}/${segments.length}`),
         `  ${title}`,
       ),
     )] : []),
     h.label.paint({ x: 72, y: 92, fontSize: 24, fill: light ? ink : white, family: mono, letterSpacing: 3, opacity: 0.9 * ease((at - 18) / 6) }).children(
-      h.span.paint({ fill: white, box: { fill: red, padding: { x: 10, y: 5 }, radius: 6 } }).children(`${index + 1}/8`),
+      h.span.paint({ fill: white, box: { fill: red, padding: { x: 10, y: 5 }, radius: 6 } }).children(`${index + 1}/${segments.length}`),
       `  ${title}`,
     ),
   )
@@ -603,7 +603,110 @@ const voices = (h: Video.H, at: number, cue: Moments): Video.Content => {
   )
 }
 
-// 8. Native rendering: a browser, definitely not a browser, tries to get on stage, and gets the hook.
+// 8. Layers: the security camera caught someone at the stage door. "Enhance." Each time, the
+// picture is drawn to fewer pixels of its own, until the suspect is one pixel, and it talks.
+const gameBoy = ["#0F380F", "#306230", "#8BAC0F", "#9BBC0F"] as const
+
+/** Where the suspect's face is: tiptoeing toward the door the whole time. */
+const suspect = (at: number) => ({ x: mix(560, 1010, clamp(at / 240)), y: 560 - Math.abs(Math.sin(at * 0.25)) * 10 })
+
+/** The stage door at night, as the security camera sees it. */
+const stageDoor = (h: Video.H, at: number): Video.Content => {
+  const face = suspect(at)
+  return h.group(
+    h.rect.paint({ x: 0, y: 0, width, height, fill: "#2A3033" }),
+    // Brick by brick, every other row half a brick along.
+    ...Array.from({ length: 15 }, (_, row) => Array.from({ length: 17 }, (_, column) => h.rect.paint({
+      x: column * 120 - (row % 2) * 60, y: row * 52, width: 112, height: 46, radius: 3,
+      fill: (row * 7 + column * 3) % 5 === 0 ? "#4E535A" : "#41464C",
+    }))).flat(),
+    h.rect.paint({ x: 0, y: 770, width, height: 310, fill: "#1C2023" }),
+    h.rect.paint({ x: 0, y: 766, width, height: 8, fill: "#5A6066" }),
+    h.ellipse.paint({
+      cx: 1430, cy: 200, rx: 340, ry: 260,
+      fill: { kind: "radial", center: { x: 1430, y: 200 }, radius: 340, radiusY: 260, stops: [{ offset: 0, color: "#FFF3C4", opacity: 0.45 }, { offset: 1, color: "#FFF3C4", opacity: 0 }] },
+    }),
+    h.rect.paint({ x: 1400, y: 176, width: 60, height: 26, radius: 8, fill: "#FFF6D8" }),
+    h.rect.paint({ x: 1280, y: 330, width: 300, height: 440, radius: 6, fill: "#23272C", stroke: { color: "#8C9399", width: 6 } }),
+    h.ellipse.paint({ cx: 1540, cy: 560, rx: 12, ry: 12, fill: "#C9CED2" }),
+    h.label.paint({ x: 1430, y: 290, fontSize: 40, fill: ink, family: mono, anchor: "middle", box: { fill: "#E8E3D3", padding: { x: 16, y: 6 }, radius: 6 } })
+      .children("STAGE DOOR"),
+    h.rect.paint({ x: 220, y: 610, width: 150, height: 170, radius: 10, fill: "#59606A", stroke: { color: "#2E3238", width: 5 } }),
+    h.rect.paint({ x: 206, y: 596, width: 178, height: 26, radius: 8, fill: "#6B737D", stroke: { color: "#2E3238", width: 5 } }),
+    browser(h, face.x, face.y, { scale: 0.55, legs: true, disguise: true, look: { x: 1, y: -0.2 } }),
+  )
+}
+
+const layers = (h: Video.H, at: number, cue: Moments): Video.Content => {
+  // Each "Enhance" is done the moment it's said: the picture gets closer, and worse.
+  const done = [cue("enhance-1").end + 7, cue("enhance-2").end + 7, cue("enhance-3").end + 7] as const
+  const [first, second, third] = done
+  const stage = at < first ? 0 : at < second ? 1 : at < third ? 2 : 3
+  // The tape stops for the last look.
+  const still = Math.min(at, third)
+  const face = suspect(still)
+  const levels = [1, 2.4, 5.2, 5.2]
+  const zoom = stage === 0 ? 1 : mix(levels[stage - 1] ?? 1, levels[stage] ?? 1, ease((at - (done[stage - 1] ?? 0)) / 8))
+  const toward = clamp(zoom - 1)
+  const inner = h.group.translateBy({ x: (960 - face.x) * toward + 3 * Animation.noise(still / 3, 5), y: (470 - face.y) * toward })
+    .transform({ scale: zoom, origin: face })
+    .children(h.group.saturate(0.35).children(stageDoor(h, still)))
+  const grain = (amount: number) => ({ kind: "grain" as const, amount, seed: Math.floor(still) })
+  const layer = stage === 0 ? h.layer.resolution(1 / 3).filters(grain(0.14))
+    : stage === 1 ? h.layer.resolution(1 / 14).pixelated().filters(grain(0.08))
+    : h.layer.resolution(1 / 40).pixelated().filters({ kind: "dither", palette: gameBoy })
+  // The last time, the camera goes into one of the layer's own pixels, 40 across: the one in its
+  // right pupil, dark among lighter ones.
+  const dive = stage === 3 ? easeInOut((at - third) / 14) : 0
+  const pixel = { x: 1100, y: 460 }
+  const closest = 12
+  const awake = at >= third + 16
+  const talking = at >= cue("one-pixel").start && at < cue("one-pixel").end
+  const blink = Math.floor(at) % 50 < 3
+  const thinking = (name: string, until: number) => at >= cue(name).start && at < until
+  const working = thinking("enhance-1", first) || thinking("enhance-2", second) || thinking("enhance-3", third)
+  const code = stage === 0 ? 'h.layer.filters({ kind: "grain", seed: frame })'
+    : stage === 1 ? "h.layer.resolution(1 / 14).pixelated()"
+    : stage === 2 ? '.filters({ kind: "dither", palette: gameBoy })'
+    : `h.group.transform({ scale: ${closest} }).children(layer)`
+  const bracket = (x: number, y: number, dx: number, dy: number) =>
+    h.path.paint({ d: `M ${x} ${y + 60 * dy} L ${x} ${y} L ${x + 60 * dx} ${y}`, stroke: { color: white, width: 5, cap: "round" }, opacity: 0.8 })
+  return h.group(
+    solid(h, "#000000"),
+    h.group.translateBy({ x: (960 - pixel.x) * dive, y: (470 - pixel.y) * dive })
+      .transform({ scale: closest ** dive, origin: pixel })
+      .children(layer.children(inner)),
+    // What the camera shows over its picture, sharp.
+    ...(stage < 3 ? [
+      bracket(70, 70, 1, 1), bracket(1850, 70, -1, 1), bracket(70, 1010, 1, -1), bracket(1850, 1010, -1, -1),
+      h.label.paint({ x: 1830, y: 118, fontSize: 30, fill: white, family: mono, anchor: "end" }).children(
+        h.span.paint({ fill: Math.floor(at / 15) % 2 === 0 ? red : tint(red, 0) }).children("● "), "REC  CAM 03",
+      ),
+      h.label.paint({ x: 1830, y: 940, fontSize: 30, fill: white, family: mono, anchor: "end" })
+        .children(`2026-11-29 03:14:${String(7 + Math.floor(still / fps)).padStart(2, "0")}`),
+    ] : []),
+    ...(stage === 0 && at >= first - 40 ? [h.rect.paint({
+      x: face.x - 150, y: face.y - 120, width: 300, height: 340, fill: tint(white, 0), stroke: { color: lime, width: 4, dash: [18, 12], dashOffset: -at * 2 },
+    })] : []),
+    ...(working ? [h.label.paint({
+      x: width / 2, y: 900, fontSize: 34, fill: ink, family: mono, anchor: "middle", box: { fill: lime, padding: { x: 20, y: 10 }, radius: 10 },
+    }).children(`ENHANCING ${"▮".repeat(1 + Math.floor(at / 2) % 6).padEnd(6, "▯")}`)] : []),
+    h.label.paint({
+      x: width / 2, y: 180, fontSize: 30, fill: white, family: mono, anchor: "middle", opacity: ease((at - 20) / 8),
+      box: { fill: "#1E1A33", stroke: { color: rule, width: 2 }, padding: { x: 18, y: 10 }, radius: 12 },
+    }).children(code),
+    h.label.paint({ x: 90, y: 940, fontSize: 30, fill: white, family: mono, box: { fill: tint(night, 0.75), padding: { x: 14, y: 8 }, radius: 8 } })
+      .children(`ZOOM ${Math.round(zoom * closest ** dive * 100)}%`),
+    // The pixel, 480 frame pixels across now: it has a face, and it has something to say.
+    ...(awake ? [
+      ...(blink ? [-1, 1].map((side) => h.rect.paint({ x: 960 + side * 62 - 46, y: 414, width: 92, height: 12, radius: 6, fill: white }))
+        : eyes(h, 960, 420, 50, { x: 0, y: 0.3 })),
+      h.ellipse.paint({ cx: 960, cy: 570, rx: 54, ry: talking ? 12 + 22 * Math.abs(Math.sin(at * 0.8)) : 7, fill: gameBoy[3], stroke: { color: ink, width: 5 } }),
+    ] : []),
+  )
+}
+
+// 9. Native rendering: a browser, definitely not a browser, tries to get on stage, and gets the hook.
 const render = (h: Video.H, at: number, cue: Moments): Video.Content => {
   // Everything hangs on the director's "No.": the hook, then the frames, the file and the formats.
   const no = cue("no").start
@@ -672,9 +775,9 @@ const render = (h: Video.H, at: number, cue: Moments): Video.Content => {
   )
 }
 
-const bits: Record<Feature, (h: Video.H, at: number, cue: Moments) => Video.Content> = { frames, text, effects, motion, media, sound, voices, render }
+const bits: Record<Feature, (h: Video.H, at: number, cue: Moments) => Video.Content> = { frames, text, effects, motion, media, sound, voices, layers, render }
 const light: Record<Feature, boolean> = {
-  frames: false, text: true, effects: false, motion: true, media: false, sound: true, voices: false, render: true,
+  frames: false, text: true, effects: false, motion: true, media: false, sound: true, voices: false, layers: false, render: true,
 }
 
 // The director's place in every cut, once he gets there: the right of the frame, in the light.
@@ -700,7 +803,7 @@ const card = (h: Video.H, index: number, age: number, neon = false): Video.Conte
         .children("CORTE  /ˈkor.te/  n."),
       h.label.paint({ x: 150, y: 520, fontSize: 210, fill: red }).children(`${index + 1}.`),
       h.label.paint({ x: 150, y: 660, fontSize: 104, fill: white, maxWidth: 860, lineHeight: 1.05 }).children(segments[index]?.definition ?? ""),
-      ...Array.from({ length: 8 }, (_, dot) => {
+      ...Array.from({ length: segments.length }, (_, dot) => {
         const size = dot === index ? 16 * back(age / 6) : 16
         return h.ellipse.paint({
           cx: 166 + dot * 56, cy: 930, rx: size, ry: size,
@@ -727,7 +830,8 @@ const burst = (h: Video.H, text: string, x: number, y: number, scale: number, ro
   })
   return h.group.transform({ scale, rotation, origin: { x, y } }).shadow({ x: 0, y: 14, blur: 16, color: "#000000", opacity: 0.5 }).children(
     h.path.paint({ d: `M ${points.join(" L ")} Z`, fill: red, stroke: { color: ink, width: 10 } }),
-    h.label.paint({ x, y: y + 64, fontSize: 190, fill: white, anchor: "middle" }).children(text),
+    // As big as fits inside the points: a long word gets smaller letters.
+    h.label.paint({ x, y: y + 0.34 * Math.min(190, 860 / text.length), fontSize: Math.min(190, 860 / text.length), fill: white, anchor: "middle" }).children(text),
   )
 }
 
@@ -919,14 +1023,48 @@ const stamp = (h: Video.H, text: string, x: number, age: number): Video.Content 
     )
 }
 
-// 8. ¡Corten!: what the director yells, in his own language at last.
+/** A court's seal, its name around the rim: text along a curve, above and below. */
+const seal = (h: Video.H, x: number, y: number, age: number): Video.Content =>
+  h.group.translateBy({ x, y }).transform({ rotation: -14, scale: 1 + 1.4 * (1 - easeIn(age / 5)) }).opacity(clamp(age / 2)).children(
+    h.ellipse.paint({ cx: 0, cy: 0, rx: 170, ry: 170, fill: tint(red, 0.12), stroke: { color: red, width: 10 } }),
+    h.ellipse.paint({ cx: 0, cy: 0, rx: 110, ry: 110, fill: tint(red, 0), stroke: { color: red, width: 5 } }),
+    h.label.paint({ x: 0, y: 0, fontSize: 30, fill: red, family: mono, anchor: "middle", letterSpacing: 3, path: { d: "M -126 0 A 126 126 0 0 1 126 0", offset: 0.5 } })
+      .children("SUPREMA CORTE"),
+    h.label.paint({ x: 0, y: 0, fontSize: 30, fill: red, family: mono, anchor: "middle", letterSpacing: 3, path: { d: "M -150 0 A 150 150 0 0 0 150 0", offset: 0.5 } })
+      .children("· ORDER · ORDER ·"),
+    h.label.paint({ x: 0, y: 44, fontSize: 120, fill: red, anchor: "middle" }).children("§"),
+  )
+
+// 8. A court of law: the judge calls for order, twice, and the second time the picture goes off
+// like an old television, to a line, to a dot, to nothing.
+const court: CutDrawing = (h, age, picture, index) => {
+  const [first, second] = [8, 17]
+  const hit = (at: number) => age >= at ? Math.exp(-(age - at) / 3) : 0
+  const knock = Math.max(hit(first), hit(second))
+  const fold = easeIn((age - second - 1) / 5)
+  const squeeze = easeIn((age - second - 6) / 4)
+  const dot = 1 - clamp((age - second - 10) / 5)
+  return h.group(
+    age >= cardAt(index) ? card(h, index, age - cardAt(index)) : solid(h, "#000000"),
+    ...(age >= cardAt(index) + 4 ? [seal(h, 880, 330, age - cardAt(index) - 4)] : []),
+    ...(age < second + 10 ? [h.group
+      .translateBy({ x: 22 * knock * Animation.noise(age * 1.9, 11), y: 22 * knock * Animation.noise(age * 1.9, 12) })
+      .transform({ scaleX: mix(1 + 0.05 * hit(first), 0.004, squeeze), scaleY: mix(1 - 0.12 * hit(first), 0.006, fold), origin: { x: 960, y: 540 } })
+      .children(frozen(h, picture, ease(age / 6)), h.rect.paint({ x: 0, y: 0, width, height, fill: "#FFFFFF", opacity: 0.9 * fold }))] : []),
+    ...(age >= second + 10 && dot > 0 ? [h.ellipse.paint({ cx: 960, cy: 540, rx: 9 * dot, ry: 9 * dot, fill: "#FFFFFF" })] : []),
+    ...(age >= first && age < second + 2 ? [burst(h, "ORDER!", 620, 470, 0.85 * back((age - first) / 6), -8)] : []),
+    capybara(h, "court", home.x, home.y + 900 * (1 - spring(age, 0, 12)) + 26 * knock),
+  )
+}
+
+// 9. ¡Corten!: what the director yells, in his own language at last.
 const corten: CutDrawing = (h, age, picture) => h.group(
   frozen(h, picture, 1),
   capybara(h, "corten", 1000, 160 + 900 * (1 - back(age / 8)), 880),
   ...(age >= 2 ? [stamp(h, "¡CORTEN!", 620, age - 2)] : []),
 )
 
-const cuts: Record<Cut, CutDrawing> = { take, snip, clipboard, slash, blackout, butcher, price, corten }
+const cuts: Record<Cut, CutDrawing> = { take, snip, clipboard, slash, blackout, butcher, price, court, corten }
 
 /** A feature at a frame of its segment, keeping time with its cues: playing, or being cut. */
 export const segmentPicture = (h: Video.H, frame: number, index: number, cues: Audio.Cues): Video.Content => {
@@ -940,13 +1078,8 @@ export const segmentPicture = (h: Video.H, frame: number, index: number, cues: A
 
 // The storm: the director sets `cuts` to Infinity, and the film obeys.
 
-/** A number in [0, 1) from whole numbers, the same on every render: the storm's dice. */
-const dice = (...values: ReadonlyArray<number>) => {
-  let state = 2166136261
-  for (const value of values) state = Math.imul(state ^ (value | 0), 16777619)
-  state = Math.imul(state ^ (state >>> 13), 0x5bd1e995)
-  return ((state ^ (state >>> 15)) >>> 0) / 4294967296
-}
+/** A number in [0, 1), the same for the same numbers on every render: the storm's dice. */
+const dice = (seed: number, ...keys: ReadonlyArray<number>) => Animation.random(seed, ...keys)
 
 const stormColors = [lime, solar, orange, lilac, pink, sky, red, violet]
 
@@ -1102,12 +1235,12 @@ export const finalePicture = (h: Video.H, frame: number): Video.Content => h.gro
       const shown = ease((frame - 8 - index * 5) / 8)
       const last = index === segments.length - 1
       return h.group.opacity(shown).children(h.label.paint({
-        x: 150 + 40 * (1 - shown), y: 360 + index * 58, fontSize: 40, fill: last ? ink : white,
+        x: 150 + 40 * (1 - shown), y: 352 + index * 52, fontSize: 38, fill: last ? ink : white,
         ...(last ? { box: { fill: lime, padding: { x: 14, y: 6 }, radius: 10 } } : {}),
       }).children(h.span.paint({ fill: red }).children(`${index + 1}. `), segment.definition))
     }),
     h.group.opacity(ease((frame - 8 - segments.length * 5) / 8)).children(
-      h.label.paint({ x: 150, y: 360 + segments.length * 58, fontSize: 40, fill: muted })
+      h.label.paint({ x: 150, y: 352 + segments.length * 52, fontSize: 38, fill: muted })
         .children(h.span.paint({ fill: red }).children("∞. "), "all of them, at once."),
     ),
     h.label.paint({ x: 1440, y: 920, fontSize: 22, fill: muted, family: mono, anchor: "middle", opacity: ease((frame - 60) / 10), maxWidth: 720, lineHeight: 1.4 })
@@ -1145,7 +1278,7 @@ const Finale = Video.view({
 
 /** Who says what, by the color of the tag before their line. */
 export const speakerColor: Record<string, string> = {
-  NARRATOR: lilac, DIRECTOR: orange, BALL: lime, TEXT: solar, DUCK: solar, ANNOUNCER: pink, KITTEN: lime, KOKORO: lilac, SUPERTONIC: sky, BROWSER: white,
+  NARRATOR: lilac, DIRECTOR: orange, BALL: lime, TEXT: solar, DUCK: solar, ANNOUNCER: pink, KITTEN: lime, KOKORO: lilac, SUPERTONIC: sky, PIXEL: gameBoy[3], BROWSER: white,
 }
 
 // Who says what, subtitled once over the whole picture.
@@ -1180,6 +1313,8 @@ const cast: Record<Speaker, Parameters<typeof Speech.say>[1]> = {
   KITTEN: { model: "kitten-nano", voice: "Bella", speed: 1.25, gain: 1.6 },
   KOKORO: { model: "kokoro", voice: "af_bella" },
   SUPERTONIC: { model: "supertonic-3", voice: "M1", language: "es", gain: 1.5 },
+  // A voice as small as it is: Kitten, down a telephone line.
+  PIXEL: { model: "kitten-nano", voice: "Luna", speed: 1.15, gain: 1.8, filters: Audio.telephone },
   BROWSER: { model: "kitten-nano", voice: "Leo", speed: 1.25, gain: 1.6 },
 }
 

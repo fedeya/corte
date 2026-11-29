@@ -135,6 +135,8 @@ const cutSounds: Record<(typeof segments)[number]["cut"]["kind"], ReadonlyArray<
   blackout: [[0, Sound.zap], [3, Sound.zap], [7, Sound.zap], [10, Sound.zap], [13, Sound.powerDown]],
   butcher: [[6, Sound.chop], [11, Sound.chop], [16, Sound.chop], [21, Sound.whoosh]],
   price: [[0, Sound.whoosh], [12, Sound.click], [15, Sound.click], [18, Sound.kaching]],
+  // The gavel, twice, the set going off, and the seal.
+  court: [[8, Sound.clack], [8, Sound.impact], [17, Sound.clack], [17, Sound.impact], [18, Sound.powerDown], [32, Sound.clack]],
   corten: [[2, Sound.impact]],
 }
 
@@ -158,6 +160,14 @@ export const effects: ReadonlyArray<Sound.Clip> = [
   Sound.riser({ startFrame: stormStart + storm.infinity, seconds: (storm.black - storm.infinity) / fps }),
   { ...Sound.impact({ startFrame: stormStart + storm.black - 4, gain: 1.2 }), durationInFrames: 4 },
   Sound.chime({ startFrame: finaleStart }),
+  // Every "Enhance": the computer thinks it over as it's said, and makes it worse when it's done.
+  ...["enhance-1", "enhance-2", "enhance-3"].flatMap((cue) => [
+    Sound.sweep({ at: cue, offset: 2, from: 700, to: 2200, seconds: 0.25, gain: 0.35 }),
+    Sound.zap({ after: cue, gap: 7, gain: 0.8 }),
+  ]),
+  // Into the pixel, and it opens its eyes.
+  Sound.sweep({ after: "enhance-3", gap: 7, from: 300, to: 1800, seconds: 0.45, gain: 0.4 }),
+  Sound.pop({ after: "enhance-3", gap: 23 }),
 ]
 
 /** Synthesized when the sound is first needed: `corte frame` never waits for it. */

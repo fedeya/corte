@@ -38,13 +38,15 @@ const Upright = Video.view({
       h.rect.paint({ x: 0, y: 0, width, height, fill: night }),
       h.group.translateBy({ x: (width - 1920 * cover) / 2, y: 0 }).transform({ scale: cover, origin: { x: 0, y: 0 } })
         .blur(24).brightness(0.4).children(picture),
+      // The film's own frame, and nothing a picture draws past its edges.
       h.group.translateBy({ x: 0, y: top }).transform({ scale: fit, origin: { x: 0, y: 0 } })
-        .shadow({ x: 0, y: 30, blur: 40, color: "#000000", opacity: 0.6 }).children(picture),
+        .shadow({ x: 0, y: 30, blur: 40, color: "#000000", opacity: 0.6 })
+        .children(h.group.clip({ x: 0, y: 0, width: 1920, height: 1080 }).children(picture)),
       h.label.paint({ x: width / 2, y: 330, fontSize: 150, fill: white, anchor: "middle" }).children("corte", h.span.paint({ fill: red }).children(".")),
       h.label.paint({ x: width / 2, y: 470, fontSize: 52, fill: scene === "finale" ? ink : white, family: scene === "finale" ? mono : "Inter", anchor: "middle",
         ...(scene === "finale" ? { box: { fill: lime, padding: { x: 28, y: 12 }, radius: 999 } } : {}),
       }).children(...(typeof scene === "number" ? [h.span.paint({ fontSize: 34, fill: white, family: mono, box: { fill: red, padding: { x: 12, y: 6 }, radius: 8 } })
-        .children(`${scene + 1}/8`), "  "] : []), heading),
+        .children(`${scene + 1}/${segments.length}`), "  "] : []), heading),
       // How far into the reel: a dot for every feature, filled up to the one playing.
       ...segments.map((_, dot) => h.ellipse.paint({
         cx: width / 2 + (dot - (segments.length - 1) / 2) * 56, cy: 1760, rx: 14, ry: 14,
