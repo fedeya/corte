@@ -95,8 +95,14 @@ const prepare = (binding: Binding, assets: Assets.Loaded) => Effect.gen(function
   })
 
   // A frame whose layers are drawn.
-  const drawWith = (scene: Scene.Frame, layers: Svg.Layers, call: (native: object, svg: string) => unknown) => Effect.gen(function* () {
+  const drawWith = (
+    scene: Scene.Frame,
+    layers: Svg.Layers,
+    call: (native: object, svg: string) => unknown,
+    prepareTarget: (native: object) => void = () => {},
+  ) => Effect.gen(function* () {
     const target = yield* renderer(scene.width, scene.height)
+    yield* Effect.try({ try: () => prepareTarget(target.native), catch: frameError })
     const frames = new Map<string, { readonly href: string; readonly bytes: Uint8Array }>()
     for (const { asset, time } of Svg.videoFrames(scene, layers)) {
       const clip = assets.videos.get(asset)
@@ -149,29 +155,36 @@ const prepare = (binding: Binding, assets: Assets.Loaded) => Effect.gen(function
 
   // A layer's pixels are an image of the surface its frame draws on, under an href of their own,
   // until that frame is drawn. A layer draws on the surface of its frame's size.
+  // A layer is registered on every surface that draws a frame showing it: a source's input is a
+  // frame of its own size, on a surface of that size.
   const draw = (scene: Scene.Frame, call: (native: object, svg: string) => unknown) => Effect.gen(function* () {
-    const target = yield* renderer(scene.width, scene.height)
-    const registered: Array<string> = []
+    const registered: Array<{ readonly href: string; readonly png: Uint8Array }> = []
+    const placed = new Map<object, Set<string>>()
+    const prepareTarget = (native: object) => {
+      const held = placed.get(native) ?? new Set<string>()
+      for (const { href, png } of registered) {
+        if (held.has(href)) continue
+        Reflect.apply(methods.addImage, native, [href, png])
+        held.add(href)
+      }
+      placed.set(native, held)
+    }
     const forget = Effect.sync(() => {
       if (closed) return
-      for (const href of registered) Reflect.apply(methods.removeImage, target.native, [href])
+      for (const [native, hrefs] of placed) for (const href of hrefs) Reflect.apply(methods.removeImage, native, [href])
     })
     return yield* Svg.resolveLayers({
       scene,
       fonts: assets.fonts,
       sources: assets.sources,
-      draw: (frame, layers) => drawWith(frame, layers, (native, svg) => Reflect.apply(methods.rgba, native, [svg, false])),
-      register: (png) => Effect.try({
-        try: () => {
-          const href = `corte:layer:${nextLayer++}`
-          Reflect.apply(methods.addImage, target.native, [href, png])
-          registered.push(href)
-          return href
-        },
-        catch: frameError,
+      draw: (frame, layers) => drawWith(frame, layers, (native, svg) => Reflect.apply(methods.rgba, native, [svg, false]), prepareTarget),
+      register: (png) => Effect.sync(() => {
+        const href = `corte:layer:${nextLayer++}`
+        registered.push({ href, png })
+        return href
       }),
     }).pipe(
-      Effect.flatMap((layers) => drawWith(scene, layers, call)),
+      Effect.flatMap((layers) => drawWith(scene, layers, call, prepareTarget)),
       Effect.ensuring(forget),
     )
   })
