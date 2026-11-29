@@ -461,7 +461,7 @@ const stackPlacement = (group: Scene.GroupNode, fonts: Metrics.Fonts) => {
 }
 
 const drawGroup = Effect.fnUntraced(function* (node: Scene.GroupNode, context: Context): Effect.fn.Return<string, MissingAsset> {
-  const { translate, transform, opacity, clip, blur, shadow, blend, mask, stack, children } = node
+  const { translate, transform, opacity, clip, blur, shadow, blend, color, mask, stack, children } = node
   const { defs } = context
   const operations: Array<string> = []
   if (translate !== undefined) operations.push(`translate(${translate.x} ${translate.y})`)
@@ -482,6 +482,18 @@ const drawGroup = Effect.fnUntraced(function* (node: Scene.GroupNode, context: C
       : `<g transform="translate(${offset.x} ${offset.y})">${drawn}</g>`
   }))
   const effects: Array<string> = []
+  // Colors first, as CSS filters do, so the blur and the shadow take the adjusted colors.
+  if (color?.saturate !== undefined && color.saturate !== 1) effects.push(`<feColorMatrix type="saturate" values="${color.saturate}"/>`)
+  if (color?.hueRotate !== undefined && color.hueRotate !== 0) effects.push(`<feColorMatrix type="hueRotate" values="${color.hueRotate}"/>`)
+  const brightness = color?.brightness ?? 1
+  const contrast = color?.contrast ?? 1
+  if (brightness !== 1 || contrast !== 1) {
+    // Brightness scales each channel; contrast then scales it around the middle gray.
+    const slope = brightness * contrast
+    const intercept = 0.5 - 0.5 * contrast
+    effects.push(`<feComponentTransfer>${["R", "G", "B"].map((channel) =>
+      `<feFunc${channel} type="linear" slope="${slope}" intercept="${intercept}"/>`).join("")}</feComponentTransfer>`)
+  }
   if (blur !== undefined && blur > 0) effects.push(`<feGaussianBlur stdDeviation="${blur}"/>`)
   if (shadow !== undefined) {
     effects.push(`<feDropShadow dx="${shadow.x}" dy="${shadow.y}" stdDeviation="${shadow.blur}" ` +

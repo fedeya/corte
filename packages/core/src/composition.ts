@@ -19,9 +19,13 @@ export type Spec = typeof Spec.Type
 export { FrameIndex } from "./internal/frame.ts"
 import { FrameIndex } from "./internal/frame.ts"
 
-/** How a scene enters over the end of the one before it. */
+/**
+ * How a scene enters over the end of the one before it: a `fade`, a `wipe` from the left, a `slide`
+ * that pushes the last one out, an `iris` that opens from the middle, a `slice` that cuts the last
+ * one in two and parts the halves, or a `zoom` that fades in as it settles.
+ */
 export const Transition = Schema.Struct({
-  kind: Schema.Literals(["fade", "wipe", "slide"]),
+  kind: Schema.Literals(["fade", "wipe", "slide", "iris", "slice", "zoom"]),
   durationInFrames: PositiveInt,
 })
 export type Transition = typeof Transition.Type

@@ -39,6 +39,31 @@ class Group<Msg> extends View.ContainerBuilder<Msg> {
   blend(blend: BlendMode): this {
     return this.prop("blend", blend)
   }
+
+  /** More or less color: 0 is black and white, 1 untouched, 2 twice as vivid. */
+  saturate(saturate: number): this {
+    return this.prop("saturate", saturate)
+  }
+
+  /** Black and white: 1 takes all the color out, 0.5 half of it. */
+  grayscale(amount = 1): this {
+    return this.prop("saturate", 1 - Math.max(0, Math.min(1, amount)))
+  }
+
+  /** 0 is black, 1 untouched, 2 twice as bright. */
+  brightness(brightness: number): this {
+    return this.prop("brightness", brightness)
+  }
+
+  /** 0 is flat gray, 1 untouched, 2 twice the contrast. */
+  contrast(contrast: number): this {
+    return this.prop("contrast", contrast)
+  }
+
+  /** Turns every hue around the color wheel, in degrees. */
+  hueRotate(degrees: number): this {
+    return this.prop("hueRotate", degrees)
+  }
 }
 
 /** A group that lays its children out one after another, so nothing needs measuring. */

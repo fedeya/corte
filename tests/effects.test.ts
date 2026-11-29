@@ -55,6 +55,36 @@ it.effect("blurs, casts shadows, blends, masks, clips to paths and dashes stroke
   }).pipe(Effect.provide(BunServices.layer)))
 
 // The addon is built only on macOS ARM64 (bun run build:skia); elsewhere this comparison is skipped.
+// Colors adjusted as CSS filters do: black and white, darker, flat, and turned around the wheel.
+const colors = frame(
+  { kind: "group", color: { saturate: 0 }, children: [Scene.rect({ x: 10, y: 10, width: 30, height: 30, fill: "#FF0000" })] },
+  { kind: "group", color: { brightness: 0.5 }, children: [Scene.rect({ x: 60, y: 10, width: 30, height: 30, fill: white })] },
+  { kind: "group", color: { contrast: 0 }, children: [Scene.rect({ x: 110, y: 10, width: 30, height: 30, fill: "#FF0000" })] },
+  { kind: "group", color: { hueRotate: 120 }, children: [Scene.rect({ x: 10, y: 60, width: 30, height: 30, fill: "#FF0000" })] },
+  { kind: "group", color: { saturate: 1, brightness: 1 }, children: [Scene.rect({ x: 60, y: 60, width: 30, height: 30, fill: "#FF0000" })] },
+)
+
+it.effect("adjusts saturation, brightness, contrast and hue", () =>
+  Effect.gen(function* () {
+    const { look } = yield* resvg()
+    const { svg, at } = yield* look(colors)
+    expect(svg).toContain('<feColorMatrix type="saturate" values="0"/>')
+    expect(svg).toContain('<feColorMatrix type="hueRotate" values="120"/>')
+    expect(svg).toContain("<feComponentTransfer>")
+    const near = (actual: ReadonlyArray<number>, expected: ReadonlyArray<number>) =>
+      expected.forEach((value, channel) => expect(Math.abs((actual[channel] ?? 0) - value)).toBeLessThanOrEqual(3))
+    // Red without its color is the gray of its luminance; white at half brightness, middle gray.
+    near(at(25, 25), [54, 54, 54])
+    near(at(75, 25), [128, 128, 128])
+    // No contrast leaves the middle gray; red turned a third of the way round comes out green.
+    near(at(125, 25), [128, 128, 128])
+    const [r = 0, g = 0, b = 0] = at(25, 75)
+    expect(g).toBeGreaterThan(80)
+    expect(Math.max(r, b)).toBeLessThan(20)
+    // Adjustments that change nothing add no filter.
+    near(at(75, 75), [255, 0, 0])
+  }).pipe(Effect.provide(BunServices.layer)))
+
 const skiaBuild = process.platform === "darwin" && process.arch === "arm64" &&
   existsSync(fileURLToPath(new URL("../packages/skia-darwin-arm64/corte_skia.node", import.meta.url)))
 
@@ -63,12 +93,14 @@ it.effect.skipIf(!skiaBuild)("draws every effect on Skia as resvg does", () =>
     const reference = yield* resvg()
     const skia = yield* Rasterizer.Rasterizer.pipe(Effect.provide(Skia.layer))
     const canvas = yield* skia.prepare(reference.loaded)
-    const [expected, actual] = [yield* reference.canvas.rgba(effects), yield* canvas.rgba(effects)]
-    let differing = 0
-    for (let index = 0; index < expected.length; index += 4) {
-      const delta = Math.max(...[0, 1, 2].map((channel) => Math.abs((expected[index + channel] ?? 0) - (actual[index + channel] ?? 0))))
-      if (delta > 48) differing++
+    for (const picture of [effects, colors]) {
+      const [expected, actual] = [yield* reference.canvas.rgba(picture), yield* canvas.rgba(picture)]
+      let differing = 0
+      for (let index = 0; index < expected.length; index += 4) {
+        const delta = Math.max(...[0, 1, 2].map((channel) => Math.abs((expected[index + channel] ?? 0) - (actual[index + channel] ?? 0))))
+        if (delta > 48) differing++
+      }
+      // Antialiasing and blur kernels differ a little; the pictures don't.
+      expect(differing / (expected.length / 4)).toBeLessThan(0.01)
     }
-    // Antialiasing and blur kernels differ a little; the pictures don't.
-    expect(differing / (expected.length / 4)).toBeLessThan(0.01)
   }).pipe(Effect.provide(BunServices.layer)))

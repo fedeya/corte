@@ -86,6 +86,7 @@ function* visible(nodes: ReadonlyArray<Renderer.ServerNode>): IterableIterator<V
 }
 
 const groupProps = ["translate", "transform", "opacity", "clip", "blur", "shadow", "blend"] as const
+const colorProps = ["saturate", "brightness", "contrast", "hueRotate"] as const
 const stackProps = ["direction", "gap", "align", "justify"] as const
 
 const sceneNode = Effect.fnUntraced(function* (node: VisibleNode): Effect.fn.Return<unknown, SceneTreeError> {
@@ -107,6 +108,9 @@ const sceneNode = Effect.fnUntraced(function* (node: VisibleNode): Effect.fn.Ret
       }
       const group: Record<string, unknown> = { kind: "group", children }
       for (const key of groupProps) if (node.props[key] !== undefined) group[key] = node.props[key]
+      const color: Record<string, unknown> = {}
+      for (const key of colorProps) if (node.props[key] !== undefined) color[key] = node.props[key]
+      if (Object.keys(color).length > 0) group["color"] = color
       if (masks.length > 0) group["mask"] = masks
       if (node.tag === "stack") {
         const stack: Record<string, unknown> = {}

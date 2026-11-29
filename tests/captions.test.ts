@@ -148,3 +148,28 @@ it("names the speaker in WebVTT voice tags and before SubRip lines", () => {
   expect(Captions.toVtt(list, 30)).toBe("WEBVTT\n\n00:00:00.000 --> 00:00:01.000\n<v DIRECTOR>Cut! &lt;now&gt; &amp; again\n\n00:00:01.000 --> 00:00:01.500\nFine.\n")
   expect(Captions.toSrt(list, 30)).toBe("1\n00:00:00,000 --> 00:00:01,000\nDIRECTOR: Cut! <now> & again\n\n2\n00:00:01,000 --> 00:00:01,500\nFine.\n")
 })
+
+it.effect("opens an iris, slices the last shot in two, and zooms in", () =>
+  Effect.gen(function* () {
+    const make = (kind: "iris" | "slice" | "zoom") => Sequence.make({
+      format, assets,
+      scenes: [solid("red", 10, "#FF0000"), solid("blue", 10, "#0000FF", { transition: { kind, durationInFrames: 4 } })],
+    })
+    const { look } = yield* resvg(assets)
+    const middle = Effect.fnUntraced(function* (kind: "iris" | "slice" | "zoom") {
+      return yield* look(yield* (yield* prepare(make(kind), undefined)).sceneAt(FrameIndex.make(8)))
+    })
+    // Halfway, the iris shows the blue shot in the middle and the red one in the corners.
+    const iris = yield* middle("iris")
+    expect(iris.at(20, 10)).toEqual([0, 0, 255])
+    expect(iris.at(1, 1)).toEqual([255, 0, 0])
+    // The slice has parted along the diagonal: blue on the cut, red still in the far corners.
+    const slice = yield* middle("slice")
+    expect(slice.at(20, 10)).toEqual([0, 0, 255])
+    expect(slice.at(1, 1)).toEqual([255, 0, 0])
+    expect(slice.at(38, 18)).toEqual([255, 0, 0])
+    // The zoom is half faded in everywhere.
+    const [red = 0, , blue = 0] = (yield* middle("zoom")).at(20, 10)
+    expect(red).toBeGreaterThan(60)
+    expect(blue).toBeGreaterThan(60)
+  }).pipe(Effect.provide(BunServices.layer)))

@@ -219,6 +219,21 @@ export const ClipPath = Schema.Struct({ d: PathData })
 export const Clip = Schema.Union([ClipRect, ClipPath])
 export type Clip = typeof Clip.Type
 
+const Amount = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0))
+
+/**
+ * Every color the group draws, adjusted as CSS filters do it. `saturate` 0 is black and white, 1
+ * untouched, 2 twice as vivid; `brightness` 0 is black; `contrast` 0 is flat gray; `hueRotate`
+ * turns every hue around the color wheel, in degrees.
+ */
+export const ColorAdjust = Schema.Struct({
+  saturate: Schema.optionalKey(Amount),
+  brightness: Schema.optionalKey(Amount),
+  contrast: Schema.optionalKey(Amount),
+  hueRotate: Schema.optionalKey(Schema.Finite),
+})
+export type ColorAdjust = typeof ColorAdjust.Type
+
 export const Shadow = Schema.Struct({
   x: Schema.Finite,
   y: Schema.Finite,
@@ -274,6 +289,7 @@ interface Group<Child> {
   readonly blur?: number
   readonly shadow?: Shadow
   readonly blend?: BlendMode
+  readonly color?: ColorAdjust
   readonly mask?: ReadonlyArray<Child>
   readonly stack?: Stack
   readonly children: ReadonlyArray<Child>
@@ -298,6 +314,8 @@ const Group = Schema.Struct({
   shadow: Schema.optionalKey(Shadow),
   /** How the group mixes with what is drawn under it. */
   blend: Schema.optionalKey(BlendMode),
+  /** Its colors adjusted: saturation, brightness, contrast and hue. */
+  color: Schema.optionalKey(ColorAdjust),
   /** Shows the children only where these nodes draw, through their alpha: soft reveals and cutouts. */
   mask: Schema.optionalKey(Schema.Array(Child)),
   stack: Schema.optionalKey(Stack),
