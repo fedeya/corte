@@ -165,3 +165,112 @@ it.effect.skipIf(!spaceBuild)("loads models from files with the composition's as
     expect(failed).toMatchObject({ _tag: "SourceFailed", source: "missing" })
     expect(failed.message).toContain('Cannot load the mesh "ghost"')
   }).pipe(Effect.scoped, Effect.provide(BunServices.layer)))
+
+// A strip two units tall on two bones, the upper one at y = 1, and a clip that bends it a quarter
+// turn round z over a second: the strip's top swings over to the left.
+const bending = () => {
+  const positions = new Float32Array([-0.1, 0, 0, 0.1, 0, 0, -0.1, 1, 0, 0.1, 1, 0, -0.1, 2, 0, 0.1, 2, 0])
+  const indices = new Uint16Array([0, 1, 3, 0, 3, 2, 2, 3, 5, 2, 5, 4])
+  const joints = new Uint8Array([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0])
+  const weights = new Float32Array(Array.from({ length: 6 }, () => [1, 0, 0, 0]).flat())
+  const inverse = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, -1, 0, 1])
+  const times = new Float32Array([0, 1])
+  const turns = new Float32Array([0, 0, 0, 1, 0, 0, Math.SQRT1_2, Math.SQRT1_2])
+  const parts = [positions, indices, joints, weights, inverse, times, turns]
+  const offsets = parts.reduce<Array<number>>((all, part, index) => [...all, (all[index] ?? 0) + part.byteLength], [0])
+  const binary = new Uint8Array(offsets[parts.length] ?? 0)
+  parts.forEach((part, index) => binary.set(new Uint8Array(part.buffer), offsets[index] ?? 0))
+  const view = (index: number) => ({ buffer: 0, byteOffset: offsets[index] ?? 0, byteLength: parts[index]?.byteLength ?? 0 })
+  const document = {
+    asset: { version: "2.0" },
+    scene: 0,
+    scenes: [{ nodes: [0, 1] }],
+    nodes: [{ mesh: 0, skin: 0 }, { name: "root", children: [2] }, { name: "tip", translation: [0, 1, 0] }],
+    meshes: [{ primitives: [{ attributes: { POSITION: 0, JOINTS_0: 2, WEIGHTS_0: 3 }, indices: 1 }] }],
+    skins: [{ joints: [1, 2], inverseBindMatrices: 4 }],
+    animations: [{
+      name: "bend",
+      channels: [{ sampler: 0, target: { node: 2, path: "rotation" } }],
+      samplers: [{ input: 5, output: 6 }],
+    }],
+    accessors: [
+      { bufferView: 0, componentType: 5126, count: 6, type: "VEC3" },
+      { bufferView: 1, componentType: 5123, count: 12, type: "SCALAR" },
+      { bufferView: 2, componentType: 5121, count: 6, type: "VEC4" },
+      { bufferView: 3, componentType: 5126, count: 6, type: "VEC4" },
+      { bufferView: 4, componentType: 5126, count: 2, type: "MAT4" },
+      { bufferView: 5, componentType: 5126, count: 2, type: "SCALAR" },
+      { bufferView: 6, componentType: 5126, count: 2, type: "VEC4" },
+    ],
+    bufferViews: parts.map((_, index) => view(index)),
+    buffers: [{ byteLength: binary.byteLength }],
+  }
+  return glbOf(JSON.stringify(document), binary)
+}
+
+it.effect("reads a glTF skin: its joints, weights and bones, and its animations as clips", () =>
+  Effect.gen(function* () {
+    const mesh = yield* Space.glb(bending())
+    expect(mesh.skin?.jointBones).toEqual([1, 2])
+    expect(mesh.skin?.bones.map(({ name }) => name)).toEqual(["node 0", "root", "tip"])
+    expect(mesh.skin?.clips["bend"]?.duration).toBe(1)
+    expect([...(mesh.skin?.joints.subarray(16, 20) ?? [])]).toEqual([1, 0, 0, 0])
+    // Fitting a skinned mesh moves it after it's bent, not its vertices.
+    const fitted = Space.fit(mesh, { size: 1 })
+    expect(fitted.positions).toEqual(mesh.positions)
+    expect(fitted.placed?.[0]).toBeCloseTo(0.5)
+  }))
+
+it.effect.skipIf(!spaceBuild)("bends a skinned mesh as its clip says, at the time a thing plays it", () =>
+  Effect.gen(function* () {
+    const Bent = Space.source("bent", { meshes: { strip: yield* Space.glb(bending()) } })
+    const drawer = yield* Bent.prepare
+    const draw = (time: number) => Effect.gen(function* () {
+      const canvas = { width: 100, height: 100, rgba: new Uint8Array(100 * 100 * 4) }
+      yield* drawer.fill(canvas, {
+        camera: { position: [0, 1, 5], target: [0, 1, 0], projection: { kind: "orthographic", height: 4 } },
+        light: { direction: [0, 0, 1], ambient: 1 },
+        things: [{ mesh: "strip", color: "#FFFFFF", animation: { clip: "bend", time } }],
+      })
+      return (x: number, y: number) => canvas.rgba[(y * 100 + x) * 4 + 3] ?? 0
+    })
+    const straight = yield* draw(0)
+    const bent = yield* draw(0.999)
+    // Upright, the tip is above the middle; bent, it lies off to the left at the middle's height.
+    expect(straight(50, 30)).toBe(255)
+    expect(bent(50, 30)).toBe(0)
+    expect(straight(35, 50)).toBe(0)
+    expect(bent(35, 50)).toBe(255)
+    const missing = yield* Effect.flip(Effect.gen(function* () {
+      const canvas = { width: 10, height: 10, rgba: new Uint8Array(400) }
+      yield* drawer.fill(canvas, { camera: { position: [0, 0, 5], projection: { kind: "orthographic", height: 4 } }, things: [{ mesh: "strip", color: "#FFFFFF", animation: { clip: "wave", time: 0 } }] })
+    }))
+    expect(missing.message).toContain('has no clip "wave"; it has bend')
+  }).pipe(Effect.provide(BunServices.layer)))
+
+it.effect("keeps a glTF's base color texture as it's encoded, for its source to decode", () =>
+  Effect.gen(function* () {
+    const positions = new Float32Array([-1, -1, 0, 1, -1, 0, 1, 1, 0])
+    const coordinates = new Float32Array([0, 1, 1, 1, 1, 0])
+    const picture = new Uint8Array([137, 80, 78, 71, 1, 2, 3, 4])
+    const parts = [positions, coordinates, picture]
+    const offsets = parts.reduce<Array<number>>((all, part, index) => [...all, (all[index] ?? 0) + part.byteLength], [0])
+    const binary = new Uint8Array(offsets[parts.length] ?? 0)
+    parts.forEach((part, index) => binary.set(new Uint8Array(part.buffer), offsets[index] ?? 0))
+    const document = {
+      asset: { version: "2.0" },
+      meshes: [{ primitives: [{ attributes: { POSITION: 0, TEXCOORD_0: 1 }, material: 0 }] }],
+      materials: [{ pbrMetallicRoughness: { baseColorTexture: { index: 0 } } }],
+      textures: [{ source: 0 }],
+      images: [{ bufferView: 2, mimeType: "image/png" }],
+      accessors: [
+        { bufferView: 0, componentType: 5126, count: 3, type: "VEC3" },
+        { bufferView: 1, componentType: 5126, count: 3, type: "VEC2" },
+      ],
+      bufferViews: parts.map((part, index) => ({ buffer: 0, byteOffset: offsets[index] ?? 0, byteLength: part.byteLength })),
+      buffers: [{ byteLength: binary.byteLength }],
+    }
+    const mesh = yield* Space.glb(glbOf(JSON.stringify(document), binary))
+    expect([...(mesh.image ?? [])]).toEqual([...picture])
+    expect([...(mesh.uvs ?? [])]).toEqual([...coordinates])
+  }))

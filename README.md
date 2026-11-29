@@ -56,10 +56,12 @@ The [docs site](apps/docs) has the guides and the API reference.
 - **Media**: PNG, JPEG, WebP and GIF images, and video clips decoded with FFmpeg, scaled smoothly
   or pixelated.
 - **Pixels and 3D**: sources that draw pixels from code, as pure functions of their params, and 3D
-  worlds drawn by one of them: boxes sharp or rounded, planes, spheres, lathed and extruded meshes,
-  parts combined into one, models read from OBJ, glTF and GLB files, nested groups, textures made
-  in code or read from images, an orthographic or perspective camera with focus, sunlight that
-  casts soft shadows, sky light, ambient occlusion, fog and motion blur, drawn on the GPU, and
+  worlds drawn by one of them on the GPU: boxes sharp or rounded, planes, spheres, lathed and
+  extruded meshes, text made solid from a font, parts combined into one, models read from OBJ,
+  glTF and GLB files with their textures, skeletons and animations, nested groups, textures made
+  in code, read from images or drawn from scenes every frame, materials from chalk to chrome and
+  glass, toon shading and outlines, a sun that casts soft shadows, colored lamps and spots, a
+  drawn sky, ambient occlusion, low fog, bloom, rays of light, focus and motion blur, and
   `Space.project` for labels that follow 3D things.
 - **Animation**: easing, interpolation, physical springs, keyframes, staggers, typewriter text,
   and random numbers and smooth noise that are the same on every render.

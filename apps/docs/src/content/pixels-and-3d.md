@@ -1,6 +1,6 @@
 ---
 title: Pixels and 3D
-summary: Sources that draw pixels from code, and 3D worlds drawn by one of them: meshes, a camera, light and shadows, textures, focus and motion blur, and labels that follow them.
+summary: Sources that draw pixels from code, and 3D worlds drawn by one of them on the GPU: meshes, text, animated models, materials, lights and shadows, the sky, glass, toon looks, textures that show scenes, focus, bloom and motion blur.
 order: 3.5
 ---
 
@@ -65,6 +65,7 @@ h.pixels.paint(Board.paint({
 | `Space.lathe({ profile })` | An outline of `[radius, height]` points turned round the y axis, smooth: pieces, vases, columns. Start and end at radius 0 to close it, and repeat a point to keep an edge |
 | `Space.extrude({ shape, depth })` | A flat polygon of `[x, y]` points made solid: arrows, logos, slabs |
 | `Space.combine(parts)` | Meshes put together into one, each part placed, turned, sized and colored: a character of boxes that a crowd repeats as one thing each |
+| `Space.text(text, { font, depth, spacing })` | Text made solid from a font file's outlines, a unit an em, its baseline at y = 0, centered across: titles that stand in the world, shine and cast shadows |
 
 Meshes are made once, when the source is ready. Each frame says the rest as data, the `World`:
 
@@ -72,11 +73,16 @@ Meshes are made once, when the source is ready. Each frame says the rest as data
 |---|---|
 | `camera` | Its `position`, the `target` it looks at, which way is `up`, a `projection`: `orthographic` with the `height` in world units the picture shows, or `perspective` with a field of view `fov` in degrees, and a `focus` |
 | `light` | The `direction` sunlight comes from and its `color`, the `ambient` share every surface gets anyway, colored by the `sky` above and the `ground` below, and a `shadow` |
-| `things` | Each a `mesh` by name, with a `position`, a `rotation` in degrees around x, then y, then z, a `scale`, one factor or one an axis, a `color`, a `texture`, and whether it casts a `shadow`; or a group of things |
+| `things` | Each a `mesh` by name, with a `position`, a `rotation` in degrees around x, then y, then z, a `scale`, one factor or one an axis, a `color`, a `texture`, a `material`, an `animation` for a skinned mesh, and whether it casts a `shadow`; or a group of things |
+| `lights` | Lamps besides the sun: `point`s and `spot`s, each its own color, spots with shadows |
+| `sky` | A sky drawn where nothing covers, with the sun in it, that also lights and shines in things |
 | `background` | Paints what no thing covers; clear without it |
 | `samples` | Draws each pixel from this many samples a side, for smooth edges |
-| `fog` | Things fade into a `color` with distance, from `near` to `far` |
+| `fog` | Things fade into a `color` with distance, from `near` to `far`, and thin out above a `height` |
 | `occlusion` | Surfaces darken where other things crowd them, within a `radius` |
+| `bloom` | What's brighter than a `threshold` glows round itself |
+| `outline` | Lines where things end and where surfaces turn: a drawn look |
+| `rays` | Rays of sunlight through the gaps between things |
 
 Orbiting the camera turns the whole world, a board included, and nothing in the world has to know.
 
@@ -97,6 +103,45 @@ background: "#D8E6F5",
 ```
 
 Ambient light comes from everywhere, but not equally: surfaces that face up take the `sky`'s color, those that face down the `ground`'s, so a warm floor tints the underside of everything on it. `occlusion` darkens what's crowded within `radius` world units, the corners and creases and where a thing stands on the ground, by its `strength`, from the depths the picture already has. With `fog`, things fade into its color between `near` and `far`; a background of the same color makes the world go on into a haze.
+
+## Materials
+
+Without a `material`, a thing is matte, as chalk or clay. With one, it shines: the sun and the lamps glint off it, and it reflects what's round it, the drawn sky or the light's sky and ground, sharp when it's smooth and soft when it's rough.
+
+```ts
+{ mesh: "ball", color: "#E6E9EE", material: { roughness: 0.15, metalness: 1 } }   // chrome
+{ mesh: "box", color: "#E8574A", material: { roughness: 0.45 } }                  // plastic
+{ mesh: "ball", color: "#BFE6FF", material: { roughness: 0.05, opacity: 0.2 } }   // glass
+{ mesh: "bar", color: "#4AF2FF", material: { emission: 4 } }                       // neon
+{ mesh: "fox", color: "#FFFFFF", material: { toon: 3 } }                           // cel shading
+```
+
+| Field | Says |
+|---|---|
+| `roughness` | From 0, a mirror, to 1, chalk: 0.5 by default |
+| `metalness` | From 0 to 1: metal reflects in its own color |
+| `emission` | How much it glows in its own color, lit or not; above 1 it blooms, with `bloom` |
+| `opacity` | Below 1 it's glass: drawn over what's behind it, farthest first, and more opaque at a glancing angle, as glass and water are. A clear thing casts no shadow unless it says so |
+| `toon` | Light in this many bands instead of smoothly, with hard highlights; with `outline`, a drawn look |
+
+## Lamps and the sky
+
+`lights` are lamps besides the sun. A `point` shines every way from where it is, as far as its `range`; a `spot` shines toward its `target` in a cone `angle` degrees wide, its edge as soft as `softness`, and casts shadows when `shadow` says. Each has a `color` and an `intensity`.
+
+```ts
+lights: [
+  { kind: "point", position: [2.6, 0.8, 1.2], color: "#FF4FA8", intensity: 2.5, range: 4 },
+  { kind: "spot", position: [-3, 4, 2], target: [-1.6, 0, 0], color: "#9FE8FF", intensity: 3, range: 9, angle: 35, shadow: true },
+],
+sky: { zenith: "#3E6FD6", horizon: "#F7C99B", ground: "#5A4E58", sun: { size: 2.5, glow: 1.5 } },
+fog: { color: "#F2CDA8", near: 6, far: 40, height: { base: 0.2, falloff: 1.2 } },
+bloom: { strength: 0.9, threshold: 1, radius: 30 },
+rays: { strength: 0.5 },
+```
+
+A `sky` is drawn where nothing covers: its `zenith` overhead, its `horizon`, its `ground` below the horizon, and the sun, where the light comes from, `size` degrees across with a `glow` round it. It also lights things from everywhere, in place of the light's `sky` and `ground`, and shines in what has a material. Fog with a `height` lies low: whole up to `base`, thinning above it. `bloom` lets what's brighter than its `threshold` glow `radius` pixels round, and `rays` send the sun's light through the gaps between things in front of it.
+
+`outline` draws lines `width` pixels wide where things end, where depth jumps by more than a share `depth` of itself, and where surfaces turn by more than `normal`.
 
 ## Groups
 
@@ -126,6 +171,21 @@ const Set = Space.source("set", {
 ```
 
 A texture is straight RGBA made in code, or an image file that `Space.image` names and FFmpeg decodes when the composition's assets load. `sampling: "pixelated"` keeps its texels square, for pixel art. Its clear parts are holes, in the picture and in the shadow, so a sprite on a card stands in the world as a cutout and casts its own shape.
+
+## Screens
+
+A thing can show a scene: any frame of corte, drawn first as a texture of its own, every frame. Inside the `h.pixels` that shows a world, an `h.texture` has a `name`, a `width` and a `height`, and children like any group's: shapes, text, images, videos, even another 3D world. A thing whose `texture` names it shows them.
+
+```ts
+h.pixels.paint(Set.paint({ ...world, things: [{ mesh: "screen", color: "#FFFFFF", texture: "screen", material: { emission: 0.9 } }] }, box)).children(
+  h.texture.paint({ name: "screen", width: 960, height: 540 }).children(
+    h.rect.paint({ x: 0, y: 0, width: 960, height: 540, fill: "#151020" }),
+    h.label.paint({ x: 480, y: 300, fontSize: 120, fill: "#DCFF47", anchor: "middle" }).children(`frame ${frame}`),
+  ),
+)
+```
+
+Any source of pixels gets its inputs this way: `draw` is handed them by name, as straight RGBA, after its params. A phone in a product video showing the app's animation, a television in a living room, a billboard over a street.
 
 ## Focus and motion blur
 
@@ -162,9 +222,18 @@ Models come in any size and stand anywhere, so `size` fits one: its longest side
 | Format | What's read |
 |---|---|
 | OBJ | Vertices, with their colors when they have them (`v x y z r g b`); faces of any number of corners, split into triangles; texture coordinates; normals, or smooth ones worked out when there are none |
-| glTF, GLB | Every mesh of the default scene, placed by its nodes; positions, normals, `TEXCOORD_0`, `COLOR_0` and indices; each material's base color. Buffers embedded as data URIs, beside a `.gltf`, or inside a `.glb` |
+| glTF, GLB | Every mesh of the default scene, placed by its nodes; positions, normals, `TEXCOORD_0`, `COLOR_0`, `JOINTS_0`, `WEIGHTS_0` and indices; each material's base color and base color texture; skins and animations. Buffers embedded as data URIs, beside a `.gltf`, or inside a `.glb` |
 
-Materials beyond a base color, embedded textures, animations, skins and compressed meshes are left out: a model is drawn in its colors, times the thing's `color` and a `texture` the thing names, under the world's light. Imported meshes are drawn on both sides, since models made elsewhere don't always turn their triangles the same way. To read a model's bytes yourself, `Space.obj`, `Space.gltf` and `Space.glb` make a mesh from them; a file they can't read fails with a `MeshError` that says what's wrong.
+A model's base color texture comes with it, embedded in a GLB or as a data URI, and paints it unless the thing names a `texture` of its own. Other materials' textures, morph targets and compressed meshes are left out.
+
+A model with a skin brings its skeleton and its animations. A thing plays one with `animation`: the `clip` by name, and the `time` into it, in seconds; it loops. A walk is a clip at the frame's time; a pose held is a clip at one time.
+
+```ts
+const Set = Space.source("set", { meshes: { fox: Space.file(new URL("./Fox.glb", import.meta.url), { size: 2 }) } })
+{ mesh: "fox", color: "#FFFFFF", position: [x, 0, 0], rotation: [0, 90, 0], animation: { clip: "Walk", time: frame / 30 } }
+```
+
+The skeleton bends the mesh on the GPU; `Space.fit` sizes a skinned model after it's bent, so its bones still fit it. Imported meshes are drawn on both sides, since models made elsewhere don't always turn their triangles the same way. To read a model's bytes yourself, `Space.obj`, `Space.gltf` and `Space.glb` make a mesh from them; a file they can't read fails with a `MeshError` that says what's wrong.
 
 ## Following a 3D point
 

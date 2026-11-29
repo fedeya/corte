@@ -11,14 +11,14 @@ fn fs_smooth(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
     return vec4<f32>(1.0);
   }
   let z = textureLoad(depth_map, pixel, 0).r;
-  let radius = post.occlusion.x;
-  let reach = i32(max(1.0, post.size.z));
+  let radius = frame.occlusion.x;
+  let reach = i32(max(1.0, frame.size.z));
   var sum = 0.0;
   var weight = 0.0;
   for (var dy = -2 * reach; dy <= 2 * reach; dy += reach) {
     for (var dx = -2 * reach; dx <= 2 * reach; dx += reach) {
       let at = pixel + vec2<i32>(dx, dy);
-      if (at.x < 0 || at.y < 0 || at.x >= i32(post.size.x) || at.y >= i32(post.size.y)) {
+      if (at.x < 0 || at.y < 0 || at.x >= i32(frame.size.x) || at.y >= i32(frame.size.y)) {
         continue;
       }
       if (textureLoad(normal_map, at, 0).w < 0.5 || abs(textureLoad(depth_map, at, 0).r - z) > radius) {
@@ -29,5 +29,5 @@ fn fs_smooth(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
     }
   }
   let open = select(1.0, sum / weight, weight > 0.0);
-  return vec4<f32>(1.0 - post.occlusion.y * (1.0 - open));
+  return vec4<f32>(1.0 - frame.occlusion.y * (1.0 - open));
 }

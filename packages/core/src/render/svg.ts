@@ -865,7 +865,13 @@ export const resolveLayers = <E>({ scene, fonts, sources, draw: drawFrame, regis
         const source = sources.get(paint.source)
         if (source === undefined) return yield* new MissingAsset({ kind: "source", name: paint.source })
         const canvas = { width: plan.columns, height: plan.rows, rgba: new Uint8Array(plan.columns * plan.rows * 4) }
-        yield* source.fill(canvas, paint.params ?? {})
+        const inputs = new Map<string, Pixels.Canvas>()
+        for (const input of placement.node.inputs ?? []) {
+          const scene = Scene.frame({ width: input.width, height: input.height }, Scene.group(input.children))
+          const rgba = yield* drawFrame(scene, yield* resolve(scene))
+          inputs.set(input.name, { width: input.width, height: input.height, rgba })
+        }
+        yield* source.fill(canvas, paint.params ?? {}, inputs)
         const href = yield* register(Png.encode(canvas))
         drawn.set(placement.path, {
           href, x: paint.x, y: paint.y, width: paint.width, height: paint.height, sampling: paint.sampling ?? "smooth",

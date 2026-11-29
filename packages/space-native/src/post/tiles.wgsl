@@ -10,7 +10,7 @@ fn fs_tiles(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
   for (var dy = 0; dy < 16; dy++) {
     for (var dx = 0; dx < 16; dx++) {
       let at = origin + vec2<i32>(dx, dy);
-      if (at.x >= i32(post.size.x) || at.y >= i32(post.size.y)) {
+      if (at.x >= i32(frame.size.x) || at.y >= i32(frame.size.y)) {
         continue;
       }
       let covered = textureLoad(normal_map, at, 0).w > 0.5;

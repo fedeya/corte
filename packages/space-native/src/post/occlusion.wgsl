@@ -13,7 +13,7 @@ fn fs_occlusion(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32
   let z = textureLoad(depth_map, pixel, 0).r;
   let point = view_at(position.xy, z);
   let normal = normalize(facing.xyz);
-  let radius = post.occlusion.x;
+  let radius = frame.occlusion.x;
   let seed = noise(position.xy);
   var hidden = 0.0;
   let count = 14;
@@ -29,11 +29,11 @@ fn fs_occlusion(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32
     }
     let reach = mix(0.15, 1.0, fract(k * 7.31 + seed) * fract(k * 7.31 + seed));
     let probe = point + direction * radius * reach;
-    if (post.projection.z > 0.5 && probe.z <= 1e-3) {
+    if (frame.projection.z > 0.5 && probe.z <= 1e-3) {
       continue;
     }
     let at = vec2<i32>(pixel_of(probe));
-    if (at.x < 0 || at.y < 0 || at.x >= i32(post.size.x) || at.y >= i32(post.size.y)) {
+    if (at.x < 0 || at.y < 0 || at.x >= i32(frame.size.x) || at.y >= i32(frame.size.y)) {
       continue;
     }
     if (textureLoad(normal_map, at, 0).w < 0.5) {

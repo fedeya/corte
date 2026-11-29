@@ -31,10 +31,61 @@ export interface Mesh {
    * either way or leave holes to look through. Imported meshes are, and so are planes.
    */
   readonly doubleSided?: boolean
+  /** A skeleton its vertices follow, as a model's character walks: read from glTF files. */
+  readonly skin?: Skin
+  /**
+   * The picture it's painted with, encoded as its file held it, a PNG or a JPEG: a glTF's base
+   * color texture. A thing with no `texture` of its own shows it.
+   */
+  readonly image?: Uint8Array
+  /**
+   * Where the mesh goes once its skin has bent it, a 3 by 4 matrix row by row: how `Space.fit`
+   * sizes a skinned mesh without moving the vertices its skeleton expects.
+   */
+  readonly placed?: ReadonlyArray<number>
 }
 
 /** A point or a direction in the world: x, y up, and z toward the viewer of the default camera. */
 export type Vec3 = readonly [number, number, number]
+
+/** A bone: its parent's index, or -1 at the root, and how it sits on its parent at rest. */
+export interface Bone {
+  readonly name: string
+  readonly parent: number
+  readonly translation: Vec3
+  /** A quaternion: x, y, z, w. */
+  readonly rotation: readonly [number, number, number, number]
+  readonly scale: Vec3
+}
+
+/** How one part of one bone moves through an animation: its keys' times, in seconds, and values. */
+export interface Track {
+  readonly bone: number
+  readonly path: "translation" | "rotation" | "scale"
+  readonly times: Float32Array
+  readonly values: Float32Array
+  readonly interpolation: "LINEAR" | "STEP" | "CUBICSPLINE"
+}
+
+/** An animation of a skeleton: what each bone does, for `duration` seconds. */
+export interface Clip {
+  readonly duration: number
+  readonly tracks: ReadonlyArray<Track>
+}
+
+/**
+ * A skeleton and how a mesh hangs on it: four joints and four weights a vertex, each joint a bone
+ * and the inverse of where that bone was when the mesh was bound to it, sixteen numbers a joint,
+ * column by column. Its animations are clips, by name.
+ */
+export interface Skin {
+  readonly joints: Float32Array
+  readonly weights: Float32Array
+  readonly bones: ReadonlyArray<Bone>
+  readonly jointBones: ReadonlyArray<number>
+  readonly inverseBind: Float32Array
+  readonly clips: Readonly<Record<string, Clip>>
+}
 
 const subtract = (a: Vec3, b: Vec3): Vec3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
 const cross = (a: Vec3, b: Vec3): Vec3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
@@ -490,7 +541,9 @@ const GltfDocument = Schema.Struct({
   scene: Schema.optionalKey(Schema.Int),
   scenes: Schema.optionalKey(Schema.Array(Schema.Struct({ nodes: Schema.optionalKey(Indices) }))),
   nodes: Schema.optionalKey(Schema.Array(Schema.Struct({
+    name: Schema.optionalKey(Schema.String),
     mesh: Schema.optionalKey(Schema.Int),
+    skin: Schema.optionalKey(Schema.Int),
     children: Schema.optionalKey(Indices),
     matrix: Schema.optionalKey(Numbers),
     translation: Schema.optionalKey(Numbers),
@@ -522,7 +575,31 @@ const GltfDocument = Schema.Struct({
   })),
   buffers: Schema.Array(Schema.Struct({ uri: Schema.optionalKey(Schema.String), byteLength: Schema.Int })),
   materials: Schema.optionalKey(Schema.Array(Schema.Struct({
-    pbrMetallicRoughness: Schema.optionalKey(Schema.Struct({ baseColorFactor: Schema.optionalKey(Numbers) })),
+    pbrMetallicRoughness: Schema.optionalKey(Schema.Struct({
+      baseColorFactor: Schema.optionalKey(Numbers),
+      baseColorTexture: Schema.optionalKey(Schema.Struct({ index: Schema.Int })),
+    })),
+  }))),
+  textures: Schema.optionalKey(Schema.Array(Schema.Struct({ source: Schema.optionalKey(Schema.Int) }))),
+  images: Schema.optionalKey(Schema.Array(Schema.Struct({
+    bufferView: Schema.optionalKey(Schema.Int),
+    uri: Schema.optionalKey(Schema.String),
+  }))),
+  skins: Schema.optionalKey(Schema.Array(Schema.Struct({
+    joints: Indices,
+    inverseBindMatrices: Schema.optionalKey(Schema.Int),
+  }))),
+  animations: Schema.optionalKey(Schema.Array(Schema.Struct({
+    name: Schema.optionalKey(Schema.String),
+    channels: Schema.Array(Schema.Struct({
+      sampler: Schema.Int,
+      target: Schema.Struct({ node: Schema.optionalKey(Schema.Int), path: Schema.String }),
+    })),
+    samplers: Schema.Array(Schema.Struct({
+      input: Schema.Int,
+      output: Schema.Int,
+      interpolation: Schema.optionalKey(Schema.Literals(["LINEAR", "STEP", "CUBICSPLINE"])),
+    })),
   }))),
 })
 type GltfDocument = typeof GltfDocument.Type
@@ -557,7 +634,11 @@ const nodeMatrix = (node: NonNullable<GltfDocument["nodes"]>[number]): Matrix4 =
   ]
 }
 
-/** Every mesh of a glTF document's scene, placed by its nodes, colored by its materials, as one mesh. */
+/**
+ * Every mesh of a glTF document's scene, placed by its nodes, colored by its materials, as one
+ * mesh. Meshes with a skin keep their vertices where the skin expects them, and bring the
+ * skeleton, every node a bone, and the document's animations as its clips.
+ */
 const fromGltf = (document: GltfDocument, buffers: ReadonlyArray<Uint8Array>): Mesh => {
   const read = (index: number | undefined) => {
     const accessor = index === undefined ? undefined : document.accessors[index]
@@ -594,14 +675,42 @@ const fromGltf = (document: GltfDocument, buffers: ReadonlyArray<Uint8Array>): M
   const uvs: Array<number> = []
   let textured = false
   const triangles: Array<number> = []
-  const place = (meshIndex: number, matrix: Matrix4) => {
+  const joints: Array<number> = []
+  const weights: Array<number> = []
+  // Every skin's joints, one after another: where each skin's start.
+  const skinStarts: Array<number> = []
+  let jointCount = 0
+  for (const skin of document.skins ?? []) {
+    skinStarts.push(jointCount)
+    jointCount += skin.joints.length
+  }
+  let skinned = false
+  const place = (meshIndex: number, placement: Matrix4, skin: number | undefined) => {
     const mesh = document.meshes[meshIndex]
     if (mesh === undefined) throw new MeshError({ message: `A node names mesh ${meshIndex}, which the glTF doesn't have` })
-    const m = (index: number) => matrix[index] ?? 0
     for (const primitive of mesh.primitives) {
       // Only triangles: points and lines draw nothing here.
       if (primitive.mode !== undefined && primitive.mode !== 4) continue
       const position = read(primitive.attributes["POSITION"])
+      // A skinned primitive's vertices stay where its skin expects them: its node doesn't move them.
+      const bound = skin !== undefined && primitive.attributes["JOINTS_0"] !== undefined && primitive.attributes["WEIGHTS_0"] !== undefined
+      const matrix = bound ? identity4 : placement
+      const m = (index: number) => matrix[index] ?? 0
+      if (bound) {
+        skinned = true
+        const [own, share] = [read(primitive.attributes["JOINTS_0"]), read(primitive.attributes["WEIGHTS_0"])]
+        const start = skinStarts[skin] ?? 0
+        for (let item = 0; item < position.count; item++) {
+          const values = [0, 1, 2, 3].map((k) => share.value(item, k))
+          const total = values.reduce((sum, value) => sum + value, 0) || 1
+          for (let k = 0; k < 4; k++) {
+            joints.push(start + own.value(item, k))
+            weights.push((values[k] ?? 0) / total)
+          }
+        }
+      } else {
+        for (let item = 0; item < position.count; item++) joints.push(0, 0, 0, 0), weights.push(0, 0, 0, 0)
+      }
       const base = positions.length / 3
       const local: Array<number> = []
       for (let item = 0; item < position.count; item++) {
@@ -640,18 +749,101 @@ const fromGltf = (document: GltfDocument, buffers: ReadonlyArray<Uint8Array>): M
     const node = document.nodes?.[index]
     if (node === undefined || depth > 64) throw new MeshError({ message: `The glTF's nodes name node ${index}, or loop` })
     const matrix = multiply4(parent, nodeMatrix(node))
-    if (node.mesh !== undefined) place(node.mesh, matrix)
+    if (node.mesh !== undefined) place(node.mesh, matrix, node.skin)
     for (const child of node.children ?? []) visit(child, matrix, depth + 1)
   }
   const roots = document.scenes?.[document.scene ?? 0]?.nodes
   if (roots !== undefined) for (const root of roots) visit(root, identity4, 0)
-  else document.meshes.forEach((_, index) => place(index, identity4))
+  else document.meshes.forEach((_, index) => place(index, identity4, undefined))
   if (triangles.length === 0) throw new MeshError({ message: "The glTF has no triangles" })
+  const image = textured ? imageOf(document, buffers) : undefined
   return {
     positions: Float32Array.from(positions), normals: Float32Array.from(normals), colors: Float32Array.from(colors),
     triangles: Uint32Array.from(triangles), doubleSided: true,
     ...(textured ? { uvs: Float32Array.from(uvs) } : {}),
+    ...(image === undefined ? {} : { image }),
+    ...(skinned ? { skin: skinOf(document, read, Float32Array.from(joints), Float32Array.from(weights)) } : {}),
   }
+}
+
+/** The bytes of the first base color texture a glTF's materials use: in a buffer, or a data URI. */
+const imageOf = (document: GltfDocument, buffers: ReadonlyArray<Uint8Array>): Uint8Array | undefined => {
+  for (const material of document.materials ?? []) {
+    const texture = material.pbrMetallicRoughness?.baseColorTexture?.index
+    const source = texture === undefined ? undefined : document.textures?.[texture]?.source
+    const image = source === undefined ? undefined : document.images?.[source]
+    if (image === undefined) continue
+    if (image.bufferView !== undefined) {
+      const view = document.bufferViews[image.bufferView]
+      const buffer = view === undefined ? undefined : buffers[view.buffer]
+      if (view !== undefined && buffer !== undefined) return buffer.subarray(view.byteOffset ?? 0, (view.byteOffset ?? 0) + view.byteLength)
+    }
+    const embedded = image.uri === undefined ? null : /^data:[^,]*;base64,(.*)$/.exec(image.uri)
+    if (embedded !== null) {
+      const decoded = Base64.decode(embedded[1] ?? "")
+      if (decoded._tag === "Success") return decoded.success
+    }
+  }
+  return undefined
+}
+
+/** A glTF document's skeleton, every node a bone, its skins' joints in a row, and its animations. */
+const skinOf = (
+  document: GltfDocument,
+  read: (index: number | undefined) => { readonly count: number; readonly size: number; readonly value: (item: number, component: number) => number },
+  joints: Float32Array,
+  weights: Float32Array,
+): Skin => {
+  const nodes = document.nodes ?? []
+  const parents = nodes.map(() => -1)
+  nodes.forEach((node, index) => {
+    for (const child of node.children ?? []) parents[child] = index
+  })
+  const bones = nodes.map((node, index): Bone => {
+    if (node.matrix !== undefined && node.matrix.length === 16) {
+      // A matrix, split into a move, a turn and a size, so its animations can replace each.
+      const m = (k: number) => node.matrix?.[k] ?? 0
+      const scale: Vec3 = [Math.hypot(m(0), m(1), m(2)), Math.hypot(m(4), m(5), m(6)), Math.hypot(m(8), m(9), m(10))]
+      const r = (column: number, row: number) => m(column * 4 + row) / (scale[column] || 1)
+      const trace = r(0, 0) + r(1, 1) + r(2, 2)
+      const w = Math.sqrt(Math.max(0, 1 + trace)) / 2
+      const quaternion = w > 1e-6
+        ? [(r(1, 2) - r(2, 1)) / (4 * w), (r(2, 0) - r(0, 2)) / (4 * w), (r(0, 1) - r(1, 0)) / (4 * w), w] as const
+        : [0, 0, 0, 1] as const
+      return { name: node.name ?? `node ${index}`, parent: parents[index] ?? -1, translation: [m(12), m(13), m(14)], rotation: quaternion, scale }
+    }
+    const [tx = 0, ty = 0, tz = 0] = node.translation ?? []
+    const [x = 0, y = 0, z = 0, w = 1] = node.rotation ?? []
+    const [sx = 1, sy = 1, sz = 1] = node.scale ?? []
+    return { name: node.name ?? `node ${index}`, parent: parents[index] ?? -1, translation: [tx, ty, tz], rotation: [x, y, z, w], scale: [sx, sy, sz] }
+  })
+  const jointBones: Array<number> = []
+  const inverseBind: Array<number> = []
+  for (const skin of document.skins ?? []) {
+    const matrices = skin.inverseBindMatrices === undefined ? undefined : read(skin.inverseBindMatrices)
+    skin.joints.forEach((bone, joint) => {
+      jointBones.push(bone)
+      for (let k = 0; k < 16; k++) inverseBind.push(matrices === undefined ? (identity4[k] ?? 0) : matrices.value(joint, k))
+    })
+  }
+  const clips: Record<string, Clip> = {}
+  ;(document.animations ?? []).forEach((animation, index) => {
+    const tracks: Array<Track> = []
+    let duration = 0
+    for (const channel of animation.channels) {
+      const sampler = animation.samplers[channel.sampler]
+      const path = channel.target.path
+      if (sampler === undefined || channel.target.node === undefined || (path !== "translation" && path !== "rotation" && path !== "scale")) continue
+      const input = read(sampler.input)
+      const output = read(sampler.output)
+      const times = Float32Array.from({ length: input.count }, (_, item) => input.value(item, 0))
+      const values = Float32Array.from({ length: output.count * output.size }, (_, at) => output.value(Math.floor(at / output.size), at % output.size))
+      duration = Math.max(duration, times[times.length - 1] ?? 0)
+      tracks.push({ bone: channel.target.node, path, times, values, interpolation: sampler.interpolation ?? "LINEAR" })
+    }
+    clips[animation.name ?? `clip ${index}`] = { duration, tracks }
+  })
+  return { joints, weights, bones, jointBones, inverseBind: Float32Array.from(inverseBind), clips }
 }
 
 const ascii = (bytes: Uint8Array, start: number, length: number) => String.fromCharCode(...bytes.subarray(start, start + length))
@@ -704,6 +896,11 @@ export const fit = (mesh: Mesh, { size = 1 }: { readonly size?: number } = {}): 
   const extent = Math.max(...[0, 1, 2].map((axis) => (high[axis] ?? 0) - (low[axis] ?? 0)))
   const factor = extent > 0 ? size / extent : 1
   const shift = [((low[0] ?? 0) + (high[0] ?? 0)) / 2, low[1] ?? 0, ((low[2] ?? 0) + (high[2] ?? 0)) / 2]
+  // A skinned mesh's vertices are where its skeleton expects them: it's moved after it's bent.
+  if (mesh.skin !== undefined) {
+    const [x = 0, y = 0, z = 0] = shift
+    return { ...mesh, placed: [factor, 0, 0, -x * factor, 0, factor, 0, -y * factor, 0, 0, factor, -z * factor] }
+  }
   return { ...mesh, positions: mesh.positions.map((value, index) => (value - (shift[index % 3] ?? 0)) * factor) }
 }
 
@@ -717,6 +914,31 @@ export interface MeshFile {
 
 /** A mesh from an `.obj`, `.gltf` or `.glb` file, made `size` across when it says. */
 export const file = (path: string | URL, options: { readonly size?: number } = {}): MeshFile => ({ kind: "file", path, ...options })
+
+/** Text as a solid, made when its source gets ready: the outlines of a font's glyphs, filled and walled. */
+export interface TextShape {
+  readonly kind: "text"
+  readonly text: string
+  readonly font: string | URL
+  readonly depth?: number
+  readonly spacing?: number
+}
+
+/**
+ * `text` in 3D, from the outlines of a font file: filled front and back, walled round, `depth`
+ * deep, 0.2 by default. A unit an em, its baseline at y = 0, centered across; `spacing` adds that
+ * much between letters, in ems. Titles that stand in the world, cast shadows and shine.
+ */
+export const text = (text: string, options: { readonly font: string | URL; readonly depth?: number; readonly spacing?: number }): TextShape =>
+  ({ kind: "text", text, ...options })
+
+const shapeText = Effect.fnUntraced(function* (source: string, shape: TextShape) {
+  const fs = yield* FileSystem.FileSystem
+  const path = yield* Path.Path
+  const location = typeof shape.font === "string" ? path.resolve(shape.font) : yield* path.fromFileUrl(shape.font)
+  const font = yield* fs.readFile(location).pipe(Effect.mapError((cause) => new MeshError({ message: `Cannot read the font ${location}`, cause })))
+  return yield* Gpu.textMesh(source, font, shape.text, shape.depth ?? 0.2, shape.spacing ?? 0)
+}, (effect) => effect.pipe(Effect.mapError((cause) => cause instanceof MeshError || cause instanceof Pixels.SourceFailed ? cause : new MeshError({ message: String(cause), cause }))))
 
 /** Reads a mesh file, and the buffers a glTF names beside it. */
 const load = Effect.fnUntraced(function* (reference: MeshFile) {
@@ -867,15 +1089,45 @@ const placed = {
   scale: Schema.optionalKey(Schema.Union([Schema.Finite, Vector])),
 }
 
+/**
+ * What a thing is made of. Without a material it's matte, as chalk or clay; with one it shines,
+ * and reflects the sky around it, sharp when smooth and soft when rough.
+ */
+export const Material = Schema.Struct({
+  /** How rough its surface is, from 0, a mirror, to 1, chalk: 0.5 by default. */
+  roughness: Schema.optionalKey(Share),
+  /** How much of a metal it is, from 0 to 1: metal reflects in its own color. 0 by default. */
+  metalness: Schema.optionalKey(Share),
+  /** How much it glows in its own color, lit or not: 0 by default. Above 1 it blooms, with `bloom`. */
+  emission: Schema.optionalKey(NonNegative),
+  /**
+   * How much of what's behind it it hides, from 0 to 1: below 1 it's glass, drawn over what's
+   * behind it, more opaque seen at a glancing angle, as glass and water are. 1 by default.
+   */
+  opacity: Schema.optionalKey(Share),
+  /** Toon shading: light in this many bands instead of smoothly, and hard highlights. */
+  toon: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 8 }))),
+})
+export type Material = typeof Material.Type
+
 /** One thing in the world: a mesh by name, placed, turned, sized and colored. */
 export const Thing = Schema.Struct({
   mesh: Schema.NonEmptyString,
   ...placed,
   color: Color,
-  /** A texture by name, painted over the mesh by its texture coordinates and tinted by `color`. */
+  /**
+   * A texture by name, painted over the mesh by its texture coordinates and tinted by `color`:
+   * one the source holds, or one of the frame's own, an `h.texture` inside the `h.pixels`.
+   */
   texture: Schema.optionalKey(Schema.NonEmptyString),
-  /** Whether it casts a shadow when the light casts them: true by default. A floor needn't. */
+  /** Whether it casts a shadow when the lights cast them: true by default. A floor needn't. */
   shadow: Schema.optionalKey(Schema.Boolean),
+  material: Schema.optionalKey(Material),
+  /**
+   * For a mesh with a skin: the clip its skeleton plays, by name, and how far into it, in
+   * seconds; it loops. Without it the mesh stands as it was bound.
+   */
+  animation: Schema.optionalKey(Schema.Struct({ clip: Schema.NonEmptyString, time: Schema.Finite })),
 })
 export type Thing = typeof Thing.Type
 
@@ -896,6 +1148,35 @@ export const Group: Schema.Codec<Group> = Schema.Struct({
   ...placed,
 })
 
+/** A light that shines every way from a point, as a bulb does, as far as `range`. */
+export const PointLight = Schema.Struct({
+  kind: Schema.Literal("point"),
+  position: Vector,
+  color: Color,
+  /** How bright it is: 1 by default, as bright as its color. */
+  intensity: Schema.optionalKey(NonNegative),
+  /** How far it reaches, fading to nothing there. */
+  range: Positive,
+})
+
+/**
+ * A light that shines from a point toward `target` in a cone `angle` degrees wide, as a stage
+ * light does, its edge as soft as `softness`; it casts shadows when `shadow` says.
+ */
+export const SpotLight = Schema.Struct({
+  kind: Schema.Literal("spot"),
+  position: Vector,
+  /** What it points at: the origin by default. */
+  target: Schema.optionalKey(Vector),
+  color: Color,
+  intensity: Schema.optionalKey(NonNegative),
+  range: Positive,
+  angle: Schema.Finite.check(Schema.isBetween({ minimum: 1, maximum: 170 })),
+  /** The share of the cone its edge fades over: 0.2 by default. */
+  softness: Schema.optionalKey(Share),
+  shadow: Schema.optionalKey(Schema.Boolean),
+})
+
 /** What a 3D source draws each frame. */
 export const World = Schema.Struct({
   camera: Camera,
@@ -909,7 +1190,13 @@ export const World = Schema.Struct({
    * Things fade into `color` with distance from the camera: not at all up to `near`, wholly past
    * `far`. Make the background the same color and the world goes on into a haze.
    */
-  fog: Schema.optionalKey(Schema.Struct({ color: Color, near: NonNegative, far: Positive }).check(
+  fog: Schema.optionalKey(Schema.Struct({
+    color: Color,
+    near: NonNegative,
+    far: Positive,
+    /** Fog that lies low: whole up to `base`, thinning above it, the faster the greater `falloff`. */
+    height: Schema.optionalKey(Schema.Struct({ base: Schema.Finite, falloff: Positive })),
+  }).check(
     Schema.makeFilter((fog) => fog.far > fog.near || "Fog's far must be beyond its near"),
   )),
   /**
@@ -918,6 +1205,37 @@ export const World = Schema.Struct({
    * 1 by default.
    */
   occlusion: Schema.optionalKey(Schema.Struct({ radius: Positive, strength: Schema.optionalKey(Share) })),
+  /** Lamps besides the sun: points and spots, each its own color. */
+  lights: Schema.optionalKey(Schema.Array(Schema.Union([PointLight, SpotLight]))),
+  /**
+   * A sky drawn where nothing covers: `zenith` overhead, `horizon` at the horizon, `ground` below
+   * it, and the sun, where the light comes from, `size` degrees across with a `glow` round it. It
+   * lights things from everywhere instead of the light's `sky` and `ground`, and shines in them.
+   */
+  sky: Schema.optionalKey(Schema.Struct({
+    zenith: Schema.optionalKey(Color),
+    horizon: Schema.optionalKey(Color),
+    ground: Schema.optionalKey(Color),
+    sun: Schema.optionalKey(Schema.Struct({ size: Schema.optionalKey(Positive), glow: Schema.optionalKey(NonNegative) })),
+  })),
+  /** What's brighter than `threshold` glows, `radius` pixels round, by `strength`. */
+  bloom: Schema.optionalKey(Schema.Struct({
+    strength: Schema.optionalKey(NonNegative),
+    threshold: Schema.optionalKey(NonNegative),
+    radius: Schema.optionalKey(Positive),
+  })),
+  /**
+   * Lines `width` pixels wide where things end, where depth jumps by more than a share `depth`
+   * of itself, and where surfaces turn by more than `normal`: a drawn look, with `toon` materials.
+   */
+  outline: Schema.optionalKey(Schema.Struct({
+    color: Schema.optionalKey(Color),
+    width: Schema.optionalKey(Positive),
+    depth: Schema.optionalKey(Positive),
+    normal: Schema.optionalKey(Positive),
+  })),
+  /** Rays of sunlight through the gaps between things, as strong as `strength`, fading by `decay`. */
+  rays: Schema.optionalKey(Schema.Struct({ strength: Schema.optionalKey(NonNegative), decay: Schema.optionalKey(Share) })),
 })
 export type World = typeof World.Type
 
@@ -975,7 +1293,7 @@ export const project = (camera: Camera, box: {
  * ```
  */
 export const source = (name: string, { meshes, textures = {} }: {
-  readonly meshes: Readonly<Record<string, Mesh | MeshFile>>
+  readonly meshes: Readonly<Record<string, Mesh | MeshFile | TextShape>>
   readonly textures?: Readonly<Record<string, Texture | ImageFile>>
 }): Pixels.Source<World | Exposures> => {
   const Params = Schema.Union([World, Exposures])
@@ -987,19 +1305,37 @@ export const source = (name: string, { meshes, textures = {} }: {
     prepare: Effect.gen(function* () {
       const loaded: Record<string, Mesh> = {}
       for (const [key, mesh] of Object.entries(meshes)) {
-        loaded[key] = "kind" in mesh ? yield* load(mesh).pipe(Effect.mapError((cause) =>
-          new Pixels.SourceFailed({ source: name, message: `Cannot load the mesh "${key}": ${cause.message}`, cause }))) : mesh
+        const failed = (cause: MeshError | Pixels.SourceFailed) =>
+          new Pixels.SourceFailed({ source: name, message: `Cannot load the mesh "${key}": ${cause.message}`, cause })
+        loaded[key] = !("kind" in mesh) ? mesh
+          : mesh.kind === "file" ? yield* load(mesh).pipe(Effect.mapError(failed))
+          : yield* shapeText(name, mesh).pipe(Effect.mapError(failed))
       }
       const pictures: Record<string, Texture> = {}
       for (const [key, texture] of Object.entries(textures)) {
         pictures[key] = "kind" in texture ? yield* decodeImage(texture).pipe(Effect.mapError((cause) =>
           new Pixels.SourceFailed({ source: name, message: `Cannot load the texture "${key}": ${cause.message}`, cause }))) : texture
       }
-      const draw = yield* Gpu.stage(name, loaded, pictures)
+      // A mesh's own picture, from its file, decoded as images are.
+      const own: Record<string, Texture> = {}
+      for (const [key, mesh] of Object.entries(loaded)) {
+        if (mesh.image === undefined) continue
+        const bytes = mesh.image
+        own[key] = yield* Effect.scoped(Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem
+          const path = yield* Path.Path
+          const directory = yield* fs.makeTempDirectoryScoped({ prefix: "corte-texture-" })
+          const file = path.join(directory, "image")
+          yield* fs.writeFile(file, bytes)
+          return yield* decodeImage({ kind: "image", path: file })
+        })).pipe(Effect.mapError((cause) =>
+          new Pixels.SourceFailed({ source: name, message: `Cannot read the texture of the mesh "${key}": ${cause.message}`, cause })))
+      }
+      const draw = yield* Gpu.stage(name, loaded, pictures, own)
       return {
-        fill: (canvas, input) => decode(input).pipe(
+        fill: (canvas, input, inputs = new Map()) => decode(input).pipe(
           Effect.mapError((cause) => new Pixels.SourceFailed({ source: name, message: `Its params don't fit: ${cause.message}`, cause })),
-          Effect.flatMap((shot) => draw(canvas, shot)),
+          Effect.flatMap((shot) => draw(canvas, shot, inputs)),
         ),
       }
     }),

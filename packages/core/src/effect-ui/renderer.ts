@@ -133,9 +133,21 @@ const sceneNode = Effect.fnUntraced(function* (node: VisibleNode): Effect.fn.Ret
     case "path":
     case "image":
     case "video":
-    case "pixels":
       if (node.children.length !== 0) return yield* treeError(`A video ${node.tag} cannot contain children`)
       return { kind: node.tag, paint: node.props["paint"] }
+    case "pixels": {
+      const inputs: Array<unknown> = []
+      for (const child of visible(node.children)) {
+        if (child._tag !== "Element" || child.tag !== "texture") return yield* treeError("A video pixels element can only contain textures")
+        const paint: unknown = child.props["paint"]
+        const children: Array<unknown> = []
+        for (const inner of visible(child.children)) children.push(yield* sceneNode(inner))
+        inputs.push({ ...(typeof paint === "object" && paint !== null ? paint : {}), children })
+      }
+      return { kind: "pixels", paint: node.props["paint"], ...(inputs.length === 0 ? {} : { inputs }) }
+    }
+    case "texture":
+      return yield* treeError("A video texture belongs directly inside a pixels element")
     case "text": {
       const runs: Array<Record<string, unknown> & { readonly text: string }> = []
       let styled = false

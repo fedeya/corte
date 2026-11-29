@@ -23,9 +23,12 @@ export class SourceFailed extends Schema.TaggedError<SourceFailed>()("SourceFail
 /** Where a source's pixels go in the frame, and how they're scaled there: a `pixels` paint without its source. */
 export type Placement = Omit<Scene.PixelsPaint, "source" | "params">
 
+/** What a frame gives a source to draw with besides its params: its inputs, drawn to pixels, by name. */
+export type Inputs = ReadonlyMap<string, Canvas>
+
 /** A source, ready to draw: decodes params as a frame holds them and fills a canvas with them. */
 export interface Drawer {
-  readonly fill: (canvas: Canvas, params: unknown) => Effect.Effect<void, SourceFailed>
+  readonly fill: (canvas: Canvas, params: unknown, inputs?: Inputs) => Effect.Effect<void, SourceFailed>
 }
 
 /**
@@ -43,8 +46,8 @@ export interface Source<P> {
 /** What a source may use to get ready: the file system and paths, and processes such as FFmpeg. */
 export type Platform = FileSystem.FileSystem | Path.Path | ChildProcessSpawner.ChildProcessSpawner
 
-/** How a source draws a frame: a pure function of the canvas and its params. */
-export type Draw<P> = (canvas: Canvas, params: P) => void
+/** How a source draws a frame: a pure function of the canvas, its params and its inputs. */
+export type Draw<P> = (canvas: Canvas, params: P, inputs: Inputs) => void
 
 const describe = (cause: unknown) => cause instanceof Error ? cause.message : String(cause)
 const toJson = Schema.decodeUnknownSync(Schema.Json)
@@ -74,10 +77,10 @@ export const source = <P, I>(name: string, options: { readonly params: Schema.Co
     name,
     paint: (value, placement) => ({ ...placement, source: name, params: toJson(encode(value)) }),
     prepare: ready.pipe(Effect.map((draw): Drawer => ({
-      fill: (canvas, input) => decode(input).pipe(
+      fill: (canvas, input, inputs = new Map()) => decode(input).pipe(
         Effect.mapError((cause) => new SourceFailed({ source: name, message: `Its params don't fit: ${cause.message}`, cause })),
         Effect.flatMap((value) => Effect.try({
-          try: () => draw(canvas, value),
+          try: () => draw(canvas, value, inputs),
           catch: (cause) => new SourceFailed({ source: name, message: describe(cause), cause }),
         })),
       ),

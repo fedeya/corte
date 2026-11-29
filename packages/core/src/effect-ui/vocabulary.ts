@@ -141,9 +141,23 @@ class Video<Msg> extends View.ElementBuilder<Msg> {
   }
 }
 
-/** Pixels drawn by a declared source: `h.pixels.paint(Rings.paint({ phase }, { x, y, width, height }))`. */
-class Pixels<Msg> extends View.ElementBuilder<Msg> {
+/**
+ * Pixels drawn by a declared source: `h.pixels.paint(Rings.paint({ phase }, { x, y, width, height }))`.
+ * Its children are `h.texture`s, drawn first and handed to the source by name.
+ */
+class Pixels<Msg> extends View.ContainerBuilder<Msg> {
   paint(paint: PixelsPaint): this {
+    return this.prop("paint", paint)
+  }
+}
+
+/**
+ * A texture for the source of the `h.pixels` it's in: its children drawn to pixels of their own,
+ * `width` by `height`, under `name`. A 3D source paints a thing with it as with any texture:
+ * `h.pixels.paint(World.paint(world, box)).children(h.texture.paint({ name: "screen", width: 1080, height: 1920 }).children(...))`.
+ */
+class Texture<Msg> extends View.ContainerBuilder<Msg> {
+  paint(paint: { readonly name: string; readonly width: number; readonly height: number }): this {
     return this.prop("paint", paint)
   }
 }
@@ -178,6 +192,7 @@ interface Tags<Msg> {
   readonly image: Image<Msg>
   readonly video: Video<Msg>
   readonly pixels: Pixels<Msg>
+  readonly texture: Texture<Msg>
   readonly ellipse: Ellipse<Msg>
   readonly path: Path<Msg>
 }
@@ -202,6 +217,7 @@ const vocabulary: View.Vocabulary<Elements> = {
     image: new Image("image"),
     video: new Video("video"),
     pixels: new Pixels("pixels"),
+    texture: new Texture("texture"),
     ellipse: new Ellipse("ellipse"),
     path: new Path("path"),
   },

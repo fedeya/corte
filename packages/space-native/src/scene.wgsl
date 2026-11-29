@@ -1,77 +1,52 @@
-// The world's things: drawn into the shadow map from the light, and lit into the frame's samples.
+// The world's things: drawn into shadow maps from the lights, lit into the frame's samples, and,
+// those that let light through, blended over them back to front.
 
-struct Frame {
-  view_proj: mat4x4<f32>,
-  // World to view: x right, y up, z forward, in world units.
-  view: mat4x4<f32>,
-  light_view_proj: mat4x4<f32>,
-  // xyz toward the sun; w the ambient share.
-  toward: vec4<f32>,
-  sun: vec4<f32>,
-  sky: vec4<f32>,
-  ground: vec4<f32>,
-  // x 1 when shadows are on, y world units a texel, z the edge's spread in texels, w the map's size.
-  shadow: vec4<f32>,
-  // x the light's depth range in world units, for bias.
-  shadow_depth: vec4<f32>,
+@group(0) @binding(1) var sun_map: texture_depth_2d;
+@group(0) @binding(2) var shadow_sampler: sampler_comparison;
+
+struct Light {
+  // xyz where it is; w 0 for a point, 1 for a spot.
+  position: vec4<f32>,
+  // xyz which way a spot points; w the cosine of its cone's edge.
+  direction: vec4<f32>,
+  // Its color times its intensity; w how far it reaches.
+  color: vec4<f32>,
+  // x the cosine inside which a spot is full; y its shadow map's layer, or -1.
+  extra: vec4<f32>,
 }
 
-@group(0) @binding(0) var<uniform> frame: Frame;
-@group(0) @binding(1) var shadow_map: texture_depth_2d;
-@group(0) @binding(2) var shadow_sampler: sampler_comparison;
+@group(0) @binding(3) var<storage, read> lights: array<Light>;
+@group(0) @binding(4) var spot_maps: texture_depth_2d_array;
+@group(0) @binding(5) var<storage, read> spot_matrices: array<mat4x4<f32>>;
+@group(0) @binding(6) var<storage, read> palette: array<mat4x4<f32>>;
 
 @group(1) @binding(0) var albedo_map: texture_2d<f32>;
 @group(1) @binding(1) var albedo_sampler: sampler;
-
-struct Vertex {
-  @location(0) position: vec3<f32>,
-  @location(1) normal: vec3<f32>,
-  @location(2) uv: vec2<f32>,
-  @location(3) color: vec3<f32>,
-}
-
-// A thing's placement: three rows of its matrix, three rows of the matrix that turns its
-// normals, and its color.
-struct Instance {
-  @location(4) m0: vec4<f32>,
-  @location(5) m1: vec4<f32>,
-  @location(6) m2: vec4<f32>,
-  @location(7) n0: vec4<f32>,
-  @location(8) n1: vec4<f32>,
-  @location(9) n2: vec4<f32>,
-  @location(10) tint: vec4<f32>,
-}
 
 struct Lit {
   @builtin(position) clip: vec4<f32>,
   @location(0) world: vec3<f32>,
   @location(1) normal: vec3<f32>,
   @location(2) uv: vec2<f32>,
-  @location(3) color: vec3<f32>,
+  @location(3) color: vec4<f32>,
   @location(4) depth: f32,
-}
-
-fn place(position: vec3<f32>, instance: Instance) -> vec3<f32> {
-  let p = vec4<f32>(position, 1.0);
-  return vec3<f32>(dot(instance.m0, p), dot(instance.m1, p), dot(instance.m2, p));
+  @location(5) material: vec4<f32>,
+  @location(6) shiny: f32,
 }
 
 @vertex
 fn vs_scene(vertex: Vertex, instance: Instance) -> Lit {
-  let world = place(vertex.position, instance);
+  let placed = place(vertex, instance);
   var out: Lit;
-  out.clip = frame.view_proj * vec4<f32>(world, 1.0);
-  out.world = world;
-  out.normal = vec3<f32>(dot(instance.n0.xyz, vertex.normal), dot(instance.n1.xyz, vertex.normal), dot(instance.n2.xyz, vertex.normal));
+  out.clip = frame.view_proj * vec4<f32>(placed.position, 1.0);
+  out.world = placed.position;
+  out.normal = placed.normal;
   out.uv = vertex.uv;
-  out.color = vertex.color * instance.tint.rgb;
-  out.depth = (frame.view * vec4<f32>(world, 1.0)).z;
+  out.color = vec4<f32>(vertex.color * instance.tint.rgb, instance.tint.a);
+  out.depth = (frame.view * vec4<f32>(placed.position, 1.0)).z;
+  out.material = instance.material;
+  out.shiny = instance.extra.z;
   return out;
-}
-
-// Noise that turns a pattern a different way at each pixel, the same every time.
-fn noise(pixel: vec2<f32>) -> f32 {
-  return fract(52.9829189 * fract(dot(pixel, vec2<f32>(0.06711056, 0.00583715))));
 }
 
 const TAPS = array<vec2<f32>, 20>(
@@ -82,32 +57,156 @@ const TAPS = array<vec2<f32>, 20>(
   vec2<f32>(-0.7810, -0.3125), vec2<f32>(0.8370, -0.2654), vec2<f32>(-0.3830, 0.8350), vec2<f32>(-0.1915, -0.9479),
 );
 
-// The share of sunlight that reaches a point: four taps far apart first, which settle most
+// The share of the sun that reaches a point: four taps far apart first, which settle most
 // points, then the rest where they disagree, at the edge of a shadow.
 fn sunlit(world: vec3<f32>, normal: vec3<f32>, lambert: f32, pixel: vec2<f32>) -> f32 {
-  let texel = frame.shadow.y;
-  let radius = frame.shadow.z;
-  let size = frame.shadow.w;
+  let texel = frame.shadow.x;
+  let radius = frame.shadow.y;
+  let size = frame.shadow.z;
   let pushed = world + normal * texel * 1.5;
-  let clip = frame.light_view_proj * vec4<f32>(pushed, 1.0);
+  let clip = frame.sun_view_proj * vec4<f32>(pushed, 1.0);
   let uv = vec2<f32>(clip.x * 0.5 + 0.5, 0.5 - clip.y * 0.5);
   if (any(uv < vec2<f32>(0.0)) || any(uv > vec2<f32>(1.0))) {
     return 1.0;
   }
   let slope = min(4.0, sqrt(max(0.0, 1.0 - lambert * lambert)) / max(lambert, 0.05));
-  let bias = texel * (1.0 + min(radius, 6.0) * slope * 0.5) / frame.shadow_depth.x;
+  let bias = texel * (1.0 + min(radius, 6.0) * slope * 0.5) / frame.shadow.w;
   let reference = clip.z - bias;
   let angle = noise(pixel) * 6.2831853;
   let turn = mat2x2<f32>(cos(angle), sin(angle), -sin(angle), cos(angle));
   var lit = 0.0;
   for (var index = 0; index < 20; index++) {
     let offset = turn * TAPS[index] * radius / size;
-    lit += textureSampleCompareLevel(shadow_map, shadow_sampler, uv + offset, reference);
+    lit += textureSampleCompareLevel(sun_map, shadow_sampler, uv + offset, reference);
     if (index == 3 && (lit < 0.01 || lit > 3.99)) {
       return lit / 4.0;
     }
   }
   return lit / 20.0;
+}
+
+// The share of a spot's light that reaches a point, from its shadow map's layer.
+fn spotlit(layer: i32, world: vec3<f32>, normal: vec3<f32>, pixel: vec2<f32>) -> f32 {
+  let clip = spot_matrices[layer] * vec4<f32>(world + normal * 0.02, 1.0);
+  if (clip.w <= 0.0) {
+    return 0.0;
+  }
+  let ndc = clip.xyz / clip.w;
+  let uv = vec2<f32>(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
+  if (any(uv < vec2<f32>(0.0)) || any(uv > vec2<f32>(1.0))) {
+    return 0.0;
+  }
+  let angle = noise(pixel) * 6.2831853;
+  let turn = mat2x2<f32>(cos(angle), sin(angle), -sin(angle), cos(angle));
+  var lit = 0.0;
+  for (var index = 0; index < 12; index++) {
+    let offset = turn * TAPS[index + 4] * 1.5 / 2048.0;
+    lit += textureSampleCompareLevel(spot_maps, shadow_sampler, uv + offset, layer, ndc.z - 0.0004);
+  }
+  return lit / 12.0;
+}
+
+// Specular light, as microfacets reflect it: how much of `light` coming from `l` bounces to the eye.
+fn specular(n: vec3<f32>, v: vec3<f32>, l: vec3<f32>, roughness: f32, f0: vec3<f32>) -> vec3<f32> {
+  let h = normalize(l + v);
+  let nl = max(dot(n, l), 0.0);
+  let nv = max(dot(n, v), 1e-4);
+  let nh = max(dot(n, h), 0.0);
+  let alpha = max(roughness * roughness, 0.002);
+  let a2 = alpha * alpha;
+  let denominator = nh * nh * (a2 - 1.0) + 1.0;
+  let distribution = a2 / (3.14159265 * denominator * denominator);
+  let k = (roughness + 1.0) * (roughness + 1.0) / 8.0;
+  let geometry = (nv / (nv * (1.0 - k) + k)) * (nl / (nl * (1.0 - k) + k));
+  let fresnel = f0 + (vec3<f32>(1.0) - f0) * pow(1.0 - max(dot(h, v), 0.0), 5.0);
+  return distribution * geometry * fresnel / (4.0 * nv) ;
+}
+
+// Toon bands: light in steps, softened a little at each.
+fn banded(amount: f32, bands: f32) -> f32 {
+  if (bands < 1.0) {
+    return amount;
+  }
+  let scaled = amount * bands;
+  let step = floor(scaled);
+  return (step + smoothstep(0.45, 0.55, scaled - step)) / bands;
+}
+
+struct Shaded {
+  color: vec3<f32>,
+  // Light reflected off the surface, which glass shows however clear it is.
+  reflected: vec3<f32>,
+  fresnel: f32,
+  normal: vec3<f32>,
+}
+
+fn shade(in: Lit, front: bool) -> Shaded {
+  let texel = textureSample(albedo_map, albedo_sampler, in.uv);
+  var normal = normalize(in.normal);
+  // A face seen from behind, drawn on both sides, is lit by its other side.
+  if (!front) {
+    normal = -normal;
+  }
+  let albedo = texel.rgb * in.color.rgb;
+  let roughness = clamp(in.material.x, 0.02, 1.0);
+  let metalness = in.material.y;
+  let bands = in.material.w;
+  let toward_eye = select(-frame.forward.xyz, normalize(frame.eye.xyz - in.world), frame.eye.w > 0.5);
+  let diffuse = albedo * (1.0 - metalness);
+  let f0 = mix(vec3<f32>(0.04), albedo, metalness);
+  let ambient = frame.toward.w;
+  let lambert = dot(normal, frame.toward.xyz);
+  var sunshine = max(lambert, 0.0);
+  if (sunshine > 0.0 && frame.sun.w > 0.5) {
+    sunshine *= sunlit(in.world, normal, lambert, in.clip.xy);
+  }
+  sunshine = banded(sunshine, bands);
+  var light = ambient * surround(normal) + (1.0 - ambient) * frame.sun.rgb * sunshine;
+  var glint = vec3<f32>(0.0);
+  if (in.shiny > 0.5) {
+    var sun_glint = specular(normal, toward_eye, frame.toward.xyz, roughness, f0) * sunshine;
+    if (bands >= 1.0) {
+      sun_glint = vec3<f32>(step(0.5, max(sun_glint.r, max(sun_glint.g, sun_glint.b))));
+    }
+    glint += sun_glint * frame.sun.rgb * (1.0 - ambient) * 3.14159265;
+  }
+  for (var index = 0u; index < u32(frame.counts.x); index++) {
+    let lamp = lights[index];
+    let apart = lamp.position.xyz - in.world;
+    let distance = length(apart);
+    let l = apart / max(distance, 1e-5);
+    let reach = clamp(1.0 - distance / lamp.color.w, 0.0, 1.0);
+    var strength = reach * reach;
+    if (lamp.position.w > 0.5) {
+      strength *= smoothstep(lamp.direction.w, lamp.extra.x, dot(-l, lamp.direction.xyz));
+    }
+    let facing = max(dot(normal, l), 0.0);
+    if (strength <= 0.0 || facing <= 0.0) {
+      continue;
+    }
+    if (lamp.extra.y >= 0.0) {
+      strength *= spotlit(i32(lamp.extra.y), in.world, normal, in.clip.xy);
+    }
+    light += lamp.color.rgb * banded(facing * strength, bands);
+    if (in.shiny > 0.5) {
+      glint += specular(normal, toward_eye, l, roughness, f0) * facing * strength * lamp.color.rgb * 3.14159265;
+    }
+  }
+  var out: Shaded;
+  out.normal = normal;
+  out.fresnel = 0.0;
+  out.reflected = vec3<f32>(0.0);
+  if (in.shiny > 0.5) {
+    // What's around, reflected: sharp off something smooth, the sky's average off something rough.
+    let reflection = reflect(-toward_eye, normal);
+    let around = mix(surround(reflection), surround(normal), roughness * roughness);
+    let nv = max(dot(normal, toward_eye), 0.0);
+    let fresnel = f0 + (max(vec3<f32>(1.0 - roughness), f0) - f0) * pow(1.0 - nv, 5.0);
+    out.reflected = around * fresnel * mix(1.0, 0.5, roughness);
+    out.fresnel = pow(1.0 - nv, 5.0) * (1.0 - roughness);
+  }
+  out.color = diffuse * light + glint + out.reflected + albedo * in.material.z;
+  return out;
 }
 
 struct Samples {
@@ -119,48 +218,29 @@ struct Samples {
 
 @fragment
 fn fs_scene(in: Lit, @builtin(front_facing) front: bool) -> Samples {
-  let texel = textureSample(albedo_map, albedo_sampler, in.uv);
-  if (texel.a < 0.5) {
+  if (textureSample(albedo_map, albedo_sampler, in.uv).a < 0.5) {
     discard;
   }
-  // A face seen from behind, drawn on both sides, is lit by its other side.
-  var normal = normalize(in.normal);
-  if (!front) {
-    normal = -normal;
-  }
-  let lambert = dot(normal, frame.toward.xyz);
-  var direct = max(lambert, 0.0);
-  if (direct > 0.0 && frame.shadow.x > 0.5) {
-    direct *= sunlit(in.world, normal, lambert, in.clip.xy);
-  }
-  let ambient = frame.toward.w;
-  let surround = mix(frame.ground.rgb, frame.sky.rgb, 0.5 + 0.5 * normal.y);
-  let light = ambient * surround + (1.0 - ambient) * frame.sun.rgb * direct;
+  let shaded = shade(in, front);
   var out: Samples;
-  out.color = vec4<f32>(texel.rgb * in.color * light, 1.0);
-  out.normal = vec4<f32>((frame.view * vec4<f32>(normal, 0.0)).xyz, 1.0);
+  out.color = vec4<f32>(shaded.color, 1.0);
+  out.normal = vec4<f32>((frame.view * vec4<f32>(shaded.normal, 0.0)).xyz, 1.0);
   out.depth = in.depth;
   return out;
 }
 
-// The shadow map: depth only, from the light, with a texture's holes left out.
-
-struct Cast {
-  @builtin(position) clip: vec4<f32>,
-  @location(0) uv: vec2<f32>,
-}
-
-@vertex
-fn vs_shadow(vertex: Vertex, instance: Instance) -> Cast {
-  var out: Cast;
-  out.clip = frame.light_view_proj * vec4<f32>(place(vertex.position, instance), 1.0);
-  out.uv = vertex.uv;
-  return out;
-}
-
+// What light goes through, blended over what's behind it: its opacity, more at a glancing angle,
+// and what it reflects whatever its opacity. Fogged as the samples behind it were.
 @fragment
-fn fs_shadow(in: Cast) {
-  if (textureSample(albedo_map, albedo_sampler, in.uv).a < 0.5) {
+fn fs_clear(in: Lit, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
+  let texel = textureSample(albedo_map, albedo_sampler, in.uv);
+  if (texel.a < 0.02) {
     discard;
   }
+  let shaded = shade(in, front);
+  let opacity = clamp(in.color.a * texel.a + (1.0 - in.color.a) * shaded.fresnel, 0.0, 1.0);
+  var color = (shaded.color - shaded.reflected) * opacity + shaded.reflected;
+  let amount = mist(in.depth, in.world.y);
+  color = mix(color, frame.fog.rgb * opacity, amount);
+  return vec4<f32>(color, opacity);
 }

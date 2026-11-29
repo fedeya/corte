@@ -433,7 +433,6 @@ const TextAlong = Schema.Struct({
 })
 const Image = Schema.Struct({ kind: Schema.Literal("image"), paint: ImagePaint })
 const VideoClip = Schema.Struct({ kind: Schema.Literal("video"), paint: VideoPaint })
-const Pixels = Schema.Struct({ kind: Schema.Literal("pixels"), paint: PixelsPaint })
 
 interface Group<Child> {
   readonly kind: "group"
@@ -451,21 +450,49 @@ interface Group<Child> {
   readonly children: ReadonlyArray<Child>
 }
 
-type Leaf = typeof Rect | typeof Ellipse | typeof Path | typeof Text | typeof TextAlong | typeof Image | typeof VideoClip | typeof Pixels
-export type Node = Group<Node> | Leaf["Type"]
-type EncodedNode = Group<EncodedNode> | Leaf["Encoded"]
+/**
+ * What a source of pixels is given to draw with, besides its params: children drawn to pixels of
+ * their own first, `width` by `height`, under a `name` the source knows them by, such as a scene
+ * on a screen in a 3D world.
+ */
+export interface PixelsInput<Child> {
+  readonly name: string
+  readonly width: number
+  readonly height: number
+  readonly children: ReadonlyArray<Child>
+}
+
+interface PixelsOf<Child> {
+  readonly kind: "pixels"
+  readonly paint: PixelsPaint
+  readonly inputs?: ReadonlyArray<PixelsInput<Child>>
+}
+
+type Leaf = typeof Rect | typeof Ellipse | typeof Path | typeof Text | typeof TextAlong | typeof Image | typeof VideoClip
+export type Node = Group<Node> | PixelsOf<Node> | Leaf["Type"]
+type EncodedNode = Group<EncodedNode> | PixelsOf<EncodedNode> | Leaf["Encoded"]
 export type GroupNode = Group<Node>
 /** Text in lines. */
 export type TextNode = typeof Text.Type
 /** Text along a curve. */
 export type TextPathNode = typeof TextAlong.Type
 /** Pixels drawn by a source. */
-export type PixelsNode = typeof Pixels.Type
+export type PixelsNode = PixelsOf<Node>
 
 /** Whether a text node runs along a curve rather than in lines. */
 export const isTextPath = (node: TextNode | TextPathNode): node is TextPathNode => "path" in node.paint
 
 const Child = Schema.suspend((): Schema.Codec<Node, EncodedNode> => Node)
+const Pixels = Schema.Struct({
+  kind: Schema.Literal("pixels"),
+  paint: PixelsPaint,
+  inputs: Schema.optionalKey(Schema.Array(Schema.Struct({
+    name: Schema.NonEmptyString,
+    width: Dimension,
+    height: Dimension,
+    children: Schema.Array(Child),
+  }))),
+})
 const Group = Schema.Struct({
   kind: Schema.Literal("group"),
   translate: Schema.optionalKey(Translation),
