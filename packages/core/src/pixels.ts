@@ -1,4 +1,4 @@
-import { Effect, Schema } from "effect"
+import { Effect, type FileSystem, type Path, Schema } from "effect"
 import type * as Scene from "./scene.ts"
 
 // Pixels from code: a source is a pure function from its params to pixels, which a frame names
@@ -22,6 +22,11 @@ export class SourceFailed extends Schema.TaggedError<SourceFailed>()("SourceFail
 /** Where a source's pixels go in the frame, and how they're scaled there: a `pixels` paint without its source. */
 export type Placement = Omit<Scene.PixelsPaint, "source" | "params">
 
+/** A source, ready to draw: decodes params as a frame holds them and fills a canvas with them. */
+export interface Drawer {
+  readonly fill: (canvas: Canvas, params: unknown) => Effect.Effect<void, SourceFailed>
+}
+
 /**
  * A source of pixels. Declare it in the composition's `assets.sources`, and show it with
  * `h.pixels.paint(source.paint(params, { x, y, width, height }))`.
@@ -30,18 +35,21 @@ export interface Source<P> {
   readonly name: string
   /** The paint of a `pixels` node that shows this source drawing `params`, as data. */
   readonly paint: (params: P, placement: Placement) => Scene.PixelsPaint
-  /** Decodes params as a frame holds them and fills the canvas with them. Rasterizers call it. */
-  readonly fill: (canvas: Canvas, params: unknown) => Effect.Effect<void, SourceFailed>
+  /** Gets the source ready, once a composition, when its assets load: reads what it needs. */
+  readonly prepare: Effect.Effect<Drawer, SourceFailed, FileSystem.FileSystem | Path.Path>
 }
+
+/** How a source draws a frame: a pure function of the canvas and its params. */
+export type Draw<P> = (canvas: Canvas, params: P) => void
 
 const describe = (cause: unknown) => cause instanceof Error ? cause.message : String(cause)
 const toJson = Schema.decodeUnknownSync(Schema.Json)
 
 /**
- * A source named `name`, whose params `params` decodes, drawn by `draw` into a canvas as many
- * pixels across as the frame shows it. `draw` must be a pure function of the canvas size and the
- * params: the same frame draws the same on every render. Give it the frame number as a param for
- * pixels that move.
+ * A source named `name`, whose params `params` decodes, drawn into a canvas as many pixels across
+ * as the frame shows it. Drawing must be a pure function of the canvas and the params, so the same
+ * frame draws the same on every render: give it the frame number as a param for pixels that move.
+ * A source that needs files, such as models, reads them in `prepare`, once, and returns its `draw`.
  *
  * ```ts
  * const Rings = Pixels.source("rings", {
@@ -50,21 +58,24 @@ const toJson = Schema.decodeUnknownSync(Schema.Json)
  * })
  * ```
  */
-export const source = <P, I>(name: string, { params, draw }: {
-  readonly params: Schema.Codec<P, I>
-  readonly draw: (canvas: Canvas, params: P) => void
-}): Source<P> => {
-  const encode = Schema.encodeSync(params)
-  const decode = Schema.decodeUnknownEffect(params)
+export const source = <P, I>(name: string, options: { readonly params: Schema.Codec<P, I> } & (
+  | { readonly draw: Draw<P> }
+  | { readonly prepare: Effect.Effect<Draw<P>, SourceFailed, FileSystem.FileSystem | Path.Path> }
+)): Source<P> => {
+  const encode = Schema.encodeSync(options.params)
+  const decode = Schema.decodeUnknownEffect(options.params)
+  const ready = "draw" in options ? Effect.succeed(options.draw) : options.prepare
   return {
     name,
     paint: (value, placement) => ({ ...placement, source: name, params: toJson(encode(value)) }),
-    fill: (canvas, input) => decode(input).pipe(
-      Effect.mapError((cause) => new SourceFailed({ source: name, message: `Its params don't fit: ${cause.message}`, cause })),
-      Effect.flatMap((value) => Effect.try({
-        try: () => draw(canvas, value),
-        catch: (cause) => new SourceFailed({ source: name, message: describe(cause), cause }),
-      })),
-    ),
+    prepare: ready.pipe(Effect.map((draw): Drawer => ({
+      fill: (canvas, input) => decode(input).pipe(
+        Effect.mapError((cause) => new SourceFailed({ source: name, message: `Its params don't fit: ${cause.message}`, cause })),
+        Effect.flatMap((value) => Effect.try({
+          try: () => draw(canvas, value),
+          catch: (cause) => new SourceFailed({ source: name, message: describe(cause), cause }),
+        })),
+      ),
+    }))),
   }
 }

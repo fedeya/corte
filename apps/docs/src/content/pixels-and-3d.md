@@ -32,6 +32,8 @@ assets: { fonts: { Inter }, sources: [Rings] }
 
 `draw` must be a pure function of the canvas and the params, so a frame draws the same on every render: give it the frame number as a param for pixels that move. Params that don't fit the Schema, or a `draw` that throws, fail the frame with a `SourceFailed` that names the source; a name no source has fails it with a `MissingAsset`.
 
+A source that needs files, a model or a table of data, gives `prepare` instead of `draw`: an Effect that reads them with the platform's `FileSystem` and returns the `draw` function. It runs once, when the composition's assets load, so a file that's missing fails the render before its first frame, with a `SourceFailed`.
+
 A source is drawn as finely as the frame shows its box, no finer: shown at half size, it draws half the pixels. `resolution` asks for a share of them, and `sampling: "pixelated"` scales them back up as squares, as a layer's do. Inside a layer, a source draws at the layer's resolution, and the layer's filters work on its pixels: a 3D world in one bit is a source inside a dithered layer.
 
 ## 3D
@@ -60,7 +62,7 @@ h.pixels.paint(Board.paint({
 | `Space.lathe({ profile })` | An outline of `[radius, height]` points turned round the y axis, smooth: pieces, vases, columns. Start and end at radius 0 to close it, and repeat a point to keep an edge |
 | `Space.extrude({ shape, depth })` | A flat polygon of `[x, y]` points made solid: arrows, logos, slabs |
 
-Meshes are made once, when the source is. Each frame says the rest as data, the `World`:
+Meshes are made once, when the source is ready. Each frame says the rest as data, the `World`:
 
 | Field | Says |
 |---|---|
@@ -71,6 +73,29 @@ Meshes are made once, when the source is. Each frame says the rest as data, the 
 | `samples` | Draws each pixel from this many samples a side, for smooth edges |
 
 Orbiting the camera turns the whole world, a board included, and nothing in the world has to know.
+
+## Models from files
+
+Meshes made elsewhere come in as files: `Space.file` names an `.obj`, `.gltf` or `.glb` file, which the source reads when the composition's assets load.
+
+```ts
+const Set = Space.source("set", {
+  meshes: {
+    square: Space.box(),
+    cow: Space.file(new URL("./assets/spot.obj", import.meta.url), { size: 0.95 }),
+    robot: Space.file("models/robot.glb"),
+  },
+})
+```
+
+Models come in any size and stand anywhere, so `size` fits one: its longest side that many units, centered on the y axis, standing on the ground at y = 0. `Space.fit(mesh, { size })` does the same to a mesh in code.
+
+| Format | What's read |
+|---|---|
+| OBJ | Vertices, with their colors when they have them (`v x y z r g b`); faces of any number of corners, split into triangles; normals, or smooth ones worked out when there are none |
+| glTF, GLB | Every mesh of the default scene, placed by its nodes; positions, normals, `COLOR_0` and indices; each material's base color. Buffers embedded as data URIs, beside a `.gltf`, or inside a `.glb` |
+
+Textures, materials beyond a base color, animations, skins and compressed meshes are left out: a model is drawn in its colors, times the thing's `color`, under the world's light. Imported meshes are drawn on both sides, since models made elsewhere don't always turn their triangles the same way. To read a model's bytes yourself, `Space.obj`, `Space.gltf` and `Space.glb` make a mesh from them; a file they can't read fails with a `MeshError` that says what's wrong.
 
 ## Following a 3D point
 

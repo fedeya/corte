@@ -44,7 +44,7 @@ const summaries: Record<string, string> = {
   Strip: "Contact sheets of chosen frames.",
   Svg: "Scene frames to SVG.",
   Pixels: "Pixels drawn by code: a source is a pure function from params to pixels, shown with `h.pixels`.",
-  Space: "3D as a source of pixels: meshes, a camera, a light, and a world of things drawn with a depth buffer.",
+  Space: "3D as a source of pixels: meshes made in code or read from OBJ and glTF files, a camera, a light, and a world of things drawn with a depth buffer.",
   Video: "The Effect UI vocabulary: `Video.component` and its `h.group`, `h.rect`, `h.label`, … and `Video.textWidth` for the rare layout a text box doesn't cover.",
   VideoUI: "Renders a `Video.component` to the scene IR.",
 }

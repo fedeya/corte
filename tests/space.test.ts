@@ -18,7 +18,7 @@ const front: Space.Camera = { position: [0, 0, 5], projection: { kind: "orthogra
 /** A world drawn into a fresh canvas `size` square. */
 const drawn = (world: Space.World, size = 100) => Effect.gen(function* () {
   const canvas = { width: size, height: size, rgba: new Uint8Array(size * size * 4) }
-  yield* World.fill(canvas, world)
+  yield* (yield* World.prepare).fill(canvas, world)
   const at = (x: number, y: number) => [...canvas.rgba.subarray((y * size + x) * 4, (y * size + x) * 4 + 4)]
   const lit: Array<readonly [number, number]> = []
   for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) if ((canvas.rgba[(y * size + x) * 4 + 3] ?? 0) > 0) lit.push([x, y])

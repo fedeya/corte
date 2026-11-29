@@ -849,7 +849,7 @@ const crop = (pixels: Uint8Array, width: number, columns: number, rows: number):
 export const resolveLayers = <E>({ scene, fonts, sources, draw: drawFrame, register }: {
   readonly scene: Scene.Frame
   readonly fonts: Metrics.Fonts
-  readonly sources: ReadonlyMap<string, Pixels.Source<never>>
+  readonly sources: ReadonlyMap<string, Pixels.Drawer>
   readonly draw: (frame: Scene.Frame, layers: Layers) => Effect.Effect<Uint8Array, E>
   readonly register: (png: Uint8Array) => Effect.Effect<string, E>
 }): Effect.Effect<Layers, E | MissingAsset | Pixels.SourceFailed> => {

@@ -56,9 +56,9 @@ The [docs site](apps/docs) has the guides and the API reference.
 - **Media**: PNG, JPEG, WebP and GIF images, and video clips decoded with FFmpeg, scaled smoothly
   or pixelated.
 - **Pixels and 3D**: sources that draw pixels from code, as pure functions of their params, and 3D
-  worlds drawn by one of them: boxes, spheres, lathed and extruded meshes, an orthographic or
-  perspective camera, a light, a depth buffer, all in TypeScript, and `Space.project` for labels
-  that follow 3D things.
+  worlds drawn by one of them: boxes, spheres, lathed and extruded meshes, models read from OBJ,
+  glTF and GLB files, an orthographic or perspective camera, a light, a depth buffer, all in
+  TypeScript, and `Space.project` for labels that follow 3D things.
 - **Animation**: easing, interpolation, physical springs, keyframes, staggers, typewriter text,
   and random numbers and smooth noise that are the same on every render.
   Values that animation pushes past their range are clamped, not rejected.
@@ -155,6 +155,9 @@ bun run corte render examples/showcase/Showcase.ts --input props.json --output o
 - [`examples/features/Board.ts`](examples/features/Board.ts) draws a chessboard in 3D, in one bit:
   the camera turns a quarter of the way round it, a pawn jumps from e2 to e4 along a dotted arc,
   and a label projected from the world follows it.
+- [`examples/features/Caballo.ts`](examples/features/Caballo.ts) plays a chess endgame with models
+  read from OBJ files: Spot the cow is the knight, and forks king and rook; the Utah teapot is the
+  queen, and pours.
 - [`examples/showcase/Showcase.ts`](examples/showcase/Showcase.ts) replays recorded title edits
   from its `--input`, with `Replay`.
 - [`examples/hello-video`](examples/hello-video) is the smallest one, and compares Effect UI's

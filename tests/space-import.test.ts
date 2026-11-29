@@ -1,0 +1,167 @@
+import { BunServices } from "@effect/platform-bun"
+import { expect, it } from "@effect/vitest"
+import { Effect, FileSystem, Path } from "effect"
+import { Assets, Resvg, Scene, Space } from "corte"
+import { fonts } from "./support.ts"
+
+// A square two units across, facing +z, as glTF: four corners, two triangles, a red material,
+// and a node that moves it half a unit along x.
+const quad = () => {
+  const positions = new Float32Array([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0])
+  const indices = new Uint16Array([0, 1, 2, 0, 2, 3])
+  const binary = new Uint8Array(positions.byteLength + indices.byteLength)
+  binary.set(new Uint8Array(positions.buffer), 0)
+  binary.set(new Uint8Array(indices.buffer), positions.byteLength)
+  const document = (uri?: string) => ({
+    asset: { version: "2.0" },
+    scene: 0,
+    scenes: [{ nodes: [0] }],
+    nodes: [{ mesh: 0, translation: [0.5, 0, 0] }],
+    meshes: [{ primitives: [{ attributes: { POSITION: 0 }, indices: 1, material: 0 }] }],
+    materials: [{ pbrMetallicRoughness: { baseColorFactor: [1, 0, 0, 1] } }],
+    accessors: [
+      { bufferView: 0, componentType: 5126, count: 4, type: "VEC3" },
+      { bufferView: 1, componentType: 5123, count: 6, type: "SCALAR" },
+    ],
+    bufferViews: [{ buffer: 0, byteOffset: 0, byteLength: positions.byteLength }, { buffer: 0, byteOffset: positions.byteLength, byteLength: indices.byteLength }],
+    buffers: [{ byteLength: binary.byteLength, ...(uri === undefined ? {} : { uri }) }],
+  })
+  return { binary, document }
+}
+
+/** A GLB: its header, its JSON chunk padded with spaces, its binary chunk padded with zeros. */
+const glbOf = (json: string, binary: Uint8Array) => {
+  const text = new TextEncoder().encode(json)
+  const jsonLength = Math.ceil(text.length / 4) * 4
+  const binaryLength = Math.ceil(binary.length / 4) * 4
+  const bytes = new Uint8Array(12 + 8 + jsonLength + 8 + binaryLength)
+  const view = new DataView(bytes.buffer)
+  bytes.set(new TextEncoder().encode("glTF"), 0)
+  view.setUint32(4, 2, true)
+  view.setUint32(8, bytes.length, true)
+  view.setUint32(12, jsonLength, true)
+  bytes.set(new TextEncoder().encode("JSON"), 16)
+  bytes.fill(0x20, 20, 20 + jsonLength)
+  bytes.set(text, 20)
+  view.setUint32(20 + jsonLength, binaryLength, true)
+  bytes.set(new TextEncoder().encode("BIN\0"), 24 + jsonLength)
+  bytes.set(binary, 28 + jsonLength)
+  return bytes
+}
+
+const cube = `# a cube, its faces as quads, one corner named from the end
+v -1 -1 -1 1 0 0
+v 1 -1 -1 1 0 0
+v 1 1 -1 1 0 0
+v -1 1 -1 1 0 0
+v -1 -1 1 0 0 1
+v 1 -1 1 0 0 1
+v 1 1 1 0 0 1
+v -1 1 1 0 0 1
+f 1 4 3 2
+f 5 6 7 8
+f 1 2 6 5
+f 4 8 7 3
+f 1 5 8 4
+f 2 3 7 -3
+`
+
+const bounds = (mesh: Space.Mesh) => {
+  const low = [Infinity, Infinity, Infinity]
+  const high = [-Infinity, -Infinity, -Infinity]
+  mesh.positions.forEach((value, index) => {
+    low[index % 3] = Math.min(low[index % 3] ?? 0, value)
+    high[index % 3] = Math.max(high[index % 3] ?? 0, value)
+  })
+  return { low, high }
+}
+
+it.effect("reads OBJ faces of any size, colors and normals, and says what's wrong with a broken one", () =>
+  Effect.gen(function* () {
+    const mesh = yield* Space.obj(cube)
+    expect(mesh.triangles.length / 3).toBe(12)
+    expect(mesh.doubleSided).toBe(true)
+    // The vertices' colors: the back face red, the front one blue.
+    expect([...(mesh.colors ?? []).slice(0, 3)]).toEqual([1, 0, 0])
+    expect(bounds(mesh)).toEqual({ low: [-1, -1, -1], high: [1, 1, 1] })
+    // Normals it names win over smooth ones.
+    const named = yield* Space.obj("v 0 0 0\nv 1 0 0\nv 0 1 0\nvn 0 0 -1\nf 1//1 2//1 3//1\n")
+    expect([...named.normals.slice(0, 3)]).toEqual([0, 0, -1])
+    const smooth = yield* Space.obj("v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n")
+    expect([...smooth.normals.slice(0, 3)]).toEqual([0, 0, 1])
+
+    const broken = yield* Effect.flip(Space.obj("v 0 0 0\nf 1 2 3\n"))
+    expect(broken).toMatchObject({ _tag: "MeshError", message: "A face names vertex 2, and there are 1" })
+    expect((yield* Effect.flip(Space.obj("# nothing\n"))).message).toBe("The OBJ has no faces")
+  }))
+
+it.effect("reads glTF and GLB: buffers embedded or in one file, placed by their nodes, colored by their materials", () =>
+  Effect.gen(function* () {
+    const { binary, document } = quad()
+    let encoded = ""
+    for (const byte of binary) encoded += String.fromCharCode(byte)
+    const embedded = yield* Space.gltf(JSON.stringify(document(`data:application/octet-stream;base64,${btoa(encoded)}`)))
+    expect(embedded.triangles.length / 3).toBe(2)
+    expect(bounds(embedded)).toEqual({ low: [-0.5, -1, 0], high: [1.5, 1, 0] })
+    expect([...(embedded.colors ?? []).slice(0, 3)]).toEqual([1, 0, 0])
+    // No normals in the file: worked out from the triangles, facing +z.
+    expect([...embedded.normals.slice(0, 3)]).toEqual([0, 0, 1])
+
+    const packed = yield* Space.glb(glbOf(JSON.stringify(document()), binary))
+    expect(packed.positions).toEqual(embedded.positions)
+    expect((yield* Effect.flip(Space.glb(new Uint8Array(64)))).message).toBe("This isn't a GLB: it doesn't start with glTF")
+    expect((yield* Effect.flip(Space.gltf(JSON.stringify(document("quad.bin"))))).message).toBe('The glTF\'s buffer "quad.bin" isn\'t embedded')
+  }))
+
+it.effect("fits a model to a size, standing on the ground, and draws both sides only of meshes that ask", () =>
+  Effect.gen(function* () {
+    const fitted = Space.fit(yield* Space.obj(cube), { size: 4 })
+    expect(bounds(fitted)).toEqual({ low: [-2, 0, -2], high: [2, 4, 2] })
+
+    // A square facing away from the camera: hidden one-sided, drawn two-sided.
+    const away = Space.extrude({ shape: [[-1, -1], [1, -1], [1, 1], [-1, 1]], depth: 0 })
+    const back: Space.Mesh = { ...away, triangles: away.triangles.slice(0, 6) }
+    const World = Space.source("sides", { meshes: { one: back, two: { ...back, doubleSided: true } } })
+    const drawer = yield* World.prepare
+    const covered = Effect.fnUntraced(function* (mesh: string) {
+      const canvas = { width: 40, height: 40, rgba: new Uint8Array(40 * 40 * 4) }
+      yield* drawer.fill(canvas, { camera: { position: [0, 0, -5], projection: { kind: "orthographic", height: 4 } }, things: [{ mesh, color: "#FFFFFF" }] })
+      return canvas.rgba.filter((_, index) => index % 4 === 3 && _ > 0).length
+    })
+    expect(yield* covered("one")).toBe(0)
+    expect(yield* covered("two")).toBeGreaterThan(300)
+  }).pipe(Effect.provide(BunServices.layer)))
+
+it.effect("loads models from files with the composition's assets, and names the one it can't", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    const path = yield* Path.Path
+    const directory = yield* fs.makeTempDirectoryScoped()
+    const { binary, document } = quad()
+    yield* fs.writeFileString(path.join(directory, "cube.obj"), cube)
+    yield* fs.writeFileString(path.join(directory, "quad.gltf"), JSON.stringify(document("quad.bin")))
+    yield* fs.writeFile(path.join(directory, "quad.bin"), binary)
+    yield* fs.writeFile(path.join(directory, "quad.glb"), glbOf(JSON.stringify(document()), binary))
+    const Models = Space.source("models", {
+      meshes: {
+        cube: Space.file(path.join(directory, "cube.obj"), { size: 1 }),
+        split: Space.file(path.join(directory, "quad.gltf")),
+        packed: Space.file(path.join(directory, "quad.glb")),
+      },
+    })
+    const loaded = yield* Assets.load({ ...fonts, sources: [Models] }, { fps: 30, width: 120 })
+    const canvas = Resvg.prepare(loaded)
+    const camera: Space.Camera = { position: [0, 0, 6], projection: { kind: "orthographic", height: 4 } }
+    for (const mesh of ["cube", "split", "packed"]) {
+      const pixels = yield* canvas.rgba(Scene.frame({ width: 120, height: 120 }, Scene.group([
+        Scene.pixels(Models.paint({ camera, light: { direction: [0, 0, 1], ambient: 1 }, things: [{ mesh, color: "#FFFFFF" }] }, { x: 0, y: 0, width: 120, height: 120 })),
+      ])))
+      // Just above the middle of the picture, every model is there: the fitted cube stands on y = 0.
+      expect(pixels[(50 * 120 + 62) * 4 + 3]).toBe(255)
+    }
+
+    const Missing = Space.source("missing", { meshes: { ghost: Space.file(path.join(directory, "ghost.obj")) } })
+    const failed = yield* Effect.flip(Assets.load({ ...fonts, sources: [Missing] }, { fps: 30, width: 120 }))
+    expect(failed).toMatchObject({ _tag: "SourceFailed", source: "missing" })
+    expect(failed.message).toContain('Cannot load the mesh "ghost"')
+  }).pipe(Effect.scoped, Effect.provide(BunServices.layer)))

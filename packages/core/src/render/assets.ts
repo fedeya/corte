@@ -1,6 +1,6 @@
 import { Context, Effect, FileSystem, Layer, Path, Schema, type Scope } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
-import type * as Pixels from "../pixels.ts"
+import * as Pixels from "../pixels.ts"
 import { AssetId } from "../scene.ts"
 import * as Metrics from "../text/metrics.ts"
 
@@ -85,8 +85,8 @@ export interface Loaded {
   readonly files: ReadonlyArray<FontFile>
   readonly images: ReadonlyMap<AssetId, Image>
   readonly videos: ReadonlyMap<AssetId, Clip>
-  /** The declared sources of pixels, by name. */
-  readonly sources: ReadonlyMap<string, Pixels.Source<never>>
+  /** The declared sources of pixels, prepared, by name. */
+  readonly sources: ReadonlyMap<string, Pixels.Drawer>
 }
 
 /** A composition's loaded assets. `Composition.prepare` loads them once and provides them to its `prepare`. */
@@ -235,10 +235,13 @@ export const load = Effect.fn("Assets.load")(function* (options: Options, format
     if (info.type !== "File") return yield* new VideoError({ message: `Video "${id}" is not a regular file: ${file}`, asset: id })
     videos.set(id, yield* clip(id, file, format))
   }
-  const sources = new Map<string, Pixels.Source<never>>()
+  // Each source gets ready once: a 3D source reads its models here.
+  const sources = new Map<string, Pixels.Drawer>()
   for (const source of options.sources ?? []) {
-    if (sources.has(source.name)) return yield* new ImageError({ message: `Two sources of pixels are both named "${source.name}"` })
-    sources.set(source.name, source)
+    if (sources.has(source.name)) {
+      return yield* new Pixels.SourceFailed({ source: source.name, message: `Two sources of pixels are both named "${source.name}"` })
+    }
+    sources.set(source.name, yield* source.prepare)
   }
   const loaded: Loaded = { fonts: measured, files, images, videos, sources }
   return loaded
@@ -247,5 +250,5 @@ export const load = Effect.fn("Assets.load")(function* (options: Options, format
 /** Loads assets as the `Assets` service, for the life of the layer. */
 export const layer = (options: Options, format: VideoFormat) => Layer.effect(Assets, load(options, format))
 
-export type LoadError = FontError | ImageError | VideoError
+export type LoadError = FontError | ImageError | VideoError | Pixels.SourceFailed
 export type LoadRequirements = FileSystem.FileSystem | Path.Path | ChildProcessSpawner.ChildProcessSpawner | Scope.Scope
