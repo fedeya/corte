@@ -1,9 +1,16 @@
 import { Schema } from "effect"
 import { Animation, Audio, Captions, Composition, Sequence, Speech, Video, VideoUI } from "corte"
+
+/** The moments a bit keeps time with, in its scene's frames, by name. */
+type Moments = (name: string) => Audio.Cue
+
+/** A segment's cues, by the names its timeline lists, read off its shot: a missing one fails the frame. */
+export const segmentCues = (index: number, at: Sequence.ShotFrame): Audio.Cues =>
+  Object.fromEntries((segments[index]?.cues ?? []).map((name) => [name, at.cue(name)]))
 import { AssetId } from "corte/Scene"
 import { inter } from "../hello-video/settings.ts"
 import { soundtrack } from "./cuts-score.ts"
-import { type Cut, type Feature, finale, fps, intro, type Line, renderNo, segments, type Speaker, storm, stormCuts, video } from "./cuts-timeline.ts"
+import { type Cut, type Feature, finale, fps, intro, type Line, segments, type Speaker, storm, stormCuts, video } from "./cuts-timeline.ts"
 
 // Every Cut: the feature reel. Each feature gets its moment and is cut off, every time by a
 // different kind of cut, since in Spanish "corte" is all of them. A capybara directs.
@@ -133,8 +140,8 @@ const browser = (h: Video.H, x: number, y: number, options: {
 
 // 1. Every frame is a function: the ball tries three times to get past frame 42, and the third
 // time the playhead throws it all the way back to frame 0.
-const leap = { crouch: 120, jump: 126, slam: 146 }
-const ballAt = (at: number): { readonly frame: number; readonly x: number; readonly y: number } => {
+const leapOf = (slam: number) => ({ crouch: slam - 26, jump: slam - 20, slam })
+const ballAt = (at: number, leap: ReturnType<typeof leapOf>): { readonly frame: number; readonly x: number; readonly y: number } => {
   const place = (frame: number, lift = 0) => ({ frame, x: 280 + 26 * frame, y: 560 - 34 * Math.abs(Math.sin(frame * 0.32)) - lift })
   if (at < 50) return place(at)
   if (at < 56) return place(mix(50, 42, ease((at - 50) / 6)))
@@ -152,8 +159,10 @@ const ballAt = (at: number): { readonly frame: number; readonly x: number; reado
   return place(0)
 }
 
-const frames = (h: Video.H, at: number): Video.Content => {
-  const ball = ballAt(at)
+const frames = (h: Video.H, at: number, cue: Moments): Video.Content => {
+  // The playhead throws the ball back just before it says "Not again!".
+  const leap = leapOf(cue("not-again").start - 4)
+  const ball = ballAt(at, leap)
   const dragged = (at >= 50 && at < 56) || (at >= 84 && at < 90)
   const slammed = at >= leap.slam
   const tick = (frame: number) => 160 + frame * (1600 / 60)
@@ -188,7 +197,7 @@ const frames = (h: Video.H, at: number): Video.Content => {
           d: `M ${ball.x + side * 30 - 14} ${ball.y - 26} L ${ball.x + side * 30 + 14} ${ball.y + 2} M ${ball.x + side * 30 + 14} ${ball.y - 26} L ${ball.x + side * 30 - 14} ${ball.y + 2}`,
           stroke: { color: ink, width: 7, cap: "round" },
         }))
-        : eyes(h, ball.x + 8, ball.y - 12, 18, { x: dragged ? -1 : 1, y: at >= 74 && at < leap.crouch ? -0.6 : 0 })),
+        : eyes(h, ball.x + 8, ball.y - 12, 18, { x: dragged ? -1 : 1, y: at >= cue("again").start && at < leap.crouch ? -0.6 : 0 })),
     ),
     ...(bonk > 0 ? [h.path.paint({ d: star(ball.x + 70, ball.y - 110, 60 * bonk), fill: solar })] : []),
     ...(at >= 56 ? [h.label.paint({
@@ -209,13 +218,14 @@ const frames = (h: Video.H, at: number): Video.Content => {
 // 2. Text and layout: the walls close in, the text wraps to whatever room is left, and when there
 // is none, it squirts out of the top like toothpaste.
 const squeezed = "Textlaidoutfromthefont'sownmetrics"
-const text = (h: Video.H, at: number): Video.Content => {
-  const squeeze = easeInOut((at - 20) / 130)
-  const shake = at > 20 && at < 150 ? Math.sin(at * 2.3) * (3 + 6 * squeeze) : 0
+const text = (h: Video.H, at: number, cue: Moments): Video.Content => {
+  const squirt = cue("tight").end + 13
+  const squeeze = easeInOut((at - 20) / (squirt - 8))
+  const shake = at > 20 && at < squirt + 12 ? Math.sin(at * 2.3) * (3 + 6 * squeeze) : 0
   const left = mix(100, 930, squeeze) + shake
   const right = mix(1820, 990, squeeze) - shake
   const maxWidth = right - left - 110
-  const squirting = at >= 138
+  const squirting = at >= squirt
   const wall = (from: number, to: number, edge: number) => h.group(
     h.rect.paint({ x: from, y: 0, width: to - from, height, fill: "#3A3846" }),
     h.group.clip({ x: edge - 22, y: 0, width: 44, height }).children(
@@ -236,7 +246,7 @@ const text = (h: Video.H, at: number): Video.Content => {
     wall(right, width + 40, right),
     // The letters, out through the top and up over the walls, then down where they may.
     ...(squirting ? Array.from(squeezed).flatMap((letter, index) => {
-      const age = at - 138 - index * 0.7
+      const age = at - squirt - index * 0.7
       if (age <= 0) return []
       const x = 960 + (dice(index, 21) - 0.5) * 34 * age
       const y = 280 - (26 + dice(index, 22) * 18) * age + 0.9 * age * age
@@ -252,7 +262,8 @@ const text = (h: Video.H, at: number): Video.Content => {
 
 // 3. Effects: the gray button gets its makeover, one effect a beat, and then nobody stops: a
 // rainbow, more saturation, shadows stacked on shadows, sparkles everywhere, BUY NOW.
-const effects = (h: Video.H, at: number): Video.Content => {
+const effects = (h: Video.H, at: number, cue: Moments): Video.Content => {
+  const more0 = cue("more").start
   const card = { x: 510, y: 300, width: 900, height: 420, radius: 44 }
   const gradient = ease((at - 12) / 14)
   const shadow = ease((at - 28) / 12)
@@ -261,9 +272,9 @@ const effects = (h: Video.H, at: number): Video.Content => {
   const dash = ease((at - 70) / 10)
   const shine = clamp((at - 86) / 18)
   const after = at >= 100
-  const more = clamp((at - 106) / 60)
-  const wobble = at >= 140 ? Math.sin(at * 0.7) * 4 * more : 0
-  const label = at < 136 ? "Button" : at < 150 ? "BUTTON™" : "!!! BUY NOW !!!"
+  const more = clamp((at - more0) / 60)
+  const wobble = at >= more0 + 34 ? Math.sin(at * 0.7) * 4 * more : 0
+  const label = at < more0 + 30 ? "Button" : at < more0 + 44 ? "BUTTON™" : "!!! BUY NOW !!!"
   const lifted = shadow > 0.01 ? h.group.shadow({ x: 0, y: 46 * shadow, blur: 54 * shadow, color: "#000000", opacity: 0.65 * shadow }) : h.group
   const sparkle = (x: number, y: number, size: number, delay: number) =>
     h.path.paint({ d: star(x, y, size * back((at - delay) / 8)), fill: white, opacity: clamp((at - delay) / 3) })
@@ -285,15 +296,15 @@ const effects = (h: Video.H, at: number): Video.Content => {
       })),
     ),
     // Everything from here turns round the color wheel, ever more vivid.
-    h.group.hueRotate((at - 106) * 14 * (more > 0 ? 1 : 0)).saturate(1 + 1.6 * more)
+    h.group.hueRotate((at - more0) * 14 * (more > 0 ? 1 : 0)).saturate(1 + 1.6 * more)
       .transform({ rotation: wobble, origin: { x: 960, y: 510 } }).children(
         // A stack of shadows, like a word on a 2003 poster.
-        ...Array.from({ length: Math.floor(9 * clamp((at - 116) / 20)) }, (_, layer) =>
+        ...Array.from({ length: Math.floor(9 * clamp((at - more0 - 10) / 20)) }, (_, layer) =>
           h.group.translateBy({ x: (9 - layer) * 9, y: (9 - layer) * 9 }).opacity(0.8).children(button([lime, solar, orange, pink, violet][layer % 5] ?? lime))),
         lifted.children(
           button("#B9B6C4"),
           h.group.clip({ x: card.x, y: card.y, width: Math.max(1, card.width * gradient), height: card.height, radius: card.radius }).children(rainbow),
-          h.label.paint({ x: width / 2, y: 556, fontSize: label.length > 8 ? 96 : 130, fill: gradient > 0.6 ? white : "#7C7889", anchor: "middle", letterSpacing: at >= 150 ? 6 : 0 })
+          h.label.paint({ x: width / 2, y: 556, fontSize: label.length > 8 ? 96 : 130, fill: gradient > 0.6 ? white : "#7C7889", anchor: "middle", letterSpacing: at >= more0 + 44 ? 6 : 0 })
             .children(label),
         ),
         h.group.blend("screen").opacity(bump(glow)).children(h.ellipse.paint({
@@ -315,25 +326,27 @@ const effects = (h: Video.H, at: number): Video.Content => {
         ),
       ),
     h.label.paint({ x: card.x, y: card.y - 46, fontSize: 30, fill: after ? lime : muted, family: mono, letterSpacing: 6 })
-      .children(at >= 116 ? "AFTER AFTER AFTER" : after ? "AFTER" : "BEFORE"),
+      .children(at >= more0 + 10 ? "AFTER AFTER AFTER" : after ? "AFTER" : "BEFORE"),
     ...(after ? [sparkle(card.x - 30, card.y + 40, 46, 100), sparkle(card.x + card.width + 20, card.y + 60, 36, 103),
       sparkle(card.x + card.width - 60, card.y + card.height + 30, 52, 106), sparkle(card.x + 80, card.y + card.height + 10, 30, 109)] : []),
     // And then sparkles everywhere.
     ...Array.from({ length: 34 }, (_, index) => {
-      const delay = 126 + index * 1.3
+      const delay = more0 + 20 + index * 1.3
       return at < delay ? [] : [sparkle(120 + dice(index, 31) * 1680, 120 + dice(index, 32) * 760, 18 + dice(index, 33) * 40, delay)]
     }).flat(),
-    ...(at >= 144 ? [burst(h, "NEW!", 1460, 300, 0.32 * back((at - 144) / 8), 12)] : []),
+    ...(at >= more0 + 38 ? [burst(h, "NEW!", 1460, 300, 0.32 * back((at - more0 - 38) / 8), 12)] : []),
     chips(h, 846, [
       ["gradients", orange, (at - 12) / 6], [".shadow()", white, (at - 28) / 6], [".blur()", lilac, (at - 44) / 6],
       [".blend()", solar, (at - 58) / 6], ["dash", lime, (at - 70) / 6], ["h.mask", pink, (at - 86) / 6],
-      [".hueRotate()", sky, (at - 106) / 6], [".saturate(2.6)", red, (at - 116) / 6],
+      [".hueRotate()", sky, (at - more0) / 6], [".saturate(2.6)", red, (at - more0 - 10) / 6],
     ]),
   )
 }
 
 // 4. Animation: three racers, three curves, and a spring that can't stop at the line, or at all.
-const motion = (h: Video.H, at: number): Video.Content => {
+const motion = (h: Video.H, at: number, cue: Moments): Video.Content => {
+  const overshoots = cue("overshoots").start
+  const still = cue("still-going").start
   const start = 270
   const finish = 1480
   const go = 34
@@ -343,11 +356,11 @@ const motion = (h: Video.H, at: number): Video.Content => {
     { name: "spring", color: orange, progress: spring(at, go, 4) },
   ]
   // Past its overshoot the spring keeps swinging, wider every time, across the screen and round.
-  const loose = at >= 96 ? (at - 96) : 0
+  const loose = at >= overshoots + 10 ? at - overshoots - 10 : 0
   const swing = loose > 0 ? Math.sin(loose * 0.34) * 260 * (1 + loose / 14) : 0
   const countdown = at < 10 ? "" : at < 18 ? "3" : at < 26 ? "2" : at < go ? "1" : at < go + 14 ? "GO!" : ""
-  const call = at < 130 ? "AND THE SPRING OVERSHOOTS!" : "IT'S STILL GOING!!"
-  const typed = call.slice(0, Math.max(0, Math.floor((at - (at < 130 ? 86 : 130)) * 1.2)))
+  const call = at < still ? "AND THE SPRING OVERSHOOTS!" : "IT'S STILL GOING!!"
+  const typed = call.slice(0, Math.max(0, Math.floor((at - (at < still ? overshoots : still)) * 1.2)))
   const flag = Animation.interpolate(at % 24, [[0, -14], [12, 14], [24, -14]], "easeInOut")
   // The crowd does the wave, bigger every time round, until heads leave for the sky.
   const wave = (column: number) => {
@@ -427,10 +440,11 @@ const polaroids = [
   { image: undefined, name: "not-a-browser.png", x: 1500, y: 540, rotation: -6 },
 ] as const
 
-const media = (h: Video.H, at: number): Video.Content => {
-  const levels = at < 100 ? 0 : ((at - 100) / 26) ** 1.25
+const media = (h: Video.H, at: number, cue: Moments): Video.Content => {
+  const dive = cue("all-the-way-down").start - 10
+  const levels = at < dive ? 0 : ((at - dive) / 26) ** 1.25
   const zoom = (1 / nested.scale) ** (levels % 1)
-  const away = 1 - clamp((at - 100) / 12)
+  const away = 1 - clamp((at - dive) / 12)
   return h.group(
     h.rect.paint({
       x: 0, y: 0, width, height,
@@ -465,10 +479,11 @@ const media = (h: Video.H, at: number): Video.Content => {
 
 // 6. Sound: when anyone talks, the music ducks. Literally. Then the duck finds out it can do it
 // too, and does it again, and again, until the pond is everywhere.
-const quacks = [74, 102, 128] as const
-const sound = (h: Video.H, at: number): Video.Content => {
-  const [first, second, third] = quacks
-  const talking = Math.max(during(at, 6, 65), during(at, first, first + 14), during(at, second, second + 14), during(at, third, third + 18))
+const sound = (h: Video.H, at: number, cue: Moments): Video.Content => {
+  const said = [cue("ducks"), cue("quack-1"), cue("quack-2"), cue("quack-3")]
+  const quacks = [cue("quack-1").start, cue("quack-2").start, cue("quack-3").start] as const
+  const [, second, third] = quacks
+  const talking = Math.max(...said.map(({ start, end }) => during(at, start, end)))
   const depth = at >= third ? 1.3 : at >= second ? 0.92 : 0.72
   const level = Math.max(0, 1 - depth * talking)
   const pulse = Math.exp(-((at % 15) / 4))
@@ -527,21 +542,22 @@ const sound = (h: Video.H, at: number): Video.Content => {
 // 7. Voices: a casting call for the three models that speak on your machine, and one of them
 // won't stop showing off.
 const contestants = [
-  { name: "kitten-nano", specs: ["15M params · 28 MB", "English · 8 voices"], from: 12, to: 83, call: "\"kitten-nano\", voice: \"Bella\"" },
-  { name: "kokoro", specs: ["82M params", "English · 28 voices"], from: 86, to: 147, call: "\"kokoro\", voice: \"af_bella\"" },
-  { name: "supertonic-3", specs: ["31 languages", "español incluido"], from: 149, to: 258, call: "\"supertonic-3\", language: \"es\"" },
+  { name: "kitten-nano", specs: ["15M params · 28 MB", "English · 8 voices"], from: "kitten", to: "kitten", call: "\"kitten-nano\", voice: \"Bella\"" },
+  { name: "kokoro", specs: ["82M params", "English · 28 voices"], from: "kokoro", to: "kokoro", call: "\"kokoro\", voice: \"af_bella\"" },
+  { name: "supertonic-3", specs: ["31 languages", "español incluido"], from: "supertonic", to: "konnichiwa", call: "\"supertonic-3\", language: \"es\"" },
 ] as const
 const greetings = [
-  { text: "Bonjour !", language: "fr", frame: 200, x: 1180, y: 300 },
-  { text: "Hallo!", language: "de", frame: 210, x: 1720, y: 250 },
-  { text: "Ciao!", language: "it", frame: 220, x: 1250, y: 470 },
-  { text: "Konnichiwa!", language: "ja", frame: 230, x: 1660, y: 430 },
+  { text: "Bonjour !", language: "fr", cue: "bonjour", x: 1180, y: 300 },
+  { text: "Hallo!", language: "de", cue: "hallo", x: 1720, y: 250 },
+  { text: "Ciao!", language: "it", cue: "ciao", x: 1250, y: 470 },
+  { text: "Konnichiwa!", language: "ja", cue: "konnichiwa", x: 1660, y: 430 },
 ] as const
 
-const voices = (h: Video.H, at: number): Video.Content => {
-  const speaking = contestants.find((contestant) => at >= contestant.from && at < contestant.to + 4)
-  const showing = clamp((at - 196) / 40)
-  const call = at >= 200 ? `"supertonic-3", language: "${[...greetings].reverse().find((greeting) => at >= greeting.frame)?.language ?? "es"}"` : speaking?.call ?? "\"…\""
+const voices = (h: Video.H, at: number, cue: Moments): Video.Content => {
+  const speaking = contestants.find((contestant) => at >= cue(contestant.from).start && at < cue(contestant.to).end + 4)
+  const bonjour = cue("bonjour").start
+  const showing = clamp((at - bonjour + 4) / 40)
+  const call = at >= bonjour ? `"supertonic-3", language: "${[...greetings].reverse().find((greeting) => at >= cue(greeting.cue).start)?.language ?? "es"}"` : speaking?.call ?? "\"…\""
   return h.group(
     h.rect.paint({
       x: 0, y: 0, width, height,
@@ -578,8 +594,8 @@ const voices = (h: Video.H, at: number): Video.Content => {
       ]
     }),
     // Every greeting it can think of, in every color, one over the other.
-    ...greetings.flatMap((greeting, index) => at < greeting.frame ? [] : [h.group.transform({
-      scale: back((at - greeting.frame) / 6), rotation: (index % 2 === 0 ? -8 : 7), origin: { x: greeting.x, y: greeting.y },
+    ...greetings.flatMap((greeting, index) => at < cue(greeting.cue).start ? [] : [h.group.transform({
+      scale: back((at - cue(greeting.cue).start) / 6), rotation: (index % 2 === 0 ? -8 : 7), origin: { x: greeting.x, y: greeting.y },
     }).children(h.label.paint({
       x: greeting.x, y: greeting.y, fontSize: 54, fill: ink, anchor: "middle",
       box: { fill: [lime, solar, pink, sky][index] ?? lime, padding: { x: 20, y: 10 }, radius: 14 },
@@ -588,9 +604,9 @@ const voices = (h: Video.H, at: number): Video.Content => {
 }
 
 // 8. Native rendering: a browser, definitely not a browser, tries to get on stage, and gets the hook.
-const render = (h: Video.H, at: number): Video.Content => {
+const render = (h: Video.H, at: number, cue: Moments): Video.Content => {
   // Everything hangs on the director's "No.": the hook, then the frames, the file and the formats.
-  const no = renderNo
+  const no = cue("no").start
   const walk = ease((at - 6) / 30)
   const yank = easeIn((at - no - 8) / 18)
   const browserX = mix(2200, 1240, walk) - 2600 * yank
@@ -656,7 +672,7 @@ const render = (h: Video.H, at: number): Video.Content => {
   )
 }
 
-const bits: Record<Feature, (h: Video.H, at: number) => Video.Content> = { frames, text, effects, motion, media, sound, voices, render }
+const bits: Record<Feature, (h: Video.H, at: number, cue: Moments) => Video.Content> = { frames, text, effects, motion, media, sound, voices, render }
 const light: Record<Feature, boolean> = {
   frames: false, text: true, effects: false, motion: true, media: false, sound: true, voices: false, render: true,
 }
@@ -912,13 +928,14 @@ const corten: CutDrawing = (h, age, picture) => h.group(
 
 const cuts: Record<Cut, CutDrawing> = { take, snip, clipboard, slash, blackout, butcher, price, corten }
 
-/** A feature at a frame of its segment: playing, or being cut. */
-export const segmentPicture = (h: Video.H, frame: number, index: number): Video.Content => {
+/** A feature at a frame of its segment, keeping time with its cues: playing, or being cut. */
+export const segmentPicture = (h: Video.H, frame: number, index: number, cues: Audio.Cues): Video.Content => {
   const segment = segments[index]
   if (segment === undefined) return h.group()
   const draw = bits[segment.feature]
-  if (frame < segment.bit) return h.group(draw(h, frame), hud(h, index, light[segment.feature], frame))
-  return cuts[segment.cut.kind](h, frame - segment.bit, draw(h, segment.bit), index)
+  const cue: Moments = (name) => cues[name] ?? { start: 0, end: 0 }
+  if (frame < segment.bit) return h.group(draw(h, frame, cue), hud(h, index, light[segment.feature], frame))
+  return cuts[segment.cut.kind](h, frame - segment.bit, draw(h, segment.bit, cue), index)
 }
 
 // The storm: the director sets `cuts` to Infinity, and the film obeys.
@@ -959,7 +976,7 @@ const typing = (h: Video.H, at: number): Video.Content => {
 const stormShot = (h: Video.H, cut: number): Video.Content => {
   if (cut % 2 === 0) {
     const index = Math.floor(dice(cut, 1) * segments.length)
-    return segmentPicture(h, 24 + Math.floor(dice(cut, 2) * ((segments[index]?.bit ?? 48) - 30)), index)
+    return segmentPicture(h, 24 + Math.floor(dice(cut, 2) * ((segments[index]?.bit ?? 48) - 30)), index, {})
   }
   const cutKind = poses[Math.floor(dice(cut, 3) * poses.length)] ?? "take"
   return h.group(
@@ -1104,8 +1121,8 @@ export const finalePicture = (h: Video.H, frame: number): Video.Content => h.gro
 
 const Segment = Video.view({
   name: "Segment",
-  props: Schema.Struct({ frame: Composition.FrameIndex, index: Schema.Int }),
-  view: (h, { frame, index }) => segmentPicture(h, frame, index),
+  props: Schema.Struct({ frame: Composition.FrameIndex, index: Schema.Int, cues: Audio.Cues }),
+  view: (h, { frame, index, cues }) => segmentPicture(h, frame, index, cues),
 })
 
 const Intro = Video.view({
@@ -1169,7 +1186,11 @@ const cast: Record<Speaker, Parameters<typeof Speech.say>[1]> = {
 const lines = (list: ReadonlyArray<Line>) => list.map((line) => Speech.say(line.text, {
   ...cast[line.speaker], ...(line.speed === undefined ? {} : { speed: line.speed }),
   ...(line.language === undefined ? {} : { language: line.language }),
-  startFrame: line.frame, speaker: line.speaker.replace("_ES", ""), caption: line.caption ?? line.text,
+  ...(line.frame === undefined ? {} : { startFrame: line.frame }),
+  ...(line.id === undefined ? {} : { id: line.id }),
+  ...(line.after === undefined ? {} : { after: line.after, ...(line.gap === undefined ? {} : { gap: line.gap }) }),
+  ...(line.at === undefined ? {} : { at: line.at, ...(line.offset === undefined ? {} : { offset: line.offset }) }),
+  speaker: line.speaker.replace("_ES", ""), caption: line.caption ?? line.text,
 }))
 
 const image = (file: string) => new URL(`./assets/${file}`, import.meta.url)
@@ -1207,5 +1228,5 @@ export default Sequence.make({
   scenes: scenes((scene) => scene === "intro" ? VideoUI.shot(Intro, (frame) => ({ frame }))
     : scene === "storm" ? VideoUI.shot(Storm, (frame) => ({ frame }))
     : scene === "finale" ? VideoUI.shot(Finale, (frame) => ({ frame }))
-    : VideoUI.shot(Segment, (frame) => ({ frame, index: scene }))),
+    : VideoUI.shot(Segment, (frame, at) => ({ frame, index: scene, cues: segmentCues(scene, at) }))),
 })
