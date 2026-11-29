@@ -110,6 +110,11 @@ bun run corte render examples/showcase/Showcase.ts --input props.json --output o
   director who cuts the first three (the picture freezes black and white, a stamp lands, the
   music tape-stops) and the line of code that fixes each, a playback monitor, credits laid out
   by a stack, and an iris out. `bun examples/launch/render.ts --cut corten`.
+- [`examples/launch/EveryCut.ts`](examples/launch/EveryCut.ts) is the feature reel: eight
+  features, each cut off by a different kind of cut (a clapper, scissors, ⌘X, a katana, a power
+  cut, a butcher's chart, a price cut), since in Spanish "corte" is all of them. A capybara
+  directs; every voice is said on the machine with `Speech.say`, three models in one film.
+  `bun examples/launch/render.ts --cut every-cut`.
 - [`examples/launch/Launch.ts`](examples/launch/Launch.ts) and
   [`MakeItPop.ts`](examples/launch/MakeItPop.ts) are shorter cuts.
 - [`examples/features/Features.ts`](examples/features/Features.ts) tours what corte lays out and
