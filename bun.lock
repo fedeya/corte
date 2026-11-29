@@ -52,11 +52,16 @@
         "@resvg/resvg-js": "2.6.2",
         "effect": "4.1.7",
       },
+      "optionalDependencies": {
+        "corte-space-darwin-arm64": "workspace:*",
+      },
       "peerDependencies": {
         "onnxruntime-node": ">=1.21.0",
+        "phonemizer": ">=1.2.1",
       },
       "optionalPeers": [
         "onnxruntime-node",
+        "phonemizer",
       ],
     },
     "packages/corte": {
@@ -79,12 +84,15 @@
       },
       "optionalDependencies": {
         "corte-skia-darwin-arm64": "workspace:*",
+        "corte-space-darwin-arm64": "workspace:*",
       },
       "peerDependencies": {
         "onnxruntime-node": ">=1.21.0",
+        "phonemizer": ">=1.2.1",
       },
       "optionalPeers": [
         "onnxruntime-node",
+        "phonemizer",
       ],
     },
     "packages/skia": {
@@ -98,6 +106,10 @@
     },
     "packages/skia-darwin-arm64": {
       "name": "corte-skia-darwin-arm64",
+      "version": "0.0.0",
+    },
+    "packages/space-darwin-arm64": {
+      "name": "corte-space-darwin-arm64",
       "version": "0.0.0",
     },
   },
@@ -335,6 +347,8 @@
     "corte": ["corte@workspace:packages/corte"],
 
     "corte-skia-darwin-arm64": ["corte-skia-darwin-arm64@workspace:packages/skia-darwin-arm64"],
+
+    "corte-space-darwin-arm64": ["corte-space-darwin-arm64@workspace:packages/space-darwin-arm64"],
 
     "cross-spawn": ["cross-spawn@7.1.1", "", { "dependencies": { "path-key": "^3.1.0", "shebang-command": "^2.0.0", "which": "^2.0.1" } }, "sha512-5C1f5EJPk6MZcJQRmWrfv8T5Vo+9H/OIZTOJdrTAZlmQDeMdmZxMQD6IHJMkvmF253SajbDvJ8UHJy3xjj9tyA=="],
 

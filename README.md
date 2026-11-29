@@ -59,7 +59,7 @@ The [docs site](apps/docs) has the guides and the API reference.
   worlds drawn by one of them: boxes sharp or rounded, planes, spheres, lathed and extruded meshes,
   parts combined into one, models read from OBJ, glTF and GLB files, nested groups, textures made
   in code or read from images, an orthographic or perspective camera with focus, sunlight that
-  casts soft shadows, sky light, ambient occlusion, fog and motion blur, all in TypeScript, and
+  casts soft shadows, sky light, ambient occlusion, fog and motion blur, drawn on the GPU, and
   `Space.project` for labels that follow 3D things.
 - **Animation**: easing, interpolation, physical springs, keyframes, staggers, typewriter text,
   and random numbers and smooth noise that are the same on every render.
@@ -91,6 +91,8 @@ bundles into the one published package, `corte`. As in Effect, every module is a
 | [`packages/skia`](packages/skia) (`@corte/skia`) | The Skia rasterizer and its Rust addon. | Inside `corte` |
 | [`packages/corte`](packages/corte) (`corte`) | The published facade: re-exports the internal packages, bundled with their types. | Yes |
 | [`packages/skia-darwin-arm64`](packages/skia-darwin-arm64) | The Skia addon built for macOS ARM64, an optional dependency installed only where it runs. | Yes, with `corte` |
+| [`packages/space-native`](packages/space-native) | The 3D renderer behind `Space`: Rust, wgpu and WGSL shaders, built as a Node addon. | Inside its platform package |
+| [`packages/space-darwin-arm64`](packages/space-darwin-arm64) | The 3D renderer built for macOS ARM64, drawing through Metal; an optional dependency like Skia's. | Yes, with `corte` |
 | [`apps/docs`](apps/docs) | The docs site, an Effect UI app prerendered to static HTML and deployed to Vercel. | No |
 
 `examples/`, `tests/` and `benchmarks/` import `corte` like any user would; in the repo it
@@ -103,6 +105,7 @@ bun run test           # vitest, with FFmpeg and ffprobe on PATH
 bun run build          # packages/corte/dist and its package.json
 bun run pack:check     # every entry point ships, and nothing imports @corte/*
 bun run build:skia     # the Skia addon, with Rust and the Xcode command line tools
+bun run build:space    # the 3D renderer, with Rust
 bun run docs           # the docs site, in development
 bun run docs:build     # the API reference and the prerendered site in apps/docs/dist
 ```

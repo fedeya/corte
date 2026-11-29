@@ -1,3 +1,5 @@
+import { existsSync } from "node:fs"
+import { fileURLToPath } from "node:url"
 import { Effect } from "effect"
 import { Assets, Resvg, type Scene } from "corte"
 import { inter } from "../examples/hello-video/settings.ts"
@@ -49,3 +51,10 @@ export const resvg = Effect.fnUntraced(function* (options: Assets.Options = font
   })
   return { loaded, canvas, look }
 })
+
+/**
+ * Whether Space's GPU renderer is built here: only on macOS ARM64, with `bun run build:space`.
+ * Elsewhere, such as Linux CI, tests that draw 3D are skipped.
+ */
+export const spaceBuild = process.platform === "darwin" && process.arch === "arm64" &&
+  existsSync(fileURLToPath(new URL("../packages/space-darwin-arm64/corte_space.node", import.meta.url)))

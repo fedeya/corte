@@ -4,7 +4,7 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process"
 
 // After `bun run build`: every published entry point exists, `bun pm pack` ships it, and the
 // bundle no longer imports the internal @corte/* packages, which never reach npm.
-const publishable = ["packages/corte/dist", "packages/skia-darwin-arm64"]
+const publishable = ["packages/corte/dist", "packages/skia-darwin-arm64", "packages/space-darwin-arm64"]
 
 const Target = Schema.Union([Schema.String, Schema.Record(Schema.String, Schema.String)])
 const Manifest = Schema.fromJsonString(Schema.Struct({
@@ -15,8 +15,11 @@ const Manifest = Schema.fromJsonString(Schema.Struct({
 
 class PackError extends Schema.TaggedError<PackError>()("PackError", { message: Schema.String }) {}
 
-// The Skia addon only builds on its own platform; elsewhere, such as Linux CI, skip its package.
-const nativeBuilds: Record<string, string> = { "packages/skia-darwin-arm64": "corte_skia.node" }
+// The addons only build on their own platform; elsewhere, such as Linux CI, skip their packages.
+const nativeBuilds: Record<string, { readonly file: string; readonly build: string }> = {
+  "packages/skia-darwin-arm64": { file: "corte_skia.node", build: "bun run build:skia" },
+  "packages/space-darwin-arm64": { file: "corte_space.node", build: "bun run build:space" },
+}
 
 const check = Effect.fn("PackCheck.package")(function* (directory: string) {
   const fs = yield* FileSystem.FileSystem
@@ -24,8 +27,8 @@ const check = Effect.fn("PackCheck.package")(function* (directory: string) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
   const manifest = yield* Schema.decodeUnknownEffect(Manifest)(yield* fs.readFileString(path.join(directory, "package.json")))
   const native = nativeBuilds[directory]
-  if (native !== undefined && !(yield* fs.exists(path.join(directory, native)))) {
-    return yield* Console.log(`${manifest.name}: skipped, ${native} is not built on this machine (bun run build:skia)`)
+  if (native !== undefined && !(yield* fs.exists(path.join(directory, native.file)))) {
+    return yield* Console.log(`${manifest.name}: skipped, ${native.file} is not built on this machine (${native.build})`)
   }
   const targets = [
     ...Object.values(manifest.exports ?? {}).flatMap((target) => typeof target === "string" ? [target] : Object.values(target)),

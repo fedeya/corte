@@ -55,7 +55,8 @@
     "effect": "4.1.7"
   },
   "optionalDependencies": {
-    "corte-skia-darwin-arm64": "workspace:*"
+    "corte-skia-darwin-arm64": "workspace:*",
+    "corte-space-darwin-arm64": "workspace:*"
   },
   "devDependencies": {
     "@corte/cli": "workspace:*",

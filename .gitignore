@@ -10,3 +10,5 @@ coverage/
 apps/docs/dist/
 apps/docs/src/generated/
 .claude/worktrees/
+packages/space-darwin-arm64/corte_space.node
+packages/space-native/target/

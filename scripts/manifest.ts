@@ -30,9 +30,10 @@ const program = Effect.gen(function* () {
   const root = path.resolve(import.meta.dirname, "..")
   const corte = path.join(root, "packages/corte")
   const source = yield* Schema.decodeUnknownEffect(Source)(yield* fs.readFileString(path.join(corte, "package.json")))
-  const platform = yield* Schema.decodeUnknownEffect(Versioned)(
-    yield* fs.readFileString(path.join(root, "packages/skia-darwin-arm64/package.json")),
-  )
+  // The native packages corte lists by workspace range, published at their own versions.
+  const platforms = yield* Effect.forEach(["packages/skia-darwin-arm64", "packages/space-darwin-arm64"], (directory) =>
+    Effect.flatMap(fs.readFileString(path.join(root, directory, "package.json")), Schema.decodeUnknownEffect(Versioned)))
+  const versions = new Map(platforms.map(({ name, version }) => [name, version]))
 
   // ./src/render/png.ts → ./render/png.js and ./render/png.d.ts
   const built = (target: string) => {
@@ -52,7 +53,7 @@ const program = Effect.gen(function* () {
     bin[command] = `${file}.js`
   }
   const optionalDependencies = Object.fromEntries(Object.entries(source.optionalDependencies).map(([name, range]) =>
-    [name, name === platform.name && range.startsWith("workspace:") ? platform.version : range]))
+    [name, range.startsWith("workspace:") ? versions.get(name) ?? range : range]))
 
   const published = {
     name: source.name,

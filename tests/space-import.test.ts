@@ -2,7 +2,7 @@ import { BunServices } from "@effect/platform-bun"
 import { expect, it } from "@effect/vitest"
 import { Effect, FileSystem, Path } from "effect"
 import { Assets, Resvg, Scene, Space } from "corte"
-import { fonts } from "./support.ts"
+import { fonts, spaceBuild } from "./support.ts"
 
 // A square two units across, facing +z, as glTF: four corners, two triangles, a red material,
 // and a node that moves it half a unit along x.
@@ -113,7 +113,7 @@ it.effect("reads glTF and GLB: buffers embedded or in one file, placed by their 
     expect((yield* Effect.flip(Space.gltf(JSON.stringify(document("quad.bin"))))).message).toBe('The glTF\'s buffer "quad.bin" isn\'t embedded')
   }))
 
-it.effect("fits a model to a size, standing on the ground, and draws both sides only of meshes that ask", () =>
+it.effect.skipIf(!spaceBuild)("fits a model to a size, standing on the ground, and draws both sides only of meshes that ask", () =>
   Effect.gen(function* () {
     const fitted = Space.fit(yield* Space.obj(cube), { size: 4 })
     expect(bounds(fitted)).toEqual({ low: [-2, 0, -2], high: [2, 4, 2] })
@@ -132,7 +132,7 @@ it.effect("fits a model to a size, standing on the ground, and draws both sides 
     expect(yield* covered("two")).toBeGreaterThan(300)
   }).pipe(Effect.provide(BunServices.layer)))
 
-it.effect("loads models from files with the composition's assets, and names the one it can't", () =>
+it.effect.skipIf(!spaceBuild)("loads models from files with the composition's assets, and names the one it can't", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem
     const path = yield* Path.Path

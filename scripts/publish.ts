@@ -2,9 +2,9 @@ import { BunRuntime, BunServices } from "@effect/platform-bun"
 import { Console, Effect, FileSystem, Path, Schema } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 
-// The platform package first, so corte never points at a Skia build npm doesn't have yet.
+// The platform packages first, so corte never points at a native build npm doesn't have yet.
 // corte publishes from dist/, where `bun run build` writes its manifest.
-const order = ["packages/skia-darwin-arm64", "packages/corte/dist"]
+const order = ["packages/skia-darwin-arm64", "packages/space-darwin-arm64", "packages/corte/dist"]
 
 const Manifest = Schema.fromJsonString(Schema.Struct({ name: Schema.String, version: Schema.String }))
 

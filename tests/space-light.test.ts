@@ -3,6 +3,7 @@ import { expect, it } from "@effect/vitest"
 import { Effect, FileSystem, Path } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { Space } from "corte"
+import { spaceBuild } from "./support.ts"
 
 // Shadows, sky light, occlusion, fog, focus, textures, groups and exposures: each against a
 // picture drawn with it and without it.
@@ -69,7 +70,7 @@ it("combines parts into one mesh, placed and colored", () => {
   expect([Math.min(...second), Math.max(...second)]).toEqual([-1, 1])
 })
 
-it.effect("casts shadows where things block the light, softer with softness", () =>
+it.effect.skipIf(!spaceBuild)("casts shadows where things block the light, softer with softness", () =>
   Effect.gen(function* () {
     const world = (shadow: Space.Light["shadow"]): Space.World => ({
       camera: above,
@@ -94,7 +95,7 @@ it.effect("casts shadows where things block the light, softer with softness", ()
     expect(shades(soft).size).toBeGreaterThan(shades(sharp).size)
   }).pipe(Effect.provide(BunServices.layer)))
 
-it.effect("colors ambient light by the sky above and the ground below", () =>
+it.effect.skipIf(!spaceBuild)("colors ambient light by the sky above and the ground below", () =>
   Effect.gen(function* () {
     const side: Space.Camera = { position: [0, 0, 5], projection: { kind: "orthographic", height: 3 } }
     const { at } = yield* drawn({
@@ -109,7 +110,7 @@ it.effect("colors ambient light by the sky above and the ground below", () =>
     expect(bottomRed).toBeGreaterThan(bottomBlue)
   }).pipe(Effect.provide(BunServices.layer)))
 
-it.effect("darkens where things crowd each other, and fogs what's far", () =>
+it.effect.skipIf(!spaceBuild)("darkens where things crowd each other, and fogs what's far", () =>
   Effect.gen(function* () {
     const camera: Space.Camera = { position: [3, 3, 3], target: [0, 0.5, 0], projection: { kind: "perspective", fov: 40 } }
     const world: Space.World = {
@@ -131,7 +132,7 @@ it.effect("darkens where things crowd each other, and fogs what's far", () =>
     expect(wrong.message).toContain("Fog's far must be beyond its near")
   }).pipe(Effect.provide(BunServices.layer)))
 
-it.effect("keeps what's in focus sharp and blurs what isn't", () =>
+it.effect.skipIf(!spaceBuild)("keeps what's in focus sharp and blurs what isn't", () =>
   Effect.gen(function* () {
     const camera: Space.Camera = { position: [0, 0, 5], target: [0, 0, 0], projection: { kind: "perspective", fov: 30 } }
     const world: Space.World = { camera, light: { direction: [0, 0, 1], ambient: 1 }, background: "#000000", things: [{ mesh: "cube", color: "#FFFFFF" }] }
@@ -144,7 +145,7 @@ it.effect("keeps what's in focus sharp and blurs what isn't", () =>
     expect(between(blurred)).toBeGreaterThan(between(sharp) + 4)
   }).pipe(Effect.provide(BunServices.layer)))
 
-it.effect("paints textures by texture coordinates, with holes where they're clear", () =>
+it.effect.skipIf(!spaceBuild)("paints textures by texture coordinates, with holes where they're clear", () =>
   Effect.gen(function* () {
     const front: Space.Camera = { position: [0, 0, 5], projection: { kind: "orthographic", height: 2 } }
     const { at } = yield* drawn({ camera: front, light: { direction: [0, 0, 1], ambient: 1 }, things: [{ mesh: "card", color: "#FFFFFF", texture: "flag" }] })
@@ -156,7 +157,7 @@ it.effect("paints textures by texture coordinates, with holes where they're clea
     expect(missing.message).toContain('No texture is named "plaid"; there are flag')
   }).pipe(Effect.provide(BunServices.layer)))
 
-it.effect("reads image files into textures with FFmpeg", () =>
+it.effect.skipIf(!spaceBuild)("reads image files into textures with FFmpeg", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem
     const path = yield* Path.Path
@@ -180,7 +181,7 @@ it.effect("reads image files into textures with FFmpeg", () =>
     expect(g).toBeGreaterThanOrEqual(253)
   }).pipe(Effect.scoped, Effect.provide(BunServices.layer)))
 
-it.effect("places a group's things relative to it, and draws a floor that runs behind the camera", () =>
+it.effect.skipIf(!spaceBuild)("places a group's things relative to it, and draws a floor that runs behind the camera", () =>
   Effect.gen(function* () {
     const front: Space.Camera = { position: [0, 0, 5], projection: { kind: "orthographic", height: 4 } }
     const light = { direction: [0, 0, 1], ambient: 0.5 } as const
@@ -197,7 +198,7 @@ it.effect("places a group's things relative to it, and draws a floor that runs b
     expect(at(50, 98)[3]).toBe(255)
   }).pipe(Effect.provide(BunServices.layer)))
 
-it.effect("averages exposures, so what moves blurs along its path", () =>
+it.effect.skipIf(!spaceBuild)("averages exposures, so what moves blurs along its path", () =>
   Effect.gen(function* () {
     const front: Space.Camera = { position: [0, 0, 5], projection: { kind: "orthographic", height: 4 } }
     const at = (offset: number): Space.World => ({

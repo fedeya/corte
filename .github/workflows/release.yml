@@ -1,8 +1,8 @@
 name: Release
 
 # Run by hand. Changesets opens a "Version packages" pull request while changesets are pending,
-# and publishes corte and corte-skia-darwin-arm64 to npm once that pull request is merged.
-# It runs on macOS ARM64 because that is the one platform the Skia addon is built for.
+# and publishes corte, corte-skia-darwin-arm64 and corte-space-darwin-arm64 to npm once that pull
+# request is merged. It runs on macOS ARM64 because that is the one platform the addons are built for.
 on:
   workflow_dispatch:
 
@@ -30,6 +30,8 @@ jobs:
       - run: bun install --frozen-lockfile
       - name: Build the Skia addon
         run: bun run build:skia
+      - name: Build the 3D renderer
+        run: bun run build:space
       - uses: changesets/action@v1
         with:
           version: bun run version

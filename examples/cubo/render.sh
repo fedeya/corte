@@ -1,5 +1,5 @@
 #!/bin/bash
-# Renders Cubo scene by scene, several at once, since each 3D scene draws on one core: then joins
+# Renders Cubo scene by scene, several at once, to keep every core busy: then joins
 # the parts without encoding them again, and lays the whole soundtrack under them in one piece.
 #   examples/cubo/render.sh [output] [scenes at once]
 set -euo pipefail

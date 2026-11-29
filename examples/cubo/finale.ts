@@ -65,9 +65,11 @@ export const eyes: Part = (h, frame) => {
   const tremble = frame > 60 ? Math.sin(frame * 2.1) * 0.006 : 0
   const gulp = frame > 100 && frame < 112 ? Math.sin((frame - 100) / 12 * Math.PI) * 0.05 : 0
   const tear = clamp01((frame - 118) / 50)
+  const distance = lerp(3.4, 2.5, ease(frame / 180))
+  // In focus on its face, half a unit in front of its middle.
   const camera: Space.Camera = {
-    position: [0.15, 1.05, lerp(3.4, 2.5, ease(frame / 180))], target: [0, 0.95, 0],
-    projection: { kind: "perspective", fov: 30 }, focus: { blur: 0.03 },
+    position: [0.15, 1.05, distance], target: [0, 0.95, 0],
+    projection: { kind: "perspective", fov: 30 }, focus: { distance: distance - 0.5, blur: 0.03 },
   }
   return h.group.children(
     sky(h, "#9FA6D8", "#D4D2EE"),

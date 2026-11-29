@@ -38,7 +38,9 @@ A source is drawn as finely as the frame shows its box, no finer: shown at half 
 
 ## 3D
 
-`Space.source` is a source that draws a world of meshes, with a depth buffer and light worked out at every pixel: sunlight that things shadow, light from the sky and the ground, darker corners, fog, focus and motion blur. It runs in TypeScript, on any machine, with no GPU, and draws the same frame the same way every time.
+`Space.source` is a source that draws a world of meshes, with a depth buffer and light worked out at every pixel: sunlight that things shadow, light from the sky and the ground, darker corners, fog, focus and motion blur. It draws on the GPU, through a renderer corte ships for each platform: a 1080p world with everything on takes a few dozen milliseconds.
+
+The renderer is a native package, such as `corte-space-darwin-arm64`, that corte lists as an optional dependency, so installing corte installs the one that fits the machine; there's nothing to set up. It's built for macOS on Apple silicon, which draws through Metal. Where corte has no build, or the package wasn't installed, a 3D source fails with a `SourceFailed` that says so, before the first frame. A machine with no GPU at all, such as a Linux server, can draw through a Vulkan driver that runs on the CPU, such as Mesa's lavapipe.
 
 ```ts
 const pawn = Space.lathe({ profile: [[0, 0], [0.34, 0], [0.3, 0.12], [0.12, 0.52], [0.2, 0.58], [0.12, 0.86], [0, 0.9]] })

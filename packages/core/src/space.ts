@@ -1,14 +1,14 @@
 import { Effect, FileSystem, Path, Schema, Stream } from "effect"
 import { Base64 } from "effect/encoding"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
-import * as Raster from "./internal/space-raster.ts"
+import * as Gpu from "./internal/space-gpu.ts"
+import * as M from "./internal/space-math.ts"
 import * as Pixels from "./pixels.ts"
 import { Color } from "./scene.ts"
 
 // 3D as a source of pixels: meshes made in TypeScript, a world of them described per frame as
-// data, and a rasterizer with a depth buffer that draws it into a canvas, light, shadows and all.
-// It runs in TypeScript on any machine, needs no GPU, and draws the same frame the same way every
-// time. Inside a layer it's drawn at the layer's resolution, and the layer's filters apply to it.
+// data, drawn on the GPU by a renderer corte ships for each platform, light, shadows and all.
+// Inside a layer it's drawn at the layer's resolution, and the layer's filters apply to it.
 
 // Meshes: vertex positions and normals, three numbers each, and three vertex indices a triangle,
 // wound counterclockwise seen from outside.
@@ -340,11 +340,11 @@ export const combine = (parts: ReadonlyArray<Part>): Mesh => {
   const triangles: Array<number> = []
   let doubleSided = false
   for (const part of parts) {
-    const matrix = Raster.affine(part)
-    const { normal, mirrored } = Raster.normalsOf(matrix)
+    const matrix = M.affine(part)
+    const { normal, mirrored } = M.normalsOf(matrix)
     const m = (index: number) => matrix[index] ?? 0
     const k = (index: number) => normal[index] ?? 0
-    const tint = Raster.channels(part.color ?? "#FFFFFF")
+    const tint = M.channels(part.color ?? "#FFFFFF")
     const { mesh } = part
     const base = positions.length / 3
     for (let index = 0; index < mesh.positions.length; index += 3) {
@@ -767,6 +767,7 @@ const Probe = Schema.fromJsonString(Schema.Struct({
   streams: Schema.NonEmptyArray(Schema.Struct({ width: Schema.Int, height: Schema.Int })),
 }))
 const decodeProbe = Schema.decodeUnknownEffect(Probe)
+const toJson = Schema.decodeUnknownSync(Schema.Json)
 
 /** Reads an image file into a texture: its size from ffprobe, its pixels from FFmpeg as raw RGBA. */
 const decodeImage = Effect.fnUntraced(function* (reference: ImageFile) {
@@ -950,7 +951,7 @@ export const project = (camera: Camera, box: {
   readonly width: number
   readonly height: number
 }, point: readonly [number, number, number]): { readonly x: number; readonly y: number; readonly depth: number } | undefined => {
-  const view = Raster.viewOf(camera)
+  const view = M.viewOf(camera)
   const relative = subtract(point, view.eye)
   const [vx, vy, vz] = [dot(relative, view.right), dot(relative, view.up), dot(relative, view.forward)]
   if (view.perspective && vz <= 1e-6) return undefined
@@ -976,9 +977,13 @@ export const project = (camera: Camera, box: {
 export const source = (name: string, { meshes, textures = {} }: {
   readonly meshes: Readonly<Record<string, Mesh | MeshFile>>
   readonly textures?: Readonly<Record<string, Texture | ImageFile>>
-}): Pixels.Source<World | Exposures> =>
-  Pixels.source(name, {
-    params: Schema.Union([World, Exposures]),
+}): Pixels.Source<World | Exposures> => {
+  const Params = Schema.Union([World, Exposures])
+  const encode = Schema.encodeSync(Params)
+  const decode = Schema.decodeUnknownEffect(Params)
+  return {
+    name,
+    paint: (value, placement) => ({ ...placement, source: name, params: toJson(encode(value)) }),
     prepare: Effect.gen(function* () {
       const loaded: Record<string, Mesh> = {}
       for (const [key, mesh] of Object.entries(meshes)) {
@@ -990,7 +995,13 @@ export const source = (name: string, { meshes, textures = {} }: {
         pictures[key] = "kind" in texture ? yield* decodeImage(texture).pipe(Effect.mapError((cause) =>
           new Pixels.SourceFailed({ source: name, message: `Cannot load the texture "${key}": ${cause.message}`, cause }))) : texture
       }
-      const memory = Raster.scratch()
-      return (canvas: Pixels.Canvas, shot: World | Exposures) => Raster.draw(canvas, shot, loaded, pictures, memory)
+      const draw = yield* Gpu.stage(name, loaded, pictures)
+      return {
+        fill: (canvas, input) => decode(input).pipe(
+          Effect.mapError((cause) => new Pixels.SourceFailed({ source: name, message: `Its params don't fit: ${cause.message}`, cause })),
+          Effect.flatMap((shot) => draw(canvas, shot)),
+        ),
+      }
     }),
-  })
+  }
+}

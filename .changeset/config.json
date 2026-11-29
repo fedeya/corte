@@ -5,7 +5,8 @@
   "fixed": [
     [
       "corte",
-      "corte-skia-darwin-arm64"
+      "corte-skia-darwin-arm64",
+      "corte-space-darwin-arm64"
     ]
   ],
   "linked": [],

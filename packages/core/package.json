@@ -43,5 +43,8 @@
     "phonemizer": {
       "optional": true
     }
+  },
+  "optionalDependencies": {
+    "corte-space-darwin-arm64": "workspace:*"
   }
 }

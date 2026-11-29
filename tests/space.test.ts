@@ -2,7 +2,7 @@ import { BunServices } from "@effect/platform-bun"
 import { expect, it } from "@effect/vitest"
 import { Effect } from "effect"
 import { Scene, Space } from "corte"
-import { fonts, resvg } from "./support.ts"
+import { fonts, resvg, spaceBuild } from "./support.ts"
 
 const meshes = {
   cube: Space.box(),
@@ -51,7 +51,7 @@ it("builds meshes that face outward, with normals one long", () => {
   }
 })
 
-it.effect("draws what's nearest in front, whatever order the things come in", () =>
+it.effect.skipIf(!spaceBuild)("draws what's nearest in front, whatever order the things come in", () =>
   Effect.gen(function* () {
     // A unit cube, two units of height in the picture: it covers the middle half.
     const one = yield* drawn({ camera: front, things: [{ mesh: "cube", color: "#FFFFFF" }] })
@@ -69,7 +69,7 @@ it.effect("draws what's nearest in front, whatever order the things come in", ()
     }
   }).pipe(Effect.provide(BunServices.layer)))
 
-it.effect("lights what faces the light, and draws far things smaller in perspective", () =>
+it.effect.skipIf(!spaceBuild)("lights what faces the light, and draws far things smaller in perspective", () =>
   Effect.gen(function* () {
     // A cube turned 45°, lit from the right: its right face brighter than its left.
     const { at } = yield* drawn({
@@ -84,7 +84,7 @@ it.effect("lights what faces the light, and draws far things smaller in perspect
     expect(near.lit.length).toBeGreaterThan(far.lit.length * 3)
   }).pipe(Effect.provide(BunServices.layer)))
 
-it.effect("projects a point where the picture draws it", () =>
+it.effect.skipIf(!spaceBuild)("projects a point where the picture draws it", () =>
   Effect.gen(function* () {
     const camera: Space.Camera = { position: [4, 3, 6], projection: { kind: "perspective", fov: 35 } }
     const position = [0.8, -0.4, 0.3] as const
@@ -97,7 +97,7 @@ it.effect("projects a point where the picture draws it", () =>
     expect(Space.project(camera, { x: 0, y: 0, width: 200, height: 200 }, [8, 6, 12])).toBeUndefined()
   }).pipe(Effect.provide(BunServices.layer)))
 
-it.effect("smooths edges with more samples, draws the same twice, and names a mesh it doesn't have", () =>
+it.effect.skipIf(!spaceBuild)("smooths edges with more samples, draws the same twice, and names a mesh it doesn't have", () =>
   Effect.gen(function* () {
     const world: Space.World = { camera: front, things: [{ mesh: "pawn", color: "#C9B79C", rotation: [20, 30, 0] }, { mesh: "arrow", color: "#FFFFFF", position: [-0.5, -0.8, 0.5] }] }
     const once = yield* drawn(world)
@@ -113,7 +113,7 @@ it.effect("smooths edges with more samples, draws the same twice, and names a me
     expect(missing.message).toContain('No mesh is named "teapot"')
   }).pipe(Effect.provide(BunServices.layer)))
 
-it.effect("draws a world in a frame through a rasterizer, under a layer's dither", () =>
+it.effect.skipIf(!spaceBuild)("draws a world in a frame through a rasterizer, under a layer's dither", () =>
   Effect.gen(function* () {
     const { look } = yield* resvg({ ...fonts, sources: [World] })
     const ink = "#2A1A17"
