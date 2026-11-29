@@ -46,8 +46,9 @@ The [docs site](apps/docs) has the guides and the API reference.
 - **Text and layout** from the fonts' own metrics: anchors, lines, wrapping, boxes, badges and
   stacks, with no measuring in the view. Fonts are faces under keys you choose.
 - **Effects**: gradients, dashed strokes, blur, drop shadows, blend modes, masks, path clips, and
-  color adjustments (saturation, brightness, contrast, hue). Shots cut, fade, wipe, slide, open in
-  an iris, slice in two or zoom.
+  color adjustments (saturation, brightness, contrast, hue). Groups move, scale, stretch, slant and
+  turn, or take any affine matrix. Shots cut, fade, wipe, slide, open in an iris, slice in two or
+  zoom.
 - **Layers**: a group drawn to pixels of its own first, at a lower resolution and scaled back up
   smooth or as big square pixels, then dithered to a palette or given grain, the same on resvg and
   Skia, while the rest of the frame stays sharp.

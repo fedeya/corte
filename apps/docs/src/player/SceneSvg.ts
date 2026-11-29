@@ -4,14 +4,22 @@ import type { Html } from "@effect/ui/html"
 // Draws a corte scene frame with Effect UI's SVG elements: the same IR the MP4 renderer
 // rasterizes, live in the page. Gradients and clips go to <defs> under ids unique to `id`.
 
+// In corte's order: around the origin, scaled, slanted by skewX then skewY, then turned. SVG
+// applies the list from the right, so the turn is written first.
 const transformOf = (node: Extract<Scene.Node, { readonly kind: "group" }>) => {
   const operations: Array<string> = []
   if (node.translate !== undefined) operations.push(`translate(${node.translate.x} ${node.translate.y})`)
-  if (node.transform !== undefined) {
-    const { scale, rotation, origin } = node.transform
+  const transform = node.transform
+  if (transform !== undefined && "matrix" in transform) operations.push(`matrix(${transform.matrix.join(" ")})`)
+  else if (transform !== undefined) {
+    const { scale, scaleX, scaleY, skewX, skewY, rotation, origin } = transform
     if (origin !== undefined) operations.push(`translate(${origin.x} ${origin.y})`)
     if (rotation !== undefined) operations.push(`rotate(${rotation})`)
-    if (scale !== undefined) operations.push(`scale(${scale})`)
+    if (skewY !== undefined) operations.push(`skewY(${skewY})`)
+    if (skewX !== undefined) operations.push(`skewX(${skewX})`)
+    if (scaleX !== undefined || scaleY !== undefined) {
+      operations.push(`scale(${(scale ?? 1) * (scaleX ?? 1)} ${(scale ?? 1) * (scaleY ?? 1)})`)
+    } else if (scale !== undefined) operations.push(`scale(${scale})`)
     if (origin !== undefined) operations.push(`translate(${-origin.x} ${-origin.y})`)
   }
   return operations.join(" ")

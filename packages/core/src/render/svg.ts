@@ -396,19 +396,80 @@ const pathPoints = (d: string): ReadonlyArray<readonly [number, number]> => {
   return points
 }
 
-const transformPoint = (group: Scene.GroupNode) => ([px, py]: readonly [number, number]): readonly [number, number] => {
-  let px2 = px
-  let py2 = py
-  const { transform, translate } = group
-  if (transform !== undefined) {
-    const { scale = 1, rotation = 0, origin = { x: 0, y: 0 } } = transform
-    const radians = rotation * Math.PI / 180
-    const dx = (px - origin.x) * scale
-    const dy = (py - origin.y) * scale
-    px2 = origin.x + dx * Math.cos(radians) - dy * Math.sin(radians)
-    py2 = origin.y + dx * Math.sin(radians) + dy * Math.cos(radians)
+// Transforms: one affine map per group, which the SVG, the bounds and the layers all agree on.
+
+/** An affine map as SVG writes one: x' = a x + c y + e, y' = b x + d y + f. */
+interface Affine {
+  readonly a: number
+  readonly b: number
+  readonly c: number
+  readonly d: number
+  readonly e: number
+  readonly f: number
+}
+
+const identity: Affine = { a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 }
+
+const moved = (x: number, y: number): Affine => ({ a: 1, b: 0, c: 0, d: 1, e: x, f: y })
+
+/** `outer` after `inner`: a point goes through `inner` first. */
+const compose = (outer: Affine, inner: Affine): Affine => ({
+  a: outer.a * inner.a + outer.c * inner.b,
+  b: outer.b * inner.a + outer.d * inner.b,
+  c: outer.a * inner.c + outer.c * inner.d,
+  d: outer.b * inner.c + outer.d * inner.d,
+  e: outer.a * inner.e + outer.c * inner.f + outer.e,
+  f: outer.b * inner.e + outer.d * inner.f + outer.f,
+})
+
+const degrees = (angle: number) => angle * Math.PI / 180
+
+/**
+ * A transform's map and the SVG operations that write it, in one order: around the origin, a
+ * point is scaled, slanted by skewX and then skewY, then turned. SVG applies its list from the
+ * right, so the operations are written turn first.
+ */
+const transformOf = (transform: Scene.Transform): { readonly affine: Affine; readonly operations: ReadonlyArray<string> } => {
+  if ("matrix" in transform) {
+    const [a, b, c, d, e, f] = transform.matrix
+    return { affine: { a, b, c, d, e, f }, operations: [`matrix(${a} ${b} ${c} ${d} ${e} ${f})`] }
   }
-  return translate === undefined ? [px2, py2] : [px2 + translate.x, py2 + translate.y]
+  const { scale, scaleX, scaleY, skewX, skewY, rotation, origin } = transform
+  const across = (scale ?? 1) * (scaleX ?? 1)
+  const down = (scale ?? 1) * (scaleY ?? 1)
+  const turn = degrees(rotation ?? 0)
+  const parts: ReadonlyArray<readonly [Affine, string | undefined]> = [
+    [moved(origin?.x ?? 0, origin?.y ?? 0), origin === undefined ? undefined : `translate(${origin.x} ${origin.y})`],
+    [{ a: Math.cos(turn), b: Math.sin(turn), c: -Math.sin(turn), d: Math.cos(turn), e: 0, f: 0 }, rotation === undefined ? undefined : `rotate(${rotation})`],
+    [{ a: 1, b: Math.tan(degrees(skewY ?? 0)), c: 0, d: 1, e: 0, f: 0 }, skewY === undefined ? undefined : `skewY(${skewY})`],
+    [{ a: 1, b: 0, c: Math.tan(degrees(skewX ?? 0)), d: 1, e: 0, f: 0 }, skewX === undefined ? undefined : `skewX(${skewX})`],
+    [{ a: across, b: 0, c: 0, d: down, e: 0, f: 0 }, scaleX === undefined && scaleY === undefined
+      ? scale === undefined ? undefined : `scale(${scale})`
+      : `scale(${across} ${down})`],
+    [moved(-(origin?.x ?? 0), -(origin?.y ?? 0)), origin === undefined ? undefined : `translate(${-origin.x} ${-origin.y})`],
+  ]
+  return {
+    affine: parts.reduce((outer, [inner]) => compose(outer, inner), identity),
+    operations: parts.flatMap(([, operation]) => operation === undefined ? [] : [operation]),
+  }
+}
+
+/** What a group's translate and transform do to its children, in the order `drawGroup` writes them. */
+const affineOf = ({ translate, transform }: Scene.GroupNode): Affine => {
+  const shift = translate === undefined ? identity : moved(translate.x, translate.y)
+  return transform === undefined ? shift : compose(shift, transformOf(transform).affine)
+}
+
+/** The most a map stretches anything, in any direction: its largest singular value. */
+const stretchOf = ({ a, b, c, d }: Affine) => {
+  const sum = a * a + b * b + c * c + d * d
+  const determinant = a * d - b * c
+  return Math.sqrt((sum + Math.sqrt(Math.max(0, sum * sum - 4 * determinant * determinant))) / 2)
+}
+
+const transformPoint = (group: Scene.GroupNode) => {
+  const { a, b, c, d, e, f } = affineOf(group)
+  return ([x, y]: readonly [number, number]): readonly [number, number] => [a * x + c * y + e, b * x + d * y + f]
 }
 
 /** The box a node covers in its parent's coordinates, as the stack places it. */
@@ -495,13 +556,7 @@ const drawGroup = Effect.fnUntraced(function* (node: Scene.GroupNode, context: C
   const { defs } = context
   const operations: Array<string> = []
   if (translate !== undefined) operations.push(`translate(${translate.x} ${translate.y})`)
-  if (transform !== undefined) {
-    const { scale, rotation, origin } = transform
-    if (origin !== undefined) operations.push(`translate(${origin.x} ${origin.y})`)
-    if (rotation !== undefined) operations.push(`rotate(${rotation})`)
-    if (scale !== undefined) operations.push(`scale(${scale})`)
-    if (origin !== undefined) operations.push(`translate(${-origin.x} ${-origin.y})`)
-  }
+  if (transform !== undefined) operations.push(...transformOf(transform).operations)
   // A layer drawn to pixels shows them instead of its children; everything else about the group
   // applies to them as it would to the children.
   const layer = context.layers.get(context.path)
@@ -618,43 +673,7 @@ export const videoFrames = (
 
 // Layers: groups drawn to pixels of their own, which the frame then shows as images.
 
-/** An affine map as SVG writes one: x' = a x + c y + e, y' = b x + d y + f. */
-interface Affine {
-  readonly a: number
-  readonly b: number
-  readonly c: number
-  readonly d: number
-  readonly e: number
-  readonly f: number
-}
-
-const identity: Affine = { a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 }
-
-const moved = (x: number, y: number): Affine => ({ a: 1, b: 0, c: 0, d: 1, e: x, f: y })
-
-/** `outer` after `inner`: a point goes through `inner` first. */
-const compose = (outer: Affine, inner: Affine): Affine => ({
-  a: outer.a * inner.a + outer.c * inner.b,
-  b: outer.b * inner.a + outer.d * inner.b,
-  c: outer.a * inner.c + outer.c * inner.d,
-  d: outer.b * inner.c + outer.d * inner.d,
-  e: outer.a * inner.e + outer.c * inner.f + outer.e,
-  f: outer.b * inner.e + outer.d * inner.f + outer.f,
-})
-
-/** What a group's translate and transform do to its children, in the order `drawGroup` writes them. */
-const affineOf = ({ translate, transform }: Scene.GroupNode): Affine => {
-  const shift = translate === undefined ? identity : moved(translate.x, translate.y)
-  if (transform === undefined) return shift
-  const { scale = 1, rotation = 0, origin = { x: 0, y: 0 } } = transform
-  const radians = rotation * Math.PI / 180
-  const cos = Math.cos(radians) * scale
-  const sin = Math.sin(radians) * scale
-  const turn: Affine = { a: cos, b: sin, c: -sin, d: cos, e: 0, f: 0 }
-  return compose(shift, compose(moved(origin.x, origin.y), compose(turn, moved(-origin.x, -origin.y))))
-}
-
-const hasLayer = (node: Scene.Node): boolean =>
+const hasLayer =(node: Scene.Node): boolean =>
   node.kind === "group" && (node.layer !== undefined || node.children.some(hasLayer) || (node.mask?.some(hasLayer) ?? false))
 
 interface Placement {
@@ -708,8 +727,8 @@ const planLayer = ({ node, layer, toFrame }: Placement, { width, height }: Scene
   const right = Math.max(...corners.map(([x]) => x))
   const top = Math.min(...corners.map(([, y]) => y))
   const bottom = Math.max(...corners.map(([, y]) => y))
-  // Never finer than the frame shows the layer, and at least one pixel across.
-  let resolution = Math.max(Math.min(layer.resolution ?? 1, Math.sqrt(Math.abs(determinant))), 1 / Math.max(right - left, bottom - top))
+  // Never finer than the frame shows the layer in any direction, and at least one pixel across.
+  let resolution = Math.max(Math.min(layer.resolution ?? 1, stretchOf(toFrame)), 1 / Math.max(right - left, bottom - top))
   const grid = (share: number) => ({
     x: Math.floor(left * share + tolerance),
     y: Math.floor(top * share + tolerance),

@@ -32,12 +32,44 @@ export const PlainText = Schema.String.check(
 export const Translation = Schema.Struct({ x: Schema.Finite, y: Schema.Finite })
 export type Translation = typeof Translation.Type
 
-export const Transform = Schema.Struct({
+/** A slant in degrees, clamped short of a right angle, where it would stretch the group out of sight. */
+const Skew = Schema.Finite.pipe(Schema.decodeTo(
+  Schema.Finite.check(Schema.isBetween({ minimum: -89, maximum: 89 })),
+  clampTo(-89, 89),
+))
+
+/**
+ * Scales, slants and turns a group around `origin`, in that order: a point is scaled, then slanted
+ * by `skewX` and then `skewY`, then turned by `rotation`. Angles are in degrees. Nest groups for
+ * another order: an isometric floor is a grid turned 45° inside a group with `scaleY: 0.5`.
+ */
+export const TransformParts = Schema.Struct({
   /** Any factor: 0 collapses the group, a negative one mirrors it. */
   scale: Schema.optionalKey(Schema.Finite),
+  /** Across, times `scale`: squash and stretch. */
+  scaleX: Schema.optionalKey(Schema.Finite),
+  /** Down, times `scale`. */
+  scaleY: Schema.optionalKey(Schema.Finite),
+  /** Slants what's upright: positive angles push what is lower to the right. */
+  skewX: Schema.optionalKey(Skew),
+  /** Slants what's level: positive angles push what is further right down. */
+  skewY: Schema.optionalKey(Skew),
   rotation: Schema.optionalKey(Schema.Finite),
   origin: Schema.optionalKey(Translation),
 })
+export type TransformParts = typeof TransformParts.Type
+
+/**
+ * Any affine map, as SVG writes `matrix(a b c d e f)`: the point (x, y) goes to
+ * (a x + c y + e, b x + d y + f). For a map worked out elsewhere, such as a projection.
+ */
+export const Matrix = Schema.Struct({
+  matrix: Schema.Tuple([Schema.Finite, Schema.Finite, Schema.Finite, Schema.Finite, Schema.Finite, Schema.Finite]),
+})
+export type Matrix = typeof Matrix.Type
+
+/** How a group maps its children, after its `translate`: by parts, or as a matrix. */
+export const Transform = Schema.Union([TransformParts, Matrix])
 export type Transform = typeof Transform.Type
 
 const Stop = Schema.Struct({

@@ -10,7 +10,7 @@ A frame is a tree of a few primitives. You build it with the Effect UI vocabular
 
 | Element | Draws |
 |---|---|
-| `h.group` | Children, moved with `.translateBy`, scaled and rotated with `.transform`, faded with `.opacity`, cut with `.clip`, and with `.blur`, `.shadow` and `.blend` |
+| `h.group` | Children, moved with `.translateBy`, scaled, stretched, slanted and rotated with `.transform`, faded with `.opacity`, cut with `.clip`, and with `.blur`, `.shadow` and `.blend` |
 | `h.stack` | Children laid out one after another, without measuring: see Text and layout |
 | `h.layer` | A group drawn to pixels of its own first: at a lower `.resolution`, scaled back up `.pixelated()` |
 | `h.mask` | Inside a group: shows the group's other children only where it draws |
@@ -53,6 +53,36 @@ A stroke has a color, a width, and optionally its `cap`, `join` and a `dash` pat
 const length = 600
 h.path.paint({ d, stroke: { color: "#DCFF47", width: 8, cap: "round", dash: [length, length], dashOffset: length * (1 - progress) } })
 ```
+
+## Transforms
+
+`.translateBy` moves a group's children, and `.transform` scales, stretches, slants and turns them around an `origin`, the group's own (0, 0) unless you give one. A point is scaled first, then slanted by `skewX` and then `skewY`, then turned by `rotation`, all in degrees, and the `translate` goes last:
+
+```ts
+// Squash and stretch, from the bottom of a ball 120 across.
+h.group.transform({ scaleX: 1.2, scaleY: 0.8, origin: { x: 60, y: 120 } }).children(ball)
+// Text leaning forward, as italic type does.
+h.group.transform({ skewX: -12 }).children(title)
+```
+
+| Field | Does |
+|---|---|
+| `scale` | Both axes at once: 0 collapses the group, a negative factor mirrors it |
+| `scaleX`, `scaleY` | Each axis on its own, times `scale` |
+| `skewX` | Slants what's upright: a positive angle pushes what is lower to the right |
+| `skewY` | Slants what's level: a positive angle pushes what is further right down |
+| `rotation` | Turns the group, clockwise in degrees |
+| `origin` | The point all of the above happen around |
+
+Slants are clamped short of 90°, where they'd stretch the group out of sight. For another order, nest groups: an isometric floor is a grid turned 45° inside a group squashed to half its height.
+
+```ts
+h.group.translateBy({ x: 960, y: 540 }).transform({ scaleY: 0.5 }).children(
+  h.group.transform({ rotation: 45 }).children(...squares),
+)
+```
+
+A map worked out elsewhere, such as a projection, goes in as a matrix, as SVG writes one: `{ matrix: [a, b, c, d, e, f] }` takes the point (x, y) to (a x + c y + e, b x + d y + f). A transform is either the fields above or a matrix, not both. Stacks lay children out by the boxes their transforms give them, and a layer's pixels stretch and slant with the transforms on it.
 
 ## Effects
 
