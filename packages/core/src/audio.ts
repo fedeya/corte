@@ -18,6 +18,7 @@ const Source = Schema.Union([
   Schema.Struct({
     kind: Schema.Literal("speech"),
     text: Schema.NonEmptyString,
+    model: Schema.optionalKey(Schema.NonEmptyString),
     voice: Schema.optionalKey(Schema.NonEmptyString),
     language: Schema.optionalKey(Schema.NonEmptyString),
     speed: Schema.optionalKey(Schema.Finite.check(Schema.isBetween({ minimum: 0.5, maximum: 2 }))),

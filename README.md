@@ -50,6 +50,8 @@ The [docs site](apps/docs) has the guides and the API reference.
   Values that animation pushes past their range are clamped, not rejected.
 - **Sound**: clips placed by frame, music ducked under voice, a limiter, generated WAVs, and
   captions timed from the voice and burned in once over the whole picture, or exported as SRT/VTT.
+- **Voices**: lines said by AI models on your machine, installed once with `corte install speech`:
+  Supertonic 3 in 31 languages, Kokoro and Kitten in English. Takes are cached and captioned.
 - **Rendering**: resvg everywhere, or Skia (macOS ARM64), which decodes images once and draws
   several frames at once. Frames reach FFmpeg in order through stdin, with no files in between.
 - **Effect all the way**: services and layers for the rasterizer, the encoder and the assets,

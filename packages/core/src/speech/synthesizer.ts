@@ -1,8 +1,9 @@
 import { Context, type Effect, Schema } from "effect"
 
-/** A line for a voice to say. `voice`, `language` and `speed` mean what the engine says they mean. */
+/** A line for a voice to say. `model`, `voice`, `language` and `speed` mean what the synthesizer says they mean. */
 export const Line = Schema.Struct({
   text: Schema.NonEmptyString,
+  model: Schema.optionalKey(Schema.NonEmptyString),
   voice: Schema.optionalKey(Schema.NonEmptyString),
   language: Schema.optionalKey(Schema.NonEmptyString),
   speed: Schema.optionalKey(Schema.Finite),
@@ -15,12 +16,15 @@ export class SpeechError extends Schema.TaggedError<SpeechError>()("SpeechError"
 }) {}
 
 /**
- * Says lines out loud: a local model, a cloud service, or a fake in a test. `Speech.layer` is
- * Supertonic 3, running on this machine.
+ * Says lines out loud: local models, a cloud service, or a fake in a test. `Speech.layer` runs the
+ * models `corte install speech` downloads, on this machine.
  */
 export class Synthesizer extends Context.Service<Synthesizer, {
-  /** The engine, model and settings. It keys the cache: a new model or setting means new takes. */
-  readonly id: string
+  /**
+   * Names what says a line: the engine, model, voice and settings. It keys the cache, so a new
+   * model or setting means a new take.
+   */
+  readonly id: (line: Line) => string
   /** Says the lines in order, each as a mono WAV. */
   readonly speak: (lines: ReadonlyArray<Line>) => Effect.Effect<ReadonlyArray<Uint8Array>, SpeechError>
 }>()("corte/Speech/Synthesizer") {}

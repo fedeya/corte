@@ -1,6 +1,6 @@
 ---
 title: Audio and captions
-summary: Music, voice, ducking, burned-in subtitles from voice clips, and SRT or VTT export.
+summary: Music, voice, lines said by local AI models, ducking, burned-in subtitles, and SRT or VTT export.
 order: 6
 ---
 
@@ -29,6 +29,40 @@ audio: Effect.sync(() => ({
 ```
 
 The launch trailer synthesizes its whole score this way, kicks and risers included, from the same timeline that places its cuts.
+
+## Synthesized voices
+
+`Speech.say` is a voice clip whose words a speech model says on your machine, the first time the audio is needed. Every take is cached by its line and settings, trimmed of the silence around it, and captioned with its words unless `caption` gives others.
+
+```ts
+import { Speech } from "corte"
+
+audio: {
+  duckMusic: true,
+  clips: [
+    Speech.say("¡Corten! ¿Qué es este quilombo?", { startFrame: 120, language: "es", voice: "F2", caption: "Cut! What is this mess?" }),
+    Speech.say("That's a wrap.", { startFrame: 200, model: "kokoro", voice: "bm_george" }),
+  ],
+}
+```
+
+The models come down once, as Playwright's browsers do, and never in the middle of a render:
+
+```sh
+corte install speech                     # asks which
+corte install speech kokoro kitten-nano
+bun add onnxruntime-node phonemizer      # their runtimes, in projects that speak
+```
+
+| Model | Speaks | Voices | Download | License |
+| --- | --- | --- | --- | --- |
+| `supertonic-3`, the default | 31 languages, Spanish among them | `F1`–`F5`, `M1`–`M5` | 401 MB | OpenRAIL-M |
+| `kokoro` | English, American and British | `af_heart` and 27 more | 340 MB | Apache-2.0 |
+| `kitten-nano` | English, and it is the lightest | `Leo`, `Bella` and 6 more | 28 MB | Apache-2.0 |
+
+All three run on the CPU through `onnxruntime-node`, several times faster than real time, and say a line the same way every time. Kokoro and Kitten read English through `phonemizer`, espeak-ng compiled to WebAssembly. A line names its `model`, or takes the one `Speech.layer({ model })` sets, which is what the `corte` command provides. Models and takes live in `~/.cache/corte`, or in `$CORTE_CACHE`.
+
+Supertonic's license asks you to say that the voice is machine-generated, in the credits for example, and to impersonate no one without consent. Another engine, a cloud service for one, fits behind the `Speech.Synthesizer` service: provide your own layer instead of `Speech.layer()`.
 
 ## Captions
 

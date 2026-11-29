@@ -61,10 +61,14 @@
     "tsdown": "0.23.7"
   },
   "peerDependencies": {
-    "onnxruntime-node": ">=1.21.0"
+    "onnxruntime-node": ">=1.21.0",
+    "phonemizer": ">=1.2.1"
   },
   "peerDependenciesMeta": {
     "onnxruntime-node": {
+      "optional": true
+    },
+    "phonemizer": {
       "optional": true
     }
   }

@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 import { BunRuntime, BunServices } from "@effect/platform-bun"
 import { Console, Duration, Effect, FileSystem, Layer, Option, Path, Predicate, Schema, SchemaTransformation } from "effect"
-import { Argument, CliError, Command, Flag } from "effect/cli"
+import { Argument, CliError, Command, Flag, Prompt, TerminalCapabilities } from "effect/cli"
 import * as Captions from "@corte/core/Captions"
 import * as Composition from "@corte/core/Composition"
 import * as Movie from "@corte/core/Movie"
@@ -218,9 +218,55 @@ const preview = Command.make("preview", { ...sourceArgs, port, backend },
   }, (effect, { backend }) => effect.pipe(Effect.provide(rasterizer(backend)), Effect.scoped, Effect.mapError(userError))),
 ).pipe(Command.withDescription("Preview a composition in the browser; it reloads when you save"))
 
+// Like `playwright install`: optional models come down on purpose, into corte's cache, once.
+const megabytes = (bytes: number) => `${Math.round(bytes / 1e6)} MB`
+
+const askForModels = Effect.gen(function* () {
+  const terminal = yield* TerminalCapabilities.TerminalCapabilities
+  // Without a terminal to ask in, the default model.
+  if (!terminal.canPrompt) return Speech.Model.literals.filter((name) => name === "supertonic-3")
+  const installed = yield* Effect.forEach(Speech.models, (model) => Speech.installed(model.name))
+  return yield* Prompt.run(Prompt.MultiSelect<Speech.Model>({
+    message: "Which speech models should corte install?",
+    choices: Speech.models.map((model, index) => ({
+      title: model.name,
+      value: model.name,
+      description: `${model.description} · ${megabytes(model.size)} · ${model.license}${installed[index] === true ? " · installed" : ""}`,
+      selected: model.name === "supertonic-3",
+    })),
+    min: 1,
+  }))
+})
+
+// Whether the project can import a package, as the library will when a line is said.
+const resolves = (name: string) => Effect.try({ try: () => import.meta.resolve(name), catch: () => undefined }).pipe(
+  Effect.as(true),
+  Effect.orElseSucceed(() => false),
+)
+
+const install = Command.make("install", {
+  what: Argument.Literals("what", ["speech"]).pipe(Argument.withDescription("speech: the voices behind Speech.say")),
+  models: Argument.Literals("model", Speech.Model.literals).pipe(
+    Argument.variadic(),
+    Argument.withDescription(`Which: ${Speech.models.map((model) => `${model.name} (${megabytes(model.size)})`).join(", ")}. Without one, corte asks`),
+  ),
+}, Effect.fn("CLI.install")(function* ({ models }) {
+  const chosen: ReadonlyArray<Speech.Model> = models.length > 0 ? models : yield* askForModels
+  const picked = Speech.models.filter((model) => chosen.includes(model.name))
+  for (const model of picked) {
+    yield* Console.log(`${model.title}: ${megabytes(model.size)}, ${model.license}`)
+    const root = yield* Speech.install(model.name)
+    yield* Console.log(`Installed ${model.title} in ${root}`)
+  }
+  // The runtimes are npm packages of their own, which only projects that speak need.
+  const packages = [...new Set(picked.flatMap((model) => model.packages))]
+  const missing = yield* Effect.filter(packages, (name) => resolves(name).pipe(Effect.map((found) => !found)))
+  if (missing.length > 0) yield* Console.log(`Speech also needs ${missing.join(" and ")} in your project: bun add ${missing.join(" ")}`)
+}, Effect.mapError(userError))).pipe(Command.withDescription("Download optional models once: corte install speech [models]"))
+
 const cli = Command.make("corte").pipe(
   Command.withDescription("Render TypeScript compositions with Effect UI"),
-  Command.withSubcommands([frame, inspect, timeline, strip, render, captions, preview]),
+  Command.withSubcommands([frame, inspect, timeline, strip, render, captions, preview, install]),
   Command.run({ version: "0.0.0" }),
   // Lines said with Speech.say are synthesized on this machine; nothing loads until one is.
   Effect.provide(Speech.layer()),

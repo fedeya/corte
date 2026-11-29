@@ -16,6 +16,7 @@
         "@effect/vitest": "4.1.7",
         "@types/node": "26.6.11",
         "onnxruntime-node": "1.21.0",
+        "phonemizer": "1.2.1",
         "typescript": "6.0.3",
         "vitest": "5.1.2",
       },
@@ -51,6 +52,12 @@
         "@resvg/resvg-js": "2.6.2",
         "effect": "4.1.7",
       },
+      "peerDependencies": {
+        "onnxruntime-node": ">=1.21.0",
+      },
+      "optionalPeers": [
+        "onnxruntime-node",
+      ],
     },
     "packages/corte": {
       "name": "corte",
@@ -73,6 +80,12 @@
       "optionalDependencies": {
         "corte-skia-darwin-arm64": "workspace:*",
       },
+      "peerDependencies": {
+        "onnxruntime-node": ">=1.21.0",
+      },
+      "optionalPeers": [
+        "onnxruntime-node",
+      ],
     },
     "packages/skia": {
       "name": "@corte/skia",
@@ -520,6 +533,8 @@
     "path-key": ["path-key@3.1.1", "", {}, "sha512-ojmeN0qd+y0jszEtoY48r0Peq5dwMEkIlCOu6Q5f41lfkswXuKtYrhgoTpLnyIcHm24Uhqx+5Tqm2InSwLhE6Q=="],
 
     "path-type": ["path-type@4.0.0", "", {}, "sha512-gDKb8aZMDeD/tZWs9P6+q0J9Mwkdl6xMV8TjnGP3qJVJ06bdMgkbBlLU8IdfOsIsFz2BW1rNVT3XuNEl8zPAvw=="],
+
+    "phonemizer": ["phonemizer@1.2.1", "", {}, "sha512-v0KJ4mi2T4Q7eJQ0W15Xd4G9k4kICSXE8bpDeJ8jisL4RyJhNWsweKTOi88QXFc4r4LZlz5jVL5lCHhkpdT71A=="],
 
     "picocolors": ["picocolors@1.1.1", "", {}, "sha512-xceH2snhtb5M9liqDsmEw56le376mTZkEX/jEb/RxNFyegNul7eNslCXP9FDj/Lcu0X8KEyMceP2ntpaHrDEVA=="],
 

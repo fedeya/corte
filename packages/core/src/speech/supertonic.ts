@@ -1,6 +1,6 @@
-import { Effect, FileSystem, Layer, Path, Schema } from "effect"
-import * as Cache from "./cache.ts"
-import { type Line, SpeechError, Synthesizer } from "./synthesizer.ts"
+import { Effect, FileSystem, Path, Schema } from "effect"
+import * as Model from "./model.ts"
+import { SpeechError } from "./synthesizer.ts"
 
 // Supertonic 3 (Supertone Inc.): a 99M-parameter, 31-language speech model that runs on the CPU
 // through ONNX Runtime, at several times real time. The inference follows Supertone's own Node.js
@@ -43,9 +43,6 @@ export const Language = Schema.Literals([
 ])
 export type Language = typeof Language.Type
 
-const decodeVoice = Schema.decodeUnknownEffect(Voice)
-const decodeLanguage = Schema.decodeUnknownEffect(Language)
-
 const Tensor = Schema.Struct({ dims: Schema.Array(Schema.Int), data: Schema.Array(Schema.Unknown) })
 const Style = Schema.fromJsonString(Schema.Struct({ style_ttl: Tensor, style_dp: Tensor }))
 const Config = Schema.fromJsonString(Schema.Struct({
@@ -54,17 +51,6 @@ const Config = Schema.fromJsonString(Schema.Struct({
 }))
 const Indexer = Schema.fromJsonString(Schema.Array(Schema.Int))
 
-type Ort = typeof import("onnxruntime-node")
-
-const failed = (message: string) => (cause: unknown) => new SpeechError({ message, cause })
-
-// The model loads its runtime only when it has something to say: a composition without speech
-// never needs onnxruntime-node installed.
-const runtime = Effect.tryPromise({
-  try: (): Promise<Ort> => import("onnxruntime-node"),
-  catch: failed("Synthesizing speech needs onnxruntime-node. Install it next to corte: bun add onnxruntime-node"),
-})
-
 // Supertone's normalizer: what the model was trained to read.
 const replacements: ReadonlyArray<readonly [string, string]> = [
   ["–", "-"], ["‑", "-"], ["—", "-"], ["_", " "], ["“", "\""], ["”", "\""], ["‘", "'"], ["’", "'"],
@@ -72,7 +58,7 @@ const replacements: ReadonlyArray<readonly [string, string]> = [
   ["@", " at "], ["e.g.,", "for example, "], ["i.e.,", "that is, "],
 ]
 
-const normalize = (input: string, language: Language) => {
+const normalize = (input: string, language: string) => {
   let text = input.normalize("NFKD")
     .replace(/[\u{1F600}-\u{1F64F}\u{1F300}-\u{1F5FF}\u{1F680}-\u{1F6FF}\u{1F700}-\u{1F77F}\u{1F780}-\u{1F7FF}\u{1F800}-\u{1F8FF}\u{1F900}-\u{1F9FF}\u{1FA00}-\u{1FA6F}\u{1FA70}-\u{1FAFF}\u{2600}-\u{26FF}\u{2700}-\u{27BF}\u{1F1E6}-\u{1F1FF}]+/gu, "")
   for (const [from, to] of replacements) text = text.replaceAll(from, to)
@@ -83,23 +69,6 @@ const normalize = (input: string, language: Language) => {
     .replace(/\s+/g, " ").trim()
   if (!/[.!?;:,'"')\]}…。」』】〉》›»]$/.test(text)) text += "."
   return `<${language}>${text}</${language}>`
-}
-
-// Long text is said a few sentences at a time, with a breath between.
-const chunks = (text: string, limit: number): ReadonlyArray<string> => {
-  const result: Array<string> = []
-  for (const paragraph of text.trim().split(/\n\s*\n+/).map((part) => part.trim()).filter((part) => part !== "")) {
-    let current = ""
-    for (const sentence of paragraph.split(/(?<=[.!?])\s+/)) {
-      if (current.length + sentence.length + 1 <= limit) current += (current === "" ? "" : " ") + sentence
-      else {
-        if (current !== "") result.push(current)
-        current = sentence
-      }
-    }
-    if (current !== "") result.push(current)
-  }
-  return result.length === 0 ? [text] : result
 }
 
 // Normal noise from a seed: the same line always starts from the same noise, so it always sounds the same.
@@ -114,74 +83,26 @@ const noise = (text: string) => {
   return () => Math.sqrt(-2 * Math.log(uniform())) * Math.cos(2 * Math.PI * uniform())
 }
 
-/** Mono 16-bit PCM. */
-const wav = (samples: Float32Array, sampleRate: number) => {
-  const bytes = new Uint8Array(44 + samples.length * 2)
-  const view = new DataView(bytes.buffer)
-  const ascii = (at: number, text: string) => {
-    for (let index = 0; index < text.length; index++) view.setUint8(at + index, text.charCodeAt(index))
-  }
-  ascii(0, "RIFF")
-  view.setUint32(4, bytes.length - 8, true)
-  ascii(8, "WAVEfmt ")
-  view.setUint32(16, 16, true)
-  view.setUint16(20, 1, true)
-  view.setUint16(22, 1, true)
-  view.setUint32(24, sampleRate, true)
-  view.setUint32(28, sampleRate * 2, true)
-  view.setUint16(32, 2, true)
-  view.setUint16(34, 16, true)
-  ascii(36, "data")
-  view.setUint32(40, samples.length * 2, true)
-  for (let index = 0; index < samples.length; index++) {
-    view.setInt16(44 + index * 2, Math.round(Math.max(-1, Math.min(1, samples[index] ?? 0)) * 32767), true)
-  }
-  return bytes
-}
+// Denoising steps: more is cleaner and slower.
+const steps = 10
 
-export interface Options {
-  /** Denoising steps: more is cleaner and slower. 10 by default; Supertone's example uses 8. */
-  readonly steps?: number
-  /** Default voice, `F1` unless set. */
-  readonly voice?: Voice
-  /** Default language, `en` unless set. */
-  readonly language?: Language
-}
-
-const speakAll = Effect.fnUntraced(function* (lines: ReadonlyArray<Line>, options: Required<Options>) {
+const speak = Effect.fnUntraced(function* (directory: string, takes: ReadonlyArray<Model.Take>) {
   const fs = yield* FileSystem.FileSystem
   const path = yield* Path.Path
-  const root = path.join(yield* Cache.directory, "models", `supertonic-3-${revision.slice(0, 7)}`)
-  const local = (file: string) => path.join(root, file)
-  const fetch = (file: { readonly path: string; readonly size: number; readonly sha256: string }) => Cache.download({
-    url: `https://huggingface.co/${repository}/resolve/${revision}/${file.path}`, file: local(file.path), size: file.size, sha256: file.sha256,
-  })
-  // Only the voices these lines use are fetched.
-  const voices = yield* Effect.forEach(lines, (line) => decodeVoice(line.voice ?? options.voice).pipe(
-    Effect.mapError(failed(`Supertonic has no voice "${line.voice}": use ${Voice.literals.join(", ")}`)),
-  ))
-  const languages = yield* Effect.forEach(lines, (line) => decodeLanguage(line.language ?? options.language).pipe(
-    Effect.mapError(failed(`Supertonic doesn't speak "${line.language}": use ${Language.literals.join(", ")}`)),
-  ))
-  yield* Effect.forEach(Object.values(files), fetch, { discard: true })
-  yield* Effect.forEach(new Set(voices), (voice) => fetch({ path: `voice_styles/${voice}.json`, ...voiceFiles[voice] }), { discard: true })
-
-  const read = (file: string) => fs.readFileString(local(file)).pipe(Effect.mapError(failed(`Cannot read ${file}`)))
-  const config = yield* read(files.config.path).pipe(Effect.flatMap(Schema.decodeUnknownEffect(Config)), Effect.mapError(failed("Supertonic's tts.json is not what corte expects")))
-  const indexer = yield* read(files.indexer.path).pipe(Effect.flatMap(Schema.decodeUnknownEffect(Indexer)), Effect.mapError(failed("Supertonic's unicode_indexer.json is not what corte expects")))
-  const ort = yield* runtime
-  const session = (file: string) => Effect.acquireRelease(
-    Effect.tryPromise({ try: () => ort.InferenceSession.create(local(file)), catch: failed(`Cannot load ${file}`) }),
-    (loaded) => Effect.promise(() => loaded.release()),
-  )
+  const local = (file: string) => path.join(directory, file)
+  const read = (file: string) => fs.readFileString(local(file)).pipe(Effect.mapError(Model.failed(`Cannot read ${file}`)))
+  const config = yield* read(files.config.path).pipe(Effect.flatMap(Schema.decodeUnknownEffect(Config)), Effect.mapError(Model.failed("Supertonic's tts.json is not what corte expects")))
+  const indexer = yield* read(files.indexer.path).pipe(Effect.flatMap(Schema.decodeUnknownEffect(Indexer)), Effect.mapError(Model.failed("Supertonic's unicode_indexer.json is not what corte expects")))
+  const ort = yield* Model.runtime
   const [durationPredictor, textEncoder, vectorEstimator, vocoder] = yield* Effect.all([
-    session(files.durationPredictor.path), session(files.textEncoder.path), session(files.vectorEstimator.path), session(files.vocoder.path),
+    Model.session(ort, local(files.durationPredictor.path)), Model.session(ort, local(files.textEncoder.path)),
+    Model.session(ort, local(files.vectorEstimator.path)), Model.session(ort, local(files.vocoder.path)),
   ])
-  const styles = new Map<Voice, { readonly ttl: InstanceType<Ort["Tensor"]>; readonly dp: InstanceType<Ort["Tensor"]> }>()
-  for (const voice of new Set(voices)) {
+  const styles = new Map<string, { readonly ttl: Model.Tensor; readonly dp: Model.Tensor }>()
+  for (const voice of new Set(takes.map((take) => take.voice))) {
     const style = yield* read(`voice_styles/${voice}.json`).pipe(
       Effect.flatMap(Schema.decodeUnknownEffect(Style)),
-      Effect.mapError(failed(`Supertonic's voice ${voice} is not what corte expects`)),
+      Effect.mapError(Model.failed(`Supertonic's voice ${voice} is not what corte expects`)),
     )
     const tensor = (part: typeof style.style_ttl) => {
       const data = part.data.flat(Number.POSITIVE_INFINITY)
@@ -193,72 +114,57 @@ const speakAll = Effect.fnUntraced(function* (lines: ReadonlyArray<Line>, option
   const sampleRate = config.ae.sample_rate
   const chunkSize = config.ae.base_chunk_size * config.ttl.chunk_compress_factor
   const latentDim = config.ttl.latent_dim * config.ttl.chunk_compress_factor
-  const run = (model: typeof vocoder, feeds: Record<string, InstanceType<Ort["Tensor"]>>) =>
-    Effect.tryPromise({ try: () => model.run(feeds), catch: failed("Supertonic failed to synthesize a line") })
-  const output = (result: Record<string, { readonly data: unknown }>, name: string) => {
-    const data = result[name]?.data
-    return data instanceof Float32Array ? Effect.succeed(data) : Effect.fail(new SpeechError({ message: `Supertonic returned no ${name}` }))
-  }
 
-  const say = Effect.fnUntraced(function* (text: string, language: Language, voice: Voice, speed: number) {
+  const say = Effect.fnUntraced(function* (text: string, language: string, voice: string, speed: number) {
     const style = styles.get(voice)
-    if (style === undefined) return yield* new SpeechError({ message: `Voice ${voice} did not load` })
+    if (style === undefined) return yield* new SpeechError({ message: `Supertonic's voice ${voice} did not load` })
     const tagged = normalize(text, language)
     const ids = Array.from(tagged, (character) => indexer[character.charCodeAt(0)] ?? 0)
     const textIds = new ort.Tensor("int64", BigInt64Array.from(ids, BigInt), [1, ids.length])
     const textMask = new ort.Tensor("float32", new Float32Array(ids.length).fill(1), [1, 1, ids.length])
-    const [duration] = yield* run(durationPredictor, { text_ids: textIds, style_dp: style.dp, text_mask: textMask })
-      .pipe(Effect.flatMap((result) => output(result, "duration")))
+    const [duration] = yield* Model.run("Supertonic", durationPredictor, { text_ids: textIds, style_dp: style.dp, text_mask: textMask }, "duration")
     const seconds = (duration ?? 0) / speed
-    const embedding = yield* run(textEncoder, { text_ids: textIds, style_ttl: style.ttl, text_mask: textMask })
+    const embedding = yield* Effect.tryPromise({
+      try: () => textEncoder.run({ text_ids: textIds, style_ttl: style.ttl, text_mask: textMask }),
+      catch: Model.failed("Supertonic failed to say a line"),
+    })
     const textEmbedding = embedding["text_emb"]
     if (textEmbedding === undefined) return yield* new SpeechError({ message: "Supertonic returned no text embedding" })
     const length = Math.max(1, Math.ceil(Math.floor(seconds * sampleRate) / chunkSize))
     const sample = noise(tagged)
     let latent = Float32Array.from({ length: latentDim * length }, sample)
     const latentMask = new ort.Tensor("float32", new Float32Array(length).fill(1), [1, 1, length])
-    for (let step = 0; step < options.steps; step++) {
-      latent = Float32Array.from(yield* run(vectorEstimator, {
+    for (let step = 0; step < steps; step++) {
+      latent = Float32Array.from(yield* Model.run("Supertonic", vectorEstimator, {
         noisy_latent: new ort.Tensor("float32", latent, [1, latentDim, length]),
         text_emb: textEmbedding, style_ttl: style.ttl, text_mask: textMask, latent_mask: latentMask,
-        total_step: new ort.Tensor("float32", new Float32Array([options.steps]), [1]),
+        total_step: new ort.Tensor("float32", new Float32Array([steps]), [1]),
         current_step: new ort.Tensor("float32", new Float32Array([step]), [1]),
-      }).pipe(Effect.flatMap((result) => output(result, "denoised_latent"))))
+      }, "denoised_latent"))
     }
-    const audio = yield* run(vocoder, { latent: new ort.Tensor("float32", latent, [1, latentDim, length]) })
-      .pipe(Effect.flatMap((result) => output(result, "wav_tts")))
+    const audio = yield* Model.run("Supertonic", vocoder, { latent: new ort.Tensor("float32", latent, [1, latentDim, length]) }, "wav_tts")
     return audio.subarray(0, Math.floor(seconds * sampleRate))
   })
 
-  return yield* Effect.forEach(lines, Effect.fnUntraced(function* (line, index) {
-    const language = languages[index] ?? options.language
-    const voice = voices[index] ?? options.voice
-    const parts = yield* Effect.forEach(chunks(line.text, language === "ko" || language === "ja" ? 120 : 300), (part) =>
-      say(part, language, voice, line.speed ?? 1.05))
-    const breath = Math.floor(0.3 * sampleRate)
-    const joined = new Float32Array(parts.reduce((total, part) => total + part.length, 0) + breath * (parts.length - 1))
-    let offset = 0
-    for (const part of parts) {
-      joined.set(part, offset)
-      offset += part.length + breath
-    }
-    return wav(joined, sampleRate)
+  return yield* Effect.forEach(takes, Effect.fnUntraced(function* (take) {
+    const limit = take.language === "ko" || take.language === "ja" ? 120 : 300
+    const parts = yield* Effect.forEach(Model.chunks(take.text, limit), (part) => say(part, take.language, take.voice, take.speed ?? 1.05))
+    return Model.wav(Model.join(parts, sampleRate, 0.3), sampleRate)
   }))
 })
 
-/**
- * Supertonic 3 as the `Synthesizer`. The model, about 400 MB, downloads once into corte's cache
- * the first time a line is said; nothing loads until then.
- */
-export const layer = (options: Options = {}): Layer.Layer<Synthesizer, never, FileSystem.FileSystem | Path.Path> =>
-  Layer.effect(Synthesizer, Effect.gen(function* () {
-    const platform = yield* Effect.context<FileSystem.FileSystem | Path.Path>()
-    const settings: Required<Options> = { steps: options.steps ?? 10, voice: options.voice ?? "F1", language: options.language ?? "en" }
-    return Synthesizer.of({
-      // Lines that name no voice or language take the defaults, so they key the cache too.
-      id: `supertonic-3@${revision.slice(0, 7)}/steps-${settings.steps}/${settings.voice}/${settings.language}`,
-      speak: (lines) => lines.length === 0
-        ? Effect.succeed([])
-        : speakAll(lines, settings).pipe(Effect.scoped, Effect.provideContext(platform)),
-    })
-  }))
+export const model: Model.Model = {
+  name: "supertonic-3",
+  title: "Supertonic 3",
+  description: "31 languages, Spanish among them, with 10 voices: the default",
+  license: "OpenRAIL-M: say the voice is machine-generated, and impersonate no one",
+  repository,
+  revision,
+  files: [...Object.values(files), ...Voice.literals.map((voice) => ({ path: `voice_styles/${voice}.json`, ...voiceFiles[voice] }))],
+  packages: ["onnxruntime-node"],
+  voices: Voice.literals,
+  languages: Language.literals,
+  voice: "F1",
+  language: "en",
+  speak,
+}

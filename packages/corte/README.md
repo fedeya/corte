@@ -25,8 +25,12 @@ import { spring } from "corte/Animation"
   `Rasterizer` service, `Assets`, `Svg`, `Strip`, `Output`. Skia's native addon comes in an
   optional, per-platform package (macOS ARM64 for now) that your package manager installs only
   where it runs.
-- The `corte` command: `preview`, `render`, `frame`, `strip`, `timeline`, `inspect` and
-  `captions`. It runs on Bun, which loads your TypeScript compositions as they are.
+- The `corte` command: `preview`, `render`, `frame`, `strip`, `timeline`, `inspect`, `captions`
+  and `install`. It runs on Bun, which loads your TypeScript compositions as they are.
+- Voices: `Speech.say` lines are said on your machine by a model that `corte install speech`
+  downloads once: Supertonic 3 (31 languages, OpenRAIL-M, which asks you to say the voice is
+  machine-generated), Kokoro or Kitten (English, Apache-2.0). They run on `onnxruntime-node`, and
+  Kokoro and Kitten on `phonemizer` too: optional peers, which only projects that speak install.
 
 Rendering needs FFmpeg on your `PATH`, with libx264 for MP4 and libvpx for WebM.
 

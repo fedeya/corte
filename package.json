@@ -38,6 +38,7 @@
     "@effect/vitest": "4.1.7",
     "@types/node": "26.6.11",
     "onnxruntime-node": "1.21.0",
+    "phonemizer": "1.2.1",
     "typescript": "6.0.3",
     "vitest": "5.1.2"
   }

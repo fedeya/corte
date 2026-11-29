@@ -1,20 +1,135 @@
 import { createHash } from "node:crypto"
-import { Effect, FileSystem, Option, Path } from "effect"
+import { Effect, FileSystem, Layer, Option, Path, Schema } from "effect"
 import type * as Audio from "../audio.ts"
 import * as Cache from "./cache.ts"
+import * as Kitten from "./kitten.ts"
+import * as Kokoro from "./kokoro.ts"
+import * as Models from "./model.ts"
 import * as Supertonic from "./supertonic.ts"
 import { type Line, SpeechError, Synthesizer } from "./synthesizer.ts"
 
 export { Line, SpeechError, Synthesizer } from "./synthesizer.ts"
-export { Language, Voice } from "./supertonic.ts"
-export type { Options } from "./supertonic.ts"
+
+/** The speech models corte runs on this machine, by the name `corte install speech` gives them. */
+export const Model = Schema.Literals(["supertonic-3", "kokoro", "kitten-nano"])
+export type Model = typeof Model.Type
+
+const registry: { readonly [M in Model]: Models.Model } = {
+  "supertonic-3": Supertonic.model,
+  kokoro: Kokoro.model,
+  "kitten-nano": Kitten.model,
+}
+
+/** What each model's lines can ask for. */
+export interface Cast {
+  readonly "supertonic-3": { readonly voice: Supertonic.Voice; readonly language: Supertonic.Language }
+  readonly kokoro: { readonly voice: Kokoro.Voice; readonly language: "en" }
+  readonly "kitten-nano": { readonly voice: Kitten.Voice; readonly language: "en" }
+}
+
+/** A speech model, as `corte install speech` lists it. */
+export interface Info {
+  readonly name: Model
+  readonly title: string
+  readonly description: string
+  /** The license of its weights, and what it asks of the videos made with them. */
+  readonly license: string
+  /** What installing it downloads, in bytes. */
+  readonly size: number
+  readonly voices: ReadonlyArray<string>
+  readonly languages: ReadonlyArray<string>
+  /** The voice and language of a line that names none. */
+  readonly voice: string
+  readonly language: string
+  /** The npm packages it runs on, which a project that speaks installs next to corte. */
+  readonly packages: ReadonlyArray<string>
+  readonly repository: string
+  readonly revision: string
+}
+
+/** Every model corte can install: Supertonic 3, the default, speaks 31 languages; Kokoro and Kitten, English. */
+export const models: ReadonlyArray<Info> = Model.literals.map((name) => {
+  const model = registry[name]
+  return {
+    name, title: model.title, description: model.description, license: model.license, size: Models.size(model),
+    voices: model.voices, languages: model.languages, voice: model.voice, language: model.language,
+    packages: model.packages, repository: model.repository, revision: model.revision,
+  }
+})
+
+/** Downloads a speech model into corte's cache, checked file by file, as `corte install speech` does. */
+export const install = (name: Model) => Models.install(registry[name])
+
+/** Whether a speech model is installed. */
+export const installed = (name: Model) => Models.installed(registry[name])
+
+const megabytes = (model: Models.Model) => `${Math.round(Models.size(model) / 1e6)} MB`
+const failed = (message: string) => new SpeechError({ message })
+
+// A line, its model found and its voice and language checked, before anything loads.
+const settle = (line: Line, fallback: Model) => {
+  const name = line.model ?? fallback
+  const model = Option.getOrUndefined(Schema.decodeUnknownOption(Model)(name))
+  if (model === undefined) return Effect.fail(failed(`There is no speech model "${name}": use ${Model.literals.join(", ")}`))
+  const engine = registry[model]
+  const voice = line.voice ?? engine.voice
+  if (!engine.voices.includes(voice)) return Effect.fail(failed(`${engine.title} has no voice "${voice}": use ${engine.voices.join(", ")}`))
+  const language = line.language ?? engine.language
+  if (!engine.languages.includes(language)) {
+    const speakers = Model.literals.filter((other) => registry[other].languages.includes(language))
+    return Effect.fail(failed(`${engine.title} doesn't speak "${language}"${speakers.length === 0 ? "" : `; ${speakers.join(" and ")} does`}`))
+  }
+  return Effect.succeed({ model, take: { text: line.text, voice, language, speed: line.speed } })
+}
+
+const speakAll = Effect.fnUntraced(function* (lines: ReadonlyArray<Line>, fallback: Model) {
+  const settled = yield* Effect.forEach(lines, (line) => settle(line, fallback))
+  const said = new Map<number, Uint8Array>()
+  for (const name of Model.literals) {
+    const mine = settled.flatMap(({ model, take }, index) => model === name ? [{ index, take }] : [])
+    if (mine.length === 0) continue
+    const model = registry[name]
+    const directory = yield* Models.directory(model)
+    // Like a browser for Playwright, a model is installed on purpose, never in the middle of a render.
+    if (!(yield* Models.installed(model))) {
+      return yield* failed(`${model.title} is not installed. Run \`corte install speech ${name}\` to download it once (${megabytes(model)})`)
+    }
+    const wavs = yield* model.speak(directory, mine.map(({ take }) => take))
+    mine.forEach(({ index }, position) => {
+      const wav = wavs[position]
+      if (wav !== undefined) said.set(index, wav)
+    })
+  }
+  return yield* Effect.forEach(lines, (line, index) => {
+    const wav = said.get(index)
+    return wav === undefined ? Effect.fail(failed(`Nothing was said for "${line.text}"`)) : Effect.succeed(wav)
+  })
+})
 
 /**
- * Supertonic 3, running on this machine, as the `Synthesizer`: 31 languages, ten voices, several
- * times faster than real time on a CPU. Needs `onnxruntime-node` installed; the model downloads
- * once, the first time a line is said. Its license asks you to say the voice is machine-generated.
+ * Says lines with the models `corte install speech` downloads, each with the model it names, or
+ * `model` (Supertonic 3 unless set) when it names none. A model loads only when a line needs it,
+ * and needs `onnxruntime-node`; Kokoro and Kitten also need `phonemizer`. Supertonic's license asks
+ * you to say the voice is machine-generated.
  */
-export const layer = Supertonic.layer
+export const layer = (options: { readonly model?: Model } = {}): Layer.Layer<Synthesizer, never, FileSystem.FileSystem | Path.Path> =>
+  Layer.effect(Synthesizer, Effect.gen(function* () {
+    const platform = yield* Effect.context<FileSystem.FileSystem | Path.Path>()
+    const fallback = options.model ?? "supertonic-3"
+    return Synthesizer.of({
+      // Lines that name no model, voice or language take the defaults, which key the cache too.
+      id: (line) => {
+        const name = line.model ?? fallback
+        const model = Option.getOrUndefined(Schema.decodeUnknownOption(Model)(name))
+        if (model === undefined) return `unknown/${name}`
+        const engine = registry[model]
+        return `${engine.name}@${engine.revision.slice(0, 7)}/${line.voice ?? engine.voice}/${line.language ?? engine.language}`
+      },
+      speak: (lines) => lines.length === 0
+        ? Effect.succeed([])
+        : speakAll(lines, fallback).pipe(Effect.scoped, Effect.provideContext(platform)),
+    })
+  }))
 
 type Clip = typeof Audio.Clip.Encoded
 
@@ -23,16 +138,21 @@ type Clip = typeof Audio.Clip.Encoded
  * line itself unless `caption` gives another, such as a translation, or `false` for none.
  *
  * ```ts
- * clips: [Speech.say("¡Corten!", { startFrame: 150, language: "es", voice: "F2", caption: "Cut!" })]
+ * clips: [
+ *   Speech.say("¡Corten!", { startFrame: 150, language: "es", voice: "F2", caption: "Cut!" }),
+ *   Speech.say("That's a wrap.", { startFrame: 200, model: "kokoro", voice: "bm_george" }),
+ * ]
  * ```
  */
-export const say = (text: string, options: {
+export const say = <const M extends Model = Model>(text: string, options: {
   readonly startFrame?: number
-  /** A voice of the synthesizer: Supertonic's are `F1`–`F5` and `M1`–`M5`. */
-  readonly voice?: Supertonic.Voice | (string & {})
+  /** The model that says it; without one, `Speech.layer`'s. */
+  readonly model?: M
+  /** Supertonic's are `F1`–`F5` and `M1`–`M5`; Kokoro's, `af_heart` and 27 more; Kitten's, `Leo` and 7 more. */
+  readonly voice?: Cast[M]["voice"] | (string & {})
   /** An ISO 639-1 code, such as `en` or `es`. */
-  readonly language?: Supertonic.Language | (string & {})
-  /** 1.05 by default; above is faster. */
+  readonly language?: Cast[M]["language"] | (string & {})
+  /** 1 is the model's own pace; above is faster. */
   readonly speed?: number
   readonly gain?: number
   readonly caption?: string | false
@@ -40,6 +160,7 @@ export const say = (text: string, options: {
   source: {
     kind: "speech",
     text,
+    ...(options.model === undefined ? {} : { model: options.model }),
     ...(options.voice === undefined ? {} : { voice: options.voice }),
     ...(options.language === undefined ? {} : { language: options.language }),
     ...(options.speed === undefined ? {} : { speed: options.speed }),
@@ -54,6 +175,7 @@ type SpeechSource = Extract<Clip["source"], { readonly kind: "speech" }>
 
 const lineOf = (source: SpeechSource): Line => ({
   text: source.text,
+  ...(source.model === undefined ? {} : { model: source.model }),
   ...(source.voice === undefined ? {} : { voice: source.voice }),
   ...(source.language === undefined ? {} : { language: source.language }),
   ...(source.speed === undefined ? {} : { speed: source.speed }),
@@ -119,9 +241,9 @@ export const trimSilence = (wav: Uint8Array): Uint8Array => {
   return wav
 }
 
-// A take is the line, its voice and settings, the engine that said it, and how corte trims it.
+// A take is the line, its settings, what said it, and how corte trims it.
 const takeKey = (engine: string, source: SpeechSource) => createHash("sha256")
-  .update(JSON.stringify(["trimmed", engine, source.text, source.voice ?? null, source.language ?? null, source.speed ?? null]))
+  .update(JSON.stringify(["trimmed", engine, source.model ?? null, source.text, source.voice ?? null, source.language ?? null, source.speed ?? null]))
   .digest("hex")
   .slice(0, 32)
 
@@ -144,10 +266,10 @@ export const resolve = Effect.fn("Speech.resolve")(function* (
   const failed = (message: string) => (cause: unknown) => new SpeechError({ message, cause })
   const directory = path.join(yield* Cache.directory, "speech")
   yield* fs.makeDirectory(directory, { recursive: true }).pipe(Effect.mapError(failed(`Cannot create ${directory}`)))
-  const takes = speech.map(({ index, source }) => ({ index, source, file: path.join(directory, `${takeKey(engine.id, source)}.wav`) }))
+  const takes = speech.map(({ index, source }) => ({ index, source, file: path.join(directory, `${takeKey(engine.id(lineOf(source)), source)}.wav`) }))
   const missing = yield* Effect.filter(takes, ({ file }) => fs.exists(file).pipe(Effect.map((exists) => !exists), Effect.orElseSucceed(() => true)))
   if (missing.length > 0) {
-    yield* Effect.logInfo(`Saying ${missing.length} ${missing.length === 1 ? "line" : "lines"} with ${engine.id}`)
+    yield* Effect.logInfo(`Saying ${missing.length} ${missing.length === 1 ? "line" : "lines"}`)
     const said = yield* engine.speak(missing.map(({ source }) => lineOf(source)))
     yield* Effect.forEach(missing, Effect.fnUntraced(function* ({ file, source }, index) {
       const bytes = said[index]

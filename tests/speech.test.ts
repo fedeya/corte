@@ -3,7 +3,7 @@ import { expect, it } from "@effect/vitest"
 import { existsSync } from "node:fs"
 import { homedir } from "node:os"
 import { join } from "node:path"
-import { ConfigProvider, Effect, FileSystem, Layer } from "effect"
+import { ConfigProvider, Effect, FileSystem, Layer, Option } from "effect"
 import { stereoPcm16 } from "../examples/launch/wav.ts"
 import { inter } from "../examples/hello-video/settings.ts"
 import { Captions, Composition, Scene, Speech } from "corte"
@@ -13,7 +13,7 @@ const blank = () => Effect.succeed(() => Effect.succeed(Scene.frame(video, Scene
 
 // A synthesizer that says every line as a tone a twentieth of a second per character, and counts.
 const toneSynthesizer = (spoken: Array<string>) => Layer.succeed(Speech.Synthesizer, Speech.Synthesizer.of({
-  id: "tone",
+  id: () => "tone",
   speak: (lines) => Effect.sync(() => lines.map((line) => {
     spoken.push(line.text)
     const samples = Math.round(48_000 * line.text.length / 20) + 48_000
@@ -64,10 +64,10 @@ it.effect("says lines once, captions them with their text, and plays the takes",
     const again = yield* Composition.prepare(composition, undefined).pipe(Effect.provide(synthesizer))
     yield* again.audio
     expect(spoken).toHaveLength(3)
-    // A new setting is a new take.
-    const faster = Composition.make({ ...composition.definition, audio: { clips: [Speech.say("Hello there.", { speed: 1.3 })] } })
-    yield* (yield* Composition.prepare(faster, undefined).pipe(Effect.provide(synthesizer))).audio
-    expect(spoken).toEqual(["Hello there.", "¡Corten!", "Off the record.", "Hello there."])
+    // A new setting or model is a new take.
+    const other = Composition.make({ ...composition.definition, audio: { clips: [Speech.say("Hello there.", { speed: 1.3 }), Speech.say("Hello there.", { model: "kokoro" })] } })
+    yield* (yield* Composition.prepare(other, undefined).pipe(Effect.provide(synthesizer))).audio
+    expect(spoken).toEqual(["Hello there.", "¡Corten!", "Off the record.", "Hello there.", "Hello there."])
   })).pipe(Effect.provide(BunServices.layer)))
 
 it.effect("asks for a synthesizer only when there is something to say", () =>
@@ -83,28 +83,62 @@ it.effect("asks for a synthesizer only when there is something to say", () =>
     expect(error.message).toContain("provide a Speech.Synthesizer")
   })).pipe(Effect.provide(BunServices.layer)))
 
-it.effect("refuses voices and languages Supertonic doesn't have before downloading anything", () =>
+it.effect("checks every line's model, voice and language before loading anything", () =>
   withCache((directory) => Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem
     const synthesizer = yield* Speech.Synthesizer.pipe(Effect.provide(Speech.layer()))
-    const voice = yield* Effect.flip(synthesizer.speak([{ text: "Hi.", voice: "Z9" }]))
-    expect(voice.message).toContain('Supertonic has no voice "Z9"')
-    const language = yield* Effect.flip(synthesizer.speak([{ text: "Hi.", language: "tlh" }]))
-    expect(language.message).toContain("Supertonic doesn't speak \"tlh\"")
+    const refusal = (line: Speech.Line) => Effect.flip(synthesizer.speak([{ text: "Hi." }, line])).pipe(Effect.map((error) => error.message))
+    expect(yield* refusal({ text: "Hi.", model: "tortoise" })).toBe('There is no speech model "tortoise": use supertonic-3, kokoro, kitten-nano')
+    expect(yield* refusal({ text: "Hi.", voice: "Z9" })).toContain('Supertonic 3 has no voice "Z9": use F1, F2')
+    expect(yield* refusal({ text: "Hi.", model: "kokoro", voice: "F1" })).toContain('Kokoro 82M has no voice "F1": use af_alloy')
+    expect(yield* refusal({ text: "Hola.", model: "kitten-nano", language: "es" })).toBe('Kitten TTS Nano doesn\'t speak "es"; supertonic-3 does')
+    expect(yield* refusal({ text: "Hi.", language: "tlh" })).toBe('Supertonic 3 doesn\'t speak "tlh"')
     expect(yield* fs.readDirectory(directory)).toEqual([])
   })).pipe(Effect.provide(BunServices.layer)))
 
-// The model is 400 MB: this runs where it is already in the default cache, and skips elsewhere.
-const model = join(process.env["CORTE_CACHE"] ?? join(homedir(), ".cache", "corte"), "models", "supertonic-3-3cadd1e", "onnx", "vocoder.onnx")
+it.effect("says how to install a model that isn't there", () =>
+  withCache(() => Effect.gen(function* () {
+    const synthesizer = yield* Speech.Synthesizer.pipe(Effect.provide(Speech.layer({ model: "kitten-nano" })))
+    expect(synthesizer.id({ text: "Hi." })).toBe("kitten-nano@84781d7/Leo/en")
+    expect(synthesizer.id({ text: "Hi.", model: "kokoro", voice: "bm_george" })).toBe("kokoro@1939ad2/bm_george/en")
+    const error = yield* Effect.flip(synthesizer.speak([{ text: "Hi." }]))
+    expect(error.message).toBe("Kitten TTS Nano is not installed. Run `corte install speech kitten-nano` to download it once (28 MB)")
+    expect(yield* Speech.installed("kitten-nano")).toBe(false)
+  })).pipe(Effect.provide(BunServices.layer)))
 
-it.effect.skipIf(!existsSync(model))("says a line with Supertonic 3, the same every time", () =>
-  Effect.gen(function* () {
-    const synthesizer = yield* Speech.Synthesizer.pipe(Effect.provide(Speech.layer({ steps: 4 })))
-    const [english, spanish] = yield* synthesizer.speak([{ text: "Hello." }, { text: "¡Corten!", language: "es", voice: "M1" }])
-    const [again] = yield* synthesizer.speak([{ text: "Hello." }])
-    const seconds = (wav: Uint8Array | undefined) => wav === undefined ? 0 : Captions.audioSeconds(wav) ?? 0
-    expect(seconds(english)).toBeGreaterThan(0.3)
-    expect(seconds(spanish)).toBeGreaterThan(0.3)
-    expect(english?.length).toBe(again?.length)
-    expect(english?.every((byte, index) => byte === again?.[index])).toBe(true)
-  }).pipe(Effect.provide(BunServices.layer)), 60_000)
+it("lists every model with what it speaks and needs", () => {
+  expect(Speech.models.map((model) => model.name)).toEqual([...Speech.Model.literals])
+  for (const model of Speech.models) {
+    expect(model.voices).toContain(model.voice)
+    expect(model.languages).toContain(model.language)
+    expect(model.packages).toContain("onnxruntime-node")
+    expect(model.revision).toMatch(/^[0-9a-f]{40}$/)
+  }
+  expect(Speech.models.find((model) => model.name === "supertonic-3")?.languages).toContain("es")
+})
+
+// The models are hundreds of MB: these run where `corte install speech` put them in the default
+// cache, and skip elsewhere.
+const cache = process.env["CORTE_CACHE"] ?? join(homedir(), ".cache", "corte")
+const present = (name: Speech.Model) => Option.fromNullishOr(Speech.models.find((model) => model.name === name)).pipe(
+  Option.exists((model) => existsSync(join(cache, "models", `${model.name}-${model.revision.slice(0, 7)}`))),
+)
+const lines: ReadonlyArray<readonly [Speech.Model, Speech.Line, Speech.Line]> = [
+  ["supertonic-3", { text: "Hello." }, { text: "¡Corten!", language: "es", voice: "M1" }],
+  ["kokoro", { text: "Hello.", model: "kokoro" }, { text: "Cut! That's the one.", model: "kokoro", voice: "bm_george" }],
+  ["kitten-nano", { text: "Hello.", model: "kitten-nano" }, { text: "Cut! That's the one.", model: "kitten-nano", voice: "Bella" }],
+]
+
+for (const [name, first, second] of lines) {
+  it.effect.skipIf(!present(name))(`says lines with ${name}, the same every time`, () =>
+    Effect.gen(function* () {
+      const synthesizer = yield* Speech.Synthesizer.pipe(Effect.provide(Speech.layer()))
+      const [one, two] = yield* synthesizer.speak([first, second])
+      const [again] = yield* synthesizer.speak([first])
+      const seconds = (wav: Uint8Array | undefined) => wav === undefined ? 0 : Captions.audioSeconds(wav) ?? 0
+      expect(seconds(one)).toBeGreaterThan(0.3)
+      expect(seconds(two)).toBeGreaterThan(0.5)
+      expect(one?.length).toBe(again?.length)
+      expect(one?.every((byte, index) => byte === again?.[index])).toBe(true)
+    }).pipe(Effect.provide(BunServices.layer)), 120_000)
+}
