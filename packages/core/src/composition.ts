@@ -1,4 +1,4 @@
-import { Effect, type FileSystem, type Path, Predicate, Schema, type Scope } from "effect"
+import { Context, Effect, type FileSystem, type Path, Predicate, Schema, type Scope } from "effect"
 import type { ChildProcessSpawner } from "effect/process"
 import * as Audio from "./audio.ts"
 import * as Captions from "./captions.ts"
@@ -55,6 +55,8 @@ export interface Definition<E> {
   /** Burned-in captions from the audio's captioned clips: how long they linger and how they're drawn. */
   readonly captions?: Captions.Options<E>
   readonly scenes?: ReadonlyArray<SceneSpan>
+  /** Moments by name, in the composition's frames, that clips can start `at` or `after`. */
+  readonly cues?: Readonly<Record<string, number>>
   readonly prepare: (input: unknown) => Effect.Effect<SceneAt<E>, E, Services>
 }
 
@@ -144,6 +146,14 @@ export class FrameError extends Schema.TaggedError<FrameError>()("FrameError", {
   }
 }
 
+/**
+ * The composition's cues, for its frames to keep time with: every moment declared by name, and every
+ * clip with an `id`, from where it starts to where it stops, once the audio is placed and said.
+ */
+export class CueSheet extends Context.Service<CueSheet, {
+  readonly cues: Effect.Effect<Audio.Cues, Audio.AudioError | Speech.SpeechError>
+}>()("corte/Composition/CueSheet") {}
+
 export interface Prepared<E> {
   readonly video: Spec
   /** The composition's fonts, images and videos, loaded once, for the rasterizer to draw with. */
@@ -154,6 +164,8 @@ export interface Prepared<E> {
   readonly audio: Effect.Effect<Audio.TimelineInput | undefined, Audio.AudioError | Speech.SpeechError>
   /** The subtitles of the audio's captioned clips, timed as they show on screen. */
   readonly captions: Effect.Effect<ReadonlyArray<Captions.Cue>, Captions.CaptionError | Audio.AudioError | Speech.SpeechError>
+  /** Every cue by name: the declared moments, and the clips with an `id` as they were placed and said. */
+  readonly cues: Effect.Effect<Audio.Cues, Audio.AudioError | Speech.SpeechError>
 }
 
 export const findScene = (scenes: ReadonlyArray<SceneSpan>, name: string) => {
@@ -190,7 +202,11 @@ export const prepare = Effect.fn("Composition.prepare")(function* <E>(compositio
   const audio = yield* Effect.cached(Audio.resolve(definition.audio).pipe(
     Effect.flatMap((timeline) => timeline === undefined ? Effect.succeed(undefined) : Speech.resolve(timeline, synthesizer)),
     // Once every line has its length, the ones said one after another find their frames.
-    Effect.flatMap((timeline) => timeline === undefined ? Effect.succeed(undefined) : Audio.place(timeline, video.fps)),
+    Effect.flatMap((timeline) => timeline === undefined ? Effect.succeed(undefined) : Audio.place(timeline, video.fps, definition.cues)),
+    Effect.provideContext(platform),
+  ))
+  const cueSheet = yield* Effect.cached(audio.pipe(
+    Effect.flatMap((timeline) => Audio.cues(timeline, video.fps, definition.cues)),
     Effect.provideContext(platform),
   ))
   const captions = yield* Effect.cached(audio.pipe(
@@ -221,7 +237,8 @@ export const prepare = Effect.fn("Composition.prepare")(function* <E>(compositio
     if (frame >= video.durationInFrames) {
       return yield* new FrameError({ reason: new OutOfRange({ frame, durationInFrames: video.durationInFrames }) })
     }
-    const picture = yield* checked(frame, yield* render(frame))
+    // A frame that keeps time with its cues asks for them; the others never wait for the audio.
+    const picture = yield* checked(frame, yield* render(frame).pipe(Effect.provideService(CueSheet, { cues: cueSheet })))
     const caption = draw === undefined ? undefined : Captions.at(cues, frame)
     if (draw === undefined || caption === undefined) return picture
     const overlay = yield* checked(frame, yield* draw(caption, { frame, video, fonts: assets.fonts }))
@@ -229,7 +246,7 @@ export const prepare = Effect.fn("Composition.prepare")(function* <E>(compositio
   })
 
   const { scenes = [] } = definition
-  const prepared: Prepared<E> = { video, assets, sceneAt, scenes, audio, captions }
+  const prepared: Prepared<E> = { video, assets, sceneAt, scenes, audio, captions, cues: cueSheet }
   return prepared
 })
 

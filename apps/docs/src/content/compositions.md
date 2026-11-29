@@ -67,6 +67,25 @@ A shot can enter over the end of the one before it. During the overlap corte dra
 | `slice` | The outgoing shot is cut in two along the diagonal, and its halves part. |
 | `zoom` | The incoming shot fades in as it settles from a slight zoom. |
 
+## Cues
+
+A cue is a moment by name, written once and kept time with by everything else: the picture, the voices, the sounds and the subtitles. A shot declares its own in its frames, and every clip with an `id` is one too, from where it starts to where it stops, as long as the line turned out once said.
+
+```ts
+{
+  name: "door", durationInFrames: 200,
+  cues: { knock: 12 },
+  clips: [
+    Sound.click({ at: "knock" }),
+    Speech.say("Can I come in?", { id: "ask", after: "knock", gap: 6 }),
+    Speech.say("No.", { id: "no", after: "ask", gap: 4 }),
+  ],
+  render: VideoUI.shot(Door, (frame, at) => ({ frame, no: at.cue("no").start })),
+}
+```
+
+`at.cues` holds every cue of the sequence in the shot's own frames, and `at.cue(name)` one of them. Change the line, its voice or its speed, and the "No.", the hook it cues and the subtitle all move together, with no frame to count. A name no scene declares and no clip carries fails the frame, saying which names there are. Only a sequence that uses cues waits for its voices before it draws a frame.
+
 ## Compositions by hand
 
 `Composition.make` takes the spec, the assets and a `prepare` that returns the frame function. Its error type is whatever `prepare` and the frames fail with, inferred from both.
@@ -90,7 +109,7 @@ corte timeline Trailer.ts
 corte inspect Trailer.ts --at 120 --json
 ```
 
-`timeline` lists every shot with its frame range and transition. `inspect` prints the scene IR of one frame, which is what every renderer draws.
+`timeline` lists every shot with its frame range and transition, every audio clip and cue with the frames it spans, and warnings: voices that talk over each other, and voices cut short by their scene. `inspect` prints the scene IR of one frame, which is what every renderer draws.
 
 ## Errors keep their reasons
 

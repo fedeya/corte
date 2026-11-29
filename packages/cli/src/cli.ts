@@ -148,21 +148,29 @@ const timeline = Command.make("timeline", { ...sourceArgs, json: jsonOutput },
         source,
       }
     }))
-    if (json) return yield* Console.log(JSON.stringify({ video, scenes, audio }, null, 2))
+    // The cues the picture keeps time with, and what the timeline likely gets wrong.
+    const cues = Object.entries(yield* prepared.cues).sort(([, a], [, b]) => a.start - b.start)
+    const warnings = yield* Audio.problems(resolved, video.fps)
+    if (json) {
+      return yield* Console.log(JSON.stringify({ video, scenes, audio, cues: Object.fromEntries(cues), warnings }, null, 2))
+    }
     yield* Console.log(`${video.durationInFrames} frames · ${video.fps} fps`)
     if (scenes.length === 0) yield* Console.log("No named scenes")
     for (const { name, startFrame, durationInFrames } of scenes) {
       yield* Console.log(`${name} · [${startFrame}, ${startFrame + durationInFrames}) · ${durationInFrames} frames`)
     }
-    if (audio.length === 0) return
-    yield* Console.log("\nAudio")
+    if (audio.length > 0) yield* Console.log("\nAudio")
     for (const clip of [...audio].sort((a, b) => a.startFrame - b.startFrame)) {
       const range = `[${clip.startFrame}, ${clip.endFrame ?? "?"})`.padEnd(14)
       const who = clip.speaker === undefined ? "" : `${clip.speaker}: `
       yield* Console.log(`${range} ${(clip.role ?? "").padEnd(5)}  ${who}${clip.caption ?? clip.source}`)
     }
+    if (cues.length > 0) yield* Console.log("\nCues")
+    for (const [name, { start, end }] of cues) yield* Console.log(`${`[${start}, ${end})`.padEnd(14)} ${name}`)
+    if (warnings.length > 0) yield* Console.log("\nWarnings")
+    for (const { frame, message } of warnings) yield* Console.log(`frame ${String(frame).padEnd(8)} ${message}`)
   }, Effect.scoped, Effect.mapError(userError)),
-).pipe(Command.withDescription("List named scenes and audio clips, with the frames each one spans"))
+).pipe(Command.withDescription("List named scenes, audio clips and cues with the frames each spans, and what looks wrong"))
 
 const strip = Command.make("strip", { ...sourceArgs, scene: namedScene, samples, frames: frameList, output: pngPath, backend },
   Effect.fn("CLI.strip")(function* ({ composition, input, scene, samples, frames, output }) {

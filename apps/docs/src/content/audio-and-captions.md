@@ -87,7 +87,7 @@ bun add onnxruntime-node phonemizer      # their runtimes, in projects that spea
 
 All three run on the CPU through `onnxruntime-node`, several times faster than real time, and say a line the same way every time. Kokoro and Kitten read English through `phonemizer`, espeak-ng compiled to WebAssembly. A line names its `model`, or takes the one `Speech.layer({ model })` sets, which is what the `corte` command provides. Models and takes live in `~/.cache/corte`, or in `$CORTE_CACHE`.
 
-A script doesn't need its frames counted: give a line an `id`, and the next one comes `after` it, `gap` frames later, whatever length each turns out to be.
+A script doesn't need its frames counted: give a line an `id`, and the next one comes `after` it, `gap` frames later, whatever length each turns out to be. A sound can come `at` a cue, `offset` frames from its start; a cue is a clip's `id` or a moment a scene declares, and shots read them to keep the picture in time too (see [Cues](/docs/compositions)).
 
 ```ts
 clips: [
@@ -96,7 +96,7 @@ clips: [
 ]
 ```
 
-`corte timeline` lists every clip with the frames it spans, voices at the length they were said, to cut the picture on them.
+`corte timeline` lists every clip and every cue with the frames it spans, voices at the length they were said, and warns of what looks wrong: voices of different speakers talking over each other, and voices cut short by the end of their scene.
 
 Supertonic's license asks you to say that the voice is machine-generated, in the credits for example, and to impersonate no one without consent. Another engine, a cloud service for one, fits behind the `Speech.Synthesizer` service: provide your own layer instead of `Speech.layer()`.
 

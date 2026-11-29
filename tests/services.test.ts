@@ -42,7 +42,7 @@ it.live("keeps a scene's own error, with its tag, through the MP4 export", () =>
     if (error._tag !== "SceneError") return yield* Effect.die(error)
     expect({ scene: error.scene, frame: error.frame }).toEqual({ scene: "b", frame: 3 })
     // The shot's own error, typed: no cast needed to read its frame.
-    const glitch: Glitch | Schema.SchemaError = error.cause
+    const glitch: Glitch | Schema.SchemaError | Sequence.MissingCue = error.cause
     expect(glitch).toBeInstanceOf(Glitch)
     expect(yield* fs.readDirectory(directory)).toEqual([])
   }).pipe(Effect.provide(BunServices.layer)))

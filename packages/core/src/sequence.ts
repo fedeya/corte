@@ -1,9 +1,10 @@
-import { Cause, Data, Effect, Exit, Schema } from "effect"
+import { Cause, Data, Effect, Exit, Option, Schema } from "effect"
 import { Easing } from "./animation.ts"
 import * as Audio from "./audio.ts"
 import type * as Captions from "./captions.ts"
+import type * as Speech from "./speech/speech.ts"
 import {
-  Composition, type Definition, FrameIndex, type SceneAt, type SceneSpan, type Services, Spec, Transition,
+  Composition, CueSheet, type Definition, FrameIndex, type SceneAt, type SceneSpan, type Services, Spec, Transition,
 } from "./composition.ts"
 import * as Decoded from "./internal/decoded.ts"
 import * as Assets from "./render/assets.ts"
@@ -26,6 +27,23 @@ export interface ShotFrame {
    * text in its view with `Video.textWidth(fonts, text, fontSize)`.
    */
   readonly fonts: Metrics.Fonts
+  /**
+   * Every cue of the sequence, in this shot's own frames: the moments scenes declare, and the clips
+   * with an `id`, from where they start to where they stop, as said. Empty unless a scene uses cues.
+   */
+  readonly cues: Audio.Cues
+  /** One cue by name, in this shot's own frames. A name no scene or clip gives fails the frame. */
+  readonly cue: (name: string) => Audio.Cue
+}
+
+/** A cue asked for by a shot that no scene declares and no clip is named. */
+export class MissingCue extends Schema.TaggedError<MissingCue>()("MissingCue", {
+  name: Schema.String,
+  known: Schema.Array(Schema.String),
+}) {
+  override get message(): string {
+    return `No cue is named "${this.name}"${this.known.length === 0 ? "" : `: there are ${this.known.join(", ")}`}`
+  }
 }
 
 /** Renders a shot's frame. `frame` counts from the shot's own start; `at` places it in the sequence. */
@@ -35,6 +53,11 @@ interface ShotBase {
   readonly name: string
   readonly durationInFrames: number
   readonly clips?: ReadonlyArray<Clip>
+  /**
+   * Moments of this shot by name, in its own frames: clips anywhere in the sequence can start `at`
+   * or `after` them, and every shot reads them in `at.cues`.
+   */
+  readonly cues?: Readonly<Record<string, number>>
   /** How this shot enters over the end of the previous one. The sequence gets that much shorter. */
   readonly transition?: typeof Transition.Encoded
 }
@@ -85,13 +108,19 @@ export class CueOutsideScene extends Schema.TaggedError<CueOutsideScene>()("CueO
   frame: Schema.Int,
 }) {
   override get message(): string {
-    return `Audio cue at frame ${this.frame} is outside scene "${this.scene}"`
+    return `Cue at frame ${this.frame} is outside scene "${this.scene}"`
+  }
+}
+
+export class DuplicateCue extends Schema.TaggedError<DuplicateCue>()("DuplicateCue", { name: Schema.String }) {
+  override get message(): string {
+    return `Two scenes declare the cue "${this.name}"`
   }
 }
 
 /** The sequence's own definition is invalid: a bad shot, a repeated name, a transition or cue that doesn't fit. */
 export class SequenceError extends Schema.TaggedError<SequenceError>()("SequenceError", {
-  reason: Schema.Union([InvalidShot, DuplicateScene, NothingToTransitionFrom, TransitionTooLong, CueOutsideScene]),
+  reason: Schema.Union([InvalidShot, DuplicateScene, NothingToTransitionFrom, TransitionTooLong, CueOutsideScene, DuplicateCue]),
 }) {
   override get message(): string {
     return this.reason.message
@@ -118,6 +147,7 @@ const decodeShot = Schema.decodeUnknownExit(Schema.Struct({
   name: Schema.NonEmptyString.check(Schema.isPattern(/^[a-zA-Z0-9_-]+$/)),
   durationInFrames: Spec.fields.durationInFrames,
   clips: Schema.Array(Audio.Clip),
+  cues: Schema.optionalKey(Schema.Record(Schema.NonEmptyString, Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)))),
   transition: Schema.optionalKey(Transition),
 }), { onExcessProperty: "error" })
 
@@ -130,6 +160,8 @@ interface Planned<E> {
 interface Plan<E> {
   readonly timeline: ReadonlyArray<SceneSpan>
   readonly clips: ReadonlyArray<Clip>
+  /** The scenes' declared cues, in the sequence's frames. */
+  readonly cues: Readonly<Record<string, number>>
   readonly shots: ReadonlyArray<Planned<E>>
   readonly duration: number
 }
@@ -140,12 +172,17 @@ const invalid = (reason: SequenceError["reason"]) => Exit.fail(new SequenceError
 const plan = <E>(scenes: ReadonlyArray<Shot<E>>): Exit.Exit<Plan<E>, SequenceError> => {
   const timeline: Array<SceneSpan> = []
   const clips: Array<Clip> = []
+  const cues: Record<string, number> = {}
   const shots: Array<Planned<E>> = []
   const names = new Set<string>()
   let duration = 0
   for (const entry of scenes) {
-    const { name, durationInFrames, clips: cues = [], transition: entrance } = entry
-    const decoded = decodeShot({ name, durationInFrames, clips: cues, ...(entrance === undefined ? {} : { transition: entrance }) })
+    const { name, durationInFrames, clips: entryClips = [], cues: moments, transition: entrance } = entry
+    const decoded = decodeShot({
+      name, durationInFrames, clips: entryClips,
+      ...(moments === undefined ? {} : { cues: moments }),
+      ...(entrance === undefined ? {} : { transition: entrance }),
+    })
     if (Exit.isFailure(decoded)) return invalid(new InvalidShot({ scene: name, cause: Cause.squash(decoded.cause) }))
     const shot = decoded.value
     if (names.has(shot.name)) return invalid(new DuplicateScene({ scene: shot.name }))
@@ -172,11 +209,16 @@ const plan = <E>(scenes: ReadonlyArray<Shot<E>>): Exit.Exit<Plan<E>, SequenceErr
       if (remaining <= 0) return invalid(new CueOutsideScene({ scene: span.name, frame: start }))
       clips.push({ ...clip, startFrame: span.startFrame + start, durationInFrames: Math.min(remaining, clip.durationInFrames ?? remaining) })
     }
+    for (const [cue, frame] of Object.entries(shot.cues ?? {})) {
+      if (frame >= span.durationInFrames) return invalid(new CueOutsideScene({ scene: span.name, frame }))
+      if (cues[cue] !== undefined) return invalid(new DuplicateCue({ name: cue }))
+      cues[cue] = span.startFrame + frame
+    }
     timeline.push(span)
     shots.push({ span, transition: shot.transition, shot: entry })
     duration = span.startFrame + span.durationInFrames
   }
-  return Exit.succeed({ timeline: Object.freeze(timeline), clips, shots, duration })
+  return Exit.succeed({ timeline: Object.freeze(timeline), clips, cues, shots, duration })
 }
 
 // The incoming shot draws over the outgoing one as `progress` goes from 0 to 1.
@@ -240,17 +282,20 @@ export const make = <E>({
   readonly scenes: readonly [Shot<E>, ...Array<Shot<E>>]
   readonly audio?: Audio.Declaration
   readonly captions?: Captions.Options<E>
-}): Composition<SequenceError | SceneError<E>> => {
+}): Composition<SequenceError | SceneError<E | MissingCue> | Audio.AudioError | Speech.SpeechError> => {
   const planned = plan(scenes)
   const valid = Exit.isSuccess(planned) ? planned.value : undefined
+  // Only a sequence whose scenes declare cues or name clips waits for its audio to draw a frame.
+  const usesCues = valid !== undefined && (Object.keys(valid.cues).length > 0 || valid.clips.some((clip) => clip.id !== undefined))
   const video: Spec = { ...format, durationInFrames: valid?.duration ?? scenes.reduce((total, shot) => total + shot.durationInFrames, 0) }
   const master = Audio.resolve(audio)
   const drawCaption = captions?.draw
-  return new Composition<SequenceError | SceneError<E>>({
+  return new Composition<SequenceError | SceneError<E | MissingCue> | Audio.AudioError | Speech.SpeechError>({
     // An invalid plan never reaches a frame: `prepare` fails first.
     video,
     assets,
     scenes: valid?.timeline ?? [],
+    ...(valid === undefined || Object.keys(valid.cues).length === 0 ? {} : { cues: valid.cues }),
     ...(valid === undefined || (audio === undefined && valid.clips.length === 0) ? {} : {
       audio: master.pipe(Effect.map((timeline): Audio.TimelineInput => ({
         ...timeline,
@@ -275,12 +320,29 @@ export const make = <E>({
           Effect.mapError((cause) => new SceneError({ scene: span.name, cause })),
         ))
 
-      const renderShot = (shot: typeof renderers[number], frame: FrameIndex) =>
-        shot.render(FrameIndex.make(frame - shot.span.startFrame), { global: frame, scene: shot.span, video, fonts }).pipe(
+      // The sequence's cues in a shot's own frames.
+      const local = (all: Audio.Cues, span: SceneSpan): Audio.Cues => Object.fromEntries(
+        Object.entries(all).map(([name, cue]) => [name, { start: cue.start - span.startFrame, end: cue.end - span.startFrame }]))
+
+      const renderShot = (shot: typeof renderers[number], frame: FrameIndex) => Effect.gen(function* () {
+        const sheet = usesCues ? yield* Effect.serviceOption(CueSheet) : Option.none()
+        const cues = Option.isSome(sheet) ? local(yield* sheet.value.cues, shot.span) : {}
+        const cue = (name: string): Audio.Cue => {
+          const found = cues[name]
+          // A view takes its cues as props, synchronously: a name that isn't there stops the frame here.
+          if (found === undefined) throw new MissingCue({ name, known: Object.keys(cues) })
+          return found
+        }
+        // The shot's own failures, and a cue it asks for that isn't there, are the scene's; a cue sheet
+        // that can't be read fails as the audio does.
+        return yield* Effect.suspend(() =>
+          shot.render(FrameIndex.make(frame - shot.span.startFrame), { global: frame, scene: shot.span, video, fonts, cues, cue })).pipe(
+          Effect.catchDefect((defect) => defect instanceof MissingCue ? Effect.fail(defect) : Effect.die(defect)),
           Effect.mapError((cause) => new SceneError({ scene: shot.span.name, frame, cause })),
         )
+      })
 
-      const sceneAt: SceneAt<SequenceError | SceneError<E>> = Effect.fnUntraced(function* (frame: FrameIndex) {
+      const sceneAt: SceneAt<SequenceError | SceneError<E | MissingCue> | Audio.AudioError | Speech.SpeechError> = Effect.fnUntraced(function* (frame: FrameIndex) {
         const active = renderers.filter(({ span }) => frame >= span.startFrame && frame < span.startFrame + span.durationInFrames)
         const [outgoing, incoming] = active
         // The plan covers every frame of the sequence, and the composition rejects frames past its end.

@@ -10,6 +10,12 @@ export type Clip = typeof Audio.Clip.Encoded
 export interface Options {
   readonly startFrame?: number
   readonly gain?: number
+  /** Play when a cue starts, a line's `id` or a scene's moment, `offset` frames later: it takes the place of `startFrame`. */
+  readonly at?: string
+  readonly offset?: number
+  /** Play when a cue ends, `gap` frames later. */
+  readonly after?: string
+  readonly gap?: number
 }
 
 const sampleRate = 48_000
@@ -35,6 +41,8 @@ const clip = (bytes: Uint8Array, options: Options): Clip => ({
   source: { kind: "wav", bytes },
   ...(options.startFrame === undefined ? {} : { startFrame: options.startFrame }),
   ...(options.gain === undefined ? {} : { gain: options.gain }),
+  ...(options.at === undefined ? {} : { at: { cue: options.at, ...(options.offset === undefined ? {} : { offset: options.offset }) } }),
+  ...(options.after === undefined ? {} : { after: { cue: options.after, ...(options.gap === undefined ? {} : { gap: options.gap }) } }),
 })
 
 /** Any sound, from its value at each age in seconds: the clip of a sound effect of your own. */

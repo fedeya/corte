@@ -77,7 +77,7 @@ it.effect("says lines one after another, however long each one turns out", () =>
       Composition.prepare(Composition.make({ video, assets: { fonts: { Inter: inter } }, prepare: blank, audio: { clips } }), undefined)
         .pipe(Effect.provide(synthesizer))
     const prepared = yield* prepare([
-      Speech.say("Three.", { after: { clip: "two", gap: -2 } }),
+      Speech.say("Three.", { after: { cue: "two", gap: -2 } }),
       Speech.say("One.", { id: "one", startFrame: 2, speaker: "ANA" }),
       Speech.say("And two.", { id: "two", after: "one", gap: 3, speaker: "BEA", filters: Audio.radio }),
     ])
@@ -91,7 +91,7 @@ it.effect("says lines one after another, however long each one turns out", () =>
       { text: "Three.", startFrame: 13, speaker: undefined },
     ])
     const missing = yield* Effect.flip((yield* prepare([Speech.say("Hi.", { after: "nobody" })])).audio)
-    expect(missing.message).toBe('No audio clip has the id "nobody" to come after')
+    expect(missing.message).toContain('No cue is named "nobody"')
     const circle = yield* Effect.flip((yield* prepare([
       Speech.say("Hi.", { id: "a", after: "b" }), Speech.say("Hey.", { id: "b", after: "a" }),
     ])).audio)

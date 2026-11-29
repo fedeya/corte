@@ -161,12 +161,19 @@ export const say = <const M extends Model = Model>(text: string, options: {
   readonly speaker?: string
   /** Sound effects on the take, such as `Audio.megaphone`. */
   readonly filters?: ReadonlyArray<Audio.Filter>
-  /** A name for other lines to come `after`. */
+  /**
+   * The line's name as a cue: other lines and sounds can start `at` or `after` it, and a
+   * sequence's shots read when it really starts and ends.
+   */
   readonly id?: string
-  /** Say it when another line ends, by its `id`: it takes the place of `startFrame`. */
-  readonly after?: string | { readonly clip: string; readonly gap?: number }
-  /** Frames between the end of the line it comes `after` and this one; negative overlaps them. */
+  /** Say it when a cue ends, a line's `id` or a scene's moment: it takes the place of `startFrame`. */
+  readonly after?: string | { readonly cue: string; readonly gap?: number }
+  /** Frames between the end of the cue it comes `after` and this line; negative overlaps them. */
   readonly gap?: number
+  /** Say it when a cue starts: it takes the place of `startFrame`. */
+  readonly at?: string
+  /** Frames after the start of the cue it comes `at`; negative is before. */
+  readonly offset?: number
 } = {}): Clip => ({
   source: {
     kind: "speech",
@@ -185,9 +192,10 @@ export const say = <const M extends Model = Model>(text: string, options: {
   ...(options.id === undefined ? {} : { id: options.id }),
   ...(options.after === undefined ? {} : {
     after: typeof options.after === "string"
-      ? { clip: options.after, ...(options.gap === undefined ? {} : { gap: options.gap }) }
+      ? { cue: options.after, ...(options.gap === undefined ? {} : { gap: options.gap }) }
       : options.after,
   }),
+  ...(options.at === undefined ? {} : { at: { cue: options.at, ...(options.offset === undefined ? {} : { offset: options.offset }) } }),
 })
 
 type SpeechSource = Extract<Clip["source"], { readonly kind: "speech" }>
