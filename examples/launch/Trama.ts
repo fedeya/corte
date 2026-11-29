@@ -1,0 +1,221 @@
+import { Schema } from "effect"
+import { Animation, Composition, Video, VideoUI } from "corte"
+import { AssetId, type Filter } from "corte/Scene"
+import { inter } from "../hello-video/settings.ts"
+import { soundtrack } from "./trama-score.ts"
+import { fps, type Look, lookAt, start, video } from "./trama-timeline.ts"
+
+// Trama: the same scene, drawn in one look after another by layers. The scene is shapes and two
+// pictures; each look is a layer around it, and the captions, outside every layer, stay sharp.
+
+const { width, height } = video
+const mono = "JetBrains Mono"
+const ink = "#2A1A17"
+const paper = "#E9DEC8"
+const night = "#0E0C18"
+const white = "#FFFAED"
+const lime = "#DCFF47"
+const red = "#FF4B3A"
+const greens = ["#0F380F", "#306230", "#8BAC0F", "#9BBC0F"] as const
+const riso = ["#1D2B6B", "#E8505B", "#F4EBDD"] as const
+
+const city = AssetId.make("city")
+const pilot = AssetId.make("pilot")
+const director = AssetId.make("director")
+
+const clamp = (value: number) => Math.max(0, Math.min(1, value))
+const ease = (value: number) => Animation.Easing.easeOut(clamp(value))
+
+// Stars over the city, each with its own twinkle.
+const stars = Array.from({ length: 30 }, (_, index) => ({
+  x: (index * 733 + 140) % 1880,
+  y: 40 + (index * 389) % 440,
+  size: 2 + index % 3,
+  phase: index * 1.7,
+}))
+
+/** The scene every look draws: the city at night, and the capybara riding a tape over it. */
+const world = (h: Video.H, frame: number): Video.Content => {
+  const seconds = frame / fps
+  return h.group(
+    h.group.transform({ scale: 1 + 0.1 * frame / video.durationInFrames, origin: { x: width / 2, y: height / 2 } }).children(
+      h.image.paint({ asset: city, x: 0, y: 0, width, height, fit: "cover" }),
+    ),
+    ...stars.map(({ x, y, size, phase }) =>
+      h.ellipse.paint({ cx: x, cy: y, rx: size, ry: size, fill: white, opacity: 0.35 + 0.65 * Math.abs(Math.sin(seconds * 2 + phase)) })),
+    h.group
+      .translateBy({ x: 1120 - 60 * Math.sin(seconds * 0.6), y: 250 + 22 * Math.sin(seconds * Math.PI) })
+      .transform({ rotation: -7 + 3 * Math.sin(seconds * 1.3), origin: { x: 330, y: 330 } })
+      .children(h.image.paint({ asset: pilot, x: 0, y: 0, width: 660, height: 660 })),
+  )
+}
+
+const dither = (palette: readonly [string, string, ...Array<string>], bias = 0): Filter => ({ kind: "dither", palette, bias })
+
+/**
+ * The scene lifted for a palette of few colors: brighter and harsher, adjusted as shapes before
+ * the layer turns it into pixels, so the capybara stands out from the night.
+ */
+const lifted = (h: Video.H, frame: number) => h.group.brightness(1.3).contrast(1.3).children(world(h, frame))
+
+/** A layer of the scene: as many pixels as `resolution` says, filtered, and square if `pixelated`. */
+const layered = (h: Video.H, { resolution, pixelated, filters }: {
+  readonly resolution: number
+  readonly pixelated: boolean
+  readonly filters: ReadonlyArray<Filter>
+}) => {
+  const layer = h.layer.resolution(resolution).filters(...filters)
+  return pixelated ? layer.pixelated() : layer
+}
+
+// Four layers at once, one in each quarter of the frame, each over the whole scene at half size.
+const quarters = [
+  { x: 0, y: 0, label: "COLOR", resolution: 1, pixelated: false, filters: [] },
+  { x: 960, y: 0, label: "1-BIT", resolution: 1 / 3, pixelated: true, filters: [dither([ink, paper])] },
+  { x: 0, y: 540, label: "GAME BOY", resolution: 1 / 6, pixelated: true, filters: [dither([...greens])] },
+  {
+    x: 960, y: 540, label: "RISO + GRAIN", resolution: 1 / 3, pixelated: true,
+    filters: [{ kind: "grain", amount: 0.12 }, { kind: "dither", palette: [...riso], pattern: "bayer2" }],
+  },
+] satisfies ReadonlyArray<{
+  readonly x: number
+  readonly y: number
+  readonly label: string
+  readonly resolution: number
+  readonly pixelated: boolean
+  readonly filters: ReadonlyArray<Filter>
+}>
+
+const badge = (h: Video.H, text: string, fill: string, color: string) =>
+  h.span.paint({ fill: color, box: { fill, padding: { x: 12, y: 6 }, radius: 4 } }).children(text)
+
+/** What the frame shows under the captions. */
+const picture = (h: Video.H, look: Look, frame: number): ReadonlyArray<Video.Content> => {
+  switch (look) {
+    case "color":
+      return [world(h, frame)]
+    case "mosaic": {
+      // The squares grow from one pixel to 32, quickly at first and then settling.
+      const size = Animation.interpolate(frame, [[start("mosaic"), 1], [start("mosaic") + 48, 32]], "easeInOut")
+      return [layered(h, { resolution: 1 / size, pixelated: true, filters: [] }).children(world(h, frame))]
+    }
+    case "oneBit":
+      return [layered(h, { resolution: 1 / 3, pixelated: true, filters: [dither([ink, paper])] }).children(lifted(h, frame))]
+    case "handheld":
+      // 1920 / 12: as many pixels across as a Game Boy has.
+      return [layered(h, { resolution: 1 / 12, pixelated: true, filters: [dither([...greens])] }).children(lifted(h, frame))]
+    case "four":
+      return [
+        ...quarters.flatMap(({ x, y, label, resolution, pixelated, filters }): ReadonlyArray<Video.Content> => [
+          // The grain moves with the frame; the scene inside each quarter is half its size.
+          layered(h, { resolution, pixelated, filters: filters.map((filter) => filter.kind === "grain" ? { ...filter, seed: frame } : filter) })
+            .clip({ x, y, width: width / 2, height: height / 2 })
+            .children(h.group.translateBy({ x, y }).transform({ scale: 0.5 }).children(filters.length === 0 ? world(h, frame) : lifted(h, frame))),
+          h.label.paint({ x: x + width / 2 - 28, y: y + 54, fontSize: 22, fill: white, family: mono, letterSpacing: 2, anchor: "end" })
+            .children(badge(h, label, night, white)),
+        ]),
+        h.rect.paint({ x: width / 2 - 3, y: 0, width: 6, height, fill: night }),
+        h.rect.paint({ x: 0, y: height / 2 - 3, width, height: 6, fill: night }),
+      ]
+    case "fade": {
+      // The bias pushes every shade toward the paper, through the pattern.
+      const bias = Animation.interpolate(frame, [[start("fade"), 0], [start("fade") + 48, 1]], "easeIn")
+      return [layered(h, { resolution: 1 / 3, pixelated: true, filters: [dither([ink, paper], bias)] }).children(lifted(h, frame))]
+    }
+    case "end":
+      return [ending(h, frame - start("end"))]
+  }
+}
+
+/** The last card: the word, what it means twice, and the director, the only thing on it in pixels. */
+const ending = (h: Video.H, age: number): Video.Content => {
+  const shown = (from: number) => ease((age - from) / 10)
+  return h.group(
+    h.rect.paint({ x: 0, y: 0, width, height, fill: paper }),
+    h.layer.resolution(1 / 4).pixelated().filters(dither([ink, paper])).opacity(shown(0))
+      .translateBy({ x: 140, y: 190 + 30 * (1 - shown(0)) })
+      .children(h.image.paint({ asset: director, x: 0, y: 0, width: 640, height: 640 })),
+    h.label.paint({ x: 860, y: 470, fontSize: 230, fill: ink, opacity: shown(4), letterSpacing: -6 }).children("trama"),
+    h.label.paint({ x: 868, y: 560, fontSize: 38, fill: ink, opacity: shown(10), maxWidth: 900, lineHeight: 1.35 })
+      .children(h.span.paint({ fill: red }).children("(f.) "), "the plot of a story; the pattern of dots a picture is printed in."),
+    h.label.paint({ x: 868, y: 740, fontSize: 30, fill: ink, family: mono, opacity: shown(18) })
+      .children("h.layer.resolution(1 / 3).pixelated()\n  .filters({ kind: \"dither\", palette: [ink, paper] })"),
+    h.label.paint({ x: 868, y: 900, fontSize: 30, fill: ink, opacity: shown(24) })
+      .children(badge(h, "corte", ink, lime), "  TypeScript in. MP4 out."),
+  )
+}
+
+interface Caption {
+  readonly text: string
+  readonly code: string
+  readonly box: string
+  readonly color: string
+  readonly accent: string
+}
+
+const captions: Record<Exclude<Look, "end">, Caption> = {
+  color: { text: "One scene, drawn as shapes.", code: "h.group.children(city, stars, capybara)", box: night, color: white, accent: lime },
+  mosaic: { text: "A layer draws it to pixels first.", code: "h.layer.resolution(1 / 32).pixelated()", box: night, color: white, accent: lime },
+  oneBit: {
+    text: "Two colors: every shade between them becomes a pattern.",
+    code: '.filters({ kind: "dither", palette: [ink, paper] })', box: paper, color: ink, accent: red,
+  },
+  handheld: {
+    text: "Four greens, 160 pixels across.",
+    code: '.resolution(1 / 12).filters({ kind: "dither", palette: greens })', box: greens[3], color: greens[0], accent: greens[1],
+  },
+  four: { text: "Four layers over one scene, and the captions stay sharp.", code: "h.layer × 4", box: night, color: white, accent: lime },
+  fade: {
+    text: "A bias fades it through the pattern.",
+    code: '{ kind: "dither", palette: [ink, paper], bias }', box: paper, color: ink, accent: red,
+  },
+}
+
+const names: Record<Exclude<Look, "end">, string> = {
+  color: "COLOR", mosaic: "MOSAIC", oneBit: "ONE BIT", handheld: "GAME BOY", four: "FOUR LAYERS", fade: "ONE BIT, FADING",
+}
+const order: ReadonlyArray<Exclude<Look, "end">> = ["color", "mosaic", "oneBit", "handheld", "four", "fade"]
+
+/** The caption and the corner label, drawn over every layer and never by one. */
+const overlay = (h: Video.H, look: Exclude<Look, "end">, age: number): ReadonlyArray<Video.Content> => {
+  const caption = captions[look]
+  return [
+    h.label.paint({ x: 72, y: 92, fontSize: 24, fill: white, family: mono, letterSpacing: 3 }).children(
+      badge(h, `${order.indexOf(look) + 1}/${order.length}`, caption.accent, caption.box),
+      badge(h, names[look], caption.color, caption.box),
+    ),
+    h.group.opacity(ease(age / 6)).translateBy({ x: 0, y: 14 * (1 - ease(age / 8)) }).children(
+      h.label.paint({
+        x: width / 2, y: 1000, fontSize: 44, fill: caption.color, anchor: "middle", baseline: "last", lineHeight: 1.4,
+        box: { fill: caption.box, padding: { x: 30, y: 18 }, radius: 4, stroke: { color: caption.color, width: 3 } },
+      }).children(caption.text, "\n", h.span.paint({ family: mono, fontSize: 28, fill: caption.accent }).children(caption.code)),
+    ),
+  ]
+}
+
+const Trama = Video.view({
+  name: "Trama",
+  props: Schema.Struct({ frame: Composition.FrameIndex }),
+  view: (h, { frame }) => {
+    const { look, from } = lookAt(frame)
+    return h.group(
+      h.rect.paint({ x: 0, y: 0, width, height, fill: night }),
+      ...picture(h, look, frame),
+      ...(look === "end" ? [] : overlay(h, look, frame - from)),
+    )
+  },
+})
+
+const image = (file: string) => new URL(`./assets/${file}`, import.meta.url)
+
+export default VideoUI.composition({
+  video,
+  assets: {
+    fonts: { Inter: inter, [mono]: image("final-final/JetBrainsMono-Medium.ttf") },
+    defaultFont: "Inter",
+    images: { city: image("orbita.png"), pilot: image("piloto.png"), director: image("cuts/take.webp") },
+  },
+  audio: soundtrack,
+  component: Trama,
+  props: (frame) => ({ frame }),
+})

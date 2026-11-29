@@ -126,6 +126,12 @@ bun run corte render examples/showcase/Showcase.ts --input props.json --output o
   directs through a megaphone; every voice is said on the machine with `Speech.say`, three models
   in one film. `bun examples/launch/render.ts --cut every-cut`, or `--cut every-cut-vertical`
   for Reels and Shorts: the same film upright, over a blurred copy of itself, its lines big below.
+- [`examples/launch/Trama.ts`](examples/launch/Trama.ts) draws one scene, a capybara riding a
+  tape over Buenos Aires at night, in one look after another, each a layer: color, a mosaic, one
+  bit, a Game Boy, four looks at once, and a dither that fades to paper. The captions, outside
+  every layer, stay sharp; the chiptune under it is synthesized in TypeScript and crushed under
+  the mosaic. In Spanish a "trama" is a plot and the dots a picture is printed in.
+  `bun examples/launch/render.ts --cut trama`.
 - [`examples/launch/Launch.ts`](examples/launch/Launch.ts) and
   [`MakeItPop.ts`](examples/launch/MakeItPop.ts) are shorter cuts.
 - [`examples/features/Features.ts`](examples/features/Features.ts) tours what corte lays out and

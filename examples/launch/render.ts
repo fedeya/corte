@@ -7,21 +7,23 @@ import everyCut from "./EveryCut.ts"
 import everyCutVertical from "./EveryCutVertical.ts"
 import finalFinal from "./FinalFinal.ts"
 import launch from "./Launch.ts"
+import trama from "./Trama.ts"
 import { output as cortenOutput } from "./corten-timeline.ts"
 import { output as everyCutOutput } from "./cuts-timeline.ts"
 import { output as finalOutput } from "./final-final-timeline.ts"
+import { output as tramaOutput } from "./trama-timeline.ts"
 
 const backend = Flag.Literals("backend", ["resvg", "skia-cpu"]).pipe(
   Flag.withDescription("Rasterizer for the picture track"),
   Flag.withDefault("resvg"),
 )
 
-const cut = Flag.Literals("cut", ["escaped", "final-final", "corten", "every-cut", "every-cut-vertical"]).pipe(
+const cut = Flag.Literals("cut", ["escaped", "final-final", "corten", "every-cut", "every-cut-vertical", "trama"]).pipe(
   Flag.withDescription("Launch trailer cut"),
   Flag.withDefault("escaped"),
 )
 
-const cuts: Record<"escaped" | "final-final" | "corten" | "every-cut" | "every-cut-vertical", {
+const cuts: Record<"escaped" | "final-final" | "corten" | "every-cut" | "every-cut-vertical" | "trama", {
   readonly composition: Composition.Composition
   readonly output: string
   readonly title: string
@@ -50,6 +52,11 @@ const cuts: Record<"escaped" | "final-final" | "corten" | "every-cut" | "every-c
     composition: everyCutVertical,
     output: everyCutOutput.replace(".mp4", "-vertical.mp4"),
     title: "Every Cut (vertical) | corte",
+  },
+  trama: {
+    composition: trama,
+    output: tramaOutput,
+    title: "Trama | corte",
   },
 }
 
