@@ -1,7 +1,7 @@
 import { Effect } from "effect"
 import { Sound } from "corte"
 import type { TimelineInput } from "corte/Audio"
-import { finaleStart, fps, intro, music, segments, starts, video } from "./cuts-timeline.ts"
+import { finaleStart, fps, intro, music, segments, starts, storm, stormCuts, stormStart, video } from "./cuts-timeline.ts"
 import { stereoPcm16 } from "./wav.ts"
 
 // A funk-pop song in C major at 120 BPM that keeps being cut off: every cut stops the tape, and the
@@ -94,6 +94,12 @@ const clock = (seconds: number) => {
     const into = seconds - from
     // A tape start: the reels come up to speed, so the pitch rises with it.
     const played = (time: number) => !run.windsUp ? time : time < tapeStart ? time * time / (2 * tapeStart) : time - tapeStart / 2
+    // The storm: the song sticks on a stretch of the chorus that halves and halves, and speeds up.
+    if (run.stutter === true && seconds < to) {
+      const progress = into / (to - from)
+      const stretch = 0.5 ** Math.floor(progress * 6)
+      return { at: run.base + (into % stretch) * (1 + progress * 0.6), level: Math.min(1, into * 200) }
+    }
     // Five milliseconds of fade in, so picking the song up mid-note doesn't click.
     if (seconds < to) return { at: run.base + played(into), level: Math.min(1, into * 200) }
     // A tape stop: the reels slow to a halt, and the pitch falls with them.
@@ -132,11 +138,25 @@ const cutSounds: Record<(typeof segments)[number]["cut"]["kind"], ReadonlyArray<
   corten: [[2, Sound.impact]],
 }
 
+// Every cut of the storm, one click each, in one clip: steel of a different pitch every time.
+const stormSeconds = (storm.burst - storm.infinity) / fps
+const stormClicks = (age: number, noise: () => number) => stormCuts.reduce((sum, frame, index) => {
+  const late = age - (frame - storm.infinity) / fps
+  if (late < 0 || late > 0.12) return sum
+  const pitch = 1800 + (index * 337) % 2400
+  return sum + (noise() * 0.5 + Math.sin(2 * Math.PI * pitch * late) * 0.5) * Math.exp(-50 * late) * Math.min(1, late * 6000)
+}, 0) * 0.8
+
 /** The sound effects of every cut, never ducked: synthesized clips from Sound. */
 export const effects: ReadonlyArray<Sound.Clip> = [
   Sound.clack({ startFrame: intro.clap }),
   ...segments.flatMap((segment, index) => cutSounds[segment.cut.kind].map(([after, sound]) =>
     sound({ startFrame: (starts[index] ?? 0) + segment.bit + after, gain: 0.9 }))),
+  // The storm: Infinity typed, a click on every cut, a riser under them, and a blow cut off by silence.
+  ...Array.from({ length: 8 }, (_, key) => Sound.click({ startFrame: stormStart + storm.typed + key * 3, gain: 0.8 })),
+  Sound.custom(stormSeconds + 0.2, stormClicks, { startFrame: stormStart + storm.infinity, gain: 0.9 }),
+  Sound.riser({ startFrame: stormStart + storm.infinity, seconds: (storm.black - storm.infinity) / fps }),
+  { ...Sound.impact({ startFrame: stormStart + storm.black - 4, gain: 1.2 }), durationInFrames: 4 },
   Sound.chime({ startFrame: finaleStart }),
 ]
 

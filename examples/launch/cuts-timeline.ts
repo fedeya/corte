@@ -15,6 +15,8 @@ export interface Line {
   readonly text: string
   readonly frame: number
   readonly caption?: string
+  /** Faster than the speaker's own pace, up to twice. */
+  readonly speed?: number
 }
 
 export type Feature = "frames" | "text" | "effects" | "motion" | "media" | "sound" | "voices" | "render"
@@ -119,6 +121,33 @@ export const segments: ReadonlyArray<Segment> = [
   },
 ]
 
+/**
+ * The storm, after the last cut: the director sets `cuts` to Infinity and the film obeys, cutting
+ * faster and faster, splitting into ever more pieces, until one cut grows past the frame. Silence.
+ */
+const stormFrames = { durationInFrames: 196, typed: 10, infinity: 36, burst: 150, black: 170 }
+
+// The director, past reason: "¡Corten!" over and over, faster each time.
+const chant: ReadonlyArray<Line> = [0, 24, 44, 60, 72, 82, 90, 97, 102, 106].map((after, index) => ({
+  speaker: "DIRECTOR_ES", text: "¡Corten!", frame: stormFrames.infinity + after,
+  speed: Math.min(2, 1 + index * 0.12), caption: index < 6 ? "¡Corten!" : "¡CORTEN!",
+}))
+
+export const storm = {
+  ...stormFrames,
+  lines: [{ speaker: "DIRECTOR", text: "More cuts.", frame: 2 }, ...chant] satisfies ReadonlyArray<Line>,
+}
+
+/** The storm's cuts, frames into it: each comes sooner than the last, until there is one a frame. */
+export const stormCuts: ReadonlyArray<number> = (() => {
+  const list: Array<number> = []
+  for (let at = storm.infinity, gap = 14; at < storm.burst; gap *= 0.87) {
+    list.push(at)
+    at += Math.max(1, Math.round(gap))
+  }
+  return list
+})()
+
 export const finale = {
   durationInFrames: 186,
   lines: [
@@ -131,7 +160,8 @@ export const finale = {
 const through = (count: number) =>
   segments.slice(0, count).reduce<number>((total, segment) => total + segment.bit + segment.cut.frames, intro.durationInFrames)
 export const starts: ReadonlyArray<number> = segments.map((_, index) => through(index))
-export const finaleStart = through(segments.length)
+export const stormStart = through(segments.length)
+export const finaleStart = stormStart + storm.durationInFrames
 
 export const video = {
   width: 1920,
@@ -140,9 +170,13 @@ export const video = {
   durationInFrames: finaleStart + finale.durationInFrames,
 } satisfies Spec
 
-/** The song plays while a feature does, stops when it is cut, and picks up where it left off. */
-export const music = [
+/**
+ * The song plays while a feature does, stops when it is cut, and picks up where it left off. In
+ * the storm it sticks on a stretch that keeps getting shorter, and stops dead when everything does.
+ */
+export const music: ReadonlyArray<{ readonly from: number; readonly to: number; readonly stops: boolean; readonly stutter?: true }> = [
   ...segments.map((segment, index) => ({ from: starts[index] ?? 0, to: (starts[index] ?? 0) + segment.bit, stops: true })),
+  { from: stormStart + storm.infinity, to: stormStart + storm.black - 2, stops: false, stutter: true },
   { from: finaleStart, to: video.durationInFrames, stops: false },
 ]
 

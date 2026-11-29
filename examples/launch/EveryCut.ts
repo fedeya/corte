@@ -3,7 +3,7 @@ import { Animation, Audio, Captions, Composition, Sequence, Speech, Video, Video
 import { AssetId } from "corte/Scene"
 import { inter } from "../hello-video/settings.ts"
 import { soundtrack } from "./cuts-score.ts"
-import { type Cut, type Feature, finale, fps, intro, type Line, segments, type Speaker, video } from "./cuts-timeline.ts"
+import { type Cut, type Feature, finale, fps, intro, type Line, segments, type Speaker, storm, stormCuts, video } from "./cuts-timeline.ts"
 
 // Every Cut: the feature reel. Each feature gets its moment and is cut off, every time by a
 // different kind of cut, since in Spanish "corte" is all of them. A capybara directs.
@@ -768,6 +768,123 @@ export const segmentPicture = (h: Video.H, frame: number, index: number): Video.
   return cuts[segment.cut.kind](h, frame - segment.bit, draw(h, segment.bit), index)
 }
 
+// The storm: the director sets `cuts` to Infinity, and the film obeys.
+
+/** A number in [0, 1) from whole numbers, the same on every render: the storm's dice. */
+const dice = (...values: ReadonlyArray<number>) => {
+  let state = 2166136261
+  for (const value of values) state = Math.imul(state ^ (value | 0), 16777619)
+  state = Math.imul(state ^ (state >>> 13), 0x5bd1e995)
+  return ((state ^ (state >>> 15)) >>> 0) / 4294967296
+}
+
+const stormColors = [lime, solar, orange, lilac, pink, sky, red, violet]
+
+/** The count on the storm's counter: eight, doubling faster and faster, then infinity. */
+const counted = (progress: number) => progress >= 0.9 ? "∞" : Math.round(8 * 2 ** (progress * progress * 40)).toLocaleString("en")
+
+const typing = (h: Video.H, at: number): Video.Content => {
+  const hot = at >= storm.typed
+  const value = hot ? "Infinity".slice(0, Math.max(1, Math.ceil((at - storm.typed + 1) / 3))) : "8"
+  const keystroke = hot && at < storm.typed + 24 && (at - storm.typed) % 3 === 0
+  return h.group(
+    h.rect.paint({
+      x: 0, y: 0, width, height,
+      fill: { kind: "radial", center: { x: 1500, y: 600 }, radius: 1300, radiusY: 900, stops: [{ offset: 0, color: "#2C1B45" }, { offset: 1, color: night }] },
+    }),
+    h.label.paint({ x: 150, y: 330, fontSize: 40, fill: muted, family: mono }).children("// every-cut.ts"),
+    h.label.paint({ x: 150, y: 500, fontSize: 150, fill: white, family: mono }).children(
+      h.span.paint({ fill: lilac }).children("cuts"), ": ",
+      h.span.paint({ fill: hot ? orange : solar }).children(value),
+      ...(Math.floor(at / 6) % 2 === 0 ? [h.span.paint({ fill: lime }).children("▌")] : []),
+    ),
+    capybara(h, "clipboard", home.x, home.y + (keystroke ? 22 : 0)),
+  )
+}
+
+/** One shot of the storm at full size: a feature at some moment, or the director slamming in. */
+const stormShot = (h: Video.H, cut: number): Video.Content => {
+  if (cut % 2 === 0) {
+    const index = Math.floor(dice(cut, 1) * segments.length)
+    return segmentPicture(h, 24 + Math.floor(dice(cut, 2) * ((segments[index]?.bit ?? 48) - 30)), index)
+  }
+  const cutKind = poses[Math.floor(dice(cut, 3) * poses.length)] ?? "take"
+  return h.group(
+    solid(h, stormColors[Math.floor(dice(cut, 4) * stormColors.length)] ?? red),
+    h.group.transform({ rotation: (dice(cut, 5) - 0.5) * 30, origin: { x: 960, y: 540 } }).children(capybara(h, cutKind, 510, 90, 900)),
+  )
+}
+
+/** The frame split in `grid` by `grid` pieces, a capybara on a color in every one. */
+const stormTiles = (h: Video.H, grid: number, cut: number): Video.Content => {
+  const [tileWidth, tileHeight] = [width / grid, height / grid]
+  return h.group(...Array.from({ length: grid * grid }, (_, tile) => {
+    const [column, row] = [tile % grid, Math.floor(tile / grid)]
+    const [x, y] = [column * tileWidth, row * tileHeight]
+    const size = tileHeight * 1.1
+    return h.group.clip({ x, y, width: tileWidth, height: tileHeight }).children(
+      h.rect.paint({ x, y, width: tileWidth, height: tileHeight, fill: stormColors[Math.floor(dice(cut, tile, 6) * stormColors.length)] ?? red }),
+      h.group.transform({ rotation: (dice(cut, tile, 7) - 0.5) * 40, origin: { x: x + tileWidth / 2, y: y + tileHeight / 2 } }).children(
+        capybara(h, poses[Math.floor(dice(cut, tile, 8) * poses.length)] ?? "take", x + tileWidth / 2 - size / 2, y - size * 0.02, size),
+      ),
+    )
+  }), ...Array.from({ length: grid - 1 }, (_, line) => h.group(
+    h.rect.paint({ x: (line + 1) * tileWidth - 2, y: 0, width: 4, height, fill: "#FFFFFF" }),
+    h.rect.paint({ x: 0, y: (line + 1) * tileHeight - 2, width, height: 4, fill: "#FFFFFF" }),
+  )))
+}
+
+/** The storm up to its last cut: cuts ever closer, the frame split ever finer, and the counter. */
+const cutStorm = (h: Video.H, at: number): Video.Content => {
+  const progress = clamp((at - storm.infinity) / (storm.burst - storm.infinity))
+  const cut = stormCuts.filter((frame) => frame <= at).length - 1
+  const age = at - (stormCuts[cut] ?? at)
+  const grid = [1, 1, 1, 1, 2, 2, 3, 4, 6, 8, 12, 12][Math.floor(progress * 11.99)] ?? 12
+  const flicker = age < 3 ? 1 - age / 3 : 0
+  // Every cut lands with a mark of one of the eight kinds: a slash, a flash, a selection, a dotted line.
+  const mark = Math.floor(dice(cut, 9) * 4)
+  const shake = 12 * progress
+  return h.group(
+    h.group.translateBy({ x: Math.sin(at * 2.9) * shake, y: Math.cos(at * 3.7) * shake }).children(
+      grid === 1 ? stormShot(h, cut) : stormTiles(h, grid, cut),
+    ),
+    ...(flicker > 0 ? [
+      mark === 0 ? h.group.blend("screen").opacity(flicker).children(h.path.paint({
+        d: `M ${-100} ${1180 - dice(cut, 10) * 400} L 2020 ${dice(cut, 11) * 400 - 100}`, stroke: { color: "#FFFFFF", width: 16, cap: "round" },
+      }))
+      : mark === 1 ? h.rect.paint({ x: 0, y: 0, width, height, fill: tint(red, 0.45 * flicker) })
+      : mark === 2 ? h.rect.paint({ x: 0, y: 0, width, height, fill: tint(blue, 0.4 * flicker) })
+      : h.path.paint({ d: `M 0 ${200 + dice(cut, 12) * 680} L 1920 ${200 + dice(cut, 12) * 680}`, stroke: { color: "#FFFFFF", width: 6, dash: [28, 18] }, opacity: flicker }),
+    ] : []),
+    h.group.translateBy({ x: Math.sin(at * 5.1) * 4 * progress, y: 0 }).children(
+      h.label.paint({ x: 70, y: 150, fontSize: 104, fill: white, box: { fill: tint(night, 0.85), padding: { x: 26, y: 12 }, radius: 18 } }).children(
+        h.span.paint({ fontSize: 34, fill: lime, family: mono }).children("CUTS  "),
+        counted(progress),
+      ),
+    ),
+  )
+}
+
+/** The storm: `cuts: Infinity` typed in, the film obeying, one cut that outgrows the frame, then nothing. */
+export const stormPicture = (h: Video.H, at: number): Video.Content => {
+  if (at >= storm.black) {
+    return h.group(solid(h, "#000000"), ...(at >= storm.black + 12 ? [h.label.paint({
+      x: width / 2, y: 570, fontSize: 90, fill: red, anchor: "middle", opacity: ease((at - storm.black - 12) / 6),
+    }).children("∞")] : []))
+  }
+  if (at < storm.infinity) return typing(h, at)
+  const frenzy = cutStorm(h, Math.min(at, storm.burst))
+  if (at < storm.burst) return frenzy
+  // One cut that won't stop growing, until it is all there is.
+  const blow = clamp((at - storm.burst) / (storm.black - storm.burst - 3))
+  const shake = 24 * blow
+  return h.group(
+    h.group.translateBy({ x: Math.sin(at * 2.7) * shake, y: Math.cos(at * 3.3) * shake }).children(frenzy),
+    burst(h, "CUT!", 960, 540, 0.8 * 40 ** (blow * blow), -8 + 24 * blow),
+    ...(at >= storm.black - 3 ? [solid(h, "#FFFFFF")] : []),
+  )
+}
+
 /** The cold open: a dictionary entry, and the director calling the first take. */
 export const introPicture = (h: Video.H, frame: number): Video.Content => {
     const definition = "1. a cut.".slice(0, Math.max(0, Math.floor((frame - 30) / 2.5)))
@@ -815,10 +932,14 @@ export const finalePicture = (h: Video.H, frame: number): Video.Content => h.gro
       const shown = ease((frame - 8 - index * 5) / 8)
       const last = index === segments.length - 1
       return h.group.opacity(shown).children(h.label.paint({
-        x: 150 + 40 * (1 - shown), y: 380 + index * 64, fontSize: 42, fill: last ? ink : white,
+        x: 150 + 40 * (1 - shown), y: 360 + index * 58, fontSize: 40, fill: last ? ink : white,
         ...(last ? { box: { fill: lime, padding: { x: 14, y: 6 }, radius: 10 } } : {}),
       }).children(h.span.paint({ fill: red }).children(`${index + 1}. `), segment.definition))
     }),
+    h.group.opacity(ease((frame - 8 - segments.length * 5) / 8)).children(
+      h.label.paint({ x: 150, y: 360 + segments.length * 58, fontSize: 40, fill: muted })
+        .children(h.span.paint({ fill: red }).children("∞. "), "all of them, at once."),
+    ),
     h.label.paint({ x: 1440, y: 920, fontSize: 22, fill: muted, family: mono, anchor: "middle", opacity: ease((frame - 60) / 10), maxWidth: 720, lineHeight: 1.4 })
       .children("Every voice in this film is AI, made on a laptop with Speech.say: Kokoro, Kitten TTS and Supertonic 3."),
     h.group.transform({ scale: back((frame - 4) / 10), origin: { x: 1440, y: 900 } }).children(capybara(h, "corten", 1060, 120, 760)),
@@ -838,6 +959,12 @@ const Intro = Video.view({
   name: "Intro",
   props: Schema.Struct({ frame: Composition.FrameIndex }),
   view: (h, { frame }) => introPicture(h, frame),
+})
+
+const Storm = Video.view({
+  name: "Storm",
+  props: Schema.Struct({ frame: Composition.FrameIndex }),
+  view: (h, { frame }) => stormPicture(h, frame),
 })
 
 const Finale = Video.view({
@@ -887,7 +1014,8 @@ const cast: Record<Speaker, Parameters<typeof Speech.say>[1]> = {
 }
 
 const lines = (list: ReadonlyArray<Line>) => list.map((line) => Speech.say(line.text, {
-  ...cast[line.speaker], startFrame: line.frame, speaker: line.speaker.replace("_ES", ""), caption: line.caption ?? line.text,
+  ...cast[line.speaker], ...(line.speed === undefined ? {} : { speed: line.speed }),
+  startFrame: line.frame, speaker: line.speaker.replace("_ES", ""), caption: line.caption ?? line.text,
 }))
 
 const image = (file: string) => new URL(`./assets/${file}`, import.meta.url)
@@ -904,8 +1032,8 @@ export const assets = {
   videos: { dailies: image("corten/dailies.mp4") },
 }
 
-/** Which picture draws a scene: the intro, the finale, or a feature's segment by its index. */
-export type SceneName = "intro" | "finale" | number
+/** Which picture draws a scene: the intro, the storm, the finale, or a feature's segment by its index. */
+export type SceneName = "intro" | "storm" | "finale" | number
 
 /** The film's scenes in order, with their lines, each drawn by what `draw` makes of its name. */
 export const scenes = <R>(draw: (scene: SceneName) => R) => [
@@ -913,6 +1041,7 @@ export const scenes = <R>(draw: (scene: SceneName) => R) => [
   ...segments.map((segment, index) => ({
     name: segment.feature, durationInFrames: segment.bit + segment.cut.frames, clips: lines(segment.lines), render: draw(index),
   })),
+  { name: "storm", durationInFrames: storm.durationInFrames, clips: lines(storm.lines), render: draw("storm") },
   { name: "finale", durationInFrames: finale.durationInFrames, clips: lines(finale.lines), render: draw("finale") },
 ] as const
 
@@ -922,6 +1051,7 @@ export default Sequence.make({
   captions: { lingerFrames: 6, draw: VideoUI.overlay(Caption, (caption) => ({ caption })) },
   assets,
   scenes: scenes((scene) => scene === "intro" ? VideoUI.shot(Intro, (frame) => ({ frame }))
+    : scene === "storm" ? VideoUI.shot(Storm, (frame) => ({ frame }))
     : scene === "finale" ? VideoUI.shot(Finale, (frame) => ({ frame }))
     : VideoUI.shot(Segment, (frame) => ({ frame, index: scene }))),
 })

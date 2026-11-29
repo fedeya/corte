@@ -2,7 +2,7 @@ import { Schema } from "effect"
 import { Captions, Composition, Sequence, Video, VideoUI } from "corte"
 import { soundtrack } from "./cuts-score.ts"
 import { fps, segments } from "./cuts-timeline.ts"
-import { assets, finalePicture, introPicture, scenes, segmentPicture, speakerColor } from "./EveryCut.ts"
+import { assets, finalePicture, introPicture, scenes, segmentPicture, speakerColor, stormPicture } from "./EveryCut.ts"
 
 // Every Cut, upright for Reels and Shorts: the same film, frame for frame, in the middle of the
 // phone over a blurred copy of itself, the feature named above it and every line big below it.
@@ -23,15 +23,17 @@ const top = (height - 1080 * fit) / 2
 // Behind it, the same film tall enough to fill the phone.
 const cover = height / 1080
 
-const Name = Schema.Union([Schema.Literals(["intro", "finale"]), Schema.Int])
+const Name = Schema.Union([Schema.Literals(["intro", "storm", "finale"]), Schema.Int])
 
 const Upright = Video.view({
   name: "Upright",
   props: Schema.Struct({ frame: Composition.FrameIndex, scene: Name }),
   view: (h, { frame, scene }) => {
-    const picture = scene === "intro" ? introPicture(h, frame) : scene === "finale" ? finalePicture(h, frame) : segmentPicture(h, frame, scene)
-    const heading = scene === "intro" ? "the feature reel" : scene === "finale" ? "$ bun add corte" : segments[scene]?.title ?? ""
-    const reached = typeof scene === "number" ? scene + 1 : scene === "finale" ? segments.length : 0
+    const picture = scene === "intro" ? introPicture(h, frame) : scene === "storm" ? stormPicture(h, frame)
+      : scene === "finale" ? finalePicture(h, frame) : segmentPicture(h, frame, scene)
+    const heading = scene === "intro" ? "the feature reel" : scene === "storm" ? "cuts: Infinity"
+      : scene === "finale" ? "$ bun add corte" : segments[scene]?.title ?? ""
+    const reached = typeof scene === "number" ? scene + 1 : scene === "intro" ? 0 : segments.length
     return h.group(
       h.rect.paint({ x: 0, y: 0, width, height, fill: night }),
       h.group.translateBy({ x: (width - 1920 * cover) / 2, y: 0 }).transform({ scale: cover, origin: { x: 0, y: 0 } })
