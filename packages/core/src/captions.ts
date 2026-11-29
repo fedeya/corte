@@ -81,6 +81,9 @@ export const cues = Effect.fn("Captions.cues")(function* ({ clips, fps, totalFra
   const timed = yield* Effect.forEach(captioned, Effect.fnUntraced(function* (clip) {
     const startFrame = clip.startFrame ?? 0
     const source = clip.source
+    if (source.kind === "speech") {
+      return yield* new CaptionError({ message: `"${clip.caption}" is speech that was never synthesized: prepare the composition with a Speech.Synthesizer` })
+    }
     const bytes = source.kind === "wav" ? source.bytes : yield* (typeof source.path === "string"
       ? Effect.succeed(path.resolve(source.path))
       : path.fromFileUrl(source.path)).pipe(

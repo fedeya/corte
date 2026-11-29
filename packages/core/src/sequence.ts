@@ -159,7 +159,7 @@ const plan = <E>(scenes: ReadonlyArray<Shot<E>>): Exit.Exit<Plan<E>, SequenceErr
     const audioCues = shot.clips.map(({ startFrame, role, source }) => ({
       localFrame: startFrame ?? FrameIndex.make(0),
       ...(role === undefined ? {} : { role }),
-      source: source.kind === "file" ? String(source.path) : "generated WAV",
+      source: source.kind === "file" ? String(source.path) : source.kind === "speech" ? `speech: ${source.text}` : "generated WAV",
     }))
     const span: SceneSpan = Object.freeze({
       name: shot.name, startFrame: FrameIndex.make(duration - overlap), durationInFrames: shot.durationInFrames,

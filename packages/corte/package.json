@@ -30,6 +30,7 @@
     "./Scene": "./src/Scene.ts",
     "./Sequence": "./src/Sequence.ts",
     "./Skia": "./src/Skia.ts",
+    "./Speech": "./src/Speech.ts",
     "./Strip": "./src/Strip.ts",
     "./Svg": "./src/Svg.ts",
     "./Video": "./src/Video.ts",
@@ -58,5 +59,13 @@
     "@corte/core": "workspace:*",
     "@corte/skia": "workspace:*",
     "tsdown": "0.23.7"
+  },
+  "peerDependencies": {
+    "onnxruntime-node": ">=1.21.0"
+  },
+  "peerDependenciesMeta": {
+    "onnxruntime-node": {
+      "optional": true
+    }
   }
 }

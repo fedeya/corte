@@ -1,7 +1,7 @@
 import { BunRuntime, BunServices } from "@effect/platform-bun"
 import { Console, Duration, Effect, Path } from "effect"
 import { CliError, Command, Flag } from "effect/cli"
-import { Composition, Movie, Resvg, Skia } from "corte"
+import { Composition, Movie, Resvg, Skia, Speech } from "corte"
 import corten from "./Corten.ts"
 import finalFinal from "./FinalFinal.ts"
 import launch from "./Launch.ts"
@@ -55,4 +55,4 @@ const render = Command.make("launch", { backend, cut }, Effect.fn("Launch.render
   yield* Console.log(`Wrote ${output}`)
 }, Effect.scoped, Effect.mapError((cause) => new CliError.UserError({ cause }))))
 
-BunRuntime.runMain(Command.run(render, { version: "0.0.0" }).pipe(Effect.provide(BunServices.layer)))
+BunRuntime.runMain(Command.run(render, { version: "0.0.0" }).pipe(Effect.provide(Speech.layer()), Effect.provide(BunServices.layer)))

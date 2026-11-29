@@ -71,10 +71,14 @@ export const ffmpegArgs = Effect.fn("Audio.ffmpegArgs")(function* ({
         return yield* new AudioError({ message: `Audio clip ${cue} is not a regular file: ${file}` })
       }
       inputs.push("-i", file)
-    } else {
+    } else if (source.kind === "wav") {
       const file = yield* fs.makeTempFileScoped({ directory, prefix: "clip-", suffix: ".wav" })
       yield* fs.writeFile(file, source.bytes)
       inputs.push("-f", "wav", "-i", file)
+    } else {
+      return yield* new AudioError({
+        message: `Audio clip ${cue} is speech that was never synthesized ("${source.text}"): prepare the composition with a Speech.Synthesizer`,
+      })
     }
 
     const label = `[clip${cue}]`

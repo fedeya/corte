@@ -13,6 +13,8 @@ export * as Replay from "./effect-ui/replay.ts"
 export * as Resvg from "./render/resvg.ts"
 export * as Scene from "./scene.ts"
 export * as Sequence from "./sequence.ts"
+/** Lines said by a synthesized voice, on this machine: `Speech.say` and the `Synthesizer` service. */
+export * as Speech from "./speech/speech.ts"
 export * as Strip from "./render/strip.ts"
 export * as Svg from "./render/svg.ts"
 /** The Effect UI vocabulary: `Video.view`, `Video.component` and their `h.group`, `h.rect`, `h.label`, … */

@@ -27,11 +27,12 @@ export interface Take {
 const wipe = 12
 
 export const takes = {
+  // Each "¡Acción!" ends on its clap.
   first: { name: "take-1", durationInFrames: 210, action: 40, clap: 56, cut: 150, stamp: 152, note: 166 },
-  second: { name: "take-2", durationInFrames: 180, action: 8, clap: 44, cut: 120, stamp: 122, note: 136 },
-  third: { name: "take-3", durationInFrames: 180, action: 8, clap: 46, cut: 126, stamp: 128, note: 146 },
-  // "¡Esa va!" comes 21 frames into the line; there, two bars after the clap, the chorus lands.
-  last: { name: "take-4", durationInFrames: 225, action: 8, clap: 50, cut: 149, stamp: 170 },
+  second: { name: "take-2", durationInFrames: 180, action: 7, clap: 44, cut: 120, stamp: 122, note: 136 },
+  third: { name: "take-3", durationInFrames: 180, action: 14, clap: 46, cut: 126, stamp: 128, note: 146 },
+  // "¡Esa va!" comes 15 frames into the line; there, two bars after the clap, the chorus lands.
+  last: { name: "take-4", durationInFrames: 225, action: 11, clap: 50, cut: 155, stamp: 170 },
 } as const satisfies Record<string, Take>
 
 export const credits = { name: "credits", durationInFrames: 260, fade: 15, irisFrom: 206 }
@@ -74,29 +75,29 @@ export const iris = start.credits + credits.irisFrom
 
 /** What the director says, in Spanish, and its subtitle. */
 export interface Line {
-  readonly file: string
+  readonly text: string
   readonly frame: number
   readonly caption: string
 }
 
 export const lines = {
   first: [
-    { file: "accion-1", frame: takes.first.action, caption: "Action!" },
-    { file: "corten-1", frame: takes.first.cut, caption: "Cut! It doesn't fit." },
+    { text: "¡Acción!", frame: takes.first.action, caption: "Action!" },
+    { text: "¡Corten! No entra.", frame: takes.first.cut, caption: "Cut! It doesn't fit." },
   ],
   second: [
-    { file: "accion-2", frame: takes.second.action, caption: "Take two. Action!" },
-    { file: "corten-2", frame: takes.second.cut, caption: "Cut! More drama." },
+    { text: "Toma dos. ¡Acción!", frame: takes.second.action, caption: "Take two. Action!" },
+    { text: "¡Corten! Más drama.", frame: takes.second.cut, caption: "Cut! More drama." },
   ],
   third: [
-    { file: "accion-3", frame: takes.third.action, caption: "Take three. Action!" },
-    { file: "corten-3", frame: takes.third.cut, caption: "Cut! What is this mess?" },
+    { text: "Toma tres. ¡Acción!", frame: takes.third.action, caption: "Take three. Action!" },
+    { text: "¡Corten! ¿Qué es este quilombo?", frame: takes.third.cut, caption: "Cut! What is this mess?" },
   ],
   last: [
-    { file: "accion-4", frame: takes.last.action, caption: "Last take. Action!" },
-    { file: "corten-4", frame: takes.last.cut, caption: "Cut! That's the one." },
+    { text: "Última toma. ¡Acción!", frame: takes.last.action, caption: "Last take. Action!" },
+    { text: "¡Corten! ¡Esa va!", frame: takes.last.cut, caption: "Cut! That's the one." },
   ],
-  logo: [{ file: "corten-5", frame: logo.action, caption: "Cut!" }],
+  logo: [{ text: "¡Corten!", frame: logo.action, caption: "Cut!" }],
 } satisfies Record<string, ReadonlyArray<Line>>
 
 export const output = "out/launch/corten.mp4"

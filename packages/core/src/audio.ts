@@ -14,6 +14,14 @@ const Source = Schema.Union([
     kind: Schema.Literal("wav"),
     bytes: Schema.Uint8Array,
   }),
+  /** A line for a synthesized voice to say: see `Speech.say`. It becomes a WAV before anything plays it. */
+  Schema.Struct({
+    kind: Schema.Literal("speech"),
+    text: Schema.NonEmptyString,
+    voice: Schema.optionalKey(Schema.NonEmptyString),
+    language: Schema.optionalKey(Schema.NonEmptyString),
+    speed: Schema.optionalKey(Schema.Finite.check(Schema.isBetween({ minimum: 0.5, maximum: 2 }))),
+  }),
 ])
 
 export const Clip = Schema.Struct({

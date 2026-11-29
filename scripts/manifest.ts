@@ -17,6 +17,8 @@ const Source = Schema.fromJsonString(Schema.Struct({
   bin: Schema.Record(Schema.String, Schema.String),
   dependencies: Dependencies,
   optionalDependencies: Dependencies,
+  peerDependencies: Dependencies,
+  peerDependenciesMeta: Schema.Record(Schema.String, Schema.Struct({ optional: Schema.Boolean })),
 }))
 const Versioned = Schema.fromJsonString(Schema.Struct({ name: Schema.String, version: Schema.String }))
 
@@ -65,6 +67,9 @@ const program = Effect.gen(function* () {
     bin,
     dependencies: source.dependencies,
     optionalDependencies,
+    // Speech needs onnxruntime-node; only the projects that say lines install it.
+    peerDependencies: source.peerDependencies,
+    peerDependenciesMeta: source.peerDependenciesMeta,
   }
   const dist = path.join(corte, "dist")
   yield* fs.writeFileString(path.join(dist, "package.json"), `${JSON.stringify(published, null, 2)}\n`)

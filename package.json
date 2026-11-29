@@ -37,6 +37,7 @@
     "@changesets/cli": "2.29.7",
     "@effect/vitest": "4.1.7",
     "@types/node": "26.6.11",
+    "onnxruntime-node": "1.21.0",
     "typescript": "6.0.3",
     "vitest": "5.1.2"
   }

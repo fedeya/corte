@@ -5,6 +5,7 @@ import * as Captions from "./captions.ts"
 import * as Decoded from "./internal/decoded.ts"
 import * as Assets from "./render/assets.ts"
 import * as Scene from "./scene.ts"
+import * as Speech from "./speech/speech.ts"
 
 const PositiveInt = Schema.Int.check(Schema.isGreaterThan(0))
 
@@ -145,10 +146,10 @@ export interface Prepared<E> {
   readonly assets: Assets.Loaded
   readonly sceneAt: (frame: FrameIndex) => Effect.Effect<Scene.Frame, E | FrameError>
   readonly scenes: ReadonlyArray<SceneSpan>
-  /** The audio timeline, built the first time it is asked for. */
-  readonly audio: Effect.Effect<Audio.TimelineInput | undefined, Audio.AudioError>
+  /** The audio timeline, built the first time it is asked for, with its speech said. */
+  readonly audio: Effect.Effect<Audio.TimelineInput | undefined, Audio.AudioError | Speech.SpeechError>
   /** The subtitles of the audio's captioned clips, timed as they show on screen. */
-  readonly captions: Effect.Effect<ReadonlyArray<Captions.Cue>, Captions.CaptionError | Audio.AudioError>
+  readonly captions: Effect.Effect<ReadonlyArray<Captions.Cue>, Captions.CaptionError | Audio.AudioError | Speech.SpeechError>
 }
 
 export const findScene = (scenes: ReadonlyArray<SceneSpan>, name: string) => {
@@ -167,7 +168,7 @@ export const globalFrame = (
 
 const decodeSpec = Schema.decodeUnknownEffect(Spec, { onExcessProperty: "error" })
 
-export type PrepareError = Schema.SchemaError | Assets.LoadError | Captions.CaptionError | Audio.AudioError
+export type PrepareError = Schema.SchemaError | Assets.LoadError | Captions.CaptionError | Audio.AudioError | Speech.SpeechError
 
 /**
  * Loads a composition's assets, runs its `prepare` and checks every frame it renders: in range,
@@ -180,7 +181,12 @@ export const prepare = Effect.fn("Composition.prepare")(function* <E>(compositio
   const render = yield* definition.prepare(input).pipe(Effect.provideService(Assets.Assets, assets))
 
   const platform = yield* Effect.context<FileSystem.FileSystem | Path.Path>()
-  const audio = yield* Effect.cached(Audio.resolve(definition.audio))
+  // Lines said by Speech.say need a synthesizer; a composition without them needs none.
+  const synthesizer = yield* Effect.serviceOption(Speech.Synthesizer)
+  const audio = yield* Effect.cached(Audio.resolve(definition.audio).pipe(
+    Effect.flatMap((timeline) => timeline === undefined ? Effect.succeed(undefined) : Speech.resolve(timeline, synthesizer)),
+    Effect.provideContext(platform),
+  ))
   const captions = yield* Effect.cached(audio.pipe(
     Effect.flatMap((timeline) => timeline === undefined || !timeline.clips.some((clip) => clip.caption !== undefined)
       ? Effect.succeed([])

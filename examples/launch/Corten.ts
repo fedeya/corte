@@ -1,8 +1,7 @@
 import { Schema } from "effect"
-import { Animation, Captions, Composition, Sequence, Video, VideoUI } from "corte"
+import { Animation, Captions, Composition, Sequence, Speech, Video, VideoUI } from "corte"
 import { AssetId } from "corte/Scene"
 import { inter } from "../hello-video/settings.ts"
-import { voiceClip } from "./audio.ts"
 import { soundtrack } from "./corten-score.ts"
 import { credits, fps, type Line, lines, logo, start, takes, transition, video } from "./corten-timeline.ts"
 
@@ -350,7 +349,8 @@ const Take = Video.view({
 const roles = [
   ["DIRECTED BY", "TypeScript"], ["STARRING", "Effect UI"], ["SCREENPLAY", "Video.view"], ["BLOCKING", "h.stack"],
   ["LIGHTING", ".blend(\"screen\")"], ["DRAMA", ".shadow() & .blur()"], ["SUBTITLES", "VideoUI.overlay"],
-  ["PLAYBACK", "h.video"], ["CINEMATOGRAPHY", "resvg & Skia"], ["SOUND", "FFmpeg"], ["CATERING", "Bun"],
+  ["PLAYBACK", "h.video"], ["CINEMATOGRAPHY", "resvg & Skia"], ["SOUND", "FFmpeg"],
+  ["THE DIRECTOR'S VOICE", "Speech.say · Supertonic 3 (AI)"], ["CATERING", "Bun"],
 ] as const
 
 const Credits = Video.view({
@@ -431,8 +431,9 @@ const DirectorCaption = Video.view({
     ),
 })
 
+// The director's lines, said in Spanish by a synthesized voice on this machine, subtitled in English.
 const voices = (list: ReadonlyArray<Line>) =>
-  list.map(({ file, frame, caption }) => voiceClip({ file: `corten/${file}.flac`, frame, gain: 1.3, caption }))
+  list.map(({ text, frame, caption }) => Speech.say(text, { startFrame: frame, language: "es", voice: "F1", gain: 1.6, caption }))
 
 const shot = (take: TakeName) => VideoUI.shot(Take, (frame) => ({ frame, take }))
 const wipe = { kind: "wipe", durationInFrames: transition.wipe } as const

@@ -18,6 +18,7 @@
     "./Resvg": "./src/render/resvg.ts",
     "./Scene": "./src/scene.ts",
     "./Sequence": "./src/sequence.ts",
+    "./Speech": "./src/speech/speech.ts",
     "./Strip": "./src/render/strip.ts",
     "./Svg": "./src/render/svg.ts",
     "./Video": "./src/effect-ui/vocabulary.ts",
@@ -27,5 +28,13 @@
     "@effect/ui": "https://pkg.pr.new/Effect-TS/ui/@effect/ui@f4cddd0dc9fbea80811ae6b4de3a49e1328951fb",
     "@resvg/resvg-js": "2.6.2",
     "effect": "4.1.7"
+  },
+  "peerDependencies": {
+    "onnxruntime-node": ">=1.21.0"
+  },
+  "peerDependenciesMeta": {
+    "onnxruntime-node": {
+      "optional": true
+    }
   }
 }

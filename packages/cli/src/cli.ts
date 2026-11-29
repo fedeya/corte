@@ -8,6 +8,7 @@ import * as Movie from "@corte/core/Movie"
 import * as Output from "@corte/core/Output"
 import * as Rasterizer from "@corte/core/Rasterizer"
 import * as Resvg from "@corte/core/Resvg"
+import * as Speech from "@corte/core/Speech"
 import * as Strip from "@corte/core/Strip"
 import * as Preview from "./preview.ts"
 
@@ -221,6 +222,8 @@ const cli = Command.make("corte").pipe(
   Command.withDescription("Render TypeScript compositions with Effect UI"),
   Command.withSubcommands([frame, inspect, timeline, strip, render, captions, preview]),
   Command.run({ version: "0.0.0" }),
+  // Lines said with Speech.say are synthesized on this machine; nothing loads until one is.
+  Effect.provide(Speech.layer()),
   Effect.provide(BunServices.layer),
 )
 
