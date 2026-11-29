@@ -44,7 +44,8 @@ The [docs site](apps/docs) has the guides and the API reference.
   `VideoUI.composition` for one component, and `Sequence.make` for named shots with fade, wipe and
   slide transitions.
 - **Text and layout** from the fonts' own metrics: anchors, lines, wrapping, boxes, badges and
-  stacks, with no measuring in the view. Fonts are faces under keys you choose.
+  stacks, with no measuring in the view, and text along any curve. Fonts are faces under keys you
+  choose.
 - **Effects**: gradients, dashed strokes, blur, drop shadows, blend modes, masks, path clips, and
   color adjustments (saturation, brightness, contrast, hue). Groups move, scale, stretch, slant and
   turn, or take any affine matrix. Shots cut, fade, wipe, slide, open in an iris, slice in two or

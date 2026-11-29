@@ -33,6 +33,8 @@ export const SceneSvg = <M>(h: Html.H<M>, scene: Scene.Frame, id: string) => {
   type Definition = ReturnType<typeof linear> | ReturnType<typeof radial> | ReturnType<typeof clipping>
   const defs: Array<Definition> = []
   const clips: Array<Definition> = []
+  const curve = () => h.path.attrs({})
+  const curves: Array<ReturnType<typeof curve>> = []
 
   const fill = (value: Scene.Fill | undefined): string => {
     if (value === undefined) return "none"
@@ -100,11 +102,22 @@ export const SceneSvg = <M>(h: Html.H<M>, scene: Scene.Frame, id: string) => {
         // Boxes, badges, wrapping and stacks are laid out from font metrics the page doesn't load;
         // the demo uses none of them, and draws one line per text node.
         const { x, y, fontSize, opacity, anchor, family } = node.paint
-        const runs = node.runs ?? [{ text: node.text }]
-        return h.g.children(h.svgText.attrs({
-          x: String(x), y: String(y), "font-size": String(fontSize), fill: fill(node.paint.fill),
+        const look = {
+          "font-size": String(fontSize), fill: fill(node.paint.fill),
           opacity: String(opacity ?? 1), "text-anchor": anchor ?? "start", "font-family": family ?? "Inter",
-        }).children(...runs.map((run) => h.tspan.attrs({
+        }
+        const textPaint = node.paint
+        if ("path" in textPaint) {
+          // Text along a curve: the browser sets each glyph on it, as resvg and Skia do.
+          const { d, offset } = textPaint.path
+          const curve = `${id}-t${curves.length}`
+          curves.push(h.path.attrs({ id: curve, d }))
+          return h.g.children(h.svgText.attrs({ ...look, transform: `translate(${x} ${y})` }).children(
+            h.textPath.attrs({ href: `#${curve}`, startOffset: `${(offset ?? 0) * 100}%` }).children(node.text),
+          ))
+        }
+        const runs = ("runs" in node ? node.runs : undefined) ?? [{ text: node.text }]
+        return h.g.children(h.svgText.attrs({ ...look, x: String(x), y: String(y) }).children(...runs.map((run) => h.tspan.attrs({
           ...(run.fill === undefined ? {} : { fill: fill(run.fill) }),
           ...(run.family === undefined ? {} : { "font-family": run.family }),
           ...(run.fontSize === undefined ? {} : { "font-size": String(run.fontSize) }),
@@ -122,5 +135,5 @@ export const SceneSvg = <M>(h: Html.H<M>, scene: Scene.Frame, id: string) => {
     viewBox: `0 0 ${scene.width} ${scene.height}`,
     role: "img",
     "aria-label": "A corte frame, drawn live",
-  }).children(h.defs.children(...defs, ...clips), content)
+  }).children(h.defs.children(...defs, ...clips, ...curves), content)
 }

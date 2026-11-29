@@ -154,7 +154,11 @@ const sceneNode = Effect.fnUntraced(function* (node: VisibleNode): Effect.fn.Ret
         styled = true
       }
       const text = runs.map((run) => run.text).join("")
-      return { kind: "text", paint: node.props["paint"], text, ...(styled ? { runs } : {}) }
+      const paint: unknown = node.props["paint"]
+      if (styled && Predicate.hasProperty(paint, "path")) {
+        return yield* treeError("A video label along a path is drawn in one style; its spans can't be")
+      }
+      return { kind: "text", paint, text, ...(styled ? { runs } : {}) }
     }
     default:
       return yield* treeError(`Unsupported video element: <${node.tag}>`)

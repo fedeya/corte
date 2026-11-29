@@ -2,7 +2,7 @@ import { Component, View } from "@effect/ui"
 import { Schema } from "effect"
 import type {
   BlendMode, Clip, EllipsePaint, Filter, ImagePaint, PathPaint, RectPaint, Run, Shadow, Stack as StackLayout, TextPaint,
-  Transform, Translation, VideoPaint,
+  TextPathPaint, Transform, Translation, VideoPaint,
 } from "../scene.ts"
 import * as Metrics from "../text/metrics.ts"
 
@@ -123,7 +123,8 @@ class Rect<Msg> extends View.ElementBuilder<Msg> {
 }
 
 class Label<Msg> extends View.ContainerBuilder<Msg> {
-  paint(paint: TextPaint): this {
+  /** How the text looks and where it runs: in lines from `x` and `y`, or along a curve when it has a `path`. */
+  paint(paint: TextPaint | TextPathPaint): this {
     return this.prop("paint", paint)
   }
 }

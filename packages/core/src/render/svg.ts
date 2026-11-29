@@ -60,11 +60,14 @@ interface Context {
 const escapeXml = (value: string): string =>
   value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;")
 
-const define = (defs: Definitions, prefix: string, body: (id: string) => string) => {
+/** Adds a definition and returns its id, for what refers to it by `#id`. */
+const identify = (defs: Definitions, prefix: string, body: (id: string) => string) => {
   const id = `${prefix}${defs.entries.length}`
   defs.entries.push(body(id))
-  return `url(#${id})`
+  return id
 }
+
+const define = (defs: Definitions, prefix: string, body: (id: string) => string) => `url(#${identify(defs, prefix, body)})`
 
 const stops = (gradient: Scene.Gradient) => gradient.stops.map(({ offset, color, opacity }) =>
   `<stop offset="${offset}" stop-color="${color}"${opacity === undefined ? "" : ` stop-opacity="${opacity}"`}/>`).join("")
@@ -298,6 +301,19 @@ const drawText = Effect.fnUntraced(function* (node: Scene.TextNode, context: Con
   return boxed ? `<g${opacity === 1 ? "" : ` opacity="${opacity}"`}>${textBox}${badges}${text}</g>` : text
 })
 
+// Text along a curve: the renderer sets each glyph on the curve, so nothing is measured here.
+const drawTextAlong = Effect.fnUntraced(function* (node: Scene.TextPathNode, context: Context) {
+  const { fonts, defs } = context
+  const { x, y, fontSize, fill, opacity = 1, anchor, letterSpacing, stroke, path } = node.paint
+  if (fontSize === 0) return ""
+  const face = yield* faceOf(fonts, node.paint.family ?? fonts.defaultFamily)
+  const curve = identify(defs, "t", (id) => `<path id="${id}" d="${escapeXml(path.d)}"/>`)
+  return `<text transform="translate(${x} ${y})" font-size="${fontSize}" fill="${paint(fill, defs)}" opacity="${opacity}"` +
+    `${faceAttributes(face)}${anchor === undefined || anchor === "start" ? "" : ` text-anchor="${anchor}"`}` +
+    `${letterSpacing === undefined ? "" : ` letter-spacing="${letterSpacing}"`}${strokeOf(stroke)} xml:space="preserve">` +
+    `<textPath xlink:href="#${curve}" startOffset="${(path.offset ?? 0) * 100}%">${escapeXml(node.text)}</textPath></text>`
+})
+
 // Bounds: the box a node covers in its parent's coordinates, for stacks.
 
 interface Bounds {
@@ -496,6 +512,18 @@ export const boundsOf = (node: Scene.Node, fonts: Metrics.Fonts): Bounds | undef
     }
     case "text": {
       if (node.paint.fontSize === 0) return undefined
+      if (Scene.isTextPath(node)) {
+        const { x, y, fontSize, path } = node.paint
+        const points = pathPoints(path.d)
+        if (points.length === 0) return undefined
+        // The curve's box, grown by a line on every side: the glyphs stand on it and lean out of it.
+        return {
+          left: x + Math.min(...points.map(([px]) => px)) - fontSize,
+          top: y + Math.min(...points.map(([, py]) => py)) - fontSize,
+          right: x + Math.max(...points.map(([px]) => px)) + fontSize,
+          bottom: y + Math.max(...points.map(([, py]) => py)) + fontSize,
+        }
+      }
       const { bounds } = layoutText(node, fonts)
       const pad = paddingOf(node.paint.box)
       const extra = node.paint.box === undefined ? { x: 0, y: 0 } : pad
@@ -638,7 +666,7 @@ const draw = Effect.fnUntraced(function* (node: Scene.Node, context: Context): E
     case "path":
       return `<path d="${escapeXml(node.paint.d)}"${shape(node.paint, defs)}/>`
     case "text":
-      return yield* drawText(node, context)
+      return Scene.isTextPath(node) ? yield* drawTextAlong(node, context) : yield* drawText(node, context)
     case "image":
     case "video": {
       const { asset, x, y, width, height, opacity, fit, sampling } = node.paint

@@ -162,19 +162,27 @@ export const TextBox = Schema.Struct({
 })
 export type TextBox = typeof TextBox.Type
 
-export const TextPaint = Schema.Struct({
-  x: Schema.Finite,
-  /** The first line's baseline. */
-  y: Schema.Finite,
+// What text looks like, wherever it runs: in lines, or along a curve.
+const glyphs = {
   fontSize: Length,
   fill: Fill,
   opacity: Schema.optionalKey(Unit),
   /** A font key declared in the composition assets. Text without one uses the default font. */
   family: Schema.optionalKey(Schema.NonEmptyString),
-  /** Which point of each line sits at `x`. Defaults to `start`. */
+  /** Which point of the text sits at its place: at `x` on each line, or at `offset` along a curve. Defaults to `start`. */
   anchor: Schema.optionalKey(Schema.Literals(["start", "middle", "end"])),
   /** Extra space after every character, in pixels: tracked-out titles and labels. */
   letterSpacing: Schema.optionalKey(Schema.Finite),
+  /** An outline around the glyphs. */
+  stroke: Schema.optionalKey(Stroke),
+}
+
+/** Text in lines from (`x`, `y`): wrapped, boxed and laid out from the declared fonts' metrics. */
+export const TextPaint = Schema.Struct({
+  x: Schema.Finite,
+  /** The first line's baseline. */
+  y: Schema.Finite,
+  ...glyphs,
   /** Distance between baselines as a multiple of `fontSize`, for text on several lines. Defaults to 1.2. */
   lineHeight: Schema.optionalKey(Positive),
   /** Wraps the text at spaces into lines no wider than this, measured with the declared fonts. */
@@ -184,12 +192,36 @@ export const TextPaint = Schema.Struct({
    * grows upward from `y`, as a subtitle does from the bottom of the frame.
    */
   baseline: Schema.optionalKey(Schema.Literals(["first", "last"])),
-  /** An outline around the glyphs. */
-  stroke: Schema.optionalKey(Stroke),
   /** A background sized to the text, such as a caption pill or a badge. */
   box: Schema.optionalKey(TextBox),
 })
 export type TextPaint = typeof TextPaint.Type
+
+/** A curve for text to run along: SVG path data, in the text's coordinates moved by its `x` and `y`. */
+export const TextPath = Schema.Struct({
+  d: PathData,
+  /**
+   * Where along the curve the text's `anchor` sits, as a share of the curve's length: 0, the
+   * default, is its start and 1 its end. Animated, the text slides along the curve; what runs
+   * past either end isn't drawn.
+   */
+  offset: Schema.optionalKey(Schema.Finite),
+})
+export type TextPath = typeof TextPath.Type
+
+/**
+ * Text along a curve, in one line and one style: an arched title, a name that follows a road. It
+ * runs the way the curve is drawn, so reversing the path sets it on the curve's other side.
+ */
+export const TextPathPaint = Schema.Struct({
+  /** Moves the curve across. */
+  x: Schema.Finite,
+  /** Moves the curve down. */
+  y: Schema.Finite,
+  ...glyphs,
+  path: TextPath,
+})
+export type TextPathPaint = typeof TextPathPaint.Type
 
 /** A stretch of text with its own fill, family, size, opacity or box. */
 export const Run = Schema.Struct({
@@ -372,6 +404,12 @@ const Text = Schema.Struct({
   text: PlainText,
   runs: Schema.optionalKey(Schema.NonEmptyArray(Run)),
 })
+/** Text along a curve: its paint has a `path`, and it has no runs. */
+const TextAlong = Schema.Struct({
+  kind: Schema.Literal("text"),
+  paint: TextPathPaint,
+  text: PlainText,
+})
 const Image = Schema.Struct({ kind: Schema.Literal("image"), paint: ImagePaint })
 const VideoClip = Schema.Struct({ kind: Schema.Literal("video"), paint: VideoPaint })
 
@@ -391,11 +429,17 @@ interface Group<Child> {
   readonly children: ReadonlyArray<Child>
 }
 
-type Leaf = typeof Rect | typeof Ellipse | typeof Path | typeof Text | typeof Image | typeof VideoClip
+type Leaf = typeof Rect | typeof Ellipse | typeof Path | typeof Text | typeof TextAlong | typeof Image | typeof VideoClip
 export type Node = Group<Node> | Leaf["Type"]
 type EncodedNode = Group<EncodedNode> | Leaf["Encoded"]
 export type GroupNode = Group<Node>
+/** Text in lines. */
 export type TextNode = typeof Text.Type
+/** Text along a curve. */
+export type TextPathNode = typeof TextAlong.Type
+
+/** Whether a text node runs along a curve rather than in lines. */
+export const isTextPath = (node: TextNode | TextPathNode): node is TextPathNode => "path" in node.paint
 
 const Child = Schema.suspend((): Schema.Codec<Node, EncodedNode> => Node)
 const Group = Schema.Struct({
@@ -419,7 +463,7 @@ const Group = Schema.Struct({
   layer: Schema.optionalKey(Layer),
   children: Schema.Array(Child),
 })
-const Node = Schema.Union([Group, Rect, Ellipse, Path, Text, Image, VideoClip])
+const Node = Schema.Union([Group, Rect, Ellipse, Path, Text, TextAlong, Image, VideoClip])
 
 export const Viewport = Schema.Struct({ width: Dimension, height: Dimension })
 export type Viewport = typeof Viewport.Type
@@ -446,7 +490,12 @@ export const ellipse = (paint: EllipsePaint): typeof Ellipse.Type => ({ kind: "e
 
 export const path = (paint: PathPaint): typeof Path.Type => ({ kind: "path", paint })
 
-export const text = (paint: TextPaint, text: string): typeof Text.Type => ({ kind: "text", paint, text })
+/** Text in lines, or along a curve when its paint has a `path`. */
+export function text(paint: TextPaint, text: string): TextNode
+export function text(paint: TextPathPaint, text: string): TextPathNode
+export function text(paint: TextPaint | TextPathPaint, text: string): TextNode | TextPathNode {
+  return "path" in paint ? { kind: "text", paint, text } : { kind: "text", paint, text }
+}
 
 export const image = (paint: ImagePaint): typeof Image.Type => ({ kind: "image", paint })
 

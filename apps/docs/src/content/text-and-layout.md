@@ -66,6 +66,20 @@ h.label.paint({ x: 960, y: 1006, fontSize: 46, fill: "#FFFAED", anchor: "middle"
 )
 ```
 
+## Along a curve
+
+A label with a `path` runs along a curve instead of in lines: an arched title, a name that follows a road. The curve is SVG path data, moved by the label's `x` and `y`, and `offset` says where along it the text's `anchor` sits, as a share of its length. With `anchor: "middle"` and an `offset` of 0.5, the text is centered on the curve:
+
+```ts
+h.label.paint({
+  x: 960, y: 560, fontSize: 170, fill: "#FFFAED", anchor: "middle",
+  stroke: { color: "#141222", width: 22, join: "round" },
+  path: { d: "M -620 0 Q 0 -260 620 0", offset: 0.5 },
+}).children("¡CORTEN!")
+```
+
+The text runs the way the curve is drawn, so reversing the path sets it on the curve's other side, hanging under an arch. Animating `offset` slides the text along the curve, and what runs past either end isn't drawn. Text on a curve is one line in one style: spans, wrapping, `lineHeight` and boxes belong to text in lines. A stack places it by the curve's box, grown by the text's size on every side. For a comic title, put copies under it, each a little lower and to the side, and slant the group with `skewX`.
+
 ## Stacks
 
 `h.stack` lays its children out one after another, from its origin, with a `gap` between them. A stack is a group, so `translateBy` places it and every group method applies. Children keep their shapes; the stack moves each one's bounds into its slot.
