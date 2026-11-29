@@ -3,7 +3,7 @@ import { Animation, Audio, Captions, Composition, Sequence, Speech, Video, Video
 import { AssetId } from "corte/Scene"
 import { inter } from "../hello-video/settings.ts"
 import { soundtrack } from "./cuts-score.ts"
-import { type Cut, type Feature, finale, fps, intro, type Line, segments, type Speaker, storm, stormCuts, video } from "./cuts-timeline.ts"
+import { type Cut, type Feature, finale, fps, intro, type Line, renderNo, segments, type Speaker, storm, stormCuts, video } from "./cuts-timeline.ts"
 
 // Every Cut: the feature reel. Each feature gets its moment and is cut off, every time by a
 // different kind of cut, since in Spanish "corte" is all of them. A capybara directs.
@@ -96,24 +96,70 @@ const hud = (h: Video.H, index: number, light: boolean, at: number): Video.Conte
   )
 }
 
-// 1. Every frame is a function: the ball rolls on, and the playhead keeps dragging it back to 42.
-const scrub = (at: number) => {
-  if (at < 50) return at
-  if (at < 56) return mix(50, 42, ease((at - 50) / 6))
-  const loop = (at - 56) % 18
-  if (loop < 10) return 42 + loop * 0.6
-  if (loop < 14) return mix(48, 42, ease((loop - 10) / 4))
-  return 42
+/**
+ * The browser, who wants into this film and keeps trying: a window with a face. It can come in
+ * disguise, a mustache and glasses, or with a snorkel.
+ */
+const browser = (h: Video.H, x: number, y: number, options: {
+  readonly scale?: number
+  readonly look?: { readonly x: number; readonly y: number }
+  readonly frown?: boolean
+  readonly disguise?: boolean
+  readonly snorkel?: boolean
+  readonly legs?: boolean
+} = {}): Video.Content => h.group.translateBy({ x, y }).transform({ scale: options.scale ?? 1, origin: { x: 0, y: 0 } }).children(
+  ...(options.legs === true ? [
+    h.rect.paint({ x: -40, y: 160, width: 8, height: 200, fill: ink }),
+    h.rect.paint({ x: 32, y: 160, width: 8, height: 200, fill: ink }),
+  ] : []),
+  h.rect.paint({ x: -220, y: -160, width: 440, height: 320, radius: 22, fill: "#FFFFFF", stroke: { color: ink, width: 6 } }),
+  h.rect.paint({ x: -220, y: -160, width: 440, height: 56, radius: 22, fill: "#D9D4C7" }),
+  ...[red, solar, "#3FCB6B"].map((fill, index) => h.ellipse.paint({ cx: -188 + index * 30, cy: -132, rx: 10, ry: 10, fill })),
+  h.label.paint({ x: -90, y: -122, fontSize: 22, fill: ink, family: mono, box: { fill: "#FFFFFF", padding: { x: 12, y: 4 }, radius: 999 } })
+    .children("localhost:3000"),
+  ...eyes(h, 0, 0, 26, options.look ?? { x: -0.8, y: 0 }),
+  h.path.paint({ d: options.frown === true ? "M -40 90 Q 0 64 40 90" : "M -40 70 Q 0 96 40 70", stroke: { color: ink, width: 6, cap: "round" } }),
+  ...(options.disguise === true ? [
+    // Not a browser. Definitely.
+    h.ellipse.paint({ cx: -33, cy: 0, rx: 36, ry: 36, fill: tint(white, 0), stroke: { color: ink, width: 7 } }),
+    h.ellipse.paint({ cx: 33, cy: 0, rx: 36, ry: 36, fill: tint(white, 0), stroke: { color: ink, width: 7 } }),
+    h.path.paint({ d: "M -70 52 Q -35 30 0 50 Q 35 30 70 52 Q 40 74 0 60 Q -40 74 -70 52 Z", fill: "#3B2414" }),
+  ] : []),
+  ...(options.snorkel === true ? [
+    h.path.paint({ d: "M 150 -40 L 150 -200 Q 150 -230 180 -230", stroke: { color: orange, width: 18, cap: "round" } }),
+    h.rect.paint({ x: -100, y: -40, width: 200, height: 70, radius: 35, fill: tint(sky, 0.5), stroke: { color: ink, width: 6 } }),
+  ] : []),
+)
+
+// 1. Every frame is a function: the ball tries three times to get past frame 42, and the third
+// time the playhead throws it all the way back to frame 0.
+const leap = { crouch: 120, jump: 126, slam: 146 }
+const ballAt = (at: number): { readonly frame: number; readonly x: number; readonly y: number } => {
+  const place = (frame: number, lift = 0) => ({ frame, x: 280 + 26 * frame, y: 560 - 34 * Math.abs(Math.sin(frame * 0.32)) - lift })
+  if (at < 50) return place(at)
+  if (at < 56) return place(mix(50, 42, ease((at - 50) / 6)))
+  if (at < 64) return place(42)
+  // A run-up, a sprint, and dragged back again.
+  if (at < 72) return place(mix(42, 37, ease((at - 64) / 8)))
+  if (at < 84) return place(mix(37, 55, easeIn((at - 72) / 12)))
+  if (at < 90) return place(mix(55, 42, ease((at - 84) / 6)))
+  if (at < leap.jump) return place(42, at >= leap.crouch ? -10 * bump((at - leap.crouch) / 6) : 0)
+  // Off the line altogether, out through the top right of the frame.
+  if (at < leap.slam) {
+    const flight = (at - leap.jump) / (leap.slam - leap.jump)
+    return { frame: 42 + 40 * flight, x: 1372 + 800 * flight, y: 560 - 1100 * flight + 520 * flight * flight }
+  }
+  return place(0)
 }
 
 const frames = (h: Video.H, at: number): Video.Content => {
-  const shown = scrub(at)
-  const loop = at < 56 ? -1 : (at - 56) % 18
-  const dragged = loop >= 10 && loop < 14
-  const x = 280 + 26 * shown
-  const y = 560 - 34 * Math.abs(Math.sin(shown * 0.32))
+  const ball = ballAt(at)
+  const dragged = (at >= 50 && at < 56) || (at >= 84 && at < 90)
+  const slammed = at >= leap.slam
   const tick = (frame: number) => 160 + frame * (1600 / 60)
-  const arrived = loop >= 14 ? ease((loop - 14) / 4) : 0
+  const playhead = Math.min(60, slammed ? 0 : ball.frame)
+  const renders = at < 56 ? 1 : at < 90 ? 2 : 3
+  const bonk = slammed ? bump((at - leap.slam) / 12) : 0
   return h.group(
     solid(h, night),
     h.group.opacity(0.07).children(
@@ -127,36 +173,49 @@ const frames = (h: Video.H, at: number): Video.Content => {
       h.span.paint({ fill: lilac }).children("view"), ": (h, { ", h.span.paint({ fill: lime }).children("frame"), " }) =>\n",
       "  h.ellipse.paint({ cx: ", h.span.paint({ fill: solar }).children("280 + 26"), " * ", h.span.paint({ fill: lime }).children("frame"), " })",
     ),
-    h.label.paint({ x: 1290, y: 244, fontSize: 32, fill: muted, family: mono })
-      .children("// frame = ", h.span.paint({ fill: lime }).children(String(Math.round(shown)))),
+    h.label.paint({ x: 1290, y: 244, fontSize: 32, fill: muted, family: mono }).children(
+      "// frame = ", h.span.paint({ fill: slammed ? red : lime }).children(String(Math.round(playhead))),
+      ...(slammed ? [h.span.paint({ fill: muted }).children("  (sorry)")] : []),
+    ),
     ...(dragged ? [0.5, 0.3, 0.15].map((opacity, index) =>
-      h.ellipse.paint({ cx: x + (index + 1) * 46, cy: y, rx: 90, ry: 90, fill: lime, opacity })) : []),
-    ...(arrived > 0 ? [h.ellipse.paint({ cx: x, cy: y, rx: 90 + 70 * arrived, ry: 90 + 70 * arrived, stroke: { color: lime, width: 6 }, opacity: 1 - arrived })] : []),
-    h.ellipse.paint({ cx: x, cy: y, rx: 90, ry: 90, fill: lime }),
-    h.ellipse.paint({ cx: x - 34, cy: y - 42, rx: 22, ry: 14, fill: "#FFFFFF", opacity: 0.6 }),
-    ...eyes(h, x + 8, y - 12, 18, { x: dragged ? -1 : 1, y: at >= 80 ? -0.6 : 0 }),
-    ...(at >= 64 ? [h.label.paint({
-      x: 1372, y: 770, fontSize: 30, fill: white, family: mono, anchor: "middle", opacity: ease((at - 64) / 8),
+      h.ellipse.paint({ cx: ball.x + (index + 1) * 46, cy: ball.y, rx: 90, ry: 90, fill: lime, opacity })) : []),
+    h.group.transform({ rotation: slammed ? 0 : (at - leap.jump) * 18 * (at >= leap.jump ? 1 : 0), origin: { x: ball.x, y: ball.y } }).children(
+      h.ellipse.paint({ cx: ball.x, cy: ball.y, rx: 90 * (1 + 0.2 * bonk), ry: 90 * (1 - 0.2 * bonk), fill: lime }),
+      h.ellipse.paint({ cx: ball.x - 34, cy: ball.y - 42, rx: 22, ry: 14, fill: "#FFFFFF", opacity: 0.6 }),
+      ...(slammed
+        // Dizzy: its eyes are crosses.
+        ? [-1, 1].map((side) => h.path.paint({
+          d: `M ${ball.x + side * 30 - 14} ${ball.y - 26} L ${ball.x + side * 30 + 14} ${ball.y + 2} M ${ball.x + side * 30 + 14} ${ball.y - 26} L ${ball.x + side * 30 - 14} ${ball.y + 2}`,
+          stroke: { color: ink, width: 7, cap: "round" },
+        }))
+        : eyes(h, ball.x + 8, ball.y - 12, 18, { x: dragged ? -1 : 1, y: at >= 74 && at < leap.crouch ? -0.6 : 0 })),
+    ),
+    ...(bonk > 0 ? [h.path.paint({ d: star(ball.x + 70, ball.y - 110, 60 * bonk), fill: solar })] : []),
+    ...(at >= 56 ? [h.label.paint({
+      x: 1372, y: 770, fontSize: 30, fill: white, family: mono, anchor: "middle", opacity: ease((at - 56) / 8),
       box: { fill: "#1E1A33", stroke: { color: lime, width: 3 }, padding: { x: 18, y: 10 }, radius: 12 },
-    }).children("frame 42 → the same picture, every time")] : []),
+    }).children(`frame 42 → the same picture, ${renders} times`)] : []),
     h.rect.paint({ x: 160, y: 880, width: 1600, height: 4, fill: muted }),
     ...Array.from({ length: 13 }, (_, index) => h.group(
       h.rect.paint({ x: tick(index * 5) - 1, y: 868, width: 3, height: index % 2 === 0 ? 28 : 16, fill: muted }),
       ...(index % 2 === 0 ? [h.label.paint({ x: tick(index * 5), y: 930, fontSize: 22, fill: muted, family: mono, anchor: "middle" }).children(String(index * 5))] : []),
     )),
     h.label.paint({ x: tick(42), y: 852, fontSize: 24, fill: lime, family: mono, anchor: "middle" }).children("42"),
-    h.rect.paint({ x: tick(shown) - 2, y: 860, width: 5, height: 48, fill: orange }),
-    h.path.paint({ d: `M ${tick(shown) - 14} 848 L ${tick(shown) + 14} 848 L ${tick(shown)} 866 Z`, fill: orange }),
+    h.rect.paint({ x: tick(playhead) - 2, y: 860, width: 5, height: 48, fill: slammed ? red : orange }),
+    h.path.paint({ d: `M ${tick(playhead) - 14} 848 L ${tick(playhead) + 14} 848 L ${tick(playhead)} 866 Z`, fill: slammed ? red : orange }),
   )
 }
 
-// 2. Text and layout: the walls close in, and the text wraps to whatever room is left.
+// 2. Text and layout: the walls close in, the text wraps to whatever room is left, and when there
+// is none, it squirts out of the top like toothpaste.
+const squeezed = "Textlaidoutfromthefont'sownmetrics"
 const text = (h: Video.H, at: number): Video.Content => {
-  const squeeze = easeInOut((at - 20) / 126)
-  const shake = at > 20 && at < 146 ? Math.sin(at * 2.3) * 3 : 0
-  const left = mix(100, 645, squeeze) + shake
-  const right = mix(1820, 1275, squeeze) - shake
+  const squeeze = easeInOut((at - 20) / 130)
+  const shake = at > 20 && at < 150 ? Math.sin(at * 2.3) * (3 + 6 * squeeze) : 0
+  const left = mix(100, 930, squeeze) + shake
+  const right = mix(1820, 990, squeeze) - shake
   const maxWidth = right - left - 110
+  const squirting = at >= 138
   const wall = (from: number, to: number, edge: number) => h.group(
     h.rect.paint({ x: from, y: 0, width: to - from, height, fill: "#3A3846" }),
     h.group.clip({ x: edge - 22, y: 0, width: 44, height }).children(
@@ -169,18 +228,30 @@ const text = (h: Video.H, at: number): Video.Content => {
   )
   return h.group(
     solid(h, paper),
-    h.label.paint({
-      x: width / 2, y: 320, fontSize: 64, fill: ink, anchor: "middle", maxWidth, lineHeight: 1.1,
+    ...(squirting ? [] : [h.label.paint({
+      x: width / 2, y: 320, fontSize: 64, fill: ink, anchor: "middle", maxWidth: Math.max(40, maxWidth), lineHeight: 1.1,
       box: { fill: white, stroke: { color: ink, width: 4 }, padding: { x: 36, y: 28 }, radius: 22 },
-    }).children("Text laid out from the font's own metrics wraps to whatever room it gets."),
+    }).children("Text laid out from the font's own metrics wraps to whatever room it gets.")]),
     wall(-40, left, left),
     wall(right, width + 40, right),
+    // The letters, out through the top and up over the walls, then down where they may.
+    ...(squirting ? Array.from(squeezed).flatMap((letter, index) => {
+      const age = at - 138 - index * 0.7
+      if (age <= 0) return []
+      const x = 960 + (dice(index, 21) - 0.5) * 34 * age
+      const y = 280 - (26 + dice(index, 22) * 18) * age + 0.9 * age * age
+      return [h.group.transform({ rotation: (dice(index, 23) - 0.5) * 40 * age, origin: { x, y } })
+        .shadow({ x: 0, y: 6, blur: 6, color: "#000000", opacity: 0.6 }).children(
+          h.label.paint({ x, y, fontSize: 84, fill: white, anchor: "middle" }).children(letter),
+        )]
+    }) : []),
     h.label.paint({ x: width / 2, y: 168, fontSize: 34, fill: ink, family: mono, anchor: "middle", box: { fill: white, padding: { x: 16, y: 8 }, radius: 10 } })
       .children("maxWidth: ", h.span.paint({ fill: red }).children(String(Math.round(maxWidth)))),
   )
 }
 
-// 3. Effects: a gray button gets the full makeover, one effect a beat.
+// 3. Effects: the gray button gets its makeover, one effect a beat, and then nobody stops: a
+// rainbow, more saturation, shadows stacked on shadows, sparkles everywhere, BUY NOW.
 const effects = (h: Video.H, at: number): Video.Content => {
   const card = { x: 510, y: 300, width: 900, height: 420, radius: 44 }
   const gradient = ease((at - 12) / 14)
@@ -189,10 +260,20 @@ const effects = (h: Video.H, at: number): Video.Content => {
   const glow = clamp((at - 58) / 34)
   const dash = ease((at - 70) / 10)
   const shine = clamp((at - 86) / 18)
-  const after = at >= 104
+  const after = at >= 100
+  const more = clamp((at - 106) / 60)
+  const wobble = at >= 140 ? Math.sin(at * 0.7) * 4 * more : 0
+  const label = at < 136 ? "Button" : at < 150 ? "BUTTON™" : "!!! BUY NOW !!!"
   const lifted = shadow > 0.01 ? h.group.shadow({ x: 0, y: 46 * shadow, blur: 54 * shadow, color: "#000000", opacity: 0.65 * shadow }) : h.group
   const sparkle = (x: number, y: number, size: number, delay: number) =>
     h.path.paint({ d: star(x, y, size * back((at - delay) / 8)), fill: white, opacity: clamp((at - delay) / 3) })
+  const button = (fill: Parameters<typeof h.rect.paint>[0]["fill"]) => h.rect.paint({ ...card, fill })
+  const rainbow = h.rect.paint({
+    ...card,
+    fill: { kind: "linear", from: { x: card.x, y: card.y }, to: { x: card.x + card.width, y: card.y + card.height }, stops: [
+      { offset: 0, color: orange }, { offset: 0.5, color: pink }, { offset: 1, color: violet },
+    ] },
+  })
   return h.group(
     h.rect.paint({
       x: 0, y: 0, width, height,
@@ -203,47 +284,55 @@ const effects = (h: Video.H, at: number): Video.Content => {
         cx: 960 + 700 * Math.cos(index * 1.1 + at / 40), cy: 520 + 330 * Math.sin(index * 1.7 + at / 50), rx: 110, ry: 110, fill, opacity: 0.8,
       })),
     ),
-    lifted.children(
-      h.rect.paint({ ...card, fill: "#B9B6C4" }),
-      h.group.clip({ x: card.x, y: card.y, width: Math.max(1, card.width * gradient), height: card.height, radius: card.radius }).children(
-        h.rect.paint({
-          ...card,
-          fill: { kind: "linear", from: { x: card.x, y: card.y }, to: { x: card.x + card.width, y: card.y + card.height }, stops: [
-            { offset: 0, color: orange }, { offset: 0.5, color: pink }, { offset: 1, color: violet },
+    // Everything from here turns round the color wheel, ever more vivid.
+    h.group.hueRotate((at - 106) * 14 * (more > 0 ? 1 : 0)).saturate(1 + 1.6 * more)
+      .transform({ rotation: wobble, origin: { x: 960, y: 510 } }).children(
+        // A stack of shadows, like a word on a 2003 poster.
+        ...Array.from({ length: Math.floor(9 * clamp((at - 116) / 20)) }, (_, layer) =>
+          h.group.translateBy({ x: (9 - layer) * 9, y: (9 - layer) * 9 }).opacity(0.8).children(button([lime, solar, orange, pink, violet][layer % 5] ?? lime))),
+        lifted.children(
+          button("#B9B6C4"),
+          h.group.clip({ x: card.x, y: card.y, width: Math.max(1, card.width * gradient), height: card.height, radius: card.radius }).children(rainbow),
+          h.label.paint({ x: width / 2, y: 556, fontSize: label.length > 8 ? 96 : 130, fill: gradient > 0.6 ? white : "#7C7889", anchor: "middle", letterSpacing: at >= 150 ? 6 : 0 })
+            .children(label),
+        ),
+        h.group.blend("screen").opacity(bump(glow)).children(h.ellipse.paint({
+          cx: mix(300, 1650, glow), cy: 420, rx: 460, ry: 320,
+          fill: { kind: "radial", center: { x: mix(300, 1650, glow), y: 420 }, radius: 460, radiusY: 320, stops: [
+            { offset: 0, color: solar, opacity: 0.9 }, { offset: 1, color: solar, opacity: 0 },
           ] },
+        })),
+        h.rect.paint({
+          x: card.x - 24, y: card.y - 24, width: card.width + 48, height: card.height + 48, radius: card.radius + 22,
+          fill: tint(white, 0), stroke: { color: lime, width: 6, dash: [26, 18], dashOffset: -at * 3 }, opacity: dash,
         }),
+        h.group(
+          h.mask(button("#FFFFFF")),
+          h.path.paint({
+            d: `M ${mix(260, 1700, shine)} 260 L ${mix(260, 1700, shine) + 120} 260 L ${mix(260, 1700, shine) - 60} 760 L ${mix(260, 1700, shine) - 180} 760 Z`,
+            fill: white, opacity: 0.55 * bump(shine),
+          }),
+        ),
       ),
-      h.label.paint({ x: width / 2, y: 556, fontSize: 130, fill: gradient > 0.6 ? white : "#7C7889", anchor: "middle" }).children("Button"),
-    ),
-    h.group.blend("screen").opacity(bump(glow)).children(h.ellipse.paint({
-      cx: mix(300, 1650, glow), cy: 420, rx: 460, ry: 320,
-      fill: { kind: "radial", center: { x: mix(300, 1650, glow), y: 420 }, radius: 460, radiusY: 320, stops: [
-        { offset: 0, color: solar, opacity: 0.9 }, { offset: 1, color: solar, opacity: 0 },
-      ] },
-    })),
-    h.rect.paint({
-      x: card.x - 24, y: card.y - 24, width: card.width + 48, height: card.height + 48, radius: card.radius + 22,
-      fill: tint(white, 0), stroke: { color: lime, width: 6, dash: [26, 18], dashOffset: -at * 3 }, opacity: dash,
-    }),
-    h.group(
-      h.mask(h.rect.paint({ ...card, fill: "#FFFFFF" })),
-      h.path.paint({
-        d: `M ${mix(260, 1700, shine)} 260 L ${mix(260, 1700, shine) + 120} 260 L ${mix(260, 1700, shine) - 60} 760 L ${mix(260, 1700, shine) - 180} 760 Z`,
-        fill: white, opacity: 0.55 * bump(shine),
-      }),
-    ),
     h.label.paint({ x: card.x, y: card.y - 46, fontSize: 30, fill: after ? lime : muted, family: mono, letterSpacing: 6 })
-      .children(after ? "AFTER" : "BEFORE"),
-    ...(after ? [sparkle(card.x - 30, card.y + 40, 46, 104), sparkle(card.x + card.width + 20, card.y + 60, 36, 107),
-      sparkle(card.x + card.width - 60, card.y + card.height + 30, 52, 110), sparkle(card.x + 80, card.y + card.height + 10, 30, 113)] : []),
+      .children(at >= 116 ? "AFTER AFTER AFTER" : after ? "AFTER" : "BEFORE"),
+    ...(after ? [sparkle(card.x - 30, card.y + 40, 46, 100), sparkle(card.x + card.width + 20, card.y + 60, 36, 103),
+      sparkle(card.x + card.width - 60, card.y + card.height + 30, 52, 106), sparkle(card.x + 80, card.y + card.height + 10, 30, 109)] : []),
+    // And then sparkles everywhere.
+    ...Array.from({ length: 34 }, (_, index) => {
+      const delay = 126 + index * 1.3
+      return at < delay ? [] : [sparkle(120 + dice(index, 31) * 1680, 120 + dice(index, 32) * 760, 18 + dice(index, 33) * 40, delay)]
+    }).flat(),
+    ...(at >= 144 ? [burst(h, "NEW!", 1460, 300, 0.32 * back((at - 144) / 8), 12)] : []),
     chips(h, 846, [
       ["gradients", orange, (at - 12) / 6], [".shadow()", white, (at - 28) / 6], [".blur()", lilac, (at - 44) / 6],
-      [".blend(\"screen\")", solar, (at - 58) / 6], ["dash", lime, (at - 70) / 6], ["h.mask", pink, (at - 86) / 6],
+      [".blend()", solar, (at - 58) / 6], ["dash", lime, (at - 70) / 6], ["h.mask", pink, (at - 86) / 6],
+      [".hueRotate()", sky, (at - 106) / 6], [".saturate(2.6)", red, (at - 116) / 6],
     ]),
   )
 }
 
-// 4. Animation: three racers, three curves, and a spring that can't stop at the line.
+// 4. Animation: three racers, three curves, and a spring that can't stop at the line, or at all.
 const motion = (h: Video.H, at: number): Video.Content => {
   const start = 270
   const finish = 1480
@@ -253,35 +342,45 @@ const motion = (h: Video.H, at: number): Video.Content => {
     { name: "easeInOut", color: lilac, progress: easeInOut((at - go) / 46) },
     { name: "spring", color: orange, progress: spring(at, go, 4) },
   ]
+  // Past its overshoot the spring keeps swinging, wider every time, across the screen and round.
+  const loose = at >= 96 ? (at - 96) : 0
+  const swing = loose > 0 ? Math.sin(loose * 0.34) * 260 * (1 + loose / 14) : 0
   const countdown = at < 10 ? "" : at < 18 ? "3" : at < 26 ? "2" : at < go ? "1" : at < go + 14 ? "GO!" : ""
-  const typed = "AND THE SPRING OVERSHOOTS!".slice(0, Math.max(0, Math.floor((at - 98) * 1.1)))
+  const call = at < 130 ? "AND THE SPRING OVERSHOOTS!" : "IT'S STILL GOING!!"
+  const typed = call.slice(0, Math.max(0, Math.floor((at - (at < 130 ? 86 : 130)) * 1.2)))
   const flag = Animation.interpolate(at % 24, [[0, -14], [12, 14], [24, -14]], "easeInOut")
+  // The crowd does the wave, bigger every time round, until heads leave for the sky.
+  const wave = (column: number) => {
+    const elapsed = at - 60 - column * 0.9
+    if (elapsed < 0) return 0
+    const round = Math.floor(elapsed / 34)
+    const height = [36, 70, 140, 1400][Math.min(round, 3)] ?? 1400
+    return height * (round >= 3 ? easeIn((elapsed - 102) / 20) : bump((elapsed % 34) / 12))
+  }
   return h.group(
     solid(h, lime),
-    ...[0, 1, 2].flatMap((row) => Array.from({ length: 36 }, (_, column) => {
-      const wave = bump((at - 60 - column * 0.9) / 10)
-      return h.ellipse.paint({
-        cx: 140 + column * 47 + (row % 2) * 23, cy: 118 + row * 40 - 36 * wave, rx: 16, ry: 16,
-        fill: [ink, violet, orange, pink, blue][(column + row * 2) % 5] ?? ink,
-      })
-    })),
+    ...[0, 1, 2].flatMap((row) => Array.from({ length: 36 }, (_, column) => h.ellipse.paint({
+      cx: 140 + column * 47 + (row % 2) * 23, cy: 118 + row * 40 - wave(column), rx: 16, ry: 16,
+      fill: [ink, violet, orange, pink, blue][(column + row * 2) % 5] ?? ink,
+    }))),
     h.rect.paint({ x: 0, y: 380, width, height: 440, fill: "#2B2740" }),
     ...[0, 1].map((index) => h.rect.paint({ x: 0, y: 526 + index * 140, width, height: 4, fill: white, opacity: 0.3 })),
     h.rect.paint({ x: start - 3, y: 380, width: 6, height: 440, fill: white }),
-    ...Array.from({ length: 22 }, (_, index) => h.rect.paint({
-      x: finish + (index % 2) * 20, y: 380 + index * 20, width: 20, height: 20, fill: "#FFFFFF",
-    })),
+    ...Array.from({ length: 22 }, (_, index) => h.rect.paint({ x: finish + (index % 2) * 20, y: 380 + index * 20, width: 20, height: 20, fill: "#FFFFFF" })),
     h.rect.paint({ x: finish + 18, y: 250, width: 6, height: 130, fill: ink }),
     h.group.transform({ rotation: flag, origin: { x: finish + 24, y: 256 } }).children(
       h.path.paint({ d: `M ${finish + 24} 252 L ${finish + 130} 274 L ${finish + 24} 300 Z`, fill: red }),
     ),
     ...lanes.flatMap((lane, index) => {
       const y = 456 + index * 140
-      const x = mix(start + 60, finish - 10, lane.progress)
+      const spun = index === 2 && loose > 0
+      const raw = spun ? finish - 10 + swing : mix(start + 60, finish - 10, lane.progress)
+      // Off one side, back in on the other.
+      const x = spun ? ((raw + 200) % 2320 + 2320) % 2320 - 200 : raw
       const over = Math.max(0, x - finish + 10)
       return [
         h.label.paint({ x: 40, y: y + 12, fontSize: 28, fill: white, family: mono, opacity: 0.85 }).children(lane.name),
-        h.group.transform({ rotation: over / 6, origin: { x, y } }).children(
+        h.group.transform({ rotation: spun ? loose * 23 : over / 6, origin: { x, y } }).children(
           h.rect.paint({ x: x - 50, y: y - 50, width: 100, height: 100, radius: 22, fill: lane.color, stroke: { color: ink, width: 4 } }),
           ...eyes(h, x + 4, y - 10, 13, { x: over > 4 ? -1 : 1, y: 0 }),
         ),
@@ -297,16 +396,22 @@ const motion = (h: Video.H, at: number): Video.Content => {
   )
 }
 
-// 5. Images and video: a television playing our last trailer, which has a television in it.
+// 5. Images and video: a television playing our last trailer, with a television in it, which has
+// one in it too: and the camera goes in, all the way down.
+const nested = { scale: 0.36, x: 44 + 540 - 760 * 0.36 - 22, y: 44 + 410 - 580 * 0.36 - 22 }
+// The point every level shrinks toward: zooming on it turns one television into the next.
+const vanishing = { x: 580 + nested.x / (1 - nested.scale), y: 190 + nested.y / (1 - nested.scale) }
+
 const television = (h: Video.H, depth: number, at: number): Video.Content => h.group(
   h.rect.paint({ x: 90, y: 560, width: 40, height: 70, fill: ink }),
   h.rect.paint({ x: 630, y: 560, width: 40, height: 70, fill: ink }),
   h.rect.paint({ x: 0, y: 0, width: 760, height: 580, radius: 50, fill: solar, stroke: { color: ink, width: 8 } }),
   h.group.clip({ x: 44, y: 44, width: 540, height: 410, radius: 34 }).children(
     h.rect.paint({ x: 44, y: 44, width: 540, height: 410, fill: night }),
-    h.video.paint({ asset: asset.dailies, x: 44, y: 44, width: 540, height: 410, time: ((at + depth * 37) / fps) % 5, fit: "cover" }),
-    ...(depth > 0 ? [h.group.translateBy({ x: 44 + 540 - 760 * 0.36 - 22, y: 44 + 410 - 580 * 0.36 - 22 })
-      .transform({ scale: 0.36, origin: { x: 0, y: 0 } }).children(television(h, depth - 1, at))] : []),
+    // Every level plays the same moment, so going one level in looks like where it started.
+    h.video.paint({ asset: asset.dailies, x: 44, y: 44, width: 540, height: 410, time: (at / fps) % 5, fit: "cover" }),
+    ...(depth > 0 ? [h.group.translateBy({ x: nested.x, y: nested.y })
+      .transform({ scale: nested.scale, origin: { x: 0, y: 0 } }).children(television(h, depth - 1, at))] : []),
   ),
   h.rect.paint({ x: 44, y: 44, width: 540, height: 410, radius: 34, fill: tint(white, 0), stroke: { color: ink, width: 6 } }),
   h.ellipse.paint({ cx: 672, cy: 150, rx: 40, ry: 40, fill: ink }),
@@ -318,132 +423,182 @@ const polaroids = [
   { image: asset.orbita, name: "orbita.png", x: 110, y: 150, rotation: -8 },
   { image: asset.terminal, name: "terminal.png", x: 140, y: 560, rotation: 7 },
   { image: asset.rupture, name: "rupture.png", x: 1470, y: 130, rotation: 6 },
-  { image: asset.piloto, name: "piloto.png", x: 1500, y: 540, rotation: -6 },
+  // Not every picture is ours: the browser got itself into one.
+  { image: undefined, name: "not-a-browser.png", x: 1500, y: 540, rotation: -6 },
 ] as const
 
-const media = (h: Video.H, at: number): Video.Content => h.group(
-  h.rect.paint({
-    x: 0, y: 0, width, height,
-    fill: { kind: "radial", center: { x: 960, y: 500 }, radius: 1200, radiusY: 800, stops: [{ offset: 0, color: "#2E2163" }, { offset: 1, color: night }] },
-  }),
-  h.group.translateBy({ x: 580, y: 190 }).shadow({ x: 0, y: 30, blur: 40, color: "#000000", opacity: 0.6 }).children(television(h, 3, at)),
-  ...polaroids.map((polaroid, index) => {
-    const dealt = spring(at, 8 + index * 10, 15)
-    return h.group.translateBy({ x: mix(810, polaroid.x, dealt), y: mix(1300, polaroid.y, dealt) })
-      .transform({ rotation: mix(40, polaroid.rotation, dealt), origin: { x: 150, y: 175 } })
-      .shadow({ x: 0, y: 16, blur: 18, color: "#000000", opacity: 0.55 })
-      .children(
-        h.rect.paint({ x: 0, y: 0, width: 300, height: 350, radius: 6, fill: "#FFFFFF" }),
-        h.image.paint({ asset: polaroid.image, x: 15, y: 15, width: 270, height: 270, fit: "cover" }),
-        h.label.paint({ x: 150, y: 330, fontSize: 22, fill: ink, family: mono, anchor: "middle" }).children(polaroid.name),
-      )
-  }),
-  chips(h, 904, [
-    ["h.image", lime, (at - 50) / 6], ["h.video", solar, (at - 56) / 6], ["PNG · JPEG · WebP · GIF", lilac, (at - 62) / 6], ["FFmpeg", white, (at - 68) / 6],
-  ]),
-)
+const media = (h: Video.H, at: number): Video.Content => {
+  const levels = at < 100 ? 0 : ((at - 100) / 26) ** 1.25
+  const zoom = (1 / nested.scale) ** (levels % 1)
+  const away = 1 - clamp((at - 100) / 12)
+  return h.group(
+    h.rect.paint({
+      x: 0, y: 0, width, height,
+      fill: { kind: "radial", center: { x: 960, y: 500 }, radius: 1200, radiusY: 800, stops: [{ offset: 0, color: "#2E2163" }, { offset: 1, color: night }] },
+    }),
+    h.group.transform({ scale: zoom, origin: vanishing }).children(
+      h.group.translateBy({ x: 580, y: 190 }).shadow({ x: 0, y: 30, blur: 40, color: "#000000", opacity: 0.6 }).children(television(h, 4, at)),
+    ),
+    h.group.opacity(away).children(
+      ...polaroids.map((polaroid, index) => {
+        const dealt = spring(at, 8 + index * 10, 15)
+        return h.group.translateBy({ x: mix(810, polaroid.x, dealt), y: mix(1300, polaroid.y, dealt) })
+          .transform({ rotation: mix(40, polaroid.rotation, dealt), origin: { x: 150, y: 175 } })
+          .shadow({ x: 0, y: 16, blur: 18, color: "#000000", opacity: 0.55 })
+          .children(
+            h.rect.paint({ x: 0, y: 0, width: 300, height: 350, radius: 6, fill: "#FFFFFF" }),
+            polaroid.image === undefined
+              ? h.group.clip({ x: 15, y: 15, width: 270, height: 270 }).children(
+                h.rect.paint({ x: 15, y: 15, width: 270, height: 270, fill: sky }),
+                browser(h, 150, 160, { scale: 0.5, look: { x: 0.7, y: -0.3 } }),
+              )
+              : h.image.paint({ asset: polaroid.image, x: 15, y: 15, width: 270, height: 270, fit: "cover" }),
+            h.label.paint({ x: 150, y: 330, fontSize: 20, fill: ink, family: mono, anchor: "middle" }).children(polaroid.name),
+          )
+      }),
+      chips(h, 904, [
+        ["h.image", lime, (at - 50) / 6], ["h.video", solar, (at - 56) / 6], ["PNG · JPEG · WebP · GIF", lilac, (at - 62) / 6], ["FFmpeg", white, (at - 68) / 6],
+      ]),
+    ),
+  )
+}
 
-// 6. Sound: when anyone talks, the music ducks. Literally.
+// 6. Sound: when anyone talks, the music ducks. Literally. Then the duck finds out it can do it
+// too, and does it again, and again, until the pond is everywhere.
+const quacks = [74, 102, 128] as const
 const sound = (h: Video.H, at: number): Video.Content => {
-  const talking = Math.max(during(at, 6, 65), during(at, 92, 122))
-  const level = mix(1, 0.28, talking)
+  const [first, second, third] = quacks
+  const talking = Math.max(during(at, 6, 65), during(at, first, first + 14), during(at, second, second + 14), during(at, third, third + 18))
+  const depth = at >= third ? 1.3 : at >= second ? 0.92 : 0.72
+  const level = Math.max(0, 1 - depth * talking)
   const pulse = Math.exp(-((at % 15) / 4))
   const bars = Array.from({ length: 22 }, (_, index) =>
     (80 + 300 * Math.abs(Math.sin(at * 0.19 + index * 0.83) * Math.cos(at * 0.07 + index * 0.41)) + 70 * pulse) * level)
   const under = ((bars[10] ?? 0) + (bars[11] ?? 0)) / 2
-  const quack = bump((at - 92) / 12)
-  const duckSize = 340 * (1 + 0.1 * quack)
+  const quacking = quacks.reduce((found, frame, index) => at >= frame && at < frame + 18 ? index : found, -1)
+  const quack = quacking === -1 ? 0 : bump((at - (quacks[quacking] ?? 0)) / 14)
+  const duckSize = 340 * (1 + 0.12 * quack * (quacking + 1))
   const duckTop = 780 - under - duckSize * 0.92
-  return h.group(
+  const splash = clamp((at - third - 4) / 24)
+  const flung = at >= third + 4 ? at - third - 4 : 0
+  const shake = at >= third && at < third + 20 ? 14 * (1 - (at - third) / 20) : 0
+  return h.group.translateBy({ x: Math.sin(at * 3.1) * shake, y: Math.cos(at * 2.3) * shake }).children(
     h.rect.paint({
-      x: 0, y: 0, width, height,
+      x: -40, y: -40, width: width + 80, height: height + 80,
       fill: { kind: "linear", from: { x: 0, y: 0 }, to: { x: 0, y: 1080 }, stops: [{ offset: 0, color: sky }, { offset: 1, color: "#5BB8F0" }] },
     }),
-    h.rect.paint({ x: 0, y: 780, width, height: 300, fill: blue }),
+    ...bars.map((bar, index) => h.rect.paint({ x: 300 + index * 60, y: 780 - bar, width: 40, height: bar + 12, radius: 12, fill: ink })),
+    h.image.paint({ asset: asset.duck, x: 960 - duckSize / 2, y: duckTop, width: duckSize, height: duckSize }),
+    // The browser, snorkelling in the background, hoping no one notices; the third quack sends it flying.
+    ...(at >= 16 ? [h.group.transform({ rotation: flung * 9, origin: { x: 1560, y: 760 - 30 * flung + 1.2 * flung * flung } }).children(
+      browser(h, 1560 + 22 * flung, 760 + 6 * Math.sin(at / 7) - 46 * flung + 1.6 * flung * flung, { scale: 0.32, snorkel: true, look: { x: -1, y: 0 }, frown: flung > 0 }),
+    )] : []),
+    h.rect.paint({ x: -40, y: 780, width: width + 80, height: 340, fill: blue }),
     ...Array.from({ length: 6 }, (_, index) => h.path.paint({
       d: `M ${(index * 340 + at * 3) % 2200 - 200} ${830 + (index % 3) * 60} q 40 -16 80 0 q 40 16 80 0`,
       stroke: { color: "#FFFFFF", width: 4, cap: "round" }, opacity: 0.5,
     })),
-    ...bars.map((bar, index) => h.rect.paint({ x: 300 + index * 60, y: 780 - bar, width: 40, height: bar + 12, radius: 12, fill: ink })),
-    h.image.paint({ asset: asset.duck, x: 960 - duckSize / 2, y: duckTop, width: duckSize, height: duckSize }),
-    ...(quack > 0 ? [h.group.transform({ scale: back((at - 92) / 6), origin: { x: 1240, y: duckTop + 90 } }).children(
+    ...(quack > 0 ? [h.group.transform({ scale: back((at - (quacks[quacking] ?? 0)) / 6) * (1 + 0.5 * quacking), origin: { x: 1240, y: duckTop + 90 } }).children(
       h.label.paint({ x: 1240, y: duckTop + 110, fontSize: 64, fill: ink, box: { fill: "#FFFFFF", stroke: { color: ink, width: 5 }, padding: { x: 26, y: 14 }, radius: 28 } })
-        .children("QUACK!"),
+        .children(quacking === 2 ? "QUACK!!!" : "QUACK!"),
     )] : []),
+    // The pond comes up over everything.
+    ...(splash > 0 ? [
+      h.path.paint({
+        d: `M -40 1120 L -40 ${mix(1080, 120, splash)} ` + Array.from({ length: 13 }, (_, index) =>
+          `Q ${index * 160 + 40} ${mix(1080, 120, splash) - 90 * Math.sin(index + at / 3)} ${index * 160 + 120} ${mix(1080, 120, splash)}`).join(" ") + " L 2000 1120 Z",
+        fill: tint("#3D7BFF", 0.92),
+      }),
+      ...Array.from({ length: 26 }, (_, drop) => {
+        const age = at - third - 4 - (drop % 6)
+        if (age <= 0) return []
+        const x = 960 + (dice(drop, 41) - 0.5) * 70 * age
+        const y = 780 - (30 + dice(drop, 42) * 22) * age + 1.3 * age * age
+        return [h.ellipse.paint({ cx: x, cy: y, rx: 14 + dice(drop, 43) * 16, ry: 18 + dice(drop, 44) * 20, fill: "#9FD8FF", opacity: 0.9 })]
+      }).flat(),
+    ] : []),
     h.label.paint({ x: 1560, y: 170, fontSize: 30, fill: white, family: mono, anchor: "middle", box: { fill: ink, padding: { x: 18, y: 10 }, radius: 12 } })
-      .children("music ", h.span.paint({ fill: talking > 0.5 ? orange : lime }).children(talking > 0.5 ? "−12 dB" : "0 dB")),
+      .children("music ", h.span.paint({ fill: talking > 0.5 ? orange : lime }).children(talking > 0.5 ? (at >= third ? "−∞ dB" : "−12 dB") : "0 dB")),
     h.label.paint({ x: 360, y: 170, fontSize: 30, fill: ink, family: mono, anchor: "middle", box: { fill: white, padding: { x: 18, y: 10 }, radius: 12 } })
       .children("audio: { duckMusic: ", h.span.paint({ fill: violet }).children("true"), " }"),
   )
 }
 
-// 7. Voices: a casting call for the three models that speak on your machine.
+// 7. Voices: a casting call for the three models that speak on your machine, and one of them
+// won't stop showing off.
 const contestants = [
-  { name: "kitten-nano", specs: ["15M params · 28 MB", "English · 8 voices"], from: 74, to: 138, call: "\"kitten-nano\", voice: \"Bella\"" },
-  { name: "kokoro", specs: ["82M params", "English · 28 voices"], from: 140, to: 201, call: "\"kokoro\", voice: \"af_bella\"" },
-  { name: "supertonic-3", specs: ["31 languages", "español incluido"], from: 203, to: 252, call: "\"supertonic-3\", language: \"es\"" },
+  { name: "kitten-nano", specs: ["15M params · 28 MB", "English · 8 voices"], from: 12, to: 83, call: "\"kitten-nano\", voice: \"Bella\"" },
+  { name: "kokoro", specs: ["82M params", "English · 28 voices"], from: 86, to: 147, call: "\"kokoro\", voice: \"af_bella\"" },
+  { name: "supertonic-3", specs: ["31 languages", "español incluido"], from: 149, to: 258, call: "\"supertonic-3\", language: \"es\"" },
+] as const
+const greetings = [
+  { text: "Bonjour !", language: "fr", frame: 200, x: 1180, y: 300 },
+  { text: "Hallo!", language: "de", frame: 210, x: 1720, y: 250 },
+  { text: "Ciao!", language: "it", frame: 220, x: 1250, y: 470 },
+  { text: "Konnichiwa!", language: "ja", frame: 230, x: 1660, y: 430 },
 ] as const
 
 const voices = (h: Video.H, at: number): Video.Content => {
   const speaking = contestants.find((contestant) => at >= contestant.from && at < contestant.to + 4)
+  const showing = clamp((at - 196) / 40)
+  const call = at >= 200 ? `"supertonic-3", language: "${[...greetings].reverse().find((greeting) => at >= greeting.frame)?.language ?? "es"}"` : speaking?.call ?? "\"…\""
   return h.group(
     h.rect.paint({
       x: 0, y: 0, width, height,
       fill: { kind: "linear", from: { x: 0, y: 0 }, to: { x: 0, y: 1080 }, stops: [{ offset: 0, color: night }, { offset: 1, color: "#251C4A" }] },
     }),
     h.rect.paint({ x: 0, y: 860, width, height: 220, fill: "#1A1530" }),
-    h.label.paint({ x: width / 2, y: 170, fontSize: 92, fill: white, anchor: "middle", letterSpacing: 6, opacity: ease((at - 4) / 10) })
+    h.label.paint({ x: width / 2, y: 170, fontSize: 92, fill: white, anchor: "middle", letterSpacing: 6, opacity: ease((at - 2) / 10) })
       .children("CASTING CALL"),
     h.label.paint({
-      x: width / 2, y: 262, fontSize: 28, fill: white, family: mono, anchor: "middle", opacity: ease((at - 30) / 10),
+      x: width / 2, y: 262, fontSize: 28, fill: white, family: mono, anchor: "middle", opacity: ease((at - 8) / 10),
       box: { fill: "#1E1A33", stroke: { color: rule, width: 2 }, padding: { x: 18, y: 10 }, radius: 12 },
-    }).children(
-      "Speech.say(text, { model: ",
-      h.span.paint({ fill: lime }).children(speaking?.call ?? "\"…\""),
-      " })",
-    ),
+    }).children("Speech.say(text, { model: ", h.span.paint({ fill: lime }).children(call), " })"),
     ...contestants.flatMap((contestant, index) => {
       const x = 440 + index * 520
-      const rise = spring(at, 10 + index * 6, 14)
+      const rise = spring(at, index * 4, 14)
       const live = speaking === contestant
-      const lit = live ? 1 : 0.25
+      const showOff = index === 2 ? showing : 0
       const meter = live ? Array.from({ length: 7 }, (_, bar) =>
         h.rect.paint({ x: x - 70 + bar * 20, y: 330 - 50 * Math.abs(Math.sin(at * 0.7 + bar * 1.3)), width: 12, height: 8 + 50 * Math.abs(Math.sin(at * 0.7 + bar * 1.3)), radius: 4, fill: lime })) : []
       return [
-        h.group.blend("screen").opacity(live ? 0.55 : 0.08).children(h.path.paint({
-          d: `M ${x - 50} 0 L ${x + 50} 0 L ${x + 250} 880 L ${x - 250} 880 Z`,
+        h.group.blend("screen").opacity(live ? 0.55 + 0.3 * showOff : 0.08).children(h.path.paint({
+          d: `M ${x - 50 - 120 * showOff} 0 L ${x + 50 + 120 * showOff} 0 L ${x + 250 + 300 * showOff} 880 L ${x - 250 - 300 * showOff} 880 Z`,
           fill: { kind: "linear", from: { x, y: 0 }, to: { x, y: 880 }, stops: [{ offset: 0, color: "#FFFFFF", opacity: 0.9 }, { offset: 1, color: "#FFFFFF", opacity: 0 }] },
         })),
-        h.group.translateBy({ x: 0, y: 500 * (1 - rise) }).children(
+        h.group.translateBy({ x: 0, y: 500 * (1 - rise) }).transform({ rotation: showOff * 4 * Math.sin(at * 0.9), origin: { x, y: 700 } }).children(
           h.rect.paint({ x: x - 4, y: 430, width: 8, height: 160, fill: muted }),
           h.ellipse.paint({ cx: x, cy: 410, rx: 40, ry: 56, fill: "#2A2640", stroke: { color: live ? lime : muted, width: 5 } }),
           ...meter,
-          h.rect.paint({
-            x: x - 200, y: 590, width: 400, height: 250, radius: 24, fill: "#1E1A33",
-            stroke: { color: live ? lime : rule, width: live ? 5 : 3 },
-          }),
-          h.label.paint({ x, y: 670, fontSize: 52, fill: white, anchor: "middle", opacity: 0.4 + 0.6 * lit }).children(contestant.name),
+          h.rect.paint({ x: x - 200, y: 590, width: 400, height: 250, radius: 24, fill: "#1E1A33", stroke: { color: live ? lime : rule, width: live ? 5 : 3 } }),
+          h.label.paint({ x, y: 670, fontSize: 52, fill: white, anchor: "middle", opacity: live ? 1 : 0.4 }).children(contestant.name),
           ...contestant.specs.map((line, row) =>
             h.label.paint({ x, y: 730 + row * 40, fontSize: 26, fill: live ? lime : muted, family: mono, anchor: "middle" }).children(line)),
         ),
       ]
     }),
+    // Every greeting it can think of, in every color, one over the other.
+    ...greetings.flatMap((greeting, index) => at < greeting.frame ? [] : [h.group.transform({
+      scale: back((at - greeting.frame) / 6), rotation: (index % 2 === 0 ? -8 : 7), origin: { x: greeting.x, y: greeting.y },
+    }).children(h.label.paint({
+      x: greeting.x, y: greeting.y, fontSize: 54, fill: ink, anchor: "middle",
+      box: { fill: [lime, solar, pink, sky][index] ?? lime, padding: { x: 20, y: 10 }, radius: 14 },
+    }).children(greeting.text))]),
   )
 }
 
-// 8. Native rendering: a browser tries to get on stage, and gets the hook.
+// 8. Native rendering: a browser, definitely not a browser, tries to get on stage, and gets the hook.
 const render = (h: Video.H, at: number): Video.Content => {
   // Everything hangs on the director's "No.": the hook, then the frames, the file and the formats.
-  const no = 98
-  const walk = ease((at - 10) / 30)
+  const no = renderNo
+  const walk = ease((at - 6) / 30)
   const yank = easeIn((at - no - 8) / 18)
   const browserX = mix(2200, 1240, walk) - 2600 * yank
-  const bob = at < 40 ? Math.abs(Math.sin(at * 0.6)) * -14 : 0
+  const bob = at < 36 ? Math.abs(Math.sin(at * 0.6)) * -14 : 0
   const hookTip = at < no ? -600 : mix(-600, browserX - 250, ease((at - no) / 8)) - (at >= no + 8 ? 2600 * yank : 0)
-  const stream = Array.from({ length: 24 }, (_, index) => {
-    const flight = ease((at - no - 18 - index * 2) / 14)
-    return { index, flight }
-  })
+  // The disguise stays where it was when the hook takes the browser, and then falls.
+  const dropped = at >= no + 8 ? at - no - 8 : 0
+  const stream = Array.from({ length: 24 }, (_, index) => ({ index, flight: ease((at - no - 18 - index * 2) / 14) }))
   const typed = "$ corte render EveryCut.ts -o every-cut.mp4".slice(0, Math.max(0, Math.floor((at - no - 18) * 1.8)))
   const fileIn = back((at - no - 14) / 10)
   const fan = back((at - no - 52) / 12)
@@ -470,17 +625,15 @@ const render = (h: Video.H, at: number): Video.Content => {
         box: { fill: "#FFFFFF", stroke: { color: red, width: 8 }, padding: { x: 30, y: 16 }, radius: 14 },
       }).children("NO BROWSERS ALLOWED"),
     ),
-    h.group.translateBy({ x: browserX, y: 470 + bob }).transform({ rotation: -18 * yank, origin: { x: 0, y: 160 } }).children(
-      h.rect.paint({ x: -40, y: 160, width: 8, height: 200, fill: ink }),
-      h.rect.paint({ x: 32, y: 160, width: 8, height: 200, fill: ink }),
-      h.rect.paint({ x: -220, y: -160, width: 440, height: 320, radius: 22, fill: "#FFFFFF", stroke: { color: ink, width: 6 } }),
-      h.rect.paint({ x: -220, y: -160, width: 440, height: 56, radius: 22, fill: "#D9D4C7" }),
-      ...[red, solar, "#3FCB6B"].map((fill, index) => h.ellipse.paint({ cx: -188 + index * 30, cy: -132, rx: 10, ry: 10, fill })),
-      h.label.paint({ x: -90, y: -122, fontSize: 22, fill: ink, family: mono, box: { fill: "#FFFFFF", padding: { x: 12, y: 4 }, radius: 999 } })
-        .children("localhost:3000"),
-      ...eyes(h, 0, 0, 26, { x: at < no ? -0.8 : -1, y: at >= no ? 0.6 : 0 }),
-      h.path.paint({ d: at < no ? "M -40 70 Q 0 96 40 70" : "M -40 90 Q 0 64 40 90", stroke: { color: ink, width: 6, cap: "round" } }),
+    h.group.transform({ rotation: -18 * yank, origin: { x: browserX, y: 630 + bob } }).children(
+      browser(h, browserX, 470 + bob, { legs: true, disguise: at < no + 8, frown: at >= no, look: { x: at < no ? -0.8 : -1, y: at >= no ? 0.6 : 0 } }),
     ),
+    // The mustache and glasses, left in the air.
+    ...(dropped > 0 && dropped < 40 ? [h.group.translateBy({ x: 1240 - 2600 * yank * 0.04, y: 470 + 0.9 * dropped * dropped }).transform({ rotation: dropped * 6, origin: { x: 0, y: 30 } }).children(
+      h.ellipse.paint({ cx: -33, cy: 0, rx: 36, ry: 36, fill: tint(white, 0), stroke: { color: ink, width: 7 } }),
+      h.ellipse.paint({ cx: 33, cy: 0, rx: 36, ry: 36, fill: tint(white, 0), stroke: { color: ink, width: 7 } }),
+      h.path.paint({ d: "M -70 52 Q -35 30 0 50 Q 35 30 70 52 Q 40 74 0 60 Q -40 74 -70 52 Z", fill: "#3B2414" }),
+    )] : []),
     ...(at >= no ? [h.path.paint({
       d: `M ${hookTip - 2400} 530 L ${hookTip} 530 Q ${hookTip + 90} 530 ${hookTip + 90} 610 Q ${hookTip + 90} 690 ${hookTip + 10} 690`,
       stroke: { color: "#6B3B1F", width: 26, cap: "round" },
@@ -1015,6 +1168,7 @@ const cast: Record<Speaker, Parameters<typeof Speech.say>[1]> = {
 
 const lines = (list: ReadonlyArray<Line>) => list.map((line) => Speech.say(line.text, {
   ...cast[line.speaker], ...(line.speed === undefined ? {} : { speed: line.speed }),
+  ...(line.language === undefined ? {} : { language: line.language }),
   startFrame: line.frame, speaker: line.speaker.replace("_ES", ""), caption: line.caption ?? line.text,
 }))
 
