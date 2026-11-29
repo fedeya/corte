@@ -39,15 +39,20 @@ The [docs site](apps/docs) has the guides and the API reference.
 
 ## What's in it
 
-- **Composing.** `Video.view` components on a small vocabulary (`h.group`, `h.stack`, `h.rect`,
-  `h.ellipse`, `h.path`, `h.label`, `h.span`, `h.image`, `h.video`, `h.mask`), `VideoUI.composition`
-  for one component, and `Sequence.make` for named shots with fade, wipe and slide transitions.
+- **Composing.** `Video.view` components on a small vocabulary (`h.group`, `h.stack`, `h.layer`,
+  `h.rect`, `h.ellipse`, `h.path`, `h.label`, `h.span`, `h.image`, `h.video`, `h.mask`),
+  `VideoUI.composition` for one component, and `Sequence.make` for named shots with fade, wipe and
+  slide transitions.
 - **Text and layout** from the fonts' own metrics: anchors, lines, wrapping, boxes, badges and
   stacks, with no measuring in the view. Fonts are faces under keys you choose.
 - **Effects**: gradients, dashed strokes, blur, drop shadows, blend modes, masks, path clips, and
   color adjustments (saturation, brightness, contrast, hue). Shots cut, fade, wipe, slide, open in
   an iris, slice in two or zoom.
-- **Media**: PNG, JPEG, WebP and GIF images, and video clips decoded with FFmpeg.
+- **Layers**: a group drawn to pixels of its own first, at a lower resolution and scaled back up
+  smooth or as big square pixels, then dithered to a palette or given grain, the same on resvg and
+  Skia, while the rest of the frame stays sharp.
+- **Media**: PNG, JPEG, WebP and GIF images, and video clips decoded with FFmpeg, scaled smoothly
+  or pixelated.
 - **Animation**: easing, interpolation, physical springs, keyframes, staggers and typewriter text.
   Values that animation pushes past their range are clamped, not rejected.
 - **Sound**: clips placed by frame, music ducked under voice, a limiter, generated WAVs, and
@@ -125,7 +130,7 @@ bun run corte render examples/showcase/Showcase.ts --input props.json --output o
   [`MakeItPop.ts`](examples/launch/MakeItPop.ts) are shorter cuts.
 - [`examples/features/Features.ts`](examples/features/Features.ts) tours what corte lays out and
   draws on its own: a stack, wrapped text in a box, blur, a shadow, a blend, a mask, a line that
-  draws itself, and a video clip.
+  draws itself, a video clip, and a pixelated layer.
 - [`examples/showcase/Showcase.ts`](examples/showcase/Showcase.ts) replays recorded title edits
   from its `--input`, with `Replay`.
 - [`examples/hello-video`](examples/hello-video) is the smallest one, and compares Effect UI's

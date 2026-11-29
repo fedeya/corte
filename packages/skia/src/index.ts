@@ -70,6 +70,7 @@ const prepare = (binding: Binding, assets: Assets.Loaded) => Effect.gen(function
   const hrefs = images.map(({ id }) => `corte:image:${id}`)
   const renderers = new Map<string, { readonly native: object; readonly videos: Map<string, number>; readonly order: Array<string> }>()
   let closed = false
+  let nextLayer = 0
   yield* Effect.addFinalizer(() => Effect.sync(() => {
     closed = true
     for (const { native } of renderers.values()) Reflect.apply(methods.close, native, [])
@@ -93,10 +94,11 @@ const prepare = (binding: Binding, assets: Assets.Loaded) => Effect.gen(function
     catch: frameError,
   })
 
-  const draw = (scene: Scene.Frame, call: (native: object, svg: string) => unknown) => Effect.gen(function* () {
+  // A frame whose layers are drawn.
+  const drawWith = (scene: Scene.Frame, layers: Svg.Layers, call: (native: object, svg: string) => unknown) => Effect.gen(function* () {
     const target = yield* renderer(scene.width, scene.height)
     const frames = new Map<string, { readonly href: string; readonly bytes: Uint8Array }>()
-    for (const { asset, time } of Svg.videoFrames(scene)) {
+    for (const { asset, time } of Svg.videoFrames(scene, layers)) {
       const clip = assets.videos.get(asset)
       if (clip === undefined || frames.has(`${asset}@${time}`)) continue
       const { index, bytes } = yield* clip.frameAt(time)
@@ -109,6 +111,7 @@ const prepare = (binding: Binding, assets: Assets.Loaded) => Effect.gen(function
         image: (id) => assets.images.has(id) ? `corte:image:${id}` : undefined,
         video: (id, time) => frames.get(`${id}@${time}`)?.href,
       },
+      layers,
     })
     const shown = [...new Set([...frames.values()].map(({ href }) => href))]
     // Register what this frame shows and count it in use until the frame is drawn.
@@ -142,6 +145,34 @@ const prepare = (binding: Binding, assets: Assets.Loaded) => Effect.gen(function
       catch: frameError,
     }).pipe(Effect.ensuring(release))
     return yield* decodeBytes(bytes).pipe(Effect.mapError(frameError))
+  })
+
+  // A layer's pixels are an image of the surface its frame draws on, under an href of their own,
+  // until that frame is drawn. A layer draws on the surface of its frame's size.
+  const draw = (scene: Scene.Frame, call: (native: object, svg: string) => unknown) => Effect.gen(function* () {
+    const target = yield* renderer(scene.width, scene.height)
+    const registered: Array<string> = []
+    const forget = Effect.sync(() => {
+      if (closed) return
+      for (const href of registered) Reflect.apply(methods.removeImage, target.native, [href])
+    })
+    return yield* Svg.resolveLayers({
+      scene,
+      fonts: assets.fonts,
+      draw: (frame, layers) => drawWith(frame, layers, (native, svg) => Reflect.apply(methods.rgba, native, [svg, false])),
+      register: (png) => Effect.try({
+        try: () => {
+          const href = `corte:layer:${nextLayer++}`
+          Reflect.apply(methods.addImage, target.native, [href, png])
+          registered.push(href)
+          return href
+        },
+        catch: frameError,
+      }),
+    }).pipe(
+      Effect.flatMap((layers) => drawWith(scene, layers, call)),
+      Effect.ensuring(forget),
+    )
   })
 
   const canvas: Canvas = {

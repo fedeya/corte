@@ -182,6 +182,13 @@ export type AssetId = typeof AssetId.Type
 export const Fit = Schema.Literals(["contain", "cover", "fill"])
 export type Fit = typeof Fit.Type
 
+/**
+ * How a picture's pixels are scaled to its box: `smooth`, the default, blends neighbors;
+ * `pixelated` keeps each one a hard-edged square, for pixel art.
+ */
+export const Sampling = Schema.Literals(["smooth", "pixelated"])
+export type Sampling = typeof Sampling.Type
+
 export const ImagePaint = Schema.Struct({
   asset: AssetId,
   x: Schema.Finite,
@@ -189,6 +196,7 @@ export const ImagePaint = Schema.Struct({
   width: Length,
   height: Length,
   fit: Schema.optionalKey(Fit),
+  sampling: Schema.optionalKey(Sampling),
   opacity: Schema.optionalKey(Unit),
 })
 export type ImagePaint = typeof ImagePaint.Type
@@ -202,6 +210,7 @@ export const VideoPaint = Schema.Struct({
   /** Seconds into the clip: `frame / fps` plays it from the start. Past its end, the last frame holds. */
   time: Length,
   fit: Schema.optionalKey(Fit),
+  sampling: Schema.optionalKey(Sampling),
   opacity: Schema.optionalKey(Unit),
 })
 export type VideoPaint = typeof VideoPaint.Type
@@ -267,6 +276,60 @@ export const Stack = Schema.Struct({
 })
 export type Stack = typeof Stack.Type
 
+/** A share from -1 to 1, clamped like the others. */
+const Signed = Schema.Finite.pipe(Schema.decodeTo(
+  Schema.Finite.check(Schema.isBetween({ minimum: -1, maximum: 1 })),
+  clampTo(-1, 1),
+))
+
+/**
+ * Draws a layer with only these colors, as a ramp from the one its darkest pixels take to the one
+ * its lightest take: two for one-bit art, four greens for a Game Boy. A shade in between becomes
+ * a pattern of the two colors around it, and a half-transparent pixel becomes opaque or clear.
+ */
+export const Dither = Schema.Struct({
+  kind: Schema.Literal("dither"),
+  palette: Schema.TupleWithRest(Schema.Tuple([Color, Color]), [Color]),
+  /**
+   * What the shades in between become: an ordered grid of thresholds 2, 4 or 8 pixels across,
+   * which holds still from frame to frame (`bayer4` by default), or `none`, the nearest color.
+   */
+  pattern: Schema.optionalKey(Schema.Literals(["none", "bayer2", "bayer4", "bayer8"])),
+  /** Pushes every pixel toward the palette's first color (-1) or its last (1): animated, it fades through the pattern. */
+  bias: Schema.optionalKey(Signed),
+})
+export type Dither = typeof Dither.Type
+
+/** Noise over a layer's colors, the same for the same `seed`: give it the frame number for grain that moves. */
+export const Grain = Schema.Struct({
+  kind: Schema.Literal("grain"),
+  /** How strong, from 0 to 1. */
+  amount: Unit,
+  seed: Schema.optionalKey(Schema.Int),
+})
+export type Grain = typeof Grain.Type
+
+/** What a layer does to its pixels once they're drawn. */
+export const Filter = Schema.Union([Dither, Grain])
+export type Filter = typeof Filter.Type
+
+/**
+ * Draws a group to pixels of its own before it joins the frame, as a precomposition does: a layer
+ * at `resolution` 1/3 has a third of the frame's pixels across, which `sampling: "pixelated"`
+ * scales back up as big squares, and `filters` work on those pixels. The pixels are in the group's
+ * own coordinates, so transforms on the layer or above it move, scale and turn them, like an
+ * image's, and transforms inside it move what is drawn on them. A layer is never drawn more
+ * finely than the frame shows it.
+ */
+export const Layer = Schema.Struct({
+  /** How finely the layer is drawn, as a share of the frame's pixels: 1, the default, is as sharp as the frame. */
+  resolution: Schema.optionalKey(Unit),
+  sampling: Schema.optionalKey(Sampling),
+  /** What happens to the layer's pixels once they're drawn, in order. */
+  filters: Schema.optionalKey(Schema.Array(Filter)),
+})
+export type Layer = typeof Layer.Type
+
 const Rect = Schema.Struct({ kind: Schema.Literal("rect"), paint: RectPaint })
 const Ellipse = Schema.Struct({ kind: Schema.Literal("ellipse"), paint: EllipsePaint })
 const Path = Schema.Struct({ kind: Schema.Literal("path"), paint: PathPaint })
@@ -292,6 +355,7 @@ interface Group<Child> {
   readonly color?: ColorAdjust
   readonly mask?: ReadonlyArray<Child>
   readonly stack?: Stack
+  readonly layer?: Layer
   readonly children: ReadonlyArray<Child>
 }
 
@@ -319,6 +383,8 @@ const Group = Schema.Struct({
   /** Shows the children only where these nodes draw, through their alpha: soft reveals and cutouts. */
   mask: Schema.optionalKey(Schema.Array(Child)),
   stack: Schema.optionalKey(Stack),
+  /** Draws the children to pixels of their own first: at a lower resolution, pixelated, … */
+  layer: Schema.optionalKey(Layer),
   children: Schema.Array(Child),
 })
 const Node = Schema.Union([Group, Rect, Ellipse, Path, Text, Image, VideoClip])

@@ -1,0 +1,367 @@
+import { BunServices } from "@effect/platform-bun"
+import { expect, it } from "@effect/vitest"
+import { existsSync } from "node:fs"
+import { fileURLToPath } from "node:url"
+import { Effect, FileSystem, Path, Schema } from "effect"
+import { Rasterizer, Resvg, Scene, Skia, Svg, Video, VideoUI } from "corte"
+import { fonts, resvg } from "./support.ts"
+
+const viewport = { width: 120, height: 80 }
+const white = "#FFFFFF"
+const black = Scene.rect({ x: 0, y: 0, width: 120, height: 80, fill: "#000000" })
+const disc = Scene.ellipse({ cx: 60, cy: 40, rx: 30, ry: 30, fill: white })
+const frame = (...nodes: ReadonlyArray<Scene.Node>) => Scene.frame(viewport, Scene.group([black, ...nodes]))
+const layer = (layer: Scene.Layer, children: ReadonlyArray<Scene.Node>, more: Partial<Scene.GroupNode> = {}): Scene.Node =>
+  ({ ...more, kind: "group", layer, children })
+const pixelated = (resolution: number, ...children: ReadonlyArray<Scene.Node>) =>
+  layer({ resolution, sampling: "pixelated" }, children)
+
+/** Whether every `size` × `size` square of the picture, counted from its corner, is one color. */
+const blocky = (pixels: Uint8Array, size: number, { width, height }: Scene.Viewport = viewport) => {
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const corner = ((y - (y % size)) * width + (x - (x % size))) * 4
+      for (let channel = 0; channel < 3; channel++) {
+        if (pixels[(y * width + x) * 4 + channel] !== pixels[corner + channel]) return false
+      }
+    }
+  }
+  return true
+}
+
+/** How far apart two pictures are: the largest difference in any channel of any pixel. */
+const difference = (a: Uint8Array, b: Uint8Array) => {
+  let largest = 0
+  for (let index = 0; index < a.length; index++) largest = Math.max(largest, Math.abs((a[index] ?? 0) - (b[index] ?? 0)))
+  return largest
+}
+
+/** The sizes of the PNGs a frame's SVG embeds, which are its drawn layers. */
+const embedded = (svg: string) => [...svg.matchAll(/data:image\/png;base64,([A-Za-z0-9+/=]+)/g)].map(([, data = ""]) => {
+  const png = Buffer.from(data, "base64")
+  return [png.readUInt32BE(16), png.readUInt32BE(20)]
+})
+
+const lit = (pixels: Uint8Array) => pixels.some((value, index) => index % 4 === 0 && value > 128)
+
+it.effect("draws a layer with fewer pixels, scaled back up as squares or smoothly, and leaves the rest of the frame sharp", () =>
+  Effect.gen(function* () {
+    const { look } = yield* resvg()
+    const squares = yield* look(frame(pixelated(1 / 4, disc)))
+    expect(lit(squares.pixels)).toBe(true)
+    expect(blocky(squares.pixels, 4)).toBe(true)
+    // A layer a quarter as fine has a quarter of the frame's pixels across.
+    expect(embedded(squares.svg)).toEqual([[30, 20]])
+
+    const smooth = yield* look(frame(layer({ resolution: 1 / 4 }, [disc])))
+    expect(blocky(smooth.pixels, 4)).toBe(false)
+    // Blended, the disc's edge goes through the grays in between.
+    expect(difference(smooth.pixels, squares.pixels)).toBeGreaterThan(40)
+
+    // A line a pixel wide, beside the layer, stays a pixel wide.
+    const beside = yield* look(frame(pixelated(1 / 4, disc), Scene.rect({ x: 2, y: 0, width: 1, height: 80, fill: white })))
+    expect(beside.at(2, 40)).toEqual([255, 255, 255])
+    expect(beside.at(1, 40)).toEqual([0, 0, 0])
+    expect(beside.at(3, 40)).toEqual([0, 0, 0])
+  }).pipe(Effect.provide(BunServices.layer)))
+
+it.effect("draws a full-resolution layer as the group would be drawn, transparency included", () =>
+  Effect.gen(function* () {
+    const { canvas } = yield* resvg()
+    const content: ReadonlyArray<Scene.Node> = [
+      Scene.ellipse({ cx: 40, cy: 40, rx: 24, ry: 18, fill: "#FF4B3A", opacity: 0.5 }),
+      Scene.text({ x: 70, y: 50, fontSize: 28, fill: "#DCFF47" }, "Hi"),
+    ]
+    // No background: what isn't drawn stays transparent, and the soft edges keep their alpha.
+    const plain = yield* canvas.rgba(Scene.frame(viewport, Scene.group([Scene.group([...content])])))
+    const layered = yield* canvas.rgba(Scene.frame(viewport, Scene.group([layer({}, content)])))
+    expect(difference(plain, layered)).toBeLessThanOrEqual(2)
+  }).pipe(Effect.provide(BunServices.layer)))
+
+it.effect("moves and scales a layer's pixels with the transforms on it, and moves what's drawn on them with the ones inside", () =>
+  Effect.gen(function* () {
+    const { look } = yield* resvg()
+    // Twice as big, the layer's squares are 8 pixels across.
+    const doubled = yield* look(frame({
+      kind: "group",
+      transform: { scale: 2 },
+      children: [pixelated(1 / 4, Scene.ellipse({ cx: 30, cy: 20, rx: 15, ry: 15, fill: white }))],
+    }))
+    expect(lit(doubled.pixels)).toBe(true)
+    expect(blocky(doubled.pixels, 8)).toBe(true)
+
+    // Moved inside the layer, the disc slides over the same squares.
+    const still = yield* look(frame(pixelated(1 / 4, disc)))
+    const slid = yield* look(frame(pixelated(1 / 4, Scene.group([disc], { x: 2, y: 0 }))))
+    expect(blocky(slid.pixels, 4)).toBe(true)
+    expect(difference(still.pixels, slid.pixels)).toBeGreaterThan(0)
+
+    // A preview at half size draws the frame scaled by a half: the layer has the same pixels as in
+    // the render, each half as big.
+    const preview = { width: 60, height: 40 }
+    const halved = yield* look(Scene.frame(preview, Scene.group([{
+      kind: "group",
+      transform: { scale: 0.5 },
+      children: [black, pixelated(1 / 4, disc)],
+    }])))
+    expect(embedded(halved.svg)).toEqual([[30, 20]])
+    expect(blocky(halved.pixels, 2, preview)).toBe(true)
+
+    // Shown at a quarter of its size, a full-resolution layer is drawn with the frame's pixels, no more.
+    const shrunk = yield* look(frame({
+      kind: "group",
+      transform: { scale: 0.25 },
+      children: [layer({}, [Scene.rect({ x: 0, y: 0, width: 480, height: 320, fill: white })])],
+    }))
+    expect(embedded(shrunk.svg)).toEqual([[120, 80]])
+    expect(shrunk.at(60, 40)).toEqual([255, 255, 255])
+  }).pipe(Effect.provide(BunServices.layer)))
+
+it.effect("draws a layer inside another at its own resolution, never finer than the one around it, and keeps a layer's place in a stack", () =>
+  Effect.gen(function* () {
+    const { look, canvas } = yield* resvg()
+    // Resolutions are in the frame's units: a quarter inside a half is a quarter, not an eighth.
+    const coarser = yield* look(frame(pixelated(1 / 2, pixelated(1 / 4, disc))))
+    expect(blocky(coarser.pixels, 4)).toBe(true)
+    expect(blocky(coarser.pixels, 8)).toBe(false)
+    expect(embedded(coarser.svg)).toEqual([[60, 40]])
+    // A half inside a quarter has only the quarter's pixels to be drawn on.
+    const finer = yield* look(frame(pixelated(1 / 4, pixelated(1 / 2, disc))))
+    expect(blocky(finer.pixels, 4)).toBe(true)
+    expect(embedded(finer.svg)).toEqual([[30, 20]])
+
+    const square = (fill: string) => Scene.rect({ x: 0, y: 0, width: 20, height: 20, fill })
+    const row = (middle: Scene.Node) => Scene.frame(viewport, Scene.group([black, {
+      kind: "group",
+      translate: { x: 10, y: 30 },
+      stack: { direction: "row", gap: 10 },
+      children: [square("#FF0000"), middle, square("#0000FF")],
+    }]))
+    const plain = yield* canvas.rgba(row(Scene.group([square(white)])))
+    const layered = yield* canvas.rgba(row(layer({}, [square(white)])))
+    expect(difference(plain, layered)).toBeLessThanOrEqual(2)
+  }).pipe(Effect.provide(BunServices.layer)))
+
+it.effect("fades, clips and masks a layer's pixels with its group's own effects", () =>
+  Effect.gen(function* () {
+    const { look } = yield* resvg()
+    const { at } = yield* look(frame(layer(
+      { resolution: 1 / 4, sampling: "pixelated" },
+      [Scene.rect({ x: 0, y: 0, width: 120, height: 80, fill: white })],
+      { opacity: 0.5, clip: { x: 10, y: 10, width: 50, height: 30 } },
+    )))
+    // The clip cuts the squares where it says, not on their edges.
+    expect(at(9, 20)).toEqual([0, 0, 0])
+    expect(at(60, 20)).toEqual([0, 0, 0])
+    for (const [x, y] of [[10, 20], [59, 20], [30, 10], [30, 39]] as const) {
+      expect(Math.abs((at(x, y)[0] ?? 0) - 128)).toBeLessThanOrEqual(1)
+    }
+    // A mask, like the clip, is drawn over the squares, sharp.
+    const masked = yield* look(frame(layer(
+      { resolution: 1 / 4, sampling: "pixelated" },
+      [Scene.rect({ x: 0, y: 0, width: 120, height: 80, fill: white })],
+      { mask: [Scene.rect({ x: 0, y: 0, width: 62, height: 80, fill: white })] },
+    )))
+    expect(masked.at(61, 40)).toEqual([255, 255, 255])
+    expect(masked.at(62, 40)).toEqual([0, 0, 0])
+  }).pipe(Effect.provide(BunServices.layer)))
+
+it.effect("scales images smoothly or as hard-edged pixels", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    const path = yield* Path.Path
+    const directory = yield* fs.makeTempDirectoryScoped()
+    // Two pixels, red and blue, drawn by corte itself.
+    const reference = yield* resvg()
+    const pair = path.join(directory, "pair.png")
+    yield* fs.writeFile(pair, yield* reference.canvas.png(Scene.frame({ width: 2, height: 1 }, Scene.group([
+      Scene.rect({ x: 0, y: 0, width: 1, height: 1, fill: "#FF0000" }),
+      Scene.rect({ x: 1, y: 0, width: 1, height: 1, fill: "#0000FF" }),
+    ]))))
+    const { look } = yield* resvg({ ...fonts, images: { pair } })
+    const drawn = (sampling: Scene.Sampling) => look(Scene.frame({ width: 40, height: 20 }, Scene.group([
+      Scene.image({ asset: Scene.AssetId.make("pair"), x: 0, y: 0, width: 40, height: 20, fit: "fill", sampling }),
+    ])))
+    const sharp = yield* drawn("pixelated")
+    expect(sharp.at(19, 10)).toEqual([255, 0, 0])
+    expect(sharp.at(20, 10)).toEqual([0, 0, 255])
+    const soft = yield* drawn("smooth")
+    const [red = 0, , blue = 0] = soft.at(19, 10)
+    expect(red).toBeLessThan(250)
+    expect(blue).toBeGreaterThan(5)
+  }).pipe(Effect.provide(BunServices.layer)))
+
+it.effect("compiles h.layer to a layer group, and clamps its resolution", () =>
+  Effect.gen(function* () {
+    const Pixelated = Video.view({
+      name: "Pixelated",
+      props: Schema.Struct({}),
+      view: (h) => h.layer.resolution(0.25).pixelated().opacity(0.5).children(
+        h.rect.paint({ x: 0, y: 0, width: 32, height: 32, fill: white }),
+      ),
+    })
+    const { scene } = yield* VideoUI.prerender(Pixelated, {}, { width: 32, height: 32 })
+    expect(scene.root).toMatchObject({ kind: "group", layer: { resolution: 0.25, sampling: "pixelated" }, opacity: 0.5 })
+
+    const sharp = Video.view({ name: "Sharp", props: Schema.Struct({}), view: (h) => h.layer.children(h.group()) })
+    expect((yield* VideoUI.prerender(sharp, {}, { width: 32, height: 32 })).scene.root).toMatchObject({ layer: {} })
+
+    const decoded = yield* Scene.decode({ version: 1, width: 32, height: 32, root: { kind: "group", layer: { resolution: 2 }, children: [] } })
+    expect(decoded.root.layer).toEqual({ resolution: 1 })
+  }))
+
+// Filters work on a layer's pixels once they're drawn.
+
+const ink = "#2A1A17"
+const paper = "#E9DEC8"
+const gameBoy = ["#0F380F", "#306230", "#8BAC0F", "#9BBC0F"] as const
+const gradient = (width = 120) => Scene.rect({
+  x: 0, y: 0, width, height: 80,
+  fill: { kind: "linear", from: { x: 0, y: 0 }, to: { x: width, y: 0 }, stops: [{ offset: 0, color: "#000000" }, { offset: 1, color: "#FFFFFF" }] },
+})
+const hex = (pixels: Uint8Array, index: number) =>
+  `#${[0, 1, 2].map((channel) => (pixels[index + channel] ?? 0).toString(16).padStart(2, "0")).join("").toUpperCase()}`
+const colorsOf = (pixels: Uint8Array) => {
+  const found = new Set<string>()
+  for (let index = 0; index < pixels.length; index += 4) found.add(hex(pixels, index))
+  return found
+}
+/** The share of a column's pixels drawn in `color`. */
+const shareAt = (pixels: Uint8Array, column: number, color: string) => {
+  let count = 0
+  for (let row = 0; row < viewport.height; row++) if (hex(pixels, (row * viewport.width + column) * 4) === color) count++
+  return count / viewport.height
+}
+
+it.effect("dithers a layer to its palette: patterns for the shades between, the nearest color without one, and a bias that fades", () =>
+  Effect.gen(function* () {
+    const { canvas } = yield* resvg()
+    const dithered = (filter: Scene.Dither) =>
+      canvas.rgba(Scene.frame(viewport, Scene.group([layer({ filters: [filter] }, [gradient()])])))
+
+    const pattern = yield* dithered({ kind: "dither", palette: [ink, paper] })
+    expect(colorsOf(pattern)).toEqual(new Set([ink, paper]))
+    // Lighter to the right: a column holds more paper the lighter its gray.
+    const shares = [10, 40, 60, 80, 110].map((column) => shareAt(pattern, column, paper))
+    expect(shares).toEqual([...shares].sort((a, b) => a - b))
+    expect(shares[0]).toBeLessThan(0.25)
+    expect(shares[4]).toBeGreaterThan(0.75)
+
+    // Without a pattern each pixel takes the nearest color: dark on the left half, light on the right.
+    const nearest = yield* dithered({ kind: "dither", palette: [ink, paper], pattern: "none" })
+    expect(shareAt(nearest, 30, ink)).toBe(1)
+    expect(shareAt(nearest, 90, paper)).toBe(1)
+
+    // A bias pushes everything to one end of the palette.
+    expect(colorsOf(yield* dithered({ kind: "dither", palette: [ink, paper], bias: -1 }))).toEqual(new Set([ink]))
+    expect(colorsOf(yield* dithered({ kind: "dither", palette: [ink, paper], bias: 1 }))).toEqual(new Set([paper]))
+
+    // Four colors, each where its shade is.
+    const handheld = yield* dithered({ kind: "dither", palette: [...gameBoy], pattern: "bayer8" })
+    expect(colorsOf(handheld)).toEqual(new Set(gameBoy))
+    // The gradient's ends are nearly black and nearly white: a few dots of the next shade show.
+    expect(shareAt(handheld, 0, gameBoy[0])).toBeGreaterThan(0.8)
+    expect(shareAt(handheld, 119, gameBoy[3])).toBeGreaterThan(0.8)
+  }).pipe(Effect.provide(BunServices.layer)))
+
+it.effect("dithers half-transparent pixels to opaque or clear, and keeps the pattern on the layer as it moves", () =>
+  Effect.gen(function* () {
+    const { canvas } = yield* resvg()
+    const filters: ReadonlyArray<Scene.Filter> = [{ kind: "dither", palette: [ink, paper] }]
+    const veiled = yield* canvas.rgba(Scene.frame(viewport, Scene.group([
+      layer({ filters }, [Scene.rect({ x: 0, y: 0, width: 120, height: 80, fill: paper, opacity: 0.5 })]),
+    ])))
+    const alphas = new Set<number>()
+    let opaque = 0
+    for (let index = 3; index < veiled.length; index += 4) {
+      alphas.add(veiled[index] ?? 0)
+      if (veiled[index] === 255) opaque++
+    }
+    expect(alphas).toEqual(new Set([0, 255]))
+    expect(opaque / (veiled.length / 4)).toBe(0.5)
+
+    // Moved 3 pixels, the layer takes its pattern along: the picture is the same, 3 pixels over.
+    const at = (x: number) => Scene.frame(viewport, Scene.group([black, Scene.group([layer({ filters }, [gradient(60)])], { x, y: 0 })]))
+    const still = yield* canvas.rgba(at(0))
+    const moved = yield* canvas.rgba(at(3))
+    let same = true
+    for (let y = 0; y < viewport.height; y++) {
+      for (let x = 0; x < 57; x++) {
+        if (hex(still, (y * viewport.width + x) * 4) !== hex(moved, (y * viewport.width + x + 3) * 4)) same = false
+      }
+    }
+    expect(same).toBe(true)
+  }).pipe(Effect.provide(BunServices.layer)))
+
+it.effect("adds grain that is the same for the same seed", () =>
+  Effect.gen(function* () {
+    const { canvas } = yield* resvg()
+    const grainy = (grain: Scene.Grain) => canvas.rgba(Scene.frame(viewport, Scene.group([
+      layer({ filters: [grain] }, [Scene.rect({ x: 0, y: 0, width: 120, height: 80, fill: "#808080" })]),
+    ])))
+    const once = yield* grainy({ kind: "grain", amount: 0.2, seed: 7 })
+    expect(difference(once, yield* grainy({ kind: "grain", amount: 0.2, seed: 7 }))).toBe(0)
+    expect(difference(once, yield* grainy({ kind: "grain", amount: 0.2, seed: 8 }))).toBeGreaterThan(20)
+    expect(colorsOf(yield* grainy({ kind: "grain", amount: 0 }))).toEqual(new Set(["#808080"]))
+  }).pipe(Effect.provide(BunServices.layer)))
+
+it.effect("compiles a layer's filters, and refuses a palette of one color", () =>
+  Effect.gen(function* () {
+    const Dithered = Video.view({
+      name: "Dithered",
+      props: Schema.Struct({}),
+      view: (h) => h.layer.resolution(1 / 3).filters({ kind: "dither", palette: [ink, paper], bias: -2 }).children(h.group()),
+    })
+    const { scene } = yield* VideoUI.prerender(Dithered, {}, { width: 32, height: 32 })
+    // The bias, like other animated values, is clamped to its range.
+    expect(scene.root.layer?.filters).toEqual([{ kind: "dither", palette: [ink, paper], bias: -1 }])
+
+    const lonely = yield* Effect.flip(Scene.decode({
+      version: 1, width: 32, height: 32,
+      root: { kind: "group", layer: { filters: [{ kind: "dither", palette: [ink] }] }, children: [] },
+    }))
+    expect(lonely.message).toContain("palette")
+  }))
+
+// The addon is built only on macOS ARM64 (bun run build:skia); elsewhere this comparison is skipped.
+const skiaBuild = process.platform === "darwin" && process.arch === "arm64" &&
+  existsSync(fileURLToPath(new URL("../packages/skia-darwin-arm64/corte_skia.node", import.meta.url)))
+
+it.effect.skipIf(!skiaBuild)("draws layers on Skia as resvg does", () =>
+  Effect.gen(function* () {
+    const reference = yield* resvg()
+    const skia = yield* Rasterizer.Rasterizer.pipe(Effect.provide(Skia.layer))
+    const canvas = yield* skia.prepare(reference.loaded)
+    const pictures = [
+      frame(pixelated(1 / 4, disc)),
+      frame(layer({ resolution: 1 / 4 }, [disc])),
+      frame(pixelated(1 / 2, pixelated(1 / 2, disc))),
+      frame({ kind: "group", transform: { scale: 2, rotation: 10, origin: { x: 60, y: 40 } }, children: [pixelated(1 / 8, disc)] }),
+      frame(layer({ resolution: 1 / 4, sampling: "pixelated" }, [disc], { opacity: 0.5, blur: 1 })),
+      frame(layer({ resolution: 1 / 3, sampling: "pixelated", filters: [{ kind: "grain", amount: 0.1, seed: 3 }, { kind: "dither", palette: [ink, paper] }] }, [gradient(), disc])),
+    ]
+    for (const picture of pictures) {
+      const [expected, actual] = [yield* reference.canvas.rgba(picture, { background: "#000000" }), yield* canvas.rgba(picture, { background: "#000000" })]
+      let differing = 0
+      for (let index = 0; index < expected.length; index += 4) {
+        const delta = Math.max(...[0, 1, 2].map((channel) => Math.abs((expected[index + channel] ?? 0) - (actual[index + channel] ?? 0))))
+        if (delta > 48) differing++
+      }
+      expect(differing / (expected.length / 4)).toBeLessThan(0.01)
+    }
+    // Each frame lets go of its layers' pixels once it's drawn; drawing on still works after many.
+    for (let round = 0; round < 3; round++) yield* canvas.png(frame(pixelated(1 / 4, disc)))
+  }).pipe(Effect.scoped, Effect.provide(BunServices.layer)))
+
+it.effect("writes a layer as a plain group for a rasterizer that doesn't draw layers", () =>
+  Effect.gen(function* () {
+    const { loaded } = yield* resvg()
+    const scene = frame(pixelated(1 / 4, disc))
+    const plain = yield* Svg.render({ scene, fonts: loaded.fonts, hrefs: { image: () => undefined, video: () => undefined } })
+    expect(plain).toContain("<ellipse")
+    expect(plain).not.toContain("<image")
+    // resvg draws it, and embeds its pixels, scaled up as squares.
+    const drawn = yield* Resvg.svg(loaded)(scene)
+    expect(drawn).not.toContain("<ellipse")
+    expect(drawn).toContain('preserveAspectRatio="none" image-rendering="optimizeSpeed"')
+  }).pipe(Effect.provide(BunServices.layer)))

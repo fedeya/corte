@@ -12,6 +12,7 @@ A frame is a tree of a few primitives. You build it with the Effect UI vocabular
 |---|---|
 | `h.group` | Children, moved with `.translateBy`, scaled and rotated with `.transform`, faded with `.opacity`, cut with `.clip`, and with `.blur`, `.shadow` and `.blend` |
 | `h.stack` | Children laid out one after another, without measuring: see Text and layout |
+| `h.layer` | A group drawn to pixels of its own first: at a lower `.resolution`, scaled back up `.pixelated()` |
 | `h.mask` | Inside a group: shows the group's other children only where it draws |
 | `h.rect` | A rectangle, with rounded corners, a fill and an optional stroke |
 | `h.ellipse` | An ellipse or a circle |
@@ -84,9 +85,45 @@ h.group.children(
 )
 ```
 
+## Layers
+
+Everything else in a frame is drawn once, as shapes, at the frame's resolution. A layer is a group drawn to pixels of its own first, as a precomposition is, and then shown in the frame like an image. `.resolution` says how many: a third of the frame's pixels across draws the layer with a ninth of them, and `.pixelated()` scales them back up as hard-edged squares instead of blending them:
+
+```ts
+h.layer.resolution(1 / 3).pixelated().children(board, pieces)
+h.label.paint({ x: 720, y: 1000, fontSize: 48, fill: ink, anchor: "middle" }).children("Okay. Pawn to e3.")
+```
+
+The board and the pieces come out as big square pixels, and the caption beside the layer stays sharp.
+
+The squares are in the layer's own coordinates and start at its origin, so the transforms on the layer, or on a group around it, move, scale and turn them like an image. Scaled up twice, a layer at a quarter has squares 8 pixels across. The transforms inside the layer move what is drawn on the squares: a ball moved inside a pixelated layer rolls over a grid that stays put. That's why a preview at half size looks like the render, only smaller.
+
+Everything else about the group applies to the layer's pixels, after they're drawn: `.opacity`, `.blend` and the color adjustments, and `.clip`, a mask, `.blur` and `.shadow`, which stay sharp, or soft, at the frame's resolution. A pixelated layer clipped to a rounded rectangle has squares inside and a smooth corner around them.
+
+A resolution is a share of the frame's pixels, wherever the layer is: a layer at a quarter inside one at a half is drawn at a quarter, and a layer at a half inside one at a quarter has only the quarter's pixels to be drawn on. A layer is never drawn more finely than the frame shows it, and `resolution` can animate: from 1/40 to 1, the picture comes into focus out of a mosaic.
+
+### Filters
+
+`.filters` works on a layer's pixels once they're drawn, in order. A dither draws the layer with only the colors of its palette, a ramp from the color its darkest pixels take to the one its lightest take, and turns every shade in between into a pattern of the two colors around it:
+
+```ts
+const ink = "#2A1A17"
+const paper = "#E9DEC8"
+h.layer.resolution(1 / 3).pixelated().filters({ kind: "dither", palette: [ink, paper] }).children(scene)
+// A Game Boy: four greens, 160 pixels across a 1920-wide frame.
+h.layer.resolution(1 / 12).pixelated().filters({ kind: "dither", palette: ["#0F380F", "#306230", "#8BAC0F", "#9BBC0F"] })
+```
+
+| Filter | Does |
+|---|---|
+| `{ kind: "dither", palette, pattern, bias }` | Only the palette's colors, two or more. `pattern` is an ordered grid of thresholds `bayer2`, `bayer4` (the default) or `bayer8` pixels across, which holds still from frame to frame, or `none` for the nearest color. `bias`, from -1 to 1, pushes every pixel toward the palette's first color or its last: animated, it fades the picture through the pattern. Half-transparent pixels become opaque or clear |
+| `{ kind: "grain", amount, seed }` | Noise over the colors, from 0 to 1, the same for the same `seed`: pass the frame number for grain that moves |
+
+The pattern is on the layer's own grid, so it moves with the layer and holds still under what moves inside it. A filter sees the layer's pixels as they're drawn, so a color adjustment inside the layer, such as `h.group.brightness(1.3).contrast(1.3)` around the scene, decides which shades the dither gets.
+
 ## Images and video
 
-Images are declared in the assets by id, and drawn by it. `fit` says how a picture fills its box: whole and centered (`contain`, the default), cropped to cover it (`cover`), or stretched (`fill`).
+Images are declared in the assets by id, and drawn by it. `fit` says how a picture fills its box: whole and centered (`contain`, the default), cropped to cover it (`cover`), or stretched (`fill`). `sampling: "pixelated"` scales a picture's pixels as hard-edged squares, for pixel art, where the default, `smooth`, blends them.
 
 ```ts
 assets: {

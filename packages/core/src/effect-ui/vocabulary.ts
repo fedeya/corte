@@ -1,8 +1,8 @@
 import { Component, View } from "@effect/ui"
 import { Schema } from "effect"
 import type {
-  BlendMode, Clip, EllipsePaint, ImagePaint, PathPaint, RectPaint, Run, Shadow, Stack as StackLayout, TextPaint, Transform,
-  Translation, VideoPaint,
+  BlendMode, Clip, EllipsePaint, Filter, ImagePaint, PathPaint, RectPaint, Run, Shadow, Stack as StackLayout, TextPaint,
+  Transform, Translation, VideoPaint,
 } from "../scene.ts"
 import * as Metrics from "../text/metrics.ts"
 
@@ -88,6 +88,31 @@ class Stack<Msg> extends Group<Msg> {
   }
 }
 
+/**
+ * A group drawn to pixels of its own before it joins the frame: `h.layer.resolution(1 / 3).pixelated()`
+ * draws its children with a third of the frame's pixels across, as big squares. Transforms on the
+ * layer move and scale its pixels; transforms inside it move what is drawn on them.
+ */
+class Layer<Msg> extends Group<Msg> {
+  /** How finely the layer is drawn, as a share of the frame's pixels: 1, the default, is as sharp as the frame. */
+  resolution(share: number): this {
+    return this.prop("resolution", share)
+  }
+
+  /** Scales the layer's pixels back up as hard-edged squares instead of blending them. */
+  pixelated(): this {
+    return this.prop("sampling", "pixelated")
+  }
+
+  /**
+   * What happens to the layer's pixels once they're drawn, in order:
+   * `.filters({ kind: "grain", amount: 0.1, seed: frame }, { kind: "dither", palette: [ink, paper] })`.
+   */
+  filters(...filters: ReadonlyArray<Filter>): this {
+    return this.prop("filters", filters)
+  }
+}
+
 /** Shows its group's other children only where its own children draw, through their alpha. */
 class Mask<Msg> extends View.ContainerBuilder<Msg> {}
 
@@ -137,6 +162,7 @@ class Span<Msg> extends View.ContainerBuilder<Msg> {
 interface Tags<Msg> {
   readonly group: View.Shorthand<Group<Msg>>
   readonly stack: View.Shorthand<Stack<Msg>>
+  readonly layer: View.Shorthand<Layer<Msg>>
   readonly mask: View.Shorthand<Mask<Msg>>
   readonly rect: Rect<Msg>
   readonly label: Label<Msg>
@@ -159,6 +185,7 @@ const vocabulary: View.Vocabulary<Elements> = {
   tags: {
     group: View.shorthand(new Group("group")),
     stack: View.shorthand(new Stack("stack")),
+    layer: View.shorthand(new Layer("layer")),
     mask: View.shorthand(new Mask("mask")),
     rect: new Rect("rect"),
     label: new Label("text"),

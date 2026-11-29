@@ -88,6 +88,7 @@ function* visible(nodes: ReadonlyArray<Renderer.ServerNode>): IterableIterator<V
 const groupProps = ["translate", "transform", "opacity", "clip", "blur", "shadow", "blend"] as const
 const colorProps = ["saturate", "brightness", "contrast", "hueRotate"] as const
 const stackProps = ["direction", "gap", "align", "justify"] as const
+const layerProps = ["resolution", "sampling", "filters"] as const
 
 const sceneNode = Effect.fnUntraced(function* (node: VisibleNode): Effect.fn.Return<unknown, SceneTreeError> {
   if (node._tag === "Text") return yield* treeError("Text belongs inside a video label")
@@ -98,7 +99,8 @@ const sceneNode = Effect.fnUntraced(function* (node: VisibleNode): Effect.fn.Ret
 
   switch (node.tag) {
     case "group":
-    case "stack": {
+    case "stack":
+    case "layer": {
       const masks: Array<unknown> = []
       const children: Array<unknown> = []
       for (const child of visible(node.children)) {
@@ -117,10 +119,15 @@ const sceneNode = Effect.fnUntraced(function* (node: VisibleNode): Effect.fn.Ret
         for (const key of stackProps) if (node.props[key] !== undefined) stack[key] = node.props[key]
         group["stack"] = stack
       }
+      if (node.tag === "layer") {
+        const layer: Record<string, unknown> = {}
+        for (const key of layerProps) if (node.props[key] !== undefined) layer[key] = node.props[key]
+        group["layer"] = layer
+      }
       return group
     }
     case "mask":
-      return yield* treeError("A video mask belongs directly inside a group or a stack")
+      return yield* treeError("A video mask belongs directly inside a group, a stack or a layer")
     case "rect":
     case "ellipse":
     case "path":
@@ -159,7 +166,9 @@ const compile = Effect.fnUntraced(function* ({ width, height }: Scene.Viewport, 
   if (root === undefined || rest.length !== 0) return yield* treeError("A video view must render exactly one root element")
   const node = yield* sceneNode(root)
   // A view may draw a lone label or shape, such as a caption; a frame's root is always a group.
-  const group = root._tag === "Element" && (root.tag === "group" || root.tag === "stack") ? node : { kind: "group", children: [node] }
+  const group = root._tag === "Element" && (root.tag === "group" || root.tag === "stack" || root.tag === "layer")
+    ? node
+    : { kind: "group", children: [node] }
   return yield* Scene.decode({ version: 1, width, height, root: group }).pipe(
     Effect.mapError((cause) => treeError(`The view drew an invalid scene: ${cause.message}`)),
   )

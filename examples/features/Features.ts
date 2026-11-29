@@ -4,7 +4,7 @@ import { AssetId } from "corte/Scene"
 import { inter } from "../hello-video/settings.ts"
 
 // A tour of what corte draws without measuring: wrapped text, stacks, effects, masks, a dashed
-// line that draws itself, and a video clip, over 120 frames.
+// line that draws itself, a video clip, and a layer drawn with big pixels, over 120 frames.
 
 const video = { width: 1280, height: 720, fps: 30, durationInFrames: 120 }
 const ink = "#141222"
@@ -62,6 +62,13 @@ const Tour = Video.view({
       // A video clip, played from its start, inside a rounded clip.
       h.group.clip({ x: 880, y: 460, width: 340, height: 200, radius: 16 }).children(
         h.video.paint({ asset: AssetId.make("bars"), x: 880, y: 460, width: 340, height: 200, time: frame / video.fps, fit: "cover" }),
+      ),
+      // A layer with an eighth of the frame's pixels across, as squares from the frame's corner: the
+      // ball rolls over them, and the clip around them stays sharp. The card's edges are on the grid.
+      h.layer.resolution(1 / 8).pixelated().clip({ x: 896, y: 168, width: 320, height: 224, radius: 16 }).children(
+        h.rect.paint({ x: 896, y: 168, width: 320, height: 224, fill: "#24213A" }),
+        h.label.paint({ x: 1056, y: 300, fontSize: 64, fill: lilac, anchor: "middle" }).children("pixels"),
+        h.ellipse.paint({ cx: 936 + 240 * Animation.progress(frame, 0, 120, "easeInOut"), cy: 350, rx: 26, ry: 26, fill: lime }),
       ),
     )
   },

@@ -1,5 +1,7 @@
 import { Effect, Schema } from "effect"
-import type * as Scene from "../scene.ts"
+import * as Filters from "../internal/filters.ts"
+import * as Png from "../internal/png.ts"
+import * as Scene from "../scene.ts"
 import * as Metrics from "../text/metrics.ts"
 
 /** A frame names a font, image or video its composition never declared. */
@@ -23,10 +25,36 @@ interface Definitions {
   readonly entries: Array<string>
 }
 
+/** A layer drawn to pixels: their image href, and the box they cover in the layer group's own coordinates. */
+export interface Layer {
+  readonly href: string
+  readonly x: number
+  readonly y: number
+  readonly width: number
+  readonly height: number
+  readonly sampling: Scene.Sampling
+}
+
+/**
+ * A frame's layers, drawn: `resolveLayers` makes them, and `render` shows each in place of its
+ * group's children. Keyed by where each layer group is in the frame.
+ */
+export type Layers = ReadonlyMap<string, Layer>
+
+const noLayers: Layers = new Map()
+
+// Where a node is in its frame: the root, then a child's index or a mask's, at every level down.
+const rootPath = "r"
+const childPath = (path: string, index: number) => `${path}.${index}`
+const maskPath = (path: string, index: number) => `${path}~${index}`
+
 interface Context {
   readonly fonts: Metrics.Fonts
   readonly hrefs: Hrefs
   readonly defs: Definitions
+  readonly layers: Layers
+  /** Where the node being drawn is in the frame. */
+  readonly path: string
 }
 
 const escapeXml = (value: string): string =>
@@ -474,11 +502,14 @@ const drawGroup = Effect.fnUntraced(function* (node: Scene.GroupNode, context: C
     if (scale !== undefined) operations.push(`scale(${scale})`)
     if (origin !== undefined) operations.push(`translate(${-origin.x} ${-origin.y})`)
   }
-  const placed = stack === undefined
+  // A layer drawn to pixels shows them instead of its children; everything else about the group
+  // applies to them as it would to the children.
+  const layer = context.layers.get(context.path)
+  const placed = layer !== undefined ? [] : stack === undefined
     ? children.map((child) => ({ child, offset: undefined }))
     : stackPlacement(node, context.fonts).map(({ child, offset }) => ({ child, offset }))
-  const contents = yield* Effect.forEach(placed, Effect.fnUntraced(function* ({ child, offset }) {
-    const drawn = yield* draw(child, context)
+  const contents = layer !== undefined ? [drawLayer(layer)] : yield* Effect.forEach(placed, Effect.fnUntraced(function* ({ child, offset }, index) {
+    const drawn = yield* draw(child, { ...context, path: childPath(context.path, index) })
     return offset === undefined || (offset.x === 0 && offset.y === 0) || drawn === ""
       ? drawn
       : `<g transform="translate(${offset.x} ${offset.y})">${drawn}</g>`
@@ -503,7 +534,9 @@ const drawGroup = Effect.fnUntraced(function* (node: Scene.GroupNode, context: C
   }
   const filter = effects.length === 0 ? "" : ` filter="${define(defs, "f", (id) =>
     `<filter id="${id}" x="-50%" y="-50%" width="200%" height="200%" color-interpolation-filters="sRGB">${effects.join("")}</filter>`)}"`
-  const masks = mask === undefined ? undefined : yield* Effect.forEach(mask, (child) => draw(child, context))
+  const masks = mask === undefined
+    ? undefined
+    : yield* Effect.forEach(mask, (child, index) => draw(child, { ...context, path: maskPath(context.path, index) }))
   const masked = masks === undefined ? "" : ` mask="${define(defs, "m", (id) => `<mask id="${id}" mask-type="alpha" ` +
     `maskUnits="userSpaceOnUse" x="-100000" y="-100000" width="200000" height="200000">${masks.join("")}</mask>`)}"`
   const attributes = [
@@ -526,6 +559,11 @@ const drawGroup = Effect.fnUntraced(function* (node: Scene.GroupNode, context: C
 
 // SVG's default, `contain`, letterboxes the picture inside the box; `cover` fills it and crops.
 const aspect = { contain: "", cover: ` preserveAspectRatio="xMidYMid slice"`, fill: ` preserveAspectRatio="none"` } as const
+// Both renderers read `optimizeSpeed` as nearest-neighbor sampling.
+const sampled = { smooth: "", pixelated: ` image-rendering="optimizeSpeed"` } as const
+
+const drawLayer = ({ href, x, y, width, height, sampling }: Layer) =>
+  `<image x="${x}" y="${y}" width="${width}" height="${height}"${aspect.fill}${sampled[sampling]} xlink:href="${href}"/>`
 
 const draw = Effect.fnUntraced(function* (node: Scene.Node, context: Context): Effect.fn.Return<string, MissingAsset> {
   const { defs, hrefs } = context
@@ -548,40 +586,219 @@ const draw = Effect.fnUntraced(function* (node: Scene.Node, context: Context): E
       return yield* drawText(node, context)
     case "image":
     case "video": {
-      const { asset, x, y, width, height, opacity, fit } = node.paint
+      const { asset, x, y, width, height, opacity, fit, sampling } = node.paint
       const href = node.kind === "image" ? hrefs.image(asset) : hrefs.video(asset, node.paint.time)
       if (href === undefined) return yield* new MissingAsset({ kind: node.kind, name: asset })
       if (width === 0 || height === 0) return ""
       return `<image x="${x}" y="${y}" width="${width}" height="${height}"${aspect[fit ?? "contain"]}` +
-        `${opacity === undefined ? "" : ` opacity="${opacity}"`} xlink:href="${href}"/>`
+        `${sampled[sampling ?? "smooth"]}${opacity === undefined ? "" : ` opacity="${opacity}"`} xlink:href="${href}"/>`
     }
   }
 })
 
-/** Every video frame a scene shows, so a backend can fetch them before it draws. */
-export const videoFrames = (scene: Scene.Frame): ReadonlyArray<{ readonly asset: Scene.AssetId; readonly time: number }> => {
+/**
+ * Every video frame a scene shows, so a backend can fetch them before it draws. Layers already
+ * drawn to pixels show none of theirs.
+ */
+export const videoFrames = (
+  scene: Scene.Frame,
+  layers: Layers = noLayers,
+): ReadonlyArray<{ readonly asset: Scene.AssetId; readonly time: number }> => {
   const found: Array<{ readonly asset: Scene.AssetId; readonly time: number }> = []
-  const visit = (node: Scene.Node): void => {
+  const visit = (node: Scene.Node, path: string): void => {
     if (node.kind === "video") found.push({ asset: node.paint.asset, time: node.paint.time })
     if (node.kind === "group") {
-      node.children.forEach(visit)
-      node.mask?.forEach(visit)
+      if (!layers.has(path)) node.children.forEach((child, index) => visit(child, childPath(path, index)))
+      node.mask?.forEach((child, index) => visit(child, maskPath(path, index)))
     }
   }
-  visit(scene.root)
+  visit(scene.root, rootPath)
   return found
 }
 
-export const render = Effect.fnUntraced(function* ({ scene, fonts, hrefs }: {
+// Layers: groups drawn to pixels of their own, which the frame then shows as images.
+
+/** An affine map as SVG writes one: x' = a x + c y + e, y' = b x + d y + f. */
+interface Affine {
+  readonly a: number
+  readonly b: number
+  readonly c: number
+  readonly d: number
+  readonly e: number
+  readonly f: number
+}
+
+const identity: Affine = { a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 }
+
+const moved = (x: number, y: number): Affine => ({ a: 1, b: 0, c: 0, d: 1, e: x, f: y })
+
+/** `outer` after `inner`: a point goes through `inner` first. */
+const compose = (outer: Affine, inner: Affine): Affine => ({
+  a: outer.a * inner.a + outer.c * inner.b,
+  b: outer.b * inner.a + outer.d * inner.b,
+  c: outer.a * inner.c + outer.c * inner.d,
+  d: outer.b * inner.c + outer.d * inner.d,
+  e: outer.a * inner.e + outer.c * inner.f + outer.e,
+  f: outer.b * inner.e + outer.d * inner.f + outer.f,
+})
+
+/** What a group's translate and transform do to its children, in the order `drawGroup` writes them. */
+const affineOf = ({ translate, transform }: Scene.GroupNode): Affine => {
+  const shift = translate === undefined ? identity : moved(translate.x, translate.y)
+  if (transform === undefined) return shift
+  const { scale = 1, rotation = 0, origin = { x: 0, y: 0 } } = transform
+  const radians = rotation * Math.PI / 180
+  const cos = Math.cos(radians) * scale
+  const sin = Math.sin(radians) * scale
+  const turn: Affine = { a: cos, b: sin, c: -sin, d: cos, e: 0, f: 0 }
+  return compose(shift, compose(moved(origin.x, origin.y), compose(turn, moved(-origin.x, -origin.y))))
+}
+
+const hasLayer = (node: Scene.Node): boolean =>
+  node.kind === "group" && (node.layer !== undefined || node.children.some(hasLayer) || (node.mask?.some(hasLayer) ?? false))
+
+interface Placement {
+  readonly node: Scene.GroupNode
+  readonly layer: Scene.Layer
+  readonly path: string
+  /** From the layer's own coordinates to the frame's pixels. */
+  readonly toFrame: Affine
+}
+
+/** The layers a frame draws itself. The layers inside them are theirs to draw. */
+const layersIn = (root: Scene.GroupNode, fonts: Metrics.Fonts): ReadonlyArray<Placement> => {
+  const found: Array<Placement> = []
+  const visit = (node: Scene.Node, path: string, outside: Affine): void => {
+    if (node.kind !== "group") return
+    const inside = compose(outside, affineOf(node))
+    // A layer's mask is drawn in the frame, over its pixels.
+    node.mask?.forEach((child, index) => visit(child, maskPath(path, index), inside))
+    if (node.layer !== undefined) {
+      found.push({ node, layer: node.layer, path, toFrame: inside })
+      return
+    }
+    const placed = node.stack === undefined
+      ? node.children.map((child) => ({ child, offset: { x: 0, y: 0 } }))
+      : stackPlacement(node, fonts)
+    placed.forEach(({ child, offset }, index) => visit(child, childPath(path, index), compose(inside, moved(offset.x, offset.y))))
+  }
+  if (hasLayer(root)) visit(root, rootPath, identity)
+  return found
+}
+
+// Grid edges that land on a whole pixel stay there, whatever the floating point says.
+const tolerance = 1e-6
+
+/**
+ * Where a layer's pixels go: a frame as big as the one the layer is in, so a rasterizer draws it on
+ * the surface it already has, with the layer's children on a grid of `resolution` pixels a unit.
+ * The grid covers what the frame can show of the layer, from the layer's own origin.
+ */
+const planLayer = ({ node, layer, toFrame }: Placement, { width, height }: Scene.Viewport) => {
+  const { a, b, c, d, e, f } = toFrame
+  const determinant = a * d - b * c
+  // Scaled to nothing, the layer shows nothing.
+  if (!(Math.abs(determinant) > 1e-12)) return undefined
+  // The frame's corners in the layer's own coordinates.
+  const corners = [[0, 0], [width, 0], [0, height], [width, height]].map(([x = 0, y = 0]) => [
+    (d * (x - e) - c * (y - f)) / determinant,
+    (a * (y - f) - b * (x - e)) / determinant,
+  ] as const)
+  const left = Math.min(...corners.map(([x]) => x))
+  const right = Math.max(...corners.map(([x]) => x))
+  const top = Math.min(...corners.map(([, y]) => y))
+  const bottom = Math.max(...corners.map(([, y]) => y))
+  // Never finer than the frame shows the layer, and at least one pixel across.
+  let resolution = Math.max(Math.min(layer.resolution ?? 1, Math.sqrt(Math.abs(determinant))), 1 / Math.max(right - left, bottom - top))
+  const grid = (share: number) => ({
+    x: Math.floor(left * share + tolerance),
+    y: Math.floor(top * share + tolerance),
+    columns: Math.max(1, Math.ceil(right * share - tolerance) - Math.floor(left * share + tolerance)),
+    rows: Math.max(1, Math.ceil(bottom * share - tolerance) - Math.floor(top * share + tolerance)),
+  })
+  let cells = grid(resolution)
+  // A turned layer can need more pixels than the frame has: it gets as many as fit.
+  if (cells.columns > width || cells.rows > height) {
+    resolution = Math.min(resolution, Math.max(1, width - 1) / (right - left), Math.max(1, height - 1) / (bottom - top))
+    cells = grid(resolution)
+  }
+  const columns = Math.min(width, cells.columns)
+  const rows = Math.min(height, cells.rows)
+  const children: ReadonlyArray<Scene.Node> = node.stack === undefined
+    ? node.children
+    : [{ kind: "group", stack: node.stack, children: node.children }]
+  return {
+    frame: Scene.frame({ width, height }, {
+      kind: "group",
+      translate: { x: -cells.x, y: -cells.y },
+      transform: { scale: resolution },
+      children,
+    }),
+    columns,
+    rows,
+    /** The grid cell of the top-left pixel, from the layer's origin. */
+    corner: { column: cells.x, row: cells.y },
+    place: { x: cells.x / resolution, y: cells.y / resolution, width: columns / resolution, height: rows / resolution },
+  }
+}
+
+/** The top-left `columns` × `rows` of RGBA pixels `width` wide. */
+const crop = (pixels: Uint8Array, width: number, columns: number, rows: number): Uint8Array => {
+  if (columns === width) return pixels.subarray(0, columns * rows * 4)
+  const cropped = new Uint8Array(columns * rows * 4)
+  for (let row = 0; row < rows; row++) {
+    cropped.set(pixels.subarray(row * width * 4, (row * width + columns) * 4), row * columns * 4)
+  }
+  return cropped
+}
+
+/**
+ * Draws a frame's layers to pixels, innermost first, for `render` to show. A rasterizer passes
+ * `draw`, which draws a frame whose own layers are already drawn as straight RGBA over
+ * transparency, and `register`, which makes a PNG an image it can draw, under the href it returns.
+ * A frame without layers costs one walk of its tree.
+ */
+export const resolveLayers = <E>({ scene, fonts, draw: drawFrame, register }: {
+  readonly scene: Scene.Frame
+  readonly fonts: Metrics.Fonts
+  readonly draw: (frame: Scene.Frame, layers: Layers) => Effect.Effect<Uint8Array, E>
+  readonly register: (png: Uint8Array) => Effect.Effect<string, E>
+}): Effect.Effect<Layers, E> => {
+  const resolve: (frame: Scene.Frame) => Effect.Effect<Layers, E> = Effect.fnUntraced(function* (frame) {
+    const placements = layersIn(frame.root, fonts)
+    if (placements.length === 0) return noLayers
+    const drawn = new Map<string, Layer>()
+    for (const placement of placements) {
+      const plan = planLayer(placement, frame)
+      if (plan === undefined) continue
+      const pixels = yield* drawFrame(plan.frame, yield* resolve(plan.frame))
+      if (pixels.length !== frame.width * frame.height * 4) {
+        return yield* Effect.die(new Error(`A layer drew ${pixels.length} bytes; a ${frame.width}×${frame.height} RGBA frame has ${frame.width * frame.height * 4}`))
+      }
+      const rgba = crop(pixels, frame.width, plan.columns, plan.rows)
+      if (placement.layer.filters !== undefined) {
+        Filters.apply({ rgba, width: plan.columns, height: plan.rows, ...plan.corner }, placement.layer.filters)
+      }
+      const href = yield* register(Png.encode({ width: plan.columns, height: plan.rows, rgba }))
+      drawn.set(placement.path, { href, ...plan.place, sampling: placement.layer.sampling ?? "smooth" })
+    }
+    return drawn
+  })
+  return resolve(scene)
+}
+
+export const render = Effect.fnUntraced(function* ({ scene, fonts, hrefs, layers = noLayers }: {
   readonly scene: Scene.Frame
   /** The declared fonts: the keys text may name, their faces, and the metrics boxes are sized with. */
   readonly fonts: Metrics.Fonts
   readonly hrefs: Hrefs
+  /** The frame's layers, drawn by `resolveLayers`. Without them, a layer draws as a plain group. */
+  readonly layers?: Layers
 }) {
   const { width, height, root } = scene
   const fallback = yield* faceOf(fonts, fonts.defaultFamily)
   const defs: Definitions = { entries: [] }
-  const contents = yield* draw(root, { fonts, hrefs, defs })
+  const contents = yield* draw(root, { fonts, hrefs, defs, layers, path: rootPath })
   const definitions = defs.entries.length === 0 ? "" : `<defs>${defs.entries.join("")}</defs>`
   return `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="${width}" height="${height}" ` +
     `viewBox="0 0 ${width} ${height}"${faceAttributes(fallback)}>${definitions}${contents}</svg>\n`
