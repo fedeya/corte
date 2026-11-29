@@ -1,6 +1,6 @@
 import type { Spec } from "corte/Composition"
 
-// Every Cut: nine features, and each one is cut off, every time by a different kind of cut,
+// Every Cut: ten features, and each one is cut off, every time by a different kind of cut,
 // since in Spanish "corte" is all of them. 30 fps; the music is 120 BPM, a beat every 15 frames.
 
 export const fps = 30
@@ -29,8 +29,8 @@ export interface Line {
   readonly language?: string
 }
 
-export type Feature = "frames" | "text" | "effects" | "motion" | "media" | "sound" | "voices" | "layers" | "render"
-export type Cut = "take" | "snip" | "clipboard" | "slash" | "blackout" | "butcher" | "price" | "court" | "corten"
+export type Feature = "frames" | "text" | "effects" | "motion" | "media" | "sound" | "voices" | "layers" | "space" | "render"
+export type Cut = "take" | "snip" | "clipboard" | "slash" | "blackout" | "butcher" | "price" | "court" | "tango" | "corten"
 
 /**
  * A feature shown for `bit` frames, then cut: the cut takes `cut.frames`, and its card shows from
@@ -150,6 +150,18 @@ export const segments: ReadonlyArray<Segment> = [
       { speaker: "DIRECTOR", text: "Enhance!!", after: "enhance-2", gap: 20, caption: "ENHANCE!!", id: "enhance-3" },
       { speaker: "PIXEL", text: "It's one pixel.", after: "enhance-3", gap: 26, id: "one-pixel" },
       { speaker: "DIRECTOR", text: "Order! Order in the cut!", frame: 298 },
+    ],
+  },
+  {
+    // The logo in 3D, and the oldest note a designer gets: make it pop. It does.
+    feature: "space", title: "Pixels and 3D", bit: 262, cut: { kind: "tango", frames: 60, card: 26 },
+    definition: "a sudden stop in a tango.",
+    cues: ["3d", "pop-1", "pop-2"],
+    lines: [
+      { speaker: "NARRATOR", text: "And three-D: modeled in Blender, drawn on the CPU.", caption: "And 3D: modeled in Blender, drawn on the CPU.", frame: 6, id: "3d" },
+      { speaker: "DIRECTOR", text: "Make it pop.", after: "3d", gap: 6, id: "pop-1" },
+      { speaker: "DIRECTOR", text: "More pop!", after: "pop-1", gap: 18, id: "pop-2" },
+      { speaker: "DIRECTOR", text: "Perfect. Cut!", frame: 262 },
     ],
   },
   {

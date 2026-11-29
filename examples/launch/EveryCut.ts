@@ -1,5 +1,5 @@
 import { Schema } from "effect"
-import { Animation, Audio, Captions, Composition, Sequence, Speech, Video, VideoUI } from "corte"
+import { Animation, Audio, Captions, Composition, Pixels, Sequence, Space, Speech, Video, VideoUI } from "corte"
 
 /** The moments a bit keeps time with, in its scene's frames, by name. */
 type Moments = (name: string) => Audio.Cue
@@ -9,6 +9,7 @@ export const segmentCues = (index: number, at: Sequence.ShotFrame): Audio.Cues =
   Object.fromEntries((segments[index]?.cues ?? []).map((name) => [name, at.cue(name)]))
 import { AssetId } from "corte/Scene"
 import { inter } from "../hello-video/settings.ts"
+import { letters } from "./assets/logo3d/letters.ts"
 import { soundtrack } from "./cuts-score.ts"
 import { type Cut, type Feature, finale, fps, intro, type Line, segments, type Speaker, storm, stormCuts, video } from "./cuts-timeline.ts"
 
@@ -52,7 +53,7 @@ const asset = {
   dailies: AssetId.make("dailies"),
   duck: AssetId.make("duck"),
 }
-const poses: ReadonlyArray<Cut> = ["take", "snip", "clipboard", "slash", "blackout", "butcher", "price", "court", "corten"]
+const poses: ReadonlyArray<Cut> = ["take", "snip", "clipboard", "slash", "blackout", "butcher", "price", "court", "tango", "corten"]
 const pose = (cut: Cut) => AssetId.make(`director-${cut}`)
 
 const solid = (h: Video.H, fill: string) => h.rect.paint({ x: 0, y: 0, width, height, fill })
@@ -706,7 +707,167 @@ const layers = (h: Video.H, at: number, cue: Moments): Video.Content => {
   )
 }
 
-// 9. Native rendering: a browser, definitely not a browser, tries to get on stage, and gets the hook.
+// 9. Pixels and 3D: the logo in 3D, modeled in Blender and drawn on the CPU, over rays drawn pixel
+// by pixel. The director wants it to pop, then more, and it does.
+const Sunburst = Pixels.source("sunburst", {
+  params: Schema.Struct({ turn: Schema.Finite, heat: Schema.Finite }),
+  draw: ({ width: across, height: down, rgba }, { turn, heat }) => {
+    const shade = (cool: Space.Vec3, hot: Space.Vec3) => cool.map((value, channel) => mix(value, hot[channel] ?? value, heat))
+    const [dark, bright] = [shade([22, 14, 54], [196, 22, 110]), shade([46, 30, 104], [255, 168, 38])]
+    for (let y = 0; y < down; y++) {
+      for (let x = 0; x < across; x++) {
+        const [dx, dy] = [x - across / 2, y - down * 0.56]
+        // Eighteen rays with soft edges, darker toward the corners.
+        const ray = clamp(0.5 + 3 * Math.sin(9 * (Math.atan2(dy, dx) + turn)))
+        const fade = 1 - 0.6 * clamp(Math.hypot(dx / across, dy / down) * 1.3)
+        const pixel = (y * across + x) * 4
+        for (let channel = 0; channel < 3; channel++) rgba[pixel + channel] = Math.round(mix(dark[channel] ?? 0, bright[channel] ?? 0, ray) * fade)
+        rgba[pixel + 3] = 255
+      }
+    }
+  },
+})
+
+// Each letter its own GLB, made by assets/logo3d/make.py, so each can fly off on its own.
+const Studio = Space.source("studio", {
+  meshes: {
+    ...Object.fromEntries(letters.map((letter) => [letter.name, Space.file(new URL(`./assets/logo3d/${letter.name}.glb`, import.meta.url))])),
+    stage: Space.cylinder({ radius: 1, segments: 72 }),
+    confetti: Space.box(),
+  },
+})
+const logo = 2.6
+const letterColors = [lime, orange, pink, sky, solar, red] as const
+const triangles = letters.reduce((total, letter) => total + letter.triangles, 0)
+
+/** A color between two `#RRGGBB` colors. */
+const between = (from: string, to: string, amount: number) => `#${[1, 3, 5].map((at) =>
+  Math.round(mix(Number.parseInt(from.slice(at, at + 2), 16), Number.parseInt(to.slice(at, at + 2), 16), clamp(amount))).toString(16).padStart(2, "0")).join("")}`
+
+const space = (h: Video.H, at: number, cue: Moments): Video.Content => {
+  const first = cue("pop-1").end
+  const second = cue("pop-2").end
+  const popped = second + 12
+  const since = (at - popped) / fps
+  const puffed = ease((at - first) / 16)
+  const swelling = easeIn((at - second) / (popped - second))
+  const whole = at < popped
+  // It spins in from below, and sways; swelling, it shakes the camera.
+  const turn = -540 * (1 - ease(at / 36)) + 10 * Animation.noise(at / 45, 3)
+  const shake = whole ? 0.08 * swelling * Animation.noise(at * 0.9, 4) : 0
+  const spreadAt = (puff: number, swell: number) => 1 + 0.18 * puff + 0.5 * swell
+  const spread = spreadAt(puffed, swelling)
+  const depth = 1 + 2.5 * puffed + 6 * swelling
+  const camera: Space.Camera = {
+    position: [0.8 * Animation.noise(at / 60, 5) + shake, 2.2 + shake, 10],
+    target: [0, 0.62, 0],
+    projection: { kind: "perspective", fov: 28 },
+  }
+  const box = { x: 0, y: 0, width, height }
+  const angle = turn * Math.PI / 180
+  const standing = letters.map((letter, index): Space.Thing => {
+    const x = letter.x * logo * spread
+    const wobble = (0.04 * puffed + 0.12 * swelling) * Math.sin(at * 1.3 + index)
+    return {
+      mesh: letter.name,
+      position: [x * Math.cos(angle), 0.4 * bump((at - first - index * 3) / 10) - 3 * (1 - ease(at / 20)), -x * Math.sin(angle)],
+      rotation: [0, turn, 0],
+      scale: [logo * (spread + wobble), logo * (spread - wobble), logo * depth],
+      color: between(letter.name === "dot" ? red : "#F4EFE4", letterColors[index] ?? lime, puffed),
+    }
+  })
+  // Popped: the letters fly off, and the dot comes down on the stage and rolls to the middle.
+  const dot = letters.find((letter) => letter.name === "dot")
+  const flying = letters.flatMap((letter, index): ReadonlyArray<Space.Thing> => {
+    const from = letter.x * logo * spreadAt(1, 1)
+    if (letter === dot) {
+      const hop = clamp((at - popped) / 16)
+      const x = at < popped + 16 ? mix(from, 0.5, hop) : mix(0.5, 0, ease((at - popped - 16) / 18))
+      const y = at < popped + 16 ? 8 * hop * (1 - hop) : 0
+      // Rolled round its middle, which is half its height up.
+      const radius = letter.width * logo / 2
+      const middle = letter.top * logo / 2
+      const rolled = (from - x) / radius
+      return [{
+        mesh: "dot", position: [x + Math.sin(rolled) * middle, y + middle - Math.cos(rolled) * middle, 0],
+        rotation: [0, 0, rolled * 180 / Math.PI], scale: logo, color: red,
+      }]
+    }
+    const random = (key: number) => Animation.random(91, index, key)
+    const y = (5 + 5 * random(1)) * since - 9 * since * since
+    if (y < -8) return []
+    return [{
+      mesh: letter.name,
+      position: [from + (from * 1.6 + (random(0) - 0.5) * 3) * since, y, (2 + 6 * random(2)) * since],
+      rotation: [(random(3) - 0.5) * 1400 * since, (random(4) - 0.5) * 1400 * since, (random(5) - 0.5) * 1400 * since],
+      scale: logo, color: letterColors[index] ?? lime,
+    }]
+  })
+  const confetti = whole ? [] : Array.from({ length: 80 }, (_, piece): ReadonlyArray<Space.Thing> => {
+    const random = (key: number) => Animation.random(57, piece, key)
+    const heading = random(0) * 2 * Math.PI
+    const y = 0.6 + (3 + 6 * random(2)) * since - 7 * since * since
+    if (y < -6) return []
+    return [{
+      mesh: "confetti",
+      position: [Math.cos(heading) * (3 + 6 * random(1)) * 1.4 * since, y, (random(3) - 0.2) * 6 * since],
+      rotation: [random(4) * 900 * since, random(5) * 900 * since, random(6) * 360],
+      scale: [0.16, 0.03, 0.24], color: letterColors[piece % letterColors.length] ?? lime,
+    }]
+  }).flat()
+  const stage: Space.Thing = { mesh: "stage", position: [0, -0.17, 0], scale: [3.4, 0.3, 1.9], color: "#3A2C6E" }
+  const project = (point: Space.Vec3) => Space.project(camera, box, point)
+  // A tag over a point of the world, with a line down to it from the left or the right.
+  const tag = (point: Space.Vec3, text: string, shown: number, side: -1 | 1): ReadonlyArray<Video.Content> => {
+    const spot = project(point)
+    return spot === undefined || shown <= 0 ? [] : [h.group.opacity(shown).children(
+      h.path.paint({ d: `M ${spot.x} ${spot.y} L ${spot.x + side * 44} ${spot.y - 70}`, stroke: { color: white, width: 4 } }),
+      h.label.paint({
+        x: spot.x + side * 50, y: spot.y - 82, fontSize: 28, fill: ink, family: mono, anchor: side === 1 ? "start" : "end",
+        box: { fill: white, padding: { x: 14, y: 8 }, radius: 10 },
+      }).children(text),
+    )]
+  }
+  const first3d = letters[0]
+  const code = at < first ? "h.pixels.paint(Studio.paint({ camera, light, things }, box))"
+    : whole ? `{ mesh: "o", scale: [1, 1, ${depth.toFixed(1)}] }`
+    : "Space.project(camera, box, dot)"
+  // A lens flare, as every logo had in 1998.
+  const flare = whole ? puffed : 0
+  return h.group(
+    h.pixels.paint(Sunburst.paint({
+      turn: at * 0.004 + 0.6 * puffed + 2.4 * swelling + (whole ? 0 : 0.03 * (at - popped)),
+      heat: whole ? 0.45 * puffed + 0.55 * swelling : 1 - 0.7 * ease((at - popped) / 24),
+    }, { ...box, resolution: 0.5 })),
+    h.pixels.paint(Studio.paint({
+      camera, light: { direction: [-0.45, 0.9, 1.4], ambient: 0.5 }, samples: 2,
+      things: [stage, ...(whole ? standing : flying), ...confetti],
+    }, box)),
+    ...(flare > 0 ? [h.group.blend("screen").opacity(0.8 * flare).children(
+      ...[[0, 120, solar], [0.35, 40, pink], [0.62, 70, sky], [1.25, 30, lime], [1.6, 90, orange]].map(([along = 0, size = 0, color]) => h.ellipse.paint({
+        cx: mix(330, 960, Number(along)), cy: mix(150, 560, Number(along)), rx: Number(size), ry: Number(size),
+        fill: { kind: "radial", center: { x: mix(330, 960, Number(along)), y: mix(150, 560, Number(along)) }, radius: Number(size), stops: [{ offset: 0, color: String(color), opacity: 0.9 }, { offset: 1, color: String(color), opacity: 0 }] },
+      })),
+    )] : []),
+    ...(first3d === undefined ? [] : tag([first3d.x * logo, first3d.top * logo + 0.1, 0], `${letters.length} × .glb from Blender · ${triangles.toLocaleString("en")} triangles`,
+      ease((at - 40) / 8) * (1 - ease((at - first + 4) / 6)), 1)),
+    ...tag([0, 0.42, 0], "dot.glb · survived", ease((at - popped - 36) / 6), -1),
+    ...(at >= popped && at < popped + 12 ? [burst(h, "POP!", 960, 470, back((at - popped) / 4) * (1 - easeIn((at - popped - 7) / 5)), 10)] : []),
+    ...flash(h, at - popped),
+    h.label.paint({
+      x: width / 2, y: 180, fontSize: 30, fill: white, family: mono, anchor: "middle", opacity: ease((at - 20) / 8),
+      box: { fill: "#1E1A33", stroke: { color: rule, width: 2 }, padding: { x: 18, y: 10 }, radius: 12 },
+    }).children(code),
+    h.label.paint({
+      x: width / 2, y: 248, fontSize: 26, fill: lime, family: mono, anchor: "middle", opacity: ease((at - 30) / 8),
+      box: { fill: "#1E1A33", stroke: { color: rule, width: 2 }, padding: { x: 16, y: 8 }, radius: 10 },
+    }).children('Pixels.source("sunburst", { draw: (canvas, { turn, heat }) => … })'),
+    h.label.paint({ x: 90, y: 940, fontSize: 30, fill: white, family: mono, box: { fill: tint(night, 0.75), padding: { x: 14, y: 8 }, radius: 8 } })
+      .children("GPU: ", h.span.paint({ fill: red }).children("none")),
+  )
+}
+
+// 10. Native rendering: a browser, definitely not a browser, tries to get on stage, and gets the hook.
 const render = (h: Video.H, at: number, cue: Moments): Video.Content => {
   // Everything hangs on the director's "No.": the hook, then the frames, the file and the formats.
   const no = cue("no").start
@@ -775,9 +936,9 @@ const render = (h: Video.H, at: number, cue: Moments): Video.Content => {
   )
 }
 
-const bits: Record<Feature, (h: Video.H, at: number, cue: Moments) => Video.Content> = { frames, text, effects, motion, media, sound, voices, layers, render }
+const bits: Record<Feature, (h: Video.H, at: number, cue: Moments) => Video.Content> = { frames, text, effects, motion, media, sound, voices, layers, space, render }
 const light: Record<Feature, boolean> = {
-  frames: false, text: true, effects: false, motion: true, media: false, sound: true, voices: false, layers: false, render: true,
+  frames: false, text: true, effects: false, motion: true, media: false, sound: true, voices: false, layers: false, space: false, render: true,
 }
 
 // The director's place in every cut, once he gets there: the right of the frame, in the light.
@@ -1057,14 +1218,35 @@ const court: CutDrawing = (h, age, picture, index) => {
   )
 }
 
-// 9. ¡Corten!: what the director yells, in his own language at last.
+// 9. A sudden stop in a tango: he steps in, leads the picture into a dip, and holds it there.
+const tango: CutDrawing = (h, age, picture, index) => {
+  const step = back(age / 7)
+  const dip = back((age - 10) / 5)
+  const x = home.x + 900 * (1 - step)
+  return h.group(
+    age >= cardAt(index) ? card(h, index, age - cardAt(index)) : solid(h, "#000000"),
+    ...(age < cardAt(index) ? [
+      h.group.transform({ rotation: -5 * ease(age / 10) - 13 * dip, scale: 1 - 0.05 * ease(age / 10) - 0.12 * dip, origin: { x: 140, y: 1020 } })
+        .children(frozen(h, picture, ease(age / 6))),
+      // The dip lands in the dark, under one light.
+      h.rect.paint({
+        x: 0, y: 0, width, height, opacity: clamp((age - 10) / 2),
+        fill: { kind: "radial", center: { x: 1150, y: 520 }, radius: 1150, radiusY: 820, stops: [{ offset: 0.4, color: "#000000", opacity: 0 }, { offset: 1, color: "#000000", opacity: 0.88 }] },
+      }),
+    ] : []),
+    // He leads with his right arm, toward the picture.
+    h.group.transform({ scaleX: -1, origin: { x: x + home.size / 2, y: 0 } }).children(capybara(h, "tango", x, home.y)),
+  )
+}
+
+// 10. ¡Corten!: what the director yells, in his own language at last.
 const corten: CutDrawing = (h, age, picture) => h.group(
   frozen(h, picture, 1),
   capybara(h, "corten", 1000, 160 + 900 * (1 - back(age / 8)), 880),
   ...(age >= 2 ? [stamp(h, "¡CORTEN!", 620, age - 2)] : []),
 )
 
-const cuts: Record<Cut, CutDrawing> = { take, snip, clipboard, slash, blackout, butcher, price, court, corten }
+const cuts: Record<Cut, CutDrawing> = { take, snip, clipboard, slash, blackout, butcher, price, court, tango, corten }
 
 /** A feature at a frame of its segment, keeping time with its cues: playing, or being cut. */
 export const segmentPicture = (h: Video.H, frame: number, index: number, cues: Audio.Cues): Video.Content => {
@@ -1235,12 +1417,12 @@ export const finalePicture = (h: Video.H, frame: number): Video.Content => h.gro
       const shown = ease((frame - 8 - index * 5) / 8)
       const last = index === segments.length - 1
       return h.group.opacity(shown).children(h.label.paint({
-        x: 150 + 40 * (1 - shown), y: 352 + index * 52, fontSize: 38, fill: last ? ink : white,
+        x: 150 + 40 * (1 - shown), y: 348 + index * 47, fontSize: 35, fill: last ? ink : white,
         ...(last ? { box: { fill: lime, padding: { x: 14, y: 6 }, radius: 10 } } : {}),
       }).children(h.span.paint({ fill: red }).children(`${index + 1}. `), segment.definition))
     }),
     h.group.opacity(ease((frame - 8 - segments.length * 5) / 8)).children(
-      h.label.paint({ x: 150, y: 352 + segments.length * 52, fontSize: 38, fill: muted })
+      h.label.paint({ x: 150, y: 348 + segments.length * 47, fontSize: 35, fill: muted })
         .children(h.span.paint({ fill: red }).children("∞. "), "all of them, at once."),
     ),
     h.label.paint({ x: 1440, y: 920, fontSize: 22, fill: muted, family: mono, anchor: "middle", opacity: ease((frame - 60) / 10), maxWidth: 720, lineHeight: 1.4 })
@@ -1340,6 +1522,7 @@ export const assets = {
     ...Object.fromEntries(poses.map((cut) => [`director-${cut}`, image(`cuts/${cut}.webp`)])),
   },
   videos: { dailies: image("corten/dailies.mp4") },
+  sources: [Sunburst, Studio],
 }
 
 /** Which picture draws a scene: the intro, the storm, the finale, or a feature's segment by its index. */

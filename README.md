@@ -127,12 +127,15 @@ bun run corte render examples/showcase/Showcase.ts --input props.json --output o
   director who cuts the first three (the picture freezes black and white, a stamp lands, the
   music tape-stops) and the line of code that fixes each, a playback monitor, credits laid out
   by a stack, and an iris out. `bun examples/launch/render.ts --cut corten`.
-- [`examples/launch/EveryCut.ts`](examples/launch/EveryCut.ts) is the feature reel: nine
+- [`examples/launch/EveryCut.ts`](examples/launch/EveryCut.ts) is the feature reel: ten
   features, each cut off by a different kind of cut (a clapper, scissors, ⌘X, a katana, a power
-  cut, a butcher's chart, a price cut, a court's gavel), since in Spanish "corte" is all of them.
+  cut, a butcher's chart, a price cut, a court's gavel, a tango), since in Spanish "corte" is all
+  of them.
   A capybara directs through a megaphone; every voice is said on the machine with `Speech.say`,
   three models in one film, and the picture keeps time with the lines by their cues. Its layers
-  bit enhances a security camera's picture until the suspect is one pixel. `bun examples/launch/render.ts --cut every-cut`, or `--cut every-cut-vertical`
+  bit enhances a security camera's picture until the suspect is one pixel, and its 3D bit makes
+  the logo, modeled in Blender by
+  [`assets/logo3d/make.py`](examples/launch/assets/logo3d/make.py), pop. `bun examples/launch/render.ts --cut every-cut`, or `--cut every-cut-vertical`
   for Reels and Shorts: the same film upright, over a blurred copy of itself, its lines big below.
 - [`examples/launch/Trama.ts`](examples/launch/Trama.ts) draws one scene, a capybara riding a
   tape over Buenos Aires at night, in one look after another, each a layer: color, a mosaic, one

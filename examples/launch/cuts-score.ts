@@ -126,6 +126,16 @@ export const score = () => {
 
 type Effect = (options: Sound.Options) => Sound.Clip
 
+/** One partial of a reed: a few harmonics, softer as they go up. */
+const reed = (phase: number) => [1, 2, 3, 4, 5, 6].reduce((sum, harmonic) => sum + sine(harmonic * phase) / harmonic, 0)
+
+/** A bandoneón chord, short and hard, as a tango ends: two reeds a note, a little apart in tune. */
+const bandoneon = (notes: ReadonlyArray<number>, seconds: number): Effect => (options) =>
+  Sound.custom(seconds + 0.06, (age) => {
+    const envelope = Math.min(1, age * 250) * (age < seconds ? 1 - 0.3 * age / seconds : Math.max(0, 1 - (age - seconds) / 0.06))
+    return notes.reduce((sum, note) => sum + reed(hertz(note) * age) + reed(hertz(note) * 1.004 * age), 0) * 0.035 * envelope
+  }, options)
+
 // What each kind of cut sounds like, frames after it starts.
 const cutSounds: Record<(typeof segments)[number]["cut"]["kind"], ReadonlyArray<readonly [number, Effect]>> = {
   take: [[4, Sound.impact]],
@@ -135,6 +145,8 @@ const cutSounds: Record<(typeof segments)[number]["cut"]["kind"], ReadonlyArray<
   blackout: [[0, Sound.zap], [3, Sound.zap], [7, Sound.zap], [10, Sound.zap], [13, Sound.powerDown]],
   butcher: [[6, Sound.chop], [11, Sound.chop], [16, Sound.chop], [21, Sound.whoosh]],
   price: [[0, Sound.whoosh], [12, Sound.click], [15, Sound.click], [18, Sound.kaching]],
+  // Chan, chan: the dominant as he steps in, the tonic as the dip lands.
+  tango: [[0, Sound.whoosh], [1, bandoneon([40, 52, 56, 59, 62], 0.14)], [10, bandoneon([33, 45, 57, 60, 64], 0.24)]],
   // The gavel, twice, the set going off, and the seal.
   court: [[8, Sound.clack], [8, Sound.impact], [17, Sound.clack], [17, Sound.impact], [18, Sound.powerDown], [32, Sound.clack]],
   corten: [[2, Sound.impact]],
@@ -165,6 +177,12 @@ export const effects: ReadonlyArray<Sound.Clip> = [
     Sound.sweep({ at: cue, offset: 2, from: 700, to: 2200, seconds: 0.25, gain: 0.35 }),
     Sound.zap({ after: cue, gap: 7, gain: 0.8 }),
   ]),
+  // The logo blows up like a balloon, twice, and pops; the dot lands.
+  Sound.sweep({ after: "pop-1", from: 260, to: 820, seconds: 0.45, gain: 0.45 }),
+  Sound.riser({ after: "pop-2", seconds: 12 / fps }),
+  Sound.pop({ after: "pop-2", gap: 12, gain: 1.4 }),
+  Sound.impact({ after: "pop-2", gap: 12 }),
+  Sound.click({ after: "pop-2", gap: 28, gain: 0.9 }),
   // Into the pixel, and it opens its eyes.
   Sound.sweep({ after: "enhance-3", gap: 7, from: 300, to: 1800, seconds: 0.45, gain: 0.4 }),
   Sound.pop({ after: "enhance-3", gap: 23 }),
