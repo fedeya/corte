@@ -150,6 +150,20 @@ bun run corte render examples/showcase/Showcase.ts --input props.json --output o
   lines drawn at random, the cuts shake by noise and flash in negative, and one layer draws it in
   one bit under sharp captions. A "mano" is a hand, and one round of a game.
   `bun examples/launch/render.ts --cut mano`.
+- [`examples/cuadro/Cuadro.ts`](examples/cuadro/Cuadro.ts) is a brief history of the moving
+  picture in 86 seconds, each era drawn with what corte has for it: Muybridge's horse of 1878,
+  zoomed out of the real card and galloping as a video clip under grain; the jam that gave Méliès
+  the cut, with the film burning in the gate (a pixel source) and a bus turned into a hearse; his
+  rocket in the Moon's eye, under a title on a curve; a microphone of 1927 in 3D, with the sound
+  on the film; a valley that blooms from gray into color; the Moon, live, on a television of
+  1969; the horse again in one bit, on a Game Boy and in an arcade; a demoscene tunnel and its
+  sine scroller; the Utah teapot, read from an OBJ file, with labels that follow it; and every era
+  at once, since every frame is a function. One tune is played by each era's instruments,
+  synthesized in [TypeScript](examples/cuadro/score.ts); Kokoro narrates, Supertonic answers in
+  French, English and Spanish, and Kitten is the arcade. The letters at the end are GLB files
+  modeled by [`assets/logo/make.py`](examples/cuadro/assets/logo/make.py). In Spanish a "cuadro"
+  is a frame of film, and a painting.
+  `bun run corte render examples/cuadro/Cuadro.ts --backend skia-cpu --output out/cuadro.mp4`.
 - [`examples/launch/Launch.ts`](examples/launch/Launch.ts) and
   [`MakeItPop.ts`](examples/launch/MakeItPop.ts) are shorter cuts.
 - [`examples/features/Features.ts`](examples/features/Features.ts) tours what corte lays out and
