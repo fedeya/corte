@@ -1,4 +1,5 @@
 import type * as Scene from "../scene.ts"
+import { hash } from "./hash.ts"
 
 // Filters on a layer's pixels: pure functions of the pixels, their place on the layer's grid and
 // the filter's settings, so a frame draws the same every time and on every rasterizer.
@@ -65,21 +66,14 @@ const dither = ({ rgba, width, height, column, row }: Pixels, { palette, pattern
   }
 }
 
-// A 32-bit hash of a grid cell and a seed, for noise that is the same wherever it's drawn.
-const hash = (x: number, y: number, seed: number) => {
-  let h = Math.imul(x, 0x27d4eb2d) ^ Math.imul(y, 0x165667b1) ^ Math.imul(seed, 0x9e3779b9)
-  h = Math.imul(h ^ (h >>> 15), 0x85ebca6b)
-  h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35)
-  return (h ^ (h >>> 16)) >>> 0
-}
-
+// Each grid cell's noise is a hash of the cell and the seed: the same wherever the cell is drawn.
 const grain = ({ rgba, width, height, column, row }: Pixels, { amount, seed = 0 }: Scene.Grain) => {
   const strength = amount * 255 * 2
   for (let y = 0; y < height; y++) {
     for (let x = 0; x < width; x++) {
       const at = (y * width + x) * 4
       if ((rgba[at + 3] ?? 0) === 0) continue
-      const noise = (hash(column + x, row + y, seed) / 0xffffffff - 0.5) * strength
+      const noise = (hash(seed, [column + x, row + y]) / 0xffffffff - 0.5) * strength
       for (let channel = at; channel < at + 3; channel++) {
         rgba[channel] = Math.min(255, Math.max(0, Math.round((rgba[channel] ?? 0) + noise)))
       }

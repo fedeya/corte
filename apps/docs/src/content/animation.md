@@ -52,3 +52,24 @@ const dodge = Animation.keyframesUnsafe([
 const start = Animation.stagger(index, 4, 20)
 const label = Animation.typewriter("HELLO, WORLD.", frame, { start: 12, perFrame: 0.5 })
 ```
+
+## Randomness
+
+Frames are drawn in any order, several at once, so a random number can't be "the next one": it's a function of what it's for. `Animation.random(seed, ...keys)` gives a number in [0, 1) that is the same for the same seed and keys, on every render and every machine:
+
+```ts
+const stars = Array.from({ length: 40 }, (_, index) => ({
+  x: Animation.random(7, index, 0) * 1920,
+  y: Animation.random(7, index, 1) * 600,
+  size: 1 + 3 * Animation.random(7, index, 2),
+}))
+// A flicker that changes every frame, and is the same frame after frame.
+const flicker = 0.8 + 0.2 * Animation.random(7, frame)
+```
+
+`Animation.noise(t, seed)` is random too, but smooth: a value in [-1, 1) that passes through a random value at every whole `t` and eases between them. A camera that drifts like a hand-held one moves by noise; add a faster, smaller one for a shake:
+
+```ts
+const drift = { x: 12 * Animation.noise(frame / 40, 1), y: 8 * Animation.noise(frame / 40, 2) }
+const shake = 6 * Animation.noise(frame / 2, 3) * Math.max(0, 1 - (frame - hit) / 20)
+```

@@ -28,10 +28,10 @@ const ease = (value: number) => Animation.Easing.easeOut(clamp(value))
 
 // Stars over the city, each with its own twinkle.
 const stars = Array.from({ length: 30 }, (_, index) => ({
-  x: (index * 733 + 140) % 1880,
-  y: 40 + (index * 389) % 440,
-  size: 2 + index % 3,
-  phase: index * 1.7,
+  x: 20 + 1880 * Animation.random(11, index, 0),
+  y: 40 + 440 * Animation.random(11, index, 1),
+  size: 2 + 2 * Animation.random(11, index, 2),
+  phase: 2 * Math.PI * Animation.random(11, index, 3),
 }))
 
 /** The scene every look draws: the city at night, and the capybara riding a tape over it. */

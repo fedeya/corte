@@ -54,7 +54,8 @@ The [docs site](apps/docs) has the guides and the API reference.
   Skia, while the rest of the frame stays sharp.
 - **Media**: PNG, JPEG, WebP and GIF images, and video clips decoded with FFmpeg, scaled smoothly
   or pixelated.
-- **Animation**: easing, interpolation, physical springs, keyframes, staggers and typewriter text.
+- **Animation**: easing, interpolation, physical springs, keyframes, staggers, typewriter text,
+  and random numbers and smooth noise that are the same on every render.
   Values that animation pushes past their range are clamped, not rejected.
 - **Sound**: clips placed by frame, music ducked under voice, a limiter, generated WAVs, and
   captions timed from the voice and burned in once over the whole picture, or exported as SRT/VTT.

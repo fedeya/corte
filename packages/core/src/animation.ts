@@ -1,5 +1,6 @@
 import { Effect, Schema } from "effect"
 import { FrameIndex } from "./internal/frame.ts"
+import { hash } from "./internal/hash.ts"
 
 /** Maps progress in [0, 1] to eased progress. Overshooting curves leave [0, 1] on the way. */
 export type Easing = (progress: number) => number
@@ -87,6 +88,27 @@ export const spring = ({
 
 /** The start frame of the `index`th item when each one starts `each` frames after the previous. */
 export const stagger = (index: number, each: number, start = 0) => start + index * each
+
+/**
+ * A number in [0, 1) that is the same for the same seed and keys, on every render: the x of star
+ * 7 is `random(seed, 7, 0)`, its y `random(seed, 7, 1)`. Frames are drawn in any order, so
+ * randomness here is a function of what it's for, not the next number from a stream.
+ */
+export const random = (seed: number, ...keys: ReadonlyArray<number>): number => hash(seed, keys) / 2 ** 32
+
+/**
+ * Smooth noise in [-1, 1) along `t`, the same for the same seed: a wiggle, a drift, a shake.
+ * It passes through a random value at every whole `t` and eases between them, so
+ * `noise(frame / 10, seed)` changes its mind about every ten frames. Add a few at different
+ * speeds for something rougher.
+ */
+export const noise = (t: number, seed = 0): number => {
+  const cell = Math.floor(t)
+  const into = t - cell
+  const eased = into * into * into * (into * (into * 6 - 15) + 10)
+  const from = random(seed, cell) * 2 - 1
+  return from + (random(seed, cell + 1) * 2 - 1 - from) * eased
+}
 
 /** The part of `text` typed by `frame`, at `perFrame` characters a frame from `start`. */
 export const typewriter = (text: string, frame: number, { start = 0, perFrame = 1 }: {

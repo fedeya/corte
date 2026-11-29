@@ -2,7 +2,7 @@ import { BunServices } from "@effect/platform-bun"
 import { expect, it } from "@effect/vitest"
 import { Effect, FileSystem, Path, Schema } from "effect"
 import { assets } from "../examples/hello-video/settings.ts"
-import { Easing, interpolate, keyframes, progress, spring, stagger, typewriter } from "corte/Animation"
+import { Easing, interpolate, keyframes, noise, progress, random, spring, stagger, typewriter } from "corte/Animation"
 import { FrameIndex, prepare } from "corte/Composition"
 import { Assets, Resvg, Scene, Sequence, Strip, Video, VideoUI } from "corte"
 import { fonts as declared, mono, resvg } from "./support.ts"
@@ -118,6 +118,34 @@ it("eases, springs, staggers and types", () => {
 
   expect(stagger(3, 4, 10)).toBe(22)
   expect(typewriter("HELLO", 3, { start: 1, perFrame: 2 })).toBe("HELL")
+})
+
+it("draws the same random numbers and noise for the same seed and keys, in any order", () => {
+  // A function, not a stream: asking again, or in another order, gives the same number.
+  const forward = Array.from({ length: 1000 }, (_, index) => random(42, index))
+  const backward = Array.from({ length: 1000 }, (_, index) => random(42, 999 - index)).reverse()
+  expect(backward).toEqual(forward)
+  expect(random(42, 7, 1)).not.toBe(random(42, 7, 2))
+  expect(random(42, 7)).not.toBe(random(43, 7))
+  // Fractions and big numbers are keys too.
+  expect(random(1, 0.5)).not.toBe(random(1, 0.25))
+  expect(random(1, 2 ** 40)).not.toBe(random(1, 2 ** 40 + 1))
+  // Spread evenly over [0, 1): a tenth of them in each tenth.
+  const many = Array.from({ length: 20_000 }, (_, index) => random(7, index))
+  expect(Math.min(...many)).toBeGreaterThanOrEqual(0)
+  expect(Math.max(...many)).toBeLessThan(1)
+  for (let tenth = 0; tenth < 10; tenth++) {
+    const share = many.filter((value) => Math.floor(value * 10) === tenth).length / many.length
+    expect(Math.abs(share - 0.1)).toBeLessThan(0.01)
+  }
+
+  // Noise passes through a random value at each whole step and eases between them.
+  const wiggle = Array.from({ length: 2000 }, (_, index) => noise(index / 100, 3))
+  expect(noise(2, 3)).toBeCloseTo(random(3, 2) * 2 - 1, 12)
+  expect(Math.min(...wiggle)).toBeGreaterThanOrEqual(-1)
+  expect(Math.max(...wiggle)).toBeLessThan(1)
+  expect(Math.max(...wiggle.slice(1).map((value, index) => Math.abs(value - (wiggle[index] ?? 0))))).toBeLessThan(0.05)
+  expect(noise(4.5, 3)).not.toBe(noise(4.5, 4))
 })
 
 it.effect("eases keyframes by name", () =>
