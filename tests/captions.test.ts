@@ -139,3 +139,12 @@ it.effect("overlaps shots with fade, wipe and slide transitions", () =>
     }), undefined))
     expect(long).toMatchObject({ _tag: "SequenceError", reason: { _tag: "TransitionTooLong", scene: "b", durationInFrames: 5 } })
   }).pipe(Effect.provide(BunServices.layer)))
+
+it("names the speaker in WebVTT voice tags and before SubRip lines", () => {
+  const list = [
+    { text: "Cut! <now> & again", startFrame: 0, endFrame: 30, speaker: "DIRECTOR" },
+    { text: "Fine.", startFrame: 30, endFrame: 45 },
+  ]
+  expect(Captions.toVtt(list, 30)).toBe("WEBVTT\n\n00:00:00.000 --> 00:00:01.000\n<v DIRECTOR>Cut! &lt;now&gt; &amp; again\n\n00:00:01.000 --> 00:00:01.500\nFine.\n")
+  expect(Captions.toSrt(list, 30)).toBe("1\n00:00:00,000 --> 00:00:01,000\nDIRECTOR: Cut! <now> & again\n\n2\n00:00:01,000 --> 00:00:01,500\nFine.\n")
+})

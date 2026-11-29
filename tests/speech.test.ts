@@ -6,7 +6,7 @@ import { join } from "node:path"
 import { ConfigProvider, Effect, FileSystem, Layer, Option } from "effect"
 import { stereoPcm16 } from "../examples/launch/wav.ts"
 import { inter } from "../examples/hello-video/settings.ts"
-import { Captions, Composition, Scene, Speech } from "corte"
+import { Audio, Captions, Composition, Scene, Speech } from "corte"
 
 const video = { width: 32, height: 16, fps: 10, durationInFrames: 60 }
 const blank = () => Effect.succeed(() => Effect.succeed(Scene.frame(video, Scene.group([]))))
@@ -68,6 +68,34 @@ it.effect("says lines once, captions them with their text, and plays the takes",
     const other = Composition.make({ ...composition.definition, audio: { clips: [Speech.say("Hello there.", { speed: 1.3 }), Speech.say("Hello there.", { model: "kokoro" })] } })
     yield* (yield* Composition.prepare(other, undefined).pipe(Effect.provide(synthesizer))).audio
     expect(spoken).toEqual(["Hello there.", "¡Corten!", "Off the record.", "Hello there.", "Hello there."])
+  })).pipe(Effect.provide(BunServices.layer)))
+
+it.effect("says lines one after another, however long each one turns out", () =>
+  withCache(() => Effect.gen(function* () {
+    const synthesizer = toneSynthesizer([])
+    const prepare = (clips: ReadonlyArray<ReturnType<typeof Speech.say>>) =>
+      Composition.prepare(Composition.make({ video, assets: { fonts: { Inter: inter } }, prepare: blank, audio: { clips } }), undefined)
+        .pipe(Effect.provide(synthesizer))
+    const prepared = yield* prepare([
+      Speech.say("Three.", { after: { clip: "two", gap: -2 } }),
+      Speech.say("One.", { id: "one", startFrame: 2, speaker: "ANA" }),
+      Speech.say("And two.", { id: "two", after: "one", gap: 3, speaker: "BEA", filters: Audio.radio }),
+    ])
+    // Each take is its tone plus 0.18 s kept around it: "One." 0.38 s, 4 frames; "And two." 0.58 s, 6.
+    const timeline = yield* prepared.audio
+    expect(timeline?.clips.map((clip) => clip.startFrame)).toEqual([13, 2, 9])
+    expect(timeline?.clips[2]?.filters).toEqual(Audio.radio)
+    expect((yield* prepared.captions).map(({ text, startFrame, speaker }) => ({ text, startFrame, speaker }))).toEqual([
+      { text: "One.", startFrame: 2, speaker: "ANA" },
+      { text: "And two.", startFrame: 9, speaker: "BEA" },
+      { text: "Three.", startFrame: 13, speaker: undefined },
+    ])
+    const missing = yield* Effect.flip((yield* prepare([Speech.say("Hi.", { after: "nobody" })])).audio)
+    expect(missing.message).toBe('No audio clip has the id "nobody" to come after')
+    const circle = yield* Effect.flip((yield* prepare([
+      Speech.say("Hi.", { id: "a", after: "b" }), Speech.say("Hey.", { id: "b", after: "a" }),
+    ])).audio)
+    expect(circle.message).toContain("go round in a circle")
   })).pipe(Effect.provide(BunServices.layer)))
 
 it.effect("asks for a synthesizer only when there is something to say", () =>

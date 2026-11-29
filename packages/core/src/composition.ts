@@ -185,6 +185,8 @@ export const prepare = Effect.fn("Composition.prepare")(function* <E>(compositio
   const synthesizer = yield* Effect.serviceOption(Speech.Synthesizer)
   const audio = yield* Effect.cached(Audio.resolve(definition.audio).pipe(
     Effect.flatMap((timeline) => timeline === undefined ? Effect.succeed(undefined) : Speech.resolve(timeline, synthesizer)),
+    // Once every line has its length, the ones said one after another find their frames.
+    Effect.flatMap((timeline) => timeline === undefined ? Effect.succeed(undefined) : Audio.place(timeline, video.fps)),
     Effect.provideContext(platform),
   ))
   const captions = yield* Effect.cached(audio.pipe(

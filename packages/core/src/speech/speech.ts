@@ -139,8 +139,8 @@ type Clip = typeof Audio.Clip.Encoded
  *
  * ```ts
  * clips: [
- *   Speech.say("¡Corten!", { startFrame: 150, language: "es", voice: "F2", caption: "Cut!" }),
- *   Speech.say("That's a wrap.", { startFrame: 200, model: "kokoro", voice: "bm_george" }),
+ *   Speech.say("¡Corten!", { id: "cut", startFrame: 150, language: "es", voice: "F2", caption: "Cut!", speaker: "DIRECTORA" }),
+ *   Speech.say("That's a wrap.", { after: "cut", gap: 8, model: "kokoro", voice: "bm_george", filters: Audio.megaphone }),
  * ]
  * ```
  */
@@ -156,6 +156,16 @@ export const say = <const M extends Model = Model>(text: string, options: {
   readonly speed?: number
   readonly gain?: number
   readonly caption?: string | false
+  /** Who says it: subtitles name them, and WebVTT tags their voice. */
+  readonly speaker?: string
+  /** Sound effects on the take, such as `Audio.megaphone`. */
+  readonly filters?: ReadonlyArray<Audio.Filter>
+  /** A name for other lines to come `after`. */
+  readonly id?: string
+  /** Say it when another line ends, by its `id`: it takes the place of `startFrame`. */
+  readonly after?: string | { readonly clip: string; readonly gap?: number }
+  /** Frames between the end of the line it comes `after` and this one; negative overlaps them. */
+  readonly gap?: number
 } = {}): Clip => ({
   source: {
     kind: "speech",
@@ -169,6 +179,14 @@ export const say = <const M extends Model = Model>(text: string, options: {
   ...(options.startFrame === undefined ? {} : { startFrame: options.startFrame }),
   ...(options.gain === undefined ? {} : { gain: options.gain }),
   ...(options.caption === false ? {} : { caption: options.caption ?? text }),
+  ...(options.speaker === undefined ? {} : { speaker: options.speaker }),
+  ...(options.filters === undefined ? {} : { filters: options.filters }),
+  ...(options.id === undefined ? {} : { id: options.id }),
+  ...(options.after === undefined ? {} : {
+    after: typeof options.after === "string"
+      ? { clip: options.after, ...(options.gap === undefined ? {} : { gap: options.gap }) }
+      : options.after,
+  }),
 })
 
 type SpeechSource = Extract<Clip["source"], { readonly kind: "speech" }>

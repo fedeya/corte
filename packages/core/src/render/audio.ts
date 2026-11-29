@@ -12,6 +12,27 @@ const sampleRate = 48_000
 const decode = Schema.decodeUnknownEffect(Audio.Timeline, { onExcessProperty: "error" })
 const mix = (labels: ReadonlyArray<string>) => `${labels.join("")}amix=inputs=${labels.length}:normalize=0`
 
+const effect = (filter: Audio.Filter): string => {
+  switch (filter.kind) {
+    case "highpass":
+      return `highpass=f=${filter.frequency}:poles=2`
+    case "lowpass":
+      return `lowpass=f=${filter.frequency}:poles=2`
+    case "drive": {
+      // Pushed into a soft clipper, then brought back down near its own level.
+      const gain = 1 + 15 * filter.amount
+      return `volume=${gain},asoftclip=type=tanh,volume=${(1 / Math.sqrt(gain)).toFixed(4)}`
+    }
+    case "echo": {
+      // Four repeats, with room after the clip for them to ring out.
+      const repeats = [1, 2, 3, 4]
+      return `apad=pad_dur=${(filter.delay * 5).toFixed(3)},aecho=in_gain=1:out_gain=0.9:` +
+        `delays=${repeats.map((repeat) => Math.round(filter.delay * 1000 * repeat)).join("|")}:` +
+        `decays=${repeats.map((repeat) => (filter.decay ** repeat).toFixed(4)).join("|")}`
+    }
+  }
+}
+
 export const ffmpegArgs = Effect.fn("Audio.ffmpegArgs")(function* ({
   audio, video, directory, window, codec = "aac",
 }: {
@@ -83,7 +104,9 @@ export const ffmpegArgs = Effect.fn("Audio.ffmpegArgs")(function* ({
 
     const label = `[clip${cue}]`
     filters.push(`[${cue}:a:0]aformat=sample_fmts=fltp:sample_rates=${sampleRate}:channel_layouts=stereo,` +
-      `atrim=start_sample=${trimStart}:end_sample=${trimEnd},asetpts=N/SR/TB,volume=${clip.gain ?? 1},` +
+      `atrim=start_sample=${trimStart}:end_sample=${trimEnd},asetpts=N/SR/TB,` +
+      (clip.filters ?? []).map((filter) => `${effect(filter)},`).join("") +
+      `volume=${clip.gain ?? 1},` +
       `adelay=${delay}S:all=1${label}`)
     const bus = clip.role === "music" ? music : clip.role === "voice" ? voices : other
     bus.push(label)

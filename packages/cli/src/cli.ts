@@ -2,6 +2,7 @@
 import { BunRuntime, BunServices } from "@effect/platform-bun"
 import { Console, Duration, Effect, FileSystem, Layer, Option, Path, Predicate, Schema, SchemaTransformation } from "effect"
 import { Argument, CliError, Command, Flag, Prompt, TerminalCapabilities } from "effect/cli"
+import * as Audio from "@corte/core/Audio"
 import * as Captions from "@corte/core/Captions"
 import * as Composition from "@corte/core/Composition"
 import * as Movie from "@corte/core/Movie"
@@ -125,17 +126,43 @@ const inspect = Command.make("inspect", { ...sourceArgs, at, scene: namedScene, 
   }, Effect.scoped, Effect.mapError(userError)),
 ).pipe(Command.withDescription("Inspect the scene IR for a frame"))
 
+const decodeClip = Schema.decodeUnknownEffect(Audio.Clip)
+
 const timeline = Command.make("timeline", { ...sourceArgs, json: jsonOutput },
   Effect.fn("CLI.timeline")(function* ({ composition, input, json }) {
-    const { video, scenes } = yield* prepare(composition, input)
-    if (json) return yield* Console.log(JSON.stringify({ video, scenes }, null, 2))
+    const prepared = yield* prepare(composition, input)
+    const { video, scenes } = prepared
+    // Every clip where it plays, voices at the length they were said: the frames to cut on.
+    const resolved = yield* prepared.audio
+    const audio = yield* Effect.forEach(resolved?.clips ?? [], Effect.fnUntraced(function* (encoded) {
+      const clip = yield* decodeClip(encoded)
+      const startFrame = clip.startFrame ?? 0
+      const frames = yield* Audio.playedFrames(clip, video.fps)
+      const source = clip.source.kind === "file" ? String(clip.source.path) : clip.source.kind === "wav" ? "generated WAV" : clip.source.text
+      return {
+        startFrame,
+        ...(frames === undefined ? {} : { endFrame: Math.min(video.durationInFrames, startFrame + frames) }),
+        ...(clip.role === undefined ? {} : { role: clip.role }),
+        ...(clip.speaker === undefined ? {} : { speaker: clip.speaker }),
+        ...(clip.caption === undefined ? {} : { caption: clip.caption }),
+        source,
+      }
+    }))
+    if (json) return yield* Console.log(JSON.stringify({ video, scenes, audio }, null, 2))
     yield* Console.log(`${video.durationInFrames} frames · ${video.fps} fps`)
-    if (scenes.length === 0) return yield* Console.log("No named scenes")
+    if (scenes.length === 0) yield* Console.log("No named scenes")
     for (const { name, startFrame, durationInFrames } of scenes) {
       yield* Console.log(`${name} · [${startFrame}, ${startFrame + durationInFrames}) · ${durationInFrames} frames`)
     }
+    if (audio.length === 0) return
+    yield* Console.log("\nAudio")
+    for (const clip of [...audio].sort((a, b) => a.startFrame - b.startFrame)) {
+      const range = `[${clip.startFrame}, ${clip.endFrame ?? "?"})`.padEnd(14)
+      const who = clip.speaker === undefined ? "" : `${clip.speaker}: `
+      yield* Console.log(`${range} ${(clip.role ?? "").padEnd(5)}  ${who}${clip.caption ?? clip.source}`)
+    }
   }, Effect.scoped, Effect.mapError(userError)),
-).pipe(Command.withDescription("List named scenes and frame ranges"))
+).pipe(Command.withDescription("List named scenes and audio clips, with the frames each one spans"))
 
 const strip = Command.make("strip", { ...sourceArgs, scene: namedScene, samples, frames: frameList, output: pngPath, backend },
   Effect.fn("CLI.strip")(function* ({ composition, input, scene, samples, frames, output }) {
