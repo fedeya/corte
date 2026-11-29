@@ -1,0 +1,53 @@
+import { BunRuntime, BunServices } from "@effect/platform-bun"
+import { Console, Effect, FileSystem, Path, Schema } from "effect"
+import { ChildProcess, ChildProcessSpawner } from "effect/process"
+
+// After `bun run build`: every published entry point exists, `bun pm pack` ships it, and the
+// bundle no longer imports the internal @corte/* packages, which never reach npm.
+const publishable = ["packages/corte/dist", "packages/skia-darwin-arm64"]
+
+const Target = Schema.Union([Schema.String, Schema.Record(Schema.String, Schema.String)])
+const Manifest = Schema.fromJsonString(Schema.Struct({
+  name: Schema.String,
+  exports: Schema.optionalKey(Schema.Record(Schema.String, Target)),
+  bin: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
+}))
+
+class PackError extends Schema.TaggedError<PackError>()("PackError", { message: Schema.String }) {}
+
+// The Skia addon only builds on its own platform; elsewhere, such as Linux CI, skip its package.
+const nativeBuilds: Record<string, string> = { "packages/skia-darwin-arm64": "corte_skia.node" }
+
+const check = Effect.fn("PackCheck.package")(function* (directory: string) {
+  const fs = yield* FileSystem.FileSystem
+  const path = yield* Path.Path
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
+  const manifest = yield* Schema.decodeUnknownEffect(Manifest)(yield* fs.readFileString(path.join(directory, "package.json")))
+  const native = nativeBuilds[directory]
+  if (native !== undefined && !(yield* fs.exists(path.join(directory, native)))) {
+    return yield* Console.log(`${manifest.name}: skipped, ${native} is not built on this machine (bun run build:skia)`)
+  }
+  const targets = [
+    ...Object.values(manifest.exports ?? {}).flatMap((target) => typeof target === "string" ? [target] : Object.values(target)),
+    ...Object.values(manifest.bin ?? {}),
+  ].map((target) => path.normalize(target))
+  const missing = yield* Effect.filter(targets, (target) => Effect.map(fs.exists(path.join(directory, target)), (exists) => !exists))
+  if (missing.length > 0) return yield* new PackError({ message: `${manifest.name}: missing ${missing.join(", ")}. Run bun run build.` })
+
+  const leaks = yield* Effect.filter(yield* fs.readDirectory(directory, { recursive: true }), (file) =>
+    /\.(js|d\.ts)$/.test(file)
+      ? Effect.map(fs.readFileString(path.join(directory, file)), (text) => /["']@corte\//.test(text))
+      : Effect.succeed(false))
+  if (leaks.length > 0) return yield* new PackError({ message: `${manifest.name}: ${leaks.join(", ")} still import @corte/*` })
+
+  const staging = yield* fs.makeTempDirectoryScoped({ prefix: "corte-pack-" })
+  const listing = yield* spawner.string(ChildProcess.make("bun", ["pm", "pack", "--dry-run", "--destination", staging], { cwd: directory }))
+  const unshipped = targets.filter((target) => !listing.includes(target.replace(/^\.\//, "")))
+  if (unshipped.length > 0) return yield* new PackError({ message: `${manifest.name}: the tarball leaves out ${unshipped.join(", ")}` })
+  yield* Console.log(`${manifest.name}: ${targets.length} entry points, all shipped`)
+})
+
+BunRuntime.runMain(Effect.forEach(publishable, check, { discard: true }).pipe(
+  Effect.scoped,
+  Effect.provide(BunServices.layer),
+))

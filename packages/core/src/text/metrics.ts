@@ -1,0 +1,209 @@
+import { Effect, Schema } from "effect"
+
+/**
+ * The face a font file holds, as renderers pick it: its family name from the `name` table, its
+ * weight from `OS/2`, and whether it is italic. A composition names fonts by its own keys; the
+ * SVG names faces this way, so a key needn't match the file.
+ */
+export const Face = Schema.Struct({
+  family: Schema.String,
+  weight: Schema.Int,
+  style: Schema.Literals(["normal", "italic"]),
+})
+export type Face = typeof Face.Type
+
+/** One font's advance widths and vertical extent, in em. Kerning is not applied. */
+export const Metrics = Schema.Struct({
+  /** The key the composition declared the font under. */
+  family: Schema.String,
+  face: Face,
+  advances: Schema.Record(Schema.String, Schema.Finite),
+  /** Width used for characters the table does not list: the average of the listed ones. */
+  fallback: Schema.Finite,
+  /** How far the glyphs reach above and below the baseline. */
+  ascent: Schema.Finite,
+  descent: Schema.Finite,
+})
+export type Metrics = typeof Metrics.Type
+
+/** The metrics of every font a composition declares, published as `Video.Fonts`. */
+export const Fonts = Schema.Struct({
+  defaultFamily: Schema.String,
+  families: Schema.Record(Schema.String, Metrics),
+})
+export type Fonts = typeof Fonts.Type
+
+export class FontMetricsError extends Schema.TaggedError<FontMetricsError>()("FontMetricsError", {
+  message: Schema.String,
+  cause: Schema.optionalKey(Schema.Defect()),
+}) {}
+
+/** Printable ASCII, Latin-1 and the punctuation and arrows that titles and code tend to use. */
+export const defaultCharacters = [
+  ...Array.from({ length: 95 }, (_, index) => String.fromCharCode(32 + index)),
+  ...Array.from({ length: 96 }, (_, index) => String.fromCharCode(0xa0 + index)),
+  ..."…–—‘’“”•·→←↑↓✓✗×€™",
+]
+
+/** Width of `text` set at `fontSize`, in pixels, with `letterSpacing` after every character. */
+export const measure = (metrics: Metrics, text: string, fontSize: number, letterSpacing = 0): number => {
+  let width = 0
+  let characters = 0
+  for (const character of text) {
+    width += metrics.advances[character] ?? metrics.fallback
+    characters++
+  }
+  return width * fontSize + characters * letterSpacing
+}
+
+/** Width of `text` set at `fontSize` in `family`, or in the default font, in pixels. */
+export const width = (fonts: Fonts, text: string, fontSize: number, family?: string, letterSpacing = 0): number => {
+  const metrics = fonts.families[family ?? fonts.defaultFamily]
+  return metrics === undefined ? 0 : measure(metrics, text, fontSize, letterSpacing)
+}
+
+const tables = (view: DataView) => {
+  const found = new Map<string, number>()
+  for (let index = 0; index < view.getUint16(4); index++) {
+    const at = 12 + index * 16
+    const tag = String.fromCharCode(view.getUint8(at), view.getUint8(at + 1), view.getUint8(at + 2), view.getUint8(at + 3))
+    found.set(tag, view.getUint32(at + 8))
+  }
+  return found
+}
+
+// cmap format 4 (BMP) and 12 (full Unicode), whichever the font carries.
+const glyphLookup = (view: DataView, cmap: number): ((code: number) => number) | undefined => {
+  let format4: number | undefined
+  let format12: number | undefined
+  for (let index = 0; index < view.getUint16(cmap + 2); index++) {
+    const platform = view.getUint16(cmap + 4 + index * 8)
+    const encoding = view.getUint16(cmap + 6 + index * 8)
+    const offset = cmap + view.getUint32(cmap + 8 + index * 8)
+    const format = view.getUint16(offset)
+    const unicode = platform === 0 || (platform === 3 && (encoding === 1 || encoding === 10))
+    if (unicode && format === 12) format12 = offset
+    if (unicode && format === 4) format4 = offset
+  }
+  if (format12 !== undefined) {
+    const table = format12
+    const groups = view.getUint32(table + 12)
+    return (code) => {
+      for (let group = 0; group < groups; group++) {
+        const at = table + 16 + group * 12
+        const start = view.getUint32(at)
+        if (code >= start && code <= view.getUint32(at + 4)) return view.getUint32(at + 8) + code - start
+      }
+      return 0
+    }
+  }
+  if (format4 === undefined) return undefined
+  const table = format4
+  const segments = view.getUint16(table + 6) / 2
+  const ends = table + 14
+  const starts = ends + segments * 2 + 2
+  const deltas = starts + segments * 2
+  const ranges = deltas + segments * 2
+  return (code) => {
+    for (let segment = 0; segment < segments; segment++) {
+      if (view.getUint16(ends + segment * 2) < code) continue
+      const start = view.getUint16(starts + segment * 2)
+      if (start > code) return 0
+      const delta = view.getInt16(deltas + segment * 2)
+      const range = view.getUint16(ranges + segment * 2)
+      if (range === 0) return (code + delta) & 0xffff
+      const glyph = view.getUint16(ranges + segment * 2 + range + (code - start) * 2)
+      return glyph === 0 ? 0 : (glyph + delta) & 0xffff
+    }
+    return 0
+  }
+}
+
+const utf16 = (view: DataView, at: number, length: number) => {
+  let text = ""
+  for (let offset = 0; offset + 1 < length; offset += 2) text += String.fromCharCode(view.getUint16(at + offset))
+  return text
+}
+
+const latin = (view: DataView, at: number, length: number) => {
+  let text = ""
+  for (let offset = 0; offset < length; offset++) text += String.fromCharCode(view.getUint8(at + offset))
+  return text
+}
+
+// The family renderers match: the typographic family (name 16) when the font has one, as in
+// "Inter" for Inter SemiBold, else the legacy family (name 1). English Windows names come first.
+const familyName = (view: DataView, table: number): string | undefined => {
+  const count = view.getUint16(table + 2)
+  const storage = table + view.getUint16(table + 4)
+  const records = Array.from({ length: count }, (_, index) => {
+    const at = table + 6 + index * 12
+    return {
+      platform: view.getUint16(at),
+      encoding: view.getUint16(at + 2),
+      language: view.getUint16(at + 4),
+      id: view.getUint16(at + 6),
+      length: view.getUint16(at + 8),
+      offset: storage + view.getUint16(at + 10),
+    }
+  })
+  for (const id of [16, 1]) {
+    const named = records.filter((record) => record.id === id)
+    const record = named.find(({ platform, language }) => platform === 3 && language === 0x409)
+      ?? named.find(({ platform }) => platform === 3 || platform === 0)
+      ?? named.find(({ platform, encoding }) => platform === 1 && encoding === 0)
+    if (record === undefined) continue
+    const name = record.platform === 1
+      ? latin(view, record.offset, record.length)
+      : utf16(view, record.offset, record.length)
+    if (name.trim() !== "") return name.trim()
+  }
+  return undefined
+}
+
+/** Reads the advance widths of `characters` from TrueType or OpenType font bytes. */
+export const parse = (bytes: Uint8Array, family: string, characters: ReadonlyArray<string> = defaultCharacters) =>
+  Effect.try({
+    try: (): Metrics | string => {
+      const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+      const found = tables(view)
+      const head = found.get("head")
+      const hhea = found.get("hhea")
+      const hmtx = found.get("hmtx")
+      const cmap = found.get("cmap")
+      const name = found.get("name")
+      const os2 = found.get("OS/2")
+      if (head === undefined || hhea === undefined || hmtx === undefined || cmap === undefined || name === undefined) {
+        return "The font is missing one of the head, hhea, hmtx, cmap or name tables"
+      }
+      const realFamily = familyName(view, name)
+      if (realFamily === undefined) return "The font has no family name"
+      // OS/2 says the weight, and italic (bit 0) or oblique (bit 9); fonts without it use head's macStyle.
+      const weight = os2 === undefined ? 400 : view.getUint16(os2 + 4)
+      const italic = os2 === undefined
+        ? (view.getUint16(head + 44) & 0b10) !== 0
+        : (view.getUint16(os2 + 62) & 0b10_0000_0001) !== 0
+      const unitsPerEm = view.getUint16(head + 18)
+      const ascender = view.getInt16(hhea + 4)
+      const descender = view.getInt16(hhea + 6)
+      const longMetrics = view.getUint16(hhea + 34)
+      const glyphOf = glyphLookup(view, cmap)
+      if (glyphOf === undefined || unitsPerEm === 0 || longMetrics === 0) return "The font has no Unicode character map"
+      const advances: Record<string, number> = {}
+      for (const character of characters) {
+        const glyph = glyphOf(character.codePointAt(0) ?? 0)
+        if (glyph === 0) continue
+        const advance = view.getUint16(hmtx + 4 * Math.min(glyph, longMetrics - 1))
+        advances[character] = Math.round(advance / unitsPerEm * 10_000) / 10_000
+      }
+      const widths = Object.values(advances)
+      if (widths.length === 0) return "The font maps none of the requested characters"
+      const fallback = Math.round(widths.reduce((total, width) => total + width, 0) / widths.length * 10_000) / 10_000
+      const em = (units: number) => Math.round(units / unitsPerEm * 10_000) / 10_000
+      const face: Face = { family: realFamily, weight: weight === 0 ? 400 : weight, style: italic ? "italic" : "normal" }
+      return { family, face, advances, fallback, ascent: em(ascender), descent: em(-descender) }
+    },
+    catch: (cause) => new FontMetricsError({ message: "The font tables are truncated or malformed", cause }),
+  }).pipe(Effect.flatMap((result) => typeof result === "string"
+    ? Effect.fail(new FontMetricsError({ message: result }))
+    : Effect.succeed(result)))

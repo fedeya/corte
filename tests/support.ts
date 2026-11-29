@@ -1,0 +1,51 @@
+import { Effect } from "effect"
+import { Assets, Resvg, type Scene } from "corte"
+import { inter } from "../examples/hello-video/settings.ts"
+
+export const mono = {
+  path: new URL("../examples/launch/assets/final-final/JetBrainsMono-Medium.ttf", import.meta.url),
+  family: "JetBrains Mono",
+}
+
+/** Inter, the default, and JetBrains Mono under its own name. */
+export const fonts: Assets.Options = { fonts: { Inter: inter, [mono.family]: mono.path }, defaultFont: "Inter" }
+
+/** resvg over these assets, to look at frames: their SVG, their pixels, and where they have ink. */
+export const resvg = Effect.fnUntraced(function* (options: Assets.Options = fonts) {
+  const loaded = yield* Assets.load(options, { fps: 30, width: 1920 })
+  const canvas = Resvg.prepare(loaded)
+  const toSvg = Resvg.svg(loaded)
+  const look = Effect.fnUntraced(function* (scene: Scene.Frame) {
+    const pixels = yield* canvas.rgba(scene)
+    const { width, height } = scene
+    const at = (x: number, y: number) => [...pixels.subarray((y * width + x) * 4, (y * width + x) * 4 + 3)]
+    /** Columns with a bright pixel, left to right. */
+    const inkColumns = () => {
+      const columns: Array<number> = []
+      for (let x = 0; x < width; x++) {
+        for (let y = 0; y < height; y++) {
+          if ((pixels[(y * width + x) * 4] ?? 0) > 128) {
+            columns.push(x)
+            break
+          }
+        }
+      }
+      return columns
+    }
+    /** Rows with a bright pixel, top to bottom. */
+    const inkRows = () => {
+      const rows: Array<number> = []
+      for (let y = 0; y < height; y++) {
+        for (let x = 0; x < width; x++) {
+          if ((pixels[(y * width + x) * 4] ?? 0) > 128) {
+            rows.push(y)
+            break
+          }
+        }
+      }
+      return rows
+    }
+    return { svg: yield* toSvg(scene), pixels, at, inkColumns, inkRows }
+  })
+  return { loaded, canvas, look }
+})

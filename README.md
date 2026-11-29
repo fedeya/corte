@@ -1,0 +1,163 @@
+# corte
+
+*corte* (/ˈkor.te/, Spanish for "cut"): TypeScript in. MP4 out.
+
+**Programmatic video in TypeScript. Powered by Effect. Rendered natively.**
+
+You compose video as [Effect UI](https://github.com/Effect-TS/ui) components, where every frame is a
+pure function of its frame number, preview it live, and render it to MP4, MOV, WebM or GIF with
+resvg or Skia and FFmpeg: no browser, no Chromium.
+
+```ts
+import { Animation, Composition, Video, VideoUI } from "corte"
+import { Schema } from "effect"
+
+const Title = Video.view({
+  name: "Title",
+  props: Schema.Struct({ frame: Composition.FrameIndex }),
+  view: (h, { frame }) => h.group(
+    h.rect.paint({ x: 0, y: 0, width: 1280, height: 720, fill: "#141222" }),
+    h.label.paint({ x: 640, y: 384, fontSize: 72 * Animation.spring({ frame, fps: 30 }), fill: "#FFFAED", anchor: "middle" })
+      .children("HELLO, WORLD."),
+  ),
+})
+
+export default VideoUI.composition({
+  video: { width: 1280, height: 720, fps: 30, durationInFrames: 90 },
+  assets: { fonts: { Inter: new URL("./Inter-SemiBold.otf", import.meta.url) } },
+  component: Title,
+  props: (frame) => ({ frame }),
+})
+```
+
+```sh
+corte preview Title.ts                      # live preview, redraws on save
+corte render Title.ts --output title.mp4    # or .mov, .webm, .gif
+```
+
+The [docs site](apps/docs) has the guides and the API reference.
+
+## What's in it
+
+- **Composing.** `Video.view` components on a small vocabulary (`h.group`, `h.stack`, `h.rect`,
+  `h.ellipse`, `h.path`, `h.label`, `h.span`, `h.image`, `h.video`, `h.mask`), `VideoUI.composition`
+  for one component, and `Sequence.make` for named shots with fade, wipe and slide transitions.
+- **Text and layout** from the fonts' own metrics: anchors, lines, wrapping, boxes, badges and
+  stacks, with no measuring in the view. Fonts are faces under keys you choose.
+- **Effects**: gradients, dashed strokes, blur, drop shadows, blend modes, masks and path clips.
+- **Media**: PNG, JPEG, WebP and GIF images, and video clips decoded with FFmpeg.
+- **Animation**: easing, interpolation, physical springs, keyframes, staggers and typewriter text.
+  Values that animation pushes past their range are clamped, not rejected.
+- **Sound**: clips placed by frame, music ducked under voice, a limiter, generated WAVs, and
+  captions timed from the voice and burned in once over the whole picture, or exported as SRT/VTT.
+- **Rendering**: resvg everywhere, or Skia (macOS ARM64), which decodes images once and draws
+  several frames at once. Frames reach FFmpeg in order through stdin, with no files in between.
+- **Effect all the way**: services and layers for the rasterizer, the encoder and the assets,
+  Schema at every boundary, scopes for every process and temporary file, and errors whose
+  `reason` you match with `Effect.catchReason`.
+
+## The repository
+
+A Bun workspace. The code lives in private packages that [tsdown](packages/corte/tsdown.config.ts)
+bundles into the one published package, `corte`. As in Effect, every module is a namespace of
+`"corte"` and its own entry point: `import { Movie, Scene } from "corte"` or
+`import * as Movie from "corte/Movie"`.
+
+| Package | What it is | Published |
+|---|---|---|
+| [`packages/core`](packages/core) (`@corte/core`) | The library: the scene IR, compositions and sequences, the Effect UI vocabulary, layout, animation, captions, assets and rendering. | Inside `corte` |
+| [`packages/cli`](packages/cli) (`@corte/cli`) | The `corte` command, the preview server included. Runs on Bun. | Inside `corte` |
+| [`packages/skia`](packages/skia) (`@corte/skia`) | The Skia rasterizer and its Rust addon. | Inside `corte` |
+| [`packages/corte`](packages/corte) (`corte`) | The published facade: re-exports the internal packages, bundled with their types. | Yes |
+| [`packages/skia-darwin-arm64`](packages/skia-darwin-arm64) | The Skia addon built for macOS ARM64, an optional dependency installed only where it runs. | Yes, with `corte` |
+| [`apps/docs`](apps/docs) | The docs site, an Effect UI app prerendered to static HTML and deployed to Vercel. | No |
+
+`examples/`, `tests/` and `benchmarks/` import `corte` like any user would; in the repo it
+resolves to the sources, with no build.
+
+```sh
+bun install --frozen-lockfile
+bun run check          # types, the API reference, and the docs site's types
+bun run test           # vitest, with FFmpeg and ffprobe on PATH
+bun run build          # packages/corte/dist and its package.json
+bun run pack:check     # every entry point ships, and nothing imports @corte/*
+bun run build:skia     # the Skia addon, with Rust and the Xcode command line tools
+bun run docs           # the docs site, in development
+bun run docs:build     # the API reference and the prerendered site in apps/docs/dist
+```
+
+Versions are managed with Changesets (`bunx changeset`, `bun run version`); `bun run release`
+publishes, from the [Release](.github/workflows/release.yml) workflow on macOS ARM64, and refuses
+while `@effect/ui` comes from a preview URL.
+
+## Examples
+
+```sh
+bun run corte preview examples/launch/FinalFinal.ts
+bun run corte render examples/launch/FinalFinal.ts --output out/launch/final-final.mp4
+bun run corte strip examples/launch/FinalFinal.ts --scene orbit --output out/launch/orbit.png
+bun run corte captions examples/launch/FinalFinal.ts --output out/launch/final-final.srt
+bun run corte render examples/showcase/Showcase.ts --input props.json --output out/showcase.mp4
+```
+
+- [`examples/launch/FinalFinal.ts`](examples/launch/FinalFinal.ts) is the launch trailer: 33
+  seconds at 1080p, seven shots on one timeline, a score synthesized in
+  [TypeScript](examples/launch/final-final-score.ts), voices with captions burned in by the
+  sequence, and the code in JetBrains Mono, one span per token.
+- [`examples/launch/Corten.ts`](examples/launch/Corten.ts) is a day on set: four takes, a
+  director who cuts the first three (the picture freezes black and white, a stamp lands, the
+  music tape-stops) and the line of code that fixes each, a playback monitor, credits laid out
+  by a stack, and an iris out. `bun examples/launch/render.ts --cut corten`.
+- [`examples/launch/Launch.ts`](examples/launch/Launch.ts) and
+  [`MakeItPop.ts`](examples/launch/MakeItPop.ts) are shorter cuts.
+- [`examples/features/Features.ts`](examples/features/Features.ts) tours what corte lays out and
+  draws on its own: a stack, wrapped text in a box, blur, a shadow, a blend, a mask, a line that
+  draws itself, and a video clip.
+- [`examples/showcase/Showcase.ts`](examples/showcase/Showcase.ts) replays recorded title edits
+  from its `--input`, with `Replay`.
+- [`examples/hello-video`](examples/hello-video) is the smallest one, and compares Effect UI's
+  prerender, a mounted preview and a direct scene DSL in a benchmark.
+
+## How it works
+
+1. **Prepare.** `Composition.prepare` checks the spec, loads the assets once (each font's face
+   and metrics, the images, and a probe of each video), runs the composition's `prepare` with the
+   `Assets` service, and returns a function from a frame to a scene.
+2. **Frame.** A view renders server-side with Effect UI's `prerender` and compiles to the
+   [scene IR](packages/core/src/scene.ts), which Schema checks and clamps. A view that throws
+   fails with the component, the place and the cause; a Command fails the frame, since the
+   export couldn't run it. Captions are drawn over the frame, once.
+3. **Raster.** The [SVG writer](packages/core/src/render/svg.ts) lays the text out from the fonts'
+   metrics, places stacks, and names each face by family, weight and style. A
+   [`Rasterizer`](packages/core/src/render/rasterizer.ts) draws it: [resvg](packages/core/src/render/resvg.ts),
+   or [Skia](packages/skia/src/index.ts), whose addon keeps decoded images and a surface per
+   worker thread.
+4. **Encode.** [`Movie.render`](packages/core/src/render/movie.ts) builds frames with ordered
+   concurrency and streams the RGBA to FFmpeg's stdin, which mixes the audio in the same run. The
+   output appears only when FFmpeg succeeds; interrupting keeps the previous file.
+5. **Preview.** [`corte preview`](packages/cli/src/preview.ts) serves a page, the timeline, the
+   mixed sound and every frame through the same rasterizer, under `bun --watch`.
+
+## Benchmarks
+
+On an Apple M5 Max with Bun 1.4.3 and FFmpeg 9.0.2, one frame in flight per core:
+
+| Render | resvg | Skia |
+|---|---:|---:|
+| Launch trailer, 990 frames at 1920×1080, with sound | 10.5 s | 7.9 s |
+| Its raster time, summed over frames | 132.2 s | 18.4 s |
+| Peak memory of the Bun process | 1,734 MiB | 896 MiB |
+| The `orbit` shot alone, 156 frames over two full-frame images | 2.5 s | 1.7 s |
+
+resvg decodes every image on every frame; Skia decodes them once. FFmpeg's H.264 encode, about
+26 s of CPU here, runs alongside on its own threads.
+
+```sh
+bun run benchmark:raster          # resvg, Skia CPU and Skia Metal on the showcase's SVG frames
+bun benchmarks/encode.ts verify   # interrupted and failed exports release Skia and keep the old file
+bun run benchmark                 # Effect UI prerender, a mounted preview, and a direct DSL
+```
+
+## License
+
+[MIT](LICENSE). Inter and JetBrains Mono, in the examples, are under the SIL Open Font License.

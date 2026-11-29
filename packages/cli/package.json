@@ -1,0 +1,15 @@
+{
+  "name": "@corte/cli",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/cli.ts"
+  },
+  "dependencies": {
+    "@corte/core": "workspace:*",
+    "@corte/skia": "workspace:*",
+    "@effect/platform-bun": "4.1.7",
+    "effect": "4.1.7"
+  }
+}

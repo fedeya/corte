@@ -1,0 +1,62 @@
+{
+  "name": "corte",
+  "version": "0.0.0",
+  "description": "TypeScript in. MP4 out. Compose video with Effect UI and render it natively.",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "sideEffects": false,
+  "keywords": [
+    "video",
+    "mp4",
+    "effect",
+    "effect-ui",
+    "typescript",
+    "animation",
+    "motion-graphics"
+  ],
+  "exports": {
+    ".": "./src/index.ts",
+    "./Animation": "./src/Animation.ts",
+    "./Assets": "./src/Assets.ts",
+    "./Audio": "./src/Audio.ts",
+    "./Captions": "./src/Captions.ts",
+    "./Composition": "./src/Composition.ts",
+    "./Movie": "./src/Movie.ts",
+    "./Output": "./src/Output.ts",
+    "./Rasterizer": "./src/Rasterizer.ts",
+    "./Replay": "./src/Replay.ts",
+    "./Resvg": "./src/Resvg.ts",
+    "./Scene": "./src/Scene.ts",
+    "./Sequence": "./src/Sequence.ts",
+    "./Skia": "./src/Skia.ts",
+    "./Strip": "./src/Strip.ts",
+    "./Svg": "./src/Svg.ts",
+    "./Video": "./src/Video.ts",
+    "./VideoUI": "./src/VideoUI.ts"
+  },
+  "bin": {
+    "corte": "./src/cli.ts"
+  },
+  "engines": {
+    "node": ">=20.6"
+  },
+  "scripts": {
+    "build": "tsdown && bun ../../scripts/manifest.ts"
+  },
+  "dependencies": {
+    "@effect/platform-bun": "4.1.7",
+    "@effect/ui": "https://pkg.pr.new/Effect-TS/ui/@effect/ui@f4cddd0dc9fbea80811ae6b4de3a49e1328951fb",
+    "@resvg/resvg-js": "2.6.2",
+    "effect": "4.1.7"
+  },
+  "optionalDependencies": {
+    "corte-skia-darwin-arm64": "workspace:*"
+  },
+  "devDependencies": {
+    "@corte/cli": "workspace:*",
+    "@corte/core": "workspace:*",
+    "@corte/skia": "workspace:*",
+    "tsdown": "0.23.7"
+  }
+}

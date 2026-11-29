@@ -1,0 +1,11 @@
+node_modules/
+out/
+benchmarks/skia/target/
+packages/skia/native/target/
+packages/*/dist/
+packages/skia-darwin-arm64/corte_skia.node
+coverage/
+*.tsbuildinfo
+.DS_Store
+apps/docs/dist/
+apps/docs/src/generated/

@@ -1,0 +1,79 @@
+import { Schema } from "effect"
+import { Animation, Composition, Video, VideoUI } from "corte"
+import { AssetId } from "corte/Scene"
+import { inter } from "../hello-video/settings.ts"
+
+// A tour of what corte draws without measuring: wrapped text, stacks, effects, masks, a dashed
+// line that draws itself, and a video clip, over 120 frames.
+
+const video = { width: 1280, height: 720, fps: 30, durationInFrames: 120 }
+const ink = "#141222"
+const paper = "#FFFAED"
+const lime = "#DCFF47"
+const lilac = "#CCB7FF"
+const orange = "#FF6443"
+const solar = "#FFD048"
+const violet = "#5B3DD5"
+
+const chip = (h: Video.H, word: string, fill: string): Video.Content =>
+  h.label.paint({ x: 0, y: 0, fontSize: 20, fill: ink, box: { fill, padding: { x: 12, y: 5 }, radius: 8 } }).children(word)
+
+const Tour = Video.view({
+  name: "FeatureTour",
+  props: Schema.Struct({ frame: Composition.FrameIndex }),
+  view: (h, { frame }) => {
+    const enter = Animation.spring({ frame, fps: video.fps, damping: 12 })
+    const draw = Animation.progress(frame, 20, 60, "easeInOut")
+    const length = 620
+    return h.group(
+      h.rect.paint({ x: 0, y: 0, width: video.width, height: video.height, fill: ink }),
+      // A stack centered on x = 640: a title, a line under it, and a row of chips.
+      h.stack.gap(14).align("center").translateBy({ x: 640, y: 36 }).transform({ scale: enter, origin: { x: 0, y: 60 } }).children(
+        h.label.paint({ x: 0, y: 0, fontSize: 60, fill: paper }).children("Nothing measured."),
+        h.label.paint({ x: 0, y: 0, fontSize: 24, fill: lilac }).children("Text wraps, boxes fit, stacks stack."),
+        h.stack.row().gap(10).children(chip(h, "stack", lime), chip(h, "wrap", solar), chip(h, "badge", lilac)),
+      ),
+      // Wrapped text in a box that grows upward from its baseline.
+      h.label.paint({
+        x: 60, y: 420, fontSize: 28, fill: paper, maxWidth: 380, baseline: "last", lineHeight: 1.3,
+        box: { fill: "#24213A", padding: 18, radius: 14 },
+      }).children("A caption long enough to wrap, with ", h.span.paint({ fill: lime }).children("a styled word"), " inside it."),
+      // A blurred glow, a card with a shadow, and light blended over it.
+      h.group.blur(18).children(h.ellipse.paint({ cx: 640, cy: 360, rx: 90, ry: 90, fill: violet })),
+      h.group.shadow({ x: 0, y: 14, blur: 12, color: "#000000", opacity: 0.6 }).children(
+        h.rect.paint({ x: 560, y: 290, width: 160, height: 140, radius: 18, fill: paper }),
+      ),
+      h.group.blend("multiply").children(h.ellipse.paint({ cx: 680, cy: 330, rx: 60, ry: 60, fill: orange })),
+      // A picture that fades out to the right through a mask.
+      h.group.children(
+        h.mask(h.rect.paint({
+          x: 60, y: 480, width: 380, height: 200,
+          fill: { kind: "linear", from: { x: 60, y: 0 }, to: { x: 440, y: 0 }, stops: [
+            { offset: 0.4, color: "#FFFFFF" }, { offset: 1, color: "#FFFFFF", opacity: 0 },
+          ] },
+        })),
+        h.image.paint({ asset: AssetId.make("wave"), x: 60, y: 480, width: 380, height: 200, fit: "cover" }),
+      ),
+      // A line that draws itself, with a dash as long as the curve.
+      h.path.paint({
+        d: "M 500 650 C 600 470 760 470 860 650",
+        stroke: { color: lime, width: 8, cap: "round", dash: [length, length], dashOffset: length * (1 - draw) },
+      }),
+      // A video clip, played from its start, inside a rounded clip.
+      h.group.clip({ x: 880, y: 460, width: 340, height: 200, radius: 16 }).children(
+        h.video.paint({ asset: AssetId.make("bars"), x: 880, y: 460, width: 340, height: 200, time: frame / video.fps, fit: "cover" }),
+      ),
+    )
+  },
+})
+
+export default VideoUI.composition({
+  video,
+  assets: {
+    fonts: { Inter: inter },
+    images: { wave: new URL("../showcase/assets/wave.png", import.meta.url) },
+    videos: { bars: new URL("./assets/bars.mp4", import.meta.url) },
+  },
+  component: Tour,
+  props: (frame) => ({ frame }),
+})

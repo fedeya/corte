@@ -1,0 +1,196 @@
+import { Component, View } from "@effect/ui"
+import { Schema } from "effect"
+import type {
+  BlendMode, Clip, EllipsePaint, ImagePaint, PathPaint, RectPaint, Run, Shadow, Stack as StackLayout, TextPaint, Transform,
+  Translation, VideoPaint,
+} from "../scene.ts"
+import * as Metrics from "../text/metrics.ts"
+
+class Group<Msg> extends View.ContainerBuilder<Msg> {
+  translateBy(translate: Translation): this {
+    return this.prop("translate", translate)
+  }
+
+  transform(transform: Transform): this {
+    return this.prop("transform", transform)
+  }
+
+  /** Fades the whole group, children included, as one layer. */
+  opacity(opacity: number): this {
+    return this.prop("opacity", opacity)
+  }
+
+  /** Draws only the part of the children inside this box or path, in the group's own coordinates. */
+  clip(clip: Clip): this {
+    return this.prop("clip", clip)
+  }
+
+  /** A Gaussian blur over everything the group draws, in pixels. */
+  blur(blur: number): this {
+    return this.prop("blur", blur)
+  }
+
+  /** A drop shadow cast by everything the group draws. */
+  shadow(shadow: Shadow): this {
+    return this.prop("shadow", shadow)
+  }
+
+  /** How the group mixes with what is drawn under it: `multiply`, `screen`, `overlay`, … */
+  blend(blend: BlendMode): this {
+    return this.prop("blend", blend)
+  }
+}
+
+/** A group that lays its children out one after another, so nothing needs measuring. */
+class Stack<Msg> extends Group<Msg> {
+  /** Lays the children out side by side instead of top to bottom. */
+  row(): this {
+    return this.prop("direction", "row")
+  }
+
+  gap(gap: number): this {
+    return this.prop("gap", gap)
+  }
+
+  /** Places the children across the stack, the way `anchor` places text: `center` centers them on the origin. */
+  align(align: NonNullable<StackLayout["align"]>): this {
+    return this.prop("align", align)
+  }
+
+  /** Places the whole stack along its direction: `center` centers it on the origin. */
+  justify(justify: NonNullable<StackLayout["justify"]>): this {
+    return this.prop("justify", justify)
+  }
+}
+
+/** Shows its group's other children only where its own children draw, through their alpha. */
+class Mask<Msg> extends View.ContainerBuilder<Msg> {}
+
+class Rect<Msg> extends View.ElementBuilder<Msg> {
+  paint(paint: RectPaint): this {
+    return this.prop("paint", paint)
+  }
+}
+
+class Label<Msg> extends View.ContainerBuilder<Msg> {
+  paint(paint: TextPaint): this {
+    return this.prop("paint", paint)
+  }
+}
+
+class Image<Msg> extends View.ElementBuilder<Msg> {
+  paint(paint: ImagePaint): this {
+    return this.prop("paint", paint)
+  }
+}
+
+class Video<Msg> extends View.ElementBuilder<Msg> {
+  paint(paint: VideoPaint): this {
+    return this.prop("paint", paint)
+  }
+}
+
+class Ellipse<Msg> extends View.ElementBuilder<Msg> {
+  paint(paint: EllipsePaint): this {
+    return this.prop("paint", paint)
+  }
+}
+
+class Path<Msg> extends View.ElementBuilder<Msg> {
+  paint(paint: PathPaint): this {
+    return this.prop("paint", paint)
+  }
+}
+
+/** A styled stretch inside a label: `h.label.paint(...).children("a ", h.span.paint({ fill }).children("b"))`. */
+class Span<Msg> extends View.ContainerBuilder<Msg> {
+  paint(paint: Omit<Run, "text">): this {
+    return this.prop("paint", paint)
+  }
+}
+
+interface Tags<Msg> {
+  readonly group: View.Shorthand<Group<Msg>>
+  readonly stack: View.Shorthand<Stack<Msg>>
+  readonly mask: View.Shorthand<Mask<Msg>>
+  readonly rect: Rect<Msg>
+  readonly label: Label<Msg>
+  readonly span: Span<Msg>
+  readonly image: Image<Msg>
+  readonly video: Video<Msg>
+  readonly ellipse: Ellipse<Msg>
+  readonly path: Path<Msg>
+}
+
+export interface Elements extends View.Elements {
+  readonly Tags: Tags<this["Msg"]>
+  readonly Host: never
+}
+
+export const name = "video"
+
+const vocabulary: View.Vocabulary<Elements> = {
+  name,
+  tags: {
+    group: View.shorthand(new Group("group")),
+    stack: View.shorthand(new Stack("stack")),
+    mask: View.shorthand(new Mask("mask")),
+    rect: new Rect("rect"),
+    label: new Label("text"),
+    span: new Span("tspan"),
+    image: new Image("image"),
+    video: new Video("video"),
+    ellipse: new Ellipse("ellipse"),
+    path: new Path("path"),
+  },
+  textParents: ["text", "tspan"],
+}
+
+/** Defines a video component with a Model and messages, such as one that replays recorded edits. */
+export const component = Component.withElements(vocabulary)
+
+/**
+ * The view helper `h`, for helpers that build parts of a view outside it:
+ * `const card = (h: Video.H, title: string) => h.group(…)`.
+ */
+export type H<Msg = never> = View.WithTags<Msg, unknown, Elements>
+
+/** What a view or a view helper returns: an element, or a builder still taking children. */
+export type Content<Msg = never> = View.Content<Msg>
+
+/**
+ * A component that draws its props and nothing else, which is what most video components are:
+ * `frame` comes in as a prop, so the caller owns it and nothing is stored between frames.
+ *
+ * ```ts
+ * const Title = Video.view({
+ *   name: "Title",
+ *   props: Schema.Struct({ frame: Composition.FrameIndex, text: Schema.String }),
+ *   view: (h, { frame, text }) => h.label.paint({ x: 960, y: 540, fontSize: 96, fill: "#FFFFFF", anchor: "middle" })
+ *     .children(text),
+ * })
+ * ```
+ */
+export const view = <const Name extends string, Props>({ name, props, view: draw }: {
+  readonly name: Name
+  readonly props: Schema.Codec<Props, any>
+  readonly view: (h: H, props: Props) => View.Content<never>
+}) => component({ name, props, model: Schema.Struct({}), message: Schema.Never }).make({
+  init: () => ({}),
+  update: {},
+  view: (h) => draw(h, h.props),
+})
+
+/**
+ * The metrics of a composition's fonts, as a sequence hands them to each shot in `at.fonts`.
+ * It is plain data, so a component takes it as a prop: `Schema.Struct({ frame, fonts: Video.Fonts })`.
+ */
+export const Fonts = Metrics.Fonts
+export type Fonts = Metrics.Fonts
+
+/**
+ * Width of `text` at `fontSize`, in `family` or the default font, in pixels. Kerning isn't applied.
+ * Reach for it only where boxes, badges, wrapping and stacks don't already lay the text out.
+ */
+export const textWidth = (fonts: Fonts, text: string, fontSize: number, family?: string): number =>
+  Metrics.width(fonts, text, fontSize, family)

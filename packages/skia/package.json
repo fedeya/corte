@@ -1,0 +1,17 @@
+{
+  "name": "@corte/skia",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "build:native": "cargo build --release --locked --manifest-path native/Cargo.toml -p video-skia-addon && cp native/target/release/libvideo_skia_addon.dylib ../skia-darwin-arm64/corte_skia.node && install_name_tool -id corte_skia.node ../skia-darwin-arm64/corte_skia.node && codesign --force --sign - ../skia-darwin-arm64/corte_skia.node"
+  },
+  "dependencies": {
+    "@corte/core": "workspace:*",
+    "corte-skia-darwin-arm64": "workspace:*",
+    "effect": "4.1.7"
+  }
+}

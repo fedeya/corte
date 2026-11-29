@@ -1,0 +1,227 @@
+import { BunServices } from "@effect/platform-bun"
+import { expect, it } from "@effect/vitest"
+import { Effect, FileSystem, Path, Schema } from "effect"
+import { assets } from "../examples/hello-video/settings.ts"
+import { Easing, interpolate, keyframes, progress, spring, stagger, typewriter } from "corte/Animation"
+import { FrameIndex, prepare } from "corte/Composition"
+import { Assets, Resvg, Scene, Sequence, Strip, Video, VideoUI } from "corte"
+import { fonts as declared, mono, resvg } from "./support.ts"
+
+const viewport = { width: 200, height: 100 }
+const black = Scene.rect({ x: 0, y: 0, width: 200, height: 100, fill: "#000000" })
+
+const raster = Effect.fnUntraced(function* (...nodes: ReadonlyArray<Scene.Node>) {
+  const { look } = yield* resvg()
+  return yield* look(Scene.frame(viewport, Scene.group([black, ...nodes])))
+})
+
+it.effect("centers and right-aligns text on its anchor", () =>
+  Effect.gen(function* () {
+    const line = (anchor: "middle" | "end") =>
+      Scene.text({ x: 100, y: 60, fontSize: 30, fill: "#FFFFFF", opacity: 1, anchor }, "HELLO")
+    const centered = (yield* raster(line("middle"))).inkColumns()
+    const left = centered[0] ?? 0
+    const right = centered.at(-1) ?? 0
+    expect(Math.abs((100 - left) - (right - 100))).toBeLessThanOrEqual(3)
+    const ended = (yield* raster(line("end"))).inkColumns()
+    expect(ended.at(-1)).toBeLessThanOrEqual(100)
+    expect(ended.at(-1)).toBeGreaterThan(95)
+  }).pipe(Effect.provide(BunServices.layer)))
+
+it.effect("styles runs of one line and keeps its spaces", () =>
+  Effect.gen(function* () {
+    const { svg, at } = yield* raster({
+      kind: "text",
+      paint: { x: 10, y: 70, fontSize: 60, fill: "#FFFFFF", opacity: 1 },
+      text: "■  ■",
+      runs: [{ text: "■", fill: "#FF0000" }, { text: "  " }, { text: "■", fill: "#00FF00", family: mono.family }],
+    })
+    expect(svg).toContain('<tspan fill="#FF0000">')
+    expect(svg).toContain('xml:space="preserve"')
+    expect(at(30, 50)).toEqual([255, 0, 0])
+  }).pipe(Effect.provide(BunServices.layer)))
+
+it.effect("fades groups, clips them, and paints ellipses, strokes and gradients", () =>
+  Effect.gen(function* () {
+    const white = Scene.rect({ x: 0, y: 0, width: 200, height: 100, radius: 0, fill: "#FFFFFF" })
+    const { at } = yield* raster(
+      { kind: "group", opacity: 0.5, clip: { x: 0, y: 0, width: 50, height: 50 }, children: [white] },
+      Scene.ellipse({ cx: 150, cy: 25, rx: 20, ry: 20, fill: "#00FF00" }),
+      Scene.path({ d: "M 60 80 L 140 80", stroke: { color: "#0000FF", width: 6 } }),
+      Scene.rect({
+        x: 0, y: 90, width: 200, height: 10, radius: 0,
+        fill: { kind: "linear", from: { x: 0, y: 0 }, to: { x: 200, y: 0 }, stops: [
+          { offset: 0, color: "#000000" }, { offset: 1, color: "#FFFFFF" },
+        ] },
+      }),
+    )
+    expect(at(25, 25)[0]).toBeGreaterThan(110)
+    expect(at(25, 25)[0]).toBeLessThan(145)
+    expect(at(75, 25)).toEqual([0, 0, 0])
+    expect(at(150, 25)).toEqual([0, 255, 0])
+    expect(at(125, 25)).toEqual([0, 0, 0])
+    expect(at(100, 80)).toEqual([0, 0, 255])
+    expect(at(5, 95)[0]).toBeLessThan(20)
+    expect(at(195, 95)[0]).toBeGreaterThan(235)
+
+    // An elliptical radial gradient reaches its edge sooner vertically than horizontally.
+    const vignette = yield* raster(Scene.rect({
+      x: 0, y: 0, width: 200, height: 100, radius: 0,
+      fill: { kind: "radial", center: { x: 100, y: 50 }, radius: 100, radiusY: 50, stops: [
+        { offset: 0, color: "#FFFFFF" }, { offset: 1, color: "#000000" },
+      ] },
+    }))
+    expect(vignette.svg).toContain("gradientTransform")
+    const [vertical = 0] = vignette.at(100, 25)
+    const [horizontal = 0] = vignette.at(150, 50)
+    expect(Math.abs(vertical - horizontal)).toBeLessThan(5)
+  }).pipe(Effect.provide(BunServices.layer)))
+
+it.effect("compiles spans, shapes, opacity and clips from an Effect UI view", () =>
+  Effect.gen(function* () {
+    const Props = Schema.Struct({ frame: FrameIndex })
+    const Card = Video.component({ name: "Card", props: Props, model: Props, message: Schema.Never }).make({
+      init: ({ props }) => props,
+      update: ({ model }) => model,
+      view: (h) => h.group.opacity(0.8).clip({ x: 0, y: 0, width: 200, height: 100, radius: 12 }).children(
+        h.ellipse.paint({ cx: 20, cy: 20, rx: 8, ry: 8, fill: "#DCFF47" }),
+        h.path.paint({ d: "M 0 0 L 10 10", stroke: { color: "#FFFFFF", width: 2 } }),
+        h.label.paint({ x: 100, y: 60, fontSize: 20, fill: "#FFFFFF", opacity: 1, anchor: "middle" })
+          .children("const ", h.span.paint({ fill: "#FF6443" }).children("space")),
+      ),
+    })
+    const { scene } = yield* VideoUI.prerender(Card, { frame: FrameIndex.make(0) }, viewport)
+    expect(scene.root).toMatchObject({ opacity: 0.8, clip: { radius: 12 } })
+    expect(scene.root.children.map((node) => node.kind)).toEqual(["ellipse", "path", "text"])
+    expect(scene.root.children[2]).toMatchObject({
+      text: "const space",
+      runs: [{ text: "const " }, { text: "space", fill: "#FF6443" }],
+    })
+  }))
+
+it("eases, springs, staggers and types", () => {
+  expect(interpolate(5, [[0, 0], [10, 100]])).toBe(50)
+  expect(interpolate(-3, [[0, 0], [10, 100]])).toBe(0)
+  expect(interpolate(30, [[0, 0], [10, 100], [20, 40]])).toBe(40)
+  expect(interpolate(5, [[0, 0], [10, 1]], "easeOut")).toBeCloseTo(Easing.easeOut(0.5))
+  expect(progress(20, 10, 10)).toBe(1)
+  expect(Math.max(...Array.from({ length: 30 }, (_, frame) => Easing.backOut(frame / 29)))).toBeGreaterThan(1)
+
+  const bouncy = Array.from({ length: 90 }, (_, frame) => spring({ frame, fps: 30, damping: 8 }))
+  expect(Math.max(...bouncy)).toBeGreaterThan(1.1)
+  expect(bouncy.at(-1)).toBeCloseTo(1, 2)
+  expect(spring({ frame: 10, fps: 30, delay: 20, from: 3, to: 9 })).toBe(3)
+  const stiff = Array.from({ length: 60 }, (_, frame) => spring({ frame, fps: 30, damping: 40 }))
+  expect(Math.max(...stiff)).toBeLessThanOrEqual(1)
+  // Physical units: twice the frame rate, the same curve in seconds.
+  expect(spring({ frame: 20, fps: 60 })).toBeCloseTo(spring({ frame: 10, fps: 30 }), 10)
+
+  expect(stagger(3, 4, 10)).toBe(22)
+  expect(typewriter("HELLO", 3, { start: 1, perFrame: 2 })).toBe("HELL")
+})
+
+it.effect("eases keyframes by name", () =>
+  Effect.gen(function* () {
+    const track = yield* keyframes([{ frame: 0, value: 0 }, { frame: 10, value: 1, easing: "backOut" }])
+    expect(Math.max(...Array.from({ length: 11 }, (_, frame) => track(FrameIndex.make(frame))))).toBeGreaterThan(1)
+  }))
+
+it.effect("measures text from the declared fonts' own tables", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    const path = yield* Path.Path
+    const { fonts } = yield* Assets.fonts(declared)
+    expect(Video.textWidth(fonts, "iiii", 10)).toBeLessThan(Video.textWidth(fonts, "MMMM", 10))
+    // JetBrains Mono sets every glyph, arrows included, on a 0.6 em advance.
+    expect(Video.textWidth(fonts, "iM→", 10, mono.family)).toBeCloseTo(18)
+    expect(fonts.families.Inter?.ascent).toBeGreaterThan(0.8)
+    expect(fonts.families.Inter?.descent).toBeGreaterThan(0.15)
+
+    const garbage = path.join(yield* fs.makeTempDirectoryScoped(), "garbage.ttf")
+    yield* fs.writeFile(garbage, new Uint8Array(16))
+    const error = yield* Effect.flip(Assets.fonts({ fonts: { Garbage: garbage } }))
+    expect(error.message).toContain("is not a font corte can read")
+  }).pipe(Effect.provide(BunServices.layer)))
+
+it.effect("gives each shot its global frame and draws exact frames in a strip", () =>
+  Effect.gen(function* () {
+    const format = { width: 32, height: 16, fps: 10 }
+    const seen: Array<readonly [number, number, string]> = []
+    const shot = (name: string) => ({
+      name,
+      durationInFrames: 3,
+      prepare: () => Effect.succeed((frame: FrameIndex, at: Sequence.ShotFrame) => Effect.sync(() => {
+        seen.push([frame, at.global, at.scene.name])
+        expect(at.fonts.defaultFamily).toBe("Inter")
+        return Scene.frame(format, Scene.group([]))
+      })),
+    })
+    const prepared = yield* prepare(Sequence.make({ format, assets, scenes: [shot("a"), shot("b")] }), undefined)
+    yield* prepared.sceneAt(FrameIndex.make(4))
+    expect(seen).toEqual([[1, 4, "b"]])
+
+    const fs = yield* FileSystem.FileSystem
+    const path = yield* Path.Path
+    const output = path.join(yield* fs.makeTempDirectoryScoped(), "sheet.png")
+    const segment = prepared.scenes[1]
+    yield* Strip.write({ prepared, output, segment, frames: [FrameIndex.make(0), FrameIndex.make(2)] })
+    expect(seen.slice(1)).toEqual([[0, 3, "b"], [2, 5, "b"]])
+    expect(yield* fs.exists(output)).toBe(true)
+    const outside = yield* Effect.flip(Strip.write({ prepared, output, segment, frames: [FrameIndex.make(3)] }))
+    expect(outside._tag).toBe("FrameError")
+    expect(outside.message).toContain("outside")
+  }).pipe(Effect.provide([Resvg.layer, BunServices.layer])))
+
+it.effect("sizes a text box to its line, around the anchor", () =>
+  Effect.gen(function* () {
+    const boxed = (anchor: "start" | "middle") => ({
+      kind: "text" as const,
+      paint: {
+        x: 100, y: 60, fontSize: 24, fill: "#000000", opacity: 1, anchor,
+        box: { fill: "#FFFFFF", padding: { x: 12, y: 6 }, radius: 6 },
+      },
+      text: "HELLO",
+      runs: [{ text: "HEL" }, { text: "LO", family: mono.family }],
+    })
+    const { svg, inkColumns } = yield* raster(boxed("middle"))
+    expect(svg).toContain('rx="6"')
+    const columns = inkColumns()
+    const left = columns[0] ?? 0
+    const right = columns.at(-1) ?? 0
+    // Centered on x = 100, wider than the text by its padding on both sides.
+    expect(Math.abs((100 - left) - (right - 100))).toBeLessThanOrEqual(2)
+    // "HEL" in Inter (1.916 em) and "LO" in JetBrains Mono (1.2 em) at 24 px, plus 12 px a side.
+    const expected = (1.916 + 1.2) * 24 + 24
+    expect(Math.abs(right - left + 1 - expected)).toBeLessThan(3)
+    const started = (yield* raster(boxed("start"))).inkColumns()
+    expect(started[0]).toBe(88)
+  }).pipe(Effect.provide(BunServices.layer)))
+
+it.effect("sizes runs on one baseline and makes room for badges", () =>
+  Effect.gen(function* () {
+    // A smaller run flows on the line's baseline: SVG lays it out, no positions needed.
+    const sized = yield* raster({
+      kind: "text",
+      paint: { x: 10, y: 60, fontSize: 40, fill: "#FFFFFF", opacity: 1 },
+      text: "12 / 99",
+      runs: [{ text: "12" }, { text: " / 99", fontSize: 16 }],
+    })
+    expect(sized.svg).toContain('<tspan font-size="16">')
+    expect(sized.svg).not.toContain("<tspan x=")
+
+    // A badge gets room for its padding: the text after it starts past the badge's right edge.
+    const badge = { fill: "#FF0000", padding: { x: 10, y: 4 }, radius: 0 } as const
+    const { svg, at } = yield* raster({
+      kind: "text",
+      paint: { x: 20, y: 60, fontSize: 24, fill: "#00FF00", opacity: 1, family: mono.family },
+      text: "TAG ok",
+      runs: [{ text: "TAG", box: badge, fill: "#FFFFFF" }, { text: " ok" }],
+    })
+    const tagWidth = 3 * 0.6 * 24
+    const badgeEnd = 20 + tagWidth + 20
+    expect(svg).toContain('<tspan x="30"')
+    expect(at(21, 50)).toEqual([255, 0, 0])
+    expect(at(Math.floor(badgeEnd) - 1, 50)).toEqual([255, 0, 0])
+    expect(at(Math.ceil(badgeEnd) + 1, 50)).not.toEqual([255, 0, 0])
+    expect(svg).toContain(`<tspan x="${badgeEnd}"`)
+  }).pipe(Effect.provide(BunServices.layer)))

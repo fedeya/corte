@@ -1,0 +1,21 @@
+export * as Animation from "./animation.ts"
+/** The fonts, images and videos a composition declares, loaded once: `Assets.load` and the `Assets` service. */
+export * as Assets from "./render/assets.ts"
+export * as Audio from "./audio.ts"
+export * as Captions from "./captions.ts"
+export * as Composition from "./composition.ts"
+/** A prepared composition to a movie: MP4, MOV, WebM or GIF, through the `Rasterizer` and FFmpeg. */
+export * as Movie from "./render/movie.ts"
+export * as Output from "./render/output.ts"
+export * as Rasterizer from "./render/rasterizer.ts"
+export * as Replay from "./effect-ui/replay.ts"
+/** resvg as the `Rasterizer`. */
+export * as Resvg from "./render/resvg.ts"
+export * as Scene from "./scene.ts"
+export * as Sequence from "./sequence.ts"
+export * as Strip from "./render/strip.ts"
+export * as Svg from "./render/svg.ts"
+/** The Effect UI vocabulary: `Video.view`, `Video.component` and their `h.group`, `h.rect`, `h.label`, … */
+export * as Video from "./effect-ui/vocabulary.ts"
+/** Renders `Video` components to the scene IR: `VideoUI.composition`, `VideoUI.shot`, `VideoUI.prerender`. */
+export * as VideoUI from "./effect-ui/renderer.ts"

@@ -1,0 +1,227 @@
+#!/usr/bin/env bun
+import { BunRuntime, BunServices } from "@effect/platform-bun"
+import { Console, Duration, Effect, FileSystem, Layer, Option, Path, Predicate, Schema, SchemaTransformation } from "effect"
+import { Argument, CliError, Command, Flag } from "effect/cli"
+import * as Captions from "@corte/core/Captions"
+import * as Composition from "@corte/core/Composition"
+import * as Movie from "@corte/core/Movie"
+import * as Output from "@corte/core/Output"
+import * as Rasterizer from "@corte/core/Rasterizer"
+import * as Resvg from "@corte/core/Resvg"
+import * as Strip from "@corte/core/Strip"
+import * as Preview from "./preview.ts"
+
+// Skia brings a native addon; load it only when asked for.
+const skia = Layer.unwrap(Effect.tryPromise({
+  try: (): Promise<typeof import("@corte/skia")> => import("@corte/skia"),
+  catch: (cause) => new CliError.UserError({ userMessage: "Could not load the Skia backend.", cause }),
+}).pipe(Effect.map((module) => module.layer)))
+
+const rasterizer = (backend: Rasterizer.Backend) => backend === "skia-cpu" ? skia : Resvg.layer
+
+const sourceArgs = {
+  composition: Argument.File("composition", { mustExist: true }).pipe(
+    Argument.withDescription("Local TypeScript module exporting a Composition as default"),
+  ),
+  input: Flag.FileSchema("input", Schema.Json, { format: "json" }).pipe(
+    Flag.withDescription("JSON input for the composition, including any recorded edits"),
+    Flag.optional,
+  ),
+}
+
+const at = Flag.Int("at").pipe(Flag.withSchema(Composition.FrameIndex), Flag.withDescription("Zero-based frame index"))
+const namedScene = Flag.String("scene").pipe(Flag.withDescription("Select a named scene; frames are relative to it"), Flag.optional)
+const jsonOutput = Flag.Boolean("json").pipe(Flag.withDefault(false))
+const samples = Flag.Int("samples").pipe(
+  Flag.withSchema(Strip.Samples),
+  Flag.withDescription("Number of frames in the contact sheet"),
+  Flag.withDefault(6),
+)
+const pngPath = Flag.File("output").pipe(
+  Flag.withSchema(Schema.String.check(Schema.isPattern(/\.png$/i))),
+  Flag.withDescription("Path for the PNG"),
+)
+const moviePath = Flag.File("output").pipe(
+  Flag.withSchema(Schema.String.check(Schema.isPattern(/\.(mp4|mov|webm|gif)$/i))),
+  Flag.withDescription("Path for the movie: .mp4 (H.264), .mov (ProRes 4444, keeps alpha), .webm (VP9, keeps alpha) or .gif"),
+)
+const backend = Flag.Literals("backend", ["resvg", "skia-cpu"]).pipe(
+  Flag.withDescription("Rasterizer: resvg everywhere, or skia-cpu (macOS ARM64), which decodes images once"),
+  Flag.withDefault("resvg"),
+)
+const concurrency = Flag.Int("concurrency").pipe(
+  Flag.withSchema(Movie.Concurrency),
+  Flag.withDescription("Frames built and rasterized at once (default: one per core); they still reach FFmpeg in order"),
+  Flag.optional,
+)
+
+/** Exact frames for a sheet, local to the selected scene: `0,20,45`. */
+const FrameList = Schema.String.check(Schema.isPattern(/^\d+(,\d+){0,23}$/)).pipe(Schema.decodeTo(
+  Schema.Array(Composition.FrameIndex),
+  SchemaTransformation.transform({
+    decode: (list: string): ReadonlyArray<number> => list.split(",").map(Number),
+    encode: (frames: ReadonlyArray<number>) => frames.join(","),
+  }),
+))
+const frameList = Flag.String("frames").pipe(
+  Flag.withSchema(FrameList),
+  Flag.withDescription("Exact frames to show, comma separated (local to --scene): 0,20,45"),
+  Flag.optional,
+)
+
+const load = Effect.fn("CLI.loadComposition")(function* (source: string) {
+  const path = yield* Path.Path
+  const url = yield* path.toFileUrl(path.resolve(source))
+  const module: unknown = yield* Effect.tryPromise({
+    try: () => import(url.href),
+    catch: (cause) => new CliError.UserError({
+      userMessage: `Cannot load composition ${source}: ${cause instanceof Error ? cause.message : String(cause)}`,
+      cause,
+    }),
+  })
+  if (!Predicate.hasProperty(module, "default") || !Composition.isComposition(module.default)) {
+    return yield* new CliError.UserError({ userMessage: `${source} must export a Composition as default`, cause: source })
+  }
+  // A module loaded at run time has no static error type; its errors still arrive with their tags.
+  const composition: Composition.Composition = module.default
+  return composition
+})
+
+const prepare = (source: string, input: Option.Option<unknown>) =>
+  load(source).pipe(Effect.flatMap((composition) => Composition.prepare(composition, Option.getOrUndefined(input))))
+
+const userError = (cause: unknown) => cause instanceof CliError.UserError ? cause : new CliError.UserError({ cause })
+const seconds = (milliseconds: number) => `${(milliseconds / 1000).toFixed(3)}s`
+const peakRssMiB = Effect.sync(() => process.resourceUsage().maxRSS / 1024)
+
+const frame = Command.make("frame", { ...sourceArgs, at, scene: namedScene, output: pngPath, backend },
+  Effect.fn("CLI.frame")(function* ({ composition, input, at, output, scene }) {
+    const prepared = yield* prepare(composition, input)
+    const selected = Option.isSome(scene) ? yield* Composition.findScene(prepared.scenes, scene.value) : undefined
+    const index = yield* Composition.globalFrame(selected, at)
+    const picture = yield* prepared.sceneAt(index)
+    const canvas = yield* (yield* Rasterizer.Rasterizer).prepare(prepared.assets)
+    const png = yield* canvas.png(picture)
+    const fs = yield* FileSystem.FileSystem
+    yield* Output.publish(output, (path) => fs.writeFile(path, png))
+    yield* Console.log(`${output} · frame ${index} · ${picture.width}×${picture.height}`)
+  }, (effect, { backend }) => effect.pipe(Effect.provide(rasterizer(backend)), Effect.scoped, Effect.mapError(userError))),
+).pipe(Command.withDescription("Render a single frame to PNG"))
+
+const inspect = Command.make("inspect", { ...sourceArgs, at, scene: namedScene, json: jsonOutput },
+  Effect.fn("CLI.inspect")(function* ({ composition, input, at, json, scene: selection }) {
+    const prepared = yield* prepare(composition, input)
+    const selected = Option.isSome(selection) ? yield* Composition.findScene(prepared.scenes, selection.value) : undefined
+    const index = yield* Composition.globalFrame(selected, at)
+    const scene = yield* prepared.sceneAt(index)
+    const result = {
+      frame: index, time: index / prepared.video.fps, video: prepared.video, scene,
+      ...(selected === undefined ? {} : { segment: selected, localFrame: at }),
+    }
+    if (json) return yield* Console.log(JSON.stringify(result, null, 2))
+    yield* Console.log(`Frame ${index} · ${result.time.toFixed(3)}s · ${scene.width}×${scene.height} · scene IR v${scene.version}`)
+    yield* Console.log(JSON.stringify(scene.root, null, 2))
+  }, Effect.scoped, Effect.mapError(userError)),
+).pipe(Command.withDescription("Inspect the scene IR for a frame"))
+
+const timeline = Command.make("timeline", { ...sourceArgs, json: jsonOutput },
+  Effect.fn("CLI.timeline")(function* ({ composition, input, json }) {
+    const { video, scenes } = yield* prepare(composition, input)
+    if (json) return yield* Console.log(JSON.stringify({ video, scenes }, null, 2))
+    yield* Console.log(`${video.durationInFrames} frames · ${video.fps} fps`)
+    if (scenes.length === 0) return yield* Console.log("No named scenes")
+    for (const { name, startFrame, durationInFrames } of scenes) {
+      yield* Console.log(`${name} · [${startFrame}, ${startFrame + durationInFrames}) · ${durationInFrames} frames`)
+    }
+  }, Effect.scoped, Effect.mapError(userError)),
+).pipe(Command.withDescription("List named scenes and frame ranges"))
+
+const strip = Command.make("strip", { ...sourceArgs, scene: namedScene, samples, frames: frameList, output: pngPath, backend },
+  Effect.fn("CLI.strip")(function* ({ composition, input, scene, samples, frames, output }) {
+    const prepared = yield* prepare(composition, input)
+    const segment = Option.isSome(scene) ? yield* Composition.findScene(prepared.scenes, scene.value) : undefined
+    yield* Strip.write({ prepared, output, samples, segment, frames: Option.getOrUndefined(frames) })
+    yield* Console.log(`Wrote ${output}`)
+  }, (effect, { backend }) => effect.pipe(Effect.provide(rasterizer(backend)), Effect.scoped, Effect.mapError(userError))),
+).pipe(Command.withDescription("Render a labeled PNG contact sheet"))
+
+const render = Command.make("render", { ...sourceArgs, scene: namedScene, output: moviePath, backend, concurrency },
+  Effect.fn("CLI.render")(function* ({ composition, input, output, scene, concurrency }) {
+    const [prepTime, { prepared, selected }] = yield* Effect.timed(Effect.gen(function* () {
+      const prepared = yield* prepare(composition, input)
+      const selected = Option.isSome(scene) ? yield* Composition.findScene(prepared.scenes, scene.value) : undefined
+      return { prepared, selected }
+    }))
+    const { width, height, fps, durationInFrames } = prepared.video
+    const count = selected?.durationInFrames ?? durationInFrames
+    const parallel = Option.getOrUndefined(concurrency) ?? (yield* Movie.defaultConcurrency)
+    const { backend } = yield* Rasterizer.Rasterizer
+    yield* Console.error(`Rendering ${selected === undefined ? "" : `${selected.name} · `}${count} frames · ${width}×${height} at ${fps} fps · ${backend} · ${parallel} at once`)
+    const result = yield* Movie.render({
+      prepared,
+      output,
+      concurrency: parallel,
+      ...(selected === undefined ? {} : { scene: selected.name }),
+      onProgress: (completed, total) => completed === total || completed % fps === 0
+        ? Console.error(`Prepared ${completed}/${total} frames for FFmpeg`)
+        : Effect.void,
+    })
+    const prepMs = Duration.toMillis(prepTime)
+    yield* Console.log(`Wrote ${output} · ${seconds(prepMs + result.wallMs)} total`)
+    yield* Console.log(`Prepare ${seconds(prepMs)} · scene ${seconds(result.sceneMs)} · raster ${seconds(result.rasterMs)}`)
+    if (result.encoder !== undefined) {
+      yield* Console.log(
+        `FFmpeg ${result.encoder.cpuSeconds.toFixed(3)}s CPU · ${result.encoder.wallSeconds.toFixed(3)}s wall (includes input wait)`,
+      )
+    }
+    const rss = yield* peakRssMiB
+    yield* Console.log(`Bun peak RSS: ${rss.toFixed(1)} MiB`)
+  }, (effect, { backend }) => effect.pipe(
+    Effect.provide([rasterizer(backend), Movie.Encoder.layer]),
+    Effect.scoped,
+    Effect.mapError(userError),
+  )),
+).pipe(Command.withDescription("Export a composition to MP4, MOV, WebM or GIF with FFmpeg"))
+
+const captions = Command.make("captions", {
+  ...sourceArgs,
+  output: Flag.File("output").pipe(
+    Flag.withSchema(Schema.String.check(Schema.isPattern(/\.(srt|vtt)$/i))),
+    Flag.withDescription("Path for the subtitles: .srt or .vtt"),
+  ),
+}, Effect.fn("CLI.captions")(function* ({ composition, input, output }) {
+  const prepared = yield* prepare(composition, input)
+  const fs = yield* FileSystem.FileSystem
+  // The same cues the composition burns in, lingering as long.
+  const cues = yield* prepared.captions
+  const { fps } = prepared.video
+  const text = /\.vtt$/i.test(output) ? Captions.toVtt(cues, fps) : Captions.toSrt(cues, fps)
+  yield* Output.publish(output, (temporary) => fs.writeFileString(temporary, text))
+  yield* Console.log(`Wrote ${output} · ${cues.length} captions`)
+}, Effect.scoped, Effect.mapError(userError))).pipe(Command.withDescription("Export the captions of voice clips as SRT or VTT"))
+
+const port = Flag.Int("port").pipe(
+  Flag.withSchema(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 65_535 }))),
+  Flag.withDescription("Port for the preview server"),
+  Flag.withDefault(3210),
+)
+
+const preview = Command.make("preview", { ...sourceArgs, port, backend },
+  Effect.fn("CLI.preview")(function* ({ composition, input, port }) {
+    if ((yield* Effect.sync(() => process.env[Preview.serverFlag])) !== "1") {
+      const code = yield* Preview.watch()
+      if (code !== 0) return yield* new CliError.UserError({ userMessage: `The preview server exited with code ${code}`, cause: code })
+      return
+    }
+    yield* Preview.serve({ prepare: prepare(composition, input), file: composition, port })
+  }, (effect, { backend }) => effect.pipe(Effect.provide(rasterizer(backend)), Effect.scoped, Effect.mapError(userError))),
+).pipe(Command.withDescription("Preview a composition in the browser; it reloads when you save"))
+
+const cli = Command.make("corte").pipe(
+  Command.withDescription("Render TypeScript compositions with Effect UI"),
+  Command.withSubcommands([frame, inspect, timeline, strip, render, captions, preview]),
+  Command.run({ version: "0.0.0" }),
+  Effect.provide(BunServices.layer),
+)
+
+BunRuntime.runMain(cli)

@@ -1,0 +1,77 @@
+import { BunRuntime, BunServices } from "@effect/platform-bun"
+import { Console, Effect, FileSystem, Path, Schema } from "effect"
+
+// Writes packages/corte/dist/package.json: the manifest npm sees. The repo manifest points at the
+// sources and the internal @corte/* packages; the published one points at the bundle in dist/.
+const Dependencies = Schema.Record(Schema.String, Schema.String)
+const Source = Schema.fromJsonString(Schema.Struct({
+  name: Schema.String,
+  version: Schema.String,
+  description: Schema.String,
+  license: Schema.String,
+  type: Schema.Literal("module"),
+  sideEffects: Schema.Boolean,
+  keywords: Schema.Array(Schema.String),
+  engines: Dependencies,
+  exports: Schema.Record(Schema.String, Schema.String),
+  bin: Schema.Record(Schema.String, Schema.String),
+  dependencies: Dependencies,
+  optionalDependencies: Dependencies,
+}))
+const Versioned = Schema.fromJsonString(Schema.Struct({ name: Schema.String, version: Schema.String }))
+
+class ManifestError extends Schema.TaggedError<ManifestError>()("ManifestError", { message: Schema.String }) {}
+
+const program = Effect.gen(function* () {
+  const fs = yield* FileSystem.FileSystem
+  const path = yield* Path.Path
+  const root = path.resolve(import.meta.dirname, "..")
+  const corte = path.join(root, "packages/corte")
+  const source = yield* Schema.decodeUnknownEffect(Source)(yield* fs.readFileString(path.join(corte, "package.json")))
+  const platform = yield* Schema.decodeUnknownEffect(Versioned)(
+    yield* fs.readFileString(path.join(root, "packages/skia-darwin-arm64/package.json")),
+  )
+
+  // ./src/render/png.ts → ./render/png.js and ./render/png.d.ts
+  const built = (target: string) => {
+    const match = /^\.\/src\/(.+)\.ts$/.exec(target)
+    return match === null ? undefined : `./${match[1]}`
+  }
+  const exports: Record<string, { readonly types: string; readonly default: string }> = {}
+  for (const [subpath, target] of Object.entries(source.exports)) {
+    const file = built(target)
+    if (file === undefined) return yield* new ManifestError({ message: `Export ${subpath} does not point at ./src/*.ts` })
+    exports[subpath] = { types: `${file}.d.ts`, default: `${file}.js` }
+  }
+  const bin: Record<string, string> = {}
+  for (const [command, target] of Object.entries(source.bin)) {
+    const file = built(target)
+    if (file === undefined) return yield* new ManifestError({ message: `Bin ${command} does not point at ./src/*.ts` })
+    bin[command] = `${file}.js`
+  }
+  const optionalDependencies = Object.fromEntries(Object.entries(source.optionalDependencies).map(([name, range]) =>
+    [name, name === platform.name && range.startsWith("workspace:") ? platform.version : range]))
+
+  const published = {
+    name: source.name,
+    version: source.version,
+    description: source.description,
+    license: source.license,
+    keywords: source.keywords,
+    type: source.type,
+    sideEffects: source.sideEffects,
+    engines: source.engines,
+    exports,
+    bin,
+    dependencies: source.dependencies,
+    optionalDependencies,
+  }
+  const dist = path.join(corte, "dist")
+  yield* fs.writeFileString(path.join(dist, "package.json"), `${JSON.stringify(published, null, 2)}\n`)
+  yield* fs.copyFile(path.join(corte, "README.md"), path.join(dist, "README.md"))
+  yield* fs.copyFile(path.join(root, "LICENSE"), path.join(dist, "LICENSE"))
+  for (const file of Object.values(bin)) yield* fs.chmod(path.join(dist, file), 0o755)
+  yield* Console.log(`Wrote dist/package.json for ${source.name}@${source.version}`)
+})
+
+BunRuntime.runMain(program.pipe(Effect.provide(BunServices.layer)))

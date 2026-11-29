@@ -1,0 +1,35 @@
+# corte
+
+This is a Bun workspace. Code lives in private packages — `packages/core` (`@corte/core`, the
+library), `packages/cli` (`@corte/cli`, the `corte` command) and `packages/skia` (`@corte/skia`)
+— that tsdown bundles into the one published package, `packages/corte` (`corte`). Examples,
+tests and benchmarks import `corte` by package name. Use `bun install --frozen-lockfile`,
+`bun run check`, `bun run test`, and `bun run build` plus `bun run pack:check` when touching
+exports. Every public module is a namespace of `corte` and its own PascalCase entry point
+(`corte/Movie`), as in Effect: a new one needs an export in `@corte/core`'s `package.json` and
+`src/index.ts`, and a facade in `packages/corte/src`.
+
+Before reading or editing TypeScript, apply
+[Type System Discipline](.agents/skills/principle-type-system-discipline/SKILL.md)
+and [TypeScript Best Practices](.agents/skills/typescript-best-practices/SKILL.md),
+in that order.
+
+For Effect v4 work, apply the [project Effect skill](.agents/skills/effect-ts/SKILL.md)
+and the relevant sections of the [Effect reference skill](.agents/skills/effect/SKILL.md).
+Read [`node_modules/effect/AGENTS.md`](node_modules/effect/AGENTS.md) and, for
+Effect UI, [`node_modules/@effect/ui/AGENTS.md`](node_modules/@effect/ui/AGENTS.md).
+Use the installed sources for APIs at the pinned versions. If more upstream
+source is needed, clone the repo at the pinned revision.
+
+## Effect conventions
+
+- Keep composition logic pure. Use Effect's platform services for paths, file
+  I/O, standard I/O, and subprocesses; provide Bun layers at the executable and
+  test boundaries. Prefer Effect's encoders, clock, and scheduling primitives.
+- Use host or third-party APIs only when Effect has no equivalent. Keep them at
+  adapter boundaries, with typed errors for expected failures. Wrap required
+  Promise APIs with `Effect.tryPromise` and use its signal when supported.
+- Decode unknown data with Effect Schema at its boundary, and derive types from
+  the schemas. Use `Scope` for mounted trees and tests for the actual renderer.
+- Keep the Scene IR independent of Effect UI. Only the adapter talks to its host
+  and prerender APIs.

@@ -1,0 +1,344 @@
+import { Effect, Schema, SchemaTransformation } from "effect"
+import * as Decoded from "./internal/decoded.ts"
+
+// Animation lands on the edges of these ranges all the time: a spring starts at scale 0, an
+// overshooting easing takes opacity to 1.04, a shrinking bar reaches a width of -0.0001. Decoding
+// clamps such values instead of failing the frame, so a view can hand the IR its math as is.
+
+const clampTo = (minimum: number, maximum: number) => SchemaTransformation.transform({
+  decode: (value: number) => Math.min(maximum, Math.max(minimum, value)),
+  encode: (value: number) => value,
+})
+
+/** A size: negative values decode to zero, which draws nothing. */
+const Length = Schema.Finite.pipe(Schema.decodeTo(
+  Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)),
+  clampTo(0, Number.POSITIVE_INFINITY),
+))
+/** A share such as an opacity or a gradient offset, clamped to [0, 1]. */
+const Unit = Schema.Finite.pipe(Schema.decodeTo(
+  Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 })),
+  clampTo(0, 1),
+))
+const Positive = Schema.Finite.check(Schema.isGreaterThan(0))
+const Dimension = Schema.Int.check(Schema.isGreaterThan(0))
+export const Color = Schema.String.check(Schema.isPattern(/^#[0-9a-f]{6}$/i))
+
+// XML 1.0 text characters; markup is escaped separately by the SVG renderer.
+export const PlainText = Schema.String.check(
+  Schema.isPattern(/^[\t\n\r\u0020-\uD7FF\uE000-\uFFFD\u{10000}-\u{10FFFF}]*$/u),
+)
+
+export const Translation = Schema.Struct({ x: Schema.Finite, y: Schema.Finite })
+export type Translation = typeof Translation.Type
+
+export const Transform = Schema.Struct({
+  /** Any factor: 0 collapses the group, a negative one mirrors it. */
+  scale: Schema.optionalKey(Schema.Finite),
+  rotation: Schema.optionalKey(Schema.Finite),
+  origin: Schema.optionalKey(Translation),
+})
+export type Transform = typeof Transform.Type
+
+const Stop = Schema.Struct({
+  offset: Unit,
+  color: Color,
+  opacity: Schema.optionalKey(Unit),
+})
+
+/** A gradient in the painted node's own coordinates. */
+export const Gradient = Schema.Union([
+  Schema.Struct({
+    kind: Schema.Literal("linear"),
+    from: Translation,
+    to: Translation,
+    stops: Schema.NonEmptyArray(Stop),
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("radial"),
+    center: Translation,
+    radius: Length,
+    /** Vertical radius for an elliptical gradient, such as a vignette on a wide frame. */
+    radiusY: Schema.optionalKey(Length),
+    stops: Schema.NonEmptyArray(Stop),
+  }),
+])
+export type Gradient = typeof Gradient.Type
+
+export const Fill = Schema.Union([Color, Gradient])
+export type Fill = typeof Fill.Type
+
+export const Stroke = Schema.Struct({
+  color: Color,
+  width: Length,
+  cap: Schema.optionalKey(Schema.Literals(["butt", "round", "square"])),
+  join: Schema.optionalKey(Schema.Literals(["miter", "round", "bevel"])),
+  /** Dash and gap lengths, repeated along the stroke: `[12, 8]`. */
+  dash: Schema.optionalKey(Schema.NonEmptyArray(Length)),
+  /**
+   * Where the dash pattern starts. Animate it with a single dash as long as the path to draw a
+   * line on: `dash: [length, length], dashOffset: length * (1 - progress)`.
+   */
+  dashOffset: Schema.optionalKey(Schema.Finite),
+  opacity: Schema.optionalKey(Unit),
+})
+export type Stroke = typeof Stroke.Type
+
+export const RectPaint = Schema.Struct({
+  x: Schema.Finite,
+  y: Schema.Finite,
+  width: Length,
+  height: Length,
+  /** Corner radius. Defaults to square corners. */
+  radius: Schema.optionalKey(Length),
+  fill: Fill,
+  stroke: Schema.optionalKey(Stroke),
+  opacity: Schema.optionalKey(Unit),
+})
+export type RectPaint = typeof RectPaint.Type
+
+export const EllipsePaint = Schema.Struct({
+  cx: Schema.Finite,
+  cy: Schema.Finite,
+  rx: Length,
+  ry: Length,
+  fill: Schema.optionalKey(Fill),
+  stroke: Schema.optionalKey(Stroke),
+  opacity: Schema.optionalKey(Unit),
+})
+export type EllipsePaint = typeof EllipsePaint.Type
+
+/** SVG path data: commands, numbers, separators. */
+export const PathData = Schema.NonEmptyString.check(Schema.isPattern(/^[MmLlHhVvCcSsQqTtAaZz0-9eE.,\s+-]+$/))
+
+export const PathPaint = Schema.Struct({
+  d: PathData,
+  fill: Schema.optionalKey(Fill),
+  stroke: Schema.optionalKey(Stroke),
+  opacity: Schema.optionalKey(Unit),
+})
+export type PathPaint = typeof PathPaint.Type
+
+/** A background drawn behind text, sized to it from the declared fonts' metrics. */
+export const TextBox = Schema.Struct({
+  fill: Fill,
+  /** Space around the text: one value for every side, or `{ x, y }`. */
+  padding: Schema.optionalKey(Schema.Union([Length, Schema.Struct({ x: Length, y: Length })])),
+  radius: Schema.optionalKey(Length),
+  stroke: Schema.optionalKey(Stroke),
+  opacity: Schema.optionalKey(Unit),
+})
+export type TextBox = typeof TextBox.Type
+
+export const TextPaint = Schema.Struct({
+  x: Schema.Finite,
+  /** The first line's baseline. */
+  y: Schema.Finite,
+  fontSize: Length,
+  fill: Fill,
+  opacity: Schema.optionalKey(Unit),
+  /** A font key declared in the composition assets. Text without one uses the default font. */
+  family: Schema.optionalKey(Schema.NonEmptyString),
+  /** Which point of each line sits at `x`. Defaults to `start`. */
+  anchor: Schema.optionalKey(Schema.Literals(["start", "middle", "end"])),
+  /** Extra space after every character, in pixels: tracked-out titles and labels. */
+  letterSpacing: Schema.optionalKey(Schema.Finite),
+  /** Distance between baselines as a multiple of `fontSize`, for text on several lines. Defaults to 1.2. */
+  lineHeight: Schema.optionalKey(Positive),
+  /** Wraps the text at spaces into lines no wider than this, measured with the declared fonts. */
+  maxWidth: Schema.optionalKey(Positive),
+  /**
+   * Which line's baseline sits at `y`: the first (the default), or the last, so text that wraps
+   * grows upward from `y`, as a subtitle does from the bottom of the frame.
+   */
+  baseline: Schema.optionalKey(Schema.Literals(["first", "last"])),
+  /** An outline around the glyphs. */
+  stroke: Schema.optionalKey(Stroke),
+  /** A background sized to the text, such as a caption pill or a badge. */
+  box: Schema.optionalKey(TextBox),
+})
+export type TextPaint = typeof TextPaint.Type
+
+/** A stretch of text with its own fill, family, size, opacity or box. */
+export const Run = Schema.Struct({
+  text: PlainText,
+  fill: Schema.optionalKey(Fill),
+  family: Schema.optionalKey(Schema.NonEmptyString),
+  opacity: Schema.optionalKey(Unit),
+  /** A size of its own, on the line's baseline: `FRAME 0165` then a smaller `/ 990`. */
+  fontSize: Schema.optionalKey(Length),
+  /**
+   * A background of its own, like a badge or a key cap inside the line. The renderer measures the
+   * run, makes room for the padding and centers the badge on the line. A badge never wraps.
+   */
+  box: Schema.optionalKey(TextBox),
+})
+export type Run = typeof Run.Type
+
+export const AssetId = Schema.NonEmptyString.check(Schema.isPattern(/^[\w-]+$/)).pipe(Schema.brand("AssetId"))
+export type AssetId = typeof AssetId.Type
+
+/** How a picture fills its box: whole and centered (`contain`, the default), cropped to cover it, or stretched. */
+export const Fit = Schema.Literals(["contain", "cover", "fill"])
+export type Fit = typeof Fit.Type
+
+export const ImagePaint = Schema.Struct({
+  asset: AssetId,
+  x: Schema.Finite,
+  y: Schema.Finite,
+  width: Length,
+  height: Length,
+  fit: Schema.optionalKey(Fit),
+  opacity: Schema.optionalKey(Unit),
+})
+export type ImagePaint = typeof ImagePaint.Type
+
+export const VideoPaint = Schema.Struct({
+  asset: AssetId,
+  x: Schema.Finite,
+  y: Schema.Finite,
+  width: Length,
+  height: Length,
+  /** Seconds into the clip: `frame / fps` plays it from the start. Past its end, the last frame holds. */
+  time: Length,
+  fit: Schema.optionalKey(Fit),
+  opacity: Schema.optionalKey(Unit),
+})
+export type VideoPaint = typeof VideoPaint.Type
+
+/** Children outside this rectangle, in the group's own coordinates, are not drawn. */
+export const ClipRect = Schema.Struct({
+  x: Schema.Finite,
+  y: Schema.Finite,
+  width: Length,
+  height: Length,
+  radius: Schema.optionalKey(Length),
+})
+/** Children outside this path, in the group's own coordinates, are not drawn. */
+export const ClipPath = Schema.Struct({ d: PathData })
+export const Clip = Schema.Union([ClipRect, ClipPath])
+export type Clip = typeof Clip.Type
+
+export const Shadow = Schema.Struct({
+  x: Schema.Finite,
+  y: Schema.Finite,
+  /** Blur radius, in pixels. */
+  blur: Length,
+  color: Color,
+  opacity: Schema.optionalKey(Unit),
+})
+export type Shadow = typeof Shadow.Type
+
+/**
+ * How a group mixes with what's under it. The last four take one quality from the group and the
+ * rest from below: a gray rect with `saturation` turns everything under it black and white.
+ */
+export const BlendMode = Schema.Literals([
+  "normal", "multiply", "screen", "overlay", "darken", "lighten", "color-dodge", "color-burn",
+  "hard-light", "soft-light", "difference", "exclusion", "hue", "saturation", "color", "luminosity",
+])
+export type BlendMode = typeof BlendMode.Type
+
+/**
+ * Lays the children out one after another from the group's origin, so nothing needs measuring.
+ * `align` places them across the stack and `justify` places the stack along its direction, each
+ * the way `anchor` places text: `center` centers on the origin.
+ */
+export const Stack = Schema.Struct({
+  direction: Schema.optionalKey(Schema.Literals(["column", "row"])),
+  gap: Schema.optionalKey(Length),
+  align: Schema.optionalKey(Schema.Literals(["start", "center", "end"])),
+  justify: Schema.optionalKey(Schema.Literals(["start", "center", "end"])),
+})
+export type Stack = typeof Stack.Type
+
+const Rect = Schema.Struct({ kind: Schema.Literal("rect"), paint: RectPaint })
+const Ellipse = Schema.Struct({ kind: Schema.Literal("ellipse"), paint: EllipsePaint })
+const Path = Schema.Struct({ kind: Schema.Literal("path"), paint: PathPaint })
+/** `text` is the whole text; `runs`, when present, split it into styled stretches. `\n` starts a line. */
+const Text = Schema.Struct({
+  kind: Schema.Literal("text"),
+  paint: TextPaint,
+  text: PlainText,
+  runs: Schema.optionalKey(Schema.NonEmptyArray(Run)),
+})
+const Image = Schema.Struct({ kind: Schema.Literal("image"), paint: ImagePaint })
+const VideoClip = Schema.Struct({ kind: Schema.Literal("video"), paint: VideoPaint })
+
+interface Group<Child> {
+  readonly kind: "group"
+  readonly translate?: Translation
+  readonly transform?: Transform
+  readonly opacity?: number
+  readonly clip?: Clip
+  readonly blur?: number
+  readonly shadow?: Shadow
+  readonly blend?: BlendMode
+  readonly mask?: ReadonlyArray<Child>
+  readonly stack?: Stack
+  readonly children: ReadonlyArray<Child>
+}
+
+type Leaf = typeof Rect | typeof Ellipse | typeof Path | typeof Text | typeof Image | typeof VideoClip
+export type Node = Group<Node> | Leaf["Type"]
+type EncodedNode = Group<EncodedNode> | Leaf["Encoded"]
+export type GroupNode = Group<Node>
+export type TextNode = typeof Text.Type
+
+const Child = Schema.suspend((): Schema.Codec<Node, EncodedNode> => Node)
+const Group = Schema.Struct({
+  kind: Schema.Literal("group"),
+  translate: Schema.optionalKey(Translation),
+  transform: Schema.optionalKey(Transform),
+  opacity: Schema.optionalKey(Unit),
+  clip: Schema.optionalKey(Clip),
+  /** Gaussian blur over the whole group, in pixels. */
+  blur: Schema.optionalKey(Length),
+  /** A drop shadow cast by everything the group draws. */
+  shadow: Schema.optionalKey(Shadow),
+  /** How the group mixes with what is drawn under it. */
+  blend: Schema.optionalKey(BlendMode),
+  /** Shows the children only where these nodes draw, through their alpha: soft reveals and cutouts. */
+  mask: Schema.optionalKey(Schema.Array(Child)),
+  stack: Schema.optionalKey(Stack),
+  children: Schema.Array(Child),
+})
+const Node = Schema.Union([Group, Rect, Ellipse, Path, Text, Image, VideoClip])
+
+export const Viewport = Schema.Struct({ width: Dimension, height: Dimension })
+export type Viewport = typeof Viewport.Type
+
+export const Frame = Schema.Struct({
+  version: Schema.Literal(1),
+  ...Viewport.fields,
+  root: Group,
+})
+export type Frame = typeof Frame.Type
+
+const decodeFrame = Schema.decodeUnknownEffect(Frame, { onExcessProperty: "error" })
+
+/** Checks a frame from anywhere, such as a view, and clamps its out-of-range animation values. */
+export const decode = (input: unknown): Effect.Effect<Frame, Schema.SchemaError> =>
+  decodeFrame(input).pipe(Effect.map(Decoded.mark))
+
+export const group = (children: ReadonlyArray<Node>, translate?: Translation): Group<Node> =>
+  translate === undefined ? { kind: "group", children } : { kind: "group", translate, children }
+
+export const rect = (paint: RectPaint): typeof Rect.Type => ({ kind: "rect", paint })
+
+export const ellipse = (paint: EllipsePaint): typeof Ellipse.Type => ({ kind: "ellipse", paint })
+
+export const path = (paint: PathPaint): typeof Path.Type => ({ kind: "path", paint })
+
+export const text = (paint: TextPaint, text: string): typeof Text.Type => ({ kind: "text", paint, text })
+
+export const image = (paint: ImagePaint): typeof Image.Type => ({ kind: "image", paint })
+
+export const video = (paint: VideoPaint): typeof VideoClip.Type => ({ kind: "video", paint })
+
+export const frame = ({ width, height }: Viewport, root: Group<Node>): Frame => ({
+  version: 1,
+  width,
+  height,
+  root,
+})

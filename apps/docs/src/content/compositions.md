@@ -1,0 +1,102 @@
+---
+title: Compositions and sequences
+summary: Views, shots, the global timeline, transitions and typed errors.
+order: 2
+---
+
+A `Composition` is the unit corte renders. It declares its video spec, its assets, and a `prepare` step that returns a function from a frame to a scene. You rarely write that function by hand: `VideoUI.composition` draws one component, and `Sequence.make` places named shots back to back.
+
+## Views
+
+Most video components draw their props and keep nothing between frames. `Video.view` defines one: the frame comes in as a prop, so the caller owns it and nothing is stored.
+
+```ts
+const LowerThird = Video.view({
+  name: "LowerThird",
+  props: Schema.Struct({ frame: Composition.FrameIndex, name: Schema.String }),
+  view: (h, { frame, name }) => h.label.paint({ x: 96, y: 960, fontSize: 56, fill: "#FFFAED" }).children(name),
+})
+```
+
+Parts of a view can live outside it. `Video.H` is the type of `h`, and `Video.Content` what a part returns:
+
+```ts
+const card = (h: Video.H, title: string): Video.Content =>
+  h.group(h.rect.paint({ x: 0, y: 0, width: 400, height: 200, radius: 12, fill: "#FFFAED" }), /* … */)
+```
+
+`Video.component` is still there for components with a Model and messages, such as one that replays recorded edits with `Replay`.
+
+## Shots
+
+A shot has a name, a length in frames, and how to draw it. It renders from its own frame zero, so you can reorder or trim shots without rewriting their animation.
+
+```ts
+Sequence.make({
+  format: { width: 1920, height: 1080, fps: 30 },
+  assets,
+  scenes: [
+    { name: "brief", durationInFrames: 144, render: VideoUI.shot(Brief, (frame) => ({ frame })) },
+    { name: "orbit", durationInFrames: 156, render: VideoUI.shot(Orbit, (frame) => ({ frame })) },
+  ],
+})
+```
+
+The second argument places the frame in the whole sequence: `at.global` is the frame counted from the start, `at.scene` the shot's span, `at.video` the sequence's format and `at.fonts` the declared fonts' metrics. A composition with one timeline for every shot can draw them all from `at.global`:
+
+```ts
+const everyShot = VideoUI.shot(Trailer, (_frame, at) => ({ frame: at.global }))
+```
+
+A shot that needs to read files or decode its input once uses `prepare` instead of `render`, and returns the frame function from an Effect.
+
+## Transitions
+
+A shot can enter over the end of the one before it. During the overlap corte draws both shots and blends them; the sequence gets that many frames shorter, and the incoming shot's audio moves with it.
+
+```ts
+{ name: "orbit", durationInFrames: 156, transition: { kind: "fade", durationInFrames: 12 }, render: orbit }
+```
+
+| Kind | What it does |
+|---|---|
+| `fade` | The incoming shot fades in over the outgoing one. |
+| `wipe` | The incoming shot is revealed from left to right. |
+| `slide` | Both shots slide left together. |
+
+## Compositions by hand
+
+`Composition.make` takes the spec, the assets and a `prepare` that returns the frame function. Its error type is whatever `prepare` and the frames fail with, inferred from both.
+
+```ts
+export default Composition.make({
+  video: { width: 1080, height: 1080, fps: 30, durationInFrames: 300 },
+  assets,
+  prepare: (input) => decodeInput(input).pipe(
+    Effect.map((props) => VideoUI.frames(Card, (frame) => ({ frame, ...props }), video)),
+  ),
+})
+```
+
+`prepare` can read the loaded assets from the `Assets` service. Frames built without Effect UI, with `Scene.group`, `Scene.rect` and friends, are checked like any other.
+
+## Inspect a timeline
+
+```sh
+corte timeline Trailer.ts
+corte inspect Trailer.ts --at 120 --json
+```
+
+`timeline` lists every shot with its frame range and transition. `inspect` prints the scene IR of one frame, which is what every renderer draws.
+
+## Errors keep their reasons
+
+A sequence that is invalid, such as two shots with one name or a cue past the end of its shot, fails in `prepare` with a `SequenceError` instead of throwing when the module loads. Its `reason` says which: `DuplicateScene`, `TransitionTooLong`, `CueOutsideScene`, … Handle one with `Effect.catchReason`:
+
+```ts
+Composition.prepare(trailer, undefined).pipe(
+  Effect.catchReason("SequenceError", "DuplicateScene", ({ scene }) => Console.error(`Two shots are named "${scene}"`)),
+)
+```
+
+When a shot fails, the `SceneError` names the shot and the frame and keeps the shot's own error as `cause`, typed. A view that throws fails with a `SceneTreeError` whose reason is `ComponentFailed`: which component, where (`view`, `init`, `update`), and what it threw.

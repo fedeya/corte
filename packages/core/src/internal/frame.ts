@@ -1,0 +1,6 @@
+import { Schema } from "effect"
+
+// Its own module so the audio, animation and composition modules can share it without a cycle.
+// It is public as `Composition.FrameIndex`.
+export const FrameIndex = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)).pipe(Schema.brand("FrameIndex"))
+export type FrameIndex = typeof FrameIndex.Type

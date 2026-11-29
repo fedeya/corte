@@ -1,0 +1,84 @@
+---
+title: Getting started
+summary: Install corte, write a composition, preview it live and render your first MP4.
+order: 1
+---
+
+corte turns TypeScript into video. A video is a composition: a spec (size, frame rate, length), the fonts, images and clips it uses, and a way to draw the picture at any frame. You draw it with Effect UI components, and every frame is a pure function of its frame number.
+
+## Install
+
+corte runs on Bun, which loads your compositions as TypeScript, and encodes through FFmpeg.
+
+```sh
+bun add corte effect
+brew install ffmpeg   # or apt install ffmpeg: it needs libx264, and libvpx for WebM
+```
+
+`bun add corte` brings the library, the `corte` command and the Skia backend, whose native part installs only on machines it was built for.
+
+## A first composition
+
+A composition module exports a `Composition` as its default. `Video.view` defines a component that draws its props, and `VideoUI.composition` renders it at every frame:
+
+```ts
+import { Animation, Composition, Video, VideoUI } from "corte"
+import { Schema } from "effect"
+
+const video = { width: 1280, height: 720, fps: 30, durationInFrames: 90 }
+
+const Title = Video.view({
+  name: "Title",
+  props: Schema.Struct({ frame: Composition.FrameIndex }),
+  view: (h, { frame }) => {
+    const pop = Animation.spring({ frame, fps: video.fps, damping: 10 })
+    return h.group(
+      h.rect.paint({ x: 0, y: 0, width: 1280, height: 720, fill: "#141222" }),
+      h.ellipse.paint({ cx: 640, cy: 360, rx: 220 * pop, ry: 220 * pop, fill: "#5B3DD5" }),
+      h.label.paint({ x: 640, y: 384, fontSize: 72, fill: "#FFFAED", anchor: "middle" }).children("HELLO, WORLD."),
+    )
+  },
+})
+
+export default VideoUI.composition({
+  video,
+  assets: { fonts: { Inter: new URL("./Inter-SemiBold.otf", import.meta.url) } },
+  component: Title,
+  props: (frame) => ({ frame }),
+})
+```
+
+`assets` lists the files a composition draws with: fonts, images and videos, each under a name you choose. The font is a file you ship with the composition: corte never reads system fonts, so a render looks the same on every machine.
+
+Values that animation pushes past their range are fine. The spring above starts at a scale of 0 and overshoots 1; an easing can take an opacity to 1.04. corte clamps them when it checks the frame.
+
+## Preview it
+
+```sh
+corte preview Title.ts
+```
+
+`preview` opens a page with the picture, a scrubber, the scenes, and the audio. Frames come from the same rasterizer as the export, so what you see is what renders. Save the composition, or any module it imports, and the page redraws.
+
+## Render it
+
+```sh
+corte render Title.ts --output title.mp4
+corte frame Title.ts --at 45 --output frame.png
+corte strip Title.ts --frames 0,15,30,60 --output sheet.png
+```
+
+`render` writes MP4, and MOV, WebM or GIF by the file's extension. `frame` renders one frame without playing the ones before it: every frame is a function, so seeking is free. `strip` lays chosen frames out as a contact sheet, which is the fastest way to review motion from a terminal, or for an agent to check its own work.
+
+:::Callout{tone="tip"}
+Keep `corte preview` open while you work, or run `strip` after every change. A sheet of eight frames tells you more about timing than a full render, in a fraction of the time.
+:::
+
+## Where next
+
+- Compositions and sequences: shots, transitions, the global timeline and typed errors.
+- Drawing: shapes, fills, effects, images and video clips.
+- Text and layout: lines, wrapping, boxes, badges and stacks.
+- Animation: easing, interpolation, springs and keyframes.
+- Audio and captions: voice, music, ducking and burned-in subtitles.
+- Rendering: formats, backends, the preview server and rendering from your own Effect program.

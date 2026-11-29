@@ -1,0 +1,104 @@
+---
+title: Text and layout
+summary: Fonts, lines, wrapping, boxes, badges and stacks, laid out from the fonts' own metrics.
+order: 4
+---
+
+corte reads the declared fonts' tables, so it knows how wide text is before anything draws. That is what lets it wrap lines, size boxes and badges, and stack things, without you measuring anything.
+
+## Fonts
+
+Fonts are declared in the assets under keys you choose; text names a key in `family`. Text that names none uses `defaultFont`, which you only spell out when there is more than one font.
+
+```ts
+assets: {
+  fonts: {
+    Body: new URL("./Inter-Regular.otf", import.meta.url),
+    Bold: new URL("./Inter-Bold.otf", import.meta.url),
+    Code: new URL("./JetBrainsMono-Medium.ttf", import.meta.url),
+  },
+  defaultFont: "Body",
+}
+```
+
+Each file is one face, so weights and italics are keys of their own. corte reads each file's family name, weight and style and asks the renderer for exactly that face, so a key needn't match the file. Naming a key that isn't declared is a typed `MissingAsset` error rather than a silent fallback.
+
+## Lines
+
+`anchor` aligns each line to the start, middle or end of its `x`, so centering needs no measuring. Spaces stay as you write them. A `h.span` gives part of the text its own fill, family, size or opacity:
+
+```ts
+h.label.paint({ x: 960, y: 540, fontSize: 64, fill: "#FFFAED", anchor: "middle" })
+  .children("const ", h.span.paint({ fill: "#DCFF47", family: "Code" }).children("space"))
+```
+
+`\n` starts a new line, `lineHeight` (1.2 by default) spaces the baselines, and `maxWidth` wraps the text at spaces into lines no wider than that. `y` is the first line's baseline; with `baseline: "last"` it is the last one's, so text that wraps grows upward, as a subtitle does from the bottom of the frame.
+
+```ts
+h.label.paint({ x: 960, y: 1000, fontSize: 44, fill: "#FFFFFF", anchor: "middle", maxWidth: 1400, baseline: "last" })
+  .children(caption)
+```
+
+`letterSpacing` tracks letters out by a number of pixels, and `stroke` outlines the glyphs.
+
+## Boxes and badges
+
+A label can carry its own background. corte measures every line, each styled run in its own font, and draws the box around all of them, wherever `anchor` puts them:
+
+```ts
+h.label.paint({
+  x: 960, y: 990, fontSize: 46, fill: "#FFFAED", anchor: "middle",
+  box: { fill: "#0E0C18", padding: { x: 28, y: 16 }, radius: 14 },
+}).children("We just need a title card.")
+```
+
+A run can have its own size, on the line's baseline, and its own box. A boxed run is a badge: the renderer makes room for its padding, centers it on the line, and never wraps inside it.
+
+```ts
+h.label.paint({ x: 106, y: 760, fontSize: 120, fill: "#FFFAED" })
+  .children("FRAME 0165", h.span.paint({ fontSize: 50, fill: "#8E86A3" }).children("  / 990"))
+
+h.label.paint({ x: 960, y: 1006, fontSize: 46, fill: "#FFFAED", anchor: "middle",
+  box: { fill: "#0E0C18", padding: { x: 20, y: 14 }, radius: 14 } }).children(
+  h.span.paint({ fontSize: 24, fill: "#141222", box: { fill: "#DCFF47", padding: { x: 16, y: 8 }, radius: 8 } })
+    .children("CLIENT"),
+  "  We just need a title card.",
+)
+```
+
+## Stacks
+
+`h.stack` lays its children out one after another, from its origin, with a `gap` between them. A stack is a group, so `translateBy` places it and every group method applies. Children keep their shapes; the stack moves each one's bounds into its slot.
+
+```ts
+h.stack.gap(12).align("center").translateBy({ x: 960, y: 380 }).children(
+  h.label.paint({ x: 0, y: 0, fontSize: 96, fill: "#FFFAED" }).children("corte"),
+  h.label.paint({ x: 0, y: 0, fontSize: 36, fill: "#CCB7FF" }).children("TypeScript in. MP4 out."),
+  h.stack.row().gap(8).children(...tags.map((tag) =>
+    h.label.paint({ x: 0, y: 0, fontSize: 20, fill: "#141222", box: { fill: "#DCFF47", padding: { x: 10, y: 4 }, radius: 6 } })
+      .children(tag))),
+)
+```
+
+| Method | Does |
+|---|---|
+| `.row()` | Lays children out left to right instead of top to bottom |
+| `.gap(px)` | Space between children |
+| `.align(start \| center \| end)` | Places children across the stack, the way `anchor` places text: `center` centers them on the origin |
+| `.justify(start \| center \| end)` | Places the whole stack along its direction: `center` centers it on the origin |
+
+## Measuring by hand
+
+For the rare layout these don't cover, such as a shape that starts where a word ends, measure in the view. A sequence hands every shot the declared fonts' metrics as `at.fonts`. It is plain data, so take it as a prop and measure with `Video.textWidth`:
+
+```ts
+const Props = Schema.Struct({ frame: Composition.FrameIndex, fonts: Video.Fonts })
+
+// in the view
+const rule = Video.textWidth(fonts, name, 96)
+
+// in the sequence
+render: VideoUI.shot(LowerThird, (frame, at) => ({ frame, fonts: at.fonts }))
+```
+
+Widths come from the fonts' own tables, so they match the render; kerning isn't applied.

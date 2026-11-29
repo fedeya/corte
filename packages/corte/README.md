@@ -1,0 +1,33 @@
+# corte
+
+*corte* (/ˈkor.te/, Spanish for "cut"): TypeScript in. MP4 out.
+
+Compose video as [Effect UI](https://github.com/Effect-TS/ui) components, where every frame is a pure
+function of its frame number, preview it live, and render it natively to MP4, MOV, WebM or GIF:
+no browser, no Chromium.
+
+```sh
+bun add corte
+corte preview ./Trailer.ts
+corte render ./Trailer.ts --output trailer.mp4
+```
+
+Every module is a namespace of `"corte"`, as in Effect, and also its own entry point:
+
+```ts
+import { Animation, Composition, Movie, Resvg, Scene, Sequence, Skia, Video, VideoUI } from "corte"
+import { spring } from "corte/Animation"
+```
+
+- Authoring: `Video` (the Effect UI vocabulary and `Video.view`), `VideoUI`, `Scene`,
+  `Composition`, `Sequence`, `Animation`, `Audio`, `Captions`, `Replay`.
+- Rendering: `Movie.render` and the `Encoder` service, `Resvg` and `Skia` behind the same
+  `Rasterizer` service, `Assets`, `Svg`, `Strip`, `Output`. Skia's native addon comes in an
+  optional, per-platform package (macOS ARM64 for now) that your package manager installs only
+  where it runs.
+- The `corte` command: `preview`, `render`, `frame`, `strip`, `timeline`, `inspect` and
+  `captions`. It runs on Bun, which loads your TypeScript compositions as they are.
+
+Rendering needs FFmpeg on your `PATH`, with libx264 for MP4 and libvpx for WebM.
+
+MIT licensed.

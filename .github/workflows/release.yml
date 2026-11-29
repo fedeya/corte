@@ -1,0 +1,39 @@
+name: Release
+
+# Run by hand. Changesets opens a "Version packages" pull request while changesets are pending,
+# and publishes corte and corte-skia-darwin-arm64 to npm once that pull request is merged.
+# It runs on macOS ARM64 because that is the one platform the Skia addon is built for.
+on:
+  workflow_dispatch:
+
+concurrency: release
+
+jobs:
+  release:
+    runs-on: macos-14
+    permissions:
+      contents: write
+      pull-requests: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.3
+      - name: Refuse to publish while @effect/ui comes from a preview URL
+        run: |
+          if grep -q "pkg.pr.new" packages/corte/package.json; then
+            echo "corte depends on an unpublished @effect/ui preview. Publish once @effect/ui is on npm."
+            exit 1
+          fi
+      - uses: dtolnay/rust-toolchain@stable
+      - run: bun install --frozen-lockfile
+      - name: Build the Skia addon
+        run: bun run build:skia
+      - uses: changesets/action@v1
+        with:
+          version: bun run version
+          publish: bun run release
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          NPM_CONFIG_TOKEN: ${{ secrets.NPM_TOKEN }}

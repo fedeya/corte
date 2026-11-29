@@ -1,0 +1,74 @@
+import { BunServices } from "@effect/platform-bun"
+import { expect, it } from "@effect/vitest"
+import { existsSync } from "node:fs"
+import { fileURLToPath } from "node:url"
+import { Effect } from "effect"
+import { Rasterizer, Scene, Skia } from "corte"
+import { resvg } from "./support.ts"
+
+const viewport = { width: 200, height: 120 }
+const frame = (...nodes: ReadonlyArray<Scene.Node>) =>
+  Scene.frame(viewport, Scene.group([Scene.rect({ x: 0, y: 0, width: 200, height: 120, fill: "#000000" }), ...nodes]))
+const white = "#FFFFFF"
+
+// Every effect, drawn the same way by both backends.
+const effects = frame(
+  { kind: "group", blur: 4, children: [Scene.rect({ x: 10, y: 10, width: 30, height: 30, fill: white })] },
+  { kind: "group", shadow: { x: 8, y: 8, blur: 0, color: "#FF0000" }, children: [Scene.rect({ x: 60, y: 10, width: 20, height: 20, fill: white })] },
+  Scene.rect({ x: 110, y: 10, width: 30, height: 30, fill: "#0000FF" }),
+  { kind: "group", blend: "screen", children: [Scene.rect({ x: 125, y: 10, width: 30, height: 30, fill: "#FF0000" })] },
+  {
+    kind: "group",
+    mask: [Scene.rect({ x: 10, y: 60, width: 25, height: 50, fill: white })],
+    children: [Scene.rect({ x: 10, y: 60, width: 50, height: 50, fill: "#00FF00" })],
+  },
+  { kind: "group", clip: { d: "M 80 60 L 120 60 L 80 110 Z" }, children: [Scene.rect({ x: 70, y: 50, width: 60, height: 70, fill: white })] },
+  Scene.path({ d: "M 140 85 L 190 85", stroke: { color: white, width: 6, dash: [50, 50], dashOffset: 25 } }),
+)
+
+it.effect("blurs, casts shadows, blends, masks, clips to paths and dashes strokes", () =>
+  Effect.gen(function* () {
+    const { look } = yield* resvg()
+    const { svg, at } = yield* look(effects)
+    expect(svg).toContain("<feGaussianBlur")
+    expect(svg).toContain("<feDropShadow")
+    expect(svg).toContain("mix-blend-mode:screen")
+    expect(svg).toContain('mask-type="alpha"')
+    // A blur spreads past the square's edge and softens its middle less.
+    expect(at(8, 25)[0]).toBeGreaterThan(20)
+    expect(at(25, 25)[0]).toBeGreaterThan(200)
+    // The shadow shows where the shape doesn't cover it.
+    expect(at(85, 35)).toEqual([255, 0, 0])
+    expect(at(70, 20)).toEqual([255, 255, 255])
+    // Screen over blue: red and blue together where they overlap.
+    expect(at(130, 25)).toEqual([255, 0, 255])
+    expect(at(150, 25)).toEqual([255, 0, 0])
+    // The mask lets only its left half through.
+    expect(at(20, 80)).toEqual([0, 255, 0])
+    expect(at(45, 80)).toEqual([0, 0, 0])
+    // The triangle clip keeps the corner at (80, 60) and drops the one at (120, 110).
+    expect(at(84, 64)).toEqual([255, 255, 255])
+    expect(at(115, 105)).toEqual([0, 0, 0])
+    // The dash, offset by half its length, draws the line's first half only.
+    expect(at(150, 85)).toEqual([255, 255, 255])
+    expect(at(185, 85)).toEqual([0, 0, 0])
+  }).pipe(Effect.provide(BunServices.layer)))
+
+// The addon is built only on macOS ARM64 (bun run build:skia); elsewhere this comparison is skipped.
+const skiaBuild = process.platform === "darwin" && process.arch === "arm64" &&
+  existsSync(fileURLToPath(new URL("../packages/skia-darwin-arm64/corte_skia.node", import.meta.url)))
+
+it.effect.skipIf(!skiaBuild)("draws every effect on Skia as resvg does", () =>
+  Effect.gen(function* () {
+    const reference = yield* resvg()
+    const skia = yield* Rasterizer.Rasterizer.pipe(Effect.provide(Skia.layer))
+    const canvas = yield* skia.prepare(reference.loaded)
+    const [expected, actual] = [yield* reference.canvas.rgba(effects), yield* canvas.rgba(effects)]
+    let differing = 0
+    for (let index = 0; index < expected.length; index += 4) {
+      const delta = Math.max(...[0, 1, 2].map((channel) => Math.abs((expected[index + channel] ?? 0) - (actual[index + channel] ?? 0))))
+      if (delta > 48) differing++
+    }
+    // Antialiasing and blur kernels differ a little; the pictures don't.
+    expect(differing / (expected.length / 4)).toBeLessThan(0.01)
+  }).pipe(Effect.provide(BunServices.layer)))

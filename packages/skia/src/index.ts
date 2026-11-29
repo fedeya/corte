@@ -1,0 +1,165 @@
+import { Effect, Layer, Path, Predicate, Schema } from "effect"
+import type * as Assets from "@corte/core/Assets"
+import { type Canvas, type DrawError, RasterError, Rasterizer } from "@corte/core/Rasterizer"
+import type * as Scene from "@corte/core/Scene"
+import * as Svg from "@corte/core/Svg"
+
+const NativeFunction = Schema.declare(Predicate.isFunction)
+const decodeBinding = Schema.decodeUnknownEffect(Schema.Struct({ CpuRasterizer: NativeFunction }))
+const decodeMethods = Schema.decodeUnknownEffect(Schema.Struct({
+  rgba: NativeFunction, png: NativeFunction, addImage: NativeFunction, removeImage: NativeFunction, close: NativeFunction,
+}))
+const decodeBytes = Schema.decodeUnknownEffect(Schema.Uint8Array)
+
+export class SkiaError extends Schema.TaggedError<SkiaError>()("SkiaError", {
+  message: Schema.String,
+  cause: Schema.optionalKey(Schema.Defect()),
+}) {}
+
+const describe = (cause: unknown) => cause instanceof Error ? cause.message : String(cause)
+
+// The addon ships in a per-platform package, such as corte-skia-darwin-arm64, which corte lists as
+// an optional dependency: package managers install only the one that fits the machine.
+const load = Effect.fn("Skia.load")(function* () {
+  const platform = yield* Effect.sync(() => `${process.platform}-${process.arch}`)
+  const href = yield* Effect.try({
+    try: () => import.meta.resolve(`corte-skia-${platform}/corte_skia.node`),
+    catch: (cause) => new SkiaError({
+      message: `The skia-cpu backend has no build for ${platform}. Use --backend resvg.`,
+      cause,
+    }),
+  })
+  const path = yield* Path.Path
+  const binary = yield* path.fromFileUrl(new URL(href)).pipe(
+    Effect.mapError((cause) => new SkiaError({ message: `The Skia addon resolved to an invalid path: ${href}`, cause })),
+  )
+  const exports = yield* Effect.try({
+    try: (): unknown => {
+      const module: { exports: unknown } = { exports: {} }
+      process.dlopen(module, binary)
+      return module.exports
+    },
+    catch: (cause) => new SkiaError({
+      message: `Could not load the Skia CPU addon from corte-skia-${platform}. Reinstall corte, or use --backend resvg.`,
+      cause,
+    }),
+  })
+  const { CpuRasterizer } = yield* decodeBinding(exports)
+  const methods = yield* decodeMethods(CpuRasterizer.prototype)
+  return { CpuRasterizer, methods }
+})
+
+type Binding = Effect.Success<ReturnType<typeof load>>
+
+const frameError = (cause: unknown) => new RasterError({ backend: "skia-cpu", message: describe(cause), cause })
+
+// Video frames stay registered while frames that show them draw, and a few after, for frames
+// drawn out of order.
+const keptVideoFrames = 16
+
+/**
+ * Skia, ready for frames that use these assets. Frames of each size draw on surfaces the addon
+ * keeps per thread of the libuv pool, several at once; images are decoded once, when registered.
+ */
+const prepare = (binding: Binding, assets: Assets.Loaded) => Effect.gen(function* () {
+  const { CpuRasterizer, methods } = binding
+  const [fallback] = assets.files
+  if (fallback === undefined) return yield* new RasterError({ backend: "skia-cpu", message: "The composition declares no fonts" })
+  const fonts = assets.files.map(({ bytes }) => bytes)
+  const images = [...assets.images.values()]
+  const hrefs = images.map(({ id }) => `corte:image:${id}`)
+  const renderers = new Map<string, { readonly native: object; readonly videos: Map<string, number>; readonly order: Array<string> }>()
+  let closed = false
+  yield* Effect.addFinalizer(() => Effect.sync(() => {
+    closed = true
+    for (const { native } of renderers.values()) Reflect.apply(methods.close, native, [])
+    renderers.clear()
+  }))
+
+  const renderer = (width: number, height: number) => Effect.try({
+    try: () => {
+      // The canvas lives as long as the scope it was prepared in.
+      if (closed) throw new Error("Skia renderer is closed")
+      const key = `${width}x${height}`
+      const existing = renderers.get(key)
+      if (existing !== undefined) return existing
+      const native: object = Reflect.construct(CpuRasterizer, [
+        width, height, fonts, fallback.face.family, hrefs, images.map(({ bytes }) => bytes),
+      ])
+      const created = { native, videos: new Map<string, number>(), order: [] }
+      renderers.set(key, created)
+      return created
+    },
+    catch: frameError,
+  })
+
+  const draw = (scene: Scene.Frame, call: (native: object, svg: string) => unknown) => Effect.gen(function* () {
+    const target = yield* renderer(scene.width, scene.height)
+    const frames = new Map<string, { readonly href: string; readonly bytes: Uint8Array }>()
+    for (const { asset, time } of Svg.videoFrames(scene)) {
+      const clip = assets.videos.get(asset)
+      if (clip === undefined || frames.has(`${asset}@${time}`)) continue
+      const { index, bytes } = yield* clip.frameAt(time)
+      frames.set(`${asset}@${time}`, { href: `corte:video:${asset}:${index}`, bytes })
+    }
+    const svg = yield* Svg.render({
+      scene,
+      fonts: assets.fonts,
+      hrefs: {
+        image: (id) => assets.images.has(id) ? `corte:image:${id}` : undefined,
+        video: (id, time) => frames.get(`${id}@${time}`)?.href,
+      },
+    })
+    const shown = [...new Set([...frames.values()].map(({ href }) => href))]
+    // Register what this frame shows and count it in use until the frame is drawn.
+    yield* Effect.try({
+      try: () => {
+        for (const { href, bytes } of frames.values()) {
+          if (!target.videos.has(href)) {
+            Reflect.apply(methods.addImage, target.native, [href, bytes])
+            target.videos.set(href, 0)
+            target.order.push(href)
+          }
+        }
+        for (const href of shown) target.videos.set(href, (target.videos.get(href) ?? 0) + 1)
+      },
+      catch: frameError,
+    })
+    const release = Effect.sync(() => {
+      for (const href of shown) target.videos.set(href, (target.videos.get(href) ?? 1) - 1)
+      // Let go of the oldest frames nothing is drawing, beyond the few kept.
+      while (target.order.length > keptVideoFrames) {
+        const index = target.order.findIndex((href) => (target.videos.get(href) ?? 0) === 0)
+        if (index < 0) break
+        const [href] = target.order.splice(index, 1)
+        if (href === undefined) break
+        target.videos.delete(href)
+        Reflect.apply(methods.removeImage, target.native, [href])
+      }
+    })
+    const bytes = yield* Effect.tryPromise({
+      try: (): Promise<unknown> => Promise.resolve(call(target.native, svg)),
+      catch: frameError,
+    }).pipe(Effect.ensuring(release))
+    return yield* decodeBytes(bytes).pipe(Effect.mapError(frameError))
+  })
+
+  const canvas: Canvas = {
+    rgba: (scene, options): Effect.Effect<Uint8Array, DrawError> =>
+      draw(scene, (native, svg) => Reflect.apply(methods.rgba, native, [svg, options?.background !== undefined])),
+    png: (scene): Effect.Effect<Uint8Array, DrawError> => draw(scene, (native, svg) => Reflect.apply(methods.png, native, [svg])),
+  }
+  return canvas
+})
+
+/**
+ * Skia CPU as the `Rasterizer`. It decodes images once instead of on every frame, so frames with
+ * images take a fraction of resvg's time, and it draws several frames at once on the libuv pool.
+ */
+export const layer: Layer.Layer<Rasterizer, SkiaError | Schema.SchemaError, Path.Path> = Layer.effect(
+  Rasterizer,
+  Effect.map(load(), (binding) => Rasterizer.of({
+    backend: "skia-cpu",
+    prepare: (assets) => prepare(binding, assets),
+  })),
+)

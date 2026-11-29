@@ -1,0 +1,24 @@
+[package]
+name = "video-skia"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[[bin]]
+name = "video-skia-benchmark"
+path = "src/main.rs"
+
+[workspace]
+members = ["addon"]
+default-members = ["."]
+resolver = "3"
+
+[dependencies]
+anyhow = "1"
+base64 = "0.22"
+fframes_skia_renderer = { version = "=1.4.2-rc.11", features = ["metal"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+skia-safe = { version = "=0.153.3", features = ["no-compile"] }
+usvgr = "=0.50.3"

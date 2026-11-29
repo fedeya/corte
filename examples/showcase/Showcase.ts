@@ -1,0 +1,90 @@
+import { UiSchema } from "@effect/ui"
+import { Effect, Schema } from "effect"
+import { FrameIndex, type Spec } from "corte/Composition"
+import { Composition, Replay, Scene, Video, VideoUI } from "corte"
+import { assets } from "../hello-video/settings.ts"
+
+const video = Object.freeze({ width: 1920, height: 1080, fps: 30, durationInFrames: 300 } satisfies Spec)
+const artwork = Scene.AssetId.make("wave")
+
+const Title = Scene.PlainText.check(Schema.isMinLength(1))
+const ShowcaseModel = Schema.Struct({ frame: FrameIndex, title: Title })
+const ShowcaseProps = Schema.Struct({ initialModel: ShowcaseModel })
+const ShowcaseMessage = UiSchema.TaggedEnum({
+  RequestedSeek: { frame: FrameIndex },
+  UpdatedTitle: { title: Title },
+})
+type ShowcaseMessage = typeof ShowcaseMessage.Type
+
+const Showcase = Video.component({
+  name: "Showcase",
+  props: ShowcaseProps,
+  model: ShowcaseModel,
+  message: ShowcaseMessage,
+}).make({
+  init: ({ props }) => props.initialModel,
+  update: {
+    RequestedSeek: ($, { frame }) => $.evolve({ frame }),
+    UpdatedTitle: ($, { title }) => $.evolve({ title }),
+  },
+  view: (h, { frame, title }) => {
+    const time = frame / video.fps
+    const enter = 1 - (1 - Math.min(1, time / 1.2)) ** 3
+    const drift = Math.sin(time * Math.PI / 2) * 12
+    const progress = (frame + 1) / video.durationInFrames
+    const counter = String(frame + 1).padStart(3, "0")
+
+    return h.group(
+      h.rect.paint({ x: 0, y: 0, width: video.width, height: video.height, radius: 0, fill: "#0B121D" }),
+      h.label.paint({ x: 144, y: 219, fontSize: 28, fill: "#89EAC6", opacity: 1 }).children("01  /  CORTE"),
+      h.image.paint({ asset: artwork, x: 1094, y: 193 + drift, width: 682, height: 682 }),
+      h.group.translateBy({ x: 144, y: (1 - enter) * 38 }).children(
+        h.label.paint({ x: 0, y: 515, fontSize: 88, fill: "#ECF7F4", opacity: 0.3 + enter * 0.7 }).children(title),
+        h.label.paint({ x: 0, y: 587, fontSize: 34, fill: "#A6BAC3", opacity: enter })
+          .children("Programmatic video in TypeScript."),
+      ),
+      h.rect.paint({ x: 144, y: 911, width: 1632, height: 4, radius: 2, fill: "#263743" }),
+      h.rect.paint({ x: 144, y: 911, width: 1632 * progress, height: 4, radius: 2, fill: "#89EAC6" }),
+      h.label.paint({ x: 144, y: 976, fontSize: 24, fill: "#A6BAC3", opacity: 1 }).children("NATIVE RENDER PIPELINE"),
+      h.label.paint({ x: 1570, y: 976, fontSize: 24, fill: "#A6BAC3", opacity: 1 })
+        .children(`FRAME ${counter} / ${video.durationInFrames}`),
+    )
+  },
+})
+
+const ShowcaseInput = Schema.Struct({
+  title: Title,
+  titleEdits: Schema.Array(Schema.Struct({
+    frame: FrameIndex.check(Schema.isLessThan(video.durationInFrames)),
+    title: Title,
+  })),
+})
+
+const decodeInput = Schema.decodeUnknownEffect(ShowcaseInput, { onExcessProperty: "error" })
+const defaultInput = { title: "Built with Effect", titleEdits: [{ frame: 150, title: "Rendered natively" }] }
+
+const prepare = Effect.fn("Showcase.prepare")(function* (input: unknown) {
+  const { title, titleEdits } = yield* decodeInput(input === undefined ? defaultInput : input)
+  const initialProps = Object.freeze({
+    initialModel: Object.freeze({ frame: FrameIndex.make(0), title }),
+  })
+  const modelAt = Replay.prepare({
+    component: Showcase,
+    initialProps,
+    events: titleEdits.map(({ frame, title }) => ({ frame, message: ShowcaseMessage.UpdatedTitle({ title }) })),
+    seek: (frame): ShowcaseMessage => ShowcaseMessage.RequestedSeek({ frame }),
+  })
+  return (frame: FrameIndex) => modelAt(frame).pipe(
+    Effect.flatMap((model) => VideoUI.prerender(Showcase, { initialModel: model }, video)),
+    Effect.map(({ scene }) => scene),
+  )
+})
+
+export default Composition.make({
+  video,
+  prepare,
+  assets: {
+    fonts: assets.fonts,
+    images: { [artwork]: new URL("./assets/wave.png", import.meta.url) },
+  },
+})

@@ -1,0 +1,31 @@
+{
+  "name": "@corte/core",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": "./src/index.ts",
+    "./Animation": "./src/animation.ts",
+    "./Assets": "./src/render/assets.ts",
+    "./Audio": "./src/audio.ts",
+    "./Captions": "./src/captions.ts",
+    "./Composition": "./src/composition.ts",
+    "./Movie": "./src/render/movie.ts",
+    "./Output": "./src/render/output.ts",
+    "./Rasterizer": "./src/render/rasterizer.ts",
+    "./Replay": "./src/effect-ui/replay.ts",
+    "./Resvg": "./src/render/resvg.ts",
+    "./Scene": "./src/scene.ts",
+    "./Sequence": "./src/sequence.ts",
+    "./Strip": "./src/render/strip.ts",
+    "./Svg": "./src/render/svg.ts",
+    "./Video": "./src/effect-ui/vocabulary.ts",
+    "./VideoUI": "./src/effect-ui/renderer.ts"
+  },
+  "dependencies": {
+    "@effect/ui": "https://pkg.pr.new/Effect-TS/ui/@effect/ui@f4cddd0dc9fbea80811ae6b4de3a49e1328951fb",
+    "@resvg/resvg-js": "2.6.2",
+    "effect": "4.1.7"
+  }
+}

@@ -1,0 +1,224 @@
+import { Effect, type FileSystem, type Path, Predicate, Schema, type Scope } from "effect"
+import type { ChildProcessSpawner } from "effect/process"
+import * as Audio from "./audio.ts"
+import * as Captions from "./captions.ts"
+import * as Decoded from "./internal/decoded.ts"
+import * as Assets from "./render/assets.ts"
+import * as Scene from "./scene.ts"
+
+const PositiveInt = Schema.Int.check(Schema.isGreaterThan(0))
+
+export const Spec = Schema.Struct({
+  ...Scene.Viewport.fields,
+  fps: PositiveInt,
+  durationInFrames: PositiveInt,
+})
+export type Spec = typeof Spec.Type
+
+export { FrameIndex } from "./internal/frame.ts"
+import { FrameIndex } from "./internal/frame.ts"
+
+/** How a scene enters over the end of the one before it. */
+export const Transition = Schema.Struct({
+  kind: Schema.Literals(["fade", "wipe", "slide"]),
+  durationInFrames: PositiveInt,
+})
+export type Transition = typeof Transition.Type
+
+export interface SceneSpan {
+  readonly name: string
+  readonly startFrame: FrameIndex
+  readonly durationInFrames: number
+  readonly transition?: Transition
+  readonly audioCues?: ReadonlyArray<{
+    readonly localFrame: FrameIndex
+    readonly role?: typeof Audio.Clip.Type.role
+    readonly source: string
+  }>
+}
+
+export type SceneAt<E> = (frame: FrameIndex) => Effect.Effect<Scene.Frame, E>
+
+/** What a composition's `prepare` may use: the platform, and its assets, loaded once. */
+export type Services = FileSystem.FileSystem | Path.Path | Assets.Assets
+
+/** `E` is whatever the composition's own code fails with; it reaches the caller unchanged. */
+export interface Definition<E> {
+  readonly video: Spec
+  readonly assets: Assets.Options
+  readonly audio?: Audio.Declaration
+  /** Burned-in captions from the audio's captioned clips: how long they linger and how they're drawn. */
+  readonly captions?: Captions.Options<E>
+  readonly scenes?: ReadonlyArray<SceneSpan>
+  readonly prepare: (input: unknown) => Effect.Effect<SceneAt<E>, E, Services>
+}
+
+const TypeId: unique symbol = Symbol.for("corte/Composition")
+
+export class Composition<out E = unknown> {
+  readonly [TypeId] = TypeId
+  readonly definition: Definition<E>
+
+  constructor(definition: Definition<E>) {
+    this.definition = definition
+  }
+}
+
+/**
+ * A composition: its format, assets and audio, and how it renders each frame. Its error is
+ * whatever `prepare` and the frames it returns fail with, each inferred on its own.
+ */
+export const make = <E = never, P = never>(
+  definition: Omit<Definition<E>, "prepare"> & {
+    readonly prepare: (input: unknown) => Effect.Effect<SceneAt<E>, P, Services>
+  },
+): Composition<E | P> => new Composition<E | P>(definition)
+
+/** True for a composition from any copy of corte, which `instanceof` can't promise. */
+export const isComposition = (value: unknown): value is Composition =>
+  Predicate.hasProperty(value, TypeId) && value[TypeId] === TypeId
+
+// Why a frame can't be had: each reason says what the frame was and what it should have been.
+
+export class OutOfRange extends Schema.TaggedError<OutOfRange>()("OutOfRange", {
+  frame: Schema.Int,
+  durationInFrames: Schema.Int,
+}) {
+  override get message(): string {
+    return `Frame ${this.frame} is outside [0, ${this.durationInFrames})`
+  }
+}
+
+export class WrongSize extends Schema.TaggedError<WrongSize>()("WrongSize", {
+  frame: Schema.Int,
+  width: Schema.Int,
+  height: Schema.Int,
+  expected: Scene.Viewport,
+}) {
+  override get message(): string {
+    return `Frame ${this.frame} is ${this.width}×${this.height}; expected ${this.expected.width}×${this.expected.height}`
+  }
+}
+
+export class UnknownScene extends Schema.TaggedError<UnknownScene>()("UnknownScene", {
+  name: Schema.String,
+  available: Schema.Array(Schema.String),
+}) {
+  override get message(): string {
+    return `Unknown scene "${this.name}". ${this.available.length === 0
+      ? "This composition has no named scenes."
+      : `Available: ${this.available.join(", ")}`}`
+  }
+}
+
+export class OutsideScene extends Schema.TaggedError<OutsideScene>()("OutsideScene", {
+  scene: Schema.String,
+  frame: Schema.Int,
+  durationInFrames: Schema.Int,
+}) {
+  override get message(): string {
+    return `Frame ${this.frame} is outside scene "${this.scene}" [0, ${this.durationInFrames})`
+  }
+}
+
+/** A frame the composition's code returned is not a valid scene frame. */
+export class InvalidScene extends Schema.TaggedError<InvalidScene>()("InvalidScene", {
+  frame: Schema.Int,
+  cause: Schema.Defect(),
+}) {
+  override get message(): string {
+    return `Frame ${this.frame} is not a valid scene: ${this.cause instanceof Error ? this.cause.message : String(this.cause)}`
+  }
+}
+
+export class FrameError extends Schema.TaggedError<FrameError>()("FrameError", {
+  reason: Schema.Union([OutOfRange, WrongSize, UnknownScene, OutsideScene, InvalidScene]),
+}) {
+  override get message(): string {
+    return this.reason.message
+  }
+}
+
+export interface Prepared<E> {
+  readonly video: Spec
+  /** The composition's fonts, images and videos, loaded once, for the rasterizer to draw with. */
+  readonly assets: Assets.Loaded
+  readonly sceneAt: (frame: FrameIndex) => Effect.Effect<Scene.Frame, E | FrameError>
+  readonly scenes: ReadonlyArray<SceneSpan>
+  /** The audio timeline, built the first time it is asked for. */
+  readonly audio: Effect.Effect<Audio.TimelineInput | undefined, Audio.AudioError>
+  /** The subtitles of the audio's captioned clips, timed as they show on screen. */
+  readonly captions: Effect.Effect<ReadonlyArray<Captions.Cue>, Captions.CaptionError | Audio.AudioError>
+}
+
+export const findScene = (scenes: ReadonlyArray<SceneSpan>, name: string) => {
+  const scene = scenes.find((candidate) => candidate.name === name)
+  return scene === undefined
+    ? Effect.fail(new FrameError({ reason: new UnknownScene({ name, available: scenes.map((scene) => scene.name) }) }))
+    : Effect.succeed(scene)
+}
+
+export const globalFrame = (
+  scene: SceneSpan | undefined,
+  frame: FrameIndex,
+) => scene === undefined ? Effect.succeed(frame) : frame >= scene.durationInFrames
+  ? Effect.fail(new FrameError({ reason: new OutsideScene({ scene: scene.name, frame, durationInFrames: scene.durationInFrames }) }))
+  : Effect.succeed(FrameIndex.make(scene.startFrame + frame))
+
+const decodeSpec = Schema.decodeUnknownEffect(Spec, { onExcessProperty: "error" })
+
+export type PrepareError = Schema.SchemaError | Assets.LoadError | Captions.CaptionError | Audio.AudioError
+
+/**
+ * Loads a composition's assets, runs its `prepare` and checks every frame it renders: in range,
+ * the declared size, and a valid scene. Burned-in captions draw on top.
+ */
+export const prepare = Effect.fn("Composition.prepare")(function* <E>(composition: Composition<E>, input: unknown) {
+  const { definition } = composition
+  const video = Object.freeze({ ...yield* decodeSpec(definition.video) })
+  const assets = yield* Assets.load(definition.assets, video)
+  const render = yield* definition.prepare(input).pipe(Effect.provideService(Assets.Assets, assets))
+
+  const platform = yield* Effect.context<FileSystem.FileSystem | Path.Path>()
+  const audio = yield* Effect.cached(Audio.resolve(definition.audio))
+  const captions = yield* Effect.cached(audio.pipe(
+    Effect.flatMap((timeline) => timeline === undefined || !timeline.clips.some((clip) => clip.caption !== undefined)
+      ? Effect.succeed([])
+      : Captions.cues({
+        clips: timeline.clips,
+        fps: video.fps,
+        totalFrames: video.durationInFrames,
+        ...(definition.captions?.lingerFrames === undefined ? {} : { lingerFrames: definition.captions.lingerFrames }),
+      })),
+    Effect.provideContext(platform),
+  ))
+  const draw = definition.captions?.draw
+  const cues = draw === undefined ? [] : yield* captions
+
+  const checked = Effect.fnUntraced(function* (frame: FrameIndex, scene: Scene.Frame) {
+    if (scene.width !== video.width || scene.height !== video.height) {
+      return yield* new FrameError({ reason: new WrongSize({ frame, width: scene.width, height: scene.height, expected: video }) })
+    }
+    // Views come decoded from VideoUI; frames built by hand are checked, and clamped, here.
+    return Decoded.has(scene) ? scene : yield* Scene.decode(scene).pipe(
+      Effect.mapError((cause) => new FrameError({ reason: new InvalidScene({ frame, cause }) })),
+    )
+  })
+
+  const sceneAt = Effect.fnUntraced(function* (frame: FrameIndex) {
+    if (frame >= video.durationInFrames) {
+      return yield* new FrameError({ reason: new OutOfRange({ frame, durationInFrames: video.durationInFrames }) })
+    }
+    const picture = yield* checked(frame, yield* render(frame))
+    const caption = draw === undefined ? undefined : Captions.at(cues, frame)
+    if (draw === undefined || caption === undefined) return picture
+    const overlay = yield* checked(frame, yield* draw(caption, { frame, video, fonts: assets.fonts }))
+    return Decoded.mark(Scene.frame(video, Scene.group([picture.root, overlay.root])))
+  })
+
+  const { scenes = [] } = definition
+  const prepared: Prepared<E> = { video, assets, sceneAt, scenes, audio, captions }
+  return prepared
+})
+
+export type PrepareRequirements = Assets.LoadRequirements | ChildProcessSpawner.ChildProcessSpawner | Scope.Scope

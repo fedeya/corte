@@ -1,0 +1,123 @@
+import { BunServices } from "@effect/platform-bun"
+import { expect, it } from "@effect/vitest"
+import { Effect, FileSystem, Path, Schema, Stream } from "effect"
+import { ChildProcess, ChildProcessSpawner } from "effect/process"
+import { inter } from "../examples/hello-video/settings.ts"
+import { stereoPcm16 } from "../examples/launch/wav.ts"
+import { Composition, Movie, Scene } from "corte"
+import { resvg } from "./support.ts"
+
+const ffmpeg = Effect.fnUntraced(function* (args: ReadonlyArray<string>) {
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
+  const code = yield* spawner.exitCode(ChildProcess.make("ffmpeg", ["-v", "error", "-nostdin", "-y", ...args]))
+  expect(code).toBe(0)
+})
+
+/** A clip that is red for its first second and blue for its second, at 30 fps. */
+const clip = Effect.fnUntraced(function* (directory: string) {
+  const path = yield* Path.Path
+  const file = path.join(directory, "clip.mp4")
+  yield* ffmpeg([
+    "-f", "lavfi", "-i", "color=c=red:s=64x36:r=30:d=1", "-f", "lavfi", "-i", "color=c=blue:s=64x36:r=30:d=1",
+    "-filter_complex", "[0:v][1:v]concat=n=2:v=1[v]", "-map", "[v]", "-pix_fmt", "yuv420p", file,
+  ])
+  return file
+})
+
+it.effect("draws a video clip's frame at any time, holding its last one past the end", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    const directory = yield* fs.makeTempDirectoryScoped()
+    const file = yield* clip(directory)
+    const { look, loaded } = yield* resvg({ fonts: { Inter: inter }, videos: { clip: file } })
+    const shown = loaded.videos.get(Scene.AssetId.make("clip"))
+    expect(shown?.frames).toBe(60)
+    const at = (time: number) => look(Scene.frame({ width: 64, height: 36 }, Scene.group([
+      Scene.video({ asset: Scene.AssetId.make("clip"), x: 0, y: 0, width: 64, height: 36, time }),
+    ])))
+    const red = (yield* at(0.5)).at(32, 18)
+    const blue = (yield* at(1.5)).at(32, 18)
+    const held = (yield* at(9)).at(32, 18)
+    expect(red[0]).toBeGreaterThan(200)
+    expect(red[2]).toBeLessThan(60)
+    expect(blue[2]).toBeGreaterThan(200)
+    expect(blue[0]).toBeLessThan(60)
+    expect(held).toEqual(blue)
+
+    const missing = yield* Effect.flip(look(Scene.frame({ width: 64, height: 36 }, Scene.group([
+      Scene.video({ asset: Scene.AssetId.make("other"), x: 0, y: 0, width: 64, height: 36, time: 0 }),
+    ]))))
+    expect(missing).toMatchObject({ _tag: "MissingAsset", kind: "video", name: "other" })
+  }).pipe(Effect.provide(BunServices.layer)))
+
+it.effect("reads JPEG images as well as PNG", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    const path = yield* Path.Path
+    const directory = yield* fs.makeTempDirectoryScoped()
+    const jpeg = path.join(directory, "green.jpg")
+    yield* ffmpeg(["-f", "lavfi", "-i", "color=c=lime:s=16x16:d=0.04", "-frames:v", "1", jpeg])
+    const { look, loaded } = yield* resvg({ fonts: { Inter: inter }, images: { green: jpeg } })
+    expect(loaded.images.get(Scene.AssetId.make("green"))?.type).toBe("image/jpeg")
+    const { svg, at } = yield* look(Scene.frame({ width: 16, height: 16 }, Scene.group([
+      Scene.image({ asset: Scene.AssetId.make("green"), x: 0, y: 0, width: 16, height: 16 }),
+    ])))
+    expect(svg).toContain("data:image/jpeg;base64,")
+    expect(at(8, 8)[1]).toBeGreaterThan(200)
+  }).pipe(Effect.provide(BunServices.layer)))
+
+const Probe = Schema.fromJsonString(Schema.Struct({
+  streams: Schema.Array(Schema.Struct({ codec_name: Schema.String, pix_fmt: Schema.optionalKey(Schema.String) })),
+}))
+
+it.live("writes MOV and WebM that keep transparency, and GIFs, by extension", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    const path = yield* Path.Path
+    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
+    const directory = yield* fs.makeTempDirectoryScoped()
+    const video = { width: 32, height: 16, fps: 10, durationInFrames: 4 }
+    const translucent = new Uint8Array(video.width * video.height * 4).map((_, index) => index % 4 === 3 ? 128 : 255)
+    const streams = Effect.fnUntraced(function* (file: string) {
+      const json = yield* spawner.string(ChildProcess.make("ffprobe", ["-v", "error", "-show_entries", "stream=codec_name,pix_fmt", "-of", "json", file]))
+      return (yield* Schema.decodeUnknownEffect(Probe)(json)).streams
+    })
+    for (const [name, codec, pixels] of [["a.mov", "prores", "yuva444p12le"], ["a.webm", "vp9", "yuv420p"], ["a.gif", "gif", "bgra"]] as const) {
+      const output = path.join(directory, name)
+      yield* Movie.write({ video, output, frames: Stream.make(translucent, translucent, translucent, translucent) })
+      const [stream] = yield* streams(output)
+      expect(stream?.codec_name).toBe(codec)
+      if (name !== "a.webm") expect(stream?.pix_fmt).toBe(pixels)
+    }
+    // WebM carries its alpha in a side stream that ffprobe reports through the encoder's tag.
+    const tags = yield* spawner.string(ChildProcess.make("ffprobe", ["-v", "error", "-show_entries", "stream_tags=alpha_mode", "-of", "csv=p=0", path.join(directory, "a.webm")]))
+    expect(tags.trim()).toBe("1")
+
+    const error = yield* Effect.flip(Movie.write({ video, output: path.join(directory, "a.avi"), frames: Stream.empty }))
+    expect(error).toMatchObject({ _tag: "EncoderError", reason: { _tag: "UnsupportedFormat" } })
+  }).pipe(Effect.provide(BunServices.layer)))
+
+it.live("mixes the soundtrack on its own, as the movie would carry it", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    const path = yield* Path.Path
+    const directory = yield* fs.makeTempDirectoryScoped()
+    const tone = stereoPcm16(48_000, 24_000)
+    for (let i = 0; i < 24_000; i++) tone.write(i, 8192, 8192)
+    const composition = Composition.make({
+      video: { width: 16, height: 16, fps: 10, durationInFrames: 10 },
+      assets: { fonts: { Inter: inter } },
+      audio: { clips: [{ source: { kind: "wav", bytes: tone.bytes }, startFrame: Composition.FrameIndex.make(2) }] },
+      prepare: () => Effect.succeed(() => Effect.succeed(Scene.frame({ width: 16, height: 16 }, Scene.group([])))),
+    })
+    const prepared = yield* Composition.prepare(composition, undefined)
+    const output = path.join(directory, "mix.wav")
+    expect(yield* Movie.soundtrack({ prepared, output })).toBe(true)
+    const bytes = yield* fs.readFile(output)
+    // One second at 48 kHz, 16-bit stereo, after a 44-byte header.
+    expect(bytes.length).toBeGreaterThanOrEqual(44 + 48_000 * 4)
+    expect(bytes.length).toBeLessThan(44 + 48_000 * 4 + 1024)
+
+    const silent = yield* Composition.prepare(Composition.make({ ...composition.definition, audio: { clips: [] } }), undefined)
+    expect(yield* Movie.soundtrack({ prepared: silent, output: path.join(directory, "none.wav") })).toBe(false)
+  }).pipe(Effect.provide(BunServices.layer)))
