@@ -15,6 +15,8 @@ export * as Scene from "./scene.ts"
 export * as Sequence from "./sequence.ts"
 /** Lines said by a synthesized voice, on this machine: `Speech.say` and the `Synthesizer` service. */
 export * as Speech from "./speech/speech.ts"
+/** Sound effects synthesized in TypeScript, each a clip to place by frame: whooshes, impacts, clicks, chimes. */
+export * as Sound from "./sound.ts"
 export * as Strip from "./render/strip.ts"
 export * as Svg from "./render/svg.ts"
 /** The Effect UI vocabulary: `Video.view`, `Video.component` and their `h.group`, `h.rect`, `h.label`, … */

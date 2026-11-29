@@ -1,4 +1,5 @@
 import { Effect } from "effect"
+import { Sound } from "corte"
 import type { TimelineInput } from "corte/Audio"
 import { approval, claps, fps, iris, music, stamps, video, wipes } from "./corten-timeline.ts"
 import { stereoPcm16 } from "./wav.ts"
@@ -102,61 +103,19 @@ export const score = () => {
   return bytes
 }
 
-interface Sound {
-  readonly frame: number
-  readonly play: (age: number) => number
-}
-
-const clack: Sound["play"] = (age) =>
-  (noise() * 0.9 * Math.exp(-90 * age) + sine(1900 * age) * 0.35 * Math.exp(-60 * age) + sine(95 * age) * 0.6 * Math.exp(-28 * age))
-    * Math.min(1, age * 4000)
-const thump: Sound["play"] = (age) =>
-  (sine(52 * age - 20 * age * age) * 0.9 * Math.exp(-9 * age) + noise() * 0.5 * Math.exp(-38 * age)) * Math.min(1, age * 2000)
-const whoosh: Sound["play"] = (age) => {
-  const swell = Math.sin(Math.PI * Math.min(1, age / 0.4))
-  return noise() * 0.34 * swell * swell * (0.5 + 0.5 * sine(age * (300 + 1400 * age)))
-}
-const slide: Sound["play"] = (age) =>
-  age > 0.7 ? 0 : sine(1100 * age - 560 * age * age) * 0.4 * Math.sin(Math.PI * age / 0.7)
-// A major chord after an hour of minor: the take is good.
-const chime: Sound["play"] = (age) => [67, 71, 74, 79].reduce((sum, note, index) => {
-  const late = age - index * 0.03
-  if (late <= 0) return sum
-  const phase = hertz(note) * late
-  return sum + sine(phase + 0.6 * sine(2 * phase) * Math.exp(-4 * late)) * Math.exp(-2.2 * late)
-}, 0) * 0.11
-
-const sounds: ReadonlyArray<Sound> = [
-  ...claps.map((frame) => ({ frame, play: clack })),
-  ...stamps.map((frame) => ({ frame, play: thump })),
-  ...wipes.map((frame) => ({ frame: frame - 2, play: whoosh })),
-  { frame: approval, play: chime },
-  { frame: approval, play: thump },
-  { frame: iris, play: slide },
-]
-
 /** The sound effects: claps, stamps, wipes and the iris, never ducked. */
-export const effects = () => {
-  seed = 4321
-  const { bytes, write } = stereoPcm16(sampleRate, samples)
-  const mix = new Float32Array(samples)
-  for (const { frame, play } of sounds) {
-    const begin = Math.round(frame * sampleRate / fps)
-    const length = Math.min(samples - begin, sampleRate * 3)
-    for (let i = 0; i < length; i++) mix[begin + i] = (mix[begin + i] ?? 0) + play(i / sampleRate)
-  }
-  for (let i = 0; i < samples; i++) {
-    const value = Math.tanh(mix[i] ?? 0) * 30_000
-    write(i, value, value)
-  }
-  return bytes
-}
+export const effects: ReadonlyArray<Sound.Clip> = [
+  ...claps.map((frame) => Sound.clack({ startFrame: frame, gain: 0.9 })),
+  ...stamps.map((frame) => Sound.impact({ startFrame: frame, gain: 0.9 })),
+  ...wipes.map((frame) => Sound.whoosh({ startFrame: frame - 2, gain: 0.9 })),
+  // A major chord after an hour of minor: the take is good.
+  Sound.chime({ startFrame: approval, notes: [67, 71, 74, 79], gain: 1.1 }),
+  Sound.impact({ startFrame: approval, gain: 0.9 }),
+  Sound.sweep({ startFrame: iris, gain: 0.9 }),
+]
 
 /** Synthesized when the sound is first needed: `corte frame` never waits for it. */
 export const soundtrack = Effect.sync((): TimelineInput => ({
   duckMusic: true,
-  clips: [
-    { source: { kind: "wav", bytes: score() }, role: "music", gain: 0.85 },
-    { source: { kind: "wav", bytes: effects() }, gain: 0.9 },
-  ],
+  clips: [{ source: { kind: "wav", bytes: score() }, role: "music", gain: 0.85 }, ...effects],
 }))

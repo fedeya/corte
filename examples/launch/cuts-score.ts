@@ -1,4 +1,5 @@
 import { Effect } from "effect"
+import { Sound } from "corte"
 import type { TimelineInput } from "corte/Audio"
 import { finaleStart, fps, intro, music, segments, starts, video } from "./cuts-timeline.ts"
 import { stereoPcm16 } from "./wav.ts"
@@ -117,85 +118,30 @@ export const score = () => {
   return bytes
 }
 
-type Sound = (age: number) => number
-
-const clack: Sound = (age) =>
-  (noise() * 0.9 * Math.exp(-90 * age) + sine(1900 * age) * 0.35 * Math.exp(-60 * age) + sine(95 * age) * 0.6 * Math.exp(-28 * age))
-    * Math.min(1, age * 4000)
-const thump: Sound = (age) =>
-  (sine(52 * age - 20 * age * age) * 0.9 * Math.exp(-9 * age) + noise() * 0.5 * Math.exp(-38 * age)) * Math.min(1, age * 2000)
-const whoosh: Sound = (age) => {
-  const swell = Math.sin(Math.PI * Math.min(1, age / 0.4))
-  return noise() * 0.3 * swell * swell * (0.5 + 0.5 * sine(age * (300 + 1400 * age)))
-}
-const snip: Sound = (age) => age > 0.1 ? 0
-  : (noise() * 0.5 + sine(5200 * age) * 0.5 + sine(3100 * age) * 0.3) * Math.exp(-60 * age) * Math.min(1, age * 8000)
-const key: Sound = (age) => (noise() * 0.6 * Math.exp(-120 * age) + sine(2200 * age) * 0.3 * Math.exp(-90 * age)) * Math.min(1, age * 6000)
-const poof: Sound = (age) => age > 0.3 ? 0
-  : noise() * 0.3 * Math.sin(Math.PI * age / 0.3) * (0.4 + 0.6 * sine(age * (600 + 6000 * age)))
-// A blade: a burst of air, then steel ringing.
-const shing: Sound = (age) => (noise() * 0.5 * Math.exp(-35 * age)
-  + (sine(2637 * age) + 0.6 * sine(3951 * age) + 0.4 * sine(5274 * age)) * 0.16 * Math.exp(-3.5 * age)) * Math.min(1, age * 3000)
-const zap: Sound = (age) => (Math.sign(sine(120 * age)) * 0.22 + noise() * 0.2) * Math.exp(-22 * age) * Math.min(1, age * 3000)
-// The mains hum winding down as the lights go.
-const powerDown: Sound = (age) => age > 1.2 ? 0
-  : (Math.sign(sine(120 * age - 45 * age * age)) * 0.12 + sine(60 * age - 22 * age * age) * 0.3) * Math.exp(-2.6 * age)
-const chop: Sound = (age) => (thump(age) * 0.7 + noise() * 0.6 * Math.exp(-70 * age) + sine(180 * age) * 0.4 * Math.exp(-30 * age))
-  * Math.min(1, age * 5000)
-// A cash register: the drawer's clunk, and its bell, twice.
-const kaching: Sound = (age) => {
-  const bell = (late: number) => late <= 0 ? 0
-    : (sine(2093 * late) + 0.7 * sine(2637 * late) + 0.5 * sine(3136 * late)) * 0.13 * Math.exp(-5 * late)
-  return noise() * 0.4 * Math.exp(-80 * age) + bell(age - 0.02) + bell(age - 0.14)
-}
-const chime: Sound = (age) => [60, 64, 67, 72, 76].reduce((sum, note, index) => {
-  const late = age - index * 0.035
-  if (late <= 0) return sum
-  const phase = hertz(note) * late
-  return sum + sine(phase + 0.6 * sine(2 * phase) * Math.exp(-4 * late)) * Math.exp(-1.8 * late)
-}, 0) * 0.1
+type Effect = (options: Sound.Options) => Sound.Clip
 
 // What each kind of cut sounds like, frames after it starts.
-const cutSounds: Record<(typeof segments)[number]["cut"]["kind"], ReadonlyArray<readonly [number, Sound]>> = {
-  take: [[4, thump]],
-  snip: [[6, snip], [10, snip], [14, snip], [18, snip], [20, whoosh]],
-  clipboard: [[10, key], [14, key], [17, poof]],
-  slash: [[0, shing], [10, whoosh]],
-  blackout: [[0, zap], [3, zap], [7, zap], [10, zap], [13, powerDown]],
-  butcher: [[6, chop], [11, chop], [16, chop], [21, whoosh]],
-  price: [[0, whoosh], [12, key], [15, key], [18, kaching]],
-  corten: [[2, thump]],
+const cutSounds: Record<(typeof segments)[number]["cut"]["kind"], ReadonlyArray<readonly [number, Effect]>> = {
+  take: [[4, Sound.impact]],
+  snip: [[6, Sound.snip], [10, Sound.snip], [14, Sound.snip], [18, Sound.snip], [20, Sound.whoosh]],
+  clipboard: [[10, Sound.click], [14, Sound.click], [17, (options) => Sound.whoosh({ ...options, seconds: 0.3 })]],
+  slash: [[0, Sound.shing], [10, Sound.whoosh]],
+  blackout: [[0, Sound.zap], [3, Sound.zap], [7, Sound.zap], [10, Sound.zap], [13, Sound.powerDown]],
+  butcher: [[6, Sound.chop], [11, Sound.chop], [16, Sound.chop], [21, Sound.whoosh]],
+  price: [[0, Sound.whoosh], [12, Sound.click], [15, Sound.click], [18, Sound.kaching]],
+  corten: [[2, Sound.impact]],
 }
 
-const sounds: ReadonlyArray<readonly [number, Sound]> = [
-  [intro.clap, clack],
-  ...segments.flatMap((segment, index) =>
-    cutSounds[segment.cut.kind].map(([after, sound]) => [(starts[index] ?? 0) + segment.bit + after, sound] as const)),
-  [finaleStart, chime],
+/** The sound effects of every cut, never ducked: synthesized clips from Sound. */
+export const effects: ReadonlyArray<Sound.Clip> = [
+  Sound.clack({ startFrame: intro.clap }),
+  ...segments.flatMap((segment, index) => cutSounds[segment.cut.kind].map(([after, sound]) =>
+    sound({ startFrame: (starts[index] ?? 0) + segment.bit + after, gain: 0.9 }))),
+  Sound.chime({ startFrame: finaleStart }),
 ]
-
-/** The sound effects of every cut, never ducked. */
-export const effects = () => {
-  seed = 4321
-  const { bytes, write } = stereoPcm16(sampleRate, samples)
-  const mix = new Float32Array(samples)
-  for (const [frame, play] of sounds) {
-    const begin = Math.round(frame * sampleRate / fps)
-    const length = Math.min(samples - begin, sampleRate * 2)
-    for (let i = 0; i < length; i++) mix[begin + i] = (mix[begin + i] ?? 0) + play(i / sampleRate)
-  }
-  for (let i = 0; i < samples; i++) {
-    const value = Math.tanh(mix[i] ?? 0) * 30_000
-    write(i, value, value)
-  }
-  return bytes
-}
 
 /** Synthesized when the sound is first needed: `corte frame` never waits for it. */
 export const soundtrack = Effect.sync((): TimelineInput => ({
   duckMusic: true,
-  clips: [
-    { source: { kind: "wav", bytes: score() }, role: "music", gain: 0.8 },
-    { source: { kind: "wav", bytes: effects() }, gain: 0.9 },
-  ],
+  clips: [{ source: { kind: "wav", bytes: score() }, role: "music", gain: 0.8 }, ...effects],
 }))
