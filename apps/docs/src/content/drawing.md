@@ -70,6 +70,9 @@ h.group.blend("screen").children(light)
 | `.blend(mode)` | How the group mixes with what's under it: `multiply`, `screen`, `overlay`, `darken`, `lighten`, `color-dodge`, `color-burn`, `hard-light`, `soft-light`, `difference`, `exclusion`, and `hue`, `saturation`, `color`, `luminosity`, which take one quality from the group: a gray rect with `saturation` turns the picture under it black and white |
 | `.clip({ x, y, width, height, radius })` | Draws only inside a rectangle |
 | `.clip({ d })` | Draws only inside a path |
+| `.grayscale(amount)`, `.saturate(s)` | Less or more color, as CSS filters do: `grayscale()` is black and white, `saturate(2)` twice as vivid |
+| `.brightness(b)`, `.contrast(c)` | Darker or brighter, flatter or harsher: 1 leaves the group as it is |
+| `.hueRotate(degrees)` | Turns every hue around the color wheel |
 
 A mask is softer than a clip: a group shows its children only where its `h.mask` draws, through the mask's alpha. A gradient from opaque to transparent fades a picture out:
 

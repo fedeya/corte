@@ -20,7 +20,7 @@ import { spring } from "corte/Animation"
 ```
 
 - Authoring: `Video` (the Effect UI vocabulary and `Video.view`), `VideoUI`, `Scene`,
-  `Composition`, `Sequence`, `Animation`, `Audio`, `Captions`, `Replay`.
+  `Composition`, `Sequence`, `Animation`, `Audio`, `Sound`, `Speech`, `Captions`, `Replay`.
 - Rendering: `Movie.render` and the `Encoder` service, `Resvg` and `Skia` behind the same
   `Rasterizer` service, `Assets`, `Svg`, `Strip`, `Output`. Skia's native addon comes in an
   optional, per-platform package (macOS ARM64 for now) that your package manager installs only

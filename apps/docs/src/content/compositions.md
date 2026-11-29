@@ -63,6 +63,9 @@ A shot can enter over the end of the one before it. During the overlap corte dra
 | `fade` | The incoming shot fades in over the outgoing one. |
 | `wipe` | The incoming shot is revealed from left to right. |
 | `slide` | Both shots slide left together. |
+| `iris` | The incoming shot opens from the middle, through a growing circle. |
+| `slice` | The outgoing shot is cut in two along the diagonal, and its halves part. |
+| `zoom` | The incoming shot fades in as it settles from a slight zoom. |
 
 ## Compositions by hand
 

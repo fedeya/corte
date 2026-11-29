@@ -1,6 +1,6 @@
 ---
 title: Audio and captions
-summary: Music, voice, lines said by local AI models, ducking, burned-in subtitles, and SRT or VTT export.
+summary: Music, voice, lines said by local AI models, sound effects, filters, ducking, subtitles with speakers, and SRT or VTT export.
 order: 6
 ---
 
@@ -29,6 +29,31 @@ audio: Effect.sync(() => ({
 ```
 
 The launch trailer synthesizes its whole score this way, kicks and risers included, from the same timeline that places its cuts.
+
+## Sound effects
+
+`Sound` makes the effects a video cuts on, synthesized the same way, with nothing to find or license: each is a clip to place by frame.
+
+```ts
+import { Sound } from "corte"
+
+clips: [
+  Sound.whoosh({ startFrame: 118 }),
+  Sound.impact({ startFrame: 126, gain: 0.8 }),
+  Sound.chime({ startFrame: 300, notes: [67, 71, 74, 79] }),
+]
+```
+
+There are `whoosh`, `impact`, `click`, `clack`, `snip`, `shing`, `zap`, `powerDown`, `chop`, `kaching`, `chime`, `sweep`, `riser` and `pop`, and `Sound.custom(seconds, (age) => sample)` for one of your own. Every render sounds the same.
+
+## Filters
+
+A clip's `filters` change how it sounds before it is mixed: `highpass` and `lowpass` cut below or above a frequency, `drive` breaks it up, and `echo` repeats it. `Audio.megaphone`, `radio`, `telephone` and `hall` are chains of them, ready to use.
+
+```ts
+Speech.say("Cut!", { startFrame: 150, filters: Audio.megaphone })
+{ source: { kind: "file", path: callUrl }, role: "voice", filters: Audio.telephone }
+```
 
 ## Synthesized voices
 
@@ -62,6 +87,17 @@ bun add onnxruntime-node phonemizer      # their runtimes, in projects that spea
 
 All three run on the CPU through `onnxruntime-node`, several times faster than real time, and say a line the same way every time. Kokoro and Kitten read English through `phonemizer`, espeak-ng compiled to WebAssembly. A line names its `model`, or takes the one `Speech.layer({ model })` sets, which is what the `corte` command provides. Models and takes live in `~/.cache/corte`, or in `$CORTE_CACHE`.
 
+A script doesn't need its frames counted: give a line an `id`, and the next one comes `after` it, `gap` frames later, whatever length each turns out to be.
+
+```ts
+clips: [
+  Speech.say("Every frame is a function of its number.", { id: "rule", startFrame: 6 }),
+  Speech.say("Frame forty-two? Again?", { after: "rule", gap: 8, model: "kitten-nano", voice: "Kiki" }),
+]
+```
+
+`corte timeline` lists every clip with the frames it spans, voices at the length they were said, to cut the picture on them.
+
 Supertonic's license asks you to say that the voice is machine-generated, in the credits for example, and to impersonate no one without consent. Another engine, a cloud service for one, fits behind the `Speech.Synthesizer` service: provide your own layer instead of `Speech.layer()`.
 
 ## Captions
@@ -75,6 +111,8 @@ A voice clip can carry its words in `caption`:
 
 A caption lasts as long as its audio, read from the WAV or FLAC header, plus `lingerFrames` (a quarter of a second by default), and never runs into the next one. Other formats take their length from the clip's `durationInFrames`.
 
+A clip's `speaker` says who says it. `Captions.box` names them before the line, a component gets it as `caption.speaker`, WebVTT tags the voice (`<v DIRECTOR>Cut!`) and SubRip puts it first (`DIRECTOR: Cut!`).
+
 To burn captions in, give the composition or the sequence a `captions.draw`. It draws each caption once, over the whole picture, through cuts and transitions alike. `Captions.box` is the usual subtitle: the line, wrapped, on a rounded box near the bottom.
 
 ```ts
@@ -84,7 +122,7 @@ Sequence.make({
 })
 ```
 
-For a style of your own, draw the caption with a component. It gets the caption on screen, with its `text`, `age` and `remaining` frames, to animate it in:
+For a style of your own, draw the caption with a component. It gets the caption on screen, with its `text`, `speaker`, `age` and `remaining` frames, to animate it in:
 
 ```ts
 const Caption = Video.view({

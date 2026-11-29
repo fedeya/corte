@@ -44,14 +44,19 @@ The [docs site](apps/docs) has the guides and the API reference.
   for one component, and `Sequence.make` for named shots with fade, wipe and slide transitions.
 - **Text and layout** from the fonts' own metrics: anchors, lines, wrapping, boxes, badges and
   stacks, with no measuring in the view. Fonts are faces under keys you choose.
-- **Effects**: gradients, dashed strokes, blur, drop shadows, blend modes, masks and path clips.
+- **Effects**: gradients, dashed strokes, blur, drop shadows, blend modes, masks, path clips, and
+  color adjustments (saturation, brightness, contrast, hue). Shots cut, fade, wipe, slide, open in
+  an iris, slice in two or zoom.
 - **Media**: PNG, JPEG, WebP and GIF images, and video clips decoded with FFmpeg.
 - **Animation**: easing, interpolation, physical springs, keyframes, staggers and typewriter text.
   Values that animation pushes past their range are clamped, not rejected.
 - **Sound**: clips placed by frame, music ducked under voice, a limiter, generated WAVs, and
   captions timed from the voice and burned in once over the whole picture, or exported as SRT/VTT.
 - **Voices**: lines said by AI models on your machine, installed once with `corte install speech`:
-  Supertonic 3 in 31 languages, Kokoro and Kitten in English. Takes are cached and captioned.
+  Supertonic 3 in 31 languages, Kokoro and Kitten in English. Takes are cached, captioned with
+  their speaker, and can follow one another with no frames counted.
+- **Sound effects and filters**: whooshes, impacts, clicks and chimes synthesized in TypeScript,
+  and per-clip filters such as a megaphone, a radio, a telephone or a hall.
 - **Rendering**: resvg everywhere, or Skia (macOS ARM64), which decodes images once and draws
   several frames at once. Frames reach FFmpeg in order through stdin, with no files in between.
 - **Effect all the way**: services and layers for the rasterizer, the encoder and the assets,
