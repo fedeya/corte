@@ -1,5 +1,6 @@
 import { Context, Effect, FileSystem, Layer, Path, Schema, type Scope } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
+import type * as Pixels from "../pixels.ts"
 import { AssetId } from "../scene.ts"
 import * as Metrics from "../text/metrics.ts"
 
@@ -48,6 +49,8 @@ export interface Options {
   readonly images?: Readonly<Record<string, Source>>
   /** Video files by id, decoded with FFmpeg. A video node shows one with `asset` and a `time`. */
   readonly videos?: Readonly<Record<string, Source>>
+  /** Sources of pixels drawn by code, each under its own name: a `pixels` node names one in `source`. */
+  readonly sources?: ReadonlyArray<Pixels.Source<never>>
 }
 
 /** A declared font file and the face renderers know it by. */
@@ -82,6 +85,8 @@ export interface Loaded {
   readonly files: ReadonlyArray<FontFile>
   readonly images: ReadonlyMap<AssetId, Image>
   readonly videos: ReadonlyMap<AssetId, Clip>
+  /** The declared sources of pixels, by name. */
+  readonly sources: ReadonlyMap<string, Pixels.Source<never>>
 }
 
 /** A composition's loaded assets. `Composition.prepare` loads them once and provides them to its `prepare`. */
@@ -230,7 +235,12 @@ export const load = Effect.fn("Assets.load")(function* (options: Options, format
     if (info.type !== "File") return yield* new VideoError({ message: `Video "${id}" is not a regular file: ${file}`, asset: id })
     videos.set(id, yield* clip(id, file, format))
   }
-  const loaded: Loaded = { fonts: measured, files, images, videos }
+  const sources = new Map<string, Pixels.Source<never>>()
+  for (const source of options.sources ?? []) {
+    if (sources.has(source.name)) return yield* new ImageError({ message: `Two sources of pixels are both named "${source.name}"` })
+    sources.set(source.name, source)
+  }
+  const loaded: Loaded = { fonts: measured, files, images, videos, sources }
   return loaded
 })
 

@@ -133,6 +133,7 @@ const sceneNode = Effect.fnUntraced(function* (node: VisibleNode): Effect.fn.Ret
     case "path":
     case "image":
     case "video":
+    case "pixels":
       if (node.children.length !== 0) return yield* treeError(`A video ${node.tag} cannot contain children`)
       return { kind: node.tag, paint: node.props["paint"] }
     case "text": {

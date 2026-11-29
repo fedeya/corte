@@ -1,5 +1,6 @@
 import { Context, type Effect, Schema, type Scope } from "effect"
 import type * as Scene from "../scene.ts"
+import type { SourceFailed } from "../pixels.ts"
 import type { Loaded, VideoError } from "./assets.ts"
 import type { MissingAsset } from "./svg.ts"
 
@@ -12,8 +13,11 @@ export class RasterError extends Schema.TaggedError<RasterError>()("RasterError"
   cause: Schema.optionalKey(Schema.Defect()),
 }) {}
 
-/** Why a frame couldn't be drawn: the backend failed, or the frame names an asset that isn't there. */
-export type DrawError = RasterError | MissingAsset | VideoError
+/**
+ * Why a frame couldn't be drawn: the backend failed, the frame names an asset that isn't there,
+ * or a source of pixels couldn't draw.
+ */
+export type DrawError = RasterError | MissingAsset | VideoError | SourceFailed
 
 /** A rasterizer ready for the frames of one composition, with its assets loaded. */
 export interface Canvas {

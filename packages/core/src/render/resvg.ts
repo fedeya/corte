@@ -53,6 +53,7 @@ const make = (assets: Loaded) => {
   const svg = (scene: Scene.Frame) => Svg.resolveLayers({
     scene,
     fonts: assets.fonts,
+    sources: assets.sources,
     draw: (frame, layers) => write(frame, layers).pipe(
       Effect.flatMap((markup) => raster(markup)),
       Effect.flatMap((image) => Effect.try({

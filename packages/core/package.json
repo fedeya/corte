@@ -13,6 +13,7 @@
     "./Composition": "./src/composition.ts",
     "./Movie": "./src/render/movie.ts",
     "./Output": "./src/render/output.ts",
+    "./Pixels": "./src/pixels.ts",
     "./Rasterizer": "./src/render/rasterizer.ts",
     "./Replay": "./src/effect-ui/replay.ts",
     "./Resvg": "./src/render/resvg.ts",

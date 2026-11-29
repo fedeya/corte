@@ -279,6 +279,27 @@ export const VideoPaint = Schema.Struct({
 })
 export type VideoPaint = typeof VideoPaint.Type
 
+/**
+ * Pixels drawn by code: a source the composition declares in `assets.sources`, given `params`
+ * as data, fills the box. It's drawn with as many pixels as the frame shows the box with, or a
+ * `resolution` share of them, like a layer.
+ */
+export const PixelsPaint = Schema.Struct({
+  /** The name of a declared source. */
+  source: Schema.NonEmptyString,
+  /** What the source draws, as data its own Schema decodes. */
+  params: Schema.optionalKey(Schema.Json),
+  x: Schema.Finite,
+  y: Schema.Finite,
+  width: Length,
+  height: Length,
+  /** How finely it's drawn, as a share of the frame's pixels: 1, the default, is as sharp as the frame. */
+  resolution: Schema.optionalKey(Unit),
+  sampling: Schema.optionalKey(Sampling),
+  opacity: Schema.optionalKey(Unit),
+})
+export type PixelsPaint = typeof PixelsPaint.Type
+
 /** Children outside this rectangle, in the group's own coordinates, are not drawn. */
 export const ClipRect = Schema.Struct({
   x: Schema.Finite,
@@ -412,6 +433,7 @@ const TextAlong = Schema.Struct({
 })
 const Image = Schema.Struct({ kind: Schema.Literal("image"), paint: ImagePaint })
 const VideoClip = Schema.Struct({ kind: Schema.Literal("video"), paint: VideoPaint })
+const Pixels = Schema.Struct({ kind: Schema.Literal("pixels"), paint: PixelsPaint })
 
 interface Group<Child> {
   readonly kind: "group"
@@ -429,7 +451,7 @@ interface Group<Child> {
   readonly children: ReadonlyArray<Child>
 }
 
-type Leaf = typeof Rect | typeof Ellipse | typeof Path | typeof Text | typeof TextAlong | typeof Image | typeof VideoClip
+type Leaf = typeof Rect | typeof Ellipse | typeof Path | typeof Text | typeof TextAlong | typeof Image | typeof VideoClip | typeof Pixels
 export type Node = Group<Node> | Leaf["Type"]
 type EncodedNode = Group<EncodedNode> | Leaf["Encoded"]
 export type GroupNode = Group<Node>
@@ -437,6 +459,8 @@ export type GroupNode = Group<Node>
 export type TextNode = typeof Text.Type
 /** Text along a curve. */
 export type TextPathNode = typeof TextAlong.Type
+/** Pixels drawn by a source. */
+export type PixelsNode = typeof Pixels.Type
 
 /** Whether a text node runs along a curve rather than in lines. */
 export const isTextPath = (node: TextNode | TextPathNode): node is TextPathNode => "path" in node.paint
@@ -463,7 +487,7 @@ const Group = Schema.Struct({
   layer: Schema.optionalKey(Layer),
   children: Schema.Array(Child),
 })
-const Node = Schema.Union([Group, Rect, Ellipse, Path, Text, TextAlong, Image, VideoClip])
+const Node = Schema.Union([Group, Rect, Ellipse, Path, Text, TextAlong, Image, VideoClip, Pixels])
 
 export const Viewport = Schema.Struct({ width: Dimension, height: Dimension })
 export type Viewport = typeof Viewport.Type
@@ -500,6 +524,8 @@ export function text(paint: TextPaint | TextPathPaint, text: string): TextNode |
 export const image = (paint: ImagePaint): typeof Image.Type => ({ kind: "image", paint })
 
 export const video = (paint: VideoPaint): typeof VideoClip.Type => ({ kind: "video", paint })
+
+export const pixels = (paint: PixelsPaint): PixelsNode => ({ kind: "pixels", paint })
 
 export const frame = ({ width, height }: Viewport, root: Group<Node>): Frame => ({
   version: 1,

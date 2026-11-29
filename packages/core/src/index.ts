@@ -7,6 +7,8 @@ export * as Composition from "./composition.ts"
 /** A prepared composition to a movie: MP4, MOV, WebM or GIF, through the `Rasterizer` and FFmpeg. */
 export * as Movie from "./render/movie.ts"
 export * as Output from "./render/output.ts"
+/** Pixels drawn by code: `Pixels.source`, a pure function from params to pixels that a frame shows with `h.pixels`. */
+export * as Pixels from "./pixels.ts"
 export * as Rasterizer from "./render/rasterizer.ts"
 export * as Replay from "./effect-ui/replay.ts"
 /** resvg as the `Rasterizer`. */

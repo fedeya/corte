@@ -159,6 +159,7 @@ const prepare = (binding: Binding, assets: Assets.Loaded) => Effect.gen(function
     return yield* Svg.resolveLayers({
       scene,
       fonts: assets.fonts,
+      sources: assets.sources,
       draw: (frame, layers) => drawWith(frame, layers, (native, svg) => Reflect.apply(methods.rgba, native, [svg, false])),
       register: (png) => Effect.try({
         try: () => {

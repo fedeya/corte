@@ -24,6 +24,7 @@
     "./Composition": "./src/Composition.ts",
     "./Movie": "./src/Movie.ts",
     "./Output": "./src/Output.ts",
+    "./Pixels": "./src/Pixels.ts",
     "./Rasterizer": "./src/Rasterizer.ts",
     "./Replay": "./src/Replay.ts",
     "./Resvg": "./src/Resvg.ts",

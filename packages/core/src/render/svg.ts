@@ -1,16 +1,19 @@
 import { Effect, Schema } from "effect"
 import * as Filters from "../internal/filters.ts"
 import * as Png from "../internal/png.ts"
+import type * as Pixels from "../pixels.ts"
 import * as Scene from "../scene.ts"
 import * as Metrics from "../text/metrics.ts"
 
-/** A frame names a font, image or video its composition never declared. */
+const assetKinds = { font: "Font", image: "Image", video: "Video", source: "Source of pixels" } as const
+
+/** A frame names a font, image, video or source of pixels its composition never declared. */
 export class MissingAsset extends Schema.TaggedError<MissingAsset>()("MissingAsset", {
-  kind: Schema.Literals(["font", "image", "video"]),
+  kind: Schema.Literals(["font", "image", "video", "source"]),
   name: Schema.String,
 }) {
   override get message(): string {
-    return `${this.kind === "font" ? "Font" : this.kind === "image" ? "Image" : "Video"} "${this.name}" is not declared in the composition assets`
+    return `${assetKinds[this.kind]} "${this.name}" is not declared in the composition assets`
   }
 }
 
@@ -33,6 +36,7 @@ export interface Layer {
   readonly width: number
   readonly height: number
   readonly sampling: Scene.Sampling
+  readonly opacity?: number
 }
 
 /**
@@ -493,7 +497,8 @@ export const boundsOf = (node: Scene.Node, fonts: Metrics.Fonts): Bounds | undef
   switch (node.kind) {
     case "rect":
     case "image":
-    case "video": {
+    case "video":
+    case "pixels": {
       const { x, y, width, height } = node.paint
       return { left: x, top: y, right: x + width, bottom: y + height }
     }
@@ -645,8 +650,9 @@ const aspect = { contain: "", cover: ` preserveAspectRatio="xMidYMid slice"`, fi
 // Both renderers read `optimizeSpeed` as nearest-neighbor sampling.
 const sampled = { smooth: "", pixelated: ` image-rendering="optimizeSpeed"` } as const
 
-const drawLayer = ({ href, x, y, width, height, sampling }: Layer) =>
-  `<image x="${x}" y="${y}" width="${width}" height="${height}"${aspect.fill}${sampled[sampling]} xlink:href="${href}"/>`
+const drawLayer = ({ href, x, y, width, height, sampling, opacity }: Layer) =>
+  `<image x="${x}" y="${y}" width="${width}" height="${height}"${aspect.fill}${sampled[sampling]}` +
+  `${opacity === undefined ? "" : ` opacity="${opacity}"`} xlink:href="${href}"/>`
 
 const draw = Effect.fnUntraced(function* (node: Scene.Node, context: Context): Effect.fn.Return<string, MissingAsset> {
   const { defs, hrefs } = context
@@ -676,6 +682,11 @@ const draw = Effect.fnUntraced(function* (node: Scene.Node, context: Context): E
       return `<image x="${x}" y="${y}" width="${width}" height="${height}"${aspect[fit ?? "contain"]}` +
         `${sampled[sampling ?? "smooth"]}${opacity === undefined ? "" : ` opacity="${opacity}"`} xlink:href="${href}"/>`
     }
+    case "pixels": {
+      // Drawn by its source in `resolveLayers`; a rasterizer that doesn't resolve them shows nothing.
+      const drawn = context.layers.get(context.path)
+      return drawn === undefined ? "" : drawLayer(drawn)
+    }
   }
 })
 
@@ -701,27 +712,38 @@ export const videoFrames = (
 
 // Layers: groups drawn to pixels of their own, which the frame then shows as images.
 
-const hasLayer =(node: Scene.Node): boolean =>
-  node.kind === "group" && (node.layer !== undefined || node.children.some(hasLayer) || (node.mask?.some(hasLayer) ?? false))
+const hasBitmaps = (node: Scene.Node): boolean => node.kind === "pixels" ||
+  node.kind === "group" && (node.layer !== undefined || node.children.some(hasBitmaps) || (node.mask?.some(hasBitmaps) ?? false))
 
-interface Placement {
-  readonly node: Scene.GroupNode
-  readonly layer: Scene.Layer
-  readonly path: string
-  /** From the layer's own coordinates to the frame's pixels. */
-  readonly toFrame: Affine
-}
+/** What a frame draws to pixels before its SVG: a layer group, or pixels from a source. */
+type Placement =
+  | {
+    readonly kind: "layer"
+    readonly node: Scene.GroupNode
+    readonly layer: Scene.Layer
+    readonly path: string
+    /** From the layer's own coordinates to the frame's pixels. */
+    readonly toFrame: Affine
+  }
+  | {
+    readonly kind: "pixels"
+    readonly node: Scene.PixelsNode
+    readonly path: string
+    /** From the coordinates the node's box is in to the frame's pixels. */
+    readonly toFrame: Affine
+  }
 
-/** The layers a frame draws itself. The layers inside them are theirs to draw. */
+/** The layers and pixels a frame draws itself. The ones inside its layers are theirs to draw. */
 const layersIn = (root: Scene.GroupNode, fonts: Metrics.Fonts): ReadonlyArray<Placement> => {
   const found: Array<Placement> = []
   const visit = (node: Scene.Node, path: string, outside: Affine): void => {
+    if (node.kind === "pixels") found.push({ kind: "pixels", node, path, toFrame: outside })
     if (node.kind !== "group") return
     const inside = compose(outside, affineOf(node))
     // A layer's mask is drawn in the frame, over its pixels.
     node.mask?.forEach((child, index) => visit(child, maskPath(path, index), inside))
     if (node.layer !== undefined) {
-      found.push({ node, layer: node.layer, path, toFrame: inside })
+      found.push({ kind: "layer", node, layer: node.layer, path, toFrame: inside })
       return
     }
     const placed = node.stack === undefined
@@ -729,7 +751,7 @@ const layersIn = (root: Scene.GroupNode, fonts: Metrics.Fonts): ReadonlyArray<Pl
       : stackPlacement(node, fonts)
     placed.forEach(({ child, offset }, index) => visit(child, childPath(path, index), compose(inside, moved(offset.x, offset.y))))
   }
-  if (hasLayer(root)) visit(root, rootPath, identity)
+  if (hasBitmaps(root)) visit(root, rootPath, identity)
   return found
 }
 
@@ -741,7 +763,7 @@ const tolerance = 1e-6
  * the surface it already has, with the layer's children on a grid of `resolution` pixels a unit.
  * The grid covers what the frame can show of the layer, from the layer's own origin.
  */
-const planLayer = ({ node, layer, toFrame }: Placement, { width, height }: Scene.Viewport) => {
+const planLayer = ({ node, layer, toFrame }: Extract<Placement, { readonly kind: "layer" }>, { width, height }: Scene.Viewport) => {
   const { a, b, c, d, e, f } = toFrame
   const determinant = a * d - b * c
   // Scaled to nothing, the layer shows nothing.
@@ -789,6 +811,25 @@ const planLayer = ({ node, layer, toFrame }: Placement, { width, height }: Scene
   }
 }
 
+// A source never draws more pixels a side than this, however big its box is shown.
+const largestCanvas = 4096
+
+/**
+ * How many pixels a source draws its box with: as many as the frame shows the box with in its
+ * most stretched direction, or a `resolution` share of them. Nothing for a box out of the frame.
+ */
+const planPixels = ({ node, toFrame }: Extract<Placement, { readonly kind: "pixels" }>, { width, height }: Scene.Viewport) => {
+  const { x, y, width: across, height: down, resolution = 1 } = node.paint
+  const { a, b, c, d, e, f } = toFrame
+  const corners = [[x, y], [x + across, y], [x, y + down], [x + across, y + down]].map(([px = 0, py = 0]) => [a * px + c * py + e, b * px + d * py + f] as const)
+  const outside = corners.every(([cx]) => cx < 0) || corners.every(([cx]) => cx > width) ||
+    corners.every(([, cy]) => cy < 0) || corners.every(([, cy]) => cy > height)
+  const share = Math.min(resolution, stretchOf(toFrame))
+  if (outside || across === 0 || down === 0 || !(share > 0)) return undefined
+  const size = (length: number) => Math.min(largestCanvas, Math.max(1, Math.ceil(length * share - tolerance)))
+  return { columns: size(across), rows: size(down) }
+}
+
 /** The top-left `columns` × `rows` of RGBA pixels `width` wide. */
 const crop = (pixels: Uint8Array, width: number, columns: number, rows: number): Uint8Array => {
   if (columns === width) return pixels.subarray(0, columns * rows * 4)
@@ -800,22 +841,38 @@ const crop = (pixels: Uint8Array, width: number, columns: number, rows: number):
 }
 
 /**
- * Draws a frame's layers to pixels, innermost first, for `render` to show. A rasterizer passes
- * `draw`, which draws a frame whose own layers are already drawn as straight RGBA over
- * transparency, and `register`, which makes a PNG an image it can draw, under the href it returns.
- * A frame without layers costs one walk of its tree.
+ * Draws a frame's layers and its pixels from sources, innermost first, for `render` to show. A
+ * rasterizer passes `draw`, which draws a frame whose own layers are already drawn as straight
+ * RGBA over transparency, `register`, which makes a PNG an image it can draw, under the href it
+ * returns, and the composition's declared `sources`. A frame without either costs one walk of its tree.
  */
-export const resolveLayers = <E>({ scene, fonts, draw: drawFrame, register }: {
+export const resolveLayers = <E>({ scene, fonts, sources, draw: drawFrame, register }: {
   readonly scene: Scene.Frame
   readonly fonts: Metrics.Fonts
+  readonly sources: ReadonlyMap<string, Pixels.Source<never>>
   readonly draw: (frame: Scene.Frame, layers: Layers) => Effect.Effect<Uint8Array, E>
   readonly register: (png: Uint8Array) => Effect.Effect<string, E>
-}): Effect.Effect<Layers, E> => {
-  const resolve: (frame: Scene.Frame) => Effect.Effect<Layers, E> = Effect.fnUntraced(function* (frame) {
+}): Effect.Effect<Layers, E | MissingAsset | Pixels.SourceFailed> => {
+  const resolve: (frame: Scene.Frame) => Effect.Effect<Layers, E | MissingAsset | Pixels.SourceFailed> = Effect.fnUntraced(function* (frame) {
     const placements = layersIn(frame.root, fonts)
     if (placements.length === 0) return noLayers
     const drawn = new Map<string, Layer>()
     for (const placement of placements) {
+      if (placement.kind === "pixels") {
+        const { paint } = placement.node
+        const plan = planPixels(placement, frame)
+        if (plan === undefined) continue
+        const source = sources.get(paint.source)
+        if (source === undefined) return yield* new MissingAsset({ kind: "source", name: paint.source })
+        const canvas = { width: plan.columns, height: plan.rows, rgba: new Uint8Array(plan.columns * plan.rows * 4) }
+        yield* source.fill(canvas, paint.params ?? {})
+        const href = yield* register(Png.encode(canvas))
+        drawn.set(placement.path, {
+          href, x: paint.x, y: paint.y, width: paint.width, height: paint.height, sampling: paint.sampling ?? "smooth",
+          ...(paint.opacity === undefined ? {} : { opacity: paint.opacity }),
+        })
+        continue
+      }
       const plan = planLayer(placement, frame)
       if (plan === undefined) continue
       const pixels = yield* drawFrame(plan.frame, yield* resolve(plan.frame))

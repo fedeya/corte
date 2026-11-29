@@ -126,6 +126,7 @@ export const SceneSvg = <M>(h: Html.H<M>, scene: Scene.Frame, id: string) => {
       }
       case "image":
       case "video":
+      case "pixels":
         return blank()
     }
   }

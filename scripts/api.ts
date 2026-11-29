@@ -43,6 +43,7 @@ const summaries: Record<string, string> = {
   Skia: "Skia CPU, behind the same `Rasterizer` service as resvg, from a native addon.",
   Strip: "Contact sheets of chosen frames.",
   Svg: "Scene frames to SVG.",
+  Pixels: "Pixels drawn by code: a source is a pure function from params to pixels, shown with `h.pixels`.",
   Video: "The Effect UI vocabulary: `Video.component` and its `h.group`, `h.rect`, `h.label`, … and `Video.textWidth` for the rare layout a text box doesn't cover.",
   VideoUI: "Renders a `Video.component` to the scene IR.",
 }

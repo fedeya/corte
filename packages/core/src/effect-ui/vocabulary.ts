@@ -1,7 +1,7 @@
 import { Component, View } from "@effect/ui"
 import { Schema } from "effect"
 import type {
-  BlendMode, Clip, EllipsePaint, Filter, ImagePaint, PathPaint, RectPaint, Run, Shadow, Stack as StackLayout, TextPaint,
+  BlendMode, Clip, EllipsePaint, Filter, ImagePaint, PathPaint, PixelsPaint, RectPaint, Run, Shadow, Stack as StackLayout, TextPaint,
   TextPathPaint, Transform, Translation, VideoPaint,
 } from "../scene.ts"
 import * as Metrics from "../text/metrics.ts"
@@ -141,6 +141,13 @@ class Video<Msg> extends View.ElementBuilder<Msg> {
   }
 }
 
+/** Pixels drawn by a declared source: `h.pixels.paint(Rings.paint({ phase }, { x, y, width, height }))`. */
+class Pixels<Msg> extends View.ElementBuilder<Msg> {
+  paint(paint: PixelsPaint): this {
+    return this.prop("paint", paint)
+  }
+}
+
 class Ellipse<Msg> extends View.ElementBuilder<Msg> {
   paint(paint: EllipsePaint): this {
     return this.prop("paint", paint)
@@ -170,6 +177,7 @@ interface Tags<Msg> {
   readonly span: Span<Msg>
   readonly image: Image<Msg>
   readonly video: Video<Msg>
+  readonly pixels: Pixels<Msg>
   readonly ellipse: Ellipse<Msg>
   readonly path: Path<Msg>
 }
@@ -193,6 +201,7 @@ const vocabulary: View.Vocabulary<Elements> = {
     span: new Span("tspan"),
     image: new Image("image"),
     video: new Video("video"),
+    pixels: new Pixels("pixels"),
     ellipse: new Ellipse("ellipse"),
     path: new Path("path"),
   },
