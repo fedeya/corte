@@ -1,7 +1,8 @@
 #!/usr/bin/env bun
 import { BunRuntime, BunServices } from "@effect/platform-bun"
-import { Console, Duration, Effect, FileSystem, Layer, Option, Path, Predicate, Schema, SchemaTransformation } from "effect"
+import { Console, Duration, Effect, FileSystem, Layer, Option, Path, Predicate, Schema, SchemaTransformation, Stream } from "effect"
 import { Argument, CliError, Command, Flag, Prompt, TerminalCapabilities } from "effect/cli"
+import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import * as Audio from "@corte/core/Audio"
 import * as Captions from "@corte/core/Captions"
 import * as Composition from "@corte/core/Composition"
@@ -65,6 +66,38 @@ const FrameList = Schema.String.check(Schema.isPattern(/^\d+(,\d+){0,23}$/)).pip
     encode: (frames: ReadonlyArray<number>) => frames.join(","),
   }),
 ))
+/** Frames `start` up to `end`, not counting it: `120:480`. */
+const SpanText = Schema.String.check(
+  Schema.isPattern(/^\d+:\d+$/),
+  Schema.makeFilter((text) => {
+    const [start = 0, end = 0] = text.split(":").map(Number)
+    return end > start || `The range ${text} ends before it starts`
+  }),
+).pipe(Schema.decodeTo(
+  Schema.Struct({ startFrame: Schema.Int, durationInFrames: Schema.Int }),
+  SchemaTransformation.transform({
+    decode: (text: string) => {
+      const [start = 0, end = 0] = text.split(":").map(Number)
+      return { startFrame: start, durationInFrames: end - start }
+    },
+    encode: ({ startFrame, durationInFrames }: { readonly startFrame: number; readonly durationInFrames: number }) =>
+      `${startFrame}:${startFrame + durationInFrames}`,
+  }),
+))
+const range = Flag.String("range").pipe(
+  Flag.withSchema(SpanText),
+  Flag.withDescription("Only frames start up to end, not counting it (local to --scene): 120:480"),
+  Flag.optional,
+)
+const silent = Flag.Boolean("silent").pipe(Flag.withDescription("Leave the sound out"), Flag.withDefault(false))
+const processes = Flag.Int("processes").pipe(
+  Flag.withSchema(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 64 }))),
+  Flag.withDescription(
+    "Render in this many processes, each its share of the frames, then join them without encoding again: " +
+      "for frames built in TypeScript, such as sources of pixels, which one process builds one at a time",
+  ),
+  Flag.withDefault(1),
+)
 const frameList = Flag.String("frames").pipe(
   Flag.withSchema(FrameList),
   Flag.withDescription("Exact frames to show, comma separated (local to --scene): 0,20,45"),
@@ -181,23 +214,109 @@ const strip = Command.make("strip", { ...sourceArgs, scene: namedScene, samples,
   }, (effect, { backend }) => effect.pipe(Effect.provide(rasterizer(backend)), Effect.scoped, Effect.mapError(userError))),
 ).pipe(Command.withDescription("Render a labeled PNG contact sheet"))
 
-const render = Command.make("render", { ...sourceArgs, scene: namedScene, output: moviePath, backend, concurrency },
-  Effect.fn("CLI.render")(function* ({ composition, input, output, scene, concurrency }) {
+/**
+ * A render split among `processes` children of this command, each its share of the frames, without
+ * sound: then the parts joined in order, with the soundtrack mixed once and laid under them. Each
+ * process builds its frames on a thread of its own, which is what frames built in TypeScript need.
+ */
+const inProcesses = Effect.fnUntraced(function* ({
+  composition, input, output, scene, span, silent, processes, backend, concurrency, prepared, count,
+}: {
+  readonly composition: string
+  readonly input: Option.Option<unknown>
+  readonly output: string
+  readonly scene: string | undefined
+  readonly span: Movie.Span | undefined
+  readonly silent: boolean
+  readonly processes: number
+  readonly backend: Rasterizer.Backend
+  readonly concurrency: number | undefined
+  readonly prepared: Composition.Prepared<unknown>
+  readonly count: number
+}) {
+  const fs = yield* FileSystem.FileSystem
+  const path = yield* Path.Path
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
+  const started = yield* Effect.clockWith((clock) => clock.currentTimeMillis)
+  const directory = yield* fs.makeTempDirectoryScoped({ prefix: "corte-render-" })
+  const extension = path.extname(output)
+  // The sound first: it says any lines not yet said, so the children find them cached.
+  const sound = path.join(directory, "soundtrack.wav")
+  const mixed = silent ? false : yield* Movie.soundtrack({
+    prepared, output: sound, ...(scene === undefined ? {} : { scene }), ...(span === undefined ? {} : { span }),
+  })
+  const inputFile = Option.isSome(input) ? path.join(directory, "input.json") : undefined
+  if (Option.isSome(input) && inputFile !== undefined) yield* fs.writeFileString(inputFile, JSON.stringify(input.value))
+  const offset = span?.startFrame ?? 0
+  const shares = Math.min(processes, count)
+  const parts = Array.from({ length: shares }, (_, index) => {
+    const from = offset + Math.floor((count * index) / shares)
+    const to = offset + Math.floor((count * (index + 1)) / shares)
+    return { index, from, to, file: path.join(directory, `part-${String(index).padStart(3, "0")}${extension}`) }
+  })
+  const cores = yield* Movie.defaultConcurrency
+  const each = concurrency ?? Math.max(1, Math.round(cores / shares))
+  const [runtime, script] = yield* Effect.sync(() => [process.execPath, process.argv[1] ?? ""] as const)
+  yield* Console.error(`Rendering ${scene === undefined ? "" : `${scene} · `}${count} frames in ${shares} processes · ${each} at once each`)
+  yield* Effect.forEach(parts, Effect.fnUntraced(function* ({ index, from, to, file }) {
+    const label = `[${index + 1}/${shares}]`
+    const child = yield* spawner.spawn(ChildProcess.make(runtime, [
+      script, "render", composition, "--output", file, "--backend", backend, "--silent",
+      "--range", `${from}:${to}`, "--concurrency", String(each),
+      ...(scene === undefined ? [] : ["--scene", scene]),
+      ...(inputFile === undefined ? [] : ["--input", inputFile]),
+    ], { stdout: "ignore" }))
+    const tail: Array<string> = []
+    yield* child.stderr.pipe(
+      Stream.decodeText(),
+      Stream.splitLines,
+      Stream.runForEach((line) => Effect.gen(function* () {
+        tail.push(line)
+        if (tail.length > 12) tail.shift()
+        yield* Console.error(`${label} ${line}`)
+      })),
+    )
+    const code = yield* child.exitCode
+    if (code !== 0) {
+      return yield* new CliError.UserError({ userMessage: `Part ${index + 1} of ${shares}, frames ${from} to ${to}, failed:\n${tail.join("\n")}`, cause: code })
+    }
+  }, Effect.scoped), { concurrency: shares, discard: true })
+  const [first, ...rest] = parts.map(({ file }) => file)
+  if (first === undefined) return yield* new CliError.UserError({ userMessage: "Nothing to render", cause: count })
+  yield* Movie.join({ parts: [first, ...rest], output, soundtrack: mixed === true ? sound : undefined })
+  const finished = yield* Effect.clockWith((clock) => clock.currentTimeMillis)
+  yield* Console.log(`Wrote ${output} · ${seconds(finished - started)} in ${shares} processes`)
+})
+
+const render = Command.make("render", {
+  ...sourceArgs, scene: namedScene, range, output: moviePath, backend, concurrency, silent, processes,
+},
+  Effect.fn("CLI.render")(function* ({ composition, input, output, scene, range, concurrency, silent, processes, backend: backendName }) {
     const [prepTime, { prepared, selected }] = yield* Effect.timed(Effect.gen(function* () {
       const prepared = yield* prepare(composition, input)
-      const selected = Option.isSome(scene) ? yield* Composition.findScene(prepared.scenes, scene.value) : undefined
+      const selected = yield* Movie.select(prepared, { scene: Option.getOrUndefined(scene), span: Option.getOrUndefined(range) })
       return { prepared, selected }
     }))
     const { width, height, fps, durationInFrames } = prepared.video
     const count = selected?.durationInFrames ?? durationInFrames
+    const named = Option.getOrUndefined(scene)
+    const span = Option.getOrUndefined(range)
+    if (processes > 1 && !output.toLowerCase().endsWith(".gif")) {
+      return yield* inProcesses({
+        composition, input, output, scene: named, span, silent, processes, backend: backendName,
+        concurrency: Option.getOrUndefined(concurrency), prepared, count,
+      })
+    }
     const parallel = Option.getOrUndefined(concurrency) ?? (yield* Movie.defaultConcurrency)
     const { backend } = yield* Rasterizer.Rasterizer
-    yield* Console.error(`Rendering ${selected === undefined ? "" : `${selected.name} · `}${count} frames · ${width}×${height} at ${fps} fps · ${backend} · ${parallel} at once`)
+    yield* Console.error(`Rendering ${named === undefined ? "" : `${named} · `}${count} frames · ${width}×${height} at ${fps} fps · ${backend} · ${parallel} at once`)
     const result = yield* Movie.render({
       prepared,
       output,
       concurrency: parallel,
-      ...(selected === undefined ? {} : { scene: selected.name }),
+      audio: !silent,
+      ...(named === undefined ? {} : { scene: named }),
+      ...(span === undefined ? {} : { span }),
       onProgress: (completed, total) => completed === total || completed % fps === 0
         ? Console.error(`Prepared ${completed}/${total} frames for FFmpeg`)
         : Effect.void,

@@ -34,3 +34,19 @@ it("synthesizes every effect as an audible WAV clip, the same every time", () =>
   expect(Audio.audioSeconds(bytesOf(tone))).toBeCloseTo(0.5, 3)
   expect(peak(bytesOf(tone))).toBeCloseTo(Math.tanh(0.5), 2)
 })
+
+it("writes samples made in TypeScript as a WAV, in mono or stereo, as long as its longest channel", () => {
+  const left = Float32Array.from({ length: 4800 }, (_, index) => (index === 1 ? 0.5 : 0))
+  const right = Float32Array.from({ length: 2400 }, (_, index) => (index === 1 ? -2 : 0))
+  const stereo = Audio.wav({ channels: [left, right] })
+  const view = new DataView(stereo.buffer, stereo.byteOffset)
+  expect(view.getUint16(22, true)).toBe(2)
+  expect(view.getUint32(24, true)).toBe(48_000)
+  expect(Audio.audioSeconds(stereo)).toBeCloseTo(0.1)
+  // The second sample: left, then right, interleaved; past -1 is clipped.
+  expect(view.getInt16(44 + 4, true)).toBe(Math.round(0.5 * 32767))
+  expect(view.getInt16(44 + 6, true)).toBe(-32767)
+  const mono = Audio.wav({ channels: [left], sampleRate: 24_000 })
+  expect(new DataView(mono.buffer).getUint16(22, true)).toBe(1)
+  expect(Audio.audioSeconds(mono)).toBeCloseTo(0.2)
+})

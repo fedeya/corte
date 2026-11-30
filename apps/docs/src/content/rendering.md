@@ -18,6 +18,14 @@ order: 7
 
 `render` builds and rasterizes one frame per core at a time. `--concurrency` changes that; frames still reach FFmpeg in order, and the output is identical to a render one frame at a time. `--backend skia-cpu` picks Skia for `render`, `frame`, `strip` and `preview` alike.
 
+`--range 120:480` renders only those frames, from 120 up to 480, of the composition or of the `--scene`, and `--silent` leaves the sound out.
+
+A frame's rasterizing runs on threads of its own, but everything built in TypeScript, the views and any source of pixels that draws in code, runs on the one thread of its process. When that's what takes the time, `--processes 4` splits the frames among four processes, each with a thread of its own: it mixes the soundtrack once, saying any lines not yet said, renders each share without sound, and joins the parts without encoding them again, with the sound under them. Each process builds frames on as many cores as are its share, or `--concurrency`. A GIF renders in one process, since its palette comes from every frame.
+
+```sh
+corte render Film.ts --output film.mp4 --backend skia-cpu --processes 4
+```
+
 ## Preview
 
 ```sh
@@ -68,7 +76,14 @@ const canvas = yield* rasterizer.prepare(prepared.assets)
 const png = yield* canvas.png(yield* prepared.sceneAt(Composition.FrameIndex.make(45)))
 ```
 
-`Movie.soundtrack` writes the mixed sound alone, as a WAV.
+`Movie.soundtrack` writes the mixed sound alone, as a WAV. Both take a `scene` and a `span` of frames, and `Movie.render` takes `audio: false` for a picture without sound. `Movie.join` puts consecutive parts back together without encoding them again, with a soundtrack under them, which is what `--processes` does with its parts:
+
+```ts
+const parts = yield* Effect.forEach(spans, (span, index) =>
+  Movie.render({ prepared, output: `part-${index}.mp4`, span, audio: false, onProgress: () => Effect.void }).pipe(Effect.as(`part-${index}.mp4`)))
+yield* Movie.soundtrack({ prepared, output: "sound.wav" })
+yield* Movie.join({ parts: [first, ...rest], output: "film.mp4", soundtrack: "sound.wav" })
+```
 
 Every module is a namespace of `"corte"`, as in Effect, and also its own entry point: `import { Movie } from "corte"` and `import * as Movie from "corte/Movie"` are the same module.
 

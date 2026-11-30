@@ -38,6 +38,12 @@ What's optional has a default: a rect without `radius` is square, text without `
 
 ## Fills and strokes
 
+A color is written as CSS writes opaque ones: `#FF00DC`, `#F0D`, `rgb(255 0 220)` or `hsl(308 100% 50%)`, with commas or without. Each becomes `#rrggbb` when the frame is checked, so a hue can turn with the frame and every renderer, 3D included, draws the same color. Transparency is `opacity`'s, so a color has no alpha.
+
+```ts
+h.rect.paint({ x: 0, y: 0, width: 1920, height: 1080, fill: `hsl(${frame * 4} 90% 60%)` })
+```
+
 A fill is a color or a gradient. Gradients are in the painted node's own coordinates. A radial gradient with `radiusY` is elliptical, which makes a vignette on a wide frame:
 
 ```ts
@@ -45,6 +51,12 @@ fill: { kind: "radial", center: { x: 960, y: 540 }, radius: 1200, radiusY: 675, 
   { offset: 0.45, color: "#0D0A14", opacity: 0 },
   { offset: 1, color: "#0D0A14", opacity: 0.4 },
 ] }
+```
+
+Stops are an array, so a loop can make them; a gradient needs one at least. A rainbow is seven:
+
+```ts
+stops: Array.from({ length: 7 }, (_, index) => ({ offset: index / 6, color: `hsl(${index * 60 + frame} 100% 55%)` }))
 ```
 
 A stroke has a color, a width, and optionally its `cap`, `join` and a `dash` pattern. A single dash as long as the path, offset by what isn't drawn yet, draws a line on:
@@ -146,7 +158,7 @@ h.layer.resolution(1 / 12).pixelated().filters({ kind: "dither", palette: ["#0F3
 
 | Filter | Does |
 |---|---|
-| `{ kind: "dither", palette, pattern, bias }` | Only the palette's colors, two or more. `pattern` is an ordered grid of thresholds `bayer2`, `bayer4` (the default) or `bayer8` pixels across, which holds still from frame to frame, or `none` for the nearest color. `bias`, from -1 to 1, pushes every pixel toward the palette's first color or its last: animated, it fades the picture through the pattern. Half-transparent pixels become opaque or clear |
+| `{ kind: "dither", palette, pattern, bias }` | Only the palette's colors, two or more, as an array. `pattern` is an ordered grid of thresholds `bayer2`, `bayer4` (the default) or `bayer8` pixels across, which holds still from frame to frame, or `none` for the nearest color. `bias`, from -1 to 1, pushes every pixel toward the palette's first color or its last: animated, it fades the picture through the pattern. Half-transparent pixels become opaque or clear |
 | `{ kind: "grain", amount, seed }` | Noise over the colors, from 0 to 1, the same for the same `seed`: pass the frame number for grain that moves |
 
 The pattern is on the layer's own grid, so it moves with the layer and holds still under what moves inside it. A filter sees the layer's pixels as they're drawn, so a color adjustment inside the layer, such as `h.group.brightness(1.3).contrast(1.3)` around the scene, decides which shades the dither gets.

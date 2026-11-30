@@ -201,7 +201,7 @@ const flatten = (
         n(0), n(1), n(2), 0, n(3), n(4), n(5), 0, n(6), n(7), n(8), 0,
         r, g, b, opacity,
         shiny ? material.roughness ?? 0.5 : 1, material?.metalness ?? 0, material?.emission ?? 0, material?.toon ?? 0,
-        skinBase, mesh.skin === undefined ? 0 : 1, shiny ? 1 : 0, 0,
+        skinBase, mesh.skin === undefined ? 0 : 1, shiny ? 1 : 0, material?.unlit === true ? 1 : 0,
       ],
       corners,
       casts,

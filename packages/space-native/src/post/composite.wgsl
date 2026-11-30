@@ -9,7 +9,8 @@
 @fragment
 fn fs_composite(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
   let pixel = vec2<i32>(position.xy);
-  if (textureLoad(normal_map, pixel, 0).w < 0.5) {
+  let drawn = textureLoad(normal_map, pixel, 0).w;
+  if (drawn < 0.5) {
     if (frame.sky.w > 0.5) {
       return vec4<f32>(sky_color(ray_of(position.xy)), 1.0);
     }
@@ -19,7 +20,7 @@ fn fs_composite(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32
     return vec4<f32>(0.0);
   }
   var color = textureLoad(color_map, pixel, 0).rgb;
-  if (frame.occlusion.z > 0.5) {
+  if (frame.occlusion.z > 0.5 && drawn < 1.5) {
     color *= textureLoad(occlusion_map, pixel, 0).r;
   }
   if (frame.fog.w > 0.5) {
