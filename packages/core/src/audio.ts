@@ -1,5 +1,6 @@
 import { Effect, FileSystem, Path, Schema } from "effect"
 import { FrameIndex } from "./internal/frame.ts"
+import { pcm16 } from "./internal/wav.ts"
 
 const FileUrl = Schema.URL.check(
   Schema.makeFilter((url) => url.protocol === "file:" || "Expected a file: URL"),
@@ -148,6 +149,20 @@ const headerSeconds = (bytes: Uint8Array): number | undefined => {
   }
   return undefined
 }
+
+/**
+ * Sound made in TypeScript as a 16-bit WAV, for a clip's `{ kind: "wav", bytes }`: one channel, or
+ * a left and a right, as samples from -1 to 1, clipped past them. A score synthesized for a whole
+ * film goes in as one clip; a shorter channel is padded with silence. 48 kHz unless `sampleRate` says.
+ *
+ * ```ts
+ * clips: [{ source: { kind: "wav", bytes: Audio.wav({ channels: [left, right] }) }, role: "music" }]
+ * ```
+ */
+export const wav = ({ channels, sampleRate = 48_000 }: {
+  readonly channels: readonly [Float32Array] | readonly [Float32Array, Float32Array]
+  readonly sampleRate?: number
+}): Uint8Array => pcm16(channels, sampleRate)
 
 /** Length in seconds of WAV or FLAC bytes, read from their headers; `undefined` when they don't say. */
 export const audioSeconds = (bytes: Uint8Array): number | undefined => {

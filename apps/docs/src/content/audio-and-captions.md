@@ -20,12 +20,13 @@ With `duckMusic`, the music dips under every `voice` clip and comes back after i
 
 ## Generated sound
 
-`{ kind: "wav", bytes }` takes a WAV you build in TypeScript. When building it takes time, declare the audio as an Effect: it runs once, the first time the sound or the captions are needed, so `corte frame` never waits for it.
+`{ kind: "wav", bytes }` takes a WAV you build in TypeScript. `Audio.wav` writes one from samples from -1 to 1: one channel, or a left and a right, at 48 kHz unless `sampleRate` says. When building it takes time, declare the audio as an Effect: it runs once, the first time the sound or the captions are needed, so `corte frame` never waits for it.
 
 ```ts
-audio: Effect.sync(() => ({
-  clips: [{ source: { kind: "wav", bytes: synthesizeScore() }, role: "music" }],
-}))
+audio: Effect.sync(() => {
+  const { left, right } = synthesizeScore()
+  return { clips: [{ source: { kind: "wav", bytes: Audio.wav({ channels: [left, right] }) }, role: "music" }] }
+})
 ```
 
 The launch trailer synthesizes its whole score this way, kicks and risers included, from the same timeline that places its cuts.
@@ -110,6 +111,8 @@ A voice clip can carry its words in `caption`:
 ```
 
 A caption lasts as long as its audio, read from the WAV or FLAC header, plus `lingerFrames` (a quarter of a second by default), and never runs into the next one. Other formats take their length from the clip's `durationInFrames`.
+
+A caption can run to more than one line: `\n` starts the next, so a line can carry its translation under it, `"¿Todo bien, vaca?\nYou good, cow?"`, and a component can style each line its own way. SRT and VTT keep both lines.
 
 A clip's `speaker` says who says it. `Captions.box` names them before the line, a component gets it as `caption.speaker`, WebVTT tags the voice (`<v DIRECTOR>Cut!`) and SubRip puts it first (`DIRECTOR: Cut!`).
 
