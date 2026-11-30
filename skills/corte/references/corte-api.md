@@ -1,0 +1,348 @@
+# corte API, for building
+
+What you need to write a film with corte, with the shapes that the Schemas check. For an exact
+signature, read the module's types in `node_modules/corte/dist/<Module>.d.ts` (in the corte
+repository, `packages/core/src`). Import every module from `"corte"`:
+`import { Animation, Audio, Captions, Composition, Movie, Pixels, Scene, Sequence, Sound, Space, Speech, Video, VideoUI } from "corte"`.
+
+## Contents
+
+- The model: frames are functions
+- A view and a composition
+- Sequences: shots, transitions, cues
+- The vocabulary on `h`
+- Paint fields that trip people up
+- Text and layout
+- Animation helpers
+- Audio, voices, sound effects, captions
+- Pixels and 3D
+- Frames of the film inside the film
+- The CLI
+- Errors you will meet
+
+## The model: frames are functions
+
+A composition is a spec (`width`, `height`, `fps`, `durationInFrames`), its assets, and a function
+from a frame number to a picture. Frames are drawn in any order, several at once, on many cores.
+So:
+
+- A frame never reads a clock, `Math.random()`, a counter or anything that a previous frame left.
+  Randomness is `Animation.random(seed, ...keys)` and `Animation.noise(t, seed)`.
+- A frame computes what it needs from its number. To "remember" an event, compute it from its
+  frame: `const age = frame - hit` and animate from `age`.
+- Seeking is free: `corte frame --at 900` costs what frame 0 costs. Use it to check your work.
+- Values that animation pushes past their range are fine: opacities are clamped to [0, 1], sizes to
+  0 and up, and a scale of 0 or below is allowed (it mirrors).
+
+## A view and a composition
+
+```ts
+import { Animation, Composition, Video, VideoUI } from "corte"
+import { Schema } from "effect"
+
+const video = { width: 1920, height: 1080, fps: 30, durationInFrames: 150 }
+
+const Title = Video.view({
+  name: "Title",
+  props: Schema.Struct({ frame: Composition.FrameIndex }),
+  view: (h, { frame }) => {
+    const pop = Animation.spring({ frame, fps: video.fps, delay: 6, damping: 12 })
+    return h.group(
+      h.rect.paint({ x: 0, y: 0, width: 1920, height: 1080, fill: "#141222" }),
+      h.group.translateBy({ x: 960, y: 560 }).transform({ scale: pop }).children(
+        h.label.paint({ x: 0, y: 0, fontSize: 120, fill: "#FFFAED", anchor: "middle" }).children("Hello."),
+      ),
+    )
+  },
+})
+
+export default VideoUI.composition({
+  video,
+  assets: { fonts: { Body: new URL("./assets/fonts/Inter-SemiBold.otf", import.meta.url) } },
+  component: Title,
+  props: (frame) => ({ frame }),
+})
+```
+
+- A composition module **exports the Composition as default**. The CLI loads that.
+- `Video.view` props are a Schema: anything a view gets besides `frame` needs a Schema too
+  (`Schema.String`, `Video.Fonts`, `Audio.Cues`, `Captions.Active`, your own structs).
+- Parts of a view live outside it as plain functions: `(h: Video.H, ...) => Video.Content`.
+  That is how films grow: one function per part, called from a few views.
+- `VideoUI.composition` draws one component. A film with shots uses `Sequence.make`.
+- `Composition.make({ video, assets, prepare })` builds one by hand: `prepare` returns the frame
+  function from an Effect, after reading files or decoding input once.
+
+## Sequences: shots, transitions, cues
+
+```ts
+export default Sequence.make({
+  format: { width: 1920, height: 1080, fps: 30 },
+  assets,
+  scenes: [
+    { name: "hook", durationInFrames: 90, render: VideoUI.shot(Hook, (frame) => ({ frame })) },
+    {
+      name: "reveal", durationInFrames: 120,
+      transition: { kind: "iris", durationInFrames: 14 },
+      cues: { slam: 40 },
+      clips: [Sound.impact({ at: "slam" }), Speech.say("There it is.", { id: "line", after: "slam", gap: 6 })],
+      render: VideoUI.shot(Reveal, (frame, at) => ({ frame, line: at.cue("line").start, fonts: at.fonts })),
+    },
+  ],
+  audio: { duckMusic: true, clips: [music] },
+  captions: { draw: Captions.box({ fontSize: 46 }) },
+})
+```
+
+- A shot draws from **its own frame 0**, so shots reorder and trim without touching their
+  animation. `at.global` is the frame in the whole film; `at.scene` the shot's span;
+  `at.video` the format; `at.fonts` the font metrics; `at.cues` and `at.cue(name)` the cues.
+- Shot names are unique. `corte render --scene <name>`, `strip --scene` and `frame --scene` take
+  them, with frames local to the shot.
+- `scenes` must be a non-empty tuple: `[first, ...rest]` when you map an array into it.
+- `transition` overlaps the shot with the end of the previous one, and the film gets that many
+  frames **shorter**. Kinds: `fade`, `wipe`, `slide`, `iris`, `slice`, `zoom`. A film on a beat
+  grid adds the next shot's transition to each shot's length, so cuts still land on the grid.
+- **Cues** are moments by name. A shot declares its own (`cues: { slam: 40 }`, in its frames),
+  and every clip with an `id` is a cue from where it starts to where it stops, at the length it
+  was actually said. Clips start `at` a cue (`offset` frames after its start) or `after` one (`gap`
+  frames after its end, which may be negative). A shot reads `at.cue("line").start` and `.end` in
+  its own frames. Change a line and everything cued to it moves. A name nobody declares fails the
+  frame and lists the names there are.
+- A shot that must read files once uses `prepare: (input) => Effect<render function>` instead of
+  `render`.
+
+## The vocabulary on `h`
+
+| Element | Draws |
+|---|---|
+| `h.group(...)` / `h.group.<method>(...).children(...)` | Children, with `.translateBy({x,y})`, `.transform({...})`, `.opacity(n)`, `.clip(rect or {d})`, `.blur(px)`, `.shadow({x,y,blur,color,opacity})`, `.blend(mode)`, `.grayscale(n)`, `.saturate(n)`, `.brightness(n)`, `.contrast(n)`, `.hueRotate(deg)` |
+| `h.stack` | A group that lays children out: `.row()`, `.gap(px)`, `.align("start" \| "center" \| "end")`, `.justify(...)` |
+| `h.layer` | A group drawn to its own pixels first: `.resolution(share)`, `.pixelated()`, `.filters({ kind: "dither", palette, pattern, bias }, { kind: "grain", amount, seed })` |
+| `h.mask(...)` | Inside a group: shows the group's other children only where the mask draws, by its alpha |
+| `h.rect.paint({...})` | Rectangle: `x, y, width, height, radius, fill, stroke, opacity` |
+| `h.ellipse.paint({...})` | Ellipse: `cx, cy, rx, ry, fill, stroke, opacity` |
+| `h.path.paint({...})` | SVG path data `d`, filled or stroked |
+| `h.label.paint({...}).children("text", h.span.paint({...}).children("styled"))` | Text in lines, or along a curve with `path` |
+| `h.image.paint({ asset, x, y, width, height, fit, sampling, opacity })` | An image declared in `assets.images` |
+| `h.video.paint({ asset, x, y, width, height, time, fit })` | A frame of a clip in `assets.videos`, `time` in seconds into it |
+| `h.pixels.paint(Source.paint(params, box))` | A pixel source, 3D included |
+| `h.texture.paint({ name, width, height }).children(...)` | Inside `h.pixels`: a scene drawn as a texture the source can use |
+
+Transforms: `{ scale, scaleX, scaleY, skewX, skewY, rotation, origin }` (degrees, clockwise,
+around `origin`, the group's (0, 0) by default), or `{ matrix: [a, b, c, d, e, f] }`, not both.
+For another order, nest groups. `translateBy` moves children; put the transform on an inner
+group to scale around a point you moved to.
+
+Blend modes: `multiply`, `screen`, `overlay`, `darken`, `lighten`, `color-dodge`, `color-burn`,
+`hard-light`, `soft-light`, `difference`, `exclusion`, `hue`, `saturation`, `color`, `luminosity`.
+
+## Paint fields that trip people up
+
+- **Colors are `#RRGGBB` only.** No names, no `rgba()`, no 8-digit hex. Transparency is
+  `opacity`, on the node, the group, a gradient stop or a stroke.
+- Gradients: `{ kind: "linear", from: {x,y}, to: {x,y}, stops: [{ offset, color, opacity? }] }`
+  and `{ kind: "radial", center, radius, radiusY?, stops }`, in the node's own coordinates.
+- Strokes: `{ color, width, cap, join, dash: [on, off], dashOffset, opacity }`. A line draws on
+  with `dash: [length, length]` and `dashOffset: length * (1 - progress)`.
+- Path data allows only SVG path commands and numbers.
+- `Scene.AssetId.make("name")` makes the `asset` of an image or video (it is a branded string).
+- `fit` is `contain` (default), `cover` or `fill`. `sampling: "pixelated"` for pixel art.
+- Text `y` is the **baseline** of the first line, not its top.
+
+## Text and layout
+
+- Fonts are TTF or OTF files declared in `assets.fonts` under keys you pick; text picks one with
+  `family: "Key"`. One file is one face, so weights are keys of their own. With more than one
+  font, set `defaultFont`. corte never reads system fonts. A missing key is a typed error.
+- `anchor: "start" | "middle" | "end"` aligns each line to `x`; centering needs no measuring.
+- `maxWidth` wraps at spaces, `lineHeight` (1.2) spaces lines, `\n` breaks, `baseline: "last"`
+  makes `y` the last line's baseline, so text grows upward (subtitles).
+- `letterSpacing` in pixels, `stroke` outlines the glyphs.
+- `box: { fill, padding: { x, y }, radius, stroke, opacity }` puts a measured background behind
+  the label. A boxed `h.span` is a badge that never wraps.
+- `path: { d, offset }` sets one line of text along a curve; animate `offset` to slide it.
+- `h.stack` lays out children by their bounds, so a title, a subtitle and a row of tags line up
+  without measuring.
+- When nothing else fits, measure: take `fonts: Video.Fonts` as a prop (from `at.fonts`) and call
+  `Video.textWidth(fonts, text, fontSize, family)`. Kerning isn't applied.
+
+## Animation helpers
+
+```ts
+Animation.progress(frame, start, duration, "easeOut")   // 0..1, eased; holds outside the span
+Animation.interpolate(frame, [[0, 720], [24, 360], [90, 360], [110, -200]], "easeInOut")
+Animation.spring({ frame, fps, delay, stiffness: 170, damping: 26, mass: 1, from: 0, to: 1 })
+Animation.keyframesUnsafe([{ frame: 84, value: 0 }, { frame: 108, value: 1, easing: "backOut" }])(frame)
+Animation.stagger(index, each, start)                     // start frame of item `index`
+Animation.typewriter(text, frame, { start, perFrame })    // the text typed so far
+Animation.random(seed, ...keys)                           // [0, 1), same for the same keys
+Animation.noise(t, seed)                                  // smooth [-1, 1), for drift and shake
+```
+
+Easings: `linear`, `easeIn`, `easeOut`, `easeInOut`, `backIn`, `backOut`, `elasticOut`, or any
+`(t) => number`. A spring with low damping (8 to 12) overshoots; 20 to 30 settles cleanly. Springs
+are in physical units, so they feel the same at any fps. `keyframes` (not `Unsafe`) is the Effect
+version that fails with a `SchemaError` when frames don't move forward.
+
+## Audio, voices, sound effects, captions
+
+```ts
+audio: {
+  duckMusic: true,                       // music dips under every voice clip
+  clips: [
+    { source: { kind: "file", path: new URL("./assets/music.wav", import.meta.url) }, role: "music", gain: 0.5 },
+    { source: { kind: "file", path: voUrl }, role: "voice", startFrame: 10, caption: "We just need a title card." },
+  ],
+}
+```
+
+- A clip: `source` (`{ kind: "file", path }` anything FFmpeg reads, or `{ kind: "wav", bytes }`),
+  `startFrame`, `trimStartInFrames`, `durationInFrames`, `gain`, `role: "music" | "voice"`,
+  `caption`, `speaker`, `filters`, `id`, `at`, `after`. Clips on a shot use the shot's frames.
+- **A clip on a shot is cut off at the shot's end.** A whoosh across a cut, a sound that leads
+  the next scene in (a J-cut) or trails the last one out (an L-cut), a reverb tail, a riser into
+  the next shot: put them in the sequence's own `audio.clips`, at frames of the whole film
+  (`startOf("next") - 8` with the template's `timeline.ts`), never on a shot.
+- Audio that takes time to build is an Effect: `audio: Effect.sync(() => ({ clips: [...] }))`. It
+  runs once, when sound or captions are first needed, so `corte frame` never waits for it.
+- **Sound effects**, synthesized, nothing to license: `Sound.whoosh`, `impact`, `click`, `clack`,
+  `snip`, `shing`, `zap`, `powerDown`, `chop`, `kaching`, `chime({ notes })`, `sweep({ from, to })`,
+  `riser({ seconds })`, `pop`, and `Sound.custom(seconds, (age, noise) => sample, options)`. Each
+  takes `{ startFrame | at + offset | after + gap, gain }`.
+- **Filters** on any clip: `{ kind: "highpass" | "lowpass", frequency }`, `{ kind: "drive", amount }`,
+  `{ kind: "echo", delay, decay }`, and the chains `Audio.megaphone`, `Audio.radio`,
+  `Audio.telephone`, `Audio.hall`.
+- **Voices**: `Speech.say(text, { model, voice, language, speed, gain, caption, speaker, filters, id, startFrame | after + gap | at + offset })`.
+  Each take is said on this machine the first time audio is needed, cached by its text and
+  settings, trimmed, and captioned with its words unless `caption` says otherwise (`false` for none).
+
+| Model | Speaks | Voices |
+|---|---|---|
+| `supertonic-3` (default) | 31 languages, `language: "es"`, `"fr"`, `"de"`, `"pt"`, `"ja"`, … | `F1`–`F5`, `M1`–`M5` |
+| `kokoro` | English (US `af_*`, `am_*`; UK `bf_*`, `bm_*`) | `af_heart`, `af_bella`, `af_nova`, `am_michael`, `am_puck`, `bm_george`, `bm_fable`, … |
+| `kitten-nano` | English, the lightest | `Bella`, `Luna`, `Rosie`, `Kiki`, `Jasper`, `Bruno`, `Hugo`, `Leo` |
+
+  Install once with `corte install speech supertonic-3 kokoro kitten-nano` and add the runtimes to
+  the project: `bun add onnxruntime-node phonemizer` (Kokoro and Kitten need `phonemizer`).
+  Supertonic's license asks you to say the voice is machine-generated, in the credits for
+  example, and to impersonate no one.
+- **Captions** come from voice clips (`caption`, `speaker`). Burn them in with
+  `captions: { lingerFrames: 6, draw: Captions.box({ fontSize, fill, speakerFill, family, background, opacity, bottom }) }`,
+  or draw your own with `VideoUI.overlay(Caption, (caption, at) => ({ caption, frame: at.frame }))`,
+  where `caption` is a `Captions.Active` with `text`, `speaker`, `age` and `remaining` frames.
+  `corte captions Film.ts --output film.srt` writes the same cues as SRT or VTT.
+- `Movie.soundtrack({ prepared, output })` writes the mixed sound alone, as a WAV.
+
+## Pixels and 3D
+
+- `Pixels.source(name, { params: Schema, draw: ({ width, height, rgba }, params, inputs) => void })`
+  draws straight RGBA. Declare it in `assets.sources`, show it with
+  `h.pixels.paint(Source.paint(params, { x, y, width, height, resolution, sampling }))`. `draw`
+  must be pure; pass the frame (or seconds) as a param for pixels that move. `prepare` instead of
+  `draw` reads files once. `resolution` (a share of the pixels, such as 0.5) makes a costly
+  source affordable while you iterate, and `sampling: "pixelated"` keeps its pixels square.
+- **A shader over any scene.** A source's `inputs` are the `h.texture` children of its
+  `h.pixels`, each drawn to RGBA first, so a source can bend whatever a shot draws: fold it into a
+  kaleidoscope, swirl it, ripple it, split its colors, sort its pixels, recolor it by brightness.
+  This is how the trip in the corte repository's `examples/turbina` (`shaders.ts`, `look.ts`) works:
+
+```ts
+const Bend = Pixels.source("bend", {
+  params: Schema.Struct({ t: Schema.Finite, swirl: Schema.Finite }),
+  draw: ({ width, height, rgba }, { t, swirl }, inputs) => {
+    const source = inputs.get("in")
+    if (source === undefined) return
+    for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
+      const dx = x - width / 2, dy = y - height / 2
+      const turn = swirl * Math.hypot(dx, dy) / height + t
+      const sx = Math.round(width / 2 + dx * Math.cos(turn) - dy * Math.sin(turn))
+      const sy = Math.round(height / 2 + dx * Math.sin(turn) + dy * Math.cos(turn))
+      if (sx < 0 || sy < 0 || sx >= source.width || sy >= source.height) continue // stays clear: mirror sx, sy to fill
+      const from = (sy * source.width + sx) * 4, to = (y * width + x) * 4
+      for (let c = 0; c < 4; c++) rgba[to + c] = source.rgba[from + c] ?? 0
+    }
+  },
+})
+
+// In a shot: draw the scene into the texture "in", and the source bends it.
+h.pixels.paint(Bend.paint({ t: frame / 30, swirl: 1.5 }, { x: 0, y: 0, width: 1920, height: 1080, resolution: 0.5 })).children(
+  h.texture.paint({ name: "in", width: 960, height: 540 }).children(
+    h.group.transform({ scale: 0.5 }).children(scene),
+  ),
+)
+```
+
+  It runs on the CPU, a pixel at a time: at `resolution: 0.5` a 1080p frame is half a million
+  pixels. Keep the per-pixel work small, and read the texture at the size you drew it.
+- `Space.source(name, { meshes, textures })` is a 3D world drawn on the GPU (native addon,
+  macOS on Apple silicon today). Meshes: `Space.box({ width, height, depth, radius })`,
+  `plane({ width, height, repeat })`, `sphere`, `cylinder`, `lathe({ profile })`,
+  `extrude({ shape, depth })`, `combine(parts)`, `text(text, { font, depth })`,
+  `file(url, { size })` for OBJ, glTF and GLB (skins and animation clips included).
+  Textures: RGBA from code, or `Space.image(url, { sampling })`.
+- Each frame passes a `World`: `camera` (`position`, `target`, `up`, `projection`:
+  `{ kind: "perspective", fov }` or `{ kind: "orthographic", height }`, `focus: { blur }`),
+  `light` (`direction`, `color`, `ambient`, `sky`, `ground`, `shadow: { softness }`), `things`
+  (each `{ mesh, position, rotation, scale, color, texture, material, animation: { clip, time }, shadow }`,
+  or a group with `things`), `lights` (`point`, `spot`), `sky`, `background`, `samples`, `fog`,
+  `occlusion`, `bloom`, `outline`, `rays`.
+- Materials: `{ roughness, metalness, emission, opacity, toon }`: chrome is
+  `{ roughness: 0.15, metalness: 1 }`, glass `{ roughness: 0.05, opacity: 0.2 }`, neon
+  `{ emission: 4 }` with `bloom`, cel shading `{ toon: 3 }` with `outline`.
+- `Space.shutter({ samples, open }, (offset) => worldAt(frame + offset))` is motion blur.
+- `Space.project(camera, box, point)` gives where a 3D point lands in the picture, to pin sharp
+  labels and captions to 3D things. It is `undefined` behind a perspective camera.
+- A 3D world inside `h.layer.resolution(1 / 3).pixelated().filters({ kind: "dither", palette })`
+  is a 1-bit or Game Boy world, with sharp text outside the layer.
+
+## Frames of the film inside the film
+
+Every frame is a function of its number, so any frame can draw any other: call another shot's
+`Part` at another frame. That makes devices that cost a video editor a render pass:
+
+- **A cold open**: the first shot draws a moment from the peak (`peak(h, peakFrom + frame, ctx)`),
+  then the film starts from its beginning. Turbina opens this way.
+- **A recap or a wall of everything**: one frame tiles earlier shots at their best frames, as
+  Cuadro's finale does with every era.
+- **A film within the film**: a screen, a TV or a projection shows another shot, live
+  (`h.texture` on a 3D screen, or a clipped group in 2D); a film's past eras play inside its
+  present (Cuadro's `ctx.film(h, frame)`).
+- **Recursion**: a TV that shows the shot it is in, zooming into itself on a loop.
+
+Pass what the called part needs through `Ctx` (fonts, cues shifted into its own frames), and use
+the template's `startOf(name)` to turn frames of one shot into frames of another.
+
+## The CLI
+
+Run it as `bunx corte <command>` in a project (`bun run corte <command>` inside the corte repo).
+
+| Command | Use it to |
+|---|---|
+| `corte preview Film.ts [--port 3210]` | Serve a live preview that redraws on save. Long-running: start it in the background and give the user the URL |
+| `corte frame Film.ts --at 45 [--scene hook] --output out/f.png` | Render one frame to PNG, then look at it |
+| `corte strip Film.ts [--scene hook] --frames 0,12,30,60 --output out/s.png` | A labeled contact sheet of chosen frames (up to 24), or `--samples 8` evenly spaced: the fastest review of motion |
+| `corte timeline Film.ts [--json]` | Every shot's frame range, every clip at the length it was said, every cue, and warnings (voices that overlap, voices cut short) |
+| `corte inspect Film.ts --at 120 [--json]` | The scene IR of one frame: positions, sizes and text as the renderer sees them |
+| `corte render Film.ts --output out/film.mp4 [--scene hook] [--backend skia-cpu] [--concurrency 4]` | Export `.mp4` (H.264, no alpha), `.mov` (ProRes 4444, alpha), `.webm` (VP9, alpha) or `.gif` |
+| `corte captions Film.ts --output out/film.srt` | Subtitles as SRT or VTT |
+| `corte install speech [models]` | Download speech models once |
+
+`--backend skia-cpu` (macOS ARM64) decodes images once and is faster on image-heavy films; it is
+also what the preview and strips use when passed. A long film renders faster scene by scene in
+parallel (`--scene`), joined with FFmpeg's concat demuxer and one soundtrack from
+`Movie.soundtrack`: see `project.md`.
+
+## Errors you will meet
+
+| Error | Means |
+|---|---|
+| `FrameError` with `InvalidScene` ("Frame N is not a valid scene: …") | A paint field has the wrong shape: a color that isn't `#RRGGBB`, a NaN from a division by zero, path data with something besides commands and numbers. The message names the field |
+| `FrameError` with `OutOfRange` or `OutsideScene` | A frame past the end of the film or of the `--scene`; frames count from 0 |
+| `MissingAsset` | Text names a font key, or an image or video names an id, that `assets` doesn't declare |
+| `SequenceError` with `DuplicateScene`, `TransitionTooLong`, `CueOutsideScene`, `DuplicateCue` | The shot list is invalid; fails in `prepare`, before any frame |
+| `MissingCue` | A shot asked for `at.cue(name)` that nothing declares; the message lists the known names |
+| `SceneTreeError` / `ComponentFailed` | A view threw: which component and what it threw |
+| `SourceFailed` | A pixel source or 3D world failed, or the native 3D renderer isn't installed on this machine |
+| `SpeechError` | A model isn't installed, a voice doesn't exist for that model, or its runtime package is missing |
+| `EncoderError` / `FfmpegFailed` | FFmpeg isn't on `PATH`, or lacks libx264 or libvpx; the end of its log is attached |

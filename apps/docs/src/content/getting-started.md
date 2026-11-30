@@ -74,6 +74,14 @@ corte strip Title.ts --frames 0,15,30,60 --output sheet.png
 Keep `corte preview` open while you work, or run `strip` after every change. A sheet of eight frames tells you more about timing than a full render, in a fraction of the time.
 :::
 
+## With a coding agent
+
+```sh
+corte install skill
+```
+
+`install skill` puts corte's skill in your project, in `.agents/skills/corte` where most coding agents look, linked from `.claude/skills/corte` for Claude Code. Ask the agent for a video ("use the corte skill to make a 30-second sketch about our launch"), and it works like a small studio: writers pitch ideas that a judge checks against the rules of that kind of video, then it writes a timed script, designs the look and the sound, builds each shot, looks at its own frames with `strip`, and renders. It stops for you three times: to pick one of three films, to watch the animatic, and to listen to the result.
+
 ## Where next
 
 - Compositions and sequences: shots, transitions, the global timeline and typed errors.

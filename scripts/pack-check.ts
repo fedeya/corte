@@ -15,6 +15,11 @@ const Manifest = Schema.fromJsonString(Schema.Struct({
 
 class PackError extends Schema.TaggedError<PackError>()("PackError", { message: Schema.String }) {}
 
+// Files a package ships besides its entry points.
+const assets: Record<string, ReadonlyArray<string>> = {
+  "packages/corte/dist": ["./skills/corte/SKILL.md", "./skills/corte/templates/film/Film.ts"],
+}
+
 // The addons only build on their own platform; elsewhere, such as Linux CI, skip their packages.
 const nativeBuilds: Record<string, { readonly file: string; readonly build: string }> = {
   "packages/skia-darwin-arm64": { file: "corte_skia.node", build: "bun run build:skia" },
@@ -33,6 +38,7 @@ const check = Effect.fn("PackCheck.package")(function* (directory: string) {
   const targets = [
     ...Object.values(manifest.exports ?? {}).flatMap((target) => typeof target === "string" ? [target] : Object.values(target)),
     ...Object.values(manifest.bin ?? {}),
+    ...assets[directory] ?? [],
   ].map((target) => path.normalize(target))
   const missing = yield* Effect.filter(targets, (target) => Effect.map(fs.exists(path.join(directory, target)), (exists) => !exists))
   if (missing.length > 0) return yield* new PackError({ message: `${manifest.name}: missing ${missing.join(", ")}. Run bun run build.` })
@@ -47,7 +53,7 @@ const check = Effect.fn("PackCheck.package")(function* (directory: string) {
   const listing = yield* spawner.string(ChildProcess.make("bun", ["pm", "pack", "--dry-run", "--destination", staging], { cwd: directory }))
   const unshipped = targets.filter((target) => !listing.includes(target.replace(/^\.\//, "")))
   if (unshipped.length > 0) return yield* new PackError({ message: `${manifest.name}: the tarball leaves out ${unshipped.join(", ")}` })
-  yield* Console.log(`${manifest.name}: ${targets.length} entry points, all shipped`)
+  yield* Console.log(`${manifest.name}: ${targets.length} entry points and files, all shipped`)
 })
 
 BunRuntime.runMain(Effect.forEach(publishable, check, { discard: true }).pipe(

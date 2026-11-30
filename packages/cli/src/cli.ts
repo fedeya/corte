@@ -13,6 +13,7 @@ import * as Resvg from "@corte/core/Resvg"
 import * as Speech from "@corte/core/Speech"
 import * as Strip from "@corte/core/Strip"
 import * as Preview from "./preview.ts"
+import * as Skill from "./skill.ts"
 
 // Skia brings a native addon; load it only when asked for.
 const skia = Layer.unwrap(Effect.tryPromise({
@@ -398,15 +399,29 @@ const resolves = (name: string) => Effect.try({ try: () => import.meta.resolve(n
   Effect.orElseSucceed(() => false),
 )
 
+// The skill teaches a coding agent to make a film with this version of corte, brief to render.
+const installSkill = Effect.gen(function* () {
+  const path = yield* Path.Path
+  const { shared, claude, linked, replaced } = yield* Skill.install(yield* Skill.source, path.resolve("."))
+  const root = path.resolve(".")
+  yield* Console.log(`${replaced ? "Replaced" : "Installed"} corte's skill in ${path.relative(root, shared)}`)
+  yield* Console.log(`${linked ? "Linked" : "Copied"} it to ${path.relative(root, claude)} for Claude Code`)
+  yield* Console.log(`Ask your agent to "use the corte skill to make a video about …", or type /corte in Claude Code`)
+})
+
 const install = Command.make("install", {
-  what: Argument.Literals("what", ["speech", "hearing"]).pipe(
-    Argument.withDescription(`speech: the voices behind Speech.say; hearing: the ears behind corte listen, ${Speech.hearing.title} (${megabytes(Speech.hearing.size)})`),
+  what: Argument.Literals("what", ["speech", "hearing", "skill"]).pipe(
+    Argument.withDescription(`speech: the voices behind Speech.say; hearing: the ears behind corte listen, ${Speech.hearing.title} (${megabytes(Speech.hearing.size)}); skill: corte's skill for coding agents, in this project`),
   ),
   models: Argument.Literals("model", Speech.Model.literals).pipe(
     Argument.variadic(),
     Argument.withDescription(`Which: ${Speech.models.map((model) => `${model.name} (${megabytes(model.size)})`).join(", ")}. Without one, corte asks`),
   ),
 }, Effect.fn("CLI.install")(function* ({ what, models }) {
+  if (what === "skill") {
+    if (models.length > 0) return yield* new CliError.UserError({ userMessage: "corte install skill takes no models", cause: models })
+    return yield* installSkill
+  }
   const chosen: ReadonlyArray<Speech.Model> = what === "hearing" ? [] : models.length > 0 ? models : yield* askForModels
   const speakers = Speech.models.filter((model) => chosen.includes(model.name))
   for (const model of speakers) {
@@ -423,7 +438,9 @@ const install = Command.make("install", {
   const packages = [...new Set([...speakers.flatMap((model) => model.packages), ...(what === "hearing" ? Speech.hearing.packages : [])])]
   const missing = yield* Effect.filter(packages, (name) => resolves(name).pipe(Effect.map((found) => !found)))
   if (missing.length > 0) yield* Console.log(`It also needs ${missing.join(" and ")} in your project: bun add ${missing.join(" ")}`)
-}, Effect.mapError(userError))).pipe(Command.withDescription("Download optional models once: corte install speech [models], corte install hearing"))
+}, Effect.mapError(userError))).pipe(
+  Command.withDescription("Download optional models once, or add corte's skill for coding agents: corte install speech [models], corte install hearing, corte install skill"),
+)
 
 const decibels = (value: number) => Number.isFinite(value) ? `${value > 0 ? "+" : ""}${value.toFixed(1)}` : value > 0 ? "clear" : "silent"
 

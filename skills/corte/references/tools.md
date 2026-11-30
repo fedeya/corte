@@ -1,0 +1,252 @@
+# Tools and assets
+
+What to use when corte's own primitives aren't enough: Blender for 3D, generators and open
+libraries for pictures, footage, sound and music, transcription to time picture to a recorded
+voice, fonts, palettes, and FFmpeg. Every file a film didn't make goes in `assets/CREDITS.md`
+with its source, author and license.
+
+## Contents
+
+- Make it in corte first
+- 3D: Blender and model libraries
+- Pictures
+- Footage
+- Sound effects and music
+- Voices and word timings
+- Fonts
+- Palettes
+- FFmpeg recipes
+- MCP servers
+
+## Make it in corte first
+
+Shapes, type, gradients, masks, layers with dither and grain, pixel sources, 3D meshes made in
+code (`Space.box`, `lathe`, `extrude`, `combine`, `text`), synthesized sound effects
+(`Sound.*`, `Sound.custom`), a synthesized score and local voices need no files and no licenses,
+and render the same everywhere. A picture made from shapes also animates: its parts move,
+draw on and recolor. Reach for files when the film needs something corte can't draw well: a
+photograph, a real place, a character with a skeleton, a real sound.
+
+Two limits shape every file you bring in:
+
+- **3D** from glTF or GLB brings geometry, vertex colors, UVs, skins and animations, and the
+  material's base color and its first base-color texture when it is embedded PNG or JPEG. Draco
+  or meshopt compression, KTX2 or WebP textures and morph targets don't come through. Deliver
+  one GLB with one texture atlas.
+- **Sound** clips have their length read from WAV or FLAC headers. Convert voices and effects to
+  WAV (`ffmpeg -i in.mp3 -ar 48000 out.wav`) so captions and cues know how long they last.
+
+## 3D: Blender and model libraries
+
+**Blender headless** makes and converts models from a Python script:
+`blender -b --factory-startup -P make.py -- out.glb`. The factory scene starts with a cube, a
+camera and a light: delete them first or they land in the file. Its exports are Y-up and load
+in `Space.file` as they are. Tested with Blender 5.3:
+
+```python
+import sys, bpy
+out = sys.argv[sys.argv.index("--") + 1]
+bpy.ops.object.select_all(action="SELECT")
+bpy.ops.object.delete()
+
+def material(name, rgba):
+    m = bpy.data.materials.new(name)                    # comes with nodes in Blender 5
+    m.node_tree.nodes["Principled BSDF"].inputs["Base Color"].default_value = rgba
+    return m
+
+bpy.ops.mesh.primitive_cylinder_add(vertices=48, radius=0.5, depth=1.0, location=(0, 0, 0.5))
+bpy.context.object.data.materials.append(material("glaze", (0.85, 0.32, 0.22, 1)))
+bpy.ops.object.shade_smooth()
+bpy.ops.export_scene.gltf(filepath=out, export_format="GLB", export_apply=True)
+```
+
+- 3D text: `bpy.ops.object.text_add()`, set `data.body`, `data.font = bpy.data.fonts.load(path)`
+  and `data.extrude`, then `bpy.ops.object.convert(target="MESH")`. (`Space.text` does this in
+  corte directly.)
+- A rig: `bpy.ops.object.armature_add()`, then `parent_set(type="ARMATURE_AUTO")`; keyframed
+  actions export as animation clips that a thing plays with `animation: { clip, time }`.
+- Converting a downloaded model to something corte reads: import it (`import_scene.gltf`,
+  `import_scene.fbx`, `wm.obj_import`), then export a GLB with
+  `export_image_format="JPEG"`. Blender is GPL; what you make with it is yours.
+- Blender MCP servers (`ahujasid/mcp-for-blender`, Blender Lab's `blender_mcp`) let an agent drive
+  a running Blender and look at its viewport. They help for modeling by eye; the script above is
+  enough for most films.
+
+**Model libraries**
+
+| Source | License | Notes |
+|---|---|---|
+| Poly Haven (polyhaven.com) | CC0 | API: `curl -A "<your app>/1.0" https://api.polyhaven.com/files/<asset>`; a unique User-Agent is required; credit is asked. Pack its glTF to one GLB |
+| Kenney (kenney.nl/assets) | CC0 | Low-poly kits, game-ready |
+| Quaternius (quaternius.com) | CC0 | Characters, many rigged and animated |
+| Khronos glTF-Sample-Assets (GitHub) | Per model, in `metadata.json` | The Fox is CC0 with a CC BY rig: credit it |
+| Sketchfab | Per model | Filter `downloadable=true&license=cc0` (or `by`); avoid NC and ND; credit BY models' authors. Downloads need an API token |
+| Smithsonian 3D (3d.si.edu/cc0) | CC0 | Scanned objects from the collections |
+| NASA 3D Resources (GitHub) | Usually not copyrighted | Don't imply endorsement or use NASA logos |
+| Mixamo | Free to use in a film, not to redistribute | Characters and animations; needs an Adobe login, no API, FBX: convert through Blender |
+
+**Generated models** (Meshy, Tripo, Hunyuan3D, TRELLIS, through their APIs or fal): useful for a
+prop the film needs once. Check the plan's terms: free tiers of some services keep the rights or
+require credit. Clean their output into one GLB: `npx @gltf-transform/cli copy in.gltf out.glb`
+packs loose files, and `npx @gltf-transform/cli png in.glb out.glb` converts WebP textures.
+
+## Pictures
+
+**Generators.** Use whatever image generation this environment has: an image tool or MCP server,
+another agent CLI that has one (for example `opencode run "<prompt>"` where opencode is set up
+with an image model), or an API key the user gives you for OpenAI's image models, Google's Gemini
+image models, FLUX on fal or Replicate, Ideogram (best at text inside a picture) or Recraft (vector
+output). Model names and endpoints change every few months: read the provider's current docs
+instead of trusting a remembered one. Then:
+
+- Prompt with the film's tokens: its palette as hex, its era, its materials, the framing, and
+  "no text" unless the text is the point.
+- Ask for the size you'll use (or larger) and a transparent background when it's a cutout.
+- Look at every picture with your own eyes (read the PNG) before it goes in a shot.
+- Record the tool and the prompt in `CREDITS.md`. Generated pictures can carry invisible
+  watermarks; some free tiers keep the rights.
+
+**Tools**
+
+- Cut out a subject: `uvx --from "rembg[cpu,cli]" rembg i -m birefnet-general in.png out.png`
+  (pass `-m birefnet-general`, MIT: the default model is non-commercial).
+- Crop to fill a frame: `magick in.jpg -resize 1920x1080^ -gravity center -extent 1920x1080 out.jpg`.
+- Trace to vectors, to animate as paths: `vtracer --input in.png --output out.svg --preset poster`
+  (`cargo install vtracer-cli`), or `potrace` for one color. corte draws SVG path data (`h.path`),
+  not SVG files: take each path's `d` (after `npx svgo --multipass` has baked its transforms in),
+  or rasterize the SVG to PNG and use `h.image`.
+
+**Open collections**
+
+| Source | License | How |
+|---|---|---|
+| Wikimedia Commons | Per file: prefer public domain, CC0 or CC BY | API with `prop=imageinfo&iiprop=url|extmetadata`; `extmetadata` gives the license and artist |
+| NASA images (images.nasa.gov) | Usually not copyrighted | `https://images-api.nasa.gov/search?q=<query>&media_type=image` |
+| Smithsonian Open Access | CC0 | API key from api.data.gov; search with `media_usage:CC0` |
+| The Met | CC0 where `isPublicDomain` is true | `collectionapi.metmuseum.org/public/collection/v1/search?q=<query>&hasImages=true` |
+| Rijksmuseum | CC0 | `data.rijksmuseum.nl` search; images through IIIF |
+| Library of Congress | Per item: prefer "Free to Use" sets | Add `?fo=json` to a search URL |
+| Unsplash, Pexels | Free, no credit required; no reselling unaltered copies | Pexels has an API with a key |
+
+## Footage
+
+- **Stock**: Pexels (`api.pexels.com/v1/videos/search`, key), Pixabay (`pixabay.com/api/videos/`,
+  key; download, don't hotlink), the Internet Archive and its Prelinger collection
+  (`uvx --from internetarchive ia download <id> --glob="*.mp4"`; each item states its license),
+  NASA (the images API with `media_type=video`).
+- **Generated video** (Google's Veo and Gemini video models, Kling, Runway, and others on fal or
+  Replicate): 3 to 30 second clips, fixed aspect ratios, per-second pricing, faces and text that
+  drift, invisible watermarks. Good for a background or a texture on a screen, risky as the hero.
+  Check the provider's current docs; these change fast.
+- **yt-dlp** downloads from video sites, which usually breaches their terms and grants no rights.
+  Use it only for footage the user owns, public-domain footage, or footage with a license that
+  allows it (check `license` in `--write-info-json`).
+- In corte a clip is `assets.videos` and `h.video` with a `time` in seconds; its sound is a
+  separate audio clip on the same file.
+
+## Sound effects and music
+
+**Effects**
+
+| Source | License | Notes |
+|---|---|---|
+| corte's `Sound.*` | Yours | Synthesized; start here |
+| Freesound | Per sound: filter `license:"Creative Commons 0"` | API with a key; previews are free to fetch, originals need OAuth; credit CC BY sounds |
+| Kenney audio | CC0 | Interface and game sounds |
+| Sonniss GDC bundles | Royalty-free, no credit, no redistribution | Gigabytes of WAV; download by hand |
+| BBC Sound Effects | Personal, educational or research use only | Not for anything published commercially |
+
+**Music**
+
+| Source | License | Notes |
+|---|---|---|
+| A synthesized score | Yours | `templates/film/score.ts`, on the film's own grid |
+| Incompetech (Kevin MacLeod) | CC BY 4.0 | Credit: "Title" Kevin MacLeod (incompetech.com), Licensed under Creative Commons: By Attribution 4.0 |
+| Free Music Archive | Per track; many are NC or ND | Check each one |
+| Pixabay music | Pixabay Content License | No API; download by hand |
+| YouTube Audio Library | For YouTube | Skip it for films that go elsewhere |
+| Stable Audio, ElevenLabs Music | Commercial use on their terms (paid plans) | Generated from a prompt, through their APIs |
+| Suno | Commercial use only on paid plans | No official API |
+| ACE-Step (local) | MIT weights | Runs on Apple silicon |
+| MusicGen | Non-commercial weights | Avoid for published films |
+
+A track you didn't make needs its BPM and first downbeat on the grid (`sound.md`).
+
+**Editing**: `sox in.wav out.wav silence 1 0.1 1% reverse silence 1 0.1 1% reverse` trims
+silence from both ends; `uvx demucs --two-stems=vocals song.mp3` splits a song into vocals and the
+rest (the music's license doesn't change).
+
+## Voices and word timings
+
+- corte's local voices (`Speech.say`: Supertonic, Kokoro, Kitten) come first: free, offline,
+  cached, and their lines are cues.
+- Cloud voices (ElevenLabs, OpenAI's speech models) go behind `Speech.Synthesizer` as a layer of
+  your own, or as WAV files you generate and place as `voice` clips. Their terms require saying
+  the voice is AI and, for commercial use, a paid plan. Piper is local but GPL, with per-voice
+  rights.
+- **A voice the user recorded**: convert it (`ffmpeg -i take.m4a -ar 16000 -ac 1 -c:a pcm_s16le
+  take.wav`), transcribe it with word timestamps, and turn the words the picture must hit into
+  cues on the shot, at `Math.round(seconds * fps)` frames:
+  - `whisper-cli -m ggml-large-v3-turbo.bin -f take.wav -ml 1 -sow -oj` (whisper.cpp,
+    `brew install whisper-cpp`; one word per segment, in JSON);
+  - `mlx_whisper take.wav --model mlx-community/whisper-large-v3-turbo --word-timestamps True -f json`
+    on Apple silicon;
+  - `uvx whisperx take.wav --compute_type int8 --output_format json` for the tightest alignment.
+  Put the recording itself in the film at its full quality (`{ kind: "file" }`, WAV), not the
+  16 kHz copy.
+
+## Fonts
+
+corte needs TTF or OTF files, **static** ones: a variable font draws differently in resvg and in
+Skia, and its measurements don't match what's drawn.
+
+1. Download from the google/fonts repository, which keeps each family under `ofl/<family>/`
+   (`apache/` and `ufl/` for a few) with its license:
+   `curl -L -o Font.ttf "https://raw.githubusercontent.com/google/fonts/main/ofl/<family>/<File>.ttf"`.
+   Most families there are variable (`Family[wght].ttf`); a few still ship `static/` files.
+2. Make a static instance of each weight you need:
+   `uvx --from fonttools fonttools varLib.instancer Font.ttf wght=800 --static -o Font-ExtraBold.ttf`.
+   Axes you don't name are pinned to their defaults; name the others (`opsz=144 SOFT=0`) when the
+   design depends on them.
+3. Keep the `OFL.txt` beside the files. The Open Font License allows any use in a video and asks
+   no credit on screen; its obligations travel with the font files.
+
+Fontsource's npm packages ship only WOFF and WOFF2; convert with
+`uvx --from "fonttools[woff]" fonttools ttLib.woff2 decompress font.woff2`. For pairing, Google
+Fonts' guide (fonts.google.com/knowledge, "pairing typefaces") is a good start; for a film,
+one family is often enough.
+
+## Palettes
+
+- **Lospec** palettes, for dithered and pixel looks: `curl https://lospec.com/palette-list/<slug>.json`
+  gives `{"colors": ["0f380f", …]}`, which become a dither filter's palette:
+  `{ kind: "dither", palette: colors.map((hex) => `#${hex}`) }`. Credit the palette's author.
+- Ramps between two colors, in a perceptual space: `culori` (`interpolate([a, b], "oklch")`,
+  then `formatHex`), or oklch.com to pick by eye.
+
+## FFmpeg recipes
+
+```sh
+# What a file is
+ffprobe -v error -show_entries stream=codec_name,width,height,r_frame_rate:format=duration -of json in.mp4
+# A piece of a clip, re-encoded so the cut is exact
+ffmpeg -ss 1.5 -i in.mp4 -t 2 -c:v libx264 -crf 18 -c:a aac out.mp4
+# Conform a clip to the film: size, aspect, frame rate
+ffmpeg -i in.mp4 -vf "scale=1920:1080:force_original_aspect_ratio=decrease,pad=1920:1080:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=30" -pix_fmt yuv420p out.mp4
+# One frame, or two a second
+ffmpeg -ss 3 -i in.mp4 -frames:v 1 f.png
+ffmpeg -i in.mp4 -vf fps=2 frames/%05d.png
+# A contact sheet of a finished file (one frame every 2 s, 6 across)
+ffmpeg -i film.mp4 -vf "fps=1/2,scale=320:-2,tile=6x5" -frames:v 1 sheet.png
+# Loudness: this skill's script measures and normalizes (sound.md)
+.agents/skills/corte/scripts/loudness.sh film.mp4 film-final.mp4
+# Smaller, for X: a cap on the bitrate, keyframes every 2 s
+ffmpeg -i film.mp4 -c:v libx264 -profile:v high -crf 20 -maxrate 12M -bufsize 24M -pix_fmt yuv420p -g 60 -c:a copy -movflags +faststart film-x.mp4
+```
+
+## MCP servers
+
+If the environment has them, these give an agent tools directly: Blender (`mcp-for-blender`, or
+Blender Lab's `blender_mcp`), fal and Replicate (images, video, 3D, music through many models),
+ElevenLabs (voices, effects, music), Ideogram, Meshy, Hugging Face Spaces. Each needs the user's
+account and key; ask before using a paid one, and say what it will cost when you can.

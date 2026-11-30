@@ -32,6 +32,10 @@ import { spring } from "corte/Animation"
   machine-generated), Kokoro or Kitten (English, Apache-2.0). They run on `onnxruntime-node`, and
   Kokoro and Kitten on `phonemizer` too: optional peers, which only projects that speak install.
 
+With a coding agent: `corte install skill` adds corte's skill to your project (in `.agents/skills`,
+linked for Claude Code). Ask the agent for a video and it runs a writers' room on the idea, writes a
+timed script, designs the look and sound, builds every shot, checks its own frames and renders.
+
 Rendering needs FFmpeg on your `PATH`, with libx264 for MP4 and libvpx for WebM.
 
 MIT licensed.

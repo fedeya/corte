@@ -12,3 +12,5 @@ apps/docs/src/generated/
 .claude/worktrees/
 packages/space-darwin-arm64/corte_space.node
 packages/space-native/target/
+# Your taste, which corte's skill writes for you: yours, not the repo's.
+/examples/taste.md

@@ -16,6 +16,7 @@ order: 7
 | `corte inspect` | Prints the scene IR of a frame |
 | `corte captions` | Writes the captions as SRT or VTT |
 | `corte listen` | Measures the mix: its loudness, how far each voice stands over the music, and, with a model that hears, the words |
+| `corte install` | Downloads speech models once (`speech`), the model behind `corte listen` (`hearing`), or adds corte's skill for coding agents to the project (`skill`) |
 
 `render` builds and rasterizes one frame per core at a time. `--concurrency` changes that; frames still reach FFmpeg in order, and the output is identical to a render one frame at a time. `--backend skia-cpu` picks Skia for `render`, `frame`, `strip` and `preview` alike.
 
