@@ -14,7 +14,7 @@ A frame is a tree of a few primitives. You build it with the Effect UI vocabular
 | `h.stack` | Children laid out one after another, without measuring: see Text and layout |
 | `h.layer` | A group drawn to pixels of its own first: at a lower `.resolution`, scaled back up `.pixelated()` |
 | `h.mask` | Inside a group: shows the group's other children only where it draws |
-| `h.rect` | A rectangle, with rounded corners, a fill and an optional stroke |
+| `h.rect` | A rectangle, with rounded corners, filled, stroked or both |
 | `h.ellipse` | An ellipse or a circle |
 | `h.path` | SVG path data, filled or stroked |
 | `h.label` | Text, with `h.span` for styled stretches |
@@ -57,6 +57,12 @@ Stops are an array, so a loop can make them; a gradient needs one at least. A ra
 
 ```ts
 stops: Array.from({ length: 7 }, (_, index) => ({ offset: index / 6, color: `hsl(${index * 60 + frame} 100% 55%)` }))
+```
+
+A rect, an ellipse or a path without a `fill` draws only its stroke, such as a rubber stamp's frame:
+
+```ts
+h.rect.paint({ x: 1180, y: 640, width: 520, height: 220, radius: 18, stroke: { color: "#D9343A", width: 10 } })
 ```
 
 A stroke has a color, a width, and optionally its `cap`, `join` and a `dash` pattern. A single dash as long as the path, offset by what isn't drawn yet, draws a line on:

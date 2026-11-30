@@ -140,7 +140,8 @@ export const RectPaint = Schema.Struct({
   height: Length,
   /** Corner radius. Defaults to square corners. */
   radius: Schema.optionalKey(Length),
-  fill: Fill,
+  /** Without one, only the stroke draws: a frame, an outline. */
+  fill: Schema.optionalKey(Fill),
   stroke: Schema.optionalKey(Stroke),
   opacity: Schema.optionalKey(Unit),
 })
@@ -151,6 +152,7 @@ export const EllipsePaint = Schema.Struct({
   cy: Schema.Finite,
   rx: Length,
   ry: Length,
+  /** Without one, only the stroke draws: a ring. */
   fill: Schema.optionalKey(Fill),
   stroke: Schema.optionalKey(Stroke),
   opacity: Schema.optionalKey(Unit),
@@ -162,6 +164,7 @@ export const PathData = Schema.NonEmptyString.check(Schema.isPattern(/^[MmLlHhVv
 
 export const PathPaint = Schema.Struct({
   d: PathData,
+  /** Without one, only the stroke draws: a line. */
   fill: Schema.optionalKey(Fill),
   stroke: Schema.optionalKey(Stroke),
   opacity: Schema.optionalKey(Unit),

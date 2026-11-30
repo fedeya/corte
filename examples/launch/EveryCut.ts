@@ -1,5 +1,5 @@
 import { Schema } from "effect"
-import { Animation, Audio, Captions, Composition, Pixels, Sequence, Space, Speech, Video, VideoUI } from "corte"
+import { Animation, Audio, Captions, Composition, Pixels, Scene, Sequence, Space, Speech, Video, VideoUI } from "corte"
 
 /** The moments a bit keeps time with, in its scene's frames, by name. */
 type Moments = (name: string) => Audio.Cue
@@ -279,7 +279,7 @@ const effects = (h: Video.H, at: number, cue: Moments): Video.Content => {
   const lifted = shadow > 0.01 ? h.group.shadow({ x: 0, y: 46 * shadow, blur: 54 * shadow, color: "#000000", opacity: 0.65 * shadow }) : h.group
   const sparkle = (x: number, y: number, size: number, delay: number) =>
     h.path.paint({ d: star(x, y, size * back((at - delay) / 8)), fill: white, opacity: clamp((at - delay) / 3) })
-  const button = (fill: Parameters<typeof h.rect.paint>[0]["fill"]) => h.rect.paint({ ...card, fill })
+  const button = (fill: Scene.Fill) => h.rect.paint({ ...card, fill })
   const rainbow = h.rect.paint({
     ...card,
     fill: { kind: "linear", from: { x: card.x, y: card.y }, to: { x: card.x + card.width, y: card.y + card.height }, stops: [
