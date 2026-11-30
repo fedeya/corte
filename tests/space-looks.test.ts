@@ -226,3 +226,44 @@ it.effect("draws a pixels node's inputs before its source, and hands them over b
     expect([pixels[(10 * 40 + 5) * 4], pixels[(10 * 40 + 5) * 4 + 2]]).toEqual([255, 0])
     expect([pixels[(10 * 40 + 35) * 4], pixels[(10 * 40 + 35) * 4 + 2]]).toEqual([0, 255])
   }).pipe(Effect.provide(BunServices.layer)))
+
+it.effect.skipIf(!spaceBuild)("unlit: shows its color as it is, in the dark, by a lamp or crowded, and glows on top", () =>
+  Effect.gen(function* () {
+    const world = (material: Space.Material, extra: Partial<Space.World> = {}): Space.World => ({
+      camera: front,
+      light: { direction: [1, 0, 0.1], ambient: 0 },
+      background: "#000000",
+      things: [
+        { mesh: "card", color: "#FF8040", scale: 2, material },
+        // Standing on the card's right, close enough to crowd it.
+        { mesh: "cube", color: "#FFFFFF", position: [0.9, 0, 0.45], scale: 0.8 },
+      ],
+      ...extra,
+    })
+    const lit = yield* drawn(world({}))
+    const flat = yield* drawn(world({ unlit: true }))
+    const crowded = yield* drawn(world({ unlit: true }, {
+      occlusion: { radius: 1, strength: 1 },
+      lights: [{ kind: "point", position: [0, 0, 1], color: "#00FF00", intensity: 4, range: 5 }],
+    }))
+    const glowing = yield* drawn(world({ unlit: true, emission: 1 }))
+    expect(lit.brightness(30, 50)).toBeLessThan(200)
+    expect(flat.at(30, 50).slice(0, 3)).toEqual([255, 128, 64])
+    expect(crowded.at(30, 50).slice(0, 3)).toEqual([255, 128, 64])
+    // Right beside the cube, where occlusion would darken a lit card.
+    expect(crowded.at(64, 50).slice(0, 3)).toEqual([255, 128, 64])
+    const [, green = 0, blue = 0] = glowing.at(30, 50)
+    expect([green, blue]).toEqual([255, 128])
+  }).pipe(Effect.provide(BunServices.layer)))
+
+it("places a thing's own points in the world, through its groups, as the source does", () => {
+  const group: Space.Group = { position: [10, 0, 0], rotation: [0, 90, 0], things: [] }
+  const thing: Space.Thing = { mesh: "cube", color: "#FFFFFF", position: [0, 1, 0], scale: 2 }
+  const toWorld = Space.placement([group, thing])
+  // (1, 0, 0) is scaled to 2, lifted to y 1, then turned a quarter round y to -z, then moved 10 along x.
+  const [x, y, z] = toWorld([1, 0, 0])
+  expect(x).toBeCloseTo(10)
+  expect(y).toBeCloseTo(1)
+  expect(z).toBeCloseTo(-2)
+  expect(Space.placement([])([1, 2, 3])).toEqual([1, 2, 3])
+})

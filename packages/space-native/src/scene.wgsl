@@ -32,6 +32,7 @@ struct Lit {
   @location(4) depth: f32,
   @location(5) material: vec4<f32>,
   @location(6) shiny: f32,
+  @location(7) unlit: f32,
 }
 
 @vertex
@@ -46,6 +47,7 @@ fn vs_scene(vertex: Vertex, instance: Instance) -> Lit {
   out.depth = (frame.view * vec4<f32>(placed.position, 1.0)).z;
   out.material = instance.material;
   out.shiny = instance.extra.z;
+  out.unlit = instance.extra.w;
   return out;
 }
 
@@ -148,6 +150,15 @@ fn shade(in: Lit, front: bool) -> Shaded {
     normal = -normal;
   }
   let albedo = texel.rgb * in.color.rgb;
+  if (in.unlit > 0.5) {
+    // As it is, whatever the light, and glowing on top if it glows.
+    var flat: Shaded;
+    flat.normal = normal;
+    flat.fresnel = 0.0;
+    flat.reflected = vec3<f32>(0.0);
+    flat.color = albedo * (1.0 + in.material.z);
+    return flat;
+  }
   let roughness = clamp(in.material.x, 0.02, 1.0);
   let metalness = in.material.y;
   let bands = in.material.w;
@@ -224,7 +235,8 @@ fn fs_scene(in: Lit, @builtin(front_facing) front: bool) -> Samples {
   let shaded = shade(in, front);
   var out: Samples;
   out.color = vec4<f32>(shaded.color, 1.0);
-  out.normal = vec4<f32>((frame.view * vec4<f32>(shaded.normal, 0.0)).xyz, 1.0);
+  // 1 where something is drawn, 2 where it's unlit, which nothing darkens.
+  out.normal = vec4<f32>((frame.view * vec4<f32>(shaded.normal, 0.0)).xyz, select(1.0, 2.0, in.unlit > 0.5));
   out.depth = in.depth;
   return out;
 }

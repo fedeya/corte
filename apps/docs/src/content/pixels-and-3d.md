@@ -114,6 +114,7 @@ Without a `material`, a thing is matte, as chalk or clay. With one, it shines: t
 { mesh: "ball", color: "#BFE6FF", material: { roughness: 0.05, opacity: 0.2 } }   // glass
 { mesh: "bar", color: "#4AF2FF", material: { emission: 4 } }                       // neon
 { mesh: "fox", color: "#FFFFFF", material: { toon: 3 } }                           // cel shading
+{ mesh: "screen", color: "#FFFFFF", texture: "show", material: { unlit: true } }   // a screen, as it is
 ```
 
 | Field | Says |
@@ -123,6 +124,7 @@ Without a `material`, a thing is matte, as chalk or clay. With one, it shines: t
 | `emission` | How much it glows in its own color, lit or not; above 1 it blooms, with `bloom` |
 | `opacity` | Below 1 it's glass: drawn over what's behind it, farthest first, and more opaque at a glancing angle, as glass and water are. A clear thing casts no shadow unless it says so |
 | `toon` | Light in this many bands instead of smoothly, with hard highlights; with `outline`, a drawn look |
+| `unlit` | Shows its color and texture as they are, whatever the light: no sun, lamps, shading, reflections or darker corners, though fog still veils it. A screen that shows a scene pixel for pixel, a sign, a sprite. `emission` makes it glow on top |
 
 ## Lamps and the sky
 
@@ -245,3 +247,11 @@ if (top !== undefined) h.label.paint({ x: top.x, y: top.y, fontSize: 28, fill: "
 ```
 
 A point behind a perspective camera has no place in the picture, so it's `undefined`.
+
+A point of a thing's own mesh gets into the world the way the source puts it there: `Space.placement` takes the groups round the thing and the thing itself, outermost first, and returns a function from the mesh's points to the world's. With `Space.fit`, which sizes a mesh as `Space.file` does, a model's own vertices land exactly on it, to draw its triangles over it, or a label on its nose:
+
+```ts
+const mesh = Space.fit(yield* Space.obj(text), { size: 1.75 })
+const toWorld = Space.placement([herd, cow])
+const nose = Space.project(camera, box, toWorld([0, 1.1, -0.8]))
+```

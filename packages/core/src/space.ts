@@ -1107,6 +1107,12 @@ export const Material = Schema.Struct({
   opacity: Schema.optionalKey(Share),
   /** Toon shading: light in this many bands instead of smoothly, and hard highlights. */
   toon: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 8 }))),
+  /**
+   * Shows its color and texture as they are, whatever the light: no sun, lamps, shading,
+   * reflections or darker corners, though fog still veils it with distance. A screen showing a
+   * scene, a sign, a sprite, a backdrop. `emission` still makes it glow on top.
+   */
+  unlit: Schema.optionalKey(Schema.Boolean),
 })
 export type Material = typeof Material.Type
 
@@ -1256,6 +1262,35 @@ export const shutter = ({ samples = 8, open = 0.5 }: { readonly samples?: number
   const count = Math.max(1, Math.round(samples))
   const at = (index: number) => world(open * ((index + 0.5) / count - 0.5))
   return { exposures: [at(0), ...Array.from({ length: count - 1 }, (_, index) => at(index + 1))] }
+}
+
+/** Where something is in its group: moved, turned and sized, as a thing or a group is. */
+export interface Placement {
+  readonly position?: Vec3
+  /** Turns in degrees around x, then y, then z. */
+  readonly rotation?: Vec3
+  readonly scale?: number | Vec3
+}
+
+/**
+ * Where a thing's own points land in the world, placed as the source places it: by the thing,
+ * then by each group round it. `placements` go from the outermost group in to the thing, as the
+ * world nests them; pass the things and groups themselves. Points of a mesh in, points of the
+ * world out, to project or to measure: lines drawn over a model's edges, a label on its nose.
+ *
+ * ```ts
+ * const toWorld = Space.placement([herd, cow])
+ * const nose = Space.project(camera, box, toWorld([0, 1.1, -0.8]))
+ * ```
+ */
+export const placement = (placements: ReadonlyArray<Placement>): (point: Vec3) => Vec3 => {
+  const matrix = placements.reduce<M.Affine>((outer, inner) => M.compose(outer, M.affine(inner)), M.identity)
+  const m = (index: number) => matrix[index] ?? 0
+  return ([x, y, z]) => [
+    m(0) * x + m(1) * y + m(2) * z + m(3),
+    m(4) * x + m(5) * y + m(6) * z + m(7),
+    m(8) * x + m(9) * y + m(10) * z + m(11),
+  ]
 }
 
 /**
