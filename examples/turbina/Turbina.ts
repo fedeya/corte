@@ -57,8 +57,8 @@ export default Sequence.make({
     return {
       duckMusic: true,
       clips: [
-        { source: { kind: "wav", bytes: wav(music, scale) }, role: "music", gain: 0.85 },
-        { source: { kind: "wav", bytes: wav(effects, scale) }, gain: 0.95 },
+        { source: { kind: "wav", bytes: wav(music, scale) }, role: "music", gain: 0.4 },
+        { source: { kind: "wav", bytes: wav(effects, scale) }, gain: 0.6 },
       ],
     }
   }),
