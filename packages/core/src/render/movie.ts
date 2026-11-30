@@ -203,18 +203,93 @@ export class Encoder extends Context.Service<Encoder, {
   }))
 }
 
+/** A stretch of frames: `durationInFrames` of them from `startFrame`. */
+export interface Span {
+  readonly startFrame: number
+  readonly durationInFrames: number
+}
+
+/**
+ * The frames a render or a soundtrack covers, in the composition's own: a scene's, a span of the
+ * composition's or of that scene's, or all of them (`undefined`). A span that runs outside fails
+ * with the frame that's out of range.
+ */
+export const select = Effect.fnUntraced(function* <E>(prepared: Composition.Prepared<E>, { scene, span }: {
+  readonly scene?: string | undefined
+  readonly span?: Span | undefined
+}) {
+  const named = scene === undefined ? undefined : yield* Composition.findScene(prepared.scenes, scene)
+  if (span === undefined) return named
+  const base = named ?? { startFrame: Composition.FrameIndex.make(0), durationInFrames: prepared.video.durationInFrames }
+  const outside = span.startFrame < 0 || !Number.isInteger(span.startFrame) ? span.startFrame
+    : span.durationInFrames < 1 || !Number.isInteger(span.durationInFrames) ? span.startFrame
+    : span.startFrame + span.durationInFrames > base.durationInFrames ? span.startFrame + span.durationInFrames - 1
+    : undefined
+  if (outside !== undefined) {
+    return yield* new Composition.FrameError({ reason: new Composition.OutOfRange({ frame: outside, durationInFrames: base.durationInFrames }) })
+  }
+  return { startFrame: Composition.FrameIndex.make(base.startFrame + span.startFrame), durationInFrames: span.durationInFrames }
+})
+
+/**
+ * Movies rendered from consecutive parts of one composition, joined end to end without encoding
+ * the picture again, with `soundtrack`, a WAV such as `soundtrack` writes, laid under them. It's how
+ * `corte render --processes` puts together what its processes render. MP4, MOV and WebM; a GIF's
+ * palette comes from all of its frames, so it renders in one piece.
+ */
+export const join = Effect.fn("Movie.join")(function* ({ parts, output, soundtrack: sound, title }: {
+  readonly parts: readonly [string, ...Array<string>]
+  readonly output: string
+  readonly soundtrack?: string | undefined
+  readonly title?: string | undefined
+}) {
+  const format = formatOf(output)
+  if (format === undefined || format === "gif") return yield* encoderError(new UnsupportedFormat({ output }))
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
+  const fs = yield* FileSystem.FileSystem
+  const path = yield* Path.Path
+  return yield* Output.publish(output, Effect.fnUntraced(function* (temporary) {
+    const directory = yield* fs.makeTempDirectoryScoped({ prefix: "corte-join-" })
+    const list = path.join(directory, "parts.txt")
+    // The concat demuxer's own quoting: a quote inside a path closes, escapes and reopens.
+    yield* fs.writeFileString(list, parts.map((part) => `file '${path.resolve(part).replaceAll("'", "'\\''")}'\n`).join(""))
+    const audio = sound === undefined ? ["-an"]
+      : ["-map", "1:a:0", ...(format === "webm" ? ["-c:a", "libopus", "-b:a", "160k"] : ["-c:a", "aac", "-b:a", "192k"])]
+    const command = ChildProcess.make("ffmpeg", [
+      "-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-f", "concat", "-safe", "0", "-i", list,
+      ...(sound === undefined ? [] : ["-i", path.resolve(sound)]),
+      "-map", "0:v:0", "-c:v", "copy", ...audio,
+      ...(format === "mp4" ? ["-movflags", "+faststart"] : []),
+      ...(title === undefined ? [] : ["-metadata", `title=${title}`]),
+      "-f", format, temporary,
+    ], { stdout: "ignore" })
+    const child = yield* spawner.spawn(command).pipe(Effect.mapError((cause) => encoderError(new FfmpegUnavailable({ cause }))))
+    const [code, stderr] = yield* Effect.all([
+      child.exitCode.pipe(Effect.mapError((cause) => encoderError(new FfmpegUnavailable({ cause })))),
+      child.stderr.pipe(Stream.decodeText(), Stream.runFold(() => "", (tail, part) => (tail + part).slice(-8192)), Effect.orElseSucceed(() => "")),
+    ], { concurrency: 2 })
+    if (code !== 0) return yield* encoderError(new FfmpegFailed({ exitCode: code, log: stderr.trim().split("\n").slice(-8).join("\n") }))
+  }, Effect.scoped))
+})
+
 /** The composition's mixed soundtrack as a 48 kHz WAV, as its movie would carry it; nothing when it has no audio. */
-export const soundtrack = Effect.fn("Movie.soundtrack")(function* <E>({ prepared, output }: {
+export const soundtrack = Effect.fn("Movie.soundtrack")(function* <E>({ prepared, output, scene, span }: {
   readonly prepared: Composition.Prepared<E>
   readonly output: string
+  /** Only the sound under this scene, or under these frames of it, as a movie of them would carry it. */
+  readonly scene?: string
+  readonly span?: Span
 }) {
+  const segment = yield* select(prepared, { scene, span })
   const audio = yield* prepared.audio
   if (audio === undefined || audio.clips.length === 0) return false
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
   return yield* Output.publish(output, Effect.fnUntraced(function* (temporary) {
     const path = yield* Path.Path
     const { inputs, output: mix } = yield* Audio.ffmpegArgs({
-      audio, video: prepared.video, directory: path.dirname(temporary), codec: "pcm",
+      audio, directory: path.dirname(temporary), codec: "pcm",
+      video: segment === undefined ? prepared.video : { ...prepared.video, durationInFrames: segment.durationInFrames },
+      window: segment === undefined ? undefined : { startFrame: segment.startFrame, totalFrames: prepared.video.durationInFrames },
     })
     // The mix numbers its clips from input 1, after the picture; a silent source stands in for it.
     const command = ChildProcess.make("ffmpeg", [
@@ -238,12 +313,16 @@ export const defaultConcurrency = Effect.sync(() =>
   Math.max(1, Math.min(16, globalThis.navigator?.hardwareConcurrency ?? 4)))
 
 export const render = Effect.fn("Movie.render")(function* <E>({
-  prepared, output, onProgress, title, scene, concurrency,
+  prepared, output, onProgress, title, scene, span, audio: withAudio = true, concurrency,
 }: {
   readonly prepared: Composition.Prepared<E>
   readonly output: string
   readonly title?: string
   readonly scene?: string
+  /** Only these frames: of the composition, or of `scene` when one is named. */
+  readonly span?: Span
+  /** `false` leaves the sound out, for parts whose soundtrack is laid under them when they're joined. */
+  readonly audio?: boolean
   /** Frames in flight at once; one per core by default. */
   readonly concurrency?: number
   readonly onProgress: (completed: number, total: number) => Effect.Effect<void>
@@ -253,10 +332,10 @@ export const render = Effect.fn("Movie.render")(function* <E>({
   const parallel = yield* decodeConcurrency(concurrency ?? (yield* defaultConcurrency))
   const format = formatOf(output)
   if (format === undefined) return yield* encoderError(new UnsupportedFormat({ output }))
+  const segment = yield* select(prepared, { scene, span })
   const canvas = yield* rasterizer.prepare(prepared.assets)
-  const audio = yield* prepared.audio
+  const audio = withAudio ? yield* prepared.audio : undefined
   const { video: fullVideo, sceneAt } = prepared
-  const segment = scene === undefined ? undefined : yield* Composition.findScene(prepared.scenes, scene)
   const video = segment === undefined ? fullVideo : { ...fullVideo, durationInFrames: segment.durationInFrames }
   const startFrame = segment?.startFrame ?? 0
   const background = transparent(format) ? {} : { background: "#000000" }
