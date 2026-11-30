@@ -1,0 +1,33 @@
+import { Animation, Captions, Composition, Video } from "corte"
+import { Schema } from "effect"
+import { cream, ink } from "./look.ts"
+import { shots } from "./score.ts"
+
+// Subtitles as a documentary sets them: plain, low, and quiet. While Spot is tripping they shake
+// and shimmer with her; the fox's line comes with its translation.
+
+const tripping = (frame: number) => frame >= shots.efecto.from && frame < shots.bajon.from
+
+export const Caption = Video.view({
+  name: "Caption",
+  props: Schema.Struct({ caption: Captions.Active, frame: Composition.FrameIndex }),
+  view: (h, { caption, frame }) => {
+    const enter = Animation.progress(caption.age, 0, 6, "easeOut")
+    const leave = Animation.progress(caption.remaining, 0, 6)
+    const [line = caption.text, translation] = caption.text.split("\n")
+    const wild = tripping(frame)
+    const wobble = wild ? 3 * Math.sin(frame / 3) : 0
+    const glow = wild ? `hsl(${frame * 9} 100% 55%)` : ink
+    return h.group.opacity(Math.min(enter, leave)).translateBy({ x: 0, y: 8 * (1 - enter) }).children(
+      h.group.transform({ rotation: wobble * 0.3, origin: { x: 960, y: 990 } })
+        .shadow({ x: wild ? 4 : 0, y: wild ? 4 : 2, blur: wild ? 0 : 12, color: glow, opacity: wild ? 1 : 0.85 }).children(
+          translation === undefined
+            ? h.label.paint({ x: 960, y: 1010, fontSize: 46, fill: cream, anchor: "middle", baseline: "last", maxWidth: 1500 }).children(line)
+            : h.group(
+              h.label.paint({ x: 960, y: 958, fontSize: 52, fill: cream, anchor: "middle" }).children(line),
+              h.label.paint({ x: 960, y: 1012, fontSize: 38, fill: "#E9DCC8", anchor: "middle", family: "CrimsonItalic" }).children(translation),
+            ),
+        ),
+    )
+  },
+})

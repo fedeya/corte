@@ -1,0 +1,84 @@
+import { Composition, Sequence, Video, VideoUI } from "corte"
+import { Effect, Schema } from "effect"
+import { Cubo, loadSpot, Pampas, Spot, spotProps } from "./act1.ts"
+import { bajon, fin } from "./act3.ts"
+import { fractal } from "./fractal.ts"
+import { turbina } from "./peak.ts"
+import { fps, height, shots, avanceFrom, width } from "./score.ts"
+import { Fractal, Viaje } from "./shaders.ts"
+import { tele } from "./tele.ts"
+import { bit, efecto, manada, muuu } from "./trip.ts"
+import { lines } from "./voices.ts"
+import { Caption } from "./captions.ts"
+import { compose, level, wav } from "./music.ts"
+import { Pampa } from "./world.ts"
+
+// TURBINA. A nature documentary about Spot, the most famous cow in computer graphics, who lives
+// on the Argentine pampa, and the morning she ate a missing texture.
+//
+// Its trip is drawn in TypeScript, a pixel at a time, so it renders fastest in several processes:
+//   corte render examples/turbina/Turbina.ts --output turbina.mp4 --backend skia-cpu --processes 4
+
+const font = (file: string) => new URL(`./assets/fonts/${file}`, import.meta.url)
+
+export const assets = {
+  fonts: {
+    Inter: font("Inter-SemiBold.otf"),
+    Bungee: font("Bungee-Regular.ttf"),
+    Monoton: font("Monoton-Regular.ttf"),
+    Shrikhand: font("Shrikhand-Regular.ttf"),
+    Mono: font("SpaceMono-Regular.ttf"),
+    CrimsonItalic: font("CrimsonText-Italic.ttf"),
+    CrimsonBold: font("CrimsonText-SemiBold.ttf"),
+  },
+  defaultFont: "Inter",
+  images: { spot: new URL("./assets/spot/spot_texture.png", import.meta.url) },
+  sources: [Pampa, Viaje, Fractal],
+}
+
+const length = (name: keyof typeof shots) => shots[name].to - shots[name].from
+/** A shot's length and what's said in it. */
+const shot = (name: keyof typeof shots) => ({ name, durationInFrames: length(name), clips: lines[name] ?? [] })
+
+/** A shot drawn by a function of its own frame. */
+const drawn = <const Name extends string>(name: Name, draw: (h: Video.H, frame: number) => Video.Content) =>
+  VideoUI.shot(Video.view({
+    name,
+    props: Schema.Struct({ frame: Composition.FrameIndex }),
+    view: (h, { frame }) => draw(h, frame),
+  }), (frame) => ({ frame }))
+
+export default Sequence.make({
+  format: { width, height, fps },
+  assets,
+  audio: Effect.sync(() => {
+    const { music, effects } = compose()
+    const scale = level([music, effects])
+    return {
+      duckMusic: true,
+      clips: [
+        { source: { kind: "wav", bytes: wav(music, scale) }, role: "music", gain: 0.85 },
+        { source: { kind: "wav", bytes: wav(effects, scale) }, gain: 0.95 },
+      ],
+    }
+  }),
+  captions: { lingerFrames: 10, draw: VideoUI.overlay(Caption, (caption, at) => ({ caption, frame: at.frame })) },
+  scenes: [
+    { ...shot("avance"), render: drawn("Avance", (h, frame) => turbina(h, avanceFrom + frame)) },
+    { ...shot("pampa"), render: VideoUI.shot(Pampas, (frame) => ({ frame })) },
+    {
+      ...shot("spot"),
+      prepare: () => loadSpot.pipe(Effect.map((mesh) => VideoUI.shot(Spot, spotProps(mesh))), Effect.orDie),
+    },
+    { ...shot("cubo"), render: VideoUI.shot(Cubo, (frame) => ({ frame })) },
+    { ...shot("efecto"), render: drawn("Efecto", efecto) },
+    { ...shot("bit"), render: drawn("Bit", bit) },
+    { ...shot("manada"), render: drawn("Manada", manada) },
+    { ...shot("muuu"), render: drawn("Muuu", muuu) },
+    { ...shot("tele"), render: drawn("Tele", tele) },
+    { ...shot("fractal"), render: drawn("Fractal", fractal) },
+    { ...shot("turbina"), render: drawn("Turbina", turbina) },
+    { ...shot("bajon"), render: drawn("Bajon", bajon) },
+    { ...shot("fin"), render: drawn("Fin", fin) },
+  ],
+})

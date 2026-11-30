@@ -1,0 +1,139 @@
+import { Animation, type Space, type Video } from "corte"
+import { landscape, missing } from "./act1.ts"
+import { cream, frameBox, ink, magenta, pampa, vignette } from "./look.ts"
+import { beatAt, pulse, shots, titleAt } from "./score.ts"
+import { skin, type Eyes } from "./skin.ts"
+import { air, cow, dusk, type Entry, heading, type Vec3 } from "./world.ts"
+
+// Act three: the comedown. Dusk, the same spot, the same cow. A fox comes to ask. And then the
+// fox finds something in the grass.
+
+const perspective = (fov: number) => ({ kind: "perspective", fov }) as const
+const lerp = (a: number, b: number, t: number) => a + (b - a) * t
+const lerp3 = (a: Vec3, b: Vec3, t: number): Vec3 => [lerp(a[0], b[0], t), lerp(a[1], b[1], t), lerp(a[2], b[2], t)]
+
+const spotHeading = heading([0, 0, 0], [-3, 0, 1.2])
+const enter: Vec3 = [4.6, 0, 3.4]
+const stop: Vec3 = [1.35, 0, 1.25]
+/** The fox is modelled facing -z, as Spot is. */
+const foxFacing = (from: Vec3, to: Vec3) => heading(from, to)
+
+const foxAt = (frame: number): Space.Thing => {
+  const walk = Animation.progress(frame, 120, 110, "easeOut")
+  const walking = frame >= 120 && frame < 226
+  const position = lerp3(enter, stop, walk)
+  const look = frame < 226 ? foxFacing(enter, stop) : lerp(foxFacing(enter, stop), foxFacing(stop, [0, 0, 0]), Animation.progress(frame, 226, 14, "easeInOut"))
+  return {
+    mesh: "fox",
+    position,
+    rotation: [0, look, 0],
+    color: "#FFFFFF",
+    animation: walking ? { clip: "Walk", time: frame / 30 } : { clip: "Survey", time: Math.max(0, frame - 226) / 30 },
+  }
+}
+
+/** When the narrator says "Mostly", and her eyes give her away. */
+const mostly = 516
+
+const blink = (frame: number, at: ReadonlyArray<number>): boolean => at.some((start) => frame >= start && frame < start + 5)
+
+export const bajon = (h: Video.H, frame: number): Video.Content => {
+  const eyes: Eyes = frame >= mostly && frame < mostly + 20 ? "checker" : blink(frame, [180, 318, 420, mostly + 20]) ? "closed" : "plain"
+  const fox = foxAt(frame)
+  let camera: Space.Camera
+  if (frame < 125) {
+    const t = frame / 125
+    camera = { position: lerp3([-7, 1.4, 6.5], [-6.2, 1.35, 5.6], t), target: [0.5, 0.9, -0.3], projection: perspective(38) }
+  } else if (frame < 235) {
+    const t = (frame - 125) / 110
+    camera = { position: lerp3([-2.6, 1.0, 6.4], [-2.2, 0.95, 5.8], t), target: lerp3([1.8, 0.6, 1.6], [0.8, 0.6, 0.8], t), projection: perspective(36) }
+  } else if (frame < 300) {
+    camera = { position: [-1.6, 0.55, 3.4], target: [0.6, 0.62, 0.7], projection: perspective(34), focus: { blur: 0.015 } }
+  } else if (frame < 335) {
+    camera = { position: [-1.9, 1.15, 1.6], target: [-0.2, 1.05, 0.25], projection: perspective(30) }
+  } else if (frame < mostly - 4) {
+    const t = (frame - 335) / (mostly - 339)
+    camera = { position: lerp3([-3.6, 1.2, 3.4], [-2.9, 1.15, 2.7], t), target: [0.2, 0.8, 0.3], projection: perspective(32) }
+  } else {
+    camera = { position: [-1.9, 1.4, 0.78], target: [-0.62, 1.36, 0.27], projection: perspective(16) }
+  }
+  const world = air(dusk, camera, landscape(frame + 3366, [
+    cow({ position: [0, 0, 0], heading: spotHeading, texture: "skin", graze: frame > 335 && frame < mostly - 4 ? 4 + 2 * Math.sin(frame / 10) : 0 }),
+    fox,
+  ], { spin: frame * 1.2, clear: [[stop[0], stop[2], 1.6], [3, 2.3, 1.2]] }), {
+    rays: { strength: 0.5 },
+    lights: [{ kind: "point", position: [-3, 2.2, 3.5], color: "#FFB88A", intensity: 1.6, range: 9 }],
+  })
+  return h.group(
+    pampa(h, world, [skin(h, { frame, eyes })]),
+    vignette(h, 0.5),
+    h.rect.paint({ ...frameBox, fill: "#FFFFFF", opacity: 1 - Animation.progress(frame, 0, 40, "easeOut") }),
+  )
+}
+
+// ---------------------------------------------------------------------------------------------
+// And then the fox.
+
+const cubeNearFox: Vec3 = [2.05, 0.2, 2.1]
+const lunge = 82
+
+export const finOutro = (h: Video.H, frame: number): Video.Content => {
+  const look = Animation.progress(frame, 8, 20, "easeInOut")
+  const pounce = Animation.progress(frame, lunge, 12, "easeIn")
+  const position = lerp3(stop, [cubeNearFox[0] - 0.25, 0, cubeNearFox[2] - 0.25], pounce)
+  const fox: Space.Thing = {
+    mesh: "fox",
+    position,
+    rotation: [0, lerp(foxFacing(stop, [0, 0, 0]), foxFacing(stop, cubeNearFox), look), 0],
+    color: "#FFFFFF",
+    animation: frame < lunge ? { clip: "Survey", time: (frame + 260) / 30 } : { clip: "Run", time: (frame - lunge) / 30 },
+  }
+  const camera: Space.Camera = {
+    position: lerp3([3.3, 0.6, 0.45], [3.05, 0.5, 0.7], frame / 100),
+    target: lerp3([1.55, 0.45, 1.5], [1.75, 0.3, 1.75], look),
+    projection: perspective(36),
+    focus: { blur: 0.018 },
+  }
+  const things: Array<Entry> = [cow({ position: [0, 0, 0], heading: spotHeading, texture: "skin" }), fox]
+  if (frame < lunge + 10) things.push(missing(frame, cubeNearFox))
+  const world = air(dusk, camera, landscape(frame + 3846, things, { spin: frame * 1.2, clear: [[stop[0], stop[2], 1.6], [3, 1, 1.6]] }), {
+    bloom: { strength: 0.6, threshold: 0.95, radius: 24 },
+    lights: [{ kind: "point", position: [3.4, 1.6, 0.2], color: "#FFB88A", intensity: 1.6, range: 8 }],
+  })
+  return h.group(pampa(h, world, [skin(h, { frame })]), vignette(h, 0.5))
+}
+
+/** The title, on the beat that comes back. */
+export const titleCard = (h: Video.H, frame: number): Video.Content => {
+  const global = shots.fin.from + frame
+  const beat = beatAt(global)
+  const kick = pulse(global, 6)
+  const age = frame - titleAt
+  const pop = Animation.spring({ frame: age, fps: 30, damping: 8 })
+  const glow = `hsl(${global * 6} 100% 60%)`
+  const letters = "TURBINA".split("")
+  return h.group(
+    h.rect.paint({ ...frameBox, fill: ink }),
+    h.group.translateBy({ x: 960, y: 520 }).transform({ scale: Math.max(0.001, pop * (1 + 0.04 * kick)) }).children(
+      h.group.blur(18).opacity(0.85).children(
+        h.label.paint({ x: 0, y: 70, fontSize: 250, fill: glow, anchor: "middle", family: "Monoton" }).children("TURBINA"),
+      ),
+      h.label.paint({ x: 0, y: 70, fontSize: 250, fill: cream, anchor: "middle", family: "Monoton" }).children(
+        ...letters.map((letter, index) => h.span.paint({ fill: beat.on && beat.index % letters.length === index ? magenta : cream }).children(letter)),
+      ),
+    ),
+    h.group.opacity(Animation.progress(age, 14, 18)).children(
+      h.label.paint({ x: 960, y: 700, fontSize: 40, fill: "#E9DCC8", anchor: "middle", family: "CrimsonItalic" }).children("a nature documentary"),
+      h.label.paint({ x: 960, y: 770, fontSize: 30, fill: "#B8AAC8", anchor: "middle", family: "Mono", letterSpacing: 4 }).children("every frame drawn in TypeScript with corte"),
+    ),
+    h.group.opacity(0.75 * Animation.progress(age, 30, 18)).children(
+      h.label.paint({ x: 960, y: 1004, fontSize: 19, fill: "#8C809C", anchor: "middle", family: "Inter", lineHeight: 1.45 }).children(
+        "Spot by Keenan Crane, public domain · Fox by PixelMannen (CC0), rigged and animated by tomkranis, glTF by AsoboStudio and scurest (CC BY 4.0)\nThe voices are machine-generated · Fonts under the SIL Open Font License",
+      ),
+    ),
+  )
+}
+
+
+export const fin = (h: Video.H, frame: number): Video.Content =>
+  frame < 95 ? finOutro(h, frame) : frame < titleAt ? h.rect.paint({ ...frameBox, fill: "#000000" }) : titleCard(h, frame)
