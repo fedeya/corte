@@ -1,4 +1,5 @@
 import type { Camera } from "../space.ts"
+import * as Color from "./color.ts"
 
 // The math Space shares between building meshes, placing things and projecting points: vectors,
 // colors, placements as 3 by 4 matrices, and the camera's view.
@@ -13,12 +14,8 @@ export const unit = (a: Vec): Vec => {
   return length === 0 ? [0, 0, 0] : [a[0] / length, a[1] / length, a[2] / length]
 }
 
-/** A color as three numbers from 0 to 1. */
-export const channels = (color: string): Vec => [
-  Number.parseInt(color.slice(1, 3), 16) / 255,
-  Number.parseInt(color.slice(3, 5), 16) / 255,
-  Number.parseInt(color.slice(5, 7), 16) / 255,
-]
+/** A color as three numbers from 0 to 1: `#rrggbb`, or anything else the IR reads, such as `hsl(…)`. */
+export const channels = (color: string): Vec => Color.channels(color)
 
 // The camera's view: where it is, which way is right, up and forward, and how it projects.
 

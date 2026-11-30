@@ -1,4 +1,5 @@
 import { Effect, Schema, SchemaTransformation } from "effect"
+import * as Css from "./internal/color.ts"
 import * as Decoded from "./internal/decoded.ts"
 
 // Animation lands on the edges of these ranges all the time: a spring starts at scale 0, an
@@ -22,7 +23,17 @@ const Unit = Schema.Finite.pipe(Schema.decodeTo(
 ))
 const Positive = Schema.Finite.check(Schema.isGreaterThan(0))
 const Dimension = Schema.Int.check(Schema.isGreaterThan(0))
-export const Color = Schema.String.check(Schema.isPattern(/^#[0-9a-f]{6}$/i))
+/**
+ * A color, as CSS writes opaque ones: `#rrggbb`, `#rgb`, `rgb(255 100 0)` or `hsl(320 90% 60%)`,
+ * commas or not. Decoding turns each into `#rrggbb`, which is what every renderer draws, so a view
+ * can turn a hue with the frame: `hsl(${frame * 3} 90% 60%)`. Transparency is `opacity`'s.
+ */
+export const Color = Schema.String.check(Schema.makeFilter((input) =>
+  Css.parse(input) !== undefined || `Expected a color, such as #FF00DC, #F0D, rgb(255 0 220) or hsl(308 100% 50%), without alpha; got ${JSON.stringify(input)}`,
+)).pipe(Schema.decodeTo(Schema.String, SchemaTransformation.transform({
+  decode: (input: string) => Css.parse(input) ?? input,
+  encode: (color: string) => color,
+})))
 
 // XML 1.0 text characters; markup is escaped separately by the SVG renderer.
 export const PlainText = Schema.String.check(
@@ -78,13 +89,19 @@ const Stop = Schema.Struct({
   opacity: Schema.optionalKey(Unit),
 })
 
+/**
+ * A gradient's stops: an array, so stops worked out in a loop need no tuple, and at least one,
+ * which decoding checks.
+ */
+const Stops = Schema.Array(Stop).check(Schema.isMinLength(1))
+
 /** A gradient in the painted node's own coordinates. */
 export const Gradient = Schema.Union([
   Schema.Struct({
     kind: Schema.Literal("linear"),
     from: Translation,
     to: Translation,
-    stops: Schema.NonEmptyArray(Stop),
+    stops: Stops,
   }),
   Schema.Struct({
     kind: Schema.Literal("radial"),
@@ -92,7 +109,7 @@ export const Gradient = Schema.Union([
     radius: Length,
     /** Vertical radius for an elliptical gradient, such as a vignette on a wide frame. */
     radiusY: Schema.optionalKey(Length),
-    stops: Schema.NonEmptyArray(Stop),
+    stops: Stops,
   }),
 ])
 export type Gradient = typeof Gradient.Type
@@ -374,7 +391,8 @@ const Signed = Schema.Finite.pipe(Schema.decodeTo(
  */
 export const Dither = Schema.Struct({
   kind: Schema.Literal("dither"),
-  palette: Schema.TupleWithRest(Schema.Tuple([Color, Color]), [Color]),
+  /** Two colors or more: an array, so a palette worked out in code needs no tuple. */
+  palette: Schema.Array(Color).check(Schema.isMinLength(2)),
   /**
    * What the shades in between become: an ordered grid of thresholds 2, 4 or 8 pixels across,
    * which holds still from frame to frame (`bayer4` by default), or `none`, the nearest color.
