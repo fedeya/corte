@@ -28,3 +28,20 @@ export class Synthesizer extends Context.Service<Synthesizer, {
   /** Says the lines in order, each as a mono WAV. */
   readonly speak: (lines: ReadonlyArray<Line>) => Effect.Effect<ReadonlyArray<Uint8Array>, SpeechError>
 }>()("corte/Speech/Synthesizer") {}
+
+/** A sound to write down: one channel of samples, and its language when it's known. */
+export interface Sound {
+  readonly samples: Float32Array
+  readonly sampleRate: number
+  /** An ISO 639-1 code, such as `en` or `es`; without one, the model tells. */
+  readonly language?: string | undefined
+}
+
+/**
+ * Hears speech and writes it down: a local model, a cloud service, or a fake in a test.
+ * `Speech.hearing` runs the model `corte install hearing` downloads, on this machine.
+ */
+export class Transcriber extends Context.Service<Transcriber, {
+  /** What each sound says, in order. */
+  readonly transcribe: (sounds: ReadonlyArray<Sound>) => Effect.Effect<ReadonlyArray<string>, SpeechError>
+}>()("corte/Speech/Transcriber") {}

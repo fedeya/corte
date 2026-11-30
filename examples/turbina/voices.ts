@@ -13,7 +13,8 @@ const narrator = (text: string, startFrame: number, options: { readonly id?: str
     speed: options.speed ?? 0.92,
     speaker: "NARRATOR",
     ...(options.id === undefined ? {} : { id: options.id }),
-    ...(options.gain === undefined ? {} : { gain: options.gain }),
+    // Well over the score: corte listen measured the narrator buried under the acid at the first gain.
+    gain: options.gain ?? 2.2,
   })
 
 /** Spot says something, once. */
@@ -40,8 +41,8 @@ export const lines: Partial<Record<ShotName, ReadonlyArray<ReturnType<typeof Spe
   cubo: [
     narrator("Every morning, Spot eats the same grass.", 12),
     narrator("But this morning, somebody forgot to load a texture.", 120),
-    narrator("Spot.", 292, { speed: 0.85, gain: 0.9 }),
-    narrator("Don't.", 322, { speed: 0.85, gain: 0.9 }),
+    narrator("Spot.", 292, { speed: 0.85, gain: 2 }),
+    narrator("Don't.", 322, { speed: 0.85, gain: 2 }),
   ],
   efecto: [
     narrator("Ah.", 48, { speed: 0.8 }),
@@ -56,7 +57,7 @@ export const lines: Partial<Record<ShotName, ReadonlyArray<ReturnType<typeof Spe
     narrator("It is a turbine now.", 40, { speed: 1 }),
   ],
   bajon: [
-    Speech.say("¿Todo bien, vaca?", { startFrame: 244, language: "es", voice: "M2", speaker: "FOX", caption: "¿Todo bien, vaca?\nYou good, cow?" }),
+    Speech.say("¿Todo bien, vaca?", { startFrame: 244, language: "es", voice: "M2", speaker: "FOX", gain: 2, caption: "¿Todo bien, vaca?\nYou good, cow?" }),
     mu(302),
     narrator("Spot has returned.", 345),
     narrator("Five thousand, eight hundred and fifty-six triangles.", 408),

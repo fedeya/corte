@@ -84,6 +84,12 @@ export const Clip = Schema.Struct({
   caption: Schema.optionalKey(Schema.NonEmptyString),
   /** Who says it: subtitles can name them, and WebVTT tags the line with their voice. */
   speaker: Schema.optionalKey(Schema.NonEmptyString),
+  /**
+   * What a voice says, and in what language, as an ISO 639-1 code: what `corte listen` checks it
+   * can make out in the mix, when the caption says something else, such as a translation.
+   * `Speech.say` fills it in.
+   */
+  script: Schema.optionalKey(Schema.Struct({ text: Schema.NonEmptyString, language: Schema.optionalKey(Schema.NonEmptyString) })),
   /** Sound effects on this clip alone, in order. */
   filters: Schema.optionalKey(Schema.Array(Filter)),
   /**

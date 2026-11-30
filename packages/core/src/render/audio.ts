@@ -34,10 +34,15 @@ const effect = (filter: Audio.Filter): string => {
 }
 
 export const ffmpegArgs = Effect.fn("Audio.ffmpegArgs")(function* ({
-  audio, video, directory, window, codec = "aac",
+  audio, video, directory, window, codec = "aac", stems = false,
 }: {
   /** AAC for MP4 and MOV, Opus for WebM, or PCM for a soundtrack on its own. */
   readonly codec?: "aac" | "opus" | "pcm"
+  /**
+   * Hands out the graph alone, for the caller to map: the mix as `[audio]`, and the two buses it
+   * sums, the voices as `[voice]` and everything under them, ducked, as `[under]`.
+   */
+  readonly stems?: boolean
   readonly audio: Audio.TimelineInput | undefined
   readonly video: Spec
   readonly directory: string
@@ -112,6 +117,9 @@ export const ffmpegArgs = Effect.fn("Audio.ffmpegArgs")(function* ({
     bus.push(label)
   }
 
+  // Two buses: the voices, and everything under them, the music ducked when it is.
+  const under = [...other]
+  const spoken: Array<string> = []
   if (duckMusic && music.length > 0 && voices.length > 0) {
     filters.push(
       `${mix(music)}[music]`,
@@ -119,16 +127,31 @@ export const ffmpegArgs = Effect.fn("Audio.ffmpegArgs")(function* ({
       `${mix(voices)},apad=whole_len=${totalSamples},asplit=2[voices][sidechain]`,
       "[music][sidechain]sidechaincompress=threshold=0.075:ratio=3:attack=8:release=150[ducked]",
     )
-    other.push("[ducked]", "[voices]")
+    under.push("[ducked]")
+    spoken.push("[voices]")
   } else {
-    other.push(...music, ...voices)
+    under.push(...music)
+    spoken.push(...voices)
   }
   // Slice after mixing so the limiter and ducking keep their history at the cut.
   const slice = window === undefined ? `atrim=end_sample=${totalSamples}`
     : `atrim=start_sample=${samplesAt(startFrame)}:end_sample=${samplesAt(startFrame + video.durationInFrames)},` +
       `asetpts=N/SR/TB,apad=whole_len=${outputSamples},atrim=end_sample=${outputSamples}`
-  filters.push(`${mix(other)},apad=whole_len=${totalSamples},` +
-    `alimiter=limit=0.89:attack=4:release=65:level=false:latency=true,${slice}[audio]`)
+  const limiter = "alimiter=limit=0.89:attack=4:release=65:level=false:latency=true"
+  if (stems) {
+    const bus = (labels: ReadonlyArray<string>) => labels.length === 0
+      ? `anullsrc=r=${sampleRate}:cl=stereo,atrim=end_sample=${totalSamples}`
+      : `${mix(labels)},apad=whole_len=${totalSamples}`
+    filters.push(
+      `${bus(under)},asplit=2[undermix][understem]`,
+      `${bus(spoken)},asplit=2[voicemix][voicestem]`,
+      `[undermix][voicemix]amix=inputs=2:normalize=0,${limiter},${slice}[audio]`,
+      `[understem]${slice}[under]`,
+      `[voicestem]${slice}[voice]`,
+    )
+    return { inputs, output: ["-filter_complex", filters.join(";")] }
+  }
+  filters.push(`${mix([...under, ...spoken])},apad=whole_len=${totalSamples},${limiter},${slice}[audio]`)
 
   return {
     inputs,

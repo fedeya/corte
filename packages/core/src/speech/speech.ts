@@ -6,9 +6,10 @@ import * as Kitten from "./kitten.ts"
 import * as Kokoro from "./kokoro.ts"
 import * as Models from "./model.ts"
 import * as Supertonic from "./supertonic.ts"
-import { type Line, SpeechError, Synthesizer } from "./synthesizer.ts"
+import { type Line, SpeechError, Synthesizer, Transcriber } from "./synthesizer.ts"
+import * as Whisper from "./whisper.ts"
 
-export { Line, SpeechError, Synthesizer } from "./synthesizer.ts"
+export { Line, type Sound, SpeechError, Synthesizer, Transcriber } from "./synthesizer.ts"
 
 /** The speech models corte runs on this machine, by the name `corte install speech` gives them. */
 export const Model = Schema.Literals(["supertonic-3", "kokoro", "kitten-nano"])
@@ -63,7 +64,7 @@ export const install = (name: Model) => Models.install(registry[name])
 /** Whether a speech model is installed. */
 export const installed = (name: Model) => Models.installed(registry[name])
 
-const megabytes = (model: Models.Model) => `${Math.round(Models.size(model) / 1e6)} MB`
+const megabytes = (model: Models.Download) => `${Math.round(Models.size(model) / 1e6)} MB`
 const failed = (message: string) => new SpeechError({ message })
 
 // A line, its model found and its voice and language checked, before anything loads.
@@ -129,6 +130,49 @@ export const layer = (options: { readonly model?: Model } = {}): Layer.Layer<Syn
       speak: (lines) => lines.length === 0
         ? Effect.succeed([])
         : speakAll(lines, fallback).pipe(Effect.scoped, Effect.provideContext(platform)),
+    })
+  }))
+
+/** A model that hears, as `corte install hearing` lists it. */
+export interface Ears {
+  readonly name: string
+  readonly title: string
+  readonly description: string
+  readonly license: string
+  /** What installing it downloads, in bytes. */
+  readonly size: number
+  readonly packages: ReadonlyArray<string>
+  readonly repository: string
+  readonly revision: string
+}
+
+/** The model `corte listen` hears with, and `corte install hearing` downloads: Whisper small. */
+export const hearing: Ears = {
+  name: Whisper.model.name, title: Whisper.model.title, description: Whisper.model.description, license: Whisper.model.license,
+  size: Models.size(Whisper.model), packages: Whisper.model.packages, repository: Whisper.model.repository, revision: Whisper.model.revision,
+}
+
+/** Downloads the model that hears into corte's cache, checked file by file, as `corte install hearing` does. */
+export const installHearing = Effect.suspend(() => Models.install(Whisper.model))
+
+/** Whether the model that hears is installed. */
+export const hearingInstalled = Effect.suspend(() => Models.installed(Whisper.model))
+
+/**
+ * Writes down what sounds say with Whisper small, on this machine, from the files `corte install
+ * hearing` downloads; it needs `onnxruntime-node`. The model loads each time it's asked, for all
+ * the sounds it's given, so hand it every line at once.
+ */
+export const transcriber = (): Layer.Layer<Transcriber, never, FileSystem.FileSystem | Path.Path> =>
+  Layer.effect(Transcriber, Effect.gen(function* () {
+    const platform = yield* Effect.context<FileSystem.FileSystem | Path.Path>()
+    return Transcriber.of({
+      transcribe: (sounds) => sounds.length === 0 ? Effect.succeed([]) : Effect.gen(function* () {
+        if (!(yield* Models.installed(Whisper.model))) {
+          return yield* failed(`${Whisper.model.title} is not installed. Run \`corte install hearing\` to download it once (${megabytes(Whisper.model)})`)
+        }
+        return yield* Whisper.hear(yield* Models.directory(Whisper.model), sounds)
+      }).pipe(Effect.scoped, Effect.provideContext(platform)),
     })
   }))
 
@@ -311,7 +355,10 @@ export const resolve = Effect.fn("Speech.resolve")(function* (
     ...timeline,
     clips: timeline.clips.map((clip, index) => {
       const file = files.get(index)
-      return file === undefined ? clip : { ...clip, source: { kind: "file" as const, path: file } }
+      if (file === undefined || clip.source.kind !== "speech") return clip
+      // What was said stays with the take, for whatever listens to the mix.
+      const { text, language } = clip.source
+      return { script: { text, ...(language === undefined ? {} : { language }) }, ...clip, source: { kind: "file" as const, path: file } }
     }),
   }
 })

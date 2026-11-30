@@ -399,31 +399,78 @@ const resolves = (name: string) => Effect.try({ try: () => import.meta.resolve(n
 )
 
 const install = Command.make("install", {
-  what: Argument.Literals("what", ["speech"]).pipe(Argument.withDescription("speech: the voices behind Speech.say")),
+  what: Argument.Literals("what", ["speech", "hearing"]).pipe(
+    Argument.withDescription(`speech: the voices behind Speech.say; hearing: the ears behind corte listen, ${Speech.hearing.title} (${megabytes(Speech.hearing.size)})`),
+  ),
   models: Argument.Literals("model", Speech.Model.literals).pipe(
     Argument.variadic(),
     Argument.withDescription(`Which: ${Speech.models.map((model) => `${model.name} (${megabytes(model.size)})`).join(", ")}. Without one, corte asks`),
   ),
-}, Effect.fn("CLI.install")(function* ({ models }) {
-  const chosen: ReadonlyArray<Speech.Model> = models.length > 0 ? models : yield* askForModels
-  const picked = Speech.models.filter((model) => chosen.includes(model.name))
-  for (const model of picked) {
+}, Effect.fn("CLI.install")(function* ({ what, models }) {
+  const chosen: ReadonlyArray<Speech.Model> = what === "hearing" ? [] : models.length > 0 ? models : yield* askForModels
+  const speakers = Speech.models.filter((model) => chosen.includes(model.name))
+  for (const model of speakers) {
     yield* Console.log(`${model.title}: ${megabytes(model.size)}, ${model.license}`)
     const root = yield* Speech.install(model.name)
     yield* Console.log(`Installed ${model.title} in ${root}`)
   }
-  // The runtimes are npm packages of their own, which only projects that speak need.
-  const packages = [...new Set(picked.flatMap((model) => model.packages))]
+  if (what === "hearing") {
+    const ears = Speech.hearing
+    yield* Console.log(`${ears.title}: ${megabytes(ears.size)}, ${ears.license}`)
+    yield* Console.log(`Installed ${ears.title} in ${yield* Speech.installHearing}`)
+  }
+  // The runtimes are npm packages of their own, which only projects that speak or listen need.
+  const packages = [...new Set([...speakers.flatMap((model) => model.packages), ...(what === "hearing" ? Speech.hearing.packages : [])])]
   const missing = yield* Effect.filter(packages, (name) => resolves(name).pipe(Effect.map((found) => !found)))
-  if (missing.length > 0) yield* Console.log(`Speech also needs ${missing.join(" and ")} in your project: bun add ${missing.join(" ")}`)
-}, Effect.mapError(userError))).pipe(Command.withDescription("Download optional models once: corte install speech [models]"))
+  if (missing.length > 0) yield* Console.log(`It also needs ${missing.join(" and ")} in your project: bun add ${missing.join(" ")}`)
+}, Effect.mapError(userError))).pipe(Command.withDescription("Download optional models once: corte install speech [models], corte install hearing"))
+
+const decibels = (value: number) => Number.isFinite(value) ? `${value > 0 ? "+" : ""}${value.toFixed(1)}` : value > 0 ? "clear" : "silent"
+
+const listen = Command.make("listen", { ...sourceArgs, scene: namedScene, range, json: jsonOutput },
+  Effect.fn("CLI.listen")(function* ({ composition, input, scene, range, json }) {
+    const prepared = yield* prepare(composition, input)
+    // The words too, when a model that hears is installed.
+    const hearing = yield* Speech.hearingInstalled
+    const transcriber = yield* Effect.serviceOption(Speech.Transcriber)
+    const transcribe = hearing && Option.isSome(transcriber) ? transcriber.value.transcribe : undefined
+    if (transcribe !== undefined && !json) yield* Console.error(`Listening with ${Speech.hearing.title}…`)
+    const heard = yield* Movie.listen({
+      prepared,
+      ...(Option.isSome(scene) ? { scene: scene.value } : {}),
+      ...(Option.isSome(range) ? { span: range.value } : {}),
+      ...(transcribe === undefined ? {} : { transcribe }),
+    })
+    if (json) return yield* Console.log(JSON.stringify(heard, (_, value) => typeof value === "number" && !Number.isFinite(value) ? String(value) : value, 2))
+    const { fps } = prepared.video
+    yield* Console.log(`${decibels(heard.loudness)} LUFS · peak ${decibels(heard.peak)} dBFS · platforms play at about ${Movie.platformLoudness}`)
+    if (heard.lines.length > 0) yield* Console.log(`\nVoices, in dB over what plays under them${transcribe === undefined ? "" : ", and what was heard"}`)
+    for (const line of heard.lines) {
+      const range = `[${line.startFrame}, ${line.endFrame})`.padEnd(14)
+      const margin = `${decibels(line.margin)} dB`.padStart(9)
+      const mark = line.understood === undefined ? "" : line.understood >= 0.75 ? "  ✓" : "  ✗"
+      const who = line.speaker === undefined ? "" : `${line.speaker}: `
+      const text = line.text.replace(/\n/g, " / ")
+      const misheard = line.understood !== undefined && line.understood < 1 ? `  → "${line.transcript ?? ""}"` : ""
+      yield* Console.log(`${range} ${margin}${mark}  ${who}${text}${misheard}`)
+    }
+    if (heard.warnings.length > 0) yield* Console.log("\nWarnings")
+    for (const warning of heard.warnings) {
+      yield* Console.log(`${`frame ${warning.frame}`.padEnd(14)} ${(warning.frame / fps).toFixed(1).padStart(6)}s  ${warning.message}`)
+    }
+    if (transcribe === undefined) {
+      yield* Console.log(`\nTo check the words too, install a model that hears: corte install hearing (${megabytes(Speech.hearing.size)})`)
+    }
+  }, Effect.scoped, Effect.mapError(userError)),
+).pipe(Command.withDescription("Listen to the mix: its loudness, how far each voice stands over the music, and, with a model that hears, the words"))
 
 const cli = Command.make("corte").pipe(
   Command.withDescription("Render TypeScript compositions with Effect UI"),
-  Command.withSubcommands([frame, inspect, timeline, strip, render, captions, preview, install]),
+  Command.withSubcommands([frame, inspect, timeline, strip, render, captions, listen, preview, install]),
   Command.run({ version: "0.0.0" }),
-  // Lines said with Speech.say are synthesized on this machine; nothing loads until one is.
-  Effect.provide(Speech.layer()),
+  // Lines said with Speech.say are synthesized on this machine, and heard by corte listen; nothing
+  // loads until a line is said or heard.
+  Effect.provide([Speech.layer(), Speech.transcriber()]),
   Effect.provide(BunServices.layer),
 )
 

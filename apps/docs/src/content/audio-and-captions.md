@@ -148,3 +148,39 @@ corte captions Trailer.ts --output trailer.srt
 ```
 
 `captions` writes the same cues the composition burns in, timed the same, as `.srt` or `.vtt`, to upload next to the video.
+
+## Listening
+
+Whether a line can be made out over the music is something you hear, not something a frame shows. `corte listen` measures it from the mix itself: corte mixes the voices apart from everything under them, the music ducked as it is in the movie, and says how many decibels each line stands over the rest while it speaks, how loud the whole mix is as platforms measure it, in LUFS, and its loudest sample.
+
+```sh
+corte listen Trailer.ts
+```
+
+```
+-16.4 LUFS · peak -1.0 dBFS · platforms play at about -14
+
+Voices, in dB over what plays under them, and what was heard
+[67, 144)       +20.3 dB  ✓  NARRATOR: The pampas of Argentina.
+[1579, 1661)     -4.0 dB  ✗  NARRATOR: Spot is now seeing in one bit.  → "Spock is now seeing help in one bit."
+
+Warnings
+frame 1579       52.6s  NARRATOR ("Spot is now seeing in one bit.") stands only -4.0 dB over what plays under it: it may be hard to make out
+```
+
+A line less than 6 dB over what's under it may be hard to make out; narration usually sits 10 or more over its music. A mix more than 4 LU from the -14 LUFS most platforms play at gets a note too.
+
+With a model that hears installed, `listen` also writes down every line from the finished mix and compares the words with what the line says. It's Whisper small, which runs on this machine through `onnxruntime-node`, as the voices do:
+
+```sh
+corte install hearing      # Whisper small, 250 MB, MIT
+```
+
+A line misheard over a buried mix needs the music down or the voice up; a line misheard over a clear one is the voice saying it unclearly, which a different voice, speed or spelling fixes. What a voice says is its `script`, when its caption says something else, such as a translation: `Speech.say` keeps the line it said, and a recorded voice can say it itself, with its language.
+
+```ts
+{ source: { kind: "file", path: corten }, role: "voice", caption: "Cut!", script: { text: "¡Corten!", language: "es" } }
+```
+
+`Movie.listen` does the same from a program, and takes any `transcribe` function: `Speech.Transcriber`'s, from `Speech.transcriber()`, or your own. It returns the loudness, each line with its margin and what was heard, and the warnings.
+
