@@ -1,6 +1,11 @@
 import { Cause, Context, Duration, Effect, Exit, FileSystem, Layer, Option, Path, PlatformError, Ref, Schema, Stream } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import type { TimelineInput } from "../audio.ts"
+import * as Clips from "../audio.ts"
+import * as Loudness from "../internal/loudness.ts"
+import { read as readWav } from "../internal/wav.ts"
+import * as Words from "../internal/words.ts"
+import type { Sound, SpeechError } from "../speech/synthesizer.ts"
 import * as Composition from "../composition.ts"
 import type { Spec } from "../composition.ts"
 import * as Audio from "./audio.ts"
@@ -360,4 +365,158 @@ export const render = Effect.fn("Movie.render")(function* <E>({
   const audioWindow = segment === undefined ? undefined : { startFrame: segment.startFrame, totalFrames: fullVideo.durationInFrames }
   const [wallTime, timings] = yield* Effect.timed(encoder.write({ video, output, frames, audio, title, audioWindow }))
   return { ...yield* Ref.get(stages), wallMs: Duration.toMillis(wallTime), encoder: timings, backend: rasterizer.backend, concurrency: parallel }
+}, Effect.scoped)
+
+// Listening: the mix measured as platforms and ears take it.
+
+/** A voice line, as the finished mix lets it be heard. */
+export interface Heard {
+  /** Where it plays, in the frames of what was listened to. */
+  readonly startFrame: number
+  readonly endFrame: number
+  readonly speaker?: string
+  /** What it says: its script, or its caption. */
+  readonly text: string
+  /** Its loudness, and that of everything under it while it speaks, in LUFS. */
+  readonly voice: number
+  readonly under: number
+  /** How far the voice stands over what's under it, in dB: under 6 it's hard to make out. */
+  readonly margin: number
+  /** What a model that hears wrote down from the finished mix, when one listened. */
+  readonly transcript?: string
+  /** The share of the line's words it got, from 0 to 1. */
+  readonly understood?: number
+}
+
+/** A composition's sound, measured: the whole mix, every voice line, and what's likely wrong. */
+export interface Listening {
+  /** Integrated loudness of the mix, in LUFS, as platforms measure it before they turn videos up or down. */
+  readonly loudness: number
+  /** Its loudest sample, in dB below full scale. */
+  readonly peak: number
+  readonly lines: ReadonlyArray<Heard>
+  readonly warnings: ReadonlyArray<Clips.Problem>
+}
+
+/** Under this many dB over what plays under it, a line is hard to make out. */
+export const clearMargin = 6
+/** Platforms play videos at about this loudness, in LUFS. */
+export const platformLoudness = -14
+
+const decodeAudioClip = Schema.decodeUnknownEffect(Clips.Clip)
+const sampleRate = 48_000
+
+/**
+ * Listens to a composition's mix, or a scene's, or a span's, as a movie of it would carry it.
+ * Measures its loudness, and how far every voice line stands over the music and sounds under it,
+ * from the voices and the rest mixed apart, the music ducked as it is in the mix. With
+ * `transcribe`, such as `Speech.Transcriber`'s, a model that hears writes down each line from the
+ * finished mix, and `understood` says how much of its script or caption came through. The
+ * warnings say which lines are buried or misheard, and when the mix is far from what platforms
+ * play at.
+ */
+export const listen = Effect.fn("Movie.listen")(function* <E>({ prepared, scene, span, transcribe }: {
+  readonly prepared: Composition.Prepared<E>
+  readonly scene?: string
+  readonly span?: Span
+  readonly transcribe?: (sounds: ReadonlyArray<Sound>) => Effect.Effect<ReadonlyArray<string>, SpeechError>
+}) {
+  const segment = yield* select(prepared, { scene, span })
+  const audio = yield* prepared.audio
+  const silent: Listening = { loudness: Number.NEGATIVE_INFINITY, peak: Number.NEGATIVE_INFINITY, lines: [], warnings: [] }
+  if (audio === undefined || audio.clips.length === 0) return silent
+  const { fps } = prepared.video
+  const video = segment === undefined ? prepared.video : { ...prepared.video, durationInFrames: segment.durationInFrames }
+  const offset = segment?.startFrame ?? 0
+  const fs = yield* FileSystem.FileSystem
+  const path = yield* Path.Path
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
+  const directory = yield* fs.makeTempDirectoryScoped({ prefix: "corte-listen-" })
+  const { inputs, output } = yield* Audio.ffmpegArgs({
+    audio, video, directory, codec: "pcm", stems: true,
+    window: segment === undefined ? undefined : { startFrame: segment.startFrame, totalFrames: prepared.video.durationInFrames },
+  })
+  const stems = ["audio", "voice", "under"] as const
+  const files = { audio: path.join(directory, "audio.wav"), voice: path.join(directory, "voice.wav"), under: path.join(directory, "under.wav") }
+  const command = ChildProcess.make("ffmpeg", [
+    "-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo",
+    ...inputs, ...output,
+    ...stems.flatMap((stem) => ["-map", `[${stem}]`, "-c:a", "pcm_f32le", "-f", "wav", files[stem]]),
+  ], { stdout: "ignore", stderr: "ignore" })
+  const code = yield* spawner.exitCode(command).pipe(Effect.mapError((cause) => encoderError(new FfmpegUnavailable({ cause }))))
+  if (code !== 0) return yield* encoderError(new FfmpegFailed({ exitCode: code, log: "while mixing the voices and the rest apart" }))
+  const [mix, voice, under] = yield* Effect.forEach(stems, (stem) => fs.readFile(files[stem]).pipe(
+    Effect.flatMap((bytes) => {
+      const wav = readWav(bytes)
+      return wav === undefined
+        ? Effect.fail(encoderError(new FfmpegFailed({ log: `FFmpeg wrote a ${stem} track corte can't read` })))
+        : Effect.succeed(wav.channels)
+    }),
+  ))
+  if (mix === undefined || voice === undefined || under === undefined) return silent
+  const weighted = { mix: mix.map(Loudness.kWeighted), voice: voice.map(Loudness.kWeighted), under: under.map(Loudness.kWeighted) }
+  const samplesPerFrame = sampleRate / fps
+
+  const clips = yield* Effect.forEach(audio.clips, (clip) => decodeAudioClip(clip).pipe(Effect.mapError((cause) =>
+    new Clips.AudioError({ message: `Invalid audio clip: ${cause.message}`, cause }))))
+  const spoken = yield* Effect.forEach(clips.filter((clip) => clip.role === "voice"), Effect.fnUntraced(function* (clip) {
+    const frames = yield* Clips.playedFrames(clip, fps)
+    const start = (clip.startFrame ?? 0) - offset
+    const end = Math.min(video.durationInFrames, start + (frames ?? video.durationInFrames - start))
+    return { clip, start: Math.max(0, start), end }
+  }))
+  const placed = spoken.filter(({ start, end }) => end > start && start < video.durationInFrames)
+  const measured = placed.map(({ clip, start, end }) => {
+    const { voice: loud, under: quiet } = Loudness.over(weighted.voice, weighted.under, Math.round(start * samplesPerFrame), Math.round(end * samplesPerFrame))
+    const text = clip.script?.text ?? clip.caption ?? (clip.source.kind === "speech" ? clip.source.text : "")
+    return {
+      clip, start, end, text, voice: loud, under: quiet,
+      // Nothing under it at all is as clear as a line gets.
+      margin: Number.isFinite(quiet) ? loud - quiet : Number.POSITIVE_INFINITY,
+    }
+  })
+
+  // What a model makes of each line, from the finished mix, a little round its edges.
+  const sounds = measured.map(({ clip, start, end }): Sound => {
+    const from = Math.max(0, Math.round((start - fps * 0.25) * samplesPerFrame))
+    const to = Math.min(mix[0]?.length ?? 0, Math.round((end + fps * 0.35) * samplesPerFrame))
+    const left = mix[0] ?? new Float32Array(0)
+    const right = mix[1] ?? left
+    const samples = Float32Array.from({ length: Math.max(0, to - from) }, (_, index) => ((left[from + index] ?? 0) + (right[from + index] ?? 0)) / 2)
+    return { samples, sampleRate, language: clip.script?.language }
+  })
+  const transcripts = transcribe === undefined ? undefined : yield* transcribe(sounds)
+
+  const lines = measured.map(({ clip, start, end, text, voice: loud, under: quiet, margin }, index): Heard => {
+    const transcript = transcripts?.[index]
+    // A caption may carry a translation on another line: the closest of its lines counts.
+    const candidates = clip.script !== undefined ? [clip.script.text] : [text, ...text.split("\n")]
+    return {
+      startFrame: start, endFrame: end,
+      ...(clip.speaker === undefined ? {} : { speaker: clip.speaker }),
+      text, voice: loud, under: quiet, margin,
+      ...(transcript === undefined ? {} : { transcript, understood: Math.max(...candidates.map((candidate) => Words.understood(candidate, transcript))) }),
+    }
+  })
+  const loudness = Loudness.integrated(weighted.mix)
+  const warnings: Array<Clips.Problem> = []
+  const who = (line: Heard) => `${line.speaker === undefined ? "" : `${line.speaker} `}("${line.text.split("\n")[0] ?? line.text}")`
+  for (const line of lines) {
+    if (line.margin < clearMargin) {
+      warnings.push({ frame: line.startFrame, message: `${who(line)} stands only ${line.margin.toFixed(1)} dB over what plays under it: it may be hard to make out` })
+    }
+    if (line.understood !== undefined && line.understood < 0.75) {
+      // Over a clear mix, what's misheard is how the voice says it, not what plays under it.
+      const why = line.margin >= clearMargin ? ", over a clear mix: the voice itself may say it unclearly" : ""
+      warnings.push({ frame: line.startFrame, message: `${who(line)} is heard as "${line.transcript ?? ""}"${why}` })
+    }
+  }
+  if (Number.isFinite(loudness) && Math.abs(loudness - platformLoudness) > 4) {
+    warnings.push({
+      frame: 0,
+      message: `The mix is ${loudness.toFixed(1)} LUFS; platforms play videos at about ${platformLoudness}, ` +
+        (loudness > platformLoudness ? "so they'll turn it down" : "so it will sound quiet next to others"),
+    })
+  }
+  return { loudness, peak: Loudness.peak(mix), lines, warnings: warnings.sort((a, b) => a.frame - b.frame) } satisfies Listening
 }, Effect.scoped)

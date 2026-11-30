@@ -18,12 +18,12 @@ export interface Take {
   readonly speed: number | undefined
 }
 
-/** A speech model that corte installs into its cache and runs on this machine. */
-export interface Model {
-  /** What `corte install speech` and `Speech.say` call it. */
+/** A model that corte downloads into its cache, once, and runs on this machine. */
+export interface Download {
+  /** What `corte install` calls it. */
   readonly name: string
   readonly title: string
-  /** One line for `corte install speech`. */
+  /** One line for `corte install`. */
   readonly description: string
   /** The license of the weights, and what it asks of the videos made with them. */
   readonly license: string
@@ -31,8 +31,12 @@ export interface Model {
   readonly repository: string
   readonly revision: string
   readonly files: ReadonlyArray<File>
-  /** The npm packages it runs on, which a project that speaks installs next to corte. */
+  /** The npm packages it runs on, which a project that uses it installs next to corte. */
   readonly packages: ReadonlyArray<string>
+}
+
+/** A speech model that corte installs into its cache and runs on this machine. */
+export interface Model extends Download {
   readonly voices: ReadonlyArray<string>
   readonly languages: ReadonlyArray<string>
   /** The voice and language of a line that names none. */
@@ -54,10 +58,10 @@ export interface Model {
 export const failed = (message: string) => (cause: unknown) => new SpeechError({ message, cause })
 
 /** How much `corte install speech` downloads for a model, in bytes. */
-export const size = (model: Model) => model.files.reduce((total, file) => total + file.size, 0)
+export const size = (model: Download) => model.files.reduce((total, file) => total + file.size, 0)
 
 /** Where a model lives in corte's cache: one directory per model and commit. */
-export const directory = (model: Model) => Effect.gen(function* () {
+export const directory = (model: Download) => Effect.gen(function* () {
   const path = yield* Path.Path
   return path.join(yield* Cache.directory, "models", `${model.name}-${model.revision.slice(0, 7)}`)
 })
@@ -66,7 +70,7 @@ export const directory = (model: Model) => Effect.gen(function* () {
  * Downloads a model into corte's cache, checking every file against its SHA-256. Files already
  * there are kept. Returns the model's directory.
  */
-export const install = Effect.fn("Speech.install")(function* (model: Model) {
+export const install = Effect.fn("Speech.install")(function* (model: Download) {
   const path = yield* Path.Path
   const root = yield* directory(model)
   yield* Effect.forEach(model.files, (file) => Cache.download({
@@ -79,7 +83,7 @@ export const install = Effect.fn("Speech.install")(function* (model: Model) {
 })
 
 /** Whether every file of a model is in the cache, at its size. */
-export const installed = (model: Model) => Effect.gen(function* () {
+export const installed = (model: Download) => Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem
   const path = yield* Path.Path
   const root = yield* directory(model)
