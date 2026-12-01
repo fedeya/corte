@@ -15,7 +15,7 @@ const orange = "#FF6443"
 const solar = "#FFD048"
 const violet = "#5B3DD5"
 
-const chip = (h: Video.H, word: string, fill: string): Video.Content =>
+const Chip = (h: Video.H, word: string, fill: string) =>
   h.label.geometry({ x: 0, y: 0 }).style({ fontSize: 20, fill: ink, box: { fill, padding: { x: 12, y: 5 }, radius: 8 } }).children(word)
 
 const Tour = Video.view({
@@ -31,7 +31,7 @@ const Tour = Video.view({
       h.stack.gap(14).align("center").translateBy({ x: 640, y: 36 }).transform({ scale: enter, origin: { x: 0, y: 60 } }).children(
         h.label.geometry({ x: 0, y: 0 }).style({ fontSize: 60, fill: paper }).children("Nothing measured."),
         h.label.geometry({ x: 0, y: 0 }).style({ fontSize: 24, fill: lilac }).children("Text wraps, boxes fit, stacks stack."),
-        h.stack.row().gap(10).children(chip(h, "stack", lime), chip(h, "wrap", solar), chip(h, "badge", lilac)),
+        h.stack.row().gap(10).children(Chip(h, "stack", lime), Chip(h, "wrap", solar), Chip(h, "badge", lilac)),
       ),
       // Wrapped text in a box that grows upward from its baseline.
       h.label.geometry({ x: 60, y: 420 })

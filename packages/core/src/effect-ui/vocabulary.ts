@@ -385,7 +385,8 @@ export const component = Component.withElements(vocabulary)
 
 /**
  * The view helper `h`, for helpers that build parts of a view outside it:
- * `const card = (h: Video.H, title: string) => h.group(…)`.
+ * `const Card = (h: Video.H, title: string) => h.group(…)`, named in CapitalCase and returning
+ * the builder, as Effect UI's view functions do.
  */
 export type H<Msg = never> = View.WithTags<Msg, unknown, Elements>
 

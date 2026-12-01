@@ -6,7 +6,7 @@ import { World } from "./model.ts"
 import { reels } from "./program.ts"
 import { score } from "./score.ts"
 import { sounds } from "./sounds.ts"
-import { arrive, dusk, end, finale, inside, nightfall, out, type Part, projector, show } from "./shots.ts"
+import { Arrive, Dusk, End, Finale, Inside, Nightfall, Out, type Part, Projector, Show } from "./shots.ts"
 import { fps, height, lengthOf, type PartName, parts, width } from "./timeline.ts"
 
 // Pase: the premiere of Cubo at a drive-in, with foxes for an audience. In Spanish a "pase" is a
@@ -52,7 +52,7 @@ const audio = Effect.sync(() => {
   }
 })
 
-const drawn: Readonly<Record<PartName, Part>> = { dusk, arrive, night: nightfall, projector, show, inside, out, finale, end }
+const drawn: Readonly<Record<PartName, Part>> = { dusk: Dusk, arrive: Arrive, night: Nightfall, projector: Projector, show: Show, inside: Inside, out: Out, finale: Finale, end: End }
 
 const ShotProps = Schema.Struct({ frame: Composition.FrameIndex, fonts: Video.Fonts })
 

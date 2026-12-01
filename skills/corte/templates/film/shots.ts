@@ -9,7 +9,7 @@ import { fps, pulse } from "./timeline.ts"
 // magenta tag marks every placeholder: replace the shot, and the tag goes with it.
 
 /** The placeholder tag, top left: what this shot is for. */
-const tag = (h: Video.H, text: string): Video.Content =>
+const Tag = (h: Video.H, text: string) =>
   h.label.geometry({ x: safe.x, y: safe.y + 34 }).style({
     fontSize: 30, family: font.body, fill: "#FFFFFF",
     box: { fill: color.placeholder, padding: { x: 14, y: 8 }, radius: 6 },
@@ -23,7 +23,7 @@ const shake = (frame: number, hit: number, amount: number) => {
 }
 
 /** Frame 0 is the thumbnail: the title is already there, punched in on the first hit, then still. */
-export const hook: Part = (h, frame, ctx) => {
+export const Hook: Part = (h, frame, ctx) => {
   const punch = Animation.spring({ frame, fps, delay: ctx.cue("punch").start, from: 1.08, to: 1, stiffness: 260, damping: 18 })
   const jolt = shake(frame, ctx.cue("punch").start, 10)
   return h.group(
@@ -33,7 +33,7 @@ export const hook: Part = (h, frame, ctx) => {
         .style({ fontSize: size.hero, family: font.display, fill: color.ink, anchor: "middle" })
         .children("HOOK"),
     ),
-    tag(h, "hook: a specific image, moving, on frame 0"),
+    Tag(h, "hook: a specific image, moving, on frame 0"),
   )
 }
 
@@ -41,7 +41,7 @@ export const hook: Part = (h, frame, ctx) => {
  * One idea, changed on its cue. The words on screen are keywords that add to the narration rather
  * than repeat it, and the shape breathes on the beat.
  */
-export const turn: Part = (h, frame, ctx) => {
+export const Turn: Part = (h, frame, ctx) => {
   const setup = ctx.cue("setup")
   const change = ctx.cue("change")
   const morph = Animation.spring({ frame, fps, delay: change.start, stiffness: 160, damping: 14 })
@@ -58,12 +58,12 @@ export const turn: Part = (h, frame, ctx) => {
     ),
     ...word("ONE", setup.start, center.y - 20),
     ...word("CHANGED", change.start, center.y + 100),
-    tag(h, "turn: one idea, changed on its cue"),
+    Tag(h, "turn: one idea, changed on its cue"),
   )
 }
 
 /** A beat of stillness, then the payoff on its cue, with a hit you can see as well as hear. */
-export const button: Part = (h, frame, ctx) => {
+export const Button: Part = (h, frame, ctx) => {
   const payoff = ctx.cue("payoff")
   const slam = Animation.spring({ frame, fps, delay: payoff.start, stiffness: 300, damping: 16 })
   const flash = frame < payoff.start ? 0 : Math.exp(-(frame - payoff.start) / 3)
@@ -76,7 +76,7 @@ export const button: Part = (h, frame, ctx) => {
         .children("PAYOFF"),
     ),
     h.rect.geometry(full).style({ fill: "#FFFFFF", opacity: 0.5 * flash }),
-    tag(h, "button: stillness, then the hit"),
+    Tag(h, "button: stillness, then the hit"),
   )
 }
 
@@ -84,7 +84,7 @@ export const button: Part = (h, frame, ctx) => {
  * The landing calls back to the opening by drawing it: every frame is a function, so a shot can
  * show any frame of another. Here the hook's first frame comes back, framed, and holds.
  */
-export const landing: Part = (h, frame, ctx) => {
+export const Landing: Part = (h, frame, ctx) => {
   const settle = Animation.progress(frame, 0, 24, "easeOut")
   const scale = lerp(0.62, 0.5, settle)
   return h.group(
@@ -92,6 +92,6 @@ export const landing: Part = (h, frame, ctx) => {
     h.group.translateBy({ x: center.x * (1 - scale), y: center.y * (1 - scale) }).transform({ scale }).children(
       h.group.clip({ ...full, radius: 24 }).children(ctx.shot(h, "hook", 0)),
     ),
-    tag(h, "landing: the ending answers the opening"),
+    Tag(h, "landing: the ending answers the opening"),
   )
 }

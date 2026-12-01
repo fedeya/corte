@@ -1,10 +1,10 @@
 import { Animation, Space, type Video } from "corte"
-import { fractal, march } from "../cubo/crowd.ts"
-import { aerial, end as cuboEnd, party } from "../cubo/finale.ts"
+import { Fractal, March } from "../cubo/crowd.ts"
+import { Aerial, End as cuboEnd, Party } from "../cubo/finale.ts"
 import type { Ctx, Part as CuboPart } from "../cubo/look.ts"
 import { partAt as cuboPartAt, type PartName as CuboPartName } from "../cubo/timeline.ts"
 import { v10, v11, v7, v8, v9 } from "../cubo/versions.ts"
-import { bulbCount, clamp01, drivein, ease, full, lerp, type Moment, neon, seated, seats, tints, world } from "./look.ts"
+import { bulbCount, clamp01, drivein, ease, full, lerp, type Moment, neon, seated, seats, tints, WorldView } from "./look.ts"
 import { coral, cream, fox, lime, screen, type Vec3 } from "./model.ts"
 import { reelAt } from "./program.ts"
 import { height, startOf, width } from "./timeline.ts"
@@ -18,9 +18,9 @@ const seconds = (frame: number) => frame / 30
 
 // The film on the screen: Cubo, as the program says, at two thirds of its size.
 
-const filmParts: Partial<Record<CuboPartName, CuboPart>> = { v7, v8, v9, v10, v11, fractal, march, party, aerial, end: cuboEnd }
+const filmParts: Partial<Record<CuboPartName, CuboPart>> = { v7, v8, v9, v10, v11, fractal: Fractal, march: March, party: Party, aerial: Aerial, end: cuboEnd }
 
-const film = (h: Video.H, at: number, ctx: Ctx) => {
+const Film = (h: Video.H, at: number, ctx: Ctx) => {
   const { part, local } = cuboPartAt(reelAt(at))
   const draw = filmParts[part]
   return h.group.transform({ scale: 2 / 3 }).children(
@@ -29,10 +29,10 @@ const film = (h: Video.H, at: number, ctx: Ctx) => {
 }
 
 /** The drive-in, with the film on its screen when the moment says; `at` is the frame of Pase. */
-const shown = (h: Video.H, shot: Space.World | Space.Exposures, moment: Moment, at: number, ctx: Ctx) =>
+const Shown = (h: Video.H, shot: Space.World | Space.Exposures, moment: Moment, at: number, ctx: Ctx) =>
   moment.film
-    ? world(h, shot).children(h.texture.name("film").geometry({ width: 1280, height: 720 }).children(film(h, at, ctx)))
-    : world(h, shot)
+    ? WorldView(h, shot).children(h.texture.name("film").geometry({ width: 1280, height: 720 }).children(Film(h, at, ctx)))
+    : WorldView(h, shot)
 
 const camera = (position: Vec3, target: Vec3, fov = 38, focus?: Space.Camera["focus"]): Space.Camera => ({
   position, target, projection: { kind: "perspective", fov }, ...(focus === undefined ? {} : { focus }),
@@ -48,7 +48,7 @@ const hero = (frame: number): Space.Thing => {
   return fox(at, 115, "Walk", seconds(frame) * 1.15, "#FFFFFF", 1.15)
 }
 
-export const dusk: Part = (h, frame) => {
+export const Dusk: Part = (h, frame) => {
   const t = ease(frame / 240)
   const moment: Moment = {
     time: seconds(frame), night: t * 0.15, marquee: neon(frame, 150), bulbs: 0, searchlights: 0, beam: 0, film: false,
@@ -56,7 +56,7 @@ export const dusk: Part = (h, frame) => {
   }
   // Low behind the fox as it walks, the screen and the sunset ahead of it.
   const [fx, , fz] = hero(frame).position ?? [0, 0, 0]
-  return world(h, drivein(camera([fx - 2.6, 1.3, fz + 5.2 - t], [fx + 3, 3.2, fz - 14], 42), moment))
+  return WorldView(h, drivein(camera([fx - 2.6, 1.3, fz + 5.2 - t], [fx + 3, 3.2, fz - 14], 42), moment))
 }
 
 // The audience arrives: foxes run in from both sides and sit, facing the screen.
@@ -74,30 +74,30 @@ const arriving = (frame: number): ReadonlyArray<Space.Thing> => seats.map((seat,
   return fox(at, heading, "Run", seconds(frame) * 1.4 + index * 0.3, color, 0.95)
 })
 
-export const arrive: Part = (h, frame) => {
+export const Arrive: Part = (h, frame) => {
   const t = ease(frame / 180)
   const moment: Moment = {
     time: seconds(240 + frame), night: lerp(0.15, 0.55, t), marquee: 1, bulbs: 0, searchlights: 0, beam: 0, film: false,
     audience: arriving(frame),
   }
-  return world(h, drivein(camera(mix3([7, 1.7, 13], [5, 2, 11.5], t), [-2, 1.4, 0], 50), moment))
+  return WorldView(h, drivein(camera(mix3([7, 1.7, 13], [5, 2, 11.5], t), [-2, 1.4, 0], 50), moment))
 }
 
 // Night: the string lights come on one by one, and the searchlights sweep the sky.
 
-export const nightfall: Part = (h, frame) => {
+export const Nightfall: Part = (h, frame) => {
   const t = ease(frame / 120)
   const moment: Moment = {
     time: seconds(420 + frame), night: lerp(0.55, 1, t), marquee: 1,
     bulbs: Math.floor(clamp01(frame / 80) * bulbCount), searchlights: ease((frame - 70) / 25), beam: 0, film: false,
     audience: seated(seconds(frame)),
   }
-  return world(h, drivein(camera(mix3([-12, 9, 26], [-6, 11, 24], t), [0, 6, -10], 48), moment))
+  return WorldView(h, drivein(camera(mix3([-12, 9, 26], [-6, 11, 24], t), [0, 6, -10], 48), moment))
 }
 
 // The projector starts: chrome and spinning reels up close, then its beam reaches the screen.
 
-export const projector: Part = (h, frame, ctx) => {
+export const Projector: Part = (h, frame, ctx) => {
   const close = frame < 60
   const beam = ease((frame - 24) / 40)
   const moment: Moment = {
@@ -112,12 +112,12 @@ export const projector: Part = (h, frame, ctx) => {
   const shot = close
     ? camera([3.8 - frame * 0.012, 4.5, 18.8], [0, 3.4, 14.5], 30)
     : camera(mix3([4, 6.5, 24], [2, 7.5, 21], ease((frame - 60) / 60)), [0, 4.5, -10], 44)
-  return shown(h, drivein(shot, moment), moment, startOf("projector") + frame, ctx)
+  return Shown(h, drivein(shot, moment), moment, startOf("projector") + frame, ctx)
 }
 
 // The show: Cubo on the screen, from behind the audience, at their faces, over a shoulder.
 
-export const show: Part = (h, frame, ctx) => {
+export const Show: Part = (h, frame, ctx) => {
   const moment: Moment = {
     time: seconds(660 + frame), night: 1, marquee: 1, bulbs: bulbCount, searchlights: 1, beam: 1, film: true,
     audience: seated(seconds(frame)),
@@ -128,7 +128,7 @@ export const show: Part = (h, frame, ctx) => {
     : frame < 240 ? camera(mix3([-0.6, 1.25, 8.4], [-0.9, 1.35, 8], (frame - 150) / 90), [-2.2, 3.2, sz], 40, { distance: 30, blur: 0.02 })
     : frame < 300 ? camera(mix3([-7, 5.5, -9], [-5, 6, -11], (frame - 240) / 60), [sx, sy, sz], 46)
     : camera(mix3([10, 5, 26], [6, 6, 24], (frame - 300) / 60), [0, 6, -10], 46)
-  return shown(h, drivein(shot, moment), moment, startOf("show") + frame, ctx)
+  return Shown(h, drivein(shot, moment), moment, startOf("show") + frame, ctx)
 }
 
 // Inside: the camera goes into the screen, and the film is a cartoon of the drive-in's own.
@@ -167,8 +167,8 @@ const toonWorld = (frame: number): Space.World => {
   }
 }
 
-export const inside: Part = (h, frame, ctx) => {
-  if (frame >= 60) return world(h, toonWorld(frame - 60))
+export const Inside: Part = (h, frame, ctx) => {
+  if (frame >= 60) return WorldView(h, toonWorld(frame - 60))
   const moment: Moment = {
     time: seconds(1020 + frame), night: 1, marquee: 1, bulbs: bulbCount, searchlights: 1, beam: 1, film: true,
     audience: seated(seconds(frame)),
@@ -176,12 +176,12 @@ export const inside: Part = (h, frame, ctx) => {
   const [sx, sy, sz] = screen.center
   // Into the screen: closer, until it's all there is.
   const t = ease(frame / 60) ** 2
-  return shown(h, drivein(camera(mix3([2.8, 5.4, 20], [sx, sy, sz + 7.6], t), [sx, sy, sz], lerp(42, 64, t)), moment), moment, startOf("inside") + frame, ctx)
+  return Shown(h, drivein(camera(mix3([2.8, 5.4, 20], [sx, sy, sz + 7.6], t), [sx, sy, sz], lerp(42, 64, t)), moment), moment, startOf("inside") + frame, ctx)
 }
 
 // Out: back out of the screen, and the audience is on its feet.
 
-export const out: Part = (h, frame, ctx) => {
+export const Out: Part = (h, frame, ctx) => {
   const cheer = ease((frame - 30) / 20)
   const moment: Moment = {
     time: seconds(1200 + frame), night: 1, marquee: 1, bulbs: bulbCount, searchlights: 1, beam: 1, film: true,
@@ -192,7 +192,7 @@ export const out: Part = (h, frame, ctx) => {
   const shot = frame < 60
     ? camera(mix3([sx, sy, sz + 7.6], [0, 3.4, 20], t), [sx, sy - 2 * t, sz], lerp(64, 44, t))
     : camera(mix3([0.5, 1.2, -4.2], [-0.5, 1.5, -5], (frame - 60) / 60), [0, 1.2, 4], 54)
-  return shown(h, drivein(shot, moment), moment, startOf("out") + frame, ctx)
+  return Shown(h, drivein(shot, moment), moment, startOf("out") + frame, ctx)
 }
 
 // The finale: fireworks over the screen, streaking as they fall.
@@ -236,7 +236,7 @@ export const fireworks = (time: number): ReadonlyArray<Space.Thing> => bursts.fl
   })
 })
 
-export const finale: Part = (h, frame, ctx) => {
+export const Finale: Part = (h, frame, ctx) => {
   const at = (offset: number): Space.World => {
     const f = frame + offset
     const moment: Moment = {
@@ -251,12 +251,12 @@ export const finale: Part = (h, frame, ctx) => {
   const moment: Moment = {
     time: 0, night: 1, marquee: 1, bulbs: bulbCount, searchlights: 1, beam: 1, film: true, audience: [],
   }
-  return shown(h, Space.shutter({ samples: 4, open: 0.6 }, at), moment, startOf("finale") + frame, ctx)
+  return Shown(h, Space.shutter({ samples: 4, open: 0.6 }, at), moment, startOf("finale") + frame, ctx)
 }
 
 // The end: the name, in chrome, between two colored spots.
 
-export const end: Part = (h, frame) => {
+export const End: Part = (h, frame) => {
   const t = frame / 120
   const shine: Space.World = {
     camera: camera([Math.sin(t * 0.8) * 2.5, 1.2, 9], [0, 0.5, 0], 30),
@@ -275,7 +275,7 @@ export const end: Part = (h, frame) => {
   }
   const fadeOut = clamp01((frame - 100) / 20)
   return h.group.children(
-    world(h, shine),
+    WorldView(h, shine),
     h.group.opacity(clamp01((frame - 20) / 20) * (1 - fadeOut)).children(
       h.label.geometry({ x: width / 2, y: 900 }).style({ fontSize: 40, fill: "#B8B0CC", anchor: "middle" }).children(
         "materials, lamps, glass, toon, the sky, text, skeletons and screens. ",

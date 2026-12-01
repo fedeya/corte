@@ -15,7 +15,7 @@ const ink = "#211915"
 const paper = "#EDE4D3"
 
 const model = (file: string) => new URL(`./assets/${file}`, import.meta.url)
-const Set = Space.source("set", {
+const ChessSet = Space.source("ChessSet", {
   meshes: {
     square: Space.box(),
     pawn: Space.lathe({ profile: [[0, 0], [0.32, 0], [0.32, 0.08], [0.28, 0.12], [0.15, 0.3], [0.11, 0.5], [0.19, 0.56], [0.19, 0.56], [0.15, 0.64], [0.16, 0.74], [0.11, 0.84], [0, 0.88]] }),
@@ -131,7 +131,7 @@ const Caballo = Video.view({
       : "The queen is the Utah teapot, from 1975."
     return h.group(
       h.layer.resolution(1 / 3).pixelated().filters({ kind: "dither", palette: [ink, paper] }).children(
-        h.pixels.source(Set.with({
+        h.pixels.source(ChessSet.with({
           camera, background: white, light: { direction: [-0.5, 1.3, 0.9], ambient: 0.22 },
           things: [{ mesh: "square", position: [0, -0.3, 0], scale: [8.5, 0.4, 8.5], color: "#1C1C1C" }, ...squares, ...pieces],
         }))
@@ -154,7 +154,7 @@ const Caballo = Video.view({
 
 export default VideoUI.composition({
   video,
-  assets: { fonts: { Inter: inter }, sources: [Set] },
+  assets: { fonts: { Inter: inter }, sources: [ChessSet] },
   component: Caballo,
   props: (frame) => ({ frame }),
 })

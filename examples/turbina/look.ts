@@ -22,7 +22,7 @@ export const cream = "#FFF4E8"
 export const magenta = "#FF00DC"
 
 /** The vane on the windmill's tail, painted with the maker's name. */
-export const vane = (h: Video.H, name = "vane"): Video.Content =>
+export const Vane = (h: Video.H, name = "vane") =>
   h.texture.name(name).geometry({ width: 512, height: 256 }).children(
     h.rect.geometry({ x: 0, y: 0, width: 512, height: 256 }).style({ fill: "#C8C0AE" }),
     h.rect.geometry({ x: 10, y: 10, width: 492, height: 236 }).style({ fill: "#C8C0AE", stroke: { color: "#8E2A1F", width: 6 } }),
@@ -31,11 +31,11 @@ export const vane = (h: Video.H, name = "vane"): Video.Content =>
   )
 
 /** A world of the pampa in `box`, with the textures its frame paints: Spot's skin, the vane, and any screens. */
-export const pampa = (h: Video.H, world: Space.World | Space.Exposures, textures: ReadonlyArray<Video.Content>, box = frameBox): Video.Content =>
-  h.pixels.source(Pampa.with(world)).geometry(box).children(vane(h), ...textures)
+export const PampaView = (h: Video.H, world: Space.World | Space.Exposures, textures: ReadonlyArray<Video.Content>, box = frameBox) =>
+  h.pixels.source(Pampa.with(world)).geometry(box).children(Vane(h), ...textures)
 
 /** `content` seen through the trip: drawn first to a texture, then bent by `Viaje`. */
-export const trip = (h: Video.H, params: Trip, content: ReadonlyArray<Video.Content>, resolution = 1): Video.Content =>
+export const TripView = (h: Video.H, params: Trip, content: ReadonlyArray<Video.Content>, resolution = 1) =>
   h.pixels.source(Viaje.with(params)).geometry(frameBox).style({ resolution }).children(
     h.texture.name("in").geometry({ width: Math.round(width * resolution), height: Math.round(height * resolution) }).children(
       resolution === 1 ? h.group(...content) : h.group.transform({ scale: resolution }).children(...content),
@@ -43,7 +43,7 @@ export const trip = (h: Video.H, params: Trip, content: ReadonlyArray<Video.Cont
   )
 
 /** A soft dark edge round the frame. */
-export const vignette = (h: Video.H, strength = 0.45): Video.Content =>
+export const Vignette = (h: Video.H, strength = 0.45) =>
   h.rect.geometry({ x: 0, y: 0, width, height })
     .style({
       fill: {

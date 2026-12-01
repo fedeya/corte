@@ -5,7 +5,7 @@ import { Animation, Scene, type Video } from "corte"
 
 export type Eyes = "plain" | "closed" | "spiral" | "pinned" | "wide" | "checker"
 
-export interface Skin {
+export interface SkinProps {
   readonly frame: number
   /** Her dark spots become magenta and black squares, from 0 to 1. */
   readonly missing?: number
@@ -37,7 +37,7 @@ const spiral = (cx: number, cy: number, radius: number, turn: number) => {
   return points.join(" ")
 }
 
-const drawEyes = (h: Video.H, eyes: Eyes, frame: number): Video.Content => {
+const DrawEyes = (h: Video.H, eyes: Eyes, frame: number) => {
   if (eyes === "plain") return h.group()
   return h.group(...eyesAt.map(({ x, y }, index) => {
     const clip = ellipsePath(x, y, eye.rx + 1, eye.ry + 1)
@@ -79,7 +79,7 @@ const drawEyes = (h: Video.H, eyes: Eyes, frame: number): Video.Content => {
 }
 
 /** A checkerboard of magenta and black squares over the whole skin, `cell` pixels each. */
-const checkerboard = (h: Video.H, cell: number, offset: number) => {
+const Checkerboard = (h: Video.H, cell: number, offset: number) => {
   const cells = Math.ceil(size / cell)
   const squares: Array<Video.Content> = [h.rect.geometry({ x: 0, y: 0, width: size, height: size }).style({ fill: "#000000" })]
   for (let row = 0; row <= cells; row++) {
@@ -92,7 +92,7 @@ const checkerboard = (h: Video.H, cell: number, offset: number) => {
 }
 
 /** The skin, as the children of an `h.texture` named `name`. */
-export const skin = (h: Video.H, { frame, missing = 0, rainbow = 0, hue = 0, crawl = 0, eyes = "plain" }: Skin, name = "skin"): Video.Content =>
+export const Skin = (h: Video.H, { frame, missing = 0, rainbow = 0, hue = 0, crawl = 0, eyes = "plain" }: SkinProps, name = "skin") =>
   h.texture.name(name).geometry({ width: size, height: size }).children(
     h.image.source(Scene.AssetId.make("spot")).geometry({ x: 0, y: 0, width: size, height: size }),
     // Crawling spots: dark blobs that wander over her, away from her face.
@@ -106,7 +106,7 @@ export const skin = (h: Video.H, { frame, missing = 0, rainbow = 0, hue = 0, cra
       }),
     ),
     // Lighten keeps what's brighter: the cream stays, the dark spots take the squares.
-    missing <= 0 ? h.group() : h.group.blend("lighten").opacity(Math.min(1, missing)).children(...checkerboard(h, 32, (frame * 2) % 64)),
+    missing <= 0 ? h.group() : h.group.blend("lighten").opacity(Math.min(1, missing)).children(...Checkerboard(h, 32, (frame * 2) % 64)),
     rainbow <= 0 ? h.group() : h.group.blend("color").opacity(Math.min(1, rainbow)).children(
       h.rect.geometry({ x: 0, y: 0, width: size, height: size })
         .style({
@@ -116,5 +116,5 @@ export const skin = (h: Video.H, { frame, missing = 0, rainbow = 0, hue = 0, cra
           },
         }),
     ),
-    drawEyes(h, eyes, frame),
+    DrawEyes(h, eyes, frame),
   )

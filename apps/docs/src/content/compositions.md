@@ -18,12 +18,16 @@ const LowerThird = Video.view({
 })
 ```
 
-Parts of a view can live outside it. `Video.H` is the type of `h`, and `Video.Content` what a part returns:
+Parts of a view can live outside it, as view functions: named in CapitalCase like components, taking `h` first, and returning the builder, so the caller can go on with it. `Video.H` is the type of `h`:
 
 ```ts
-const card = (h: Video.H, title: string): Video.Content =>
+const Card = (h: Video.H, title: string) =>
   h.group(h.rect.geometry({ x: 0, y: 0, width: 400, height: 200, radius: 12 }).style({ fill: "#FFFAED" }), /* … */)
+
+Card(h, "Brief").opacity(0.8).children(h.label.geometry({ x: 24, y: 64 }).children("Due Friday"))
 ```
+
+Leave the return type out: annotated `Video.Content`, a view function hands back finished content, and its caller can't chain on it. A recursive one needs it written out.
 
 `Video.component` is still there for components with a Model and messages, such as one that replays recorded edits with `Replay`.
 

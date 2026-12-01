@@ -1,13 +1,13 @@
 import { Audio, Captions, Composition, Scene, Sequence, Video, VideoUI } from "corte"
 import { Effect, Schema } from "effect"
-import { demo, pixels, triangles } from "./digital.ts"
-import { corte, now } from "./finale.ts"
+import { Demo, PixelEra, Triangles } from "./digital.ts"
+import { Corte, Now } from "./finale.ts"
 import type { Ctx, Part } from "./look.ts"
-import { horse, jam, moon } from "./silent.ts"
-import { color, talkie, tv } from "./talkies.ts"
+import { Horse, Jam, Moon } from "./silent.ts"
+import { Color, Talkie, Tv } from "./talkies.ts"
 import { score } from "./score.ts"
 import { clips } from "./script.ts"
-import { Burn, Set, Snow, Tunnel } from "./sources.ts"
+import { Burn, Stage, Snow, Tunnel } from "./sources.ts"
 import { type Era, eraAt, eras, fps, height, lengthOf, startOf, width } from "./timeline.ts"
 
 // Cuadro: a brief history of the moving picture, from Muybridge's horse to this file. In
@@ -40,13 +40,13 @@ const assets = {
   videos: {
     gallop: file("gallop.mp4"),
   },
-  sources: [Set, Snow, Tunnel, Burn],
+  sources: [Stage, Snow, Tunnel, Burn],
 }
 
 const parts: Readonly<Record<Era, Part>> = {
-  horse, jam, moon,
-  talkie, color, tv, pixels, demo,
-  triangles, now, corte,
+  horse: Horse, jam: Jam, moon: Moon,
+  talkie: Talkie, color: Color, tv: Tv, pixels: PixelEra, demo: Demo,
+  triangles: Triangles, now: Now, corte: Corte,
 }
 
 const ShotProps = Schema.Struct({ frame: Composition.FrameIndex, cues: Audio.Cues, fonts: Video.Fonts })
