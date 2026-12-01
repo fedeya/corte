@@ -85,6 +85,40 @@ it.effect("adjusts saturation, brightness, contrast and hue", () =>
     near(at(75, 75), [255, 0, 0])
   }).pipe(Effect.provide(BunServices.layer)))
 
+// Effects inside transforms: a shadow turned a quarter with its group, and a blur four times as big.
+const turned = frame(
+  {
+    kind: "group",
+    translate: { x: 100, y: 60 },
+    transform: { rotation: 90 },
+    children: [{
+      kind: "group",
+      shadow: { x: 12, y: 0, blur: 0, color: "#FF0000" },
+      children: [Scene.rect({ x: -10, y: -10, width: 20, height: 20, fill: white })],
+    }],
+  },
+  {
+    kind: "group",
+    translate: { x: 40, y: 60 },
+    transform: { scale: 4 },
+    children: [{ kind: "group", blur: 1, children: [Scene.rect({ x: -2.5, y: -2.5, width: 5, height: 5, fill: white })] }],
+  },
+)
+
+it.effect("turns and scales shadows and blurs with the transforms around them", () =>
+  Effect.gen(function* () {
+    const { look } = yield* resvg()
+    const { at } = yield* look(turned)
+    // Cast to the right in the group's own units, the shadow falls below once it's turned.
+    expect(at(100, 60)).toEqual([255, 255, 255])
+    expect(at(100, 77)).toEqual([255, 0, 0])
+    expect(at(116, 60)).toEqual([0, 0, 0])
+    // A blur of one unit, drawn four times as big, spreads four pixels' worth past the square's edge.
+    expect(at(40, 60)[0]).toBeGreaterThan(200)
+    expect(at(26, 60)[0]).toBeGreaterThan(20)
+    expect(at(20, 60)[0]).toBeLessThan(at(26, 60)[0] ?? 0)
+  }).pipe(Effect.provide(BunServices.layer)))
+
 it.effect("fades a label's box and badges along with its text", () =>
   Effect.gen(function* () {
     const { look } = yield* resvg()
@@ -112,7 +146,7 @@ it.effect.skipIf(!skiaBuild)("draws every effect on Skia as resvg does", () =>
     const reference = yield* resvg()
     const skia = yield* Rasterizer.Rasterizer.pipe(Effect.provide(Skia.layer))
     const canvas = yield* skia.prepare(reference.loaded)
-    for (const picture of [effects, colors]) {
+    for (const picture of [effects, colors, turned]) {
       const [expected, actual] = [yield* reference.canvas.rgba(picture), yield* canvas.rgba(picture)]
       let differing = 0
       for (let index = 0; index < expected.length; index += 4) {

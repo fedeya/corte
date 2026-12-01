@@ -59,6 +59,10 @@ interface Context {
   readonly layers: Layers
   /** Where the node being drawn is in the frame. */
   readonly path: string
+  /** The frame's size: what of it a filter can show. */
+  readonly viewport: Scene.Viewport
+  /** From the coordinates the node is drawn in to the frame's pixels. */
+  readonly toFrame: Affine
 }
 
 const escapeXml = (value: string): string =>
@@ -487,9 +491,48 @@ const stretchOf = ({ a, b, c, d }: Affine) => {
   return Math.sqrt((sum + Math.sqrt(Math.max(0, sum * sum - 4 * determinant * determinant))) / 2)
 }
 
-const transformPoint = (group: Scene.GroupNode) => {
-  const { a, b, c, d, e, f } = affineOf(group)
-  return ([x, y]: readonly [number, number]): readonly [number, number] => [a * x + c * y + e, b * x + d * y + f]
+/** The map that undoes `map`, or nothing for one that flattens the plane to a line or a point. */
+const invert = ({ a, b, c, d, e, f }: Affine): Affine | undefined => {
+  const determinant = a * d - b * c
+  if (!(Math.abs(determinant) > 1e-12)) return undefined
+  return {
+    a: d / determinant,
+    b: -b / determinant,
+    c: -c / determinant,
+    d: a / determinant,
+    e: (c * f - d * e) / determinant,
+    f: (b * e - a * f) / determinant,
+  }
+}
+
+const isIdentity = ({ a, b, c, d, e, f }: Affine) => a === 1 && b === 0 && c === 0 && d === 1 && e === 0 && f === 0
+
+/** The box that holds `bounds` once `map` moves it: around its four corners. */
+const mapBounds = ({ a, b, c, d, e, f }: Affine, { left, top, right, bottom }: Bounds): Bounds => {
+  const corners = [[left, top], [right, top], [left, bottom], [right, bottom]] as const
+  const moved = corners.map(([x, y]) => [a * x + c * y + e, b * x + d * y + f] as const)
+  return {
+    left: Math.min(...moved.map(([x]) => x)),
+    top: Math.min(...moved.map(([, y]) => y)),
+    right: Math.max(...moved.map(([x]) => x)),
+    bottom: Math.max(...moved.map(([, y]) => y)),
+  }
+}
+
+/** The box a group's children cover in its own coordinates, where its stack puts them, inside its clip. */
+const contentOf = (group: Scene.GroupNode, fonts: Metrics.Fonts): Bounds | undefined => {
+  const inner = group.stack === undefined
+    ? union(group.children.map((child) => boundsOf(child, fonts)))
+    : union(stackPlacement(group, fonts).map(({ bounds, offset }) => bounds === undefined ? undefined : {
+      left: bounds.left + offset.x, top: bounds.top + offset.y, right: bounds.right + offset.x, bottom: bounds.bottom + offset.y,
+    }))
+  const { clip } = group
+  return inner === undefined || clip === undefined || "d" in clip ? inner : {
+    left: Math.max(inner.left, clip.x),
+    top: Math.max(inner.top, clip.y),
+    right: Math.min(inner.right, clip.x + clip.width),
+    bottom: Math.min(inner.bottom, clip.y + clip.height),
+  }
 }
 
 /** The box a node covers in its parent's coordinates, as the stack places it. */
@@ -535,28 +578,8 @@ export const boundsOf = (node: Scene.Node, fonts: Metrics.Fonts): Bounds | undef
       return { left: bounds.left - extra.x, top: bounds.top - extra.y, right: bounds.left + bounds.width + extra.x, bottom: bounds.bottom + extra.y }
     }
     case "group": {
-      const inner = node.stack === undefined
-        ? union(node.children.map((child) => boundsOf(child, fonts)))
-        : union(stackPlacement(node, fonts).map(({ bounds, offset }) => bounds === undefined ? undefined : {
-          left: bounds.left + offset.x, top: bounds.top + offset.y, right: bounds.right + offset.x, bottom: bounds.bottom + offset.y,
-        }))
-      if (inner === undefined) return undefined
-      const clipped = node.clip === undefined || "d" in node.clip ? inner : {
-        left: Math.max(inner.left, node.clip.x),
-        top: Math.max(inner.top, node.clip.y),
-        right: Math.min(inner.right, node.clip.x + node.clip.width),
-        bottom: Math.min(inner.bottom, node.clip.y + node.clip.height),
-      }
-      const corners = [
-        [clipped.left, clipped.top], [clipped.right, clipped.top], [clipped.left, clipped.bottom], [clipped.right, clipped.bottom],
-      ] as const
-      const moved = corners.map(transformPoint(node))
-      return {
-        left: Math.min(...moved.map(([x]) => x)),
-        top: Math.min(...moved.map(([, y]) => y)),
-        right: Math.max(...moved.map(([x]) => x)),
-        bottom: Math.max(...moved.map(([, y]) => y)),
-      }
+      const content = contentOf(node, fonts)
+      return content === undefined ? undefined : mapBounds(affineOf(node), content)
     }
   }
 }
@@ -586,10 +609,11 @@ const stackPlacement = (group: Scene.GroupNode, fonts: Metrics.Fonts) => {
 
 const drawGroup = Effect.fnUntraced(function* (node: Scene.GroupNode, context: Context): Effect.fn.Return<string, MissingAsset> {
   const { translate, transform, opacity, clip, blur, shadow, blend, color, mask, stack, children } = node
-  const { defs } = context
+  const { defs, viewport } = context
   const operations: Array<string> = []
   if (translate !== undefined) operations.push(`translate(${translate.x} ${translate.y})`)
   if (transform !== undefined) operations.push(...transformOf(transform).operations)
+  const inside = compose(context.toFrame, affineOf(node))
   // A layer drawn to pixels shows them instead of its children; everything else about the group
   // applies to them as it would to the children.
   const layer = context.layers.get(context.path)
@@ -597,11 +621,23 @@ const drawGroup = Effect.fnUntraced(function* (node: Scene.GroupNode, context: C
     ? children.map((child) => ({ child, offset: undefined }))
     : stackPlacement(node, context.fonts).map(({ child, offset }) => ({ child, offset }))
   const contents = layer !== undefined ? [drawLayer(layer)] : yield* Effect.forEach(placed, Effect.fnUntraced(function* ({ child, offset }, index) {
-    const drawn = yield* draw(child, { ...context, path: childPath(context.path, index) })
+    const drawn = yield* draw(child, {
+      ...context,
+      path: childPath(context.path, index),
+      toFrame: offset === undefined ? inside : compose(inside, moved(offset.x, offset.y)),
+    })
     return offset === undefined || (offset.x === 0 && offset.y === 0) || drawn === ""
       ? drawn
       : `<g transform="translate(${offset.x} ${offset.y})">${drawn}</g>`
   }))
+  // Filters work on the frame's pixels, so their blurs and shadows are measured there: a length
+  // along each of the frame's axes is this many pixels once drawn.
+  const { a, b, c, d } = inside
+  const across = Math.hypot(a, c)
+  const down = Math.hypot(b, d)
+  // How far the blur and the shadow carry what's drawn, in the frame's pixels.
+  let reachX = 0
+  let reachY = 0
   const effects: Array<string> = []
   // Colors first, as CSS filters do, so the blur and the shadow take the adjusted colors.
   if (color?.saturate !== undefined && color.saturate !== 1) effects.push(`<feColorMatrix type="saturate" values="${color.saturate}"/>`)
@@ -615,24 +651,29 @@ const drawGroup = Effect.fnUntraced(function* (node: Scene.GroupNode, context: C
     effects.push(`<feComponentTransfer>${["R", "G", "B"].map((channel) =>
       `<feFunc${channel} type="linear" slope="${slope}" intercept="${intercept}"/>`).join("")}</feComponentTransfer>`)
   }
-  if (blur !== undefined && blur > 0) effects.push(`<feGaussianBlur stdDeviation="${blur}"/>`)
-  if (shadow !== undefined) {
-    effects.push(`<feDropShadow dx="${shadow.x}" dy="${shadow.y}" stdDeviation="${shadow.blur}" ` +
-      `flood-color="${shadow.color}" flood-opacity="${shadow.opacity ?? 1}"/>`)
+  if (blur !== undefined && blur > 0) {
+    effects.push(`<feGaussianBlur stdDeviation="${deviation(blur * across, blur * down)}"/>`)
+    reachX += 3 * blur * across
+    reachY += 3 * blur * down
   }
-  const filter = effects.length === 0 ? "" : ` filter="${define(defs, "f", (id) =>
-    `<filter id="${id}" x="-50%" y="-50%" width="200%" height="200%" color-interpolation-filters="sRGB">${effects.join("")}</filter>`)}"`
+  if (shadow !== undefined) {
+    const dx = a * shadow.x + c * shadow.y
+    const dy = b * shadow.x + d * shadow.y
+    effects.push(`<feDropShadow dx="${dx}" dy="${dy}" stdDeviation="${deviation(shadow.blur * across, shadow.blur * down)}" ` +
+      `flood-color="${shadow.color}" flood-opacity="${shadow.opacity ?? 1}"/>`)
+    reachX += Math.abs(dx) + 3 * shadow.blur * across
+    reachY += Math.abs(dy) + 3 * shadow.blur * down
+  }
   const masks = mask === undefined
     ? undefined
-    : yield* Effect.forEach(mask, (child, index) => draw(child, { ...context, path: maskPath(context.path, index) }))
+    : yield* Effect.forEach(mask, (child, index) => draw(child, { ...context, path: maskPath(context.path, index), toFrame: inside }))
   const masked = masks === undefined ? "" : ` mask="${define(defs, "m", (id) => `<mask id="${id}" mask-type="alpha" ` +
     `maskUnits="userSpaceOnUse" x="-100000" y="-100000" width="200000" height="200000">${masks.join("")}</mask>`)}"`
-  const attributes = [
-    operations.length === 0 ? "" : ` transform="${operations.join(" ")}"`,
+  const look = [
     opacity === undefined ? "" : ` opacity="${opacity}"`,
     blend === undefined || blend === "normal" ? "" : ` style="mix-blend-mode:${blend}"`,
   ].join("")
-  // The clip, mask and filter live in the group's own coordinates, so they apply inside the transform.
+  // The clip and the mask live in the group's own coordinates, so they apply inside the transform.
   let inner = contents.join("")
   if (clip !== undefined) {
     const reference = define(defs, "c", (id) => "d" in clip
@@ -641,9 +682,59 @@ const drawGroup = Effect.fnUntraced(function* (node: Scene.GroupNode, context: C
     inner = `<g clip-path="${reference}">${inner}</g>`
   }
   if (masked !== "") inner = `<g${masked}>${inner}</g>`
-  if (filter !== "") inner = `<g${filter}>${inner}</g>`
-  return `<g${attributes}>${inner}</g>`
+  if (effects.length === 0) return `<g${operations.length === 0 ? "" : ` transform="${operations.join(" ")}"`}${look}>${inner}</g>`
+
+  // The filter lives in the frame's coordinates, with a region that is a box of the frame: the
+  // group undoes the transforms around it, filters, and draws its children through all of them.
+  // resvg filters on a layer as big as the region and keeps every group inside within two frames
+  // of that layer's corner. A region in the group's own units, grown by half of all it holds and
+  // turned with it, started so far off the frame that clipped and faded groups inside came out
+  // cut where that limit fell, or made resvg abort.
+  const outside = invert(context.toFrame)
+  // Flattened to a line or a point, the group shows nothing.
+  if (outside === undefined || invert(inside) === undefined) return ""
+  const content = layer !== undefined
+    ? { left: layer.x, top: layer.y, right: layer.x + layer.width, bottom: layer.y + layer.height }
+    : contentOf(node, context.fonts)
+  // What the frame shows, and around it whatever the effects carry into it.
+  const shown: Bounds = { left: -reachX - 1, top: -reachY - 1, right: viewport.width + reachX + 1, bottom: viewport.height + reachY + 1 }
+  const region = content === undefined ? shown : overlap(shown, aroundContent(mapBounds(inside, content), reachX + 1, reachY + 1))
+  // All of it off the frame, the group shows nothing either.
+  if (region === undefined) return ""
+  const filter = define(defs, "f", (id) => `<filter id="${id}" filterUnits="userSpaceOnUse" x="${region.left}" y="${region.top}" ` +
+    `width="${region.right - region.left}" height="${region.bottom - region.top}" color-interpolation-filters="sRGB">` +
+    `${effects.join("")}</filter>`)
+  const through = [...isIdentity(context.toFrame) ? [] : [matrix(context.toFrame)], ...operations]
+  const filtered = `<g filter="${filter}">${through.length === 0 ? inner : `<g transform="${through.join(" ")}">${inner}</g>`}</g>`
+  return `<g${look}>${isIdentity(context.toFrame) ? filtered : `<g transform="${matrix(outside)}">${filtered}</g>`}</g>`
 })
+
+/** A blur's standard deviation along the frame's axes, as SVG writes it: one number when they match. */
+const deviation = (x: number, y: number) => x === y ? `${x}` : `${x} ${y}`
+
+const matrix = ({ a, b, c, d, e, f }: Affine) => `matrix(${a} ${b} ${c} ${d} ${e} ${f})`
+
+/** Where two boxes overlap, or nothing when they don't. */
+const overlap = (one: Bounds, other: Bounds): Bounds | undefined => {
+  const box = {
+    left: Math.max(one.left, other.left),
+    top: Math.max(one.top, other.top),
+    right: Math.min(one.right, other.right),
+    bottom: Math.min(one.bottom, other.bottom),
+  }
+  return box.right > box.left && box.bottom > box.top ? box : undefined
+}
+
+/**
+ * The box a filter may draw around what a group holds: half its size again on every side, as the
+ * old region in the group's own units gave strokes, glyphs and shadows that the bounds leave out,
+ * and never less than the effects reach.
+ */
+const aroundContent = (box: Bounds, reachX: number, reachY: number): Bounds => {
+  const x = Math.max((box.right - box.left) / 2, reachX)
+  const y = Math.max((box.bottom - box.top) / 2, reachY)
+  return { left: box.left - x, top: box.top - y, right: box.right + x, bottom: box.bottom + y }
+}
 
 // SVG's default, `contain`, letterboxes the picture inside the box; `cover` fills it and crops.
 const aspect = { contain: "", cover: ` preserveAspectRatio="xMidYMid slice"`, fill: ` preserveAspectRatio="none"` } as const
@@ -908,7 +999,7 @@ export const render = Effect.fnUntraced(function* ({ scene, fonts, hrefs, layers
   const { width, height, root } = scene
   const fallback = yield* faceOf(fonts, fonts.defaultFamily)
   const defs: Definitions = { entries: [] }
-  const contents = yield* draw(root, { fonts, hrefs, defs, layers, path: rootPath })
+  const contents = yield* draw(root, { fonts, hrefs, defs, layers, path: rootPath, viewport: { width, height }, toFrame: identity })
   const definitions = defs.entries.length === 0 ? "" : `<defs>${defs.entries.join("")}</defs>`
   return `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="${width}" height="${height}" ` +
     `viewBox="0 0 ${width} ${height}"${faceAttributes(fallback)}>${definitions}${contents}</svg>\n`
