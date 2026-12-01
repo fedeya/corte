@@ -1,6 +1,6 @@
 import { BunServices } from "@effect/platform-bun"
 import { expect, it } from "@effect/vitest"
-import { Effect, Schedule, Schema } from "effect"
+import { Console, Effect, Exit, Schedule, Schema } from "effect"
 import { inter } from "../examples/hello-video/settings.ts"
 import { Composition, Resvg, Video, VideoUI } from "corte"
 import { serve } from "../packages/cli/src/preview.ts"
@@ -61,4 +61,48 @@ it.live("serves the page, the timeline, frames drawn by the export's rasterizer,
     expect(new TextDecoder().decode(first.value)).toContain("event: hello")
     yield* Effect.promise(() => reader?.cancel() ?? Promise.resolve())
   }).pipe(Effect.provide([Resvg.layer, BunServices.layer])),
+)
+
+const quiet = () => {}
+/** A console that keeps what is logged to stdout. */
+const recording = (lines: Array<string>): Console.Console => ({
+  assert: quiet,
+  clear: quiet,
+  count: quiet,
+  countReset: quiet,
+  debug: quiet,
+  dir: quiet,
+  dirxml: quiet,
+  error: quiet,
+  group: quiet,
+  groupCollapsed: quiet,
+  groupEnd: quiet,
+  info: quiet,
+  log: (...args) => {
+    lines.push(args.map(String).join(" "))
+  },
+  table: quiet,
+  time: quiet,
+  timeEnd: quiet,
+  timeLog: quiet,
+  trace: quiet,
+  warn: quiet,
+})
+
+it.live("says where to look only once it listens: a port in use answers nothing on stdout", () =>
+  Effect.gen(function* () {
+    const port = 40_000 + Math.floor(Math.random() * 20_000)
+    const prepare = Composition.prepare(composition, undefined)
+    yield* Effect.forkScoped(serve({ prepare, file: "Dot.ts", port, json: false }))
+    yield* Effect.tryPromise(() => fetch(`http://localhost:${port}/`)).pipe(
+      Effect.retry({ schedule: Schedule.spaced("50 millis"), times: 60 }),
+    )
+    const lines: Array<string> = []
+    const second = yield* serve({ prepare, file: "Dot.ts", port, json: true }).pipe(
+      Effect.provideService(Console.Console, recording(lines)),
+      Effect.exit,
+    )
+    expect(Exit.isFailure(second)).toBe(true)
+    expect(lines).toEqual([])
+  }).pipe(Effect.scoped, Effect.provide([Resvg.layer, BunServices.layer])),
 )

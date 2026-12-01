@@ -156,6 +156,12 @@ export const serve = Effect.fn("CLI.preview.serve")(function* <E, R>({
     }),
   )
 
+  // Listen first: a port in use fails here, before anything says the page is there.
+  yield* Layer.build(
+    HttpRouter.serve(routes, { disableLogger: true, disableListenLog: true }).pipe(
+      Layer.provide(BunHttpServer.layer({ port })),
+    ),
+  )
   const url = `http://localhost:${port}`
   if (json) {
     yield* Console.log(
@@ -180,9 +186,5 @@ export const serve = Effect.fn("CLI.preview.serve")(function* <E, R>({
     )
   }
   // The line above says where to look; a log line per request would bury it.
-  return yield* Layer.launch(
-    HttpRouter.serve(routes, { disableLogger: true, disableListenLog: true }).pipe(
-      Layer.provide(BunHttpServer.layer({ port })),
-    ),
-  )
+  return yield* Effect.never
 })

@@ -255,6 +255,13 @@ const generateImage = Command.make(
       const film = yield* Generate.filmOf(output)
       const count = Option.getOrElse(input.takes, () => 1)
       const several = Option.isSome(input.takes)
+      // Every take made must be one --take can choose.
+      if (input.take + count - 1 > 99) {
+        return yield* new Generate.GenerateError({
+          message: `Takes ${input.take} to ${input.take + count - 1} go past 99, the last take there is`,
+          next: `start lower: --take ${100 - count}`,
+        })
+      }
       const wishes = Array.from({ length: count }, (_, index): Generate.Wish => ({
         film,
         prompt: input.prompt,
@@ -474,6 +481,22 @@ export const jobsOf = Effect.fnUntraced(function* (plan: Plan, folder: string) {
   })
 })
 
+/** Fails when two of a plan's images would be written to one file, before anything is made. */
+export const apart = Effect.fnUntraced(function* (jobs: ReadonlyArray<Job>) {
+  const images = new Map<string, Array<number>>()
+  for (const job of jobs) {
+    if (job.credit) images.set(job.wish.output, [...(images.get(job.wish.output) ?? []), job.image])
+  }
+  const shared = [...images].filter(([, numbers]) => numbers.length > 1)
+  const [first] = shared
+  if (first === undefined) return
+  const [output, numbers] = first
+  return yield* new Generate.GenerateError({
+    message: `Images ${numbers.join(" and ")} of the plan would both be written to ${yield* relative(output)}`,
+    next: `give image ${numbers.at(-1) ?? ""} an "output" of its own`,
+  })
+})
+
 /** Some pictures of a plan failed; what was made is reported with them. */
 export class SomeFailed extends Schema.TaggedError<SomeFailed>()("SomeFailed", {
   message: Schema.String,
@@ -518,6 +541,7 @@ const generateImages = Command.make(
         const ask = yield* asker(input.shareReferences)
         const folder = yield* planFolder(input.plan)
         const jobs = yield* jobsOf(plan, folder)
+        yield* apart(jobs)
         const looks = yield* Effect.forEach(jobs, (job) => Generate.look(job.wish), { concurrency: 4 })
         if (input.dryRun) {
           const { result, lines } = yield* planned(looks)

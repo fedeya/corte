@@ -360,6 +360,51 @@ describe("the CLI answers in JSON", () => {
   )
 
   it.effect(
+    "refuses, before making anything, a plan whose images would share a file, and takes past the last",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem
+        const path = yield* Path.Path
+        const film = yield* fs.makeTempDirectoryScoped()
+        yield* fs.makeDirectory(path.join(film, "assets"))
+        const program = yield* painter(film)
+        yield* fs.writeFileString(
+          path.join(film, "assets/pictures.json"),
+          JSON.stringify({
+            images: [{ prompt: "a red kite over the sea at dawn" }, { prompt: "a red kite over the sea at dusk" }],
+          }),
+        )
+        const plan = yield* corte(film, ["generate", "images", "assets/pictures.json", "--with", program, "--json"])
+        expect(plan).toMatchObject({
+          lines: 1,
+          answer: {
+            ok: false,
+            code: "generate_error",
+            message: "Images 1 and 2 of the plan would both be written to assets/img/a-red-kite-over-the-sea.png",
+            next: `give image 2 an "output" of its own`,
+          },
+        })
+        expect(yield* fs.exists(path.join(film, "out"))).toBe(false)
+
+        const takes = yield* corte(film, [
+          "generate",
+          "image",
+          "a kite",
+          "--with",
+          program,
+          "--take",
+          "99",
+          "--takes",
+          "2",
+          "--json",
+        ])
+        expect(takes.answer).toMatchObject({ ok: false, code: "generate_error", next: "start lower: --take 98" })
+        expect(yield* fs.exists(path.join(film, "out"))).toBe(false)
+      }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
+    120_000,
+  )
+
+  it.effect(
     "takes chosen from outside the film's folder come from the film's own out/takes",
     () =>
       Effect.gen(function* () {
