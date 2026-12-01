@@ -133,8 +133,10 @@ const Caption = Video.view({
   props: Schema.Struct({ caption: Captions.Active }),
   view: (h, { caption }) =>
     h.group.opacity(Animation.progress(caption.age, 0, 6)).children(
-      h.label.paint({ x: 960, y: 1006, fontSize: 46, fill: "#FFFAED", anchor: "middle",
-        box: { fill: "#0E0C18", padding: { x: 20, y: 14 }, radius: 14 } }).children(caption.text),
+      h.label.geometry({ x: 960, y: 1006 }).style({
+        fontSize: 46, fill: "#FFFAED", anchor: "middle",
+        box: { fill: "#0E0C18", padding: { x: 20, y: 14 }, radius: 14 },
+      }).children(caption.text),
     ),
 })
 

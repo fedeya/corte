@@ -24,7 +24,7 @@ const Rings = Pixels.source("rings", {
 })
 
 // In the view: the params are typed by the source's Schema, and go into the frame as data.
-h.pixels.paint(Rings.paint({ phase: frame / 10 }, { x: 0, y: 0, width: 1920, height: 1080 }))
+h.pixels.source(Rings.with({ phase: frame / 10 })).geometry({ x: 0, y: 0, width: 1920, height: 1080 })
 
 // In the composition.
 assets: { fonts: { Inter }, sources: [Rings] }
@@ -46,14 +46,15 @@ The renderer is a native package, such as `corte-space-darwin-arm64`, that corte
 const pawn = Space.lathe({ profile: [[0, 0], [0.34, 0], [0.3, 0.12], [0.12, 0.52], [0.2, 0.58], [0.12, 0.86], [0, 0.9]] })
 const Board = Space.source("board", { meshes: { square: Space.box(), pawn } })
 
-h.pixels.paint(Board.paint({
+h.pixels.source(Board.with({
   camera: { position: [12, 10, 12], projection: { kind: "orthographic", height: 9 } },
   light: { direction: [-0.6, 1.4, 0.8], ambient: 0.35 },
   things: [
     { mesh: "square", position: [0, 0, 0], scale: [8, 0.2, 8], color: "#CBBFA9" },
     { mesh: "pawn", position: [0.5, 0.1, 2.5], color: "#FFFFFF" },
   ],
-}, { x: 0, y: 0, width: 1920, height: 1080 }))
+}))
+  .geometry({ x: 0, y: 0, width: 1920, height: 1080 })
 ```
 
 | Mesh | Makes |
@@ -176,13 +177,14 @@ A texture is straight RGBA made in code, or an image file that `Space.image` nam
 
 ## Screens
 
-A thing can show a scene: any frame of corte, drawn first as a texture of its own, every frame. Inside the `h.pixels` that shows a world, an `h.texture` has a `name`, a `width` and a `height`, and children like any group's: shapes, text, images, videos, even another 3D world. A thing whose `texture` names it shows them.
+A thing can show a scene: any frame of corte, drawn first as a texture of its own, every frame. Inside the `h.pixels` that shows a world, an `h.texture` has a `.name(...)`, a `.geometry({ width, height })` in pixels, and children like any group's: shapes, text, images, videos, even another 3D world. A thing whose `texture` names it shows them.
 
 ```ts
-h.pixels.paint(Set.paint({ ...world, things: [{ mesh: "screen", color: "#FFFFFF", texture: "screen", material: { emission: 0.9 } }] }, box)).children(
-  h.texture.paint({ name: "screen", width: 960, height: 540 }).children(
-    h.rect.paint({ x: 0, y: 0, width: 960, height: 540, fill: "#151020" }),
-    h.label.paint({ x: 480, y: 300, fontSize: 120, fill: "#DCFF47", anchor: "middle" }).children(`frame ${frame}`),
+const screen = { mesh: "screen", color: "#FFFFFF", texture: "screen", material: { emission: 0.9 } }
+h.pixels.source(Set.with({ ...world, things: [screen] })).geometry(box).children(
+  h.texture.name("screen").geometry({ width: 960, height: 540 }).children(
+    h.rect.geometry({ x: 0, y: 0, width: 960, height: 540 }).style({ fill: "#151020" }),
+    h.label.geometry({ x: 480, y: 300 }).style({ fontSize: 120, fill: "#DCFF47", anchor: "middle" }).children(`frame ${frame}`),
   ),
 )
 ```
@@ -200,7 +202,7 @@ camera: { position: [0, 1.2, 4], target: [0, 0.8, 0], projection: { kind: "persp
 Motion blur is the world seen with the shutter open for a while: `Space.shutter` asks for the world at several moments around the frame's own and the source averages them, so what moves blurs along its path, and what turns blurs round its turn. Make the world a function of time, and give it to the shutter:
 
 ```ts
-h.pixels.paint(Set.paint(Space.shutter({ samples: 8, open: 0.5 }, (offset) => worldAt(frame + offset)), box))
+h.pixels.source(Set.with(Space.shutter({ samples: 8, open: 0.5 }, (offset) => worldAt(frame + offset)))).geometry(box)
 ```
 
 `open` is the share of a frame the shutter stays open, half by default, and each sample is a whole drawing, so eight samples cost eight frames' drawing. With several samples a drawing needs fewer of its own: `samples: 1` in each world is often enough.
@@ -243,7 +245,7 @@ The skeleton bends the mesh on the GPU; `Space.fit` sizes a skinned model after 
 
 ```ts
 const top = Space.project(camera, box, [x, y + 1, z])
-if (top !== undefined) h.label.paint({ x: top.x, y: top.y, fontSize: 28, fill: "#FFFFFF" }).children("PAWN TO E4")
+if (top !== undefined) h.label.geometry({ x: top.x, y: top.y }).style({ fontSize: 28, fill: "#FFFFFF" }).children("PAWN TO E4")
 ```
 
 A point behind a perspective camera has no place in the picture, so it's `undefined`.

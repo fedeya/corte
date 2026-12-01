@@ -35,9 +35,9 @@ const Trailer = Video.view({
   props: Props,
   view: (h, { frame }) => {
     const rect = (x: number, y: number, width: number, height: number, fill: string, radius = 0) =>
-      h.rect.paint({ x, y, width, height, fill, radius })
+      h.rect.geometry({ x, y, width, height, radius }).style({ fill })
     const text = (value: string, x: number, y: number, fontSize: number, fill = ink) =>
-      h.label.paint({ x, y, fontSize, fill, opacity: 1 }).children(value)
+      h.label.geometry({ x, y }).style({ fontSize, fill, opacity: 1 }).children(value)
     const grid = (color: string) => Array.from({ length: 96 }, (_, i) =>
       rect(90 + i % 12 * 81, 301 + Math.floor(i / 12) * 67, 3, 3, color))
 

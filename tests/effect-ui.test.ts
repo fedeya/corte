@@ -83,8 +83,8 @@ it.effect("draws a stateless view as a whole composition, as sequence shots, and
       name: "Bar",
       props: Schema.Struct({ frame: Composition.FrameIndex, label: Schema.String }),
       view: (h, { frame, label }) => h.group(
-        h.rect.paint({ x: 0, y: 0, width: frame * 4, height: 4, fill: "#FFFFFF" }),
-        h.label.paint({ x: 0, y: 20, fontSize: 10, fill: "#FFFFFF" }).children(label),
+        h.rect.geometry({ x: 0, y: 0, width: frame * 4, height: 4 }).style({ fill: "#FFFFFF" }),
+        h.label.geometry({ x: 0, y: 20 }).style({ fontSize: 10, fill: "#FFFFFF" }).children(label),
       ),
     })
     const video = { width: 40, height: 24, fps: 10, durationInFrames: 6 }
@@ -96,7 +96,7 @@ it.effect("draws a stateless view as a whole composition, as sequence shots, and
     const Caption = Video.view({
       name: "Caption",
       props: Schema.Struct({ caption: Captions.Active }),
-      view: (h, { caption }) => h.label.paint({ x: 20, y: 22, fontSize: 8, fill: "#FFFF00", anchor: "middle" }).children(caption.text),
+      view: (h, { caption }) => h.label.geometry({ x: 20, y: 22 }).style({ fontSize: 8, fill: "#FFFF00", anchor: "middle" }).children(caption.text),
     })
     const sequence = Sequence.make({
       format: { width: 40, height: 24, fps: 10 },
@@ -124,12 +124,12 @@ it.effect("compiles stacks, masks and video elements, and refuses attributes it 
       props: Schema.Struct({}),
       view: (h) => h.group(
         h.stack.gap(4).align("center").translateBy({ x: 16, y: 2 }).children(
-          h.rect.paint({ x: 0, y: 0, width: 10, height: 6, fill: "#FFFFFF" }),
-          h.rect.paint({ x: 0, y: 0, width: 4, height: 6, fill: "#FFFFFF" }),
+          h.rect.geometry({ x: 0, y: 0, width: 10, height: 6 }).style({ fill: "#FFFFFF" }),
+          h.rect.geometry({ x: 0, y: 0, width: 4, height: 6 }).style({ fill: "#FFFFFF" }),
         ),
         h.group.blur(2).shadow({ x: 1, y: 1, blur: 2, color: "#000000" }).blend("screen").children(
-          h.mask(h.ellipse.paint({ cx: 8, cy: 8, rx: 8, ry: 8, fill: "#FFFFFF" })),
-          h.video.paint({ asset: Scene.AssetId.make("clip"), x: 0, y: 0, width: 16, height: 16, time: 0.5, fit: "cover" }),
+          h.mask(h.ellipse.geometry({ cx: 8, cy: 8, rx: 8, ry: 8 }).style({ fill: "#FFFFFF" })),
+          h.video.source(Scene.AssetId.make("clip")).time(0.5).geometry({ x: 0, y: 0, width: 16, height: 16 }).style({ fit: "cover" }),
         ),
       ),
     })
@@ -141,7 +141,7 @@ it.effect("compiles stacks, masks and video elements, and refuses attributes it 
 
     const Attributed = Video.view({ name: "Attributed", props: Schema.Struct({}), view: (h) => h.group.attr("class", "x") })
     const error = yield* Effect.flip(VideoUI.prerender(Attributed, {}, viewport))
-    expect(error.message).toBe("A video group takes no attributes (class); use its paint")
+    expect(error.message).toBe("A video group takes no attributes (class); use its methods")
   }))
 
 it.effect("replays recorded edits into a Model, and refuses edits that issue Commands", () =>

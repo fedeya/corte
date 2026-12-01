@@ -118,11 +118,11 @@ it.effect.skipIf(!spaceBuild)("draws a world in a frame through a rasterizer, un
     const { look } = yield* resvg({ ...fonts, sources: [World] })
     const ink = "#2A1A17"
     const paper = "#E9DEC8"
-    const world = World.paint({
+    const world = { ...World.with({
       camera: { position: [5, 4, 5], projection: { kind: "orthographic", height: 4 } },
       background: "#FFFFFF",
       things: [{ mesh: "cube", color: "#C9B79C", scale: [3, 0.3, 3] }, { mesh: "pawn", color: "#FFFFFF", position: [0.6, 0.15, 0.4] }],
-    }, { x: 0, y: 0, width: 120, height: 80 })
+    }), x: 0, y: 0, width: 120, height: 80 }
     const { pixels } = yield* look(Scene.frame({ width: 120, height: 80 }, Scene.group([{
       kind: "group",
       layer: { resolution: 1 / 2, sampling: "pixelated", filters: [{ kind: "dither", palette: [ink, paper] }] },

@@ -24,14 +24,14 @@ const film = (h: Video.H, at: number, ctx: Ctx) => {
   const { part, local } = cuboPartAt(reelAt(at))
   const draw = filmParts[part]
   return h.group.transform({ scale: 2 / 3 }).children(
-    draw === undefined ? h.rect.paint({ x: 0, y: 0, width, height, fill: "#000000" }) : draw(h, local, ctx),
+    draw === undefined ? h.rect.geometry({ x: 0, y: 0, width, height }).style({ fill: "#000000" }) : draw(h, local, ctx),
   )
 }
 
 /** The drive-in, with the film on its screen when the moment says; `at` is the frame of Pase. */
 const shown = (h: Video.H, shot: Space.World | Space.Exposures, moment: Moment, at: number, ctx: Ctx) =>
   moment.film
-    ? world(h, shot).children(h.texture.paint({ name: "film", width: 1280, height: 720 }).children(film(h, at, ctx)))
+    ? world(h, shot).children(h.texture.name("film").geometry({ width: 1280, height: 720 }).children(film(h, at, ctx)))
     : world(h, shot)
 
 const camera = (position: Vec3, target: Vec3, fov = 38, focus?: Space.Camera["focus"]): Space.Camera => ({
@@ -277,12 +277,12 @@ export const end: Part = (h, frame) => {
   return h.group.children(
     world(h, shine),
     h.group.opacity(clamp01((frame - 20) / 20) * (1 - fadeOut)).children(
-      h.label.paint({ x: width / 2, y: 900, fontSize: 40, fill: "#B8B0CC", anchor: "middle" }).children(
+      h.label.geometry({ x: width / 2, y: 900 }).style({ fontSize: 40, fill: "#B8B0CC", anchor: "middle" }).children(
         "materials, lamps, glass, toon, the sky, text, skeletons and screens. ",
-        h.span.paint({ fill: lime }).children("on the GPU."),
+        h.span.style({ fill: lime }).children("on the GPU."),
       ),
     ),
-    h.rect.paint({ ...full, fill: "#000000", opacity: fadeOut }),
+    h.rect.geometry(full).style({ fill: "#000000", opacity: fadeOut }),
   )
 }
 

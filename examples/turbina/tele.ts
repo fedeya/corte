@@ -59,7 +59,13 @@ const view = (h: Video.H, frame: number, global: number, distance: number, box: 
       // Scanlines, fading out as the screen becomes the frame, so the loop closes on the same picture.
       h.group.opacity(0.22 * (1 - share ** 2) * (level % 2 === 0 ? 1 : 0.8)).children(
         ...Array.from({ length: Math.min(270, Math.ceil(glass.height / 4)) }, (_, line) =>
-          h.rect.paint({ x: glass.x, y: glass.y + line * (glass.height / Math.min(270, Math.ceil(glass.height / 4))), width: glass.width, height: Math.max(0.5, glass.height / 540), fill: ink })),
+          h.rect.geometry({
+            x: glass.x,
+            y: glass.y + line * (glass.height / Math.min(270, Math.ceil(glass.height / 4))),
+            width: glass.width,
+            height: Math.max(0.5, glass.height / 540),
+          })
+            .style({ fill: ink })),
       ),
     ),
   )
@@ -84,9 +90,9 @@ export const tele = (h: Video.H, frame: number): Video.Content => {
       zoom: 1 + 0.03 * kick,
     }, [view(h, frame, global, distance, frameBox, 3)]),
     snow <= 0 ? h.group() : h.layer.opacity(0.85 * snow).filters({ kind: "grain", amount: 1, seed: global }).children(
-      h.rect.paint({ ...frameBox, fill: "#808080" }),
+      h.rect.geometry(frameBox).style({ fill: "#808080" }),
     ),
     vignette(h, 0.45),
-    h.rect.paint({ ...frameBox, fill: "#FFFFFF", opacity: 0.12 * kick * Animation.progress(frame, 0, 10) }),
+    h.rect.geometry(frameBox).style({ fill: "#FFFFFF", opacity: 0.12 * kick * Animation.progress(frame, 0, 10) }),
   )
 }

@@ -19,7 +19,7 @@ const loopMs = demo.durationInFrames * frameMs
 // What you ask your coding agent, and the line of corte it writes. Everything is TypeScript, and
 // any frame renders on its own, so the agent can look at its work before it exports.
 const prompts = [
-  { prompt: "add a title card that says HELLO, WORLD.", file: "Trailer.ts", change: '+ h.label.paint({ fontSize: 96, anchor: "middle" }).children("HELLO, WORLD.")', tone: "solar" },
+  { prompt: "add a title card that says HELLO, WORLD.", file: "Trailer.ts", change: '+ h.label.geometry(center).style({ fontSize: 96, anchor: "middle" }).children("HELLO, WORLD.")', tone: "solar" },
   { prompt: "give the card a little more space", file: "Trailer.ts", change: "+ const space = Infinity", tone: "lilac" },
   { prompt: "let me watch it while you edit", file: "terminal", change: "$ corte preview Trailer.ts", tone: "paper" },
   { prompt: "burn in subtitles from the voiceover", file: "Trailer.ts", change: '+ { role: "voice", caption: "Welcome to corte." }\n+ captions: { draw: Captions.box() }', tone: "orange" },

@@ -35,18 +35,18 @@ const Showcase = Video.component({
     const counter = String(frame + 1).padStart(3, "0")
 
     return h.group(
-      h.rect.paint({ x: 0, y: 0, width: video.width, height: video.height, radius: 0, fill: "#0B121D" }),
-      h.label.paint({ x: 144, y: 219, fontSize: 28, fill: "#89EAC6", opacity: 1 }).children("01  /  CORTE"),
-      h.image.paint({ asset: artwork, x: 1094, y: 193 + drift, width: 682, height: 682 }),
+      h.rect.geometry({ x: 0, y: 0, width: video.width, height: video.height, radius: 0 }).style({ fill: "#0B121D" }),
+      h.label.geometry({ x: 144, y: 219 }).style({ fontSize: 28, fill: "#89EAC6", opacity: 1 }).children("01  /  CORTE"),
+      h.image.source(artwork).geometry({ x: 1094, y: 193 + drift, width: 682, height: 682 }),
       h.group.translateBy({ x: 144, y: (1 - enter) * 38 }).children(
-        h.label.paint({ x: 0, y: 515, fontSize: 88, fill: "#ECF7F4", opacity: 0.3 + enter * 0.7 }).children(title),
-        h.label.paint({ x: 0, y: 587, fontSize: 34, fill: "#A6BAC3", opacity: enter })
+        h.label.geometry({ x: 0, y: 515 }).style({ fontSize: 88, fill: "#ECF7F4", opacity: 0.3 + enter * 0.7 }).children(title),
+        h.label.geometry({ x: 0, y: 587 }).style({ fontSize: 34, fill: "#A6BAC3", opacity: enter })
           .children("Programmatic video in TypeScript."),
       ),
-      h.rect.paint({ x: 144, y: 911, width: 1632, height: 4, radius: 2, fill: "#263743" }),
-      h.rect.paint({ x: 144, y: 911, width: 1632 * progress, height: 4, radius: 2, fill: "#89EAC6" }),
-      h.label.paint({ x: 144, y: 976, fontSize: 24, fill: "#A6BAC3", opacity: 1 }).children("NATIVE RENDER PIPELINE"),
-      h.label.paint({ x: 1570, y: 976, fontSize: 24, fill: "#A6BAC3", opacity: 1 })
+      h.rect.geometry({ x: 144, y: 911, width: 1632, height: 4, radius: 2 }).style({ fill: "#263743" }),
+      h.rect.geometry({ x: 144, y: 911, width: 1632 * progress, height: 4, radius: 2 }).style({ fill: "#89EAC6" }),
+      h.label.geometry({ x: 144, y: 976 }).style({ fontSize: 24, fill: "#A6BAC3", opacity: 1 }).children("NATIVE RENDER PIPELINE"),
+      h.label.geometry({ x: 1570, y: 976 }).style({ fontSize: 24, fill: "#A6BAC3", opacity: 1 })
         .children(`FRAME ${counter} / ${video.durationInFrames}`),
     )
   },

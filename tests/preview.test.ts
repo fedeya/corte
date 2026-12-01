@@ -9,8 +9,8 @@ const Dot = Video.view({
   name: "Dot",
   props: Schema.Struct({ frame: Composition.FrameIndex }),
   view: (h, { frame }) => h.group(
-    h.rect.paint({ x: 0, y: 0, width: 64, height: 32, fill: "#000000" }),
-    h.rect.paint({ x: frame * 4, y: 8, width: 16, height: 16, fill: "#DCFF47" }),
+    h.rect.geometry({ x: 0, y: 0, width: 64, height: 32 }).style({ fill: "#000000" }),
+    h.rect.geometry({ x: frame * 4, y: 8, width: 16, height: 16 }).style({ fill: "#DCFF47" }),
   ),
 })
 const composition = VideoUI.composition({

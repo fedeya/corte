@@ -67,7 +67,7 @@ export const bajon = (h: Video.H, frame: number): Video.Content => {
   return h.group(
     pampa(h, world, [skin(h, { frame, eyes })]),
     vignette(h, 0.5),
-    h.rect.paint({ ...frameBox, fill: "#FFFFFF", opacity: 1 - Animation.progress(frame, 0, 40, "easeOut") }),
+    h.rect.geometry(frameBox).style({ fill: "#FFFFFF", opacity: 1 - Animation.progress(frame, 0, 40, "easeOut") }),
   )
 }
 
@@ -113,21 +113,21 @@ export const titleCard = (h: Video.H, frame: number): Video.Content => {
   const glow = `hsl(${global * 6} 100% 60%)`
   const letters = "TURBINA".split("")
   return h.group(
-    h.rect.paint({ ...frameBox, fill: ink }),
+    h.rect.geometry(frameBox).style({ fill: ink }),
     h.group.translateBy({ x: 960, y: 520 }).transform({ scale: Math.max(0.001, pop * (1 + 0.04 * kick)) }).children(
       h.group.blur(18).opacity(0.85).children(
-        h.label.paint({ x: 0, y: 70, fontSize: 250, fill: glow, anchor: "middle", family: "Monoton" }).children("TURBINA"),
+        h.label.geometry({ x: 0, y: 70 }).style({ fontSize: 250, fill: glow, anchor: "middle", family: "Monoton" }).children("TURBINA"),
       ),
-      h.label.paint({ x: 0, y: 70, fontSize: 250, fill: cream, anchor: "middle", family: "Monoton" }).children(
-        ...letters.map((letter, index) => h.span.paint({ fill: beat.on && beat.index % letters.length === index ? magenta : cream }).children(letter)),
+      h.label.geometry({ x: 0, y: 70 }).style({ fontSize: 250, fill: cream, anchor: "middle", family: "Monoton" }).children(
+        ...letters.map((letter, index) => h.span.style({ fill: beat.on && beat.index % letters.length === index ? magenta : cream }).children(letter)),
       ),
     ),
     h.group.opacity(Animation.progress(age, 14, 18)).children(
-      h.label.paint({ x: 960, y: 700, fontSize: 40, fill: "#E9DCC8", anchor: "middle", family: "CrimsonItalic" }).children("a nature documentary"),
-      h.label.paint({ x: 960, y: 770, fontSize: 30, fill: "#B8AAC8", anchor: "middle", family: "Mono", letterSpacing: 4 }).children("every frame drawn in TypeScript with corte"),
+      h.label.geometry({ x: 960, y: 700 }).style({ fontSize: 40, fill: "#E9DCC8", anchor: "middle", family: "CrimsonItalic" }).children("a nature documentary"),
+      h.label.geometry({ x: 960, y: 770 }).style({ fontSize: 30, fill: "#B8AAC8", anchor: "middle", family: "Mono", letterSpacing: 4 }).children("every frame drawn in TypeScript with corte"),
     ),
     h.group.opacity(0.75 * Animation.progress(age, 30, 18)).children(
-      h.label.paint({ x: 960, y: 1004, fontSize: 19, fill: "#8C809C", anchor: "middle", family: "Inter", lineHeight: 1.45 }).children(
+      h.label.geometry({ x: 960, y: 1004 }).style({ fontSize: 19, fill: "#8C809C", anchor: "middle", family: "Inter", lineHeight: 1.45 }).children(
         "Spot by Keenan Crane, public domain · Fox by PixelMannen (CC0), rigged and animated by tomkranis, glTF by AsoboStudio and scurest (CC BY 4.0)\nThe voices are machine-generated · Fonts under the SIL Open Font License",
       ),
     ),
@@ -136,4 +136,4 @@ export const titleCard = (h: Video.H, frame: number): Video.Content => {
 
 
 export const fin = (h: Video.H, frame: number): Video.Content =>
-  frame < 95 ? finOutro(h, frame) : frame < titleAt ? h.rect.paint({ ...frameBox, fill: "#000000" }) : titleCard(h, frame)
+  frame < 95 ? finOutro(h, frame) : frame < titleAt ? h.rect.geometry(frameBox).style({ fill: "#000000" }) : titleCard(h, frame)

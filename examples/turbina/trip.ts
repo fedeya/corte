@@ -90,8 +90,9 @@ export const efecto = (h: Video.H, frame: number): Video.Content => {
       pampa(h, world, [skin(h, { frame, missing: clamp01(level * 1.8), rainbow: clamp01((frame - beatIn) / 150) * 0.8, hue: global * 3, crawl: level, eyes })]),
     ])),
     vignette(h, 0.5),
-    h.rect.paint({ x: 0, y: 0, width: 1920, height: 1080, fill: "#000000", opacity: 1 - open }),
-    h.rect.paint({ x: 0, y: 0, width: 1920, height: 1080, fill: "#FFFFFF", opacity: 0.25 * kick + Animation.progress(frame, 400, 20, "easeIn") }),
+    h.rect.geometry({ x: 0, y: 0, width: 1920, height: 1080 }).style({ fill: "#000000", opacity: 1 - open }),
+    h.rect.geometry({ x: 0, y: 0, width: 1920, height: 1080 })
+      .style({ fill: "#FFFFFF", opacity: 0.25 * kick + Animation.progress(frame, 400, 20, "easeIn") }),
   )
 }
 
@@ -131,7 +132,14 @@ export const bit = (h: Video.H, frame: number): Video.Content => {
     h.layer.resolution(resolution).pixelated().filters({ kind: "dither", palette: palette.colors, pattern: "bayer4" }).children(
       h.group.contrast(1.35).brightness(1.1).children(pampa(h, world, [skin(h, { frame, missing: 1, eyes: "wide" })])),
     ),
-    h.label.paint({ x: 96, y: 96, fontSize: 34, fill: palette.colors[palette.colors.length - 1] ?? cream, family: "Mono", letterSpacing: 6, box: { fill: palette.colors[0], padding: { x: 14, y: 8 } } })
+    h.label.geometry({ x: 96, y: 96 })
+      .style({
+        fontSize: 34,
+        fill: palette.colors[palette.colors.length - 1] ?? cream,
+        family: "Mono",
+        letterSpacing: 6,
+        box: { fill: palette.colors[0], padding: { x: 14, y: 8 } },
+      })
       .children(`PALETTE: ${palette.name} · ${palette.colors.length} COLORS · ${Math.round(1920 * resolution)}×${Math.round(1080 * resolution)}`),
   )
 }
@@ -246,18 +254,19 @@ export const sunburst = (h: Video.H, global: number, colors: readonly [string, s
   const rays = 24
   const turn = global * 0.9
   return h.group.translateBy({ x: 960, y: 540 }).children(
-    h.rect.paint({ x: -1200, y: -800, width: 2400, height: 1600, fill: colors[0] }),
+    h.rect.geometry({ x: -1200, y: -800, width: 2400, height: 1600 }).style({ fill: colors[0] }),
     h.group.transform({ rotation: turn }).children(
       ...Array.from({ length: rays / 2 }, (_, index) => {
         const a = (index * 2 * Math.PI * 2) / rays
         const b = a + (Math.PI * 2) / rays
-        return h.path.paint({ d: `M 0 0 L ${Math.cos(a) * 1800} ${Math.sin(a) * 1800} L ${Math.cos(b) * 1800} ${Math.sin(b) * 1800} Z`, fill: colors[1] })
+        return h.path.geometry({ d: `M 0 0 L ${Math.cos(a) * 1800} ${Math.sin(a) * 1800} L ${Math.cos(b) * 1800} ${Math.sin(b) * 1800} Z` })
+          .style({ fill: colors[1] })
       }),
     ),
-    h.ellipse.paint({
-      cx: 0, cy: 0, rx: 1300, ry: 1300,
-      fill: { kind: "radial", center: { x: 0, y: 0 }, radius: 1100, stops: [{ offset: 0, color: ink, opacity: 0.6 }, { offset: 0.35, color: ink, opacity: 0 }, { offset: 1, color: ink, opacity: 0.5 }] },
-    }),
+    h.ellipse.geometry({ cx: 0, cy: 0, rx: 1300, ry: 1300 })
+      .style({
+        fill: { kind: "radial", center: { x: 0, y: 0 }, radius: 1100, stops: [{ offset: 0, color: ink, opacity: 0.6 }, { offset: 0.35, color: ink, opacity: 0 }, { offset: 1, color: ink, opacity: 0.5 }] },
+      }),
   )
 }
 
@@ -292,11 +301,14 @@ export const muuu = (h: Video.H, frame: number): Video.Content => {
     }, [
       sunburst(h, global, colors),
       h.group.translateBy({ x: 960, y: 540 }).transform({ rotation: -global * 2.2 }).children(
-        ...Array.from({ length: 4 }, (_, arm) => h.label.paint({
-          x: 0, y: 0, fontSize: 104 + 16 * kick, fill: arm % 2 === 0 ? cream : "#FFE14D", anchor: "start", family: "Shrikhand",
-          stroke: { color: ink, width: 9, join: "round" },
-          path: { d: spiralPath(1.5, 1250, (arm * Math.PI) / 2), offset: ((frame * 0.003) % 0.2) - 0.1 },
-        }).children(word)),
+        ...Array.from({ length: 4 }, (_, arm) => h.label.geometry({ x: 0, y: 0, path: { d: spiralPath(1.5, 1250, (arm * Math.PI) / 2), offset: ((frame * 0.003) % 0.2) - 0.1 } })
+          .style({
+            fontSize: 104 + 16 * kick,
+            fill: arm % 2 === 0 ? cream : "#FFE14D",
+            anchor: "start",
+            family: "Shrikhand",
+            stroke: { color: ink, width: 9, join: "round" },
+          }).children(word)),
       ),
       pampa(h, world, [skin(h, { frame, missing: 1, rainbow: 0.85, hue: global * 6, eyes: "spiral" })]),
     ]),

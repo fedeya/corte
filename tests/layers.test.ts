@@ -197,7 +197,7 @@ it.effect("compiles h.layer to a layer group, and clamps its resolution", () =>
       name: "Pixelated",
       props: Schema.Struct({}),
       view: (h) => h.layer.resolution(0.25).pixelated().opacity(0.5).children(
-        h.rect.paint({ x: 0, y: 0, width: 32, height: 32, fill: white }),
+        h.rect.geometry({ x: 0, y: 0, width: 32, height: 32 }).style({ fill: white }),
       ),
     })
     const { scene } = yield* VideoUI.prerender(Pixelated, {}, { width: 32, height: 32 })

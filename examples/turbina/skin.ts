@@ -41,26 +41,28 @@ const drawEyes = (h: Video.H, eyes: Eyes, frame: number): Video.Content => {
   if (eyes === "plain") return h.group()
   return h.group(...eyesAt.map(({ x, y }, index) => {
     const clip = ellipsePath(x, y, eye.rx + 1, eye.ry + 1)
-    const white = h.ellipse.paint({ cx: x, cy: y, rx: eye.rx + 1, ry: eye.ry + 1, fill: "#FFFFFF" })
+    const white = h.ellipse.geometry({ cx: x, cy: y, rx: eye.rx + 1, ry: eye.ry + 1 }).style({ fill: "#FFFFFF" })
     switch (eyes) {
       case "closed":
         return h.group(
-          h.ellipse.paint({ cx: x, cy: y, rx: eye.rx + 3, ry: eye.ry + 3, fill: "#FFEEE6" }),
-          h.path.paint({ d: `M ${x - eye.rx} ${y + 4} Q ${x} ${y + 12} ${x + eye.rx} ${y + 4}`, stroke: { color: "#1A1A1A", width: 3, cap: "round" } }),
+          h.ellipse.geometry({ cx: x, cy: y, rx: eye.rx + 3, ry: eye.ry + 3 }).style({ fill: "#FFEEE6" }),
+          h.path.geometry({ d: `M ${x - eye.rx} ${y + 4} Q ${x} ${y + 12} ${x + eye.rx} ${y + 4}` })
+            .style({ stroke: { color: "#1A1A1A", width: 3, cap: "round" } }),
         )
       case "spiral":
         return h.group.clip({ d: clip }).children(
           white,
           h.group.translateBy({ x, y }).transform({ scaleY: eye.ry / eye.rx }).children(
-            h.path.paint({ d: spiral(0, 0, eye.rx + 3, frame * 0.5 * (index === 0 ? 1 : -1)), stroke: { color: "#000000", width: 2.6 } }),
+            h.path.geometry({ d: spiral(0, 0, eye.rx + 3, frame * 0.5 * (index === 0 ? 1 : -1)) })
+              .style({ stroke: { color: "#000000", width: 2.6 } }),
           ),
         )
       case "pinned":
-        return h.group(white, h.ellipse.paint({ cx: x + 1, cy: y + 2, rx: 2.5, ry: 3.5, fill: "#000000" }))
+        return h.group(white, h.ellipse.geometry({ cx: x + 1, cy: y + 2, rx: 2.5, ry: 3.5 }).style({ fill: "#000000" }))
       case "wide":
         return h.group(
-          h.ellipse.paint({ cx: x, cy: y, rx: eye.rx + 1, ry: eye.ry + 1, fill: "#000000" }),
-          h.ellipse.paint({ cx: x + 3, cy: y - 8, rx: 3, ry: 5, fill: "#FFFFFF" }),
+          h.ellipse.geometry({ cx: x, cy: y, rx: eye.rx + 1, ry: eye.ry + 1 }).style({ fill: "#000000" }),
+          h.ellipse.geometry({ cx: x + 3, cy: y - 8, rx: 3, ry: 5 }).style({ fill: "#FFFFFF" }),
         )
       case "checker":
         return h.group.clip({ d: clip }).children(
@@ -68,7 +70,8 @@ const drawEyes = (h: Video.H, eyes: Eyes, frame: number): Video.Content => {
             const [col, row] = [cell % 4, Math.floor(cell / 4)]
             const cw = ((eye.rx + 1) * 2) / 4
             const ch = ((eye.ry + 1) * 2) / 6
-            return h.rect.paint({ x: x - eye.rx - 1 + col * cw, y: y - eye.ry - 1 + row * ch, width: cw, height: ch, fill: (col + row) % 2 === 0 ? "#FF00DC" : "#000000" })
+            return h.rect.geometry({ x: x - eye.rx - 1 + col * cw, y: y - eye.ry - 1 + row * ch, width: cw, height: ch })
+              .style({ fill: (col + row) % 2 === 0 ? "#FF00DC" : "#000000" })
           }),
         )
     }
@@ -78,10 +81,11 @@ const drawEyes = (h: Video.H, eyes: Eyes, frame: number): Video.Content => {
 /** A checkerboard of magenta and black squares over the whole skin, `cell` pixels each. */
 const checkerboard = (h: Video.H, cell: number, offset: number) => {
   const cells = Math.ceil(size / cell)
-  const squares: Array<Video.Content> = [h.rect.paint({ x: 0, y: 0, width: size, height: size, fill: "#000000" })]
+  const squares: Array<Video.Content> = [h.rect.geometry({ x: 0, y: 0, width: size, height: size }).style({ fill: "#000000" })]
   for (let row = 0; row <= cells; row++) {
     for (let col = 0; col <= cells; col++) {
-      if ((row + col) % 2 === 0) squares.push(h.rect.paint({ x: col * cell - offset, y: row * cell, width: cell, height: cell, fill: "#FF00DC" }))
+      if ((row + col) % 2 === 0) squares.push(h.rect.geometry({ x: col * cell - offset, y: row * cell, width: cell, height: cell })
+        .style({ fill: "#FF00DC" }))
     }
   }
   return squares
@@ -89,27 +93,28 @@ const checkerboard = (h: Video.H, cell: number, offset: number) => {
 
 /** The skin, as the children of an `h.texture` named `name`. */
 export const skin = (h: Video.H, { frame, missing = 0, rainbow = 0, hue = 0, crawl = 0, eyes = "plain" }: Skin, name = "skin"): Video.Content =>
-  h.texture.paint({ name, width: size, height: size }).children(
-    h.image.paint({ asset: Scene.AssetId.make("spot"), x: 0, y: 0, width: size, height: size }),
+  h.texture.name(name).geometry({ width: size, height: size }).children(
+    h.image.source(Scene.AssetId.make("spot")).geometry({ x: 0, y: 0, width: size, height: size }),
     // Crawling spots: dark blobs that wander over her, away from her face.
     crawl <= 0 ? h.group() : h.group.opacity(Math.min(1, crawl)).children(
       ...Array.from({ length: 22 }, (_, index) => {
         const x = (Animation.random(41, index, 0) * size + frame * (1.2 + Animation.random(41, index, 1) * 2.5)) % size
         const y = Animation.random(41, index, 2) * 600 + 40 * Animation.noise(frame / 30, index)
         const r = 26 + 40 * Animation.random(41, index, 3)
-        return h.ellipse.paint({ cx: x, cy: y, rx: r * (1 + 0.3 * Animation.noise(frame / 20, index + 9)), ry: r * 0.7, fill: "#404040" })
+        return h.ellipse.geometry({ cx: x, cy: y, rx: r * (1 + 0.3 * Animation.noise(frame / 20, index + 9)), ry: r * 0.7 })
+          .style({ fill: "#404040" })
       }),
     ),
     // Lighten keeps what's brighter: the cream stays, the dark spots take the squares.
     missing <= 0 ? h.group() : h.group.blend("lighten").opacity(Math.min(1, missing)).children(...checkerboard(h, 32, (frame * 2) % 64)),
     rainbow <= 0 ? h.group() : h.group.blend("color").opacity(Math.min(1, rainbow)).children(
-      h.rect.paint({
-        x: 0, y: 0, width: size, height: size,
-        fill: {
-          kind: "linear", from: { x: 0, y: 0 }, to: { x: size, y: size },
-          stops: Array.from({ length: 7 }, (_, index) => ({ offset: index / 6, color: `hsl(${hue + index * 60} 100% 55%)` })),
-        },
-      }),
+      h.rect.geometry({ x: 0, y: 0, width: size, height: size })
+        .style({
+          fill: {
+            kind: "linear", from: { x: 0, y: 0 }, to: { x: size, y: size },
+            stops: Array.from({ length: 7 }, (_, index) => ({ offset: index / 6, color: `hsl(${hue + index * 60} 100% 55%)` })),
+          },
+        }),
     ),
     drawEyes(h, eyes, frame),
   )

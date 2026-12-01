@@ -39,14 +39,15 @@ const world = (h: Video.H, frame: number): Video.Content => {
   const seconds = frame / fps
   return h.group(
     h.group.transform({ scale: 1 + 0.1 * frame / video.durationInFrames, origin: { x: width / 2, y: height / 2 } }).children(
-      h.image.paint({ asset: city, x: 0, y: 0, width, height, fit: "cover" }),
+      h.image.source(city).geometry({ x: 0, y: 0, width, height }).style({ fit: "cover" }),
     ),
     ...stars.map(({ x, y, size, phase }) =>
-      h.ellipse.paint({ cx: x, cy: y, rx: size, ry: size, fill: white, opacity: 0.35 + 0.65 * Math.abs(Math.sin(seconds * 2 + phase)) })),
+      h.ellipse.geometry({ cx: x, cy: y, rx: size, ry: size })
+        .style({ fill: white, opacity: 0.35 + 0.65 * Math.abs(Math.sin(seconds * 2 + phase)) })),
     h.group
       .translateBy({ x: 1120 - 60 * Math.sin(seconds * 0.6), y: 250 + 22 * Math.sin(seconds * Math.PI) })
       .transform({ rotation: -7 + 3 * Math.sin(seconds * 1.3), origin: { x: 330, y: 330 } })
-      .children(h.image.paint({ asset: pilot, x: 0, y: 0, width: 660, height: 660 })),
+      .children(h.image.source(pilot).geometry({ x: 0, y: 0, width: 660, height: 660 })),
   )
 }
 
@@ -87,7 +88,7 @@ const quarters = [
 }>
 
 const badge = (h: Video.H, text: string, fill: string, color: string) =>
-  h.span.paint({ fill: color, box: { fill, padding: { x: 12, y: 6 }, radius: 4 } }).children(text)
+  h.span.style({ fill: color, box: { fill, padding: { x: 12, y: 6 }, radius: 4 } }).children(text)
 
 /** What the frame shows under the captions. */
 const picture = (h: Video.H, look: Look, frame: number): ReadonlyArray<Video.Content> => {
@@ -111,11 +112,12 @@ const picture = (h: Video.H, look: Look, frame: number): ReadonlyArray<Video.Con
           layered(h, { resolution, pixelated, filters: filters.map((filter) => filter.kind === "grain" ? { ...filter, seed: frame } : filter) })
             .clip({ x, y, width: width / 2, height: height / 2 })
             .children(h.group.translateBy({ x, y }).transform({ scale: 0.5 }).children(filters.length === 0 ? world(h, frame) : lifted(h, frame))),
-          h.label.paint({ x: x + width / 2 - 28, y: y + 54, fontSize: 22, fill: white, family: mono, letterSpacing: 2, anchor: "end" })
+          h.label.geometry({ x: x + width / 2 - 28, y: y + 54 })
+            .style({ fontSize: 22, fill: white, family: mono, letterSpacing: 2, anchor: "end" })
             .children(badge(h, label, night, white)),
         ]),
-        h.rect.paint({ x: width / 2 - 3, y: 0, width: 6, height, fill: night }),
-        h.rect.paint({ x: 0, y: height / 2 - 3, width, height: 6, fill: night }),
+        h.rect.geometry({ x: width / 2 - 3, y: 0, width: 6, height }).style({ fill: night }),
+        h.rect.geometry({ x: 0, y: height / 2 - 3, width, height: 6 }).style({ fill: night }),
       ]
     case "fade": {
       // The bias pushes every shade toward the paper, through the pattern.
@@ -131,16 +133,16 @@ const picture = (h: Video.H, look: Look, frame: number): ReadonlyArray<Video.Con
 const ending = (h: Video.H, age: number): Video.Content => {
   const shown = (from: number) => ease((age - from) / 10)
   return h.group(
-    h.rect.paint({ x: 0, y: 0, width, height, fill: paper }),
+    h.rect.geometry({ x: 0, y: 0, width, height }).style({ fill: paper }),
     h.layer.resolution(1 / 4).pixelated().filters(dither([ink, paper])).opacity(shown(0))
       .translateBy({ x: 140, y: 190 + 30 * (1 - shown(0)) })
-      .children(h.image.paint({ asset: director, x: 0, y: 0, width: 640, height: 640 })),
-    h.label.paint({ x: 860, y: 470, fontSize: 230, fill: ink, opacity: shown(4), letterSpacing: -6 }).children("trama"),
-    h.label.paint({ x: 868, y: 560, fontSize: 38, fill: ink, opacity: shown(10), maxWidth: 900, lineHeight: 1.35 })
-      .children(h.span.paint({ fill: red }).children("(f.) "), "the plot of a story; the pattern of dots a picture is printed in."),
-    h.label.paint({ x: 868, y: 740, fontSize: 30, fill: ink, family: mono, opacity: shown(18) })
+      .children(h.image.source(director).geometry({ x: 0, y: 0, width: 640, height: 640 })),
+    h.label.geometry({ x: 860, y: 470 }).style({ fontSize: 230, fill: ink, opacity: shown(4), letterSpacing: -6 }).children("trama"),
+    h.label.geometry({ x: 868, y: 560 }).style({ fontSize: 38, fill: ink, opacity: shown(10), maxWidth: 900, lineHeight: 1.35 })
+      .children(h.span.style({ fill: red }).children("(f.) "), "the plot of a story; the pattern of dots a picture is printed in."),
+    h.label.geometry({ x: 868, y: 740 }).style({ fontSize: 30, fill: ink, family: mono, opacity: shown(18) })
       .children("h.layer.resolution(1 / 3).pixelated()\n  .filters({ kind: \"dither\", palette: [ink, paper] })"),
-    h.label.paint({ x: 868, y: 900, fontSize: 30, fill: ink, opacity: shown(24) })
+    h.label.geometry({ x: 868, y: 900 }).style({ fontSize: 30, fill: ink, opacity: shown(24) })
       .children(badge(h, "corte", ink, lime), "  TypeScript in. MP4 out."),
   )
 }
@@ -180,15 +182,20 @@ const order: ReadonlyArray<Exclude<Look, "end">> = ["color", "mosaic", "oneBit",
 const overlay = (h: Video.H, look: Exclude<Look, "end">, age: number): ReadonlyArray<Video.Content> => {
   const caption = captions[look]
   return [
-    h.label.paint({ x: 72, y: 92, fontSize: 24, fill: white, family: mono, letterSpacing: 3 }).children(
+    h.label.geometry({ x: 72, y: 92 }).style({ fontSize: 24, fill: white, family: mono, letterSpacing: 3 }).children(
       badge(h, `${order.indexOf(look) + 1}/${order.length}`, caption.accent, caption.box),
       badge(h, names[look], caption.color, caption.box),
     ),
     h.group.opacity(ease(age / 6)).translateBy({ x: 0, y: 14 * (1 - ease(age / 8)) }).children(
-      h.label.paint({
-        x: width / 2, y: 1000, fontSize: 44, fill: caption.color, anchor: "middle", baseline: "last", lineHeight: 1.4,
-        box: { fill: caption.box, padding: { x: 30, y: 18 }, radius: 4, stroke: { color: caption.color, width: 3 } },
-      }).children(caption.text, "\n", h.span.paint({ family: mono, fontSize: 28, fill: caption.accent }).children(caption.code)),
+      h.label.geometry({ x: width / 2, y: 1000 })
+        .style({
+          fontSize: 44,
+          fill: caption.color,
+          anchor: "middle",
+          baseline: "last",
+          lineHeight: 1.4,
+          box: { fill: caption.box, padding: { x: 30, y: 18 }, radius: 4, stroke: { color: caption.color, width: 3 } },
+        }).children(caption.text, "\n", h.span.style({ family: mono, fontSize: 28, fill: caption.accent }).children(caption.code)),
     ),
   ]
 }
@@ -199,7 +206,7 @@ const Trama = Video.view({
   view: (h, { frame }) => {
     const { look, from } = lookAt(frame)
     return h.group(
-      h.rect.paint({ x: 0, y: 0, width, height, fill: night }),
+      h.rect.geometry({ x: 0, y: 0, width, height }).style({ fill: night }),
       ...picture(h, look, frame),
       ...(look === "end" ? [] : overlay(h, look, frame - from)),
     )

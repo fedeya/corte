@@ -59,13 +59,13 @@ const version = (options: {
 // v1: twelve edges on a dark stage, as the icon was.
 
 const stage = (h: Video.H, frame: number) => h.group.children(
-  h.rect.paint({ x: 0, y: 0, width, height, fill: night }),
-  h.rect.paint({ x: 0, y: 846, width, height: 3, fill: "#3A3448" }),
-  h.path.paint({ d: `M 0 848 L ${width} 848`, stroke: { color: "#6E6585", width: 3, dash: [18, 16], dashOffset: -frame * 2 } }),
+  h.rect.geometry({ x: 0, y: 0, width, height }).style({ fill: night }),
+  h.rect.geometry({ x: 0, y: 846, width, height: 3 }).style({ fill: "#3A3448" }),
+  h.path.geometry({ d: `M 0 848 L ${width} 848` }).style({ stroke: { color: "#6E6585", width: 3, dash: [18, 16], dashOffset: -frame * 2 } }),
   ...["{", "}", "=>", "0", "const", "()", "[]", "1"].map((glyph, index) => {
     const x = 220 + ((index * 233 + frame * (0.6 + index * 0.1)) % 1480)
     const y = 470 + Animation.noise(frame / 60, index) * 210
-    return h.label.paint({ x, y, fontSize: 30, family: "Mono", fill: "#4B4460", opacity: 0.6 }).children(glyph)
+    return h.label.geometry({ x, y }).style({ fontSize: 30, family: "Mono", fill: "#4B4460", opacity: 0.6 }).children(glyph)
   }),
 )
 
@@ -78,7 +78,7 @@ const v1Picture: Part = (h, frame) => {
   const hop = frame > 20 && frame < 110 ? hopAt(frame - 20, 30, 70) : 0
   return h.group.children(
     stage(h, frame),
-    h.ellipse.paint({ cx: 760, cy: 850, rx: 150 - hop * 0.6, ry: 14, fill: "#000000", opacity: 0.5 }),
+    h.ellipse.geometry({ cx: 760, cy: 850, rx: 150 - hop * 0.6, ry: 14 }).style({ fill: "#000000", opacity: 0.5 }),
     wireframe(h, { x: 460, y: 280 - hop, width: 600, height: 600 }, frame + 40, { color: cream, stroke: 4, glow: true, size: 0.8 }),
   )
 }
@@ -89,7 +89,8 @@ const gridLines = (h: Video.H, camera: Space.Camera) => {
   const box = { x: 0, y: 0, width, height }
   const line = (from: readonly [number, number, number], to: readonly [number, number, number], color: string, strokeWidth: number) => {
     const [a, b] = [Space.project(camera, box, from), Space.project(camera, box, to)]
-    return a === undefined || b === undefined ? [] : [h.path.paint({ d: `M ${a.x} ${a.y} L ${b.x} ${b.y}`, stroke: { color, width: strokeWidth } })]
+    return a === undefined || b === undefined ? [] : [h.path.geometry({ d: `M ${a.x} ${a.y} L ${b.x} ${b.y}` })
+      .style({ stroke: { color, width: strokeWidth } })]
   }
   return Array.from({ length: 21 }, (_, index) => index - 10).flatMap((at) => [
     ...line([at, 0, -10], [at, 0, 10], at === 0 ? "#7FA34A" : "#4A4A4A", at === 0 ? 3 : 1.5),
@@ -102,14 +103,17 @@ const studio: Space.Camera = { position: [0.4, 2.3, 7.6], target: [0.3, 0.75, 0]
 const v2Picture: Part = (h, frame) => {
   const camera: Space.Camera = { position: [6.2, 4.4, 6.6], target: [0.9, 0.3, 0], projection: { kind: "perspective", fov: 34 } }
   return h.group.children(
-    h.rect.paint({ x: 0, y: 0, width, height, fill: "#3B3B3B" }),
+    h.rect.geometry({ x: 0, y: 0, width, height }).style({ fill: "#3B3B3B" }),
     ...gridLines(h, camera),
     world(h, {
       camera, samples: 2,
       light: { direction: [-0.4, 1, 0.7], ambient: 0.3 },
       things: [{ mesh: "cube", position: [0, 0.5, 0], rotation: [0, frame * 0.9, 0], color: "#A8A8A8" }],
     }),
-    h.rect.paint({ x: 0, y: 0, width, height, fill: { kind: "radial", center: { x: width / 2, y: height / 2 }, radius: width * 0.7, stops: [{ offset: 0.6, color: "#000000", opacity: 0 }, { offset: 1, color: "#000000", opacity: 0.45 }] } }),
+    h.rect.geometry({ x: 0, y: 0, width, height })
+      .style({
+        fill: { kind: "radial", center: { x: width / 2, y: height / 2 }, radius: width * 0.7, stops: [{ offset: 0.6, color: "#000000", opacity: 0 }, { offset: 1, color: "#000000", opacity: 0.45 }] },
+      }),
   )
 }
 
@@ -260,10 +264,10 @@ const v9Picture: Part = (h, frame) => {
 }
 
 /** A four-pointed sparkle. */
-export const star = (h: Video.H, x: number, y: number, size: number, color: string) => h.path.paint({
+export const star = (h: Video.H, x: number, y: number, size: number, color: string) => h.path.geometry({
   d: `M ${x} ${y - size} Q ${x} ${y} ${x + size} ${y} Q ${x} ${y} ${x} ${y + size} Q ${x} ${y} ${x - size} ${y} Q ${x} ${y} ${x} ${y - size} Z`,
-  fill: color,
 })
+  .style({ fill: color })
 
 // v10: motion blur: it runs past, faster than the shutter.
 

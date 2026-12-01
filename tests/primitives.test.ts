@@ -1,10 +1,12 @@
 import { BunServices } from "@effect/platform-bun"
 import { expect, it } from "@effect/vitest"
+import { existsSync } from "node:fs"
+import { fileURLToPath } from "node:url"
 import { Effect, FileSystem, Path, Schema } from "effect"
 import { assets } from "../examples/hello-video/settings.ts"
 import { Easing, interpolate, keyframes, noise, progress, random, spring, stagger, typewriter } from "corte/Animation"
 import { FrameIndex, prepare } from "corte/Composition"
-import { Assets, Resvg, Scene, Sequence, Strip, Video, VideoUI } from "corte"
+import { Assets, Rasterizer, Resvg, Scene, Sequence, Skia, Strip, Video, VideoUI } from "corte"
 import { fonts as declared, mono, resvg } from "./support.ts"
 
 const viewport = { width: 200, height: 100 }
@@ -77,6 +79,47 @@ it.effect("fades groups, clips them, and paints ellipses, strokes and gradients"
     expect(Math.abs(vertical - horizontal)).toBeLessThan(5)
   }).pipe(Effect.provide(BunServices.layer)))
 
+// A rect without a fill draws only its stroke, as an ellipse or a path does: a stamp's frame.
+const Outline = Video.view({
+  name: "Outline",
+  props: Schema.Struct({}),
+  view: (h) => h.group(
+    h.rect.geometry({ x: 40, y: 20, width: 120, height: 60 }).style({ stroke: { color: "#FF0000", width: 6 } }),
+    // Neither fill nor stroke: valid, and nothing to see.
+    h.rect.geometry({ x: 0, y: 0, width: 200, height: 100 }),
+  ),
+})
+
+const outlines = (canvas: Rasterizer.Canvas) => Effect.gen(function* () {
+  const { scene } = yield* VideoUI.prerender(Outline, {}, viewport)
+  expect(scene.root.children.map((node) => node.kind)).toEqual(["rect", "rect"])
+  const pixels = yield* canvas.rgba(scene)
+  const at = (x: number, y: number) => [...pixels.subarray((y * viewport.width + x) * 4, (y * viewport.width + x) * 4 + 4)]
+  const red = [255, 0, 0, 255]
+  const clear = [0, 0, 0, 0]
+  // The border, on every side.
+  expect([at(40, 50), at(159, 50), at(100, 20), at(100, 79)]).toEqual([red, red, red, red])
+  // The inside, and around it.
+  expect([at(100, 50), at(50, 30), at(10, 50), at(100, 5)]).toEqual([clear, clear, clear, clear])
+})
+
+it.effect("draws a rect without a fill as its outline", () =>
+  Effect.gen(function* () {
+    const { canvas } = yield* resvg()
+    yield* outlines(canvas)
+  }).pipe(Effect.provide(BunServices.layer)))
+
+// The addon is built only on macOS ARM64 (bun run build:skia); elsewhere this test is skipped.
+const skiaBuild = process.platform === "darwin" && process.arch === "arm64" &&
+  existsSync(fileURLToPath(new URL("../packages/skia-darwin-arm64/corte_skia.node", import.meta.url)))
+
+it.effect.skipIf(!skiaBuild)("draws a rect without a fill as its outline on Skia", () =>
+  Effect.gen(function* () {
+    const { loaded } = yield* resvg()
+    const skia = yield* Rasterizer.Rasterizer.pipe(Effect.provide(Skia.layer))
+    yield* outlines(yield* skia.prepare(loaded))
+  }).pipe(Effect.provide(BunServices.layer)))
+
 it.effect("compiles spans, shapes, opacity and clips from an Effect UI view", () =>
   Effect.gen(function* () {
     const Props = Schema.Struct({ frame: FrameIndex })
@@ -84,10 +127,10 @@ it.effect("compiles spans, shapes, opacity and clips from an Effect UI view", ()
       init: ({ props }) => props,
       update: ({ model }) => model,
       view: (h) => h.group.opacity(0.8).clip({ x: 0, y: 0, width: 200, height: 100, radius: 12 }).children(
-        h.ellipse.paint({ cx: 20, cy: 20, rx: 8, ry: 8, fill: "#DCFF47" }),
-        h.path.paint({ d: "M 0 0 L 10 10", stroke: { color: "#FFFFFF", width: 2 } }),
-        h.label.paint({ x: 100, y: 60, fontSize: 20, fill: "#FFFFFF", opacity: 1, anchor: "middle" })
-          .children("const ", h.span.paint({ fill: "#FF6443" }).children("space")),
+        h.ellipse.geometry({ cx: 20, cy: 20, rx: 8, ry: 8 }).style({ fill: "#DCFF47" }),
+        h.path.geometry({ d: "M 0 0 L 10 10" }).style({ stroke: { color: "#FFFFFF", width: 2 } }),
+        h.label.geometry({ x: 100, y: 60 }).style({ fontSize: 20, fill: "#FFFFFF", opacity: 1, anchor: "middle" })
+          .children("const ", h.span.style({ fill: "#FF6443" }).children("space")),
       ),
     })
     const { scene } = yield* VideoUI.prerender(Card, { frame: FrameIndex.make(0) }, viewport)

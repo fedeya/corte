@@ -65,28 +65,33 @@ const Chess = Video.view({
       .filter((progress) => progress <= jumped)
       .flatMap((progress) => {
         const point = Space.project(camera, box, jumpAt(progress))
-        return point === undefined ? [] : [h.ellipse.paint({ cx: point.x, cy: point.y, rx: 12, ry: 12, fill: ink })]
+        return point === undefined ? [] : [h.ellipse.geometry({ cx: point.x, cy: point.y, rx: 12, ry: 12 }).style({ fill: ink })]
       })
     const [px, py, pz] = jumpAt(jumped)
     const top = Space.project(camera, box, [px, py + 1, pz])
     const caption = frame < jumpFrom - 10 ? "Then I rotate the board." : "Pawn to e4."
     return h.group(
       h.layer.resolution(1 / 3).pixelated().filters({ kind: "dither", palette: [ink, paper] }).children(
-        h.pixels.paint(Board.paint({
+        h.pixels.source(Board.with({
           camera, background: "#FFFFFF", light: { direction: [-0.6, 1.4, 0.8], ambient: 0.35 },
           things: [{ mesh: "base", position: [0, -0.35, 0], scale: [8.6, 0.5, 8.6], color: "#2E211C" }, ...squares, ...pieces],
-        }, box)),
+        }))
+          .geometry(box),
         ...trail,
       ),
       // The label follows the pawn, from the point above it the camera sees.
       ...(top === undefined || frame < jumpFrom ? [] : [
-        h.path.paint({ d: `M ${top.x} ${top.y} L ${top.x + 60} ${top.y - 70}`, stroke: { color: ink, width: 3 } }),
-        h.label.paint({ x: top.x + 66, y: top.y - 74, fontSize: 28, fill: paper, box: { fill: ink, padding: { x: 12, y: 8 } } }).children("PAWN TO E4"),
+        h.path.geometry({ d: `M ${top.x} ${top.y} L ${top.x + 60} ${top.y - 70}` }).style({ stroke: { color: ink, width: 3 } }),
+        h.label.geometry({ x: top.x + 66, y: top.y - 74 })
+          .style({ fontSize: 28, fill: paper, box: { fill: ink, padding: { x: 12, y: 8 } } }).children("PAWN TO E4"),
       ]),
-      h.label.paint({
-        x: width / 2, y: 1010, fontSize: 44, fill: ink, anchor: "middle",
-        box: { fill: paper, padding: { x: 26, y: 14 }, stroke: { color: ink, width: 3 } },
-      }).children(caption),
+      h.label.geometry({ x: width / 2, y: 1010 })
+        .style({
+          fontSize: 44,
+          fill: ink,
+          anchor: "middle",
+          box: { fill: paper, padding: { x: 26, y: 14 }, stroke: { color: ink, width: 3 } },
+        }).children(caption),
     )
   },
 })

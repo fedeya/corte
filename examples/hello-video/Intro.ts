@@ -24,27 +24,24 @@ export const IntroMessage = UiSchema.TaggedEnum({
 })
 type IntroMessage = typeof IntroMessage.Type
 
-const background = {
-  x: 0,
-  y: 0,
-  width: video.width,
-  height: video.height,
-  radius: 0,
-  fill: "#111525",
-} satisfies Scene.RectPaint
+const background = { x: 0, y: 0, width: video.width, height: video.height, radius: 0 } satisfies Scene.RectGeometry
+const night = { fill: "#111525" } satisfies Scene.ShapeStyle
+const mint = { fill: "#95F1C5" } satisfies Scene.ShapeStyle
 
 const inset = { x: 72, y: 0 } satisfies Scene.Translation
 
-const paintAt = (frame: IntroFrame) => {
+/** Where the bar and the title are at `frame`, and how the title looks as it fades in. */
+const motionAt = (frame: IntroFrame) => {
   const progress = frame / (video.durationInFrames - 1)
   const eased = 1 - (1 - progress) ** 3
   return {
-    bar: { x: 0, y: 321, width: 44 + 198 * eased, height: 6, radius: 3, fill: "#95F1C5" },
-    title: { x: 0, y: 272 + 31 * (1 - eased), fontSize: 68, opacity: 0.38 + 0.62 * eased, fill: "#EAF6F5" },
+    bar: { x: 0, y: 321, width: 44 + 198 * eased, height: 6, radius: 3 } satisfies Scene.RectGeometry,
+    title: { x: 0, y: 272 + 31 * (1 - eased) } satisfies Scene.TextGeometry,
+    titleStyle: { fontSize: 68, opacity: 0.38 + 0.62 * eased, fill: "#EAF6F5" } satisfies Scene.TextStyle,
   }
 }
 
-const IntroTitleProps = Schema.Struct({ title: Title, paint: Scene.TextPaint })
+const IntroTitleProps = Schema.Struct({ title: Title, geometry: Scene.TextGeometry, style: Scene.TextStyle })
 
 const IntroTitle = Video.component({
   name: "IntroTitle",
@@ -54,7 +51,7 @@ const IntroTitle = Video.component({
 }).make({
   init: () => ({}),
   update: {},
-  view: (h) => h.label.paint(h.props.paint).children(h.props.title),
+  view: (h) => h.label.geometry(h.props.geometry).style(h.props.style).children(h.props.title),
 })
 
 export const Intro = Video.component({
@@ -69,12 +66,12 @@ export const Intro = Video.component({
     UpdatedTitle: ($, { title }) => $.evolve({ title }),
   },
   view: (h, model) => {
-    const paint = paintAt(model.frame)
+    const motion = motionAt(model.frame)
     return h.group(
-      h.rect.paint(background),
+      h.rect.geometry(background).style(night),
       h.group.translateBy(inset).children(
-        h.rect.paint(paint.bar),
-        IntroTitle(h, { props: { title: model.title, paint: paint.title } }),
+        h.rect.geometry(motion.bar).style(mint),
+        IntroTitle(h, { props: { title: model.title, geometry: motion.title, style: motion.titleStyle } }),
       ),
     )
   },
@@ -103,12 +100,12 @@ export const prepareIntro = Effect.fn("Intro.prepare")(function* (input: unknown
 })
 
 export const direct = (model: IntroModel): Scene.Frame => {
-  const paint = paintAt(model.frame)
+  const motion = motionAt(model.frame)
   return Scene.frame(video, Scene.group([
-    Scene.rect(background),
+    Scene.rect({ ...background, ...night }),
     Scene.group([
-      Scene.rect(paint.bar),
-      Scene.text(paint.title, model.title),
+      Scene.rect({ ...motion.bar, ...mint }),
+      Scene.text({ ...motion.title, ...motion.titleStyle }, model.title),
     ], inset),
   ]))
 }

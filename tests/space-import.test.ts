@@ -154,7 +154,7 @@ it.effect.skipIf(!spaceBuild)("loads models from files with the composition's as
     const camera: Space.Camera = { position: [0, 0, 6], projection: { kind: "orthographic", height: 4 } }
     for (const mesh of ["cube", "split", "packed"]) {
       const pixels = yield* canvas.rgba(Scene.frame({ width: 120, height: 120 }, Scene.group([
-        Scene.pixels(Models.paint({ camera, light: { direction: [0, 0, 1], ambient: 1 }, things: [{ mesh, color: "#FFFFFF" }] }, { x: 0, y: 0, width: 120, height: 120 })),
+        Scene.pixels({ ...Models.with({ camera, light: { direction: [0, 0, 1], ambient: 1 }, things: [{ mesh, color: "#FFFFFF" }] }), x: 0, y: 0, width: 120, height: 120 }),
       ])))
       // Just above the middle of the picture, every model is there: the fitted cube stands on y = 0.
       expect(pixels[(50 * 120 + 62) * 4 + 3]).toBe(255)

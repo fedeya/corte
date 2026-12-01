@@ -60,7 +60,7 @@ const reel = [
 
 const features = [
   {
-    word: "Compose.", chip: "h.label.paint({ fontSize: 96 })",
+    word: "Compose.", chip: "h.label.style({ fontSize: 96 })",
     line: "Effect UI components. Pure views of a frame.", field: violet, fill: white, accent: lime,
   },
   {
@@ -85,8 +85,8 @@ const source = (space: string, scale?: string) => [
   "    .translateBy({ x: space, y: 0 })",
   ...(scale === undefined ? [] : [`    .transform({ scale: ${scale} })`]),
   "    .children(",
-  "      h.rect.paint({ fill: paper }),",
-  "      h.label.paint({ fontSize: 96 })",
+  "      h.rect.style({ fill: paper }),",
+  "      h.label.style({ fontSize: 96 })",
   "        .children(\"HELLO, WORLD.\"),",
   "    )",
 ]
@@ -129,18 +129,18 @@ const FinalFinal = Video.view({
     const measure = (line: string, fontSize: number) => Video.textWidth(fonts, line, fontSize)
     type Shot = Video.Content
     const rect = (x: number, y: number, width: number, height: number, fill: string, radius = 0) =>
-      h.rect.paint({ x, y, width, height, fill, radius })
+      h.rect.geometry({ x, y, width, height, radius }).style({ fill })
     // Opacities past 1 or under 0, from fades that start early or overshoot, are clamped by corte.
     const text = (line: string, x: number, y: number, fontSize: number, fill = white, opacity = 1) =>
-      h.label.paint({ x, y, fontSize, fill, opacity }).children(line)
+      h.label.geometry({ x, y }).style({ fontSize, fill, opacity }).children(line)
     const mono = (line: string, x: number, y: number, fontSize: number, fill = white, opacity = 1) =>
-      h.label.paint({ x, y, fontSize, fill, opacity, family: monoFamily }).children(line)
+      h.label.geometry({ x, y }).style({ fontSize, fill, opacity, family: monoFamily }).children(line)
     const monoRight = (line: string, x: number, y: number, fontSize: number, fill = white) =>
-      h.label.paint({ x, y, fontSize, fill, family: monoFamily, anchor: "end" }).children(line)
+      h.label.geometry({ x, y }).style({ fontSize, fill, family: monoFamily, anchor: "end" }).children(line)
     const right = (line: string, x: number, y: number, fontSize: number, fill = white) =>
-      h.label.paint({ x, y, fontSize, fill, anchor: "end" }).children(line)
+      h.label.geometry({ x, y }).style({ fontSize, fill, anchor: "end" }).children(line)
     const centered = (line: string, y: number, fontSize: number, fill = white, opacity = 1) =>
-      h.label.paint({ x: width / 2, y, fontSize, fill, opacity, anchor: "middle" }).children(line)
+      h.label.geometry({ x: width / 2, y }).style({ fontSize, fill, opacity, anchor: "middle" }).children(line)
     const background = (fill: string) => rect(0, 0, width, height, fill)
     const scaled = (scale: number, origin: { readonly x: number; readonly y: number }) =>
       h.group.transform({ scale, origin })
@@ -159,11 +159,10 @@ const FinalFinal = Video.view({
       const spans = (line.match(tokenPattern) ?? []).map((token) => {
         const fill = tokenColor(token, previous)
         previous = token
-        return h.span.paint({ fill }).children(token)
+        return h.span.style({ fill }).children(token)
       })
-      return spans.length === 0 ? [] : [h.label.paint({
-        x, y, fontSize: size, fill: white, family: monoFamily, ...(box === undefined ? {} : { box }),
-      }).children(...spans)]
+      return spans.length === 0 ? [] : [h.label.geometry({ x, y })
+        .style({ fontSize: size, fill: white, family: monoFamily, ...(box === undefined ? {} : { box }) }).children(...spans)]
     }
 
     const card = (x: number, y: number, scale: number, accent: string, options: {
@@ -205,7 +204,8 @@ const FinalFinal = Video.view({
       ]
     }
 
-    const dot = (x: number, y: number, radius: number, fill: string) => h.ellipse.paint({ cx: x, cy: y, rx: radius, ry: radius, fill })
+    const dot = (x: number, y: number, radius: number, fill: string) => h.ellipse.geometry({ cx: x, cy: y, rx: radius, ry: radius })
+      .style({ fill })
 
     // The opening and the stinger share one editor window: code on the left, live preview on the right.
     const editor = (at: number, mode: "brief" | "stinger") => {
@@ -256,7 +256,7 @@ const FinalFinal = Video.view({
           rect(78, 58, 1764, 924, "#2C2848", 22),
           rect(80, 60, 1760, 920, "#17152A", 20),
           dot(112, 88, 8, "#FF5F57"), dot(138, 88, 8, "#FEBC2E"), dot(164, 88, 8, "#28C840"),
-          h.label.paint({ x: 960, y: 95, fontSize: 20, fill: muted, family: monoFamily, anchor: "middle" }).children("corte — TitleCard.ts"),
+          h.label.geometry({ x: 960, y: 95 }).style({ fontSize: 20, fill: muted, family: monoFamily, anchor: "middle" }).children("corte — TitleCard.ts"),
           rect(80, 116, 1760, 2, "#24213A"),
           // Code pane.
           rect(80, 118, 260, 52, "#1F1C35"),
@@ -297,10 +297,14 @@ const FinalFinal = Video.view({
             return [
               ...(row === 0 && flash > 0 ? [rect(1036, y - 34, 768, 46, "#2E2A50", 8)] : []),
               mono(key, 1056, y, 26, muted),
-              h.label.paint({
-                x: 1770, y, fontSize: 26, fill: tone, family: monoFamily, anchor: "end",
-                box: { fill: hot ? "#2E2240" : "#24213A", padding: { x: 14, y: 4 }, radius: 8 },
-              }).children(value),
+              h.label.geometry({ x: 1770, y })
+                .style({
+                  fontSize: 26,
+                  fill: tone,
+                  family: monoFamily,
+                  anchor: "end",
+                  box: { fill: hot ? "#2E2240" : "#24213A", padding: { x: 14, y: 4 }, radius: 8 },
+                }).children(value),
             ]
           }),
           // Status bar.
@@ -341,13 +345,8 @@ const FinalFinal = Video.view({
       const readout = "x: Infinity"
       const altitude = "alt: unreasonable"
       return h.group(
-        h.image.paint({
-          asset: orbit,
-          x: -zoom * (wide ? 0.2 : 0.7),
-          y: -zoom * 0.39,
-          width: width + zoom,
-          height: height + zoom * height / width,
-        }),
+        h.image.source(orbit)
+          .geometry({ x: -zoom * (wide ? 0.2 : 0.7), y: -zoom * 0.39, width: width + zoom, height: height + zoom * height / width }),
         ...Array.from({ length: 56 }, (_, index) => {
           const starX = wrap(index * 391 - age * (speed + index % 10), width + 200) - 100
           return rect(starX, 108 + index * 131 % 838, (9 + index % 5 * 13) * (1 - dodge * 0.78), 2 + index % 3,
@@ -360,10 +359,8 @@ const FinalFinal = Video.view({
         ...(Math.floor(local / 10) % 2 === 0 ? [dot(112, 116, 9, orange)] : []),
         mono("REC · ORBITAL CAM", 132, 124, 24, white),
         monoRight(timecode(local), width - 104, 124, 24, white),
-        h.label.paint({
-          x: 124, y: 900, fontSize: 30, fill: lime, family: monoFamily,
-          box: { fill: "#0E0C18", padding: { x: 24, y: 12 }, radius: 12 },
-        }).children(readout, h.span.paint({ fontSize: 24, fill: lilac }).children(`  ${altitude}`)),
+        h.label.geometry({ x: 124, y: 900 })
+          .style({ fontSize: 30, fill: lime, family: monoFamily, box: { fill: "#0E0C18", padding: { x: 24, y: 12 }, radius: 12 } }).children(readout, h.span.style({ fontSize: 24, fill: lilac }).children(`  ${altitude}`)),
       )
     }
 
@@ -467,8 +464,8 @@ const FinalFinal = Video.view({
         ...thumbs.flatMap(({ index, x }) => thumbnail(index * 36, x, 370, 300, depth + 1)),
         rect(110, 600, 1700, 10, rule, 5),
         rect(110, 600, 1700 * progress, 10, lime, 5),
-        h.label.paint({ x: 106, y: 760, fontSize: 120, fill: done ? lime : white })
-          .children(`FRAME ${pad(rendered, 4)}`, h.span.paint({ fontSize: 50, fill: muted }).children(`  / ${cut.end}`)),
+        h.label.geometry({ x: 106, y: 760 }).style({ fontSize: 120, fill: done ? lime : white })
+          .children(`FRAME ${pad(rendered, 4)}`, h.span.style({ fontSize: 50, fill: muted }).children(`  / ${cut.end}`)),
         ...(done ? [
           rect(1690, 680, 120, 120, lime, 60),
           text("✓", 1722, 768, 64, ink),
@@ -510,10 +507,13 @@ const FinalFinal = Video.view({
         rect(110, 530, 1700 * ease((age - 6) / 18), 3, lilac),
         text("TypeScript in. MP4 out.", 108, 660, 84, lime, (age - 10) / 10),
         text("Compose with Effect UI. Render natively.", 112, 740, 46, white, (age - 16) / 10),
-        h.label.paint({
-          x: 140, y: 906, fontSize: 40, fill: white, opacity: clamp((age - 20) / 8),
-          box: { fill: "#2B2450", padding: { x: 30, y: 18 }, radius: 12 },
-        }).children(pill),
+        h.label.geometry({ x: 140, y: 906 })
+          .style({
+            fontSize: 40,
+            fill: white,
+            opacity: clamp((age - 20) / 8),
+            box: { fill: "#2B2450", padding: { x: 30, y: 18 }, radius: 12 },
+          }).children(pill),
         card(1560, 860 + 10 * bob, 0.7 * back((age - 18) / 12), lime, { rotation: -7 + 3 * bob, blink: age % 53 < 3 }),
         ...wipe(age, lime),
       )
@@ -562,14 +562,14 @@ const FinalFinal = Video.view({
     const step = Math.floor(frame / 2)
     return h.group(
       camera(frame),
-      h.rect.paint({
-        x: 0, y: 0, width, height, radius: 0,
-        fill: { kind: "radial", center: { x: width / 2, y: height / 2 }, radius: 1200, radiusY: 675, stops: [
-          { offset: 0.45, color: "#0D0A14", opacity: 0 },
-          { offset: 1, color: "#0D0A14", opacity: 0.4 },
-        ] },
-      }),
-      h.image.paint({ asset: grain, x: -(step * 7919 % 160), y: -(step * 104_729 % 90), width: 2112, height: 1188 }),
+      h.rect.geometry({ x: 0, y: 0, width, height, radius: 0 })
+        .style({
+          fill: { kind: "radial", center: { x: width / 2, y: height / 2 }, radius: 1200, radiusY: 675, stops: [
+            { offset: 0.45, color: "#0D0A14", opacity: 0 },
+            { offset: 1, color: "#0D0A14", opacity: 0.4 },
+          ] },
+        }),
+      h.image.source(grain).geometry({ x: -(step * 7919 % 160), y: -(step * 104_729 % 90), width: 2112, height: 1188 }),
     )
   },
 })
@@ -580,11 +580,9 @@ const Caption = Video.view({
   props: Schema.Struct({ caption: Captions.Active }),
   view: (h, { caption }) =>
     h.group.transform({ scale: mix(0.85, 1, back(caption.age / 8)), origin: { x: width / 2, y: 990 } }).children(
-      h.label.paint({
-        x: width / 2, y: 1006, fontSize: 46, fill: white, anchor: "middle",
-        box: { fill: night, padding: { x: 20, y: 14 }, radius: 14 },
-      }).children(
-        h.span.paint({ fontSize: 24, fill: ink, box: { fill: lime, padding: { x: 16, y: 8 }, radius: 8 } }).children("CLIENT"),
+      h.label.geometry({ x: width / 2, y: 1006 })
+        .style({ fontSize: 46, fill: white, anchor: "middle", box: { fill: night, padding: { x: 20, y: 14 }, radius: 14 } }).children(
+        h.span.style({ fontSize: 24, fill: ink, box: { fill: lime, padding: { x: 16, y: 8 }, radius: 8 } }).children("CLIENT"),
         `  ${caption.text}`,
       ),
     ),

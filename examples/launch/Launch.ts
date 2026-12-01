@@ -43,11 +43,11 @@ const Broadcast = Video.view({
     const pulse = 1 - easeOut((frame % framesPerBeat) / framesPerBeat)
     const size = video.width
     const rect = (x: number, y: number, width: number, height: number, fill: string, radius = 0) =>
-      h.rect.paint({ x, y, width, height, fill, radius })
+      h.rect.geometry({ x, y, width, height, radius }).style({ fill })
     const text = (value: string, x: number, y: number, fontSize: number, fill = cream) =>
-      h.label.paint({ x, y, fontSize, fill, opacity: 1 }).children(value)
+      h.label.geometry({ x, y }).style({ fontSize, fill, opacity: 1 }).children(value)
     const photo = (asset: AssetId, x: number, y: number, side: number) =>
-      h.image.paint({ asset, x, y, width: side, height: side })
+      h.image.source(asset).geometry({ x, y, width: side, height: side })
     const background = (fill: string) => rect(0, 0, size, size, fill)
     const reticle = (x: number, y: number, fill: string) =>
       h.group(rect(x - 19, y - 1, 38, 2, fill), rect(x - 1, y - 19, 2, 38, fill))

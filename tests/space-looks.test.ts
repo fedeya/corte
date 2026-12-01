@@ -215,7 +215,7 @@ it.effect("draws a pixels node's inputs before its source, and hands them over b
     const { look } = yield* resvg({ ...fonts, sources: [Mirror] })
     const { pixels } = yield* look(Scene.frame({ width: 40, height: 20 }, Scene.group([{
       kind: "pixels",
-      paint: Mirror.paint({ width: 1, height: 1 }, { x: 0, y: 0, width: 40, height: 20 }),
+      paint: { ...Mirror.with({ width: 1, height: 1 }), x: 0, y: 0, width: 40, height: 20 },
       inputs: [{
         name: "in", width: 4, height: 2,
         children: [Scene.rect({ x: 0, y: 0, width: 2, height: 2, fill: "#FF0000" }), Scene.rect({ x: 2, y: 0, width: 2, height: 2, fill: "#0000FF" })],

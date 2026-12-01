@@ -62,7 +62,8 @@ it.effect("compiles a label with a path, and refuses spans on one, or the fields
     const Arched = Video.view({
       name: "Arched",
       props: Schema.Struct({}),
-      view: (h) => h.label.paint({ x: 0, y: 150, fontSize: 40, fill: "#FFFFFF", anchor: "middle", path: { d: arch, offset: 0.5 } })
+      view: (h) => h.label.geometry({ x: 0, y: 150, path: { d: arch, offset: 0.5 } })
+        .style({ fontSize: 40, fill: "#FFFFFF", anchor: "middle" })
         .children("ARCO"),
     })
     const { scene } = yield* VideoUI.prerender(Arched, {}, viewport)
@@ -71,8 +72,8 @@ it.effect("compiles a label with a path, and refuses spans on one, or the fields
     const Styled = Video.view({
       name: "Styled",
       props: Schema.Struct({}),
-      view: (h) => h.label.paint({ x: 0, y: 150, fontSize: 40, fill: "#FFFFFF", path: { d: arch } })
-        .children("AR", h.span.paint({ fill: "#FF0000" }).children("CO")),
+      view: (h) => h.label.geometry({ x: 0, y: 150, path: { d: arch } }).style({ fontSize: 40, fill: "#FFFFFF" })
+        .children("AR", h.span.style({ fill: "#FF0000" }).children("CO")),
     })
     const styled = yield* Effect.flip(VideoUI.prerender(Styled, {}, viewport))
     expect(styled.message).toBe("A video label along a path is drawn in one style; its spans can't be")

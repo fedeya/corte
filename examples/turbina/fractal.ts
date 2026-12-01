@@ -22,13 +22,15 @@ export const fractalView = (h: Video.H, frame: number, resolution = 1): Video.Co
   const y = target.y + (start.y - target.y) * share
   const iterations = 90 + 75 * Math.log10(start.height / height)
   return h.group(
-    h.pixels.paint(Fractal.paint({
+    h.pixels.source(Fractal.with({
       x, y, height,
       phase: global / 24 + 0.25 * beat.index,
       iterations,
       angle: frame / 90,
-    }, { ...frameBox, resolution })),
-    h.rect.paint({ ...frameBox, fill: "#FFFFFF", opacity: 0.18 * kick }),
+    }))
+      .geometry(frameBox)
+      .style({ resolution }),
+    h.rect.geometry(frameBox).style({ fill: "#FFFFFF", opacity: 0.18 * kick }),
     vignette(h, 0.55),
   )
 }

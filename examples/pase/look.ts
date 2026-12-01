@@ -209,5 +209,5 @@ export const drivein = (camera: Space.Camera, moment: Moment, overrides: Partial
   ...overrides,
 })
 
-export const world = (h: Video.H, shot: Space.World | Space.Exposures) => h.pixels.paint(World.paint(shot, full))
+export const world = (h: Video.H, shot: Space.World | Space.Exposures) => h.pixels.source(World.with(shot)).geometry(full)
 

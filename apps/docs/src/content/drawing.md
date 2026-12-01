@@ -14,37 +14,42 @@ A frame is a tree of a few primitives. You build it with the Effect UI vocabular
 | `h.stack` | Children laid out one after another, without measuring: see Text and layout |
 | `h.layer` | A group drawn to pixels of its own first: at a lower `.resolution`, scaled back up `.pixelated()` |
 | `h.mask` | Inside a group: shows the group's other children only where it draws |
-| `h.rect` | A rectangle, with rounded corners, a fill and an optional stroke |
-| `h.ellipse` | An ellipse or a circle |
-| `h.path` | SVG path data, filled or stroked |
-| `h.label` | Text, with `h.span` for styled stretches |
-| `h.image` | A PNG, JPEG, WebP or GIF declared in the composition's assets |
-| `h.video` | A frame of a video clip declared in the assets |
+| `h.rect.geometry({ x, y, width, height })` | A rectangle, with corners rounded by `radius`, and `radiusY` for a different vertical radius |
+| `h.ellipse.geometry({ cx, cy, rx, ry })` | An ellipse, or a circle when the radii are equal |
+| `h.path.geometry({ d })` | A shape drawn by SVG path data |
+| `h.label.geometry({ x, y })` | Text, its children, with `h.span` for stretches in a style of their own |
+| `h.image.source(asset).geometry(box)` | A PNG, JPEG, WebP or GIF declared in the composition's assets |
+| `h.video.source(asset).time(seconds).geometry(box)` | A frame of a video clip declared in the assets |
+
+A group sets one property per method. What draws is split as SVG splits it: its geometry says where it is and what shape it has, and its style says how it looks. `.geometry(...)` is required, and so are an image's or a clip's `.source(...)` and a clip's `.time(...)`: an element missing one isn't content yet, so a view that forgets it doesn't compile. `.style(...)` is optional. Every method returns the element, so they go in any order, `.key(...)` included, and a helper can return an element for its caller to style:
 
 ```ts
 h.group.opacity(0.8).clip({ x: 0, y: 0, width: 640, height: 360, radius: 16 }).children(
-  h.rect.paint({
-    x: 0, y: 0, width: 640, height: 360,
+  h.rect.geometry({ x: 0, y: 0, width: 640, height: 360 }).style({
     fill: { kind: "linear", from: { x: 0, y: 0 }, to: { x: 640, y: 0 }, stops: [
       { offset: 0, color: "#5B3DD5" }, { offset: 1, color: "#FF6443" },
     ] },
     stroke: { color: "#FFFAED", width: 2 },
   }),
-  h.path.paint({ d: "M 40 300 C 200 200 440 400 600 300", stroke: { color: "#FFFAED", width: 4, cap: "round" } }),
+  h.path.geometry({ d: "M 40 300 C 200 200 440 400 600 300" }).style({ stroke: { color: "#FFFAED", width: 4, cap: "round" } }),
 )
 ```
 
-What's optional has a default: a rect without `radius` is square, text without `opacity` is opaque. Values animation pushes past their range are clamped, not rejected: a scale of 0 or below it (which mirrors), an opacity of 1.04, a width of -0.0001.
+Calling `.style(...)` again adds to what the first call set, and a key set to `undefined` unsets it, so a condition reads as it says: `.style({ stroke: selected ? ring : undefined })`. A group, a stack, a layer and a mask hold only what draws: a bare string in one doesn't compile, as text goes inside a label.
+
+What's optional has a default: a rect without `radius` is square, text without `opacity` is opaque, and text without a style is 16 pixels and black, as CSS draws it. Geometry must be finite. Values animation pushes past their range are clamped, not rejected: a scale of 0 or below it (which mirrors), an opacity of 1.04, a width of -0.0001.
 
 ## Fills and strokes
 
-A color is written as CSS writes opaque ones: `#FF00DC`, `#F0D`, `rgb(255 0 220)` or `hsl(308 100% 50%)`, with commas or without. Each becomes `#rrggbb` when the frame is checked, so a hue can turn with the frame and every renderer, 3D included, draws the same color. Transparency is `opacity`'s, so a color has no alpha.
+A color is written as CSS writes opaque ones: `#FF00DC`, `#F0D`, `rgb(255 0 220)` or `hsl(308 100% 50%)`, with commas or without. Each becomes `#rrggbb` when the frame is checked, so a hue can turn with the frame and every renderer, 3D included, draws the same color. Transparency is an opacity's: `fillOpacity` for the inside, `stroke.opacity` for the outline, or `opacity` for the whole figure, each 1 by default.
 
 ```ts
-h.rect.paint({ x: 0, y: 0, width: 1920, height: 1080, fill: `hsl(${frame * 4} 90% 60%)` })
+h.rect.geometry({ x: 0, y: 0, width: 1920, height: 1080 }).style({ fill: `hsl(${frame * 4} 90% 60%)` })
 ```
 
-A fill is a color or a gradient. Gradients are in the painted node's own coordinates. A radial gradient with `radiusY` is elliptical, which makes a vignette on a wide frame:
+A rect, an ellipse or a path without a `fill` leaves its inside clear, and without a `stroke` its outline: a stamp's frame is a rect with only a stroke. With neither, it draws nothing. A fill is a color or a gradient. A path fills `nonzero` by default; `fillRule: "evenodd"` makes a nested contour a hole whichever way it runs.
+
+Gradients are in the painted node's own coordinates. A radial gradient with `radiusY` is elliptical, which makes a vignette on a wide frame:
 
 ```ts
 fill: { kind: "radial", center: { x: 960, y: 540 }, radius: 1200, radiusY: 675, stops: [
@@ -59,11 +64,13 @@ Stops are an array, so a loop can make them; a gradient needs one at least. A ra
 stops: Array.from({ length: 7 }, (_, index) => ({ offset: index / 6, color: `hsl(${index * 60 + frame} 100% 55%)` }))
 ```
 
-A stroke has a color, a width, and optionally its `cap`, `join` and a `dash` pattern. A single dash as long as the path, offset by what isn't drawn yet, draws a line on:
+A stroke has a `color` and a `width`. Its `cap` is `butt` (the default), `round` or `square`, and its `join` is `miter` (the default), `round` or `bevel`; a miter longer than `miterLimit` times the width, 4 by default, is beveled. A `dash` alternates dash and gap lengths along the outline. A single dash as long as the path, offset by what isn't drawn yet, draws a line on:
 
 ```ts
 const length = 600
-h.path.paint({ d, stroke: { color: "#DCFF47", width: 8, cap: "round", dash: [length, length], dashOffset: length * (1 - progress) } })
+h.path.geometry({ d }).style({
+  stroke: { color: "#DCFF47", width: 8, cap: "round", dash: [length, length], dashOffset: length * (1 - progress) },
+})
 ```
 
 ## Transforms
@@ -121,9 +128,12 @@ A mask is softer than a clip: a group shows its children only where its `h.mask`
 
 ```ts
 h.group.children(
-  h.mask(h.rect.paint({ x: 0, y: 0, width: 600, height: 400, fill: { kind: "linear", from: { x: 0, y: 0 }, to: { x: 600, y: 0 },
-    stops: [{ offset: 0, color: "#FFFFFF" }, { offset: 1, color: "#FFFFFF", opacity: 0 }] } })),
-  h.image.paint({ asset: Scene.AssetId.make("orbit"), x: 0, y: 0, width: 600, height: 400, fit: "cover" }),
+  h.mask(h.rect.geometry({ x: 0, y: 0, width: 600, height: 400 })
+    .style({
+      fill: { kind: "linear", from: { x: 0, y: 0 }, to: { x: 600, y: 0 },
+      stops: [{ offset: 0, color: "#FFFFFF" }, { offset: 1, color: "#FFFFFF", opacity: 0 }] },
+    })),
+  h.image.source(Scene.AssetId.make("orbit")).geometry({ x: 0, y: 0, width: 600, height: 400 }).style({ fit: "cover" }),
 )
 ```
 
@@ -133,7 +143,7 @@ Everything else in a frame is drawn once, as shapes, at the frame's resolution. 
 
 ```ts
 h.layer.resolution(1 / 3).pixelated().children(board, pieces)
-h.label.paint({ x: 720, y: 1000, fontSize: 48, fill: ink, anchor: "middle" }).children("Okay. Pawn to e3.")
+h.label.geometry({ x: 720, y: 1000 }).style({ fontSize: 48, fill: ink, anchor: "middle" }).children("Okay. Pawn to e3.")
 ```
 
 The board and the pieces come out as big square pixels, and the caption beside the layer stays sharp.
@@ -178,7 +188,7 @@ assets: {
 A video clip is drawn a frame at a time: `time` is seconds into the clip, so `frame / fps` plays it from the start, at any speed you like. Past its end, the last frame holds.
 
 ```ts
-h.video.paint({ asset: Scene.AssetId.make("crowd"), x: 0, y: 0, width: 1920, height: 1080, time: frame / 30, fit: "cover" })
+h.video.source(Scene.AssetId.make("crowd")).time(frame / 30).geometry({ x: 0, y: 0, width: 1920, height: 1080 }).style({ fit: "cover" })
 ```
 
 corte decodes each clip with FFmpeg the first time a frame of it is drawn. Its sound is an audio clip like any other: `{ source: { kind: "file", path: crowdUrl } }`.
