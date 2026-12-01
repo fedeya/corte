@@ -36,6 +36,35 @@ A source that needs files, a model or a table of data, gives `prepare` instead o
 
 A source is drawn as finely as the frame shows its box, no finer: shown at half size, it draws half the pixels. `resolution` asks for a share of them, and `sampling: "pixelated"` scales them back up as squares, as a layer's do. Inside a layer, a source draws at the layer's resolution, and the layer's filters work on its pixels: a 3D world in one bit is a source inside a dithered layer.
 
+## Shaders
+
+`Pixels.shader` is a source whose drawing is a fragment shader in WGSL, run on the GPU: a pixel at a time, every pixel at once. Its code defines `fn shade(uv: vec2f) -> vec4f`, where `uv` runs from 0 to 1 across the canvas from its top left, and returns straight RGBA from 0 to 1:
+
+```ts
+const Melt = Pixels.shader("Melt", {
+  params: Schema.Struct({ t: Schema.Finite, drip: Schema.Finite, tint: Scene.Color }),
+  inputs: ["picture"],
+  wgsl: `fn shade(uv: vec2f) -> vec4f {
+    let fall = params.drip * (0.5 + 0.5 * sin(uv.x * 40.0 + params.t)) * uv.y;
+    let seen = sample(picture, vec2f(uv.x, uv.y - fall));
+    return vec4f(seen.rgb * params.tint, seen.a);
+  }`,
+})
+
+// In the view: the scene to melt is the input, drawn first to a texture of its own.
+h.pixels.source(Melt.with({ t: frame / 30, drip: 0.2, tint: "#FFD0F0" }))
+  .geometry({ x: 0, y: 0, width: 1920, height: 1080 })
+  .children(h.texture.name("picture").geometry({ width: 1920, height: 1080 }).children(scene))
+```
+
+The params' Schema is the shader's uniform struct: a number is `params.<name>` as an `f32`, a tuple of two to four numbers a `vec2f` to `vec4f`, and a color a `vec3f` of red, green and blue from 0 to 1. `with` takes the params as the Schema's `make` does, so a field with a constructor default may be left out, `zoom: Schema.Finite.pipe(Schema.withConstructorDefault(Effect.succeed(1)))`, and an optional field left out is 0 in the shader. `canvas.size` is the canvas in pixels.
+
+Each input is a `texture_2d<f32>` under its own name, of straight RGBA as it was drawn. `sample(picture, uv)` reads one smoothly anywhere in the code, even inside an `if`; `bilinear` and `nearest` are samplers for WGSL's own `textureSampleLevel`, and `textureLoad` reads a texel exactly. Colors are as stored, not linear light, as everywhere in corte.
+
+A shader that doesn't compile fails the source before the first frame, with the compiler's report pointing at the line of `wgsl` it's on. Shaders draw through the same renderer as 3D, so they run where it does: macOS on Apple silicon today. A 1080p frame takes about 3 ms, its trip to the GPU and back included.
+
+A shader is still a pure function of its params, like any source: no state carries from one frame to the next, so frames render in any order, on any number of processes. Work that isn't a pixel at a time, such as sorting a column of pixels, or that needs more precision than a GPU's 32-bit floats, such as a deep zoom into a fractal, stays in a `Pixels.source` on the CPU.
+
 ## 3D
 
 `Space.source` is a source that draws a world of meshes, with a depth buffer and light worked out at every pixel: sunlight that things shadow, light from the sky and the ground, darker corners, fog, focus and motion blur. It draws on the GPU, through a renderer corte ships for each platform: a 1080p world with everything on takes a few dozen milliseconds.

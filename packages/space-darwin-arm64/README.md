@@ -1,7 +1,8 @@
 # corte-space-darwin-arm64
 
-The native renderer behind `corte`'s 3D (`Space`) on macOS ARM64: it draws worlds on the GPU
-through Metal. You don't install it yourself: `corte` lists it as an optional dependency.
+The native renderer behind `corte`'s 3D (`Space`) and shaders (`Pixels.shader`) on macOS ARM64:
+it draws on the GPU through Metal. You don't install it yourself: `corte` lists it as an optional
+dependency.
 
 ## Third-party code
 
