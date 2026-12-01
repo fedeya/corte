@@ -4,8 +4,9 @@ This is a Bun workspace. Code lives in private packages — `packages/core` (`@c
 library), `packages/cli` (`@corte/cli`, the `corte` command) and `packages/skia` (`@corte/skia`)
 — that tsdown bundles into the one published package, `packages/corte` (`corte`). Examples,
 tests and benchmarks import `corte` by package name. Use `bun install --frozen-lockfile`,
-`bun run check`, `bun run test`, and `bun run build` plus `bun run pack:check` when touching
-exports. Every public module is a namespace of `corte` and its own PascalCase entry point
+`bun run check`, `bun run lint`, `bun run test`, and `bun run build` plus `bun run pack:check`
+when touching exports; `bun run format` formats. Fix what the lint reports rather than turn a rule
+off; `oxlint.config.ts` says why each rule it changes is changed. Every public module is a namespace of `corte` and its own PascalCase entry point
 (`corte/Movie`), as in Effect: a new one needs an export in `@corte/core`'s `package.json` and
 `src/index.ts`, and a facade in `packages/corte/src`.
 
