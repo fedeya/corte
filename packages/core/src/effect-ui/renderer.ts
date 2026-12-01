@@ -1,13 +1,16 @@
 import { type Component, MessageLog, Renderer } from "@effect/ui"
-import { type Cause, Effect, Predicate, Ref, Scheduler, Schema, Semaphore } from "effect"
-import type * as Captions from "../captions.ts"
-import { Composition, type FrameIndex, type SceneAt, type Spec } from "../composition.ts"
+import { type Cause, Effect, Option, Predicate, Ref, Scheduler, Schema, type Scope, Semaphore } from "effect"
 import type * as Audio from "../audio.ts"
-import type * as Assets from "../render/assets.ts"
+import type * as Captions from "../captions.ts"
+import { Composition, CueSheet, type FrameIndex, type Spec } from "../composition.ts"
+import * as Assets from "../render/assets.ts"
 import * as Scene from "../scene.ts"
-import type { ShotAt, ShotFrame } from "../sequence.ts"
+import { MissingCue, type ShotAt, type ShotFrame } from "../sequence.ts"
+import type * as Speech from "../speech/speech.ts"
+import * as Metrics from "../text/metrics.ts"
+import { component as define, type Elements, name } from "./elements.ts"
 import * as Host from "./host.ts"
-import { name, type Elements } from "./vocabulary.ts"
+import { type Fonts, FontsProvider, Moment, type Provided, TimeAt, type Timed } from "./shared.ts"
 
 // Why a component tree didn't become a scene frame.
 
@@ -67,7 +70,7 @@ export class PreviewUnavailable extends Schema.TaggedError<PreviewUnavailable>()
 }
 
 export class SceneTreeError extends Schema.TaggedError<SceneTreeError>()("SceneTreeError", {
-  reason: Schema.Union([ComponentFailed, ComponentDeferred, CommandIssued, InvalidTree, PreviewUnavailable]),
+  reason: Schema.Union([ComponentFailed, ComponentDeferred, CommandIssued, InvalidTree, PreviewUnavailable, MissingCue]),
 }) {
   override get message(): string {
     return this.reason.message
@@ -200,6 +203,8 @@ const options = { budget: 0, elements: [name] } as const
 interface Trouble {
   readonly failed: Array<MessageLog.Failed>
   readonly issued: Array<{ readonly path: string; readonly command: string }>
+  /** Instances whose props changed: equal props change nothing, so they draw nothing new. */
+  readonly changed: Array<string>
 }
 
 const commandName = (command: unknown) =>
@@ -209,6 +214,7 @@ const watch = (trouble: Trouble): MessageLog.MessageLog => ({
   enabled: true,
   record: (entry) => {
     if (entry._tag === "Failed") trouble.failed.push(entry)
+    else if (entry._tag === "PropsChanged") trouble.changed.push(entry.path)
     else if ((entry._tag === "Mounted" || entry._tag === "Update") && entry.commands.length > 0) {
       trouble.issued.push({ path: entry.path, command: commandName(entry.commands[0]) })
     }
@@ -224,19 +230,22 @@ const squash = (cause: Cause.Cause<unknown>): unknown => {
   return cause
 }
 
-const failure = (failed: MessageLog.Failed) => new SceneTreeError({
-  reason: new ComponentFailed({
-    component: failed.component.definition.name, path: failed.path, phase: failed.in, cause: squash(failed.cause),
-  }),
-})
+const failure = (failed: MessageLog.Failed) => {
+  const cause = squash(failed.cause)
+  // A cue the film doesn't have is the frame's own failure, typed, wherever the view asked for it.
+  return new SceneTreeError({
+    reason: cause instanceof MissingCue ? cause : new ComponentFailed({
+      component: failed.component.definition.name, path: failed.path, phase: failed.in, cause,
+    }),
+  })
+}
 
-/** Renders a component tree once, server-side, into a scene frame. */
-export const prerender = Effect.fnUntraced(function* <Name extends string, Props, Model, Msg, Events, R>(
+const render = Effect.fnUntraced(function* <Name extends string, Props, Model, Msg, Events, R>(
   component: Members<Name, Props, Model, Msg, Events, R>,
   props: Props,
   viewport: Scene.Viewport,
 ) {
-  const trouble: Trouble = { failed: [], issued: [] }
+  const trouble: Trouble = { failed: [], issued: [], changed: [] }
   const result = yield* Renderer.prerender(component, props, options).pipe(
     Effect.provideService(MessageLog.MessageLog, watch(trouble)),
   )
@@ -254,62 +263,205 @@ export const prerender = Effect.fnUntraced(function* <Name extends string, Props
   return { scene, model: result.model }
 })
 
-/** Each frame of a component: `propsAt` gives its props, so `frame` is one of them. */
-export const frames = <Name extends string, Props, Model, Msg, Events, R>(
-  component: Members<Name, Props, Model, Msg, Events, R>,
-  propsAt: (frame: FrameIndex) => Props,
-  viewport: Scene.Viewport,
-): (frame: FrameIndex) => Effect.Effect<Scene.Frame, SceneTreeError, R> =>
-  (frame) => prerender(component, propsAt(frame), viewport).pipe(Effect.map(({ scene }) => scene))
+/** A component VideoUI draws: one that reads the moment and the fonts, one of them, or neither. */
+export type Drawable<Name extends string, Props, Model, Msg, Events> = Component.Component<Name, Props, Model, Msg, Events, Provided, Elements>
+
+type Rooted<Name extends string, Props, Model, Msg, Events, R> = Component.Component<Name, Props, Model, Msg, Events, R, Elements>
+
+// The root of a frame: the component under a `Video.Time` at the frame's moment.
+const timed = <Name extends string, Props, Model, Msg, Events, R>(component: Rooted<Name, Props, Model, Msg, Events, R>) =>
+  define({
+    name: "Frame",
+    props: Schema.Struct({ moment: Moment, props: component.props }),
+    model: Schema.Struct({}),
+    message: Schema.Never,
+  }).make({
+    init: () => ({}),
+    update: {},
+    view: (h) => TimeAt(h, { props: { moment: h.props.moment }, view: () => component(h, { props: h.props.props }) }),
+  })
+
+// The root of a frame VideoUI draws: the component under the frame's moment and the fonts.
+const provided = <Name extends string, Props, Model, Msg, Events, R>(component: Rooted<Name, Props, Model, Msg, Events, R>) =>
+  define({
+    name: "Frame",
+    props: Schema.Struct({ moment: Moment, fonts: Metrics.Fonts, props: component.props }),
+    model: Schema.Struct({}),
+    message: Schema.Never,
+  }).make({
+    init: () => ({}),
+    update: {},
+    view: (h) => TimeAt(h, {
+      props: { moment: h.props.moment },
+      view: () => FontsProvider(h, { props: { fonts: h.props.fonts }, view: () => component(h, { props: h.props.props }) }),
+    }),
+  })
 
 /**
- * A composition that draws one component: its props at each frame are `props(frame)`.
+ * Renders a component tree once, server-side, into a scene frame. A component that reads the moment,
+ * or the fonts, renders at the moment, and with the fonts, it's given.
+ */
+export function prerender<Name extends string, Props, Model, Msg, Events, R>(
+  component: Rooted<Name, Props, Model, Msg, Events, R>,
+  props: Props,
+  viewport: Scene.Viewport,
+): Effect.Effect<{ readonly scene: Scene.Frame; readonly model: Model }, SceneTreeError, R>
+export function prerender<Name extends string, Props, Model, Msg, Events, R>(
+  component: Rooted<Name, Props, Model, Msg, Events, R>,
+  props: Props,
+  viewport: Scene.Viewport,
+  at: { readonly moment: Moment; readonly fonts: Fonts },
+): Effect.Effect<{ readonly scene: Scene.Frame }, SceneTreeError, Exclude<R, Provided>>
+export function prerender<Name extends string, Props, Model, Msg, Events, R>(
+  component: Rooted<Name, Props, Model, Msg, Events, R>,
+  props: Props,
+  viewport: Scene.Viewport,
+  at: { readonly moment: Moment },
+): Effect.Effect<{ readonly scene: Scene.Frame }, SceneTreeError, Exclude<R, Timed>>
+export function prerender<Name extends string, Props, Model, Msg, Events, R>(
+  component: Rooted<Name, Props, Model, Msg, Events, R>,
+  props: Props,
+  viewport: Scene.Viewport,
+  at?: { readonly moment: Moment; readonly fonts?: Fonts },
+): Effect.Effect<{ readonly scene: Scene.Frame; readonly model?: Model }, SceneTreeError, R> {
+  if (at === undefined) return render(component, props, viewport)
+  const { moment, fonts } = at
+  return fonts === undefined
+    ? render(timed(component), { moment, props }, viewport).pipe(Effect.map(({ scene }) => ({ scene })))
+    : render(provided(component), { moment, fonts, props }, viewport).pipe(Effect.map(({ scene }) => ({ scene })))
+}
+
+// The props of a component that takes none, as its own Schema has them.
+const noProps = <Props>(component: { readonly props: Schema.Codec<Props, any> }): (() => Props) => {
+  const props = Schema.decodeUnknownSync(component.props)({})
+  return () => props
+}
+
+const noCues = Effect.succeed<Audio.Cues>({})
+
+// The cues of a frame's moment: the composition's cue sheet, once its audio is placed, or none
+// outside a composition.
+const cueSheet = Effect.serviceOption(CueSheet).pipe(
+  Effect.flatMap((sheet) => Option.isSome(sheet) ? sheet.value.cues : noCues),
+)
+
+/**
+ * Each frame of a component, with the composition's fonts, under a `Video.Time` whose moment is that
+ * frame of the whole video: `propsAt` gives its props. For a composition's `prepare`, which has the
+ * fonts. With `cues: true` the moment has the composition's cues, and every frame waits for the audio
+ * they come from; without, it has none, and no frame waits.
+ */
+export const frames = Effect.fnUntraced(function* <Name extends string, Props, Model, Msg, Events>(
+  component: Drawable<Name, Props, Model, Msg, Events>,
+  propsAt: (frame: FrameIndex) => Props,
+  video: Spec,
+  options: { readonly cues?: boolean } = {},
+) {
+  const { fonts } = yield* Assets.Assets
+  const root = provided(component)
+  const cuesOf = options.cues === true ? cueSheet : noCues
+  return (frame: FrameIndex): Effect.Effect<Scene.Frame, SceneTreeError | Audio.AudioError | Speech.SpeechError> =>
+    cuesOf.pipe(
+      Effect.flatMap((cues) => render(root, {
+        moment: { frame, durationInFrames: video.durationInFrames, fps: video.fps, global: frame, cues },
+        fonts,
+        props: propsAt(frame),
+      }, video)),
+      Effect.map(({ scene }) => scene),
+    )
+})
+
+// Whether an audio declared as data names a clip, so frames keep time with it. An Effect's clips
+// aren't known until it runs, and no frame should wait for that.
+const namesClips = (audio: Audio.Declaration | undefined) =>
+  audio !== undefined && !Effect.isEffect(audio) && audio.clips.some((clip) => clip.id !== undefined)
+
+type CompositionOptions = {
+  readonly video: Spec
+  readonly assets: Assets.Options
+  readonly audio?: Audio.Declaration
+  readonly captions?: Captions.Options<SceneTreeError>
+}
+
+/**
+ * A composition that draws one component at every frame, under its moment and the composition's
+ * fonts. A component that takes props gets them from `props(frame)`; one that only reads needs none.
+ * The moment has the cues of the clips its audio names with an `id`, when the audio is declared as
+ * data: then, as a sequence that uses cues, it waits for its voices before it draws.
  *
  * ```ts
  * export default VideoUI.composition({
  *   video: { width: 1920, height: 1080, fps: 30, durationInFrames: 150 },
  *   assets: { fonts: { Inter } },
  *   component: Title,
- *   props: (frame) => ({ frame }),
  * })
  * ```
  */
-export const composition = <Name extends string, Props, Model, Msg, Events>({
-  video, assets, audio, captions, component, props,
-}: {
-  readonly video: Spec
-  readonly assets: Assets.Options
-  readonly audio?: Audio.Declaration
-  readonly captions?: Captions.Options<SceneTreeError>
-  readonly component: Members<Name, Props, Model, Msg, Events, never>
+export function composition<const Name extends string, Model, Msg, Events>(options: CompositionOptions & {
+  readonly component: Drawable<Name, {}, Model, Msg, Events>
+}): Composition<SceneTreeError | Audio.AudioError | Speech.SpeechError>
+export function composition<const Name extends string, Props, Model, Msg, Events>(options: CompositionOptions & {
+  readonly component: Drawable<Name, Props, Model, Msg, Events>
   readonly props: (frame: FrameIndex) => Props
-}): Composition<SceneTreeError> => new Composition<SceneTreeError>({
-  video,
-  assets,
-  ...(audio === undefined ? {} : { audio }),
-  ...(captions === undefined ? {} : { captions }),
-  prepare: () => Effect.succeed<SceneAt<SceneTreeError>>(frames(component, props, video)),
-})
+}): Composition<SceneTreeError | Audio.AudioError | Speech.SpeechError>
+export function composition<const Name extends string, Props, Model, Msg, Events>({
+  video, assets, audio, captions, component, props,
+}: CompositionOptions & {
+  readonly component: Drawable<Name, Props, Model, Msg, Events>
+  readonly props?: (frame: FrameIndex) => Props
+}): Composition<SceneTreeError | Audio.AudioError | Speech.SpeechError> {
+  return new Composition<SceneTreeError | Audio.AudioError | Speech.SpeechError>({
+    video,
+    assets,
+    ...(audio === undefined ? {} : { audio }),
+    ...(captions === undefined ? {} : { captions }),
+    prepare: () => frames(component, props ?? noProps(component), video, { cues: namesClips(audio) }),
+  })
+}
 
 /**
- * A sequence shot that draws one component, sized to the sequence:
- * `render: VideoUI.shot(Title, (frame, at) => ({ frame }))`.
+ * A sequence shot that draws one component, sized to the sequence, under the shot's moment (its
+ * frames, its length and its cues) and the composition's fonts. A component that only reads needs
+ * no props, `render: VideoUI.shot(Title)`; one that takes them gets them from `props`, which also
+ * has the frame and where it is in the sequence: `render: VideoUI.shot(Title, () => ({ text: "corte" }))`.
  */
-export const shot = <Name extends string, Props, Model, Msg, Events>(
-  component: Members<Name, Props, Model, Msg, Events, never>,
+export function shot<const Name extends string, Model, Msg, Events>(
+  component: Drawable<Name, {}, Model, Msg, Events>,
+): ShotAt<SceneTreeError>
+export function shot<const Name extends string, Props, Model, Msg, Events>(
+  component: Drawable<Name, Props, Model, Msg, Events>,
   props: (frame: FrameIndex, at: ShotFrame) => Props,
-): ShotAt<SceneTreeError> =>
-  (frame, at) => prerender(component, props(frame, at), at.video).pipe(Effect.map(({ scene }) => scene))
+): ShotAt<SceneTreeError>
+export function shot<const Name extends string, Props, Model, Msg, Events>(
+  component: Drawable<Name, Props, Model, Msg, Events>,
+  props?: (frame: FrameIndex, at: ShotFrame) => Props,
+): ShotAt<SceneTreeError> {
+  const root = provided(component)
+  const propsAt = props ?? noProps(component)
+  return (frame, at) => render(root, {
+    moment: { frame, durationInFrames: at.scene.durationInFrames, fps: at.video.fps, global: at.global, cues: at.cues },
+    fonts: at.fonts,
+    props: propsAt(frame, at),
+  }, at.video).pipe(Effect.map(({ scene }) => scene))
+}
 
 /**
- * Burned-in captions drawn by a component: `captions: { draw: VideoUI.overlay(Caption, (caption) => caption) }`.
+ * Burned-in captions drawn by a component, under the film's moment and fonts:
+ * `captions: { draw: VideoUI.overlay(Caption, (caption) => ({ caption })) }`.
  * Draw only the caption; the rest of the frame stays transparent over the picture.
  */
 export const overlay = <Name extends string, Props, Model, Msg, Events>(
-  component: Members<Name, Props, Model, Msg, Events, never>,
+  component: Drawable<Name, Props, Model, Msg, Events>,
   props: (caption: Captions.Active, at: Captions.CaptionFrame) => Props,
-) => (caption: Captions.Active, at: Captions.CaptionFrame): Effect.Effect<Scene.Frame, SceneTreeError> =>
-  prerender(component, props(caption, at), at.video).pipe(Effect.map(({ scene }) => scene))
+) => {
+  const root = provided(component)
+  return (caption: Captions.Active, at: Captions.CaptionFrame): Effect.Effect<Scene.Frame, SceneTreeError> =>
+    render(root, {
+      moment: { frame: at.frame, durationInFrames: at.video.durationInFrames, fps: at.video.fps, global: at.frame, cues: at.cues },
+      fonts: at.fonts,
+      props: props(caption, at),
+    }, at.video).pipe(Effect.map(({ scene }) => scene))
+}
 
 // Root.send and Root.setProps queue the flush as a microtask. Yield on the same queue to
 // capture the completed commit, including when the update was a no-op.
@@ -317,18 +469,14 @@ const afterFlush = Effect.yieldNow.pipe(
   Effect.provideService(Scheduler.Scheduler, new Scheduler.MixedScheduler("sync")),
 )
 
-/**
- * Mounts a component for a live preview, for the life of the scope. `capture` sends it new props
- * or messages and returns the frame it commits. Commands fail the capture, as they fail the export.
- */
-export const mount = Effect.fn("VideoUI.mount")(function* <Name extends string, Props, Model, Msg, Events, R>(
+const mountTree = Effect.fnUntraced(function* <Name extends string, Props, Model, Msg, Events, R>(
   component: Members<Name, Props, Model, Msg, Events, R>,
   props: Props,
   viewport: Scene.Viewport,
 ) {
   const host = Host.make()
   const mutex = yield* Semaphore.make(1)
-  const trouble: Trouble = { failed: [], issued: [] }
+  const trouble: Trouble = { failed: [], issued: [], changed: [] }
   const root = yield* Renderer.mount(component, props, host.container, { head: false }).pipe(
     Effect.provide(Renderer.layer(host.host)),
     Effect.provideService(MessageLog.MessageLog, watch(trouble)),
@@ -354,12 +502,13 @@ export const mount = Effect.fn("VideoUI.mount")(function* <Name extends string, 
     // Anything the log saw since the last capture, mount included, fails this one.
     const [failed] = trouble.failed.splice(0)
     const [command] = trouble.issued.splice(0)
+    const propsChanged = trouble.changed.splice(0).includes(root.path)
     if (failed !== undefined) return yield* failure(failed)
     if (command !== undefined) return yield* new SceneTreeError({ reason: new CommandIssued(command) })
 
     const model = root.model()
     const committed = host.committed()
-    const missedCommit = (model !== before || next !== undefined) && committed.revision === revision
+    const missedCommit = (model !== before || propsChanged) && committed.revision === revision
     if ((yield* Ref.get(closed)) || model === undefined || committed.revision === 0 || missedCommit) {
       return yield* new SceneTreeError({ reason: new PreviewUnavailable({ component: component.definition.name, closed: false }) })
     }
@@ -374,3 +523,73 @@ export const mount = Effect.fn("VideoUI.mount")(function* <Name extends string, 
       mutex.withPermit(captureCommitted(change)),
   }
 })
+
+/** A component mounted at a moment: each capture moves it to another moment, new props, or both. */
+export interface Timeline<Props> {
+  /**
+   * Commits a new moment, new props, or both, and returns the frame they draw. Only the components
+   * that read what changed draw again.
+   */
+  readonly capture: (change?: { readonly props?: Props; readonly moment?: Moment }) => Effect.Effect<{ readonly scene: Scene.Frame }, SceneTreeError>
+}
+
+/**
+ * Mounts a component for a live preview, for the life of the scope. `capture` sends it new props
+ * or messages and returns the frame it commits. Commands fail the capture, as they fail the export.
+ * A component that reads the moment, or the fonts, is mounted at the moment, and with the fonts,
+ * it's given; each capture can move it to another moment. It's mounted below them, so it takes no
+ * messages: a component with a Model takes the frame as a prop instead, and is mounted as it is.
+ */
+export function mount<Name extends string, Props, Model, Msg, Events, R>(
+  component: Rooted<Name, Props, Model, Msg, Events, R>,
+  props: Props,
+  viewport: Scene.Viewport,
+): Effect.Effect<{
+  readonly capture: (change?: { readonly props?: Props; readonly messages?: ReadonlyArray<Msg> }) =>
+    Effect.Effect<{ readonly scene: Scene.Frame; readonly model: Model }, SceneTreeError>
+}, never, Scope.Scope | R>
+export function mount<Name extends string, Props, Model, Msg, Events, R>(
+  component: Rooted<Name, Props, Model, Msg, Events, R>,
+  props: Props,
+  viewport: Scene.Viewport,
+  at: { readonly moment: Moment; readonly fonts: Fonts },
+): Effect.Effect<Timeline<Props>, never, Scope.Scope | Exclude<R, Provided>>
+export function mount<Name extends string, Props, Model, Msg, Events, R>(
+  component: Rooted<Name, Props, Model, Msg, Events, R>,
+  props: Props,
+  viewport: Scene.Viewport,
+  at: { readonly moment: Moment },
+): Effect.Effect<Timeline<Props>, never, Scope.Scope | Exclude<R, Timed>>
+export function mount<Name extends string, Props, Model, Msg, Events, R>(
+  component: Rooted<Name, Props, Model, Msg, Events, R>,
+  props: Props,
+  viewport: Scene.Viewport,
+  at?: { readonly moment: Moment; readonly fonts?: Fonts },
+): Effect.Effect<unknown, never, Scope.Scope | R> {
+  if (at === undefined) return mountTree(component, props, viewport).pipe(Effect.withSpan("VideoUI.mount"))
+  const { fonts } = at
+  return Effect.gen(function* () {
+    const current = yield* Ref.make({ moment: at.moment, props })
+    // The next moment and props, from what changed: only what a capture gives moves.
+    const next = (change: { readonly props?: Props; readonly moment?: Moment }) => Ref.updateAndGet(current, (now) => ({
+      moment: change.moment ?? now.moment,
+      props: change.props === undefined ? now.props : change.props,
+    }))
+    if (fonts === undefined) {
+      const live = yield* mountTree(timed(component), { moment: at.moment, props }, viewport)
+      return {
+        capture: (change = {}) => next(change).pipe(
+          Effect.flatMap((root) => live.capture({ props: root })),
+          Effect.map(({ scene }) => ({ scene })),
+        ),
+      } satisfies Timeline<Props>
+    }
+    const live = yield* mountTree(provided(component), { moment: at.moment, fonts, props }, viewport)
+    return {
+      capture: (change = {}) => next(change).pipe(
+        Effect.flatMap((root) => live.capture({ props: { ...root, fonts } })),
+        Effect.map(({ scene }) => ({ scene })),
+      ),
+    } satisfies Timeline<Props>
+  }).pipe(Effect.withSpan("VideoUI.mount"))
+}

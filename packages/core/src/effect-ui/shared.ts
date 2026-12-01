@@ -1,0 +1,194 @@
+import { Component, type View } from "@effect/ui"
+import { Schema } from "effect"
+import { type Cue, Cues } from "../audio.ts"
+import { MissingCue } from "../sequence.ts"
+import * as Metrics from "../text/metrics.ts"
+import { component, type Drawn, type H } from "./elements.ts"
+
+// What every part of a frame's tree shares, as Effect UI shared state: the moment it's at, and the
+// fonts it measures text with. Readers name the keys, `reads: { time: Video.Time }`; the owners
+// behind them, named for the keys they adopt, are VideoUI's, `Video.during`'s and `Video.at`'s.
+
+/**
+ * Where a stretch of the film is at the frame being drawn. A shot is one stretch, a window
+ * (`Video.during`) one inside it, with its own frame zero.
+ */
+export const Moment = Schema.Struct({
+  /**
+   * The frame, counted from the stretch's start: negative before it starts, when it's drawn early,
+   * and between two frames when time is stretched, as in slow motion.
+   */
+  frame: Schema.Finite,
+  /** How long the stretch lasts, in frames. */
+  durationInFrames: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+  fps: Schema.Int.check(Schema.isGreaterThan(0)),
+  /** The same instant, counted from the film's start: for what keeps time with the whole film, such as the beat. */
+  global: Schema.Finite,
+  /** Every cue of the film, in the stretch's own frames: one that started before it has a negative `start`. */
+  cues: Cues,
+})
+export type Moment = typeof Moment.Type
+
+/**
+ * The moment of the stretch a component is in: `reads: { time: Video.Time }`, then `h.reads.time`.
+ * VideoUI puts one above everything it draws, and `Video.during` and `Video.at` give a part of the
+ * tree a moment of its own. Rendering a reader with no moment above it doesn't type-check.
+ */
+export const Time = Component.sharedKey({ name: "TimeProvider", schema: Moment })
+
+/**
+ * The metrics of the composition's fonts, to measure text with `Video.textWidth`:
+ * `reads: { fonts: Video.Fonts }`, then `h.reads.fonts`. VideoUI puts them above everything it draws.
+ */
+export const Fonts = Component.sharedKey({ name: "FontsProvider", schema: Metrics.Fonts })
+export type Fonts = Metrics.Fonts
+
+/** What reading the moment adds to a component's requirements. */
+export type Timed = Component.Shared<"TimeProvider">
+
+/** What VideoUI puts above everything it draws, the moment and the fonts, as requirements. */
+export type Provided = Timed | Component.Shared<"FontsProvider">
+
+// The owners, each named for the key it adopts, so a reader finds the nearest one, whichever.
+
+/** Starts a timeline of its own at `moment`: the root of a frame, or a part drawn at another moment. */
+export const TimeAt = component({
+  name: "TimeProvider",
+  props: Schema.Struct({ moment: Moment }),
+  model: Schema.Struct({}),
+  message: Schema.Never,
+  shares: { key: Time, schema: Moment, value: ({ props }) => props.moment },
+}).make({ init: () => ({}), update: {}, parts: (p) => ({ now: p.props.moment }) })
+
+const Stretch = Schema.Struct({
+  /** Where the stretch starts, in the frames of the one it's in. */
+  from: Schema.Int,
+  /** How long it lasts; without a length, until the one it's in ends. */
+  durationInFrames: Schema.optional(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
+  /** The stretch's frame to draw; without one, the same instant as the one it's in. */
+  frame: Schema.optional(Schema.Finite),
+})
+const decodeStretch = Schema.decodeUnknownSync(Stretch)
+// A moment someone built, checked where it's drawn: a frame that can't be fails, saying what's wrong.
+const decodeMoment = Schema.decodeUnknownSync(Moment)
+
+// The stretch of `above` that starts at its frame `from`: its frames and cues count from there, and
+// its film's frame follows the frame it's drawn at.
+const stretch = (above: Moment, { from, durationInFrames, frame }: typeof Stretch.Type): Moment => {
+  const at = frame ?? above.frame - from
+  const cues: Record<string, Cue> = {}
+  for (const name in above.cues) {
+    const cue = above.cues[name]
+    if (cue !== undefined) cues[name] = { start: cue.start - from, end: cue.end - from }
+  }
+  return {
+    frame: at,
+    durationInFrames: durationInFrames ?? Math.max(0, above.durationInFrames - from),
+    fps: above.fps,
+    global: above.global - above.frame + from + at,
+    cues,
+  }
+}
+
+/** A stretch of the moment above: its frames and cues count from `from`. */
+const TimeStretch = component({
+  name: "TimeProvider",
+  props: Stretch,
+  model: Schema.Struct({}),
+  message: Schema.Never,
+  shares: { key: Time, schema: Moment, value: ({ props, reads }) => stretch(reads.parent, props) },
+  reads: { parent: Time },
+}).make({ init: () => ({}), update: {}, parts: (p) => ({ now: stretch(p.reads.parent, p.props) }) })
+
+/** Shares the fonts' metrics with everything below it. */
+export const FontsProvider = component({
+  name: "FontsProvider",
+  props: Schema.Struct({ fonts: Metrics.Fonts }),
+  model: Schema.Struct({}),
+  message: Schema.Never,
+  shares: { key: Fonts, schema: Metrics.Fonts, value: ({ props }) => props.fonts },
+}).make({ init: () => ({}), update: {} })
+
+/**
+ * A window of the stretch it's in, as Remotion's `<Sequence from>`: `draw` runs only from frame
+ * `from`, for `durationInFrames` or to the end, and gets the window's moment, whose frames and cues
+ * count from its start. Components inside read that moment too.
+ *
+ * Its key, among the other windows of the view, is where it opens and how long it lasts; two that
+ * open and last alike need a `key` each, as any two children do.
+ *
+ * Call the window's moment `now`, as the view's: inside, it's the window's, and `h.reads.time` is
+ * still the view's.
+ *
+ * ```ts
+ * h.group(
+ *   Video.during(h, { durationInFrames: 60 }, (now) => Title(h, now)),
+ *   Video.during(h, { from: 60 }, () => Credits(h, {})),
+ * )
+ * ```
+ */
+export const during = <Msg, R = never>(
+  h: H<Msg>,
+  { key, from = 0, durationInFrames }: {
+    readonly key?: string
+    readonly from?: number
+    readonly durationInFrames?: number
+  },
+  draw: (now: Moment) => Drawn<Msg, R>,
+) =>
+  TimeStretch(h, {
+    key: key ?? `during ${from}+${durationInFrames ?? ""}`,
+    props: decodeStretch({ from, durationInFrames }),
+    view: ({ now }) => now.frame >= 0 && now.frame < now.durationInFrames ? draw(now) : h.group(),
+  })
+
+/**
+ * Draws at another moment, whatever the moment around it: windows and components inside count from
+ * that moment, not from the one drawing them.
+ *
+ * - Another stretch of the same film: where it starts, in this stretch's frames, and how long it
+ *   lasts. It's drawn at `frame`, or at the same instant without one, its cues moved into its frames:
+ *   `Video.at(h, { from: startOf("hook") - startOf("landing"), durationInFrames: 120, frame: 0 }, (now) => Hook(h, now))`.
+ *   A `frame` between two, such as `now.frame / 2`, stretches its time.
+ * - Something with a timeline of its own, such as a film inside the film: its whole `moment`.
+ */
+export function at<Msg, R = never>(
+  h: H<Msg>,
+  options: {
+    readonly key?: string
+    readonly from: number
+    readonly durationInFrames: number
+    readonly frame?: number
+  },
+  draw: (now: Moment) => Drawn<Msg, R>,
+): View.Child<Msg, Exclude<R, Timed> | Timed>
+export function at<Msg, R = never>(
+  h: H<Msg>,
+  options: { readonly key?: string; readonly moment: Moment },
+  draw: (now: Moment) => Drawn<Msg, R>,
+): View.Child<Msg, Exclude<R, Timed>>
+export function at<Msg, R = never>(
+  h: H<Msg>,
+  options:
+    | { readonly key?: string; readonly from: number; readonly durationInFrames: number; readonly frame?: number }
+    | { readonly key?: string; readonly moment: Moment },
+  draw: (now: Moment) => Drawn<Msg, R>,
+): View.Child<Msg, Exclude<R, Timed> | Timed> {
+  if ("moment" in options) {
+    const moment = decodeMoment(options.moment)
+    return TimeAt(h, { key: options.key ?? "at", props: { moment }, view: () => draw(moment) })
+  }
+  const { key, ...props } = options
+  return TimeStretch(h, {
+    key: key ?? `at ${props.from}+${props.durationInFrames}`,
+    props: decodeStretch(props),
+    view: ({ now }) => draw(now),
+  })
+}
+
+/** One cue of `now`, in its stretch's frames. A name the film doesn't have fails the frame, listing the ones it has. */
+export const cue = (now: Moment, name: string): Cue => {
+  const found = now.cues[name]
+  if (found === undefined) throw new MissingCue({ name, known: Object.keys(now.cues) })
+  return found
+}

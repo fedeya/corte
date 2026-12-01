@@ -121,7 +121,7 @@ it.effect.skipIf(!spaceBuild)("fits a model to a size, standing on the ground, a
     // A square facing away from the camera: hidden one-sided, drawn two-sided.
     const away = Space.extrude({ shape: [[-1, -1], [1, -1], [1, 1], [-1, 1]], depth: 0 })
     const back: Space.Mesh = { ...away, triangles: away.triangles.slice(0, 6) }
-    const World = Space.source("World", { meshes: { one: back, two: { ...back, doubleSided: true } } })
+    const World = Space.source("sides", { meshes: { one: back, two: { ...back, doubleSided: true } } })
     const drawer = yield* World.prepare
     const covered = Effect.fnUntraced(function* (mesh: string) {
       const canvas = { width: 40, height: 40, rgba: new Uint8Array(40 * 40 * 4) }
@@ -142,7 +142,7 @@ it.effect.skipIf(!spaceBuild)("loads models from files with the composition's as
     yield* fs.writeFileString(path.join(directory, "quad.gltf"), JSON.stringify(document("quad.bin")))
     yield* fs.writeFile(path.join(directory, "quad.bin"), binary)
     yield* fs.writeFile(path.join(directory, "quad.glb"), glbOf(JSON.stringify(document()), binary))
-    const Models = Space.source("Models", {
+    const Models = Space.source("models", {
       meshes: {
         cube: Space.file(path.join(directory, "cube.obj"), { size: 1 }),
         split: Space.file(path.join(directory, "quad.gltf")),
@@ -160,9 +160,9 @@ it.effect.skipIf(!spaceBuild)("loads models from files with the composition's as
       expect(pixels[(50 * 120 + 62) * 4 + 3]).toBe(255)
     }
 
-    const Missing = Space.source("Missing", { meshes: { ghost: Space.file(path.join(directory, "ghost.obj")) } })
+    const Missing = Space.source("missing", { meshes: { ghost: Space.file(path.join(directory, "ghost.obj")) } })
     const failed = yield* Effect.flip(Assets.load({ ...fonts, sources: [Missing] }, { fps: 30, width: 120 }))
-    expect(failed).toMatchObject({ _tag: "SourceFailed", source: "Missing" })
+    expect(failed).toMatchObject({ _tag: "SourceFailed", source: "missing" })
     expect(failed.message).toContain('Cannot load the mesh "ghost"')
   }).pipe(Effect.scoped, Effect.provide(BunServices.layer)))
 
@@ -223,7 +223,7 @@ it.effect("reads a glTF skin: its joints, weights and bones, and its animations 
 
 it.effect.skipIf(!spaceBuild)("bends a skinned mesh as its clip says, at the time a thing plays it", () =>
   Effect.gen(function* () {
-    const Bent = Space.source("Bent", { meshes: { strip: yield* Space.glb(bending()) } })
+    const Bent = Space.source("bent", { meshes: { strip: yield* Space.glb(bending()) } })
     const drawer = yield* Bent.prepare
     const draw = (time: number) => Effect.gen(function* () {
       const canvas = { width: 100, height: 100, rgba: new Uint8Array(100 * 100 * 4) }

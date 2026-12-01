@@ -146,17 +146,16 @@ it.effect("compiles stacks, masks and video elements, and refuses attributes it 
 
 it.effect("replays recorded edits into a Model, and refuses edits that issue Commands", () =>
   Effect.gen(function* () {
-    const Edit = UiSchema.TaggedEnum({ Seek: { frame: Schema.Int }, Retitle: { title: Schema.String }, Shout: {} })
+    const Edit = UiSchema.TaggedEnum({ Retitle: { title: Schema.String }, Shout: {} })
     const Noisy = Command.make("Noisy", { args: {} }, () => Effect.succeed(Component.noop))
     const Titled = Video.component({
       name: "Titled",
       props: Schema.Struct({ title: Schema.String }),
-      model: Schema.Struct({ frame: Schema.Int, title: Schema.String }),
+      model: Schema.Struct({ title: Schema.String }),
       message: Edit,
     }).make({
-      init: ({ props }) => ({ frame: 0, title: props.title }),
+      init: ({ props }) => ({ title: props.title }),
       update: {
-        Seek: ($, { frame }) => $.evolve({ frame }),
         Retitle: ($, { title }) => $.evolve({ title }),
         Shout: ($) => $.run(Noisy.make({})),
       },
@@ -170,10 +169,9 @@ it.effect("replays recorded edits into a Model, and refuses edits that issue Com
       component: Titled,
       initialProps: { title: "First" },
       events: edits,
-      seek: (frame: number) => Edit.Seek({ frame }),
     })
-    expect(yield* modelAt(3)).toEqual({ frame: 3, title: "First" })
-    expect(yield* modelAt(6)).toEqual({ frame: 6, title: "Second" })
+    expect(yield* modelAt(3)).toEqual({ title: "First" })
+    expect(yield* modelAt(6)).toEqual({ title: "Second" })
     const error = yield* Effect.flip(modelAt(9))
     expect(error).toMatchObject({ _tag: "ReplayError", frame: 9, issued: "Commands" })
   }))

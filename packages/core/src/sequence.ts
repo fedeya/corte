@@ -23,8 +23,8 @@ export interface ShotFrame {
   /** The sequence's format: its size, frame rate and whole duration. */
   readonly video: Spec
   /**
-   * The declared fonts' metrics, as data a component can take as a prop (`Video.Fonts`) to measure
-   * text in its view with `Video.textWidth(fonts, text, fontSize)`.
+   * The declared fonts' metrics, to measure text with `Video.textWidth(fonts, text, fontSize)`. A view
+   * drawn with `VideoUI.shot` reads them instead, `reads: { fonts: Video.Fonts }`.
    */
   readonly fonts: Metrics.Fonts
   /**

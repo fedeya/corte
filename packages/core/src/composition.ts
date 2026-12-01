@@ -222,6 +222,8 @@ export const prepare = Effect.fn("Composition.prepare")(function* <E>(compositio
   ))
   const draw = definition.captions?.draw
   const cues = draw === undefined ? [] : yield* captions
+  // Captions come from the audio, so drawing them waits for it anyway: they keep time with its cues too.
+  const sheet = draw === undefined ? {} : yield* cueSheet
 
   const checked = Effect.fnUntraced(function* (frame: FrameIndex, scene: Scene.Frame) {
     if (scene.width !== video.width || scene.height !== video.height) {
@@ -241,7 +243,7 @@ export const prepare = Effect.fn("Composition.prepare")(function* <E>(compositio
     const picture = yield* checked(frame, yield* render(frame).pipe(Effect.provideService(CueSheet, { cues: cueSheet })))
     const caption = draw === undefined ? undefined : Captions.at(cues, frame)
     if (draw === undefined || caption === undefined) return picture
-    const overlay = yield* checked(frame, yield* draw(caption, { frame, video, fonts: assets.fonts }))
+    const overlay = yield* checked(frame, yield* draw(caption, { frame, video, fonts: assets.fonts, cues: sheet }))
     return Decoded.mark(Scene.frame(video, Scene.group([picture.root, overlay.root])))
   })
 

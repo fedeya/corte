@@ -1,7 +1,7 @@
 import { BunRuntime } from "@effect/platform-bun"
 import { Console, Duration, Effect, type Schema } from "effect"
 import { type Replay, Scene, VideoUI } from "corte"
-import { Intro, IntroFrame, IntroMessage, direct, prepareIntro, video } from "./Intro.ts"
+import { Intro, IntroFrame, direct, prepareIntro, video } from "./Intro.ts"
 import { title } from "./settings.ts"
 
 const rounds = 5
@@ -23,11 +23,11 @@ const main = Effect.gen(function* () {
     },
     {
       name: "Effect UI persistent host",
-      evaluate: (frame: IntroFrame) => preview.capture({ messages: [IntroMessage.RequestedSeek({ frame })] }),
+      evaluate: (frame: IntroFrame) => preview.capture({ props: { ...intro.initialProps, frame } }),
     },
     {
       name: "Direct scene DSL",
-      evaluate: (frame: IntroFrame) => Scene.decode(direct({ frame, title })),
+      evaluate: (frame: IntroFrame) => Scene.decode(direct(frame, { title })),
     },
   ]
 

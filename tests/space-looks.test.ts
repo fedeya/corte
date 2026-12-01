@@ -9,7 +9,7 @@ import { fonts, resvg, spaceBuild } from "./support.ts"
 
 const inter = new URL("../examples/cuadro/assets/fonts/Inter-Bold.otf", import.meta.url)
 
-const World = Space.source("World", {
+const World = Space.source("looks", {
   meshes: {
     floor: Space.plane({ width: 40, height: 40 }),
     ball: Space.sphere({ radius: 0.5, segments: 48, rings: 24 }),
@@ -199,7 +199,7 @@ it.effect.skipIf(!spaceBuild)("paints a thing with a texture the frame gives the
 it.effect("draws a pixels node's inputs before its source, and hands them over by name", () =>
   Effect.gen(function* () {
     const seen: Array<string> = []
-    const Mirror = Pixels.source("Mirror", {
+    const Mirror = Pixels.source("mirror", {
       params: Scene.Viewport,
       draw: ({ width, height, rgba }, _params, inputs) => {
         const input = inputs.get("in")

@@ -11,7 +11,7 @@ const black = Scene.rect({ x: 0, y: 0, width: 120, height: 80, fill: "#000000" }
 const frame = (...nodes: ReadonlyArray<Scene.Node>) => Scene.frame(viewport, Scene.group([black, ...nodes]))
 
 /** Vertical stripes, white and red, `count` of each across whatever canvas it's given. */
-const Stripes = Pixels.source("Stripes", {
+const Stripes = Pixels.source("stripes", {
   params: Schema.Struct({ count: Schema.Int.check(Schema.isGreaterThan(0)) }),
   draw: ({ width, height, rgba }, { count }) => {
     for (let y = 0; y < height; y++) {
@@ -23,7 +23,7 @@ const Stripes = Pixels.source("Stripes", {
   },
 })
 
-const Broken = Pixels.source("Broken", {
+const Broken = Pixels.source("broken", {
   params: Schema.Struct({}),
   draw: () => {
     throw new Error("The pen ran dry")
@@ -84,10 +84,10 @@ it.effect("fails with the source that's missing, the params that don't fit, or w
     const missing = yield* Effect.flip(canvas.rgba(frame(Scene.pixels({ source: "nowhere", x: 0, y: 0, width: 10, height: 10 }))))
     expect(missing).toMatchObject({ _tag: "MissingAsset", kind: "source", name: "nowhere" })
     expect(missing.message).toBe('Source of pixels "nowhere" is not declared in the composition assets')
-    const unfit = yield* Effect.flip(canvas.rgba(frame(Scene.pixels({ source: "Stripes", params: { count: -1 }, x: 0, y: 0, width: 10, height: 10 }))))
-    expect(unfit).toMatchObject({ _tag: "SourceFailed", source: "Stripes" })
+    const unfit = yield* Effect.flip(canvas.rgba(frame(Scene.pixels({ source: "stripes", params: { count: -1 }, x: 0, y: 0, width: 10, height: 10 }))))
+    expect(unfit).toMatchObject({ _tag: "SourceFailed", source: "stripes" })
     const thrown = yield* Effect.flip(canvas.rgba(frame(Scene.pixels({ ...Broken.with({}), x: 0, y: 0, width: 10, height: 10 }))))
-    expect(thrown).toMatchObject({ _tag: "SourceFailed", source: "Broken", message: "The pen ran dry" })
+    expect(thrown).toMatchObject({ _tag: "SourceFailed", source: "broken", message: "The pen ran dry" })
   }).pipe(Effect.provide(BunServices.layer)))
 
 it.effect("compiles h.pixels to a pixels node whose params are data", () =>
@@ -102,7 +102,7 @@ it.effect("compiles h.pixels to a pixels node whose params are data", () =>
     const { scene } = yield* VideoUI.prerender(Striped, {}, { width: 32, height: 32 })
     expect(scene.root.children[0]).toEqual({
       kind: "pixels",
-      paint: { source: "Stripes", params: { count: 3 }, x: 0, y: 0, width: 32, height: 32, opacity: 0.5 },
+      paint: { source: "stripes", params: { count: 3 }, x: 0, y: 0, width: 32, height: 32, opacity: 0.5 },
     })
   }))
 

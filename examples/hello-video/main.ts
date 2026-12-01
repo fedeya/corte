@@ -29,10 +29,8 @@ const main = Effect.gen(function* () {
 
   const preview = yield* VideoUI.mount(Intro, initialProps, video)
   const { scene } = yield* preview.capture({
-    messages: [
-      IntroMessage.UpdatedTitle({ title: "Live title edit" }),
-      IntroMessage.RequestedSeek({ frame: IntroFrame.make(15) }),
-    ],
+    props: { ...initialProps, frame: IntroFrame.make(15) },
+    messages: [IntroMessage.UpdatedTitle({ title: "Live title edit" })],
   })
   yield* write("preview-edited-15", scene)
 }).pipe(Effect.scoped, Effect.provide(BunServices.layer))

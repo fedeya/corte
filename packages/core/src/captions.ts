@@ -81,6 +81,8 @@ export interface CaptionFrame {
   readonly frame: FrameIndex
   readonly video: Spec
   readonly fonts: Metrics.Fonts
+  /** Every cue of the film, in its frames. */
+  readonly cues: Audio.Cues
 }
 
 /**

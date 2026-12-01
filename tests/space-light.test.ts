@@ -22,7 +22,7 @@ const meshes = {
   floor: Space.plane({ width: 20, height: 20 }),
   card: Space.plane({ width: 2, height: 2 }),
 }
-const World = Space.source("World", { meshes, textures: { flag } })
+const World = Space.source("light", { meshes, textures: { flag } })
 
 /** A world drawn into a fresh canvas `width` by `height`. */
 const drawn = (shot: Space.World | Space.Exposures, width = 100, height = width) => Effect.gen(function* () {
@@ -165,10 +165,10 @@ it.effect.skipIf(!spaceBuild)("reads image files into textures with FFmpeg", () 
     const directory = yield* fs.makeTempDirectoryScoped()
     const file = path.join(directory, "green.png")
     yield* spawner.exitCode(ChildProcess.make("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "color=c=0x00FF00:s=4x2", "-frames:v", "1", file]))
-    const Pictured = Space.source("Pictured", { meshes, textures: { green: Space.image(file), gone: Space.image(path.join(directory, "gone.png")) } })
+    const Pictured = Space.source("pictured", { meshes, textures: { green: Space.image(file), gone: Space.image(path.join(directory, "gone.png")) } })
     const failed = yield* Effect.flip(Pictured.prepare)
     expect(failed.message).toContain('Cannot load the texture "gone"')
-    const Green = Space.source("Green", { meshes, textures: { green: Space.image(file) } })
+    const Green = Space.source("green", { meshes, textures: { green: Space.image(file) } })
     const canvas = { width: 10, height: 10, rgba: new Uint8Array(400) }
     yield* (yield* Green.prepare).fill(canvas, {
       camera: { position: [0, 0, 5], projection: { kind: "orthographic", height: 2 } },
