@@ -5,8 +5,8 @@ import { height, width } from "./timeline.ts"
 // What every part shares: the stage, the version tag, typing, the portal into the next version,
 // skies, and the counter.
 
-/** One part of the film, drawn at a frame counted from its start. */
-export type Part = (h: Video.H, frame: number, ctx: Ctx) => Video.Content
+/** One part of the film, drawn at its moment: its frame counted from its start. */
+export type Part = (h: Video.H, now: Video.Moment, ctx: Ctx) => Video.Content
 
 export interface Ctx {
   readonly fonts: Video.Fonts

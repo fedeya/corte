@@ -1,5 +1,3 @@
-import { Schema } from "effect"
-import { FrameIndex } from "corte/Composition"
 import { Video, VideoUI } from "corte"
 import { AssetId } from "corte/Scene"
 import { assets } from "../hello-video/settings.ts"
@@ -33,11 +31,11 @@ const commandLines = [
   "--output out/launch.mp4",
 ]
 
-const LaunchProps = Schema.Struct({ frame: FrameIndex })
 const Broadcast = Video.view({
   name: "LaunchBroadcast",
-  props: LaunchProps,
-  view: (h, { frame: playhead }) => {
+  reads: { time: Video.Time },
+  view: (h) => {
+    const { frame: playhead } = h.reads.time
     const frame = playhead >= cut.end - 2 ? 0 : playhead
     const beat = Math.floor(frame / framesPerBeat)
     const pulse = 1 - easeOut((frame % framesPerBeat) / framesPerBeat)
@@ -235,5 +233,4 @@ export default VideoUI.composition({
       [id, new URL(`./assets/${id}.png`, import.meta.url)])),
   },
   component: Broadcast,
-  props: (frame) => ({ frame }),
 })

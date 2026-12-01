@@ -16,7 +16,7 @@ const deleteEnter = typedBy(deleteText, deleteAt, deleteRate) + 10
 /** The frame the copies stop at: the count the terminal froze on. */
 const frozenCount = copiesAt(180)
 
-export const DeletePart: Part = (h, frame) => {
+export const DeletePart: Part = (h, { frame }) => {
   const entered = frame >= deleteEnter
   return Terminal(h, {
     frame: entered ? deleteEnter + (frame - deleteEnter) * 0.35 : frame,
@@ -59,7 +59,7 @@ const crowd = (frame: number, start: number, options: { readonly happy?: boolean
 
 const dusk: Space.Light = { direction: [-0.4, 0.9, 1.1], color: "#D9DDF5", ambient: 0.55, sky: "#C9CDEE", ground: "#B9C7A8", shadow: { softness: 0.08 } }
 
-export const Eyes: Part = (h, frame) => {
+export const Eyes: Part = (h, { frame }) => {
   const turn = ease((frame - 12) / 26)
   const big = pop((frame - 46) / 10)
   const tremble = frame > 60 ? Math.sin(frame * 2.1) * 0.006 : 0
@@ -112,7 +112,7 @@ const Portrait = (h: Video.H, box: { readonly x: number; readonly y: number; rea
     ...(mood === "happy" ? [Heart(h, box.x + box.width * 0.5, box.y + 22 - Math.abs(Math.sin(frame / 10 * Math.PI)) * 8, 46, "#FF5C8A")] : []),
   )
 
-export const Jk: Part = (h, frame) => {
+export const Jk: Part = (h, { frame }) => {
   const entered = frame >= jkEnter
   const interrupted = frame >= 12
   const zoom = ease((frame - 92) / 28)
@@ -155,7 +155,7 @@ const confetti = (time: number): ReadonlyArray<Space.Thing> => Array.from({ leng
   }
 })
 
-export const Party: Part = (h, frame) => {
+export const Party: Part = (h, { frame }) => {
   const at = (time: number): Space.World => {
     const orbit = time / 120 * 40 - 20
     const camera: Space.Camera = {
@@ -193,7 +193,7 @@ const pitch = 1.15
 const word = [..."corte"].flatMap((letter, index) => (letters[letter] ?? []).flatMap((row, y) => [...row].flatMap((cell, x) =>
   cell === "#" ? [0, 1].flatMap((dy) => [0, 1].map((dx) => [((index * 6 + x) * 2 + dx - 28.5) * pitch, ((y - 2) * 2 + dy - 4.5) * pitch] as const)) : [])))
 
-export const Aerial: Part = (h, frame) => {
+export const Aerial: Part = (h, { frame }) => {
   const camera: Space.Camera = { position: [0, 60, 0.001], target: [0, 0, 0], up: [0, 0, -1], projection: { kind: "orthographic", height: lerp(44, 49, ease(frame / 180)) } }
   const things = word.map(([x, z], index): Space.Thing => {
     const from = [(Animation.random(91, index) - 0.5) * 70, (Animation.random(92, index) - 0.5) * 40] as const
@@ -215,7 +215,7 @@ export const Aerial: Part = (h, frame) => {
 
 // The end: the terminal, Cubo happy in its icon, and the name.
 
-export const End: Part = (h, frame) => {
+export const End: Part = (h, { frame }) => {
   const card = ease((frame - 70) / 24)
   const out = clamp01((frame - 160) / 20)
   return h.group.opacity(1 - out).children(

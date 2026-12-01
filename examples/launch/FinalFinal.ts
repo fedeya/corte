@@ -117,15 +117,14 @@ const orbitExit = keyframesUnsafe([
   { frame: orbitCut.durationInFrames - 4, value: 1 },
 ])
 
-const FinalFinalProps = Schema.Struct({
-  frame: FrameIndex,
-  // The declared fonts' metrics, from the sequence: the wordmark and the logo measure their text.
-  fonts: Video.Fonts,
-})
+// Every shot draws from the film's frame, so the whole film is one timeline. The wordmark and the
+// logo measure their text with the declared fonts.
 const FinalFinal = Video.view({
   name: "FinalFinal",
-  props: FinalFinalProps,
-  view: (h, { frame, fonts }) => {
+  reads: { time: Video.Time, fonts: Video.Fonts },
+  view: (h) => {
+    const { global: frame } = h.reads.time
+    const { fonts } = h.reads
     const measure = (line: string, fontSize: number) => Video.textWidth(fonts, line, fontSize)
     type Shot = Video.Content
     const rect = (x: number, y: number, width: number, height: number, fill: string, radius = 0) =>
@@ -589,7 +588,7 @@ const Caption = Video.view({
 })
 
 // Every shot draws from the one timeline, so it renders at the sequence's global frame.
-const everyShot = VideoUI.shot(FinalFinal, (_, at) => ({ frame: at.global, fonts: at.fonts }))
+const everyShot = VideoUI.shot(FinalFinal)
 
 const section = (name: string, start: number, end: number) => ({
   name,

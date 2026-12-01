@@ -9,25 +9,26 @@ pure function of its frame number, preview it live, and render it to MP4, MOV, W
 resvg or Skia and FFmpeg: no browser, no Chromium.
 
 ```ts
-import { Animation, Composition, Video, VideoUI } from "corte"
-import { Schema } from "effect"
+import { Animation, Video, VideoUI } from "corte"
 
 const Title = Video.view({
   name: "Title",
-  props: Schema.Struct({ frame: Composition.FrameIndex }),
-  view: (h, { frame }) => h.group(
-    h.rect.geometry({ x: 0, y: 0, width: 1280, height: 720 }).style({ fill: "#141222" }),
-    h.label.geometry({ x: 640, y: 384 })
-      .style({ fontSize: 72 * Animation.spring({ frame, fps: 30 }), fill: "#FFFAED", anchor: "middle" })
-      .children("HELLO, WORLD."),
-  ),
+  reads: { time: Video.Time },
+  view: (h) => {
+    const { frame, fps } = h.reads.time
+    return h.group(
+      h.rect.geometry({ x: 0, y: 0, width: 1280, height: 720 }).style({ fill: "#141222" }),
+      h.label.geometry({ x: 640, y: 384 })
+        .style({ fontSize: 72 * Animation.spring({ frame, fps }), fill: "#FFFAED", anchor: "middle" })
+        .children("HELLO, WORLD."),
+    )
+  },
 })
 
 export default VideoUI.composition({
   video: { width: 1280, height: 720, fps: 30, durationInFrames: 90 },
   assets: { fonts: { Inter: new URL("./Inter-SemiBold.otf", import.meta.url) } },
   component: Title,
-  props: (frame) => ({ frame }),
 })
 ```
 

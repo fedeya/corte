@@ -1,5 +1,5 @@
 import { Schema } from "effect"
-import { Animation, Captions, Composition, Sequence, Speech, Video, VideoUI } from "corte"
+import { Animation, Captions, Sequence, Speech, Video, VideoUI } from "corte"
 import { AssetId } from "corte/Scene"
 import { inter } from "../hello-video/settings.ts"
 import { soundtrack } from "./mano-score.ts"
@@ -257,21 +257,25 @@ const World = (h: Video.H, frame: number) => {
 
 const Game = Video.view({
   name: "Game",
-  props: Schema.Struct({ frame: Composition.FrameIndex }),
-  view: (h, { frame }) => h.group(
-    h.layer.resolution(1 / 3).pixelated().filters({ kind: "dither", palette: [ink, paper] }).children(World(h, frame)),
-    // The stakes, sharp in the corner.
-    h.label.geometry({ x: 72, y: 96 })
-      .style({ fontSize: 26, fill: paper, family: mono, letterSpacing: 3, box: { fill: ink, padding: { x: 16, y: 10 } } })
-      .children(frame >= 955 ? "BEST OF THREE" : "BEST OF ONE"),
-  ),
+  reads: { time: Video.Time },
+  view: (h) => {
+    const { frame } = h.reads.time
+    return h.group(
+      h.layer.resolution(1 / 3).pixelated().filters({ kind: "dither", palette: [ink, paper] }).children(World(h, frame)),
+      // The stakes, sharp in the corner.
+      h.label.geometry({ x: 72, y: 96 })
+        .style({ fontSize: 26, fill: paper, family: mono, letterSpacing: 3, box: { fill: ink, padding: { x: 16, y: 10 } } })
+        .children(frame >= 955 ? "BEST OF THREE" : "BEST OF ONE"),
+    )
+  },
 })
 
 /** The last card: the word and what it means, with CAPI and his scissors, in one bit. */
 const End = Video.view({
   name: "End",
-  props: Schema.Struct({ frame: Composition.FrameIndex }),
-  view: (h, { frame }) => {
+  reads: { time: Video.Time },
+  view: (h) => {
+    const { frame } = h.reads.time
     // Already there under the slice, so the cut opens onto it; the rest follows once it's open.
     const shown = (from: number) => ease((frame - from) / 10)
     return h.group(
@@ -322,13 +326,13 @@ export default Sequence.make({
       name: "game",
       durationInFrames: skitFrames,
       clips: lines.map((line) => Speech.say(line.text, { ...cast[line.speaker], startFrame: line.frame, speaker: line.speaker })),
-      render: VideoUI.shot(Game, (frame) => ({ frame })),
+      render: VideoUI.shot(Game),
     },
     {
       name: "end",
       durationInFrames: endFrames,
       transition: { kind: "slice", durationInFrames: sliceFrames },
-      render: VideoUI.shot(End, (frame) => ({ frame })),
+      render: VideoUI.shot(End),
     },
   ],
 })

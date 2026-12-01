@@ -9,17 +9,19 @@ export const IntroFrame = Schema.Int.check(Schema.isBetween({ minimum: 0, maximu
 export type IntroFrame = typeof IntroFrame.Type
 
 const Title = Scene.PlainText.check(Schema.isMinLength(1))
-const IntroModel = Schema.Struct({
-  frame: IntroFrame,
-  title: Title,
-})
+/** What edits change: the title. The frame isn't the intro's to keep, so it isn't here. */
+const IntroModel = Schema.Struct({ title: Title })
 type IntroModel = typeof IntroModel.Type
 
-const IntroProps = Schema.Struct({ initialModel: IntroModel })
+const IntroProps = Schema.Struct({
+  /** The frame to draw, which whoever draws the intro decides. */
+  frame: IntroFrame,
+  /** The Model it starts from: the title as of the frame, once the recorded edits are replayed. */
+  initialModel: IntroModel,
+})
 type IntroProps = typeof IntroProps.Type
 
 export const IntroMessage = UiSchema.TaggedEnum({
-  RequestedSeek: { frame: IntroFrame },
   UpdatedTitle: { title: Title },
 })
 type IntroMessage = typeof IntroMessage.Type
@@ -62,11 +64,10 @@ export const Intro = Video.component({
 }).make({
   init: ({ props }) => props.initialModel,
   update: {
-    RequestedSeek: ($, { frame }) => $.evolve({ frame }),
     UpdatedTitle: ($, { title }) => $.evolve({ title }),
   },
   view: (h, model) => {
-    const motion = motionAt(model.frame)
+    const motion = motionAt(h.props.frame)
     return h.group(
       h.rect.geometry(background).style(night),
       h.group.translateBy(inset).children(
@@ -86,21 +87,18 @@ const decodeInput = Schema.decodeUnknownEffect(IntroInput, { onExcessProperty: "
 
 export const prepareIntro = Effect.fn("Intro.prepare")(function* (input: unknown) {
   const { title, titleEdits } = yield* decodeInput(input)
-  const initialProps = Object.freeze({
-    initialModel: Object.freeze({ frame: IntroFrame.make(0), title }),
-  })
+  const initialProps = Object.freeze({ frame: IntroFrame.make(0), initialModel: Object.freeze({ title }) })
   const modelAt = Replay.prepare({
     component: Intro,
     initialProps,
     events: titleEdits.map(({ frame, title }) => ({ frame, message: IntroMessage.UpdatedTitle({ title }) })),
-    seek: (frame): IntroMessage => IntroMessage.RequestedSeek({ frame }),
   })
-  const propsAt = (frame: IntroFrame) => modelAt(frame).pipe(Effect.map((model): IntroProps => ({ initialModel: model })))
+  const propsAt = (frame: IntroFrame) => modelAt(frame).pipe(Effect.map((model): IntroProps => ({ frame, initialModel: model })))
   return { initialProps, propsAt }
 })
 
-export const direct = (model: IntroModel): Scene.Frame => {
-  const motion = motionAt(model.frame)
+export const direct = (frame: IntroFrame, model: IntroModel): Scene.Frame => {
+  const motion = motionAt(frame)
   return Scene.frame(video, Scene.group([
     Scene.rect({ ...background, ...night }),
     Scene.group([

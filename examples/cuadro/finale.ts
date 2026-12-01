@@ -52,7 +52,7 @@ const wall: ReadonlyArray<readonly [Era, number]> = [
 
 const slams: ReadonlyArray<readonly [number, string]> = [[180, "NO CAMERA."], [195, "NO BROWSER."], [210, "NO GPU."], [225, "JUST TYPESCRIPT."]]
 
-export const Now: Part = (h, frame, ctx) => {
+export const Now: Part = (h, { frame }, ctx) => {
   const backdrop = h.group(
     h.rect.geometry(full).style({ fill: night }),
     h.rect.geometry(full)
@@ -171,7 +171,7 @@ const Iris = (h: Video.H, center: { x: number; y: number }, radius: number) => h
 })
   .style({ fill: "#000000" })
 
-export const Corte: Part = (h, frame, ctx) => {
+export const Corte: Part = (h, { frame }, ctx) => {
   // Where each letter stands, from the font the model was cut from: the word is centered.
   const advance = letters.map((letter) => Video.textWidth(ctx.fonts, letter, 1, "Black"))
   const word = advance.reduce((sum, value) => sum + value, 0)

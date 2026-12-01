@@ -1,4 +1,4 @@
-import type { Audio, Video } from "corte"
+import type { Video } from "corte"
 import { height, type ShotName, width } from "./timeline.ts"
 
 // The film's look in one place: its colors, its type, and what every shot shares. Until the look
@@ -31,16 +31,17 @@ export const center = { x: width / 2, y: height / 2 }
 export const clamp01 = (value: number) => Math.max(0, Math.min(1, value))
 export const lerp = (from: number, to: number, share: number) => from + (to - from) * share
 
-/** What a shot knows besides its own frame. */
+/** What a shot knows besides its moment. */
 export interface Ctx {
+  /** The composition's fonts, to measure text with `Video.textWidth`. */
   readonly fonts: Video.Fonts
-  /** A cue in this shot's own frames: a line's `id` from script.ts, or a moment a shot declares. */
-  readonly cue: (name: string) => Audio.Cue
-  /** This frame counted from the film's start, for the beat: `pulse(ctx.global)`. */
-  readonly global: number
   /** Another shot at one of its own frames: a cold open, a callback, a screen inside the frame. */
   readonly shot: (h: Video.H, name: ShotName, frame: number) => Video.Content
 }
 
-/** A shot, drawn at a frame counted from its own start. */
-export type Part = (h: Video.H, frame: number, ctx: Ctx) => Video.Content
+/**
+ * A shot, drawn at its moment: `now.frame` counts from the shot's start, `Video.cue(now, "id")` is a
+ * line's `id` from script.ts or a moment a shot declares, in the shot's frames, and `now.global`
+ * counts from the film's start, for the beat: `pulse(now.global)`.
+ */
+export type Part = (h: Video.H, now: Video.Moment, ctx: Ctx) => Video.Content

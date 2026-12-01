@@ -1,8 +1,8 @@
-import { Animation, Space, type Video } from "corte"
+import { Animation, Space, Video } from "corte"
 import { Fractal, March } from "../cubo/crowd.ts"
 import { Aerial, End as cuboEnd, Party } from "../cubo/finale.ts"
 import type { Ctx, Part as CuboPart } from "../cubo/look.ts"
-import { partAt as cuboPartAt, type PartName as CuboPartName } from "../cubo/timeline.ts"
+import { fps as cuboFps, lengthOf as cuboLengthOf, partAt as cuboPartAt, type PartName as CuboPartName } from "../cubo/timeline.ts"
 import { v10, v11, v7, v8, v9 } from "../cubo/versions.ts"
 import { bulbCount, clamp01, drivein, ease, full, lerp, type Moment, neon, seated, seats, tints, WorldView } from "./look.ts"
 import { coral, cream, fox, lime, screen, type Vec3 } from "./model.ts"
@@ -12,7 +12,7 @@ import { height, startOf, width } from "./timeline.ts"
 // The film, shot by shot: dusk at the drive-in, the audience arriving, night and its lights, the
 // projector, Cubo on the screen, a dive into the screen and out, fireworks, and the end.
 
-export type Part = (h: Video.H, frame: number, ctx: Ctx) => Video.Content
+export type Part = (h: Video.H, now: Video.Moment, ctx: Ctx) => Video.Content
 
 const seconds = (frame: number) => frame / 30
 
@@ -21,10 +21,13 @@ const seconds = (frame: number) => frame / 30
 const filmParts: Partial<Record<CuboPartName, CuboPart>> = { v7, v8, v9, v10, v11, fractal: Fractal, march: March, party: Party, aerial: Aerial, end: cuboEnd }
 
 const Film = (h: Video.H, at: number, ctx: Ctx) => {
-  const { part, local } = cuboPartAt(reelAt(at))
+  const reel = reelAt(at)
+  const { part, local } = cuboPartAt(reel)
   const draw = filmParts[part]
+  // Cubo's film keeps its own time, whatever moment the drive-in is at: the part at its frame of it.
+  const moment = { frame: local, durationInFrames: cuboLengthOf(part), fps: cuboFps, global: reel, cues: {} }
   return h.group.transform({ scale: 2 / 3 }).children(
-    draw === undefined ? h.rect.geometry({ x: 0, y: 0, width, height }).style({ fill: "#000000" }) : draw(h, local, ctx),
+    draw === undefined ? h.rect.geometry({ x: 0, y: 0, width, height }).style({ fill: "#000000" }) : Video.at(h, { key: "reel", moment }, (then) => draw(h, then, ctx)),
   )
 }
 
@@ -48,7 +51,7 @@ const hero = (frame: number): Space.Thing => {
   return fox(at, 115, "Walk", seconds(frame) * 1.15, "#FFFFFF", 1.15)
 }
 
-export const Dusk: Part = (h, frame) => {
+export const Dusk: Part = (h, { frame }) => {
   const t = ease(frame / 240)
   const moment: Moment = {
     time: seconds(frame), night: t * 0.15, marquee: neon(frame, 150), bulbs: 0, searchlights: 0, beam: 0, film: false,
@@ -74,7 +77,7 @@ const arriving = (frame: number): ReadonlyArray<Space.Thing> => seats.map((seat,
   return fox(at, heading, "Run", seconds(frame) * 1.4 + index * 0.3, color, 0.95)
 })
 
-export const Arrive: Part = (h, frame) => {
+export const Arrive: Part = (h, { frame }) => {
   const t = ease(frame / 180)
   const moment: Moment = {
     time: seconds(240 + frame), night: lerp(0.15, 0.55, t), marquee: 1, bulbs: 0, searchlights: 0, beam: 0, film: false,
@@ -85,7 +88,7 @@ export const Arrive: Part = (h, frame) => {
 
 // Night: the string lights come on one by one, and the searchlights sweep the sky.
 
-export const Nightfall: Part = (h, frame) => {
+export const Nightfall: Part = (h, { frame }) => {
   const t = ease(frame / 120)
   const moment: Moment = {
     time: seconds(420 + frame), night: lerp(0.55, 1, t), marquee: 1,
@@ -97,7 +100,7 @@ export const Nightfall: Part = (h, frame) => {
 
 // The projector starts: chrome and spinning reels up close, then its beam reaches the screen.
 
-export const Projector: Part = (h, frame, ctx) => {
+export const Projector: Part = (h, { frame }, ctx) => {
   const close = frame < 60
   const beam = ease((frame - 24) / 40)
   const moment: Moment = {
@@ -117,7 +120,7 @@ export const Projector: Part = (h, frame, ctx) => {
 
 // The show: Cubo on the screen, from behind the audience, at their faces, over a shoulder.
 
-export const Show: Part = (h, frame, ctx) => {
+export const Show: Part = (h, { frame }, ctx) => {
   const moment: Moment = {
     time: seconds(660 + frame), night: 1, marquee: 1, bulbs: bulbCount, searchlights: 1, beam: 1, film: true,
     audience: seated(seconds(frame)),
@@ -167,7 +170,7 @@ const toonWorld = (frame: number): Space.World => {
   }
 }
 
-export const Inside: Part = (h, frame, ctx) => {
+export const Inside: Part = (h, { frame }, ctx) => {
   if (frame >= 60) return WorldView(h, toonWorld(frame - 60))
   const moment: Moment = {
     time: seconds(1020 + frame), night: 1, marquee: 1, bulbs: bulbCount, searchlights: 1, beam: 1, film: true,
@@ -181,7 +184,7 @@ export const Inside: Part = (h, frame, ctx) => {
 
 // Out: back out of the screen, and the audience is on its feet.
 
-export const Out: Part = (h, frame, ctx) => {
+export const Out: Part = (h, { frame }, ctx) => {
   const cheer = ease((frame - 30) / 20)
   const moment: Moment = {
     time: seconds(1200 + frame), night: 1, marquee: 1, bulbs: bulbCount, searchlights: 1, beam: 1, film: true,
@@ -236,7 +239,7 @@ export const fireworks = (time: number): ReadonlyArray<Space.Thing> => bursts.fl
   })
 })
 
-export const Finale: Part = (h, frame, ctx) => {
+export const Finale: Part = (h, { frame }, ctx) => {
   const at = (offset: number): Space.World => {
     const f = frame + offset
     const moment: Moment = {
@@ -256,7 +259,7 @@ export const Finale: Part = (h, frame, ctx) => {
 
 // The end: the name, in chrome, between two colored spots.
 
-export const End: Part = (h, frame) => {
+export const End: Part = (h, { frame }) => {
   const t = frame / 120
   const shine: Space.World = {
     camera: camera([Math.sin(t * 0.8) * 2.5, 1.2, 9], [0, 0.5, 0], 30),

@@ -18,6 +18,8 @@ For Effect v4 work, apply the [project Effect skill](.agents/skills/effect-ts/SK
 and the relevant sections of the [Effect reference skill](.agents/skills/effect/SKILL.md).
 For anything built on Effect UI, the vocabulary included, apply
 [Idiomatic Effect UI](.agents/skills/idiomatic-effect-ui/SKILL.md).
+Before merging a change to corte's public API, run the [API review](.agents/skills/api-review/SKILL.md):
+a fresh agent reviews it adversarially, and every finding is checked before it reaches the user.
 Read [`node_modules/effect/AGENTS.md`](node_modules/effect/AGENTS.md) and, for
 Effect UI, [`node_modules/@effect/ui/AGENTS.md`](node_modules/@effect/ui/AGENTS.md).
 Use the installed sources for APIs at the pinned versions. If more upstream

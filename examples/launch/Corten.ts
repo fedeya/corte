@@ -1,5 +1,5 @@
 import { Schema } from "effect"
-import { Animation, Captions, Composition, Sequence, Speech, Video, VideoUI } from "corte"
+import { Animation, Captions, Sequence, Speech, Video, VideoUI } from "corte"
 import { AssetId } from "corte/Scene"
 import { inter } from "../hello-video/settings.ts"
 import { soundtrack } from "./corten-score.ts"
@@ -344,8 +344,10 @@ const shake = (age: number, strength: number) => {
 
 const Take = Video.view({
   name: "Take",
-  props: Schema.Struct({ frame: Composition.FrameIndex, take: Schema.Literals(["first", "second", "third", "last"]) }),
-  view: (h, { frame, take }) => {
+  props: Schema.Struct({ take: Schema.Literals(["first", "second", "third", "last"]) }),
+  reads: { time: Video.Time },
+  view: (h, { take }) => {
+    const { frame } = h.reads.time
     const plan = takes[take]
     const good = take === "last"
     // The last take plays on to its stamp; the others stop dead on "¡Corten!".
@@ -382,8 +384,9 @@ const roles = [
 
 const Credits = Video.view({
   name: "Credits",
-  props: Schema.Struct({ frame: Composition.FrameIndex }),
-  view: (h, { frame }) => {
+  reads: { time: Video.Time },
+  view: (h) => {
+    const { frame } = h.reads.time
     // The roll stops with "corte." on center; then the iris closes on it.
     const rolled = Math.min(frame, credits.irisFrom)
     const end = 600 + 9 * (credits.irisFrom - rolled)
@@ -422,8 +425,9 @@ const Credits = Video.view({
 
 const Logo = Video.view({
   name: "Logo",
-  props: Schema.Struct({ frame: Composition.FrameIndex }),
-  view: (h, { frame }) => {
+  reads: { time: Video.Time },
+  view: (h) => {
+    const { frame } = h.reads.time
     // "¡Corten!" — and it does, mid-shot.
     if (frame >= logo.cut) return h.rect.geometry({ x: 0, y: 0, width, height }).style({ fill: "#000000" })
     const pop = back(frame / 9)
@@ -460,7 +464,7 @@ const DirectorCaption = Video.view({
 const voices = (list: ReadonlyArray<Line>) =>
   list.map(({ text, frame, caption }) => Speech.say(text, { startFrame: frame, language: "es", voice: "F1", gain: 1.6, caption }))
 
-const shot = (take: TakeName) => VideoUI.shot(Take, (frame) => ({ frame, take }))
+const shot = (take: TakeName) => VideoUI.shot(Take, () => ({ take }))
 const wipe = { kind: "wipe", durationInFrames: transition.wipe } as const
 
 export default Sequence.make({
@@ -484,8 +488,8 @@ export default Sequence.make({
     {
       name: credits.name, durationInFrames: credits.durationInFrames,
       transition: { kind: "fade", durationInFrames: credits.fade },
-      render: VideoUI.shot(Credits, (frame) => ({ frame })),
+      render: VideoUI.shot(Credits),
     },
-    { name: logo.name, durationInFrames: logo.durationInFrames, clips: voices(lines.logo), render: VideoUI.shot(Logo, (frame) => ({ frame })) },
+    { name: logo.name, durationInFrames: logo.durationInFrames, clips: voices(lines.logo), render: VideoUI.shot(Logo) },
   ],
 })

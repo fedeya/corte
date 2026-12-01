@@ -1,6 +1,6 @@
 ---
 title: Compositions and sequences
-summary: Views, shots, the global timeline, transitions and typed errors.
+summary: Views, the moment and the fonts, shots, transitions and typed errors.
 order: 2
 ---
 
@@ -8,13 +8,19 @@ A `Composition` is the unit corte renders. It declares its video spec, its asset
 
 ## Views
 
-Most video components draw their props and keep nothing between frames. `Video.view` defines one: the frame comes in as a prop, so the caller owns it and nothing is stored.
+Most video components keep nothing between frames: they draw their props, at the moment they're at. `Video.view` defines one. What every part of a frame needs, the moment and the fonts, isn't passed down as props: it lives in owners above the tree, as Effect UI shared state, and a view lists the ones it reads.
 
 ```ts
 const LowerThird = Video.view({
   name: "LowerThird",
-  props: Schema.Struct({ frame: Composition.FrameIndex, name: Schema.String }),
-  view: (h, { frame, name }) => h.label.geometry({ x: 96, y: 960 }).style({ fontSize: 56, fill: "#FFFAED" }).children(name),
+  props: Schema.Struct({ name: Schema.String }),
+  reads: { time: Video.Time },
+  view: (h, { name }) => {
+    const now = h.reads.time
+    return h.label.geometry({ x: 96, y: 960 })
+      .style({ fontSize: 56, fill: "#FFFAED", opacity: Animation.progress(now.frame, 0, 12) })
+      .children(name)
+  },
 })
 ```
 
@@ -29,7 +35,39 @@ Card(h, "Brief").opacity(0.8).children(h.label.geometry({ x: 24, y: 64 }).childr
 
 Leave the return type out: annotated `Video.Content`, a view function hands back finished content, and its caller can't chain on it. A recursive one needs it written out.
 
-`Video.component` is still there for components with a Model and messages, such as one that replays recorded edits with `Replay`.
+`Video.component` is still there for components with a Model and messages, such as one that replays recorded edits with `Replay`: the Model holds what the edits change, and the frame, which whoever draws it decides, comes in as a prop.
+
+## The moment and the fonts
+
+Everything `VideoUI` draws sits under two owners. `Video.Time` shares the **moment**: `frame`, counted from the shot's start, `durationInFrames`, `fps`, `global`, counted from the film's start, and `cues`, every cue of the film in the shot's frames. `Video.Fonts` shares the composition's font metrics, to measure text with `Video.textWidth(h.reads.fonts, text, size)`. Rendering a component that reads one with nothing above it to provide it doesn't type-check.
+
+`Video.during` opens a window, as Remotion's `<Sequence from>`: what it draws shows only inside its frames, and there the moment counts from its start, frames and cues alike. Components inside read the window's moment, and the closure gets it too, for parts that take it as an argument. Windows nest. Each is keyed by where it opens and how long it lasts; two that open and last alike need a `key` each, as any two children do:
+
+```ts
+const Reveal = Video.view({
+  name: "Reveal",
+  reads: { time: Video.Time },
+  view: (h) => {
+    const now = h.reads.time
+    return h.group(
+      Backdrop(h, now),
+      Video.during(h, { key: "title", from: Video.cue(now, "slam").start, durationInFrames: 45 }, (now) => Title(h, now)),
+      Video.during(h, { key: "credits", from: 90 }, () => Credits(h, {})),
+    )
+  },
+})
+```
+
+Read the moment once, as `now`, and call each window's `now` too: inside a window, `now` is the window's, while `h.reads.time` stays the view's. `Video.cue(now, name)` is one cue in the moment's frames; a name the film doesn't have fails the frame, typed, saying which names there are. A moment's `frame` may fall between two frames, as when `Video.at` draws a stretch at half its frame for slow motion.
+
+`Video.at` draws at another moment, whatever the moment around it: another shot's first frame for a callback, a film inside the film. Windows and components inside count from that moment. Another stretch of the same film is said by where it starts in this one's frames, how long it lasts and, if not the same instant, which of its frames; something with a timeline of its own takes its whole `moment`:
+
+```ts
+Video.at(h, { key: "callback", from: startOf("hook") - startOf("landing"), durationInFrames: 120, frame: 0 }, (now) => Hook(h, now))
+Video.at(h, { key: "reel", moment: { frame, durationInFrames, fps: 24, global: frame, cues: {} } }, (now) => Reel(h, now))
+```
+
+`VideoUI.prerender` and `VideoUI.mount` draw a component that reads them at the moment, and with the fonts, they're given; a mounted one moves to another moment with `capture({ moment })`, and only the components that read it draw again.
 
 ## Shots
 
@@ -40,17 +78,13 @@ Sequence.make({
   format: { width: 1920, height: 1080, fps: 30 },
   assets,
   scenes: [
-    { name: "brief", durationInFrames: 144, render: VideoUI.shot(Brief, (frame) => ({ frame })) },
-    { name: "orbit", durationInFrames: 156, render: VideoUI.shot(Orbit, (frame) => ({ frame })) },
+    { name: "brief", durationInFrames: 144, render: VideoUI.shot(Brief) },
+    { name: "orbit", durationInFrames: 156, render: VideoUI.shot(Orbit, () => ({ planet: "Mars" })) },
   ],
 })
 ```
 
-The second argument places the frame in the whole sequence: `at.global` is the frame counted from the start, `at.scene` the shot's span, `at.video` the sequence's format and `at.fonts` the declared fonts' metrics. A composition with one timeline for every shot can draw them all from `at.global`:
-
-```ts
-const everyShot = VideoUI.shot(Trailer, (_frame, at) => ({ frame: at.global }))
-```
+`VideoUI.shot` draws a component under the shot's moment and the composition's fonts. One that takes props gets them from the second argument, which also has where the frame is in the whole sequence: `at.global`, the frame counted from the start, `at.scene` the shot's span and `at.video` the sequence's format. A composition with one timeline for every shot draws them all from the moment's `global`.
 
 A shot that needs to read files or decode its input once uses `prepare` instead of `render`, and returns the frame function from an Effect.
 
@@ -84,11 +118,11 @@ A cue is a moment by name, written once and kept time with by everything else: t
     Speech.say("Can I come in?", { id: "ask", after: "knock", gap: 6 }),
     Speech.say("No.", { id: "no", after: "ask", gap: 4 }),
   ],
-  render: VideoUI.shot(Door, (frame, at) => ({ frame, no: at.cue("no").start })),
+  render: VideoUI.shot(Door),
 }
 ```
 
-`at.cues` holds every cue of the sequence in the shot's own frames, and `at.cue(name)` one of them. Change the line, its voice or its speed, and the "No.", the hook it cues and the subtitle all move together, with no frame to count. A name no scene declares and no clip carries fails the frame, saying which names there are. Only a sequence that uses cues waits for its voices before it draws a frame.
+`Door` reads its cues from its moment: `Video.cue(now, "no").start`, in the shot's own frames. Change the line, its voice or its speed, and the "No.", the hook it cues and the subtitle all move together, with no frame to count. A name no scene declares and no clip carries fails the frame, saying which names there are. Only a sequence that uses cues waits for its voices before it draws a frame.
 
 ## Compositions by hand
 
@@ -99,12 +133,12 @@ export default Composition.make({
   video: { width: 1080, height: 1080, fps: 30, durationInFrames: 300 },
   assets,
   prepare: (input) => decodeInput(input).pipe(
-    Effect.map((props) => VideoUI.frames(Card, (frame) => ({ frame, ...props }), video)),
+    Effect.flatMap((props) => VideoUI.frames(Card, () => props, video)),
   ),
 })
 ```
 
-`prepare` can read the loaded assets from the `Assets` service. Frames built without Effect UI, with `Scene.group`, `Scene.rect` and friends, are checked like any other.
+`VideoUI.frames` draws `Card` at each frame of `video`, under its moment and the fonts it reads from the `Assets` service, which `prepare` has. `prepare` can read the loaded assets there too. Frames built without Effect UI, with `Scene.group`, `Scene.rect` and friends, are checked like any other.
 
 ## Inspect a timeline
 

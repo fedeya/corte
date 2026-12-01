@@ -1,431 +1,80 @@
-import { Component, View } from "@effect/ui"
+import type { Component } from "@effect/ui"
 import { Schema } from "effect"
-import type * as Scene from "../scene.ts"
 import * as Metrics from "../text/metrics.ts"
+import { component, type Drawn, type Elements, type H } from "./elements.ts"
+import type { Fonts, Provided } from "./shared.ts"
 
-// The builders on `h`. As Effect UI's own, each method returns a copy of the builder, so the methods
-// go in any order and a helper can return a builder for its caller to go on with. A group sets one
-// property per method. What draws takes its geometry and its style apart, as SVG splits geometry
-// properties from presentation ones: `h.rect.geometry(box).style({ fill })`.
-
-export const name = "video"
-
-/** Where text may go: inside a label or a span, and nowhere else. */
-const textParents = ["text", "tspan"]
+export { component, type Drawn, type DrawnInput, type Elements, type H, name } from "./elements.ts"
+export { at, cue, during, Fonts, Moment, type Provided, Time, type Timed } from "./shared.ts"
 
 /**
- * What a group, a stack, a layer, a mask, a pixels element or a texture holds: anything that draws,
- * and child components. Text goes inside a label, so a bare string doesn't compile here.
+ * What a view or a view helper returns: an element, or a builder still taking children. Never bare
+ * text. It may hold windows and components that read the moment or the fonts, which VideoUI provides
+ * above everything it draws.
  */
-export type Drawn<Msg, R = never> =
-  | View.Element<Msg, R>
-  | View.Child<Msg, R>
-  | View.Outlet
-  | View.ElementBuilder<Msg, R, any, any>
-
-/** A child of what holds only drawings: one, a hole (`false`, `null`, `undefined`), or an array of them. */
-export type DrawnInput<Msg, R = never> =
-  | Drawn<Msg, R>
-  | false
-  | null
-  | undefined
-  | ReadonlyArray<Drawn<Msg, R> | false | null | undefined>
+export type Content<Msg = never, R = Provided> = Drawn<Msg, R>
 
 /**
- * The input of a method that sets part of a paint, from the Scene schema it's checked by. A key
- * that may be left out may also be `undefined`, which leaves it unset or unsets what an earlier call
- * set: `.style({ stroke: selected ? ring : undefined })`.
- */
-type Input<S extends { readonly Encoded: unknown }> = Settable<S["Encoded"]>
-type Settable<T> = { readonly [K in keyof T]: {} extends Pick<T, K> ? T[K] | undefined : T[K] }
-
-/** The builder with `fields` set in its paint, over what earlier calls set; `undefined` unsets a field. */
-const merge = <B extends View.ElementBuilder<any, any, any, any>>(builder: B, fields: object): B => {
-  const held = builder.props["paint"]
-  const paint: Record<string, unknown> = typeof held === "object" && held !== null ? { ...held } : {}
-  const entries: ReadonlyArray<readonly [string, unknown]> = Object.entries(fields)
-  for (const [key, value] of entries) {
-    if (value === undefined) delete paint[key]
-    else paint[key] = value
-  }
-  return builder.prop("paint", paint)
-}
-
-/**
- * A tag that can't draw yet: it still needs what `Missing` names, each given with the method of that
- * name, such as a rect's `geometry`. Until then it takes those, a key and a style, in any order, and
- * isn't content, so a view that leaves one out doesn't compile. With all of them, it's the builder.
- */
-type Needs<B, Missing extends keyof B> =
-  & { key(key: string): Needs<B, Missing> }
-  & (B extends { style(style: infer Style): unknown } ? { style(style: Style): Needs<B, Missing> } : unknown)
-  & { readonly [K in Missing]: (value: Argument<B[K]>) => Given<B, Exclude<Missing, K>> }
-
-type Argument<Method> = Method extends (value: infer Value) => unknown ? Value : never
-type Given<B, Missing extends keyof B> = [Missing] extends [never] ? B : Needs<B, Missing>
-
-/** A builder that holds only drawings: text in it is rejected when the view compiles and when it runs. */
-class Holder<Msg, R = never> extends View.ElementBuilder<Msg, R> {
-  declare readonly "~With"?: Holder<Msg, R | this["~Add"]>
-
-  /** Adds drawings and child components after the ones it holds. Text goes in an `h.label`. */
-  children<This, const C extends ReadonlyArray<DrawnInput<Msg, unknown>>>(
-    this: This,
-    ...inputs: C
-  ): View.WithRequirements<This, View.Requirements<C[number]>>
-  children(...inputs: ReadonlyArray<View.Input<Msg, unknown>>): unknown {
-    return View.withNoTextContent(this, inputs, { name, textParents })
-  }
-}
-
-class Group<Msg, R = never> extends Holder<Msg, R> {
-  declare readonly "~With"?: Group<Msg, R | this["~Add"]>
-
-  translateBy(translate: Scene.Translation): this {
-    return this.prop("translate", translate)
-  }
-
-  transform(transform: Scene.Transform): this {
-    return this.prop("transform", transform)
-  }
-
-  /** Fades the whole group, children included, as one layer. */
-  opacity(opacity: number): this {
-    return this.prop("opacity", opacity)
-  }
-
-  /** Draws only the part of the children inside this box or path, in the group's own coordinates. */
-  clip(clip: Scene.Clip): this {
-    return this.prop("clip", clip)
-  }
-
-  /** A Gaussian blur over everything the group draws, in pixels. */
-  blur(blur: number): this {
-    return this.prop("blur", blur)
-  }
-
-  /** A drop shadow cast by everything the group draws. */
-  shadow(shadow: Scene.Shadow): this {
-    return this.prop("shadow", shadow)
-  }
-
-  /** How the group mixes with what is drawn under it: `multiply`, `screen`, `overlay`, … */
-  blend(blend: Scene.BlendMode): this {
-    return this.prop("blend", blend)
-  }
-
-  /** More or less color: 0 is black and white, 1 untouched, 2 twice as vivid. */
-  saturate(saturate: number): this {
-    return this.prop("saturate", saturate)
-  }
-
-  /** Black and white: 1 takes all the color out, 0.5 half of it. */
-  grayscale(amount = 1): this {
-    return this.prop("saturate", 1 - Math.max(0, Math.min(1, amount)))
-  }
-
-  /** 0 is black, 1 untouched, 2 twice as bright. */
-  brightness(brightness: number): this {
-    return this.prop("brightness", brightness)
-  }
-
-  /** 0 is flat gray, 1 untouched, 2 twice the contrast. */
-  contrast(contrast: number): this {
-    return this.prop("contrast", contrast)
-  }
-
-  /** Turns every hue around the color wheel, in degrees. */
-  hueRotate(degrees: number): this {
-    return this.prop("hueRotate", degrees)
-  }
-}
-
-/** A group that lays its children out one after another, so nothing needs measuring. */
-class Stack<Msg, R = never> extends Group<Msg, R> {
-  declare readonly "~With"?: Stack<Msg, R | this["~Add"]>
-
-  /** Lays the children out side by side instead of top to bottom. */
-  row(): this {
-    return this.prop("direction", "row")
-  }
-
-  gap(gap: number): this {
-    return this.prop("gap", gap)
-  }
-
-  /** Places the children across the stack, the way `anchor` places text: `center` centers them on the origin. */
-  align(align: NonNullable<Scene.Stack["align"]>): this {
-    return this.prop("align", align)
-  }
-
-  /** Places the whole stack along its direction: `center` centers it on the origin. */
-  justify(justify: NonNullable<Scene.Stack["justify"]>): this {
-    return this.prop("justify", justify)
-  }
-}
-
-/**
- * A group drawn to pixels of its own before it joins the frame: `h.layer.resolution(1 / 3).pixelated()`
- * draws its children with a third of the frame's pixels across, as big squares. Transforms on the
- * layer move and scale its pixels; transforms inside it move what is drawn on them.
- */
-class Layer<Msg, R = never> extends Group<Msg, R> {
-  declare readonly "~With"?: Layer<Msg, R | this["~Add"]>
-
-  /** How finely the layer is drawn, as a share of the frame's pixels: 1, the default, is as sharp as the frame. */
-  resolution(share: number): this {
-    return this.prop("resolution", share)
-  }
-
-  /** Scales the layer's pixels back up as hard-edged squares instead of blending them. */
-  pixelated(): this {
-    return this.prop("sampling", "pixelated")
-  }
-
-  /**
-   * What happens to the layer's pixels once they're drawn, in order:
-   * `.filters({ kind: "grain", amount: 0.1, seed: frame }, { kind: "dither", palette: [ink, paper] })`.
-   */
-  filters(...filters: ReadonlyArray<Scene.Filter>): this {
-    return this.prop("filters", filters)
-  }
-}
-
-/** Shows its group's other children only where its own children draw, through their alpha. */
-class Mask<Msg, R = never> extends Holder<Msg, R> {
-  declare readonly "~With"?: Mask<Msg, R | this["~Add"]>
-}
-
-/** A rect, an ellipse or a path: its geometry, which it can't draw without, and its style. */
-class Shape<Msg, R, Geometry extends object, Style extends object> extends View.ElementBuilder<Msg, R> {
-  /** Where it is and what shape it has. Its coordinates are its group's. */
-  geometry(geometry: Geometry): this {
-    return merge(this, geometry)
-  }
-
-  /**
-   * How it's painted: its fill, its stroke, their opacities and the figure's. Without a fill the
-   * inside stays clear, and without a stroke so does the outline. Later calls add to earlier ones.
-   */
-  style(style: Style): this {
-    return merge(this, style)
-  }
-}
-
-class Rect<Msg, R = never> extends Shape<Msg, R, Input<typeof Scene.RectGeometry>, Input<typeof Scene.ShapeStyle>> {
-  declare readonly "~With"?: Rect<Msg, R | this["~Add"]>
-}
-
-class Ellipse<Msg, R = never> extends Shape<Msg, R, Input<typeof Scene.EllipseGeometry>, Input<typeof Scene.ShapeStyle>> {
-  declare readonly "~With"?: Ellipse<Msg, R | this["~Add"]>
-}
-
-class Path<Msg, R = never> extends Shape<Msg, R, Input<typeof Scene.PathGeometry>, Input<typeof Scene.PathStyle>> {
-  declare readonly "~With"?: Path<Msg, R | this["~Add"]>
-}
-
-/** Text, as its children: strings, and `h.span`s for stretches in a style of their own. */
-class Label<Msg, R = never> extends View.ContainerBuilder<Msg, R> {
-  declare readonly "~With"?: Label<Msg, R | this["~Add"]>
-
-  /** Where the text runs: in lines from `x` and `y`, or along a curve when it has a `path`. */
-  geometry(geometry: Input<typeof Scene.TextGeometry> | Input<typeof Scene.TextPathGeometry>): this {
-    return merge(this, geometry)
-  }
-
-  /**
-   * How the text looks: size, font, fill, outline, spacing. `lineHeight`, `maxWidth`, `baseline` and
-   * `box` lay out lines, so text along a curve takes none of them. Later calls add to earlier ones.
-   */
-  style(style: Input<typeof Scene.TextStyle>): this {
-    return merge(this, style)
-  }
-}
-
-/** A stretch inside a label in a style of its own: `h.label.geometry(at).children("a ", h.span.style({ fill }).children("b"))`. */
-class Span<Msg, R = never> extends View.ContainerBuilder<Msg, R> {
-  declare readonly "~With"?: Span<Msg, R | this["~Add"]>
-
-  /** What sets the stretch apart; the rest it takes from its label. Later calls add to earlier ones. */
-  style(style: Input<typeof Scene.RunStyle>): this {
-    return merge(this, style)
-  }
-}
-
-/** A picture the composition declares in its assets, in a box. */
-class Image<Msg, R = never> extends View.ElementBuilder<Msg, R> {
-  declare readonly "~With"?: Image<Msg, R | this["~Add"]>
-
-  /** The picture: a PNG, JPEG, WebP or GIF in the composition's assets. */
-  source(asset: Scene.AssetId): this {
-    return merge(this, { asset })
-  }
-
-  /** The box it's drawn in. */
-  geometry(box: Input<typeof Scene.Box>): this {
-    return merge(this, box)
-  }
-
-  /** How it fills its box (`fit`), how its pixels scale (`sampling`), and how much of it shows. */
-  style(style: Input<typeof Scene.PictureStyle>): this {
-    return merge(this, style)
-  }
-}
-
-/** A frame of a video clip the composition declares in its assets, in a box. */
-class VideoClip<Msg, R = never> extends View.ElementBuilder<Msg, R> {
-  declare readonly "~With"?: VideoClip<Msg, R | this["~Add"]>
-
-  /** The clip, in the composition's assets. */
-  source(asset: Scene.AssetId): this {
-    return merge(this, { asset })
-  }
-
-  /** Seconds into the clip: `frame / fps` plays it from the start. Past its end, the last frame holds. */
-  time(seconds: number): this {
-    return merge(this, { time: seconds })
-  }
-
-  /** The box it's drawn in. */
-  geometry(box: Input<typeof Scene.Box>): this {
-    return merge(this, box)
-  }
-
-  /** How it fills its box (`fit`), how its pixels scale (`sampling`), and how much of it shows. */
-  style(style: Input<typeof Scene.PictureStyle>): this {
-    return merge(this, style)
-  }
-}
-
-/**
- * Pixels drawn by a declared source: `h.pixels.source(Rings.with({ phase })).geometry(box)`.
- * Its children are `h.texture`s, drawn first and handed to the source by name.
- */
-class Pixels<Msg, R = never> extends Holder<Msg, R> {
-  declare readonly "~With"?: Pixels<Msg, R | this["~Add"]>
-
-  /** What draws them: a source the composition declares, with its params, as `Rings.with({ phase })` gives it. */
-  source(source: Scene.PixelsSource): this {
-    return merge(this, source)
-  }
-
-  /** The box the source fills. */
-  geometry(box: Input<typeof Scene.Box>): this {
-    return merge(this, box)
-  }
-
-  /** How finely the source draws (`resolution`), how its pixels scale (`sampling`), and how much of them shows. */
-  style(style: Input<typeof Scene.PixelsStyle>): this {
-    return merge(this, style)
-  }
-}
-
-/**
- * A texture for the source of the `h.pixels` it's in: its children drawn to pixels of their own,
- * `width` by `height`, under its name. A 3D source paints a thing with it as with any texture:
- * `h.pixels.source(World.with(world)).geometry(box).children(h.texture.name("screen").geometry({ width: 1080, height: 1920 }).children(...))`.
- */
-class Texture<Msg, R = never> extends Holder<Msg, R> {
-  declare readonly "~With"?: Texture<Msg, R | this["~Add"]>
-
-  /** The name the source knows it by. */
-  name(name: string): this {
-    return merge(this, { name })
-  }
-
-  /** How many pixels it has across and down. */
-  geometry(size: Pick<Scene.PixelsInput<never>, "width" | "height">): this {
-    return merge(this, size)
-  }
-}
-
-interface Tags<Msg> {
-  readonly group: View.Shorthand<Group<Msg>>
-  readonly stack: View.Shorthand<Stack<Msg>>
-  readonly layer: View.Shorthand<Layer<Msg>>
-  readonly mask: View.Shorthand<Mask<Msg>>
-  readonly rect: Needs<Rect<Msg>, "geometry">
-  readonly ellipse: Needs<Ellipse<Msg>, "geometry">
-  readonly path: Needs<Path<Msg>, "geometry">
-  readonly label: Needs<Label<Msg>, "geometry">
-  readonly span: Span<Msg>
-  readonly image: Needs<Image<Msg>, "source" | "geometry">
-  readonly video: Needs<VideoClip<Msg>, "source" | "time" | "geometry">
-  readonly pixels: Needs<Pixels<Msg>, "source" | "geometry">
-  readonly texture: Needs<Texture<Msg>, "name" | "geometry">
-}
-
-export interface Elements extends View.Elements {
-  readonly Tags: Tags<this["Msg"]>
-  readonly Host: never
-}
-
-const vocabulary: View.Vocabulary<Elements> = {
-  name,
-  tags: {
-    group: View.shorthand(new Group("group")),
-    stack: View.shorthand(new Stack("stack")),
-    layer: View.shorthand(new Layer("layer")),
-    mask: View.shorthand(new Mask("mask")),
-    rect: new Rect("rect"),
-    ellipse: new Ellipse("ellipse"),
-    path: new Path("path"),
-    label: new Label("text"),
-    span: new Span("tspan"),
-    image: new Image("image"),
-    video: new VideoClip("video"),
-    pixels: new Pixels("pixels"),
-    texture: new Texture("texture"),
-  },
-  textParents,
-}
-
-/** Defines a video component with a Model and messages, such as one that replays recorded edits. */
-export const component = Component.withElements(vocabulary)
-
-/**
- * The view helper `h`, for helpers that build parts of a view outside it:
- * `const Card = (h: Video.H, title: string) => h.group(…)`, named in CapitalCase and returning
- * the builder, as Effect UI's view functions do.
- */
-export type H<Msg = never> = View.WithTags<Msg, unknown, Elements>
-
-/** What a view or a view helper returns: an element, or a builder still taking children. Never bare text. */
-export type Content<Msg = never> = Drawn<Msg>
-
-/**
- * A component that draws its props and nothing else, which is what most video components are:
- * `frame` comes in as a prop, so the caller owns it and nothing is stored between frames.
+ * A component that draws its props and nothing else, which is what most video components are.
+ * Nothing is stored between frames: what changes with the frame comes from the owners it reads,
+ * `reads: { time: Video.Time }`, as `h.reads.time`. Read it once, as `now`.
  *
  * ```ts
  * const Title = Video.view({
  *   name: "Title",
- *   props: Schema.Struct({ frame: Composition.FrameIndex, text: Schema.String }),
- *   view: (h, { frame, text }) =>
- *     h.label.geometry({ x: 960, y: 540 }).style({ fontSize: 96, fill: "#FFFFFF", anchor: "middle" }).children(text),
+ *   props: Schema.Struct({ text: Schema.String }),
+ *   reads: { time: Video.Time },
+ *   view: (h, { text }) => {
+ *     const now = h.reads.time
+ *     return h.label.geometry({ x: 960, y: 540 })
+ *       .style({ fontSize: 96, fill: "#FFFFFF", anchor: "middle", opacity: Animation.progress(now.frame, 0, 20) })
+ *       .children(text)
+ *   },
  * })
  * ```
  */
-export const view = <const Name extends string, Props>({ name, props, view: draw }: {
-  readonly name: Name
-  readonly props: Schema.Codec<Props, any>
-  readonly view: (h: H, props: Props) => Content
-}) => component({ name, props, model: Schema.Struct({}), message: Schema.Never }).make({
-  init: () => ({}),
-  update: {},
-  view: (h) => draw(h, h.props),
-})
-
 /**
- * The metrics of a composition's fonts, as a sequence hands them to each shot in `at.fonts`.
- * It is plain data, so a component takes it as a prop: `Schema.Struct({ frame, fonts: Video.Fonts })`.
+ * What a view reads, by the name `h.reads` has it: an owner, or `{ owner, optional }`. A view has no
+ * Model and no messages, so nothing to `report` or to send `onChange`.
  */
-export const Fonts = Metrics.Fonts
-export type Fonts = Metrics.Fonts
+export type ViewReads = {
+  readonly [name: string]:
+    | Component.Shared.Owner
+    | {
+      readonly owner: Component.Shared.Owner
+      readonly optional?: boolean | undefined
+      readonly onChange?: never
+      readonly report?: never
+    }
+}
+
+export const view = <
+  const Name extends string,
+  Props = {},
+  const SR extends ViewReads = {},
+  R = never,
+>(options: {
+  readonly name: Name
+  /** The props, when the view takes any. */
+  readonly props?: Schema.Codec<Props, any>
+  /** The owners it reads, by the name `h.reads` has them: `{ time: Video.Time, fonts: Video.Fonts }`. */
+  readonly reads?: SR
+  readonly view: (h: H & Component.SharedHelpers<SR>, props: Props) => Drawn<never, R>
+}): Component.Component<Name, Props, {}, never, never, R | Component.SharedRequirements<SR>, Elements> => {
+  const { view: draw, ...definition } = options
+  // As Effect UI's own `withElements`: `define` can't infer `reads` again from a generic, so the
+  // signature above checks it and the call forwards it.
+  return (component as any)({ ...definition, model: Schema.Struct({}), message: Schema.Never }).make({
+    init: () => ({}),
+    update: {},
+    view: (h: H & Component.SharedHelpers<SR> & { readonly props: Props }) => draw(h, h.props),
+  })
+}
 
 /**
- * Width of `text` at `fontSize`, in `family` or the default font, in pixels. Kerning isn't applied.
- * Reach for it only where boxes, badges, wrapping and stacks don't already lay the text out.
+ * Width of `text` at `fontSize`, in `family` or the default font, in pixels, from the fonts a view
+ * reads: `Video.textWidth(h.reads.fonts, text, 96)`. Kerning isn't applied. Reach for it only where
+ * boxes, badges, wrapping and stacks don't already lay the text out.
  */
 export const textWidth = (fonts: Fonts, text: string, fontSize: number, family?: string): number =>
   Metrics.width(fonts, text, fontSize, family)
