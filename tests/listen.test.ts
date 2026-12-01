@@ -1,8 +1,5 @@
 import { BunServices } from "@effect/platform-bun"
 import { expect, it } from "@effect/vitest"
-import { existsSync } from "node:fs"
-import { homedir } from "node:os"
-import { join } from "node:path"
 import { Effect, Layer } from "effect"
 import { assets } from "../examples/hello-video/settings.ts"
 import { Audio, Movie, Scene, Sequence, Speech } from "corte"
@@ -89,11 +86,12 @@ it.effect("hands each line, from the finished mix, to whatever hears, and compar
     expect(heardBy.map(({ language }) => language)).toEqual([undefined, undefined, "es"])
   }).pipe(Effect.provide([BunServices.layer, ears])))
 
-// Whisper is 250 MB: this runs where `corte install hearing` put it, with Kokoro to say a line.
-const cache = process.env["CORTE_CACHE"] ?? join(homedir(), ".cache", "corte")
-const installed = (name: string, revision: string) => existsSync(join(cache, "models", `${name}-${revision.slice(0, 7)}`))
-const kokoro = Speech.models.find((model) => model.name === "kokoro")
-const ready = installed(Speech.hearing.name, Speech.hearing.revision) && kokoro !== undefined && installed(kokoro.name, kokoro.revision)
+// Whisper is 250 MB: this runs where `corte install hearing` put it, with Kokoro to say a line. corte
+// tells where that is from its own config, `CORTE_CACHE` first, as it does when it renders.
+const ready = await Effect.runPromise(Effect.all([Speech.hearingInstalled, Speech.installed("kokoro")]).pipe(
+  Effect.map(([hearing, kokoro]) => hearing && kokoro),
+  Effect.provide(BunServices.layer),
+))
 
 it.effect.skipIf(!ready)("hears a line said by Kokoro over quiet music", () =>
   Effect.gen(function* () {

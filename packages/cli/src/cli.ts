@@ -366,7 +366,7 @@ const port = Flag.Int("port").pipe(
 
 const preview = Command.make("preview", { ...sourceArgs, port, backend },
   Effect.fn("CLI.preview")(function* ({ composition, input, port }) {
-    if ((yield* Effect.sync(() => process.env[Preview.serverFlag])) !== "1") {
+    if (!(yield* Preview.isServer)) {
       const code = yield* Preview.watch()
       if (code !== 0) return yield* new CliError.UserError({ userMessage: `The preview server exited with code ${code}`, cause: code })
       return

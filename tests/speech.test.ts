@@ -1,9 +1,7 @@
 import { BunServices } from "@effect/platform-bun"
 import { expect, it } from "@effect/vitest"
-import { existsSync } from "node:fs"
-import { homedir } from "node:os"
 import { join } from "node:path"
-import { ConfigProvider, Effect, FileSystem, Layer, Option } from "effect"
+import { ConfigProvider, Effect, FileSystem, Layer } from "effect"
 import { stereoPcm16 } from "../examples/launch/wav.ts"
 import { inter } from "../examples/hello-video/settings.ts"
 import { Audio, Captions, Composition, Scene, Speech } from "corte"
@@ -145,12 +143,14 @@ it("lists every model with what it speaks and needs", () => {
   expect(Speech.models.find((model) => model.name === "supertonic-3")?.languages).toContain("es")
 })
 
-// The models are hundreds of MB: these run where `corte install speech` put them in the default
-// cache, and skip elsewhere.
-const cache = process.env["CORTE_CACHE"] ?? join(homedir(), ".cache", "corte")
-const present = (name: Speech.Model) => Option.fromNullishOr(Speech.models.find((model) => model.name === name)).pipe(
-  Option.exists((model) => existsSync(join(cache, "models", `${model.name}-${model.revision.slice(0, 7)}`))),
-)
+// The models are hundreds of MB: these run where `corte install speech` put them, which corte tells
+// from its own config, and skip elsewhere.
+const installed = await Effect.runPromise(Effect.forEach(Speech.models, ({ name }) =>
+  Effect.map(Speech.installed(name), (present) => present ? [name] : [])).pipe(
+  Effect.map((names) => new Set(names.flat())),
+  Effect.provide(BunServices.layer),
+))
+const present = (name: Speech.Model) => installed.has(name)
 /** How much of a mono 16-bit take has a pitch between 80 and 400 Hz, among its loud 30 ms frames. */
 const voiced = (wav: Uint8Array | undefined) => {
   if (wav === undefined) return 0

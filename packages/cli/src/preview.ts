@@ -1,5 +1,5 @@
 import { BunHttpServer } from "@effect/platform-bun"
-import { Cause, Console, Effect, Exit, FileSystem, Layer, Path, Schema, Stream } from "effect"
+import { Cause, Config, Console, Effect, Exit, FileSystem, Layer, Path, Schema, Stream } from "effect"
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import * as Composition from "@corte/core/Composition"
@@ -18,6 +18,9 @@ const encoder = new TextEncoder()
 
 /** Set in the server process that `bun --watch` restarts on every change. */
 export const serverFlag = "CORTE_PREVIEW_SERVER"
+
+/** Whether this process is that server, read from the environment as config: absent, it isn't. */
+export const isServer = Config.Boolean(serverFlag).pipe(Config.withDefault(false))
 
 /**
  * Runs the preview server under `bun --watch`, which restarts it whenever the composition or a
