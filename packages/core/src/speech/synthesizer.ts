@@ -1,4 +1,6 @@
-import { Context, type Effect, Schema } from "effect"
+import * as Context from "effect/Context"
+import type * as Effect from "effect/Effect"
+import * as Schema from "effect/Schema"
 
 /** A line for a voice to say. `model`, `voice`, `language` and `speed` mean what the synthesizer says they mean. */
 export const Line = Schema.Struct({

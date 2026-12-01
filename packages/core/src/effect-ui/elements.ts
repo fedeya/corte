@@ -1,4 +1,5 @@
-import { Component, View } from "@effect/ui"
+import * as Component from "@effect/ui/Component"
+import * as View from "@effect/ui/View"
 import type * as Scene from "../scene.ts"
 
 // The builders on `h`. As Effect UI's own, each method returns a copy of the builder, so the methods

@@ -30,7 +30,10 @@
           "effect/process"
         ],
         "allowedExperimentalApis": ["@effect/ui"],
-        "brandedSchemaClasses": ["Class", "TaggedClass", "Opaque"]
+        "brandedSchemaClasses": ["Class", "TaggedClass", "Opaque"],
+        "overrides": [
+          { "include": ["packages/*/src/**/*.ts"], "options": { "namespaceImportPackages": ["effect", "@effect/*"] } }
+        ]
       }
     ]
   },

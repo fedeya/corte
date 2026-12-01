@@ -1,4 +1,4 @@
-import { Schema } from "effect"
+import * as Schema from "effect/Schema"
 
 // Its own module so the audio, animation and composition modules can share it without a cycle.
 // It is public as `Composition.FrameIndex`.

@@ -1,4 +1,5 @@
-import { Effect, Schema } from "effect"
+import * as Effect from "effect/Effect"
+import * as Schema from "effect/Schema"
 import * as Filters from "../internal/filters.ts"
 import * as SvgPath from "../internal/path-data.ts"
 import * as Png from "../internal/png.ts"

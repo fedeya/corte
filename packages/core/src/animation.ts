@@ -1,4 +1,5 @@
-import { Effect, Schema } from "effect"
+import * as Effect from "effect/Effect"
+import * as Schema from "effect/Schema"
 import { FrameIndex } from "./internal/frame.ts"
 import { hash } from "./internal/hash.ts"
 

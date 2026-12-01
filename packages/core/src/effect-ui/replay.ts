@@ -1,5 +1,6 @@
-import type { Component } from "@effect/ui"
-import { Effect, Schema } from "effect"
+import type * as Component from "@effect/ui/Component"
+import * as Effect from "effect/Effect"
+import * as Schema from "effect/Schema"
 
 interface TimedMessage<Frame, Msg> {
   readonly frame: Frame
