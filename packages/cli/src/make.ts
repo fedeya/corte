@@ -137,26 +137,40 @@ const pickCommand = Effect.sync(() => {
 })
 
 /** What to say of takes of one picture that came out the same: the generator may ignore the take. */
-const sameTakes = Effect.fnUntraced(function* (looks: ReadonlyArray<Generate.Look>) {
-  const fs = yield* FileSystem.FileSystem
-  const digest = yield* Digest.Digest
-  const byPicture = new Map<string, Array<string>>()
-  for (const looked of looks) {
-    byPicture.set(looked.wish.prompt, [...(byPicture.get(looked.wish.prompt) ?? []), looked.take])
-  }
-  const warnings: Array<string> = []
-  for (const [prompt, takes] of byPicture) {
-    const unique = [...new Set(takes)]
-    if (unique.length < 2) continue
-    const hashes = yield* Effect.forEach(unique, (take) =>
-      fs.readFile(take).pipe(Effect.flatMap((bytes) => digest.digestHex(Digest.sha256, bytes))),
-    )
-    if (new Set(hashes).size < hashes.length) {
-      warnings.push(`Some takes of "${prompt.slice(0, 40)}" came out the same: the generator may ignore the take`)
+const sameTakes = Effect.fnUntraced(
+  function* (looks: ReadonlyArray<Generate.Look>) {
+    const fs = yield* FileSystem.FileSystem
+    const digest = yield* Digest.Digest
+    const byPicture = new Map<string, Array<string>>()
+    for (const looked of looks) {
+      byPicture.set(looked.wish.prompt, [...(byPicture.get(looked.wish.prompt) ?? []), looked.take])
     }
-  }
-  return warnings
-})
+    const warnings: Array<string> = []
+    for (const [prompt, takes] of byPicture) {
+      // Only the takes that were made: a failed one is reported with its picture.
+      const made = yield* Effect.filter([...new Set(takes)], (take) =>
+        fs.exists(take).pipe(Effect.orElseSucceed(() => false)),
+      )
+      if (made.length < 2) continue
+      const hashes = yield* Effect.forEach(made, (take) =>
+        fs.readFile(take).pipe(Effect.flatMap((bytes) => digest.digestHex(Digest.sha256, bytes))),
+      )
+      if (new Set(hashes).size < hashes.length) {
+        warnings.push(`Some takes of "${prompt.slice(0, 40)}" came out the same: the generator may ignore the take`)
+      }
+    }
+    return warnings
+  },
+  // A warning only: if the takes can't be read, there's nothing to say.
+  Effect.orElseSucceed((): ReadonlyArray<string> => []),
+)
+
+/** This plan's command again, as it was typed, without `--dry-run`, choosing a take for each `image`. */
+const chooseCommand = (images: ReadonlyArray<number>) =>
+  Effect.sync(() => {
+    const words = process.argv.slice(2).filter((word) => word !== "--dry-run")
+    return `corte ${[...words.map(quoted), ...images.map((image) => `--choose ${image}=<n>`)].join(" ")}`
+  })
 
 /** The refusal again, with the command that sends once the user agrees. */
 const withRetry = (refused: Generate.ConsentRequired) =>
@@ -308,6 +322,7 @@ const generateImage = Command.make(
       const count = Option.getOrElse(input.takes, () => 1)
       const several = Option.isSome(input.takes)
       const wishes = Array.from({ length: count }, (_, index): Generate.Wish => ({
+        film,
         prompt: input.prompt,
         size: input.size,
         background: input.transparent ? "transparent" : "opaque",
@@ -334,7 +349,7 @@ const generateImage = Command.make(
         looks,
         Effect.fnUntraced(function* (looked) {
           const made = yield* Generate.make(looked)
-          return { looked, delivered: yield* Generate.deliver(looked, made, { credit: !several }) }
+          return { looked, delivered: yield* Generate.deliver(looked, made) }
         }),
         { concurrency: 3 },
       )
@@ -379,6 +394,7 @@ const generateImage = Command.make(
       const [only] = delivered
       if (only === undefined) return
       const { looked, delivered: picture } = only
+      const credits = yield* Generate.credit(picture)
       yield* say(
         {
           output: yield* relative(output),
@@ -389,14 +405,14 @@ const generateImage = Command.make(
           generator: generator.id,
           source: `${picture.source.width}x${picture.source.height}`,
           enlarged: picture.enlarged,
-          credits: picture.credits === undefined ? null : yield* relative(picture.credits),
+          credits: yield* relative(credits),
           sheet: yield* relative(sheet),
           seconds,
           warnings: Generate.softness(yield* relative(output), picture),
         },
         [
           `${yield* relative(output)} · ${picture.size.width}×${picture.size.height} · ${looked.cached ? `take ${looked.wish.take}, kept from before: nothing sent` : `made by ${generator.id} in ${seconds.toFixed(1)}s`}`,
-          ...(picture.credits === undefined ? [] : [`Credited in ${yield* relative(picture.credits)}`]),
+          `Credited in ${yield* relative(credits)}`,
           ...Generate.softness(yield* relative(output), picture).map((warning) => `Warning: ${warning}`),
           `Look at it: ${yield* relative(sheet)}`,
         ],
@@ -506,6 +522,7 @@ export const jobsOf = Effect.fnUntraced(function* (plan: Plan, folder: string) {
           : `${Generate.slug(image.prompt)}.png`),
     )
     const wish = (take: number, to: string): Generate.Wish => ({
+      film: folder,
       prompt: image.prompt,
       size: image.size ?? plan.size ?? { width: 1920, height: 1080 },
       background: image.transparent === true ? "transparent" : "opaque",
@@ -517,7 +534,8 @@ export const jobsOf = Effect.fnUntraced(function* (plan: Plan, folder: string) {
     const name = path.basename(output, ".png")
     const takes = Array.from({ length: image.takes ?? 0 }, (_, take): Job => ({
       image: index + 1,
-      wish: wish(take + 1, path.join(folder, "out", "takes", `${name}-${take + 1}.png`)),
+      // The image's number in the name: two images may share a file name in different folders.
+      wish: wish(take + 1, path.join(folder, "out", "takes", `${index + 1}-${name}-${take + 1}.png`)),
       credit: false,
     }))
     const chosen = image.takes === undefined || image.take !== undefined
@@ -605,13 +623,17 @@ const generateImages = Command.make(
                 return yield* new Generate.GenerateError({ message: "A picture of the plan was never looked at" })
               }
               if (Result.isFailure(take)) return yield* take.failure
-              return yield* Generate.deliver(looked, take.success, { credit: job.credit })
+              return yield* Generate.deliver(looked, take.success)
             }).pipe(
               Effect.result,
               Effect.map((result) => ({ job, cached: looks[index]?.cached === true, result })),
             ),
           { concurrency: 3 },
         )
+        // Every chosen picture's credits, one after another: they share a CREDITS.md.
+        for (const { job, result } of results) {
+          if (job.credit && Result.isSuccess(result)) yield* Generate.credit(result.success)
+        }
         const pictures = yield* Effect.forEach(
           results,
           Effect.fnUntraced(function* ({ job, cached, result }, index) {
@@ -637,7 +659,12 @@ const generateImages = Command.make(
           }),
         )
         const warnings = [
-          ...(yield* sameTakes(looks.filter((_, index) => jobs[index]?.credit === false))),
+          ...(yield* sameTakes(
+            looks.filter((_, index) => {
+              const result = results[index]?.result
+              return jobs[index]?.credit === false && result !== undefined && Result.isSuccess(result)
+            }),
+          )),
           ...results.flatMap(({ job, result }) =>
             Result.isSuccess(result) && job.credit
               ? Generate.softness(path.basename(job.wish.output), result.success)
@@ -651,7 +678,9 @@ const generateImages = Command.make(
             : yield* Sheet.write(
                 shown.map(({ job }) => ({
                   file: job.wish.output,
-                  label: `${job.image} ${path.basename(job.wish.output)}`,
+                  label: job.credit
+                    ? `${job.image} ${path.basename(job.wish.output)}`
+                    : `${job.image} take ${job.wish.take}`,
                 })),
                 path.join(folder, "out", "sheets", `${path.basename(input.plan, path.extname(input.plan))}.png`),
               )
@@ -669,12 +698,7 @@ const generateImages = Command.make(
             failed: failed.length,
             sheet: sheet === undefined ? null : yield* relative(sheet),
             warnings,
-            ...(toChoose.length === 0
-              ? {}
-              : {
-                  choose: toChoose,
-                  next: `corte generate images ${quoted(yield* relative(input.plan))} ${toChoose.map((image) => `--choose ${image}=<n>`).join(" ")}`,
-                }),
+            ...(toChoose.length === 0 ? {} : { choose: toChoose, next: yield* chooseCommand(toChoose) }),
           },
           [
             ...pictures.map(
@@ -687,7 +711,7 @@ const generateImages = Command.make(
             ...(toChoose.length === 0
               ? []
               : [
-                  `Image ${toChoose.join(", ")} ${toChoose.length === 1 ? "waits" : "wait"} for a take. Choose on the sheet, then: corte generate images ${yield* relative(input.plan)} ${toChoose.map((image) => `--choose ${image}=<n>`).join(" ")}`,
+                  `Image ${toChoose.join(", ")} ${toChoose.length === 1 ? "waits" : "wait"} for a take. Choose on the sheet, then: ${yield* chooseCommand(toChoose)}`,
                 ]),
           ],
         )

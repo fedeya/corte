@@ -6,7 +6,7 @@ import { FetchHttpClient, HttpRouter, HttpServer, type HttpServerRequest } from 
 import { NetAddress } from "effect/net"
 import { HttpApiBuilder } from "effect/http-api"
 import * as Credits from "../packages/cli/src/credits.ts"
-import { Cutout } from "../packages/cli/src/cutout.ts"
+import { Cutout, CutoutFailed } from "../packages/cli/src/cutout.ts"
 import { Faces, FacesFailed } from "../packages/cli/src/faces.ts"
 import * as Generate from "../packages/cli/src/generate.ts"
 import * as Generators from "../packages/cli/src/generators.ts"
@@ -147,7 +147,9 @@ describe("generate image", () => {
     const looked = yield* Generate.look(wish)
     yield* Generate.consent([looked], ask)
     const made = yield* Generate.make(looked)
-    return { looked, delivered: yield* Generate.deliver(looked, made, { credit: true }) }
+    const delivered = yield* Generate.deliver(looked, made)
+    yield* Generate.credit(delivered)
+    return { looked, delivered }
   })
 
   it.effect("makes a take once and keeps it in the film's out/takes, cuts it to the size asked, and credits it", () =>
@@ -160,6 +162,7 @@ describe("generate image", () => {
       yield* fs.writeFile(style, disc())
       const film = path.join(directory, "film")
       const wish: Generate.Wish = {
+        film,
         prompt: "Image 1 | as a fox",
         size: { width: 200, height: 100 },
         background: "opaque",
@@ -206,6 +209,7 @@ describe("generate image", () => {
           const error = yield* Effect.flip(
             pipeline(
               {
+                film: directory,
                 prompt: "a fox",
                 size: { width: 64, height: 64 },
                 background: "opaque",
@@ -229,6 +233,39 @@ describe("generate image", () => {
         }).pipe(Effect.scoped, Effect.provide(platform)),
     )
   }
+
+  it.effect("leaves the picture that was there when its cutout fails", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const directory = yield* fs.makeTempDirectoryScoped()
+      const output = `${directory}/assets/fox.png`
+      yield* fs.makeDirectory(`${directory}/assets`)
+      yield* fs.writeFileString(output, "the picture that was there")
+      const calls = yield* Ref.make<ReadonlyArray<Generate.Request>>([])
+      const refusing = Layer.succeed(
+        Cutout,
+        Cutout.of({ lift: () => Effect.fail(new CutoutFailed({ message: "Vision found no subject" })) }),
+      )
+      const wish: Generate.Wish = {
+        film: directory,
+        prompt: "a fox",
+        size: { width: 64, height: 64 },
+        background: "opaque",
+        references: [],
+        output,
+        take: 1,
+        cutout: true,
+      }
+      const error = yield* Effect.flip(
+        Effect.gen(function* () {
+          const looked = yield* Generate.look(wish)
+          return yield* Generate.deliver(looked, yield* Generate.make(looked))
+        }).pipe(Effect.provide([painter(calls), seeing(0), refusing])),
+      )
+      expect(error).toMatchObject({ _tag: "CutoutFailed" })
+      expect(yield* fs.readFileString(output)).toBe("the picture that was there")
+    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(BunServices.layer, BunCrypto.layerDigest))),
+  )
 
   it("asks for the shape nearest the size, and names a picture after its prompt", () => {
     expect(Generate.nearestAspect({ width: 1080, height: 1920 })).toBe("9:16")

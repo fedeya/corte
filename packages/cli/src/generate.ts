@@ -164,6 +164,8 @@ export const filmOf = Effect.fn("Generate.filmOf")(function* (file: string) {
 
 /** One picture asked for. */
 export interface Wish {
+  /** The film's folder: its out/takes keeps the takes, whatever folder the output is in. */
+  readonly film: string
   readonly prompt: string
   readonly size: Size
   readonly background: Background
@@ -232,7 +234,7 @@ export const look = Effect.fn("Generate.look")(function* (wish: Wish) {
     references,
   }
   const id = yield* key(generator.id, request, wish.take)
-  const take = path.join(yield* filmOf(wish.output), "out", "takes", `${id}.png`)
+  const take = path.join(wish.film, "out", "takes", `${id}.png`)
   const cached = yield* fs.exists(take).pipe(Effect.orElseSucceed(() => false))
   const seen = cached ? [] : yield* people(references)
   const looked: Look = { wish, request, key: id, take, cached, seen }
@@ -339,40 +341,31 @@ const fit = Effect.fnUntraced(function* (
   background: Background,
 ) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
-  yield* Output.publish(output, (temporary) =>
-    spawner
-      .exitCode(
-        ChildProcess.make("ffmpeg", [
-          "-v",
-          "error",
-          "-nostdin",
-          "-y",
-          "-i",
-          take,
-          "-vf",
-          `scale=${width}:${height}:force_original_aspect_ratio=increase:flags=lanczos,crop=${width}:${height}`,
-          "-frames:v",
-          "1",
-          "-pix_fmt",
-          background === "opaque" ? "rgb24" : "rgba",
-          "-f",
-          "image2",
-          "-c:v",
-          "png",
-          temporary,
-        ]),
-      )
-      .pipe(
-        Effect.flatMap((code) =>
-          code === 0
-            ? Effect.void
-            : Effect.fail(new GenerateError({ message: `FFmpeg couldn't cut ${take} to ${width}×${height}` })),
-        ),
-      ),
+  const code = yield* spawner.exitCode(
+    ChildProcess.make("ffmpeg", [
+      "-v",
+      "error",
+      "-nostdin",
+      "-y",
+      "-i",
+      take,
+      "-vf",
+      `scale=${width}:${height}:force_original_aspect_ratio=increase:flags=lanczos,crop=${width}:${height}`,
+      "-frames:v",
+      "1",
+      "-pix_fmt",
+      background === "opaque" ? "rgb24" : "rgba",
+      "-f",
+      "image2",
+      "-c:v",
+      "png",
+      output,
+    ]),
   )
+  if (code !== 0) return yield* new GenerateError({ message: `FFmpeg couldn't cut ${take} to ${width}×${height}` })
 })
 
-/** Where a picture ended up, how much its take was enlarged to fill it, and its credits row when it got one. */
+/** Where a picture ended up, how much its take was enlarged to fill it, and the row that credits it. */
 export interface Delivered {
   readonly output: string
   readonly size: Size
@@ -380,44 +373,53 @@ export interface Delivered {
   readonly source: Size
   /** How many times larger the take was drawn to fill the size: over 1, it was enlarged. */
   readonly enlarged: number
-  readonly credits: string | undefined
+  /** Its CREDITS.md row, which `credit` writes. */
+  readonly entry: Omit<Credits.Entry, "asset">
 }
 
-/** Puts the take at the wish's output at its size, lifts its subject when asked, and credits it when `credit`. */
-export const deliver = Effect.fn("Generate.deliver")(function* (
-  looked: Look,
-  made: Made,
-  options: { readonly credit: boolean },
-) {
+/**
+ * Puts the take at the wish's output at its size, its subject lifted when asked. The picture is made
+ * aside and takes the output's place only once it's whole, so a failed cutout leaves what was there.
+ */
+export const deliver = Effect.fn("Generate.deliver")(function* (looked: Look, made: Made) {
   const fs = yield* FileSystem.FileSystem
   const path = yield* Path.Path
   const { wish } = looked
   const source = pngSize(yield* fs.readFile(looked.take)) ?? wish.size
   const enlarged = Math.round(Math.max(wish.size.width / source.width, wish.size.height / source.height) * 100) / 100
+  const staging = path.join(yield* fs.makeTempDirectoryScoped({ prefix: "corte-deliver-" }), "picture.png")
+  yield* fit(looked.take, staging, wish.size, wish.background)
+  if (wish.cutout) yield* (yield* Cutout).lift({ input: staging, output: staging, crop: false })
   yield* fs.makeDirectory(path.dirname(path.resolve(wish.output)), { recursive: true })
-  yield* fit(looked.take, wish.output, wish.size, wish.background)
-  if (wish.cutout) yield* (yield* Cutout).lift({ input: wish.output, output: wish.output, crop: false })
-  if (!options.credit) {
-    const delivered: Delivered = { output: wish.output, size: wish.size, source, enlarged, credits: undefined }
-    return delivered
-  }
+  yield* Output.publish(wish.output, (temporary) => fs.copyFile(staging, temporary))
   const { directory } = yield* Credits.locate(wish.output)
   const listed = looked.request.references.map(
     (reference) => `\`${path.relative(directory, reference.path).split(path.sep).join("/")}\``,
   )
-  const credits = yield* Credits.record(wish.output, {
-    source:
-      `Generated with ${made.credit} on ${made.date}${wish.take > 1 ? `, take ${wish.take}` : ""}. Prompt: "${wish.prompt}"` +
-      (listed.length === 0 ? "" : `. References: ${listed.join(", ")}`),
-    license: made.license,
-    changes: [
-      `Cut to ${wish.size.width}×${wish.size.height}${enlarged > 1.05 ? ` from ${source.width}×${source.height}, enlarged ${enlarged}×` : ""}`,
-      ...(wish.cutout ? ["subject lifted onto transparency with corte cutout (Apple's Vision)"] : []),
-    ].join("; "),
-  })
-  const delivered: Delivered = { output: wish.output, size: wish.size, source, enlarged, credits }
+  const delivered: Delivered = {
+    output: wish.output,
+    size: wish.size,
+    source,
+    enlarged,
+    entry: {
+      source:
+        `Generated with ${made.credit} on ${made.date}${wish.take > 1 ? `, take ${wish.take}` : ""}. Prompt: "${wish.prompt}"` +
+        (listed.length === 0 ? "" : `. References: ${listed.join(", ")}`),
+      license: made.license,
+      changes: [
+        `Cut to ${wish.size.width}×${wish.size.height}${enlarged > 1.05 ? ` from ${source.width}×${source.height}, enlarged ${enlarged}×` : ""}`,
+        ...(wish.cutout ? ["subject lifted onto transparency with corte cutout (Apple's Vision)"] : []),
+      ].join("; "),
+    },
+  }
   return delivered
-})
+}, Effect.scoped)
+
+/**
+ * Writes a delivered picture's row in its CREDITS.md and returns that file. A read, a change and a
+ * write: run the credits of many pictures one after another, never at once.
+ */
+export const credit = (delivered: Delivered) => Credits.record(delivered.output, delivered.entry)
 
 /** What to say of a picture enlarged enough to look soft. */
 export const softness = (output: string, delivered: Pick<Delivered, "source" | "enlarged">) =>
