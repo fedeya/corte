@@ -405,6 +405,40 @@ describe("the CLI answers in JSON", () => {
   )
 
   it.effect(
+    "never writes a sheet over the picture it shows",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem
+        const path = yield* Path.Path
+        const film = yield* fs.makeTempDirectoryScoped()
+        yield* fs.makeDirectory(path.join(film, "assets"))
+        const program = yield* painter(film)
+        const made = yield* corte(film, [
+          "generate",
+          "image",
+          "a kite",
+          "--size",
+          "100x100",
+          "--output",
+          "out/sheets/hero.png",
+          "--with",
+          program,
+          "--json",
+        ])
+        expect(made.answer).toMatchObject({
+          ok: true,
+          output: "out/sheets/hero.png",
+          sheet: "out/sheets/hero-sheet.png",
+        })
+        expect(Generate.pngSize(yield* fs.readFile(path.join(film, "out/sheets/hero.png")))).toEqual({
+          width: 100,
+          height: 100,
+        })
+      }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
+    120_000,
+  )
+
+  it.effect(
     "takes chosen from outside the film's folder come from the film's own out/takes",
     () =>
       Effect.gen(function* () {

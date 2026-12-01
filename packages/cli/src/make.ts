@@ -30,6 +30,15 @@ const pngOutput = (description: string) =>
     Flag.withDescription(description),
   )
 
+/** Where a sheet goes: the film's out/sheets/<name>.png, or a name beside it no picture of this run is written to. */
+export const sheetPath = Effect.fnUntraced(function* (film: string, name: string, outputs: ReadonlyArray<string>) {
+  const path = yield* Path.Path
+  const taken = new Set(outputs.map((output) => path.resolve(output)))
+  const names = [name, `${name}-sheet`, ...outputs.map((_, index) => `${name}-sheet-${index + 2}`)]
+  const free = names.map((each) => path.join(film, "out", "sheets", `${each}.png`)).find((file) => !taken.has(file))
+  return free ?? path.join(film, "out", "sheets", `${name}-sheet-${outputs.length + 2}.png`)
+})
+
 const relative = Effect.fnUntraced(function* (file: string) {
   const path = yield* Path.Path
   const near = path.relative(path.resolve("."), file)
@@ -299,7 +308,11 @@ const generateImage = Command.make(
           file: looked.wish.output,
           label: several ? `take ${looked.wish.take}` : path.basename(output),
         })),
-        path.join(film, "out", "sheets", `${name}${several ? "-takes" : ""}.png`),
+        yield* sheetPath(
+          film,
+          `${name}${several ? "-takes" : ""}`,
+          delivered.map(({ looked }) => looked.wish.output),
+        ),
       )
       if (several) {
         const takes = yield* Effect.forEach(
@@ -637,7 +650,11 @@ const generateImages = Command.make(
                     ? `${job.image} ${path.basename(job.wish.output)}`
                     : `${job.image} take ${job.wish.take}`,
                 })),
-                path.join(folder, "out", "sheets", `${path.basename(input.plan, path.extname(input.plan))}.png`),
+                yield* sheetPath(
+                  folder,
+                  path.basename(input.plan, path.extname(input.plan)),
+                  jobs.map((job) => job.wish.output),
+                ),
               )
         const failed = pictures.filter((picture) => !picture.ok)
         const toChoose = plan.images.flatMap((image, index) =>
