@@ -6,23 +6,47 @@ import { fonts, resvg, spaceBuild, withGpu } from "./support.ts"
 const meshes = {
   cube: Space.box(),
   ball: Space.sphere({ radius: 0.5 }),
-  pawn: Space.lathe({ profile: [[0, 0], [0.4, 0], [0.4, 0.1], [0.2, 0.3], [0.15, 0.7], [0.25, 0.85], [0, 1.05]] }),
+  pawn: Space.lathe({
+    profile: [
+      [0, 0],
+      [0.4, 0],
+      [0.4, 0.1],
+      [0.2, 0.3],
+      [0.15, 0.7],
+      [0.25, 0.85],
+      [0, 1.05],
+    ],
+  }),
   can: Space.cylinder(),
-  arrow: Space.extrude({ shape: [[0, 0], [1, 0], [1, -0.3], [1.6, 0.25], [1, 0.8], [1, 0.5], [0, 0.5]], depth: 0.2 }),
+  arrow: Space.extrude({
+    shape: [
+      [0, 0],
+      [1, 0],
+      [1, -0.3],
+      [1.6, 0.25],
+      [1, 0.8],
+      [1, 0.5],
+      [0, 0.5],
+    ],
+    depth: 0.2,
+  }),
 }
 const World = Space.source("World", { meshes })
 
 const front: Space.Camera = { position: [0, 0, 5], projection: { kind: "orthographic", height: 2 } }
 
 /** A world drawn into a fresh canvas `size` square. */
-const drawn = (world: Space.World, size = 100) => Effect.gen(function* () {
-  const canvas = { width: size, height: size, rgba: new Uint8Array(size * size * 4) }
-  yield* (yield* World.prepare).fill(canvas, world)
-  const at = (x: number, y: number) => [...canvas.rgba.subarray((y * size + x) * 4, (y * size + x) * 4 + 4)]
-  const lit: Array<readonly [number, number]> = []
-  for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) if ((canvas.rgba[(y * size + x) * 4 + 3] ?? 0) > 0) lit.push([x, y])
-  return { canvas, at, lit }
-})
+const drawn = (world: Space.World, size = 100) =>
+  Effect.gen(function* () {
+    const canvas = { width: size, height: size, rgba: new Uint8Array(size * size * 4) }
+    yield* (yield* World.prepare).fill(canvas, world)
+    const at = (x: number, y: number) => [...canvas.rgba.subarray((y * size + x) * 4, (y * size + x) * 4 + 4)]
+    const lit: Array<readonly [number, number]> = []
+    for (let y = 0; y < size; y++) {
+      for (let x = 0; x < size; x++) if ((canvas.rgba[(y * size + x) * 4 + 3] ?? 0) > 0) lit.push([x, y])
+    }
+    return { canvas, at, lit }
+  })
 
 it("builds meshes that face outward, with normals one long", () => {
   expect(meshes.cube.triangles.length / 3).toBe(12)
@@ -39,11 +63,16 @@ it("builds meshes that face outward, with normals one long", () => {
   // Every face of a sphere around its center faces away from it.
   const { positions, triangles } = meshes.ball
   for (let index = 0; index < triangles.length; index += 3) {
-    const corner = (which: number) => [0, 1, 2].map((axis) => positions[(triangles[index + which] ?? 0) * 3 + axis] ?? 0)
+    const corner = (which: number) =>
+      [0, 1, 2].map((axis) => positions[(triangles[index + which] ?? 0) * 3 + axis] ?? 0)
     const [a = [], b = [], c = []] = [corner(0), corner(1), corner(2)]
     const [ux, uy, uz] = [0, 1, 2].map((axis) => (b[axis] ?? 0) - (a[axis] ?? 0))
     const [vx, vy, vz] = [0, 1, 2].map((axis) => (c[axis] ?? 0) - (a[axis] ?? 0))
-    const normal = [(uy ?? 0) * (vz ?? 0) - (uz ?? 0) * (vy ?? 0), (uz ?? 0) * (vx ?? 0) - (ux ?? 0) * (vz ?? 0), (ux ?? 0) * (vy ?? 0) - (uy ?? 0) * (vx ?? 0)]
+    const normal = [
+      (uy ?? 0) * (vz ?? 0) - (uz ?? 0) * (vy ?? 0),
+      (uz ?? 0) * (vx ?? 0) - (ux ?? 0) * (vz ?? 0),
+      (ux ?? 0) * (vy ?? 0) - (uy ?? 0) * (vx ?? 0),
+    ]
     const center = [0, 1, 2].map((axis) => ((a[axis] ?? 0) + (b[axis] ?? 0) + (c[axis] ?? 0)) / 3)
     const outward = normal.reduce((sum, value, axis) => sum + value * (center[axis] ?? 0), 0)
     if (Math.hypot(...normal) > 1e-9) expect(outward).toBeGreaterThan(0)
@@ -61,73 +90,117 @@ it.effect.skipIf(!spaceBuild)("draws what's nearest in front, whatever order the
 
     const red = { mesh: "cube", color: "#FF0000", position: [0, 0, 0] } as const
     const blue = { mesh: "cube", color: "#0000FF", position: [0.3, 0.3, 1] } as const
-    for (const things of [[red, blue], [blue, red]]) {
+    for (const things of [
+      [red, blue],
+      [blue, red],
+    ]) {
       const { at } = yield* drawn({ camera: front, things, light: { direction: [0, 0, 1], ambient: 1 } })
       expect(at(50, 50).slice(0, 3)).toEqual([0, 0, 255])
       expect(at(30, 70).slice(0, 3)).toEqual([255, 0, 0])
     }
-  }).pipe(Effect.provide(withGpu)))
+  }).pipe(Effect.provide(withGpu)),
+)
 
 it.effect.skipIf(!spaceBuild)("lights what faces the light, and draws far things smaller in perspective", () =>
   Effect.gen(function* () {
     // A cube turned 45°, lit from the right: its right face brighter than its left.
     const { at } = yield* drawn({
-      camera: front, light: { direction: [1, 0, 0.2], ambient: 0.1 },
+      camera: front,
+      light: { direction: [1, 0, 0.2], ambient: 0.1 },
       things: [{ mesh: "cube", color: "#FFFFFF", rotation: [0, 45, 0] }],
     })
     expect(at(62, 50)[0] ?? 0).toBeGreaterThan((at(38, 50)[0] ?? 0) + 60)
 
     const perspective: Space.Camera = { position: [0, 0, 5], projection: { kind: "perspective", fov: 40 } }
-    const near = yield* drawn({ camera: perspective, things: [{ mesh: "ball", color: "#FFFFFF", position: [0, 0, 1] }] })
-    const far = yield* drawn({ camera: perspective, things: [{ mesh: "ball", color: "#FFFFFF", position: [0, 0, -3] }] })
+    const near = yield* drawn({
+      camera: perspective,
+      things: [{ mesh: "ball", color: "#FFFFFF", position: [0, 0, 1] }],
+    })
+    const far = yield* drawn({
+      camera: perspective,
+      things: [{ mesh: "ball", color: "#FFFFFF", position: [0, 0, -3] }],
+    })
     expect(near.lit.length).toBeGreaterThan(far.lit.length * 3)
-  }).pipe(Effect.provide(withGpu)))
+  }).pipe(Effect.provide(withGpu)),
+)
 
 it.effect.skipIf(!spaceBuild)("projects a point where the picture draws it", () =>
   Effect.gen(function* () {
     const camera: Space.Camera = { position: [4, 3, 6], projection: { kind: "perspective", fov: 35 } }
     const position = [0.8, -0.4, 0.3] as const
     const { lit } = yield* drawn({ camera, things: [{ mesh: "ball", color: "#FFFFFF", position, scale: 0.4 }] }, 200)
-    const center = [lit.reduce((sum, [x]) => sum + x + 0.5, 0) / lit.length, lit.reduce((sum, [, y]) => sum + y + 0.5, 0) / lit.length]
+    const center = [
+      lit.reduce((sum, [x]) => sum + x + 0.5, 0) / lit.length,
+      lit.reduce((sum, [, y]) => sum + y + 0.5, 0) / lit.length,
+    ]
     const projected = Space.project(camera, { x: 0, y: 0, width: 200, height: 200 }, position)
     expect(Math.abs((projected?.x ?? 0) - (center[0] ?? 0))).toBeLessThan(1.5)
     expect(Math.abs((projected?.y ?? 0) - (center[1] ?? 0))).toBeLessThan(1.5)
     // Behind a perspective camera, nothing.
     expect(Space.project(camera, { x: 0, y: 0, width: 200, height: 200 }, [8, 6, 12])).toBeUndefined()
-  }).pipe(Effect.provide(withGpu)))
+  }).pipe(Effect.provide(withGpu)),
+)
 
-it.effect.skipIf(!spaceBuild)("smooths edges with more samples, draws the same twice, and names a mesh it doesn't have", () =>
-  Effect.gen(function* () {
-    const world: Space.World = { camera: front, things: [{ mesh: "pawn", color: "#C9B79C", rotation: [20, 30, 0] }, { mesh: "arrow", color: "#FFFFFF", position: [-0.5, -0.8, 0.5] }] }
-    const once = yield* drawn(world)
-    const again = yield* drawn(world)
-    expect(again.canvas.rgba).toEqual(once.canvas.rgba)
-    const alphas = (rgba: Uint8Array) => new Set(rgba.filter((_, index) => index % 4 === 3))
-    expect(alphas(once.canvas.rgba)).toEqual(new Set([0, 255]))
-    const smooth = yield* drawn({ ...world, samples: 3 })
-    expect(alphas(smooth.canvas.rgba).size).toBeGreaterThan(2)
+it.effect.skipIf(!spaceBuild)(
+  "smooths edges with more samples, draws the same twice, and names a mesh it doesn't have",
+  () =>
+    Effect.gen(function* () {
+      const world: Space.World = {
+        camera: front,
+        things: [
+          { mesh: "pawn", color: "#C9B79C", rotation: [20, 30, 0] },
+          { mesh: "arrow", color: "#FFFFFF", position: [-0.5, -0.8, 0.5] },
+        ],
+      }
+      const once = yield* drawn(world)
+      const again = yield* drawn(world)
+      expect(again.canvas.rgba).toEqual(once.canvas.rgba)
+      const alphas = (rgba: Uint8Array) => new Set(rgba.filter((_, index) => index % 4 === 3))
+      expect(alphas(once.canvas.rgba)).toEqual(new Set([0, 255]))
+      const smooth = yield* drawn({ ...world, samples: 3 })
+      expect(alphas(smooth.canvas.rgba).size).toBeGreaterThan(2)
 
-    const missing = yield* Effect.flip(drawn({ camera: front, things: [{ mesh: "teapot", color: "#FFFFFF" }] }))
-    expect(missing).toMatchObject({ _tag: "SourceFailed", source: "World" })
-    expect(missing.message).toContain('No mesh is named "teapot"')
-  }).pipe(Effect.provide(withGpu)))
+      const missing = yield* Effect.flip(drawn({ camera: front, things: [{ mesh: "teapot", color: "#FFFFFF" }] }))
+      expect(missing).toMatchObject({ _tag: "SourceFailed", source: "World" })
+      expect(missing.message).toContain('No mesh is named "teapot"')
+    }).pipe(Effect.provide(withGpu)),
+)
 
 it.effect.skipIf(!spaceBuild)("draws a world in a frame through a rasterizer, under a layer's dither", () =>
   Effect.gen(function* () {
     const { look } = yield* resvg({ ...fonts, sources: [World] })
     const ink = "#2A1A17"
     const paper = "#E9DEC8"
-    const world = { ...World.with({
-      camera: { position: [5, 4, 5], projection: { kind: "orthographic", height: 4 } },
-      background: "#FFFFFF",
-      things: [{ mesh: "cube", color: "#C9B79C", scale: [3, 0.3, 3] }, { mesh: "pawn", color: "#FFFFFF", position: [0.6, 0.15, 0.4] }],
-    }), x: 0, y: 0, width: 120, height: 80 }
-    const { pixels } = yield* look(Scene.frame({ width: 120, height: 80 }, Scene.group([{
-      kind: "group",
-      layer: { resolution: 1 / 2, sampling: "pixelated", filters: [{ kind: "dither", palette: [ink, paper] }] },
-      children: [Scene.pixels(world)],
-    }])))
+    const world = {
+      ...World.with({
+        camera: { position: [5, 4, 5], projection: { kind: "orthographic", height: 4 } },
+        background: "#FFFFFF",
+        things: [
+          { mesh: "cube", color: "#C9B79C", scale: [3, 0.3, 3] },
+          { mesh: "pawn", color: "#FFFFFF", position: [0.6, 0.15, 0.4] },
+        ],
+      }),
+      x: 0,
+      y: 0,
+      width: 120,
+      height: 80,
+    }
+    const { pixels } = yield* look(
+      Scene.frame(
+        { width: 120, height: 80 },
+        Scene.group([
+          {
+            kind: "group",
+            layer: { resolution: 1 / 2, sampling: "pixelated", filters: [{ kind: "dither", palette: [ink, paper] }] },
+            children: [Scene.pixels(world)],
+          },
+        ]),
+      ),
+    )
     const colors = new Set<string>()
-    for (let index = 0; index < pixels.length; index += 4) colors.add([pixels[index], pixels[index + 1], pixels[index + 2]].join())
+    for (let index = 0; index < pixels.length; index += 4) {
+      colors.add([pixels[index], pixels[index + 1], pixels[index + 2]].join())
+    }
     expect(colors).toEqual(new Set(["42,26,23", "233,222,200"]))
-  }).pipe(Effect.provide(withGpu)))
+  }).pipe(Effect.provide(withGpu)),
+)

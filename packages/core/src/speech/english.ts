@@ -1,11 +1,12 @@
-import { Effect } from "effect"
+import * as Effect from "effect/Effect"
+import type * as PhonemizerModule from "phonemizer"
 import { failed } from "./model.ts"
 
 // Kokoro and Kitten read phonemes, not letters: English text becomes espeak-ng's phonemes through
 // phonemizer, espeak-ng compiled to WebAssembly with its English voices (Apache-2.0). The reading
 // of years, times, money and decimals follows kokoro-js (Apache-2.0), which Kokoro speaks well.
 
-type Phonemizer = typeof import("phonemizer")
+type Phonemizer = typeof PhonemizerModule
 
 // Loaded only when a model that reads phonemes says a line.
 const phonemizer = Effect.tryPromise({
@@ -51,30 +52,41 @@ const decimal = (match: string) => {
 }
 
 /** English as Kokoro reads it: quotes, titles, years, times, money, decimals and ranges in words. */
-export const normalize = (text: string) => text
-  .replace(/[‘’]/g, "'")
-  .replace(/«/g, "“").replace(/»/g, "”").replace(/[“”]/g, "\"")
-  .replace(/\(/g, "«").replace(/\)/g, "»")
-  .replace(/、/g, ", ").replace(/。/g, ". ").replace(/！/g, "! ").replace(/，/g, ", ")
-  .replace(/：/g, ": ").replace(/；/g, "; ").replace(/？/g, "? ")
-  .replace(/[^\S \n]/g, " ").replace(/ {2,}/g, " ").replace(/(?<=\n) +(?=\n)/g, "")
-  .replace(/\bD[Rr]\.(?= [A-Z])/g, "Doctor")
-  .replace(/\b(?:Mr\.|MR\.(?= [A-Z]))/g, "Mister")
-  .replace(/\b(?:Ms\.|MS\.(?= [A-Z]))/g, "Miss")
-  .replace(/\b(?:Mrs\.|MRS\.(?= [A-Z]))/g, "Mrs")
-  .replace(/\betc\.(?! [A-Z])/gi, "etc")
-  .replace(/\b(y)eah?\b/gi, "$1e'a")
-  .replace(/\d*\.\d+|\b\d{4}s?\b|(?<!:)\b(?:[1-9]|1[0-2]):[0-5]\d\b(?!:)/g, years)
-  .replace(/(?<=\d),(?=\d)/g, "")
-  .replace(/[$£]\d+(?:\.\d+)?(?: hundred| thousand| (?:[bm]|tr)illion)*\b|[$£]\d+\.\d\d?\b/gi, money)
-  .replace(/\d*\.\d+/g, decimal)
-  .replace(/(?<=\d)-(?=\d)/g, " to ")
-  .replace(/(?<=\d)S/g, " S")
-  .replace(/(?<=[BCDFGHJ-NP-TV-Z])'?s\b/g, "'S")
-  .replace(/(?<=X')S\b/g, "s")
-  .replace(/(?:[A-Za-z]\.){2,} [a-z]/g, (match) => match.replace(/\./g, "-"))
-  .replace(/(?<=[A-Z])\.(?=[A-Z])/gi, "-")
-  .trim()
+export const normalize = (text: string) =>
+  text
+    .replaceAll(/[‘’]/g, "'")
+    .replaceAll("«", "“")
+    .replaceAll("»", "”")
+    .replaceAll(/[“”]/g, '"')
+    .replaceAll("(", "«")
+    .replaceAll(")", "»")
+    .replaceAll("、", ", ")
+    .replaceAll("。", ". ")
+    .replaceAll("！", "! ")
+    .replaceAll("，", ", ")
+    .replaceAll("：", ": ")
+    .replaceAll("；", "; ")
+    .replaceAll("？", "? ")
+    .replaceAll(/[^\S \n]/g, " ")
+    .replaceAll(/ {2,}/g, " ")
+    .replaceAll(/(?<=\n) +(?=\n)/g, "")
+    .replaceAll(/\bD[Rr]\.(?= [A-Z])/g, "Doctor")
+    .replaceAll(/\b(?:Mr\.|MR\.(?= [A-Z]))/g, "Mister")
+    .replaceAll(/\b(?:Ms\.|MS\.(?= [A-Z]))/g, "Miss")
+    .replaceAll(/\b(?:Mrs\.|MRS\.(?= [A-Z]))/g, "Mrs")
+    .replaceAll(/\betc\.(?! [A-Z])/gi, "etc")
+    .replaceAll(/\b(y)eah?\b/gi, "$1e'a")
+    .replaceAll(/\d*\.\d+|\b\d{4}s?\b|(?<!:)\b(?:[1-9]|1[0-2]):[0-5]\d\b(?!:)/g, years)
+    .replaceAll(/(?<=\d),(?=\d)/g, "")
+    .replaceAll(/[$£]\d+(?:\.\d+)?(?: hundred| thousand| (?:[bm]|tr)illion)*\b|[$£]\d+\.\d\d?\b/gi, money)
+    .replaceAll(/\d*\.\d+/g, decimal)
+    .replaceAll(/(?<=\d)-(?=\d)/g, " to ")
+    .replaceAll(/(?<=\d)S/g, " S")
+    .replaceAll(/(?<=[BCDFGHJ-NP-TV-Z])'?s\b/g, "'S")
+    .replaceAll(/(?<=X')S\b/g, "s")
+    .replaceAll(/(?:[A-Za-z]\.){2,} [a-z]/g, (match) => match.replaceAll(".", "-"))
+    .replaceAll(/(?<=[A-Z])\.(?=[A-Z])/gi, "-")
+    .trim()
 
 // espeak-ng drops punctuation, which the models pause on: it is kept aside and put back.
 const punctuation = /(\s*[;:,.!?¡¿—…"«»“”(){}[\]]+\s*)+/g
@@ -90,11 +102,13 @@ export const phonemes = Effect.fnUntraced(function* (text: string, accent: "en-u
     at = match.index + match[0].length
   }
   if (at < text.length) parts.push({ spoken: true, text: text.slice(at) })
-  const said = yield* Effect.forEach(parts, (part) => part.spoken
-    ? Effect.tryPromise({
-      try: () => espeak.phonemize(part.text, accent),
-      catch: failed(`espeak-ng could not read "${part.text}"`),
-    }).pipe(Effect.map((words) => words.join(" ")))
-    : Effect.succeed(part.text))
+  const said = yield* Effect.forEach(parts, (part) =>
+    part.spoken
+      ? Effect.tryPromise({
+          try: () => espeak.phonemize(part.text, accent),
+          catch: failed(`espeak-ng could not read "${part.text}"`),
+        }).pipe(Effect.map((words) => words.join(" ")))
+      : Effect.succeed(part.text),
+  )
   return said.join("")
 })

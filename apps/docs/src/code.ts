@@ -24,21 +24,43 @@ const corteTheme = {
   type: "dark" as const,
   colors: { "editor.background": "#0E0C18", "editor.foreground": palette.text },
   tokenColors: [
-    { scope: ["comment", "punctuation.definition.comment"], settings: { foreground: palette.muted, fontStyle: "italic" } },
     {
-      scope: ["keyword", "storage.type", "storage.modifier", "keyword.control", "keyword.operator.new",
-        "keyword.operator.expression", "variable.language.this"],
+      scope: ["comment", "punctuation.definition.comment"],
+      settings: { foreground: palette.muted, fontStyle: "italic" },
+    },
+    {
+      scope: [
+        "keyword",
+        "storage.type",
+        "storage.modifier",
+        "keyword.control",
+        "keyword.operator.new",
+        "keyword.operator.expression",
+        "variable.language.this",
+      ],
       settings: { foreground: palette.orange },
     },
     { scope: ["string", "string.template", "punctuation.definition.string"], settings: { foreground: palette.lime } },
     { scope: ["constant.numeric", "constant.language", "support.constant"], settings: { foreground: palette.solar } },
-    { scope: ["entity.name.function", "support.function", "meta.function-call entity.name.function"], settings: { foreground: palette.lilac } },
     {
-      scope: ["entity.name.type", "support.type", "entity.name.class", "entity.other.inherited-class", "support.class",
-        "entity.name.namespace"],
+      scope: ["entity.name.function", "support.function", "meta.function-call entity.name.function"],
+      settings: { foreground: palette.lilac },
+    },
+    {
+      scope: [
+        "entity.name.type",
+        "support.type",
+        "entity.name.class",
+        "entity.other.inherited-class",
+        "support.class",
+        "entity.name.namespace",
+      ],
       settings: { foreground: palette.sky },
     },
-    { scope: ["meta.object-literal.key", "variable.other.property", "support.variable.property"], settings: { foreground: palette.paper } },
+    {
+      scope: ["meta.object-literal.key", "variable.other.property", "support.variable.property"],
+      settings: { foreground: palette.paper },
+    },
     { scope: ["variable.parameter"], settings: { foreground: palette.text, fontStyle: "italic" } },
     { scope: ["punctuation", "meta.brace", "keyword.operator"], settings: { foreground: palette.muted } },
     // Shell: the command, its flags and its arguments.
@@ -53,26 +75,40 @@ const highlighter = createHighlighterCoreSync({
   engine: createJavaScriptRegexEngine(),
 })
 
-const grammars: Record<string, string> = {
-  ts: "typescript", typescript: "typescript", tsx: "typescript",
-  sh: "shellscript", bash: "shellscript", shell: "shellscript", shellscript: "shellscript",
-  json: "json",
-}
+const grammars = new Map<string, string>([
+  ["ts", "typescript"],
+  ["typescript", "typescript"],
+  ["tsx", "typescript"],
+  ["sh", "shellscript"],
+  ["bash", "shellscript"],
+  ["shell", "shellscript"],
+  ["shellscript", "shellscript"],
+  ["json", "json"],
+])
 
 const tokenize = (code: string, language: string) =>
-  highlighter.codeToTokensBase(code, { lang: grammars[language] ?? "text", theme: "corte" })
+  highlighter.codeToTokensBase(code, { lang: grammars.get(language) ?? "text", theme: "corte" })
 
 const tokenSpans = <M>(h: Html.H<M>, code: string, language: string) =>
   tokenize(code, language).flatMap((line, index) => [
     ...(index === 0 ? [] : ["\n"]),
-    h.span.class("line").children(...line.map((token) =>
-      h.span.attr("style", `color:${token.color ?? palette.text}${token.fontStyle === 1 ? ";font-style:italic" : ""}`)
-        .children(token.content))),
+    h.span
+      .class("line")
+      .children(
+        ...line.map((token) =>
+          h.span
+            .attr("style", `color:${token.color ?? palette.text}${token.fontStyle === 1 ? ";font-style:italic" : ""}`)
+            .children(token.content),
+        ),
+      ),
   ])
 
 /** A highlighted code block. */
 export const Code = <M>(h: Html.H<M>, code: string, language: string, className = "code") =>
-  h.pre.class(className).attr("data-language", language).children(h.code.children(...tokenSpans(h, code, language)))
+  h.pre
+    .class(className)
+    .attr("data-language", language)
+    .children(h.code.children(...tokenSpans(h, code, language)))
 
 /** Highlighted code inside an existing element, such as an inline <code>. */
 export const CodeSpans = tokenSpans
@@ -82,12 +118,14 @@ export const CodeSpans = tokenSpans
  * commands it ran. The marker stays muted; the rest is highlighted in its own language.
  */
 export const Change = <M>(h: Html.H<M>, change: string) =>
-  h.code.class("change").children(...change.split("\n").flatMap((line, index) => {
-    const shell = line.startsWith("$ ")
-    const marker = line.slice(0, 2)
-    return [
-      ...(index === 0 ? [] : ["\n"]),
-      h.span.attr("style", `color:${palette.muted}`).children(marker),
-      ...tokenSpans(h, line.slice(2), shell ? "sh" : "ts"),
-    ]
-  }))
+  h.code.class("change").children(
+    ...change.split("\n").flatMap((line, index) => {
+      const shell = line.startsWith("$ ")
+      const marker = line.slice(0, 2)
+      return [
+        ...(index === 0 ? [] : ["\n"]),
+        h.span.attr("style", `color:${palette.muted}`).children(marker),
+        ...tokenSpans(h, line.slice(2), shell ? "sh" : "ts"),
+      ]
+    }),
+  )

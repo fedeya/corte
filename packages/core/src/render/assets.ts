@@ -1,5 +1,12 @@
-import { Context, Effect, FileSystem, Layer, Path, Schema, type Scope } from "effect"
-import { ChildProcess, ChildProcessSpawner } from "effect/process"
+import * as Context from "effect/Context"
+import * as Effect from "effect/Effect"
+import * as FileSystem from "effect/FileSystem"
+import * as Layer from "effect/Layer"
+import * as Path from "effect/Path"
+import * as Schema from "effect/Schema"
+import type * as Scope from "effect/Scope"
+import * as ChildProcess from "effect/process/ChildProcess"
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner"
 import * as Pixels from "../pixels.ts"
 import { AssetId } from "../scene.ts"
 import * as Metrics from "../text/metrics.ts"
@@ -99,7 +106,8 @@ const decodeAssetId = Schema.decodeUnknownEffect(AssetId)
 
 const imageType = (bytes: Uint8Array): ImageType | undefined => {
   const starts = (...signature: ReadonlyArray<number>) => signature.every((byte, index) => bytes[index] === byte)
-  const ascii = (at: number, text: string) => [...text].every((character, index) => bytes[at + index] === character.charCodeAt(0))
+  const ascii = (at: number, text: string) =>
+    new TextEncoder().encode(text).every((byte, index) => bytes[at + index] === byte)
   if (starts(137, 80, 78, 71, 13, 10, 26, 10)) return "image/png"
   if (starts(0xff, 0xd8, 0xff)) return "image/jpeg"
   if (ascii(0, "GIF87a") || ascii(0, "GIF89a")) return "image/gif"
@@ -107,40 +115,51 @@ const imageType = (bytes: Uint8Array): ImageType | undefined => {
   return undefined
 }
 
-const pathOf = (source: Source) => Effect.gen(function* () {
-  const path = yield* Path.Path
-  return typeof source === "string" ? path.resolve(source) : yield* path.fromFileUrl(source)
-})
+const pathOf = (source: Source) =>
+  Effect.gen(function* () {
+    const path = yield* Path.Path
+    return typeof source === "string" ? path.resolve(source) : yield* path.fromFileUrl(source)
+  })
 
 /**
  * Reads the declared fonts: their files, in fallback order (the default first), their faces, and
  * their metrics. Two keys can't hold the same face: renderers couldn't tell them apart.
  */
-export const fonts = Effect.fn("Assets.fonts")(function* ({ fonts: declared, defaultFont }: Pick<Options, "fonts" | "defaultFont">) {
+export const fonts = Effect.fn("Assets.fonts")(function* ({
+  fonts: declared,
+  defaultFont,
+}: Pick<Options, "fonts" | "defaultFont">) {
   const fs = yield* FileSystem.FileSystem
   const keys = Object.keys(declared)
   const defaultFamily = defaultFont ?? (keys.length === 1 ? keys[0] : undefined)
   if (defaultFamily === undefined) {
     return yield* new FontError({
-      message: keys.length === 0
-        ? "Declare at least one font in assets.fonts"
-        : `Name the defaultFont among ${keys.map((key) => `"${key}"`).join(", ")}`,
+      message:
+        keys.length === 0
+          ? "Declare at least one font in assets.fonts"
+          : `Name the defaultFont among ${keys.map((key) => `"${key}"`).join(", ")}`,
     })
   }
   if (!keys.includes(defaultFamily)) {
     return yield* new FontError({ message: `The defaultFont "${defaultFamily}" is not one of assets.fonts` })
   }
   const ordered = [defaultFamily, ...keys.filter((key) => key !== defaultFamily)]
-  const files = yield* Effect.forEach(ordered, Effect.fnUntraced(function* (key) {
-    const source = declared[key] ?? ""
-    const unreadable = (cause: unknown) => new FontError({ message: `Cannot read the font for "${key}": ${source}`, cause })
-    const file = yield* pathOf(source).pipe(Effect.mapError(unreadable))
-    const bytes = yield* fs.readFile(file).pipe(Effect.mapError(unreadable))
-    const metrics = yield* Metrics.parse(bytes, key).pipe(
-      Effect.mapError((cause) => new FontError({ message: `"${key}" is not a font corte can read: ${source}`, cause })),
-    )
-    return { key, face: metrics.face, path: file, bytes, metrics }
-  }))
+  const files = yield* Effect.forEach(
+    ordered,
+    Effect.fnUntraced(function* (key) {
+      const source = declared[key] ?? ""
+      const unreadable = (cause: unknown) =>
+        new FontError({ message: `Cannot read the font for "${key}": ${source}`, cause })
+      const file = yield* pathOf(source).pipe(Effect.mapError(unreadable))
+      const bytes = yield* fs.readFile(file).pipe(Effect.mapError(unreadable))
+      const metrics = yield* Metrics.parse(bytes, key).pipe(
+        Effect.mapError(
+          (cause) => new FontError({ message: `"${key}" is not a font corte can read: ${source}`, cause }),
+        ),
+      )
+      return { key, face: metrics.face, path: file, bytes, metrics }
+    }),
+  )
   const seen = new Map<string, string>()
   for (const { key, face } of files) {
     const id = `${face.family}/${face.weight}/${face.style}`
@@ -159,9 +178,7 @@ export const fonts = Effect.fn("Assets.fonts")(function* ({ fonts: declared, def
   return { fonts: measured, files: files.map(({ key, face, path, bytes }): FontFile => ({ key, face, path, bytes })) }
 })
 
-const Probe = Schema.Struct({
-  format: Schema.Struct({ duration: Schema.FiniteFromString }),
-})
+const Probe = Schema.Struct({ format: Schema.Struct({ duration: Schema.FiniteFromString }) })
 const decodeProbe = Schema.decodeUnknownEffect(Schema.fromJsonString(Probe))
 
 const clip = Effect.fnUntraced(function* (id: AssetId, file: string, { fps, width: maxWidth }: VideoFormat) {
@@ -169,27 +186,52 @@ const clip = Effect.fnUntraced(function* (id: AssetId, file: string, { fps, widt
   const path = yield* Path.Path
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
   const failed = (message: string) => (cause: unknown) => new VideoError({ message, asset: id, cause })
-  const probed = yield* spawner.string(ChildProcess.make("ffprobe", [
-    "-v", "error", "-show_entries", "format=duration", "-of", "json", file,
-  ])).pipe(
-    Effect.mapError(failed(`Cannot run ffprobe on video "${id}". Install FFmpeg and make it available on PATH.`)),
-    Effect.flatMap((json) => decodeProbe(json)),
-    Effect.mapError((cause) => cause instanceof VideoError ? cause : failed(`Cannot read the length of video "${id}": ${file}`)(cause)),
-  )
+  const probed = yield* spawner
+    .string(ChildProcess.make("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "json", file]))
+    .pipe(
+      Effect.mapError(failed(`Cannot run ffprobe on video "${id}". Install FFmpeg and make it available on PATH.`)),
+      Effect.flatMap((json) => decodeProbe(json)),
+      Effect.mapError((cause) =>
+        cause instanceof VideoError ? cause : failed(`Cannot read the length of video "${id}": ${file}`)(cause),
+      ),
+    )
   const seconds = probed.format.duration
   const frames = Math.max(1, Math.round(seconds * fps))
   const directory = yield* fs.makeTempDirectoryScoped({ prefix: `corte-video-${id}-` })
   // Decoded once, on first use, into the scope's directory; frames outside a render's range are free.
-  const extract = yield* Effect.cached(spawner.exitCode(ChildProcess.make("ffmpeg", [
-    "-v", "error", "-nostdin", "-y", "-i", file,
-    "-vf", `fps=${fps},scale='min(${maxWidth},iw)':-2`, "-q:v", "3", "-start_number", "0",
-    path.join(directory, "%06d.jpg"),
-  ])).pipe(
-    Effect.mapError(failed(`Cannot decode video "${id}" with FFmpeg`)),
-    Effect.flatMap((code) => code === 0 ? Effect.void : Effect.fail(new VideoError({
-      message: `FFmpeg exited with code ${code} decoding video "${id}": ${file}`, asset: id,
-    }))),
-  ))
+  const extract = yield* Effect.cached(
+    spawner
+      .exitCode(
+        ChildProcess.make("ffmpeg", [
+          "-v",
+          "error",
+          "-nostdin",
+          "-y",
+          "-i",
+          file,
+          "-vf",
+          `fps=${fps},scale='min(${maxWidth},iw)':-2`,
+          "-q:v",
+          "3",
+          "-start_number",
+          "0",
+          path.join(directory, "%06d.jpg"),
+        ]),
+      )
+      .pipe(
+        Effect.mapError(failed(`Cannot decode video "${id}" with FFmpeg`)),
+        Effect.flatMap((code) =>
+          code === 0
+            ? Effect.void
+            : Effect.fail(
+                new VideoError({
+                  message: `FFmpeg exited with code ${code} decoding video "${id}": ${file}`,
+                  asset: id,
+                }),
+              ),
+        ),
+      ),
+  )
   const read = (index: number) => fs.readFile(path.join(directory, `${String(index).padStart(6, "0")}.jpg`))
   const frameAt = Effect.fnUntraced(function* (time: number) {
     yield* extract
@@ -216,33 +258,57 @@ export const load = Effect.fn("Assets.load")(function* <R = never>(options: Opti
   const { fonts: measured, files } = yield* fonts(options)
   const images = new Map<AssetId, Image>()
   for (const [name, source] of Object.entries(options.images ?? {})) {
-    const id = yield* decodeAssetId(name).pipe(Effect.mapError((cause) =>
-      new ImageError({ message: `Image id "${name}" may only use letters, digits, "_" and "-"`, cause })))
+    const id = yield* decodeAssetId(name).pipe(
+      Effect.mapError(
+        (cause) => new ImageError({ message: `Image id "${name}" may only use letters, digits, "_" and "-"`, cause }),
+      ),
+    )
     const bytes = yield* pathOf(source).pipe(
       Effect.flatMap((file) => fs.readFile(file)),
       Effect.mapError((cause) => new ImageError({ message: `Cannot read image "${id}": ${source}`, cause })),
     )
     const type = imageType(bytes)
-    if (type === undefined) return yield* new ImageError({ message: `Image "${id}" must be a PNG, JPEG, WebP or GIF: ${source}` })
+    if (type === undefined) {
+      return yield* new ImageError({ message: `Image "${id}" must be a PNG, JPEG, WebP or GIF: ${source}` })
+    }
     images.set(id, { id, type, bytes })
   }
   const videos = new Map<AssetId, Clip>()
   for (const [name, source] of Object.entries(options.videos ?? {})) {
-    const id = yield* decodeAssetId(name).pipe(Effect.mapError((cause) =>
-      new VideoError({ message: `Video id "${name}" may only use letters, digits, "_" and "-"`, asset: name, cause })))
+    const id = yield* decodeAssetId(name).pipe(
+      Effect.mapError(
+        (cause) =>
+          new VideoError({
+            message: `Video id "${name}" may only use letters, digits, "_" and "-"`,
+            asset: name,
+            cause,
+          }),
+      ),
+    )
     if (images.has(id)) return yield* new VideoError({ message: `"${id}" names both an image and a video`, asset: id })
-    const file = yield* pathOf(source).pipe(Effect.mapError((cause) =>
-      new VideoError({ message: `Invalid path for video "${id}": ${source}`, asset: id, cause })))
-    const info = yield* fs.stat(file).pipe(Effect.mapError((cause) =>
-      new VideoError({ message: `Cannot open video "${id}": ${file}`, asset: id, cause })))
-    if (info.type !== "File") return yield* new VideoError({ message: `Video "${id}" is not a regular file: ${file}`, asset: id })
+    const file = yield* pathOf(source).pipe(
+      Effect.mapError(
+        (cause) => new VideoError({ message: `Invalid path for video "${id}": ${source}`, asset: id, cause }),
+      ),
+    )
+    const info = yield* fs
+      .stat(file)
+      .pipe(
+        Effect.mapError((cause) => new VideoError({ message: `Cannot open video "${id}": ${file}`, asset: id, cause })),
+      )
+    if (info.type !== "File") {
+      return yield* new VideoError({ message: `Video "${id}" is not a regular file: ${file}`, asset: id })
+    }
     videos.set(id, yield* clip(id, file, format))
   }
   // Each source gets ready once: a 3D source reads its models here.
   const sources = new Map<string, Pixels.Drawer>()
   for (const source of options.sources ?? []) {
     if (sources.has(source.name)) {
-      return yield* new Pixels.SourceFailed({ source: source.name, message: `Two sources of pixels are both named "${source.name}"` })
+      return yield* new Pixels.SourceFailed({
+        source: source.name,
+        message: `Two sources of pixels are both named "${source.name}"`,
+      })
     }
     sources.set(source.name, yield* source.prepare)
   }
@@ -251,7 +317,8 @@ export const load = Effect.fn("Assets.load")(function* <R = never>(options: Opti
 })
 
 /** Loads assets as the `Assets` service, for the life of the layer. */
-export const layer = <R = never>(options: Options<R>, format: VideoFormat) => Layer.effect(Assets, load(options, format))
+export const layer = <R = never>(options: Options<R>, format: VideoFormat) =>
+  Layer.effect(Assets, load(options, format))
 
 export type LoadError = FontError | ImageError | VideoError | Pixels.SourceFailed
 export type LoadRequirements = FileSystem.FileSystem | Path.Path | ChildProcessSpawner.ChildProcessSpawner | Scope.Scope

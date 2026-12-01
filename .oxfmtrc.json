@@ -1,0 +1,17 @@
+{
+  "$schema": "./node_modules/oxfmt/configuration_schema.json",
+  "semi": false,
+  "printWidth": 120,
+  "objectWrap": "collapse",
+  "ignorePatterns": [
+    "**/node_modules/**",
+    "**/dist/**",
+    "out/**",
+    "apps/docs/src/generated/**",
+    "packages/space-native/target/**",
+    "**/*.md",
+    ".agents/**",
+    ".claude/**",
+    "bun.lock"
+  ]
+}

@@ -1,4 +1,6 @@
-import { Context, type Effect, Schema } from "effect"
+import * as Context from "effect/Context"
+import type * as Effect from "effect/Effect"
+import * as Schema from "effect/Schema"
 
 /** A line for a voice to say. `model`, `voice`, `language` and `speed` mean what the synthesizer says they mean. */
 export const Line = Schema.Struct({
@@ -19,15 +21,18 @@ export class SpeechError extends Schema.TaggedError<SpeechError>()("SpeechError"
  * Says lines out loud: local models, a cloud service, or a fake in a test. `Speech.layer` runs the
  * models `corte install speech` downloads, on this machine.
  */
-export class Synthesizer extends Context.Service<Synthesizer, {
-  /**
-   * Names what says a line: the engine, model, voice and settings. It keys the cache, so a new
-   * model or setting means a new take.
-   */
-  readonly id: (line: Line) => string
-  /** Says the lines in order, each as a mono WAV. */
-  readonly speak: (lines: ReadonlyArray<Line>) => Effect.Effect<ReadonlyArray<Uint8Array>, SpeechError>
-}>()("corte/Speech/Synthesizer") {}
+export class Synthesizer extends Context.Service<
+  Synthesizer,
+  {
+    /**
+     * Names what says a line: the engine, model, voice and settings. It keys the cache, so a new
+     * model or setting means a new take.
+     */
+    readonly id: (line: Line) => string
+    /** Says the lines in order, each as a mono WAV. */
+    readonly speak: (lines: ReadonlyArray<Line>) => Effect.Effect<ReadonlyArray<Uint8Array>, SpeechError>
+  }
+>()("corte/Speech/Synthesizer") {}
 
 /** A sound to write down: one channel of samples, and its language when it's known. */
 export interface Sound {
@@ -41,7 +46,10 @@ export interface Sound {
  * Hears speech and writes it down: a local model, a cloud service, or a fake in a test.
  * `Speech.hearing` runs the model `corte install hearing` downloads, on this machine.
  */
-export class Transcriber extends Context.Service<Transcriber, {
-  /** What each sound says, in order. */
-  readonly transcribe: (sounds: ReadonlyArray<Sound>) => Effect.Effect<ReadonlyArray<string>, SpeechError>
-}>()("corte/Speech/Transcriber") {}
+export class Transcriber extends Context.Service<
+  Transcriber,
+  {
+    /** What each sound says, in order. */
+    readonly transcribe: (sounds: ReadonlyArray<Sound>) => Effect.Effect<ReadonlyArray<string>, SpeechError>
+  }
+>()("corte/Speech/Transcriber") {}

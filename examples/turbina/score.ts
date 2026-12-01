@@ -1,5 +1,6 @@
 // Turbina's timeline, in frames at 30 fps: every shot, and the tempo the music keeps in each. The
 // picture and the soundtrack both read it, so a cut and the beat it lands on never drift apart.
+import { Record } from "effect"
 
 export const fps = 30
 export const width = 1920
@@ -28,12 +29,11 @@ export type ShotName = keyof typeof lengths
 /** Each shot, by name, and the frames it spans in the film. */
 export const shots = (() => {
   let at = 0
-  const out = {} as Record<ShotName, { readonly from: number; readonly to: number }>
-  for (const name of Object.keys(lengths) as Array<ShotName>) {
-    out[name] = { from: at, to: at + lengths[name] }
-    at += lengths[name]
-  }
-  return out
+  return Record.map(lengths, (length) => {
+    const span = { from: at, to: at + length }
+    at += length
+    return span
+  })
 })()
 
 export const total = shots.fin.to

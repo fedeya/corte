@@ -1,15 +1,8 @@
-import { type Spec } from "corte/Composition"
+import type { Spec } from "corte/Composition"
 import { Video, VideoUI } from "corte"
 import { assets } from "../hello-video/settings.ts"
 
-export const cut = {
-  hop: 72,
-  bigger: 156,
-  boss: 240,
-  smaller: 360,
-  export: 420,
-  release: 510,
-}
+export const cut = { hop: 72, bigger: 156, boss: 240, smaller: 360, export: 420, release: 510 }
 
 export const video = { width: 1080, height: 1080, fps: 30, durationInFrames: 600 } satisfies Spec
 
@@ -37,16 +30,17 @@ const Trailer = Video.view({
       h.rect.geometry({ x, y, width, height, radius }).style({ fill })
     const text = (value: string, x: number, y: number, fontSize: number, fill = ink) =>
       h.label.geometry({ x, y }).style({ fontSize, fill, opacity: 1 }).children(value)
-    const grid = (color: string) => Array.from({ length: 96 }, (_, i) =>
-      rect(90 + i % 12 * 81, 301 + Math.floor(i / 12) * 67, 3, 3, color))
+    const grid = (color: string) =>
+      Array.from({ length: 96 }, (_, i) => rect(90 + (i % 12) * 81, 301 + Math.floor(i / 12) * 67, 3, 3, color))
 
-    const chrome = () => h.group(
-      text("corte", 48, 60, 31),
-      rect(278, 40, 4, 22, ink),
-      text("THE LAUNCH TRAILER", 298, 60, 24),
-      text("1080 × 1080", 860, 59, 25),
-      rect(48, 80, 984, 2, ink),
-    )
+    const chrome = () =>
+      h.group(
+        text("corte", 48, 60, 31),
+        rect(278, 40, 4, 22, ink),
+        text("THE LAUNCH TRAILER", 298, 60, 24),
+        text("1080 × 1080", 860, 59, 25),
+        rect(48, 80, 984, 2, ink),
+      )
 
     const arena = () => {
       const lastNote = frame >= cut.smaller
@@ -71,10 +65,13 @@ const Trailer = Video.view({
       const titleY = 751 - titleHeight - jump
       const labelX = titleX + (titleWidth - titleSize * 7.65) / 2
 
-      const note = lastNote ? "Perfect. Can you make it smaller?"
-        : frame >= cut.bigger + 48 ? "A little more."
-        : frame >= cut.hop + 42 ? "More."
-        : "Can you make the title pop?"
+      const note = lastNote
+        ? "Perfect. Can you make it smaller?"
+        : frame >= cut.bigger + 48
+          ? "A little more."
+          : frame >= cut.hop + 42
+            ? "More."
+            : "Can you make the title pop?"
       const noteNumber = lastNote ? 4 : frame >= cut.bigger + 48 ? 3 : frame >= cut.hop + 42 ? 2 : 1
       const field = isBoss ? "#57335F" : blue
       const accent = isBoss ? pink : lime
@@ -82,10 +79,10 @@ const Trailer = Video.view({
       const particles = Array.from({ length: isBoss ? 36 : pop === 8 ? 17 : 5 }, (_, i) => {
         const t = clamp(landingAge / (isBoss ? 30 : 19))
         const direction = i % 2 === 0 ? 1 : -1
-        const distance = 58 + (i * 71 % 374) * t
+        const distance = 58 + ((i * 71) % 374) * t
         const x = 540 + direction * distance
-        const y = 746 - 4 * t * (1 - t) * (45 + i * 23 % 177)
-        const side = (6 + i % 5 * 3) * (1 - t)
+        const y = 746 - 4 * t * (1 - t) * (45 + ((i * 23) % 177))
+        const side = (6 + (i % 5) * 3) * (1 - t)
         return rect(x, y, side, side, i % 3 === 0 ? peach : lime)
       })
 
@@ -100,20 +97,25 @@ const Trailer = Video.view({
         text(isBoss ? "BOSS FIGHT" : "TITLE PREVIEW", 84, 328, 24),
         rect(813, 299, 194, 43, "#161427", 6),
         text(isBoss ? "TITLE HP" : `TAKE ${format(pop === 0 ? 0 : pop === 1 ? 1 : 2)}`, 825, 328, 23, white),
-        ...(isBoss ? Array.from({ length: 8 }, (_, i) =>
-          rect(925 + i * 8, 315, 6, 10, i >= Math.floor(landing * 3) ? coral : gray)) : []),
+        ...(isBoss
+          ? Array.from({ length: 8 }, (_, i) =>
+              rect(925 + i * 8, 315, 6, 10, i >= Math.floor(landing * 3) ? coral : gray),
+            )
+          : []),
         rect(91, 751, 898, 4, "#8880A8"),
         rect(titleX + jump * 0.18, 758, titleWidth - jump * 0.36, 19, "#15142B", 10),
         ...(landingAge > 0 && pop > 0 ? particles : []),
         rect(titleX + 13, titleY + 13, titleWidth, titleHeight, "#130F25", 12),
         rect(titleX, titleY, titleWidth, titleHeight, isBoss ? coral : gold, 12),
         rect(titleX + 13, titleY + 13, titleWidth - 26, 5, isBoss ? peach : white),
-        ...(isBoss && bossEntrance > 0.66 ? [
-          rect(titleX + titleWidth * 0.42, titleY + 32, 34, 23, ink),
-          rect(titleX + titleWidth * 0.54, titleY + 32, 34, 23, ink),
-          rect(titleX + titleWidth * 0.42 + 13, titleY + 35, 9, 9, white),
-          rect(titleX + titleWidth * 0.54 + 13, titleY + 35, 9, 9, white),
-        ] : []),
+        ...(isBoss && bossEntrance > 0.66
+          ? [
+              rect(titleX + titleWidth * 0.42, titleY + 32, 34, 23, ink),
+              rect(titleX + titleWidth * 0.54, titleY + 32, 34, 23, ink),
+              rect(titleX + titleWidth * 0.42 + 13, titleY + 35, 9, 9, white),
+              rect(titleX + titleWidth * 0.54 + 13, titleY + 35, 9, 9, white),
+            ]
+          : []),
         text("HELLO, WORLD.", labelX, titleY + titleHeight * (isBoss ? 0.78 : 0.65), titleSize),
         rect(48, 850, 984, 162, ink, 16),
         text("TRAILER.TS", 73, 891, 23, "#BEB4CB"),
@@ -127,40 +129,49 @@ const Trailer = Video.view({
     const exportShot = () => {
       const age = frame - cut.export
       const done = age >= 54
-      const lines = [
-        "$ corte render \\",
-        "examples/launch/MakeItPop.ts \\",
-        "--output out/launch.mp4",
-      ]
+      const lines = ["$ corte render \\", "examples/launch/MakeItPop.ts \\", "--output out/launch.mp4"]
       return h.group(
         rect(48, 116, 984, 607, ink, 20),
         rect(49, 119, 983, 84, lime, 16),
         text("RENDER TERMINAL", 78, 171, 29),
         text(done ? "COMPLETE" : "RUNNING", done ? 825 : 848, 170, 26),
-        ...lines.map((line, i) => text(line.slice(0, Math.max(0, age - i * 7) * 3),
-          i === 0 ? 87 : 114, 294 + i * 82, i === 0 ? 51 : 46, i === 0 ? lime : white)),
+        ...lines.map((line, i) =>
+          text(
+            line.slice(0, Math.max(0, age - i * 7) * 3),
+            i === 0 ? 87 : 114,
+            294 + i * 82,
+            i === 0 ? 51 : 46,
+            i === 0 ? lime : white,
+          ),
+        ),
         rect(88, 593, 900, 14, "#493F56", 7),
         rect(88, 593, 900 * clamp(age / 54), 14, lime, 7),
         text(done ? "Wrote out/launch.mp4" : "Encoding the picture…", 90, 664, 30, white),
         rect(48, 757, 984, 254, done ? gold : blue, 20),
         text(done ? "EXPORT COMPLETE" : "TypeScript → MP4", 88, 886, 83, done ? ink : white),
-        text(done ? "Your title has been released into the wild." : "The footage is the demo.",
-          92, 951, 33, done ? ink : white),
+        text(
+          done ? "Your title has been released into the wild." : "The footage is the demo.",
+          92,
+          951,
+          33,
+          done ? ink : white,
+        ),
       )
     }
 
-    const release = () => h.group(
-      rect(48, 118, 984, 895, ink, 20),
-      rect(83, 158, 250, 56, lime, 6),
-      text("LAUNCH BUILD", 100, 197, 26),
-      text("corte", 79, 401, 123, white),
-      rect(86, 454, 901, 2, "#9B8FA3"),
-      text("TypeScript in.", 81, 575, 98, white),
-      text("MP4 out.", 82, 686, 98, lime),
-      text("Make videos with TypeScript and Effect UI.", 86, 781, 38, white),
-      rect(88, 875, 898, 99, gold, 10),
-      text("This trailer was made with it.", 111, 938, 41),
-    )
+    const release = () =>
+      h.group(
+        rect(48, 118, 984, 895, ink, 20),
+        rect(83, 158, 250, 56, lime, 6),
+        text("LAUNCH BUILD", 100, 197, 26),
+        text("corte", 79, 401, 123, white),
+        rect(86, 454, 901, 2, "#9B8FA3"),
+        text("TypeScript in.", 81, 575, 98, white),
+        text("MP4 out.", 82, 686, 98, lime),
+        text("Make videos with TypeScript and Effect UI.", 86, 781, 38, white),
+        rect(88, 875, 898, 99, gold, 10),
+        text("This trailer was made with it.", 111, 938, 41),
+      )
 
     return h.group(
       rect(0, 0, video.width, video.height, paper),
@@ -170,8 +181,4 @@ const Trailer = Video.view({
   },
 })
 
-export default VideoUI.composition({
-  video,
-  assets,
-  component: Trailer,
-})
+export default VideoUI.composition({ video, assets, component: Trailer })

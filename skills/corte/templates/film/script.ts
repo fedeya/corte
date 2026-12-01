@@ -12,9 +12,7 @@ import type { ShotName } from "./timeline.ts"
 type Clip = Sound.Clip
 
 /** Who speaks, with which voice. Cast them for this film: these are only so the template runs. */
-const cast = {
-  NARRATOR: { model: "kokoro", voice: "bm_george", speed: 0.95 },
-} as const
+const cast = { NARRATOR: { model: "kokoro", voice: "bm_george", speed: 0.95 } } as const
 
 interface Line {
   readonly id: string
@@ -30,9 +28,7 @@ const say = (who: keyof typeof cast, text: string, line: Line): Clip =>
   Speech.say(text, { ...cast[who], speaker: who, ...line })
 
 /** Moments each shot declares by name, in its own frames: cues with no sound of their own. */
-export const moments: Partial<Readonly<Record<ShotName, Readonly<Record<string, number>>>>> = {
-  hook: { punch: 0 },
-}
+export const moments: Partial<Readonly<Record<ShotName, Readonly<Record<string, number>>>>> = { hook: { punch: 0 } }
 
 export const clips: Readonly<Record<ShotName, ReadonlyArray<Clip>>> = {
   hook: [

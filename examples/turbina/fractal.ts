@@ -6,7 +6,7 @@ import { Fractal } from "./shaders.ts"
 // Inside her own spots: the Mandelbrot set, from all of it down into the seahorse valley, a
 // million times closer in eight seconds, its bands turning with the beat.
 
-const target = { x: -0.743643887037158704752191506114774, y: 0.131825904205311970493132056385139 }
+const target = { x: -0.7436438870371587, y: 0.13182590420531198 }
 const start = { x: -0.62, y: 0, height: 2.7 }
 const end = 2.7e-6
 
@@ -22,12 +22,8 @@ export const FractalView = (h: Video.H, frame: number, resolution = 1) => {
   const y = target.y + (start.y - target.y) * share
   const iterations = 90 + 75 * Math.log10(start.height / height)
   return h.group(
-    h.pixels.source(Fractal.with({
-      x, y, height,
-      phase: global / 24 + 0.25 * beat.index,
-      iterations,
-      angle: frame / 90,
-    }))
+    h.pixels
+      .source(Fractal.with({ x, y, height, phase: global / 24 + 0.25 * beat.index, iterations, angle: frame / 90 }))
       .geometry(frameBox)
       .style({ resolution }),
     h.rect.geometry(frameBox).style({ fill: "#FFFFFF", opacity: 0.18 * kick }),

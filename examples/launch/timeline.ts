@@ -10,12 +10,7 @@ export const cut = {
   end: 32 * framesPerBeat,
 }
 
-export const video = {
-  width: 1080,
-  height: 1080,
-  fps: 30,
-  durationInFrames: cut.end,
-} satisfies Spec
+export const video = { width: 1080, height: 1080, fps: 30, durationInFrames: cut.end } satisfies Spec
 
 export const seconds = (frame: number) => frame / video.fps
 

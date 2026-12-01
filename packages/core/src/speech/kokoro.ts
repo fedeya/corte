@@ -1,4 +1,8 @@
-import { Effect, FileSystem, Path, Schema } from "effect"
+import * as Effect from "effect/Effect"
+import * as FileSystem from "effect/FileSystem"
+import * as Path from "effect/Path"
+import * as Schema from "effect/Schema"
+import * as Struct from "effect/Struct"
 import * as English from "./english.ts"
 import * as Model from "./model.ts"
 import { SpeechError } from "./synthesizer.ts"
@@ -11,8 +15,16 @@ const repository = "onnx-community/Kokoro-82M-v1.0-ONNX"
 const revision = "1939ad2a8e416c0acfeecc08a694d14ef25f2231"
 
 const files = {
-  model: { path: "onnx/model.onnx", size: 325_532_232, sha256: "8fbea51ea711f2af382e88c833d9e288c6dc82ce5e98421ea61c058ce21a34cb" },
-  tokenizer: { path: "tokenizer.json", size: 3_497, sha256: "77a02c8e164413299b4b4c403b14f8e0e1c1b727db4d46a09d6327b861060a34" },
+  model: {
+    path: "onnx/model.onnx",
+    size: 325_532_232,
+    sha256: "8fbea51ea711f2af382e88c833d9e288c6dc82ce5e98421ea61c058ce21a34cb",
+  },
+  tokenizer: {
+    path: "tokenizer.json",
+    size: 3497,
+    sha256: "77a02c8e164413299b4b4c403b14f8e0e1c1b727db4d46a09d6327b861060a34",
+  },
 } as const
 
 // Every voice is 510 styles of 256 floats, one for each length of line in phonemes.
@@ -49,20 +61,24 @@ const voiceFiles = {
 
 /** Kokoro's English voices: `af_`/`am_` American women and men, `bf_`/`bm_` British. */
 export type Voice = keyof typeof voiceFiles
-export const voices = Object.keys(voiceFiles) as ReadonlyArray<Voice>
+export const voices: ReadonlyArray<Voice> = Struct.keys(voiceFiles)
 
-const Tokenizer = Schema.fromJsonString(Schema.Struct({
-  model: Schema.Struct({ vocab: Schema.Record(Schema.String, Schema.Int) }),
-}))
+const Tokenizer = Schema.fromJsonString(
+  Schema.Struct({ model: Schema.Struct({ vocab: Schema.Record(Schema.String, Schema.Int) }) }),
+)
 
 // Kokoro's own touches on espeak-ng's reading, from kokoro-js.
 const retouch = (phonemes: string, accent: "en-us" | "en-gb") => {
   const touched = phonemes
-    .replace(/kəkˈoːɹoʊ/g, "kˈoʊkəɹoʊ").replace(/kəkˈɔːɹəʊ/g, "kˈəʊkəɹəʊ")
-    .replace(/ʲ/g, "j").replace(/r/g, "ɹ").replace(/x/g, "k").replace(/ɬ/g, "l")
-    .replace(/(?<=[a-zɹː])(?=hˈʌndɹɪd)/g, " ")
-    .replace(/ z(?=[;:,.!?¡¿—…"«»“” ]|$)/g, "z")
-  return (accent === "en-us" ? touched.replace(/(?<=nˈaɪn)ti(?!ː)/g, "di") : touched).trim()
+    .replaceAll("kəkˈoːɹoʊ", "kˈoʊkəɹoʊ")
+    .replaceAll("kəkˈɔːɹəʊ", "kˈəʊkəɹəʊ")
+    .replaceAll("ʲ", "j")
+    .replaceAll("r", "ɹ")
+    .replaceAll("x", "k")
+    .replaceAll("ɬ", "l")
+    .replaceAll(/(?<=[a-zɹː])(?=hˈʌndɹɪd)/g, " ")
+    .replaceAll(/ z(?=[;:,.!?¡¿—…"«»“” ]|$)/g, "z")
+  return (accent === "en-us" ? touched.replaceAll(/(?<=nˈaɪn)ti(?!ː)/g, "di") : touched).trim()
 }
 
 const sampleRate = 24_000
@@ -72,38 +88,63 @@ const speak = Effect.fnUntraced(function* (directory: string, takes: ReadonlyArr
   const fs = yield* FileSystem.FileSystem
   const path = yield* Path.Path
   const local = (file: string) => path.join(directory, file)
-  const tokenizer = yield* fs.readFileString(local(files.tokenizer.path)).pipe(
-    Effect.flatMap(Schema.decodeUnknownEffect(Tokenizer)),
-    Effect.mapError(Model.failed("Kokoro's tokenizer.json is not what corte expects")),
-  )
+  const tokenizer = yield* fs
+    .readFileString(local(files.tokenizer.path))
+    .pipe(
+      Effect.flatMap(Schema.decodeUnknownEffect(Tokenizer)),
+      Effect.mapError(Model.failed("Kokoro's tokenizer.json is not what corte expects")),
+    )
   const vocab = new Map(Object.entries(tokenizer.model.vocab))
   const ort = yield* Model.runtime
   const session = yield* Model.session(ort, local(files.model.path))
   const styles = new Map<string, Float32Array>()
   for (const voice of new Set(takes.map((take) => take.voice))) {
-    const bytes = yield* fs.readFile(local(`voices/${voice}.bin`)).pipe(Effect.mapError(Model.failed(`Cannot read Kokoro's voice ${voice}`)))
+    const bytes = yield* fs
+      .readFile(local(`voices/${voice}.bin`))
+      .pipe(Effect.mapError(Model.failed(`Cannot read Kokoro's voice ${voice}`)))
     styles.set(voice, Model.floats(bytes))
   }
 
-  const say = Effect.fnUntraced(function* (text: string, style: Float32Array, accent: "en-us" | "en-gb", speed: number) {
+  const say = Effect.fnUntraced(function* (
+    text: string,
+    style: Float32Array,
+    accent: "en-us" | "en-gb",
+    speed: number,
+  ) {
     const phonemes = retouch(yield* English.phonemes(text, accent), accent)
     // Padded at both ends; Kokoro reads at most 510 phonemes at once.
-    const ids = [0, ...Array.from(phonemes).flatMap((symbol) => vocab.get(symbol) ?? []).slice(0, 510), 0]
+    const ids = [
+      0,
+      ...Array.from(phonemes)
+        .flatMap((symbol) => vocab.get(symbol) ?? [])
+        .slice(0, 510),
+      0,
+    ]
     const offset = styleSize * Math.min(Math.max(ids.length - 2, 0), 509)
-    return yield* Model.run("Kokoro", session, {
-      input_ids: new ort.Tensor("int64", BigInt64Array.from(ids, BigInt), [1, ids.length]),
-      style: new ort.Tensor("float32", style.slice(offset, offset + styleSize), [1, styleSize]),
-      speed: new ort.Tensor("float32", new Float32Array([speed]), [1]),
-    }, "waveform")
+    return yield* Model.run(
+      "Kokoro",
+      session,
+      {
+        input_ids: new ort.Tensor("int64", BigInt64Array.from(ids, BigInt), [1, ids.length]),
+        style: new ort.Tensor("float32", style.slice(offset, offset + styleSize), [1, styleSize]),
+        speed: new ort.Tensor("float32", new Float32Array([speed]), [1]),
+      },
+      "waveform",
+    )
   })
 
-  return yield* Effect.forEach(takes, Effect.fnUntraced(function* (take) {
-    const style = styles.get(take.voice)
-    if (style === undefined) return yield* new SpeechError({ message: `Kokoro's voice ${take.voice} did not load` })
-    const accent = take.voice.startsWith("b") ? "en-gb" : "en-us"
-    const parts = yield* Effect.forEach(Model.chunks(English.normalize(take.text), 300), (part) => say(part, style, accent, take.speed ?? 1))
-    return Model.wav(Model.join(parts, sampleRate, 0.2), sampleRate)
-  }))
+  return yield* Effect.forEach(
+    takes,
+    Effect.fnUntraced(function* (take) {
+      const style = styles.get(take.voice)
+      if (style === undefined) return yield* new SpeechError({ message: `Kokoro's voice ${take.voice} did not load` })
+      const accent = take.voice.startsWith("b") ? "en-gb" : "en-us"
+      const parts = yield* Effect.forEach(Model.chunks(English.normalize(take.text), 300), (part) =>
+        say(part, style, accent, take.speed ?? 1),
+      )
+      return Model.wav(Model.join(parts, sampleRate, 0.2), sampleRate)
+    }),
+  )
 })
 
 export const model: Model.Model = {
@@ -113,7 +154,10 @@ export const model: Model.Model = {
   license: "Apache-2.0",
   repository,
   revision,
-  files: [...Object.values(files), ...voices.map((voice) => ({ path: `voices/${voice}.bin`, size: 522_240, sha256: voiceFiles[voice] }))],
+  files: [
+    ...Object.values(files),
+    ...voices.map((voice) => ({ path: `voices/${voice}.bin`, size: 522_240, sha256: voiceFiles[voice] })),
+  ],
   packages: ["onnxruntime-node", "phonemizer"],
   voices,
   languages: ["en"],

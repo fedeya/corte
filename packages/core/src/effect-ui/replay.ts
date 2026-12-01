@@ -1,5 +1,6 @@
-import type { Component } from "@effect/ui"
-import { Effect, Schema } from "effect"
+import type * as Component from "@effect/ui/Component"
+import * as Effect from "effect/Effect"
+import * as Schema from "effect/Schema"
 
 interface TimedMessage<Frame, Msg> {
   readonly frame: Frame
@@ -31,27 +32,33 @@ export class ReplayError extends Schema.TaggedError<ReplayError>()("ReplayError"
 }
 
 // What a replayed `update` reads as `$.reads`: nothing. Reading any of it stops the replay.
-class ReadInReplay {}
-const noReads: Component.SharedRecord = new Proxy({}, {
-  get: (_, key) => {
-    if (typeof key === "symbol") return undefined
-    throw new ReadInReplay()
+class ReadInReplay extends Schema.TaggedError<ReadInReplay>()("ReadInReplay", {}) {}
+const noReads: Component.SharedRecord = new Proxy(
+  {},
+  {
+    get: (_, key) => {
+      if (typeof key === "symbol") return undefined
+      throw new ReadInReplay()
+    },
   },
-})
+)
 
 const replayed = <Model>(frame: number, update: () => Outcome<Model>) =>
-  Effect.try({ try: update, catch: (cause) => cause }).pipe(
-    Effect.catch((cause) => cause instanceof ReadInReplay
-      ? Effect.fail(new ReplayError({ frame, issued: "reads" }))
-      : Effect.die(cause)),
+  Effect.sync(update).pipe(
+    Effect.catchDefect((defect) =>
+      Schema.is(ReadInReplay)(defect) ? Effect.fail(new ReplayError({ frame, issued: "reads" })) : Effect.die(defect),
+    ),
     Effect.flatMap((outcome) => check(frame, outcome)),
   )
 
 const check = <Model>(frame: number, outcome: Outcome<Model>) =>
-  (outcome.commands?.length ?? 0) > 0 ? Effect.fail(new ReplayError({ frame, issued: "Commands" }))
-  : (outcome.emitted?.length ?? 0) > 0 ? Effect.fail(new ReplayError({ frame, issued: "events" }))
-  : (outcome.sends?.length ?? 0) > 0 ? Effect.fail(new ReplayError({ frame, issued: "sends" }))
-  : Effect.succeed(outcome.model)
+  (outcome.commands?.length ?? 0) > 0
+    ? Effect.fail(new ReplayError({ frame, issued: "Commands" }))
+    : (outcome.emitted?.length ?? 0) > 0
+      ? Effect.fail(new ReplayError({ frame, issued: "events" }))
+      : (outcome.sends?.length ?? 0) > 0
+        ? Effect.fail(new ReplayError({ frame, issued: "sends" }))
+        : Effect.succeed(outcome.model)
 
 /**
  * The Model at any frame: `init`, then every recorded message up to that frame, in the order they
@@ -61,11 +68,19 @@ const check = <Model>(frame: number, outcome: Outcome<Model>) =>
  * replayed `update` changes the Model from its message alone: one that reads `$.reads` fails it.
  */
 export const prepare = <Frame extends number, Props, Model, Msg>({
-  component, initialProps, events,
+  component,
+  initialProps,
+  events,
 }: {
   readonly component: {
     readonly init: (props: Props) => Outcome<Model>
-    readonly update: (model: Model, message: Msg, props: Props, queries?: undefined, shared?: Component.SharedRecord) => Outcome<Model>
+    readonly update: (
+      model: Model,
+      message: Msg,
+      props: Props,
+      queries?: undefined,
+      shared?: Component.SharedRecord,
+    ) => Outcome<Model>
   }
   readonly initialProps: Props
   readonly events: ReadonlyArray<TimedMessage<Frame, Msg>>

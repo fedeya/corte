@@ -3,7 +3,7 @@
 
 const signature = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]
 // Deflate's stored blocks hold at most this many bytes each.
-const storedBlock = 0xffff
+const storedBlock = 0xff_ff
 
 // CRC-32 eight bytes at a time ("slicing by 8"): table k advances the CRC by a byte followed by
 // k zero bytes, so eight lookups replace eight rounds. A layer's pixels are megabytes a frame.
@@ -12,7 +12,7 @@ const [t0, t1, t2, t3, t4, t5, t6, t7] = (() => {
   const [first = new Uint32Array(256)] = tables
   for (let n = 0; n < 256; n++) {
     let c = n
-    for (let bit = 0; bit < 8; bit++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1
+    for (let bit = 0; bit < 8; bit++) c = c & 1 ? 0xed_b8_83_20 ^ (c >>> 1) : c >>> 1
     first[n] = c >>> 0
   }
   for (let n = 0; n < 256; n++) {
@@ -27,17 +27,24 @@ const [t0, t1, t2, t3, t4, t5, t6, t7] = (() => {
 const tableAt = (table: Uint32Array | undefined, index: number) => table?.[index] ?? 0
 
 const crc32 = (bytes: Uint8Array, start: number, end: number): number => {
-  let c = 0xffffffff
+  let c = 0xff_ff_ff_ff
   let index = start
   const byte = (at: number) => bytes[at] ?? 0
   for (; index + 8 <= end; index += 8) {
     const low = (c ^ (byte(index) | (byte(index + 1) << 8) | (byte(index + 2) << 16) | (byte(index + 3) << 24))) >>> 0
     const high = (byte(index + 4) | (byte(index + 5) << 8) | (byte(index + 6) << 16) | (byte(index + 7) << 24)) >>> 0
-    c = tableAt(t7, low & 0xff) ^ tableAt(t6, (low >>> 8) & 0xff) ^ tableAt(t5, (low >>> 16) & 0xff) ^ tableAt(t4, low >>> 24) ^
-      tableAt(t3, high & 0xff) ^ tableAt(t2, (high >>> 8) & 0xff) ^ tableAt(t1, (high >>> 16) & 0xff) ^ tableAt(t0, high >>> 24)
+    c =
+      tableAt(t7, low & 0xff) ^
+      tableAt(t6, (low >>> 8) & 0xff) ^
+      tableAt(t5, (low >>> 16) & 0xff) ^
+      tableAt(t4, low >>> 24) ^
+      tableAt(t3, high & 0xff) ^
+      tableAt(t2, (high >>> 8) & 0xff) ^
+      tableAt(t1, (high >>> 16) & 0xff) ^
+      tableAt(t0, high >>> 24)
   }
   for (; index < end; index++) c = tableAt(t0, (c ^ byte(index)) & 0xff) ^ (c >>> 8)
-  return (c ^ 0xffffffff) >>> 0
+  return (c ^ 0xff_ff_ff_ff) >>> 0
 }
 
 const adler32 = (bytes: Uint8Array): number => {
@@ -50,14 +57,18 @@ const adler32 = (bytes: Uint8Array): number => {
       a += bytes[index] ?? 0
       b += a
     }
-    a %= 65521
-    b %= 65521
+    a %= 65_521
+    b %= 65_521
   }
   return ((b << 16) | a) >>> 0
 }
 
 /** Straight RGBA, 8 bits a channel, as a PNG. */
-export const encode = ({ width, height, rgba }: {
+export const encode = ({
+  width,
+  height,
+  rgba,
+}: {
   readonly width: number
   readonly height: number
   readonly rgba: Uint8Array
@@ -65,7 +76,9 @@ export const encode = ({ width, height, rgba }: {
   const stride = width * 4
   // Each row starts with its filter type, 0: the bytes as they are.
   const raw = new Uint8Array(height * (stride + 1))
-  for (let row = 0; row < height; row++) raw.set(rgba.subarray(row * stride, (row + 1) * stride), row * (stride + 1) + 1)
+  for (let row = 0; row < height; row++) {
+    raw.set(rgba.subarray(row * stride, (row + 1) * stride), row * (stride + 1) + 1)
+  }
   const blocks = Math.max(1, Math.ceil(raw.length / storedBlock))
   const zlib = 2 + blocks * 5 + raw.length + 4
   const png = new Uint8Array(signature.length + (12 + 13) + (12 + zlib) + 12)
@@ -95,7 +108,7 @@ export const encode = ({ width, height, rgba }: {
       const length = Math.min(storedBlock, raw.length - from)
       png[out] = block === blocks - 1 ? 1 : 0
       view.setUint16(out + 1, length, true)
-      view.setUint16(out + 3, ~length & 0xffff, true)
+      view.setUint16(out + 3, ~length & 0xff_ff, true)
       png.set(raw.subarray(from, from + length), out + 5)
       out += 5 + length
     }

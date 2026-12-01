@@ -25,11 +25,7 @@ const clamp = (progress: number) => Math.min(1, Math.max(0, progress))
 const easeOut = (progress: number) => 1 - (1 - clamp(progress)) ** 3
 const pad = (value: number) => String(value).padStart(2, "0")
 
-const commandLines = [
-  "$ corte render \\",
-  "examples/launch/Launch.ts \\",
-  "--output out/launch.mp4",
-]
+const commandLines = ["$ corte render \\", "examples/launch/Launch.ts \\", "--output out/launch.mp4"]
 
 const Broadcast = Video.view({
   name: "LaunchBroadcast",
@@ -49,11 +45,12 @@ const Broadcast = Video.view({
     const background = (fill: string) => rect(0, 0, size, size, fill)
     const reticle = (x: number, y: number, fill: string) =>
       h.group(rect(x - 19, y - 1, 38, 2, fill), rect(x - 1, y - 19, 2, 38, fill))
-    const interference = (intensity: number, fill: string) => Array.from({ length: 12 }, (_, i) => {
-      const width = intensity * (38 + i % 4 * 46)
-      const y = (frame * (7 + i) + i * 134) % 855 + 111
-      return rect(i % 2 === 0 ? 0 : size - width, y, width, 2 + i % 4, fill)
-    })
+    const interference = (intensity: number, fill: string) =>
+      Array.from({ length: 12 }, (_, i) => {
+        const width = intensity * (38 + (i % 4) * 46)
+        const y = ((frame * (7 + i) + i * 134) % 855) + 111
+        return rect(i % 2 === 0 ? 0 : size - width, y, width, 2 + (i % 4), fill)
+      })
 
     const opening = () => {
       const zoom = 36 + frame * 1.65
@@ -85,8 +82,14 @@ const Broadcast = Video.view({
         text("TERMINAL  /  01", 68, 212 + offset, 28, ink),
         text("●  ●  ●", 476, 208 + offset, 17, ink),
         ...commandLines.map((line, index) =>
-          text(line.slice(0, Math.max(0, age - index * 8) * 4), index === 0 ? 69 : 92, 301 + index * 57 + offset, 30,
-            index === 0 ? lime : cream)),
+          text(
+            line.slice(0, Math.max(0, age - index * 8) * 4),
+            index === 0 ? 69 : 92,
+            301 + index * 57 + offset,
+            30,
+            index === 0 ? lime : cream,
+          ),
+        ),
         rect(71, 481 + offset, 454, 3, panel),
         rect(71, 481 + offset, 454 * easeOut(age / 40), 3, lime),
         text("ESPERANDO ENTER", 69, 538 + offset, 24, muted),
@@ -103,10 +106,10 @@ const Broadcast = Video.view({
       const zoom = 59 + recoil * 315 + age * 1.8
       const sparks = Array.from({ length: 44 }, (_, i) => {
         const angle = i * 2.399 + Math.sin(age / 20) * 0.41
-        const distance = 100 + ((i * 51 + age * (10 + i % 9)) % 660)
+        const distance = 100 + ((i * 51 + age * (10 + (i % 9))) % 660)
         const x = 642 + Math.cos(angle) * distance
         const y = 465 + Math.sin(angle) * distance * 0.85
-        return rect(x, y, 4 + i % 11 + pulse * 12, 2 + i % 5, i % 3 === 0 ? pink : lime)
+        return rect(x, y, 4 + (i % 11) + pulse * 12, 2 + (i % 5), i % 3 === 0 ? pink : lime)
       })
       const drop = (1 - easeOut(age / 9)) * 73
       return h.group(
@@ -127,7 +130,7 @@ const Broadcast = Video.view({
       const tiles = Array.from({ length: 10 }, (_, i) => {
         const row = Math.floor(i / 5)
         const direction = row === 0 ? -1 : 1
-        const x = ((i % 5 * 239 + direction * age * 21) % 1195 + 1195) % 1195 - 82
+        const x = (((((i % 5) * 239 + direction * age * 21) % 1195) + 1195) % 1195) - 82
         const y = 123 + row * 560 + direction * pulse * 12
         return h.group(
           rect(x, y, 216, 272, cream),
@@ -154,9 +157,9 @@ const Broadcast = Video.view({
       const y = 59 + 95 * approach - 213 * exit + 24 * Math.sin(age * 0.13)
       const side = 340 + 413 * approach - 59 * exit
       const streaks = Array.from({ length: 26 }, (_, i) => {
-        const x = ((i * 193 - age * (18 + i % 8)) % 1190 + 1190) % 1190 - 90
-        const y = 179 + i * 137 % 671
-        return rect(x, y, 23 + i % 6 * 12 + pulse * 15, 2 + i % 3, i % 5 === 0 ? pink : acid)
+        const x = ((((i * 193 - age * (18 + (i % 8))) % 1190) + 1190) % 1190) - 90
+        const y = 179 + ((i * 137) % 671)
+        return rect(x, y, 23 + (i % 6) * 12 + pulse * 15, 2 + (i % 3), i % 5 === 0 ? pink : acid)
       })
       return h.group(
         photo(city, -camera * 0.67, -camera * 0.31, size + camera),
@@ -198,12 +201,18 @@ const Broadcast = Video.view({
       )
     }
 
-    const shot = frame < cut.command ? opening()
-      : frame < cut.enter ? command()
-      : frame < cut.overflow ? portal()
-      : frame < cut.flight ? filmstrip()
-      : frame < cut.release ? flight()
-      : release()
+    const shot =
+      frame < cut.command
+        ? opening()
+        : frame < cut.enter
+          ? command()
+          : frame < cut.overflow
+            ? portal()
+            : frame < cut.flight
+              ? filmstrip()
+              : frame < cut.release
+                ? flight()
+                : release()
     const timecode = `00:${pad(Math.floor(frame / video.fps))}:${pad(frame % video.fps)}`
     return h.group(
       shot,
@@ -218,8 +227,14 @@ const Broadcast = Video.view({
       text(timecode, 45, 1039, 28, acid),
       text("CORTE", 250, 1039, 25, cream),
       ...Array.from({ length: cut.end / framesPerBeat }, (_, i) =>
-        rect(545 + i * 15.25, 1013, 11, 22 + (i === beat ? 11 * pulse : 0),
-          i === beat ? pink : i < beat ? lime : panel)),
+        rect(
+          545 + i * 15.25,
+          1013,
+          11,
+          22 + (i === beat ? 11 * pulse : 0),
+          i === beat ? pink : i < beat ? lime : panel,
+        ),
+      ),
     )
   },
 })
@@ -229,8 +244,9 @@ export default VideoUI.composition({
   audio: soundtrack({ score: wav, voices }),
   assets: {
     fonts: assets.fonts,
-    images: Object.fromEntries([terminal, rupture, city, pilot, poster, strip].map((id) =>
-      [id, new URL(`./assets/${id}.png`, import.meta.url)])),
+    images: Object.fromEntries(
+      [terminal, rupture, city, pilot, poster, strip].map((id) => [id, new URL(`./assets/${id}.png`, import.meta.url)]),
+    ),
   },
   component: Broadcast,
 })

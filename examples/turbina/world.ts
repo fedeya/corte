@@ -12,8 +12,12 @@ const asset = (path: string) => new URL(`./assets/${path}`, import.meta.url)
 // ---------------------------------------------------------------------------------------------
 // Textures made in code.
 
-const texture = (width: number, height: number, paint: (x: number, y: number) => readonly [number, number, number, number],
-  sampling: "smooth" | "pixelated" = "smooth"): Space.Texture => {
+const texture = (
+  width: number,
+  height: number,
+  paint: (x: number, y: number) => readonly [number, number, number, number],
+  sampling: "smooth" | "pixelated" = "smooth",
+): Space.Texture => {
   const rgba = new Uint8Array(width * height * 4)
   for (let y = 0; y < height; y++) {
     for (let x = 0; x < width; x++) rgba.set(paint(x, y), (y * width + x) * 4)
@@ -25,7 +29,8 @@ const texture = (width: number, height: number, paint: (x: number, y: number) =>
 const tiling = (seed: number, period: number) => (x: number, y: number) => {
   const [ix, iy] = [Math.floor(x), Math.floor(y)]
   const [fx, fy] = [x - ix, y - iy]
-  const at = (cx: number, cy: number) => Animation.random(seed, ((cx % period) + period) % period, ((cy % period) + period) % period)
+  const at = (cx: number, cy: number) =>
+    Animation.random(seed, ((cx % period) + period) % period, ((cy % period) + period) % period)
   const smooth = (t: number) => t * t * (3 - 2 * t)
   const [sx, sy] = [smooth(fx), smooth(fy)]
   const top = at(ix, iy) * (1 - sx) + at(ix + 1, iy) * sx
@@ -76,7 +81,7 @@ const round = Space.cylinder({ radius: 0.5, height: 1, segments: 10 })
 export const beam = (from: Vec3, to: Vec3, thickness: number, color?: string, mesh: Space.Mesh = unit): Space.Part => {
   const delta = [to[0] - from[0], to[1] - from[1], to[2] - from[2]] as const
   const length = Math.hypot(...delta)
-  const [dx, dy, dz] = delta.map((value) => value / length) as unknown as Vec3
+  const [dx, dy, dz] = [delta[0] / length, delta[1] / length, delta[2] / length]
   return {
     mesh,
     position: [(from[0] + to[0]) / 2, (from[1] + to[1]) / 2, (from[2] + to[2]) / 2],
@@ -87,16 +92,19 @@ export const beam = (from: Vec3, to: Vec3, thickness: number, color?: string, me
 }
 
 /** A ring round the z axis, `radius` to the middle of its tube. */
-const ring = (radius: number, tube: number, segments = 48) => Space.combine([{
-  mesh: Space.lathe({
-    segments,
-    profile: Array.from({ length: 13 }, (_, step) => {
-      const angle = (step / 12) * Math.PI * 2
-      return [radius + tube * Math.cos(angle), tube * Math.sin(angle)] as const
-    }),
-  }),
-  rotation: [90, 0, 0],
-}])
+const ring = (radius: number, tube: number, segments = 48) =>
+  Space.combine([
+    {
+      mesh: Space.lathe({
+        segments,
+        profile: Array.from({ length: 13 }, (_, step) => {
+          const angle = (step / 12) * Math.PI * 2
+          return [radius + tube * Math.cos(angle), tube * Math.sin(angle)] as const
+        }),
+      }),
+      rotation: [90, 0, 0],
+    },
+  ])
 
 const steel = "#9AA3AB"
 
@@ -105,9 +113,16 @@ const tower = (() => {
   const height = 7.6
   const [bottom, top] = [1.2, 0.22]
   const half = (y: number) => bottom + (top - bottom) * (y / height)
-  const corners = [[1, 1], [1, -1], [-1, -1], [-1, 1]] as const
+  const corners = [
+    [1, 1],
+    [1, -1],
+    [-1, -1],
+    [-1, 1],
+  ] as const
   const parts: Array<Space.Part> = []
-  for (const [cx, cz] of corners) parts.push(beam([cx * bottom, 0, cz * bottom], [cx * top, height, cz * top], 0.07, steel))
+  for (const [cx, cz] of corners) {
+    parts.push(beam([cx * bottom, 0, cz * bottom], [cx * top, height, cz * top], 0.07, steel))
+  }
   for (let level = 1; level <= 5; level++) {
     const y = (level / 5.4) * height
     const h = half(y)
@@ -121,21 +136,28 @@ const tower = (() => {
       if (level < 5) parts.push(beam([ax * h, y, az * h], [bx * hn, Math.min(height, next), bz * hn], 0.03, steel))
     }
   }
-  // The platform and the head.
-  parts.push({ mesh: unit, position: [0, height + 0.12, 0], scale: [0.7, 0.24, 0.7], color: "#6E757C" })
-  parts.push({ mesh: unit, position: [0, height + 0.42, 0.05], scale: [0.36, 0.36, 0.7], color: "#7C858D" })
-  // The pump rod down the middle.
-  parts.push(beam([0, 0, 0], [0, height, 0], 0.03, "#5B6168", round))
+  parts.push(
+    // The platform and the head.
+    { mesh: unit, position: [0, height + 0.12, 0], scale: [0.7, 0.24, 0.7], color: "#6E757C" },
+    { mesh: unit, position: [0, height + 0.42, 0.05], scale: [0.36, 0.36, 0.7], color: "#7C858D" },
+    // The pump rod down the middle.
+    beam([0, 0, 0], [0, height, 0], 0.03, "#5B6168", round),
+  )
   return Space.combine(parts)
 })()
 
 /** The fan: eighteen blades, pitched, between two rings, round a hub. It turns round z. */
 const fan = (() => {
   const blades = 18
-  const blade = Space.combine([{ mesh: Space.box({ width: 0.3, height: 1.05, depth: 0.025 }), position: [0, 1.05, 0], rotation: [0, 28, 0] }])
-  const parts: Array<Space.Part> = Array.from({ length: blades }, (_, index) => ({ mesh: blade, rotation: [0, 0, (index / blades) * 360], color: "#D9DDE0" }))
-  parts.push({ mesh: ring(1.58, 0.028), color: "#B9C0C6" })
-  parts.push({ mesh: ring(0.55, 0.025), color: "#B9C0C6" })
+  const blade = Space.combine([
+    { mesh: Space.box({ width: 0.3, height: 1.05, depth: 0.025 }), position: [0, 1.05, 0], rotation: [0, 28, 0] },
+  ])
+  const parts: Array<Space.Part> = Array.from({ length: blades }, (_, index) => ({
+    mesh: blade,
+    rotation: [0, 0, (index / blades) * 360],
+    color: "#D9DDE0",
+  }))
+  parts.push({ mesh: ring(1.58, 0.028), color: "#B9C0C6" }, { mesh: ring(0.55, 0.025), color: "#B9C0C6" })
   for (let index = 0; index < 6; index++) {
     const angle = (index / 6) * Math.PI * 2
     parts.push(beam([0, 0, 0], [Math.cos(angle) * 1.58, Math.sin(angle) * 1.58, 0], 0.035, "#8F979E"))
@@ -153,7 +175,16 @@ const boom = Space.combine([
 /** The Australian tank: corrugated iron, open on top. */
 const tank = Space.lathe({
   segments: 64,
-  profile: [[0, 0], [3.6, 0], [3.6, 0], [3.6, 1.4], [3.5, 1.4], [3.5, 1.4], [3.5, 0.08], [0, 0.08]],
+  profile: [
+    [0, 0],
+    [3.6, 0],
+    [3.6, 0],
+    [3.6, 1.4],
+    [3.5, 1.4],
+    [3.5, 1.4],
+    [3.5, 0.08],
+    [0, 0.08],
+  ],
 })
 const water = Space.cylinder({ radius: 3.5, height: 0.04, segments: 64 })
 
@@ -188,8 +219,12 @@ const cortadera = (() => {
     const lean = 0.05 + 0.25 * Animation.random(32, index, 1)
     const height = 1.9 + 0.7 * Animation.random(32, index, 2)
     const top: Vec3 = [Math.cos(angle) * lean, height, Math.sin(angle) * lean]
-    parts.push(beam([0, 0, 0], [top[0] * 0.8, height - 0.4, top[2] * 0.8], 0.02, "#A89B6A", round))
-    parts.push({ mesh: plume, position: top, scale: [0.16, 0.55, 0.16], color: "#EFE6CF" })
+    parts.push(beam([0, 0, 0], [top[0] * 0.8, height - 0.4, top[2] * 0.8], 0.02, "#A89B6A", round), {
+      mesh: plume,
+      position: top,
+      scale: [0.16, 0.55, 0.16],
+      color: "#EFE6CF",
+    })
   }
   return Space.combine(parts)
 })()
@@ -203,8 +238,17 @@ const fence = Space.combine([
 /** A television from 1978: a wooden cabinet, a grey bezel, four legs and rabbit ears. Its screen is a plane of its own. */
 const television = Space.combine([
   { mesh: Space.box({ width: 1.1, height: 0.82, depth: 0.7, radius: 0.06 }), position: [0, 0.71, 0], color: "#6B4128" },
-  { mesh: Space.box({ width: 0.92, height: 0.66, depth: 0.04, radius: 0.04 }), position: [0, 0.73, 0.35], color: "#2B2B2E" },
-  ...[[-0.45, -0.25], [0.45, -0.25], [-0.45, 0.25], [0.45, 0.25]].map(([x, z]) => beam([x ?? 0, 0, z ?? 0], [(x ?? 0) * 0.9, 0.32, (z ?? 0) * 0.9], 0.04, "#3A2618", round)),
+  {
+    mesh: Space.box({ width: 0.92, height: 0.66, depth: 0.04, radius: 0.04 }),
+    position: [0, 0.73, 0.35],
+    color: "#2B2B2E",
+  },
+  ...[
+    [-0.45, -0.25],
+    [0.45, -0.25],
+    [-0.45, 0.25],
+    [0.45, 0.25],
+  ].map(([x, z]) => beam([x ?? 0, 0, z ?? 0], [(x ?? 0) * 0.9, 0.32, (z ?? 0) * 0.9], 0.04, "#3A2618", round)),
   beam([0, 1.12, 0], [-0.32, 1.62, -0.05], 0.012, "#C9CED2", round),
   beam([0, 1.12, 0], [0.36, 1.58, 0.02], 0.012, "#C9CED2", round),
   { mesh: Space.sphere({ radius: 0.06 }), position: [0, 1.13, 0], color: "#2B2B2E" },
@@ -219,17 +263,44 @@ const turbine = (() => {
     { count: 40, from: 1.75, to: 2.5, width: 0.15, pitch: 50 },
   ]
   for (const { count, from, to, width, pitch } of rings) {
-    const blade = Space.combine([{ mesh: Space.box({ width, height: to - from, depth: 0.02 }), position: [0, (from + to) / 2, 0], rotation: [0, pitch, 0] }])
+    const blade = Space.combine([
+      {
+        mesh: Space.box({ width, height: to - from, depth: 0.02 }),
+        position: [0, (from + to) / 2, 0],
+        rotation: [0, pitch, 0],
+      },
+    ])
     for (let index = 0; index < count; index++) parts.push({ mesh: blade, rotation: [0, 0, (index / count) * 360] })
     parts.push({ mesh: ring(to, 0.03, 64) })
   }
-  parts.push({ mesh: Space.lathe({ profile: [[0, -0.5], [0.4, -0.2], [0.42, 0.15], [0, 0.15]] }), rotation: [-90, 0, 0] })
+  parts.push({
+    mesh: Space.lathe({
+      profile: [
+        [0, -0.5],
+        [0.4, -0.2],
+        [0.42, 0.15],
+        [0, 0.15],
+      ],
+    }),
+    rotation: [-90, 0, 0],
+  })
   return Space.combine(parts)
 })()
 
 const cowl = Space.lathe({
   segments: 96,
-  profile: [[2.62, -1.6], [2.62, -1.6], [2.72, -1.0], [2.8, 0.4], [2.95, 0.9], [3.1, 0.9], [3.0, 0.3], [2.9, -1.6], [2.9, -1.6], [2.62, -1.6]],
+  profile: [
+    [2.62, -1.6],
+    [2.62, -1.6],
+    [2.72, -1.0],
+    [2.8, 0.4],
+    [2.95, 0.9],
+    [3.1, 0.9],
+    [3.0, 0.3],
+    [2.9, -1.6],
+    [2.9, -1.6],
+    [2.62, -1.6],
+  ],
 })
 
 // ---------------------------------------------------------------------------------------------
@@ -245,16 +316,20 @@ export const Pampa = Space.source("Pampa", {
     cube: Space.box({ width: 0.26, height: 0.26, depth: 0.26, radius: 0.012 }),
     unit,
     ball: Space.sphere({ radius: 0.5 }),
-    tower, fan, boom, tank, water, tuft, cortadera, fence, television, turbine,
+    tower,
+    fan,
+    boom,
+    tank,
+    water,
+    tuft,
+    cortadera,
+    fence,
+    television,
+    turbine,
     cowl: Space.combine([{ mesh: cowl, rotation: [90, 0, 0] }]),
     title: Space.text("TURBINA", { font: asset("fonts/Bungee-Regular.ttf"), depth: 0.32, spacing: 0.02 }),
   },
-  textures: {
-    grass,
-    checker,
-    corrugated,
-    spot: Space.image(asset("spot/spot_texture.png")),
-  },
+  textures: { grass, checker, corrugated, spot: Space.image(asset("spot/spot_texture.png")) },
 })
 
 // ---------------------------------------------------------------------------------------------
@@ -277,39 +352,78 @@ export interface Cow {
 }
 
 /** Spot's mesh stands on its feet at y = 0; grazing tips it forward round them. */
-export const cow = ({ position, heading: turn, graze = 0, roll = 0, scale = 1, color = "#FFFFFF", texture = "spot", material }: Cow): Space.Group => ({
+export const cow = ({
+  position,
+  heading: turn,
+  graze = 0,
+  roll = 0,
+  scale = 1,
+  color = "#FFFFFF",
+  texture = "spot",
+  material,
+}: Cow): Space.Group => ({
   position,
   rotation: [0, turn, 0],
   scale,
-  things: [{
-    mesh: "spot",
-    rotation: [-graze, 0, roll],
-    color,
-    texture,
-    ...(material === undefined ? {} : { material }),
-  }],
+  things: [
+    { mesh: "spot", rotation: [-graze, 0, roll], color, texture, ...(material === undefined ? {} : { material }) },
+  ],
 })
 
 /** The windmill at `position`, its fan turned `spin` degrees, facing `facing` degrees round y. */
-export const windmill = ({ position, facing, spin, vane = "vane" }: { readonly position: Vec3; readonly facing: number; readonly spin: number; readonly vane?: string }): Space.Group => ({
+export const windmill = ({
+  position,
+  facing,
+  spin,
+  vane = "vane",
+}: {
+  readonly position: Vec3
+  readonly facing: number
+  readonly spin: number
+  readonly vane?: string
+}): Space.Group => ({
   position,
   rotation: [0, facing, 0],
   things: [
     { mesh: "tower", color: "#FFFFFF", material: { roughness: 0.55, metalness: 0.6 } },
-    { mesh: "fan", position: [0, 8.05, 0.55], rotation: [0, 0, spin], color: "#FFFFFF", material: { roughness: 0.4, metalness: 0.7 } },
+    {
+      mesh: "fan",
+      position: [0, 8.05, 0.55],
+      rotation: [0, 0, spin],
+      color: "#FFFFFF",
+      material: { roughness: 0.4, metalness: 0.7 },
+    },
     { mesh: "boom", position: [0, 8.05, 0.1], color: "#FFFFFF", material: { roughness: 0.5, metalness: 0.6 } },
-    { mesh: "card", position: [0, 8.2, -2.3], rotation: [0, 90, 0], scale: [1.5, 0.75, 1], color: "#FFFFFF", texture: vane, material: { roughness: 0.6, metalness: 0.3 } },
+    {
+      mesh: "card",
+      position: [0, 8.2, -2.3],
+      rotation: [0, 90, 0],
+      scale: [1.5, 0.75, 1],
+      color: "#FFFFFF",
+      texture: vane,
+      material: { roughness: 0.6, metalness: 0.3 },
+    },
   ],
 })
 
 export const tankAt = (position: Vec3): Array<Entry> => [
   { mesh: "tank", position, color: "#FFFFFF", texture: "corrugated", material: { roughness: 0.35, metalness: 0.8 } },
-  { mesh: "water", position: [position[0], position[1] + 1.15, position[2]], color: "#3B5F78", material: { roughness: 0.04, metalness: 0.1 }, shadow: false },
+  {
+    mesh: "water",
+    position: [position[0], position[1] + 1.15, position[2]],
+    color: "#3B5F78",
+    material: { roughness: 0.04, metalness: 0.1 },
+    shadow: false,
+  },
 ]
 
 /** A fence along x at depth `z`, from `from` to `to`. */
 export const fenceAlong = (z: number, from: number, to: number): Array<Entry> =>
-  Array.from({ length: Math.floor((to - from) / 3) }, (_, index) => ({ mesh: "fence", position: [from + index * 3, 0, z] as Vec3, color: "#FFFFFF" }))
+  Array.from({ length: Math.floor((to - from) / 3) }, (_, index) => ({
+    mesh: "fence",
+    position: [from + index * 3, 0, z] as Vec3,
+    color: "#FFFFFF",
+  }))
 
 /** Tufts and cortaderas scattered round `center`, not within `clear` of it, seeded. */
 export const scatter = (center: Vec3, radius: number, count: number, clear: number, seed = 1): Array<Entry> => {
@@ -350,12 +464,41 @@ export interface Sky {
   readonly glow: number
 }
 
-export const dawn: Sky = { zenith: "#2E4A8A", horizon: "#F2A77A", ground: "#6E6A4E", sun: [-0.9, 0.13, -1], sunColor: "#FFCB94", fog: "#E6B596", glow: 0.45 }
-export const morning: Sky = { zenith: "#2F64C8", horizon: "#B9D3EE", ground: "#7C7A58", sun: [-0.8, 0.6, 0.5], sunColor: "#FFF0D8", fog: "#C9DBEC", glow: 0.5 }
-export const dusk: Sky = { zenith: "#241D4A", horizon: "#FF7A4A", ground: "#5A4E58", sun: [0.9, 0.08, -1], sunColor: "#FFAA66", fog: "#E0906E", glow: 0.6 }
+export const dawn: Sky = {
+  zenith: "#2E4A8A",
+  horizon: "#F2A77A",
+  ground: "#6E6A4E",
+  sun: [-0.9, 0.13, -1],
+  sunColor: "#FFCB94",
+  fog: "#E6B596",
+  glow: 0.45,
+}
+export const morning: Sky = {
+  zenith: "#2F64C8",
+  horizon: "#B9D3EE",
+  ground: "#7C7A58",
+  sun: [-0.8, 0.6, 0.5],
+  sunColor: "#FFF0D8",
+  fog: "#C9DBEC",
+  glow: 0.5,
+}
+export const dusk: Sky = {
+  zenith: "#241D4A",
+  horizon: "#FF7A4A",
+  ground: "#5A4E58",
+  sun: [0.9, 0.08, -1],
+  sunColor: "#FFAA66",
+  fog: "#E0906E",
+  glow: 0.6,
+}
 
 /** The light, sky and air of the pampa under `sky`, for a world of `things` seen by `camera`. */
-export const air = (sky: Sky, camera: Space.Camera, things: ReadonlyArray<Entry>, extra: Partial<Space.World> = {}): Space.World => ({
+export const air = (
+  sky: Sky,
+  camera: Space.Camera,
+  things: ReadonlyArray<Entry>,
+  extra: Partial<Space.World> = {},
+): Space.World => ({
   camera,
   light: { direction: sky.sun, color: sky.sunColor, ambient: 0.5, shadow: { softness: 0.06 } },
   sky: { zenith: sky.zenith, horizon: sky.horizon, ground: sky.ground, sun: { size: 2.2, glow: sky.glow } },
@@ -367,4 +510,10 @@ export const air = (sky: Sky, camera: Space.Camera, things: ReadonlyArray<Entry>
   things,
 })
 
-export const groundAt = (color = "#FFFFFF"): Entry => ({ mesh: "ground", rotation: [-90, 0, 0], color, texture: "grass", shadow: false })
+export const groundAt = (color = "#FFFFFF"): Entry => ({
+  mesh: "ground",
+  rotation: [-90, 0, 0],
+  color,
+  texture: "grass",
+  shadow: false,
+})

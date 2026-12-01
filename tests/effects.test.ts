@@ -14,7 +14,11 @@ const white = "#FFFFFF"
 // Every effect, drawn the same way by both backends.
 const effects = frame(
   { kind: "group", blur: 4, children: [Scene.rect({ x: 10, y: 10, width: 30, height: 30, fill: white })] },
-  { kind: "group", shadow: { x: 8, y: 8, blur: 0, color: "#FF0000" }, children: [Scene.rect({ x: 60, y: 10, width: 20, height: 20, fill: white })] },
+  {
+    kind: "group",
+    shadow: { x: 8, y: 8, blur: 0, color: "#FF0000" },
+    children: [Scene.rect({ x: 60, y: 10, width: 20, height: 20, fill: white })],
+  },
   Scene.rect({ x: 110, y: 10, width: 30, height: 30, fill: "#0000FF" }),
   { kind: "group", blend: "screen", children: [Scene.rect({ x: 125, y: 10, width: 30, height: 30, fill: "#FF0000" })] },
   {
@@ -22,7 +26,11 @@ const effects = frame(
     mask: [Scene.rect({ x: 10, y: 60, width: 25, height: 50, fill: white })],
     children: [Scene.rect({ x: 10, y: 60, width: 50, height: 50, fill: "#00FF00" })],
   },
-  { kind: "group", clip: { d: "M 80 60 L 120 60 L 80 110 Z" }, children: [Scene.rect({ x: 70, y: 50, width: 60, height: 70, fill: white })] },
+  {
+    kind: "group",
+    clip: { d: "M 80 60 L 120 60 L 80 110 Z" },
+    children: [Scene.rect({ x: 70, y: 50, width: 60, height: 70, fill: white })],
+  },
   Scene.path({ d: "M 140 85 L 190 85", stroke: { color: white, width: 6, dash: [50, 50], dashOffset: 25 } }),
 )
 
@@ -52,16 +60,37 @@ it.effect("blurs, casts shadows, blends, masks, clips to paths and dashes stroke
     // The dash, offset by half its length, draws the line's first half only.
     expect(at(150, 85)).toEqual([255, 255, 255])
     expect(at(185, 85)).toEqual([0, 0, 0])
-  }).pipe(Effect.provide(BunServices.layer)))
+  }).pipe(Effect.provide(BunServices.layer)),
+)
 
 // The addon is built only on macOS ARM64 (bun run build:skia); elsewhere this comparison is skipped.
 // Colors adjusted as CSS filters do: black and white, darker, flat, and turned around the wheel.
 const colors = frame(
-  { kind: "group", color: { saturate: 0 }, children: [Scene.rect({ x: 10, y: 10, width: 30, height: 30, fill: "#FF0000" })] },
-  { kind: "group", color: { brightness: 0.5 }, children: [Scene.rect({ x: 60, y: 10, width: 30, height: 30, fill: white })] },
-  { kind: "group", color: { contrast: 0 }, children: [Scene.rect({ x: 110, y: 10, width: 30, height: 30, fill: "#FF0000" })] },
-  { kind: "group", color: { hueRotate: 120 }, children: [Scene.rect({ x: 10, y: 60, width: 30, height: 30, fill: "#FF0000" })] },
-  { kind: "group", color: { saturate: 1, brightness: 1 }, children: [Scene.rect({ x: 60, y: 60, width: 30, height: 30, fill: "#FF0000" })] },
+  {
+    kind: "group",
+    color: { saturate: 0 },
+    children: [Scene.rect({ x: 10, y: 10, width: 30, height: 30, fill: "#FF0000" })],
+  },
+  {
+    kind: "group",
+    color: { brightness: 0.5 },
+    children: [Scene.rect({ x: 60, y: 10, width: 30, height: 30, fill: white })],
+  },
+  {
+    kind: "group",
+    color: { contrast: 0 },
+    children: [Scene.rect({ x: 110, y: 10, width: 30, height: 30, fill: "#FF0000" })],
+  },
+  {
+    kind: "group",
+    color: { hueRotate: 120 },
+    children: [Scene.rect({ x: 10, y: 60, width: 30, height: 30, fill: "#FF0000" })],
+  },
+  {
+    kind: "group",
+    color: { saturate: 1, brightness: 1 },
+    children: [Scene.rect({ x: 60, y: 60, width: 30, height: 30, fill: "#FF0000" })],
+  },
 )
 
 it.effect("adjusts saturation, brightness, contrast and hue", () =>
@@ -83,28 +112,37 @@ it.effect("adjusts saturation, brightness, contrast and hue", () =>
     expect(Math.max(r, b)).toBeLessThan(20)
     // Adjustments that change nothing add no filter.
     near(at(75, 75), [255, 0, 0])
-  }).pipe(Effect.provide(BunServices.layer)))
+  }).pipe(Effect.provide(BunServices.layer)),
+)
 
 it.effect("fades a label's box and badges along with its text", () =>
   Effect.gen(function* () {
     const { look } = yield* resvg()
-    const label = (opacity: number) => frame(Scene.text({
-      x: 20, y: 70, fontSize: 30, fill: white, opacity,
-      box: { fill: "#FF0000", padding: { x: 12, y: 12 } },
-    }, "Hi"), {
-      kind: "text", text: "Yo",
-      paint: { x: 120, y: 70, fontSize: 30, fill: white, opacity },
-      runs: [{ text: "Yo", box: { fill: "#00FF00", padding: { x: 10, y: 6 } } }],
-    })
+    const label = (opacity: number) =>
+      frame(
+        Scene.text(
+          { x: 20, y: 70, fontSize: 30, fill: white, opacity, box: { fill: "#FF0000", padding: { x: 12, y: 12 } } },
+          "Hi",
+        ),
+        {
+          kind: "text",
+          text: "Yo",
+          paint: { x: 120, y: 70, fontSize: 30, fill: white, opacity },
+          runs: [{ text: "Yo", box: { fill: "#00FF00", padding: { x: 10, y: 6 } } }],
+        },
+      )
     const hidden = yield* look(label(0))
     expect(hidden.at(12, 70)).toEqual([0, 0, 0])
     expect(hidden.at(140, 50)).toEqual([0, 0, 0])
     const shown = yield* look(label(1))
     expect(shown.at(12, 70)).toEqual([255, 0, 0])
     expect(shown.at(140, 50)).toEqual([0, 255, 0])
-  }).pipe(Effect.provide(BunServices.layer)))
+  }).pipe(Effect.provide(BunServices.layer)),
+)
 
-const skiaBuild = process.platform === "darwin" && process.arch === "arm64" &&
+const skiaBuild =
+  process.platform === "darwin" &&
+  process.arch === "arm64" &&
   existsSync(fileURLToPath(new URL("../packages/skia-darwin-arm64/corte_skia.node", import.meta.url)))
 
 it.effect.skipIf(!skiaBuild)("draws every effect on Skia as resvg does", () =>
@@ -116,10 +154,13 @@ it.effect.skipIf(!skiaBuild)("draws every effect on Skia as resvg does", () =>
       const [expected, actual] = [yield* reference.canvas.rgba(picture), yield* canvas.rgba(picture)]
       let differing = 0
       for (let index = 0; index < expected.length; index += 4) {
-        const delta = Math.max(...[0, 1, 2].map((channel) => Math.abs((expected[index + channel] ?? 0) - (actual[index + channel] ?? 0))))
+        const delta = Math.max(
+          ...[0, 1, 2].map((channel) => Math.abs((expected[index + channel] ?? 0) - (actual[index + channel] ?? 0))),
+        )
         if (delta > 48) differing++
       }
       // Antialiasing and blur kernels differ a little; the pictures don't.
       expect(differing / (expected.length / 4)).toBeLessThan(0.01)
     }
-  }).pipe(Effect.provide(BunServices.layer)))
+  }).pipe(Effect.provide(BunServices.layer)),
+)

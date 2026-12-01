@@ -7,7 +7,11 @@ import * as Color from "./color.ts"
 export type Vec = readonly [number, number, number]
 
 export const subtract = (a: Vec, b: Vec): Vec => [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
-export const cross = (a: Vec, b: Vec): Vec => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+export const cross = (a: Vec, b: Vec): Vec => [
+  a[1] * b[2] - a[2] * b[1],
+  a[2] * b[0] - a[0] * b[2],
+  a[0] * b[1] - a[1] * b[0],
+]
 export const dot = (a: Vec, b: Vec) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 export const unit = (a: Vec): Vec => {
   const length = Math.hypot(a[0], a[1], a[2])
@@ -39,7 +43,7 @@ export const viewOf = (camera: Camera): View => {
   const up = cross(right, forward)
   return camera.projection.kind === "orthographic"
     ? { eye, right, up, forward, perspective: false, scale: 1 / camera.projection.height }
-    : { eye, right, up, forward, perspective: true, scale: 0.5 / Math.tan((camera.projection.fov * Math.PI / 180) / 2) }
+    : { eye, right, up, forward, perspective: true, scale: 0.5 / Math.tan((camera.projection.fov * Math.PI) / 180 / 2) }
 }
 
 // Placements: a 3 by 4 matrix, row by row, that scales, turns around x, then y, then z, and moves.
@@ -55,17 +59,29 @@ interface Placed {
 }
 
 export const affine = ({ position, rotation, scale }: Placed): Affine => {
-  const [sx, sy, sz] = typeof scale === "number" ? [scale, scale, scale] : scale ?? [1, 1, 1]
-  const [rx, ry, rz] = rotation === undefined ? [0, 0, 0] : [rotation[0], rotation[1], rotation[2]].map((degrees) => degrees * Math.PI / 180)
+  const [sx, sy, sz] = typeof scale === "number" ? [scale, scale, scale] : (scale ?? [1, 1, 1])
+  const [rx, ry, rz] =
+    rotation === undefined
+      ? [0, 0, 0]
+      : [rotation[0], rotation[1], rotation[2]].map((degrees) => (degrees * Math.PI) / 180)
   const [cx, snx] = [Math.cos(rx ?? 0), Math.sin(rx ?? 0)]
   const [cy, sny] = [Math.cos(ry ?? 0), Math.sin(ry ?? 0)]
   const [cz, snz] = [Math.cos(rz ?? 0), Math.sin(rz ?? 0)]
   const [px, py, pz] = position ?? [0, 0, 0]
   // Rz · Ry · Rx, row by row, each column times its scale.
   return [
-    cz * cy * sx, (cz * sny * snx - snz * cx) * sy, (cz * sny * cx + snz * snx) * sz, px,
-    snz * cy * sx, (snz * sny * snx + cz * cx) * sy, (snz * sny * cx - cz * snx) * sz, py,
-    -sny * sx, cy * snx * sy, cy * cx * sz, pz,
+    cz * cy * sx,
+    (cz * sny * snx - snz * cx) * sy,
+    (cz * sny * cx + snz * snx) * sz,
+    px,
+    snz * cy * sx,
+    (snz * sny * snx + cz * cx) * sy,
+    (snz * sny * cx - cz * snx) * sz,
+    py,
+    -sny * sx,
+    cy * snx * sy,
+    cy * cx * sz,
+    pz,
   ]
 }
 
@@ -74,7 +90,7 @@ export const compose = (a: Affine, b: Affine): Affine => {
   const out: Array<number> = []
   for (let row = 0; row < 3; row++) {
     for (let column = 0; column < 4; column++) {
-      let sum = column === 3 ? a[row * 4 + 3] ?? 0 : 0
+      let sum = column === 3 ? (a[row * 4 + 3] ?? 0) : 0
       for (let k = 0; k < 3; k++) sum += (a[row * 4 + k] ?? 0) * (b[k * 4 + column] ?? 0)
       out.push(sum)
     }
@@ -92,8 +108,17 @@ export const normalsOf = (matrix: Affine) => {
   const determinant = a * (e * i - f * h) - b * (d * i - f * g) + c * (d * h - e * g)
   const sign = determinant < 0 ? -1 : 1
   return {
-    normal: [e * i - f * h, -(d * i - f * g), d * h - e * g, -(b * i - c * h), a * i - c * g, -(a * h - b * g), b * f - c * e, -(a * f - c * d), a * e - b * d]
-      .map((value) => value * sign),
+    normal: [
+      e * i - f * h,
+      -(d * i - f * g),
+      d * h - e * g,
+      -(b * i - c * h),
+      a * i - c * g,
+      -(a * h - b * g),
+      b * f - c * e,
+      -(a * f - c * d),
+      a * e - b * d,
+    ].map((value) => value * sign),
     mirrored: determinant < 0,
   }
 }

@@ -1,4 +1,7 @@
-import { Effect, FileSystem, Path, Schema } from "effect"
+import * as Effect from "effect/Effect"
+import * as FileSystem from "effect/FileSystem"
+import * as Path from "effect/Path"
+import * as Schema from "effect/Schema"
 import * as Audio from "../audio.ts"
 import { AudioError } from "../audio.ts"
 import type { FrameIndex, Spec } from "../composition.ts"
@@ -26,15 +29,22 @@ const effect = (filter: Audio.Filter): string => {
     case "echo": {
       // Four repeats, with room after the clip for them to ring out.
       const repeats = [1, 2, 3, 4]
-      return `apad=pad_dur=${(filter.delay * 5).toFixed(3)},aecho=in_gain=1:out_gain=0.9:` +
+      return (
+        `apad=pad_dur=${(filter.delay * 5).toFixed(3)},aecho=in_gain=1:out_gain=0.9:` +
         `delays=${repeats.map((repeat) => Math.round(filter.delay * 1000 * repeat)).join("|")}:` +
         `decays=${repeats.map((repeat) => (filter.decay ** repeat).toFixed(4)).join("|")}`
+      )
     }
   }
 }
 
 export const ffmpegArgs = Effect.fn("Audio.ffmpegArgs")(function* ({
-  audio, video, directory, window, codec = "aac", stems = false,
+  audio,
+  video,
+  directory,
+  window,
+  codec = "aac",
+  stems = false,
 }: {
   /** AAC for MP4 and MOV, Opus for WebM, or PCM for a soundtrack on its own. */
   readonly codec?: "aac" | "opus" | "pcm"
@@ -54,7 +64,7 @@ export const ffmpegArgs = Effect.fn("Audio.ffmpegArgs")(function* ({
 
   const fs = yield* FileSystem.FileSystem
   const path = yield* Path.Path
-  const samplesAt = (frame: number) => Math.round(frame * sampleRate / video.fps)
+  const samplesAt = (frame: number) => Math.round((frame * sampleRate) / video.fps)
   const totalFrames = window?.totalFrames ?? video.durationInFrames
   const totalSamples = samplesAt(totalFrames)
   const outputSamples = samplesAt(video.durationInFrames)
@@ -87,12 +97,20 @@ export const ffmpegArgs = Effect.fn("Audio.ffmpegArgs")(function* ({
 
     const source = clip.source
     if (source.kind === "file") {
-      const file = yield* (typeof source.path === "string"
-        ? Effect.succeed(path.resolve(source.path))
-        : path.fromFileUrl(source.path))
-        .pipe(Effect.mapError((cause) => new AudioError({ message: `Invalid path for audio clip ${cue}: ${source.path}`, cause })))
-      const info = yield* fs.stat(file).pipe(Effect.mapError((cause) =>
-        new AudioError({ message: `Cannot open audio clip ${cue}: ${file}\n${cause.message}`, cause })))
+      const file = yield* (
+        typeof source.path === "string" ? Effect.succeed(path.resolve(source.path)) : path.fromFileUrl(source.path)
+      ).pipe(
+        Effect.mapError(
+          (cause) => new AudioError({ message: `Invalid path for audio clip ${cue}: ${source.path}`, cause }),
+        ),
+      )
+      const info = yield* fs
+        .stat(file)
+        .pipe(
+          Effect.mapError(
+            (cause) => new AudioError({ message: `Cannot open audio clip ${cue}: ${file}\n${cause.message}`, cause }),
+          ),
+        )
       if (info.type !== "File") {
         return yield* new AudioError({ message: `Audio clip ${cue} is not a regular file: ${file}` })
       }
@@ -108,11 +126,13 @@ export const ffmpegArgs = Effect.fn("Audio.ffmpegArgs")(function* ({
     }
 
     const label = `[clip${cue}]`
-    filters.push(`[${cue}:a:0]aformat=sample_fmts=fltp:sample_rates=${sampleRate}:channel_layouts=stereo,` +
-      `atrim=start_sample=${trimStart}:end_sample=${trimEnd},asetpts=N/SR/TB,` +
-      (clip.filters ?? []).map((filter) => `${effect(filter)},`).join("") +
-      `volume=${clip.gain ?? 1},` +
-      `adelay=${delay}S:all=1${label}`)
+    filters.push(
+      `[${cue}:a:0]aformat=sample_fmts=fltp:sample_rates=${sampleRate}:channel_layouts=stereo,` +
+        `atrim=start_sample=${trimStart}:end_sample=${trimEnd},asetpts=N/SR/TB,` +
+        (clip.filters ?? []).map((filter) => `${effect(filter)},`).join("") +
+        `volume=${clip.gain ?? 1},` +
+        `adelay=${delay}S:all=1${label}`,
+    )
     const bus = clip.role === "music" ? music : clip.role === "voice" ? voices : other
     bus.push(label)
   }
@@ -134,14 +154,17 @@ export const ffmpegArgs = Effect.fn("Audio.ffmpegArgs")(function* ({
     spoken.push(...voices)
   }
   // Slice after mixing so the limiter and ducking keep their history at the cut.
-  const slice = window === undefined ? `atrim=end_sample=${totalSamples}`
-    : `atrim=start_sample=${samplesAt(startFrame)}:end_sample=${samplesAt(startFrame + video.durationInFrames)},` +
-      `asetpts=N/SR/TB,apad=whole_len=${outputSamples},atrim=end_sample=${outputSamples}`
+  const slice =
+    window === undefined
+      ? `atrim=end_sample=${totalSamples}`
+      : `atrim=start_sample=${samplesAt(startFrame)}:end_sample=${samplesAt(startFrame + video.durationInFrames)},` +
+        `asetpts=N/SR/TB,apad=whole_len=${outputSamples},atrim=end_sample=${outputSamples}`
   const limiter = "alimiter=limit=0.89:attack=4:release=65:level=false:latency=true"
   if (stems) {
-    const bus = (labels: ReadonlyArray<string>) => labels.length === 0
-      ? `anullsrc=r=${sampleRate}:cl=stereo,atrim=end_sample=${totalSamples}`
-      : `${mix(labels)},apad=whole_len=${totalSamples}`
+    const bus = (labels: ReadonlyArray<string>) =>
+      labels.length === 0
+        ? `anullsrc=r=${sampleRate}:cl=stereo,atrim=end_sample=${totalSamples}`
+        : `${mix(labels)},apad=whole_len=${totalSamples}`
     filters.push(
       `${bus(under)},asplit=2[undermix][understem]`,
       `${bus(spoken)},asplit=2[voicemix][voicestem]`,
@@ -156,11 +179,17 @@ export const ffmpegArgs = Effect.fn("Audio.ffmpegArgs")(function* ({
   return {
     inputs,
     output: [
-      "-filter_complex", filters.join(";"), ...(codec === "pcm" ? [] : ["-map", "0:v:0"]), "-map", "[audio]",
-      ...(codec === "pcm" ? ["-c:a", "pcm_s16le"] : codec === "opus"
-        ? ["-c:a", "libopus", "-b:a", "160k"]
-        // Preserve sample-accurate audio duration in the MP4 and MOV edit lists.
-        : ["-c:a", "aac", "-b:a", "192k", "-movie_timescale", String(sampleRate)]),
+      "-filter_complex",
+      filters.join(";"),
+      ...(codec === "pcm" ? [] : ["-map", "0:v:0"]),
+      "-map",
+      "[audio]",
+      ...(codec === "pcm"
+        ? ["-c:a", "pcm_s16le"]
+        : codec === "opus"
+          ? ["-c:a", "libopus", "-b:a", "160k"]
+          : // Preserve sample-accurate audio duration in the MP4 and MOV edit lists.
+            ["-c:a", "aac", "-b:a", "192k", "-movie_timescale", String(sampleRate)]),
     ],
   }
 })

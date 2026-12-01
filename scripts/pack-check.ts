@@ -7,56 +7,78 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process"
 const publishable = ["packages/corte/dist", "packages/skia-darwin-arm64", "packages/space-darwin-arm64"]
 
 const Target = Schema.Union([Schema.String, Schema.Record(Schema.String, Schema.String)])
-const Manifest = Schema.fromJsonString(Schema.Struct({
-  name: Schema.String,
-  exports: Schema.optionalKey(Schema.Record(Schema.String, Target)),
-  bin: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
-}))
+const Manifest = Schema.fromJsonString(
+  Schema.Struct({
+    name: Schema.String,
+    exports: Schema.optionalKey(Schema.Record(Schema.String, Target)),
+    bin: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
+  }),
+)
 
 class PackError extends Schema.TaggedError<PackError>()("PackError", { message: Schema.String }) {}
 
 // Files a package ships besides its entry points.
-const assets: Record<string, ReadonlyArray<string>> = {
-  "packages/corte/dist": ["./skills/corte/SKILL.md", "./skills/corte/templates/film/Film.ts"],
+const assets = new Map<string, ReadonlyArray<string>>([
+  ["packages/corte/dist", ["./skills/corte/SKILL.md", "./skills/corte/templates/film/Film.ts"]],
+])
+
+/** An addon's file, and the command that builds it. */
+interface NativeBuild {
+  readonly file: string
+  readonly build: string
 }
 
 // The addons only build on their own platform; elsewhere, such as Linux CI, skip their packages.
-const nativeBuilds: Record<string, { readonly file: string; readonly build: string }> = {
-  "packages/skia-darwin-arm64": { file: "corte_skia.node", build: "bun run build:skia" },
-  "packages/space-darwin-arm64": { file: "corte_space.node", build: "bun run build:space" },
-}
+const nativeBuilds = new Map<string, NativeBuild>([
+  ["packages/skia-darwin-arm64", { file: "corte_skia.node", build: "bun run build:skia" }],
+  ["packages/space-darwin-arm64", { file: "corte_space.node", build: "bun run build:space" }],
+])
 
 const check = Effect.fn("PackCheck.package")(function* (directory: string) {
   const fs = yield* FileSystem.FileSystem
   const path = yield* Path.Path
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
-  const manifest = yield* Schema.decodeUnknownEffect(Manifest)(yield* fs.readFileString(path.join(directory, "package.json")))
-  const native = nativeBuilds[directory]
+  const manifest = yield* Schema.decodeEffect(Manifest)(yield* fs.readFileString(path.join(directory, "package.json")))
+  const native = nativeBuilds.get(directory)
   if (native !== undefined && !(yield* fs.exists(path.join(directory, native.file)))) {
-    return yield* Console.log(`${manifest.name}: skipped, ${native.file} is not built on this machine (${native.build})`)
+    return yield* Console.log(
+      `${manifest.name}: skipped, ${native.file} is not built on this machine (${native.build})`,
+    )
   }
   const targets = [
-    ...Object.values(manifest.exports ?? {}).flatMap((target) => typeof target === "string" ? [target] : Object.values(target)),
+    ...Object.values(manifest.exports ?? {}).flatMap((target) =>
+      typeof target === "string" ? [target] : Object.values(target),
+    ),
     ...Object.values(manifest.bin ?? {}),
-    ...assets[directory] ?? [],
+    ...(assets.get(directory) ?? []),
   ].map((target) => path.normalize(target))
-  const missing = yield* Effect.filter(targets, (target) => Effect.map(fs.exists(path.join(directory, target)), (exists) => !exists))
-  if (missing.length > 0) return yield* new PackError({ message: `${manifest.name}: missing ${missing.join(", ")}. Run bun run build.` })
+  const missing = yield* Effect.filter(targets, (target) =>
+    Effect.map(fs.exists(path.join(directory, target)), (exists) => !exists),
+  )
+  if (missing.length > 0) {
+    return yield* new PackError({ message: `${manifest.name}: missing ${missing.join(", ")}. Run bun run build.` })
+  }
 
   const leaks = yield* Effect.filter(yield* fs.readDirectory(directory, { recursive: true }), (file) =>
     /\.(js|d\.ts)$/.test(file)
       ? Effect.map(fs.readFileString(path.join(directory, file)), (text) => /["']@corte\//.test(text))
-      : Effect.succeed(false))
-  if (leaks.length > 0) return yield* new PackError({ message: `${manifest.name}: ${leaks.join(", ")} still import @corte/*` })
+      : Effect.succeed(false),
+  )
+  if (leaks.length > 0) {
+    return yield* new PackError({ message: `${manifest.name}: ${leaks.join(", ")} still import @corte/*` })
+  }
 
   const staging = yield* fs.makeTempDirectoryScoped({ prefix: "corte-pack-" })
-  const listing = yield* spawner.string(ChildProcess.make("bun", ["pm", "pack", "--dry-run", "--destination", staging], { cwd: directory }))
+  const listing = yield* spawner.string(
+    ChildProcess.make("bun", ["pm", "pack", "--dry-run", "--destination", staging], { cwd: directory }),
+  )
   const unshipped = targets.filter((target) => !listing.includes(target.replace(/^\.\//, "")))
-  if (unshipped.length > 0) return yield* new PackError({ message: `${manifest.name}: the tarball leaves out ${unshipped.join(", ")}` })
+  if (unshipped.length > 0) {
+    return yield* new PackError({ message: `${manifest.name}: the tarball leaves out ${unshipped.join(", ")}` })
+  }
   yield* Console.log(`${manifest.name}: ${targets.length} entry points and files, all shipped`)
 })
 
-BunRuntime.runMain(Effect.forEach(publishable, check, { discard: true }).pipe(
-  Effect.scoped,
-  Effect.provide(BunServices.layer),
-))
+BunRuntime.runMain(
+  Effect.forEach(publishable, check, { discard: true }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
+)

@@ -8,7 +8,8 @@ import { resvg, spaceBuild, withGpu } from "./support.ts"
 // worked out in loops.
 
 const viewport = { width: 40, height: 20 }
-const filled = (fill: Scene.Fill) => Scene.frame(viewport, Scene.group([Scene.rect({ x: 0, y: 0, width: 40, height: 20, fill })]))
+const filled = (fill: Scene.Fill) =>
+  Scene.frame(viewport, Scene.group([Scene.rect({ x: 0, y: 0, width: 40, height: 20, fill })]))
 const fillOf = (frame: Scene.Frame) => {
   const [first] = frame.root.children
   return first !== undefined && first.kind === "rect" ? first.paint.fill : undefined
@@ -33,7 +34,8 @@ it.effect("reads hex, short hex, rgb() and hsl(), with commas or without, into #
       const frame = yield* Scene.decode(filled(written))
       expect(fillOf(frame), written).toBe(read)
     }
-  }))
+  }),
+)
 
 it.effect("turns a hue with the frame, and draws what it reads", () =>
   Effect.gen(function* () {
@@ -42,7 +44,8 @@ it.effect("turns a hue with the frame, and draws what it reads", () =>
     const blue = yield* look(yield* Scene.decode(filled(`hsl(${2 * 120} 100% 50%)`)))
     expect(red.at(20, 10)).toEqual([255, 0, 0])
     expect(blue.at(20, 10)).toEqual([0, 0, 255])
-  }).pipe(Effect.provide(BunServices.layer)))
+  }).pipe(Effect.provide(BunServices.layer)),
+)
 
 it.effect("refuses what isn't an opaque color, saying what is", () =>
   Effect.gen(function* () {
@@ -51,32 +54,53 @@ it.effect("refuses what isn't an opaque color, saying what is", () =>
       expect(Exit.isFailure(exit), wrong).toBe(true)
       expect(String(exit), wrong).toContain("Expected a color")
     }
-  }))
+  }),
+)
 
 it.effect("takes gradient stops and dither palettes made in a loop, and needs a stop and two colors", () =>
   Effect.gen(function* () {
     const stops = Array.from({ length: 7 }, (_, index) => ({ offset: index / 6, color: `hsl(${index * 60} 100% 50%)` }))
     const rainbow = yield* Scene.decode(filled({ kind: "linear", from: { x: 0, y: 0 }, to: { x: 40, y: 0 }, stops }))
     const fill = fillOf(rainbow)
-    expect(typeof fill === "object" ? fill.stops.map(({ color }) => color) : [])
-      .toEqual(["#FF0000", "#FFFF00", "#00FF00", "#00FFFF", "#0000FF", "#FF00FF", "#FF0000"])
-    const none = yield* Effect.exit(Scene.decode(filled({ kind: "linear", from: { x: 0, y: 0 }, to: { x: 40, y: 0 }, stops: [] })))
+    expect(typeof fill === "object" ? fill.stops.map(({ color }) => color) : []).toEqual([
+      "#FF0000",
+      "#FFFF00",
+      "#00FF00",
+      "#00FFFF",
+      "#0000FF",
+      "#FF00FF",
+      "#FF0000",
+    ])
+    const none = yield* Effect.exit(
+      Scene.decode(filled({ kind: "linear", from: { x: 0, y: 0 }, to: { x: 40, y: 0 }, stops: [] })),
+    )
     expect(Exit.isFailure(none)).toBe(true)
 
     const palette = Array.from({ length: 4 }, (_, index) => `hsl(120 60% ${10 + index * 25}%)`)
-    expect(Schema.decodeUnknownExit(Scene.Dither)({ kind: "dither", palette })._tag).toBe("Success")
-    expect(Schema.decodeUnknownExit(Scene.Dither)({ kind: "dither", palette: ["#000000"] })._tag).toBe("Failure")
-  }))
+    expect(Schema.decodeExit(Scene.Dither)({ kind: "dither", palette })._tag).toBe("Success")
+    expect(Schema.decodeExit(Scene.Dither)({ kind: "dither", palette: ["#000000"] })._tag).toBe("Failure")
+  }),
+)
 
 const Card = Space.source("Card", { meshes: { card: Space.plane({ width: 4, height: 4 }) } })
 
 it.effect.skipIf(!spaceBuild)("colors things in 3D the same way", () =>
   Effect.gen(function* () {
     const canvas = { width: 20, height: 20, rgba: new Uint8Array(20 * 20 * 4) }
-    yield* (yield* Card.prepare).fill(canvas, { ...Card.with({
-      camera: { position: [0, 0, 5], projection: { kind: "orthographic", height: 2 } },
-      light: { direction: [0, 0, 1], ambient: 1 },
-      things: [{ mesh: "card", color: "hsl(240 100% 50%)", material: { unlit: true } }],
-    }), x: 0, y: 0, width: 20, height: 20 }.params)
+    yield* (yield* Card.prepare).fill(
+      canvas,
+      {
+        ...Card.with({
+          camera: { position: [0, 0, 5], projection: { kind: "orthographic", height: 2 } },
+          light: { direction: [0, 0, 1], ambient: 1 },
+          things: [{ mesh: "card", color: "hsl(240 100% 50%)", material: { unlit: true } }],
+        }),
+        x: 0,
+        y: 0,
+        width: 20,
+        height: 20,
+      }.params,
+    )
     expect([...canvas.rgba.subarray((10 * 20 + 10) * 4, (10 * 20 + 10) * 4 + 3)]).toEqual([0, 0, 255])
-  }).pipe(Effect.provide(withGpu)))
+  }).pipe(Effect.provide(withGpu)),
+)

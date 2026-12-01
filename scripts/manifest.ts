@@ -4,22 +4,24 @@ import { Console, Effect, FileSystem, Path, Schema } from "effect"
 // Writes packages/corte/dist/package.json: the manifest npm sees. The repo manifest points at the
 // sources and the internal @corte/* packages; the published one points at the bundle in dist/.
 const Dependencies = Schema.Record(Schema.String, Schema.String)
-const Source = Schema.fromJsonString(Schema.Struct({
-  name: Schema.String,
-  version: Schema.String,
-  description: Schema.String,
-  license: Schema.String,
-  type: Schema.Literal("module"),
-  sideEffects: Schema.Boolean,
-  keywords: Schema.Array(Schema.String),
-  engines: Dependencies,
-  exports: Schema.Record(Schema.String, Schema.String),
-  bin: Schema.Record(Schema.String, Schema.String),
-  dependencies: Dependencies,
-  optionalDependencies: Dependencies,
-  peerDependencies: Dependencies,
-  peerDependenciesMeta: Schema.Record(Schema.String, Schema.Struct({ optional: Schema.Boolean })),
-}))
+const Source = Schema.fromJsonString(
+  Schema.Struct({
+    name: Schema.String,
+    version: Schema.String,
+    description: Schema.String,
+    license: Schema.String,
+    type: Schema.Literal("module"),
+    sideEffects: Schema.Boolean,
+    keywords: Schema.Array(Schema.String),
+    engines: Dependencies,
+    exports: Schema.Record(Schema.String, Schema.String),
+    bin: Schema.Record(Schema.String, Schema.String),
+    dependencies: Dependencies,
+    optionalDependencies: Dependencies,
+    peerDependencies: Dependencies,
+    peerDependenciesMeta: Schema.Record(Schema.String, Schema.Struct({ optional: Schema.Boolean })),
+  }),
+)
 const Versioned = Schema.fromJsonString(Schema.Struct({ name: Schema.String, version: Schema.String }))
 
 class ManifestError extends Schema.TaggedError<ManifestError>()("ManifestError", { message: Schema.String }) {}
@@ -29,10 +31,14 @@ const program = Effect.gen(function* () {
   const path = yield* Path.Path
   const root = path.resolve(import.meta.dirname, "..")
   const corte = path.join(root, "packages/corte")
-  const source = yield* Schema.decodeUnknownEffect(Source)(yield* fs.readFileString(path.join(corte, "package.json")))
+  const source = yield* Schema.decodeEffect(Source)(yield* fs.readFileString(path.join(corte, "package.json")))
   // The native packages corte lists by workspace range, published at their own versions.
   const platforms = yield* Effect.forEach(["packages/skia-darwin-arm64", "packages/space-darwin-arm64"], (directory) =>
-    Effect.flatMap(fs.readFileString(path.join(root, directory, "package.json")), Schema.decodeUnknownEffect(Versioned)))
+    Effect.flatMap(
+      fs.readFileString(path.join(root, directory, "package.json")),
+      Schema.decodeUnknownEffect(Versioned),
+    ),
+  )
   const versions = new Map(platforms.map(({ name, version }) => [name, version]))
 
   // ./src/render/png.ts → ./render/png.js and ./render/png.d.ts
@@ -43,7 +49,9 @@ const program = Effect.gen(function* () {
   const exports: Record<string, { readonly types: string; readonly default: string }> = {}
   for (const [subpath, target] of Object.entries(source.exports)) {
     const file = built(target)
-    if (file === undefined) return yield* new ManifestError({ message: `Export ${subpath} does not point at ./src/*.ts` })
+    if (file === undefined) {
+      return yield* new ManifestError({ message: `Export ${subpath} does not point at ./src/*.ts` })
+    }
     exports[subpath] = { types: `${file}.d.ts`, default: `${file}.js` }
   }
   const bin: Record<string, string> = {}
@@ -52,8 +60,12 @@ const program = Effect.gen(function* () {
     if (file === undefined) return yield* new ManifestError({ message: `Bin ${command} does not point at ./src/*.ts` })
     bin[command] = `${file}.js`
   }
-  const optionalDependencies = Object.fromEntries(Object.entries(source.optionalDependencies).map(([name, range]) =>
-    [name, range.startsWith("workspace:") ? versions.get(name) ?? range : range]))
+  const optionalDependencies = Object.fromEntries(
+    Object.entries(source.optionalDependencies).map(([name, range]) => [
+      name,
+      range.startsWith("workspace:") ? (versions.get(name) ?? range) : range,
+    ]),
+  )
 
   const published = {
     name: source.name,

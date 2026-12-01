@@ -6,8 +6,8 @@ import { Schema } from "effect"
 
 /** A whole number from a pixel and a seed, well mixed: the same pixel, the same snow. */
 const mix = (x: number, y: number, seed: number): number => {
-  let value = Math.imul(x, 374761393) + Math.imul(y, 668265263) + Math.imul(seed, 1442695041)
-  value = Math.imul(value ^ (value >>> 13), 1274126177)
+  let value = Math.imul(x, 374_761_393) + Math.imul(y, 668_265_263) + Math.imul(seed, 1_442_695_041)
+  value = Math.imul(value ^ (value >>> 13), 1_274_126_177)
   return (value ^ (value >>> 16)) >>> 0
 }
 
@@ -34,7 +34,7 @@ export const Snow = Pixels.source("Snow", {
   params: Schema.Struct({ seed: Schema.Int, roll: Schema.Finite }),
   draw: ({ width, height, rgba }, { seed, roll }) => {
     for (let y = 0; y < height; y++) {
-      const away = ((y / height - roll) % 1 + 1) % 1 - 0.5
+      const away = ((((y / height - roll) % 1) + 1) % 1) - 0.5
       const band = 1 + 0.35 * Math.exp(-(away ** 2) * 40)
       for (let x = 0; x < width; x++) {
         const value = Math.min(255, (mix(x, y, seed) & 255) * band)
@@ -80,7 +80,9 @@ export const Burn = Pixels.source("Burn", {
     for (let y = 0; y < height; y++) {
       for (let x = 0; x < width; x++) {
         const [dx, dy] = [(x - cx * width) / unit, (y - cy * height) / unit]
-        const ragged = 0.55 * smooth(x / unit * 6, y / unit * 6, seed) + 0.25 * smooth(x / unit * 18, y / unit * 18, seed + 1)
+        const ragged =
+          0.55 * smooth((x / unit) * 6, (y / unit) * 6, seed) +
+          0.25 * smooth((x / unit) * 18, (y / unit) * 18, seed + 1)
         const edge = Math.hypot(dx, dy) + ragged * 0.35 - progress
         const index = (y * width + x) * 4
         if (edge < -0.03) put(rgba, index, 255, 246, 222, 255)
@@ -94,17 +96,51 @@ export const Burn = Pixels.source("Burn", {
 // Pieces turned on a lathe, from their outlines. A repeated point keeps an edge sharp.
 
 /** A ribbon microphone of the thirties: a rounded capsule. */
-const capsule = Space.lathe({ profile: [[0, 0], [0.3, 0.02], [0.4, 0.12], [0.44, 0.4], [0.44, 0.8], [0.4, 1.08], [0.3, 1.18], [0, 1.2]] })
-const stand = Space.lathe({ profile: [[0, 0], [0.7, 0], [0.7, 0.06], [0.7, 0.06], [0.5, 0.12], [0.08, 0.18], [0.06, 3], [0, 3]] })
-const vase = (segments: number) => Space.lathe({
-  segments,
-  profile: [[0, 0], [0.42, 0], [0.42, 0.04], [0.5, 0.3], [0.56, 0.7], [0.4, 1.1], [0.24, 1.36], [0.26, 1.5], [0.34, 1.6], [0, 1.6]],
+const capsule = Space.lathe({
+  profile: [
+    [0, 0],
+    [0.3, 0.02],
+    [0.4, 0.12],
+    [0.44, 0.4],
+    [0.44, 0.8],
+    [0.4, 1.08],
+    [0.3, 1.18],
+    [0, 1.2],
+  ],
 })
+const stand = Space.lathe({
+  profile: [
+    [0, 0],
+    [0.7, 0],
+    [0.7, 0.06],
+    [0.7, 0.06],
+    [0.5, 0.12],
+    [0.08, 0.18],
+    [0.06, 3],
+    [0, 3],
+  ],
+})
+const vase = (segments: number) =>
+  Space.lathe({
+    segments,
+    profile: [
+      [0, 0],
+      [0.42, 0],
+      [0.42, 0.04],
+      [0.5, 0.3],
+      [0.56, 0.7],
+      [0.4, 1.1],
+      [0.24, 1.36],
+      [0.26, 1.5],
+      [0.34, 1.6],
+      [0, 1.6],
+    ],
+  })
 /** A five-pointed star, made solid. */
 const star = Space.extrude({
   depth: 0.28,
   shape: Array.from({ length: 10 }, (_, index) => {
-    const angle = Math.PI / 2 + index * Math.PI / 5
+    const angle = Math.PI / 2 + (index * Math.PI) / 5
     const radius = index % 2 === 0 ? 0.6 : 0.26
     return [radius * Math.cos(angle), radius * Math.sin(angle)] as const
   }),

@@ -29,7 +29,7 @@ export const shots = [
   readonly transition?: Transition
 }>
 
-export type ShotName = typeof shots[number]["name"]
+export type ShotName = (typeof shots)[number]["name"]
 
 const position = (name: ShotName) => shots.findIndex((shot) => shot.name === name)
 
@@ -43,13 +43,13 @@ export const bpmAt = (index: number): number => {
 }
 
 /** Frames in a beat at the tempo of the shot at `index`. */
-export const beatFrames = (index: number) => fps * 60 / bpmAt(index)
+export const beatFrames = (index: number) => (fps * 60) / bpmAt(index)
 
 /** Where each shot starts in the film, exactly (before rounding to a frame). */
-const exactStarts = shots.reduce<ReadonlyArray<number>>(
-  (starts, shot, index) => [...starts, (starts[index] ?? 0) + shot.bars * 4 * beatFrames(index)],
-  [0],
-)
+const exactStarts: Array<number> = [0]
+for (const [index, shot] of shots.entries()) {
+  exactStarts.push((exactStarts[index] ?? 0) + shot.bars * 4 * beatFrames(index))
+}
 
 /** Where a shot starts in the film: on its bar line, rounded to a frame. */
 export const startOf = (name: ShotName): number => Math.round(exactStarts[position(name)] ?? 0)
@@ -69,8 +69,10 @@ export const lengthOf = (name: ShotName): number => {
 }
 
 /** Every beat of the film, in seconds: for the rhythm report's `--beats`. */
-export const beats = (): ReadonlyArray<number> => shots.flatMap((shot, index) =>
-  Array.from({ length: shot.bars * 4 }, (_, beat) => ((exactStarts[index] ?? 0) + beat * beatFrames(index)) / fps))
+export const beats = (): ReadonlyArray<number> =>
+  shots.flatMap((shot, index) =>
+    Array.from({ length: shot.bars * 4 }, (_, beat) => ((exactStarts[index] ?? 0) + beat * beatFrames(index)) / fps),
+  )
 
 export interface Beat {
   /** Beats since the film started. */

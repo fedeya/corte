@@ -32,7 +32,7 @@ export const parts = [
   { name: "end", bars: 3 },
 ] as const satisfies ReadonlyArray<{ readonly name: string; readonly bars: number }>
 
-export type PartName = typeof parts[number]["name"]
+export type PartName = (typeof parts)[number]["name"]
 
 /** Where a part starts, in frames of the whole film. */
 export const startOf = (name: PartName): number => {
@@ -48,9 +48,15 @@ export const lengthOf = (name: PartName): number => (parts.find((part) => part.n
 
 export const total = parts.reduce((sum, { bars }) => sum + bars * bar, 0)
 
+/** A part, and a frame counted from its start. */
+export interface PartFrame {
+  readonly part: PartName
+  readonly local: number
+}
+
 /** The part a frame of the film falls in, and the frame counted from its start. */
-export const partAt = (frame: number): { readonly part: PartName; readonly local: number } => {
-  let found: { part: PartName; local: number } = { part: "prompt", local: frame }
+export const partAt = (frame: number): PartFrame => {
+  let found: PartFrame = { part: "prompt", local: frame }
   for (const { name } of parts) {
     const start = startOf(name)
     if (frame >= start) found = { part: name, local: frame - start }

@@ -2,12 +2,8 @@
   "compilerOptions": {
     "target": "ES2022",
     "module": "NodeNext",
-    "lib": [
-      "ES2022"
-    ],
-    "types": [
-      "node"
-    ],
+    "lib": ["ES2022"],
+    "types": ["node"],
     "strict": true,
     "exactOptionalPropertyTypes": true,
     "noUncheckedIndexedAccess": true,
@@ -18,7 +14,28 @@
     "erasableSyntaxOnly": true,
     "allowImportingTsExtensions": true,
     "noEmit": true,
-    "skipLibCheck": true
+    "skipLibCheck": true,
+    "plugins": [
+      {
+        "name": "@effect/language-service",
+        "allowedUnstableApis": [
+          "@effect/platform-bun",
+          "@effect/vitest",
+          "effect/FileSystem",
+          "effect/Path",
+          "effect/PlatformError",
+          "effect/Stdio",
+          "effect/cli",
+          "effect/http",
+          "effect/process"
+        ],
+        "allowedExperimentalApis": ["@effect/ui"],
+        "brandedSchemaClasses": ["Class", "TaggedClass", "Opaque"],
+        "overrides": [
+          { "include": ["packages/*/src/**/*.ts"], "options": { "namespaceImportPackages": ["effect", "@effect/*"] } }
+        ]
+      }
+    ]
   },
   "include": [
     "packages/*/src/**/*.ts",
@@ -26,6 +43,7 @@
     "skills/**/*.ts",
     "tests/**/*.ts",
     "benchmarks/**/*.ts",
-    "scripts/**/*.ts"
+    "scripts/**/*.ts",
+    "oxlint.config.ts"
   ]
 }

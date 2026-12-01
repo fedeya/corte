@@ -8,10 +8,11 @@ import { serve } from "../packages/cli/src/preview.ts"
 const Dot = Video.view({
   name: "Dot",
   props: Schema.Struct({ frame: Composition.FrameIndex }),
-  view: (h, { frame }) => h.group(
-    h.rect.geometry({ x: 0, y: 0, width: 64, height: 32 }).style({ fill: "#000000" }),
-    h.rect.geometry({ x: frame * 4, y: 8, width: 16, height: 16 }).style({ fill: "#DCFF47" }),
-  ),
+  view: (h, { frame }) =>
+    h.group(
+      h.rect.geometry({ x: 0, y: 0, width: 64, height: 32 }).style({ fill: "#000000" }),
+      h.rect.geometry({ x: frame * 4, y: 8, width: 16, height: 16 }).style({ fill: "#DCFF47" }),
+    ),
 })
 const composition = VideoUI.composition({
   video: { width: 64, height: 32, fps: 10, durationInFrames: 10 },
@@ -24,15 +25,22 @@ it.live("serves the page, the timeline, frames drawn by the export's rasterizer,
   Effect.gen(function* () {
     const port = 40_000 + Math.floor(Math.random() * 20_000)
     yield* Effect.forkScoped(serve({ prepare: Composition.prepare(composition, undefined), file: "Dot.ts", port }))
-    const get = (route: string) => Effect.tryPromise(() => fetch(`http://localhost:${port}${route}`)).pipe(
-      Effect.retry({ schedule: Schedule.spaced("50 millis"), times: 60 }),
-    )
+    const get = (route: string) =>
+      Effect.tryPromise(() => fetch(`http://localhost:${port}${route}`)).pipe(
+        Effect.retry({ schedule: Schedule.spaced("50 millis"), times: 60 }),
+      )
     const page = yield* get("/")
     expect(page.headers.get("content-type")).toContain("text/html")
     expect(yield* Effect.promise(() => page.text())).toContain("corte preview")
 
-    const timeline = yield* Effect.promise(() => get("/timeline").pipe(Effect.runPromise).then((response) => response.json()))
-    expect(timeline).toMatchObject({ file: "Dot.ts", backend: "resvg", video: { width: 64, height: 32, fps: 10 }, audio: false })
+    const response = yield* get("/timeline")
+    const timeline = yield* Effect.promise(() => response.json())
+    expect(timeline).toMatchObject({
+      file: "Dot.ts",
+      backend: "resvg",
+      video: { width: 64, height: 32, fps: 10 },
+      audio: false,
+    })
 
     const half = yield* get("/frame/3?scale=0.5")
     expect(half.headers.get("content-type")).toBe("image/png")
@@ -50,4 +58,5 @@ it.live("serves the page, the timeline, frames drawn by the export's rasterizer,
     const first = yield* Effect.promise(() => reader?.read() ?? Promise.resolve({ value: undefined, done: true }))
     expect(new TextDecoder().decode(first.value)).toContain("event: hello")
     yield* Effect.promise(() => reader?.cancel() ?? Promise.resolve())
-  }).pipe(Effect.provide([Resvg.layer, BunServices.layer])))
+  }).pipe(Effect.provide([Resvg.layer, BunServices.layer])),
+)

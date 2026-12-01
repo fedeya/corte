@@ -1,7 +1,19 @@
-import { BunHttpServer } from "@effect/platform-bun"
-import { Cause, Config, Console, Effect, Exit, FileSystem, Layer, Path, Schema, Stream } from "effect"
-import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http"
-import { ChildProcess, ChildProcessSpawner } from "effect/process"
+import * as BunHttpServer from "@effect/platform-bun/BunHttpServer"
+import * as Cause from "effect/Cause"
+import * as Config from "effect/Config"
+import * as Console from "effect/Console"
+import * as Effect from "effect/Effect"
+import * as Exit from "effect/Exit"
+import * as FileSystem from "effect/FileSystem"
+import * as Layer from "effect/Layer"
+import * as Path from "effect/Path"
+import * as Schema from "effect/Schema"
+import * as Stream from "effect/Stream"
+import * as HttpRouter from "effect/http/HttpRouter"
+import * as HttpServerRequest from "effect/http/HttpServerRequest"
+import * as HttpServerResponse from "effect/http/HttpServerResponse"
+import * as ChildProcess from "effect/process/ChildProcess"
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner"
 import * as Composition from "@corte/core/Composition"
 import * as Movie from "@corte/core/Movie"
 import { type Canvas, Rasterizer } from "@corte/core/Rasterizer"
@@ -10,9 +22,9 @@ import { page } from "./page.ts"
 
 const Scale = Schema.FiniteFromString.check(Schema.isBetween({ minimum: 0.1, maximum: 1 }))
 const decodeScale = Schema.decodeUnknownEffect(Scale)
-const decodeIndex = Schema.decodeUnknownEffect(Schema.NumberFromString.pipe(Schema.decodeTo(Composition.FrameIndex)))
+const decodeIndex = Schema.decodeUnknownEffect(Schema.FiniteFromString.pipe(Schema.decodeTo(Composition.FrameIndex)))
 
-const describe = (cause: unknown) => cause instanceof Error ? cause.message : String(cause)
+const describe = (cause: unknown) => (cause instanceof Error ? cause.message : String(cause))
 const failure = (cause: unknown) => HttpServerResponse.text(describe(cause), { status: 500 })
 const encoder = new TextEncoder()
 
@@ -30,17 +42,23 @@ export const watch = Effect.fn("CLI.preview.watch")(function* () {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
   const [cli = "", ...args] = yield* Effect.sync(() => process.argv.slice(1))
   const runtime = yield* Effect.sync(() => process.execPath)
-  return yield* spawner.exitCode(ChildProcess.make(runtime, ["--watch", "--no-clear-screen", cli, ...args], {
-    env: { [serverFlag]: "1" },
-    extendEnv: true,
-    stdin: "inherit",
-    stdout: "inherit",
-    stderr: "inherit",
-  }))
+  return yield* spawner.exitCode(
+    ChildProcess.make(runtime, ["--watch", "--no-clear-screen", cli, ...args], {
+      env: { [serverFlag]: "1" },
+      extendEnv: true,
+      stdin: "inherit",
+      stdout: "inherit",
+      stderr: "inherit",
+    }),
+  )
 })
 
 /** Serves the preview page, the timeline, and every frame drawn by the export's own rasterizer. */
-export const serve = Effect.fn("CLI.preview.serve")(function* <E, R>({ prepare, file, port }: {
+export const serve = Effect.fn("CLI.preview.serve")(function* <E, R>({
+  prepare,
+  file,
+  port,
+}: {
   readonly prepare: Effect.Effect<Composition.Prepared<unknown>, E, R>
   readonly file: string
   readonly port: number
@@ -50,25 +68,34 @@ export const serve = Effect.fn("CLI.preview.serve")(function* <E, R>({ prepare, 
   const rasterizer = yield* Rasterizer
   const build = yield* Effect.sync(() => Date.now().toString(36))
   // A composition that fails to load still gets a page, which shows why and reloads when it's fixed.
-  const loaded = yield* Effect.exit(Effect.gen(function* () {
-    const prepared = yield* prepare
-    const canvas: Canvas = yield* rasterizer.prepare(prepared.assets)
-    return { prepared, canvas }
-  }))
+  const loaded = yield* Effect.exit(
+    Effect.gen(function* () {
+      const prepared = yield* prepare
+      const canvas: Canvas = yield* rasterizer.prepare(prepared.assets)
+      return { prepared, canvas }
+    }),
+  )
   const directory = yield* fs.makeTempDirectoryScoped({ prefix: "corte-preview-" })
   const soundtrack = Exit.isSuccess(loaded)
-    ? yield* Effect.cached(Effect.gen(function* () {
-      const output = path.join(directory, `${build}.wav`)
-      return (yield* Movie.soundtrack({ prepared: loaded.value.prepared, output })) ? yield* fs.readFile(output) : undefined
-    }))
-    : Effect.succeed(undefined)
+    ? yield* Effect.cached(
+        Effect.gen(function* () {
+          const output = path.join(directory, `${build}.wav`)
+          return (yield* Movie.soundtrack({ prepared: loaded.value.prepared, output }))
+            ? yield* fs.readFile(output)
+            : undefined
+        }),
+      )
+    : Effect.undefined
 
   const timeline = Effect.gen(function* () {
     if (Exit.isFailure(loaded)) return yield* HttpServerResponse.json({ error: describe(Cause.squash(loaded.cause)) })
     const { prepared } = loaded.value
     const audio = yield* prepared.audio.pipe(Effect.orElseSucceed(() => undefined))
     return yield* HttpServerResponse.json({
-      file, build, backend: rasterizer.backend, video: prepared.video,
+      file,
+      build,
+      backend: rasterizer.backend,
+      video: prepared.video,
       scenes: prepared.scenes.map(({ name, startFrame, durationInFrames }) => ({ name, startFrame, durationInFrames })),
       audio: audio !== undefined && audio.clips.length > 0,
     })
@@ -83,19 +110,27 @@ export const serve = Effect.fn("CLI.preview.serve")(function* <E, R>({ prepare, 
     const scale = yield* decodeScale(typeof search["scale"] === "string" ? search["scale"] : "1")
     const scene = yield* prepared.sceneAt(index)
     // A half-size preview draws a quarter of the pixels; the picture is the same.
-    const sized = scale === 1 ? scene : Scene.frame(
-      { width: Math.max(1, Math.round(scene.width * scale)), height: Math.max(1, Math.round(scene.height * scale)) },
-      { kind: "group", transform: { scale }, children: [scene.root] },
-    )
+    const sized =
+      scale === 1
+        ? scene
+        : Scene.frame(
+            {
+              width: Math.max(1, Math.round(scene.width * scale)),
+              height: Math.max(1, Math.round(scene.height * scale)),
+            },
+            { kind: "group", transform: { scale }, children: [scene.root] },
+          )
     const png = yield* canvas.png(sized)
     return HttpServerResponse.uint8Array(png, { contentType: "image/png", headers: { "cache-control": "no-store" } })
-  }).pipe(Effect.catch((cause) => Effect.succeed(failure(cause))))
+  }).pipe(Effect.catch((error) => Effect.succeed(failure(error))))
 
   const audio = soundtrack.pipe(
-    Effect.map((bytes) => bytes === undefined
-      ? HttpServerResponse.text("This composition has no audio", { status: 404 })
-      : HttpServerResponse.uint8Array(bytes, { contentType: "audio/wav", headers: { "cache-control": "no-store" } })),
-    Effect.catch((cause) => Effect.succeed(failure(cause))),
+    Effect.map((bytes) =>
+      bytes === undefined
+        ? HttpServerResponse.text("This composition has no audio", { status: 404 })
+        : HttpServerResponse.uint8Array(bytes, { contentType: "audio/wav", headers: { "cache-control": "no-store" } }),
+    ),
+    Effect.catch((error) => Effect.succeed(failure(error))),
   )
 
   // Server-sent events: the build this server is, then a ping now and then. A restart drops the
@@ -108,19 +143,25 @@ export const serve = Effect.fn("CLI.preview.serve")(function* <E, R>({ prepare, 
     { contentType: "text/event-stream", headers: { "cache-control": "no-cache" } },
   )
 
-  const routes = HttpRouter.use(Effect.fnUntraced(function* (router) {
-    yield* router.add("GET", "/", HttpServerResponse.text(page, { contentType: "text/html; charset=utf-8" }))
-    yield* router.add("GET", "/timeline", timeline.pipe(Effect.catch((cause) => Effect.succeed(failure(cause)))))
-    yield* router.add("GET", "/frame/:index", frame)
-    yield* router.add("GET", "/audio.wav", audio)
-    yield* router.add("GET", "/events", events)
-  }))
+  const routes = HttpRouter.use(
+    Effect.fnUntraced(function* (router) {
+      yield* router.add("GET", "/", HttpServerResponse.text(page, { contentType: "text/html; charset=utf-8" }))
+      yield* router.add("GET", "/timeline", timeline.pipe(Effect.catch((error) => Effect.succeed(failure(error)))))
+      yield* router.add("GET", "/frame/:index", frame)
+      yield* router.add("GET", "/audio.wav", audio)
+      yield* router.add("GET", "/events", events)
+    }),
+  )
 
-  yield* Console.error(Exit.isSuccess(loaded)
-    ? `corte preview · ${file} · http://localhost:${port}`
-    : `corte preview · ${file} failed to load; fix it and save:\n${describe(Cause.squash(loaded.cause))}`)
+  yield* Console.error(
+    Exit.isSuccess(loaded)
+      ? `corte preview · ${file} · http://localhost:${port}`
+      : `corte preview · ${file} failed to load; fix it and save:\n${describe(Cause.squash(loaded.cause))}`,
+  )
   // The line above says where to look; a log line per request would bury it.
-  return yield* Layer.launch(HttpRouter.serve(routes, { disableLogger: true, disableListenLog: true }).pipe(
-    Layer.provide(BunHttpServer.layer({ port })),
-  ))
+  return yield* Layer.launch(
+    HttpRouter.serve(routes, { disableLogger: true, disableListenLog: true }).pipe(
+      Layer.provide(BunHttpServer.layer({ port })),
+    ),
+  )
 })

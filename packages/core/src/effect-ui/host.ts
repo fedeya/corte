@@ -1,4 +1,4 @@
-import type { Renderer } from "@effect/ui"
+import type * as Renderer from "@effect/ui/Renderer"
 import { name } from "./vocabulary.ts"
 
 interface Element {
@@ -45,12 +45,15 @@ const snapshot = (node: Node): Renderer.ServerNode =>
         children: node.children.map(snapshot),
       }
 
+/** The tree as the last commit left it, and how many commits came before. */
+interface Commit {
+  readonly revision: number
+  readonly nodes: ReadonlyArray<Renderer.ServerNode>
+}
+
 export const make = () => {
   const container = createElement("container")
-  let committed: { readonly revision: number; readonly nodes: ReadonlyArray<Renderer.ServerNode> } = {
-    revision: 0,
-    nodes: [],
-  }
+  let committed: Commit = { revision: 0, nodes: [] }
 
   const host: Renderer.Host<Node> = {
     elements: [name],

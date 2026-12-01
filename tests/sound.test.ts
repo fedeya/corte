@@ -2,9 +2,20 @@ import { expect, it } from "@effect/vitest"
 import { Audio, Sound } from "corte"
 
 const effects = {
-  whoosh: Sound.whoosh, impact: Sound.impact, click: Sound.click, clack: Sound.clack, snip: Sound.snip, shing: Sound.shing,
-  zap: Sound.zap, powerDown: Sound.powerDown, chop: Sound.chop, kaching: Sound.kaching, chime: Sound.chime,
-  sweep: Sound.sweep, riser: Sound.riser, pop: Sound.pop,
+  whoosh: Sound.whoosh,
+  impact: Sound.impact,
+  click: Sound.click,
+  clack: Sound.clack,
+  snip: Sound.snip,
+  shing: Sound.shing,
+  zap: Sound.zap,
+  powerDown: Sound.powerDown,
+  chop: Sound.chop,
+  kaching: Sound.kaching,
+  chime: Sound.chime,
+  sweep: Sound.sweep,
+  riser: Sound.riser,
+  pop: Sound.pop,
 }
 
 const bytesOf = (clip: Sound.Clip) => {
@@ -15,7 +26,9 @@ const bytesOf = (clip: Sound.Clip) => {
 const peak = (wav: Uint8Array) => {
   const view = new DataView(wav.buffer, wav.byteOffset + 44, wav.byteLength - 44)
   let loudest = 0
-  for (let at = 0; at + 2 <= view.byteLength; at += 2) loudest = Math.max(loudest, Math.abs(view.getInt16(at, true)) / 32_768)
+  for (let at = 0; at + 2 <= view.byteLength; at += 2) {
+    loudest = Math.max(loudest, Math.abs(view.getInt16(at, true)) / 32_768)
+  }
   return loudest
 }
 
@@ -44,8 +57,8 @@ it("writes samples made in TypeScript as a WAV, in mono or stereo, as long as it
   expect(view.getUint32(24, true)).toBe(48_000)
   expect(Audio.audioSeconds(stereo)).toBeCloseTo(0.1)
   // The second sample: left, then right, interleaved; past -1 is clipped.
-  expect(view.getInt16(44 + 4, true)).toBe(Math.round(0.5 * 32767))
-  expect(view.getInt16(44 + 6, true)).toBe(-32767)
+  expect(view.getInt16(44 + 4, true)).toBe(Math.round(0.5 * 32_767))
+  expect(view.getInt16(44 + 6, true)).toBe(-32_767)
   const mono = Audio.wav({ channels: [left], sampleRate: 24_000 })
   expect(new DataView(mono.buffer).getUint16(22, true)).toBe(1)
   expect(Audio.audioSeconds(mono)).toBeCloseTo(0.2)

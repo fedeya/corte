@@ -16,8 +16,8 @@ const hz = (note: number) => 440 * 2 ** ((note - 69) / 12)
 const noise = (seed: number) => {
   let state = seed >>> 0 || 1
   return () => {
-    state = (Math.imul(state, 1664525) + 1013904223) >>> 0
-    return state / 0x80000000 - 1
+    state = (Math.imul(state, 1_664_525) + 1_013_904_223) >>> 0
+    return state / 0x80_00_00_00 - 1
   }
 }
 
@@ -34,7 +34,7 @@ class Biquad {
   private y2 = 0
   private readonly kind: "lowpass" | "highpass" | "bandpass"
   private readonly q: number
-  constructor(kind: "lowpass" | "highpass" | "bandpass", frequency: number, q = 0.707) {
+  constructor(kind: "lowpass" | "highpass" | "bandpass", frequency: number, q = Math.SQRT1_2) {
     this.kind = kind
     this.q = q
     this.set(frequency)
@@ -44,9 +44,12 @@ class Biquad {
     const alpha = Math.sin(w) / (2 * q)
     const cos = Math.cos(w)
     const a0 = 1 + alpha
-    const [b0, b1, b2] = this.kind === "lowpass" ? [(1 - cos) / 2, 1 - cos, (1 - cos) / 2]
-      : this.kind === "highpass" ? [(1 + cos) / 2, -(1 + cos), (1 + cos) / 2]
-      : [alpha, 0, -alpha]
+    const [b0, b1, b2] =
+      this.kind === "lowpass"
+        ? [(1 - cos) / 2, 1 - cos, (1 - cos) / 2]
+        : this.kind === "highpass"
+          ? [(1 + cos) / 2, -(1 + cos), (1 + cos) / 2]
+          : [alpha, 0, -alpha]
     this.b0 = b0 / a0
     this.b1 = b1 / a0
     this.b2 = b2 / a0
@@ -110,7 +113,10 @@ const kick = (punch = 1): Voice => {
   let phase = 0
   return (t) => {
     phase += (46 + 130 * punch * Math.exp(-t * 32)) / rate
-    return Math.sin(tau * phase) * Math.exp(-t * 7) * Math.min(1, t * 900) + 0.25 * Math.exp(-t * 300) * Math.sin(tau * 1800 * t)
+    return (
+      Math.sin(tau * phase) * Math.exp(-t * 7) * Math.min(1, t * 900) +
+      0.25 * Math.exp(-t * 300) * Math.sin(tau * 1800 * t)
+    )
   }
 }
 
@@ -156,8 +162,15 @@ const cowbell808 = (): Voice => {
 /** A cowbell on a cow's neck, the cencerro: a dull iron clonk. */
 const cencerro = (seed: number): Voice => {
   const n = noise(seed)
-  const partials = [[412, 9], [611, 12], [1033, 16], [1489, 22]] as const
-  return (t) => partials.reduce((sum, [f, d]) => sum + Math.sin(tau * f * t) * Math.exp(-t * d), 0) * 0.3 + n() * Math.exp(-t * 200) * 0.3
+  const partials = [
+    [412, 9],
+    [611, 12],
+    [1033, 16],
+    [1489, 22],
+  ] as const
+  return (t) =>
+    partials.reduce((sum, [f, d]) => sum + Math.sin(tau * f * t) * Math.exp(-t * d), 0) * 0.3 +
+    n() * Math.exp(-t * 200) * 0.3
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -169,16 +182,32 @@ interface Step {
   readonly slide: boolean
 }
 
-const names: Record<string, number> = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 }
+const names = new Map<string, number>([
+  ["C", 0],
+  ["D", 2],
+  ["E", 4],
+  ["F", 5],
+  ["G", 7],
+  ["A", 9],
+  ["B", 11],
+])
 
 /** A pattern in words: `A2` a note, `!` an accent, `~` slides into the next, `.` a rest. */
-const pattern = (text: string): ReadonlyArray<Step> => text.trim().split(/\s+/).map((token) => {
-  if (token === ".") return { note: null, accent: false, slide: false }
-  const match = /^([A-G])(#?)(\d)([!~]*)$/.exec(token)
-  if (match === null) throw new Error(`Not a step: ${token}`)
-  const [, name = "A", sharp, octave = "2", marks = ""] = match
-  return { note: 12 * (Number(octave) + 1) + (names[name] ?? 9) + (sharp === "#" ? 1 : 0), accent: marks.includes("!"), slide: marks.includes("~") }
-})
+const pattern = (text: string): ReadonlyArray<Step> =>
+  text
+    .trim()
+    .split(/\s+/)
+    .map((token) => {
+      if (token === ".") return { note: null, accent: false, slide: false }
+      const match = /^([A-G])(#?)(\d)([!~]*)$/.exec(token)
+      if (match === null) throw new Error(`Not a step: ${token}`)
+      const [, name = "A", sharp, octave = "2", marks = ""] = match
+      return {
+        note: 12 * (Number(octave) + 1) + (names.get(name) ?? 9) + (sharp === "#" ? 1 : 0),
+        accent: marks.includes("!"),
+        slide: marks.includes("~"),
+      }
+    })
 
 const patterns = {
   a: pattern("A1! A1 A2~ A1 C2! A1 . G1~ A1! A2 E2~ A1 D2! C2~ A1 A2"),
@@ -272,8 +301,15 @@ const acid = (bus: Bus, spec: Acid) => {
 // Pads, arps, hoovers.
 
 /** Chords of detuned saws, through a lowpass, swelling in and out. */
-const pad = (bus: Bus, from: number, to: number, chords: ReadonlyArray<ReadonlyArray<number>>, each: number, { gain = 0.1, cutoff = 900, attack = 1.5 } = {}) => {
-  const filters = [new Biquad("lowpass", cutoff, 0.8), new Biquad("lowpass", cutoff, 0.8)]
+const pad = (
+  bus: Bus,
+  from: number,
+  to: number,
+  chords: ReadonlyArray<ReadonlyArray<number>>,
+  each: number,
+  { gain = 0.1, cutoff = 900, attack = 1.5 } = {},
+) => {
+  const filters = [new Biquad("lowpass", cutoff, 0.8), new Biquad("lowpass", cutoff, 0.8)] as const
   const phases = new Float64Array(64)
   for (let index = from; index < to; index++) {
     const t = (index - from) / rate
@@ -291,8 +327,8 @@ const pad = (bus: Bus, from: number, to: number, chords: ReadonlyArray<ReadonlyA
         else right += value
       }
     })
-    const l = filters[0]!.run(left) * swell * gain
-    const r = filters[1]!.run(right) * swell * gain
+    const l = filters[0].run(left) * swell * gain
+    const r = filters[1].run(right) * swell * gain
     bus.left[index] = (bus.left[index] ?? 0) + l
     bus.right[index] = (bus.right[index] ?? 0) + r
   }
@@ -323,7 +359,9 @@ const hoover = (note: number): Voice => {
     ;[0.985, 1, 1.016].forEach((detune, index) => {
       const f = hz(note) * detune * bend
       phases[index] = ((phases[index] ?? 0) + f / rate) % 1
-      sum += saw(phases[index] ?? 0, f / rate) * (index === 1 ? 1 : 0.8) + Math.sign(Math.sin(tau * (phases[index] ?? 0))) * 0.3
+      sum +=
+        saw(phases[index] ?? 0, f / rate) * (index === 1 ? 1 : 0.8) +
+        Math.sign(Math.sin(tau * (phases[index] ?? 0))) * 0.3
     })
     return Math.tanh(low.run(sum) * 0.9) * 0.5 * Math.min(1, t * 60)
   }
@@ -340,20 +378,20 @@ const square = (note: number, decay = 10): Voice => {
 const wind = (bus: Bus, from: number, to: number, gain: number, seed: number) => {
   const left = noise(seed)
   const right = noise(seed + 1)
-  const filters = [new Biquad("lowpass", 500, 0.6), new Biquad("lowpass", 500, 0.6)]
+  const filters = [new Biquad("lowpass", 500, 0.6), new Biquad("lowpass", 500, 0.6)] as const
   const whistle = new Biquad("bandpass", 900, 6)
   for (let index = from; index < to; index++) {
     const t = index / rate
     const gust = 0.55 + 0.45 * Animation.noise(t / 2.3, seed)
     if (index % 64 === 0) {
-      filters[0]!.set(250 + 500 * gust)
-      filters[1]!.set(260 + 480 * gust)
+      filters[0].set(250 + 500 * gust)
+      filters[1].set(260 + 480 * gust)
       whistle.set(700 + 500 * gust)
     }
     const fade = Math.min(1, (index - from) / rate / 2, (to - index) / rate / 1.5)
     const howl = whistle.run(left()) * 0.12 * gust
-    bus.left[index] = (bus.left[index] ?? 0) + (filters[0]!.run(left()) * gust + howl) * gain * fade
-    bus.right[index] = (bus.right[index] ?? 0) + (filters[1]!.run(right()) * gust + howl) * gain * fade
+    bus.left[index] = (bus.left[index] ?? 0) + (filters[0].run(left()) * gust + howl) * gain * fade
+    bus.right[index] = (bus.right[index] ?? 0) + (filters[1].run(right()) * gust + howl) * gain * fade
   }
 }
 
@@ -365,13 +403,21 @@ const tero = (seed: number): Voice => {
     const within = t - call * 0.16
     if (call > 5 || within > 0.1) return 0
     const f = 3100 - 6500 * within
-    return (Math.sin(tau * f * within) * 0.7 + Math.sign(Math.sin(tau * f * within)) * 0.2 + n() * 0.15) * Math.sin((Math.PI * within) / 0.1) * 0.5
+    return (
+      (Math.sin(tau * f * within) * 0.7 + Math.sign(Math.sin(tau * f * within)) * 0.2 + n() * 0.15) *
+      Math.sin((Math.PI * within) / 0.1) *
+      0.5
+    )
   }
 }
 
 /** Crickets at dusk: trills of short chirps. */
 const crickets = (bus: Bus, from: number, to: number, gain: number) => {
-  for (const [f, pan, period, offset] of [[4300, -0.6, 0.62, 0], [4700, 0.5, 0.71, 0.2], [3900, 0.1, 0.83, 0.4]] as const) {
+  for (const [f, pan, period, offset] of [
+    [4300, -0.6, 0.62, 0],
+    [4700, 0.5, 0.71, 0.2],
+    [3900, 0.1, 0.83, 0.4],
+  ] as const) {
     for (let index = from; index < to; index++) {
       const t = (index - from) / rate + offset
       const within = t % period
@@ -415,8 +461,10 @@ const crunch = (seed: number): Voice => {
   const low = new Biquad("lowpass", 3000, 0.7)
   let hold = 0
   return (t) => {
-    const grains = [0, 0.05, 0.11, 0.16, 0.24].reduce((sum, start, index) =>
-      sum + (t >= start ? Math.exp(-(t - start) * (60 + index * 10)) : 0), 0)
+    const grains = [0, 0.05, 0.11, 0.16, 0.24].reduce(
+      (sum, start, index) => sum + (t >= start ? Math.exp(-(t - start) * (60 + index * 10)) : 0),
+      0,
+    )
     if (Math.floor(t * rate) % 12 === 0) hold = n()
     const broken = t > 0.08 ? Math.sign(Math.sin(tau * (900 - 1500 * t) * t)) * 0.25 * Math.exp(-t * 4) : 0
     return low.run(n()) * grains * 1.3 + hold * 0.3 * Math.exp(-t * 9) * (t > 0.06 ? 1 : 0) + broken
@@ -530,16 +578,23 @@ const beatsIn = (index: number) => {
 }
 
 /** Kick, clap, hats and cowbell over `beats` of section `index`, as `parts` says. */
-const drums = (bus: Bus, send: Bus, index: number, from: number, to: number, parts: {
-  readonly kick?: "909" | "gabber" | "soft"
-  readonly clap?: boolean
-  readonly open?: boolean
-  readonly closed?: boolean
-  readonly cowbell?: boolean
-  readonly gain?: number
-}) => {
+const drums = (
+  bus: Bus,
+  send: Bus,
+  index: number,
+  from: number,
+  to: number,
+  parts: {
+    readonly kick?: "909" | "gabber" | "soft"
+    readonly clap?: boolean
+    readonly open?: boolean
+    readonly closed?: boolean
+    readonly cowbell?: boolean
+    readonly gain?: number
+  },
+) => {
   const gain = parts.gain ?? 1
-  const beatLength = section(index).beat * perFrame / rate
+  const beatLength = (section(index).beat * perFrame) / rate
   for (let beat = from; beat < to; beat++) {
     const start = beatSample(index, beat)
     if (parts.kick === "gabber") play(bus, start, 0.34, gabber, 0.75 * gain)
@@ -549,14 +604,34 @@ const drums = (bus: Bus, send: Bus, index: number, from: number, to: number, par
       play(bus, start, 0.35, () => clap(beat), 0.32 * gain)
       play(send, start, 0.35, () => clap(beat), 0.3 * gain)
     }
-    if (parts.open === true) play(bus, beatSample(index, beat, 0.5), Math.min(0.3, beatLength * 0.5), () => hat(beat + 3, true), 0.18 * gain, 0.3)
+    if (parts.open === true) {
+      play(
+        bus,
+        beatSample(index, beat, 0.5),
+        Math.min(0.3, beatLength * 0.5),
+        () => hat(beat + 3, true),
+        0.18 * gain,
+        0.3,
+      )
+    }
     if (parts.closed === true) {
       for (let sixteenth = 0; sixteenth < 4; sixteenth++) {
-        play(bus, beatSample(index, beat, sixteenth / 4), 0.06, () => hat(beat * 4 + sixteenth, false), (sixteenth === 2 ? 0.05 : 0.11) * gain, -0.35)
+        play(
+          bus,
+          beatSample(index, beat, sixteenth / 4),
+          0.06,
+          () => hat(beat * 4 + sixteenth, false),
+          (sixteenth === 2 ? 0.05 : 0.11) * gain,
+          -0.35,
+        )
       }
     }
-    if (parts.cowbell === true && beat % 4 === 2) play(bus, beatSample(index, beat, 0.75), 0.4, cowbell808, 0.16 * gain, 0.45)
-    if (parts.cowbell === true && beat % 4 === 0) play(bus, beatSample(index, beat, 0.5), 0.4, cowbell808, 0.13 * gain, 0.45)
+    if (parts.cowbell === true && beat % 4 === 2) {
+      play(bus, beatSample(index, beat, 0.75), 0.4, cowbell808, 0.16 * gain, 0.45)
+    }
+    if (parts.cowbell === true && beat % 4 === 0) {
+      play(bus, beatSample(index, beat, 0.5), 0.4, cowbell808, 0.13 * gain, 0.45)
+    }
   }
 }
 
@@ -566,7 +641,13 @@ const roll = (bus: Bus, index: number, from: number, beats: number, gain = 0.25)
     const hits = beat < beats / 2 ? 2 : beat < beats * 0.75 ? 4 : 8
     for (let hit = 0; hit < hits; hit++) {
       const share = (beat + hit / hits) / beats
-      play(bus, beatSample(index, from + beat, hit / hits), 0.15, () => snare(beat * 16 + hit), gain * (0.4 + 0.6 * share))
+      play(
+        bus,
+        beatSample(index, from + beat, hit / hits),
+        0.15,
+        () => snare(beat * 16 + hit),
+        gain * (0.4 + 0.6 * share),
+      )
     }
   }
 }
@@ -607,27 +688,51 @@ export const compose = (): Soundtrack => {
   wind(music, at(S.pampa.from), at(eaten), 0.5, 3)
   pad(music, at(S.pampa.from + 20), at(eaten), [Am, F, C, G], at(120), { gain: 0.045, cutoff: 800, attack: 3 })
   pad(send, at(S.pampa.from + 20), at(eaten), [Am, F, C, G], at(120), { gain: 0.03, cutoff: 800, attack: 3 })
-  for (const [frame, pan] of [[S.pampa.from + 70, -0.6], [S.pampa.from + 262, 0.55], [S.spot.from + 236, -0.35], [S.cubo.from + 40, 0.6]] as const) {
+  for (const [frame, pan] of [
+    [S.pampa.from + 70, -0.6],
+    [S.pampa.from + 262, 0.55],
+    [S.spot.from + 236, -0.35],
+    [S.cubo.from + 40, 0.6],
+  ] as const) {
     play(music, at(frame), 1, () => tero(frame), 0.16, pan)
     play(send, at(frame), 1, () => tero(frame), 0.25, pan)
   }
-  for (let frame = S.pampa.from + 40; frame < eaten - 30; frame += 150) play(music, at(frame), 0.8, () => creak(frame), 0.05, -0.4)
-  for (let step = 0; step < 7; step++) play(effects, at(S.cubo.from + 244 + step * 14), 0.5, () => cencerro(step), 0.2, 0.1)
-  buzz(effects, at(S.cubo.from + 110), at(eaten), 110, (frame) => frame < 215 ? 0.14 : frame < 290 ? 0.05 : 0.09)
+  for (let frame = S.pampa.from + 40; frame < eaten - 30; frame += 150) {
+    play(music, at(frame), 0.8, () => creak(frame), 0.05, -0.4)
+  }
+  for (let step = 0; step < 7; step++) {
+    play(effects, at(S.cubo.from + 244 + step * 14), 0.5, () => cencerro(step), 0.2, 0.1)
+  }
+  buzz(effects, at(S.cubo.from + 110), at(eaten), 110, (frame) => (frame < 215 ? 0.14 : frame < 290 ? 0.05 : 0.09))
   play(effects, at(eaten), 0.9, () => crunch(5), 0.75)
 
   // The texture takes effect.
   const E = S.efecto.from
-  play(music, at(E + 10), 6, () => {
-    let phase = 0
-    return (t) => {
-      phase += (55 + 2 * t) / rate
-      return Math.sin(tau * phase) * Math.min(1, t / 3) * 0.35
-    }
-  }, 1)
+  play(
+    music,
+    at(E + 10),
+    6,
+    () => {
+      let phase = 0
+      return (t) => {
+        phase += (55 + 2 * t) / rate
+        return Math.sin(tau * phase) * Math.min(1, t / 3) * 0.35
+      }
+    },
+    1,
+  )
   for (let frame = E + 60; frame < E + beatIn; frame += 30) play(music, at(frame), 0.4, () => kick(0.4), 0.3)
   for (const frame of [E + 62, E + 100, E + 134, E + 158, E + 170]) {
-    acid(music, { from: at(frame), to: at(frame + 8), step: at(15) / 4, steps: pattern("A2!"), cutoff: () => 900, resonance: () => 0.85, gain: 0.35, echo: 0.6 })
+    acid(music, {
+      from: at(frame),
+      to: at(frame + 8),
+      step: at(15) / 4,
+      steps: pattern("A2!"),
+      cutoff: () => 900,
+      resonance: () => 0.85,
+      gain: 0.35,
+      echo: 0.6,
+    })
   }
   riser(music, at(E + 120), at(E + beatIn), 0.15)
 
@@ -642,18 +747,35 @@ export const compose = (): Soundtrack => {
   drums(music, send, 0, herdAt, mooAt, { kick: "909", clap: true, open: true, closed: true })
   drums(music, send, 0, mooAt, first, { kick: "909", open: true })
   acid(music, {
-    from: beatSample(0, 0), to: beatSample(0, bitAt), step: step0, steps: patterns.a,
-    cutoff: (sample) => 220 + 1400 * (sample / (beatSample(0, bitAt) - beatSample(0, 0))) ** 2, resonance: () => 0.78, gain: 0.42,
+    from: beatSample(0, 0),
+    to: beatSample(0, bitAt),
+    step: step0,
+    steps: patterns.a,
+    cutoff: (sample) => 220 + 1400 * (sample / (beatSample(0, bitAt) - beatSample(0, 0))) ** 2,
+    resonance: () => 0.78,
+    gain: 0.42,
   })
   riser(music, beatSample(0, bitAt - 8), beatSample(0, bitAt), 0.3)
   roll(music, 0, bitAt - 4, 4)
   acid(music, {
-    from: beatSample(0, bitAt), to: beatSample(0, herdAt), step: step0, steps: patterns.a,
-    cutoff: (sample) => 700 + 1900 * (0.5 + 0.5 * Math.sin((sample / (step0 * 16)) * tau * 0.5)), resonance: () => 0.86, gain: 0.45, drive: 2.2,
+    from: beatSample(0, bitAt),
+    to: beatSample(0, herdAt),
+    step: step0,
+    steps: patterns.a,
+    cutoff: (sample) => 700 + 1900 * (0.5 + 0.5 * Math.sin((sample / (step0 * 16)) * tau * 0.5)),
+    resonance: () => 0.86,
+    gain: 0.45,
+    drive: 2.2,
   })
   acid(music, {
-    from: beatSample(0, herdAt), to: beatSample(0, mooAt), step: step0, steps: patterns.b,
-    cutoff: (sample) => 900 + 2600 * (0.5 + 0.5 * Math.sin((sample / (step0 * 32)) * tau)), resonance: () => 0.88, gain: 0.45, drive: 2.4,
+    from: beatSample(0, herdAt),
+    to: beatSample(0, mooAt),
+    step: step0,
+    steps: patterns.b,
+    cutoff: (sample) => 900 + 2600 * (0.5 + 0.5 * Math.sin((sample / (step0 * 32)) * tau)),
+    resonance: () => 0.88,
+    gain: 0.45,
+    drive: 2.4,
   })
   for (let beat = herdAt; beat < mooAt; beat++) {
     const chord = beat % 8 < 4 ? [57, 60, 64, 67] : [53, 57, 60, 64]
@@ -664,8 +786,17 @@ export const compose = (): Soundtrack => {
   play(music, beatSample(0, mooAt), 1.4, () => moo(1.4, 1), 0.7)
   play(send, beatSample(0, mooAt), 1.4, () => moo(1.4, 1), 0.6)
   acid(music, {
-    from: beatSample(0, mooAt + 2), to: beatSample(0, first), step: step0, steps: patterns.moo,
-    cutoff: (sample) => 300 + 2200 * Math.abs(Math.sin((sample / (step0 * 4)) * Math.PI * 0.5)), resonance: () => 0.93, envelope: 1.5, decay: 0.4, gain: 0.5, drive: 2.6, echo: 0.4,
+    from: beatSample(0, mooAt + 2),
+    to: beatSample(0, first),
+    step: step0,
+    steps: patterns.moo,
+    cutoff: (sample) => 300 + 2200 * Math.abs(Math.sin((sample / (step0 * 4)) * Math.PI * 0.5)),
+    resonance: () => 0.93,
+    envelope: 1.5,
+    decay: 0.4,
+    gain: 0.5,
+    drive: 2.6,
+    echo: 0.4,
   })
   roll(music, 0, first - 4, 4, 0.3)
   riser(music, beatSample(0, first - 8), beatSample(0, first), 0.3)
@@ -677,12 +808,25 @@ export const compose = (): Soundtrack => {
   const fractalAt = (S.fractal.from - section(1).from) / section(1).beat
   drums(music, send, 1, 0, second, { kick: "909", clap: true, open: true, closed: true })
   acid(music, {
-    from: beatSample(1, 0), to: beatSample(1, fractalAt), step: step1, steps: patterns.a, transpose: 5,
-    cutoff: (sample) => 900 + 1800 * (0.5 + 0.5 * Math.sin((sample / (step1 * 16)) * tau * 0.5)), resonance: () => 0.86, gain: 0.42, drive: 2.2,
+    from: beatSample(1, 0),
+    to: beatSample(1, fractalAt),
+    step: step1,
+    steps: patterns.a,
+    transpose: 5,
+    cutoff: (sample) => 900 + 1800 * (0.5 + 0.5 * Math.sin((sample / (step1 * 16)) * tau * 0.5)),
+    resonance: () => 0.86,
+    gain: 0.42,
+    drive: 2.2,
   })
   acid(music, {
-    from: beatSample(1, fractalAt), to: beatSample(1, second), step: step1, steps: patterns.c,
-    cutoff: (sample) => 1200 + 2500 * (sample / (beatSample(1, second) - beatSample(1, fractalAt))), resonance: () => 0.84, gain: 0.36, drive: 2,
+    from: beatSample(1, fractalAt),
+    to: beatSample(1, second),
+    step: step1,
+    steps: patterns.c,
+    cutoff: (sample) => 1200 + 2500 * (sample / (beatSample(1, second) - beatSample(1, fractalAt))),
+    resonance: () => 0.84,
+    gain: 0.36,
+    drive: 2,
   })
   const arp = [69, 72, 76, 79, 81, 79, 76, 72]
   for (let beat = 8; beat < second; beat++) {
@@ -699,41 +843,70 @@ export const compose = (): Soundtrack => {
       play(effects, at(S.tele.from + frame), 0.12, () => (t) => n() * Math.exp(-t * 18), 0.2)
     }
   }
-  pad(music, beatSample(1, fractalAt), beatSample(1, second), [[69, 76, 81, 83, 88]], at(240), { gain: 0.03, cutoff: 3000, attack: 2 })
+  pad(music, beatSample(1, fractalAt), beatSample(1, second), [[69, 76, 81, 83, 88]], at(240), {
+    gain: 0.03,
+    cutoff: 3000,
+    attack: 2,
+  })
   riser(music, beatSample(1, second - 8), beatSample(1, second), 0.25)
 
   // 180: the turbine.
   const T = S.turbina.from
   const step2 = (section(2).beat * perFrame) / 4
-  play(music, at(T), 3.4, () => {
-    let phase = 0
-    const n = noise(4)
-    const high = new Biquad("highpass", 900, 0.7)
-    return (t) => {
-      const s = t / 3.4
-      phase += (180 + 2600 * s * s) / rate
-      return (Math.sin(tau * phase) * 0.25 + high.run(n()) * 0.3 * s) * s
-    }
-  }, 0.6)
+  play(
+    music,
+    at(T),
+    3.4,
+    () => {
+      let phase = 0
+      const n = noise(4)
+      const high = new Biquad("highpass", 900, 0.7)
+      return (t) => {
+        const s = t / 3.4
+        phase += (180 + 2600 * s * s) / rate
+        return (Math.sin(tau * phase) * 0.25 + high.run(n()) * 0.3 * s) * s
+      }
+    },
+    0.6,
+  )
   drums(music, send, 2, 0, 6, { kick: "909", closed: true })
   acid(music, {
-    from: beatSample(2, 0), to: beatSample(2, 10), step: step2, steps: patterns.a,
-    cutoff: (sample) => 500 + 3000 * (sample / (beatSample(2, 10) - beatSample(2, 0))), resonance: () => 0.85, gain: 0.4, drive: 2.4,
+    from: beatSample(2, 0),
+    to: beatSample(2, 10),
+    step: step2,
+    steps: patterns.a,
+    cutoff: (sample) => 500 + 3000 * (sample / (beatSample(2, 10) - beatSample(2, 0))),
+    resonance: () => 0.85,
+    gain: 0.4,
+    drive: 2.4,
   })
   roll(music, 2, 6, 4, 0.35)
   riser(music, beatSample(2, 4), beatSample(2, 10), 0.35)
-  play(effects, beatSample(2, 10), 1.2, () => {
-    let phase = 0
-    const n = noise(12)
-    return (t) => {
-      phase += (40 + 90 * Math.exp(-t * 6)) / rate
-      return Math.sin(tau * phase) * Math.exp(-t * 2.5) + n() * Math.exp(-t * 12) * 0.5
-    }
-  }, 0.7)
+  play(
+    effects,
+    beatSample(2, 10),
+    1.2,
+    () => {
+      let phase = 0
+      const n = noise(12)
+      return (t) => {
+        phase += (40 + 90 * Math.exp(-t * 6)) / rate
+        return Math.sin(tau * phase) * Math.exp(-t * 2.5) + n() * Math.exp(-t * 12) * 0.5
+      }
+    },
+    0.7,
+  )
   drums(music, send, 2, 10, 40, { kick: "gabber", clap: true, open: true, closed: true, gain: 0.95 })
   acid(music, {
-    from: beatSample(2, 10), to: beatSample(2, 40), step: step2, steps: patterns.b, transpose: 12,
-    cutoff: (sample) => 1500 + 3500 * (0.5 + 0.5 * Math.sin((sample / (step2 * 8)) * tau * 0.5)), resonance: () => 0.94, gain: 0.38, drive: 3.2,
+    from: beatSample(2, 10),
+    to: beatSample(2, 40),
+    step: step2,
+    steps: patterns.b,
+    transpose: 12,
+    cutoff: (sample) => 1500 + 3500 * (0.5 + 0.5 * Math.sin((sample / (step2 * 8)) * tau * 0.5)),
+    resonance: () => 0.94,
+    gain: 0.38,
+    drive: 3.2,
   })
   const hoovers = [57, 57, 60, 55]
   for (let beat = 10; beat < 40; beat += 2) {
@@ -762,8 +935,14 @@ export const compose = (): Soundtrack => {
   const last = beatsIn(3)
   drums(music, send, 3, 0, last, { kick: "909", clap: true, open: true, closed: true })
   acid(music, {
-    from: beatSample(3, 0), to: beatSample(3, last), step: (section(3).beat * perFrame) / 4, steps: patterns.a,
-    cutoff: () => 1600, resonance: () => 0.88, gain: 0.45, drive: 2.4,
+    from: beatSample(3, 0),
+    to: beatSample(3, last),
+    step: (section(3).beat * perFrame) / 4,
+    steps: patterns.a,
+    cutoff: () => 1600,
+    resonance: () => 0.88,
+    gain: 0.45,
+    drive: 2.4,
   })
   play(music, beatSample(3, last - 1), 1.2, () => stab([57, 60, 64, 69], 3000), 0.7)
   play(send, beatSample(3, last - 1), 1.2, () => stab([57, 60, 64, 69], 3000), 0.8)
@@ -788,7 +967,9 @@ export const level = (buses: ReadonlyArray<Bus>, ceiling = 0.9): number => {
   let peak = 0
   for (const bus of buses) {
     for (const channel of [bus.left, bus.right]) {
-      for (let index = 0; index < channel.length; index++) peak = Math.max(peak, Math.abs(Math.tanh((channel[index] ?? 0) * 1.1)))
+      for (let index = 0; index < channel.length; index++) {
+        peak = Math.max(peak, Math.abs(Math.tanh((channel[index] ?? 0) * 1.1)))
+      }
     }
   }
   return peak > 0 ? ceiling / peak : 1

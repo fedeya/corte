@@ -1,4 +1,5 @@
-import { Component, View } from "@effect/ui"
+import * as Component from "@effect/ui/Component"
+import * as View from "@effect/ui/View"
 import type * as Scene from "../scene.ts"
 
 // The builders on `h`. As Effect UI's own, each method returns a copy of the builder, so the methods
@@ -19,6 +20,8 @@ export type Drawn<Msg, R = never> =
   | View.Element<Msg, R>
   | View.Child<Msg, R>
   | View.Outlet
+  // A builder's handlers and host node are invariant, so only any matches every kind, as in View.Content.
+  // oxlint-disable-next-line typescript/no-explicit-any
   | View.ElementBuilder<Msg, R, any, any>
 
 /** A child of what holds only drawings: one, a hole (`false`, `null`, `undefined`), or an array of them. */
@@ -35,10 +38,12 @@ export type DrawnInput<Msg, R = never> =
  * set: `.style({ stroke: selected ? ring : undefined })`.
  */
 type Input<S extends { readonly Encoded: unknown }> = Settable<S["Encoded"]>
-type Settable<T> = { readonly [K in keyof T]: {} extends Pick<T, K> ? T[K] | undefined : T[K] }
+type Settable<T> = { readonly [K in keyof T]: Record<never, never> extends Pick<T, K> ? T[K] | undefined : T[K] }
 
 /** The builder with `fields` set in its paint, over what earlier calls set; `undefined` unsets a field. */
-const merge = <B extends View.ElementBuilder<any, any, any, any>>(builder: B, fields: object): B => {
+// Any builder: its handlers and host node are invariant, so only any matches every kind.
+// oxlint-disable-next-line typescript/no-explicit-any
+const merge = <B extends View.ElementBuilder<unknown, unknown, any, any>>(builder: B, fields: object): B => {
   const held = builder.props["paint"]
   const paint: Record<string, unknown> = typeof held === "object" && held !== null ? { ...held } : {}
   const entries: ReadonlyArray<readonly [string, unknown]> = Object.entries(fields)
@@ -54,10 +59,11 @@ const merge = <B extends View.ElementBuilder<any, any, any, any>>(builder: B, fi
  * name, such as a rect's `geometry`. Until then it takes those, a key and a style, in any order, and
  * isn't content, so a view that leaves one out doesn't compile. With all of them, it's the builder.
  */
-type Needs<B, Missing extends keyof B> =
-  & { key(key: string): Needs<B, Missing> }
-  & (B extends { style(style: infer Style): unknown } ? { style(style: Style): Needs<B, Missing> } : unknown)
-  & { readonly [K in Missing]: (value: Argument<B[K]>) => Given<B, Exclude<Missing, K>> }
+type Needs<B, Missing extends keyof B> = { key(key: string): Needs<B, Missing> } & (B extends {
+  style(style: infer Style): unknown
+}
+  ? { style(style: Style): Needs<B, Missing> }
+  : unknown) & { readonly [K in Missing]: (value: Argument<B[K]>) => Given<B, Exclude<Missing, K>> }
 
 type Argument<Method> = Method extends (value: infer Value) => unknown ? Value : never
 type Given<B, Missing extends keyof B> = [Missing] extends [never] ? B : Needs<B, Missing>
@@ -214,7 +220,12 @@ class Rect<Msg, R = never> extends Shape<Msg, R, Input<typeof Scene.RectGeometry
   declare readonly "~With"?: Rect<Msg, R | this["~Add"]>
 }
 
-class Ellipse<Msg, R = never> extends Shape<Msg, R, Input<typeof Scene.EllipseGeometry>, Input<typeof Scene.ShapeStyle>> {
+class Ellipse<Msg, R = never> extends Shape<
+  Msg,
+  R,
+  Input<typeof Scene.EllipseGeometry>,
+  Input<typeof Scene.ShapeStyle>
+> {
   declare readonly "~With"?: Ellipse<Msg, R | this["~Add"]>
 }
 

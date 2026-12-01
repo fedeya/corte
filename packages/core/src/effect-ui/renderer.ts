@@ -1,5 +1,15 @@
-import { type Component, MessageLog, Renderer } from "@effect/ui"
-import { type Cause, Effect, Option, Predicate, Ref, Scheduler, Schema, type Scope, Semaphore } from "effect"
+import type * as Component from "@effect/ui/Component"
+import * as MessageLog from "@effect/ui/MessageLog"
+import * as Renderer from "@effect/ui/Renderer"
+import type * as Cause from "effect/Cause"
+import * as Effect from "effect/Effect"
+import * as Option from "effect/Option"
+import * as Predicate from "effect/Predicate"
+import * as Ref from "effect/Ref"
+import * as Scheduler from "effect/Scheduler"
+import * as Schema from "effect/Schema"
+import type * as Scope from "effect/Scope"
+import * as Semaphore from "effect/Semaphore"
 import type * as Audio from "../audio.ts"
 import type * as Captions from "../captions.ts"
 import { Composition, CueSheet, type FrameIndex, type Spec } from "../composition.ts"
@@ -51,9 +61,7 @@ export class CommandIssued extends Schema.TaggedError<CommandIssued>()("CommandI
 }
 
 /** The view drew something the scene IR has no element for, or put it in the wrong place. */
-export class InvalidTree extends Schema.TaggedError<InvalidTree>()("InvalidTree", {
-  problem: Schema.String,
-}) {
+export class InvalidTree extends Schema.TaggedError<InvalidTree>()("InvalidTree", { problem: Schema.String }) {
   override get message(): string {
     return this.problem
   }
@@ -70,7 +78,14 @@ export class PreviewUnavailable extends Schema.TaggedError<PreviewUnavailable>()
 }
 
 export class SceneTreeError extends Schema.TaggedError<SceneTreeError>()("SceneTreeError", {
-  reason: Schema.Union([ComponentFailed, ComponentDeferred, CommandIssued, InvalidTree, PreviewUnavailable, MissingCue]),
+  reason: Schema.Union([
+    ComponentFailed,
+    ComponentDeferred,
+    CommandIssued,
+    InvalidTree,
+    PreviewUnavailable,
+    MissingCue,
+  ]),
 }) {
   override get message(): string {
     return this.reason.message
@@ -93,11 +108,20 @@ const colorProps = ["saturate", "brightness", "contrast", "hueRotate"] as const
 const stackProps = ["direction", "gap", "align", "justify"] as const
 const layerProps = ["resolution", "sampling", "filters"] as const
 
+/** The props among `keys` that an element set, as fields of its scene node. */
+const definedProps = (props: Record<string, unknown>, keys: ReadonlyArray<string>) => {
+  const fields: Record<string, unknown> = {}
+  for (const key of keys) if (props[key] !== undefined) fields[key] = props[key]
+  return fields
+}
+
 const sceneNode = Effect.fnUntraced(function* (node: VisibleNode): Effect.fn.Return<unknown, SceneTreeError> {
   if (node._tag === "Text") return yield* treeError("Text belongs inside a video label")
   // Video elements draw what their methods set, such as `geometry` and `style`; HTML attributes would be lost.
   if (Object.keys(node.attrs).length > 0) {
-    return yield* treeError(`A video ${node.tag} takes no attributes (${Object.keys(node.attrs).join(", ")}); use its methods`)
+    return yield* treeError(
+      `A video ${node.tag} takes no attributes (${Object.keys(node.attrs).join(", ")}); use its methods`,
+    )
   }
 
   switch (node.tag) {
@@ -111,23 +135,16 @@ const sceneNode = Effect.fnUntraced(function* (node: VisibleNode): Effect.fn.Ret
           for (const shape of visible(child.children)) masks.push(yield* sceneNode(shape))
         } else children.push(yield* sceneNode(child))
       }
-      const group: Record<string, unknown> = { kind: "group", children }
-      for (const key of groupProps) if (node.props[key] !== undefined) group[key] = node.props[key]
-      const color: Record<string, unknown> = {}
-      for (const key of colorProps) if (node.props[key] !== undefined) color[key] = node.props[key]
-      if (Object.keys(color).length > 0) group["color"] = color
-      if (masks.length > 0) group["mask"] = masks
-      if (node.tag === "stack") {
-        const stack: Record<string, unknown> = {}
-        for (const key of stackProps) if (node.props[key] !== undefined) stack[key] = node.props[key]
-        group["stack"] = stack
+      const color = definedProps(node.props, colorProps)
+      return {
+        kind: "group",
+        children,
+        ...definedProps(node.props, groupProps),
+        ...(Object.keys(color).length > 0 ? { color } : {}),
+        ...(masks.length > 0 ? { mask: masks } : {}),
+        ...(node.tag === "stack" ? { stack: definedProps(node.props, stackProps) } : {}),
+        ...(node.tag === "layer" ? { layer: definedProps(node.props, layerProps) } : {}),
       }
-      if (node.tag === "layer") {
-        const layer: Record<string, unknown> = {}
-        for (const key of layerProps) if (node.props[key] !== undefined) layer[key] = node.props[key]
-        group["layer"] = layer
-      }
-      return group
     }
     case "mask":
       return yield* treeError("A video mask belongs directly inside a group, a stack or a layer")
@@ -141,7 +158,9 @@ const sceneNode = Effect.fnUntraced(function* (node: VisibleNode): Effect.fn.Ret
     case "pixels": {
       const inputs: Array<unknown> = []
       for (const child of visible(node.children)) {
-        if (child._tag !== "Element" || child.tag !== "texture") return yield* treeError("A video pixels element can only contain textures")
+        if (child._tag !== "Element" || child.tag !== "texture") {
+          return yield* treeError("A video pixels element can only contain textures")
+        }
         const paint: unknown = child.props["paint"]
         const children: Array<unknown> = []
         for (const inner of visible(child.children)) children.push(yield* sceneNode(inner))
@@ -181,20 +200,34 @@ const sceneNode = Effect.fnUntraced(function* (node: VisibleNode): Effect.fn.Ret
   }
 })
 
-const compile = Effect.fnUntraced(function* ({ width, height }: Scene.Viewport, nodes: ReadonlyArray<Renderer.ServerNode>) {
+const compile = Effect.fnUntraced(function* (
+  { width, height }: Scene.Viewport,
+  nodes: ReadonlyArray<Renderer.ServerNode>,
+) {
   const [root, ...rest] = visible(nodes)
-  if (root === undefined || rest.length !== 0) return yield* treeError("A video view must render exactly one root element")
+  if (root === undefined || rest.length !== 0) {
+    return yield* treeError("A video view must render exactly one root element")
+  }
   const node = yield* sceneNode(root)
   // A view may draw a lone label or shape, such as a caption; a frame's root is always a group.
-  const group = root._tag === "Element" && (root.tag === "group" || root.tag === "stack" || root.tag === "layer")
-    ? node
-    : { kind: "group", children: [node] }
+  const group =
+    root._tag === "Element" && (root.tag === "group" || root.tag === "stack" || root.tag === "layer")
+      ? node
+      : { kind: "group", children: [node] }
   return yield* Scene.decode({ version: 1, width, height, root: group }).pipe(
     Effect.mapError((cause) => treeError(`The view drew an invalid scene: ${cause.message}`)),
   )
 })
 
-type Members<Name extends string, Props, Model, Msg, Events, R> = Component.Members<Name, Props, Model, Msg, Events, R, Elements>
+type Members<Name extends string, Props, Model, Msg, Events, R> = Component.Members<
+  Name,
+  Props,
+  Model,
+  Msg,
+  Events,
+  R,
+  Elements
+>
 
 const options = { budget: 0, elements: [name] } as const
 
@@ -234,9 +267,14 @@ const failure = (failed: MessageLog.Failed) => {
   const cause = squash(failed.cause)
   // A cue the film doesn't have is the frame's own failure, typed, wherever the view asked for it.
   return new SceneTreeError({
-    reason: cause instanceof MissingCue ? cause : new ComponentFailed({
-      component: failed.component.definition.name, path: failed.path, phase: failed.in, cause,
-    }),
+    reason: Schema.is(MissingCue)(cause)
+      ? cause
+      : new ComponentFailed({
+          component: failed.component.definition.name,
+          path: failed.path,
+          phase: failed.in,
+          cause,
+        }),
   })
 }
 
@@ -264,12 +302,30 @@ const render = Effect.fnUntraced(function* <Name extends string, Props, Model, M
 })
 
 /** A component VideoUI draws: one that reads the moment and the fonts, one of them, or neither. */
-export type Drawable<Name extends string, Props, Model, Msg, Events> = Component.Component<Name, Props, Model, Msg, Events, Provided, Elements>
+export type Drawable<Name extends string, Props, Model, Msg, Events> = Component.Component<
+  Name,
+  Props,
+  Model,
+  Msg,
+  Events,
+  Provided,
+  Elements
+>
 
-type Rooted<Name extends string, Props, Model, Msg, Events, R> = Component.Component<Name, Props, Model, Msg, Events, R, Elements>
+type Rooted<Name extends string, Props, Model, Msg, Events, R> = Component.Component<
+  Name,
+  Props,
+  Model,
+  Msg,
+  Events,
+  R,
+  Elements
+>
 
 // The root of a frame: the component under a `Video.Time` at the frame's moment.
-const timed = <Name extends string, Props, Model, Msg, Events, R>(component: Rooted<Name, Props, Model, Msg, Events, R>) =>
+const timed = <Name extends string, Props, Model, Msg, Events, R>(
+  component: Rooted<Name, Props, Model, Msg, Events, R>,
+) =>
   define({
     name: "Frame",
     props: Schema.Struct({ moment: Moment, props: component.props }),
@@ -282,7 +338,9 @@ const timed = <Name extends string, Props, Model, Msg, Events, R>(component: Roo
   })
 
 // The root of a frame VideoUI draws: the component under the frame's moment and the fonts.
-const provided = <Name extends string, Props, Model, Msg, Events, R>(component: Rooted<Name, Props, Model, Msg, Events, R>) =>
+const provided = <Name extends string, Props, Model, Msg, Events, R>(
+  component: Rooted<Name, Props, Model, Msg, Events, R>,
+) =>
   define({
     name: "Frame",
     props: Schema.Struct({ moment: Moment, fonts: Metrics.Fonts, props: component.props }),
@@ -291,10 +349,12 @@ const provided = <Name extends string, Props, Model, Msg, Events, R>(component: 
   }).make({
     init: () => ({}),
     update: {},
-    view: (h) => TimeAt(h, {
-      props: { moment: h.props.moment },
-      view: () => FontsProvider(h, { props: { fonts: h.props.fonts }, view: () => component(h, { props: h.props.props }) }),
-    }),
+    view: (h) =>
+      TimeAt(h, {
+        props: { moment: h.props.moment },
+        view: () =>
+          FontsProvider(h, { props: { fonts: h.props.fonts }, view: () => component(h, { props: h.props.props }) }),
+      }),
   })
 
 /**
@@ -332,8 +392,8 @@ export function prerender<Name extends string, Props, Model, Msg, Events, R>(
 }
 
 // The props of a component that takes none, as its own Schema has them.
-const noProps = <Props>(component: { readonly props: Schema.Codec<Props, any> }): (() => Props) => {
-  const props = Schema.decodeUnknownSync(component.props)({})
+const noProps = <Props>(component: { readonly props: Schema.Codec<Props, unknown> }): (() => Props) => {
+  const props = Schema.decodeSync(component.props)({})
   return () => props
 }
 
@@ -342,7 +402,7 @@ const noCues = Effect.succeed<Audio.Cues>({})
 // The cues of a frame's moment: the composition's cue sheet, once its audio is placed, or none
 // outside a composition.
 const cueSheet = Effect.serviceOption(CueSheet).pipe(
-  Effect.flatMap((sheet) => Option.isSome(sheet) ? sheet.value.cues : noCues),
+  Effect.flatMap((sheet) => (Option.isSome(sheet) ? sheet.value.cues : noCues)),
 )
 
 /**
@@ -362,11 +422,17 @@ export const frames = Effect.fnUntraced(function* <Name extends string, Props, M
   const cuesOf = options.cues === true ? cueSheet : noCues
   return (frame: FrameIndex): Effect.Effect<Scene.Frame, SceneTreeError | Audio.AudioError | Speech.SpeechError> =>
     cuesOf.pipe(
-      Effect.flatMap((cues) => render(root, {
-        moment: { frame, durationInFrames: video.durationInFrames, fps: video.fps, global: frame, cues },
-        fonts,
-        props: propsAt(frame),
-      }, video)),
+      Effect.flatMap((cues) =>
+        render(
+          root,
+          {
+            moment: { frame, durationInFrames: video.durationInFrames, fps: video.fps, global: frame, cues },
+            fonts,
+            props: propsAt(frame),
+          },
+          video,
+        ),
+      ),
       Effect.map(({ scene }) => scene),
     )
 })
@@ -398,15 +464,22 @@ type CompositionOptions<R> = {
  * })
  * ```
  */
-export function composition<const Name extends string, Model, Msg, Events, R = never>(options: CompositionOptions<R> & {
-  readonly component: Drawable<Name, {}, Model, Msg, Events>
-}): Composition<SceneTreeError | Audio.AudioError | Speech.SpeechError, R>
-export function composition<const Name extends string, Props, Model, Msg, Events, R = never>(options: CompositionOptions<R> & {
-  readonly component: Drawable<Name, Props, Model, Msg, Events>
-  readonly props: (frame: FrameIndex) => Props
-}): Composition<SceneTreeError | Audio.AudioError | Speech.SpeechError, R>
+export function composition<const Name extends string, Model, Msg, Events, R = never>(
+  options: CompositionOptions<R> & { readonly component: Drawable<Name, Record<never, never>, Model, Msg, Events> },
+): Composition<SceneTreeError | Audio.AudioError | Speech.SpeechError, R>
+export function composition<const Name extends string, Props, Model, Msg, Events, R = never>(
+  options: CompositionOptions<R> & {
+    readonly component: Drawable<Name, Props, Model, Msg, Events>
+    readonly props: (frame: FrameIndex) => Props
+  },
+): Composition<SceneTreeError | Audio.AudioError | Speech.SpeechError, R>
 export function composition<const Name extends string, Props, Model, Msg, Events, R = never>({
-  video, assets, audio, captions, component, props,
+  video,
+  assets,
+  audio,
+  captions,
+  component,
+  props,
 }: CompositionOptions<R> & {
   readonly component: Drawable<Name, Props, Model, Msg, Events>
   readonly props?: (frame: FrameIndex) => Props
@@ -427,7 +500,7 @@ export function composition<const Name extends string, Props, Model, Msg, Events
  * has the frame and where it is in the sequence: `render: VideoUI.shot(Title, () => ({ text: "corte" }))`.
  */
 export function shot<const Name extends string, Model, Msg, Events>(
-  component: Drawable<Name, {}, Model, Msg, Events>,
+  component: Drawable<Name, Record<never, never>, Model, Msg, Events>,
 ): ShotAt<SceneTreeError>
 export function shot<const Name extends string, Props, Model, Msg, Events>(
   component: Drawable<Name, Props, Model, Msg, Events>,
@@ -439,11 +512,22 @@ export function shot<const Name extends string, Props, Model, Msg, Events>(
 ): ShotAt<SceneTreeError> {
   const root = provided(component)
   const propsAt = props ?? noProps(component)
-  return (frame, at) => render(root, {
-    moment: { frame, durationInFrames: at.scene.durationInFrames, fps: at.video.fps, global: at.global, cues: at.cues },
-    fonts: at.fonts,
-    props: propsAt(frame, at),
-  }, at.video).pipe(Effect.map(({ scene }) => scene))
+  return (frame, at) =>
+    render(
+      root,
+      {
+        moment: {
+          frame,
+          durationInFrames: at.scene.durationInFrames,
+          fps: at.video.fps,
+          global: at.global,
+          cues: at.cues,
+        },
+        fonts: at.fonts,
+        props: propsAt(frame, at),
+      },
+      at.video,
+    ).pipe(Effect.map(({ scene }) => scene))
 }
 
 /**
@@ -457,11 +541,21 @@ export const overlay = <Name extends string, Props, Model, Msg, Events>(
 ) => {
   const root = provided(component)
   return (caption: Captions.Active, at: Captions.CaptionFrame): Effect.Effect<Scene.Frame, SceneTreeError> =>
-    render(root, {
-      moment: { frame: at.frame, durationInFrames: at.video.durationInFrames, fps: at.video.fps, global: at.frame, cues: at.cues },
-      fonts: at.fonts,
-      props: props(caption, at),
-    }, at.video).pipe(Effect.map(({ scene }) => scene))
+    render(
+      root,
+      {
+        moment: {
+          frame: at.frame,
+          durationInFrames: at.video.durationInFrames,
+          fps: at.video.fps,
+          global: at.frame,
+          cues: at.cues,
+        },
+        fonts: at.fonts,
+        props: props(caption, at),
+      },
+      at.video,
+    ).pipe(Effect.map(({ scene }) => scene))
 }
 
 // Root.send and Root.setProps queue the flush as a microtask. Yield on the same queue to
@@ -486,12 +580,17 @@ const mountTree = Effect.fnUntraced(function* <Name extends string, Props, Model
   const closed = yield* Ref.make(false)
   yield* Effect.addFinalizer(() => Ref.set(closed, true))
 
-  const captureCommitted = Effect.fnUntraced(function* ({ props: next, messages = [] }: {
+  const captureCommitted = Effect.fnUntraced(function* ({
+    props: next,
+    messages = [],
+  }: {
     readonly props?: Props
     readonly messages?: ReadonlyArray<Msg>
   }) {
     if (yield* Ref.get(closed)) {
-      return yield* new SceneTreeError({ reason: new PreviewUnavailable({ component: component.definition.name, closed: true }) })
+      return yield* new SceneTreeError({
+        reason: new PreviewUnavailable({ component: component.definition.name, closed: true }),
+      })
     }
     const before = root.model()
     const revision = host.committed().revision
@@ -511,7 +610,9 @@ const mountTree = Effect.fnUntraced(function* <Name extends string, Props, Model
     const committed = host.committed()
     const missedCommit = (model !== before || propsChanged) && committed.revision === revision
     if ((yield* Ref.get(closed)) || model === undefined || committed.revision === 0 || missedCommit) {
-      return yield* new SceneTreeError({ reason: new PreviewUnavailable({ component: component.definition.name, closed: false }) })
+      return yield* new SceneTreeError({
+        reason: new PreviewUnavailable({ component: component.definition.name, closed: false }),
+      })
     }
 
     const scene = yield* compile(viewport, committed.nodes)
@@ -531,7 +632,10 @@ export interface Timeline<Props> {
    * Commits a new moment, new props, or both, and returns the frame they draw. Only the components
    * that read what changed draw again.
    */
-  readonly capture: (change?: { readonly props?: Props; readonly moment?: Moment }) => Effect.Effect<{ readonly scene: Scene.Frame }, SceneTreeError>
+  readonly capture: (change?: {
+    readonly props?: Props
+    readonly moment?: Moment
+  }) => Effect.Effect<{ readonly scene: Scene.Frame }, SceneTreeError>
 }
 
 /**
@@ -545,10 +649,16 @@ export function mount<Name extends string, Props, Model, Msg, Events, R>(
   component: Rooted<Name, Props, Model, Msg, Events, R>,
   props: Props,
   viewport: Scene.Viewport,
-): Effect.Effect<{
-  readonly capture: (change?: { readonly props?: Props; readonly messages?: ReadonlyArray<Msg> }) =>
-    Effect.Effect<{ readonly scene: Scene.Frame; readonly model: Model }, SceneTreeError>
-}, never, Scope.Scope | R>
+): Effect.Effect<
+  {
+    readonly capture: (change?: {
+      readonly props?: Props
+      readonly messages?: ReadonlyArray<Msg>
+    }) => Effect.Effect<{ readonly scene: Scene.Frame; readonly model: Model }, SceneTreeError>
+  },
+  never,
+  Scope.Scope | R
+>
 export function mount<Name extends string, Props, Model, Msg, Events, R>(
   component: Rooted<Name, Props, Model, Msg, Events, R>,
   props: Props,
@@ -572,25 +682,28 @@ export function mount<Name extends string, Props, Model, Msg, Events, R>(
   return Effect.gen(function* () {
     const current = yield* Ref.make({ moment: at.moment, props })
     // The next moment and props, from what changed: only what a capture gives moves.
-    const next = (change: { readonly props?: Props; readonly moment?: Moment }) => Ref.updateAndGet(current, (now) => ({
-      moment: change.moment ?? now.moment,
-      props: change.props === undefined ? now.props : change.props,
-    }))
+    const next = (change: { readonly props?: Props; readonly moment?: Moment }) =>
+      Ref.updateAndGet(current, (now) => ({
+        moment: change.moment ?? now.moment,
+        props: change.props === undefined ? now.props : change.props,
+      }))
     if (fonts === undefined) {
       const live = yield* mountTree(timed(component), { moment: at.moment, props }, viewport)
       return {
-        capture: (change = {}) => next(change).pipe(
-          Effect.flatMap((root) => live.capture({ props: root })),
-          Effect.map(({ scene }) => ({ scene })),
-        ),
+        capture: (change = {}) =>
+          next(change).pipe(
+            Effect.flatMap((root) => live.capture({ props: root })),
+            Effect.map(({ scene }) => ({ scene })),
+          ),
       } satisfies Timeline<Props>
     }
     const live = yield* mountTree(provided(component), { moment: at.moment, fonts, props }, viewport)
     return {
-      capture: (change = {}) => next(change).pipe(
-        Effect.flatMap((root) => live.capture({ props: { ...root, fonts } })),
-        Effect.map(({ scene }) => ({ scene })),
-      ),
+      capture: (change = {}) =>
+        next(change).pipe(
+          Effect.flatMap((root) => live.capture({ props: { ...root, fonts } })),
+          Effect.map(({ scene }) => ({ scene })),
+        ),
     } satisfies Timeline<Props>
   }).pipe(Effect.withSpan("VideoUI.mount"))
 }

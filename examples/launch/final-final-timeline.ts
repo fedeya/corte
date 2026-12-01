@@ -1,12 +1,7 @@
 import type { Spec } from "corte/Composition"
 
 // Every cut lands on the score's 12-frame beat (150 BPM at 30 fps).
-export const orbitCut = {
-  durationInFrames: 156,
-  lunarPass: 54,
-  dodge: 84,
-  departure: 120,
-}
+export const orbitCut = { durationInFrames: 156, lunarPass: 54, dodge: 84, departure: 120 }
 
 const space = 144
 const undo = space + orbitCut.durationInFrames
@@ -15,10 +10,7 @@ const delivery = montage + 144
 const release = delivery + 144
 const stinger = release + 180
 
-export const cut = {
-  space, undo, montage, delivery, release, stinger,
-  end: stinger + 114,
-}
+export const cut = { space, undo, montage, delivery, release, stinger, end: stinger + 114 }
 
 export const shot = {
   typing: 6,
@@ -41,12 +33,7 @@ export const shot = {
   logo: stinger + 72,
 }
 
-export const video = {
-  width: 1920,
-  height: 1080,
-  fps: 30,
-  durationInFrames: cut.end,
-} satisfies Spec
+export const video = { width: 1920, height: 1080, fps: 30, durationInFrames: cut.end } satisfies Spec
 
 export const output = "out/launch/final-final.mp4"
 export const renderCommand = "corte render FinalFinal.ts"
@@ -60,8 +47,12 @@ interface Voice {
 }
 
 // Each caption lasts as long as its take; the sequence reads the length from the FLAC.
-const take = (file: string, frame: number, gain: number, caption: string): Voice =>
-  ({ file: `final-final/${file}.flac`, frame, gain, caption })
+const take = (file: string, frame: number, gain: number, caption: string): Voice => ({
+  file: `final-final/${file}.flac`,
+  frame,
+  gain,
+  caption,
+})
 
 export const voices: ReadonlyArray<Voice> = [
   take("brief", 10, 1.12, "We just need a title card."),

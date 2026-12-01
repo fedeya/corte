@@ -1,6 +1,15 @@
-const arity: Readonly<Record<string, number>> = {
-  M: 2, L: 2, H: 1, V: 1, C: 6, S: 4, Q: 4, T: 2, A: 7, Z: 0,
-}
+const arity = new Map<string, number>([
+  ["M", 2],
+  ["L", 2],
+  ["H", 1],
+  ["V", 1],
+  ["C", 6],
+  ["S", 4],
+  ["Q", 4],
+  ["T", 2],
+  ["A", 7],
+  ["Z", 0],
+])
 
 /** Reads SVG path data, including implicit segments and adjacent arc flags. */
 export const scan = (data: string, visit?: (command: string, values: ReadonlyArray<number>) => void): boolean => {
@@ -29,7 +38,7 @@ export const scan = (data: string, visit?: (command: string, values: ReadonlyArr
     }
     const upper = command.toUpperCase()
     const values: Array<number> = []
-    const count = arity[upper] ?? 0
+    const count = arity.get(upper) ?? 0
     for (let i = 0; i < count; i++) {
       read(whitespace)
       if ((i > 0 || explicit === undefined) && data[index] === ",") {

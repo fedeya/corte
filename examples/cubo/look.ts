@@ -14,7 +14,15 @@ export interface Ctx {
 
 export const clamp01 = (value: number) => Math.max(0, Math.min(1, value))
 export const lerp = (from: number, to: number, share: number) => from + (to - from) * share
-export const ease = (value: number) => Animation.interpolate(clamp01(value), [[0, 0], [1, 1]], "easeInOut")
+export const ease = (value: number) =>
+  Animation.interpolate(
+    clamp01(value),
+    [
+      [0, 0],
+      [1, 1],
+    ],
+    "easeInOut",
+  )
 export const easeOut = (value: number) => 1 - (1 - clamp01(value)) ** 3
 export const easeIn = (value: number) => clamp01(value) ** 3
 /** From 0 past 1 and back: how things pop in. */
@@ -24,16 +32,32 @@ export const pop = (value: number) => {
   return 1 + 2.70158 * (t - 1) ** 3 + 1.70158 * (t - 1) ** 2
 }
 /** A spring from 0 to 1 that overshoots and settles, `t` in frames since it started. */
-export const spring = (t: number, stiffness = 0.25, damping = 0.18) => t <= 0 ? 0 : 1 - Math.exp(-damping * t) * Math.cos(stiffness * t)
+export const spring = (t: number, stiffness = 0.25, damping = 0.18) =>
+  t <= 0 ? 0 : 1 - Math.exp(-damping * t) * Math.cos(stiffness * t)
 
 /** Draws a 3D world over the whole frame. */
-export const WorldView = (h: Video.H, shot: Space.World | Space.Exposures, box: { readonly x: number; readonly y: number; readonly width: number; readonly height: number } = full) =>
-  h.group.saturate(1.18).brightness(1.06).children(h.pixels.source(World.with(shot)).geometry(box))
+export const WorldView = (
+  h: Video.H,
+  shot: Space.World | Space.Exposures,
+  box: { readonly x: number; readonly y: number; readonly width: number; readonly height: number } = full,
+) =>
+  h.group
+    .saturate(1.18)
+    .brightness(1.06)
+    .children(h.pixels.source(World.with(shot)).geometry(box))
 
 /** A sky: a vertical gradient over the whole frame. */
-export const Sky = (h: Video.H, top: string, bottom: string) => h.rect.geometry(full)
-  .style({
-    fill: { kind: "linear", from: { x: 0, y: 0 }, to: { x: 0, y: height }, stops: [{ offset: 0, color: top }, { offset: 1, color: bottom }] },
+export const Sky = (h: Video.H, top: string, bottom: string) =>
+  h.rect.geometry(full).style({
+    fill: {
+      kind: "linear",
+      from: { x: 0, y: 0 },
+      to: { x: 0, y: height },
+      stops: [
+        { offset: 0, color: top },
+        { offset: 1, color: bottom },
+      ],
+    },
   })
 
 /**
@@ -42,22 +66,28 @@ export const Sky = (h: Video.H, top: string, bottom: string) => h.rect.geometry(
  */
 export const Tag = (h: Video.H, version: string, code: string, frame: number) => {
   const shown = clamp01(frame / 8)
-  return h.group.translateBy({ x: 0, y: -12 * (1 - shown) }).opacity(shown).children(
-    h.label.geometry({ x: 72, y: 104 })
-      .style({
-        fontSize: 46,
-        family: "Bold",
-        fill: "#FFFFFF",
-        box: { fill: "#15121C", opacity: 0.78, padding: { x: 22, y: 12 }, radius: 14 },
-      }).children(
-      version,
-      h.span.style({ fill: lime, family: "Mono", fontSize: 34 }).children(`   ${typedText(code, frame - 6, 1.6)}`),
-    ),
-  )
+  return h.group
+    .translateBy({ x: 0, y: -12 * (1 - shown) })
+    .opacity(shown)
+    .children(
+      h.label
+        .geometry({ x: 72, y: 104 })
+        .style({
+          fontSize: 46,
+          family: "Bold",
+          fill: "#FFFFFF",
+          box: { fill: "#15121C", opacity: 0.78, padding: { x: 22, y: 12 }, radius: 14 },
+        })
+        .children(
+          version,
+          h.span.style({ fill: lime, family: "Mono", fontSize: 34 }).children(`   ${typedText(code, frame - 6, 1.6)}`),
+        ),
+    )
 }
 
 /** `text` typed `rate` characters a frame from `frame` 0. */
-export const typedText = (text: string, frame: number, rate = 0.7) => [...text].slice(0, Math.max(0, Math.floor(frame * rate))).join("")
+export const typedText = (text: string, frame: number, rate = 0.7) =>
+  Animation.typewriter(text, frame, { perFrame: rate })
 
 /** A block cursor that blinks twice a second. */
 export const cursorOn = (frame: number) => Math.floor(frame / 15) % 2 === 0
@@ -71,7 +101,14 @@ export const circle = (cx: number, cy: number, r: number) =>
  * to fill the frame. `progress` runs from 0, closed, through 0.6, open as a bubble, to 1, the
  * frame filled.
  */
-export const Portal = (h: Video.H, center: readonly [number, number], radius: number, progress: number, frame: number, inside: Video.Content) => {
+export const Portal = (
+  h: Video.H,
+  center: readonly [number, number],
+  radius: number,
+  progress: number,
+  frame: number,
+  inside: Video.Content,
+) => {
   if (progress <= 0) return h.group()
   const opening = easeOut(progress / 0.35)
   const wobble = 1 + Math.sin(frame * 0.5) * 0.025 * (1 - clamp01((progress - 0.6) / 0.1))
@@ -81,9 +118,11 @@ export const Portal = (h: Video.H, center: readonly [number, number], radius: nu
   const [cx, cy] = [lerp(center[0], center[0], swell), center[1]]
   return h.group.children(
     h.group.clip({ d: circle(cx, cy, r) }).children(inside),
-    h.group.shadow({ x: 0, y: 0, blur: 24, color: cream, opacity: 0.9 }).children(
-      h.path.geometry({ d: circle(cx, cy, r) }).style({ stroke: { color: cream, width: 6 + 4 * (1 - opening) } }),
-    ),
+    h.group
+      .shadow({ x: 0, y: 0, blur: 24, color: cream, opacity: 0.9 })
+      .children(
+        h.path.geometry({ d: circle(cx, cy, r) }).style({ stroke: { color: cream, width: 6 + 4 * (1 - opening) } }),
+      ),
   )
 }
 
@@ -91,10 +130,13 @@ export const Portal = (h: Video.H, center: readonly [number, number], radius: nu
 export const thousands = (value: number) => Math.round(value).toLocaleString("en-US")
 
 /** The counter, top left, as the original film counted copies: "× 4,096". */
-export const Counter = (h: Video.H, count: number, dark = true) => h.label.geometry({ x: 72, y: 104 })
-  .style({
-    fontSize: 46,
-    family: "Mono",
-    fill: dark ? "#FFFFFF" : "#15121C",
-    box: { fill: dark ? "#15121C" : "#FFFAED", opacity: 0.8, padding: { x: 22, y: 12 }, radius: 14 },
-  }).children(`× ${thousands(count)}`)
+export const Counter = (h: Video.H, count: number, dark = true) =>
+  h.label
+    .geometry({ x: 72, y: 104 })
+    .style({
+      fontSize: 46,
+      family: "Mono",
+      fill: dark ? "#FFFFFF" : "#15121C",
+      box: { fill: dark ? "#15121C" : "#FFFAED", opacity: 0.8, padding: { x: 22, y: 12 }, radius: 14 },
+    })
+    .children(`× ${thousands(count)}`)

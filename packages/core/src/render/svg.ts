@@ -1,4 +1,5 @@
-import { Effect, Schema } from "effect"
+import * as Effect from "effect/Effect"
+import * as Schema from "effect/Schema"
 import * as Filters from "../internal/filters.ts"
 import * as SvgPath from "../internal/path-data.ts"
 import * as Png from "../internal/png.ts"
@@ -11,10 +12,11 @@ const assetKinds = { font: "Font", image: "Image", video: "Video", source: "Sour
 /** A frame names a font, image, video or source of pixels its composition never declared. */
 export class MissingAsset extends Schema.TaggedError<MissingAsset>()("MissingAsset", {
   kind: Schema.Literals(["font", "image", "video", "source"]),
-  name: Schema.String,
+  /** The key it was asked for by, which the composition's assets don't declare. */
+  key: Schema.String,
 }) {
   override get message(): string {
-    return `${assetKinds[this.kind]} "${this.name}" is not declared in the composition assets`
+    return `${assetKinds[this.kind]} "${this.key}" is not declared in the composition assets`
   }
 }
 
@@ -72,43 +74,64 @@ const identify = (defs: Definitions, prefix: string, body: (id: string) => strin
   return id
 }
 
-const define = (defs: Definitions, prefix: string, body: (id: string) => string) => `url(#${identify(defs, prefix, body)})`
+const define = (defs: Definitions, prefix: string, body: (id: string) => string) =>
+  `url(#${identify(defs, prefix, body)})`
 
-const stops = (gradient: Scene.Gradient) => gradient.stops.map(({ offset, color, opacity }) =>
-  `<stop offset="${offset}" stop-color="${color}"${opacity === undefined ? "" : ` stop-opacity="${opacity}"`}/>`).join("")
+const stops = (gradient: Scene.Gradient) =>
+  gradient.stops
+    .map(
+      ({ offset, color, opacity }) =>
+        `<stop offset="${offset}" stop-color="${color}"${opacity === undefined ? "" : ` stop-opacity="${opacity}"`}/>`,
+    )
+    .join("")
 
 const paint = (fill: Scene.Fill, defs: Definitions): string => {
   if (typeof fill === "string") return fill
   return fill.kind === "linear"
-    ? define(defs, "g", (id) => `<linearGradient id="${id}" gradientUnits="userSpaceOnUse" ` +
-      `x1="${fill.from.x}" y1="${fill.from.y}" x2="${fill.to.x}" y2="${fill.to.y}">${stops(fill)}</linearGradient>`)
-    : define(defs, "g", (id) => `<radialGradient id="${id}" gradientUnits="userSpaceOnUse" ` +
-      `cx="${fill.center.x}" cy="${fill.center.y}" r="${fill.radius}"` +
-      (fill.radiusY === undefined || fill.radius === 0 ? "" : ` gradientTransform="translate(${fill.center.x} ${fill.center.y}) ` +
-        `scale(1 ${fill.radiusY / fill.radius}) translate(${-fill.center.x} ${-fill.center.y})"`) +
-      `>${stops(fill)}</radialGradient>`)
+    ? define(
+        defs,
+        "g",
+        (id) =>
+          `<linearGradient id="${id}" gradientUnits="userSpaceOnUse" ` +
+          `x1="${fill.from.x}" y1="${fill.from.y}" x2="${fill.to.x}" y2="${fill.to.y}">${stops(fill)}</linearGradient>`,
+      )
+    : define(
+        defs,
+        "g",
+        (id) =>
+          `<radialGradient id="${id}" gradientUnits="userSpaceOnUse" ` +
+          `cx="${fill.center.x}" cy="${fill.center.y}" r="${fill.radius}"` +
+          (fill.radiusY === undefined || fill.radius === 0
+            ? ""
+            : ` gradientTransform="translate(${fill.center.x} ${fill.center.y}) ` +
+              `scale(1 ${fill.radiusY / fill.radius}) translate(${-fill.center.x} ${-fill.center.y})"`) +
+          `>${stops(fill)}</radialGradient>`,
+      )
 }
 
 const strokeOf = (stroke: Scene.Stroke | undefined) =>
-  stroke === undefined || stroke.width === 0 ? "" : ` stroke="${stroke.color}" stroke-width="${stroke.width}"` +
-    (stroke.cap === undefined ? "" : ` stroke-linecap="${stroke.cap}"`) +
-    (stroke.join === undefined ? "" : ` stroke-linejoin="${stroke.join}"`) +
-    (stroke.miterLimit === undefined ? "" : ` stroke-miterlimit="${stroke.miterLimit}"`) +
-    (stroke.dash === undefined ? "" : ` stroke-dasharray="${stroke.dash.join(" ")}"`) +
-    (stroke.dashOffset === undefined ? "" : ` stroke-dashoffset="${stroke.dashOffset}"`) +
-    (stroke.opacity === undefined ? "" : ` stroke-opacity="${stroke.opacity}"`)
+  stroke === undefined || stroke.width === 0
+    ? ""
+    : ` stroke="${stroke.color}" stroke-width="${stroke.width}"` +
+      (stroke.cap === undefined ? "" : ` stroke-linecap="${stroke.cap}"`) +
+      (stroke.join === undefined ? "" : ` stroke-linejoin="${stroke.join}"`) +
+      (stroke.miterLimit === undefined ? "" : ` stroke-miterlimit="${stroke.miterLimit}"`) +
+      (stroke.dash === undefined ? "" : ` stroke-dasharray="${stroke.dash.join(" ")}"`) +
+      (stroke.dashOffset === undefined ? "" : ` stroke-dashoffset="${stroke.dashOffset}"`) +
+      (stroke.opacity === undefined ? "" : ` stroke-opacity="${stroke.opacity}"`)
 
-const shape = ({ fill, fillOpacity, stroke, opacity }: Scene.ShapeStyle, defs: Definitions) => [
-  ` fill="${fill === undefined ? "none" : paint(fill, defs)}"`,
-  fillOpacity === undefined ? "" : ` fill-opacity="${fillOpacity}"`,
-  strokeOf(stroke),
-  opacity === undefined ? "" : ` opacity="${opacity}"`,
-].join("")
+const shape = ({ fill, fillOpacity, stroke, opacity }: Scene.ShapeStyle, defs: Definitions) =>
+  [
+    ` fill="${fill === undefined ? "none" : paint(fill, defs)}"`,
+    fillOpacity === undefined ? "" : ` fill-opacity="${fillOpacity}"`,
+    strokeOf(stroke),
+    opacity === undefined ? "" : ` opacity="${opacity}"`,
+  ].join("")
 
 // Text names fonts by the composition's keys; renderers pick faces by family, weight and style.
 const faceOf = (fonts: Metrics.Fonts, key: string) => {
   const metrics = fonts.families[key]
-  return metrics === undefined ? Effect.fail(new MissingAsset({ kind: "font", name: key })) : Effect.succeed(metrics)
+  return metrics === undefined ? Effect.fail(new MissingAsset({ kind: "font", key })) : Effect.succeed(metrics)
 }
 
 const faceAttributes = ({ face }: Metrics.Metrics) =>
@@ -175,30 +198,41 @@ const layoutText = (node: Scene.TextNode, fonts: Metrics.Fonts) => {
       if (part !== "") lines.at(-1)?.push({ run, runIndex, text: part })
     })
   })
-  const wrapped = maxWidth === undefined ? lines : lines.flatMap((pieces) => {
-    const words = pieces.flatMap((piece) => piece.run.box !== undefined
-      ? [piece]
-      : (piece.text.match(/\s+|\S+/g) ?? []).map((text) => ({ ...piece, text })))
-    const result: Array<Array<Piece>> = [[]]
-    let width = 0
-    for (const word of words) {
-      const blank = word.run.box === undefined && word.text.trim() === ""
-      const pad = word.run.box === undefined ? 0 : paddingOf(word.run.box).x * 2
-      const wordWidth = measure(word.run, word.text).width + pad
-      const current = result.at(-1) ?? []
-      if (!blank && width > 0 && width + wordWidth > maxWidth) {
-        // Spaces where a line breaks belong to neither line.
-        while (current.length > 0 && current.at(-1)?.run.box === undefined && current.at(-1)?.text.trim() === "") current.pop()
-        result.push([word])
-        width = wordWidth
-        continue
-      }
-      if (blank && current.length === 0) continue
-      current.push(word)
-      width += wordWidth
-    }
-    return result
-  })
+  const wrapped =
+    maxWidth === undefined
+      ? lines
+      : lines.flatMap((pieces) => {
+          const words = pieces.flatMap((piece) =>
+            piece.run.box !== undefined
+              ? [piece]
+              : (piece.text.match(/\s+|\S+/g) ?? []).map((text) => ({ ...piece, text })),
+          )
+          const result: Array<Array<Piece>> = [[]]
+          let width = 0
+          for (const word of words) {
+            const blank = word.run.box === undefined && word.text.trim() === ""
+            const pad = word.run.box === undefined ? 0 : paddingOf(word.run.box).x * 2
+            const wordWidth = measure(word.run, word.text).width + pad
+            const current = result.at(-1) ?? []
+            if (!blank && width > 0 && width + wordWidth > maxWidth) {
+              // Spaces where a line breaks belong to neither line.
+              while (
+                current.length > 0 &&
+                current.at(-1)?.run.box === undefined &&
+                current.at(-1)?.text.trim() === ""
+              ) {
+                current.pop()
+              }
+              result.push([word])
+              width = wordWidth
+              continue
+            }
+            if (blank && current.length === 0) continue
+            current.push(word)
+            width += wordWidth
+          }
+          return result
+        })
 
   // Text that grows upward puts its last line on `y`.
   const y = node.paint.y - (from === "last" ? (wrapped.length - 1) * fontSize * lineHeight : 0)
@@ -218,7 +252,10 @@ const layoutText = (node: Scene.TextNode, fonts: Metrics.Fonts) => {
       const { size, key, width } = measure(piece.run, piece.text)
       return { ...piece, size, key, width, ...extentOf(key, size), pad: paddingOf(piece.run.box) }
     })
-    const width = measured.reduce((total, { width, run, pad }) => total + width + (run.box === undefined ? 0 : pad.x * 2), 0)
+    const width = measured.reduce(
+      (total, { width, run, pad }) => total + width + (run.box === undefined ? 0 : pad.x * 2),
+      0,
+    )
     const left = anchor === "middle" ? x - width / 2 : anchor === "end" ? x - width : x
     let cursor = left
     const placedPieces = measured.map((entry): Placed => {
@@ -228,8 +265,10 @@ const layoutText = (node: Scene.TextNode, fonts: Metrics.Fonts) => {
       cursor += entry.width + (badge ? entry.pad.x : 0)
       return { ...entry, x: start, baseline: badge ? baseline + middle - (entry.descent - entry.ascent) / 2 : baseline }
     })
-    const extents = placedPieces.length === 0 ? [{ top: baseline - line.ascent, bottom: baseline + line.descent }]
-      : placedPieces.map(({ baseline, ascent, descent }) => ({ top: baseline - ascent, bottom: baseline + descent }))
+    const extents =
+      placedPieces.length === 0
+        ? [{ top: baseline - line.ascent, bottom: baseline + line.descent }]
+        : placedPieces.map(({ baseline, ascent, descent }) => ({ top: baseline - ascent, bottom: baseline + descent }))
     return {
       pieces: placedPieces,
       badges: placedPieces.some(({ run }) => run.box !== undefined),
@@ -255,8 +294,10 @@ const rectAround = (
   defs: Definitions,
 ) => {
   const pad = paddingOf(box)
-  return `<rect x="${area.left - pad.x}" y="${area.top - pad.y}" width="${area.width + pad.x * 2}" ` +
+  return (
+    `<rect x="${area.left - pad.x}" y="${area.top - pad.y}" width="${area.width + pad.x * 2}" ` +
     `height="${area.height + pad.y * 2}" rx="${box.radius ?? 0}"${shape(box, defs)}/>`
+  )
 }
 
 const drawText = Effect.fnUntraced(function* (node: Scene.TextNode, context: Context) {
@@ -278,27 +319,46 @@ const drawText = Effect.fnUntraced(function* (node: Scene.TextNode, context: Con
   // One line without badges flows as SVG text, so the renderer's own shaping sets its width.
   // Several lines start a chunk each at `x`, still anchored by the renderer. Lines with badges place
   // every piece themselves.
-  const body = layout.simple && !styled ? escapeXml(node.text)
-    : layout.simple ? (yield* Effect.forEach(layout.lines[0]?.pieces ?? [], (piece) => span(piece, ""))).join("")
-    : (yield* Effect.forEach(layout.lines, Effect.fnUntraced(function* (line) {
-      if (line.badges) {
-        return (yield* Effect.forEach(line.pieces, (piece) => span(piece, ` x="${piece.x}" y="${piece.baseline}"`))).join("")
-      }
-      const pieces = yield* Effect.forEach(line.pieces, (piece) => span(piece, ""))
-      return `<tspan x="${x}" y="${line.baseline}"${anchor === undefined || anchor === "start" ? "" : ` text-anchor="${anchor}"`}>${pieces.join("")}</tspan>`
-    }))).join("")
+  const body =
+    layout.simple && !styled
+      ? escapeXml(node.text)
+      : layout.simple
+        ? (yield* Effect.forEach(layout.lines[0]?.pieces ?? [], (piece) => span(piece, ""))).join("")
+        : (yield* Effect.forEach(
+            layout.lines,
+            Effect.fnUntraced(function* (line) {
+              if (line.badges) {
+                return (yield* Effect.forEach(line.pieces, (piece) =>
+                  span(piece, ` x="${piece.x}" y="${piece.baseline}"`),
+                )).join("")
+              }
+              const pieces = yield* Effect.forEach(line.pieces, (piece) => span(piece, ""))
+              return `<tspan x="${x}" y="${line.baseline}"${anchor === undefined || anchor === "start" ? "" : ` text-anchor="${anchor}"`}>${pieces.join("")}</tspan>`
+            }),
+          )).join("")
   const align = !layout.simple || anchor === undefined || anchor === "start" ? "" : ` text-anchor="${anchor}"`
   const position = layout.simple ? ` x="${x}" y="${y}"` : ""
   const { bounds } = layout
-  const textBox = box === undefined ? "" : rectAround(box, {
-    left: bounds.left, top: bounds.top, width: bounds.width, height: bounds.bottom - bounds.top,
-  }, defs)
-  const badges = layout.lines.flatMap(({ pieces }) => pieces).flatMap(({ run, x, baseline, ascent, descent, width }) =>
-    run.box === undefined ? [] : [rectAround(run.box, { left: x, top: baseline - ascent, width, height: ascent + descent }, defs)])
+  const textBox =
+    box === undefined
+      ? ""
+      : rectAround(
+          box,
+          { left: bounds.left, top: bounds.top, width: bounds.width, height: bounds.bottom - bounds.top },
+          defs,
+        )
+  const badges = layout.lines
+    .flatMap(({ pieces }) => pieces)
+    .flatMap(({ run, x, baseline, ascent, descent, width }) =>
+      run.box === undefined
+        ? []
+        : [rectAround(run.box, { left: x, top: baseline - ascent, width, height: ascent + descent }, defs)],
+    )
     .join("")
   const boxed = textBox !== "" || badges !== ""
   // Keep spaces as written: a caption or a code line means its double spaces.
-  const text = `<text${position} font-size="${fontSize}" fill="${paint(fill, defs)}"${boxed ? "" : ` opacity="${opacity}"`}` +
+  const text =
+    `<text${position} font-size="${fontSize}" fill="${paint(fill, defs)}"${boxed ? "" : ` opacity="${opacity}"`}` +
     `${faceAttributes(lineFace)}${align}${letterSpacing === undefined ? "" : ` letter-spacing="${letterSpacing}"`}` +
     `${strokeOf(stroke)} xml:space="preserve">${body}</text>`
   // A label fades as one: its text with its box and badges.
@@ -312,10 +372,12 @@ const drawTextAlong = Effect.fnUntraced(function* (node: Scene.TextPathNode, con
   if (fontSize === 0) return ""
   const face = yield* faceOf(fonts, node.paint.family ?? fonts.defaultFamily)
   const curve = identify(defs, "t", (id) => `<path id="${id}" d="${escapeXml(path.d)}"/>`)
-  return `<text transform="translate(${x} ${y})" font-size="${fontSize}" fill="${paint(fill, defs)}" opacity="${opacity}"` +
+  return (
+    `<text transform="translate(${x} ${y})" font-size="${fontSize}" fill="${paint(fill, defs)}" opacity="${opacity}"` +
     `${faceAttributes(face)}${anchor === undefined || anchor === "start" ? "" : ` text-anchor="${anchor}"`}` +
     `${letterSpacing === undefined ? "" : ` letter-spacing="${letterSpacing}"`}${strokeOf(stroke)} xml:space="preserve">` +
     `<textPath xlink:href="#${curve}" startOffset="${(path.offset ?? 0) * 100}%">${escapeXml(node.text)}</textPath></text>`
+  )
 })
 
 // Bounds: the box a node covers in its parent's coordinates, for stacks.
@@ -329,12 +391,14 @@ interface Bounds {
 
 const union = (all: ReadonlyArray<Bounds | undefined>): Bounds | undefined => {
   const present = all.filter((bounds) => bounds !== undefined)
-  return present.length === 0 ? undefined : {
-    left: Math.min(...present.map(({ left }) => left)),
-    top: Math.min(...present.map(({ top }) => top)),
-    right: Math.max(...present.map(({ right }) => right)),
-    bottom: Math.max(...present.map(({ bottom }) => bottom)),
-  }
+  return present.length === 0
+    ? undefined
+    : {
+        left: Math.min(...present.map(({ left }) => left)),
+        top: Math.min(...present.map(({ top }) => top)),
+        right: Math.max(...present.map(({ right }) => right)),
+        bottom: Math.max(...present.map(({ bottom }) => bottom)),
+      }
 }
 
 // Every point a path's commands visit, control points included: a bounding box that may be a
@@ -347,7 +411,7 @@ const pathPoints = (d: string): ReadonlyArray<readonly [number, number]> => {
   const valid = SvgPath.scan(d, (command, values) => {
     const upper = command.toUpperCase()
     const relative = command === command.toLowerCase()
-    const base = (dx: number, dy: number): readonly [number, number] => relative ? [x + dx, y + dy] : [dx, dy]
+    const base = (dx: number, dy: number): readonly [number, number] => (relative ? [x + dx, y + dy] : [dx, dy])
     const [x1 = 0, y1 = 0, x2 = 0, y2 = 0, x3 = 0, y3 = 0] = values
     switch (upper) {
       case "M":
@@ -428,14 +492,20 @@ const compose = (outer: Affine, inner: Affine): Affine => ({
   f: outer.b * inner.e + outer.d * inner.f + outer.f,
 })
 
-const degrees = (angle: number) => angle * Math.PI / 180
+const degrees = (angle: number) => (angle * Math.PI) / 180
+
+/** A transform as a map of points, and as the SVG operations that write it. */
+interface SvgTransform {
+  readonly affine: Affine
+  readonly operations: ReadonlyArray<string>
+}
 
 /**
  * A transform's map and the SVG operations that write it, in one order: around the origin, a
  * point is scaled, slanted by skewX and then skewY, then turned. SVG applies its list from the
  * right, so the operations are written turn first.
  */
-const transformOf = (transform: Scene.Transform): { readonly affine: Affine; readonly operations: ReadonlyArray<string> } => {
+const transformOf = (transform: Scene.Transform): SvgTransform => {
   if ("matrix" in transform) {
     const [a, b, c, d, e, f] = transform.matrix
     return { affine: { a, b, c, d, e, f }, operations: [`matrix(${a} ${b} ${c} ${d} ${e} ${f})`] }
@@ -446,17 +516,34 @@ const transformOf = (transform: Scene.Transform): { readonly affine: Affine; rea
   const turn = degrees(rotation ?? 0)
   const parts: ReadonlyArray<readonly [Affine, string | undefined]> = [
     [moved(origin?.x ?? 0, origin?.y ?? 0), origin === undefined ? undefined : `translate(${origin.x} ${origin.y})`],
-    [{ a: Math.cos(turn), b: Math.sin(turn), c: -Math.sin(turn), d: Math.cos(turn), e: 0, f: 0 }, rotation === undefined ? undefined : `rotate(${rotation})`],
-    [{ a: 1, b: Math.tan(degrees(skewY ?? 0)), c: 0, d: 1, e: 0, f: 0 }, skewY === undefined ? undefined : `skewY(${skewY})`],
-    [{ a: 1, b: 0, c: Math.tan(degrees(skewX ?? 0)), d: 1, e: 0, f: 0 }, skewX === undefined ? undefined : `skewX(${skewX})`],
-    [{ a: across, b: 0, c: 0, d: down, e: 0, f: 0 }, scaleX === undefined && scaleY === undefined
-      ? scale === undefined ? undefined : `scale(${scale})`
-      : `scale(${across} ${down})`],
-    [moved(-(origin?.x ?? 0), -(origin?.y ?? 0)), origin === undefined ? undefined : `translate(${-origin.x} ${-origin.y})`],
+    [
+      { a: Math.cos(turn), b: Math.sin(turn), c: -Math.sin(turn), d: Math.cos(turn), e: 0, f: 0 },
+      rotation === undefined ? undefined : `rotate(${rotation})`,
+    ],
+    [
+      { a: 1, b: Math.tan(degrees(skewY ?? 0)), c: 0, d: 1, e: 0, f: 0 },
+      skewY === undefined ? undefined : `skewY(${skewY})`,
+    ],
+    [
+      { a: 1, b: 0, c: Math.tan(degrees(skewX ?? 0)), d: 1, e: 0, f: 0 },
+      skewX === undefined ? undefined : `skewX(${skewX})`,
+    ],
+    [
+      { a: across, b: 0, c: 0, d: down, e: 0, f: 0 },
+      scaleX === undefined && scaleY === undefined
+        ? scale === undefined
+          ? undefined
+          : `scale(${scale})`
+        : `scale(${across} ${down})`,
+    ],
+    [
+      moved(-(origin?.x ?? 0), -(origin?.y ?? 0)),
+      origin === undefined ? undefined : `translate(${-origin.x} ${-origin.y})`,
+    ],
   ]
   return {
     affine: parts.reduce((outer, [inner]) => compose(outer, inner), identity),
-    operations: parts.flatMap(([, operation]) => operation === undefined ? [] : [operation]),
+    operations: parts.flatMap(([, operation]) => (operation === undefined ? [] : [operation])),
   }
 }
 
@@ -494,12 +581,14 @@ export const boundsOf = (node: Scene.Node, fonts: Metrics.Fonts): Bounds | undef
     }
     case "path": {
       const points = pathPoints(node.paint.d)
-      return points.length === 0 ? undefined : {
-        left: Math.min(...points.map(([x]) => x)),
-        top: Math.min(...points.map(([, y]) => y)),
-        right: Math.max(...points.map(([x]) => x)),
-        bottom: Math.max(...points.map(([, y]) => y)),
-      }
+      return points.length === 0
+        ? undefined
+        : {
+            left: Math.min(...points.map(([x]) => x)),
+            top: Math.min(...points.map(([, y]) => y)),
+            right: Math.max(...points.map(([x]) => x)),
+            bottom: Math.max(...points.map(([, y]) => y)),
+          }
     }
     case "text": {
       if (node.paint.fontSize === 0) return undefined
@@ -518,23 +607,44 @@ export const boundsOf = (node: Scene.Node, fonts: Metrics.Fonts): Bounds | undef
       const { bounds } = layoutText(node, fonts)
       const pad = paddingOf(node.paint.box)
       const extra = node.paint.box === undefined ? { x: 0, y: 0 } : pad
-      return { left: bounds.left - extra.x, top: bounds.top - extra.y, right: bounds.left + bounds.width + extra.x, bottom: bounds.bottom + extra.y }
+      return {
+        left: bounds.left - extra.x,
+        top: bounds.top - extra.y,
+        right: bounds.left + bounds.width + extra.x,
+        bottom: bounds.bottom + extra.y,
+      }
     }
     case "group": {
-      const inner = node.stack === undefined
-        ? union(node.children.map((child) => boundsOf(child, fonts)))
-        : union(stackPlacement(node, fonts).map(({ bounds, offset }) => bounds === undefined ? undefined : {
-          left: bounds.left + offset.x, top: bounds.top + offset.y, right: bounds.right + offset.x, bottom: bounds.bottom + offset.y,
-        }))
+      const inner =
+        node.stack === undefined
+          ? union(node.children.map((child) => boundsOf(child, fonts)))
+          : union(
+              stackPlacement(node, fonts).map(({ bounds, offset }) =>
+                bounds === undefined
+                  ? undefined
+                  : {
+                      left: bounds.left + offset.x,
+                      top: bounds.top + offset.y,
+                      right: bounds.right + offset.x,
+                      bottom: bounds.bottom + offset.y,
+                    },
+              ),
+            )
       if (inner === undefined) return undefined
-      const clipped = node.clip === undefined || "d" in node.clip ? inner : {
-        left: Math.max(inner.left, node.clip.x),
-        top: Math.max(inner.top, node.clip.y),
-        right: Math.min(inner.right, node.clip.x + node.clip.width),
-        bottom: Math.min(inner.bottom, node.clip.y + node.clip.height),
-      }
+      const clipped =
+        node.clip === undefined || "d" in node.clip
+          ? inner
+          : {
+              left: Math.max(inner.left, node.clip.x),
+              top: Math.max(inner.top, node.clip.y),
+              right: Math.min(inner.right, node.clip.x + node.clip.width),
+              bottom: Math.min(inner.bottom, node.clip.y + node.clip.height),
+            }
       const corners = [
-        [clipped.left, clipped.top], [clipped.right, clipped.top], [clipped.left, clipped.bottom], [clipped.right, clipped.bottom],
+        [clipped.left, clipped.top],
+        [clipped.right, clipped.top],
+        [clipped.left, clipped.bottom],
+        [clipped.right, clipped.bottom],
       ] as const
       const moved = corners.map(transformPoint(node))
       return {
@@ -553,9 +663,11 @@ const stackPlacement = (group: Scene.GroupNode, fonts: Metrics.Fonts) => {
   const column = direction === "column"
   const measured = group.children.map((child) => ({ child, bounds: boundsOf(child, fonts) }))
   const sized = measured.filter(({ bounds }) => bounds !== undefined)
-  const main = (bounds: Bounds) => column ? bounds.bottom - bounds.top : bounds.right - bounds.left
-  const cross = (bounds: Bounds) => column ? bounds.right - bounds.left : bounds.bottom - bounds.top
-  const total = sized.reduce((sum, { bounds }) => sum + (bounds === undefined ? 0 : main(bounds)), 0) + gap * Math.max(0, sized.length - 1)
+  const main = (bounds: Bounds) => (column ? bounds.bottom - bounds.top : bounds.right - bounds.left)
+  const cross = (bounds: Bounds) => (column ? bounds.right - bounds.left : bounds.bottom - bounds.top)
+  const total =
+    sized.reduce((sum, { bounds }) => sum + (bounds === undefined ? 0 : main(bounds)), 0) +
+    gap * Math.max(0, sized.length - 1)
   let cursor = justify === "center" ? -total / 2 : justify === "end" ? -total : 0
   return measured.map(({ child, bounds }) => {
     if (bounds === undefined) return { child, bounds, offset: { x: 0, y: 0 } }
@@ -570,7 +682,10 @@ const stackPlacement = (group: Scene.GroupNode, fonts: Metrics.Fonts) => {
   })
 }
 
-const drawGroup = Effect.fnUntraced(function* (node: Scene.GroupNode, context: Context): Effect.fn.Return<string, MissingAsset> {
+const drawGroup = Effect.fnUntraced(function* (
+  node: Scene.GroupNode,
+  context: Context,
+): Effect.fn.Return<string, MissingAsset> {
   const { translate, transform, opacity, clip, blur, shadow, blend, color, mask, stack, children } = node
   const { defs } = context
   const operations: Array<string> = []
@@ -579,40 +694,74 @@ const drawGroup = Effect.fnUntraced(function* (node: Scene.GroupNode, context: C
   // A layer drawn to pixels shows them instead of its children; everything else about the group
   // applies to them as it would to the children.
   const layer = context.layers.get(context.path)
-  const placed = layer !== undefined ? [] : stack === undefined
-    ? children.map((child) => ({ child, offset: undefined }))
-    : stackPlacement(node, context.fonts).map(({ child, offset }) => ({ child, offset }))
-  const contents = layer !== undefined ? [drawLayer(layer)] : yield* Effect.forEach(placed, Effect.fnUntraced(function* ({ child, offset }, index) {
-    const drawn = yield* draw(child, { ...context, path: childPath(context.path, index) })
-    return offset === undefined || (offset.x === 0 && offset.y === 0) || drawn === ""
-      ? drawn
-      : `<g transform="translate(${offset.x} ${offset.y})">${drawn}</g>`
-  }))
+  const placed =
+    layer !== undefined
+      ? []
+      : stack === undefined
+        ? children.map((child) => ({ child, offset: undefined }))
+        : stackPlacement(node, context.fonts).map(({ child, offset }) => ({ child, offset }))
+  const contents =
+    layer !== undefined
+      ? [drawLayer(layer)]
+      : yield* Effect.forEach(
+          placed,
+          Effect.fnUntraced(function* ({ child, offset }, index) {
+            const drawn = yield* draw(child, { ...context, path: childPath(context.path, index) })
+            return offset === undefined || (offset.x === 0 && offset.y === 0) || drawn === ""
+              ? drawn
+              : `<g transform="translate(${offset.x} ${offset.y})">${drawn}</g>`
+          }),
+        )
   const effects: Array<string> = []
   // Colors first, as CSS filters do, so the blur and the shadow take the adjusted colors.
-  if (color?.saturate !== undefined && color.saturate !== 1) effects.push(`<feColorMatrix type="saturate" values="${color.saturate}"/>`)
-  if (color?.hueRotate !== undefined && color.hueRotate !== 0) effects.push(`<feColorMatrix type="hueRotate" values="${color.hueRotate}"/>`)
+  if (color?.saturate !== undefined && color.saturate !== 1) {
+    effects.push(`<feColorMatrix type="saturate" values="${color.saturate}"/>`)
+  }
+  if (color?.hueRotate !== undefined && color.hueRotate !== 0) {
+    effects.push(`<feColorMatrix type="hueRotate" values="${color.hueRotate}"/>`)
+  }
   const brightness = color?.brightness ?? 1
   const contrast = color?.contrast ?? 1
   if (brightness !== 1 || contrast !== 1) {
     // Brightness scales each channel; contrast then scales it around the middle gray.
     const slope = brightness * contrast
     const intercept = 0.5 - 0.5 * contrast
-    effects.push(`<feComponentTransfer>${["R", "G", "B"].map((channel) =>
-      `<feFunc${channel} type="linear" slope="${slope}" intercept="${intercept}"/>`).join("")}</feComponentTransfer>`)
+    effects.push(
+      `<feComponentTransfer>${["R", "G", "B"]
+        .map((channel) => `<feFunc${channel} type="linear" slope="${slope}" intercept="${intercept}"/>`)
+        .join("")}</feComponentTransfer>`,
+    )
   }
   if (blur !== undefined && blur > 0) effects.push(`<feGaussianBlur stdDeviation="${blur}"/>`)
   if (shadow !== undefined) {
-    effects.push(`<feDropShadow dx="${shadow.x}" dy="${shadow.y}" stdDeviation="${shadow.blur}" ` +
-      `flood-color="${shadow.color}" flood-opacity="${shadow.opacity ?? 1}"/>`)
+    effects.push(
+      `<feDropShadow dx="${shadow.x}" dy="${shadow.y}" stdDeviation="${shadow.blur}" ` +
+        `flood-color="${shadow.color}" flood-opacity="${shadow.opacity ?? 1}"/>`,
+    )
   }
-  const filter = effects.length === 0 ? "" : ` filter="${define(defs, "f", (id) =>
-    `<filter id="${id}" x="-50%" y="-50%" width="200%" height="200%" color-interpolation-filters="sRGB">${effects.join("")}</filter>`)}"`
-  const masks = mask === undefined
-    ? undefined
-    : yield* Effect.forEach(mask, (child, index) => draw(child, { ...context, path: maskPath(context.path, index) }))
-  const masked = masks === undefined ? "" : ` mask="${define(defs, "m", (id) => `<mask id="${id}" mask-type="alpha" ` +
-    `maskUnits="userSpaceOnUse" x="-100000" y="-100000" width="200000" height="200000">${masks.join("")}</mask>`)}"`
+  const filter =
+    effects.length === 0
+      ? ""
+      : ` filter="${define(
+          defs,
+          "f",
+          (id) =>
+            `<filter id="${id}" x="-50%" y="-50%" width="200%" height="200%" color-interpolation-filters="sRGB">${effects.join("")}</filter>`,
+        )}"`
+  const masks =
+    mask === undefined
+      ? undefined
+      : yield* Effect.forEach(mask, (child, index) => draw(child, { ...context, path: maskPath(context.path, index) }))
+  const masked =
+    masks === undefined
+      ? ""
+      : ` mask="${define(
+          defs,
+          "m",
+          (id) =>
+            `<mask id="${id}" mask-type="alpha" ` +
+            `maskUnits="userSpaceOnUse" x="-100000" y="-100000" width="200000" height="200000">${masks.join("")}</mask>`,
+        )}"`
   const attributes = [
     operations.length === 0 ? "" : ` transform="${operations.join(" ")}"`,
     opacity === undefined ? "" : ` opacity="${opacity}"`,
@@ -621,9 +770,11 @@ const drawGroup = Effect.fnUntraced(function* (node: Scene.GroupNode, context: C
   // The clip, mask and filter live in the group's own coordinates, so they apply inside the transform.
   let inner = contents.join("")
   if (clip !== undefined) {
-    const reference = define(defs, "c", (id) => "d" in clip
-      ? `<clipPath id="${id}"><path d="${escapeXml(clip.d)}"/></clipPath>`
-      : `<clipPath id="${id}"><rect x="${clip.x}" y="${clip.y}" width="${clip.width}" height="${clip.height}" rx="${clip.radius ?? 0}"/></clipPath>`)
+    const reference = define(defs, "c", (id) =>
+      "d" in clip
+        ? `<clipPath id="${id}"><path d="${escapeXml(clip.d)}"/></clipPath>`
+        : `<clipPath id="${id}"><rect x="${clip.x}" y="${clip.y}" width="${clip.width}" height="${clip.height}" rx="${clip.radius ?? 0}"/></clipPath>`,
+    )
     inner = `<g clip-path="${reference}">${inner}</g>`
   }
   if (masked !== "") inner = `<g${masked}>${inner}</g>`
@@ -632,7 +783,11 @@ const drawGroup = Effect.fnUntraced(function* (node: Scene.GroupNode, context: C
 })
 
 // SVG's default, `contain`, letterboxes the picture inside the box; `cover` fills it and crops.
-const aspect = { contain: "", cover: ` preserveAspectRatio="xMidYMid slice"`, fill: ` preserveAspectRatio="none"` } as const
+const aspect = {
+  contain: "",
+  cover: ` preserveAspectRatio="xMidYMid slice"`,
+  fill: ` preserveAspectRatio="none"`,
+} as const
 // Both renderers read `optimizeSpeed` as nearest-neighbor sampling.
 const sampled = { smooth: "", pixelated: ` image-rendering="optimizeSpeed"` } as const
 
@@ -667,10 +822,12 @@ const draw = Effect.fnUntraced(function* (node: Scene.Node, context: Context): E
     case "video": {
       const { asset, x, y, width, height, opacity, fit, sampling } = node.paint
       const href = node.kind === "image" ? hrefs.image(asset) : hrefs.video(asset, node.paint.time)
-      if (href === undefined) return yield* new MissingAsset({ kind: node.kind, name: asset })
+      if (href === undefined) return yield* new MissingAsset({ kind: node.kind, key: asset })
       if (width === 0 || height === 0) return ""
-      return `<image x="${x}" y="${y}" width="${width}" height="${height}"${aspect[fit ?? "contain"]}` +
+      return (
+        `<image x="${x}" y="${y}" width="${width}" height="${height}"${aspect[fit ?? "contain"]}` +
         `${sampled[sampling ?? "smooth"]}${opacity === undefined ? "" : ` opacity="${opacity}"`} xlink:href="${href}"/>`
+      )
     }
     case "pixels": {
       // Drawn by its source in `resolveLayers`; a rasterizer that doesn't resolve them shows nothing.
@@ -702,26 +859,28 @@ export const videoFrames = (
 
 // Layers: groups drawn to pixels of their own, which the frame then shows as images.
 
-const hasBitmaps = (node: Scene.Node): boolean => node.kind === "pixels" ||
-  node.kind === "group" && (node.layer !== undefined || node.children.some(hasBitmaps) || (node.mask?.some(hasBitmaps) ?? false))
+const hasBitmaps = (node: Scene.Node): boolean =>
+  node.kind === "pixels" ||
+  (node.kind === "group" &&
+    (node.layer !== undefined || node.children.some(hasBitmaps) || (node.mask?.some(hasBitmaps) ?? false)))
 
 /** What a frame draws to pixels before its SVG: a layer group, or pixels from a source. */
 type Placement =
   | {
-    readonly kind: "layer"
-    readonly node: Scene.GroupNode
-    readonly layer: Scene.Layer
-    readonly path: string
-    /** From the layer's own coordinates to the frame's pixels. */
-    readonly toFrame: Affine
-  }
+      readonly kind: "layer"
+      readonly node: Scene.GroupNode
+      readonly layer: Scene.Layer
+      readonly path: string
+      /** From the layer's own coordinates to the frame's pixels. */
+      readonly toFrame: Affine
+    }
   | {
-    readonly kind: "pixels"
-    readonly node: Scene.PixelsNode
-    readonly path: string
-    /** From the coordinates the node's box is in to the frame's pixels. */
-    readonly toFrame: Affine
-  }
+      readonly kind: "pixels"
+      readonly node: Scene.PixelsNode
+      readonly path: string
+      /** From the coordinates the node's box is in to the frame's pixels. */
+      readonly toFrame: Affine
+    }
 
 /** The layers and pixels a frame draws itself. The ones inside its layers are theirs to draw. */
 const layersIn = (root: Scene.GroupNode, fonts: Metrics.Fonts): ReadonlyArray<Placement> => {
@@ -736,10 +895,13 @@ const layersIn = (root: Scene.GroupNode, fonts: Metrics.Fonts): ReadonlyArray<Pl
       found.push({ kind: "layer", node, layer: node.layer, path, toFrame: inside })
       return
     }
-    const placed = node.stack === undefined
-      ? node.children.map((child) => ({ child, offset: { x: 0, y: 0 } }))
-      : stackPlacement(node, fonts)
-    placed.forEach(({ child, offset }, index) => visit(child, childPath(path, index), compose(inside, moved(offset.x, offset.y))))
+    const placed =
+      node.stack === undefined
+        ? node.children.map((child) => ({ child, offset: { x: 0, y: 0 } }))
+        : stackPlacement(node, fonts)
+    placed.forEach(({ child, offset }, index) =>
+      visit(child, childPath(path, index), compose(inside, moved(offset.x, offset.y))),
+    )
   }
   if (hasBitmaps(root)) visit(root, rootPath, identity)
   return found
@@ -753,22 +915,32 @@ const tolerance = 1e-6
  * the surface it already has, with the layer's children on a grid of `resolution` pixels a unit.
  * The grid covers what the frame can show of the layer, from the layer's own origin.
  */
-const planLayer = ({ node, layer, toFrame }: Extract<Placement, { readonly kind: "layer" }>, { width, height }: Scene.Viewport) => {
+const planLayer = (
+  { node, layer, toFrame }: Extract<Placement, { readonly kind: "layer" }>,
+  { width, height }: Scene.Viewport,
+) => {
   const { a, b, c, d, e, f } = toFrame
   const determinant = a * d - b * c
   // Scaled to nothing, the layer shows nothing.
   if (!(Math.abs(determinant) > 1e-12)) return undefined
   // The frame's corners in the layer's own coordinates.
-  const corners = [[0, 0], [width, 0], [0, height], [width, height]].map(([x = 0, y = 0]) => [
-    (d * (x - e) - c * (y - f)) / determinant,
-    (a * (y - f) - b * (x - e)) / determinant,
-  ] as const)
+  const corners = [
+    [0, 0],
+    [width, 0],
+    [0, height],
+    [width, height],
+  ].map(
+    ([x = 0, y = 0]) => [(d * (x - e) - c * (y - f)) / determinant, (a * (y - f) - b * (x - e)) / determinant] as const,
+  )
   const left = Math.min(...corners.map(([x]) => x))
   const right = Math.max(...corners.map(([x]) => x))
   const top = Math.min(...corners.map(([, y]) => y))
   const bottom = Math.max(...corners.map(([, y]) => y))
   // Never finer than the frame shows the layer in any direction, and at least one pixel across.
-  let resolution = Math.max(Math.min(layer.resolution ?? 1, stretchOf(toFrame)), 1 / Math.max(right - left, bottom - top))
+  let resolution = Math.max(
+    Math.min(layer.resolution ?? 1, stretchOf(toFrame)),
+    1 / Math.max(right - left, bottom - top),
+  )
   const grid = (share: number) => ({
     x: Math.floor(left * share + tolerance),
     y: Math.floor(top * share + tolerance),
@@ -783,16 +955,13 @@ const planLayer = ({ node, layer, toFrame }: Extract<Placement, { readonly kind:
   }
   const columns = Math.min(width, cells.columns)
   const rows = Math.min(height, cells.rows)
-  const children: ReadonlyArray<Scene.Node> = node.stack === undefined
-    ? node.children
-    : [{ kind: "group", stack: node.stack, children: node.children }]
+  const children: ReadonlyArray<Scene.Node> =
+    node.stack === undefined ? node.children : [{ kind: "group", stack: node.stack, children: node.children }]
   return {
-    frame: Scene.frame({ width, height }, {
-      kind: "group",
-      translate: { x: -cells.x, y: -cells.y },
-      transform: { scale: resolution },
-      children,
-    }),
+    frame: Scene.frame(
+      { width, height },
+      { kind: "group", translate: { x: -cells.x, y: -cells.y }, transform: { scale: resolution }, children },
+    ),
     columns,
     rows,
     /** The grid cell of the top-left pixel, from the layer's origin. */
@@ -808,12 +977,23 @@ const largestCanvas = 4096
  * How many pixels a source draws its box with: as many as the frame shows the box with in its
  * most stretched direction, or a `resolution` share of them. Nothing for a box out of the frame.
  */
-const planPixels = ({ node, toFrame }: Extract<Placement, { readonly kind: "pixels" }>, { width, height }: Scene.Viewport) => {
+const planPixels = (
+  { node, toFrame }: Extract<Placement, { readonly kind: "pixels" }>,
+  { width, height }: Scene.Viewport,
+) => {
   const { x, y, width: across, height: down, resolution = 1 } = node.paint
   const { a, b, c, d, e, f } = toFrame
-  const corners = [[x, y], [x + across, y], [x, y + down], [x + across, y + down]].map(([px = 0, py = 0]) => [a * px + c * py + e, b * px + d * py + f] as const)
-  const outside = corners.every(([cx]) => cx < 0) || corners.every(([cx]) => cx > width) ||
-    corners.every(([, cy]) => cy < 0) || corners.every(([, cy]) => cy > height)
+  const corners = [
+    [x, y],
+    [x + across, y],
+    [x, y + down],
+    [x + across, y + down],
+  ].map(([px = 0, py = 0]) => [a * px + c * py + e, b * px + d * py + f] as const)
+  const outside =
+    corners.every(([cx]) => cx < 0) ||
+    corners.every(([cx]) => cx > width) ||
+    corners.every(([, cy]) => cy < 0) ||
+    corners.every(([, cy]) => cy > height)
   const share = Math.min(resolution, stretchOf(toFrame))
   if (outside || across === 0 || down === 0 || !(share > 0)) return undefined
   const size = (length: number) => Math.min(largestCanvas, Math.max(1, Math.ceil(length * share - tolerance)))
@@ -836,58 +1016,79 @@ const crop = (pixels: Uint8Array, width: number, columns: number, rows: number):
  * RGBA over transparency, `register`, which makes a PNG an image it can draw, under the href it
  * returns, and the composition's declared `sources`. A frame without either costs one walk of its tree.
  */
-export const resolveLayers = <E>({ scene, fonts, sources, draw: drawFrame, register }: {
+export const resolveLayers = <E>({
+  scene,
+  fonts,
+  sources,
+  draw: drawFrame,
+  register,
+}: {
   readonly scene: Scene.Frame
   readonly fonts: Metrics.Fonts
   readonly sources: ReadonlyMap<string, Pixels.Drawer>
   readonly draw: (frame: Scene.Frame, layers: Layers) => Effect.Effect<Uint8Array, E>
   readonly register: (png: Uint8Array) => Effect.Effect<string, E>
 }): Effect.Effect<Layers, E | MissingAsset | Pixels.SourceFailed> => {
-  const resolve: (frame: Scene.Frame) => Effect.Effect<Layers, E | MissingAsset | Pixels.SourceFailed> = Effect.fnUntraced(function* (frame) {
-    const placements = layersIn(frame.root, fonts)
-    if (placements.length === 0) return noLayers
-    const drawn = new Map<string, Layer>()
-    for (const placement of placements) {
-      if (placement.kind === "pixels") {
-        const { paint } = placement.node
-        const plan = planPixels(placement, frame)
-        if (plan === undefined) continue
-        const source = sources.get(paint.source)
-        if (source === undefined) return yield* new MissingAsset({ kind: "source", name: paint.source })
-        const canvas = { width: plan.columns, height: plan.rows, rgba: new Uint8Array(plan.columns * plan.rows * 4) }
-        const inputs = new Map<string, Pixels.Canvas>()
-        for (const input of placement.node.inputs ?? []) {
-          const scene = Scene.frame({ width: input.width, height: input.height }, Scene.group(input.children))
-          const rgba = yield* drawFrame(scene, yield* resolve(scene))
-          inputs.set(input.name, { width: input.width, height: input.height, rgba })
+  const resolve: (frame: Scene.Frame) => Effect.Effect<Layers, E | MissingAsset | Pixels.SourceFailed> =
+    Effect.fnUntraced(function* (frame) {
+      const placements = layersIn(frame.root, fonts)
+      if (placements.length === 0) return noLayers
+      const drawn = new Map<string, Layer>()
+      for (const placement of placements) {
+        if (placement.kind === "pixels") {
+          const { paint } = placement.node
+          const plan = planPixels(placement, frame)
+          if (plan === undefined) continue
+          const source = sources.get(paint.source)
+          if (source === undefined) return yield* new MissingAsset({ kind: "source", key: paint.source })
+          const canvas = { width: plan.columns, height: plan.rows, rgba: new Uint8Array(plan.columns * plan.rows * 4) }
+          const inputs = new Map<string, Pixels.Canvas>()
+          for (const input of placement.node.inputs ?? []) {
+            const scene = Scene.frame({ width: input.width, height: input.height }, Scene.group(input.children))
+            const rgba = yield* drawFrame(scene, yield* resolve(scene))
+            inputs.set(input.name, { width: input.width, height: input.height, rgba })
+          }
+          yield* source.fill(canvas, paint.params ?? {}, inputs)
+          const href = yield* register(Png.encode(canvas))
+          drawn.set(placement.path, {
+            href,
+            x: paint.x,
+            y: paint.y,
+            width: paint.width,
+            height: paint.height,
+            sampling: paint.sampling ?? "smooth",
+            ...(paint.opacity === undefined ? {} : { opacity: paint.opacity }),
+          })
+          continue
         }
-        yield* source.fill(canvas, paint.params ?? {}, inputs)
-        const href = yield* register(Png.encode(canvas))
-        drawn.set(placement.path, {
-          href, x: paint.x, y: paint.y, width: paint.width, height: paint.height, sampling: paint.sampling ?? "smooth",
-          ...(paint.opacity === undefined ? {} : { opacity: paint.opacity }),
-        })
-        continue
+        const plan = planLayer(placement, frame)
+        if (plan === undefined) continue
+        const pixels = yield* drawFrame(plan.frame, yield* resolve(plan.frame))
+        if (pixels.length !== frame.width * frame.height * 4) {
+          return yield* Effect.die(
+            new Error(
+              `A layer drew ${pixels.length} bytes; a ${frame.width}×${frame.height} RGBA frame has ${frame.width * frame.height * 4}`,
+            ),
+          )
+        }
+        const rgba = crop(pixels, frame.width, plan.columns, plan.rows)
+        if (placement.layer.filters !== undefined) {
+          Filters.apply({ rgba, width: plan.columns, height: plan.rows, ...plan.corner }, placement.layer.filters)
+        }
+        const href = yield* register(Png.encode({ width: plan.columns, height: plan.rows, rgba }))
+        drawn.set(placement.path, { href, ...plan.place, sampling: placement.layer.sampling ?? "smooth" })
       }
-      const plan = planLayer(placement, frame)
-      if (plan === undefined) continue
-      const pixels = yield* drawFrame(plan.frame, yield* resolve(plan.frame))
-      if (pixels.length !== frame.width * frame.height * 4) {
-        return yield* Effect.die(new Error(`A layer drew ${pixels.length} bytes; a ${frame.width}×${frame.height} RGBA frame has ${frame.width * frame.height * 4}`))
-      }
-      const rgba = crop(pixels, frame.width, plan.columns, plan.rows)
-      if (placement.layer.filters !== undefined) {
-        Filters.apply({ rgba, width: plan.columns, height: plan.rows, ...plan.corner }, placement.layer.filters)
-      }
-      const href = yield* register(Png.encode({ width: plan.columns, height: plan.rows, rgba }))
-      drawn.set(placement.path, { href, ...plan.place, sampling: placement.layer.sampling ?? "smooth" })
-    }
-    return drawn
-  })
+      return drawn
+    })
   return resolve(scene)
 }
 
-export const render = Effect.fnUntraced(function* ({ scene, fonts, hrefs, layers = noLayers }: {
+export const render = Effect.fnUntraced(function* ({
+  scene,
+  fonts,
+  hrefs,
+  layers = noLayers,
+}: {
   readonly scene: Scene.Frame
   /** The declared fonts: the keys text may name, their faces, and the metrics boxes are sized with. */
   readonly fonts: Metrics.Fonts
@@ -900,6 +1101,8 @@ export const render = Effect.fnUntraced(function* ({ scene, fonts, hrefs, layers
   const defs: Definitions = { entries: [] }
   const contents = yield* draw(root, { fonts, hrefs, defs, layers, path: rootPath })
   const definitions = defs.entries.length === 0 ? "" : `<defs>${defs.entries.join("")}</defs>`
-  return `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="${width}" height="${height}" ` +
+  return (
+    `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="${width}" height="${height}" ` +
     `viewBox="0 0 ${width} ${height}"${faceAttributes(fallback)}>${definitions}${contents}</svg>\n`
+  )
 })

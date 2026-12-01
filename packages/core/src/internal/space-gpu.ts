@@ -1,4 +1,4 @@
-import { Effect } from "effect"
+import * as Effect from "effect/Effect"
 import * as Pixels from "../pixels.ts"
 import type { Exposures, Group, Mesh, Texture, Thing, World } from "../space.ts"
 import { describe, Gpu, type GpuFailed } from "./gpu.ts"
@@ -11,13 +11,21 @@ import { pose } from "./space-skin.ts"
 // a row of floats a thing, and the joints of their skins.
 
 /** The GPU's failure, as the failure of the source that asked. */
-const failedSource = (source: string) => (cause: GpuFailed) => new Pixels.SourceFailed({ source, message: cause.message, cause })
+const failedSource = (source: string) => (cause: GpuFailed) =>
+  new Pixels.SourceFailed({ source, message: cause.message, cause })
 
 /** `text`'s outlines in a font, made solid by the GPU's own tessellator. */
-export const textMesh = Effect.fnUntraced(function* (source: string, font: Uint8Array, text: string, depth: number, spacing: number) {
+export const textMesh = Effect.fnUntraced(function* (
+  source: string,
+  font: Uint8Array,
+  text: string,
+  depth: number,
+  spacing: number,
+) {
   const gpu = yield* Gpu
-  const { positions, normals, uvs, triangles } = yield* gpu.solidText(font, text, { depth, tolerance: 0.002, spacing }).pipe(
-    Effect.mapError(failedSource(source)))
+  const { positions, normals, uvs, triangles } = yield* gpu
+    .solidText(font, text, { depth, tolerance: 0.002, spacing })
+    .pipe(Effect.mapError(failedSource(source)))
   const mesh: Mesh = { positions, normals, uvs, triangles }
   return mesh
 })
@@ -110,21 +118,29 @@ const flatten = (
       continue
     }
     const staged = meshes.get(thing.mesh)
-    if (staged === undefined) throw new Error(`No mesh is named "${thing.mesh}"; there are ${[...meshes.keys()].join(", ")}`)
+    if (staged === undefined) {
+      throw new Error(`No mesh is named "${thing.mesh}"; there are ${[...meshes.keys()].join(", ")}`)
+    }
     const { mesh } = staged
     const texture = thing.texture === undefined ? staged.texture : textures.get(thing.texture)
     if (texture === undefined) {
       const names = [...textures.keys()]
-      throw new Error(`No texture is named "${thing.texture}"; ${names.length === 0 ? "the source has none" : `there are ${names.join(", ")}`}`)
+      throw new Error(
+        `No texture is named "${thing.texture}"; ${names.length === 0 ? "the source has none" : `there are ${names.join(", ")}`}`,
+      )
     }
-    if (texture >= 0 && mesh.uvs === undefined) throw new Error(`The mesh "${thing.mesh}" has no texture coordinates to paint "${thing.texture}" by`)
+    if (texture >= 0 && mesh.uvs === undefined) {
+      throw new Error(`The mesh "${thing.mesh}" has no texture coordinates to paint "${thing.texture}" by`)
+    }
     // A skinned mesh is bent by its joints first, then placed where `fit` put it, then where the thing is.
     const matrix = mesh.placed === undefined ? placement : M.compose(placement, mesh.placed)
     let skinBase = 0
     if (mesh.skin !== undefined) {
       const clip = thing.animation === undefined ? undefined : mesh.skin.clips[thing.animation.clip]
       if (thing.animation !== undefined && clip === undefined) {
-        throw new Error(`The mesh "${thing.mesh}" has no clip "${thing.animation.clip}"; it has ${Object.keys(mesh.skin.clips).join(", ") || "none"}`)
+        throw new Error(
+          `The mesh "${thing.mesh}" has no clip "${thing.animation.clip}"; it has ${Object.keys(mesh.skin.clips).join(", ") || "none"}`,
+        )
       }
       skinBase = frame.palette.length / 16
       for (const value of pose(mesh.skin, clip, thing.animation?.time ?? 0)) frame.palette.push(value)
@@ -135,23 +151,63 @@ const flatten = (
     const material = thing.material
     const opacity = material?.opacity ?? 1
     const clear = opacity < 1
-    const shiny = material !== undefined && (material.roughness !== undefined || material.metalness !== undefined || clear)
+    const shiny =
+      material !== undefined && (material.roughness !== undefined || material.metalness !== undefined || clear)
     const casts = thing.shadow ?? opacity >= 0.5
     const m = (index: number) => matrix[index] ?? 0
     const n = (index: number) => normal[index] ?? 0
     const [r, g, b] = M.channels(thing.color)
     const corners = staged.corners.map(([x, y, z]): M.Vec => [
-      m(0) * x + m(1) * y + m(2) * z + m(3), m(4) * x + m(5) * y + m(6) * z + m(7), m(8) * x + m(9) * y + m(10) * z + m(11),
+      m(0) * x + m(1) * y + m(2) * z + m(3),
+      m(4) * x + m(5) * y + m(6) * z + m(7),
+      m(8) * x + m(9) * y + m(10) * z + m(11),
     ])
-    const center = corners.reduce<M.Vec>((sum, [x, y, z]) => [sum[0] + x / 8, sum[1] + y / 8, sum[2] + z / 8], [0, 0, 0])
+    const center = corners.reduce<M.Vec>(
+      (sum, [x, y, z]) => [sum[0] + x / 8, sum[1] + y / 8, sum[2] + z / 8],
+      [0, 0, 0],
+    )
     frame.placed.push({
       row: [
-        staged.index, texture, (casts ? CASTS_SHADOW : 0) | (mirrored ? MIRRORED : 0) | (clear ? CLEAR : 0), 0,
-        m(0), m(1), m(2), m(3), m(4), m(5), m(6), m(7), m(8), m(9), m(10), m(11),
-        n(0), n(1), n(2), 0, n(3), n(4), n(5), 0, n(6), n(7), n(8), 0,
-        r, g, b, opacity,
-        shiny ? material.roughness ?? 0.5 : 1, material?.metalness ?? 0, material?.emission ?? 0, material?.toon ?? 0,
-        skinBase, mesh.skin === undefined ? 0 : 1, shiny ? 1 : 0, material?.unlit === true ? 1 : 0,
+        staged.index,
+        texture,
+        (casts ? CASTS_SHADOW : 0) | (mirrored ? MIRRORED : 0) | (clear ? CLEAR : 0),
+        0,
+        m(0),
+        m(1),
+        m(2),
+        m(3),
+        m(4),
+        m(5),
+        m(6),
+        m(7),
+        m(8),
+        m(9),
+        m(10),
+        m(11),
+        n(0),
+        n(1),
+        n(2),
+        0,
+        n(3),
+        n(4),
+        n(5),
+        0,
+        n(6),
+        n(7),
+        n(8),
+        0,
+        r,
+        g,
+        b,
+        opacity,
+        shiny ? (material.roughness ?? 0.5) : 1,
+        material?.metalness ?? 0,
+        material?.emission ?? 0,
+        material?.toon ?? 0,
+        skinBase,
+        mesh.skin === undefined ? 0 : 1,
+        shiny ? 1 : 0,
+        material?.unlit === true ? 1 : 0,
       ],
       corners,
       casts,
@@ -186,19 +242,30 @@ const basis = (forward: M.Vec) => {
 const NEAR = 1e-3
 
 /** A frame as the renderer reads it: its settings, a row of floats a thing, and its joints. */
-const frameOf = (world: World, width: number, height: number, meshes: ReadonlyMap<string, Staged>, textures: ReadonlyMap<string, number>) => {
+const frameOf = (
+  world: World,
+  width: number,
+  height: number,
+  meshes: ReadonlyMap<string, Staged>,
+  textures: ReadonlyMap<string, number>,
+) => {
   const frame: Frame = { placed: [], palette: [] }
   flatten(world.things, M.identity, meshes, textures, frame)
   const { placed } = frame
   const view = M.viewOf(world.camera)
   const { eye, right, up, forward } = view
   const viewRows = looking(eye, right, up, forward)
-  const sx = 2 * view.scale * height / width
+  const sx = (2 * view.scale * height) / width
   const sy = 2 * view.scale
   let projection: ReadonlyArray<ReadonlyArray<number>>
   if (view.perspective) {
     // Depth reversed and endless: 1 at the near plane, toward 0 far away.
-    projection = [[sx, 0, 0, 0], [0, sy, 0, 0], [0, 0, 0, NEAR], [0, 0, 1, 0]]
+    projection = [
+      [sx, 0, 0, 0],
+      [0, sy, 0, 0],
+      [0, 0, 0, NEAR],
+      [0, 0, 1, 0],
+    ]
   } else {
     let [near, far] = [Infinity, -Infinity]
     for (const { corners } of placed) {
@@ -211,7 +278,12 @@ const frameOf = (world: World, width: number, height: number, meshes: ReadonlyMa
     if (!Number.isFinite(near)) [near, far] = [-1, 1]
     near -= 1
     far += 1
-    projection = [[sx, 0, 0, 0], [0, sy, 0, 0], [0, 0, -1 / (far - near), far / (far - near)], [0, 0, 0, 1]]
+    projection = [
+      [sx, 0, 0, 0],
+      [0, sy, 0, 0],
+      [0, 0, -1 / (far - near), far / (far - near)],
+      [0, 0, 0, 1],
+    ]
   }
   const light = world.light
   const toward = M.unit(light?.direction ?? [-1, 2, 1.5])
@@ -222,7 +294,14 @@ const frameOf = (world: World, width: number, height: number, meshes: ReadonlyMa
     const softness = light.shadow.softness ?? 0.05
     const across = M.unit(M.cross(Math.abs(toward[1]) < 0.99 ? [0, 1, 0] : [1, 0, 0], toward))
     const upward = M.cross(toward, across)
-    let [left, rightmost, bottom, top, nearest, farthest] = [Infinity, -Infinity, Infinity, -Infinity, Infinity, -Infinity]
+    let [left, rightmost, bottom, top, nearest, farthest] = [
+      Infinity,
+      -Infinity,
+      Infinity,
+      -Infinity,
+      Infinity,
+      -Infinity,
+    ]
     for (const { corners, casts } of placed) {
       for (const corner of corners) {
         const d = -M.dot(corner, toward)
@@ -247,8 +326,8 @@ const frameOf = (world: World, width: number, height: number, meshes: ReadonlyMa
       const start = nearest - margin
       shadow = {
         viewProj: columns([
-          [...across.map((value) => value * 2 / full), -cu * 2 / full],
-          [...upward.map((value) => value * 2 / full), -cv * 2 / full],
+          [...across.map((value) => (value * 2) / full), (-cu * 2) / full],
+          [...upward.map((value) => (value * 2) / full), (-cv * 2) / full],
           [...toward.map((value) => -value / depth), -start / depth],
           [0, 0, 0, 1],
         ]),
@@ -263,21 +342,46 @@ const frameOf = (world: World, width: number, height: number, meshes: ReadonlyMa
   const lights = (world.lights ?? []).map((lamp) => {
     const color = M.channels(lamp.color).map((channel) => channel * (lamp.intensity ?? 1))
     if (lamp.kind === "point") {
-      return { spot: false, position: lamp.position, direction: [0, -1, 0], color, range: lamp.range, cosOuter: -1, cosInner: -1, shadow: null }
+      return {
+        spot: false,
+        position: lamp.position,
+        direction: [0, -1, 0],
+        color,
+        range: lamp.range,
+        cosOuter: -1,
+        cosInner: -1,
+        shadow: null,
+      }
     }
     const direction = M.unit(M.subtract(lamp.target ?? [0, 0, 0], lamp.position))
-    const half = lamp.angle * Math.PI / 360
+    const half = (lamp.angle * Math.PI) / 360
     const softness = lamp.softness ?? 0.2
     let matrix: ReadonlyArray<number> | null = null
     if (lamp.shadow === true) {
       const { right: r, up: u } = basis(direction)
       const scale = 1 / Math.tan(Math.min(half * 1.05, Math.PI / 2 - 0.01))
       const [n, f] = [0.05, lamp.range]
-      matrix = columns(multiply([[scale, 0, 0, 0], [0, scale, 0, 0], [0, 0, f / (f - n), -f * n / (f - n)], [0, 0, 1, 0]], looking(lamp.position, r, u, direction)))
+      matrix = columns(
+        multiply(
+          [
+            [scale, 0, 0, 0],
+            [0, scale, 0, 0],
+            [0, 0, f / (f - n), (-f * n) / (f - n)],
+            [0, 0, 1, 0],
+          ],
+          looking(lamp.position, r, u, direction),
+        ),
+      )
     }
     return {
-      spot: true, position: lamp.position, direction, color, range: lamp.range,
-      cosOuter: Math.cos(half), cosInner: Math.cos(half * (1 - softness)), shadow: matrix,
+      spot: true,
+      position: lamp.position,
+      direction,
+      color,
+      range: lamp.range,
+      cosOuter: Math.cos(half),
+      cosInner: Math.cos(half * (1 - softness)),
+      shadow: matrix,
     }
   })
   // Where the sun is in the picture, for its rays: far along the light, from the camera.
@@ -289,19 +393,22 @@ const frameOf = (world: World, width: number, height: number, meshes: ReadonlyMa
     rays = {
       strength: world.rays.strength ?? 0.6,
       decay: world.rays.decay ?? 0.97,
-      sun: visible ? [0.5 + vx * sx / vz / 2, 0.5 - vy * sy / vz / 2] : [0.5, 0.5],
+      sun: visible ? [0.5 + (vx * sx) / vz / 2, 0.5 - (vy * sy) / vz / 2] : [0.5, 0.5],
       visible,
     }
   }
   const focus = world.camera.focus
   const blur = focus === undefined ? 0 : focus.blur * height
   const skyDrawn = world.sky
-  const sunSize = (skyDrawn?.sun?.size ?? 1.5) * Math.PI / 360
+  const sunSize = ((skyDrawn?.sun?.size ?? 1.5) * Math.PI) / 360
   const settings = {
     samples: world.samples ?? 1,
     viewProj: columns(multiply(projection, viewRows)),
     view: columns(viewRows),
-    eye, right, up, forward,
+    eye,
+    right,
+    up,
+    forward,
     projection: [sx, sy, view.perspective ? 1 : 0],
     light: {
       toward,
@@ -312,31 +419,57 @@ const frameOf = (world: World, width: number, height: number, meshes: ReadonlyMa
     },
     shadow,
     lights,
-    sky: skyDrawn === undefined ? null : {
-      zenith: M.channels(skyDrawn.zenith ?? "#5B8FE6"),
-      horizon: M.channels(skyDrawn.horizon ?? "#D6E6FF"),
-      below: M.channels(skyDrawn.ground ?? "#9AA3AD"),
-      sunRadius: Math.cos(sunSize),
-      glow: skyDrawn.sun?.glow ?? 1,
-    },
-    fog: world.fog === undefined ? null : {
-      color: M.channels(world.fog.color), near: world.fog.near, far: world.fog.far,
-      base: world.fog.height?.base ?? 0, falloff: world.fog.height?.falloff ?? 0,
-    },
-    occlusion: world.occlusion === undefined ? null : { radius: world.occlusion.radius, strength: world.occlusion.strength ?? 1 },
-    focus: focus === undefined ? null : {
-      distance: focus.distance ?? Math.max(1e-3, M.dot(M.subtract(world.camera.target ?? [0, 0, 0], eye), forward)),
-      blur,
-      widest: Math.min(blur * 3, height * 0.08),
-    },
+    sky:
+      skyDrawn === undefined
+        ? null
+        : {
+            zenith: M.channels(skyDrawn.zenith ?? "#5B8FE6"),
+            horizon: M.channels(skyDrawn.horizon ?? "#D6E6FF"),
+            below: M.channels(skyDrawn.ground ?? "#9AA3AD"),
+            sunRadius: Math.cos(sunSize),
+            glow: skyDrawn.sun?.glow ?? 1,
+          },
+    fog:
+      world.fog === undefined
+        ? null
+        : {
+            color: M.channels(world.fog.color),
+            near: world.fog.near,
+            far: world.fog.far,
+            base: world.fog.height?.base ?? 0,
+            falloff: world.fog.height?.falloff ?? 0,
+          },
+    occlusion:
+      world.occlusion === undefined
+        ? null
+        : { radius: world.occlusion.radius, strength: world.occlusion.strength ?? 1 },
+    focus:
+      focus === undefined
+        ? null
+        : {
+            distance:
+              focus.distance ?? Math.max(1e-3, M.dot(M.subtract(world.camera.target ?? [0, 0, 0], eye), forward)),
+            blur,
+            widest: Math.min(blur * 3, height * 0.08),
+          },
     background: world.background === undefined ? null : M.channels(world.background),
-    bloom: world.bloom === undefined ? null : {
-      strength: world.bloom.strength ?? 0.8, threshold: world.bloom.threshold ?? 0.9, radius: world.bloom.radius ?? 24,
-    },
-    outline: world.outline === undefined ? null : {
-      color: M.channels(world.outline.color ?? "#000000"), width: world.outline.width ?? 2,
-      depth: world.outline.depth ?? 0.05, normal: world.outline.normal ?? 0.4,
-    },
+    bloom:
+      world.bloom === undefined
+        ? null
+        : {
+            strength: world.bloom.strength ?? 0.8,
+            threshold: world.bloom.threshold ?? 0.9,
+            radius: world.bloom.radius ?? 24,
+          },
+    outline:
+      world.outline === undefined
+        ? null
+        : {
+            color: M.channels(world.outline.color ?? "#000000"),
+            width: world.outline.width ?? 2,
+            depth: world.outline.depth ?? 0.05,
+            normal: world.outline.normal ?? 0.4,
+          },
     rays,
   }
   // What lets light through goes after the rest, farthest first.
@@ -365,20 +498,27 @@ export const stage = Effect.fnUntraced(function* (
   const gpu = yield* Gpu
   const staging = yield* gpu.stage.pipe(Effect.mapError(failed))
   let statics = 0
-  const add = (texture: Texture) => staging.addTexture(texture, texture.sampling === "pixelated").pipe(
-    Effect.tap((index) => Effect.sync(() => {
-      statics = index + 1
-    })),
-    Effect.mapError(failed),
-  )
+  const add = (texture: Texture) =>
+    staging.addTexture(texture, texture.sampling === "pixelated").pipe(
+      Effect.tap((index) =>
+        Effect.sync(() => {
+          statics = index + 1
+        }),
+      ),
+      Effect.mapError(failed),
+    )
   const pictures = new Map<string, number>()
   for (const [name, texture] of Object.entries(textures)) pictures.set(name, yield* add(texture))
   const staged = new Map<string, Staged>()
   for (const [name, mesh] of Object.entries(meshes)) {
-    const index = yield* staging.addMesh(interleave(mesh), mesh.triangles, mesh.doubleSided === true).pipe(Effect.mapError(failed))
+    const index = yield* staging
+      .addMesh(interleave(mesh), mesh.triangles, mesh.doubleSided === true)
+      .pipe(Effect.mapError(failed))
     const { low, high } = boundsOf(mesh)
     const corners = [0, 1, 2, 3, 4, 5, 6, 7].map((bits): M.Vec => [
-      (bits & 1 ? high[0] : low[0]) ?? 0, (bits & 2 ? high[1] : low[1]) ?? 0, (bits & 4 ? high[2] : low[2]) ?? 0,
+      (bits & 1 ? high[0] : low[0]) ?? 0,
+      (bits & 2 ? high[1] : low[1]) ?? 0,
+      (bits & 4 ? high[2] : low[2]) ?? 0,
     ])
     const picture = own[name]
     staged.set(name, { index, mesh, corners, texture: picture === undefined ? -1 : yield* add(picture) })
@@ -395,6 +535,8 @@ export const stage = Effect.fnUntraced(function* (
       try: () => worlds.map((world) => frameOf(world, canvas.width, canvas.height, staged, named)),
       catch: (cause) => new Pixels.SourceFailed({ source, message: describe(cause), cause }),
     })
-    canvas.rgba.set(yield* staging.render(canvas.width, canvas.height, frames, frameTextures).pipe(Effect.mapError(failed)))
+    canvas.rgba.set(
+      yield* staging.render(canvas.width, canvas.height, frames, frameTextures).pipe(Effect.mapError(failed)),
+    )
   })
 })

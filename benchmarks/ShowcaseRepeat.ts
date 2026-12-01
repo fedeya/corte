@@ -7,7 +7,8 @@ const { video, assets, prepare } = showcase.definition
 export default make({
   video: { ...video, durationInFrames: video.durationInFrames * 3 },
   assets,
-  prepare: (input) => prepare(input).pipe(
-    Effect.map((sceneAt) => (frame: FrameIndex) => sceneAt(FrameIndex.make(frame % video.durationInFrames))),
-  ),
+  prepare: (input) =>
+    prepare(input).pipe(
+      Effect.map((sceneAt) => (frame: FrameIndex) => sceneAt(FrameIndex.make(frame % video.durationInFrames))),
+    ),
 })

@@ -39,54 +39,73 @@ it.effect("runs text along a curve, its anchor at an offset along it", () =>
     // Drawn the other way, the curve carries the word on its other side: under the arch.
     const under = yield* look(frame(along({ d: "M 400 0 Q 200 -150 0 0", offset: 0.5 }, { anchor: "middle" })))
     expect(under.inkRows()[0]).toBeGreaterThan(65)
-  }).pipe(Effect.provide(BunServices.layer)))
+  }).pipe(Effect.provide(BunServices.layer)),
+)
 
 it.effect("gives a stack the curve's box, grown by the text's size", () =>
   Effect.gen(function* () {
     const { look } = yield* resvg()
     // A straight curve 100 long at size 20 takes 140 of the row, from -20 to 120.
-    const { at } = yield* look(frame({
-      kind: "group",
-      stack: { direction: "row" },
-      children: [
-        Scene.text({ x: 0, y: 30, fontSize: 20, fill: "#000000", path: { d: "M 0 0 L 100 0" } }, "line"),
-        Scene.rect({ x: 0, y: 0, width: 10, height: 10, fill: "#FFFFFF" }),
-      ],
-    }))
+    const { at } = yield* look(
+      frame({
+        kind: "group",
+        stack: { direction: "row" },
+        children: [
+          Scene.text({ x: 0, y: 30, fontSize: 20, fill: "#000000", path: { d: "M 0 0 L 100 0" } }, "line"),
+          Scene.rect({ x: 0, y: 0, width: 10, height: 10, fill: "#FFFFFF" }),
+        ],
+      }),
+    )
     expect(at(145, 5)).toEqual([255, 255, 255])
     expect(at(135, 5)).toEqual([0, 0, 0])
-  }).pipe(Effect.provide(BunServices.layer)))
+  }).pipe(Effect.provide(BunServices.layer)),
+)
 
 it.effect("compiles a label with a path, and refuses spans on one, or the fields of text in lines", () =>
   Effect.gen(function* () {
     const Arched = Video.view({
       name: "Arched",
       props: Schema.Struct({}),
-      view: (h) => h.label.geometry({ x: 0, y: 150, path: { d: arch, offset: 0.5 } })
-        .style({ fontSize: 40, fill: "#FFFFFF", anchor: "middle" })
-        .children("ARCO"),
+      view: (h) =>
+        h.label
+          .geometry({ x: 0, y: 150, path: { d: arch, offset: 0.5 } })
+          .style({ fontSize: 40, fill: "#FFFFFF", anchor: "middle" })
+          .children("ARCO"),
     })
     const { scene } = yield* VideoUI.prerender(Arched, {}, viewport)
-    expect(scene.root.children[0]).toMatchObject({ kind: "text", text: "ARCO", paint: { path: { d: arch, offset: 0.5 } } })
+    expect(scene.root.children[0]).toMatchObject({
+      kind: "text",
+      text: "ARCO",
+      paint: { path: { d: arch, offset: 0.5 } },
+    })
 
     const Styled = Video.view({
       name: "Styled",
       props: Schema.Struct({}),
-      view: (h) => h.label.geometry({ x: 0, y: 150, path: { d: arch } }).style({ fontSize: 40, fill: "#FFFFFF" })
-        .children("AR", h.span.style({ fill: "#FF0000" }).children("CO")),
+      view: (h) =>
+        h.label
+          .geometry({ x: 0, y: 150, path: { d: arch } })
+          .style({ fontSize: 40, fill: "#FFFFFF" })
+          .children("AR", h.span.style({ fill: "#FF0000" }).children("CO")),
     })
     const styled = yield* Effect.flip(VideoUI.prerender(Styled, {}, viewport))
     expect(styled.message).toBe("A video label along a path is drawn in one style; its spans can't be")
 
     const curved = { x: 0, y: 0, fontSize: 20, fill: "#FFFFFF", path: { d: arch } }
-    const decode = (node: unknown) => Scene.decode({ version: 1, width: 8, height: 8, root: { kind: "group", children: [node] } })
-    expect((yield* decode({ kind: "text", text: "a", paint: curved })).root.children[0]).toMatchObject({ paint: { path: { d: arch } } })
+    const decode = (node: unknown) =>
+      Scene.decode({ version: 1, width: 8, height: 8, root: { kind: "group", children: [node] } })
+    expect((yield* decode({ kind: "text", text: "a", paint: curved })).root.children[0]).toMatchObject({
+      paint: { path: { d: arch } },
+    })
     yield* Effect.flip(decode({ kind: "text", text: "a", paint: { ...curved, maxWidth: 100 } }))
     yield* Effect.flip(decode({ kind: "text", text: "a", paint: curved, runs: [{ text: "a" }] }))
-  }).pipe(Effect.provide(BunServices.layer)))
+  }).pipe(Effect.provide(BunServices.layer)),
+)
 
 // The addon is built only on macOS ARM64 (bun run build:skia); elsewhere this comparison is skipped.
-const skiaBuild = process.platform === "darwin" && process.arch === "arm64" &&
+const skiaBuild =
+  process.platform === "darwin" &&
+  process.arch === "arm64" &&
   existsSync(fileURLToPath(new URL("../packages/skia-darwin-arm64/corte_skia.node", import.meta.url)))
 
 it.effect.skipIf(!skiaBuild)("sets text along a curve on Skia as on resvg", () =>
@@ -96,15 +115,23 @@ it.effect.skipIf(!skiaBuild)("sets text along a curve on Skia as on resvg", () =
     const canvas = yield* skia.prepare(reference.loaded)
     const pictures = [
       frame(along({ d: arch, offset: 0.5 }, { anchor: "middle", letterSpacing: 6 })),
-      frame(along({ d: "M 400 0 Q 200 -150 0 0", offset: 0.5 }, { anchor: "middle", stroke: { color: "#FF0000", width: 3 } })),
+      frame(
+        along(
+          { d: "M 400 0 Q 200 -150 0 0", offset: 0.5 },
+          { anchor: "middle", stroke: { color: "#FF0000", width: 3 } },
+        ),
+      ),
     ]
     for (const picture of pictures) {
       const [expected, actual] = [yield* reference.canvas.rgba(picture), yield* canvas.rgba(picture)]
       let differing = 0
       for (let index = 0; index < expected.length; index += 4) {
-        const delta = Math.max(...[0, 1, 2].map((channel) => Math.abs((expected[index + channel] ?? 0) - (actual[index + channel] ?? 0))))
+        const delta = Math.max(
+          ...[0, 1, 2].map((channel) => Math.abs((expected[index + channel] ?? 0) - (actual[index + channel] ?? 0))),
+        )
         if (delta > 48) differing++
       }
       expect(differing / (expected.length / 4)).toBeLessThan(0.01)
     }
-  }).pipe(Effect.scoped, Effect.provide(BunServices.layer)))
+  }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
+)

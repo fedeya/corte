@@ -1,20 +1,15 @@
-import { Effect, FileSystem, Path, Schema } from "effect"
+import * as Effect from "effect/Effect"
+import * as FileSystem from "effect/FileSystem"
+import * as Path from "effect/Path"
+import * as Schema from "effect/Schema"
 import { FrameIndex } from "./internal/frame.ts"
 import { pcm16 } from "./internal/wav.ts"
 
-const FileUrl = Schema.URL.check(
-  Schema.makeFilter((url) => url.protocol === "file:" || "Expected a file: URL"),
-)
+const FileUrl = Schema.URL.check(Schema.makeFilter((url) => url.protocol === "file:" || "Expected a file: URL"))
 
 const Source = Schema.Union([
-  Schema.Struct({
-    kind: Schema.Literal("file"),
-    path: Schema.Union([Schema.NonEmptyString, FileUrl]),
-  }),
-  Schema.Struct({
-    kind: Schema.Literal("wav"),
-    bytes: Schema.Uint8Array,
-  }),
+  Schema.Struct({ kind: Schema.Literal("file"), path: Schema.Union([Schema.NonEmptyString, FileUrl]) }),
+  Schema.Struct({ kind: Schema.Literal("wav"), bytes: Schema.Uint8Array }),
   /** A line for a synthesized voice to say: see `Speech.say`. It becomes a WAV before anything plays it. */
   Schema.Struct({
     kind: Schema.Literal("speech"),
@@ -41,20 +36,31 @@ export const Filter = Schema.Union([
   /** Overdrive, from 0, clean, to 1, broken up. */
   Schema.Struct({ kind: Schema.Literal("drive"), amount: Unit }),
   /** Repeats `delay` seconds apart, each `decay` times as loud as the one before. */
-  Schema.Struct({ kind: Schema.Literal("echo"), delay: Schema.Finite.check(Schema.isBetween({ minimum: 0.01, maximum: 2 })), decay: Unit }),
+  Schema.Struct({
+    kind: Schema.Literal("echo"),
+    delay: Schema.Finite.check(Schema.isBetween({ minimum: 0.01, maximum: 2 })),
+    decay: Unit,
+  }),
 ])
 export type Filter = typeof Filter.Type
 
 /** A voice through a megaphone: thin, loud and a little broken. */
 export const megaphone: ReadonlyArray<Filter> = [
-  { kind: "highpass", frequency: 550 }, { kind: "lowpass", frequency: 3400 }, { kind: "drive", amount: 0.6 },
+  { kind: "highpass", frequency: 550 },
+  { kind: "lowpass", frequency: 3400 },
+  { kind: "drive", amount: 0.6 },
 ]
 /** A voice on the radio. */
 export const radio: ReadonlyArray<Filter> = [
-  { kind: "highpass", frequency: 250 }, { kind: "lowpass", frequency: 5000 }, { kind: "drive", amount: 0.2 },
+  { kind: "highpass", frequency: 250 },
+  { kind: "lowpass", frequency: 5000 },
+  { kind: "drive", amount: 0.2 },
 ]
 /** A voice on the phone. */
-export const telephone: ReadonlyArray<Filter> = [{ kind: "highpass", frequency: 400 }, { kind: "lowpass", frequency: 3200 }]
+export const telephone: ReadonlyArray<Filter> = [
+  { kind: "highpass", frequency: 400 },
+  { kind: "lowpass", frequency: 3200 },
+]
 /** A voice in a big empty hall. */
 export const hall: ReadonlyArray<Filter> = [{ kind: "echo", delay: 0.09, decay: 0.4 }]
 
@@ -62,16 +68,10 @@ export const hall: ReadonlyArray<Filter> = [{ kind: "echo", delay: 0.09, decay: 
  * Starts a clip when a cue ends, plus `gap` frames, which may be negative. A cue is a clip's `id`,
  * or a moment a sequence's scene declares by name.
  */
-export const After = Schema.Struct({
-  cue: Schema.NonEmptyString,
-  gap: Schema.optionalKey(Schema.Int),
-})
+export const After = Schema.Struct({ cue: Schema.NonEmptyString, gap: Schema.optionalKey(Schema.Int) })
 
 /** Starts a clip when a cue starts, plus `offset` frames, which may be negative. */
-export const At = Schema.Struct({
-  cue: Schema.NonEmptyString,
-  offset: Schema.optionalKey(Schema.Int),
-})
+export const At = Schema.Struct({ cue: Schema.NonEmptyString, offset: Schema.optionalKey(Schema.Int) })
 
 export const Clip = Schema.Struct({
   source: Source,
@@ -89,7 +89,9 @@ export const Clip = Schema.Struct({
    * can make out in the mix, when the caption says something else, such as a translation.
    * `Speech.say` fills it in.
    */
-  script: Schema.optionalKey(Schema.Struct({ text: Schema.NonEmptyString, language: Schema.optionalKey(Schema.NonEmptyString) })),
+  script: Schema.optionalKey(
+    Schema.Struct({ text: Schema.NonEmptyString, language: Schema.optionalKey(Schema.NonEmptyString) }),
+  ),
   /** Sound effects on this clip alone, in order. */
   filters: Schema.optionalKey(Schema.Array(Filter)),
   /**
@@ -104,10 +106,7 @@ export const Clip = Schema.Struct({
 })
 export type Clip = typeof Clip.Type
 
-export const Timeline = Schema.Struct({
-  clips: Schema.Array(Clip),
-  duckMusic: Schema.optionalKey(Schema.Boolean),
-})
+export const Timeline = Schema.Struct({ clips: Schema.Array(Clip), duckMusic: Schema.optionalKey(Schema.Boolean) })
 export type TimelineInput = typeof Timeline.Encoded
 
 export class AudioError extends Schema.TaggedError<AudioError>()("AudioError", {
@@ -121,17 +120,21 @@ export class AudioError extends Schema.TaggedError<AudioError>()("AudioError", {
  */
 export type Declaration = TimelineInput | Effect.Effect<TimelineInput, unknown>
 
-const describe = (cause: unknown) => cause instanceof Error ? cause.message : String(cause)
+const describe = (cause: unknown) => (cause instanceof Error ? cause.message : String(cause))
 
 /** The timeline a declaration stands for. */
 export const resolve = (declaration: Declaration | undefined): Effect.Effect<TimelineInput | undefined, AudioError> =>
-  declaration === undefined ? Effect.succeed(undefined)
-  : Effect.isEffect(declaration) ? declaration.pipe(Effect.mapError((cause) =>
-    new AudioError({ message: `Could not prepare the audio timeline: ${describe(cause)}`, cause })))
-  : Effect.succeed(declaration)
+  declaration === undefined
+    ? Effect.undefined
+    : Effect.isEffect(declaration)
+      ? declaration.pipe(
+          Effect.mapError(
+            (cause) => new AudioError({ message: `Could not prepare the audio timeline: ${describe(cause)}`, cause }),
+          ),
+        )
+      : Effect.succeed(declaration)
 
-const ascii = (bytes: Uint8Array, at: number, length: number) =>
-  String.fromCharCode(...bytes.subarray(at, at + length))
+const ascii = (bytes: Uint8Array, at: number, length: number) => String.fromCharCode(...bytes.subarray(at, at + length))
 
 const headerSeconds = (bytes: Uint8Array): number | undefined => {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
@@ -165,7 +168,10 @@ const headerSeconds = (bytes: Uint8Array): number | undefined => {
  * clips: [{ source: { kind: "wav", bytes: Audio.wav({ channels: [left, right] }) }, role: "music" }]
  * ```
  */
-export const wav = ({ channels, sampleRate = 48_000 }: {
+export const wav = ({
+  channels,
+  sampleRate = 48_000,
+}: {
   readonly channels: readonly [Float32Array] | readonly [Float32Array, Float32Array]
   readonly sampleRate?: number
 }): Uint8Array => pcm16(channels, sampleRate)
@@ -196,16 +202,25 @@ export const heardFrames = Effect.fn("Audio.heardFrames")(function* (clip: Clip,
   const path = yield* Path.Path
   const source = clip.source
   if (source.kind === "speech") {
-    return yield* new AudioError({ message: `"${source.text}" is speech that was never synthesized: prepare the composition with a Speech.Synthesizer` })
+    return yield* new AudioError({
+      message: `"${source.text}" is speech that was never synthesized: prepare the composition with a Speech.Synthesizer`,
+    })
   }
-  const bytes = source.kind === "wav" ? source.bytes : yield* (typeof source.path === "string"
-    ? Effect.succeed(path.resolve(source.path))
-    : path.fromFileUrl(source.path)).pipe(
-    Effect.flatMap((file) => fs.readFile(file)),
-    Effect.mapError((cause) => new AudioError({ message: `Cannot read the audio of ${String(source.path)}`, cause })),
-  )
+  const bytes =
+    source.kind === "wav"
+      ? source.bytes
+      : yield* (
+          typeof source.path === "string" ? Effect.succeed(path.resolve(source.path)) : path.fromFileUrl(source.path)
+        ).pipe(
+          Effect.flatMap((file) => fs.readFile(file)),
+          Effect.mapError(
+            (cause) => new AudioError({ message: `Cannot read the audio of ${String(source.path)}`, cause }),
+          ),
+        )
   const seconds = audioSeconds(bytes)
-  return seconds === undefined ? undefined : Math.max(1, Math.ceil((seconds - (clip.trimStartInFrames ?? 0) / fps) * fps))
+  return seconds === undefined
+    ? undefined
+    : Math.max(1, Math.ceil((seconds - (clip.trimStartInFrames ?? 0) / fps) * fps))
 })
 
 const decodeClips = Schema.decodeUnknownEffect(Schema.Array(Clip))
@@ -217,13 +232,20 @@ export const Cues = Schema.Record(Schema.String, Cue)
 export type Cues = typeof Cues.Type
 
 // Where a clip starts by a cue: when it starts (`at`), or when it ends (`after`).
-const anchorOf = (clip: Clip) => clip.at !== undefined ? { cue: clip.at.cue, edge: "start" as const, offset: clip.at.offset ?? 0 }
-  : clip.after !== undefined ? { cue: clip.after.cue, edge: "end" as const, offset: clip.after.gap ?? 0 } : undefined
+const anchorOf = (clip: Clip) =>
+  clip.at !== undefined
+    ? { cue: clip.at.cue, edge: "start" as const, offset: clip.at.offset ?? 0 }
+    : clip.after !== undefined
+      ? { cue: clip.after.cue, edge: "end" as const, offset: clip.after.gap ?? 0 }
+      : undefined
 
-const invalidClips = (cause: Schema.SchemaError) => new AudioError({ message: `Invalid audio clip: ${cause.message}`, cause })
+const invalidClips = (cause: Schema.SchemaError) =>
+  new AudioError({ message: `Invalid audio clip: ${cause.message}`, cause })
 
 const noCue = (name: string) =>
-  new AudioError({ message: `No cue is named "${name}": give a clip that \`id\`, or declare the moment in its scene's \`cues\`` })
+  new AudioError({
+    message: `No cue is named "${name}": give a clip that \`id\`, or declare the moment in its scene's \`cues\``,
+  })
 
 /**
  * Starts every clip that comes `at` or `after` a cue: a clip's `id`, or a moment `declared` by
@@ -232,16 +254,24 @@ const noCue = (name: string) =>
  * clip keeps the end of the window it was given, so a line placed after the end of its scene is an
  * error.
  */
-export const place = Effect.fn("Audio.place")(function* (timeline: TimelineInput, fps: number, declared: Readonly<Record<string, number>> = {}) {
+export const place = Effect.fn("Audio.place")(function* (
+  timeline: TimelineInput,
+  fps: number,
+  declared: Readonly<Record<string, number>> = {},
+) {
   if (!timeline.clips.some((clip) => clip.after !== undefined || clip.at !== undefined)) return timeline
   const clips = yield* decodeClips(timeline.clips).pipe(Effect.mapError(invalidClips))
   const ids = new Map<string, number>()
   for (const [index, clip] of clips.entries()) {
     if (clip.id === undefined) continue
-    if (ids.has(clip.id) || declared[clip.id] !== undefined) return yield* new AudioError({ message: `Two cues are named "${clip.id}"` })
+    if (ids.has(clip.id) || declared[clip.id] !== undefined) {
+      return yield* new AudioError({ message: `Two cues are named "${clip.id}"` })
+    }
     ids.set(clip.id, index)
   }
-  const starts: Array<number | undefined> = clips.map((clip) => anchorOf(clip) === undefined ? clip.startFrame ?? 0 : undefined)
+  const starts: Array<number | undefined> = clips.map((clip) =>
+    anchorOf(clip) === undefined ? (clip.startFrame ?? 0) : undefined,
+  )
   const lengths = new Map<number, number>()
   const length = Effect.fnUntraced(function* (index: number) {
     const known = lengths.get(index)
@@ -249,7 +279,9 @@ export const place = Effect.fn("Audio.place")(function* (timeline: TimelineInput
     const clip = clips[index]
     const frames = clip === undefined ? undefined : yield* playedFrames(clip, fps)
     if (frames === undefined) {
-      return yield* new AudioError({ message: `Cannot tell how long the clip "${clip?.id}" lasts to start another after it: use WAV or FLAC audio, or give it a durationInFrames` })
+      return yield* new AudioError({
+        message: `Cannot tell how long the clip "${clip?.id}" lasts to start another after it: use WAV or FLAC audio, or give it a durationInFrames`,
+      })
     }
     lengths.set(index, frames)
     return frames
@@ -276,12 +308,18 @@ export const place = Effect.fn("Audio.place")(function* (timeline: TimelineInput
   }
   const looping = clips.find((_, index) => starts[index] === undefined)
   if (looping !== undefined) {
-    return yield* new AudioError({ message: `The clips placed by the cue "${anchorOf(looping)?.cue ?? ""}" go round in a circle` })
+    return yield* new AudioError({
+      message: `The clips placed by the cue "${anchorOf(looping)?.cue ?? ""}" go round in a circle`,
+    })
   }
   for (const [index, clip] of timeline.clips.entries()) {
     const start = starts[index] ?? 0
     const anchor = clip.after ?? clip.at
-    if (anchor !== undefined && clip.durationInFrames !== undefined && (clip.startFrame ?? 0) + clip.durationInFrames <= start) {
+    if (
+      anchor !== undefined &&
+      clip.durationInFrames !== undefined &&
+      (clip.startFrame ?? 0) + clip.durationInFrames <= start
+    ) {
       return yield* new AudioError({
         message: `The clip on the cue "${anchor.cue}" would start at frame ${start}, after its scene ends at frame ${(clip.startFrame ?? 0) + clip.durationInFrames}`,
       })
@@ -304,7 +342,11 @@ export const place = Effect.fn("Audio.place")(function* (timeline: TimelineInput
  * Every cue of a placed timeline: the moments `declared` by name, and every clip with an `id`, from
  * where it starts to where it stops playing.
  */
-export const cues = Effect.fn("Audio.cues")(function* (timeline: TimelineInput | undefined, fps: number, declared: Readonly<Record<string, number>> = {}) {
+export const cues = Effect.fn("Audio.cues")(function* (
+  timeline: TimelineInput | undefined,
+  fps: number,
+  declared: Readonly<Record<string, number>> = {},
+) {
   const found: Record<string, Cue> = {}
   for (const [name, frame] of Object.entries(declared)) found[name] = { start: frame, end: frame }
   const clips = timeline === undefined ? [] : yield* decodeClips(timeline.clips).pipe(Effect.mapError(invalidClips))
@@ -314,11 +356,13 @@ export const cues = Effect.fn("Audio.cues")(function* (timeline: TimelineInput |
     const start = clip.startFrame ?? 0
     const frames = yield* playedFrames(clip, fps)
     if (frames === undefined) {
-      return yield* new AudioError({ message: `Cannot tell how long the clip "${clip.id}" lasts: use WAV or FLAC audio, or give it a durationInFrames` })
+      return yield* new AudioError({
+        message: `Cannot tell how long the clip "${clip.id}" lasts: use WAV or FLAC audio, or give it a durationInFrames`,
+      })
     }
     found[clip.id] = { start, end: start + frames }
   }
-  return found as Cues
+  return found
 })
 
 /** Something in a timeline that is likely a mistake, at the frame where it happens. */
@@ -333,12 +377,15 @@ export interface Problem {
  */
 export const problems = Effect.fn("Audio.problems")(function* (timeline: TimelineInput | undefined, fps: number) {
   const clips = timeline === undefined ? [] : yield* decodeClips(timeline.clips).pipe(Effect.mapError(invalidClips))
-  const voices = yield* Effect.forEach(clips.filter((clip) => clip.role === "voice"), Effect.fnUntraced(function* (clip) {
-    const start = clip.startFrame ?? 0
-    const heard = yield* heardFrames(clip, fps)
-    const played = heard === undefined ? clip.durationInFrames : Math.min(heard, clip.durationInFrames ?? heard)
-    return { clip, start, end: played === undefined ? undefined : start + played, heard }
-  }))
+  const voices = yield* Effect.forEach(
+    clips.filter((clip) => clip.role === "voice"),
+    Effect.fnUntraced(function* (clip) {
+      const start = clip.startFrame ?? 0
+      const heard = yield* heardFrames(clip, fps)
+      const played = heard === undefined ? clip.durationInFrames : Math.min(heard, clip.durationInFrames ?? heard)
+      return { clip, start, end: played === undefined ? undefined : start + played, heard }
+    }),
+  )
   const who = (clip: Clip) => {
     const line = clip.caption ?? clip.id ?? (clip.source.kind === "speech" ? clip.source.text : "a voice")
     return clip.speaker === undefined ? `"${line}"` : `${clip.speaker} ("${line}")`
@@ -347,7 +394,10 @@ export const problems = Effect.fn("Audio.problems")(function* (timeline: Timelin
   for (const voice of voices) {
     const window = voice.clip.durationInFrames
     if (voice.heard !== undefined && window !== undefined && voice.heard > window) {
-      found.push({ frame: voice.start + window, message: `${who(voice.clip)} is cut short: it runs ${voice.heard - window} frames past the end of its scene` })
+      found.push({
+        frame: voice.start + window,
+        message: `${who(voice.clip)} is cut short: it runs ${voice.heard - window} frames past the end of its scene`,
+      })
     }
   }
   for (const [index, first] of voices.entries()) {
@@ -356,7 +406,10 @@ export const problems = Effect.fn("Audio.problems")(function* (timeline: Timelin
       const overlap = Math.min(first.end, second.end) - Math.max(first.start, second.start)
       const sameSpeaker = first.clip.speaker !== undefined && first.clip.speaker === second.clip.speaker
       if (overlap > 0 && !sameSpeaker) {
-        found.push({ frame: Math.max(first.start, second.start), message: `${who(first.clip)} and ${who(second.clip)} talk over each other for ${overlap} frames` })
+        found.push({
+          frame: Math.max(first.start, second.start),
+          message: `${who(first.clip)} and ${who(second.clip)} talk over each other for ${overlap} frames`,
+        })
       }
     }
   }

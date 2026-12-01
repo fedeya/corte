@@ -29,7 +29,7 @@ export const reels: ReadonlyArray<Reel> = [
 /** The frame of Cubo on the screen at a frame of Pase. */
 export const reelAt = (frame: number): number => {
   const started = reels.filter((candidate) => frame >= candidate.at)
-  const reel = started[started.length - 1] ?? reels[0]
+  const reel = started.at(-1) ?? reels[0]
   if (reel === undefined) return 0
   return Math.min(cuboTotal - 1, reel.from + Math.max(0, frame - reel.at))
 }

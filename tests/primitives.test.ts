@@ -24,11 +24,12 @@ it.effect("centers and right-aligns text on its anchor", () =>
     const centered = (yield* raster(line("middle"))).inkColumns()
     const left = centered[0] ?? 0
     const right = centered.at(-1) ?? 0
-    expect(Math.abs((100 - left) - (right - 100))).toBeLessThanOrEqual(3)
+    expect(Math.abs(100 - left - (right - 100))).toBeLessThanOrEqual(3)
     const ended = (yield* raster(line("end"))).inkColumns()
     expect(ended.at(-1)).toBeLessThanOrEqual(100)
     expect(ended.at(-1)).toBeGreaterThan(95)
-  }).pipe(Effect.provide(BunServices.layer)))
+  }).pipe(Effect.provide(BunServices.layer)),
+)
 
 it.effect("styles runs of one line and keeps its spaces", () =>
   Effect.gen(function* () {
@@ -41,7 +42,8 @@ it.effect("styles runs of one line and keeps its spaces", () =>
     expect(svg).toContain('<tspan fill="#FF0000">')
     expect(svg).toContain('xml:space="preserve"')
     expect(at(30, 50)).toEqual([255, 0, 0])
-  }).pipe(Effect.provide(BunServices.layer)))
+  }).pipe(Effect.provide(BunServices.layer)),
+)
 
 it.effect("fades groups, clips them, and paints ellipses, strokes and gradients", () =>
   Effect.gen(function* () {
@@ -51,10 +53,20 @@ it.effect("fades groups, clips them, and paints ellipses, strokes and gradients"
       Scene.ellipse({ cx: 150, cy: 25, rx: 20, ry: 20, fill: "#00FF00" }),
       Scene.path({ d: "M 60 80 L 140 80", stroke: { color: "#0000FF", width: 6 } }),
       Scene.rect({
-        x: 0, y: 90, width: 200, height: 10, radius: 0,
-        fill: { kind: "linear", from: { x: 0, y: 0 }, to: { x: 200, y: 0 }, stops: [
-          { offset: 0, color: "#000000" }, { offset: 1, color: "#FFFFFF" },
-        ] },
+        x: 0,
+        y: 90,
+        width: 200,
+        height: 10,
+        radius: 0,
+        fill: {
+          kind: "linear",
+          from: { x: 0, y: 0 },
+          to: { x: 200, y: 0 },
+          stops: [
+            { offset: 0, color: "#000000" },
+            { offset: 1, color: "#FFFFFF" },
+          ],
+        },
       }),
     )
     expect(at(25, 25)[0]).toBeGreaterThan(110)
@@ -67,50 +79,71 @@ it.effect("fades groups, clips them, and paints ellipses, strokes and gradients"
     expect(at(195, 95)[0]).toBeGreaterThan(235)
 
     // An elliptical radial gradient reaches its edge sooner vertically than horizontally.
-    const vignette = yield* raster(Scene.rect({
-      x: 0, y: 0, width: 200, height: 100, radius: 0,
-      fill: { kind: "radial", center: { x: 100, y: 50 }, radius: 100, radiusY: 50, stops: [
-        { offset: 0, color: "#FFFFFF" }, { offset: 1, color: "#000000" },
-      ] },
-    }))
+    const vignette = yield* raster(
+      Scene.rect({
+        x: 0,
+        y: 0,
+        width: 200,
+        height: 100,
+        radius: 0,
+        fill: {
+          kind: "radial",
+          center: { x: 100, y: 50 },
+          radius: 100,
+          radiusY: 50,
+          stops: [
+            { offset: 0, color: "#FFFFFF" },
+            { offset: 1, color: "#000000" },
+          ],
+        },
+      }),
+    )
     expect(vignette.svg).toContain("gradientTransform")
     const [vertical = 0] = vignette.at(100, 25)
     const [horizontal = 0] = vignette.at(150, 50)
     expect(Math.abs(vertical - horizontal)).toBeLessThan(5)
-  }).pipe(Effect.provide(BunServices.layer)))
+  }).pipe(Effect.provide(BunServices.layer)),
+)
 
 // A rect without a fill draws only its stroke, as an ellipse or a path does: a stamp's frame.
 const Outline = Video.view({
   name: "Outline",
   props: Schema.Struct({}),
-  view: (h) => h.group(
-    h.rect.geometry({ x: 40, y: 20, width: 120, height: 60 }).style({ stroke: { color: "#FF0000", width: 6 } }),
-    // Neither fill nor stroke: valid, and nothing to see.
-    h.rect.geometry({ x: 0, y: 0, width: 200, height: 100 }),
-  ),
+  view: (h) =>
+    h.group(
+      h.rect.geometry({ x: 40, y: 20, width: 120, height: 60 }).style({ stroke: { color: "#FF0000", width: 6 } }),
+      // Neither fill nor stroke: valid, and nothing to see.
+      h.rect.geometry({ x: 0, y: 0, width: 200, height: 100 }),
+    ),
 })
 
-const outlines = (canvas: Rasterizer.Canvas) => Effect.gen(function* () {
-  const { scene } = yield* VideoUI.prerender(Outline, {}, viewport)
-  expect(scene.root.children.map((node) => node.kind)).toEqual(["rect", "rect"])
-  const pixels = yield* canvas.rgba(scene)
-  const at = (x: number, y: number) => [...pixels.subarray((y * viewport.width + x) * 4, (y * viewport.width + x) * 4 + 4)]
-  const red = [255, 0, 0, 255]
-  const clear = [0, 0, 0, 0]
-  // The border, on every side.
-  expect([at(40, 50), at(159, 50), at(100, 20), at(100, 79)]).toEqual([red, red, red, red])
-  // The inside, and around it.
-  expect([at(100, 50), at(50, 30), at(10, 50), at(100, 5)]).toEqual([clear, clear, clear, clear])
-})
+const outlines = (canvas: Rasterizer.Canvas) =>
+  Effect.gen(function* () {
+    const { scene } = yield* VideoUI.prerender(Outline, {}, viewport)
+    expect(scene.root.children.map((node) => node.kind)).toEqual(["rect", "rect"])
+    const pixels = yield* canvas.rgba(scene)
+    const at = (x: number, y: number) => [
+      ...pixels.subarray((y * viewport.width + x) * 4, (y * viewport.width + x) * 4 + 4),
+    ]
+    const red = [255, 0, 0, 255]
+    const clear = [0, 0, 0, 0]
+    // The border, on every side.
+    expect([at(40, 50), at(159, 50), at(100, 20), at(100, 79)]).toEqual([red, red, red, red])
+    // The inside, and around it.
+    expect([at(100, 50), at(50, 30), at(10, 50), at(100, 5)]).toEqual([clear, clear, clear, clear])
+  })
 
 it.effect("draws a rect without a fill as its outline", () =>
   Effect.gen(function* () {
     const { canvas } = yield* resvg()
     yield* outlines(canvas)
-  }).pipe(Effect.provide(BunServices.layer)))
+  }).pipe(Effect.provide(BunServices.layer)),
+)
 
 // The addon is built only on macOS ARM64 (bun run build:skia); elsewhere this test is skipped.
-const skiaBuild = process.platform === "darwin" && process.arch === "arm64" &&
+const skiaBuild =
+  process.platform === "darwin" &&
+  process.arch === "arm64" &&
   existsSync(fileURLToPath(new URL("../packages/skia-darwin-arm64/corte_skia.node", import.meta.url)))
 
 it.effect.skipIf(!skiaBuild)("draws a rect without a fill as its outline on Skia", () =>
@@ -118,7 +151,8 @@ it.effect.skipIf(!skiaBuild)("draws a rect without a fill as its outline on Skia
     const { loaded } = yield* resvg()
     const skia = yield* Rasterizer.Rasterizer.pipe(Effect.provide(Skia.layer))
     yield* outlines(yield* skia.prepare(loaded))
-  }).pipe(Effect.provide(BunServices.layer)))
+  }).pipe(Effect.provide(BunServices.layer)),
+)
 
 it.effect("compiles spans, shapes, opacity and clips from an Effect UI view", () =>
   Effect.gen(function* () {
@@ -126,12 +160,18 @@ it.effect("compiles spans, shapes, opacity and clips from an Effect UI view", ()
     const Card = Video.component({ name: "Card", props: Props, model: Props, message: Schema.Never }).make({
       init: ({ props }) => props,
       update: ({ model }) => model,
-      view: (h) => h.group.opacity(0.8).clip({ x: 0, y: 0, width: 200, height: 100, radius: 12 }).children(
-        h.ellipse.geometry({ cx: 20, cy: 20, rx: 8, ry: 8 }).style({ fill: "#DCFF47" }),
-        h.path.geometry({ d: "M 0 0 L 10 10" }).style({ stroke: { color: "#FFFFFF", width: 2 } }),
-        h.label.geometry({ x: 100, y: 60 }).style({ fontSize: 20, fill: "#FFFFFF", opacity: 1, anchor: "middle" })
-          .children("const ", h.span.style({ fill: "#FF6443" }).children("space")),
-      ),
+      view: (h) =>
+        h.group
+          .opacity(0.8)
+          .clip({ x: 0, y: 0, width: 200, height: 100, radius: 12 })
+          .children(
+            h.ellipse.geometry({ cx: 20, cy: 20, rx: 8, ry: 8 }).style({ fill: "#DCFF47" }),
+            h.path.geometry({ d: "M 0 0 L 10 10" }).style({ stroke: { color: "#FFFFFF", width: 2 } }),
+            h.label
+              .geometry({ x: 100, y: 60 })
+              .style({ fontSize: 20, fill: "#FFFFFF", opacity: 1, anchor: "middle" })
+              .children("const ", h.span.style({ fill: "#FF6443" }).children("space")),
+          ),
     })
     const { scene } = yield* VideoUI.prerender(Card, { frame: FrameIndex.make(0) }, viewport)
     expect(scene.root).toMatchObject({ opacity: 0.8, clip: { radius: 12 } })
@@ -140,13 +180,39 @@ it.effect("compiles spans, shapes, opacity and clips from an Effect UI view", ()
       text: "const space",
       runs: [{ text: "const " }, { text: "space", fill: "#FF6443" }],
     })
-  }))
+  }),
+)
 
 it("eases, springs, staggers and types", () => {
-  expect(interpolate(5, [[0, 0], [10, 100]])).toBe(50)
-  expect(interpolate(-3, [[0, 0], [10, 100]])).toBe(0)
-  expect(interpolate(30, [[0, 0], [10, 100], [20, 40]])).toBe(40)
-  expect(interpolate(5, [[0, 0], [10, 1]], "easeOut")).toBeCloseTo(Easing.easeOut(0.5))
+  expect(
+    interpolate(5, [
+      [0, 0],
+      [10, 100],
+    ]),
+  ).toBe(50)
+  expect(
+    interpolate(-3, [
+      [0, 0],
+      [10, 100],
+    ]),
+  ).toBe(0)
+  expect(
+    interpolate(30, [
+      [0, 0],
+      [10, 100],
+      [20, 40],
+    ]),
+  ).toBe(40)
+  expect(
+    interpolate(
+      5,
+      [
+        [0, 0],
+        [10, 1],
+      ],
+      "easeOut",
+    ),
+  ).toBeCloseTo(Easing.easeOut(0.5))
   expect(progress(20, 10, 10)).toBe(1)
   expect(Math.max(...Array.from({ length: 30 }, (_, frame) => Easing.backOut(frame / 29)))).toBeGreaterThan(1)
 
@@ -193,9 +259,13 @@ it("draws the same random numbers and noise for the same seed and keys, in any o
 
 it.effect("eases keyframes by name", () =>
   Effect.gen(function* () {
-    const track = yield* keyframes([{ frame: 0, value: 0 }, { frame: 10, value: 1, easing: "backOut" }])
+    const track = yield* keyframes([
+      { frame: 0, value: 0 },
+      { frame: 10, value: 1, easing: "backOut" },
+    ])
     expect(Math.max(...Array.from({ length: 11 }, (_, frame) => track(FrameIndex.make(frame))))).toBeGreaterThan(1)
-  }))
+  }),
+)
 
 it.effect("measures text from the declared fonts' own tables", () =>
   Effect.gen(function* () {
@@ -212,7 +282,8 @@ it.effect("measures text from the declared fonts' own tables", () =>
     yield* fs.writeFile(garbage, new Uint8Array(16))
     const error = yield* Effect.flip(Assets.fonts({ fonts: { Garbage: garbage } }))
     expect(error.message).toContain("is not a font corte can read")
-  }).pipe(Effect.provide(BunServices.layer)))
+  }).pipe(Effect.provide(BunServices.layer)),
+)
 
 it.effect("gives each shot its global frame and draws exact frames in a strip", () =>
   Effect.gen(function* () {
@@ -221,11 +292,14 @@ it.effect("gives each shot its global frame and draws exact frames in a strip", 
     const shot = (name: string) => ({
       name,
       durationInFrames: 3,
-      prepare: () => Effect.succeed((frame: FrameIndex, at: Sequence.ShotFrame) => Effect.sync(() => {
-        seen.push([frame, at.global, at.scene.name])
-        expect(at.fonts.defaultFamily).toBe("Inter")
-        return Scene.frame(format, Scene.group([]))
-      })),
+      prepare: () =>
+        Effect.succeed((frame: FrameIndex, at: Sequence.ShotFrame) =>
+          Effect.sync(() => {
+            seen.push([frame, at.global, at.scene.name])
+            expect(at.fonts.defaultFamily).toBe("Inter")
+            return Scene.frame(format, Scene.group([]))
+          }),
+        ),
     })
     const prepared = yield* prepare(Sequence.make({ format, assets, scenes: [shot("a"), shot("b")] }), undefined)
     yield* prepared.sceneAt(FrameIndex.make(4))
@@ -236,19 +310,28 @@ it.effect("gives each shot its global frame and draws exact frames in a strip", 
     const output = path.join(yield* fs.makeTempDirectoryScoped(), "sheet.png")
     const segment = prepared.scenes[1]
     yield* Strip.write({ prepared, output, segment, frames: [FrameIndex.make(0), FrameIndex.make(2)] })
-    expect(seen.slice(1)).toEqual([[0, 3, "b"], [2, 5, "b"]])
+    expect(seen.slice(1)).toEqual([
+      [0, 3, "b"],
+      [2, 5, "b"],
+    ])
     expect(yield* fs.exists(output)).toBe(true)
     const outside = yield* Effect.flip(Strip.write({ prepared, output, segment, frames: [FrameIndex.make(3)] }))
     expect(outside._tag).toBe("FrameError")
     expect(outside.message).toContain("outside")
-  }).pipe(Effect.provide([Resvg.layer, BunServices.layer])))
+  }).pipe(Effect.provide([Resvg.layer, BunServices.layer])),
+)
 
 it.effect("sizes a text box to its line, around the anchor", () =>
   Effect.gen(function* () {
     const boxed = (anchor: "start" | "middle") => ({
       kind: "text" as const,
       paint: {
-        x: 100, y: 60, fontSize: 24, fill: "#000000", opacity: 1, anchor,
+        x: 100,
+        y: 60,
+        fontSize: 24,
+        fill: "#000000",
+        opacity: 1,
+        anchor,
         box: { fill: "#FFFFFF", padding: { x: 12, y: 6 }, radius: 6 },
       },
       text: "HELLO",
@@ -260,13 +343,14 @@ it.effect("sizes a text box to its line, around the anchor", () =>
     const left = columns[0] ?? 0
     const right = columns.at(-1) ?? 0
     // Centered on x = 100, wider than the text by its padding on both sides.
-    expect(Math.abs((100 - left) - (right - 100))).toBeLessThanOrEqual(2)
+    expect(Math.abs(100 - left - (right - 100))).toBeLessThanOrEqual(2)
     // "HEL" in Inter (1.916 em) and "LO" in JetBrains Mono (1.2 em) at 24 px, plus 12 px a side.
     const expected = (1.916 + 1.2) * 24 + 24
     expect(Math.abs(right - left + 1 - expected)).toBeLessThan(3)
     const started = (yield* raster(boxed("start"))).inkColumns()
     expect(started[0]).toBe(88)
-  }).pipe(Effect.provide(BunServices.layer)))
+  }).pipe(Effect.provide(BunServices.layer)),
+)
 
 it.effect("sizes runs on one baseline and makes room for badges", () =>
   Effect.gen(function* () {
@@ -295,4 +379,5 @@ it.effect("sizes runs on one baseline and makes room for badges", () =>
     expect(at(Math.floor(badgeEnd) - 1, 50)).toEqual([255, 0, 0])
     expect(at(Math.ceil(badgeEnd) + 1, 50)).not.toEqual([255, 0, 0])
     expect(svg).toContain(`<tspan x="${badgeEnd}"`)
-  }).pipe(Effect.provide(BunServices.layer)))
+  }).pipe(Effect.provide(BunServices.layer)),
+)

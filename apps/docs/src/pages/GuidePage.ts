@@ -24,31 +24,48 @@ export const GuidePage = Html.component({
     const previous = guides[index - 1]
     const next = guides[index + 1]
     return h.div.class("docs").children(
-      h.nav.class("sidebar").attr("aria-label", "Guides").children(
-        h.p.class("sidebar-title").children("Guides"),
-        h.ol.children(...guides.map((entry) =>
-          h.li.children(h.a.class(entry.slug === props.slug ? "active" : "").attr("href", guideHref(entry.slug))
-            .children(entry.title)))),
-      ),
-      guide === undefined
-        ? h.article.class("prose").children(h.h1.children("No such guide"))
-        : h.article.class("prose").children(
-          h.p.class("eyebrow").children(`Guide ${index + 1} of ${guides.length}`),
-          h.h1.children(guide.title),
-          h.p.class("summary").children(guide.summary),
-          Markdown.view(h, Markdown.decodeDocument(guide.document), {
-            views: {
-              CodeBlock: (h, { language, value }) => Code(h, value, language._tag === "Some" ? language.value : "text"),
-            },
-            islands: Markdown.islandsFor(GuideIslands, {
-              Callout: (h, { tone }, content) => h.aside.class(`callout ${tone}`).children(content),
-            }),
-          }),
-          h.nav.class("pager").children(
-            previous === undefined ? null : h.a.attr("href", guideHref(previous.slug)).children(`← ${previous.title}`),
-            next === undefined ? null : h.a.attr("href", guideHref(next.slug)).children(`${next.title} →`),
+      h.nav
+        .class("sidebar")
+        .attr("aria-label", "Guides")
+        .children(
+          h.p.class("sidebar-title").children("Guides"),
+          h.ol.children(
+            ...guides.map((entry) =>
+              h.li.children(
+                h.a
+                  .class(entry.slug === props.slug ? "active" : "")
+                  .attr("href", guideHref(entry.slug))
+                  .children(entry.title),
+              ),
+            ),
           ),
         ),
+      guide === undefined
+        ? h.article.class("prose").children(h.h1.children("No such guide"))
+        : h.article
+            .class("prose")
+            .children(
+              h.p.class("eyebrow").children(`Guide ${index + 1} of ${guides.length}`),
+              h.h1.children(guide.title),
+              h.p.class("summary").children(guide.summary),
+              Markdown.view(h, Markdown.decodeDocument(guide.document), {
+                views: {
+                  CodeBlock: (h, { language, value }) =>
+                    Code(h, value, language._tag === "Some" ? language.value : "text"),
+                },
+                islands: Markdown.islandsFor(GuideIslands, {
+                  Callout: (h, { tone }, content) => h.aside.class(`callout ${tone}`).children(content),
+                }),
+              }),
+              h.nav
+                .class("pager")
+                .children(
+                  previous === undefined
+                    ? null
+                    : h.a.attr("href", guideHref(previous.slug)).children(`← ${previous.title}`),
+                  next === undefined ? null : h.a.attr("href", guideHref(next.slug)).children(`${next.title} →`),
+                ),
+            ),
     )
   },
 })

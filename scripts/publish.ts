@@ -14,10 +14,16 @@ const publish = Effect.fn("Publish.package")(function* (directory: string) {
   const fs = yield* FileSystem.FileSystem
   const path = yield* Path.Path
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
-  const { name, version } = yield* Schema.decodeUnknownEffect(Manifest)(yield* fs.readFileString(path.join(directory, "package.json")))
-  const listed = yield* spawner.exitCode(ChildProcess.make("npm", ["view", `${name}@${version}`, "version"], { stdout: "ignore", stderr: "ignore" }))
+  const { name, version } = yield* Schema.decodeEffect(Manifest)(
+    yield* fs.readFileString(path.join(directory, "package.json")),
+  )
+  const listed = yield* spawner.exitCode(
+    ChildProcess.make("npm", ["view", `${name}@${version}`, "version"], { stdout: "ignore", stderr: "ignore" }),
+  )
   if (listed === 0) return yield* Console.log(`${name}@${version} is already on npm`)
-  const status = yield* spawner.exitCode(ChildProcess.make("bun", ["publish", "--access", "public"], { cwd: directory }))
+  const status = yield* spawner.exitCode(
+    ChildProcess.make("bun", ["publish", "--access", "public"], { cwd: directory }),
+  )
   if (status !== 0) return yield* new PublishError({ message: `bun publish failed for ${name}@${version}` })
   yield* Console.log(`Published ${name}@${version}`)
 })

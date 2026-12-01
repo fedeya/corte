@@ -1,5 +1,6 @@
-import { Component, type View } from "@effect/ui"
-import { Schema } from "effect"
+import * as Component from "@effect/ui/Component"
+import type * as View from "@effect/ui/View"
+import * as Schema from "effect/Schema"
 import { type Cue, Cues } from "../audio.ts"
 import { MissingCue } from "../sequence.ts"
 import * as Metrics from "../text/metrics.ts"
@@ -129,17 +130,17 @@ export const FontsProvider = component({
  */
 export const during = <Msg, R = never>(
   h: H<Msg>,
-  { key, from = 0, durationInFrames }: {
-    readonly key?: string
-    readonly from?: number
-    readonly durationInFrames?: number
-  },
+  {
+    key,
+    from = 0,
+    durationInFrames,
+  }: { readonly key?: string; readonly from?: number; readonly durationInFrames?: number },
   draw: (now: Moment) => Drawn<Msg, R>,
 ) =>
   TimeStretch(h, {
     key: key ?? `during ${from}+${durationInFrames ?? ""}`,
     props: decodeStretch({ from, durationInFrames }),
-    view: ({ now }) => now.frame >= 0 && now.frame < now.durationInFrames ? draw(now) : h.group(),
+    view: ({ now }) => (now.frame >= 0 && now.frame < now.durationInFrames ? draw(now) : h.group()),
   })
 
 /**
@@ -154,12 +155,7 @@ export const during = <Msg, R = never>(
  */
 export function at<Msg, R = never>(
   h: H<Msg>,
-  options: {
-    readonly key?: string
-    readonly from: number
-    readonly durationInFrames: number
-    readonly frame?: number
-  },
+  options: { readonly key?: string; readonly from: number; readonly durationInFrames: number; readonly frame?: number },
   draw: (now: Moment) => Drawn<Msg, R>,
 ): View.Child<Msg, Exclude<R, Timed> | Timed>
 export function at<Msg, R = never>(
@@ -189,6 +185,6 @@ export function at<Msg, R = never>(
 /** One cue of `now`, in its stretch's frames. A name the film doesn't have fails the frame, listing the ones it has. */
 export const cue = (now: Moment, name: string): Cue => {
   const found = now.cues[name]
-  if (found === undefined) throw new MissingCue({ name, known: Object.keys(now.cues) })
+  if (found === undefined) throw new MissingCue({ cue: name, known: Object.keys(now.cues) })
   return found
 }

@@ -2,7 +2,10 @@ import { Effect } from "effect"
 import type { TimelineInput } from "corte/Audio"
 
 export const voiceClip = ({
-  file, frame, gain, caption,
+  file,
+  frame,
+  gain,
+  caption,
 }: {
   readonly file: string
   readonly frame: number
@@ -18,15 +21,17 @@ export const voiceClip = ({
 })
 
 export const soundtrack = ({
-  score, voices,
+  score,
+  voices,
 }: {
   readonly score: () => Uint8Array
   readonly voices: ReadonlyArray<{ readonly file: string; readonly frame: number; readonly gain: number }>
-}) => Effect.sync((): TimelineInput => ({
-  duckMusic: true,
-  clips: [
-    // Synthesized when the audio is first needed, not when the composition loads.
-    { source: { kind: "wav", bytes: score() }, role: "music", gain: 0.96 },
-    ...voices.map(voiceClip),
-  ],
-}))
+}) =>
+  Effect.sync((): TimelineInput => ({
+    duckMusic: true,
+    clips: [
+      // Synthesized when the audio is first needed, not when the composition loads.
+      { source: { kind: "wav", bytes: score() }, role: "music", gain: 0.96 },
+      ...voices.map(voiceClip),
+    ],
+  }))
