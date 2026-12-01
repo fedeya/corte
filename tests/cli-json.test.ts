@@ -386,6 +386,30 @@ describe("the CLI answers in JSON", () => {
         })
         expect(yield* fs.exists(path.join(film, "out"))).toBe(false)
 
+        // A picture asked for at another image's take path clashes too.
+        yield* fs.writeFileString(
+          path.join(film, "assets/pictures.json"),
+          JSON.stringify({
+            images: [
+              { prompt: "a hero", output: "assets/hero.png", takes: 2 },
+              { prompt: "a villain", output: "out/takes/1-hero-1.png" },
+            ],
+          }),
+        )
+        const takeClash = yield* corte(film, [
+          "generate",
+          "images",
+          "assets/pictures.json",
+          "--with",
+          program,
+          "--json",
+        ])
+        expect(takeClash.answer).toMatchObject({
+          ok: false,
+          message: "Images 1 and 2 of the plan would both be written to out/takes/1-hero-1.png",
+        })
+        expect(yield* fs.exists(path.join(film, "out"))).toBe(false)
+
         const takes = yield* corte(film, [
           "generate",
           "image",

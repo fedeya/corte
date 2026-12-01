@@ -494,19 +494,23 @@ export const jobsOf = Effect.fnUntraced(function* (plan: Plan, folder: string) {
   })
 })
 
-/** Fails when two of a plan's images would be written to one file, before anything is made. */
+/** Fails when two of a plan's pictures or takes would be written to one file, before anything is made. */
 export const apart = Effect.fnUntraced(function* (jobs: ReadonlyArray<Job>) {
+  // Every file the plan writes, its pictures' and its takes', has one writer.
   const images = new Map<string, Array<number>>()
-  for (const job of jobs) {
-    if (job.credit) images.set(job.wish.output, [...(images.get(job.wish.output) ?? []), job.image])
-  }
+  for (const job of jobs) images.set(job.wish.output, [...(images.get(job.wish.output) ?? []), job.image])
   const shared = [...images].filter(([, numbers]) => numbers.length > 1)
   const [first] = shared
   if (first === undefined) return
   const [output, numbers] = first
+  const distinct = [...new Set(numbers)]
+  const where = yield* relative(output)
   return yield* new Generate.GenerateError({
-    message: `Images ${numbers.join(" and ")} of the plan would both be written to ${yield* relative(output)}`,
-    next: `give image ${numbers.at(-1) ?? ""} an "output" of its own`,
+    message:
+      distinct.length > 1
+        ? `Images ${distinct.join(" and ")} of the plan would both be written to ${where}`
+        : `Image ${distinct[0] ?? ""} of the plan would write two pictures to ${where}`,
+    next: `give image ${distinct.at(-1) ?? ""} an "output" of its own`,
   })
 })
 
