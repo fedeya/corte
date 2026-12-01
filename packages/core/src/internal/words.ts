@@ -1,15 +1,42 @@
 // Comparing what a line says with what a model heard: both reduced to plain words, numbers
 // spelled out as English says them, then counted against each other word by word.
 
-const ones = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve",
-  "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen"]
+const ones = [
+  "zero",
+  "one",
+  "two",
+  "three",
+  "four",
+  "five",
+  "six",
+  "seven",
+  "eight",
+  "nine",
+  "ten",
+  "eleven",
+  "twelve",
+  "thirteen",
+  "fourteen",
+  "fifteen",
+  "sixteen",
+  "seventeen",
+  "eighteen",
+  "nineteen",
+]
 const tens = ["", "", "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety"]
 
 const below1000 = (value: number): string => {
   const hundreds = Math.floor(value / 100)
   const rest = value % 100
-  const tail = rest === 0 ? "" : rest < 20 ? ones[rest] ?? "" : `${tens[Math.floor(rest / 10)] ?? ""}${rest % 10 === 0 ? "" : ` ${ones[rest % 10] ?? ""}`}`
-  return [hundreds > 0 ? `${ones[hundreds] ?? ""} hundred` : "", hundreds > 0 && rest > 0 ? "and" : "", tail].filter((part) => part !== "").join(" ")
+  const tail =
+    rest === 0
+      ? ""
+      : rest < 20
+        ? (ones[rest] ?? "")
+        : `${tens[Math.floor(rest / 10)] ?? ""}${rest % 10 === 0 ? "" : ` ${ones[rest % 10] ?? ""}`}`
+  return [hundreds > 0 ? `${ones[hundreds] ?? ""} hundred` : "", hundreds > 0 && rest > 0 ? "and" : "", tail]
+    .filter((part) => part !== "")
+    .join(" ")
 }
 
 /** A whole number in English words, as a narrator says it: 5856, "five thousand eight hundred and fifty six". */
@@ -26,15 +53,17 @@ export const spelled = (value: number): string => {
 }
 
 /** Text as plain lowercase words: accents, punctuation and "and" dropped, numbers spelled out in English. */
-export const plain = (text: string): ReadonlyArray<string> => text
-  .toLowerCase()
-  .normalize("NFD").replace(/\p{M}/gu, "")
-  .replace(/(?<=\d)[,.](?=\d{3}\b)/g, "")
-  .replace(/\d+/g, (digits) => ` ${spelled(Number(digits))} `)
-  .replace(/[^\p{L}\p{N}'\s]+/gu, " ")
-  .replace(/'/g, "")
-  .split(/\s+/)
-  .filter((word) => word !== "" && word !== "and")
+export const plain = (text: string): ReadonlyArray<string> =>
+  text
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/\p{M}/gu, "")
+    .replace(/(?<=\d)[,.](?=\d{3}\b)/g, "")
+    .replace(/\d+/g, (digits) => ` ${spelled(Number(digits))} `)
+    .replace(/[^\p{L}\p{N}'\s]+/gu, " ")
+    .replace(/'/g, "")
+    .split(/\s+/)
+    .filter((word) => word !== "" && word !== "and")
 
 /** Letters apart: how many to change, add or drop to make one word the other. */
 const apart = (a: string, b: string): number => {
@@ -42,7 +71,13 @@ const apart = (a: string, b: string): number => {
   for (let row = 1; row <= a.length; row++) {
     const current = [row]
     for (let column = 1; column <= b.length; column++) {
-      current.push(Math.min((previous[column] ?? 0) + 1, (current[column - 1] ?? 0) + 1, (previous[column - 1] ?? 0) + (a[row - 1] === b[column - 1] ? 0 : 1)))
+      current.push(
+        Math.min(
+          (previous[column] ?? 0) + 1,
+          (current[column - 1] ?? 0) + 1,
+          (previous[column - 1] ?? 0) + (a[row - 1] === b[column - 1] ? 0 : 1),
+        ),
+      )
     }
     previous = current
   }
@@ -66,7 +101,9 @@ export const understood = (said: string, heard: string): number => {
     const current = [row]
     for (let column = 1; column <= got.length; column++) {
       const cost = same(expected[row - 1] ?? "", got[column - 1] ?? "") ? 0 : 1
-      current.push(Math.min((previous[column] ?? 0) + 1, (current[column - 1] ?? 0) + 1, (previous[column - 1] ?? 0) + cost))
+      current.push(
+        Math.min((previous[column] ?? 0) + 1, (current[column - 1] ?? 0) + 1, (previous[column - 1] ?? 0) + cost),
+      )
     }
     previous = current
   }

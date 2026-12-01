@@ -4,7 +4,14 @@ import * as Css from "./internal/color.ts"
 import { Gpu } from "./internal/gpu.ts"
 import type * as Scene from "./scene.ts"
 
-export { Gpu, GpuFailed, type Shader as GpuShader, type SolidText, type Stage as GpuStage, type WorldFrame } from "./internal/gpu.ts"
+export {
+  Gpu,
+  GpuFailed,
+  type Shader as GpuShader,
+  type SolidText,
+  type Stage as GpuStage,
+  type WorldFrame,
+} from "./internal/gpu.ts"
 
 // Pixels from code: a source is a pure function from its params to pixels, which a frame names
 // and gives params as data. Rasterizers call it while they draw the frame's layers, at the
@@ -52,7 +59,7 @@ export type Platform = FileSystem.FileSystem | Path.Path | ChildProcessSpawner.C
 /** How a source draws a frame: a pure function of the canvas, its params and its inputs. */
 export type Draw<P> = (canvas: Canvas, params: P, inputs: Inputs) => void
 
-const describe = (cause: unknown) => cause instanceof Error ? cause.message : String(cause)
+const describe = (cause: unknown) => (cause instanceof Error ? cause.message : String(cause))
 const toJson = Schema.decodeUnknownSync(Schema.Json)
 
 /**
@@ -69,25 +76,35 @@ const toJson = Schema.decodeUnknownSync(Schema.Json)
  * })
  * ```
  */
-export const source = <S extends Schema.Codec<unknown, unknown>>(name: string, options: { readonly params: S } & (
-  | { readonly draw: Draw<S["Type"]> }
-  | { readonly prepare: Effect.Effect<Draw<S["Type"]>, SourceFailed, Platform> }
-)): Source<S["~type.make.in"]> => {
+export const source = <S extends Schema.Codec<unknown, unknown>>(
+  name: string,
+  options: { readonly params: S } & (
+    | { readonly draw: Draw<S["Type"]> }
+    | { readonly prepare: Effect.Effect<Draw<S["Type"]>, SourceFailed, Platform> }
+  ),
+): Source<S["~type.make.in"]> => {
   const encode = Schema.encodeSync(options.params)
   const decode = Schema.decodeUnknownEffect(options.params)
   const ready = "draw" in options ? Effect.succeed(options.draw) : options.prepare
   return {
     name,
     with: (value) => ({ source: name, params: toJson(encode(options.params.make(value))) }),
-    prepare: ready.pipe(Effect.map((draw): Drawer => ({
-      fill: (canvas, input, inputs = new Map()) => decode(input).pipe(
-        Effect.mapError((cause) => new SourceFailed({ source: name, message: `Its params don't fit: ${cause.message}`, cause })),
-        Effect.flatMap((value) => Effect.try({
-          try: () => draw(canvas, value, inputs),
-          catch: (cause) => new SourceFailed({ source: name, message: describe(cause), cause }),
-        })),
-      ),
-    }))),
+    prepare: ready.pipe(
+      Effect.map((draw): Drawer => ({
+        fill: (canvas, input, inputs = new Map()) =>
+          decode(input).pipe(
+            Effect.mapError(
+              (cause) => new SourceFailed({ source: name, message: `Its params don't fit: ${cause.message}`, cause }),
+            ),
+            Effect.flatMap((value) =>
+              Effect.try({
+                try: () => draw(canvas, value, inputs),
+                catch: (cause) => new SourceFailed({ source: name, message: describe(cause), cause }),
+              }),
+            ),
+          ),
+      })),
+    ),
   }
 }
 
@@ -120,20 +137,45 @@ const kindOf = (ast: SchemaAST.AST): Kind | undefined => {
   if (type._tag === "String") return "color"
   if (type._tag !== "Arrays" || type.rest.length > 0) return undefined
   if (!type.elements.every((element) => SchemaAST.toType(element)._tag === "Number")) return undefined
-  return type.elements.length === 2 ? "vec2f" : type.elements.length === 3 ? "vec3f" : type.elements.length === 4 ? "vec4f" : undefined
+  return type.elements.length === 2
+    ? "vec2f"
+    : type.elements.length === 3
+      ? "vec3f"
+      : type.elements.length === 4
+        ? "vec4f"
+        : undefined
 }
 
 // Names the module declares round the shader's own code.
-const given = new Set(["params", "canvas", "bilinear", "nearest", "sample", "shade", "Params", "Canvas", "corte_vertex", "corte_fragment"])
+const given = new Set([
+  "params",
+  "canvas",
+  "bilinear",
+  "nearest",
+  "sample",
+  "shade",
+  "Params",
+  "Canvas",
+  "corte_vertex",
+  "corte_fragment",
+])
 
 /** A name WGSL takes: letters, digits and `_`, not starting with a digit or `__`, and not `_` alone. */
-const WgslName = Schema.String.check(Schema.makeFilter((name: string) =>
-  (/^[A-Za-z_][A-Za-z0-9_]*$/.test(name) && name !== "_" && !name.startsWith("__")) ||
-  `${JSON.stringify(name)} isn't a name WGSL takes: letters, digits and _, not starting with a digit or __`))
+const WgslName = Schema.String.check(
+  Schema.makeFilter(
+    (name: string) =>
+      (/^[A-Za-z_][A-Za-z0-9_]*$/.test(name) && name !== "_" && !name.startsWith("__")) ||
+      `${JSON.stringify(name)} isn't a name WGSL takes: letters, digits and _, not starting with a digit or __`,
+  ),
+)
 
 /** An input's name, which the module declares as a texture: a name WGSL takes, and none of corte's own. */
-const InputName = WgslName.check(Schema.makeFilter((name: string) =>
-  !given.has(name) || `${JSON.stringify(name)} is one of the names corte declares: ${[...given].join(", ")}`))
+const InputName = WgslName.check(
+  Schema.makeFilter(
+    (name: string) =>
+      !given.has(name) || `${JSON.stringify(name)} is one of the names corte declares: ${[...given].join(", ")}`,
+  ),
+)
 
 const decodeParamNames = Schema.decodeUnknownEffect(Schema.Array(WgslName))
 const decodeInputNames = Schema.decodeUnknownEffect(Schema.Array(InputName))
@@ -146,7 +188,9 @@ interface Field {
 }
 
 /** The params' struct as WGSL lays it out, or the first field it can't hold. */
-const layoutOf = (fields: Schema.Struct.Fields): { readonly fields: ReadonlyArray<Field>; readonly floats: number } | string => {
+const layoutOf = (
+  fields: Schema.Struct.Fields,
+): { readonly fields: ReadonlyArray<Field>; readonly floats: number } | string => {
   let offset = 0
   const laid: Array<Field> = []
   for (const [key, field] of Object.entries(fields)) {
@@ -161,28 +205,31 @@ const layoutOf = (fields: Schema.Struct.Fields): { readonly fields: ReadonlyArra
 }
 
 /** What corte declares after the shader's own code: its params, the canvas, samplers, inputs and entry points. */
-const prelude = (fields: ReadonlyArray<Field>, inputs: ReadonlyArray<string>) => [
-  "",
-  "// corte: what the shader is given, after its own code so errors point at its own lines.",
-  ...(fields.length === 0 ? [] : [
-    `struct Params {\n${fields.map(({ key, kind }) => `  ${key}: ${layouts[kind][2]},`).join("\n")}\n}`,
-    "@group(0) @binding(0) var<uniform> params: Params;",
-  ]),
-  "struct Canvas { size: vec2f }",
-  "@group(0) @binding(1) var<uniform> canvas: Canvas;",
-  "@group(0) @binding(2) var bilinear: sampler;",
-  "@group(0) @binding(3) var nearest: sampler;",
-  ...inputs.map((input, index) => `@group(0) @binding(${4 + index}) var ${input}: texture_2d<f32>;`),
-  "fn sample(picture: texture_2d<f32>, uv: vec2f) -> vec4f { return textureSampleLevel(picture, bilinear, uv, 0.0); }",
-  "@vertex fn corte_vertex(@builtin(vertex_index) index: u32) -> @builtin(position) vec4f {",
-  "  let x = f32((index << 1u) & 2u);",
-  "  let y = f32(index & 2u);",
-  "  return vec4f(x * 2.0 - 1.0, 1.0 - y * 2.0, 0.0, 1.0);",
-  "}",
-  "@fragment fn corte_fragment(@builtin(position) position: vec4f) -> @location(0) vec4f {",
-  "  return clamp(shade(position.xy / canvas.size), vec4f(0.0), vec4f(1.0));",
-  "}",
-].join("\n")
+const prelude = (fields: ReadonlyArray<Field>, inputs: ReadonlyArray<string>) =>
+  [
+    "",
+    "// corte: what the shader is given, after its own code so errors point at its own lines.",
+    ...(fields.length === 0
+      ? []
+      : [
+          `struct Params {\n${fields.map(({ key, kind }) => `  ${key}: ${layouts[kind][2]},`).join("\n")}\n}`,
+          "@group(0) @binding(0) var<uniform> params: Params;",
+        ]),
+    "struct Canvas { size: vec2f }",
+    "@group(0) @binding(1) var<uniform> canvas: Canvas;",
+    "@group(0) @binding(2) var bilinear: sampler;",
+    "@group(0) @binding(3) var nearest: sampler;",
+    ...inputs.map((input, index) => `@group(0) @binding(${4 + index}) var ${input}: texture_2d<f32>;`),
+    "fn sample(picture: texture_2d<f32>, uv: vec2f) -> vec4f { return textureSampleLevel(picture, bilinear, uv, 0.0); }",
+    "@vertex fn corte_vertex(@builtin(vertex_index) index: u32) -> @builtin(position) vec4f {",
+    "  let x = f32((index << 1u) & 2u);",
+    "  let y = f32(index & 2u);",
+    "  return vec4f(x * 2.0 - 1.0, 1.0 - y * 2.0, 0.0, 1.0);",
+    "}",
+    "@fragment fn corte_fragment(@builtin(position) position: vec4f) -> @location(0) vec4f {",
+    "  return clamp(shade(position.xy / canvas.size), vec4f(0.0), vec4f(1.0));",
+    "}",
+  ].join("\n")
 
 /** Decoded params as the floats of their struct: colors are their red, green and blue from 0 to 1, a param left out 0. */
 const pack = (fields: ReadonlyArray<Field>, floats: number, params: Readonly<Record<string, Uniform>>) => {
@@ -224,38 +271,57 @@ const pack = (fields: ReadonlyArray<Field>, floats: number, params: Readonly<Rec
  * )
  * ```
  */
-export const shader = <S extends Schema.Codec<Readonly<Record<string, Uniform>>, Readonly<Record<string, Uniform>>> & {
-  readonly fields: Schema.Struct.Fields
-}>(name: string, options: {
-  readonly params: S
-  readonly inputs?: ReadonlyArray<string>
-  readonly wgsl: string
-}): Source<S["~type.make.in"], Gpu> => {
+export const shader = <
+  S extends Schema.Codec<Readonly<Record<string, Uniform>>, Readonly<Record<string, Uniform>>> & {
+    readonly fields: Schema.Struct.Fields
+  },
+>(
+  name: string,
+  options: { readonly params: S; readonly inputs?: ReadonlyArray<string>; readonly wgsl: string },
+): Source<S["~type.make.in"], Gpu> => {
   const encode = Schema.encodeSync(options.params)
   const decode = Schema.decodeUnknownEffect(options.params)
   const inputs = options.inputs ?? []
-  const failed = (message: string, cause?: unknown) => new SourceFailed({ source: name, message, ...(cause === undefined ? {} : { cause }) })
+  const failed = (message: string, cause?: unknown) =>
+    new SourceFailed({ source: name, message, ...(cause === undefined ? {} : { cause }) })
   return {
     name,
     with: (value) => ({ source: name, params: toJson(encode(options.params.make(value))) }),
     prepare: Effect.gen(function* () {
-      yield* decodeParamNames(Object.keys(options.params.fields)).pipe(Effect.mapError((cause) => failed(`A param's name: ${cause.message}`, cause)))
-      yield* decodeInputNames(inputs).pipe(Effect.mapError((cause) => failed(`An input's name: ${cause.message}`, cause)))
+      yield* decodeParamNames(Object.keys(options.params.fields)).pipe(
+        Effect.mapError((cause) => failed(`A param's name: ${cause.message}`, cause)),
+      )
+      yield* decodeInputNames(inputs).pipe(
+        Effect.mapError((cause) => failed(`An input's name: ${cause.message}`, cause)),
+      )
       const layout = layoutOf(options.params.fields)
-      if (typeof layout === "string") return yield* failed(`Its param "${layout}" isn't a number, a color, or a vector of two to four numbers`)
+      if (typeof layout === "string")
+        return yield* failed(`Its param "${layout}" isn't a number, a color, or a vector of two to four numbers`)
       const gpu = yield* Gpu
-      const { draw } = yield* gpu.shader(name, `${options.wgsl}\n${prelude(layout.fields, inputs)}`, inputs.length).pipe(
-        Effect.mapError((cause) => failed(cause.message, cause)))
+      const { draw } = yield* gpu
+        .shader(name, `${options.wgsl}\n${prelude(layout.fields, inputs)}`, inputs.length)
+        .pipe(Effect.mapError((cause) => failed(cause.message, cause)))
       const fill = Effect.fnUntraced(function* (canvas: Canvas, input: unknown, frameInputs: Inputs = new Map()) {
-        const params = yield* decode(input).pipe(Effect.mapError((cause) => failed(`Its params don't fit: ${cause.message}`, cause)))
+        const params = yield* decode(input).pipe(
+          Effect.mapError((cause) => failed(`Its params don't fit: ${cause.message}`, cause)),
+        )
         const extra = [...frameInputs.keys()].find((key) => !inputs.includes(key))
-        if (extra !== undefined) return yield* failed(`It has no input named "${extra}"; ${inputs.length === 0 ? "it takes none" : `it takes ${inputs.join(", ")}`}`)
+        if (extra !== undefined)
+          return yield* failed(
+            `It has no input named "${extra}"; ${inputs.length === 0 ? "it takes none" : `it takes ${inputs.join(", ")}`}`,
+          )
         const pictures = yield* Effect.forEach(inputs, (key) => {
           const picture = frameInputs.get(key)
-          return picture === undefined ? Effect.fail(failed(`It reads an input named "${key}", and the frame gives it none`)) : Effect.succeed(picture)
+          return picture === undefined
+            ? Effect.fail(failed(`It reads an input named "${key}", and the frame gives it none`))
+            : Effect.succeed(picture)
         })
-        const bytes = yield* draw(canvas.width, canvas.height, pack(layout.fields, layout.floats, params), pictures).pipe(
-          Effect.mapError((cause) => failed(cause.message, cause)))
+        const bytes = yield* draw(
+          canvas.width,
+          canvas.height,
+          pack(layout.fields, layout.floats, params),
+          pictures,
+        ).pipe(Effect.mapError((cause) => failed(cause.message, cause)))
         canvas.rgba.set(bytes)
       })
       const drawer: Drawer = { fill }

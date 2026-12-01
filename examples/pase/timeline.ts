@@ -18,7 +18,7 @@ export const parts = [
   { name: "end", bars: 2 },
 ] as const satisfies ReadonlyArray<{ readonly name: string; readonly bars: number }>
 
-export type PartName = typeof parts[number]["name"]
+export type PartName = (typeof parts)[number]["name"]
 
 export const startOf = (name: PartName): number => {
   let at = 0

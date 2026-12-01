@@ -42,11 +42,7 @@ const shot = (name: keyof typeof shots) => ({ name, durationInFrames: length(nam
 
 /** A shot drawn by a function of its own frame, which it reads from the shot's moment. */
 const drawn = <const Name extends string>(name: Name, draw: (h: Video.H, frame: number) => Video.Content) =>
-  VideoUI.shot(Video.view({
-    name,
-    reads: { time: Video.Time },
-    view: (h) => draw(h, h.reads.time.frame),
-  }))
+  VideoUI.shot(Video.view({ name, reads: { time: Video.Time }, view: (h) => draw(h, h.reads.time.frame) }))
 
 export default Sequence.make({
   format: { width, height, fps },
@@ -68,7 +64,11 @@ export default Sequence.make({
     { ...shot("pampa"), render: VideoUI.shot(Pampas) },
     {
       ...shot("spot"),
-      prepare: () => loadSpot.pipe(Effect.map((mesh) => VideoUI.shot(Spot, spotProps(mesh))), Effect.orDie),
+      prepare: () =>
+        loadSpot.pipe(
+          Effect.map((mesh) => VideoUI.shot(Spot, spotProps(mesh))),
+          Effect.orDie,
+        ),
     },
     { ...shot("cubo"), render: VideoUI.shot(Cubo) },
     { ...shot("efecto"), render: drawn("Efecto", Efecto) },

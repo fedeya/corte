@@ -22,7 +22,10 @@ const quad = () => {
       { bufferView: 0, componentType: 5126, count: 4, type: "VEC3" },
       { bufferView: 1, componentType: 5123, count: 6, type: "SCALAR" },
     ],
-    bufferViews: [{ buffer: 0, byteOffset: 0, byteLength: positions.byteLength }, { buffer: 0, byteOffset: positions.byteLength, byteLength: indices.byteLength }],
+    bufferViews: [
+      { buffer: 0, byteOffset: 0, byteLength: positions.byteLength },
+      { buffer: 0, byteOffset: positions.byteLength, byteLength: indices.byteLength },
+    ],
     buffers: [{ byteLength: binary.byteLength, ...(uri === undefined ? {} : { uri }) }],
   })
   return { binary, document }
@@ -92,44 +95,68 @@ it.effect("reads OBJ faces of any size, colors and normals, and says what's wron
     const broken = yield* Effect.flip(Space.obj("v 0 0 0\nf 1 2 3\n"))
     expect(broken).toMatchObject({ _tag: "MeshError", message: "A face names vertex 2, and there are 1" })
     expect((yield* Effect.flip(Space.obj("# nothing\n"))).message).toBe("The OBJ has no faces")
-  }))
+  }),
+)
 
-it.effect("reads glTF and GLB: buffers embedded or in one file, placed by their nodes, colored by their materials", () =>
-  Effect.gen(function* () {
-    const { binary, document } = quad()
-    let encoded = ""
-    for (const byte of binary) encoded += String.fromCharCode(byte)
-    const embedded = yield* Space.gltf(JSON.stringify(document(`data:application/octet-stream;base64,${btoa(encoded)}`)))
-    expect(embedded.triangles.length / 3).toBe(2)
-    expect(bounds(embedded)).toEqual({ low: [-0.5, -1, 0], high: [1.5, 1, 0] })
-    expect([...(embedded.colors ?? []).slice(0, 3)]).toEqual([1, 0, 0])
-    // No normals in the file: worked out from the triangles, facing +z.
-    expect([...embedded.normals.slice(0, 3)]).toEqual([0, 0, 1])
+it.effect(
+  "reads glTF and GLB: buffers embedded or in one file, placed by their nodes, colored by their materials",
+  () =>
+    Effect.gen(function* () {
+      const { binary, document } = quad()
+      let encoded = ""
+      for (const byte of binary) encoded += String.fromCharCode(byte)
+      const embedded = yield* Space.gltf(
+        JSON.stringify(document(`data:application/octet-stream;base64,${btoa(encoded)}`)),
+      )
+      expect(embedded.triangles.length / 3).toBe(2)
+      expect(bounds(embedded)).toEqual({ low: [-0.5, -1, 0], high: [1.5, 1, 0] })
+      expect([...(embedded.colors ?? []).slice(0, 3)]).toEqual([1, 0, 0])
+      // No normals in the file: worked out from the triangles, facing +z.
+      expect([...embedded.normals.slice(0, 3)]).toEqual([0, 0, 1])
 
-    const packed = yield* Space.glb(glbOf(JSON.stringify(document()), binary))
-    expect(packed.positions).toEqual(embedded.positions)
-    expect((yield* Effect.flip(Space.glb(new Uint8Array(64)))).message).toBe("This isn't a GLB: it doesn't start with glTF")
-    expect((yield* Effect.flip(Space.gltf(JSON.stringify(document("quad.bin"))))).message).toBe('The glTF\'s buffer "quad.bin" isn\'t embedded')
-  }))
+      const packed = yield* Space.glb(glbOf(JSON.stringify(document()), binary))
+      expect(packed.positions).toEqual(embedded.positions)
+      expect((yield* Effect.flip(Space.glb(new Uint8Array(64)))).message).toBe(
+        "This isn't a GLB: it doesn't start with glTF",
+      )
+      expect((yield* Effect.flip(Space.gltf(JSON.stringify(document("quad.bin"))))).message).toBe(
+        "The glTF's buffer \"quad.bin\" isn't embedded",
+      )
+    }),
+)
 
-it.effect.skipIf(!spaceBuild)("fits a model to a size, standing on the ground, and draws both sides only of meshes that ask", () =>
-  Effect.gen(function* () {
-    const fitted = Space.fit(yield* Space.obj(cube), { size: 4 })
-    expect(bounds(fitted)).toEqual({ low: [-2, 0, -2], high: [2, 4, 2] })
+it.effect.skipIf(!spaceBuild)(
+  "fits a model to a size, standing on the ground, and draws both sides only of meshes that ask",
+  () =>
+    Effect.gen(function* () {
+      const fitted = Space.fit(yield* Space.obj(cube), { size: 4 })
+      expect(bounds(fitted)).toEqual({ low: [-2, 0, -2], high: [2, 4, 2] })
 
-    // A square facing away from the camera: hidden one-sided, drawn two-sided.
-    const away = Space.extrude({ shape: [[-1, -1], [1, -1], [1, 1], [-1, 1]], depth: 0 })
-    const back: Space.Mesh = { ...away, triangles: away.triangles.slice(0, 6) }
-    const World = Space.source("World", { meshes: { one: back, two: { ...back, doubleSided: true } } })
-    const drawer = yield* World.prepare
-    const covered = Effect.fnUntraced(function* (mesh: string) {
-      const canvas = { width: 40, height: 40, rgba: new Uint8Array(40 * 40 * 4) }
-      yield* drawer.fill(canvas, { camera: { position: [0, 0, -5], projection: { kind: "orthographic", height: 4 } }, things: [{ mesh, color: "#FFFFFF" }] })
-      return canvas.rgba.filter((_, index) => index % 4 === 3 && _ > 0).length
-    })
-    expect(yield* covered("one")).toBe(0)
-    expect(yield* covered("two")).toBeGreaterThan(300)
-  }).pipe(Effect.provide(withGpu)))
+      // A square facing away from the camera: hidden one-sided, drawn two-sided.
+      const away = Space.extrude({
+        shape: [
+          [-1, -1],
+          [1, -1],
+          [1, 1],
+          [-1, 1],
+        ],
+        depth: 0,
+      })
+      const back: Space.Mesh = { ...away, triangles: away.triangles.slice(0, 6) }
+      const World = Space.source("World", { meshes: { one: back, two: { ...back, doubleSided: true } } })
+      const drawer = yield* World.prepare
+      const covered = Effect.fnUntraced(function* (mesh: string) {
+        const canvas = { width: 40, height: 40, rgba: new Uint8Array(40 * 40 * 4) }
+        yield* drawer.fill(canvas, {
+          camera: { position: [0, 0, -5], projection: { kind: "orthographic", height: 4 } },
+          things: [{ mesh, color: "#FFFFFF" }],
+        })
+        return canvas.rgba.filter((_, index) => index % 4 === 3 && _ > 0).length
+      })
+      expect(yield* covered("one")).toBe(0)
+      expect(yield* covered("two")).toBeGreaterThan(300)
+    }).pipe(Effect.provide(withGpu)),
+)
 
 it.effect.skipIf(!spaceBuild)("loads models from files with the composition's assets, and names the one it can't", () =>
   Effect.gen(function* () {
@@ -152,9 +179,24 @@ it.effect.skipIf(!spaceBuild)("loads models from files with the composition's as
     const canvas = Resvg.prepare(loaded)
     const camera: Space.Camera = { position: [0, 0, 6], projection: { kind: "orthographic", height: 4 } }
     for (const mesh of ["cube", "split", "packed"]) {
-      const pixels = yield* canvas.rgba(Scene.frame({ width: 120, height: 120 }, Scene.group([
-        Scene.pixels({ ...Models.with({ camera, light: { direction: [0, 0, 1], ambient: 1 }, things: [{ mesh, color: "#FFFFFF" }] }), x: 0, y: 0, width: 120, height: 120 }),
-      ])))
+      const pixels = yield* canvas.rgba(
+        Scene.frame(
+          { width: 120, height: 120 },
+          Scene.group([
+            Scene.pixels({
+              ...Models.with({
+                camera,
+                light: { direction: [0, 0, 1], ambient: 1 },
+                things: [{ mesh, color: "#FFFFFF" }],
+              }),
+              x: 0,
+              y: 0,
+              width: 120,
+              height: 120,
+            }),
+          ]),
+        ),
+      )
       // Just above the middle of the picture, every model is there: the fitted cube stands on y = 0.
       expect(pixels[(50 * 120 + 62) * 4 + 3]).toBe(255)
     }
@@ -163,7 +205,8 @@ it.effect.skipIf(!spaceBuild)("loads models from files with the composition's as
     const failed = yield* Effect.flip(Assets.load({ ...fonts, sources: [Missing] }, { fps: 30, width: 120 }))
     expect(failed).toMatchObject({ _tag: "SourceFailed", source: "Missing" })
     expect(failed.message).toContain('Cannot load the mesh "ghost"')
-  }).pipe(Effect.scoped, Effect.provide(withGpu)))
+  }).pipe(Effect.scoped, Effect.provide(withGpu)),
+)
 
 // A strip two units tall on two bones, the upper one at y = 1, and a clip that bends it a quarter
 // turn round z over a second: the strip's top swings over to the left.
@@ -172,26 +215,38 @@ const bending = () => {
   const indices = new Uint16Array([0, 1, 3, 0, 3, 2, 2, 3, 5, 2, 5, 4])
   const joints = new Uint8Array([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0])
   const weights = new Float32Array(Array.from({ length: 6 }, () => [1, 0, 0, 0]).flat())
-  const inverse = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, -1, 0, 1])
+  const inverse = new Float32Array([
+    1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, -1, 0, 1,
+  ])
   const times = new Float32Array([0, 1])
   const turns = new Float32Array([0, 0, 0, 1, 0, 0, Math.SQRT1_2, Math.SQRT1_2])
   const parts = [positions, indices, joints, weights, inverse, times, turns]
   const offsets = parts.reduce<Array<number>>((all, part, index) => [...all, (all[index] ?? 0) + part.byteLength], [0])
   const binary = new Uint8Array(offsets[parts.length] ?? 0)
   parts.forEach((part, index) => binary.set(new Uint8Array(part.buffer), offsets[index] ?? 0))
-  const view = (index: number) => ({ buffer: 0, byteOffset: offsets[index] ?? 0, byteLength: parts[index]?.byteLength ?? 0 })
+  const view = (index: number) => ({
+    buffer: 0,
+    byteOffset: offsets[index] ?? 0,
+    byteLength: parts[index]?.byteLength ?? 0,
+  })
   const document = {
     asset: { version: "2.0" },
     scene: 0,
     scenes: [{ nodes: [0, 1] }],
-    nodes: [{ mesh: 0, skin: 0 }, { name: "root", children: [2] }, { name: "tip", translation: [0, 1, 0] }],
+    nodes: [
+      { mesh: 0, skin: 0 },
+      { name: "root", children: [2] },
+      { name: "tip", translation: [0, 1, 0] },
+    ],
     meshes: [{ primitives: [{ attributes: { POSITION: 0, JOINTS_0: 2, WEIGHTS_0: 3 }, indices: 1 }] }],
     skins: [{ joints: [1, 2], inverseBindMatrices: 4 }],
-    animations: [{
-      name: "bend",
-      channels: [{ sampler: 0, target: { node: 2, path: "rotation" } }],
-      samplers: [{ input: 5, output: 6 }],
-    }],
+    animations: [
+      {
+        name: "bend",
+        channels: [{ sampler: 0, target: { node: 2, path: "rotation" } }],
+        samplers: [{ input: 5, output: 6 }],
+      },
+    ],
     accessors: [
       { bufferView: 0, componentType: 5126, count: 6, type: "VEC3" },
       { bufferView: 1, componentType: 5123, count: 12, type: "SCALAR" },
@@ -218,21 +273,23 @@ it.effect("reads a glTF skin: its joints, weights and bones, and its animations 
     const fitted = Space.fit(mesh, { size: 1 })
     expect(fitted.positions).toEqual(mesh.positions)
     expect(fitted.placed?.[0]).toBeCloseTo(0.5)
-  }))
+  }),
+)
 
 it.effect.skipIf(!spaceBuild)("bends a skinned mesh as its clip says, at the time a thing plays it", () =>
   Effect.gen(function* () {
     const Bent = Space.source("Bent", { meshes: { strip: yield* Space.glb(bending()) } })
     const drawer = yield* Bent.prepare
-    const draw = (time: number) => Effect.gen(function* () {
-      const canvas = { width: 100, height: 100, rgba: new Uint8Array(100 * 100 * 4) }
-      yield* drawer.fill(canvas, {
-        camera: { position: [0, 1, 5], target: [0, 1, 0], projection: { kind: "orthographic", height: 4 } },
-        light: { direction: [0, 0, 1], ambient: 1 },
-        things: [{ mesh: "strip", color: "#FFFFFF", animation: { clip: "bend", time } }],
+    const draw = (time: number) =>
+      Effect.gen(function* () {
+        const canvas = { width: 100, height: 100, rgba: new Uint8Array(100 * 100 * 4) }
+        yield* drawer.fill(canvas, {
+          camera: { position: [0, 1, 5], target: [0, 1, 0], projection: { kind: "orthographic", height: 4 } },
+          light: { direction: [0, 0, 1], ambient: 1 },
+          things: [{ mesh: "strip", color: "#FFFFFF", animation: { clip: "bend", time } }],
+        })
+        return (x: number, y: number) => canvas.rgba[(y * 100 + x) * 4 + 3] ?? 0
       })
-      return (x: number, y: number) => canvas.rgba[(y * 100 + x) * 4 + 3] ?? 0
-    })
     const straight = yield* draw(0)
     const bent = yield* draw(0.999)
     // Upright, the tip is above the middle; bent, it lies off to the left at the middle's height.
@@ -240,12 +297,18 @@ it.effect.skipIf(!spaceBuild)("bends a skinned mesh as its clip says, at the tim
     expect(bent(50, 30)).toBe(0)
     expect(straight(35, 50)).toBe(0)
     expect(bent(35, 50)).toBe(255)
-    const missing = yield* Effect.flip(Effect.gen(function* () {
-      const canvas = { width: 10, height: 10, rgba: new Uint8Array(400) }
-      yield* drawer.fill(canvas, { camera: { position: [0, 0, 5], projection: { kind: "orthographic", height: 4 } }, things: [{ mesh: "strip", color: "#FFFFFF", animation: { clip: "wave", time: 0 } }] })
-    }))
+    const missing = yield* Effect.flip(
+      Effect.gen(function* () {
+        const canvas = { width: 10, height: 10, rgba: new Uint8Array(400) }
+        yield* drawer.fill(canvas, {
+          camera: { position: [0, 0, 5], projection: { kind: "orthographic", height: 4 } },
+          things: [{ mesh: "strip", color: "#FFFFFF", animation: { clip: "wave", time: 0 } }],
+        })
+      }),
+    )
     expect(missing.message).toContain('has no clip "wave"; it has bend')
-  }).pipe(Effect.provide(withGpu)))
+  }).pipe(Effect.provide(withGpu)),
+)
 
 it.effect("keeps a glTF's base color texture as it's encoded, for its source to decode", () =>
   Effect.gen(function* () {
@@ -253,7 +316,10 @@ it.effect("keeps a glTF's base color texture as it's encoded, for its source to 
     const coordinates = new Float32Array([0, 1, 1, 1, 1, 0])
     const picture = new Uint8Array([137, 80, 78, 71, 1, 2, 3, 4])
     const parts = [positions, coordinates, picture]
-    const offsets = parts.reduce<Array<number>>((all, part, index) => [...all, (all[index] ?? 0) + part.byteLength], [0])
+    const offsets = parts.reduce<Array<number>>(
+      (all, part, index) => [...all, (all[index] ?? 0) + part.byteLength],
+      [0],
+    )
     const binary = new Uint8Array(offsets[parts.length] ?? 0)
     parts.forEach((part, index) => binary.set(new Uint8Array(part.buffer), offsets[index] ?? 0))
     const document = {
@@ -266,10 +332,15 @@ it.effect("keeps a glTF's base color texture as it's encoded, for its source to 
         { bufferView: 0, componentType: 5126, count: 3, type: "VEC3" },
         { bufferView: 1, componentType: 5126, count: 3, type: "VEC2" },
       ],
-      bufferViews: parts.map((part, index) => ({ buffer: 0, byteOffset: offsets[index] ?? 0, byteLength: part.byteLength })),
+      bufferViews: parts.map((part, index) => ({
+        buffer: 0,
+        byteOffset: offsets[index] ?? 0,
+        byteLength: part.byteLength,
+      })),
       buffers: [{ byteLength: binary.byteLength }],
     }
     const mesh = yield* Space.glb(glbOf(JSON.stringify(document), binary))
     expect([...(mesh.image ?? [])]).toEqual([...picture])
     expect([...(mesh.uvs ?? [])]).toEqual([...coordinates])
-  }))
+  }),
+)

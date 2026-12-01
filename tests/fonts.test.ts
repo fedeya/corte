@@ -5,10 +5,17 @@ import { inter } from "../examples/hello-video/settings.ts"
 import { Assets, Scene } from "corte"
 import { fonts, mono, resvg } from "./support.ts"
 
-const line = (family?: string) => Scene.frame({ width: 320, height: 80 }, Scene.group([
-  Scene.rect({ x: 0, y: 0, width: 320, height: 80, fill: "#000000" }),
-  Scene.text({ x: 10, y: 55, fontSize: 40, fill: "#FFFFFF", ...(family === undefined ? {} : { family }) }, "iiiiiiii"),
-]))
+const line = (family?: string) =>
+  Scene.frame(
+    { width: 320, height: 80 },
+    Scene.group([
+      Scene.rect({ x: 0, y: 0, width: 320, height: 80, fill: "#000000" }),
+      Scene.text(
+        { x: 10, y: 55, fontSize: 40, fill: "#FFFFFF", ...(family === undefined ? {} : { family }) },
+        "iiiiiiii",
+      ),
+    ]),
+  )
 
 it.effect("sets text in an extra font and rejects undeclared ones", () =>
   Effect.gen(function* () {
@@ -22,7 +29,8 @@ it.effect("sets text in an extra font and rejects undeclared ones", () =>
     const error = yield* Effect.flip(look(line("Comic Sans")))
     expect(error).toMatchObject({ _tag: "MissingAsset", kind: "font", name: "Comic Sans" })
     expect(error.message).toBe('Font "Comic Sans" is not declared in the composition assets')
-  }).pipe(Effect.provide(BunServices.layer)))
+  }).pipe(Effect.provide(BunServices.layer)),
+)
 
 it.effect("names fonts by any key: the SVG names the face the file holds", () =>
   Effect.gen(function* () {
@@ -30,7 +38,9 @@ it.effect("names fonts by any key: the SVG names the face the file holds", () =>
     const aliased = yield* resvg({ fonts: { Body: inter, Heading: mono.path }, defaultFont: "Body" })
     const heading = yield* aliased.look(line("Heading"))
     expect(heading.svg).toContain('font-family="JetBrains Mono" font-weight="500"')
-    expect(heading.svg).toContain('<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="320" height="80" viewBox="0 0 320 80" font-family="Inter" font-weight="600">')
+    expect(heading.svg).toContain(
+      '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="320" height="80" viewBox="0 0 320 80" font-family="Inter" font-weight="600">',
+    )
     const { look } = yield* resvg()
     const named = yield* look(line(mono.family))
     expect(heading.inkColumns()).toEqual(named.inkColumns())
@@ -42,7 +52,8 @@ it.effect("names fonts by any key: the SVG names the face the file holds", () =>
     ])
     const twice = yield* Effect.flip(Assets.fonts({ fonts: { A: inter, B: inter }, defaultFont: "A" }))
     expect(twice.message).toBe('"A" and "B" are the same face (Inter 600 normal); declare it once')
-  }).pipe(Effect.provide(BunServices.layer)))
+  }).pipe(Effect.provide(BunServices.layer)),
+)
 
 it.effect("needs a default among several fonts and checks image ids and formats", () =>
   Effect.gen(function* () {
@@ -55,4 +66,5 @@ it.effect("needs a default among several fonts and checks image ids and formats"
     expect(badId.message).toContain('Image id "wave art"')
     const notAnImage = yield* load({ fonts: { Inter: inter }, images: { wave: inter } })
     expect(notAnImage.message).toContain("must be a PNG, JPEG, WebP or GIF")
-  }).pipe(Effect.provide(BunServices.layer)))
+  }).pipe(Effect.provide(BunServices.layer)),
+)

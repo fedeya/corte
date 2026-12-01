@@ -25,9 +25,14 @@ export const eras = [
   { name: "triangles", year: 1995, bars: 4, transition: { kind: "zoom", durationInFrames: 14 } },
   { name: "now", year: 2026, bars: 5 },
   { name: "corte", year: 2026, bars: 5 },
-] as const satisfies ReadonlyArray<{ readonly name: string; readonly year: number; readonly bars: number; readonly transition?: Transition }>
+] as const satisfies ReadonlyArray<{
+  readonly name: string
+  readonly year: number
+  readonly bars: number
+  readonly transition?: Transition
+}>
 
-export type Era = typeof eras[number]["name"]
+export type Era = (typeof eras)[number]["name"]
 
 /** Where an era starts, in frames of the whole film: on a bar line. */
 export const startOf = (name: Era): number => {
@@ -45,7 +50,10 @@ export const total = eras.reduce((sum, { bars }) => sum + bars * bar, 0)
 export const lengthOf = (index: number): number => {
   const era = eras[index]
   const next = eras[index + 1]
-  return (era === undefined ? 0 : era.bars * bar) + (next !== undefined && "transition" in next ? next.transition.durationInFrames : 0)
+  return (
+    (era === undefined ? 0 : era.bars * bar) +
+    (next !== undefined && "transition" in next ? next.transition.durationInFrames : 0)
+  )
 }
 
 /** The era a frame of the film falls in, and the frame counted from its start. */

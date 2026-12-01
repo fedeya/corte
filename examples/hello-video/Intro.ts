@@ -4,8 +4,9 @@ import { Replay, Scene, Video } from "corte"
 
 export const video = { width: 960, height: 540, fps: 30, durationInFrames: 30 }
 
-export const IntroFrame = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: video.durationInFrames - 1 }))
-  .pipe(Schema.brand("IntroFrame"))
+export const IntroFrame = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: video.durationInFrames - 1 })).pipe(
+  Schema.brand("IntroFrame"),
+)
 export type IntroFrame = typeof IntroFrame.Type
 
 const Title = Scene.PlainText.check(Schema.isMinLength(1))
@@ -21,9 +22,7 @@ const IntroProps = Schema.Struct({
 })
 type IntroProps = typeof IntroProps.Type
 
-export const IntroMessage = UiSchema.TaggedEnum({
-  UpdatedTitle: { title: Title },
-})
+export const IntroMessage = UiSchema.TaggedEnum({ UpdatedTitle: { title: Title } })
 type IntroMessage = typeof IntroMessage.Type
 
 const background = { x: 0, y: 0, width: video.width, height: video.height, radius: 0 } satisfies Scene.RectGeometry
@@ -63,17 +62,17 @@ export const Intro = Video.component({
   message: IntroMessage,
 }).make({
   init: ({ props }) => props.initialModel,
-  update: {
-    UpdatedTitle: ($, { title }) => $.evolve({ title }),
-  },
+  update: { UpdatedTitle: ($, { title }) => $.evolve({ title }) },
   view: (h, model) => {
     const motion = motionAt(h.props.frame)
     return h.group(
       h.rect.geometry(background).style(night),
-      h.group.translateBy(inset).children(
-        h.rect.geometry(motion.bar).style(mint),
-        IntroTitle(h, { props: { title: model.title, geometry: motion.title, style: motion.titleStyle } }),
-      ),
+      h.group
+        .translateBy(inset)
+        .children(
+          h.rect.geometry(motion.bar).style(mint),
+          IntroTitle(h, { props: { title: model.title, geometry: motion.title, style: motion.titleStyle } }),
+        ),
     )
   },
 })
@@ -93,17 +92,21 @@ export const prepareIntro = Effect.fn("Intro.prepare")(function* (input: unknown
     initialProps,
     events: titleEdits.map(({ frame, title }) => ({ frame, message: IntroMessage.UpdatedTitle({ title }) })),
   })
-  const propsAt = (frame: IntroFrame) => modelAt(frame).pipe(Effect.map((model): IntroProps => ({ frame, initialModel: model })))
+  const propsAt = (frame: IntroFrame) =>
+    modelAt(frame).pipe(Effect.map((model): IntroProps => ({ frame, initialModel: model })))
   return { initialProps, propsAt }
 })
 
 export const direct = (frame: IntroFrame, model: IntroModel): Scene.Frame => {
   const motion = motionAt(frame)
-  return Scene.frame(video, Scene.group([
-    Scene.rect({ ...background, ...night }),
+  return Scene.frame(
+    video,
     Scene.group([
-      Scene.rect({ ...motion.bar, ...mint }),
-      Scene.text({ ...motion.title, ...motion.titleStyle }, model.title),
-    ], inset),
-  ]))
+      Scene.rect({ ...background, ...night }),
+      Scene.group(
+        [Scene.rect({ ...motion.bar, ...mint }), Scene.text({ ...motion.title, ...motion.titleStyle }, model.title)],
+        inset,
+      ),
+    ]),
+  )
 }

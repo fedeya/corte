@@ -33,8 +33,15 @@ const crc32 = (bytes: Uint8Array, start: number, end: number): number => {
   for (; index + 8 <= end; index += 8) {
     const low = (c ^ (byte(index) | (byte(index + 1) << 8) | (byte(index + 2) << 16) | (byte(index + 3) << 24))) >>> 0
     const high = (byte(index + 4) | (byte(index + 5) << 8) | (byte(index + 6) << 16) | (byte(index + 7) << 24)) >>> 0
-    c = tableAt(t7, low & 0xff) ^ tableAt(t6, (low >>> 8) & 0xff) ^ tableAt(t5, (low >>> 16) & 0xff) ^ tableAt(t4, low >>> 24) ^
-      tableAt(t3, high & 0xff) ^ tableAt(t2, (high >>> 8) & 0xff) ^ tableAt(t1, (high >>> 16) & 0xff) ^ tableAt(t0, high >>> 24)
+    c =
+      tableAt(t7, low & 0xff) ^
+      tableAt(t6, (low >>> 8) & 0xff) ^
+      tableAt(t5, (low >>> 16) & 0xff) ^
+      tableAt(t4, low >>> 24) ^
+      tableAt(t3, high & 0xff) ^
+      tableAt(t2, (high >>> 8) & 0xff) ^
+      tableAt(t1, (high >>> 16) & 0xff) ^
+      tableAt(t0, high >>> 24)
   }
   for (; index < end; index++) c = tableAt(t0, (c ^ byte(index)) & 0xff) ^ (c >>> 8)
   return (c ^ 0xffffffff) >>> 0
@@ -57,7 +64,11 @@ const adler32 = (bytes: Uint8Array): number => {
 }
 
 /** Straight RGBA, 8 bits a channel, as a PNG. */
-export const encode = ({ width, height, rgba }: {
+export const encode = ({
+  width,
+  height,
+  rgba,
+}: {
   readonly width: number
   readonly height: number
   readonly rgba: Uint8Array
@@ -65,7 +76,8 @@ export const encode = ({ width, height, rgba }: {
   const stride = width * 4
   // Each row starts with its filter type, 0: the bytes as they are.
   const raw = new Uint8Array(height * (stride + 1))
-  for (let row = 0; row < height; row++) raw.set(rgba.subarray(row * stride, (row + 1) * stride), row * (stride + 1) + 1)
+  for (let row = 0; row < height; row++)
+    raw.set(rgba.subarray(row * stride, (row + 1) * stride), row * (stride + 1) + 1)
   const blocks = Math.max(1, Math.ceil(raw.length / storedBlock))
   const zlib = 2 + blocks * 5 + raw.length + 4
   const png = new Uint8Array(signature.length + (12 + 13) + (12 + zlib) + 12)

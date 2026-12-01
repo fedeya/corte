@@ -28,7 +28,9 @@ const assets = {
 // What the drive-in's speakers do to a film: no lows, no highs, a little grit, and the slap of the
 // sound off the screen and the trees.
 const speakers: ReadonlyArray<Audio.Filter> = [
-  { kind: "highpass", frequency: 320 }, { kind: "lowpass", frequency: 3800 }, { kind: "drive", amount: 0.25 },
+  { kind: "highpass", frequency: 320 },
+  { kind: "lowpass", frequency: 3800 },
+  { kind: "drive", amount: 0.25 },
   { kind: "echo", delay: 0.21, decay: 0.28 },
 ]
 
@@ -38,28 +40,41 @@ const audio = Effect.sync(() => {
   return {
     clips: [
       { source: { kind: "wav", bytes: score() }, role: "music", gain: 0.8 } as const,
-      ...reels.filter((reel) => reel.heard !== "muted").map((reel) => ({
-        source: { kind: "wav", bytes: film } as const,
-        role: "music" as const,
-        startFrame: reel.at,
-        trimStartInFrames: reel.from,
-        durationInFrames: reel.frames,
-        gain: reel.heard === "speakers" ? 0.9 : 0.8,
-        ...(reel.heard === "speakers" ? { filters: speakers } : {}),
-      })),
+      ...reels
+        .filter((reel) => reel.heard !== "muted")
+        .map((reel) => ({
+          source: { kind: "wav", bytes: film } as const,
+          role: "music" as const,
+          startFrame: reel.at,
+          trimStartInFrames: reel.from,
+          durationInFrames: reel.frames,
+          gain: reel.heard === "speakers" ? 0.9 : 0.8,
+          ...(reel.heard === "speakers" ? { filters: speakers } : {}),
+        })),
       ...sounds,
     ],
   }
 })
 
-const drawn: Readonly<Record<PartName, Part>> = { dusk: Dusk, arrive: Arrive, night: Nightfall, projector: Projector, show: Show, inside: Inside, out: Out, finale: Finale, end: End }
+const drawn: Readonly<Record<PartName, Part>> = {
+  dusk: Dusk,
+  arrive: Arrive,
+  night: Nightfall,
+  projector: Projector,
+  show: Show,
+  inside: Inside,
+  out: Out,
+  finale: Finale,
+  end: End,
+}
 
 /** A part as a view: drawn at the shot's moment, with the composition's fonts. */
-const view = (name: PartName) => Video.view({
-  name,
-  reads: { time: Video.Time, fonts: Video.Fonts },
-  view: (h) => drawn[name](h, h.reads.time, { fonts: h.reads.fonts }),
-})
+const view = (name: PartName) =>
+  Video.view({
+    name,
+    reads: { time: Video.Time, fonts: Video.Fonts },
+    view: (h) => drawn[name](h, h.reads.time, { fonts: h.reads.fonts }),
+  })
 
 const shot = (name: PartName): Sequence.Shot<VideoUI.SceneTreeError> => ({
   name,

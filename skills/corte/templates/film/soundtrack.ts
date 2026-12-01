@@ -8,8 +8,10 @@ import film from "./Film.ts"
 
 const output = process.argv[2] ?? "soundtrack.wav"
 
-Effect.runPromise(Effect.gen(function* () {
-  const prepared = yield* Composition.prepare(film, undefined)
-  yield* Movie.soundtrack({ prepared, output })
-  console.log(`Wrote ${output}`)
-}).pipe(Effect.scoped, Effect.provide([Speech.layer(), Pixels.Gpu.layer]), Effect.provide(BunServices.layer)))
+Effect.runPromise(
+  Effect.gen(function* () {
+    const prepared = yield* Composition.prepare(film, undefined)
+    yield* Movie.soundtrack({ prepared, output })
+    console.log(`Wrote ${output}`)
+  }).pipe(Effect.scoped, Effect.provide([Speech.layer(), Pixels.Gpu.layer]), Effect.provide(BunServices.layer)),
+)

@@ -1,6 +1,4 @@
-const arity: Readonly<Record<string, number>> = {
-  M: 2, L: 2, H: 1, V: 1, C: 6, S: 4, Q: 4, T: 2, A: 7, Z: 0,
-}
+const arity: Readonly<Record<string, number>> = { M: 2, L: 2, H: 1, V: 1, C: 6, S: 4, Q: 4, T: 2, A: 7, Z: 0 }
 
 /** Reads SVG path data, including implicit segments and adjacent arc flags. */
 export const scan = (data: string, visit?: (command: string, values: ReadonlyArray<number>) => void): boolean => {

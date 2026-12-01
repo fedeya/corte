@@ -13,30 +13,49 @@ const narrator = (text: string, options: { readonly startFrame: number; readonly
 const sine = (cycles: number) => Math.sin(2 * Math.PI * cycles)
 
 /** A projector running: the shutter's clatter, eighteen times a second, over the motor's hum. */
-const projector = (seconds: number, options: Sound.Options = {}): Clip => Sound.custom(seconds, (age, noise) => {
-  const shutter = (age * 18) % 1
-  const clatter = noise() * 0.5 * Math.exp(-shutter * 40) + noise() * 0.06
-  return (clatter + sine(age * 50) * 0.05) * Math.min(1, age * 8) * Math.min(1, (seconds - age) * 8)
-}, { seed: 5, ...options })
+const projector = (seconds: number, options: Sound.Options = {}): Clip =>
+  Sound.custom(
+    seconds,
+    (age, noise) => {
+      const shutter = (age * 18) % 1
+      const clatter = noise() * 0.5 * Math.exp(-shutter * 40) + noise() * 0.06
+      return (clatter + sine(age * 50) * 0.05) * Math.min(1, age * 8) * Math.min(1, (seconds - age) * 8)
+    },
+    { seed: 5, ...options },
+  )
 
 /** A jammed gate: the film stutters, grinds and screeches as it tears. */
-const grind = (options: Sound.Options): Clip => Sound.custom(1.4, (age, noise) => {
-  const stutter = Math.sign(sine(age * (22 - 10 * age))) * 0.5 + 0.5
-  return (noise() * 0.45 * stutter + sine(age * (900 - 500 * age)) * 0.12 * stutter) * Math.min(1, (1.4 - age) * 3)
-}, { seed: 9, ...options })
+const grind = (options: Sound.Options): Clip =>
+  Sound.custom(
+    1.4,
+    (age, noise) => {
+      const stutter = Math.sign(sine(age * (22 - 10 * age))) * 0.5 + 0.5
+      return (noise() * 0.45 * stutter + sine(age * (900 - 500 * age)) * 0.12 * stutter) * Math.min(1, (1.4 - age) * 3)
+    },
+    { seed: 9, ...options },
+  )
 
 /** Film burning: a hiss that swells and crackles. */
-const burn = (options: Sound.Options): Clip => Sound.custom(1.1, (age, noise) => {
-  const crackle = noise() > 0.97 ? noise() * 0.8 : 0
-  return (noise() * 0.18 * Math.min(1, age * 3) + crackle) * Math.min(1, (1.1 - age) * 4)
-}, { seed: 13, ...options })
+const burn = (options: Sound.Options): Clip =>
+  Sound.custom(
+    1.1,
+    (age, noise) => {
+      const crackle = noise() > 0.97 ? noise() * 0.8 : 0
+      return (noise() * 0.18 * Math.min(1, age * 3) + crackle) * Math.min(1, (1.1 - age) * 4)
+    },
+    { seed: 13, ...options },
+  )
 
 /** A record's surface: hiss with dust popping in it. */
-const crackle = (seconds: number, options: Sound.Options = {}): Clip => Sound.custom(seconds, (_age, noise) =>
-  noise() * 0.025 + (noise() > 0.996 ? noise() * 0.5 : 0), { seed: 17, ...options })
+const crackle = (seconds: number, options: Sound.Options = {}): Clip =>
+  Sound.custom(seconds, (_age, noise) => noise() * 0.025 + (noise() > 0.996 ? noise() * 0.5 : 0), {
+    seed: 17,
+    ...options,
+  })
 
 /** No signal: white noise, loud. */
-const hiss = (seconds: number, options: Sound.Options): Clip => Sound.custom(seconds, (age, noise) => noise() * 0.28 * Math.min(1, (seconds - age) * 20), { seed: 21, ...options })
+const hiss = (seconds: number, options: Sound.Options): Clip =>
+  Sound.custom(seconds, (age, noise) => noise() * 0.28 * Math.min(1, (seconds - age) * 20), { seed: 21, ...options })
 
 /** A pure tone, as under the color bars. */
 const tone = (seconds: number, hertz: number, options: Sound.Options): Clip =>
@@ -64,8 +83,14 @@ export const clips: Readonly<Record<Era, ReadonlyArray<Clip>>> = {
     projector(5, { startFrame: 150, gain: 0.5 }),
     narrator("Played back, a bus had turned into a hearse.", { startFrame: 156, id: "hearse" }),
     Speech.say("Magnifique !", {
-      startFrame: 230, id: "magnifique", model: "supertonic-3", voice: "M2", language: "fr",
-      caption: "Magnificent!", speaker: "MÉLIÈS", filters: Audio.radio,
+      startFrame: 230,
+      id: "magnifique",
+      model: "supertonic-3",
+      voice: "M2",
+      language: "fr",
+      caption: "Magnificent!",
+      speaker: "MÉLIÈS",
+      filters: Audio.radio,
     }),
     narrator("He had found the cut.", { startFrame: 256, id: "cut" }),
     Sound.snip({ startFrame: 274 }),
@@ -85,7 +110,12 @@ export const clips: Readonly<Record<Era, ReadonlyArray<Clip>>> = {
     narrator("In 1927, pictures learned to talk.", { startFrame: 6, id: "talk" }),
     Sound.pop({ startFrame: 96, gain: 0.5 }),
     Speech.say("Is this thing on?", {
-      startFrame: 100, id: "film", model: "supertonic-3", voice: "M3", speaker: "THE FILM", filters: Audio.radio,
+      startFrame: 100,
+      id: "film",
+      model: "supertonic-3",
+      voice: "M3",
+      speaker: "THE FILM",
+      filters: Audio.radio,
     }),
   ],
   color: [
@@ -105,13 +135,16 @@ export const clips: Readonly<Record<Era, ReadonlyArray<Clip>>> = {
     Sound.zap({ startFrame: 90, gain: 0.4 }),
     Sound.kaching({ startFrame: 104, gain: 0.6 }),
     Speech.say("Player one. Ready!", {
-      startFrame: 118, id: "arcade", model: "kitten-nano", voice: "Kiki", speaker: "ARCADE", filters: Audio.megaphone,
+      startFrame: 118,
+      id: "arcade",
+      model: "kitten-nano",
+      voice: "Kiki",
+      speaker: "ARCADE",
+      filters: Audio.megaphone,
     }),
     Sound.zap({ startFrame: 135, gain: 0.4 }),
   ],
-  demo: [
-    narrator("Then kids in their bedrooms bent pixels with math.", { startFrame: 8, id: "math" }),
-  ],
+  demo: [narrator("Then kids in their bedrooms bent pixels with math.", { startFrame: 8, id: "math" })],
   triangles: [
     narrator("By 1995, whole films were made of triangles.", { startFrame: 8, id: "triangles" }),
     Sound.pop({ startFrame: 60, gain: 0.8 }),
@@ -127,7 +160,15 @@ export const clips: Readonly<Record<Era, ReadonlyArray<Clip>>> = {
     narrator("And in Spanish, a cut is called...", { startFrame: 243, id: "called" }),
   ],
   corte: [
-    Speech.say("¡Corte!", { startFrame: 0, id: "corte", model: "supertonic-3", voice: "M1", language: "es", filters: Audio.hall, gain: 1.3 }),
+    Speech.say("¡Corte!", {
+      startFrame: 0,
+      id: "corte",
+      model: "supertonic-3",
+      voice: "M1",
+      language: "es",
+      filters: Audio.hall,
+      gain: 1.3,
+    }),
     ...[0, 1, 2, 3].map((index) => Sound.chop({ startFrame: 7 + index * 4, gain: 0.6 })),
     Sound.impact({ startFrame: 23, gain: 1.2 }),
     Sound.click({ startFrame: 168 }),
@@ -135,4 +176,3 @@ export const clips: Readonly<Record<Era, ReadonlyArray<Clip>>> = {
     Sound.powerDown({ startFrame: 262, gain: 0.5 }),
   ],
 }
-

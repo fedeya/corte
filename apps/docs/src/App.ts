@@ -6,10 +6,7 @@ import { Landing } from "./pages/Landing.ts"
 import { ReferencePage } from "./pages/ReferencePage.ts"
 import { SiteRoute } from "./routes.ts"
 
-export const AppMessage = UiSchema.TaggedEnum({
-  ChangedRoute: { route: SiteRoute },
-  ClickedHome: {},
-})
+export const AppMessage = UiSchema.TaggedEnum({ ChangedRoute: { route: SiteRoute }, ClickedHome: {} })
 
 const home = SiteRoute.print(SiteRoute.Home())
 const docs = SiteRoute.print(SiteRoute.Guide({ params: { slug: "getting-started" } }))
@@ -33,7 +30,10 @@ export const App = Html.component({
   head: () => [
     Head.titleTemplate((title) => `${title} · corte`),
     HtmlHead.lang("en"),
-    HtmlHead.meta({ name: "description", content: "corte: TypeScript in. MP4 out. Compose video with Effect UI and render it natively." }),
+    HtmlHead.meta({
+      name: "description",
+      content: "corte: TypeScript in. MP4 out. Compose video with Effect UI and render it natively.",
+    }),
   ],
   view: (h, { route }) => {
     const section = route._tag
@@ -41,28 +41,39 @@ export const App = Html.component({
       h.header.class("topbar").children(
         h.a.class("brand").attr("href", home).children("corte", h.span.class("dot").children(".")),
         h.nav.class("links").children(
-          h.a.class(section === "Guide" ? "active" : "").attr("href", docs).children("Docs"),
-          h.a.class(section === "Reference" ? "active" : "").attr("href", api).children("API"),
+          h.a
+            .class(section === "Guide" ? "active" : "")
+            .attr("href", docs)
+            .children("Docs"),
+          h.a
+            .class(section === "Reference" ? "active" : "")
+            .attr("href", api)
+            .children("API"),
         ),
       ),
       h.main.children(
         SiteRoute.match(route, {
           Home: (route) => Landing(h, { key: SiteRoute.printPath(route) }),
           Guide: (route) => GuidePage(h, { key: SiteRoute.printPath(route), props: { slug: route.params.slug } }),
-          Reference: (route) => ReferencePage(h, { key: SiteRoute.printPath(route), props: { module: route.params.module } }),
+          Reference: (route) =>
+            ReferencePage(h, { key: SiteRoute.printPath(route), props: { module: route.params.module } }),
           NotFound: () =>
-            h.section.class("lost").children(
-              h.p.class("eyebrow").children("404"),
-              h.h1.children("¡Corten!"),
-              h.p.children("This frame didn't make the final cut."),
-              h.button.class("button primary").on("click", AppMessage.ClickedHome()).children("Back to the top"),
-            ),
+            h.section
+              .class("lost")
+              .children(
+                h.p.class("eyebrow").children("404"),
+                h.h1.children("¡Corten!"),
+                h.p.children("This frame didn't make the final cut."),
+                h.button.class("button primary").on("click", AppMessage.ClickedHome()).children("Back to the top"),
+              ),
         }),
       ),
-      h.footer.class("footer").children(
-        h.p.children("corte · TypeScript in. MP4 out."),
-        h.p.children("This site is an Effect UI app. The trailer on it was rendered with corte."),
-      ),
+      h.footer
+        .class("footer")
+        .children(
+          h.p.children("corte · TypeScript in. MP4 out."),
+          h.p.children("This site is an Effect UI app. The trailer on it was rendered with corte."),
+        ),
     )
   },
 })

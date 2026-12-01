@@ -37,16 +37,22 @@ const assets = {
     moon: file("moon.jpg"),
     valley: file("valley.jpg"),
   },
-  videos: {
-    gallop: file("gallop.mp4"),
-  },
+  videos: { gallop: file("gallop.mp4") },
   sources: [Stage, Snow, Tunnel, Burn],
 }
 
 const parts: Readonly<Record<Era, Part>> = {
-  horse: Horse, jam: Jam, moon: Moon,
-  talkie: Talkie, color: Color, tv: Tv, pixels: PixelEra, demo: Demo,
-  triangles: Triangles, now: Now, corte: Corte,
+  horse: Horse,
+  jam: Jam,
+  moon: Moon,
+  talkie: Talkie,
+  color: Color,
+  tv: Tv,
+  pixels: PixelEra,
+  demo: Demo,
+  triangles: Triangles,
+  now: Now,
+  corte: Corte,
 }
 
 /**
@@ -58,19 +64,25 @@ const context = (fonts: Video.Fonts, here: Era, era: Era): Ctx => ({
   film: (h, frame) => {
     const { era: then, local } = eraAt(frame)
     if (then === here || then === era) return h.group()
-    const at = { key: `${frame}`, from: startOf(then) - startOf(era), durationInFrames: lengthOf(eras.findIndex(({ name }) => name === then)), frame: local }
+    const at = {
+      key: `${frame}`,
+      from: startOf(then) - startOf(era),
+      durationInFrames: lengthOf(eras.findIndex(({ name }) => name === then)),
+      frame: local,
+    }
     return Video.at(h, at, (now) => parts[then](h, now, context(fonts, here, then)))
   },
 })
 
 /** An era as a view: its part at the shot's moment, with the composition's fonts. */
-const view = (era: Era) => Video.view({
-  name: era,
-  reads: { time: Video.Time, fonts: Video.Fonts },
-  view: (h) => parts[era](h, h.reads.time, context(h.reads.fonts, era, era)),
-})
+const view = (era: Era) =>
+  Video.view({
+    name: era,
+    reads: { time: Video.Time, fonts: Video.Fonts },
+    view: (h) => parts[era](h, h.reads.time, context(h.reads.fonts, era, era)),
+  })
 
-const shot = (era: typeof eras[number], index: number): Sequence.Shot<VideoUI.SceneTreeError> => ({
+const shot = (era: (typeof eras)[number], index: number): Sequence.Shot<VideoUI.SceneTreeError> => ({
   name: era.name,
   durationInFrames: lengthOf(index),
   ...("transition" in era ? { transition: era.transition } : {}),
@@ -88,18 +100,84 @@ interface Look {
   readonly letterSpacing?: number
 }
 
-const intertitle: Look = { family: "FellItalic", fontSize: 48, fill: "#F4EAD5", speaker: "#E3B95F", box: { fill: "#0B0806", opacity: 0.88, padding: { x: 28, y: 12 }, radius: 2, stroke: { color: "#F4EAD5", width: 2, opacity: 0.7 } } }
-const deco: Look = { family: "Deco", fontSize: 40, fill: "#E6C36A", speaker: "#FFFFFF", letterSpacing: 1, box: { fill: "#000000", opacity: 0.82, padding: { x: 26, y: 14 }, radius: 4, stroke: { color: "#E6C36A", width: 1.5, opacity: 0.8 } } }
-const modern: Look = { family: "Body", fontSize: 44, fill: "#FFFAED", speaker: "#DCFF47", box: { fill: "#0E0C16", opacity: 0.88, padding: { x: 24, y: 14 }, radius: 16 } }
+const intertitle: Look = {
+  family: "FellItalic",
+  fontSize: 48,
+  fill: "#F4EAD5",
+  speaker: "#E3B95F",
+  box: {
+    fill: "#0B0806",
+    opacity: 0.88,
+    padding: { x: 28, y: 12 },
+    radius: 2,
+    stroke: { color: "#F4EAD5", width: 2, opacity: 0.7 },
+  },
+}
+const deco: Look = {
+  family: "Deco",
+  fontSize: 40,
+  fill: "#E6C36A",
+  speaker: "#FFFFFF",
+  letterSpacing: 1,
+  box: {
+    fill: "#000000",
+    opacity: 0.82,
+    padding: { x: 26, y: 14 },
+    radius: 4,
+    stroke: { color: "#E6C36A", width: 1.5, opacity: 0.8 },
+  },
+}
+const modern: Look = {
+  family: "Body",
+  fontSize: 44,
+  fill: "#FFFAED",
+  speaker: "#DCFF47",
+  box: { fill: "#0E0C16", opacity: 0.88, padding: { x: 24, y: 14 }, radius: 16 },
+}
 
 const looks: Readonly<Record<Era, Look>> = {
-  horse: intertitle, jam: intertitle, moon: intertitle,
-  talkie: deco, color: deco,
-  tv: { family: "Space", fontSize: 34, fill: "#FFFFFF", speaker: "#9DB8E0", letterSpacing: 1, box: { fill: "#000000", opacity: 0.75, padding: { x: 24, y: 14 } } },
-  pixels: { family: "Pixel", fontSize: 28, fill: "#FFFFFF", speaker: "#FFD23F", box: { fill: "#000000", padding: { x: 20, y: 16 } } },
-  demo: { family: "Term", fontSize: 58, fill: "#7CFF6B", speaker: "#FFE66D", box: { fill: "#000000", opacity: 0.85, padding: { x: 22, y: 6 } } },
-  triangles: { family: "Mono", fontSize: 34, fill: "#FFFFFF", speaker: "#DCFF47", box: { fill: "#0B0B1A", opacity: 0.85, padding: { x: 22, y: 12 }, radius: 4, stroke: { color: "#FFFFFF", width: 2, opacity: 0.6 } } },
-  now: modern, corte: modern,
+  horse: intertitle,
+  jam: intertitle,
+  moon: intertitle,
+  talkie: deco,
+  color: deco,
+  tv: {
+    family: "Space",
+    fontSize: 34,
+    fill: "#FFFFFF",
+    speaker: "#9DB8E0",
+    letterSpacing: 1,
+    box: { fill: "#000000", opacity: 0.75, padding: { x: 24, y: 14 } },
+  },
+  pixels: {
+    family: "Pixel",
+    fontSize: 28,
+    fill: "#FFFFFF",
+    speaker: "#FFD23F",
+    box: { fill: "#000000", padding: { x: 20, y: 16 } },
+  },
+  demo: {
+    family: "Term",
+    fontSize: 58,
+    fill: "#7CFF6B",
+    speaker: "#FFE66D",
+    box: { fill: "#000000", opacity: 0.85, padding: { x: 22, y: 6 } },
+  },
+  triangles: {
+    family: "Mono",
+    fontSize: 34,
+    fill: "#FFFFFF",
+    speaker: "#DCFF47",
+    box: {
+      fill: "#0B0B1A",
+      opacity: 0.85,
+      padding: { x: 22, y: 12 },
+      radius: 4,
+      stroke: { color: "#FFFFFF", width: 2, opacity: 0.6 },
+    },
+  },
+  now: modern,
+  corte: modern,
 }
 
 /** A subtitle, in the look of the era it's said in: it rises in, and fades out. */
@@ -110,22 +188,29 @@ const Caption = Video.view({
   view: (h, { caption }) => {
     const look = looks[eraAt(h.reads.time.frame).era]
     const rise = Math.min(1, caption.age / 6)
-    return h.group.translateBy({ x: 0, y: 14 * (1 - rise) }).opacity(Math.min(rise, caption.remaining / 4)).children(
-      h.label.geometry({ x: width / 2, y: 1014 })
-        .style({
-          fontSize: look.fontSize,
-          fill: look.fill,
-          family: look.family,
-          anchor: "middle",
-          baseline: "last",
-          maxWidth: 1500,
-          box: look.box,
-          ...(look.letterSpacing === undefined ? {} : { letterSpacing: look.letterSpacing }),
-        }).children(
-        ...(caption.speaker === undefined ? [] : [h.span.style({ fill: look.speaker }).children(`${caption.speaker}  `)]),
-        caption.text,
-      ),
-    )
+    return h.group
+      .translateBy({ x: 0, y: 14 * (1 - rise) })
+      .opacity(Math.min(rise, caption.remaining / 4))
+      .children(
+        h.label
+          .geometry({ x: width / 2, y: 1014 })
+          .style({
+            fontSize: look.fontSize,
+            fill: look.fill,
+            family: look.family,
+            anchor: "middle",
+            baseline: "last",
+            maxWidth: 1500,
+            box: look.box,
+            ...(look.letterSpacing === undefined ? {} : { letterSpacing: look.letterSpacing }),
+          })
+          .children(
+            ...(caption.speaker === undefined
+              ? []
+              : [h.span.style({ fill: look.speaker }).children(`${caption.speaker}  `)]),
+            caption.text,
+          ),
+      )
   },
 })
 
@@ -133,6 +218,9 @@ export default Sequence.make({
   format: { width, height, fps },
   assets,
   scenes: [shot(eras[0], 0), ...eras.slice(1).map((era, index) => shot(era, index + 1))],
-  audio: Effect.sync(() => ({ duckMusic: true, clips: [{ source: { kind: "wav", bytes: score() }, role: "music", gain: 0.6 }] })),
+  audio: Effect.sync(() => ({
+    duckMusic: true,
+    clips: [{ source: { kind: "wav", bytes: score() }, role: "music", gain: 0.6 }],
+  })),
   captions: { lingerFrames: 6, draw: VideoUI.overlay(Caption, (caption) => ({ caption })) },
 })

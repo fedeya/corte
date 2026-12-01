@@ -48,11 +48,10 @@ export interface Model extends Download {
    */
   readonly takes?: number
   /** Says the takes, in order, with the model's files in `directory`. */
-  readonly speak: (directory: string, takes: ReadonlyArray<Take>) => Effect.Effect<
-    ReadonlyArray<Uint8Array>,
-    SpeechError,
-    FileSystem.FileSystem | Path.Path | Scope.Scope
-  >
+  readonly speak: (
+    directory: string,
+    takes: ReadonlyArray<Take>,
+  ) => Effect.Effect<ReadonlyArray<Uint8Array>, SpeechError, FileSystem.FileSystem | Path.Path | Scope.Scope>
 }
 
 export const failed = (message: string) => (cause: unknown) => new SpeechError({ message, cause })
@@ -61,10 +60,11 @@ export const failed = (message: string) => (cause: unknown) => new SpeechError({
 export const size = (model: Download) => model.files.reduce((total, file) => total + file.size, 0)
 
 /** Where a model lives in corte's cache: one directory per model and commit. */
-export const directory = (model: Download) => Effect.gen(function* () {
-  const path = yield* Path.Path
-  return path.join(yield* Cache.directory, "models", `${model.name}-${model.revision.slice(0, 7)}`)
-})
+export const directory = (model: Download) =>
+  Effect.gen(function* () {
+    const path = yield* Path.Path
+    return path.join(yield* Cache.directory, "models", `${model.name}-${model.revision.slice(0, 7)}`)
+  })
 
 /**
  * Downloads a model into corte's cache, checking every file against its SHA-256. Files already
@@ -73,26 +73,34 @@ export const directory = (model: Download) => Effect.gen(function* () {
 export const install = Effect.fn("Speech.install")(function* (model: Download) {
   const path = yield* Path.Path
   const root = yield* directory(model)
-  yield* Effect.forEach(model.files, (file) => Cache.download({
-    url: `https://huggingface.co/${model.repository}/resolve/${model.revision}/${file.path}`,
-    file: path.join(root, file.path),
-    size: file.size,
-    sha256: file.sha256,
-  }), { discard: true })
+  yield* Effect.forEach(
+    model.files,
+    (file) =>
+      Cache.download({
+        url: `https://huggingface.co/${model.repository}/resolve/${model.revision}/${file.path}`,
+        file: path.join(root, file.path),
+        size: file.size,
+        sha256: file.sha256,
+      }),
+    { discard: true },
+  )
   return root
 })
 
 /** Whether every file of a model is in the cache, at its size. */
-export const installed = (model: Download) => Effect.gen(function* () {
-  const fs = yield* FileSystem.FileSystem
-  const path = yield* Path.Path
-  const root = yield* directory(model)
-  const present = yield* Effect.forEach(model.files, (file) => fs.stat(path.join(root, file.path)).pipe(
-    Effect.map((info) => Number(info.size) === file.size),
-    Effect.orElseSucceed(() => false),
-  ))
-  return present.every(Boolean)
-})
+export const installed = (model: Download) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    const path = yield* Path.Path
+    const root = yield* directory(model)
+    const present = yield* Effect.forEach(model.files, (file) =>
+      fs.stat(path.join(root, file.path)).pipe(
+        Effect.map((info) => Number(info.size) === file.size),
+        Effect.orElseSucceed(() => false),
+      ),
+    )
+    return present.every(Boolean)
+  })
 
 export type Ort = typeof import("onnxruntime-node")
 export type Tensor = InstanceType<Ort["Tensor"]>
@@ -105,10 +113,11 @@ export const runtime = Effect.tryPromise({
 })
 
 /** An ONNX session for the scope that says the lines. */
-export const session = (ort: Ort, file: string) => Effect.acquireRelease(
-  Effect.tryPromise({ try: () => ort.InferenceSession.create(file), catch: failed(`Cannot load ${file}`) }),
-  (loaded) => Effect.promise(() => loaded.release()),
-)
+export const session = (ort: Ort, file: string) =>
+  Effect.acquireRelease(
+    Effect.tryPromise({ try: () => ort.InferenceSession.create(file), catch: failed(`Cannot load ${file}`) }),
+    (loaded) => Effect.promise(() => loaded.release()),
+  )
 
 /** Runs a session and takes one float output. */
 export const run = (title: string, session: Session, feeds: Record<string, Tensor>, output: string) =>
@@ -133,7 +142,11 @@ export const floats = (bytes: Uint8Array) => {
 /** Long text is said a few sentences at a time: parts of at most `limit` characters where sentences allow. */
 export const chunks = (text: string, limit: number): ReadonlyArray<string> => {
   const result: Array<string> = []
-  for (const paragraph of text.trim().split(/\n\s*\n+/).map((part) => part.trim()).filter((part) => part !== "")) {
+  for (const paragraph of text
+    .trim()
+    .split(/\n\s*\n+/)
+    .map((part) => part.trim())
+    .filter((part) => part !== "")) {
     let current = ""
     for (const sentence of paragraph.split(/(?<=[.!?])\s+/)) {
       if (current.length + sentence.length + 1 <= limit) current += (current === "" ? "" : " ") + sentence
@@ -150,7 +163,9 @@ export const chunks = (text: string, limit: number): ReadonlyArray<string> => {
 /** The parts of a line one after another, `breath` seconds apart. */
 export const join = (parts: ReadonlyArray<Float32Array>, sampleRate: number, breath: number) => {
   const gap = Math.floor(breath * sampleRate)
-  const joined = new Float32Array(parts.reduce((total, part) => total + part.length, 0) + gap * Math.max(0, parts.length - 1))
+  const joined = new Float32Array(
+    parts.reduce((total, part) => total + part.length, 0) + gap * Math.max(0, parts.length - 1),
+  )
   let offset = 0
   for (const part of parts) {
     joined.set(part, offset)

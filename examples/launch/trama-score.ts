@@ -11,13 +11,18 @@ const sampleRate = 48_000
 const beat = 0.5
 const sixteenth = beat / 4
 const bar = beat * 4
-const samples = Math.round(video.durationInFrames * sampleRate / fps)
+const samples = Math.round((video.durationInFrames * sampleRate) / fps)
 const sine = (cycles: number) => Math.sin(2 * Math.PI * cycles)
 // Squares and pulses with their corners rounded a little, so they buzz without hissing.
 const square = (cycles: number) => Math.tanh(5 * sine(cycles))
 const pulse = (cycles: number) => Math.tanh(5 * (sine(cycles) - 0.7))
 const hertz = (note: number) => 440 * 2 ** ((note - 69) / 12)
-const chords = [[57, 60, 64], [53, 57, 60], [48, 52, 55], [55, 59, 62]]
+const chords = [
+  [57, 60, 64],
+  [53, 57, 60],
+  [48, 52, 55],
+  [55, 59, 62],
+]
 // The arpeggio climbs each chord over two octaves, a sixteenth a note.
 const climb = [0, 1, 2, 3, 4, 5, 4, 3, 0, 1, 2, 3, 4, 5, 4, 3]
 
@@ -42,9 +47,10 @@ const song = (at: number) => {
   const drums = at >= mosaic && at < fade
   const kick = drums ? 0.6 * sine(50 * onBeat + 5 * (1 - Math.exp(-28 * onBeat))) * Math.exp(-10 * onBeat) : 0
   const backbeat = Math.floor(at / beat) % 2 === 1
-  const snare = drums && backbeat
-    ? (noise() * 0.24 + 0.1 * sine(190 * onBeat)) * Math.exp(-18 * onBeat) * Math.min(1, onBeat * 900)
-    : 0
+  const snare =
+    drums && backbeat
+      ? (noise() * 0.24 + 0.1 * sine(190 * onBeat)) * Math.exp(-18 * onBeat) * Math.min(1, onBeat * 900)
+      : 0
   const onEighth = at % (beat / 2)
   const hat = drums ? noise() * 0.05 * Math.exp(-70 * onEighth) : 0
   const root = (chord[0] ?? 57) - 24
@@ -66,9 +72,19 @@ export const score = () => {
     const seconds = index / sampleRate
     if (seconds >= end) break
     // The mosaic holds each sample for up to 24, the way it holds each pixel for 32.
-    const hold = seconds >= mosaic && seconds < oneBit
-      ? Math.round(Animation.interpolate(seconds, [[mosaic, 1], [mosaic + 1.6, 24]], "easeInOut"))
-      : 1
+    const hold =
+      seconds >= mosaic && seconds < oneBit
+        ? Math.round(
+            Animation.interpolate(
+              seconds,
+              [
+                [mosaic, 1],
+                [mosaic + 1.6, 24],
+              ],
+              "easeInOut",
+            ),
+          )
+        : 1
     const [left, right] = song((index - (index % hold)) / sampleRate)
     const level = seconds < fade ? 1 : Math.max(0, 1 - (seconds - fade) / (end - fade))
     write(index, Math.tanh(left * level) * 26_000, Math.tanh(right * level) * 26_000)

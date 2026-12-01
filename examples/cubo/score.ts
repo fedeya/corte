@@ -7,7 +7,7 @@ import { bar, fps, type PartName, startOf, total } from "./timeline.ts"
 // back. 120 beats a minute, so a beat is half a second and a bar of the picture is a bar here.
 
 const rate = 48_000
-const length = Math.ceil(total / fps * rate)
+const length = Math.ceil((total / fps) * rate)
 const tau = 2 * Math.PI
 const hz = (note: number) => 440 * 2 ** ((note - 69) / 12)
 
@@ -30,8 +30,8 @@ type Sample = (age: number) => number
 const add = (into: Bus, at: number, duration: number, pan: number, sample: Sample) => {
   const first = Math.max(0, Math.round(at * rate))
   const last = Math.min(length, Math.round((at + duration) * rate))
-  const left = Math.cos((pan + 1) * Math.PI / 4)
-  const right = Math.sin((pan + 1) * Math.PI / 4)
+  const left = Math.cos(((pan + 1) * Math.PI) / 4)
+  const right = Math.sin(((pan + 1) * Math.PI) / 4)
   for (let index = first; index < last; index++) {
     const value = sample((index - first) / rate)
     into.left[index] = (into.left[index] ?? 0) + value * left
@@ -53,12 +53,18 @@ const envelope = (age: number, attack: number, held: number, release: number) =>
 
 // Instruments: each takes a frequency, how long the note is held, and how loud.
 
-type Instrument = (frequency: number, held: number, velocity: number) => { readonly duration: number; readonly sample: Sample }
+type Instrument = (
+  frequency: number,
+  held: number,
+  velocity: number,
+) => { readonly duration: number; readonly sample: Sample }
 
-const chip = (duty: number): Instrument => (frequency, held, velocity) => ({
-  duration: held + 0.08,
-  sample: (age) => ((age * frequency) % 1 < duty ? 1 : -1) * envelope(age, 0.003, held, 0.03) * velocity * 0.07,
-})
+const chip =
+  (duty: number): Instrument =>
+  (frequency, held, velocity) => ({
+    duration: held + 0.08,
+    sample: (age) => ((age * frequency) % 1 < duty ? 1 : -1) * envelope(age, 0.003, held, 0.03) * velocity * 0.07,
+  })
 
 const triangle: Instrument = (frequency, held, velocity) => ({
   duration: held + 0.05,
@@ -67,21 +73,29 @@ const triangle: Instrument = (frequency, held, velocity) => ({
 
 const marimba: Instrument = (frequency, _held, velocity) => ({
   duration: 1,
-  sample: (age) => (Math.sin(tau * frequency * age) + 0.25 * Math.sin(tau * frequency * 4 * age) * Math.exp(-age * 30))
-    * Math.exp(-age * 5) * Math.min(1, age * 1500) * velocity * 0.2,
+  sample: (age) =>
+    (Math.sin(tau * frequency * age) + 0.25 * Math.sin(tau * frequency * 4 * age) * Math.exp(-age * 30)) *
+    Math.exp(-age * 5) *
+    Math.min(1, age * 1500) *
+    velocity *
+    0.2,
 })
 
 const glockenspiel: Instrument = (frequency, _held, velocity) => ({
   duration: 1.8,
-  sample: (age) => (Math.sin(tau * frequency * age) + 0.35 * Math.sin(tau * frequency * 2.76 * age) * Math.exp(-age * 8))
-    * Math.exp(-age * 2.4) * Math.min(1, age * 2000) * velocity * 0.12,
+  sample: (age) =>
+    (Math.sin(tau * frequency * age) + 0.35 * Math.sin(tau * frequency * 2.76 * age) * Math.exp(-age * 8)) *
+    Math.exp(-age * 2.4) *
+    Math.min(1, age * 2000) *
+    velocity *
+    0.12,
 })
 
 const pizzicato: Instrument = (frequency, _held, velocity) => ({
   duration: 0.5,
   sample: (age) => {
     let value = 0
-    for (let n = 1; n <= 5; n++) value += Math.sin(tau * frequency * n * age) / n * Math.exp(-age * (6 + n * 4))
+    for (let n = 1; n <= 5; n++) value += (Math.sin(tau * frequency * n * age) / n) * Math.exp(-age * (6 + n * 4))
     return value * Math.min(1, age * 800) * velocity * 0.32
   },
 })
@@ -89,21 +103,24 @@ const pizzicato: Instrument = (frequency, _held, velocity) => ({
 const saw = (phase: number) => 2 * (phase - Math.floor(phase + 0.5))
 
 /** Detuned saws, filtered soft by a one-pole low pass that `brightness` opens. */
-const swarm = (voices: number, detune: number, brightness: number, attack: number, gain: number): Instrument => (frequency, held, velocity) => {
-  let low = 0
-  const cutoff = 1 - Math.exp(-tau * Math.min(9000, frequency * brightness) / rate)
-  const spreads = Array.from({ length: voices }, (_, voice) => 1 + detune * (voice / Math.max(1, voices - 1) - 0.5))
-  const phases = spreads.map((_, voice) => voice * 0.37)
-  return {
-    duration: held + 0.4,
-    sample: (age) => {
-      let raw = 0
-      for (let voice = 0; voice < voices; voice++) raw += saw((phases[voice] ?? 0) + frequency * (spreads[voice] ?? 1) * age)
-      low += (raw / voices - low) * cutoff
-      return low * envelope(age, attack, held, 0.18) * velocity * gain
-    },
+const swarm =
+  (voices: number, detune: number, brightness: number, attack: number, gain: number): Instrument =>
+  (frequency, held, velocity) => {
+    let low = 0
+    const cutoff = 1 - Math.exp((-tau * Math.min(9000, frequency * brightness)) / rate)
+    const spreads = Array.from({ length: voices }, (_, voice) => 1 + detune * (voice / Math.max(1, voices - 1) - 0.5))
+    const phases = spreads.map((_, voice) => voice * 0.37)
+    return {
+      duration: held + 0.4,
+      sample: (age) => {
+        let raw = 0
+        for (let voice = 0; voice < voices; voice++)
+          raw += saw((phases[voice] ?? 0) + frequency * (spreads[voice] ?? 1) * age)
+        low += (raw / voices - low) * cutoff
+        return low * envelope(age, attack, held, 0.18) * velocity * gain
+      },
+    }
   }
-}
 const pad = swarm(5, 0.012, 3, 0.35, 0.16)
 const strings = swarm(6, 0.008, 5, 0.25, 0.14)
 const lead = swarm(7, 0.018, 9, 0.01, 0.16)
@@ -116,7 +133,10 @@ const piano: Instrument = (frequency, held, velocity) => ({
     let value = 0
     for (let k = 0; k < pianoPartials.length; k++) {
       const n = k + 1
-      value += (pianoPartials[k] ?? 0) * Math.exp(-age * (1.2 + n) * (frequency / 440) ** 0.25) * Math.sin(tau * frequency * n * Math.sqrt(1 + 0.0004 * n * n) * age)
+      value +=
+        (pianoPartials[k] ?? 0) *
+        Math.exp(-age * (1.2 + n) * (frequency / 440) ** 0.25) *
+        Math.sin(tau * frequency * n * Math.sqrt(1 + 0.0004 * n * n) * age)
     }
     return value * Math.min(1, age * 600) * (age < held ? 1 : Math.exp(-(age - held) * 10)) * velocity * 0.12
   },
@@ -134,12 +154,25 @@ const play = (into: Bus, instrument: Instrument, at: number, note: number, beats
 
 // Drums.
 
-const kick = (into: Bus, at: number, velocity = 1) => add(into, at, 0.45, 0, (age) =>
-  Math.sin(tau * (45 * age + 85 * (1 - Math.exp(-age * 28)) / 28)) * Math.exp(-age * 7) * velocity * 0.6)
+const kick = (into: Bus, at: number, velocity = 1) =>
+  add(
+    into,
+    at,
+    0.45,
+    0,
+    (age) => Math.sin(tau * (45 * age + (85 * (1 - Math.exp(-age * 28))) / 28)) * Math.exp(-age * 7) * velocity * 0.6,
+  )
 
 const snare = (into: Bus, at: number, seed: number, velocity = 1) => {
   const random = noise(seed)
-  add(into, at, 0.25, 0.05, (age) => (random() * 0.7 * Math.exp(-age * 18) + Math.sin(tau * 190 * age) * 0.4 * Math.exp(-age * 25)) * velocity * 0.32)
+  add(
+    into,
+    at,
+    0.25,
+    0.05,
+    (age) =>
+      (random() * 0.7 * Math.exp(-age * 18) + Math.sin(tau * 190 * age) * 0.4 * Math.exp(-age * 25)) * velocity * 0.32,
+  )
 }
 
 const hat = (into: Bus, at: number, seed: number, velocity = 1, open = false) => {
@@ -156,7 +189,7 @@ const hat = (into: Bus, at: number, seed: number, velocity = 1, open = false) =>
 const clap = (into: Bus, at: number, seed: number, velocity = 1) => {
   const random = noise(seed)
   add(into, at, 0.3, -0.15, (age) => {
-    const burst = age < 0.03 ? Math.max(0, Math.sin(age / 0.01 * Math.PI)) : Math.exp(-(age - 0.03) * 16)
+    const burst = age < 0.03 ? Math.max(0, Math.sin((age / 0.01) * Math.PI)) : Math.exp(-(age - 0.03) * 16)
     return random() * burst * velocity * 0.22
   })
 }
@@ -192,20 +225,49 @@ const chords: ReadonlyArray<{ readonly root: number; readonly notes: ReadonlyArr
   { root: 41, notes: [57, 60, 65] },
 ]
 const melody: ReadonlyArray<ReadonlyArray<readonly [number, number, number]>> = [
-  [[0, 76, 0.5], [0.5, 79, 0.5], [1, 84, 1], [2, 83, 0.5], [2.5, 79, 0.5], [3, 76, 1]],
-  [[0, 74, 0.5], [0.5, 79, 0.5], [1, 83, 1], [2, 81, 0.5], [2.5, 79, 0.5], [3, 74, 1]],
-  [[0, 76, 0.5], [0.5, 81, 0.5], [1, 84, 1], [2, 83, 0.5], [2.5, 81, 0.5], [3, 79, 0.5], [3.5, 76, 0.5]],
-  [[0, 77, 0.5], [0.5, 81, 0.5], [1, 84, 1.5], [2.5, 83, 0.5], [3, 79, 1]],
+  [
+    [0, 76, 0.5],
+    [0.5, 79, 0.5],
+    [1, 84, 1],
+    [2, 83, 0.5],
+    [2.5, 79, 0.5],
+    [3, 76, 1],
+  ],
+  [
+    [0, 74, 0.5],
+    [0.5, 79, 0.5],
+    [1, 83, 1],
+    [2, 81, 0.5],
+    [2.5, 79, 0.5],
+    [3, 74, 1],
+  ],
+  [
+    [0, 76, 0.5],
+    [0.5, 81, 0.5],
+    [1, 84, 1],
+    [2, 83, 0.5],
+    [2.5, 81, 0.5],
+    [3, 79, 0.5],
+    [3.5, 76, 0.5],
+  ],
+  [
+    [0, 77, 0.5],
+    [0.5, 81, 0.5],
+    [1, 84, 1.5],
+    [2.5, 83, 0.5],
+    [3, 79, 1],
+  ],
 ]
 /** The same tune in C minor: thirds, sixths and sevenths flattened. */
-const minor = (note: number) => [4, 9, 11].includes(((note % 12) + 12) % 12) ? note - 1 : note
+const minor = (note: number) => ([4, 9, 11].includes(((note % 12) + 12) % 12) ? note - 1 : note)
 
 const tuneStart = barOf("v1")
-const chordOf = (barIndex: number) => chords[((barIndex - tuneStart) % 4 + 4) % 4] ?? { root: 36, notes: [60, 64, 67] }
-const melodyOf = (barIndex: number) => melody[((barIndex - tuneStart) % 4 + 4) % 4] ?? []
+const chordOf = (barIndex: number) =>
+  chords[(((barIndex - tuneStart) % 4) + 4) % 4] ?? { root: 36, notes: [60, 64, 67] }
+const melodyOf = (barIndex: number) => melody[(((barIndex - tuneStart) % 4) + 4) % 4] ?? []
 
 /** How far the drop has been pushed up, in semitones: once for each "stop". */
-const keyAt = (barIndex: number) => barIndex >= barOf("stop") + 2 ? 2 : barIndex >= barOf("stop") ? 1 : 0
+const keyAt = (barIndex: number) => (barIndex >= barOf("stop") + 2 ? 2 : barIndex >= barOf("stop") ? 1 : 0)
 
 // The arrangement, bar by bar.
 
@@ -246,13 +308,29 @@ const arrange = (master: Bus, room: Bus) => {
     }
     const leadInstrument = inDrop ? lead : b >= v("v5") ? marimba : chip(b >= v("v4") ? 0.5 : 0.25)
     for (const [beat, note, beats] of tune) {
-      play(master, leadInstrument, time(b, beat), note + key + (inDrop ? 0 : 0), beats, inDrop ? 0.9 : 1, inDrop ? 0 : 0.1)
+      play(
+        master,
+        leadInstrument,
+        time(b, beat),
+        note + key + (inDrop ? 0 : 0),
+        beats,
+        inDrop ? 0.9 : 1,
+        inDrop ? 0 : 0.1,
+      )
       if (inDrop) play(room, glockenspiel, time(b, beat), note + key + 12, beats, 0.5, -0.3)
     }
     // Bass.
     if (b >= v("v2")) {
       if (inDrop) {
-        for (let eighth = 0; eighth < 8; eighth++) play(master, eighth % 2 === 0 ? sawBass : sub, time(b, eighth / 2), chord.root + key + (eighth % 2 === 0 ? 0 : 12), 0.45, 0.9)
+        for (let eighth = 0; eighth < 8; eighth++)
+          play(
+            master,
+            eighth % 2 === 0 ? sawBass : sub,
+            time(b, eighth / 2),
+            chord.root + key + (eighth % 2 === 0 ? 0 : 12),
+            0.45,
+            0.9,
+          )
       } else if (b >= v("v6")) {
         const walk = [0, 7, 12, 7]
         walk.forEach((step, beat) => play(master, pizzicato, time(b, beat), chord.root + 12 + step, 0.9, 0.9, -0.2))
@@ -268,7 +346,8 @@ const arrange = (master: Bus, room: Bus) => {
         if (inDrop || beat % 2 === 0) kick(master, time(b, beat), inDrop ? 1 : 0.8)
       }
       const sixteenths = inDrop || b >= v("v10")
-      for (let step = 0; step < (sixteenths ? 16 : 8); step++) hat(master, time(b, step * (sixteenths ? 0.25 : 0.5)), seed + step, step % 2 === 0 ? 1 : 0.6)
+      for (let step = 0; step < (sixteenths ? 16 : 8); step++)
+        hat(master, time(b, step * (sixteenths ? 0.25 : 0.5)), seed + step, step % 2 === 0 ? 1 : 0.6)
     }
     if (b >= v("v4") || inDrop) {
       snare(master, time(b, 1), seed + 50)
@@ -280,8 +359,10 @@ const arrange = (master: Bus, room: Bus) => {
     }
     // Harmony.
     if (b >= v("v7")) chord.notes.forEach((note) => play(room, pad, time(b), note + key, 4, inDrop ? 0.6 : 0.8))
-    if (b >= v("v8") && b < dropFrom) chord.notes.forEach((note) => play(room, strings, time(b), note + key + 12, 4, 0.6, 0.25))
-    if (b >= v("v9") && b < dropFrom) chord.notes.forEach((note, index) => play(room, piano, time(b, 0.5 + index * 0.08), note + key, 3, 0.8, -0.2))
+    if (b >= v("v8") && b < dropFrom)
+      chord.notes.forEach((note) => play(room, strings, time(b), note + key + 12, 4, 0.6, 0.25))
+    if (b >= v("v9") && b < dropFrom)
+      chord.notes.forEach((note, index) => play(room, piano, time(b, 0.5 + index * 0.08), note + key, 3, 0.8, -0.2))
     if (inDrop) chord.notes.forEach((note) => play(room, strings, time(b), note + key + 12, 4, 0.5, 0.3))
   }
   // Builds and hits.
@@ -301,7 +382,10 @@ const arrange = (master: Bus, room: Bus) => {
 const reverb = (from: Bus, into: Bus, amount: number) => {
   const combs = [1687, 1601, 2053, 2251]
   const passes = [556, 441]
-  for (const [input, output, spread] of [[from.left, into.left, 0], [from.right, into.right, 23]] as const) {
+  for (const [input, output, spread] of [
+    [from.left, into.left, 0],
+    [from.right, into.right, 23],
+  ] as const) {
     const lines = combs.map((size) => ({ buffer: new Float32Array(size + spread), index: 0, low: 0 }))
     const filters = passes.map((size) => ({ buffer: new Float32Array(size + spread), index: 0 }))
     for (let index = 0; index < length; index++) {
@@ -369,11 +453,13 @@ export const score = (): Uint8Array => {
     master.right[index] = (master.right[index] ?? 0) * share
   }
   let peak = 0
-  for (let index = 0; index < length; index++) peak = Math.max(peak, Math.abs(master.left[index] ?? 0), Math.abs(master.right[index] ?? 0))
+  for (let index = 0; index < length; index++)
+    peak = Math.max(peak, Math.abs(master.left[index] ?? 0), Math.abs(master.right[index] ?? 0))
   const scale = peak === 0 ? 0 : 0.92 / peak
   const bytes = new Uint8Array(44 + length * 4)
   const view = new DataView(bytes.buffer)
-  const text = (at: number, value: string) => [...value].forEach((char, index) => view.setUint8(at + index, char.charCodeAt(0)))
+  const text = (at: number, value: string) =>
+    [...value].forEach((char, index) => view.setUint8(at + index, char.charCodeAt(0)))
   text(0, "RIFF")
   view.setUint32(4, 36 + length * 4, true)
   text(8, "WAVE")

@@ -13,14 +13,23 @@ export const ink = "#15121C"
 export const gold = "#FFD048"
 
 /** A texture drawn in code: `paint` gives each texel's color. */
-const texture = (width: number, height: number, paint: (x: number, y: number) => readonly [number, number, number, number], sampling?: "pixelated"): Space.Texture => {
+const texture = (
+  width: number,
+  height: number,
+  paint: (x: number, y: number) => readonly [number, number, number, number],
+  sampling?: "pixelated",
+): Space.Texture => {
   const rgba = new Uint8Array(width * height * 4)
   for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) rgba.set(paint(x, y), (y * width + x) * 4)
   return { width, height, rgba, ...(sampling === undefined ? {} : { sampling }) }
 }
 
-const hex = (color: string): readonly [number, number, number, number] =>
-  [Number.parseInt(color.slice(1, 3), 16), Number.parseInt(color.slice(3, 5), 16), Number.parseInt(color.slice(5, 7), 16), 255]
+const hex = (color: string): readonly [number, number, number, number] => [
+  Number.parseInt(color.slice(1, 3), 16),
+  Number.parseInt(color.slice(3, 5), 16),
+  Number.parseInt(color.slice(5, 7), 16),
+  255,
+]
 
 /** Tiles of cream and lilac, eight texels a tile, with a thin grout line. */
 const tiles = texture(64, 64, (x, y) => {
@@ -33,7 +42,8 @@ const tiles = texture(64, 64, (x, y) => {
 const noise2 = (seed: number, x: number, y: number, period: number) => {
   const [cx, cy] = [Math.floor(x), Math.floor(y)]
   const [tx, ty] = [x - cx, y - cy]
-  const at = (i: number, j: number) => Animation.random(seed, ((i % period) + period) % period, ((j % period) + period) % period)
+  const at = (i: number, j: number) =>
+    Animation.random(seed, ((i % period) + period) % period, ((j % period) + period) % period)
   const smooth = (t: number) => t * t * (3 - 2 * t)
   const top = at(cx, cy) + (at(cx + 1, cy) - at(cx, cy)) * smooth(tx)
   const bottom = at(cx, cy + 1) + (at(cx + 1, cy + 1) - at(cx, cy + 1)) * smooth(tx)
@@ -41,11 +51,16 @@ const noise2 = (seed: number, x: number, y: number, period: number) => {
 }
 
 /** Grass: green, mottled by noise that tiles, with lighter blades here and there. */
-const grass = texture(128, 128, (x, y) => {
-  const n = noise2(3, x / 16, y / 16, 8) * 0.6 + noise2(5, x / 4, y / 4, 32) * 0.4 - 0.5
-  const blade = Animation.random(7, x, y) > 0.92 ? 18 : 0
-  return [Math.round(118 + n * 40 + blade), Math.round(186 + n * 34 + blade), Math.round(92 + n * 20), 255]
-}, "pixelated")
+const grass = texture(
+  128,
+  128,
+  (x, y) => {
+    const n = noise2(3, x / 16, y / 16, 8) * 0.6 + noise2(5, x / 4, y / 4, 32) * 0.4 - 0.5
+    const blade = Animation.random(7, x, y) > 0.92 ? 18 : 0
+    return [Math.round(118 + n * 40 + blade), Math.round(186 + n * 34 + blade), Math.round(92 + n * 20), 255]
+  },
+  "pixelated",
+)
 
 /** Cubo's first photo, as pixel art: the gray default cube, three faces, outlined, in a frame. */
 const portraitRows = [
@@ -75,7 +90,13 @@ const portraitRows = [
   "WWWWWWWWWWWWWWWWWWWWWWWW",
 ]
 const portraitColors: Readonly<Record<string, string>> = {
-  W: "#5A3E22", F: "#A97B45", p: "#FFF4DC", K: "#2A2A2E", T: "#E2E2E2", L: "#A8A8A8", R: "#77777C",
+  W: "#5A3E22",
+  F: "#A97B45",
+  p: "#FFF4DC",
+  K: "#2A2A2E",
+  T: "#E2E2E2",
+  L: "#A8A8A8",
+  R: "#77777C",
 }
 const portrait = texture(24, 24, (x, y) => hex(portraitColors[portraitRows[y]?.[x] ?? "p"] ?? "#FFF4DC"), "pixelated")
 
@@ -84,10 +105,26 @@ const rounded = (radius: number) => Space.box({ radius, segments: 3 })
 /** Cubo in one mesh, standing, for crowds: lime, with its eyes and legs. */
 const standing = Space.combine([
   { mesh: rounded(0.16), position: [0, 0.8, 0], color: lime },
-  { mesh: Space.box({ width: 0.13, height: 0.24, depth: 0.06, radius: 0.04, segments: 2 }), position: [-0.2, 0.86, 0.5], color: ink },
-  { mesh: Space.box({ width: 0.13, height: 0.24, depth: 0.06, radius: 0.04, segments: 2 }), position: [0.2, 0.86, 0.5], color: ink },
-  { mesh: Space.box({ width: 0.22, height: 0.34, depth: 0.24, radius: 0.07, segments: 2 }), position: [-0.24, 0.17, 0], color: lime },
-  { mesh: Space.box({ width: 0.22, height: 0.34, depth: 0.24, radius: 0.07, segments: 2 }), position: [0.24, 0.17, 0], color: lime },
+  {
+    mesh: Space.box({ width: 0.13, height: 0.24, depth: 0.06, radius: 0.04, segments: 2 }),
+    position: [-0.2, 0.86, 0.5],
+    color: ink,
+  },
+  {
+    mesh: Space.box({ width: 0.13, height: 0.24, depth: 0.06, radius: 0.04, segments: 2 }),
+    position: [0.2, 0.86, 0.5],
+    color: ink,
+  },
+  {
+    mesh: Space.box({ width: 0.22, height: 0.34, depth: 0.24, radius: 0.07, segments: 2 }),
+    position: [-0.24, 0.17, 0],
+    color: lime,
+  },
+  {
+    mesh: Space.box({ width: 0.22, height: 0.34, depth: 0.24, radius: 0.07, segments: 2 }),
+    position: [0.24, 0.17, 0],
+    color: lime,
+  },
 ])
 
 /** Cubo for big crowds: the same, in fewer triangles. */
@@ -102,8 +139,32 @@ const tiny = Space.combine([
 /** A cone of a pine on a trunk. */
 const pine = Space.combine([
   { mesh: Space.cylinder({ radius: 0.08, height: 0.5, segments: 8 }), position: [0, 0.25, 0], color: "#8A5A3C" },
-  { mesh: Space.lathe({ profile: [[0, 0], [0.55, 0], [0.55, 0], [0, 1.3]], segments: 10 }), position: [0, 0.4, 0], color: "#3FA36B" },
-  { mesh: Space.lathe({ profile: [[0, 0], [0.42, 0], [0.42, 0], [0, 1]], segments: 10 }), position: [0, 1.05, 0], color: "#4DBA7A" },
+  {
+    mesh: Space.lathe({
+      profile: [
+        [0, 0],
+        [0.55, 0],
+        [0.55, 0],
+        [0, 1.3],
+      ],
+      segments: 10,
+    }),
+    position: [0, 0.4, 0],
+    color: "#3FA36B",
+  },
+  {
+    mesh: Space.lathe({
+      profile: [
+        [0, 0],
+        [0.42, 0],
+        [0.42, 0],
+        [0, 1],
+      ],
+      segments: 10,
+    }),
+    position: [0, 1.05, 0],
+    color: "#4DBA7A",
+  },
 ])
 
 /**
@@ -114,9 +175,12 @@ const cove = ((): Space.Mesh => {
   const radius = 4
   const steps = 32
   // The outline, as [z, y] points with their normals: the floor, the curve, the wall.
-  const outline: Array<readonly [number, number, number, number]> = [[40, 0, 0, 1], [-4, 0, 0, 1]]
+  const outline: Array<readonly [number, number, number, number]> = [
+    [40, 0, 0, 1],
+    [-4, 0, 0, 1],
+  ]
   for (let step = 1; step <= steps; step++) {
-    const angle = (step / steps) * Math.PI / 2
+    const angle = ((step / steps) * Math.PI) / 2
     outline.push([-4 - radius * Math.sin(angle), radius - radius * Math.cos(angle), Math.sin(angle), Math.cos(angle)])
   }
   outline.push([-4 - radius, 40, 1, 0])
@@ -131,7 +195,11 @@ const cove = ((): Space.Mesh => {
     const [a, b, c, d] = [index * 2, index * 2 + 1, index * 2 + 2, index * 2 + 3]
     triangles.push(a, b, d, a, d, c)
   }
-  return { positions: Float32Array.from(positions), normals: Float32Array.from(normals), triangles: Uint32Array.from(triangles) }
+  return {
+    positions: Float32Array.from(positions),
+    normals: Float32Array.from(normals),
+    triangles: Uint32Array.from(triangles),
+  }
 })()
 
 // Named with its film: Pase shows Cubo's world beside its own.
@@ -199,18 +267,30 @@ const eyePair = (pose: Pose): ReadonlyArray<Space.Thing | Space.Group> => {
     if (kind === "closed") return [{ mesh: "bar", position: [at[0], at[1] - 0.04, 0.5], scale: grown, color: ink }]
     if (kind === "happy") {
       // ^ : two short bars leaning together.
-      return [{ position: at, scale: grown, things: [
-        { mesh: "bar", position: [-0.045, 0, 0], rotation: [0, 0, 40], scale: [0.7, 1, 1], color: ink },
-        { mesh: "bar", position: [0.045, 0, 0], rotation: [0, 0, -40], scale: [0.7, 1, 1], color: ink },
-      ] }]
+      return [
+        {
+          position: at,
+          scale: grown,
+          things: [
+            { mesh: "bar", position: [-0.045, 0, 0], rotation: [0, 0, 40], scale: [0.7, 1, 1], color: ink },
+            { mesh: "bar", position: [0.045, 0, 0], rotation: [0, 0, -40], scale: [0.7, 1, 1], color: ink },
+          ],
+        },
+      ]
     }
     if (kind === "big") {
       // Wide, wet eyes: bigger, with two lights in each.
-      return [{ position: at, scale: grown, things: [
-        { mesh: "eye", scale: [1.55, 1.25, 1], color: ink },
-        { mesh: "shine", position: [-0.04 * side + 0.02, 0.07, 0.04], scale: 0.075, color: "#FFFFFF" },
-        { mesh: "shine", position: [0.035, -0.06, 0.04], scale: 0.035, color: "#FFFFFF" },
-      ] }]
+      return [
+        {
+          position: at,
+          scale: grown,
+          things: [
+            { mesh: "eye", scale: [1.55, 1.25, 1], color: ink },
+            { mesh: "shine", position: [-0.04 * side + 0.02, 0.07, 0.04], scale: 0.075, color: "#FFFFFF" },
+            { mesh: "shine", position: [0.035, -0.06, 0.04], scale: 0.035, color: "#FFFFFF" },
+          ],
+        },
+      ]
     }
     return [{ mesh: "eye", position: at, scale: [grown, grown, 1], color: ink }]
   })
@@ -236,7 +316,9 @@ export const cubo = (pose: Pose = {}): Space.Group => {
   const arm = (side: number): Space.Group => {
     // Right arm (side 1) waves; both go up to cheer; otherwise they swing against the legs.
     const raised = side === 1 ? Math.max(wave, cheer) : cheer
-    const angle = -side * swing * 0.8 * (1 - raised) + side * raised * (150 + (side === 1 ? waving * wave : 0) + cheer * waving * 0.6)
+    const angle =
+      -side * swing * 0.8 * (1 - raised) +
+      side * raised * (150 + (side === 1 ? waving * wave : 0) + cheer * waving * 0.6)
     return {
       position: [side * 0.56, 0.12, 0],
       rotation: [0, 0, angle],
@@ -253,11 +335,7 @@ export const cubo = (pose: Pose = {}): Space.Group => {
         position: [0, bodyAt, 0],
         rotation: [pose.lean ?? 0, 0, 0],
         scale: [1 / Math.sqrt(squash), squash, 1 / Math.sqrt(squash)],
-        things: [
-          { mesh: pose.body ?? "body", color },
-          ...eyePair(pose),
-          ...(arms > 0 ? [arm(-1), arm(1)] : []),
-        ],
+        things: [{ mesh: pose.body ?? "body", color }, ...eyePair(pose), ...(arms > 0 ? [arm(-1), arm(1)] : [])],
       },
       ...(legs > 0 ? [leg(-1), leg(1)] : []),
     ],

@@ -11,12 +11,17 @@ const white = "#FFFFFF"
 const black = Scene.rect({ x: 0, y: 0, width: 120, height: 80, fill: "#000000" })
 const square = (size = 10, x = 0, y = 0) => Scene.rect({ x, y, width: size, height: size, fill: white })
 const frame = (...nodes: ReadonlyArray<Scene.Node>) => Scene.frame(viewport, Scene.group([black, ...nodes]))
-const transformed = (transform: Scene.Transform, children: ReadonlyArray<Scene.Node>, translate?: Scene.Translation): Scene.Node =>
+const transformed = (
+  transform: Scene.Transform,
+  children: ReadonlyArray<Scene.Node>,
+  translate?: Scene.Translation,
+): Scene.Node =>
   translate === undefined ? { kind: "group", transform, children } : { kind: "group", translate, transform, children }
 
 const difference = (a: Uint8Array, b: Uint8Array) => {
   let largest = 0
-  for (let index = 0; index < a.length; index++) largest = Math.max(largest, Math.abs((a[index] ?? 0) - (b[index] ?? 0)))
+  for (let index = 0; index < a.length; index++)
+    largest = Math.max(largest, Math.abs((a[index] ?? 0) - (b[index] ?? 0)))
   return largest
 }
 
@@ -30,14 +35,19 @@ it.effect("stretches a group across and down on their own, and slants it", () =>
     expect(squashed.svg).toContain('transform="scale(3 0.5)"')
 
     // At 45°, each row moves right as far as it is down: row 15 of a 10-wide bar runs from 15 to 25.
-    const slanted = yield* look(frame(transformed({ skewX: 45 }, [Scene.rect({ x: 0, y: 0, width: 10, height: 30, fill: white })])))
+    const slanted = yield* look(
+      frame(transformed({ skewX: 45 }, [Scene.rect({ x: 0, y: 0, width: 10, height: 30, fill: white })])),
+    )
     expect(slanted.at(20, 15)).toEqual([255, 255, 255])
     expect(slanted.at(5, 15)).toEqual([0, 0, 0])
     expect(slanted.at(28, 15)).toEqual([0, 0, 0])
-    const lowered = yield* look(frame(transformed({ skewY: 45 }, [Scene.rect({ x: 0, y: 0, width: 30, height: 10, fill: white })])))
+    const lowered = yield* look(
+      frame(transformed({ skewY: 45 }, [Scene.rect({ x: 0, y: 0, width: 30, height: 10, fill: white })])),
+    )
     expect(lowered.at(15, 20)).toEqual([255, 255, 255])
     expect(lowered.at(15, 5)).toEqual([0, 0, 0])
-  }).pipe(Effect.provide(BunServices.layer)))
+  }).pipe(Effect.provide(BunServices.layer)),
+)
 
 it.effect("draws a matrix as the parts it's made of, around the same origin", () =>
   Effect.gen(function* () {
@@ -45,7 +55,7 @@ it.effect("draws a matrix as the parts it's made of, around the same origin", ()
     const content = [square(20, 50, 30), Scene.ellipse({ cx: 60, cy: 40, rx: 6, ry: 6, fill: "#FF0000" })]
     // Scaled, slanted, then turned, around (60, 40).
     const parts = transformed({ scaleX: 1.5, scaleY: 0.8, skewX: 20, rotation: 30, origin: { x: 60, y: 40 } }, content)
-    const radians = (angle: number) => angle * Math.PI / 180
+    const radians = (angle: number) => (angle * Math.PI) / 180
     const [cos, sin, tan] = [Math.cos(radians(30)), Math.sin(radians(30)), Math.tan(radians(20))]
     // R · K · S, then moved so (60, 40) stays put.
     const [a, b, c, d] = [cos * 1.5, sin * 1.5, (cos * tan - sin) * 0.8, (sin * tan + cos) * 0.8]
@@ -54,29 +64,42 @@ it.effect("draws a matrix as the parts it's made of, around the same origin", ()
     const fromMatrix = yield* canvas.rgba(frame(matrix))
     expect(difference(fromParts, fromMatrix)).toBeLessThanOrEqual(2)
     expect(difference(fromParts, yield* canvas.rgba(frame(Scene.group([...content]))))).toBeGreaterThan(100)
-  }).pipe(Effect.provide(BunServices.layer)))
+  }).pipe(Effect.provide(BunServices.layer)),
+)
 
 it.effect("lays out a stack by its children's transformed boxes", () =>
   Effect.gen(function* () {
     const { look } = yield* resvg()
     // A square stretched to 20 wide takes 20 of the row; the next starts after it.
-    const { at, inkColumns } = yield* look(frame({
-      kind: "group",
-      stack: { direction: "row", gap: 4 },
-      children: [transformed({ scaleX: 2 }, [square()]), square()],
-    }))
-    expect(inkColumns()).toEqual([...Array.from({ length: 20 }, (_, x) => x), ...Array.from({ length: 10 }, (_, x) => x + 24)])
+    const { at, inkColumns } = yield* look(
+      frame({
+        kind: "group",
+        stack: { direction: "row", gap: 4 },
+        children: [transformed({ scaleX: 2 }, [square()]), square()],
+      }),
+    )
+    expect(inkColumns()).toEqual([
+      ...Array.from({ length: 20 }, (_, x) => x),
+      ...Array.from({ length: 10 }, (_, x) => x + 24),
+    ])
     expect(at(22, 5)).toEqual([0, 0, 0])
-  }).pipe(Effect.provide(BunServices.layer)))
+  }).pipe(Effect.provide(BunServices.layer)),
+)
 
 it.effect("stretches a layer's pixels with the transforms on it", () =>
   Effect.gen(function* () {
     const { look } = yield* resvg()
-    const { pixels } = yield* look(frame(transformed({ scaleX: 2 }, [{
-      kind: "group",
-      layer: { resolution: 1 / 4, sampling: "pixelated" },
-      children: [Scene.ellipse({ cx: 30, cy: 40, rx: 25, ry: 30, fill: white })],
-    }])))
+    const { pixels } = yield* look(
+      frame(
+        transformed({ scaleX: 2 }, [
+          {
+            kind: "group",
+            layer: { resolution: 1 / 4, sampling: "pixelated" },
+            children: [Scene.ellipse({ cx: 30, cy: 40, rx: 25, ry: 30, fill: white })],
+          },
+        ]),
+      ),
+    )
     // Each of the layer's pixels is 8 wide and 4 tall.
     const uniform = (across: number, down: number) => {
       for (let y = 0; y < viewport.height; y++) {
@@ -89,19 +112,28 @@ it.effect("stretches a layer's pixels with the transforms on it", () =>
     }
     expect(uniform(8, 4)).toBe(true)
     expect(uniform(8, 8)).toBe(false)
-  }).pipe(Effect.provide(BunServices.layer)))
+  }).pipe(Effect.provide(BunServices.layer)),
+)
 
 it.effect("clamps a slant short of a right angle, and refuses a transform that is both parts and a matrix", () =>
   Effect.gen(function* () {
-    const root = (transform: unknown) => ({ version: 1, width: 8, height: 8, root: { kind: "group", transform, children: [] } })
+    const root = (transform: unknown) => ({
+      version: 1,
+      width: 8,
+      height: 8,
+      root: { kind: "group", transform, children: [] },
+    })
     const steep = yield* Scene.decode(root({ skewX: 120, skewY: -95 }))
     expect(steep.root.transform).toEqual({ skewX: 89, skewY: -89 })
     const both = yield* Effect.flip(Scene.decode(root({ scale: 2, matrix: [1, 0, 0, 1, 0, 0] })))
     expect(both.message).toContain("matrix")
-  }))
+  }),
+)
 
 // The addon is built only on macOS ARM64 (bun run build:skia); elsewhere this comparison is skipped.
-const skiaBuild = process.platform === "darwin" && process.arch === "arm64" &&
+const skiaBuild =
+  process.platform === "darwin" &&
+  process.arch === "arm64" &&
   existsSync(fileURLToPath(new URL("../packages/skia-darwin-arm64/corte_skia.node", import.meta.url)))
 
 it.effect.skipIf(!skiaBuild)("transforms on Skia as on resvg", () =>
@@ -112,17 +144,22 @@ it.effect.skipIf(!skiaBuild)("transforms on Skia as on resvg", () =>
     const pictures = [
       frame(transformed({ scaleX: 3, scaleY: 0.5, skewX: 30 }, [square(20)], { x: 20, y: 20 })),
       frame(transformed({ matrix: [1, 0.5, -1, 0.5, 60, 10] }, [square(30)])),
-      frame(transformed({ skewY: -20, rotation: 15, origin: { x: 60, y: 40 } }, [{
-        kind: "group", layer: { resolution: 1 / 4, sampling: "pixelated" }, children: [square(40, 40, 20)],
-      }])),
+      frame(
+        transformed({ skewY: -20, rotation: 15, origin: { x: 60, y: 40 } }, [
+          { kind: "group", layer: { resolution: 1 / 4, sampling: "pixelated" }, children: [square(40, 40, 20)] },
+        ]),
+      ),
     ]
     for (const picture of pictures) {
       const [expected, actual] = [yield* reference.canvas.rgba(picture), yield* canvas.rgba(picture)]
       let differing = 0
       for (let index = 0; index < expected.length; index += 4) {
-        const delta = Math.max(...[0, 1, 2].map((channel) => Math.abs((expected[index + channel] ?? 0) - (actual[index + channel] ?? 0))))
+        const delta = Math.max(
+          ...[0, 1, 2].map((channel) => Math.abs((expected[index + channel] ?? 0) - (actual[index + channel] ?? 0))),
+        )
         if (delta > 48) differing++
       }
       expect(differing / (expected.length / 4)).toBeLessThan(0.01)
     }
-  }).pipe(Effect.scoped, Effect.provide(BunServices.layer)))
+  }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
+)

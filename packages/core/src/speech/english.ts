@@ -51,30 +51,41 @@ const decimal = (match: string) => {
 }
 
 /** English as Kokoro reads it: quotes, titles, years, times, money, decimals and ranges in words. */
-export const normalize = (text: string) => text
-  .replace(/[‘’]/g, "'")
-  .replace(/«/g, "“").replace(/»/g, "”").replace(/[“”]/g, "\"")
-  .replace(/\(/g, "«").replace(/\)/g, "»")
-  .replace(/、/g, ", ").replace(/。/g, ". ").replace(/！/g, "! ").replace(/，/g, ", ")
-  .replace(/：/g, ": ").replace(/；/g, "; ").replace(/？/g, "? ")
-  .replace(/[^\S \n]/g, " ").replace(/ {2,}/g, " ").replace(/(?<=\n) +(?=\n)/g, "")
-  .replace(/\bD[Rr]\.(?= [A-Z])/g, "Doctor")
-  .replace(/\b(?:Mr\.|MR\.(?= [A-Z]))/g, "Mister")
-  .replace(/\b(?:Ms\.|MS\.(?= [A-Z]))/g, "Miss")
-  .replace(/\b(?:Mrs\.|MRS\.(?= [A-Z]))/g, "Mrs")
-  .replace(/\betc\.(?! [A-Z])/gi, "etc")
-  .replace(/\b(y)eah?\b/gi, "$1e'a")
-  .replace(/\d*\.\d+|\b\d{4}s?\b|(?<!:)\b(?:[1-9]|1[0-2]):[0-5]\d\b(?!:)/g, years)
-  .replace(/(?<=\d),(?=\d)/g, "")
-  .replace(/[$£]\d+(?:\.\d+)?(?: hundred| thousand| (?:[bm]|tr)illion)*\b|[$£]\d+\.\d\d?\b/gi, money)
-  .replace(/\d*\.\d+/g, decimal)
-  .replace(/(?<=\d)-(?=\d)/g, " to ")
-  .replace(/(?<=\d)S/g, " S")
-  .replace(/(?<=[BCDFGHJ-NP-TV-Z])'?s\b/g, "'S")
-  .replace(/(?<=X')S\b/g, "s")
-  .replace(/(?:[A-Za-z]\.){2,} [a-z]/g, (match) => match.replace(/\./g, "-"))
-  .replace(/(?<=[A-Z])\.(?=[A-Z])/gi, "-")
-  .trim()
+export const normalize = (text: string) =>
+  text
+    .replace(/[‘’]/g, "'")
+    .replace(/«/g, "“")
+    .replace(/»/g, "”")
+    .replace(/[“”]/g, '"')
+    .replace(/\(/g, "«")
+    .replace(/\)/g, "»")
+    .replace(/、/g, ", ")
+    .replace(/。/g, ". ")
+    .replace(/！/g, "! ")
+    .replace(/，/g, ", ")
+    .replace(/：/g, ": ")
+    .replace(/；/g, "; ")
+    .replace(/？/g, "? ")
+    .replace(/[^\S \n]/g, " ")
+    .replace(/ {2,}/g, " ")
+    .replace(/(?<=\n) +(?=\n)/g, "")
+    .replace(/\bD[Rr]\.(?= [A-Z])/g, "Doctor")
+    .replace(/\b(?:Mr\.|MR\.(?= [A-Z]))/g, "Mister")
+    .replace(/\b(?:Ms\.|MS\.(?= [A-Z]))/g, "Miss")
+    .replace(/\b(?:Mrs\.|MRS\.(?= [A-Z]))/g, "Mrs")
+    .replace(/\betc\.(?! [A-Z])/gi, "etc")
+    .replace(/\b(y)eah?\b/gi, "$1e'a")
+    .replace(/\d*\.\d+|\b\d{4}s?\b|(?<!:)\b(?:[1-9]|1[0-2]):[0-5]\d\b(?!:)/g, years)
+    .replace(/(?<=\d),(?=\d)/g, "")
+    .replace(/[$£]\d+(?:\.\d+)?(?: hundred| thousand| (?:[bm]|tr)illion)*\b|[$£]\d+\.\d\d?\b/gi, money)
+    .replace(/\d*\.\d+/g, decimal)
+    .replace(/(?<=\d)-(?=\d)/g, " to ")
+    .replace(/(?<=\d)S/g, " S")
+    .replace(/(?<=[BCDFGHJ-NP-TV-Z])'?s\b/g, "'S")
+    .replace(/(?<=X')S\b/g, "s")
+    .replace(/(?:[A-Za-z]\.){2,} [a-z]/g, (match) => match.replace(/\./g, "-"))
+    .replace(/(?<=[A-Z])\.(?=[A-Z])/gi, "-")
+    .trim()
 
 // espeak-ng drops punctuation, which the models pause on: it is kept aside and put back.
 const punctuation = /(\s*[;:,.!?¡¿—…"«»“”(){}[\]]+\s*)+/g
@@ -90,11 +101,13 @@ export const phonemes = Effect.fnUntraced(function* (text: string, accent: "en-u
     at = match.index + match[0].length
   }
   if (at < text.length) parts.push({ spoken: true, text: text.slice(at) })
-  const said = yield* Effect.forEach(parts, (part) => part.spoken
-    ? Effect.tryPromise({
-      try: () => espeak.phonemize(part.text, accent),
-      catch: failed(`espeak-ng could not read "${part.text}"`),
-    }).pipe(Effect.map((words) => words.join(" ")))
-    : Effect.succeed(part.text))
+  const said = yield* Effect.forEach(parts, (part) =>
+    part.spoken
+      ? Effect.tryPromise({
+          try: () => espeak.phonemize(part.text, accent),
+          catch: failed(`espeak-ng could not read "${part.text}"`),
+        }).pipe(Effect.map((words) => words.join(" ")))
+      : Effect.succeed(part.text),
+  )
   return said.join("")
 })

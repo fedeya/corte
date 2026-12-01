@@ -12,10 +12,22 @@ const compose = (t: ArrayLike<number>, q: Quaternion, s: ArrayLike<number>): Mat
   const [x, y, z, w] = q
   const [sx = 1, sy = 1, sz = 1] = [s[0], s[1], s[2]]
   return [
-    (1 - 2 * (y * y + z * z)) * sx, 2 * (x * y + z * w) * sx, 2 * (x * z - y * w) * sx, 0,
-    2 * (x * y - z * w) * sy, (1 - 2 * (x * x + z * z)) * sy, 2 * (y * z + x * w) * sy, 0,
-    2 * (x * z + y * w) * sz, 2 * (y * z - x * w) * sz, (1 - 2 * (x * x + y * y)) * sz, 0,
-    t[0] ?? 0, t[1] ?? 0, t[2] ?? 0, 1,
+    (1 - 2 * (y * y + z * z)) * sx,
+    2 * (x * y + z * w) * sx,
+    2 * (x * z - y * w) * sx,
+    0,
+    2 * (x * y - z * w) * sy,
+    (1 - 2 * (x * x + z * z)) * sy,
+    2 * (y * z + x * w) * sy,
+    0,
+    2 * (x * z + y * w) * sz,
+    2 * (y * z - x * w) * sz,
+    (1 - 2 * (x * x + y * y)) * sz,
+    0,
+    t[0] ?? 0,
+    t[1] ?? 0,
+    t[2] ?? 0,
+    1,
   ]
 }
 
@@ -63,7 +75,11 @@ const sample = (track: Track, time: number): ReadonlyArray<number> => {
 /** The joints of `skin` at `time` seconds into `clip`, looping, or at rest without one: sixteen numbers a joint. */
 export const pose = (skin: Skin, clip: Clip | undefined, time: number): Float32Array => {
   const { bones } = skin
-  const moved = bones.map((bone) => ({ translation: [...bone.translation], rotation: [...bone.rotation], scale: [...bone.scale] }))
+  const moved = bones.map((bone) => ({
+    translation: [...bone.translation],
+    rotation: [...bone.rotation],
+    scale: [...bone.scale],
+  }))
   if (clip !== undefined) {
     const at = clip.duration > 0 ? ((time % clip.duration) + clip.duration) % clip.duration : 0
     for (const track of clip.tracks) {
@@ -78,9 +94,14 @@ export const pose = (skin: Skin, clip: Clip | undefined, time: number): Float32A
     if (known !== undefined) return known
     const bone = moved[index]
     const parent = bones[index]?.parent ?? -1
-    const local = bone === undefined
-      ? compose([0, 0, 0], [0, 0, 0, 1], [1, 1, 1])
-      : compose(bone.translation, [bone.rotation[0] ?? 0, bone.rotation[1] ?? 0, bone.rotation[2] ?? 0, bone.rotation[3] ?? 1], bone.scale)
+    const local =
+      bone === undefined
+        ? compose([0, 0, 0], [0, 0, 0, 1], [1, 1, 1])
+        : compose(
+            bone.translation,
+            [bone.rotation[0] ?? 0, bone.rotation[1] ?? 0, bone.rotation[2] ?? 0, bone.rotation[3] ?? 1],
+            bone.scale,
+          )
     const placed = parent < 0 || depth > 128 ? local : product(place(parent, depth + 1), local)
     global[index] = placed
     return placed

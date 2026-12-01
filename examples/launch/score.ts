@@ -22,20 +22,21 @@ export const wav = (): Uint8Array => {
     const beat = Math.floor(time / beatSeconds)
     const step = Math.floor(time / (beatSeconds / 2))
     const onBeat = time - beat * beatSeconds
-    const onStep = time - step * beatSeconds / 2
+    const onStep = time - (step * beatSeconds) / 2
     seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0
     const noise = seed / 0x80000000 - 1
     const hiss = noise - previousNoise
     previousNoise = noise
 
     const kick = 0.62 * sine(44 * onBeat + 6.8 * (1 - Math.exp(-31 * onBeat))) * Math.exp(-15 * onBeat)
-    const snare = beat % 2 === 1
-      ? (0.29 * noise + 0.14 * sine(174 * onBeat)) * Math.exp(-26 * onBeat)
-      : 0
+    const snare = beat % 2 === 1 ? (0.29 * noise + 0.14 * sine(174 * onBeat)) * Math.exp(-26 * onBeat) : 0
     const hat = hiss * 0.12 * Math.exp(-58 * onStep)
     const note = frequency(bassline[step % bassline.length] ?? 36) * onStep
-    const bass = (0.23 * sine(note) + 0.14 * sine(2 * note) + 0.08 * sine(3 * note) + 0.05 * sine(5 * note))
-      * Math.exp(-7 * onStep) * Math.min(1, onStep * 95) * (1 - 0.75 * Math.exp(-23 * onBeat))
+    const bass =
+      (0.23 * sine(note) + 0.14 * sine(2 * note) + 0.08 * sine(3 * note) + 0.05 * sine(5 * note)) *
+      Math.exp(-7 * onStep) *
+      Math.min(1, onStep * 95) *
+      (1 - 0.75 * Math.exp(-23 * onBeat))
     const chime = frequency(melody[step % melody.length] ?? 72) * onStep
     const arp = (beat < 8 ? 0.065 : 0.13) * sine(chime + 0.64 * sine(1.997 * chime)) * Math.exp(-17 * onStep)
 

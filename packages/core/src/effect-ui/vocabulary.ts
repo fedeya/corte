@@ -41,19 +41,14 @@ export type ViewReads = {
   readonly [name: string]:
     | Component.Shared.Owner
     | {
-      readonly owner: Component.Shared.Owner
-      readonly optional?: boolean | undefined
-      readonly onChange?: never
-      readonly report?: never
-    }
+        readonly owner: Component.Shared.Owner
+        readonly optional?: boolean | undefined
+        readonly onChange?: never
+        readonly report?: never
+      }
 }
 
-export const view = <
-  const Name extends string,
-  Props = {},
-  const SR extends ViewReads = {},
-  R = never,
->(options: {
+export const view = <const Name extends string, Props = {}, const SR extends ViewReads = {}, R = never>(options: {
   readonly name: Name
   /** The props, when the view takes any. */
   readonly props?: Schema.Codec<Props, any>

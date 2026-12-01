@@ -10,11 +10,7 @@ import * as Speech from "./speech/speech.ts"
 
 const PositiveInt = Schema.Int.check(Schema.isGreaterThan(0))
 
-export const Spec = Schema.Struct({
-  ...Scene.Viewport.fields,
-  fps: PositiveInt,
-  durationInFrames: PositiveInt,
-})
+export const Spec = Schema.Struct({ ...Scene.Viewport.fields, fps: PositiveInt, durationInFrames: PositiveInt })
 export type Spec = typeof Spec.Type
 
 export { FrameIndex } from "./internal/frame.ts"
@@ -120,9 +116,9 @@ export class UnknownScene extends Schema.TaggedError<UnknownScene>()("UnknownSce
   available: Schema.Array(Schema.String),
 }) {
   override get message(): string {
-    return `Unknown scene "${this.name}". ${this.available.length === 0
-      ? "This composition has no named scenes."
-      : `Available: ${this.available.join(", ")}`}`
+    return `Unknown scene "${this.name}". ${
+      this.available.length === 0 ? "This composition has no named scenes." : `Available: ${this.available.join(", ")}`
+    }`
   }
 }
 
@@ -158,9 +154,10 @@ export class FrameError extends Schema.TaggedError<FrameError>()("FrameError", {
  * The composition's cues, for its frames to keep time with: every moment declared by name, and every
  * clip with an `id`, from where it starts to where it stops, once the audio is placed and said.
  */
-export class CueSheet extends Context.Service<CueSheet, {
-  readonly cues: Effect.Effect<Audio.Cues, Audio.AudioError | Speech.SpeechError>
-}>()("corte/Composition/CueSheet") {}
+export class CueSheet extends Context.Service<
+  CueSheet,
+  { readonly cues: Effect.Effect<Audio.Cues, Audio.AudioError | Speech.SpeechError> }
+>()("corte/Composition/CueSheet") {}
 
 export interface Prepared<E> {
   readonly video: Spec
@@ -171,7 +168,10 @@ export interface Prepared<E> {
   /** The audio timeline, built the first time it is asked for, with its speech said. */
   readonly audio: Effect.Effect<Audio.TimelineInput | undefined, Audio.AudioError | Speech.SpeechError>
   /** The subtitles of the audio's captioned clips, timed as they show on screen. */
-  readonly captions: Effect.Effect<ReadonlyArray<Captions.Cue>, Captions.CaptionError | Audio.AudioError | Speech.SpeechError>
+  readonly captions: Effect.Effect<
+    ReadonlyArray<Captions.Cue>,
+    Captions.CaptionError | Audio.AudioError | Speech.SpeechError
+  >
   /** Every cue by name: the declared moments, and the clips with an `id` as they were placed and said. */
   readonly cues: Effect.Effect<Audio.Cues, Audio.AudioError | Speech.SpeechError>
 }
@@ -183,51 +183,77 @@ export const findScene = (scenes: ReadonlyArray<SceneSpan>, name: string) => {
     : Effect.succeed(scene)
 }
 
-export const globalFrame = (
-  scene: SceneSpan | undefined,
-  frame: FrameIndex,
-) => scene === undefined ? Effect.succeed(frame) : frame >= scene.durationInFrames
-  ? Effect.fail(new FrameError({ reason: new OutsideScene({ scene: scene.name, frame, durationInFrames: scene.durationInFrames }) }))
-  : Effect.succeed(FrameIndex.make(scene.startFrame + frame))
+export const globalFrame = (scene: SceneSpan | undefined, frame: FrameIndex) =>
+  scene === undefined
+    ? Effect.succeed(frame)
+    : frame >= scene.durationInFrames
+      ? Effect.fail(
+          new FrameError({
+            reason: new OutsideScene({ scene: scene.name, frame, durationInFrames: scene.durationInFrames }),
+          }),
+        )
+      : Effect.succeed(FrameIndex.make(scene.startFrame + frame))
 
 const decodeSpec = Schema.decodeUnknownEffect(Spec, { onExcessProperty: "error" })
 
-export type PrepareError = Schema.SchemaError | Assets.LoadError | Captions.CaptionError | Audio.AudioError | Speech.SpeechError
+export type PrepareError =
+  | Schema.SchemaError
+  | Assets.LoadError
+  | Captions.CaptionError
+  | Audio.AudioError
+  | Speech.SpeechError
 
 /**
  * Loads a composition's assets, runs its `prepare` and checks every frame it renders: in range,
  * the declared size, and a valid scene. Burned-in captions draw on top.
  */
-export const prepare = Effect.fn("Composition.prepare")(function* <E, R>(composition: Composition<E, R>, input: unknown) {
+export const prepare = Effect.fn("Composition.prepare")(function* <E, R>(
+  composition: Composition<E, R>,
+  input: unknown,
+) {
   const { definition } = composition
-  const video = Object.freeze({ ...yield* decodeSpec(definition.video) })
+  const video = Object.freeze({ ...(yield* decodeSpec(definition.video)) })
   const assets = yield* Assets.load(definition.assets, video)
   const render = yield* definition.prepare(input).pipe(Effect.provideService(Assets.Assets, assets))
 
   const platform = yield* Effect.context<FileSystem.FileSystem | Path.Path>()
   // Lines said by Speech.say need a synthesizer; a composition without them needs none.
   const synthesizer = yield* Effect.serviceOption(Speech.Synthesizer)
-  const audio = yield* Effect.cached(Audio.resolve(definition.audio).pipe(
-    Effect.flatMap((timeline) => timeline === undefined ? Effect.succeed(undefined) : Speech.resolve(timeline, synthesizer)),
-    // Once every line has its length, the ones said one after another find their frames.
-    Effect.flatMap((timeline) => timeline === undefined ? Effect.succeed(undefined) : Audio.place(timeline, video.fps, definition.cues)),
-    Effect.provideContext(platform),
-  ))
-  const cueSheet = yield* Effect.cached(audio.pipe(
-    Effect.flatMap((timeline) => Audio.cues(timeline, video.fps, definition.cues)),
-    Effect.provideContext(platform),
-  ))
-  const captions = yield* Effect.cached(audio.pipe(
-    Effect.flatMap((timeline) => timeline === undefined || !timeline.clips.some((clip) => clip.caption !== undefined)
-      ? Effect.succeed([])
-      : Captions.cues({
-        clips: timeline.clips,
-        fps: video.fps,
-        totalFrames: video.durationInFrames,
-        ...(definition.captions?.lingerFrames === undefined ? {} : { lingerFrames: definition.captions.lingerFrames }),
-      })),
-    Effect.provideContext(platform),
-  ))
+  const audio = yield* Effect.cached(
+    Audio.resolve(definition.audio).pipe(
+      Effect.flatMap((timeline) =>
+        timeline === undefined ? Effect.succeed(undefined) : Speech.resolve(timeline, synthesizer),
+      ),
+      // Once every line has its length, the ones said one after another find their frames.
+      Effect.flatMap((timeline) =>
+        timeline === undefined ? Effect.succeed(undefined) : Audio.place(timeline, video.fps, definition.cues),
+      ),
+      Effect.provideContext(platform),
+    ),
+  )
+  const cueSheet = yield* Effect.cached(
+    audio.pipe(
+      Effect.flatMap((timeline) => Audio.cues(timeline, video.fps, definition.cues)),
+      Effect.provideContext(platform),
+    ),
+  )
+  const captions = yield* Effect.cached(
+    audio.pipe(
+      Effect.flatMap((timeline) =>
+        timeline === undefined || !timeline.clips.some((clip) => clip.caption !== undefined)
+          ? Effect.succeed([])
+          : Captions.cues({
+              clips: timeline.clips,
+              fps: video.fps,
+              totalFrames: video.durationInFrames,
+              ...(definition.captions?.lingerFrames === undefined
+                ? {}
+                : { lingerFrames: definition.captions.lingerFrames }),
+            }),
+      ),
+      Effect.provideContext(platform),
+    ),
+  )
   const draw = definition.captions?.draw
   const cues = draw === undefined ? [] : yield* captions
   // Captions come from the audio, so drawing them waits for it anyway: they keep time with its cues too.
@@ -235,12 +261,16 @@ export const prepare = Effect.fn("Composition.prepare")(function* <E, R>(composi
 
   const checked = Effect.fnUntraced(function* (frame: FrameIndex, scene: Scene.Frame) {
     if (scene.width !== video.width || scene.height !== video.height) {
-      return yield* new FrameError({ reason: new WrongSize({ frame, width: scene.width, height: scene.height, expected: video }) })
+      return yield* new FrameError({
+        reason: new WrongSize({ frame, width: scene.width, height: scene.height, expected: video }),
+      })
     }
     // Views come decoded from VideoUI; frames built by hand are checked, and clamped, here.
-    return Decoded.has(scene) ? scene : yield* Scene.decode(scene).pipe(
-      Effect.mapError((cause) => new FrameError({ reason: new InvalidScene({ frame, cause }) })),
-    )
+    return Decoded.has(scene)
+      ? scene
+      : yield* Scene.decode(scene).pipe(
+          Effect.mapError((cause) => new FrameError({ reason: new InvalidScene({ frame, cause }) })),
+        )
   })
 
   const sceneAt = Effect.fnUntraced(function* (frame: FrameIndex) {
@@ -248,7 +278,10 @@ export const prepare = Effect.fn("Composition.prepare")(function* <E, R>(composi
       return yield* new FrameError({ reason: new OutOfRange({ frame, durationInFrames: video.durationInFrames }) })
     }
     // A frame that keeps time with its cues asks for them; the others never wait for the audio.
-    const picture = yield* checked(frame, yield* render(frame).pipe(Effect.provideService(CueSheet, { cues: cueSheet })))
+    const picture = yield* checked(
+      frame,
+      yield* render(frame).pipe(Effect.provideService(CueSheet, { cues: cueSheet })),
+    )
     const caption = draw === undefined ? undefined : Captions.at(cues, frame)
     if (draw === undefined || caption === undefined) return picture
     const overlay = yield* checked(frame, yield* draw(caption, { frame, video, fonts: assets.fonts, cues: sheet }))

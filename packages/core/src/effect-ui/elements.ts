@@ -54,10 +54,11 @@ const merge = <B extends View.ElementBuilder<any, any, any, any>>(builder: B, fi
  * name, such as a rect's `geometry`. Until then it takes those, a key and a style, in any order, and
  * isn't content, so a view that leaves one out doesn't compile. With all of them, it's the builder.
  */
-type Needs<B, Missing extends keyof B> =
-  & { key(key: string): Needs<B, Missing> }
-  & (B extends { style(style: infer Style): unknown } ? { style(style: Style): Needs<B, Missing> } : unknown)
-  & { readonly [K in Missing]: (value: Argument<B[K]>) => Given<B, Exclude<Missing, K>> }
+type Needs<B, Missing extends keyof B> = { key(key: string): Needs<B, Missing> } & (B extends {
+  style(style: infer Style): unknown
+}
+  ? { style(style: Style): Needs<B, Missing> }
+  : unknown) & { readonly [K in Missing]: (value: Argument<B[K]>) => Given<B, Exclude<Missing, K>> }
 
 type Argument<Method> = Method extends (value: infer Value) => unknown ? Value : never
 type Given<B, Missing extends keyof B> = [Missing] extends [never] ? B : Needs<B, Missing>
@@ -214,7 +215,12 @@ class Rect<Msg, R = never> extends Shape<Msg, R, Input<typeof Scene.RectGeometry
   declare readonly "~With"?: Rect<Msg, R | this["~Add"]>
 }
 
-class Ellipse<Msg, R = never> extends Shape<Msg, R, Input<typeof Scene.EllipseGeometry>, Input<typeof Scene.ShapeStyle>> {
+class Ellipse<Msg, R = never> extends Shape<
+  Msg,
+  R,
+  Input<typeof Scene.EllipseGeometry>,
+  Input<typeof Scene.ShapeStyle>
+> {
   declare readonly "~With"?: Ellipse<Msg, R | this["~Add"]>
 }
 

@@ -10,13 +10,23 @@ import { stereoPcm16 } from "./wav.ts"
 const sampleRate = 48_000
 const beat = 60 / 96
 const bar = beat * 4
-const samples = Math.round(video.durationInFrames * sampleRate / fps)
+const samples = Math.round((video.durationInFrames * sampleRate) / fps)
 const sine = (cycles: number) => Math.sin(2 * Math.PI * cycles)
 const hertz = (note: number) => 440 * 2 ** ((note - 69) / 12)
 // Dm7, G7, Cmaj7, A7: a bar each.
-const chords = [[62, 65, 69, 72], [55, 59, 62, 65], [60, 64, 67, 71], [57, 61, 64, 67]]
+const chords = [
+  [62, 65, 69, 72],
+  [55, 59, 62, 65],
+  [60, 64, 67, 71],
+  [57, 61, 64, 67],
+]
 // The bass walks root, third, fifth, then a step toward the next root.
-const walk = [[38, 41, 45, 44], [43, 47, 50, 49], [36, 40, 43, 44], [45, 49, 52, 50]]
+const walk = [
+  [38, 41, 45, 44],
+  [43, 47, 50, 49],
+  [36, 40, 43, 44],
+  [45, 49, 52, 50],
+]
 
 // Seeded noise for the brushes, restarted for each render so every render sounds the same.
 let seed = 0
@@ -39,9 +49,13 @@ const song = (at: number) => {
   const bassPhase = hertz(bassNote) * onBeat
   const bass = (sine(bassPhase) + 0.3 * sine(2 * bassPhase)) * 0.2 * Math.exp(-3.2 * onBeat) * Math.min(1, onBeat * 120)
   // Vibes on two and four, with a slow tremolo.
-  const vibes = inBar % 2 === 1
-    ? chord.reduce((sum, note) => sum + sine(hertz(note) * onBeat), 0) * 0.035 * Math.exp(-2.4 * onBeat) * (0.8 + 0.2 * sine(5.5 * at))
-    : 0
+  const vibes =
+    inBar % 2 === 1
+      ? chord.reduce((sum, note) => sum + sine(hertz(note) * onBeat), 0) *
+        0.035 *
+        Math.exp(-2.4 * onBeat) *
+        (0.8 + 0.2 * sine(5.5 * at))
+      : 0
   const center = kick + bass
   return [center + brush + vibes * 1.2, center + brush * 0.8 + vibes * 0.8] as const
 }

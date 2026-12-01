@@ -10,7 +10,9 @@ const container = document.getElementById("app")
 const state: Renderer.State = JSON.parse(document.getElementById("state")?.textContent ?? "{}")
 
 if (container !== null) {
-  Effect.runFork(Layer.launch(HtmlHydrate.hydrate(App, Router.props(SiteRoute), container, state)).pipe(
-    Effect.provide(BrowserRouter.layer({ routes: SiteRoute, base: import.meta.env.BASE_URL })),
-  ))
+  Effect.runFork(
+    Layer.launch(HtmlHydrate.hydrate(App, Router.props(SiteRoute), container, state)).pipe(
+      Effect.provide(BrowserRouter.layer({ routes: SiteRoute, base: import.meta.env.BASE_URL })),
+    ),
+  )
 }

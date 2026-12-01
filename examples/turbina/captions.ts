@@ -20,16 +20,30 @@ export const Caption = Video.view({
     const wild = tripping(frame)
     const wobble = wild ? 3 * Math.sin(frame / 3) : 0
     const glow = wild ? `hsl(${frame * 9} 100% 55%)` : ink
-    return h.group.opacity(Math.min(enter, leave)).translateBy({ x: 0, y: 8 * (1 - enter) }).children(
-      h.group.transform({ rotation: wobble * 0.3, origin: { x: 960, y: 990 } })
-        .shadow({ x: wild ? 4 : 0, y: wild ? 4 : 2, blur: wild ? 0 : 12, color: glow, opacity: wild ? 1 : 0.85 }).children(
-          translation === undefined
-            ? h.label.geometry({ x: 960, y: 1010 }).style({ fontSize: 46, fill: cream, anchor: "middle", baseline: "last", maxWidth: 1500 }).children(line)
-            : h.group(
-              h.label.geometry({ x: 960, y: 958 }).style({ fontSize: 52, fill: cream, anchor: "middle" }).children(line),
-              h.label.geometry({ x: 960, y: 1012 }).style({ fontSize: 38, fill: "#E9DCC8", anchor: "middle", family: "CrimsonItalic" }).children(translation),
-            ),
-        ),
-    )
+    return h.group
+      .opacity(Math.min(enter, leave))
+      .translateBy({ x: 0, y: 8 * (1 - enter) })
+      .children(
+        h.group
+          .transform({ rotation: wobble * 0.3, origin: { x: 960, y: 990 } })
+          .shadow({ x: wild ? 4 : 0, y: wild ? 4 : 2, blur: wild ? 0 : 12, color: glow, opacity: wild ? 1 : 0.85 })
+          .children(
+            translation === undefined
+              ? h.label
+                  .geometry({ x: 960, y: 1010 })
+                  .style({ fontSize: 46, fill: cream, anchor: "middle", baseline: "last", maxWidth: 1500 })
+                  .children(line)
+              : h.group(
+                  h.label
+                    .geometry({ x: 960, y: 958 })
+                    .style({ fontSize: 52, fill: cream, anchor: "middle" })
+                    .children(line),
+                  h.label
+                    .geometry({ x: 960, y: 1012 })
+                    .style({ fontSize: 38, fill: "#E9DCC8", anchor: "middle", family: "CrimsonItalic" })
+                    .children(translation),
+                ),
+          ),
+      )
   },
 })

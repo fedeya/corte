@@ -33,27 +33,32 @@ export const download = Effect.fn("Speech.download")(function* ({ url, file, siz
   const present = yield* fs.stat(file).pipe(Effect.option)
   if (Option.isSome(present) && Number(present.value.size) === size) return
   const failed = (message: string) => (cause: unknown) => new SpeechError({ message, cause })
-  yield* fs.makeDirectory(path.dirname(file), { recursive: true }).pipe(Effect.mapError(failed(`Cannot create ${path.dirname(file)}`)))
+  yield* fs
+    .makeDirectory(path.dirname(file), { recursive: true })
+    .pipe(Effect.mapError(failed(`Cannot create ${path.dirname(file)}`)))
   const partial = `${file}.partial`
   const response = yield* HttpClient.get(url).pipe(
     Effect.provide(FetchHttpClient.layer),
     Effect.mapError(failed(`Cannot download ${url}`)),
   )
-  if (response.status !== 200) return yield* new SpeechError({ message: `Downloading ${url} returned HTTP ${response.status}` })
+  if (response.status !== 200)
+    return yield* new SpeechError({ message: `Downloading ${url} returned HTTP ${response.status}` })
   const hash = createHash("sha256")
   const received = yield* Ref.make(0)
   const reported = yield* Ref.make(0)
   yield* Effect.logInfo(`Downloading ${path.basename(file)} (${(size / 1e6).toFixed(0)} MB)`)
   yield* response.stream.pipe(
-    Stream.tap((chunk) => Effect.gen(function* () {
-      hash.update(chunk)
-      const total = yield* Ref.updateAndGet(received, (bytes) => bytes + chunk.length)
-      const tenths = Math.floor(10 * total / size)
-      if (tenths > (yield* Ref.get(reported)) && size > 20e6) {
-        yield* Ref.set(reported, tenths)
-        yield* Effect.logInfo(`${path.basename(file)}: ${tenths * 10}%`)
-      }
-    })),
+    Stream.tap((chunk) =>
+      Effect.gen(function* () {
+        hash.update(chunk)
+        const total = yield* Ref.updateAndGet(received, (bytes) => bytes + chunk.length)
+        const tenths = Math.floor((10 * total) / size)
+        if (tenths > (yield* Ref.get(reported)) && size > 20e6) {
+          yield* Ref.set(reported, tenths)
+          yield* Effect.logInfo(`${path.basename(file)}: ${tenths * 10}%`)
+        }
+      }),
+    ),
     Stream.run(fs.sink(partial)),
     Effect.mapError(failed(`Cannot download ${url}`)),
   )

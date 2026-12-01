@@ -22,10 +22,12 @@ const bayer = (size: number): Float64Array => {
   let matrix: ReadonlyArray<ReadonlyArray<number>> = [[0]]
   while (matrix.length < size) {
     const half = matrix.length
-    matrix = Array.from({ length: half * 2 }, (_, y) => Array.from({ length: half * 2 }, (_, x) => {
-      const base = 4 * (matrix[y % half]?.[x % half] ?? 0)
-      return base + (y < half ? (x < half ? 0 : 2) : (x < half ? 3 : 1))
-    }))
+    matrix = Array.from({ length: half * 2 }, (_, y) =>
+      Array.from({ length: half * 2 }, (_, x) => {
+        const base = 4 * (matrix[y % half]?.[x % half] ?? 0)
+        return base + (y < half ? (x < half ? 0 : 2) : x < half ? 3 : 1)
+      }),
+    )
   }
   return Float64Array.from(matrix.flat(), (value) => (value + 0.5) / (size * size))
 }
@@ -43,7 +45,10 @@ const channels = (color: string): readonly [number, number, number] => [
   Number.parseInt(color.slice(5, 7), 16),
 ]
 
-const dither = ({ rgba, width, height, column, row }: Pixels, { palette, pattern = "bayer4", bias = 0 }: Scene.Dither) => {
+const dither = (
+  { rgba, width, height, column, row }: Pixels,
+  { palette, pattern = "bayer4", bias = 0 }: Scene.Dither,
+) => {
   const ramp = palette.map(channels)
   const steps = ramp.length - 1
   const { size, thresholds } = patterns[pattern]

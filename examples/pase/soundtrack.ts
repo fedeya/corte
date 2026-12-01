@@ -7,8 +7,10 @@ import Pase from "./Pase.ts"
 
 const output = process.argv[2] ?? "pase.wav"
 
-Effect.runPromise(Effect.gen(function* () {
-  const prepared = yield* Composition.prepare(Pase, undefined)
-  yield* Movie.soundtrack({ prepared, output })
-  console.log(`Wrote ${output}`)
-}).pipe(Effect.scoped, Effect.provide(Pixels.Gpu.layer), Effect.provide(BunServices.layer)))
+Effect.runPromise(
+  Effect.gen(function* () {
+    const prepared = yield* Composition.prepare(Pase, undefined)
+    yield* Movie.soundtrack({ prepared, output })
+    console.log(`Wrote ${output}`)
+  }).pipe(Effect.scoped, Effect.provide(Pixels.Gpu.layer), Effect.provide(BunServices.layer)),
+)

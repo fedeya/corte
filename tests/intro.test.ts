@@ -22,14 +22,20 @@ it.effect("preserves child order and object-valued props in the versioned scene"
       translate: { x: 72, y: 0 },
       children: [{ kind: "rect" }, { kind: "text", text: title }],
     })
-  }))
+  }),
+)
 
 it.effect("renders identical pixels and PNGs across fresh and persistent seeks", () =>
   Effect.gen(function* () {
     const intro = yield* prepareIntro({ title, titleEdits: [] })
     const { canvas } = yield* resvg(assets)
     const rasterize = Effect.fnUntraced(function* (scene: Parameters<typeof canvas.png>[0]) {
-      return { png: yield* canvas.png(scene), pixels: yield* canvas.rgba(scene), width: scene.width, height: scene.height }
+      return {
+        png: yield* canvas.png(scene),
+        pixels: yield* canvas.rgba(scene),
+        width: scene.width,
+        height: scene.height,
+      }
     })
     const prerender = Effect.fnUntraced(function* (number: number) {
       const { scene } = yield* VideoUI.prerender(Intro, yield* intro.propsAt(IntroFrame.make(number)), video)
@@ -59,7 +65,9 @@ it.effect("renders identical pixels and PNGs across fresh and persistent seeks",
     const frames = [29, 15, 0] satisfies Array<keyof typeof reference>
     const parallelPreview = yield* Effect.forEach(frames, (frame) => preview.capture(seek(frame)), { concurrency: 3 })
     expect(parallelPreview.map(({ model }) => model)).toEqual(frames.map(() => ({ title })))
-    parallelPreview.forEach(({ model, scene }, index) => expect(scene).toEqual(direct(IntroFrame.make(frames[index] ?? 0), model)))
+    parallelPreview.forEach(({ model, scene }, index) =>
+      expect(scene).toEqual(direct(IntroFrame.make(frames[index] ?? 0), model)),
+    )
 
     yield* Effect.forEach(
       frames,
@@ -71,7 +79,8 @@ it.effect("renders identical pixels and PNGs across fresh and persistent seeks",
       }),
       { concurrency: 3, discard: true },
     )
-  }).pipe(Effect.provide(BunServices.layer)))
+  }).pipe(Effect.provide(BunServices.layer)),
+)
 
 it.effect("freezes export inputs and replays title edits in frame order", () =>
   Effect.gen(function* () {
@@ -90,13 +99,15 @@ it.effect("freezes export inputs and replays title edits in frame order", () =>
     input.titleEdits[0] = { frame: 0, title: "Mutated" }
 
     const preview = yield* VideoUI.mount(Intro, intro.initialProps, video)
-    const live = yield* preview.capture({
-      ...seek(15),
-      messages: [IntroMessage.UpdatedTitle({ title: edited })],
-    })
+    const live = yield* preview.capture({ ...seek(15), messages: [IntroMessage.UpdatedTitle({ title: edited })] })
     expect((yield* preview.capture(seek(0))).model.title).toBe(edited)
 
-    for (const [number, expected] of [[29, "Last frame"], [14, title], [15, edited], [0, title]] as const) {
+    for (const [number, expected] of [
+      [29, "Last frame"],
+      [14, title],
+      [15, edited],
+      [0, title],
+    ] as const) {
       const exported = yield* VideoUI.prerender(Intro, yield* intro.propsAt(IntroFrame.make(number)), video)
       expect(exported.model).toEqual({ title: expected })
       if (number === 15) expect(exported.scene).toEqual(live.scene)
@@ -105,14 +116,16 @@ it.effect("freezes export inputs and replays title edits in frame order", () =>
     const { look } = yield* resvg(assets)
     const frame = yield* look(live.scene)
     expect(frame.svg).toContain("Live &lt;edit&gt; &amp; title")
-  }).pipe(Effect.provide(BunServices.layer)))
+  }).pipe(Effect.provide(BunServices.layer)),
+)
 
 it.effect("rejects out-of-range edits before opening the renderer", () =>
   Effect.gen(function* () {
     const error = yield* Effect.flip(prepareIntro({ title, titleEdits: [{ frame: 30, title }] }))
     expect(error._tag).toBe("SchemaError")
     expect(error.message).toContain("frame")
-  }))
+  }),
+)
 
 it.effect("rejects preview capture once the owning scope is closed", () =>
   Effect.gen(function* () {
@@ -120,4 +133,5 @@ it.effect("rejects preview capture once the owning scope is closed", () =>
     const preview = yield* Effect.scoped(VideoUI.mount(Intro, intro.initialProps, video))
     const error = yield* Effect.flip(preview.capture(seek(29)))
     expect(error).toMatchObject({ _tag: "SceneTreeError", message: "The video preview has closed" })
-  }))
+  }),
+)

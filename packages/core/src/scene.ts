@@ -7,21 +7,20 @@ import * as SvgPath from "./internal/path-data.ts"
 // overshooting easing takes opacity to 1.04, a shrinking bar reaches a width of -0.0001. Decoding
 // clamps such values instead of failing the frame, so a view can hand the IR its math as is.
 
-const clampTo = (minimum: number, maximum: number) => SchemaTransformation.transform({
-  decode: (value: number) => Math.min(maximum, Math.max(minimum, value)),
-  encode: (value: number) => value,
-})
+const clampTo = (minimum: number, maximum: number) =>
+  SchemaTransformation.transform({
+    decode: (value: number) => Math.min(maximum, Math.max(minimum, value)),
+    encode: (value: number) => value,
+  })
 
 /** A size: negative values decode to zero, which draws nothing. */
-const Length = Schema.Finite.pipe(Schema.decodeTo(
-  Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)),
-  clampTo(0, Number.POSITIVE_INFINITY),
-))
+const Length = Schema.Finite.pipe(
+  Schema.decodeTo(Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)), clampTo(0, Number.POSITIVE_INFINITY)),
+)
 /** A share such as an opacity or a gradient offset, clamped to [0, 1]. */
-const Unit = Schema.Finite.pipe(Schema.decodeTo(
-  Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 })),
-  clampTo(0, 1),
-))
+const Unit = Schema.Finite.pipe(
+  Schema.decodeTo(Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 })), clampTo(0, 1)),
+)
 const Positive = Schema.Finite.check(Schema.isGreaterThan(0))
 const Dimension = Schema.Int.check(Schema.isGreaterThan(0))
 /**
@@ -29,12 +28,21 @@ const Dimension = Schema.Int.check(Schema.isGreaterThan(0))
  * commas or not. Decoding turns each into `#rrggbb`, which is what every renderer draws, so a view
  * can turn a hue with the frame: `hsl(${frame * 3} 90% 60%)`. Transparency is `opacity`'s.
  */
-export const Color = Schema.String.check(Schema.makeFilter((input) =>
-  Css.parse(input) !== undefined || `Expected a color, such as #FF00DC, #F0D, rgb(255 0 220) or hsl(308 100% 50%), without alpha; got ${JSON.stringify(input)}`,
-)).pipe(Schema.decodeTo(Schema.String, SchemaTransformation.transform({
-  decode: (input: string) => Css.parse(input) ?? input,
-  encode: (color: string) => color,
-})))
+export const Color = Schema.String.check(
+  Schema.makeFilter(
+    (input) =>
+      Css.parse(input) !== undefined ||
+      `Expected a color, such as #FF00DC, #F0D, rgb(255 0 220) or hsl(308 100% 50%), without alpha; got ${JSON.stringify(input)}`,
+  ),
+).pipe(
+  Schema.decodeTo(
+    Schema.String,
+    SchemaTransformation.transform({
+      decode: (input: string) => Css.parse(input) ?? input,
+      encode: (color: string) => color,
+    }),
+  ),
+)
 
 // XML 1.0 text characters; markup is escaped separately by the SVG renderer.
 export const PlainText = Schema.String.check(
@@ -45,10 +53,9 @@ export const Translation = Schema.Struct({ x: Schema.Finite, y: Schema.Finite })
 export type Translation = typeof Translation.Type
 
 /** A slant in degrees, clamped short of a right angle, where it would stretch the group out of sight. */
-const Skew = Schema.Finite.pipe(Schema.decodeTo(
-  Schema.Finite.check(Schema.isBetween({ minimum: -89, maximum: 89 })),
-  clampTo(-89, 89),
-))
+const Skew = Schema.Finite.pipe(
+  Schema.decodeTo(Schema.Finite.check(Schema.isBetween({ minimum: -89, maximum: 89 })), clampTo(-89, 89)),
+)
 
 /**
  * Scales, slants and turns a group around `origin`, in that order: a point is scaled, then slanted
@@ -84,11 +91,7 @@ export type Matrix = typeof Matrix.Type
 export const Transform = Schema.Union([TransformParts, Matrix])
 export type Transform = typeof Transform.Type
 
-const Stop = Schema.Struct({
-  offset: Unit,
-  color: Color,
-  opacity: Schema.optionalKey(Unit),
-})
+const Stop = Schema.Struct({ offset: Unit, color: Color, opacity: Schema.optionalKey(Unit) })
 
 /**
  * A gradient's stops: an array, so stops worked out in a loop need no tuple, and at least one,
@@ -98,12 +101,7 @@ const Stops = Schema.Array(Stop).check(Schema.isMinLength(1))
 
 /** A gradient in the painted node's own coordinates. */
 export const Gradient = Schema.Union([
-  Schema.Struct({
-    kind: Schema.Literal("linear"),
-    from: Translation,
-    to: Translation,
-    stops: Stops,
-  }),
+  Schema.Struct({ kind: Schema.Literal("linear"), from: Translation, to: Translation, stops: Stops }),
   Schema.Struct({
     kind: Schema.Literal("radial"),
     center: Translation,
@@ -124,10 +122,11 @@ export const Stroke = Schema.Struct({
   cap: Schema.optionalKey(Schema.Literals(["butt", "round", "square"])),
   join: Schema.optionalKey(Schema.Literals(["miter", "round", "bevel"])),
   /** How far a miter join can extend, as a multiple of the stroke width. Defaults to 4. */
-  miterLimit: Schema.optionalKey(Schema.Finite.pipe(Schema.decodeTo(
-    Schema.Finite.check(Schema.isGreaterThanOrEqualTo(1)),
-    clampTo(1, Number.POSITIVE_INFINITY),
-  ))),
+  miterLimit: Schema.optionalKey(
+    Schema.Finite.pipe(
+      Schema.decodeTo(Schema.Finite.check(Schema.isGreaterThanOrEqualTo(1)), clampTo(1, Number.POSITIVE_INFINITY)),
+    ),
+  ),
   /** Dash and gap lengths, repeated along the stroke: `[12, 8]`. */
   dash: Schema.optionalKey(Schema.Array(Length).check(Schema.isMinLength(1))),
   /**
@@ -166,12 +165,7 @@ export const PathStyle = Schema.Struct({
 export type PathStyle = typeof PathStyle.Type
 
 /** A rectangle in its parent's coordinates: where a picture, a source's pixels or a clip goes. */
-export const Box = Schema.Struct({
-  x: Schema.Finite,
-  y: Schema.Finite,
-  width: Length,
-  height: Length,
-})
+export const Box = Schema.Struct({ x: Schema.Finite, y: Schema.Finite, width: Length, height: Length })
 export type Box = typeof Box.Type
 
 /** Where a rect is, and how round its corners are. */
@@ -188,21 +182,20 @@ export const RectPaint = Schema.Struct({ ...RectGeometry.fields, ...ShapeStyle.f
 export type RectPaint = typeof RectPaint.Type
 
 /** An ellipse's center and radii; a circle has equal radii. */
-export const EllipseGeometry = Schema.Struct({
-  cx: Schema.Finite,
-  cy: Schema.Finite,
-  rx: Length,
-  ry: Length,
-})
+export const EllipseGeometry = Schema.Struct({ cx: Schema.Finite, cy: Schema.Finite, rx: Length, ry: Length })
 export type EllipseGeometry = typeof EllipseGeometry.Type
 
 export const EllipsePaint = Schema.Struct({ ...EllipseGeometry.fields, ...ShapeStyle.fields })
 export type EllipsePaint = typeof EllipsePaint.Type
 
 /** SVG path data beginning with a move (`M` or `m`). */
-export const PathData = Schema.String.check(Schema.makeFilter((d) =>
-  SvgPath.scan(d) || "Expected SVG path data beginning with a move (M or m), with complete commands and finite coordinates",
-))
+export const PathData = Schema.String.check(
+  Schema.makeFilter(
+    (d) =>
+      SvgPath.scan(d) ||
+      "Expected SVG path data beginning with a move (M or m), with complete commands and finite coordinates",
+  ),
+)
 
 /** A path's outline, as SVG path data. */
 export const PathGeometry = Schema.Struct({ d: PathData })
@@ -283,11 +276,7 @@ export const TextPath = Schema.Struct({
 export type TextPath = typeof TextPath.Type
 
 /** The curve text runs along, moved across by `x` and down by `y`. */
-export const TextPathGeometry = Schema.Struct({
-  x: Schema.Finite,
-  y: Schema.Finite,
-  path: TextPath,
-})
+export const TextPathGeometry = Schema.Struct({ x: Schema.Finite, y: Schema.Finite, path: TextPath })
 export type TextPathGeometry = typeof TextPathGeometry.Type
 
 /**
@@ -339,11 +328,7 @@ export const PictureStyle = Schema.Struct({
 })
 export type PictureStyle = typeof PictureStyle.Type
 
-export const ImagePaint = Schema.Struct({
-  asset: AssetId,
-  ...Box.fields,
-  ...PictureStyle.fields,
-})
+export const ImagePaint = Schema.Struct({ asset: AssetId, ...Box.fields, ...PictureStyle.fields })
 export type ImagePaint = typeof ImagePaint.Type
 
 export const VideoPaint = Schema.Struct({
@@ -378,11 +363,7 @@ export type PixelsStyle = typeof PixelsStyle.Type
  * as data, fills the box. It's drawn with as many pixels as the frame shows the box with, or a
  * `resolution` share of them, like a layer.
  */
-export const PixelsPaint = Schema.Struct({
-  ...PixelsSource.fields,
-  ...Box.fields,
-  ...PixelsStyle.fields,
-})
+export const PixelsPaint = Schema.Struct({ ...PixelsSource.fields, ...Box.fields, ...PixelsStyle.fields })
 export type PixelsPaint = typeof PixelsPaint.Type
 
 /** Children outside this rectangle, in the group's own coordinates, are not drawn. */
@@ -422,8 +403,22 @@ export type Shadow = typeof Shadow.Type
  * rest from below: a gray rect with `saturation` turns everything under it black and white.
  */
 export const BlendMode = Schema.Literals([
-  "normal", "multiply", "screen", "overlay", "darken", "lighten", "color-dodge", "color-burn",
-  "hard-light", "soft-light", "difference", "exclusion", "hue", "saturation", "color", "luminosity",
+  "normal",
+  "multiply",
+  "screen",
+  "overlay",
+  "darken",
+  "lighten",
+  "color-dodge",
+  "color-burn",
+  "hard-light",
+  "soft-light",
+  "difference",
+  "exclusion",
+  "hue",
+  "saturation",
+  "color",
+  "luminosity",
 ])
 export type BlendMode = typeof BlendMode.Type
 
@@ -441,10 +436,9 @@ export const Stack = Schema.Struct({
 export type Stack = typeof Stack.Type
 
 /** A share from -1 to 1, clamped like the others. */
-const Signed = Schema.Finite.pipe(Schema.decodeTo(
-  Schema.Finite.check(Schema.isBetween({ minimum: -1, maximum: 1 })),
-  clampTo(-1, 1),
-))
+const Signed = Schema.Finite.pipe(
+  Schema.decodeTo(Schema.Finite.check(Schema.isBetween({ minimum: -1, maximum: 1 })), clampTo(-1, 1)),
+)
 
 /**
  * Draws a layer with only these colors, as a ramp from the one its darkest pixels take to the one
@@ -506,11 +500,7 @@ const Text = Schema.Struct({
   runs: Schema.optionalKey(Schema.NonEmptyArray(Run)),
 })
 /** Text along a curve: its paint has a `path`, and it has no runs. */
-const TextAlong = Schema.Struct({
-  kind: Schema.Literal("text"),
-  paint: TextPathPaint,
-  text: PlainText,
-})
+const TextAlong = Schema.Struct({ kind: Schema.Literal("text"), paint: TextPathPaint, text: PlainText })
 const Image = Schema.Struct({ kind: Schema.Literal("image"), paint: ImagePaint })
 const VideoClip = Schema.Struct({ kind: Schema.Literal("video"), paint: VideoPaint })
 
@@ -548,7 +538,14 @@ interface PixelsOf<Child> {
   readonly inputs?: ReadonlyArray<PixelsInput<Child>>
 }
 
-type Leaf = typeof Rect | typeof Ellipse | typeof Path | typeof Text | typeof TextAlong | typeof Image | typeof VideoClip
+type Leaf =
+  | typeof Rect
+  | typeof Ellipse
+  | typeof Path
+  | typeof Text
+  | typeof TextAlong
+  | typeof Image
+  | typeof VideoClip
 export type Node = Group<Node> | PixelsOf<Node> | Leaf["Type"]
 type EncodedNode = Group<EncodedNode> | PixelsOf<EncodedNode> | Leaf["Encoded"]
 export type GroupNode = Group<Node>
@@ -566,12 +563,16 @@ const Child = Schema.suspend((): Schema.Codec<Node, EncodedNode> => Node)
 const Pixels = Schema.Struct({
   kind: Schema.Literal("pixels"),
   paint: PixelsPaint,
-  inputs: Schema.optionalKey(Schema.Array(Schema.Struct({
-    name: Schema.NonEmptyString,
-    width: Dimension,
-    height: Dimension,
-    children: Schema.Array(Child),
-  }))),
+  inputs: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        name: Schema.NonEmptyString,
+        width: Dimension,
+        height: Dimension,
+        children: Schema.Array(Child),
+      }),
+    ),
+  ),
 })
 const Group = Schema.Struct({
   kind: Schema.Literal("group"),
@@ -599,11 +600,7 @@ const Node = Schema.Union([Group, Rect, Ellipse, Path, Text, TextAlong, Image, V
 export const Viewport = Schema.Struct({ width: Dimension, height: Dimension })
 export type Viewport = typeof Viewport.Type
 
-export const Frame = Schema.Struct({
-  version: Schema.Literal(1),
-  ...Viewport.fields,
-  root: Group,
-})
+export const Frame = Schema.Struct({ version: Schema.Literal(1), ...Viewport.fields, root: Group })
 export type Frame = typeof Frame.Type
 
 const decodeFrame = Schema.decodeUnknownEffect(Frame, { onExcessProperty: "error" })
@@ -634,9 +631,4 @@ export const video = (paint: VideoPaint): typeof VideoClip.Type => ({ kind: "vid
 
 export const pixels = (paint: PixelsPaint): PixelsNode => ({ kind: "pixels", paint })
 
-export const frame = ({ width, height }: Viewport, root: Group<Node>): Frame => ({
-  version: 1,
-  width,
-  height,
-  root,
-})
+export const frame = ({ width, height }: Viewport, root: Group<Node>): Frame => ({ version: 1, width, height, root })

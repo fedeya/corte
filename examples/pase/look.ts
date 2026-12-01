@@ -16,7 +16,10 @@ export const ease = (value: number) => {
 export const blend = (from: string, to: string, share: number) => {
   const channel = (color: string, at: number) => Number.parseInt(color.slice(at, at + 2), 16)
   const mixed = [1, 3, 5].map((at) => Math.round(lerp(channel(from, at), channel(to, at), clamp01(share))))
-  return `#${mixed.map((value) => value.toString(16).padStart(2, "0")).join("").toUpperCase()}`
+  return `#${mixed
+    .map((value) => value.toString(16).padStart(2, "0"))
+    .join("")
+    .toUpperCase()}`
 }
 
 type Lamp = NonNullable<Space.World["lights"]>[number]
@@ -40,16 +43,28 @@ export interface Moment {
 }
 
 const strands: ReadonlyArray<readonly [Vec3, Vec3]> = [
-  [[-10, 4.4, -4], [10, 4.4, -4]],
-  [[-10, 4.4, 2], [10, 4.4, 2]],
-  [[-10, 4.4, 8], [10, 4.4, 8]],
+  [
+    [-10, 4.4, -4],
+    [10, 4.4, -4],
+  ],
+  [
+    [-10, 4.4, 2],
+    [10, 4.4, 2],
+  ],
+  [
+    [-10, 4.4, 8],
+    [10, 4.4, 8],
+  ],
 ]
 const perStrand = 14
 export const bulbCount = strands.length * perStrand
 
 /** A bulb on a strand, hanging in a curve between its poles. */
 const bulbAt = (strand: number, index: number): Vec3 => {
-  const [from, to] = strands[strand] ?? [[0, 0, 0], [0, 0, 0]]
+  const [from, to] = strands[strand] ?? [
+    [0, 0, 0],
+    [0, 0, 0],
+  ]
   const t = (index + 0.5) / perStrand
   const sag = Math.sin(t * Math.PI) * 0.9
   return [lerp(from[0], to[0], t), lerp(from[1], to[1], t) - sag, lerp(from[2], to[2], t)]
@@ -76,7 +91,13 @@ export const things = (moment: Moment): ReadonlyArray<Space.Thing | Space.Group>
   const [sx, sy, sz] = screen.center
   const filmed = moment.film
   const out: Array<Space.Thing | Space.Group> = [
-    { mesh: "meadow", rotation: [-90, 0, 0], color: blend("#FFFFFF", "#6E7699", night), texture: "grass", shadow: false },
+    {
+      mesh: "meadow",
+      rotation: [-90, 0, 0],
+      color: blend("#FFFFFF", "#6E7699", night),
+      texture: "grass",
+      shadow: false,
+    },
     ...forest,
     // The screen on its posts, in a dark frame, glowing with the film when it runs.
     filmed
@@ -90,12 +111,22 @@ export const things = (moment: Moment): ReadonlyArray<Space.Thing | Space.Group>
     { mesh: "post", position: [sx + 6, (sy - 4.7) / 2, sz - 0.4], scale: [1, sy - 4.7, 1], color: "#3A3038" },
     // The marquee: neon letters on top, warming up with a flicker.
     {
-      mesh: "marquee", position: [sx, sy + 5.6, sz + 0.1], scale: 3.1, color: coral, shadow: false,
+      mesh: "marquee",
+      position: [sx, sy + 5.6, sz + 0.1],
+      scale: 3.1,
+      color: coral,
+      shadow: false,
       material: { emission: 0.2 + moment.marquee * 3.2, roughness: 0.3 },
     },
     // The booth behind the audience, and its chrome projector.
     { mesh: "booth", position: [0, 1.25, 15], scale: [3.4, 2.5, 3], color: "#5A3F52", material: { roughness: 0.7 } },
-    { mesh: "booth", position: [0, 2.95, 14.6], scale: [1.4, 0.9, 1.8], color: "#C9CED6", material: { roughness: 0.3, metalness: 0.6 } },
+    {
+      mesh: "booth",
+      position: [0, 2.95, 14.6],
+      scale: [1.4, 0.9, 1.8],
+      color: "#C9CED6",
+      material: { roughness: 0.3, metalness: 0.6 },
+    },
     // Two reels, turning round their axles while the film runs: discs with dark spokes that show it.
     ...[-0.55, 0.55].map((z): Space.Group => ({
       position: [0, 3.95, 14.6 + z],
@@ -103,11 +134,21 @@ export const things = (moment: Moment): ReadonlyArray<Space.Thing | Space.Group>
       things: [
         { mesh: "reel", rotation: [0, 0, 90], color: "#D7DCE4", material: { roughness: 0.25, metalness: 0.7 } },
         ...[0, 60, 120].map((angle): Space.Thing => ({
-          mesh: "frame", position: [0.08, 0, 0], rotation: [angle, 0, 0], scale: [0.04, 1.05, 0.12], color: "#2A2430",
+          mesh: "frame",
+          position: [0.08, 0, 0],
+          rotation: [angle, 0, 0],
+          scale: [0.04, 1.05, 0.12],
+          color: "#2A2430",
         })),
       ],
     })),
-    { mesh: "lens", position: [0, 2.95, 13.45], rotation: [90, 0, 0], color: "#2E3440", material: { roughness: 0.05, metalness: 0.6 } },
+    {
+      mesh: "lens",
+      position: [0, 2.95, 13.45],
+      rotation: [90, 0, 0],
+      color: "#2E3440",
+      material: { roughness: 0.05, metalness: 0.6 },
+    },
     ...moment.audience,
     ...stars(clamp01((night - 0.5) * 2)),
   ]
@@ -115,11 +156,21 @@ export const things = (moment: Moment): ReadonlyArray<Space.Thing | Space.Group>
   strands.forEach(([from, to], strand) => {
     const middle: Vec3 = [(from[0] + to[0]) / 2, (from[1] + to[1]) / 2 - 0.45, (from[2] + to[2]) / 2]
     const across: Vec3 = [to[0] - from[0], to[1] - from[1], to[2] - from[2]]
-    out.push({ mesh: "wire", position: middle, rotation: pointing(across), scale: [1, Math.hypot(...across), 1], color: "#1E1A20", shadow: false })
+    out.push({
+      mesh: "wire",
+      position: middle,
+      rotation: pointing(across),
+      scale: [1, Math.hypot(...across), 1],
+      color: "#1E1A20",
+      shadow: false,
+    })
     for (let index = 0; index < perStrand; index++) {
       const on = strand * perStrand + index < moment.bulbs
       out.push({
-        mesh: "bulb", position: bulbAt(strand, index), color: on ? "#FFD38A" : "#6B6152", shadow: false,
+        mesh: "bulb",
+        position: bulbAt(strand, index),
+        color: on ? "#FFD38A" : "#6B6152",
+        shadow: false,
         material: on ? { emission: 2.6 + Animation.noise(time * 3, strand * 100 + index) * 0.4 } : { roughness: 0.3 },
       })
     }
@@ -130,9 +181,21 @@ export const things = (moment: Moment): ReadonlyArray<Space.Thing | Space.Group>
       const base: Vec3 = [side * 15, 0.6, -18]
       const sweep = Math.sin(time * 0.7 + (side > 0 ? 1.4 : 0)) * 0.45
       const direction: Vec3 = [Math.sin(sweep) - side * 0.15, 1, -0.25 + Math.cos(time * 0.5 + side) * 0.15]
-      out.push({ mesh: "lamp", position: base, rotation: pointing(direction), scale: [1, 1.2, 1], color: "#B9C0CC", material: { roughness: 0.3, metalness: 1 } })
       out.push({
-        mesh: "beam", position: base, rotation: pointing(direction), scale: [5, 90 * moment.searchlights, 5], color: "#D8ECFF", shadow: false,
+        mesh: "lamp",
+        position: base,
+        rotation: pointing(direction),
+        scale: [1, 1.2, 1],
+        color: "#B9C0CC",
+        material: { roughness: 0.3, metalness: 1 },
+      })
+      out.push({
+        mesh: "beam",
+        position: base,
+        rotation: pointing(direction),
+        scale: [5, 90 * moment.searchlights, 5],
+        color: "#D8ECFF",
+        shadow: false,
         material: { opacity: 0.12, emission: 1.2, roughness: 1 },
       })
     }
@@ -143,7 +206,12 @@ export const things = (moment: Moment): ReadonlyArray<Space.Thing | Space.Group>
     const toward: Vec3 = [sx - lens[0], sy - lens[1], sz - lens[2]]
     const length = Math.hypot(...toward) * moment.beam
     out.push({
-      mesh: "beam", position: lens, rotation: pointing(toward), scale: [7.2 * moment.beam, length, 4.1 * moment.beam], color: "#EAF4FF", shadow: false,
+      mesh: "beam",
+      position: lens,
+      rotation: pointing(toward),
+      scale: [7.2 * moment.beam, length, 4.1 * moment.beam],
+      color: "#EAF4FF",
+      shadow: false,
       material: { opacity: 0.08, emission: 0.9, roughness: 1 },
     })
     for (let index = 0; index < 70; index++) {
@@ -151,7 +219,11 @@ export const things = (moment: Moment): ReadonlyArray<Space.Thing | Space.Group>
       if (along > moment.beam) continue
       const spread = along * 0.9
       out.push({
-        mesh: "spark", scale: 0.05, color: "#FFFFFF", shadow: false, material: { emission: 2 },
+        mesh: "spark",
+        scale: 0.05,
+        color: "#FFFFFF",
+        shadow: false,
+        material: { emission: 2 },
         position: [
           lens[0] + toward[0] * along + (Animation.random(43, index) - 0.5) * 12 * spread * 0.5,
           lens[1] + toward[1] * along + Animation.noise(time + index, 44) * 3 * spread,
@@ -181,11 +253,18 @@ export const seats: ReadonlyArray<Vec3> = Array.from({ length: 18 }, (_, index):
 
 export const tints = ["#FFFFFF", "#FFE2C2", "#F2F2FF", "#FFD6B0", "#E8E0FF", "#FFF0D8"] as const
 
-export const seated = (time: number, cheer = 0): ReadonlyArray<Space.Thing> => seats.map((seat, index) => {
-  const jump = cheer > 0 ? Math.abs(Math.sin((time * 4 + index * 0.7) * Math.PI)) * 0.6 * cheer : 0
-  return fox([seat[0], jump, seat[2]], 180 + (Animation.random(51, index) - 0.5) * 16, cheer > 0.5 ? "Run" : "Survey",
-    time * (cheer > 0.5 ? 1.4 : 0.8) + Animation.random(52, index) * 3, tints[index % tints.length], 0.9 + Animation.random(53, index) * 0.2)
-})
+export const seated = (time: number, cheer = 0): ReadonlyArray<Space.Thing> =>
+  seats.map((seat, index) => {
+    const jump = cheer > 0 ? Math.abs(Math.sin((time * 4 + index * 0.7) * Math.PI)) * 0.6 * cheer : 0
+    return fox(
+      [seat[0], jump, seat[2]],
+      180 + (Animation.random(51, index) - 0.5) * 16,
+      cheer > 0.5 ? "Run" : "Survey",
+      time * (cheer > 0.5 ? 1.4 : 0.8) + Animation.random(52, index) * 3,
+      tints[index % tints.length],
+      0.9 + Animation.random(53, index) * 0.2,
+    )
+  })
 
 /** A world of the drive-in from a camera at a moment, with everything a frame needs to look its best. */
 export const drivein = (camera: Space.Camera, moment: Moment, overrides: Partial<Space.World> = {}): Space.World => ({
@@ -198,16 +277,35 @@ export const drivein = (camera: Space.Camera, moment: Moment, overrides: Partial
   bloom: { strength: 0.85, threshold: 1, radius: 28 },
   ...(moment.night < 0.4 ? { rays: { strength: 0.55 * (1 - moment.night * 2.5), decay: 0.965 } } : {}),
   lights: [
-    ...(moment.bulbs > bulbCount / 2 ? [0, 1, 2].map((strand): Lamp => ({
-      kind: "point", position: bulbAt(strand, perStrand / 2), color: "#FFC27A", intensity: 1.6, range: 9,
-    })) : []),
+    ...(moment.bulbs > bulbCount / 2
+      ? [0, 1, 2].map((strand): Lamp => ({
+          kind: "point",
+          position: bulbAt(strand, perStrand / 2),
+          color: "#FFC27A",
+          intensity: 1.6,
+          range: 9,
+        }))
+      : []),
     // The screen's own light on the audience.
-    ...(moment.film ? [{ kind: "spot", position: [0, 6, -18], target: [0, 0, 4], color: "#B8C8FF", intensity: 0.9, range: 40, angle: 70, softness: 0.6 } satisfies Lamp] : []),
+    ...(moment.film
+      ? [
+          {
+            kind: "spot",
+            position: [0, 6, -18],
+            target: [0, 0, 4],
+            color: "#B8C8FF",
+            intensity: 0.9,
+            range: 40,
+            angle: 70,
+            softness: 0.6,
+          } satisfies Lamp,
+        ]
+      : []),
     ...(moment.lamps ?? []),
   ],
   things: things(moment),
   ...overrides,
 })
 
-export const WorldView = (h: Video.H, shot: Space.World | Space.Exposures) => h.pixels.source(World.with(shot)).geometry(full)
-
+export const WorldView = (h: Video.H, shot: Space.World | Space.Exposures) =>
+  h.pixels.source(World.with(shot)).geometry(full)

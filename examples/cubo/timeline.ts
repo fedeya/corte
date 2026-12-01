@@ -32,7 +32,7 @@ export const parts = [
   { name: "end", bars: 3 },
 ] as const satisfies ReadonlyArray<{ readonly name: string; readonly bars: number }>
 
-export type PartName = typeof parts[number]["name"]
+export type PartName = (typeof parts)[number]["name"]
 
 /** Where a part starts, in frames of the whole film. */
 export const startOf = (name: PartName): number => {

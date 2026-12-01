@@ -3,16 +3,16 @@
   "version": "0.0.0",
   "description": "The Skia CPU rasterizer of corte, built for macOS ARM64. Installed by corte when it fits.",
   "license": "MIT",
+  "files": [
+    "corte_skia.node",
+    "LICENSE",
+    "README.md"
+  ],
   "os": [
     "darwin"
   ],
   "cpu": [
     "arm64"
-  ],
-  "files": [
-    "corte_skia.node",
-    "LICENSE",
-    "README.md"
   ],
   "exports": {
     "./corte_skia.node": "./corte_skia.node"

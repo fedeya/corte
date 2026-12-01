@@ -60,5 +60,7 @@ export const resvg = Effect.fnUntraced(function* <R = never>(options: Assets.Opt
  * Whether Space's GPU renderer is built here: only on macOS ARM64, with `bun run build:space`.
  * Elsewhere, such as Linux CI, tests that draw 3D are skipped.
  */
-export const spaceBuild = process.platform === "darwin" && process.arch === "arm64" &&
+export const spaceBuild =
+  process.platform === "darwin" &&
+  process.arch === "arm64" &&
   existsSync(fileURLToPath(new URL("../packages/space-darwin-arm64/corte_space.node", import.meta.url)))

@@ -26,42 +26,58 @@ const verify = Effect.fn("SkiaProbe.verify")(function* () {
   const skia = yield* Rasterizer.pipe(Effect.provide(Skia.layer))
 
   for (const test of ["cancel", "failure"]) {
-    const canvas = yield* Effect.scoped(Effect.gen(function* () {
-      const canvas = yield* skia.prepare(prepared.assets)
-      if (test === "cancel") {
-        const secondFrame = yield* Deferred.make<void>()
-        const encode = yield* Effect.forkScoped(Movie.render({
-          prepared, output,
-          onProgress: (completed) => completed === 2
-            ? Deferred.succeed(secondFrame, undefined).pipe(Effect.andThen(Effect.never))
-            : Effect.void,
-        }).pipe(Effect.provide([
-          Layer.succeed(Rasterizer, Rasterizer.of({ backend: "skia-cpu", prepare: () => Effect.succeed(canvas) })),
-          Movie.Encoder.layer,
-        ])))
-        yield* Effect.raceFirst(
-          Deferred.await(secondFrame),
-          Fiber.join(encode).pipe(Effect.andThen(new ProbeError({ message: "Export finished before cancellation" }))),
-        )
-        yield* Fiber.interrupt(encode)
-      } else {
-        let supplied = 0
-        const failing = Rasterizer.of({
-          backend: "skia-cpu",
-          prepare: () => Effect.succeed({
-            png: canvas.png,
-            rgba: (frame, options) => supplied++ === 0
-              ? canvas.rgba(frame, options)
-              : Effect.fail(new RasterError({ backend: "skia-cpu", message: "injected failure" })),
-          }),
-        })
-        const error = yield* Effect.flip(Movie.render({ prepared, output, onProgress: () => Effect.void, concurrency: 1 }).pipe(
-          Effect.provide([Layer.succeed(Rasterizer, failing), Movie.Encoder.layer]),
-        ))
-        if (error.message !== "injected failure") return yield* new ProbeError({ message: `Unexpected failure: ${error.message}` })
-      }
-      return canvas
-    }))
+    const canvas = yield* Effect.scoped(
+      Effect.gen(function* () {
+        const canvas = yield* skia.prepare(prepared.assets)
+        if (test === "cancel") {
+          const secondFrame = yield* Deferred.make<void>()
+          const encode = yield* Effect.forkScoped(
+            Movie.render({
+              prepared,
+              output,
+              onProgress: (completed) =>
+                completed === 2
+                  ? Deferred.succeed(secondFrame, undefined).pipe(Effect.andThen(Effect.never))
+                  : Effect.void,
+            }).pipe(
+              Effect.provide([
+                Layer.succeed(
+                  Rasterizer,
+                  Rasterizer.of({ backend: "skia-cpu", prepare: () => Effect.succeed(canvas) }),
+                ),
+                Movie.Encoder.layer,
+              ]),
+            ),
+          )
+          yield* Effect.raceFirst(
+            Deferred.await(secondFrame),
+            Fiber.join(encode).pipe(Effect.andThen(new ProbeError({ message: "Export finished before cancellation" }))),
+          )
+          yield* Fiber.interrupt(encode)
+        } else {
+          let supplied = 0
+          const failing = Rasterizer.of({
+            backend: "skia-cpu",
+            prepare: () =>
+              Effect.succeed({
+                png: canvas.png,
+                rgba: (frame, options) =>
+                  supplied++ === 0
+                    ? canvas.rgba(frame, options)
+                    : Effect.fail(new RasterError({ backend: "skia-cpu", message: "injected failure" })),
+              }),
+          })
+          const error = yield* Effect.flip(
+            Movie.render({ prepared, output, onProgress: () => Effect.void, concurrency: 1 }).pipe(
+              Effect.provide([Layer.succeed(Rasterizer, failing), Movie.Encoder.layer]),
+            ),
+          )
+          if (error.message !== "injected failure")
+            return yield* new ProbeError({ message: `Unexpected failure: ${error.message}` })
+        }
+        return canvas
+      }),
+    )
 
     const error = yield* Effect.flip(canvas.rgba(firstFrame))
     const files = yield* fs.readDirectory(directory)
@@ -76,10 +92,10 @@ const verify = Effect.fn("SkiaProbe.verify")(function* () {
 const main = Effect.gen(function* () {
   const stdio = yield* Stdio.Stdio
   const [backend, output] = yield* Schema.decodeUnknownEffect(Args)(yield* stdio.args).pipe(
-    Effect.mapError((cause) => new ProbeError({
-      message: "Usage: bun benchmarks/encode.ts <resvg|skia-cpu> <output.mp4> | verify",
-      cause,
-    })),
+    Effect.mapError(
+      (cause) =>
+        new ProbeError({ message: "Usage: bun benchmarks/encode.ts <resvg|skia-cpu> <output.mp4> | verify", cause }),
+    ),
   )
   if (backend === "verify") return yield* verify()
 

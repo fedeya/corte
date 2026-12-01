@@ -12,15 +12,21 @@ import { mono, resvg } from "./support.ts"
 // is: every shot drawn, every cue found, every cut on a bar line.
 
 // Says every line as a tone, a twentieth of a second a character, between half seconds of silence.
-const tones = Layer.succeed(Speech.Synthesizer, Speech.Synthesizer.of({
-  id: () => "tone",
-  speak: (lines) => Effect.sync(() => lines.map((line) => {
-    const samples = Math.round(48_000 * line.text.length / 20) + 48_000
-    const tone = stereoPcm16(48_000, samples)
-    for (let index = 24_000; index < samples - 24_000; index++) tone.write(index, 4000, 4000)
-    return tone.bytes
-  })),
-}))
+const tones = Layer.succeed(
+  Speech.Synthesizer,
+  Speech.Synthesizer.of({
+    id: () => "tone",
+    speak: (lines) =>
+      Effect.sync(() =>
+        lines.map((line) => {
+          const samples = Math.round((48_000 * line.text.length) / 20) + 48_000
+          const tone = stereoPcm16(48_000, samples)
+          for (let index = 24_000; index < samples - 24_000; index++) tone.write(index, 4000, 4000)
+          return tone.bytes
+        }),
+      ),
+  }),
+)
 
 // The template's fonts are placeholders for the faces a film picks: Inter and JetBrains Mono stand in.
 const template = Composition.make({
@@ -29,34 +35,52 @@ const template = Composition.make({
 })
 
 // Takes go to a cache of the test's own, never the machine's.
-const withCache = <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.gen(function* () {
-  const directory = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped()
-  return yield* effect.pipe(Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromUnknown({ CORTE_CACHE: directory })))
-})
-
-it.effect("draws every shot of the skill's film template, with its cues, on the beat", () =>
-  withCache(Effect.gen(function* () {
-    const prepared = yield* Composition.prepare(template, undefined)
-    expect(prepared.video.durationInFrames).toBe(total)
-    expect(prepared.scenes.map(({ name, startFrame }) => ({ name, startFrame }))).toEqual(
-      shots.map(({ name }) => ({ name, startFrame: startOf(name) })),
+const withCache = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+  Effect.gen(function* () {
+    const directory = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped()
+    return yield* effect.pipe(
+      Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromUnknown({ CORTE_CACHE: directory })),
     )
-    // Every shot starts on a downbeat, through the tempo change.
-    for (const { startFrame } of prepared.scenes) expect(beatAt(startFrame).downbeat).toBe(true)
-    expect(beats().length).toBe(shots.reduce((sum, shot) => sum + shot.bars * 4, 0))
+  })
 
-    const cues = yield* prepared.cues
-    expect(Object.keys(cues).sort()).toEqual(["change", "hook", "pause", "payoff", "punch", "setup"])
+it.effect(
+  "draws every shot of the skill's film template, with its cues, on the beat",
+  () =>
+    withCache(
+      Effect.gen(function* () {
+        const prepared = yield* Composition.prepare(template, undefined)
+        expect(prepared.video.durationInFrames).toBe(total)
+        expect(prepared.scenes.map(({ name, startFrame }) => ({ name, startFrame }))).toEqual(
+          shots.map(({ name }) => ({ name, startFrame: startOf(name) })),
+        )
+        // Every shot starts on a downbeat, through the tempo change.
+        for (const { startFrame } of prepared.scenes) expect(beatAt(startFrame).downbeat).toBe(true)
+        expect(beats().length).toBe(shots.reduce((sum, shot) => sum + shot.bars * 4, 0))
 
-    const { look } = yield* resvg(template.definition.assets)
-    const frames = prepared.scenes.flatMap(({ startFrame, durationInFrames }) =>
-      [startFrame, startFrame + Math.floor(durationInFrames / 2), startFrame + durationInFrames - 1])
-    for (const frame of frames) {
-      const scene = yield* prepared.sceneAt(Composition.FrameIndex.make(frame))
-      yield* look(scene)
-    }
-    // Every line is captioned, with its speaker: the words on screen are keywords, not the lines.
-    const captions = yield* prepared.captions
-    expect(captions.map(({ text }) => text)).toEqual(["This is the hook.", "This shot says one thing,", "and then it changes.", "Then a pause.", "And the payoff."])
-    expect(new Set(captions.map(({ speaker }) => speaker))).toEqual(new Set(["NARRATOR"]))
-  })).pipe(Effect.provide(tones), Effect.scoped, Effect.provide(BunServices.layer)), 60_000)
+        const cues = yield* prepared.cues
+        expect(Object.keys(cues).sort()).toEqual(["change", "hook", "pause", "payoff", "punch", "setup"])
+
+        const { look } = yield* resvg(template.definition.assets)
+        const frames = prepared.scenes.flatMap(({ startFrame, durationInFrames }) => [
+          startFrame,
+          startFrame + Math.floor(durationInFrames / 2),
+          startFrame + durationInFrames - 1,
+        ])
+        for (const frame of frames) {
+          const scene = yield* prepared.sceneAt(Composition.FrameIndex.make(frame))
+          yield* look(scene)
+        }
+        // Every line is captioned, with its speaker: the words on screen are keywords, not the lines.
+        const captions = yield* prepared.captions
+        expect(captions.map(({ text }) => text)).toEqual([
+          "This is the hook.",
+          "This shot says one thing,",
+          "and then it changes.",
+          "Then a pause.",
+          "And the payoff.",
+        ])
+        expect(new Set(captions.map(({ speaker }) => speaker))).toEqual(new Set(["NARRATOR"]))
+      }),
+    ).pipe(Effect.provide(tones), Effect.scoped, Effect.provide(BunServices.layer)),
+  60_000,
+)

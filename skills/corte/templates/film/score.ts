@@ -12,12 +12,23 @@ const hz = (note: number) => 440 * 2 ** ((note - 69) / 12)
 
 // The motif: semitones above the shot's root, and how many beats each lasts. Every section sets
 // these same intervals and rhythm in its own way.
-const motif: ReadonlyArray<readonly [step: number, beats: number]> = [[0, 1], [3, 0.5], [7, 0.5], [10, 1], [7, 1]]
+const motif: ReadonlyArray<readonly [step: number, beats: number]> = [
+  [0, 1],
+  [3, 0.5],
+  [7, 0.5],
+  [10, 1],
+  [7, 1],
+]
 
 type Setting = "none" | "plain" | "inverted" | "high"
 
 /** What plays in each shot, its root, and how it sets the motif: the shape of the music. */
-const arrangement: Readonly<Record<ShotName, { readonly root: number; readonly motif: Setting; readonly parts: ReadonlyArray<"kick" | "bass" | "hat" | "pad"> }>> = {
+const arrangement: Readonly<
+  Record<
+    ShotName,
+    { readonly root: number; readonly motif: Setting; readonly parts: ReadonlyArray<"kick" | "bass" | "hat" | "pad"> }
+  >
+> = {
   hook: { root: 57, motif: "plain", parts: ["pad"] },
   turn: { root: 57, motif: "plain", parts: ["kick", "bass", "hat", "pad"] },
   button: { root: 53, motif: "inverted", parts: ["bass", "pad"] },
@@ -45,7 +56,7 @@ const lowpass = (q = 0.9) => {
   let ic1 = 0
   let ic2 = 0
   return (x: number, cutoff: number) => {
-    const g = Math.tan(Math.PI * Math.min(cutoff, rate * 0.45) / rate)
+    const g = Math.tan((Math.PI * Math.min(cutoff, rate * 0.45)) / rate)
     const k = 1 / q
     const a1 = 1 / (1 + g * (g + k))
     const a2 = g * a1
@@ -79,7 +90,9 @@ const bell = (note: number): Voice => {
   const carrier = hz(note)
   return (age) => {
     const decay = Math.exp(-age / 0.9)
-    return Math.sin(tau * carrier * age + 4 * decay * Math.sin(tau * carrier * 1.4 * age)) * decay * Math.min(1, age * 2000)
+    return (
+      Math.sin(tau * carrier * age + 4 * decay * Math.sin(tau * carrier * 1.4 * age)) * decay * Math.min(1, age * 2000)
+    )
   }
 }
 
@@ -91,8 +104,11 @@ const pad = (notes: ReadonlyArray<number>, held: number): Voice => {
   return (age) => {
     let sum = 0
     notes.forEach((note, index) => {
-      for (const [voice, detune] of [[index * 2, 0.997], [index * 2 + 1, 1.003]] as const) {
-        const step = hz(note) * detune / rate
+      for (const [voice, detune] of [
+        [index * 2, 0.997],
+        [index * 2 + 1, 1.003],
+      ] as const) {
+        const step = (hz(note) * detune) / rate
         phases[voice] = ((phases[voice] ?? 0) + step) % 1
         const phase = phases[voice] ?? 0
         sum += 2 * phase - 1 - blep(phase, step)
@@ -126,12 +142,15 @@ const hat = (random: () => number): Voice => {
 /** The motif as notes of a setting, in beats from the start of a bar. */
 const notesOf = (setting: Setting, root: number): ReadonlyArray<{ readonly note: number; readonly beat: number }> => {
   let beat = 0
-  return setting === "none" ? [] : motif.map(([step, length]) => {
-    const note = setting === "inverted" ? root + 12 - step : setting === "high" ? root + 24 + step : root + 12 + step
-    const at = beat
-    beat += length
-    return { note, beat: at }
-  })
+  return setting === "none"
+    ? []
+    : motif.map(([step, length]) => {
+        const note =
+          setting === "inverted" ? root + 12 - step : setting === "high" ? root + 24 + step : root + 12 + step
+        const at = beat
+        beat += length
+        return { note, beat: at }
+      })
 }
 
 /** Sixteen-bit stereo WAV bytes, softly limited so nothing clips. */
@@ -139,7 +158,8 @@ const wav = (left: Float32Array, right: Float32Array): Uint8Array => {
   const frames = left.length
   const bytes = new Uint8Array(44 + frames * 4)
   const view = new DataView(bytes.buffer)
-  const text = (at: number, value: string) => [...value].forEach((letter, index) => view.setUint8(at + index, letter.charCodeAt(0)))
+  const text = (at: number, value: string) =>
+    [...value].forEach((letter, index) => view.setUint8(at + index, letter.charCodeAt(0)))
   text(0, "RIFF")
   view.setUint32(4, 36 + frames * 4, true)
   text(8, "WAVE")
@@ -162,7 +182,7 @@ const wav = (left: Float32Array, right: Float32Array): Uint8Array => {
 
 /** The whole score, as WAV bytes as long as the film. */
 export const score = (): Uint8Array => {
-  const length = Math.ceil(total / fps * rate)
+  const length = Math.ceil((total / fps) * rate)
   const left = new Float32Array(length)
   const right = new Float32Array(length)
   // The bus: everything summed, with a dotted-eighth delay on what's sent to it.
@@ -170,8 +190,8 @@ export const score = (): Uint8Array => {
   const add = (at: number, seconds: number, pan: number, gain: number, voice: Voice, delay = 0) => {
     const first = Math.round(at * rate)
     const last = Math.min(length, first + Math.round(seconds * rate))
-    const toLeft = Math.cos((pan + 1) * Math.PI / 4) * gain
-    const toRight = Math.sin((pan + 1) * Math.PI / 4) * gain
+    const toLeft = Math.cos(((pan + 1) * Math.PI) / 4) * gain
+    const toRight = Math.sin(((pan + 1) * Math.PI) / 4) * gain
     for (let index = Math.max(0, first); index < last; index++) {
       const value = voice((index - first) / rate)
       left[index] = (left[index] ?? 0) + value * toLeft
@@ -186,7 +206,8 @@ export const score = (): Uint8Array => {
     const plan = arrangement[shot.name]
     for (let bar = 0; bar < shot.bars; bar++) {
       const downbeat = start + bar * 4 * beat
-      if (plan.parts.includes("pad")) add(downbeat, 4 * beat + 1.5, 0, 0.22, pad([plan.root - 12, plan.root - 5, plan.root], 4 * beat))
+      if (plan.parts.includes("pad"))
+        add(downbeat, 4 * beat + 1.5, 0, 0.22, pad([plan.root - 12, plan.root - 5, plan.root], 4 * beat))
       for (let step = 0; step < 4; step++) {
         const at = downbeat + step * beat
         if (plan.parts.includes("kick")) add(at, 0.6, 0, 0.9, kick)
@@ -195,13 +216,14 @@ export const score = (): Uint8Array => {
       }
       // The motif in the first bar of every two, so it breathes.
       if (bar % 2 === 0) {
-        for (const { note, beat: offset } of notesOf(plan.motif, plan.root)) add(downbeat + offset * beat, 2.5, -0.2, 0.16, bell(note), 0.35)
+        for (const { note, beat: offset } of notesOf(plan.motif, plan.root))
+          add(downbeat + offset * beat, 2.5, -0.2, 0.16, bell(note), 0.35)
       }
     }
     start += shot.bars * 4 * beat
   })
   // The delay on the bus: a dotted eighth at the first tempo, each repeat quieter and darker.
-  const time = Math.round(beatFrames(0) / fps * 0.75 * rate)
+  const time = Math.round((beatFrames(0) / fps) * 0.75 * rate)
   const darker = lowpass(0.6)
   for (let index = time; index < length; index++) {
     const echo = darker(send[index - time] ?? 0, 3000)

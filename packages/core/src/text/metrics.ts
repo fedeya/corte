@@ -27,10 +27,7 @@ export const Metrics = Schema.Struct({
 export type Metrics = typeof Metrics.Type
 
 /** The metrics of every font a composition declares, published as `Video.Fonts`. */
-export const Fonts = Schema.Struct({
-  defaultFamily: Schema.String,
-  families: Schema.Record(Schema.String, Metrics),
-})
+export const Fonts = Schema.Struct({ defaultFamily: Schema.String, families: Schema.Record(Schema.String, Metrics) })
 export type Fonts = typeof Fonts.Type
 
 export class FontMetricsError extends Schema.TaggedError<FontMetricsError>()("FontMetricsError", {
@@ -66,7 +63,12 @@ const tables = (view: DataView) => {
   const found = new Map<string, number>()
   for (let index = 0; index < view.getUint16(4); index++) {
     const at = 12 + index * 16
-    const tag = String.fromCharCode(view.getUint8(at), view.getUint8(at + 1), view.getUint8(at + 2), view.getUint8(at + 3))
+    const tag = String.fromCharCode(
+      view.getUint8(at),
+      view.getUint8(at + 1),
+      view.getUint8(at + 2),
+      view.getUint8(at + 3),
+    )
     found.set(tag, view.getUint32(at + 8))
   }
   return found
@@ -149,13 +151,13 @@ const familyName = (view: DataView, table: number): string | undefined => {
   })
   for (const id of [16, 1]) {
     const named = records.filter((record) => record.id === id)
-    const record = named.find(({ platform, language }) => platform === 3 && language === 0x409)
-      ?? named.find(({ platform }) => platform === 3 || platform === 0)
-      ?? named.find(({ platform, encoding }) => platform === 1 && encoding === 0)
+    const record =
+      named.find(({ platform, language }) => platform === 3 && language === 0x409) ??
+      named.find(({ platform }) => platform === 3 || platform === 0) ??
+      named.find(({ platform, encoding }) => platform === 1 && encoding === 0)
     if (record === undefined) continue
-    const name = record.platform === 1
-      ? latin(view, record.offset, record.length)
-      : utf16(view, record.offset, record.length)
+    const name =
+      record.platform === 1 ? latin(view, record.offset, record.length) : utf16(view, record.offset, record.length)
     if (name.trim() !== "") return name.trim()
   }
   return undefined
@@ -180,9 +182,8 @@ export const parse = (bytes: Uint8Array, family: string, characters: ReadonlyArr
       if (realFamily === undefined) return "The font has no family name"
       // OS/2 says the weight, and italic (bit 0) or oblique (bit 9); fonts without it use head's macStyle.
       const weight = os2 === undefined ? 400 : view.getUint16(os2 + 4)
-      const italic = os2 === undefined
-        ? (view.getUint16(head + 44) & 0b10) !== 0
-        : (view.getUint16(os2 + 62) & 0b10_0000_0001) !== 0
+      const italic =
+        os2 === undefined ? (view.getUint16(head + 44) & 0b10) !== 0 : (view.getUint16(os2 + 62) & 0b10_0000_0001) !== 0
       const unitsPerEm = view.getUint16(head + 18)
       const ascender = view.getInt16(hhea + 4)
       const descender = view.getInt16(hhea + 6)
@@ -194,16 +195,22 @@ export const parse = (bytes: Uint8Array, family: string, characters: ReadonlyArr
         const glyph = glyphOf(character.codePointAt(0) ?? 0)
         if (glyph === 0) continue
         const advance = view.getUint16(hmtx + 4 * Math.min(glyph, longMetrics - 1))
-        advances[character] = Math.round(advance / unitsPerEm * 10_000) / 10_000
+        advances[character] = Math.round((advance / unitsPerEm) * 10_000) / 10_000
       }
       const widths = Object.values(advances)
       if (widths.length === 0) return "The font maps none of the requested characters"
-      const fallback = Math.round(widths.reduce((total, width) => total + width, 0) / widths.length * 10_000) / 10_000
-      const em = (units: number) => Math.round(units / unitsPerEm * 10_000) / 10_000
-      const face: Face = { family: realFamily, weight: weight === 0 ? 400 : weight, style: italic ? "italic" : "normal" }
+      const fallback = Math.round((widths.reduce((total, width) => total + width, 0) / widths.length) * 10_000) / 10_000
+      const em = (units: number) => Math.round((units / unitsPerEm) * 10_000) / 10_000
+      const face: Face = {
+        family: realFamily,
+        weight: weight === 0 ? 400 : weight,
+        style: italic ? "italic" : "normal",
+      }
       return { family, face, advances, fallback, ascent: em(ascender), descent: em(-descender) }
     },
     catch: (cause) => new FontMetricsError({ message: "The font tables are truncated or malformed", cause }),
-  }).pipe(Effect.flatMap((result) => typeof result === "string"
-    ? Effect.fail(new FontMetricsError({ message: result }))
-    : Effect.succeed(result)))
+  }).pipe(
+    Effect.flatMap((result) =>
+      typeof result === "string" ? Effect.fail(new FontMetricsError({ message: result })) : Effect.succeed(result),
+    ),
+  )

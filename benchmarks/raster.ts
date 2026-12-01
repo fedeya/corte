@@ -22,10 +22,7 @@ const Milliseconds = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0))
 const Timing = Schema.Struct({
   frames: NonNegativeInt,
   totalMs: Milliseconds,
-  stages: Schema.NullOr(Schema.Struct({
-    parseMs: Milliseconds,
-    drawReadbackMs: Milliseconds,
-  })),
+  stages: Schema.NullOr(Schema.Struct({ parseMs: Milliseconds, drawReadbackMs: Milliseconds })),
 })
 const decodeTiming = Schema.decodeUnknownEffect(Schema.fromJsonString(Timing))
 const decodeRss = Schema.decodeUnknownEffect(Schema.NumberFromString.check(Schema.isGreaterThan(0)))
@@ -39,22 +36,24 @@ type Backend = "resvg" | "skia-cpu" | "skia-metal"
 const backends: ReadonlyArray<Backend> = ["resvg", "skia-cpu", "skia-metal"]
 const frameName = (index: number) => `frame-${String(index).padStart(3, "0")}`
 
-const runProcess = Effect.fn("RasterBenchmark.runProcess")(
-  function* (program: string, args: ReadonlyArray<string>) {
-    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
-    const child = yield* spawner.spawn(ChildProcess.make(program, args, { forceKillAfter: "2 seconds" }))
-    const [code, stdout, stderr] = yield* Effect.all([
+const runProcess = Effect.fn("RasterBenchmark.runProcess")(function* (program: string, args: ReadonlyArray<string>) {
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
+  const child = yield* spawner.spawn(ChildProcess.make(program, args, { forceKillAfter: "2 seconds" }))
+  const [code, stdout, stderr] = yield* Effect.all(
+    [
       child.exitCode,
       child.stdout.pipe(Stream.decodeText(), Stream.mkString),
       child.stderr.pipe(Stream.decodeText(), Stream.mkString),
-    ], { concurrency: 3 })
-    if (code !== 0) {
-      return yield* new BenchmarkError({ message: `${program} ${args[0] ?? ""} exited with code ${code}\n${stderr.trim()}` })
-    }
-    return { stdout, stderr }
-  },
-  Effect.scoped,
-)
+    ],
+    { concurrency: 3 },
+  )
+  if (code !== 0) {
+    return yield* new BenchmarkError({
+      message: `${program} ${args[0] ?? ""} exited with code ${code}\n${stderr.trim()}`,
+    })
+  }
+  return { stdout, stderr }
+}, Effect.scoped)
 
 const resvgWorker = Effect.fn("RasterBenchmark.resvg")(function* (directory: string, samples: string | undefined) {
   const fs = yield* FileSystem.FileSystem
@@ -62,10 +61,11 @@ const resvgWorker = Effect.fn("RasterBenchmark.resvg")(function* (directory: str
   const manifest = yield* fs.readFileString(path.join(directory, "manifest.json")).pipe(Effect.flatMap(decodeManifest))
   // The fixtures are SVG files, so this drives resvg-js directly, as the Rust harness drives Skia.
   const font = { fontFiles: [manifest.fontPath], loadSystemFonts: false, defaultFontFamily: manifest.fontFamily }
-  const rgba = (svg: string) => Effect.tryPromise({
-    try: (signal) => renderAsync(svg, { font, background: "#000000" }, signal),
-    catch: (cause) => new BenchmarkError({ message: "resvg could not rasterize a fixture", cause }),
-  }).pipe(Effect.map((image): Uint8Array => image.pixels))
+  const rgba = (svg: string) =>
+    Effect.tryPromise({
+      try: (signal) => renderAsync(svg, { font, background: "#000000" }, signal),
+      catch: (cause) => new BenchmarkError({ message: "resvg could not rasterize a fixture", cause }),
+    }).pipe(Effect.map((image): Uint8Array => image.pixels))
   const readSvg = (index: number) => fs.readFileString(path.join(directory, `${frameName(index)}.svg`))
   for (let index = 0; index < manifest.warmup; index++) {
     yield* rgba(yield* readSvg(index))
@@ -127,10 +127,7 @@ const prepareFixture = Effect.fn("RasterBenchmark.prepareFixture")(function* (di
   return manifest
 })
 
-const measure = Effect.fn("RasterBenchmark.measure")(function* (
-  command: ReadonlyArray<string>,
-  frames: number,
-) {
+const measure = Effect.fn("RasterBenchmark.measure")(function* (command: ReadonlyArray<string>, frames: number) {
   const [wall, { stdout, stderr }] = yield* Effect.timed(runProcess("/usr/bin/time", ["-l", ...command]))
   const timing = yield* decodeTiming(stdout.trim())
   if (timing.frames !== frames) {
@@ -156,14 +153,13 @@ const compareRgba = (reference: Uint8Array, candidate: Uint8Array) => {
     if (left.getUint8(offset + 3) !== right.getUint8(offset + 3)) alphaChanged++
   }
   const pixels = reference.length / 4
-  return { meanRgbError: total / (pixels * 3), pixelsOver40Pct: over40 / pixels * 100, alphaChanged }
+  return { meanRgbError: total / (pixels * 3), pixelsOver40Pct: (over40 / pixels) * 100, alphaChanged }
 }
 
 const showsProgressLayer = (rgba: Uint8Array, width: number) => {
   const pixels = new DataView(rgba.buffer, rgba.byteOffset, rgba.byteLength)
   const row = 913 * width * 4
-  return pixels.getUint32(row + 200 * 4) === 0x89eac6ff
-    && pixels.getUint32(row + 1500 * 4) === 0x263743ff
+  return pixels.getUint32(row + 200 * 4) === 0x89eac6ff && pixels.getUint32(row + 1500 * 4) === 0x263743ff
 }
 
 const inspectSamples = Effect.fn("RasterBenchmark.inspectSamples")(function* (
@@ -184,7 +180,9 @@ const inspectSamples = Effect.fn("RasterBenchmark.inspectSamples")(function* (
         return yield* new BenchmarkError({ message: `Invalid RGBA sample dimensions: ${backend}, frame ${index}` })
       }
       if (index === 150 && !showsProgressLayer(sample, manifest.width)) {
-        return yield* new BenchmarkError({ message: `${backend} drew the progress bar in the wrong order at frame ${index}` })
+        return yield* new BenchmarkError({
+          message: `${backend} drew the progress bar in the wrong order at frame ${index}`,
+        })
       }
       if (backend !== "resvg") discrepancies.push({ backend, frame: index, ...compareRgba(baseline, sample) })
     }
@@ -193,9 +191,22 @@ const inspectSamples = Effect.fn("RasterBenchmark.inspectSamples")(function* (
   for (const backend of backends) {
     for (const index of [149, 150]) {
       yield* runProcess("ffmpeg", [
-        "-v", "error", "-y", "-f", "rawvideo", "-pixel_format", "rgba",
-        "-video_size", `${manifest.width}x${manifest.height}`, "-i", filename(backend, index),
-        "-frames:v", "1", "-update", "1", path.join(output, `${backend}-${index}.png`),
+        "-v",
+        "error",
+        "-y",
+        "-f",
+        "rawvideo",
+        "-pixel_format",
+        "rgba",
+        "-video_size",
+        `${manifest.width}x${manifest.height}`,
+        "-i",
+        filename(backend, index),
+        "-frames:v",
+        "1",
+        "-update",
+        "1",
+        path.join(output, `${backend}-${index}.png`),
       ])
     }
   }
@@ -223,25 +234,26 @@ const benchmark = Effect.gen(function* () {
   const directory = yield* fs.makeTempDirectoryScoped({ directory: output, prefix: ".raster-" })
   const manifest = yield* prepareFixture(directory)
   const commandFor = (backend: Backend): [string, ...string[]] =>
-    backend === "resvg"
-      ? ["bun", script, "--resvg-worker", directory]
-      : [binary, backend, directory]
+    backend === "resvg" ? ["bun", script, "--resvg-worker", directory] : [binary, backend, directory]
 
-  const report = yield* Effect.forEach(backends, Effect.fnUntraced(function* (backend) {
-    const command = commandFor(backend)
-    yield* Console.log(`Measuring ${backend}: ${manifest.frames} frames × 3 fresh processes`)
-    const [first, second, third] = yield* Effect.all([
-      measure(command, manifest.frames),
-      measure(command, manifest.frames),
-      measure(command, manifest.frames),
-    ])
-    yield* Console.log(
-      `${backend}: ${summarize(first.totalMs, second.totalMs, third.totalMs)} ms render · `
-      + `${summarize(first.wallMs, second.wallMs, third.wallMs)} ms wall · `
-      + `${summarize(first.peakRssMiB, second.peakRssMiB, third.peakRssMiB)} MiB peak RSS`,
-    )
-    return { backend, runs: [first, second, third] }
-  }))
+  const report = yield* Effect.forEach(
+    backends,
+    Effect.fnUntraced(function* (backend) {
+      const command = commandFor(backend)
+      yield* Console.log(`Measuring ${backend}: ${manifest.frames} frames × 3 fresh processes`)
+      const [first, second, third] = yield* Effect.all([
+        measure(command, manifest.frames),
+        measure(command, manifest.frames),
+        measure(command, manifest.frames),
+      ])
+      yield* Console.log(
+        `${backend}: ${summarize(first.totalMs, second.totalMs, third.totalMs)} ms render · ` +
+          `${summarize(first.wallMs, second.wallMs, third.wallMs)} ms wall · ` +
+          `${summarize(first.peakRssMiB, second.peakRssMiB, third.peakRssMiB)} MiB peak RSS`,
+      )
+      return { backend, runs: [first, second, third] }
+    }),
+  )
   for (const backend of backends) {
     const samples = path.join(directory, backend)
     yield* fs.makeDirectory(samples)
@@ -250,11 +262,14 @@ const benchmark = Effect.gen(function* () {
   }
   const fidelity = yield* inspectSamples(directory, output, manifest)
   const { width, height, frames, warmup, samples, fontFamily } = manifest
-  yield* fs.writeFileString(path.join(output, "report.json"), JSON.stringify({
-    fixture: { width, height, frames, warmup, samples, fontFamily },
-    renderers: report,
-    fidelity,
-  }, null, 2) + "\n")
+  yield* fs.writeFileString(
+    path.join(output, "report.json"),
+    JSON.stringify(
+      { fixture: { width, height, frames, warmup, samples, fontFamily }, renderers: report, fidelity },
+      null,
+      2,
+    ) + "\n",
+  )
   yield* Console.log(`Fidelity and raw measurements: ${path.join(output, "report.json")}`)
 })
 

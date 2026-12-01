@@ -1,20 +1,9 @@
 {
   "extends": "../../tsconfig.json",
   "compilerOptions": {
-    "lib": [
-      "ES2022",
-      "DOM",
-      "DOM.Iterable"
-    ],
-    "types": [
-      "vite/client",
-      "@effect/ui/html/HtmlServerViteDocument",
-      "@effect/ui/html/MarkdownContent"
-    ],
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "types": ["vite/client", "@effect/ui/html/HtmlServerViteDocument", "@effect/ui/html/MarkdownContent"],
     "resolveJsonModule": true
   },
-  "include": [
-    "src/**/*.ts",
-    "vite.config.ts"
-  ]
+  "include": ["src/**/*.ts", "vite.config.ts"]
 }

@@ -18,10 +18,7 @@ const file = (name: string) => new URL(`./assets/${name}`, import.meta.url)
 
 const assets = {
   // Static TTF or OTF files, one face each, with their licenses beside them: references/tools.md.
-  fonts: {
-    [font.display]: file("fonts/Display.ttf"),
-    [font.body]: file("fonts/Body.ttf"),
-  },
+  fonts: { [font.display]: file("fonts/Display.ttf"), [font.body]: file("fonts/Body.ttf") },
   defaultFont: font.body,
 }
 
@@ -33,21 +30,23 @@ const parts: Readonly<Record<ShotName, Part>> = { hook: Hook, turn: Turn, button
  */
 const context = (fonts: Video.Fonts, of: ShotName): Ctx => ({
   fonts,
-  shot: (h, name, frame) => Video.at(
-    h,
-    { key: `${name}-${frame}`, from: startOf(name) - startOf(of), durationInFrames: lengthOf(name), frame },
-    (now) => parts[name](h, now, context(fonts, name)),
-  ),
+  shot: (h, name, frame) =>
+    Video.at(
+      h,
+      { key: `${name}-${frame}`, from: startOf(name) - startOf(of), durationInFrames: lengthOf(name), frame },
+      (now) => parts[name](h, now, context(fonts, name)),
+    ),
 })
 
 /** A shot as a view: its part at the shot's moment, with the composition's fonts. */
-const view = (name: ShotName) => Video.view({
-  name,
-  reads: { time: Video.Time, fonts: Video.Fonts },
-  view: (h) => parts[name](h, h.reads.time, context(h.reads.fonts, name)),
-})
+const view = (name: ShotName) =>
+  Video.view({
+    name,
+    reads: { time: Video.Time, fonts: Video.Fonts },
+    view: (h) => parts[name](h, h.reads.time, context(h.reads.fonts, name)),
+  })
 
-const shot = (entry: typeof shots[number]): Sequence.Shot<VideoUI.SceneTreeError> => {
+const shot = (entry: (typeof shots)[number]): Sequence.Shot<VideoUI.SceneTreeError> => {
   const declared = moments[entry.name]
   return {
     name: entry.name,
@@ -71,6 +70,13 @@ export default Sequence.make({
   })),
   captions: {
     lingerFrames: 12,
-    draw: Captions.box({ fontSize: 44, family: font.body, fill: color.ink, speakerFill: color.muted, background: color.ground, opacity: 0.85 }),
+    draw: Captions.box({
+      fontSize: 44,
+      family: font.body,
+      fill: color.ink,
+      speakerFill: color.muted,
+      background: color.ground,
+      opacity: 0.85,
+    }),
   },
 })

@@ -1,4 +1,18 @@
-import { Cause, Context, Duration, Effect, Exit, FileSystem, Layer, Option, Path, PlatformError, Ref, Schema, Stream } from "effect"
+import {
+  Cause,
+  Context,
+  Duration,
+  Effect,
+  Exit,
+  FileSystem,
+  Layer,
+  Option,
+  Path,
+  PlatformError,
+  Ref,
+  Schema,
+  Stream,
+} from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import type { TimelineInput } from "../audio.ts"
 import * as Clips from "../audio.ts"
@@ -21,7 +35,9 @@ export type Format = typeof Format.Type
 
 export const formatOf = (output: string): Format | undefined => {
   const extension = /\.([a-z0-9]+)$/i.exec(output)?.[1]?.toLowerCase()
-  return extension === "mp4" || extension === "mov" || extension === "webm" || extension === "gif" ? extension : undefined
+  return extension === "mp4" || extension === "mov" || extension === "webm" || extension === "gif"
+    ? extension
+    : undefined
 }
 
 /** Formats that carry an alpha channel: their frames are rasterized over transparency, not black. */
@@ -29,7 +45,9 @@ export const transparent = (format: Format) => format === "mov" || format === "w
 
 // Why FFmpeg didn't write the movie.
 
-export class UnsupportedFormat extends Schema.TaggedError<UnsupportedFormat>()("UnsupportedFormat", { output: Schema.String }) {
+export class UnsupportedFormat extends Schema.TaggedError<UnsupportedFormat>()("UnsupportedFormat", {
+  output: Schema.String,
+}) {
   override get message(): string {
     return `Cannot tell the format of ${this.output}: use .mp4, .mov, .webm or .gif`
   }
@@ -45,7 +63,9 @@ export class OddDimensions extends Schema.TaggedError<OddDimensions>()("OddDimen
   }
 }
 
-export class FfmpegUnavailable extends Schema.TaggedError<FfmpegUnavailable>()("FfmpegUnavailable", { cause: Schema.Defect() }) {
+export class FfmpegUnavailable extends Schema.TaggedError<FfmpegUnavailable>()("FfmpegUnavailable", {
+  cause: Schema.Defect(),
+}) {
   override get message(): string {
     return `Cannot start FFmpeg. Install FFmpeg (with libx264 and libvpx for WebM) and make it available on PATH.`
   }
@@ -58,7 +78,9 @@ export class FfmpegFailed extends Schema.TaggedError<FfmpegFailed>()("FfmpegFail
   cause: Schema.optionalKey(Schema.Defect()),
 }) {
   override get message(): string {
-    return this.exitCode === undefined ? `FFmpeg did not finish: ${this.log}` : `FFmpeg exited with code ${this.exitCode}.\n${this.log}`
+    return this.exitCode === undefined
+      ? `FFmpeg did not finish: ${this.log}`
+      : `FFmpeg exited with code ${this.exitCode}.\n${this.log}`
   }
 }
 
@@ -84,7 +106,14 @@ export class WrongFrameCount extends Schema.TaggedError<WrongFrameCount>()("Wron
 }
 
 export class EncoderError extends Schema.TaggedError<EncoderError>()("EncoderError", {
-  reason: Schema.Union([UnsupportedFormat, OddDimensions, FfmpegUnavailable, FfmpegFailed, WrongFrameSize, WrongFrameCount]),
+  reason: Schema.Union([
+    UnsupportedFormat,
+    OddDimensions,
+    FfmpegUnavailable,
+    FfmpegFailed,
+    WrongFrameSize,
+    WrongFrameCount,
+  ]),
 }) {
   override get message(): string {
     return this.reason.message
@@ -100,17 +129,48 @@ const timings = (stderr: string) => {
   return { cpuSeconds: Number(user) + Number(system), wallSeconds: Number(wall) }
 }
 
-const describe = (cause: unknown) => cause instanceof Error ? cause.message : String(cause)
+const describe = (cause: unknown) => (cause instanceof Error ? cause.message : String(cause))
 
 const videoArgs = (format: Format): ReadonlyArray<string> => {
   switch (format) {
     case "mp4":
-      return ["-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p", "-movflags", "+faststart", "-f", "mp4"]
+      return [
+        "-c:v",
+        "libx264",
+        "-preset",
+        "veryfast",
+        "-crf",
+        "18",
+        "-pix_fmt",
+        "yuv420p",
+        "-movflags",
+        "+faststart",
+        "-f",
+        "mp4",
+      ]
     case "mov":
       return ["-c:v", "prores_ks", "-profile:v", "4444", "-pix_fmt", "yuva444p10le", "-vendor", "apl0", "-f", "mov"]
     case "webm":
-      return ["-c:v", "libvpx-vp9", "-pix_fmt", "yuva420p", "-crf", "28", "-b:v", "0", "-row-mt", "1", "-deadline", "good",
-        "-cpu-used", "4", "-auto-alt-ref", "0", "-f", "webm"]
+      return [
+        "-c:v",
+        "libvpx-vp9",
+        "-pix_fmt",
+        "yuva420p",
+        "-crf",
+        "28",
+        "-b:v",
+        "0",
+        "-row-mt",
+        "1",
+        "-deadline",
+        "good",
+        "-cpu-used",
+        "4",
+        "-auto-alt-ref",
+        "0",
+        "-f",
+        "webm",
+      ]
     case "gif":
       return ["-f", "gif"]
   }
@@ -127,7 +187,12 @@ export interface WriteOptions<E> {
 
 /** Fails with the frame stream's own error when it stops early, and with an `EncoderError` when FFmpeg does. */
 export const write = Effect.fn("Movie.write")(function* <E>({
-  video, output, frames, audio, title, audioWindow,
+  video,
+  output,
+  frames,
+  audio,
+  title,
+  audioWindow,
 }: WriteOptions<E>) {
   const { width, height, fps, durationInFrames } = video
   const format = formatOf(output)
@@ -137,75 +202,141 @@ export const write = Effect.fn("Movie.write")(function* <E>({
   }
 
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
-  return yield* Output.publish(output, Effect.fnUntraced(function* (temporary) {
-    const path = yield* Path.Path
-    // GIFs have no sound; the others take the mix in their own codec.
-    const soundtrack = format === "gif"
-      ? { inputs: [], output: ["-an"] }
-      : yield* Audio.ffmpegArgs({
-        audio, video, directory: path.dirname(temporary), window: audioWindow,
-        codec: format === "webm" ? "opus" : "aac",
-      })
-    const frameBytes = width * height * 4
-    const supplied = yield* Ref.make(0)
-    const frameFailure = yield* Ref.make(Option.none<E | EncoderError>())
-    const stdin = frames.pipe(
-      Stream.mapEffect(Effect.fnUntraced(function* (bytes) {
-        const index = yield* Ref.get(supplied)
-        if (bytes.byteLength !== frameBytes) {
-          return yield* encoderError(new WrongFrameSize({ frame: index, bytes: bytes.byteLength, expected: frameBytes }))
-        }
-        if (index === durationInFrames) return yield* encoderError(new WrongFrameCount({ received: index + 1, expected: durationInFrames }))
-        yield* Ref.set(supplied, index + 1)
-        return bytes
-      })),
-      // The process API takes only PlatformError on stdin; keep the original to report it unchanged.
-      Stream.tapError((cause) => Ref.set(frameFailure, Option.some(cause))),
-      Stream.mapError((cause) => PlatformError.systemError({
-        _tag: "Unknown", module: "Movie", method: "feedFrames", description: describe(cause), cause,
-      })),
-    )
+  return yield* Output.publish(
+    output,
+    Effect.fnUntraced(function* (temporary) {
+      const path = yield* Path.Path
+      // GIFs have no sound; the others take the mix in their own codec.
+      const soundtrack =
+        format === "gif"
+          ? { inputs: [], output: ["-an"] }
+          : yield* Audio.ffmpegArgs({
+              audio,
+              video,
+              directory: path.dirname(temporary),
+              window: audioWindow,
+              codec: format === "webm" ? "opus" : "aac",
+            })
+      const frameBytes = width * height * 4
+      const supplied = yield* Ref.make(0)
+      const frameFailure = yield* Ref.make(Option.none<E | EncoderError>())
+      const stdin = frames.pipe(
+        Stream.mapEffect(
+          Effect.fnUntraced(function* (bytes) {
+            const index = yield* Ref.get(supplied)
+            if (bytes.byteLength !== frameBytes) {
+              return yield* encoderError(
+                new WrongFrameSize({ frame: index, bytes: bytes.byteLength, expected: frameBytes }),
+              )
+            }
+            if (index === durationInFrames)
+              return yield* encoderError(new WrongFrameCount({ received: index + 1, expected: durationInFrames }))
+            yield* Ref.set(supplied, index + 1)
+            return bytes
+          }),
+        ),
+        // The process API takes only PlatformError on stdin; keep the original to report it unchanged.
+        Stream.tapError((cause) => Ref.set(frameFailure, Option.some(cause))),
+        Stream.mapError((cause) =>
+          PlatformError.systemError({
+            _tag: "Unknown",
+            module: "Movie",
+            method: "feedFrames",
+            description: describe(cause),
+            cause,
+          }),
+        ),
+      )
 
-    // A GIF needs a palette made from all its frames, so FFmpeg holds them until the end.
-    const picture = format === "gif"
-      ? ["-filter_complex", "[0:v]split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=4"]
-      : []
-    const command = ChildProcess.make("ffmpeg", [
-      "-hide_banner", "-loglevel", "info", "-nostats", "-benchmark", "-nostdin", "-y",
-      ...(soundtrack.inputs.length === 0 ? [] : ["-xerror"]),
-      "-f", "rawvideo", "-pixel_format", "rgba", "-video_size", `${width}x${height}`,
-      "-framerate", String(fps), "-i", "pipe:0",
-      ...soundtrack.inputs, ...picture, ...soundtrack.output,
-      ...(title === undefined ? [] : ["-metadata", `title=${title}`]),
-      "-threads", "4", ...videoArgs(format), temporary,
-    ], { stdin, stdout: "ignore", forceKillAfter: "2 seconds" })
+      // A GIF needs a palette made from all its frames, so FFmpeg holds them until the end.
+      const picture =
+        format === "gif"
+          ? [
+              "-filter_complex",
+              "[0:v]split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=4",
+            ]
+          : []
+      const command = ChildProcess.make(
+        "ffmpeg",
+        [
+          "-hide_banner",
+          "-loglevel",
+          "info",
+          "-nostats",
+          "-benchmark",
+          "-nostdin",
+          "-y",
+          ...(soundtrack.inputs.length === 0 ? [] : ["-xerror"]),
+          "-f",
+          "rawvideo",
+          "-pixel_format",
+          "rgba",
+          "-video_size",
+          `${width}x${height}`,
+          "-framerate",
+          String(fps),
+          "-i",
+          "pipe:0",
+          ...soundtrack.inputs,
+          ...picture,
+          ...soundtrack.output,
+          ...(title === undefined ? [] : ["-metadata", `title=${title}`]),
+          "-threads",
+          "4",
+          ...videoArgs(format),
+          temporary,
+        ],
+        { stdin, stdout: "ignore", forceKillAfter: "2 seconds" },
+      )
 
-    const child = yield* spawner.spawn(command).pipe(Effect.mapError((cause) => encoderError(new FfmpegUnavailable({ cause }))))
-    const [status, stderr] = yield* Effect.all([
-      Effect.exit(child.exitCode),
-      child.stderr.pipe(Stream.decodeText(), Stream.runFold(() => "", (tail, part) => (tail + part).slice(-8192))),
-    ], { concurrency: 2 })
-    const stopped = yield* Ref.get(frameFailure)
-    if (Option.isSome(stopped)) return yield* Effect.fail(stopped.value)
-    const log = stderr.trim().split("\n").slice(-8).join("\n")
-    if (Exit.isFailure(status)) return yield* encoderError(new FfmpegFailed({ log, cause: Cause.squash(status.cause) }))
-    if (status.value !== 0) return yield* encoderError(new FfmpegFailed({ exitCode: status.value, log }))
-    const received = yield* Ref.get(supplied)
-    if (received !== durationInFrames) return yield* encoderError(new WrongFrameCount({ received, expected: durationInFrames }))
-    return timings(stderr)
-  }, Effect.scoped))
+      const child = yield* spawner
+        .spawn(command)
+        .pipe(Effect.mapError((cause) => encoderError(new FfmpegUnavailable({ cause }))))
+      const [status, stderr] = yield* Effect.all(
+        [
+          Effect.exit(child.exitCode),
+          child.stderr.pipe(
+            Stream.decodeText(),
+            Stream.runFold(
+              () => "",
+              (tail, part) => (tail + part).slice(-8192),
+            ),
+          ),
+        ],
+        { concurrency: 2 },
+      )
+      const stopped = yield* Ref.get(frameFailure)
+      if (Option.isSome(stopped)) return yield* Effect.fail(stopped.value)
+      const log = stderr.trim().split("\n").slice(-8).join("\n")
+      if (Exit.isFailure(status))
+        return yield* encoderError(new FfmpegFailed({ log, cause: Cause.squash(status.cause) }))
+      if (status.value !== 0) return yield* encoderError(new FfmpegFailed({ exitCode: status.value, log }))
+      const received = yield* Ref.get(supplied)
+      if (received !== durationInFrames)
+        return yield* encoderError(new WrongFrameCount({ received, expected: durationInFrames }))
+      return timings(stderr)
+    }, Effect.scoped),
+  )
 })
 
 type Written = ReturnType<typeof write<never>>
 
 /** Encodes an RGBA frame stream, with its audio, through FFmpeg. */
-export class Encoder extends Context.Service<Encoder, {
-  readonly write: <E>(options: WriteOptions<E>) => Effect.Effect<Effect.Success<Written>, E | Effect.Error<Written>>
-}>()("corte/Movie/Encoder") {
-  static readonly layer = Layer.effect(Encoder, Effect.gen(function* () {
-    const platform = yield* Effect.context<ChildProcessSpawner.ChildProcessSpawner | FileSystem.FileSystem | Path.Path>()
-    return Encoder.of({ write: <E>(options: WriteOptions<E>) => write(options).pipe(Effect.provideContext(platform)) })
-  }))
+export class Encoder extends Context.Service<
+  Encoder,
+  { readonly write: <E>(options: WriteOptions<E>) => Effect.Effect<Effect.Success<Written>, E | Effect.Error<Written>> }
+>()("corte/Movie/Encoder") {
+  static readonly layer = Layer.effect(
+    Encoder,
+    Effect.gen(function* () {
+      const platform = yield* Effect.context<
+        ChildProcessSpawner.ChildProcessSpawner | FileSystem.FileSystem | Path.Path
+      >()
+      return Encoder.of({
+        write: <E>(options: WriteOptions<E>) => write(options).pipe(Effect.provideContext(platform)),
+      })
+    }),
+  )
 }
 
 /** A stretch of frames: `durationInFrames` of them from `startFrame`. */
@@ -219,21 +350,33 @@ export interface Span {
  * composition's or of that scene's, or all of them (`undefined`). A span that runs outside fails
  * with the frame that's out of range.
  */
-export const select = Effect.fnUntraced(function* <E>(prepared: Composition.Prepared<E>, { scene, span }: {
-  readonly scene?: string | undefined
-  readonly span?: Span | undefined
-}) {
+export const select = Effect.fnUntraced(function* <E>(
+  prepared: Composition.Prepared<E>,
+  { scene, span }: { readonly scene?: string | undefined; readonly span?: Span | undefined },
+) {
   const named = scene === undefined ? undefined : yield* Composition.findScene(prepared.scenes, scene)
   if (span === undefined) return named
-  const base = named ?? { startFrame: Composition.FrameIndex.make(0), durationInFrames: prepared.video.durationInFrames }
-  const outside = span.startFrame < 0 || !Number.isInteger(span.startFrame) ? span.startFrame
-    : span.durationInFrames < 1 || !Number.isInteger(span.durationInFrames) ? span.startFrame
-    : span.startFrame + span.durationInFrames > base.durationInFrames ? span.startFrame + span.durationInFrames - 1
-    : undefined
-  if (outside !== undefined) {
-    return yield* new Composition.FrameError({ reason: new Composition.OutOfRange({ frame: outside, durationInFrames: base.durationInFrames }) })
+  const base = named ?? {
+    startFrame: Composition.FrameIndex.make(0),
+    durationInFrames: prepared.video.durationInFrames,
   }
-  return { startFrame: Composition.FrameIndex.make(base.startFrame + span.startFrame), durationInFrames: span.durationInFrames }
+  const outside =
+    span.startFrame < 0 || !Number.isInteger(span.startFrame)
+      ? span.startFrame
+      : span.durationInFrames < 1 || !Number.isInteger(span.durationInFrames)
+        ? span.startFrame
+        : span.startFrame + span.durationInFrames > base.durationInFrames
+          ? span.startFrame + span.durationInFrames - 1
+          : undefined
+  if (outside !== undefined) {
+    return yield* new Composition.FrameError({
+      reason: new Composition.OutOfRange({ frame: outside, durationInFrames: base.durationInFrames }),
+    })
+  }
+  return {
+    startFrame: Composition.FrameIndex.make(base.startFrame + span.startFrame),
+    durationInFrames: span.durationInFrames,
+  }
 })
 
 /**
@@ -242,7 +385,12 @@ export const select = Effect.fnUntraced(function* <E>(prepared: Composition.Prep
  * `corte render --processes` puts together what its processes render. MP4, MOV and WebM; a GIF's
  * palette comes from all of its frames, so it renders in one piece.
  */
-export const join = Effect.fn("Movie.join")(function* ({ parts, output, soundtrack: sound, title }: {
+export const join = Effect.fn("Movie.join")(function* ({
+  parts,
+  output,
+  soundtrack: sound,
+  title,
+}: {
   readonly parts: readonly [string, ...Array<string>]
   readonly output: string
   readonly soundtrack?: string | undefined
@@ -253,32 +401,84 @@ export const join = Effect.fn("Movie.join")(function* ({ parts, output, soundtra
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
   const fs = yield* FileSystem.FileSystem
   const path = yield* Path.Path
-  return yield* Output.publish(output, Effect.fnUntraced(function* (temporary) {
-    const directory = yield* fs.makeTempDirectoryScoped({ prefix: "corte-join-" })
-    const list = path.join(directory, "parts.txt")
-    // The concat demuxer's own quoting: a quote inside a path closes, escapes and reopens.
-    yield* fs.writeFileString(list, parts.map((part) => `file '${path.resolve(part).replaceAll("'", "'\\''")}'\n`).join(""))
-    const audio = sound === undefined ? ["-an"]
-      : ["-map", "1:a:0", ...(format === "webm" ? ["-c:a", "libopus", "-b:a", "160k"] : ["-c:a", "aac", "-b:a", "192k"])]
-    const command = ChildProcess.make("ffmpeg", [
-      "-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-f", "concat", "-safe", "0", "-i", list,
-      ...(sound === undefined ? [] : ["-i", path.resolve(sound)]),
-      "-map", "0:v:0", "-c:v", "copy", ...audio,
-      ...(format === "mp4" ? ["-movflags", "+faststart"] : []),
-      ...(title === undefined ? [] : ["-metadata", `title=${title}`]),
-      "-f", format, temporary,
-    ], { stdout: "ignore" })
-    const child = yield* spawner.spawn(command).pipe(Effect.mapError((cause) => encoderError(new FfmpegUnavailable({ cause }))))
-    const [code, stderr] = yield* Effect.all([
-      child.exitCode.pipe(Effect.mapError((cause) => encoderError(new FfmpegUnavailable({ cause })))),
-      child.stderr.pipe(Stream.decodeText(), Stream.runFold(() => "", (tail, part) => (tail + part).slice(-8192)), Effect.orElseSucceed(() => "")),
-    ], { concurrency: 2 })
-    if (code !== 0) return yield* encoderError(new FfmpegFailed({ exitCode: code, log: stderr.trim().split("\n").slice(-8).join("\n") }))
-  }, Effect.scoped))
+  return yield* Output.publish(
+    output,
+    Effect.fnUntraced(function* (temporary) {
+      const directory = yield* fs.makeTempDirectoryScoped({ prefix: "corte-join-" })
+      const list = path.join(directory, "parts.txt")
+      // The concat demuxer's own quoting: a quote inside a path closes, escapes and reopens.
+      yield* fs.writeFileString(
+        list,
+        parts.map((part) => `file '${path.resolve(part).replaceAll("'", "'\\''")}'\n`).join(""),
+      )
+      const audio =
+        sound === undefined
+          ? ["-an"]
+          : [
+              "-map",
+              "1:a:0",
+              ...(format === "webm" ? ["-c:a", "libopus", "-b:a", "160k"] : ["-c:a", "aac", "-b:a", "192k"]),
+            ]
+      const command = ChildProcess.make(
+        "ffmpeg",
+        [
+          "-hide_banner",
+          "-loglevel",
+          "error",
+          "-nostdin",
+          "-y",
+          "-f",
+          "concat",
+          "-safe",
+          "0",
+          "-i",
+          list,
+          ...(sound === undefined ? [] : ["-i", path.resolve(sound)]),
+          "-map",
+          "0:v:0",
+          "-c:v",
+          "copy",
+          ...audio,
+          ...(format === "mp4" ? ["-movflags", "+faststart"] : []),
+          ...(title === undefined ? [] : ["-metadata", `title=${title}`]),
+          "-f",
+          format,
+          temporary,
+        ],
+        { stdout: "ignore" },
+      )
+      const child = yield* spawner
+        .spawn(command)
+        .pipe(Effect.mapError((cause) => encoderError(new FfmpegUnavailable({ cause }))))
+      const [code, stderr] = yield* Effect.all(
+        [
+          child.exitCode.pipe(Effect.mapError((cause) => encoderError(new FfmpegUnavailable({ cause })))),
+          child.stderr.pipe(
+            Stream.decodeText(),
+            Stream.runFold(
+              () => "",
+              (tail, part) => (tail + part).slice(-8192),
+            ),
+            Effect.orElseSucceed(() => ""),
+          ),
+        ],
+        { concurrency: 2 },
+      )
+      if (code !== 0)
+        return yield* encoderError(
+          new FfmpegFailed({ exitCode: code, log: stderr.trim().split("\n").slice(-8).join("\n") }),
+        )
+    }, Effect.scoped),
+  )
 })
 
 /** The composition's mixed soundtrack as a 48 kHz WAV, as its movie would carry it; nothing when it has no audio. */
-export const soundtrack = Effect.fn("Movie.soundtrack")(function* <E>({ prepared, output, scene, span }: {
+export const soundtrack = Effect.fn("Movie.soundtrack")(function* <E>({
+  prepared,
+  output,
+  scene,
+  span,
+}: {
   readonly prepared: Composition.Prepared<E>
   readonly output: string
   /** Only the sound under this scene, or under these frames of it, as a movie of them would carry it. */
@@ -289,22 +489,50 @@ export const soundtrack = Effect.fn("Movie.soundtrack")(function* <E>({ prepared
   const audio = yield* prepared.audio
   if (audio === undefined || audio.clips.length === 0) return false
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
-  return yield* Output.publish(output, Effect.fnUntraced(function* (temporary) {
-    const path = yield* Path.Path
-    const { inputs, output: mix } = yield* Audio.ffmpegArgs({
-      audio, directory: path.dirname(temporary), codec: "pcm",
-      video: segment === undefined ? prepared.video : { ...prepared.video, durationInFrames: segment.durationInFrames },
-      window: segment === undefined ? undefined : { startFrame: segment.startFrame, totalFrames: prepared.video.durationInFrames },
-    })
-    // The mix numbers its clips from input 1, after the picture; a silent source stands in for it.
-    const command = ChildProcess.make("ffmpeg", [
-      "-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo",
-      ...inputs, ...mix, "-f", "wav", temporary,
-    ], { stdout: "ignore", stderr: "ignore" })
-    const code = yield* spawner.exitCode(command).pipe(Effect.mapError((cause) => encoderError(new FfmpegUnavailable({ cause }))))
-    if (code !== 0) return yield* encoderError(new FfmpegFailed({ exitCode: code, log: "while mixing the soundtrack" }))
-    return true
-  }, Effect.scoped))
+  return yield* Output.publish(
+    output,
+    Effect.fnUntraced(function* (temporary) {
+      const path = yield* Path.Path
+      const { inputs, output: mix } = yield* Audio.ffmpegArgs({
+        audio,
+        directory: path.dirname(temporary),
+        codec: "pcm",
+        video:
+          segment === undefined ? prepared.video : { ...prepared.video, durationInFrames: segment.durationInFrames },
+        window:
+          segment === undefined
+            ? undefined
+            : { startFrame: segment.startFrame, totalFrames: prepared.video.durationInFrames },
+      })
+      // The mix numbers its clips from input 1, after the picture; a silent source stands in for it.
+      const command = ChildProcess.make(
+        "ffmpeg",
+        [
+          "-hide_banner",
+          "-loglevel",
+          "error",
+          "-nostdin",
+          "-y",
+          "-f",
+          "lavfi",
+          "-i",
+          "anullsrc=r=48000:cl=stereo",
+          ...inputs,
+          ...mix,
+          "-f",
+          "wav",
+          temporary,
+        ],
+        { stdout: "ignore", stderr: "ignore" },
+      )
+      const code = yield* spawner
+        .exitCode(command)
+        .pipe(Effect.mapError((cause) => encoderError(new FfmpegUnavailable({ cause }))))
+      if (code !== 0)
+        return yield* encoderError(new FfmpegFailed({ exitCode: code, log: "while mixing the soundtrack" }))
+      return true
+    }, Effect.scoped),
+  )
 })
 
 // Rendering: a prepared composition, through the Rasterizer and the Encoder, to a movie.
@@ -315,10 +543,18 @@ const decodeConcurrency = Schema.decodeUnknownEffect(Concurrency)
 
 /** One frame in flight per core, up to 16. */
 export const defaultConcurrency = Effect.sync(() =>
-  Math.max(1, Math.min(16, globalThis.navigator?.hardwareConcurrency ?? 4)))
+  Math.max(1, Math.min(16, globalThis.navigator?.hardwareConcurrency ?? 4)),
+)
 
 export const render = Effect.fn("Movie.render")(function* <E>({
-  prepared, output, onProgress, title, scene, span, audio: withAudio = true, concurrency,
+  prepared,
+  output,
+  onProgress,
+  title,
+  scene,
+  span,
+  audio: withAudio = true,
+  concurrency,
 }: {
   readonly prepared: Composition.Prepared<E>
   readonly output: string
@@ -362,9 +598,16 @@ export const render = Effect.fn("Movie.render")(function* <E>({
   const frames = Stream.range(0, video.durationInFrames - 1, 1).pipe(
     Stream.mapEffect(renderFrame, { concurrency: parallel }),
   )
-  const audioWindow = segment === undefined ? undefined : { startFrame: segment.startFrame, totalFrames: fullVideo.durationInFrames }
+  const audioWindow =
+    segment === undefined ? undefined : { startFrame: segment.startFrame, totalFrames: fullVideo.durationInFrames }
   const [wallTime, timings] = yield* Effect.timed(encoder.write({ video, output, frames, audio, title, audioWindow }))
-  return { ...yield* Ref.get(stages), wallMs: Duration.toMillis(wallTime), encoder: timings, backend: rasterizer.backend, concurrency: parallel }
+  return {
+    ...(yield* Ref.get(stages)),
+    wallMs: Duration.toMillis(wallTime),
+    encoder: timings,
+    backend: rasterizer.backend,
+    concurrency: parallel,
+  }
 }, Effect.scoped)
 
 // Listening: the mix measured as platforms and ears take it.
@@ -415,7 +658,12 @@ const sampleRate = 48_000
  * warnings say which lines are buried or misheard, and when the mix is far from what platforms
  * play at.
  */
-export const listen = Effect.fn("Movie.listen")(function* <E>({ prepared, scene, span, transcribe }: {
+export const listen = Effect.fn("Movie.listen")(function* <E>({
+  prepared,
+  scene,
+  span,
+  transcribe,
+}: {
   readonly prepared: Composition.Prepared<E>
   readonly scene?: string
   readonly span?: Span
@@ -423,54 +671,109 @@ export const listen = Effect.fn("Movie.listen")(function* <E>({ prepared, scene,
 }) {
   const segment = yield* select(prepared, { scene, span })
   const audio = yield* prepared.audio
-  const silent: Listening = { loudness: Number.NEGATIVE_INFINITY, peak: Number.NEGATIVE_INFINITY, lines: [], warnings: [] }
+  const silent: Listening = {
+    loudness: Number.NEGATIVE_INFINITY,
+    peak: Number.NEGATIVE_INFINITY,
+    lines: [],
+    warnings: [],
+  }
   if (audio === undefined || audio.clips.length === 0) return silent
   const { fps } = prepared.video
-  const video = segment === undefined ? prepared.video : { ...prepared.video, durationInFrames: segment.durationInFrames }
+  const video =
+    segment === undefined ? prepared.video : { ...prepared.video, durationInFrames: segment.durationInFrames }
   const offset = segment?.startFrame ?? 0
   const fs = yield* FileSystem.FileSystem
   const path = yield* Path.Path
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
   const directory = yield* fs.makeTempDirectoryScoped({ prefix: "corte-listen-" })
   const { inputs, output } = yield* Audio.ffmpegArgs({
-    audio, video, directory, codec: "pcm", stems: true,
-    window: segment === undefined ? undefined : { startFrame: segment.startFrame, totalFrames: prepared.video.durationInFrames },
+    audio,
+    video,
+    directory,
+    codec: "pcm",
+    stems: true,
+    window:
+      segment === undefined
+        ? undefined
+        : { startFrame: segment.startFrame, totalFrames: prepared.video.durationInFrames },
   })
   const stems = ["audio", "voice", "under"] as const
-  const files = { audio: path.join(directory, "audio.wav"), voice: path.join(directory, "voice.wav"), under: path.join(directory, "under.wav") }
-  const command = ChildProcess.make("ffmpeg", [
-    "-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo",
-    ...inputs, ...output,
-    ...stems.flatMap((stem) => ["-map", `[${stem}]`, "-c:a", "pcm_f32le", "-f", "wav", files[stem]]),
-  ], { stdout: "ignore", stderr: "ignore" })
-  const code = yield* spawner.exitCode(command).pipe(Effect.mapError((cause) => encoderError(new FfmpegUnavailable({ cause }))))
-  if (code !== 0) return yield* encoderError(new FfmpegFailed({ exitCode: code, log: "while mixing the voices and the rest apart" }))
-  const [mix, voice, under] = yield* Effect.forEach(stems, (stem) => fs.readFile(files[stem]).pipe(
-    Effect.flatMap((bytes) => {
-      const wav = readWav(bytes)
-      return wav === undefined
-        ? Effect.fail(encoderError(new FfmpegFailed({ log: `FFmpeg wrote a ${stem} track corte can't read` })))
-        : Effect.succeed(wav.channels)
-    }),
-  ))
+  const files = {
+    audio: path.join(directory, "audio.wav"),
+    voice: path.join(directory, "voice.wav"),
+    under: path.join(directory, "under.wav"),
+  }
+  const command = ChildProcess.make(
+    "ffmpeg",
+    [
+      "-hide_banner",
+      "-loglevel",
+      "error",
+      "-nostdin",
+      "-y",
+      "-f",
+      "lavfi",
+      "-i",
+      "anullsrc=r=48000:cl=stereo",
+      ...inputs,
+      ...output,
+      ...stems.flatMap((stem) => ["-map", `[${stem}]`, "-c:a", "pcm_f32le", "-f", "wav", files[stem]]),
+    ],
+    { stdout: "ignore", stderr: "ignore" },
+  )
+  const code = yield* spawner
+    .exitCode(command)
+    .pipe(Effect.mapError((cause) => encoderError(new FfmpegUnavailable({ cause }))))
+  if (code !== 0)
+    return yield* encoderError(new FfmpegFailed({ exitCode: code, log: "while mixing the voices and the rest apart" }))
+  const [mix, voice, under] = yield* Effect.forEach(stems, (stem) =>
+    fs.readFile(files[stem]).pipe(
+      Effect.flatMap((bytes) => {
+        const wav = readWav(bytes)
+        return wav === undefined
+          ? Effect.fail(encoderError(new FfmpegFailed({ log: `FFmpeg wrote a ${stem} track corte can't read` })))
+          : Effect.succeed(wav.channels)
+      }),
+    ),
+  )
   if (mix === undefined || voice === undefined || under === undefined) return silent
-  const weighted = { mix: mix.map(Loudness.kWeighted), voice: voice.map(Loudness.kWeighted), under: under.map(Loudness.kWeighted) }
+  const weighted = {
+    mix: mix.map(Loudness.kWeighted),
+    voice: voice.map(Loudness.kWeighted),
+    under: under.map(Loudness.kWeighted),
+  }
   const samplesPerFrame = sampleRate / fps
 
-  const clips = yield* Effect.forEach(audio.clips, (clip) => decodeAudioClip(clip).pipe(Effect.mapError((cause) =>
-    new Clips.AudioError({ message: `Invalid audio clip: ${cause.message}`, cause }))))
-  const spoken = yield* Effect.forEach(clips.filter((clip) => clip.role === "voice"), Effect.fnUntraced(function* (clip) {
-    const frames = yield* Clips.playedFrames(clip, fps)
-    const start = (clip.startFrame ?? 0) - offset
-    const end = Math.min(video.durationInFrames, start + (frames ?? video.durationInFrames - start))
-    return { clip, start: Math.max(0, start), end }
-  }))
+  const clips = yield* Effect.forEach(audio.clips, (clip) =>
+    decodeAudioClip(clip).pipe(
+      Effect.mapError((cause) => new Clips.AudioError({ message: `Invalid audio clip: ${cause.message}`, cause })),
+    ),
+  )
+  const spoken = yield* Effect.forEach(
+    clips.filter((clip) => clip.role === "voice"),
+    Effect.fnUntraced(function* (clip) {
+      const frames = yield* Clips.playedFrames(clip, fps)
+      const start = (clip.startFrame ?? 0) - offset
+      const end = Math.min(video.durationInFrames, start + (frames ?? video.durationInFrames - start))
+      return { clip, start: Math.max(0, start), end }
+    }),
+  )
   const placed = spoken.filter(({ start, end }) => end > start && start < video.durationInFrames)
   const measured = placed.map(({ clip, start, end }) => {
-    const { voice: loud, under: quiet } = Loudness.over(weighted.voice, weighted.under, Math.round(start * samplesPerFrame), Math.round(end * samplesPerFrame))
+    const { voice: loud, under: quiet } = Loudness.over(
+      weighted.voice,
+      weighted.under,
+      Math.round(start * samplesPerFrame),
+      Math.round(end * samplesPerFrame),
+    )
     const text = clip.script?.text ?? clip.caption ?? (clip.source.kind === "speech" ? clip.source.text : "")
     return {
-      clip, start, end, text, voice: loud, under: quiet,
+      clip,
+      start,
+      end,
+      text,
+      voice: loud,
+      under: quiet,
       // Nothing under it at all is as clear as a line gets.
       margin: Number.isFinite(quiet) ? loud - quiet : Number.POSITIVE_INFINITY,
     }
@@ -482,7 +785,10 @@ export const listen = Effect.fn("Movie.listen")(function* <E>({ prepared, scene,
     const to = Math.min(mix[0]?.length ?? 0, Math.round((end + fps * 0.35) * samplesPerFrame))
     const left = mix[0] ?? new Float32Array(0)
     const right = mix[1] ?? left
-    const samples = Float32Array.from({ length: Math.max(0, to - from) }, (_, index) => ((left[from + index] ?? 0) + (right[from + index] ?? 0)) / 2)
+    const samples = Float32Array.from(
+      { length: Math.max(0, to - from) },
+      (_, index) => ((left[from + index] ?? 0) + (right[from + index] ?? 0)) / 2,
+    )
     return { samples, sampleRate, language: clip.script?.language }
   })
   const transcripts = transcribe === undefined ? undefined : yield* transcribe(sounds)
@@ -492,18 +798,31 @@ export const listen = Effect.fn("Movie.listen")(function* <E>({ prepared, scene,
     // A caption may carry a translation on another line: the closest of its lines counts.
     const candidates = clip.script !== undefined ? [clip.script.text] : [text, ...text.split("\n")]
     return {
-      startFrame: start, endFrame: end,
+      startFrame: start,
+      endFrame: end,
       ...(clip.speaker === undefined ? {} : { speaker: clip.speaker }),
-      text, voice: loud, under: quiet, margin,
-      ...(transcript === undefined ? {} : { transcript, understood: Math.max(...candidates.map((candidate) => Words.understood(candidate, transcript))) }),
+      text,
+      voice: loud,
+      under: quiet,
+      margin,
+      ...(transcript === undefined
+        ? {}
+        : {
+            transcript,
+            understood: Math.max(...candidates.map((candidate) => Words.understood(candidate, transcript))),
+          }),
     }
   })
   const loudness = Loudness.integrated(weighted.mix)
   const warnings: Array<Clips.Problem> = []
-  const who = (line: Heard) => `${line.speaker === undefined ? "" : `${line.speaker} `}("${line.text.split("\n")[0] ?? line.text}")`
+  const who = (line: Heard) =>
+    `${line.speaker === undefined ? "" : `${line.speaker} `}("${line.text.split("\n")[0] ?? line.text}")`
   for (const line of lines) {
     if (line.margin < clearMargin) {
-      warnings.push({ frame: line.startFrame, message: `${who(line)} stands only ${line.margin.toFixed(1)} dB over what plays under it: it may be hard to make out` })
+      warnings.push({
+        frame: line.startFrame,
+        message: `${who(line)} stands only ${line.margin.toFixed(1)} dB over what plays under it: it may be hard to make out`,
+      })
     }
     if (line.understood !== undefined && line.understood < 0.75) {
       // Over a clear mix, what's misheard is how the voice says it, not what plays under it.
@@ -514,9 +833,15 @@ export const listen = Effect.fn("Movie.listen")(function* <E>({ prepared, scene,
   if (Number.isFinite(loudness) && Math.abs(loudness - platformLoudness) > 4) {
     warnings.push({
       frame: 0,
-      message: `The mix is ${loudness.toFixed(1)} LUFS; platforms play videos at about ${platformLoudness}, ` +
+      message:
+        `The mix is ${loudness.toFixed(1)} LUFS; platforms play videos at about ${platformLoudness}, ` +
         (loudness > platformLoudness ? "so they'll turn it down" : "so it will sound quiet next to others"),
     })
   }
-  return { loudness, peak: Loudness.peak(mix), lines, warnings: warnings.sort((a, b) => a.frame - b.frame) } satisfies Listening
+  return {
+    loudness,
+    peak: Loudness.peak(mix),
+    lines,
+    warnings: warnings.sort((a, b) => a.frame - b.frame),
+  } satisfies Listening
 }, Effect.scoped)

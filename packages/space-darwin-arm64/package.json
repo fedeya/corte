@@ -3,16 +3,16 @@
   "version": "0.0.0",
   "description": "The GPU renderer behind corte's 3D, built for macOS ARM64. Installed by corte when it fits.",
   "license": "MIT",
+  "files": [
+    "corte_space.node",
+    "LICENSE",
+    "README.md"
+  ],
   "os": [
     "darwin"
   ],
   "cpu": [
     "arm64"
-  ],
-  "files": [
-    "corte_space.node",
-    "LICENSE",
-    "README.md"
   ],
   "exports": {
     "./corte_space.node": "./corte_space.node"

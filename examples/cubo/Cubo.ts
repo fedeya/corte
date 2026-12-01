@@ -26,16 +26,36 @@ const assets = {
 }
 
 const drawn: Readonly<Record<PartName, Part>> = {
-  prompt: PromptPart, v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11,
-  fractal: Fractal, march: March, stop: Stop, delete: DeletePart, eyes: Eyes, jk: Jk, party: Party, aerial: Aerial, end: End,
+  prompt: PromptPart,
+  v1,
+  v2,
+  v3,
+  v4,
+  v5,
+  v6,
+  v7,
+  v8,
+  v9,
+  v10,
+  v11,
+  fractal: Fractal,
+  march: March,
+  stop: Stop,
+  delete: DeletePart,
+  eyes: Eyes,
+  jk: Jk,
+  party: Party,
+  aerial: Aerial,
+  end: End,
 }
 
 /** A part as a view: drawn at the shot's moment, with the composition's fonts. */
-const view = (name: PartName) => Video.view({
-  name,
-  reads: { time: Video.Time, fonts: Video.Fonts },
-  view: (h) => drawn[name](h, h.reads.time, { fonts: h.reads.fonts } satisfies Ctx),
-})
+const view = (name: PartName) =>
+  Video.view({
+    name,
+    reads: { time: Video.Time, fonts: Video.Fonts },
+    view: (h) => drawn[name](h, h.reads.time, { fonts: h.reads.fonts } satisfies Ctx),
+  })
 
 const shot = (name: PartName): Sequence.Shot<VideoUI.SceneTreeError> => ({
   name,
@@ -47,5 +67,7 @@ export default Sequence.make({
   format: { width, height, fps },
   assets,
   scenes: [shot(parts[0].name), ...parts.slice(1).map(({ name }) => shot(name))],
-  audio: Effect.sync(() => ({ clips: [{ source: { kind: "wav", bytes: score() }, role: "music", gain: 0.75 }, ...sounds] })),
+  audio: Effect.sync(() => ({
+    clips: [{ source: { kind: "wav", bytes: score() }, role: "music", gain: 0.75 }, ...sounds],
+  })),
 })

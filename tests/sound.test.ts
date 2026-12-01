@@ -2,9 +2,20 @@ import { expect, it } from "@effect/vitest"
 import { Audio, Sound } from "corte"
 
 const effects = {
-  whoosh: Sound.whoosh, impact: Sound.impact, click: Sound.click, clack: Sound.clack, snip: Sound.snip, shing: Sound.shing,
-  zap: Sound.zap, powerDown: Sound.powerDown, chop: Sound.chop, kaching: Sound.kaching, chime: Sound.chime,
-  sweep: Sound.sweep, riser: Sound.riser, pop: Sound.pop,
+  whoosh: Sound.whoosh,
+  impact: Sound.impact,
+  click: Sound.click,
+  clack: Sound.clack,
+  snip: Sound.snip,
+  shing: Sound.shing,
+  zap: Sound.zap,
+  powerDown: Sound.powerDown,
+  chop: Sound.chop,
+  kaching: Sound.kaching,
+  chime: Sound.chime,
+  sweep: Sound.sweep,
+  riser: Sound.riser,
+  pop: Sound.pop,
 }
 
 const bytesOf = (clip: Sound.Clip) => {
@@ -15,7 +26,8 @@ const bytesOf = (clip: Sound.Clip) => {
 const peak = (wav: Uint8Array) => {
   const view = new DataView(wav.buffer, wav.byteOffset + 44, wav.byteLength - 44)
   let loudest = 0
-  for (let at = 0; at + 2 <= view.byteLength; at += 2) loudest = Math.max(loudest, Math.abs(view.getInt16(at, true)) / 32_768)
+  for (let at = 0; at + 2 <= view.byteLength; at += 2)
+    loudest = Math.max(loudest, Math.abs(view.getInt16(at, true)) / 32_768)
   return loudest
 }
 

@@ -39,23 +39,32 @@ export const mono16 = (samples: Float32Array, sampleRate: number): Uint8Array =>
  * The samples of a WAV, a Float32Array a channel from -1 to 1: 16-bit PCM or 32-bit float, as
  * FFmpeg writes them. Undefined for anything else.
  */
-export const read = (bytes: Uint8Array): { readonly sampleRate: number; readonly channels: ReadonlyArray<Float32Array> } | undefined => {
+export const read = (
+  bytes: Uint8Array,
+): { readonly sampleRate: number; readonly channels: ReadonlyArray<Float32Array> } | undefined => {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
   const ascii = (at: number) => String.fromCharCode(...bytes.subarray(at, at + 4))
   if (bytes.length < 12 || ascii(0) !== "RIFF" || ascii(8) !== "WAVE") return undefined
-  let format: { readonly tag: number; readonly count: number; readonly sampleRate: number; readonly bits: number } | undefined
+  let format:
+    | { readonly tag: number; readonly count: number; readonly sampleRate: number; readonly bits: number }
+    | undefined
   for (let at = 12; at + 8 <= bytes.length;) {
     const id = ascii(at)
     const size = view.getUint32(at + 4, true)
     if (id === "fmt ") {
-      format = { tag: view.getUint16(at + 8, true), count: view.getUint16(at + 10, true), sampleRate: view.getUint32(at + 12, true), bits: view.getUint16(at + 22, true) }
+      format = {
+        tag: view.getUint16(at + 8, true),
+        count: view.getUint16(at + 10, true),
+        sampleRate: view.getUint32(at + 12, true),
+        bits: view.getUint16(at + 22, true),
+      }
     }
     if (id === "data" && format !== undefined) {
       const { tag, count, sampleRate, bits } = format
       // 0xFFFE is WAVE_FORMAT_EXTENSIBLE, which FFmpeg writes for float; the bits tell which.
       const float = (tag === 3 || tag === 0xfffe) && bits === 32
       const pcm = (tag === 1 || tag === 0xfffe) && bits === 16
-      if (!float && !pcm || count < 1) return undefined
+      if ((!float && !pcm) || count < 1) return undefined
       const width = bits / 8
       // Streamed WAVs leave the size at its maximum; the bytes on hand are the length.
       const length = Math.floor(Math.min(size, bytes.length - at - 8) / (width * count))
@@ -64,7 +73,8 @@ export const read = (bytes: Uint8Array): { readonly sampleRate: number; readonly
         for (let channel = 0; channel < count; channel++) {
           const offset = at + 8 + (frame * count + channel) * width
           const target = channels[channel]
-          if (target !== undefined) target[frame] = float ? view.getFloat32(offset, true) : view.getInt16(offset, true) / 32768
+          if (target !== undefined)
+            target[frame] = float ? view.getFloat32(offset, true) : view.getInt16(offset, true) / 32768
         }
       }
       return { sampleRate, channels }

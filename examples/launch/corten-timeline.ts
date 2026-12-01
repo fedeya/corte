@@ -65,10 +65,17 @@ export const music = [
 ] as const
 
 export const claps = [
-  start.first + takes.first.clap, start.second + takes.second.clap,
-  start.third + takes.third.clap, start.last + takes.last.clap, start.logo + logo.cut,
+  start.first + takes.first.clap,
+  start.second + takes.second.clap,
+  start.third + takes.third.clap,
+  start.last + takes.last.clap,
+  start.logo + logo.cut,
 ]
-export const stamps = [start.first + takes.first.stamp, start.second + takes.second.stamp, start.third + takes.third.stamp]
+export const stamps = [
+  start.first + takes.first.stamp,
+  start.second + takes.second.stamp,
+  start.third + takes.third.stamp,
+]
 export const approval = start.last + takes.last.stamp
 export const wipes = [start.second, start.third, start.last]
 export const iris = start.credits + credits.irisFrom

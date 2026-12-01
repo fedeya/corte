@@ -22,7 +22,14 @@ export const acidSky = (level: number): Sky => ({
 })
 
 /** A camera at `distance` from `target`, `angle` degrees round it, `height` up, rolled `roll` degrees. */
-export const orbit = (target: Vec3, distance: number, angle: number, height: number, fov: number, roll = 0): Space.Camera => {
+export const orbit = (
+  target: Vec3,
+  distance: number,
+  angle: number,
+  height: number,
+  fov: number,
+  roll = 0,
+): Space.Camera => {
   const a = (angle * Math.PI) / 180
   const r = (roll * Math.PI) / 180
   return {
@@ -67,31 +74,60 @@ export const Efecto = (h: Video.H, frame: number) => {
   const camera = orbit(target, distance, angle, 0.05 + 1.2 * level, 34 - 6 * kick, 18 * Math.sin(frame / 40) * level)
   const ground = mix("#FFFFFF", "#FF7AE6", level * 0.85)
   // The windmill goes faster as everything does.
-  const things = landscape(frame + 1110, [
-    cow({ position: [0, 0, 0], heading: heading([0, 0, 0], [0, 0, 3]), graze: 0, scale: 1 + 0.05 * kick, texture: "skin" }),
-    ...cubes(frame),
-  ], { ground, spin: spinAt(frame) + 800 * level * level * (frame / 400) })
+  const things = landscape(
+    frame + 1110,
+    [
+      cow({
+        position: [0, 0, 0],
+        heading: heading([0, 0, 0], [0, 0, 3]),
+        graze: 0,
+        scale: 1 + 0.05 * kick,
+        texture: "skin",
+      }),
+      ...cubes(frame),
+    ],
+    { ground, spin: spinAt(frame) + 800 * level * level * (frame / 400) },
+  )
   const world = air(acidSky(level), camera, things, { bloom: { strength: 0.4 + level, threshold: 0.9, radius: 30 } })
   const eyes = frame < 40 ? "pinned" : frame < 120 ? "wide" : beat.on && beat.index % 4 === 3 ? "spiral" : "wide"
   const open = Animation.progress(frame, 0, 26, "easeOut")
   return h.group(
-    h.group.saturate(1 + 0.8 * level).contrast(1 + 0.35 * level).children(TripView(h, {
-      t: global / 30,
-      warp: 0.012 * level + 0.008 * kick,
-      waves: 2.4,
-      split: 0.004 * level + 0.01 * kick,
-      acid: 0.45 * level * level,
-      bands: 1.4 + 2 * spin,
-      invert: frame > 360 && beatAt(global).index % 2 === 1 ? 0.85 * kick : 0,
-      hue: global / 45,
-      swirl: 0.25 * level * Math.sin(frame / 22) + 1.4 * spin,
-      zoom: 1 + 0.06 * kick + 0.6 * spin,
-    }, [
-      PampaView(h, world, [Skin(h, { frame, missing: clamp01(level * 1.8), rainbow: clamp01((frame - beatIn) / 150) * 0.8, hue: global * 3, crawl: level, eyes })]),
-    ])),
+    h.group
+      .saturate(1 + 0.8 * level)
+      .contrast(1 + 0.35 * level)
+      .children(
+        TripView(
+          h,
+          {
+            t: global / 30,
+            warp: 0.012 * level + 0.008 * kick,
+            waves: 2.4,
+            split: 0.004 * level + 0.01 * kick,
+            acid: 0.45 * level * level,
+            bands: 1.4 + 2 * spin,
+            invert: frame > 360 && beatAt(global).index % 2 === 1 ? 0.85 * kick : 0,
+            hue: global / 45,
+            swirl: 0.25 * level * Math.sin(frame / 22) + 1.4 * spin,
+            zoom: 1 + 0.06 * kick + 0.6 * spin,
+          },
+          [
+            PampaView(h, world, [
+              Skin(h, {
+                frame,
+                missing: clamp01(level * 1.8),
+                rainbow: clamp01((frame - beatIn) / 150) * 0.8,
+                hue: global * 3,
+                crawl: level,
+                eyes,
+              }),
+            ]),
+          ],
+        ),
+      ),
     Vignette(h, 0.5),
     h.rect.geometry({ x: 0, y: 0, width: 1920, height: 1080 }).style({ fill: "#000000", opacity: 1 - open }),
-    h.rect.geometry({ x: 0, y: 0, width: 1920, height: 1080 })
+    h.rect
+      .geometry({ x: 0, y: 0, width: 1920, height: 1080 })
       .style({ fill: "#FFFFFF", opacity: 0.25 * kick + Animation.progress(frame, 400, 20, "easeIn") }),
   )
 }
@@ -99,12 +135,13 @@ export const Efecto = (h: Video.H, frame: number) => {
 // ---------------------------------------------------------------------------------------------
 // One bit.
 
-const palettes: ReadonlyArray<{ readonly name: string; readonly colors: readonly [string, string, ...Array<string>] }> = [
-  { name: "GAME BOY", colors: ["#0F380F", "#306230", "#8BAC0F", "#9BBC0F"] },
-  { name: "CGA", colors: ["#000000", "#55FFFF", "#FF55FF", "#FFFFFF"] },
-  { name: "SPOT", colors: ["#1B0B2E", "#FFEEE6"] },
-  { name: "MISSING", colors: ["#000000", "#FF00DC"] },
-]
+const palettes: ReadonlyArray<{ readonly name: string; readonly colors: readonly [string, string, ...Array<string>] }> =
+  [
+    { name: "GAME BOY", colors: ["#0F380F", "#306230", "#8BAC0F", "#9BBC0F"] },
+    { name: "CGA", colors: ["#000000", "#55FFFF", "#FF55FF", "#FFFFFF"] },
+    { name: "SPOT", colors: ["#1B0B2E", "#FFEEE6"] },
+    { name: "MISSING", colors: ["#000000", "#FF00DC"] },
+  ]
 const steps = [1 / 4, 1 / 6, 1 / 9, 1 / 5] as const
 
 export const Bit = (h: Video.H, frame: number) => {
@@ -117,22 +154,55 @@ export const Bit = (h: Video.H, frame: number) => {
   const resolution = Math.max(1 / 60, (steps[beat.index % steps.length] ?? 1 / 8) * (1 - 0.9 * last))
   const snap = (beat.index + Animation.Easing.backOut(Math.min(1, beat.phase * 2.5))) * 90
   const camera = orbit([0, 0.8, 0], 2.7, frame * 2.2, 0.5, 40)
-  const world = air({ ...acidSky(1), zenith: "#3B1A78", horizon: "#B8429A", ground: "#120818", fog: "#4A1C5A", glow: 0.2 }, camera, [
-    groundAt("#3A3050"),
-    windmill({ ...mill, spin: frame * 30 }),
-    cow({ position: [0, 0.25 * (1 - beat.phase) ** 2 * (beat.on ? 1 : 0), 0], heading: snap, scale: [1 + 0.12 * kick, 1 - 0.14 * kick, 1 + 0.12 * kick], texture: "skin" }),
-  ], {
-    rays: { strength: 0 },
-    lights: [
-      { kind: "spot", position: [1.5, 4, 2.5], target: [0, 0.6, 0], color: "#FFFFFF", intensity: 3, range: 12, angle: 45, shadow: true },
-      { kind: "point", position: [camera.position[0] * 0.8, 1.6, camera.position[2] * 0.8], color: "#FFFFFF", intensity: 1.5, range: 8 },
+  const world = air(
+    { ...acidSky(1), zenith: "#3B1A78", horizon: "#B8429A", ground: "#120818", fog: "#4A1C5A", glow: 0.2 },
+    camera,
+    [
+      groundAt("#3A3050"),
+      windmill({ ...mill, spin: frame * 30 }),
+      cow({
+        position: [0, 0.25 * (1 - beat.phase) ** 2 * (beat.on ? 1 : 0), 0],
+        heading: snap,
+        scale: [1 + 0.12 * kick, 1 - 0.14 * kick, 1 + 0.12 * kick],
+        texture: "skin",
+      }),
     ],
-  })
+    {
+      rays: { strength: 0 },
+      lights: [
+        {
+          kind: "spot",
+          position: [1.5, 4, 2.5],
+          target: [0, 0.6, 0],
+          color: "#FFFFFF",
+          intensity: 3,
+          range: 12,
+          angle: 45,
+          shadow: true,
+        },
+        {
+          kind: "point",
+          position: [camera.position[0] * 0.8, 1.6, camera.position[2] * 0.8],
+          color: "#FFFFFF",
+          intensity: 1.5,
+          range: 8,
+        },
+      ],
+    },
+  )
   return h.group(
-    h.layer.resolution(resolution).pixelated().filters({ kind: "dither", palette: palette.colors, pattern: "bayer4" }).children(
-      h.group.contrast(1.35).brightness(1.1).children(PampaView(h, world, [Skin(h, { frame, missing: 1, eyes: "wide" })])),
-    ),
-    h.label.geometry({ x: 96, y: 96 })
+    h.layer
+      .resolution(resolution)
+      .pixelated()
+      .filters({ kind: "dither", palette: palette.colors, pattern: "bayer4" })
+      .children(
+        h.group
+          .contrast(1.35)
+          .brightness(1.1)
+          .children(PampaView(h, world, [Skin(h, { frame, missing: 1, eyes: "wide" })])),
+      ),
+    h.label
+      .geometry({ x: 96, y: 96 })
       .style({
         fontSize: 34,
         fill: palette.colors[palette.colors.length - 1] ?? cream,
@@ -140,7 +210,9 @@ export const Bit = (h: Video.H, frame: number) => {
         letterSpacing: 6,
         box: { fill: palette.colors[0], padding: { x: 14, y: 8 } },
       })
-      .children(`PALETTE: ${palette.name} · ${palette.colors.length} COLORS · ${Math.round(1920 * resolution)}×${Math.round(1080 * resolution)}`),
+      .children(
+        `PALETTE: ${palette.name} · ${palette.colors.length} COLORS · ${Math.round(1920 * resolution)}×${Math.round(1080 * resolution)}`,
+      ),
   )
 }
 
@@ -169,13 +241,20 @@ export const mandala = (frame: number, global: number, chrome = 1): Array<Entry>
     const color = `hsl(${ring * 33 + global * 2.5} 85% 62%)`
     for (let index = 0; index < count; index++) {
       const angle = (index / count) * Math.PI * 2 + turn
-      const tangent = direction === 1 ? Math.atan2(Math.sin(angle), -Math.cos(angle)) : Math.atan2(-Math.sin(angle), Math.cos(angle))
-      out.push(cow({
-        position: [Math.cos(angle) * radius, hop, Math.sin(angle) * radius],
-        heading: (tangent * 180) / Math.PI,
-        color,
-        material: { roughness: 0.2 + 0.3 * (1 - chrome), metalness: chrome * 0.6, emission: 0.55 + (ring === litRing ? 0.9 : 0) },
-      }))
+      const tangent =
+        direction === 1 ? Math.atan2(Math.sin(angle), -Math.cos(angle)) : Math.atan2(-Math.sin(angle), Math.cos(angle))
+      out.push(
+        cow({
+          position: [Math.cos(angle) * radius, hop, Math.sin(angle) * radius],
+          heading: (tangent * 180) / Math.PI,
+          color,
+          material: {
+            roughness: 0.2 + 0.3 * (1 - chrome),
+            metalness: chrome * 0.6,
+            emission: 0.55 + (ring === litRing ? 0.9 : 0),
+          },
+        }),
+      )
     }
   })
   return out
@@ -193,7 +272,13 @@ type Lamp = NonNullable<Space.World["lights"]>[number]
 const lamps = (global: number): Array<Lamp> =>
   Array.from({ length: 6 }, (_, index) => {
     const angle = (index / 6) * Math.PI * 2 + global / 40
-    return { kind: "point" as const, position: [Math.cos(angle) * 14, 4, Math.sin(angle) * 14] as Vec3, color: `hsl(${index * 60 + global * 3} 100% 60%)`, intensity: 3, range: 26 }
+    return {
+      kind: "point" as const,
+      position: [Math.cos(angle) * 14, 4, Math.sin(angle) * 14] as Vec3,
+      color: `hsl(${index * 60 + global * 3} 100% 60%)`,
+      intensity: 3,
+      range: 26,
+    }
   })
 
 export const Manada = (h: Video.H, frame: number) => {
@@ -213,24 +298,41 @@ export const Manada = (h: Video.H, frame: number) => {
     camera,
     lights: lamps(global),
     things: [
-      { mesh: "checkerfloor", rotation: [-90, 0, 0], color: "#6A3A6A", texture: "checker", material: { roughness: 0.25, metalness: 0.3, emission: 0.04 + 0.12 * kick }, shadow: false },
-      cow({ position: [0, 0.3 * (1 - beatAt(global).phase) ** 2, 0], heading: global * 6, texture: "skin", scale: 1.3, material: { emission: 0.15 } }),
+      {
+        mesh: "checkerfloor",
+        rotation: [-90, 0, 0],
+        color: "#6A3A6A",
+        texture: "checker",
+        material: { roughness: 0.25, metalness: 0.3, emission: 0.04 + 0.12 * kick },
+        shadow: false,
+      },
+      cow({
+        position: [0, 0.3 * (1 - beatAt(global).phase) ** 2, 0],
+        heading: global * 6,
+        texture: "skin",
+        scale: 1.3,
+        material: { emission: 0.15 },
+      }),
       ...mandala(frame, global),
     ],
   }
   const kaleido = frame < 168 ? 0 : frame < 264 ? 6 : 10
   return h.group(
-    TripView(h, {
-      t: global / 30,
-      kaleido,
-      spin: global / 50,
-      swirl: kaleido === 0 ? 0.1 * Math.sin(frame / 15) : 0.3 * Math.sin(frame / 25),
-      split: 0.003 + 0.008 * kick,
-      acid: frame < 264 ? 0.15 : 0.45,
-      bands: 2,
-      hue: global / 30,
-      zoom: 1 + 0.08 * kick,
-    }, [PampaView(h, world, [Skin(h, { frame, missing: 1, rainbow: 0.7, hue: global * 4, eyes: "spiral" })])]),
+    TripView(
+      h,
+      {
+        t: global / 30,
+        kaleido,
+        spin: global / 50,
+        swirl: kaleido === 0 ? 0.1 * Math.sin(frame / 15) : 0.3 * Math.sin(frame / 25),
+        split: 0.003 + 0.008 * kick,
+        acid: frame < 264 ? 0.15 : 0.45,
+        bands: 2,
+        hue: global / 30,
+        zoom: 1 + 0.08 * kick,
+      },
+      [PampaView(h, world, [Skin(h, { frame, missing: 1, rainbow: 0.7, hue: global * 4, eyes: "spiral" })])],
+    ),
     Vignette(h, 0.6),
   )
 }
@@ -259,14 +361,25 @@ export const Sunburst = (h: Video.H, global: number, colors: readonly [string, s
       ...Array.from({ length: rays / 2 }, (_, index) => {
         const a = (index * 2 * Math.PI * 2) / rays
         const b = a + (Math.PI * 2) / rays
-        return h.path.geometry({ d: `M 0 0 L ${Math.cos(a) * 1800} ${Math.sin(a) * 1800} L ${Math.cos(b) * 1800} ${Math.sin(b) * 1800} Z` })
+        return h.path
+          .geometry({
+            d: `M 0 0 L ${Math.cos(a) * 1800} ${Math.sin(a) * 1800} L ${Math.cos(b) * 1800} ${Math.sin(b) * 1800} Z`,
+          })
           .style({ fill: colors[1] })
       }),
     ),
-    h.ellipse.geometry({ cx: 0, cy: 0, rx: 1300, ry: 1300 })
-      .style({
-        fill: { kind: "radial", center: { x: 0, y: 0 }, radius: 1100, stops: [{ offset: 0, color: ink, opacity: 0.6 }, { offset: 0.35, color: ink, opacity: 0 }, { offset: 1, color: ink, opacity: 0.5 }] },
-      }),
+    h.ellipse.geometry({ cx: 0, cy: 0, rx: 1300, ry: 1300 }).style({
+      fill: {
+        kind: "radial",
+        center: { x: 0, y: 0 },
+        radius: 1100,
+        stops: [
+          { offset: 0, color: ink, opacity: 0.6 },
+          { offset: 0.35, color: ink, opacity: 0 },
+          { offset: 1, color: ink, opacity: 0.5 },
+        ],
+      },
+    }),
   )
 }
 
@@ -276,42 +389,60 @@ export const Muuu = (h: Video.H, frame: number) => {
   const eighth = Math.max(0, 1 - ((global - shots.muuu.from) % 7.5) / 7.5)
   const kick = pulse(global, 6)
   const moo = Animation.progress(frame, 0, 12) * (0.5 + 0.5 * Math.sin(frame / 3.2))
-  const camera = orbit([0, 0.95, 0.3], 3.6 - 0.5 * Animation.progress(frame, 0, 240), 15 * Math.sin(frame / 30), 0.1, 34, 10 * Math.sin(frame / 17))
+  const camera = orbit(
+    [0, 0.95, 0.3],
+    3.6 - 0.5 * Animation.progress(frame, 0, 240),
+    15 * Math.sin(frame / 30),
+    0.1,
+    34,
+    10 * Math.sin(frame / 17),
+  )
   const world: Space.World = {
     camera,
     light: { direction: [-0.4, 0.8, 1], color: "#FFFFFF", ambient: 0.55 },
     outline: { color: "#140A1E", width: 3 },
-    things: [cow({
-      position: [0, 0, 0],
-      heading: heading([0, 0, 0], [0, 0, 3]),
-      scale: [1 - 0.06 * moo, 1 + 0.1 * moo + 0.04 * kick, 1],
-      texture: "skin",
-      material: { toon: 3 },
-    })],
+    things: [
+      cow({
+        position: [0, 0, 0],
+        heading: heading([0, 0, 0], [0, 0, 3]),
+        scale: [1 - 0.06 * moo, 1 + 0.1 * moo + 0.04 * kick, 1],
+        texture: "skin",
+        material: { toon: 3 },
+      }),
+    ],
   }
   const colors: readonly [string, string] = beat.index % 8 < 4 ? [magenta, "#1A0024"] : ["#FFE14D", "#FF3C7E"]
   const word = "MUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUU"
   return h.group(
-    TripView(h, {
-      t: global / 30,
-      swirl: 0.5 * Math.sin(frame / 18),
-      warp: 0.006 + 0.01 * eighth,
-      waves: 3,
-      split: 0.006 * kick,
-    }, [
-      Sunburst(h, global, colors),
-      h.group.translateBy({ x: 960, y: 540 }).transform({ rotation: -global * 2.2 }).children(
-        ...Array.from({ length: 4 }, (_, arm) => h.label.geometry({ x: 0, y: 0, path: { d: spiralPath(1.5, 1250, (arm * Math.PI) / 2), offset: ((frame * 0.003) % 0.2) - 0.1 } })
-          .style({
-            fontSize: 104 + 16 * kick,
-            fill: arm % 2 === 0 ? cream : "#FFE14D",
-            anchor: "start",
-            family: "Shrikhand",
-            stroke: { color: ink, width: 9, join: "round" },
-          }).children(word)),
-      ),
-      PampaView(h, world, [Skin(h, { frame, missing: 1, rainbow: 0.85, hue: global * 6, eyes: "spiral" })]),
-    ]),
+    TripView(
+      h,
+      { t: global / 30, swirl: 0.5 * Math.sin(frame / 18), warp: 0.006 + 0.01 * eighth, waves: 3, split: 0.006 * kick },
+      [
+        Sunburst(h, global, colors),
+        h.group
+          .translateBy({ x: 960, y: 540 })
+          .transform({ rotation: -global * 2.2 })
+          .children(
+            ...Array.from({ length: 4 }, (_, arm) =>
+              h.label
+                .geometry({
+                  x: 0,
+                  y: 0,
+                  path: { d: spiralPath(1.5, 1250, (arm * Math.PI) / 2), offset: ((frame * 0.003) % 0.2) - 0.1 },
+                })
+                .style({
+                  fontSize: 104 + 16 * kick,
+                  fill: arm % 2 === 0 ? cream : "#FFE14D",
+                  anchor: "start",
+                  family: "Shrikhand",
+                  stroke: { color: ink, width: 9, join: "round" },
+                })
+                .children(word),
+            ),
+          ),
+        PampaView(h, world, [Skin(h, { frame, missing: 1, rainbow: 0.85, hue: global * 6, eyes: "spiral" })]),
+      ],
+    ),
     Vignette(h, 0.5),
   )
 }

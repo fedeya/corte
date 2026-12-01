@@ -19,10 +19,12 @@ const biquad = (input: Float32Array, b: readonly [number, number, number], a: re
 }
 
 /** A channel K-weighted: BS.1770's high shelf, then its high-pass, both at 48 kHz. */
-export const kWeighted = (channel: Float32Array): Float32Array => biquad(
-  biquad(channel, [1.53512485958697, -2.69169618940638, 1.19839281085285], [-1.69065929318241, 0.73248077421585]),
-  [1, -2, 1], [-1.99004745483398, 0.99007225036621],
-)
+export const kWeighted = (channel: Float32Array): Float32Array =>
+  biquad(
+    biquad(channel, [1.53512485958697, -2.69169618940638, 1.19839281085285], [-1.69065929318241, 0.73248077421585]),
+    [1, -2, 1],
+    [-1.99004745483398, 0.99007225036621],
+  )
 
 /** Mean square, summed over channels, from sample `from` up to `to`. */
 const power = (channels: ReadonlyArray<Float32Array>, from: number, to: number) => {
@@ -34,13 +36,17 @@ const power = (channels: ReadonlyArray<Float32Array>, from: number, to: number) 
 }
 
 /** Power as loudness: LUFS, with silence as -Infinity. */
-export const lufs = (power: number) => power > 0 ? -0.691 + 10 * Math.log10(power) : Number.NEGATIVE_INFINITY
+export const lufs = (power: number) => (power > 0 ? -0.691 + 10 * Math.log10(power) : Number.NEGATIVE_INFINITY)
 
 const block = 19_200
 const hop = 4_800
 
 /** The power of each 400 ms block, 100 ms apart, of K-weighted channels from `from` to `to`. */
-export const blocks = (weighted: ReadonlyArray<Float32Array>, from = 0, to = weighted[0]?.length ?? 0): ReadonlyArray<number> => {
+export const blocks = (
+  weighted: ReadonlyArray<Float32Array>,
+  from = 0,
+  to = weighted[0]?.length ?? 0,
+): ReadonlyArray<number> => {
   const out: Array<number> = []
   for (let start = from; start + block <= to || (out.length === 0 && start < to); start += hop) {
     out.push(power(weighted, start, Math.min(to, start + block)))
@@ -74,11 +80,17 @@ export const peak = (channels: ReadonlyArray<Float32Array>): number => {
  * rest's, each over the blocks where the voice is speaking, within 15 LU of its loudest block,
  * so the gaps between its words don't count.
  */
-export const over = (voice: ReadonlyArray<Float32Array>, under: ReadonlyArray<Float32Array>, from: number, to: number) => {
+export const over = (
+  voice: ReadonlyArray<Float32Array>,
+  under: ReadonlyArray<Float32Array>,
+  from: number,
+  to: number,
+) => {
   const spoken = blocks(voice, from, to)
   const rest = blocks(under, from, to)
   const loudest = Math.max(...spoken.map(lufs))
-  const active = spoken.flatMap((value, index) => lufs(value) > Math.max(-70, loudest - 15) ? [index] : [])
-  const mean = (values: ReadonlyArray<number>) => active.reduce((sum, index) => sum + (values[index] ?? 0), 0) / Math.max(1, active.length)
+  const active = spoken.flatMap((value, index) => (lufs(value) > Math.max(-70, loudest - 15) ? [index] : []))
+  const mean = (values: ReadonlyArray<number>) =>
+    active.reduce((sum, index) => sum + (values[index] ?? 0), 0) / Math.max(1, active.length)
   return { voice: lufs(mean(spoken)), under: lufs(mean(rest)) }
 }

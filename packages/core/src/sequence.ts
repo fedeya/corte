@@ -4,7 +4,15 @@ import * as Audio from "./audio.ts"
 import type * as Captions from "./captions.ts"
 import type * as Speech from "./speech/speech.ts"
 import {
-  Composition, CueSheet, type Definition, FrameIndex, type SceneAt, type SceneSpan, type Services, Spec, Transition,
+  Composition,
+  CueSheet,
+  type Definition,
+  FrameIndex,
+  type SceneAt,
+  type SceneSpan,
+  type Services,
+  Spec,
+  Transition,
 } from "./composition.ts"
 import * as Decoded from "./internal/decoded.ts"
 import * as Assets from "./render/assets.ts"
@@ -63,10 +71,11 @@ interface ShotBase {
 }
 
 /** A shot renders each frame with `render`, or builds that function once in `prepare`. */
-export type Shot<E> = ShotBase & (
-  | { readonly render: ShotAt<E>; readonly prepare?: never }
-  | { readonly prepare: (input: unknown) => Effect.Effect<ShotAt<E>, E, Services>; readonly render?: never }
-)
+export type Shot<E> = ShotBase &
+  (
+    | { readonly render: ShotAt<E>; readonly prepare?: never }
+    | { readonly prepare: (input: unknown) => Effect.Effect<ShotAt<E>, E, Services>; readonly render?: never }
+  )
 
 // Why a sequence is invalid, found before any frame renders.
 
@@ -120,14 +129,21 @@ export class DuplicateCue extends Schema.TaggedError<DuplicateCue>()("DuplicateC
 
 /** The sequence's own definition is invalid: a bad shot, a repeated name, a transition or cue that doesn't fit. */
 export class SequenceError extends Schema.TaggedError<SequenceError>()("SequenceError", {
-  reason: Schema.Union([InvalidShot, DuplicateScene, NothingToTransitionFrom, TransitionTooLong, CueOutsideScene, DuplicateCue]),
+  reason: Schema.Union([
+    InvalidShot,
+    DuplicateScene,
+    NothingToTransitionFrom,
+    TransitionTooLong,
+    CueOutsideScene,
+    DuplicateCue,
+  ]),
 }) {
   override get message(): string {
     return this.reason.message
   }
 }
 
-const describe = (cause: unknown) => cause instanceof Error ? cause.message : String(cause)
+const describe = (cause: unknown) => (cause instanceof Error ? cause.message : String(cause))
 
 /** A shot failed to prepare, or to build a frame. `cause` is the shot's own error, with its type. */
 export class SceneError<out E> extends Data.TaggedError("SceneError")<{
@@ -143,13 +159,16 @@ export class SceneError<out E> extends Data.TaggedError("SceneError")<{
   }
 }
 
-const decodeShot = Schema.decodeUnknownExit(Schema.Struct({
-  name: Schema.NonEmptyString.check(Schema.isPattern(/^[a-zA-Z0-9_-]+$/)),
-  durationInFrames: Spec.fields.durationInFrames,
-  clips: Schema.Array(Audio.Clip),
-  cues: Schema.optionalKey(Schema.Record(Schema.NonEmptyString, Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)))),
-  transition: Schema.optionalKey(Transition),
-}), { onExcessProperty: "error" })
+const decodeShot = Schema.decodeUnknownExit(
+  Schema.Struct({
+    name: Schema.NonEmptyString.check(Schema.isPattern(/^[a-zA-Z0-9_-]+$/)),
+    durationInFrames: Spec.fields.durationInFrames,
+    clips: Schema.Array(Audio.Clip),
+    cues: Schema.optionalKey(Schema.Record(Schema.NonEmptyString, Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)))),
+    transition: Schema.optionalKey(Transition),
+  }),
+  { onExcessProperty: "error" },
+)
 
 interface Planned<E> {
   readonly span: SceneSpan
@@ -179,7 +198,9 @@ const plan = <E>(scenes: ReadonlyArray<Shot<E>>): Exit.Exit<Plan<E>, SequenceErr
   for (const entry of scenes) {
     const { name, durationInFrames, clips: entryClips = [], cues: moments, transition: entrance } = entry
     const decoded = decodeShot({
-      name, durationInFrames, clips: entryClips,
+      name,
+      durationInFrames,
+      clips: entryClips,
       ...(moments === undefined ? {} : { cues: moments }),
       ...(entrance === undefined ? {} : { transition: entrance }),
     })
@@ -189,17 +210,25 @@ const plan = <E>(scenes: ReadonlyArray<Shot<E>>): Exit.Exit<Plan<E>, SequenceErr
     names.add(shot.name)
     const previous = timeline.at(-1)
     const overlap = shot.transition?.durationInFrames ?? 0
-    if (shot.transition !== undefined && previous === undefined) return invalid(new NothingToTransitionFrom({ scene: shot.name }))
+    if (shot.transition !== undefined && previous === undefined)
+      return invalid(new NothingToTransitionFrom({ scene: shot.name }))
     if (previous !== undefined && (overlap > previous.durationInFrames || overlap > shot.durationInFrames)) {
       return invalid(new TransitionTooLong({ scene: shot.name, previous: previous.name, durationInFrames: overlap }))
     }
     const audioCues = shot.clips.map(({ startFrame, role, source }) => ({
       localFrame: startFrame ?? FrameIndex.make(0),
       ...(role === undefined ? {} : { role }),
-      source: source.kind === "file" ? String(source.path) : source.kind === "speech" ? `speech: ${source.text}` : "generated WAV",
+      source:
+        source.kind === "file"
+          ? String(source.path)
+          : source.kind === "speech"
+            ? `speech: ${source.text}`
+            : "generated WAV",
     }))
     const span: SceneSpan = Object.freeze({
-      name: shot.name, startFrame: FrameIndex.make(duration - overlap), durationInFrames: shot.durationInFrames,
+      name: shot.name,
+      startFrame: FrameIndex.make(duration - overlap),
+      durationInFrames: shot.durationInFrames,
       ...(audioCues.length === 0 ? {} : { audioCues: Object.freeze(audioCues) }),
       ...(shot.transition === undefined ? {} : { transition: shot.transition }),
     })
@@ -207,7 +236,11 @@ const plan = <E>(scenes: ReadonlyArray<Shot<E>>): Exit.Exit<Plan<E>, SequenceErr
       const start = clip.startFrame ?? 0
       const remaining = span.durationInFrames - start
       if (remaining <= 0) return invalid(new CueOutsideScene({ scene: span.name, frame: start }))
-      clips.push({ ...clip, startFrame: span.startFrame + start, durationInFrames: Math.min(remaining, clip.durationInFrames ?? remaining) })
+      clips.push({
+        ...clip,
+        startFrame: span.startFrame + start,
+        durationInFrames: Math.min(remaining, clip.durationInFrames ?? remaining),
+      })
     }
     for (const [cue, frame] of Object.entries(shot.cues ?? {})) {
       if (frame >= span.durationInFrames) return invalid(new CueOutsideScene({ scene: span.name, frame }))
@@ -222,14 +255,22 @@ const plan = <E>(scenes: ReadonlyArray<Shot<E>>): Exit.Exit<Plan<E>, SequenceErr
 }
 
 // The incoming shot draws over the outgoing one as `progress` goes from 0 to 1.
-const blend = (kind: Transition["kind"], progress: number, outgoing: Scene.Frame, incoming: Scene.Frame): Scene.Frame => {
+const blend = (
+  kind: Transition["kind"],
+  progress: number,
+  outgoing: Scene.Frame,
+  incoming: Scene.Frame,
+): Scene.Frame => {
   const { width, height } = outgoing
   const root = (() => {
     switch (kind) {
       case "fade":
         return Scene.group([outgoing.root, { kind: "group", opacity: progress, children: [incoming.root] }])
       case "wipe":
-        return Scene.group([outgoing.root, { kind: "group", clip: { x: 0, y: 0, width: width * progress, height }, children: [incoming.root] }])
+        return Scene.group([
+          outgoing.root,
+          { kind: "group", clip: { x: 0, y: 0, width: width * progress, height }, children: [incoming.root] },
+        ])
       case "slide":
         return Scene.group([
           { kind: "group", translate: { x: -width * progress, y: 0 }, children: [outgoing.root] },
@@ -237,8 +278,9 @@ const blend = (kind: Transition["kind"], progress: number, outgoing: Scene.Frame
         ])
       case "iris": {
         // A circle from the middle, as wide as the frame's diagonal at the end.
-        const radius = Math.max(0.01, Math.hypot(width, height) / 2 * progress)
-        const d = `M ${width / 2 - radius} ${height / 2} a ${radius} ${radius} 0 1 0 ${2 * radius} 0 ` +
+        const radius = Math.max(0.01, (Math.hypot(width, height) / 2) * progress)
+        const d =
+          `M ${width / 2 - radius} ${height / 2} a ${radius} ${radius} 0 1 0 ${2 * radius} 0 ` +
           `a ${radius} ${radius} 0 1 0 ${-2 * radius} 0 Z`
         return Scene.group([outgoing.root, { kind: "group", clip: { d }, children: [incoming.root] }])
       }
@@ -246,11 +288,12 @@ const blend = (kind: Transition["kind"], progress: number, outgoing: Scene.Frame
         // One cut from the bottom-left corner to the top-right, and the halves part across it, far
         // enough at the end to leave the frame.
         const diagonal = Math.hypot(width, height)
-        const away = progress * (width * height / diagonal) * 1.1
+        const away = progress * ((width * height) / diagonal) * 1.1
         const across = { x: (-height / diagonal) * away, y: (-width / diagonal) * away }
         const [left, bottom, right, top] = [-width * 0.1, height * 1.1, width * 1.1, -height * 0.1]
         const half = (d: string, sign: 1 | -1): Scene.Node => ({
-          kind: "group", translate: { x: across.x * sign, y: across.y * sign },
+          kind: "group",
+          translate: { x: across.x * sign, y: across.y * sign },
           children: [{ kind: "group", clip: { d }, children: [outgoing.root] }],
         })
         return Scene.group([
@@ -260,11 +303,15 @@ const blend = (kind: Transition["kind"], progress: number, outgoing: Scene.Frame
         ])
       }
       case "zoom":
-        return Scene.group([outgoing.root, {
-          kind: "group", opacity: progress,
-          transform: { scale: 1.12 - 0.12 * progress, origin: { x: width / 2, y: height / 2 } },
-          children: [incoming.root],
-        }])
+        return Scene.group([
+          outgoing.root,
+          {
+            kind: "group",
+            opacity: progress,
+            transform: { scale: 1.12 - 0.12 * progress, origin: { x: width / 2, y: height / 2 } },
+            children: [incoming.root],
+          },
+        ])
     }
   })()
   return Scene.frame({ width, height }, root)
@@ -275,7 +322,11 @@ const blend = (kind: Transition["kind"], progress: number, outgoing: Scene.Frame
  * zero and owns its audio cues; captioned cues can be burned in over the whole sequence.
  */
 export const make = <E, R = never>({
-  format, assets, scenes, audio, captions,
+  format,
+  assets,
+  scenes,
+  audio,
+  captions,
 }: {
   readonly format: Omit<Spec, "durationInFrames">
   readonly assets: Definition<E, R>["assets"]
@@ -286,8 +337,12 @@ export const make = <E, R = never>({
   const planned = plan(scenes)
   const valid = Exit.isSuccess(planned) ? planned.value : undefined
   // Only a sequence whose scenes declare cues or name clips waits for its audio to draw a frame.
-  const usesCues = valid !== undefined && (Object.keys(valid.cues).length > 0 || valid.clips.some((clip) => clip.id !== undefined))
-  const video: Spec = { ...format, durationInFrames: valid?.duration ?? scenes.reduce((total, shot) => total + shot.durationInFrames, 0) }
+  const usesCues =
+    valid !== undefined && (Object.keys(valid.cues).length > 0 || valid.clips.some((clip) => clip.id !== undefined))
+  const video: Spec = {
+    ...format,
+    durationInFrames: valid?.duration ?? scenes.reduce((total, shot) => total + shot.durationInFrames, 0),
+  }
   const master = Audio.resolve(audio)
   const drawCaption = captions?.draw
   return new Composition<SequenceError | SceneError<E | MissingCue> | Audio.AudioError | Speech.SpeechError, R>({
@@ -296,21 +351,31 @@ export const make = <E, R = never>({
     assets,
     scenes: valid?.timeline ?? [],
     ...(valid === undefined || Object.keys(valid.cues).length === 0 ? {} : { cues: valid.cues }),
-    ...(valid === undefined || (audio === undefined && valid.clips.length === 0) ? {} : {
-      audio: master.pipe(Effect.map((timeline): Audio.TimelineInput => ({
-        ...timeline,
-        clips: [...timeline?.clips ?? [], ...valid.clips],
-      }))),
-    }),
-    ...(captions === undefined ? {} : {
-      captions: {
-        ...captions.lingerFrames === undefined ? {} : { lingerFrames: captions.lingerFrames },
-        ...drawCaption === undefined ? {} : {
-          draw: (caption: Captions.Active, at: Captions.CaptionFrame) => drawCaption(caption, at).pipe(
-            Effect.mapError((cause) => new SceneError({ scene: "captions", frame: at.frame, cause }))),
-        },
-      },
-    }),
+    ...(valid === undefined || (audio === undefined && valid.clips.length === 0)
+      ? {}
+      : {
+          audio: master.pipe(
+            Effect.map((timeline): Audio.TimelineInput => ({
+              ...timeline,
+              clips: [...(timeline?.clips ?? []), ...valid.clips],
+            })),
+          ),
+        }),
+    ...(captions === undefined
+      ? {}
+      : {
+          captions: {
+            ...(captions.lingerFrames === undefined ? {} : { lingerFrames: captions.lingerFrames }),
+            ...(drawCaption === undefined
+              ? {}
+              : {
+                  draw: (caption: Captions.Active, at: Captions.CaptionFrame) =>
+                    drawCaption(caption, at).pipe(
+                      Effect.mapError((cause) => new SceneError({ scene: "captions", frame: at.frame, cause })),
+                    ),
+                }),
+          },
+        }),
     prepare: Effect.fnUntraced(function* (input) {
       const { shots } = yield* planned
       const { fonts } = yield* Assets.Assets
@@ -318,42 +383,64 @@ export const make = <E, R = never>({
         (shot.render === undefined ? shot.prepare(input) : Effect.succeed(shot.render)).pipe(
           Effect.map((render) => ({ span, transition, render })),
           Effect.mapError((cause) => new SceneError({ scene: span.name, cause })),
-        ))
+        ),
+      )
 
       // The sequence's cues in a shot's own frames.
-      const local = (all: Audio.Cues, span: SceneSpan): Audio.Cues => Object.fromEntries(
-        Object.entries(all).map(([name, cue]) => [name, { start: cue.start - span.startFrame, end: cue.end - span.startFrame }]))
-
-      const renderShot = (shot: typeof renderers[number], frame: FrameIndex) => Effect.gen(function* () {
-        const sheet = usesCues ? yield* Effect.serviceOption(CueSheet) : Option.none()
-        const cues = Option.isSome(sheet) ? local(yield* sheet.value.cues, shot.span) : {}
-        const cue = (name: string): Audio.Cue => {
-          const found = cues[name]
-          // A view takes its cues as props, synchronously: a name that isn't there stops the frame here.
-          if (found === undefined) throw new MissingCue({ name, known: Object.keys(cues) })
-          return found
-        }
-        // The shot's own failures, and a cue it asks for that isn't there, are the scene's; a cue sheet
-        // that can't be read fails as the audio does.
-        return yield* Effect.suspend(() =>
-          shot.render(FrameIndex.make(frame - shot.span.startFrame), { global: frame, scene: shot.span, video, fonts, cues, cue })).pipe(
-          Effect.catchDefect((defect) => defect instanceof MissingCue ? Effect.fail(defect) : Effect.die(defect)),
-          Effect.mapError((cause) => new SceneError({ scene: shot.span.name, frame, cause })),
+      const local = (all: Audio.Cues, span: SceneSpan): Audio.Cues =>
+        Object.fromEntries(
+          Object.entries(all).map(([name, cue]) => [
+            name,
+            { start: cue.start - span.startFrame, end: cue.end - span.startFrame },
+          ]),
         )
-      })
 
-      const sceneAt: SceneAt<SequenceError | SceneError<E | MissingCue> | Audio.AudioError | Speech.SpeechError> = Effect.fnUntraced(function* (frame: FrameIndex) {
-        const active = renderers.filter(({ span }) => frame >= span.startFrame && frame < span.startFrame + span.durationInFrames)
-        const [outgoing, incoming] = active
-        // The plan covers every frame of the sequence, and the composition rejects frames past its end.
-        if (outgoing === undefined) return yield* Effect.die(`No scene covers frame ${frame}`)
-        if (incoming === undefined || incoming.transition === undefined) return yield* renderShot(outgoing, frame)
-        const [from, to] = yield* Effect.all([renderShot(outgoing, frame), renderShot(incoming, frame)], { concurrency: 2 })
-        const progress = Easing.easeInOut((frame - incoming.span.startFrame + 1) / (incoming.transition.durationInFrames + 1))
-        const blended = blend(incoming.transition.kind, progress, from, to)
-        // Built only from checked frames and an eased progress in [0, 1].
-        return Decoded.has(from) && Decoded.has(to) ? Decoded.mark(blended) : blended
-      })
+      const renderShot = (shot: (typeof renderers)[number], frame: FrameIndex) =>
+        Effect.gen(function* () {
+          const sheet = usesCues ? yield* Effect.serviceOption(CueSheet) : Option.none()
+          const cues = Option.isSome(sheet) ? local(yield* sheet.value.cues, shot.span) : {}
+          const cue = (name: string): Audio.Cue => {
+            const found = cues[name]
+            // A view takes its cues as props, synchronously: a name that isn't there stops the frame here.
+            if (found === undefined) throw new MissingCue({ name, known: Object.keys(cues) })
+            return found
+          }
+          // The shot's own failures, and a cue it asks for that isn't there, are the scene's; a cue sheet
+          // that can't be read fails as the audio does.
+          return yield* Effect.suspend(() =>
+            shot.render(FrameIndex.make(frame - shot.span.startFrame), {
+              global: frame,
+              scene: shot.span,
+              video,
+              fonts,
+              cues,
+              cue,
+            }),
+          ).pipe(
+            Effect.catchDefect((defect) => (defect instanceof MissingCue ? Effect.fail(defect) : Effect.die(defect))),
+            Effect.mapError((cause) => new SceneError({ scene: shot.span.name, frame, cause })),
+          )
+        })
+
+      const sceneAt: SceneAt<SequenceError | SceneError<E | MissingCue> | Audio.AudioError | Speech.SpeechError> =
+        Effect.fnUntraced(function* (frame: FrameIndex) {
+          const active = renderers.filter(
+            ({ span }) => frame >= span.startFrame && frame < span.startFrame + span.durationInFrames,
+          )
+          const [outgoing, incoming] = active
+          // The plan covers every frame of the sequence, and the composition rejects frames past its end.
+          if (outgoing === undefined) return yield* Effect.die(`No scene covers frame ${frame}`)
+          if (incoming === undefined || incoming.transition === undefined) return yield* renderShot(outgoing, frame)
+          const [from, to] = yield* Effect.all([renderShot(outgoing, frame), renderShot(incoming, frame)], {
+            concurrency: 2,
+          })
+          const progress = Easing.easeInOut(
+            (frame - incoming.span.startFrame + 1) / (incoming.transition.durationInFrames + 1),
+          )
+          const blended = blend(incoming.transition.kind, progress, from, to)
+          // Built only from checked frames and an eased progress in [0, 1].
+          return Decoded.has(from) && Decoded.has(to) ? Decoded.mark(blended) : blended
+        })
       return sceneAt
     }),
   })
