@@ -405,6 +405,31 @@ describe("the CLI answers in JSON", () => {
   )
 
   it.effect(
+    "finds a plan's program from the film's folder, wherever the command runs",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem
+        const path = yield* Path.Path
+        const outside = yield* fs.makeTempDirectoryScoped()
+        const film = path.join(outside, "film")
+        yield* fs.makeDirectory(path.join(film, "assets"), { recursive: true })
+        yield* painter(film)
+        yield* fs.writeFileString(
+          path.join(film, "assets/pictures.json"),
+          JSON.stringify({
+            with: "./painter",
+            size: "100x100",
+            images: [{ prompt: "a kite", output: "assets/kite.png" }],
+          }),
+        )
+        const plan = yield* corte(outside, ["generate", "images", "film/assets/pictures.json", "--json"])
+        expect(plan).toMatchObject({ code: 0, answer: { ok: true, generated: 1 } })
+        expect(yield* fs.exists(path.join(film, "assets/kite.png"))).toBe(true)
+      }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
+    120_000,
+  )
+
+  it.effect(
     "never writes a sheet over the picture it shows",
     () =>
       Effect.gen(function* () {

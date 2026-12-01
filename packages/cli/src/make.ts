@@ -548,11 +548,15 @@ const generateImages = Command.make(
       if (input.choose.length > 0) {
         yield* fs.writeFileString(input.plan, `${JSON.stringify(yield* encodePlan(plan), null, 2)}\n`)
       }
-      const choice = Option.getOrElse(input.generator, () => plan.with ?? "auto")
+      const folder = yield* planFolder(input.plan)
+      // A program the plan names is a path from the film's folder, as the plan's other paths are;
+      // one named with --with is a path from here.
+      const named = plan.with ?? "auto"
+      const fromPlan = Generators.providers.some((provider) => provider === named) ? named : path.resolve(folder, named)
+      const choice = Option.getOrElse(input.generator, () => fromPlan)
       const chosen = Option.orElse(input.model, () => Option.fromNullishOr(plan.model))
       return yield* Effect.gen(function* () {
         const ask = yield* asker(input.shareReferences)
-        const folder = yield* planFolder(input.plan)
         const jobs = yield* jobsOf(plan, folder)
         yield* apart(jobs)
         const looks = yield* Effect.forEach(jobs, (job) => Generate.look(job.wish), { concurrency: 4 })
