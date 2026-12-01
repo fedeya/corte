@@ -1,5 +1,4 @@
-import { Animation } from "corte"
-import type { Video } from "corte"
+import { Animation, type Video } from "corte"
 import { frameBox, Vignette } from "./look.ts"
 import { beatAt, pulse, shots } from "./score.ts"
 import { Fractal } from "./shaders.ts"

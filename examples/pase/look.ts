@@ -1,8 +1,5 @@
-import type { Space } from "corte"
-import { Animation } from "corte"
-import type { Video } from "corte"
-import { coral, fox, forest, pointing, screen, stars, World } from "./model.ts"
-import type { Vec3 } from "./model.ts"
+import { Animation, type Space, type Video } from "corte"
+import { coral, fox, forest, pointing, screen, stars, type Vec3, World } from "./model.ts"
 
 // The drive-in at any moment: how dark it is, which lights are on, whether the projector runs
 // and the screen shows the film, who's in the audience, and the fireworks.
@@ -15,10 +12,9 @@ export const ease = (value: number) => {
   return t * t * (3 - 2 * t)
 }
 
-const channel = (color: string, at: number) => Number.parseInt(color.slice(at, at + 2), 16)
-
 /** A color between two, as hex. */
 export const blend = (from: string, to: string, share: number) => {
+  const channel = (color: string, at: number) => Number.parseInt(color.slice(at, at + 2), 16)
   const mixed = [1, 3, 5].map((at) => Math.round(lerp(channel(from, at), channel(to, at), clamp01(share))))
   return `#${mixed
     .map((value) => value.toString(16).padStart(2, "0"))

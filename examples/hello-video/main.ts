@@ -1,7 +1,6 @@
 import { BunRuntime, BunServices } from "@effect/platform-bun"
 import { Console, Effect, FileSystem, Path } from "effect"
-import { Assets, Resvg, VideoUI } from "corte"
-import type { Scene } from "corte"
+import { Assets, Resvg, type Scene, VideoUI } from "corte"
 import { Intro, IntroFrame, IntroMessage, prepareIntro, video } from "./Intro.ts"
 import { assets, title } from "./settings.ts"
 

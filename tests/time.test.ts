@@ -3,8 +3,7 @@ import { expect, it } from "@effect/vitest"
 import { expectTypeOf } from "vitest"
 import { Effect, Schema } from "effect"
 import { assets } from "../examples/hello-video/settings.ts"
-import { Assets, Captions, Composition, Replay, Sequence, Video, VideoUI } from "corte"
-import type { Scene } from "corte"
+import { Assets, Captions, Composition, Replay, type Scene, Sequence, Video, VideoUI } from "corte"
 
 /** What a voice that was never recorded fails with. */
 class NoSuchVoice extends Schema.TaggedError<NoSuchVoice>()("NoSuchVoice", { voice: Schema.String }) {}
@@ -150,19 +149,17 @@ it.effect("draws at a moment of its own, whatever the moment around it", () =>
   }).pipe(Effect.provide(BunServices.layer)),
 )
 
-/** A moment of ten frames, at `frame`. */
-const momentAt = (frame: number) => ({ frame, durationInFrames: 10, fps: 10, global: frame, cues: {} })
-
 it.effect("renders and mounts a component that reads the moment, at the moment it's given", () =>
   Effect.gen(function* () {
-    const once = yield* VideoUI.prerender(Clock, { label: "once" }, viewport, { moment: momentAt(4) })
+    const moment = (frame: number) => ({ frame, durationInFrames: 10, fps: 10, global: frame, cues: {} })
+    const once = yield* VideoUI.prerender(Clock, { label: "once" }, viewport, { moment: moment(4) })
     expect(texts(once.scene.root)).toEqual(["once 4/10"])
 
-    const live = yield* VideoUI.mount(Clock, { label: "live" }, viewport, { moment: momentAt(0) })
+    const live = yield* VideoUI.mount(Clock, { label: "live" }, viewport, { moment: moment(0) })
     expect(texts((yield* live.capture()).scene.root)).toEqual(["live 0/10"])
-    expect(texts((yield* live.capture({ moment: momentAt(7) })).scene.root)).toEqual(["live 7/10"])
+    expect(texts((yield* live.capture({ moment: moment(7) })).scene.root)).toEqual(["live 7/10"])
     // The same moment again draws the same frame.
-    expect(texts((yield* live.capture({ moment: momentAt(7) })).scene.root)).toEqual(["live 7/10"])
+    expect(texts((yield* live.capture({ moment: moment(7) })).scene.root)).toEqual(["live 7/10"])
     expect(texts((yield* live.capture({ props: { label: "edited" } })).scene.root)).toEqual(["edited 7/10"])
 
     const { fonts } = yield* Assets.load(assets, { fps: 10, width: 40 })
@@ -171,7 +168,7 @@ it.effect("renders and mounts a component that reads the moment, at the moment i
       reads: { fonts: Video.Fonts },
       view: (h) => Line(h, `${Math.round(Video.textWidth(h.reads.fonts, "corte", 10))}`),
     })
-    const measured = yield* VideoUI.prerender(Measured, {}, viewport, { moment: momentAt(0), fonts })
+    const measured = yield* VideoUI.prerender(Measured, {}, viewport, { moment: moment(0), fonts })
     expect(Number(texts(measured.scene.root)[0])).toBeGreaterThan(0)
   }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
 )

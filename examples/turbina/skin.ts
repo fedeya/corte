@@ -1,5 +1,4 @@
-import { Animation, Scene } from "corte"
-import type { Video } from "corte"
+import { Animation, Scene, type Video } from "corte"
 
 // Spot's skin, drawn every frame as a texture of its own: her picture, and what the trip does to
 // it. Her spots turn into the missing texture, her eyes into spirals, her hide into a rainbow.

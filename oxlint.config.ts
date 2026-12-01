@@ -1,10 +1,73 @@
 import cloudflare from "@cloudflare/oxlint-config"
-import { strict as effect } from "@effect/tsgo/oxlint-presets"
-import { defineConfig } from "oxlint"
+import { strict as effectLanguageService } from "@effect/tsgo/oxlint-presets"
+import { defineConfig, type DummyRuleMap } from "oxlint"
 
-// Cloudflare's preset, on top of nkzw's, for type safety and promise handling, and Effect's own
-// rules from @effect/tsgo, both as errors. Run with `bun run lint`, which starts Oxlint through
-// `effect-tsgo` so the Effect rules and the type-aware ones run on the Effect-patched tsrs.
+// Three layers, each over the one before, all as errors. Run with `bun run lint`, which starts
+// Oxlint through `effect-tsgo` so the language service's rules and the type-aware ones run on the
+// Effect-patched tsrs.
+//
+// 1. Cloudflare's preset, on nkzw's: type-aware rules against unsafe types and floating promises,
+//    and Effect's language service, through @effect/tsgo's strict preset.
+// 2. Effect's own settings, as Effect and Effect UI lint themselves (effect-smol's
+//    packages/tools/oxc/oxlintrc.json): the rules it tunes, and the ones it turns off because they
+//    fight how Effect code is written. Not its categories, which start its config from nothing where
+//    this one starts from Cloudflare's, nor its own rules, @effect/oxc, which aren't published.
+// 3. This repo's: the type-safety rules Effect turns off that corte keeps, and where a rule can't
+//    read corte.
+
+/** Effect's rules, as effect-smol writes them, without its unpublished `effect/*` ones. */
+const effectRules = {
+  // Import rules
+  "typescript/consistent-type-imports": ["error", { fixStyle: "inline-type-imports" }],
+  "typescript/no-import-type-side-effects": "error",
+  "import/no-duplicates": "error",
+  "import/no-self-import": "error",
+  "import/no-empty-named-blocks": "error",
+  // TypeScript cleanup
+  "typescript/no-unnecessary-type-assertion": "error",
+  "typescript/no-unnecessary-type-constraint": "error",
+  "typescript/no-useless-empty-export": "error",
+  // Code quality
+  "eslint/no-console": "error",
+  "eslint/no-var": "error",
+  "eslint/no-useless-constructor": "error",
+  "unicorn/no-abusive-eslint-disable": "error",
+  "eslint/no-unneeded-ternary": "error",
+  "eslint/no-useless-concat": "error",
+  "oxc/misrefactored-assign-op": "error",
+  // Unicorn
+  "unicorn/prefer-array-flat-map": "error",
+  "unicorn/no-accessor-recursion": "error",
+  "oxc/no-map-spread": "off",
+  "eslint/object-shorthand": "off",
+  "eslint/no-shadow": "off",
+  "eslint/no-unused-vars": "off",
+  "eslint/require-yield": "off",
+  "eslint/no-fallthrough": "off",
+  "eslint/no-await-in-loop": "off",
+  "unicorn/no-new-array": "off",
+  "unicorn/consistent-function-scoping": "off",
+  "unicorn/no-array-sort": "off",
+  "unicorn/no-array-reverse": "off",
+  "unicorn/require-post-message-target-origin": "off",
+  "unicorn/prefer-add-event-listener": "off",
+  "unicorn/prefer-set-has": "off",
+  "typescript/no-explicit-any": "off",
+  "typescript/no-empty-interface": "off",
+  "typescript/ban-ts-comment": "off",
+  "typescript/no-namespace": "off",
+  "typescript/no-non-null-assertion": "off",
+  "typescript/no-dynamic-delete": "off",
+  "typescript/no-invalid-void-type": "off",
+  "typescript/no-unsafe-function-type": "off",
+  "typescript/unified-signatures": "off",
+  "typescript/no-empty-object-type": "off",
+  "typescript/no-confusing-non-null-assertion": "off",
+  "typescript/array-type": ["error", { default: "generic", readonly: "generic" }],
+  "typescript/no-unused-vars": ["error", { argsIgnorePattern: "^_", varsIgnorePattern: "^_" }],
+  // Effect writes `import { type A, b }`; it doesn't make type specifiers stand apart.
+  "import/consistent-type-specifier-style": "off",
+} satisfies DummyRuleMap
 
 // @effect/vitest registers tests as `it.effect(...)`, `it.live(...)` and their modifiers. Test
 // rules only know plain `it` and `test`, so list every form that takes a test body.
@@ -15,7 +78,7 @@ const testBlocks = [
 ]
 
 export default defineConfig({
-  extends: [cloudflare, effect],
+  extends: [cloudflare, effectLanguageService],
   env: cloudflare.env,
   options: { typeAware: true },
   ignorePatterns: [
@@ -29,6 +92,14 @@ export default defineConfig({
     "packages/space-native/target/**",
   ],
   rules: {
+    ...effectRules,
+    // Effect turns these off for its own internals; corte keeps them, as an agent's most common
+    // shortcuts past the type checker. Where one has to give, a comment on the line says why.
+    "typescript/no-explicit-any": "error",
+    "typescript/no-non-null-assertion": "error",
+    "typescript/ban-ts-comment": "error",
+    "typescript/no-unsafe-function-type": "error",
+    "typescript/no-empty-object-type": "error",
     // Every public module of corte is a namespace (`corte/Scene`, `Scene.rect`), as in Effect, and
     // modules are imported whole where they're composed: `import * as Scene from "./scene.ts"`.
     "import/no-namespace": "off",
@@ -43,6 +114,11 @@ export default defineConfig({
     "vitest/expect-expect": "off",
   },
   overrides: [
+    {
+      // As Effect: tests, examples, benchmarks and scripts may log.
+      files: ["tests/**", "examples/**", "benchmarks/**", "scripts/**", "skills/**"],
+      rules: { "eslint/no-console": "off" },
+    },
     {
       // The rule doesn't read types, so it takes a pixel source's Drawer.fill(canvas, params) for
       // Array#fill with a shared object; these files call only that fill.

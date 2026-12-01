@@ -1,6 +1,5 @@
 import { Animation, Video } from "corte"
-import { center, clamp01, color, font, full, lerp, safe, size } from "./look.ts"
-import type { Part } from "./look.ts"
+import { center, clamp01, color, font, full, lerp, type Part, safe, size } from "./look.ts"
 import { pulse } from "./timeline.ts"
 
 // The shots, as placeholders that show the mechanics, not a look: frame 0 that is a thumbnail,

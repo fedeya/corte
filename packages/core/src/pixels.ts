@@ -1,5 +1,4 @@
-import { Effect, Schema, SchemaAST } from "effect"
-import type { FileSystem, Path } from "effect"
+import { Effect, type FileSystem, type Path, Schema, SchemaAST } from "effect"
 import type { ChildProcessSpawner } from "effect/process"
 import * as Css from "./internal/color.ts"
 import { Gpu } from "./internal/gpu.ts"

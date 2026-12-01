@@ -1,5 +1,4 @@
-import { Router } from "@effect/ui"
-import type { Renderer } from "@effect/ui"
+import { type Renderer, Router } from "@effect/ui"
 import { BrowserRouter, HtmlHydrate } from "@effect/ui/html"
 import { Effect, Layer } from "effect"
 import { App } from "./App.ts"

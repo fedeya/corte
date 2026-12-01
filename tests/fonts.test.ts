@@ -16,7 +16,6 @@ const line = (family?: string) =>
       ),
     ]),
   )
-const load = (options: Assets.Options) => Effect.flip(Assets.load(options, { fps: 30, width: 320 }))
 
 it.effect("sets text in an extra font and rejects undeclared ones", () =>
   Effect.gen(function* () {
@@ -58,6 +57,7 @@ it.effect("names fonts by any key: the SVG names the face the file holds", () =>
 
 it.effect("needs a default among several fonts and checks image ids and formats", () =>
   Effect.gen(function* () {
+    const load = (options: Assets.Options) => Effect.flip(Assets.load(options, { fps: 30, width: 320 }))
     const several = yield* load({ fonts: { Inter: inter, [mono.family]: mono.path } })
     expect(several.message).toBe('Name the defaultFont among "Inter", "JetBrains Mono"')
     const unknown = yield* load({ fonts: { Inter: inter }, defaultFont: "Helvetica" })

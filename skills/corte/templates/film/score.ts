@@ -1,5 +1,4 @@
-import { beatFrames, fps, shots, total } from "./timeline.ts"
-import type { ShotName } from "./timeline.ts"
+import { beatFrames, fps, type ShotName, shots, total } from "./timeline.ts"
 
 // The score, built the way references/score.md says: a motif first, instruments as functions of
 // time, an arrangement table that says what plays in each shot and how the motif is set there,

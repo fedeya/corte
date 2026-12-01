@@ -49,20 +49,6 @@ const embedded = (svg: string) =>
   })
 
 const lit = (pixels: Uint8Array) => pixels.some((value, index) => index % 4 === 0 && value > 128)
-const square = (fill: string) => Scene.rect({ x: 0, y: 0, width: 20, height: 20, fill })
-const row = (middle: Scene.Node) =>
-  Scene.frame(
-    viewport,
-    Scene.group([
-      black,
-      {
-        kind: "group",
-        translate: { x: 10, y: 30 },
-        stack: { direction: "row", gap: 10 },
-        children: [square("#FF0000"), middle, square("#0000FF")],
-      },
-    ]),
-  )
 
 it.effect(
   "draws a layer with fewer pixels, scaled back up as squares or smoothly, and leaves the rest of the frame sharp",
@@ -166,6 +152,20 @@ it.effect(
       expect(blocky(finer.pixels, 4)).toBe(true)
       expect(embedded(finer.svg)).toEqual([[30, 20]])
 
+      const square = (fill: string) => Scene.rect({ x: 0, y: 0, width: 20, height: 20, fill })
+      const row = (middle: Scene.Node) =>
+        Scene.frame(
+          viewport,
+          Scene.group([
+            black,
+            {
+              kind: "group",
+              translate: { x: 10, y: 30 },
+              stack: { direction: "row", gap: 10 },
+              children: [square("#FF0000"), middle, square("#0000FF")],
+            },
+          ]),
+        )
       const plain = yield* canvas.rgba(row(Scene.group([square(white)])))
       const layered = yield* canvas.rgba(row(layer({}, [square(white)])))
       expect(difference(plain, layered)).toBeLessThanOrEqual(2)

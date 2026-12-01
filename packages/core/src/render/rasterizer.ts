@@ -1,5 +1,4 @@
-import { Context, Schema } from "effect"
-import type { Effect, Scope } from "effect"
+import { Context, type Effect, Schema, type Scope } from "effect"
 import type * as Scene from "../scene.ts"
 import type { SourceFailed } from "../pixels.ts"
 import type { Loaded, VideoError } from "./assets.ts"

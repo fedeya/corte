@@ -162,13 +162,16 @@ export const chop = (options: Options = {}): Clip =>
     options,
   )
 
-const bell = (late: number) =>
-  late <= 0 ? 0 : (sine(2093 * late) + 0.7 * sine(2637 * late) + 0.5 * sine(3136 * late)) * 0.13 * Math.exp(-5 * late)
-
 /** A cash register: the drawer's clunk, and its bell, twice. */
 export const kaching = (options: Options = {}): Clip =>
   clip(
-    synthesize(1, (age, noise) => noise() * 0.4 * Math.exp(-80 * age) + bell(age - 0.02) + bell(age - 0.14)),
+    synthesize(1, (age, noise) => {
+      const bell = (late: number) =>
+        late <= 0
+          ? 0
+          : (sine(2093 * late) + 0.7 * sine(2637 * late) + 0.5 * sine(3136 * late)) * 0.13 * Math.exp(-5 * late)
+      return noise() * 0.4 * Math.exp(-80 * age) + bell(age - 0.02) + bell(age - 0.14)
+    }),
     options,
   )
 

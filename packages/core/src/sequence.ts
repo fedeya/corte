@@ -3,8 +3,17 @@ import { Easing } from "./animation.ts"
 import * as Audio from "./audio.ts"
 import type * as Captions from "./captions.ts"
 import type * as Speech from "./speech/speech.ts"
-import { Composition, CueSheet, FrameIndex, Spec, Transition } from "./composition.ts"
-import type { Definition, SceneAt, SceneSpan, Services } from "./composition.ts"
+import {
+  Composition,
+  CueSheet,
+  type Definition,
+  FrameIndex,
+  type SceneAt,
+  type SceneSpan,
+  type Services,
+  Spec,
+  Transition,
+} from "./composition.ts"
 import * as Decoded from "./internal/decoded.ts"
 import * as Assets from "./render/assets.ts"
 import * as Scene from "./scene.ts"
@@ -309,15 +318,6 @@ const blend = (
   return Scene.frame({ width, height }, root)
 }
 
-/** The sequence's cues in a shot's own frames. */
-const local = (all: Audio.Cues, span: SceneSpan): Audio.Cues =>
-  Object.fromEntries(
-    Object.entries(all).map(([name, cue]) => [
-      name,
-      { start: cue.start - span.startFrame, end: cue.end - span.startFrame },
-    ]),
-  )
-
 /**
  * Shots back to back, or overlapped by their transitions. Each shot renders from its own frame
  * zero and owns its audio cues; captioned cues can be burned in over the whole sequence.
@@ -386,6 +386,15 @@ export const make = <E, R = never>({
           Effect.mapError((cause) => new SceneError({ scene: span.name, cause })),
         ),
       )
+
+      // The sequence's cues in a shot's own frames.
+      const local = (all: Audio.Cues, span: SceneSpan): Audio.Cues =>
+        Object.fromEntries(
+          Object.entries(all).map(([name, cue]) => [
+            name,
+            { start: cue.start - span.startFrame, end: cue.end - span.startFrame },
+          ]),
+        )
 
       const renderShot = (shot: (typeof renderers)[number], frame: FrameIndex) =>
         Effect.gen(function* () {

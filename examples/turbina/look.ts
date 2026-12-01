@@ -1,7 +1,6 @@
 import type { Space, Video } from "corte"
 import { Pampa } from "./world.ts"
-import { Viaje } from "./shaders.ts"
-import type { Trip } from "./shaders.ts"
+import { Viaje, type Trip } from "./shaders.ts"
 import { height, width } from "./score.ts"
 
 // What every shot shares: colors, the frame's box, the pampa drawn with its painted textures,
@@ -14,10 +13,9 @@ const hex = (value: number) =>
     .toString(16)
     .padStart(2, "0")
 
-const channel = (color: string, index: number) => Number.parseInt(color.slice(1 + index * 2, 3 + index * 2), 16)
-
 /** Between two `#rrggbb` colors, `t` of the way. */
 export const mix = (a: string, b: string, t: number): string => {
+  const channel = (color: string, index: number) => Number.parseInt(color.slice(1 + index * 2, 3 + index * 2), 16)
   const s = Math.max(0, Math.min(1, t))
   return `#${[0, 1, 2].map((index) => hex(channel(a, index) * (1 - s) + channel(b, index) * s)).join("")}`
 }

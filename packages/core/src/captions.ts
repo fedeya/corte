@@ -161,10 +161,9 @@ export const box =
     return Effect.succeed(Scene.frame(at.video, Scene.group([named])))
   }
 
-const pad = (value: number, digits = 2) => String(value).padStart(digits, "0")
-
 const clock = (frame: number, fps: number, separator: "," | ".") => {
   const milliseconds = Math.round((frame / fps) * 1000)
+  const pad = (value: number, digits = 2) => String(value).padStart(digits, "0")
   return (
     `${pad(Math.floor(milliseconds / 3_600_000))}:${pad(Math.floor(milliseconds / 60_000) % 60)}:` +
     `${pad(Math.floor(milliseconds / 1000) % 60)}${separator}${pad(milliseconds % 1000, 3)}`

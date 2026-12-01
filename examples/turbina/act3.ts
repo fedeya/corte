@@ -1,12 +1,9 @@
-import { Animation } from "corte"
-import type { Space, Video } from "corte"
+import { Animation, type Space, type Video } from "corte"
 import { landscape, missing } from "./act1.ts"
 import { cream, frameBox, ink, magenta, PampaView, Vignette } from "./look.ts"
 import { beatAt, pulse, shots, titleAt } from "./score.ts"
-import { Skin } from "./skin.ts"
-import type { Eyes } from "./skin.ts"
-import { air, cow, dusk, heading } from "./world.ts"
-import type { Entry, Vec3 } from "./world.ts"
+import { Skin, type Eyes } from "./skin.ts"
+import { air, cow, dusk, type Entry, heading, type Vec3 } from "./world.ts"
 
 // Act three: the comedown. Dusk, the same spot, the same cow. A fox comes to ask. And then the
 // fox finds something in the grass.

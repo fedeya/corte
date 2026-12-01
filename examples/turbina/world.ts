@@ -25,20 +25,17 @@ const texture = (
   return { width, height, rgba, sampling }
 }
 
-const smooth = (t: number) => t * t * (3 - 2 * t)
-
 /** Value noise that wraps every `period` cells, so the texture it paints tiles. */
-const tiling = (seed: number, period: number) => {
+const tiling = (seed: number, period: number) => (x: number, y: number) => {
+  const [ix, iy] = [Math.floor(x), Math.floor(y)]
+  const [fx, fy] = [x - ix, y - iy]
   const at = (cx: number, cy: number) =>
     Animation.random(seed, ((cx % period) + period) % period, ((cy % period) + period) % period)
-  return (x: number, y: number) => {
-    const [ix, iy] = [Math.floor(x), Math.floor(y)]
-    const [fx, fy] = [x - ix, y - iy]
-    const [sx, sy] = [smooth(fx), smooth(fy)]
-    const top = at(ix, iy) * (1 - sx) + at(ix + 1, iy) * sx
-    const bottom = at(ix, iy + 1) * (1 - sx) + at(ix + 1, iy + 1) * sx
-    return top * (1 - sy) + bottom * sy
-  }
+  const smooth = (t: number) => t * t * (3 - 2 * t)
+  const [sx, sy] = [smooth(fx), smooth(fy)]
+  const top = at(ix, iy) * (1 - sx) + at(ix + 1, iy) * sx
+  const bottom = at(ix, iy + 1) * (1 - sx) + at(ix + 1, iy + 1) * sx
+  return top * (1 - sy) + bottom * sy
 }
 
 const clamp = (value: number) => Math.max(0, Math.min(255, Math.round(value)))

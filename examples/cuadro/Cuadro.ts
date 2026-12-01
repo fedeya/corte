@@ -1,5 +1,4 @@
-import type { Scene } from "corte"
-import { Captions, Sequence, Video, VideoUI } from "corte"
+import { Captions, type Scene, Sequence, Video, VideoUI } from "corte"
 import { Effect, Schema } from "effect"
 import { Demo, PixelEra, Triangles } from "./digital.ts"
 import { Corte, Now } from "./finale.ts"
@@ -9,8 +8,7 @@ import { Color, Talkie, Tv } from "./talkies.ts"
 import { score } from "./score.ts"
 import { clips } from "./script.ts"
 import { Burn, Stage, Snow, Tunnel } from "./sources.ts"
-import { eraAt, eras, fps, height, lengthOf, startOf, width } from "./timeline.ts"
-import type { Era } from "./timeline.ts"
+import { type Era, eraAt, eras, fps, height, lengthOf, startOf, width } from "./timeline.ts"
 
 // Cuadro: a brief history of the moving picture, from Muybridge's horse to this file. In
 // Spanish a "cuadro" is a frame of film, and a painting.

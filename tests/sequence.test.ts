@@ -5,8 +5,7 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { assets } from "../examples/hello-video/settings.ts"
 import { stereoPcm16 } from "../examples/launch/wav.ts"
 import { keyframes } from "corte/Animation"
-import type { FrameIndex } from "corte/Composition"
-import { findScene, prepare } from "corte/Composition"
+import { findScene, type FrameIndex, prepare } from "corte/Composition"
 import { Audio, Movie, Resvg, Scene, Sequence } from "corte"
 
 /** What a scene the preview never reaches fails with, if it's ever drawn. */

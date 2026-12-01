@@ -1,5 +1,4 @@
-import { Context, Effect, FileSystem, Layer, Path, Schema } from "effect"
-import type { Scope } from "effect"
+import { Context, Effect, FileSystem, Layer, Path, Schema, type Scope } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import * as Pixels from "../pixels.ts"
 import { AssetId } from "../scene.ts"

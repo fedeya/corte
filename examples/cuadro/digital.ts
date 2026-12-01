@@ -1,7 +1,5 @@
-import type { Video } from "corte"
-import { Animation, Scene, Space } from "corte"
-import { clamp01, cueOr, full, lerp, Stamp, Vignette } from "./look.ts"
-import type { Part } from "./look.ts"
+import { Animation, Scene, Space, type Video } from "corte"
+import { clamp01, cueOr, full, lerp, type Part, Stamp, Vignette } from "./look.ts"
 import { Stage, Tunnel } from "./sources.ts"
 import { beat, height, width } from "./timeline.ts"
 

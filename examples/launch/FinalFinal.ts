@@ -2,8 +2,7 @@ import { Schema } from "effect"
 import { Easing, graphemes, keyframesUnsafe } from "corte/Animation"
 import { FrameIndex } from "corte/Composition"
 import { Captions, Sequence, Video, VideoUI } from "corte"
-import { AssetId } from "corte/Scene"
-import type { TextBox } from "corte/Scene"
+import { AssetId, type TextBox } from "corte/Scene"
 import { inter } from "../hello-video/settings.ts"
 import { soundtrack, voiceClip } from "./audio.ts"
 import { wav } from "./final-final-score.ts"
@@ -41,8 +40,6 @@ const clamp = (value: number) => Math.max(0, Math.min(1, value))
 const ease = (value: number) => Easing.easeOut(clamp(value))
 const back = (value: number) => Easing.backOut(clamp(value))
 const mix = (from: number, to: number, progress: number) => from + (to - from) * progress
-/** The baseline of the editor's line `index`. */
-const lineY = (index: number) => 272 + index * 52
 const wrap = (value: number, span: number) => ((value % span) + span) % span
 const pad = (value: number, digits: number) => String(Math.max(0, Math.round(value))).padStart(digits, "0")
 const typed = (line: string, from: number, to: number, frame: number) =>
@@ -298,6 +295,7 @@ const FinalFinal = Video.view({
       const caretLine = activeLine === -1 && !stinger && !editing ? lines.length - 1 : activeLine
       const caretOn = Math.floor(at / 8) % 2 === 0 || (count < briefLength && !stinger)
       const codeSize = 30
+      const lineY = (index: number) => 272 + index * 52
       const caretColumn = graphemes(visible[caretLine] ?? "").length
 
       const cardAge = stinger ? 99 : at - typedAt(cardTyped)

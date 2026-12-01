@@ -1,12 +1,10 @@
 import { Captions, Sequence, Video, VideoUI } from "corte"
 import { Effect } from "effect"
-import { color, font } from "./look.ts"
-import type { Ctx, Part } from "./look.ts"
+import { color, type Ctx, font, type Part } from "./look.ts"
 import { score } from "./score.ts"
 import { clips, moments } from "./script.ts"
 import { Button, Hook, Landing, Turn } from "./shots.ts"
-import { fps, height, lengthOf, shots, startOf, width } from "./timeline.ts"
-import type { ShotName } from "./timeline.ts"
+import { fps, height, lengthOf, shots, type ShotName, startOf, width } from "./timeline.ts"
 
 // The film: its assets, its shots in the order timeline.ts gives them, the voices, sounds and
 // moments of script.ts on each shot, the score under all of it, and the captions over it.

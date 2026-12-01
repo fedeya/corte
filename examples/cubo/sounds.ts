@@ -1,6 +1,5 @@
 import { Animation, Sound } from "corte"
-import { startOf } from "./timeline.ts"
-import type { PartName } from "./timeline.ts"
+import { type PartName, startOf } from "./timeline.ts"
 
 // What everything sounds like besides the score: keys typed and Enter struck, bubbles that open
 // and swallow the frame, parts that pop on, a dash, a power cut, a tear, confetti.

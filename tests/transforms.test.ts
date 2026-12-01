@@ -25,13 +25,6 @@ const difference = (a: Uint8Array, b: Uint8Array) => {
   }
   return largest
 }
-const radians = (angle: number) => (angle * Math.PI) / 180
-const root = (transform: unknown) => ({
-  version: 1,
-  width: 8,
-  height: 8,
-  root: { kind: "group", transform, children: [] },
-})
 
 it.effect("stretches a group across and down on their own, and slants it", () =>
   Effect.gen(function* () {
@@ -63,6 +56,7 @@ it.effect("draws a matrix as the parts it's made of, around the same origin", ()
     const content = [square(20, 50, 30), Scene.ellipse({ cx: 60, cy: 40, rx: 6, ry: 6, fill: "#FF0000" })]
     // Scaled, slanted, then turned, around (60, 40).
     const parts = transformed({ scaleX: 1.5, scaleY: 0.8, skewX: 20, rotation: 30, origin: { x: 60, y: 40 } }, content)
+    const radians = (angle: number) => (angle * Math.PI) / 180
     const [cos, sin, tan] = [Math.cos(radians(30)), Math.sin(radians(30)), Math.tan(radians(20))]
     // R · K · S, then moved so (60, 40) stays put.
     const [a, b, c, d] = [cos * 1.5, sin * 1.5, (cos * tan - sin) * 0.8, (sin * tan + cos) * 0.8]
@@ -124,6 +118,12 @@ it.effect("stretches a layer's pixels with the transforms on it", () =>
 
 it.effect("clamps a slant short of a right angle, and refuses a transform that is both parts and a matrix", () =>
   Effect.gen(function* () {
+    const root = (transform: unknown) => ({
+      version: 1,
+      width: 8,
+      height: 8,
+      root: { kind: "group", transform, children: [] },
+    })
     const steep = yield* Scene.decode(root({ skewX: 120, skewY: -95 }))
     expect(steep.root.transform).toEqual({ skewX: 89, skewY: -89 })
     const both = yield* Effect.flip(Scene.decode(root({ scale: 2, matrix: [1, 0, 0, 1, 0, 0] })))

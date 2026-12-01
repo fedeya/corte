@@ -1,6 +1,5 @@
 import { Schema } from "effect"
-import { Animation, Audio, Captions, Pixels, Sequence, Space, Speech, Video, VideoUI } from "corte"
-import type { Scene } from "corte"
+import { Animation, Audio, Captions, Pixels, type Scene, Sequence, Space, Speech, Video, VideoUI } from "corte"
 
 /** The moments a bit keeps time with, in its scene's frames, by name. */
 type Moments = (name: string) => Audio.Cue
@@ -12,8 +11,19 @@ import { AssetId } from "corte/Scene"
 import { inter } from "../hello-video/settings.ts"
 import { letters } from "./assets/logo3d/letters.ts"
 import { soundtrack } from "./cuts-score.ts"
-import { finale, fps, intro, segments, storm, stormCuts, video } from "./cuts-timeline.ts"
-import type { Cut, Feature, Line, Speaker } from "./cuts-timeline.ts"
+import {
+  type Cut,
+  type Feature,
+  finale,
+  fps,
+  intro,
+  type Line,
+  segments,
+  type Speaker,
+  storm,
+  stormCuts,
+  video,
+} from "./cuts-timeline.ts"
 
 // Every Cut: the feature reel. Each feature gets its moment and is cut off, every time by a
 // different kind of cut, since in Spanish "corte" is all of them. A capybara directs.
@@ -254,12 +264,12 @@ interface BallPlace {
   readonly y: number
 }
 
-const place = (frame: number, lift = 0): BallPlace => ({
-  frame,
-  x: 280 + 26 * frame,
-  y: 560 - 34 * Math.abs(Math.sin(frame * 0.32)) - lift,
-})
 const ballAt = (at: number, leap: ReturnType<typeof leapOf>): BallPlace => {
+  const place = (frame: number, lift = 0): BallPlace => ({
+    frame,
+    x: 280 + 26 * frame,
+    y: 560 - 34 * Math.abs(Math.sin(frame * 0.32)) - lift,
+  })
   if (at < 50) return place(at)
   if (at < 56) return place(mix(50, 42, ease((at - 50) / 6)))
   if (at < 64) return place(42)
@@ -276,14 +286,13 @@ const ballAt = (at: number, leap: ReturnType<typeof leapOf>): BallPlace => {
   return place(0)
 }
 
-const tick = (frame: number) => 160 + frame * (1600 / 60)
-
 const Frames = (h: Video.H, at: number, cue: Moments) => {
   // The playhead throws the ball back just before it says "Not again!".
   const leap = leapOf(cue("not-again").start - 4)
   const ball = ballAt(at, leap)
   const dragged = (at >= 50 && at < 56) || (at >= 84 && at < 90)
   const slammed = at >= leap.slam
+  const tick = (frame: number) => 160 + frame * (1600 / 60)
   const playhead = Math.min(60, slammed ? 0 : ball.frame)
   const renders = at < 56 ? 1 : at < 90 ? 2 : 3
   const bonk = slammed ? bump((at - leap.slam) / 12) : 0
@@ -1413,8 +1422,6 @@ const between = (from: string, to: string, amount: number) =>
     )
     .join("")}`
 
-const spreadAt = (puff: number, swell: number) => 1 + 0.18 * puff + 0.5 * swell
-
 const ThreeD = (h: Video.H, at: number, cue: Moments) => {
   const first = cue("pop-1").end
   const second = cue("pop-2").end
@@ -1426,6 +1433,7 @@ const ThreeD = (h: Video.H, at: number, cue: Moments) => {
   // It spins in from below, and sways; swelling, it shakes the camera.
   const turn = -540 * (1 - ease(at / 36)) + 10 * Animation.noise(at / 45, 3)
   const shake = whole ? 0.08 * swelling * Animation.noise(at * 0.9, 4) : 0
+  const spreadAt = (puff: number, swell: number) => 1 + 0.18 * puff + 0.5 * swell
   const spread = spreadAt(puffed, swelling)
   const depth = 1 + 2.5 * puffed + 6 * swelling
   const camera: Space.Camera = {

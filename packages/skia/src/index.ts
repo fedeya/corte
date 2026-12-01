@@ -1,7 +1,6 @@
 import { Effect, Layer, Path, Predicate, Schema } from "effect"
 import type * as Assets from "@corte/core/Assets"
-import { RasterError, Rasterizer } from "@corte/core/Rasterizer"
-import type { Canvas, DrawError } from "@corte/core/Rasterizer"
+import { type Canvas, type DrawError, RasterError, Rasterizer } from "@corte/core/Rasterizer"
 import type * as Scene from "@corte/core/Scene"
 import * as Svg from "@corte/core/Svg"
 

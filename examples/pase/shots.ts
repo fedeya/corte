@@ -2,13 +2,28 @@ import { Animation, Space, Video } from "corte"
 import { Fractal, March } from "../cubo/crowd.ts"
 import { Aerial, End as cuboEnd, Party } from "../cubo/finale.ts"
 import type { Ctx, Part as CuboPart } from "../cubo/look.ts"
-import { fps as cuboFps, lengthOf as cuboLengthOf, partAt as cuboPartAt } from "../cubo/timeline.ts"
-import type { PartName as CuboPartName } from "../cubo/timeline.ts"
+import {
+  fps as cuboFps,
+  lengthOf as cuboLengthOf,
+  partAt as cuboPartAt,
+  type PartName as CuboPartName,
+} from "../cubo/timeline.ts"
 import { v10, v11, v7, v8, v9 } from "../cubo/versions.ts"
-import { bulbCount, clamp01, drivein, ease, full, lerp, neon, seated, seats, tints, WorldView } from "./look.ts"
-import type { Moment } from "./look.ts"
-import { coral, cream, fox, lime, screen } from "./model.ts"
-import type { Vec3 } from "./model.ts"
+import {
+  bulbCount,
+  clamp01,
+  drivein,
+  ease,
+  full,
+  lerp,
+  type Moment,
+  neon,
+  seated,
+  seats,
+  tints,
+  WorldView,
+} from "./look.ts"
+import { coral, cream, fox, lime, screen, type Vec3 } from "./model.ts"
 import { reelAt } from "./program.ts"
 import { height, startOf, width } from "./timeline.ts"
 

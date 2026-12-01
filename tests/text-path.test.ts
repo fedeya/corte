@@ -13,8 +13,6 @@ const frame = (...nodes: ReadonlyArray<Scene.Node>) => Scene.frame(viewport, Sce
 const arch = "M 0 0 Q 200 -150 400 0"
 const along = (path: Scene.TextPath, more: Partial<Scene.TextPathPaint> = {}) =>
   Scene.text({ x: 0, y: 150, fontSize: 40, fill: "#FFFFFF", ...more, path }, "ARCO")
-const decode = (node: unknown) =>
-  Scene.decode({ version: 1, width: 8, height: 8, root: { kind: "group", children: [node] } })
 
 it.effect("runs text along a curve, its anchor at an offset along it", () =>
   Effect.gen(function* () {
@@ -94,6 +92,8 @@ it.effect("compiles a label with a path, and refuses spans on one, or the fields
     expect(styled.message).toBe("A video label along a path is drawn in one style; its spans can't be")
 
     const curved = { x: 0, y: 0, fontSize: 20, fill: "#FFFFFF", path: { d: arch } }
+    const decode = (node: unknown) =>
+      Scene.decode({ version: 1, width: 8, height: 8, root: { kind: "group", children: [node] } })
     expect((yield* decode({ kind: "text", text: "a", paint: curved })).root.children[0]).toMatchObject({
       paint: { path: { d: arch } },
     })

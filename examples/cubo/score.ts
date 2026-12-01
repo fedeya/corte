@@ -1,5 +1,4 @@
-import { bar, fps, startOf, total } from "./timeline.ts"
-import type { PartName } from "./timeline.ts"
+import { bar, fps, type PartName, startOf, total } from "./timeline.ts"
 
 // The score, synthesized in TypeScript, and it gets better as Cubo does: a sound chip alone for
 // the wireframe, then a bass, drums, a marimba, claps, a pad, strings, a piano, until the drop
@@ -273,9 +272,8 @@ const keyAt = (barIndex: number) => (barIndex >= barOf("stop") + 2 ? 2 : barInde
 
 // The arrangement, bar by bar.
 
-const v = (part: PartName) => barOf(part)
-
 const arrange = (master: Bus, room: Bus) => {
+  const v = (part: PartName) => barOf(part)
   const dropFrom = v("fractal")
   const dropUntil = v("delete") + 1
   const partyFrom = v("party")

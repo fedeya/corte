@@ -1,5 +1,4 @@
-import { Context, Effect, Predicate, Schema } from "effect"
-import type { FileSystem, Path, Scope } from "effect"
+import { Context, Effect, type FileSystem, type Path, Predicate, Schema, type Scope } from "effect"
 import type { ChildProcessSpawner } from "effect/process"
 import * as Audio from "./audio.ts"
 import * as Captions from "./captions.ts"

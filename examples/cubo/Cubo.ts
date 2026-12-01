@@ -7,8 +7,7 @@ import { sounds } from "./sounds.ts"
 import { Fractal, March, Stop } from "./crowd.ts"
 import { Aerial, DeletePart, End, Eyes, Jk, Party } from "./finale.ts"
 import { PromptPart, v1, v10, v11, v2, v3, v4, v5, v6, v7, v8, v9 } from "./versions.ts"
-import { fps, height, lengthOf, parts, width } from "./timeline.ts"
-import type { PartName } from "./timeline.ts"
+import { fps, height, lengthOf, type PartName, parts, width } from "./timeline.ts"
 
 // Cubo: the default cube, asked to make itself better, does, one feature of corte at a time,
 // and then doesn't stop. In Spanish a "cubo" is a cube, and a bucket.

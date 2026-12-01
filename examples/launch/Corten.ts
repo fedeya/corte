@@ -3,8 +3,7 @@ import { Animation, Captions, Sequence, Speech, Video, VideoUI } from "corte"
 import { AssetId } from "corte/Scene"
 import { inter } from "../hello-video/settings.ts"
 import { soundtrack } from "./corten-score.ts"
-import { credits, fps, lines, logo, start, takes, transition, video } from "./corten-timeline.ts"
-import type { Line } from "./corten-timeline.ts"
+import { credits, fps, type Line, lines, logo, start, takes, transition, video } from "./corten-timeline.ts"
 
 // ¡Corten! A day on set: every take tries to sell corte, the director cuts it, and one line of
 // code fixes it for the next take. Freezing a frame is calling the view with an earlier frame.

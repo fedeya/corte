@@ -26,12 +26,6 @@ const Versioned = Schema.fromJsonString(Schema.Struct({ name: Schema.String, ver
 
 class ManifestError extends Schema.TaggedError<ManifestError>()("ManifestError", { message: Schema.String }) {}
 
-// ./src/render/png.ts → ./render/png.js and ./render/png.d.ts
-const built = (target: string) => {
-  const match = /^\.\/src\/(.+)\.ts$/.exec(target)
-  return match === null ? undefined : `./${match[1]}`
-}
-
 const program = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem
   const path = yield* Path.Path
@@ -47,6 +41,11 @@ const program = Effect.gen(function* () {
   )
   const versions = new Map(platforms.map(({ name, version }) => [name, version]))
 
+  // ./src/render/png.ts → ./render/png.js and ./render/png.d.ts
+  const built = (target: string) => {
+    const match = /^\.\/src\/(.+)\.ts$/.exec(target)
+    return match === null ? undefined : `./${match[1]}`
+  }
   const exports: Record<string, { readonly types: string; readonly default: string }> = {}
   for (const [subpath, target] of Object.entries(source.exports)) {
     const file = built(target)

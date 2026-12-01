@@ -6,8 +6,7 @@ import * as Kitten from "./kitten.ts"
 import * as Kokoro from "./kokoro.ts"
 import * as Models from "./model.ts"
 import * as Supertonic from "./supertonic.ts"
-import { SpeechError, Synthesizer, Transcriber } from "./synthesizer.ts"
-import type { Line } from "./synthesizer.ts"
+import { type Line, SpeechError, Synthesizer, Transcriber } from "./synthesizer.ts"
 import * as Whisper from "./whisper.ts"
 
 export { Line, type Sound, SpeechError, Synthesizer, Transcriber } from "./synthesizer.ts"
@@ -397,10 +396,9 @@ export const resolve = Effect.fn("Speech.resolve")(function* (
   const engine = synthesizer.value
   const fs = yield* FileSystem.FileSystem
   const path = yield* Path.Path
+  const failed = (message: string) => (cause: unknown) => new SpeechError({ message, cause })
   const directory = path.join(yield* Cache.directory, "speech")
-  yield* fs
-    .makeDirectory(directory, { recursive: true })
-    .pipe(Effect.mapError(Models.failed(`Cannot create ${directory}`)))
+  yield* fs.makeDirectory(directory, { recursive: true }).pipe(Effect.mapError(failed(`Cannot create ${directory}`)))
   const takes = speech.map(({ index, source }) => ({
     index,
     source,
@@ -423,10 +421,8 @@ export const resolve = Effect.fn("Speech.resolve")(function* (
           return yield* new SpeechError({ message: `The synthesizer said nothing for "${source.text}"` })
         }
         // Written aside and moved into place, so a cut-short run never leaves half a take.
-        yield* fs
-          .writeFile(`${file}.partial`, trimSilence(bytes))
-          .pipe(Effect.mapError(Models.failed(`Cannot write ${file}`)))
-        yield* fs.rename(`${file}.partial`, file).pipe(Effect.mapError(Models.failed(`Cannot write ${file}`)))
+        yield* fs.writeFile(`${file}.partial`, trimSilence(bytes)).pipe(Effect.mapError(failed(`Cannot write ${file}`)))
+        yield* fs.rename(`${file}.partial`, file).pipe(Effect.mapError(failed(`Cannot write ${file}`)))
       }),
       { discard: true },
     )

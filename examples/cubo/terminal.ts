@@ -1,5 +1,4 @@
-import { Animation, Space } from "corte"
-import type { Video } from "corte"
+import { Animation, Space, type Video } from "corte"
 import { circle, clamp01, cursorOn } from "./look.ts"
 import { coral, cream, lime } from "./model.ts"
 import { height, width } from "./timeline.ts"

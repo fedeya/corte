@@ -22,15 +22,6 @@ const probe = Schema.fromJsonString(
   }),
 )
 
-// A hum on one side, the same hum through the megaphone on the other, and a click in a hall.
-const sound = (seconds: number, left: (i: number) => number, right: (i: number) => number) => {
-  const wav = stereoPcm16(sampleRate, Math.round(seconds * sampleRate))
-  for (let i = 0; i < Math.round(seconds * sampleRate); i++) wav.write(i, left(i), right(i))
-  return wav.bytes
-}
-const hum = (i: number) => 12_000 * Math.sin((2 * Math.PI * 120 * i) / sampleRate)
-const click = (i: number) => (i < 0.05 * sampleRate ? 16_000 * Math.sin((2 * Math.PI * 1000 * i) / sampleRate) : 0)
-
 it.live("renders frame-aligned clips with gain, trimming, ducking, and a silent tail", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem
@@ -170,6 +161,14 @@ it.live("filters each clip on its own: a megaphone thins a hum, a hall rings aft
     const processes = yield* ChildProcessSpawner.ChildProcessSpawner
     const directory = yield* fs.makeTempDirectoryScoped()
     const output = path.join(directory, "filtered.mp4")
+    // A hum on one side, the same hum through the megaphone on the other, and a click in a hall.
+    const sound = (seconds: number, left: (i: number) => number, right: (i: number) => number) => {
+      const wav = stereoPcm16(sampleRate, Math.round(seconds * sampleRate))
+      for (let i = 0; i < Math.round(seconds * sampleRate); i++) wav.write(i, left(i), right(i))
+      return wav.bytes
+    }
+    const hum = (i: number) => 12_000 * Math.sin((2 * Math.PI * 120 * i) / sampleRate)
+    const click = (i: number) => (i < 0.05 * sampleRate ? 16_000 * Math.sin((2 * Math.PI * 1000 * i) / sampleRate) : 0)
     const composition = Composition.make({
       video,
       assets,

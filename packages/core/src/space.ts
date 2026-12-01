@@ -1308,14 +1308,13 @@ const Probe = Schema.fromJsonString(
 const decodeProbe = Schema.decodeUnknownEffect(Probe)
 const toJson = Schema.decodeUnknownSync(Schema.Json)
 
-const failed = (message: string) => (cause: unknown) => new TextureError({ message, cause })
-
 /** Reads an image file into a texture: its size from ffprobe, its pixels from FFmpeg as raw RGBA. */
 const decodeImage = Effect.fnUntraced(function* (reference: ImageFile) {
   const path = yield* Path.Path
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
   const file =
     typeof reference.path === "string" ? path.resolve(reference.path) : yield* path.fromFileUrl(reference.path)
+  const failed = (message: string) => (cause: unknown) => new TextureError({ message, cause })
   const probed = yield* spawner
     .string(
       ChildProcess.make("ffprobe", [

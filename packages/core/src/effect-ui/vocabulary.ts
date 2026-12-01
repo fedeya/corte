@@ -1,8 +1,7 @@
 import type { Component } from "@effect/ui"
 import { Schema } from "effect"
 import * as Metrics from "../text/metrics.ts"
-import { component } from "./elements.ts"
-import type { Drawn, Elements, H } from "./elements.ts"
+import { component, type Drawn, type Elements, type H } from "./elements.ts"
 import type { Fonts, Provided } from "./shared.ts"
 
 export { component, type Drawn, type DrawnInput, type Elements, type H, name } from "./elements.ts"

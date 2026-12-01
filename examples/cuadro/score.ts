@@ -1,5 +1,4 @@
-import { bar, fps, startOf, total } from "./timeline.ts"
-import type { Era } from "./timeline.ts"
+import { bar, type Era, fps, startOf, total } from "./timeline.ts"
 
 // The score, synthesized in TypeScript: one tune, played by each era's instruments. Silent-film
 // piano, a funeral march for the hearse, a clarinet off a record, strings and a harp for color,

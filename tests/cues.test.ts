@@ -35,28 +35,6 @@ const withCache = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
     )
   })
 
-const shot = (name: string, cues: Record<string, number>) => ({
-  name,
-  durationInFrames: 10,
-  cues,
-  render: () => Effect.succeed(blank),
-})
-
-// A tone of a whole number of frames at 10 fps.
-const tone = (frames: number) => {
-  const wav = stereoPcm16(48_000, frames * 4800)
-  for (let index = 0; index < frames * 4800; index++) wav.write(index, 4000, 4000)
-  return wav.bytes
-}
-const voice = (speaker: string, startFrame: number, frames: number, caption: string, durationInFrames?: number) => ({
-  source: { kind: "wav" as const, bytes: tone(frames) },
-  role: "voice" as const,
-  speaker,
-  startFrame,
-  caption,
-  ...(durationInFrames === undefined ? {} : { durationInFrames }),
-})
-
 it.effect("gives every shot the sequence's cues in its own frames: declared moments and lines as said", () =>
   withCache(
     Effect.gen(function* () {
@@ -153,6 +131,12 @@ it.effect("stops a frame that asks for a cue nobody gives, naming the ones there
 
 it.effect("refuses a cue two scenes declare, and one past its scene", () =>
   Effect.gen(function* () {
+    const shot = (name: string, cues: Record<string, number>) => ({
+      name,
+      durationInFrames: 10,
+      cues,
+      render: () => Effect.succeed(blank),
+    })
     const twice = yield* Effect.flip(
       prepare(Sequence.make({ format, assets, scenes: [shot("a", { go: 1 }), shot("b", { go: 2 })] }), undefined),
     )
@@ -166,6 +150,26 @@ it.effect("refuses a cue two scenes declare, and one past its scene", () =>
 
 it.effect("warns of voices that talk over each other, and of voices cut short", () =>
   Effect.gen(function* () {
+    // A tone of a whole number of frames at 10 fps.
+    const tone = (frames: number) => {
+      const wav = stereoPcm16(48_000, frames * 4800)
+      for (let index = 0; index < frames * 4800; index++) wav.write(index, 4000, 4000)
+      return wav.bytes
+    }
+    const voice = (
+      speaker: string,
+      startFrame: number,
+      frames: number,
+      caption: string,
+      durationInFrames?: number,
+    ) => ({
+      source: { kind: "wav" as const, bytes: tone(frames) },
+      role: "voice" as const,
+      speaker,
+      startFrame,
+      caption,
+      ...(durationInFrames === undefined ? {} : { durationInFrames }),
+    })
     const problems = yield* Audio.problems(
       {
         clips: [

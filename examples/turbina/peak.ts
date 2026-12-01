@@ -1,5 +1,4 @@
-import { Animation, Space } from "corte"
-import type { Video } from "corte"
+import { Animation, Space, type Video } from "corte"
 import { mill } from "./act1.ts"
 import { FractalView } from "./fractal.ts"
 import { frameBox, PampaView, TripView, Vignette } from "./look.ts"
@@ -7,8 +6,7 @@ import { beatAt, pulse, shots } from "./score.ts"
 import { Skin } from "./skin.ts"
 import { Tele } from "./tele.ts"
 import { acidSky, Bit, Manada, Muuu } from "./trip.ts"
-import { air, fenceAlong, groundAt, windmill } from "./world.ts"
-import type { Entry, Vec3 } from "./world.ts"
+import { air, type Entry, fenceAlong, groundAt, type Vec3, windmill } from "./world.ts"
 
 // The peak. The windmill spins up until it's a turbine, the turbine says its name, and every look
 // of the trip comes back a beat at a time, until the turbine swallows all of it.

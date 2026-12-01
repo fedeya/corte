@@ -52,9 +52,6 @@ const fromHsl = (h: number, s: number, l: number): readonly [number, number, num
   return [(r + m) * 255, (g + m) * 255, (b + m) * 255]
 }
 
-/** Saturation and lightness are percentages; a bare number counts as one too, as CSS's newer syntax has it. */
-const share = (value: number, token: string) => Math.max(0, Math.min(1, token.endsWith("%") ? value : value / 100))
-
 /** A color as `#RRGGBB`, or undefined when it isn't one this reads. `#rrggbb` comes back as written. */
 export const parse = (input: string): string | undefined => {
   const text = input.trim()
@@ -76,6 +73,8 @@ export const parse = (input: string): string | undefined => {
   if (hsl !== undefined) {
     const [h, s, l] = [hue(hsl[0] ?? ""), amount(hsl[1] ?? "", 1), amount(hsl[2] ?? "", 1)]
     if (h === undefined || s === undefined || l === undefined) return undefined
+    // Saturation and lightness are percentages; a bare number counts as one too, as CSS's newer syntax has it.
+    const share = (value: number, token: string) => Math.max(0, Math.min(1, token.endsWith("%") ? value : value / 100))
     return `#${fromHsl(h, share(s, hsl[1] ?? ""), share(l, hsl[2] ?? ""))
       .map(hex)
       .join("")}`

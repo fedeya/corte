@@ -1,12 +1,9 @@
-import { Component } from "@effect/ui"
-import type { View } from "@effect/ui"
+import { Component, type View } from "@effect/ui"
 import { Schema } from "effect"
-import { Cues } from "../audio.ts"
-import type { Cue } from "../audio.ts"
+import { type Cue, Cues } from "../audio.ts"
 import { MissingCue } from "../sequence.ts"
 import * as Metrics from "../text/metrics.ts"
-import { component } from "./elements.ts"
-import type { Drawn, H } from "./elements.ts"
+import { component, type Drawn, type H } from "./elements.ts"
 
 // What every part of a frame's tree shares, as Effect UI shared state: the moment it's at, and the
 // fonts it measures text with. Readers name the keys, `reads: { time: Video.Time }`; the owners

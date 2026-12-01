@@ -654,9 +654,6 @@ export const platformLoudness = -14
 const decodeAudioClip = Schema.decodeUnknownEffect(Clips.Clip)
 const sampleRate = 48_000
 
-const who = (line: Heard) =>
-  `${line.speaker === undefined ? "" : `${line.speaker} `}("${line.text.split("\n")[0] ?? line.text}")`
-
 /**
  * Listens to a composition's mix, or a scene's, or a span's, as a movie of it would carry it.
  * Measures its loudness, and how far every voice line stands over the music and sounds under it,
@@ -824,6 +821,8 @@ export const listen = Effect.fn("Movie.listen")(function* <E>({
   })
   const loudness = Loudness.integrated(weighted.mix)
   const warnings: Array<Clips.Problem> = []
+  const who = (line: Heard) =>
+    `${line.speaker === undefined ? "" : `${line.speaker} `}("${line.text.split("\n")[0] ?? line.text}")`
   for (const line of lines) {
     if (line.margin < clearMargin) {
       warnings.push({

@@ -1,11 +1,9 @@
-import { Animation } from "corte"
-import type { Space, Video } from "corte"
+import { Animation, type Space, type Video } from "corte"
 import { landscape, mill, missing, spinAt } from "./act1.ts"
 import { cream, ink, magenta, mix, PampaView, TripView, Vignette } from "./look.ts"
 import { beatAt, beatIn, pulse, shots } from "./score.ts"
 import { Skin } from "./skin.ts"
-import { air, cow, groundAt, heading, morning, windmill } from "./world.ts"
-import type { Entry, Sky, Vec3 } from "./world.ts"
+import { air, cow, type Entry, groundAt, heading, morning, type Sky, type Vec3, windmill } from "./world.ts"
 
 // Act two: the trip. Each shot is a function of its own frame, so the finale can cut back to any.
 

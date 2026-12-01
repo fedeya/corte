@@ -1,8 +1,7 @@
 import { Sound } from "corte"
 import { bulbCount, neon } from "./look.ts"
 import { bursts } from "./shots.ts"
-import { startOf } from "./timeline.ts"
-import type { PartName } from "./timeline.ts"
+import { type PartName, startOf } from "./timeline.ts"
 
 // What the drive-in sounds like besides the music: crickets, the neon sign's buzz, foxes yipping
 // as they sit, bulbs ticking on, the searchlights' switch, the projector's motor and its rattle, a

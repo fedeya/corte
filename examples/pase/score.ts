@@ -1,5 +1,4 @@
-import { bar, fps, startOf, total } from "./timeline.ts"
-import type { PartName } from "./timeline.ts"
+import { bar, fps, type PartName, startOf, total } from "./timeline.ts"
 
 // Pase's own music, around the film's: a lounge for the drive-in at dusk, an electric piano,
 // a double bass and brushes, with Cubo's tune on a vibraphone when night falls; a chord held while

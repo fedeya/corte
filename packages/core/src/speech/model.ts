@@ -1,5 +1,4 @@
-import { Effect, FileSystem, Path, Schema } from "effect"
-import type { Scope } from "effect"
+import { Effect, FileSystem, Path, Schema, type Scope } from "effect"
 import type * as OnnxRuntime from "onnxruntime-node"
 import { mono16 } from "../internal/wav.ts"
 import * as Cache from "./cache.ts"

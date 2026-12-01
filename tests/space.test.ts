@@ -47,7 +47,6 @@ const drawn = (world: Space.World, size = 100) =>
     }
     return { canvas, at, lit }
   })
-const alphas = (rgba: Uint8Array) => new Set(rgba.filter((_, index) => index % 4 === 3))
 
 it("builds meshes that face outward, with normals one long", () => {
   expect(meshes.cube.triangles.length / 3).toBe(12)
@@ -156,6 +155,7 @@ it.effect.skipIf(!spaceBuild)(
       const once = yield* drawn(world)
       const again = yield* drawn(world)
       expect(again.canvas.rgba).toEqual(once.canvas.rgba)
+      const alphas = (rgba: Uint8Array) => new Set(rgba.filter((_, index) => index % 4 === 3))
       expect(alphas(once.canvas.rgba)).toEqual(new Set([0, 255]))
       const smooth = yield* drawn({ ...world, samples: 3 })
       expect(alphas(smooth.canvas.rgba).size).toBeGreaterThan(2)

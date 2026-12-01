@@ -1,5 +1,4 @@
-import { Animation } from "corte"
-import type { Space, Video } from "corte"
+import { Animation, type Space, type Video } from "corte"
 import { cream, full, lime, World } from "./model.ts"
 import { height, width } from "./timeline.ts"
 

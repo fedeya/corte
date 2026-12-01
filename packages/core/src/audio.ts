@@ -368,11 +368,6 @@ export interface Problem {
   readonly message: string
 }
 
-const who = (clip: Clip) => {
-  const line = clip.caption ?? clip.id ?? (clip.source.kind === "speech" ? clip.source.text : "a voice")
-  return clip.speaker === undefined ? `"${line}"` : `${clip.speaker} ("${line}")`
-}
-
 /**
  * What a placed timeline likely gets wrong: voices of different speakers talking over each other,
  * and voices cut short by the end of their scene. A speaker over themselves is taken as meant.
@@ -388,6 +383,10 @@ export const problems = Effect.fn("Audio.problems")(function* (timeline: Timelin
       return { clip, start, end: played === undefined ? undefined : start + played, heard }
     }),
   )
+  const who = (clip: Clip) => {
+    const line = clip.caption ?? clip.id ?? (clip.source.kind === "speech" ? clip.source.text : "a voice")
+    return clip.speaker === undefined ? `"${line}"` : `${clip.speaker} ("${line}")`
+  }
   const found: Array<Problem> = []
   for (const voice of voices) {
     const window = voice.clip.durationInFrames

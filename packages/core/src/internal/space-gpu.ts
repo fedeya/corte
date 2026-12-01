@@ -1,8 +1,7 @@
 import { Effect } from "effect"
 import * as Pixels from "../pixels.ts"
 import type { Exposures, Group, Mesh, Texture, Thing, World } from "../space.ts"
-import { describe, Gpu } from "./gpu.ts"
-import type { GpuFailed } from "./gpu.ts"
+import { describe, Gpu, type GpuFailed } from "./gpu.ts"
 import * as M from "./space-math.ts"
 import { pose } from "./space-skin.ts"
 
