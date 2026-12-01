@@ -14,7 +14,8 @@ tries to break it, and you check what it finds before anything reaches the user.
 - **Base:** the user's ref, or `git merge-base HEAD origin/main`.
 - **What changed in the public surface:** `git diff <base> -- packages/core/src packages/corte/src`.
   List every export that is new or changed, with its module (`Video.during`, `VideoUI.shot`'s
-  overloads, …).
+  overloads, …). An export the change extends counts whole: when a function gains an option, its
+  whole signature is in scope, the parts it had before included.
 - **Where it's used:** the examples, `skills/corte/` (the template and references agents learn
   from), `apps/docs/src/content`, and the tests that exercise it.
 
@@ -38,6 +39,8 @@ Its findings come back as confident as its mistakes. Before reporting one, repro
 - **Runtime behavior:** a script under `out/review/`, which git ignores.
 - **A proposed alternative:** check that the installed `effect` and `@effect/ui` sources support
   it before you call it feasible.
+- **A deviation from an upstream twin:** quote the twin's shape from the installed sources, with
+  its file. A twin from memory doesn't count.
 
 Drop what doesn't reproduce, and say so. Keep what does, with its evidence.
 
@@ -48,6 +51,9 @@ Tell the user, in their language:
 - a one-line verdict: sound, sound with fixes, or rethink;
 - findings ranked by severity, each with what it is, the repro, and the fix, verified feasible
   or not;
+- every deviation from an upstream twin, in a table of its own (API, twin, difference, stated
+  reason, fix), small ones included. Don't rank them with the findings: an API that works always
+  ranks last, and it's how one copied from the repository's conventions gets through;
 - what was fitted to the current examples rather than designed in general;
 - what you'd change before merging.
 

@@ -27,28 +27,36 @@ checker? Or was it shaped around the repo's current examples? Be adversarial and
 
 ## Assess
 
-1. **Effect idiom.**
+1. **Parity with upstream twins.** For each new, changed or extended export, name its closest twin
+   in Effect UI or Effect: what plays the same role in `Html`, OpenTUI, the `ai-docs` examples or
+   Effect's modules. `.agents/skills/idiomatic-effect-ui/references/parity.md` lists the usual ones
+   and how to compare.
+   - Write the two shapes side by side, from the installed sources: argument order and what each
+     argument means, names, what's required, defaults, what's returned.
+   - An export this change only extends counts whole: check the parts it already had too.
+   - Every difference without a stated reason in the code or docs is a deviation, however small.
+2. **Effect idiom.**
    - Expected failures are `Schema.TaggedError`s in the error channel, not defects or throws.
    - Requirements show in `R`.
    - Types are derived from Schemas, and semantic primitives are branded.
    - No `as` casts. Services and layers sit at the boundaries.
-2. **Effect UI idiom.**
+3. **Effect UI idiom.**
    - Props, Model or shared state (`shares`/`reads`): does each value have the owner that the
      "Who owns the state" table gives it?
    - Headless components, keys, slots.
    - Frames are pure: no Commands in them.
-3. **Type holes.** What compiles but fails or misbehaves at runtime?
+4. **Type holes.** What compiles but fails or misbehaves at runtime?
    - Overloads, unions, optional-field bags, defaults, casts.
    - Values that can be built by hand wrong.
    - Show each with a repro.
-4. **Agent footguns.**
+5. **Agent footguns.**
    - Places where the obvious code is silently wrong.
    - Ceremony that is easy to get wrong, such as keys or names that must match.
    - Compiler errors that don't say what to do: quote the actual error text.
    - Anything the template and docs teach that a copying agent would get wrong.
-5. **Fitted to the examples.** Write a small use that no example covers. Does the API still read
+6. **Fitted to the examples.** Write a small use that no example covers. Does the API still read
    well and stay correct?
-6. **Docs against behavior.** Do the TSDoc and docs examples compile, and do they do what they say?
+7. **Docs against behavior.** Do the TSDoc and docs examples compile, and do they do what they say?
 
 ## Rules
 
@@ -65,5 +73,8 @@ checker? Or was it shaped around the repo's current examples? Be adversarial and
 
 - Ranked findings: severity, what it is, the evidence, the fix, and whether the fix was verified
   feasible.
+- Deviations from upstream twins, apart from the findings and unranked: a table with the API, its
+  twin (with the file you read it in), the difference, any stated reason, and the fix. List every
+  one, small ones included.
 - A short verdict on whether the design is sound.
-- At most about 900 words.
+- At most about 900 words, not counting the deviations table.
