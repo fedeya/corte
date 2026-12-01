@@ -1255,7 +1255,7 @@ export type Exposures = typeof Exposures.Type
  * frames from the frame's own moment, from `-open / 2` to `open / 2`; the source averages them.
  *
  * ```ts
- * Hero.paint(Space.shutter({ samples: 8 }, (offset) => worldAt(frame + offset)), box)
+ * h.pixels.source(Hero.with(Space.shutter({ samples: 8 }, (offset) => worldAt(frame + offset)))).geometry(box)
  * ```
  */
 export const shutter = ({ samples = 8, open = 0.5 }: { readonly samples?: number; readonly open?: number }, world: (offset: number) => World): Exposures => {
@@ -1316,7 +1316,7 @@ export const project = (camera: Camera, box: {
  * A source of pixels that draws a 3D world of these meshes, by name: made in TypeScript, or read
  * from files with `Space.file` when the composition's assets load, and textures to paint them
  * with, made in code or read with `Space.image`. Declare it in the composition's
- * `assets.sources` and show a world with `h.pixels.paint(source.paint(world, box))`; give it
+ * `assets.sources` and show a world with `h.pixels.source(Table.with(world)).geometry(box)`; give it
  * `Space.shutter`'s exposures instead for motion blur.
  *
  * ```ts
@@ -1324,7 +1324,8 @@ export const project = (camera: Camera, box: {
  *   meshes: { top: Space.box({ width: 4, height: 0.2, depth: 4 }), cow: Space.file(new URL("./spot.obj", import.meta.url), { size: 1 }) },
  *   textures: { wood: Space.image(new URL("./wood.jpg", import.meta.url)) },
  * })
- * h.pixels.paint(Table.paint({ camera, things: [{ mesh: "top", color: "#FFFFFF", texture: "wood" }] }, { x: 0, y: 0, width: 1920, height: 1080 }))
+ * h.pixels.source(Table.with({ camera, things: [{ mesh: "top", color: "#FFFFFF", texture: "wood" }] }))
+ *   .geometry({ x: 0, y: 0, width: 1920, height: 1080 })
  * ```
  */
 export const source = (name: string, { meshes, textures = {} }: {
@@ -1336,7 +1337,7 @@ export const source = (name: string, { meshes, textures = {} }: {
   const decode = Schema.decodeUnknownEffect(Params)
   return {
     name,
-    paint: (value, placement) => ({ ...placement, source: name, params: toJson(encode(value)) }),
+    with: (value) => ({ source: name, params: toJson(encode(value)) }),
     prepare: Effect.gen(function* () {
       const loaded: Record<string, Mesh> = {}
       for (const [key, mesh] of Object.entries(meshes)) {

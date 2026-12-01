@@ -1,17 +1,91 @@
 import { Component, View } from "@effect/ui"
 import { Schema } from "effect"
-import type {
-  BlendMode, Clip, EllipsePaint, Filter, ImagePaint, PathPaint, PixelsPaint, RectPaint, Run, Shadow, Stack as StackLayout, TextPaint,
-  TextPathPaint, Transform, Translation, VideoPaint,
-} from "../scene.ts"
+import type * as Scene from "../scene.ts"
 import * as Metrics from "../text/metrics.ts"
 
-class Group<Msg> extends View.ContainerBuilder<Msg> {
-  translateBy(translate: Translation): this {
+// The builders on `h`. As Effect UI's own, each method returns a copy of the builder, so the methods
+// go in any order and a helper can return a builder for its caller to go on with. A group sets one
+// property per method. What draws takes its geometry and its style apart, as SVG splits geometry
+// properties from presentation ones: `h.rect.geometry(box).style({ fill })`.
+
+export const name = "video"
+
+/** Where text may go: inside a label or a span, and nowhere else. */
+const textParents = ["text", "tspan"]
+
+/**
+ * What a group, a stack, a layer, a mask, a pixels element or a texture holds: anything that draws,
+ * and child components. Text goes inside a label, so a bare string doesn't compile here.
+ */
+export type Drawn<Msg, R = never> =
+  | View.Element<Msg, R>
+  | View.Child<Msg, R>
+  | View.Outlet
+  | View.ElementBuilder<Msg, R, any, any>
+
+/** A child of what holds only drawings: one, a hole (`false`, `null`, `undefined`), or an array of them. */
+export type DrawnInput<Msg, R = never> =
+  | Drawn<Msg, R>
+  | false
+  | null
+  | undefined
+  | ReadonlyArray<Drawn<Msg, R> | false | null | undefined>
+
+/**
+ * The input of a method that sets part of a paint, from the Scene schema it's checked by. A key
+ * that may be left out may also be `undefined`, which leaves it unset or unsets what an earlier call
+ * set: `.style({ stroke: selected ? ring : undefined })`.
+ */
+type Input<S extends { readonly Encoded: unknown }> = Settable<S["Encoded"]>
+type Settable<T> = { readonly [K in keyof T]: {} extends Pick<T, K> ? T[K] | undefined : T[K] }
+
+/** The builder with `fields` set in its paint, over what earlier calls set; `undefined` unsets a field. */
+const merge = <B extends View.ElementBuilder<any, any, any, any>>(builder: B, fields: object): B => {
+  const held = builder.props["paint"]
+  const paint: Record<string, unknown> = typeof held === "object" && held !== null ? { ...held } : {}
+  const entries: ReadonlyArray<readonly [string, unknown]> = Object.entries(fields)
+  for (const [key, value] of entries) {
+    if (value === undefined) delete paint[key]
+    else paint[key] = value
+  }
+  return builder.prop("paint", paint)
+}
+
+/**
+ * A tag that can't draw yet: it still needs what `Missing` names, each given with the method of that
+ * name, such as a rect's `geometry`. Until then it takes those, a key and a style, in any order, and
+ * isn't content, so a view that leaves one out doesn't compile. With all of them, it's the builder.
+ */
+type Needs<B, Missing extends keyof B> =
+  & { key(key: string): Needs<B, Missing> }
+  & (B extends { style(style: infer Style): unknown } ? { style(style: Style): Needs<B, Missing> } : unknown)
+  & { readonly [K in Missing]: (value: Argument<B[K]>) => Given<B, Exclude<Missing, K>> }
+
+type Argument<Method> = Method extends (value: infer Value) => unknown ? Value : never
+type Given<B, Missing extends keyof B> = [Missing] extends [never] ? B : Needs<B, Missing>
+
+/** A builder that holds only drawings: text in it is rejected when the view compiles and when it runs. */
+class Holder<Msg, R = never> extends View.ElementBuilder<Msg, R> {
+  declare readonly "~With"?: Holder<Msg, R | this["~Add"]>
+
+  /** Adds drawings and child components after the ones it holds. Text goes in an `h.label`. */
+  children<This, const C extends ReadonlyArray<DrawnInput<Msg, unknown>>>(
+    this: This,
+    ...inputs: C
+  ): View.WithRequirements<This, View.Requirements<C[number]>>
+  children(...inputs: ReadonlyArray<View.Input<Msg, unknown>>): unknown {
+    return View.withNoTextContent(this, inputs, { name, textParents })
+  }
+}
+
+class Group<Msg, R = never> extends Holder<Msg, R> {
+  declare readonly "~With"?: Group<Msg, R | this["~Add"]>
+
+  translateBy(translate: Scene.Translation): this {
     return this.prop("translate", translate)
   }
 
-  transform(transform: Transform): this {
+  transform(transform: Scene.Transform): this {
     return this.prop("transform", transform)
   }
 
@@ -21,7 +95,7 @@ class Group<Msg> extends View.ContainerBuilder<Msg> {
   }
 
   /** Draws only the part of the children inside this box or path, in the group's own coordinates. */
-  clip(clip: Clip): this {
+  clip(clip: Scene.Clip): this {
     return this.prop("clip", clip)
   }
 
@@ -31,12 +105,12 @@ class Group<Msg> extends View.ContainerBuilder<Msg> {
   }
 
   /** A drop shadow cast by everything the group draws. */
-  shadow(shadow: Shadow): this {
+  shadow(shadow: Scene.Shadow): this {
     return this.prop("shadow", shadow)
   }
 
   /** How the group mixes with what is drawn under it: `multiply`, `screen`, `overlay`, … */
-  blend(blend: BlendMode): this {
+  blend(blend: Scene.BlendMode): this {
     return this.prop("blend", blend)
   }
 
@@ -67,7 +141,9 @@ class Group<Msg> extends View.ContainerBuilder<Msg> {
 }
 
 /** A group that lays its children out one after another, so nothing needs measuring. */
-class Stack<Msg> extends Group<Msg> {
+class Stack<Msg, R = never> extends Group<Msg, R> {
+  declare readonly "~With"?: Stack<Msg, R | this["~Add"]>
+
   /** Lays the children out side by side instead of top to bottom. */
   row(): this {
     return this.prop("direction", "row")
@@ -78,12 +154,12 @@ class Stack<Msg> extends Group<Msg> {
   }
 
   /** Places the children across the stack, the way `anchor` places text: `center` centers them on the origin. */
-  align(align: NonNullable<StackLayout["align"]>): this {
+  align(align: NonNullable<Scene.Stack["align"]>): this {
     return this.prop("align", align)
   }
 
   /** Places the whole stack along its direction: `center` centers it on the origin. */
-  justify(justify: NonNullable<StackLayout["justify"]>): this {
+  justify(justify: NonNullable<Scene.Stack["justify"]>): this {
     return this.prop("justify", justify)
   }
 }
@@ -93,7 +169,9 @@ class Stack<Msg> extends Group<Msg> {
  * draws its children with a third of the frame's pixels across, as big squares. Transforms on the
  * layer move and scale its pixels; transforms inside it move what is drawn on them.
  */
-class Layer<Msg> extends Group<Msg> {
+class Layer<Msg, R = never> extends Group<Msg, R> {
+  declare readonly "~With"?: Layer<Msg, R | this["~Add"]>
+
   /** How finely the layer is drawn, as a share of the frame's pixels: 1, the default, is as sharp as the frame. */
   resolution(share: number): this {
     return this.prop("resolution", share)
@@ -108,76 +186,156 @@ class Layer<Msg> extends Group<Msg> {
    * What happens to the layer's pixels once they're drawn, in order:
    * `.filters({ kind: "grain", amount: 0.1, seed: frame }, { kind: "dither", palette: [ink, paper] })`.
    */
-  filters(...filters: ReadonlyArray<Filter>): this {
+  filters(...filters: ReadonlyArray<Scene.Filter>): this {
     return this.prop("filters", filters)
   }
 }
 
 /** Shows its group's other children only where its own children draw, through their alpha. */
-class Mask<Msg> extends View.ContainerBuilder<Msg> {}
+class Mask<Msg, R = never> extends Holder<Msg, R> {
+  declare readonly "~With"?: Mask<Msg, R | this["~Add"]>
+}
 
-class Rect<Msg> extends View.ElementBuilder<Msg> {
-  paint(paint: RectPaint): this {
-    return this.prop("paint", paint)
+/** A rect, an ellipse or a path: its geometry, which it can't draw without, and its style. */
+class Shape<Msg, R, Geometry extends object, Style extends object> extends View.ElementBuilder<Msg, R> {
+  /** Where it is and what shape it has. Its coordinates are its group's. */
+  geometry(geometry: Geometry): this {
+    return merge(this, geometry)
+  }
+
+  /**
+   * How it's painted: its fill, its stroke, their opacities and the figure's. Without a fill the
+   * inside stays clear, and without a stroke so does the outline. Later calls add to earlier ones.
+   */
+  style(style: Style): this {
+    return merge(this, style)
   }
 }
 
-class Label<Msg> extends View.ContainerBuilder<Msg> {
-  /** How the text looks and where it runs: in lines from `x` and `y`, or along a curve when it has a `path`. */
-  paint(paint: TextPaint | TextPathPaint): this {
-    return this.prop("paint", paint)
+class Rect<Msg, R = never> extends Shape<Msg, R, Input<typeof Scene.RectGeometry>, Input<typeof Scene.ShapeStyle>> {
+  declare readonly "~With"?: Rect<Msg, R | this["~Add"]>
+}
+
+class Ellipse<Msg, R = never> extends Shape<Msg, R, Input<typeof Scene.EllipseGeometry>, Input<typeof Scene.ShapeStyle>> {
+  declare readonly "~With"?: Ellipse<Msg, R | this["~Add"]>
+}
+
+class Path<Msg, R = never> extends Shape<Msg, R, Input<typeof Scene.PathGeometry>, Input<typeof Scene.PathStyle>> {
+  declare readonly "~With"?: Path<Msg, R | this["~Add"]>
+}
+
+/** Text, as its children: strings, and `h.span`s for stretches in a style of their own. */
+class Label<Msg, R = never> extends View.ContainerBuilder<Msg, R> {
+  declare readonly "~With"?: Label<Msg, R | this["~Add"]>
+
+  /** Where the text runs: in lines from `x` and `y`, or along a curve when it has a `path`. */
+  geometry(geometry: Input<typeof Scene.TextGeometry> | Input<typeof Scene.TextPathGeometry>): this {
+    return merge(this, geometry)
+  }
+
+  /**
+   * How the text looks: size, font, fill, outline, spacing. `lineHeight`, `maxWidth`, `baseline` and
+   * `box` lay out lines, so text along a curve takes none of them. Later calls add to earlier ones.
+   */
+  style(style: Input<typeof Scene.TextStyle>): this {
+    return merge(this, style)
   }
 }
 
-class Image<Msg> extends View.ElementBuilder<Msg> {
-  paint(paint: ImagePaint): this {
-    return this.prop("paint", paint)
+/** A stretch inside a label in a style of its own: `h.label.geometry(at).children("a ", h.span.style({ fill }).children("b"))`. */
+class Span<Msg, R = never> extends View.ContainerBuilder<Msg, R> {
+  declare readonly "~With"?: Span<Msg, R | this["~Add"]>
+
+  /** What sets the stretch apart; the rest it takes from its label. Later calls add to earlier ones. */
+  style(style: Input<typeof Scene.RunStyle>): this {
+    return merge(this, style)
   }
 }
 
-class Video<Msg> extends View.ElementBuilder<Msg> {
-  paint(paint: VideoPaint): this {
-    return this.prop("paint", paint)
+/** A picture the composition declares in its assets, in a box. */
+class Image<Msg, R = never> extends View.ElementBuilder<Msg, R> {
+  declare readonly "~With"?: Image<Msg, R | this["~Add"]>
+
+  /** The picture: a PNG, JPEG, WebP or GIF in the composition's assets. */
+  source(asset: Scene.AssetId): this {
+    return merge(this, { asset })
+  }
+
+  /** The box it's drawn in. */
+  geometry(box: Input<typeof Scene.Box>): this {
+    return merge(this, box)
+  }
+
+  /** How it fills its box (`fit`), how its pixels scale (`sampling`), and how much of it shows. */
+  style(style: Input<typeof Scene.PictureStyle>): this {
+    return merge(this, style)
+  }
+}
+
+/** A frame of a video clip the composition declares in its assets, in a box. */
+class VideoClip<Msg, R = never> extends View.ElementBuilder<Msg, R> {
+  declare readonly "~With"?: VideoClip<Msg, R | this["~Add"]>
+
+  /** The clip, in the composition's assets. */
+  source(asset: Scene.AssetId): this {
+    return merge(this, { asset })
+  }
+
+  /** Seconds into the clip: `frame / fps` plays it from the start. Past its end, the last frame holds. */
+  time(seconds: number): this {
+    return merge(this, { time: seconds })
+  }
+
+  /** The box it's drawn in. */
+  geometry(box: Input<typeof Scene.Box>): this {
+    return merge(this, box)
+  }
+
+  /** How it fills its box (`fit`), how its pixels scale (`sampling`), and how much of it shows. */
+  style(style: Input<typeof Scene.PictureStyle>): this {
+    return merge(this, style)
   }
 }
 
 /**
- * Pixels drawn by a declared source: `h.pixels.paint(Rings.paint({ phase }, { x, y, width, height }))`.
+ * Pixels drawn by a declared source: `h.pixels.source(Rings.with({ phase })).geometry(box)`.
  * Its children are `h.texture`s, drawn first and handed to the source by name.
  */
-class Pixels<Msg> extends View.ContainerBuilder<Msg> {
-  paint(paint: PixelsPaint): this {
-    return this.prop("paint", paint)
+class Pixels<Msg, R = never> extends Holder<Msg, R> {
+  declare readonly "~With"?: Pixels<Msg, R | this["~Add"]>
+
+  /** What draws them: a source the composition declares, with its params, as `Rings.with({ phase })` gives it. */
+  source(source: Scene.PixelsSource): this {
+    return merge(this, source)
+  }
+
+  /** The box the source fills. */
+  geometry(box: Input<typeof Scene.Box>): this {
+    return merge(this, box)
+  }
+
+  /** How finely the source draws (`resolution`), how its pixels scale (`sampling`), and how much of them shows. */
+  style(style: Input<typeof Scene.PixelsStyle>): this {
+    return merge(this, style)
   }
 }
 
 /**
  * A texture for the source of the `h.pixels` it's in: its children drawn to pixels of their own,
- * `width` by `height`, under `name`. A 3D source paints a thing with it as with any texture:
- * `h.pixels.paint(World.paint(world, box)).children(h.texture.paint({ name: "screen", width: 1080, height: 1920 }).children(...))`.
+ * `width` by `height`, under its name. A 3D source paints a thing with it as with any texture:
+ * `h.pixels.source(World.with(world)).geometry(box).children(h.texture.name("screen").geometry({ width: 1080, height: 1920 }).children(...))`.
  */
-class Texture<Msg> extends View.ContainerBuilder<Msg> {
-  paint(paint: { readonly name: string; readonly width: number; readonly height: number }): this {
-    return this.prop("paint", paint)
-  }
-}
+class Texture<Msg, R = never> extends Holder<Msg, R> {
+  declare readonly "~With"?: Texture<Msg, R | this["~Add"]>
 
-class Ellipse<Msg> extends View.ElementBuilder<Msg> {
-  paint(paint: EllipsePaint): this {
-    return this.prop("paint", paint)
+  /** The name the source knows it by. */
+  name(name: string): this {
+    return merge(this, { name })
   }
-}
 
-class Path<Msg> extends View.ElementBuilder<Msg> {
-  paint(paint: PathPaint): this {
-    return this.prop("paint", paint)
-  }
-}
-
-/** A styled stretch inside a label: `h.label.paint(...).children("a ", h.span.paint({ fill }).children("b"))`. */
-class Span<Msg> extends View.ContainerBuilder<Msg> {
-  paint(paint: Omit<Run, "text">): this {
-    return this.prop("paint", paint)
+  /** How many pixels it has across and down. */
+  geometry(size: Pick<Scene.PixelsInput<never>, "width" | "height">): this {
+    return merge(this, size)
   }
 }
 
@@ -186,23 +344,21 @@ interface Tags<Msg> {
   readonly stack: View.Shorthand<Stack<Msg>>
   readonly layer: View.Shorthand<Layer<Msg>>
   readonly mask: View.Shorthand<Mask<Msg>>
-  readonly rect: Rect<Msg>
-  readonly label: Label<Msg>
+  readonly rect: Needs<Rect<Msg>, "geometry">
+  readonly ellipse: Needs<Ellipse<Msg>, "geometry">
+  readonly path: Needs<Path<Msg>, "geometry">
+  readonly label: Needs<Label<Msg>, "geometry">
   readonly span: Span<Msg>
-  readonly image: Image<Msg>
-  readonly video: Video<Msg>
-  readonly pixels: Pixels<Msg>
-  readonly texture: Texture<Msg>
-  readonly ellipse: Ellipse<Msg>
-  readonly path: Path<Msg>
+  readonly image: Needs<Image<Msg>, "source" | "geometry">
+  readonly video: Needs<VideoClip<Msg>, "source" | "time" | "geometry">
+  readonly pixels: Needs<Pixels<Msg>, "source" | "geometry">
+  readonly texture: Needs<Texture<Msg>, "name" | "geometry">
 }
 
 export interface Elements extends View.Elements {
   readonly Tags: Tags<this["Msg"]>
   readonly Host: never
 }
-
-export const name = "video"
 
 const vocabulary: View.Vocabulary<Elements> = {
   name,
@@ -212,16 +368,16 @@ const vocabulary: View.Vocabulary<Elements> = {
     layer: View.shorthand(new Layer("layer")),
     mask: View.shorthand(new Mask("mask")),
     rect: new Rect("rect"),
+    ellipse: new Ellipse("ellipse"),
+    path: new Path("path"),
     label: new Label("text"),
     span: new Span("tspan"),
     image: new Image("image"),
-    video: new Video("video"),
+    video: new VideoClip("video"),
     pixels: new Pixels("pixels"),
     texture: new Texture("texture"),
-    ellipse: new Ellipse("ellipse"),
-    path: new Path("path"),
   },
-  textParents: ["text", "tspan"],
+  textParents,
 }
 
 /** Defines a video component with a Model and messages, such as one that replays recorded edits. */
@@ -233,8 +389,8 @@ export const component = Component.withElements(vocabulary)
  */
 export type H<Msg = never> = View.WithTags<Msg, unknown, Elements>
 
-/** What a view or a view helper returns: an element, or a builder still taking children. */
-export type Content<Msg = never> = View.Content<Msg>
+/** What a view or a view helper returns: an element, or a builder still taking children. Never bare text. */
+export type Content<Msg = never> = Drawn<Msg>
 
 /**
  * A component that draws its props and nothing else, which is what most video components are:
@@ -244,15 +400,15 @@ export type Content<Msg = never> = View.Content<Msg>
  * const Title = Video.view({
  *   name: "Title",
  *   props: Schema.Struct({ frame: Composition.FrameIndex, text: Schema.String }),
- *   view: (h, { frame, text }) => h.label.paint({ x: 960, y: 540, fontSize: 96, fill: "#FFFFFF", anchor: "middle" })
- *     .children(text),
+ *   view: (h, { frame, text }) =>
+ *     h.label.geometry({ x: 960, y: 540 }).style({ fontSize: 96, fill: "#FFFFFF", anchor: "middle" }).children(text),
  * })
  * ```
  */
 export const view = <const Name extends string, Props>({ name, props, view: draw }: {
   readonly name: Name
   readonly props: Schema.Codec<Props, any>
-  readonly view: (h: H, props: Props) => View.Content<never>
+  readonly view: (h: H, props: Props) => Content
 }) => component({ name, props, model: Schema.Struct({}), message: Schema.Never }).make({
   init: () => ({}),
   update: {},

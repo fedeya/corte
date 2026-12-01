@@ -1,6 +1,7 @@
 import { Effect, Schema, SchemaTransformation } from "effect"
 import * as Css from "./internal/color.ts"
 import * as Decoded from "./internal/decoded.ts"
+import * as SvgPath from "./internal/path-data.ts"
 
 // Animation lands on the edges of these ranges all the time: a spring starts at scale 0, an
 // overshooting easing takes opacity to 1.04, a shrinking bar reaches a width of -0.0001. Decoding
@@ -122,8 +123,13 @@ export const Stroke = Schema.Struct({
   width: Length,
   cap: Schema.optionalKey(Schema.Literals(["butt", "round", "square"])),
   join: Schema.optionalKey(Schema.Literals(["miter", "round", "bevel"])),
+  /** How far a miter join can extend, as a multiple of the stroke width. Defaults to 4. */
+  miterLimit: Schema.optionalKey(Schema.Finite.pipe(Schema.decodeTo(
+    Schema.Finite.check(Schema.isGreaterThanOrEqualTo(1)),
+    clampTo(1, Number.POSITIVE_INFINITY),
+  ))),
   /** Dash and gap lengths, repeated along the stroke: `[12, 8]`. */
-  dash: Schema.optionalKey(Schema.NonEmptyArray(Length)),
+  dash: Schema.optionalKey(Schema.Array(Length).check(Schema.isMinLength(1))),
   /**
    * Where the dash pattern starts. Animate it with a single dash as long as the path to draw a
    * line on: `dash: [length, length], dashOffset: length * (1 - progress)`.
@@ -133,39 +139,76 @@ export const Stroke = Schema.Struct({
 })
 export type Stroke = typeof Stroke.Type
 
-export const RectPaint = Schema.Struct({
+// Every drawn thing is its geometry, which says where it is and what shape it has, and its style,
+// which says how it looks. The split is SVG's: geometry properties (`x`, `cx`, `rx`, `d`, …) on one
+// side, presentation properties (`fill`, `stroke`, `font-size`, …) on the other. The vocabulary sets
+// them apart, `h.rect.geometry(box).style({ fill })`, and a node's paint holds both.
+
+/** How a rect or an ellipse is painted, whatever its geometry. With neither fill nor stroke it draws nothing. */
+export const ShapeStyle = Schema.Struct({
+  /** Omit to leave the interior unpainted. */
+  fill: Schema.optionalKey(Fill),
+  /** Fades the fill without fading the stroke. Defaults to 1. */
+  fillOpacity: Schema.optionalKey(Unit),
+  /** Omit to leave the outline unpainted. */
+  stroke: Schema.optionalKey(Stroke),
+  /** Fades the painted figure as a whole. Defaults to 1. */
+  opacity: Schema.optionalKey(Unit),
+})
+export type ShapeStyle = typeof ShapeStyle.Type
+
+/** How a path is painted: as a rect or an ellipse is, and how its overlapping or nested contours fill. */
+export const PathStyle = Schema.Struct({
+  ...ShapeStyle.fields,
+  /** `nonzero`, the default, or `evenodd`, which makes a nested contour a hole whichever way it runs. */
+  fillRule: Schema.optionalKey(Schema.Literals(["nonzero", "evenodd"])),
+})
+export type PathStyle = typeof PathStyle.Type
+
+/** A rectangle in its parent's coordinates: where a picture, a source's pixels or a clip goes. */
+export const Box = Schema.Struct({
   x: Schema.Finite,
   y: Schema.Finite,
   width: Length,
   height: Length,
-  /** Corner radius. Defaults to square corners. */
-  radius: Schema.optionalKey(Length),
-  fill: Fill,
-  stroke: Schema.optionalKey(Stroke),
-  opacity: Schema.optionalKey(Unit),
 })
+export type Box = typeof Box.Type
+
+/** Where a rect is, and how round its corners are. */
+export const RectGeometry = Schema.Struct({
+  ...Box.fields,
+  /** Corner radius on both axes, or just the horizontal one when `radiusY` is set. */
+  radius: Schema.optionalKey(Length),
+  /** Vertical corner radius. A single radius sets both axes; without either the corners are square. */
+  radiusY: Schema.optionalKey(Length),
+})
+export type RectGeometry = typeof RectGeometry.Type
+
+export const RectPaint = Schema.Struct({ ...RectGeometry.fields, ...ShapeStyle.fields })
 export type RectPaint = typeof RectPaint.Type
 
-export const EllipsePaint = Schema.Struct({
+/** An ellipse's center and radii; a circle has equal radii. */
+export const EllipseGeometry = Schema.Struct({
   cx: Schema.Finite,
   cy: Schema.Finite,
   rx: Length,
   ry: Length,
-  fill: Schema.optionalKey(Fill),
-  stroke: Schema.optionalKey(Stroke),
-  opacity: Schema.optionalKey(Unit),
 })
+export type EllipseGeometry = typeof EllipseGeometry.Type
+
+export const EllipsePaint = Schema.Struct({ ...EllipseGeometry.fields, ...ShapeStyle.fields })
 export type EllipsePaint = typeof EllipsePaint.Type
 
-/** SVG path data: commands, numbers, separators. */
-export const PathData = Schema.NonEmptyString.check(Schema.isPattern(/^[MmLlHhVvCcSsQqTtAaZz0-9eE.,\s+-]+$/))
+/** SVG path data beginning with a move (`M` or `m`). */
+export const PathData = Schema.String.check(Schema.makeFilter((d) =>
+  SvgPath.scan(d) || "Expected SVG path data beginning with a move (M or m), with complete commands and finite coordinates",
+))
 
-export const PathPaint = Schema.Struct({
-  d: PathData,
-  fill: Schema.optionalKey(Fill),
-  stroke: Schema.optionalKey(Stroke),
-  opacity: Schema.optionalKey(Unit),
-})
+/** A path's outline, as SVG path data. */
+export const PathGeometry = Schema.Struct({ d: PathData })
+export type PathGeometry = typeof PathGeometry.Type
+
+export const PathPaint = Schema.Struct({ ...PathGeometry.fields, ...PathStyle.fields })
 export type PathPaint = typeof PathPaint.Type
 
 /** A background drawn behind text, sized to it from the declared fonts' metrics. */
@@ -179,10 +222,13 @@ export const TextBox = Schema.Struct({
 })
 export type TextBox = typeof TextBox.Type
 
-// What text looks like, wherever it runs: in lines, or along a curve.
-const glyphs = {
-  fontSize: Length,
-  fill: Fill,
+/**
+ * How glyphs look, wherever they run: in lines, or along a curve. Like CSS, text without a size or
+ * a fill is 16 pixels and black; a view gives both, as the frame is much bigger than a page.
+ */
+export const GlyphStyle = Schema.Struct({
+  fontSize: Length.pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed(16))),
+  fill: Fill.pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed<Fill>("#000000"))),
   opacity: Schema.optionalKey(Unit),
   /** A font key declared in the composition assets. Text without one uses the default font. */
   family: Schema.optionalKey(Schema.NonEmptyString),
@@ -192,14 +238,12 @@ const glyphs = {
   letterSpacing: Schema.optionalKey(Schema.Finite),
   /** An outline around the glyphs. */
   stroke: Schema.optionalKey(Stroke),
-}
+})
+export type GlyphStyle = typeof GlyphStyle.Type
 
-/** Text in lines from (`x`, `y`): wrapped, boxed and laid out from the declared fonts' metrics. */
-export const TextPaint = Schema.Struct({
-  x: Schema.Finite,
-  /** The first line's baseline. */
-  y: Schema.Finite,
-  ...glyphs,
+/** How text in lines looks, wraps and sits on its place: its glyphs' style, and its lines'. */
+export const TextStyle = Schema.Struct({
+  ...GlyphStyle.fields,
   /** Distance between baselines as a multiple of `fontSize`, for text on several lines. Defaults to 1.2. */
   lineHeight: Schema.optionalKey(Positive),
   /** Wraps the text at spaces into lines no wider than this, measured with the declared fonts. */
@@ -212,6 +256,18 @@ export const TextPaint = Schema.Struct({
   /** A background sized to the text, such as a caption pill or a badge. */
   box: Schema.optionalKey(TextBox),
 })
+export type TextStyle = typeof TextStyle.Type
+
+/** Where text in lines starts: its first line's baseline at `y`, its `anchor` at `x`. */
+export const TextGeometry = Schema.Struct({
+  x: Schema.Finite,
+  /** The first line's baseline, or the last's with `baseline: "last"`. */
+  y: Schema.Finite,
+})
+export type TextGeometry = typeof TextGeometry.Type
+
+/** Text in lines from (`x`, `y`): wrapped, boxed and laid out from the declared fonts' metrics. */
+export const TextPaint = Schema.Struct({ ...TextGeometry.fields, ...TextStyle.fields })
 export type TextPaint = typeof TextPaint.Type
 
 /** A curve for text to run along: SVG path data, in the text's coordinates moved by its `x` and `y`. */
@@ -226,23 +282,24 @@ export const TextPath = Schema.Struct({
 })
 export type TextPath = typeof TextPath.Type
 
-/**
- * Text along a curve, in one line and one style: an arched title, a name that follows a road. It
- * runs the way the curve is drawn, so reversing the path sets it on the curve's other side.
- */
-export const TextPathPaint = Schema.Struct({
-  /** Moves the curve across. */
+/** The curve text runs along, moved across by `x` and down by `y`. */
+export const TextPathGeometry = Schema.Struct({
   x: Schema.Finite,
-  /** Moves the curve down. */
   y: Schema.Finite,
-  ...glyphs,
   path: TextPath,
 })
+export type TextPathGeometry = typeof TextPathGeometry.Type
+
+/**
+ * Text along a curve, in one line and one style: an arched title, a name that follows a road. It
+ * runs the way the curve is drawn, so reversing the path sets it on the curve's other side. Its
+ * style is its glyphs' alone, as it has no lines to wrap, box or set on a baseline.
+ */
+export const TextPathPaint = Schema.Struct({ ...TextPathGeometry.fields, ...GlyphStyle.fields })
 export type TextPathPaint = typeof TextPathPaint.Type
 
-/** A stretch of text with its own fill, family, size, opacity or box. */
-export const Run = Schema.Struct({
-  text: PlainText,
+/** How a stretch of text differs from the rest of its label: its own fill, family, size, opacity or box. */
+export const RunStyle = Schema.Struct({
   fill: Schema.optionalKey(Fill),
   family: Schema.optionalKey(Schema.NonEmptyString),
   opacity: Schema.optionalKey(Unit),
@@ -254,6 +311,10 @@ export const Run = Schema.Struct({
    */
   box: Schema.optionalKey(TextBox),
 })
+export type RunStyle = typeof RunStyle.Type
+
+/** A stretch of text in its own style. */
+export const Run = Schema.Struct({ text: PlainText, ...RunStyle.fields })
 export type Run = typeof Run.Type
 
 export const AssetId = Schema.NonEmptyString.check(Schema.isPattern(/^[\w-]+$/)).pipe(Schema.brand("AssetId"))
@@ -270,31 +331,47 @@ export type Fit = typeof Fit.Type
 export const Sampling = Schema.Literals(["smooth", "pixelated"])
 export type Sampling = typeof Sampling.Type
 
-export const ImagePaint = Schema.Struct({
-  asset: AssetId,
-  x: Schema.Finite,
-  y: Schema.Finite,
-  width: Length,
-  height: Length,
+/** How an image or a video clip fills its box, and how much of it shows. */
+export const PictureStyle = Schema.Struct({
   fit: Schema.optionalKey(Fit),
   sampling: Schema.optionalKey(Sampling),
   opacity: Schema.optionalKey(Unit),
+})
+export type PictureStyle = typeof PictureStyle.Type
+
+export const ImagePaint = Schema.Struct({
+  asset: AssetId,
+  ...Box.fields,
+  ...PictureStyle.fields,
 })
 export type ImagePaint = typeof ImagePaint.Type
 
 export const VideoPaint = Schema.Struct({
   asset: AssetId,
-  x: Schema.Finite,
-  y: Schema.Finite,
-  width: Length,
-  height: Length,
+  ...Box.fields,
   /** Seconds into the clip: `frame / fps` plays it from the start. Past its end, the last frame holds. */
   time: Length,
-  fit: Schema.optionalKey(Fit),
+  ...PictureStyle.fields,
+})
+export type VideoPaint = typeof VideoPaint.Type
+
+/** What a pixels node draws: a source the composition declares, by name, and its params as data. */
+export const PixelsSource = Schema.Struct({
+  /** The name of a declared source. */
+  source: Schema.NonEmptyString,
+  /** What the source draws, as data its own Schema decodes. */
+  params: Schema.optionalKey(Schema.Json),
+})
+export type PixelsSource = typeof PixelsSource.Type
+
+/** How finely a source's pixels are drawn, how they're scaled to the box, and how much of them shows. */
+export const PixelsStyle = Schema.Struct({
+  /** How finely it's drawn, as a share of the frame's pixels: 1, the default, is as sharp as the frame. */
+  resolution: Schema.optionalKey(Unit),
   sampling: Schema.optionalKey(Sampling),
   opacity: Schema.optionalKey(Unit),
 })
-export type VideoPaint = typeof VideoPaint.Type
+export type PixelsStyle = typeof PixelsStyle.Type
 
 /**
  * Pixels drawn by code: a source the composition declares in `assets.sources`, given `params`
@@ -302,29 +379,14 @@ export type VideoPaint = typeof VideoPaint.Type
  * `resolution` share of them, like a layer.
  */
 export const PixelsPaint = Schema.Struct({
-  /** The name of a declared source. */
-  source: Schema.NonEmptyString,
-  /** What the source draws, as data its own Schema decodes. */
-  params: Schema.optionalKey(Schema.Json),
-  x: Schema.Finite,
-  y: Schema.Finite,
-  width: Length,
-  height: Length,
-  /** How finely it's drawn, as a share of the frame's pixels: 1, the default, is as sharp as the frame. */
-  resolution: Schema.optionalKey(Unit),
-  sampling: Schema.optionalKey(Sampling),
-  opacity: Schema.optionalKey(Unit),
+  ...PixelsSource.fields,
+  ...Box.fields,
+  ...PixelsStyle.fields,
 })
 export type PixelsPaint = typeof PixelsPaint.Type
 
 /** Children outside this rectangle, in the group's own coordinates, are not drawn. */
-export const ClipRect = Schema.Struct({
-  x: Schema.Finite,
-  y: Schema.Finite,
-  width: Length,
-  height: Length,
-  radius: Schema.optionalKey(Length),
-})
+export const ClipRect = Schema.Struct({ ...Box.fields, radius: Schema.optionalKey(Length) })
 /** Children outside this path, in the group's own coordinates, are not drawn. */
 export const ClipPath = Schema.Struct({ d: PathData })
 export const Clip = Schema.Union([ClipRect, ClipPath])

@@ -92,9 +92,9 @@ const layerProps = ["resolution", "sampling", "filters"] as const
 
 const sceneNode = Effect.fnUntraced(function* (node: VisibleNode): Effect.fn.Return<unknown, SceneTreeError> {
   if (node._tag === "Text") return yield* treeError("Text belongs inside a video label")
-  // Video elements draw what `paint` and the group methods say; HTML attributes would be lost.
+  // Video elements draw what their methods set, such as `geometry` and `style`; HTML attributes would be lost.
   if (Object.keys(node.attrs).length > 0) {
-    return yield* treeError(`A video ${node.tag} takes no attributes (${Object.keys(node.attrs).join(", ")}); use its paint`)
+    return yield* treeError(`A video ${node.tag} takes no attributes (${Object.keys(node.attrs).join(", ")}); use its methods`)
   }
 
   switch (node.tag) {
