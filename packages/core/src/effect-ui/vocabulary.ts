@@ -1,5 +1,5 @@
-import type { Component } from "@effect/ui"
-import { Schema } from "effect"
+import type * as Component from "@effect/ui/Component"
+import * as Schema from "effect/Schema"
 import * as Metrics from "../text/metrics.ts"
 import { component, type Drawn, type Elements, type H } from "./elements.ts"
 import type { Fonts, Provided } from "./shared.ts"

@@ -38,6 +38,10 @@ source is needed, clone the repo at the pinned revision.
   the schemas. Use `Scope` for mounted trees and tests for the actual renderer.
 - Keep the Scene IR independent of Effect UI. Only the adapter talks to its host
   and prerender APIs.
+- In `packages/*/src`, import Effect's modules whole, from their own paths, as
+  Effect's packages do: `import * as Effect from "effect/Effect"`,
+  `import * as View from "@effect/ui/View"`. Examples, tests and scripts import
+  from `"effect"`, as Effect's docs do. `bun run lint` checks it.
 
 ## Commits and pull requests
 

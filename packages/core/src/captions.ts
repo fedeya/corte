@@ -1,4 +1,5 @@
-import { Effect, Schema } from "effect"
+import * as Effect from "effect/Effect"
+import * as Schema from "effect/Schema"
 import * as Audio from "./audio.ts"
 import type { FrameIndex, Spec } from "./composition.ts"
 import * as Scene from "./scene.ts"

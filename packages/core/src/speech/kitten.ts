@@ -1,4 +1,7 @@
-import { Effect, FileSystem, Path, Struct } from "effect"
+import * as Effect from "effect/Effect"
+import * as FileSystem from "effect/FileSystem"
+import * as Path from "effect/Path"
+import * as Struct from "effect/Struct"
 import * as English from "./english.ts"
 import * as Model from "./model.ts"
 import { SpeechError } from "./synthesizer.ts"

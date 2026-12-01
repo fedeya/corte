@@ -1,4 +1,4 @@
-import { Effect } from "effect"
+import * as Effect from "effect/Effect"
 import type * as PhonemizerModule from "phonemizer"
 import { failed } from "./model.ts"
 

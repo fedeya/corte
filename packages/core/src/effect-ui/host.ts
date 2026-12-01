@@ -1,4 +1,4 @@
-import type { Renderer } from "@effect/ui"
+import type * as Renderer from "@effect/ui/Renderer"
 import { name } from "./vocabulary.ts"
 
 interface Element {

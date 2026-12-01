@@ -1,5 +1,7 @@
-import { Effect, FileSystem, Path } from "effect"
-import { CliError } from "effect/cli"
+import * as Effect from "effect/Effect"
+import * as FileSystem from "effect/FileSystem"
+import * as Path from "effect/Path"
+import * as CliError from "effect/cli/CliError"
 
 // corte's agent skill: how to make a film with corte, from the brief to the render. It ships in the
 // package, so the skill a project installs always describes the corte the project has.

@@ -1,6 +1,13 @@
 import { createHash } from "node:crypto"
-import { Config, Effect, FileSystem, Option, Path, Ref, Stream } from "effect"
-import { FetchHttpClient, HttpClient } from "effect/http"
+import * as Config from "effect/Config"
+import * as Effect from "effect/Effect"
+import * as FileSystem from "effect/FileSystem"
+import * as Option from "effect/Option"
+import * as Path from "effect/Path"
+import * as Ref from "effect/Ref"
+import * as Stream from "effect/Stream"
+import * as FetchHttpClient from "effect/http/FetchHttpClient"
+import * as HttpClient from "effect/http/HttpClient"
 import { SpeechError } from "./synthesizer.ts"
 
 /** Where corte keeps what it downloads and synthesizes: `$CORTE_CACHE`, else `~/.cache/corte`. */

@@ -100,6 +100,9 @@ export default defineConfig({
     "typescript/ban-ts-comment": "error",
     "typescript/no-unsafe-function-type": "error",
     "typescript/no-empty-object-type": "error",
+    // Library code imports Effect's modules whole, from their own paths, as Effect's packages do:
+    // `import * as Effect from "effect/Effect"`. tsconfig.json names the packages and the files.
+    "effecttsgo/prefer-namespace-import": "error",
     // Every public module of corte is a namespace (`corte/Scene`, `Scene.rect`), as in Effect, and
     // modules are imported whole where they're composed: `import * as Scene from "./scene.ts"`.
     "import/no-namespace": "off",

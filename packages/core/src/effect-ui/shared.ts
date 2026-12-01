@@ -1,5 +1,6 @@
-import { Component, type View } from "@effect/ui"
-import { Schema } from "effect"
+import * as Component from "@effect/ui/Component"
+import type * as View from "@effect/ui/View"
+import * as Schema from "effect/Schema"
 import { type Cue, Cues } from "../audio.ts"
 import { MissingCue } from "../sequence.ts"
 import * as Metrics from "../text/metrics.ts"
