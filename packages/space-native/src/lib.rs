@@ -1,4 +1,4 @@
-//! corte's 3D renderer: a world of meshes drawn on the GPU through wgpu, for `Space`.
+//! corte's GPU renderer, through wgpu: worlds of meshes for `Space`, and shaders for `Pixels.shader` (`shader.rs`).
 //!
 //! TypeScript builds the meshes and places the things; this draws them. Meshes and textures
 //! are uploaded once, a stage at a time. Each frame comes as settings in JSON (the camera, the
@@ -15,6 +15,7 @@ use napi_derive::napi;
 use serde::Deserialize;
 use wgpu::util::DeviceExt;
 
+mod shader;
 mod text;
 
 const COLOR: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
@@ -22,7 +23,7 @@ const NORMAL: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 const DEPTH_VIEW: wgpu::TextureFormat = wgpu::TextureFormat::R32Float;
 const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 const SINGLE: wgpu::TextureFormat = wgpu::TextureFormat::R16Float;
-const OUT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
+pub(crate) const OUT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 const SPOT_SIZE: u32 = 2048;
 
 /// Floats a vertex: position, normal, texture coordinates, color, a pad, joints and weights.
@@ -34,7 +35,7 @@ const CASTS_SHADOW: u32 = 1;
 const MIRRORED: u32 = 2;
 const CLEAR: u32 = 4;
 
-fn failure(message: impl std::fmt::Display) -> Error {
+pub(crate) fn failure(message: impl std::fmt::Display) -> Error {
     Error::from_reason(message.to_string())
 }
 
@@ -223,9 +224,9 @@ struct Passes {
     straight: wgpu::RenderPipeline,
 }
 
-struct Gpu {
-    device: wgpu::Device,
-    queue: wgpu::Queue,
+pub(crate) struct Gpu {
+    pub(crate) device: wgpu::Device,
+    pub(crate) queue: wgpu::Queue,
     adapter: String,
     frame_layout: wgpu::BindGroupLayout,
     cast_layout: wgpu::BindGroupLayout,
@@ -247,7 +248,7 @@ struct Gpu {
 
 static GPU: OnceLock<std::result::Result<Gpu, String>> = OnceLock::new();
 
-fn gpu() -> Result<&'static Gpu> {
+pub(crate) fn gpu() -> Result<&'static Gpu> {
     GPU.get_or_init(|| pollster::block_on(Gpu::new())).as_ref().map_err(failure)
 }
 
@@ -722,7 +723,7 @@ fn batches(instances: &[f32], keep: impl Fn(u32) -> bool, ordered: bool) -> (Vec
     (batches, data)
 }
 
-fn pass<'a>(encoder: &'a mut wgpu::CommandEncoder, label: &str, target: &'a wgpu::TextureView, load: wgpu::LoadOp<wgpu::Color>) -> wgpu::RenderPass<'a> {
+pub(crate) fn pass<'a>(encoder: &'a mut wgpu::CommandEncoder, label: &str, target: &'a wgpu::TextureView, load: wgpu::LoadOp<wgpu::Color>) -> wgpu::RenderPass<'a> {
     encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
         label: Some(label),
         color_attachments: &[Some(wgpu::RenderPassColorAttachment {

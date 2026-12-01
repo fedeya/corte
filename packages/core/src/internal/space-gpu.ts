@@ -1,17 +1,15 @@
-import { Effect, Path, Predicate, Schema } from "effect"
+import { Effect, Schema } from "effect"
 import * as Pixels from "../pixels.ts"
 import type { Exposures, Group, Mesh, Texture, Thing, World } from "../space.ts"
+import { addon, describe, NativeFunction } from "./gpu.ts"
 import * as M from "./space-math.ts"
 import { pose } from "./space-skin.ts"
 
-// The adapter between Space and its renderer, a native addon that draws on the GPU with wgpu.
+// The adapter between Space and its renderer, the GPU addon (`gpu.ts`), which draws with wgpu.
 // TypeScript places the things, nested groups and all, poses their skeletons, works out the
 // camera's matrices and the boxes the lights' shadow maps cover, and hands each frame over as a
 // little JSON, a flat list of instances, a row of floats a thing, and the joints of their skins.
-// The addon ships in a package of its own a platform, such as corte-space-darwin-arm64, which
-// corte lists as an optional dependency.
 
-const NativeFunction = Schema.declare(Predicate.isFunction)
 const decodeBinding = Schema.decodeUnknownEffect(Schema.Struct({ Renderer: NativeFunction, textMesh: NativeFunction }))
 const decodeMethods = Schema.decodeUnknownEffect(Schema.Struct({
   addMesh: NativeFunction, addTexture: NativeFunction, render: NativeFunction, adapter: NativeFunction,
@@ -24,40 +22,14 @@ const decodeText = Schema.decodeUnknownEffect(Schema.Struct({
   triangles: Schema.instanceOf(Uint32Array),
 }))
 
-const describe = (cause: unknown) => cause instanceof Error ? cause.message : String(cause)
-
-type Binding = Effect.Success<ReturnType<typeof open>>
-
-const open = Effect.fnUntraced(function* (source: string) {
+/** Space's part of the addon: its renderer and its text tessellator. */
+const binding = Effect.fnUntraced(function* (source: string) {
   const failed = (message: string) => (cause: unknown) => new Pixels.SourceFailed({ source, message, cause })
-  const platform = `${process.platform}-${process.arch}`
-  const href = yield* Effect.try({
-    try: () => import.meta.resolve(`corte-space-${platform}/corte_space.node`),
-    catch: failed(`3D draws on the GPU through corte-space-${platform}, which isn't installed: corte has no build of it for ${platform} yet, or it was installed without its optional dependencies`),
-  })
-  const path = yield* Path.Path
-  const binary = yield* path.fromFileUrl(new URL(href)).pipe(Effect.mapError(failed(`The 3D renderer resolved to an invalid path: ${href}`)))
-  const exports = yield* Effect.try({
-    try: (): unknown => {
-      const module: { exports: unknown } = { exports: {} }
-      process.dlopen(module, binary)
-      return module.exports
-    },
-    catch: failed(`Could not load the 3D renderer from corte-space-${platform}. Reinstall corte.`),
-  })
+  const exports = yield* addon.pipe(Effect.mapError((cause) => new Pixels.SourceFailed({ source, message: cause.message, cause })))
   const { Renderer, textMesh } = yield* decodeBinding(exports).pipe(Effect.mapError(failed("The 3D renderer isn't the one corte expects")))
   const methods = yield* decodeMethods(Renderer.prototype).pipe(Effect.mapError(failed("The 3D renderer isn't the one corte expects")))
   return { Renderer, textMesh, methods }
 })
-
-// The addon is loaded once a process: a binary can't be opened twice.
-let opened: Binding | undefined
-
-const binding = (source: string) => opened === undefined
-  ? open(source).pipe(Effect.tap((loaded) => Effect.sync(() => {
-    opened = loaded
-  })))
-  : Effect.succeed(opened)
 
 /** `text`'s outlines in a font, made solid by the renderer's own tessellator. */
 export const textMesh = Effect.fnUntraced(function* (source: string, font: Uint8Array, text: string, depth: number, spacing: number) {

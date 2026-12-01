@@ -20,8 +20,9 @@ with its source, author and license.
 
 ## Make it in corte first
 
-Shapes, type, gradients, masks, layers with dither and grain, pixel sources, 3D meshes made in
-code (`Space.box`, `lathe`, `extrude`, `combine`, `text`), synthesized sound effects
+Shapes, type, gradients, masks, layers with dither and grain, pixel sources, WGSL shaders
+(`Pixels.shader`), 3D meshes made in code (`Space.box`, `lathe`, `extrude`, `combine`, `text`),
+synthesized sound effects
 (`Sound.*`, `Sound.custom`), a synthesized score and local voices need no files and no licenses,
 and render the same everywhere. A picture made from shapes also animates: its parts move,
 draw on and recolor. Reach for files when the film needs something corte can't draw well: a

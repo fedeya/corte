@@ -260,42 +260,46 @@ audio: {
   must be pure; pass the frame (or seconds) as a param for pixels that move. `prepare` instead of
   `draw` reads files once. `resolution` (a share of the pixels, such as 0.5) makes a costly
   source affordable while you iterate, and `sampling: "pixelated"` keeps its pixels square.
-- **A shader over any scene.** A source's `inputs` are the `h.texture` children of its
-  `h.pixels`, each drawn to RGBA first, so a source can bend whatever a shot draws: fold it into a
-  kaleidoscope, swirl it, ripple it, split its colors, sort its pixels, recolor it by brightness.
-  This is how the trip in the corte repository's `examples/turbina` (`shaders.ts`, `look.ts`) works:
+- **A shader over any scene: `Pixels.shader`.** A fragment shader in WGSL on the GPU, declared
+  and shown like any source. A source's `inputs` are the `h.texture` children of its `h.pixels`,
+  each drawn to RGBA first, so a shader can bend whatever a shot draws: fold it into a
+  kaleidoscope, swirl it, ripple it, split its colors, recolor it by brightness, or draw from
+  nothing (noise, fields, raymarched shapes). This is how the trip in the corte repository's
+  `examples/turbina` (`shaders.ts`, `look.ts`) works:
 
 ```ts
-const Bend = Pixels.source("Bend", {
-  params: Schema.Struct({ t: Schema.Finite, swirl: Schema.Finite }),
-  draw: ({ width, height, rgba }, { t, swirl }, inputs) => {
-    const source = inputs.get("in")
-    if (source === undefined) return
-    for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
-      const dx = x - width / 2, dy = y - height / 2
-      const turn = swirl * Math.hypot(dx, dy) / height + t
-      const sx = Math.round(width / 2 + dx * Math.cos(turn) - dy * Math.sin(turn))
-      const sy = Math.round(height / 2 + dx * Math.sin(turn) + dy * Math.cos(turn))
-      if (sx < 0 || sy < 0 || sx >= source.width || sy >= source.height) continue // stays clear: mirror sx, sy to fill
-      const from = (sy * source.width + sx) * 4, to = (y * width + x) * 4
-      for (let c = 0; c < 4; c++) rgba[to + c] = source.rgba[from + c] ?? 0
-    }
-  },
+const Bend = Pixels.shader("Bend", {
+  // The uniform struct: numbers are f32, tuples of 2 to 4 numbers vec2f to vec4f, colors vec3f.
+  params: Schema.Struct({
+    t: Schema.Finite,
+    swirl: Schema.Finite.pipe(Schema.withConstructorDefault(Effect.succeed(1))), // may be left out
+  }),
+  inputs: ["in"],
+  wgsl: `fn shade(uv: vec2f) -> vec4f {
+    let aspect = vec2f(canvas.size.x / canvas.size.y, 1.0);
+    let p = (uv - 0.5) * aspect;
+    let turn = params.swirl * length(p) + params.t;
+    let q = vec2f(p.x * cos(turn) - p.y * sin(turn), p.x * sin(turn) + p.y * cos(turn));
+    return sample(in, q / aspect + 0.5);
+  }`,
 })
 
-// In a shot: draw the scene into the texture "in", and the source bends it.
+// In a shot: draw the scene into the texture "in", and the shader bends it.
 h.pixels.source(Bend.with({ t: frame / 30, swirl: 1.5 }))
   .geometry({ x: 0, y: 0, width: 1920, height: 1080 })
-  .style({ resolution: 0.5 })
-  .children(
-    h.texture.name("in").geometry({ width: 960, height: 540 }).children(
-      h.group.transform({ scale: 0.5 }).children(scene),
-    ),
-  )
+  .children(h.texture.name("in").geometry({ width: 1920, height: 1080 }).children(scene))
 ```
 
-  It runs on the CPU, a pixel at a time: at `resolution: 0.5` a 1080p frame is half a million
-  pixels. Keep the per-pixel work small, and read the texture at the size you drew it.
+  `shade(uv)` gets `uv` from 0 to 1 from the top left and returns straight RGBA from 0 to 1. It
+  reads `params.<name>`, `canvas.size` in pixels, and each input by name: `sample(in, uv)` reads
+  smoothly (clamped at the edges; mirror or wrap `uv` yourself), `textureLoad` exactly, and
+  `bilinear` and `nearest` are samplers. `with` takes the params as the Schema's `make` does: a
+  field with a constructor default may be left out, an optional one is 0 in the shader. A compile
+  error fails the source with the line in `wgsl`. It's still pure: pass the time as a param, no
+  state carries between frames. It runs where `Space` does (macOS on Apple silicon today) and
+  costs about 3 ms a 1080p frame; the input's own drawing usually costs more. Keep a
+  `Pixels.source` on the CPU for what isn't a pixel at a time (sorting a column) or needs doubles
+  (a deep fractal zoom).
 - `Space.source(name, { meshes, textures })` is a 3D world drawn on the GPU (native addon,
   macOS on Apple silicon today). Meshes: `Space.box({ width, height, depth, radius })`,
   `plane({ width, height, repeat })`, `sphere`, `cylinder`, `lathe({ profile })`,
