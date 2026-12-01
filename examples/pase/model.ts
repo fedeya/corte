@@ -52,7 +52,8 @@ const cubo = Space.combine([
 /** A cone pointing up y, from a point at the origin to a disc of radius 1 at height 1: a beam of light. */
 const beam = Space.lathe({ profile: [[0, 0], [1, 1], [0, 1]], segments: 32 })
 
-export const World = Space.source("pase", {
+// Named with its film: Pase shows Cubo's world beside its own.
+export const World = Space.source("pase/World", {
   meshes: {
     meadow: Space.plane({ width: 160, height: 160, repeat: [40, 40] }),
     screen: Space.plane({ width: 16, height: 9 }),

@@ -1,8 +1,8 @@
 import { Animation, Composition, type Space, Video } from "corte"
 import { Schema } from "effect"
-import { frameBox, pampa, vignette } from "./look.ts"
-import { skin, type Eyes } from "./skin.ts"
-import { lowerThird } from "./text.ts"
+import { frameBox, PampaView, Vignette } from "./look.ts"
+import { Skin, type Eyes } from "./skin.ts"
+import { LowerThird } from "./text.ts"
 import * as Wire from "./wire.ts"
 import {
   air, cow, dawn, type Entry, fenceAlong, groundAt, heading, herd, morning, scatter, tankAt, type Vec3, windmill,
@@ -69,9 +69,9 @@ export const Pampas = Video.view({
       : { position: lerp3([31, 1.25, 1], [29.5, 1.3, 0], t), target: lerp3([19, 0.8, -11], [18, 0.8, -11.5], t), projection: perspective(30), focus: { blur: 0.012 } }
     const world = air(dawn, camera, landscape(frame, [hero, ...(wide ? [] : nearHerd(frame))]))
     return h.group(
-      pampa(h, world, [skin(h, { frame })]),
-      vignette(h, 0.5),
-      lowerThird(h, frame, { title: "THE PAMPAS", subtitle: "Buenos Aires Province, Argentina", from: 30, to: 172 }),
+      PampaView(h, world, [Skin(h, { frame })]),
+      Vignette(h, 0.5),
+      LowerThird(h, frame, { title: "THE PAMPAS", subtitle: "Buenos Aires Province, Argentina", from: 30, to: 172 }),
     )
   },
 })
@@ -101,7 +101,7 @@ export const Spot = Video.view({
     const count = Math.round(5856 * Animation.progress(frame, 142, 70, "easeOut"))
     return h.group(
       h.group.brightness(1 - 0.35 * lines).children(
-        pampa(h, world, [skin(h, { frame, eyes: blinkAt(frame, [96, 300, 352]) })]),
+        PampaView(h, world, [Skin(h, { frame, eyes: blinkAt(frame, [96, 300, 352]) })]),
       ),
       lines <= 0 ? h.group() : h.group.opacity(lines).children(
         h.group.blur(5).opacity(0.7).children(h.path.geometry({ d: wire }).style({ stroke: { color: "#38E8FF", width: 2.2 } })),
@@ -112,8 +112,8 @@ export const Spot = Video.view({
           h.label.geometry({ x: 126, y: 290 }).style({ fontSize: 24, fill: "#6FD3E6", family: "Mono", letterSpacing: 4 }).children(`${triangles} facing the camera`),
         ),
       ),
-      vignette(h, 0.4),
-      lowerThird(h, frame, { title: "SPOT", subtitle: "Bos taurus triangulatus", from: 26, to: 140 }),
+      Vignette(h, 0.4),
+      LowerThird(h, frame, { title: "SPOT", subtitle: "Bos taurus triangulatus", from: 26, to: 140 }),
     )
   },
 })
@@ -204,8 +204,8 @@ export const Cubo = Video.view({
     }
     const world = air(morning, camera, landscape(frame + 750, [hero, missing(frame)]), { bloom: { strength: 0.7, threshold: 0.95, radius: 24 } })
     return h.group(
-      pampa(h, world, [skin(h, { frame, eyes })]),
-      vignette(h, frame >= 290 ? 0.6 : 0.4),
+      PampaView(h, world, [Skin(h, { frame, eyes })]),
+      Vignette(h, frame >= 290 ? 0.6 : 0.4),
     )
   },
 })

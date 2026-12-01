@@ -11,7 +11,7 @@ const meshes = {
   can: Space.cylinder(),
   arrow: Space.extrude({ shape: [[0, 0], [1, 0], [1, -0.3], [1.6, 0.25], [1, 0.8], [1, 0.5], [0, 0.5]], depth: 0.2 }),
 }
-const World = Space.source("world", { meshes })
+const World = Space.source("World", { meshes })
 
 const front: Space.Camera = { position: [0, 0, 5], projection: { kind: "orthographic", height: 2 } }
 
@@ -109,7 +109,7 @@ it.effect.skipIf(!spaceBuild)("smooths edges with more samples, draws the same t
     expect(alphas(smooth.canvas.rgba).size).toBeGreaterThan(2)
 
     const missing = yield* Effect.flip(drawn({ camera: front, things: [{ mesh: "teapot", color: "#FFFFFF" }] }))
-    expect(missing).toMatchObject({ _tag: "SourceFailed", source: "world" })
+    expect(missing).toMatchObject({ _tag: "SourceFailed", source: "World" })
     expect(missing.message).toContain('No mesh is named "teapot"')
   }).pipe(Effect.provide(BunServices.layer)))
 

@@ -1,13 +1,13 @@
 import { Composition, Sequence, Video, VideoUI } from "corte"
 import { Effect, Schema } from "effect"
 import { Cubo, loadSpot, Pampas, Spot, spotProps } from "./act1.ts"
-import { bajon, fin } from "./act3.ts"
-import { fractal } from "./fractal.ts"
-import { turbina } from "./peak.ts"
+import { Bajon, Fin } from "./act3.ts"
+import { FractalShot } from "./fractal.ts"
+import { Turbina } from "./peak.ts"
 import { fps, height, shots, avanceFrom, width } from "./score.ts"
 import { Fractal, Viaje } from "./shaders.ts"
-import { tele } from "./tele.ts"
-import { bit, efecto, manada, muuu } from "./trip.ts"
+import { Tele } from "./tele.ts"
+import { Bit, Efecto, Manada, Muuu } from "./trip.ts"
 import { lines } from "./voices.ts"
 import { Caption } from "./captions.ts"
 import { compose, level, wav } from "./music.ts"
@@ -64,21 +64,21 @@ export default Sequence.make({
   }),
   captions: { lingerFrames: 10, draw: VideoUI.overlay(Caption, (caption, at) => ({ caption, frame: at.frame })) },
   scenes: [
-    { ...shot("avance"), render: drawn("Avance", (h, frame) => turbina(h, avanceFrom + frame)) },
+    { ...shot("avance"), render: drawn("Avance", (h, frame) => Turbina(h, avanceFrom + frame)) },
     { ...shot("pampa"), render: VideoUI.shot(Pampas, (frame) => ({ frame })) },
     {
       ...shot("spot"),
       prepare: () => loadSpot.pipe(Effect.map((mesh) => VideoUI.shot(Spot, spotProps(mesh))), Effect.orDie),
     },
     { ...shot("cubo"), render: VideoUI.shot(Cubo, (frame) => ({ frame })) },
-    { ...shot("efecto"), render: drawn("Efecto", efecto) },
-    { ...shot("bit"), render: drawn("Bit", bit) },
-    { ...shot("manada"), render: drawn("Manada", manada) },
-    { ...shot("muuu"), render: drawn("Muuu", muuu) },
-    { ...shot("tele"), render: drawn("Tele", tele) },
-    { ...shot("fractal"), render: drawn("Fractal", fractal) },
-    { ...shot("turbina"), render: drawn("Turbina", turbina) },
-    { ...shot("bajon"), render: drawn("Bajon", bajon) },
-    { ...shot("fin"), render: drawn("Fin", fin) },
+    { ...shot("efecto"), render: drawn("Efecto", Efecto) },
+    { ...shot("bit"), render: drawn("Bit", Bit) },
+    { ...shot("manada"), render: drawn("Manada", Manada) },
+    { ...shot("muuu"), render: drawn("Muuu", Muuu) },
+    { ...shot("tele"), render: drawn("Tele", Tele) },
+    { ...shot("fractal"), render: drawn("Fractal", FractalShot) },
+    { ...shot("turbina"), render: drawn("Turbina", Turbina) },
+    { ...shot("bajon"), render: drawn("Bajon", Bajon) },
+    { ...shot("fin"), render: drawn("Fin", Fin) },
   ],
 })

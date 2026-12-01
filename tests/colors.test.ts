@@ -68,7 +68,7 @@ it.effect("takes gradient stops and dither palettes made in a loop, and needs a 
     expect(Schema.decodeUnknownExit(Scene.Dither)({ kind: "dither", palette: ["#000000"] })._tag).toBe("Failure")
   }))
 
-const Card = Space.source("colors", { meshes: { card: Space.plane({ width: 4, height: 4 }) } })
+const Card = Space.source("Card", { meshes: { card: Space.plane({ width: 4, height: 4 }) } })
 
 it.effect.skipIf(!spaceBuild)("colors things in 3D the same way", () =>
   Effect.gen(function* () {

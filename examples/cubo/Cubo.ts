@@ -4,9 +4,9 @@ import type { Ctx, Part } from "./look.ts"
 import { World } from "./model.ts"
 import { score } from "./score.ts"
 import { sounds } from "./sounds.ts"
-import { fractal, march, stop } from "./crowd.ts"
-import { aerial, deletePart, end, eyes, jk, party } from "./finale.ts"
-import { promptPart, v1, v10, v11, v2, v3, v4, v5, v6, v7, v8, v9 } from "./versions.ts"
+import { Fractal, March, Stop } from "./crowd.ts"
+import { Aerial, DeletePart, End, Eyes, Jk, Party } from "./finale.ts"
+import { PromptPart, v1, v10, v11, v2, v3, v4, v5, v6, v7, v8, v9 } from "./versions.ts"
 import { fps, height, lengthOf, type PartName, parts, width } from "./timeline.ts"
 
 // Cubo: the default cube, asked to make itself better, does, one feature of corte at a time,
@@ -26,8 +26,8 @@ const assets = {
 }
 
 const drawn: Readonly<Record<PartName, Part>> = {
-  prompt: promptPart, v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11,
-  fractal, march, stop, delete: deletePart, eyes, jk, party, aerial, end,
+  prompt: PromptPart, v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11,
+  fractal: Fractal, march: March, stop: Stop, delete: DeletePart, eyes: Eyes, jk: Jk, party: Party, aerial: Aerial, end: End,
 }
 
 const ShotProps = Schema.Struct({ frame: Composition.FrameIndex, fonts: Video.Fonts })

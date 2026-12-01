@@ -56,7 +56,7 @@ const asset = {
 const poses: ReadonlyArray<Cut> = ["take", "snip", "clipboard", "slash", "blackout", "butcher", "price", "court", "tango", "corten"]
 const pose = (cut: Cut) => AssetId.make(`director-${cut}`)
 
-const solid = (h: Video.H, fill: string) => h.rect.geometry({ x: 0, y: 0, width, height }).style({ fill })
+const Solid = (h: Video.H, fill: string) => h.rect.geometry({ x: 0, y: 0, width, height }).style({ fill })
 
 /** A tint of one color at an opacity, as a fill: a gradient whose stops agree. */
 const tint = (color: string, opacity: number) => ({
@@ -65,7 +65,7 @@ const tint = (color: string, opacity: number) => ({
 })
 
 /** Two eyes looking somewhere, `look` from -1 to 1 on each axis. */
-const eyes = (h: Video.H, x: number, y: number, size: number, look: { readonly x: number; readonly y: number }): ReadonlyArray<Video.Content> =>
+const Eyes = (h: Video.H, x: number, y: number, size: number, look: { readonly x: number; readonly y: number }): ReadonlyArray<Video.Content> =>
   [-1, 1].flatMap((side) => [
     h.ellipse.geometry({ cx: x + side * size * 1.25, cy: y, rx: size, ry: size })
       .style({ fill: "#FFFFFF", stroke: { color: ink, width: 3 } }),
@@ -73,19 +73,19 @@ const eyes = (h: Video.H, x: number, y: number, size: number, look: { readonly x
       .style({ fill: ink }),
   ])
 
-const chip = (h: Video.H, text: string, fill: string): Video.Content =>
+const Chip = (h: Video.H, text: string, fill: string) =>
   h.label.geometry({ x: 0, y: 0 }).style({ fontSize: 28, fill: ink, family: mono, box: { fill, padding: { x: 16, y: 8 }, radius: 10 } }).children(text)
 
 /** A row of chips that keep their places while each fades in. */
-const chips = (h: Video.H, y: number, list: ReadonlyArray<readonly [string, string, number]>): Video.Content =>
+const Chips = (h: Video.H, y: number, list: ReadonlyArray<readonly [string, string, number]>) =>
   h.stack.row().gap(14).align("center").justify("center").translateBy({ x: width / 2, y })
-    .children(...list.map(([text, fill, shown]) => h.group.opacity(clamp(shown)).children(chip(h, text, fill))))
+    .children(...list.map(([text, fill, shown]) => h.group.opacity(clamp(shown)).children(Chip(h, text, fill))))
 
 const star = (x: number, y: number, size: number) =>
   `M ${x} ${y - size} Q ${x} ${y} ${x + size} ${y} Q ${x} ${y} ${x} ${y + size} Q ${x} ${y} ${x - size} ${y} Q ${x} ${y} ${x} ${y - size} Z`
 
 /** The feature's name: on a band across the frame as it starts, for anyone watching muted, then in the corner. */
-const hud = (h: Video.H, index: number, light: boolean, at: number): Video.Content => {
+const Hud = (h: Video.H, index: number, light: boolean, at: number) => {
   const title = (segments[index]?.title ?? "").toUpperCase()
   // In from the left, a beat to read, out to the right.
   const x = width * (easeIn((at - 16) / 6) - (1 - ease(at / 6)))
@@ -111,14 +111,14 @@ const hud = (h: Video.H, index: number, light: boolean, at: number): Video.Conte
  * The browser, who wants into this film and keeps trying: a window with a face. It can come in
  * disguise, a mustache and glasses, or with a snorkel.
  */
-const browser = (h: Video.H, x: number, y: number, options: {
+const Browser = (h: Video.H, x: number, y: number, options: {
   readonly scale?: number
   readonly look?: { readonly x: number; readonly y: number }
   readonly frown?: boolean
   readonly disguise?: boolean
   readonly snorkel?: boolean
   readonly legs?: boolean
-} = {}): Video.Content => h.group.translateBy({ x, y }).transform({ scale: options.scale ?? 1, origin: { x: 0, y: 0 } }).children(
+} = {}) => h.group.translateBy({ x, y }).transform({ scale: options.scale ?? 1, origin: { x: 0, y: 0 } }).children(
   ...(options.legs === true ? [
     h.rect.geometry({ x: -40, y: 160, width: 8, height: 200 }).style({ fill: ink }),
     h.rect.geometry({ x: 32, y: 160, width: 8, height: 200 }).style({ fill: ink }),
@@ -129,7 +129,7 @@ const browser = (h: Video.H, x: number, y: number, options: {
   h.label.geometry({ x: -90, y: -122 })
     .style({ fontSize: 22, fill: ink, family: mono, box: { fill: "#FFFFFF", padding: { x: 12, y: 4 }, radius: 999 } })
     .children("localhost:3000"),
-  ...eyes(h, 0, 0, 26, options.look ?? { x: -0.8, y: 0 }),
+  ...Eyes(h, 0, 0, 26, options.look ?? { x: -0.8, y: 0 }),
   h.path.geometry({ d: options.frown === true ? "M -40 90 Q 0 64 40 90" : "M -40 70 Q 0 96 40 70" })
     .style({ stroke: { color: ink, width: 6, cap: "round" } }),
   ...(options.disguise === true ? [
@@ -166,7 +166,7 @@ const ballAt = (at: number, leap: ReturnType<typeof leapOf>): { readonly frame: 
   return place(0)
 }
 
-const frames = (h: Video.H, at: number, cue: Moments): Video.Content => {
+const Frames = (h: Video.H, at: number, cue: Moments) => {
   // The playhead throws the ball back just before it says "Not again!".
   const leap = leapOf(cue("not-again").start - 4)
   const ball = ballAt(at, leap)
@@ -177,7 +177,7 @@ const frames = (h: Video.H, at: number, cue: Moments): Video.Content => {
   const renders = at < 56 ? 1 : at < 90 ? 2 : 3
   const bonk = slammed ? bump((at - leap.slam) / 12) : 0
   return h.group(
-    solid(h, night),
+    Solid(h, night),
     h.group.opacity(0.07).children(
       ...Array.from({ length: 25 }, (_, index) => h.rect.geometry({ x: index * 80, y: 0, width: 2, height }).style({ fill: white })),
       ...Array.from({ length: 14 }, (_, index) => h.rect.geometry({ x: 0, y: index * 80, width, height: 2 }).style({ fill: white })),
@@ -208,7 +208,7 @@ const frames = (h: Video.H, at: number, cue: Moments): Video.Content => {
           d: `M ${ball.x + side * 30 - 14} ${ball.y - 26} L ${ball.x + side * 30 + 14} ${ball.y + 2} M ${ball.x + side * 30 + 14} ${ball.y - 26} L ${ball.x + side * 30 - 14} ${ball.y + 2}`,
         })
           .style({ stroke: { color: ink, width: 7, cap: "round" } }))
-        : eyes(h, ball.x + 8, ball.y - 12, 18, { x: dragged ? -1 : 1, y: at >= cue("again").start && at < leap.crouch ? -0.6 : 0 })),
+        : Eyes(h, ball.x + 8, ball.y - 12, 18, { x: dragged ? -1 : 1, y: at >= cue("again").start && at < leap.crouch ? -0.6 : 0 })),
     ),
     ...(bonk > 0 ? [h.path.geometry({ d: star(ball.x + 70, ball.y - 110, 60 * bonk) }).style({ fill: solar })] : []),
     ...(at >= 56 ? [h.label.geometry({ x: 1372, y: 770 })
@@ -236,7 +236,7 @@ const frames = (h: Video.H, at: number, cue: Moments): Video.Content => {
 // 2. Text and layout: the walls close in, the text wraps to whatever room is left, and when there
 // is none, it squirts out of the top like toothpaste.
 const squeezed = "Textlaidoutfromthefont'sownmetrics"
-const text = (h: Video.H, at: number, cue: Moments): Video.Content => {
+const Text = (h: Video.H, at: number, cue: Moments) => {
   const squirt = cue("tight").end + 13
   const squeeze = easeInOut((at - 20) / (squirt - 8))
   const shake = at > 20 && at < squirt + 12 ? Math.sin(at * 2.3) * (3 + 6 * squeeze) : 0
@@ -255,7 +255,7 @@ const text = (h: Video.H, at: number, cue: Moments): Video.Content => {
     ),
   )
   return h.group(
-    solid(h, paper),
+    Solid(h, paper),
     ...(squirting ? [] : [h.label.geometry({ x: width / 2, y: 320 })
       .style({
         fontSize: 64,
@@ -286,7 +286,7 @@ const text = (h: Video.H, at: number, cue: Moments): Video.Content => {
 
 // 3. Effects: the gray button gets its makeover, one effect a beat, and then nobody stops: a
 // rainbow, more saturation, shadows stacked on shadows, sparkles everywhere, BUY NOW.
-const effects = (h: Video.H, at: number, cue: Moments): Video.Content => {
+const Effects = (h: Video.H, at: number, cue: Moments) => {
   const more0 = cue("more").start
   const card = { x: 510, y: 300, width: 900, height: 420, radius: 44 }
   const gradient = ease((at - 12) / 14)
@@ -366,8 +366,8 @@ const effects = (h: Video.H, at: number, cue: Moments): Video.Content => {
       const delay = more0 + 20 + index * 1.3
       return at < delay ? [] : [sparkle(120 + dice(index, 31) * 1680, 120 + dice(index, 32) * 760, 18 + dice(index, 33) * 40, delay)]
     }).flat(),
-    ...(at >= more0 + 38 ? [burst(h, "NEW!", 1460, 300, 0.32 * back((at - more0 - 38) / 8), 12)] : []),
-    chips(h, 846, [
+    ...(at >= more0 + 38 ? [Burst(h, "NEW!", 1460, 300, 0.32 * back((at - more0 - 38) / 8), 12)] : []),
+    Chips(h, 846, [
       ["gradients", orange, (at - 12) / 6], [".shadow()", white, (at - 28) / 6], [".blur()", lilac, (at - 44) / 6],
       [".blend()", solar, (at - 58) / 6], ["dash", lime, (at - 70) / 6], ["h.mask", pink, (at - 86) / 6],
       [".hueRotate()", sky, (at - more0) / 6], [".saturate(2.6)", red, (at - more0 - 10) / 6],
@@ -376,7 +376,7 @@ const effects = (h: Video.H, at: number, cue: Moments): Video.Content => {
 }
 
 // 4. Animation: three racers, three curves, and a spring that can't stop at the line, or at all.
-const motion = (h: Video.H, at: number, cue: Moments): Video.Content => {
+const Motion = (h: Video.H, at: number, cue: Moments) => {
   const overshoots = cue("overshoots").start
   const still = cue("still-going").start
   const start = 270
@@ -403,7 +403,7 @@ const motion = (h: Video.H, at: number, cue: Moments): Video.Content => {
     return height * (round >= 3 ? easeIn((elapsed - 102) / 20) : bump((elapsed % 34) / 12))
   }
   return h.group(
-    solid(h, lime),
+    Solid(h, lime),
     ...[0, 1, 2].flatMap((row) => Array.from({ length: 36 }, (_, column) => h.ellipse.geometry({ cx: 140 + column * 47 + (row % 2) * 23, cy: 118 + row * 40 - wave(column), rx: 16, ry: 16 })
       .style({ fill: [ink, violet, orange, pink, blue][(column + row * 2) % 5] ?? ink }))),
     h.rect.geometry({ x: 0, y: 380, width, height: 440 }).style({ fill: "#2B2740" }),
@@ -427,7 +427,7 @@ const motion = (h: Video.H, at: number, cue: Moments): Video.Content => {
         h.group.transform({ rotation: spun ? loose * 23 : over / 6, origin: { x, y } }).children(
           h.rect.geometry({ x: x - 50, y: y - 50, width: 100, height: 100, radius: 22 })
             .style({ fill: lane.color, stroke: { color: ink, width: 4 } }),
-          ...eyes(h, x + 4, y - 10, 13, { x: over > 4 ? -1 : 1, y: 0 }),
+          ...Eyes(h, x + 4, y - 10, 13, { x: over > 4 ? -1 : 1, y: 0 }),
         ),
       ]
     }),
@@ -444,7 +444,8 @@ const nested = { scale: 0.36, x: 44 + 540 - 760 * 0.36 - 22, y: 44 + 410 - 580 *
 // The point every level shrinks toward: zooming on it turns one television into the next.
 const vanishing = { x: 580 + nested.x / (1 - nested.scale), y: 190 + nested.y / (1 - nested.scale) }
 
-const television = (h: Video.H, depth: number, at: number): Video.Content => h.group(
+// Recursive, so its return type is written out.
+const Television = (h: Video.H, depth: number, at: number): Video.Content => h.group(
   h.rect.geometry({ x: 90, y: 560, width: 40, height: 70 }).style({ fill: ink }),
   h.rect.geometry({ x: 630, y: 560, width: 40, height: 70 }).style({ fill: ink }),
   h.rect.geometry({ x: 0, y: 0, width: 760, height: 580, radius: 50 }).style({ fill: solar, stroke: { color: ink, width: 8 } }),
@@ -453,7 +454,7 @@ const television = (h: Video.H, depth: number, at: number): Video.Content => h.g
     // Every level plays the same moment, so going one level in looks like where it started.
     h.video.source(asset.dailies).time((at / fps) % 5).geometry({ x: 44, y: 44, width: 540, height: 410 }).style({ fit: "cover" }),
     ...(depth > 0 ? [h.group.translateBy({ x: nested.x, y: nested.y })
-      .transform({ scale: nested.scale, origin: { x: 0, y: 0 } }).children(television(h, depth - 1, at))] : []),
+      .transform({ scale: nested.scale, origin: { x: 0, y: 0 } }).children(Television(h, depth - 1, at))] : []),
   ),
   h.rect.geometry({ x: 44, y: 44, width: 540, height: 410, radius: 34 }).style({ fill: tint(white, 0), stroke: { color: ink, width: 6 } }),
   h.ellipse.geometry({ cx: 672, cy: 150, rx: 40, ry: 40 }).style({ fill: ink }),
@@ -470,7 +471,7 @@ const polaroids = [
   { image: undefined, name: "not-a-browser.png", x: 1500, y: 540, rotation: -6 },
 ] as const
 
-const media = (h: Video.H, at: number, cue: Moments): Video.Content => {
+const Media = (h: Video.H, at: number, cue: Moments) => {
   const dive = cue("all-the-way-down").start - 10
   const levels = at < dive ? 0 : ((at - dive) / 26) ** 1.25
   const zoom = (1 / nested.scale) ** (levels % 1)
@@ -481,7 +482,7 @@ const media = (h: Video.H, at: number, cue: Moments): Video.Content => {
         fill: { kind: "radial", center: { x: 960, y: 500 }, radius: 1200, radiusY: 800, stops: [{ offset: 0, color: "#2E2163" }, { offset: 1, color: night }] },
       }),
     h.group.transform({ scale: zoom, origin: vanishing }).children(
-      h.group.translateBy({ x: 580, y: 190 }).shadow({ x: 0, y: 30, blur: 40, color: "#000000", opacity: 0.6 }).children(television(h, 4, at)),
+      h.group.translateBy({ x: 580, y: 190 }).shadow({ x: 0, y: 30, blur: 40, color: "#000000", opacity: 0.6 }).children(Television(h, 4, at)),
     ),
     h.group.opacity(away).children(
       ...polaroids.map((polaroid, index) => {
@@ -494,13 +495,13 @@ const media = (h: Video.H, at: number, cue: Moments): Video.Content => {
             polaroid.image === undefined
               ? h.group.clip({ x: 15, y: 15, width: 270, height: 270 }).children(
                 h.rect.geometry({ x: 15, y: 15, width: 270, height: 270 }).style({ fill: sky }),
-                browser(h, 150, 160, { scale: 0.5, look: { x: 0.7, y: -0.3 } }),
+                Browser(h, 150, 160, { scale: 0.5, look: { x: 0.7, y: -0.3 } }),
               )
               : h.image.source(polaroid.image).geometry({ x: 15, y: 15, width: 270, height: 270 }).style({ fit: "cover" }),
             h.label.geometry({ x: 150, y: 330 }).style({ fontSize: 20, fill: ink, family: mono, anchor: "middle" }).children(polaroid.name),
           )
       }),
-      chips(h, 904, [
+      Chips(h, 904, [
         ["h.image", lime, (at - 50) / 6], ["h.video", solar, (at - 56) / 6], ["PNG · JPEG · WebP · GIF", lilac, (at - 62) / 6], ["FFmpeg", white, (at - 68) / 6],
       ]),
     ),
@@ -509,7 +510,7 @@ const media = (h: Video.H, at: number, cue: Moments): Video.Content => {
 
 // 6. Sound: when anyone talks, the music ducks. Literally. Then the duck finds out it can do it
 // too, and does it again, and again, until the pond is everywhere.
-const sound = (h: Video.H, at: number, cue: Moments): Video.Content => {
+const SoundEffects = (h: Video.H, at: number, cue: Moments) => {
   const said = [cue("ducks"), cue("quack-1"), cue("quack-2"), cue("quack-3")]
   const quacks = [cue("quack-1").start, cue("quack-2").start, cue("quack-3").start] as const
   const [, second, third] = quacks
@@ -537,7 +538,7 @@ const sound = (h: Video.H, at: number, cue: Moments): Video.Content => {
     h.image.source(asset.duck).geometry({ x: 960 - duckSize / 2, y: duckTop, width: duckSize, height: duckSize }),
     // The browser, snorkelling in the background, hoping no one notices; the third quack sends it flying.
     ...(at >= 16 ? [h.group.transform({ rotation: flung * 9, origin: { x: 1560, y: 760 - 30 * flung + 1.2 * flung * flung } }).children(
-      browser(h, 1560 + 22 * flung, 760 + 6 * Math.sin(at / 7) - 46 * flung + 1.6 * flung * flung, { scale: 0.32, snorkel: true, look: { x: -1, y: 0 }, frown: flung > 0 }),
+      Browser(h, 1560 + 22 * flung, 760 + 6 * Math.sin(at / 7) - 46 * flung + 1.6 * flung * flung, { scale: 0.32, snorkel: true, look: { x: -1, y: 0 }, frown: flung > 0 }),
     )] : []),
     h.rect.geometry({ x: -40, y: 780, width: width + 80, height: 340 }).style({ fill: blue }),
     ...Array.from({ length: 6 }, (_, index) => h.path.geometry({ d: `M ${(index * 340 + at * 3) % 2200 - 200} ${830 + (index % 3) * 60} q 40 -16 80 0 q 40 16 80 0` })
@@ -590,7 +591,7 @@ const greetings = [
   { text: "Konnichiwa!", language: "ja", cue: "konnichiwa", x: 1660, y: 430 },
 ] as const
 
-const voices = (h: Video.H, at: number, cue: Moments): Video.Content => {
+const Voices = (h: Video.H, at: number, cue: Moments) => {
   const speaking = contestants.find((contestant) => at >= cue(contestant.from).start && at < cue(contestant.to).end + 4)
   const bonjour = cue("bonjour").start
   const showing = clamp((at - bonjour + 4) / 40)
@@ -668,7 +669,7 @@ const gameBoy = ["#0F380F", "#306230", "#8BAC0F", "#9BBC0F"] as const
 const suspect = (at: number) => ({ x: mix(560, 1010, clamp(at / 240)), y: 560 - Math.abs(Math.sin(at * 0.25)) * 10 })
 
 /** The stage door at night, as the security camera sees it. */
-const stageDoor = (h: Video.H, at: number): Video.Content => {
+const StageDoor = (h: Video.H, at: number) => {
   const face = suspect(at)
   return h.group(
     h.rect.geometry({ x: 0, y: 0, width, height }).style({ fill: "#2A3033" }),
@@ -692,11 +693,11 @@ const stageDoor = (h: Video.H, at: number): Video.Content => {
       .style({ fill: "#59606A", stroke: { color: "#2E3238", width: 5 } }),
     h.rect.geometry({ x: 206, y: 596, width: 178, height: 26, radius: 8 })
       .style({ fill: "#6B737D", stroke: { color: "#2E3238", width: 5 } }),
-    browser(h, face.x, face.y, { scale: 0.55, legs: true, disguise: true, look: { x: 1, y: -0.2 } }),
+    Browser(h, face.x, face.y, { scale: 0.55, legs: true, disguise: true, look: { x: 1, y: -0.2 } }),
   )
 }
 
-const layers = (h: Video.H, at: number, cue: Moments): Video.Content => {
+const Layers = (h: Video.H, at: number, cue: Moments) => {
   // Each "Enhance" is done the moment it's said: the picture gets closer, and worse.
   const done = [cue("enhance-1").end + 7, cue("enhance-2").end + 7, cue("enhance-3").end + 7] as const
   const [first, second, third] = done
@@ -709,7 +710,7 @@ const layers = (h: Video.H, at: number, cue: Moments): Video.Content => {
   const toward = clamp(zoom - 1)
   const inner = h.group.translateBy({ x: (960 - face.x) * toward + 3 * Animation.noise(still / 3, 5), y: (470 - face.y) * toward })
     .transform({ scale: zoom, origin: face })
-    .children(h.group.saturate(0.35).children(stageDoor(h, still)))
+    .children(h.group.saturate(0.35).children(StageDoor(h, still)))
   const grain = (amount: number) => ({ kind: "grain" as const, amount, seed: Math.floor(still) })
   const layer = stage === 0 ? h.layer.resolution(1 / 3).filters(grain(0.14))
     : stage === 1 ? h.layer.resolution(1 / 14).pixelated().filters(grain(0.08))
@@ -732,7 +733,7 @@ const layers = (h: Video.H, at: number, cue: Moments): Video.Content => {
     h.path.geometry({ d: `M ${x} ${y + 60 * dy} L ${x} ${y} L ${x + 60 * dx} ${y}` })
       .style({ stroke: { color: white, width: 5, cap: "round" }, opacity: 0.8 })
   return h.group(
-    solid(h, "#000000"),
+    Solid(h, "#000000"),
     h.group.translateBy({ x: (960 - pixel.x) * dive, y: (470 - pixel.y) * dive })
       .transform({ scale: closest ** dive, origin: pixel })
       .children(layer.children(inner)),
@@ -765,7 +766,7 @@ const layers = (h: Video.H, at: number, cue: Moments): Video.Content => {
     ...(awake ? [
       ...(blink ? [-1, 1].map((side) => h.rect.geometry({ x: 960 + side * 62 - 46, y: 414, width: 92, height: 12, radius: 6 })
         .style({ fill: white }))
-        : eyes(h, 960, 420, 50, { x: 0, y: 0.3 })),
+        : Eyes(h, 960, 420, 50, { x: 0, y: 0.3 })),
       h.ellipse.geometry({ cx: 960, cy: 570, rx: 54, ry: talking ? 12 + 22 * Math.abs(Math.sin(at * 0.8)) : 7 })
         .style({ fill: gameBoy[3], stroke: { color: ink, width: 5 } }),
     ] : []),
@@ -774,7 +775,7 @@ const layers = (h: Video.H, at: number, cue: Moments): Video.Content => {
 
 // 9. Pixels and 3D: the logo in 3D, modeled in Blender and drawn on the CPU, over rays drawn pixel
 // by pixel. The director wants it to pop, then more, and it does.
-const Sunburst = Pixels.source("sunburst", {
+const Sunburst = Pixels.source("Sunburst", {
   params: Schema.Struct({ turn: Schema.Finite, heat: Schema.Finite }),
   draw: ({ width: across, height: down, rgba }, { turn, heat }) => {
     const shade = (cool: Space.Vec3, hot: Space.Vec3) => cool.map((value, channel) => mix(value, hot[channel] ?? value, heat))
@@ -794,7 +795,7 @@ const Sunburst = Pixels.source("sunburst", {
 })
 
 // Each letter its own GLB, made by assets/logo3d/make.py, so each can fly off on its own.
-const Studio = Space.source("studio", {
+const Studio = Space.source("Studio", {
   meshes: {
     ...Object.fromEntries(letters.map((letter) => [letter.name, Space.file(new URL(`./assets/logo3d/${letter.name}.glb`, import.meta.url))])),
     stage: Space.cylinder({ radius: 1, segments: 72 }),
@@ -809,7 +810,7 @@ const triangles = letters.reduce((total, letter) => total + letter.triangles, 0)
 const between = (from: string, to: string, amount: number) => `#${[1, 3, 5].map((at) =>
   Math.round(mix(Number.parseInt(from.slice(at, at + 2), 16), Number.parseInt(to.slice(at, at + 2), 16), clamp(amount))).toString(16).padStart(2, "0")).join("")}`
 
-const space = (h: Video.H, at: number, cue: Moments): Video.Content => {
+const ThreeD = (h: Video.H, at: number, cue: Moments) => {
   const first = cue("pop-1").end
   const second = cue("pop-2").end
   const popped = second + 12
@@ -924,8 +925,8 @@ const space = (h: Video.H, at: number, cue: Moments): Video.Content => {
     ...(first3d === undefined ? [] : tag([first3d.x * logo, first3d.top * logo + 0.1, 0], `${letters.length} × .glb from Blender · ${triangles.toLocaleString("en")} triangles`,
       ease((at - 40) / 8) * (1 - ease((at - first + 4) / 6)), 1)),
     ...tag([0, 0.42, 0], "dot.glb · survived", ease((at - popped - 36) / 6), -1),
-    ...(at >= popped && at < popped + 12 ? [burst(h, "POP!", 960, 470, back((at - popped) / 4) * (1 - easeIn((at - popped - 7) / 5)), 10)] : []),
-    ...flash(h, at - popped),
+    ...(at >= popped && at < popped + 12 ? [Burst(h, "POP!", 960, 470, back((at - popped) / 4) * (1 - easeIn((at - popped - 7) / 5)), 10)] : []),
+    ...Flash(h, at - popped),
     h.label.geometry({ x: width / 2, y: 180 })
       .style({
         fontSize: 30,
@@ -943,7 +944,7 @@ const space = (h: Video.H, at: number, cue: Moments): Video.Content => {
         anchor: "middle",
         opacity: ease((at - 30) / 8),
         box: { fill: "#1E1A33", stroke: { color: rule, width: 2 }, padding: { x: 16, y: 8 }, radius: 10 },
-      }).children('Pixels.source("sunburst", { draw: (canvas, { turn, heat }) => … })'),
+      }).children('Pixels.source("Sunburst", { draw: (canvas, { turn, heat }) => … })'),
     h.label.geometry({ x: 90, y: 940 })
       .style({ fontSize: 30, fill: white, family: mono, box: { fill: tint(night, 0.75), padding: { x: 14, y: 8 }, radius: 8 } })
       .children("GPU: ", h.span.style({ fill: red }).children("none")),
@@ -951,7 +952,7 @@ const space = (h: Video.H, at: number, cue: Moments): Video.Content => {
 }
 
 // 10. Native rendering: a browser, definitely not a browser, tries to get on stage, and gets the hook.
-const render = (h: Video.H, at: number, cue: Moments): Video.Content => {
+const Render = (h: Video.H, at: number, cue: Moments) => {
   // Everything hangs on the director's "No.": the hook, then the frames, the file and the formats.
   const no = cue("no").start
   const walk = ease((at - 6) / 30)
@@ -974,7 +975,7 @@ const render = (h: Video.H, at: number, cue: Moments): Video.Content => {
       h.label.geometry({ x: x + 110, y: y + 190 }).style({ fontSize: 56, fill: ink, anchor: "middle" }).children(label),
     )
   return h.group(
-    solid(h, paper),
+    Solid(h, paper),
     h.rect.geometry({ x: 0, y: 820, width, height: 260 }).style({ fill: "#B97A4B" }),
     ...Array.from({ length: 8 }, (_, index) => h.rect.geometry({ x: 0, y: 840 + index * 30, width, height: 3 })
       .style({ fill: "#8E5A35", opacity: 0.5 })),
@@ -994,7 +995,7 @@ const render = (h: Video.H, at: number, cue: Moments): Video.Content => {
         }).children("NO BROWSERS ALLOWED"),
     ),
     h.group.transform({ rotation: -18 * yank, origin: { x: browserX, y: 630 + bob } }).children(
-      browser(h, browserX, 470 + bob, { legs: true, disguise: at < no + 8, frown: at >= no, look: { x: at < no ? -0.8 : -1, y: at >= no ? 0.6 : 0 } }),
+      Browser(h, browserX, 470 + bob, { legs: true, disguise: at < no + 8, frown: at >= no, look: { x: at < no ? -0.8 : -1, y: at >= no ? 0.6 : 0 } }),
     ),
     // The mustache and glasses, left in the air.
     ...(dropped > 0 && dropped < 40 ? [h.group.translateBy({ x: 1240 - 2600 * yank * 0.04, y: 470 + 0.9 * dropped * dropped }).transform({ rotation: dropped * 6, origin: { x: 0, y: 30 } }).children(
@@ -1020,7 +1021,7 @@ const render = (h: Video.H, at: number, cue: Moments): Video.Content => {
   )
 }
 
-const bits: Record<Feature, (h: Video.H, at: number, cue: Moments) => Video.Content> = { frames, text, effects, motion, media, sound, voices, layers, space, render }
+const bits: Record<Feature, (h: Video.H, at: number, cue: Moments) => Video.Content> = { frames: Frames, text: Text, effects: Effects, motion: Motion, media: Media, sound: SoundEffects, voices: Voices, layers: Layers, space: ThreeD, render: Render }
 const light: Record<Feature, boolean> = {
   frames: false, text: true, effects: false, motion: true, media: false, sound: true, voices: false, layers: false, space: false, render: true,
 }
@@ -1029,11 +1030,11 @@ const light: Record<Feature, boolean> = {
 const home = { x: 1110, y: 220, size: 780 }
 
 /** The capybara, in the pose of one cut. */
-const capybara = (h: Video.H, cut: Cut, x: number, y: number, size = home.size, opacity = 1): Video.Content =>
+const Capybara = (h: Video.H, cut: Cut, x: number, y: number, size = home.size, opacity = 1) =>
   h.group.opacity(opacity).children(h.image.source(pose(cut)).geometry({ x, y, width: size, height: size }))
 
 /** What "corte" means this time: the definition and its number, in the dark where the director shines. */
-const card = (h: Video.H, index: number, age: number, neon = false): Video.Content => {
+const Card = (h: Video.H, index: number, age: number, neon = false) => {
   // In a power cut, the words flicker on like a neon tube.
   const flicker = neon ? ([0, 1, 0, 1, 1, 0, 1][Math.floor(age / 2)] ?? 1) : 1
   return h.group(
@@ -1058,14 +1059,14 @@ const card = (h: Video.H, index: number, age: number, neon = false): Video.Conte
 }
 
 /** The picture of a feature as it was cut: black and white, a little darker. */
-const frozen = (h: Video.H, picture: Video.Content, amount: number): Video.Content =>
+const Frozen = (h: Video.H, picture: Video.Content, amount: number) =>
   h.group.grayscale(amount).brightness(1 - 0.25 * amount).children(picture)
 
-const flash = (h: Video.H, age: number): ReadonlyArray<Video.Content> =>
+const Flash = (h: Video.H, age: number): ReadonlyArray<Video.Content> =>
   age >= 0 && age < 4 ? [h.rect.geometry({ x: 0, y: 0, width, height }).style({ fill: "#FFFFFF", opacity: 0.6 * (1 - age / 4) })] : []
 
 /** A comic-book burst: a jagged star with a word in it. */
-const burst = (h: Video.H, text: string, x: number, y: number, scale: number, rotation: number): Video.Content => {
+const Burst = (h: Video.H, text: string, x: number, y: number, scale: number, rotation: number) => {
   const points = Array.from({ length: 26 }, (_, point) => {
     const angle = (point / 26) * 2 * Math.PI
     const reach = point % 2 === 0 ? 1 : 0.7
@@ -1083,19 +1084,19 @@ type CutDrawing = (h: Video.H, age: number, picture: Video.Content, index: numbe
 const cardAt = (index: number) => segments[index]?.cut.card ?? 0
 
 // 1. The end of a take: the director storms in and yells it through his megaphone.
-const take: CutDrawing = (h, age, picture, index) => {
+const Take: CutDrawing = (h, age, picture, index) => {
   const arrive = back(age / 7)
   const yell = age < 18 ? Math.sin(age * 3.1) * 8 * (1 - age / 18) : 0
   return h.group(
-    age >= cardAt(index) ? card(h, index, age - cardAt(index)) : frozen(h, picture, ease((age - 4) / 4)),
-    ...(age >= 4 && age < cardAt(index) + 8 ? [burst(h, "CUT!", 640, 470, back((age - 4) / 6) * (1 - easeIn((age - cardAt(index)) / 8)), -8)] : []),
-    capybara(h, "take", home.x + 900 * (1 - arrive) + yell, home.y),
-    ...flash(h, age - 4),
+    age >= cardAt(index) ? Card(h, index, age - cardAt(index)) : Frozen(h, picture, ease((age - 4) / 4)),
+    ...(age >= 4 && age < cardAt(index) + 8 ? [Burst(h, "CUT!", 640, 470, back((age - 4) / 6) * (1 - easeIn((age - cardAt(index)) / 8)), -8)] : []),
+    Capybara(h, "take", home.x + 900 * (1 - arrive) + yell, home.y),
+    ...Flash(h, age - 4),
   )
 }
 
 // 2. A snip: he runs the dotted line with his scissors, and the halves fall away.
-const snip: CutDrawing = (h, age, picture, index) => {
+const Snip: CutDrawing = (h, age, picture, index) => {
   const size = 600
   const tip = mix(-300, 2500, ease((age - 2) / 18))
   const hop = Math.abs(Math.sin(age * 0.9)) * 16
@@ -1105,7 +1106,7 @@ const snip: CutDrawing = (h, age, picture, index) => {
     .transform({ rotation: (top ? -4 : 7) * fall, origin: { x: top ? 0 : width, y: 540 } })
     .children(h.group.clip({ d: top ? "M -10 -10 L 1930 -10 L 1930 540 L -10 540 Z" : "M -10 540 L 1930 540 L 1930 1090 L -10 1090 Z" }).children(picture))
   return h.group(
-    ...(age >= cardAt(index) ? [card(h, index, age - cardAt(index))] : []),
+    ...(age >= cardAt(index) ? [Card(h, index, age - cardAt(index))] : []),
     half(true),
     half(false),
     ...(age < 20 ? [
@@ -1113,44 +1114,44 @@ const snip: CutDrawing = (h, age, picture, index) => {
       h.path.geometry({ d: `M ${Math.max(0, tip)} 540 L 1920 540` }).style({ stroke: { color: ink, width: 5, dash: [28, 18] } }),
       h.rect.geometry({ x: 0, y: 537, width: Math.max(0, tip), height: 6 }).style({ fill: red }),
       // In the picture, the blades' tips are at 96% across and 40% down.
-      capybara(h, "snip", tip - 0.96 * size, 540 - 0.4 * size - hop, size),
+      Capybara(h, "snip", tip - 0.96 * size, 540 - 0.4 * size - hop, size),
     ] : []),
-    ...(age >= cardAt(index) + 2 ? [capybara(h, "snip", home.x + 900 * (1 - back((age - cardAt(index) - 2) / 8)), home.y)] : []),
+    ...(age >= cardAt(index) + 2 ? [Capybara(h, "snip", home.x + 900 * (1 - back((age - cardAt(index) - 2) / 8)), home.y)] : []),
   )
 }
 
 // 3. ⌘X: he comes up at the keyboard and cuts the lot to the clipboard.
-const keycap = (h: Video.H, x: number, label: string, pressed: boolean, shown: number): Video.Content =>
+const Keycap = (h: Video.H, x: number, label: string, pressed: boolean, shown: number) =>
   h.group.opacity(shown).translateBy({ x, y: pressed ? 412 : 400 }).children(
     h.rect.geometry({ x: 0, y: pressed ? 4 : 16, width: 200, height: 200, radius: 32 }).style({ fill: "#BDB6A6" }),
     h.rect.geometry({ x: 0, y: 0, width: 200, height: 200, radius: 32 }).style({ fill: "#FFFFFF", stroke: { color: ink, width: 5 } }),
     h.label.geometry({ x: 100, y: 138 }).style({ fontSize: 110, fill: ink, anchor: "middle" }).children(label),
   )
 
-const clipboard: CutDrawing = (h, age, picture, index) => {
+const Clipboard: CutDrawing = (h, age, picture, index) => {
   const selected = ease(age / 7)
   const gone = easeIn((age - 16) / 6)
   const board = back((age - 12) / 8)
   const slam = (age >= 10 && age < 13) || (age >= 14 && age < 17) ? 22 : 0
   return h.group(
-    age >= cardAt(index) ? card(h, index, age - cardAt(index)) : solid(h, night),
+    age >= cardAt(index) ? Card(h, index, age - cardAt(index)) : Solid(h, night),
     ...(gone < 1 ? [h.group.transform({ scale: 1 - gone, origin: { x: 1800, y: 110 } }).opacity(1 - gone * 0.5).children(
       picture,
       h.rect.geometry({ x: 0, y: 0, width: width * selected, height: height * Math.min(1, selected * 1.4) })
         .style({ fill: tint(blue, 0.38) }),
     )] : []),
-    ...(age >= 8 && age < 22 ? [keycap(h, 420, "⌘", age >= 10, ease((age - 8) / 3)), keycap(h, 690, "X", age >= 14, ease((age - 11) / 3))] : []),
+    ...(age >= 8 && age < 22 ? [Keycap(h, 420, "⌘", age >= 10, ease((age - 8) / 3)), Keycap(h, 690, "X", age >= 14, ease((age - 11) / 3))] : []),
     ...(age >= 12 && age < cardAt(index) + 4 ? [h.group.transform({ scale: board + 0.15 * bump((age - 20) / 4), origin: { x: 1800, y: 110 } }).children(
       h.rect.geometry({ x: 1740, y: 40, width: 120, height: 150, radius: 14 }).style({ fill: "#B97A4B", stroke: { color: ink, width: 5 } }),
       h.rect.geometry({ x: 1756, y: 70, width: 88, height: 104, radius: 6 }).style({ fill: "#FFFFFF" }),
       h.rect.geometry({ x: 1772, y: 26, width: 56, height: 30, radius: 8 }).style({ fill: muted, stroke: { color: ink, width: 4 } }),
     )] : []),
-    capybara(h, "clipboard", home.x, home.y + 900 * (1 - spring(age, 2, 12)) + slam),
+    Capybara(h, "clipboard", home.x, home.y + 900 * (1 - spring(age, 2, 12)) + slam),
   )
 }
 
 // 4. A clean slash: he crosses the frame in four frames, and only then does the picture fall apart.
-const slash: CutDrawing = (h, age, picture, index) => {
+const Slash: CutDrawing = (h, age, picture, index) => {
   const from = { x: -100, y: 1180 }
   const to = { x: 2020, y: -100 }
   const drawn = ease(age / 3)
@@ -1161,7 +1162,7 @@ const slash: CutDrawing = (h, age, picture, index) => {
   const across = { x: -0.517, y: -0.856 }
   const x = mix(-900, home.x, dash)
   return h.group(
-    ...(age >= cardAt(index) ? [card(h, index, age - cardAt(index))] : []),
+    ...(age >= cardAt(index) ? [Card(h, index, age - cardAt(index))] : []),
     h.group.translateBy({ x: -across.x * 1500 * part, y: -across.y * 1500 * part }).children(
       h.group.clip({ d: `M ${from.x} ${from.y} L ${to.x} ${to.y} L 2020 1180 Z` }).children(picture),
     ),
@@ -1174,19 +1175,19 @@ const slash: CutDrawing = (h, age, picture, index) => {
         .style({ stroke: { color: "#FFFFFF", width: 14, cap: "round" } }),
     )] : []),
     // Too fast to see: two ghosts trail him across.
-    ...(age < 4 ? [0.3, 0.15].map((opacity, ghost) => capybara(h, "slash", x - 300 * (ghost + 1), home.y, home.size, opacity)) : []),
-    capybara(h, "slash", x, home.y),
+    ...(age < 4 ? [0.3, 0.15].map((opacity, ghost) => Capybara(h, "slash", x - 300 * (ghost + 1), home.y, home.size, opacity)) : []),
+    Capybara(h, "slash", x, home.y),
   )
 }
 
 // 5. A power cut: the lights flicker and go, and he's left holding a candle.
-const blackout: CutDrawing = (h, age, picture, index) => {
+const Blackout: CutDrawing = (h, age, picture, index) => {
   if (age >= cardAt(index)) {
     const lit = ease((age - cardAt(index) - 6) / 8)
-    return h.group(card(h, index, age - cardAt(index), true), capybara(h, "blackout", home.x, home.y, home.size, lit))
+    return h.group(Card(h, index, age - cardAt(index), true), Capybara(h, "blackout", home.x, home.y, home.size, lit))
   }
   const darkness = [0, 0.92, 0, 0, 0.75, 0, 0.96, 0.4, 0, 0.97, 0.2, 0.95, 0.98, 1][age] ?? 1
-  return h.group(frozen(h, picture, age / 12), h.rect.geometry({ x: 0, y: 0, width, height }).style({ fill: "#000000", opacity: darkness }))
+  return h.group(Frozen(h, picture, age / 12), h.rect.geometry({ x: 0, y: 0, width, height }).style({ fill: "#000000", opacity: darkness }))
 }
 
 // 6. A cut of beef: the asador comes in, and every chop of his cleaver marks a third of the cuts.
@@ -1200,11 +1201,11 @@ const regions = [
 ] as const
 const chops = [6, 11, 16]
 
-const butcher: CutDrawing = (h, age, picture, index) => {
+const Butcher: CutDrawing = (h, age, picture, index) => {
   const swung = chops.filter((at) => age >= at).length
   const chopping = chops.some((at) => age >= at && age < at + 3)
   return h.group(
-    ...(age >= cardAt(index) ? [card(h, index, age - cardAt(index))] : []),
+    ...(age >= cardAt(index) ? [Card(h, index, age - cardAt(index))] : []),
     ...regions.map((region, piece) => {
       const apart = ease((age - 17) / 5)
       const drop = easeIn((age - 19 - piece) / 12)
@@ -1222,19 +1223,19 @@ const butcher: CutDrawing = (h, age, picture, index) => {
           .style({ fontSize: 30, fill: white, family: mono, anchor: "middle", box: { fill: ink, padding: { x: 14, y: 8 }, radius: 10 } }).children(region.name),
       ),
     ]) : []),
-    capybara(h, "butcher", home.x + 800 * (1 - back(age / 6)), home.y + (chopping ? 28 : 0)),
+    Capybara(h, "butcher", home.x + 800 * (1 - back(age / 6)), home.y + (chopping ? 28 : 0)),
   )
 }
 
 // 7. A price cut: he tags the price with his labeler, and it was free all along.
-const price: CutDrawing = (h, age, picture, index) => {
+const Price: CutDrawing = (h, age, picture, index) => {
   const swing = age < 14 ? 30 * Math.cos(age * 0.55) * Math.exp(-age * 0.13) * (1 - ease(age / 30)) : 2 * Math.sin(age / 3)
   const drop = ease(age / 6)
   const struck = ease((age - 12) / 3)
   const tagged = back((age - 15) / 6)
   const recoil = (age >= 12 && age < 14) || (age >= 15 && age < 17) ? 18 : 0
   return h.group(
-    age >= cardAt(index) ? card(h, index, age - cardAt(index)) : frozen(h, picture, 0.6),
+    age >= cardAt(index) ? Card(h, index, age - cardAt(index)) : Frozen(h, picture, 0.6),
     ...(age < cardAt(index) ? [h.group.translateBy({ x: -300, y: mix(-700, 0, drop) }).transform({ rotation: swing, origin: { x: 960, y: -40 } }).children(
       h.rect.geometry({ x: 957, y: -40, width: 6, height: 380 }).style({ fill: ink }),
       h.group.shadow({ x: 0, y: 16, blur: 18, color: "#000000", opacity: 0.4 }).children(
@@ -1256,12 +1257,12 @@ const price: CutDrawing = (h, age, picture, index) => {
           .children("$0 · MIT"),
       )] : []),
     )] : []),
-    capybara(h, "price", home.x + recoil, home.y + 900 * (1 - spring(age, 0, 12))),
+    Capybara(h, "price", home.x + recoil, home.y + 900 * (1 - spring(age, 0, 12))),
   )
 }
 
 /** A rubber stamp slammed onto the frame. */
-const stamp = (h: Video.H, text: string, x: number, age: number): Video.Content => {
+const Stamp = (h: Video.H, text: string, x: number, age: number) => {
   const slam = 1 + 1.6 * (1 - easeIn(age / 6))
   return h.group.translateBy({ x, y: 500 }).transform({ rotation: -8, scale: slam })
     .shadow({ x: 0, y: 10, blur: 12, color: "#000000", opacity: 0.5 }).opacity(clamp(age / 2)).children(
@@ -1277,7 +1278,7 @@ const stamp = (h: Video.H, text: string, x: number, age: number): Video.Content 
 }
 
 /** A court's seal, its name around the rim: text along a curve, above and below. */
-const seal = (h: Video.H, x: number, y: number, age: number): Video.Content =>
+const Seal = (h: Video.H, x: number, y: number, age: number) =>
   h.group.translateBy({ x, y }).transform({ rotation: -14, scale: 1 + 1.4 * (1 - easeIn(age / 5)) }).opacity(clamp(age / 2)).children(
     h.ellipse.geometry({ cx: 0, cy: 0, rx: 170, ry: 170 }).style({ fill: tint(red, 0.12), stroke: { color: red, width: 10 } }),
     h.ellipse.geometry({ cx: 0, cy: 0, rx: 110, ry: 110 }).style({ fill: tint(red, 0), stroke: { color: red, width: 5 } }),
@@ -1292,7 +1293,7 @@ const seal = (h: Video.H, x: number, y: number, age: number): Video.Content =>
 
 // 8. A court of law: the judge calls for order, twice, and the second time the picture goes off
 // like an old television, to a line, to a dot, to nothing.
-const court: CutDrawing = (h, age, picture, index) => {
+const Court: CutDrawing = (h, age, picture, index) => {
   const [first, second] = [8, 17]
   const hit = (at: number) => age >= at ? Math.exp(-(age - at) / 3) : 0
   const knock = Math.max(hit(first), hit(second))
@@ -1300,29 +1301,29 @@ const court: CutDrawing = (h, age, picture, index) => {
   const squeeze = easeIn((age - second - 6) / 4)
   const dot = 1 - clamp((age - second - 10) / 5)
   return h.group(
-    age >= cardAt(index) ? card(h, index, age - cardAt(index)) : solid(h, "#000000"),
-    ...(age >= cardAt(index) + 4 ? [seal(h, 880, 330, age - cardAt(index) - 4)] : []),
+    age >= cardAt(index) ? Card(h, index, age - cardAt(index)) : Solid(h, "#000000"),
+    ...(age >= cardAt(index) + 4 ? [Seal(h, 880, 330, age - cardAt(index) - 4)] : []),
     ...(age < second + 10 ? [h.group
       .translateBy({ x: 22 * knock * Animation.noise(age * 1.9, 11), y: 22 * knock * Animation.noise(age * 1.9, 12) })
       .transform({ scaleX: mix(1 + 0.05 * hit(first), 0.004, squeeze), scaleY: mix(1 - 0.12 * hit(first), 0.006, fold), origin: { x: 960, y: 540 } })
-      .children(frozen(h, picture, ease(age / 6)), h.rect.geometry({ x: 0, y: 0, width, height })
+      .children(Frozen(h, picture, ease(age / 6)), h.rect.geometry({ x: 0, y: 0, width, height })
         .style({ fill: "#FFFFFF", opacity: 0.9 * fold }))] : []),
     ...(age >= second + 10 && dot > 0 ? [h.ellipse.geometry({ cx: 960, cy: 540, rx: 9 * dot, ry: 9 * dot }).style({ fill: "#FFFFFF" })] : []),
-    ...(age >= first && age < second + 2 ? [burst(h, "ORDER!", 620, 470, 0.85 * back((age - first) / 6), -8)] : []),
-    capybara(h, "court", home.x, home.y + 900 * (1 - spring(age, 0, 12)) + 26 * knock),
+    ...(age >= first && age < second + 2 ? [Burst(h, "ORDER!", 620, 470, 0.85 * back((age - first) / 6), -8)] : []),
+    Capybara(h, "court", home.x, home.y + 900 * (1 - spring(age, 0, 12)) + 26 * knock),
   )
 }
 
 // 9. A sudden stop in a tango: he steps in, leads the picture into a dip, and holds it there.
-const tango: CutDrawing = (h, age, picture, index) => {
+const Tango: CutDrawing = (h, age, picture, index) => {
   const step = back(age / 7)
   const dip = back((age - 10) / 5)
   const x = home.x + 900 * (1 - step)
   return h.group(
-    age >= cardAt(index) ? card(h, index, age - cardAt(index)) : solid(h, "#000000"),
+    age >= cardAt(index) ? Card(h, index, age - cardAt(index)) : Solid(h, "#000000"),
     ...(age < cardAt(index) ? [
       h.group.transform({ rotation: -5 * ease(age / 10) - 13 * dip, scale: 1 - 0.05 * ease(age / 10) - 0.12 * dip, origin: { x: 140, y: 1020 } })
-        .children(frozen(h, picture, ease(age / 6))),
+        .children(Frozen(h, picture, ease(age / 6))),
       // The dip lands in the dark, under one light.
       h.rect.geometry({ x: 0, y: 0, width, height })
         .style({
@@ -1331,26 +1332,26 @@ const tango: CutDrawing = (h, age, picture, index) => {
         }),
     ] : []),
     // He leads with his right arm, toward the picture.
-    h.group.transform({ scaleX: -1, origin: { x: x + home.size / 2, y: 0 } }).children(capybara(h, "tango", x, home.y)),
+    h.group.transform({ scaleX: -1, origin: { x: x + home.size / 2, y: 0 } }).children(Capybara(h, "tango", x, home.y)),
   )
 }
 
 // 10. ¡Corten!: what the director yells, in his own language at last.
-const corten: CutDrawing = (h, age, picture) => h.group(
-  frozen(h, picture, 1),
-  capybara(h, "corten", 1000, 160 + 900 * (1 - back(age / 8)), 880),
-  ...(age >= 2 ? [stamp(h, "¡CORTEN!", 620, age - 2)] : []),
+const Corten: CutDrawing = (h, age, picture) => h.group(
+  Frozen(h, picture, 1),
+  Capybara(h, "corten", 1000, 160 + 900 * (1 - back(age / 8)), 880),
+  ...(age >= 2 ? [Stamp(h, "¡CORTEN!", 620, age - 2)] : []),
 )
 
-const cuts: Record<Cut, CutDrawing> = { take, snip, clipboard, slash, blackout, butcher, price, court, tango, corten }
+const cuts: Record<Cut, CutDrawing> = { take: Take, snip: Snip, clipboard: Clipboard, slash: Slash, blackout: Blackout, butcher: Butcher, price: Price, court: Court, tango: Tango, corten: Corten }
 
 /** A feature at a frame of its segment, keeping time with its cues: playing, or being cut. */
-export const segmentPicture = (h: Video.H, frame: number, index: number, cues: Audio.Cues): Video.Content => {
+export const SegmentPicture = (h: Video.H, frame: number, index: number, cues: Audio.Cues) => {
   const segment = segments[index]
   if (segment === undefined) return h.group()
   const draw = bits[segment.feature]
   const cue: Moments = (name) => cues[name] ?? { start: 0, end: 0 }
-  if (frame < segment.bit) return h.group(draw(h, frame, cue), hud(h, index, light[segment.feature], frame))
+  if (frame < segment.bit) return h.group(draw(h, frame, cue), Hud(h, index, light[segment.feature], frame))
   return cuts[segment.cut.kind](h, frame - segment.bit, draw(h, segment.bit, cue), index)
 }
 
@@ -1364,7 +1365,7 @@ const stormColors = [lime, solar, orange, lilac, pink, sky, red, violet]
 /** The count on the storm's counter: eight, doubling faster and faster, then infinity. */
 const counted = (progress: number) => progress >= 0.9 ? "∞" : Math.round(8 * 2 ** (progress * progress * 40)).toLocaleString("en")
 
-const typing = (h: Video.H, at: number): Video.Content => {
+const Typing = (h: Video.H, at: number) => {
   const hot = at >= storm.typed
   const value = hot ? "Infinity".slice(0, Math.max(1, Math.ceil((at - storm.typed + 1) / 3))) : "8"
   const keystroke = hot && at < storm.typed + 24 && (at - storm.typed) % 3 === 0
@@ -1379,25 +1380,25 @@ const typing = (h: Video.H, at: number): Video.Content => {
       h.span.style({ fill: hot ? orange : solar }).children(value),
       ...(Math.floor(at / 6) % 2 === 0 ? [h.span.style({ fill: lime }).children("▌")] : []),
     ),
-    capybara(h, "clipboard", home.x, home.y + (keystroke ? 22 : 0)),
+    Capybara(h, "clipboard", home.x, home.y + (keystroke ? 22 : 0)),
   )
 }
 
 /** One shot of the storm at full size: a feature at some moment, or the director slamming in. */
-const stormShot = (h: Video.H, cut: number): Video.Content => {
+const StormShot = (h: Video.H, cut: number) => {
   if (cut % 2 === 0) {
     const index = Math.floor(dice(cut, 1) * segments.length)
-    return segmentPicture(h, 24 + Math.floor(dice(cut, 2) * ((segments[index]?.bit ?? 48) - 30)), index, {})
+    return SegmentPicture(h, 24 + Math.floor(dice(cut, 2) * ((segments[index]?.bit ?? 48) - 30)), index, {})
   }
   const cutKind = poses[Math.floor(dice(cut, 3) * poses.length)] ?? "take"
   return h.group(
-    solid(h, stormColors[Math.floor(dice(cut, 4) * stormColors.length)] ?? red),
-    h.group.transform({ rotation: (dice(cut, 5) - 0.5) * 30, origin: { x: 960, y: 540 } }).children(capybara(h, cutKind, 510, 90, 900)),
+    Solid(h, stormColors[Math.floor(dice(cut, 4) * stormColors.length)] ?? red),
+    h.group.transform({ rotation: (dice(cut, 5) - 0.5) * 30, origin: { x: 960, y: 540 } }).children(Capybara(h, cutKind, 510, 90, 900)),
   )
 }
 
 /** The frame split in `grid` by `grid` pieces, a capybara on a color in every one. */
-const stormTiles = (h: Video.H, grid: number, cut: number): Video.Content => {
+const StormTiles = (h: Video.H, grid: number, cut: number) => {
   const [tileWidth, tileHeight] = [width / grid, height / grid]
   return h.group(...Array.from({ length: grid * grid }, (_, tile) => {
     const [column, row] = [tile % grid, Math.floor(tile / grid)]
@@ -1407,7 +1408,7 @@ const stormTiles = (h: Video.H, grid: number, cut: number): Video.Content => {
       h.rect.geometry({ x, y, width: tileWidth, height: tileHeight })
         .style({ fill: stormColors[Math.floor(dice(cut, tile, 6) * stormColors.length)] ?? red }),
       h.group.transform({ rotation: (dice(cut, tile, 7) - 0.5) * 40, origin: { x: x + tileWidth / 2, y: y + tileHeight / 2 } }).children(
-        capybara(h, poses[Math.floor(dice(cut, tile, 8) * poses.length)] ?? "take", x + tileWidth / 2 - size / 2, y - size * 0.02, size),
+        Capybara(h, poses[Math.floor(dice(cut, tile, 8) * poses.length)] ?? "take", x + tileWidth / 2 - size / 2, y - size * 0.02, size),
       ),
     )
   }), ...Array.from({ length: grid - 1 }, (_, line) => h.group(
@@ -1417,7 +1418,7 @@ const stormTiles = (h: Video.H, grid: number, cut: number): Video.Content => {
 }
 
 /** The storm up to its last cut: cuts ever closer, the frame split ever finer, and the counter. */
-const cutStorm = (h: Video.H, at: number): Video.Content => {
+const CutStorm = (h: Video.H, at: number) => {
   const progress = clamp((at - storm.infinity) / (storm.burst - storm.infinity))
   const cut = stormCuts.filter((frame) => frame <= at).length - 1
   const age = at - (stormCuts[cut] ?? at)
@@ -1428,7 +1429,7 @@ const cutStorm = (h: Video.H, at: number): Video.Content => {
   const shake = 12 * progress
   return h.group(
     h.group.translateBy({ x: Math.sin(at * 2.9) * shake, y: Math.cos(at * 3.7) * shake }).children(
-      grid === 1 ? stormShot(h, cut) : stormTiles(h, grid, cut),
+      grid === 1 ? StormShot(h, cut) : StormTiles(h, grid, cut),
     ),
     ...(flicker > 0 ? [
       mark === 0 ? h.group.blend("screen").opacity(flicker).children(h.path.geometry({ d: `M ${-100} ${1180 - dice(cut, 10) * 400} L 2020 ${dice(cut, 11) * 400 - 100}` })
@@ -1449,26 +1450,26 @@ const cutStorm = (h: Video.H, at: number): Video.Content => {
 }
 
 /** The storm: `cuts: Infinity` typed in, the film obeying, one cut that outgrows the frame, then nothing. */
-export const stormPicture = (h: Video.H, at: number): Video.Content => {
+export const StormPicture = (h: Video.H, at: number) => {
   if (at >= storm.black) {
-    return h.group(solid(h, "#000000"), ...(at >= storm.black + 12 ? [h.label.geometry({ x: width / 2, y: 570 })
+    return h.group(Solid(h, "#000000"), ...(at >= storm.black + 12 ? [h.label.geometry({ x: width / 2, y: 570 })
       .style({ fontSize: 90, fill: red, anchor: "middle", opacity: ease((at - storm.black - 12) / 6) }).children("∞")] : []))
   }
-  if (at < storm.infinity) return typing(h, at)
-  const frenzy = cutStorm(h, Math.min(at, storm.burst))
+  if (at < storm.infinity) return Typing(h, at)
+  const frenzy = CutStorm(h, Math.min(at, storm.burst))
   if (at < storm.burst) return frenzy
   // One cut that won't stop growing, until it is all there is.
   const blow = clamp((at - storm.burst) / (storm.black - storm.burst - 3))
   const shake = 24 * blow
   return h.group(
     h.group.translateBy({ x: Math.sin(at * 2.7) * shake, y: Math.cos(at * 3.3) * shake }).children(frenzy),
-    burst(h, "CUT!", 960, 540, 0.8 * 40 ** (blow * blow), -8 + 24 * blow),
-    ...(at >= storm.black - 3 ? [solid(h, "#FFFFFF")] : []),
+    Burst(h, "CUT!", 960, 540, 0.8 * 40 ** (blow * blow), -8 + 24 * blow),
+    ...(at >= storm.black - 3 ? [Solid(h, "#FFFFFF")] : []),
   )
 }
 
 /** The cold open: a dictionary entry, and the director calling the first take. */
-export const introPicture = (h: Video.H, frame: number): Video.Content => {
+export const IntroPicture = (h: Video.H, frame: number) => {
     const definition = "1. a cut.".slice(0, Math.max(0, Math.floor((frame - 30) / 2.5)))
     const rise = ease((frame - 96) / 12)
     const arm = frame < intro.clap ? -28 * (1 - easeIn((frame - intro.clap + 4) / 4)) : 0
@@ -1490,7 +1491,7 @@ export const introPicture = (h: Video.H, frame: number): Video.Content => {
       h.label.geometry({ x: 172, y: 572 }).style({ fontSize: 44, fill: muted, family: mono, opacity: ease((frame - 14) / 8) })
         .children("/ˈkor.te/  ·  noun  ·  Spanish"),
       h.label.geometry({ x: 168, y: 730 }).style({ fontSize: 110, fill: white }).children(definition),
-      capybara(h, "take", home.x + 1000 * (1 - back((frame - 66) / 10)), home.y),
+      Capybara(h, "take", home.x + 1000 * (1 - back((frame - 66) / 10)), home.y),
       ...(frame >= 96 ? [h.group.translateBy({ x: 200, y: mix(1200, 600, rise) }).shadow({ x: 0, y: 20, blur: 20, color: "#000000", opacity: 0.5 }).children(
         stripes(-62),
         h.group.transform({ rotation: arm, origin: { x: 0, y: -64 } }).children(stripes(-126)),
@@ -1499,12 +1500,12 @@ export const introPicture = (h: Video.H, frame: number): Video.Content => {
         h.label.geometry({ x: 30, y: 230 }).style({ fontSize: 44, fill: muted, family: mono }).children("FEATURE REEL  ·  TAKE 1"),
         h.label.geometry({ x: 30, y: 320 }).style({ fontSize: 30, fill: muted, family: mono }).children("DIRECTOR: CAPYBARA"),
       )] : []),
-      ...flash(h, frame - intro.clap),
+      ...Flash(h, frame - intro.clap),
     )
 }
 
 /** The dictionary, complete: every cut in the film, and the last one is this library. */
-export const finalePicture = (h: Video.H, frame: number): Video.Content => h.group(
+export const FinalePicture = (h: Video.H, frame: number) => h.group(
     h.rect.geometry({ x: 0, y: 0, width, height })
       .style({
         fill: { kind: "radial", center: { x: 1440, y: 560 }, radius: 1300, radiusY: 900, stops: [{ offset: 0, color: "#2C1B45" }, { offset: 1, color: night }] },
@@ -1524,7 +1525,7 @@ export const finalePicture = (h: Video.H, frame: number): Video.Content => h.gro
     h.label.geometry({ x: 1440, y: 920 })
       .style({ fontSize: 22, fill: muted, family: mono, anchor: "middle", opacity: ease((frame - 60) / 10), maxWidth: 720, lineHeight: 1.4 })
       .children("Every voice in this film is AI, made on a laptop with Speech.say: Kokoro, Kitten TTS and Supertonic 3."),
-    h.group.transform({ scale: back((frame - 4) / 10), origin: { x: 1440, y: 900 } }).children(capybara(h, "corten", 1060, 120, 760)),
+    h.group.transform({ scale: back((frame - 4) / 10), origin: { x: 1440, y: 900 } }).children(Capybara(h, "corten", 1060, 120, 760)),
     h.group.opacity(ease((frame - 40) / 8)).children(h.label.geometry({ x: 150, y: 930 })
       .style({ fontSize: 44, fill: ink, family: mono, box: { fill: lime, padding: { x: 30, y: 14 }, radius: 999 } }).children(h.span.style({ fill: violet }).children("$ "), "bun add corte")),
 )
@@ -1532,25 +1533,25 @@ export const finalePicture = (h: Video.H, frame: number): Video.Content => h.gro
 const Segment = Video.view({
   name: "Segment",
   props: Schema.Struct({ frame: Composition.FrameIndex, index: Schema.Int, cues: Audio.Cues }),
-  view: (h, { frame, index, cues }) => segmentPicture(h, frame, index, cues),
+  view: (h, { frame, index, cues }) => SegmentPicture(h, frame, index, cues),
 })
 
 const Intro = Video.view({
   name: "Intro",
   props: Schema.Struct({ frame: Composition.FrameIndex }),
-  view: (h, { frame }) => introPicture(h, frame),
+  view: (h, { frame }) => IntroPicture(h, frame),
 })
 
 const Storm = Video.view({
   name: "Storm",
   props: Schema.Struct({ frame: Composition.FrameIndex }),
-  view: (h, { frame }) => stormPicture(h, frame),
+  view: (h, { frame }) => StormPicture(h, frame),
 })
 
 const Finale = Video.view({
   name: "Finale",
   props: Schema.Struct({ frame: Composition.FrameIndex }),
-  view: (h, { frame }) => finalePicture(h, frame),
+  view: (h, { frame }) => FinalePicture(h, frame),
 })
 
 /** Who says what, by the color of the tag before their line. */

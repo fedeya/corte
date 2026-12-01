@@ -67,7 +67,10 @@ export default VideoUI.composition({
 - A composition module **exports the Composition as default**. The CLI loads that.
 - `Video.view` props are a Schema: anything a view gets besides `frame` needs a Schema too
   (`Schema.String`, `Video.Fonts`, `Audio.Cues`, `Captions.Active`, your own structs).
-- Parts of a view live outside it as plain functions: `(h: Video.H, ...) => Video.Content`.
+- Parts of a view live outside it as view functions, as in Effect UI: named in CapitalCase like
+  components, `h` first, and returning the builder, with no `: Video.Content` on them, so a caller
+  can chain on it: `const Card = (h: Video.H, title: string) => h.group(…)`, then
+  `Card(h, "Brief").opacity(0.8)`. Only a recursive one writes its return type out.
   That is how films grow: one function per part, called from a few views.
 - `VideoUI.composition` draws one component. A film with shots uses `Sequence.make`.
 - `Composition.make({ video, assets, prepare })` builds one by hand: `prepare` returns the frame
@@ -249,7 +252,10 @@ audio: {
 ## Pixels and 3D
 
 - `Pixels.source(name, { params: Schema, draw: ({ width, height, rgba }, params, inputs) => void })`
-  draws straight RGBA. Declare it in `assets.sources`, show it with
+  draws straight RGBA. Bind it to its name, as Effect UI binds its definitions:
+  `const Bend = Pixels.source("Bend", …)`. Names are unique in a composition, so a source that
+  leaves its film takes the film as a prefix, as Effect UI's `"notes/SaveNote"` does:
+  `Space.source("cubo/World", …)`. Declare it in `assets.sources`, show it with
   `h.pixels.source(Source.with(params)).geometry({ x, y, width, height }).style({ resolution, sampling })`. `draw`
   must be pure; pass the frame (or seconds) as a param for pixels that move. `prepare` instead of
   `draw` reads files once. `resolution` (a share of the pixels, such as 0.5) makes a costly
@@ -260,7 +266,7 @@ audio: {
   This is how the trip in the corte repository's `examples/turbina` (`shaders.ts`, `look.ts`) works:
 
 ```ts
-const Bend = Pixels.source("bend", {
+const Bend = Pixels.source("Bend", {
   params: Schema.Struct({ t: Schema.Finite, swirl: Schema.Finite }),
   draw: ({ width, height, rgba }, { t, swirl }, inputs) => {
     const source = inputs.get("in")

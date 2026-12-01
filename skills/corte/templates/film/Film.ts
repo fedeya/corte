@@ -3,7 +3,7 @@ import { Effect, Schema } from "effect"
 import { color, type Ctx, font, type Part } from "./look.ts"
 import { score } from "./score.ts"
 import { clips, moments } from "./script.ts"
-import { button, hook, landing, turn } from "./shots.ts"
+import { Button, Hook, Landing, Turn } from "./shots.ts"
 import { fps, height, lengthOf, shots, type ShotName, startOf, width } from "./timeline.ts"
 
 // The film: its assets, its shots in the order timeline.ts gives them, the voices, sounds and
@@ -25,7 +25,7 @@ const assets = {
   defaultFont: font.body,
 }
 
-const parts: Readonly<Record<ShotName, Part>> = { hook, turn, button, landing }
+const parts: Readonly<Record<ShotName, Part>> = { hook: Hook, turn: Turn, button: Button, landing: Landing }
 
 const ShotProps = Schema.Struct({
   frame: Composition.FrameIndex,

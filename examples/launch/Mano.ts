@@ -48,7 +48,7 @@ const spot = { capi: iso(-reach / 2, reach / 2), bara: iso(reach / 2, -reach / 2
 const parted = (frame: number) => ease(through(frame, beats.tableSplit, 22))
 
 /** One half of the table: its top, its front side, its shadow, and what lies on it. */
-const half = (h: Video.H, side: "left" | "right", frame: number, things: ReadonlyArray<Video.Content>): Video.Content => {
+const Half = (h: Video.H, side: "left" | "right", frame: number, things: ReadonlyArray<Video.Content>) => {
   const apart = parted(frame)
   const top = side === "left" ? [corner.back, corner.front, corner.left] : [corner.back, corner.right, corner.front]
   const face = side === "left" ? [corner.left, corner.front, down(corner.front), down(corner.left)] : [corner.front, corner.right, down(corner.right), down(corner.front)]
@@ -71,7 +71,7 @@ const half = (h: Video.H, side: "left" | "right", frame: number, things: Readonl
 }
 
 /** The scissors, lying on the table, open by `angle` degrees, their pivot at the origin. */
-const scissors = (h: Video.H, angle: number): Video.Content => {
+const Scissors = (h: Video.H, angle: number) => {
   const blade = (turn: number) => h.group.transform({ rotation: turn }).children(
     h.path.geometry({ d: "M -12 -8 L 150 -2 L 152 2 L -12 9 Z" })
       .style({
@@ -97,7 +97,7 @@ const rockOutline = Array.from({ length: 11 }, (_, index) => {
   return { x: Math.cos(angle) * radius * 1.15, y: Math.sin(angle) * radius }
 })
 
-const rock = (h: Video.H, frame: number): Video.Content => {
+const Rock = (h: Video.H, frame: number) => {
   const split = ease(through(frame, beats.rockSplit, 14))
   // After the split, the halves slide off the table and drop out of sight.
   const fall = easeIn(through(frame, beats.rockSplit + 40, 26))
@@ -116,7 +116,7 @@ const rock = (h: Video.H, frame: number): Video.Content => {
 }
 
 /** The paper: a sheet that slides in, folds three times into a blade, and is cut in two. */
-const sheet = (h: Video.H, frame: number): Video.Content => {
+const Sheet = (h: Video.H, frame: number) => {
   const slid = ease(through(frame, beats.paperIn, 12))
   const folds = beats.folds.filter((at) => frame >= at).length
   const folding = beats.folds.reduce((sum, at) => sum + ease(through(frame, at, 6)), 0)
@@ -139,7 +139,7 @@ const sheet = (h: Video.H, frame: number): Video.Content => {
 }
 
 /** A player, standing behind their corner: bobbing through the count, popping up on the throw. */
-const player = (h: Video.H, who: "capi" | "bara", frame: number): Video.Content => {
+const Player = (h: Video.H, who: "capi" | "bara", frame: number) => {
   const bob = beats.count.reduce((sum, at) => sum + Math.sin(Math.PI * through(frame, at - 6, 12)), 0)
   const lift = who === "capi" ? 40 * ease(through(frame, beats.raise, 10)) : 0
   const scared = who === "bara" && frame >= beats.tableSplit + 30
@@ -155,7 +155,7 @@ const player = (h: Video.H, who: "capi" | "bara", frame: number): Video.Content 
 }
 
 /** Lines from beyond the frame toward a point, at random angles, redrawn every other frame. */
-const focusLines = (h: Video.H, frame: number, at: { readonly x: number; readonly y: number }): ReadonlyArray<Video.Content> => {
+const FocusLines = (h: Video.H, frame: number, at: { readonly x: number; readonly y: number }): ReadonlyArray<Video.Content> => {
   const boil = Math.floor(frame / 2)
   return Array.from({ length: 64 }, (_, index) => {
     const angle = Animation.random(boil, index, 0) * Math.PI * 2
@@ -168,7 +168,7 @@ const focusLines = (h: Video.H, frame: number, at: { readonly x: number; readonl
 }
 
 /** A face cut in on a slanted band that slides across, with speed lines rushing behind it. */
-const cutIn = (h: Video.H, frame: number, { from, to }: { readonly from: number; readonly to: number }, face: {
+const CutIn = (h: Video.H, frame: number, { from, to }: { readonly from: number; readonly to: number }, face: {
   readonly asset: AssetId
   readonly x: number
   readonly y: number
@@ -195,7 +195,7 @@ const cutIn = (h: Video.H, frame: number, { from, to }: { readonly from: number;
 }
 
 /** A comic title along an arch: slanted, outlined, with a stack of copies under it for depth. */
-const title = (h: Video.H, frame: number, { from, to }: { readonly from: number; readonly to: number }, words: string, y: number, size: number): ReadonlyArray<Video.Content> => {
+const Title = (h: Video.H, frame: number, { from, to }: { readonly from: number; readonly to: number }, words: string, y: number, size: number): ReadonlyArray<Video.Content> => {
   if (frame < from || frame > to) return []
   const pop = back(through(frame, from, 8))
   const arch = "M -700 0 Q 0 -220 700 0"
@@ -225,29 +225,29 @@ const flash = (frame: number) =>
   [beats.rockSplit, beats.tableSplit].some((at) => frame >= at && frame < at + 2)
 
 /** Everything that's drawn in one bit. */
-const world = (h: Video.H, frame: number): Video.Content => {
+const World = (h: Video.H, frame: number) => {
   const shown = frame >= beats.shoot
   const pop = back(through(frame, beats.shoot, 9))
   const lying = (at: { readonly x: number; readonly y: number }, content: Video.Content) =>
     h.group.translateBy(at).transform({ scale: pop }).children(h.group.transform({ scaleY: 0.5 }).children(content))
-  const capiThrow = shown ? [lying({ x: spot.capi.x - 90, y: spot.capi.y }, h.group.transform({ scale: 1.9 }).children(scissors(h, opening(frame))))] : []
-  const baraThrow = shown ? [h.group.translateBy({ x: 0, y: 0 }).transform({ scale: pop, origin: spot.bara }).children(rock(h, frame))] : []
+  const capiThrow = shown ? [lying({ x: spot.capi.x - 90, y: spot.capi.y }, h.group.transform({ scale: 1.9 }).children(Scissors(h, opening(frame))))] : []
+  const baraThrow = shown ? [h.group.translateBy({ x: 0, y: 0 }).transform({ scale: pop, origin: spot.bara }).children(Rock(h, frame))] : []
   const titles = [
-    ...title(h, frame, beats.infinite, "INFINITE SCISSORS", 390, 120),
-    ...title(h, frame, beats.forbidden, "FORBIDDEN TECHNIQUE", 390, 108),
+    ...Title(h, frame, beats.infinite, "INFINITE SCISSORS", 390, 120),
+    ...Title(h, frame, beats.forbidden, "FORBIDDEN TECHNIQUE", 390, 108),
   ]
   const lines = frame >= beats.infinite.from && frame <= beats.infinite.to || frame >= beats.forbidden.from && frame <= beats.forbidden.to
-    ? focusLines(h, frame, { x: 960, y: 420 })
+    ? FocusLines(h, frame, { x: 960, y: 420 })
     : []
   return h.group.translateBy(shake(frame)).children(
     h.rect.geometry({ x: -100, y: -100, width: width + 200, height: height + 200 }).style({ fill: white }),
     ...lines,
-    player(h, "capi", frame),
-    player(h, "bara", frame),
-    half(h, "left", frame, capiThrow),
-    half(h, "right", frame, [...baraThrow, ...(frame >= beats.paperIn ? [sheet(h, frame)] : [])]),
-    ...cutIn(h, frame, beats.capiCutIn, { asset: capi, x: 120, y: 190, size: 1650 }),
-    ...cutIn(h, frame, beats.baraCutIn, { asset: bara, x: 90, y: 260, size: 1700 }),
+    Player(h, "capi", frame),
+    Player(h, "bara", frame),
+    Half(h, "left", frame, capiThrow),
+    Half(h, "right", frame, [...baraThrow, ...(frame >= beats.paperIn ? [Sheet(h, frame)] : [])]),
+    ...CutIn(h, frame, beats.capiCutIn, { asset: capi, x: 120, y: 190, size: 1650 }),
+    ...CutIn(h, frame, beats.baraCutIn, { asset: bara, x: 90, y: 260, size: 1700 }),
     ...titles,
     // A frame in negative on each cut.
     ...(flash(frame) ? [h.group.blend("difference").children(h.rect.geometry({ x: -100, y: -100, width: width + 200, height: height + 200 })
@@ -259,7 +259,7 @@ const Game = Video.view({
   name: "Game",
   props: Schema.Struct({ frame: Composition.FrameIndex }),
   view: (h, { frame }) => h.group(
-    h.layer.resolution(1 / 3).pixelated().filters({ kind: "dither", palette: [ink, paper] }).children(world(h, frame)),
+    h.layer.resolution(1 / 3).pixelated().filters({ kind: "dither", palette: [ink, paper] }).children(World(h, frame)),
     // The stakes, sharp in the corner.
     h.label.geometry({ x: 72, y: 96 })
       .style({ fontSize: 26, fill: paper, family: mono, letterSpacing: 3, box: { fill: ink, padding: { x: 16, y: 10 } } })

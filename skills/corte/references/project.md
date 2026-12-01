@@ -113,13 +113,14 @@ takes to say. Then:
 
 ## Shots as parts
 
-The template's shots are `Part` functions, `(h, frame, ctx) => Video.Content`, drawn by one
+The template's shots are `Part` functions named in CapitalCase, `Hook: Part = (h, frame, ctx) => …`, drawn by one
 `Video.view` per shot in `Film.ts`. `Ctx` carries what a shot needs besides its frame: the font
 metrics, its cues, and anything else every shot shares. Add to `Ctx` rather than reaching for
 module state: frames are drawn in any order on many cores.
 
 Helpers that two shots share go in `look.ts`. A helper that draws (a stamp, a lower third, a
-card) takes `h` and returns `Video.Content`, so any shot can call it.
+card) is a view function: CapitalCase, `h` first, and returning its builder unannotated, so any
+shot can call it and chain on what it returns.
 
 ## Rendering a long film
 

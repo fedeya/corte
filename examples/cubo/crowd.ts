@@ -1,7 +1,7 @@
 import { Animation, Space, type Video } from "corte"
-import { clamp01, counter, ease, lerp, type Part, sky, world } from "./look.ts"
+import { clamp01, Counter, ease, lerp, type Part, Sky, WorldView } from "./look.ts"
 import { daylight } from "./model.ts"
-import { terminal, typedBy, typing } from "./terminal.ts"
+import { Terminal, typedBy, typing } from "./terminal.ts"
 import { forest, hills, meadow } from "./versions.ts"
 
 // Cubo doesn't stop: a Cubo made of Cubos made of Cubos, a meadow of them marching, and a
@@ -27,7 +27,7 @@ const blockSize = 9 * spacing + 1.4
 const fractalCubos = cells.flatMap(([bx, by]) => cells.map(([x, y]) => [bx * blockSize + x * spacing, by * blockSize + y * spacing] as const))
 const count = fractalCubos.length
 
-export const fractal: Part = (h, frame) => {
+export const Fractal: Part = (h, frame) => {
   // Out from one Cubo to all of them, at an even pace of doubling.
   const zoom = Math.exp(lerp(Math.log(0.95), Math.log(blockSize * 10.5), ease((frame - 10) / 160)))
   // About as many as the picture holds: the pattern fills two thirds of what it covers.
@@ -38,7 +38,7 @@ export const fractal: Part = (h, frame) => {
   const camera: Space.Camera = { position: [cx, 60, cz + 0.001], target: [cx, 0, cz], up: [0, 0, -1], projection: { kind: "orthographic", height: zoom } }
   return h.group.children(
     h.rect.geometry({ x: 0, y: 0, width: 1920, height: 1080 }).style({ fill: "#F6E7C8" }),
-    world(h, {
+    WorldView(h, {
       camera, samples: zoom > 40 ? 1 : 2,
       light: { ...daylight, direction: [-0.6, 1.3, -0.5], shadow: { softness: 0.04 } },
       things: [
@@ -49,11 +49,11 @@ export const fractal: Part = (h, frame) => {
         })),
       ],
     }),
-    counter(h, shown),
+    Counter(h, shown),
   )
 }
 
-export const march: Part = (h, frame) => {
+export const March: Part = (h, frame) => {
   const rise = ease(frame / 120)
   const camera: Space.Camera = {
     position: [lerp(-2, 2, rise), lerp(2.2, 9, rise), lerp(9, 14, rise)], target: [0, 0.5, lerp(0, -10, rise)],
@@ -68,25 +68,25 @@ export const march: Part = (h, frame) => {
   })
   const total = Math.exp(lerp(Math.log(count), Math.log(262_144), frame / 120))
   return h.group.children(
-    sky(h, "#B9C8FF", "#E8E4FB"),
-    world(h, {
+    Sky(h, "#B9C8FF", "#E8E4FB"),
+    WorldView(h, {
       camera, samples: 2, light: { ...daylight, ground: "#CFE8B0" }, fog: { color: "#E8E4FB", near: 10, far: 70 },
       things: [meadow, ...hills, ...forest.filter((tree) => Math.abs(tree.position?.[0] ?? 0) > 22), ...ranks],
     }),
-    counter(h, total),
+    Counter(h, total),
   )
 }
 
 // The terminal again: it's still rendering, and "stop" doesn't stop it.
 
 /** A small world in the terminal's icon: a heap of Cubos that grows. */
-export const heap = (h: Video.H, box: { readonly x: number; readonly y: number; readonly width: number; readonly height: number }, many: number) => {
+export const Heap = (h: Video.H, box: { readonly x: number; readonly y: number; readonly width: number; readonly height: number }, many: number) => {
   const things = Array.from({ length: Math.min(many, 120) }, (_, index): Space.Thing => {
     const layer = Math.floor(index / 25)
     const [x, z] = [(index % 5) - 2, Math.floor((index % 25) / 5) - 2]
     return { mesh: "tiny", position: [x * 1.05 + layer * 0.3, layer * 1.02, z * 1.05 + layer * 0.3], rotation: [0, Animation.random(61, index) * 30 - 15, 0], color: "#FFFFFF" }
   })
-  return world(h, {
+  return WorldView(h, {
     camera: { position: [9, 8, 9], target: [0, 1.2, 0], projection: { kind: "orthographic", height: 5 + Math.min(many, 120) / 18 } },
     samples: 2, light: { direction: daylight.direction, ambient: 0.55, sky: "#EEF0FF", ground: "#FFEBD2" }, things,
   }, box)
@@ -101,12 +101,12 @@ const rate = 0.45
 
 export const copiesAt = (frame: number) => Math.exp(lerp(Math.log(262_144), Math.log(2_147_483_648), clamp01(frame / 180)))
 
-export const stop: Part = (h, frame) => {
+export const Stop: Part = (h, frame) => {
   const entered = stopLines.filter(({ text, at }) => frame >= typedBy(text, at, rate) + 8)
   const typingNow = stopLines.find(({ text, at }) => frame >= at && frame < typedBy(text, at, rate) + 8)
-  return terminal(h, {
+  return Terminal(h, {
     frame,
-    icon: (h, box) => heap(h, box, 8 + Math.floor(frame / 1.6)),
+    icon: (h, box) => Heap(h, box, 8 + Math.floor(frame / 1.6)),
     lines: [
       { kind: "typed", text: "make it better" },
       { kind: "status", text: `Rendering… × ${Math.round(copiesAt(frame)).toLocaleString("en-US")}`, running: true },

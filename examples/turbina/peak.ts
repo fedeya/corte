@@ -1,11 +1,11 @@
 import { Animation, Space, type Video } from "corte"
 import { mill } from "./act1.ts"
-import { fractalView } from "./fractal.ts"
-import { frameBox, pampa, trip, vignette } from "./look.ts"
+import { FractalView } from "./fractal.ts"
+import { frameBox, PampaView, TripView, Vignette } from "./look.ts"
 import { beatAt, pulse, shots } from "./score.ts"
-import { skin } from "./skin.ts"
-import { tele } from "./tele.ts"
-import { acidSky, bit, manada, muuu } from "./trip.ts"
+import { Skin } from "./skin.ts"
+import { Tele } from "./tele.ts"
+import { acidSky, Bit, Manada, Muuu } from "./trip.ts"
 import { air, type Entry, fenceAlong, groundAt, type Vec3, windmill } from "./world.ts"
 
 // The peak. The windmill spins up until it's a turbine, the turbine says its name, and every look
@@ -109,13 +109,13 @@ const cameraAt = (frame: number): Space.Camera => {
 }
 
 /** The turbine and its name, with the fan blurred as it spins. */
-const peak = (h: Video.H, frame: number): Video.Content => {
+const Peak = (h: Video.H, frame: number) => {
   const global = shots.turbina.from + frame
   const kick = pulse(global, 5)
   const camera = cameraAt(frame)
   const world = Space.shutter({ samples: 5, open: 0.7 }, (offset) => peakWorld(frame, camera, offset))
   const swirl = frame >= swallow ? 6 * Animation.progress(frame, swallow, 40, "easeIn") ** 2 : 0
-  return trip(h, {
+  return TripView(h, {
     t: global / 30,
     swirl: swirl + (frame >= drop ? 0.15 * Math.sin(frame / 8) : 0),
     split: 0.004 + 0.012 * kick,
@@ -125,19 +125,19 @@ const peak = (h: Video.H, frame: number): Video.Content => {
     zoom: 1 + 0.07 * kick + 1.5 * (swirl / 6),
     kaleido: frame >= 280 && frame < swallow ? 8 : 0,
     spin: global / 30,
-  }, [pampa(h, world, [skin(h, { frame, missing: 1, rainbow: 0.8, hue: global * 8, eyes: "spiral" })])])
+  }, [PampaView(h, world, [Skin(h, { frame, missing: 1, rainbow: 0.8, hue: global * 8, eyes: "spiral" })])])
 }
 
 /** Every other beat of the montage, a look from earlier in the trip, at its own wildest. */
 const flashes: ReadonlyArray<(h: Video.H, beat: number, age: number) => Video.Content> = [
-  (h, beat, age) => manada(h, 300 + (beat * 7) % 50 + age),
-  (h, beat, age) => bit(h, 120 + (beat * 13) % 100 + age),
-  (h, beat, age) => muuu(h, 100 + (beat * 11) % 120 + age),
-  (h, beat, age) => tele(h, 40 + (beat * 17) % 200 + age),
-  (h, beat, age) => fractalView(h, 150 + (beat * 5) % 80 + age, 0.5),
+  (h, beat, age) => Manada(h, 300 + (beat * 7) % 50 + age),
+  (h, beat, age) => Bit(h, 120 + (beat * 13) % 100 + age),
+  (h, beat, age) => Muuu(h, 100 + (beat * 11) % 120 + age),
+  (h, beat, age) => Tele(h, 40 + (beat * 17) % 200 + age),
+  (h, beat, age) => FractalView(h, 150 + (beat * 5) % 80 + age, 0.5),
 ]
 
-export const turbina = (h: Video.H, frame: number): Video.Content => {
+export const Turbina = (h: Video.H, frame: number) => {
   const global = shots.turbina.from + frame
   const beat = beatAt(global)
   const white = Animation.progress(frame, 385, 15, "easeIn")
@@ -145,8 +145,8 @@ export const turbina = (h: Video.H, frame: number): Video.Content => {
   const flash = frame >= montage.from && frame < montage.to && beat.index % 2 === 1
   const which = Math.floor(beat.index / 2) % flashes.length
   return h.group(
-    flash ? (flashes[which] ?? flashes[0]!)(h, beat.index, beat.age) : peak(h, frame),
-    vignette(h, 0.5),
+    flash ? (flashes[which] ?? flashes[0]!)(h, beat.index, beat.age) : Peak(h, frame),
+    Vignette(h, 0.5),
     h.rect.geometry(frameBox).style({ fill: "#FFFFFF", opacity: Math.max(white, frame === drop || frame === drop + 1 ? 0.9 : 0) }),
   )
 }
