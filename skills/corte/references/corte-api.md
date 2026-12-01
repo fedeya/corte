@@ -48,7 +48,7 @@ const Title = Video.view({
   view: (h, { frame }) => {
     const pop = Animation.spring({ frame, fps: video.fps, delay: 6, damping: 12 })
     return h.group(
-      h.rect.paint({ x: 0, y: 0, width: 1920, height: 1080, fill: "#141222" }),
+      h.rect.geometry({ x: 0, y: 0, width: 1920, height: 1080 }).style({ fill: "#141222" }),
       h.group.translateBy({ x: 960, y: 560 }).transform({ scale: pop }).children(
         h.label.paint({ x: 0, y: 0, fontSize: 120, fill: "#FFFAED", anchor: "middle" }).children("Hello."),
       ),
@@ -120,9 +120,9 @@ export default Sequence.make({
 | `h.stack` | A group that lays children out: `.row()`, `.gap(px)`, `.align("start" \| "center" \| "end")`, `.justify(...)` |
 | `h.layer` | A group drawn to its own pixels first: `.resolution(share)`, `.pixelated()`, `.filters({ kind: "dither", palette, pattern, bias }, { kind: "grain", amount, seed })` |
 | `h.mask(...)` | Inside a group: shows the group's other children only where the mask draws, by its alpha |
-| `h.rect.paint({...})` | Rectangle: `x, y, width, height`, optional corner `radius` and `radiusY` |
-| `h.ellipse.paint({...})` | Ellipse: `cx, cy, rx, ry` |
-| `h.path.paint({...})` | SVG path data `d`, optional `fillRule: "nonzero" \| "evenodd"` |
+| `h.rect.geometry({...}).style({...})` | Rectangle: `x, y, width, height`, optional corner `radius` and `radiusY` |
+| `h.ellipse.geometry({...}).style({...})` | Ellipse: `cx, cy, rx, ry` |
+| `h.path.geometry({ d }).style({...})` | SVG path data `d`; style can also set `fillRule: "nonzero" \| "evenodd"` |
 | `h.label.paint({...}).children("text", h.span.paint({...}).children("styled"))` | Text in lines, or along a curve with `path` |
 | `h.image.paint({ asset, x, y, width, height, fit, sampling, opacity })` | An image declared in `assets.images` |
 | `h.video.paint({ asset, x, y, width, height, time, fit })` | A frame of a clip in `assets.videos`, `time` in seconds into it |
@@ -144,7 +144,8 @@ Blend modes: `multiply`, `screen`, `overlay`, `darken`, `lighten`, `color-dodge`
   `opacity` on a gradient stop.
 - Rectangles, ellipses and paths share optional `fill`, `fillOpacity`, `stroke` and `opacity`.
   Omit `fill` for an outline; with neither fill nor stroke the shape draws no pixels.
-  `.paint({...})` finishes the figure. Set an element key before it: `h.rect.key(id).paint(props)`.
+  Supply the geometry first, then the optional style: `h.rect.key(id).geometry(box).style({ fill })`.
+  Nest figures with a container's `.children(...)`. Existing `.paint({...})` calls still work.
 - Gradients: `{ kind: "linear", from: {x,y}, to: {x,y}, stops: [{ offset, color, opacity? }] }`
   and `{ kind: "radial", center, radius, radiusY?, stops }`, in the node's own coordinates.
 - Strokes require `color` and `width`, with optional `cap`, `join`, `miterLimit`,

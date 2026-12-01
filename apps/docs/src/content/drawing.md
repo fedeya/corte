@@ -14,27 +14,27 @@ A frame is a tree of a few primitives. You build it with the Effect UI vocabular
 | `h.stack` | Children laid out one after another, without measuring: see Text and layout |
 | `h.layer` | A group drawn to pixels of its own first: at a lower `.resolution`, scaled back up `.pixelated()` |
 | `h.mask` | Inside a group: shows the group's other children only where it draws |
-| `h.rect.paint({ x, y, width, height, ... })` | A rectangle, with optional `radius` and `radiusY` for rounded corners |
-| `h.ellipse.paint({ cx, cy, rx, ry, ... })` | An ellipse, or a circle when the radii are equal |
-| `h.path.paint({ d, ... })` | SVG path data, with an optional `fillRule` |
+| `h.rect.geometry({ x, y, width, height })` | A rectangle, with optional `radius` and `radiusY` for rounded corners |
+| `h.ellipse.geometry({ cx, cy, rx, ry })` | An ellipse, or a circle when the radii are equal |
+| `h.path.geometry({ d })` | A shape drawn from SVG path data |
 | `h.label` | Text, with `h.span` for styled stretches |
 | `h.image` | A PNG, JPEG, WebP or GIF declared in the composition's assets |
 | `h.video` | A frame of a video clip declared in the assets |
 
 ```ts
 h.group.opacity(0.8).clip({ x: 0, y: 0, width: 640, height: 360, radius: 16 }).children(
-  h.rect.paint({
-    x: 0, y: 0, width: 640, height: 360,
+  h.rect.geometry({ x: 0, y: 0, width: 640, height: 360 }).style({
     fill: { kind: "linear", from: { x: 0, y: 0 }, to: { x: 640, y: 0 }, stops: [
       { offset: 0, color: "#5B3DD5" }, { offset: 1, color: "#FF6443" },
     ] },
     stroke: { color: "#FFFAED", width: 2 },
   }),
-  h.path.paint({ d: "M 40 300 C 200 200 440 400 600 300", stroke: { color: "#FFFAED", width: 4, cap: "round" } }),
+  h.path.geometry({ d: "M 40 300 C 200 200 440 400 600 300" })
+    .style({ stroke: { color: "#FFFAED", width: 4, cap: "round" } }),
 )
 ```
 
-Pass each figure's geometry to `.paint(...)`, which returns the finished element. To give an element a key, put it before `.paint(...)`, as in `h.rect.key(id).paint(props)`.
+Use `.children(...)` to nest elements. For each figure, `.geometry(...)` supplies its required coordinates or path data, and `.style(...)` sets its optional fill, stroke and opacity. Set an element key before its geometry: `h.rect.key(id).geometry(box).style({ fill })`. Existing `.paint(...)` calls still take geometry and style in one object.
 
 A rect with one corner radius uses it on both axes; with both `radius` and `radiusY`, they are horizontal and vertical respectively. With neither, the corners are square. A path starts with `M` or `m` and needs complete SVG commands.
 
@@ -45,7 +45,8 @@ Geometry must be finite; widths, heights and radii below zero clamp to zero, and
 A color is written as CSS writes opaque ones: `#FF00DC`, `#F0D`, `rgb(255 0 220)` or `hsl(308 100% 50%)`, with commas or without. Each becomes `#rrggbb` when the frame is checked, so a hue can turn with the frame and every renderer, 3D included, draws the same color. Use `fillOpacity` for the interior, `stroke.opacity` for the outline, or `opacity` for the whole figure. Each defaults to `1`.
 
 ```ts
-h.rect.paint({ x: 0, y: 0, width: 1920, height: 1080, fill: `hsl(${frame * 4} 90% 60%)` })
+h.rect.geometry({ x: 0, y: 0, width: 1920, height: 1080 })
+  .style({ fill: `hsl(${frame * 4} 90% 60%)` })
 ```
 
 On a rect, ellipse or path, omit `fill` to leave the interior transparent and omit `stroke` to leave the outline unpainted. A figure with neither draws no pixels; it still has geometry for layout. A fill is a color or a gradient. A path fills using `nonzero` by default; use `fillRule: "evenodd"` to make a nested contour a hole regardless of its direction.
@@ -69,7 +70,9 @@ A stroke requires `color` and `width`. Its `cap` can be `butt` (default), `round
 
 ```ts
 const length = 600
-h.path.paint({ d, stroke: { color: "#DCFF47", width: 8, cap: "round", dash: [length, length], dashOffset: length * (1 - progress) } })
+h.path.geometry({ d }).style({
+  stroke: { color: "#DCFF47", width: 8, cap: "round", dash: [length, length], dashOffset: length * (1 - progress) },
+})
 ```
 
 ## Transforms
@@ -127,7 +130,7 @@ A mask is softer than a clip: a group shows its children only where its `h.mask`
 
 ```ts
 h.group.children(
-  h.mask(h.rect.paint({ x: 0, y: 0, width: 600, height: 400, fill: { kind: "linear", from: { x: 0, y: 0 }, to: { x: 600, y: 0 },
+  h.mask(h.rect.geometry({ x: 0, y: 0, width: 600, height: 400 }).style({ fill: { kind: "linear", from: { x: 0, y: 0 }, to: { x: 600, y: 0 },
     stops: [{ offset: 0, color: "#FFFFFF" }, { offset: 1, color: "#FFFFFF", opacity: 0 }] } })),
   h.image.paint({ asset: Scene.AssetId.make("orbit"), x: 0, y: 0, width: 600, height: 400, fit: "cover" }),
 )

@@ -33,8 +33,8 @@ const Title = Video.view({
   view: (h, { frame }) => {
     const pop = Animation.spring({ frame, fps: video.fps, damping: 10 })
     return h.group(
-      h.rect.paint({ x: 0, y: 0, width: 1280, height: 720, fill: "#141222" }),
-      h.ellipse.paint({ cx: 640, cy: 360, rx: 220 * pop, ry: 220 * pop, fill: "#5B3DD5" }),
+      h.rect.geometry({ x: 0, y: 0, width: 1280, height: 720 }).style({ fill: "#141222" }),
+      h.ellipse.geometry({ cx: 640, cy: 360, rx: 220 * pop, ry: 220 * pop }).style({ fill: "#5B3DD5" }),
       h.label.paint({ x: 640, y: 384, fontSize: 72, fill: "#FFFAED", anchor: "middle" }).children("HELLO, WORLD."),
     )
   },

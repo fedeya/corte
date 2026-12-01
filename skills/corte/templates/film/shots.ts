@@ -27,7 +27,7 @@ export const hook: Part = (h, frame, ctx) => {
   const punch = Animation.spring({ frame, fps, delay: ctx.cue("punch").start, from: 1.08, to: 1, stiffness: 260, damping: 18 })
   const jolt = shake(frame, ctx.cue("punch").start, 10)
   return h.group(
-    h.rect.paint({ ...full, fill: color.ground }),
+    h.rect.geometry(full).style({ fill: color.ground }),
     h.group.translateBy({ x: center.x + jolt.x, y: center.y + jolt.y }).transform({ scale: punch }).children(
       h.label.paint({ x: 0, y: size.hero * 0.35, fontSize: size.hero, family: font.display, fill: color.ink, anchor: "middle" })
         .children("HOOK"),
@@ -50,12 +50,11 @@ export const turn: Part = (h, frame, ctx) => {
     h.label.paint({ x: center.x + 260, y, fontSize: size.title, family: font.display, fill: color.ink }).children(text),
   ]
   return h.group(
-    h.rect.paint({ ...full, fill: color.ground }),
+    h.rect.geometry(full).style({ fill: color.ground }),
     h.group.translateBy({ x: center.x - 420, y: center.y }).transform({ rotation: 90 * morph, scale: beat }).children(
-      h.rect.paint({
+      h.rect.geometry({
         x: -side / 2, y: -side / 2, width: side, height: side, radius: lerp(12, side / 2, clamp01(morph)),
-        fill: morph > 0.5 ? color.accent : color.surface,
-      }),
+      }).style({ fill: morph > 0.5 ? color.accent : color.surface }),
     ),
     ...word("ONE", setup.start, center.y - 20),
     ...word("CHANGED", change.start, center.y + 100),
@@ -70,12 +69,12 @@ export const button: Part = (h, frame, ctx) => {
   const flash = frame < payoff.start ? 0 : Math.exp(-(frame - payoff.start) / 3)
   const jolt = shake(frame, payoff.start, 18)
   return h.group(
-    h.rect.paint({ ...full, fill: color.ground }),
+    h.rect.geometry(full).style({ fill: color.ground }),
     h.group.translateBy({ x: center.x + jolt.x, y: center.y + jolt.y }).transform({ scale: lerp(1.5, 1, slam) }).opacity(slam).children(
       h.label.paint({ x: 0, y: size.hero * 0.35, fontSize: size.hero, family: font.display, fill: color.accent, anchor: "middle" })
         .children("PAYOFF"),
     ),
-    h.rect.paint({ ...full, fill: "#FFFFFF", opacity: 0.5 * flash }),
+    h.rect.geometry(full).style({ fill: "#FFFFFF", opacity: 0.5 * flash }),
     tag(h, "button: stillness, then the hit"),
   )
 }
@@ -88,7 +87,7 @@ export const landing: Part = (h, frame, ctx) => {
   const settle = Animation.progress(frame, 0, 24, "easeOut")
   const scale = lerp(0.62, 0.5, settle)
   return h.group(
-    h.rect.paint({ ...full, fill: color.surface }),
+    h.rect.geometry(full).style({ fill: color.surface }),
     h.group.translateBy({ x: center.x * (1 - scale), y: center.y * (1 - scale) }).transform({ scale }).children(
       h.group.clip({ ...full, radius: 24 }).children(ctx.shot(h, "hook", 0)),
     ),

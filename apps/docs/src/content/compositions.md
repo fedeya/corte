@@ -22,7 +22,10 @@ Parts of a view can live outside it. `Video.H` is the type of `h`, and `Video.Co
 
 ```ts
 const card = (h: Video.H, title: string): Video.Content =>
-  h.group(h.rect.paint({ x: 0, y: 0, width: 400, height: 200, radius: 12, fill: "#FFFAED" }), /* … */)
+  h.group(
+    h.rect.geometry({ x: 0, y: 0, width: 400, height: 200, radius: 12 }).style({ fill: "#FFFAED" }),
+    /* … */
+  )
 ```
 
 `Video.component` is still there for components with a Model and messages, such as one that replays recorded edits with `Replay`.

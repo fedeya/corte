@@ -16,18 +16,19 @@ const Shapes = Video.view({
   name: "Shapes",
   props: Schema.Struct({}),
   view: (h) => h.group(
-    h.rect.key("outline").paint({ x: 10, y: 10, width: 44, height: 38, radius: 16, radiusY: 6, stroke: { color: "#FF0000", width: 4 } }),
-    h.ellipse.paint({
-      cx: 33, cy: 75, rx: 20, ry: 13, fill: "#00FF00", fillOpacity: 0.5, opacity: 0.5,
+    h.rect.key("outline").geometry({ x: 10, y: 10, width: 44, height: 38, radius: 16, radiusY: 6 })
+      .style({ stroke: { color: "#FF0000", width: 4 } }),
+    h.ellipse.geometry({ cx: 33, cy: 75, rx: 20, ry: 13 }).style({
+      fill: "#00FF00", fillOpacity: 0.5, opacity: 0.5,
       stroke: { color: "#0000FF", width: 8, opacity: 0.75 },
     }),
-    h.path.paint({ d: nested, fill: "#FF0000", fillRule: "evenodd" }),
+    h.path.geometry({ d: nested }).style({ fill: "#FF0000", fillRule: "evenodd" }),
     h.group.translateBy({ x: 50, y: 0 }).children(h.path.paint({ d: nested, fill: "#FF0000" })),
     h.path.paint({
       d: "M60 80H155",
       stroke: { color: "#FFFFFF", width: 4, cap: "butt", join: "miter", miterLimit: 2, dash: Array.from([10, 10]), dashOffset: 2 },
     }),
-    h.rect.paint({ x: 0, y: 0, ...viewport }),
+    h.rect.geometry({ x: 0, y: 0, ...viewport }),
   ),
 })
 
@@ -57,6 +58,25 @@ it("requires a complete shape before it can be used as video content", () => {
   expectTypeOf<Video.H["ellipse"]>().not.toExtend<Video.Content>()
   expectTypeOf<Video.H["path"]>().not.toExtend<Video.Content>()
   expectTypeOf<ReturnType<Video.H["rect"]["key"]>>().not.toExtend<Video.Content>()
+  expectTypeOf<Video.H["rect"]["geometry"]>().parameter(0).toEqualTypeOf<{
+    readonly x: number
+    readonly y: number
+    readonly width: number
+    readonly height: number
+    readonly radius?: number
+    readonly radiusY?: number
+  }>()
+  expectTypeOf<Video.H["ellipse"]["geometry"]>().parameter(0).toEqualTypeOf<{
+    readonly cx: number
+    readonly cy: number
+    readonly rx: number
+    readonly ry: number
+  }>()
+  expectTypeOf<Video.H["path"]["geometry"]>().parameter(0).toEqualTypeOf<{ readonly d: string }>()
+  expectTypeOf<ReturnType<Video.H["rect"]["geometry"]>["style"]>().parameter(0).toEqualTypeOf<Scene.ShapePaint>()
+  expectTypeOf<ReturnType<Video.H["path"]["geometry"]>["style"]>().parameter(0).toHaveProperty("fillRule")
+  expectTypeOf<ReturnType<Video.H["rect"]["geometry"]>>().toExtend<Video.Content>()
+  expectTypeOf<ReturnType<Video.H["rect"]["geometry"]>>().not.toExtend<{ children(...children: Array<Video.Content>): unknown }>()
   expectTypeOf<Video.H["rect"]["paint"]>().parameter(0).toEqualTypeOf<Scene.RectPaint>()
   expectTypeOf<Video.H["ellipse"]["paint"]>().parameter(0).toEqualTypeOf<Scene.EllipsePaint>()
   expectTypeOf<Video.H["path"]["paint"]>().parameter(0).toEqualTypeOf<Scene.PathPaint>()
@@ -69,22 +89,25 @@ it("requires a complete shape before it can be used as video content", () => {
   expectTypeOf<{ fill: Scene.Fill }>().not.toExtend<Scene.PathPaint>()
 })
 
-it.effect("keeps the element key when paint finishes a shape", () =>
+it.effect("keeps the element key and does not change geometry when styling a shape", () =>
   Effect.gen(function* () {
     const box = { x: 0, y: 0, width: 1, height: 1 }
     const Keyed = Video.view({
       name: "Keyed",
       props: Schema.Struct({}),
       view: (h) => {
-        const rect = h.rect.key("outline").paint(box)
-        const unkeyed = h.rect.paint(box)
+        const rect = h.rect.key("outline").geometry(box)
+        const styled = rect.style({ fill: "#FFFFFF" })
+        const unkeyed = h.rect.geometry(box)
         expect(rect.elementKey).toBe("outline")
+        expect(rect.props["paint"]).toEqual(box)
+        expect(styled.elementKey).toBe("outline")
         expect(unkeyed.elementKey).toBeUndefined()
-        return h.group(rect, unkeyed)
+        return h.group(styled, unkeyed)
       },
     })
     const { scene } = yield* VideoUI.prerender(Keyed, {}, viewport)
-    expect(scene.root.children).toEqual([Scene.rect(box), Scene.rect(box)])
+    expect(scene.root.children).toEqual([Scene.rect({ ...box, fill: "#FFFFFF" }), Scene.rect(box)])
   }))
 
 it("accepts compact SVG path syntax and rejects malformed geometry at decode time", () => {

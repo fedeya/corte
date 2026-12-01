@@ -1,7 +1,7 @@
 import { Component, View } from "@effect/ui"
 import { Schema } from "effect"
 import type {
-  BlendMode, Clip, EllipsePaint, Filter, ImagePaint, PathPaint, PixelsPaint, RectPaint, Run, Shadow, Stack as StackLayout, TextPaint,
+  BlendMode, Clip, EllipsePaint, Filter, ImagePaint, PathPaint, PixelsPaint, RectPaint, Run, Shadow, ShapePaint, Stack as StackLayout, TextPaint,
   TextPathPaint, Transform, Translation, VideoPaint,
 } from "../scene.ts"
 import * as Metrics from "../text/metrics.ts"
@@ -116,16 +116,36 @@ class Layer<Msg> extends Group<Msg> {
 /** Shows its group's other children only where its own children draw, through their alpha. */
 class Mask<Msg> extends View.ContainerBuilder<Msg> {}
 
-class ShapeBuilder<Msg, Paint> extends View.ElementBuilder<Msg> {
-  paint(paint: Paint): View.Element<Msg> {
-    return View.build(this.prop("paint", paint), [])
-  }
-}
+type StyleKeys = keyof ShapePaint | "fillRule"
+type Geometry<Paint> = Omit<Paint, StyleKeys>
+type Style<Paint> = Pick<Paint, Extract<keyof Paint, StyleKeys>>
 
 /** A shape needs geometry before it can be used as content. */
 interface Shape<Msg, Paint> {
   key(key: string): Shape<Msg, Paint>
+  /** Sets the shape's geometry. The element is ready to draw, with optional `.style(...)`. */
+  geometry(geometry: Geometry<Paint>): StyledShape<Msg, Paint>
+  /** Sets geometry and style together. */
   paint(paint: Paint): View.Element<Msg>
+}
+
+interface StyledShape<Msg, Paint> extends View.Element<Msg> {
+  /** Sets the figure's fill, stroke and opacity. Omit either fill or stroke to leave it unpainted. */
+  style(style: Style<Paint>): View.Element<Msg>
+}
+
+class ShapeBuilder<Msg, Paint> extends View.ElementBuilder<Msg> implements Shape<Msg, Paint> {
+  geometry(geometry: Geometry<Paint>): StyledShape<Msg, Paint> {
+    const builder = this.prop("paint", geometry)
+    return {
+      ...View.build(builder, []),
+      style: (style) => View.build(builder.prop("paint", { ...style, ...geometry }), []),
+    }
+  }
+
+  paint(paint: Paint): View.Element<Msg> {
+    return View.build(this.prop("paint", paint), [])
+  }
 }
 
 class Label<Msg> extends View.ContainerBuilder<Msg> {
