@@ -2,7 +2,7 @@ import { Context, type Effect, Schema, type Scope } from "effect"
 import type * as Scene from "../scene.ts"
 import type { SourceFailed } from "../pixels.ts"
 import type { Loaded, VideoError } from "./assets.ts"
-import type { MissingAsset } from "./svg.ts"
+import type { MissingAsset, OutOfReach } from "./svg.ts"
 
 export const Backend = Schema.Literals(["resvg", "skia-cpu"])
 export type Backend = typeof Backend.Type
@@ -15,9 +15,9 @@ export class RasterError extends Schema.TaggedError<RasterError>()("RasterError"
 
 /**
  * Why a frame couldn't be drawn: the backend failed, the frame names an asset that isn't there,
- * or a source of pixels couldn't draw.
+ * a source of pixels couldn't draw, or resvg couldn't reach a group in it.
  */
-export type DrawError = RasterError | MissingAsset | VideoError | SourceFailed
+export type DrawError = RasterError | MissingAsset | OutOfReach | VideoError | SourceFailed
 
 /** A rasterizer ready for the frames of one composition, with its assets loaded. */
 export interface Canvas {

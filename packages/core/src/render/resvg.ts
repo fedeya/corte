@@ -44,6 +44,7 @@ const make = (assets: Loaded) => {
       fonts: assets.fonts,
       hrefs: { image: (id) => images.get(id), video: (id, time) => frames.get(`${id}@${time}`) },
       layers,
+      resvg: true,
     })
   })
   const raster = (markup: string, background?: string) => Effect.tryPromise({

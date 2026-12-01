@@ -61,7 +61,9 @@ export const write: <E>(
 
   const canvas = yield* rasterizer.prepare(prepared.assets)
   const tiles = yield* Effect.forEach(chosen, Effect.fnUntraced(function* (frame, i) {
-    const png = yield* canvas.png(yield* prepared.sceneAt(frame))
+    const png = yield* canvas.png(yield* prepared.sceneAt(frame)).pipe(
+      Effect.catchTag("OutOfReach", (error) => Effect.fail(error.in(frame))),
+    )
     const id = Scene.AssetId.make(`frame-${frame}`)
     const x = gutter + (i % columns) * (pictureWidth + gutter)
     const y = gutter + Math.floor(i / columns) * (pictureHeight + labelHeight + gutter)
