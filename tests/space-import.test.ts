@@ -1,8 +1,7 @@
-import { BunServices } from "@effect/platform-bun"
 import { expect, it } from "@effect/vitest"
 import { Effect, FileSystem, Path } from "effect"
 import { Assets, Resvg, Scene, Space } from "corte"
-import { fonts, spaceBuild } from "./support.ts"
+import { fonts, spaceBuild, withGpu } from "./support.ts"
 
 // A square two units across, facing +z, as glTF: four corners, two triangles, a red material,
 // and a node that moves it half a unit along x.
@@ -130,7 +129,7 @@ it.effect.skipIf(!spaceBuild)("fits a model to a size, standing on the ground, a
     })
     expect(yield* covered("one")).toBe(0)
     expect(yield* covered("two")).toBeGreaterThan(300)
-  }).pipe(Effect.provide(BunServices.layer)))
+  }).pipe(Effect.provide(withGpu)))
 
 it.effect.skipIf(!spaceBuild)("loads models from files with the composition's assets, and names the one it can't", () =>
   Effect.gen(function* () {
@@ -164,7 +163,7 @@ it.effect.skipIf(!spaceBuild)("loads models from files with the composition's as
     const failed = yield* Effect.flip(Assets.load({ ...fonts, sources: [Missing] }, { fps: 30, width: 120 }))
     expect(failed).toMatchObject({ _tag: "SourceFailed", source: "Missing" })
     expect(failed.message).toContain('Cannot load the mesh "ghost"')
-  }).pipe(Effect.scoped, Effect.provide(BunServices.layer)))
+  }).pipe(Effect.scoped, Effect.provide(withGpu)))
 
 // A strip two units tall on two bones, the upper one at y = 1, and a clip that bends it a quarter
 // turn round z over a second: the strip's top swings over to the left.
@@ -246,7 +245,7 @@ it.effect.skipIf(!spaceBuild)("bends a skinned mesh as its clip says, at the tim
       yield* drawer.fill(canvas, { camera: { position: [0, 0, 5], projection: { kind: "orthographic", height: 4 } }, things: [{ mesh: "strip", color: "#FFFFFF", animation: { clip: "wave", time: 0 } }] })
     }))
     expect(missing.message).toContain('has no clip "wave"; it has bend')
-  }).pipe(Effect.provide(BunServices.layer)))
+  }).pipe(Effect.provide(withGpu)))
 
 it.effect("keeps a glTF's base color texture as it's encoded, for its source to decode", () =>
   Effect.gen(function* () {

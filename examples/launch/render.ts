@@ -1,7 +1,7 @@
 import { BunRuntime, BunServices } from "@effect/platform-bun"
 import { Console, Duration, Effect, Path } from "effect"
 import { CliError, Command, Flag } from "effect/cli"
-import { Composition, Movie, Resvg, Skia, Speech } from "corte"
+import { Composition, Movie, Pixels, Resvg, Skia, Speech } from "corte"
 import corten from "./Corten.ts"
 import everyCut from "./EveryCut.ts"
 import everyCutVertical from "./EveryCutVertical.ts"
@@ -26,7 +26,7 @@ const cut = Flag.Literals("cut", ["escaped", "final-final", "corten", "every-cut
 )
 
 const cuts: Record<"escaped" | "final-final" | "corten" | "every-cut" | "every-cut-vertical" | "trama" | "mano", {
-  readonly composition: Composition.Composition
+  readonly composition: Composition.Composition<unknown, Pixels.Gpu>
   readonly output: string
   readonly title: string
 }> = {
@@ -82,4 +82,4 @@ const render = Command.make("launch", { backend, cut }, Effect.fn("Launch.render
   yield* Console.log(`Wrote ${output}`)
 }, Effect.scoped, Effect.mapError((cause) => new CliError.UserError({ cause }))))
 
-BunRuntime.runMain(Command.run(render, { version: "0.0.0" }).pipe(Effect.provide(Speech.layer()), Effect.provide(BunServices.layer)))
+BunRuntime.runMain(Command.run(render, { version: "0.0.0" }).pipe(Effect.provide([Speech.layer(), Pixels.Gpu.layer]), Effect.provide(BunServices.layer)))

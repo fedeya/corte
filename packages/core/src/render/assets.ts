@@ -37,7 +37,7 @@ type Source = string | URL
  * }
  * ```
  */
-export interface Options {
+export interface Options<R = never> {
   /**
    * Font files by key. Text names a key in `family`; text that names none uses `defaultFont`.
    * Each file is one face, so weights are keys of their own: `{ Inter, "Inter Bold": bold }`.
@@ -49,8 +49,11 @@ export interface Options {
   readonly images?: Readonly<Record<string, Source>>
   /** Video files by id, decoded with FFmpeg. A video node shows one with `asset` and a `time`. */
   readonly videos?: Readonly<Record<string, Source>>
-  /** Sources of pixels drawn by code, each under its own name: a `pixels` node names one in `source`. */
-  readonly sources?: ReadonlyArray<Pixels.Source<never>>
+  /**
+   * Sources of pixels drawn by code, each under its own name: a `pixels` node names one in `source`.
+   * `R` is what they need beyond the platform to get ready, such as `Pixels.Gpu`.
+   */
+  readonly sources?: ReadonlyArray<Pixels.Source<never, R>>
 }
 
 /** A declared font file and the face renderers know it by. */
@@ -208,7 +211,7 @@ export interface VideoFormat {
 }
 
 /** Reads the fonts and images and probes the videos, for a composition drawn at `format`. */
-export const load = Effect.fn("Assets.load")(function* (options: Options, format: VideoFormat) {
+export const load = Effect.fn("Assets.load")(function* <R = never>(options: Options<R>, format: VideoFormat) {
   const fs = yield* FileSystem.FileSystem
   const { fonts: measured, files } = yield* fonts(options)
   const images = new Map<AssetId, Image>()
@@ -248,7 +251,7 @@ export const load = Effect.fn("Assets.load")(function* (options: Options, format
 })
 
 /** Loads assets as the `Assets` service, for the life of the layer. */
-export const layer = (options: Options, format: VideoFormat) => Layer.effect(Assets, load(options, format))
+export const layer = <R = never>(options: Options<R>, format: VideoFormat) => Layer.effect(Assets, load(options, format))
 
 export type LoadError = FontError | ImageError | VideoError | Pixels.SourceFailed
 export type LoadRequirements = FileSystem.FileSystem | Path.Path | ChildProcessSpawner.ChildProcessSpawner | Scope.Scope

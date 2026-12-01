@@ -2,7 +2,7 @@ import { BunServices } from "@effect/platform-bun"
 import { expect, it } from "@effect/vitest"
 import { Effect, Exit, Schema } from "effect"
 import { Scene, Space } from "corte"
-import { resvg, spaceBuild } from "./support.ts"
+import { resvg, spaceBuild, withGpu } from "./support.ts"
 
 // Colors as CSS writes them, read into the `#rrggbb` every renderer draws; gradients and palettes
 // worked out in loops.
@@ -79,4 +79,4 @@ it.effect.skipIf(!spaceBuild)("colors things in 3D the same way", () =>
       things: [{ mesh: "card", color: "hsl(240 100% 50%)", material: { unlit: true } }],
     }), x: 0, y: 0, width: 20, height: 20 }.params)
     expect([...canvas.rgba.subarray((10 * 20 + 10) * 4, (10 * 20 + 10) * 4 + 3)]).toEqual([0, 0, 255])
-  }).pipe(Effect.provide(BunServices.layer)))
+  }).pipe(Effect.provide(withGpu)))

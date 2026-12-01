@@ -8,6 +8,7 @@ import * as Captions from "@corte/core/Captions"
 import * as Composition from "@corte/core/Composition"
 import * as Movie from "@corte/core/Movie"
 import * as Output from "@corte/core/Output"
+import * as Pixels from "@corte/core/Pixels"
 import * as Rasterizer from "@corte/core/Rasterizer"
 import * as Resvg from "@corte/core/Resvg"
 import * as Speech from "@corte/core/Speech"
@@ -118,8 +119,9 @@ const load = Effect.fn("CLI.loadComposition")(function* (source: string) {
   if (!Predicate.hasProperty(module, "default") || !Composition.isComposition(module.default)) {
     return yield* new CliError.UserError({ userMessage: `${source} must export a Composition as default`, cause: source })
   }
-  // A module loaded at run time has no static error type; its errors still arrive with their tags.
-  const composition: Composition.Composition = module.default
+  // A module loaded at run time has no static types: its errors arrive with their tags, and it gets
+  // what the command provides, the platform and the GPU.
+  const composition: Composition.Composition<unknown, Pixels.Gpu> = module.default
   return composition
 })
 
@@ -486,8 +488,8 @@ const cli = Command.make("corte").pipe(
   Command.withSubcommands([frame, inspect, timeline, strip, render, captions, listen, preview, install]),
   Command.run({ version: "0.0.0" }),
   // Lines said with Speech.say are synthesized on this machine, and heard by corte listen; nothing
-  // loads until a line is said or heard.
-  Effect.provide([Speech.layer(), Speech.transcriber()]),
+  // loads until a line is said or heard. The GPU opens when a source first draws on it.
+  Effect.provide([Speech.layer(), Speech.transcriber(), Pixels.Gpu.layer]),
   Effect.provide(BunServices.layer),
 )
 

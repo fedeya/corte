@@ -70,7 +70,7 @@ const program = Effect.gen(function* () {
 })
 ```
 
-`Skia.layer` in place of `Resvg.layer` picks the Skia backend. `Composition.prepare` loads the composition's fonts, images and videos once, as `prepared.assets`; a `Rasterizer` turns them into a canvas that draws frames to RGBA or PNG:
+`Skia.layer` in place of `Resvg.layer` picks the Skia backend. `Composition.prepare` loads the composition's fonts, images and videos once, and gets its sources of pixels ready, as `prepared.assets`. A composition whose sources draw on the GPU, a `Space` world or a `Pixels.shader`, says so in its type, `Composition<E, Pixels.Gpu>`, and `prepare` needs `Pixels.Gpu`: provide `Pixels.Gpu.layer` beside the platform's layers, as `corte` itself does. It opens the GPU only when a source first asks for it. A `Rasterizer` turns the assets into a canvas that draws frames to RGBA or PNG:
 
 ```ts
 const rasterizer = yield* Rasterizer.Rasterizer

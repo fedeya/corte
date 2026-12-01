@@ -1,9 +1,8 @@
-import { BunServices } from "@effect/platform-bun"
 import { expect, it } from "@effect/vitest"
 import { Effect, FileSystem, Path } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { Space } from "corte"
-import { spaceBuild } from "./support.ts"
+import { spaceBuild, withGpu } from "./support.ts"
 
 // Shadows, sky light, occlusion, fog, focus, textures, groups and exposures: each against a
 // picture drawn with it and without it.
@@ -93,7 +92,7 @@ it.effect.skipIf(!spaceBuild)("casts shadows where things block the light, softe
     const shades = (picture: typeof sharp) => new Set(Array.from({ length: 30 }, (_, x) => picture.brightness(x + 2, 50)))
     const soft = yield* drawn(slanted(0.6))
     expect(shades(soft).size).toBeGreaterThan(shades(sharp).size)
-  }).pipe(Effect.provide(BunServices.layer)))
+  }).pipe(Effect.provide(withGpu)))
 
 it.effect.skipIf(!spaceBuild)("colors ambient light by the sky above and the ground below", () =>
   Effect.gen(function* () {
@@ -108,7 +107,7 @@ it.effect.skipIf(!spaceBuild)("colors ambient light by the sky above and the gro
     const [bottomRed = 0, , bottomBlue = 0] = at(50, 81)
     expect(topBlue).toBeGreaterThan(topRed)
     expect(bottomRed).toBeGreaterThan(bottomBlue)
-  }).pipe(Effect.provide(BunServices.layer)))
+  }).pipe(Effect.provide(withGpu)))
 
 it.effect.skipIf(!spaceBuild)("darkens where things crowd each other, and fogs what's far", () =>
   Effect.gen(function* () {
@@ -130,7 +129,7 @@ it.effect.skipIf(!spaceBuild)("darkens where things crowd each other, and fogs w
     expect(r).toBeGreaterThan(g)
     const wrong = yield* Effect.flip(drawn({ ...world, fog: { color: "#FF0000", near: 5, far: 2 } }))
     expect(wrong.message).toContain("Fog's far must be beyond its near")
-  }).pipe(Effect.provide(BunServices.layer)))
+  }).pipe(Effect.provide(withGpu)))
 
 it.effect.skipIf(!spaceBuild)("keeps what's in focus sharp and blurs what isn't", () =>
   Effect.gen(function* () {
@@ -143,7 +142,7 @@ it.effect.skipIf(!spaceBuild)("keeps what's in focus sharp and blurs what isn't"
     const blurred = yield* drawn({ ...world, camera: { ...camera, focus: { distance: 1.5, blur: 0.05 } } })
     expect(between(sharp)).toBeLessThanOrEqual(between(yield* drawn(world)) + 1)
     expect(between(blurred)).toBeGreaterThan(between(sharp) + 4)
-  }).pipe(Effect.provide(BunServices.layer)))
+  }).pipe(Effect.provide(withGpu)))
 
 it.effect.skipIf(!spaceBuild)("paints textures by texture coordinates, with holes where they're clear", () =>
   Effect.gen(function* () {
@@ -155,7 +154,7 @@ it.effect.skipIf(!spaceBuild)("paints textures by texture coordinates, with hole
     expect(at(75, 75)).toEqual([255, 0, 0, 255])
     const missing = yield* Effect.flip(drawn({ camera: front, things: [{ mesh: "card", color: "#FFFFFF", texture: "plaid" }] }))
     expect(missing.message).toContain('No texture is named "plaid"; there are flag')
-  }).pipe(Effect.provide(BunServices.layer)))
+  }).pipe(Effect.provide(withGpu)))
 
 it.effect.skipIf(!spaceBuild)("reads image files into textures with FFmpeg", () =>
   Effect.gen(function* () {
@@ -179,7 +178,7 @@ it.effect.skipIf(!spaceBuild)("reads image files into textures with FFmpeg", () 
     const [r = 0, g = 0, b = 0, a = 0] = canvas.rgba.subarray(220, 224)
     expect([r, b, a]).toEqual([0, 0, 255])
     expect(g).toBeGreaterThanOrEqual(253)
-  }).pipe(Effect.scoped, Effect.provide(BunServices.layer)))
+  }).pipe(Effect.scoped, Effect.provide(withGpu)))
 
 it.effect.skipIf(!spaceBuild)("places a group's things relative to it, and draws a floor that runs behind the camera", () =>
   Effect.gen(function* () {
@@ -196,7 +195,7 @@ it.effect.skipIf(!spaceBuild)("places a group's things relative to it, and draws
     const low: Space.Camera = { position: [0, 1, 0], target: [0, 0.6, -5], projection: { kind: "perspective", fov: 60 } }
     const { at } = yield* drawn({ camera: low, light, things: [floor] })
     expect(at(50, 98)[3]).toBe(255)
-  }).pipe(Effect.provide(BunServices.layer)))
+  }).pipe(Effect.provide(withGpu)))
 
 it.effect.skipIf(!spaceBuild)("averages exposures, so what moves blurs along its path", () =>
   Effect.gen(function* () {
@@ -212,7 +211,7 @@ it.effect.skipIf(!spaceBuild)("averages exposures, so what moves blurs along its
     expect(alphas(moving.canvas.rgba).filter((alpha) => alpha > 0).length).toBeGreaterThan(alphas(still.canvas.rgba).filter((alpha) => alpha > 0).length)
     expect(new Set(alphas(moving.canvas.rgba)).size).toBeGreaterThan(3)
     expect(moving.at(50, 50)[3]).toBe(255)
-  }).pipe(Effect.provide(BunServices.layer)))
+  }).pipe(Effect.provide(withGpu)))
 
 it.effect("reads an OBJ's texture coordinates, counting v down from the top", () =>
   Effect.gen(function* () {

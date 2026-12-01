@@ -1,8 +1,7 @@
-import { BunServices } from "@effect/platform-bun"
 import { expect, it } from "@effect/vitest"
 import { Effect } from "effect"
 import { Pixels, Scene, Space } from "corte"
-import { fonts, resvg, spaceBuild } from "./support.ts"
+import { fonts, resvg, spaceBuild, withGpu } from "./support.ts"
 
 // Materials, lamps, glass, toon and outlines, the sky, low fog, bloom, rays, 3D text and the
 // frame's own textures: each against a picture drawn with it and without it.
@@ -48,7 +47,7 @@ it.effect.skipIf(!spaceBuild)("shines: smooth metal shows the sky round it, in i
     const [red = 0, , blue = 0] = metal.at(50, 20)
     expect(blue).toBeGreaterThan(red + 60)
     expect(blue).toBeGreaterThan(matteBlue)
-  }).pipe(Effect.provide(BunServices.layer)))
+  }).pipe(Effect.provide(withGpu)))
 
 it.effect.skipIf(!spaceBuild)("glows in its own color, lit or not, and blooms past the threshold", () =>
   Effect.gen(function* () {
@@ -64,7 +63,7 @@ it.effect.skipIf(!spaceBuild)("glows in its own color, lit or not, and blooms pa
     expect(plain.at(50, 50)[0]).toBe(255)
     // Above the bar, the glow.
     expect(bloomed.at(50, 40)[0] ?? 0).toBeGreaterThan((plain.at(50, 40)[0] ?? 0) + 20)
-  }).pipe(Effect.provide(BunServices.layer)))
+  }).pipe(Effect.provide(withGpu)))
 
 it.effect.skipIf(!spaceBuild)("lets what's behind glass show through, and a clear thing casts a light shadow", () =>
   Effect.gen(function* () {
@@ -81,7 +80,7 @@ it.effect.skipIf(!spaceBuild)("lets what's behind glass show through, and a clea
     expect(r).toBeGreaterThan(g + 80)
     const [r2 = 0, g2 = 0] = (yield* drawn(world(1))).at(50, 50)
     expect(Math.abs(r2 - g2)).toBeLessThan(40)
-  }).pipe(Effect.provide(BunServices.layer)))
+  }).pipe(Effect.provide(withGpu)))
 
 it.effect.skipIf(!spaceBuild)("lights things with lamps in their color, and a spot's shadow falls behind what it lights", () =>
   Effect.gen(function* () {
@@ -103,7 +102,7 @@ it.effect.skipIf(!spaceBuild)("lights things with lamps in their color, and a sp
     })
     // Lit beside the cube; in its shadow beyond it.
     expect(spot.brightness(62, 30)).toBeGreaterThan(spot.brightness(62, 50) + 100)
-  }).pipe(Effect.provide(BunServices.layer)))
+  }).pipe(Effect.provide(withGpu)))
 
 it.effect.skipIf(!spaceBuild)("lights a toon material in bands, and outlines what ends and what turns", () =>
   Effect.gen(function* () {
@@ -122,7 +121,7 @@ it.effect.skipIf(!spaceBuild)("lights a toon material in bands, and outlines wha
     // The rim of the ball, dark.
     const rim = Array.from({ length: 30 }, (_, k) => toon.brightness(k + 5, 50))
     expect(Math.min(...rim)).toBeLessThan(80)
-  }).pipe(Effect.provide(BunServices.layer)))
+  }).pipe(Effect.provide(withGpu)))
 
 it.effect.skipIf(!spaceBuild)("draws the sky where nothing covers, the sun in it, and fog that lies low", () =>
   Effect.gen(function* () {
@@ -149,7 +148,7 @@ it.effect.skipIf(!spaceBuild)("draws the sky where nothing covers, the sun in it
     const [lowRed = 0] = pillar.at(50, 65)
     const [highRed = 0] = pillar.at(50, 30)
     expect(lowRed).toBeGreaterThan(highRed + 40)
-  }).pipe(Effect.provide(BunServices.layer)))
+  }).pipe(Effect.provide(withGpu)))
 
 it.effect.skipIf(!spaceBuild)("sends rays of sunlight past what stands in front of the sun", () =>
   Effect.gen(function* () {
@@ -163,7 +162,7 @@ it.effect.skipIf(!spaceBuild)("sends rays of sunlight past what stands in front 
     const plain = yield* drawn(world(false))
     const rayed = yield* drawn(world(true))
     expect(rayed.total()).toBeGreaterThan(plain.total() * 1.02)
-  }).pipe(Effect.provide(BunServices.layer)))
+  }).pipe(Effect.provide(withGpu)))
 
 it.effect.skipIf(!spaceBuild)("makes text solid from a font's outlines, the hole in a letter left open", () =>
   Effect.gen(function* () {
@@ -183,7 +182,7 @@ it.effect.skipIf(!spaceBuild)("makes text solid from a font's outlines, the hole
     // The "O"'s ring, and the hole it leaves open.
     expect(at(70, 50)).toBe(255)
     expect(at(100, 50)).toBe(0)
-  }).pipe(Effect.provide(BunServices.layer)))
+  }).pipe(Effect.provide(withGpu)))
 
 it.effect.skipIf(!spaceBuild)("paints a thing with a texture the frame gives the source, by name", () =>
   Effect.gen(function* () {
@@ -194,7 +193,7 @@ it.effect.skipIf(!spaceBuild)("paints a thing with a texture the frame gives the
       things: [{ mesh: "card", color: "#FFFFFF", texture: "screen" }],
     }, new Map([["screen", green]]))
     expect(at(50, 50)).toEqual([0, 255, 0, 255])
-  }).pipe(Effect.provide(BunServices.layer)))
+  }).pipe(Effect.provide(withGpu)))
 
 it.effect("draws a pixels node's inputs before its source, and hands them over by name", () =>
   Effect.gen(function* () {
@@ -225,7 +224,7 @@ it.effect("draws a pixels node's inputs before its source, and hands them over b
     expect(new Set(seen)).toEqual(new Set(["4x2"]))
     expect([pixels[(10 * 40 + 5) * 4], pixels[(10 * 40 + 5) * 4 + 2]]).toEqual([255, 0])
     expect([pixels[(10 * 40 + 35) * 4], pixels[(10 * 40 + 35) * 4 + 2]]).toEqual([0, 255])
-  }).pipe(Effect.provide(BunServices.layer)))
+  }).pipe(Effect.provide(withGpu)))
 
 it.effect.skipIf(!spaceBuild)("unlit: shows its color as it is, in the dark, by a lamp or crowded, and glows on top", () =>
   Effect.gen(function* () {
@@ -254,7 +253,7 @@ it.effect.skipIf(!spaceBuild)("unlit: shows its color as it is, in the dark, by 
     expect(crowded.at(64, 50).slice(0, 3)).toEqual([255, 128, 64])
     const [, green = 0, blue = 0] = glowing.at(30, 50)
     expect([green, blue]).toEqual([255, 128])
-  }).pipe(Effect.provide(BunServices.layer)))
+  }).pipe(Effect.provide(withGpu)))
 
 it("places a thing's own points in the world, through its groups, as the source does", () => {
   const group: Space.Group = { position: [10, 0, 0], rotation: [0, 90, 0], things: [] }

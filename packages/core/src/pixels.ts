@@ -1,8 +1,10 @@
 import { Effect, type FileSystem, type Path, Schema, SchemaAST } from "effect"
 import type { ChildProcessSpawner } from "effect/process"
 import * as Css from "./internal/color.ts"
-import { compile } from "./internal/shader-gpu.ts"
+import { Gpu } from "./internal/gpu.ts"
 import type * as Scene from "./scene.ts"
+
+export { Gpu, GpuFailed, type Shader as GpuShader, type SolidText, type Stage as GpuStage, type WorldFrame } from "./internal/gpu.ts"
 
 // Pixels from code: a source is a pure function from its params to pixels, which a frame names
 // and gives params as data. Rasterizers call it while they draw the frame's layers, at the
@@ -32,14 +34,16 @@ export interface Drawer {
 
 /**
  * A source of pixels. Declare it in the composition's `assets.sources`, and show it with
- * `h.pixels.source(Rings.with(params)).geometry({ x, y, width, height })`.
+ * `h.pixels.source(Rings.with(params)).geometry({ x, y, width, height })`. `R` is what it needs to
+ * get ready beyond the platform, such as `Gpu` for 3D and shaders; a composition that declares it
+ * needs it too.
  */
-export interface Source<P> {
+export interface Source<P, R = never> {
   readonly name: string
   /** This source drawing `params`, as a `pixels` node holds it: its name, and the params as data. */
   readonly with: (params: P) => Scene.PixelsSource
   /** Gets the source ready, once a composition, when its assets load: reads what it needs. */
-  readonly prepare: Effect.Effect<Drawer, SourceFailed, Platform>
+  readonly prepare: Effect.Effect<Drawer, SourceFailed, Platform | R>
 }
 
 /** What a source may use to get ready: the file system and paths, and processes such as FFmpeg. */
@@ -226,7 +230,7 @@ export const shader = <S extends Schema.Codec<Readonly<Record<string, Uniform>>,
   readonly params: S
   readonly inputs?: ReadonlyArray<string>
   readonly wgsl: string
-}): Source<S["~type.make.in"]> => {
+}): Source<S["~type.make.in"], Gpu> => {
   const encode = Schema.encodeSync(options.params)
   const decode = Schema.decodeUnknownEffect(options.params)
   const inputs = options.inputs ?? []
@@ -239,7 +243,8 @@ export const shader = <S extends Schema.Codec<Readonly<Record<string, Uniform>>,
       yield* decodeInputNames(inputs).pipe(Effect.mapError((cause) => failed(`An input's name: ${cause.message}`, cause)))
       const layout = layoutOf(options.params.fields)
       if (typeof layout === "string") return yield* failed(`Its param "${layout}" isn't a number, a color, or a vector of two to four numbers`)
-      const { draw } = yield* compile(name, `${options.wgsl}\n${prelude(layout.fields, inputs)}`, inputs.length).pipe(
+      const gpu = yield* Gpu
+      const { draw } = yield* gpu.shader(name, `${options.wgsl}\n${prelude(layout.fields, inputs)}`, inputs.length).pipe(
         Effect.mapError((cause) => failed(cause.message, cause)))
       const fill = Effect.fnUntraced(function* (canvas: Canvas, input: unknown, frameInputs: Inputs = new Map()) {
         const params = yield* decode(input).pipe(Effect.mapError((cause) => failed(`Its params don't fit: ${cause.message}`, cause)))
