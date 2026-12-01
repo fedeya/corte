@@ -11,7 +11,7 @@ repository, `packages/core/src`). Import every module from `"corte"`:
 - A view and a composition
 - Sequences: shots, transitions, cues
 - The vocabulary on `h`
-- Paint fields that trip people up
+- Style fields that trip people up
 - Text and layout
 - Animation helpers
 - Audio, voices, sound effects, captions
@@ -48,9 +48,9 @@ const Title = Video.view({
   view: (h, { frame }) => {
     const pop = Animation.spring({ frame, fps: video.fps, delay: 6, damping: 12 })
     return h.group(
-      h.rect.paint({ x: 0, y: 0, width: 1920, height: 1080, fill: "#141222" }),
+      h.rect.geometry({ x: 0, y: 0, width: 1920, height: 1080 }).style({ fill: "#141222" }),
       h.group.translateBy({ x: 960, y: 560 }).transform({ scale: pop }).children(
-        h.label.paint({ x: 0, y: 0, fontSize: 120, fill: "#FFFAED", anchor: "middle" }).children("Hello."),
+        h.label.geometry({ x: 0, y: 0 }).style({ fontSize: 120, fill: "#FFFAED", anchor: "middle" }).children("Hello."),
       ),
     )
   },
@@ -120,14 +120,22 @@ export default Sequence.make({
 | `h.stack` | A group that lays children out: `.row()`, `.gap(px)`, `.align("start" \| "center" \| "end")`, `.justify(...)` |
 | `h.layer` | A group drawn to its own pixels first: `.resolution(share)`, `.pixelated()`, `.filters({ kind: "dither", palette, pattern, bias }, { kind: "grain", amount, seed })` |
 | `h.mask(...)` | Inside a group: shows the group's other children only where the mask draws, by its alpha |
-| `h.rect.paint({...})` | Rectangle: `x, y, width, height, radius, fill, stroke, opacity` |
-| `h.ellipse.paint({...})` | Ellipse: `cx, cy, rx, ry, fill, stroke, opacity` |
-| `h.path.paint({...})` | SVG path data `d`, filled or stroked |
-| `h.label.paint({...}).children("text", h.span.paint({...}).children("styled"))` | Text in lines, or along a curve with `path` |
-| `h.image.paint({ asset, x, y, width, height, fit, sampling, opacity })` | An image declared in `assets.images` |
-| `h.video.paint({ asset, x, y, width, height, time, fit })` | A frame of a clip in `assets.videos`, `time` in seconds into it |
-| `h.pixels.paint(Source.paint(params, box))` | A pixel source, 3D included |
-| `h.texture.paint({ name, width, height }).children(...)` | Inside `h.pixels`: a scene drawn as a texture the source can use |
+| `h.rect.geometry({ x, y, width, height, radius?, radiusY? })` | Rectangle |
+| `h.ellipse.geometry({ cx, cy, rx, ry })` | Ellipse, or a circle |
+| `h.path.geometry({ d })` | SVG path data |
+| `.style({ fill?, fillOpacity?, stroke?, opacity? })` | How a rect, an ellipse or a path is painted; a path also takes `fillRule` |
+| `h.label.geometry({ x, y }).style({...}).children("text", h.span.style({...}).children("styled"))` | Text in lines, or along a curve with `geometry({ x, y, path })` |
+| `h.image.source(asset).geometry({ x, y, width, height }).style({ fit, sampling, opacity })` | An image declared in `assets.images` |
+| `h.video.source(asset).time(seconds).geometry(box).style({ fit })` | A frame of a clip in `assets.videos`, `time` in seconds into it |
+| `h.pixels.source(Source.with(params)).geometry(box).style({ resolution, sampling })` | A pixel source, 3D included |
+| `h.texture.name("screen").geometry({ width, height }).children(...)` | Inside `h.pixels`: a scene drawn as a texture the source can use |
+
+What draws needs its `.geometry(...)` (and an image or clip its `.source(...)`, a clip its
+`.time(...)`) before it's content: a view that leaves one out doesn't compile. `.style(...)` is
+optional, adds to an earlier `.style(...)`, and unsets a key given `undefined`:
+`.style({ stroke: selected ? ring : undefined })`. Every method returns the element, so the order
+is free and a helper can return `h.rect.geometry(box)` for its caller to style. Groups, stacks,
+layers and masks hold no bare text: it goes in an `h.label`.
 
 Transforms: `{ scale, scaleX, scaleY, skewX, skewY, rotation, origin }` (degrees, clockwise,
 around `origin`, the group's (0, 0) by default), or `{ matrix: [a, b, c, d, e, f] }`, not both.
@@ -137,16 +145,20 @@ group to scale around a point you moved to.
 Blend modes: `multiply`, `screen`, `overlay`, `darken`, `lighten`, `color-dodge`, `color-burn`,
 `hard-light`, `soft-light`, `difference`, `exclusion`, `hue`, `saturation`, `color`, `luminosity`.
 
-## Paint fields that trip people up
+## Style fields that trip people up
 
-- **Colors are `#RRGGBB` only.** No names, no `rgba()`, no 8-digit hex. Transparency is
-  `opacity`, on the node, the group, a gradient stop or a stroke.
+- **Colors are opaque CSS colors:** `#RRGGBB`, `#RGB`, `rgb(...)` or `hsl(...)`; no names, no
+  alpha. Transparency is `opacity`, on the node, the group, a gradient stop or a stroke, and
+  `fillOpacity` for a shape's inside alone.
+- A rect, an ellipse or a path without `fill` leaves its inside clear; with only a `stroke` it is
+  an outline.
 - Gradients: `{ kind: "linear", from: {x,y}, to: {x,y}, stops: [{ offset, color, opacity? }] }`
   and `{ kind: "radial", center, radius, radiusY?, stops }`, in the node's own coordinates.
-- Strokes: `{ color, width, cap, join, dash: [on, off], dashOffset, opacity }`. A line draws on
+- Strokes: `{ color, width, cap, join, miterLimit, dash: [on, off], dashOffset, opacity }`. A line draws on
   with `dash: [length, length]` and `dashOffset: length * (1 - progress)`.
-- Path data allows only SVG path commands and numbers.
-- `Scene.AssetId.make("name")` makes the `asset` of an image or video (it is a branded string).
+- Path data starts with a move (`M` or `m`) and allows only complete SVG path commands.
+- `Scene.AssetId.make("name")` makes the `.source(...)` of an image or video (a branded string).
+- Text without a style is 16 pixels and black, as in CSS: give a label its `fontSize` and `fill`.
 - `fit` is `contain` (default), `cover` or `fill`. `sampling: "pixelated"` for pixel art.
 - Text `y` is the **baseline** of the first line, not its top.
 
@@ -238,7 +250,7 @@ audio: {
 
 - `Pixels.source(name, { params: Schema, draw: ({ width, height, rgba }, params, inputs) => void })`
   draws straight RGBA. Declare it in `assets.sources`, show it with
-  `h.pixels.paint(Source.paint(params, { x, y, width, height, resolution, sampling }))`. `draw`
+  `h.pixels.source(Source.with(params)).geometry({ x, y, width, height }).style({ resolution, sampling })`. `draw`
   must be pure; pass the frame (or seconds) as a param for pixels that move. `prepare` instead of
   `draw` reads files once. `resolution` (a share of the pixels, such as 0.5) makes a costly
   source affordable while you iterate, and `sampling: "pixelated"` keeps its pixels square.
@@ -266,11 +278,14 @@ const Bend = Pixels.source("bend", {
 })
 
 // In a shot: draw the scene into the texture "in", and the source bends it.
-h.pixels.paint(Bend.paint({ t: frame / 30, swirl: 1.5 }, { x: 0, y: 0, width: 1920, height: 1080, resolution: 0.5 })).children(
-  h.texture.paint({ name: "in", width: 960, height: 540 }).children(
-    h.group.transform({ scale: 0.5 }).children(scene),
-  ),
-)
+h.pixels.source(Bend.with({ t: frame / 30, swirl: 1.5 }))
+  .geometry({ x: 0, y: 0, width: 1920, height: 1080 })
+  .style({ resolution: 0.5 })
+  .children(
+    h.texture.name("in").geometry({ width: 960, height: 540 }).children(
+      h.group.transform({ scale: 0.5 }).children(scene),
+    ),
+  )
 ```
 
   It runs on the CPU, a pixel at a time: at `resolution: 0.5` a 1080p frame is half a million
@@ -337,7 +352,7 @@ parallel (`--scene`), joined with FFmpeg's concat demuxer and one soundtrack fro
 
 | Error | Means |
 |---|---|
-| `FrameError` with `InvalidScene` ("Frame N is not a valid scene: …") | A paint field has the wrong shape: a color that isn't `#RRGGBB`, a NaN from a division by zero, path data with something besides commands and numbers. The message names the field |
+| `FrameError` with `InvalidScene` ("Frame N is not a valid scene: …") | A geometry or style field has the wrong shape: a color that isn't `#RRGGBB`, a NaN from a division by zero, path data that doesn't start with a move or leaves a command unfinished. The message names the field |
 | `FrameError` with `OutOfRange` or `OutsideScene` | A frame past the end of the film or of the `--scene`; frames count from 0 |
 | `MissingAsset` | Text names a font key, or an image or video names an id, that `assets` doesn't declare |
 | `SequenceError` with `DuplicateScene`, `TransitionTooLong`, `CueOutsideScene`, `DuplicateCue` | The shot list is invalid; fails in `prepare`, before any frame |

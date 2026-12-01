@@ -18,10 +18,10 @@ export const lowerThird = (h: Video.H, frame: number, { title, subtitle, from, t
   if (show <= 0) return h.group()
   const rule = 420 * Animation.progress(frame, from, 30, "easeInOut")
   return h.group.opacity(show).shadow({ x: 0, y: 2, blur: 10, color: ink, opacity: 0.55 }).children(
-    h.rect.paint({ x, y: y - 64, width: rule, height: 2, fill: cream }),
+    h.rect.geometry({ x, y: y - 64, width: rule, height: 2 }).style({ fill: cream }),
     h.group.translateBy({ x: 24 * (1 - enter), y: 0 }).children(
-      h.label.paint({ x, y: y - 10, fontSize: 52, fill: cream, family: "CrimsonBold", letterSpacing: 9 }).children(title),
-      h.label.paint({ x, y: y + 42, fontSize: 34, fill: "#E9DCC8", family: "CrimsonItalic" }).children(subtitle),
+      h.label.geometry({ x, y: y - 10 }).style({ fontSize: 52, fill: cream, family: "CrimsonBold", letterSpacing: 9 }).children(title),
+      h.label.geometry({ x, y: y + 42 }).style({ fontSize: 34, fill: "#E9DCC8", family: "CrimsonItalic" }).children(subtitle),
     ),
   )
 }
@@ -32,7 +32,7 @@ export const stamp = (h: Video.H, frame: number, start: { readonly hour: number;
   const pad = (value: number) => String(value).padStart(2, "0")
   const text = `${pad(Math.floor(seconds / 3600) % 24)}:${pad(Math.floor(seconds / 60) % 60)}:${pad(seconds % 60)}`
   return h.group.opacity(opacity).children(
-    h.ellipse.paint({ cx: 1722, cy: 82, rx: 9, ry: 9, fill: frame % 30 < 18 ? "#E5322D" : "#5A1A18" }),
-    h.label.paint({ x: 1744, y: 92, fontSize: 30, fill: cream, family: "Mono" }).children(`REC ${text}`),
+    h.ellipse.geometry({ cx: 1722, cy: 82, rx: 9, ry: 9 }).style({ fill: frame % 30 < 18 ? "#E5322D" : "#5A1A18" }),
+    h.label.geometry({ x: 1744, y: 92 }).style({ fontSize: 30, fill: cream, family: "Mono" }).children(`REC ${text}`),
   )
 }

@@ -234,7 +234,7 @@ sounds. Spend boldness in one place, or everywhere and escalating, but never now
 | `references/motion.md` | Animation principles in corte code, durations in frames, staging, transitions |
 | `references/sound.md` | The sound plan, the world's own sounds, voices and casting, effects, the mix, loudness |
 | `references/score.md` | Writing the music: motif, spotting, tempo map, form, synthesis recipes, mixing |
-| `references/corte-api.md` | The API: views, sequences, cues, paint fields, audio, 3D, the CLI, errors |
+| `references/corte-api.md` | The API: views, sequences, cues, geometry and style, audio, 3D, the CLI, errors |
 | `references/project.md` | How a film's files are laid out, the beat grid, voice-led timing, rendering long films |
 | `references/tools.md` | Blender, image generation, asset libraries, transcription, FFmpeg recipes |
 | `references/review.md` | What to look for in sheets, the rhythm report, the taste pass, the reviewer's prompt, the file |

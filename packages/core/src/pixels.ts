@@ -20,9 +20,6 @@ export class SourceFailed extends Schema.TaggedError<SourceFailed>()("SourceFail
   cause: Schema.optionalKey(Schema.Defect()),
 }) {}
 
-/** Where a source's pixels go in the frame, and how they're scaled there: a `pixels` paint without its source. */
-export type Placement = Omit<Scene.PixelsPaint, "source" | "params">
-
 /** What a frame gives a source to draw with besides its params: its inputs, drawn to pixels, by name. */
 export type Inputs = ReadonlyMap<string, Canvas>
 
@@ -33,12 +30,12 @@ export interface Drawer {
 
 /**
  * A source of pixels. Declare it in the composition's `assets.sources`, and show it with
- * `h.pixels.paint(source.paint(params, { x, y, width, height }))`.
+ * `h.pixels.source(Rings.with(params)).geometry({ x, y, width, height })`.
  */
 export interface Source<P> {
   readonly name: string
-  /** The paint of a `pixels` node that shows this source drawing `params`, as data. */
-  readonly paint: (params: P, placement: Placement) => Scene.PixelsPaint
+  /** This source drawing `params`, as a `pixels` node holds it: its name, and the params as data. */
+  readonly with: (params: P) => Scene.PixelsSource
   /** Gets the source ready, once a composition, when its assets load: reads what it needs. */
   readonly prepare: Effect.Effect<Drawer, SourceFailed, Platform>
 }
@@ -75,7 +72,7 @@ export const source = <P, I>(name: string, options: { readonly params: Schema.Co
   const ready = "draw" in options ? Effect.succeed(options.draw) : options.prepare
   return {
     name,
-    paint: (value, placement) => ({ ...placement, source: name, params: toJson(encode(value)) }),
+    with: (value) => ({ source: name, params: toJson(encode(value)) }),
     prepare: ready.pipe(Effect.map((draw): Drawer => ({
       fill: (canvas, input, inputs = new Map()) => decode(input).pipe(
         Effect.mapError((cause) => new SourceFailed({ source: name, message: `Its params don't fit: ${cause.message}`, cause })),

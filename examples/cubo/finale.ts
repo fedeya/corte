@@ -86,10 +86,11 @@ export const eyes: Part = (h, frame) => {
       ],
     }),
     // The sky darkens round the edge as it sinks in.
-    h.rect.paint({
-      x: 0, y: 0, width, height, opacity: clamp01((frame - 40) / 60) * 0.6,
-      fill: { kind: "radial", center: { x: width / 2, y: height * 0.55 }, radius: width * 0.6, stops: [{ offset: 0.5, color: "#000000", opacity: 0 }, { offset: 1, color: "#1A1530", opacity: 1 }] },
-    }),
+    h.rect.geometry({ x: 0, y: 0, width, height })
+      .style({
+        opacity: clamp01((frame - 40) / 60) * 0.6,
+        fill: { kind: "radial", center: { x: width / 2, y: height * 0.55 }, radius: width * 0.6, stops: [{ offset: 0.5, color: "#000000", opacity: 0 }, { offset: 1, color: "#1A1530", opacity: 1 }] },
+      }),
   )
 }
 
@@ -204,7 +205,7 @@ export const aerial: Part = (h, frame) => {
     }
   })
   return h.group.children(
-    h.rect.paint({ x: 0, y: 0, width, height, fill: "#F6E7C8" }),
+    h.rect.geometry({ x: 0, y: 0, width, height }).style({ fill: "#F6E7C8" }),
     world(h, {
       camera, samples: 2, light: { ...daylight, direction: [-0.6, 1.3, -0.5], shadow: { softness: 0.05 } },
       things: [{ mesh: "floor", rotation: [-90, 0, 0], scale: 4, color: "#F6E7C8", shadow: false }, ...things],
@@ -229,12 +230,12 @@ export const end: Part = (h, frame) => {
       cursor: blink(frame, 0),
     })),
     h.group.opacity(card).translateBy({ x: 0, y: 30 * (1 - card) }).children(
-      h.rect.paint({ x: 0, y: 0, width, height, fill: "#0E0C14" }),
+      h.rect.geometry({ x: 0, y: 0, width, height }).style({ fill: "#0E0C14" }),
       portrait(h, { x: width / 2 - 200, y: 150, width: 400, height: 400 }, frame, "happy"),
-      h.label.paint({ x: width / 2, y: 700, fontSize: 150, family: "Black", fill: cream, anchor: "middle" }).children("corte"),
-      h.label.paint({ x: width / 2, y: 800, fontSize: 46, family: "Body", fill: "#8E86A3", anchor: "middle" }).children(
+      h.label.geometry({ x: width / 2, y: 700 }).style({ fontSize: 150, family: "Black", fill: cream, anchor: "middle" }).children("corte"),
+      h.label.geometry({ x: width / 2, y: 800 }).style({ fontSize: 46, family: "Body", fill: "#8E86A3", anchor: "middle" }).children(
         "videos in TypeScript. ",
-        h.span.paint({ fill: lime }).children("now in 3D."),
+        h.span.style({ fill: lime }).children("now in 3D."),
       ),
       ...(frame > 110 ? [star(h, width / 2 + 330, 560, 34 * pop((frame - 110) / 10), lime)] : []),
     ),

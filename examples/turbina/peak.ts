@@ -141,12 +141,12 @@ export const turbina = (h: Video.H, frame: number): Video.Content => {
   const global = shots.turbina.from + frame
   const beat = beatAt(global)
   const white = Animation.progress(frame, 385, 15, "easeIn")
-  if (frame >= 400) return h.rect.paint({ ...frameBox, fill: "#FFFFFF" })
+  if (frame >= 400) return h.rect.geometry(frameBox).style({ fill: "#FFFFFF" })
   const flash = frame >= montage.from && frame < montage.to && beat.index % 2 === 1
   const which = Math.floor(beat.index / 2) % flashes.length
   return h.group(
     flash ? (flashes[which] ?? flashes[0]!)(h, beat.index, beat.age) : peak(h, frame),
     vignette(h, 0.5),
-    h.rect.paint({ ...frameBox, fill: "#FFFFFF", opacity: Math.max(white, frame === drop || frame === drop + 1 ? 0.9 : 0) }),
+    h.rect.geometry(frameBox).style({ fill: "#FFFFFF", opacity: Math.max(white, frame === drop || frame === drop + 1 ? 0.9 : 0) }),
   )
 }

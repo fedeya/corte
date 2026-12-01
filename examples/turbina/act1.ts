@@ -104,12 +104,12 @@ export const Spot = Video.view({
         pampa(h, world, [skin(h, { frame, eyes: blinkAt(frame, [96, 300, 352]) })]),
       ),
       lines <= 0 ? h.group() : h.group.opacity(lines).children(
-        h.group.blur(5).opacity(0.7).children(h.path.paint({ d: wire, stroke: { color: "#38E8FF", width: 2.2 } })),
-        h.path.paint({ d: wire, stroke: { color: "#B9F7FF", width: 0.9 } }),
+        h.group.blur(5).opacity(0.7).children(h.path.geometry({ d: wire }).style({ stroke: { color: "#38E8FF", width: 2.2 } })),
+        h.path.geometry({ d: wire }).style({ stroke: { color: "#B9F7FF", width: 0.9 } }),
         h.group.shadow({ x: 0, y: 0, blur: 14, color: "#38E8FF", opacity: 0.8 }).children(
-          h.label.paint({ x: 120, y: 190, fontSize: 120, fill: "#E8FCFF", family: "Mono" }).children(count.toLocaleString("en-US")),
-          h.label.paint({ x: 126, y: 246, fontSize: 34, fill: "#9EEFFF", family: "Mono", letterSpacing: 10 }).children("TRIANGLES"),
-          h.label.paint({ x: 126, y: 290, fontSize: 24, fill: "#6FD3E6", family: "Mono", letterSpacing: 4 }).children(`${triangles} facing the camera`),
+          h.label.geometry({ x: 120, y: 190 }).style({ fontSize: 120, fill: "#E8FCFF", family: "Mono" }).children(count.toLocaleString("en-US")),
+          h.label.geometry({ x: 126, y: 246 }).style({ fontSize: 34, fill: "#9EEFFF", family: "Mono", letterSpacing: 10 }).children("TRIANGLES"),
+          h.label.geometry({ x: 126, y: 290 }).style({ fontSize: 24, fill: "#6FD3E6", family: "Mono", letterSpacing: 4 }).children(`${triangles} facing the camera`),
         ),
       ),
       vignette(h, 0.4),
@@ -172,7 +172,7 @@ export const Cubo = Video.view({
   name: "Cubo",
   props: Schema.Struct({ frame: Composition.FrameIndex }),
   view: (h, { frame }) => {
-    if (frame >= 349) return h.rect.paint({ x: 0, y: 0, width: 1920, height: 1080, fill: "#000000" })
+    if (frame >= 349) return h.rect.geometry({ x: 0, y: 0, width: 1920, height: 1080 }).style({ fill: "#000000" })
     const walk = spotWalk(frame)
     const hero = cow({ ...walk, texture: "skin" })
     const eyes: Eyes = frame >= 230 ? (frame >= 300 && frame < 305 ? "closed" : "wide") : blinkAt(frame, [60])

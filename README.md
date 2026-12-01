@@ -16,8 +16,9 @@ const Title = Video.view({
   name: "Title",
   props: Schema.Struct({ frame: Composition.FrameIndex }),
   view: (h, { frame }) => h.group(
-    h.rect.paint({ x: 0, y: 0, width: 1280, height: 720, fill: "#141222" }),
-    h.label.paint({ x: 640, y: 384, fontSize: 72 * Animation.spring({ frame, fps: 30 }), fill: "#FFFAED", anchor: "middle" })
+    h.rect.geometry({ x: 0, y: 0, width: 1280, height: 720 }).style({ fill: "#141222" }),
+    h.label.geometry({ x: 640, y: 384 })
+      .style({ fontSize: 72 * Animation.spring({ frame, fps: 30 }), fill: "#FFFAED", anchor: "middle" })
       .children("HELLO, WORLD."),
   ),
 })

@@ -114,11 +114,18 @@ const Caption = Video.view({
     const look = looks[eraAt(frame).era]
     const rise = Math.min(1, caption.age / 6)
     return h.group.translateBy({ x: 0, y: 14 * (1 - rise) }).opacity(Math.min(rise, caption.remaining / 4)).children(
-      h.label.paint({
-        x: width / 2, y: 1014, fontSize: look.fontSize, fill: look.fill, family: look.family, anchor: "middle", baseline: "last",
-        maxWidth: 1500, box: look.box, ...(look.letterSpacing === undefined ? {} : { letterSpacing: look.letterSpacing }),
-      }).children(
-        ...(caption.speaker === undefined ? [] : [h.span.paint({ fill: look.speaker }).children(`${caption.speaker}  `)]),
+      h.label.geometry({ x: width / 2, y: 1014 })
+        .style({
+          fontSize: look.fontSize,
+          fill: look.fill,
+          family: look.family,
+          anchor: "middle",
+          baseline: "last",
+          maxWidth: 1500,
+          box: look.box,
+          ...(look.letterSpacing === undefined ? {} : { letterSpacing: look.letterSpacing }),
+        }).children(
+        ...(caption.speaker === undefined ? [] : [h.span.style({ fill: look.speaker }).children(`${caption.speaker}  `)]),
         caption.text,
       ),
     )

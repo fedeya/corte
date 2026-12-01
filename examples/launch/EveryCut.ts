@@ -1,5 +1,5 @@
 import { Schema } from "effect"
-import { Animation, Audio, Captions, Composition, Pixels, Sequence, Space, Speech, Video, VideoUI } from "corte"
+import { Animation, Audio, Captions, Composition, Pixels, type Scene, Sequence, Space, Speech, Video, VideoUI } from "corte"
 
 /** The moments a bit keeps time with, in its scene's frames, by name. */
 type Moments = (name: string) => Audio.Cue
@@ -56,7 +56,7 @@ const asset = {
 const poses: ReadonlyArray<Cut> = ["take", "snip", "clipboard", "slash", "blackout", "butcher", "price", "court", "tango", "corten"]
 const pose = (cut: Cut) => AssetId.make(`director-${cut}`)
 
-const solid = (h: Video.H, fill: string) => h.rect.paint({ x: 0, y: 0, width, height, fill })
+const solid = (h: Video.H, fill: string) => h.rect.geometry({ x: 0, y: 0, width, height }).style({ fill })
 
 /** A tint of one color at an opacity, as a fill: a gradient whose stops agree. */
 const tint = (color: string, opacity: number) => ({
@@ -67,12 +67,14 @@ const tint = (color: string, opacity: number) => ({
 /** Two eyes looking somewhere, `look` from -1 to 1 on each axis. */
 const eyes = (h: Video.H, x: number, y: number, size: number, look: { readonly x: number; readonly y: number }): ReadonlyArray<Video.Content> =>
   [-1, 1].flatMap((side) => [
-    h.ellipse.paint({ cx: x + side * size * 1.25, cy: y, rx: size, ry: size, fill: "#FFFFFF", stroke: { color: ink, width: 3 } }),
-    h.ellipse.paint({ cx: x + side * size * 1.25 + look.x * size * 0.42, cy: y + look.y * size * 0.42, rx: size * 0.52, ry: size * 0.52, fill: ink }),
+    h.ellipse.geometry({ cx: x + side * size * 1.25, cy: y, rx: size, ry: size })
+      .style({ fill: "#FFFFFF", stroke: { color: ink, width: 3 } }),
+    h.ellipse.geometry({ cx: x + side * size * 1.25 + look.x * size * 0.42, cy: y + look.y * size * 0.42, rx: size * 0.52, ry: size * 0.52 })
+      .style({ fill: ink }),
   ])
 
 const chip = (h: Video.H, text: string, fill: string): Video.Content =>
-  h.label.paint({ x: 0, y: 0, fontSize: 28, fill: ink, family: mono, box: { fill, padding: { x: 16, y: 8 }, radius: 10 } }).children(text)
+  h.label.geometry({ x: 0, y: 0 }).style({ fontSize: 28, fill: ink, family: mono, box: { fill, padding: { x: 16, y: 8 }, radius: 10 } }).children(text)
 
 /** A row of chips that keep their places while each fades in. */
 const chips = (h: Video.H, y: number, list: ReadonlyArray<readonly [string, string, number]>): Video.Content =>
@@ -89,16 +91,17 @@ const hud = (h: Video.H, index: number, light: boolean, at: number): Video.Conte
   const x = width * (easeIn((at - 16) / 6) - (1 - ease(at / 6)))
   return h.group(
     ...(at < 22 ? [h.group.translateBy({ x, y: 0 }).children(
-      h.rect.paint({ x: 0, y: 430, width, height: 190, fill: tint(night, 0.92) }),
-      h.rect.paint({ x: 0, y: 430, width, height: 6, fill: red }),
-      h.rect.paint({ x: 0, y: 614, width, height: 6, fill: red }),
-      h.label.paint({ x: width / 2, y: 557, fontSize: 88, fill: white, anchor: "middle" }).children(
-        h.span.paint({ fontSize: 40, fill: white, family: mono, box: { fill: red, padding: { x: 14, y: 8 }, radius: 8 } }).children(`${index + 1}/${segments.length}`),
+      h.rect.geometry({ x: 0, y: 430, width, height: 190 }).style({ fill: tint(night, 0.92) }),
+      h.rect.geometry({ x: 0, y: 430, width, height: 6 }).style({ fill: red }),
+      h.rect.geometry({ x: 0, y: 614, width, height: 6 }).style({ fill: red }),
+      h.label.geometry({ x: width / 2, y: 557 }).style({ fontSize: 88, fill: white, anchor: "middle" }).children(
+        h.span.style({ fontSize: 40, fill: white, family: mono, box: { fill: red, padding: { x: 14, y: 8 }, radius: 8 } }).children(`${index + 1}/${segments.length}`),
         `  ${title}`,
       ),
     )] : []),
-    h.label.paint({ x: 72, y: 92, fontSize: 24, fill: light ? ink : white, family: mono, letterSpacing: 3, opacity: 0.9 * ease((at - 18) / 6) }).children(
-      h.span.paint({ fill: white, box: { fill: red, padding: { x: 10, y: 5 }, radius: 6 } }).children(`${index + 1}/${segments.length}`),
+    h.label.geometry({ x: 72, y: 92 })
+      .style({ fontSize: 24, fill: light ? ink : white, family: mono, letterSpacing: 3, opacity: 0.9 * ease((at - 18) / 6) }).children(
+      h.span.style({ fill: white, box: { fill: red, padding: { x: 10, y: 5 }, radius: 6 } }).children(`${index + 1}/${segments.length}`),
       `  ${title}`,
     ),
   )
@@ -117,25 +120,28 @@ const browser = (h: Video.H, x: number, y: number, options: {
   readonly legs?: boolean
 } = {}): Video.Content => h.group.translateBy({ x, y }).transform({ scale: options.scale ?? 1, origin: { x: 0, y: 0 } }).children(
   ...(options.legs === true ? [
-    h.rect.paint({ x: -40, y: 160, width: 8, height: 200, fill: ink }),
-    h.rect.paint({ x: 32, y: 160, width: 8, height: 200, fill: ink }),
+    h.rect.geometry({ x: -40, y: 160, width: 8, height: 200 }).style({ fill: ink }),
+    h.rect.geometry({ x: 32, y: 160, width: 8, height: 200 }).style({ fill: ink }),
   ] : []),
-  h.rect.paint({ x: -220, y: -160, width: 440, height: 320, radius: 22, fill: "#FFFFFF", stroke: { color: ink, width: 6 } }),
-  h.rect.paint({ x: -220, y: -160, width: 440, height: 56, radius: 22, fill: "#D9D4C7" }),
-  ...[red, solar, "#3FCB6B"].map((fill, index) => h.ellipse.paint({ cx: -188 + index * 30, cy: -132, rx: 10, ry: 10, fill })),
-  h.label.paint({ x: -90, y: -122, fontSize: 22, fill: ink, family: mono, box: { fill: "#FFFFFF", padding: { x: 12, y: 4 }, radius: 999 } })
+  h.rect.geometry({ x: -220, y: -160, width: 440, height: 320, radius: 22 }).style({ fill: "#FFFFFF", stroke: { color: ink, width: 6 } }),
+  h.rect.geometry({ x: -220, y: -160, width: 440, height: 56, radius: 22 }).style({ fill: "#D9D4C7" }),
+  ...[red, solar, "#3FCB6B"].map((fill, index) => h.ellipse.geometry({ cx: -188 + index * 30, cy: -132, rx: 10, ry: 10 }).style({ fill })),
+  h.label.geometry({ x: -90, y: -122 })
+    .style({ fontSize: 22, fill: ink, family: mono, box: { fill: "#FFFFFF", padding: { x: 12, y: 4 }, radius: 999 } })
     .children("localhost:3000"),
   ...eyes(h, 0, 0, 26, options.look ?? { x: -0.8, y: 0 }),
-  h.path.paint({ d: options.frown === true ? "M -40 90 Q 0 64 40 90" : "M -40 70 Q 0 96 40 70", stroke: { color: ink, width: 6, cap: "round" } }),
+  h.path.geometry({ d: options.frown === true ? "M -40 90 Q 0 64 40 90" : "M -40 70 Q 0 96 40 70" })
+    .style({ stroke: { color: ink, width: 6, cap: "round" } }),
   ...(options.disguise === true ? [
     // Not a browser. Definitely.
-    h.ellipse.paint({ cx: -33, cy: 0, rx: 36, ry: 36, fill: tint(white, 0), stroke: { color: ink, width: 7 } }),
-    h.ellipse.paint({ cx: 33, cy: 0, rx: 36, ry: 36, fill: tint(white, 0), stroke: { color: ink, width: 7 } }),
-    h.path.paint({ d: "M -70 52 Q -35 30 0 50 Q 35 30 70 52 Q 40 74 0 60 Q -40 74 -70 52 Z", fill: "#3B2414" }),
+    h.ellipse.geometry({ cx: -33, cy: 0, rx: 36, ry: 36 }).style({ fill: tint(white, 0), stroke: { color: ink, width: 7 } }),
+    h.ellipse.geometry({ cx: 33, cy: 0, rx: 36, ry: 36 }).style({ fill: tint(white, 0), stroke: { color: ink, width: 7 } }),
+    h.path.geometry({ d: "M -70 52 Q -35 30 0 50 Q 35 30 70 52 Q 40 74 0 60 Q -40 74 -70 52 Z" }).style({ fill: "#3B2414" }),
   ] : []),
   ...(options.snorkel === true ? [
-    h.path.paint({ d: "M 150 -40 L 150 -200 Q 150 -230 180 -230", stroke: { color: orange, width: 18, cap: "round" } }),
-    h.rect.paint({ x: -100, y: -40, width: 200, height: 70, radius: 35, fill: tint(sky, 0.5), stroke: { color: ink, width: 6 } }),
+    h.path.geometry({ d: "M 150 -40 L 150 -200 Q 150 -230 180 -230" }).style({ stroke: { color: orange, width: 18, cap: "round" } }),
+    h.rect.geometry({ x: -100, y: -40, width: 200, height: 70, radius: 35 })
+      .style({ fill: tint(sky, 0.5), stroke: { color: ink, width: 6 } }),
   ] : []),
 )
 
@@ -173,46 +179,57 @@ const frames = (h: Video.H, at: number, cue: Moments): Video.Content => {
   return h.group(
     solid(h, night),
     h.group.opacity(0.07).children(
-      ...Array.from({ length: 25 }, (_, index) => h.rect.paint({ x: index * 80, y: 0, width: 2, height, fill: white })),
-      ...Array.from({ length: 14 }, (_, index) => h.rect.paint({ x: 0, y: index * 80, width, height: 2, fill: white })),
+      ...Array.from({ length: 25 }, (_, index) => h.rect.geometry({ x: index * 80, y: 0, width: 2, height }).style({ fill: white })),
+      ...Array.from({ length: 14 }, (_, index) => h.rect.geometry({ x: 0, y: index * 80, width, height: 2 }).style({ fill: white })),
     ),
-    h.label.paint({
-      x: 120, y: 196, fontSize: 32, fill: white, family: mono, lineHeight: 1.5,
-      box: { fill: "#1E1A33", stroke: { color: rule, width: 2 }, padding: { x: 28, y: 22 }, radius: 16 },
-    }).children(
-      h.span.paint({ fill: lilac }).children("view"), ": (h, { ", h.span.paint({ fill: lime }).children("frame"), " }) =>\n",
-      "  h.ellipse.paint({ cx: ", h.span.paint({ fill: solar }).children("280 + 26"), " * ", h.span.paint({ fill: lime }).children("frame"), " })",
+    h.label.geometry({ x: 120, y: 196 })
+      .style({
+        fontSize: 32,
+        fill: white,
+        family: mono,
+        lineHeight: 1.5,
+        box: { fill: "#1E1A33", stroke: { color: rule, width: 2 }, padding: { x: 28, y: 22 }, radius: 16 },
+      }).children(
+      h.span.style({ fill: lilac }).children("view"), ": (h, { ", h.span.style({ fill: lime }).children("frame"), " }) =>\n",
+      "  h.ellipse.geometry({ cx: ", h.span.style({ fill: solar }).children("280 + 26"), " * ", h.span.style({ fill: lime }).children("frame"), " })",
     ),
-    h.label.paint({ x: 1290, y: 244, fontSize: 32, fill: muted, family: mono }).children(
-      "// frame = ", h.span.paint({ fill: slammed ? red : lime }).children(String(Math.round(playhead))),
-      ...(slammed ? [h.span.paint({ fill: muted }).children("  (sorry)")] : []),
+    h.label.geometry({ x: 1290, y: 244 }).style({ fontSize: 32, fill: muted, family: mono }).children(
+      "// frame = ", h.span.style({ fill: slammed ? red : lime }).children(String(Math.round(playhead))),
+      ...(slammed ? [h.span.style({ fill: muted }).children("  (sorry)")] : []),
     ),
     ...(dragged ? [0.5, 0.3, 0.15].map((opacity, index) =>
-      h.ellipse.paint({ cx: ball.x + (index + 1) * 46, cy: ball.y, rx: 90, ry: 90, fill: lime, opacity })) : []),
+      h.ellipse.geometry({ cx: ball.x + (index + 1) * 46, cy: ball.y, rx: 90, ry: 90 }).style({ fill: lime, opacity })) : []),
     h.group.transform({ rotation: slammed ? 0 : (at - leap.jump) * 18 * (at >= leap.jump ? 1 : 0), origin: { x: ball.x, y: ball.y } }).children(
-      h.ellipse.paint({ cx: ball.x, cy: ball.y, rx: 90 * (1 + 0.2 * bonk), ry: 90 * (1 - 0.2 * bonk), fill: lime }),
-      h.ellipse.paint({ cx: ball.x - 34, cy: ball.y - 42, rx: 22, ry: 14, fill: "#FFFFFF", opacity: 0.6 }),
+      h.ellipse.geometry({ cx: ball.x, cy: ball.y, rx: 90 * (1 + 0.2 * bonk), ry: 90 * (1 - 0.2 * bonk) }).style({ fill: lime }),
+      h.ellipse.geometry({ cx: ball.x - 34, cy: ball.y - 42, rx: 22, ry: 14 }).style({ fill: "#FFFFFF", opacity: 0.6 }),
       ...(slammed
         // Dizzy: its eyes are crosses.
-        ? [-1, 1].map((side) => h.path.paint({
+        ? [-1, 1].map((side) => h.path.geometry({
           d: `M ${ball.x + side * 30 - 14} ${ball.y - 26} L ${ball.x + side * 30 + 14} ${ball.y + 2} M ${ball.x + side * 30 + 14} ${ball.y - 26} L ${ball.x + side * 30 - 14} ${ball.y + 2}`,
-          stroke: { color: ink, width: 7, cap: "round" },
-        }))
+        })
+          .style({ stroke: { color: ink, width: 7, cap: "round" } }))
         : eyes(h, ball.x + 8, ball.y - 12, 18, { x: dragged ? -1 : 1, y: at >= cue("again").start && at < leap.crouch ? -0.6 : 0 })),
     ),
-    ...(bonk > 0 ? [h.path.paint({ d: star(ball.x + 70, ball.y - 110, 60 * bonk), fill: solar })] : []),
-    ...(at >= 56 ? [h.label.paint({
-      x: 1372, y: 770, fontSize: 30, fill: white, family: mono, anchor: "middle", opacity: ease((at - 56) / 8),
-      box: { fill: "#1E1A33", stroke: { color: lime, width: 3 }, padding: { x: 18, y: 10 }, radius: 12 },
-    }).children(`frame 42 → the same picture, ${renders} times`)] : []),
-    h.rect.paint({ x: 160, y: 880, width: 1600, height: 4, fill: muted }),
+    ...(bonk > 0 ? [h.path.geometry({ d: star(ball.x + 70, ball.y - 110, 60 * bonk) }).style({ fill: solar })] : []),
+    ...(at >= 56 ? [h.label.geometry({ x: 1372, y: 770 })
+      .style({
+        fontSize: 30,
+        fill: white,
+        family: mono,
+        anchor: "middle",
+        opacity: ease((at - 56) / 8),
+        box: { fill: "#1E1A33", stroke: { color: lime, width: 3 }, padding: { x: 18, y: 10 }, radius: 12 },
+      }).children(`frame 42 → the same picture, ${renders} times`)] : []),
+    h.rect.geometry({ x: 160, y: 880, width: 1600, height: 4 }).style({ fill: muted }),
     ...Array.from({ length: 13 }, (_, index) => h.group(
-      h.rect.paint({ x: tick(index * 5) - 1, y: 868, width: 3, height: index % 2 === 0 ? 28 : 16, fill: muted }),
-      ...(index % 2 === 0 ? [h.label.paint({ x: tick(index * 5), y: 930, fontSize: 22, fill: muted, family: mono, anchor: "middle" }).children(String(index * 5))] : []),
+      h.rect.geometry({ x: tick(index * 5) - 1, y: 868, width: 3, height: index % 2 === 0 ? 28 : 16 }).style({ fill: muted }),
+      ...(index % 2 === 0 ? [h.label.geometry({ x: tick(index * 5), y: 930 })
+        .style({ fontSize: 22, fill: muted, family: mono, anchor: "middle" }).children(String(index * 5))] : []),
     )),
-    h.label.paint({ x: tick(42), y: 852, fontSize: 24, fill: lime, family: mono, anchor: "middle" }).children("42"),
-    h.rect.paint({ x: tick(playhead) - 2, y: 860, width: 5, height: 48, fill: slammed ? red : orange }),
-    h.path.paint({ d: `M ${tick(playhead) - 14} 848 L ${tick(playhead) + 14} 848 L ${tick(playhead)} 866 Z`, fill: slammed ? red : orange }),
+    h.label.geometry({ x: tick(42), y: 852 }).style({ fontSize: 24, fill: lime, family: mono, anchor: "middle" }).children("42"),
+    h.rect.geometry({ x: tick(playhead) - 2, y: 860, width: 5, height: 48 }).style({ fill: slammed ? red : orange }),
+    h.path.geometry({ d: `M ${tick(playhead) - 14} 848 L ${tick(playhead) + 14} 848 L ${tick(playhead)} 866 Z` })
+      .style({ fill: slammed ? red : orange }),
   )
 }
 
@@ -228,21 +245,26 @@ const text = (h: Video.H, at: number, cue: Moments): Video.Content => {
   const maxWidth = right - left - 110
   const squirting = at >= squirt
   const wall = (from: number, to: number, edge: number) => h.group(
-    h.rect.paint({ x: from, y: 0, width: to - from, height, fill: "#3A3846" }),
+    h.rect.geometry({ x: from, y: 0, width: to - from, height }).style({ fill: "#3A3846" }),
     h.group.clip({ x: edge - 22, y: 0, width: 44, height }).children(
-      h.rect.paint({ x: edge - 22, y: 0, width: 44, height, fill: solar }),
-      ...Array.from({ length: 20 }, (_, index) => h.path.paint({
+      h.rect.geometry({ x: edge - 22, y: 0, width: 44, height }).style({ fill: solar }),
+      ...Array.from({ length: 20 }, (_, index) => h.path.geometry({
         d: `M ${edge - 22} ${index * 64 - 40} L ${edge + 22} ${index * 64} L ${edge + 22} ${index * 64 + 30} L ${edge - 22} ${index * 64 - 10} Z`,
-        fill: ink,
-      })),
+      })
+        .style({ fill: ink })),
     ),
   )
   return h.group(
     solid(h, paper),
-    ...(squirting ? [] : [h.label.paint({
-      x: width / 2, y: 320, fontSize: 64, fill: ink, anchor: "middle", maxWidth: Math.max(40, maxWidth), lineHeight: 1.1,
-      box: { fill: white, stroke: { color: ink, width: 4 }, padding: { x: 36, y: 28 }, radius: 22 },
-    }).children("Text laid out from the font's own metrics wraps to whatever room it gets.")]),
+    ...(squirting ? [] : [h.label.geometry({ x: width / 2, y: 320 })
+      .style({
+        fontSize: 64,
+        fill: ink,
+        anchor: "middle",
+        maxWidth: Math.max(40, maxWidth),
+        lineHeight: 1.1,
+        box: { fill: white, stroke: { color: ink, width: 4 }, padding: { x: 36, y: 28 }, radius: 22 },
+      }).children("Text laid out from the font's own metrics wraps to whatever room it gets.")]),
     wall(-40, left, left),
     wall(right, width + 40, right),
     // The letters, out through the top and up over the walls, then down where they may.
@@ -253,11 +275,12 @@ const text = (h: Video.H, at: number, cue: Moments): Video.Content => {
       const y = 280 - (26 + dice(index, 22) * 18) * age + 0.9 * age * age
       return [h.group.transform({ rotation: (dice(index, 23) - 0.5) * 40 * age, origin: { x, y } })
         .shadow({ x: 0, y: 6, blur: 6, color: "#000000", opacity: 0.6 }).children(
-          h.label.paint({ x, y, fontSize: 84, fill: white, anchor: "middle" }).children(letter),
+          h.label.geometry({ x, y }).style({ fontSize: 84, fill: white, anchor: "middle" }).children(letter),
         )]
     }) : []),
-    h.label.paint({ x: width / 2, y: 168, fontSize: 34, fill: ink, family: mono, anchor: "middle", box: { fill: white, padding: { x: 16, y: 8 }, radius: 10 } })
-      .children("maxWidth: ", h.span.paint({ fill: red }).children(String(Math.round(maxWidth)))),
+    h.label.geometry({ x: width / 2, y: 168 })
+      .style({ fontSize: 34, fill: ink, family: mono, anchor: "middle", box: { fill: white, padding: { x: 16, y: 8 }, radius: 10 } })
+      .children("maxWidth: ", h.span.style({ fill: red }).children(String(Math.round(maxWidth)))),
   )
 }
 
@@ -278,23 +301,27 @@ const effects = (h: Video.H, at: number, cue: Moments): Video.Content => {
   const label = at < more0 + 30 ? "Button" : at < more0 + 44 ? "BUTTON™" : "!!! BUY NOW !!!"
   const lifted = shadow > 0.01 ? h.group.shadow({ x: 0, y: 46 * shadow, blur: 54 * shadow, color: "#000000", opacity: 0.65 * shadow }) : h.group
   const sparkle = (x: number, y: number, size: number, delay: number) =>
-    h.path.paint({ d: star(x, y, size * back((at - delay) / 8)), fill: white, opacity: clamp((at - delay) / 3) })
-  const button = (fill: Parameters<typeof h.rect.paint>[0]["fill"]) => h.rect.paint({ ...card, fill })
-  const rainbow = h.rect.paint({
-    ...card,
-    fill: { kind: "linear", from: { x: card.x, y: card.y }, to: { x: card.x + card.width, y: card.y + card.height }, stops: [
-      { offset: 0, color: orange }, { offset: 0.5, color: pink }, { offset: 1, color: violet },
-    ] },
-  })
+    h.path.geometry({ d: star(x, y, size * back((at - delay) / 8)) }).style({ fill: white, opacity: clamp((at - delay) / 3) })
+  const button = (fill: Scene.Fill) => h.rect.geometry(card).style({ fill })
+  const rainbow = h.rect.geometry(card)
+    .style({
+      fill: { kind: "linear", from: { x: card.x, y: card.y }, to: { x: card.x + card.width, y: card.y + card.height }, stops: [
+        { offset: 0, color: orange }, { offset: 0.5, color: pink }, { offset: 1, color: violet },
+      ] },
+    })
   return h.group(
-    h.rect.paint({
-      x: 0, y: 0, width, height,
-      fill: { kind: "radial", center: { x: 960, y: 520 }, radius: 1300, radiusY: 900, stops: [{ offset: 0, color: "#3B2A8F" }, { offset: 1, color: night }] },
-    }),
+    h.rect.geometry({ x: 0, y: 0, width, height })
+      .style({
+        fill: { kind: "radial", center: { x: 960, y: 520 }, radius: 1300, radiusY: 900, stops: [{ offset: 0, color: "#3B2A8F" }, { offset: 1, color: night }] },
+      }),
     h.group.blur(40).opacity(blurred).children(
-      ...[lime, pink, solar, blue, orange, lilac].map((fill, index) => h.ellipse.paint({
-        cx: 960 + 700 * Math.cos(index * 1.1 + at / 40), cy: 520 + 330 * Math.sin(index * 1.7 + at / 50), rx: 110, ry: 110, fill, opacity: 0.8,
-      })),
+      ...[lime, pink, solar, blue, orange, lilac].map((fill, index) => h.ellipse.geometry({
+        cx: 960 + 700 * Math.cos(index * 1.1 + at / 40),
+        cy: 520 + 330 * Math.sin(index * 1.7 + at / 50),
+        rx: 110,
+        ry: 110,
+      })
+        .style({ fill, opacity: 0.8 })),
     ),
     // Everything from here turns round the color wheel, ever more vivid.
     h.group.hueRotate((at - more0) * 14 * (more > 0 ? 1 : 0)).saturate(1 + 1.6 * more)
@@ -305,28 +332,32 @@ const effects = (h: Video.H, at: number, cue: Moments): Video.Content => {
         lifted.children(
           button("#B9B6C4"),
           h.group.clip({ x: card.x, y: card.y, width: Math.max(1, card.width * gradient), height: card.height, radius: card.radius }).children(rainbow),
-          h.label.paint({ x: width / 2, y: 556, fontSize: label.length > 8 ? 96 : 130, fill: gradient > 0.6 ? white : "#7C7889", anchor: "middle", letterSpacing: at >= more0 + 44 ? 6 : 0 })
+          h.label.geometry({ x: width / 2, y: 556 })
+            .style({
+              fontSize: label.length > 8 ? 96 : 130,
+              fill: gradient > 0.6 ? white : "#7C7889",
+              anchor: "middle",
+              letterSpacing: at >= more0 + 44 ? 6 : 0,
+            })
             .children(label),
         ),
-        h.group.blend("screen").opacity(bump(glow)).children(h.ellipse.paint({
-          cx: mix(300, 1650, glow), cy: 420, rx: 460, ry: 320,
-          fill: { kind: "radial", center: { x: mix(300, 1650, glow), y: 420 }, radius: 460, radiusY: 320, stops: [
-            { offset: 0, color: solar, opacity: 0.9 }, { offset: 1, color: solar, opacity: 0 },
-          ] },
-        })),
-        h.rect.paint({
-          x: card.x - 24, y: card.y - 24, width: card.width + 48, height: card.height + 48, radius: card.radius + 22,
-          fill: tint(white, 0), stroke: { color: lime, width: 6, dash: [26, 18], dashOffset: -at * 3 }, opacity: dash,
-        }),
+        h.group.blend("screen").opacity(bump(glow)).children(h.ellipse.geometry({ cx: mix(300, 1650, glow), cy: 420, rx: 460, ry: 320 })
+          .style({
+            fill: { kind: "radial", center: { x: mix(300, 1650, glow), y: 420 }, radius: 460, radiusY: 320, stops: [
+              { offset: 0, color: solar, opacity: 0.9 }, { offset: 1, color: solar, opacity: 0 },
+            ] },
+          })),
+        h.rect.geometry({ x: card.x - 24, y: card.y - 24, width: card.width + 48, height: card.height + 48, radius: card.radius + 22 })
+          .style({ fill: tint(white, 0), stroke: { color: lime, width: 6, dash: [26, 18], dashOffset: -at * 3 }, opacity: dash }),
         h.group(
           h.mask(button("#FFFFFF")),
-          h.path.paint({
+          h.path.geometry({
             d: `M ${mix(260, 1700, shine)} 260 L ${mix(260, 1700, shine) + 120} 260 L ${mix(260, 1700, shine) - 60} 760 L ${mix(260, 1700, shine) - 180} 760 Z`,
-            fill: white, opacity: 0.55 * bump(shine),
-          }),
+          })
+            .style({ fill: white, opacity: 0.55 * bump(shine) }),
         ),
       ),
-    h.label.paint({ x: card.x, y: card.y - 46, fontSize: 30, fill: after ? lime : muted, family: mono, letterSpacing: 6 })
+    h.label.geometry({ x: card.x, y: card.y - 46 }).style({ fontSize: 30, fill: after ? lime : muted, family: mono, letterSpacing: 6 })
       .children(at >= more0 + 10 ? "AFTER AFTER AFTER" : after ? "AFTER" : "BEFORE"),
     ...(after ? [sparkle(card.x - 30, card.y + 40, 46, 100), sparkle(card.x + card.width + 20, card.y + 60, 36, 103),
       sparkle(card.x + card.width - 60, card.y + card.height + 30, 52, 106), sparkle(card.x + 80, card.y + card.height + 10, 30, 109)] : []),
@@ -373,17 +404,16 @@ const motion = (h: Video.H, at: number, cue: Moments): Video.Content => {
   }
   return h.group(
     solid(h, lime),
-    ...[0, 1, 2].flatMap((row) => Array.from({ length: 36 }, (_, column) => h.ellipse.paint({
-      cx: 140 + column * 47 + (row % 2) * 23, cy: 118 + row * 40 - wave(column), rx: 16, ry: 16,
-      fill: [ink, violet, orange, pink, blue][(column + row * 2) % 5] ?? ink,
-    }))),
-    h.rect.paint({ x: 0, y: 380, width, height: 440, fill: "#2B2740" }),
-    ...[0, 1].map((index) => h.rect.paint({ x: 0, y: 526 + index * 140, width, height: 4, fill: white, opacity: 0.3 })),
-    h.rect.paint({ x: start - 3, y: 380, width: 6, height: 440, fill: white }),
-    ...Array.from({ length: 22 }, (_, index) => h.rect.paint({ x: finish + (index % 2) * 20, y: 380 + index * 20, width: 20, height: 20, fill: "#FFFFFF" })),
-    h.rect.paint({ x: finish + 18, y: 250, width: 6, height: 130, fill: ink }),
+    ...[0, 1, 2].flatMap((row) => Array.from({ length: 36 }, (_, column) => h.ellipse.geometry({ cx: 140 + column * 47 + (row % 2) * 23, cy: 118 + row * 40 - wave(column), rx: 16, ry: 16 })
+      .style({ fill: [ink, violet, orange, pink, blue][(column + row * 2) % 5] ?? ink }))),
+    h.rect.geometry({ x: 0, y: 380, width, height: 440 }).style({ fill: "#2B2740" }),
+    ...[0, 1].map((index) => h.rect.geometry({ x: 0, y: 526 + index * 140, width, height: 4 }).style({ fill: white, opacity: 0.3 })),
+    h.rect.geometry({ x: start - 3, y: 380, width: 6, height: 440 }).style({ fill: white }),
+    ...Array.from({ length: 22 }, (_, index) => h.rect.geometry({ x: finish + (index % 2) * 20, y: 380 + index * 20, width: 20, height: 20 })
+      .style({ fill: "#FFFFFF" })),
+    h.rect.geometry({ x: finish + 18, y: 250, width: 6, height: 130 }).style({ fill: ink }),
     h.group.transform({ rotation: flag, origin: { x: finish + 24, y: 256 } }).children(
-      h.path.paint({ d: `M ${finish + 24} 252 L ${finish + 130} 274 L ${finish + 24} 300 Z`, fill: red }),
+      h.path.geometry({ d: `M ${finish + 24} 252 L ${finish + 130} 274 L ${finish + 24} 300 Z` }).style({ fill: red }),
     ),
     ...lanes.flatMap((lane, index) => {
       const y = 456 + index * 140
@@ -393,20 +423,18 @@ const motion = (h: Video.H, at: number, cue: Moments): Video.Content => {
       const x = spun ? ((raw + 200) % 2320 + 2320) % 2320 - 200 : raw
       const over = Math.max(0, x - finish + 10)
       return [
-        h.label.paint({ x: 40, y: y + 12, fontSize: 28, fill: white, family: mono, opacity: 0.85 }).children(lane.name),
+        h.label.geometry({ x: 40, y: y + 12 }).style({ fontSize: 28, fill: white, family: mono, opacity: 0.85 }).children(lane.name),
         h.group.transform({ rotation: spun ? loose * 23 : over / 6, origin: { x, y } }).children(
-          h.rect.paint({ x: x - 50, y: y - 50, width: 100, height: 100, radius: 22, fill: lane.color, stroke: { color: ink, width: 4 } }),
+          h.rect.geometry({ x: x - 50, y: y - 50, width: 100, height: 100, radius: 22 })
+            .style({ fill: lane.color, stroke: { color: ink, width: 4 } }),
           ...eyes(h, x + 4, y - 10, 13, { x: over > 4 ? -1 : 1, y: 0 }),
         ),
       ]
     }),
-    ...(countdown === "" ? [] : [h.label.paint({
-      x: width / 2, y: 345, fontSize: 110, fill: ink, anchor: "middle", opacity: 1 - clamp(((at - 10) % 8 - 5) / 3),
-    }).children(countdown)]),
-    ...(typed === "" ? [] : [h.label.paint({
-      x: 120, y: 900, fontSize: 40, fill: white, family: mono,
-      box: { fill: ink, padding: { x: 22, y: 14 }, radius: 12 },
-    }).children(h.span.paint({ fill: red }).children("● LIVE  "), typed)]),
+    ...(countdown === "" ? [] : [h.label.geometry({ x: width / 2, y: 345 })
+      .style({ fontSize: 110, fill: ink, anchor: "middle", opacity: 1 - clamp(((at - 10) % 8 - 5) / 3) }).children(countdown)]),
+    ...(typed === "" ? [] : [h.label.geometry({ x: 120, y: 900 })
+      .style({ fontSize: 40, fill: white, family: mono, box: { fill: ink, padding: { x: 22, y: 14 }, radius: 12 } }).children(h.span.style({ fill: red }).children("● LIVE  "), typed)]),
   )
 }
 
@@ -417,20 +445,21 @@ const nested = { scale: 0.36, x: 44 + 540 - 760 * 0.36 - 22, y: 44 + 410 - 580 *
 const vanishing = { x: 580 + nested.x / (1 - nested.scale), y: 190 + nested.y / (1 - nested.scale) }
 
 const television = (h: Video.H, depth: number, at: number): Video.Content => h.group(
-  h.rect.paint({ x: 90, y: 560, width: 40, height: 70, fill: ink }),
-  h.rect.paint({ x: 630, y: 560, width: 40, height: 70, fill: ink }),
-  h.rect.paint({ x: 0, y: 0, width: 760, height: 580, radius: 50, fill: solar, stroke: { color: ink, width: 8 } }),
+  h.rect.geometry({ x: 90, y: 560, width: 40, height: 70 }).style({ fill: ink }),
+  h.rect.geometry({ x: 630, y: 560, width: 40, height: 70 }).style({ fill: ink }),
+  h.rect.geometry({ x: 0, y: 0, width: 760, height: 580, radius: 50 }).style({ fill: solar, stroke: { color: ink, width: 8 } }),
   h.group.clip({ x: 44, y: 44, width: 540, height: 410, radius: 34 }).children(
-    h.rect.paint({ x: 44, y: 44, width: 540, height: 410, fill: night }),
+    h.rect.geometry({ x: 44, y: 44, width: 540, height: 410 }).style({ fill: night }),
     // Every level plays the same moment, so going one level in looks like where it started.
-    h.video.paint({ asset: asset.dailies, x: 44, y: 44, width: 540, height: 410, time: (at / fps) % 5, fit: "cover" }),
+    h.video.source(asset.dailies).time((at / fps) % 5).geometry({ x: 44, y: 44, width: 540, height: 410 }).style({ fit: "cover" }),
     ...(depth > 0 ? [h.group.translateBy({ x: nested.x, y: nested.y })
       .transform({ scale: nested.scale, origin: { x: 0, y: 0 } }).children(television(h, depth - 1, at))] : []),
   ),
-  h.rect.paint({ x: 44, y: 44, width: 540, height: 410, radius: 34, fill: tint(white, 0), stroke: { color: ink, width: 6 } }),
-  h.ellipse.paint({ cx: 672, cy: 150, rx: 40, ry: 40, fill: ink }),
-  h.ellipse.paint({ cx: 672, cy: 270, rx: 40, ry: 40, fill: ink }),
-  ...Array.from({ length: 5 }, (_, index) => h.rect.paint({ x: 622, y: 350 + index * 24, width: 100, height: 8, radius: 4, fill: ink })),
+  h.rect.geometry({ x: 44, y: 44, width: 540, height: 410, radius: 34 }).style({ fill: tint(white, 0), stroke: { color: ink, width: 6 } }),
+  h.ellipse.geometry({ cx: 672, cy: 150, rx: 40, ry: 40 }).style({ fill: ink }),
+  h.ellipse.geometry({ cx: 672, cy: 270, rx: 40, ry: 40 }).style({ fill: ink }),
+  ...Array.from({ length: 5 }, (_, index) => h.rect.geometry({ x: 622, y: 350 + index * 24, width: 100, height: 8, radius: 4 })
+    .style({ fill: ink })),
 )
 
 const polaroids = [
@@ -447,10 +476,10 @@ const media = (h: Video.H, at: number, cue: Moments): Video.Content => {
   const zoom = (1 / nested.scale) ** (levels % 1)
   const away = 1 - clamp((at - dive) / 12)
   return h.group(
-    h.rect.paint({
-      x: 0, y: 0, width, height,
-      fill: { kind: "radial", center: { x: 960, y: 500 }, radius: 1200, radiusY: 800, stops: [{ offset: 0, color: "#2E2163" }, { offset: 1, color: night }] },
-    }),
+    h.rect.geometry({ x: 0, y: 0, width, height })
+      .style({
+        fill: { kind: "radial", center: { x: 960, y: 500 }, radius: 1200, radiusY: 800, stops: [{ offset: 0, color: "#2E2163" }, { offset: 1, color: night }] },
+      }),
     h.group.transform({ scale: zoom, origin: vanishing }).children(
       h.group.translateBy({ x: 580, y: 190 }).shadow({ x: 0, y: 30, blur: 40, color: "#000000", opacity: 0.6 }).children(television(h, 4, at)),
     ),
@@ -461,14 +490,14 @@ const media = (h: Video.H, at: number, cue: Moments): Video.Content => {
           .transform({ rotation: mix(40, polaroid.rotation, dealt), origin: { x: 150, y: 175 } })
           .shadow({ x: 0, y: 16, blur: 18, color: "#000000", opacity: 0.55 })
           .children(
-            h.rect.paint({ x: 0, y: 0, width: 300, height: 350, radius: 6, fill: "#FFFFFF" }),
+            h.rect.geometry({ x: 0, y: 0, width: 300, height: 350, radius: 6 }).style({ fill: "#FFFFFF" }),
             polaroid.image === undefined
               ? h.group.clip({ x: 15, y: 15, width: 270, height: 270 }).children(
-                h.rect.paint({ x: 15, y: 15, width: 270, height: 270, fill: sky }),
+                h.rect.geometry({ x: 15, y: 15, width: 270, height: 270 }).style({ fill: sky }),
                 browser(h, 150, 160, { scale: 0.5, look: { x: 0.7, y: -0.3 } }),
               )
-              : h.image.paint({ asset: polaroid.image, x: 15, y: 15, width: 270, height: 270, fit: "cover" }),
-            h.label.paint({ x: 150, y: 330, fontSize: 20, fill: ink, family: mono, anchor: "middle" }).children(polaroid.name),
+              : h.image.source(polaroid.image).geometry({ x: 15, y: 15, width: 270, height: 270 }).style({ fit: "cover" }),
+            h.label.geometry({ x: 150, y: 330 }).style({ fontSize: 20, fill: ink, family: mono, anchor: "middle" }).children(polaroid.name),
           )
       }),
       chips(h, 904, [
@@ -499,44 +528,51 @@ const sound = (h: Video.H, at: number, cue: Moments): Video.Content => {
   const flung = at >= third + 4 ? at - third - 4 : 0
   const shake = at >= third && at < third + 20 ? 14 * (1 - (at - third) / 20) : 0
   return h.group.translateBy({ x: Math.sin(at * 3.1) * shake, y: Math.cos(at * 2.3) * shake }).children(
-    h.rect.paint({
-      x: -40, y: -40, width: width + 80, height: height + 80,
-      fill: { kind: "linear", from: { x: 0, y: 0 }, to: { x: 0, y: 1080 }, stops: [{ offset: 0, color: sky }, { offset: 1, color: "#5BB8F0" }] },
-    }),
-    ...bars.map((bar, index) => h.rect.paint({ x: 300 + index * 60, y: 780 - bar, width: 40, height: bar + 12, radius: 12, fill: ink })),
-    h.image.paint({ asset: asset.duck, x: 960 - duckSize / 2, y: duckTop, width: duckSize, height: duckSize }),
+    h.rect.geometry({ x: -40, y: -40, width: width + 80, height: height + 80 })
+      .style({
+        fill: { kind: "linear", from: { x: 0, y: 0 }, to: { x: 0, y: 1080 }, stops: [{ offset: 0, color: sky }, { offset: 1, color: "#5BB8F0" }] },
+      }),
+    ...bars.map((bar, index) => h.rect.geometry({ x: 300 + index * 60, y: 780 - bar, width: 40, height: bar + 12, radius: 12 })
+      .style({ fill: ink })),
+    h.image.source(asset.duck).geometry({ x: 960 - duckSize / 2, y: duckTop, width: duckSize, height: duckSize }),
     // The browser, snorkelling in the background, hoping no one notices; the third quack sends it flying.
     ...(at >= 16 ? [h.group.transform({ rotation: flung * 9, origin: { x: 1560, y: 760 - 30 * flung + 1.2 * flung * flung } }).children(
       browser(h, 1560 + 22 * flung, 760 + 6 * Math.sin(at / 7) - 46 * flung + 1.6 * flung * flung, { scale: 0.32, snorkel: true, look: { x: -1, y: 0 }, frown: flung > 0 }),
     )] : []),
-    h.rect.paint({ x: -40, y: 780, width: width + 80, height: 340, fill: blue }),
-    ...Array.from({ length: 6 }, (_, index) => h.path.paint({
-      d: `M ${(index * 340 + at * 3) % 2200 - 200} ${830 + (index % 3) * 60} q 40 -16 80 0 q 40 16 80 0`,
-      stroke: { color: "#FFFFFF", width: 4, cap: "round" }, opacity: 0.5,
-    })),
+    h.rect.geometry({ x: -40, y: 780, width: width + 80, height: 340 }).style({ fill: blue }),
+    ...Array.from({ length: 6 }, (_, index) => h.path.geometry({ d: `M ${(index * 340 + at * 3) % 2200 - 200} ${830 + (index % 3) * 60} q 40 -16 80 0 q 40 16 80 0` })
+      .style({ stroke: { color: "#FFFFFF", width: 4, cap: "round" }, opacity: 0.5 })),
     ...(quack > 0 ? [h.group.transform({ scale: back((at - (quacks[quacking] ?? 0)) / 6) * (1 + 0.5 * quacking), origin: { x: 1240, y: duckTop + 90 } }).children(
-      h.label.paint({ x: 1240, y: duckTop + 110, fontSize: 64, fill: ink, box: { fill: "#FFFFFF", stroke: { color: ink, width: 5 }, padding: { x: 26, y: 14 }, radius: 28 } })
+      h.label.geometry({ x: 1240, y: duckTop + 110 })
+        .style({
+          fontSize: 64,
+          fill: ink,
+          box: { fill: "#FFFFFF", stroke: { color: ink, width: 5 }, padding: { x: 26, y: 14 }, radius: 28 },
+        })
         .children(quacking === 2 ? "QUACK!!!" : "QUACK!"),
     )] : []),
     // The pond comes up over everything.
     ...(splash > 0 ? [
-      h.path.paint({
+      h.path.geometry({
         d: `M -40 1120 L -40 ${mix(1080, 120, splash)} ` + Array.from({ length: 13 }, (_, index) =>
-          `Q ${index * 160 + 40} ${mix(1080, 120, splash) - 90 * Math.sin(index + at / 3)} ${index * 160 + 120} ${mix(1080, 120, splash)}`).join(" ") + " L 2000 1120 Z",
-        fill: tint("#3D7BFF", 0.92),
-      }),
+            `Q ${index * 160 + 40} ${mix(1080, 120, splash) - 90 * Math.sin(index + at / 3)} ${index * 160 + 120} ${mix(1080, 120, splash)}`).join(" ") + " L 2000 1120 Z",
+      })
+        .style({ fill: tint("#3D7BFF", 0.92) }),
       ...Array.from({ length: 26 }, (_, drop) => {
         const age = at - third - 4 - (drop % 6)
         if (age <= 0) return []
         const x = 960 + (dice(drop, 41) - 0.5) * 70 * age
         const y = 780 - (30 + dice(drop, 42) * 22) * age + 1.3 * age * age
-        return [h.ellipse.paint({ cx: x, cy: y, rx: 14 + dice(drop, 43) * 16, ry: 18 + dice(drop, 44) * 20, fill: "#9FD8FF", opacity: 0.9 })]
+        return [h.ellipse.geometry({ cx: x, cy: y, rx: 14 + dice(drop, 43) * 16, ry: 18 + dice(drop, 44) * 20 })
+          .style({ fill: "#9FD8FF", opacity: 0.9 })]
       }).flat(),
     ] : []),
-    h.label.paint({ x: 1560, y: 170, fontSize: 30, fill: white, family: mono, anchor: "middle", box: { fill: ink, padding: { x: 18, y: 10 }, radius: 12 } })
-      .children("music ", h.span.paint({ fill: talking > 0.5 ? orange : lime }).children(talking > 0.5 ? (at >= third ? "−∞ dB" : "−12 dB") : "0 dB")),
-    h.label.paint({ x: 360, y: 170, fontSize: 30, fill: ink, family: mono, anchor: "middle", box: { fill: white, padding: { x: 18, y: 10 }, radius: 12 } })
-      .children("audio: { duckMusic: ", h.span.paint({ fill: violet }).children("true"), " }"),
+    h.label.geometry({ x: 1560, y: 170 })
+      .style({ fontSize: 30, fill: white, family: mono, anchor: "middle", box: { fill: ink, padding: { x: 18, y: 10 }, radius: 12 } })
+      .children("music ", h.span.style({ fill: talking > 0.5 ? orange : lime }).children(talking > 0.5 ? (at >= third ? "−∞ dB" : "−12 dB") : "0 dB")),
+    h.label.geometry({ x: 360, y: 170 })
+      .style({ fontSize: 30, fill: ink, family: mono, anchor: "middle", box: { fill: white, padding: { x: 18, y: 10 }, radius: 12 } })
+      .children("audio: { duckMusic: ", h.span.style({ fill: violet }).children("true"), " }"),
   )
 }
 
@@ -560,47 +596,67 @@ const voices = (h: Video.H, at: number, cue: Moments): Video.Content => {
   const showing = clamp((at - bonjour + 4) / 40)
   const call = at >= bonjour ? `"supertonic-3", language: "${[...greetings].reverse().find((greeting) => at >= cue(greeting.cue).start)?.language ?? "es"}"` : speaking?.call ?? "\"…\""
   return h.group(
-    h.rect.paint({
-      x: 0, y: 0, width, height,
-      fill: { kind: "linear", from: { x: 0, y: 0 }, to: { x: 0, y: 1080 }, stops: [{ offset: 0, color: night }, { offset: 1, color: "#251C4A" }] },
-    }),
-    h.rect.paint({ x: 0, y: 860, width, height: 220, fill: "#1A1530" }),
-    h.label.paint({ x: width / 2, y: 170, fontSize: 92, fill: white, anchor: "middle", letterSpacing: 6, opacity: ease((at - 2) / 10) })
+    h.rect.geometry({ x: 0, y: 0, width, height })
+      .style({
+        fill: { kind: "linear", from: { x: 0, y: 0 }, to: { x: 0, y: 1080 }, stops: [{ offset: 0, color: night }, { offset: 1, color: "#251C4A" }] },
+      }),
+    h.rect.geometry({ x: 0, y: 860, width, height: 220 }).style({ fill: "#1A1530" }),
+    h.label.geometry({ x: width / 2, y: 170 })
+      .style({ fontSize: 92, fill: white, anchor: "middle", letterSpacing: 6, opacity: ease((at - 2) / 10) })
       .children("CASTING CALL"),
-    h.label.paint({
-      x: width / 2, y: 262, fontSize: 28, fill: white, family: mono, anchor: "middle", opacity: ease((at - 8) / 10),
-      box: { fill: "#1E1A33", stroke: { color: rule, width: 2 }, padding: { x: 18, y: 10 }, radius: 12 },
-    }).children("Speech.say(text, { model: ", h.span.paint({ fill: lime }).children(call), " })"),
+    h.label.geometry({ x: width / 2, y: 262 })
+      .style({
+        fontSize: 28,
+        fill: white,
+        family: mono,
+        anchor: "middle",
+        opacity: ease((at - 8) / 10),
+        box: { fill: "#1E1A33", stroke: { color: rule, width: 2 }, padding: { x: 18, y: 10 }, radius: 12 },
+      }).children("Speech.say(text, { model: ", h.span.style({ fill: lime }).children(call), " })"),
     ...contestants.flatMap((contestant, index) => {
       const x = 440 + index * 520
       const rise = spring(at, index * 4, 14)
       const live = speaking === contestant
       const showOff = index === 2 ? showing : 0
       const meter = live ? Array.from({ length: 7 }, (_, bar) =>
-        h.rect.paint({ x: x - 70 + bar * 20, y: 330 - 50 * Math.abs(Math.sin(at * 0.7 + bar * 1.3)), width: 12, height: 8 + 50 * Math.abs(Math.sin(at * 0.7 + bar * 1.3)), radius: 4, fill: lime })) : []
+        h.rect.geometry({
+          x: x - 70 + bar * 20,
+          y: 330 - 50 * Math.abs(Math.sin(at * 0.7 + bar * 1.3)),
+          width: 12,
+          height: 8 + 50 * Math.abs(Math.sin(at * 0.7 + bar * 1.3)),
+          radius: 4,
+        })
+          .style({ fill: lime })) : []
       return [
-        h.group.blend("screen").opacity(live ? 0.55 + 0.3 * showOff : 0.08).children(h.path.paint({
+        h.group.blend("screen").opacity(live ? 0.55 + 0.3 * showOff : 0.08).children(h.path.geometry({
           d: `M ${x - 50 - 120 * showOff} 0 L ${x + 50 + 120 * showOff} 0 L ${x + 250 + 300 * showOff} 880 L ${x - 250 - 300 * showOff} 880 Z`,
-          fill: { kind: "linear", from: { x, y: 0 }, to: { x, y: 880 }, stops: [{ offset: 0, color: "#FFFFFF", opacity: 0.9 }, { offset: 1, color: "#FFFFFF", opacity: 0 }] },
-        })),
+        })
+          .style({
+            fill: { kind: "linear", from: { x, y: 0 }, to: { x, y: 880 }, stops: [{ offset: 0, color: "#FFFFFF", opacity: 0.9 }, { offset: 1, color: "#FFFFFF", opacity: 0 }] },
+          })),
         h.group.translateBy({ x: 0, y: 500 * (1 - rise) }).transform({ rotation: showOff * 4 * Math.sin(at * 0.9), origin: { x, y: 700 } }).children(
-          h.rect.paint({ x: x - 4, y: 430, width: 8, height: 160, fill: muted }),
-          h.ellipse.paint({ cx: x, cy: 410, rx: 40, ry: 56, fill: "#2A2640", stroke: { color: live ? lime : muted, width: 5 } }),
+          h.rect.geometry({ x: x - 4, y: 430, width: 8, height: 160 }).style({ fill: muted }),
+          h.ellipse.geometry({ cx: x, cy: 410, rx: 40, ry: 56 })
+            .style({ fill: "#2A2640", stroke: { color: live ? lime : muted, width: 5 } }),
           ...meter,
-          h.rect.paint({ x: x - 200, y: 590, width: 400, height: 250, radius: 24, fill: "#1E1A33", stroke: { color: live ? lime : rule, width: live ? 5 : 3 } }),
-          h.label.paint({ x, y: 670, fontSize: 52, fill: white, anchor: "middle", opacity: live ? 1 : 0.4 }).children(contestant.name),
+          h.rect.geometry({ x: x - 200, y: 590, width: 400, height: 250, radius: 24 })
+            .style({ fill: "#1E1A33", stroke: { color: live ? lime : rule, width: live ? 5 : 3 } }),
+          h.label.geometry({ x, y: 670 }).style({ fontSize: 52, fill: white, anchor: "middle", opacity: live ? 1 : 0.4 }).children(contestant.name),
           ...contestant.specs.map((line, row) =>
-            h.label.paint({ x, y: 730 + row * 40, fontSize: 26, fill: live ? lime : muted, family: mono, anchor: "middle" }).children(line)),
+            h.label.geometry({ x, y: 730 + row * 40 }).style({ fontSize: 26, fill: live ? lime : muted, family: mono, anchor: "middle" }).children(line)),
         ),
       ]
     }),
     // Every greeting it can think of, in every color, one over the other.
     ...greetings.flatMap((greeting, index) => at < cue(greeting.cue).start ? [] : [h.group.transform({
       scale: back((at - cue(greeting.cue).start) / 6), rotation: (index % 2 === 0 ? -8 : 7), origin: { x: greeting.x, y: greeting.y },
-    }).children(h.label.paint({
-      x: greeting.x, y: greeting.y, fontSize: 54, fill: ink, anchor: "middle",
-      box: { fill: [lime, solar, pink, sky][index] ?? lime, padding: { x: 20, y: 10 }, radius: 14 },
-    }).children(greeting.text))]),
+    }).children(h.label.geometry({ x: greeting.x, y: greeting.y })
+      .style({
+        fontSize: 54,
+        fill: ink,
+        anchor: "middle",
+        box: { fill: [lime, solar, pink, sky][index] ?? lime, padding: { x: 20, y: 10 }, radius: 14 },
+      }).children(greeting.text))]),
   )
 }
 
@@ -615,25 +671,27 @@ const suspect = (at: number) => ({ x: mix(560, 1010, clamp(at / 240)), y: 560 - 
 const stageDoor = (h: Video.H, at: number): Video.Content => {
   const face = suspect(at)
   return h.group(
-    h.rect.paint({ x: 0, y: 0, width, height, fill: "#2A3033" }),
+    h.rect.geometry({ x: 0, y: 0, width, height }).style({ fill: "#2A3033" }),
     // Brick by brick, every other row half a brick along.
-    ...Array.from({ length: 15 }, (_, row) => Array.from({ length: 17 }, (_, column) => h.rect.paint({
-      x: column * 120 - (row % 2) * 60, y: row * 52, width: 112, height: 46, radius: 3,
-      fill: (row * 7 + column * 3) % 5 === 0 ? "#4E535A" : "#41464C",
-    }))).flat(),
-    h.rect.paint({ x: 0, y: 770, width, height: 310, fill: "#1C2023" }),
-    h.rect.paint({ x: 0, y: 766, width, height: 8, fill: "#5A6066" }),
-    h.ellipse.paint({
-      cx: 1430, cy: 200, rx: 340, ry: 260,
-      fill: { kind: "radial", center: { x: 1430, y: 200 }, radius: 340, radiusY: 260, stops: [{ offset: 0, color: "#FFF3C4", opacity: 0.45 }, { offset: 1, color: "#FFF3C4", opacity: 0 }] },
-    }),
-    h.rect.paint({ x: 1400, y: 176, width: 60, height: 26, radius: 8, fill: "#FFF6D8" }),
-    h.rect.paint({ x: 1280, y: 330, width: 300, height: 440, radius: 6, fill: "#23272C", stroke: { color: "#8C9399", width: 6 } }),
-    h.ellipse.paint({ cx: 1540, cy: 560, rx: 12, ry: 12, fill: "#C9CED2" }),
-    h.label.paint({ x: 1430, y: 290, fontSize: 40, fill: ink, family: mono, anchor: "middle", box: { fill: "#E8E3D3", padding: { x: 16, y: 6 }, radius: 6 } })
+    ...Array.from({ length: 15 }, (_, row) => Array.from({ length: 17 }, (_, column) => h.rect.geometry({ x: column * 120 - (row % 2) * 60, y: row * 52, width: 112, height: 46, radius: 3 })
+      .style({ fill: (row * 7 + column * 3) % 5 === 0 ? "#4E535A" : "#41464C" }))).flat(),
+    h.rect.geometry({ x: 0, y: 770, width, height: 310 }).style({ fill: "#1C2023" }),
+    h.rect.geometry({ x: 0, y: 766, width, height: 8 }).style({ fill: "#5A6066" }),
+    h.ellipse.geometry({ cx: 1430, cy: 200, rx: 340, ry: 260 })
+      .style({
+        fill: { kind: "radial", center: { x: 1430, y: 200 }, radius: 340, radiusY: 260, stops: [{ offset: 0, color: "#FFF3C4", opacity: 0.45 }, { offset: 1, color: "#FFF3C4", opacity: 0 }] },
+      }),
+    h.rect.geometry({ x: 1400, y: 176, width: 60, height: 26, radius: 8 }).style({ fill: "#FFF6D8" }),
+    h.rect.geometry({ x: 1280, y: 330, width: 300, height: 440, radius: 6 })
+      .style({ fill: "#23272C", stroke: { color: "#8C9399", width: 6 } }),
+    h.ellipse.geometry({ cx: 1540, cy: 560, rx: 12, ry: 12 }).style({ fill: "#C9CED2" }),
+    h.label.geometry({ x: 1430, y: 290 })
+      .style({ fontSize: 40, fill: ink, family: mono, anchor: "middle", box: { fill: "#E8E3D3", padding: { x: 16, y: 6 }, radius: 6 } })
       .children("STAGE DOOR"),
-    h.rect.paint({ x: 220, y: 610, width: 150, height: 170, radius: 10, fill: "#59606A", stroke: { color: "#2E3238", width: 5 } }),
-    h.rect.paint({ x: 206, y: 596, width: 178, height: 26, radius: 8, fill: "#6B737D", stroke: { color: "#2E3238", width: 5 } }),
+    h.rect.geometry({ x: 220, y: 610, width: 150, height: 170, radius: 10 })
+      .style({ fill: "#59606A", stroke: { color: "#2E3238", width: 5 } }),
+    h.rect.geometry({ x: 206, y: 596, width: 178, height: 26, radius: 8 })
+      .style({ fill: "#6B737D", stroke: { color: "#2E3238", width: 5 } }),
     browser(h, face.x, face.y, { scale: 0.55, legs: true, disguise: true, look: { x: 1, y: -0.2 } }),
   )
 }
@@ -671,7 +729,8 @@ const layers = (h: Video.H, at: number, cue: Moments): Video.Content => {
     : stage === 2 ? '.filters({ kind: "dither", palette: gameBoy })'
     : `h.group.transform({ scale: ${closest} }).children(layer)`
   const bracket = (x: number, y: number, dx: number, dy: number) =>
-    h.path.paint({ d: `M ${x} ${y + 60 * dy} L ${x} ${y} L ${x + 60 * dx} ${y}`, stroke: { color: white, width: 5, cap: "round" }, opacity: 0.8 })
+    h.path.geometry({ d: `M ${x} ${y + 60 * dy} L ${x} ${y} L ${x + 60 * dx} ${y}` })
+      .style({ stroke: { color: white, width: 5, cap: "round" }, opacity: 0.8 })
   return h.group(
     solid(h, "#000000"),
     h.group.translateBy({ x: (960 - pixel.x) * dive, y: (470 - pixel.y) * dive })
@@ -680,29 +739,35 @@ const layers = (h: Video.H, at: number, cue: Moments): Video.Content => {
     // What the camera shows over its picture, sharp.
     ...(stage < 3 ? [
       bracket(70, 70, 1, 1), bracket(1850, 70, -1, 1), bracket(70, 1010, 1, -1), bracket(1850, 1010, -1, -1),
-      h.label.paint({ x: 1830, y: 118, fontSize: 30, fill: white, family: mono, anchor: "end" }).children(
-        h.span.paint({ fill: Math.floor(at / 15) % 2 === 0 ? red : tint(red, 0) }).children("● "), "REC  CAM 03",
+      h.label.geometry({ x: 1830, y: 118 }).style({ fontSize: 30, fill: white, family: mono, anchor: "end" }).children(
+        h.span.style({ fill: Math.floor(at / 15) % 2 === 0 ? red : tint(red, 0) }).children("● "), "REC  CAM 03",
       ),
-      h.label.paint({ x: 1830, y: 940, fontSize: 30, fill: white, family: mono, anchor: "end" })
+      h.label.geometry({ x: 1830, y: 940 }).style({ fontSize: 30, fill: white, family: mono, anchor: "end" })
         .children(`2026-11-29 03:14:${String(7 + Math.floor(still / fps)).padStart(2, "0")}`),
     ] : []),
-    ...(stage === 0 && at >= first - 40 ? [h.rect.paint({
-      x: face.x - 150, y: face.y - 120, width: 300, height: 340, fill: tint(white, 0), stroke: { color: lime, width: 4, dash: [18, 12], dashOffset: -at * 2 },
-    })] : []),
-    ...(working ? [h.label.paint({
-      x: width / 2, y: 900, fontSize: 34, fill: ink, family: mono, anchor: "middle", box: { fill: lime, padding: { x: 20, y: 10 }, radius: 10 },
-    }).children(`ENHANCING ${"▮".repeat(1 + Math.floor(at / 2) % 6).padEnd(6, "▯")}`)] : []),
-    h.label.paint({
-      x: width / 2, y: 180, fontSize: 30, fill: white, family: mono, anchor: "middle", opacity: ease((at - 20) / 8),
-      box: { fill: "#1E1A33", stroke: { color: rule, width: 2 }, padding: { x: 18, y: 10 }, radius: 12 },
-    }).children(code),
-    h.label.paint({ x: 90, y: 940, fontSize: 30, fill: white, family: mono, box: { fill: tint(night, 0.75), padding: { x: 14, y: 8 }, radius: 8 } })
+    ...(stage === 0 && at >= first - 40 ? [h.rect.geometry({ x: face.x - 150, y: face.y - 120, width: 300, height: 340 })
+      .style({ fill: tint(white, 0), stroke: { color: lime, width: 4, dash: [18, 12], dashOffset: -at * 2 } })] : []),
+    ...(working ? [h.label.geometry({ x: width / 2, y: 900 })
+      .style({ fontSize: 34, fill: ink, family: mono, anchor: "middle", box: { fill: lime, padding: { x: 20, y: 10 }, radius: 10 } }).children(`ENHANCING ${"▮".repeat(1 + Math.floor(at / 2) % 6).padEnd(6, "▯")}`)] : []),
+    h.label.geometry({ x: width / 2, y: 180 })
+      .style({
+        fontSize: 30,
+        fill: white,
+        family: mono,
+        anchor: "middle",
+        opacity: ease((at - 20) / 8),
+        box: { fill: "#1E1A33", stroke: { color: rule, width: 2 }, padding: { x: 18, y: 10 }, radius: 12 },
+      }).children(code),
+    h.label.geometry({ x: 90, y: 940 })
+      .style({ fontSize: 30, fill: white, family: mono, box: { fill: tint(night, 0.75), padding: { x: 14, y: 8 }, radius: 8 } })
       .children(`ZOOM ${Math.round(zoom * closest ** dive * 100)}%`),
     // The pixel, 480 frame pixels across now: it has a face, and it has something to say.
     ...(awake ? [
-      ...(blink ? [-1, 1].map((side) => h.rect.paint({ x: 960 + side * 62 - 46, y: 414, width: 92, height: 12, radius: 6, fill: white }))
+      ...(blink ? [-1, 1].map((side) => h.rect.geometry({ x: 960 + side * 62 - 46, y: 414, width: 92, height: 12, radius: 6 })
+        .style({ fill: white }))
         : eyes(h, 960, 420, 50, { x: 0, y: 0.3 })),
-      h.ellipse.paint({ cx: 960, cy: 570, rx: 54, ry: talking ? 12 + 22 * Math.abs(Math.sin(at * 0.8)) : 7, fill: gameBoy[3], stroke: { color: ink, width: 5 } }),
+      h.ellipse.geometry({ cx: 960, cy: 570, rx: 54, ry: talking ? 12 + 22 * Math.abs(Math.sin(at * 0.8)) : 7 })
+        .style({ fill: gameBoy[3], stroke: { color: ink, width: 5 } }),
     ] : []),
   )
 }
@@ -821,49 +886,67 @@ const space = (h: Video.H, at: number, cue: Moments): Video.Content => {
   const tag = (point: Space.Vec3, text: string, shown: number, side: -1 | 1): ReadonlyArray<Video.Content> => {
     const spot = project(point)
     return spot === undefined || shown <= 0 ? [] : [h.group.opacity(shown).children(
-      h.path.paint({ d: `M ${spot.x} ${spot.y} L ${spot.x + side * 44} ${spot.y - 70}`, stroke: { color: white, width: 4 } }),
-      h.label.paint({
-        x: spot.x + side * 50, y: spot.y - 82, fontSize: 28, fill: ink, family: mono, anchor: side === 1 ? "start" : "end",
-        box: { fill: white, padding: { x: 14, y: 8 }, radius: 10 },
-      }).children(text),
+      h.path.geometry({ d: `M ${spot.x} ${spot.y} L ${spot.x + side * 44} ${spot.y - 70}` }).style({ stroke: { color: white, width: 4 } }),
+      h.label.geometry({ x: spot.x + side * 50, y: spot.y - 82 })
+        .style({
+          fontSize: 28,
+          fill: ink,
+          family: mono,
+          anchor: side === 1 ? "start" : "end",
+          box: { fill: white, padding: { x: 14, y: 8 }, radius: 10 },
+        }).children(text),
     )]
   }
   const first3d = letters[0]
-  const code = at < first ? "h.pixels.paint(Studio.paint({ camera, light, things }, box))"
+  const code = at < first ? "h.pixels.source(Studio.with({ camera, light, things })).geometry(box)"
     : whole ? `{ mesh: "o", scale: [1, 1, ${depth.toFixed(1)}] }`
     : "Space.project(camera, box, dot)"
   // A lens flare, as every logo had in 1998.
   const flare = whole ? puffed : 0
   return h.group(
-    h.pixels.paint(Sunburst.paint({
+    h.pixels.source(Sunburst.with({
       turn: at * 0.004 + 0.6 * puffed + 2.4 * swelling + (whole ? 0 : 0.03 * (at - popped)),
       heat: whole ? 0.45 * puffed + 0.55 * swelling : 1 - 0.7 * ease((at - popped) / 24),
-    }, { ...box, resolution: 0.5 })),
-    h.pixels.paint(Studio.paint({
+    }))
+      .geometry(box)
+      .style({ resolution: 0.5 }),
+    h.pixels.source(Studio.with({
       camera, light: { direction: [-0.45, 0.9, 1.4], ambient: 0.5 }, samples: 2,
       things: [stage, ...(whole ? standing : flying), ...confetti],
-    }, box)),
+    }))
+      .geometry(box),
     ...(flare > 0 ? [h.group.blend("screen").opacity(0.8 * flare).children(
-      ...[[0, 120, solar], [0.35, 40, pink], [0.62, 70, sky], [1.25, 30, lime], [1.6, 90, orange]].map(([along = 0, size = 0, color]) => h.ellipse.paint({
-        cx: mix(330, 960, Number(along)), cy: mix(150, 560, Number(along)), rx: Number(size), ry: Number(size),
-        fill: { kind: "radial", center: { x: mix(330, 960, Number(along)), y: mix(150, 560, Number(along)) }, radius: Number(size), stops: [{ offset: 0, color: String(color), opacity: 0.9 }, { offset: 1, color: String(color), opacity: 0 }] },
-      })),
+      ...[[0, 120, solar], [0.35, 40, pink], [0.62, 70, sky], [1.25, 30, lime], [1.6, 90, orange]].map(([along = 0, size = 0, color]) => h.ellipse.geometry({ cx: mix(330, 960, Number(along)), cy: mix(150, 560, Number(along)), rx: Number(size), ry: Number(size) })
+        .style({
+          fill: { kind: "radial", center: { x: mix(330, 960, Number(along)), y: mix(150, 560, Number(along)) }, radius: Number(size), stops: [{ offset: 0, color: String(color), opacity: 0.9 }, { offset: 1, color: String(color), opacity: 0 }] },
+        })),
     )] : []),
     ...(first3d === undefined ? [] : tag([first3d.x * logo, first3d.top * logo + 0.1, 0], `${letters.length} × .glb from Blender · ${triangles.toLocaleString("en")} triangles`,
       ease((at - 40) / 8) * (1 - ease((at - first + 4) / 6)), 1)),
     ...tag([0, 0.42, 0], "dot.glb · survived", ease((at - popped - 36) / 6), -1),
     ...(at >= popped && at < popped + 12 ? [burst(h, "POP!", 960, 470, back((at - popped) / 4) * (1 - easeIn((at - popped - 7) / 5)), 10)] : []),
     ...flash(h, at - popped),
-    h.label.paint({
-      x: width / 2, y: 180, fontSize: 30, fill: white, family: mono, anchor: "middle", opacity: ease((at - 20) / 8),
-      box: { fill: "#1E1A33", stroke: { color: rule, width: 2 }, padding: { x: 18, y: 10 }, radius: 12 },
-    }).children(code),
-    h.label.paint({
-      x: width / 2, y: 248, fontSize: 26, fill: lime, family: mono, anchor: "middle", opacity: ease((at - 30) / 8),
-      box: { fill: "#1E1A33", stroke: { color: rule, width: 2 }, padding: { x: 16, y: 8 }, radius: 10 },
-    }).children('Pixels.source("sunburst", { draw: (canvas, { turn, heat }) => … })'),
-    h.label.paint({ x: 90, y: 940, fontSize: 30, fill: white, family: mono, box: { fill: tint(night, 0.75), padding: { x: 14, y: 8 }, radius: 8 } })
-      .children("GPU: ", h.span.paint({ fill: red }).children("none")),
+    h.label.geometry({ x: width / 2, y: 180 })
+      .style({
+        fontSize: 30,
+        fill: white,
+        family: mono,
+        anchor: "middle",
+        opacity: ease((at - 20) / 8),
+        box: { fill: "#1E1A33", stroke: { color: rule, width: 2 }, padding: { x: 18, y: 10 }, radius: 12 },
+      }).children(code),
+    h.label.geometry({ x: width / 2, y: 248 })
+      .style({
+        fontSize: 26,
+        fill: lime,
+        family: mono,
+        anchor: "middle",
+        opacity: ease((at - 30) / 8),
+        box: { fill: "#1E1A33", stroke: { color: rule, width: 2 }, padding: { x: 16, y: 8 }, radius: 10 },
+      }).children('Pixels.source("sunburst", { draw: (canvas, { turn, heat }) => … })'),
+    h.label.geometry({ x: 90, y: 940 })
+      .style({ fontSize: 30, fill: white, family: mono, box: { fill: tint(night, 0.75), padding: { x: 14, y: 8 }, radius: 8 } })
+      .children("GPU: ", h.span.style({ fill: red }).children("none")),
   )
 }
 
@@ -885,54 +968,55 @@ const render = (h: Video.H, at: number, cue: Moments): Video.Content => {
   // A hand of cards, pivoting on a point under the MP4.
   const file = (label: string, x: number, y: number, rotation: number, fill: string) =>
     h.group.transform({ rotation, origin: { x: 1300, y: 900 } }).shadow({ x: 0, y: 12, blur: 16, color: "#000000", opacity: 0.35 }).children(
-      h.path.paint({ d: `M ${x} ${y} L ${x + 160} ${y} L ${x + 220} ${y + 60} L ${x + 220} ${y + 280} L ${x} ${y + 280} Z`, fill, stroke: { color: ink, width: 6 } }),
-      h.path.paint({ d: `M ${x + 160} ${y} L ${x + 160} ${y + 60} L ${x + 220} ${y + 60}`, stroke: { color: ink, width: 6 } }),
-      h.label.paint({ x: x + 110, y: y + 190, fontSize: 56, fill: ink, anchor: "middle" }).children(label),
+      h.path.geometry({ d: `M ${x} ${y} L ${x + 160} ${y} L ${x + 220} ${y + 60} L ${x + 220} ${y + 280} L ${x} ${y + 280} Z` })
+        .style({ fill, stroke: { color: ink, width: 6 } }),
+      h.path.geometry({ d: `M ${x + 160} ${y} L ${x + 160} ${y + 60} L ${x + 220} ${y + 60}` }).style({ stroke: { color: ink, width: 6 } }),
+      h.label.geometry({ x: x + 110, y: y + 190 }).style({ fontSize: 56, fill: ink, anchor: "middle" }).children(label),
     )
   return h.group(
     solid(h, paper),
-    h.rect.paint({ x: 0, y: 820, width, height: 260, fill: "#B97A4B" }),
-    ...Array.from({ length: 8 }, (_, index) => h.rect.paint({ x: 0, y: 840 + index * 30, width, height: 3, fill: "#8E5A35", opacity: 0.5 })),
-    ...[0, 1].map((side) => h.rect.paint({
-      x: side === 0 ? 0 : width - 170, y: 0, width: 170, height: 860,
-      fill: { kind: "linear", from: { x: 0, y: 0 }, to: { x: 40, y: 0 }, stops: [{ offset: 0, color: "#B0182B" }, { offset: 1, color: red }] },
-    })),
-    h.rect.paint({ x: 770, y: 0, width: 4, height: 110, fill: ink }),
-    h.rect.paint({ x: 1146, y: 0, width: 4, height: 110, fill: ink }),
+    h.rect.geometry({ x: 0, y: 820, width, height: 260 }).style({ fill: "#B97A4B" }),
+    ...Array.from({ length: 8 }, (_, index) => h.rect.geometry({ x: 0, y: 840 + index * 30, width, height: 3 })
+      .style({ fill: "#8E5A35", opacity: 0.5 })),
+    ...[0, 1].map((side) => h.rect.geometry({ x: side === 0 ? 0 : width - 170, y: 0, width: 170, height: 860 })
+      .style({
+        fill: { kind: "linear", from: { x: 0, y: 0 }, to: { x: 40, y: 0 }, stops: [{ offset: 0, color: "#B0182B" }, { offset: 1, color: red }] },
+      })),
+    h.rect.geometry({ x: 770, y: 0, width: 4, height: 110 }).style({ fill: ink }),
+    h.rect.geometry({ x: 1146, y: 0, width: 4, height: 110 }).style({ fill: ink }),
     h.group.transform({ rotation: 3 * Math.sin(at / 9), origin: { x: 960, y: 0 } }).children(
-      h.label.paint({
-        x: 960, y: 172, fontSize: 52, fill: ink, anchor: "middle",
-        box: { fill: "#FFFFFF", stroke: { color: red, width: 8 }, padding: { x: 30, y: 16 }, radius: 14 },
-      }).children("NO BROWSERS ALLOWED"),
+      h.label.geometry({ x: 960, y: 172 })
+        .style({
+          fontSize: 52,
+          fill: ink,
+          anchor: "middle",
+          box: { fill: "#FFFFFF", stroke: { color: red, width: 8 }, padding: { x: 30, y: 16 }, radius: 14 },
+        }).children("NO BROWSERS ALLOWED"),
     ),
     h.group.transform({ rotation: -18 * yank, origin: { x: browserX, y: 630 + bob } }).children(
       browser(h, browserX, 470 + bob, { legs: true, disguise: at < no + 8, frown: at >= no, look: { x: at < no ? -0.8 : -1, y: at >= no ? 0.6 : 0 } }),
     ),
     // The mustache and glasses, left in the air.
     ...(dropped > 0 && dropped < 40 ? [h.group.translateBy({ x: 1240 - 2600 * yank * 0.04, y: 470 + 0.9 * dropped * dropped }).transform({ rotation: dropped * 6, origin: { x: 0, y: 30 } }).children(
-      h.ellipse.paint({ cx: -33, cy: 0, rx: 36, ry: 36, fill: tint(white, 0), stroke: { color: ink, width: 7 } }),
-      h.ellipse.paint({ cx: 33, cy: 0, rx: 36, ry: 36, fill: tint(white, 0), stroke: { color: ink, width: 7 } }),
-      h.path.paint({ d: "M -70 52 Q -35 30 0 50 Q 35 30 70 52 Q 40 74 0 60 Q -40 74 -70 52 Z", fill: "#3B2414" }),
+      h.ellipse.geometry({ cx: -33, cy: 0, rx: 36, ry: 36 }).style({ fill: tint(white, 0), stroke: { color: ink, width: 7 } }),
+      h.ellipse.geometry({ cx: 33, cy: 0, rx: 36, ry: 36 }).style({ fill: tint(white, 0), stroke: { color: ink, width: 7 } }),
+      h.path.geometry({ d: "M -70 52 Q -35 30 0 50 Q 35 30 70 52 Q 40 74 0 60 Q -40 74 -70 52 Z" }).style({ fill: "#3B2414" }),
     )] : []),
-    ...(at >= no ? [h.path.paint({
+    ...(at >= no ? [h.path.geometry({
       d: `M ${hookTip - 2400} 530 L ${hookTip} 530 Q ${hookTip + 90} 530 ${hookTip + 90} 610 Q ${hookTip + 90} 690 ${hookTip + 10} 690`,
-      stroke: { color: "#6B3B1F", width: 26, cap: "round" },
-    })] : []),
+    })
+      .style({ stroke: { color: "#6B3B1F", width: 26, cap: "round" } })] : []),
     ...(at >= no + 52 ? [file("GIF", 1190, 330, 33 * fan, lilac), file("WebM", 1190, 330, 22 * fan, solar), file("MOV", 1190, 330, 11 * fan, lime)] : []),
     ...(at >= no + 14 ? [h.group.transform({ scale: fileIn, origin: { x: 1300, y: 470 } }).children(file("MP4", 1190, 330, 0, "#FFFFFF"))] : []),
     ...stream.filter(({ flight }) => flight > 0 && flight < 1).map(({ index, flight }) => {
       const x = mix(-160, 1300, flight)
       const y = mix(300 + (index % 5) * 90, 470, flight) - 180 * bump(flight)
       const size = mix(1, 0.4, flight)
-      return h.rect.paint({
-        x: x - 70 * size, y: y - 40 * size, width: 140 * size, height: 80 * size, radius: 10 * size,
-        fill: [lime, solar, orange, lilac, pink, sky, white, blue][index % 8] ?? lime, stroke: { color: ink, width: 4 },
-      })
+      return h.rect.geometry({ x: x - 70 * size, y: y - 40 * size, width: 140 * size, height: 80 * size, radius: 10 * size })
+        .style({ fill: [lime, solar, orange, lilac, pink, sky, white, blue][index % 8] ?? lime, stroke: { color: ink, width: 4 } })
     }),
-    ...(typed === "" ? [] : [h.label.paint({
-      x: 220, y: 700, fontSize: 32, fill: white, family: mono, lineHeight: 1.6,
-      box: { fill: ink, padding: { x: 26, y: 18 }, radius: 14 },
-    }).children(typed, ...(at >= no + 52 ? ["\n", h.span.paint({ fill: lime }).children(`✓ ${video.durationInFrames.toLocaleString("en")} frames · Skia · no browser`)] : []))]),
+    ...(typed === "" ? [] : [h.label.geometry({ x: 220, y: 700 })
+      .style({ fontSize: 32, fill: white, family: mono, lineHeight: 1.6, box: { fill: ink, padding: { x: 26, y: 18 }, radius: 14 } }).children(typed, ...(at >= no + 52 ? ["\n", h.span.style({ fill: lime }).children(`✓ ${video.durationInFrames.toLocaleString("en")} frames · Skia · no browser`)] : []))]),
   )
 }
 
@@ -946,30 +1030,28 @@ const home = { x: 1110, y: 220, size: 780 }
 
 /** The capybara, in the pose of one cut. */
 const capybara = (h: Video.H, cut: Cut, x: number, y: number, size = home.size, opacity = 1): Video.Content =>
-  h.group.opacity(opacity).children(h.image.paint({ asset: pose(cut), x, y, width: size, height: size }))
+  h.group.opacity(opacity).children(h.image.source(pose(cut)).geometry({ x, y, width: size, height: size }))
 
 /** What "corte" means this time: the definition and its number, in the dark where the director shines. */
 const card = (h: Video.H, index: number, age: number, neon = false): Video.Content => {
   // In a power cut, the words flicker on like a neon tube.
   const flicker = neon ? ([0, 1, 0, 1, 1, 0, 1][Math.floor(age / 2)] ?? 1) : 1
   return h.group(
-    h.rect.paint({
-      x: 0, y: 0, width, height,
-      fill: { kind: "radial", center: { x: 1500, y: 600 }, radius: 1300, radiusY: 900, stops: [
-        { offset: 0, color: neon ? "#17121F" : "#2C1B45" }, { offset: 1, color: neon ? "#000000" : night },
-      ] },
-    }),
+    h.rect.geometry({ x: 0, y: 0, width, height })
+      .style({
+        fill: { kind: "radial", center: { x: 1500, y: 600 }, radius: 1300, radiusY: 900, stops: [
+          { offset: 0, color: neon ? "#17121F" : "#2C1B45" }, { offset: 1, color: neon ? "#000000" : night },
+        ] },
+      }),
     h.group.transform({ scale: mix(1.06, 1, ease(age / 8)), origin: { x: 600, y: 540 } }).opacity(flicker).children(
-      h.label.paint({ x: 150, y: 290, fontSize: 36, fill: lime, family: mono, letterSpacing: 4, opacity: 0.9 })
+      h.label.geometry({ x: 150, y: 290 }).style({ fontSize: 36, fill: lime, family: mono, letterSpacing: 4, opacity: 0.9 })
         .children("CORTE  /ˈkor.te/  n."),
-      h.label.paint({ x: 150, y: 520, fontSize: 210, fill: red }).children(`${index + 1}.`),
-      h.label.paint({ x: 150, y: 660, fontSize: 104, fill: white, maxWidth: 860, lineHeight: 1.05 }).children(segments[index]?.definition ?? ""),
+      h.label.geometry({ x: 150, y: 520 }).style({ fontSize: 210, fill: red }).children(`${index + 1}.`),
+      h.label.geometry({ x: 150, y: 660 }).style({ fontSize: 104, fill: white, maxWidth: 860, lineHeight: 1.05 }).children(segments[index]?.definition ?? ""),
       ...Array.from({ length: segments.length }, (_, dot) => {
         const size = dot === index ? 16 * back(age / 6) : 16
-        return h.ellipse.paint({
-          cx: 166 + dot * 56, cy: 930, rx: size, ry: size,
-          fill: dot <= index ? red : tint(white, 0), stroke: { color: dot <= index ? red : muted, width: 4 },
-        })
+        return h.ellipse.geometry({ cx: 166 + dot * 56, cy: 930, rx: size, ry: size })
+          .style({ fill: dot <= index ? red : tint(white, 0), stroke: { color: dot <= index ? red : muted, width: 4 } })
       }),
     ),
   )
@@ -980,7 +1062,7 @@ const frozen = (h: Video.H, picture: Video.Content, amount: number): Video.Conte
   h.group.grayscale(amount).brightness(1 - 0.25 * amount).children(picture)
 
 const flash = (h: Video.H, age: number): ReadonlyArray<Video.Content> =>
-  age >= 0 && age < 4 ? [h.rect.paint({ x: 0, y: 0, width, height, fill: "#FFFFFF", opacity: 0.6 * (1 - age / 4) })] : []
+  age >= 0 && age < 4 ? [h.rect.geometry({ x: 0, y: 0, width, height }).style({ fill: "#FFFFFF", opacity: 0.6 * (1 - age / 4) })] : []
 
 /** A comic-book burst: a jagged star with a word in it. */
 const burst = (h: Video.H, text: string, x: number, y: number, scale: number, rotation: number): Video.Content => {
@@ -990,9 +1072,10 @@ const burst = (h: Video.H, text: string, x: number, y: number, scale: number, ro
     return `${x + Math.cos(angle) * 390 * reach} ${y + Math.sin(angle) * 230 * reach}`
   })
   return h.group.transform({ scale, rotation, origin: { x, y } }).shadow({ x: 0, y: 14, blur: 16, color: "#000000", opacity: 0.5 }).children(
-    h.path.paint({ d: `M ${points.join(" L ")} Z`, fill: red, stroke: { color: ink, width: 10 } }),
+    h.path.geometry({ d: `M ${points.join(" L ")} Z` }).style({ fill: red, stroke: { color: ink, width: 10 } }),
     // As big as fits inside the points: a long word gets smaller letters.
-    h.label.paint({ x, y: y + 0.34 * Math.min(190, 860 / text.length), fontSize: Math.min(190, 860 / text.length), fill: white, anchor: "middle" }).children(text),
+    h.label.geometry({ x, y: y + 0.34 * Math.min(190, 860 / text.length) })
+      .style({ fontSize: Math.min(190, 860 / text.length), fill: white, anchor: "middle" }).children(text),
   )
 }
 
@@ -1026,9 +1109,9 @@ const snip: CutDrawing = (h, age, picture, index) => {
     half(true),
     half(false),
     ...(age < 20 ? [
-      h.path.paint({ d: `M ${Math.max(0, tip)} 540 L 1920 540`, stroke: { color: "#FFFFFF", width: 10 } }),
-      h.path.paint({ d: `M ${Math.max(0, tip)} 540 L 1920 540`, stroke: { color: ink, width: 5, dash: [28, 18] } }),
-      h.rect.paint({ x: 0, y: 537, width: Math.max(0, tip), height: 6, fill: red }),
+      h.path.geometry({ d: `M ${Math.max(0, tip)} 540 L 1920 540` }).style({ stroke: { color: "#FFFFFF", width: 10 } }),
+      h.path.geometry({ d: `M ${Math.max(0, tip)} 540 L 1920 540` }).style({ stroke: { color: ink, width: 5, dash: [28, 18] } }),
+      h.rect.geometry({ x: 0, y: 537, width: Math.max(0, tip), height: 6 }).style({ fill: red }),
       // In the picture, the blades' tips are at 96% across and 40% down.
       capybara(h, "snip", tip - 0.96 * size, 540 - 0.4 * size - hop, size),
     ] : []),
@@ -1039,9 +1122,9 @@ const snip: CutDrawing = (h, age, picture, index) => {
 // 3. ⌘X: he comes up at the keyboard and cuts the lot to the clipboard.
 const keycap = (h: Video.H, x: number, label: string, pressed: boolean, shown: number): Video.Content =>
   h.group.opacity(shown).translateBy({ x, y: pressed ? 412 : 400 }).children(
-    h.rect.paint({ x: 0, y: pressed ? 4 : 16, width: 200, height: 200, radius: 32, fill: "#BDB6A6" }),
-    h.rect.paint({ x: 0, y: 0, width: 200, height: 200, radius: 32, fill: "#FFFFFF", stroke: { color: ink, width: 5 } }),
-    h.label.paint({ x: 100, y: 138, fontSize: 110, fill: ink, anchor: "middle" }).children(label),
+    h.rect.geometry({ x: 0, y: pressed ? 4 : 16, width: 200, height: 200, radius: 32 }).style({ fill: "#BDB6A6" }),
+    h.rect.geometry({ x: 0, y: 0, width: 200, height: 200, radius: 32 }).style({ fill: "#FFFFFF", stroke: { color: ink, width: 5 } }),
+    h.label.geometry({ x: 100, y: 138 }).style({ fontSize: 110, fill: ink, anchor: "middle" }).children(label),
   )
 
 const clipboard: CutDrawing = (h, age, picture, index) => {
@@ -1053,13 +1136,14 @@ const clipboard: CutDrawing = (h, age, picture, index) => {
     age >= cardAt(index) ? card(h, index, age - cardAt(index)) : solid(h, night),
     ...(gone < 1 ? [h.group.transform({ scale: 1 - gone, origin: { x: 1800, y: 110 } }).opacity(1 - gone * 0.5).children(
       picture,
-      h.rect.paint({ x: 0, y: 0, width: width * selected, height: height * Math.min(1, selected * 1.4), fill: tint(blue, 0.38) }),
+      h.rect.geometry({ x: 0, y: 0, width: width * selected, height: height * Math.min(1, selected * 1.4) })
+        .style({ fill: tint(blue, 0.38) }),
     )] : []),
     ...(age >= 8 && age < 22 ? [keycap(h, 420, "⌘", age >= 10, ease((age - 8) / 3)), keycap(h, 690, "X", age >= 14, ease((age - 11) / 3))] : []),
     ...(age >= 12 && age < cardAt(index) + 4 ? [h.group.transform({ scale: board + 0.15 * bump((age - 20) / 4), origin: { x: 1800, y: 110 } }).children(
-      h.rect.paint({ x: 1740, y: 40, width: 120, height: 150, radius: 14, fill: "#B97A4B", stroke: { color: ink, width: 5 } }),
-      h.rect.paint({ x: 1756, y: 70, width: 88, height: 104, radius: 6, fill: "#FFFFFF" }),
-      h.rect.paint({ x: 1772, y: 26, width: 56, height: 30, radius: 8, fill: muted, stroke: { color: ink, width: 4 } }),
+      h.rect.geometry({ x: 1740, y: 40, width: 120, height: 150, radius: 14 }).style({ fill: "#B97A4B", stroke: { color: ink, width: 5 } }),
+      h.rect.geometry({ x: 1756, y: 70, width: 88, height: 104, radius: 6 }).style({ fill: "#FFFFFF" }),
+      h.rect.geometry({ x: 1772, y: 26, width: 56, height: 30, radius: 8 }).style({ fill: muted, stroke: { color: ink, width: 4 } }),
     )] : []),
     capybara(h, "clipboard", home.x, home.y + 900 * (1 - spring(age, 2, 12)) + slam),
   )
@@ -1086,10 +1170,8 @@ const slash: CutDrawing = (h, age, picture, index) => {
         h.group.clip({ d: `M ${from.x} ${from.y} L ${to.x} ${to.y} L -100 -100 Z` }).children(picture),
       ),
     ...(age < 9 ? [h.group.blend("screen").opacity(1 - clamp((age - 4) / 5)).shadow({ x: 0, y: 0, blur: 18, color: "#FFFFFF", opacity: 0.9 }).children(
-      h.path.paint({
-        d: `M ${from.x} ${from.y} L ${mix(from.x, to.x, drawn)} ${mix(from.y, to.y, drawn)}`,
-        stroke: { color: "#FFFFFF", width: 14, cap: "round" },
-      }),
+      h.path.geometry({ d: `M ${from.x} ${from.y} L ${mix(from.x, to.x, drawn)} ${mix(from.y, to.y, drawn)}` })
+        .style({ stroke: { color: "#FFFFFF", width: 14, cap: "round" } }),
     )] : []),
     // Too fast to see: two ghosts trail him across.
     ...(age < 4 ? [0.3, 0.15].map((opacity, ghost) => capybara(h, "slash", x - 300 * (ghost + 1), home.y, home.size, opacity)) : []),
@@ -1104,7 +1186,7 @@ const blackout: CutDrawing = (h, age, picture, index) => {
     return h.group(card(h, index, age - cardAt(index), true), capybara(h, "blackout", home.x, home.y, home.size, lit))
   }
   const darkness = [0, 0.92, 0, 0, 0.75, 0, 0.96, 0.4, 0, 0.97, 0.2, 0.95, 0.98, 1][age] ?? 1
-  return h.group(frozen(h, picture, age / 12), h.rect.paint({ x: 0, y: 0, width, height, fill: "#000000", opacity: darkness }))
+  return h.group(frozen(h, picture, age / 12), h.rect.geometry({ x: 0, y: 0, width, height }).style({ fill: "#000000", opacity: darkness }))
 }
 
 // 6. A cut of beef: the asador comes in, and every chop of his cleaver marks a third of the cuts.
@@ -1134,12 +1216,10 @@ const butcher: CutDrawing = (h, age, picture, index) => {
     }),
     // Each chop marks two of the six cuts.
     ...(age < 18 ? regions.slice(0, swung * 2).flatMap((region, piece) => [
-      h.path.paint({ d: region.d, stroke: { color: "#FFFFFF", width: 6, dash: [22, 14] } }),
+      h.path.geometry({ d: region.d }).style({ stroke: { color: "#FFFFFF", width: 6, dash: [22, 14] } }),
       h.group.transform({ scale: back((age - (chops[Math.floor(piece / 2)] ?? 0)) / 5), origin: region.at }).children(
-        h.label.paint({
-          x: region.at.x, y: region.at.y, fontSize: 30, fill: white, family: mono, anchor: "middle",
-          box: { fill: ink, padding: { x: 14, y: 8 }, radius: 10 },
-        }).children(region.name),
+        h.label.geometry({ x: region.at.x, y: region.at.y })
+          .style({ fontSize: 30, fill: white, family: mono, anchor: "middle", box: { fill: ink, padding: { x: 14, y: 8 }, radius: 10 } }).children(region.name),
       ),
     ]) : []),
     capybara(h, "butcher", home.x + 800 * (1 - back(age / 6)), home.y + (chopping ? 28 : 0)),
@@ -1156,15 +1236,23 @@ const price: CutDrawing = (h, age, picture, index) => {
   return h.group(
     age >= cardAt(index) ? card(h, index, age - cardAt(index)) : frozen(h, picture, 0.6),
     ...(age < cardAt(index) ? [h.group.translateBy({ x: -300, y: mix(-700, 0, drop) }).transform({ rotation: swing, origin: { x: 960, y: -40 } }).children(
-      h.rect.paint({ x: 957, y: -40, width: 6, height: 380, fill: ink }),
+      h.rect.geometry({ x: 957, y: -40, width: 6, height: 380 }).style({ fill: ink }),
       h.group.shadow({ x: 0, y: 16, blur: 18, color: "#000000", opacity: 0.4 }).children(
-        h.path.paint({ d: "M 700 400 L 1220 400 L 1300 540 L 1220 680 L 700 680 Z", fill: "#FFFFFF", stroke: { color: ink, width: 8 } }),
+        h.path.geometry({ d: "M 700 400 L 1220 400 L 1300 540 L 1220 680 L 700 680 Z" })
+          .style({ fill: "#FFFFFF", stroke: { color: ink, width: 8 } }),
       ),
-      h.ellipse.paint({ cx: 1210, cy: 540, rx: 18, ry: 18, fill: tint(white, 0), stroke: { color: ink, width: 6 } }),
-      h.label.paint({ x: 940, y: 590, fontSize: 140, fill: ink, anchor: "middle" }).children("$99.99"),
-      ...(struck > 0 ? [h.path.paint({ d: `M 700 600 L ${mix(700, 1190, struck)} ${mix(600, 470, struck)}`, stroke: { color: red, width: 20, cap: "round" } })] : []),
+      h.ellipse.geometry({ cx: 1210, cy: 540, rx: 18, ry: 18 }).style({ fill: tint(white, 0), stroke: { color: ink, width: 6 } }),
+      h.label.geometry({ x: 940, y: 590 }).style({ fontSize: 140, fill: ink, anchor: "middle" }).children("$99.99"),
+      ...(struck > 0 ? [h.path.geometry({ d: `M 700 600 L ${mix(700, 1190, struck)} ${mix(600, 470, struck)}` })
+        .style({ stroke: { color: red, width: 20, cap: "round" } })] : []),
       ...(tagged > 0 ? [h.group.transform({ scale: tagged, rotation: -10, origin: { x: 1000, y: 700 } }).children(
-        h.label.paint({ x: 1000, y: 760, fontSize: 96, fill: ink, anchor: "middle", box: { fill: lime, stroke: { color: ink, width: 6 }, padding: { x: 26, y: 4 }, radius: 16 } })
+        h.label.geometry({ x: 1000, y: 760 })
+          .style({
+            fontSize: 96,
+            fill: ink,
+            anchor: "middle",
+            box: { fill: lime, stroke: { color: ink, width: 6 }, padding: { x: 26, y: 4 }, radius: 16 },
+          })
           .children("$0 · MIT"),
       )] : []),
     )] : []),
@@ -1177,23 +1265,29 @@ const stamp = (h: Video.H, text: string, x: number, age: number): Video.Content 
   const slam = 1 + 1.6 * (1 - easeIn(age / 6))
   return h.group.translateBy({ x, y: 500 }).transform({ rotation: -8, scale: slam })
     .shadow({ x: 0, y: 10, blur: 12, color: "#000000", opacity: 0.5 }).opacity(clamp(age / 2)).children(
-      h.label.paint({
-        x: 0, y: 60, fontSize: 150, fill: red, anchor: "middle", letterSpacing: 4,
-        box: { fill: tint(red, 0.16), stroke: { color: red, width: 12 }, padding: { x: 40, y: 14 }, radius: 22 },
-      }).children(text),
+      h.label.geometry({ x: 0, y: 60 })
+        .style({
+          fontSize: 150,
+          fill: red,
+          anchor: "middle",
+          letterSpacing: 4,
+          box: { fill: tint(red, 0.16), stroke: { color: red, width: 12 }, padding: { x: 40, y: 14 }, radius: 22 },
+        }).children(text),
     )
 }
 
 /** A court's seal, its name around the rim: text along a curve, above and below. */
 const seal = (h: Video.H, x: number, y: number, age: number): Video.Content =>
   h.group.translateBy({ x, y }).transform({ rotation: -14, scale: 1 + 1.4 * (1 - easeIn(age / 5)) }).opacity(clamp(age / 2)).children(
-    h.ellipse.paint({ cx: 0, cy: 0, rx: 170, ry: 170, fill: tint(red, 0.12), stroke: { color: red, width: 10 } }),
-    h.ellipse.paint({ cx: 0, cy: 0, rx: 110, ry: 110, fill: tint(red, 0), stroke: { color: red, width: 5 } }),
-    h.label.paint({ x: 0, y: 0, fontSize: 30, fill: red, family: mono, anchor: "middle", letterSpacing: 3, path: { d: "M -126 0 A 126 126 0 0 1 126 0", offset: 0.5 } })
+    h.ellipse.geometry({ cx: 0, cy: 0, rx: 170, ry: 170 }).style({ fill: tint(red, 0.12), stroke: { color: red, width: 10 } }),
+    h.ellipse.geometry({ cx: 0, cy: 0, rx: 110, ry: 110 }).style({ fill: tint(red, 0), stroke: { color: red, width: 5 } }),
+    h.label.geometry({ x: 0, y: 0, path: { d: "M -126 0 A 126 126 0 0 1 126 0", offset: 0.5 } })
+      .style({ fontSize: 30, fill: red, family: mono, anchor: "middle", letterSpacing: 3 })
       .children("SUPREMA CORTE"),
-    h.label.paint({ x: 0, y: 0, fontSize: 30, fill: red, family: mono, anchor: "middle", letterSpacing: 3, path: { d: "M -150 0 A 150 150 0 0 0 150 0", offset: 0.5 } })
+    h.label.geometry({ x: 0, y: 0, path: { d: "M -150 0 A 150 150 0 0 0 150 0", offset: 0.5 } })
+      .style({ fontSize: 30, fill: red, family: mono, anchor: "middle", letterSpacing: 3 })
       .children("· ORDER · ORDER ·"),
-    h.label.paint({ x: 0, y: 44, fontSize: 120, fill: red, anchor: "middle" }).children("§"),
+    h.label.geometry({ x: 0, y: 44 }).style({ fontSize: 120, fill: red, anchor: "middle" }).children("§"),
   )
 
 // 8. A court of law: the judge calls for order, twice, and the second time the picture goes off
@@ -1211,8 +1305,9 @@ const court: CutDrawing = (h, age, picture, index) => {
     ...(age < second + 10 ? [h.group
       .translateBy({ x: 22 * knock * Animation.noise(age * 1.9, 11), y: 22 * knock * Animation.noise(age * 1.9, 12) })
       .transform({ scaleX: mix(1 + 0.05 * hit(first), 0.004, squeeze), scaleY: mix(1 - 0.12 * hit(first), 0.006, fold), origin: { x: 960, y: 540 } })
-      .children(frozen(h, picture, ease(age / 6)), h.rect.paint({ x: 0, y: 0, width, height, fill: "#FFFFFF", opacity: 0.9 * fold }))] : []),
-    ...(age >= second + 10 && dot > 0 ? [h.ellipse.paint({ cx: 960, cy: 540, rx: 9 * dot, ry: 9 * dot, fill: "#FFFFFF" })] : []),
+      .children(frozen(h, picture, ease(age / 6)), h.rect.geometry({ x: 0, y: 0, width, height })
+        .style({ fill: "#FFFFFF", opacity: 0.9 * fold }))] : []),
+    ...(age >= second + 10 && dot > 0 ? [h.ellipse.geometry({ cx: 960, cy: 540, rx: 9 * dot, ry: 9 * dot }).style({ fill: "#FFFFFF" })] : []),
     ...(age >= first && age < second + 2 ? [burst(h, "ORDER!", 620, 470, 0.85 * back((age - first) / 6), -8)] : []),
     capybara(h, "court", home.x, home.y + 900 * (1 - spring(age, 0, 12)) + 26 * knock),
   )
@@ -1229,10 +1324,11 @@ const tango: CutDrawing = (h, age, picture, index) => {
       h.group.transform({ rotation: -5 * ease(age / 10) - 13 * dip, scale: 1 - 0.05 * ease(age / 10) - 0.12 * dip, origin: { x: 140, y: 1020 } })
         .children(frozen(h, picture, ease(age / 6))),
       // The dip lands in the dark, under one light.
-      h.rect.paint({
-        x: 0, y: 0, width, height, opacity: clamp((age - 10) / 2),
-        fill: { kind: "radial", center: { x: 1150, y: 520 }, radius: 1150, radiusY: 820, stops: [{ offset: 0.4, color: "#000000", opacity: 0 }, { offset: 1, color: "#000000", opacity: 0.88 }] },
-      }),
+      h.rect.geometry({ x: 0, y: 0, width, height })
+        .style({
+          opacity: clamp((age - 10) / 2),
+          fill: { kind: "radial", center: { x: 1150, y: 520 }, radius: 1150, radiusY: 820, stops: [{ offset: 0.4, color: "#000000", opacity: 0 }, { offset: 1, color: "#000000", opacity: 0.88 }] },
+        }),
     ] : []),
     // He leads with his right arm, toward the picture.
     h.group.transform({ scaleX: -1, origin: { x: x + home.size / 2, y: 0 } }).children(capybara(h, "tango", x, home.y)),
@@ -1273,15 +1369,15 @@ const typing = (h: Video.H, at: number): Video.Content => {
   const value = hot ? "Infinity".slice(0, Math.max(1, Math.ceil((at - storm.typed + 1) / 3))) : "8"
   const keystroke = hot && at < storm.typed + 24 && (at - storm.typed) % 3 === 0
   return h.group(
-    h.rect.paint({
-      x: 0, y: 0, width, height,
-      fill: { kind: "radial", center: { x: 1500, y: 600 }, radius: 1300, radiusY: 900, stops: [{ offset: 0, color: "#2C1B45" }, { offset: 1, color: night }] },
-    }),
-    h.label.paint({ x: 150, y: 330, fontSize: 40, fill: muted, family: mono }).children("// every-cut.ts"),
-    h.label.paint({ x: 150, y: 500, fontSize: 150, fill: white, family: mono }).children(
-      h.span.paint({ fill: lilac }).children("cuts"), ": ",
-      h.span.paint({ fill: hot ? orange : solar }).children(value),
-      ...(Math.floor(at / 6) % 2 === 0 ? [h.span.paint({ fill: lime }).children("▌")] : []),
+    h.rect.geometry({ x: 0, y: 0, width, height })
+      .style({
+        fill: { kind: "radial", center: { x: 1500, y: 600 }, radius: 1300, radiusY: 900, stops: [{ offset: 0, color: "#2C1B45" }, { offset: 1, color: night }] },
+      }),
+    h.label.geometry({ x: 150, y: 330 }).style({ fontSize: 40, fill: muted, family: mono }).children("// every-cut.ts"),
+    h.label.geometry({ x: 150, y: 500 }).style({ fontSize: 150, fill: white, family: mono }).children(
+      h.span.style({ fill: lilac }).children("cuts"), ": ",
+      h.span.style({ fill: hot ? orange : solar }).children(value),
+      ...(Math.floor(at / 6) % 2 === 0 ? [h.span.style({ fill: lime }).children("▌")] : []),
     ),
     capybara(h, "clipboard", home.x, home.y + (keystroke ? 22 : 0)),
   )
@@ -1308,14 +1404,15 @@ const stormTiles = (h: Video.H, grid: number, cut: number): Video.Content => {
     const [x, y] = [column * tileWidth, row * tileHeight]
     const size = tileHeight * 1.1
     return h.group.clip({ x, y, width: tileWidth, height: tileHeight }).children(
-      h.rect.paint({ x, y, width: tileWidth, height: tileHeight, fill: stormColors[Math.floor(dice(cut, tile, 6) * stormColors.length)] ?? red }),
+      h.rect.geometry({ x, y, width: tileWidth, height: tileHeight })
+        .style({ fill: stormColors[Math.floor(dice(cut, tile, 6) * stormColors.length)] ?? red }),
       h.group.transform({ rotation: (dice(cut, tile, 7) - 0.5) * 40, origin: { x: x + tileWidth / 2, y: y + tileHeight / 2 } }).children(
         capybara(h, poses[Math.floor(dice(cut, tile, 8) * poses.length)] ?? "take", x + tileWidth / 2 - size / 2, y - size * 0.02, size),
       ),
     )
   }), ...Array.from({ length: grid - 1 }, (_, line) => h.group(
-    h.rect.paint({ x: (line + 1) * tileWidth - 2, y: 0, width: 4, height, fill: "#FFFFFF" }),
-    h.rect.paint({ x: 0, y: (line + 1) * tileHeight - 2, width, height: 4, fill: "#FFFFFF" }),
+    h.rect.geometry({ x: (line + 1) * tileWidth - 2, y: 0, width: 4, height }).style({ fill: "#FFFFFF" }),
+    h.rect.geometry({ x: 0, y: (line + 1) * tileHeight - 2, width, height: 4 }).style({ fill: "#FFFFFF" }),
   )))
 }
 
@@ -1334,16 +1431,17 @@ const cutStorm = (h: Video.H, at: number): Video.Content => {
       grid === 1 ? stormShot(h, cut) : stormTiles(h, grid, cut),
     ),
     ...(flicker > 0 ? [
-      mark === 0 ? h.group.blend("screen").opacity(flicker).children(h.path.paint({
-        d: `M ${-100} ${1180 - dice(cut, 10) * 400} L 2020 ${dice(cut, 11) * 400 - 100}`, stroke: { color: "#FFFFFF", width: 16, cap: "round" },
-      }))
-      : mark === 1 ? h.rect.paint({ x: 0, y: 0, width, height, fill: tint(red, 0.45 * flicker) })
-      : mark === 2 ? h.rect.paint({ x: 0, y: 0, width, height, fill: tint(blue, 0.4 * flicker) })
-      : h.path.paint({ d: `M 0 ${200 + dice(cut, 12) * 680} L 1920 ${200 + dice(cut, 12) * 680}`, stroke: { color: "#FFFFFF", width: 6, dash: [28, 18] }, opacity: flicker }),
+      mark === 0 ? h.group.blend("screen").opacity(flicker).children(h.path.geometry({ d: `M ${-100} ${1180 - dice(cut, 10) * 400} L 2020 ${dice(cut, 11) * 400 - 100}` })
+        .style({ stroke: { color: "#FFFFFF", width: 16, cap: "round" } }))
+      : mark === 1 ? h.rect.geometry({ x: 0, y: 0, width, height }).style({ fill: tint(red, 0.45 * flicker) })
+      : mark === 2 ? h.rect.geometry({ x: 0, y: 0, width, height }).style({ fill: tint(blue, 0.4 * flicker) })
+      : h.path.geometry({ d: `M 0 ${200 + dice(cut, 12) * 680} L 1920 ${200 + dice(cut, 12) * 680}` })
+        .style({ stroke: { color: "#FFFFFF", width: 6, dash: [28, 18] }, opacity: flicker }),
     ] : []),
     h.group.translateBy({ x: Math.sin(at * 5.1) * 4 * progress, y: 0 }).children(
-      h.label.paint({ x: 70, y: 150, fontSize: 104, fill: white, box: { fill: tint(night, 0.85), padding: { x: 26, y: 12 }, radius: 18 } }).children(
-        h.span.paint({ fontSize: 34, fill: lime, family: mono }).children("CUTS  "),
+      h.label.geometry({ x: 70, y: 150 })
+        .style({ fontSize: 104, fill: white, box: { fill: tint(night, 0.85), padding: { x: 26, y: 12 }, radius: 18 } }).children(
+        h.span.style({ fontSize: 34, fill: lime, family: mono }).children("CUTS  "),
         counted(progress),
       ),
     ),
@@ -1353,9 +1451,8 @@ const cutStorm = (h: Video.H, at: number): Video.Content => {
 /** The storm: `cuts: Infinity` typed in, the film obeying, one cut that outgrows the frame, then nothing. */
 export const stormPicture = (h: Video.H, at: number): Video.Content => {
   if (at >= storm.black) {
-    return h.group(solid(h, "#000000"), ...(at >= storm.black + 12 ? [h.label.paint({
-      x: width / 2, y: 570, fontSize: 90, fill: red, anchor: "middle", opacity: ease((at - storm.black - 12) / 6),
-    }).children("∞")] : []))
+    return h.group(solid(h, "#000000"), ...(at >= storm.black + 12 ? [h.label.geometry({ x: width / 2, y: 570 })
+      .style({ fontSize: 90, fill: red, anchor: "middle", opacity: ease((at - storm.black - 12) / 6) }).children("∞")] : []))
   }
   if (at < storm.infinity) return typing(h, at)
   const frenzy = cutStorm(h, Math.min(at, storm.burst))
@@ -1376,30 +1473,31 @@ export const introPicture = (h: Video.H, frame: number): Video.Content => {
     const rise = ease((frame - 96) / 12)
     const arm = frame < intro.clap ? -28 * (1 - easeIn((frame - intro.clap + 4) / 4)) : 0
     const stripes = (y: number) => h.group.clip({ x: 0, y, width: 760, height: 60 }).children(
-      h.rect.paint({ x: 0, y, width: 760, height: 60, fill: white }),
-      ...Array.from({ length: 11 }, (_, stripe) => h.path.paint({
-        d: `M ${stripe * 80 - 60} ${y} L ${stripe * 80 - 20} ${y} L ${stripe * 80 + 20} ${y + 60} L ${stripe * 80 - 20} ${y + 60} Z`, fill: ink,
-      })),
+      h.rect.geometry({ x: 0, y, width: 760, height: 60 }).style({ fill: white }),
+      ...Array.from({ length: 11 }, (_, stripe) => h.path.geometry({
+        d: `M ${stripe * 80 - 60} ${y} L ${stripe * 80 - 20} ${y} L ${stripe * 80 + 20} ${y + 60} L ${stripe * 80 - 20} ${y + 60} Z`,
+      })
+        .style({ fill: ink })),
     )
     return h.group(
-      h.rect.paint({
-        x: 0, y: 0, width, height,
-        fill: { kind: "radial", center: { x: 1500, y: 600 }, radius: 1300, radiusY: 900, stops: [{ offset: 0, color: "#2C1B45" }, { offset: 1, color: night }] },
-      }),
+      h.rect.geometry({ x: 0, y: 0, width, height })
+        .style({
+          fill: { kind: "radial", center: { x: 1500, y: 600 }, radius: 1300, radiusY: 900, stops: [{ offset: 0, color: "#2C1B45" }, { offset: 1, color: night }] },
+        }),
       h.group.transform({ scale: mix(1.15, 1, back((frame - 4) / 10)), origin: { x: 160, y: 470 } }).opacity(ease((frame - 4) / 6)).children(
-        h.label.paint({ x: 160, y: 470, fontSize: 280, fill: white }).children("corte", h.span.paint({ fill: red }).children(".")),
+        h.label.geometry({ x: 160, y: 470 }).style({ fontSize: 280, fill: white }).children("corte", h.span.style({ fill: red }).children(".")),
       ),
-      h.label.paint({ x: 172, y: 572, fontSize: 44, fill: muted, family: mono, opacity: ease((frame - 14) / 8) })
+      h.label.geometry({ x: 172, y: 572 }).style({ fontSize: 44, fill: muted, family: mono, opacity: ease((frame - 14) / 8) })
         .children("/ˈkor.te/  ·  noun  ·  Spanish"),
-      h.label.paint({ x: 168, y: 730, fontSize: 110, fill: white }).children(definition),
+      h.label.geometry({ x: 168, y: 730 }).style({ fontSize: 110, fill: white }).children(definition),
       capybara(h, "take", home.x + 1000 * (1 - back((frame - 66) / 10)), home.y),
       ...(frame >= 96 ? [h.group.translateBy({ x: 200, y: mix(1200, 600, rise) }).shadow({ x: 0, y: 20, blur: 20, color: "#000000", opacity: 0.5 }).children(
         stripes(-62),
         h.group.transform({ rotation: arm, origin: { x: 0, y: -64 } }).children(stripes(-126)),
-        h.rect.paint({ x: 0, y: 0, width: 760, height: 360, radius: 10, fill: "#1A1826" }),
-        h.label.paint({ x: 30, y: 110, fontSize: 84, fill: white }).children("every cut", h.span.paint({ fill: lime }).children(".")),
-        h.label.paint({ x: 30, y: 230, fontSize: 44, fill: muted, family: mono }).children("FEATURE REEL  ·  TAKE 1"),
-        h.label.paint({ x: 30, y: 320, fontSize: 30, fill: muted, family: mono }).children("DIRECTOR: CAPYBARA"),
+        h.rect.geometry({ x: 0, y: 0, width: 760, height: 360, radius: 10 }).style({ fill: "#1A1826" }),
+        h.label.geometry({ x: 30, y: 110 }).style({ fontSize: 84, fill: white }).children("every cut", h.span.style({ fill: lime }).children(".")),
+        h.label.geometry({ x: 30, y: 230 }).style({ fontSize: 44, fill: muted, family: mono }).children("FEATURE REEL  ·  TAKE 1"),
+        h.label.geometry({ x: 30, y: 320 }).style({ fontSize: 30, fill: muted, family: mono }).children("DIRECTOR: CAPYBARA"),
       )] : []),
       ...flash(h, frame - intro.clap),
     )
@@ -1407,31 +1505,28 @@ export const introPicture = (h: Video.H, frame: number): Video.Content => {
 
 /** The dictionary, complete: every cut in the film, and the last one is this library. */
 export const finalePicture = (h: Video.H, frame: number): Video.Content => h.group(
-    h.rect.paint({
-      x: 0, y: 0, width, height,
-      fill: { kind: "radial", center: { x: 1440, y: 560 }, radius: 1300, radiusY: 900, stops: [{ offset: 0, color: "#2C1B45" }, { offset: 1, color: night }] },
-    }),
-    h.label.paint({ x: 150, y: 220, fontSize: 150, fill: white }).children("corte", h.span.paint({ fill: red }).children(".")),
-    h.label.paint({ x: 158, y: 290, fontSize: 34, fill: muted, family: mono }).children("/ˈkor.te/  ·  noun  ·  Spanish"),
+    h.rect.geometry({ x: 0, y: 0, width, height })
+      .style({
+        fill: { kind: "radial", center: { x: 1440, y: 560 }, radius: 1300, radiusY: 900, stops: [{ offset: 0, color: "#2C1B45" }, { offset: 1, color: night }] },
+      }),
+    h.label.geometry({ x: 150, y: 220 }).style({ fontSize: 150, fill: white }).children("corte", h.span.style({ fill: red }).children(".")),
+    h.label.geometry({ x: 158, y: 290 }).style({ fontSize: 34, fill: muted, family: mono }).children("/ˈkor.te/  ·  noun  ·  Spanish"),
     ...segments.map((segment, index) => {
       const shown = ease((frame - 8 - index * 5) / 8)
       const last = index === segments.length - 1
-      return h.group.opacity(shown).children(h.label.paint({
-        x: 150 + 40 * (1 - shown), y: 348 + index * 47, fontSize: 35, fill: last ? ink : white,
-        ...(last ? { box: { fill: lime, padding: { x: 14, y: 6 }, radius: 10 } } : {}),
-      }).children(h.span.paint({ fill: red }).children(`${index + 1}. `), segment.definition))
+      return h.group.opacity(shown).children(h.label.geometry({ x: 150 + 40 * (1 - shown), y: 348 + index * 47 })
+        .style({ fontSize: 35, fill: last ? ink : white, ...(last ? { box: { fill: lime, padding: { x: 14, y: 6 }, radius: 10 } } : {}) }).children(h.span.style({ fill: red }).children(`${index + 1}. `), segment.definition))
     }),
     h.group.opacity(ease((frame - 8 - segments.length * 5) / 8)).children(
-      h.label.paint({ x: 150, y: 348 + segments.length * 47, fontSize: 35, fill: muted })
-        .children(h.span.paint({ fill: red }).children("∞. "), "all of them, at once."),
+      h.label.geometry({ x: 150, y: 348 + segments.length * 47 }).style({ fontSize: 35, fill: muted })
+        .children(h.span.style({ fill: red }).children("∞. "), "all of them, at once."),
     ),
-    h.label.paint({ x: 1440, y: 920, fontSize: 22, fill: muted, family: mono, anchor: "middle", opacity: ease((frame - 60) / 10), maxWidth: 720, lineHeight: 1.4 })
+    h.label.geometry({ x: 1440, y: 920 })
+      .style({ fontSize: 22, fill: muted, family: mono, anchor: "middle", opacity: ease((frame - 60) / 10), maxWidth: 720, lineHeight: 1.4 })
       .children("Every voice in this film is AI, made on a laptop with Speech.say: Kokoro, Kitten TTS and Supertonic 3."),
     h.group.transform({ scale: back((frame - 4) / 10), origin: { x: 1440, y: 900 } }).children(capybara(h, "corten", 1060, 120, 760)),
-    h.group.opacity(ease((frame - 40) / 8)).children(h.label.paint({
-      x: 150, y: 930, fontSize: 44, fill: ink, family: mono,
-      box: { fill: lime, padding: { x: 30, y: 14 }, radius: 999 },
-    }).children(h.span.paint({ fill: violet }).children("$ "), "bun add corte")),
+    h.group.opacity(ease((frame - 40) / 8)).children(h.label.geometry({ x: 150, y: 930 })
+      .style({ fontSize: 44, fill: ink, family: mono, box: { fill: lime, padding: { x: 30, y: 14 }, radius: 999 } }).children(h.span.style({ fill: violet }).children("$ "), "bun add corte")),
 )
 
 const Segment = Video.view({
@@ -1470,11 +1565,14 @@ const Caption = Video.view({
   view: (h, { caption }) => {
     const speaker = caption.speaker ?? ""
     return h.group.transform({ scale: mix(0.86, 1, back(caption.age / 7)), origin: { x: width / 2, y: 1000 } }).children(
-      h.label.paint({
-        x: width / 2, y: 1018, fontSize: 40, fill: white, anchor: "middle",
-        box: { fill: night, padding: { x: 20, y: 13 }, radius: 14 },
-      }).children(
-        h.span.paint({ fontSize: 22, fill: ink, family: mono, box: { fill: speakerColor[speaker] ?? lilac, padding: { x: 14, y: 7 }, radius: 8 } })
+      h.label.geometry({ x: width / 2, y: 1018 })
+        .style({ fontSize: 40, fill: white, anchor: "middle", box: { fill: night, padding: { x: 20, y: 13 }, radius: 14 } }).children(
+        h.span.style({
+          fontSize: 22,
+          fill: ink,
+          family: mono,
+          box: { fill: speakerColor[speaker] ?? lilac, padding: { x: 14, y: 7 }, radius: 8 },
+        })
           .children(speaker),
         `  ${caption.text}`,
       ),

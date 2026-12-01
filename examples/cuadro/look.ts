@@ -21,13 +21,13 @@ export const lerp = (from: number, to: number, share: number) => from + (to - fr
 export const full = { x: 0, y: 0, width, height }
 
 /** A dark edge round the frame, as old lenses and tubes give. */
-export const vignette = (h: Video.H, strength = 0.55, color = "#000000") => h.rect.paint({
-  ...full,
-  fill: {
-    kind: "radial", center: { x: width / 2, y: height / 2 }, radius: width * 0.62, radiusY: height * 0.66,
-    stops: [{ offset: 0.55, color, opacity: 0 }, { offset: 1, color, opacity: strength }],
-  },
-})
+export const vignette = (h: Video.H, strength = 0.55, color = "#000000") => h.rect.geometry(full)
+  .style({
+    fill: {
+      kind: "radial", center: { x: width / 2, y: height / 2 }, radius: width * 0.62, radiusY: height * 0.66,
+      stops: [{ offset: 0.55, color, opacity: 0 }, { offset: 1, color, opacity: strength }],
+    },
+  })
 
 /** Scratches and dust: a few, different every frame, as a print that has been run many times. */
 const wear = (h: Video.H, frame: number, seed: number): ReadonlyArray<Video.Content> => {
@@ -35,14 +35,13 @@ const wear = (h: Video.H, frame: number, seed: number): ReadonlyArray<Video.Cont
   const scratches = Array.from({ length: Math.floor(random(0) * 3) }, (_, index) => {
     const x = random(1, index) * width
     const light = random(2, index) > 0.4
-    return h.rect.paint({ x, y: 0, width: 1 + random(3, index) * 2.5, height, fill: light ? "#FFFFFF" : "#000000", opacity: 0.18 + 0.3 * random(4, index) })
+    return h.rect.geometry({ x, y: 0, width: 1 + random(3, index) * 2.5, height })
+      .style({ fill: light ? "#FFFFFF" : "#000000", opacity: 0.18 + 0.3 * random(4, index) })
   })
   const dust = Array.from({ length: 7 }, (_, index) => {
     const size = 1.5 + random(5, index) ** 3 * 9
-    return h.ellipse.paint({
-      cx: random(6, index) * width, cy: random(7, index) * height, rx: size, ry: size * (0.5 + random(8, index)),
-      fill: random(9, index) > 0.5 ? "#000000" : "#FFFFFF", opacity: 0.25 + 0.4 * random(10, index),
-    })
+    return h.ellipse.geometry({ cx: random(6, index) * width, cy: random(7, index) * height, rx: size, ry: size * (0.5 + random(8, index)) })
+      .style({ fill: random(9, index) > 0.5 ? "#000000" : "#FFFFFF", opacity: 0.25 + 0.4 * random(10, index) })
   })
   return [...scratches, ...dust]
 }
@@ -72,7 +71,8 @@ export const film = (h: Video.H, frame: number, stock: Stock, ...children: Reado
     h.group.translateBy(drift).children(
       h.layer.filters({ kind: "grain", amount: grain, seed: frame }).brightness(light).contrast(1.1).children(
         color ? h.group(...children) : h.group.saturate(0).children(...children),
-        ...(sepia <= 0 ? [] : [h.group.blend("color").opacity(sepia).children(h.rect.paint({ x: -40, y: -40, width: width + 80, height: height + 80, fill: "#8C5B2E" }))]),
+        ...(sepia <= 0 ? [] : [h.group.blend("color").opacity(sepia).children(h.rect.geometry({ x: -40, y: -40, width: width + 80, height: height + 80 })
+          .style({ fill: "#8C5B2E" }))]),
         ...wear(h, frame, seed),
       ),
     ),
@@ -111,12 +111,17 @@ export const stamp = (h: Video.H, frame: number, ctx: Ctx, options: Stamp): Vide
   const rule = Animation.progress(age, 34, 14, "easeOut")
   return h.group.shadow({ x: 0, y: 4, blur: 12, color: "#000000", opacity: 0.75 }).children(
     h.group.translateBy({ x, y }).transform({ scale: 0.6 + 0.4 * pop }).opacity(Math.min(1, pop * 1.4)).children(
-      h.label.paint({
-        x: 0, y: 0, fontSize, fill, family, anchor: "middle", letterSpacing: letterSpacing * (fontSize / size),
-        ...(stroke === undefined ? {} : { stroke: { ...stroke, width: stroke.width * (fontSize / size), join: "round" } }),
-      }).children(text),
+      h.label.geometry({ x: 0, y: 0 })
+        .style({
+          fontSize,
+          fill,
+          family,
+          anchor: "middle",
+          letterSpacing: letterSpacing * (fontSize / size),
+          ...(stroke === undefined ? {} : { stroke: { ...stroke, width: stroke.width * (fontSize / size), join: "round" } }),
+        }).children(text),
     ),
-    h.rect.paint({ x: 64, y: top + 20, width: measured(small) * rule, height: 4, fill, opacity: rule }),
+    h.rect.geometry({ x: 64, y: top + 20, width: measured(small) * rule, height: 4 }).style({ fill, opacity: rule }),
   )
 }
 
@@ -129,7 +134,7 @@ export const typed = (h: Video.H, tokens: ReadonlyArray<Token>, count: number): 
   return tokens.flatMap(([text, color]) => {
     const shown = text.slice(0, left)
     left -= shown.length
-    return shown.length === 0 ? [] : [h.span.paint({ fill: color }).children(shown)]
+    return shown.length === 0 ? [] : [h.span.style({ fill: color }).children(shown)]
   })
 }
 

@@ -37,7 +37,7 @@ export const fractal: Part = (h, frame) => {
   const [cx, cz] = [(0.5 * blockSize + 0.5 * spacing) * (1 - back), 0]
   const camera: Space.Camera = { position: [cx, 60, cz + 0.001], target: [cx, 0, cz], up: [0, 0, -1], projection: { kind: "orthographic", height: zoom } }
   return h.group.children(
-    h.rect.paint({ x: 0, y: 0, width: 1920, height: 1080, fill: "#F6E7C8" }),
+    h.rect.geometry({ x: 0, y: 0, width: 1920, height: 1080 }).style({ fill: "#F6E7C8" }),
     world(h, {
       camera, samples: zoom > 40 ? 1 : 2,
       light: { ...daylight, direction: [-0.6, 1.3, -0.5], shadow: { softness: 0.04 } },

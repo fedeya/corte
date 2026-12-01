@@ -101,7 +101,7 @@ const Caballo = Video.view({
       .filter((progress) => progress <= jumped)
       .flatMap((progress) => {
         const point = project(jumpAt(progress))
-        return point === undefined ? [] : [h.ellipse.paint({ cx: point.x, cy: point.y, rx: 9, ry: 9, fill: ink })]
+        return point === undefined ? [] : [h.ellipse.geometry({ cx: point.x, cy: point.y, rx: 9, ry: 9 }).style({ fill: ink })]
       }))]
     const drawn = ease((frame - forkFrom - 14) / 18) * gone
     const forks = drawn <= 0 ? [] : [at(4, 7, 0.9), at(0, 7, 0.75)].flatMap((target) => {
@@ -109,16 +109,19 @@ const Caballo = Video.view({
       if (from === undefined || to === undefined) return []
       const length = Math.hypot(to.x - from.x, to.y - from.y)
       return [
-        h.path.paint({ d: `M ${from.x} ${from.y} L ${to.x} ${to.y}`, stroke: { color: ink, width: 6, dash: [length, length], dashOffset: length * (1 - drawn) } }),
-        h.group.opacity(drawn).children(h.ellipse.paint({ cx: to.x, cy: to.y, rx: 16, ry: 16, fill: paper, stroke: { color: ink, width: 6 } })),
+        h.path.geometry({ d: `M ${from.x} ${from.y} L ${to.x} ${to.y}` })
+          .style({ stroke: { color: ink, width: 6, dash: [length, length], dashOffset: length * (1 - drawn) } }),
+        h.group.opacity(drawn).children(h.ellipse.geometry({ cx: to.x, cy: to.y, rx: 16, ry: 16 })
+          .style({ fill: paper, stroke: { color: ink, width: 6 } })),
       ]
     })
     // A tag over a point of the world, with a line down to it.
     const tag = (point: Vec3, text: string, shown: number) => {
       const spot = project(point)
       return spot === undefined || shown <= 0 ? [] : [h.group.opacity(shown).children(
-        h.path.paint({ d: `M ${spot.x} ${spot.y} L ${spot.x + 44} ${spot.y - 52}`, stroke: { color: ink, width: 4 } }),
-        h.label.paint({ x: spot.x + 50, y: spot.y - 58, fontSize: 30, fill: paper, box: { fill: ink, padding: { x: 14, y: 9 } } }).children(text),
+        h.path.geometry({ d: `M ${spot.x} ${spot.y} L ${spot.x + 44} ${spot.y - 52}` }).style({ stroke: { color: ink, width: 4 } }),
+        h.label.geometry({ x: spot.x + 50, y: spot.y - 58 })
+          .style({ fontSize: 30, fill: paper, box: { fill: ink, padding: { x: 14, y: 9 } } }).children(text),
       )]
     }
 
@@ -128,19 +131,23 @@ const Caballo = Video.view({
       : "The queen is the Utah teapot, from 1975."
     return h.group(
       h.layer.resolution(1 / 3).pixelated().filters({ kind: "dither", palette: [ink, paper] }).children(
-        h.pixels.paint(Set.paint({
+        h.pixels.source(Set.with({
           camera, background: white, light: { direction: [-0.5, 1.3, 0.9], ambient: 0.22 },
           things: [{ mesh: "square", position: [0, -0.3, 0], scale: [8.5, 0.4, 8.5], color: "#1C1C1C" }, ...squares, ...pieces],
-        }, box)),
+        }))
+          .geometry(box),
       ),
       ...trail,
       ...forks,
       ...tag([cow[0], cow[1] + 1, cow[2]], "spot.obj", ease((frame - 14) / 10) * (1 - ease((frame - jumpFrom) / 8))),
       ...tag(at(3, 2, 0.72), "teapot.obj", ease((frame - queenFrom - 30) / 10) * (1 - ease((frame - pourFrom) / 8))),
-      h.label.paint({
-        x: width / 2, y: 1000, fontSize: 46, fill: ink, anchor: "middle",
-        box: { fill: paper, padding: { x: 28, y: 16 }, stroke: { color: ink, width: 4 } },
-      }).children(caption),
+      h.label.geometry({ x: width / 2, y: 1000 })
+        .style({
+          fontSize: 46,
+          fill: ink,
+          anchor: "middle",
+          box: { fill: paper, padding: { x: 28, y: 16 }, stroke: { color: ink, width: 4 } },
+        }).children(caption),
     )
   },
 })

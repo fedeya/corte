@@ -28,12 +28,13 @@ export const spring = (t: number, stiffness = 0.25, damping = 0.18) => t <= 0 ? 
 
 /** Draws a 3D world over the whole frame. */
 export const world = (h: Video.H, shot: Space.World | Space.Exposures, box: { readonly x: number; readonly y: number; readonly width: number; readonly height: number } = full) =>
-  h.group.saturate(1.18).brightness(1.06).children(h.pixels.paint(World.paint(shot, box)))
+  h.group.saturate(1.18).brightness(1.06).children(h.pixels.source(World.with(shot)).geometry(box))
 
 /** A sky: a vertical gradient over the whole frame. */
-export const sky = (h: Video.H, top: string, bottom: string) => h.rect.paint({
-  ...full, fill: { kind: "linear", from: { x: 0, y: 0 }, to: { x: 0, y: height }, stops: [{ offset: 0, color: top }, { offset: 1, color: bottom }] },
-})
+export const sky = (h: Video.H, top: string, bottom: string) => h.rect.geometry(full)
+  .style({
+    fill: { kind: "linear", from: { x: 0, y: 0 }, to: { x: 0, y: height }, stops: [{ offset: 0, color: top }, { offset: 1, color: bottom }] },
+  })
 
 /**
  * The version tag, top left: its number, and the line of code that made it, in a pill dark
@@ -42,12 +43,15 @@ export const sky = (h: Video.H, top: string, bottom: string) => h.rect.paint({
 export const tag = (h: Video.H, version: string, code: string, frame: number) => {
   const shown = clamp01(frame / 8)
   return h.group.translateBy({ x: 0, y: -12 * (1 - shown) }).opacity(shown).children(
-    h.label.paint({
-      x: 72, y: 104, fontSize: 46, family: "Bold", fill: "#FFFFFF",
-      box: { fill: "#15121C", opacity: 0.78, padding: { x: 22, y: 12 }, radius: 14 },
-    }).children(
+    h.label.geometry({ x: 72, y: 104 })
+      .style({
+        fontSize: 46,
+        family: "Bold",
+        fill: "#FFFFFF",
+        box: { fill: "#15121C", opacity: 0.78, padding: { x: 22, y: 12 }, radius: 14 },
+      }).children(
       version,
-      h.span.paint({ fill: lime, family: "Mono", fontSize: 34 }).children(`   ${typedText(code, frame - 6, 1.6)}`),
+      h.span.style({ fill: lime, family: "Mono", fontSize: 34 }).children(`   ${typedText(code, frame - 6, 1.6)}`),
     ),
   )
 }
@@ -78,7 +82,7 @@ export const portal = (h: Video.H, center: readonly [number, number], radius: nu
   return h.group.children(
     h.group.clip({ d: circle(cx, cy, r) }).children(inside),
     h.group.shadow({ x: 0, y: 0, blur: 24, color: cream, opacity: 0.9 }).children(
-      h.path.paint({ d: circle(cx, cy, r), stroke: { color: cream, width: 6 + 4 * (1 - opening) } }),
+      h.path.geometry({ d: circle(cx, cy, r) }).style({ stroke: { color: cream, width: 6 + 4 * (1 - opening) } }),
     ),
   )
 }
@@ -87,7 +91,10 @@ export const portal = (h: Video.H, center: readonly [number, number], radius: nu
 export const thousands = (value: number) => Math.round(value).toLocaleString("en-US")
 
 /** The counter, top left, as the original film counted copies: "× 4,096". */
-export const counter = (h: Video.H, count: number, dark = true) => h.label.paint({
-  x: 72, y: 104, fontSize: 46, family: "Mono", fill: dark ? "#FFFFFF" : "#15121C",
-  box: { fill: dark ? "#15121C" : "#FFFAED", opacity: 0.8, padding: { x: 22, y: 12 }, radius: 14 },
-}).children(`× ${thousands(count)}`)
+export const counter = (h: Video.H, count: number, dark = true) => h.label.geometry({ x: 72, y: 104 })
+  .style({
+    fontSize: 46,
+    family: "Mono",
+    fill: dark ? "#FFFFFF" : "#15121C",
+    box: { fill: dark ? "#15121C" : "#FFFAED", opacity: 0.8, padding: { x: 22, y: 12 }, radius: 14 },
+  }).children(`× ${thousands(count)}`)

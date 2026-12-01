@@ -73,10 +73,10 @@ const Card = Space.source("colors", { meshes: { card: Space.plane({ width: 4, he
 it.effect.skipIf(!spaceBuild)("colors things in 3D the same way", () =>
   Effect.gen(function* () {
     const canvas = { width: 20, height: 20, rgba: new Uint8Array(20 * 20 * 4) }
-    yield* (yield* Card.prepare).fill(canvas, Card.paint({
+    yield* (yield* Card.prepare).fill(canvas, { ...Card.with({
       camera: { position: [0, 0, 5], projection: { kind: "orthographic", height: 2 } },
       light: { direction: [0, 0, 1], ambient: 1 },
       things: [{ mesh: "card", color: "hsl(240 100% 50%)", material: { unlit: true } }],
-    }, { x: 0, y: 0, width: 20, height: 20 }).params)
+    }), x: 0, y: 0, width: 20, height: 20 }.params)
     expect([...canvas.rgba.subarray((10 * 20 + 10) * 4, (10 * 20 + 10) * 4 + 3)]).toEqual([0, 0, 255])
   }).pipe(Effect.provide(BunServices.layer)))

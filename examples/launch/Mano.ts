@@ -57,15 +57,15 @@ const half = (h: Video.H, side: "left" | "right", frame: number, things: Readonl
     .translateBy(side === "left" ? { x: -90 * apart, y: 8 * apart } : { x: 120 * apart, y: 34 * apart })
     .transform({ rotation: side === "left" ? 0 : 7 * apart, origin: corner.front })
     .children(
-      h.ellipse.paint({ cx: side === "left" ? 760 : 1160, cy: 905, rx: 260, ry: 46, fill: ink, opacity: 0.22 }),
-      h.path.paint({ d: points(face), fill: side === "left" ? mid : dark, stroke: { color: ink, width: 4, join: "round" } }),
-      h.path.paint({
-        d: points(top),
-        fill: { kind: "linear", from: corner.back, to: corner.front, stops: [{ offset: 0, color: white }, { offset: 1, color: light }] },
-        stroke: { color: ink, width: 4, join: "round" },
-      }),
+      h.ellipse.geometry({ cx: side === "left" ? 760 : 1160, cy: 905, rx: 260, ry: 46 }).style({ fill: ink, opacity: 0.22 }),
+      h.path.geometry({ d: points(face) }).style({ fill: side === "left" ? mid : dark, stroke: { color: ink, width: 4, join: "round" } }),
+      h.path.geometry({ d: points(top) })
+        .style({
+          fill: { kind: "linear", from: corner.back, to: corner.front, stops: [{ offset: 0, color: white }, { offset: 1, color: light }] },
+          stroke: { color: ink, width: 4, join: "round" },
+        }),
       // A ring where each throw lands, flat on the table.
-      h.ellipse.paint({ cx: mat.x, cy: mat.y, rx: 96, ry: 48, stroke: { color: ink, width: 3, dash: [10, 8] } }),
+      h.ellipse.geometry({ cx: mat.x, cy: mat.y, rx: 96, ry: 48 }).style({ stroke: { color: ink, width: 3, dash: [10, 8] } }),
       ...things,
     )
 }
@@ -73,14 +73,14 @@ const half = (h: Video.H, side: "left" | "right", frame: number, things: Readonl
 /** The scissors, lying on the table, open by `angle` degrees, their pivot at the origin. */
 const scissors = (h: Video.H, angle: number): Video.Content => {
   const blade = (turn: number) => h.group.transform({ rotation: turn }).children(
-    h.path.paint({
-      d: "M -12 -8 L 150 -2 L 152 2 L -12 9 Z",
-      fill: { kind: "linear", from: { x: 0, y: -8 }, to: { x: 0, y: 9 }, stops: [{ offset: 0, color: white }, { offset: 1, color: mid }] },
-      stroke: { color: ink, width: 3, join: "round" },
-    }),
-    h.ellipse.paint({ cx: -48, cy: turn > 0 ? 16 : -16, rx: 30, ry: 18, stroke: { color: ink, width: 9 } }),
+    h.path.geometry({ d: "M -12 -8 L 150 -2 L 152 2 L -12 9 Z" })
+      .style({
+        fill: { kind: "linear", from: { x: 0, y: -8 }, to: { x: 0, y: 9 }, stops: [{ offset: 0, color: white }, { offset: 1, color: mid }] },
+        stroke: { color: ink, width: 3, join: "round" },
+      }),
+    h.ellipse.geometry({ cx: -48, cy: turn > 0 ? 16 : -16, rx: 30, ry: 18 }).style({ stroke: { color: ink, width: 9 } }),
   )
-  return h.group(blade(angle / 2), blade(-angle / 2), h.ellipse.paint({ cx: 0, cy: 0, rx: 6, ry: 6, fill: ink }))
+  return h.group(blade(angle / 2), blade(-angle / 2), h.ellipse.geometry({ cx: 0, cy: 0, rx: 6, ry: 6 }).style({ fill: ink }))
 }
 
 /** The scissors' opening at a frame: wide while they wait, shut on each snip. */
@@ -101,11 +101,11 @@ const rock = (h: Video.H, frame: number): Video.Content => {
   const split = ease(through(frame, beats.rockSplit, 14))
   // After the split, the halves slide off the table and drop out of sight.
   const fall = easeIn(through(frame, beats.rockSplit + 40, 26))
-  const body = h.path.paint({
-    d: points(rockOutline),
-    fill: { kind: "radial", center: { x: -32, y: -36 }, radius: 150, stops: [{ offset: 0, color: white }, { offset: 0.55, color: light }, { offset: 1, color: dark }] },
-    stroke: { color: ink, width: 4, join: "round" },
-  })
+  const body = h.path.geometry({ d: points(rockOutline) })
+    .style({
+      fill: { kind: "radial", center: { x: -32, y: -36 }, radius: 150, stops: [{ offset: 0, color: white }, { offset: 0.55, color: light }, { offset: 1, color: dark }] },
+      stroke: { color: ink, width: 4, join: "round" },
+    })
   // One straight cut through the middle, slanted, and each half pushed off it.
   const piece = (sign: 1 | -1) => h.group
     .translateBy({ x: sign * (36 * split + 260 * fall), y: sign * -20 * split + 520 * fall })
@@ -125,8 +125,10 @@ const sheet = (h: Video.H, frame: number): Video.Content => {
   const split = ease(through(frame, beats.paperSplit, 14))
   const piece = (sign: 1 | -1) => h.group.translateBy({ x: 0, y: sign * 40 * split }).transform({ rotation: sign * 8 * split }).children(
     h.group.clip({ x: -200, y: sign === 1 ? 0 : -400, width: 400, height: 400 }).children(
-      h.rect.paint({ x: -across / 2, y: -along / 2, width: across, height: along, fill: white, stroke: { color: ink, width: 3 } }),
-      ...(folds === 0 ? [h.path.paint({ d: `M 0 ${-along / 2} L 0 ${along / 2}`, stroke: { color: ink, width: 2, dash: [8, 6] } })] : []),
+      h.rect.geometry({ x: -across / 2, y: -along / 2, width: across, height: along })
+        .style({ fill: white, stroke: { color: ink, width: 3 } }),
+      ...(folds === 0 ? [h.path.geometry({ d: `M 0 ${-along / 2} L 0 ${along / 2}` })
+        .style({ stroke: { color: ink, width: 2, dash: [8, 6] } })] : []),
     ),
   )
   // Flat on the table: squashed to half its height, and turned to lie along it. Its two halves
@@ -147,7 +149,7 @@ const player = (h: Video.H, who: "capi" | "bara", frame: number): Video.Content 
   return h.group.translateBy({ x: 0, y: -22 * bob - lift - 40 * jump }).children(
     // BARA faces CAPI: drawn mirrored around the middle of his picture.
     h.group.transform(who === "bara" && !scared ? { scaleX: -1, origin: { x: x + 270, y: 0 } } : { scale: 1 }).children(
-      h.image.paint({ asset, x, y: 190, width: 540, height: 540 }),
+      h.image.source(asset).geometry({ x, y: 190, width: 540, height: 540 }),
     ),
   )
 }
@@ -160,7 +162,8 @@ const focusLines = (h: Video.H, frame: number, at: { readonly x: number; readonl
     const spread = 0.004 + 0.014 * Animation.random(boil, index, 1)
     const near = 360 + 240 * Animation.random(boil, index, 2)
     const point = (turn: number, radius: number) => `${at.x + Math.cos(turn) * radius} ${at.y + Math.sin(turn) * radius * 0.62}`
-    return h.path.paint({ d: `M ${point(angle - spread, 1700)} L ${point(angle, near)} L ${point(angle + spread, 1700)} Z`, fill: ink })
+    return h.path.geometry({ d: `M ${point(angle - spread, 1700)} L ${point(angle, near)} L ${point(angle + spread, 1700)} Z` })
+      .style({ fill: ink })
   })
 }
 
@@ -178,16 +181,16 @@ const cutIn = (h: Video.H, frame: number, { from, to }: { readonly from: number;
     const y = 190 + 470 * Animation.random(7, index, 0)
     const length = 300 + 700 * Animation.random(7, index, 1)
     const x = ((Animation.random(7, index, 2) * 2400 - frame * 70) % 2400 + 2400) % 2400 - 300
-    return h.rect.paint({ x, y, width: length, height: 3 + 5 * Animation.random(7, index, 3), fill: ink })
+    return h.rect.geometry({ x, y, width: length, height: 3 + 5 * Animation.random(7, index, 3) }).style({ fill: ink })
   })
   return [h.group.translateBy({ x: slide, y: 0 }).children(
     h.group.clip({ d: band }).children(
-      h.rect.paint({ x: -100, y: 100, width: 2200, height: 700, fill: white }),
+      h.rect.geometry({ x: -100, y: 100, width: 2200, height: 700 }).style({ fill: white }),
       ...streaks,
-      h.image.paint({ asset: face.asset, x: face.x, y: face.y, width: face.size, height: face.size }),
+      h.image.source(face.asset).geometry({ x: face.x, y: face.y, width: face.size, height: face.size }),
     ),
-    h.path.paint({ d: "M -60 250 L 1980 170", stroke: { color: ink, width: 10 } }),
-    h.path.paint({ d: "M -60 670 L 1980 590", stroke: { color: ink, width: 10 } }),
+    h.path.geometry({ d: "M -60 250 L 1980 170" }).style({ stroke: { color: ink, width: 10 } }),
+    h.path.geometry({ d: "M -60 670 L 1980 590" }).style({ stroke: { color: ink, width: 10 } }),
   )]
 }
 
@@ -196,11 +199,14 @@ const title = (h: Video.H, frame: number, { from, to }: { readonly from: number;
   if (frame < from || frame > to) return []
   const pop = back(through(frame, from, 8))
   const arch = "M -700 0 Q 0 -220 700 0"
-  const word = (dx: number, dy: number, fill: string, outline: boolean) => h.label.paint({
-    x: dx, y: dy, fontSize: size, fill, anchor: "middle", letterSpacing: 3,
-    ...(outline ? { stroke: { color: ink, width: size * 0.16, join: "round" as const } } : {}),
-    path: { d: arch, offset: 0.5 },
-  }).children(words)
+  const word = (dx: number, dy: number, fill: string, outline: boolean) => h.label.geometry({ x: dx, y: dy, path: { d: arch, offset: 0.5 } })
+    .style({
+      fontSize: size,
+      fill,
+      anchor: "middle",
+      letterSpacing: 3,
+      ...(outline ? { stroke: { color: ink, width: size * 0.16, join: "round" as const } } : {}),
+    }).children(words)
   return [h.group.translateBy({ x: 960, y }).transform({ scale: mix(0.55, 1, pop), skewX: -12, rotation: -3 + 2 * Math.sin(frame / 5) }).children(
     ...Array.from({ length: 10 }, (_, index) => word(index * 1.6, index * 2.2, ink, true)),
     word(0, 0, white, true),
@@ -234,7 +240,7 @@ const world = (h: Video.H, frame: number): Video.Content => {
     ? focusLines(h, frame, { x: 960, y: 420 })
     : []
   return h.group.translateBy(shake(frame)).children(
-    h.rect.paint({ x: -100, y: -100, width: width + 200, height: height + 200, fill: white }),
+    h.rect.geometry({ x: -100, y: -100, width: width + 200, height: height + 200 }).style({ fill: white }),
     ...lines,
     player(h, "capi", frame),
     player(h, "bara", frame),
@@ -244,7 +250,8 @@ const world = (h: Video.H, frame: number): Video.Content => {
     ...cutIn(h, frame, beats.baraCutIn, { asset: bara, x: 90, y: 260, size: 1700 }),
     ...titles,
     // A frame in negative on each cut.
-    ...(flash(frame) ? [h.group.blend("difference").children(h.rect.paint({ x: -100, y: -100, width: width + 200, height: height + 200, fill: white }))] : []),
+    ...(flash(frame) ? [h.group.blend("difference").children(h.rect.geometry({ x: -100, y: -100, width: width + 200, height: height + 200 })
+      .style({ fill: white }))] : []),
   )
 }
 
@@ -254,7 +261,8 @@ const Game = Video.view({
   view: (h, { frame }) => h.group(
     h.layer.resolution(1 / 3).pixelated().filters({ kind: "dither", palette: [ink, paper] }).children(world(h, frame)),
     // The stakes, sharp in the corner.
-    h.label.paint({ x: 72, y: 96, fontSize: 26, fill: paper, family: mono, letterSpacing: 3, box: { fill: ink, padding: { x: 16, y: 10 } } })
+    h.label.geometry({ x: 72, y: 96 })
+      .style({ fontSize: 26, fill: paper, family: mono, letterSpacing: 3, box: { fill: ink, padding: { x: 16, y: 10 } } })
       .children(frame >= 955 ? "BEST OF THREE" : "BEST OF ONE"),
   ),
 })
@@ -267,14 +275,14 @@ const End = Video.view({
     // Already there under the slice, so the cut opens onto it; the rest follows once it's open.
     const shown = (from: number) => ease((frame - from) / 10)
     return h.group(
-      h.rect.paint({ x: 0, y: 0, width, height, fill: paper }),
+      h.rect.geometry({ x: 0, y: 0, width, height }).style({ fill: paper }),
       h.layer.resolution(1 / 4).pixelated().filters({ kind: "dither", palette: [ink, paper] })
-        .children(h.image.paint({ asset: capi, x: 150, y: 220, width: 640, height: 640 })),
-      h.label.paint({ x: 880, y: 500, fontSize: 240, fill: ink, letterSpacing: -6 }).children("mano"),
-      h.label.paint({ x: 890, y: 590, fontSize: 40, fill: ink, opacity: shown(sliceFrames), maxWidth: 900, lineHeight: 1.35 })
-        .children(h.span.paint({ fill: "#C0392B" }).children("(f.) "), "a hand; one round of a game."),
-      h.label.paint({ x: 890, y: 760, fontSize: 32, fill: ink, opacity: shown(sliceFrames + 8) })
-        .children(h.span.paint({ fill: paper, box: { fill: ink, padding: { x: 12, y: 6 } } }).children("corte"), "  TypeScript in. MP4 out."),
+        .children(h.image.source(capi).geometry({ x: 150, y: 220, width: 640, height: 640 })),
+      h.label.geometry({ x: 880, y: 500 }).style({ fontSize: 240, fill: ink, letterSpacing: -6 }).children("mano"),
+      h.label.geometry({ x: 890, y: 590 }).style({ fontSize: 40, fill: ink, opacity: shown(sliceFrames), maxWidth: 900, lineHeight: 1.35 })
+        .children(h.span.style({ fill: "#C0392B" }).children("(f.) "), "a hand; one round of a game."),
+      h.label.geometry({ x: 890, y: 760 }).style({ fontSize: 32, fill: ink, opacity: shown(sliceFrames + 8) })
+        .children(h.span.style({ fill: paper, box: { fill: ink, padding: { x: 12, y: 6 } } }).children("corte"), "  TypeScript in. MP4 out."),
     )
   },
 })
@@ -284,12 +292,17 @@ const Caption = Video.view({
   name: "Caption",
   props: Schema.Struct({ caption: Captions.Active }),
   view: (h, { caption }) => h.group.transform({ scale: mix(0.9, 1, back(caption.age / 6)), origin: { x: width / 2, y: 1000 } }).children(
-    h.label.paint({
-      x: width / 2, y: 1012, fontSize: 42, fill: ink, anchor: "middle", baseline: "last", maxWidth: 1400,
-      box: { fill: paper, padding: { x: 26, y: 14 }, stroke: { color: ink, width: 3 } },
-    }).children(caption.text),
-    h.label.paint({ x: width / 2, y: 932 - (caption.text.length > 52 ? 52 : 0), fontSize: 22, fill: paper, family: mono, anchor: "middle", letterSpacing: 3,
-      box: { fill: ink, padding: { x: 12, y: 6 } } }).children(caption.speaker ?? ""),
+    h.label.geometry({ x: width / 2, y: 1012 })
+      .style({
+        fontSize: 42,
+        fill: ink,
+        anchor: "middle",
+        baseline: "last",
+        maxWidth: 1400,
+        box: { fill: paper, padding: { x: 26, y: 14 }, stroke: { color: ink, width: 3 } },
+      }).children(caption.text),
+    h.label.geometry({ x: width / 2, y: 932 - (caption.text.length > 52 ? 52 : 0) })
+      .style({ fontSize: 22, fill: paper, family: mono, anchor: "middle", letterSpacing: 3, box: { fill: ink, padding: { x: 12, y: 6 } } }).children(caption.speaker ?? ""),
   ),
 })
 
