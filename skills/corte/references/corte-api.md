@@ -248,6 +248,9 @@ audio: {
   where `caption` is a `Captions.Active` with `text`, `speaker`, `age` and `remaining` frames.
   `corte captions Film.ts --output film.srt` writes the same cues as SRT or VTT.
 - `Movie.soundtrack({ prepared, output })` writes the mixed sound alone, as a WAV.
+- A script that prepares a composition with `Space` or `Pixels.shader` in it provides
+  `Pixels.Gpu.layer` beside `BunServices.layer` (the template's `soundtrack.ts` does); the `corte`
+  command provides it already.
 
 ## Pixels and 3D
 

@@ -3,6 +3,7 @@ import type { ChildProcessSpawner } from "effect/process"
 import * as Audio from "./audio.ts"
 import * as Captions from "./captions.ts"
 import * as Decoded from "./internal/decoded.ts"
+import type { Gpu } from "./internal/gpu.ts"
 import * as Assets from "./render/assets.ts"
 import * as Scene from "./scene.ts"
 import * as Speech from "./speech/speech.ts"
@@ -47,10 +48,13 @@ export type SceneAt<E> = (frame: FrameIndex) => Effect.Effect<Scene.Frame, E>
 /** What a composition's `prepare` may use: the platform, and its assets, loaded once. */
 export type Services = FileSystem.FileSystem | Path.Path | Assets.Assets
 
-/** `E` is whatever the composition's own code fails with; it reaches the caller unchanged. */
-export interface Definition<E> {
+/**
+ * `E` is whatever the composition's own code fails with; it reaches the caller unchanged. `R` is
+ * what its sources need beyond the platform, such as `Pixels.Gpu`.
+ */
+export interface Definition<E, R = never> {
   readonly video: Spec
-  readonly assets: Assets.Options
+  readonly assets: Assets.Options<R>
   readonly audio?: Audio.Declaration
   /** Burned-in captions from the audio's captioned clips: how long they linger and how they're drawn. */
   readonly captions?: Captions.Options<E>
@@ -62,11 +66,11 @@ export interface Definition<E> {
 
 const TypeId: unique symbol = Symbol.for("corte/Composition")
 
-export class Composition<out E = unknown> {
+export class Composition<out E = unknown, out R = never> {
   readonly [TypeId] = TypeId
-  readonly definition: Definition<E>
+  readonly definition: Definition<E, R>
 
-  constructor(definition: Definition<E>) {
+  constructor(definition: Definition<E, R>) {
     this.definition = definition
   }
 }
@@ -75,14 +79,18 @@ export class Composition<out E = unknown> {
  * A composition: its format, assets and audio, and how it renders each frame. Its error is
  * whatever `prepare` and the frames it returns fail with, each inferred on its own.
  */
-export const make = <E = never, P = never>(
-  definition: Omit<Definition<E>, "prepare"> & {
+export const make = <E = never, P = never, R = never>(
+  definition: Omit<Definition<E, R>, "prepare"> & {
     readonly prepare: (input: unknown) => Effect.Effect<SceneAt<E>, P, Services>
   },
-): Composition<E | P> => new Composition<E | P>(definition)
+): Composition<E | P, R> => new Composition<E | P, R>(definition)
 
-/** True for a composition from any copy of corte, which `instanceof` can't promise. */
-export const isComposition = (value: unknown): value is Composition =>
+/**
+ * True for a composition from any copy of corte, which `instanceof` can't promise. A module
+ * loaded at run time has no static types, so it's taken to need what corte's own sources may:
+ * the platform and the GPU, which corte's command provides.
+ */
+export const isComposition = (value: unknown): value is Composition<unknown, Gpu> =>
   Predicate.hasProperty(value, TypeId) && value[TypeId] === TypeId
 
 // Why a frame can't be had: each reason says what the frame was and what it should have been.
@@ -190,7 +198,7 @@ export type PrepareError = Schema.SchemaError | Assets.LoadError | Captions.Capt
  * Loads a composition's assets, runs its `prepare` and checks every frame it renders: in range,
  * the declared size, and a valid scene. Burned-in captions draw on top.
  */
-export const prepare = Effect.fn("Composition.prepare")(function* <E>(composition: Composition<E>, input: unknown) {
+export const prepare = Effect.fn("Composition.prepare")(function* <E, R>(composition: Composition<E, R>, input: unknown) {
   const { definition } = composition
   const video = Object.freeze({ ...yield* decodeSpec(definition.video) })
   const assets = yield* Assets.load(definition.assets, video)

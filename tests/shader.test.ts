@@ -1,12 +1,11 @@
-import { BunServices } from "@effect/platform-bun"
 import { expect, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
 import { Pixels, Scene } from "corte"
-import { fonts, resvg, spaceBuild } from "./support.ts"
+import { fonts, resvg, spaceBuild, withGpu } from "./support.ts"
 
 // Pixels.shader: WGSL on the GPU, with its params as a uniform struct laid out from their Schema.
 
-const drawn = <P>(source: Pixels.Source<P>, params: unknown, inputs: Pixels.Inputs = new Map(), width = 4, height = 2) =>
+const drawn = <P, R>(source: Pixels.Source<P, R>, params: unknown, inputs: Pixels.Inputs = new Map(), width = 4, height = 2) =>
   Effect.gen(function* () {
     const canvas = { width, height, rgba: new Uint8Array(width * height * 4) }
     yield* (yield* source.prepare).fill(canvas, params, inputs)
@@ -33,7 +32,7 @@ it.effect.skipIf(!spaceBuild)("lays its params out as WGSL does: numbers, colors
     const at = yield* drawn(Layout, { a: 0.2, tint: "hsl(120 100% 50%)", b: 0.6, at: [0.4, 1] })
     expect(at(0, 0)).toEqual([51, 255, 153, 255])
     expect(at(3, 1)).toEqual([102, 255, 0, 255])
-  }).pipe(Effect.provide(BunServices.layer)))
+  }).pipe(Effect.provide(withGpu)))
 
 const Defaults = Pixels.shader("Defaults", {
   params: Schema.Struct({
@@ -53,7 +52,7 @@ it.effect.skipIf(!spaceBuild)("makes its params as their Schema does: a default 
     expect(at(3, 0)).toEqual([128, 0, 223, 255])
     const lifted = yield* drawn(Defaults, { gain: 1, lift: 1 })
     expect(lifted(0, 0)).toEqual([255, 255, 32, 255])
-  }).pipe(Effect.provide(BunServices.layer)))
+  }).pipe(Effect.provide(withGpu)))
 
 /** Its input, upside down and in negative. */
 const Flip = Pixels.shader("Flip", {
@@ -85,7 +84,7 @@ it.effect.skipIf(!spaceBuild)("reads a frame's input by name, drawn from the sce
     // Blue comes up top as yellow, red goes down as cyan.
     expect(shown.at(20, 5)).toEqual([255, 255, 0])
     expect(shown.at(20, 35)).toEqual([0, 255, 255])
-  }).pipe(Effect.provide(BunServices.layer)))
+  }).pipe(Effect.provide(withGpu)))
 
 it.effect.skipIf(!spaceBuild)("fails with the line that doesn't compile, a missing input, or params a shader can't take", () =>
   Effect.gen(function* () {
@@ -120,4 +119,4 @@ it.effect.skipIf(!spaceBuild)("fails with the line that doesn't compile, a missi
       wgsl: "fn shade(uv: vec2f) -> vec4f { return vec4f(1.0); }",
     })
     expect((yield* Effect.flip(Spaced.prepare)).message).toContain(`"big glow" isn't a name WGSL takes`)
-  }).pipe(Effect.provide(BunServices.layer)))
+  }).pipe(Effect.provide(withGpu)))

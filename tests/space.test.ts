@@ -1,8 +1,7 @@
-import { BunServices } from "@effect/platform-bun"
 import { expect, it } from "@effect/vitest"
 import { Effect } from "effect"
 import { Scene, Space } from "corte"
-import { fonts, resvg, spaceBuild } from "./support.ts"
+import { fonts, resvg, spaceBuild, withGpu } from "./support.ts"
 
 const meshes = {
   cube: Space.box(),
@@ -67,7 +66,7 @@ it.effect.skipIf(!spaceBuild)("draws what's nearest in front, whatever order the
       expect(at(50, 50).slice(0, 3)).toEqual([0, 0, 255])
       expect(at(30, 70).slice(0, 3)).toEqual([255, 0, 0])
     }
-  }).pipe(Effect.provide(BunServices.layer)))
+  }).pipe(Effect.provide(withGpu)))
 
 it.effect.skipIf(!spaceBuild)("lights what faces the light, and draws far things smaller in perspective", () =>
   Effect.gen(function* () {
@@ -82,7 +81,7 @@ it.effect.skipIf(!spaceBuild)("lights what faces the light, and draws far things
     const near = yield* drawn({ camera: perspective, things: [{ mesh: "ball", color: "#FFFFFF", position: [0, 0, 1] }] })
     const far = yield* drawn({ camera: perspective, things: [{ mesh: "ball", color: "#FFFFFF", position: [0, 0, -3] }] })
     expect(near.lit.length).toBeGreaterThan(far.lit.length * 3)
-  }).pipe(Effect.provide(BunServices.layer)))
+  }).pipe(Effect.provide(withGpu)))
 
 it.effect.skipIf(!spaceBuild)("projects a point where the picture draws it", () =>
   Effect.gen(function* () {
@@ -95,7 +94,7 @@ it.effect.skipIf(!spaceBuild)("projects a point where the picture draws it", () 
     expect(Math.abs((projected?.y ?? 0) - (center[1] ?? 0))).toBeLessThan(1.5)
     // Behind a perspective camera, nothing.
     expect(Space.project(camera, { x: 0, y: 0, width: 200, height: 200 }, [8, 6, 12])).toBeUndefined()
-  }).pipe(Effect.provide(BunServices.layer)))
+  }).pipe(Effect.provide(withGpu)))
 
 it.effect.skipIf(!spaceBuild)("smooths edges with more samples, draws the same twice, and names a mesh it doesn't have", () =>
   Effect.gen(function* () {
@@ -111,7 +110,7 @@ it.effect.skipIf(!spaceBuild)("smooths edges with more samples, draws the same t
     const missing = yield* Effect.flip(drawn({ camera: front, things: [{ mesh: "teapot", color: "#FFFFFF" }] }))
     expect(missing).toMatchObject({ _tag: "SourceFailed", source: "World" })
     expect(missing.message).toContain('No mesh is named "teapot"')
-  }).pipe(Effect.provide(BunServices.layer)))
+  }).pipe(Effect.provide(withGpu)))
 
 it.effect.skipIf(!spaceBuild)("draws a world in a frame through a rasterizer, under a layer's dither", () =>
   Effect.gen(function* () {
@@ -131,4 +130,4 @@ it.effect.skipIf(!spaceBuild)("draws a world in a frame through a rasterizer, un
     const colors = new Set<string>()
     for (let index = 0; index < pixels.length; index += 4) colors.add([pixels[index], pixels[index + 1], pixels[index + 2]].join())
     expect(colors).toEqual(new Set(["42,26,23", "233,222,200"]))
-  }).pipe(Effect.provide(BunServices.layer)))
+  }).pipe(Effect.provide(withGpu)))

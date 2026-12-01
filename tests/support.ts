@@ -1,7 +1,8 @@
 import { existsSync } from "node:fs"
 import { fileURLToPath } from "node:url"
-import { Effect } from "effect"
-import { Assets, Resvg, type Scene } from "corte"
+import { BunServices } from "@effect/platform-bun"
+import { Effect, Layer } from "effect"
+import { Assets, Pixels, Resvg, type Scene } from "corte"
 import { inter } from "../examples/hello-video/settings.ts"
 
 export const mono = {
@@ -9,11 +10,14 @@ export const mono = {
   family: "JetBrains Mono",
 }
 
+/** The platform and corte's GPU, for tests that draw 3D or shaders. */
+export const withGpu = Pixels.Gpu.layer.pipe(Layer.provideMerge(BunServices.layer))
+
 /** Inter, the default, and JetBrains Mono under its own name. */
 export const fonts: Assets.Options = { fonts: { Inter: inter, [mono.family]: mono.path }, defaultFont: "Inter" }
 
 /** resvg over these assets, to look at frames: their SVG, their pixels, and where they have ink. */
-export const resvg = Effect.fnUntraced(function* (options: Assets.Options = fonts) {
+export const resvg = Effect.fnUntraced(function* <R = never>(options: Assets.Options<R> = fonts) {
   const loaded = yield* Assets.load(options, { fps: 30, width: 1920 })
   const canvas = Resvg.prepare(loaded)
   const toSvg = Resvg.svg(loaded)

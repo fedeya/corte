@@ -1,45 +1,23 @@
-import { Effect, Schema } from "effect"
+import { Effect } from "effect"
 import * as Pixels from "../pixels.ts"
 import type { Exposures, Group, Mesh, Texture, Thing, World } from "../space.ts"
-import { addon, describe, NativeFunction } from "./gpu.ts"
+import { describe, Gpu, type GpuFailed } from "./gpu.ts"
 import * as M from "./space-math.ts"
 import { pose } from "./space-skin.ts"
 
-// The adapter between Space and its renderer, the GPU addon (`gpu.ts`), which draws with wgpu.
-// TypeScript places the things, nested groups and all, poses their skeletons, works out the
-// camera's matrices and the boxes the lights' shadow maps cover, and hands each frame over as a
-// little JSON, a flat list of instances, a row of floats a thing, and the joints of their skins.
+// The adapter between Space and the GPU it draws on (`gpu.ts`). TypeScript places the things,
+// nested groups and all, poses their skeletons, works out the camera's matrices and the boxes the
+// lights' shadow maps cover, and hands each frame over as a little JSON, a flat list of instances,
+// a row of floats a thing, and the joints of their skins.
 
-const decodeBinding = Schema.decodeUnknownEffect(Schema.Struct({ Renderer: NativeFunction, textMesh: NativeFunction }))
-const decodeMethods = Schema.decodeUnknownEffect(Schema.Struct({
-  addMesh: NativeFunction, addTexture: NativeFunction, render: NativeFunction, adapter: NativeFunction,
-}))
-const decodeBytes = Schema.decodeUnknownEffect(Schema.Uint8Array)
-const decodeText = Schema.decodeUnknownEffect(Schema.Struct({
-  positions: Schema.instanceOf(Float32Array),
-  normals: Schema.instanceOf(Float32Array),
-  uvs: Schema.instanceOf(Float32Array),
-  triangles: Schema.instanceOf(Uint32Array),
-}))
+/** The GPU's failure, as the failure of the source that asked. */
+const failedSource = (source: string) => (cause: GpuFailed) => new Pixels.SourceFailed({ source, message: cause.message, cause })
 
-/** Space's part of the addon: its renderer and its text tessellator. */
-const binding = Effect.fnUntraced(function* (source: string) {
-  const failed = (message: string) => (cause: unknown) => new Pixels.SourceFailed({ source, message, cause })
-  const exports = yield* addon.pipe(Effect.mapError((cause) => new Pixels.SourceFailed({ source, message: cause.message, cause })))
-  const { Renderer, textMesh } = yield* decodeBinding(exports).pipe(Effect.mapError(failed("The 3D renderer isn't the one corte expects")))
-  const methods = yield* decodeMethods(Renderer.prototype).pipe(Effect.mapError(failed("The 3D renderer isn't the one corte expects")))
-  return { Renderer, textMesh, methods }
-})
-
-/** `text`'s outlines in a font, made solid by the renderer's own tessellator. */
+/** `text`'s outlines in a font, made solid by the GPU's own tessellator. */
 export const textMesh = Effect.fnUntraced(function* (source: string, font: Uint8Array, text: string, depth: number, spacing: number) {
-  const { textMesh: make } = yield* binding(source)
-  const made = yield* Effect.try({
-    try: (): unknown => Reflect.apply(make, undefined, [font, text, depth, 0.002, spacing]),
-    catch: (cause) => new Pixels.SourceFailed({ source, message: describe(cause), cause }),
-  })
-  const { positions, normals, uvs, triangles } = yield* decodeText(made).pipe(Effect.mapError((cause) =>
-    new Pixels.SourceFailed({ source, message: "The renderer's text isn't a mesh", cause })))
+  const gpu = yield* Gpu
+  const { positions, normals, uvs, triangles } = yield* gpu.solidText(font, text, { depth, tolerance: 0.002, spacing }).pipe(
+    Effect.mapError(failedSource(source)))
   const mesh: Mesh = { positions, normals, uvs, triangles }
   return mesh
 })
@@ -383,53 +361,40 @@ export const stage = Effect.fnUntraced(function* (
   textures: Readonly<Record<string, Texture>>,
   own: Readonly<Record<string, Texture>>,
 ) {
-  const failed = (cause: unknown) => cause instanceof Pixels.SourceFailed ? cause : new Pixels.SourceFailed({ source, message: describe(cause), cause })
-  const { Renderer, methods } = yield* binding(source)
-  return yield* Effect.try({
-    try: () => {
-      const renderer: object = Reflect.construct(Renderer, [])
-      let statics = 0
-      const add = (name: string, texture: Texture) => {
-        const index: unknown = Reflect.apply(methods.addTexture, renderer, [texture.width, texture.height, texture.rgba, texture.sampling === "pixelated"])
-        if (typeof index !== "number") throw new Error(`The renderer didn't take the texture "${name}"`)
-        statics = index + 1
-        return index
-      }
-      const pictures = new Map<string, number>()
-      for (const [name, texture] of Object.entries(textures)) pictures.set(name, add(name, texture))
-      const staged = new Map<string, Staged>()
-      for (const [name, mesh] of Object.entries(meshes)) {
-        const index: unknown = Reflect.apply(methods.addMesh, renderer, [interleave(mesh), mesh.triangles, mesh.doubleSided === true])
-        if (typeof index !== "number") throw new Error(`The renderer didn't take the mesh "${name}"`)
-        const { low, high } = boundsOf(mesh)
-        const corners = [0, 1, 2, 3, 4, 5, 6, 7].map((bits): M.Vec => [
-          (bits & 1 ? high[0] : low[0]) ?? 0, (bits & 2 ? high[1] : low[1]) ?? 0, (bits & 4 ? high[2] : low[2]) ?? 0,
-        ])
-        const picture = own[name]
-        staged.set(name, { index, mesh, corners, texture: picture === undefined ? -1 : add(`${name}'s own`, picture) })
-      }
-      return (canvas: Pixels.Canvas, shot: World | Exposures, inputs: Pixels.Inputs): Effect.Effect<void, Pixels.SourceFailed> => Effect.gen(function* () {
-        const worlds = "exposures" in shot ? shot.exposures : [shot]
-        // The frame's own textures come after the source's, numbered on from them.
-        const named = new Map(pictures)
-        const frameTextures = [...inputs.entries()].map(([name, input], index) => {
-          named.set(name, statics + index)
-          return { width: input.width, height: input.height, rgba: input.rgba, pixelated: false }
-        })
-        const frames = yield* Effect.try({
-          try: () => worlds.map((world) => frameOf(world, canvas.width, canvas.height, staged, named)),
-          catch: failed,
-        })
-        const drawn = yield* Effect.tryPromise({
-          try: (): Promise<unknown> => Promise.resolve(Reflect.apply(methods.render, renderer, [
-            canvas.width, canvas.height, frames.map(({ json }) => json), frames.map(({ rows }) => rows), frames.map(({ palette }) => palette), frameTextures,
-          ])),
-          catch: failed,
-        })
-        const bytes = yield* decodeBytes(drawn).pipe(Effect.mapError(failed))
-        canvas.rgba.set(bytes)
-      })
-    },
-    catch: failed,
+  const failed = failedSource(source)
+  const gpu = yield* Gpu
+  const staging = yield* gpu.stage.pipe(Effect.mapError(failed))
+  let statics = 0
+  const add = (texture: Texture) => staging.addTexture(texture, texture.sampling === "pixelated").pipe(
+    Effect.tap((index) => Effect.sync(() => {
+      statics = index + 1
+    })),
+    Effect.mapError(failed),
+  )
+  const pictures = new Map<string, number>()
+  for (const [name, texture] of Object.entries(textures)) pictures.set(name, yield* add(texture))
+  const staged = new Map<string, Staged>()
+  for (const [name, mesh] of Object.entries(meshes)) {
+    const index = yield* staging.addMesh(interleave(mesh), mesh.triangles, mesh.doubleSided === true).pipe(Effect.mapError(failed))
+    const { low, high } = boundsOf(mesh)
+    const corners = [0, 1, 2, 3, 4, 5, 6, 7].map((bits): M.Vec => [
+      (bits & 1 ? high[0] : low[0]) ?? 0, (bits & 2 ? high[1] : low[1]) ?? 0, (bits & 4 ? high[2] : low[2]) ?? 0,
+    ])
+    const picture = own[name]
+    staged.set(name, { index, mesh, corners, texture: picture === undefined ? -1 : yield* add(picture) })
+  }
+  return Effect.fnUntraced(function* (canvas: Pixels.Canvas, shot: World | Exposures, inputs: Pixels.Inputs) {
+    const worlds = "exposures" in shot ? shot.exposures : [shot]
+    // The frame's own textures come after the source's, numbered on from them.
+    const named = new Map(pictures)
+    const frameTextures = [...inputs.entries()].map(([name, input], index) => {
+      named.set(name, statics + index)
+      return input
+    })
+    const frames = yield* Effect.try({
+      try: () => worlds.map((world) => frameOf(world, canvas.width, canvas.height, staged, named)),
+      catch: (cause) => new Pixels.SourceFailed({ source, message: describe(cause), cause }),
+    })
+    canvas.rgba.set(yield* staging.render(canvas.width, canvas.height, frames, frameTextures).pipe(Effect.mapError(failed)))
   })
 })

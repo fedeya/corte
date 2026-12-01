@@ -61,7 +61,7 @@ The params' Schema is the shader's uniform struct: a number is `params.<name>` a
 
 Each input is a `texture_2d<f32>` under its own name, of straight RGBA as it was drawn. `sample(picture, uv)` reads one smoothly anywhere in the code, even inside an `if`; `bilinear` and `nearest` are samplers for WGSL's own `textureSampleLevel`, and `textureLoad` reads a texel exactly. Colors are as stored, not linear light, as everywhere in corte.
 
-A shader that doesn't compile fails the source before the first frame, with the compiler's report pointing at the line of `wgsl` it's on. Shaders draw through the same renderer as 3D, so they run where it does: macOS on Apple silicon today. A 1080p frame takes about 3 ms, its trip to the GPU and back included.
+A shader that doesn't compile fails the source before the first frame, with the compiler's report pointing at the line of `wgsl` it's on. Shaders draw through the same renderer as 3D, so they run where it does: macOS on Apple silicon today. A 1080p frame takes about 3 ms, its trip to the GPU and back included. Both need `Pixels.Gpu`, and say so in their type: a composition that declares one is a `Composition<E, Pixels.Gpu>`. `corte` provides it; a program of your own provides `Pixels.Gpu.layer`, corte's renderer, which opens only when a source first asks for it.
 
 A shader is still a pure function of its params, like any source: no state carries from one frame to the next, so frames render in any order, on any number of processes. Work that isn't a pixel at a time, such as sorting a column of pixels, or that needs more precision than a GPU's 32-bit floats, such as a deep zoom into a fractal, stays in a `Pixels.source` on the CPU.
 

@@ -274,16 +274,16 @@ export const frames = <Name extends string, Props, Model, Msg, Events, R>(
  * })
  * ```
  */
-export const composition = <Name extends string, Props, Model, Msg, Events>({
+export const composition = <Name extends string, Props, Model, Msg, Events, R = never>({
   video, assets, audio, captions, component, props,
 }: {
   readonly video: Spec
-  readonly assets: Assets.Options
+  readonly assets: Assets.Options<R>
   readonly audio?: Audio.Declaration
   readonly captions?: Captions.Options<SceneTreeError>
   readonly component: Members<Name, Props, Model, Msg, Events, never>
   readonly props: (frame: FrameIndex) => Props
-}): Composition<SceneTreeError> => new Composition<SceneTreeError>({
+}): Composition<SceneTreeError, R> => new Composition<SceneTreeError, R>({
   video,
   assets,
   ...(audio === undefined ? {} : { audio }),

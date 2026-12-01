@@ -1331,7 +1331,7 @@ export const project = (camera: Camera, box: {
 export const source = (name: string, { meshes, textures = {} }: {
   readonly meshes: Readonly<Record<string, Mesh | MeshFile | TextShape>>
   readonly textures?: Readonly<Record<string, Texture | ImageFile>>
-}): Pixels.Source<World | Exposures> => {
+}): Pixels.Source<World | Exposures, Pixels.Gpu> => {
   const Params = Schema.Union([World, Exposures])
   const encode = Schema.encodeSync(Params)
   const decode = Schema.decodeUnknownEffect(Params)
