@@ -31,10 +31,8 @@ import * as Rasterizer from "@corte/core/Rasterizer"
 import * as Resvg from "@corte/core/Resvg"
 import * as Speech from "@corte/core/Speech"
 import * as Strip from "@corte/core/Strip"
-import { Cutout } from "./cutout.ts"
 import { doctor } from "./doctor.ts"
-import { Faces } from "./faces.ts"
-import { cutout, generate } from "./make.ts"
+import { generate } from "./make.ts"
 import { answering, Json, say } from "./report.ts"
 import * as Preview from "./preview.ts"
 import * as Skill from "./skill.ts"
@@ -758,7 +756,6 @@ const cli = Command.make("corte").pipe(
     captions,
     listen,
     preview,
-    cutout,
     generate,
     doctor,
     install,
@@ -766,9 +763,8 @@ const cli = Command.make("corte").pipe(
   Command.withGlobalFlags([Json]),
   Command.run({ version: "0.0.0" }),
   // Lines said with Speech.say are synthesized on this machine, and heard by corte listen; nothing
-  // loads until a line is said or heard. The GPU opens when a source first draws on it, and Vision
-  // runs when a picture is cut out or looked at for faces.
-  Effect.provide([Speech.layer(), Speech.transcriber, Pixels.Gpu.layer, Cutout.layer, Faces.layer]),
+  // loads until a line is said or heard. The GPU opens when a source first draws on it.
+  Effect.provide([Speech.layer(), Speech.transcriber, Pixels.Gpu.layer]),
   Effect.provide([BunServices.layer, BunCrypto.layerDigest]),
 )
 

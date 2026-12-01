@@ -11,8 +11,6 @@ import * as ChildProcess from "effect/process/ChildProcess"
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner"
 import * as Output from "@corte/core/Output"
 import * as Credits from "./credits.ts"
-import { Cutout } from "./cutout.ts"
-import { Faces } from "./faces.ts"
 
 // Pictures made by a generator from a prompt and reference pictures. A generator is someone else's
 // service: whatever goes in leaves this machine, so a reference that shows a person needs consent.
@@ -93,7 +91,7 @@ export class GenerateError extends Schema.TaggedError<GenerateError>()("Generate
   cause: Schema.optionalKey(Schema.Defect()),
 }) {}
 
-/** A reference shows a person, or may, and nobody agreed to send it: nothing was sent. */
+/** A reference corte didn't make may show a person, and nobody agreed to send it: nothing was sent. */
 export class ConsentRequired extends Schema.TaggedError<ConsentRequired>()("ConsentRequired", {
   message: Schema.String,
   files: Schema.Array(Schema.String),
@@ -172,17 +170,9 @@ export interface Wish {
   readonly references: ReadonlyArray<string>
   readonly output: string
   readonly take: number
-  /** Lift the subject onto transparency once it's made. */
-  readonly cutout: boolean
 }
 
-/** A reference and how many faces were found in it; undefined where nobody could look. */
-export interface Seen {
-  readonly path: string
-  readonly faces: number | undefined
-}
-
-/** A wish looked at before anything is sent: its request, its take on disk, and who its references show. */
+/** A wish looked at before anything is sent: its request, its take on disk, and the references it would send that corte didn't make. */
 export interface Look {
   readonly wish: Wish
   readonly request: Request
@@ -190,24 +180,27 @@ export interface Look {
   /** The take as the generator made it, kept in the film's out/takes. */
   readonly take: string
   readonly cached: boolean
-  readonly seen: ReadonlyArray<Seen>
+  /** References that aren't pictures corte generated: they may show a person, so they're sent only with consent. */
+  readonly unmade: ReadonlyArray<string>
 }
 
 /**
- * Who appears in the references. Where corte can't look for faces (off macOS, or when Vision
- * refuses the picture), a reference counts as one that may show a person.
+ * Whether a picture is one corte generated: a take in a film's out/takes, or an asset its
+ * CREDITS.md says was generated. Those went to a generator already; any other picture may show a
+ * person, and corte can't tell.
  */
-export const people = Effect.fn("Generate.people")(function* (references: ReadonlyArray<Reference>) {
-  const faces = yield* Faces
-  return yield* Effect.forEach(references, (reference) =>
-    faces.find(reference.path).pipe(
-      Effect.map((found): Seen => ({ path: reference.path, faces: found.faces.length })),
-      Effect.orElseSucceed((): Seen => ({ path: reference.path, faces: undefined })),
-    ),
-  )
-})
+export const generated = Effect.fn("Generate.generated")(
+  function* (file: string) {
+    const path = yield* Path.Path
+    const folder = path.dirname(file)
+    if (path.basename(folder) === "takes" && path.basename(path.dirname(folder)) === "out") return true
+    const source = yield* Credits.source(file)
+    return Option.exists(source, (text) => text.startsWith("Generated with "))
+  },
+  Effect.orElseSucceed(() => false),
+)
 
-/** Reads a wish's references, keys its take and finds whether it's made; faces are looked for only when it isn't. */
+/** Reads a wish's references, keys its take, finds whether it's made, and, when it isn't, which references corte didn't make. */
 export const look = Effect.fn("Generate.look")(function* (wish: Wish) {
   const fs = yield* FileSystem.FileSystem
   const path = yield* Path.Path
@@ -236,19 +229,20 @@ export const look = Effect.fn("Generate.look")(function* (wish: Wish) {
   const id = yield* key(generator.id, request, wish.take)
   const take = path.join(wish.film, "out", "takes", `${id}.png`)
   const cached = yield* fs.exists(take).pipe(Effect.orElseSucceed(() => false))
-  const seen = cached ? [] : yield* people(references)
-  const looked: Look = { wish, request, key: id, take, cached, seen }
+  const unmade = cached
+    ? []
+    : yield* Effect.filter(
+        references.map((reference) => reference.path),
+        (file) => Effect.map(generated(file), (made) => !made),
+      )
+  const looked: Look = { wish, request, key: id, take, cached, unmade }
   return looked
 })
 
-/** The references that show people, or may, among those about to be sent. */
-export const showing = (looks: ReadonlyArray<Look>): ReadonlyArray<Seen> => {
-  const files = new Map<string, Seen>()
-  for (const looked of looks) {
-    for (const seen of looked.seen) if (seen.faces === undefined || seen.faces > 0) files.set(seen.path, seen)
-  }
-  return [...files.values()]
-}
+/** The references about to be sent that corte didn't make, once each. */
+export const unmade = (looks: ReadonlyArray<Look>): ReadonlyArray<string> => [
+  ...new Set(looks.flatMap((looked) => looked.unmade)),
+]
 
 const shortest = (path: Path.Path, file: string) => {
   const relative = path.relative(path.resolve("."), file)
@@ -262,19 +256,18 @@ export const consent = Effect.fn("Generate.consent")(function* (
 ) {
   const path = yield* Path.Path
   const generator = yield* Generator
-  const shown = showing(looks)
-  if (shown.length === 0) return
-  const names = shown.map((file) => shortest(path, file.path)).join(", ")
-  const one = shown.length === 1
-  const what = shown.every(({ faces }) => faces === undefined)
-    ? `corte can't look for faces here, so it counts ${names} as showing people.`
-    : `${names} ${one ? "shows" : "show"} a person's face.`
-  const notice = `${what} Generating sends ${one ? "it" : "them"} to ${generator.recipient}, outside this machine.`
+  const files = unmade(looks)
+  if (files.length === 0) return
+  const names = files.map((file) => shortest(path, file)).join(", ")
+  const one = files.length === 1
+  const notice =
+    `${names} ${one ? "isn't a picture" : "aren't pictures"} corte generated, so ${one ? "it" : "they"} may show a person. ` +
+    `Generating sends ${one ? "it" : "them"} to ${generator.recipient}, outside this machine.`
   if (yield* ask(notice)) return
   return yield* new ConsentRequired({
     message: `${notice} Nothing was sent.`,
-    files: shown.map((file) => file.path),
-    ask: `May corte send ${names} to ${generator.recipient} to make this picture? Ask the people in ${one ? "it" : "them"}, or whoever owns ${one ? "it" : "them"}.`,
+    files,
+    ask: `May corte send ${names} to make this picture? ${one ? "It goes" : "They go"} to ${generator.recipient}. Ask whoever is in ${one ? "it" : "them"}, or owns ${one ? "it" : "them"}.`,
   })
 })
 
@@ -378,8 +371,8 @@ export interface Delivered {
 }
 
 /**
- * Puts the take at the wish's output at its size, its subject lifted when asked. The picture is made
- * aside and takes the output's place only once it's whole, so a failed cutout leaves what was there.
+ * Puts the take at the wish's output at its size. The picture is made aside and takes the output's
+ * place only once it's whole, so a failure leaves what was there.
  */
 export const deliver = Effect.fn("Generate.deliver")(function* (looked: Look, made: Made) {
   const fs = yield* FileSystem.FileSystem
@@ -389,7 +382,6 @@ export const deliver = Effect.fn("Generate.deliver")(function* (looked: Look, ma
   const enlarged = Math.round(Math.max(wish.size.width / source.width, wish.size.height / source.height) * 100) / 100
   const staging = path.join(yield* fs.makeTempDirectoryScoped({ prefix: "corte-deliver-" }), "picture.png")
   yield* fit(looked.take, staging, wish.size, wish.background)
-  if (wish.cutout) yield* (yield* Cutout).lift({ input: staging, output: staging, crop: false })
   yield* fs.makeDirectory(path.dirname(path.resolve(wish.output)), { recursive: true })
   yield* Output.publish(wish.output, (temporary) => fs.copyFile(staging, temporary))
   const { directory } = yield* Credits.locate(wish.output)
@@ -406,10 +398,7 @@ export const deliver = Effect.fn("Generate.deliver")(function* (looked: Look, ma
         `Generated with ${made.credit} on ${made.date}${wish.take > 1 ? `, take ${wish.take}` : ""}. Prompt: "${wish.prompt}"` +
         (listed.length === 0 ? "" : `. References: ${listed.join(", ")}`),
       license: made.license,
-      changes: [
-        `Cut to ${wish.size.width}×${wish.size.height}${enlarged > 1.05 ? ` from ${source.width}×${source.height}, enlarged ${enlarged}×` : ""}`,
-        ...(wish.cutout ? ["subject lifted onto transparency with corte cutout (Apple's Vision)"] : []),
-      ].join("; "),
+      changes: `Cut to ${wish.size.width}×${wish.size.height}${enlarged > 1.05 ? ` from ${source.width}×${source.height}, enlarged ${enlarged}×` : ""}`,
     },
   }
   return delivered

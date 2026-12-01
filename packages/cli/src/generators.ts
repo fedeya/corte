@@ -163,7 +163,7 @@ export const gemini = Effect.fnUntraced(function* (options: ProviderOptions) {
       const fs = yield* FileSystem.FileSystem
       if (request.background === "transparent") {
         return yield* new GenerateError({
-          message: "Gemini can't make a transparent background: ask for a plain one and use --cutout",
+          message: "Gemini can't make a transparent background: ask for a plain one, or use another generator",
         })
       }
       const references = yield* mimes(request)

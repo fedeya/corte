@@ -105,7 +105,7 @@ request and writes the PNG.
 |---|---|
 | What can make pictures here | `corte doctor --json` (`generators`) |
 | One picture | `corte generate image "<prompt>" --size 1080x1920 --json` |
-| A character or prop to place | `… "<prompt>, plain flat background" --cutout --size 800x800` |
+| A character or prop to place | `… "<prompt>" --transparent --size 800x800` |
 | To choose among a few | `… --takes 3 --json`, read the sheet, then run its `next` with the take's number |
 | A picture from a reference | `… "Image 1 as …" --ref ref.png` (name references Image 1, 2… in order) |
 | Every picture of a film | a plan, `assets/images.json`, then `corte generate images assets/images.json --json` |
@@ -123,7 +123,7 @@ from the film's folder, the one that holds `assets/`, wherever the plan is:
 { "size": "1080x1920", "images": [
   { "prompt": "a lighthouse at dusk, palette #1B2A41 #F2C14E, flat, no text", "output": "assets/img/lighthouse.png" },
   { "prompt": "Image 1 as a clay figure, plain grey background", "refs": ["assets/ref/hero.png"],
-    "size": "800x800", "cutout": true, "output": "assets/img/hero.png", "takes": 3 }
+    "size": "800x800", "transparent": true, "output": "assets/img/hero.png", "takes": 3 }
 ] }
 ```
 
@@ -139,22 +139,21 @@ generator ignores the take.
 
 - Prompt with the film's tokens: its palette as hex, its era, its materials, the framing, and
   "no text" unless the text is the point.
-- For a subject to place on a shot, ask for a plain flat background and `--cutout`: cleaner than a
-  generator's own transparency.
-- Look at the sheet before a picture goes in a shot: one read shows every take, and a cutout on
-  light and on dark, where a halo shows.
-- **A reference that shows a person leaves the machine.** corte looks for faces first; with
-  `--json` it answers `ok: false`, `code: "consent_required"`, and an `ask`. Put that question to
-  the user and wait; only if they agree, run the `retry`. Never add `--share-faces` yourself.
+- For a subject to place on a shot, `--transparent`; or a plain flat background, cut out after
+  (below).
+- Look at the sheet before a picture goes in a shot: one read shows every take, and one with
+  transparency on light and on dark, where a halo shows.
+- **A reference leaves the machine.** A picture corte generated (a take in `out/takes`, or an
+  asset its `CREDITS.md` says was generated) goes without asking; any other may show a person, so
+  corte asks first. With `--json` it answers `ok: false`, `code: "consent_required"`, and an `ask`:
+  put that question to the user and wait; only if they agree, run the `retry`. Never add
+  `--share-references` yourself.
 - Generated pictures can carry invisible watermarks (Gemini's SynthID), and some plans keep rights.
 
 **Tools**
 
-- Cut out a subject: `corte cutout in.png --output out.png` on macOS (Apple's Vision, on this
-  machine; `--crop` trims to the subject and says where it stood in the picture). It cleans the
-  edge, so the old background doesn't show as a halo on the new one: look at the PNG over a dark
-  and a light color anyway. Elsewhere, `uvx --from "rembg[cpu,cli]" rembg i -m birefnet-general
-  in.png out.png` (pass `-m birefnet-general`, MIT: the default model is non-commercial).
+- Cut out a subject: `uvx --from "rembg[cpu,cli]" rembg i -m birefnet-general in.png out.png`
+  (pass `-m birefnet-general`, MIT: the default model is non-commercial).
 - Crop to fill a frame: `magick in.jpg -resize 1920x1080^ -gravity center -extent 1920x1080 out.jpg`,
   or with FFmpeg, which corte needs anyway: `ffmpeg -i in.jpg -vf "scale=1920:1080:force_original_aspect_ratio=increase,crop=1920:1080" out.png`.
   `sips -g pixelWidth -g pixelHeight in.png` reads a size on macOS.

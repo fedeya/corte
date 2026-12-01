@@ -6,8 +6,6 @@ import { FetchHttpClient, HttpRouter, HttpServer, type HttpServerRequest } from 
 import { NetAddress } from "effect/net"
 import { HttpApiBuilder } from "effect/http-api"
 import * as Credits from "../packages/cli/src/credits.ts"
-import { Cutout, CutoutFailed } from "../packages/cli/src/cutout.ts"
-import { Faces, FacesFailed } from "../packages/cli/src/faces.ts"
 import * as Generate from "../packages/cli/src/generate.ts"
 import * as Generators from "../packages/cli/src/generators.ts"
 import * as ImageApis from "../packages/cli/src/image-apis.ts"
@@ -113,34 +111,7 @@ describe("generate image", () => {
       }),
     )
 
-  /** Faces that sees what it's told to: a number of faces in every picture, or nothing it can look at. */
-  const seeing = (faces: number | "can't look") =>
-    Layer.succeed(
-      Faces,
-      Faces.of({
-        find: () =>
-          faces === "can't look"
-            ? Effect.fail(new FacesFailed({ message: "Apple's Vision runs on macOS only" }))
-            : Effect.succeed({
-                width: 256,
-                height: 256,
-                faces: Array.from({ length: faces }, () => ({
-                  box: { x: 0, y: 0, width: 10, height: 10 },
-                  confidence: 1,
-                  roll: 0,
-                  yaw: 0,
-                  pitch: 0,
-                  landmarks: {},
-                })),
-              }),
-      }),
-    )
-
-  const platform = Layer.mergeAll(
-    BunServices.layer,
-    BunCrypto.layerDigest,
-    Cutout.layer.pipe(Layer.provide(BunServices.layer)),
-  )
+  const platform = Layer.mergeAll(BunServices.layer, BunCrypto.layerDigest)
 
   /** One wish through every phase: look, consent, make, deliver. */
   const pipeline = Effect.fnUntraced(function* (wish: Generate.Wish, ask: (notice: string) => Effect.Effect<boolean>) {
@@ -169,21 +140,22 @@ describe("generate image", () => {
         references: [style],
         output: path.join(film, "assets", "img", "fox.png"),
         take: 1,
-        cutout: false,
       }
       const asked = yield* Ref.make(0)
       const ask = () => Ref.update(asked, (count) => count + 1).pipe(Effect.as(true))
-      const first = yield* pipeline(wish, ask).pipe(Effect.provide([painter(calls), seeing(0)]))
+      const first = yield* pipeline(wish, ask).pipe(Effect.provide(painter(calls)))
       expect(first.looked.cached).toBe(false)
       expect(first.looked.request.aspect).toBe("16:9")
       expect(first.looked.take).toBe(path.join(film, "out", "takes", `${first.looked.key}.png`))
       expect((yield* Ref.get(calls)).map(({ prompt }) => prompt)).toEqual(["Image 1 | as a fox"])
-      expect(yield* Ref.get(asked)).toBe(0)
+      // style.png isn't a picture corte generated: asked about once, before the first take.
+      expect(yield* Ref.get(asked)).toBe(1)
       expect(Generate.pngSize(yield* fs.readFile(wish.output))).toEqual({ width: 200, height: 100 })
 
-      const second = yield* pipeline(wish, ask).pipe(Effect.provide([painter(calls), seeing(0)]))
+      const second = yield* pipeline(wish, ask).pipe(Effect.provide(painter(calls)))
       expect(second.looked.cached).toBe(true)
       expect(yield* Ref.get(calls)).toHaveLength(1)
+      expect(yield* Ref.get(asked)).toBe(1)
 
       const credits = yield* fs.readFileString(path.join(film, "assets", "CREDITS.md"))
       expect(credits).toMatch(
@@ -193,78 +165,79 @@ describe("generate image", () => {
     }).pipe(Effect.scoped, Effect.provide(platform)),
   )
 
-  for (const [faces, says] of [
-    [1, /shows a person's face/],
-    ["can't look", /can't look for faces here/],
-  ] as const) {
-    it.effect(
-      `sends nothing when a reference ${faces === 1 ? "shows a face" : "can't be looked at"} and nobody agreed`,
-      () =>
-        Effect.gen(function* () {
-          const fs = yield* FileSystem.FileSystem
-          const directory = yield* fs.makeTempDirectoryScoped()
-          const calls = yield* Ref.make<ReadonlyArray<Generate.Request>>([])
-          const notices = yield* Ref.make<ReadonlyArray<string>>([])
-          yield* fs.writeFile(`${directory}/photo.png`, disc())
-          const error = yield* Effect.flip(
-            pipeline(
-              {
-                film: directory,
-                prompt: "a fox",
-                size: { width: 64, height: 64 },
-                background: "opaque",
-                references: [`${directory}/photo.png`],
-                output: `${directory}/fox.png`,
-                take: 1,
-                cutout: false,
-              },
-              (notice) => Ref.update(notices, (all) => [...all, notice]).pipe(Effect.as(false)),
-            ).pipe(Effect.provide([painter(calls), seeing(faces)])),
-          )
-          expect(error._tag).toBe("ConsentRequired")
-          if (error._tag === "ConsentRequired") {
-            expect(error.ask).toMatch(/^May corte send .*photo\.png to the test painter/)
-          }
-          const [notice] = yield* Ref.get(notices)
-          expect(notice).toMatch(says)
-          expect(notice).toMatch(/sends it to the test painter, outside this machine/)
-          expect(yield* Ref.get(calls)).toHaveLength(0)
-          expect(yield* fs.exists(`${directory}/fox.png`)).toBe(false)
-        }).pipe(Effect.scoped, Effect.provide(platform)),
-    )
-  }
-
-  it.effect("leaves the picture that was there when its cutout fails", () =>
+  it.effect("asks before a reference corte didn't make leaves the machine, and sends nothing when nobody agreed", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem
       const directory = yield* fs.makeTempDirectoryScoped()
-      const output = `${directory}/assets/fox.png`
-      yield* fs.makeDirectory(`${directory}/assets`)
-      yield* fs.writeFileString(output, "the picture that was there")
       const calls = yield* Ref.make<ReadonlyArray<Generate.Request>>([])
-      const refusing = Layer.succeed(
-        Cutout,
-        Cutout.of({ lift: () => Effect.fail(new CutoutFailed({ message: "Vision found no subject" })) }),
-      )
-      const wish: Generate.Wish = {
-        film: directory,
-        prompt: "a fox",
-        size: { width: 64, height: 64 },
-        background: "opaque",
-        references: [],
-        output,
-        take: 1,
-        cutout: true,
-      }
+      const notices = yield* Ref.make<ReadonlyArray<string>>([])
+      yield* fs.writeFile(`${directory}/photo.png`, disc())
       const error = yield* Effect.flip(
-        Effect.gen(function* () {
-          const looked = yield* Generate.look(wish)
-          return yield* Generate.deliver(looked, yield* Generate.make(looked))
-        }).pipe(Effect.provide([painter(calls), seeing(0), refusing])),
+        pipeline(
+          {
+            film: directory,
+            prompt: "a fox",
+            size: { width: 64, height: 64 },
+            background: "opaque",
+            references: [`${directory}/photo.png`],
+            output: `${directory}/fox.png`,
+            take: 1,
+          },
+          (notice) => Ref.update(notices, (all) => [...all, notice]).pipe(Effect.as(false)),
+        ).pipe(Effect.provide(painter(calls))),
       )
-      expect(error).toMatchObject({ _tag: "CutoutFailed" })
-      expect(yield* fs.readFileString(output)).toBe("the picture that was there")
-    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(BunServices.layer, BunCrypto.layerDigest))),
+      expect(error._tag).toBe("ConsentRequired")
+      if (error._tag === "ConsentRequired") {
+        expect(error.ask).toMatch(/^May corte send .*photo\.png to make this picture\? It goes to the test painter\./)
+      }
+      const [notice] = yield* Ref.get(notices)
+      expect(notice).toMatch(/photo\.png isn't a picture corte generated, so it may show a person/)
+      expect(notice).toMatch(/sends it to the test painter, outside this machine/)
+      expect(yield* Ref.get(calls)).toHaveLength(0)
+      expect(yield* fs.exists(`${directory}/fox.png`)).toBe(false)
+    }).pipe(Effect.scoped, Effect.provide(platform)),
+  )
+
+  it.effect("sends a picture corte made without asking: a kept take, or an asset credited as generated", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const film = yield* fs.makeTempDirectoryScoped()
+      yield* fs.makeDirectory(`${film}/out/takes`, { recursive: true })
+      yield* fs.makeDirectory(`${film}/assets/img`, { recursive: true })
+      yield* fs.writeFile(`${film}/out/takes/fox-1.png`, disc())
+      yield* fs.writeFile(`${film}/assets/img/kite.png`, disc())
+      yield* Credits.record(`${film}/assets/img/kite.png`, {
+        source: "Generated with a test painter on 2026-12-01",
+        license: "Test",
+        changes: "None",
+      })
+      yield* fs.writeFile(`${film}/assets/img/photo.png`, disc())
+      yield* Credits.record(`${film}/assets/img/photo.png`, {
+        source: "The user's photo",
+        license: "Theirs",
+        changes: "None",
+      })
+      expect(yield* Generate.generated(`${film}/out/takes/fox-1.png`)).toBe(true)
+      expect(yield* Generate.generated(`${film}/assets/img/kite.png`)).toBe(true)
+      expect(yield* Generate.generated(`${film}/assets/img/photo.png`)).toBe(false)
+
+      const calls = yield* Ref.make<ReadonlyArray<Generate.Request>>([])
+      const asked = yield* Ref.make(0)
+      yield* pipeline(
+        {
+          film,
+          prompt: "Image 1 and Image 2 together",
+          size: { width: 64, height: 64 },
+          background: "opaque",
+          references: [`${film}/out/takes/fox-1.png`, `${film}/assets/img/kite.png`],
+          output: `${film}/assets/img/together.png`,
+          take: 1,
+        },
+        () => Ref.update(asked, (count) => count + 1).pipe(Effect.as(true)),
+      ).pipe(Effect.provide(painter(calls)))
+      expect(yield* Ref.get(asked)).toBe(0)
+      expect(yield* Ref.get(calls)).toHaveLength(1)
+    }).pipe(Effect.scoped, Effect.provide(platform)),
   )
 
   it("asks for the shape nearest the size, and names a picture after its prompt", () => {

@@ -15,7 +15,6 @@ import * as Prompt from "effect/cli/Prompt"
 import * as TerminalCapabilities from "effect/cli/TerminalCapabilities"
 import * as FetchHttpClient from "effect/http/FetchHttpClient"
 import * as Credits from "./credits.ts"
-import { Cutout } from "./cutout.ts"
 import * as Generate from "./generate.ts"
 import * as Generators from "./generators.ts"
 import { answering, Json, say } from "./report.ts"
@@ -31,77 +30,20 @@ const pngOutput = (description: string) =>
     Flag.withDescription(description),
   )
 
-/** Where a film keeps its sheets: `out/sheets` beside the `assets` the file belongs to. */
-const sheetFor = Effect.fnUntraced(function* (file: string, name: string) {
-  const path = yield* Path.Path
-  return path.join(yield* Generate.filmOf(file), "out", "sheets", `${name}.png`)
-})
-
 const relative = Effect.fnUntraced(function* (file: string) {
   const path = yield* Path.Path
   const near = path.relative(path.resolve("."), file)
   return near.startsWith("..") ? file : near
 })
 
-export const cutout = Command.make(
-  "cutout",
-  {
-    picture: Argument.File("picture", { mustExist: true }).pipe(
-      Argument.withDescription("The picture to lift the subject out of"),
-    ),
-    output: pngOutput("Path for the PNG"),
-    crop: Flag.Boolean("crop").pipe(
-      Flag.withDescription("Trim the PNG to the subjects, and say where it starts in the picture"),
-      Flag.withDefault(false),
-    ),
-  },
-  Effect.fn("CLI.cutout")(function* ({ picture, output, crop }) {
-    const { subjects, box, output: written } = yield* (yield* Cutout).lift({ input: picture, output, crop })
-    const path = yield* Path.Path
-    const sheet = yield* Sheet.write(
-      [{ file: output, label: path.basename(output) }],
-      yield* sheetFor(output, path.basename(output, ".png")),
-    )
-    yield* say(
-      {
-        output: yield* relative(output),
-        size: `${written.width}x${written.height}`,
-        subjects,
-        box,
-        placed: { x: written.x, y: written.y },
-        sheet: yield* relative(sheet),
-      },
-      [
-        `${output} · ${written.width}×${written.height} · ${subjects} ${subjects === 1 ? "subject" : "subjects"} ` +
-          `at ${box.x},${box.y} ${box.width}×${box.height} in the picture${crop ? `; the PNG starts at ${written.x},${written.y}` : ""}`,
-        `Look at it on light and dark: ${yield* relative(sheet)}`,
-      ],
-    )
-  }, answering),
-).pipe(
-  Command.withDescription(
-    "Lift the subject out of a picture onto transparency, its edge cleaned, on this machine (Apple's Vision, macOS)",
-  ),
-  Command.withExamples([
-    {
-      command: "corte cutout photo.jpg --output assets/img/subject.png",
-      description: "The subject on transparency, the picture's size",
-    },
-    {
-      command: "corte cutout photo.jpg --output assets/img/subject.png --crop --json",
-      description: "Trimmed to the subject; the JSON says where it stood",
-    },
-  ]),
-)
-
-// Asking before a reference that shows a person leaves the machine: in a terminal, a question;
-// with --json or without a terminal, never, so an agent gets the question to put to its user.
-const asker = Effect.fnUntraced(function* (shareFaces: boolean) {
+// Asking before a reference corte didn't make leaves the machine: in a terminal, a question; with
+// --json or without a terminal, never, so an agent gets the question to put to its user.
+const asker = Effect.fnUntraced(function* (shareReferences: boolean) {
   const terminal = yield* TerminalCapabilities.TerminalCapabilities
   const services = yield* Effect.context<Prompt.Environment>()
   const json = yield* Json
   return (notice: string) =>
-    shareFaces
+    shareReferences
       ? Effect.succeed(true)
       : json || !terminal.canPrompt
         ? Effect.succeed(false)
@@ -114,14 +56,14 @@ const asker = Effect.fnUntraced(function* (shareFaces: boolean) {
 
 const quoted = (word: string) => (/^[\w./:=@,+-]+$/.test(word) ? word : `'${word.replaceAll("'", `'\\''`)}'`)
 
-/** This command again, with `--share-faces`: what to run once the user agrees. */
+/** This command again, with `--share-references`: what to run once the user agrees. */
 const withConsent = Effect.sync(
   () =>
     `corte ${process.argv
       .slice(2)
-      .filter((word) => word !== "--share-faces")
+      .filter((word) => word !== "--share-references")
       .map(quoted)
-      .join(" ")} --share-faces`,
+      .join(" ")} --share-references`,
 )
 
 /** This command again, choosing one take: as it was typed, its `--takes` (and any `--take`, `--dry-run`) swapped for `--take <n>`. */
@@ -203,9 +145,9 @@ const size = Flag.String("size").pipe(
   ),
   Flag.withDefault({ width: 1920, height: 1080 }),
 )
-const shareFaces = Flag.Boolean("share-faces").pipe(
+const shareReferences = Flag.Boolean("share-references").pipe(
   Flag.withDescription(
-    "Send references that show people without asking: only once the people in them, or whoever owns the photos, agreed. An agent asks its user first",
+    "Send references corte didn't generate without asking: only once whoever is in them, or owns them, agreed. An agent asks its user first",
   ),
   Flag.withDefault(false),
 )
@@ -236,18 +178,12 @@ const planned = Effect.fnUntraced(function* (looks: ReadonlyArray<Generate.Look>
         aspect: looked.request.aspect,
         take: looked.wish.take,
         kept: looked.cached,
-        cutout: looked.wish.cutout,
         background: looked.wish.background,
         references: yield* Effect.forEach(looked.request.references, (reference) => relative(reference.path)),
       }
     }),
   )
-  const showing = yield* Effect.forEach(
-    Generate.showing(looks),
-    Effect.fnUntraced(function* (seen) {
-      return { file: yield* relative(seen.path), faces: seen.faces ?? "unknown" }
-    }),
-  )
+  const asking = yield* Effect.forEach(Generate.unmade(looks), relative)
   const toMake = looks.filter((looked) => !looked.cached).length
   return {
     result: {
@@ -255,18 +191,20 @@ const planned = Effect.fnUntraced(function* (looks: ReadonlyArray<Generate.Look>
       generator: generator.id,
       recipient: generator.recipient,
       pictures,
-      showingPeople: showing,
+      wouldAsk: asking,
       toMake,
     },
     lines: [
       `Would make ${toMake} of ${looks.length} ${looks.length === 1 ? "picture" : "pictures"} with ${generator.id} (sent to ${generator.recipient}); the rest are kept from before.`,
       ...pictures.map(
         (picture) =>
-          `  ${picture.output} · ${picture.size} (asked as ${picture.aspect}) · take ${picture.take}${picture.cutout ? " · cut out" : ""}${picture.kept ? " · kept, nothing to send" : ""}`,
+          `  ${picture.output} · ${picture.size} (asked as ${picture.aspect}) · take ${picture.take}${picture.kept ? " · kept, nothing to send" : ""}`,
       ),
-      ...(showing.length === 0
+      ...(asking.length === 0
         ? []
-        : [`It would ask first: ${showing.map((seen) => seen.file).join(", ")} may show people.`]),
+        : [
+            `It would ask first: ${asking.join(", ")} ${asking.length === 1 ? "isn't a picture" : "aren't pictures"} corte generated.`,
+          ]),
     ],
   }
 })
@@ -286,11 +224,7 @@ const generateImage = Command.make(
       ),
     ),
     transparent: Flag.Boolean("transparent").pipe(
-      Flag.withDescription("Ask the generator for a transparent background (rough edges: --cutout is usually cleaner)"),
-      Flag.withDefault(false),
-    ),
-    cutout: Flag.Boolean("cutout").pipe(
-      Flag.withDescription("Lift the subject onto transparency once it's made: ask for a plain background"),
+      Flag.withDescription("Ask the generator for a transparent background, for a subject to place"),
       Flag.withDefault(false),
     ),
     take: Flag.Int("take").pipe(
@@ -307,7 +241,7 @@ const generateImage = Command.make(
       ),
       Flag.optional,
     ),
-    shareFaces,
+    shareReferences,
     dryRun,
     generator,
     model,
@@ -315,7 +249,7 @@ const generateImage = Command.make(
   Effect.fn("CLI.generateImage")(
     function* (input) {
       const path = yield* Path.Path
-      const ask = yield* asker(input.shareFaces)
+      const ask = yield* asker(input.shareReferences)
       const output = Option.isSome(input.output) ? input.output.value : yield* defaultOutput(input.prompt)
       const name = path.basename(output, ".png")
       const film = yield* Generate.filmOf(output)
@@ -329,7 +263,6 @@ const generateImage = Command.make(
         references: input.references,
         output: several ? path.join(film, "out", "takes", `${name}-${input.take + index}.png`) : output,
         take: input.take + index,
-        cutout: input.cutout,
       }))
       const looks = yield* Effect.forEach(wishes, Generate.look, { concurrency: 4 })
       if (input.dryRun) {
@@ -436,8 +369,8 @@ const generateImage = Command.make(
       description: "A vertical background, in assets/img/",
     },
     {
-      command: `corte generate image "Image 1 as a clay figure, plain grey background" --ref hero.png --cutout --size 800x800`,
-      description: "A character from a reference, lifted onto transparency",
+      command: `corte generate image "Image 1 as a clay figure" --ref hero.png --transparent --size 800x800`,
+      description: "A character from a reference, on transparency",
     },
     {
       command: `corte generate image "a red kite, plain background" --takes 3 --json`,
@@ -458,7 +391,6 @@ const PlanImage = Schema.Struct({
   output: Schema.optionalKey(Schema.String.check(Schema.isPattern(/\.png$/i))),
   refs: Schema.optionalKey(Schema.Array(Schema.String)),
   size: Schema.optionalKey(Generate.Size),
-  cutout: Schema.optionalKey(Schema.Boolean),
   transparent: Schema.optionalKey(Schema.Boolean),
   /** Which take goes to `output`. */
   take: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 99 }))),
@@ -529,7 +461,6 @@ export const jobsOf = Effect.fnUntraced(function* (plan: Plan, folder: string) {
       references: (image.refs ?? []).map((reference) => path.resolve(folder, reference)),
       output: to,
       take,
-      cutout: image.cutout === true,
     })
     const name = path.basename(output, ".png")
     const takes = Array.from({ length: image.takes ?? 0 }, (_, take): Job => ({
@@ -555,7 +486,7 @@ const generateImages = Command.make(
   {
     plan: Argument.File("plan", { mustExist: true }).pipe(
       Argument.withDescription(
-        'A JSON plan: { "with"?, "size"?: "1080x1920", "images": [{ "prompt", "output"?, "refs"?, "size"?, "cutout"?, "transparent"?, "takes"?, "take"? }] }. ' +
+        'A JSON plan: { "with"?, "size"?: "1080x1920", "images": [{ "prompt", "output"?, "refs"?, "size"?, "transparent"?, "takes"?, "take"? }] }. ' +
           "Paths start from the film's folder, the one that holds assets/",
       ),
     ),
@@ -564,7 +495,7 @@ const generateImages = Command.make(
       Flag.between(0, 50),
       Flag.withDescription('Choose a take: 2=3 sets image 2\'s "take" to 3 in the plan, then makes the plan'),
     ),
-    shareFaces,
+    shareReferences,
     dryRun,
     generator: Flag.String("with").pipe(
       Flag.withDescription("Overrides the plan's \"with\": auto, openai, gemini, chatgpt, or a program's path"),
@@ -584,7 +515,7 @@ const generateImages = Command.make(
       const choice = Option.getOrElse(input.generator, () => plan.with ?? "auto")
       const chosen = Option.orElse(input.model, () => Option.fromNullishOr(plan.model))
       return yield* Effect.gen(function* () {
-        const ask = yield* asker(input.shareFaces)
+        const ask = yield* asker(input.shareReferences)
         const folder = yield* planFolder(input.plan)
         const jobs = yield* jobsOf(plan, folder)
         const looks = yield* Effect.forEach(jobs, (job) => Generate.look(job.wish), { concurrency: 4 })

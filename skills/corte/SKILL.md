@@ -92,9 +92,9 @@ or over 45 seconds, runs every step.
 ### 1. Brief
 
 **Preflight** first, and write what the machine can do into `plan/brief.md`, so nobody pitches
-what can't be built: `corte doctor --json` lists FFmpeg, the GPU (3D and shaders), Vision
-(cutouts), each voice, the image generators that are ready, Blender and `uv`, and for each
-missing one the command that brings it.
+what can't be built: `corte doctor --json` lists FFmpeg, the GPU (3D and shaders), each voice,
+the image generators that are ready, Blender and `uv`, and for each missing one the command that
+brings it.
 
 **Taste**: read `taste.md` in the folder the films live in (`references/taste.md` says how it
 works); if there is none, create it from what the user says now. Ask for a film or two they love

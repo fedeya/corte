@@ -23,14 +23,14 @@ describe("answers", () => {
           message: "photo.png shows a person's face.",
           files: ["photo.png"],
           ask: "May corte send photo.png?",
-          retry: "corte … --share-faces",
+          retry: "corte … --share-references",
         }),
       ),
     ).toEqual({
       code: "consent_required",
       message: "photo.png shows a person's face.",
       ask: "May corte send photo.png?",
-      retry: "corte … --share-faces",
+      retry: "corte … --share-references",
     })
     expect(problemOf(new CliError.UserError({ cause: new Generate.GenerateError({ message: "inside" }) }))).toEqual({
       code: "generate_error",
@@ -84,7 +84,7 @@ describe("plans", () => {
             output: "assets/kite.png",
             refs: ["assets/ref.png"],
             size: "400x400",
-            cutout: true,
+            transparent: true,
             takes: 2,
           },
           { prompt: "a cat", output: "assets/cat.png", takes: 2, take: 2 },
@@ -102,14 +102,11 @@ describe("plans", () => {
       expect(jobs[1]?.wish).toMatchObject({
         size: { width: 400, height: 400 },
         references: [`${film}/assets/ref.png`],
-        cutout: true,
+        background: "transparent",
       })
     }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
   )
 })
-
-// Vision lifts a subject on macOS; elsewhere a transparent background keeps the alpha these tests check.
-const lift = process.platform === "darwin" ? "--cutout" : "--transparent"
 
 /** Runs the CLI in a folder, without provider keys in its environment; gives its stdout as JSON and its exit code. */
 const corte = Effect.fnUntraced(function* (cwd: string, args: ReadonlyArray<string>) {
@@ -213,7 +210,7 @@ describe("the CLI answers in JSON", () => {
           "a lantern",
           "--size",
           "200x200",
-          lift,
+          "--transparent",
           "--output",
           "assets/lantern.png",
           "--with",
@@ -228,7 +225,7 @@ describe("the CLI answers in JSON", () => {
             { take: 1, generated: true, file: "out/takes/lantern-1.png" },
             { take: 2, generated: true },
           ],
-          next: `corte generate image 'a lantern' --size 200x200 ${lift} --output assets/lantern.png --with ${program} --json --take <n>`,
+          next: `corte generate image 'a lantern' --size 200x200 --transparent --output assets/lantern.png --with ${program} --json --take <n>`,
         })
         expect(yield* fs.exists(path.join(film, "assets/lantern.png"))).toBe(false)
         const pick = yield* corte(film, [
@@ -237,7 +234,7 @@ describe("the CLI answers in JSON", () => {
           "a lantern",
           "--size",
           "200x200",
-          lift,
+          "--transparent",
           "--output",
           "assets/lantern.png",
           "--with",
@@ -259,7 +256,6 @@ describe("the CLI answers in JSON", () => {
           program,
           "--take",
           "3",
-          "--cutout",
           "--dry-run",
           "--json",
         ])
@@ -267,7 +263,7 @@ describe("the CLI answers in JSON", () => {
           ok: true,
           dryRun: true,
           toMake: 1,
-          pictures: [{ take: 3, kept: false, aspect: "3:2", cutout: true }],
+          pictures: [{ take: 3, kept: false, aspect: "3:2" }],
         })
 
         yield* fs.writeFileString(
@@ -440,16 +436,7 @@ describe("the CLI answers in JSON", () => {
           }),
         )(answer)
         expect(checks.map((check) => check.id)).toEqual(
-          expect.arrayContaining([
-            "ffmpeg",
-            "gpu",
-            "vision",
-            "hearing",
-            "generate:openai",
-            "generate:chatgpt",
-            "blender",
-            "uv",
-          ]),
+          expect.arrayContaining(["ffmpeg", "gpu", "hearing", "generate:openai", "generate:chatgpt", "blender", "uv"]),
         )
         expect(checks.find((check) => check.id === "generate:openai")).toMatchObject({
           ok: false,

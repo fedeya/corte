@@ -91,21 +91,6 @@ export const checks = Effect.gen(function* () {
       Effect.scoped,
     )
   })
-  const vision = Effect.gen(function* () {
-    const ready = check(
-      "vision",
-      "corte cutout, and telling whether a reference shows a person",
-      mac ? "xcode-select --install" : undefined,
-    )
-    if (!mac) {
-      return ready(
-        false,
-        `Apple's Vision, on macOS only; elsewhere: uvx --from "rembg[cpu,cli]" rembg i -m birefnet-general in.png out.png`,
-      )
-    }
-    const swift = yield* versionOf("swift", ["--version"])
-    return ready(Option.isSome(swift), Option.isSome(swift) ? "Apple's Vision, through Swift" : "Swift isn't installed")
-  })
   const voices = Effect.forEach(Speech.models, (model) =>
     Speech.installed(model.name).pipe(
       Effect.orElseSucceed(() => false),
@@ -186,7 +171,7 @@ export const checks = Effect.gen(function* () {
       ),
     ),
   )
-  const found = yield* Effect.all([ffmpeg, gpu, skia, vision, voices, hearing, openai, gemini, chatgpt, blender, uv], {
+  const found = yield* Effect.all([ffmpeg, gpu, skia, voices, hearing, openai, gemini, chatgpt, blender, uv], {
     concurrency: "unbounded",
   })
   const list: ReadonlyArray<Check> = found.flat()
@@ -206,7 +191,6 @@ export const doctor = Command.make(
     const can = {
       render: ready("ffmpeg"),
       threeD: ready("gpu"),
-      cutout: ready("vision"),
       generate: generators,
       voices: list
         .filter((item) => item.ok && item.id.startsWith("voice:"))
@@ -222,13 +206,13 @@ export const doctor = Command.make(
           `${item.ok ? "✓" : "✗"} ${item.id.padEnd(width)}  ${item.detail} · ${item.for}${item.next === undefined ? "" : `\n  ${" ".repeat(width)}  → ${item.next}`}`,
       ),
       generators.length === 0
-        ? "No image generator is ready: corte cutout and the pictures you bring still work."
+        ? "No image generator is ready: the pictures you bring still work."
         : `corte generate --with auto uses ${generators[0]}.`,
     ])
   }, answering),
 ).pipe(
   Command.withDescription(
-    "Say what this machine can do with corte: FFmpeg, the GPU, Vision, voices, image generators, Blender, uv, and how to get what's missing",
+    "Say what this machine can do with corte: FFmpeg, the GPU, voices, image generators, Blender, uv, and how to get what's missing",
   ),
   Command.withExamples([
     { command: "corte doctor", description: "A list a person reads" },

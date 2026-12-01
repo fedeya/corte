@@ -66,3 +66,12 @@ export const record = Effect.fn("Credits.record")(function* (file: string, entry
   yield* fs.writeFileString(credits, upsert(before, { ...entry, asset }))
   return credits
 })
+
+/** The source a file's CREDITS.md gives it, if it has a row there. */
+export const source = Effect.fn("Credits.source")(function* (file: string) {
+  const fs = yield* FileSystem.FileSystem
+  const { credits, asset } = yield* locate(file)
+  if (!(yield* fs.exists(credits))) return Option.none<string>()
+  const row = (yield* fs.readFileString(credits)).split("\n").find((line) => line.startsWith(startOf(asset)))
+  return Option.map(Option.fromNullishOr(row), (line) => line.slice(startOf(asset).length).trim().split(" | ")[0] ?? "")
+})
