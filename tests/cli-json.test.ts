@@ -1,0 +1,576 @@
+import { fileURLToPath } from "node:url"
+import { BunServices } from "@effect/platform-bun"
+import { describe, expect, it } from "@effect/vitest"
+import { Effect, FileSystem, Path, Schema, Stream } from "effect"
+import { CliError } from "effect/cli"
+import { ChildProcess, ChildProcessSpawner } from "effect/process"
+import * as Generate from "../packages/cli/src/generate.ts"
+import * as Make from "../packages/cli/src/make.ts"
+import { problemOf } from "../packages/cli/src/report.ts"
+import * as Sheet from "../packages/cli/src/sheet.ts"
+
+const cli = fileURLToPath(new URL("../packages/cli/src/cli.ts", import.meta.url))
+const png = fileURLToPath(new URL("../packages/core/src/internal/png.ts", import.meta.url))
+
+describe("answers", () => {
+  it("names every error by its tag, and carries what to do next", () => {
+    expect(
+      problemOf(new Generate.GenerateError({ message: "OpenAI needs an API key", next: "export OPENAI_API_KEY=…" })),
+    ).toEqual({ code: "generate_error", message: "OpenAI needs an API key", next: "export OPENAI_API_KEY=…" })
+    expect(
+      problemOf(
+        new Generate.ConsentRequired({
+          message: "photo.png shows a person's face.",
+          files: ["photo.png"],
+          ask: "May corte send photo.png?",
+          retry: "corte … --share-references",
+        }),
+      ),
+    ).toEqual({
+      code: "consent_required",
+      message: "photo.png shows a person's face.",
+      ask: "May corte send photo.png?",
+      retry: "corte … --share-references",
+    })
+    expect(problemOf(new CliError.UserError({ cause: new Generate.GenerateError({ message: "inside" }) }))).toEqual({
+      code: "generate_error",
+      message: "inside",
+    })
+    expect(problemOf(new Error("plain"))).toEqual({ code: "failed", message: "plain" })
+  })
+})
+
+describe("sheets", () => {
+  const tile = (label: string, transparent: boolean): Sheet.Tile => ({
+    label,
+    width: 60,
+    height: 60,
+    rgba: new Uint8Array(60 * 60 * 4).map((_, index) => (index % 4 === 3 ? (transparent ? 0 : 255) : 200)),
+  })
+
+  it("labels each picture, and shows one with transparency on light and on dark, judged by its pixels", () => {
+    const sheet = Sheet.compose([tile("1 sky.png", false), tile("2 cat.png", true)])
+    expect({ width: sheet.width, height: sheet.height }).toEqual({
+      width: 12 + 60 + 12 + 60 + 12 + 60 + 12,
+      height: 12 + 60 + 26 + 12,
+    })
+    const at = (x: number, y: number) => [
+      ...sheet.rgba.subarray((y * sheet.width + x) * 4, (y * sheet.width + x) * 4 + 3),
+    ]
+    expect(at(12 + 30, 12 + 30)).toEqual([200, 200, 200])
+    expect(at(12 + 60 + 12 + 30, 12 + 30)).toEqual([238, 238, 238])
+    expect(at(12 + 60 + 12 + 60 + 12 + 30, 12 + 30)).toEqual([18, 18, 22])
+    // The label's first glyph, a "1", has ink in its stem.
+    expect(at(12 + 2 * 2, 12 + 60 + 7 + 3 * 2)).toEqual([236, 232, 220])
+    expect(Sheet.transparent(new Uint8Array([0, 0, 0, 255, 0, 0, 0, 254]))).toBe(true)
+    expect(Sheet.transparent(new Uint8Array([0, 0, 0, 255]))).toBe(false)
+  })
+})
+
+describe("plans", () => {
+  it.effect("reads a plan's pictures from the film's folder, its takes to choose from, and its defaults", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const film = yield* fs.makeTempDirectoryScoped()
+      yield* fs.makeDirectory(`${film}/assets`)
+      yield* fs.writeFileString(`${film}/assets/images.json`, "{}")
+      expect(yield* Make.planFolder(`${film}/assets/images.json`)).toBe(film)
+      const plan = yield* Schema.decodeEffect(Make.Plan)({
+        size: "1080x1920",
+        images: [
+          { prompt: "A lighthouse at dusk" },
+          {
+            prompt: "a kite",
+            output: "assets/kite.png",
+            refs: ["assets/ref.png"],
+            size: "400x400",
+            transparent: true,
+            takes: 2,
+          },
+          { prompt: "a cat", output: "assets/cat.png", takes: 2, take: 2 },
+        ],
+      })
+      const jobs = yield* Make.jobsOf(plan, film)
+      expect(jobs.map(({ image, wish, credit }) => ({ image, output: wish.output, take: wish.take, credit }))).toEqual([
+        { image: 1, output: `${film}/assets/img/a-lighthouse-at-dusk.png`, take: 1, credit: true },
+        { image: 2, output: `${film}/out/takes/2-kite-1.png`, take: 1, credit: false },
+        { image: 2, output: `${film}/out/takes/2-kite-2.png`, take: 2, credit: false },
+        { image: 3, output: `${film}/out/takes/3-cat-1.png`, take: 1, credit: false },
+        { image: 3, output: `${film}/out/takes/3-cat-2.png`, take: 2, credit: false },
+        { image: 3, output: `${film}/assets/cat.png`, take: 2, credit: true },
+      ])
+      expect(jobs[1]?.wish).toMatchObject({
+        size: { width: 400, height: 400 },
+        references: [`${film}/assets/ref.png`],
+        background: "transparent",
+      })
+    }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
+  )
+})
+
+/** Runs the CLI in a folder, without provider keys in its environment; gives its stdout as JSON and its exit code. */
+const corte = Effect.fnUntraced(function* (cwd: string, args: ReadonlyArray<string>) {
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
+  const child = yield* spawner.spawn(
+    ChildProcess.make(process.execPath, [cli, ...args], {
+      cwd,
+      stdin: "ignore",
+      stderr: "ignore",
+      extendEnv: true,
+      env: { OPENAI_API_KEY: undefined, GEMINI_API_KEY: undefined },
+    }),
+  )
+  const out = yield* child.stdout.pipe(Stream.decodeText(), Stream.mkString)
+  const code = yield* child.exitCode
+  const lines = out.trim().split("\n")
+  const answer: unknown = JSON.parse(lines.at(-1) ?? "null")
+  return { answer, lines: lines.length, code: Number(code) }
+}, Effect.scoped)
+
+/** A generator program of the test's: a picture in the shape asked, 32 pixels a unit, drawn here. */
+const painter = Effect.fnUntraced(function* (folder: string) {
+  const fs = yield* FileSystem.FileSystem
+  const file = `${folder}/painter`
+  yield* fs.writeFileString(
+    file,
+    [
+      "#!/usr/bin/env bun",
+      `import { encode } from ${JSON.stringify(png)}`,
+      "const request = await Bun.file(process.argv[2]).json()",
+      "if (request.prompt.includes('broken')) { console.error('the painter refuses'); process.exit(1) }",
+      "const [a, b] = request.aspect.split(':').map(Number)",
+      "const width = a * 32, height = b * 32",
+      "const rgba = new Uint8Array(width * height * 4)",
+      "for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) rgba.set(Math.hypot(x - width / 2, y - height / 2) < Math.min(width, height) * 0.3 ? [220, 40, 30, 255] : [230, 230, 230, 255], (y * width + x) * 4)",
+      "await Bun.write(request.output, encode({ width, height, rgba }))",
+      "console.log(JSON.stringify({ credit: 'the test painter', license: 'Test' }))",
+    ].join("\n"),
+  )
+  yield* fs.chmod(file, 0o755)
+  return file
+})
+
+describe("the CLI answers in JSON", () => {
+  it.effect(
+    "generate image: makes, keeps, takes, a dry run, and a plan",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem
+        const path = yield* Path.Path
+        const film = yield* fs.makeTempDirectoryScoped()
+        yield* fs.makeDirectory(path.join(film, "assets"))
+        const program = yield* painter(film)
+
+        const first = yield* corte(film, [
+          "generate",
+          "image",
+          "a red kite",
+          "--size",
+          "300x200",
+          "--with",
+          program,
+          "--json",
+        ])
+        expect(first).toMatchObject({
+          code: 0,
+          lines: 1,
+          answer: {
+            ok: true,
+            output: "assets/img/a-red-kite.png",
+            size: "300x200",
+            generated: true,
+            take: 1,
+            credits: "assets/CREDITS.md",
+            sheet: "out/sheets/a-red-kite.png",
+          },
+        })
+        expect(Generate.pngSize(yield* fs.readFile(path.join(film, "assets/img/a-red-kite.png")))).toEqual({
+          width: 300,
+          height: 200,
+        })
+        // An opaque picture is stored without an alpha channel.
+        expect((yield* fs.readFile(path.join(film, "assets/img/a-red-kite.png")))[25]).toBe(2)
+
+        const again = yield* corte(film, [
+          "generate",
+          "image",
+          "a red kite",
+          "--size",
+          "300x200",
+          "--with",
+          program,
+          "--json",
+        ])
+        expect(again.answer).toMatchObject({ ok: true, generated: false })
+
+        // The pick command is this one as typed, every flag kept, --takes swapped for --take <n>.
+        const takes = yield* corte(film, [
+          "generate",
+          "image",
+          "a lantern",
+          "--size",
+          "200x200",
+          "--transparent",
+          "--output",
+          "assets/lantern.png",
+          "--with",
+          program,
+          "--takes",
+          "2",
+          "--json",
+        ])
+        expect(takes.answer).toMatchObject({
+          ok: true,
+          takes: [
+            { take: 1, generated: true, file: "out/takes/lantern-1.png" },
+            { take: 2, generated: true },
+          ],
+          next: `corte generate image 'a lantern' --size 200x200 --transparent --output assets/lantern.png --with ${program} --json --take <n>`,
+        })
+        expect(yield* fs.exists(path.join(film, "assets/lantern.png"))).toBe(false)
+        const pick = yield* corte(film, [
+          "generate",
+          "image",
+          "a lantern",
+          "--size",
+          "200x200",
+          "--transparent",
+          "--output",
+          "assets/lantern.png",
+          "--with",
+          program,
+          "--json",
+          "--take",
+          "2",
+        ])
+        expect(pick.answer).toMatchObject({ ok: true, output: "assets/lantern.png", generated: false, take: 2 })
+        expect((yield* fs.readFile(path.join(film, "assets/lantern.png")))[25]).toBe(6)
+
+        const dry = yield* corte(film, [
+          "generate",
+          "image",
+          "a red kite",
+          "--size",
+          "300x200",
+          "--with",
+          program,
+          "--take",
+          "3",
+          "--dry-run",
+          "--json",
+        ])
+        expect(dry.answer).toMatchObject({
+          ok: true,
+          dryRun: true,
+          toMake: 1,
+          pictures: [{ take: 3, kept: false, aspect: "3:2" }],
+        })
+
+        yield* fs.writeFileString(
+          path.join(film, "assets/pictures.json"),
+          JSON.stringify({
+            with: program,
+            size: "100x100",
+            images: [
+              { prompt: "a red kite" },
+              { prompt: "a blue kite", output: "assets/blue.png" },
+              { prompt: "a green kite", output: "assets/green.png", takes: 2 },
+            ],
+          }),
+        )
+        const plan = yield* corte(film, ["generate", "images", "assets/pictures.json", "--json"])
+        expect(plan).toMatchObject({
+          code: 0,
+          answer: { ok: true, generated: 4, kept: 0, failed: 0, sheet: "out/sheets/pictures.png" },
+        })
+        expect(plan.answer).toMatchObject({
+          choose: [3],
+          next: "corte generate images assets/pictures.json --json --choose 3=<n>",
+        })
+        // The painter draws 32 pixels a unit and ignores the take: corte says both.
+        const { warnings } = yield* Schema.decodeUnknownEffect(
+          Schema.Struct({ warnings: Schema.Array(Schema.String) }),
+        )(plan.answer)
+        expect(warnings.some((warning) => warning.includes("came out the same"))).toBe(true)
+        expect(warnings.some((warning) => /enlarged 3\.13× from 32×32/.test(warning))).toBe(true)
+
+        const chosen = yield* corte(film, ["generate", "images", "assets/pictures.json", "--choose", "3=2", "--json"])
+        expect(chosen.answer).toMatchObject({ ok: true, generated: 0, kept: 5 })
+        expect(chosen.answer).not.toHaveProperty("next")
+        expect(yield* fs.exists(path.join(film, "assets/green.png"))).toBe(true)
+        expect(JSON.parse(yield* fs.readFileString(path.join(film, "assets/pictures.json"))).images[2]).toMatchObject({
+          takes: 2,
+          take: 2,
+        })
+        const credits = yield* fs.readFileString(path.join(film, "assets/CREDITS.md"))
+        expect(credits).toMatch(
+          /\| `green\.png` \| Generated with the test painter on [-\d]+, take 2\..* \| Cut to 100×100 from 32×32, enlarged 3\.13× \|/,
+        )
+      }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
+    180_000,
+  )
+
+  it.effect(
+    "a plan: every picture credited, a failure reported beside what was made, takes kept apart, and the command to choose",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem
+        const path = yield* Path.Path
+        const film = yield* fs.makeTempDirectoryScoped()
+        yield* fs.makeDirectory(path.join(film, "assets"))
+        const program = yield* painter(film)
+        yield* fs.writeFileString(
+          path.join(film, "assets/pictures.json"),
+          JSON.stringify({
+            size: "100x100",
+            images: [
+              { prompt: "a red kite", output: "assets/a/hero.png", takes: 2 },
+              { prompt: "a blue kite", output: "assets/b/hero.png", takes: 2 },
+              { prompt: "a green kite", output: "assets/green.png" },
+              { prompt: "a yellow kite", output: "assets/yellow.png" },
+              { prompt: "a broken kite", output: "assets/broken.png" },
+            ],
+          }),
+        )
+        const plan = yield* corte(film, ["generate", "images", "assets/pictures.json", "--with", program, "--json"])
+        expect(plan.code).not.toBe(0)
+        expect(plan.lines).toBe(1)
+        expect(plan.answer).toMatchObject({
+          ok: false,
+          generated: 6,
+          failed: 1,
+          choose: [1, 2],
+          next: `corte generate images assets/pictures.json --with ${program} --json --choose 1=<n> --choose 2=<n>`,
+        })
+        const { pictures } = yield* Schema.decodeUnknownEffect(
+          Schema.Struct({ pictures: Schema.Array(Schema.Struct({ output: Schema.String, ok: Schema.Boolean })) }),
+        )(plan.answer)
+        // Two images named hero.png keep their takes apart.
+        expect(pictures.map((picture) => picture.output)).toEqual(
+          expect.arrayContaining(["out/takes/1-hero-1.png", "out/takes/2-hero-1.png"]),
+        )
+        expect(pictures.filter((picture) => !picture.ok).map((picture) => picture.output)).toEqual([
+          "assets/broken.png",
+        ])
+        const credits = yield* fs.readFileString(path.join(film, "assets/CREDITS.md"))
+        expect(credits).toContain("| `green.png` |")
+        expect(credits).toContain("| `yellow.png` |")
+      }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
+    180_000,
+  )
+
+  it.effect(
+    "refuses, before making anything, a plan whose images would share a file, and takes past the last",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem
+        const path = yield* Path.Path
+        const film = yield* fs.makeTempDirectoryScoped()
+        yield* fs.makeDirectory(path.join(film, "assets"))
+        const program = yield* painter(film)
+        yield* fs.writeFileString(
+          path.join(film, "assets/pictures.json"),
+          JSON.stringify({
+            images: [{ prompt: "a red kite over the sea at dawn" }, { prompt: "a red kite over the sea at dusk" }],
+          }),
+        )
+        const plan = yield* corte(film, ["generate", "images", "assets/pictures.json", "--with", program, "--json"])
+        expect(plan).toMatchObject({
+          lines: 1,
+          answer: {
+            ok: false,
+            code: "generate_error",
+            message: "Images 1 and 2 of the plan would both be written to assets/img/a-red-kite-over-the-sea.png",
+            next: `give image 2 an "output" of its own`,
+          },
+        })
+        expect(yield* fs.exists(path.join(film, "out"))).toBe(false)
+
+        // A picture asked for at another image's take path clashes too.
+        yield* fs.writeFileString(
+          path.join(film, "assets/pictures.json"),
+          JSON.stringify({
+            images: [
+              { prompt: "a hero", output: "assets/hero.png", takes: 2 },
+              { prompt: "a villain", output: "out/takes/1-hero-1.png" },
+            ],
+          }),
+        )
+        const takeClash = yield* corte(film, [
+          "generate",
+          "images",
+          "assets/pictures.json",
+          "--with",
+          program,
+          "--json",
+        ])
+        expect(takeClash.answer).toMatchObject({
+          ok: false,
+          message: "Images 1 and 2 of the plan would both be written to out/takes/1-hero-1.png",
+        })
+        expect(yield* fs.exists(path.join(film, "out"))).toBe(false)
+
+        const takes = yield* corte(film, [
+          "generate",
+          "image",
+          "a kite",
+          "--with",
+          program,
+          "--take",
+          "99",
+          "--takes",
+          "2",
+          "--json",
+        ])
+        expect(takes.answer).toMatchObject({ ok: false, code: "generate_error", next: "start lower: --take 98" })
+        expect(yield* fs.exists(path.join(film, "out"))).toBe(false)
+      }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
+    120_000,
+  )
+
+  it.effect(
+    "finds a plan's program from the film's folder, wherever the command runs",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem
+        const path = yield* Path.Path
+        const outside = yield* fs.makeTempDirectoryScoped()
+        const film = path.join(outside, "film")
+        yield* fs.makeDirectory(path.join(film, "assets"), { recursive: true })
+        yield* painter(film)
+        yield* fs.writeFileString(
+          path.join(film, "assets/pictures.json"),
+          JSON.stringify({
+            with: "./painter",
+            size: "100x100",
+            images: [{ prompt: "a kite", output: "assets/kite.png" }],
+          }),
+        )
+        const plan = yield* corte(outside, ["generate", "images", "film/assets/pictures.json", "--json"])
+        expect(plan).toMatchObject({ code: 0, answer: { ok: true, generated: 1 } })
+        expect(yield* fs.exists(path.join(film, "assets/kite.png"))).toBe(true)
+      }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
+    120_000,
+  )
+
+  it.effect(
+    "never writes a sheet over the picture it shows",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem
+        const path = yield* Path.Path
+        const film = yield* fs.makeTempDirectoryScoped()
+        yield* fs.makeDirectory(path.join(film, "assets"))
+        const program = yield* painter(film)
+        const made = yield* corte(film, [
+          "generate",
+          "image",
+          "a kite",
+          "--size",
+          "100x100",
+          "--output",
+          "out/sheets/hero.png",
+          "--with",
+          program,
+          "--json",
+        ])
+        expect(made.answer).toMatchObject({
+          ok: true,
+          output: "out/sheets/hero.png",
+          sheet: "out/sheets/hero-sheet.png",
+        })
+        expect(Generate.pngSize(yield* fs.readFile(path.join(film, "out/sheets/hero.png")))).toEqual({
+          width: 100,
+          height: 100,
+        })
+      }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
+    120_000,
+  )
+
+  it.effect(
+    "takes chosen from outside the film's folder come from the film's own out/takes",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem
+        const path = yield* Path.Path
+        const outside = yield* fs.makeTempDirectoryScoped()
+        yield* fs.makeDirectory(path.join(outside, "film", "assets"), { recursive: true })
+        const program = yield* painter(outside)
+        const ask = [
+          "generate",
+          "image",
+          "a lantern",
+          "--size",
+          "100x100",
+          "--output",
+          "film/assets/lantern.png",
+          "--with",
+          program,
+        ]
+        const takes = yield* corte(outside, [...ask, "--takes", "2", "--json"])
+        expect(takes.answer).toMatchObject({
+          ok: true,
+          takes: [{ file: "film/out/takes/lantern-1.png" }, { file: "film/out/takes/lantern-2.png" }],
+        })
+        const pick = yield* corte(outside, [...ask, "--take", "2", "--json"])
+        expect(pick.answer).toMatchObject({ ok: true, output: "film/assets/lantern.png", generated: false, take: 2 })
+      }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
+    120_000,
+  )
+
+  it.effect(
+    "fails in one JSON object, with its code and the command that fixes it",
+    () =>
+      Effect.gen(function* () {
+        const film = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped()
+        const failed = yield* corte(film, ["generate", "image", "a red kite", "--with", "openai", "--json"])
+        expect(failed).toMatchObject({
+          lines: 1,
+          answer: {
+            ok: false,
+            code: "generate_error",
+            message: "OpenAI needs an API key",
+            next: "export OPENAI_API_KEY=…",
+          },
+        })
+        expect(failed.code).not.toBe(0)
+      }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
+    60_000,
+  )
+
+  it.effect(
+    "doctor: what this machine has, and how to get what's missing",
+    () =>
+      Effect.gen(function* () {
+        const film = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped()
+        const { answer, code } = yield* corte(film, ["doctor", "--json"])
+        expect(code).toBe(0)
+        expect(answer).toMatchObject({
+          ok: true,
+          platform: `${process.platform}-${process.arch}`,
+          can: { render: true },
+        })
+        const { checks } = yield* Schema.decodeUnknownEffect(
+          Schema.Struct({
+            checks: Schema.Array(
+              Schema.Struct({
+                id: Schema.String,
+                ok: Schema.Boolean,
+                detail: Schema.String,
+                for: Schema.String,
+                next: Schema.optionalKey(Schema.String),
+              }),
+            ),
+          }),
+        )(answer)
+        expect(checks.map((check) => check.id)).toEqual(
+          expect.arrayContaining(["ffmpeg", "gpu", "hearing", "generate:openai", "generate:chatgpt", "blender", "uv"]),
+        )
+        expect(checks.find((check) => check.id === "generate:openai")).toMatchObject({
+          ok: false,
+          next: "export OPENAI_API_KEY=…",
+        })
+      }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
+    120_000,
+  )
+})

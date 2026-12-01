@@ -1,4 +1,5 @@
 #!/usr/bin/env bun
+import * as BunCrypto from "@effect/platform-bun/BunCrypto"
 import * as BunRuntime from "@effect/platform-bun/BunRuntime"
 import * as BunServices from "@effect/platform-bun/BunServices"
 import * as Console from "effect/Console"
@@ -30,6 +31,9 @@ import * as Rasterizer from "@corte/core/Rasterizer"
 import * as Resvg from "@corte/core/Resvg"
 import * as Speech from "@corte/core/Speech"
 import * as Strip from "@corte/core/Strip"
+import { doctor } from "./doctor.ts"
+import { generate } from "./make.ts"
+import { answering, Json, say } from "./report.ts"
 import * as Preview from "./preview.ts"
 import * as Skill from "./skill.ts"
 import type * as SkiaModule from "@corte/skia"
@@ -59,7 +63,6 @@ const namedScene = Flag.String("scene").pipe(
   Flag.withDescription("Select a named scene; frames are relative to it"),
   Flag.optional,
 )
-const jsonOutput = Flag.Boolean("json").pipe(Flag.withDefault(false))
 const samples = Flag.Int("samples").pipe(
   Flag.withSchema(Strip.Samples),
   Flag.withDescription("Number of frames in the contact sheet"),
@@ -161,8 +164,6 @@ const load = Effect.fn("CLI.loadComposition")(function* (source: string) {
 const prepare = (source: string, input: Option.Option<unknown>) =>
   load(source).pipe(Effect.flatMap((composition) => Composition.prepare(composition, Option.getOrUndefined(input))))
 
-const isUserError = Schema.is(CliError.UserError)
-const userError = (cause: unknown) => (isUserError(cause) ? cause : new CliError.UserError({ cause }))
 const seconds = (milliseconds: number) => `${(milliseconds / 1000).toFixed(3)}s`
 const peakRssMiB = Effect.sync(() => process.resourceUsage().maxRSS / 1024)
 
@@ -179,18 +180,28 @@ const frame = Command.make(
       const png = yield* canvas.png(picture)
       const fs = yield* FileSystem.FileSystem
       yield* Output.publish(output, (path) => fs.writeFile(path, png))
-      yield* Console.log(`${output} · frame ${index} · ${picture.width}×${picture.height}`)
+      yield* say({ output, frame: index, width: picture.width, height: picture.height }, [
+        `${output} · frame ${index} · ${picture.width}×${picture.height}`,
+      ])
     },
-    (effect, { backend }) =>
-      effect.pipe(Effect.provide(rasterizer(backend)), Effect.scoped, Effect.mapError(userError)),
+    (effect, { backend }) => effect.pipe(Effect.provide(rasterizer(backend)), Effect.scoped, answering),
   ),
-).pipe(Command.withDescription("Render a single frame to PNG"))
+).pipe(
+  Command.withDescription("Render a single frame to PNG"),
+  Command.withExamples([
+    { command: "corte frame Film.ts --at 90 --output out/frame.png", description: "Frame 90 of the film" },
+    {
+      command: "corte frame Film.ts --scene title --at 0 --output out/title.png --json",
+      description: "The first frame of the shot named title",
+    },
+  ]),
+)
 
 const inspect = Command.make(
   "inspect",
-  { ...sourceArgs, at, scene: namedScene, json: jsonOutput },
+  { ...sourceArgs, at, scene: namedScene },
   Effect.fn("CLI.inspect")(
-    function* ({ composition, input, at, json, scene: selection }) {
+    function* ({ composition, input, at, scene: selection }) {
       const prepared = yield* prepare(composition, input)
       const selected = Option.isSome(selection)
         ? yield* Composition.findScene(prepared.scenes, selection.value)
@@ -204,14 +215,13 @@ const inspect = Command.make(
         scene,
         ...(selected === undefined ? {} : { segment: selected, localFrame: at }),
       }
-      if (json) return yield* Console.log(JSON.stringify(result, null, 2))
-      yield* Console.log(
+      yield* say(result, [
         `Frame ${index} · ${result.time.toFixed(3)}s · ${scene.width}×${scene.height} · scene IR v${scene.version}`,
-      )
-      yield* Console.log(JSON.stringify(scene.root, null, 2))
+        JSON.stringify(scene.root, null, 2),
+      ])
     },
     Effect.scoped,
-    Effect.mapError(userError),
+    answering,
   ),
 ).pipe(Command.withDescription("Inspect the scene IR for a frame"))
 
@@ -219,9 +229,9 @@ const decodeClip = Schema.decodeUnknownEffect(Audio.Clip)
 
 const timeline = Command.make(
   "timeline",
-  { ...sourceArgs, json: jsonOutput },
+  { ...sourceArgs },
   Effect.fn("CLI.timeline")(
-    function* ({ composition, input, json }) {
+    function* ({ composition, input }) {
       const prepared = yield* prepare(composition, input)
       const { video, scenes } = prepared
       // Every clip where it plays, voices at the length they were said: the frames to cut on.
@@ -251,29 +261,30 @@ const timeline = Command.make(
       // The cues the picture keeps time with, and what the timeline likely gets wrong.
       const cues = Object.entries(yield* prepared.cues).sort(([, a], [, b]) => a.start - b.start)
       const warnings = yield* Audio.problems(resolved, video.fps)
-      if (json) {
-        return yield* Console.log(
-          JSON.stringify({ video, scenes, audio, cues: Object.fromEntries(cues), warnings }, null, 2),
-        )
-      }
-      yield* Console.log(`${video.durationInFrames} frames · ${video.fps} fps`)
-      if (scenes.length === 0) yield* Console.log("No named scenes")
-      for (const { name, startFrame, durationInFrames } of scenes) {
-        yield* Console.log(`${name} · [${startFrame}, ${startFrame + durationInFrames}) · ${durationInFrames} frames`)
-      }
-      if (audio.length > 0) yield* Console.log("\nAudio")
-      for (const clip of [...audio].sort((a, b) => a.startFrame - b.startFrame)) {
-        const range = `[${clip.startFrame}, ${clip.endFrame ?? "?"})`.padEnd(14)
-        const who = clip.speaker === undefined ? "" : `${clip.speaker}: `
-        yield* Console.log(`${range} ${(clip.role ?? "").padEnd(5)}  ${who}${clip.caption ?? clip.source}`)
-      }
-      if (cues.length > 0) yield* Console.log("\nCues")
-      for (const [name, { start, end }] of cues) yield* Console.log(`${`[${start}, ${end})`.padEnd(14)} ${name}`)
-      if (warnings.length > 0) yield* Console.log("\nWarnings")
-      for (const { frame, message } of warnings) yield* Console.log(`frame ${String(frame).padEnd(8)} ${message}`)
+      const lines = [
+        `${video.durationInFrames} frames · ${video.fps} fps`,
+        ...(scenes.length === 0 ? ["No named scenes"] : []),
+        ...scenes.map(
+          ({ name, startFrame, durationInFrames }) =>
+            `${name} · [${startFrame}, ${startFrame + durationInFrames}) · ${durationInFrames} frames`,
+        ),
+        ...(audio.length > 0 ? ["\nAudio"] : []),
+        ...[...audio]
+          .sort((a, b) => a.startFrame - b.startFrame)
+          .map((clip) => {
+            const range = `[${clip.startFrame}, ${clip.endFrame ?? "?"})`.padEnd(14)
+            const who = clip.speaker === undefined ? "" : `${clip.speaker}: `
+            return `${range} ${(clip.role ?? "").padEnd(5)}  ${who}${clip.caption ?? clip.source}`
+          }),
+        ...(cues.length > 0 ? ["\nCues"] : []),
+        ...cues.map(([name, { start, end }]) => `${`[${start}, ${end})`.padEnd(14)} ${name}`),
+        ...(warnings.length > 0 ? ["\nWarnings"] : []),
+        ...warnings.map(({ frame, message }) => `frame ${String(frame).padEnd(8)} ${message}`),
+      ]
+      yield* say({ video, scenes, audio, cues: Object.fromEntries(cues), warnings }, lines)
     },
     Effect.scoped,
-    Effect.mapError(userError),
+    answering,
   ),
 ).pipe(
   Command.withDescription("List named scenes, audio clips and cues with the frames each spans, and what looks wrong"),
@@ -287,12 +298,20 @@ const strip = Command.make(
       const prepared = yield* prepare(composition, input)
       const segment = Option.isSome(scene) ? yield* Composition.findScene(prepared.scenes, scene.value) : undefined
       yield* Strip.write({ prepared, output, samples, segment, frames: Option.getOrUndefined(frames) })
-      yield* Console.log(`Wrote ${output}`)
+      yield* say({ output }, [`Wrote ${output}`])
     },
-    (effect, { backend }) =>
-      effect.pipe(Effect.provide(rasterizer(backend)), Effect.scoped, Effect.mapError(userError)),
+    (effect, { backend }) => effect.pipe(Effect.provide(rasterizer(backend)), Effect.scoped, answering),
   ),
-).pipe(Command.withDescription("Render a labeled PNG contact sheet"))
+).pipe(
+  Command.withDescription("Render a labeled PNG contact sheet"),
+  Command.withExamples([
+    { command: "corte strip Film.ts --output out/sheet.png", description: "Six frames across the film" },
+    {
+      command: "corte strip Film.ts --scene chase --frames 0,12,24,36 --output out/chase.png",
+      description: "Chosen frames of one shot",
+    },
+  ]),
+)
 
 /**
  * A render split among `processes` children of this command, each its share of the frames, without
@@ -407,7 +426,9 @@ const inProcesses = Effect.fnUntraced(function* ({
   if (first === undefined) return yield* new CliError.UserError({ userMessage: "Nothing to render", cause: count })
   yield* Movie.join({ parts: [first, ...rest], output, soundtrack: mixed === true ? sound : undefined })
   const finished = yield* Effect.clockWith((clock) => clock.currentTimeMillis)
-  yield* Console.log(`Wrote ${output} · ${seconds(finished - started)} in ${shares} processes`)
+  yield* say({ output, seconds: (finished - started) / 1000, processes: shares }, [
+    `Wrote ${output} · ${seconds(finished - started)} in ${shares} processes`,
+  ])
 })
 
 const render = Command.make(
@@ -462,26 +483,46 @@ const render = Command.make(
             : Effect.void,
       })
       const prepMs = Duration.toMillis(prepTime)
-      yield* Console.log(`Wrote ${output} · ${seconds(prepMs + result.wallMs)} total`)
-      yield* Console.log(
-        `Prepare ${seconds(prepMs)} · scene ${seconds(result.sceneMs)} · raster ${seconds(result.rasterMs)}`,
-      )
-      if (result.encoder !== undefined) {
-        yield* Console.log(
-          `FFmpeg ${result.encoder.cpuSeconds.toFixed(3)}s CPU · ${result.encoder.wallSeconds.toFixed(3)}s wall (includes input wait)`,
-        )
-      }
       const rss = yield* peakRssMiB
-      yield* Console.log(`Bun peak RSS: ${rss.toFixed(1)} MiB`)
+      yield* say(
+        {
+          output,
+          seconds: (prepMs + result.wallMs) / 1000,
+          prepareSeconds: prepMs / 1000,
+          sceneSeconds: result.sceneMs / 1000,
+          rasterSeconds: result.rasterMs / 1000,
+          ...(result.encoder === undefined ? {} : { ffmpeg: result.encoder }),
+          peakRssMiB: rss,
+        },
+        [
+          `Wrote ${output} · ${seconds(prepMs + result.wallMs)} total`,
+          `Prepare ${seconds(prepMs)} · scene ${seconds(result.sceneMs)} · raster ${seconds(result.rasterMs)}`,
+          ...(result.encoder === undefined
+            ? []
+            : [
+                `FFmpeg ${result.encoder.cpuSeconds.toFixed(3)}s CPU · ${result.encoder.wallSeconds.toFixed(3)}s wall (includes input wait)`,
+              ]),
+          `Bun peak RSS: ${rss.toFixed(1)} MiB`,
+        ],
+      )
     },
     (effect, { backend }) =>
-      effect.pipe(
-        Effect.provide([rasterizer(backend), Movie.Encoder.layer]),
-        Effect.scoped,
-        Effect.mapError(userError),
-      ),
+      effect.pipe(Effect.provide([rasterizer(backend), Movie.Encoder.layer]), Effect.scoped, answering),
   ),
-).pipe(Command.withDescription("Export a composition to MP4, MOV, WebM or GIF with FFmpeg"))
+).pipe(
+  Command.withDescription("Export a composition to MP4, MOV, WebM or GIF with FFmpeg"),
+  Command.withExamples([
+    { command: "corte render Film.ts --output out/film.mp4", description: "The whole film" },
+    {
+      command: "corte render Film.ts --scene title --silent --output out/title.mp4",
+      description: "One shot, without sound",
+    },
+    {
+      command: "corte render Film.ts --output out/film.mp4 --processes 4 --json",
+      description: "In four processes, for frames built in TypeScript",
+    },
+  ]),
+)
 
 const captions = Command.make(
   "captions",
@@ -501,10 +542,10 @@ const captions = Command.make(
       const { fps } = prepared.video
       const text = /\.vtt$/i.test(output) ? Captions.toVtt(cues, fps) : Captions.toSrt(cues, fps)
       yield* Output.publish(output, (temporary) => fs.writeFileString(temporary, text))
-      yield* Console.log(`Wrote ${output} · ${cues.length} captions`)
+      yield* say({ output, captions: cues.length }, [`Wrote ${output} · ${cues.length} captions`])
     },
     Effect.scoped,
-    Effect.mapError(userError),
+    answering,
   ),
 ).pipe(Command.withDescription("Export the captions of voice clips as SRT or VTT"))
 
@@ -520,7 +561,7 @@ const preview = Command.make(
   Effect.fn("CLI.preview")(
     function* ({ composition, input, port }) {
       if (!(yield* Preview.isServer)) {
-        const code = yield* Preview.watch()
+        const code = yield* Preview.watch({ json: yield* Json })
         if (code !== 0) {
           return yield* new CliError.UserError({
             userMessage: `The preview server exited with code ${code}`,
@@ -529,10 +570,9 @@ const preview = Command.make(
         }
         return
       }
-      return yield* Preview.serve({ prepare: prepare(composition, input), file: composition, port })
+      return yield* Preview.serve({ prepare: prepare(composition, input), file: composition, port, json: yield* Json })
     },
-    (effect, { backend }) =>
-      effect.pipe(Effect.provide(rasterizer(backend)), Effect.scoped, Effect.mapError(userError)),
+    (effect, { backend }) => effect.pipe(Effect.provide(rasterizer(backend)), Effect.scoped, answering),
   ),
 ).pipe(Command.withDescription("Preview a composition in the browser; it reloads when you save"))
 
@@ -570,9 +610,14 @@ const installSkill = Effect.gen(function* () {
   const path = yield* Path.Path
   const { shared, claude, linked, replaced } = yield* Skill.install(yield* Skill.source, path.resolve("."))
   const root = path.resolve(".")
-  yield* Console.log(`${replaced ? "Replaced" : "Installed"} corte's skill in ${path.relative(root, shared)}`)
-  yield* Console.log(`${linked ? "Linked" : "Copied"} it to ${path.relative(root, claude)} for Claude Code`)
-  yield* Console.log(`Ask your agent to "use the corte skill to make a video about …", or type /corte in Claude Code`)
+  yield* say(
+    { installed: "skill", path: path.relative(root, shared), claude: path.relative(root, claude), linked, replaced },
+    [
+      `${replaced ? "Replaced" : "Installed"} corte's skill in ${path.relative(root, shared)}`,
+      `${linked ? "Linked" : "Copied"} it to ${path.relative(root, claude)} for Claude Code`,
+      `Ask your agent to "use the corte skill to make a video about …", or type /corte in Claude Code`,
+    ],
+  )
 })
 
 const install = Command.make(
@@ -597,18 +642,26 @@ const install = Command.make(
       }
       return yield* installSkill
     }
+    // Without a terminal, or with --json, nothing to ask: the default model.
+    const json = yield* Json
     const chosen: ReadonlyArray<Speech.Model> =
-      what === "hearing" ? [] : models.length > 0 ? models : yield* askForModels
+      what === "hearing"
+        ? []
+        : models.length > 0
+          ? models
+          : json
+            ? Speech.Model.literals.filter((name) => name === "supertonic-3")
+            : yield* askForModels
     const speakers = Speech.models.filter((model) => chosen.includes(model.name))
+    const installed: Array<{ readonly name: string; readonly path: string }> = []
     for (const model of speakers) {
-      yield* Console.log(`${model.title}: ${megabytes(model.size)}, ${model.license}`)
-      const root = yield* Speech.install(model.name)
-      yield* Console.log(`Installed ${model.title} in ${root}`)
+      yield* Console.error(`${model.title}: ${megabytes(model.size)}, ${model.license}`)
+      installed.push({ name: model.name, path: yield* Speech.install(model.name) })
     }
     if (what === "hearing") {
       const ears = Speech.hearing
-      yield* Console.log(`${ears.title}: ${megabytes(ears.size)}, ${ears.license}`)
-      yield* Console.log(`Installed ${ears.title} in ${yield* Speech.installHearing}`)
+      yield* Console.error(`${ears.title}: ${megabytes(ears.size)}, ${ears.license}`)
+      installed.push({ name: "hearing", path: yield* Speech.installHearing })
     }
     // The runtimes are npm packages of their own, which only projects that speak or listen need.
     const packages = [
@@ -618,14 +671,21 @@ const install = Command.make(
       ]),
     ]
     const missing = yield* Effect.filter(packages, (name) => resolves(name).pipe(Effect.map((found) => !found)))
-    if (missing.length > 0) {
-      yield* Console.log(`It also needs ${missing.join(" and ")} in your project: bun add ${missing.join(" ")}`)
-    }
-  }, Effect.mapError(userError)),
+    yield* say({ installed, ...(missing.length === 0 ? {} : { next: `bun add ${missing.join(" ")}` }) }, [
+      ...installed.map(({ name, path }) => `Installed ${name} in ${path}`),
+      ...(missing.length === 0
+        ? []
+        : [`It also needs ${missing.join(" and ")} in your project: bun add ${missing.join(" ")}`]),
+    ])
+  }, answering),
 ).pipe(
   Command.withDescription(
     "Download optional models once, or add corte's skill for coding agents: corte install speech [models], corte install hearing, corte install skill",
   ),
+  Command.withExamples([
+    { command: "corte install speech kokoro", description: "The Kokoro voices" },
+    { command: "corte install skill", description: "corte's skill, for the coding agent in this project" },
+  ]),
 )
 
 const decibels = (value: number) =>
@@ -633,9 +693,10 @@ const decibels = (value: number) =>
 
 const listen = Command.make(
   "listen",
-  { ...sourceArgs, scene: namedScene, range, json: jsonOutput },
+  { ...sourceArgs, scene: namedScene, range },
   Effect.fn("CLI.listen")(
-    function* ({ composition, input, scene, range, json }) {
+    function* ({ composition, input, scene, range }) {
+      const json = yield* Json
       const prepared = yield* prepare(composition, input)
       // The words too, when a model that hears is installed.
       const hearing = yield* Speech.hearingInstalled
@@ -648,50 +709,35 @@ const listen = Command.make(
         ...(Option.isSome(range) ? { span: range.value } : {}),
         ...(transcribe === undefined ? {} : { transcribe }),
       })
-      if (json) {
-        return yield* Console.log(
-          JSON.stringify(
-            heard,
-            // JSON.stringify asks a replacer for any value back.
-            // oxlint-disable-next-line quality/no-unknown-returns
-            (_: string, value: unknown): unknown =>
-              typeof value === "number" && !Number.isFinite(value) ? String(value) : value,
-            2,
-          ),
-        )
-      }
       const { fps } = prepared.video
-      yield* Console.log(
+      yield* say(heard, [
         `${decibels(heard.loudness)} LUFS · peak ${decibels(heard.peak)} dBFS · platforms play at about ${Movie.platformLoudness}`,
-      )
-      if (heard.lines.length > 0) {
-        yield* Console.log(
-          `\nVoices, in dB over what plays under them${transcribe === undefined ? "" : ", and what was heard"}`,
-        )
-      }
-      for (const line of heard.lines) {
-        const range = `[${line.startFrame}, ${line.endFrame})`.padEnd(14)
-        const margin = `${decibels(line.margin)} dB`.padStart(9)
-        const mark = line.understood === undefined ? "" : line.understood >= 0.75 ? "  ✓" : "  ✗"
-        const who = line.speaker === undefined ? "" : `${line.speaker}: `
-        const text = line.text.replaceAll("\n", " / ")
-        const misheard = line.understood !== undefined && line.understood < 1 ? `  → "${line.transcript ?? ""}"` : ""
-        yield* Console.log(`${range} ${margin}${mark}  ${who}${text}${misheard}`)
-      }
-      if (heard.warnings.length > 0) yield* Console.log("\nWarnings")
-      for (const warning of heard.warnings) {
-        yield* Console.log(
-          `${`frame ${warning.frame}`.padEnd(14)} ${(warning.frame / fps).toFixed(1).padStart(6)}s  ${warning.message}`,
-        )
-      }
-      if (transcribe === undefined) {
-        yield* Console.log(
-          `\nTo check the words too, install a model that hears: corte install hearing (${megabytes(Speech.hearing.size)})`,
-        )
-      }
+        ...(heard.lines.length > 0
+          ? [`\nVoices, in dB over what plays under them${transcribe === undefined ? "" : ", and what was heard"}`]
+          : []),
+        ...heard.lines.map((line) => {
+          const range = `[${line.startFrame}, ${line.endFrame})`.padEnd(14)
+          const margin = `${decibels(line.margin)} dB`.padStart(9)
+          const mark = line.understood === undefined ? "" : line.understood >= 0.75 ? "  ✓" : "  ✗"
+          const who = line.speaker === undefined ? "" : `${line.speaker}: `
+          const text = line.text.replaceAll("\n", " / ")
+          const misheard = line.understood !== undefined && line.understood < 1 ? `  → "${line.transcript ?? ""}"` : ""
+          return `${range} ${margin}${mark}  ${who}${text}${misheard}`
+        }),
+        ...(heard.warnings.length > 0 ? ["\nWarnings"] : []),
+        ...heard.warnings.map(
+          (warning) =>
+            `${`frame ${warning.frame}`.padEnd(14)} ${(warning.frame / fps).toFixed(1).padStart(6)}s  ${warning.message}`,
+        ),
+        ...(transcribe === undefined
+          ? [
+              `\nTo check the words too, install a model that hears: corte install hearing (${megabytes(Speech.hearing.size)})`,
+            ]
+          : []),
+      ])
     },
     Effect.scoped,
-    Effect.mapError(userError),
+    answering,
   ),
 ).pipe(
   Command.withDescription(
@@ -701,12 +747,25 @@ const listen = Command.make(
 
 const cli = Command.make("corte").pipe(
   Command.withDescription("Render TypeScript compositions with Effect UI"),
-  Command.withSubcommands([frame, inspect, timeline, strip, render, captions, listen, preview, install]),
+  Command.withSubcommands([
+    frame,
+    inspect,
+    timeline,
+    strip,
+    render,
+    captions,
+    listen,
+    preview,
+    generate,
+    doctor,
+    install,
+  ]),
+  Command.withGlobalFlags([Json]),
   Command.run({ version: "0.0.0" }),
   // Lines said with Speech.say are synthesized on this machine, and heard by corte listen; nothing
   // loads until a line is said or heard. The GPU opens when a source first draws on it.
   Effect.provide([Speech.layer(), Speech.transcriber, Pixels.Gpu.layer]),
-  Effect.provide(BunServices.layer),
+  Effect.provide([BunServices.layer, BunCrypto.layerDigest]),
 )
 
 BunRuntime.runMain(cli)

@@ -25,8 +25,12 @@
           "effect/Path",
           "effect/PlatformError",
           "effect/Stdio",
+          "@effect/platform-node-shared",
           "effect/cli",
+          "effect/crypto",
           "effect/http",
+          "effect/http-api",
+          "effect/net",
           "effect/process"
         ],
         "allowedExperimentalApis": ["@effect/ui"],

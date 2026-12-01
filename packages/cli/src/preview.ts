@@ -38,30 +38,43 @@ export const isServer = Config.Boolean(serverFlag).pipe(Config.withDefault(false
  * Runs the preview server under `bun --watch`, which restarts it whenever the composition or a
  * module it imports changes; the page reconnects and redraws.
  */
-export const watch = Effect.fn("CLI.preview.watch")(function* () {
+export const watch = Effect.fn("CLI.preview.watch")(function* (options: { readonly json: boolean }) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
   const [cli = "", ...args] = yield* Effect.sync(() => process.argv.slice(1))
   const runtime = yield* Effect.sync(() => process.execPath)
-  return yield* spawner.exitCode(
-    ChildProcess.make(runtime, ["--watch", "--no-clear-screen", cli, ...args], {
-      env: { [serverFlag]: "1" },
-      extendEnv: true,
-      stdin: "inherit",
-      stdout: "inherit",
-      stderr: "inherit",
-    }),
+  const command = ChildProcess.make(runtime, ["--watch", "--no-clear-screen", cli, ...args], {
+    env: { [serverFlag]: "1" },
+    extendEnv: true,
+    stdin: "inherit",
+    stdout: options.json ? "pipe" : "inherit",
+    stderr: "inherit",
+  })
+  if (!options.json) return yield* spawner.exitCode(command)
+  // `bun --watch` starts the server again on every save, and each start says where to look: the
+  // command answers once, with the first, and the restarts' go to stderr.
+  const child = yield* spawner.spawn(command)
+  yield* Effect.forkScoped(answerOnce(child.stdout.pipe(Stream.decodeText(), Stream.splitLines)))
+  return yield* child.exitCode
+}, Effect.scoped)
+
+/** The first line to stdout, as the command's answer; every later one to stderr. */
+export const answerOnce = <E, R>(lines: Stream.Stream<string, E, R>) =>
+  Stream.runForEach(Stream.zipWithIndex(lines), ([line, index]) =>
+    index === 0 ? Console.log(line) : Console.error(line),
   )
-})
 
 /** Serves the preview page, the timeline, and every frame drawn by the export's own rasterizer. */
 export const serve = Effect.fn("CLI.preview.serve")(function* <E, R>({
   prepare,
   file,
   port,
+  json,
 }: {
   readonly prepare: Effect.Effect<Composition.Prepared<unknown>, E, R>
   readonly file: string
   readonly port: number
+  /** Say where to look as one JSON line on stdout, for an agent, instead of a line for a person. */
+  readonly json: boolean
 }) {
   const fs = yield* FileSystem.FileSystem
   const path = yield* Path.Path
@@ -153,15 +166,35 @@ export const serve = Effect.fn("CLI.preview.serve")(function* <E, R>({
     }),
   )
 
-  yield* Console.error(
-    Exit.isSuccess(loaded)
-      ? `corte preview · ${file} · http://localhost:${port}`
-      : `corte preview · ${file} failed to load; fix it and save:\n${describe(Cause.squash(loaded.cause))}`,
-  )
-  // The line above says where to look; a log line per request would bury it.
-  return yield* Layer.launch(
+  // Listen first: a port in use fails here, before anything says the page is there.
+  yield* Layer.build(
     HttpRouter.serve(routes, { disableLogger: true, disableListenLog: true }).pipe(
       Layer.provide(BunHttpServer.layer({ port })),
     ),
   )
+  const url = `http://localhost:${port}`
+  if (json) {
+    yield* Console.log(
+      JSON.stringify(
+        Exit.isSuccess(loaded)
+          ? { ok: true, url, file }
+          : {
+              ok: false,
+              code: "composition_failed",
+              url,
+              file,
+              message: describe(Cause.squash(loaded.cause)),
+              next: "fix it and save: the page redraws",
+            },
+      ),
+    )
+  } else {
+    yield* Console.error(
+      Exit.isSuccess(loaded)
+        ? `corte preview · ${file} · ${url}`
+        : `corte preview · ${file} failed to load; fix it and save:\n${describe(Cause.squash(loaded.cause))}`,
+    )
+  }
+  // The line above says where to look; a log line per request would bury it.
+  return yield* Effect.never
 })
