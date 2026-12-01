@@ -93,25 +93,71 @@ packs loose files, and `npx @gltf-transform/cli png in.glb out.glb` converts Web
 
 ## Pictures
 
-**Generators.** Use whatever image generation this environment has: an image tool or MCP server,
-another agent CLI that has one (for example `opencode run "<prompt>"` where opencode is set up
-with an image model), or an API key the user gives you for OpenAI's image models, Google's Gemini
-image models, FLUX on fal or Replicate, Ideogram (best at text inside a picture) or Recraft (vector
-output). Model names and endpoints change every few months: read the provider's current docs
-instead of trusting a remembered one. Then:
+**Generate with corte.** `corte generate image` asks a generator for a picture, cuts it to the
+exact size you'll use, keeps every take in the film's `out/takes` (asking again sends nothing),
+writes its row in `assets/CREDITS.md`, and a sheet to look at in `out/sheets`. `--with auto` takes
+the first generator ready: `OPENAI_API_KEY`, `GEMINI_API_KEY`, then the user's ChatGPT plan through
+Codex signed in with `codex login` (`corte doctor` says which). Any other route, such as another
+agent's image tool, is a program of the user's: `--with ./program`, which gets the path of a JSON
+request and writes the PNG.
+
+| You want | Run |
+|---|---|
+| What can make pictures here | `corte doctor --json` (`generators`) |
+| One picture | `corte generate image "<prompt>" --size 1080x1920 --json` |
+| A character or prop to place | `… "<prompt>, plain flat background" --cutout --size 800x800` |
+| To choose among a few | `… --takes 3 --json`, read the sheet, then run its `next` with the take's number |
+| A picture from a reference | `… "Image 1 as …" --ref ref.png` (name references Image 1, 2… in order) |
+| Every picture of a film | a plan, `assets/images.json`, then `corte generate images assets/images.json --json` |
+| To see what would be sent | `… --dry-run --json` |
+
+`--takes` writes nothing to `assets/` or `CREDITS.md`: the takes go to `out/takes` and the sheet
+labels them; the `next` the answer gives is the same command, every flag kept, with `--take <n>`,
+and it costs nothing, since the take is kept. `"generated": false` in an answer means the picture
+came from a kept take (`from` says which): nothing was sent.
+
+A plan lists the pictures once, and running it again makes only what changed. Its paths start
+from the film's folder, the one that holds `assets/`, wherever the plan is:
+
+```json
+{ "size": "1080x1920", "images": [
+  { "prompt": "a lighthouse at dusk, palette #1B2A41 #F2C14E, flat, no text", "output": "assets/img/lighthouse.png" },
+  { "prompt": "Image 1 as a clay figure, plain grey background", "refs": ["assets/ref/hero.png"],
+    "size": "800x800", "cutout": true, "output": "assets/img/hero.png", "takes": 3 }
+] }
+```
+
+An image with `"takes"` and no `"take"` makes its takes for the sheet and nothing in `assets/`.
+The answer's `next` is the command that chooses, `corte generate images assets/images.json
+--choose 2=<n>`: it writes `"take"` into the plan (keep `"takes"` beside it) and delivers the
+pick from the kept take. The plan's `"with"` is its generator; `--with` overrides it. A plan in
+`assets/` gets no credits row of its own.
+
+Read `warnings` in every answer: a picture enlarged more than 1.5 times to fill its size may
+look soft (ask for a smaller size, or use it smaller), and takes that came out the same mean the
+generator ignores the take.
 
 - Prompt with the film's tokens: its palette as hex, its era, its materials, the framing, and
   "no text" unless the text is the point.
-- Ask for the size you'll use (or larger) and a transparent background when it's a cutout.
-- Look at every picture with your own eyes (read the PNG) before it goes in a shot.
-- Record the tool and the prompt in `CREDITS.md`. Generated pictures can carry invisible
-  watermarks; some free tiers keep the rights.
+- For a subject to place on a shot, ask for a plain flat background and `--cutout`: cleaner than a
+  generator's own transparency.
+- Look at the sheet before a picture goes in a shot: one read shows every take, and a cutout on
+  light and on dark, where a halo shows.
+- **A reference that shows a person leaves the machine.** corte looks for faces first; with
+  `--json` it answers `ok: false`, `code: "consent_required"`, and an `ask`. Put that question to
+  the user and wait; only if they agree, run the `retry`. Never add `--share-faces` yourself.
+- Generated pictures can carry invisible watermarks (Gemini's SynthID), and some plans keep rights.
 
 **Tools**
 
-- Cut out a subject: `uvx --from "rembg[cpu,cli]" rembg i -m birefnet-general in.png out.png`
-  (pass `-m birefnet-general`, MIT: the default model is non-commercial).
-- Crop to fill a frame: `magick in.jpg -resize 1920x1080^ -gravity center -extent 1920x1080 out.jpg`.
+- Cut out a subject: `corte cutout in.png --output out.png` on macOS (Apple's Vision, on this
+  machine; `--crop` trims to the subject and says where it stood in the picture). It cleans the
+  edge, so the old background doesn't show as a halo on the new one: look at the PNG over a dark
+  and a light color anyway. Elsewhere, `uvx --from "rembg[cpu,cli]" rembg i -m birefnet-general
+  in.png out.png` (pass `-m birefnet-general`, MIT: the default model is non-commercial).
+- Crop to fill a frame: `magick in.jpg -resize 1920x1080^ -gravity center -extent 1920x1080 out.jpg`,
+  or with FFmpeg, which corte needs anyway: `ffmpeg -i in.jpg -vf "scale=1920:1080:force_original_aspect_ratio=increase,crop=1920:1080" out.png`.
+  `sips -g pixelWidth -g pixelHeight in.png` reads a size on macOS.
 - Trace to vectors, to animate as paths: `vtracer --input in.png --output out.svg --preset poster`
   (`cargo install vtracer-cli`), or `potrace` for one color. corte draws SVG path data (`h.path`),
   not SVG files: take each path's `d` (after `npx svgo --multipass` has baked its transforms in),

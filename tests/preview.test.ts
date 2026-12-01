@@ -24,7 +24,9 @@ const composition = VideoUI.composition({
 it.live("serves the page, the timeline, frames drawn by the export's rasterizer, and live-reload events", () =>
   Effect.gen(function* () {
     const port = 40_000 + Math.floor(Math.random() * 20_000)
-    yield* Effect.forkScoped(serve({ prepare: Composition.prepare(composition, undefined), file: "Dot.ts", port }))
+    yield* Effect.forkScoped(
+      serve({ prepare: Composition.prepare(composition, undefined), file: "Dot.ts", port, json: false }),
+    )
     const get = (route: string) =>
       Effect.tryPromise(() => fetch(`http://localhost:${port}${route}`)).pipe(
         Effect.retry({ schedule: Schedule.spaced("50 millis"), times: 60 }),

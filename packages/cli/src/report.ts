@@ -1,0 +1,91 @@
+import * as Cause from "effect/Cause"
+import * as Console from "effect/Console"
+import * as Effect from "effect/Effect"
+import * as Predicate from "effect/Predicate"
+import * as Schema from "effect/Schema"
+import * as CliError from "effect/cli/CliError"
+import * as Flag from "effect/cli/Flag"
+import * as GlobalFlag from "effect/cli/GlobalFlag"
+
+// How every command answers: lines for a person, or with --json one object on stdout for a
+// program or an agent, `ok` and what was made, or `ok: false`, a stable code, and what to do next.
+// Progress goes to stderr either way, so stdout holds only the answer.
+
+/** `--json`, for every command. */
+export const Json = GlobalFlag.Setting("json")({
+  flag: Flag.Boolean("json").pipe(
+    Flag.withDescription(
+      "Answer with one JSON object on stdout: what was made, or what went wrong, its code and what to do next",
+    ),
+    Flag.withDefault(false),
+  ),
+})
+
+// Numbers JSON can't hold, such as the loudness of silence, as text.
+const replacer = (_: string, value: unknown) =>
+  typeof value === "number" && !Number.isFinite(value) ? String(value) : value
+
+/** Answers with `result` under --json, else with `lines`. */
+export const say = Effect.fnUntraced(function* <Answer extends object>(result: Answer, lines: ReadonlyArray<string>) {
+  if (yield* Json) return yield* Console.log(JSON.stringify({ ok: true, ...result }, replacer))
+  for (const line of lines) yield* Console.log(line)
+})
+
+/** What went wrong: a code that stays the same, the message, and when there is one, what to do next. */
+export interface Problem {
+  readonly code: string
+  readonly message: string
+  /** A command that fixes it. */
+  readonly next?: string
+  /** A question to put to the user; when they agree, run `retry`. */
+  readonly ask?: string
+  readonly retry?: string
+}
+
+const snake = (tag: string) => tag.replaceAll(/([a-z0-9])([A-Z])/g, "$1_$2").toLowerCase()
+const text = (value: unknown, key: string) =>
+  Predicate.hasProperty(value, key) && Predicate.isString(value[key]) ? value[key] : undefined
+
+const isUserError = Schema.is(CliError.UserError)
+
+/** The problem an error describes: its tag as the code, and its `next`, `ask` and `retry` when it carries them. */
+export const problemOf = (error: unknown): Problem => {
+  if (isUserError(error)) {
+    const inner = error.cause
+    if (Predicate.hasProperty(inner, "_tag") && !isUserError(inner)) return problemOf(inner)
+    return { code: "failed", message: text(error, "userMessage") ?? text(inner, "message") ?? String(inner) }
+  }
+  const tag = text(error, "_tag")
+  const message = text(error, "message") ?? (Predicate.isError(error) ? error.message : String(error))
+  const next = text(error, "next")
+  const ask = text(error, "ask")
+  const retry = text(error, "retry")
+  return {
+    code: tag === undefined ? "failed" : snake(tag),
+    message,
+    ...(next === undefined ? {} : { next }),
+    ...(ask === undefined ? {} : { ask }),
+    ...(retry === undefined ? {} : { retry }),
+  }
+}
+
+/**
+ * A command's errors, answered: under --json, the problem as one object on stdout; either way, a
+ * CLI error for the exit code that says the message and what to do next to a person.
+ */
+export const answering = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+  Effect.catchCause(effect, (cause) =>
+    Effect.gen(function* () {
+      if (Cause.hasInterruptsOnly(cause)) return yield* Effect.interrupt
+      const error = Cause.squash(cause)
+      const problem = problemOf(error)
+      // An error whose report is out already adds nothing to stdout.
+      const reported = Predicate.hasProperty(error, "reported") && error.reported === true
+      if ((yield* Json) && !reported) yield* Console.log(JSON.stringify({ ok: false, ...problem }, replacer))
+      const hints = [
+        problem.next === undefined ? "" : `\nNext: ${problem.next}`,
+        problem.ask === undefined ? "" : `\nAsk first: ${problem.ask}`,
+      ]
+      return yield* new CliError.UserError({ userMessage: `${problem.message}${hints.join("")}`, cause: error })
+    }),
+  )

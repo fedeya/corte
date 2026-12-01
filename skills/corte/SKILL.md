@@ -53,6 +53,9 @@ repository.
   in the project (`bun add onnxruntime-node phonemizer`). A sequence that uses cues says every line
   before it draws its first frame, so the first `strip` is slow; later ones read the cache.
 - `corte preview` never exits: start it in the background and give the user its URL.
+- Every command takes `--json` and then answers with one object on stdout: `ok` and what it made,
+  or `ok: false`, a `code`, and `next` (a command that fixes it) or `ask` (a question for the user,
+  then `retry`). Read that instead of the text.
 - An animation longer than its shot is cut off mid-move at the cut. Check the last frames of
   every shot.
 - MP4 has no alpha; MOV and WebM keep it. GIF has no sound.
@@ -89,9 +92,9 @@ or over 45 seconds, runs every step.
 ### 1. Brief
 
 **Preflight** first, and write what the machine can do into `plan/brief.md`, so nobody pitches
-what can't be built: `uname -sm` (3D needs darwin arm64), `ffmpeg -version` (libx264), speech
-models in `~/.cache/corte`, `blender --version`, whether an image generator is available, `uv`
-(for the rhythm report).
+what can't be built: `corte doctor --json` lists FFmpeg, the GPU (3D and shaders), Vision
+(cutouts), each voice, the image generators that are ready, Blender and `uv`, and for each
+missing one the command that brings it.
 
 **Taste**: read `taste.md` in the folder the films live in (`references/taste.md` says how it
 works); if there is none, create it from what the user says now. Ask for a film or two they love

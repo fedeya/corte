@@ -19,7 +19,10 @@ class PackError extends Schema.TaggedError<PackError>()("PackError", { message: 
 
 // Files a package ships besides its entry points.
 const assets = new Map<string, ReadonlyArray<string>>([
-  ["packages/corte/dist", ["./skills/corte/SKILL.md", "./skills/corte/templates/film/Film.ts"]],
+  [
+    "packages/corte/dist",
+    ["./skills/corte/SKILL.md", "./skills/corte/templates/film/Film.ts", "./native/vision.swift"],
+  ],
 ])
 
 /** An addon's file, and the command that builds it. */

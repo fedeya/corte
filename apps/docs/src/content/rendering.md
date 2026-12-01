@@ -16,7 +16,12 @@ order: 7
 | `corte inspect` | Prints the scene IR of a frame |
 | `corte captions` | Writes the captions as SRT or VTT |
 | `corte listen` | Measures the mix: its loudness, how far each voice stands over the music, and, with a model that hears, the words |
+| `corte cutout` | Lifts the subject out of a picture onto transparency, its edge cleaned of the background, with Apple's Vision on macOS; `--crop` trims the PNG to it |
+| `corte generate image` | Asks a generator (OpenAI, Gemini, a ChatGPT plan through Codex, or a program of yours) for a picture, cut to the size you'll use, kept and credited; `generate images` makes a JSON plan of many |
+| `corte doctor` | Says what the machine can do with corte, and how to get what's missing |
 | `corte install` | Downloads speech models once (`speech`), the model behind `corte listen` (`hearing`), or adds corte's skill for coding agents to the project (`skill`) |
+
+Every command takes `--json`: it answers with one JSON object on stdout, `ok` and what it made, or `ok: false` with a `code`, the `message` and, when there is one, `next`, a command that fixes it. Progress goes to stderr. It's how an agent, or a script, reads corte.
 
 `render` builds and rasterizes one frame per core at a time. `--concurrency` changes that; frames still reach FFmpeg in order, and the output is identical to a render one frame at a time. `--backend skia-cpu` picks Skia for `render`, `frame`, `strip` and `preview` alike.
 

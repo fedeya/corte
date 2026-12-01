@@ -58,10 +58,13 @@ export const serve = Effect.fn("CLI.preview.serve")(function* <E, R>({
   prepare,
   file,
   port,
+  json,
 }: {
   readonly prepare: Effect.Effect<Composition.Prepared<unknown>, E, R>
   readonly file: string
   readonly port: number
+  /** Say where to look as one JSON line on stdout, for an agent, instead of a line for a person. */
+  readonly json: boolean
 }) {
   const fs = yield* FileSystem.FileSystem
   const path = yield* Path.Path
@@ -153,11 +156,29 @@ export const serve = Effect.fn("CLI.preview.serve")(function* <E, R>({
     }),
   )
 
-  yield* Console.error(
-    Exit.isSuccess(loaded)
-      ? `corte preview · ${file} · http://localhost:${port}`
-      : `corte preview · ${file} failed to load; fix it and save:\n${describe(Cause.squash(loaded.cause))}`,
-  )
+  const url = `http://localhost:${port}`
+  if (json) {
+    yield* Console.log(
+      JSON.stringify(
+        Exit.isSuccess(loaded)
+          ? { ok: true, url, file }
+          : {
+              ok: false,
+              code: "composition_failed",
+              url,
+              file,
+              message: describe(Cause.squash(loaded.cause)),
+              next: "fix it and save: the page redraws",
+            },
+      ),
+    )
+  } else {
+    yield* Console.error(
+      Exit.isSuccess(loaded)
+        ? `corte preview · ${file} · ${url}`
+        : `corte preview · ${file} failed to load; fix it and save:\n${describe(Cause.squash(loaded.cause))}`,
+    )
+  }
   // The line above says where to look; a log line per request would bury it.
   return yield* Layer.launch(
     HttpRouter.serve(routes, { disableLogger: true, disableListenLog: true }).pipe(
