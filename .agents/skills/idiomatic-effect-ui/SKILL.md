@@ -78,10 +78,15 @@ events, and state that many descendants need lives in an owner they read.
 | [references/vocabularies.md](references/vocabularies.md) | Writing a vocabulary or a host: builder classes, `children`, `~With`, shorthands, typed setters |
 | [references/testing.md](references/testing.md) | Story, Scene, Play, Case, explore, server rendering |
 | [references/effect.md](references/effect.md) | The Effect idioms Effect UI code relies on |
+| [references/parity.md](references/parity.md) | Designing or reviewing an API: compare it with its twin in Effect UI or Effect, side by side |
 
 ## Reviewing Effect UI code
 
-Go through the change with these questions; each maps to a reference above.
+Start with [parity](references/parity.md): for each API the change adds, changes or extends, write
+it beside its twin in Effect UI or Effect, and list every difference that has no stated reason.
+That catches what the questions below are too abstract to, and what copying the repository's own
+conventions carries along. Then go through the change with these questions; each maps to a
+reference above.
 
 1. Is every value that crosses the runtime a Schema, and is the Model free of fetched data and
    functions?
@@ -93,3 +98,6 @@ Go through the change with these questions; each maps to a reference above.
    rebuilt by hand?
 6. Is there a Story or Scene for the behaviour, and does it account for every Command, event and
    query result?
+7. Does every API match its upstream twin's shape (argument order and meaning, names, what's
+   required, what's returned), or say why not? List the deviations apart from bugs, small ones
+   included.
