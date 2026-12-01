@@ -1,9 +1,9 @@
 import { BunServices } from "@effect/platform-bun"
 import { expect, it } from "@effect/vitest"
-import { Console, Effect, Exit, Schedule, Schema } from "effect"
+import { Console, Effect, Exit, Schedule, Schema, Stream } from "effect"
 import { inter } from "../examples/hello-video/settings.ts"
 import { Composition, Resvg, Video, VideoUI } from "corte"
-import { serve } from "../packages/cli/src/preview.ts"
+import { answerOnce, serve } from "../packages/cli/src/preview.ts"
 
 const Dot = Video.view({
   name: "Dot",
@@ -64,8 +64,8 @@ it.live("serves the page, the timeline, frames drawn by the export's rasterizer,
 )
 
 const quiet = () => {}
-/** A console that keeps what is logged to stdout. */
-const recording = (lines: Array<string>): Console.Console => ({
+/** A console that keeps what is logged to stdout, and to stderr. */
+const recording = (lines: Array<string>, errors: Array<string> = []): Console.Console => ({
   assert: quiet,
   clear: quiet,
   count: quiet,
@@ -73,7 +73,9 @@ const recording = (lines: Array<string>): Console.Console => ({
   debug: quiet,
   dir: quiet,
   dirxml: quiet,
-  error: quiet,
+  error: (...args) => {
+    errors.push(args.map(String).join(" "))
+  },
   group: quiet,
   groupCollapsed: quiet,
   groupEnd: quiet,
@@ -105,4 +107,16 @@ it.live("says where to look only once it listens: a port in use answers nothing 
     expect(Exit.isFailure(second)).toBe(true)
     expect(lines).toEqual([])
   }).pipe(Effect.scoped, Effect.provide([Resvg.layer, BunServices.layer])),
+)
+
+it.effect("answers once across the server's restarts: the first line to stdout, the rest to stderr", () =>
+  Effect.gen(function* () {
+    const lines: Array<string> = []
+    const errors: Array<string> = []
+    yield* answerOnce(Stream.make('{"ok":true}', '{"ok":true,"again":1}', '{"ok":true,"again":2}')).pipe(
+      Effect.provideService(Console.Console, recording(lines, errors)),
+    )
+    expect(lines).toEqual(['{"ok":true}'])
+    expect(errors).toEqual(['{"ok":true,"again":1}', '{"ok":true,"again":2}'])
+  }),
 )

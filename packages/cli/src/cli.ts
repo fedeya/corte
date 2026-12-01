@@ -561,7 +561,7 @@ const preview = Command.make(
   Effect.fn("CLI.preview")(
     function* ({ composition, input, port }) {
       if (!(yield* Preview.isServer)) {
-        const code = yield* Preview.watch()
+        const code = yield* Preview.watch({ json: yield* Json })
         if (code !== 0) {
           return yield* new CliError.UserError({
             userMessage: `The preview server exited with code ${code}`,
