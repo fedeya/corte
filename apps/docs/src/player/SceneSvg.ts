@@ -53,19 +53,25 @@ export const SceneSvg = <M>(h: Html.H<M>, scene: Scene.Frame, id: string) => {
       : h.radialGradient.attrs({
         id: gradient, gradientUnits: "userSpaceOnUse",
         cx: String(value.center.x), cy: String(value.center.y), r: String(value.radius),
-        gradientTransform: value.radiusY === undefined ? "" :
+        gradientTransform: value.radiusY === undefined || value.radius === 0 ? "" :
           `translate(${value.center.x} ${value.center.y}) scale(1 ${value.radiusY / value.radius}) ` +
           `translate(${-value.center.x} ${-value.center.y})`,
       }).children(...stops))
     return `url(#${gradient})`
   }
 
-  const paint = (shape: { readonly fill?: Scene.Fill; readonly stroke?: Scene.Stroke; readonly opacity?: number }) => ({
-    fill: fill(shape.fill),
-    stroke: shape.stroke?.color ?? "none",
-    "stroke-width": String(shape.stroke?.width ?? 0),
-    "stroke-linecap": shape.stroke?.cap ?? "butt",
-    opacity: String(shape.opacity ?? 1),
+  const paint = ({ fill: interior, fillOpacity, stroke, opacity }: Scene.ShapePaint) => ({
+    fill: fill(interior),
+    "fill-opacity": String(fillOpacity ?? 1),
+    stroke: stroke?.color ?? "none",
+    "stroke-width": String(stroke?.width ?? 0),
+    "stroke-linecap": stroke?.cap ?? "butt",
+    "stroke-linejoin": stroke?.join ?? "miter",
+    "stroke-miterlimit": String(stroke?.miterLimit ?? 4),
+    "stroke-dasharray": stroke?.dash?.join(" ") ?? "none",
+    "stroke-dashoffset": String(stroke?.dashOffset ?? 0),
+    "stroke-opacity": String(stroke?.opacity ?? 1),
+    opacity: String(opacity ?? 1),
   })
 
   // A concrete group type: ReturnType of the generic `h.g` would infer unknown requirements.
@@ -87,9 +93,11 @@ export const SceneSvg = <M>(h: Html.H<M>, scene: Scene.Frame, id: string) => {
         return group.children(h.g.attr("clip-path", `url(#${clip})`).children(...children))
       }
       case "rect": {
-        const { x, y, width, height, radius } = node.paint
+        const { x, y, width, height, radius, radiusY } = node.paint
         return h.g.children(h.rect.attrs({
-          x: String(x), y: String(y), width: String(width), height: String(height), rx: String(radius ?? 0), ...paint(node.paint),
+          x: String(x), y: String(y), width: String(width), height: String(height),
+          rx: String(radius ?? radiusY ?? 0), ...(radiusY === undefined ? {} : { ry: String(radiusY) }),
+          ...paint(node.paint),
         }))
       }
       case "ellipse": {
@@ -97,7 +105,7 @@ export const SceneSvg = <M>(h: Html.H<M>, scene: Scene.Frame, id: string) => {
         return h.g.children(h.ellipse.attrs({ cx: String(cx), cy: String(cy), rx: String(rx), ry: String(ry), ...paint(node.paint) }))
       }
       case "path":
-        return h.g.children(h.path.attrs({ d: node.paint.d, ...paint(node.paint) }))
+        return h.g.children(h.path.attrs({ d: node.paint.d, "fill-rule": node.paint.fillRule ?? "nonzero", ...paint(node.paint) }))
       case "text": {
         // Boxes, badges, wrapping and stacks are laid out from font metrics the page doesn't load;
         // the demo uses none of them, and draws one line per text node.

@@ -120,9 +120,9 @@ export default Sequence.make({
 | `h.stack` | A group that lays children out: `.row()`, `.gap(px)`, `.align("start" \| "center" \| "end")`, `.justify(...)` |
 | `h.layer` | A group drawn to its own pixels first: `.resolution(share)`, `.pixelated()`, `.filters({ kind: "dither", palette, pattern, bias }, { kind: "grain", amount, seed })` |
 | `h.mask(...)` | Inside a group: shows the group's other children only where the mask draws, by its alpha |
-| `h.rect.paint({...})` | Rectangle: `x, y, width, height, radius, fill, stroke, opacity` |
-| `h.ellipse.paint({...})` | Ellipse: `cx, cy, rx, ry, fill, stroke, opacity` |
-| `h.path.paint({...})` | SVG path data `d`, filled or stroked |
+| `h.rect.paint({...})` | Rectangle: `x, y, width, height`, optional corner `radius` and `radiusY` |
+| `h.ellipse.paint({...})` | Ellipse: `cx, cy, rx, ry` |
+| `h.path.paint({...})` | SVG path data `d`, optional `fillRule: "nonzero" \| "evenodd"` |
 | `h.label.paint({...}).children("text", h.span.paint({...}).children("styled"))` | Text in lines, or along a curve with `path` |
 | `h.image.paint({ asset, x, y, width, height, fit, sampling, opacity })` | An image declared in `assets.images` |
 | `h.video.paint({ asset, x, y, width, height, time, fit })` | A frame of a clip in `assets.videos`, `time` in seconds into it |
@@ -139,13 +139,18 @@ Blend modes: `multiply`, `screen`, `overlay`, `darken`, `lighten`, `color-dodge`
 
 ## Paint fields that trip people up
 
-- **Colors are `#RRGGBB` only.** No names, no `rgba()`, no 8-digit hex. Transparency is
-  `opacity`, on the node, the group, a gradient stop or a stroke.
+- **Supported color forms:** `#RRGGBB`, `#RGB`, `rgb(...)` and `hsl(...)`, without alpha.
+  For transparency use `fillOpacity`, `stroke.opacity`, `opacity` on a figure or group, or
+  `opacity` on a gradient stop.
+- Rectangles, ellipses and paths share optional `fill`, `fillOpacity`, `stroke` and `opacity`.
+  Omit `fill` for an outline; with neither fill nor stroke the shape draws no pixels.
+  `.paint({...})` finishes the figure. Set an element key before it: `h.rect.key(id).paint(props)`.
 - Gradients: `{ kind: "linear", from: {x,y}, to: {x,y}, stops: [{ offset, color, opacity? }] }`
   and `{ kind: "radial", center, radius, radiusY?, stops }`, in the node's own coordinates.
-- Strokes: `{ color, width, cap, join, dash: [on, off], dashOffset, opacity }`. A line draws on
+- Strokes require `color` and `width`, with optional `cap`, `join`, `miterLimit`,
+  `dash: [on, off]`, `dashOffset` and `opacity`. A line draws on
   with `dash: [length, length]` and `dashOffset: length * (1 - progress)`.
-- Path data allows only SVG path commands and numbers.
+- Path data must start with `M` or `m` and contain complete SVG commands with finite coordinates.
 - `Scene.AssetId.make("name")` makes the `asset` of an image or video (it is a branded string).
 - `fit` is `contain` (default), `cover` or `fill`. `sampling: "pixelated"` for pixel art.
 - Text `y` is the **baseline** of the first line, not its top.

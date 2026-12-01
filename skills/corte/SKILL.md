@@ -36,7 +36,8 @@ repository.
 
 ## Gotchas
 
-- Colors are `#RRGGBB` only. Transparency is `opacity`, on the node, group, stop or stroke.
+- Colors use `#RRGGBB`, `#RGB`, `rgb(...)` or `hsl(...)`, without alpha. Use `fillOpacity` for
+  a figure's interior, `stroke.opacity` for the outline, or `opacity` for the whole figure or group.
 - Fonts are **static** TTF or OTF files declared in `assets.fonts`; corte never reads system
   fonts. A variable font draws differently in resvg and Skia: make static instances
   (`references/tools.md`). One key per face, and two keys can't name the same face. Text `y` is

@@ -116,10 +116,16 @@ class Layer<Msg> extends Group<Msg> {
 /** Shows its group's other children only where its own children draw, through their alpha. */
 class Mask<Msg> extends View.ContainerBuilder<Msg> {}
 
-class Rect<Msg> extends View.ElementBuilder<Msg> {
-  paint(paint: RectPaint): this {
-    return this.prop("paint", paint)
+class ShapeBuilder<Msg, Paint> extends View.ElementBuilder<Msg> {
+  paint(paint: Paint): View.Element<Msg> {
+    return View.build(this.prop("paint", paint), [])
   }
+}
+
+/** A shape needs geometry before it can be used as content. */
+interface Shape<Msg, Paint> {
+  key(key: string): Shape<Msg, Paint>
+  paint(paint: Paint): View.Element<Msg>
 }
 
 class Label<Msg> extends View.ContainerBuilder<Msg> {
@@ -162,18 +168,6 @@ class Texture<Msg> extends View.ContainerBuilder<Msg> {
   }
 }
 
-class Ellipse<Msg> extends View.ElementBuilder<Msg> {
-  paint(paint: EllipsePaint): this {
-    return this.prop("paint", paint)
-  }
-}
-
-class Path<Msg> extends View.ElementBuilder<Msg> {
-  paint(paint: PathPaint): this {
-    return this.prop("paint", paint)
-  }
-}
-
 /** A styled stretch inside a label: `h.label.paint(...).children("a ", h.span.paint({ fill }).children("b"))`. */
 class Span<Msg> extends View.ContainerBuilder<Msg> {
   paint(paint: Omit<Run, "text">): this {
@@ -186,15 +180,15 @@ interface Tags<Msg> {
   readonly stack: View.Shorthand<Stack<Msg>>
   readonly layer: View.Shorthand<Layer<Msg>>
   readonly mask: View.Shorthand<Mask<Msg>>
-  readonly rect: Rect<Msg>
+  readonly rect: Shape<Msg, RectPaint>
   readonly label: Label<Msg>
   readonly span: Span<Msg>
   readonly image: Image<Msg>
   readonly video: Video<Msg>
   readonly pixels: Pixels<Msg>
   readonly texture: Texture<Msg>
-  readonly ellipse: Ellipse<Msg>
-  readonly path: Path<Msg>
+  readonly ellipse: Shape<Msg, EllipsePaint>
+  readonly path: Shape<Msg, PathPaint>
 }
 
 export interface Elements extends View.Elements {
@@ -211,15 +205,15 @@ const vocabulary: View.Vocabulary<Elements> = {
     stack: View.shorthand(new Stack("stack")),
     layer: View.shorthand(new Layer("layer")),
     mask: View.shorthand(new Mask("mask")),
-    rect: new Rect("rect"),
+    rect: new ShapeBuilder<never, RectPaint>("rect"),
     label: new Label("text"),
     span: new Span("tspan"),
     image: new Image("image"),
     video: new Video("video"),
     pixels: new Pixels("pixels"),
     texture: new Texture("texture"),
-    ellipse: new Ellipse("ellipse"),
-    path: new Path("path"),
+    ellipse: new ShapeBuilder<never, EllipsePaint>("ellipse"),
+    path: new ShapeBuilder<never, PathPaint>("path"),
   },
   textParents: ["text", "tspan"],
 }

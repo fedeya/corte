@@ -14,9 +14,9 @@ A frame is a tree of a few primitives. You build it with the Effect UI vocabular
 | `h.stack` | Children laid out one after another, without measuring: see Text and layout |
 | `h.layer` | A group drawn to pixels of its own first: at a lower `.resolution`, scaled back up `.pixelated()` |
 | `h.mask` | Inside a group: shows the group's other children only where it draws |
-| `h.rect` | A rectangle, with rounded corners, filled, stroked or both |
-| `h.ellipse` | An ellipse or a circle |
-| `h.path` | SVG path data, filled or stroked |
+| `h.rect.paint({ x, y, width, height, ... })` | A rectangle, with optional `radius` and `radiusY` for rounded corners |
+| `h.ellipse.paint({ cx, cy, rx, ry, ... })` | An ellipse, or a circle when the radii are equal |
+| `h.path.paint({ d, ... })` | SVG path data, with an optional `fillRule` |
 | `h.label` | Text, with `h.span` for styled stretches |
 | `h.image` | A PNG, JPEG, WebP or GIF declared in the composition's assets |
 | `h.video` | A frame of a video clip declared in the assets |
@@ -34,17 +34,23 @@ h.group.opacity(0.8).clip({ x: 0, y: 0, width: 640, height: 360, radius: 16 }).c
 )
 ```
 
-What's optional has a default: a rect without `radius` is square, text without `opacity` is opaque. Values animation pushes past their range are clamped, not rejected: a scale of 0 or below it (which mirrors), an opacity of 1.04, a width of -0.0001.
+Pass each figure's geometry to `.paint(...)`, which returns the finished element. To give an element a key, put it before `.paint(...)`, as in `h.rect.key(id).paint(props)`.
+
+A rect with one corner radius uses it on both axes; with both `radius` and `radiusY`, they are horizontal and vertical respectively. With neither, the corners are square. A path starts with `M` or `m` and needs complete SVG commands.
+
+Geometry must be finite; widths, heights and radii below zero clamp to zero, and opacities clamp to 0–1. A group scale may be negative to mirror its contents.
 
 ## Fills and strokes
 
-A color is written as CSS writes opaque ones: `#FF00DC`, `#F0D`, `rgb(255 0 220)` or `hsl(308 100% 50%)`, with commas or without. Each becomes `#rrggbb` when the frame is checked, so a hue can turn with the frame and every renderer, 3D included, draws the same color. Transparency is `opacity`'s, so a color has no alpha.
+A color is written as CSS writes opaque ones: `#FF00DC`, `#F0D`, `rgb(255 0 220)` or `hsl(308 100% 50%)`, with commas or without. Each becomes `#rrggbb` when the frame is checked, so a hue can turn with the frame and every renderer, 3D included, draws the same color. Use `fillOpacity` for the interior, `stroke.opacity` for the outline, or `opacity` for the whole figure. Each defaults to `1`.
 
 ```ts
 h.rect.paint({ x: 0, y: 0, width: 1920, height: 1080, fill: `hsl(${frame * 4} 90% 60%)` })
 ```
 
-A fill is a color or a gradient. Gradients are in the painted node's own coordinates. A radial gradient with `radiusY` is elliptical, which makes a vignette on a wide frame:
+On a rect, ellipse or path, omit `fill` to leave the interior transparent and omit `stroke` to leave the outline unpainted. A figure with neither draws no pixels; it still has geometry for layout. A fill is a color or a gradient. A path fills using `nonzero` by default; use `fillRule: "evenodd"` to make a nested contour a hole regardless of its direction.
+
+Gradients are in the painted node's own coordinates. A radial gradient with `radiusY` is elliptical, which makes a vignette on a wide frame:
 
 ```ts
 fill: { kind: "radial", center: { x: 960, y: 540 }, radius: 1200, radiusY: 675, stops: [
@@ -59,13 +65,7 @@ Stops are an array, so a loop can make them; a gradient needs one at least. A ra
 stops: Array.from({ length: 7 }, (_, index) => ({ offset: index / 6, color: `hsl(${index * 60 + frame} 100% 55%)` }))
 ```
 
-A rect, an ellipse or a path without a `fill` draws only its stroke, such as a rubber stamp's frame:
-
-```ts
-h.rect.paint({ x: 1180, y: 640, width: 520, height: 220, radius: 18, stroke: { color: "#D9343A", width: 10 } })
-```
-
-A stroke has a color, a width, and optionally its `cap`, `join` and a `dash` pattern. A single dash as long as the path, offset by what isn't drawn yet, draws a line on:
+A stroke requires `color` and `width`. Its `cap` can be `butt` (default), `round` or `square`; its `join` can be `miter` (default), `round` or `bevel`. A miter that exceeds `miterLimit` (default `4`, clamped to at least `1`) is beveled. A `dash` is a non-empty array alternating dash and gap lengths; it repeats along the outline. A single dash as long as the path, offset by what isn't drawn yet, draws a line on:
 
 ```ts
 const length = 600

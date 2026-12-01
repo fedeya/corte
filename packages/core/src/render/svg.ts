@@ -1,5 +1,6 @@
 import { Effect, Schema } from "effect"
 import * as Filters from "../internal/filters.ts"
+import * as SvgPath from "../internal/path-data.ts"
 import * as Png from "../internal/png.ts"
 import type * as Pixels from "../pixels.ts"
 import * as Scene from "../scene.ts"
@@ -92,15 +93,14 @@ const strokeOf = (stroke: Scene.Stroke | undefined) =>
   stroke === undefined || stroke.width === 0 ? "" : ` stroke="${stroke.color}" stroke-width="${stroke.width}"` +
     (stroke.cap === undefined ? "" : ` stroke-linecap="${stroke.cap}"`) +
     (stroke.join === undefined ? "" : ` stroke-linejoin="${stroke.join}"`) +
+    (stroke.miterLimit === undefined ? "" : ` stroke-miterlimit="${stroke.miterLimit}"`) +
     (stroke.dash === undefined ? "" : ` stroke-dasharray="${stroke.dash.join(" ")}"`) +
     (stroke.dashOffset === undefined ? "" : ` stroke-dashoffset="${stroke.dashOffset}"`) +
     (stroke.opacity === undefined ? "" : ` stroke-opacity="${stroke.opacity}"`)
 
-const shape = (
-  { fill, stroke, opacity }: { readonly fill?: Scene.Fill; readonly stroke?: Scene.Stroke; readonly opacity?: number },
-  defs: Definitions,
-) => [
+const shape = ({ fill, fillOpacity, stroke, opacity }: Scene.ShapePaint, defs: Definitions) => [
   ` fill="${fill === undefined ? "none" : paint(fill, defs)}"`,
+  fillOpacity === undefined ? "" : ` fill-opacity="${fillOpacity}"`,
   strokeOf(stroke),
   opacity === undefined ? "" : ` opacity="${opacity}"`,
 ].join("")
@@ -340,80 +340,66 @@ const union = (all: ReadonlyArray<Bounds | undefined>): Bounds | undefined => {
 // Every point a path's commands visit, control points included: a bounding box that may be a
 // little generous around curves and arcs.
 const pathPoints = (d: string): ReadonlyArray<readonly [number, number]> => {
-  const tokens = d.match(/[a-zA-Z]|-?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?/g) ?? []
   const points: Array<readonly [number, number]> = []
-  let command = "M"
   let x = 0
   let y = 0
   let start: readonly [number, number] = [0, 0]
-  let index = 0
-  const number = () => Number(tokens[index++] ?? 0)
-  while (index < tokens.length) {
-    const token = tokens[index] ?? ""
-    if (/^[a-zA-Z]$/.test(token)) {
-      command = token
-      index++
-      if (command === "Z" || command === "z") {
-        x = start[0]
-        y = start[1]
-        continue
-      }
-    }
+  const valid = SvgPath.scan(d, (command, values) => {
+    const upper = command.toUpperCase()
     const relative = command === command.toLowerCase()
-    const base = (dx: number, dy: number) => relative ? [x + dx, y + dy] as const : [dx, dy] as const
-    switch (command.toUpperCase()) {
+    const base = (dx: number, dy: number): readonly [number, number] => relative ? [x + dx, y + dy] : [dx, dy]
+    const [x1 = 0, y1 = 0, x2 = 0, y2 = 0, x3 = 0, y3 = 0] = values
+    switch (upper) {
       case "M":
       case "L":
       case "T": {
-        const point = base(number(), number())
+        const point = base(x1, y1)
         points.push(point)
         ;[x, y] = point
-        if (command.toUpperCase() === "M") {
-          start = point
-          command = relative ? "l" : "L"
-        }
+        if (upper === "M") start = point
         break
       }
       case "H": {
-        x = relative ? x + number() : number()
+        x = relative ? x + x1 : x1
         points.push([x, y])
         break
       }
       case "V": {
-        y = relative ? y + number() : number()
+        y = relative ? y + x1 : x1
         points.push([x, y])
         break
       }
       case "C": {
-        const one = base(number(), number())
-        const two = base(number(), number())
-        const end = base(number(), number())
+        const one = base(x1, y1)
+        const two = base(x2, y2)
+        const end = base(x3, y3)
         points.push(one, two, end)
         ;[x, y] = end
         break
       }
       case "S":
       case "Q": {
-        const control = base(number(), number())
-        const end = base(number(), number())
+        const control = base(x1, y1)
+        const end = base(x2, y2)
         points.push(control, end)
         ;[x, y] = end
         break
       }
       case "A": {
-        const rx = Math.abs(number())
-        const ry = Math.abs(number())
-        index += 3
-        const end = base(number(), number())
+        const [radiusX = 0, radiusY = 0, , , , endX = 0, endY = 0] = values
+        const rx = Math.abs(radiusX)
+        const ry = Math.abs(radiusY)
+        const end = base(endX, endY)
         points.push([x - rx, y - ry], [x + rx, y + ry], [end[0] - rx, end[1] - ry], [end[0] + rx, end[1] + ry])
         ;[x, y] = end
         break
       }
-      default:
-        index++
+      case "Z":
+        ;[x, y] = start
+        break
     }
-  }
-  return points
+  })
+  return valid ? points : []
 }
 
 // Transforms: one affine map per group, which the SVG, the bounds and the layers all agree on.
@@ -660,17 +646,21 @@ const draw = Effect.fnUntraced(function* (node: Scene.Node, context: Context): E
     case "group":
       return yield* drawGroup(node, context)
     case "rect": {
-      const { x, y, width, height, radius = 0 } = node.paint
+      const { x, y, width, height, radius, radiusY } = node.paint
       if (width === 0 || height === 0) return ""
-      return `<rect x="${x}" y="${y}" width="${width}" height="${height}" rx="${radius}"${shape(node.paint, defs)}/>`
+      const corners = ` rx="${radius ?? radiusY ?? 0}"${radiusY === undefined ? "" : ` ry="${radiusY}"`}`
+      return `<rect x="${x}" y="${y}" width="${width}" height="${height}"${corners}${shape(node.paint, defs)}/>`
     }
     case "ellipse": {
       const { cx, cy, rx, ry } = node.paint
       if (rx === 0 || ry === 0) return ""
       return `<ellipse cx="${cx}" cy="${cy}" rx="${rx}" ry="${ry}"${shape(node.paint, defs)}/>`
     }
-    case "path":
-      return `<path d="${escapeXml(node.paint.d)}"${shape(node.paint, defs)}/>`
+    case "path": {
+      const { d, fillRule } = node.paint
+      const rule = fillRule === undefined ? "" : ` fill-rule="${fillRule}"`
+      return `<path d="${escapeXml(d)}"${rule}${shape(node.paint, defs)}/>`
+    }
     case "text":
       return Scene.isTextPath(node) ? yield* drawTextAlong(node, context) : yield* drawText(node, context)
     case "image":

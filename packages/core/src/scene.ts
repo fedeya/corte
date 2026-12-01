@@ -1,6 +1,7 @@
 import { Effect, Schema, SchemaTransformation } from "effect"
 import * as Css from "./internal/color.ts"
 import * as Decoded from "./internal/decoded.ts"
+import * as SvgPath from "./internal/path-data.ts"
 
 // Animation lands on the edges of these ranges all the time: a spring starts at scale 0, an
 // overshooting easing takes opacity to 1.04, a shrinking bar reaches a width of -0.0001. Decoding
@@ -122,8 +123,13 @@ export const Stroke = Schema.Struct({
   width: Length,
   cap: Schema.optionalKey(Schema.Literals(["butt", "round", "square"])),
   join: Schema.optionalKey(Schema.Literals(["miter", "round", "bevel"])),
+  /** How far a miter join can extend, as a multiple of the stroke width. Defaults to 4. */
+  miterLimit: Schema.optionalKey(Schema.Finite.pipe(Schema.decodeTo(
+    Schema.Finite.check(Schema.isGreaterThanOrEqualTo(1)),
+    clampTo(1, Number.POSITIVE_INFINITY),
+  ))),
   /** Dash and gap lengths, repeated along the stroke: `[12, 8]`. */
-  dash: Schema.optionalKey(Schema.NonEmptyArray(Length)),
+  dash: Schema.optionalKey(Schema.Array(Length).check(Schema.isMinLength(1))),
   /**
    * Where the dash pattern starts. Animate it with a single dash as long as the path to draw a
    * line on: `dash: [length, length], dashOffset: length * (1 - progress)`.
@@ -133,17 +139,29 @@ export const Stroke = Schema.Struct({
 })
 export type Stroke = typeof Stroke.Type
 
+/** The paint shared by rectangles, ellipses and paths, independent of their geometry. */
+export const ShapePaint = Schema.Struct({
+  /** Omit to leave the interior unpainted. */
+  fill: Schema.optionalKey(Fill),
+  /** Fades the fill without fading the stroke. Defaults to 1. */
+  fillOpacity: Schema.optionalKey(Unit),
+  /** Omit to leave the outline unpainted. */
+  stroke: Schema.optionalKey(Stroke),
+  /** Fades the painted figure as a whole. Defaults to 1. */
+  opacity: Schema.optionalKey(Unit),
+})
+export type ShapePaint = typeof ShapePaint.Type
+
 export const RectPaint = Schema.Struct({
   x: Schema.Finite,
   y: Schema.Finite,
   width: Length,
   height: Length,
-  /** Corner radius. Defaults to square corners. */
+  /** Corner radius on both axes, or just the horizontal one when `radiusY` is set. */
   radius: Schema.optionalKey(Length),
-  /** Without one, only the stroke draws: a frame, an outline. */
-  fill: Schema.optionalKey(Fill),
-  stroke: Schema.optionalKey(Stroke),
-  opacity: Schema.optionalKey(Unit),
+  /** Vertical corner radius. A single radius sets both axes; without either the corners are square. */
+  radiusY: Schema.optionalKey(Length),
+  ...ShapePaint.fields,
 })
 export type RectPaint = typeof RectPaint.Type
 
@@ -152,22 +170,20 @@ export const EllipsePaint = Schema.Struct({
   cy: Schema.Finite,
   rx: Length,
   ry: Length,
-  /** Without one, only the stroke draws: a ring. */
-  fill: Schema.optionalKey(Fill),
-  stroke: Schema.optionalKey(Stroke),
-  opacity: Schema.optionalKey(Unit),
+  ...ShapePaint.fields,
 })
 export type EllipsePaint = typeof EllipsePaint.Type
 
-/** SVG path data: commands, numbers, separators. */
-export const PathData = Schema.NonEmptyString.check(Schema.isPattern(/^[MmLlHhVvCcSsQqTtAaZz0-9eE.,\s+-]+$/))
+/** SVG path data beginning with a move (`M` or `m`). */
+export const PathData = Schema.String.check(Schema.makeFilter((d) =>
+  SvgPath.scan(d) || "Expected SVG path data beginning with a move (M or m), with complete commands and finite coordinates",
+))
 
 export const PathPaint = Schema.Struct({
   d: PathData,
-  /** Without one, only the stroke draws: a line. */
-  fill: Schema.optionalKey(Fill),
-  stroke: Schema.optionalKey(Stroke),
-  opacity: Schema.optionalKey(Unit),
+  /** How overlapping or nested subpaths fill. Defaults to `nonzero`. */
+  fillRule: Schema.optionalKey(Schema.Literals(["nonzero", "evenodd"])),
+  ...ShapePaint.fields,
 })
 export type PathPaint = typeof PathPaint.Type
 

@@ -1,5 +1,5 @@
 import { Schema } from "effect"
-import { Animation, Audio, Captions, Composition, Pixels, Scene, Sequence, Space, Speech, Video, VideoUI } from "corte"
+import { Animation, Audio, Captions, Composition, Pixels, type Scene, Sequence, Space, Speech, Video, VideoUI } from "corte"
 
 /** The moments a bit keeps time with, in its scene's frames, by name. */
 type Moments = (name: string) => Audio.Cue
