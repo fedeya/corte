@@ -1,5 +1,5 @@
 import { Animation, Scene, Space, Video } from "corte"
-import { clamp01, full, lerp, type Part, Stamp, Vignette } from "./look.ts"
+import { clamp01, cueOr, full, lerp, type Part, Stamp, Vignette } from "./look.ts"
 import { Stage, Tunnel } from "./sources.ts"
 import { beat, height, width } from "./timeline.ts"
 
@@ -23,7 +23,8 @@ const arcade = ["#05010F", "#1B1464", "#6A1B9A", "#E5097F", "#FF6F3C", "#FFD23F"
 const Pointer = (h: Video.H) => h.path.geometry({ d: "M 0 0 L 0 54 L 13 41 L 23 64 L 33 60 L 23 38 L 41 38 Z" })
   .style({ fill: "#000000", stroke: { color: "#FFFFFF", width: 4, join: "miter" } })
 
-export const PixelEra: Part = (h, frame, ctx) => {
+export const PixelEra: Part = (h, now, ctx) => {
+  const { frame } = now
   // One pixel at a time: the picture comes through finer on every beat.
   const steps = [1 / 160, 1 / 96, 1 / 48, 1 / 24, 1 / 12, 1 / 6]
   const fine = steps[Math.min(steps.length - 1, Math.floor(frame / beat))] ?? 1
@@ -42,7 +43,7 @@ export const PixelEra: Part = (h, frame, ctx) => {
   })
   const palette = game >= 45 ? arcade : gameBoy
   const blink = Math.floor(frame / 8) % 2 === 0
-  const ready = frame >= ctx.cue("arcade", { start: 118, end: 170 }).start
+  const ready = frame >= cueOr(now, "arcade", { start: 118, end: 170 }).start
   return h.group(
     mac
       ? h.layer.resolution(1 / 4).pixelated().filters({ kind: "dither", palette: ["#000000", "#FFFFFF"] }).children(
@@ -123,7 +124,7 @@ const chrome: Scene.Fill = { kind: "linear", from: { x: 0, y: -150 }, to: { x: 0
   { offset: 0, color: "#FFFFFF" }, { offset: 0.45, color: "#9AD8FF" }, { offset: 0.55, color: "#1E2A78" }, { offset: 0.8, color: "#B9F3FF" }, { offset: 1, color: "#FFFFFF" },
 ] }
 
-export const Demo: Part = (h, frame, ctx) => {
+export const Demo: Part = (h, { frame }, ctx) => {
   const tunnel = frame >= 90
   const logo = [..."CUADRO"]
   const spacing = 190
@@ -157,7 +158,7 @@ const red = "#E0303F"
 const yellow = "#FFD95A"
 const sphere = [1.7, 1.1, 3.0] as const
 
-export const Triangles: Part = (h, frame, ctx) => {
+export const Triangles: Part = (h, { frame }, ctx) => {
   const smooth = frame >= 60
   const orbit = Animation.progress(frame, 0, 240, "easeInOut")
   const angle = (215 + 85 * orbit) * Math.PI / 180

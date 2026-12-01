@@ -1,8 +1,8 @@
-import { Animation, Space, type Video } from "corte"
+import { Animation, Space, Video } from "corte"
 import { clamp01, ease, easeIn, lerp, type Part, pop, Portal, Sky, spring, Tag, WorldView } from "./look.ts"
 import { cream, cubo, daylight, lime, night } from "./model.ts"
 import { blink, Terminal, typedBy, typing, Wireframe } from "./terminal.ts"
-import { height, lengthOf, width } from "./timeline.ts"
+import { height, lengthOf, parts, width } from "./timeline.ts"
 
 // The prompt, and Cubo making itself better one version at a time: each version is drawn by
 // what corte has for it, and opens a bubble onto the next.
@@ -11,7 +11,7 @@ const prompt = "make it better"
 const promptAt = 30
 const enterAt = 82
 
-export const PromptPart: Part = (h, frame) => {
+export const PromptPart: Part = (h, { frame }) => {
   const entered = frame >= enterAt
   const zoom = ease((frame - 132) / 48)
   const screen = Terminal(h, {
@@ -27,6 +27,13 @@ export const PromptPart: Part = (h, frame) => {
   )
 }
 
+/** The part after `name`, which a version's bubble opens onto. */
+const nextOf = (name: Parameters<typeof lengthOf>[0]) => {
+  const after = parts[parts.findIndex((part) => part.name === name) + 1]
+  if (after === undefined) throw new Error(`Nothing comes after ${name}`)
+  return after.name
+}
+
 /** A version: its picture, its tag, and the bubble onto the next one, which opens at `opens`. */
 const version = (options: {
   readonly name: Parameters<typeof lengthOf>[0]
@@ -40,19 +47,22 @@ const version = (options: {
    * back to its place as the bubble fills the frame.
    */
   readonly bubble?: { readonly at: readonly [number, number]; readonly radius: number; readonly opens: number; readonly subject: readonly [number, number] }
-}): Part => (h, frame, ctx) => {
+}): Part => (h, now, ctx) => {
+  const { frame } = now
   const length = lengthOf(options.name)
   const { next, bubble } = options
   const progress = bubble === undefined ? 0 : clamp01((frame - bubble.opens) / (length - bubble.opens))
   if (next === undefined || bubble === undefined || progress <= 0) {
-    return h.group.children(options.picture(h, frame, ctx), Tag(h, options.label, options.code, frame))
+    return h.group.children(options.picture(h, now, ctx), Tag(h, options.label, options.code, frame))
   }
   const settle = 1 - ease((progress - 0.6) / 0.4)
   const offset = { x: (bubble.at[0] - bubble.subject[0]) * settle, y: (bubble.at[1] - bubble.subject[1]) * settle }
   return h.group.children(
-    options.picture(h, frame, ctx),
+    options.picture(h, now, ctx),
     Tag(h, options.label, options.code, frame),
-    Portal(h, bubble.at, bubble.radius, progress, frame, h.group.translateBy(offset).children(next(h, frame - length, ctx))),
+    // The next version, at its own moment: it starts where this one ends.
+    Portal(h, bubble.at, bubble.radius, progress, frame, h.group.translateBy(offset).children(
+      Video.at(h, { key: "next", from: length, durationInFrames: lengthOf(nextOf(options.name)) }, (later) => next(h, later, ctx)))),
   )
 }
 
@@ -74,7 +84,7 @@ const hopAt = (frame: number, every: number, height: number) => {
   return Math.sin(phase * Math.PI) ** 1.4 * height
 }
 
-const V1Picture: Part = (h, frame) => {
+const V1Picture: Part = (h, { frame }) => {
   const hop = frame > 20 && frame < 110 ? hopAt(frame - 20, 30, 70) : 0
   return h.group.children(
     Stage(h, frame),
@@ -100,7 +110,7 @@ const GridLines = (h: Video.H, camera: Space.Camera) => {
 
 const studio: Space.Camera = { position: [0.4, 2.3, 7.6], target: [0.3, 0.75, 0], projection: { kind: "perspective", fov: 30 } }
 
-const V2Picture: Part = (h, frame) => {
+const V2Picture: Part = (h, { frame }) => {
   const camera: Space.Camera = { position: [6.2, 4.4, 6.6], target: [0.9, 0.3, 0], projection: { kind: "perspective", fov: 34 } }
   return h.group.children(
     h.rect.geometry({ x: 0, y: 0, width, height }).style({ fill: "#3B3B3B" }),
@@ -123,7 +133,7 @@ const V2Picture: Part = (h, frame) => {
 const floor: Space.Thing = { mesh: "cove", color: "#FFFFFF", shadow: false }
 const DaySky = (h: Video.H) => Sky(h, "#C9D6FF", "#FBEFE0")
 
-const V3Picture: Part = (h, frame) => {
+const V3Picture: Part = (h, { frame }) => {
   const turn = ease((frame - 12) / 30) * 90
   const squash = 1 - Math.sin(clamp01((frame - 42) / 14) * Math.PI) * 0.12
   return h.group.children(
@@ -138,7 +148,7 @@ const V3Picture: Part = (h, frame) => {
 
 // v4: shadows.
 
-const V4Picture: Part = (h, frame) => {
+const V4Picture: Part = (h, { frame }) => {
   const hop = frame > 8 && frame < 98 ? hopAt(frame - 8, 30, 0.9) : 0
   const landing = (((frame - 8) % 30) + 30) % 30
   const squash = frame > 8 && frame < 100 ? 1 - Math.max(0, 0.16 * (1 - landing / 6)) * (landing < 6 ? 1 : 0) + (hop > 0.3 ? 0.08 : 0) : 1
@@ -154,7 +164,7 @@ const V4Picture: Part = (h, frame) => {
 
 // v5: round edges, darker corners, and eyes.
 
-const V5Picture: Part = (h, frame) => {
+const V5Picture: Part = (h, { frame }) => {
   const body = frame < 18 ? "cube" : frame < 34 ? "bodySoft" : "body"
   const bounce = (at: number) => frame >= at ? Math.exp(-(frame - at) / 5) * Math.sin((frame - at) * 0.9) * 0.12 : 0
   const squash = 1 - bounce(18) - bounce(34) - bounce(56)
@@ -171,7 +181,7 @@ const V5Picture: Part = (h, frame) => {
 
 // v6: legs and arms, as groups that swing.
 
-const V6Picture: Part = (h, frame) => {
+const V6Picture: Part = (h, { frame }) => {
   const legs = pop((frame - 6) / 12)
   const arms = pop((frame - 20) / 12)
   const walking = clamp01((frame - 38) / 6) * (1 - clamp01((frame - 80) / 6))
@@ -194,7 +204,7 @@ const V6Picture: Part = (h, frame) => {
 
 const roomCamera: Space.Camera = { position: [1.6, 2.1, 6.4], target: [0.2, 1.1, 0], projection: { kind: "perspective", fov: 34 } }
 
-const V7Picture: Part = (h, frame) => {
+const V7Picture: Part = (h, { frame }) => {
   const looking = clamp01((frame - 30) / 10) * (1 - clamp01((frame - 78) / 10))
   return h.group.children(
     Sky(h, "#E9E1FA", "#F7F0FF"),
@@ -229,7 +239,7 @@ export const hills = Array.from({ length: 9 }, (_, index): Space.Thing => ({
 const haze = "#E8E4FB"
 export const meadow: Space.Thing = { mesh: "floor", rotation: [-90, 0, 0], color: "#FFFFFF", texture: "grass", shadow: false }
 
-const V8Picture: Part = (h, frame) => {
+const V8Picture: Part = (h, { frame }) => {
   const rise = ease(frame / 60)
   const camera: Space.Camera = {
     position: [lerp(1.2, 3, rise), lerp(1.6, 7, rise), lerp(5.5, 16, rise)], target: [0, lerp(0.8, 0.5, rise), lerp(0, -4, rise)],
@@ -246,7 +256,7 @@ const V8Picture: Part = (h, frame) => {
 
 // v9: focus: a portrait, the forest gone soft behind.
 
-const V9Picture: Part = (h, frame) => {
+const V9Picture: Part = (h, { frame }) => {
   const camera: Space.Camera = {
     position: [0.5 + frame * 0.004, 1.15, 2.6], target: [0, 0.9, 0], projection: { kind: "perspective", fov: 30 },
     focus: { blur: 0.022 },
@@ -271,7 +281,7 @@ export const Star = (h: Video.H, x: number, y: number, size: number, color: stri
 
 // v10: motion blur: it runs past, faster than the shutter.
 
-const V10Picture: Part = (h, frame) => {
+const V10Picture: Part = (h, { frame }) => {
   const camera: Space.Camera = { position: [0, 1.2, 6], target: [0, 0.9, 0], projection: { kind: "perspective", fov: 36 } }
   const at = (time: number): Space.World => {
     const x = lerp(-2.2, 9, easeIn((time - 10) / 22))
@@ -291,7 +301,7 @@ const V10Picture: Part = (h, frame) => {
 
 // v11: combine: one becomes two, then four.
 
-const V11Picture: Part = (h, frame) => {
+const V11Picture: Part = (h, { frame }) => {
   const split = spring(frame - 10, 0.35, 0.2)
   const again = spring(frame - 32, 0.35, 0.2)
   const placed: ReadonlyArray<readonly [number, number, number]> = [

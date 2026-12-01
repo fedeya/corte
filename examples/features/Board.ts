@@ -1,5 +1,4 @@
-import { Schema } from "effect"
-import { Animation, Composition, Space, Video, VideoUI } from "corte"
+import { Animation, Space, Video, VideoUI } from "corte"
 import type { Thing } from "corte/Space"
 import { inter } from "../hello-video/settings.ts"
 
@@ -48,8 +47,9 @@ const jumpAt = (progress: number): readonly [number, number, number] => {
 
 const Chess = Video.view({
   name: "Chess",
-  props: Schema.Struct({ frame: Composition.FrameIndex }),
-  view: (h, { frame }) => {
+  reads: { time: Video.Time },
+  view: (h) => {
+    const { frame } = h.reads.time
     const camera = cameraAt(frame)
     const box = { x: 0, y: 0, width, height }
     const jumped = ease((frame - jumpFrom) / 24)
@@ -100,5 +100,4 @@ export default VideoUI.composition({
   video,
   assets: { fonts: { Inter: inter }, sources: [Board] },
   component: Chess,
-  props: (frame) => ({ frame }),
 })

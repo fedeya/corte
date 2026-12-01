@@ -27,7 +27,7 @@ const blockSize = 9 * spacing + 1.4
 const fractalCubos = cells.flatMap(([bx, by]) => cells.map(([x, y]) => [bx * blockSize + x * spacing, by * blockSize + y * spacing] as const))
 const count = fractalCubos.length
 
-export const Fractal: Part = (h, frame) => {
+export const Fractal: Part = (h, { frame }) => {
   // Out from one Cubo to all of them, at an even pace of doubling.
   const zoom = Math.exp(lerp(Math.log(0.95), Math.log(blockSize * 10.5), ease((frame - 10) / 160)))
   // About as many as the picture holds: the pattern fills two thirds of what it covers.
@@ -53,7 +53,7 @@ export const Fractal: Part = (h, frame) => {
   )
 }
 
-export const March: Part = (h, frame) => {
+export const March: Part = (h, { frame }) => {
   const rise = ease(frame / 120)
   const camera: Space.Camera = {
     position: [lerp(-2, 2, rise), lerp(2.2, 9, rise), lerp(9, 14, rise)], target: [0, 0.5, lerp(0, -10, rise)],
@@ -101,7 +101,7 @@ const rate = 0.45
 
 export const copiesAt = (frame: number) => Math.exp(lerp(Math.log(262_144), Math.log(2_147_483_648), clamp01(frame / 180)))
 
-export const Stop: Part = (h, frame) => {
+export const Stop: Part = (h, { frame }) => {
   const entered = stopLines.filter(({ text, at }) => frame >= typedBy(text, at, rate) + 8)
   const typingNow = stopLines.find(({ text, at }) => frame >= at && frame < typedBy(text, at, rate) + 8)
   return Terminal(h, {

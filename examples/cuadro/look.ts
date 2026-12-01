@@ -4,17 +4,18 @@ import { height, width } from "./timeline.ts"
 // What every era shares: how a part of the film is drawn, old film stock, the year that opens
 // each era, and code typed one token at a time.
 
-/** What a part of the film knows besides its frame: the fonts, to measure by, and its cues. */
+/** What a part of the film knows besides its moment: the fonts, to measure by. */
 export interface Ctx {
   readonly fonts: Video.Fonts
-  /** A cue in the era's own frames, or `fallback` where the film has none by that name. */
-  readonly cue: (name: string, fallback: Audio.Cue) => Audio.Cue
   /** The film at any frame before this era, counted from the film's start: every frame is a function. */
   readonly film: (h: Video.H, frame: number) => Video.Content
 }
 
-/** One era of the film, drawn at a frame counted from its start. */
-export type Part = (h: Video.H, frame: number, ctx: Ctx) => Video.Content
+/** One era of the film, drawn at its moment: its frame counted from its start, and its cues. */
+export type Part = (h: Video.H, now: Video.Moment, ctx: Ctx) => Video.Content
+
+/** A cue in the era's own frames, or `fallback` where the film has none by that name. */
+export const cueOr = (now: Video.Moment, name: string, fallback: Audio.Cue): Audio.Cue => now.cues[name] ?? fallback
 
 export const clamp01 = (value: number) => Math.max(0, Math.min(1, value))
 export const lerp = (from: number, to: number, share: number) => from + (to - from) * share

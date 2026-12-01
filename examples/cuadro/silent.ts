@@ -1,6 +1,6 @@
 import { Animation, Scene, Video } from "corte"
 import { Burn } from "./sources.ts"
-import { clamp01, Film, full, length, lerp, type Part, Stamp, type Token, Typed, Vignette } from "./look.ts"
+import { clamp01, type Ctx, Film, full, length, lerp, type Part, Stamp, type Token, Typed, Vignette } from "./look.ts"
 import { height, width } from "./timeline.ts"
 
 // The silent eras: Muybridge's horse, the jam that gave Méliès the cut, and his rocket in the
@@ -75,9 +75,17 @@ const gallopCode: ReadonlyArray<Token> = [
 /** Which of the eleven photographs of the gallop is on screen. */
 const photo = (frame: number) => Math.floor(Math.max(0, frame) / 2) % 11
 
-export const Horse: Part = (h, frame, ctx) => {
-  if (frame < 22) return Clapper(h, frame)
-  const f = frame - 22
+export const Horse: Part = (h, _, ctx) => h.group(
+  Video.during(h, { key: "slate", durationInFrames: 22 }, ({ frame }) => Clapper(h, frame)),
+  Video.during(h, { key: "gallop", from: 22 }, (now) => Gallop(h, now, ctx)),
+)
+
+/**
+ * Muybridge's card under the lamp: twelve cameras trip one after another, the camera moves into
+ * the first photograph, and it runs. Then today's version of it: one function of the frame.
+ */
+const Gallop = (h: Video.H, now: Video.Moment, ctx: Ctx) => {
+  const f = now.frame
   // The camera moves into the first photograph until it fills the frame.
   const zoom = Animation.progress(f, 78, 42, "easeInOut")
   const first = panel(0)
@@ -93,14 +101,9 @@ export const Horse: Part = (h, frame, ctx) => {
   const running = f - 120
   const video = clamp01(running / 6)
   const lamp = clamp01(f / 5)
-  const code = Math.max(0, (frame - 182) * 1.6)
-  const shown = gallopCode.flatMap(([text]) => [text]).join("").slice(0, Math.floor(code))
-  const done = code >= length(gallopCode)
-  const caret = Video.textWidth(ctx.fonts, shown, 40, "Mono")
-  const panelIn = Animation.spring({ frame: frame - 176, fps: 30, damping: 16 })
   return h.group(
     h.rect.geometry(full).style({ fill: "#000000" }),
-    Film(h, frame, { sepia: 0.7, grain: 0.18 },
+    Film(h, now.global, { sepia: 0.7, grain: 0.18 },
       h.group.opacity(lamp).children(
         h.rect.geometry(full).style({ fill: "#D9D2C3" }),
         h.group.transform({ matrix }).children(
@@ -111,20 +114,25 @@ export const Horse: Part = (h, frame, ctx) => {
       ),
     ),
     Stamp(h, f, ctx, { text: "1878", family: "Fell", fill: cream, stroke: { color: ink, width: 10 }, letterSpacing: 24, start: 2 }),
-    // Today: one function, and the photograph it picks at this very frame.
-    ...(frame < 176 ? [] : [
-      h.group.translateBy({ x: 0, y: 80 * (1 - panelIn) }).opacity(clamp01(panelIn * 1.5)).shadow({ x: 0, y: 18, blur: 30, color: "#000000", opacity: 0.6 }).children(
+    // Today: one function, and the photograph it picks at this very frame of the film.
+    Video.during(h, { key: "code", from: 154 }, (now) => {
+      const panelIn = Animation.spring({ frame: now.frame, fps: now.fps, damping: 16 })
+      const code = Math.max(0, (now.frame - 6) * 1.6)
+      const shown = gallopCode.flatMap(([text]) => [text]).join("").slice(0, Math.floor(code))
+      const done = code >= length(gallopCode)
+      const caret = Video.textWidth(ctx.fonts, shown, 40, "Mono")
+      return h.group.translateBy({ x: 0, y: 80 * (1 - panelIn) }).opacity(clamp01(panelIn * 1.5)).shadow({ x: 0, y: 18, blur: 30, color: "#000000", opacity: 0.6 }).children(
         h.rect.geometry({ x: 96, y: 720, width: 1290, height: done ? 196 : 120, radius: 22 })
           .style({ fill: "#0E0C16", opacity: 0.92, stroke: { color: "#3A3550", width: 2 } }),
         h.label.geometry({ x: 132, y: 794 }).style({ fontSize: 40, fill: plain, family: "Mono" }).children(...Typed(h, gallopCode, code)),
         h.rect.geometry({ x: 134 + caret, y: 758, width: 4, height: 46 })
-          .style({ fill: "#DCFF47", opacity: done && Math.floor(frame / 8) % 2 === 0 ? 0 : 1 }),
+          .style({ fill: "#DCFF47", opacity: done && Math.floor(now.global / 8) % 2 === 0 ? 0 : 1 }),
         ...(done ? [h.label.geometry({ x: 132, y: 870 }).style({ fontSize: 34, fill: muted, family: "Mono" }).children(
-          `// frame ${String(frame).padStart(3, "0")}  →  `,
+          `// frame ${String(now.global).padStart(3, "0")}  →  `,
           h.span.style({ fill: "#DCFF47" }).children(`photos[${photo(running)}]`),
         )] : []),
-      ),
-    ]),
+      )
+    }),
   )
 }
 
@@ -161,7 +169,7 @@ const Marker = (h: Video.H, center: { x: number; y: number }, radius: { x: numbe
     .style({ stroke: { color: "#FF2D2D", width: 10, cap: "round", join: "round", dash: [total, total], dashOffset: total * (1 - drawn) } })
 }
 
-export const Jam: Part = (h, frame, ctx) => {
+export const Jam: Part = (h, { frame }, ctx) => {
   const push = { scale: 1.02 + 0.05 * frame / 300, origin: { x: 960, y: 560 } }
   const before = frame < resumeAt
   const street = h.image.source(asset(before ? "street" : "hearse")).geometry(full).style({ fit: "cover" })
@@ -247,7 +255,7 @@ const Rocket = (h: Video.H) => h.group(
   h.ellipse.geometry({ cx: -40, cy: 0, rx: 14, ry: 14 }).style({ fill: "#2B3E55", stroke: { color: ink, width: 4 } }),
 )
 
-export const Moon: Part = (h, frame, ctx) => {
+export const Moon: Part = (h, { frame }, ctx) => {
   const flying = Animation.progress(frame, launchAt, hitAt - launchAt, (t) => t ** 1.25)
   const at = flight(Math.min(1, flying))
   const ahead = flight(Math.min(1, flying + 0.01))

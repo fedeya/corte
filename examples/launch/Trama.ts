@@ -1,5 +1,4 @@
-import { Schema } from "effect"
-import { Animation, Composition, Video, VideoUI } from "corte"
+import { Animation, Video, VideoUI } from "corte"
 import { AssetId, type Filter } from "corte/Scene"
 import { inter } from "../hello-video/settings.ts"
 import { soundtrack } from "./trama-score.ts"
@@ -202,8 +201,9 @@ const Overlay = (h: Video.H, look: Exclude<Look, "end">, age: number): ReadonlyA
 
 const Trama = Video.view({
   name: "Trama",
-  props: Schema.Struct({ frame: Composition.FrameIndex }),
-  view: (h, { frame }) => {
+  reads: { time: Video.Time },
+  view: (h) => {
+    const { frame } = h.reads.time
     const { look, from } = lookAt(frame)
     return h.group(
       h.rect.geometry({ x: 0, y: 0, width, height }).style({ fill: night }),
@@ -224,5 +224,4 @@ export default VideoUI.composition({
   },
   audio: soundtrack,
   component: Trama,
-  props: (frame) => ({ frame }),
 })

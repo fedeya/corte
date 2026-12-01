@@ -1,5 +1,4 @@
-import { Schema } from "effect"
-import { Animation, Composition, Space, Video, VideoUI } from "corte"
+import { Animation, Space, Video, VideoUI } from "corte"
 import type { Thing, Vec3 } from "corte/Space"
 import { inter } from "../hello-video/settings.ts"
 
@@ -69,8 +68,9 @@ const cameraAt = (frame: number): Space.Camera => {
 
 const Caballo = Video.view({
   name: "Caballo",
-  props: Schema.Struct({ frame: Composition.FrameIndex }),
-  view: (h, { frame }) => {
+  reads: { time: Video.Time },
+  view: (h) => {
+    const { frame } = h.reads.time
     const camera = cameraAt(frame)
     const box = { x: 0, y: 0, width, height }
     const project = (point: Vec3) => Space.project(camera, box, point)
@@ -156,5 +156,4 @@ export default VideoUI.composition({
   video,
   assets: { fonts: { Inter: inter }, sources: [ChessSet] },
   component: Caballo,
-  props: (frame) => ({ frame }),
 })

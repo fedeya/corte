@@ -1,4 +1,4 @@
-import { Audio, Captions, Composition, Scene, Sequence, Video, VideoUI } from "corte"
+import { Captions, Scene, Sequence, Video, VideoUI } from "corte"
 import { Effect, Schema } from "effect"
 import { Demo, PixelEra, Triangles } from "./digital.ts"
 import { Corte, Now } from "./finale.ts"
@@ -49,29 +49,25 @@ const parts: Readonly<Record<Era, Part>> = {
   triangles: Triangles, now: Now, corte: Corte,
 }
 
-const ShotProps = Schema.Struct({ frame: Composition.FrameIndex, cues: Audio.Cues, fonts: Video.Fonts })
+/**
+ * What `era` knows, drawn inside `here`: the fonts, and the film at any other frame. That frame is
+ * drawn `Video.at` its own era's moment, so its windows and cues count from that era's start.
+ */
+const context = (fonts: Video.Fonts, here: Era, era: Era): Ctx => ({
+  fonts,
+  film: (h, frame) => {
+    const { era: then, local } = eraAt(frame)
+    if (then === here || then === era) return h.group()
+    const at = { key: `${frame}`, from: startOf(then) - startOf(era), durationInFrames: lengthOf(eras.findIndex(({ name }) => name === then)), frame: local }
+    return Video.at(h, at, (now) => parts[then](h, now, context(fonts, here, then)))
+  },
+})
 
-/** What an era knows, with the sequence's cues moved into its own frames from those of `here`. */
-const context = (fonts: Video.Fonts, cues: Audio.Cues, here: Era, era: Era): Ctx => {
-  const shift = startOf(here) - startOf(era)
-  return {
-    fonts,
-    cue: (name, fallback) => {
-      const found = cues[name]
-      return found === undefined ? fallback : { start: found.start + shift, end: found.end + shift }
-    },
-    film: (h, frame) => {
-      const { era: then, local } = eraAt(frame)
-      return then === here || then === era ? h.group() : parts[then](h, local, context(fonts, cues, here, then))
-    },
-  }
-}
-
-/** An era as a view: its part, with the cues and fonts the sequence hands it. */
+/** An era as a view: its part at the shot's moment, with the composition's fonts. */
 const view = (era: Era) => Video.view({
   name: era,
-  props: ShotProps,
-  view: (h, { frame, cues, fonts }) => parts[era](h, frame, context(fonts, cues, era, era)),
+  reads: { time: Video.Time, fonts: Video.Fonts },
+  view: (h) => parts[era](h, h.reads.time, context(h.reads.fonts, era, era)),
 })
 
 const shot = (era: typeof eras[number], index: number): Sequence.Shot<VideoUI.SceneTreeError> => ({
@@ -79,7 +75,7 @@ const shot = (era: typeof eras[number], index: number): Sequence.Shot<VideoUI.Sc
   durationInFrames: lengthOf(index),
   ...("transition" in era ? { transition: era.transition } : {}),
   clips: clips[era.name],
-  render: VideoUI.shot(view(era.name), (frame, at) => ({ frame, cues: at.cues, fonts: at.fonts })),
+  render: VideoUI.shot(view(era.name)),
 })
 
 /** How each era sets its subtitles: in its own type, on its own kind of card. */
@@ -109,9 +105,10 @@ const looks: Readonly<Record<Era, Look>> = {
 /** A subtitle, in the look of the era it's said in: it rises in, and fades out. */
 const Caption = Video.view({
   name: "Caption",
-  props: Schema.Struct({ caption: Captions.Active, frame: Composition.FrameIndex }),
-  view: (h, { caption, frame }) => {
-    const look = looks[eraAt(frame).era]
+  props: Schema.Struct({ caption: Captions.Active }),
+  reads: { time: Video.Time },
+  view: (h, { caption }) => {
+    const look = looks[eraAt(h.reads.time.frame).era]
     const rise = Math.min(1, caption.age / 6)
     return h.group.translateBy({ x: 0, y: 14 * (1 - rise) }).opacity(Math.min(rise, caption.remaining / 4)).children(
       h.label.geometry({ x: width / 2, y: 1014 })
@@ -137,5 +134,5 @@ export default Sequence.make({
   assets,
   scenes: [shot(eras[0], 0), ...eras.slice(1).map((era, index) => shot(era, index + 1))],
   audio: Effect.sync(() => ({ duckMusic: true, clips: [{ source: { kind: "wav", bytes: score() }, role: "music", gain: 0.6 }] })),
-  captions: { lingerFrames: 6, draw: VideoUI.overlay(Caption, (caption, at) => ({ caption, frame: at.frame })) },
+  captions: { lingerFrames: 6, draw: VideoUI.overlay(Caption, (caption) => ({ caption })) },
 })

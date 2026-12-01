@@ -1,4 +1,4 @@
-import { Animation, Composition, type Space, Video } from "corte"
+import { Animation, type Space, Video } from "corte"
 import { Schema } from "effect"
 import { frameBox, PampaView, Vignette } from "./look.ts"
 import { Skin, type Eyes } from "./skin.ts"
@@ -59,8 +59,9 @@ const perspective = (fov: number) => ({ kind: "perspective", fov }) as const
 
 export const Pampas = Video.view({
   name: "Pampas",
-  props: Schema.Struct({ frame: Composition.FrameIndex }),
-  view: (h, { frame }) => {
+  reads: { time: Video.Time },
+  view: (h) => {
+    const { frame } = h.reads.time
     const hero = cow({ position: [0, 0, 0], heading: 120, graze: 7 + 3 * Math.sin(frame / 11), texture: "skin" })
     const wide = frame < 185
     const t = wide ? frame / 185 : (frame - 185) / 165
@@ -89,12 +90,14 @@ const spotCamera = (frame: number): Space.Camera => {
   return { position: lerp3([3.5, 1.3, 2.5], [2.85, 1.15, 1.85], Animation.Easing.easeOut(t)), target: [0, 0.78, 0], projection: perspective(30) }
 }
 
-export const SpotProps = Schema.Struct({ frame: Composition.FrameIndex, wire: Schema.String, triangles: Schema.Finite })
+export const SpotProps = Schema.Struct({ wire: Schema.String, triangles: Schema.Finite })
 
 export const Spot = Video.view({
   name: "Spot",
   props: SpotProps,
-  view: (h, { frame, wire, triangles }) => {
+  reads: { time: Video.Time },
+  view: (h, { wire, triangles }) => {
+    const { frame } = h.reads.time
     const hero = cow({ position: [0, 0, 0], heading: spotHeading, graze: grazeAt(frame), texture: "skin" })
     const world = air(morning, spotCamera(frame), landscape(frame + 420, [hero]))
     const lines = Animation.progress(frame, 140, 8) * (1 - Animation.progress(frame, 330, 30))
@@ -123,7 +126,7 @@ export const spotProps = (mesh: Wire.Wire) => (frame: number) => {
   const sweep = 1080 * Animation.progress(frame, 140, 40, "easeInOut") + 40
   const { d, count } = frame < 140 || frame > 360 ? { d: "", count: 0 } : Wire.draw(mesh, spotCamera(frame), frameBox,
     { position: [0, 0, 0], rotation: [0, spotHeading, 0] }, { rotation: [-grazeAt(frame), 0, 0] }, sweep)
-  return { frame: Composition.FrameIndex.make(frame), wire: d, triangles: count }
+  return { wire: d, triangles: count }
 }
 
 export const loadSpot = Wire.load(new URL("./assets/spot/spot_triangulated.obj", import.meta.url), spotSize)
@@ -170,8 +173,9 @@ export const spotWalk = (frame: number) => {
 
 export const Cubo = Video.view({
   name: "Cubo",
-  props: Schema.Struct({ frame: Composition.FrameIndex }),
-  view: (h, { frame }) => {
+  reads: { time: Video.Time },
+  view: (h) => {
+    const { frame } = h.reads.time
     if (frame >= 349) return h.rect.geometry({ x: 0, y: 0, width: 1920, height: 1080 }).style({ fill: "#000000" })
     const walk = spotWalk(frame)
     const hero = cow({ ...walk, texture: "skin" })

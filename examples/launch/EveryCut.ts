@@ -1,5 +1,5 @@
 import { Schema } from "effect"
-import { Animation, Audio, Captions, Composition, Pixels, type Scene, Sequence, Space, Speech, Video, VideoUI } from "corte"
+import { Animation, Audio, Captions, Pixels, type Scene, Sequence, Space, Speech, Video, VideoUI } from "corte"
 
 /** The moments a bit keeps time with, in its scene's frames, by name. */
 type Moments = (name: string) => Audio.Cue
@@ -1532,26 +1532,27 @@ export const FinalePicture = (h: Video.H, frame: number) => h.group(
 
 const Segment = Video.view({
   name: "Segment",
-  props: Schema.Struct({ frame: Composition.FrameIndex, index: Schema.Int, cues: Audio.Cues }),
-  view: (h, { frame, index, cues }) => SegmentPicture(h, frame, index, cues),
+  props: Schema.Struct({ index: Schema.Int, cues: Audio.Cues }),
+  reads: { time: Video.Time },
+  view: (h, { index, cues }) => SegmentPicture(h, h.reads.time.frame, index, cues),
 })
 
 const Intro = Video.view({
   name: "Intro",
-  props: Schema.Struct({ frame: Composition.FrameIndex }),
-  view: (h, { frame }) => IntroPicture(h, frame),
+  reads: { time: Video.Time },
+  view: (h) => IntroPicture(h, h.reads.time.frame),
 })
 
 const Storm = Video.view({
   name: "Storm",
-  props: Schema.Struct({ frame: Composition.FrameIndex }),
-  view: (h, { frame }) => StormPicture(h, frame),
+  reads: { time: Video.Time },
+  view: (h) => StormPicture(h, h.reads.time.frame),
 })
 
 const Finale = Video.view({
   name: "Finale",
-  props: Schema.Struct({ frame: Composition.FrameIndex }),
-  view: (h, { frame }) => FinalePicture(h, frame),
+  reads: { time: Video.Time },
+  view: (h) => FinalePicture(h, h.reads.time.frame),
 })
 
 /** Who says what, by the color of the tag before their line. */
@@ -1642,8 +1643,8 @@ export default Sequence.make({
   audio: soundtrack,
   captions: { lingerFrames: 6, draw: VideoUI.overlay(Caption, (caption) => ({ caption })) },
   assets,
-  scenes: scenes((scene) => scene === "intro" ? VideoUI.shot(Intro, (frame) => ({ frame }))
-    : scene === "storm" ? VideoUI.shot(Storm, (frame) => ({ frame }))
-    : scene === "finale" ? VideoUI.shot(Finale, (frame) => ({ frame }))
-    : VideoUI.shot(Segment, (frame, at) => ({ frame, index: scene, cues: segmentCues(scene, at) }))),
+  scenes: scenes((scene) => scene === "intro" ? VideoUI.shot(Intro)
+    : scene === "storm" ? VideoUI.shot(Storm)
+    : scene === "finale" ? VideoUI.shot(Finale)
+    : VideoUI.shot(Segment, (_, at) => ({ index: scene, cues: segmentCues(scene, at) }))),
 })

@@ -1,5 +1,5 @@
-import { Composition, Sequence, Video, VideoUI } from "corte"
-import { Effect, Schema } from "effect"
+import { Sequence, Video, VideoUI } from "corte"
+import { Effect } from "effect"
 import type { Ctx, Part } from "./look.ts"
 import { World } from "./model.ts"
 import { score } from "./score.ts"
@@ -30,18 +30,17 @@ const drawn: Readonly<Record<PartName, Part>> = {
   fractal: Fractal, march: March, stop: Stop, delete: DeletePart, eyes: Eyes, jk: Jk, party: Party, aerial: Aerial, end: End,
 }
 
-const ShotProps = Schema.Struct({ frame: Composition.FrameIndex, fonts: Video.Fonts })
-
+/** A part as a view: drawn at the shot's moment, with the composition's fonts. */
 const view = (name: PartName) => Video.view({
   name,
-  props: ShotProps,
-  view: (h, { frame, fonts }) => drawn[name](h, frame, { fonts } satisfies Ctx),
+  reads: { time: Video.Time, fonts: Video.Fonts },
+  view: (h) => drawn[name](h, h.reads.time, { fonts: h.reads.fonts } satisfies Ctx),
 })
 
 const shot = (name: PartName): Sequence.Shot<VideoUI.SceneTreeError> => ({
   name,
   durationInFrames: lengthOf(name),
-  render: VideoUI.shot(view(name), (frame, at) => ({ frame, fonts: at.fonts })),
+  render: VideoUI.shot(view(name)),
 })
 
 export default Sequence.make({

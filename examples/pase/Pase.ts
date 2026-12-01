@@ -1,5 +1,5 @@
-import { type Audio, Composition, Sequence, Video, VideoUI } from "corte"
-import { Effect, Schema } from "effect"
+import { type Audio, Sequence, Video, VideoUI } from "corte"
+import { Effect } from "effect"
 import { score as cuboScore } from "../cubo/score.ts"
 import { World as CuboWorld } from "../cubo/model.ts"
 import { World } from "./model.ts"
@@ -54,18 +54,17 @@ const audio = Effect.sync(() => {
 
 const drawn: Readonly<Record<PartName, Part>> = { dusk: Dusk, arrive: Arrive, night: Nightfall, projector: Projector, show: Show, inside: Inside, out: Out, finale: Finale, end: End }
 
-const ShotProps = Schema.Struct({ frame: Composition.FrameIndex, fonts: Video.Fonts })
-
+/** A part as a view: drawn at the shot's moment, with the composition's fonts. */
 const view = (name: PartName) => Video.view({
   name,
-  props: ShotProps,
-  view: (h, { frame, fonts }) => drawn[name](h, frame, { fonts }),
+  reads: { time: Video.Time, fonts: Video.Fonts },
+  view: (h) => drawn[name](h, h.reads.time, { fonts: h.reads.fonts }),
 })
 
 const shot = (name: PartName): Sequence.Shot<VideoUI.SceneTreeError> => ({
   name,
   durationInFrames: lengthOf(name),
-  render: VideoUI.shot(view(name), (frame, at) => ({ frame, fonts: at.fonts })),
+  render: VideoUI.shot(view(name)),
 })
 
 export default Sequence.make({

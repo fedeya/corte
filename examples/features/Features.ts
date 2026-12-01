@@ -1,5 +1,4 @@
-import { Schema } from "effect"
-import { Animation, Composition, Video, VideoUI } from "corte"
+import { Animation, Video, VideoUI } from "corte"
 import { AssetId } from "corte/Scene"
 import { inter } from "../hello-video/settings.ts"
 
@@ -20,8 +19,9 @@ const Chip = (h: Video.H, word: string, fill: string) =>
 
 const Tour = Video.view({
   name: "FeatureTour",
-  props: Schema.Struct({ frame: Composition.FrameIndex }),
-  view: (h, { frame }) => {
+  reads: { time: Video.Time },
+  view: (h) => {
+    const { frame } = h.reads.time
     const enter = Animation.spring({ frame, fps: video.fps, damping: 12 })
     const draw = Animation.progress(frame, 20, 60, "easeInOut")
     const length = 620
@@ -89,5 +89,4 @@ export default VideoUI.composition({
     videos: { bars: new URL("./assets/bars.mp4", import.meta.url) },
   },
   component: Tour,
-  props: (frame) => ({ frame }),
 })

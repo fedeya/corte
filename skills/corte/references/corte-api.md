@@ -37,16 +37,16 @@ So:
 ## A view and a composition
 
 ```ts
-import { Animation, Composition, Video, VideoUI } from "corte"
-import { Schema } from "effect"
+import { Animation, Video, VideoUI } from "corte"
 
 const video = { width: 1920, height: 1080, fps: 30, durationInFrames: 150 }
 
 const Title = Video.view({
   name: "Title",
-  props: Schema.Struct({ frame: Composition.FrameIndex }),
-  view: (h, { frame }) => {
-    const pop = Animation.spring({ frame, fps: video.fps, delay: 6, damping: 12 })
+  reads: { time: Video.Time },
+  view: (h) => {
+    const now = h.reads.time
+    const pop = Animation.spring({ frame: now.frame, fps: now.fps, delay: 6, damping: 12 })
     return h.group(
       h.rect.geometry({ x: 0, y: 0, width: 1920, height: 1080 }).style({ fill: "#141222" }),
       h.group.translateBy({ x: 960, y: 560 }).transform({ scale: pop }).children(
@@ -60,13 +60,13 @@ export default VideoUI.composition({
   video,
   assets: { fonts: { Body: new URL("./assets/fonts/Inter-SemiBold.otf", import.meta.url) } },
   component: Title,
-  props: (frame) => ({ frame }),
 })
 ```
 
 - A composition module **exports the Composition as default**. The CLI loads that.
-- `Video.view` props are a Schema: anything a view gets besides `frame` needs a Schema too
-  (`Schema.String`, `Video.Fonts`, `Audio.Cues`, `Captions.Active`, your own structs).
+- A view reads what every part of the film shares from its owners: `reads: { time: Video.Time }`
+  for the moment, `reads: { fonts: Video.Fonts }` for the font metrics (next sections). Anything
+  else it gets is a prop with a Schema (`Schema.String`, `Captions.Active`, your own structs).
 - Parts of a view live outside it as view functions, as in Effect UI: named in CapitalCase like
   components, `h` first, and returning the builder, with no `: Video.Content` on them, so a caller
   can chain on it: `const Card = (h: Video.H, title: string) => h.group(…)`, then
@@ -83,13 +83,13 @@ export default Sequence.make({
   format: { width: 1920, height: 1080, fps: 30 },
   assets,
   scenes: [
-    { name: "hook", durationInFrames: 90, render: VideoUI.shot(Hook, (frame) => ({ frame })) },
+    { name: "hook", durationInFrames: 90, render: VideoUI.shot(Hook) },
     {
       name: "reveal", durationInFrames: 120,
       transition: { kind: "iris", durationInFrames: 14 },
       cues: { slam: 40 },
       clips: [Sound.impact({ at: "slam" }), Speech.say("There it is.", { id: "line", after: "slam", gap: 6 })],
-      render: VideoUI.shot(Reveal, (frame, at) => ({ frame, line: at.cue("line").start, fonts: at.fonts })),
+      render: VideoUI.shot(Reveal),
     },
   ],
   audio: { duckMusic: true, clips: [music] },
@@ -98,8 +98,9 @@ export default Sequence.make({
 ```
 
 - A shot draws from **its own frame 0**, so shots reorder and trim without touching their
-  animation. `at.global` is the frame in the whole film; `at.scene` the shot's span;
-  `at.video` the format; `at.fonts` the font metrics; `at.cues` and `at.cue(name)` the cues.
+  animation. `VideoUI.shot(View)` draws a view under the shot's moment and the composition's
+  fonts; one that takes props gets them from `VideoUI.shot(View, (frame, at) => props)`, where
+  `at.global` is the frame in the whole film, `at.scene` the shot's span and `at.video` the format.
 - Shot names are unique. `corte render --scene <name>`, `strip --scene` and `frame --scene` take
   them, with frames local to the shot.
 - `scenes` must be a non-empty tuple: `[first, ...rest]` when you map an array into it.
@@ -179,8 +180,8 @@ Blend modes: `multiply`, `screen`, `overlay`, `darken`, `lighten`, `color-dodge`
 - `path: { d, offset }` sets one line of text along a curve; animate `offset` to slide it.
 - `h.stack` lays out children by their bounds, so a title, a subtitle and a row of tags line up
   without measuring.
-- When nothing else fits, measure: take `fonts: Video.Fonts` as a prop (from `at.fonts`) and call
-  `Video.textWidth(fonts, text, fontSize, family)`. Kerning isn't applied.
+- When nothing else fits, measure: read the fonts, `reads: { fonts: Video.Fonts }`, and call
+  `Video.textWidth(h.reads.fonts, text, fontSize, family)`. Kerning isn't applied.
 
 ## Animation helpers
 
@@ -244,8 +245,9 @@ audio: {
   example, and to impersonate no one.
 - **Captions** come from voice clips (`caption`, `speaker`). Burn them in with
   `captions: { lingerFrames: 6, draw: Captions.box({ fontSize, fill, speakerFill, family, background, opacity, bottom }) }`,
-  or draw your own with `VideoUI.overlay(Caption, (caption, at) => ({ caption, frame: at.frame }))`,
-  where `caption` is a `Captions.Active` with `text`, `speaker`, `age` and `remaining` frames.
+  or draw your own with `VideoUI.overlay(Caption, (caption) => ({ caption }))`, where `caption` is
+  a `Captions.Active` with `text`, `speaker`, `age` and `remaining` frames. A caption that changes
+  with the film reads the film's moment, cues included, from `h.reads.time`.
   `corte captions Film.ts --output film.srt` writes the same cues as SRT or VTT.
 - `Movie.soundtrack({ prepared, output })` writes the mixed sound alone, as a WAV.
 - A script that prepares a composition with `Space` or `Pixels.shader` in it provides
@@ -324,10 +326,52 @@ h.pixels.source(Bend.with({ t: frame / 30, swirl: 1.5 }))
 - A 3D world inside `h.layer.resolution(1 / 3).pixelated().filters({ kind: "dither", palette })`
   is a 1-bit or Game Boy world, with sharp text outside the layer.
 
+## The moment: windows and cues
+
+Everything `VideoUI` draws sits under `Video.Time`, which shares the **moment** with the tree
+below it, as Effect UI shared state: `frame` (from the shot's start), `durationInFrames`, `fps`,
+`global` (from the film's start, for the beat) and `cues` (every cue of the film, in the shot's
+frames). A view lists it in `reads` and takes no frame prop:
+
+```ts
+const Reveal = Video.view({
+  name: "Reveal",
+  reads: { time: Video.Time },
+  view: (h) => {
+    const now = h.reads.time
+    const line = Video.cue(now, "line")
+    return h.group(
+      Backdrop(h, now),
+      Video.during(h, { key: "title", from: line.start, durationInFrames: 45 }, (now) =>
+        h.label.geometry({ x: 960, y: 540 })
+          .style({ fontSize: 120, fill: "#FFFAED", anchor: "middle", opacity: Animation.progress(now.frame, 0, 8) })
+          .children("THERE")),
+      Video.during(h, { key: "credits", from: 90 }, () => Credits(h, {})),
+    )
+  },
+})
+```
+
+- `Video.during(h, { key, from, durationInFrames }, (now) => ...)` is a window, as Remotion's
+  `<Sequence from>`: it draws only inside its frames, and there its moment counts from `from`,
+  frames and cues alike. Components inside read that moment. Windows nest. Each is keyed by where
+  it opens and how long it lasts; two that open and last alike need a `key` each, or they fail,
+  naming `TimeProvider[key]`. Use one instead of `frame < at ? [] : [...]` and `frame - at` sums.
+- **Read the moment once, as `now`, and call each window's moment `now` too.** Inside a window,
+  `now` is then the window's; `h.reads.time` is still the view's, so don't read it there.
+- Helpers take the moment as an argument, `(h, now: Video.Moment) => Video.Content`, and can open
+  windows of their own.
+- `Video.cue(now, name)` is a cue in the moment's frames. A name the film doesn't have fails the
+  frame with a typed `MissingCue`, listing the names it has.
+- Rendering a view that reads the moment, or opens a window, with no moment above it doesn't
+  type-check.
+  `VideoUI.composition`, `shot` and `overlay` provide one, and so do `VideoUI.prerender` and
+  `VideoUI.mount` given `{ moment }`.
+
 ## Frames of the film inside the film
 
-Every frame is a function of its number, so any frame can draw any other: call another shot's
-`Part` at another frame. That makes devices that cost a video editor a render pass:
+Every frame is a function of its number, so any frame can draw any other: draw another shot's
+`Part` at another moment. That makes devices that cost a video editor a render pass:
 
 - **A cold open**: the first shot draws a moment from the peak (`peak(h, peakFrom + frame, ctx)`),
   then the film starts from its beginning. Turbina opens this way.
@@ -338,8 +382,18 @@ Every frame is a function of its number, so any frame can draw any other: call a
   present (Cuadro's `ctx.film(h, frame)`).
 - **Recursion**: a TV that shows the shot it is in, zooming into itself on a loop.
 
-Pass what the called part needs through `Ctx` (fonts, cues shifted into its own frames), and use
-the template's `startOf(name)` to turn frames of one shot into frames of another.
+Draw the called part `Video.at` its own moment, so its windows and cues count from its start and
+not from the shot that draws it. Another stretch of the same film is said by where it starts, in
+this shot's frames, how long it lasts and which of its frames to draw; its cues move into its
+frames and its `global` follows; a `frame` between two, such as `now.frame / 2`, is slow motion.
+Something with a timeline of its own takes its whole `moment`:
+
+```ts
+Video.at(h, { key: "callback", from: startOf("hook") - startOf("landing"), durationInFrames: lengthOf("hook"), frame: 0 }, (now) => Hook(h, now, ctx))
+Video.at(h, { key: "reel", moment: { frame, durationInFrames, fps, global: frame, cues: {} } }, (now) => Reel(h, now, ctx))
+```
+
+The template's `ctx.shot(h, name, frame)` does the first.
 
 ## The CLI
 

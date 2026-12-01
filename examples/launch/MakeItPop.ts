@@ -1,5 +1,4 @@
-import { Schema } from "effect"
-import { FrameIndex, type Spec } from "corte/Composition"
+import { type Spec } from "corte/Composition"
 import { Video, VideoUI } from "corte"
 import { assets } from "../hello-video/settings.ts"
 
@@ -28,12 +27,12 @@ const gray = "#8D8599"
 const clamp = (value: number) => Math.min(1, Math.max(0, value))
 const ease = (value: number) => 1 - (1 - clamp(value)) ** 3
 const format = (value: number) => String(value).padStart(2, "0")
-const Props = Schema.Struct({ frame: FrameIndex })
 
 const Trailer = Video.view({
   name: "MakeItPopTrailer",
-  props: Props,
-  view: (h, { frame }) => {
+  reads: { time: Video.Time },
+  view: (h) => {
+    const { frame } = h.reads.time
     const rect = (x: number, y: number, width: number, height: number, fill: string, radius = 0) =>
       h.rect.geometry({ x, y, width, height, radius }).style({ fill })
     const text = (value: string, x: number, y: number, fontSize: number, fill = ink) =>
@@ -175,5 +174,4 @@ export default VideoUI.composition({
   video,
   assets,
   component: Trailer,
-  props: (frame) => ({ frame }),
 })
