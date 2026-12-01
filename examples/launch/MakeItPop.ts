@@ -1,4 +1,4 @@
-import { type Spec } from "corte/Composition"
+import type { Spec } from "corte/Composition"
 import { Video, VideoUI } from "corte"
 import { assets } from "../hello-video/settings.ts"
 

@@ -77,8 +77,8 @@ it.effect("takes gradient stops and dither palettes made in a loop, and needs a 
     expect(Exit.isFailure(none)).toBe(true)
 
     const palette = Array.from({ length: 4 }, (_, index) => `hsl(120 60% ${10 + index * 25}%)`)
-    expect(Schema.decodeUnknownExit(Scene.Dither)({ kind: "dither", palette })._tag).toBe("Success")
-    expect(Schema.decodeUnknownExit(Scene.Dither)({ kind: "dither", palette: ["#000000"] })._tag).toBe("Failure")
+    expect(Schema.decodeExit(Scene.Dither)({ kind: "dither", palette })._tag).toBe("Success")
+    expect(Schema.decodeExit(Scene.Dither)({ kind: "dither", palette: ["#000000"] })._tag).toBe("Failure")
   }),
 )
 

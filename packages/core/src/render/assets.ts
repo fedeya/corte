@@ -1,4 +1,5 @@
-import { Context, Effect, FileSystem, Layer, Path, Schema, type Scope } from "effect"
+import { Context, Effect, FileSystem, Layer, Path, Schema } from "effect"
+import type { Scope } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import * as Pixels from "../pixels.ts"
 import { AssetId } from "../scene.ts"
@@ -100,7 +101,7 @@ const decodeAssetId = Schema.decodeUnknownEffect(AssetId)
 const imageType = (bytes: Uint8Array): ImageType | undefined => {
   const starts = (...signature: ReadonlyArray<number>) => signature.every((byte, index) => bytes[index] === byte)
   const ascii = (at: number, text: string) =>
-    [...text].every((character, index) => bytes[at + index] === character.charCodeAt(0))
+    new TextEncoder().encode(text).every((byte, index) => bytes[at + index] === byte)
   if (starts(137, 80, 78, 71, 13, 10, 26, 10)) return "image/png"
   if (starts(0xff, 0xd8, 0xff)) return "image/jpeg"
   if (ascii(0, "GIF87a") || ascii(0, "GIF89a")) return "image/gif"
@@ -261,8 +262,9 @@ export const load = Effect.fn("Assets.load")(function* <R = never>(options: Opti
       Effect.mapError((cause) => new ImageError({ message: `Cannot read image "${id}": ${source}`, cause })),
     )
     const type = imageType(bytes)
-    if (type === undefined)
+    if (type === undefined) {
       return yield* new ImageError({ message: `Image "${id}" must be a PNG, JPEG, WebP or GIF: ${source}` })
+    }
     images.set(id, { id, type, bytes })
   }
   const videos = new Map<AssetId, Clip>()
@@ -288,8 +290,9 @@ export const load = Effect.fn("Assets.load")(function* <R = never>(options: Opti
       .pipe(
         Effect.mapError((cause) => new VideoError({ message: `Cannot open video "${id}": ${file}`, asset: id, cause })),
       )
-    if (info.type !== "File")
+    if (info.type !== "File") {
       return yield* new VideoError({ message: `Video "${id}" is not a regular file: ${file}`, asset: id })
+    }
     videos.set(id, yield* clip(id, file, format))
   }
   // Each source gets ready once: a 3D source reads its models here.

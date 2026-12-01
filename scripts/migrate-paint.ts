@@ -19,7 +19,7 @@ type Method = "source" | "time" | "name" | "geometry" | "style"
 const order: ReadonlyArray<Method> = ["source", "time", "name", "geometry", "style"]
 
 const keys = (methods: Partial<Record<Method, ReadonlyArray<string>>>) =>
-  new Map(Object.entries(methods).flatMap(([method, names]) => names.map((name) => [name, method as Method] as const)))
+  new Map(order.flatMap((method) => (methods[method] ?? []).map((name) => [name, method] as const)))
 
 const box = ["x", "y", "width", "height"]
 const shape = ["fill", "fillOpacity", "stroke", "opacity"]
@@ -63,11 +63,11 @@ interface Edit {
 const tagOf = (expression: ts.Expression): string | undefined => {
   let current = expression
   for (;;) {
-    if (ts.isCallExpression(current) && ts.isPropertyAccessExpression(current.expression))
+    if (ts.isCallExpression(current) && ts.isPropertyAccessExpression(current.expression)) {
       current = current.expression.expression
-    else if (ts.isPropertyAccessExpression(current) && !ts.isIdentifier(current.expression))
+    } else if (ts.isPropertyAccessExpression(current) && !ts.isIdentifier(current.expression)) {
       current = current.expression
-    else break
+    } else break
   }
   return ts.isPropertyAccessExpression(current) && ts.isIdentifier(current.expression) && tags.has(current.name.text)
     ? current.name.text
@@ -109,7 +109,7 @@ const objectOf = (
               .split("\n")
               .map((line) => `${inner}${line.trim()}`)
               .join("\n")}\n`
-      }${inner}${text.replace(/\n/g, `\n  `)},`,
+      }${inner}${text.replaceAll("\n", `\n  `)},`,
   )
   return `{\n${lines.join("\n")}\n${indent}}`
 }
@@ -126,8 +126,9 @@ const migrate = (
     if (type.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown)) return undefined
     const names = new Set<string>()
     for (const member of type.isUnion() ? type.types : [type]) {
-      if (member.flags & ts.TypeFlags.Object)
+      if (member.flags & ts.TypeFlags.Object) {
         for (const property of checker.getPropertiesOfType(member)) names.add(property.getName())
+      }
     }
     return [...names]
   }
@@ -136,7 +137,8 @@ const migrate = (
   // Splits a paint, an object literal or any expression, into the calls that set it now.
   type Call = (indent: string, column: number) => string
   const split = (tag: string, paint: ts.Expression): ReadonlyArray<Call> => {
-    const methods = tags.get(tag)!
+    const methods = tags.get(tag)
+    if (methods === undefined) return []
     const parts = new Map<Method, Array<{ readonly text: string; readonly comment: string }>>()
     const add = (method: Method, part: { readonly text: string; readonly comment: string }) => {
       parts.set(method, [...(parts.get(method) ?? []), part])
@@ -150,18 +152,19 @@ const migrate = (
         report(lineOf(expression), `can't tell what \`${expression.getText(source)}\` holds; it went to geometry`)
         add("geometry", part)
       } else {
-        if (touched.length > 1)
+        if (touched.length > 1) {
           report(
             lineOf(expression),
             `\`${expression.getText(source)}\` holds ${touched.join(" and ")}; it went to each`,
           )
+        }
         for (const method of touched) {
-          if (single.has(method))
+          if (single.has(method)) {
             report(
               lineOf(expression),
               `\`${expression.getText(source)}\` holds the ${method}; set it with .${method}(...)`,
             )
-          else add(method, part)
+          } else add(method, part)
         }
       }
     }
@@ -206,18 +209,19 @@ const migrate = (
   }
 
   // `Rings.paint(params, placement)`, a pixel source's paint: its params and where it goes.
-  const sourcePaint = (node: ts.Node) =>
-    ts.isCallExpression(node) &&
-    ts.isPropertyAccessExpression(node.expression) &&
-    node.expression.name.text === "paint" &&
-    node.arguments.length === 2 &&
-    tagOf(node.expression.expression) === undefined
-      ? { owner: node.expression.expression.getText(source), params: node.arguments[0]!, placement: node.arguments[1]! }
-      : undefined
+  const sourcePaint = (node: ts.Node) => {
+    if (!ts.isCallExpression(node) || !ts.isPropertyAccessExpression(node.expression)) return undefined
+    const [params, placement, ...rest] = node.arguments
+    if (node.expression.name.text !== "paint" || params === undefined || placement === undefined || rest.length > 0) {
+      return undefined
+    }
+    if (tagOf(node.expression.expression) !== undefined) return undefined
+    return { owner: node.expression.expression.getText(source), params, placement }
+  }
 
   // The calls on the line of `.paint`, or the first there and the rest one under another.
-  const chain = (node: ts.CallExpression, calls: ReadonlyArray<Call>): Edit => {
-    const start = (node.expression as ts.PropertyAccessExpression).name.getStart(source) - 1
+  const chain = (node: ts.CallExpression, name: ts.MemberName, calls: ReadonlyArray<Call>): Edit => {
+    const start = name.getStart(source) - 1
     const indent = indentAt(source, node.getStart(source))
     const column = columnOf(source, start)
     const inline = calls.map((call) => call(indent, column)).join("")
@@ -246,13 +250,13 @@ const migrate = (
         ts.forEachChild(node.expression.expression, visit)
         if (shown !== undefined) {
           const source_ = `.source(${shown.owner}.with(${shown.params.getText(source)}))`
-          edits.push(chain(node, [() => source_, ...split("pixels", shown.placement)]))
+          edits.push(chain(node, node.expression.name, [() => source_, ...split("pixels", shown.placement)]))
         } else if (tag === "pixels" && !ts.isObjectLiteralExpression(paint)) {
           report(
             lineOf(node),
             `\`h.pixels.paint(${paint.getText(source)})\`: give it .source(Source.with(params)).geometry(box) by hand`,
           )
-        } else edits.push(chain(node, split(tag, paint)))
+        } else edits.push(chain(node, node.expression.name, split(tag, paint)))
         return
       }
     }
@@ -340,7 +344,7 @@ const program = Effect.gen(function* () {
   for (const file of markdown) {
     const text = yield* fs.readFileString(file)
     let edited = false
-    const out = text.replace(
+    const out = text.replaceAll(
       /(```(?:ts|typescript)\n)([\s\S]*?)(```)/g,
       (_, open: string, code: string, close: string) => {
         const source = ts.createSourceFile(file, code, ts.ScriptTarget.Latest, true)

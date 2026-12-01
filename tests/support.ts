@@ -2,7 +2,8 @@ import { existsSync } from "node:fs"
 import { fileURLToPath } from "node:url"
 import { BunServices } from "@effect/platform-bun"
 import { Effect, Layer } from "effect"
-import { Assets, Pixels, Resvg, type Scene } from "corte"
+import { Assets, Pixels, Resvg } from "corte"
+import type { Scene } from "corte"
 import { inter } from "../examples/hello-video/settings.ts"
 
 export const mono = {

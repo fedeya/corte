@@ -7,7 +7,7 @@ import { SceneSvg } from "../player/SceneSvg.ts"
 import { SiteRoute } from "../routes.ts"
 
 const LandingMessage = UiSchema.TaggedEnum({
-  TickedFrame: { delta: Schema.Number },
+  TickedFrame: { delta: Schema.Finite },
   ClickedPlay: {},
   ClickedPause: {},
   ScrubbedFrame: { value: Schema.String },
@@ -64,7 +64,7 @@ const features = [
 
 export const Landing = Html.component({
   name: "Landing",
-  model: Schema.Struct({ time: Schema.Number, playing: Schema.Boolean }),
+  model: Schema.Struct({ time: Schema.Finite, playing: Schema.Boolean }),
   message: LandingMessage,
 }).make({
   init: () => ({ time: 0, playing: true }),

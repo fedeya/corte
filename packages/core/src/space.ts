@@ -300,8 +300,9 @@ export const lathe = ({
     mesh.triangle(a, b, c)
     const facing = cross(subtract(mesh.point(b), mesh.point(a)), subtract(mesh.point(c), mesh.point(a)))
     for (const index of [a, b, c]) {
-      for (let axis = 0; axis < 3; axis++)
+      for (let axis = 0; axis < 3; axis++) {
         normals[index * 3 + axis] = (normals[index * 3 + axis] ?? 0) + (facing[axis] ?? 0)
+      }
     }
   }
   for (let ring = 0; ring + 1 < rings.length; ring++) {
@@ -425,8 +426,9 @@ export const extrude = ({
     [-half, [0, 0, -1]],
   ] as const) {
     const indices = outline.map(([x, y]) => mesh.vertex([x, y, z], normal, capUv(x, y)))
-    for (const [a, b, c] of triangulate(outline))
+    for (const [a, b, c] of triangulate(outline)) {
       mesh.triangle(indices[a] ?? 0, indices[b] ?? 0, indices[c] ?? 0, normal)
+    }
   }
   const lengths = outline.map(([x, y], index) => {
     const [nx, ny] = outline[(index + 1) % outline.length] ?? [0, 0]
@@ -498,8 +500,9 @@ export const combine = (parts: ReadonlyArray<Part>): Mesh => {
           k(6) * nx + k(7) * ny + k(8) * nz,
         ]),
       )
-      for (let channel = 0; channel < 3; channel++)
+      for (let channel = 0; channel < 3; channel++) {
         colors.push((tint[channel] ?? 1) * (mesh.colors?.[index + channel] ?? 1))
+      }
       const vertex = index / 3
       uvs.push(mesh.uvs?.[vertex * 2] ?? 0, mesh.uvs?.[vertex * 2 + 1] ?? 0)
     }
@@ -550,9 +553,11 @@ const smoothNormals = (positions: ArrayLike<number>, triangles: ArrayLike<number
     const corners = [triangles[triangle] ?? 0, triangles[triangle + 1] ?? 0, triangles[triangle + 2] ?? 0]
     const [a = 0, b = 0, c = 0] = corners
     const facing = cross(subtract(point(b), point(a)), subtract(point(c), point(a)))
-    for (const index of corners)
-      for (let axis = 0; axis < 3; axis++)
+    for (const index of corners) {
+      for (let axis = 0; axis < 3; axis++) {
         normals[index * 3 + axis] = (normals[index * 3 + axis] ?? 0) + (facing[axis] ?? 0)
+      }
+    }
   }
   for (let index = 0; index < normals.length; index += 3) {
     const [x, y, z] = normalize([normals[index] ?? 0, normals[index + 1] ?? 0, normals[index + 2] ?? 0])
@@ -583,8 +588,9 @@ export const obj = (text: string): Effect.Effect<Mesh, MeshError> =>
         const index = Number.parseInt(field ?? "", 10)
         if (!Number.isInteger(index) || index === 0) return undefined
         const resolved = index > 0 ? index - 1 : count + index
-        if (resolved < 0 || resolved >= count)
+        if (resolved < 0 || resolved >= count) {
           throw new MeshError({ message: `A face names vertex ${index}, and there are ${count}` })
+        }
         return resolved
       }
       for (const [number, raw] of text.split("\n").entries()) {
@@ -592,8 +598,9 @@ export const obj = (text: string): Effect.Effect<Mesh, MeshError> =>
         const values = fields.map(Number)
         if (tag === "v") {
           const [x, y, z, r, g, b] = values
-          if (![x, y, z].every(Number.isFinite))
+          if (![x, y, z].every(Number.isFinite)) {
             throw new MeshError({ message: `Line ${number + 1} has a vertex without three numbers` })
+          }
           points.push(x ?? 0, y ?? 0, z ?? 0)
           const shade = [r, g, b].every((value) => value !== undefined && Number.isFinite(value))
           colored ||= shade
@@ -607,8 +614,9 @@ export const obj = (text: string): Effect.Effect<Mesh, MeshError> =>
           const refs = fields.map((field) => {
             const [point, uv, normal] = field.split("/")
             const resolved = resolve(point, points.length / 3)
-            if (resolved === undefined)
+            if (resolved === undefined) {
               throw new MeshError({ message: `Line ${number + 1} has a face corner without a vertex` })
+            }
             return {
               point: resolved,
               uv: uv === undefined || uv === "" ? undefined : resolve(uv, coordinates.length / 2),
@@ -765,9 +773,9 @@ const componentBytes = new Map([
 const componentMaxima = new Map([
   [5120, 127],
   [5121, 255],
-  [5122, 32767],
-  [5123, 65535],
-  [5125, 4294967295],
+  [5122, 32_767],
+  [5123, 65_535],
+  [5125, 4_294_967_295],
 ])
 
 /** A column-major 4 by 4 matrix, as glTF writes them. */
@@ -815,17 +823,20 @@ const nodeMatrix = (node: NonNullable<GltfDocument["nodes"]>[number]): Matrix4 =
 const fromGltf = (document: GltfDocument, buffers: ReadonlyArray<Uint8Array>): Mesh => {
   const read = (index: number | undefined) => {
     const accessor = index === undefined ? undefined : document.accessors[index]
-    if (accessor === undefined)
+    if (accessor === undefined) {
       throw new MeshError({ message: `The glTF names accessor ${index}, which it doesn't have` })
+    }
     if (accessor.sparse !== undefined) throw new MeshError({ message: "Sparse glTF accessors aren't read" })
     const view = accessor.bufferView === undefined ? undefined : document.bufferViews[accessor.bufferView]
     const buffer = view === undefined ? undefined : buffers[view.buffer]
-    if (view === undefined || buffer === undefined)
+    if (view === undefined || buffer === undefined) {
       throw new MeshError({ message: `Accessor ${index} has no buffer to read` })
+    }
     const size = components[accessor.type]
     const bytes = componentBytes.get(accessor.componentType)
-    if (bytes === undefined)
+    if (bytes === undefined) {
       throw new MeshError({ message: `Accessor ${index} has component type ${accessor.componentType}` })
+    }
     const stride = view.byteStride ?? size * bytes
     const start = buffer.byteOffset + (view.byteOffset ?? 0) + (accessor.byteOffset ?? 0)
     if (start - buffer.byteOffset + stride * (accessor.count - 1) + size * bytes > buffer.byteLength) {
@@ -869,8 +880,9 @@ const fromGltf = (document: GltfDocument, buffers: ReadonlyArray<Uint8Array>): M
   let skinned = false
   const place = (meshIndex: number, placement: Matrix4, skin: number | undefined) => {
     const mesh = document.meshes[meshIndex]
-    if (mesh === undefined)
+    if (mesh === undefined) {
       throw new MeshError({ message: `A node names mesh ${meshIndex}, which the glTF doesn't have` })
+    }
     for (const primitive of mesh.primitives) {
       // Only triangles: points and lines draw nothing here.
       if (primitive.mode !== undefined && primitive.mode !== 4) continue
@@ -895,7 +907,10 @@ const fromGltf = (document: GltfDocument, buffers: ReadonlyArray<Uint8Array>): M
           }
         }
       } else {
-        for (let item = 0; item < position.count; item++) (joints.push(0, 0, 0, 0), weights.push(0, 0, 0, 0))
+        for (let item = 0; item < position.count; item++) {
+          joints.push(0, 0, 0, 0)
+          weights.push(0, 0, 0, 0)
+        }
       }
       const base = positions.length / 3
       const local: Array<number> = []
@@ -941,19 +956,22 @@ const fromGltf = (document: GltfDocument, buffers: ReadonlyArray<Uint8Array>): M
       const coordinates =
         primitive.attributes["TEXCOORD_0"] === undefined ? undefined : read(primitive.attributes["TEXCOORD_0"])
       textured ||= coordinates !== undefined
-      for (let item = 0; item < position.count; item++)
+      for (let item = 0; item < position.count; item++) {
         uvs.push(coordinates?.value(item, 0) ?? 0, coordinates?.value(item, 1) ?? 0)
+      }
       for (const corner of corners) {
-        if (corner < 0 || corner >= position.count)
+        if (corner < 0 || corner >= position.count) {
           throw new MeshError({ message: `A glTF triangle names vertex ${corner}, and there are ${position.count}` })
+        }
         triangles.push(base + corner)
       }
     }
   }
   const visit = (index: number, parent: Matrix4, depth: number) => {
     const node = document.nodes?.[index]
-    if (node === undefined || depth > 64)
+    if (node === undefined || depth > 64) {
       throw new MeshError({ message: `The glTF's nodes name node ${index}, or loop` })
+    }
     const matrix = multiply4(parent, nodeMatrix(node))
     if (node.mesh !== undefined) place(node.mesh, matrix, node.skin)
     for (const child of node.children ?? []) visit(child, matrix, depth + 1)
@@ -985,8 +1003,9 @@ const imageOf = (document: GltfDocument, buffers: ReadonlyArray<Uint8Array>): Ui
     if (image.bufferView !== undefined) {
       const view = document.bufferViews[image.bufferView]
       const buffer = view === undefined ? undefined : buffers[view.buffer]
-      if (view !== undefined && buffer !== undefined)
+      if (view !== undefined && buffer !== undefined) {
         return buffer.subarray(view.byteOffset ?? 0, (view.byteOffset ?? 0) + view.byteLength)
+      }
     }
     const embedded = image.uri === undefined ? null : /^data:[^,]*;base64,(.*)$/.exec(image.uri)
     if (embedded !== null) {
@@ -1050,8 +1069,9 @@ const skinOf = (
     const matrices = skin.inverseBindMatrices === undefined ? undefined : read(skin.inverseBindMatrices)
     skin.joints.forEach((bone, joint) => {
       jointBones.push(bone)
-      for (let k = 0; k < 16; k++)
+      for (let k = 0; k < 16; k++) {
         inverseBind.push(matrices === undefined ? (identity4[k] ?? 0) : matrices.value(joint, k))
+      }
     })
   }
   const clips: Record<string, Clip> = {}
@@ -1065,15 +1085,16 @@ const skinOf = (
         sampler === undefined ||
         channel.target.node === undefined ||
         (path !== "translation" && path !== "rotation" && path !== "scale")
-      )
+      ) {
         continue
+      }
       const input = read(sampler.input)
       const output = read(sampler.output)
       const times = Float32Array.from({ length: input.count }, (_, item) => input.value(item, 0))
       const values = Float32Array.from({ length: output.count * output.size }, (_, at) =>
         output.value(Math.floor(at / output.size), at % output.size),
       )
-      duration = Math.max(duration, times[times.length - 1] ?? 0)
+      duration = Math.max(duration, times.at(-1) ?? 0)
       tracks.push({ bone: channel.target.node, path, times, values, interpolation: sampler.interpolation ?? "LINEAR" })
     }
     clips[animation.name ?? `clip ${index}`] = { duration, tracks }
@@ -1087,11 +1108,13 @@ const ascii = (bytes: Uint8Array, start: number, length: number) =>
 /** A mesh from a binary glTF file, a GLB: its JSON and its one binary buffer, in one file. */
 export const glb = Effect.fnUntraced(function* (bytes: Uint8Array) {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
-  if (bytes.length < 20 || ascii(bytes, 0, 4) !== "glTF")
+  if (bytes.length < 20 || ascii(bytes, 0, 4) !== "glTF") {
     return yield* new MeshError({ message: "This isn't a GLB: it doesn't start with glTF" })
+  }
   const jsonLength = view.getUint32(12, true)
-  if (ascii(bytes, 16, 4) !== "JSON" || 20 + jsonLength > bytes.length)
+  if (ascii(bytes, 16, 4) !== "JSON" || 20 + jsonLength > bytes.length) {
     return yield* new MeshError({ message: "The GLB's first chunk isn't its JSON" })
+  }
   const json = new TextDecoder().decode(bytes.subarray(20, 20 + jsonLength))
   const binaryAt = 20 + jsonLength
   const binary =
@@ -1207,7 +1230,7 @@ const shapeText = Effect.fnUntraced(
   (effect) =>
     effect.pipe(
       Effect.mapError((cause) =>
-        cause instanceof MeshError || cause instanceof Pixels.SourceFailed
+        Schema.is(MeshError)(cause) || Schema.is(Pixels.SourceFailed)(cause)
           ? cause
           : new MeshError({ message: String(cause), cause }),
       ),
@@ -1285,13 +1308,14 @@ const Probe = Schema.fromJsonString(
 const decodeProbe = Schema.decodeUnknownEffect(Probe)
 const toJson = Schema.decodeUnknownSync(Schema.Json)
 
+const failed = (message: string) => (cause: unknown) => new TextureError({ message, cause })
+
 /** Reads an image file into a texture: its size from ffprobe, its pixels from FFmpeg as raw RGBA. */
 const decodeImage = Effect.fnUntraced(function* (reference: ImageFile) {
   const path = yield* Path.Path
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
   const file =
     typeof reference.path === "string" ? path.resolve(reference.path) : yield* path.fromFileUrl(reference.path)
-  const failed = (message: string) => (cause: unknown) => new TextureError({ message, cause })
   const probed = yield* spawner
     .string(
       ChildProcess.make("ffprobe", [

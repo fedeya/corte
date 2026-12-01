@@ -95,6 +95,11 @@ export const describe = (cause: unknown) => (cause instanceof Error ? cause.mess
 
 const failed = (message: string) => (cause: unknown) => new GpuFailed({ message, cause })
 
+/** What a native addon fills in as it loads. */
+interface NativeModule {
+  exports: unknown
+}
+
 const open = Effect.gen(function* () {
   const platform = `${process.platform}-${process.arch}`
   const href = yield* Effect.try({
@@ -109,7 +114,7 @@ const open = Effect.gen(function* () {
     .pipe(Effect.mapError(failed(`The GPU renderer resolved to an invalid path: ${href}`)))
   return yield* Effect.try({
     try: (): unknown => {
-      const module: { exports: unknown } = { exports: {} }
+      const module: NativeModule = { exports: {} }
       process.dlopen(module, binary)
       return module.exports
     },
@@ -192,11 +197,11 @@ const renderer = Effect.fnUntraced(function* (addon: Effect.Effect<unknown, GpuF
   const shader = Effect.fnUntraced(function* (label: string, wgsl: string, inputs: number) {
     const { Shader, methods } = yield* shaders
     const compiled = yield* Effect.try({
-      try: (): object => Reflect.construct(Shader, [label, wgsl, inputs]),
+      try: (): unknown => Reflect.construct(Shader, [label, wgsl, inputs]),
       catch: (cause) => new GpuFailed({ message: report(label, cause), cause }),
     })
     const draw = (width: number, height: number, params: Float32Array, frameInputs: ReadonlyArray<Canvas>) =>
-      drawn(() =>
+      drawn((): unknown =>
         Reflect.apply(methods.render, compiled, [
           width,
           height,
@@ -210,20 +215,20 @@ const renderer = Effect.fnUntraced(function* (addon: Effect.Effect<unknown, GpuF
   const stage = Effect.gen(function* () {
     const { Renderer, methods } = yield* space
     const made = yield* Effect.try({
-      try: (): object => Reflect.construct(Renderer, []),
+      try: (): unknown => Reflect.construct(Renderer, []),
       catch: failed("The 3D renderer couldn't start"),
     })
     return {
       addMesh: (vertices: Float32Array, indices: Uint32Array, doubleSided: boolean) =>
-        call("The renderer didn't take a mesh", decodeIndex, () =>
+        call("The renderer didn't take a mesh", decodeIndex, (): unknown =>
           Reflect.apply(methods.addMesh, made, [vertices, indices, doubleSided]),
         ),
       addTexture: ({ width, height, rgba }: Canvas, pixelated: boolean) =>
-        call("The renderer didn't take a texture", decodeIndex, () =>
+        call("The renderer didn't take a texture", decodeIndex, (): unknown =>
           Reflect.apply(methods.addTexture, made, [width, height, rgba, pixelated]),
         ),
       render: (width: number, height: number, frames: ReadonlyArray<WorldFrame>, textures: ReadonlyArray<Canvas>) =>
-        drawn(() =>
+        drawn((): unknown =>
           Reflect.apply(methods.render, made, [
             width,
             height,
@@ -243,7 +248,7 @@ const renderer = Effect.fnUntraced(function* (addon: Effect.Effect<unknown, GpuF
   ) =>
     space.pipe(
       Effect.flatMap(({ textMesh }) =>
-        call("The renderer couldn't make the text solid", decodeSolidText, () =>
+        call("The renderer couldn't make the text solid", decodeSolidText, (): unknown =>
           Reflect.apply(textMesh, undefined, [font, text, depth, tolerance, spacing]),
         ),
       ),

@@ -43,6 +43,24 @@ const above: Space.Camera = {
 }
 const floor: Space.Thing = { mesh: "floor", rotation: [-90, 0, 0], color: "#FFFFFF", shadow: false }
 
+const world = (shadow: Space.Light["shadow"]): Space.World => ({
+  camera: above,
+  light: { direction: [0, 1, 0], ambient: 0.2, ...(shadow === undefined ? {} : { shadow }) },
+  things: [floor, { mesh: "cube", position: [0, 2, 0], color: "#FFFFFF" }],
+})
+
+// Lit from the side, so the cube's shadow falls off it, onto the floor.
+const slanted = (softness: number): Space.World => ({
+  ...world({ softness }),
+  light: { direction: [1, 1, 0], ambient: 0.2, shadow: { softness } },
+})
+
+// How many pixels along the middle row are neither black nor white: the width of the edges.
+const between = (picture: { readonly brightness: (x: number, y: number) => number }) =>
+  Array.from({ length: 100 }, (_, x) => picture.brightness(x, 50)).filter((value) => value > 20 && value < 745).length
+
+const alphas = (rgba: Uint8Array) => rgba.filter((_, index) => index % 4 === 3)
+
 it("rounds a box's edges smooth, inside its bounds, and lays a whole texture on each face", () => {
   const { positions, normals, uvs } = meshes.soft
   for (let index = 0; index < positions.length; index += 3) {
@@ -78,21 +96,12 @@ it("combines parts into one mesh, placed and colored", () => {
 
 it.effect.skipIf(!spaceBuild)("casts shadows where things block the light, softer with softness", () =>
   Effect.gen(function* () {
-    const world = (shadow: Space.Light["shadow"]): Space.World => ({
-      camera: above,
-      light: { direction: [0, 1, 0], ambient: 0.2, ...(shadow === undefined ? {} : { shadow }) },
-      things: [floor, { mesh: "cube", position: [0, 2, 0], color: "#FFFFFF" }],
-    })
     // Seen from above, the floor around the cube; the cube floats over its own shadow.
     const lit = yield* drawn(world(undefined))
     const hard = yield* drawn(world({ softness: 0 }))
     expect(hard.brightness(50, 50)).toBe(lit.brightness(50, 50))
     expect(hard.brightness(10, 10)).toBe(lit.brightness(10, 10))
     // Light from the side throws the shadow off the cube, onto the floor.
-    const slanted = (softness: number): Space.World => ({
-      ...world({ softness }),
-      light: { direction: [1, 1, 0], ambient: 0.2, shadow: { softness } },
-    })
     const sharp = yield* drawn(slanted(0))
     const open = yield* drawn({ ...slanted(0), light: { direction: [1, 1, 0], ambient: 0.2 } })
     // The shadow lands 2 units to -x: 25 pixels left of the middle.
@@ -138,8 +147,9 @@ it.effect.skipIf(!spaceBuild)("darkens where things crowd each other, and fogs w
     const crowded = yield* drawn({ ...world, occlusion: { radius: 0.5 } })
     // Where the cube meets the floor, darker; far out on the open floor, the same.
     let darker = 0
-    for (let y = 0; y < 100; y++)
+    for (let y = 0; y < 100; y++) {
       for (let x = 0; x < 100; x++) if (crowded.brightness(x, y) < plain.brightness(x, y) - 30) darker++
+    }
     expect(darker).toBeGreaterThan(20)
     expect(crowded.brightness(5, 95)).toBe(plain.brightness(5, 95))
 
@@ -164,10 +174,6 @@ it.effect.skipIf(!spaceBuild)("keeps what's in focus sharp and blurs what isn't"
       background: "#000000",
       things: [{ mesh: "cube", color: "#FFFFFF" }],
     }
-    // How many pixels along the middle row are neither black nor white: the width of the edges.
-    const between = (picture: { readonly brightness: (x: number, y: number) => number }) =>
-      Array.from({ length: 100 }, (_, x) => picture.brightness(x, 50)).filter((value) => value > 20 && value < 745)
-        .length
     const sharp = yield* drawn({ ...world, camera: { ...camera, focus: { blur: 0.05 } } })
     const blurred = yield* drawn({ ...world, camera: { ...camera, focus: { distance: 1.5, blur: 0.05 } } })
     expect(between(sharp)).toBeLessThanOrEqual(between(yield* drawn(world)) + 1)
@@ -279,7 +285,6 @@ it.effect.skipIf(!spaceBuild)("averages exposures, so what moves blurs along its
     })
     const still = yield* drawn(at(0))
     const moving = yield* drawn(Space.shutter({ samples: 8, open: 1 }, at))
-    const alphas = (rgba: Uint8Array) => rgba.filter((_, index) => index % 4 === 3)
     // Wider, and partly clear at the ends of its path.
     expect(alphas(moving.canvas.rgba).filter((alpha) => alpha > 0).length).toBeGreaterThan(
       alphas(still.canvas.rgba).filter((alpha) => alpha > 0).length,

@@ -1,4 +1,5 @@
-import { beatFrames, fps, type ShotName, shots, total } from "./timeline.ts"
+import { beatFrames, fps, shots, total } from "./timeline.ts"
+import type { ShotName } from "./timeline.ts"
 
 // The score, built the way references/score.md says: a motif first, instruments as functions of
 // time, an arrangement table that says what plays in each shot and how the motif is set there,
@@ -123,8 +124,8 @@ const pad = (notes: ReadonlyArray<number>, held: number): Voice => {
 const noise = (seed: number) => {
   let state = seed >>> 0
   return () => {
-    state = (Math.imul(state, 1664525) + 1013904223) >>> 0
-    return state / 0x80000000 - 1
+    state = (Math.imul(state, 1_664_525) + 1_013_904_223) >>> 0
+    return state / 0x80_00_00_00 - 1
   }
 }
 
@@ -158,8 +159,7 @@ const wav = (left: Float32Array, right: Float32Array): Uint8Array => {
   const frames = left.length
   const bytes = new Uint8Array(44 + frames * 4)
   const view = new DataView(bytes.buffer)
-  const text = (at: number, value: string) =>
-    [...value].forEach((letter, index) => view.setUint8(at + index, letter.charCodeAt(0)))
+  const text = (at: number, value: string) => bytes.set(new TextEncoder().encode(value), at)
   text(0, "RIFF")
   view.setUint32(4, 36 + frames * 4, true)
   text(8, "WAVE")
@@ -206,8 +206,9 @@ export const score = (): Uint8Array => {
     const plan = arrangement[shot.name]
     for (let bar = 0; bar < shot.bars; bar++) {
       const downbeat = start + bar * 4 * beat
-      if (plan.parts.includes("pad"))
+      if (plan.parts.includes("pad")) {
         add(downbeat, 4 * beat + 1.5, 0, 0.22, pad([plan.root - 12, plan.root - 5, plan.root], 4 * beat))
+      }
       for (let step = 0; step < 4; step++) {
         const at = downbeat + step * beat
         if (plan.parts.includes("kick")) add(at, 0.6, 0, 0.9, kick)
@@ -216,8 +217,9 @@ export const score = (): Uint8Array => {
       }
       // The motif in the first bar of every two, so it breathes.
       if (bar % 2 === 0) {
-        for (const { note, beat: offset } of notesOf(plan.motif, plan.root))
+        for (const { note, beat: offset } of notesOf(plan.motif, plan.root)) {
           add(downbeat + offset * beat, 2.5, -0.2, 0.16, bell(note), 0.35)
+        }
       }
     }
     start += shot.bars * 4 * beat

@@ -1,4 +1,5 @@
-import { Context, Effect, type FileSystem, type Path, Predicate, Schema, type Scope } from "effect"
+import { Context, Effect, Predicate, Schema } from "effect"
+import type { FileSystem, Path, Scope } from "effect"
 import type { ChildProcessSpawner } from "effect/process"
 import * as Audio from "./audio.ts"
 import * as Captions from "./captions.ts"
@@ -112,11 +113,11 @@ export class WrongSize extends Schema.TaggedError<WrongSize>()("WrongSize", {
 }
 
 export class UnknownScene extends Schema.TaggedError<UnknownScene>()("UnknownScene", {
-  name: Schema.String,
+  scene: Schema.String,
   available: Schema.Array(Schema.String),
 }) {
   override get message(): string {
-    return `Unknown scene "${this.name}". ${
+    return `Unknown scene "${this.scene}". ${
       this.available.length === 0 ? "This composition has no named scenes." : `Available: ${this.available.join(", ")}`
     }`
   }
@@ -179,7 +180,9 @@ export interface Prepared<E> {
 export const findScene = (scenes: ReadonlyArray<SceneSpan>, name: string) => {
   const scene = scenes.find((candidate) => candidate.name === name)
   return scene === undefined
-    ? Effect.fail(new FrameError({ reason: new UnknownScene({ name, available: scenes.map((scene) => scene.name) }) }))
+    ? Effect.fail(
+        new FrameError({ reason: new UnknownScene({ scene: name, available: scenes.map((scene) => scene.name) }) }),
+      )
     : Effect.succeed(scene)
 }
 
@@ -221,12 +224,10 @@ export const prepare = Effect.fn("Composition.prepare")(function* <E, R>(
   const synthesizer = yield* Effect.serviceOption(Speech.Synthesizer)
   const audio = yield* Effect.cached(
     Audio.resolve(definition.audio).pipe(
-      Effect.flatMap((timeline) =>
-        timeline === undefined ? Effect.succeed(undefined) : Speech.resolve(timeline, synthesizer),
-      ),
+      Effect.flatMap((timeline) => (timeline === undefined ? Effect.undefined : Speech.resolve(timeline, synthesizer))),
       // Once every line has its length, the ones said one after another find their frames.
       Effect.flatMap((timeline) =>
-        timeline === undefined ? Effect.succeed(undefined) : Audio.place(timeline, video.fps, definition.cues),
+        timeline === undefined ? Effect.undefined : Audio.place(timeline, video.fps, definition.cues),
       ),
       Effect.provideContext(platform),
     ),

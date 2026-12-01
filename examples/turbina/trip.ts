@@ -1,9 +1,11 @@
-import { Animation, type Space, type Video } from "corte"
+import { Animation } from "corte"
+import type { Space, Video } from "corte"
 import { landscape, mill, missing, spinAt } from "./act1.ts"
 import { cream, ink, magenta, mix, PampaView, TripView, Vignette } from "./look.ts"
 import { beatAt, beatIn, pulse, shots } from "./score.ts"
 import { Skin } from "./skin.ts"
-import { air, cow, type Entry, groundAt, heading, morning, type Sky, type Vec3, windmill } from "./world.ts"
+import { air, cow, groundAt, heading, morning, windmill } from "./world.ts"
+import type { Entry, Sky, Vec3 } from "./world.ts"
 
 // Act two: the trip. Each shot is a function of its own frame, so the finale can cut back to any.
 
@@ -55,6 +57,8 @@ const cubes = (frame: number): Array<Entry> => {
     const pop = Animation.spring({ frame: frame - born, fps: 30, damping: 9 })
     const rise = Math.max(0, frame - 330) * 0.02 * (1 + index * 0.1)
     return {
+      // A plain object, typed by a Schema: the rule takes it for a class instance.
+      // oxlint-disable-next-line typescript/no-misused-spread
       ...missing(frame + index * 17, [Math.cos(angle) * distance, 0.2 + rise, Math.sin(angle) * distance]),
       scale: Math.max(0.001, pop * (1 + 0.6 * pulse(onset + frame, 5))),
     }
@@ -135,20 +139,20 @@ export const Efecto = (h: Video.H, frame: number) => {
 // ---------------------------------------------------------------------------------------------
 // One bit.
 
-const palettes: ReadonlyArray<{ readonly name: string; readonly colors: readonly [string, string, ...Array<string>] }> =
-  [
-    { name: "GAME BOY", colors: ["#0F380F", "#306230", "#8BAC0F", "#9BBC0F"] },
-    { name: "CGA", colors: ["#000000", "#55FFFF", "#FF55FF", "#FFFFFF"] },
-    { name: "SPOT", colors: ["#1B0B2E", "#FFEEE6"] },
-    { name: "MISSING", colors: ["#000000", "#FF00DC"] },
-  ]
+type Palette = { readonly name: string; readonly colors: readonly [string, string, ...Array<string>] }
+const palettes: readonly [Palette, ...Array<Palette>] = [
+  { name: "GAME BOY", colors: ["#0F380F", "#306230", "#8BAC0F", "#9BBC0F"] },
+  { name: "CGA", colors: ["#000000", "#55FFFF", "#FF55FF", "#FFFFFF"] },
+  { name: "SPOT", colors: ["#1B0B2E", "#FFEEE6"] },
+  { name: "MISSING", colors: ["#000000", "#FF00DC"] },
+]
 const steps = [1 / 4, 1 / 6, 1 / 9, 1 / 5] as const
 
 export const Bit = (h: Video.H, frame: number) => {
   const global = shots.bit.from + frame
   const beat = beatAt(global)
   const bar = Math.floor(beat.index / 4) % palettes.length
-  const palette = palettes[bar] ?? palettes[0]!
+  const palette = palettes[bar] ?? palettes[0]
   const kick = pulse(global, 7)
   const last = frame > 180 ? Animation.progress(frame, 180, 60, "easeIn") : 0
   const resolution = Math.max(1 / 60, (steps[beat.index % steps.length] ?? 1 / 8) * (1 - 0.9 * last))
@@ -205,7 +209,7 @@ export const Bit = (h: Video.H, frame: number) => {
       .geometry({ x: 96, y: 96 })
       .style({
         fontSize: 34,
-        fill: palette.colors[palette.colors.length - 1] ?? cream,
+        fill: palette.colors.at(-1) ?? cream,
         family: "Mono",
         letterSpacing: 6,
         box: { fill: palette.colors[0], padding: { x: 14, y: 8 } },

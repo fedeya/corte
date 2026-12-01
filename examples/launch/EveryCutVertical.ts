@@ -128,7 +128,7 @@ const UprightCaption = Video.view({
             fill: ink,
             family: mono,
             anchor: "middle",
-            box: { fill: speakerColor[speaker] ?? "#CCB7FF", padding: { x: 16, y: 8 }, radius: 10 },
+            box: { fill: speakerColor.get(speaker) ?? "#CCB7FF", padding: { x: 16, y: 8 }, radius: 10 },
           })
           .children(speaker),
         h.label

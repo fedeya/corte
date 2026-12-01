@@ -16,8 +16,8 @@ const hz = (note: number) => 440 * 2 ** ((note - 69) / 12)
 const noise = (seed: number) => {
   let state = seed >>> 0 || 1
   return () => {
-    state = (Math.imul(state, 1664525) + 1013904223) >>> 0
-    return state / 0x80000000 - 1
+    state = (Math.imul(state, 1_664_525) + 1_013_904_223) >>> 0
+    return state / 0x80_00_00_00 - 1
   }
 }
 
@@ -34,7 +34,7 @@ class Biquad {
   private y2 = 0
   private readonly kind: "lowpass" | "highpass" | "bandpass"
   private readonly q: number
-  constructor(kind: "lowpass" | "highpass" | "bandpass", frequency: number, q = 0.707) {
+  constructor(kind: "lowpass" | "highpass" | "bandpass", frequency: number, q = Math.SQRT1_2) {
     this.kind = kind
     this.q = q
     this.set(frequency)
@@ -182,7 +182,15 @@ interface Step {
   readonly slide: boolean
 }
 
-const names: Record<string, number> = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 }
+const names = new Map<string, number>([
+  ["C", 0],
+  ["D", 2],
+  ["E", 4],
+  ["F", 5],
+  ["G", 7],
+  ["A", 9],
+  ["B", 11],
+])
 
 /** A pattern in words: `A2` a note, `!` an accent, `~` slides into the next, `.` a rest. */
 const pattern = (text: string): ReadonlyArray<Step> =>
@@ -195,7 +203,7 @@ const pattern = (text: string): ReadonlyArray<Step> =>
       if (match === null) throw new Error(`Not a step: ${token}`)
       const [, name = "A", sharp, octave = "2", marks = ""] = match
       return {
-        note: 12 * (Number(octave) + 1) + (names[name] ?? 9) + (sharp === "#" ? 1 : 0),
+        note: 12 * (Number(octave) + 1) + (names.get(name) ?? 9) + (sharp === "#" ? 1 : 0),
         accent: marks.includes("!"),
         slide: marks.includes("~"),
       }
@@ -301,7 +309,7 @@ const pad = (
   each: number,
   { gain = 0.1, cutoff = 900, attack = 1.5 } = {},
 ) => {
-  const filters = [new Biquad("lowpass", cutoff, 0.8), new Biquad("lowpass", cutoff, 0.8)]
+  const filters = [new Biquad("lowpass", cutoff, 0.8), new Biquad("lowpass", cutoff, 0.8)] as const
   const phases = new Float64Array(64)
   for (let index = from; index < to; index++) {
     const t = (index - from) / rate
@@ -319,8 +327,8 @@ const pad = (
         else right += value
       }
     })
-    const l = filters[0]!.run(left) * swell * gain
-    const r = filters[1]!.run(right) * swell * gain
+    const l = filters[0].run(left) * swell * gain
+    const r = filters[1].run(right) * swell * gain
     bus.left[index] = (bus.left[index] ?? 0) + l
     bus.right[index] = (bus.right[index] ?? 0) + r
   }
@@ -370,20 +378,20 @@ const square = (note: number, decay = 10): Voice => {
 const wind = (bus: Bus, from: number, to: number, gain: number, seed: number) => {
   const left = noise(seed)
   const right = noise(seed + 1)
-  const filters = [new Biquad("lowpass", 500, 0.6), new Biquad("lowpass", 500, 0.6)]
+  const filters = [new Biquad("lowpass", 500, 0.6), new Biquad("lowpass", 500, 0.6)] as const
   const whistle = new Biquad("bandpass", 900, 6)
   for (let index = from; index < to; index++) {
     const t = index / rate
     const gust = 0.55 + 0.45 * Animation.noise(t / 2.3, seed)
     if (index % 64 === 0) {
-      filters[0]!.set(250 + 500 * gust)
-      filters[1]!.set(260 + 480 * gust)
+      filters[0].set(250 + 500 * gust)
+      filters[1].set(260 + 480 * gust)
       whistle.set(700 + 500 * gust)
     }
     const fade = Math.min(1, (index - from) / rate / 2, (to - index) / rate / 1.5)
     const howl = whistle.run(left()) * 0.12 * gust
-    bus.left[index] = (bus.left[index] ?? 0) + (filters[0]!.run(left()) * gust + howl) * gain * fade
-    bus.right[index] = (bus.right[index] ?? 0) + (filters[1]!.run(right()) * gust + howl) * gain * fade
+    bus.left[index] = (bus.left[index] ?? 0) + (filters[0].run(left()) * gust + howl) * gain * fade
+    bus.right[index] = (bus.right[index] ?? 0) + (filters[1].run(right()) * gust + howl) * gain * fade
   }
 }
 
@@ -596,7 +604,7 @@ const drums = (
       play(bus, start, 0.35, () => clap(beat), 0.32 * gain)
       play(send, start, 0.35, () => clap(beat), 0.3 * gain)
     }
-    if (parts.open === true)
+    if (parts.open === true) {
       play(
         bus,
         beatSample(index, beat, 0.5),
@@ -605,6 +613,7 @@ const drums = (
         0.18 * gain,
         0.3,
       )
+    }
     if (parts.closed === true) {
       for (let sixteenth = 0; sixteenth < 4; sixteenth++) {
         play(
@@ -617,10 +626,12 @@ const drums = (
         )
       }
     }
-    if (parts.cowbell === true && beat % 4 === 2)
+    if (parts.cowbell === true && beat % 4 === 2) {
       play(bus, beatSample(index, beat, 0.75), 0.4, cowbell808, 0.16 * gain, 0.45)
-    if (parts.cowbell === true && beat % 4 === 0)
+    }
+    if (parts.cowbell === true && beat % 4 === 0) {
       play(bus, beatSample(index, beat, 0.5), 0.4, cowbell808, 0.13 * gain, 0.45)
+    }
   }
 }
 
@@ -686,10 +697,12 @@ export const compose = (): Soundtrack => {
     play(music, at(frame), 1, () => tero(frame), 0.16, pan)
     play(send, at(frame), 1, () => tero(frame), 0.25, pan)
   }
-  for (let frame = S.pampa.from + 40; frame < eaten - 30; frame += 150)
+  for (let frame = S.pampa.from + 40; frame < eaten - 30; frame += 150) {
     play(music, at(frame), 0.8, () => creak(frame), 0.05, -0.4)
-  for (let step = 0; step < 7; step++)
+  }
+  for (let step = 0; step < 7; step++) {
     play(effects, at(S.cubo.from + 244 + step * 14), 0.5, () => cencerro(step), 0.2, 0.1)
+  }
   buzz(effects, at(S.cubo.from + 110), at(eaten), 110, (frame) => (frame < 215 ? 0.14 : frame < 290 ? 0.05 : 0.09))
   play(effects, at(eaten), 0.9, () => crunch(5), 0.75)
 
@@ -954,8 +967,9 @@ export const level = (buses: ReadonlyArray<Bus>, ceiling = 0.9): number => {
   let peak = 0
   for (const bus of buses) {
     for (const channel of [bus.left, bus.right]) {
-      for (let index = 0; index < channel.length; index++)
+      for (let index = 0; index < channel.length; index++) {
         peak = Math.max(peak, Math.abs(Math.tanh((channel[index] ?? 0) * 1.1)))
+      }
     }
   }
   return peak > 0 ? ceiling / peak : 1

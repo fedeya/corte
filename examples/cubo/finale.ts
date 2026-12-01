@@ -1,6 +1,8 @@
-import { Animation, Space, type Video } from "corte"
+import { Animation, Space } from "corte"
+import type { Video } from "corte"
 import { copiesAt, Heap } from "./crowd.ts"
-import { clamp01, ease, easeOut, lerp, type Part, pop, Sky, WorldView } from "./look.ts"
+import { clamp01, ease, easeOut, lerp, pop, Sky, WorldView } from "./look.ts"
+import type { Part } from "./look.ts"
 import { coral, cream, cubo, daylight, gold, lilac, lime, violet } from "./model.ts"
 import { blink, Heart, Terminal, typedBy, typing } from "./terminal.ts"
 import { forest, hills, meadow, Star } from "./versions.ts"
@@ -255,37 +257,39 @@ const confetti = (time: number): ReadonlyArray<Space.Thing> =>
     }
   })
 
-export const Party: Part = (h, { frame }) => {
-  const at = (time: number): Space.World => {
-    const orbit = (time / 120) * 40 - 20
-    const camera: Space.Camera = {
-      position: [Math.sin((orbit * Math.PI) / 180) * 6.2, 1.3 + time * 0.004, Math.cos((orbit * Math.PI) / 180) * 6.2],
-      target: [0, 1.1, -2],
-      projection: { kind: "perspective", fov: 38 },
-    }
-    const jump = Math.abs(Math.sin((time / 9) * Math.PI)) * 0.7
-    return {
-      camera,
-      samples: 1,
-      light: daylight,
-      fog: { color: "#E8E4FB", near: 12, far: 40 },
-      things: [
-        meadow,
-        ...hills,
-        ...forest.filter(({ position = [0, 0, 0] }) => position[2] < -8),
-        ...crowd(time, 0, { happy: true }).slice(0, 130),
-        cubo({
-          position: [0, 0, 1],
-          hop: jump,
-          eyes: "happy",
-          cheer: 1,
-          wavePhase: time / 6,
-          squash: 1 + (jump < 0.1 ? -0.1 : 0.05),
-        }),
-        ...confetti(time),
-      ],
-    }
+/** The party at `time`, its crowd round Cubo, the camera circling them. */
+const at = (time: number): Space.World => {
+  const orbit = (time / 120) * 40 - 20
+  const camera: Space.Camera = {
+    position: [Math.sin((orbit * Math.PI) / 180) * 6.2, 1.3 + time * 0.004, Math.cos((orbit * Math.PI) / 180) * 6.2],
+    target: [0, 1.1, -2],
+    projection: { kind: "perspective", fov: 38 },
   }
+  const jump = Math.abs(Math.sin((time / 9) * Math.PI)) * 0.7
+  return {
+    camera,
+    samples: 1,
+    light: daylight,
+    fog: { color: "#E8E4FB", near: 12, far: 40 },
+    things: [
+      meadow,
+      ...hills,
+      ...forest.filter(({ position = [0, 0, 0] }) => position[2] < -8),
+      ...crowd(time, 0, { happy: true }).slice(0, 130),
+      cubo({
+        position: [0, 0, 1],
+        hop: jump,
+        eyes: "happy",
+        cheer: 1,
+        wavePhase: time / 6,
+        squash: 1 + (jump < 0.1 ? -0.1 : 0.05),
+      }),
+      ...confetti(time),
+    ],
+  }
+}
+
+export const Party: Part = (h, { frame }) => {
   return h.group.children(
     Sky(h, "#B9C8FF", "#E8E4FB"),
     WorldView(
@@ -297,18 +301,18 @@ export const Party: Part = (h, { frame }) => {
 
 // From above, they line up into the name.
 
-const letters: Readonly<Record<string, ReadonlyArray<string>>> = {
-  c: [".....", ".....", ".###.", "#....", "#....", "#....", ".###."],
-  o: [".....", ".....", ".###.", "#...#", "#...#", "#...#", ".###."],
-  r: [".....", ".....", "#.##.", "##..#", "#....", "#....", "#...."],
-  t: ["..#..", "..#..", "#####", "..#..", "..#..", "..#..", "...##"],
-  e: [".....", ".....", ".###.", "#...#", "#####", "#....", ".###."],
-}
+const letters = new Map<string, ReadonlyArray<string>>([
+  ["c", [".....", ".....", ".###.", "#....", "#....", "#....", ".###."]],
+  ["o", [".....", ".....", ".###.", "#...#", "#...#", "#...#", ".###."]],
+  ["r", [".....", ".....", "#.##.", "##..#", "#....", "#....", "#...."]],
+  ["t", ["..#..", "..#..", "#####", "..#..", "..#..", "..#..", "...##"]],
+  ["e", [".....", ".....", ".###.", "#...#", "#####", "#....", ".###."]],
+])
 const pitch = 1.15
 /** Where every Cubo of the word stands: two by two a pixel of a letter. */
-const word = [..."corte"].flatMap((letter, index) =>
-  (letters[letter] ?? []).flatMap((row, y) =>
-    [...row].flatMap((cell, x) =>
+const word = Animation.graphemes("corte").flatMap((letter, index) =>
+  (letters.get(letter) ?? []).flatMap((row, y) =>
+    Array.from(row).flatMap((cell, x) =>
       cell === "#"
         ? [0, 1].flatMap((dy) =>
             [0, 1].map((dx) => [((index * 6 + x) * 2 + dx - 28.5) * pitch, ((y - 2) * 2 + dy - 4.5) * pitch] as const),

@@ -1,5 +1,8 @@
-import { Animation, Space, type Video } from "corte"
-import { coral, fox, forest, pointing, screen, stars, type Vec3, World } from "./model.ts"
+import type { Space } from "corte"
+import { Animation } from "corte"
+import type { Video } from "corte"
+import { coral, fox, forest, pointing, screen, stars, World } from "./model.ts"
+import type { Vec3 } from "./model.ts"
 
 // The drive-in at any moment: how dark it is, which lights are on, whether the projector runs
 // and the screen shows the film, who's in the audience, and the fireworks.
@@ -12,9 +15,10 @@ export const ease = (value: number) => {
   return t * t * (3 - 2 * t)
 }
 
+const channel = (color: string, at: number) => Number.parseInt(color.slice(at, at + 2), 16)
+
 /** A color between two, as hex. */
 export const blend = (from: string, to: string, share: number) => {
-  const channel = (color: string, at: number) => Number.parseInt(color.slice(at, at + 2), 16)
   const mixed = [1, 3, 5].map((at) => Math.round(lerp(channel(from, at), channel(to, at), clamp01(share))))
   return `#${mixed
     .map((value) => value.toString(16).padStart(2, "0"))
@@ -181,23 +185,25 @@ export const things = (moment: Moment): ReadonlyArray<Space.Thing | Space.Group>
       const base: Vec3 = [side * 15, 0.6, -18]
       const sweep = Math.sin(time * 0.7 + (side > 0 ? 1.4 : 0)) * 0.45
       const direction: Vec3 = [Math.sin(sweep) - side * 0.15, 1, -0.25 + Math.cos(time * 0.5 + side) * 0.15]
-      out.push({
-        mesh: "lamp",
-        position: base,
-        rotation: pointing(direction),
-        scale: [1, 1.2, 1],
-        color: "#B9C0CC",
-        material: { roughness: 0.3, metalness: 1 },
-      })
-      out.push({
-        mesh: "beam",
-        position: base,
-        rotation: pointing(direction),
-        scale: [5, 90 * moment.searchlights, 5],
-        color: "#D8ECFF",
-        shadow: false,
-        material: { opacity: 0.12, emission: 1.2, roughness: 1 },
-      })
+      out.push(
+        {
+          mesh: "lamp",
+          position: base,
+          rotation: pointing(direction),
+          scale: [1, 1.2, 1],
+          color: "#B9C0CC",
+          material: { roughness: 0.3, metalness: 1 },
+        },
+        {
+          mesh: "beam",
+          position: base,
+          rotation: pointing(direction),
+          scale: [5, 90 * moment.searchlights, 5],
+          color: "#D8ECFF",
+          shadow: false,
+          material: { opacity: 0.12, emission: 1.2, roughness: 1 },
+        },
+      )
     }
   }
   // The projector's beam, from the lens to the screen, with dust in it.

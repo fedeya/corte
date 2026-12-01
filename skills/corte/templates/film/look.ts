@@ -1,5 +1,6 @@
 import type { Video } from "corte"
-import { height, type ShotName, width } from "./timeline.ts"
+import { height, width } from "./timeline.ts"
+import type { ShotName } from "./timeline.ts"
 
 // The film's look in one place: its colors, its type, and what every shot shares. Until the look
 // is designed these are the grays of an animatic, on purpose: the palette, the faces and the

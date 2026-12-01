@@ -1,12 +1,13 @@
 import { Animation, Scene, Video } from "corte"
 import { Burn } from "./sources.ts"
-import { clamp01, type Ctx, Film, full, length, lerp, type Part, Stamp, type Token, Typed, Vignette } from "./look.ts"
+import { clamp01, Film, full, length, lerp, Stamp, Typed, Vignette } from "./look.ts"
+import type { Ctx, Part, Token } from "./look.ts"
 import { height, width } from "./timeline.ts"
 
 // The silent eras: Muybridge's horse, the jam that gave Méliès the cut, and his rocket in the
 // Moon's eye. Each draws its era's frame, counted from the era's own start.
 
-const asset = Scene.AssetId.make
+const asset = (id: string) => Scene.AssetId.make(id)
 const cream = "#F4EAD5"
 const ink = "#17110C"
 

@@ -46,10 +46,10 @@ export const bpmAt = (index: number): number => {
 export const beatFrames = (index: number) => (fps * 60) / bpmAt(index)
 
 /** Where each shot starts in the film, exactly (before rounding to a frame). */
-const exactStarts = shots.reduce<ReadonlyArray<number>>(
-  (starts, shot, index) => [...starts, (starts[index] ?? 0) + shot.bars * 4 * beatFrames(index)],
-  [0],
-)
+const exactStarts: Array<number> = [0]
+for (const [index, shot] of shots.entries()) {
+  exactStarts.push((exactStarts[index] ?? 0) + shot.bars * 4 * beatFrames(index))
+}
 
 /** Where a shot starts in the film: on its bar line, rounded to a frame. */
 export const startOf = (name: ShotName): number => Math.round(exactStarts[position(name)] ?? 0)

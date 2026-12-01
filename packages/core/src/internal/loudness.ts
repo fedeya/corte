@@ -39,7 +39,7 @@ const power = (channels: ReadonlyArray<Float32Array>, from: number, to: number) 
 export const lufs = (power: number) => (power > 0 ? -0.691 + 10 * Math.log10(power) : Number.NEGATIVE_INFINITY)
 
 const block = 19_200
-const hop = 4_800
+const hop = 4800
 
 /** The power of each 400 ms block, 100 ms apart, of K-weighted channels from `from` to `to`. */
 export const blocks = (

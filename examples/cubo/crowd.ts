@@ -1,5 +1,8 @@
-import { Animation, Space, type Video } from "corte"
-import { clamp01, Counter, ease, lerp, type Part, Sky, WorldView } from "./look.ts"
+import type { Space } from "corte"
+import { Animation } from "corte"
+import type { Video } from "corte"
+import { clamp01, Counter, ease, lerp, Sky, WorldView } from "./look.ts"
+import type { Part } from "./look.ts"
 import { daylight } from "./model.ts"
 import { Terminal, typedBy, typing } from "./terminal.ts"
 import { forest, hills, meadow } from "./versions.ts"
@@ -20,7 +23,7 @@ const glyph = [
   ".##..##.",
 ]
 const cells = glyph.flatMap((row, y) =>
-  [...row].flatMap((cell, x) => (cell === "#" ? [[x - 3.5, y - 4] as const] : [])),
+  Array.from(row).flatMap((cell, x) => (cell === "#" ? [[x - 3.5, y - 4] as const] : [])),
 )
 const spacing = 1.15
 const blockSize = 9 * spacing + 1.4

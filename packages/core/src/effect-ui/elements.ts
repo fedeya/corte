@@ -19,6 +19,8 @@ export type Drawn<Msg, R = never> =
   | View.Element<Msg, R>
   | View.Child<Msg, R>
   | View.Outlet
+  // A builder's handlers and host node are invariant, so only any matches every kind, as in View.Content.
+  // oxlint-disable-next-line typescript/no-explicit-any
   | View.ElementBuilder<Msg, R, any, any>
 
 /** A child of what holds only drawings: one, a hole (`false`, `null`, `undefined`), or an array of them. */
@@ -35,10 +37,12 @@ export type DrawnInput<Msg, R = never> =
  * set: `.style({ stroke: selected ? ring : undefined })`.
  */
 type Input<S extends { readonly Encoded: unknown }> = Settable<S["Encoded"]>
-type Settable<T> = { readonly [K in keyof T]: {} extends Pick<T, K> ? T[K] | undefined : T[K] }
+type Settable<T> = { readonly [K in keyof T]: Record<never, never> extends Pick<T, K> ? T[K] | undefined : T[K] }
 
 /** The builder with `fields` set in its paint, over what earlier calls set; `undefined` unsets a field. */
-const merge = <B extends View.ElementBuilder<any, any, any, any>>(builder: B, fields: object): B => {
+// Any builder: its handlers and host node are invariant, so only any matches every kind.
+// oxlint-disable-next-line typescript/no-explicit-any
+const merge = <B extends View.ElementBuilder<unknown, unknown, any, any>>(builder: B, fields: object): B => {
   const held = builder.props["paint"]
   const paint: Record<string, unknown> = typeof held === "object" && held !== null ? { ...held } : {}
   const entries: ReadonlyArray<readonly [string, unknown]> = Object.entries(fields)

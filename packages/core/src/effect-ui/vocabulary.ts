@@ -1,7 +1,8 @@
 import type { Component } from "@effect/ui"
 import { Schema } from "effect"
 import * as Metrics from "../text/metrics.ts"
-import { component, type Drawn, type Elements, type H } from "./elements.ts"
+import { component } from "./elements.ts"
+import type { Drawn, Elements, H } from "./elements.ts"
 import type { Fonts, Provided } from "./shared.ts"
 
 export { component, type Drawn, type DrawnInput, type Elements, type H, name } from "./elements.ts"
@@ -48,17 +49,31 @@ export type ViewReads = {
       }
 }
 
-export const view = <const Name extends string, Props = {}, const SR extends ViewReads = {}, R = never>(options: {
+export const view = <
+  const Name extends string,
+  Props = Record<never, never>,
+  const SR extends ViewReads = Record<never, never>,
+  R = never,
+>(options: {
   readonly name: Name
   /** The props, when the view takes any. */
-  readonly props?: Schema.Codec<Props, any>
+  readonly props?: Schema.Codec<Props, unknown>
   /** The owners it reads, by the name `h.reads` has them: `{ time: Video.Time, fonts: Video.Fonts }`. */
   readonly reads?: SR
   readonly view: (h: H & Component.SharedHelpers<SR>, props: Props) => Drawn<never, R>
-}): Component.Component<Name, Props, {}, never, never, R | Component.SharedRequirements<SR>, Elements> => {
+}): Component.Component<
+  Name,
+  Props,
+  Record<never, never>,
+  never,
+  never,
+  R | Component.SharedRequirements<SR>,
+  Elements
+> => {
   const { view: draw, ...definition } = options
   // As Effect UI's own `withElements`: `define` can't infer `reads` again from a generic, so the
   // signature above checks it and the call forwards it.
+  // oxlint-disable-next-line typescript/no-explicit-any, typescript/no-unsafe-type-assertion, typescript/no-unsafe-call, typescript/no-unsafe-member-access, typescript/no-unsafe-return
   return (component as any)({ ...definition, model: Schema.Struct({}), message: Schema.Never }).make({
     init: () => ({}),
     update: {},

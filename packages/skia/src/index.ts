@@ -1,6 +1,7 @@
 import { Effect, Layer, Path, Predicate, Schema } from "effect"
 import type * as Assets from "@corte/core/Assets"
-import { type Canvas, type DrawError, RasterError, Rasterizer } from "@corte/core/Rasterizer"
+import { RasterError, Rasterizer } from "@corte/core/Rasterizer"
+import type { Canvas, DrawError } from "@corte/core/Rasterizer"
 import type * as Scene from "@corte/core/Scene"
 import * as Svg from "@corte/core/Svg"
 
@@ -24,6 +25,11 @@ export class SkiaError extends Schema.TaggedError<SkiaError>()("SkiaError", {
 
 const describe = (cause: unknown) => (cause instanceof Error ? cause.message : String(cause))
 
+/** What a native addon fills in as it loads. */
+interface NativeModule {
+  exports: unknown
+}
+
 // The addon ships in a per-platform package, such as corte-skia-darwin-arm64, which corte lists as
 // an optional dependency: package managers install only the one that fits the machine.
 const load = Effect.fn("Skia.load")(function* () {
@@ -43,7 +49,7 @@ const load = Effect.fn("Skia.load")(function* () {
     )
   const exports = yield* Effect.try({
     try: (): unknown => {
-      const module: { exports: unknown } = { exports: {} }
+      const module: NativeModule = { exports: {} }
       process.dlopen(module, binary)
       return module.exports
     },
@@ -74,14 +80,15 @@ const prepare = (binding: Binding, assets: Assets.Loaded) =>
   Effect.gen(function* () {
     const { CpuRasterizer, methods } = binding
     const [fallback] = assets.files
-    if (fallback === undefined)
+    if (fallback === undefined) {
       return yield* new RasterError({ backend: "skia-cpu", message: "The composition declares no fonts" })
+    }
     const fonts = assets.files.map(({ bytes }) => bytes)
     const images = [...assets.images.values()]
     const hrefs = images.map(({ id }) => `corte:image:${id}`)
     const renderers = new Map<
       string,
-      { readonly native: object; readonly videos: Map<string, number>; readonly order: Array<string> }
+      { readonly native: unknown; readonly videos: Map<string, number>; readonly order: Array<string> }
     >()
     let closed = false
     let nextLayer = 0
@@ -101,7 +108,7 @@ const prepare = (binding: Binding, assets: Assets.Loaded) =>
           const key = `${width}x${height}`
           const existing = renderers.get(key)
           if (existing !== undefined) return existing
-          const native: object = Reflect.construct(CpuRasterizer, [
+          const native: unknown = Reflect.construct(CpuRasterizer, [
             width,
             height,
             fonts,
@@ -120,8 +127,8 @@ const prepare = (binding: Binding, assets: Assets.Loaded) =>
     const drawWith = (
       scene: Scene.Frame,
       layers: Svg.Layers,
-      call: (native: object, svg: string) => unknown,
-      prepareTarget: (native: object) => void = () => {},
+      call: (native: unknown, svg: string) => unknown,
+      prepareTarget: (native: unknown) => void = () => {},
     ) =>
       Effect.gen(function* () {
         const target = yield* renderer(scene.width, scene.height)
@@ -180,11 +187,11 @@ const prepare = (binding: Binding, assets: Assets.Loaded) =>
     // until that frame is drawn. A layer draws on the surface of its frame's size.
     // A layer is registered on every surface that draws a frame showing it: a source's input is a
     // frame of its own size, on a surface of that size.
-    const draw = (scene: Scene.Frame, call: (native: object, svg: string) => unknown) =>
+    const draw = (scene: Scene.Frame, call: (native: unknown, svg: string) => unknown) =>
       Effect.gen(function* () {
         const registered: Array<{ readonly href: string; readonly png: Uint8Array }> = []
-        const placed = new Map<object, Set<string>>()
-        const prepareTarget = (native: object) => {
+        const placed = new Map<unknown, Set<string>>()
+        const prepareTarget = (native: unknown) => {
           const held = placed.get(native) ?? new Set<string>()
           for (const { href, png } of registered) {
             if (held.has(href)) continue
@@ -195,8 +202,9 @@ const prepare = (binding: Binding, assets: Assets.Loaded) =>
         }
         const forget = Effect.sync(() => {
           if (closed) return
-          for (const [native, hrefs] of placed)
+          for (const [native, hrefs] of placed) {
             for (const href of hrefs) Reflect.apply(methods.removeImage, native, [href])
+          }
         })
         return yield* Svg.resolveLayers({
           scene,

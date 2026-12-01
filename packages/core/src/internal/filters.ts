@@ -78,7 +78,7 @@ const grain = ({ rgba, width, height, column, row }: Pixels, { amount, seed = 0 
     for (let x = 0; x < width; x++) {
       const at = (y * width + x) * 4
       if ((rgba[at + 3] ?? 0) === 0) continue
-      const noise = (hash(seed, [column + x, row + y]) / 0xffffffff - 0.5) * strength
+      const noise = (hash(seed, [column + x, row + y]) / 0xff_ff_ff_ff - 0.5) * strength
       for (let channel = at; channel < at + 3; channel++) {
         rgba[channel] = Math.min(255, Math.max(0, Math.round((rgba[channel] ?? 0) + noise)))
       }

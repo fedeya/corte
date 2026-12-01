@@ -1,10 +1,12 @@
-import { Animation, type Space, type Video } from "corte"
+import { Animation } from "corte"
+import type { Space, Video } from "corte"
 import { landscape } from "./act1.ts"
 import { frameBox, ink, PampaView, TripView, Vignette } from "./look.ts"
 import { beatAt, pulse, shots } from "./score.ts"
 import { Skin } from "./skin.ts"
 import { acidSky } from "./trip.ts"
-import { air, cow, type Entry, heading, type Vec3 } from "./world.ts"
+import { air, cow, heading } from "./world.ts"
+import type { Entry, Vec3 } from "./world.ts"
 
 // Spot finds herself on television, watching herself on television. The camera dollies into the
 // screen until the screen is the frame, and the frame is where it started: a loop with no seam.

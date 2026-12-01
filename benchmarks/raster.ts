@@ -25,7 +25,7 @@ const Timing = Schema.Struct({
   stages: Schema.NullOr(Schema.Struct({ parseMs: Milliseconds, drawReadbackMs: Milliseconds })),
 })
 const decodeTiming = Schema.decodeUnknownEffect(Schema.fromJsonString(Timing))
-const decodeRss = Schema.decodeUnknownEffect(Schema.NumberFromString.check(Schema.isGreaterThan(0)))
+const decodeRss = Schema.decodeUnknownEffect(Schema.FiniteFromString.check(Schema.isGreaterThan(0)))
 
 class BenchmarkError extends Schema.TaggedError<BenchmarkError>()("BenchmarkError", {
   message: Schema.String,
@@ -159,7 +159,7 @@ const compareRgba = (reference: Uint8Array, candidate: Uint8Array) => {
 const showsProgressLayer = (rgba: Uint8Array, width: number) => {
   const pixels = new DataView(rgba.buffer, rgba.byteOffset, rgba.byteLength)
   const row = 913 * width * 4
-  return pixels.getUint32(row + 200 * 4) === 0x89eac6ff && pixels.getUint32(row + 1500 * 4) === 0x263743ff
+  return pixels.getUint32(row + 200 * 4) === 0x89_ea_c6_ff && pixels.getUint32(row + 1500 * 4) === 0x26_37_43_ff
 }
 
 const inspectSamples = Effect.fn("RasterBenchmark.inspectSamples")(function* (
@@ -233,7 +233,7 @@ const benchmark = Effect.gen(function* () {
   yield* fs.makeDirectory(output, { recursive: true })
   const directory = yield* fs.makeTempDirectoryScoped({ directory: output, prefix: ".raster-" })
   const manifest = yield* prepareFixture(directory)
-  const commandFor = (backend: Backend): [string, ...string[]] =>
+  const commandFor = (backend: Backend): [string, ...Array<string>] =>
     backend === "resvg" ? ["bun", script, "--resvg-worker", directory] : [binary, backend, directory]
 
   const report = yield* Effect.forEach(

@@ -84,13 +84,13 @@ it.effect("reads OBJ faces of any size, colors and normals, and says what's wron
     expect(mesh.triangles.length / 3).toBe(12)
     expect(mesh.doubleSided).toBe(true)
     // The vertices' colors: the back face red, the front one blue.
-    expect([...(mesh.colors ?? []).slice(0, 3)]).toEqual([1, 0, 0])
+    expect(Array.from((mesh.colors ?? []).slice(0, 3))).toEqual([1, 0, 0])
     expect(bounds(mesh)).toEqual({ low: [-1, -1, -1], high: [1, 1, 1] })
     // Normals it names win over smooth ones.
     const named = yield* Space.obj("v 0 0 0\nv 1 0 0\nv 0 1 0\nvn 0 0 -1\nf 1//1 2//1 3//1\n")
-    expect([...named.normals.slice(0, 3)]).toEqual([0, 0, -1])
+    expect(Array.from(named.normals.slice(0, 3))).toEqual([0, 0, -1])
     const smooth = yield* Space.obj("v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n")
-    expect([...smooth.normals.slice(0, 3)]).toEqual([0, 0, 1])
+    expect(Array.from(smooth.normals.slice(0, 3))).toEqual([0, 0, 1])
 
     const broken = yield* Effect.flip(Space.obj("v 0 0 0\nf 1 2 3\n"))
     expect(broken).toMatchObject({ _tag: "MeshError", message: "A face names vertex 2, and there are 1" })
@@ -110,9 +110,9 @@ it.effect(
       )
       expect(embedded.triangles.length / 3).toBe(2)
       expect(bounds(embedded)).toEqual({ low: [-0.5, -1, 0], high: [1.5, 1, 0] })
-      expect([...(embedded.colors ?? []).slice(0, 3)]).toEqual([1, 0, 0])
+      expect(Array.from((embedded.colors ?? []).slice(0, 3))).toEqual([1, 0, 0])
       // No normals in the file: worked out from the triangles, facing +z.
-      expect([...embedded.normals.slice(0, 3)]).toEqual([0, 0, 1])
+      expect(Array.from(embedded.normals.slice(0, 3))).toEqual([0, 0, 1])
 
       const packed = yield* Space.glb(glbOf(JSON.stringify(document()), binary))
       expect(packed.positions).toEqual(embedded.positions)
@@ -221,7 +221,8 @@ const bending = () => {
   const times = new Float32Array([0, 1])
   const turns = new Float32Array([0, 0, 0, 1, 0, 0, Math.SQRT1_2, Math.SQRT1_2])
   const parts = [positions, indices, joints, weights, inverse, times, turns]
-  const offsets = parts.reduce<Array<number>>((all, part, index) => [...all, (all[index] ?? 0) + part.byteLength], [0])
+  const offsets = [0]
+  for (const [index, part] of parts.entries()) offsets.push((offsets[index] ?? 0) + part.byteLength)
   const binary = new Uint8Array(offsets[parts.length] ?? 0)
   parts.forEach((part, index) => binary.set(new Uint8Array(part.buffer), offsets[index] ?? 0))
   const view = (index: number) => ({
@@ -316,10 +317,8 @@ it.effect("keeps a glTF's base color texture as it's encoded, for its source to 
     const coordinates = new Float32Array([0, 1, 1, 1, 1, 0])
     const picture = new Uint8Array([137, 80, 78, 71, 1, 2, 3, 4])
     const parts = [positions, coordinates, picture]
-    const offsets = parts.reduce<Array<number>>(
-      (all, part, index) => [...all, (all[index] ?? 0) + part.byteLength],
-      [0],
-    )
+    const offsets = [0]
+    for (const [index, part] of parts.entries()) offsets.push((offsets[index] ?? 0) + part.byteLength)
     const binary = new Uint8Array(offsets[parts.length] ?? 0)
     parts.forEach((part, index) => binary.set(new Uint8Array(part.buffer), offsets[index] ?? 0))
     const document = {

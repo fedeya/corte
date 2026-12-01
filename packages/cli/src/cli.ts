@@ -27,11 +27,12 @@ import * as Speech from "@corte/core/Speech"
 import * as Strip from "@corte/core/Strip"
 import * as Preview from "./preview.ts"
 import * as Skill from "./skill.ts"
+import type * as SkiaModule from "@corte/skia"
 
 // Skia brings a native addon; load it only when asked for.
 const skia = Layer.unwrap(
   Effect.tryPromise({
-    try: (): Promise<typeof import("@corte/skia")> => import("@corte/skia"),
+    try: (): Promise<typeof SkiaModule> => import("@corte/skia"),
     catch: (cause) => new CliError.UserError({ userMessage: "Could not load the Skia backend.", cause }),
   }).pipe(Effect.map((module) => module.layer)),
 )
@@ -155,7 +156,8 @@ const load = Effect.fn("CLI.loadComposition")(function* (source: string) {
 const prepare = (source: string, input: Option.Option<unknown>) =>
   load(source).pipe(Effect.flatMap((composition) => Composition.prepare(composition, Option.getOrUndefined(input))))
 
-const userError = (cause: unknown) => (cause instanceof CliError.UserError ? cause : new CliError.UserError({ cause }))
+const isUserError = Schema.is(CliError.UserError)
+const userError = (cause: unknown) => (isUserError(cause) ? cause : new CliError.UserError({ cause }))
 const seconds = (milliseconds: number) => `${(milliseconds / 1000).toFixed(3)}s`
 const peakRssMiB = Effect.sync(() => process.resourceUsage().maxRSS / 1024)
 
@@ -514,14 +516,15 @@ const preview = Command.make(
     function* ({ composition, input, port }) {
       if (!(yield* Preview.isServer)) {
         const code = yield* Preview.watch()
-        if (code !== 0)
+        if (code !== 0) {
           return yield* new CliError.UserError({
             userMessage: `The preview server exited with code ${code}`,
             cause: code,
           })
+        }
         return
       }
-      yield* Preview.serve({ prepare: prepare(composition, input), file: composition, port })
+      return yield* Preview.serve({ prepare: prepare(composition, input), file: composition, port })
     },
     (effect, { backend }) =>
       effect.pipe(Effect.provide(rasterizer(backend)), Effect.scoped, Effect.mapError(userError)),
@@ -584,8 +587,9 @@ const install = Command.make(
   },
   Effect.fn("CLI.install")(function* ({ what, models }) {
     if (what === "skill") {
-      if (models.length > 0)
+      if (models.length > 0) {
         return yield* new CliError.UserError({ userMessage: "corte install skill takes no models", cause: models })
+      }
       return yield* installSkill
     }
     const chosen: ReadonlyArray<Speech.Model> =
@@ -609,8 +613,9 @@ const install = Command.make(
       ]),
     ]
     const missing = yield* Effect.filter(packages, (name) => resolves(name).pipe(Effect.map((found) => !found)))
-    if (missing.length > 0)
+    if (missing.length > 0) {
       yield* Console.log(`It also needs ${missing.join(" and ")} in your project: bun add ${missing.join(" ")}`)
+    }
   }, Effect.mapError(userError)),
 ).pipe(
   Command.withDescription(
@@ -638,28 +643,33 @@ const listen = Command.make(
         ...(Option.isSome(range) ? { span: range.value } : {}),
         ...(transcribe === undefined ? {} : { transcribe }),
       })
-      if (json)
+      if (json) {
         return yield* Console.log(
           JSON.stringify(
             heard,
-            (_, value) => (typeof value === "number" && !Number.isFinite(value) ? String(value) : value),
+            // JSON.stringify asks a replacer for any value back.
+            // oxlint-disable-next-line quality/no-unknown-returns
+            (_: string, value: unknown): unknown =>
+              typeof value === "number" && !Number.isFinite(value) ? String(value) : value,
             2,
           ),
         )
+      }
       const { fps } = prepared.video
       yield* Console.log(
         `${decibels(heard.loudness)} LUFS · peak ${decibels(heard.peak)} dBFS · platforms play at about ${Movie.platformLoudness}`,
       )
-      if (heard.lines.length > 0)
+      if (heard.lines.length > 0) {
         yield* Console.log(
           `\nVoices, in dB over what plays under them${transcribe === undefined ? "" : ", and what was heard"}`,
         )
+      }
       for (const line of heard.lines) {
         const range = `[${line.startFrame}, ${line.endFrame})`.padEnd(14)
         const margin = `${decibels(line.margin)} dB`.padStart(9)
         const mark = line.understood === undefined ? "" : line.understood >= 0.75 ? "  ✓" : "  ✗"
         const who = line.speaker === undefined ? "" : `${line.speaker}: `
-        const text = line.text.replace(/\n/g, " / ")
+        const text = line.text.replaceAll("\n", " / ")
         const misheard = line.understood !== undefined && line.understood < 1 ? `  → "${line.transcript ?? ""}"` : ""
         yield* Console.log(`${range} ${margin}${mark}  ${who}${text}${misheard}`)
       }
@@ -690,7 +700,7 @@ const cli = Command.make("corte").pipe(
   Command.run({ version: "0.0.0" }),
   // Lines said with Speech.say are synthesized on this machine, and heard by corte listen; nothing
   // loads until a line is said or heard. The GPU opens when a source first draws on it.
-  Effect.provide([Speech.layer(), Speech.transcriber(), Pixels.Gpu.layer]),
+  Effect.provide([Speech.layer(), Speech.transcriber, Pixels.Gpu.layer]),
   Effect.provide(BunServices.layer),
 )
 

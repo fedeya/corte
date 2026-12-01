@@ -1,4 +1,4 @@
-import { Effect, Schema } from "effect"
+import { Effect, Result, Schema } from "effect"
 
 /**
  * The face a font file holds, as renderers pick it: its family name from the `name` table, its
@@ -39,7 +39,8 @@ export class FontMetricsError extends Schema.TaggedError<FontMetricsError>()("Fo
 export const defaultCharacters = [
   ...Array.from({ length: 95 }, (_, index) => String.fromCharCode(32 + index)),
   ...Array.from({ length: 96 }, (_, index) => String.fromCharCode(0xa0 + index)),
-  ..."…–—‘’“”•·→←↑↓✓✗×€™",
+  // Code points, as a font's character map keys them.
+  ...Array.from("…–—‘’“”•·→←↑↓✓✗×€™"),
 ]
 
 /** Width of `text` set at `fontSize`, in pixels, with `letterSpacing` after every character. */
@@ -113,9 +114,9 @@ const glyphLookup = (view: DataView, cmap: number): ((code: number) => number) |
       if (start > code) return 0
       const delta = view.getInt16(deltas + segment * 2)
       const range = view.getUint16(ranges + segment * 2)
-      if (range === 0) return (code + delta) & 0xffff
+      if (range === 0) return (code + delta) & 0xff_ff
       const glyph = view.getUint16(ranges + segment * 2 + range + (code - start) * 2)
-      return glyph === 0 ? 0 : (glyph + delta) & 0xffff
+      return glyph === 0 ? 0 : (glyph + delta) & 0xff_ff
     }
     return 0
   }
@@ -152,7 +153,7 @@ const familyName = (view: DataView, table: number): string | undefined => {
   for (const id of [16, 1]) {
     const named = records.filter((record) => record.id === id)
     const record =
-      named.find(({ platform, language }) => platform === 3 && language === 0x409) ??
+      named.find(({ platform, language }) => platform === 3 && language === 0x4_09) ??
       named.find(({ platform }) => platform === 3 || platform === 0) ??
       named.find(({ platform, encoding }) => platform === 1 && encoding === 0)
     if (record === undefined) continue
@@ -164,9 +165,13 @@ const familyName = (view: DataView, table: number): string | undefined => {
 }
 
 /** Reads the advance widths of `characters` from TrueType or OpenType font bytes. */
+/** A font that reads, but lacks what text is measured with. */
+const lacking = (message: string) => Result.fail(new FontMetricsError({ message }))
+
+/** Reads the advance widths of `characters` from TrueType or OpenType font bytes. */
 export const parse = (bytes: Uint8Array, family: string, characters: ReadonlyArray<string> = defaultCharacters) =>
   Effect.try({
-    try: (): Metrics | string => {
+    try: (): Result.Result<Metrics, FontMetricsError> => {
       const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
       const found = tables(view)
       const head = found.get("head")
@@ -176,10 +181,10 @@ export const parse = (bytes: Uint8Array, family: string, characters: ReadonlyArr
       const name = found.get("name")
       const os2 = found.get("OS/2")
       if (head === undefined || hhea === undefined || hmtx === undefined || cmap === undefined || name === undefined) {
-        return "The font is missing one of the head, hhea, hmtx, cmap or name tables"
+        return lacking("The font is missing one of the head, hhea, hmtx, cmap or name tables")
       }
       const realFamily = familyName(view, name)
-      if (realFamily === undefined) return "The font has no family name"
+      if (realFamily === undefined) return lacking("The font has no family name")
       // OS/2 says the weight, and italic (bit 0) or oblique (bit 9); fonts without it use head's macStyle.
       const weight = os2 === undefined ? 400 : view.getUint16(os2 + 4)
       const italic =
@@ -189,7 +194,9 @@ export const parse = (bytes: Uint8Array, family: string, characters: ReadonlyArr
       const descender = view.getInt16(hhea + 6)
       const longMetrics = view.getUint16(hhea + 34)
       const glyphOf = glyphLookup(view, cmap)
-      if (glyphOf === undefined || unitsPerEm === 0 || longMetrics === 0) return "The font has no Unicode character map"
+      if (glyphOf === undefined || unitsPerEm === 0 || longMetrics === 0) {
+        return lacking("The font has no Unicode character map")
+      }
       const advances: Record<string, number> = {}
       for (const character of characters) {
         const glyph = glyphOf(character.codePointAt(0) ?? 0)
@@ -198,7 +205,7 @@ export const parse = (bytes: Uint8Array, family: string, characters: ReadonlyArr
         advances[character] = Math.round((advance / unitsPerEm) * 10_000) / 10_000
       }
       const widths = Object.values(advances)
-      if (widths.length === 0) return "The font maps none of the requested characters"
+      if (widths.length === 0) return lacking("The font maps none of the requested characters")
       const fallback = Math.round((widths.reduce((total, width) => total + width, 0) / widths.length) * 10_000) / 10_000
       const em = (units: number) => Math.round((units / unitsPerEm) * 10_000) / 10_000
       const face: Face = {
@@ -206,11 +213,7 @@ export const parse = (bytes: Uint8Array, family: string, characters: ReadonlyArr
         weight: weight === 0 ? 400 : weight,
         style: italic ? "italic" : "normal",
       }
-      return { family, face, advances, fallback, ascent: em(ascender), descent: em(-descender) }
+      return Result.succeed({ family, face, advances, fallback, ascent: em(ascender), descent: em(-descender) })
     },
     catch: (cause) => new FontMetricsError({ message: "The font tables are truncated or malformed", cause }),
-  }).pipe(
-    Effect.flatMap((result) =>
-      typeof result === "string" ? Effect.fail(new FontMetricsError({ message: result })) : Effect.succeed(result),
-    ),
-  )
+  }).pipe(Effect.flatMap(Effect.fromResult))

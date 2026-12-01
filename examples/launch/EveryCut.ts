@@ -1,5 +1,6 @@
 import { Schema } from "effect"
-import { Animation, Audio, Captions, Pixels, type Scene, Sequence, Space, Speech, Video, VideoUI } from "corte"
+import { Animation, Audio, Captions, Pixels, Sequence, Space, Speech, Video, VideoUI } from "corte"
+import type { Scene } from "corte"
 
 /** The moments a bit keeps time with, in its scene's frames, by name. */
 type Moments = (name: string) => Audio.Cue
@@ -11,19 +12,8 @@ import { AssetId } from "corte/Scene"
 import { inter } from "../hello-video/settings.ts"
 import { letters } from "./assets/logo3d/letters.ts"
 import { soundtrack } from "./cuts-score.ts"
-import {
-  type Cut,
-  type Feature,
-  finale,
-  fps,
-  intro,
-  type Line,
-  segments,
-  type Speaker,
-  storm,
-  stormCuts,
-  video,
-} from "./cuts-timeline.ts"
+import { finale, fps, intro, segments, storm, stormCuts, video } from "./cuts-timeline.ts"
+import type { Cut, Feature, Line, Speaker } from "./cuts-timeline.ts"
 
 // Every Cut: the feature reel. Each feature gets its moment and is cut off, every time by a
 // different kind of cut, since in Spanish "corte" is all of them. A capybara directs.
@@ -256,15 +246,20 @@ const Browser = (
 // 1. Every frame is a function: the ball tries three times to get past frame 42, and the third
 // time the playhead throws it all the way back to frame 0.
 const leapOf = (slam: number) => ({ crouch: slam - 26, jump: slam - 20, slam })
-const ballAt = (
-  at: number,
-  leap: ReturnType<typeof leapOf>,
-): { readonly frame: number; readonly x: number; readonly y: number } => {
-  const place = (frame: number, lift = 0) => ({
-    frame,
-    x: 280 + 26 * frame,
-    y: 560 - 34 * Math.abs(Math.sin(frame * 0.32)) - lift,
-  })
+
+/** The frame the ball stands on, and where it is on screen. */
+interface BallPlace {
+  readonly frame: number
+  readonly x: number
+  readonly y: number
+}
+
+const place = (frame: number, lift = 0): BallPlace => ({
+  frame,
+  x: 280 + 26 * frame,
+  y: 560 - 34 * Math.abs(Math.sin(frame * 0.32)) - lift,
+})
+const ballAt = (at: number, leap: ReturnType<typeof leapOf>): BallPlace => {
   if (at < 50) return place(at)
   if (at < 56) return place(mix(50, 42, ease((at - 50) / 6)))
   if (at < 64) return place(42)
@@ -281,13 +276,14 @@ const ballAt = (
   return place(0)
 }
 
+const tick = (frame: number) => 160 + frame * (1600 / 60)
+
 const Frames = (h: Video.H, at: number, cue: Moments) => {
   // The playhead throws the ball back just before it says "Not again!".
   const leap = leapOf(cue("not-again").start - 4)
   const ball = ballAt(at, leap)
   const dragged = (at >= 50 && at < 56) || (at >= 84 && at < 90)
   const slammed = at >= leap.slam
-  const tick = (frame: number) => 160 + frame * (1600 / 60)
   const playhead = Math.min(60, slammed ? 0 : ball.frame)
   const renders = at < 56 ? 1 : at < 90 ? 2 : 3
   const bonk = slammed ? bump((at - leap.slam) / 12) : 0
@@ -1379,8 +1375,9 @@ const Sunburst = Pixels.source("Sunburst", {
         const ray = clamp(0.5 + 3 * Math.sin(9 * (Math.atan2(dy, dx) + turn)))
         const fade = 1 - 0.6 * clamp(Math.hypot(dx / across, dy / down) * 1.3)
         const pixel = (y * across + x) * 4
-        for (let channel = 0; channel < 3; channel++)
+        for (let channel = 0; channel < 3; channel++) {
           rgba[pixel + channel] = Math.round(mix(dark[channel] ?? 0, bright[channel] ?? 0, ray) * fade)
+        }
         rgba[pixel + 3] = 255
       }
     }
@@ -1416,6 +1413,8 @@ const between = (from: string, to: string, amount: number) =>
     )
     .join("")}`
 
+const spreadAt = (puff: number, swell: number) => 1 + 0.18 * puff + 0.5 * swell
+
 const ThreeD = (h: Video.H, at: number, cue: Moments) => {
   const first = cue("pop-1").end
   const second = cue("pop-2").end
@@ -1427,7 +1426,6 @@ const ThreeD = (h: Video.H, at: number, cue: Moments) => {
   // It spins in from below, and sways; swelling, it shakes the camera.
   const turn = -540 * (1 - ease(at / 36)) + 10 * Animation.noise(at / 45, 3)
   const shake = whole ? 0.08 * swelling * Animation.noise(at * 0.9, 4) : 0
-  const spreadAt = (puff: number, swell: number) => 1 + 0.18 * puff + 0.5 * swell
   const spread = spreadAt(puffed, swelling)
   const depth = 1 + 2.5 * puffed + 6 * swelling
   const camera: Space.Camera = {
@@ -2675,19 +2673,19 @@ const Finale = Video.view({
 })
 
 /** Who says what, by the color of the tag before their line. */
-export const speakerColor: Record<string, string> = {
-  NARRATOR: lilac,
-  DIRECTOR: orange,
-  BALL: lime,
-  TEXT: solar,
-  DUCK: solar,
-  ANNOUNCER: pink,
-  KITTEN: lime,
-  KOKORO: lilac,
-  SUPERTONIC: sky,
-  PIXEL: gameBoy[3],
-  BROWSER: white,
-}
+export const speakerColor = new Map<string, string>([
+  ["NARRATOR", lilac],
+  ["DIRECTOR", orange],
+  ["BALL", lime],
+  ["TEXT", solar],
+  ["DUCK", solar],
+  ["ANNOUNCER", pink],
+  ["KITTEN", lime],
+  ["KOKORO", lilac],
+  ["SUPERTONIC", sky],
+  ["PIXEL", gameBoy[3]],
+  ["BROWSER", white],
+])
 
 // Who says what, subtitled once over the whole picture.
 const Caption = Video.view({
@@ -2712,7 +2710,7 @@ const Caption = Video.view({
                 fontSize: 22,
                 fill: ink,
                 family: mono,
-                box: { fill: speakerColor[speaker] ?? lilac, padding: { x: 14, y: 7 }, radius: 8 },
+                box: { fill: speakerColor.get(speaker) ?? lilac, padding: { x: 14, y: 7 }, radius: 8 },
               })
               .children(speaker),
             `  ${caption.text}`,

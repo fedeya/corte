@@ -1,8 +1,13 @@
 import { BunServices } from "@effect/platform-bun"
 import { expect, it } from "@effect/vitest"
+import { expectTypeOf } from "vitest"
 import { Effect, Schema } from "effect"
 import { assets } from "../examples/hello-video/settings.ts"
-import { Assets, Captions, Composition, Replay, type Scene, Sequence, Video, VideoUI } from "corte"
+import { Assets, Captions, Composition, Replay, Sequence, Video, VideoUI } from "corte"
+import type { Scene } from "corte"
+
+/** What a voice that was never recorded fails with. */
+class NoSuchVoice extends Schema.TaggedError<NoSuchVoice>()("NoSuchVoice", { voice: Schema.String }) {}
 
 const viewport = { width: 40, height: 24 }
 
@@ -81,7 +86,7 @@ it.effect("fails a frame that asks for a cue the film doesn't have, typed, with 
     const error = yield* Effect.flip(prepared.sceneAt(Composition.FrameIndex.make(0)))
     expect(error).toMatchObject({
       _tag: "SceneError",
-      cause: { _tag: "SceneTreeError", reason: { _tag: "MissingCue", name: "late", known: ["hit"] } },
+      cause: { _tag: "SceneTreeError", reason: { _tag: "MissingCue", cue: "late", known: ["hit"] } },
     })
     expect(error.message).toContain(`No cue is named "late": there are hit`)
   }).pipe(Effect.provide(BunServices.layer)),
@@ -145,17 +150,19 @@ it.effect("draws at a moment of its own, whatever the moment around it", () =>
   }).pipe(Effect.provide(BunServices.layer)),
 )
 
+/** A moment of ten frames, at `frame`. */
+const momentAt = (frame: number) => ({ frame, durationInFrames: 10, fps: 10, global: frame, cues: {} })
+
 it.effect("renders and mounts a component that reads the moment, at the moment it's given", () =>
   Effect.gen(function* () {
-    const moment = (frame: number) => ({ frame, durationInFrames: 10, fps: 10, global: frame, cues: {} })
-    const once = yield* VideoUI.prerender(Clock, { label: "once" }, viewport, { moment: moment(4) })
+    const once = yield* VideoUI.prerender(Clock, { label: "once" }, viewport, { moment: momentAt(4) })
     expect(texts(once.scene.root)).toEqual(["once 4/10"])
 
-    const live = yield* VideoUI.mount(Clock, { label: "live" }, viewport, { moment: moment(0) })
+    const live = yield* VideoUI.mount(Clock, { label: "live" }, viewport, { moment: momentAt(0) })
     expect(texts((yield* live.capture()).scene.root)).toEqual(["live 0/10"])
-    expect(texts((yield* live.capture({ moment: moment(7) })).scene.root)).toEqual(["live 7/10"])
+    expect(texts((yield* live.capture({ moment: momentAt(7) })).scene.root)).toEqual(["live 7/10"])
     // The same moment again draws the same frame.
-    expect(texts((yield* live.capture({ moment: moment(7) })).scene.root)).toEqual(["live 7/10"])
+    expect(texts((yield* live.capture({ moment: momentAt(7) })).scene.root)).toEqual(["live 7/10"])
     expect(texts((yield* live.capture({ props: { label: "edited" } })).scene.root)).toEqual(["edited 7/10"])
 
     const { fonts } = yield* Assets.load(assets, { fps: 10, width: 40 })
@@ -164,7 +171,7 @@ it.effect("renders and mounts a component that reads the moment, at the moment i
       reads: { fonts: Video.Fonts },
       view: (h) => Line(h, `${Math.round(Video.textWidth(h.reads.fonts, "corte", 10))}`),
     })
-    const measured = yield* VideoUI.prerender(Measured, {}, viewport, { moment: moment(0), fonts })
+    const measured = yield* VideoUI.prerender(Measured, {}, viewport, { moment: momentAt(0), fonts })
     expect(Number(texts(measured.scene.root)[0])).toBeGreaterThan(0)
   }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
 )
@@ -211,23 +218,22 @@ it.effect("reads the moment where there is one, and goes without where there isn
 )
 
 it("needs a moment above every reader and every window, before it runs", () => {
-  // @ts-expect-error A reader has no moment to read without a Video.Time above it.
-  const reader: Effect.Effect<unknown, unknown> = VideoUI.prerender(Clock, { label: "orphan" }, viewport)
-  // @ts-expect-error Nor has a window, to open.
-  const window: Effect.Effect<unknown, unknown> = VideoUI.prerender(Film, {}, viewport)
+  // A reader has no moment to read without a Video.Time above it, nor has a window, to open.
+  expectTypeOf(VideoUI.prerender(Clock, { label: "orphan" }, viewport)).not.toExtend<Effect.Effect<unknown, unknown>>()
+  expectTypeOf(VideoUI.prerender(Film, {}, viewport)).not.toExtend<Effect.Effect<unknown, unknown>>()
   // Given one, neither needs anything.
-  const given: Effect.Effect<unknown, unknown> = VideoUI.prerender(Film, {}, viewport, {
+  const given = VideoUI.prerender(Film, {}, viewport, {
     moment: { frame: 0, durationInFrames: 1, fps: 10, global: 0, cues: {} },
   })
-  // @ts-expect-error The key names the moment; only VideoUI, a window or `Video.at` provide one.
-  const Owner = (h: Video.H) => Video.Time(h, { props: { from: 2 } })
-  expect([reader, window, given, Owner]).toHaveLength(4)
+  expectTypeOf(given).toExtend<Effect.Effect<unknown, unknown>>()
+  // The key names the moment; only VideoUI, a window or `Video.at` provide one.
+  expectTypeOf(Video.Time).not.toBeFunction()
 })
 
 it.effect("waits for no audio it doesn't keep time with, and takes slow motion and unkeyed windows", () =>
   Effect.gen(function* () {
     // The audio is an Effect that fails: a component that reads no cue never asks for it.
-    const audio = Effect.fail(new Error("no such voice"))
+    const audio = Effect.fail(new NoSuchVoice({ voice: "narrator" }))
     const Slow = Video.view({
       name: "Slow",
       reads: { time: Video.Time },
@@ -255,7 +261,7 @@ it.effect("refuses to replay an edit that reads shared state, typed", () =>
     const Edited = Video.component({
       name: "Edited",
       model: Schema.Struct({ at: Schema.Finite }),
-      message: Schema.Struct({ _tag: Schema.Literal("Edited") }),
+      message: Schema.TaggedStruct("Edited", {}),
       reads: { time: Video.Time },
     }).make({ init: () => ({ at: 0 }), update: ($) => ({ at: $.reads.time.frame }), view: (h) => h.group() })
     const edits: ReadonlyArray<{ readonly frame: number; readonly message: { readonly _tag: "Edited" } }> = [

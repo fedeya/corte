@@ -11,10 +11,11 @@ const assetKinds = { font: "Font", image: "Image", video: "Video", source: "Sour
 /** A frame names a font, image, video or source of pixels its composition never declared. */
 export class MissingAsset extends Schema.TaggedError<MissingAsset>()("MissingAsset", {
   kind: Schema.Literals(["font", "image", "video", "source"]),
-  name: Schema.String,
+  /** The key it was asked for by, which the composition's assets don't declare. */
+  key: Schema.String,
 }) {
   override get message(): string {
-    return `${assetKinds[this.kind]} "${this.name}" is not declared in the composition assets`
+    return `${assetKinds[this.kind]} "${this.key}" is not declared in the composition assets`
   }
 }
 
@@ -129,7 +130,7 @@ const shape = ({ fill, fillOpacity, stroke, opacity }: Scene.ShapeStyle, defs: D
 // Text names fonts by the composition's keys; renderers pick faces by family, weight and style.
 const faceOf = (fonts: Metrics.Fonts, key: string) => {
   const metrics = fonts.families[key]
-  return metrics === undefined ? Effect.fail(new MissingAsset({ kind: "font", name: key })) : Effect.succeed(metrics)
+  return metrics === undefined ? Effect.fail(new MissingAsset({ kind: "font", key })) : Effect.succeed(metrics)
 }
 
 const faceAttributes = ({ face }: Metrics.Metrics) =>
@@ -214,8 +215,13 @@ const layoutText = (node: Scene.TextNode, fonts: Metrics.Fonts) => {
             const current = result.at(-1) ?? []
             if (!blank && width > 0 && width + wordWidth > maxWidth) {
               // Spaces where a line breaks belong to neither line.
-              while (current.length > 0 && current.at(-1)?.run.box === undefined && current.at(-1)?.text.trim() === "")
+              while (
+                current.length > 0 &&
+                current.at(-1)?.run.box === undefined &&
+                current.at(-1)?.text.trim() === ""
+              ) {
                 current.pop()
+              }
               result.push([word])
               width = wordWidth
               continue
@@ -487,14 +493,18 @@ const compose = (outer: Affine, inner: Affine): Affine => ({
 
 const degrees = (angle: number) => (angle * Math.PI) / 180
 
+/** A transform as a map of points, and as the SVG operations that write it. */
+interface SvgTransform {
+  readonly affine: Affine
+  readonly operations: ReadonlyArray<string>
+}
+
 /**
  * A transform's map and the SVG operations that write it, in one order: around the origin, a
  * point is scaled, slanted by skewX and then skewY, then turned. SVG applies its list from the
  * right, so the operations are written turn first.
  */
-const transformOf = (
-  transform: Scene.Transform,
-): { readonly affine: Affine; readonly operations: ReadonlyArray<string> } => {
+const transformOf = (transform: Scene.Transform): SvgTransform => {
   if ("matrix" in transform) {
     const [a, b, c, d, e, f] = transform.matrix
     return { affine: { a, b, c, d, e, f }, operations: [`matrix(${a} ${b} ${c} ${d} ${e} ${f})`] }
@@ -703,10 +713,12 @@ const drawGroup = Effect.fnUntraced(function* (
         )
   const effects: Array<string> = []
   // Colors first, as CSS filters do, so the blur and the shadow take the adjusted colors.
-  if (color?.saturate !== undefined && color.saturate !== 1)
+  if (color?.saturate !== undefined && color.saturate !== 1) {
     effects.push(`<feColorMatrix type="saturate" values="${color.saturate}"/>`)
-  if (color?.hueRotate !== undefined && color.hueRotate !== 0)
+  }
+  if (color?.hueRotate !== undefined && color.hueRotate !== 0) {
     effects.push(`<feColorMatrix type="hueRotate" values="${color.hueRotate}"/>`)
+  }
   const brightness = color?.brightness ?? 1
   const contrast = color?.contrast ?? 1
   if (brightness !== 1 || contrast !== 1) {
@@ -809,7 +821,7 @@ const draw = Effect.fnUntraced(function* (node: Scene.Node, context: Context): E
     case "video": {
       const { asset, x, y, width, height, opacity, fit, sampling } = node.paint
       const href = node.kind === "image" ? hrefs.image(asset) : hrefs.video(asset, node.paint.time)
-      if (href === undefined) return yield* new MissingAsset({ kind: node.kind, name: asset })
+      if (href === undefined) return yield* new MissingAsset({ kind: node.kind, key: asset })
       if (width === 0 || height === 0) return ""
       return (
         `<image x="${x}" y="${y}" width="${width}" height="${height}"${aspect[fit ?? "contain"]}` +
@@ -1027,7 +1039,7 @@ export const resolveLayers = <E>({
           const plan = planPixels(placement, frame)
           if (plan === undefined) continue
           const source = sources.get(paint.source)
-          if (source === undefined) return yield* new MissingAsset({ kind: "source", name: paint.source })
+          if (source === undefined) return yield* new MissingAsset({ kind: "source", key: paint.source })
           const canvas = { width: plan.columns, height: plan.rows, rgba: new Uint8Array(plan.columns * plan.rows * 4) }
           const inputs = new Map<string, Pixels.Canvas>()
           for (const input of placement.node.inputs ?? []) {

@@ -3,7 +3,8 @@ import { Effect, Layer } from "effect"
 import { Base64 } from "effect/encoding"
 import type * as Scene from "../scene.ts"
 import type { Loaded } from "./assets.ts"
-import { type Canvas, type DrawError, RasterError, Rasterizer } from "./rasterizer.ts"
+import { RasterError, Rasterizer } from "./rasterizer.ts"
+import type { Canvas, DrawError } from "./rasterizer.ts"
 import * as Svg from "./svg.ts"
 
 const failed = (message: string) => (cause: unknown) => new RasterError({ backend: "resvg", message, cause })

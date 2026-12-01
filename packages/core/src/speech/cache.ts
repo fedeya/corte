@@ -3,10 +3,11 @@ import { Config, Effect, FileSystem, Option, Path, Ref, Stream } from "effect"
 import { FetchHttpClient, HttpClient } from "effect/http"
 import { SpeechError } from "./synthesizer.ts"
 
+const read = (name: string) => Config.String(name).pipe(Config.option)
+
 /** Where corte keeps what it downloads and synthesizes: `$CORTE_CACHE`, else `~/.cache/corte`. */
 export const directory = Effect.gen(function* () {
   const path = yield* Path.Path
-  const read = (name: string) => Config.String(name).pipe(Config.option)
   const explicit = yield* read("CORTE_CACHE")
   if (Option.isSome(explicit)) return path.resolve(explicit.value)
   const xdg = yield* read("XDG_CACHE_HOME")
@@ -23,6 +24,8 @@ export interface Download {
   readonly sha256: string
 }
 
+const failed = (message: string) => (cause: unknown) => new SpeechError({ message, cause })
+
 /**
  * Fetches a file unless it is already there with the right size, checks its SHA-256 as it
  * streams in, and only then moves it into place.
@@ -32,7 +35,6 @@ export const download = Effect.fn("Speech.download")(function* ({ url, file, siz
   const path = yield* Path.Path
   const present = yield* fs.stat(file).pipe(Effect.option)
   if (Option.isSome(present) && Number(present.value.size) === size) return
-  const failed = (message: string) => (cause: unknown) => new SpeechError({ message, cause })
   yield* fs
     .makeDirectory(path.dirname(file), { recursive: true })
     .pipe(Effect.mapError(failed(`Cannot create ${path.dirname(file)}`)))
@@ -41,8 +43,9 @@ export const download = Effect.fn("Speech.download")(function* ({ url, file, siz
     Effect.provide(FetchHttpClient.layer),
     Effect.mapError(failed(`Cannot download ${url}`)),
   )
-  if (response.status !== 200)
+  if (response.status !== 200) {
     return yield* new SpeechError({ message: `Downloading ${url} returned HTTP ${response.status}` })
+  }
   const hash = createHash("sha256")
   const received = yield* Ref.make(0)
   const reported = yield* Ref.make(0)

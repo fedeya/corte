@@ -35,8 +35,9 @@ const blocky = (pixels: Uint8Array, size: number, { width, height }: Scene.Viewp
 /** How far apart two pictures are: the largest difference in any channel of any pixel. */
 const difference = (a: Uint8Array, b: Uint8Array) => {
   let largest = 0
-  for (let index = 0; index < a.length; index++)
+  for (let index = 0; index < a.length; index++) {
     largest = Math.max(largest, Math.abs((a[index] ?? 0) - (b[index] ?? 0)))
+  }
   return largest
 }
 
@@ -48,6 +49,20 @@ const embedded = (svg: string) =>
   })
 
 const lit = (pixels: Uint8Array) => pixels.some((value, index) => index % 4 === 0 && value > 128)
+const square = (fill: string) => Scene.rect({ x: 0, y: 0, width: 20, height: 20, fill })
+const row = (middle: Scene.Node) =>
+  Scene.frame(
+    viewport,
+    Scene.group([
+      black,
+      {
+        kind: "group",
+        translate: { x: 10, y: 30 },
+        stack: { direction: "row", gap: 10 },
+        children: [square("#FF0000"), middle, square("#0000FF")],
+      },
+    ]),
+  )
 
 it.effect(
   "draws a layer with fewer pixels, scaled back up as squares or smoothly, and leaves the rest of the frame sharp",
@@ -151,20 +166,6 @@ it.effect(
       expect(blocky(finer.pixels, 4)).toBe(true)
       expect(embedded(finer.svg)).toEqual([[30, 20]])
 
-      const square = (fill: string) => Scene.rect({ x: 0, y: 0, width: 20, height: 20, fill })
-      const row = (middle: Scene.Node) =>
-        Scene.frame(
-          viewport,
-          Scene.group([
-            black,
-            {
-              kind: "group",
-              translate: { x: 10, y: 30 },
-              stack: { direction: "row", gap: 10 },
-              children: [square("#FF0000"), middle, square("#0000FF")],
-            },
-          ]),
-        )
       const plain = yield* canvas.rgba(row(Scene.group([square(white)])))
       const layered = yield* canvas.rgba(row(layer({}, [square(white)])))
       expect(difference(plain, layered)).toBeLessThanOrEqual(2)
@@ -323,8 +324,9 @@ const colorsOf = (pixels: Uint8Array) => {
 /** The share of a column's pixels drawn in `color`. */
 const shareAt = (pixels: Uint8Array, column: number, color: string) => {
   let count = 0
-  for (let row = 0; row < viewport.height; row++)
+  for (let row = 0; row < viewport.height; row++) {
     if (hex(pixels, (row * viewport.width + column) * 4) === color) count++
+  }
   return count / viewport.height
 }
 

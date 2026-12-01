@@ -20,6 +20,12 @@ export const load = (url: URL, size: number) =>
     return { positions: mesh.positions, triangles: mesh.triangles } satisfies Wire
   })
 
+/** Path data, and how many triangles it draws. */
+export interface Drawing {
+  readonly d: string
+  readonly count: number
+}
+
 /**
  * The edges of the triangles that face `camera`, of a cow placed in a group at `group` and turned
  * inside it by `inner`, as path data in `box`. `below` keeps only what's above that line in the box,
@@ -32,7 +38,7 @@ export const draw = (
   group: Space.Placement,
   inner: Space.Placement,
   below = Infinity,
-): { readonly d: string; readonly count: number } => {
+): Drawing => {
   const count = wire.positions.length / 3
   const toWorld = Space.placement([group, inner])
   const world: Array<Vec3> = []
@@ -61,8 +67,9 @@ export const draw = (
       sa === undefined ||
       sb === undefined ||
       sc === undefined
-    )
+    ) {
       continue
+    }
     // Facing the camera: the normal points back toward the eye.
     const [ux, uy, uz] = [pb[0] - pa[0], pb[1] - pa[1], pb[2] - pa[2]]
     const [vx, vy, vz] = [pc[0] - pa[0], pc[1] - pa[1], pc[2] - pa[2]]

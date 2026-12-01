@@ -16,11 +16,25 @@ const raster = Effect.fnUntraced(function* (...nodes: ReadonlyArray<Scene.Node>)
   const { look } = yield* resvg()
   return yield* look(Scene.frame(viewport, Scene.group([black, ...nodes])))
 })
+const line = (anchor: "middle" | "end") =>
+  Scene.text({ x: 100, y: 60, fontSize: 30, fill: "#FFFFFF", opacity: 1, anchor }, "HELLO")
+const boxed = (anchor: "start" | "middle") => ({
+  kind: "text" as const,
+  paint: {
+    x: 100,
+    y: 60,
+    fontSize: 24,
+    fill: "#000000",
+    opacity: 1,
+    anchor,
+    box: { fill: "#FFFFFF", padding: { x: 12, y: 6 }, radius: 6 },
+  },
+  text: "HELLO",
+  runs: [{ text: "HEL" }, { text: "LO", family: mono.family }],
+})
 
 it.effect("centers and right-aligns text on its anchor", () =>
   Effect.gen(function* () {
-    const line = (anchor: "middle" | "end") =>
-      Scene.text({ x: 100, y: 60, fontSize: 30, fill: "#FFFFFF", opacity: 1, anchor }, "HELLO")
     const centered = (yield* raster(line("middle"))).inkColumns()
     const left = centered[0] ?? 0
     const right = centered.at(-1) ?? 0
@@ -323,20 +337,6 @@ it.effect("gives each shot its global frame and draws exact frames in a strip", 
 
 it.effect("sizes a text box to its line, around the anchor", () =>
   Effect.gen(function* () {
-    const boxed = (anchor: "start" | "middle") => ({
-      kind: "text" as const,
-      paint: {
-        x: 100,
-        y: 60,
-        fontSize: 24,
-        fill: "#000000",
-        opacity: 1,
-        anchor,
-        box: { fill: "#FFFFFF", padding: { x: 12, y: 6 }, radius: 6 },
-      },
-      text: "HELLO",
-      runs: [{ text: "HEL" }, { text: "LO", family: mono.family }],
-    })
     const { svg, inkColumns } = yield* raster(boxed("middle"))
     expect(svg).toContain('rx="6"')
     const columns = inkColumns()

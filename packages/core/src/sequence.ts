@@ -3,17 +3,8 @@ import { Easing } from "./animation.ts"
 import * as Audio from "./audio.ts"
 import type * as Captions from "./captions.ts"
 import type * as Speech from "./speech/speech.ts"
-import {
-  Composition,
-  CueSheet,
-  type Definition,
-  FrameIndex,
-  type SceneAt,
-  type SceneSpan,
-  type Services,
-  Spec,
-  Transition,
-} from "./composition.ts"
+import { Composition, CueSheet, FrameIndex, Spec, Transition } from "./composition.ts"
+import type { Definition, SceneAt, SceneSpan, Services } from "./composition.ts"
 import * as Decoded from "./internal/decoded.ts"
 import * as Assets from "./render/assets.ts"
 import * as Scene from "./scene.ts"
@@ -46,11 +37,11 @@ export interface ShotFrame {
 
 /** A cue asked for by a shot that no scene declares and no clip is named. */
 export class MissingCue extends Schema.TaggedError<MissingCue>()("MissingCue", {
-  name: Schema.String,
+  cue: Schema.String,
   known: Schema.Array(Schema.String),
 }) {
   override get message(): string {
-    return `No cue is named "${this.name}"${this.known.length === 0 ? "" : `: there are ${this.known.join(", ")}`}`
+    return `No cue is named "${this.cue}"${this.known.length === 0 ? "" : `: there are ${this.known.join(", ")}`}`
   }
 }
 
@@ -121,9 +112,9 @@ export class CueOutsideScene extends Schema.TaggedError<CueOutsideScene>()("CueO
   }
 }
 
-export class DuplicateCue extends Schema.TaggedError<DuplicateCue>()("DuplicateCue", { name: Schema.String }) {
+export class DuplicateCue extends Schema.TaggedError<DuplicateCue>()("DuplicateCue", { cue: Schema.String }) {
   override get message(): string {
-    return `Two scenes declare the cue "${this.name}"`
+    return `Two scenes declare the cue "${this.cue}"`
   }
 }
 
@@ -210,8 +201,9 @@ const plan = <E>(scenes: ReadonlyArray<Shot<E>>): Exit.Exit<Plan<E>, SequenceErr
     names.add(shot.name)
     const previous = timeline.at(-1)
     const overlap = shot.transition?.durationInFrames ?? 0
-    if (shot.transition !== undefined && previous === undefined)
+    if (shot.transition !== undefined && previous === undefined) {
       return invalid(new NothingToTransitionFrom({ scene: shot.name }))
+    }
     if (previous !== undefined && (overlap > previous.durationInFrames || overlap > shot.durationInFrames)) {
       return invalid(new TransitionTooLong({ scene: shot.name, previous: previous.name, durationInFrames: overlap }))
     }
@@ -244,7 +236,7 @@ const plan = <E>(scenes: ReadonlyArray<Shot<E>>): Exit.Exit<Plan<E>, SequenceErr
     }
     for (const [cue, frame] of Object.entries(shot.cues ?? {})) {
       if (frame >= span.durationInFrames) return invalid(new CueOutsideScene({ scene: span.name, frame }))
-      if (cues[cue] !== undefined) return invalid(new DuplicateCue({ name: cue }))
+      if (cues[cue] !== undefined) return invalid(new DuplicateCue({ cue }))
       cues[cue] = span.startFrame + frame
     }
     timeline.push(span)
@@ -317,6 +309,15 @@ const blend = (
   return Scene.frame({ width, height }, root)
 }
 
+/** The sequence's cues in a shot's own frames. */
+const local = (all: Audio.Cues, span: SceneSpan): Audio.Cues =>
+  Object.fromEntries(
+    Object.entries(all).map(([name, cue]) => [
+      name,
+      { start: cue.start - span.startFrame, end: cue.end - span.startFrame },
+    ]),
+  )
+
 /**
  * Shots back to back, or overlapped by their transitions. Each shot renders from its own frame
  * zero and owns its audio cues; captioned cues can be burned in over the whole sequence.
@@ -386,15 +387,6 @@ export const make = <E, R = never>({
         ),
       )
 
-      // The sequence's cues in a shot's own frames.
-      const local = (all: Audio.Cues, span: SceneSpan): Audio.Cues =>
-        Object.fromEntries(
-          Object.entries(all).map(([name, cue]) => [
-            name,
-            { start: cue.start - span.startFrame, end: cue.end - span.startFrame },
-          ]),
-        )
-
       const renderShot = (shot: (typeof renderers)[number], frame: FrameIndex) =>
         Effect.gen(function* () {
           const sheet = usesCues ? yield* Effect.serviceOption(CueSheet) : Option.none()
@@ -402,7 +394,7 @@ export const make = <E, R = never>({
           const cue = (name: string): Audio.Cue => {
             const found = cues[name]
             // A view takes its cues as props, synchronously: a name that isn't there stops the frame here.
-            if (found === undefined) throw new MissingCue({ name, known: Object.keys(cues) })
+            if (found === undefined) throw new MissingCue({ cue: name, known: Object.keys(cues) })
             return found
           }
           // The shot's own failures, and a cue it asks for that isn't there, are the scene's; a cue sheet
@@ -417,7 +409,7 @@ export const make = <E, R = never>({
               cue,
             }),
           ).pipe(
-            Effect.catchDefect((defect) => (defect instanceof MissingCue ? Effect.fail(defect) : Effect.die(defect))),
+            Effect.catchDefect((defect) => (Schema.is(MissingCue)(defect) ? Effect.fail(defect) : Effect.die(defect))),
             Effect.mapError((cause) => new SceneError({ scene: shot.span.name, frame, cause })),
           )
         })

@@ -33,18 +33,68 @@ const drawn = (shot: Space.World | Space.Exposures, inputs: Pixels.Inputs = new 
 
 const front: Space.Camera = { position: [0, 0, 5], target: [0, 0, 0], projection: { kind: "perspective", fov: 30 } }
 
+// The worlds the tests draw, each with what it checks and without.
+const ballInSky = (material?: Space.Material): Space.World => ({
+  camera: front,
+  light: { direction: [0, 0, 1], ambient: 0.3 },
+  sky: { zenith: "#0000FF", horizon: "#0000FF", ground: "#0000FF" },
+  things: [{ mesh: "ball", color: "#FFFFFF", scale: 2, ...(material === undefined ? {} : { material }) }],
+})
+
+const glowingBar = (bloom: boolean): Space.World => ({
+  camera: front,
+  light: { direction: [0, 0, 1], ambient: 0 },
+  background: "#000000",
+  things: [{ mesh: "cube", color: "#FF2020", scale: [1.5, 0.2, 0.2], material: { emission: 4 } }],
+  ...(bloom ? { bloom: { strength: 1, threshold: 1, radius: 10 } } : {}),
+})
+
+const behindGlass = (opacity: number): Space.World => ({
+  camera: front,
+  light: { direction: [0, 0, 1], ambient: 1 },
+  background: "#000000",
+  things: [
+    { mesh: "cube", position: [0, 0, -1], color: "#FF0000" },
+    { mesh: "ball", position: [0, 0, 1], color: "#FFFFFF", material: { opacity, roughness: 0.2 } },
+  ],
+})
+
+const toonBall = (toon: boolean): Space.World => ({
+  camera: front,
+  light: { direction: [-1, 1, 1], ambient: 0.3 },
+  background: "#FFFFFF",
+  things: [{ mesh: "ball", color: "#FFFFFF", scale: 2, ...(toon ? { material: { toon: 2 } } : {}) }],
+  ...(toon ? { outline: { color: "#000000", width: 2 } } : {}),
+})
+const shades = (picture: { readonly brightness: (x: number, y: number) => number }) =>
+  new Set(Array.from({ length: 50 }, (_, k) => Math.round(picture.brightness(25 + k, 50) / 24))).size
+
+const sunBehindSlab = (rays: boolean): Space.World => ({
+  camera: { position: [0, 0, 6], target: [0, 0, 0], projection: { kind: "perspective", fov: 60 } },
+  light: { direction: [0, 0, -1], ambient: 0.2 },
+  sky: { zenith: "#203040", horizon: "#203040", ground: "#203040", sun: { size: 8, glow: 2 } },
+  things: [{ mesh: "cube", scale: [1.5, 1.5, 0.2], color: "#202020" }],
+  ...(rays ? { rays: { strength: 1 } } : {}),
+})
+
+const cardBesideCube = (material: Space.Material, extra: Partial<Space.World> = {}): Space.World => ({
+  camera: front,
+  light: { direction: [1, 0, 0.1], ambient: 0 },
+  background: "#000000",
+  things: [
+    { mesh: "card", color: "#FF8040", scale: 2, material },
+    // Standing on the card's right, close enough to crowd it.
+    { mesh: "cube", color: "#FFFFFF", position: [0.9, 0, 0.45], scale: 0.8 },
+  ],
+  ...extra,
+})
+
 it.effect.skipIf(!spaceBuild)(
   "shines: smooth metal shows the sky round it, in its own color; no material stays matte",
   () =>
     Effect.gen(function* () {
-      const world = (material?: Space.Material): Space.World => ({
-        camera: front,
-        light: { direction: [0, 0, 1], ambient: 0.3 },
-        sky: { zenith: "#0000FF", horizon: "#0000FF", ground: "#0000FF" },
-        things: [{ mesh: "ball", color: "#FFFFFF", scale: 2, ...(material === undefined ? {} : { material }) }],
-      })
-      const matte = yield* drawn(world())
-      const metal = yield* drawn(world({ roughness: 0.05, metalness: 1 }))
+      const matte = yield* drawn(ballInSky())
+      const metal = yield* drawn(ballInSky({ roughness: 0.05, metalness: 1 }))
       // Near its rim, the metal sphere is the blue it reflects; the matte one isn't.
       const [, , matteBlue = 0] = matte.at(50, 20)
       const [red = 0, , blue = 0] = metal.at(50, 20)
@@ -55,15 +105,8 @@ it.effect.skipIf(!spaceBuild)(
 
 it.effect.skipIf(!spaceBuild)("glows in its own color, lit or not, and blooms past the threshold", () =>
   Effect.gen(function* () {
-    const world = (bloom: boolean): Space.World => ({
-      camera: front,
-      light: { direction: [0, 0, 1], ambient: 0 },
-      background: "#000000",
-      things: [{ mesh: "cube", color: "#FF2020", scale: [1.5, 0.2, 0.2], material: { emission: 4 } }],
-      ...(bloom ? { bloom: { strength: 1, threshold: 1, radius: 10 } } : {}),
-    })
-    const plain = yield* drawn(world(false))
-    const bloomed = yield* drawn(world(true))
+    const plain = yield* drawn(glowingBar(false))
+    const bloomed = yield* drawn(glowingBar(true))
     expect(plain.at(50, 50)[0]).toBe(255)
     // Above the bar, the glow.
     expect(bloomed.at(50, 40)[0] ?? 0).toBeGreaterThan((plain.at(50, 40)[0] ?? 0) + 20)
@@ -72,18 +115,9 @@ it.effect.skipIf(!spaceBuild)("glows in its own color, lit or not, and blooms pa
 
 it.effect.skipIf(!spaceBuild)("lets what's behind glass show through, and a clear thing casts a light shadow", () =>
   Effect.gen(function* () {
-    const world = (opacity: number): Space.World => ({
-      camera: front,
-      light: { direction: [0, 0, 1], ambient: 1 },
-      background: "#000000",
-      things: [
-        { mesh: "cube", position: [0, 0, -1], color: "#FF0000" },
-        { mesh: "ball", position: [0, 0, 1], color: "#FFFFFF", material: { opacity, roughness: 0.2 } },
-      ],
-    })
-    const [r = 0, g = 0] = (yield* drawn(world(0.3))).at(50, 50)
+    const [r = 0, g = 0] = (yield* drawn(behindGlass(0.3))).at(50, 50)
     expect(r).toBeGreaterThan(g + 80)
-    const [r2 = 0, g2 = 0] = (yield* drawn(world(1))).at(50, 50)
+    const [r2 = 0, g2 = 0] = (yield* drawn(behindGlass(1))).at(50, 50)
     expect(Math.abs(r2 - g2)).toBeLessThan(40)
   }).pipe(Effect.provide(withGpu)),
 )
@@ -131,17 +165,8 @@ it.effect.skipIf(!spaceBuild)(
 
 it.effect.skipIf(!spaceBuild)("lights a toon material in bands, and outlines what ends and what turns", () =>
   Effect.gen(function* () {
-    const world = (toon: boolean): Space.World => ({
-      camera: front,
-      light: { direction: [-1, 1, 1], ambient: 0.3 },
-      background: "#FFFFFF",
-      things: [{ mesh: "ball", color: "#FFFFFF", scale: 2, ...(toon ? { material: { toon: 2 } } : {}) }],
-      ...(toon ? { outline: { color: "#000000", width: 2 } } : {}),
-    })
-    const shades = (picture: { readonly brightness: (x: number, y: number) => number }) =>
-      new Set(Array.from({ length: 50 }, (_, k) => Math.round(picture.brightness(25 + k, 50) / 24))).size
-    const smooth = yield* drawn(world(false))
-    const toon = yield* drawn(world(true))
+    const smooth = yield* drawn(toonBall(false))
+    const toon = yield* drawn(toonBall(true))
     expect(shades(toon)).toBeLessThan(shades(smooth))
     // The rim of the ball, dark.
     const rim = Array.from({ length: 30 }, (_, k) => toon.brightness(k + 5, 50))
@@ -184,15 +209,8 @@ it.effect.skipIf(!spaceBuild)("draws the sky where nothing covers, the sun in it
 
 it.effect.skipIf(!spaceBuild)("sends rays of sunlight past what stands in front of the sun", () =>
   Effect.gen(function* () {
-    const world = (rays: boolean): Space.World => ({
-      camera: { position: [0, 0, 6], target: [0, 0, 0], projection: { kind: "perspective", fov: 60 } },
-      light: { direction: [0, 0, -1], ambient: 0.2 },
-      sky: { zenith: "#203040", horizon: "#203040", ground: "#203040", sun: { size: 8, glow: 2 } },
-      things: [{ mesh: "cube", scale: [1.5, 1.5, 0.2], color: "#202020" }],
-      ...(rays ? { rays: { strength: 1 } } : {}),
-    })
-    const plain = yield* drawn(world(false))
-    const rayed = yield* drawn(world(true))
+    const plain = yield* drawn(sunBehindSlab(false))
+    const rayed = yield* drawn(sunBehindSlab(true))
     expect(rayed.total()).toBeGreaterThan(plain.total() * 1.02)
   }).pipe(Effect.provide(withGpu)),
 )
@@ -290,21 +308,10 @@ it.effect.skipIf(!spaceBuild)(
   "unlit: shows its color as it is, in the dark, by a lamp or crowded, and glows on top",
   () =>
     Effect.gen(function* () {
-      const world = (material: Space.Material, extra: Partial<Space.World> = {}): Space.World => ({
-        camera: front,
-        light: { direction: [1, 0, 0.1], ambient: 0 },
-        background: "#000000",
-        things: [
-          { mesh: "card", color: "#FF8040", scale: 2, material },
-          // Standing on the card's right, close enough to crowd it.
-          { mesh: "cube", color: "#FFFFFF", position: [0.9, 0, 0.45], scale: 0.8 },
-        ],
-        ...extra,
-      })
-      const lit = yield* drawn(world({}))
-      const flat = yield* drawn(world({ unlit: true }))
+      const lit = yield* drawn(cardBesideCube({}))
+      const flat = yield* drawn(cardBesideCube({ unlit: true }))
       const crowded = yield* drawn(
-        world(
+        cardBesideCube(
           { unlit: true },
           {
             occlusion: { radius: 1, strength: 1 },
@@ -312,7 +319,7 @@ it.effect.skipIf(!spaceBuild)(
           },
         ),
       )
-      const glowing = yield* drawn(world({ unlit: true, emission: 1 }))
+      const glowing = yield* drawn(cardBesideCube({ unlit: true, emission: 1 }))
       expect(lit.brightness(30, 50)).toBeLessThan(200)
       expect(flat.at(30, 50).slice(0, 3)).toEqual([255, 128, 64])
       expect(crowded.at(30, 50).slice(0, 3)).toEqual([255, 128, 64])

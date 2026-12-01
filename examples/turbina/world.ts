@@ -25,17 +25,20 @@ const texture = (
   return { width, height, rgba, sampling }
 }
 
+const smooth = (t: number) => t * t * (3 - 2 * t)
+
 /** Value noise that wraps every `period` cells, so the texture it paints tiles. */
-const tiling = (seed: number, period: number) => (x: number, y: number) => {
-  const [ix, iy] = [Math.floor(x), Math.floor(y)]
-  const [fx, fy] = [x - ix, y - iy]
+const tiling = (seed: number, period: number) => {
   const at = (cx: number, cy: number) =>
     Animation.random(seed, ((cx % period) + period) % period, ((cy % period) + period) % period)
-  const smooth = (t: number) => t * t * (3 - 2 * t)
-  const [sx, sy] = [smooth(fx), smooth(fy)]
-  const top = at(ix, iy) * (1 - sx) + at(ix + 1, iy) * sx
-  const bottom = at(ix, iy + 1) * (1 - sx) + at(ix + 1, iy + 1) * sx
-  return top * (1 - sy) + bottom * sy
+  return (x: number, y: number) => {
+    const [ix, iy] = [Math.floor(x), Math.floor(y)]
+    const [fx, fy] = [x - ix, y - iy]
+    const [sx, sy] = [smooth(fx), smooth(fy)]
+    const top = at(ix, iy) * (1 - sx) + at(ix + 1, iy) * sx
+    const bottom = at(ix, iy + 1) * (1 - sx) + at(ix + 1, iy + 1) * sx
+    return top * (1 - sy) + bottom * sy
+  }
 }
 
 const clamp = (value: number) => Math.max(0, Math.min(255, Math.round(value)))
@@ -81,7 +84,7 @@ const round = Space.cylinder({ radius: 0.5, height: 1, segments: 10 })
 export const beam = (from: Vec3, to: Vec3, thickness: number, color?: string, mesh: Space.Mesh = unit): Space.Part => {
   const delta = [to[0] - from[0], to[1] - from[1], to[2] - from[2]] as const
   const length = Math.hypot(...delta)
-  const [dx, dy, dz] = delta.map((value) => value / length) as unknown as Vec3
+  const [dx, dy, dz] = [delta[0] / length, delta[1] / length, delta[2] / length]
   return {
     mesh,
     position: [(from[0] + to[0]) / 2, (from[1] + to[1]) / 2, (from[2] + to[2]) / 2],
@@ -120,8 +123,9 @@ const tower = (() => {
     [-1, 1],
   ] as const
   const parts: Array<Space.Part> = []
-  for (const [cx, cz] of corners)
+  for (const [cx, cz] of corners) {
     parts.push(beam([cx * bottom, 0, cz * bottom], [cx * top, height, cz * top], 0.07, steel))
+  }
   for (let level = 1; level <= 5; level++) {
     const y = (level / 5.4) * height
     const h = half(y)
@@ -135,11 +139,13 @@ const tower = (() => {
       if (level < 5) parts.push(beam([ax * h, y, az * h], [bx * hn, Math.min(height, next), bz * hn], 0.03, steel))
     }
   }
-  // The platform and the head.
-  parts.push({ mesh: unit, position: [0, height + 0.12, 0], scale: [0.7, 0.24, 0.7], color: "#6E757C" })
-  parts.push({ mesh: unit, position: [0, height + 0.42, 0.05], scale: [0.36, 0.36, 0.7], color: "#7C858D" })
-  // The pump rod down the middle.
-  parts.push(beam([0, 0, 0], [0, height, 0], 0.03, "#5B6168", round))
+  parts.push(
+    // The platform and the head.
+    { mesh: unit, position: [0, height + 0.12, 0], scale: [0.7, 0.24, 0.7], color: "#6E757C" },
+    { mesh: unit, position: [0, height + 0.42, 0.05], scale: [0.36, 0.36, 0.7], color: "#7C858D" },
+    // The pump rod down the middle.
+    beam([0, 0, 0], [0, height, 0], 0.03, "#5B6168", round),
+  )
   return Space.combine(parts)
 })()
 
@@ -154,8 +160,7 @@ const fan = (() => {
     rotation: [0, 0, (index / blades) * 360],
     color: "#D9DDE0",
   }))
-  parts.push({ mesh: ring(1.58, 0.028), color: "#B9C0C6" })
-  parts.push({ mesh: ring(0.55, 0.025), color: "#B9C0C6" })
+  parts.push({ mesh: ring(1.58, 0.028), color: "#B9C0C6" }, { mesh: ring(0.55, 0.025), color: "#B9C0C6" })
   for (let index = 0; index < 6; index++) {
     const angle = (index / 6) * Math.PI * 2
     parts.push(beam([0, 0, 0], [Math.cos(angle) * 1.58, Math.sin(angle) * 1.58, 0], 0.035, "#8F979E"))
@@ -217,8 +222,12 @@ const cortadera = (() => {
     const lean = 0.05 + 0.25 * Animation.random(32, index, 1)
     const height = 1.9 + 0.7 * Animation.random(32, index, 2)
     const top: Vec3 = [Math.cos(angle) * lean, height, Math.sin(angle) * lean]
-    parts.push(beam([0, 0, 0], [top[0] * 0.8, height - 0.4, top[2] * 0.8], 0.02, "#A89B6A", round))
-    parts.push({ mesh: plume, position: top, scale: [0.16, 0.55, 0.16], color: "#EFE6CF" })
+    parts.push(beam([0, 0, 0], [top[0] * 0.8, height - 0.4, top[2] * 0.8], 0.02, "#A89B6A", round), {
+      mesh: plume,
+      position: top,
+      scale: [0.16, 0.55, 0.16],
+      color: "#EFE6CF",
+    })
   }
   return Space.combine(parts)
 })()

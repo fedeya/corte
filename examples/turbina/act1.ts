@@ -1,24 +1,13 @@
-import { Animation, type Space, Video } from "corte"
+import { Animation, Video } from "corte"
+import type { Space } from "corte"
 import { Schema } from "effect"
 import { frameBox, PampaView, Vignette } from "./look.ts"
-import { Skin, type Eyes } from "./skin.ts"
+import { Skin } from "./skin.ts"
+import type { Eyes } from "./skin.ts"
 import { LowerThird } from "./text.ts"
 import * as Wire from "./wire.ts"
-import {
-  air,
-  cow,
-  dawn,
-  type Entry,
-  fenceAlong,
-  groundAt,
-  heading,
-  herd,
-  morning,
-  scatter,
-  tankAt,
-  type Vec3,
-  windmill,
-} from "./world.ts"
+import { air, cow, dawn, fenceAlong, groundAt, heading, herd, morning, scatter, tankAt, windmill } from "./world.ts"
+import type { Entry, Vec3 } from "./world.ts"
 
 // Act one: a nature documentary. The pampa at dawn, Spot, and what someone forgot to load.
 

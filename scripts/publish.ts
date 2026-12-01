@@ -14,7 +14,7 @@ const publish = Effect.fn("Publish.package")(function* (directory: string) {
   const fs = yield* FileSystem.FileSystem
   const path = yield* Path.Path
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
-  const { name, version } = yield* Schema.decodeUnknownEffect(Manifest)(
+  const { name, version } = yield* Schema.decodeEffect(Manifest)(
     yield* fs.readFileString(path.join(directory, "package.json")),
   )
   const listed = yield* spawner.exitCode(

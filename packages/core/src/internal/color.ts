@@ -52,16 +52,20 @@ const fromHsl = (h: number, s: number, l: number): readonly [number, number, num
   return [(r + m) * 255, (g + m) * 255, (b + m) * 255]
 }
 
+/** Saturation and lightness are percentages; a bare number counts as one too, as CSS's newer syntax has it. */
+const share = (value: number, token: string) => Math.max(0, Math.min(1, token.endsWith("%") ? value : value / 100))
+
 /** A color as `#RRGGBB`, or undefined when it isn't one this reads. `#rrggbb` comes back as written. */
 export const parse = (input: string): string | undefined => {
   const text = input.trim()
   if (/^#[0-9a-f]{6}$/i.test(text)) return text
   const short = /^#([0-9a-f])([0-9a-f])([0-9a-f])$/i.exec(text)
-  if (short !== null)
+  if (short !== null) {
     return `#${short
       .slice(1, 4)
       .map((digit) => `${digit}${digit}`)
       .join("")}`.toUpperCase()
+  }
   const rgb = args(text, "rgb")
   if (rgb !== undefined) {
     const channels = rgb.map((token) => amount(token, 255))
@@ -72,8 +76,6 @@ export const parse = (input: string): string | undefined => {
   if (hsl !== undefined) {
     const [h, s, l] = [hue(hsl[0] ?? ""), amount(hsl[1] ?? "", 1), amount(hsl[2] ?? "", 1)]
     if (h === undefined || s === undefined || l === undefined) return undefined
-    // Saturation and lightness are percentages; a bare number counts as one too, as CSS's newer syntax has it.
-    const share = (value: number, token: string) => Math.max(0, Math.min(1, token.endsWith("%") ? value : value / 100))
     return `#${fromHsl(h, share(s, hsl[1] ?? ""), share(l, hsl[2] ?? ""))
       .map(hex)
       .join("")}`
@@ -84,6 +86,6 @@ export const parse = (input: string): string | undefined => {
 /** A color's red, green and blue, from 0 to 1. */
 export const channels = (color: string): readonly [number, number, number] => {
   const value = parse(color) ?? "#000000"
-  const at = (offset: number) => parseInt(value.slice(offset, offset + 2), 16) / 255
+  const at = (offset: number) => Number.parseInt(value.slice(offset, offset + 2), 16) / 255
   return [at(1), at(3), at(5)]
 }

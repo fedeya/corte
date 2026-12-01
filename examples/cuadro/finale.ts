@@ -1,7 +1,9 @@
 import { Animation, Space, Video } from "corte"
-import { clamp01, Film, full, lerp, type Part, Stamp, type Token, Typed } from "./look.ts"
+import { clamp01, Film, full, lerp, Stamp, Typed } from "./look.ts"
+import type { Part, Token } from "./look.ts"
 import { Stage } from "./sources.ts"
-import { bar, type Era, eras, height, startOf, total, width } from "./timeline.ts"
+import { bar, eras, height, startOf, total, width } from "./timeline.ts"
+import type { Era } from "./timeline.ts"
 
 // Today, and the cut: every frame of the film is a function of its number, so this era can play
 // any of them at once; then the name, in three dimensions, and the end.

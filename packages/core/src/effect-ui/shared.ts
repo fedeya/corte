@@ -1,9 +1,12 @@
-import { Component, type View } from "@effect/ui"
+import { Component } from "@effect/ui"
+import type { View } from "@effect/ui"
 import { Schema } from "effect"
-import { type Cue, Cues } from "../audio.ts"
+import { Cues } from "../audio.ts"
+import type { Cue } from "../audio.ts"
 import { MissingCue } from "../sequence.ts"
 import * as Metrics from "../text/metrics.ts"
-import { component, type Drawn, type H } from "./elements.ts"
+import { component } from "./elements.ts"
+import type { Drawn, H } from "./elements.ts"
 
 // What every part of a frame's tree shares, as Effect UI shared state: the moment it's at, and the
 // fonts it measures text with. Readers name the keys, `reads: { time: Video.Time }`; the owners
@@ -184,6 +187,6 @@ export function at<Msg, R = never>(
 /** One cue of `now`, in its stretch's frames. A name the film doesn't have fails the frame, listing the ones it has. */
 export const cue = (now: Moment, name: string): Cue => {
   const found = now.cues[name]
-  if (found === undefined) throw new MissingCue({ name, known: Object.keys(now.cues) })
+  if (found === undefined) throw new MissingCue({ cue: name, known: Object.keys(now.cues) })
   return found
 }

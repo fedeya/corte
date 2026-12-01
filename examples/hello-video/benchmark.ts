@@ -1,6 +1,8 @@
 import { BunRuntime } from "@effect/platform-bun"
-import { Console, Duration, Effect, type Schema } from "effect"
-import { type Replay, Scene, VideoUI } from "corte"
+import { Console, Duration, Effect } from "effect"
+import type { Schema } from "effect"
+import { Scene, VideoUI } from "corte"
+import type { Replay } from "corte"
 import { Intro, IntroFrame, direct, prepareIntro, video } from "./Intro.ts"
 import { title } from "./settings.ts"
 

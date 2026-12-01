@@ -56,9 +56,15 @@ export const lengthOf = (index: number): number => {
   )
 }
 
+/** An era, and a frame counted from its start. */
+export interface EraFrame {
+  readonly era: Era
+  readonly local: number
+}
+
 /** The era a frame of the film falls in, and the frame counted from its start. */
-export const eraAt = (frame: number): { readonly era: Era; readonly local: number } => {
-  let found: { era: Era; local: number } = { era: "horse", local: frame }
+export const eraAt = (frame: number): EraFrame => {
+  let found: EraFrame = { era: "horse", local: frame }
   for (const { name } of eras) {
     const start = startOf(name)
     if (frame >= start) found = { era: name, local: frame - start }

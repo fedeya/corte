@@ -1,16 +1,22 @@
-import { type Component, MessageLog, Renderer } from "@effect/ui"
-import { type Cause, Effect, Option, Predicate, Ref, Scheduler, Schema, type Scope, Semaphore } from "effect"
+import { MessageLog, Renderer } from "@effect/ui"
+import type { Component } from "@effect/ui"
+import { Effect, Option, Predicate, Ref, Scheduler, Schema, Semaphore } from "effect"
+import type { Cause, Scope } from "effect"
 import type * as Audio from "../audio.ts"
 import type * as Captions from "../captions.ts"
-import { Composition, CueSheet, type FrameIndex, type Spec } from "../composition.ts"
+import { Composition, CueSheet } from "../composition.ts"
+import type { FrameIndex, Spec } from "../composition.ts"
 import * as Assets from "../render/assets.ts"
 import * as Scene from "../scene.ts"
-import { MissingCue, type ShotAt, type ShotFrame } from "../sequence.ts"
+import { MissingCue } from "../sequence.ts"
+import type { ShotAt, ShotFrame } from "../sequence.ts"
 import type * as Speech from "../speech/speech.ts"
 import * as Metrics from "../text/metrics.ts"
-import { component as define, type Elements, name } from "./elements.ts"
+import { component as define, name } from "./elements.ts"
+import type { Elements } from "./elements.ts"
 import * as Host from "./host.ts"
-import { type Fonts, FontsProvider, Moment, type Provided, TimeAt, type Timed } from "./shared.ts"
+import { FontsProvider, Moment, TimeAt } from "./shared.ts"
+import type { Fonts, Provided, Timed } from "./shared.ts"
 
 // Why a component tree didn't become a scene frame.
 
@@ -98,6 +104,13 @@ const colorProps = ["saturate", "brightness", "contrast", "hueRotate"] as const
 const stackProps = ["direction", "gap", "align", "justify"] as const
 const layerProps = ["resolution", "sampling", "filters"] as const
 
+/** The props among `keys` that an element set, as fields of its scene node. */
+const definedProps = (props: Record<string, unknown>, keys: ReadonlyArray<string>) => {
+  const fields: Record<string, unknown> = {}
+  for (const key of keys) if (props[key] !== undefined) fields[key] = props[key]
+  return fields
+}
+
 const sceneNode = Effect.fnUntraced(function* (node: VisibleNode): Effect.fn.Return<unknown, SceneTreeError> {
   if (node._tag === "Text") return yield* treeError("Text belongs inside a video label")
   // Video elements draw what their methods set, such as `geometry` and `style`; HTML attributes would be lost.
@@ -118,23 +131,16 @@ const sceneNode = Effect.fnUntraced(function* (node: VisibleNode): Effect.fn.Ret
           for (const shape of visible(child.children)) masks.push(yield* sceneNode(shape))
         } else children.push(yield* sceneNode(child))
       }
-      const group: Record<string, unknown> = { kind: "group", children }
-      for (const key of groupProps) if (node.props[key] !== undefined) group[key] = node.props[key]
-      const color: Record<string, unknown> = {}
-      for (const key of colorProps) if (node.props[key] !== undefined) color[key] = node.props[key]
-      if (Object.keys(color).length > 0) group["color"] = color
-      if (masks.length > 0) group["mask"] = masks
-      if (node.tag === "stack") {
-        const stack: Record<string, unknown> = {}
-        for (const key of stackProps) if (node.props[key] !== undefined) stack[key] = node.props[key]
-        group["stack"] = stack
+      const color = definedProps(node.props, colorProps)
+      return {
+        kind: "group",
+        children,
+        ...definedProps(node.props, groupProps),
+        ...(Object.keys(color).length > 0 ? { color } : {}),
+        ...(masks.length > 0 ? { mask: masks } : {}),
+        ...(node.tag === "stack" ? { stack: definedProps(node.props, stackProps) } : {}),
+        ...(node.tag === "layer" ? { layer: definedProps(node.props, layerProps) } : {}),
       }
-      if (node.tag === "layer") {
-        const layer: Record<string, unknown> = {}
-        for (const key of layerProps) if (node.props[key] !== undefined) layer[key] = node.props[key]
-        group["layer"] = layer
-      }
-      return group
     }
     case "mask":
       return yield* treeError("A video mask belongs directly inside a group, a stack or a layer")
@@ -148,8 +154,9 @@ const sceneNode = Effect.fnUntraced(function* (node: VisibleNode): Effect.fn.Ret
     case "pixels": {
       const inputs: Array<unknown> = []
       for (const child of visible(node.children)) {
-        if (child._tag !== "Element" || child.tag !== "texture")
+        if (child._tag !== "Element" || child.tag !== "texture") {
           return yield* treeError("A video pixels element can only contain textures")
+        }
         const paint: unknown = child.props["paint"]
         const children: Array<unknown> = []
         for (const inner of visible(child.children)) children.push(yield* sceneNode(inner))
@@ -194,8 +201,9 @@ const compile = Effect.fnUntraced(function* (
   nodes: ReadonlyArray<Renderer.ServerNode>,
 ) {
   const [root, ...rest] = visible(nodes)
-  if (root === undefined || rest.length !== 0)
+  if (root === undefined || rest.length !== 0) {
     return yield* treeError("A video view must render exactly one root element")
+  }
   const node = yield* sceneNode(root)
   // A view may draw a lone label or shape, such as a caption; a frame's root is always a group.
   const group =
@@ -255,15 +263,14 @@ const failure = (failed: MessageLog.Failed) => {
   const cause = squash(failed.cause)
   // A cue the film doesn't have is the frame's own failure, typed, wherever the view asked for it.
   return new SceneTreeError({
-    reason:
-      cause instanceof MissingCue
-        ? cause
-        : new ComponentFailed({
-            component: failed.component.definition.name,
-            path: failed.path,
-            phase: failed.in,
-            cause,
-          }),
+    reason: Schema.is(MissingCue)(cause)
+      ? cause
+      : new ComponentFailed({
+          component: failed.component.definition.name,
+          path: failed.path,
+          phase: failed.in,
+          cause,
+        }),
   })
 }
 
@@ -381,8 +388,8 @@ export function prerender<Name extends string, Props, Model, Msg, Events, R>(
 }
 
 // The props of a component that takes none, as its own Schema has them.
-const noProps = <Props>(component: { readonly props: Schema.Codec<Props, any> }): (() => Props) => {
-  const props = Schema.decodeUnknownSync(component.props)({})
+const noProps = <Props>(component: { readonly props: Schema.Codec<Props, unknown> }): (() => Props) => {
+  const props = Schema.decodeSync(component.props)({})
   return () => props
 }
 
@@ -454,7 +461,7 @@ type CompositionOptions<R> = {
  * ```
  */
 export function composition<const Name extends string, Model, Msg, Events, R = never>(
-  options: CompositionOptions<R> & { readonly component: Drawable<Name, {}, Model, Msg, Events> },
+  options: CompositionOptions<R> & { readonly component: Drawable<Name, Record<never, never>, Model, Msg, Events> },
 ): Composition<SceneTreeError | Audio.AudioError | Speech.SpeechError, R>
 export function composition<const Name extends string, Props, Model, Msg, Events, R = never>(
   options: CompositionOptions<R> & {
@@ -489,7 +496,7 @@ export function composition<const Name extends string, Props, Model, Msg, Events
  * has the frame and where it is in the sequence: `render: VideoUI.shot(Title, () => ({ text: "corte" }))`.
  */
 export function shot<const Name extends string, Model, Msg, Events>(
-  component: Drawable<Name, {}, Model, Msg, Events>,
+  component: Drawable<Name, Record<never, never>, Model, Msg, Events>,
 ): ShotAt<SceneTreeError>
 export function shot<const Name extends string, Props, Model, Msg, Events>(
   component: Drawable<Name, Props, Model, Msg, Events>,

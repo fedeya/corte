@@ -44,7 +44,7 @@ it.live("writes a complete H.264 MP4 from a stream of RGBA frames", () =>
         output,
       ]),
     )
-    const { streams } = yield* Schema.decodeUnknownEffect(probe)(metadata)
+    const { streams } = yield* Schema.decodeEffect(probe)(metadata)
     expect(streams).toEqual([
       { codec_name: "h264", width: 64, height: 32, pix_fmt: "yuv420p", r_frame_rate: "2/1", nb_read_frames: "3" },
     ])

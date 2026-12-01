@@ -1,4 +1,5 @@
-import { bar, fps, type PartName, startOf, total } from "./timeline.ts"
+import { bar, fps, startOf, total } from "./timeline.ts"
+import type { PartName } from "./timeline.ts"
 
 // The score, synthesized in TypeScript, and it gets better as Cubo does: a sound chip alone for
 // the wireframe, then a bass, drums, a marimba, claps, a pad, strings, a piano, until the drop
@@ -43,8 +44,8 @@ const add = (into: Bus, at: number, duration: number, pan: number, sample: Sampl
 const noise = (seed: number) => {
   let state = seed >>> 0
   return () => {
-    state = (Math.imul(state, 1664525) + 1013904223) >>> 0
-    return state / 0x80000000 - 1
+    state = (Math.imul(state, 1_664_525) + 1_013_904_223) >>> 0
+    return state / 0x80_00_00_00 - 1
   }
 }
 
@@ -114,8 +115,9 @@ const swarm =
       duration: held + 0.4,
       sample: (age) => {
         let raw = 0
-        for (let voice = 0; voice < voices; voice++)
+        for (let voice = 0; voice < voices; voice++) {
           raw += saw((phases[voice] ?? 0) + frequency * (spreads[voice] ?? 1) * age)
+        }
         low += (raw / voices - low) * cutoff
         return low * envelope(age, attack, held, 0.18) * velocity * gain
       },
@@ -271,8 +273,9 @@ const keyAt = (barIndex: number) => (barIndex >= barOf("stop") + 2 ? 2 : barInde
 
 // The arrangement, bar by bar.
 
+const v = (part: PartName) => barOf(part)
+
 const arrange = (master: Bus, room: Bus) => {
-  const v = (part: PartName) => barOf(part)
   const dropFrom = v("fractal")
   const dropUntil = v("delete") + 1
   const partyFrom = v("party")
@@ -322,7 +325,7 @@ const arrange = (master: Bus, room: Bus) => {
     // Bass.
     if (b >= v("v2")) {
       if (inDrop) {
-        for (let eighth = 0; eighth < 8; eighth++)
+        for (let eighth = 0; eighth < 8; eighth++) {
           play(
             master,
             eighth % 2 === 0 ? sawBass : sub,
@@ -331,6 +334,7 @@ const arrange = (master: Bus, room: Bus) => {
             0.45,
             0.9,
           )
+        }
       } else if (b >= v("v6")) {
         const walk = [0, 7, 12, 7]
         walk.forEach((step, beat) => play(master, pizzicato, time(b, beat), chord.root + 12 + step, 0.9, 0.9, -0.2))
@@ -346,8 +350,9 @@ const arrange = (master: Bus, room: Bus) => {
         if (inDrop || beat % 2 === 0) kick(master, time(b, beat), inDrop ? 1 : 0.8)
       }
       const sixteenths = inDrop || b >= v("v10")
-      for (let step = 0; step < (sixteenths ? 16 : 8); step++)
+      for (let step = 0; step < (sixteenths ? 16 : 8); step++) {
         hat(master, time(b, step * (sixteenths ? 0.25 : 0.5)), seed + step, step % 2 === 0 ? 1 : 0.6)
+      }
     }
     if (b >= v("v4") || inDrop) {
       snare(master, time(b, 1), seed + 50)
@@ -359,10 +364,12 @@ const arrange = (master: Bus, room: Bus) => {
     }
     // Harmony.
     if (b >= v("v7")) chord.notes.forEach((note) => play(room, pad, time(b), note + key, 4, inDrop ? 0.6 : 0.8))
-    if (b >= v("v8") && b < dropFrom)
+    if (b >= v("v8") && b < dropFrom) {
       chord.notes.forEach((note) => play(room, strings, time(b), note + key + 12, 4, 0.6, 0.25))
-    if (b >= v("v9") && b < dropFrom)
+    }
+    if (b >= v("v9") && b < dropFrom) {
       chord.notes.forEach((note, index) => play(room, piano, time(b, 0.5 + index * 0.08), note + key, 3, 0.8, -0.2))
+    }
     if (inDrop) chord.notes.forEach((note) => play(room, strings, time(b), note + key + 12, 4, 0.5, 0.3))
   }
   // Builds and hits.
@@ -453,13 +460,13 @@ export const score = (): Uint8Array => {
     master.right[index] = (master.right[index] ?? 0) * share
   }
   let peak = 0
-  for (let index = 0; index < length; index++)
+  for (let index = 0; index < length; index++) {
     peak = Math.max(peak, Math.abs(master.left[index] ?? 0), Math.abs(master.right[index] ?? 0))
+  }
   const scale = peak === 0 ? 0 : 0.92 / peak
   const bytes = new Uint8Array(44 + length * 4)
   const view = new DataView(bytes.buffer)
-  const text = (at: number, value: string) =>
-    [...value].forEach((char, index) => view.setUint8(at + index, char.charCodeAt(0)))
+  const text = (at: number, value: string) => bytes.set(new TextEncoder().encode(value), at)
   text(0, "RIFF")
   view.setUint32(4, 36 + length * 4, true)
   text(8, "WAVE")
@@ -474,8 +481,8 @@ export const score = (): Uint8Array => {
   text(36, "data")
   view.setUint32(40, length * 4, true)
   for (let index = 0; index < length; index++) {
-    view.setInt16(44 + index * 4, Math.round(Math.tanh((master.left[index] ?? 0) * scale * 1.15) * 32767), true)
-    view.setInt16(46 + index * 4, Math.round(Math.tanh((master.right[index] ?? 0) * scale * 1.15) * 32767), true)
+    view.setInt16(44 + index * 4, Math.round(Math.tanh((master.left[index] ?? 0) * scale * 1.15) * 32_767), true)
+    view.setInt16(46 + index * 4, Math.round(Math.tanh((master.right[index] ?? 0) * scale * 1.15) * 32_767), true)
   }
   return bytes
 }

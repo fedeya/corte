@@ -1,7 +1,8 @@
 import { Effect } from "effect"
 import * as Pixels from "../pixels.ts"
 import type { Exposures, Group, Mesh, Texture, Thing, World } from "../space.ts"
-import { describe, Gpu, type GpuFailed } from "./gpu.ts"
+import { describe, Gpu } from "./gpu.ts"
+import type { GpuFailed } from "./gpu.ts"
 import * as M from "./space-math.ts"
 import { pose } from "./space-skin.ts"
 
@@ -118,8 +119,9 @@ const flatten = (
       continue
     }
     const staged = meshes.get(thing.mesh)
-    if (staged === undefined)
+    if (staged === undefined) {
       throw new Error(`No mesh is named "${thing.mesh}"; there are ${[...meshes.keys()].join(", ")}`)
+    }
     const { mesh } = staged
     const texture = thing.texture === undefined ? staged.texture : textures.get(thing.texture)
     if (texture === undefined) {
@@ -128,8 +130,9 @@ const flatten = (
         `No texture is named "${thing.texture}"; ${names.length === 0 ? "the source has none" : `there are ${names.join(", ")}`}`,
       )
     }
-    if (texture >= 0 && mesh.uvs === undefined)
+    if (texture >= 0 && mesh.uvs === undefined) {
       throw new Error(`The mesh "${thing.mesh}" has no texture coordinates to paint "${thing.texture}" by`)
+    }
     // A skinned mesh is bent by its joints first, then placed where `fit` put it, then where the thing is.
     const matrix = mesh.placed === undefined ? placement : M.compose(placement, mesh.placed)
     let skinBase = 0

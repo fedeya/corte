@@ -72,8 +72,9 @@ const verify = Effect.fn("SkiaProbe.verify")(function* () {
               Effect.provide([Layer.succeed(Rasterizer, failing), Movie.Encoder.layer]),
             ),
           )
-          if (error.message !== "injected failure")
+          if (error.message !== "injected failure") {
             return yield* new ProbeError({ message: `Unexpected failure: ${error.message}` })
+          }
         }
         return canvas
       }),

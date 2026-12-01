@@ -10,7 +10,7 @@ import { resvg } from "./support.ts"
 const ffmpeg = Effect.fnUntraced(function* (args: ReadonlyArray<string>) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
   const code = yield* spawner.exitCode(ChildProcess.make("ffmpeg", ["-v", "error", "-nostdin", "-y", ...args]))
-  expect(code).toBe(0)
+  if (code !== 0) return yield* Effect.die(`ffmpeg exited with ${code} making a test clip`)
 })
 
 /** A clip that is red for its first second and blue for its second, at 30 fps. */
@@ -71,7 +71,7 @@ it.effect("draws a video clip's frame at any time, holding its last one past the
         ),
       ),
     )
-    expect(missing).toMatchObject({ _tag: "MissingAsset", kind: "video", name: "other" })
+    expect(missing).toMatchObject({ _tag: "MissingAsset", kind: "video", key: "other" })
   }).pipe(Effect.provide(BunServices.layer)),
 )
 
@@ -121,7 +121,7 @@ it.live("writes MOV and WebM that keep transparency, and GIFs, by extension", ()
           file,
         ]),
       )
-      return (yield* Schema.decodeUnknownEffect(Probe)(json)).streams
+      return (yield* Schema.decodeEffect(Probe)(json)).streams
     })
     for (const [name, codec, pixels] of [
       ["a.mov", "prores", "yuva444p12le"],

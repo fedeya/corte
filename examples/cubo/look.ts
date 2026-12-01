@@ -1,4 +1,5 @@
-import { Animation, type Space, type Video } from "corte"
+import { Animation } from "corte"
+import type { Space, Video } from "corte"
 import { cream, full, lime, World } from "./model.ts"
 import { height, width } from "./timeline.ts"
 
@@ -87,7 +88,7 @@ export const Tag = (h: Video.H, version: string, code: string, frame: number) =>
 
 /** `text` typed `rate` characters a frame from `frame` 0. */
 export const typedText = (text: string, frame: number, rate = 0.7) =>
-  [...text].slice(0, Math.max(0, Math.floor(frame * rate))).join("")
+  Animation.typewriter(text, frame, { perFrame: rate })
 
 /** A block cursor that blinks twice a second. */
 export const cursorOn = (frame: number) => Math.floor(frame / 15) % 2 === 0

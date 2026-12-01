@@ -129,15 +129,24 @@ export const noise = (t: number, seed = 0): number => {
   return from + (random(seed, cell + 1) * 2 - 1 - from) * eased
 }
 
+const segmenter = new Intl.Segmenter()
+
+/**
+ * `text` split into what reads as one character each: a letter with its accents, an emoji with its
+ * skin tone, a flag. Splitting a string with `[...text]` cuts those in two.
+ */
+export const graphemes = (text: string): ReadonlyArray<string> =>
+  Array.from(segmenter.segment(text), ({ segment }) => segment)
+
 /** The part of `text` typed by `frame`, at `perFrame` characters a frame from `start`. */
 export const typewriter = (
   text: string,
   frame: number,
   { start = 0, perFrame = 1 }: { readonly start?: number; readonly perFrame?: number } = {},
-) => {
-  const characters = [...text]
-  return characters.slice(0, Math.max(0, Math.floor((frame - start) * perFrame))).join("")
-}
+) =>
+  graphemes(text)
+    .slice(0, Math.max(0, Math.floor((frame - start) * perFrame)))
+    .join("")
 
 const Point = Schema.Struct({ frame: FrameIndex, value: Schema.Finite, easing: Schema.optionalKey(EasingNames) })
 
@@ -165,7 +174,7 @@ const sampler =
   }
 
 /** Sample a track at any frame. Easing belongs to the keyframe being approached. Fails with a `SchemaError`. */
-export const keyframes = (points: Points) => Schema.decodeUnknownEffect(Track)(points).pipe(Effect.map(sampler))
+export const keyframes = (points: Points) => Schema.decodeEffect(Track)(points).pipe(Effect.map(sampler))
 
 /** `keyframes` for literal tracks declared at module level; throws on an invalid track. */
-export const keyframesUnsafe = (points: Points) => sampler(Schema.decodeUnknownSync(Track)(points))
+export const keyframesUnsafe = (points: Points) => sampler(Schema.decodeSync(Track)(points))

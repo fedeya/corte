@@ -23,8 +23,8 @@ export const wav = (): Uint8Array => {
     const step = Math.floor(time / (beatSeconds / 2))
     const onBeat = time - beat * beatSeconds
     const onStep = time - (step * beatSeconds) / 2
-    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0
-    const noise = seed / 0x80000000 - 1
+    seed = (Math.imul(seed, 1_664_525) + 1_013_904_223) >>> 0
+    const noise = seed / 0x80_00_00_00 - 1
     const hiss = noise - previousNoise
     previousNoise = noise
 

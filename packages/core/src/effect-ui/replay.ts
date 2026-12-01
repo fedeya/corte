@@ -31,7 +31,7 @@ export class ReplayError extends Schema.TaggedError<ReplayError>()("ReplayError"
 }
 
 // What a replayed `update` reads as `$.reads`: nothing. Reading any of it stops the replay.
-class ReadInReplay {}
+class ReadInReplay extends Schema.TaggedError<ReadInReplay>()("ReadInReplay", {}) {}
 const noReads: Component.SharedRecord = new Proxy(
   {},
   {
@@ -43,9 +43,9 @@ const noReads: Component.SharedRecord = new Proxy(
 )
 
 const replayed = <Model>(frame: number, update: () => Outcome<Model>) =>
-  Effect.try({ try: update, catch: (cause) => cause }).pipe(
-    Effect.catch((cause) =>
-      cause instanceof ReadInReplay ? Effect.fail(new ReplayError({ frame, issued: "reads" })) : Effect.die(cause),
+  Effect.sync(update).pipe(
+    Effect.catchDefect((defect) =>
+      Schema.is(ReadInReplay)(defect) ? Effect.fail(new ReplayError({ frame, issued: "reads" })) : Effect.die(defect),
     ),
     Effect.flatMap((outcome) => check(frame, outcome)),
   )

@@ -1,6 +1,7 @@
 import { UiSchema } from "@effect/ui"
 import { Effect, Schema } from "effect"
-import { FrameIndex, type Spec } from "corte/Composition"
+import { FrameIndex } from "corte/Composition"
+import type { Spec } from "corte/Composition"
 import { Composition, Replay, Scene, Video, VideoUI } from "corte"
 import { assets } from "../hello-video/settings.ts"
 

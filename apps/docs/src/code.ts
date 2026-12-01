@@ -75,19 +75,19 @@ const highlighter = createHighlighterCoreSync({
   engine: createJavaScriptRegexEngine(),
 })
 
-const grammars: Record<string, string> = {
-  ts: "typescript",
-  typescript: "typescript",
-  tsx: "typescript",
-  sh: "shellscript",
-  bash: "shellscript",
-  shell: "shellscript",
-  shellscript: "shellscript",
-  json: "json",
-}
+const grammars = new Map<string, string>([
+  ["ts", "typescript"],
+  ["typescript", "typescript"],
+  ["tsx", "typescript"],
+  ["sh", "shellscript"],
+  ["bash", "shellscript"],
+  ["shell", "shellscript"],
+  ["shellscript", "shellscript"],
+  ["json", "json"],
+])
 
 const tokenize = (code: string, language: string) =>
-  highlighter.codeToTokensBase(code, { lang: grammars[language] ?? "text", theme: "corte" })
+  highlighter.codeToTokensBase(code, { lang: grammars.get(language) ?? "text", theme: "corte" })
 
 const tokenSpans = <M>(h: Html.H<M>, code: string, language: string) =>
   tokenize(code, language).flatMap((line, index) => [

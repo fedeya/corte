@@ -1,5 +1,6 @@
 import { Animation, Space, Video } from "corte"
-import { clamp01, ease, easeIn, lerp, type Part, pop, Portal, Sky, spring, Tag, WorldView } from "./look.ts"
+import { clamp01, ease, easeIn, lerp, pop, Portal, Sky, spring, Tag, WorldView } from "./look.ts"
+import type { Part } from "./look.ts"
 import { cream, cubo, daylight, lime, night } from "./model.ts"
 import { blink, Terminal, typedBy, typing, Wireframe } from "./terminal.ts"
 import { height, lengthOf, parts, width } from "./timeline.ts"

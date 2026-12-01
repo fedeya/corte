@@ -1,4 +1,5 @@
-import { Effect, type FileSystem, type Path, Schema, SchemaAST } from "effect"
+import { Effect, Schema, SchemaAST } from "effect"
+import type { FileSystem, Path } from "effect"
 import type { ChildProcessSpawner } from "effect/process"
 import * as Css from "./internal/color.ts"
 import { Gpu } from "./internal/gpu.ts"
@@ -295,8 +296,9 @@ export const shader = <
         Effect.mapError((cause) => failed(`An input's name: ${cause.message}`, cause)),
       )
       const layout = layoutOf(options.params.fields)
-      if (typeof layout === "string")
+      if (typeof layout === "string") {
         return yield* failed(`Its param "${layout}" isn't a number, a color, or a vector of two to four numbers`)
+      }
       const gpu = yield* Gpu
       const { draw } = yield* gpu
         .shader(name, `${options.wgsl}\n${prelude(layout.fields, inputs)}`, inputs.length)
@@ -306,10 +308,11 @@ export const shader = <
           Effect.mapError((cause) => failed(`Its params don't fit: ${cause.message}`, cause)),
         )
         const extra = [...frameInputs.keys()].find((key) => !inputs.includes(key))
-        if (extra !== undefined)
+        if (extra !== undefined) {
           return yield* failed(
             `It has no input named "${extra}"; ${inputs.length === 0 ? "it takes none" : `it takes ${inputs.join(", ")}`}`,
           )
+        }
         const pictures = yield* Effect.forEach(inputs, (key) => {
           const picture = frameInputs.get(key)
           return picture === undefined

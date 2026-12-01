@@ -16,6 +16,7 @@ const line = (family?: string) =>
       ),
     ]),
   )
+const load = (options: Assets.Options) => Effect.flip(Assets.load(options, { fps: 30, width: 320 }))
 
 it.effect("sets text in an extra font and rejects undeclared ones", () =>
   Effect.gen(function* () {
@@ -27,7 +28,7 @@ it.effect("sets text in an extra font and rejects undeclared ones", () =>
     expect(monospaced.inkColumns().at(-1) ?? 0).toBeGreaterThan((proportional.inkColumns().at(-1) ?? 0) + 60)
 
     const error = yield* Effect.flip(look(line("Comic Sans")))
-    expect(error).toMatchObject({ _tag: "MissingAsset", kind: "font", name: "Comic Sans" })
+    expect(error).toMatchObject({ _tag: "MissingAsset", kind: "font", key: "Comic Sans" })
     expect(error.message).toBe('Font "Comic Sans" is not declared in the composition assets')
   }).pipe(Effect.provide(BunServices.layer)),
 )
@@ -57,7 +58,6 @@ it.effect("names fonts by any key: the SVG names the face the file holds", () =>
 
 it.effect("needs a default among several fonts and checks image ids and formats", () =>
   Effect.gen(function* () {
-    const load = (options: Assets.Options) => Effect.flip(Assets.load(options, { fps: 30, width: 320 }))
     const several = yield* load({ fonts: { Inter: inter, [mono.family]: mono.path } })
     expect(several.message).toBe('Name the defaultFont among "Inter", "JetBrains Mono"')
     const unknown = yield* load({ fonts: { Inter: inter }, defaultFont: "Helvetica" })

@@ -1,4 +1,5 @@
-import { Animation, type Audio, Video } from "corte"
+import { Animation, Video } from "corte"
+import type { Audio } from "corte"
 import { height, width } from "./timeline.ts"
 
 // What every era shares: how a part of the film is drawn, old film stock, the year that opens

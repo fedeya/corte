@@ -25,6 +25,18 @@ const movie = (clips: ReadonlyArray<typeof Audio.Clip.Encoded>, duckMusic = fals
       { name: "only", durationInFrames: 40, render: () => Effect.succeed(Scene.frame(format, Scene.group([]))) },
     ],
   })
+const line = (startFrame: number, caption: string, script?: { readonly text: string; readonly language: string }) => ({
+  source: { kind: "wav" as const, bytes: stereo(tone(300, 0.3, 1)) },
+  role: "voice" as const,
+  startFrame,
+  caption,
+  ...(script === undefined ? {} : { script }),
+})
+const said = (gain: number) =>
+  movie([
+    { source: { kind: "wav", bytes: stereo(tone(220, gain, 4)) }, role: "music" },
+    Speech.say("The herd has noticed.", { startFrame: 5, model: "kokoro", voice: "bm_george" }),
+  ])
 
 it.effect("measures a mix as BS.1770 does: a 1 kHz sine at -20 dBFS in both channels is -20 LUFS", () =>
   Effect.gen(function* () {
@@ -83,8 +95,9 @@ const ears = Layer.succeed(
   Speech.Transcriber.of({
     transcribe: (sounds) =>
       Effect.sync(() => {
-        for (const sound of sounds)
+        for (const sound of sounds) {
           heardBy.push({ seconds: sound.samples.length / sound.sampleRate, language: sound.language })
+        }
         return ["The herd has noticed, five thousand.", "The hood has no taste.", "Todo bien vaca"]
       }),
   }),
@@ -92,17 +105,6 @@ const ears = Layer.succeed(
 
 it.effect("hands each line, from the finished mix, to whatever hears, and compares what it wrote down", () =>
   Effect.gen(function* () {
-    const line = (
-      startFrame: number,
-      caption: string,
-      script?: { readonly text: string; readonly language: string },
-    ) => ({
-      source: { kind: "wav" as const, bytes: stereo(tone(300, 0.3, 1)) },
-      role: "voice" as const,
-      startFrame,
-      caption,
-      ...(script === undefined ? {} : { script }),
-    })
     const prepared = yield* prepare(
       movie([
         line(0, "The herd has noticed."),
@@ -137,11 +139,6 @@ it.effect.skipIf(!ready)(
   "hears a line said by Kokoro over quiet music",
   () =>
     Effect.gen(function* () {
-      const said = (gain: number) =>
-        movie([
-          { source: { kind: "wav", bytes: stereo(tone(220, gain, 4)) }, role: "music" },
-          Speech.say("The herd has noticed.", { startFrame: 5, model: "kokoro", voice: "bm_george" }),
-        ])
       const transcriber = yield* Speech.Transcriber
       const quiet = yield* Movie.listen({
         prepared: yield* prepare(said(0.02), undefined),
@@ -149,6 +146,6 @@ it.effect.skipIf(!ready)(
       })
       expect(quiet.lines[0]?.understood).toBe(1)
       expect(quiet.lines[0]?.margin).toBeGreaterThan(10)
-    }).pipe(Effect.provide([Speech.layer(), Speech.transcriber()]), Effect.provide(BunServices.layer)),
+    }).pipe(Effect.provide([Speech.layer(), Speech.transcriber]), Effect.provide(BunServices.layer)),
   120_000,
 )

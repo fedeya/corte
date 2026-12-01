@@ -1,4 +1,5 @@
-import { type Audio, Sequence, Video, VideoUI } from "corte"
+import { Sequence, Video, VideoUI } from "corte"
+import type { Audio } from "corte"
 import { Effect } from "effect"
 import { score as cuboScore } from "../cubo/score.ts"
 import { World as CuboWorld } from "../cubo/model.ts"
@@ -6,8 +7,10 @@ import { World } from "./model.ts"
 import { reels } from "./program.ts"
 import { score } from "./score.ts"
 import { sounds } from "./sounds.ts"
-import { Arrive, Dusk, End, Finale, Inside, Nightfall, Out, type Part, Projector, Show } from "./shots.ts"
-import { fps, height, lengthOf, type PartName, parts, width } from "./timeline.ts"
+import { Arrive, Dusk, End, Finale, Inside, Nightfall, Out, Projector, Show } from "./shots.ts"
+import type { Part } from "./shots.ts"
+import { fps, height, lengthOf, parts, width } from "./timeline.ts"
+import type { PartName } from "./timeline.ts"
 
 // Pase: the premiere of Cubo at a drive-in, with foxes for an audience. In Spanish a "pase" is a
 // screening, and what you say to let someone in.

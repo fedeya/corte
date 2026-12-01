@@ -1,4 +1,6 @@
-import { Effect, FileSystem, Path, type Scope } from "effect"
+import { Effect, FileSystem, Path, Schema } from "effect"
+import type { Scope } from "effect"
+import type * as OnnxRuntime from "onnxruntime-node"
 import { mono16 } from "../internal/wav.ts"
 import * as Cache from "./cache.ts"
 import { SpeechError } from "./synthesizer.ts"
@@ -102,9 +104,12 @@ export const installed = (model: Download) =>
     return present.every(Boolean)
   })
 
-export type Ort = typeof import("onnxruntime-node")
+/** A tensor's data, when the model gives floats. */
+export const Float32Data = Schema.instanceOf(Float32Array)
+
+export type Ort = typeof OnnxRuntime
 export type Tensor = InstanceType<Ort["Tensor"]>
-export type Session = import("onnxruntime-node").InferenceSession
+export type Session = OnnxRuntime.InferenceSession
 
 // The runtime loads only when a line is said: a composition without speech never needs it.
 export const runtime = Effect.tryPromise({
@@ -124,7 +129,7 @@ export const run = (title: string, session: Session, feeds: Record<string, Tenso
   Effect.tryPromise({ try: () => session.run(feeds), catch: failed(`${title} failed to say a line`) }).pipe(
     Effect.flatMap((result) => {
       const data = result[output]?.data
-      return data instanceof Float32Array
+      return Schema.is(Float32Data)(data)
         ? Effect.succeed(data)
         : Effect.fail(new SpeechError({ message: `${title} returned no ${output}` }))
     }),

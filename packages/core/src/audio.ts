@@ -122,7 +122,7 @@ const describe = (cause: unknown) => (cause instanceof Error ? cause.message : S
 /** The timeline a declaration stands for. */
 export const resolve = (declaration: Declaration | undefined): Effect.Effect<TimelineInput | undefined, AudioError> =>
   declaration === undefined
-    ? Effect.succeed(undefined)
+    ? Effect.undefined
     : Effect.isEffect(declaration)
       ? declaration.pipe(
           Effect.mapError(
@@ -261,8 +261,9 @@ export const place = Effect.fn("Audio.place")(function* (
   const ids = new Map<string, number>()
   for (const [index, clip] of clips.entries()) {
     if (clip.id === undefined) continue
-    if (ids.has(clip.id) || declared[clip.id] !== undefined)
+    if (ids.has(clip.id) || declared[clip.id] !== undefined) {
       return yield* new AudioError({ message: `Two cues are named "${clip.id}"` })
+    }
     ids.set(clip.id, index)
   }
   const starts: Array<number | undefined> = clips.map((clip) =>
@@ -358,13 +359,18 @@ export const cues = Effect.fn("Audio.cues")(function* (
     }
     found[clip.id] = { start, end: start + frames }
   }
-  return found as Cues
+  return found
 })
 
 /** Something in a timeline that is likely a mistake, at the frame where it happens. */
 export interface Problem {
   readonly frame: number
   readonly message: string
+}
+
+const who = (clip: Clip) => {
+  const line = clip.caption ?? clip.id ?? (clip.source.kind === "speech" ? clip.source.text : "a voice")
+  return clip.speaker === undefined ? `"${line}"` : `${clip.speaker} ("${line}")`
 }
 
 /**
@@ -382,10 +388,6 @@ export const problems = Effect.fn("Audio.problems")(function* (timeline: Timelin
       return { clip, start, end: played === undefined ? undefined : start + played, heard }
     }),
   )
-  const who = (clip: Clip) => {
-    const line = clip.caption ?? clip.id ?? (clip.source.kind === "speech" ? clip.source.text : "a voice")
-    return clip.speaker === undefined ? `"${line}"` : `${clip.speaker} ("${line}")`
-  }
   const found: Array<Problem> = []
   for (const voice of voices) {
     const window = voice.clip.durationInFrames

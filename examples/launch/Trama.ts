@@ -1,8 +1,10 @@
 import { Animation, Video, VideoUI } from "corte"
-import { AssetId, type Filter } from "corte/Scene"
+import { AssetId } from "corte/Scene"
+import type { Filter } from "corte/Scene"
 import { inter } from "../hello-video/settings.ts"
 import { soundtrack } from "./trama-score.ts"
-import { fps, type Look, lookAt, start, video } from "./trama-timeline.ts"
+import { fps, lookAt, start, video } from "./trama-timeline.ts"
+import type { Look } from "./trama-timeline.ts"
 
 // Trama: the same scene, drawn in one look after another by layers. The scene is shapes and two
 // pictures; each look is a layer around it, and the captions, outside every layer, stay sharp.

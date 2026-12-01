@@ -57,11 +57,11 @@ export const plain = (text: string): ReadonlyArray<string> =>
   text
     .toLowerCase()
     .normalize("NFD")
-    .replace(/\p{M}/gu, "")
-    .replace(/(?<=\d)[,.](?=\d{3}\b)/g, "")
-    .replace(/\d+/g, (digits) => ` ${spelled(Number(digits))} `)
-    .replace(/[^\p{L}\p{N}'\s]+/gu, " ")
-    .replace(/'/g, "")
+    .replaceAll(/\p{M}/gu, "")
+    .replaceAll(/(?<=\d)[,.](?=\d{3}\b)/g, "")
+    .replaceAll(/\d+/g, (digits) => ` ${spelled(Number(digits))} `)
+    .replaceAll(/[^\p{L}\p{N}'\s]+/gu, " ")
+    .replaceAll("'", "")
     .split(/\s+/)
     .filter((word) => word !== "" && word !== "and")
 

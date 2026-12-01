@@ -1,4 +1,5 @@
-import { Animation, Space, type Video } from "corte"
+import { Animation, Space } from "corte"
+import type { Video } from "corte"
 import { mill } from "./act1.ts"
 import { FractalView } from "./fractal.ts"
 import { frameBox, PampaView, TripView, Vignette } from "./look.ts"
@@ -6,7 +7,8 @@ import { beatAt, pulse, shots } from "./score.ts"
 import { Skin } from "./skin.ts"
 import { Tele } from "./tele.ts"
 import { acidSky, Bit, Manada, Muuu } from "./trip.ts"
-import { air, type Entry, fenceAlong, groundAt, type Vec3, windmill } from "./world.ts"
+import { air, fenceAlong, groundAt, windmill } from "./world.ts"
+import type { Entry, Vec3 } from "./world.ts"
 
 // The peak. The windmill spins up until it's a turbine, the turbine says its name, and every look
 // of the trip comes back a beat at a time, until the turbine swallows all of it.
@@ -88,6 +90,8 @@ const peakWorld = (frame: number, camera: Space.Camera, blurOffset = 0): Space.W
     camera,
     [
       groundAt("#C86FD8"),
+      // A plain object, typed by a Schema: the rule takes it for a class instance.
+      // oxlint-disable-next-line typescript/no-misused-spread
       morph >= 1 ? { ...tower, things: tower.things.filter((_, index) => index !== 1) } : tower,
       ...fenceAlong(-22, -60, 60),
       ...turbineThings(f),
@@ -168,7 +172,8 @@ const Peak = (h: Video.H, frame: number) => {
 }
 
 /** Every other beat of the montage, a look from earlier in the trip, at its own wildest. */
-const flashes: ReadonlyArray<(h: Video.H, beat: number, age: number) => Video.Content> = [
+type Flash = (h: Video.H, beat: number, age: number) => Video.Content
+const flashes: readonly [Flash, ...Array<Flash>] = [
   (h, beat, age) => Manada(h, 300 + ((beat * 7) % 50) + age),
   (h, beat, age) => Bit(h, 120 + ((beat * 13) % 100) + age),
   (h, beat, age) => Muuu(h, 100 + ((beat * 11) % 120) + age),
@@ -184,7 +189,7 @@ export const Turbina = (h: Video.H, frame: number) => {
   const flash = frame >= montage.from && frame < montage.to && beat.index % 2 === 1
   const which = Math.floor(beat.index / 2) % flashes.length
   return h.group(
-    flash ? (flashes[which] ?? flashes[0]!)(h, beat.index, beat.age) : Peak(h, frame),
+    flash ? (flashes[which] ?? flashes[0])(h, beat.index, beat.age) : Peak(h, frame),
     Vignette(h, 0.5),
     h.rect
       .geometry(frameBox)

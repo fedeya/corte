@@ -1,4 +1,5 @@
-import { bar, fps, type PartName, startOf, total } from "./timeline.ts"
+import { bar, fps, startOf, total } from "./timeline.ts"
+import type { PartName } from "./timeline.ts"
 
 // Pase's own music, around the film's: a lounge for the drive-in at dusk, an electric piano,
 // a double bass and brushes, with Cubo's tune on a vibraphone when night falls; a chord held while
@@ -38,8 +39,8 @@ const add = (into: Bus, at: number, duration: number, pan: number, sample: Sampl
 const noise = (seed: number) => {
   let state = seed >>> 0
   return () => {
-    state = (Math.imul(state, 1664525) + 1013904223) >>> 0
-    return state / 0x80000000 - 1
+    state = (Math.imul(state, 1_664_525) + 1_013_904_223) >>> 0
+    return state / 0x80_00_00_00 - 1
   }
 }
 
@@ -112,8 +113,9 @@ const swarm =
       duration: held + 0.4,
       sample: (age) => {
         let raw = 0
-        for (let voice = 0; voice < voices; voice++)
+        for (let voice = 0; voice < voices; voice++) {
           raw += saw((phases[voice] ?? 0) + frequency * (spreads[voice] ?? 1) * age)
+        }
         low += (raw / voices - low) * cutoff
         return low * envelope(age, attack, held, 0.18) * velocity * gain
       },
@@ -274,13 +276,14 @@ const lounge = (master: Bus, room: Bus) => {
       const seed = b * 37
       brush(master, time(b, 1), seed, 0.9)
       brush(master, time(b, 3), seed + 1, 0.9)
-      for (let eighth = 0; eighth < 8; eighth++)
+      for (let eighth = 0; eighth < 8; eighth++) {
         hat(
           master,
           time(b, eighth / 2 + (eighth % 2 === 1 ? 0.08 : 0)),
           seed + 10 + eighth,
           eighth % 2 === 0 ? 0.35 : 0.2,
         )
+      }
     }
     if (b >= barOf("night")) {
       for (const [beat, note, beats] of melodyOf(b)) play(room, vibes, time(b, beat), note, beats, 0.9, 0.25)
@@ -308,7 +311,7 @@ const finale = (master: Bus, room: Bus) => {
       play(master, lead, time(b, beat), note, beats, 0.9)
       play(room, glockenspiel, time(b, beat), note + 12, beats, 0.5, -0.3)
     }
-    for (let eighth = 0; eighth < 8; eighth++)
+    for (let eighth = 0; eighth < 8; eighth++) {
       play(
         master,
         eighth % 2 === 0 ? sawBass : sub,
@@ -317,6 +320,7 @@ const finale = (master: Bus, room: Bus) => {
         0.45,
         0.9,
       )
+    }
     const seed = b * 101
     for (let beat = 0; beat < 4; beat++) kick(master, time(b, beat))
     for (let step = 0; step < 16; step++) hat(master, time(b, step * 0.25), seed + step, step % 2 === 0 ? 1 : 0.6)
@@ -389,13 +393,13 @@ export const score = (): Uint8Array => {
     master.right[index] = (master.right[index] ?? 0) * share
   }
   let peak = 0
-  for (let index = 0; index < length; index++)
+  for (let index = 0; index < length; index++) {
     peak = Math.max(peak, Math.abs(master.left[index] ?? 0), Math.abs(master.right[index] ?? 0))
+  }
   const scale = peak === 0 ? 0 : 0.92 / peak
   const bytes = new Uint8Array(44 + length * 4)
   const view = new DataView(bytes.buffer)
-  const text = (at: number, value: string) =>
-    [...value].forEach((char, index) => view.setUint8(at + index, char.charCodeAt(0)))
+  const text = (at: number, value: string) => bytes.set(new TextEncoder().encode(value), at)
   text(0, "RIFF")
   view.setUint32(4, 36 + length * 4, true)
   text(8, "WAVE")
@@ -410,8 +414,8 @@ export const score = (): Uint8Array => {
   text(36, "data")
   view.setUint32(40, length * 4, true)
   for (let index = 0; index < length; index++) {
-    view.setInt16(44 + index * 4, Math.round(Math.tanh((master.left[index] ?? 0) * scale * 1.15) * 32767), true)
-    view.setInt16(46 + index * 4, Math.round(Math.tanh((master.right[index] ?? 0) * scale * 1.15) * 32767), true)
+    view.setInt16(44 + index * 4, Math.round(Math.tanh((master.left[index] ?? 0) * scale * 1.15) * 32_767), true)
+    view.setInt16(46 + index * 4, Math.round(Math.tanh((master.right[index] ?? 0) * scale * 1.15) * 32_767), true)
   }
   return bytes
 }

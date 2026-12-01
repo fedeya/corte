@@ -1,4 +1,4 @@
-import { Effect, FileSystem, Path, Schema } from "effect"
+import { Effect, FileSystem, Path, Schema, Struct } from "effect"
 import * as English from "./english.ts"
 import * as Model from "./model.ts"
 import { SpeechError } from "./synthesizer.ts"
@@ -18,7 +18,7 @@ const files = {
   },
   tokenizer: {
     path: "tokenizer.json",
-    size: 3_497,
+    size: 3497,
     sha256: "77a02c8e164413299b4b4c403b14f8e0e1c1b727db4d46a09d6327b861060a34",
   },
 } as const
@@ -57,7 +57,7 @@ const voiceFiles = {
 
 /** Kokoro's English voices: `af_`/`am_` American women and men, `bf_`/`bm_` British. */
 export type Voice = keyof typeof voiceFiles
-export const voices = Object.keys(voiceFiles) as ReadonlyArray<Voice>
+export const voices: ReadonlyArray<Voice> = Struct.keys(voiceFiles)
 
 const Tokenizer = Schema.fromJsonString(
   Schema.Struct({ model: Schema.Struct({ vocab: Schema.Record(Schema.String, Schema.Int) }) }),
@@ -66,15 +66,15 @@ const Tokenizer = Schema.fromJsonString(
 // Kokoro's own touches on espeak-ng's reading, from kokoro-js.
 const retouch = (phonemes: string, accent: "en-us" | "en-gb") => {
   const touched = phonemes
-    .replace(/kəkˈoːɹoʊ/g, "kˈoʊkəɹoʊ")
-    .replace(/kəkˈɔːɹəʊ/g, "kˈəʊkəɹəʊ")
-    .replace(/ʲ/g, "j")
-    .replace(/r/g, "ɹ")
-    .replace(/x/g, "k")
-    .replace(/ɬ/g, "l")
-    .replace(/(?<=[a-zɹː])(?=hˈʌndɹɪd)/g, " ")
-    .replace(/ z(?=[;:,.!?¡¿—…"«»“” ]|$)/g, "z")
-  return (accent === "en-us" ? touched.replace(/(?<=nˈaɪn)ti(?!ː)/g, "di") : touched).trim()
+    .replaceAll("kəkˈoːɹoʊ", "kˈoʊkəɹoʊ")
+    .replaceAll("kəkˈɔːɹəʊ", "kˈəʊkəɹəʊ")
+    .replaceAll("ʲ", "j")
+    .replaceAll("r", "ɹ")
+    .replaceAll("x", "k")
+    .replaceAll("ɬ", "l")
+    .replaceAll(/(?<=[a-zɹː])(?=hˈʌndɹɪd)/g, " ")
+    .replaceAll(/ z(?=[;:,.!?¡¿—…"«»“” ]|$)/g, "z")
+  return (accent === "en-us" ? touched.replaceAll(/(?<=nˈaɪn)ti(?!ː)/g, "di") : touched).trim()
 }
 
 const sampleRate = 24_000

@@ -26,7 +26,7 @@ export const pcm16 = (channels: ReadonlyArray<Float32Array>, sampleRate: number)
   channels.forEach((samples, channel) => {
     for (let index = 0; index < samples.length; index++) {
       const value = Math.max(-1, Math.min(1, samples[index] ?? 0))
-      view.setInt16(44 + index * blockAlign + channel * 2, Math.round(value * 32767), true)
+      view.setInt16(44 + index * blockAlign + channel * 2, Math.round(value * 32_767), true)
     }
   })
   return bytes
@@ -62,8 +62,8 @@ export const read = (
     if (id === "data" && format !== undefined) {
       const { tag, count, sampleRate, bits } = format
       // 0xFFFE is WAVE_FORMAT_EXTENSIBLE, which FFmpeg writes for float; the bits tell which.
-      const float = (tag === 3 || tag === 0xfffe) && bits === 32
-      const pcm = (tag === 1 || tag === 0xfffe) && bits === 16
+      const float = (tag === 3 || tag === 0xff_fe) && bits === 32
+      const pcm = (tag === 1 || tag === 0xff_fe) && bits === 16
       if ((!float && !pcm) || count < 1) return undefined
       const width = bits / 8
       // Streamed WAVs leave the size at its maximum; the bytes on hand are the length.
@@ -73,8 +73,9 @@ export const read = (
         for (let channel = 0; channel < count; channel++) {
           const offset = at + 8 + (frame * count + channel) * width
           const target = channels[channel]
-          if (target !== undefined)
-            target[frame] = float ? view.getFloat32(offset, true) : view.getInt16(offset, true) / 32768
+          if (target !== undefined) {
+            target[frame] = float ? view.getFloat32(offset, true) : view.getInt16(offset, true) / 32_768
+          }
         }
       }
       return { sampleRate, channels }

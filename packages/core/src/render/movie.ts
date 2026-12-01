@@ -229,8 +229,9 @@ export const write = Effect.fn("Movie.write")(function* <E>({
                 new WrongFrameSize({ frame: index, bytes: bytes.byteLength, expected: frameBytes }),
               )
             }
-            if (index === durationInFrames)
+            if (index === durationInFrames) {
               return yield* encoderError(new WrongFrameCount({ received: index + 1, expected: durationInFrames }))
+            }
             yield* Ref.set(supplied, index + 1)
             return bytes
           }),
@@ -308,12 +309,14 @@ export const write = Effect.fn("Movie.write")(function* <E>({
       const stopped = yield* Ref.get(frameFailure)
       if (Option.isSome(stopped)) return yield* Effect.fail(stopped.value)
       const log = stderr.trim().split("\n").slice(-8).join("\n")
-      if (Exit.isFailure(status))
+      if (Exit.isFailure(status)) {
         return yield* encoderError(new FfmpegFailed({ log, cause: Cause.squash(status.cause) }))
+      }
       if (status.value !== 0) return yield* encoderError(new FfmpegFailed({ exitCode: status.value, log }))
       const received = yield* Ref.get(supplied)
-      if (received !== durationInFrames)
+      if (received !== durationInFrames) {
         return yield* encoderError(new WrongFrameCount({ received, expected: durationInFrames }))
+      }
       return timings(stderr)
     }, Effect.scoped),
   )
@@ -409,7 +412,7 @@ export const join = Effect.fn("Movie.join")(function* ({
       // The concat demuxer's own quoting: a quote inside a path closes, escapes and reopens.
       yield* fs.writeFileString(
         list,
-        parts.map((part) => `file '${path.resolve(part).replaceAll("'", "'\\''")}'\n`).join(""),
+        parts.map((part) => `file '${path.resolve(part).replaceAll("'", String.raw`'\''`)}'\n`).join(""),
       )
       const audio =
         sound === undefined
@@ -464,10 +467,11 @@ export const join = Effect.fn("Movie.join")(function* ({
         ],
         { concurrency: 2 },
       )
-      if (code !== 0)
+      if (code !== 0) {
         return yield* encoderError(
           new FfmpegFailed({ exitCode: code, log: stderr.trim().split("\n").slice(-8).join("\n") }),
         )
+      }
     }, Effect.scoped),
   )
 })
@@ -528,8 +532,9 @@ export const soundtrack = Effect.fn("Movie.soundtrack")(function* <E>({
       const code = yield* spawner
         .exitCode(command)
         .pipe(Effect.mapError((cause) => encoderError(new FfmpegUnavailable({ cause }))))
-      if (code !== 0)
+      if (code !== 0) {
         return yield* encoderError(new FfmpegFailed({ exitCode: code, log: "while mixing the soundtrack" }))
+      }
       return true
     }, Effect.scoped),
   )
@@ -649,6 +654,9 @@ export const platformLoudness = -14
 const decodeAudioClip = Schema.decodeUnknownEffect(Clips.Clip)
 const sampleRate = 48_000
 
+const who = (line: Heard) =>
+  `${line.speaker === undefined ? "" : `${line.speaker} `}("${line.text.split("\n")[0] ?? line.text}")`
+
 /**
  * Listens to a composition's mix, or a scene's, or a span's, as a movie of it would carry it.
  * Measures its loudness, and how far every voice line stands over the music and sounds under it,
@@ -724,8 +732,9 @@ export const listen = Effect.fn("Movie.listen")(function* <E>({
   const code = yield* spawner
     .exitCode(command)
     .pipe(Effect.mapError((cause) => encoderError(new FfmpegUnavailable({ cause }))))
-  if (code !== 0)
+  if (code !== 0) {
     return yield* encoderError(new FfmpegFailed({ exitCode: code, log: "while mixing the voices and the rest apart" }))
+  }
   const [mix, voice, under] = yield* Effect.forEach(stems, (stem) =>
     fs.readFile(files[stem]).pipe(
       Effect.flatMap((bytes) => {
@@ -815,8 +824,6 @@ export const listen = Effect.fn("Movie.listen")(function* <E>({
   })
   const loudness = Loudness.integrated(weighted.mix)
   const warnings: Array<Clips.Problem> = []
-  const who = (line: Heard) =>
-    `${line.speaker === undefined ? "" : `${line.speaker} `}("${line.text.split("\n")[0] ?? line.text}")`
   for (const line of lines) {
     if (line.margin < clearMargin) {
       warnings.push({

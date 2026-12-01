@@ -1,6 +1,7 @@
 import { Effect, FileSystem, Path, Schema } from "effect"
 import * as Model from "./model.ts"
-import { type Sound, SpeechError } from "./synthesizer.ts"
+import { SpeechError } from "./synthesizer.ts"
+import type { Sound } from "./synthesizer.ts"
 
 // Whisper small (OpenAI, MIT), as onnx-community exported it, quantized: a model that hears speech
 // in 99 languages and writes it down. corte listens to its own mixes with it, to tell whether the
@@ -147,15 +148,15 @@ export const resample = (samples: Float32Array, from: number): Float32Array => {
 
 // GPT-2's bytes as printable characters, which its byte-level BPE writes tokens in.
 const bytesOf = (() => {
-  const printable = [
+  const printable = new Set([
     ...Array.from({ length: 94 }, (_, index) => 33 + index),
     ...Array.from({ length: 12 }, (_, index) => 161 + index),
     ...Array.from({ length: 82 }, (_, index) => 174 + index),
-  ]
+  ])
   const map = new Map<string, number>()
   let extra = 0
   for (let byte = 0; byte < 256; byte++) {
-    if (printable.includes(byte)) map.set(String.fromCharCode(byte), byte)
+    if (printable.has(byte)) map.set(String.fromCharCode(byte), byte)
     else map.set(String.fromCharCode(256 + extra++), byte)
   }
   return map
@@ -175,6 +176,19 @@ const noTimestamps = 50_363
 const space = 220
 /** The longest line it writes, in tokens: enough for 30 seconds of speech. */
 const longest = 160
+
+const best = (scores: Float32Array, allowed: (token: number) => boolean) => {
+  let found = end
+  let highest = Number.NEGATIVE_INFINITY
+  for (let token = 0; token < scores.length; token++) {
+    const score = scores[token] ?? Number.NEGATIVE_INFINITY
+    if (score > highest && allowed(token)) {
+      highest = score
+      found = token
+    }
+  }
+  return found
+}
 
 /** Writes down each sound, with the model's files in `directory`. */
 export const hear = Effect.fnUntraced(function* (directory: string, sounds: ReadonlyArray<Sound>) {
@@ -218,25 +232,13 @@ export const hear = Effect.fnUntraced(function* (directory: string, sounds: Read
     }).pipe(
       Effect.flatMap((result) => {
         const data = result.logits?.data
-        if (!(data instanceof Float32Array))
+        if (!Schema.is(Model.Float32Data)(data)) {
           return Effect.fail(new SpeechError({ message: "Whisper returned no logits" }))
+        }
         const size = data.length / tokens.length
         return Effect.succeed(data.subarray(size * (tokens.length - 1)))
       }),
     )
-
-  const best = (scores: Float32Array, allowed: (token: number) => boolean) => {
-    let found = end
-    let highest = Number.NEGATIVE_INFINITY
-    for (let token = 0; token < scores.length; token++) {
-      const score = scores[token] ?? Number.NEGATIVE_INFINITY
-      if (score > highest && allowed(token)) {
-        highest = score
-        found = token
-      }
-    }
-    return found
-  }
 
   return yield* Effect.forEach(
     sounds,

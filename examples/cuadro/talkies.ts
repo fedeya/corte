@@ -1,12 +1,14 @@
-import { Animation, Scene, Space, type Video } from "corte"
-import { clamp01, cueOr, Film, full, lerp, type Part, Stamp, Vignette } from "./look.ts"
+import { Animation, Scene, Space } from "corte"
+import type { Video } from "corte"
+import { clamp01, cueOr, Film, full, lerp, Stamp, Vignette } from "./look.ts"
+import type { Part } from "./look.ts"
 import { Stage, Snow } from "./sources.ts"
 import { height, width } from "./timeline.ts"
 
 // Pictures learn to talk, dream in color, and come home: the microphone of 1927, the color of
 // 1939, and the Moon on the television of 1969.
 
-const asset = Scene.AssetId.make
+const asset = (id: string) => Scene.AssetId.make(id)
 const gold = "#E6C36A"
 
 // 1927 ------------------------------------------------------------------------------------------
@@ -394,11 +396,12 @@ const Broadcast = (h: Video.H, frame: number) => {
         .style({ fill: "#F4F8FF" }),
     )
   }
-  if (frame < 22)
+  if (frame < 22) {
     return h.pixels
       .source(Snow.with({ seed: frame, roll: frame / 12 }))
       .geometry({ x: 0, y: 0, width: w, height: hh })
       .style({ resolution: 0.35 })
+  }
   if (frame < 42) return Bars(h)
   const live = frame - 42
   const camera: Space.Camera = {

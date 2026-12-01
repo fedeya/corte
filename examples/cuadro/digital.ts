@@ -1,12 +1,14 @@
-import { Animation, Scene, Space, Video } from "corte"
-import { clamp01, cueOr, full, lerp, type Part, Stamp, Vignette } from "./look.ts"
+import type { Video } from "corte"
+import { Animation, Scene, Space } from "corte"
+import { clamp01, cueOr, full, lerp, Stamp, Vignette } from "./look.ts"
+import type { Part } from "./look.ts"
 import { Stage, Tunnel } from "./sources.ts"
 import { beat, height, width } from "./timeline.ts"
 
 // Computers learn to draw: one bit, then four greens, then the demoscene's tunnels, then whole
 // worlds of triangles.
 
-const asset = Scene.AssetId.make
+const asset = (id: string) => Scene.AssetId.make(id)
 
 /** The horse of 1878 again, as a sprite: its paper burned to white, its silhouette to black. */
 const Sprite = (h: Video.H, frame: number, box: { x: number; y: number; width: number; height: number }) =>
@@ -164,7 +166,7 @@ export const PixelEra: Part = (h, now, ctx) => {
     Stamp(h, frame, ctx, {
       text: "1984",
       family: "Pixel",
-      fill: mac ? "#FFFFFF" : (palette[palette.length - 1] ?? "#FFFFFF"),
+      fill: mac ? "#FFFFFF" : (palette.at(-1) ?? "#FFFFFF"),
       size: 170,
       small: 44,
       stroke: { color: "#000000", width: 18 },
@@ -232,7 +234,7 @@ const chrome: Scene.Fill = {
 
 export const Demo: Part = (h, { frame }, ctx) => {
   const tunnel = frame >= 90
-  const logo = [..."CUADRO"]
+  const logo = Animation.graphemes("CUADRO")
   const spacing = 190
   const scroll = lerp(1.05, -1.9, frame / 180)
   return h.group(

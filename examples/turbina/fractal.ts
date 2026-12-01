@@ -1,4 +1,5 @@
-import { Animation, type Video } from "corte"
+import { Animation } from "corte"
+import type { Video } from "corte"
 import { frameBox, Vignette } from "./look.ts"
 import { beatAt, pulse, shots } from "./score.ts"
 import { Fractal } from "./shaders.ts"
@@ -6,7 +7,7 @@ import { Fractal } from "./shaders.ts"
 // Inside her own spots: the Mandelbrot set, from all of it down into the seahorse valley, a
 // million times closer in eight seconds, its bands turning with the beat.
 
-const target = { x: -0.743643887037158704752191506114774, y: 0.131825904205311970493132056385139 }
+const target = { x: -0.7436438870371587, y: 0.13182590420531198 }
 const start = { x: -0.62, y: 0, height: 2.7 }
 const end = 2.7e-6
 

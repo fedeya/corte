@@ -38,13 +38,14 @@ const tiles = texture(64, 64, (x, y) => {
   return grout ? hex("#B9AED6") : hex(dark ? "#E4DAF7" : "#FBF6EC")
 })
 
+const smooth = (t: number) => t * t * (3 - 2 * t)
+
 /** Smooth noise across a plane, from 0 to 1, that repeats every `period` cells. */
 const noise2 = (seed: number, x: number, y: number, period: number) => {
   const [cx, cy] = [Math.floor(x), Math.floor(y)]
   const [tx, ty] = [x - cx, y - cy]
   const at = (i: number, j: number) =>
     Animation.random(seed, ((i % period) + period) % period, ((j % period) + period) % period)
-  const smooth = (t: number) => t * t * (3 - 2 * t)
   const top = at(cx, cy) + (at(cx + 1, cy) - at(cx, cy)) * smooth(tx)
   const bottom = at(cx, cy + 1) + (at(cx + 1, cy + 1) - at(cx, cy + 1)) * smooth(tx)
   return top + (bottom - top) * smooth(ty)
@@ -89,16 +90,21 @@ const portraitRows = [
   "WFFFFFFFFFFFFFFFFFFFFFFW",
   "WWWWWWWWWWWWWWWWWWWWWWWW",
 ]
-const portraitColors: Readonly<Record<string, string>> = {
-  W: "#5A3E22",
-  F: "#A97B45",
-  p: "#FFF4DC",
-  K: "#2A2A2E",
-  T: "#E2E2E2",
-  L: "#A8A8A8",
-  R: "#77777C",
-}
-const portrait = texture(24, 24, (x, y) => hex(portraitColors[portraitRows[y]?.[x] ?? "p"] ?? "#FFF4DC"), "pixelated")
+const portraitColors = new Map<string, string>([
+  ["W", "#5A3E22"],
+  ["F", "#A97B45"],
+  ["p", "#FFF4DC"],
+  ["K", "#2A2A2E"],
+  ["T", "#E2E2E2"],
+  ["L", "#A8A8A8"],
+  ["R", "#77777C"],
+])
+const portrait = texture(
+  24,
+  24,
+  (x, y) => hex(portraitColors.get(portraitRows[y]?.[x] ?? "p") ?? "#FFF4DC"),
+  "pixelated",
+)
 
 const rounded = (radius: number) => Space.box({ radius, segments: 3 })
 

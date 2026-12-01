@@ -29,8 +29,8 @@ type Play = (age: number, noise: () => number) => number
 const synthesize = (seconds: number, play: Play, seed = 1): Uint8Array => {
   let state = seed >>> 0
   const noise = () => {
-    state = (Math.imul(state, 1664525) + 1013904223) >>> 0
-    return state / 0x80000000 - 1
+    state = (Math.imul(state, 1_664_525) + 1_013_904_223) >>> 0
+    return state / 0x80_00_00_00 - 1
   }
   const samples = new Float32Array(Math.round(seconds * sampleRate))
   for (let index = 0; index < samples.length; index++) samples[index] = Math.tanh(play(index / sampleRate, noise))
@@ -162,16 +162,13 @@ export const chop = (options: Options = {}): Clip =>
     options,
   )
 
+const bell = (late: number) =>
+  late <= 0 ? 0 : (sine(2093 * late) + 0.7 * sine(2637 * late) + 0.5 * sine(3136 * late)) * 0.13 * Math.exp(-5 * late)
+
 /** A cash register: the drawer's clunk, and its bell, twice. */
 export const kaching = (options: Options = {}): Clip =>
   clip(
-    synthesize(1, (age, noise) => {
-      const bell = (late: number) =>
-        late <= 0
-          ? 0
-          : (sine(2093 * late) + 0.7 * sine(2637 * late) + 0.5 * sine(3136 * late)) * 0.13 * Math.exp(-5 * late)
-      return noise() * 0.4 * Math.exp(-80 * age) + bell(age - 0.02) + bell(age - 0.14)
-    }),
+    synthesize(1, (age, noise) => noise() * 0.4 * Math.exp(-80 * age) + bell(age - 0.02) + bell(age - 0.14)),
     options,
   )
 

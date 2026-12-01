@@ -1,5 +1,6 @@
-import { Sound } from "corte"
-import { type PartName, startOf } from "./timeline.ts"
+import { Animation, Sound } from "corte"
+import { startOf } from "./timeline.ts"
+import type { PartName } from "./timeline.ts"
 
 // What everything sounds like besides the score: keys typed and Enter struck, bubbles that open
 // and swallow the frame, parts that pop on, a dash, a power cut, a tear, confetti.
@@ -10,7 +11,7 @@ const at = (part: PartName, frame: number) => startOf(part) + Math.round(frame)
 
 /** A key for each character typed from `start` at `rate` characters a frame, and Enter after. */
 const typed = (part: PartName, text: string, start: number, rate: number, enter?: number): ReadonlyArray<Clip> => [
-  ...[...text].map((_, index) =>
+  ...Animation.graphemes(text).map((_, index) =>
     Sound.click({ startFrame: at(part, start + (index + 1) / rate), gain: 0.35 + ((index * 7) % 5) * 0.05 }),
   ),
   ...(enter === undefined ? [] : [Sound.clack({ startFrame: at(part, enter), gain: 0.7 })]),

@@ -184,5 +184,5 @@ A line misheard over a buried mix needs the music down or the voice up; a line m
 { source: { kind: "file", path: corten }, role: "voice", caption: "Cut!", script: { text: "¡Corten!", language: "es" } }
 ```
 
-`Movie.listen` does the same from a program, and takes any `transcribe` function: `Speech.Transcriber`'s, from `Speech.transcriber()`, or your own. It returns the loudness, each line with its margin and what was heard, and the warnings.
+`Movie.listen` does the same from a program, and takes any `transcribe` function: `Speech.Transcriber`'s, from `Speech.transcriber`, or your own. It returns the loudness, each line with its margin and what was heard, and the warnings.
 

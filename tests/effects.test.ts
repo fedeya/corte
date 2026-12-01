@@ -10,6 +10,21 @@ const viewport = { width: 200, height: 120 }
 const frame = (...nodes: ReadonlyArray<Scene.Node>) =>
   Scene.frame(viewport, Scene.group([Scene.rect({ x: 0, y: 0, width: 200, height: 120, fill: "#000000" }), ...nodes]))
 const white = "#FFFFFF"
+const near = (actual: ReadonlyArray<number>, expected: ReadonlyArray<number>) =>
+  expected.forEach((value, channel) => expect(Math.abs((actual[channel] ?? 0) - value)).toBeLessThanOrEqual(3))
+const label = (opacity: number) =>
+  frame(
+    Scene.text(
+      { x: 20, y: 70, fontSize: 30, fill: white, opacity, box: { fill: "#FF0000", padding: { x: 12, y: 12 } } },
+      "Hi",
+    ),
+    {
+      kind: "text",
+      text: "Yo",
+      paint: { x: 120, y: 70, fontSize: 30, fill: white, opacity },
+      runs: [{ text: "Yo", box: { fill: "#00FF00", padding: { x: 10, y: 6 } } }],
+    },
+  )
 
 // Every effect, drawn the same way by both backends.
 const effects = frame(
@@ -100,8 +115,6 @@ it.effect("adjusts saturation, brightness, contrast and hue", () =>
     expect(svg).toContain('<feColorMatrix type="saturate" values="0"/>')
     expect(svg).toContain('<feColorMatrix type="hueRotate" values="120"/>')
     expect(svg).toContain("<feComponentTransfer>")
-    const near = (actual: ReadonlyArray<number>, expected: ReadonlyArray<number>) =>
-      expected.forEach((value, channel) => expect(Math.abs((actual[channel] ?? 0) - value)).toBeLessThanOrEqual(3))
     // Red without its color is the gray of its luminance; white at half brightness, middle gray.
     near(at(25, 25), [54, 54, 54])
     near(at(75, 25), [128, 128, 128])
@@ -118,19 +131,6 @@ it.effect("adjusts saturation, brightness, contrast and hue", () =>
 it.effect("fades a label's box and badges along with its text", () =>
   Effect.gen(function* () {
     const { look } = yield* resvg()
-    const label = (opacity: number) =>
-      frame(
-        Scene.text(
-          { x: 20, y: 70, fontSize: 30, fill: white, opacity, box: { fill: "#FF0000", padding: { x: 12, y: 12 } } },
-          "Hi",
-        ),
-        {
-          kind: "text",
-          text: "Yo",
-          paint: { x: 120, y: 70, fontSize: 30, fill: white, opacity },
-          runs: [{ text: "Yo", box: { fill: "#00FF00", padding: { x: 10, y: 6 } } }],
-        },
-      )
     const hidden = yield* look(label(0))
     expect(hidden.at(12, 70)).toEqual([0, 0, 0])
     expect(hidden.at(140, 50)).toEqual([0, 0, 0])

@@ -31,8 +31,8 @@ const walk = [
 // Seeded noise for the brushes, restarted for each render so every render sounds the same.
 let seed = 0
 const noise = () => {
-  seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0
-  return seed / 0x80000000 - 1
+  seed = (Math.imul(seed, 1_664_525) + 1_013_904_223) >>> 0
+  return seed / 0x80_00_00_00 - 1
 }
 
 const stops = beats.tableSplit / fps

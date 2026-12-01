@@ -131,18 +131,18 @@ it.effect("takes geometry and style as the Scene schemas check them", () =>
     expectTypeOf<Scene.RectGeometry & Scene.ShapeStyle>().toExtend<Scene.RectPaint>()
     expectTypeOf<Scene.PathGeometry & Scene.PathStyle>().toExtend<Scene.PathPaint>()
     expectTypeOf<{ x: number; y: number; height: number }>().not.toExtend<Scene.RectGeometry>()
+    // A rect holds no children.
+    expectTypeOf(h.rect.geometry(box)).not.toHaveProperty("children")
 
     const rejected = [
       // @ts-expect-error a fill is style, not geometry
       () => h.rect.geometry({ ...box, fill: "#FFFFFF" }),
-      // @ts-expect-error a rect holds no children
-      () => h.rect.geometry(box).children(h.rect.geometry(box)),
       // @ts-expect-error a rect has to have its geometry to be drawn
       () => h.group(h.rect.style({ fill: "#FFFFFF" })),
       // @ts-expect-error text goes inside a label, not in a group
       () => h.group("bare"),
     ]
-    expect(rejected).toHaveLength(4)
+    expect(rejected).toHaveLength(3)
   }),
 )
 
@@ -193,7 +193,7 @@ it.effect("rejects text in a group when the view runs, as when it compiles", () 
   Effect.gen(function* () {
     // What it draws needs nothing, so its requirements are spelled out: the bare text below has none
     // to infer them from.
-    const Bare = Video.view<"Bare", {}, {}, never>({
+    const Bare = Video.view<"Bare", Record<never, never>, Record<never, never>, never>({
       name: "Bare",
       props: Schema.Struct({}),
       // @ts-expect-error text goes inside a label
@@ -261,8 +261,9 @@ it.effect("writes shape paint to the export SVG and to the browser preview", () 
         'stroke-miterlimit="2"',
         'stroke-dasharray="10 10"',
         'stroke-dashoffset="2"',
-      ])
+      ]) {
         expect(output).toContain(attribute)
+      }
     }
   }).pipe(Effect.provide(BunServices.layer)),
 )

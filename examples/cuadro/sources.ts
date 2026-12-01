@@ -6,8 +6,8 @@ import { Schema } from "effect"
 
 /** A whole number from a pixel and a seed, well mixed: the same pixel, the same snow. */
 const mix = (x: number, y: number, seed: number): number => {
-  let value = Math.imul(x, 374761393) + Math.imul(y, 668265263) + Math.imul(seed, 1442695041)
-  value = Math.imul(value ^ (value >>> 13), 1274126177)
+  let value = Math.imul(x, 374_761_393) + Math.imul(y, 668_265_263) + Math.imul(seed, 1_442_695_041)
+  value = Math.imul(value ^ (value >>> 13), 1_274_126_177)
   return (value ^ (value >>> 16)) >>> 0
 }
 

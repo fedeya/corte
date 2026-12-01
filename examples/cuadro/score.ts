@@ -1,4 +1,5 @@
-import { bar, type Era, fps, startOf, total } from "./timeline.ts"
+import { bar, fps, startOf, total } from "./timeline.ts"
+import type { Era } from "./timeline.ts"
 
 // The score, synthesized in TypeScript: one tune, played by each era's instruments. Silent-film
 // piano, a funeral march for the hearse, a clarinet off a record, strings and a harp for color,
@@ -40,8 +41,8 @@ const add = (into: Bus, at: number, duration: number, pan: number, sample: Sampl
 const noise = (seed: number) => {
   let state = seed >>> 0
   return () => {
-    state = (Math.imul(state, 1664525) + 1013904223) >>> 0
-    return state / 0x80000000 - 1
+    state = (Math.imul(state, 1_664_525) + 1_013_904_223) >>> 0
+    return state / 0x80_00_00_00 - 1
   }
 }
 
@@ -308,7 +309,7 @@ const crash = (velocity = 1): Note => {
 }
 
 const chipNoise = (long: boolean, velocity = 1): Note => {
-  let register = 0x7fff
+  let register = 0x7f_ff
   return {
     duration: long ? 0.16 : 0.04,
     sample: (age) => {
@@ -407,8 +408,9 @@ const stride = (into: Bus, instrument: Instrument, fromBar: number, bars: number
     const at = (fromBar + index) * 4
     play(into, instrument, at, root, 0.9, velocity * 1.1, -0.2)
     play(into, instrument, at + 2, root + 7, 0.9, velocity, -0.2)
-    for (const offset of [1, 3])
+    for (const offset of [1, 3]) {
       for (const note of notes) play(into, instrument, at + offset, note, 0.6, velocity * 0.55, 0.15)
+    }
   }
 }
 
@@ -479,8 +481,9 @@ const jamTape = (into: Bus, at: number, until: number) => {
   const end = Math.round(until * rate)
   for (const side of [into.left, into.right]) {
     const source = side.slice(start - chunk, start + slow)
-    for (let index = 0; index < stutter; index++)
+    for (let index = 0; index < stutter; index++) {
       side[start + index] = (source[index % chunk] ?? 0) * (1 - (index / stutter) * 0.5)
+    }
     let position = chunk
     for (let index = 0; index < slow; index++) {
       const speed = 1 - index / slow
@@ -565,12 +568,12 @@ const color = (master: Bus, room: Bus) => {
   // Gray, before the color: one soft chord.
   for (const note of [57, 60, 64]) play(band, piano(0), at, note, bloom - at, 0.5)
   // A harp, up the A major scale, and the strings bloom.
-  ;[57, 59, 61, 62, 64, 66, 68, 69, 71, 73, 74, 76, 78, 80, 81, 85].forEach((note, index) =>
-    play(band, pluck(index), bloom - 0.7 + index * 0.1, note, 1, 0.8, -0.5 + index / 16),
-  )
+  const harp = [57, 59, 61, 62, 64, 66, 68, 69, 71, 73, 74, 76, 78, 80, 81, 85]
+  harp.forEach((note, index) => play(band, pluck(index), bloom - 0.7 + index * 0.1, note, 1, 0.8, -0.5 + index / 16))
   const end = at + 12
-  for (const note of [45, 57, 61, 64, 69, 73])
+  for (const note of [45, 57, 61, 64, 69, 73]) {
     play(band, strings, bloom, note, at + 8 - bloom, 1, note % 2 === 0 ? -0.3 : 0.3)
+  }
   for (const note of [50, 62, 66, 69, 74]) play(band, strings, at + 8, note, 2, 1, 0)
   for (const note of [52, 64, 68, 71, 76]) play(band, strings, at + 10, note, end - at - 10, 1, 0)
   for (let index = 0; index < 14; index++) {
@@ -654,8 +657,9 @@ const nineties = (master: Bus, room: Bus) => {
   for (let index = 0; index < 4; index++) {
     const [root, notes] = chordAt(index)
     const time = at + index * 4
-    for (const offset of [0, 1.5, 3])
+    for (const offset of [0, 1.5, 3]) {
       for (const note of notes) play(studio, electricPiano, time + offset, note, 1, 0.7, 0.2)
+    }
     play(studio, sub, time, root, 1.5, 1)
     play(studio, sub, time + 2.5, root, 1.5, 0.9)
     for (const [offset, drum] of [
@@ -687,12 +691,13 @@ const today = (master: Bus, room: Bus) => {
   for (let step = 0; step < 8; step++) hit(club, at + 8 + step / 4, snare(0.25 + step / 16, step), 0)
   for (let step = 0; step < 16; step++) hit(club, at + 10 + step / 8, snare(0.6 + step / 40, step + 20), 0)
   // The four stabs, under the four words.
-  ;[
+  const stabs = [
     [57, 60, 64, 69],
     [53, 57, 60, 65],
     [55, 59, 62, 67],
     [57, 61, 64, 69],
-  ].forEach((notes, index) => {
+  ]
+  stabs.forEach((notes, index) => {
     for (const note of notes) play(club, supersaw, at + 12 + index, note, 0.6, 1.3, 0)
     play(club, sub, at + 12 + index, (notes[0] ?? 57) - 24, 0.6, 1)
     hit(club, at + 12 + index, kick(1))
@@ -750,13 +755,13 @@ export const score = (): Uint8Array => {
   drop(master, room)
   reverb(room, master, 1)
   let peak = 0
-  for (let index = 0; index < length; index++)
+  for (let index = 0; index < length; index++) {
     peak = Math.max(peak, Math.abs(master.left[index] ?? 0), Math.abs(master.right[index] ?? 0))
+  }
   const scale = peak === 0 ? 0 : 0.9 / peak
   const bytes = new Uint8Array(44 + length * 4)
   const view = new DataView(bytes.buffer)
-  const text = (at: number, value: string) =>
-    [...value].forEach((char, index) => view.setUint8(at + index, char.charCodeAt(0)))
+  const text = (at: number, value: string) => bytes.set(new TextEncoder().encode(value), at)
   text(0, "RIFF")
   view.setUint32(4, 36 + length * 4, true)
   text(8, "WAVE")
@@ -773,8 +778,8 @@ export const score = (): Uint8Array => {
   for (let index = 0; index < length; index++) {
     const left = Math.tanh((master.left[index] ?? 0) * scale * 1.1)
     const right = Math.tanh((master.right[index] ?? 0) * scale * 1.1)
-    view.setInt16(44 + index * 4, Math.round(left * 32767), true)
-    view.setInt16(46 + index * 4, Math.round(right * 32767), true)
+    view.setInt16(44 + index * 4, Math.round(left * 32_767), true)
+    view.setInt16(46 + index * 4, Math.round(right * 32_767), true)
   }
   return bytes
 }

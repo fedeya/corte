@@ -1,4 +1,5 @@
-import { Space, type Video } from "corte"
+import { Animation, Space } from "corte"
+import type { Video } from "corte"
 import { circle, clamp01, cursorOn } from "./look.ts"
 import { coral, cream, lime } from "./model.ts"
 import { height, width } from "./timeline.ts"
@@ -151,13 +152,12 @@ export const Wireframe = (
   const size = options.size ?? 1
   const at = corners.map(([x, y, z]) => Space.project(camera, box, [x * size, y * size, z * size]))
   const d = edges
-    .map(([a, b]) => {
+    .flatMap(([a, b]) => {
       const [p, q] = [at[a], at[b]]
       return p === undefined || q === undefined
-        ? ""
-        : `M ${p.x.toFixed(1)} ${p.y.toFixed(1)} L ${q.x.toFixed(1)} ${q.y.toFixed(1)}`
+        ? []
+        : [`M ${p.x.toFixed(1)} ${p.y.toFixed(1)} L ${q.x.toFixed(1)} ${q.y.toFixed(1)}`]
     })
-    .filter((part) => part !== "")
     .join(" ")
   const color = options.color ?? cream
   const lines = h.path
@@ -175,10 +175,11 @@ export const Wireframe = (
 
 /** How far into typing `text` at `rate` characters a frame we are, from `start`. */
 export const typing = (text: string, frame: number, start: number, rate = 0.6) =>
-  [...text].slice(0, Math.max(0, Math.floor((frame - start) * rate))).join("")
+  Animation.typewriter(text, frame, { start, perFrame: rate })
 
 /** The frame typing `text` from `start` ends at. */
-export const typedBy = (text: string, start: number, rate = 0.6) => start + Math.ceil([...text].length / rate)
+export const typedBy = (text: string, start: number, rate = 0.6) =>
+  start + Math.ceil(Animation.graphemes(text).length / rate)
 
 export const blink = (frame: number, typingUntil: number) => frame < typingUntil || cursorOn(frame)
 

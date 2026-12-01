@@ -4,6 +4,7 @@ import { Effect, FileSystem, Path } from "effect"
 import { assets } from "../examples/hello-video/settings.ts"
 import { stereoPcm16 } from "../examples/launch/wav.ts"
 import { Captions, Scene, Sequence } from "corte"
+import type { Audio } from "corte"
 import { resvg } from "./support.ts"
 import { FrameIndex, prepare } from "corte/Composition"
 
@@ -21,14 +22,8 @@ it.effect("reads how long WAV and FLAC audio lasts from its header", () =>
 
     // A header cut off inside its fmt chunk says nothing about the length: a typed error, not a crash.
     const truncated = new Uint8Array(28)
-    truncated.set(
-      [..."RIFF"].map((c) => c.charCodeAt(0)),
-      0,
-    )
-    truncated.set(
-      [..."WAVEfmt "].map((c) => c.charCodeAt(0)),
-      8,
-    )
+    truncated.set(new TextEncoder().encode("RIFF"), 0)
+    truncated.set(new TextEncoder().encode("WAVEfmt "), 8)
     expect(Captions.audioSeconds(truncated)).toBeUndefined()
     const error = yield* Effect.flip(
       Captions.cues({
@@ -81,7 +76,7 @@ const solid = (
   fill: string,
   options: Partial<{
     readonly transition: typeof Sequence.Transition.Encoded
-    readonly clips: ReadonlyArray<typeof import("corte/Audio").Clip.Encoded>
+    readonly clips: ReadonlyArray<typeof Audio.Clip.Encoded>
   }> = {},
 ) => ({
   name,
@@ -91,6 +86,13 @@ const solid = (
   render: () =>
     Effect.succeed(Scene.frame(format, Scene.group([Scene.rect({ x: 0, y: 0, width: 40, height: 20, fill })]))),
 })
+
+const make = (kind: "iris" | "slice" | "zoom") =>
+  Sequence.make({
+    format,
+    assets,
+    scenes: [solid("red", 10, "#FF0000"), solid("blue", 10, "#0000FF", { transition: { kind, durationInFrames: 4 } })],
+  })
 
 it.effect("burns captions in once over the sequence, transitions included, and exports the same cues", () =>
   Effect.gen(function* () {
@@ -209,15 +211,6 @@ it("names the speaker in WebVTT voice tags and before SubRip lines", () => {
 
 it.effect("opens an iris, slices the last shot in two, and zooms in", () =>
   Effect.gen(function* () {
-    const make = (kind: "iris" | "slice" | "zoom") =>
-      Sequence.make({
-        format,
-        assets,
-        scenes: [
-          solid("red", 10, "#FF0000"),
-          solid("blue", 10, "#0000FF", { transition: { kind, durationInFrames: 4 } }),
-        ],
-      })
     const { look } = yield* resvg(assets)
     const middle = Effect.fnUntraced(function* (kind: "iris" | "slice" | "zoom") {
       return yield* look(yield* (yield* prepare(make(kind), undefined)).sceneAt(FrameIndex.make(8)))

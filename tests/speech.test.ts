@@ -238,6 +238,7 @@ const voiced = (wav: Uint8Array | undefined) => {
   }
   return loud === 0 ? 0 : pitched / loud
 }
+const seconds = (wav: Uint8Array | undefined) => (wav === undefined ? 0 : (Captions.audioSeconds(wav) ?? 0))
 
 const lines: ReadonlyArray<readonly [Speech.Model, Speech.Line, Speech.Line]> = [
   ["supertonic-3", { text: "Hello." }, { text: "¡Corten!", language: "es", voice: "M1" }],
@@ -261,7 +262,6 @@ for (const [name, first, second] of lines) {
         const synthesizer = yield* Speech.Synthesizer.pipe(Effect.provide(Speech.layer()))
         const [one, two] = yield* synthesizer.speak([first, second])
         const [again] = yield* synthesizer.speak([first])
-        const seconds = (wav: Uint8Array | undefined) => (wav === undefined ? 0 : (Captions.audioSeconds(wav) ?? 0))
         // Speech has unvoiced sounds and pauses; a voice pitched all the way through is a drone.
         expect(voiced(two)).toBeLessThan(0.95)
         expect(seconds(one)).toBeGreaterThan(0.3)

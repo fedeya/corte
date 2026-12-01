@@ -1,4 +1,5 @@
-import { Animation, type Video } from "corte"
+import { Animation } from "corte"
+import type { Video } from "corte"
 import { cream, ink } from "./look.ts"
 
 // Type for the documentary: a lower third that names what's on screen, as nature films do.
@@ -46,6 +47,8 @@ export const LowerThird = (
     )
 }
 
+const pad = (value: number) => String(value).padStart(2, "0")
+
 /** A clock in the corner, as wildlife cameras stamp their footage. */
 export const Stamp = (
   h: Video.H,
@@ -54,7 +57,6 @@ export const Stamp = (
   opacity = 0.75,
 ) => {
   const seconds = start.hour * 3600 + start.minute * 60 + start.second + Math.floor(frame / 30)
-  const pad = (value: number) => String(value).padStart(2, "0")
   const text = `${pad(Math.floor(seconds / 3600) % 24)}:${pad(Math.floor(seconds / 60) % 60)}:${pad(seconds % 60)}`
   return h.group
     .opacity(opacity)

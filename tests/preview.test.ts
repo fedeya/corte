@@ -33,11 +33,8 @@ it.live("serves the page, the timeline, frames drawn by the export's rasterizer,
     expect(page.headers.get("content-type")).toContain("text/html")
     expect(yield* Effect.promise(() => page.text())).toContain("corte preview")
 
-    const timeline = yield* Effect.promise(() =>
-      get("/timeline")
-        .pipe(Effect.runPromise)
-        .then((response) => response.json()),
-    )
+    const response = yield* get("/timeline")
+    const timeline = yield* Effect.promise(() => response.json())
     expect(timeline).toMatchObject({
       file: "Dot.ts",
       backend: "resvg",

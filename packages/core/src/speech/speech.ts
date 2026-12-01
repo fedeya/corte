@@ -6,7 +6,8 @@ import * as Kitten from "./kitten.ts"
 import * as Kokoro from "./kokoro.ts"
 import * as Models from "./model.ts"
 import * as Supertonic from "./supertonic.ts"
-import { type Line, SpeechError, Synthesizer, Transcriber } from "./synthesizer.ts"
+import { SpeechError, Synthesizer, Transcriber } from "./synthesizer.ts"
+import type { Line } from "./synthesizer.ts"
 import * as Whisper from "./whisper.ts"
 
 export { Line, type Sound, SpeechError, Synthesizer, Transcriber } from "./synthesizer.ts"
@@ -15,10 +16,8 @@ export { Line, type Sound, SpeechError, Synthesizer, Transcriber } from "./synth
 export const Model = Schema.Literals(["supertonic-3", "kokoro", "kitten-nano"])
 export type Model = typeof Model.Type
 
-const registry: { readonly [M in Model]: Models.Model } = {
-  "supertonic-3": Supertonic.model,
-  kokoro: Kokoro.model,
-  "kitten-nano": Kitten.model,
+const registry = { "supertonic-3": Supertonic.model, kokoro: Kokoro.model, "kitten-nano": Kitten.model } satisfies {
+  readonly [M in Model]: Models.Model
 }
 
 /** What each model's lines can ask for. */
@@ -80,12 +79,14 @@ const failed = (message: string) => new SpeechError({ message })
 const settle = (line: Line, fallback: Model) => {
   const name = line.model ?? fallback
   const model = Option.getOrUndefined(Schema.decodeUnknownOption(Model)(name))
-  if (model === undefined)
+  if (model === undefined) {
     return Effect.fail(failed(`There is no speech model "${name}": use ${Model.literals.join(", ")}`))
+  }
   const engine = registry[model]
   const voice = line.voice ?? engine.voice
-  if (!engine.voices.includes(voice))
+  if (!engine.voices.includes(voice)) {
     return Effect.fail(failed(`${engine.title} has no voice "${voice}": use ${engine.voices.join(", ")}`))
+  }
   const language = line.language ?? engine.language
   if (!engine.languages.includes(language)) {
     const speakers = Model.literals.filter((other) => registry[other].languages.includes(language))
@@ -195,26 +196,25 @@ export const hearingInstalled = Effect.suspend(() => Models.installed(Whisper.mo
  * hearing` downloads; it needs `onnxruntime-node`. The model loads each time it's asked, for all
  * the sounds it's given, so hand it every line at once.
  */
-export const transcriber = (): Layer.Layer<Transcriber, never, FileSystem.FileSystem | Path.Path> =>
-  Layer.effect(
-    Transcriber,
-    Effect.gen(function* () {
-      const platform = yield* Effect.context<FileSystem.FileSystem | Path.Path>()
-      return Transcriber.of({
-        transcribe: (sounds) =>
-          sounds.length === 0
-            ? Effect.succeed([])
-            : Effect.gen(function* () {
-                if (!(yield* Models.installed(Whisper.model))) {
-                  return yield* failed(
-                    `${Whisper.model.title} is not installed. Run \`corte install hearing\` to download it once (${megabytes(Whisper.model)})`,
-                  )
-                }
-                return yield* Whisper.hear(yield* Models.directory(Whisper.model), sounds)
-              }).pipe(Effect.scoped, Effect.provideContext(platform)),
-      })
-    }),
-  )
+export const transcriber: Layer.Layer<Transcriber, never, FileSystem.FileSystem | Path.Path> = Layer.effect(
+  Transcriber,
+  Effect.gen(function* () {
+    const platform = yield* Effect.context<FileSystem.FileSystem | Path.Path>()
+    return Transcriber.of({
+      transcribe: (sounds) =>
+        sounds.length === 0
+          ? Effect.succeed([])
+          : Effect.gen(function* () {
+              if (!(yield* Models.installed(Whisper.model))) {
+                return yield* failed(
+                  `${Whisper.model.title} is not installed. Run \`corte install hearing\` to download it once (${megabytes(Whisper.model)})`,
+                )
+              }
+              return yield* Whisper.hear(yield* Models.directory(Whisper.model), sounds)
+            }).pipe(Effect.scoped, Effect.provideContext(platform)),
+    })
+  }),
+)
 
 type Clip = typeof Audio.Clip.Encoded
 
@@ -397,9 +397,10 @@ export const resolve = Effect.fn("Speech.resolve")(function* (
   const engine = synthesizer.value
   const fs = yield* FileSystem.FileSystem
   const path = yield* Path.Path
-  const failed = (message: string) => (cause: unknown) => new SpeechError({ message, cause })
   const directory = path.join(yield* Cache.directory, "speech")
-  yield* fs.makeDirectory(directory, { recursive: true }).pipe(Effect.mapError(failed(`Cannot create ${directory}`)))
+  yield* fs
+    .makeDirectory(directory, { recursive: true })
+    .pipe(Effect.mapError(Models.failed(`Cannot create ${directory}`)))
   const takes = speech.map(({ index, source }) => ({
     index,
     source,
@@ -418,11 +419,14 @@ export const resolve = Effect.fn("Speech.resolve")(function* (
       missing,
       Effect.fnUntraced(function* ({ file, source }, index) {
         const bytes = said[index]
-        if (bytes === undefined)
+        if (bytes === undefined) {
           return yield* new SpeechError({ message: `The synthesizer said nothing for "${source.text}"` })
+        }
         // Written aside and moved into place, so a cut-short run never leaves half a take.
-        yield* fs.writeFile(`${file}.partial`, trimSilence(bytes)).pipe(Effect.mapError(failed(`Cannot write ${file}`)))
-        yield* fs.rename(`${file}.partial`, file).pipe(Effect.mapError(failed(`Cannot write ${file}`)))
+        yield* fs
+          .writeFile(`${file}.partial`, trimSilence(bytes))
+          .pipe(Effect.mapError(Models.failed(`Cannot write ${file}`)))
+        yield* fs.rename(`${file}.partial`, file).pipe(Effect.mapError(Models.failed(`Cannot write ${file}`)))
       }),
       { discard: true },
     )

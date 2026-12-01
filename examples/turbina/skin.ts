@@ -1,4 +1,5 @@
-import { Animation, Scene, type Video } from "corte"
+import { Animation, Scene } from "corte"
+import type { Video } from "corte"
 
 // Spot's skin, drawn every frame as a texture of its own: her picture, and what the trip does to
 // it. Her spots turn into the missing texture, her eyes into spirals, her hide into a rainbow.
@@ -89,6 +90,10 @@ const DrawEyes = (h: Video.H, eyes: Eyes, frame: number) => {
                 .style({ fill: (col + row) % 2 === 0 ? "#FF00DC" : "#000000" })
             }),
           )
+        default: {
+          const unknown: never = eyes
+          return unknown
+        }
       }
     }),
   )
@@ -102,12 +107,13 @@ const Checkerboard = (h: Video.H, cell: number, offset: number) => {
   ]
   for (let row = 0; row <= cells; row++) {
     for (let col = 0; col <= cells; col++) {
-      if ((row + col) % 2 === 0)
+      if ((row + col) % 2 === 0) {
         squares.push(
           h.rect
             .geometry({ x: col * cell - offset, y: row * cell, width: cell, height: cell })
             .style({ fill: "#FF00DC" }),
         )
+      }
     }
   }
   return squares

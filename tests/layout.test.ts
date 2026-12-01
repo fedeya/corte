@@ -7,6 +7,7 @@ import { mono, resvg } from "./support.ts"
 const viewport = { width: 400, height: 240 }
 const frame = (...nodes: ReadonlyArray<Scene.Node>) =>
   Scene.frame(viewport, Scene.group([Scene.rect({ x: 0, y: 0, width: 400, height: 240, fill: "#000000" }), ...nodes]))
+const bar = (width: number, fill: string) => Scene.rect({ x: 999, y: 999, width, height: 20, fill })
 
 it.effect("breaks text at newlines and wraps it at a width, a line height apart", () =>
   Effect.gen(function* () {
@@ -93,7 +94,6 @@ it.effect("tracks letters out and measures them that wide", () =>
 it.effect("stacks children without measuring: columns aligned on the origin, rows with gaps", () =>
   Effect.gen(function* () {
     const { look } = yield* resvg()
-    const bar = (width: number, fill: string) => Scene.rect({ x: 999, y: 999, width, height: 20, fill })
     const column = yield* look(
       frame({
         kind: "group",

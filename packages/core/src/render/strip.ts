@@ -1,9 +1,12 @@
-import { Effect, FileSystem, type Path, type PlatformError, Schema } from "effect"
-import { FrameError, FrameIndex, globalFrame, OutOfRange, type Prepared, type SceneSpan } from "../composition.ts"
+import { Effect, FileSystem, Schema } from "effect"
+import type { Path, PlatformError } from "effect"
+import { FrameError, FrameIndex, globalFrame, OutOfRange } from "../composition.ts"
+import type { Prepared, SceneSpan } from "../composition.ts"
 import * as Scene from "../scene.ts"
 import type { Image } from "./assets.ts"
 import * as Output from "./output.ts"
-import { type DrawError, type RasterError, Rasterizer } from "./rasterizer.ts"
+import { Rasterizer } from "./rasterizer.ts"
+import type { DrawError, RasterError } from "./rasterizer.ts"
 
 export interface WriteOptions<E> {
   readonly prepared: Prepared<E>

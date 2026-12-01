@@ -100,8 +100,9 @@ it.effect("draws a source inside a layer at the layer's resolution, under its fi
     // The layer's 30 by 20 pixels are all the frame embeds: the source drew into them.
     expect(embedded(svg)).toEqual([[30, 20]])
     const colors = new Set<string>()
-    for (let index = 0; index < pixels.length; index += 4)
+    for (let index = 0; index < pixels.length; index += 4) {
       colors.add([pixels[index], pixels[index + 1], pixels[index + 2]].join())
+    }
     expect(colors).toEqual(new Set(["42,26,23", "233,222,200"]))
   }).pipe(Effect.provide(BunServices.layer)),
 )
@@ -112,7 +113,7 @@ it.effect("fails with the source that's missing, the params that don't fit, or w
     const missing = yield* Effect.flip(
       canvas.rgba(frame(Scene.pixels({ source: "nowhere", x: 0, y: 0, width: 10, height: 10 }))),
     )
-    expect(missing).toMatchObject({ _tag: "MissingAsset", kind: "source", name: "nowhere" })
+    expect(missing).toMatchObject({ _tag: "MissingAsset", kind: "source", key: "nowhere" })
     expect(missing.message).toBe('Source of pixels "nowhere" is not declared in the composition assets')
     const unfit = yield* Effect.flip(
       canvas.rgba(frame(Scene.pixels({ source: "Stripes", params: { count: -1 }, x: 0, y: 0, width: 10, height: 10 }))),

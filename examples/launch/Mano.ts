@@ -230,12 +230,12 @@ const FocusLines = (
   at: { readonly x: number; readonly y: number },
 ): ReadonlyArray<Video.Content> => {
   const boil = Math.floor(frame / 2)
+  const point = (turn: number, radius: number) =>
+    `${at.x + Math.cos(turn) * radius} ${at.y + Math.sin(turn) * radius * 0.62}`
   return Array.from({ length: 64 }, (_, index) => {
     const angle = Animation.random(boil, index, 0) * Math.PI * 2
     const spread = 0.004 + 0.014 * Animation.random(boil, index, 1)
     const near = 360 + 240 * Animation.random(boil, index, 2)
-    const point = (turn: number, radius: number) =>
-      `${at.x + Math.cos(turn) * radius} ${at.y + Math.sin(turn) * radius * 0.62}`
     return h.path
       .geometry({ d: `M ${point(angle - spread, 1700)} L ${point(angle, near)} L ${point(angle + spread, 1700)} Z` })
       .style({ fill: ink })

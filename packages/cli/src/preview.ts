@@ -4,13 +4,14 @@ import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import * as Composition from "@corte/core/Composition"
 import * as Movie from "@corte/core/Movie"
-import { type Canvas, Rasterizer } from "@corte/core/Rasterizer"
+import { Rasterizer } from "@corte/core/Rasterizer"
+import type { Canvas } from "@corte/core/Rasterizer"
 import * as Scene from "@corte/core/Scene"
 import { page } from "./page.ts"
 
 const Scale = Schema.FiniteFromString.check(Schema.isBetween({ minimum: 0.1, maximum: 1 }))
 const decodeScale = Schema.decodeUnknownEffect(Scale)
-const decodeIndex = Schema.decodeUnknownEffect(Schema.NumberFromString.pipe(Schema.decodeTo(Composition.FrameIndex)))
+const decodeIndex = Schema.decodeUnknownEffect(Schema.FiniteFromString.pipe(Schema.decodeTo(Composition.FrameIndex)))
 
 const describe = (cause: unknown) => (cause instanceof Error ? cause.message : String(cause))
 const failure = (cause: unknown) => HttpServerResponse.text(describe(cause), { status: 500 })
@@ -73,7 +74,7 @@ export const serve = Effect.fn("CLI.preview.serve")(function* <E, R>({
             : undefined
         }),
       )
-    : Effect.succeed(undefined)
+    : Effect.undefined
 
   const timeline = Effect.gen(function* () {
     if (Exit.isFailure(loaded)) return yield* HttpServerResponse.json({ error: describe(Cause.squash(loaded.cause)) })
@@ -110,7 +111,7 @@ export const serve = Effect.fn("CLI.preview.serve")(function* <E, R>({
           )
     const png = yield* canvas.png(sized)
     return HttpServerResponse.uint8Array(png, { contentType: "image/png", headers: { "cache-control": "no-store" } })
-  }).pipe(Effect.catch((cause) => Effect.succeed(failure(cause))))
+  }).pipe(Effect.catch((error) => Effect.succeed(failure(error))))
 
   const audio = soundtrack.pipe(
     Effect.map((bytes) =>
@@ -118,7 +119,7 @@ export const serve = Effect.fn("CLI.preview.serve")(function* <E, R>({
         ? HttpServerResponse.text("This composition has no audio", { status: 404 })
         : HttpServerResponse.uint8Array(bytes, { contentType: "audio/wav", headers: { "cache-control": "no-store" } }),
     ),
-    Effect.catch((cause) => Effect.succeed(failure(cause))),
+    Effect.catch((error) => Effect.succeed(failure(error))),
   )
 
   // Server-sent events: the build this server is, then a ping now and then. A restart drops the
@@ -134,7 +135,7 @@ export const serve = Effect.fn("CLI.preview.serve")(function* <E, R>({
   const routes = HttpRouter.use(
     Effect.fnUntraced(function* (router) {
       yield* router.add("GET", "/", HttpServerResponse.text(page, { contentType: "text/html; charset=utf-8" }))
-      yield* router.add("GET", "/timeline", timeline.pipe(Effect.catch((cause) => Effect.succeed(failure(cause)))))
+      yield* router.add("GET", "/timeline", timeline.pipe(Effect.catch((error) => Effect.succeed(failure(error)))))
       yield* router.add("GET", "/frame/:index", frame)
       yield* router.add("GET", "/audio.wav", audio)
       yield* router.add("GET", "/events", events)

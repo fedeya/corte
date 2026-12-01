@@ -1,12 +1,16 @@
 import { BunServices } from "@effect/platform-bun"
 import { expect, it } from "@effect/vitest"
-import { Effect, FileSystem, Path } from "effect"
+import { Effect, FileSystem, Path, Schema } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { assets } from "../examples/hello-video/settings.ts"
 import { stereoPcm16 } from "../examples/launch/wav.ts"
 import { keyframes } from "corte/Animation"
-import { findScene, FrameIndex, prepare } from "corte/Composition"
+import type { FrameIndex } from "corte/Composition"
+import { findScene, prepare } from "corte/Composition"
 import { Audio, Movie, Resvg, Scene, Sequence } from "corte"
+
+/** What a scene the preview never reaches fails with, if it's ever drawn. */
+class OutsidePreview extends Schema.TaggedError<OutsidePreview>()("OutsidePreview", { scene: Schema.String }) {}
 
 it.live("previews one named scene from local frame zero and slices its audio from the full mix", () =>
   Effect.gen(function* () {
@@ -28,7 +32,7 @@ it.live("previews one named scene from local frame zero and slices its audio fro
         {
           name: "intro",
           durationInFrames: 6,
-          prepare: () => Effect.succeed(() => Effect.fail(new Error("Intro is not part of the preview"))),
+          prepare: () => Effect.succeed(() => Effect.fail(new OutsidePreview({ scene: "intro" }))),
         },
         {
           name: "orbit",
