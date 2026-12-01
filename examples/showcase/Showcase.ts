@@ -8,13 +8,12 @@ const video = Object.freeze({ width: 1920, height: 1080, fps: 30, durationInFram
 const artwork = Scene.AssetId.make("wave")
 
 const Title = Scene.PlainText.check(Schema.isMinLength(1))
-const ShowcaseModel = Schema.Struct({ frame: FrameIndex, title: Title })
-const ShowcaseProps = Schema.Struct({ initialModel: ShowcaseModel })
+/** What edits change: the title. The frame is the renderer's, so it comes in as a prop. */
+const ShowcaseModel = Schema.Struct({ title: Title })
+const ShowcaseProps = Schema.Struct({ frame: FrameIndex, initialModel: ShowcaseModel })
 const ShowcaseMessage = UiSchema.TaggedEnum({
-  RequestedSeek: { frame: FrameIndex },
   UpdatedTitle: { title: Title },
 })
-type ShowcaseMessage = typeof ShowcaseMessage.Type
 
 const Showcase = Video.component({
   name: "Showcase",
@@ -24,10 +23,10 @@ const Showcase = Video.component({
 }).make({
   init: ({ props }) => props.initialModel,
   update: {
-    RequestedSeek: ($, { frame }) => $.evolve({ frame }),
     UpdatedTitle: ($, { title }) => $.evolve({ title }),
   },
-  view: (h, { frame, title }) => {
+  view: (h, { title }) => {
+    const { frame } = h.props
     const time = frame / video.fps
     const enter = 1 - (1 - Math.min(1, time / 1.2)) ** 3
     const drift = Math.sin(time * Math.PI / 2) * 12
@@ -65,17 +64,14 @@ const defaultInput = { title: "Built with Effect", titleEdits: [{ frame: 150, ti
 
 const prepare = Effect.fn("Showcase.prepare")(function* (input: unknown) {
   const { title, titleEdits } = yield* decodeInput(input === undefined ? defaultInput : input)
-  const initialProps = Object.freeze({
-    initialModel: Object.freeze({ frame: FrameIndex.make(0), title }),
-  })
+  const initialProps = Object.freeze({ frame: FrameIndex.make(0), initialModel: Object.freeze({ title }) })
   const modelAt = Replay.prepare({
     component: Showcase,
     initialProps,
     events: titleEdits.map(({ frame, title }) => ({ frame, message: ShowcaseMessage.UpdatedTitle({ title }) })),
-    seek: (frame): ShowcaseMessage => ShowcaseMessage.RequestedSeek({ frame }),
   })
   return (frame: FrameIndex) => modelAt(frame).pipe(
-    Effect.flatMap((model) => VideoUI.prerender(Showcase, { initialModel: model }, video)),
+    Effect.flatMap((model) => VideoUI.prerender(Showcase, { frame, initialModel: model }, video)),
     Effect.map(({ scene }) => scene),
   )
 })

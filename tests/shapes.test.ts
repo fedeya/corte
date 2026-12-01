@@ -152,7 +152,9 @@ it.effect("draws text without a style as CSS does, 16 pixels and black", () =>
 
 it.effect("rejects text in a group when the view runs, as when it compiles", () =>
   Effect.gen(function* () {
-    const Bare = Video.view({
+    // What it draws needs nothing, so its requirements are spelled out: the bare text below has none
+    // to infer them from.
+    const Bare = Video.view<"Bare", {}, {}, never>({
       name: "Bare",
       props: Schema.Struct({}),
       // @ts-expect-error text goes inside a label

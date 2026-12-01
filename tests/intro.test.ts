@@ -6,7 +6,8 @@ import { assets, title } from "../examples/hello-video/settings.ts"
 import { VideoUI } from "corte"
 import { resvg } from "./support.ts"
 
-const seek = (frame: number) => ({ messages: [IntroMessage.RequestedSeek({ frame: IntroFrame.make(frame) })] })
+// Whoever draws the intro decides its frame: a seek is a new `frame` prop, and the Model keeps its title.
+const seek = (frame: number) => ({ props: { frame: IntroFrame.make(frame), initialModel: { title } } })
 
 it.effect("preserves child order and object-valued props in the versioned scene", () =>
   Effect.gen(function* () {
@@ -14,8 +15,8 @@ it.effect("preserves child order and object-valued props in the versioned scene"
     const frame = IntroFrame.make(15)
     const { model, scene } = yield* VideoUI.prerender(Intro, yield* intro.propsAt(frame), video)
 
-    expect(model).toEqual({ frame: 15, title })
-    expect(scene).toEqual(direct(model))
+    expect(model).toEqual({ title })
+    expect(scene).toEqual(direct(frame, model))
     expect(scene.root.children.map((node) => node.kind)).toEqual(["rect", "group"])
     expect(scene.root.children[1]).toMatchObject({
       translate: { x: 72, y: 0 },
@@ -57,8 +58,8 @@ it.effect("renders identical pixels and PNGs across fresh and persistent seeks",
 
     const frames = [29, 15, 0] satisfies Array<keyof typeof reference>
     const parallelPreview = yield* Effect.forEach(frames, (frame) => preview.capture(seek(frame)), { concurrency: 3 })
-    expect(parallelPreview.map(({ model }) => model.frame)).toEqual(frames)
-    for (const { model, scene } of parallelPreview) expect(scene).toEqual(direct(model))
+    expect(parallelPreview.map(({ model }) => model)).toEqual(frames.map(() => ({ title })))
+    parallelPreview.forEach(({ model, scene }, index) => expect(scene).toEqual(direct(IntroFrame.make(frames[index] ?? 0), model)))
 
     yield* Effect.forEach(
       frames,
@@ -90,13 +91,14 @@ it.effect("freezes export inputs and replays title edits in frame order", () =>
 
     const preview = yield* VideoUI.mount(Intro, intro.initialProps, video)
     const live = yield* preview.capture({
-      messages: [IntroMessage.UpdatedTitle({ title: edited }), IntroMessage.RequestedSeek({ frame: IntroFrame.make(15) })],
+      ...seek(15),
+      messages: [IntroMessage.UpdatedTitle({ title: edited })],
     })
     expect((yield* preview.capture(seek(0))).model.title).toBe(edited)
 
     for (const [number, expected] of [[29, "Last frame"], [14, title], [15, edited], [0, title]] as const) {
       const exported = yield* VideoUI.prerender(Intro, yield* intro.propsAt(IntroFrame.make(number)), video)
-      expect(exported.model).toEqual({ frame: number, title: expected })
+      expect(exported.model).toEqual({ title: expected })
       if (number === 15) expect(exported.scene).toEqual(live.scene)
     }
 
