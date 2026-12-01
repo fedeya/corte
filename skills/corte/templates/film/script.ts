@@ -3,7 +3,7 @@ import type { ShotName } from "./timeline.ts"
 
 // Who says what, and every sound, shot by shot, in each shot's own frames. A line with an `id`
 // is a cue: the next line comes `after` it, a sound hits `at` it, and the picture reads it with
-// `ctx.cue(id)`. Nothing is counted by hand, and everything moves when a line changes.
+// `Video.cue(now, id)`. Nothing is counted by hand, and everything moves when a line changes.
 //
 // The words below are placeholders that say what each shot is for. Replace them with the
 // script's, cast the voices (references/sound.md, Voices), and run `corte timeline` to see how

@@ -19,19 +19,19 @@ brew install ffmpeg   # or apt install ffmpeg: it needs libx264, and libvpx for 
 
 ## A first composition
 
-A composition module exports a `Composition` as its default. `Video.view` defines a component that draws its props, and `VideoUI.composition` renders it at every frame:
+A composition module exports a `Composition` as its default. `Video.view` defines a component, and `VideoUI.composition` renders it at every frame. The component reads the frame it is at from `Video.Time`:
 
 ```ts
-import { Animation, Composition, Video, VideoUI } from "corte"
-import { Schema } from "effect"
+import { Animation, Video, VideoUI } from "corte"
 
 const video = { width: 1280, height: 720, fps: 30, durationInFrames: 90 }
 
 const Title = Video.view({
   name: "Title",
-  props: Schema.Struct({ frame: Composition.FrameIndex }),
-  view: (h, { frame }) => {
-    const pop = Animation.spring({ frame, fps: video.fps, damping: 10 })
+  reads: { time: Video.Time },
+  view: (h) => {
+    const { frame, fps } = h.reads.time
+    const pop = Animation.spring({ frame, fps, damping: 10 })
     return h.group(
       h.rect.geometry({ x: 0, y: 0, width: 1280, height: 720 }).style({ fill: "#141222" }),
       h.ellipse.geometry({ cx: 640, cy: 360, rx: 220 * pop, ry: 220 * pop }).style({ fill: "#5B3DD5" }),
@@ -44,7 +44,6 @@ export default VideoUI.composition({
   video,
   assets: { fonts: { Inter: new URL("./Inter-SemiBold.otf", import.meta.url) } },
   component: Title,
-  props: (frame) => ({ frame }),
 })
 ```
 

@@ -1,8 +1,8 @@
 import { Animation, type Space, type Video } from "corte"
 import { landscape, missing } from "./act1.ts"
-import { cream, frameBox, ink, magenta, PampaView, Vignette } from "./look.ts"
+import { cream, frameBox, ink, magenta, pampa, vignette } from "./look.ts"
 import { beatAt, pulse, shots, titleAt } from "./score.ts"
-import { Skin, type Eyes } from "./skin.ts"
+import { skin, type Eyes } from "./skin.ts"
 import { air, cow, dusk, type Entry, heading, type Vec3 } from "./world.ts"
 
 // Act three: the comedown. Dusk, the same spot, the same cow. A fox comes to ask. And then the
@@ -37,7 +37,7 @@ const mostly = 516
 
 const blink = (frame: number, at: ReadonlyArray<number>): boolean => at.some((start) => frame >= start && frame < start + 5)
 
-export const Bajon = (h: Video.H, frame: number) => {
+export const bajon = (h: Video.H, frame: number): Video.Content => {
   const eyes: Eyes = frame >= mostly && frame < mostly + 20 ? "checker" : blink(frame, [180, 318, 420, mostly + 20]) ? "closed" : "plain"
   const fox = foxAt(frame)
   let camera: Space.Camera
@@ -65,8 +65,8 @@ export const Bajon = (h: Video.H, frame: number) => {
     lights: [{ kind: "point", position: [-3, 2.2, 3.5], color: "#FFB88A", intensity: 1.6, range: 9 }],
   })
   return h.group(
-    PampaView(h, world, [Skin(h, { frame, eyes })]),
-    Vignette(h, 0.5),
+    pampa(h, world, [skin(h, { frame, eyes })]),
+    vignette(h, 0.5),
     h.rect.geometry(frameBox).style({ fill: "#FFFFFF", opacity: 1 - Animation.progress(frame, 0, 40, "easeOut") }),
   )
 }
@@ -77,7 +77,7 @@ export const Bajon = (h: Video.H, frame: number) => {
 const cubeNearFox: Vec3 = [2.05, 0.2, 2.1]
 const lunge = 82
 
-export const FinOutro = (h: Video.H, frame: number) => {
+export const finOutro = (h: Video.H, frame: number): Video.Content => {
   const look = Animation.progress(frame, 8, 20, "easeInOut")
   const pounce = Animation.progress(frame, lunge, 12, "easeIn")
   const position = lerp3(stop, [cubeNearFox[0] - 0.25, 0, cubeNearFox[2] - 0.25], pounce)
@@ -100,11 +100,11 @@ export const FinOutro = (h: Video.H, frame: number) => {
     bloom: { strength: 0.6, threshold: 0.95, radius: 24 },
     lights: [{ kind: "point", position: [3.4, 1.6, 0.2], color: "#FFB88A", intensity: 1.6, range: 8 }],
   })
-  return h.group(PampaView(h, world, [Skin(h, { frame })]), Vignette(h, 0.5))
+  return h.group(pampa(h, world, [skin(h, { frame })]), vignette(h, 0.5))
 }
 
 /** The title, on the beat that comes back. */
-export const TitleCard = (h: Video.H, frame: number) => {
+export const titleCard = (h: Video.H, frame: number): Video.Content => {
   const global = shots.fin.from + frame
   const beat = beatAt(global)
   const kick = pulse(global, 6)
@@ -135,5 +135,5 @@ export const TitleCard = (h: Video.H, frame: number) => {
 }
 
 
-export const Fin = (h: Video.H, frame: number) =>
-  frame < 95 ? FinOutro(h, frame) : frame < titleAt ? h.rect.geometry(frameBox).style({ fill: "#000000" }) : TitleCard(h, frame)
+export const fin = (h: Video.H, frame: number): Video.Content =>
+  frame < 95 ? finOutro(h, frame) : frame < titleAt ? h.rect.geometry(frameBox).style({ fill: "#000000" }) : titleCard(h, frame)

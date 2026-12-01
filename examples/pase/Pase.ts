@@ -1,12 +1,12 @@
-import { type Audio, Composition, Sequence, Video, VideoUI } from "corte"
-import { Effect, Schema } from "effect"
+import { type Audio, Sequence, Video, VideoUI } from "corte"
+import { Effect } from "effect"
 import { score as cuboScore } from "../cubo/score.ts"
 import { World as CuboWorld } from "../cubo/model.ts"
 import { World } from "./model.ts"
 import { reels } from "./program.ts"
 import { score } from "./score.ts"
 import { sounds } from "./sounds.ts"
-import { Arrive, Dusk, End, Finale, Inside, Nightfall, Out, type Part, Projector, Show } from "./shots.ts"
+import { arrive, dusk, end, finale, inside, nightfall, out, type Part, projector, show } from "./shots.ts"
 import { fps, height, lengthOf, type PartName, parts, width } from "./timeline.ts"
 
 // Pase: the premiere of Cubo at a drive-in, with foxes for an audience. In Spanish a "pase" is a
@@ -52,20 +52,19 @@ const audio = Effect.sync(() => {
   }
 })
 
-const drawn: Readonly<Record<PartName, Part>> = { dusk: Dusk, arrive: Arrive, night: Nightfall, projector: Projector, show: Show, inside: Inside, out: Out, finale: Finale, end: End }
+const drawn: Readonly<Record<PartName, Part>> = { dusk, arrive, night: nightfall, projector, show, inside, out, finale, end }
 
-const ShotProps = Schema.Struct({ frame: Composition.FrameIndex, fonts: Video.Fonts })
-
+/** A part as a view: drawn at the shot's moment, with the composition's fonts. */
 const view = (name: PartName) => Video.view({
   name,
-  props: ShotProps,
-  view: (h, { frame, fonts }) => drawn[name](h, frame, { fonts }),
+  reads: { time: Video.Time, fonts: Video.Fonts },
+  view: (h) => drawn[name](h, h.reads.time, { fonts: h.reads.fonts }),
 })
 
 const shot = (name: PartName): Sequence.Shot<VideoUI.SceneTreeError> => ({
   name,
   durationInFrames: lengthOf(name),
-  render: VideoUI.shot(view(name), (frame, at) => ({ frame, fonts: at.fonts })),
+  render: VideoUI.shot(view(name)),
 })
 
 export default Sequence.make({

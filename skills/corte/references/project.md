@@ -56,7 +56,7 @@ Keep one file per concern. When a film passes about 300 lines in a file, split s
 Music and picture share one clock, a tempo map. With `fps` 30 and 120 BPM a beat is 15 frames and
 a bar 60, and every shot lasts whole bars at the tempo in effect, so every cut lands on a downbeat.
 A shot with a `bpm` changes the tempo from there on. Shots read the beat with `beatAt(frame)` and
-`pulse(frame)` (pass them `ctx.global`), and the score reads the same map. `timeline.ts` keeps
+`pulse(frame)` (pass them `now.global`), and the score reads the same map. `timeline.ts` keeps
 the list:
 
 ```ts
@@ -77,8 +77,8 @@ export const shots = [
   nearest frame, which no one can hear.
 - A transition overlaps the end of the previous shot, so that shot's length adds the next
   transition (`lengthOf` does it). The next shot still starts on its bar line.
-- Inside a shot, put hits on beats: `pulse(ctx.global)` peaks on every beat and
-  `beatAt(ctx.global).downbeat` says when a bar starts. Accents, text
+- Inside a shot, put hits on beats: `pulse(now.global)` peaks on every beat and
+  `beatAt(now.global).downbeat` says when a bar starts. Accents, text
   landing and camera moves that fall on the grid feel edited; ones a few frames off feel sloppy.
 - Using a track you were given: find its BPM (it is often in the file name or metadata; otherwise
   count beats over 30 seconds) and the frame of its first downbeat, then offset the grid by it.
@@ -94,8 +94,9 @@ takes to say. Then:
 2. Run `bunx corte timeline Film.ts`. It says each line at its real length and lists every cue.
 3. Make each shot as long as its lines plus room to breathe: half a second before a new idea,
    a full second after a punchline or a reveal. Round up to whole bars if there is music.
-4. Inside shots, animate from `ctx.cue("id").start` and `.end`, never from frame numbers you
-   counted. When a line changes, its picture and sounds move with it.
+4. Inside shots, animate from `Video.cue(now, "id").start` and `.end`, never from frame numbers
+   you counted, and open a window there with `Video.during(h, { key, from: cue.start }, ...)`. When
+   a line changes, its picture and sounds move with it.
 5. Run `timeline` again after every script change: it warns about voices that overlap and lines
    cut off by the end of their shot.
 
@@ -113,14 +114,20 @@ takes to say. Then:
 
 ## Shots as parts
 
-The template's shots are `Part` functions named in CapitalCase, `Hook: Part = (h, frame, ctx) => …`, drawn by one
-`Video.view` per shot in `Film.ts`. `Ctx` carries what a shot needs besides its frame: the font
-metrics, its cues, and anything else every shot shares. Add to `Ctx` rather than reaching for
-module state: frames are drawn in any order on many cores.
+The template's shots are `Part` functions, `(h, now, ctx) => Video.Content`, drawn by one
+`Video.view` per shot in `Film.ts`. That view reads the shot's moment from `Video.Time` and the
+font metrics from `Video.Fonts`. `now` is the moment: `now.frame` counts from the shot's start,
+`now.global` from the film's, and `Video.cue(now, "id")` is one of its cues. `Ctx` carries what a
+shot needs besides its moment: the font metrics, other shots, and anything else every shot shares.
+Add to `Ctx` rather than reaching for module state: frames are drawn in any order on many cores.
+
+A stretch of a shot that starts later, such as a title on its cue or a panel after the reveal, goes
+in a window: `Video.during(h, { key, from, durationInFrames }, (now) => ...)` draws only inside
+its frames, and there `now` counts from its start. It reads better than `frame < at ? [] : [...]`
+and `frame - at` sums, and stays right when the shot is drawn at another moment.
 
 Helpers that two shots share go in `look.ts`. A helper that draws (a stamp, a lower third, a
-card) is a view function: CapitalCase, `h` first, and returning its builder unannotated, so any
-shot can call it and chain on what it returns.
+card) takes `h` and returns `Video.Content`, so any shot can call it.
 
 ## Rendering a long film
 

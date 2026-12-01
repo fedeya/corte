@@ -30,7 +30,7 @@ const put = (rgba: Uint8Array, index: number, r: number, g: number, b: number, a
 }
 
 /** A television with no signal: gray snow, new every frame, and a brighter band rolling down. */
-export const Snow = Pixels.source("Snow", {
+export const Snow = Pixels.source("snow", {
   params: Schema.Struct({ seed: Schema.Int, roll: Schema.Finite }),
   draw: ({ width, height, rgba }, { seed, roll }) => {
     for (let y = 0; y < height; y++) {
@@ -48,7 +48,7 @@ export const Snow = Pixels.source("Snow", {
  * The tunnel every demo of the nineties flew down: each pixel looks up a texture by its angle
  * and its distance from the middle, so the walls rush past as `time` goes on.
  */
-export const Tunnel = Pixels.source("Tunnel", {
+export const Tunnel = Pixels.source("tunnel", {
   params: Schema.Struct({ time: Schema.Finite }),
   draw: ({ width, height, rgba }, { time }) => {
     for (let y = 0; y < height; y++) {
@@ -73,7 +73,7 @@ export const Tunnel = Pixels.source("Tunnel", {
  * Film melting in a jammed projector: a hole grows from (`x`, `y`), shares of the canvas, as
  * `progress` goes from 0 to past 1, white-hot inside, with an orange rim and a charred edge.
  */
-export const Burn = Pixels.source("Burn", {
+export const Burn = Pixels.source("burn", {
   params: Schema.Struct({ progress: Schema.Finite, x: Schema.Finite, y: Schema.Finite, seed: Schema.Int }),
   draw: ({ width, height, rgba }, { progress, x: cx, y: cy, seed }) => {
     const unit = Math.min(width, height)
@@ -113,7 +113,7 @@ const star = Space.extrude({
 const letter = (name: string) => Space.file(new URL(`./assets/logo/${name}.glb`, import.meta.url))
 
 /** Every 3D thing in the film, in one set: each era places what it needs. */
-export const Stage = Space.source("Stage", {
+export const Set = Space.source("set", {
   meshes: {
     box: Space.box(),
     ball: Space.sphere({ radius: 0.5 }),

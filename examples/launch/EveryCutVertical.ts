@@ -1,8 +1,8 @@
 import { Schema } from "effect"
-import { Audio, Captions, Composition, Sequence, Video, VideoUI } from "corte"
+import { Audio, Captions, Sequence, Video, VideoUI } from "corte"
 import { soundtrack } from "./cuts-score.ts"
 import { fps, segments } from "./cuts-timeline.ts"
-import { assets, FinalePicture, IntroPicture, scenes, segmentCues, SegmentPicture, speakerColor, StormPicture } from "./EveryCut.ts"
+import { assets, finalePicture, introPicture, scenes, segmentCues, segmentPicture, speakerColor, stormPicture } from "./EveryCut.ts"
 
 // Every Cut, upright for Reels and Shorts: the same film, frame for frame, in the middle of the
 // phone over a blurred copy of itself, the feature named above it and every line big below it.
@@ -27,10 +27,12 @@ const Name = Schema.Union([Schema.Literals(["intro", "storm", "finale"]), Schema
 
 const Upright = Video.view({
   name: "Upright",
-  props: Schema.Struct({ frame: Composition.FrameIndex, scene: Name, cues: Audio.Cues }),
-  view: (h, { frame, scene, cues }) => {
-    const picture = scene === "intro" ? IntroPicture(h, frame) : scene === "storm" ? StormPicture(h, frame)
-      : scene === "finale" ? FinalePicture(h, frame) : SegmentPicture(h, frame, scene, cues)
+  props: Schema.Struct({ scene: Name, cues: Audio.Cues }),
+  reads: { time: Video.Time },
+  view: (h, { scene, cues }) => {
+    const { frame } = h.reads.time
+    const picture = scene === "intro" ? introPicture(h, frame) : scene === "storm" ? stormPicture(h, frame)
+      : scene === "finale" ? finalePicture(h, frame) : segmentPicture(h, frame, scene, cues)
     const heading = scene === "intro" ? "the feature reel" : scene === "storm" ? "cuts: Infinity"
       : scene === "finale" ? "$ bun add corte" : segments[scene]?.title ?? ""
     const reached = typeof scene === "number" ? scene + 1 : scene === "intro" ? 0 : segments.length
@@ -93,5 +95,5 @@ export default Sequence.make({
   audio: soundtrack,
   captions: { lingerFrames: 6, draw: VideoUI.overlay(UprightCaption, (caption) => ({ caption })) },
   assets,
-  scenes: scenes((scene) => VideoUI.shot(Upright, (frame, at) => ({ frame, scene, cues: typeof scene === "number" ? segmentCues(scene, at) : {} }))),
+  scenes: scenes((scene) => VideoUI.shot(Upright, (_, at) => ({ scene, cues: typeof scene === "number" ? segmentCues(scene, at) : {} }))),
 })

@@ -1,5 +1,4 @@
-import { Schema } from "effect"
-import { Animation, Composition, Space, Video, VideoUI } from "corte"
+import { Animation, Space, Video, VideoUI } from "corte"
 import type { Thing } from "corte/Space"
 import { inter } from "../hello-video/settings.ts"
 
@@ -16,7 +15,7 @@ const paper = "#E9DEC8"
 const pawn = Space.lathe({ profile: [[0, 0], [0.34, 0], [0.34, 0.08], [0.3, 0.12], [0.16, 0.3], [0.12, 0.52], [0.2, 0.58], [0.2, 0.58], [0.16, 0.66], [0.17, 0.76], [0.12, 0.86], [0, 0.9]] })
 const king = Space.lathe({ profile: [[0, 0], [0.38, 0], [0.38, 0.1], [0.32, 0.14], [0.2, 0.4], [0.15, 0.9], [0.26, 0.98], [0.26, 0.98], [0.18, 1.06], [0.24, 1.22], [0.08, 1.3], [0.08, 1.3], [0.06, 1.46], [0, 1.5]] })
 const rook = Space.lathe({ profile: [[0, 0], [0.36, 0], [0.36, 0.1], [0.24, 0.22], [0.22, 0.7], [0.3, 0.76], [0.3, 0.98], [0.3, 0.98], [0, 0.98]] })
-const Board = Space.source("Board", { meshes: { square: Space.box(), base: Space.box(), pawn, king, rook } })
+const Board = Space.source("board", { meshes: { square: Space.box(), base: Space.box(), pawn, king, rook } })
 
 const at = (file: number, rank: number, y = 0.1): readonly [number, number, number] => [file - 3.5, y, 3.5 - rank]
 const light = "#FFFFFF"
@@ -48,8 +47,9 @@ const jumpAt = (progress: number): readonly [number, number, number] => {
 
 const Chess = Video.view({
   name: "Chess",
-  props: Schema.Struct({ frame: Composition.FrameIndex }),
-  view: (h, { frame }) => {
+  reads: { time: Video.Time },
+  view: (h) => {
+    const { frame } = h.reads.time
     const camera = cameraAt(frame)
     const box = { x: 0, y: 0, width, height }
     const jumped = ease((frame - jumpFrom) / 24)
@@ -100,5 +100,4 @@ export default VideoUI.composition({
   video,
   assets: { fonts: { Inter: inter }, sources: [Board] },
   component: Chess,
-  props: (frame) => ({ frame }),
 })

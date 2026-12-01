@@ -4,24 +4,25 @@ import { height, width } from "./timeline.ts"
 // What every era shares: how a part of the film is drawn, old film stock, the year that opens
 // each era, and code typed one token at a time.
 
-/** What a part of the film knows besides its frame: the fonts, to measure by, and its cues. */
+/** What a part of the film knows besides its moment: the fonts, to measure by. */
 export interface Ctx {
   readonly fonts: Video.Fonts
-  /** A cue in the era's own frames, or `fallback` where the film has none by that name. */
-  readonly cue: (name: string, fallback: Audio.Cue) => Audio.Cue
   /** The film at any frame before this era, counted from the film's start: every frame is a function. */
   readonly film: (h: Video.H, frame: number) => Video.Content
 }
 
-/** One era of the film, drawn at a frame counted from its start. */
-export type Part = (h: Video.H, frame: number, ctx: Ctx) => Video.Content
+/** One era of the film, drawn at its moment: its frame counted from its start, and its cues. */
+export type Part = (h: Video.H, now: Video.Moment, ctx: Ctx) => Video.Content
+
+/** A cue in the era's own frames, or `fallback` where the film has none by that name. */
+export const cueOr = (now: Video.Moment, name: string, fallback: Audio.Cue): Audio.Cue => now.cues[name] ?? fallback
 
 export const clamp01 = (value: number) => Math.max(0, Math.min(1, value))
 export const lerp = (from: number, to: number, share: number) => from + (to - from) * share
 export const full = { x: 0, y: 0, width, height }
 
 /** A dark edge round the frame, as old lenses and tubes give. */
-export const Vignette = (h: Video.H, strength = 0.55, color = "#000000") => h.rect.geometry(full)
+export const vignette = (h: Video.H, strength = 0.55, color = "#000000") => h.rect.geometry(full)
   .style({
     fill: {
       kind: "radial", center: { x: width / 2, y: height / 2 }, radius: width * 0.62, radiusY: height * 0.66,
@@ -30,7 +31,7 @@ export const Vignette = (h: Video.H, strength = 0.55, color = "#000000") => h.re
   })
 
 /** Scratches and dust: a few, different every frame, as a print that has been run many times. */
-const Wear = (h: Video.H, frame: number, seed: number): ReadonlyArray<Video.Content> => {
+const wear = (h: Video.H, frame: number, seed: number): ReadonlyArray<Video.Content> => {
   const random = (...keys: ReadonlyArray<number>) => Animation.random(seed, frame, ...keys)
   const scratches = Array.from({ length: Math.floor(random(0) * 3) }, (_, index) => {
     const x = random(1, index) * width
@@ -63,7 +64,7 @@ export interface Stock {
  * Old film stock round a picture: black and white or tinted, grain that moves, light that
  * flickers, a frame that weaves in the gate, scratches, dust, and a dark edge.
  */
-export const Film = (h: Video.H, frame: number, stock: Stock, ...children: ReadonlyArray<Video.Content>) => {
+export const film = (h: Video.H, frame: number, stock: Stock, ...children: ReadonlyArray<Video.Content>): Video.Content => {
   const { sepia = 0.75, grain = 0.16, flicker = 1, weave = 3, color = false, seed = 7 } = stock
   const light = 1 - flicker * (0.04 + 0.1 * Animation.random(seed, frame, 99))
   const drift = { x: weave * Animation.noise(frame / 3, seed), y: weave * 1.4 * Animation.noise(frame / 2.5, seed + 1) }
@@ -73,14 +74,14 @@ export const Film = (h: Video.H, frame: number, stock: Stock, ...children: Reado
         color ? h.group(...children) : h.group.saturate(0).children(...children),
         ...(sepia <= 0 ? [] : [h.group.blend("color").opacity(sepia).children(h.rect.geometry({ x: -40, y: -40, width: width + 80, height: height + 80 })
           .style({ fill: "#8C5B2E" }))]),
-        ...Wear(h, frame, seed),
+        ...wear(h, frame, seed),
       ),
     ),
-    Vignette(h, 0.7),
+    vignette(h, 0.7),
   )
 }
 
-export interface StampProps {
+export interface Stamp {
   readonly text: string
   readonly family: string
   readonly fill: string
@@ -98,7 +99,7 @@ export interface StampProps {
  * The year that opens an era: it lands big in the middle of the frame, then moves to the top
  * corner and stays. Measured from the font, so the corner is the same for every typeface.
  */
-export const Stamp = (h: Video.H, frame: number, ctx: Ctx, options: StampProps) => {
+export const stamp = (h: Video.H, frame: number, ctx: Ctx, options: Stamp): Video.Content => {
   const { text, family, fill, size = 230, small = 60, stroke, letterSpacing = 0, start = 0, top = 116 } = options
   const age = frame - start
   if (age < 0) return h.group()
@@ -129,7 +130,7 @@ export const Stamp = (h: Video.H, frame: number, ctx: Ctx, options: StampProps) 
 export type Token = readonly [text: string, color: string]
 
 /** Code typed `typed` characters in, one span per token, so each keeps its color. */
-export const Typed = (h: Video.H, tokens: ReadonlyArray<Token>, count: number): ReadonlyArray<Video.Content> => {
+export const typed = (h: Video.H, tokens: ReadonlyArray<Token>, count: number): ReadonlyArray<Video.Content> => {
   let left = Math.max(0, Math.floor(count))
   return tokens.flatMap(([text, color]) => {
     const shown = text.slice(0, left)

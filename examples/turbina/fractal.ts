@@ -1,5 +1,5 @@
 import { Animation, type Video } from "corte"
-import { frameBox, Vignette } from "./look.ts"
+import { frameBox, vignette } from "./look.ts"
 import { beatAt, pulse, shots } from "./score.ts"
 import { Fractal } from "./shaders.ts"
 
@@ -10,7 +10,7 @@ const target = { x: -0.743643887037158704752191506114774, y: 0.13182590420531197
 const start = { x: -0.62, y: 0, height: 2.7 }
 const end = 2.7e-6
 
-export const FractalView = (h: Video.H, frame: number, resolution = 1) => {
+export const fractalView = (h: Video.H, frame: number, resolution = 1): Video.Content => {
   const global = shots.fractal.from + frame
   const beat = beatAt(global)
   const kick = pulse(global, 6)
@@ -31,8 +31,8 @@ export const FractalView = (h: Video.H, frame: number, resolution = 1) => {
       .geometry(frameBox)
       .style({ resolution }),
     h.rect.geometry(frameBox).style({ fill: "#FFFFFF", opacity: 0.18 * kick }),
-    Vignette(h, 0.55),
+    vignette(h, 0.55),
   )
 }
 
-export const FractalShot = (h: Video.H, frame: number) => FractalView(h, frame)
+export const fractal = (h: Video.H, frame: number): Video.Content => fractalView(h, frame)

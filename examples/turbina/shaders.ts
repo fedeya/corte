@@ -53,7 +53,7 @@ const mirror = (value: number, size: number) => {
   return m >= size ? period - m - 1 : m
 }
 
-export const Viaje = Pixels.source("Viaje", {
+export const Viaje = Pixels.source("viaje", {
   params: Trip,
   draw: ({ width, height, rgba }, trip, inputs) => {
     const input = inputs.get("in")
@@ -220,7 +220,7 @@ const palette = (n: number, phase: number, out: Float32Array) => {
   out[2] = Math.min(1, (out[2] ?? 0) * stripe)
 }
 
-export const Fractal = Pixels.source("Fractal", {
+export const Fractal = Pixels.source("fractal", {
   params: FractalParams,
   draw: ({ width, height, rgba }, { x: cx, y: cy, height: span, phase, iterations, angle }) => {
     const color = new Float32Array(3)

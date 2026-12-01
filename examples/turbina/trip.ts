@@ -1,8 +1,8 @@
 import { Animation, type Space, type Video } from "corte"
 import { landscape, mill, missing, spinAt } from "./act1.ts"
-import { cream, ink, magenta, mix, PampaView, TripView, Vignette } from "./look.ts"
+import { cream, ink, magenta, mix, pampa, trip, vignette } from "./look.ts"
 import { beatAt, beatIn, pulse, shots } from "./score.ts"
-import { Skin } from "./skin.ts"
+import { skin } from "./skin.ts"
 import { air, cow, type Entry, groundAt, heading, morning, type Sky, type Vec3, windmill } from "./world.ts"
 
 // Act two: the trip. Each shot is a function of its own frame, so the finale can cut back to any.
@@ -54,7 +54,7 @@ const cubes = (frame: number): Array<Entry> => {
   })
 }
 
-export const Efecto = (h: Video.H, frame: number) => {
+export const efecto = (h: Video.H, frame: number): Video.Content => {
   const global = onset + frame
   const level = Animation.progress(frame, 25, 370, "easeIn")
   const kick = frame >= beatIn ? pulse(global, 6) : 0
@@ -75,7 +75,7 @@ export const Efecto = (h: Video.H, frame: number) => {
   const eyes = frame < 40 ? "pinned" : frame < 120 ? "wide" : beat.on && beat.index % 4 === 3 ? "spiral" : "wide"
   const open = Animation.progress(frame, 0, 26, "easeOut")
   return h.group(
-    h.group.saturate(1 + 0.8 * level).contrast(1 + 0.35 * level).children(TripView(h, {
+    h.group.saturate(1 + 0.8 * level).contrast(1 + 0.35 * level).children(trip(h, {
       t: global / 30,
       warp: 0.012 * level + 0.008 * kick,
       waves: 2.4,
@@ -87,9 +87,9 @@ export const Efecto = (h: Video.H, frame: number) => {
       swirl: 0.25 * level * Math.sin(frame / 22) + 1.4 * spin,
       zoom: 1 + 0.06 * kick + 0.6 * spin,
     }, [
-      PampaView(h, world, [Skin(h, { frame, missing: clamp01(level * 1.8), rainbow: clamp01((frame - beatIn) / 150) * 0.8, hue: global * 3, crawl: level, eyes })]),
+      pampa(h, world, [skin(h, { frame, missing: clamp01(level * 1.8), rainbow: clamp01((frame - beatIn) / 150) * 0.8, hue: global * 3, crawl: level, eyes })]),
     ])),
-    Vignette(h, 0.5),
+    vignette(h, 0.5),
     h.rect.geometry({ x: 0, y: 0, width: 1920, height: 1080 }).style({ fill: "#000000", opacity: 1 - open }),
     h.rect.geometry({ x: 0, y: 0, width: 1920, height: 1080 })
       .style({ fill: "#FFFFFF", opacity: 0.25 * kick + Animation.progress(frame, 400, 20, "easeIn") }),
@@ -107,7 +107,7 @@ const palettes: ReadonlyArray<{ readonly name: string; readonly colors: readonly
 ]
 const steps = [1 / 4, 1 / 6, 1 / 9, 1 / 5] as const
 
-export const Bit = (h: Video.H, frame: number) => {
+export const bit = (h: Video.H, frame: number): Video.Content => {
   const global = shots.bit.from + frame
   const beat = beatAt(global)
   const bar = Math.floor(beat.index / 4) % palettes.length
@@ -130,7 +130,7 @@ export const Bit = (h: Video.H, frame: number) => {
   })
   return h.group(
     h.layer.resolution(resolution).pixelated().filters({ kind: "dither", palette: palette.colors, pattern: "bayer4" }).children(
-      h.group.contrast(1.35).brightness(1.1).children(PampaView(h, world, [Skin(h, { frame, missing: 1, eyes: "wide" })])),
+      h.group.contrast(1.35).brightness(1.1).children(pampa(h, world, [skin(h, { frame, missing: 1, eyes: "wide" })])),
     ),
     h.label.geometry({ x: 96, y: 96 })
       .style({
@@ -196,7 +196,7 @@ const lamps = (global: number): Array<Lamp> =>
     return { kind: "point" as const, position: [Math.cos(angle) * 14, 4, Math.sin(angle) * 14] as Vec3, color: `hsl(${index * 60 + global * 3} 100% 60%)`, intensity: 3, range: 26 }
   })
 
-export const Manada = (h: Video.H, frame: number) => {
+export const manada = (h: Video.H, frame: number): Video.Content => {
   const global = shots.manada.from + frame
   const kick = pulse(global, 6)
   const rise = Animation.progress(frame, 0, 250, "easeInOut")
@@ -220,7 +220,7 @@ export const Manada = (h: Video.H, frame: number) => {
   }
   const kaleido = frame < 168 ? 0 : frame < 264 ? 6 : 10
   return h.group(
-    TripView(h, {
+    trip(h, {
       t: global / 30,
       kaleido,
       spin: global / 50,
@@ -230,8 +230,8 @@ export const Manada = (h: Video.H, frame: number) => {
       bands: 2,
       hue: global / 30,
       zoom: 1 + 0.08 * kick,
-    }, [PampaView(h, world, [Skin(h, { frame, missing: 1, rainbow: 0.7, hue: global * 4, eyes: "spiral" })])]),
-    Vignette(h, 0.6),
+    }, [pampa(h, world, [skin(h, { frame, missing: 1, rainbow: 0.7, hue: global * 4, eyes: "spiral" })])]),
+    vignette(h, 0.6),
   )
 }
 
@@ -250,7 +250,7 @@ const spiralPath = (turns: number, reach: number, arm: number) => {
   return points.join(" ")
 }
 
-export const Sunburst = (h: Video.H, global: number, colors: readonly [string, string]) => {
+export const sunburst = (h: Video.H, global: number, colors: readonly [string, string]): Video.Content => {
   const rays = 24
   const turn = global * 0.9
   return h.group.translateBy({ x: 960, y: 540 }).children(
@@ -270,7 +270,7 @@ export const Sunburst = (h: Video.H, global: number, colors: readonly [string, s
   )
 }
 
-export const Muuu = (h: Video.H, frame: number) => {
+export const muuu = (h: Video.H, frame: number): Video.Content => {
   const global = shots.muuu.from + frame
   const beat = beatAt(global)
   const eighth = Math.max(0, 1 - ((global - shots.muuu.from) % 7.5) / 7.5)
@@ -292,14 +292,14 @@ export const Muuu = (h: Video.H, frame: number) => {
   const colors: readonly [string, string] = beat.index % 8 < 4 ? [magenta, "#1A0024"] : ["#FFE14D", "#FF3C7E"]
   const word = "MUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUU"
   return h.group(
-    TripView(h, {
+    trip(h, {
       t: global / 30,
       swirl: 0.5 * Math.sin(frame / 18),
       warp: 0.006 + 0.01 * eighth,
       waves: 3,
       split: 0.006 * kick,
     }, [
-      Sunburst(h, global, colors),
+      sunburst(h, global, colors),
       h.group.translateBy({ x: 960, y: 540 }).transform({ rotation: -global * 2.2 }).children(
         ...Array.from({ length: 4 }, (_, arm) => h.label.geometry({ x: 0, y: 0, path: { d: spiralPath(1.5, 1250, (arm * Math.PI) / 2), offset: ((frame * 0.003) % 0.2) - 0.1 } })
           .style({
@@ -310,8 +310,8 @@ export const Muuu = (h: Video.H, frame: number) => {
             stroke: { color: ink, width: 9, join: "round" },
           }).children(word)),
       ),
-      PampaView(h, world, [Skin(h, { frame, missing: 1, rainbow: 0.85, hue: global * 6, eyes: "spiral" })]),
+      pampa(h, world, [skin(h, { frame, missing: 1, rainbow: 0.85, hue: global * 6, eyes: "spiral" })]),
     ]),
-    Vignette(h, 0.5),
+    vignette(h, 0.5),
   )
 }

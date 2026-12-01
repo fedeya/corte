@@ -1,9 +1,9 @@
 import { Animation, Space, type Video } from "corte"
-import { copiesAt, Heap } from "./crowd.ts"
-import { clamp01, ease, easeOut, lerp, type Part, pop, Sky, WorldView } from "./look.ts"
+import { copiesAt, heap } from "./crowd.ts"
+import { clamp01, ease, easeOut, lerp, type Part, pop, sky, world } from "./look.ts"
 import { coral, cream, cubo, daylight, gold, lilac, lime, violet } from "./model.ts"
-import { blink, Heart, Terminal, typedBy, typing } from "./terminal.ts"
-import { forest, hills, meadow, Star } from "./versions.ts"
+import { blink, heart, terminal, typedBy, typing } from "./terminal.ts"
+import { forest, hills, meadow, star } from "./versions.ts"
 import { height, width } from "./timeline.ts"
 
 // The way to stop it, and why not to: "delete the default cube", Cubo's eyes, "jk", a party,
@@ -16,11 +16,11 @@ const deleteEnter = typedBy(deleteText, deleteAt, deleteRate) + 10
 /** The frame the copies stop at: the count the terminal froze on. */
 const frozenCount = copiesAt(180)
 
-export const DeletePart: Part = (h, frame) => {
+export const deletePart: Part = (h, { frame }) => {
   const entered = frame >= deleteEnter
-  return Terminal(h, {
+  return terminal(h, {
     frame: entered ? deleteEnter + (frame - deleteEnter) * 0.35 : frame,
-    icon: (h, box) => Heap(h, box, 120),
+    icon: (h, box) => heap(h, box, 120),
     // As "stop" left it, the count frozen; then the line that does stop it.
     lines: [
       { kind: "typed", text: "make it better" },
@@ -59,7 +59,7 @@ const crowd = (frame: number, start: number, options: { readonly happy?: boolean
 
 const dusk: Space.Light = { direction: [-0.4, 0.9, 1.1], color: "#D9DDF5", ambient: 0.55, sky: "#C9CDEE", ground: "#B9C7A8", shadow: { softness: 0.08 } }
 
-export const Eyes: Part = (h, frame) => {
+export const eyes: Part = (h, { frame }) => {
   const turn = ease((frame - 12) / 26)
   const big = pop((frame - 46) / 10)
   const tremble = frame > 60 ? Math.sin(frame * 2.1) * 0.006 : 0
@@ -72,8 +72,8 @@ export const Eyes: Part = (h, frame) => {
     projection: { kind: "perspective", fov: 30 }, focus: { distance: distance - 0.5, blur: 0.03 },
   }
   return h.group.children(
-    Sky(h, "#9FA6D8", "#D4D2EE"),
-    WorldView(h, {
+    sky(h, "#9FA6D8", "#D4D2EE"),
+    world(h, {
       camera, samples: 2, light: dusk, fog: { color: "#D4D2EE", near: 10, far: 40 }, occlusion: { radius: 0.35, strength: 0.8 },
       things: [
         meadow, ...hills, ...forest.filter(({ position = [0, 0, 0] }) => position[2] < -6),
@@ -102,23 +102,23 @@ const jkRate = 0.75
 const jkEnter = typedBy(jkText, jkAt, jkRate) + 12
 
 /** Cubo in the terminal's icon, its eyes as they are, a heart over it when it's happy. */
-const Portrait = (h: Video.H, box: { readonly x: number; readonly y: number; readonly width: number; readonly height: number }, frame: number, mood: "big" | "happy") =>
+const portrait = (h: Video.H, box: { readonly x: number; readonly y: number; readonly width: number; readonly height: number }, frame: number, mood: "big" | "happy") =>
   h.group.children(
-    WorldView(h, {
+    world(h, {
       camera: { position: [0.6, 1.4, 4.4], target: [0, 0.8, 0], projection: { kind: "perspective", fov: 26 } }, samples: 2,
       light: { direction: [-0.5, 1, 1.2], ambient: 0.55, sky: "#EEF0FF", ground: "#FFEBD2" },
       things: [cubo({ heading: 10, eyes: mood, cheer: mood === "happy" ? 1 : 0, wavePhase: frame / 8, hop: mood === "happy" ? Math.abs(Math.sin(frame / 10 * Math.PI)) * 0.15 : 0 })],
     }, box),
-    ...(mood === "happy" ? [Heart(h, box.x + box.width * 0.5, box.y + 22 - Math.abs(Math.sin(frame / 10 * Math.PI)) * 8, 46, "#FF5C8A")] : []),
+    ...(mood === "happy" ? [heart(h, box.x + box.width * 0.5, box.y + 22 - Math.abs(Math.sin(frame / 10 * Math.PI)) * 8, 46, "#FF5C8A")] : []),
   )
 
-export const Jk: Part = (h, frame) => {
+export const jk: Part = (h, { frame }) => {
   const entered = frame >= jkEnter
   const interrupted = frame >= 12
   const zoom = ease((frame - 92) / 28)
-  const screen = Terminal(h, {
+  const screen = terminal(h, {
     frame,
-    icon: (h, box) => Portrait(h, box, frame, entered ? "happy" : "big"),
+    icon: (h, box) => portrait(h, box, frame, entered ? "happy" : "big"),
     lines: [
       { kind: "typed", text: deleteText },
       interrupted
@@ -135,7 +135,7 @@ export const Jk: Part = (h, frame) => {
   return h.group.opacity(1 - clamp01((frame - 108) / 12)).children(
     h.group.transform({ scale: lerp(1, 9, zoom ** 2), origin: { x: 270, y: 220 } }).children(
       screen,
-      ...(heartShown ? [Heart(h, 150 + 52 * 1.2 + typedWidth + 70, 400 + 120 + 2 * 84 + 90 - 18, 40 * pop((frame - typedBy(jkText, jkAt, jkRate) - 2) / 8), "#FF5C8A")] : []),
+      ...(heartShown ? [heart(h, 150 + 52 * 1.2 + typedWidth + 70, 400 + 120 + 2 * 84 + 90 - 18, 40 * pop((frame - typedBy(jkText, jkAt, jkRate) - 2) / 8), "#FF5C8A")] : []),
     ),
   )
 }
@@ -155,7 +155,7 @@ const confetti = (time: number): ReadonlyArray<Space.Thing> => Array.from({ leng
   }
 })
 
-export const Party: Part = (h, frame) => {
+export const party: Part = (h, { frame }) => {
   const at = (time: number): Space.World => {
     const orbit = time / 120 * 40 - 20
     const camera: Space.Camera = {
@@ -174,8 +174,8 @@ export const Party: Part = (h, frame) => {
     }
   }
   return h.group.children(
-    Sky(h, "#B9C8FF", "#E8E4FB"),
-    WorldView(h, Space.shutter({ samples: 6, open: 0.45 }, (offset) => at(frame + offset))),
+    sky(h, "#B9C8FF", "#E8E4FB"),
+    world(h, Space.shutter({ samples: 6, open: 0.45 }, (offset) => at(frame + offset))),
   )
 }
 
@@ -193,7 +193,7 @@ const pitch = 1.15
 const word = [..."corte"].flatMap((letter, index) => (letters[letter] ?? []).flatMap((row, y) => [...row].flatMap((cell, x) =>
   cell === "#" ? [0, 1].flatMap((dy) => [0, 1].map((dx) => [((index * 6 + x) * 2 + dx - 28.5) * pitch, ((y - 2) * 2 + dy - 4.5) * pitch] as const)) : [])))
 
-export const Aerial: Part = (h, frame) => {
+export const aerial: Part = (h, { frame }) => {
   const camera: Space.Camera = { position: [0, 60, 0.001], target: [0, 0, 0], up: [0, 0, -1], projection: { kind: "orthographic", height: lerp(44, 49, ease(frame / 180)) } }
   const things = word.map(([x, z], index): Space.Thing => {
     const from = [(Animation.random(91, index) - 0.5) * 70, (Animation.random(92, index) - 0.5) * 40] as const
@@ -206,7 +206,7 @@ export const Aerial: Part = (h, frame) => {
   })
   return h.group.children(
     h.rect.geometry({ x: 0, y: 0, width, height }).style({ fill: "#F6E7C8" }),
-    WorldView(h, {
+    world(h, {
       camera, samples: 2, light: { ...daylight, direction: [-0.6, 1.3, -0.5], shadow: { softness: 0.05 } },
       things: [{ mesh: "floor", rotation: [-90, 0, 0], scale: 4, color: "#F6E7C8", shadow: false }, ...things],
     }),
@@ -215,13 +215,13 @@ export const Aerial: Part = (h, frame) => {
 
 // The end: the terminal, Cubo happy in its icon, and the name.
 
-export const End: Part = (h, frame) => {
+export const end: Part = (h, { frame }) => {
   const card = ease((frame - 70) / 24)
   const out = clamp01((frame - 160) / 20)
   return h.group.opacity(1 - out).children(
-    h.group.opacity(1 - card).children(Terminal(h, {
+    h.group.opacity(1 - card).children(terminal(h, {
       frame,
-      icon: (h, box) => Portrait(h, box, frame, "happy"),
+      icon: (h, box) => portrait(h, box, frame, "happy"),
       lines: [
         { kind: "typed", text: jkText },
         { kind: "status", text: "Rendering together…", running: true, color: lime },
@@ -231,13 +231,13 @@ export const End: Part = (h, frame) => {
     })),
     h.group.opacity(card).translateBy({ x: 0, y: 30 * (1 - card) }).children(
       h.rect.geometry({ x: 0, y: 0, width, height }).style({ fill: "#0E0C14" }),
-      Portrait(h, { x: width / 2 - 200, y: 150, width: 400, height: 400 }, frame, "happy"),
+      portrait(h, { x: width / 2 - 200, y: 150, width: 400, height: 400 }, frame, "happy"),
       h.label.geometry({ x: width / 2, y: 700 }).style({ fontSize: 150, family: "Black", fill: cream, anchor: "middle" }).children("corte"),
       h.label.geometry({ x: width / 2, y: 800 }).style({ fontSize: 46, family: "Body", fill: "#8E86A3", anchor: "middle" }).children(
         "videos in TypeScript. ",
         h.span.style({ fill: lime }).children("now in 3D."),
       ),
-      ...(frame > 110 ? [Star(h, width / 2 + 330, 560, 34 * pop((frame - 110) / 10), lime)] : []),
+      ...(frame > 110 ? [star(h, width / 2 + 330, 560, 34 * pop((frame - 110) / 10), lime)] : []),
     ),
   )
 }

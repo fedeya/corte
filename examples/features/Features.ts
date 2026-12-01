@@ -1,5 +1,4 @@
-import { Schema } from "effect"
-import { Animation, Composition, Video, VideoUI } from "corte"
+import { Animation, Video, VideoUI } from "corte"
 import { AssetId } from "corte/Scene"
 import { inter } from "../hello-video/settings.ts"
 
@@ -15,13 +14,14 @@ const orange = "#FF6443"
 const solar = "#FFD048"
 const violet = "#5B3DD5"
 
-const Chip = (h: Video.H, word: string, fill: string) =>
+const chip = (h: Video.H, word: string, fill: string): Video.Content =>
   h.label.geometry({ x: 0, y: 0 }).style({ fontSize: 20, fill: ink, box: { fill, padding: { x: 12, y: 5 }, radius: 8 } }).children(word)
 
 const Tour = Video.view({
   name: "FeatureTour",
-  props: Schema.Struct({ frame: Composition.FrameIndex }),
-  view: (h, { frame }) => {
+  reads: { time: Video.Time },
+  view: (h) => {
+    const { frame } = h.reads.time
     const enter = Animation.spring({ frame, fps: video.fps, damping: 12 })
     const draw = Animation.progress(frame, 20, 60, "easeInOut")
     const length = 620
@@ -31,7 +31,7 @@ const Tour = Video.view({
       h.stack.gap(14).align("center").translateBy({ x: 640, y: 36 }).transform({ scale: enter, origin: { x: 0, y: 60 } }).children(
         h.label.geometry({ x: 0, y: 0 }).style({ fontSize: 60, fill: paper }).children("Nothing measured."),
         h.label.geometry({ x: 0, y: 0 }).style({ fontSize: 24, fill: lilac }).children("Text wraps, boxes fit, stacks stack."),
-        h.stack.row().gap(10).children(Chip(h, "stack", lime), Chip(h, "wrap", solar), Chip(h, "badge", lilac)),
+        h.stack.row().gap(10).children(chip(h, "stack", lime), chip(h, "wrap", solar), chip(h, "badge", lilac)),
       ),
       // Wrapped text in a box that grows upward from its baseline.
       h.label.geometry({ x: 60, y: 420 })
@@ -89,5 +89,4 @@ export default VideoUI.composition({
     videos: { bars: new URL("./assets/bars.mp4", import.meta.url) },
   },
   component: Tour,
-  props: (frame) => ({ frame }),
 })

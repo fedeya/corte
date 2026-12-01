@@ -1,9 +1,9 @@
-import { Audio, Captions, Composition, Sequence, Video, VideoUI } from "corte"
-import { Effect, Schema } from "effect"
+import { Captions, Sequence, Video, VideoUI } from "corte"
+import { Effect } from "effect"
 import { color, type Ctx, font, type Part } from "./look.ts"
 import { score } from "./score.ts"
 import { clips, moments } from "./script.ts"
-import { Button, Hook, Landing, Turn } from "./shots.ts"
+import { button, hook, landing, turn } from "./shots.ts"
 import { fps, height, lengthOf, shots, type ShotName, startOf, width } from "./timeline.ts"
 
 // The film: its assets, its shots in the order timeline.ts gives them, the voices, sounds and
@@ -25,38 +25,26 @@ const assets = {
   defaultFont: font.body,
 }
 
-const parts: Readonly<Record<ShotName, Part>> = { hook: Hook, turn: Turn, button: Button, landing: Landing }
-
-const ShotProps = Schema.Struct({
-  frame: Composition.FrameIndex,
-  global: Composition.FrameIndex,
-  cues: Audio.Cues,
-  fonts: Video.Fonts,
-})
+const parts: Readonly<Record<ShotName, Part>> = { hook, turn, button, landing }
 
 /**
- * What a shot knows, `here` being the shot that is drawing and `of` the one being drawn (another
- * shot, for a callback or a cold open): cues come in `of`'s own frames, and a wrong name fails
- * loudly with the names there are.
+ * What shot `of` knows: the fonts, and any shot at one of its frames, for a callback or a cold open.
+ * That shot is drawn `Video.at` its own moment, so its windows and cues count from its start.
  */
-const context = (fonts: Video.Fonts, cues: Audio.Cues, global: number, here: ShotName, of: ShotName): Ctx => {
-  const shift = startOf(here) - startOf(of)
-  return {
-    fonts,
-    global,
-    cue: (name) => {
-      const found = cues[name]
-      if (found === undefined) throw new Error(`No cue is named "${name}": there are ${Object.keys(cues).join(", ")}`)
-      return { start: found.start + shift, end: found.end + shift }
-    },
-    shot: (h, name, frame) => parts[name](h, frame, context(fonts, cues, startOf(name) + frame, here, name)),
-  }
-}
+const context = (fonts: Video.Fonts, of: ShotName): Ctx => ({
+  fonts,
+  shot: (h, name, frame) => Video.at(
+    h,
+    { key: `${name}-${frame}`, from: startOf(name) - startOf(of), durationInFrames: lengthOf(name), frame },
+    (now) => parts[name](h, now, context(fonts, name)),
+  ),
+})
 
+/** A shot as a view: its part at the shot's moment, with the composition's fonts. */
 const view = (name: ShotName) => Video.view({
   name,
-  props: ShotProps,
-  view: (h, { frame, global, cues, fonts }) => parts[name](h, frame, context(fonts, cues, global, name, name)),
+  reads: { time: Video.Time, fonts: Video.Fonts },
+  view: (h) => parts[name](h, h.reads.time, context(h.reads.fonts, name)),
 })
 
 const shot = (entry: typeof shots[number]): Sequence.Shot<VideoUI.SceneTreeError> => {
@@ -67,7 +55,7 @@ const shot = (entry: typeof shots[number]): Sequence.Shot<VideoUI.SceneTreeError
     ...("transition" in entry ? { transition: entry.transition } : {}),
     ...(declared === undefined ? {} : { cues: declared }),
     clips: clips[entry.name],
-    render: VideoUI.shot(view(entry.name), (frame, at) => ({ frame, global: at.global, cues: at.cues, fonts: at.fonts })),
+    render: VideoUI.shot(view(entry.name)),
   }
 }
 

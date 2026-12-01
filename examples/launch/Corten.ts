@@ -1,5 +1,5 @@
 import { Schema } from "effect"
-import { Animation, Captions, Composition, Sequence, Speech, Video, VideoUI } from "corte"
+import { Animation, Captions, Sequence, Speech, Video, VideoUI } from "corte"
 import { AssetId } from "corte/Scene"
 import { inter } from "../hello-video/settings.ts"
 import { soundtrack } from "./corten-score.ts"
@@ -59,7 +59,7 @@ const tokenColor = (token: string, previous: string) =>
   : muted
 
 /** One line of a diff as styled runs: the marker, then each token in its color. */
-const DiffRuns = (h: Video.H, line: string): ReadonlyArray<Video.Content | string> => {
+const diffRuns = (h: Video.H, line: string): ReadonlyArray<Video.Content | string> => {
   const marker = line.slice(0, 2)
   let previous = ""
   return [
@@ -72,12 +72,12 @@ const DiffRuns = (h: Video.H, line: string): ReadonlyArray<Video.Content | strin
   ]
 }
 
-const Film = (h: Video.H, frame: number) => {
+const film = (h: Video.H, frame: number): Video.Content => {
   const step = Math.floor(frame / 2)
   return h.image.source(grain).geometry({ x: -(step * 7919 % 160), y: -(step * 104_729 % 90), width: 2112, height: 1188 })
 }
 
-const Vignette = (h: Video.H, strength: number) => h.rect.geometry({ x: 0, y: 0, width, height })
+const vignette = (h: Video.H, strength: number): Video.Content => h.rect.geometry({ x: 0, y: 0, width, height })
   .style({
     fill: { kind: "radial", center: { x: width / 2, y: height / 2 }, radius: 1200, radiusY: 675, stops: [
       { offset: 0.5, color: night, opacity: 0 },
@@ -86,7 +86,7 @@ const Vignette = (h: Video.H, strength: number) => h.rect.geometry({ x: 0, y: 0,
   })
 
 /** The camera's viewfinder: corners, REC, the take, and the timecode. */
-const Viewfinder = (h: Video.H, take: number, at: number) => {
+const viewfinder = (h: Video.H, take: number, at: number): Video.Content => {
   const corner = (x: number, y: number, dx: number, dy: number) => [
     h.rect.geometry({ x: dx > 0 ? x : x - 60, y: y - 2, width: 60, height: 4 }).style({ fill: white }),
     h.rect.geometry({ x: x - 2, y: dy > 0 ? y : y - 60, width: 4, height: 60 }).style({ fill: white }),
@@ -106,7 +106,7 @@ const Viewfinder = (h: Video.H, take: number, at: number) => {
 }
 
 /** The clapperboard: rises into shot, claps, and is pulled out of it. */
-const Clapper = (h: Video.H, take: number, at: number, enter: number, clap: number): ReadonlyArray<Video.Content> => {
+const clapper = (h: Video.H, take: number, at: number, enter: number, clap: number): ReadonlyArray<Video.Content> => {
   if (at > clap + 18) return []
   const rise = enter < 0 ? 1 : spring(at, enter, 14)
   const out = easeIn((at - clap - 5) / 12)
@@ -152,7 +152,7 @@ const tint = (color: string, opacity: number) => ({
 })
 
 /** A rubber stamp slammed onto the frame. */
-const Stamp = (h: Video.H, text: string, age: number, good: boolean) => {
+const stamp = (h: Video.H, text: string, age: number, good: boolean): Video.Content => {
   const slam = 1 + 1.6 * (1 - easeIn(age / 6))
   const color = good ? lime : red
   const label = h.label.geometry({ x: 0, y: 60 })
@@ -168,8 +168,8 @@ const Stamp = (h: Video.H, text: string, age: number, good: boolean) => {
 }
 
 /** The fix: the lines of code the next take is shot with. */
-const Note = (h: Video.H, lines: ReadonlyArray<string>, age: number) => {
-  const runs = lines.flatMap((line, index) => [...(index === 0 ? [] : ["\n"]), ...DiffRuns(h, line)])
+const note = (h: Video.H, lines: ReadonlyArray<string>, age: number): Video.Content => {
+  const runs = lines.flatMap((line, index) => [...(index === 0 ? [] : ["\n"]), ...diffRuns(h, line)])
   return h.stack.gap(12).translateBy({ x: 1180 + 900 * (1 - ease(age / 14)), y: 640 }).children(
     h.label.geometry({ x: 0, y: 0 }).style({ fontSize: 22, fill: muted, family: mono }).children(
       h.span.style({ fill: ink, box: { fill: lime, padding: { x: 10, y: 4 }, radius: 6 } }).children("FIX"),
@@ -188,12 +188,12 @@ const Note = (h: Video.H, lines: ReadonlyArray<string>, age: number) => {
   )
 }
 
-const Chip = (h: Video.H, text: string, fill: string) =>
+const chip = (h: Video.H, text: string, fill: string): Video.Content =>
   h.label.geometry({ x: 0, y: 0 }).style({ fontSize: 30, fill: ink, family: mono, box: { fill, padding: { x: 18, y: 9 }, radius: 10 } })
     .children(text)
 
 /** Lights you only get on a film set: blurred bokeh and a leak of warm light across the lens. */
-const Atmosphere = (h: Video.H, at: number): ReadonlyArray<Video.Content> => [
+const atmosphere = (h: Video.H, at: number): ReadonlyArray<Video.Content> => [
   h.rect.geometry({ x: 0, y: 0, width, height })
     .style({
       fill: { kind: "radial", center: { x: 1250, y: 380 }, radius: 1400, radiusY: 900, stops: [
@@ -222,13 +222,13 @@ const Atmosphere = (h: Video.H, at: number): ReadonlyArray<Video.Content> => [
   ),
 ]
 
-const Letterbox = (h: Video.H, progress: number): ReadonlyArray<Video.Content> => [
+const letterbox = (h: Video.H, progress: number): ReadonlyArray<Video.Content> => [
   h.rect.geometry({ x: 0, y: 0, width, height: 110 * progress }).style({ fill: "#000000" }),
   h.rect.geometry({ x: 0, y: height - 110 * progress, width, height: 110 * progress }).style({ fill: "#000000" }),
 ]
 
 /** What the camera sees at a frame of a take, before any "¡Corten!". */
-const Picture = (h: Video.H, take: TakeName, at: number) => {
+const picture = (h: Video.H, take: TakeName, at: number): Video.Content => {
   const plan = takes[take]
   const rolling = at - plan.clap
   const number = takeNumber[take]
@@ -246,7 +246,7 @@ const Picture = (h: Video.H, take: TakeName, at: number) => {
             kicker(lime, 116, 470, "start"),
             h.label.geometry({ x: mix(-2600, 110, spring(at, plan.clap + 6, 15)), y: 610 }).style({ fontSize: 150, fill: white }).children(title),
           ]),
-          Vignette(h, 0.5),
+          vignette(h, 0.5),
         ]
       // It fits now. It's also gray.
       case "second":
@@ -270,7 +270,7 @@ const Picture = (h: Video.H, take: TakeName, at: number) => {
         const ready = take === "last"
         const settle = ease((rolling - 4) / 18)
         return [
-          ...Atmosphere(h, at),
+          ...atmosphere(h, at),
           ...(rolling < 0 ? [] : [
             kicker(lime, 120, 236, "start"),
             h.group.shadow({ x: 0, y: 26, blur: 22, color: "#000000", opacity: 0.75 })
@@ -304,7 +304,7 @@ const Picture = (h: Video.H, take: TakeName, at: number) => {
                 // Every chip in its place: the stack lays them out.
                 h.stack.row().gap(16).align("center").justify("center").translateBy({ x: width / 2, y: 890 + 30 * (1 - ease((rolling - 24) / 14)) })
                   .children(...chips.map(({ text, fill }, index) =>
-                    h.group.opacity(ease((rolling - 24 - index * 3) / 8)).children(Chip(h, text, fill)))),
+                    h.group.opacity(ease((rolling - 24 - index * 3) / 8)).children(chip(h, text, fill)))),
               ]
               // Every chip dropped on the same spot.
               : chips.map(({ text, fill }, index) => {
@@ -323,16 +323,16 @@ const Picture = (h: Video.H, take: TakeName, at: number) => {
                   )
               })),
           ]),
-          ...Letterbox(h, ease((rolling - 2) / 16)),
-          Vignette(h, 0.55),
+          ...letterbox(h, ease((rolling - 2) / 16)),
+          vignette(h, 0.55),
         ]
       }
     }
   })()
   return h.group(
     ...subject,
-    Viewfinder(h, number, at),
-    ...Clapper(h, number, at, enter, plan.clap),
+    viewfinder(h, number, at),
+    ...clapper(h, number, at, enter, plan.clap),
   )
 }
 
@@ -344,8 +344,10 @@ const shake = (age: number, strength: number) => {
 
 const Take = Video.view({
   name: "Take",
-  props: Schema.Struct({ frame: Composition.FrameIndex, take: Schema.Literals(["first", "second", "third", "last"]) }),
-  view: (h, { frame, take }) => {
+  props: Schema.Struct({ take: Schema.Literals(["first", "second", "third", "last"]) }),
+  reads: { time: Video.Time },
+  view: (h, { take }) => {
+    const { frame } = h.reads.time
     const plan = takes[take]
     const good = take === "last"
     // The last take plays on to its stamp; the others stop dead on "¡Corten!".
@@ -358,7 +360,7 @@ const Take = Video.view({
     return h.group(
       h.group.translateBy({ x: clapShake.x + stampShake.x, y: clapShake.y + stampShake.y })
         .transform({ scale: punch, origin: { x: width / 2, y: height / 2 } })
-        .children(Picture(h, take, Math.min(frame, freeze))),
+        .children(picture(h, take, Math.min(frame, freeze))),
       // The clap's flash, and the freeze: black and white, a little darker.
       ...(frame >= plan.clap && frame < plan.clap + 4 ? [h.rect.geometry({ x: 0, y: 0, width, height })
         .style({ fill: white, opacity: 0.45 * (1 - (frame - plan.clap) / 4) })] : []),
@@ -366,9 +368,9 @@ const Take = Video.view({
         h.group.blend("saturation").children(h.rect.geometry({ x: 0, y: 0, width, height }).style({ fill: "#808080" })),
         h.rect.geometry({ x: 0, y: 0, width, height }).style({ fill: night, opacity: 0.3 }),
       ] : []),
-      Film(h, frame),
-      ...(frame >= plan.stamp ? [Stamp(h, good ? "¡ESA VA!" : "¡CORTEN!", frame - plan.stamp, good)] : []),
-      ...(fix !== undefined && "note" in plan && frame >= plan.note ? [Note(h, fix, frame - plan.note)] : []),
+      film(h, frame),
+      ...(frame >= plan.stamp ? [stamp(h, good ? "¡ESA VA!" : "¡CORTEN!", frame - plan.stamp, good)] : []),
+      ...(fix !== undefined && "note" in plan && frame >= plan.note ? [note(h, fix, frame - plan.note)] : []),
     )
   },
 })
@@ -382,8 +384,9 @@ const roles = [
 
 const Credits = Video.view({
   name: "Credits",
-  props: Schema.Struct({ frame: Composition.FrameIndex }),
-  view: (h, { frame }) => {
+  reads: { time: Video.Time },
+  view: (h) => {
+    const { frame } = h.reads.time
     // The roll stops with "corte." on center; then the iris closes on it.
     const rolled = Math.min(frame, credits.irisFrom)
     const end = 600 + 9 * (credits.irisFrom - rolled)
@@ -411,10 +414,10 @@ const Credits = Video.view({
       ...(radius <= 0 ? [] : [h.group(
         h.mask(h.ellipse.geometry({ cx: width / 2, cy: 535, rx: radius, ry: radius }).style({ fill: "#FFFFFF" })),
         h.rect.geometry({ x: 0, y: 0, width, height }).style({ fill: night }),
-        ...Atmosphere(h, frame + 200).slice(2),
+        ...atmosphere(h, frame + 200).slice(2),
         roll,
-        Vignette(h, 0.6),
-        Film(h, frame),
+        vignette(h, 0.6),
+        film(h, frame),
       )]),
     )
   },
@@ -422,8 +425,9 @@ const Credits = Video.view({
 
 const Logo = Video.view({
   name: "Logo",
-  props: Schema.Struct({ frame: Composition.FrameIndex }),
-  view: (h, { frame }) => {
+  reads: { time: Video.Time },
+  view: (h) => {
+    const { frame } = h.reads.time
     // "¡Corten!" — and it does, mid-shot.
     if (frame >= logo.cut) return h.rect.geometry({ x: 0, y: 0, width, height }).style({ fill: "#000000" })
     const pop = back(frame / 9)
@@ -435,8 +439,8 @@ const Logo = Video.view({
       ),
       h.label.geometry({ x: width / 2, y: 712 }).style({ fontSize: 46, fill: lilac, anchor: "middle", opacity: ease((frame - 6) / 8) })
         .children("TypeScript in. MP4 out."),
-      Vignette(h, 0.6),
-      Film(h, frame),
+      vignette(h, 0.6),
+      film(h, frame),
     )
   },
 })
@@ -460,7 +464,7 @@ const DirectorCaption = Video.view({
 const voices = (list: ReadonlyArray<Line>) =>
   list.map(({ text, frame, caption }) => Speech.say(text, { startFrame: frame, language: "es", voice: "F1", gain: 1.6, caption }))
 
-const shot = (take: TakeName) => VideoUI.shot(Take, (frame) => ({ frame, take }))
+const shot = (take: TakeName) => VideoUI.shot(Take, () => ({ take }))
 const wipe = { kind: "wipe", durationInFrames: transition.wipe } as const
 
 export default Sequence.make({
@@ -484,8 +488,8 @@ export default Sequence.make({
     {
       name: credits.name, durationInFrames: credits.durationInFrames,
       transition: { kind: "fade", durationInFrames: credits.fade },
-      render: VideoUI.shot(Credits, (frame) => ({ frame })),
+      render: VideoUI.shot(Credits),
     },
-    { name: logo.name, durationInFrames: logo.durationInFrames, clips: voices(lines.logo), render: VideoUI.shot(Logo, (frame) => ({ frame })) },
+    { name: logo.name, durationInFrames: logo.durationInFrames, clips: voices(lines.logo), render: VideoUI.shot(Logo) },
   ],
 })

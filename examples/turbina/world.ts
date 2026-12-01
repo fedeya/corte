@@ -235,7 +235,7 @@ const cowl = Space.lathe({
 // ---------------------------------------------------------------------------------------------
 // The source.
 
-export const Pampa = Space.source("Pampa", {
+export const Pampa = Space.source("pampa", {
   meshes: {
     spot: Space.file(asset("spot/spot_triangulated.obj"), { size: 1.75 }),
     fox: Space.file(asset("Fox.glb"), { size: 1.45 }),

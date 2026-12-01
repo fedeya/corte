@@ -11,7 +11,7 @@ Everything in a frame is shapes, text and pictures, until you need pixels no sha
 A source has a name, a Schema for its params, and a function that fills a canvas: straight RGBA, as many pixels across as the frame shows the box with, clear to start with. Declare it in the composition's assets, and show it with `h.pixels`:
 
 ```ts
-const Rings = Pixels.source("Rings", {
+const Rings = Pixels.source("rings", {
   params: Schema.Struct({ phase: Schema.Finite }),
   draw: ({ width, height, rgba }, { phase }) => {
     for (let y = 0; y < height; y++) {
@@ -44,7 +44,7 @@ The renderer is a native package, such as `corte-space-darwin-arm64`, that corte
 
 ```ts
 const pawn = Space.lathe({ profile: [[0, 0], [0.34, 0], [0.3, 0.12], [0.12, 0.52], [0.2, 0.58], [0.12, 0.86], [0, 0.9]] })
-const Board = Space.source("Board", { meshes: { square: Space.box(), pawn } })
+const Board = Space.source("board", { meshes: { square: Space.box(), pawn } })
 
 h.pixels.source(Board.with({
   camera: { position: [12, 10, 12], projection: { kind: "orthographic", height: 9 } },
@@ -164,7 +164,7 @@ To draw many copies of a model made of parts, `Space.combine` puts the parts tog
 A thing's `texture` names a picture the source holds, painted over the mesh by its texture coordinates, and tinted by the thing's `color`, so white shows it as it is. Every mesh Space makes has coordinates: a box shows the whole picture on each face, upright seen from outside, a plane once or `repeat` times, a lathe wraps it round once. OBJ files bring theirs from `vt` lines, and glTF from `TEXCOORD_0`.
 
 ```ts
-const Stage = Space.source("Stage", {
+const Set = Space.source("set", {
   meshes: { floor: Space.plane({ width: 20, height: 20, repeat: [10, 10] }), card: Space.plane() },
   textures: {
     tiles: { width: 64, height: 64, rgba: checker },
@@ -181,7 +181,7 @@ A thing can show a scene: any frame of corte, drawn first as a texture of its ow
 
 ```ts
 const screen = { mesh: "screen", color: "#FFFFFF", texture: "screen", material: { emission: 0.9 } }
-h.pixels.source(Stage.with({ ...world, things: [screen] })).geometry(box).children(
+h.pixels.source(Set.with({ ...world, things: [screen] })).geometry(box).children(
   h.texture.name("screen").geometry({ width: 960, height: 540 }).children(
     h.rect.geometry({ x: 0, y: 0, width: 960, height: 540 }).style({ fill: "#151020" }),
     h.label.geometry({ x: 480, y: 300 }).style({ fontSize: 120, fill: "#DCFF47", anchor: "middle" }).children(`frame ${frame}`),
@@ -202,7 +202,7 @@ camera: { position: [0, 1.2, 4], target: [0, 0.8, 0], projection: { kind: "persp
 Motion blur is the world seen with the shutter open for a while: `Space.shutter` asks for the world at several moments around the frame's own and the source averages them, so what moves blurs along its path, and what turns blurs round its turn. Make the world a function of time, and give it to the shutter:
 
 ```ts
-h.pixels.source(Stage.with(Space.shutter({ samples: 8, open: 0.5 }, (offset) => worldAt(frame + offset)))).geometry(box)
+h.pixels.source(Set.with(Space.shutter({ samples: 8, open: 0.5 }, (offset) => worldAt(frame + offset)))).geometry(box)
 ```
 
 `open` is the share of a frame the shutter stays open, half by default, and each sample is a whole drawing, so eight samples cost eight frames' drawing. With several samples a drawing needs fewer of its own: `samples: 1` in each world is often enough.
@@ -212,7 +212,7 @@ h.pixels.source(Stage.with(Space.shutter({ samples: 8, open: 0.5 }, (offset) => 
 Meshes made elsewhere come in as files: `Space.file` names an `.obj`, `.gltf` or `.glb` file, which the source reads when the composition's assets load.
 
 ```ts
-const Stage = Space.source("Stage", {
+const Set = Space.source("set", {
   meshes: {
     square: Space.box(),
     cow: Space.file(new URL("./assets/spot.obj", import.meta.url), { size: 0.95 }),
@@ -233,7 +233,7 @@ A model's base color texture comes with it, embedded in a GLB or as a data URI, 
 A model with a skin brings its skeleton and its animations. A thing plays one with `animation`: the `clip` by name, and the `time` into it, in seconds; it loops. A walk is a clip at the frame's time; a pose held is a clip at one time.
 
 ```ts
-const Stage = Space.source("Stage", { meshes: { fox: Space.file(new URL("./Fox.glb", import.meta.url), { size: 2 }) } })
+const Set = Space.source("set", { meshes: { fox: Space.file(new URL("./Fox.glb", import.meta.url), { size: 2 }) } })
 { mesh: "fox", color: "#FFFFFF", position: [x, 0, 0], rotation: [0, 90, 0], animation: { clip: "Walk", time: frame / 30 } }
 ```
 

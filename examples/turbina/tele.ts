@@ -1,8 +1,8 @@
 import { Animation, type Space, type Video } from "corte"
 import { landscape } from "./act1.ts"
-import { frameBox, ink, PampaView, TripView, Vignette } from "./look.ts"
+import { frameBox, ink, pampa, trip, vignette } from "./look.ts"
 import { beatAt, pulse, shots } from "./score.ts"
-import { Skin } from "./skin.ts"
+import { skin } from "./skin.ts"
 import { acidSky } from "./trip.ts"
 import { air, cow, type Entry, heading, type Vec3 } from "./world.ts"
 
@@ -46,16 +46,16 @@ const set = (frame: number, global: number): Array<Entry> => {
   ], { ground: "#E58AD6", spin: frame * 9 })
 }
 
-/** The world seen from `distance`, drawn in `box`, with what its screen shows drawn over it, `depth` deep. Recursive, so its return type is written out. */
-const TeleScreen = (h: Video.H, frame: number, global: number, distance: number, box: Box, depth: number): Video.Content => {
+/** The world seen from `distance`, drawn in `box`, with what its screen shows drawn over it, `depth` deep. */
+const view = (h: Video.H, frame: number, global: number, distance: number, box: Box, depth: number): Video.Content => {
   const world = air(acidSky(0.85), cameraAt(distance), set(frame, global), { bloom: { strength: 0.6, threshold: 0.9, radius: 20 } })
   const share = near / distance
   const glass = inner(box, share)
   const level = Math.floor(global / 3) + depth
   return h.group(
-    PampaView(h, world, [Skin(h, { frame, missing: 1, rainbow: 0.6, hue: global * 4 + depth * 90, eyes: depth % 2 === 0 ? "spiral" : "wide" })], box),
+    pampa(h, world, [skin(h, { frame, missing: 1, rainbow: 0.6, hue: global * 4 + depth * 90, eyes: depth % 2 === 0 ? "spiral" : "wide" })], box),
     depth <= 0 || glass.height < 2 ? h.group() : h.group.clip({ ...glass, radius: glass.height * 0.04 }).children(
-      TeleScreen(h, frame, global, far, glass, depth - 1),
+      view(h, frame, global, far, glass, depth - 1),
       // Scanlines, fading out as the screen becomes the frame, so the loop closes on the same picture.
       h.group.opacity(0.22 * (1 - share ** 2) * (level % 2 === 0 ? 1 : 0.8)).children(
         ...Array.from({ length: Math.min(270, Math.ceil(glass.height / 4)) }, (_, line) =>
@@ -71,7 +71,7 @@ const TeleScreen = (h: Video.H, frame: number, global: number, distance: number,
   )
 }
 
-export const Tele = (h: Video.H, frame: number) => {
+export const tele = (h: Video.H, frame: number): Video.Content => {
   const global = shots.tele.from + frame
   const kick = pulse(global, 5)
   // Half a dolly in when the shot starts, so each ends on a bar.
@@ -80,7 +80,7 @@ export const Tele = (h: Video.H, frame: number) => {
   const through = ((frame + cycle / 2) % cycle)
   const snow = through < 3 ? 1 - through / 3 : 0
   return h.group(
-    TripView(h, {
+    trip(h, {
       t: global / 30,
       swirl: 0.12 * Math.sin(global / 20),
       split: 0.003 + 0.007 * kick,
@@ -88,11 +88,11 @@ export const Tele = (h: Video.H, frame: number) => {
       bands: 1,
       hue: global / 50,
       zoom: 1 + 0.03 * kick,
-    }, [TeleScreen(h, frame, global, distance, frameBox, 3)]),
+    }, [view(h, frame, global, distance, frameBox, 3)]),
     snow <= 0 ? h.group() : h.layer.opacity(0.85 * snow).filters({ kind: "grain", amount: 1, seed: global }).children(
       h.rect.geometry(frameBox).style({ fill: "#808080" }),
     ),
-    Vignette(h, 0.45),
+    vignette(h, 0.45),
     h.rect.geometry(frameBox).style({ fill: "#FFFFFF", opacity: 0.12 * kick * Animation.progress(frame, 0, 10) }),
   )
 }

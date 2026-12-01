@@ -1,5 +1,4 @@
-import { Schema } from "effect"
-import { Animation, Composition, Video, VideoUI } from "corte"
+import { Animation, Video, VideoUI } from "corte"
 import { AssetId, type Filter } from "corte/Scene"
 import { inter } from "../hello-video/settings.ts"
 import { soundtrack } from "./trama-score.ts"
@@ -35,7 +34,7 @@ const stars = Array.from({ length: 30 }, (_, index) => ({
 }))
 
 /** The scene every look draws: the city at night, and the capybara riding a tape over it. */
-const World = (h: Video.H, frame: number) => {
+const world = (h: Video.H, frame: number): Video.Content => {
   const seconds = frame / fps
   return h.group(
     h.group.transform({ scale: 1 + 0.1 * frame / video.durationInFrames, origin: { x: width / 2, y: height / 2 } }).children(
@@ -57,10 +56,10 @@ const dither = (palette: readonly [string, string, ...Array<string>], bias = 0):
  * The scene lifted for a palette of few colors: brighter and harsher, adjusted as shapes before
  * the layer turns it into pixels, so the capybara stands out from the night.
  */
-const Lifted = (h: Video.H, frame: number) => h.group.brightness(1.3).contrast(1.3).children(World(h, frame))
+const lifted = (h: Video.H, frame: number) => h.group.brightness(1.3).contrast(1.3).children(world(h, frame))
 
 /** A layer of the scene: as many pixels as `resolution` says, filtered, and square if `pixelated`. */
-const Layered = (h: Video.H, { resolution, pixelated, filters }: {
+const layered = (h: Video.H, { resolution, pixelated, filters }: {
   readonly resolution: number
   readonly pixelated: boolean
   readonly filters: ReadonlyArray<Filter>
@@ -87,34 +86,34 @@ const quarters = [
   readonly filters: ReadonlyArray<Filter>
 }>
 
-const Badge = (h: Video.H, text: string, fill: string, color: string) =>
+const badge = (h: Video.H, text: string, fill: string, color: string) =>
   h.span.style({ fill: color, box: { fill, padding: { x: 12, y: 6 }, radius: 4 } }).children(text)
 
 /** What the frame shows under the captions. */
-const Picture = (h: Video.H, look: Look, frame: number): ReadonlyArray<Video.Content> => {
+const picture = (h: Video.H, look: Look, frame: number): ReadonlyArray<Video.Content> => {
   switch (look) {
     case "color":
-      return [World(h, frame)]
+      return [world(h, frame)]
     case "mosaic": {
       // The squares grow from one pixel to 32, quickly at first and then settling.
       const size = Animation.interpolate(frame, [[start("mosaic"), 1], [start("mosaic") + 48, 32]], "easeInOut")
-      return [Layered(h, { resolution: 1 / size, pixelated: true, filters: [] }).children(World(h, frame))]
+      return [layered(h, { resolution: 1 / size, pixelated: true, filters: [] }).children(world(h, frame))]
     }
     case "oneBit":
-      return [Layered(h, { resolution: 1 / 3, pixelated: true, filters: [dither([ink, paper])] }).children(Lifted(h, frame))]
+      return [layered(h, { resolution: 1 / 3, pixelated: true, filters: [dither([ink, paper])] }).children(lifted(h, frame))]
     case "handheld":
       // 1920 / 12: as many pixels across as a Game Boy has.
-      return [Layered(h, { resolution: 1 / 12, pixelated: true, filters: [dither([...greens])] }).children(Lifted(h, frame))]
+      return [layered(h, { resolution: 1 / 12, pixelated: true, filters: [dither([...greens])] }).children(lifted(h, frame))]
     case "four":
       return [
         ...quarters.flatMap(({ x, y, label, resolution, pixelated, filters }): ReadonlyArray<Video.Content> => [
           // The grain moves with the frame; the scene inside each quarter is half its size.
-          Layered(h, { resolution, pixelated, filters: filters.map((filter) => filter.kind === "grain" ? { ...filter, seed: frame } : filter) })
+          layered(h, { resolution, pixelated, filters: filters.map((filter) => filter.kind === "grain" ? { ...filter, seed: frame } : filter) })
             .clip({ x, y, width: width / 2, height: height / 2 })
-            .children(h.group.translateBy({ x, y }).transform({ scale: 0.5 }).children(filters.length === 0 ? World(h, frame) : Lifted(h, frame))),
+            .children(h.group.translateBy({ x, y }).transform({ scale: 0.5 }).children(filters.length === 0 ? world(h, frame) : lifted(h, frame))),
           h.label.geometry({ x: x + width / 2 - 28, y: y + 54 })
             .style({ fontSize: 22, fill: white, family: mono, letterSpacing: 2, anchor: "end" })
-            .children(Badge(h, label, night, white)),
+            .children(badge(h, label, night, white)),
         ]),
         h.rect.geometry({ x: width / 2 - 3, y: 0, width: 6, height }).style({ fill: night }),
         h.rect.geometry({ x: 0, y: height / 2 - 3, width, height: 6 }).style({ fill: night }),
@@ -122,15 +121,15 @@ const Picture = (h: Video.H, look: Look, frame: number): ReadonlyArray<Video.Con
     case "fade": {
       // The bias pushes every shade toward the paper, through the pattern.
       const bias = Animation.interpolate(frame, [[start("fade"), 0], [start("fade") + 48, 1]], "easeIn")
-      return [Layered(h, { resolution: 1 / 3, pixelated: true, filters: [dither([ink, paper], bias)] }).children(Lifted(h, frame))]
+      return [layered(h, { resolution: 1 / 3, pixelated: true, filters: [dither([ink, paper], bias)] }).children(lifted(h, frame))]
     }
     case "end":
-      return [Ending(h, frame - start("end"))]
+      return [ending(h, frame - start("end"))]
   }
 }
 
 /** The last card: the word, what it means twice, and the director, the only thing on it in pixels. */
-const Ending = (h: Video.H, age: number) => {
+const ending = (h: Video.H, age: number): Video.Content => {
   const shown = (from: number) => ease((age - from) / 10)
   return h.group(
     h.rect.geometry({ x: 0, y: 0, width, height }).style({ fill: paper }),
@@ -143,7 +142,7 @@ const Ending = (h: Video.H, age: number) => {
     h.label.geometry({ x: 868, y: 740 }).style({ fontSize: 30, fill: ink, family: mono, opacity: shown(18) })
       .children("h.layer.resolution(1 / 3).pixelated()\n  .filters({ kind: \"dither\", palette: [ink, paper] })"),
     h.label.geometry({ x: 868, y: 900 }).style({ fontSize: 30, fill: ink, opacity: shown(24) })
-      .children(Badge(h, "corte", ink, lime), "  TypeScript in. MP4 out."),
+      .children(badge(h, "corte", ink, lime), "  TypeScript in. MP4 out."),
   )
 }
 
@@ -179,12 +178,12 @@ const names: Record<Exclude<Look, "end">, string> = {
 const order: ReadonlyArray<Exclude<Look, "end">> = ["color", "mosaic", "oneBit", "handheld", "four", "fade"]
 
 /** The caption and the corner label, drawn over every layer and never by one. */
-const Overlay = (h: Video.H, look: Exclude<Look, "end">, age: number): ReadonlyArray<Video.Content> => {
+const overlay = (h: Video.H, look: Exclude<Look, "end">, age: number): ReadonlyArray<Video.Content> => {
   const caption = captions[look]
   return [
     h.label.geometry({ x: 72, y: 92 }).style({ fontSize: 24, fill: white, family: mono, letterSpacing: 3 }).children(
-      Badge(h, `${order.indexOf(look) + 1}/${order.length}`, caption.accent, caption.box),
-      Badge(h, names[look], caption.color, caption.box),
+      badge(h, `${order.indexOf(look) + 1}/${order.length}`, caption.accent, caption.box),
+      badge(h, names[look], caption.color, caption.box),
     ),
     h.group.opacity(ease(age / 6)).translateBy({ x: 0, y: 14 * (1 - ease(age / 8)) }).children(
       h.label.geometry({ x: width / 2, y: 1000 })
@@ -202,13 +201,14 @@ const Overlay = (h: Video.H, look: Exclude<Look, "end">, age: number): ReadonlyA
 
 const Trama = Video.view({
   name: "Trama",
-  props: Schema.Struct({ frame: Composition.FrameIndex }),
-  view: (h, { frame }) => {
+  reads: { time: Video.Time },
+  view: (h) => {
+    const { frame } = h.reads.time
     const { look, from } = lookAt(frame)
     return h.group(
       h.rect.geometry({ x: 0, y: 0, width, height }).style({ fill: night }),
-      ...Picture(h, look, frame),
-      ...(look === "end" ? [] : Overlay(h, look, frame - from)),
+      ...picture(h, look, frame),
+      ...(look === "end" ? [] : overlay(h, look, frame - from)),
     )
   },
 })
@@ -224,5 +224,4 @@ export default VideoUI.composition({
   },
   audio: soundtrack,
   component: Trama,
-  props: (frame) => ({ frame }),
 })

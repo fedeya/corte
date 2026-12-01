@@ -134,8 +134,7 @@ const cove = ((): Space.Mesh => {
   return { positions: Float32Array.from(positions), normals: Float32Array.from(normals), triangles: Uint32Array.from(triangles) }
 })()
 
-// Named with its film: Pase shows Cubo's world beside its own.
-export const World = Space.source("cubo/World", {
+export const World = Space.source("world", {
   meshes: {
     cube: Space.box(),
     body: rounded(0.16),

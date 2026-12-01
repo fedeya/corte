@@ -104,16 +104,18 @@ h.stack.gap(12).align("center").translateBy({ x: 960, y: 380 }).children(
 
 ## Measuring by hand
 
-For the rare layout these don't cover, such as a shape that starts where a word ends, measure in the view. A sequence hands every shot the declared fonts' metrics as `at.fonts`. It is plain data, so take it as a prop and measure with `Video.textWidth`:
+For the rare layout these don't cover, such as a shape that starts where a word ends, measure in the view. The declared fonts' metrics are shared with everything VideoUI draws, as `Video.Fonts`: read them and measure with `Video.textWidth`.
 
 ```ts
-const Props = Schema.Struct({ frame: Composition.FrameIndex, fonts: Video.Fonts })
-
-// in the view
-const rule = Video.textWidth(fonts, name, 96)
-
-// in the sequence
-render: VideoUI.shot(LowerThird, (frame, at) => ({ frame, fonts: at.fonts }))
+const LowerThird = Video.view({
+  name: "LowerThird",
+  props: Schema.Struct({ name: Schema.String }),
+  reads: { fonts: Video.Fonts },
+  view: (h, { name }) => {
+    const rule = Video.textWidth(h.reads.fonts, name, 96)
+    // …
+  },
+})
 ```
 
 Widths come from the fonts' own tables, so they match the render; kerning isn't applied.

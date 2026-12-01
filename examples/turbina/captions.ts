@@ -1,4 +1,4 @@
-import { Animation, Captions, Composition, Video } from "corte"
+import { Animation, Captions, Video } from "corte"
 import { Schema } from "effect"
 import { cream, ink } from "./look.ts"
 import { shots } from "./score.ts"
@@ -10,8 +10,10 @@ const tripping = (frame: number) => frame >= shots.efecto.from && frame < shots.
 
 export const Caption = Video.view({
   name: "Caption",
-  props: Schema.Struct({ caption: Captions.Active, frame: Composition.FrameIndex }),
-  view: (h, { caption, frame }) => {
+  props: Schema.Struct({ caption: Captions.Active }),
+  reads: { time: Video.Time },
+  view: (h, { caption }) => {
+    const { frame } = h.reads.time
     const enter = Animation.progress(caption.age, 0, 6, "easeOut")
     const leave = Animation.progress(caption.remaining, 0, 6)
     const [line = caption.text, translation] = caption.text.split("\n")

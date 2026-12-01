@@ -31,7 +31,7 @@ export interface Screen {
 }
 
 /** A small square turning on its corner: something is running. */
-const Spinner = (h: Video.H, x: number, y: number, frame: number, color: string) => {
+const spinner = (h: Video.H, x: number, y: number, frame: number, color: string) => {
   const angle = (frame * 9) % 360
   const pulse = 0.75 + 0.25 * Math.sin(frame * 0.3)
   return h.group.translateBy({ x, y }).transform({ rotation: angle, scale: pulse }).children(
@@ -40,7 +40,7 @@ const Spinner = (h: Video.H, x: number, y: number, frame: number, color: string)
 }
 
 /** A heart, `size` across, its middle at x, y. */
-export const Heart = (h: Video.H, x: number, y: number, size: number, color: string, opacity = 1) => {
+export const heart = (h: Video.H, x: number, y: number, size: number, color: string, opacity = 1) => {
   const s = size / 2
   return h.path.geometry({
     d: `M ${x} ${y + s * 0.9} C ${x - s * 1.6} ${y - s * 0.1} ${x - s * 0.9} ${y - s * 1.3} ${x} ${y - s * 0.45} C ${x + s * 0.9} ${y - s * 1.3} ${x + s * 1.6} ${y - s * 0.1} ${x} ${y + s * 0.9} Z`,
@@ -48,7 +48,7 @@ export const Heart = (h: Video.H, x: number, y: number, size: number, color: str
     .style({ fill: color, opacity })
 }
 
-export const Terminal = (h: Video.H, screen: Screen) => {
+export const terminal = (h: Video.H, screen: Screen): Video.Content => {
   const left = 150
   const top = 400
   // Only the last five lines fit: older ones scroll away.
@@ -60,7 +60,7 @@ export const Terminal = (h: Video.H, screen: Screen) => {
     }
     const color = line.color ?? coral
     return h.group.children(
-      line.running === true ? Spinner(h, left + 18, y - 18, screen.frame, color) : h.rect.geometry({ x: left + 5, y: y - 31, width: 26, height: 26, radius: 5 })
+      line.running === true ? spinner(h, left + 18, y - 18, screen.frame, color) : h.rect.geometry({ x: left + 5, y: y - 31, width: 26, height: 26, radius: 5 })
         .style({ fill: color }),
       h.label.geometry({ x: left + 64, y }).style({ fontSize: mono, family: "Mono", fill: line.kind === "note" ? dim : color }).children(line.text),
     )
@@ -95,7 +95,7 @@ const edges: ReadonlyArray<readonly [number, number]> = [
 ]
 
 /** A wireframe cube turning, in a box: `Space.project` places its corners. */
-export const Wireframe = (h: Video.H, box: { readonly x: number; readonly y: number; readonly width: number; readonly height: number }, frame: number, options: {
+export const wireframe = (h: Video.H, box: { readonly x: number; readonly y: number; readonly width: number; readonly height: number }, frame: number, options: {
   readonly color?: string
   readonly stroke?: number
   readonly size?: number

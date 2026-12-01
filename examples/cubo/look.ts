@@ -5,8 +5,8 @@ import { height, width } from "./timeline.ts"
 // What every part shares: the stage, the version tag, typing, the portal into the next version,
 // skies, and the counter.
 
-/** One part of the film, drawn at a frame counted from its start. */
-export type Part = (h: Video.H, frame: number, ctx: Ctx) => Video.Content
+/** One part of the film, drawn at its moment: its frame counted from its start. */
+export type Part = (h: Video.H, now: Video.Moment, ctx: Ctx) => Video.Content
 
 export interface Ctx {
   readonly fonts: Video.Fonts
@@ -27,11 +27,11 @@ export const pop = (value: number) => {
 export const spring = (t: number, stiffness = 0.25, damping = 0.18) => t <= 0 ? 0 : 1 - Math.exp(-damping * t) * Math.cos(stiffness * t)
 
 /** Draws a 3D world over the whole frame. */
-export const WorldView = (h: Video.H, shot: Space.World | Space.Exposures, box: { readonly x: number; readonly y: number; readonly width: number; readonly height: number } = full) =>
+export const world = (h: Video.H, shot: Space.World | Space.Exposures, box: { readonly x: number; readonly y: number; readonly width: number; readonly height: number } = full) =>
   h.group.saturate(1.18).brightness(1.06).children(h.pixels.source(World.with(shot)).geometry(box))
 
 /** A sky: a vertical gradient over the whole frame. */
-export const Sky = (h: Video.H, top: string, bottom: string) => h.rect.geometry(full)
+export const sky = (h: Video.H, top: string, bottom: string) => h.rect.geometry(full)
   .style({
     fill: { kind: "linear", from: { x: 0, y: 0 }, to: { x: 0, y: height }, stops: [{ offset: 0, color: top }, { offset: 1, color: bottom }] },
   })
@@ -40,7 +40,7 @@ export const Sky = (h: Video.H, top: string, bottom: string) => h.rect.geometry(
  * The version tag, top left: its number, and the line of code that made it, in a pill dark
  * enough to read on any sky.
  */
-export const Tag = (h: Video.H, version: string, code: string, frame: number) => {
+export const tag = (h: Video.H, version: string, code: string, frame: number) => {
   const shown = clamp01(frame / 8)
   return h.group.translateBy({ x: 0, y: -12 * (1 - shown) }).opacity(shown).children(
     h.label.geometry({ x: 72, y: 104 })
@@ -71,7 +71,7 @@ export const circle = (cx: number, cy: number, r: number) =>
  * to fill the frame. `progress` runs from 0, closed, through 0.6, open as a bubble, to 1, the
  * frame filled.
  */
-export const Portal = (h: Video.H, center: readonly [number, number], radius: number, progress: number, frame: number, inside: Video.Content) => {
+export const portal = (h: Video.H, center: readonly [number, number], radius: number, progress: number, frame: number, inside: Video.Content) => {
   if (progress <= 0) return h.group()
   const opening = easeOut(progress / 0.35)
   const wobble = 1 + Math.sin(frame * 0.5) * 0.025 * (1 - clamp01((progress - 0.6) / 0.1))
@@ -91,7 +91,7 @@ export const Portal = (h: Video.H, center: readonly [number, number], radius: nu
 export const thousands = (value: number) => Math.round(value).toLocaleString("en-US")
 
 /** The counter, top left, as the original film counted copies: "× 4,096". */
-export const Counter = (h: Video.H, count: number, dark = true) => h.label.geometry({ x: 72, y: 104 })
+export const counter = (h: Video.H, count: number, dark = true) => h.label.geometry({ x: 72, y: 104 })
   .style({
     fontSize: 46,
     family: "Mono",
