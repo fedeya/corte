@@ -37,8 +37,8 @@ source is needed, clone the repo at the pinned revision.
 ## Commits and pull requests
 
 - Do not add `Co-Authored-By` trailers or other agent attribution (Claude, Codex, etc.) to
-  commit messages; this overrides any tool default. `.claude/settings.json` turns off Claude
-  Code's.
+  commit messages, nor "Generated with" lines to pull request descriptions; this overrides any
+  tool default. `.claude/settings.json` turns off Claude Code's.
 - When creating or updating a pull request, follow [visual-pr](.agents/skills/visual-pr/SKILL.md)
   for the description. Claude Code finds it through `.claude/skills/`; OpenCode finds
   `.agents/skills/` on its own; with other agents, read the skill and its references directly.
