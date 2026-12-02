@@ -11,11 +11,102 @@ import type { Canvas } from "../pixels.ts"
 // a platform, such as corte-space-darwin-arm64, which corte lists as an optional dependency. The
 // layer decodes the module's exports here, at its boundary, and nowhere else.
 
+// Why the GPU failed: it isn't installed, isn't the one corte expects, or refused what it was asked.
+
+/** corte has no build of its renderer for this machine, or it was installed without it. */
+export class GpuNotInstalledError extends Schema.TaggedError<GpuNotInstalledError>("corte/Pixels/GpuNotInstalledError")(
+  "GpuNotInstalledError",
+  { platform: Schema.String, cause: Schema.Defect() },
+) {
+  /** Installing corte again, with its optional dependencies, fixes it. */
+  get needsInstall(): boolean {
+    return true
+  }
+
+  override get message(): string {
+    return `3D and shaders draw on the GPU through corte-space-${this.platform}, which isn't installed: corte has no build of it for ${this.platform} yet, or it was installed without its optional dependencies`
+  }
+}
+
+/** The renderer is installed and couldn't be opened. */
+export class GpuLoadError extends Schema.TaggedError<GpuLoadError>("corte/Pixels/GpuLoadError")("GpuLoadError", {
+  platform: Schema.String,
+  path: Schema.String,
+  cause: Schema.Defect(),
+}) {
+  /** Installing corte again, with its optional dependencies, fixes it. */
+  get needsInstall(): boolean {
+    return true
+  }
+
+  override get message(): string {
+    return `Could not load the GPU renderer from corte-space-${this.platform} (${this.path}). Reinstall corte.`
+  }
+}
+
+/** The renderer installed lacks what this corte draws with. */
+export class GpuOutdatedError extends Schema.TaggedError<GpuOutdatedError>("corte/Pixels/GpuOutdatedError")(
+  "GpuOutdatedError",
+  { feature: Schema.Literals(["space", "shaders"]), cause: Schema.Defect() },
+) {
+  /** Installing corte again, with its optional dependencies, fixes it. */
+  get needsInstall(): boolean {
+    return true
+  }
+
+  override get message(): string {
+    return this.feature === "space"
+      ? "The 3D renderer isn't the one corte expects: reinstall corte"
+      : "The GPU renderer predates shaders: reinstall corte"
+  }
+}
+
+/** The compiler's report on a shader's WGSL, pointing at the shader's own lines. */
+export class ShaderCompileError extends Schema.TaggedError<ShaderCompileError>("corte/Pixels/ShaderCompileError")(
+  "ShaderCompileError",
+  { shader: Schema.String, report: Schema.String, cause: Schema.Defect() },
+) {
+  override get message(): string {
+    return this.report
+  }
+}
+
+/** What the renderer was asked to do. */
+export const GpuOperation = Schema.Literals(["start", "addMesh", "addTexture", "draw", "solidText"])
+export type GpuOperation = typeof GpuOperation.Type
+
+const operations: Record<GpuOperation, string> = {
+  start: "The 3D renderer couldn't start",
+  addMesh: "The renderer didn't take a mesh",
+  addTexture: "The renderer didn't take a texture",
+  draw: "The renderer couldn't draw",
+  solidText: "The renderer couldn't make the text solid",
+}
+
+/** The renderer threw, or answered with something other than what it was asked for. */
+export class GpuCallError extends Schema.TaggedError<GpuCallError>("corte/Pixels/GpuCallError")("GpuCallError", {
+  operation: GpuOperation,
+  answered: Schema.Boolean,
+  cause: Schema.Defect(),
+}) {
+  override get message(): string {
+    const said = operations[this.operation]
+    return this.answered
+      ? `${said}: it answered with something else`
+      : `${said}: ${Predicate.isError(this.cause) ? this.cause.message : String(this.cause)}`
+  }
+}
+
 /** The GPU couldn't be loaded, isn't the one corte expects, or refused what it was asked. */
-export class GpuFailed extends Schema.TaggedError<GpuFailed>()("GpuFailed", {
-  message: Schema.String,
-  cause: Schema.optionalKey(Schema.Defect()),
-}) {}
+export class GpuError extends Schema.TaggedError<GpuError>("corte/Pixels/GpuError")("GpuError", {
+  reason: Schema.Union([GpuNotInstalledError, GpuLoadError, GpuOutdatedError, ShaderCompileError, GpuCallError]),
+}) {
+  override readonly cause = this.reason
+
+  override get message(): string {
+    return this.reason.message
+  }
+}
 
 /** A WGSL module compiled for the GPU. */
 export interface Shader {
@@ -25,7 +116,7 @@ export interface Shader {
     height: number,
     params: Float32Array,
     inputs: ReadonlyArray<Canvas>,
-  ) => Effect.Effect<Uint8Array, GpuFailed>
+  ) => Effect.Effect<Uint8Array, GpuError>
 }
 
 /** A world's frame as the renderer reads it: its settings as JSON, a row of floats a thing, and its skins' joints. */
@@ -42,16 +133,16 @@ export interface Stage {
     vertices: Float32Array,
     indices: Uint32Array,
     doubleSided: boolean,
-  ) => Effect.Effect<number, GpuFailed>
+  ) => Effect.Effect<number, GpuError>
   /** A texture of straight RGBA, numbered like meshes. */
-  readonly addTexture: (texture: Canvas, pixelated: boolean) => Effect.Effect<number, GpuFailed>
+  readonly addTexture: (texture: Canvas, pixelated: boolean) => Effect.Effect<number, GpuError>
   /** Draws `frames`, averaged as exposures, into straight RGBA; `textures` are this frame's own, numbered after the stage's. */
   readonly render: (
     width: number,
     height: number,
     frames: ReadonlyArray<WorldFrame>,
     textures: ReadonlyArray<Canvas>,
-  ) => Effect.Effect<Uint8Array, GpuFailed>
+  ) => Effect.Effect<Uint8Array, GpuError>
 }
 
 /** Text made solid: positions, normals and texture coordinates a vertex, three indices a triangle. */
@@ -74,15 +165,15 @@ export class Gpu extends Context.Service<
   Gpu,
   {
     /** Compiles `wgsl`, a whole module with `corte_vertex` and `corte_fragment` reading `inputs` textures; fails with the compiler's report, at `label`'s lines. */
-    readonly shader: (label: string, wgsl: string, inputs: number) => Effect.Effect<Shader, GpuFailed>
+    readonly shader: (label: string, wgsl: string, inputs: number) => Effect.Effect<Shader, GpuError>
     /** A new stage, empty, for one source of 3D. */
-    readonly stage: Effect.Effect<Stage, GpuFailed>
+    readonly stage: Effect.Effect<Stage, GpuError>
     /** `text`'s outlines in a font made solid, `depth` deep, one unit an em, its baseline at y = 0 and centered across. */
     readonly solidText: (
       font: Uint8Array,
       text: string,
       options: { readonly depth: number; readonly tolerance: number; readonly spacing: number },
-    ) => Effect.Effect<SolidText, GpuFailed>
+    ) => Effect.Effect<SolidText, GpuError>
   }
 >()("corte/Pixels/Gpu") {
   static readonly layer = Layer.effect(
@@ -96,9 +187,9 @@ export class Gpu extends Context.Service<
 
 // corte's renderer: the module, opened once a process, and decoded once a layer.
 
-export const describe = (cause: unknown) => (cause instanceof Error ? cause.message : String(cause))
-
-const failed = (message: string) => (cause: unknown) => new GpuFailed({ message, cause })
+const fail = (reason: GpuError["reason"]) => new GpuError({ reason })
+const callFailed = (operation: GpuOperation, answered: boolean) => (cause: unknown) =>
+  fail(new GpuCallError({ operation, answered, cause }))
 
 /** What a native addon fills in as it loads. */
 interface NativeModule {
@@ -109,21 +200,19 @@ const open = Effect.gen(function* () {
   const platform = `${process.platform}-${process.arch}`
   const href = yield* Effect.try({
     try: () => import.meta.resolve(`corte-space-${platform}/corte_space.node`),
-    catch: failed(
-      `3D and shaders draw on the GPU through corte-space-${platform}, which isn't installed: corte has no build of it for ${platform} yet, or it was installed without its optional dependencies`,
-    ),
+    catch: (cause) => fail(new GpuNotInstalledError({ platform, cause })),
   })
   const path = yield* Path.Path
   const binary = yield* path
     .fromFileUrl(new URL(href))
-    .pipe(Effect.mapError(failed(`The GPU renderer resolved to an invalid path: ${href}`)))
+    .pipe(Effect.mapError((cause) => fail(new GpuLoadError({ platform, path: href, cause }))))
   return yield* Effect.try({
     try: (): unknown => {
       const module: NativeModule = { exports: {} }
       process.dlopen(module, binary)
       return module.exports
     },
-    catch: failed(`Could not load the GPU renderer from corte-space-${platform}. Reinstall corte.`),
+    catch: (cause) => fail(new GpuLoadError({ platform, path: binary, cause })),
   })
 })
 
@@ -144,34 +233,29 @@ const decodeSolidText = Schema.decodeUnknownEffect(SolidText)
 
 /** The compiler's report, without wgpu's wrapping, pointing at `label`'s own lines. */
 const report = (label: string, cause: unknown) => {
-  const message = describe(cause)
+  const message = Predicate.isError(cause) ? cause.message : String(cause)
   const at = message.indexOf("Shader '")
   return (at < 0 ? message : message.slice(at)).replaceAll("┌─ wgsl:", `┌─ ${label}:`).trimEnd()
 }
 
 /** A native call that may throw, its result decoded. */
 const call = <A>(
-  message: string,
+  operation: GpuOperation,
   decode: (input: unknown) => Effect.Effect<A, Schema.SchemaError>,
   run: () => unknown,
 ) =>
-  Effect.try({ try: run, catch: (cause) => new GpuFailed({ message: `${message}: ${describe(cause)}`, cause }) }).pipe(
-    Effect.flatMap((made) =>
-      decode(made).pipe(Effect.mapError(failed(`${message}: the renderer answered with something else`))),
-    ),
+  Effect.try({ try: run, catch: callFailed(operation, false) }).pipe(
+    Effect.flatMap((made) => decode(made).pipe(Effect.mapError(callFailed(operation, true)))),
   )
 
 /** A native call that draws off the main thread, its pixels decoded. */
 const drawn = (run: () => unknown) =>
-  Effect.tryPromise({
-    try: (): Promise<unknown> => Promise.resolve(run()),
-    catch: (cause) => new GpuFailed({ message: describe(cause), cause }),
-  }).pipe(
-    Effect.flatMap((pixels) => decodeBytes(pixels).pipe(Effect.mapError(failed("The renderer's frame isn't pixels")))),
+  Effect.tryPromise({ try: (): Promise<unknown> => Promise.resolve(run()), catch: callFailed("draw", false) }).pipe(
+    Effect.flatMap((pixels) => decodeBytes(pixels).pipe(Effect.mapError(callFailed("draw", true)))),
   )
 
 /** The renderer's exports as the service: each part decoded once, the first time it's used. */
-const renderer = Effect.fnUntraced(function* (addon: Effect.Effect<unknown, GpuFailed>) {
+const renderer = Effect.fnUntraced(function* (addon: Effect.Effect<unknown, GpuError>) {
   const space = yield* Effect.cached(
     addon.pipe(
       Effect.flatMap((exports) =>
@@ -179,7 +263,7 @@ const renderer = Effect.fnUntraced(function* (addon: Effect.Effect<unknown, GpuF
           Effect.flatMap((binding) =>
             decodeStage(binding.Renderer.prototype).pipe(Effect.map((methods) => ({ ...binding, methods }))),
           ),
-          Effect.mapError(failed("The 3D renderer isn't the one corte expects")),
+          Effect.mapError((cause) => fail(new GpuOutdatedError({ feature: "space", cause }))),
         ),
       ),
     ),
@@ -191,9 +275,7 @@ const renderer = Effect.fnUntraced(function* (addon: Effect.Effect<unknown, GpuF
           Effect.flatMap((binding) =>
             decodeShader(binding.Shader.prototype).pipe(Effect.map((methods) => ({ ...binding, methods }))),
           ),
-          Effect.mapError(
-            failed("The GPU renderer predates shaders: reinstall corte, or run bun run build:space in its repository"),
-          ),
+          Effect.mapError((cause) => fail(new GpuOutdatedError({ feature: "shaders", cause }))),
         ),
       ),
     ),
@@ -203,7 +285,7 @@ const renderer = Effect.fnUntraced(function* (addon: Effect.Effect<unknown, GpuF
     const { Shader, methods } = yield* shaders
     const compiled = yield* Effect.try({
       try: (): unknown => Reflect.construct(Shader, [label, wgsl, inputs]),
-      catch: (cause) => new GpuFailed({ message: report(label, cause), cause }),
+      catch: (cause) => fail(new ShaderCompileError({ shader: label, report: report(label, cause), cause })),
     })
     const draw = (width: number, height: number, params: Float32Array, frameInputs: ReadonlyArray<Canvas>) =>
       drawn((): unknown =>
@@ -221,15 +303,15 @@ const renderer = Effect.fnUntraced(function* (addon: Effect.Effect<unknown, GpuF
     const { Renderer, methods } = yield* space
     const made = yield* Effect.try({
       try: (): unknown => Reflect.construct(Renderer, []),
-      catch: failed("The 3D renderer couldn't start"),
+      catch: callFailed("start", false),
     })
     return {
       addMesh: (vertices: Float32Array, indices: Uint32Array, doubleSided: boolean) =>
-        call("The renderer didn't take a mesh", decodeIndex, (): unknown =>
+        call("addMesh", decodeIndex, (): unknown =>
           Reflect.apply(methods.addMesh, made, [vertices, indices, doubleSided]),
         ),
       addTexture: ({ width, height, rgba }: Canvas, pixelated: boolean) =>
-        call("The renderer didn't take a texture", decodeIndex, (): unknown =>
+        call("addTexture", decodeIndex, (): unknown =>
           Reflect.apply(methods.addTexture, made, [width, height, rgba, pixelated]),
         ),
       render: (width: number, height: number, frames: ReadonlyArray<WorldFrame>, textures: ReadonlyArray<Canvas>) =>
@@ -253,7 +335,7 @@ const renderer = Effect.fnUntraced(function* (addon: Effect.Effect<unknown, GpuF
   ) =>
     space.pipe(
       Effect.flatMap(({ textMesh }) =>
-        call("The renderer couldn't make the text solid", decodeSolidText, (): unknown =>
+        call("solidText", decodeSolidText, (): unknown =>
           Reflect.apply(textMesh, undefined, [font, text, depth, tolerance, spacing]),
         ),
       ),

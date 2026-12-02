@@ -1,0 +1,92 @@
+import * as Schema from "effect/Schema"
+import { FfmpegUnavailableError } from "./ffmpeg.ts"
+
+// Space's errors live apart from it, so a source of pixels can name them by type: Space imports
+// Pixels, and this module imports neither.
+
+// Why a mesh or a texture can't be read: each reason says what was wrong with the file.
+
+/** An OBJ file's text is wrong. */
+export class InvalidObjError extends Schema.TaggedError<InvalidObjError>("corte/Space/InvalidObjError")(
+  "InvalidObjError",
+  { issue: Schema.String },
+) {
+  override get message(): string {
+    return this.issue
+  }
+}
+
+/** A glTF or GLB file's JSON, buffers or numbers are wrong. */
+export class InvalidGltfError extends Schema.TaggedError<InvalidGltfError>("corte/Space/InvalidGltfError")(
+  "InvalidGltfError",
+  { issue: Schema.String },
+) {
+  override get message(): string {
+    return this.issue
+  }
+}
+
+/** A file couldn't be read: a mesh, the buffer a glTF names, or a font for text. */
+export class MeshUnreadableError extends Schema.TaggedError<MeshUnreadableError>("corte/Space/MeshUnreadableError")(
+  "MeshUnreadableError",
+  { path: Schema.String, cause: Schema.Defect() },
+) {
+  override get message(): string {
+    return `Cannot read ${this.path}`
+  }
+}
+
+export class UnknownMeshFormatError extends Schema.TaggedError<UnknownMeshFormatError>(
+  "corte/Space/UnknownMeshFormatError",
+)("UnknownMeshFormatError", { path: Schema.String }) {
+  override get message(): string {
+    return `${this.path} isn't an .obj, .gltf or .glb file`
+  }
+}
+
+/** ffprobe couldn't tell a texture's size. */
+export class TextureUnreadableError extends Schema.TaggedError<TextureUnreadableError>(
+  "corte/Space/TextureUnreadableError",
+)("TextureUnreadableError", { path: Schema.String, cause: Schema.Defect() }) {
+  override get message(): string {
+    return `Cannot read the size of ${this.path}`
+  }
+}
+
+export class TextureDecodeError extends Schema.TaggedError<TextureDecodeError>("corte/Space/TextureDecodeError")(
+  "TextureDecodeError",
+  { path: Schema.String, exitCode: Schema.Int },
+) {
+  override get message(): string {
+    return `FFmpeg exited with code ${this.exitCode} decoding ${this.path}`
+  }
+}
+
+export class TextureSizeError extends Schema.TaggedError<TextureSizeError>("corte/Space/TextureSizeError")(
+  "TextureSizeError",
+  { path: Schema.String, bytes: Schema.Int, expected: Schema.Int },
+) {
+  override get message(): string {
+    return `${this.path} decoded to ${this.bytes} bytes; expected ${this.expected}`
+  }
+}
+
+/** A mesh or a texture file couldn't be read: its format, its data or its numbers are wrong. */
+export class SpaceError extends Schema.TaggedError<SpaceError>("corte/Space/SpaceError")("SpaceError", {
+  reason: Schema.Union([
+    InvalidObjError,
+    InvalidGltfError,
+    MeshUnreadableError,
+    UnknownMeshFormatError,
+    FfmpegUnavailableError,
+    TextureUnreadableError,
+    TextureDecodeError,
+    TextureSizeError,
+  ]),
+}) {
+  override readonly cause = this.reason
+
+  override get message(): string {
+    return this.reason.message
+  }
+}

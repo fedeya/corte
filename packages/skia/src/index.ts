@@ -4,7 +4,17 @@ import * as Path from "effect/Path"
 import * as Predicate from "effect/Predicate"
 import * as Schema from "effect/Schema"
 import type * as Assets from "@corte/core/Assets"
-import { type Canvas, type DrawError, RasterError, Rasterizer } from "@corte/core/Rasterizer"
+import {
+  BackendLoadError,
+  BackendNotInstalledError,
+  type Canvas,
+  type DrawError,
+  NoFallbackFontError,
+  RasterError,
+  RasterFailedError,
+  type RasterOperation,
+  Rasterizer,
+} from "@corte/core/Rasterizer"
 import type * as Scene from "@corte/core/Scene"
 import * as Svg from "@corte/core/Svg"
 
@@ -21,12 +31,7 @@ const decodeMethods = Schema.decodeUnknownEffect(
 )
 const decodeBytes = Schema.decodeUnknownEffect(Schema.Uint8Array)
 
-export class SkiaError extends Schema.TaggedError<SkiaError>()("SkiaError", {
-  message: Schema.String,
-  cause: Schema.optionalKey(Schema.Defect()),
-}) {}
-
-const describe = (cause: unknown) => (cause instanceof Error ? cause.message : String(cause))
+const skiaError = (reason: RasterError["reason"]) => new RasterError({ backend: "skia-cpu", reason })
 
 /** What a native addon fills in as it loads. */
 interface NativeModule {
@@ -39,37 +44,30 @@ const load = Effect.fn("Skia.load")(function* () {
   const platform = yield* Effect.sync(() => `${process.platform}-${process.arch}`)
   const href = yield* Effect.try({
     try: () => import.meta.resolve(`corte-skia-${platform}/corte_skia.node`),
-    catch: (cause) =>
-      new SkiaError({ message: `The skia-cpu backend has no build for ${platform}. Use --backend resvg.`, cause }),
+    catch: (cause) => skiaError(new BackendNotInstalledError({ platform, cause })),
   })
   const path = yield* Path.Path
   const binary = yield* path
     .fromFileUrl(new URL(href))
-    .pipe(
-      Effect.mapError(
-        (cause) => new SkiaError({ message: `The Skia addon resolved to an invalid path: ${href}`, cause }),
-      ),
-    )
+    .pipe(Effect.mapError((cause) => skiaError(new BackendLoadError({ platform, path: href, cause }))))
   const exports = yield* Effect.try({
     try: (): unknown => {
       const module: NativeModule = { exports: {} }
       process.dlopen(module, binary)
       return module.exports
     },
-    catch: (cause) =>
-      new SkiaError({
-        message: `Could not load the Skia CPU addon from corte-skia-${platform}. Reinstall corte, or use --backend resvg.`,
-        cause,
-      }),
+    catch: (cause) => skiaError(new BackendLoadError({ platform, path: binary, cause })),
   })
-  const { CpuRasterizer } = yield* decodeBinding(exports)
-  const methods = yield* decodeMethods(CpuRasterizer.prototype)
+  const outdated = (cause: unknown) => skiaError(new BackendLoadError({ platform, path: binary, cause }))
+  const { CpuRasterizer } = yield* decodeBinding(exports).pipe(Effect.mapError(outdated))
+  const methods = yield* decodeMethods(CpuRasterizer.prototype).pipe(Effect.mapError(outdated))
   return { CpuRasterizer, methods }
 })
 
 type Binding = Effect.Success<ReturnType<typeof load>>
 
-const frameError = (cause: unknown) => new RasterError({ backend: "skia-cpu", message: describe(cause), cause })
+const failed = (operation: RasterOperation) => (cause: unknown) =>
+  skiaError(new RasterFailedError({ operation, cause }))
 
 // Video frames stay registered while frames that show them draw, and a few after, for frames
 // drawn out of order.
@@ -84,7 +82,7 @@ const prepare = (binding: Binding, assets: Assets.Loaded) =>
     const { CpuRasterizer, methods } = binding
     const [fallback] = assets.files
     if (fallback === undefined) {
-      return yield* new RasterError({ backend: "skia-cpu", message: "The composition declares no fonts" })
+      return yield* skiaError(new NoFallbackFontError())
     }
     const fonts = assets.files.map(({ bytes }) => bytes)
     const images = [...assets.images.values()]
@@ -123,7 +121,7 @@ const prepare = (binding: Binding, assets: Assets.Loaded) =>
           renderers.set(key, created)
           return created
         },
-        catch: frameError,
+        catch: failed("createSurface"),
       })
 
     // A frame whose layers are drawn.
@@ -135,7 +133,7 @@ const prepare = (binding: Binding, assets: Assets.Loaded) =>
     ) =>
       Effect.gen(function* () {
         const target = yield* renderer(scene.width, scene.height)
-        yield* Effect.try({ try: () => prepareTarget(target.native), catch: frameError })
+        yield* Effect.try({ try: () => prepareTarget(target.native), catch: failed("draw") })
         const frames = new Map<string, { readonly href: string; readonly bytes: Uint8Array }>()
         for (const { asset, time } of Svg.videoFrames(scene, layers)) {
           const clip = assets.videos.get(asset)
@@ -165,7 +163,7 @@ const prepare = (binding: Binding, assets: Assets.Loaded) =>
             }
             for (const href of shown) target.videos.set(href, (target.videos.get(href) ?? 0) + 1)
           },
-          catch: frameError,
+          catch: failed("registerImage"),
         })
         const release = Effect.sync(() => {
           for (const href of shown) target.videos.set(href, (target.videos.get(href) ?? 1) - 1)
@@ -181,9 +179,9 @@ const prepare = (binding: Binding, assets: Assets.Loaded) =>
         })
         const bytes = yield* Effect.tryPromise({
           try: (): Promise<unknown> => Promise.resolve(call(target.native, svg)),
-          catch: frameError,
+          catch: failed("draw"),
         }).pipe(Effect.ensuring(release))
-        return yield* decodeBytes(bytes).pipe(Effect.mapError(frameError))
+        return yield* decodeBytes(bytes).pipe(Effect.mapError(failed("readPixels")))
       })
 
     // A layer's pixels are an image of the surface its frame draws on, under an href of their own,
@@ -240,7 +238,7 @@ const prepare = (binding: Binding, assets: Assets.Loaded) =>
  * Skia CPU as the `Rasterizer`. It decodes images once instead of on every frame, so frames with
  * images take a fraction of resvg's time, and it draws several frames at once on the libuv pool.
  */
-export const layer: Layer.Layer<Rasterizer, SkiaError | Schema.SchemaError, Path.Path> = Layer.effect(
+export const layer: Layer.Layer<Rasterizer, RasterError, Path.Path> = Layer.effect(
   Rasterizer,
   Effect.map(load(), (binding) =>
     Rasterizer.of({ backend: "skia-cpu", prepare: (assets) => prepare(binding, assets) }),

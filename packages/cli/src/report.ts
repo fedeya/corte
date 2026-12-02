@@ -34,6 +34,8 @@ export const say = Effect.fnUntraced(function* <Answer extends object>(result: A
 /** What went wrong: a code that stays the same, the message, and when there is one, what to do next. */
 export interface Problem {
   readonly code: string
+  /** For an error with reasons, which one: `ToolUnavailable` as `tool_unavailable`. */
+  readonly reason?: string
   readonly message: string
   /** A command that fixes it. */
   readonly next?: string
@@ -48,6 +50,21 @@ const text = (value: unknown, key: string) =>
 
 const isUserError = Schema.is(CliError.UserError)
 
+/** The error and the causes under it, outermost first: a reason error's `cause` is its reason. */
+const causes = (error: unknown): ReadonlyArray<unknown> => {
+  const chain: Array<unknown> = []
+  for (let at = error; at !== undefined && !chain.includes(at) && chain.length < 16;) {
+    chain.push(at)
+    at = Predicate.hasProperty(at, "cause") ? at.cause : undefined
+  }
+  return chain
+}
+
+// A reason that a missing or broken install causes says so with `needsInstall`, as Effect's AI
+// reasons say `isRetryable`: `corte doctor` says what's missing and how to install it.
+const needsInstall = (error: unknown) =>
+  causes(error).some((cause) => Predicate.hasProperty(cause, "needsInstall") && cause.needsInstall === true)
+
 /** The problem an error describes: its tag as the code, and its `next`, `ask` and `retry` when it carries them. */
 export const problemOf = (error: unknown): Problem => {
   if (isUserError(error)) {
@@ -57,11 +74,13 @@ export const problemOf = (error: unknown): Problem => {
   }
   const tag = text(error, "_tag")
   const message = text(error, "message") ?? (Predicate.isError(error) ? error.message : String(error))
-  const next = text(error, "next")
+  const reason = Predicate.hasProperty(error, "reason") ? text(error.reason, "_tag") : undefined
+  const next = text(error, "next") ?? (needsInstall(error) ? "corte doctor" : undefined)
   const ask = text(error, "ask")
   const retry = text(error, "retry")
   return {
     code: tag === undefined ? "failed" : snake(tag),
+    ...(reason === undefined ? {} : { reason: snake(reason) }),
     message,
     ...(next === undefined ? {} : { next }),
     ...(ask === undefined ? {} : { ask }),

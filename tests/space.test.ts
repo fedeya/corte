@@ -161,7 +161,7 @@ it.effect.skipIf(!spaceBuild)(
       expect(alphas(smooth.canvas.rgba).size).toBeGreaterThan(2)
 
       const missing = yield* Effect.flip(drawn({ camera: front, things: [{ mesh: "teapot", color: "#FFFFFF" }] }))
-      expect(missing).toMatchObject({ _tag: "SourceFailed", source: "World" })
+      expect(missing).toMatchObject({ _tag: "SourceError", source: "World", reason: { _tag: "DrawFailedError" } })
       expect(missing.message).toContain('No mesh is named "teapot"')
     }).pipe(Effect.provide(withGpu)),
 )

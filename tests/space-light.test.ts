@@ -220,7 +220,12 @@ it.effect.skipIf(!spaceBuild)("reads image files into textures with FFmpeg", () 
       textures: { green: Space.image(file), gone: Space.image(path.join(directory, "gone.png")) },
     })
     const failed = yield* Effect.flip(Pictured.prepare)
-    expect(failed.message).toContain('Cannot load the texture "gone"')
+    expect(failed).toMatchObject({
+      _tag: "SourceError",
+      source: "Pictured",
+      reason: { _tag: "PartUnreadableError", part: "gone", cause: { reason: { _tag: "TextureUnreadableError" } } },
+    })
+    expect(failed.message).toContain('Cannot load "gone"')
     const Green = Space.source("Green", { meshes, textures: { green: Space.image(file) } })
     const canvas = { width: 10, height: 10, rgba: new Uint8Array(400) }
     yield* (yield* Green.prepare).fill(canvas, {

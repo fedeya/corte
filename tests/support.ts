@@ -17,7 +17,7 @@ export const withGpu = Pixels.Gpu.layer.pipe(Layer.provideMerge(BunServices.laye
 export const fonts: Assets.Options = { fonts: { Inter: inter, [mono.family]: mono.path }, defaultFont: "Inter" }
 
 /** resvg over these assets, to look at frames: their SVG, their pixels, and where they have ink. */
-export const resvg = Effect.fnUntraced(function* <R = never>(options: Assets.Options<R> = fonts) {
+export const resvg = Effect.fnUntraced(function* <R = never, E = never>(options: Assets.Options<R, E> = fonts) {
   const loaded = yield* Assets.load(options, { fps: 30, width: 1920 })
   const canvas = Resvg.prepare(loaded)
   const toSvg = Resvg.svg(loaded)

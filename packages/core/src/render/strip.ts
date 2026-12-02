@@ -3,7 +3,14 @@ import * as FileSystem from "effect/FileSystem"
 import type * as Path from "effect/Path"
 import type * as PlatformError from "effect/PlatformError"
 import * as Schema from "effect/Schema"
-import { FrameError, FrameIndex, globalFrame, OutOfRange, type Prepared, type SceneSpan } from "../composition.ts"
+import {
+  FrameError,
+  FrameIndex,
+  globalFrame,
+  FrameOutOfRangeError,
+  type Prepared,
+  type SceneSpan,
+} from "../composition.ts"
 import * as Scene from "../scene.ts"
 import type { Image } from "./assets.ts"
 import * as Output from "./output.ts"
@@ -52,7 +59,9 @@ export const write: <E>(
       Effect.fnUntraced(function* (local) {
         const frame = yield* globalFrame(segment, local)
         if (frame >= video.durationInFrames) {
-          return yield* new FrameError({ reason: new OutOfRange({ frame, durationInFrames: video.durationInFrames }) })
+          return yield* new FrameError({
+            reason: new FrameOutOfRangeError({ frame, durationInFrames: video.durationInFrames }),
+          })
         }
         return frame
       }),

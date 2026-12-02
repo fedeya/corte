@@ -4,10 +4,18 @@ import * as Layer from "effect/Layer"
 import * as Base64 from "effect/encoding/Base64"
 import type * as Scene from "../scene.ts"
 import type { Loaded } from "./assets.ts"
-import { type Canvas, type DrawError, RasterError, Rasterizer } from "./rasterizer.ts"
+import {
+  type Canvas,
+  type DrawError,
+  RasterError,
+  RasterFailedError,
+  type RasterOperation,
+  Rasterizer,
+} from "./rasterizer.ts"
 import * as Svg from "./svg.ts"
 
-const failed = (message: string) => (cause: unknown) => new RasterError({ backend: "resvg", message, cause })
+const failed = (operation: RasterOperation) => (cause: unknown) =>
+  new RasterError({ backend: "resvg", reason: new RasterFailedError({ operation, cause }) })
 
 // resvg's pixels are premultiplied by their alpha. A layer goes back into its frame as a PNG,
 // whose pixels aren't, so its partly transparent edges are divided back out.
@@ -52,7 +60,7 @@ const make = (assets: Loaded) => {
   const raster = (markup: string, background?: string) =>
     Effect.tryPromise({
       try: (signal) => renderAsync(markup, background === undefined ? { font } : { font, background }, signal),
-      catch: failed("Could not rasterize the SVG frame"),
+      catch: failed("rasterize"),
     })
   const svg = (scene: Scene.Frame) =>
     Svg.resolveLayers({
@@ -63,10 +71,7 @@ const make = (assets: Loaded) => {
         write(frame, layers).pipe(
           Effect.flatMap((markup) => raster(markup)),
           Effect.flatMap((image) =>
-            Effect.try({
-              try: (): Uint8Array => unpremultiply(image.pixels),
-              catch: failed("Could not read the rasterized pixels"),
-            }),
+            Effect.try({ try: (): Uint8Array => unpremultiply(image.pixels), catch: failed("readPixels") }),
           ),
         ),
       register: (png) => Effect.succeed(`data:image/png;base64,${Base64.encode(png)}`),
@@ -89,15 +94,11 @@ export const prepare = (assets: Loaded): Canvas => {
   return {
     rgba: (scene, options): Effect.Effect<Uint8Array, DrawError> =>
       draw(scene, options?.background).pipe(
-        Effect.flatMap((image) =>
-          Effect.try({ try: (): Uint8Array => image.pixels, catch: failed("Could not read the rasterized pixels") }),
-        ),
+        Effect.flatMap((image) => Effect.try({ try: (): Uint8Array => image.pixels, catch: failed("readPixels") })),
       ),
     png: (scene): Effect.Effect<Uint8Array, DrawError> =>
       draw(scene).pipe(
-        Effect.flatMap((image) =>
-          Effect.try({ try: (): Uint8Array => image.asPng(), catch: failed("Could not encode the frame as PNG") }),
-        ),
+        Effect.flatMap((image) => Effect.try({ try: (): Uint8Array => image.asPng(), catch: failed("encodePng") })),
       ),
   }
 }

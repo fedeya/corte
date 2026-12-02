@@ -3,6 +3,7 @@ import { BunServices } from "@effect/platform-bun"
 import { describe, expect, it } from "@effect/vitest"
 import { Effect, FileSystem, Path, Schema, Stream } from "effect"
 import { CliError } from "effect/cli"
+import { Assets, Pixels } from "corte"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import * as Generate from "../packages/cli/src/generate.ts"
 import * as Make from "../packages/cli/src/make.ts"
@@ -37,6 +38,28 @@ describe("answers", () => {
       message: "inside",
     })
     expect(problemOf(new Error("plain"))).toEqual({ code: "failed", message: "plain" })
+  })
+
+  it("names an error's reason, and sends a broken install found anywhere under it to corte doctor", () => {
+    expect(
+      problemOf(new Assets.AssetError({ reason: new Assets.NoDefaultFontError({ fonts: ["Inter", "Mono"] }) })),
+    ).toEqual({
+      code: "asset_error",
+      reason: "no_default_font_error",
+      message: 'Name the defaultFont among "Inter", "Mono"',
+    })
+    const noGpu = new Pixels.GpuError({
+      reason: new Pixels.GpuNotInstalledError({ platform: "linux-x64", cause: new Error("not found") }),
+    })
+    expect(
+      problemOf(new Pixels.SourceError({ source: "World", reason: new Pixels.GpuFailedError({ cause: noGpu }) })),
+    ).toMatchObject({ code: "source_error", reason: "gpu_failed_error", next: "corte doctor" })
+    expect(
+      problemOf(
+        new Assets.AssetError({ reason: new Assets.FfmpegUnavailableError({ tool: "ffprobe", cause: "ENOENT" }) }),
+      ),
+    ).toMatchObject({ code: "asset_error", reason: "ffmpeg_unavailable_error", next: "corte doctor" })
+    expect(problemOf(new Assets.AssetError({ reason: new Assets.NoFontsError() }))).not.toHaveProperty("next")
   })
 })
 

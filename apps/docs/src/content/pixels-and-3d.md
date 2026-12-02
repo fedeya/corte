@@ -30,9 +30,9 @@ h.pixels.source(Rings.with({ phase: frame / 10 })).geometry({ x: 0, y: 0, width:
 assets: { fonts: { Inter }, sources: [Rings] }
 ```
 
-`draw` must be a pure function of the canvas and the params, so a frame draws the same on every render: give it the frame number as a param for pixels that move. Params that don't fit the Schema, or a `draw` that throws, fail the frame with a `SourceFailed` that names the source; a name no source has fails it with a `MissingAsset`.
+`draw` must be a pure function of the canvas and the params, so a frame draws the same on every render: give it the frame number as a param for pixels that move. Params that don't fit the Schema, or a `draw` that throws, fail the frame with a `SourceError` that names the source, its reason `InvalidParamsError` or `DrawFailedError`; a name no source has fails it with a `MissingAsset`.
 
-A source that needs files, a model or a table of data, gives `prepare` instead of `draw`: an Effect that reads them with the platform's `FileSystem` and returns the `draw` function. It runs once, when the composition's assets load, so a file that's missing fails the render before its first frame, with a `SourceFailed`.
+A source that needs files, a model or a table of data, gives `prepare` instead of `draw`: an Effect that reads them with the platform's `FileSystem` and returns the `draw` function. It runs once, when the composition's assets load, so a file that's missing fails the render before its first frame. `prepare` may fail with errors of its own, and loading the composition's assets fails with them unchanged: they're in the composition's error type.
 
 A source is drawn as finely as the frame shows its box, no finer: shown at half size, it draws half the pixels. `resolution` asks for a share of them, and `sampling: "pixelated"` scales them back up as squares, as a layer's do. Inside a layer, a source draws at the layer's resolution, and the layer's filters work on its pixels: a 3D world in one bit is a source inside a dithered layer.
 
@@ -69,7 +69,7 @@ A shader is still a pure function of its params, like any source: no state carri
 
 `Space.source` is a source that draws a world of meshes, with a depth buffer and light worked out at every pixel: sunlight that things shadow, light from the sky and the ground, darker corners, fog, focus and motion blur. It draws on the GPU, through a renderer corte ships for each platform: a 1080p world with everything on takes a few dozen milliseconds.
 
-The renderer is a native package, such as `corte-space-darwin-arm64`, that corte lists as an optional dependency, so installing corte installs the one that fits the machine; there's nothing to set up. It's built for macOS on Apple silicon, which draws through Metal. Where corte has no build, or the package wasn't installed, a 3D source fails with a `SourceFailed` that says so, before the first frame. A machine with no GPU at all, such as a Linux server, can draw through a Vulkan driver that runs on the CPU, such as Mesa's lavapipe.
+The renderer is a native package, such as `corte-space-darwin-arm64`, that corte lists as an optional dependency, so installing corte installs the one that fits the machine; there's nothing to set up. It's built for macOS on Apple silicon, which draws through Metal. Where corte has no build, or the package wasn't installed, a 3D source fails with a `SourceError` that says so, before the first frame: its reason is `GpuFailedError`, holding a `GpuError` whose reason is `GpuNotInstalledError`. A machine with no GPU at all, such as a Linux server, can draw through a Vulkan driver that runs on the CPU, such as Mesa's lavapipe.
 
 ```ts
 const pawn = Space.lathe({ profile: [[0, 0], [0.34, 0], [0.3, 0.12], [0.12, 0.52], [0.2, 0.58], [0.12, 0.86], [0, 0.9]] })
@@ -266,7 +266,7 @@ const Stage = Space.source("Stage", { meshes: { fox: Space.file(new URL("./Fox.g
 { mesh: "fox", color: "#FFFFFF", position: [x, 0, 0], rotation: [0, 90, 0], animation: { clip: "Walk", time: frame / 30 } }
 ```
 
-The skeleton bends the mesh on the GPU; `Space.fit` sizes a skinned model after it's bent, so its bones still fit it. Imported meshes are drawn on both sides, since models made elsewhere don't always turn their triangles the same way. To read a model's bytes yourself, `Space.obj`, `Space.gltf` and `Space.glb` make a mesh from them; a file they can't read fails with a `MeshError` that says what's wrong.
+The skeleton bends the mesh on the GPU; `Space.fit` sizes a skinned model after it's bent, so its bones still fit it. Imported meshes are drawn on both sides, since models made elsewhere don't always turn their triangles the same way. To read a model's bytes yourself, `Space.obj`, `Space.gltf` and `Space.glb` make a mesh from them; a file they can't read fails with a `SpaceError` whose reason, such as `InvalidObjError` or `InvalidGltfError`, says what's wrong. `Space.gltf`'s `buffer`, which reads the buffers a glTF names, may fail with errors of its own.
 
 ## Following a 3D point
 

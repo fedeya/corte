@@ -32,10 +32,33 @@ export type Metrics = typeof Metrics.Type
 export const Fonts = Schema.Struct({ defaultFamily: Schema.String, families: Schema.Record(Schema.String, Metrics) })
 export type Fonts = typeof Fonts.Type
 
+/** Why font bytes can't be measured. */
+export const Problem = Schema.Literals(["Malformed", "MissingTables", "NoFamilyName", "NoCharacterMap", "NoCharacters"])
+export type Problem = typeof Problem.Type
+
+export const describeProblem = (problem: Problem): string => {
+  switch (problem) {
+    case "Malformed":
+      return "its tables are truncated or malformed"
+    case "MissingTables":
+      return "it lacks one of the head, hhea, hmtx, cmap or name tables"
+    case "NoFamilyName":
+      return "it has no family name"
+    case "NoCharacterMap":
+      return "it has no Unicode character map"
+    case "NoCharacters":
+      return "it maps none of the characters text is measured with"
+  }
+}
+
 export class FontMetricsError extends Schema.TaggedError<FontMetricsError>()("FontMetricsError", {
-  message: Schema.String,
+  problem: Problem,
   cause: Schema.optionalKey(Schema.Defect()),
-}) {}
+}) {
+  override get message(): string {
+    return `The font can't be measured: ${describeProblem(this.problem)}`
+  }
+}
 
 /** Printable ASCII, Latin-1 and the punctuation and arrows that titles and code tend to use. */
 export const defaultCharacters = [
@@ -166,9 +189,8 @@ const familyName = (view: DataView, table: number): string | undefined => {
   return undefined
 }
 
-/** Reads the advance widths of `characters` from TrueType or OpenType font bytes. */
 /** A font that reads, but lacks what text is measured with. */
-const lacking = (message: string) => Result.fail(new FontMetricsError({ message }))
+const lacking = (problem: Problem) => Result.fail(new FontMetricsError({ problem }))
 
 /** Reads the advance widths of `characters` from TrueType or OpenType font bytes. */
 export const parse = (bytes: Uint8Array, family: string, characters: ReadonlyArray<string> = defaultCharacters) =>
@@ -183,10 +205,10 @@ export const parse = (bytes: Uint8Array, family: string, characters: ReadonlyArr
       const name = found.get("name")
       const os2 = found.get("OS/2")
       if (head === undefined || hhea === undefined || hmtx === undefined || cmap === undefined || name === undefined) {
-        return lacking("The font is missing one of the head, hhea, hmtx, cmap or name tables")
+        return lacking("MissingTables")
       }
       const realFamily = familyName(view, name)
-      if (realFamily === undefined) return lacking("The font has no family name")
+      if (realFamily === undefined) return lacking("NoFamilyName")
       // OS/2 says the weight, and italic (bit 0) or oblique (bit 9); fonts without it use head's macStyle.
       const weight = os2 === undefined ? 400 : view.getUint16(os2 + 4)
       const italic =
@@ -197,7 +219,7 @@ export const parse = (bytes: Uint8Array, family: string, characters: ReadonlyArr
       const longMetrics = view.getUint16(hhea + 34)
       const glyphOf = glyphLookup(view, cmap)
       if (glyphOf === undefined || unitsPerEm === 0 || longMetrics === 0) {
-        return lacking("The font has no Unicode character map")
+        return lacking("NoCharacterMap")
       }
       const advances: Record<string, number> = {}
       for (const character of characters) {
@@ -207,7 +229,7 @@ export const parse = (bytes: Uint8Array, family: string, characters: ReadonlyArr
         advances[character] = Math.round((advance / unitsPerEm) * 10_000) / 10_000
       }
       const widths = Object.values(advances)
-      if (widths.length === 0) return lacking("The font maps none of the requested characters")
+      if (widths.length === 0) return lacking("NoCharacters")
       const fallback = Math.round((widths.reduce((total, width) => total + width, 0) / widths.length) * 10_000) / 10_000
       const em = (units: number) => Math.round((units / unitsPerEm) * 10_000) / 10_000
       const face: Face = {
@@ -217,5 +239,5 @@ export const parse = (bytes: Uint8Array, family: string, characters: ReadonlyArr
       }
       return Result.succeed({ family, face, advances, fallback, ascent: em(ascender), descent: em(-descender) })
     },
-    catch: (cause) => new FontMetricsError({ message: "The font tables are truncated or malformed", cause }),
+    catch: (cause) => new FontMetricsError({ problem: "Malformed", cause }),
   }).pipe(Effect.flatMap(Effect.fromResult))

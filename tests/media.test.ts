@@ -151,7 +151,7 @@ it.live("writes MOV and WebM that keep transparency, and GIFs, by extension", ()
     const error = yield* Effect.flip(
       Movie.write({ video, output: path.join(directory, "a.avi"), frames: Stream.empty }),
     )
-    expect(error).toMatchObject({ _tag: "EncoderError", reason: { _tag: "UnsupportedFormat" } })
+    expect(error).toMatchObject({ _tag: "EncoderError", reason: { _tag: "UnsupportedFormatError" } })
   }).pipe(Effect.provide(BunServices.layer)),
 )
 

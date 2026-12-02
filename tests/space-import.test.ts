@@ -93,7 +93,10 @@ it.effect("reads OBJ faces of any size, colors and normals, and says what's wron
     expect(Array.from(smooth.normals.slice(0, 3))).toEqual([0, 0, 1])
 
     const broken = yield* Effect.flip(Space.obj("v 0 0 0\nf 1 2 3\n"))
-    expect(broken).toMatchObject({ _tag: "MeshError", message: "A face names vertex 2, and there are 1" })
+    expect(broken).toMatchObject({
+      _tag: "SpaceError",
+      reason: { _tag: "InvalidObjError", issue: "A face names vertex 2, and there are 1" },
+    })
     expect((yield* Effect.flip(Space.obj("# nothing\n"))).message).toBe("The OBJ has no faces")
   }),
 )
@@ -203,8 +206,12 @@ it.effect.skipIf(!spaceBuild)("loads models from files with the composition's as
 
     const Missing = Space.source("Missing", { meshes: { ghost: Space.file(path.join(directory, "ghost.obj")) } })
     const failed = yield* Effect.flip(Assets.load({ ...fonts, sources: [Missing] }, { fps: 30, width: 120 }))
-    expect(failed).toMatchObject({ _tag: "SourceFailed", source: "Missing" })
-    expect(failed.message).toContain('Cannot load the mesh "ghost"')
+    expect(failed).toMatchObject({
+      _tag: "SourceError",
+      source: "Missing",
+      reason: { _tag: "PartUnreadableError", part: "ghost", cause: { reason: { _tag: "MeshUnreadableError" } } },
+    })
+    expect(failed.message).toContain('Cannot load "ghost"')
   }).pipe(Effect.scoped, Effect.provide(withGpu)),
 )
 

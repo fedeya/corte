@@ -417,14 +417,22 @@ parallel (`--scene`), joined with FFmpeg's concat demuxer and one soundtrack fro
 
 ## Errors you will meet
 
+Each error says why in a `reason`, which is also its `cause`: match one with
+`Effect.catchReason("AssetError", "NoDefaultFontError", (reason) => …)`. Under `--json`, the
+command answers with `code` (the error, `asset_error`) and `reason` (`no_default_font_error`), and
+with `next: "corte doctor"` when something isn't installed.
+
 | Error | Means |
 |---|---|
-| `FrameError` with `InvalidScene` ("Frame N is not a valid scene: …") | A geometry or style field has the wrong shape: a color that isn't `#RRGGBB`, a NaN from a division by zero, path data that doesn't start with a move or leaves a command unfinished. The message names the field |
-| `FrameError` with `OutOfRange` or `OutsideScene` | A frame past the end of the film or of the `--scene`; frames count from 0 |
+| `FrameError` with `InvalidSceneError` ("Frame N is not a valid scene: …") | A geometry or style field has the wrong shape: a color that isn't `#RRGGBB`, a NaN from a division by zero, path data that doesn't start with a move or leaves a command unfinished. The message names the field |
+| `FrameError` with `FrameOutOfRangeError` or `OutsideSceneError` | A frame past the end of the film or of the `--scene`; frames count from 0 |
 | `MissingAsset` | Text names a font key, or an image or video names an id, that `assets` doesn't declare |
 | `SequenceError` with `DuplicateScene`, `TransitionTooLong`, `CueOutsideScene`, `DuplicateCue` | The shot list is invalid; fails in `prepare`, before any frame |
 | `MissingCue` | A shot asked for `at.cue(name)` that nothing declares; the message lists the known names |
-| `SceneTreeError` / `ComponentFailed` | A view threw: which component and what it threw |
-| `SourceFailed` | A pixel source or 3D world failed, or the native 3D renderer isn't installed on this machine |
+| `SceneTreeError` with `ComponentFailedError` | A view threw: which component and what it threw |
+| `AssetError` with `NoDefaultFontError`, `SameFaceError`, `AssetUnreadableError`, `NotAFontError`, `NotAnImageError`, `AssetNameTakenError`, `FfmpegUnavailableError`, … | A declared font, image or video can't load; fails before the first frame, naming the asset and its file |
+| `SourceError` with `InvalidParamsError`, `DrawFailedError`, `PartUnreadableError`, `GpuFailedError`, … | A pixel source or 3D world failed, named by `source`. `PartUnreadableError` holds the `SpaceError` of the mesh or texture it couldn't read; `GpuFailedError` holds the `GpuError`, whose `GpuNotInstalledError` means the native 3D renderer isn't on this machine |
+| `SpaceError` with `InvalidObjError`, `InvalidGltfError`, `MeshUnreadableError`, `UnknownMeshFormatError`, … | `Space.obj`, `Space.gltf` or `Space.glb` can't read a mesh. In a render it arrives inside a `SourceError`'s `PartUnreadableError` |
+| `RasterError` with `RasterFailedError`, `BackendNotInstalledError`, `BackendLoadError`, … | The rasterizer couldn't draw; `BackendNotInstalledError` means the skia-cpu backend has no build here: use `--backend resvg` |
 | `SpeechError` | A model isn't installed, a voice doesn't exist for that model, or its runtime package is missing |
-| `EncoderError` / `FfmpegFailed` | FFmpeg isn't on `PATH`, or lacks libx264 or libvpx; the end of its log is attached |
+| `EncoderError` with `FfmpegFailedError` or `FfmpegUnavailableError` | FFmpeg isn't on `PATH`, or lacks libx264 or libvpx; the end of its log is attached |

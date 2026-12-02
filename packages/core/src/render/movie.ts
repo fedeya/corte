@@ -10,6 +10,7 @@ import * as Path from "effect/Path"
 import * as PlatformError from "effect/PlatformError"
 import * as Ref from "effect/Ref"
 import * as Schema from "effect/Schema"
+import { FfmpegUnavailableError } from "../internal/ffmpeg.ts"
 import * as Stream from "effect/Stream"
 import * as ChildProcess from "effect/process/ChildProcess"
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner"
@@ -44,38 +45,34 @@ export const transparent = (format: Format) => format === "mov" || format === "w
 
 // Why FFmpeg didn't write the movie.
 
-export class UnsupportedFormat extends Schema.TaggedError<UnsupportedFormat>()("UnsupportedFormat", {
-  output: Schema.String,
-}) {
+export class UnsupportedFormatError extends Schema.TaggedError<UnsupportedFormatError>(
+  "corte/Movie/UnsupportedFormatError",
+)("UnsupportedFormatError", { output: Schema.String }) {
   override get message(): string {
     return `Cannot tell the format of ${this.output}: use .mp4, .mov, .webm or .gif`
   }
 }
 
-export class OddDimensions extends Schema.TaggedError<OddDimensions>()("OddDimensions", {
-  format: Format,
-  width: Schema.Int,
-  height: Schema.Int,
-}) {
+export class OddDimensionsError extends Schema.TaggedError<OddDimensionsError>("corte/Movie/OddDimensionsError")(
+  "OddDimensionsError",
+  { format: Format, width: Schema.Int, height: Schema.Int },
+) {
   override get message(): string {
     return `${this.format.toUpperCase()} needs even dimensions; got ${this.width}×${this.height}`
   }
 }
 
-export class FfmpegUnavailable extends Schema.TaggedError<FfmpegUnavailable>()("FfmpegUnavailable", {
-  cause: Schema.Defect(),
-}) {
-  override get message(): string {
-    return `Cannot start FFmpeg. Install FFmpeg (with libx264 and libvpx for WebM) and make it available on PATH.`
-  }
-}
+export { FfmpegUnavailableError }
 
-export class FfmpegFailed extends Schema.TaggedError<FfmpegFailed>()("FfmpegFailed", {
-  exitCode: Schema.optionalKey(Schema.Int),
-  /** The end of FFmpeg's log. */
-  log: Schema.String,
-  cause: Schema.optionalKey(Schema.Defect()),
-}) {
+export class FfmpegFailedError extends Schema.TaggedError<FfmpegFailedError>("corte/Movie/FfmpegFailedError")(
+  "FfmpegFailedError",
+  {
+    exitCode: Schema.optionalKey(Schema.Int),
+    /** The end of FFmpeg's log. */
+    log: Schema.String,
+    cause: Schema.optionalKey(Schema.Defect()),
+  },
+) {
   override get message(): string {
     return this.exitCode === undefined
       ? `FFmpeg did not finish: ${this.log}`
@@ -83,20 +80,19 @@ export class FfmpegFailed extends Schema.TaggedError<FfmpegFailed>()("FfmpegFail
   }
 }
 
-export class WrongFrameSize extends Schema.TaggedError<WrongFrameSize>()("WrongFrameSize", {
-  frame: Schema.Int,
-  bytes: Schema.Int,
-  expected: Schema.Int,
-}) {
+export class WrongFrameSizeError extends Schema.TaggedError<WrongFrameSizeError>("corte/Movie/WrongFrameSizeError")(
+  "WrongFrameSizeError",
+  { frame: Schema.Int, bytes: Schema.Int, expected: Schema.Int },
+) {
   override get message(): string {
     return `Frame ${this.frame} has ${this.bytes} bytes; expected ${this.expected} bytes of RGBA`
   }
 }
 
-export class WrongFrameCount extends Schema.TaggedError<WrongFrameCount>()("WrongFrameCount", {
-  received: Schema.Int,
-  expected: Schema.Int,
-}) {
+export class WrongFrameCountError extends Schema.TaggedError<WrongFrameCountError>("corte/Movie/WrongFrameCountError")(
+  "WrongFrameCountError",
+  { received: Schema.Int, expected: Schema.Int },
+) {
   override get message(): string {
     return this.received > this.expected
       ? `The frame stream exceeds ${this.expected} frames`
@@ -104,16 +100,18 @@ export class WrongFrameCount extends Schema.TaggedError<WrongFrameCount>()("Wron
   }
 }
 
-export class EncoderError extends Schema.TaggedError<EncoderError>()("EncoderError", {
+export class EncoderError extends Schema.TaggedError<EncoderError>("corte/Movie/EncoderError")("EncoderError", {
   reason: Schema.Union([
-    UnsupportedFormat,
-    OddDimensions,
-    FfmpegUnavailable,
-    FfmpegFailed,
-    WrongFrameSize,
-    WrongFrameCount,
+    UnsupportedFormatError,
+    OddDimensionsError,
+    FfmpegUnavailableError,
+    FfmpegFailedError,
+    WrongFrameSizeError,
+    WrongFrameCountError,
   ]),
 }) {
+  override readonly cause = this.reason
+
   override get message(): string {
     return this.reason.message
   }
@@ -195,9 +193,9 @@ export const write = Effect.fn("Movie.write")(function* <E>({
 }: WriteOptions<E>) {
   const { width, height, fps, durationInFrames } = video
   const format = formatOf(output)
-  if (format === undefined) return yield* encoderError(new UnsupportedFormat({ output }))
+  if (format === undefined) return yield* encoderError(new UnsupportedFormatError({ output }))
   if ((format === "mp4" || format === "webm") && (width % 2 !== 0 || height % 2 !== 0)) {
-    return yield* encoderError(new OddDimensions({ format, width, height }))
+    return yield* encoderError(new OddDimensionsError({ format, width, height }))
   }
 
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
@@ -225,11 +223,11 @@ export const write = Effect.fn("Movie.write")(function* <E>({
             const index = yield* Ref.get(supplied)
             if (bytes.byteLength !== frameBytes) {
               return yield* encoderError(
-                new WrongFrameSize({ frame: index, bytes: bytes.byteLength, expected: frameBytes }),
+                new WrongFrameSizeError({ frame: index, bytes: bytes.byteLength, expected: frameBytes }),
               )
             }
             if (index === durationInFrames) {
-              return yield* encoderError(new WrongFrameCount({ received: index + 1, expected: durationInFrames }))
+              return yield* encoderError(new WrongFrameCountError({ received: index + 1, expected: durationInFrames }))
             }
             yield* Ref.set(supplied, index + 1)
             return bytes
@@ -291,7 +289,7 @@ export const write = Effect.fn("Movie.write")(function* <E>({
 
       const child = yield* spawner
         .spawn(command)
-        .pipe(Effect.mapError((cause) => encoderError(new FfmpegUnavailable({ cause }))))
+        .pipe(Effect.mapError((cause) => encoderError(new FfmpegUnavailableError({ tool: "ffmpeg", cause }))))
       const [status, stderr] = yield* Effect.all(
         [
           Effect.exit(child.exitCode),
@@ -309,12 +307,12 @@ export const write = Effect.fn("Movie.write")(function* <E>({
       if (Option.isSome(stopped)) return yield* Effect.fail(stopped.value)
       const log = stderr.trim().split("\n").slice(-8).join("\n")
       if (Exit.isFailure(status)) {
-        return yield* encoderError(new FfmpegFailed({ log, cause: Cause.squash(status.cause) }))
+        return yield* encoderError(new FfmpegFailedError({ log, cause: Cause.squash(status.cause) }))
       }
-      if (status.value !== 0) return yield* encoderError(new FfmpegFailed({ exitCode: status.value, log }))
+      if (status.value !== 0) return yield* encoderError(new FfmpegFailedError({ exitCode: status.value, log }))
       const received = yield* Ref.get(supplied)
       if (received !== durationInFrames) {
-        return yield* encoderError(new WrongFrameCount({ received, expected: durationInFrames }))
+        return yield* encoderError(new WrongFrameCountError({ received, expected: durationInFrames }))
       }
       return timings(stderr)
     }, Effect.scoped),
@@ -372,7 +370,7 @@ export const select = Effect.fnUntraced(function* <E>(
           : undefined
   if (outside !== undefined) {
     return yield* new Composition.FrameError({
-      reason: new Composition.OutOfRange({ frame: outside, durationInFrames: base.durationInFrames }),
+      reason: new Composition.FrameOutOfRangeError({ frame: outside, durationInFrames: base.durationInFrames }),
     })
   }
   return {
@@ -399,7 +397,7 @@ export const join = Effect.fn("Movie.join")(function* ({
   readonly title?: string | undefined
 }) {
   const format = formatOf(output)
-  if (format === undefined || format === "gif") return yield* encoderError(new UnsupportedFormat({ output }))
+  if (format === undefined || format === "gif") return yield* encoderError(new UnsupportedFormatError({ output }))
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
   const fs = yield* FileSystem.FileSystem
   const path = yield* Path.Path
@@ -451,10 +449,12 @@ export const join = Effect.fn("Movie.join")(function* ({
       )
       const child = yield* spawner
         .spawn(command)
-        .pipe(Effect.mapError((cause) => encoderError(new FfmpegUnavailable({ cause }))))
+        .pipe(Effect.mapError((cause) => encoderError(new FfmpegUnavailableError({ tool: "ffmpeg", cause }))))
       const [code, stderr] = yield* Effect.all(
         [
-          child.exitCode.pipe(Effect.mapError((cause) => encoderError(new FfmpegUnavailable({ cause })))),
+          child.exitCode.pipe(
+            Effect.mapError((cause) => encoderError(new FfmpegUnavailableError({ tool: "ffmpeg", cause }))),
+          ),
           child.stderr.pipe(
             Stream.decodeText(),
             Stream.runFold(
@@ -468,7 +468,7 @@ export const join = Effect.fn("Movie.join")(function* ({
       )
       if (code !== 0) {
         return yield* encoderError(
-          new FfmpegFailed({ exitCode: code, log: stderr.trim().split("\n").slice(-8).join("\n") }),
+          new FfmpegFailedError({ exitCode: code, log: stderr.trim().split("\n").slice(-8).join("\n") }),
         )
       }
     }, Effect.scoped),
@@ -530,9 +530,9 @@ export const soundtrack = Effect.fn("Movie.soundtrack")(function* <E>({
       )
       const code = yield* spawner
         .exitCode(command)
-        .pipe(Effect.mapError((cause) => encoderError(new FfmpegUnavailable({ cause }))))
+        .pipe(Effect.mapError((cause) => encoderError(new FfmpegUnavailableError({ tool: "ffmpeg", cause }))))
       if (code !== 0) {
-        return yield* encoderError(new FfmpegFailed({ exitCode: code, log: "while mixing the soundtrack" }))
+        return yield* encoderError(new FfmpegFailedError({ exitCode: code, log: "while mixing the soundtrack" }))
       }
       return true
     }, Effect.scoped),
@@ -576,7 +576,7 @@ export const render = Effect.fn("Movie.render")(function* <E>({
   const encoder = yield* Encoder
   const parallel = yield* decodeConcurrency(concurrency ?? (yield* defaultConcurrency))
   const format = formatOf(output)
-  if (format === undefined) return yield* encoderError(new UnsupportedFormat({ output }))
+  if (format === undefined) return yield* encoderError(new UnsupportedFormatError({ output }))
   const segment = yield* select(prepared, { scene, span })
   const canvas = yield* rasterizer.prepare(prepared.assets)
   const audio = withAudio ? yield* prepared.audio : undefined
@@ -727,16 +727,18 @@ export const listen = Effect.fn("Movie.listen")(function* <E>({
   )
   const code = yield* spawner
     .exitCode(command)
-    .pipe(Effect.mapError((cause) => encoderError(new FfmpegUnavailable({ cause }))))
+    .pipe(Effect.mapError((cause) => encoderError(new FfmpegUnavailableError({ tool: "ffmpeg", cause }))))
   if (code !== 0) {
-    return yield* encoderError(new FfmpegFailed({ exitCode: code, log: "while mixing the voices and the rest apart" }))
+    return yield* encoderError(
+      new FfmpegFailedError({ exitCode: code, log: "while mixing the voices and the rest apart" }),
+    )
   }
   const [mix, voice, under] = yield* Effect.forEach(stems, (stem) =>
     fs.readFile(files[stem]).pipe(
       Effect.flatMap((bytes) => {
         const wav = readWav(bytes)
         return wav === undefined
-          ? Effect.fail(encoderError(new FfmpegFailed({ log: `FFmpeg wrote a ${stem} track corte can't read` })))
+          ? Effect.fail(encoderError(new FfmpegFailedError({ log: `FFmpeg wrote a ${stem} track corte can't read` })))
           : Effect.succeed(wav.channels)
       }),
     ),
