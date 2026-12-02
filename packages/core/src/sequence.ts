@@ -11,7 +11,6 @@ import type * as Speech from "./speech/speech.ts"
 import {
   Composition,
   CueSheet,
-  type Definition,
   FrameIndex,
   type SceneAt,
   type SceneSpan,
@@ -327,7 +326,7 @@ const blend = (
  * Shots back to back, or overlapped by their transitions. Each shot renders from its own frame
  * zero and owns its audio cues; captioned cues can be burned in over the whole sequence.
  */
-export const make = <E, R = never>({
+export const make = <E, R = never, S = never>({
   format,
   assets,
   scenes,
@@ -335,11 +334,11 @@ export const make = <E, R = never>({
   captions,
 }: {
   readonly format: Omit<Spec, "durationInFrames">
-  readonly assets: Definition<E, R>["assets"]
+  readonly assets: Assets.Options<R, S>
   readonly scenes: readonly [Shot<E>, ...Array<Shot<E>>]
   readonly audio?: Audio.Declaration
   readonly captions?: Captions.Options<E>
-}): Composition<SequenceError | SceneError<E | MissingCue> | Audio.AudioError | Speech.SpeechError, R> => {
+}): Composition<SequenceError | SceneError<E | MissingCue> | Audio.AudioError | Speech.SpeechError | S, R> => {
   const planned = plan(scenes)
   const valid = Exit.isSuccess(planned) ? planned.value : undefined
   // Only a sequence whose scenes declare cues or name clips waits for its audio to draw a frame.
@@ -351,7 +350,7 @@ export const make = <E, R = never>({
   }
   const master = Audio.resolve(audio)
   const drawCaption = captions?.draw
-  return new Composition<SequenceError | SceneError<E | MissingCue> | Audio.AudioError | Speech.SpeechError, R>({
+  return new Composition<SequenceError | SceneError<E | MissingCue> | Audio.AudioError | Speech.SpeechError | S, R>({
     // An invalid plan never reaches a frame: `prepare` fails first.
     video,
     assets,

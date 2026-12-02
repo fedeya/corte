@@ -1028,8 +1028,8 @@ export const resolveLayers = <E>({
   readonly sources: ReadonlyMap<string, Pixels.Drawer>
   readonly draw: (frame: Scene.Frame, layers: Layers) => Effect.Effect<Uint8Array, E>
   readonly register: (png: Uint8Array) => Effect.Effect<string, E>
-}): Effect.Effect<Layers, E | MissingAsset | Pixels.SourceFailed> => {
-  const resolve: (frame: Scene.Frame) => Effect.Effect<Layers, E | MissingAsset | Pixels.SourceFailed> =
+}): Effect.Effect<Layers, E | MissingAsset | Pixels.SourceError> => {
+  const resolve: (frame: Scene.Frame) => Effect.Effect<Layers, E | MissingAsset | Pixels.SourceError> =
     Effect.fnUntraced(function* (frame) {
       const placements = layersIn(frame.root, fonts)
       if (placements.length === 0) return noLayers

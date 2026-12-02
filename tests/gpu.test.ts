@@ -7,7 +7,9 @@ import { Pixels, Scene, Space } from "corte"
 // corte's renderer, so they never open it and run on any platform: one that has nothing to draw
 // on, and one that draws on the CPU and keeps what it was asked.
 
-const failing = new Pixels.GpuFailed({ message: "No GPU on this machine" })
+const failing = new Pixels.GpuError({
+  reason: new Pixels.GpuNotInstalledError({ platform: "nowhere", cause: new Error("No GPU on this machine") }),
+})
 const nowhere = Pixels.Gpu.of({
   shader: () => Effect.fail(failing),
   stage: Effect.fail(failing),
@@ -63,9 +65,17 @@ const Room = Space.source("Room", { meshes: { cube: Space.box(), floor: Space.pl
 it.effect("fails a shader or a world with why, when the GPU it's given has nothing to draw on", () =>
   Effect.gen(function* () {
     const shader = yield* Effect.flip(Glow.prepare)
-    expect(shader).toMatchObject({ _tag: "SourceFailed", source: "Glow", message: "No GPU on this machine" })
+    expect(shader).toMatchObject({
+      _tag: "SourceError",
+      source: "Glow",
+      reason: { _tag: "GpuFailedError", cause: failing },
+    })
     const world = yield* Effect.flip(Room.prepare)
-    expect(world).toMatchObject({ _tag: "SourceFailed", source: "Room", message: "No GPU on this machine" })
+    expect(world).toMatchObject({
+      _tag: "SourceError",
+      source: "Room",
+      reason: { _tag: "GpuFailedError", cause: failing },
+    })
   }).pipe(Effect.provideService(Pixels.Gpu, nowhere), Effect.provide(BunServices.layer)),
 )
 

@@ -56,7 +56,8 @@ export type Services = FileSystem.FileSystem | Path.Path | Assets.Assets
  */
 export interface Definition<E, R = never> {
   readonly video: Spec
-  readonly assets: Assets.Options<R>
+  /** What it draws with. A source whose own `prepare` fails puts its errors in `E`. */
+  readonly assets: Assets.Options<R, E>
   readonly audio?: Audio.Declaration
   /** Burned-in captions from the audio's captioned clips: how long they linger and how they're drawn. */
   readonly captions?: Captions.Options<E>
@@ -81,11 +82,12 @@ export class Composition<out E = unknown, out R = never> {
  * A composition: its format, assets and audio, and how it renders each frame. Its error is
  * whatever `prepare` and the frames it returns fail with, each inferred on its own.
  */
-export const make = <E = never, P = never, R = never>(
-  definition: Omit<Definition<E, R>, "prepare"> & {
+export const make = <E = never, P = never, R = never, S = never>(
+  definition: Omit<Definition<E, R>, "prepare" | "assets"> & {
+    readonly assets: Assets.Options<R, S>
     readonly prepare: (input: unknown) => Effect.Effect<SceneAt<E>, P, Services>
   },
-): Composition<E | P, R> => new Composition<E | P, R>(definition)
+): Composition<E | P | S, R> => new Composition<E | P | S, R>(definition)
 
 /**
  * True for a composition from any copy of corte, which `instanceof` can't promise. A module
@@ -97,30 +99,27 @@ export const isComposition = (value: unknown): value is Composition<unknown, Gpu
 
 // Why a frame can't be had: each reason says what the frame was and what it should have been.
 
-export class OutOfRange extends Schema.TaggedError<OutOfRange>()("OutOfRange", {
-  frame: Schema.Int,
-  durationInFrames: Schema.Int,
-}) {
+export class FrameOutOfRangeError extends Schema.TaggedError<FrameOutOfRangeError>(
+  "corte/Composition/FrameOutOfRangeError",
+)("FrameOutOfRangeError", { frame: Schema.Int, durationInFrames: Schema.Int }) {
   override get message(): string {
     return `Frame ${this.frame} is outside [0, ${this.durationInFrames})`
   }
 }
 
-export class WrongSize extends Schema.TaggedError<WrongSize>()("WrongSize", {
-  frame: Schema.Int,
-  width: Schema.Int,
-  height: Schema.Int,
-  expected: Scene.Viewport,
-}) {
+export class FrameSizeError extends Schema.TaggedError<FrameSizeError>("corte/Composition/FrameSizeError")(
+  "FrameSizeError",
+  { frame: Schema.Int, width: Schema.Int, height: Schema.Int, expected: Scene.Viewport },
+) {
   override get message(): string {
     return `Frame ${this.frame} is ${this.width}×${this.height}; expected ${this.expected.width}×${this.expected.height}`
   }
 }
 
-export class UnknownScene extends Schema.TaggedError<UnknownScene>()("UnknownScene", {
-  scene: Schema.String,
-  available: Schema.Array(Schema.String),
-}) {
+export class UnknownSceneError extends Schema.TaggedError<UnknownSceneError>("corte/Composition/UnknownSceneError")(
+  "UnknownSceneError",
+  { scene: Schema.String, available: Schema.Array(Schema.String) },
+) {
   override get message(): string {
     return `Unknown scene "${this.scene}". ${
       this.available.length === 0 ? "This composition has no named scenes." : `Available: ${this.available.join(", ")}`
@@ -128,29 +127,30 @@ export class UnknownScene extends Schema.TaggedError<UnknownScene>()("UnknownSce
   }
 }
 
-export class OutsideScene extends Schema.TaggedError<OutsideScene>()("OutsideScene", {
-  scene: Schema.String,
-  frame: Schema.Int,
-  durationInFrames: Schema.Int,
-}) {
+export class OutsideSceneError extends Schema.TaggedError<OutsideSceneError>("corte/Composition/OutsideSceneError")(
+  "OutsideSceneError",
+  { scene: Schema.String, frame: Schema.Int, durationInFrames: Schema.Int },
+) {
   override get message(): string {
     return `Frame ${this.frame} is outside scene "${this.scene}" [0, ${this.durationInFrames})`
   }
 }
 
 /** A frame the composition's code returned is not a valid scene frame. */
-export class InvalidScene extends Schema.TaggedError<InvalidScene>()("InvalidScene", {
-  frame: Schema.Int,
-  cause: Schema.Defect(),
-}) {
+export class InvalidSceneError extends Schema.TaggedError<InvalidSceneError>("corte/Composition/InvalidSceneError")(
+  "InvalidSceneError",
+  { frame: Schema.Int, cause: Schema.Defect() },
+) {
   override get message(): string {
     return `Frame ${this.frame} is not a valid scene: ${this.cause instanceof Error ? this.cause.message : String(this.cause)}`
   }
 }
 
-export class FrameError extends Schema.TaggedError<FrameError>()("FrameError", {
-  reason: Schema.Union([OutOfRange, WrongSize, UnknownScene, OutsideScene, InvalidScene]),
+export class FrameError extends Schema.TaggedError<FrameError>("corte/Composition/FrameError")("FrameError", {
+  reason: Schema.Union([FrameOutOfRangeError, FrameSizeError, UnknownSceneError, OutsideSceneError, InvalidSceneError]),
 }) {
+  override readonly cause = this.reason
+
   override get message(): string {
     return this.reason.message
   }
@@ -186,7 +186,9 @@ export const findScene = (scenes: ReadonlyArray<SceneSpan>, name: string) => {
   const scene = scenes.find((candidate) => candidate.name === name)
   return scene === undefined
     ? Effect.fail(
-        new FrameError({ reason: new UnknownScene({ scene: name, available: scenes.map((scene) => scene.name) }) }),
+        new FrameError({
+          reason: new UnknownSceneError({ scene: name, available: scenes.map((scene) => scene.name) }),
+        }),
       )
     : Effect.succeed(scene)
 }
@@ -197,7 +199,7 @@ export const globalFrame = (scene: SceneSpan | undefined, frame: FrameIndex) =>
     : frame >= scene.durationInFrames
       ? Effect.fail(
           new FrameError({
-            reason: new OutsideScene({ scene: scene.name, frame, durationInFrames: scene.durationInFrames }),
+            reason: new OutsideSceneError({ scene: scene.name, frame, durationInFrames: scene.durationInFrames }),
           }),
         )
       : Effect.succeed(FrameIndex.make(scene.startFrame + frame))
@@ -268,20 +270,22 @@ export const prepare = Effect.fn("Composition.prepare")(function* <E, R>(
   const checked = Effect.fnUntraced(function* (frame: FrameIndex, scene: Scene.Frame) {
     if (scene.width !== video.width || scene.height !== video.height) {
       return yield* new FrameError({
-        reason: new WrongSize({ frame, width: scene.width, height: scene.height, expected: video }),
+        reason: new FrameSizeError({ frame, width: scene.width, height: scene.height, expected: video }),
       })
     }
     // Views come decoded from VideoUI; frames built by hand are checked, and clamped, here.
     return Decoded.has(scene)
       ? scene
       : yield* Scene.decode(scene).pipe(
-          Effect.mapError((cause) => new FrameError({ reason: new InvalidScene({ frame, cause }) })),
+          Effect.mapError((cause) => new FrameError({ reason: new InvalidSceneError({ frame, cause }) })),
         )
   })
 
   const sceneAt = Effect.fnUntraced(function* (frame: FrameIndex) {
     if (frame >= video.durationInFrames) {
-      return yield* new FrameError({ reason: new OutOfRange({ frame, durationInFrames: video.durationInFrames }) })
+      return yield* new FrameError({
+        reason: new FrameOutOfRangeError({ frame, durationInFrames: video.durationInFrames }),
+      })
     }
     // A frame that keeps time with its cues asks for them; the others never wait for the audio.
     const picture = yield* checked(

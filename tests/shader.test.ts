@@ -115,12 +115,17 @@ it.effect.skipIf(!spaceBuild)(
         wgsl: "fn shade(uv: vec2f) -> vec4f {\n  let wave = sin(params.t);\n  return vec4f(wav, 0.0, 0.0, 1.0);\n}",
       })
       const typo = yield* Effect.flip(Typo.prepare)
-      expect(typo).toMatchObject({ _tag: "SourceFailed", source: "Typo" })
+      expect(typo).toMatchObject({
+        _tag: "SourceError",
+        source: "Typo",
+        reason: { _tag: "GpuFailedError", cause: { reason: { _tag: "ShaderCompileError", shader: "Typo" } } },
+      })
       expect(typo.message).toContain("no definition in scope for identifier: `wav`")
       expect(typo.message).toContain("┌─ Typo:3:16")
 
       const lonely = yield* Effect.flip(drawn(Flip, {}))
-      expect(lonely.message).toBe('It reads an input named "picture", and the frame gives it none')
+      expect(lonely.reason).toMatchObject({ _tag: "MissingInputError", input: "picture" })
+      expect(lonely.message).toBe('The source "Flip": It reads an input named "picture", and the frame gives it none')
 
       const Flag = Pixels.shader("Flag", {
         // @ts-expect-error A boolean isn't something a shader's struct holds.
@@ -128,7 +133,7 @@ it.effect.skipIf(!spaceBuild)(
         wgsl: "fn shade(uv: vec2f) -> vec4f { return vec4f(1.0); }",
       })
       const flag = yield* Effect.flip(Flag.prepare)
-      expect(flag.message).toBe('Its param "on" isn\'t a number, a color, or a vector of two to four numbers')
+      expect(flag.reason).toMatchObject({ _tag: "UnsupportedParamError", param: "on" })
 
       const Clash = Pixels.shader("Clash", {
         params: Schema.Struct({}),

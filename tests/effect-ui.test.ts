@@ -48,10 +48,10 @@ it.effect("applies child events in a frame, and rejects Commands in the export a
 
     // A Command would run in a live preview and not in the export, so both refuse it.
     const exported = yield* Effect.flip(VideoUI.prerender(probe(true), {}, viewport))
-    expect(exported.reason).toMatchObject({ _tag: "CommandIssued", path: "/Probe", command: "RecordActivity" })
+    expect(exported.reason).toMatchObject({ _tag: "CommandIssuedError", path: "/Probe", command: "RecordActivity" })
     const live = yield* VideoUI.mount(probe(true), {}, viewport)
     const previewed = yield* Effect.flip(live.capture())
-    expect(previewed.reason).toMatchObject({ _tag: "CommandIssued", command: "RecordActivity" })
+    expect(previewed.reason).toMatchObject({ _tag: "CommandIssuedError", command: "RecordActivity" })
   }),
 )
 
@@ -67,8 +67,13 @@ it.effect("says which component threw, where, and with what", () =>
       },
     })
     const root = yield* Effect.flip(VideoUI.prerender(Broken, { frame: Composition.FrameIndex.make(5) }, viewport))
-    expect(root.reason).toMatchObject({ _tag: "ComponentFailed", component: "Broken", path: "/Broken", phase: "view" })
-    expect(root.reason._tag === "ComponentFailed" && root.reason.cause).toBeInstanceOf(TypeError)
+    expect(root.reason).toMatchObject({
+      _tag: "ComponentFailedError",
+      component: "Broken",
+      path: "/Broken",
+      phase: "view",
+    })
+    expect(root.reason._tag === "ComponentFailedError" && root.reason.cause).toBeInstanceOf(TypeError)
     expect(root.message).toBe("Broken (/Broken) failed in view: the title is undefined")
 
     const Parent = Video.view({
@@ -77,7 +82,7 @@ it.effect("says which component threw, where, and with what", () =>
       view: (h, { frame }) => h.group(Broken(h, { props: { frame } })),
     })
     const child = yield* Effect.flip(VideoUI.prerender(Parent, { frame: Composition.FrameIndex.make(9) }, viewport))
-    expect(child.reason).toMatchObject({ _tag: "ComponentFailed", component: "Broken", phase: "view" })
+    expect(child.reason).toMatchObject({ _tag: "ComponentFailedError", component: "Broken", phase: "view" })
     expect(child.message).toContain("the title is undefined")
   }),
 )

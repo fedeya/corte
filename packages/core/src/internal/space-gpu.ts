@@ -1,7 +1,7 @@
 import * as Effect from "effect/Effect"
 import * as Pixels from "../pixels.ts"
 import type { Exposures, Group, Mesh, Texture, Thing, World } from "../space.ts"
-import { describe, Gpu, type GpuFailed } from "./gpu.ts"
+import { Gpu, type GpuError } from "./gpu.ts"
 import * as M from "./space-math.ts"
 import { pose } from "./space-skin.ts"
 
@@ -11,8 +11,8 @@ import { pose } from "./space-skin.ts"
 // a row of floats a thing, and the joints of their skins.
 
 /** The GPU's failure, as the failure of the source that asked. */
-const failedSource = (source: string) => (cause: GpuFailed) =>
-  new Pixels.SourceFailed({ source, message: cause.message, cause })
+const failedSource = (source: string) => (cause: GpuError) =>
+  new Pixels.SourceError({ source, reason: new Pixels.GpuFailedError({ cause }) })
 
 /** `text`'s outlines in a font, made solid by the GPU's own tessellator. */
 export const textMesh = Effect.fnUntraced(function* (
@@ -533,7 +533,7 @@ export const stage = Effect.fnUntraced(function* (
     })
     const frames = yield* Effect.try({
       try: () => worlds.map((world) => frameOf(world, canvas.width, canvas.height, staged, named)),
-      catch: (cause) => new Pixels.SourceFailed({ source, message: describe(cause), cause }),
+      catch: (cause) => new Pixels.SourceError({ source, reason: new Pixels.DrawFailedError({ cause }) }),
     })
     canvas.rgba.set(
       yield* staging.render(canvas.width, canvas.height, frames, frameTextures).pipe(Effect.mapError(failed)),

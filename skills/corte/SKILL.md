@@ -60,7 +60,7 @@ repository.
   every shot.
 - MP4 has no alpha; MOV and WebM keep it. GIF has no sound.
 - Space (3D) needs the native renderer that ships for macOS on Apple silicon; elsewhere it fails
-  with `SourceFailed` before the first frame.
+  with a `SourceError` whose reason is `GpuFailedError`, before the first frame; `corte doctor` says what to install.
 - `corte strip --frames` takes at most 24 frames, local to `--scene` when one is given.
 
 ## The loop

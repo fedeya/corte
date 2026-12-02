@@ -118,11 +118,12 @@ it.effect("fails with the source that's missing, the params that don't fit, or w
     const unfit = yield* Effect.flip(
       canvas.rgba(frame(Scene.pixels({ source: "Stripes", params: { count: -1 }, x: 0, y: 0, width: 10, height: 10 }))),
     )
-    expect(unfit).toMatchObject({ _tag: "SourceFailed", source: "Stripes" })
+    expect(unfit).toMatchObject({ _tag: "SourceError", source: "Stripes", reason: { _tag: "InvalidParamsError" } })
     const thrown = yield* Effect.flip(
       canvas.rgba(frame(Scene.pixels({ ...Broken.with({}), x: 0, y: 0, width: 10, height: 10 }))),
     )
-    expect(thrown).toMatchObject({ _tag: "SourceFailed", source: "Broken", message: "The pen ran dry" })
+    expect(thrown).toMatchObject({ _tag: "SourceError", source: "Broken", reason: { _tag: "DrawFailedError" } })
+    expect(thrown.message).toBe('The source "Broken": The pen ran dry')
   }).pipe(Effect.provide(BunServices.layer)),
 )
 

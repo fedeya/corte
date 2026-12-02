@@ -51,6 +51,7 @@ it.effect("names fonts by any key: the SVG names the face the file holds", () =>
       ["JetBrains Mono", { family: "JetBrains Mono", weight: 500, style: "normal" }],
     ])
     const twice = yield* Effect.flip(Assets.fonts({ fonts: { A: inter, B: inter }, defaultFont: "A" }))
+    expect(twice.reason).toMatchObject({ _tag: "SameFaceError", first: "A", second: "B" })
     expect(twice.message).toBe('"A" and "B" are the same face (Inter 600 normal); declare it once')
   }).pipe(Effect.provide(BunServices.layer)),
 )
@@ -59,12 +60,15 @@ it.effect("needs a default among several fonts and checks image ids and formats"
   Effect.gen(function* () {
     const load = (options: Assets.Options) => Effect.flip(Assets.load(options, { fps: 30, width: 320 }))
     const several = yield* load({ fonts: { Inter: inter, [mono.family]: mono.path } })
+    expect(several.reason).toMatchObject({ _tag: "NoDefaultFontError", fonts: ["Inter", "JetBrains Mono"] })
     expect(several.message).toBe('Name the defaultFont among "Inter", "JetBrains Mono"')
     const unknown = yield* load({ fonts: { Inter: inter }, defaultFont: "Helvetica" })
-    expect(unknown.message).toBe('The defaultFont "Helvetica" is not one of assets.fonts')
+    expect(unknown.reason).toMatchObject({ _tag: "UnknownDefaultFontError", font: "Helvetica", fonts: ["Inter"] })
+    expect(unknown.message).toBe('The defaultFont "Helvetica" is not one of assets.fonts: "Inter"')
     const badId = yield* load({ fonts: { Inter: inter }, images: { "wave art": inter } })
-    expect(badId.message).toContain('Image id "wave art"')
+    expect(badId.reason).toMatchObject({ _tag: "InvalidAssetNameError", kind: "image", key: "wave art" })
     const notAnImage = yield* load({ fonts: { Inter: inter }, images: { wave: inter } })
+    expect(notAnImage.reason).toMatchObject({ _tag: "NotAnImageError", asset: "wave" })
     expect(notAnImage.message).toContain("must be a PNG, JPEG, WebP or GIF")
   }).pipe(Effect.provide(BunServices.layer)),
 )

@@ -159,4 +159,4 @@ Composition.prepare(trailer, undefined).pipe(
 )
 ```
 
-When a shot fails, the `SceneError` names the shot and the frame and keeps the shot's own error as `cause`, typed. A view that throws fails with a `SceneTreeError` whose reason is `ComponentFailed`: which component, where (`view`, `init`, `update`), and what it threw.
+When a shot fails, the `SceneError` names the shot and the frame and keeps the shot's own error as `cause`, typed. A view that throws fails with a `SceneTreeError` whose reason is `ComponentFailedError`: which component, where (`view`, `init`, `update`), and what it threw.

@@ -25,7 +25,9 @@ import { type Fonts, FontsProvider, Moment, type Provided, TimeAt, type Timed } 
 // Why a component tree didn't become a scene frame.
 
 /** A component's `init`, `update` or `view` threw or failed. `cause` is what it threw. */
-export class ComponentFailed extends Schema.TaggedError<ComponentFailed>()("ComponentFailed", {
+export class ComponentFailedError extends Schema.TaggedError<ComponentFailedError>(
+  "corte/VideoUI/ComponentFailedError",
+)("ComponentFailedError", {
   component: Schema.String,
   path: Schema.String,
   /** Where it failed: `init`, `update`, `view`, … */
@@ -39,9 +41,9 @@ export class ComponentFailed extends Schema.TaggedError<ComponentFailed>()("Comp
 }
 
 /** Instances that waited on something a frame can't wait for, such as a Layer or a Model that can't be encoded. */
-export class ComponentDeferred extends Schema.TaggedError<ComponentDeferred>()("ComponentDeferred", {
-  paths: Schema.Array(Schema.String),
-}) {
+export class ComponentDeferredError extends Schema.TaggedError<ComponentDeferredError>(
+  "corte/VideoUI/ComponentDeferredError",
+)("ComponentDeferredError", { paths: Schema.Array(Schema.String) }) {
   override get message(): string {
     return `Components did not settle in the frame: ${this.paths.join(", ")}`
   }
@@ -51,48 +53,55 @@ export class ComponentDeferred extends Schema.TaggedError<ComponentDeferred>()("
  * A component issued a Command. Frames are pure functions of their props: a Command would run
  * in a live preview and not in the export, so neither accepts one.
  */
-export class CommandIssued extends Schema.TaggedError<CommandIssued>()("CommandIssued", {
-  path: Schema.String,
-  command: Schema.String,
-}) {
+export class CommandIssuedError extends Schema.TaggedError<CommandIssuedError>("corte/VideoUI/CommandIssuedError")(
+  "CommandIssuedError",
+  { path: Schema.String, command: Schema.String },
+) {
   override get message(): string {
     return `${this.path} issued the Command ${this.command}; a video frame can't run Commands, so compute it from props`
   }
 }
 
 /** The view drew something the scene IR has no element for, or put it in the wrong place. */
-export class InvalidTree extends Schema.TaggedError<InvalidTree>()("InvalidTree", { problem: Schema.String }) {
+export class InvalidTreeError extends Schema.TaggedError<InvalidTreeError>("corte/VideoUI/InvalidTreeError")(
+  "InvalidTreeError",
+  { problem: Schema.String },
+) {
   override get message(): string {
     return this.problem
   }
 }
 
 /** The live preview closed, or a capture didn't commit a frame. */
-export class PreviewUnavailable extends Schema.TaggedError<PreviewUnavailable>()("PreviewUnavailable", {
-  component: Schema.String,
-  closed: Schema.Boolean,
-}) {
+export class PreviewUnavailableError extends Schema.TaggedError<PreviewUnavailableError>(
+  "corte/VideoUI/PreviewUnavailableError",
+)("PreviewUnavailableError", { component: Schema.String, closed: Schema.Boolean }) {
   override get message(): string {
     return this.closed ? "The video preview has closed" : `${this.component} did not commit a preview frame`
   }
 }
 
-export class SceneTreeError extends Schema.TaggedError<SceneTreeError>()("SceneTreeError", {
-  reason: Schema.Union([
-    ComponentFailed,
-    ComponentDeferred,
-    CommandIssued,
-    InvalidTree,
-    PreviewUnavailable,
-    MissingCue,
-  ]),
-}) {
+export class SceneTreeError extends Schema.TaggedError<SceneTreeError>("corte/VideoUI/SceneTreeError")(
+  "SceneTreeError",
+  {
+    reason: Schema.Union([
+      ComponentFailedError,
+      ComponentDeferredError,
+      CommandIssuedError,
+      InvalidTreeError,
+      PreviewUnavailableError,
+      MissingCue,
+    ]),
+  },
+) {
+  override readonly cause = this.reason
+
   override get message(): string {
     return this.reason.message
   }
 }
 
-const treeError = (problem: string) => new SceneTreeError({ reason: new InvalidTree({ problem }) })
+const treeError = (problem: string) => new SceneTreeError({ reason: new InvalidTreeError({ problem }) })
 
 type VisibleNode = Exclude<Renderer.ServerNode, { readonly _tag: "Range" }>
 
@@ -269,7 +278,7 @@ const failure = (failed: MessageLog.Failed) => {
   return new SceneTreeError({
     reason: Schema.is(MissingCue)(cause)
       ? cause
-      : new ComponentFailed({
+      : new ComponentFailedError({
           component: failed.component.definition.name,
           path: failed.path,
           phase: failed.in,
@@ -290,11 +299,13 @@ const render = Effect.fnUntraced(function* <Name extends string, Props, Model, M
   const [failed] = trouble.failed
   if (failed !== undefined) return yield* failure(failed)
   const [command] = trouble.issued
-  if (command !== undefined) return yield* new SceneTreeError({ reason: new CommandIssued(command) })
+  if (command !== undefined) return yield* new SceneTreeError({ reason: new CommandIssuedError(command) })
   const deferred = result.state["~deferred"] ?? []
   if (result.model === undefined || deferred.length > 0) {
     return yield* new SceneTreeError({
-      reason: new ComponentDeferred({ paths: deferred.length === 0 ? [`/${component.definition.name}`] : deferred }),
+      reason: new ComponentDeferredError({
+        paths: deferred.length === 0 ? [`/${component.definition.name}`] : deferred,
+      }),
     })
   }
   const scene = yield* compile(viewport, result.nodes)
@@ -442,10 +453,10 @@ export const frames = Effect.fnUntraced(function* <Name extends string, Props, M
 const namesClips = (audio: Audio.Declaration | undefined) =>
   audio !== undefined && !Effect.isEffect(audio) && audio.clips.some((clip) => clip.id !== undefined)
 
-type CompositionOptions<R> = {
+type CompositionOptions<R, S> = {
   readonly video: Spec
   /** What it draws with; a source that needs a service, such as the GPU, puts it in `R`. */
-  readonly assets: Assets.Options<R>
+  readonly assets: Assets.Options<R, S>
   readonly audio?: Audio.Declaration
   readonly captions?: Captions.Options<SceneTreeError>
 }
@@ -464,27 +475,27 @@ type CompositionOptions<R> = {
  * })
  * ```
  */
-export function composition<const Name extends string, Model, Msg, Events, R = never>(
-  options: CompositionOptions<R> & { readonly component: Drawable<Name, Record<never, never>, Model, Msg, Events> },
-): Composition<SceneTreeError | Audio.AudioError | Speech.SpeechError, R>
-export function composition<const Name extends string, Props, Model, Msg, Events, R = never>(
-  options: CompositionOptions<R> & {
+export function composition<const Name extends string, Model, Msg, Events, R = never, S = never>(
+  options: CompositionOptions<R, S> & { readonly component: Drawable<Name, Record<never, never>, Model, Msg, Events> },
+): Composition<SceneTreeError | Audio.AudioError | Speech.SpeechError | S, R>
+export function composition<const Name extends string, Props, Model, Msg, Events, R = never, S = never>(
+  options: CompositionOptions<R, S> & {
     readonly component: Drawable<Name, Props, Model, Msg, Events>
     readonly props: (frame: FrameIndex) => Props
   },
-): Composition<SceneTreeError | Audio.AudioError | Speech.SpeechError, R>
-export function composition<const Name extends string, Props, Model, Msg, Events, R = never>({
+): Composition<SceneTreeError | Audio.AudioError | Speech.SpeechError | S, R>
+export function composition<const Name extends string, Props, Model, Msg, Events, R = never, S = never>({
   video,
   assets,
   audio,
   captions,
   component,
   props,
-}: CompositionOptions<R> & {
+}: CompositionOptions<R, S> & {
   readonly component: Drawable<Name, Props, Model, Msg, Events>
   readonly props?: (frame: FrameIndex) => Props
-}): Composition<SceneTreeError | Audio.AudioError | Speech.SpeechError, R> {
-  return new Composition<SceneTreeError | Audio.AudioError | Speech.SpeechError, R>({
+}): Composition<SceneTreeError | Audio.AudioError | Speech.SpeechError | S, R> {
+  return new Composition<SceneTreeError | Audio.AudioError | Speech.SpeechError | S, R>({
     video,
     assets,
     ...(audio === undefined ? {} : { audio }),
@@ -589,7 +600,7 @@ const mountTree = Effect.fnUntraced(function* <Name extends string, Props, Model
   }) {
     if (yield* Ref.get(closed)) {
       return yield* new SceneTreeError({
-        reason: new PreviewUnavailable({ component: component.definition.name, closed: true }),
+        reason: new PreviewUnavailableError({ component: component.definition.name, closed: true }),
       })
     }
     const before = root.model()
@@ -604,14 +615,14 @@ const mountTree = Effect.fnUntraced(function* <Name extends string, Props, Model
     const [command] = trouble.issued.splice(0)
     const propsChanged = trouble.changed.splice(0).includes(root.path)
     if (failed !== undefined) return yield* failure(failed)
-    if (command !== undefined) return yield* new SceneTreeError({ reason: new CommandIssued(command) })
+    if (command !== undefined) return yield* new SceneTreeError({ reason: new CommandIssuedError(command) })
 
     const model = root.model()
     const committed = host.committed()
     const missedCommit = (model !== before || propsChanged) && committed.revision === revision
     if ((yield* Ref.get(closed)) || model === undefined || committed.revision === 0 || missedCommit) {
       return yield* new SceneTreeError({
-        reason: new PreviewUnavailable({ component: component.definition.name, closed: false }),
+        reason: new PreviewUnavailableError({ component: component.definition.name, closed: false }),
       })
     }
 

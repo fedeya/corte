@@ -2,7 +2,7 @@ import { BunRuntime, BunServices } from "@effect/platform-bun"
 import { Console, Deferred, Duration, Effect, Fiber, FileSystem, Layer, Path, Schema, Stdio } from "effect"
 import showcase from "../examples/showcase/Showcase.ts"
 import { Composition, Movie, Resvg, Skia } from "corte"
-import { RasterError, Rasterizer } from "corte/Rasterizer"
+import { RasterError, RasterFailedError, Rasterizer } from "corte/Rasterizer"
 
 const Args = Schema.Union([
   Schema.Tuple([Schema.Literal("verify")]),
@@ -64,7 +64,12 @@ const verify = Effect.fn("SkiaProbe.verify")(function* () {
                 rgba: (frame, options) =>
                   supplied++ === 0
                     ? canvas.rgba(frame, options)
-                    : Effect.fail(new RasterError({ backend: "skia-cpu", message: "injected failure" })),
+                    : Effect.fail(
+                        new RasterError({
+                          backend: "skia-cpu",
+                          reason: new RasterFailedError({ operation: "draw", cause: "injected failure" }),
+                        }),
+                      ),
               }),
           })
           const error = yield* Effect.flip(
@@ -72,7 +77,7 @@ const verify = Effect.fn("SkiaProbe.verify")(function* () {
               Effect.provide([Layer.succeed(Rasterizer, failing), Movie.Encoder.layer]),
             ),
           )
-          if (error.message !== "injected failure") {
+          if (!error.message.includes("injected failure")) {
             return yield* new ProbeError({ message: `Unexpected failure: ${error.message}` })
           }
         }

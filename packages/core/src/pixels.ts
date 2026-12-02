@@ -1,16 +1,24 @@
 import * as Effect from "effect/Effect"
 import type * as FileSystem from "effect/FileSystem"
 import type * as Path from "effect/Path"
+import * as Predicate from "effect/Predicate"
 import * as Schema from "effect/Schema"
 import * as SchemaAST from "effect/SchemaAST"
 import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner"
 import * as Css from "./internal/color.ts"
-import { Gpu } from "./internal/gpu.ts"
+import { Gpu, GpuError } from "./internal/gpu.ts"
+import { SpaceError } from "./internal/space-errors.ts"
 import type * as Scene from "./scene.ts"
 
 export {
+  GpuCallError,
   Gpu,
-  GpuFailed,
+  GpuError,
+  GpuLoadError,
+  GpuNotInstalledError,
+  GpuOperation,
+  GpuOutdatedError,
+  ShaderCompileError,
   type Shader as GpuShader,
   type SolidText,
   type Stage as GpuStage,
@@ -28,33 +36,133 @@ export interface Canvas {
   readonly rgba: Uint8Array
 }
 
-/** A source drew nothing: its params didn't decode, or its drawing threw. */
-export class SourceFailed extends Schema.TaggedError<SourceFailed>()("SourceFailed", {
+// Why a source drew nothing: each reason says what was wrong with it, and `SourceError` names it.
+
+/** The params a frame gave don't decode with the source's Schema. */
+export class InvalidParamsError extends Schema.TaggedError<InvalidParamsError>("corte/Pixels/InvalidParamsError")(
+  "InvalidParamsError",
+  { issue: Schema.String },
+) {
+  override get message(): string {
+    return `Its params don't fit: ${this.issue}`
+  }
+}
+
+/** Its `draw` threw. */
+export class DrawFailedError extends Schema.TaggedError<DrawFailedError>("corte/Pixels/DrawFailedError")(
+  "DrawFailedError",
+  { cause: Schema.Defect() },
+) {
+  override get message(): string {
+    return Predicate.isError(this.cause) ? this.cause.message : String(this.cause)
+  }
+}
+
+/** A mesh or a texture a 3D source reads, by its key, failed to load. */
+export class PartUnreadableError extends Schema.TaggedError<PartUnreadableError>("corte/Pixels/PartUnreadableError")(
+  "PartUnreadableError",
+  { part: Schema.String, cause: SpaceError },
+) {
+  override get message(): string {
+    return `Cannot load "${this.part}": ${this.cause.message}`
+  }
+}
+
+/** The GPU it draws on failed. */
+export class GpuFailedError extends Schema.TaggedError<GpuFailedError>("corte/Pixels/GpuFailedError")(
+  "GpuFailedError",
+  { cause: GpuError },
+) {
+  override get message(): string {
+    return this.cause.message
+  }
+}
+
+/** A shader's param or input has a name WGSL can't use. */
+export class InvalidShaderNameError extends Schema.TaggedError<InvalidShaderNameError>(
+  "corte/Pixels/InvalidShaderNameError",
+)("InvalidShaderNameError", { of: Schema.Literals(["param", "input"]), issue: Schema.String }) {
+  override get message(): string {
+    return `${this.of === "param" ? "A param's" : "An input's"} name: ${this.issue}`
+  }
+}
+
+/** A shader's param isn't a number, a color, or a vector of two to four numbers. */
+export class UnsupportedParamError extends Schema.TaggedError<UnsupportedParamError>(
+  "corte/Pixels/UnsupportedParamError",
+)("UnsupportedParamError", { param: Schema.String }) {
+  override get message(): string {
+    return `Its param "${this.param}" isn't a number, a color, or a vector of two to four numbers`
+  }
+}
+
+/** A frame gave a shader an input it doesn't take. */
+export class UnknownInputError extends Schema.TaggedError<UnknownInputError>("corte/Pixels/UnknownInputError")(
+  "UnknownInputError",
+  { input: Schema.String, inputs: Schema.Array(Schema.String) },
+) {
+  override get message(): string {
+    return `It has no input named "${this.input}"; ${this.inputs.length === 0 ? "it takes none" : `it takes ${this.inputs.join(", ")}`}`
+  }
+}
+
+/** A shader reads an input the frame doesn't give it. */
+export class MissingInputError extends Schema.TaggedError<MissingInputError>("corte/Pixels/MissingInputError")(
+  "MissingInputError",
+  { input: Schema.String },
+) {
+  override get message(): string {
+    return `It reads an input named "${this.input}", and the frame gives it none`
+  }
+}
+
+/** A source drew nothing. `source` names it, and `reason` says why. */
+export class SourceError extends Schema.TaggedError<SourceError>("corte/Pixels/SourceError")("SourceError", {
   source: Schema.String,
-  message: Schema.String,
-  cause: Schema.optionalKey(Schema.Defect()),
-}) {}
+  reason: Schema.Union([
+    InvalidParamsError,
+    DrawFailedError,
+    PartUnreadableError,
+    GpuFailedError,
+    InvalidShaderNameError,
+    UnsupportedParamError,
+    UnknownInputError,
+    MissingInputError,
+  ]),
+}) {
+  override readonly cause = this.reason
+
+  override get message(): string {
+    return `The source "${this.source}": ${this.reason.message}`
+  }
+}
+
+const sourceError =
+  (source: string) =>
+  (reason: SourceError["reason"]): SourceError =>
+    new SourceError({ source, reason })
 
 /** What a frame gives a source to draw with besides its params: its inputs, drawn to pixels, by name. */
 export type Inputs = ReadonlyMap<string, Canvas>
 
 /** A source, ready to draw: decodes params as a frame holds them and fills a canvas with them. */
 export interface Drawer {
-  readonly fill: (canvas: Canvas, params: unknown, inputs?: Inputs) => Effect.Effect<void, SourceFailed>
+  readonly fill: (canvas: Canvas, params: unknown, inputs?: Inputs) => Effect.Effect<void, SourceError>
 }
 
 /**
  * A source of pixels. Declare it in the composition's `assets.sources`, and show it with
  * `h.pixels.source(Rings.with(params)).geometry({ x, y, width, height })`. `R` is what it needs to
  * get ready beyond the platform, such as `Gpu` for 3D and shaders; a composition that declares it
- * needs it too.
+ * needs it too. `E` is what its own `prepare` fails with, besides `SourceError`; loading the
+ * composition's assets fails with it, unchanged.
  */
-export interface Source<P, R = never> {
+export interface Source<P, R = never, E = never> {
   readonly name: string
   /** This source drawing `params`, as a `pixels` node holds it: its name, and the params as data. */
   readonly with: (params: P) => Scene.PixelsSource
   /** Gets the source ready, once a composition, when its assets load: reads what it needs. */
-  readonly prepare: Effect.Effect<Drawer, SourceFailed, Platform | R>
+  readonly prepare: Effect.Effect<Drawer, SourceError | E, Platform | R>
 }
 
 /** What a source may use to get ready: the file system and paths, and processes such as FFmpeg. */
@@ -63,7 +171,6 @@ export type Platform = FileSystem.FileSystem | Path.Path | ChildProcessSpawner.C
 /** How a source draws a frame: a pure function of the canvas, its params and its inputs. */
 export type Draw<P> = (canvas: Canvas, params: P, inputs: Inputs) => void
 
-const describe = (cause: unknown) => (cause instanceof Error ? cause.message : String(cause))
 const toJson = Schema.decodeUnknownSync(Schema.Json)
 
 /**
@@ -71,7 +178,8 @@ const toJson = Schema.decodeUnknownSync(Schema.Json)
  * as the frame shows it. Drawing must be a pure function of the canvas and the params, so the same
  * frame draws the same on every render: give it the frame number as a param for pixels that move.
  * A source that needs files, such as models, reads them in `prepare`, once, and returns its `draw`;
- * it may run processes, as FFmpeg decodes images.
+ * it may run processes, as FFmpeg decodes images, and fail with errors of its own, which loading
+ * the composition's assets fails with unchanged.
  *
  * ```ts
  * const Rings = Pixels.source("rings", {
@@ -80,16 +188,19 @@ const toJson = Schema.decodeUnknownSync(Schema.Json)
  * })
  * ```
  */
-export const source = <S extends Schema.Codec<unknown, unknown>>(
+export const source = <S extends Schema.Codec<unknown, unknown>, E = never>(
   name: string,
   options: { readonly params: S } & (
     | { readonly draw: Draw<S["Type"]> }
-    | { readonly prepare: Effect.Effect<Draw<S["Type"]>, SourceFailed, Platform> }
+    | { readonly prepare: Effect.Effect<Draw<S["Type"]>, E, Platform> }
   ),
-): Source<S["~type.make.in"]> => {
+): Source<S["~type.make.in"], never, E> => {
   const encode = Schema.encodeSync(options.params)
   const decode = Schema.decodeUnknownEffect(options.params)
-  const ready = "draw" in options ? Effect.succeed(options.draw) : options.prepare
+  const failed = sourceError(name)
+  const ready: Effect.Effect<Draw<S["Type"]>, E, Platform> = "draw" in options
+    ? Effect.succeed(options.draw)
+    : options.prepare
   return {
     name,
     with: (value) => ({ source: name, params: toJson(encode(options.params.make(value))) }),
@@ -97,13 +208,11 @@ export const source = <S extends Schema.Codec<unknown, unknown>>(
       Effect.map((draw): Drawer => ({
         fill: (canvas, input, inputs = new Map()) =>
           decode(input).pipe(
-            Effect.mapError(
-              (cause) => new SourceFailed({ source: name, message: `Its params don't fit: ${cause.message}`, cause }),
-            ),
+            Effect.mapError(({ message }) => failed(new InvalidParamsError({ issue: message }))),
             Effect.flatMap((value) =>
               Effect.try({
                 try: () => draw(canvas, value, inputs),
-                catch: (cause) => new SourceFailed({ source: name, message: describe(cause), cause }),
+                catch: (cause) => failed(new DrawFailedError({ cause })),
               }),
             ),
           ),
@@ -286,40 +395,33 @@ export const shader = <
   const encode = Schema.encodeSync(options.params)
   const decode = Schema.decodeUnknownEffect(options.params)
   const inputs = options.inputs ?? []
-  const failed = (message: string, cause?: unknown) =>
-    new SourceFailed({ source: name, message, ...(cause === undefined ? {} : { cause }) })
+  const failed = sourceError(name)
   return {
     name,
     with: (value) => ({ source: name, params: toJson(encode(options.params.make(value))) }),
     prepare: Effect.gen(function* () {
       yield* decodeParamNames(Object.keys(options.params.fields)).pipe(
-        Effect.mapError((cause) => failed(`A param's name: ${cause.message}`, cause)),
+        Effect.mapError(({ message }) => failed(new InvalidShaderNameError({ of: "param", issue: message }))),
       )
       yield* decodeInputNames(inputs).pipe(
-        Effect.mapError((cause) => failed(`An input's name: ${cause.message}`, cause)),
+        Effect.mapError(({ message }) => failed(new InvalidShaderNameError({ of: "input", issue: message }))),
       )
       const layout = layoutOf(options.params.fields)
-      if (typeof layout === "string") {
-        return yield* failed(`Its param "${layout}" isn't a number, a color, or a vector of two to four numbers`)
-      }
+      if (typeof layout === "string") return yield* failed(new UnsupportedParamError({ param: layout }))
       const gpu = yield* Gpu
       const { draw } = yield* gpu
         .shader(name, `${options.wgsl}\n${prelude(layout.fields, inputs)}`, inputs.length)
-        .pipe(Effect.mapError((cause) => failed(cause.message, cause)))
+        .pipe(Effect.mapError((cause) => failed(new GpuFailedError({ cause }))))
       const fill = Effect.fnUntraced(function* (canvas: Canvas, input: unknown, frameInputs: Inputs = new Map()) {
         const params = yield* decode(input).pipe(
-          Effect.mapError((cause) => failed(`Its params don't fit: ${cause.message}`, cause)),
+          Effect.mapError(({ message }) => failed(new InvalidParamsError({ issue: message }))),
         )
         const extra = [...frameInputs.keys()].find((key) => !inputs.includes(key))
-        if (extra !== undefined) {
-          return yield* failed(
-            `It has no input named "${extra}"; ${inputs.length === 0 ? "it takes none" : `it takes ${inputs.join(", ")}`}`,
-          )
-        }
+        if (extra !== undefined) return yield* failed(new UnknownInputError({ input: extra, inputs }))
         const pictures = yield* Effect.forEach(inputs, (key) => {
           const picture = frameInputs.get(key)
           return picture === undefined
-            ? Effect.fail(failed(`It reads an input named "${key}", and the frame gives it none`))
+            ? Effect.fail(failed(new MissingInputError({ input: key })))
             : Effect.succeed(picture)
         })
         const bytes = yield* draw(
@@ -327,7 +429,7 @@ export const shader = <
           canvas.height,
           pack(layout.fields, layout.floats, params),
           pictures,
-        ).pipe(Effect.mapError((cause) => failed(cause.message, cause)))
+        ).pipe(Effect.mapError((cause) => failed(new GpuFailedError({ cause }))))
         canvas.rgba.set(bytes)
       })
       const drawer: Drawer = { fill }
