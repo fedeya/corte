@@ -11,6 +11,8 @@ import type * as Scope from "effect/Scope"
 import * as Semaphore from "effect/Semaphore"
 import type * as Captions from "../captions.ts"
 import { type Composition, type FrameIndex, make as makeComposition, type NoProps, type Spec } from "../composition.ts"
+import * as Cut from "../cut.ts"
+import { CutProvider } from "../internal/cut-provider.ts"
 import * as Assets from "../render/assets.ts"
 import * as Scene from "../scene.ts"
 import * as Moment from "../moment.ts"
@@ -522,17 +524,50 @@ export function composition<const Name extends string, Props, Model, Msg, Events
 }
 
 /**
- * Burned-in captions drawn by a component, under the film's moment and fonts, for
- * `Film.composition`'s `captions: { draw: VideoUI.overlay(Caption, (caption) => ({ caption })) }`.
- * Draw only the caption; the rest of the frame stays transparent over the picture.
+ * Burned-in captions drawn by a component, for `Film.composition`'s
+ * `captions: { draw: VideoUI.overlay(Caption, (caption) => ({ caption })) }`. It's drawn under what
+ * a shot is: the film's moment, its fonts and its cut, so a caption styled by the shot it's over
+ * reads `reads: { time: Video.Time, cut: Cut.Cut }` and finds it with `Cut.at`. Draw only the
+ * caption; the rest of the frame stays transparent over the picture.
+ *
+ * ```ts
+ * import { Captions, Cut, Video, VideoUI } from "corte"
+ * import { Option, Schema } from "effect"
+ *
+ * const Caption = Video.view({
+ *   name: "Caption",
+ *   props: Schema.Struct({ caption: Captions.Active }),
+ *   reads: { time: Video.Time, cut: Cut.Cut },
+ *   view: (h, { caption }) => {
+ *     const shot = Cut.at(h.reads.cut, h.reads.time.at)
+ *     const night = Option.exists(shot, ({ view }) => view === "Night")
+ *     return h.label
+ *       .geometry({ x: 960, y: 1000 })
+ *       .style({ fontSize: 44, fill: night ? "#FFD048" : "#FFFFFF", anchor: "middle" })
+ *       .children(caption.text)
+ *   },
+ * })
+ *
+ * export const draw = VideoUI.overlay(Caption, (caption) => ({ caption }))
+ * ```
  *
  * @category rendering
  */
 export const overlay = <Name extends string, Props, Model, Msg, Events>(
-  component: Drawable<Name, Props, Model, Msg, Events>,
+  component: Component.Component<Name, Props, Model, Msg, Events, Provided | Component.Shared<"CutProvider">, Elements>,
   props: (caption: Captions.Active, at: Captions.CaptionFrame) => Props,
 ) => {
-  const root = provided(component)
+  const Overlay = define({
+    name: "Overlay",
+    props: Schema.Struct({ cut: Cut.Shape, props: component.props }),
+    model: Schema.Struct({}),
+    message: Schema.Never,
+  }).make({
+    init: () => ({}),
+    update: {},
+    view: (h) => CutProvider(h, { props: { cut: h.props.cut }, view: () => component(h, { props: h.props.props }) }),
+  })
+  const root = provided(Overlay)
   return (caption: Captions.Active, at: Captions.CaptionFrame): Effect.Effect<Scene.Frame, SceneTreeError> =>
     render(
       root,
@@ -544,7 +579,7 @@ export const overlay = <Name extends string, Props, Model, Msg, Events>(
           at: Moment.fromFrameUnsafe(at.frame, at.video.fps),
         },
         fonts: at.fonts,
-        props: props(caption, at),
+        props: { cut: at.cut, props: props(caption, at) },
       },
       at.video,
     ).pipe(Effect.map(({ scene }) => scene))

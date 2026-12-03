@@ -1,9 +1,9 @@
 import { BunServices } from "@effect/platform-bun"
 import { expect, it } from "@effect/vitest"
 import { expectTypeOf } from "vitest"
-import { Duration, Effect, Schema } from "effect"
+import { Duration, Effect, Option, Schema } from "effect"
 import { assets } from "../examples/hello-video/settings.ts"
-import { Assets, Captions, Composition, Film, Moment, Replay, type Scene, Speech, Video, VideoUI } from "corte"
+import { Assets, Captions, Composition, Cut, Film, Moment, Replay, type Scene, Speech, Video, VideoUI } from "corte"
 
 const viewport = { width: 40, height: 24 }
 
@@ -293,6 +293,46 @@ it.effect("hands burned-in captions the film's moment", () =>
     }).pipe(Composition.provide(hush))
     const prepared = yield* Composition.prepare(whole, undefined)
     expect(texts((yield* prepared.sceneAt(Composition.FrameIndex.make(1))).root)).toContain("hi at 1")
+  }).pipe(Effect.provide(BunServices.layer)),
+)
+
+it.effect("hands burned-in captions the film's cut, to style one by the shot it's over", () =>
+  Effect.gen(function* () {
+    const Day = Video.view({ name: "Day", view: (h) => h.group() })
+    const Night = Video.view({ name: "Night", view: (h) => h.group() })
+    const Caption = Video.view({
+      name: "Caption",
+      props: Schema.Struct({ caption: Captions.Active }),
+      reads: { time: Video.Time, cut: Cut.Cut },
+      view: (h, { caption }) => {
+        const over = Option.match(Cut.at(h.reads.cut, h.reads.time.at), {
+          onNone: () => "nothing",
+          onSome: ({ view }) => view,
+        })
+        return Line(h, `${caption.text} over ${over}`)
+      },
+    })
+    // Half a second of speech, said across the cut.
+    class Voice extends Speech.Voice<Voice>()("time/Voice") {}
+    const hush = Voice.toLayer({
+      speak: (lines) =>
+        Effect.succeed(lines.map(() => Speech.wav({ sampleRate: 48_000, channels: [new Float32Array(24_000)] }))),
+    })
+    const whole = Film.composition({
+      video: format,
+      assets,
+      timeline: () =>
+        Effect.gen(function* () {
+          yield* Film.shot(Day, Effect.andThen(Voice.say("hi", { wait: false }), Effect.sleep("0.3 seconds")))
+          yield* Film.shot(Night, Effect.sleep("0.5 seconds"))
+        }),
+      captions: { draw: VideoUI.overlay(Caption, (caption) => ({ caption })) },
+    }).pipe(Composition.provide(hush))
+    const prepared = yield* Composition.prepare(whole, undefined)
+    const at = (frame: number) =>
+      Effect.map(prepared.sceneAt(Composition.FrameIndex.make(frame)), (scene) => texts(scene.root))
+    expect(yield* at(1)).toContain("hi over Day")
+    expect(yield* at(4)).toContain("hi over Night")
   }).pipe(Effect.provide(BunServices.layer)),
 )
 

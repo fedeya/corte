@@ -1250,7 +1250,7 @@ const prepare = Effect.fnUntraced(function* <E, R, RA, S, C>(
     const picture = yield* pictureAt(frame)
     const caption = drawCaption === undefined ? undefined : Captions.at(cues, frame)
     if (drawCaption === undefined || caption === undefined) return picture
-    const drawn = yield* drawCaption(caption, { frame, video, fonts: assets.fonts })
+    const drawn = yield* drawCaption(caption, { frame, video, fonts: assets.fonts, cut })
     const overlay = Decoded.has(drawn)
       ? drawn
       : yield* Scene.decode(drawn).pipe(

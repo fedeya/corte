@@ -142,6 +142,8 @@ const Caption = Video.view({
 captions: { draw: VideoUI.overlay(Caption, (caption) => ({ caption })) }
 ```
 
+It's drawn under what a shot is: the film's moment, its fonts and its cut. A caption styled by the shot it's over reads `reads: { time: Video.Time, cut: Cut.Cut }` and finds the shot with `Cut.at(h.reads.cut, h.reads.time.at)`.
+
 ## Export
 
 ```sh

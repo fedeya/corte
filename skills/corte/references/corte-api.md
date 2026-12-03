@@ -314,7 +314,9 @@ const line = yield* Narrator.say("And the payoff.")         // { start, end }: a
 - **Captions** come from the lines, under each voice's `speaker`. Burn them in with
   `captions: { linger: "0.4 seconds", draw: Captions.box({ fontSize, fill, speakerFill, family, background, opacity, bottom }) }`,
   or draw your own with `draw: VideoUI.overlay(Caption, (caption) => ({ caption }))`, where
-  `caption` is a `Captions.Active` with `text`, `speaker`, `age` and `remaining` frames.
+  `caption` is a `Captions.Active` with `text`, `speaker`, `age` and `remaining` frames. It reads
+  what a shot does, `Video.Time` and `Cut.Cut`: `Cut.at(h.reads.cut, h.reads.time.at)` is the shot
+  it's over, to style it by.
   `corte captions Film.ts --output film.srt` writes them as SRT or VTT.
 - `Movie.soundtrack({ prepared, output })` writes the mixed sound alone, as a WAV.
 - A script that prepares a composition with `Space` or `Pixels.shader` in it provides
