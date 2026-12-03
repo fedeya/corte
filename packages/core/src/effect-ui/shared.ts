@@ -169,9 +169,15 @@ const decodeStretch = Schema.decodeUnknownSync(Stretch)
 // A moment someone built, checked where it's drawn: a frame that can't be fails, saying what's wrong.
 const decodeNow = Schema.decodeUnknownSync(Now)
 
-// The film's frame a stretch's frame 0 is: its frames and the film's are a whole number apart, even
-// when it's drawn between two, as in slow motion.
-const origin = (above: Now) => Math.round((above.at.flicks * above.fps) / MomentValue.flicksPerSecond - above.frame)
+// The film's frame a stretch's frame 0 is at: a whole number of frames from the film's when it keeps
+// the film's grid, slow motion included, and between two when its clock was set off the grid, as
+// `Video.makeNow` with its own `at` can be. Moments are whole flicks, so a frame a flick off the grid
+// is on it.
+const origin = (above: Now) => {
+  const frames = (above.at.flicks * above.fps) / MomentValue.flicksPerSecond - above.frame
+  const whole = Math.round(frames)
+  return Math.abs(frames - whole) * (MomentValue.flicksPerSecond / above.fps) <= 1 ? whole : frames
+}
 
 // The stretch of `above` that starts at its frame `from`, or on the frame `opens` falls in, and ends
 // after `durationInFrames`, before its frame `to`, or after the last frame that starts before
@@ -182,7 +188,8 @@ const stretch = (above: Now, { from, opens, durationInFrames, to, closes, frame 
   const at = frame ?? above.frame - start
   return {
     frame: at,
-    durationInFrames: durationInFrames ?? Math.max(0, end - start),
+    // Its frames count up from 0 by one: those before its end.
+    durationInFrames: durationInFrames ?? Math.max(0, Math.ceil(end - start)),
     fps: above.fps,
     // The film's moment moves with the frame: as many frames on, or back, as it's drawn from.
     at: MomentValue.fromFlicksUnsafe(
@@ -224,11 +231,12 @@ const windowProps = ({ from, durationInFrames, until }: Window) =>
     ...(typeof until === "number" ? { to: until } : until === undefined ? {} : { closes: until }),
   })
 
-// A window's key among its view's others: where it opens and how long it lasts.
+// A window's key among its view's others: where it opens, then `+` how long it lasts or `..` where it
+// closes, so two that open alike and close apart are told apart.
 const windowKey = (kind: string, { from = 0, durationInFrames, until }: Window) => {
   const instant = (moment: number | MomentValue.Moment) =>
     typeof moment === "number" ? `${moment}` : `${MomentValue.toSeconds(moment)}s`
-  return `${kind} ${instant(from)}+${until === undefined ? (durationInFrames ?? "") : `${instant(until)}`}`
+  return `${kind} ${instant(from)}${until === undefined ? `+${durationInFrames ?? ""}` : `..${instant(until)}`}`
 }
 
 /** A stretch of the moment above: its frames count from `from`. */

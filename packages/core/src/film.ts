@@ -1218,11 +1218,11 @@ const prepare = Effect.fnUntraced(function* <E, R, RA, S, C>(
       }),
       SoundPastEnd: (problem) => ({
         frame: video.durationInFrames,
-        message: `"${problem.sound}" plays ${seconds(Moment.distance(timing.end, problem.end))} past the film's end, which cuts it: end it sooner, or let a shot run until it's done`,
+        message: `"${problem.sound}" ends ${seconds(Moment.distance(timing.end, problem.end))} past the film's end, and what's past it isn't heard: end it sooner, or let a shot run until it's done`,
       }),
       LinePastEnd: (problem) => ({
         frame: video.durationInFrames,
-        message: `"${problem.voice}" says "${problem.text}" ${seconds(Moment.distance(timing.end, problem.end))} past the film's end, which cuts it: say it sooner, or let a shot run until it's said`,
+        message: `"${problem.voice}" says "${problem.text}" until ${seconds(Moment.distance(timing.end, problem.end))} past the film's end, and what's past it isn't heard: say it sooner, or let a shot run until it's said`,
       }),
       LinesOverlap: (problem) => ({
         frame: frameOf(problem.at),

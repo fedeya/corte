@@ -18,6 +18,8 @@ const film = Film.composition({
         Blue,
         Effect.gen(function* () {
           yield* Sound.play(tick)
+          // Wholly past the film's end: warned of, and not heard.
+          yield* Sound.play(tick, { offset: "2 seconds" })
           yield* Effect.sleep("0.3 seconds")
         }),
         { enter: { kind: "fade", over: "0.4 seconds" } },
