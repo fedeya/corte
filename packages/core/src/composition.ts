@@ -21,6 +21,11 @@ import * as Speech from "./speech/speech.ts"
 
 const PositiveInt = Schema.Int.check(Schema.isGreaterThan(0))
 
+/**
+ * A composition's format: its size in pixels, its frame rate, and how many frames it lasts.
+ *
+ * @category models
+ */
 export const Spec = Schema.Struct({ ...Scene.Viewport.fields, fps: PositiveInt, durationInFrames: PositiveInt })
 export type Spec = typeof Spec.Type
 
@@ -31,6 +36,8 @@ import type { FrameIndex } from "./internal/frame.ts"
  * How a scene enters over the end of the one before it: a `fade`, a `wipe` from the left, a `slide`
  * that pushes the last one out, an `iris` that opens from the middle, a `slice` that cuts the last
  * one in two and parts the halves, or a `zoom` that fades in as it settles.
+ *
+ * @category models
  */
 export const Transition = Schema.Struct({
   kind: Schema.Literals(["fade", "wipe", "slide", "iris", "slice", "zoom"]),
@@ -38,6 +45,12 @@ export const Transition = Schema.Struct({
 })
 export type Transition = typeof Transition.Type
 
+/**
+ * A named scene of a composition: where it starts, how long it lasts, how it enters, and where the
+ * audio it starts plays in it.
+ *
+ * @category models
+ */
 export interface SceneSpan {
   readonly name: string
   readonly startFrame: FrameIndex
@@ -50,12 +63,19 @@ export interface SceneSpan {
   }>
 }
 
+/**
+ * How a composition draws: the scene frame at each frame number.
+ *
+ * @category models
+ */
 export type SceneAt<E> = (frame: FrameIndex) => Effect.Effect<Scene.Frame, E>
 
 /**
  * What a composition is made from. `prepare` gets its props, and may use the composition's assets
  * (`Assets.Assets`) and anything else it requires: that goes in `R`, for `Composition.provide` or
  * the command to provide.
+ *
+ * @category models
  */
 export interface Definition<Props, E, P, R, RA, S> {
   readonly video: Spec
@@ -77,6 +97,11 @@ export interface Definition<Props, E, P, R, RA, S> {
   readonly prepare: (props: Props) => Effect.Effect<SceneAt<E>, P, R>
 }
 
+/**
+ * The key that marks a composition, for `isComposition`.
+ *
+ * @category symbols
+ */
 export const TypeId = "~corte/Composition" as const
 
 const PrepareId = "~corte/Composition/prepare" as const
@@ -87,6 +112,8 @@ const EntryId = "~corte/Composition/Entry" as const
  * A film: its format, its props, and how it prepares and draws its frames. `E` is what it fails
  * with, `R` what it needs that nothing has provided yet. It's a value: `Composition.provide` gives
  * it services, as `Effect.provide` gives an Effect them.
+ *
+ * @category models
  */
 export interface Composition<out E = unknown, out R = never, out Props = unknown> extends Pipeable.Pipeable {
   readonly [TypeId]: {
@@ -101,12 +128,18 @@ export interface Composition<out E = unknown, out R = never, out Props = unknown
   [PrepareId](props: Props): Effect.Effect<Prepared<E>, E | PrepareError, R | PrepareRequirements>
 }
 
-/** What `corte` provides a film: the platform, and the GPU that `Space` and shaders draw on. */
+/**
+ * What `corte` provides a film: the platform, and the GPU that `Space` and shaders draw on.
+ *
+ * @category type-level
+ */
 export type Provided = FileSystem.FileSystem | Path.Path | ChildProcessSpawner.ChildProcessSpawner | Gpu
 
 /**
  * A film the command can run: a composition that needs nothing besides what the command provides,
  * as `Composition.entry` checks. It's what a film's module exports as default.
+ *
+ * @category models
  */
 export interface Entry<out E = unknown, out R extends Provided = Provided, out Props = unknown> extends Composition<
   E,
@@ -136,7 +169,11 @@ class EntryImpl<E, R extends Provided, Props> extends CompositionImpl<E, R, Prop
   readonly [EntryId] = EntryId
 }
 
-/** The props of a film that declares none: an empty object, and nothing else decodes to it. */
+/**
+ * The props of a film that declares none: an empty object, and nothing else decodes to it.
+ *
+ * @category models
+ */
 export const NoProps = Schema.Record(
   Schema.String,
   Schema.Never.annotate({ message: "This film takes no props: give it no --input, or {}" }),
@@ -153,15 +190,37 @@ type WithProps<Props, E, P, R, RA, S> = Definition<Props, E, P, R, RA, S> & {
  * whatever `prepare`, the frames it returns, and its sources fail with, each inferred on its own.
  *
  * ```ts
+ * import { Composition, Scene } from "corte"
+ * import { Effect, Schema } from "effect"
+ *
+ * const video = { width: 1920, height: 1080, fps: 30, durationInFrames: 90 }
+ *
+ * // A title that fades in over the three seconds: each frame is a scene, as data.
  * export default Composition.entry(
  *   Composition.make({
- *     video: { width: 1920, height: 1080, fps: 30, durationInFrames: 90 },
+ *     video,
  *     props: Schema.Struct({ title: Schema.String }),
- *     assets: { fonts: { Inter } },
- *     prepare: ({ title }) => Effect.succeed((frame) => Effect.succeed(titleCard(title, frame))),
+ *     assets: { fonts: { Inter: new URL("./Inter-SemiBold.otf", import.meta.url) } },
+ *     prepare: ({ title }) =>
+ *       Effect.succeed((frame) =>
+ *         Effect.succeed(
+ *           Scene.frame(
+ *             video,
+ *             Scene.group([
+ *               Scene.rect({ x: 0, y: 0, width: 1920, height: 1080, fill: "#101018" }),
+ *               Scene.text(
+ *                 { x: 960, y: 560, fontSize: 96, fill: "#FFFFFF", anchor: "middle", opacity: frame / 89 },
+ *                 title,
+ *               ),
+ *             ]),
+ *           ),
+ *         ),
+ *       ),
  *   }),
  * )
  * ```
+ *
+ * @category constructors
  */
 export function make<E = never, P = never, R = never, RA = never, S = never>(
   definition: WithoutProps<E, P, R, RA, S>,
@@ -194,19 +253,42 @@ export function make<Props, E, P, R, RA, S>(
  * the check can't be skipped.
  *
  * ```ts
- * export default Composition.entry(Sequence.make({ … }).pipe(Composition.provide(Stats.layer)))
+ * import { Composition, Video, VideoUI } from "corte"
+ *
+ * const Title = Video.view({
+ *   name: "Title",
+ *   view: (h) =>
+ *     h.label.geometry({ x: 960, y: 540 }).style({ fontSize: 96, fill: "#FFFFFF", anchor: "middle" }).children("corte"),
+ * })
+ *
+ * // What `corte render Film.ts` runs: the module's default export.
+ * export default Composition.entry(
+ *   VideoUI.composition({
+ *     video: { width: 1920, height: 1080, fps: 30, durationInFrames: 90 },
+ *     assets: { fonts: { Inter: new URL("./Inter-SemiBold.otf", import.meta.url) } },
+ *     component: Title,
+ *   }),
+ * )
  * ```
+ *
+ * @category constructors
  */
 export const entry = <E, R extends Provided, Props>(composition: Composition<E, R, Props>): Entry<E, R, Props> =>
   new EntryImpl(composition.video, composition.props, (props) => composition[PrepareId](props))
 
-/** True for a composition from any copy of corte, which `instanceof` can't promise. */
+/**
+ * True for a composition from any copy of corte, which `instanceof` can't promise.
+ *
+ * @category guards
+ */
 export const isComposition = (value: unknown): value is Composition<unknown, unknown, unknown> =>
   Predicate.hasProperty(value, TypeId) && Predicate.hasProperty(value, PrepareId)
 
 /**
  * True for a composition that went through `Composition.entry`, which checked that it needs only
  * what the command provides: a module loaded at run time has no types left to check.
+ *
+ * @category guards
  */
 export const isEntry = (value: unknown): value is Entry =>
   isComposition(value) && Predicate.hasProperty(value, EntryId) && value[EntryId] === EntryId
@@ -219,8 +301,30 @@ export const isEntry = (value: unknown): value is Entry =>
  * A Layer that fails fails the preparation.
  *
  * ```ts
- * Composition.make({ … }).pipe(Composition.provide(Stats.layer), Composition.provide(FetchHttpClient.layer))
+ * import { Composition, Scene } from "corte"
+ * import { Context, Effect, Layer } from "effect"
+ *
+ * // What the film needs that the command doesn't provide.
+ * class Palette extends Context.Service<Palette, { readonly ground: string }>()("Palette") {}
+ *
+ * const video = { width: 1920, height: 1080, fps: 30, durationInFrames: 30 }
+ *
+ * const film = Composition.make({
+ *   video,
+ *   assets: { fonts: { Inter: new URL("./Inter-SemiBold.otf", import.meta.url) } },
+ *   prepare: () =>
+ *     Effect.gen(function* () {
+ *       const { ground } = yield* Palette
+ *       const scene = Scene.frame(video, Scene.group([Scene.rect({ x: 0, y: 0, width: 1920, height: 1080, fill: ground })]))
+ *       return () => Effect.succeed(scene)
+ *     }),
+ * })
+ *
+ * // Without the Layer, `Palette` stays in its requirements, and `Composition.entry` doesn't compile.
+ * export default Composition.entry(film.pipe(Composition.provide(Layer.succeed(Palette, { ground: "#101018" }))))
  * ```
+ *
+ * @category combinators
  */
 export const provide: {
   <const Layers extends [Layer.Any, ...Array<Layer.Any>]>(
@@ -279,15 +383,32 @@ const provideLayer = <E, R, Props, ROut, E2, RIn>(
     Layer.build(layer).pipe(Effect.flatMap((context) => self[PrepareId](props).pipe(Effect.provide(context)))),
   )
 
-/** The error a composition fails with. */
+/**
+ * The error a composition fails with.
+ *
+ * @category type-level
+ */
 export type Error<C> = C extends Composition<infer E, infer _R, infer _Props> ? E : never
-/** What a composition needs that nothing has provided yet. */
+/**
+ * What a composition needs that nothing has provided yet.
+ *
+ * @category type-level
+ */
 export type Services<C> = C extends Composition<infer _E, infer R, infer _Props> ? R : never
-/** The props a composition's `prepare` gets. */
+/**
+ * The props a composition's `prepare` gets.
+ *
+ * @category type-level
+ */
 export type Props<C> = C extends Composition<infer _E, infer _R, infer P> ? P : never
 
 // Why a frame can't be had: each reason says what the frame was and what it should have been.
 
+/**
+ * A frame number past the composition's end.
+ *
+ * @category errors
+ */
 export class FrameOutOfRangeError extends Schema.TaggedError<FrameOutOfRangeError>(
   "corte/Composition/FrameOutOfRangeError",
 )("FrameOutOfRangeError", { frame: Schema.Int, durationInFrames: Schema.Int }) {
@@ -296,6 +417,11 @@ export class FrameOutOfRangeError extends Schema.TaggedError<FrameOutOfRangeErro
   }
 }
 
+/**
+ * A frame drawn at a size other than the composition's.
+ *
+ * @category errors
+ */
 export class FrameSizeError extends Schema.TaggedError<FrameSizeError>("corte/Composition/FrameSizeError")(
   "FrameSizeError",
   { frame: Schema.Int, width: Schema.Int, height: Schema.Int, expected: Scene.Viewport },
@@ -305,6 +431,11 @@ export class FrameSizeError extends Schema.TaggedError<FrameSizeError>("corte/Co
   }
 }
 
+/**
+ * A scene name the composition doesn't have: `available` lists the ones it has.
+ *
+ * @category errors
+ */
 export class UnknownSceneError extends Schema.TaggedError<UnknownSceneError>("corte/Composition/UnknownSceneError")(
   "UnknownSceneError",
   { scene: Schema.String, available: Schema.Array(Schema.String) },
@@ -316,6 +447,11 @@ export class UnknownSceneError extends Schema.TaggedError<UnknownSceneError>("co
   }
 }
 
+/**
+ * A frame number past the end of the scene it's counted in.
+ *
+ * @category errors
+ */
 export class OutsideSceneError extends Schema.TaggedError<OutsideSceneError>("corte/Composition/OutsideSceneError")(
   "OutsideSceneError",
   { scene: Schema.String, frame: Schema.Int, durationInFrames: Schema.Int },
@@ -325,7 +461,11 @@ export class OutsideSceneError extends Schema.TaggedError<OutsideSceneError>("co
   }
 }
 
-/** A frame the composition's code returned is not a valid scene frame. */
+/**
+ * A frame the composition's code returned is not a valid scene frame.
+ *
+ * @category errors
+ */
 export class InvalidSceneError extends Schema.TaggedError<InvalidSceneError>("corte/Composition/InvalidSceneError")(
   "InvalidSceneError",
   { frame: Schema.Int, cause: Schema.Defect() },
@@ -335,6 +475,12 @@ export class InvalidSceneError extends Schema.TaggedError<InvalidSceneError>("co
   }
 }
 
+/**
+ * A frame couldn't be drawn: its number is out of range, its size is wrong, it names a scene there
+ * isn't, or it isn't a valid scene frame. `reason` says which.
+ *
+ * @category errors
+ */
 export class FrameError extends Schema.TaggedError<FrameError>("corte/Composition/FrameError")("FrameError", {
   reason: Schema.Union([FrameOutOfRangeError, FrameSizeError, UnknownSceneError, OutsideSceneError, InvalidSceneError]),
 }) {
@@ -348,12 +494,20 @@ export class FrameError extends Schema.TaggedError<FrameError>("corte/Compositio
 /**
  * The composition's cues, for its frames to keep time with: every moment declared by name, and every
  * clip with an `id`, from where it starts to where it stops, once the audio is placed and said.
+ *
+ * @category services
  */
 export class CueSheet extends Context.Service<
   CueSheet,
   { readonly cues: Effect.Effect<Audio.Cues, Audio.AudioError | Speech.SpeechError> }
 >()("corte/Composition/CueSheet") {}
 
+/**
+ * A composition ready to render: its format, its assets loaded, its frames by number, its scenes
+ * and its audio. `Composition.prepare` makes it, and `Movie.render` and `Strip.write` take it.
+ *
+ * @category preparing
+ */
 export interface Prepared<E> {
   readonly video: Spec
   /** The composition's fonts, images and videos, loaded once, for the rasterizer to draw with. */
@@ -373,6 +527,12 @@ export interface Prepared<E> {
 
 const decodeSpec = Schema.decodeUnknownEffect(Spec, { onExcessProperty: "error" })
 
+/**
+ * Why a composition couldn't be prepared: its props don't decode, a file can't be read, its assets
+ * don't load, or its captions, audio or speech fail.
+ *
+ * @category preparing
+ */
 export type PrepareError =
   | Schema.SchemaError
   | PlatformError.PlatformError
@@ -390,6 +550,8 @@ export type PrepareError =
  * The props are checked against the composition's Schema even when they type-check: a
  * `Composition<E, R, unknown>`, such as an entry in a list of films, takes any props, and a wrong
  * one fails here with a `SchemaError` instead of reaching `prepare`.
+ *
+ * @category preparing
  */
 export const prepare = <E, R, Props>(
   composition: Composition<E, R, Props>,
@@ -406,6 +568,8 @@ export const prepare = <E, R, Props>(
 /**
  * A composition's props from JSON, as `--input` holds them, decoded with the JSON form of its
  * `props` Schema. No input is `{}`; a key the Schema doesn't name is an error, not a typo to ignore.
+ *
+ * @category preparing
  */
 export const decodeInput = <E, R, Props>(
   composition: Composition<E, R, Props>,
@@ -500,4 +664,10 @@ const run = Effect.fnUntraced(function* <Props, E, P, R, RA, S>(
   return prepared
 })
 
+/**
+ * What preparing a composition needs besides what the composition does: the platform, to load its
+ * assets and run FFmpeg, and a scope for them to last.
+ *
+ * @category preparing
+ */
 export type PrepareRequirements = Assets.LoadRequirements | ChildProcessSpawner.ChildProcessSpawner | Scope.Scope

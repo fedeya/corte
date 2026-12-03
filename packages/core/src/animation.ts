@@ -3,13 +3,21 @@ import * as Schema from "effect/Schema"
 import { FrameIndex } from "./internal/frame.ts"
 import { hash } from "./internal/hash.ts"
 
-/** Maps progress in [0, 1] to eased progress. Overshooting curves leave [0, 1] on the way. */
+/**
+ * Maps progress in [0, 1] to eased progress. Overshooting curves leave [0, 1] on the way.
+ *
+ * @category easing
+ */
 export type Easing = (progress: number) => number
 
 const clamp01 = (value: number) => Math.max(0, Math.min(1, value))
 const backOvershoot = 1.70158
 
-/** The easings by name, for keyframes written as data. */
+/**
+ * The easings by name, for keyframes written as data.
+ *
+ * @category easing
+ */
 export const EasingNames = Schema.Literals([
   "linear",
   "easeIn",
@@ -19,6 +27,11 @@ export const EasingNames = Schema.Literals([
   "backIn",
   "elasticOut",
 ])
+/**
+ * The name of an easing in `EasingNames`, as keyframes written as data give it.
+ *
+ * @category easing
+ */
 export type EasingName = typeof EasingNames.Type
 
 // `satisfies` on the literal checks it has exactly these names.
@@ -37,6 +50,8 @@ export const Easing = {
 /**
  * The value at `frame` along `[frame, value]` points in ascending frame order.
  * Before the first point and after the last, it holds their values.
+ *
+ * @category motion
  */
 export const interpolate = (
   frame: number,
@@ -54,13 +69,19 @@ export const interpolate = (
   return from[1]
 }
 
-/** Eased progress from 0 to 1 over `duration` frames starting at `start`. */
+/**
+ * Eased progress from 0 to 1 over `duration` frames starting at `start`.
+ *
+ * @category motion
+ */
 export const progress = (frame: number, start: number, duration: number, easing: Easing | EasingName = "easeOut") =>
   (typeof easing === "string" ? Easing[easing] : easing)(clamp01((frame - start) / duration))
 
 /**
  * A damped spring from `from` to `to`, released at `delay`, in physical units:
  * the same stiffness and damping feel the same at any frame rate.
+ *
+ * @category motion
  */
 export const spring = ({
   frame,
@@ -106,13 +127,19 @@ export const spring = ({
   return from + (to - from) * settled
 }
 
-/** The start frame of the `index`th item when each one starts `each` frames after the previous. */
+/**
+ * The start frame of the `index`th item when each one starts `each` frames after the previous.
+ *
+ * @category motion
+ */
 export const stagger = (index: number, each: number, start = 0) => start + index * each
 
 /**
  * A number in [0, 1) that is the same for the same seed and keys, on every render: the x of star
  * 7 is `random(seed, 7, 0)`, its y `random(seed, 7, 1)`. Frames are drawn in any order, so
  * randomness here is a function of what it's for, not the next number from a stream.
+ *
+ * @category randomness
  */
 export const random = (seed: number, ...keys: ReadonlyArray<number>): number => hash(seed, keys) / 2 ** 32
 
@@ -121,6 +148,8 @@ export const random = (seed: number, ...keys: ReadonlyArray<number>): number => 
  * It passes through a random value at every whole `t` and eases between them, so
  * `noise(frame / 10, seed)` changes its mind about every ten frames. Add a few at different
  * speeds for something rougher.
+ *
+ * @category randomness
  */
 export const noise = (t: number, seed = 0): number => {
   const cell = Math.floor(t)
@@ -135,11 +164,17 @@ const segmenter = new Intl.Segmenter()
 /**
  * `text` split into what reads as one character each: a letter with its accents, an emoji with its
  * skin tone, a flag. Splitting a string with `[...text]` cuts those in two.
+ *
+ * @category text
  */
 export const graphemes = (text: string): ReadonlyArray<string> =>
   Array.from(segmenter.segment(text), ({ segment }) => segment)
 
-/** The part of `text` typed by `frame`, at `perFrame` characters a frame from `start`. */
+/**
+ * The part of `text` typed by `frame`, at `perFrame` characters a frame from `start`.
+ *
+ * @category text
+ */
 export const typewriter = (
   text: string,
   frame: number,
@@ -174,8 +209,17 @@ const sampler =
     return from.value
   }
 
-/** Sample a track at any frame. Easing belongs to the keyframe being approached. Fails with a `SchemaError`. */
+/**
+ * Sample a track at any frame. Easing belongs to the keyframe being approached. Fails with a
+ * `SchemaError`.
+ *
+ * @category motion
+ */
 export const keyframes = (points: Points) => Schema.decodeEffect(Track)(points).pipe(Effect.map(sampler))
 
-/** `keyframes` for literal tracks declared at module level; throws on an invalid track. */
+/**
+ * `keyframes` for literal tracks declared at module level; throws on an invalid track.
+ *
+ * @category motion
+ */
 export const keyframesUnsafe = (points: Points) => sampler(Schema.decodeSync(Track)(points))

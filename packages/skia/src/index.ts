@@ -237,6 +237,8 @@ const prepare = (binding: Binding, assets: Assets.Loaded) =>
 /**
  * Skia CPU as the `Rasterizer`. It decodes images once instead of on every frame, so frames with
  * images take a fraction of resvg's time, and it draws several frames at once on the libuv pool.
+ *
+ * @category layers
  */
 export const layer: Layer.Layer<Rasterizer, RasterError, Path.Path> = Layer.effect(
   Rasterizer,

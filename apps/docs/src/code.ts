@@ -1,4 +1,5 @@
-import type { Html } from "@effect/ui/html"
+import type { Html, Markdown } from "@effect/ui/html"
+import { Option } from "effect"
 import { createHighlighterCoreSync } from "shiki/core"
 import { createJavaScriptRegexEngine } from "shiki/engine/javascript"
 import json from "shiki/langs/json.mjs"
@@ -109,6 +110,14 @@ export const Code = <M>(h: Html.H<M>, code: string, language: string, className 
     .class(className)
     .attr("data-language", language)
     .children(h.code.children(...tokenSpans(h, code, language)))
+
+/** A Markdown code block, highlighted: the `CodeBlock` view of the guides and the reference. */
+export const CodeBlock = <M>(h: Html.H<M>, { language, value }: Markdown.CodeBlock) =>
+  Code(
+    h,
+    value,
+    Option.getOrElse(language, () => "text"),
+  )
 
 /** Highlighted code inside an existing element, such as an inline <code>. */
 export const CodeSpans = tokenSpans

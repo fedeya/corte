@@ -13,6 +13,8 @@ import { component, type Drawn, type H } from "./elements.ts"
 /**
  * Where a stretch of the film is at the frame being drawn. A shot is one stretch, a window
  * (`Video.during`) one inside it, with its own frame zero.
+ *
+ * @category shared state
  */
 export const Moment = Schema.Struct({
   /**
@@ -34,20 +36,32 @@ export type Moment = typeof Moment.Type
  * The moment of the stretch a component is in: `reads: { time: Video.Time }`, then `h.reads.time`.
  * VideoUI puts one above everything it draws, and `Video.during` and `Video.at` give a part of the
  * tree a moment of its own. Rendering a reader with no moment above it doesn't type-check.
+ *
+ * @category shared state
  */
 export const Time = Component.sharedKey({ name: "TimeProvider", schema: Moment })
 
 /**
  * The metrics of the composition's fonts, to measure text with `Video.textWidth`:
  * `reads: { fonts: Video.Fonts }`, then `h.reads.fonts`. VideoUI puts them above everything it draws.
+ *
+ * @category shared state
  */
 export const Fonts = Component.sharedKey({ name: "FontsProvider", schema: Metrics.Fonts })
 export type Fonts = Metrics.Fonts
 
-/** What reading the moment adds to a component's requirements. */
+/**
+ * What reading the moment adds to a component's requirements.
+ *
+ * @category shared state
+ */
 export type Timed = Component.Shared<"TimeProvider">
 
-/** What VideoUI puts above everything it draws, the moment and the fonts, as requirements. */
+/**
+ * What VideoUI puts above everything it draws, the moment and the fonts, as requirements.
+ *
+ * @category shared state
+ */
 export type Provided = Timed | Component.Shared<"FontsProvider">
 
 // The owners, each named for the key it adopts, so a reader finds the nearest one, whichever.
@@ -122,11 +136,29 @@ export const FontsProvider = component({
  * still the view's.
  *
  * ```ts
- * h.group(
- *   Video.during(h, { durationInFrames: 60 }, (now) => Title(h, now)),
- *   Video.during(h, { from: 60 }, () => Credits(h, {})),
- * )
+ * import { Animation, Video } from "corte"
+ *
+ * // Parts of a view, drawn at the moment they're given.
+ * const Title = (h: Video.H, now: Video.Moment) =>
+ *   h.label
+ *     .geometry({ x: 960, y: 540 })
+ *     .style({ fontSize: 96, fill: "#FFFFFF", anchor: "middle", opacity: Animation.progress(now.frame, 0, 15) })
+ *     .children("corte")
+ * const Credits = (h: Video.H) =>
+ *   h.label.geometry({ x: 960, y: 540 }).style({ fontSize: 48, fill: "#FFFFFF", anchor: "middle" }).children("fin")
+ *
+ * // The title for the first two seconds, from its own frame 0; the credits from then on.
+ * const Film = Video.view({
+ *   name: "Film",
+ *   view: (h) =>
+ *     h.group(
+ *       Video.during(h, { durationInFrames: 60 }, (now) => Title(h, now)),
+ *       Video.during(h, { from: 60 }, () => Credits(h)),
+ *     ),
+ * })
  * ```
+ *
+ * @category timing
  */
 export const during = <Msg, R = never>(
   h: H<Msg>,
@@ -152,6 +184,8 @@ export const during = <Msg, R = never>(
  *   `Video.at(h, { from: startOf("hook") - startOf("landing"), durationInFrames: 120, frame: 0 }, (now) => Hook(h, now))`.
  *   A `frame` between two, such as `now.frame / 2`, stretches its time.
  * - Something with a timeline of its own, such as a film inside the film: its whole `moment`.
+ *
+ * @category timing
  */
 export function at<Msg, R = never>(
   h: H<Msg>,
@@ -182,7 +216,12 @@ export function at<Msg, R = never>(
   })
 }
 
-/** One cue of `now`, in its stretch's frames. A name the film doesn't have fails the frame, listing the ones it has. */
+/**
+ * One cue of `now`, in its stretch's frames. A name the film doesn't have fails the frame, listing
+ * the ones it has.
+ *
+ * @category timing
+ */
 export const cue = (now: Moment, name: string): Cue => {
   const found = now.cues[name]
   if (found === undefined) throw new MissingCue({ cue: name, known: Object.keys(now.cues) })

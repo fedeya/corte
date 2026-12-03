@@ -11,31 +11,16 @@ export { at, cue, during, Fonts, Moment, type Provided, Time, type Timed } from 
  * What a view or a view helper returns: an element, or a builder still taking children. Never bare
  * text. It may hold windows and components that read the moment or the fonts, which VideoUI provides
  * above everything it draws.
+ *
+ * @category views
  */
 export type Content<Msg = never, R = Provided> = Drawn<Msg, R>
 
 /**
- * A component that draws its props and nothing else, which is what most video components are.
- * Nothing is stored between frames: what changes with the frame comes from the owners it reads,
- * `reads: { time: Video.Time }`, as `h.reads.time`. Read it once, as `now`.
- *
- * ```ts
- * const Title = Video.view({
- *   name: "Title",
- *   props: Schema.Struct({ text: Schema.String }),
- *   reads: { time: Video.Time },
- *   view: (h, { text }) => {
- *     const now = h.reads.time
- *     return h.label.geometry({ x: 960, y: 540 })
- *       .style({ fontSize: 96, fill: "#FFFFFF", anchor: "middle", opacity: Animation.progress(now.frame, 0, 20) })
- *       .children(text)
- *   },
- * })
- * ```
- */
-/**
  * What a view reads, by the name `h.reads` has it: an owner, or `{ owner, optional }`. A view has no
  * Model and no messages, so nothing to `report` or to send `onChange`.
+ *
+ * @category views
  */
 export type ViewReads = {
   readonly [name: string]:
@@ -48,6 +33,31 @@ export type ViewReads = {
       }
 }
 
+/**
+ * A component that draws its props and nothing else, which is what most video components are.
+ * Nothing is stored between frames: what changes with the frame comes from the owners it reads,
+ * `reads: { time: Video.Time }`, as `h.reads.time`. Read it once, as `now`.
+ *
+ * ```ts
+ * import { Animation, Video } from "corte"
+ * import { Schema } from "effect"
+ *
+ * const Title = Video.view({
+ *   name: "Title",
+ *   props: Schema.Struct({ text: Schema.String }),
+ *   reads: { time: Video.Time },
+ *   view: (h, { text }) => {
+ *     const now = h.reads.time
+ *     return h.label
+ *       .geometry({ x: 960, y: 540 })
+ *       .style({ fontSize: 96, fill: "#FFFFFF", anchor: "middle", opacity: Animation.progress(now.frame, 0, 20) })
+ *       .children(text)
+ *   },
+ * })
+ * ```
+ *
+ * @category views
+ */
 export const view = <
   const Name extends string,
   Props = Record<never, never>,
@@ -84,6 +94,8 @@ export const view = <
  * Width of `text` at `fontSize`, in `family` or the default font, in pixels, from the fonts a view
  * reads: `Video.textWidth(h.reads.fonts, text, 96)`. Kerning isn't applied. Reach for it only where
  * boxes, badges, wrapping and stacks don't already lay the text out.
+ *
+ * @category measuring
  */
 export const textWidth = (fonts: Fonts, text: string, fontSize: number, family?: string): number =>
   Metrics.width(fonts, text, fontSize, family)

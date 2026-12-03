@@ -10,6 +10,13 @@ off; `oxlint.config.ts` says why each rule it changes is changed. Every public m
 (`corte/Movie`), as in Effect: a new one needs an export in `@corte/core`'s `package.json` and
 `src/index.ts`, and a facade in `packages/corte/src`.
 
+The API reference is built from the TSDoc, as Effect's is: `scripts/api.ts` runs in
+`bun run check` and fails on what's missing. Every export needs a comment with a `@category`, as
+Effect names them where they fit (`constructors`, `models`, `errors`, …), and every module a
+summary on its `export * as` in `src/index.ts`, with `@category authoring` or `rendering` for the
+sidebar. Comments are Markdown; each `ts` block in one is an example, type-checked as a module of
+its own that imports `corte`, so write it whole, imports included.
+
 Before reading or editing TypeScript, apply
 [Type System Discipline](.agents/skills/principle-type-system-discipline/SKILL.md)
 and [TypeScript Best Practices](.agents/skills/typescript-best-practices/SKILL.md),

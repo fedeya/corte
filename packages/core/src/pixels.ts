@@ -29,7 +29,12 @@ export {
 // and gives params as data. Rasterizers call it while they draw the frame's layers, at the
 // resolution the frame shows it, so a layer's filters work on it like on anything else.
 
-/** The pixels a source fills: straight RGBA, `width` by `height` of them row by row, clear to start with. */
+/**
+ * The pixels a source fills: straight RGBA, `width` by `height` of them row by row, clear to start
+ * with.
+ *
+ * @category sources
+ */
 export interface Canvas {
   readonly width: number
   readonly height: number
@@ -38,7 +43,11 @@ export interface Canvas {
 
 // Why a source drew nothing: each reason says what was wrong with it, and `SourceError` names it.
 
-/** The params a frame gave don't decode with the source's Schema. */
+/**
+ * The params a frame gave don't decode with the source's Schema.
+ *
+ * @category errors
+ */
 export class InvalidParamsError extends Schema.TaggedError<InvalidParamsError>("corte/Pixels/InvalidParamsError")(
   "InvalidParamsError",
   { issue: Schema.String },
@@ -48,7 +57,11 @@ export class InvalidParamsError extends Schema.TaggedError<InvalidParamsError>("
   }
 }
 
-/** Its `draw` threw. */
+/**
+ * Its `draw` threw.
+ *
+ * @category errors
+ */
 export class DrawFailedError extends Schema.TaggedError<DrawFailedError>("corte/Pixels/DrawFailedError")(
   "DrawFailedError",
   { cause: Schema.Defect() },
@@ -58,7 +71,11 @@ export class DrawFailedError extends Schema.TaggedError<DrawFailedError>("corte/
   }
 }
 
-/** A mesh or a texture a 3D source reads, by its key, failed to load. */
+/**
+ * A mesh or a texture a 3D source reads, by its key, failed to load.
+ *
+ * @category errors
+ */
 export class PartUnreadableError extends Schema.TaggedError<PartUnreadableError>("corte/Pixels/PartUnreadableError")(
   "PartUnreadableError",
   { part: Schema.String, cause: SpaceError },
@@ -68,7 +85,11 @@ export class PartUnreadableError extends Schema.TaggedError<PartUnreadableError>
   }
 }
 
-/** The GPU it draws on failed. */
+/**
+ * The GPU it draws on failed.
+ *
+ * @category errors
+ */
 export class GpuFailedError extends Schema.TaggedError<GpuFailedError>("corte/Pixels/GpuFailedError")(
   "GpuFailedError",
   { cause: GpuError },
@@ -78,7 +99,11 @@ export class GpuFailedError extends Schema.TaggedError<GpuFailedError>("corte/Pi
   }
 }
 
-/** A shader's param or input has a name WGSL can't use. */
+/**
+ * A shader's param or input has a name WGSL can't use.
+ *
+ * @category errors
+ */
 export class InvalidShaderNameError extends Schema.TaggedError<InvalidShaderNameError>(
   "corte/Pixels/InvalidShaderNameError",
 )("InvalidShaderNameError", { of: Schema.Literals(["param", "input"]), issue: Schema.String }) {
@@ -87,7 +112,11 @@ export class InvalidShaderNameError extends Schema.TaggedError<InvalidShaderName
   }
 }
 
-/** A shader's param isn't a number, a color, or a vector of two to four numbers. */
+/**
+ * A shader's param isn't a number, a color, or a vector of two to four numbers.
+ *
+ * @category errors
+ */
 export class UnsupportedParamError extends Schema.TaggedError<UnsupportedParamError>(
   "corte/Pixels/UnsupportedParamError",
 )("UnsupportedParamError", { param: Schema.String }) {
@@ -96,7 +125,11 @@ export class UnsupportedParamError extends Schema.TaggedError<UnsupportedParamEr
   }
 }
 
-/** A frame gave a shader an input it doesn't take. */
+/**
+ * A frame gave a shader an input it doesn't take.
+ *
+ * @category errors
+ */
 export class UnknownInputError extends Schema.TaggedError<UnknownInputError>("corte/Pixels/UnknownInputError")(
   "UnknownInputError",
   { input: Schema.String, inputs: Schema.Array(Schema.String) },
@@ -106,7 +139,11 @@ export class UnknownInputError extends Schema.TaggedError<UnknownInputError>("co
   }
 }
 
-/** A shader reads an input the frame doesn't give it. */
+/**
+ * A shader reads an input the frame doesn't give it.
+ *
+ * @category errors
+ */
 export class MissingInputError extends Schema.TaggedError<MissingInputError>("corte/Pixels/MissingInputError")(
   "MissingInputError",
   { input: Schema.String },
@@ -116,7 +153,11 @@ export class MissingInputError extends Schema.TaggedError<MissingInputError>("co
   }
 }
 
-/** A source drew nothing. `source` names it, and `reason` says why. */
+/**
+ * A source drew nothing. `source` names it, and `reason` says why.
+ *
+ * @category errors
+ */
 export class SourceError extends Schema.TaggedError<SourceError>("corte/Pixels/SourceError")("SourceError", {
   source: Schema.String,
   reason: Schema.Union([
@@ -142,10 +183,19 @@ const sourceError =
   (reason: SourceError["reason"]): SourceError =>
     new SourceError({ source, reason })
 
-/** What a frame gives a source to draw with besides its params: its inputs, drawn to pixels, by name. */
+/**
+ * What a frame gives a source to draw with besides its params: its inputs, drawn to pixels, by
+ * name.
+ *
+ * @category sources
+ */
 export type Inputs = ReadonlyMap<string, Canvas>
 
-/** A source, ready to draw: decodes params as a frame holds them and fills a canvas with them. */
+/**
+ * A source, ready to draw: decodes params as a frame holds them and fills a canvas with them.
+ *
+ * @category sources
+ */
 export interface Drawer {
   readonly fill: (canvas: Canvas, params: unknown, inputs?: Inputs) => Effect.Effect<void, SourceError>
 }
@@ -156,6 +206,8 @@ export interface Drawer {
  * get ready beyond the platform, such as `Gpu` for 3D and shaders; a composition that declares it
  * needs it too. `E` is what its own `prepare` fails with, besides `SourceError`; loading the
  * composition's assets fails with it, unchanged.
+ *
+ * @category sources
  */
 export interface Source<P, R = never, E = never> {
   readonly name: string
@@ -165,10 +217,18 @@ export interface Source<P, R = never, E = never> {
   readonly prepare: Effect.Effect<Drawer, SourceError | E, Platform | R>
 }
 
-/** What a source may use to get ready: the file system and paths, and processes such as FFmpeg. */
+/**
+ * What a source may use to get ready: the file system and paths, and processes such as FFmpeg.
+ *
+ * @category sources
+ */
 export type Platform = FileSystem.FileSystem | Path.Path | ChildProcessSpawner.ChildProcessSpawner
 
-/** How a source draws a frame: a pure function of the canvas, its params and its inputs. */
+/**
+ * How a source draws a frame: a pure function of the canvas, its params and its inputs.
+ *
+ * @category sources
+ */
 export type Draw<P> = (canvas: Canvas, params: P, inputs: Inputs) => void
 
 const toJson = Schema.decodeUnknownSync(Schema.Json)
@@ -182,11 +242,39 @@ const toJson = Schema.decodeUnknownSync(Schema.Json)
  * the composition's assets fails with unchanged.
  *
  * ```ts
+ * import { Composition, Pixels, Video, VideoUI } from "corte"
+ * import { Schema } from "effect"
+ *
+ * // Rings rippling out from the middle, moved along by `phase`.
  * const Rings = Pixels.source("rings", {
  *   params: Schema.Struct({ phase: Schema.Finite }),
- *   draw: ({ width, height, rgba }, { phase }) => { ... },
+ *   draw: ({ width, height, rgba }, { phase }) => {
+ *     for (let y = 0; y < height; y++) {
+ *       for (let x = 0; x < width; x++) {
+ *         const shade = 128 + 127 * Math.sin(Math.hypot(x - width / 2, y - height / 2) / 12 - phase)
+ *         rgba.set([shade, shade, 255, 255], (y * width + x) * 4)
+ *       }
+ *     }
+ *   },
  * })
+ *
+ * const Ripples = Video.view({
+ *   name: "Ripples",
+ *   reads: { time: Video.Time },
+ *   view: (h) =>
+ *     h.pixels.source(Rings.with({ phase: h.reads.time.frame / 4 })).geometry({ x: 0, y: 0, width: 1920, height: 1080 }),
+ * })
+ *
+ * export default Composition.entry(
+ *   VideoUI.composition({
+ *     video: { width: 1920, height: 1080, fps: 30, durationInFrames: 120 },
+ *     assets: { fonts: { Inter: new URL("./Inter-SemiBold.otf", import.meta.url) }, sources: [Rings] },
+ *     component: Ripples,
+ *   }),
+ * )
  * ```
+ *
+ * @category sources
  */
 export const source = <S extends Schema.Codec<unknown, unknown>, E = never>(
   name: string,
@@ -224,7 +312,11 @@ export const source = <S extends Schema.Codec<unknown, unknown>, E = never>(
 // Shaders: sources whose drawing is a fragment shader in WGSL, run on the GPU. Their params are a
 // struct of numbers, colors and vectors, which become the shader's own uniform struct.
 
-/** What a shader's params hold: a number, a color, or a vector of two to four numbers. */
+/**
+ * What a shader's params hold: a number, a color, or a vector of two to four numbers.
+ *
+ * @category sources
+ */
 export type Uniform =
   | number
   | string
@@ -370,6 +462,9 @@ const pack = (fields: ReadonlyArray<Field>, floats: number, params: Readonly<Rec
  * Compile errors fail the source, with the line in `wgsl` they're on.
  *
  * ```ts
+ * import { Pixels, Scene, Video } from "corte"
+ * import { Schema } from "effect"
+ *
  * const Tint = Pixels.shader("Tint", {
  *   params: Schema.Struct({ color: Scene.Color, amount: Schema.Finite }),
  *   inputs: ["picture"],
@@ -379,10 +474,26 @@ const pack = (fields: ReadonlyArray<Field>, floats: number, params: Readonly<Rec
  *   }`,
  * })
  *
- * h.pixels.source(Tint.with({ color: "#FF00AA", amount: 0.5 })).geometry(box).children(
- *   h.texture.name("picture").geometry({ width: 1920, height: 1080 }).children(scene),
- * )
+ * // The poster drawn to a texture, then tinted half pink; `Tint` goes in the composition's `assets.sources`.
+ * const Tinted = Video.view({
+ *   name: "Tinted",
+ *   view: (h) =>
+ *     h.pixels
+ *       .source(Tint.with({ color: "#FF00AA", amount: 0.5 }))
+ *       .geometry({ x: 0, y: 0, width: 1920, height: 1080 })
+ *       .children(
+ *         h.texture
+ *           .name("picture")
+ *           .geometry({ width: 1920, height: 1080 })
+ *           .children(
+ *             h.rect.geometry({ x: 0, y: 0, width: 1920, height: 1080 }).style({ fill: "#F0E7D5" }),
+ *             h.label.geometry({ x: 960, y: 560 }).style({ fontSize: 160, fill: "#101018", anchor: "middle" }).children("corte"),
+ *           ),
+ *       ),
+ * })
  * ```
+ *
+ * @category sources
  */
 export const shader = <
   S extends Schema.Codec<Readonly<Record<string, Uniform>>, Readonly<Record<string, Uniform>>> & {

@@ -13,7 +13,11 @@ import type { Canvas } from "../pixels.ts"
 
 // Why the GPU failed: it isn't installed, isn't the one corte expects, or refused what it was asked.
 
-/** corte has no build of its renderer for this machine, or it was installed without it. */
+/**
+ * corte has no build of its renderer for this machine, or it was installed without it.
+ *
+ * @category errors
+ */
 export class GpuNotInstalledError extends Schema.TaggedError<GpuNotInstalledError>("corte/Pixels/GpuNotInstalledError")(
   "GpuNotInstalledError",
   { platform: Schema.String, cause: Schema.Defect() },
@@ -28,7 +32,11 @@ export class GpuNotInstalledError extends Schema.TaggedError<GpuNotInstalledErro
   }
 }
 
-/** The renderer is installed and couldn't be opened. */
+/**
+ * The renderer is installed and couldn't be opened.
+ *
+ * @category errors
+ */
 export class GpuLoadError extends Schema.TaggedError<GpuLoadError>("corte/Pixels/GpuLoadError")("GpuLoadError", {
   platform: Schema.String,
   path: Schema.String,
@@ -44,7 +52,11 @@ export class GpuLoadError extends Schema.TaggedError<GpuLoadError>("corte/Pixels
   }
 }
 
-/** The renderer installed lacks what this corte draws with. */
+/**
+ * The renderer installed lacks what this corte draws with.
+ *
+ * @category errors
+ */
 export class GpuOutdatedError extends Schema.TaggedError<GpuOutdatedError>("corte/Pixels/GpuOutdatedError")(
   "GpuOutdatedError",
   { feature: Schema.Literals(["space", "shaders"]), cause: Schema.Defect() },
@@ -61,7 +73,11 @@ export class GpuOutdatedError extends Schema.TaggedError<GpuOutdatedError>("cort
   }
 }
 
-/** The compiler's report on a shader's WGSL, pointing at the shader's own lines. */
+/**
+ * The compiler's report on a shader's WGSL, pointing at the shader's own lines.
+ *
+ * @category errors
+ */
 export class ShaderCompileError extends Schema.TaggedError<ShaderCompileError>("corte/Pixels/ShaderCompileError")(
   "ShaderCompileError",
   { shader: Schema.String, report: Schema.String, cause: Schema.Defect() },
@@ -71,7 +87,11 @@ export class ShaderCompileError extends Schema.TaggedError<ShaderCompileError>("
   }
 }
 
-/** What the renderer was asked to do. */
+/**
+ * What the renderer was asked to do.
+ *
+ * @category services
+ */
 export const GpuOperation = Schema.Literals(["start", "addMesh", "addTexture", "draw", "solidText"])
 export type GpuOperation = typeof GpuOperation.Type
 
@@ -83,7 +103,11 @@ const operations: Record<GpuOperation, string> = {
   solidText: "The renderer couldn't make the text solid",
 }
 
-/** The renderer threw, or answered with something other than what it was asked for. */
+/**
+ * The renderer threw, or answered with something other than what it was asked for.
+ *
+ * @category errors
+ */
 export class GpuCallError extends Schema.TaggedError<GpuCallError>("corte/Pixels/GpuCallError")("GpuCallError", {
   operation: GpuOperation,
   answered: Schema.Boolean,
@@ -97,7 +121,11 @@ export class GpuCallError extends Schema.TaggedError<GpuCallError>("corte/Pixels
   }
 }
 
-/** The GPU couldn't be loaded, isn't the one corte expects, or refused what it was asked. */
+/**
+ * The GPU couldn't be loaded, isn't the one corte expects, or refused what it was asked.
+ *
+ * @category errors
+ */
 export class GpuError extends Schema.TaggedError<GpuError>("corte/Pixels/GpuError")("GpuError", {
   reason: Schema.Union([GpuNotInstalledError, GpuLoadError, GpuOutdatedError, ShaderCompileError, GpuCallError]),
 }) {
@@ -108,7 +136,11 @@ export class GpuError extends Schema.TaggedError<GpuError>("corte/Pixels/GpuErro
   }
 }
 
-/** A WGSL module compiled for the GPU. */
+/**
+ * A WGSL module compiled for the GPU.
+ *
+ * @category services
+ */
 export interface Shader {
   /** Draws a frame `width` by `height` into straight RGBA: `params` are its uniform struct's floats, `inputs` in the order it names them. */
   readonly draw: (
@@ -119,14 +151,23 @@ export interface Shader {
   ) => Effect.Effect<Uint8Array, GpuError>
 }
 
-/** A world's frame as the renderer reads it: its settings as JSON, a row of floats a thing, and its skins' joints. */
+/**
+ * A world's frame as the renderer reads it: its settings as JSON, a row of floats a thing, and its
+ * skins' joints.
+ *
+ * @category services
+ */
 export interface WorldFrame {
   readonly json: string
   readonly rows: Float32Array
   readonly palette: Float32Array
 }
 
-/** One source's meshes and textures on the GPU, which draws worlds of them. */
+/**
+ * One source's meshes and textures on the GPU, which draws worlds of them.
+ *
+ * @category services
+ */
 export interface Stage {
   /** A mesh, twenty floats a vertex and three indices a triangle; its number is the order it was added in. */
   readonly addMesh: (
@@ -145,7 +186,11 @@ export interface Stage {
   ) => Effect.Effect<Uint8Array, GpuError>
 }
 
-/** Text made solid: positions, normals and texture coordinates a vertex, three indices a triangle. */
+/**
+ * Text made solid: positions, normals and texture coordinates a vertex, three indices a triangle.
+ *
+ * @category services
+ */
 export const SolidText = Schema.Struct({
   positions: Schema.instanceOf(Float32Array),
   normals: Schema.instanceOf(Float32Array),
@@ -160,6 +205,8 @@ export type SolidText = typeof SolidText.Type
  * the edge of the program with the platform's layers; it opens the renderer only when a source
  * first asks, so a composition that draws nothing on the GPU runs anywhere with it provided. Any
  * other implementation of these three can stand in for it, in a test or on a machine without one.
+ *
+ * @category services
  */
 export class Gpu extends Context.Service<
   Gpu,

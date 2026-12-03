@@ -83,10 +83,16 @@ const make = (assets: Loaded) => {
  * The SVG resvg draws for a frame: images, the video frames it shows and its layers, drawn first,
  * embedded as data URIs. resvg decodes them on every frame, so image-heavy compositions draw
  * faster on Skia.
+ *
+ * @category rendering
  */
 export const svg = (assets: Loaded) => make(assets).svg
 
-/** resvg, ready for frames that use these assets. */
+/**
+ * resvg, ready for frames that use these assets.
+ *
+ * @category rendering
+ */
 export const prepare = (assets: Loaded): Canvas => {
   const { svg: toSvg, raster } = make(assets)
   const draw = (scene: Scene.Frame, background?: string) =>
@@ -103,7 +109,11 @@ export const prepare = (assets: Loaded): Canvas => {
   }
 }
 
-/** resvg as the `Rasterizer`: portable, prebuilt for every platform resvg-js supports. */
+/**
+ * resvg as the `Rasterizer`: portable, prebuilt for every platform resvg-js supports.
+ *
+ * @category layers
+ */
 export const layer: Layer.Layer<Rasterizer> = Layer.succeed(
   Rasterizer,
   Rasterizer.of({ backend: "resvg", prepare: (assets) => Effect.sync(() => prepare(assets)) }),

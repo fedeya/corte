@@ -10,6 +10,12 @@ import type { Image } from "./assets.ts"
 import * as Output from "./output.ts"
 import { type DrawError, type RasterError, Rasterizer } from "./rasterizer.ts"
 
+/**
+ * A contact sheet of a prepared composition: how many evenly spaced frames, or which ones, of the
+ * whole or of one scene, written to `output`.
+ *
+ * @category contact sheets
+ */
 export interface WriteOptions<E> {
   readonly prepared: Prepared<E>
   readonly output: string
@@ -21,7 +27,11 @@ export interface WriteOptions<E> {
   readonly frames?: ReadonlyArray<FrameIndex> | undefined
 }
 
-/** How many frames a sheet shows at most. */
+/**
+ * How many frames a sheet shows at most.
+ *
+ * @category contact sheets
+ */
 export const Samples = Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 24 }))
 const decodeSamples = Schema.decodeUnknownEffect(Samples)
 
@@ -31,7 +41,11 @@ const tile = 480
 const labelHeight = 32
 const gutter = 8
 
-/** A labeled contact sheet of a composition's frames, drawn by the `Rasterizer`. */
+/**
+ * A labeled contact sheet of a composition's frames, drawn by the `Rasterizer`.
+ *
+ * @category contact sheets
+ */
 export const write: <E>(
   options: WriteOptions<E>,
 ) => Effect.Effect<void, E | WriteError, FileSystem.FileSystem | Path.Path | Rasterizer> = Effect.fn("Strip.write")(

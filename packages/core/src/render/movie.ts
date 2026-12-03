@@ -30,10 +30,17 @@ import { Rasterizer } from "./rasterizer.ts"
 /**
  * What a movie is written as, from its file's extension: H.264 MP4, ProRes 4444 MOV and VP9 WebM
  * (both keep transparency, for overlays), or an animated GIF.
+ *
+ * @category rendering
  */
 export const Format = Schema.Literals(["mp4", "mov", "webm", "gif"])
 export type Format = typeof Format.Type
 
+/**
+ * The format an output path asks for, by its extension; `undefined` for one corte can't write.
+ *
+ * @category rendering
+ */
 export const formatOf = (output: string): Format | undefined => {
   const extension = /\.([a-z0-9]+)$/i.exec(output)?.[1]?.toLowerCase()
   return extension === "mp4" || extension === "mov" || extension === "webm" || extension === "gif"
@@ -41,11 +48,20 @@ export const formatOf = (output: string): Format | undefined => {
     : undefined
 }
 
-/** Formats that carry an alpha channel: their frames are rasterized over transparency, not black. */
+/**
+ * Formats that carry an alpha channel: their frames are rasterized over transparency, not black.
+ *
+ * @category rendering
+ */
 export const transparent = (format: Format) => format === "mov" || format === "webm"
 
 // Why FFmpeg didn't write the movie.
 
+/**
+ * The output's extension isn't `.mp4`, `.mov`, `.webm` or `.gif`.
+ *
+ * @category errors
+ */
 export class UnsupportedFormatError extends Schema.TaggedError<UnsupportedFormatError>(
   "corte/Movie/UnsupportedFormatError",
 )("UnsupportedFormatError", { output: Schema.String }) {
@@ -54,6 +70,11 @@ export class UnsupportedFormatError extends Schema.TaggedError<UnsupportedFormat
   }
 }
 
+/**
+ * The format needs an even width and height, and the composition's aren't.
+ *
+ * @category errors
+ */
 export class OddDimensionsError extends Schema.TaggedError<OddDimensionsError>("corte/Movie/OddDimensionsError")(
   "OddDimensionsError",
   { format: Format, width: Schema.Int, height: Schema.Int },
@@ -65,6 +86,11 @@ export class OddDimensionsError extends Schema.TaggedError<OddDimensionsError>("
 
 export { FfmpegUnavailableError }
 
+/**
+ * FFmpeg exited with an error, or stopped taking frames: `log` holds the end of what it printed.
+ *
+ * @category errors
+ */
 export class FfmpegFailedError extends Schema.TaggedError<FfmpegFailedError>("corte/Movie/FfmpegFailedError")(
   "FfmpegFailedError",
   {
@@ -81,6 +107,11 @@ export class FfmpegFailedError extends Schema.TaggedError<FfmpegFailedError>("co
   }
 }
 
+/**
+ * A frame's pixels aren't `width` by `height` of RGBA.
+ *
+ * @category errors
+ */
 export class WrongFrameSizeError extends Schema.TaggedError<WrongFrameSizeError>("corte/Movie/WrongFrameSizeError")(
   "WrongFrameSizeError",
   { frame: Schema.Int, bytes: Schema.Int, expected: Schema.Int },
@@ -90,6 +121,11 @@ export class WrongFrameSizeError extends Schema.TaggedError<WrongFrameSizeError>
   }
 }
 
+/**
+ * The frame stream ended early, or ran past the composition's length.
+ *
+ * @category errors
+ */
 export class WrongFrameCountError extends Schema.TaggedError<WrongFrameCountError>("corte/Movie/WrongFrameCountError")(
   "WrongFrameCountError",
   { received: Schema.Int, expected: Schema.Int },
@@ -101,6 +137,12 @@ export class WrongFrameCountError extends Schema.TaggedError<WrongFrameCountErro
   }
 }
 
+/**
+ * The movie couldn't be written: its format, its size, FFmpeg, or the frames it was given. `reason`
+ * says which.
+ *
+ * @category errors
+ */
 export class EncoderError extends Schema.TaggedError<EncoderError>("corte/Movie/EncoderError")("EncoderError", {
   reason: Schema.Union([
     UnsupportedFormatError,
@@ -174,6 +216,12 @@ const videoArgs = (format: Format): ReadonlyArray<string> => {
   }
 }
 
+/**
+ * What `Movie.write` writes a movie from: its format, the path, the RGBA frames in order, its audio
+ * and its title.
+ *
+ * @category rendering
+ */
 export interface WriteOptions<E> {
   readonly video: Spec
   readonly output: string
@@ -183,7 +231,12 @@ export interface WriteOptions<E> {
   readonly audioWindow?: Audio.Window | undefined
 }
 
-/** Fails with the frame stream's own error when it stops early, and with an `EncoderError` when FFmpeg does. */
+/**
+ * Fails with the frame stream's own error when it stops early, and with an `EncoderError` when
+ * FFmpeg does.
+ *
+ * @category rendering
+ */
 export const write = Effect.fn("Movie.write")(function* <E>({
   video,
   output,
@@ -322,7 +375,11 @@ export const write = Effect.fn("Movie.write")(function* <E>({
 
 type Written = ReturnType<typeof write<never>>
 
-/** Encodes an RGBA frame stream, with its audio, through FFmpeg. */
+/**
+ * Encodes an RGBA frame stream, with its audio, through FFmpeg.
+ *
+ * @category services
+ */
 export class Encoder extends Context.Service<
   Encoder,
   { readonly write: <E>(options: WriteOptions<E>) => Effect.Effect<Effect.Success<Written>, E | Effect.Error<Written>> }
@@ -340,7 +397,11 @@ export class Encoder extends Context.Service<
   )
 }
 
-/** A stretch of frames: `durationInFrames` of them from `startFrame`. */
+/**
+ * A stretch of frames: `durationInFrames` of them from `startFrame`.
+ *
+ * @category rendering
+ */
 export interface Span {
   readonly startFrame: number
   readonly durationInFrames: number
@@ -350,6 +411,8 @@ export interface Span {
  * The frames a render or a soundtrack covers, in the composition's own: a scene's, a span of the
  * composition's or of that scene's, or all of them (`undefined`). A span that runs outside fails
  * with the frame that's out of range.
+ *
+ * @category rendering
  */
 export const select = Effect.fnUntraced(function* <E>(
   prepared: Composition.Prepared<E>,
@@ -385,6 +448,8 @@ export const select = Effect.fnUntraced(function* <E>(
  * the picture again, with `soundtrack`, a WAV such as `soundtrack` writes, laid under them. It's how
  * `corte render --processes` puts together what its processes render. MP4, MOV and WebM; a GIF's
  * palette comes from all of its frames, so it renders in one piece.
+ *
+ * @category rendering
  */
 export const join = Effect.fn("Movie.join")(function* ({
   parts,
@@ -476,7 +541,12 @@ export const join = Effect.fn("Movie.join")(function* ({
   )
 })
 
-/** The composition's mixed soundtrack as a 48 kHz WAV, as its movie would carry it; nothing when it has no audio. */
+/**
+ * The composition's mixed soundtrack as a 48 kHz WAV, as its movie would carry it; nothing when it
+ * has no audio.
+ *
+ * @category rendering
+ */
 export const soundtrack = Effect.fn("Movie.soundtrack")(function* <E>({
   prepared,
   output,
@@ -542,15 +612,31 @@ export const soundtrack = Effect.fn("Movie.soundtrack")(function* <E>({
 
 // Rendering: a prepared composition, through the Rasterizer and the Encoder, to a movie.
 
-/** How many frames are built and rasterized at once. Frames still reach the encoder in order. */
+/**
+ * How many frames are built and rasterized at once. Frames still reach the encoder in order.
+ *
+ * @category rendering
+ */
 export const Concurrency = Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 64 }))
 const decodeConcurrency = Schema.decodeUnknownEffect(Concurrency)
 
-/** One frame in flight per core, up to 16. */
+/**
+ * One frame in flight per core, up to 16.
+ *
+ * @category rendering
+ */
 export const defaultConcurrency = Effect.sync(() =>
   Math.max(1, Math.min(16, globalThis.navigator?.hardwareConcurrency ?? 4)),
 )
 
+/**
+ * Renders a prepared composition to a movie, in the format `output`'s extension asks for: each
+ * frame built and rasterized, `concurrency` at once and in order, through the `Rasterizer` to the
+ * `Encoder`, with its mixed sound. `scene` and `span` render part of it. Returns how long each
+ * stage took.
+ *
+ * @category rendering
+ */
 export const render = Effect.fn("Movie.render")(function* <E>({
   prepared,
   output,
@@ -617,7 +703,11 @@ export const render = Effect.fn("Movie.render")(function* <E>({
 
 // Listening: the mix measured as platforms and ears take it.
 
-/** A voice line, as the finished mix lets it be heard. */
+/**
+ * A voice line, as the finished mix lets it be heard.
+ *
+ * @category listening
+ */
 export interface Heard {
   /** Where it plays, in the frames of what was listened to. */
   readonly startFrame: number
@@ -636,7 +726,11 @@ export interface Heard {
   readonly understood?: number
 }
 
-/** A composition's sound, measured: the whole mix, every voice line, and what's likely wrong. */
+/**
+ * A composition's sound, measured: the whole mix, every voice line, and what's likely wrong.
+ *
+ * @category listening
+ */
 export interface Listening {
   /** Integrated loudness of the mix, in LUFS, as platforms measure it before they turn videos up or down. */
   readonly loudness: number
@@ -646,9 +740,17 @@ export interface Listening {
   readonly warnings: ReadonlyArray<Clips.Problem>
 }
 
-/** Under this many dB over what plays under it, a line is hard to make out. */
+/**
+ * Under this many dB over what plays under it, a line is hard to make out.
+ *
+ * @category listening
+ */
 export const clearMargin = 6
-/** Platforms play videos at about this loudness, in LUFS. */
+/**
+ * Platforms play videos at about this loudness, in LUFS.
+ *
+ * @category listening
+ */
 export const platformLoudness = -14
 
 const decodeAudioClip = Schema.decodeUnknownEffect(Clips.Clip)
@@ -662,6 +764,8 @@ const sampleRate = 48_000
  * finished mix, and `understood` says how much of its script or caption came through. The
  * warnings say which lines are buried or misheard, and when the mix is far from what platforms
  * play at.
+ *
+ * @category listening
  */
 export const listen = Effect.fn("Movie.listen")(function* <E>({
   prepared,

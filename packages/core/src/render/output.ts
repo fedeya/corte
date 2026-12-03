@@ -2,6 +2,12 @@ import * as Effect from "effect/Effect"
 import * as FileSystem from "effect/FileSystem"
 import * as Path from "effect/Path"
 
+/**
+ * Writes `output` whole or not at all: `write` writes to a temporary path beside it, moved into
+ * place once it succeeds, so a failed or interrupted write leaves nothing half-written.
+ *
+ * @category files
+ */
 export const publish = Effect.fn("Output.publish")(function* <A, E, R>(
   output: string,
   write: (temporary: string) => Effect.Effect<A, E, R>,
