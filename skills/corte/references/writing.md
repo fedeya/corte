@@ -118,8 +118,9 @@ scaled from 24 fps to 30; the last two are working rules of thumb to adjust by e
 | The hold before a reveal | 10 to 20 frames of stillness, sound dropped out |
 | A reaction after the punchline | 15 to 30 frames, held, before the next beat |
 
-In corte the hit is a cue: draw the impact at `Video.cue(now, "slam").start` and put its sound two
-frames later with `Sound.clip(Sound.impact, { at: "slam", offset: 2 })`.
+In corte the hit is a mark: the shot's script takes it, `const slam = yield* Film.now`, plays its
+sound two frames later, `Sound.play(Sound.impact, { offset: frames(2) })`, and returns it for the
+picture to draw the impact from, `since(now, slam)`.
 
 ## Words and time
 
@@ -139,7 +140,7 @@ Write in the language the film is in, from the start: a translated joke loses it
 wordplay, and each language has its own register (a Rioplatense "che" isn't a Madrid "tío").
 corte's Supertonic voices speak Spanish and 30 other languages; Kokoro and Kitten speak only
 English. Spell out numbers, symbols and acronyms the way the voice should say them, and give the
-subtitle the written form: `Speech.say("veinticuatro mil candidatas", { caption: "24.082 candidatas" })`.
+subtitle the written form: `Narrator.say("veinticuatro mil candidatas", { caption: "24.082 candidatas" })`.
 
 **On-screen text** (motion graphics, not subtitles):
 
@@ -155,8 +156,8 @@ subtitle the written form: `Speech.say("veinticuatro mil candidatas", { caption:
   percent of a 16:9 frame or 90 percent of a 9:16 one. `Captions.box` wraps at 80 percent; for
   narrower lines draw captions with your own component and `maxWidth`.
 - At most 17 to 20 characters a second; at least 5/6 of a second (25 frames) on screen, at most 7.
-- In on the first frame of the voice, out about half a second after it ends (`lingerFrames:
-  12` to `15` in corte), never into the next line, and changed on cuts.
+- In on the first frame of the voice, out about half a second after it ends (`linger:
+  "0.4 seconds"` to `"0.5 seconds"` in corte), never into the next line, and changed on cuts.
 
 ## Muted or sound on
 
@@ -172,7 +173,7 @@ music above 120 BPM raises view-through there.
 - For a feed that autoplays muted (X, LinkedIn, Instagram, Facebook), burn subtitles in. For
   YouTube, export them as a file (`corte captions`). Decide in the brief.
 - A conversational narrator who says "you" teaches better than a formal one, and narration in
-  sync with what it names beats narration that runs ahead or behind (Mayer). Cues make the sync
+  sync with what it names beats narration that runs ahead or behind (Mayer). Marks make the sync
   exact.
 
 ## Pace
@@ -254,6 +255,6 @@ then the script as a table, one row per shot:
 | 2 | cube | 0:12–0:24 (6 bars) | A magenta-and-black checkerboard cube sits in the grass. The cow sniffs it. | NARRATOR: "But this morning, somebody forgot to load a texture." | — | A low hum from the cube; the first kick on the downbeat of bar 9 |
 ```
 
-Every row is a shot in `timeline.ts`, every voice line a `Speech.say` with an `id` in
-`script.ts`, every sound a clip. Keep the table and the code in step: the table is how the user
+Every row is a shot in `timeline.ts`, every voice line a `say` in that shot's script in
+`script.ts`, every sound a `Sound.play`. Keep the table and the code in step: the table is how the user
 reads the film, and the code is how it's made.

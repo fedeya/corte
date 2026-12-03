@@ -1,6 +1,6 @@
 ---
 name: corte
-description: Makes finished videos with corte, the TypeScript-to-MP4 library, from a one-line idea to a reviewed MP4. Use whenever the user wants a video, film, animation, motion graphic, sketch or skit, explainer, trailer, teaser, launch or product video, ad, music video, trip, data story, short, reel or story made with corte, or asks to write, storyboard, animate, voice, score, edit, review or render one, even if they don't name corte. Learns the person's taste, runs a writers' room that pitches and judges ideas on the rules of that kind of video, picks a look from style frames, writes a timed script and a score, builds every shot, checks it from its frames and a rhythm report, and delivers for each platform. Also use for any work on a corte composition (Video.view, Sequence.make, corte preview or corte render).
+description: Makes finished videos with corte, the TypeScript-to-MP4 library, from a one-line idea to a reviewed MP4. Use whenever the user wants a video, film, animation, motion graphic, sketch or skit, explainer, trailer, teaser, launch or product video, ad, music video, trip, data story, short, reel or story made with corte, or asks to write, storyboard, animate, voice, score, edit, review or render one, even if they don't name corte. Learns the person's taste, runs a writers' room that pitches and judges ideas on the rules of that kind of video, picks a look from style frames, writes a timed script and a score, builds every shot, checks it from its frames and a rhythm report, and delivers for each platform. Also use for any work on a corte composition (Video.view, Film.composition, corte preview or corte render).
 license: MIT
 compatibility: Requires Bun, FFmpeg and the corte package. 3D (Space) draws on macOS with Apple silicon. Spoken lines need `corte install speech`.
 metadata:
@@ -16,17 +16,19 @@ story gets the most care, and nothing gets built until it holds up.
 
 ## What corte is
 
-- A video is a composition: a spec (size, fps, length), assets (fonts, images, clips, sources of
-  pixels such as 3D worlds), and a function from a frame number to a picture, drawn with Effect UI
-  views (`h.group`, `h.rect`, `h.label`, …). A film is `Sequence.make`: named shots back to back,
-  each drawn from its own frame 0.
-- **Every frame is a pure function of its number.** Frames render in any order, many at once.
+- A film is `Film.composition`: its size and frame rate, its assets (fonts, images, clips, sound
+  files, sources of pixels such as 3D worlds), and its **timeline**, an Effect in film time where
+  `yield*` is "then" and `Effect.sleep` a pause. The timeline puts shots on screen,
+  `Film.shot(View, program)`, plays sounds and says lines; each shot lasts as long as its program
+  and is drawn by an Effect UI view (`h.group`, `h.rect`, `h.label`, …) from its own frame 0.
+- **Every frame is a pure function of its moment.** Frames render in any order, many at once.
   Never read a clock, `Math.random()` or anything a previous frame left behind: use
-  `Animation.random(seed, ...keys)` and `Animation.noise(t, seed)`, and compute events from frame
-  numbers (`const age = frame - hit`).
-- Voices (`Speech.say`, said on this machine), sound effects (`Sound.*`, synthesized) and music
-  are clips placed by frame or by cue. A clip with an `id` is a cue, and a shot reads
-  `at.cue(id)`, so the picture keeps time with the voice instead of with counted frames.
+  `Animation.random(seed, ...keys)` and `Animation.noise(t, seed)`. An event is a **mark**, the
+  moment the timeline reached it, `Film.now`, which a shot's program returns as its view's props,
+  and the view counts from it.
+- Voices (`Narrator.say`, roles said on this machine), sound effects (`Sound.*`, synthesized), sound
+  files and music play where the timeline is. A line lasts as long as its take and what follows
+  waits for it, so the picture keeps time with the voice instead of with counted frames.
 - **You can see your work and you can't hear it.** `corte frame` renders one frame to PNG and
   `corte strip` lays chosen frames on one sheet: read the PNGs. For sound, read `corte timeline`
   and loudness numbers, and ask the user to listen.
@@ -42,16 +44,20 @@ repository.
   (`references/tools.md`). One key per face, and two keys can't name the same face. Text `y` is
   the baseline, not the top.
 - Models come in as OBJ, glTF or GLB, with base-color textures embedded as PNG or JPEG; Draco,
-  KTX2, WebP textures and morph targets don't load. Sound files whose length matters (voices,
-  captioned lines) are WAV or FLAC.
-- A clip on a shot is cut off at the shot's end. A whoosh across a cut, a J or L cut, a tail that
-  rings into the next shot: put them in the sequence's own `audio.clips`, at frames of the film.
-- A transition overlaps two shots and makes the film shorter by its length. Add it to the
-  outgoing shot's length (the template's `lengthOf` does) to keep cuts on the grid.
-- `Sequence.make` wants `scenes` as a non-empty tuple: `[first, ...rest.map(shot)]`.
-- `Speech.say` needs a model on the machine (`bunx corte install speech kokoro`) and its runtime
-  in the project (`bun add onnxruntime-node phonemizer`). A sequence that uses cues says every line
-  before it draws its first frame, so the first `strip` is slow; later ones read the cache.
+  KTX2, WebP textures and morph targets don't load. Sound files are anything FFmpeg reads,
+  declared in `assets.sounds` with `Assets.sound`.
+- A sound isn't cut at its shot's end: a whoosh across a cut, a J or L cut, a tail that rings into
+  the next shot only need the moment they start (`Sound.play(whoosh, { sync: "peak" })` at the
+  start of the next shot peaks on the cut).
+- A transition, `enter: { kind, over }`, is centred on its cut, half over each shot, and the film
+  keeps its length: cuts stay on the grid.
+- A film finds each view, sound and voice by its name: make each once, as a value.
+- Voices cast with `Speech.model` need the model on the machine (`bunx corte install speech kokoro`)
+  and its runtime in the project (`bun add onnxruntime-node phonemizer`). A film says every line
+  when it's laid out, before its first frame, so the first `strip` is slow; later ones read the
+  cache.
+- A shot's view gets what its program returns as props, encoded with its Schema: return moments
+  and small data, not big arrays a frame could compute.
 - `corte preview` never exits: start it in the background and give the user its URL.
 - Every command takes `--json` and then answers with one object on stdout: `ok` and what it made,
   or `ok: false`, a `code`, and `next` (a command that fixes it) or `ask` (a question for the user,
@@ -238,11 +244,11 @@ sounds. Spend boldness in one place, or everywhere and escalating, but never now
 | `references/motion.md` | Animation principles in corte code, durations in frames, staging, transitions |
 | `references/sound.md` | The sound plan, the world's own sounds, voices and casting, effects, the mix, loudness |
 | `references/score.md` | Writing the music: motif, spotting, tempo map, form, synthesis recipes, mixing |
-| `references/corte-api.md` | The API: views, sequences, cues, geometry and style, audio, 3D, the CLI, errors |
+| `references/corte-api.md` | The API: views, films from a timeline, geometry and style, sound and voices, marks, 3D, the CLI, errors |
 | `references/project.md` | How a film's files are laid out, the beat grid, voice-led timing, rendering long films |
 | `references/tools.md` | Blender, image generation, asset libraries, transcription, FFmpeg recipes |
 | `references/review.md` | What to look for in sheets, the rhythm report, the taste pass, the reviewer's prompt, the file |
 | `references/notes.md` | After the person watches: reactions, diagnosis, the order of passes, vague notes translated |
-| `templates/film/` | A four-shot scaffold: tempo map, Ctx, cues, a motif-first score, animatic and render scripts |
+| `templates/film/` | A four-shot film from its timeline: tempo map, scripts that return marks, a motif-first score, animatic and render scripts |
 | `scripts/rhythm.py` | A rendered film's rhythm: motion, cuts, loudness, beats and intensity over time, and flags |
 | `scripts/loudness.sh` | Measures a film's loudness, and normalizes it to −14 LUFS without touching the picture |

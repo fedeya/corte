@@ -35,7 +35,7 @@ turns with the story, hits you feel, voices with character.
 As a look comes from the subject (`design.md`), so does a sound. Before choosing any stock effect,
 list five sounds only this world makes, and build them: a projector's clatter at eighteen frames a
 second, the 2,525 Hz beep that keyed a radio from the Moon, a record's crackle, a cowbell on the
-pampa, a moo through formants. Most are a few lines of `Sound.custom` (`corte-api.md`):
+pampa, a moo through formants. Most are a few lines of `Sound.synth` (`corte-api.md`):
 
 - **A bed**: filtered noise for wind, rain, a room, a crowd; `noise() * gain`, smoothed.
 - **A tone**: a sine or a few, for beeps, hums, test signals, a theremin glide.
@@ -74,29 +74,33 @@ never the film's signature.
 | `kitten-nano` | Small English parts and characters: `Bella`, `Luna`, `Rosie`, `Kiki`, `Jasper`, `Bruno`, `Hugo`, `Leo` |
 
 - **Cast** like a director: one narrator for the whole film; every character a voice of their own
-  that you'd tell apart with your eyes closed; a filter for where they are (`Audio.radio` for a
-  speaker, `Audio.telephone`, `Audio.megaphone`, `Audio.hall`). Starting points:
+  that you'd tell apart with your eyes closed; a filter for where they are (`Mix.radio` for a
+  speaker, `Mix.telephone`, `Mix.megaphone`, `Mix.hall`). Each is a `Speech.Voice` class, cast
+  once in `Film.ts`. Starting points:
 
   | Want | Try |
   |---|---|
   | A deadpan documentary narrator, British | `kokoro` `bm_george` at 0.9 to 0.95 (Turbina's) or `bm_lewis` |
   | A warm, plain narrator, American | `kokoro` `af_heart`, `am_michael` |
   | A bright or young character | `kitten-nano` `Kiki`, `Bella`, `Jasper` |
-  | An announcer, an arcade, a robot | `kitten-nano` through `Audio.megaphone` |
+  | An announcer, an arcade, a robot | `kitten-nano` through `Mix.megaphone` |
   | Spanish, French, German, Portuguese, Japanese… | `supertonic-3` with `language`, `F1`–`F5` or `M1`–`M5` |
 
 - **Audition**: you can't hear the voices, the user can. Before the script gate, say one line of
-  the script with two or three candidate voices (a scratch composition with one clip each, then
-  `bun soundtrack.ts out/audition.wav`) and let the user pick.
+  the script with two or three candidate voices (a scratch film whose timeline says it once in
+  each, then `bun soundtrack.ts out/audition.wav`) and let the user pick.
 - `speed` from 0.9 to 1.1. Past that, cut words instead.
 - Spell numbers and acronyms as they're said, and give the caption the written form.
-- Lines chain with `id`, `after` and `gap`: a gap of 4 to 8 frames between lines of one speaker,
-  8 to 15 between speakers, 15 or more before a punchline lands.
-- The user's own recording: a `{ kind: "file" }` clip with `role: "voice"` and its `caption`. To
-  cue the picture to its words, transcribe it with word timestamps (`tools.md`) and declare the
-  words as cues on the shot (`cues: { reveal: 42 }`).
+- Lines follow each other, since `say` waits until a line is said: pause between them with
+  `Effect.sleep`, 4 to 8 frames between lines of one speaker, 8 to 15 between speakers, 15 or more
+  before a punchline lands.
+- The user's own recording: `Assets.sound("Take", file, { role: "dialogue" })`, declared in
+  `assets.sounds` and played with `Sound.play`. It isn't captioned: put its words on screen
+  yourself, or cast a voice with it (`tools.md`). To key the picture to its words, transcribe it
+  with word timestamps (`tools.md`) and return each word's moment as a mark,
+  `Moment.add(start, Duration.seconds(word.start))`.
 - Supertonic's license asks you to say the voice is machine-generated (in the credits) and to
-  impersonate no one. A cloud voice can replace the local ones behind `Speech.Synthesizer`.
+  impersonate no one. A cloud voice casts a voice as a model does: `Narrator.toLayer({ speak })`.
 
 ## Effects
 
@@ -107,12 +111,12 @@ never the film's signature.
 - Layer for the big moments (an impact with a low boom and a click on top); keep whooshes
   restrained: a whoosh on every move is noise.
 - A bed under each place (room tone, wind, a crowd, a projector) makes a picture a place. Build
-  one with `Sound.custom` and a little seeded noise.
+  one with `Sound.synth` and a little seeded noise, played with `Sound.loop` under its shots.
 - corte's effects: `whoosh`, `impact`, `click`, `clack`, `snip`, `shing`, `zap`, `powerDown`, `chop`,
-  `kaching`, `chime`, `sweep`, `riser`, `pop`, and `Sound.custom(seconds, (age, noise) => sample)`
+  `kaching`, `chime`, `sweep`, `riser`, `pop`, and `Sound.synth(name, { length, render: (age, noise) => sample })`
   for anything else. Every one is synthesized: nothing to license, same on every render.
 - For effects corte can't synthesize well (a real door, a crowd laughing, rain), use a CC0 file
-  (`tools.md`) and credit it.
+  (`tools.md`), declared with `Assets.sound`, and credit it.
 
 ## Silence
 
@@ -122,9 +126,10 @@ end card's sting, let the last chord ring out rather than cutting it.
 
 ## The mix
 
-- **Speech at least 10 LU above music**, and 15 above ambience. `duckMusic: true` dips every
-  `music` clip under every `voice` clip with a compressor (about 10 dB under a normal voice), but
-  start from a music `gain` of 0.3 to 0.5 under narration and 0.6 to 0.9 where nothing is said.
+- **Speech at least 10 LU above music**, and 15 above ambience. A film's mix dips every `music`
+  and `ambience` sound under every line with a compressor (about 10 dB under a normal voice), but
+  start from a music `gain` of 0.3 to 0.5 under narration and 0.6 to 0.9 where nothing is said,
+  and bring a role down around a line with `Mix.fade(role, { to, over })`.
 - Effects sit under the voice too; an impact louder than the line it lands on hides the line.
 - corte's mix ends in a limiter at about −1 dBFS, so nothing clips, but a mix pushed into the
   limiter sounds squashed: raise the quiet parts rather than everything.
@@ -152,8 +157,8 @@ The delivered audio is AAC-LC stereo at 48 kHz, which is what corte writes.
 
 ## Checking what you can't hear
 
-- `bunx corte timeline Film.ts` gives every clip's frames, every cue, and warnings about voices that
-  overlap or are cut off.
+- `bunx corte timeline Film.ts` gives every sound's and line's frames, and warnings about a voice
+  over its own last line, or a sound before or past the film.
 - Measure the mix second by second and as a whole (`review.md`, Verifying audio).
 - Check voice against music by measuring them apart: write the soundtrack once with the music's
   gain at 0 and once with every voice's gain at 0 (`bun soundtrack.ts out/voice.wav`), measure

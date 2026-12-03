@@ -3,45 +3,47 @@
 What you need to write a film with corte, with the shapes that the Schemas check. For an exact
 signature, read the module's types in `node_modules/corte/dist/<Module>.d.ts` (in the corte
 repository, `packages/core/src`). Import every module from `"corte"`:
-`import { Animation, Audio, Captions, Composition, Movie, Pixels, Scene, Sequence, Sound, Space, Speech, Video, VideoUI } from "corte"`.
+`import { Animation, Assets, Captions, Composition, Cut, Film, Mix, Moment, Movie, Pixels, Scene, Sound, Space, Speech, Tempo, Video, VideoUI } from "corte"`.
 
 ## Contents
 
-- The model: frames are functions
-- A view and a composition
-- Sequences: shots, transitions, cues
+- The model: a timeline, then frames that are functions
+- A view
+- A film from its timeline
 - The vocabulary on `h`
 - Style fields that trip people up
 - Text and layout
 - Animation helpers
-- Audio, voices, sound effects, captions
+- Sounds, voices, captions
 - Pixels and 3D
+- The moment and marks
 - Frames of the film inside the film
 - The CLI
 - Errors you will meet
 
-## The model: frames are functions
+## The model: a timeline, then frames that are functions
 
-A composition is a spec (`width`, `height`, `fps`, `durationInFrames`), its assets, and a function
-from a frame number to a picture. Frames are drawn in any order, several at once, on many cores.
-So:
+A film is its timeline and its views. The timeline is an Effect in **film time**, laid out once
+before any frame is drawn: it puts shots on screen, plays sounds and says lines, and what each shot
+returns is what its view is drawn with. Then every frame is a function of where it falls: the shot
+on screen there, drawn at that moment. Frames are drawn in any order, several at once, on many
+cores. So:
 
 - A frame never reads a clock, `Math.random()`, a counter or anything that a previous frame left.
   Randomness is `Animation.random(seed, ...keys)` and `Animation.noise(t, seed)`.
-- A frame computes what it needs from its number. To "remember" an event, compute it from its
-  frame: `const age = frame - hit` and animate from `age`.
+- A frame computes what it needs from its moment. To "remember" an event, the timeline returns the
+  moment it happened, a **mark**, and the view counts from it: frames since a hit, how far through
+  a line.
 - Seeking is free: `corte frame --at 900` costs what frame 0 costs. Use it to check your work.
 - Values that animation pushes past their range are fine: opacities are clamped to [0, 1], sizes to
   0 and up, and a scale of 0 or below is allowed (it mirrors).
 
-## A view and a composition
+## A view
 
 ```ts
-import { Animation, Video, VideoUI } from "corte"
+import { Animation, Video } from "corte"
 
-const video = { width: 1920, height: 1080, fps: 30, durationInFrames: 150 }
-
-const Title = Video.view({
+export const Title = Video.view({
   name: "Title",
   reads: { time: Video.Time },
   view: (h) => {
@@ -55,80 +57,104 @@ const Title = Video.view({
     )
   },
 })
-
-export default Composition.entry(
-  VideoUI.composition({
-    video,
-    assets: { fonts: { Body: new URL("./assets/fonts/Inter-SemiBold.otf", import.meta.url) } },
-    component: Title,
-  }),
-)
 ```
 
-- A composition module **exports its film as default, through `Composition.entry(…)`**. The CLI
-  loads films at run time, when their types are gone, so `entry` is where a service the film needs
-  and nobody provides becomes a type error; the CLI runs only an entry. It provides
-  `Composition.Provided`: the file system, paths, processes, `Pixels.Gpu` and `Speech.Synthesizer`.
 - A view reads what every part of the film shares from its owners: `reads: { time: Video.Time }`
-  for the moment, `reads: { fonts: Video.Fonts }` for the font metrics (next sections). Anything
-  else it gets is a prop with a Schema (`Schema.String`, `Captions.Active`, your own structs).
+  for the moment, `reads: { fonts: Video.Fonts }` for the font metrics, `reads: { cut: Cut.Cut }`
+  for the film laid out (later sections). Anything else it gets is a prop with a Schema
+  (`Schema.String`, `Moment.Moment`, your own structs): `props: Schema.Struct({ punch: Moment.Moment })`,
+  then `view: (h, { punch }) => …`.
 - Parts of a view live outside it as view functions, as in Effect UI: named in CapitalCase like
   components, `h` first, and returning the builder, with no `: Video.Content` on them, so a caller
   can chain on it: `const Card = (h: Video.H, title: string) => h.group(…)`, then
   `Card(h, "Brief").opacity(0.8)`. Only a recursive one writes its return type out.
   That is how films grow: one function per part, called from a few views.
-- `VideoUI.composition` draws one component. A film with shots uses `Sequence.make`.
-- `Composition.make({ video, props, assets, prepare })` builds one by hand: `prepare` gets the
-  props `--input` decodes to, JSON through the `props` Schema's JSON form (none: `{}`; a key it
-  doesn't name fails), and returns the frame function from an Effect, after reading files once.
-  Only `Composition.make` takes `props` so far; `Sequence.make` and `VideoUI.composition` take none.
-- A film that needs a service of its own, such as data from an API, requires it in
-  `Composition.make`'s `prepare` and provides it as an Effect does, a Layer that needs another
-  after it: `.pipe(Composition.provide(Stats.layer), Composition.provide(FetchHttpClient.layer))`.
-  The Layers are built once and serve every frame. A `Sequence` shot's `prepare` can't require
-  services of its own.
+- A component is drawn inside another as a child: `Title(h, { key: "title", props: {} })`.
+- One view alone is a composition: `VideoUI.composition({ video, assets, component: Title })`,
+  with a `durationInFrames` in `video`. A film with shots, sounds and voices is `Film.composition`.
 
-## Sequences: shots, transitions, cues
+## A film from its timeline
 
 ```ts
-export default Composition.entry(
-  Sequence.make({
-    format: { width: 1920, height: 1080, fps: 30 },
-    assets,
-    scenes: [
-      { name: "hook", durationInFrames: 90, render: VideoUI.shot(Hook) },
-      {
-        name: "reveal", durationInFrames: 120,
-        transition: { kind: "iris", durationInFrames: 14 },
-        cues: { slam: 40 },
-        clips: [Sound.clip(Sound.impact, { at: "slam" }), Speech.say("There it is.", { id: "line", after: "slam", gap: 6 })],
-        render: VideoUI.shot(Reveal),
-      },
-    ],
-    audio: { duckMusic: true, clips: [music] },
-    captions: { draw: Captions.box({ fontSize: 46 }) },
-  }),
+import { Captions, Composition, Film, Moment, Sound, Speech, Tempo } from "corte"
+import { Effect } from "effect"
+
+class Narrator extends Speech.Voice<Narrator>()("film/Narrator", { speaker: "NARRATOR" }) {}
+
+const timeline = () =>
+  Effect.gen(function* () {
+    yield* Sound.play(score, { gain: 0.5 })                     // from the film's start, under every shot
+    yield* Film.shot(
+      Hook,
+      Effect.gen(function* () {
+        const punch = yield* Film.now                            // a mark: this moment
+        yield* Sound.play(Sound.impact, { offset: "66 millis" }) // two frames after it
+        yield* Effect.sleep("0.3 seconds")
+        yield* Narrator.say("This is the hook.")                 // waits until it's said
+        yield* Tempo.next("bar")                                 // then holds to the next bar line
+        return { punch }                                         // Hook's props
+      }),
+    )
+    yield* Film.shot(Reveal, reveal, { enter: { kind: "iris", over: "0.5 seconds" } })
+  })
+
+export default Film.composition({
+  video: { width: 1920, height: 1080, fps: 30 },
+  assets: { fonts: { Body: new URL("./assets/fonts/Body.ttf", import.meta.url) } },
+  timeline,
+  captions: { linger: "0.4 seconds", draw: Captions.box({ fontSize: 46 }) },
+}).pipe(
+  Composition.provide([Tempo.layer({ bpm: 120 }), Narrator.toLayer(Speech.model("kokoro", { voice: "bm_george" }))]),
+  Composition.entry,
 )
 ```
 
-- A shot draws from **its own frame 0**, so shots reorder and trim without touching their
-  animation. `VideoUI.shot(View)` draws a view under the shot's moment and the composition's
-  fonts; one that takes props gets them from `VideoUI.shot(View, (frame, at) => props)`, where
-  `at.global` is the frame in the whole film, `at.scene` the shot's span and `at.video` the format.
-- Shot names are unique. `corte render --scene <name>`, `strip --scene` and `frame --scene` take
-  them, with frames local to the shot.
-- `scenes` must be a non-empty tuple: `[first, ...rest]` when you map an array into it.
-- `transition` overlaps the shot with the end of the previous one, and the film gets that many
-  frames **shorter**. Kinds: `fade`, `wipe`, `slide`, `iris`, `slice`, `zoom`. A film on a beat
-  grid adds the next shot's transition to each shot's length, so cuts still land on the grid.
-- **Cues** are moments by name. A shot declares its own (`cues: { slam: 40 }`, in its frames),
-  and every clip with an `id` is a cue from where it starts to where it stops, at the length it
-  was actually said. Clips start `at` a cue (`offset` frames after its start) or `after` one (`gap`
-  frames after its end, which may be negative). A shot reads `at.cue("line").start` and `.end` in
-  its own frames. Change a line and everything cued to it moves. A name nobody declares fails the
-  frame and lists the names there are.
-- A shot that must read files once uses `prepare: () => Effect<render function>` instead of
-  `render`.
+- A composition module **exports its film as default, through `Composition.entry`**. The CLI loads
+  films at run time, when their types are gone, so `entry` is where something the film needs and
+  nobody provides becomes a type error, naming it; the CLI runs only an entry. The command provides
+  `Composition.Provided`: the file system, paths, processes, `Pixels.Gpu` and `Speech.Synthesizer`.
+- **The timeline is an ordinary Effect in film time.** `yield*` is "then", `Effect.sleep("0.5 seconds")`
+  a pause, `Film.now` the moment it's at, `Film.until(moment)` waits for one, and a `Schedule` is a
+  rhythm. Lengths are `Duration` inputs: `"0.8 seconds"`, `"66 millis"`, `Duration.seconds(n / fps)`
+  for `n` frames (the template's `frames(n)`). Nothing in it waits on a file or the network: that
+  fails with `WaitsOutsideError`. Read such things in a Layer the film provides.
+- **A shot is a view on screen while its program runs:** `Film.shot(View, program, options)`. It
+  starts where the timeline is and ends when its program returns, so shots follow each other and
+  nothing is counted by hand: a shot that says a line lasts as long as its take. What the program
+  returns is the view's props, checked by its Schema: return the marks the picture keys to.
+  `Film.shot` returns it too, so a later shot can use an earlier one's moment.
+- **The film lasts as long as its picture:** its `video` has no `durationInFrames`. A stretch with
+  nothing on screen, two shots at once or a shot that lasts no time fails with a `LayoutError`
+  that says which.
+- **A shot's name is its view's name**, or its `key` for two shots of one view:
+  `Film.shot(Card, program, { key: "card-2" })`. `corte render --scene Hook`, `strip --scene` and
+  `frame --scene` take them, with frames from the shot's start.
+- **`enter: { kind, over }` blends a shot over the one before it** for `over`, half on each side
+  of the cut, so neither gets shorter. Kinds: `fade`, `wipe`, `slide`, `iris`, `slice`, `zoom`.
+  Without it the shot cuts in, as most should: a transition is a choice that has to mean something.
+- **Parts of the timeline run side by side** as Effects do. `Effect.forkScoped` in a shot runs
+  beside its program and stops with the shot:
+  `yield* Effect.forkScoped(Effect.forever(Effect.andThen(Sound.play(kick), Tempo.next("beat"))))`.
+  `Effect.race` and `Effect.timeout` cut a program short; a shot whose view takes props then fails.
+- **The tempo is a service:** `Tempo.layer({ bpm, beatsPerBar })` provides the film's (4 to a bar
+  by default), and `Tempo.set({ bpm })` changes it from now, with a bar starting there.
+  `Tempo.bars(n)` and `Tempo.beats(n)` are how long `n` last at the tempo now, `Tempo.next("bar")`
+  waits for the next line, and `Tempo.every("beat")` is a `Schedule`:
+  `Effect.repeat(Sound.play(kick), { schedule: Tempo.every("beat"), times: 7 })`. A view reads the
+  beat from the cut (below). To hold a shot for its bars:
+  `const start = yield* Film.now`, its script, then `yield* Film.until(Moment.add(start, yield* Tempo.bars(4)))`.
+  A script longer than its bars pushes every cut after it off the grid: `corte timeline` shows it.
+- What the timeline needs, `Tempo`, the voices, a service of your own such as data from an API, is
+  in the film's type: `Composition.provide` gives it as `Effect.provide` does, a Layer or a tuple
+  of them, and a Layer that needs another comes after it:
+  `.pipe(Composition.provide(Stats.layer), Composition.provide(FetchHttpClient.layer), Composition.entry)`.
+  The Layers are built once and serve the whole film.
+- `Film.composition({ props: Schema, … })` takes props from `--input` as JSON, decoded with the
+  Schema's JSON form, and gives them to `timeline(props)`. Without `props` it takes none.
+- `Film.shot(Stage, program, { shares: Key })` gives what the program returns to every component
+  inside the view, under an Effect UI key made with `Component.sharedKey`, instead of props.
+- `Composition.make({ video, props, assets, prepare })` builds a composition by hand, from a frame
+  function `prepare` returns. Few films need it.
 
 ## The vocabulary on `h`
 
@@ -214,44 +240,64 @@ Easings: `linear`, `easeIn`, `easeOut`, `easeInOut`, `backIn`, `backOut`, `elast
 `(t) => number`. A spring with low damping (8 to 12) overshoots; 20 to 30 settles cleanly. Springs
 are in physical units, so they feel the same at any fps. `keyframes` (not `Unsafe`) is the Effect
 version that fails with a `SchemaError` when frames don't move forward.
-
-## Audio, voices, sound effects, captions
+## Sounds, voices, captions
 
 ```ts
-audio: {
-  duckMusic: true,                       // music dips under every voice clip
-  clips: [
-    { source: { kind: "file", path: new URL("./assets/music.wav", import.meta.url) }, role: "music", gain: 0.5 },
-    { source: { kind: "file", path: voUrl }, role: "voice", startFrame: 10, caption: "We just need a title card." },
-  ],
-}
+const track = yield* Sound.play(Track, { gain: 0.5 })      // starts now, goes on at once
+yield* Film.until(track.at("drop"))                         // waits for one of its points
+yield* Sound.play(Sound.whoosh({ length: "0.8 seconds" }), { sync: "peak" }) // its peak lands now
+yield* Sound.play(Sound.impact, { offset: "-66 millis", filters: [Mix.lowpass(900)] })
+yield* Sound.loop(rain, { gain: 0.3 })                      // until its shot ends
+const line = yield* Narrator.say("And the payoff.")         // { start, end }: a mark for the picture
 ```
 
-- A clip: `source` (`{ kind: "file", path }` anything FFmpeg reads, or `{ kind: "wav", bytes }`),
-  `startFrame`, `trimStartInFrames`, `durationInFrames`, `gain`, `role: "music" | "voice"`,
-  `caption`, `speaker`, `filters`, `id`, `at`, `after`. Clips on a shot use the shot's frames.
-- **A clip on a shot is cut off at the shot's end.** A whoosh across a cut, a sound that leads
-  the next scene in (a J-cut) or trails the last one out (an L-cut), a reverb tail, a riser into
-  the next shot: put them in the sequence's own `audio.clips`, at frames of the whole film
-  (`startOf("next") - 8` with the template's `timeline.ts`), never on a shot.
-- Audio that takes time to build is an Effect: `audio: Effect.sync(() => ({ clips: [...] }))`. It
-  runs once, when sound or captions are first needed, so `corte frame` never waits for it.
-- **Sound effects**, synthesized, nothing to license: `Sound.impact`, `click`, `clack`, `snip`,
-  `shing`, `zap`, `powerDown`, `chop`, `kaching`, `pop`, and `Sound.whoosh({ length })`,
-  `chime({ notes })`, `sweep({ from, to, length })`, `riser({ length })`, with lengths as
-  `"0.8 seconds"`. Each is a sound; `Sound.clip(sound, { startFrame | at + offset | after + gap, gain })`
-  places one in a sequence, and `Sound.custom(seconds, (age, noise) => sample, options)` makes a clip
-  of your own.
-- **Filters** on any clip: `{ kind: "highpass" | "lowpass", frequency }`, `{ kind: "drive", amount }`,
-  `{ kind: "echo", delay, decay }`, and the chains `Audio.megaphone`, `Audio.radio`,
-  `Audio.telephone`, `Audio.hall`.
-- **Voices**: `Speech.say(text, { model, voice, language, speed, gain, caption, speaker, filters, id, startFrame | after + gap | at + offset })`.
-  Each take is said on this machine the first time audio is needed, cached by its text and
-  settings, trimmed, and captioned with its words unless `caption` says otherwise (`false` for none).
+- **`Sound.play(sound, { sync, offset, trimStart, gain, filters })`** starts a sound where the
+  timeline is and goes on at once; it returns `{ start, end, at(point), stop }`. `sync` is the
+  point that plays now: its `start` by default, its `end`, or one it names (`Sound.whoosh`'s
+  `"peak"`), so a whoosh played at the start of a shot with `sync: "peak"` peaks on the cut.
+  `offset` moves it later, or earlier when negative. `trimStart` plays it from partway in, a song
+  from its chorus. **A sound isn't cut at its shot's end**: a whoosh across a cut, a sound that
+  leads the next shot in (a J-cut) or trails one out (an L-cut), a reverb tail, a riser into the
+  next shot need nothing but the moment they start.
+- **`Sound.loop(sound, { gain, filters })`** repeats until its Scope closes: its shot's, or the
+  film's when it starts outside every shot, as a score's bed does.
+- **corte's sound effects**, synthesized, nothing to license: `Sound.impact`, `click`, `clack`,
+  `snip`, `shing`, `zap`, `powerDown`, `chop`, `kaching`, `pop`, and `Sound.whoosh({ length })`,
+  `chime({ notes })`, `sweep({ from, to, length })`, `riser({ length })`.
+- **Sounds of your own:** `Sound.synth(name, { length, points, render: (age, noise) => sample })`
+  from a sample at each age in seconds; `Sound.fromSamples(name, { sampleRate, channels: [left, right], role, points })`
+  from samples in hand, as a score computed whole; `Sound.make(name, { args }, (args) => …)` for a
+  kind that differs by a value, a tick at each pitch. Points are named moments in it,
+  `points: { hit: "20 millis" }`, which `sync` takes and the type checker checks. **A film finds
+  each sound by its name**, so make each once, as a value, and give each its own name.
+- **Sound files:** `Assets.sound(name, file, { role, points })`, declared in the film's
+  `assets.sounds` and decoded when the assets load: a track, a recording, an effect from a library,
+  anything FFmpeg reads. Make each once, as a value, and declare that one. A recording plays as a
+  sound, not a line: it isn't captioned.
+- **Roles:** `effects` (the default), `music`, `ambience` and `dialogue`. Music and ambience duck
+  under dialogue. `Mix.fade(role, { to, over })` fades a role's gain from now, to bring the effects
+  down under a line: `yield* Mix.fade("effects", { to: 0.4, over: "0.2 seconds" })`.
+- **Filters** on a sound or a line: `Mix.highpass(hertz)`, `Mix.lowpass(hertz)`, `Mix.drive(amount)`,
+  `Mix.echo({ delay, decay })`, and the chains `Mix.megaphone`, `Mix.radio`, `Mix.telephone`,
+  `Mix.hall`: `filters: Mix.radio`.
+- **Voices** are roles, each a class, as an Effect service is:
+  `class Narrator extends Speech.Voice<Narrator>()("film/Narrator", { speaker: "NARRATOR" }) {}`.
+  The film casts each once, in `Composition.provide`:
+  `Narrator.toLayer(Speech.model("kokoro", { voice: "bm_george", speed: 0.95 }))`. A voice that
+  isn't cast stays in the film's type, and `Composition.entry` doesn't compile.
+  `Narrator.say(text, { wait, speed, gain, caption, filters })` waits until the line is said and
+  returns `{ start, end, stop }`; with `wait: false` it goes on at once. Keep `{ start, end }` for
+  a view's props (a Schema of two `Moment.Moment`s): `stop` isn't data. Each take is said on this
+  machine, cached by its text and settings, trimmed of silence, and captioned with its text unless
+  `caption` says otherwise (`false` for none). A line's length is known once it's said, so the
+  layout runs the timeline again with its takes.
+- **An engine of your own**, a cloud voice or takes recorded elsewhere, casts a voice the same way:
+  `Narrator.toLayer({ language: "en", speak: (lines) => … })`, an Effect that gives one WAV for
+  each line, in order.
 
 | Model | Speaks | Voices |
 |---|---|---|
-| `supertonic-3` (default) | 31 languages, `language: "es"`, `"fr"`, `"de"`, `"pt"`, `"ja"`, … | `F1`–`F5`, `M1`–`M5` |
+| `supertonic-3` | 31 languages, `language: "es"`, `"fr"`, `"de"`, `"pt"`, `"ja"`, … | `F1`–`F5`, `M1`–`M5` |
 | `kokoro` | English (US `af_*`, `am_*`; UK `bf_*`, `bm_*`) | `af_heart`, `af_bella`, `af_nova`, `am_michael`, `am_puck`, `bm_george`, `bm_fable`, … |
 | `kitten-nano` | English, the lightest | `Bella`, `Luna`, `Rosie`, `Kiki`, `Jasper`, `Bruno`, `Hugo`, `Leo` |
 
@@ -259,12 +305,11 @@ audio: {
   the project: `bun add onnxruntime-node phonemizer` (Kokoro and Kitten need `phonemizer`).
   Supertonic's license asks you to say the voice is machine-generated, in the credits for
   example, and to impersonate no one.
-- **Captions** come from voice clips (`caption`, `speaker`). Burn them in with
-  `captions: { lingerFrames: 6, draw: Captions.box({ fontSize, fill, speakerFill, family, background, opacity, bottom }) }`,
-  or draw your own with `VideoUI.overlay(Caption, (caption) => ({ caption }))`, where `caption` is
-  a `Captions.Active` with `text`, `speaker`, `age` and `remaining` frames. A caption that changes
-  with the film reads the film's moment, cues included, from `h.reads.time`.
-  `corte captions Film.ts --output film.srt` writes the same cues as SRT or VTT.
+- **Captions** come from the lines, under each voice's `speaker`. Burn them in with
+  `captions: { linger: "0.4 seconds", draw: Captions.box({ fontSize, fill, speakerFill, family, background, opacity, bottom }) }`,
+  or draw your own with `draw: VideoUI.overlay(Caption, (caption) => ({ caption }))`, where
+  `caption` is a `Captions.Active` with `text`, `speaker`, `age` and `remaining` frames.
+  `corte captions Film.ts --output film.srt` writes them as SRT or VTT.
 - `Movie.soundtrack({ prepared, output })` writes the mixed sound alone, as a WAV.
 - A script that prepares a composition with `Space` or `Pixels.shader` in it provides
   `Pixels.Gpu.layer` beside `BunServices.layer` (the template's `soundtrack.ts` does); the `corte`
@@ -342,84 +387,111 @@ h.pixels.source(Bend.with({ t: frame / 30, swirl: 1.5 }))
 - A 3D world inside `h.layer.resolution(1 / 3).pixelated().filters({ kind: "dither", palette })`
   is a 1-bit or Game Boy world, with sharp text outside the layer.
 
-## The moment: windows and cues
+## The moment and marks
 
-Everything `VideoUI` draws sits under `Video.Time`, which shares the **moment** with the tree
-below it, as Effect UI shared state, a `Video.Now`: `frame` (from the shot's start),
-`durationInFrames`, `fps`, `at` (the same instant in the whole film, a `Moment`) and `cues` (every
-cue of the film, in the shot's frames). A view lists it in `reads` and takes no frame prop.
+Every shot's view sits under `Video.Time`, which shares the **moment** with the tree below it, as
+Effect UI shared state, a `Video.Now`: `frame` (from the shot's start), `durationInFrames` (the
+shot's), `fps`, and `at`, the same instant in the whole film, a `Moment`. A view lists it in
+`reads` and takes no frame prop.
 
 A `Moment` is a point in the film in flicks, an integer that every common frame and sample rate
-divides, so a frame and a sound at the same moment agree exactly. Read it with the `Moment` module:
-`Moment.toFrame(now.at, now.fps)` is the film's frame (for the beat), `Moment.toSeconds(now.at)` its
-seconds, and `Moment.progress(now.at, { from, to, easing })` how far a motion between two moments
-has gone, linear unless eased. A `Moment` is an opaque value, as `DateTime` is, never a number, so
-it can't be passed where frames or milliseconds go. `Moment.makeUnsafe("1.6 seconds")` makes one
-(`Moment.make` gives an `Option`); spans between moments are `Duration`s. A view that reads the
-moment:
+divides, so a frame and a sound at the same moment agree exactly. It's an opaque value, as
+`DateTime` is, never a number, so it can't be passed where frames or milliseconds go. Read it with
+the `Moment` module: `Moment.toFrame(now.at, now.fps)` is the film's frame, `Moment.toSeconds(now.at)`
+its seconds, `Moment.progress(now.at, { from, to, easing })` how far a motion between two moments
+has gone, `Moment.distance(a, b)` the `Duration` from `a` to `b` (negative when `b` comes first),
+and `Moment.add`, `subtract`, `isGreaterThanOrEqualTo` and the rest compare and move them.
+
+**Marks** are the moments a script returns for its shot's picture to key to: `Film.now` at a hit,
+a line's `{ start, end }`. The view takes them as props and counts from them, so a line said later
+moves the picture with it:
 
 ```ts
-const Reveal = Video.view({
+import { Animation, Moment, Video } from "corte"
+import { Duration, Schema } from "effect"
+
+/** Frames since `mark` at `now`, below 0 before it, as the template's `look.ts` has it. */
+const since = (now: Video.Now, mark: Moment.Moment) => Duration.toSeconds(Moment.distance(mark, now.at)) * now.fps
+
+const Said = Schema.Struct({ start: Moment.Moment, end: Moment.Moment })
+
+export const Reveal = Video.view({
   name: "Reveal",
+  props: Schema.Struct({ slam: Moment.Moment, line: Said }),
   reads: { time: Video.Time },
-  view: (h) => {
+  view: (h, { slam, line }) => {
     const now = h.reads.time
-    const line = Video.cue(now, "line")
+    const pop = Animation.spring({ frame: since(now, slam), fps: now.fps, damping: 12 }) // from the hit on
+    const read = Moment.progress(now.at, { from: line.start, to: line.end })            // through the line
     return h.group(
-      Backdrop(h, now),
-      Video.during(h, { key: "title", from: line.start, durationInFrames: 45 }, (now) =>
-        h.label.geometry({ x: 960, y: 540 })
-          .style({ fontSize: 120, fill: "#FFFAED", anchor: "middle", opacity: Animation.progress(now.frame, 0, 8) })
-          .children("THERE")),
-      Video.during(h, { key: "credits", from: 90 }, () => Credits(h, {})),
+      h.label.geometry({ x: 960, y: 540 }).transform({ scale: pop })
+        .style({ fontSize: 120, fill: "#FFFAED", anchor: "middle" }).children("THERE"),
+      h.rect.geometry({ x: 0, y: 1060, width: 1920 * read, height: 20 }).style({ fill: "#FFFAED" }),
     )
   },
 })
 ```
 
+- `Animation.spring` holds its `from` until its frame passes 0, and `Animation.progress` clamps,
+  so a motion keyed to a mark waits for it with no `if`.
 - `Video.during(h, { key, from, durationInFrames }, (now) => ...)` is a window, as Remotion's
-  `<Sequence from>`: it draws only inside its frames, and there its moment counts from `from`,
-  frames and cues alike. Components inside read that moment. Windows nest. Each is keyed by where
-  it opens and how long it lasts; two that open and last alike need a `key` each, or they fail,
-  naming `TimeProvider[key]`. Use one instead of `frame < at ? [] : [...]` and `frame - at` sums.
+  `<Sequence from>`: it draws only inside its frames (from the shot's start), and there its moment
+  counts from `from`. A mark's frame in the shot is `now.frame - since(now, mark)`. Components
+  inside read the window's moment. Windows nest; two that open and last alike need a `key` each.
 - **Read the moment once, as `now`, and call each window's moment `now` too.** Inside a window,
   `now` is then the window's; `h.reads.time` is still the view's, so don't read it there.
-- Helpers take the moment as an argument, `(h, now: Video.Now) => Video.Content`, and can open
-  windows of their own.
-- `Video.cue(now, name)` is a cue in the moment's frames. A name the film doesn't have fails the
-  frame with a typed `MissingCue`, listing the names it has.
+- Helpers take the moment as an argument, `(h, now: Video.Now) => …`, and can open windows of
+  their own.
+- **The cut** is the film laid out, `reads: { cut: Cut.Cut }`: `Cut.beat(h.reads.cut, now.at)` is
+  where the moment falls on the beat, an `Option` of `{ index, bar, beat, phase, bpm }`, `phase`
+  from 0 on the beat to 1 before the next, so a pulse on every beat needs no beat table;
+  `Cut.find(cut, View)` finds a shot (next section) and `Cut.at(cut, moment)` the shot on screen
+  then.
 - Rendering a view that reads the moment, or opens a window, with no moment above it doesn't
-  type-check.
-  `VideoUI.composition`, `shot` and `overlay` provide one, and so do `VideoUI.prerender` and
-  `VideoUI.mount` given `{ moment }`.
+  type-check. `Film.composition` and `VideoUI.composition` provide one, and so do
+  `VideoUI.prerender` and `VideoUI.mount` given `{ moment }`.
 
 ## Frames of the film inside the film
 
-Every frame is a function of its number, so any frame can draw any other: draw another shot's
-`Part` at another moment. That makes devices that cost a video editor a render pass:
+Every frame is a function of its moment, so any shot can draw any other at any moment. That makes
+devices that cost a video editor a render pass:
 
-- **A cold open**: the first shot draws a moment from the peak (`peak(h, peakFrom + frame, ctx)`),
-  then the film starts from its beginning. Turbina opens this way.
+- **A cold open**: the first shot draws a moment from the peak, then the film starts from its
+  beginning. Turbina opens this way.
 - **A recap or a wall of everything**: one frame tiles earlier shots at their best frames, as
   Cuadro's finale does with every era.
 - **A film within the film**: a screen, a TV or a projection shows another shot, live
   (`h.texture` on a 3D screen, or a clipped group in 2D); a film's past eras play inside its
-  present (Cuadro's `ctx.film(h, frame)`).
+  present.
 - **Recursion**: a TV that shows the shot it is in, zooming into itself on a loop.
 
-Draw the called part `Video.at` its own moment, so its windows and cues count from its start and
-not from the shot that draws it. Another stretch of the same film is said by where it starts, in
-this shot's frames, how long it lasts and which of its frames to draw; its cues move into its
-frames and its `at` follows; a `frame` between two, such as `now.frame / 2`, is slow motion.
-Something with a timeline of its own takes its whole `now`, made with `Video.makeNow`, whose `at`
-follows from its frame unless given:
+The cut says where each shot is and what it was drawn with: `Cut.find(h.reads.cut, Hook)` is an
+`Option` of `{ key, view, start, end, props }`, the props decoded with the view's own Schema. Draw
+it `Video.at` its own moment, so its windows count from its start and not from the shot that draws
+it; `Video.makeNow` makes that moment, at a frame of the found shot:
 
 ```ts
-Video.at(h, { key: "callback", from: startOf("hook") - startOf("landing"), durationInFrames: lengthOf("hook"), frame: 0 }, (now) => Hook(h, now, ctx))
-Video.at(h, { key: "reel", now: Video.makeNow({ frame, durationInFrames, fps }) }, (now) => Reel(h, now, ctx))
+const hook = Option.map(Cut.find(h.reads.cut, Hook), ({ start, end, props }) =>
+  Video.at(
+    h,
+    {
+      key: "hook",
+      now: Video.makeNow({
+        frame: 0,                                                  // its first frame
+        durationInFrames: Moment.toFrame(end, now.fps) - Moment.toFrame(start, now.fps),
+        fps: now.fps,
+        at: start,                                                 // with `frame: n`, Moment.add(start, frames(n))
+      }),
+    },
+    () => Hook(h, { key: "hook", props }),
+  ),
+)
+return h.group(Backdrop(h), Option.getOrNull(hook))
 ```
 
-The template's `ctx.shot(h, name, frame)` does the first.
+A `frame` between two, such as `now.frame / 2`, is slow motion. Something with a timeline of its
+own, a reel at 24 fps inside the film, takes a `now` of its own the same way. The template's
+`Landing` calls back to `Hook` like this.
 
 ## The CLI
 
@@ -428,18 +500,20 @@ Run it as `bunx corte <command>` in a project (`bun run corte <command>` inside 
 | Command | Use it to |
 |---|---|
 | `corte preview Film.ts [--port 3210]` | Serve a live preview that redraws on save. Long-running: start it in the background and give the user the URL |
-| `corte frame Film.ts --at 45 [--scene hook] --output out/f.png` | Render one frame to PNG, then look at it. `--at` takes a frame, seconds (`1.6s`) or a timecode (`00:00:01:18`), and the answer names the frame and its timecode |
-| `corte strip Film.ts [--scene hook] --frames 0,12,1.5s --output out/s.png` | A labeled contact sheet of chosen frames (up to 24, frames or moments), or `--samples 8` evenly spaced: the fastest review of motion |
-| `corte timeline Film.ts [--json]` | Every shot's frame range, every clip at the length it was said, every cue, and warnings (voices that overlap, voices cut short) |
+| `corte frame Film.ts --at 45 [--scene Hook] --output out/f.png` | Render one frame to PNG, then look at it. `--at` takes a frame, seconds (`1.6s`) or a timecode (`00:00:01:18`), and the answer names the frame and its timecode |
+| `corte strip Film.ts [--scene Hook] --frames 0,12,1.5s --output out/s.png` | A labeled contact sheet of chosen frames (up to 24, frames or moments), or `--samples 8` evenly spaced: the fastest review of motion |
+| `corte timeline Film.ts [--json]` | Every shot's frame range and transition, every sound and line where it plays, at the length it turned out, and warnings (a voice over its own last line, a sound before or past the film) |
 | `corte inspect Film.ts --at 120 [--json]` | The scene IR of one frame: positions, sizes and text as the renderer sees them |
-| `corte render Film.ts --output out/film.mp4 [--scene hook] [--backend skia-cpu] [--concurrency 4]` | Export `.mp4` (H.264, no alpha), `.mov` (ProRes 4444, alpha), `.webm` (VP9, alpha) or `.gif` |
+| `corte render Film.ts --output out/film.mp4 [--scene Hook] [--backend skia-cpu] [--processes 4]` | Export `.mp4` (H.264, no alpha), `.mov` (ProRes 4444, alpha), `.webm` (VP9, alpha) or `.gif` |
 | `corte captions Film.ts --output out/film.srt` | Subtitles as SRT or VTT |
 | `corte install speech [models]` | Download speech models once |
 
 `--backend skia-cpu` (macOS ARM64) decodes images once and is faster on image-heavy films; it is
-also what the preview and strips use when passed. A long film renders faster scene by scene in
-parallel (`--scene`), joined with FFmpeg's concat demuxer and one soundtrack from
-`Movie.soundtrack`: see `project.md`.
+also what the preview and strips use when passed. `--processes 4` renders a film whose frames are
+costly to build (sources of pixels, 3D) in four processes, each its share of the frames, joined
+without encoding again. `--scene` renders one shot, its transition included, so scene renders
+joined with FFmpeg's concat demuxer and one soundtrack from `Movie.soundtrack` make the same film:
+see `project.md`.
 
 ## Errors you will meet
 
@@ -450,15 +524,21 @@ with `next: "corte doctor"` when something isn't installed.
 
 | Error | Means |
 |---|---|
+| `LayoutError` with `NoPictureError`, `ShotsOverlapError`, `EmptyShotError`, `DuplicateShotError`, `TransitionTooLongError`, `NothingToTransitionFromError`, `ShotCutShortError`, … | The timeline can't be laid out; fails in `prepare`, before any frame, and says why: a stretch with nothing on screen, two shots at once, a shot that lasts no time, two shots with one key, a shot too short for its transitions, a first shot that enters with one, a shot raced or timed out before it returned its props |
+| `LayoutError` with `InvalidValueError` | The timeline gave a value a film can't keep: a sound's point it doesn't have, a gain below 0, a transition over no time, a sound file the film doesn't declare. The message says which and what to change |
+| `LayoutError` with `DuplicateNameError` | Two different views, sounds or voices share a name: make each once, as a value |
+| `LayoutError` with `WaitsOutsideError`, `WaitsForeverError`, `StuckError`, `TooLongError` | The timeline waited on a file or a request, forever, or never let time move, or ran past six hours |
+| `LayoutError` with `UnsaidError` | A voice couldn't say its lines: its model isn't installed, or failed. Its `cause` says what to do |
+| `ShotBetweenFramesError` | A shot so short that no frame starts in it |
 | `FrameError` with `InvalidSceneError` ("Frame N is not a valid scene: …") | A geometry or style field has the wrong shape: a color that isn't `#RRGGBB`, a NaN from a division by zero, path data that doesn't start with a move or leaves a command unfinished. The message names the field |
 | `FrameError` with `FrameOutOfRangeError` or `OutsideSceneError` | A frame past the end of the film or of the `--scene`; frames count from 0 |
 | `MissingAsset` | Text names a font key, or an image or video names an id, that `assets` doesn't declare |
-| `SequenceError` with `DuplicateScene`, `TransitionTooLong`, `CueOutsideScene`, `DuplicateCue` | The shot list is invalid; fails in `prepare`, before any frame |
-| `MissingCue` | A shot asked for `at.cue(name)` that nothing declares; the message lists the known names |
 | `SceneTreeError` with `ComponentFailedError` | A view threw: which component and what it threw |
-| `AssetError` with `NoDefaultFontError`, `SameFaceError`, `AssetUnreadableError`, `NotAFontError`, `NotAnImageError`, `AssetNameTakenError`, `FfmpegUnavailableError`, … | A declared font, image or video can't load; fails before the first frame, naming the asset and its file |
+| `AssetError` with `NoDefaultFontError`, `SameFaceError`, `AssetUnreadableError`, `NotAFontError`, `NotAnImageError`, `NoSoundError`, `SoundDecodeError`, `AssetNameTakenError`, `FfmpegUnavailableError`, … | A declared font, image, video or sound file can't load; fails before the first frame, naming the asset and its file |
 | `SourceError` with `InvalidParamsError`, `DrawFailedError`, `PartUnreadableError`, `GpuFailedError`, … | A pixel source or 3D world failed, named by `source`. `PartUnreadableError` holds the `SpaceError` of the mesh or texture it couldn't read; `GpuFailedError` holds the `GpuError`, whose `GpuNotInstalledError` means the native 3D renderer isn't on this machine |
 | `SpaceError` with `InvalidObjError`, `InvalidGltfError`, `MeshUnreadableError`, `UnknownMeshFormatError`, … | `Space.obj`, `Space.gltf` or `Space.glb` can't read a mesh. In a render it arrives inside a `SourceError`'s `PartUnreadableError` |
 | `RasterError` with `RasterFailedError`, `BackendNotInstalledError`, `BackendLoadError`, … | The rasterizer couldn't draw; `BackendNotInstalledError` means the skia-cpu backend has no build here: use `--backend resvg` |
-| `SpeechError` | A model isn't installed, a voice doesn't exist for that model, or its runtime package is missing |
 | `EncoderError` with `FfmpegFailedError` or `FfmpegUnavailableError` | FFmpeg isn't on `PATH`, or lacks libx264 or libvpx; the end of its log is attached |
+
+A view whose type is wrong, such as a style field it doesn't have, can surface at `Film.shot` as
+"this view reads a key: share it". Look for the error inside the view first.

@@ -1,5 +1,6 @@
-import type { Video } from "corte"
-import { height, type ShotName, width } from "./timeline.ts"
+import { Cut, Moment, type Video } from "corte"
+import { Duration, Option } from "effect"
+import { height, width } from "./timeline.ts"
 
 // The film's look in one place: its colors, its type, and what every shot shares. Until the look
 // is designed these are the grays of an animatic, on purpose: the palette, the faces and the
@@ -31,17 +32,16 @@ export const center = { x: width / 2, y: height / 2 }
 export const clamp01 = (value: number) => Math.max(0, Math.min(1, value))
 export const lerp = (from: number, to: number, share: number) => from + (to - from) * share
 
-/** What a shot knows besides its moment. */
-export interface Ctx {
-  /** The composition's fonts, to measure text with `Video.textWidth`. */
-  readonly fonts: Video.Fonts
-  /** Another shot at one of its own frames: a cold open, a callback, a screen inside the frame. */
-  readonly shot: (h: Video.H, name: ShotName, frame: number) => Video.Content
-}
-
 /**
- * A shot, drawn at its moment: `now.frame` counts from the shot's start, `Video.cue(now, "id")` is a
- * line's `id` from script.ts or a moment a shot declares, in the shot's frames, and `now.at` is the
- * same instant in the whole film, a `Moment`: for the beat, `pulse(Moment.toFrame(now.at, now.fps))`.
+ * Frames since `mark` at `now`, below 0 before it: a motion that starts on a mark the script gave,
+ * a hit or a line, counts from it, `Animation.spring({ frame: since(now, hit), fps: now.fps })`.
  */
-export type Part = (h: Video.H, now: Video.Now, ctx: Ctx) => Video.Content
+export const since = (now: Video.Now, mark: Moment.Moment) =>
+  Duration.toSeconds(Moment.distance(mark, now.at)) * now.fps
+
+/** A flash that peaks on every beat of the cut and dies out over `frames`: a light, a scale, a shake. */
+export const pulse = (cut: Cut.Shape, now: Video.Now, frames = 6) =>
+  Option.match(Cut.beat(cut, now.at), {
+    onNone: () => 0,
+    onSome: ({ phase, bpm }) => Math.max(0, 1 - (phase * 60 * now.fps) / bpm / frames),
+  })
