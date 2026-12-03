@@ -1,12 +1,27 @@
 # corte
 
-*corte* (/ˈkor.te/, Spanish for "cut"): TypeScript in. MP4 out.
+*corte* (/ˈkor.te/, Spanish for "cut"): a film studio for your coding agent.
 
-**Programmatic video in TypeScript. Powered by Effect. Rendered natively.**
+**Picture, 3D, voices, music and captions in TypeScript. Checked by the agent that wrote them. Rendered natively.**
 
-You compose video as [Effect UI](https://github.com/Effect-TS/ui) components, where every frame is a
-pure function of its frame number, preview it live, and render it to MP4, MOV, WebM or GIF with
-resvg or Skia and FFmpeg: no browser, no Chromium.
+corte is a video library made to be used by coding agents. A film is one TypeScript file, so an
+agent writes it, diffs it and fixes it like any other code, and everything a film needs is in the
+library: it doesn't only draw the picture. An agent can't watch a render or hear a mix, so every
+step prints something it can read: one frame, a contact sheet, the timeline, how each line sits
+over the music.
+
+```sh
+bun add corte
+corte install skill    # corte's skill, for the coding agent in this project
+```
+
+Then ask for a film ("use the corte skill to make a 30-second sketch about our launch"). The skill
+works like a small studio: it pitches three films and you pick one, writes a timed script, designs
+the look and the sound, builds every shot, checks its own frames and mix, and renders.
+
+Underneath, you compose video as [Effect UI](https://github.com/Effect-TS/ui) components, where
+every frame is a pure function of its frame number, preview it live, and render it to MP4, MOV,
+WebM or GIF with resvg or Skia and FFmpeg: no browser, no Chromium.
 
 ```ts
 import { Animation, Composition, Video, VideoUI } from "corte"

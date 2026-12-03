@@ -2,7 +2,7 @@ import { Head, UiSchema } from "@effect/ui"
 import { Html, HtmlSubscription } from "@effect/ui/html"
 import { Schema } from "effect"
 import { Change, Code, CodeSpans } from "../code.ts"
-import { demo, demoFrame, demoSource } from "../player/demo.ts"
+import { demo, demoFrame } from "../player/demo.ts"
 import { SceneSvg } from "../player/SceneSvg.ts"
 import { SiteRoute } from "../routes.ts"
 
@@ -19,12 +19,20 @@ const loopMs = demo.durationInFrames * frameMs
 const guide = (slug: string) => SiteRoute.print(SiteRoute.Guide({ params: { slug } }))
 const moduleOf = (name: string) => SiteRoute.print(SiteRoute.Reference({ params: { module: name.toLowerCase() } }))
 
-// The slate's small print: who shoots, with what, to what.
-const credits = [
-  { label: "Director", value: "You, or your agent" },
-  { label: "Camera", value: "resvg · Skia. No browser" },
-  { label: "Sound", value: "Voice, music, captions" },
-  { label: "Format", value: "MP4 · MOV · WebM · GIF" },
+// What the skill does with a one-line brief, and where it stops for you.
+const studio = [
+  {
+    word: "Pitch.",
+    line: "Writers pitch ideas and a judge checks them against the rules of that kind of video. You pick one of three films.",
+  },
+  { word: "Script.", line: "A timed script: every shot, every line and every cue, with the frames each one gets." },
+  {
+    word: "Design.",
+    line: "The look and the sound, chosen before a shot is built: palette, type, motion, voices and score.",
+  },
+  { word: "Shoot.", line: "Every shot built as a view, with its sound, and looked at frame by frame as it goes." },
+  { word: "Dailies.", line: "It reads its own contact sheets and listens to its own mix. You watch the animatic." },
+  { word: "Cut.", line: "The render, with captions and sound. You hear the result before it calls it done." },
 ] as const
 
 // A film, start to finish: the file, then the two commands.
@@ -157,141 +165,119 @@ export const Landing = Html.component({
   subscriptions: ({ model }) => [
     model.playing && HtmlSubscription.onAnimationFrame((delta) => LandingMessage.TickedFrame({ delta })),
   ],
-  head: () => [Head.title("TypeScript in. MP4 out.")],
+  head: () => [Head.title("Give your agent a film studio")],
   view: (h, { time, playing }) => {
     const frame = Math.floor(time / frameMs) % demo.durationInFrames
     const start = SiteRoute.print(SiteRoute.Guide({ params: { slug: "getting-started" } }))
     const api = SiteRoute.print(SiteRoute.Reference({ params: { module: "composition" } }))
     const cut = (transition: string) => h.div.class("cut").attr("aria-hidden", "true").children(transition)
     return h.div.class("landing").children(
-      h.section
-        .class("hero")
-        .children(
+      h.section.class("hero").children(
+        h.div
+          .class("hero-copy")
+          .children(
+            h.p.class("label").children(h.b.children("corte"), " /ˈkor.te/ · Spanish for “cut”"),
+            h.h1.children("Give your agent a film studio."),
+            h.p
+              .class("lede")
+              .children(
+                "corte is a video library made for coding agents. Picture, 3D, voices, music and captions are all TypeScript, ",
+                "and every step prints something an agent can read, so it checks its own film before you watch it.",
+              ),
+            h.div
+              .class("actions")
+              .children(
+                h.a.class("button primary").attr("href", start).children("Get started"),
+                h.a.class("button").attr("href", api).children("API reference"),
+                h.code.class("install").children(...CodeSpans(h, "bun add corte && bunx corte install skill", "sh")),
+              ),
+          ),
+        // The player is the slate: its sticks clap as the page loads.
+        h.figure.class("slate").children(
           h.div
-            .class("slate")
-            .children(
-              h.div
-                .class("sticks")
-                .attr("aria-hidden", "true")
-                .children(h.div.class("stick upper"), h.div.class("stick lower")),
-              h.div
-                .class("board")
-                .children(
-                  h.div
-                    .class("cell board-title")
-                    .children(
-                      h.div.children(h.p.class("label").children("Prod."), h.h1.class("wordmark").children("corte")),
-                      h.p.class("pronounce").children(h.strong.children("/ˈkor.te/"), "Spanish for “cut”"),
-                    ),
-                  h.div
-                    .class("board-row take")
-                    .children(
-                      h.div
-                        .class("cell")
-                        .children(h.p.class("label").children("Scene"), h.p.class("value").children("TypeScript in.")),
-                      h.div
-                        .class("cell")
-                        .children(h.p.class("label").children("Take"), h.p.class("value").children("MP4 out.")),
-                    ),
-                  h.div
-                    .class("board-row credits")
-                    .children(
-                      ...credits.map(({ label, value }) =>
-                        h.div
-                          .class("cell")
-                          .children(h.p.class("label").children(label), h.p.class("value").children(value)),
-                      ),
-                    ),
-                ),
+            .class("sticks")
+            .attr("aria-hidden", "true")
+            .children(h.div.class("stick upper"), h.div.class("stick lower")),
+          h.div.class("player").children(
+            h.div.class("stage").children(SceneSvg(h, demoFrame(frame), "demo")),
+            h.div.class("controls").children(
+              h.button
+                .class("play")
+                .attr("aria-label", playing ? "Pause" : "Play")
+                .on("click", playing ? LandingMessage.ClickedPause() : LandingMessage.ClickedPlay())
+                .children(playing ? "❚❚" : "▶"),
+              h.input
+                .class("scrubber")
+                .attrs({
+                  type: "range",
+                  min: "0",
+                  max: String(demo.durationInFrames - 1),
+                  step: "1",
+                  "aria-label": "Frame",
+                  style: `--played:${((frame / (demo.durationInFrames - 1)) * 100).toFixed(2)}%`,
+                })
+                .value(String(frame))
+                .on("input", ({ value }) => LandingMessage.ScrubbedFrame({ value })),
+              h.output.class("counter").children(timecode(frame)),
             ),
-          h.div
-            .class("hero-foot")
-            .children(
-              h.p
-                .class("lede")
-                .children(
-                  "Compose video as Effect UI components, where every frame is a pure function of its number, ",
-                  "and render it natively. No browser, no Chromium, no timeline to keep in sync.",
-                ),
-              h.div
-                .class("actions")
-                .children(
-                  h.a.class("button primary").attr("href", start).children("Get started"),
-                  h.a.class("button").attr("href", api).children("API reference"),
-                  h.code.class("install").children(...CodeSpans(h, "bun add corte", "sh")),
-                ),
-            ),
+          ),
+          h.figcaption.children("Live, not a video: each frame is drawn in this page from its number. Drag it."),
         ),
+      ),
 
       cut("Cut to:"),
 
-      h.section.class("frame-fn").children(
-        h.div
-          .class("section-head")
-          .children(
-            h.p.class("label").children("Scene 02 · The leader"),
-            h.h2.children("Every frame is a function."),
-            h.p.children(
-              "Drag the playhead. Each frame below is rebuilt from scratch by one function of its number, live in this page: the same scene corte renders to MP4. ",
-              "Nothing is kept from one frame to the next, so any frame can be drawn alone, in any order, on any core.",
-            ),
-          ),
-        h.div.class("player").children(
-          h.div.class("stage").children(SceneSvg(h, demoFrame(frame), "demo")),
-          h.div.class("controls").children(
-            h.button
-              .class("play")
-              .attr("aria-label", playing ? "Pause" : "Play")
-              .on("click", playing ? LandingMessage.ClickedPause() : LandingMessage.ClickedPlay())
-              .children(playing ? "❚❚" : "▶"),
-            h.input
-              .class("scrubber")
-              .attrs({
-                type: "range",
-                min: "0",
-                max: String(demo.durationInFrames - 1),
-                step: "1",
-                "aria-label": "Frame",
-                style: `--played:${((frame / (demo.durationInFrames - 1)) * 100).toFixed(2)}%`,
-              })
-              .value(String(frame))
-              .on("input", ({ value }) => LandingMessage.ScrubbedFrame({ value })),
-            h.output.class("counter").children(timecode(frame)),
-          ),
-        ),
-        Code(h, demoSource, "ts"),
-      ),
-
-      cut("Smash cut to:"),
-
       h.section
-        .class("workflow")
+        .class("prompts")
         .children(
           h.div
             .class("section-head")
             .children(
-              h.p.class("label").children("Scene 03 · Int. terminal"),
-              h.h2.children("A file and two commands."),
+              h.p.class("label").children("Scene 02 · The brief"),
+              h.h2.children("Ask for a film. Get a film."),
               h.p.children(
-                "No timeline to drag and no project file. The film is the code, and the code is all there is.",
+                "corte ships a skill that works like a small studio. It stops for you three times: to pick the film, to watch the animatic, and to hear the result.",
               ),
             ),
-          h.div
-            .class("workflow-grid")
+          h.p
+            .class("brief")
+            .children(h.span.children("›"), "use the corte skill to make a 30-second sketch about our launch"),
+          h.ol
+            .class("prompt-wall studio")
             .children(
-              h.div.class("workflow-file").children(h.p.class("label").children("Title.ts"), Code(h, film, "ts")),
-              h.ol
-                .class("steps")
-                .children(
-                  ...steps.map(({ word, line, command }, index) =>
-                    h.li.children(
-                      h.span.class("count").children(`0${index + 1} / 03`),
-                      h.h3.children(word),
-                      h.p.children(line),
-                      command === undefined ? null : Change(h, `$ ${command}`),
-                    ),
+              ...studio.map(({ word, line }, index) =>
+                h.li
+                  .class("prompt")
+                  .children(
+                    h.span.class("count").children(`0${index + 1} / 06`),
+                    h.h3.children(word),
+                    h.p.class("gloss").children(line),
                   ),
-                ),
+              ),
+            ),
+        ),
+
+      cut("Smash cut to:"),
+
+      h.section
+        .class("prompts")
+        .children(
+          h.div
+            .class("section-head")
+            .children(
+              h.p.class("label").children("Scene 03 · The dailies"),
+              h.h2.children("It can't watch the film. So corte tells it."),
+              h.p.children(
+                "An agent can't see a render or hear a mix. Every command prints something it can read instead: ",
+                "a frame, a sheet of frames, the timeline, how each line sits over the music.",
+              ),
+            ),
+          h.ul
+            .class("prompt-wall")
+            .children(
+              ...dailies.map(({ command, line }) =>
+                h.li.class("prompt").children(Change(h, `$ ${command}`), h.p.class("gloss").children(line)),
+              ),
             ),
         ),
 
@@ -306,7 +292,7 @@ export const Landing = Html.component({
               h.p.class("label").children("Scene 04 · The crew"),
               h.h2.children("Every department, in one import."),
               h.p.children(
-                "What a set splits between trades, corte keeps in one library. Each is a module you can use alone.",
+                "Other libraries draw the picture and leave the rest to you. corte gives the agent the whole set, so nothing it needs is out of reach.",
               ),
             ),
           h.ul
@@ -330,24 +316,33 @@ export const Landing = Html.component({
       cut("Cut to:"),
 
       h.section
-        .class("prompts")
+        .class("workflow")
         .children(
           h.div
             .class("section-head")
             .children(
-              h.p.class("label").children("Scene 05 · The dailies"),
-              h.h2.children("Your agent can check its own work."),
+              h.p.class("label").children("Scene 05 · Int. terminal"),
+              h.h2.children("The film is one file."),
               h.p.children(
-                "An agent writes corte like any other code. It can't watch a film, so every step of one prints something it can read: ",
-                "a frame, a sheet of frames, the timeline, the mix.",
+                "No timeline to drag and no project file, which is why an agent can write it, diff it and fix it like any other code. So can you.",
               ),
             ),
-          h.ul
-            .class("prompt-wall")
+          h.div
+            .class("workflow-grid")
             .children(
-              ...dailies.map(({ command, line }) =>
-                h.li.class("prompt").children(Change(h, `$ ${command}`), h.p.class("gloss").children(line)),
-              ),
+              h.div.class("workflow-file").children(h.p.class("label").children("Title.ts"), Code(h, film, "ts")),
+              h.ol
+                .class("steps")
+                .children(
+                  ...steps.map(({ word, line, command }, index) =>
+                    h.li.children(
+                      h.span.class("count").children(`0${index + 1} / 03`),
+                      h.h3.children(word),
+                      h.p.children(line),
+                      command === undefined ? null : Change(h, `$ ${command}`),
+                    ),
+                  ),
+                ),
             ),
         ),
 
@@ -365,7 +360,7 @@ export const Landing = Html.component({
               ),
           ),
         h.h2.children("¡Corten!"),
-        h.p.children("That's a wrap. Write your first composition in five minutes."),
+        h.p.children("That's a wrap. Hand your agent the skill and ask for a film."),
         h.a.class("button primary").attr("href", start).children("Get started"),
       ),
     )

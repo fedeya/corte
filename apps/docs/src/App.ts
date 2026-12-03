@@ -32,7 +32,8 @@ export const App = Html.component({
     HtmlHead.lang("en"),
     HtmlHead.meta({
       name: "description",
-      content: "corte: TypeScript in. MP4 out. Compose video with Effect UI and render it natively.",
+      content:
+        "corte: a video library made for coding agents. Picture, 3D, voices, music and captions in TypeScript, checked frame by frame and rendered natively.",
     }),
   ],
   view: (h, { route }) => {
@@ -71,7 +72,7 @@ export const App = Html.component({
       h.footer
         .class("footer")
         .children(
-          h.p.children("corte · TypeScript in. MP4 out."),
+          h.p.children("corte · /ˈkor.te/ · Spanish for “cut”"),
           h.p.children("This site is an Effect UI app. The only colour on it is the film's."),
         ),
     )

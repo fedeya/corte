@@ -1,5 +1,12 @@
 # corte
 
+corte is a video library made to be used by coding agents: a film is one TypeScript file, and
+the library gives an agent everything a film needs (picture, 3D, voices, music, captions) and a
+way to check each of them without eyes or ears, in commands that print what a frame shows and how
+a mix sounds. People write it by hand too, but when a design has to choose, it chooses what an
+agent can write correctly at the first try and verify on its own: one obvious way to do a thing,
+errors that say what to change, and output it can read.
+
 This is a Bun workspace. Code lives in private packages — `packages/core` (`@corte/core`, the
 library), `packages/cli` (`@corte/cli`, the `corte` command) and `packages/skia` (`@corte/skia`)
 — that tsdown bundles into the one published package, `packages/corte` (`corte`). Examples,

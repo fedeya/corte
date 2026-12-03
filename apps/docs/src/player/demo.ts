@@ -128,17 +128,3 @@ export const demoFrame = (frame: number): Scene.Frame => {
     ]),
   )
 }
-
-/** What the page shows next to the player: the shape of `demoFrame`, not every line of it. */
-export const demoSource = `const frameAt = (frame: number) => {
-  const second = Math.floor(frame / fps)
-  const hand   = ((frame % fps) / fps) * 360
-  const sticks = interpolate(frame, [[94, -26], [108, 0]], Easing.easeIn)
-  const title  = typewriter("corte", frame, { start: 112 })
-
-  return Scene.frame(viewport, Scene.group(
-    frame < 90
-      ? [wedge(hand), rings, numeral(3 - second)]
-      : [board(title), stick(sticks)],
-  ))
-}`
