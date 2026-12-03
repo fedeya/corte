@@ -1,5 +1,5 @@
-import { Head, UiSchema } from "@effect/ui"
-import { Html, HtmlSubscription } from "@effect/ui/html"
+import { Head, UiSchema } from "effect/ui"
+import { Html, HtmlSubscription } from "effect/ui/html"
 import { Schema } from "effect"
 import { Change, Code, CodeSpans } from "../code.ts"
 import { demo, demoFrame } from "../player/demo.ts"
@@ -343,7 +343,9 @@ export const Landing = Html.component({
                 "corte is built on ",
                 h.a.attr("href", "https://effect.website").children("Effect"),
                 " and ",
-                h.a.attr("href", "https://github.com/Effect-TS/ui").children("Effect UI"),
+                h.a
+                  .attr("href", "https://github.com/Effect-TS/effect/tree/main/packages/effect/src/ui")
+                  .children("Effect UI"),
                 " because they suit agents: the type checker catches a mistake before a render does.",
               ),
             ),

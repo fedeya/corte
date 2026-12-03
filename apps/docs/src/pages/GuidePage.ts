@@ -1,5 +1,5 @@
-import { Head } from "@effect/ui"
-import { Html, Markdown } from "@effect/ui/html"
+import { Head } from "effect/ui"
+import { Html, Markdown } from "effect/ui/html"
 import { Schema } from "effect"
 import { CodeBlock } from "../code.ts"
 import { findGuide, guides } from "../guides.ts"

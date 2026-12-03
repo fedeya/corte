@@ -1,4 +1,4 @@
-import type * as Component from "@effect/ui/Component"
+import type * as Component from "effect/ui/Component"
 import * as Schema from "effect/Schema"
 import * as Metrics from "../text/metrics.ts"
 import { component, type Drawn, type Elements, type H } from "./elements.ts"

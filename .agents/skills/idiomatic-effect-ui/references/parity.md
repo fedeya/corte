@@ -32,23 +32,26 @@ conventions inherits whatever they got wrong.
 
 ## Twins to compare against
 
-Each row is from the installed sources (`@effect/ui/AGENTS.md`, `ai-docs/src/10_ui` and its
-`fixtures/`, `@effect/ui/src`, `effect/AGENTS.md`, `effect/ai-docs`).
+Each row is from the installed sources (`effect/AGENTS.md`, `effect/ai-docs/src/90_ui` and its
+`fixtures/`, `effect/src/ui`, the rest of `effect/ai-docs`). Paths below are under
+`ai-docs/src/90_ui/` unless they start with `src/`.
 
 | Role | Upstream shape | Where |
 |---|---|---|
 | A component | `Html.component({ name, props, model, message, events })`, then `.make({ init: ($) => …, update, view: (h, model) => … })`; props are `$.props` and `h.props` | `fixtures/notes/components/NoteEditor.ts` |
-| A component without state | `model: Schema.Null`, `init: () => null` | `23_shared-state.ts` (`Tooltip`), `24_custom-elements.ts` (`TourForm`) |
-| A component without messages | `message: Schema.Never` | `AGENTS.md`, Naming |
-| A stateless wrapper | A view function, not a component: `const Card = <M>(h: Html.H<M>) => h.section.class("card")`, CapitalCase, returning its builder | `21_view-functions.ts` |
-| A component factory for a vocabulary | `Component.withElements(vocabulary)`, as `Html.component` is | `src/Component.ts` |
-| A named definition | Binding and name string match: `const DrawChart = Mount.make("DrawChart", …)`; a feature prefix is allowed, `"notes/SaveNote"` | `AGENTS.md`, Naming |
+| A component without state | `model: Schema.Null`, `init: () => null` | `05_state/40_shared-state.ts` (`Tooltip`, `FormatToolbar`) |
+| A component without messages | `message: Schema.Never` | `01_basics/20_naming.ts` |
+| A stateless wrapper | A view function, not a component: `const Card = <M>(h: Html.H<M>) => h.section.class("card")`, CapitalCase, returning its builder | `01_basics/60_view-functions.ts` |
+| A component factory for a vocabulary | `Component.withElements(vocabulary)`, as `Html.component` is | `src/ui/Component.ts` |
+| Logic for several hosts | `Component.define({ name, model, message }).logic({ init, update })`, finished with `Html.component(Logic).make({ view })` | `12_hosts/10_sharing-logic.ts` |
+| A named definition | Binding and name string match: `const DrawChart = Mount.make("DrawChart", …)`; a feature prefix is allowed, `"notes/SaveNote"` | `01_basics/20_naming.ts` |
 | A data source | `class GetNote extends Query.Service<GetNote>()("notes/GetNote", { args, success, error, staleTime, tags })` with `static readonly layer = this.toLayer(…)` | `fixtures/queries/GetNote.ts` |
 | A side effect | `class SaveNote extends Command.Service<SaveNote>()("notes/SaveNote", { args, success: ConsumerMessage, mode, invalidates })`, `toLayer` | `fixtures/notes/components/NoteEditor.ts` |
-| Work on a host node | `Mount.make(name, { args }, (node, args, changes) => effect)`, issued with `.onMount(Def(args).pipe(Mount.map(toMessage)))` | `24_mounts.ts` |
+| Work on a host node | `Mount.make(name, { args }, (node, args, changes) => effect)`, issued with `.onMount(Def(args).pipe(Mount.map(toMessage)))` | `07_browser/10_mounts.ts` |
 | A swappable child | `class NoteActivity extends Feature.Service<NoteActivity>()("NoteActivity", { props })`, placed with `.render(h, { key, fallback })` | `fixtures/notes/components/NoteActivity.ts` |
-| State many descendants read | An owner with `shares`, readers with `reads: { provider: Owner }`, `h.reads.provider` | `23_shared-state.ts` |
-| A builder method | Returns `this`; repeated calls of a merging setter merge, `undefined` unsets | `src/View.ts`, OpenTUI's `style` |
+| State many descendants read | An owner with `shares`, readers with `reads: { provider: Owner }`, `h.reads.provider`; or an Atom through `UiAtom.share` | `05_state/40_shared-state.ts`, `60_sharing-atoms.ts` |
+| A child that outlives the view | `children: ($) => ({ editor: Component.child(Editor, { key, props }) })` on the definition, placed with `h.children.editor()` | `02_composition/50_bound-children.ts` |
+| A builder method | Returns `this`; repeated calls of a merging setter merge, `undefined` unsets | `src/ui/View.ts`, OpenTUI's `style` |
 | A typed host property | A setter named for the property, `.value(v)`, `.placeholder(p)` | OpenTUI, `Html.customElement` |
 | A service | `class X extends Context.Service<X, Interface>()("pkg/X")` with Layers, required in `R`, provided at the edge | `effect/AGENTS.md`, Writing Effect services |
 | A service with a default | `Context.Reference<A>("pkg/X", { defaultValue: () => … })`, for configuration, flags and anything with a real default | `effect/ai-docs/src/01_effect/03_services/10_reference.ts` |

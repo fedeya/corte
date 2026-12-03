@@ -4,7 +4,7 @@ import { Schema } from "effect"
 import { defineConfig } from "tsdown"
 
 // Bundles the internal @corte/* workspace packages, code and types, into the one published package.
-// Real dependencies (effect, @effect/ui, resvg, the Skia platform package) stay imports.
+// Real dependencies (effect, resvg, the Skia platform package) stay imports.
 const internal = /^@corte\//
 const packages = resolve(import.meta.dirname, "..")
 

@@ -1,11 +1,11 @@
 # Vocabularies and hosts
 
 How to put Effect UI on a new target so its builders behave like `Html`'s and `OpenTui`'s. Source:
-`@effect/ui/src/View.ts` (ElementBuilder, ContainerBuilder, withFields, withContent,
-withNoTextContent, Shorthand, shorthand, Vocabulary, Elements, WithTags, WithRequirements),
-`@effect/ui/src/html/Html.ts`, and the first-party OpenTUI vocabulary
-(`Effect-TS/ui/packages/ui-opentui/src/OpenTui.ts`, not installed here: read it at the pinned
-commit), plus `ai-docs/src/10_ui/60_opentui.ts`.
+`src/ui/View.ts` (ElementBuilder, ContainerBuilder, withFields, withContent, withNoTextContent,
+Shorthand, shorthand, Vocabulary, Elements, WithTags, WithRequirements), `src/ui/Renderer.ts`
+(Host), `src/ui/html/Html.ts`, and the first-party OpenTUI vocabulary
+(`Effect-TS/effect/packages/ui/opentui/src/OpenTui.ts`, not installed here: read it at the
+pinned version), plus `ai-docs/src/90_ui/12_hosts/`.
 
 ## The pieces
 
@@ -57,10 +57,10 @@ Every method returns `this` through a copy, never mutating:
 
 - `this.prop(name, value)` for a host property, `this.attr(name, value)` for an attribute.
 - `View.withFields(builder, { props })` when several fields change at once.
-- A merging setter, as OpenTUI's `style`, copies the props, sets each given key and deletes the
-  ones given `undefined`, then returns `View.withFields(builder, { props: next })`. Repeated calls
-  merge; an explicit `undefined` unsets. (Upstream renamed the field `elementProps`; use the name
-  the installed `View.ts` has.)
+- A merging setter, as OpenTUI's `style`, copies `elementProps`, sets each given key and deletes
+  the ones given `undefined`, then returns `View.withFields(builder, { elementProps: next })`.
+  Repeated calls merge; an explicit `undefined` unsets. Read what's set from `builder.elementProps`;
+  `props(...)` is the method that sets several properties.
 
 ```ts
 class LayoutElement<out Msg, out R = never, /* … */> extends VoidElement<Msg, R /* … */> {
@@ -90,11 +90,12 @@ class LayoutElement<out Msg, out R = never, /* … */> extends VoidElement<Msg, 
 - **Typed setters per host property**, named for the property: `.value(v)`, `.placeholder(p)`,
   `.title(t)`, `.focused(b)`. When a setter applies to some tags only, narrow it with a `this:`
   parameter on the node type rather than a separate class per tag. Don't reuse a name
-  `View.ElementBuilder` already has for its own fields and methods (`content`, `tag`, `props`,
-  `key`, `ref`, `attr`, `attrs`, `prop`, `on`, `onMount`, `forward`, `children`).
+  `View.ElementBuilder` already has for its own fields and methods (`content`, `tag`,
+  `elementKey`, `elementAttrs`, `elementProps`, `handlers`, `key`, `ref`, `attr`, `attrs`, `prop`,
+  `props`, `on`, `onMount`, `forward`, `children`).
 - Payload-typed events: a handler gets a plain payload decoded for the target, never the host's
   event object.
-- Keep the builder's fields to the base ones (`props`, `elementAttrs`, …). Effect UI copies a
+- Keep the builder's fields to the base ones (`elementProps`, `elementAttrs`, …). Effect UI copies a
   builder on every chain call with a fast path for classes that hold only the base fields; an extra
   own field takes the slow, generic copy.
 
@@ -102,8 +103,24 @@ class LayoutElement<out Msg, out R = never, /* … */> extends VoidElement<Msg, 
 
 A host renders a vocabulary's nodes: `Renderer.mount(component, props, container)` with a Layer
 from `Renderer.layer(host)`, and server-side `Renderer.prerender(component, props, options)`.
-Run Commands and Subscriptions through the runtime; don't call host APIs from views. First-party
-hosts to compare: `@effect/ui/html` (browser, server, hydration) and `@effect/ui-opentui`
+Both take props as a `Component.PropsInput`, plain props or an Effect that produces them; a
+caller holding props of a generic type passes `Effect.succeed(props)`, since a generic can't be
+shown not to be an Effect. Run Commands and Subscriptions through the runtime; don't call host
+APIs from views.
+
+A `Renderer.Host<Node>` provides node operations (`createElement(tag, props, parent?)`,
+`createText`, `setText`, `setAttr`, `setProp`, `insertBefore`, `remove`, `parentOf`, `nextOf`,
+`setEvents`) and states its capabilities: `elements`, `controlled` and `runsMounts` (`false`,
+`true`, or a function that runs each mount's body in its place, as a host that can't hand out real
+nodes would). The optional ones (`commit`, `normalizeAttrs`, `visible`, `fits`, `head`,
+`hydration`, `events`, `removeChildren`, `unmounting`, `viewTransition`, `hot`) default to the
+plain behaviour; their
+TSDoc on `Host` says when each is worth giving. Bound children move their nodes between parents,
+so a host whose nodes can't move everywhere gives `fits`.
+
+One component on several hosts is a `Def.logic(...)` finished per host (see components); the
+logic module imports no host, and its messages name what the user asked for, not the gesture. First-party
+hosts to compare: `effect/ui/html` (browser, server, hydration) and `@effect/ui-opentui`
 (terminal, with FFI-free tests through `TestHost.layer()`).
 
 ## Checks for a vocabulary

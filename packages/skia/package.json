@@ -12,6 +12,6 @@
   "dependencies": {
     "@corte/core": "workspace:*",
     "corte-skia-darwin-arm64": "workspace:*",
-    "effect": "4.1.7"
+    "effect": "4.2.0"
   }
 }

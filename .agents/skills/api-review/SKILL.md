@@ -37,7 +37,7 @@ Its findings come back as confident as its mistakes. Before reporting one, repro
 - **A type hole:** a temporary `tests/zz-review-*.test.ts` and `bun --bun tsc --noEmit`, where
   `@ts-expect-error` shows what fails and a plain line shows what compiles. Delete the file after.
 - **Runtime behavior:** a script under `out/review/`, which git ignores.
-- **A proposed alternative:** check that the installed `effect` and `@effect/ui` sources support
+- **A proposed alternative:** check that the installed `effect` sources, `effect/ui` included, support
   it before you call it feasible.
 - **A deviation from an upstream twin:** quote the twin's shape from the installed sources, with
   its file. A twin from memory doesn't count.

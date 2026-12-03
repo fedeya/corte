@@ -1,5 +1,5 @@
-import { layerHttp } from "@effect/ui/html/HtmlServerHttp"
-import { document } from "virtual:@effect/ui/document"
+import { layerHttp } from "effect/ui/html/HtmlServerHttp"
+import { document } from "virtual:effect/ui/document"
 import { App } from "./App.ts"
 import { guides } from "./guides.ts"
 import { referenceModules } from "./pages/ReferencePage.ts"

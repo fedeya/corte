@@ -1,8 +1,7 @@
 # Commands, Subscriptions, queries and mounts
 
-Source: `@effect/ui/AGENTS.md` (Command results, Loading data, Mounts, Document and window events,
-Forms), `ai-docs/src/10_ui/10_basics.ts`, `20_composition.ts`, `24_mounts.ts`,
-`25_document-events.ts`, `26_forms.ts`.
+Source: `ai-docs/src/90_ui/01_basics/` (the guide, Command results, tracing a workflow),
+`04_data/`, `06_forms/`, `07_browser/10_mounts.ts`, `20_document-events.ts`, `30_canvas.ts`.
 
 Pick by what the work is:
 
@@ -53,6 +52,9 @@ export class SaveNote extends Command.Service<SaveNote>()("notes/SaveNote", {
   fail, `Command.match` when it can.
 - `HtmlCommand.focus(ref, …)` and `HtmlCommand.scrollIntoView(ref, …)` act on an element named by
   `Html.ref` once the render is committed.
+- Each run gets its own span. A workflow spread over several runs ("check, ask, then rename")
+  keeps one trace: the first result carries its span as a `Command.SpanContext` field, the Model
+  keeps it, and the next Command is issued with `.pipe(Command.withParentSpan(span))`.
 
 ## Subscriptions
 
@@ -70,7 +72,7 @@ subscriptions: ({ model }) => [
 - Its source must be the clock or a service, so tests can drive it.
 - Save continuously like this instead of in a finalizer when the component leaves.
 - To restart work when a prop changes without resetting the Model, key a Subscription on the prop.
-- A kept-alive child's Subscriptions keep running: gate them on the Model.
+- A bound child's Subscriptions keep running while it's unplaced: gate them on the Model.
 - Document and window events are Subscriptions too: `HtmlSubscription.onDocument("keydown", handler,
   options)`, `shortcuts(table)`, `keySequences(table)`, `onWindow("focus" | "blur", handler)`,
   `onAnimationFrame((delta) => …)` gated on `model.running` with the delta capped. `capture: true`

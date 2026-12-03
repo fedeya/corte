@@ -1,4 +1,4 @@
-import * as Markdown from "@effect/ui/html/Markdown"
+import * as Markdown from "effect/ui/html/Markdown"
 import { Schema } from "effect"
 
 // The API reference `scripts/api.ts` reads from corte's TSDoc and the reference pages show: one
