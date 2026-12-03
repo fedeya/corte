@@ -3,6 +3,7 @@ import * as Function from "effect/Function"
 import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
 import type { View } from "./film.ts"
+import { frameEnd, framesBefore, onLine } from "./internal/frames.ts"
 import { Shot, TempoChange, type Timing } from "./internal/timeline.ts"
 import * as Moment from "./moment.ts"
 
@@ -11,11 +12,18 @@ import * as Moment from "./moment.ts"
 // root shares it; a view reads it with `reads: { cut: Cut.Cut }`.
 
 /**
- * The cut a view reads: the film's end, its shots laid out, and its tempo's changes, for `Cut.beat`.
+ * The cut a view reads: the film's end, its frame rate, its shots laid out, and its tempo's changes,
+ * for `Cut.beat`. A frame shows what happens in it, so `Cut.at` and `Cut.beat` read a moment by the
+ * frame it falls in.
  *
  * @category models
  */
-export const Shape = Schema.Struct({ end: Moment.Moment, shots: Schema.Array(Shot), tempo: Schema.Array(TempoChange) })
+export const Shape = Schema.Struct({
+  end: Moment.Moment,
+  fps: Schema.Int.check(Schema.isGreaterThan(0)),
+  shots: Schema.Array(Shot),
+  tempo: Schema.Array(TempoChange),
+})
 export type Shape = typeof Shape.Type
 
 /**
@@ -26,11 +34,16 @@ export type Shape = typeof Shape.Type
 export const Cut = Component.sharedKey({ name: "CutProvider", schema: Shape })
 
 /**
- * The cut a layout's `Timing` gives.
+ * The cut a layout's `Timing` gives, drawn at `fps` frames a second.
  *
  * @category constructors
  */
-export const fromTiming = (timing: Timing): Shape => ({ end: timing.end, shots: timing.shots, tempo: timing.tempo })
+export const fromTiming = (timing: Timing, fps: number): Shape => ({
+  end: timing.end,
+  fps,
+  shots: timing.shots,
+  tempo: timing.tempo,
+})
 
 /**
  * A shot as the cut has it: its key, its view's name and its span.
@@ -83,19 +96,21 @@ export const find = <const Name extends string, Props, Model, Msg, Events, S>(
   )
 
 /**
- * The shot on screen at a moment of the film, `None` past its end.
+ * The shot on screen at a moment of the film: the one drawn on the frame the moment falls in, which
+ * is the last shot to start in it or before it. `None` past the film's end.
  *
  * @category finding
  */
-export const at = (cut: Shape, moment: Moment.Moment): Option.Option<Placement> =>
-  Option.map(
-    Option.fromUndefinedOr(
-      cut.shots.find(
-        (shot) => Moment.isGreaterThanOrEqualTo(moment, shot.start) && Moment.isLessThan(moment, shot.end),
-      ),
-    ),
-    placement,
+export const at = (cut: Shape, moment: Moment.Moment): Option.Option<Placement> => {
+  const frame = Moment.toFrame(moment, cut.fps)
+  if (moment.flicks < 0 || frame >= framesBefore(cut.end, cut.fps)) return Option.none()
+  const started = cut.shots.filter((shot) => Moment.toFrame(shot.start, cut.fps) <= frame)
+  const last = started.reduce<Shot | undefined>(
+    (latest, shot) => (latest === undefined || Moment.isGreaterThanOrEqualTo(shot.start, latest.start) ? shot : latest),
+    undefined,
   )
+  return Option.map(Option.fromUndefinedOr(last), placement)
+}
 
 /**
  * Where a moment falls on the film's beat: its beat and bar since the film began, the beat in its
@@ -120,8 +135,10 @@ export type BeatPosition = typeof BeatPosition.Type
 
 /**
  * Where `moment` falls on the film's beat, `None` in a film without a tempo or before it starts. A
- * `Tempo.set` starts a bar where it happens, as it does in the timeline, and a line falls on its
- * nearest flick, so a moment the timeline reached with `Tempo.next` is on its line, with phase 0.
+ * frame shows what happens in it, so a beat whose line falls in the moment's frame is the beat
+ * there, its phase 0 until the line: a pulse peaks on the frame the beat is heard in. A `Tempo.set`
+ * starts a bar where it happens, as it does in the timeline, and a line falls on its nearest flick,
+ * so a moment the timeline reached with `Tempo.next` is on its line, with phase 0.
  *
  * ```ts
  * import { Option } from "effect"
@@ -149,24 +166,27 @@ export const beat: {
   (cut: Shape, moment: Moment.Moment): Option.Option<BeatPosition>
 } = Function.dual(2, (cut: Shape, moment: Moment.Moment): Option.Option<BeatPosition> => {
   const changes = [...cut.tempo].sort((a, b) => Moment.Order(a.at, b.at))
+  // Lines are counted to the end of the moment's frame, and a line within a microsecond after the
+  // moment is on it; the phase is from the moment itself.
   const at = moment.flicks
+  const until = Math.max(at + onLine, frameEnd(moment, cut.fps))
   let index = 0
   let bar = 0
   for (const [position, change] of changes.entries()) {
-    if (at < change.at.flicks) break
+    if (until < change.at.flicks) break
     const next = changes[position + 1]
     const beatLength = (60 / change.bpm) * Moment.flicksPerSecond
     const barLength = beatLength * change.beatsPerBar
-    // Lines at or before a moment, on a grid that starts with a downbeat at the change: a line is on
+    // Lines at or before a flick, on a grid that starts with a downbeat at the change: a line is on
     // its nearest flick.
     const linesTo = (flicks: number, length: number) => Math.floor((flicks - change.at.flicks + 0.5) / length) + 1
-    if (next !== undefined && at >= next.at.flicks) {
+    if (next !== undefined && until >= next.at.flicks) {
       index += linesTo(next.at.flicks - 1, beatLength)
       bar += linesTo(next.at.flicks - 1, barLength)
       continue
     }
-    const beats = linesTo(at, beatLength) - 1
-    const bars = linesTo(at, barLength) - 1
+    const beats = linesTo(until, beatLength) - 1
+    const bars = linesTo(until, barLength) - 1
     const line = change.at.flicks + Math.round(beats * beatLength)
     return Option.some({
       index: index + beats,

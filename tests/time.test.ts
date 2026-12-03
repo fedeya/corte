@@ -111,12 +111,14 @@ it.effect("opens and closes a window on the film's moments, on the frames they f
     const prepared = yield* Composition.prepare(film, undefined)
     const at = (frame: number) =>
       prepared.sceneAt(Composition.FrameIndex.make(frame)).pipe(Effect.map((scene) => texts(scene.root)))
-    expect(yield* at(12)).toEqual(["first 0/3 film 13"])
-    expect(yield* at(13)).toEqual(["line 0/3", "film 13", "two 0/2", "first 0/3 film 13"])
-    expect(yield* at(15)).toEqual(["line 2/3", "film 15", "first 0/3 film 13"])
-    expect(yield* at(16)).toEqual(["first 0/3 film 13"])
+    // Open from the frame 1.35 s falls in, on every frame that starts before 1.65 s.
+    expect(yield* at(12)).toEqual(["first 0/4 film 13"])
+    expect(yield* at(13)).toEqual(["line 0/4", "film 13", "two 0/2", "first 0/4 film 13"])
+    expect(yield* at(16)).toEqual(["line 3/4", "film 16", "first 0/4 film 13"])
+    expect(yield* at(17)).toEqual(["first 0/4 film 13"])
 
     const moment = Moment.zero
+    const maybe: number | undefined = undefined
     const Typed = Video.view({
       name: "Typed",
       view: (h) =>
@@ -124,6 +126,9 @@ it.effect("opens and closes a window on the film's moments, on the frames they f
           // @ts-expect-error a window closes at a moment or lasts some frames, not both
           Video.during(h, { from: moment, until: moment, durationInFrames: 3 }, () => h.group()),
           Video.at(h, { from: 0, until: moment, frame: 0 }, () => h.group()),
+          // Frames and moments at either end, and options that may be undefined.
+          Video.during(h, { from: moment, until: 30 }, () => h.group()),
+          Video.during(h, { key: undefined, from: undefined, durationInFrames: maybe }, () => h.group()),
         ),
     })
     expect(Typed).toBeDefined()

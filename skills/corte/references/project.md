@@ -19,7 +19,7 @@ The structure every corte film so far has converged on, and what `templates/film
 <film>/
   Film.ts        the default export: Film.composition, the assets, the timeline, the captions, the cast
   timeline.ts    fps, size, the tempo map, the shot list (bars, tempo, board frame), the beats
-  look.ts        palette, type keys and sizes, safe margins, since() and pulse(), shared drawing
+  look.ts        palette, type keys and sizes, safe margins, pulse(), shared drawing
   script.ts      the voices and their cast, and each shot's script: its lines and sounds, and the marks it returns
   score.ts       the music: a file you may use, or one synthesized on the grid
   shots.ts       the shots, as views that take their marks as props (one file per act when it grows)
@@ -106,7 +106,7 @@ that says its lines lasts as long as they do. Then:
    `Tempo.next("bar")`, or give the shot whole bars. For "the first downbeat at least half a bar
    after the line", sleep half a bar, `Effect.sleep(yield* Tempo.bars(0.5))`, then
    `Tempo.next("bar", { orNow: true })`, which takes a downbeat it's already on.
-4. Inside shots, animate from the marks, `since(now, change.start)` and
+4. Inside shots, animate from the marks, `Video.since(now, change.start)` and
    `Moment.progress(now.at, { from: line.start, to: line.end })`, never from frame numbers you
    counted. When a line changes, its picture and sounds move with it.
 5. Run `timeline` again after every script change: it warns about a voice that starts a line
@@ -136,10 +136,10 @@ never kept in module state: frames are drawn in any order on many cores.
 
 A stretch of a shot that starts later, such as a panel after the reveal, goes in a window:
 `Video.during(h, { key, from, durationInFrames }, (now) => ...)` draws only inside its frames, and
-there `now` counts from its start; on marks, `{ from: line.start, until: line.end }`, from the frame
-the line starts in to the one it ends in. It reads better than `frame < at ? [] : [...]` and `frame - at`
+there `now` counts from its start; on marks, `{ from: line.start, until: line.end }`, on every frame
+the line is heard in. It reads better than `frame < at ? [] : [...]` and `frame - at`
 sums, and stays right when the shot is drawn at another moment. Something that starts on a mark
-needs no window: `Animation.spring` holds until its frame passes 0, so `since(now, mark)` is its
+needs no window: `Animation.spring` holds until its frame passes 0, so `Video.since(now, mark)` is its
 frame.
 
 Helpers that two shots share go in `look.ts`. A helper that draws (a stamp, a lower third, a

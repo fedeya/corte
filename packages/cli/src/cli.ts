@@ -213,19 +213,19 @@ const inspect = Command.make(
 
 const decodeClip = Schema.decodeUnknownEffect(Audio.Clip)
 
-// A sound or line in the timeline: the frames it spans, and for a film the exact seconds.
+// A sound or line in the timeline: the frames it spans, and for a film its seconds.
 interface Heard {
   readonly startFrame: number
   readonly endFrame?: number
-  readonly start?: number
-  readonly end?: number
+  readonly startSeconds?: number
+  readonly endSeconds?: number
   readonly role?: string
   readonly speaker?: string
   readonly caption?: string
   readonly source: string
 }
 
-// Seconds to the flick's precision, as a timeline prints them, and a span of them as text.
+// Seconds to the microsecond, as a timeline gives them, and a span of them as text.
 const interval = (start: number, end: number) => `${start.toFixed(3)}–${end.toFixed(3)} s`
 const secondsOf = (moment: Moment.Moment) => Number(Moment.toSeconds(moment).toFixed(6))
 // The frames that start before a moment: the first frame at or after it is where something past it is gone.
@@ -238,8 +238,8 @@ const filmAudio = (timing: Film.Timing, video: Composition.Spec) => {
   const span = (start: Moment.Moment, end: Moment.Moment) => ({
     startFrame: Math.max(0, Moment.toFrame(start, video.fps)),
     endFrame: Math.min(video.durationInFrames, framesBefore(end, video.fps)),
-    start: secondsOf(start),
-    end: secondsOf(end),
+    startSeconds: secondsOf(start),
+    endSeconds: secondsOf(end),
   })
   return [
     ...timing.sounds.map((sound) => ({ ...span(sound.start, sound.end), role: sound.role, source: sound.sound })),
@@ -260,10 +260,12 @@ const timeline = Command.make(
     function* ({ composition, input }) {
       const prepared = yield* prepare(composition, input)
       const { video, timing } = prepared
-      // A film's shots with their exact seconds; a composition's scenes as it named them.
+      // A film's shots with their seconds; a composition's scenes as it named them.
       const scenes = prepared.scenes.map((scene) => {
         const shot = timing?.shots.find(({ key }) => key === scene.name)
-        return shot === undefined ? scene : { ...scene, start: secondsOf(shot.start), end: secondsOf(shot.end) }
+        return shot === undefined
+          ? scene
+          : { ...scene, startSeconds: secondsOf(shot.start), endSeconds: secondsOf(shot.end) }
       })
       // Every sound and line where it plays, voices at the length they were said: the frames to cut on.
       const resolved = timing === undefined ? yield* prepared.audio : undefined
@@ -293,7 +295,7 @@ const timeline = Command.make(
         ...scenes.map(
           (scene) =>
             `${scene.name} · [${scene.startFrame}, ${scene.startFrame + scene.durationInFrames}) · ${scene.durationInFrames} frames` +
-            ("start" in scene ? ` · ${interval(scene.start, scene.end)}` : "") +
+            ("startSeconds" in scene ? ` · ${interval(scene.startSeconds, scene.endSeconds)}` : "") +
             (scene.transition === undefined
               ? ""
               : ` · ${scene.transition.kind} over [${scene.transition.startFrame}, ${scene.transition.startFrame + scene.transition.durationInFrames})`),
@@ -304,7 +306,9 @@ const timeline = Command.make(
           .map((clip) => {
             const range = `[${clip.startFrame}, ${clip.endFrame ?? "?"})`.padEnd(12)
             const exact =
-              clip.start === undefined || clip.end === undefined ? "" : `${interval(clip.start, clip.end)}  `
+              clip.startSeconds === undefined || clip.endSeconds === undefined
+                ? ""
+                : `${interval(clip.startSeconds, clip.endSeconds)}  `
             const who = clip.speaker === undefined ? "" : `${clip.speaker}: `
             return `${range} ${exact}${(clip.role ?? "").padEnd(8)}  ${who}${clip.caption ?? clip.source}`
           }),
@@ -318,7 +322,7 @@ const timeline = Command.make(
   ),
 ).pipe(
   Command.withDescription(
-    "List named scenes and audio clips with the frames each spans, a film's to the exact second, and what looks wrong",
+    "List named scenes and audio clips with the frames each spans, a film's in seconds too, and what looks wrong",
   ),
 )
 

@@ -21,6 +21,7 @@ import * as Decoded from "./internal/decoded.ts"
 import { drawerOf } from "./internal/film-render.ts"
 import { captionsOf, soundtrack } from "./internal/film-sound.ts"
 import * as FilmTime from "./internal/film-time.ts"
+import { framesBefore } from "./internal/frames.ts"
 import { blend } from "./internal/transition.ts"
 import {
   now as filmNow,
@@ -1086,10 +1087,6 @@ const decodeFormat = Schema.decodeUnknownEffect(
   { onExcessProperty: "error" },
 )
 
-// The frames that start before a moment: the frame a moment is in starts at or before it.
-const framesBefore = (moment: Moment.Moment, fps: number) =>
-  moment.flicks <= 0 ? 0 : Moment.toFrame(Moment.fromFlicksUnsafe(moment.flicks - 1), fps) + 1
-
 const prepare = Effect.fnUntraced(function* <E, R, RA, S, C>(
   options: {
     readonly video: Composition.Format
@@ -1104,7 +1101,7 @@ const prepare = Effect.fnUntraced(function* <E, R, RA, S, C>(
   const { layout: laidOut, drawers } = yield* run(timeline.pipe(Effect.provideService(Assets.Assets, assets)))
   const { timing } = laidOut
   const video: Composition.Spec = Object.freeze({ ...format, durationInFrames: framesBefore(timing.end, fps) })
-  const cut = Cut.fromTiming(timing)
+  const cut = Cut.fromTiming(timing, fps)
   const ordered = [...timing.shots].sort((a, b) => Moment.Order(a.start, b.start))
   // A shot is on screen from the frame its start falls in, so a cut shows on the frame it happens in,
   // and what starts with the shot is heard in that frame; the last shot runs to the film's last frame.
