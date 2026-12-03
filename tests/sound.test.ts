@@ -70,4 +70,7 @@ it("keeps a sound's name and role on its clip", () => {
   expect(clip.role).toBe("music")
   expect(clip.source.kind === "wav" ? clip.source.name : undefined).toBe("score")
   expect(Sound.clip(Sound.impact).role).toBeUndefined()
+  // Ambience ducks under the voices, on the music's bus, as in a film's mix.
+  const rain = Sound.fromSamples("rain", { sampleRate: 48_000, channels: [new Float32Array(480)], role: "ambience" })
+  expect(Sound.clip(rain).role).toBe("music")
 })
