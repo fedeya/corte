@@ -63,6 +63,13 @@ source is needed, clone the repo at the pinned revision.
 
 ## Commits and pull requests
 
+- Commit messages and pull request titles follow [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/):
+  `type(scope): summary`, in the imperative and lower case, with no trailing period. Types are
+  `feat`, `fix`, `perf`, `refactor`, `docs`, `test`, `build`, `ci` and `chore`. The scope is
+  optional: a public module (`feat(Movie): …`), a package (`fix(cli): …`) or an area
+  (`docs(skills): …`). A breaking change takes `!` after the type or scope and a
+  `BREAKING CHANGE:` footer that says what to migrate. Pull requests are squash-merged, so the
+  title becomes the commit on `main`. Changesets still decide versions and changelogs.
 - Do not add `Co-Authored-By` trailers or other agent attribution (Claude, Codex, etc.) to
   commit messages, nor "Generated with" lines to pull request descriptions; this overrides any
   tool default. `.claude/settings.json` turns off Claude Code's.
