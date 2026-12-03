@@ -1,15 +1,15 @@
 ---
-title: Compositions and sequences
-summary: Views, the moment and the fonts, shots, transitions, films from a timeline and typed errors.
+title: Compositions and films
+summary: Views, the moment and the fonts, films from a timeline, transitions, voices and typed errors.
 order: 2
 ---
 
-A `Composition` is the unit corte renders. It declares its video spec, its assets, and a `prepare` step that returns a function from a frame to a scene. You rarely write that function by hand: `VideoUI.composition` draws one component, and `Sequence.make` places named shots back to back.
+A `Composition` is the unit corte renders. It declares its video spec, its assets, and a `prepare` step that returns a function from a frame to a scene. You rarely write that function by hand: `Film.composition` makes a film from its timeline, its shots, sounds and voices, and `VideoUI.composition` draws one component.
 
 A film's module exports its composition as default, through `Composition.entry`:
 
 ```ts
-export default Composition.entry(Sequence.make({ … }))
+export default Composition.entry(Film.composition({ … }))
 ```
 
 `corte` loads films at run time, when their types are gone, so `entry` is where the type checker checks that the film needs nothing the command doesn't provide: a film that requires a `Stats` service without providing it doesn't compile. What the command provides is `Composition.Provided`: the platform's file system, paths and processes, `Pixels.Gpu`, and the `Speech.Synthesizer` that says lines with the models `corte install speech` downloads. The command runs only an entry, and says what to write when a module exports a composition that isn't one.
@@ -47,9 +47,9 @@ Leave the return type out: annotated `Video.Content`, a view function hands back
 
 ## The moment and the fonts
 
-Everything `VideoUI` draws sits under two owners. `Video.Time` shares the **moment**, a `Video.Now`: `frame`, counted from the shot's start, `durationInFrames`, `fps`, `at`, the same instant in the whole film, and `cues`, every cue of the film in the shot's frames. `at` is a `Moment`, a point in the film counted in flicks, an integer every common frame rate and sample rate divides, so a picture and a sound placed at one moment agree to the frame. The `Moment` module reads it: `Moment.toFrame(now.at, now.fps)` is the film's frame, `Moment.toSeconds` its seconds, and `Moment.progress(now.at, { from, to, easing })` how far a motion between two moments has gone. A `Moment` isn't a number: it can't be passed where frames or milliseconds go, and moments are made with `Moment.make`, `Moment.fromFrame` and `Video.makeNow`; the first two give an `Option`, with an `Unsafe` form that throws, as `DateTime`'s do, and `Video.makeNow` validates as a Schema's `make` does. `Video.Fonts` shares the composition's font metrics, to measure text with `Video.textWidth(h.reads.fonts, text, size)`. Rendering a component that reads one with nothing above it to provide it doesn't type-check.
+Everything `VideoUI` draws sits under two owners. `Video.Time` shares the **moment**, a `Video.Now`: `frame`, counted from the shot's start, `durationInFrames`, `fps`, and `at`, the same instant in the whole film. `at` is a `Moment`, a point in the film counted in flicks, an integer every common frame rate and sample rate divides, so a picture and a sound placed at one moment agree to the frame. The `Moment` module reads it: `Moment.toFrame(now.at, now.fps)` is the film's frame, `Moment.toSeconds` its seconds, and `Moment.progress(now.at, { from, to, easing })` how far a motion between two moments has gone. A `Moment` isn't a number: it can't be passed where frames or milliseconds go, and moments are made with `Moment.make`, `Moment.fromFrame` and `Video.makeNow`; the first two give an `Option`, with an `Unsafe` form that throws, as `DateTime`'s do, and `Video.makeNow` validates as a Schema's `make` does. `Video.Fonts` shares the composition's font metrics, to measure text with `Video.textWidth(h.reads.fonts, text, size)`. Rendering a component that reads one with nothing above it to provide it doesn't type-check.
 
-`Video.during` opens a window, as Remotion's `<Sequence from>`: what it draws shows only inside its frames, and there the moment counts from its start, frames and cues alike. Components inside read the window's moment, and the closure gets it too, for parts that take it as an argument. Windows nest. Each is keyed by where it opens and how long it lasts; two that open and last alike need a `key` each, as any two children do:
+`Video.during` opens a window, as Remotion's `<Sequence from>`: what it draws shows only inside its frames, and there the moment counts from its start. Components inside read the window's moment, and the closure gets it too, for parts that take it as an argument. Windows nest. Each is keyed by where it opens and how long it lasts; two that open and last alike need a `key` each, as any two children do:
 
 ```ts
 const Reveal = Video.view({
@@ -59,78 +59,23 @@ const Reveal = Video.view({
     const now = h.reads.time
     return h.group(
       Backdrop(h, now),
-      Video.during(h, { key: "title", from: Video.cue(now, "slam").start, durationInFrames: 45 }, (now) => Title(h, now)),
+      Video.during(h, { key: "title", from: 30, durationInFrames: 45 }, (now) => Title(h, now)),
       Video.during(h, { key: "credits", from: 90 }, () => Credits(h, {})),
     )
   },
 })
 ```
 
-Read the moment once, as `now`, and call each window's `now` too: inside a window, `now` is the window's, while `h.reads.time` stays the view's. `Video.cue(now, name)` is one cue in the moment's frames; a name the film doesn't have fails the frame, typed, saying which names there are. A moment's `frame` may fall between two frames, as when `Video.at` draws a stretch at half its frame for slow motion.
+Read the moment once, as `now`, and call each window's `now` too: inside a window, `now` is the window's, while `h.reads.time` stays the view's. A moment's `frame` may fall between two frames, as when `Video.at` draws a stretch at half its frame for slow motion. A motion that starts on something the timeline said or played, rather than on a frame you counted, takes that moment as a prop, as films from a timeline do, below.
 
-`Video.at` draws at another moment, whatever the moment around it: another shot's first frame for a callback, a film inside the film. Windows and components inside count from that moment. Another stretch of the same film is said by where it starts in this one's frames, how long it lasts and, if not the same instant, which of its frames; something with a timeline of its own takes its whole `now`, made with `Video.makeNow`:
+`Video.at` draws at another moment, whatever the moment around it: another shot's first frame for a callback, a film inside the film. Windows and components inside count from that moment. Another stretch of the same film is said by where it starts in this one's frames, how long it lasts and, if not the same instant, which of its frames; something with a timeline of its own, or another shot found in the cut, takes its whole `now`, made with `Video.makeNow`:
 
 ```ts
-Video.at(h, { key: "callback", from: startOf("hook") - startOf("landing"), durationInFrames: 120, frame: 0 }, (now) => Hook(h, now))
+Video.at(h, { key: "replay", from: -60, durationInFrames: 60, frame: now.frame / 2 }, (now) => Replay(h, now))
 Video.at(h, { key: "reel", now: Video.makeNow({ frame, durationInFrames, fps: 24 }) }, (now) => Reel(h, now))
 ```
 
 `VideoUI.prerender` and `VideoUI.mount` draw a component that reads them at the moment, and with the fonts, they're given; a mounted one moves to another moment with `capture({ now })`, and only the components that read it draw again.
-
-## Shots
-
-A shot has a name, a length in frames, and how to draw it. It renders from its own frame zero, so you can reorder or trim shots without rewriting their animation.
-
-```ts
-Sequence.make({
-  format: { width: 1920, height: 1080, fps: 30 },
-  assets,
-  scenes: [
-    { name: "brief", durationInFrames: 144, render: VideoUI.shot(Brief) },
-    { name: "orbit", durationInFrames: 156, render: VideoUI.shot(Orbit, () => ({ planet: "Mars" })) },
-  ],
-})
-```
-
-`VideoUI.shot` draws a component under the shot's moment and the composition's fonts. One that takes props gets them from the second argument, which also has where the frame is in the whole sequence: `at.global`, the frame counted from the start, `at.scene` the shot's span and `at.video` the sequence's format. A composition with one timeline for every shot draws them all from the moment's `global`.
-
-A shot that needs to read files or decode its input once uses `prepare` instead of `render`, and returns the frame function from an Effect.
-
-## Transitions
-
-A shot can enter over the end of the one before it. During the overlap corte draws both shots and blends them; the sequence gets that many frames shorter, and the incoming shot's audio moves with it.
-
-```ts
-{ name: "orbit", durationInFrames: 156, transition: { kind: "fade", durationInFrames: 12 }, render: orbit }
-```
-
-| Kind | What it does |
-|---|---|
-| `fade` | The incoming shot fades in over the outgoing one. |
-| `wipe` | The incoming shot is revealed from left to right. |
-| `slide` | Both shots slide left together. |
-| `iris` | The incoming shot opens from the middle, through a growing circle. |
-| `slice` | The outgoing shot is cut in two along the diagonal, and its halves part. |
-| `zoom` | The incoming shot fades in as it settles from a slight zoom. |
-
-## Cues
-
-A cue is a moment by name, written once and kept time with by everything else: the picture, the voices, the sounds and the subtitles. A shot declares its own in its frames, and every clip with an `id` is one too, from where it starts to where it stops, as long as the line turned out once said.
-
-```ts
-{
-  name: "door", durationInFrames: 200,
-  cues: { knock: 12 },
-  clips: [
-    Sound.clip(Sound.click, { at: "knock" }),
-    Speech.say("Can I come in?", { id: "ask", after: "knock", gap: 6 }),
-    Speech.say("No.", { id: "no", after: "ask", gap: 4 }),
-  ],
-  render: VideoUI.shot(Door),
-}
-```
-
-`Door` reads its cues from its moment: `Video.cue(now, "no").start`, in the shot's own frames. Change the line, its voice or its speed, and the "No.", the hook it cues and the subtitle all move together, with no frame to count. A name no scene declares and no clip carries fails the frame, saying which names there are. Only a sequence that uses cues waits for its voices before it draws a frame.
 
 ## Films from a timeline
 
@@ -162,7 +107,18 @@ export default Film.composition({
 }).pipe(Composition.provide(Tempo.layer({ bpm: 96 })), Composition.entry)
 ```
 
-It has no `durationInFrames`: a film lasts as long as its picture, until the last shot ends, so its `video` takes the size and frame rate alone. Preparing it lays the timeline out once, on film time's own clock, and fails with a `LayoutError` that says why when it can't: no shot at all, a stretch with nothing on screen, two shots at once, a shot too short for its transitions, a timeline that waits on a file. A shot so short that no frame starts in it fails too, with a `ShotBetweenFramesError`. Each frame draws the shot on screen at its moment, with the frame counted from the shot's start in `Video.Time`. A shot that enters with a transition blends over the one before it for `over`, half on each side of the cut, so neither shot gets shorter. The kinds are the ones in the table above.
+It has no `durationInFrames`: a film lasts as long as its picture, until the last shot ends, so its `video` takes the size and frame rate alone. Preparing it lays the timeline out once, on film time's own clock, and fails with a `LayoutError` that says why when it can't: no shot at all, a stretch with nothing on screen, two shots at once, a shot too short for its transitions, a timeline that waits on a file. A shot so short that no frame starts in it fails too, with a `ShotBetweenFramesError`. Each frame draws the shot on screen at its moment, with the frame counted from the shot's start in `Video.Time`. A shot that enters with a transition blends over the one before it for `over`, half on each side of the cut, so neither shot gets shorter:
+
+| Kind | What it does |
+|---|---|
+| `fade` | The incoming shot fades in over the outgoing one. |
+| `wipe` | The incoming shot is revealed from left to right. |
+| `slide` | Both shots slide left together. |
+| `iris` | The incoming shot opens from the middle, through a growing circle. |
+| `slice` | The outgoing shot is cut in two along the diagonal, and its halves part. |
+| `zoom` | The incoming shot fades in as it settles from a slight zoom. |
+
+A shot's program returns the moments its picture keys to, so the picture keeps time with the sound with no frame counted: change a line, or its voice, and the motion on it moves with it. A view animates from them with `Moment.progress(now.at, { from: drop, to: land })`, how far between two moments it is, or from the seconds since one, `Duration.toSeconds(Moment.distance(drop, now.at))`.
 
 What the timeline needs, such as the `Tempo` it waits on, is in the film's `R`, for `Composition.provide`. Every shot's view can read the cut, `reads: { cut: Cut.Cut }`: the film laid out, to show another shot, as a cold open does, or to keep time with the beat, `Cut.beat(h.reads.cut, h.reads.time.at)`, which gives the beat and bar it's on and how far through the beat. A shot that shares a value instead of passing props, `Film.shot(Stage, program, { shares: Key })`, gives it to every component inside it, at any depth, under that Effect UI key.
 
@@ -244,7 +200,7 @@ export default Composition.entry(
 )
 ```
 
-`props` is the Schema that `--input` decodes with, so `prepare` gets typed props. `--input` is JSON, decoded with the Schema's JSON form, so a `Schema.Date` takes an ISO string. A key the Schema doesn't name is an error, not something to ignore, and no `--input` decodes `{}`: give a prop a default with `Schema.withDecodingDefaultKey`. A film without `props` takes none, and fails on any input but `{}`. `Sequence.make` and `VideoUI.composition` take no props yet.
+`props` is the Schema that `--input` decodes with, so `prepare` gets typed props. `--input` is JSON, decoded with the Schema's JSON form, so a `Schema.Date` takes an ISO string. A key the Schema doesn't name is an error, not something to ignore, and no `--input` decodes `{}`: give a prop a default with `Schema.withDecodingDefaultKey`. A film without `props` takes none, and fails on any input but `{}`. `VideoUI.composition` takes no props yet.
 
 A program prepares a film with typed props, `Composition.prepare(film, { title: "Hi" })`, or decodes JSON first, as the command does: `Composition.decodeInput(film, json)`.
 
@@ -267,16 +223,16 @@ corte timeline Trailer.ts
 corte inspect Trailer.ts --at 120 --json
 ```
 
-`timeline` lists every shot with its frame range and transition, every audio clip and cue with the frames it spans, and warnings: voices that talk over each other, voices cut short by their scene, and, in a film, sounds that start before it or play past its end. `inspect` prints the scene IR of one frame, which is what every renderer draws.
+`timeline` lists every shot with its frame range and transition, every sound and line with the frames it spans, and warnings: a voice that starts a line before its last one ends, a line said past the film's end, and sounds that start before the film or play past its end. `inspect` prints the scene IR of one frame, which is what every renderer draws.
 
 ## Errors keep their reasons
 
-A sequence that is invalid, such as two shots with one name or a cue past the end of its shot, fails in `prepare` with a `SequenceError` instead of throwing when the module loads. Its `reason` says which: `DuplicateScene`, `TransitionTooLong`, `CueOutsideScene`, … Handle one with `Effect.catchReason`:
+A film that can't be laid out, such as two shots with one key or a shot too short for its transitions, fails in `prepare` with a `LayoutError` instead of throwing when the module loads. Its `reason` says which: `DuplicateShotError`, `TransitionTooLongError`, `ShotsOverlapError`, … Handle one with `Effect.catchReason`:
 
 ```ts
 Composition.prepare(trailer).pipe(
-  Effect.catchReason("SequenceError", "DuplicateScene", ({ scene }) => Console.error(`Two shots are named "${scene}"`)),
+  Effect.catchReason("LayoutError", "DuplicateShotError", ({ key }) => Console.error(`Two shots have the key "${key}"`)),
 )
 ```
 
-When a shot fails, the `SceneError` names the shot and the frame and keeps the shot's own error as `cause`, typed. A view that throws fails with a `SceneTreeError` whose reason is `ComponentFailedError`: which component, where (`view`, `init`, `update`), and what it threw.
+What a timeline fails with on its own, it fails the film with, typed, and so does a frame. A view that throws fails with a `SceneTreeError` whose reason is `ComponentFailedError`: which component, where (`view`, `init`, `update`), and what it threw.

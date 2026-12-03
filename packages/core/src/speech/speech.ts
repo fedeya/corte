@@ -5,7 +5,6 @@ import * as Layer from "effect/Layer"
 import * as Option from "effect/Option"
 import * as Path from "effect/Path"
 import * as Schema from "effect/Schema"
-import type * as Audio from "../audio.ts"
 import * as Cache from "./cache.ts"
 import * as Kitten from "./kitten.ts"
 import * as Kokoro from "./kokoro.ts"
@@ -272,99 +271,8 @@ export const transcriber: Layer.Layer<Transcriber, never, FileSystem.FileSystem 
   }),
 )
 
-type Clip = typeof Audio.Clip.Encoded
-
 /**
- * A voice clip of a line said by the synthesizer, placed like any other clip. Its caption is the
- * line itself unless `caption` gives another, such as a translation, or `false` for none.
- *
- * ```ts
- * import { Audio, Speech } from "corte"
- *
- * // The director's line in Spanish, captioned in English, and the answer through a megaphone.
- * const audio: Audio.TimelineInput = {
- *   clips: [
- *     Speech.say("¡Corten!", { id: "cut", startFrame: 150, language: "es", voice: "F2", caption: "Cut!", speaker: "DIRECTORA" }),
- *     Speech.say("That's a wrap.", { after: "cut", gap: 8, model: "kokoro", voice: "bm_george", filters: Audio.megaphone }),
- *   ],
- * }
- * ```
- *
- * @category lines
- */
-export const say = <const M extends Model = Model>(
-  text: string,
-  options: {
-    readonly startFrame?: number
-    /** The model that says it; without one, `Speech.layer`'s. */
-    readonly model?: M
-    /** Supertonic's are `F1`–`F5` and `M1`–`M5`; Kokoro's, `af_heart` and 27 more; Kitten's, `Leo` and 7 more. */
-    readonly voice?: Cast[M]["voice"] | (string & {})
-    /** An ISO 639-1 code, such as `en` or `es`. */
-    readonly language?: Cast[M]["language"] | (string & {})
-    /** 1 is the model's own pace; above is faster. */
-    readonly speed?: number
-    readonly gain?: number
-    readonly caption?: string | false
-    /** Who says it: subtitles name them, and WebVTT tags their voice. */
-    readonly speaker?: string
-    /** Sound effects on the take, such as `Audio.megaphone`. */
-    readonly filters?: ReadonlyArray<Audio.Filter>
-    /**
-     * The line's name as a cue: other lines and sounds can start `at` or `after` it, and a
-     * sequence's shots read when it really starts and ends.
-     */
-    readonly id?: string
-    /** Say it when a cue ends, a line's `id` or a scene's moment: it takes the place of `startFrame`. */
-    readonly after?: string | { readonly cue: string; readonly gap?: number }
-    /** Frames between the end of the cue it comes `after` and this line; negative overlaps them. */
-    readonly gap?: number
-    /** Say it when a cue starts: it takes the place of `startFrame`. */
-    readonly at?: string
-    /** Frames after the start of the cue it comes `at`; negative is before. */
-    readonly offset?: number
-  } = {},
-): Clip => ({
-  source: {
-    kind: "speech",
-    text,
-    ...(options.model === undefined ? {} : { model: options.model }),
-    ...(options.voice === undefined ? {} : { voice: options.voice }),
-    ...(options.language === undefined ? {} : { language: options.language }),
-    ...(options.speed === undefined ? {} : { speed: options.speed }),
-  },
-  role: "voice",
-  ...(options.startFrame === undefined ? {} : { startFrame: options.startFrame }),
-  ...(options.gain === undefined ? {} : { gain: options.gain }),
-  ...(options.caption === false ? {} : { caption: options.caption ?? text }),
-  ...(options.speaker === undefined ? {} : { speaker: options.speaker }),
-  ...(options.filters === undefined ? {} : { filters: options.filters }),
-  ...(options.id === undefined ? {} : { id: options.id }),
-  ...(options.after === undefined
-    ? {}
-    : {
-        after:
-          typeof options.after === "string"
-            ? { cue: options.after, ...(options.gap === undefined ? {} : { gap: options.gap }) }
-            : options.after,
-      }),
-  ...(options.at === undefined
-    ? {}
-    : { at: { cue: options.at, ...(options.offset === undefined ? {} : { offset: options.offset }) } }),
-})
-
-type SpeechSource = Extract<Clip["source"], { readonly kind: "speech" }>
-
-const lineOf = (source: SpeechSource): Line => ({
-  text: source.text,
-  ...(source.model === undefined ? {} : { model: source.model }),
-  ...(source.voice === undefined ? {} : { voice: source.voice }),
-  ...(source.language === undefined ? {} : { language: source.language }),
-  ...(source.speed === undefined ? {} : { speed: source.speed }),
-})
-
-/**
- * A take without the silence around the voice, so a line starts on its `startFrame` and its
+ * A take without the silence around the voice, so a line starts when it's said and its
  * caption lasts as long as it is heard. Keeps 30 ms before the first sound and 150 ms after the last.
  * Anything but 16-bit PCM WAV is left as it is.
  *
@@ -539,44 +447,4 @@ export const model = Effect.fnUntraced(function* <const M extends Model>(
       ),
   }
   return implementation
-})
-
-/**
- * Says every speech clip of a timeline and plays the WAVs instead. Takes are cached by line, so
- * a line is synthesized once, until its text, voice or settings change.
- *
- * @category lines
- */
-export const resolve = Effect.fn("Speech.resolve")(function* (
-  timeline: Audio.TimelineInput,
-  synthesizer: Option.Option<Synthesizer["Service"]>,
-) {
-  const speech = timeline.clips.flatMap((clip, index) =>
-    clip.source.kind === "speech" ? [{ index, source: clip.source }] : [],
-  )
-  if (speech.length === 0) return timeline
-  if (Option.isNone(synthesizer)) {
-    return yield* new SpeechError({
-      message: "This composition says lines with Speech.say: provide a Speech.Synthesizer, such as Speech.layer()",
-    })
-  }
-  const said = yield* takes(
-    synthesizer.value,
-    speech.map(({ source }) => lineOf(source)),
-  )
-  const files = new Map(speech.map(({ index }, position) => [index, said[position]?.file]))
-  return {
-    ...timeline,
-    clips: timeline.clips.map((clip, index) => {
-      const file = files.get(index)
-      if (file === undefined || clip.source.kind !== "speech") return clip
-      // What was said stays with the take, for whatever listens to the mix.
-      const { text, language } = clip.source
-      return {
-        script: { text, ...(language === undefined ? {} : { language }) },
-        ...clip,
-        source: { kind: "file" as const, path: file },
-      }
-    }),
-  }
 })

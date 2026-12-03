@@ -3,7 +3,6 @@ import * as MessageLog from "effect/ui/MessageLog"
 import * as Renderer from "effect/ui/Renderer"
 import type * as Cause from "effect/Cause"
 import * as Effect from "effect/Effect"
-import * as Option from "effect/Option"
 import * as Predicate from "effect/Predicate"
 import * as Ref from "effect/Ref"
 import * as Scheduler from "effect/Scheduler"
@@ -12,18 +11,9 @@ import type * as Scope from "effect/Scope"
 import * as Semaphore from "effect/Semaphore"
 import type * as Audio from "../audio.ts"
 import type * as Captions from "../captions.ts"
-import {
-  type Composition,
-  CueSheet,
-  type FrameIndex,
-  make as makeComposition,
-  type NoProps,
-  type Spec,
-} from "../composition.ts"
+import { type Composition, type FrameIndex, make as makeComposition, type NoProps, type Spec } from "../composition.ts"
 import * as Assets from "../render/assets.ts"
 import * as Scene from "../scene.ts"
-import { MissingCue, type ShotAt, type ShotFrame } from "../sequence.ts"
-import type * as Speech from "../speech/speech.ts"
 import * as Moment from "../moment.ts"
 import * as Metrics from "../text/metrics.ts"
 import { component as define, type Elements, name } from "./elements.ts"
@@ -123,7 +113,6 @@ export class SceneTreeError extends Schema.TaggedError<SceneTreeError>("corte/Vi
       CommandIssuedError,
       InvalidTreeError,
       PreviewUnavailableError,
-      MissingCue,
     ]),
   },
 ) {
@@ -305,20 +294,15 @@ const squash = (cause: Cause.Cause<unknown>): unknown => {
   return cause
 }
 
-const failure = (failed: MessageLog.Failed) => {
-  const cause = squash(failed.cause)
-  // A cue the film doesn't have is the frame's own failure, typed, wherever the view asked for it.
-  return new SceneTreeError({
-    reason: Schema.is(MissingCue)(cause)
-      ? cause
-      : new ComponentFailedError({
-          component: failed.component.definition.name,
-          path: failed.path,
-          phase: failed.in,
-          cause,
-        }),
+const failure = (failed: MessageLog.Failed) =>
+  new SceneTreeError({
+    reason: new ComponentFailedError({
+      component: failed.component.definition.name,
+      path: failed.path,
+      phase: failed.in,
+      cause: squash(failed.cause),
+    }),
   })
-}
 
 const render = Effect.fnUntraced(function* <Name extends string, Props, Model, Msg, Events, R>(
   component: Members<Name, Props, Model, Msg, Events, R>,
@@ -447,19 +431,10 @@ const noProps = <Props>(component: { readonly props: Schema.Codec<Props, unknown
   return () => props
 }
 
-const noCues = Effect.succeed<Audio.Cues>({})
-
-// The cues of a frame's moment: the composition's cue sheet, once its audio is placed, or none
-// outside a composition.
-const cueSheet = Effect.serviceOption(CueSheet).pipe(
-  Effect.flatMap((sheet) => (Option.isSome(sheet) ? sheet.value.cues : noCues)),
-)
-
 /**
  * Each frame of a component, with the composition's fonts, under a `Video.Time` whose moment is that
  * frame of the whole video: `propsAt` gives its props. For a composition's `prepare`, which has the
- * fonts. With `cues: true` the moment has the composition's cues, and every frame waits for the audio
- * they come from; without, it has none, and no frame waits.
+ * fonts.
  *
  * @category rendering
  */
@@ -467,38 +442,25 @@ export const frames = Effect.fnUntraced(function* <Name extends string, Props, M
   component: Drawable<Name, Props, Model, Msg, Events>,
   propsAt: (frame: FrameIndex) => Props,
   video: Spec,
-  options: { readonly cues?: boolean } = {},
 ) {
   const { fonts } = yield* Assets.Assets
   const root = provided(component)
-  const cuesOf = options.cues === true ? cueSheet : noCues
-  return (frame: FrameIndex): Effect.Effect<Scene.Frame, SceneTreeError | Audio.AudioError | Speech.SpeechError> =>
-    cuesOf.pipe(
-      Effect.flatMap((cues) =>
-        render(
-          root,
-          {
-            now: {
-              frame,
-              durationInFrames: video.durationInFrames,
-              fps: video.fps,
-              at: Moment.fromFrameUnsafe(frame, video.fps),
-              cues,
-            },
-            fonts,
-            props: propsAt(frame),
-          },
-          video,
-        ),
-      ),
-      Effect.map(({ scene }) => scene),
-    )
+  return (frame: FrameIndex): Effect.Effect<Scene.Frame, SceneTreeError> =>
+    render(
+      root,
+      {
+        now: {
+          frame,
+          durationInFrames: video.durationInFrames,
+          fps: video.fps,
+          at: Moment.fromFrameUnsafe(frame, video.fps),
+        },
+        fonts,
+        props: propsAt(frame),
+      },
+      video,
+    ).pipe(Effect.map(({ scene }) => scene))
 })
-
-// Whether an audio declared as data names a clip, so frames keep time with it. An Effect's clips
-// aren't known until it runs, and no frame should wait for that.
-const namesClips = (audio: Audio.Declaration | undefined) =>
-  audio !== undefined && !Effect.isEffect(audio) && audio.clips.some((clip) => clip.id !== undefined)
 
 type CompositionOptions<R, S> = {
   readonly video: Spec
@@ -511,8 +473,7 @@ type CompositionOptions<R, S> = {
 /**
  * A composition that draws one component at every frame, under its moment and the composition's
  * fonts. A component that takes props gets them from `props(frame)`; one that only reads needs none.
- * The moment has the cues of the clips its audio names with an `id`, when the audio is declared as
- * data: then, as a sequence that uses cues, it waits for its voices before it draws.
+ * A film with shots, voices and sounds is made from its timeline instead, with `Film.composition`.
  *
  * ```ts
  * import { Animation, Composition, Video, VideoUI } from "corte"
@@ -540,13 +501,13 @@ type CompositionOptions<R, S> = {
  */
 export function composition<const Name extends string, Model, Msg, Events, R = never, S = never>(
   options: CompositionOptions<R, S> & { readonly component: Drawable<Name, Record<never, never>, Model, Msg, Events> },
-): Composition<SceneTreeError | Audio.AudioError | Speech.SpeechError | S, R, NoProps>
+): Composition<SceneTreeError | S, R, NoProps>
 export function composition<const Name extends string, Props, Model, Msg, Events, R = never, S = never>(
   options: CompositionOptions<R, S> & {
     readonly component: Drawable<Name, Props, Model, Msg, Events>
     readonly props: (frame: FrameIndex) => Props
   },
-): Composition<SceneTreeError | Audio.AudioError | Speech.SpeechError | S, R, NoProps>
+): Composition<SceneTreeError | S, R, NoProps>
 export function composition<const Name extends string, Props, Model, Msg, Events, R = never, S = never>({
   video,
   assets,
@@ -557,53 +518,14 @@ export function composition<const Name extends string, Props, Model, Msg, Events
 }: CompositionOptions<R, S> & {
   readonly component: Drawable<Name, Props, Model, Msg, Events>
   readonly props?: (frame: FrameIndex) => Props
-}): Composition<SceneTreeError | Audio.AudioError | Speech.SpeechError | S, R, NoProps> {
+}): Composition<SceneTreeError | S, R, NoProps> {
   return makeComposition({
     video,
     assets,
     ...(audio === undefined ? {} : { audio }),
     ...(captions === undefined ? {} : { captions }),
-    prepare: () => frames(component, props ?? noProps(component), video, { cues: namesClips(audio) }),
+    prepare: () => frames(component, props ?? noProps(component), video),
   })
-}
-
-/**
- * A sequence shot that draws one component, sized to the sequence, under the shot's moment (its
- * frames, its length and its cues) and the composition's fonts. A component that only reads needs
- * no props, `render: VideoUI.shot(Title)`; one that takes them gets them from `props`, which also
- * has the frame and where it is in the sequence: `render: VideoUI.shot(Title, () => ({ text: "corte" }))`.
- *
- * @category rendering
- */
-export function shot<const Name extends string, Model, Msg, Events>(
-  component: Drawable<Name, Record<never, never>, Model, Msg, Events>,
-): ShotAt<SceneTreeError>
-export function shot<const Name extends string, Props, Model, Msg, Events>(
-  component: Drawable<Name, Props, Model, Msg, Events>,
-  props: (frame: FrameIndex, at: ShotFrame) => Props,
-): ShotAt<SceneTreeError>
-export function shot<const Name extends string, Props, Model, Msg, Events>(
-  component: Drawable<Name, Props, Model, Msg, Events>,
-  props?: (frame: FrameIndex, at: ShotFrame) => Props,
-): ShotAt<SceneTreeError> {
-  const root = provided(component)
-  const propsAt = props ?? noProps(component)
-  return (frame, at) =>
-    render(
-      root,
-      {
-        now: {
-          frame,
-          durationInFrames: at.scene.durationInFrames,
-          fps: at.video.fps,
-          at: Moment.fromFrameUnsafe(at.global, at.video.fps),
-          cues: at.cues,
-        },
-        fonts: at.fonts,
-        props: propsAt(frame, at),
-      },
-      at.video,
-    ).pipe(Effect.map(({ scene }) => scene))
 }
 
 /**
@@ -627,7 +549,6 @@ export const overlay = <Name extends string, Props, Model, Msg, Events>(
           durationInFrames: at.video.durationInFrames,
           fps: at.video.fps,
           at: Moment.fromFrameUnsafe(at.frame, at.video.fps),
-          cues: at.cues,
         },
         fonts: at.fonts,
         props: props(caption, at),

@@ -22,7 +22,6 @@
     "./Replay": "./src/effect-ui/replay.ts",
     "./Resvg": "./src/render/resvg.ts",
     "./Scene": "./src/scene.ts",
-    "./Sequence": "./src/sequence.ts",
     "./Sound": "./src/sound.ts",
     "./Space": "./src/space.ts",
     "./Speech": "./src/speech/speech.ts",

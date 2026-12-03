@@ -13,7 +13,7 @@ tries to break it, and you check what it finds before anything reaches the user.
 
 - **Base:** the user's ref, or `git merge-base HEAD origin/main`.
 - **What changed in the public surface:** `git diff <base> -- packages/core/src packages/corte/src`.
-  List every export that is new or changed, with its module (`Video.during`, `VideoUI.shot`'s
+  List every export that is new or changed, with its module (`Video.during`, `Sound.play`'s
   overloads, …). An export the change extends counts whole: when a function gains an option, its
   whole signature is in scope, the parts it had before included.
 - **Where it's used:** the examples, `skills/corte/` (the template and references agents learn

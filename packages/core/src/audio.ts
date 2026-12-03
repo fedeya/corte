@@ -15,15 +15,6 @@ const Source = Schema.Union([
     /** What made it, for `corte timeline` to list it by: a film's sounds carry their own name. */
     name: Schema.optionalKey(Schema.NonEmptyString),
   }),
-  /** A line for a synthesized voice to say: see `Speech.say`. It becomes a WAV before anything plays it. */
-  Schema.Struct({
-    kind: Schema.Literal("speech"),
-    text: Schema.NonEmptyString,
-    model: Schema.optionalKey(Schema.NonEmptyString),
-    voice: Schema.optionalKey(Schema.NonEmptyString),
-    language: Schema.optionalKey(Schema.NonEmptyString),
-    speed: Schema.optionalKey(Schema.Finite.check(Schema.isBetween({ minimum: 0.5, maximum: 2 }))),
-  }),
 ])
 
 const Hertz = Schema.Finite.check(Schema.isBetween({ minimum: 20, maximum: 20_000 }))
@@ -88,23 +79,8 @@ export const telephone: ReadonlyArray<Filter> = [
 export const hall: ReadonlyArray<Filter> = [{ kind: "echo", delay: 0.09, decay: 0.4 }]
 
 /**
- * Starts a clip when a cue ends, plus `gap` frames, which may be negative. A cue is a clip's `id`,
- * or a moment a sequence's scene declares by name.
- *
- * @category clips
- */
-export const After = Schema.Struct({ cue: Schema.NonEmptyString, gap: Schema.optionalKey(Schema.Int) })
-
-/**
- * Starts a clip when a cue starts, plus `offset` frames, which may be negative.
- *
- * @category clips
- */
-export const At = Schema.Struct({ cue: Schema.NonEmptyString, offset: Schema.optionalKey(Schema.Int) })
-
-/**
- * One clip of a composition's audio: its sound, where it starts or the cue it follows, how much of
- * it plays and how loud, and what it says, for captions and for `corte listen`.
+ * One clip of a composition's audio: its sound, where it starts, how much of it plays and how
+ * loud, and what it says, for captions and for `corte listen`.
  *
  * @category clips
  */
@@ -122,22 +98,12 @@ export const Clip = Schema.Struct({
   /**
    * What a voice says, and in what language, as an ISO 639-1 code: what `corte listen` checks it
    * can make out in the mix, when the caption says something else, such as a translation.
-   * `Speech.say` fills it in.
    */
   script: Schema.optionalKey(
     Schema.Struct({ text: Schema.NonEmptyString, language: Schema.optionalKey(Schema.NonEmptyString) }),
   ),
   /** Sound effects on this clip alone, in order. */
   filters: Schema.optionalKey(Schema.Array(Filter)),
-  /**
-   * The clip's name as a cue: other clips can start `at` it or `after` it, and a sequence's shots
-   * read when it really starts and ends, as said.
-   */
-  id: Schema.optionalKey(Schema.NonEmptyString),
-  /** Start when a cue ends instead of at `startFrame`: lines said one after another. */
-  after: Schema.optionalKey(After),
-  /** Start when a cue starts instead of at `startFrame`: a sound on a moment. */
-  at: Schema.optionalKey(At),
 })
 export type Clip = typeof Clip.Type
 
@@ -155,7 +121,7 @@ export const Timeline = Schema.Struct({ clips: Schema.Array(Clip), duckMusic: Sc
 export type TimelineInput = typeof Timeline.Encoded
 
 /**
- * The audio couldn't be built, placed or mixed: `message` says why, and `cause` holds what failed.
+ * The audio couldn't be built or mixed: `message` says why, and `cause` holds what failed.
  *
  * @category errors
  */
@@ -259,7 +225,7 @@ export const audioSeconds = (bytes: Uint8Array): number | undefined => {
 /**
  * How many frames a clip plays: its WAV or FLAC audio from `trimStartInFrames`, cut by its
  * `durationInFrames`. Other formats are only as long as `durationInFrames` says; `undefined` when
- * nothing tells. Synthesized speech must be resolved to its WAV first.
+ * nothing tells.
  *
  * @category lengths
  */
@@ -278,11 +244,6 @@ export const heardFrames = Effect.fn("Audio.heardFrames")(function* (clip: Clip,
   const fs = yield* FileSystem.FileSystem
   const path = yield* Path.Path
   const source = clip.source
-  if (source.kind === "speech") {
-    return yield* new AudioError({
-      message: `"${source.text}" is speech that was never synthesized: prepare the composition with a Speech.Synthesizer`,
-    })
-  }
   const bytes =
     source.kind === "wav"
       ? source.bytes
@@ -302,159 +263,8 @@ export const heardFrames = Effect.fn("Audio.heardFrames")(function* (clip: Clip,
 
 const decodeClips = Schema.decodeUnknownEffect(Schema.Array(Clip))
 
-/**
- * A moment by name, from `start` to `end` in frames: a clip's, as long as it plays, or a declared
- * one, an instant.
- *
- * @category timelines
- */
-export const Cue = Schema.Struct({ start: Schema.Int, end: Schema.Int })
-export type Cue = typeof Cue.Type
-/**
- * Cues by name.
- *
- * @category timelines
- */
-export const Cues = Schema.Record(Schema.String, Cue)
-export type Cues = typeof Cues.Type
-
-// Where a clip starts by a cue: when it starts (`at`), or when it ends (`after`).
-const anchorOf = (clip: Clip) =>
-  clip.at !== undefined
-    ? { cue: clip.at.cue, edge: "start" as const, offset: clip.at.offset ?? 0 }
-    : clip.after !== undefined
-      ? { cue: clip.after.cue, edge: "end" as const, offset: clip.after.gap ?? 0 }
-      : undefined
-
 const invalidClips = (cause: Schema.SchemaError) =>
   new AudioError({ message: `Invalid audio clip: ${cause.message}`, cause })
-
-const noCue = (name: string) =>
-  new AudioError({
-    message: `No cue is named "${name}": give a clip that \`id\`, or declare the moment in its scene's \`cues\``,
-  })
-
-/**
- * Starts every clip that comes `at` or `after` a cue: a clip's `id`, or a moment `declared` by
- * name, in the timeline's frames. Lines said one after another start however long each turns out,
- * so the clips they follow need audio whose length is known: WAV, FLAC, or a synthesized line. A
- * clip keeps the end of the window it was given, so a line placed after the end of its scene is an
- * error.
- *
- * @category timelines
- */
-export const place = Effect.fn("Audio.place")(function* (
-  timeline: TimelineInput,
-  fps: number,
-  declared: Readonly<Record<string, number>> = {},
-) {
-  if (!timeline.clips.some((clip) => clip.after !== undefined || clip.at !== undefined)) return timeline
-  const clips = yield* decodeClips(timeline.clips).pipe(Effect.mapError(invalidClips))
-  const ids = new Map<string, number>()
-  for (const [index, clip] of clips.entries()) {
-    if (clip.id === undefined) continue
-    if (ids.has(clip.id) || declared[clip.id] !== undefined) {
-      return yield* new AudioError({ message: `Two cues are named "${clip.id}"` })
-    }
-    ids.set(clip.id, index)
-  }
-  const starts: Array<number | undefined> = clips.map((clip) =>
-    anchorOf(clip) === undefined ? (clip.startFrame ?? 0) : undefined,
-  )
-  const lengths = new Map<number, number>()
-  const length = Effect.fnUntraced(function* (index: number) {
-    const known = lengths.get(index)
-    if (known !== undefined) return known
-    const clip = clips[index]
-    const frames = clip === undefined ? undefined : yield* playedFrames(clip, fps)
-    if (frames === undefined) {
-      return yield* new AudioError({
-        message: `Cannot tell how long the clip "${clip?.id}" lasts to start another after it: use WAV or FLAC audio, or give it a durationInFrames`,
-      })
-    }
-    lengths.set(index, frames)
-    return frames
-  })
-  // Each pass places the clips whose cue has a start; a pass that places none means a loop.
-  for (let placed = true; placed;) {
-    placed = false
-    for (const [index, clip] of clips.entries()) {
-      const anchor = anchorOf(clip)
-      if (starts[index] !== undefined || anchor === undefined) continue
-      const moment = declared[anchor.cue]
-      if (moment !== undefined) {
-        starts[index] = Math.max(0, moment + anchor.offset)
-        placed = true
-        continue
-      }
-      const followed = ids.get(anchor.cue)
-      if (followed === undefined) return yield* noCue(anchor.cue)
-      const start = starts[followed]
-      if (start === undefined) continue
-      starts[index] = Math.max(0, start + (anchor.edge === "end" ? yield* length(followed) : 0) + anchor.offset)
-      placed = true
-    }
-  }
-  const looping = clips.find((_, index) => starts[index] === undefined)
-  if (looping !== undefined) {
-    return yield* new AudioError({
-      message: `The clips placed by the cue "${anchorOf(looping)?.cue ?? ""}" go round in a circle`,
-    })
-  }
-  for (const [index, clip] of timeline.clips.entries()) {
-    const start = starts[index] ?? 0
-    const anchor = clip.after ?? clip.at
-    if (
-      anchor !== undefined &&
-      clip.durationInFrames !== undefined &&
-      (clip.startFrame ?? 0) + clip.durationInFrames <= start
-    ) {
-      return yield* new AudioError({
-        message: `The clip on the cue "${anchor.cue}" would start at frame ${start}, after its scene ends at frame ${(clip.startFrame ?? 0) + clip.durationInFrames}`,
-      })
-    }
-  }
-  return {
-    ...timeline,
-    clips: timeline.clips.map((clip, index) => {
-      const start = starts[index] ?? 0
-      if (clip.after === undefined && clip.at === undefined) return clip
-      const { after: _after, at: _at, ...rest } = clip
-      // The window it was given ends where it ended: a sequence's scene.
-      const end = clip.durationInFrames === undefined ? undefined : (clip.startFrame ?? 0) + clip.durationInFrames
-      return { ...rest, startFrame: start, ...(end === undefined ? {} : { durationInFrames: end - start }) }
-    }),
-  }
-})
-
-/**
- * Every cue of a placed timeline: the moments `declared` by name, and every clip with an `id`, from
- * where it starts to where it stops playing.
- *
- * @category timelines
- */
-export const cues = Effect.fn("Audio.cues")(function* (
-  timeline: TimelineInput | undefined,
-  fps: number,
-  declared: Readonly<Record<string, number>> = {},
-) {
-  const found: Record<string, Cue> = {}
-  for (const [name, frame] of Object.entries(declared)) found[name] = { start: frame, end: frame }
-  const clips = timeline === undefined ? [] : yield* decodeClips(timeline.clips).pipe(Effect.mapError(invalidClips))
-  for (const clip of clips) {
-    if (clip.id === undefined) continue
-    if (found[clip.id] !== undefined) return yield* new AudioError({ message: `Two cues are named "${clip.id}"` })
-    const start = clip.startFrame ?? 0
-    const frames = yield* playedFrames(clip, fps)
-    if (frames === undefined) {
-      return yield* new AudioError({
-        message: `Cannot tell how long the clip "${clip.id}" lasts: use WAV or FLAC audio, or give it a durationInFrames`,
-      })
-    }
-    found[clip.id] = { start, end: start + frames }
-  }
-  return found
-})
 
 /**
  * Something in a timeline that is likely a mistake, at the frame where it happens.
@@ -467,8 +277,8 @@ export interface Problem {
 }
 
 /**
- * What a placed timeline likely gets wrong: voices of different speakers talking over each other,
- * and voices cut short by the end of their scene. A speaker over themselves is taken as meant.
+ * What a timeline likely gets wrong: voices of different speakers talking over each other,
+ * and voices cut short by their clip's `durationInFrames`. A speaker over themselves is taken as meant.
  *
  * @category timelines
  */
@@ -484,7 +294,7 @@ export const problems = Effect.fn("Audio.problems")(function* (timeline: Timelin
     }),
   )
   const who = (clip: Clip) => {
-    const line = clip.caption ?? clip.id ?? (clip.source.kind === "speech" ? clip.source.text : "a voice")
+    const line = clip.caption ?? clip.script?.text ?? "a voice"
     return clip.speaker === undefined ? `"${line}"` : `${clip.speaker} ("${line}")`
   }
   const found: Array<Problem> = []
@@ -493,7 +303,7 @@ export const problems = Effect.fn("Audio.problems")(function* (timeline: Timelin
     if (voice.heard !== undefined && window !== undefined && voice.heard > window) {
       found.push({
         frame: voice.start + window,
-        message: `${who(voice.clip)} is cut short: it runs ${voice.heard - window} frames past the end of its scene`,
+        message: `${who(voice.clip)} is cut short: it runs ${voice.heard - window} frames past its clip's durationInFrames`,
       })
     }
   }

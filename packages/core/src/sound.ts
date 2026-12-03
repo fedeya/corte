@@ -7,16 +7,12 @@ import * as Result from "effect/Result"
 import * as Schema from "effect/Schema"
 import type * as Scope from "effect/Scope"
 import type * as Types from "effect/Types"
-import type * as Audio from "./audio.ts"
 import * as Timeline from "./internal/timeline.ts"
-import * as Synth from "./internal/synth.ts"
-import { mono16, pcm16 } from "./internal/wav.ts"
 import * as Moment from "./moment.ts"
 import * as Assets from "./render/assets.ts"
 
 // Sounds as values: synthesized in TypeScript, with no files to find or license, or samples in
-// hand, as a score computed whole. A film's timeline plays them; a `Sequence` places them by frame
-// with `Sound.clip` until it goes.
+// hand, as a score computed whole. A film's timeline plays them.
 
 /**
  * A sound's value at each age in seconds, with seeded noise from -1 to 1 to hand.
@@ -483,89 +479,6 @@ export const pop: Sound = effect(
   0.15,
   (age) => sine(900 * age - 2000 * age * age) * 0.6 * Math.exp(-30 * age) * attack(age, 4000),
 )
-
-// ---------------------------------------------------------------------------
-// Clips: a sound placed by frame in a `Sequence`'s audio. They go with `Sequence`.
-// ---------------------------------------------------------------------------
-
-/**
- * A clip of a composition's audio, its WAV made in TypeScript.
- *
- * @category clips
- */
-export type Clip = typeof Audio.Clip.Encoded
-
-/**
- * When and how loud a clip plays: at `startFrame`, or `at` or `after` a cue, `offset` or `gap`
- * frames from it, at `gain`.
- *
- * @category clips
- */
-export interface Options {
-  readonly startFrame?: number
-  readonly gain?: number
-  /** Play when a cue starts, a line's `id` or a scene's moment, `offset` frames later: it takes the place of `startFrame`. */
-  readonly at?: string
-  readonly offset?: number
-  /** Play when a cue ends, `gap` frames later. */
-  readonly after?: string
-  readonly gap?: number
-}
-
-/** A sound's samples as a WAV. */
-const wavOf = (sound: Sound): Uint8Array => {
-  const { source } = sound
-  if (source._tag === "Samples") return pcm16([...source.channels], source.sampleRate)
-  return mono16(Synth.samples(Duration.toSeconds(sound.length), source.render, source.seed), Synth.sampleRate)
-}
-
-const place = (
-  bytes: Uint8Array,
-  options: Options,
-  sound?: { readonly name: string; readonly role: Timeline.Role },
-): Clip => ({
-  source: { kind: "wav", bytes, ...(sound === undefined ? {} : { name: sound.name }) },
-  // On the mix's buses as a film puts them: ambience ducks under the voices, as music does.
-  ...(sound?.role === "music" || sound?.role === "ambience"
-    ? { role: "music" }
-    : sound?.role === "dialogue"
-      ? { role: "voice" }
-      : {}),
-  ...(options.startFrame === undefined ? {} : { startFrame: options.startFrame }),
-  ...(options.gain === undefined ? {} : { gain: options.gain }),
-  ...(options.at === undefined
-    ? {}
-    : { at: { cue: options.at, ...(options.offset === undefined ? {} : { offset: options.offset }) } }),
-  ...(options.after === undefined
-    ? {}
-    : { after: { cue: options.after, ...(options.gap === undefined ? {} : { gap: options.gap }) } }),
-})
-
-/**
- * A sound as a clip of a `Sequence`'s audio, placed by frame or by cue. A film made from its
- * timeline plays sounds with `Sound.play` instead.
- *
- * ```ts
- * import { Sound } from "corte"
- *
- * export const clips = [
- *   Sound.clip(Sound.whoosh({ length: "0.8 seconds" }), { startFrame: 12, gain: 0.6 }),
- *   Sound.clip(Sound.impact, { after: "title" }),
- * ]
- * ```
- *
- * @category clips
- */
-export const clip = (sound: Sound, options: Options = {}): Clip => place(wavOf(sound), options, sound)
-
-/**
- * Any sound, from its value at each age in seconds, as a clip of a `Sequence`'s audio: a sound
- * effect of your own.
- *
- * @category clips
- */
-export const custom = (seconds: number, play: Play, options: Options & { readonly seed?: number } = {}): Clip =>
-  place(mono16(Synth.samples(seconds, play, options.seed ?? 1), Synth.sampleRate), options)
 
 // ---------------------------------------------------------------------------
 // Playing sounds in a film's timeline: `Sound.play(thud)` places one at the film's moment now.

@@ -3,7 +3,7 @@ import { Command, Component, Subscription, UiSchema } from "effect/ui"
 import { expect, it } from "@effect/vitest"
 import { Effect, Queue, Schema, Stream } from "effect"
 import { assets } from "../examples/hello-video/settings.ts"
-import { Captions, Composition, Replay, Scene, Sequence, Video, VideoUI } from "corte"
+import { Captions, Composition, Replay, Scene, Video, VideoUI } from "corte"
 
 const ReadyChildEvents = UiSchema.TaggedEnum({ Ready: {} })
 const ReadyChild = Video.component({
@@ -87,7 +87,7 @@ it.effect("says which component threw, where, and with what", () =>
   }),
 )
 
-it.effect("draws a stateless view as a whole composition, as sequence shots, and as burned-in captions", () =>
+it.effect("draws a stateless view as a whole composition, and as burned-in captions", () =>
   Effect.gen(function* () {
     const Bar = Video.view({
       name: "Bar",
@@ -113,25 +113,28 @@ it.effect("draws a stateless view as a whole composition, as sequence shots, and
           .style({ fontSize: 8, fill: "#FFFF00", anchor: "middle" })
           .children(caption.text),
     })
-    const sequence = Sequence.make({
-      format: { width: 40, height: 24, fps: 10 },
+    const captioned = VideoUI.composition({
+      video,
       assets,
+      component: Bar,
+      props: (frame) => ({ frame, label: `at ${frame}` }),
+      audio: {
+        clips: [
+          {
+            source: { kind: "wav", bytes: new Uint8Array(0) },
+            startFrame: Composition.FrameIndex.make(3),
+            durationInFrames: 3,
+            caption: "hi",
+          },
+        ],
+      },
       captions: { draw: VideoUI.overlay(Caption, (caption) => ({ caption })) },
-      scenes: [
-        { name: "a", durationInFrames: 4, render: VideoUI.shot(Bar, (frame) => ({ frame, label: "a" })) },
-        {
-          name: "b",
-          durationInFrames: 4,
-          render: VideoUI.shot(Bar, (frame, at) => ({ frame, label: `b at ${at.global}` })),
-          clips: [{ source: { kind: "wav", bytes: new Uint8Array(0) }, durationInFrames: 3, caption: "hi" }],
-        },
-      ],
     })
-    const shots = yield* Composition.prepare(sequence, undefined)
-    const sixth = yield* shots.sceneAt(Composition.FrameIndex.make(5))
+    const withCaptions = yield* Composition.prepare(captioned, undefined)
     const texts = (node: Scene.Node): ReadonlyArray<string> =>
       node.kind === "group" ? node.children.flatMap(texts) : node.kind === "text" ? [node.text] : []
-    expect(texts(sixth.root)).toEqual(["b at 5", "hi"])
+    expect(texts((yield* withCaptions.sceneAt(Composition.FrameIndex.make(1))).root)).toEqual(["at 1"])
+    expect(texts((yield* withCaptions.sceneAt(Composition.FrameIndex.make(5))).root)).toEqual(["at 5", "hi"])
   }).pipe(Effect.provide(BunServices.layer)),
 )
 
