@@ -101,7 +101,7 @@ bun add onnxruntime-node phonemizer      # their runtimes, in projects that spea
 
 All three run on the CPU through `onnxruntime-node`, several times faster than real time, and say a line the same way every time. Kokoro and Kitten read English through `phonemizer`, espeak-ng compiled to WebAssembly. `Speech.model` says its lines through the `Speech.Synthesizer` the `corte` command provides. Models and takes live in `~/.cache/corte`, or in `$CORTE_CACHE`.
 
-`corte timeline` lists every sound and line with the frames it spans, lines at the length they were said, and warns of what looks wrong: a voice that starts a line before its last one ends, and a line said past the film's end.
+`corte timeline` lists every sound and line with the frames it spans and, in a film, the seconds it starts and ends on, lines at the length they were said, and warns of what looks wrong: a voice that starts a line before its last one ends, and a line said past the film's end.
 
 Another engine for a voice, a cloud service for one, is a `Speech.Voice.Implementation` of your own, `{ language, speak }`, given to the voice's `toLayer`.
 

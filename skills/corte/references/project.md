@@ -78,7 +78,7 @@ of which bar a moment is on.
 
 - Frames a beat: `fps * 60 / bpm`. At 30 fps: 100 BPM is 18, 120 is 15, 90 is 20. A tempo that
   doesn't divide evenly (128 BPM is 14.06 frames) keeps its moments exact, in flicks, and each cut
-  falls on the frame that starts nearest, which no one can hear.
+  is on the frame its moment falls in, where what starts with the shot is heard too.
 - **A script longer than its shot's bars pushes every cut after it off the grid.** `corte timeline`
   shows where each shot starts: compare it with the bar lines, and give the shot another bar or
   the script fewer words.

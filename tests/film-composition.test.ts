@@ -56,7 +56,12 @@ describe("Film.composition", () => {
       expect(prepared.video).toEqual({ ...video, durationInFrames: 20 })
       expect(prepared.scenes).toEqual([
         { name: "Red", startFrame: 0, durationInFrames: 10 },
-        { name: "Blue", startFrame: 10, durationInFrames: 10, transition: { kind: "fade", durationInFrames: 4 } },
+        {
+          name: "Blue",
+          startFrame: 10,
+          durationInFrames: 10,
+          transition: { kind: "fade", startFrame: 8, durationInFrames: 4 },
+        },
       ])
       const { look } = resvgOver(prepared.assets)
       const frame = Effect.fnUntraced(function* (index: number) {
@@ -82,6 +87,46 @@ describe("Film.composition", () => {
 
       const past = yield* Effect.flip(prepared.sceneAt(Composition.FrameIndex.make(20)))
       expect(past._tag === "FrameError" && past.reason._tag).toBe("FrameOutOfRangeError")
+    }).pipe(Effect.provide(BunServices.layer)),
+  )
+
+  it.effect("cuts at the start of the frame a shot starts in, where what starts with it is heard", () =>
+    Effect.gen(function* () {
+      const tick = Sound.synth("tick", { length: "50 millis", render: () => 0.5 })
+      const prepared = yield* prepare(
+        Film.composition({
+          video,
+          assets,
+          timeline: () =>
+            Effect.gen(function* () {
+              yield* Film.shot(Red, Effect.sleep("1.05 seconds"))
+              yield* Film.shot(
+                Blue,
+                Effect.gen(function* () {
+                  yield* Sound.play(tick)
+                  yield* Effect.sleep("1 second")
+                }),
+                { enter: { kind: "fade", over: "0.4 seconds" } },
+              )
+            }),
+        }),
+      )
+      // Blue starts at 1.05 s, in frame 10: it's on screen from there, its fade centred on 1 s.
+      expect(prepared.scenes).toEqual([
+        { name: "Red", startFrame: 0, durationInFrames: 10 },
+        {
+          name: "Blue",
+          startFrame: 10,
+          durationInFrames: 11,
+          transition: { kind: "fade", startFrame: 8, durationInFrames: 4 },
+        },
+      ])
+      const { look } = resvgOver(prepared.assets)
+      const [, , blue = 0] = (yield* look(yield* prepared.sceneAt(Composition.FrameIndex.make(12)))).at(20, 5)
+      expect(blue).toBe(128)
+      // The tick it plays as it starts is heard in frame 10, 0.05 s in.
+      const timing = prepared.timing
+      expect(timing?.sounds.map(({ start }) => Moment.toFrame(start, video.fps))).toEqual([10])
     }).pipe(Effect.provide(BunServices.layer)),
   )
 
