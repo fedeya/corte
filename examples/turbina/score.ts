@@ -1,8 +1,11 @@
 // Turbina's timeline, in frames at 30 fps: every shot, and the tempo the music keeps in each. The
 // picture and the soundtrack both read it, so a cut and the beat it lands on never drift apart.
-import { Record } from "effect"
+import { Duration, Record } from "effect"
 
 export const fps = 30
+
+/** `count` frames of the picture, as time: the timeline places what's said on the frames it's drawn on. */
+export const frames = (count: number): Duration.Duration => Duration.seconds(count / fps)
 export const width = 1920
 export const height = 1080
 
