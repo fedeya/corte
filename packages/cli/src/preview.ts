@@ -110,7 +110,8 @@ export const serve = Effect.fn("CLI.preview.serve")(function* <E, R>({
       backend: rasterizer.backend,
       video: prepared.video,
       scenes: prepared.scenes.map(({ name, startFrame, durationInFrames }) => ({ name, startFrame, durationInFrames })),
-      audio: timing !== undefined && timing.sounds.length + timing.lines.length > 0,
+      // What the mix leaves out plays at no gain.
+      audio: timing !== undefined && [...timing.sounds, ...timing.lines].some(({ gain }) => gain > 0),
     })
   })
 

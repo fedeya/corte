@@ -464,7 +464,10 @@ export const frames = Effect.fnUntraced(function* <Name extends string, Props, M
 type CompositionOptions<R, S> = {
   readonly video: Spec
   /** What it draws with; a source that needs a service, such as the GPU, puts it in `R`. */
-  readonly assets: Assets.Options<R, S>
+  readonly assets: Assets.Options<R, S> & {
+    /** A composition drawn frame by frame is silent: a film plays sound files, `Sound.play` in `Film.composition`. */
+    readonly sounds?: never
+  }
 }
 
 /**

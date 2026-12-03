@@ -99,9 +99,17 @@ export interface Definition<Props, E, P, R, RA, S> {
    */
   readonly props?: Schema.Codec<Props, unknown>
   /** What it draws with. A source whose own `prepare` fails puts its errors in `E`. */
-  readonly assets: Assets.Options<RA, S>
-  /** Its scenes by name, for `--scene` to render one alone. Only a film's shots enter with a transition. */
-  readonly scenes?: ReadonlyArray<Omit<SceneSpan, "transition">>
+  readonly assets: Assets.Options<RA, S> & {
+    /** A composition drawn frame by frame is silent: a film plays sound files, `Sound.play` in `Film.composition`. */
+    readonly sounds?: never
+  }
+  /** Its scenes by name, for `--scene` to render one alone: whole frames, checked when it's prepared. */
+  readonly scenes?: ReadonlyArray<
+    Omit<typeof SceneSpan.Encoded, "transition"> & {
+      /** Only a film's shots enter with a transition: its own, `Film.shot`'s `enter`. */
+      readonly transition?: never
+    }
+  >
   /** Runs once per preparation, and returns what draws each frame; it captures what frames need. */
   readonly prepare: (props: Props) => Effect.Effect<SceneAt<E>, P, R>
 }
@@ -496,11 +504,11 @@ export class FrameError extends Schema.TaggedError<FrameError>("corte/Compositio
 
 /**
  * Something in a composition, or in its mix, that is likely a mistake, at the frame where it
- * happens: `corte timeline` and `corte listen` print them.
+ * happens: `corte timeline` prints a composition's, and `corte listen` its mix's.
  *
  * @category models
  */
-export const Warning = Schema.Struct({ frame: Schema.Int, message: Schema.String })
+export const Warning = Schema.Struct({ frame: FrameIndex, message: Schema.String })
 export type Warning = typeof Warning.Type
 
 /**
@@ -517,11 +525,11 @@ export interface Prepared<E> {
   readonly sceneAt: (frame: FrameIndex) => Effect.Effect<Scene.Frame, E | FrameError>
   readonly scenes: ReadonlyArray<SceneSpan>
   /**
-   * A film laid out: when each shot, sound and line starts and ends, exact to the flick, and the
-   * sounds and takes they play, which `Movie` mixes. A composition drawn frame by frame has none,
-   * and no sound.
+   * A film's sound, laid out: when each shot, sound and line starts and ends, exact to the flick,
+   * and the sounds and takes they play, which `Movie` mixes. A composition drawn frame by frame has
+   * none, and no sound.
    */
-  readonly layout?: Film.Layout | undefined
+  readonly layout?: Pick<Film.Layout, "timing" | "sounds" | "takes"> | undefined
   /** A film's subtitles, from its lines with a caption, timed as they show on screen. */
   readonly captions: ReadonlyArray<Captions.Cue>
   /**
@@ -535,11 +543,12 @@ const decodeSpec = Schema.decodeUnknownEffect(Spec, { onExcessProperty: "error" 
 
 /**
  * Why a composition couldn't be prepared: its props or scenes don't decode, a file can't be read,
- * its assets don't load, or its voices can't say their lines.
+ * or its assets don't load. A film that can't be laid out, its lines unsaid among them, fails with
+ * its own `Film.LayoutError`.
  *
  * @category preparing
  */
-export type PrepareError = Schema.SchemaError | PlatformError.PlatformError | Assets.LoadError | Speech.SpeechError
+export type PrepareError = Schema.SchemaError | PlatformError.PlatformError | Assets.LoadError
 
 /**
  * Prepares a composition with these props, or, without them, the ones `{}` decodes to: loads its

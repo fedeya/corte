@@ -299,7 +299,7 @@ const line = yield* Narrator.say("And the payoff.")         // { start, end }: a
   layout runs the timeline again with its takes.
 - **An engine of your own**, a cloud voice or takes recorded elsewhere, casts a voice the same way:
   `Narrator.toLayer({ language: "en", speak: (lines) => … })`, an Effect that gives one WAV for
-  each line, in order. `Speech.wav({ channels, sampleRate })` writes one from samples.
+  each line, in order. `Speech.wav({ sampleRate, channels })` writes one from samples, as `Sound.fromSamples` takes them.
 
 | Model | Speaks | Voices |
 |---|---|---|

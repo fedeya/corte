@@ -175,21 +175,24 @@ describe("Speech.Voice", () => {
     }),
   )
 
-  it.effect("fails on a take that isn't a WAV, one whose format is cut short included", () =>
+  it.effect("fails on a take that isn't a WAV, one whose format is cut short or whose rate is 0 included", () =>
     Effect.gen(function* () {
       // RIFF, WAVE and a format chunk's name, but none of its 16 bytes.
       const cut = new Uint8Array(20)
       cut.set(new TextEncoder().encode("RIFF"), 0)
       cut.set(new TextEncoder().encode("WAVEfmt "), 8)
-      const error = yield* Effect.flip(
-        Film.layout(Film.shot(Black, Narrator.say("Hello."))).pipe(
-          Effect.provide(Narrator.toLayer({ speak: (lines) => Effect.succeed(lines.map(() => cut)) })),
-        ),
-      )
-      expect(error.reason._tag).toBe("UnsaidError")
-      expect(error.message).toBe(
-        '"film/Narrator" couldn\'t say "Hello.": its voice\'s take isn\'t a WAV of 16-bit PCM or 32-bit float samples',
-      )
+      const still = Speech.wav({ sampleRate: 0, channels: [new Float32Array(480)] })
+      for (const take of [cut, still]) {
+        const error = yield* Effect.flip(
+          Film.layout(Film.shot(Black, Narrator.say("Hello."))).pipe(
+            Effect.provide(Narrator.toLayer({ speak: (lines) => Effect.succeed(lines.map(() => take)) })),
+          ),
+        )
+        expect(error.reason._tag).toBe("UnsaidError")
+        expect(error.message).toBe(
+          '"film/Narrator" couldn\'t say "Hello.": its voice\'s take isn\'t a WAV corte reads: 16-bit PCM or 32-bit float samples, at a sample rate above 0, as Speech.wav writes',
+        )
+      }
     }),
   )
 

@@ -70,7 +70,10 @@ const fit = (channels: ReadonlyArray<Float32Array>, loudest: number) => {
 }
 
 /** The film's sounds and lines as clips for the mix, at `fps` frames a second: none when nothing plays. */
-export const soundtrack = ({ timing, sounds, takes }: Film.Layout, fps: number): ReadonlyArray<Clip> => {
+export const soundtrack = (
+  { timing, sounds, takes }: Pick<Film.Layout, "timing" | "sounds" | "takes">,
+  fps: number,
+): ReadonlyArray<Clip> => {
   const passes = new Map<string, Pass>()
   const passFor = (sound: Sound.Sound) => {
     const known = passes.get(sound.name)

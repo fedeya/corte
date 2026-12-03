@@ -21,7 +21,7 @@ const Black = Video.view({ name: "Black", view: (h) => h.group() })
 const saying = (samples: Float32Array, language?: string) => ({
   ...(language === undefined ? {} : { language }),
   speak: (lines: ReadonlyArray<Speech.Voice.Line>) =>
-    Effect.succeed(lines.map(() => Speech.wav({ channels: [samples] }))),
+    Effect.succeed(lines.map(() => Speech.wav({ sampleRate: 48_000, channels: [samples] }))),
 })
 
 /** Four seconds of film, at 10 fps: forty frames, under what `play` plays. */

@@ -282,7 +282,8 @@ it.effect("hands burned-in captions the film's moment", () =>
     // A voice that says anything in a tenth of a second of silence.
     class Voice extends Speech.Voice<Voice>()("time/Voice") {}
     const hush = Voice.toLayer({
-      speak: (lines) => Effect.succeed(lines.map(() => Speech.wav({ channels: [new Float32Array(4800)] }))),
+      speak: (lines) =>
+        Effect.succeed(lines.map(() => Speech.wav({ sampleRate: 48_000, channels: [new Float32Array(4800)] }))),
     })
     const whole = Film.composition({
       video: format,

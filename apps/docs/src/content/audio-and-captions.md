@@ -103,7 +103,7 @@ All three run on the CPU through `onnxruntime-node`, several times faster than r
 
 `corte timeline` lists every sound and line with the frames it spans and the seconds it starts and ends on, lines at the length they were said, and warns of what looks wrong: a voice that starts a line before its last one ends, and a line said past the film's end.
 
-Another engine for a voice, a cloud service for one, is a `Speech.Voice.Implementation` of your own, `{ language, speak }`, given to the voice's `toLayer`: `speak` gives a WAV for each line, in order. `Speech.wav` writes one from samples you computed, from -1 to 1, one channel or a left and a right, at 48 kHz unless `sampleRate` says.
+Another engine for a voice, a cloud service for one, is a `Speech.Voice.Implementation` of your own, `{ language, speak }`, given to the voice's `toLayer`: `speak` gives a WAV for each line, in order. `Speech.wav({ sampleRate, channels })` writes one from samples you computed, from -1 to 1, one channel or a left and a right, as `Sound.fromSamples` takes them for a sound.
 
 Supertonic's license asks you to say that the voice is machine-generated, in the credits for example, and to impersonate no one without consent.
 

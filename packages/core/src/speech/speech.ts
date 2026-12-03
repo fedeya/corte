@@ -13,6 +13,7 @@ import * as Models from "./model.ts"
 import * as Supertonic from "./supertonic.ts"
 import { type Line, SpeechError, Synthesizer, Transcriber } from "./synthesizer.ts"
 import type { Voice } from "./voice.ts"
+import type * as Sound from "../sound.ts"
 import * as Whisper from "./whisper.ts"
 
 export { Line, type Sound, SpeechError, Synthesizer, Transcriber } from "./synthesizer.ts"
@@ -274,8 +275,8 @@ export const transcriber: Layer.Layer<Transcriber, never, FileSystem.FileSystem 
 
 /**
  * A take made in TypeScript, as a voice's `speak` returns one: a 16-bit WAV of one channel, or a left
- * and a right, from samples from -1 to 1, clipped past them. 48 kHz unless `sampleRate` says; a
- * shorter channel is padded with silence.
+ * and a right, from samples from -1 to 1 at `sampleRate` a second, clipped past them, as
+ * `Sound.fromSamples` takes them for a sound. A shorter channel is padded with silence.
  *
  * ```ts
  * import { Speech } from "corte"
@@ -286,17 +287,17 @@ export const transcriber: Layer.Layer<Transcriber, never, FileSystem.FileSystem 
  *
  * const a = Float32Array.from({ length: 48_000 }, (_, sample) => 0.2 * Math.sin((2 * Math.PI * 440 * sample) / 48_000))
  *
- * export const cast = Hum.toLayer({ speak: (lines) => Effect.succeed(lines.map(() => Speech.wav({ channels: [a] }))) })
+ * export const cast = Hum.toLayer({ speak: (lines) => Effect.succeed(lines.map(() => Speech.wav({ sampleRate: 48_000, channels: [a] }))) })
  * ```
  *
  * @category lines
  */
 export const wav = ({
+  sampleRate,
   channels,
-  sampleRate = 48_000,
 }: {
-  readonly channels: readonly [Float32Array] | readonly [Float32Array, Float32Array]
-  readonly sampleRate?: number | undefined
+  readonly sampleRate: number
+  readonly channels: Sound.Channels
 }): Uint8Array => pcm16(channels, sampleRate)
 
 /**

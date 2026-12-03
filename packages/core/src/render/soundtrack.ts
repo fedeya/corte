@@ -56,7 +56,7 @@ const effect = Filter.match({
  * the voices as `[voice]` and everything under them as `[under]`. Input 0 is the picture, or a silent
  * source in its place: the clips are inputs 1 on.
  */
-export const ffmpegArgs = Effect.fn("Movie.mix")(function* ({
+export const ffmpegArgs = Effect.fn("Soundtrack.ffmpegArgs")(function* ({
   clips,
   video,
   directory,

@@ -250,7 +250,7 @@ describe("Film.composition", () => {
           message: `"swoosh" starts 1 second before the film: what plays before the film starts isn't heard`,
         },
         {
-          frame: 10,
+          frame: 9,
           message: `"ring" ends 3 seconds past the film's end, and what's past it isn't heard: end it sooner, or let a shot run until it's done`,
         },
       ])

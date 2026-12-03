@@ -485,15 +485,26 @@ export class ShotUnfinishedError extends Schema.TaggedError<ShotUnfinishedError>
 
 /**
  * The timeline gave a value a film can't keep: a shot's value its Schema doesn't encode, a
- * transition over no time, a gain or a fade that isn't a number from 0 up, or a tempo that isn't
- * one, read or only provided.
+ * transition over no time, a gain or a fade that isn't a number from 0 up, a tempo that isn't
+ * one, read or only provided, or captions that linger for less than no time.
  *
  * @category errors
  */
 export class InvalidValueError extends Schema.TaggedError<InvalidValueError>("corte/Film/InvalidValueError")(
   "InvalidValueError",
   {
-    what: Schema.Literals(["shot", "transition", "gain", "fade", "tempo", "line", "voice", "sound", "filter"]),
+    what: Schema.Literals([
+      "shot",
+      "transition",
+      "gain",
+      "fade",
+      "tempo",
+      "line",
+      "voice",
+      "sound",
+      "filter",
+      "caption",
+    ]),
     detail: Schema.String,
   },
 ) {
@@ -755,7 +766,9 @@ const sayRequested = Effect.fnUntraced(function* (requests: ReadonlyMap<string, 
         const message =
           wav === undefined
             ? "its voice said nothing for it"
-            : "its voice's take isn't a WAV of 16-bit PCM or 32-bit float samples"
+            : read === undefined
+              ? "its voice's take isn't a WAV corte reads: 16-bit PCM or 32-bit float samples, at a sample rate above 0, as Speech.wav writes"
+              : "its voice's take has no samples"
         return yield* unsaid([line.text], new Speech.SpeechError({ message }))
       }
       takes.set(key, { wav, length: Duration.seconds(samples / read.sampleRate) })
@@ -1195,20 +1208,22 @@ const prepare = Effect.fnUntraced(function* <E, R, RA, S, C>(
           }),
     }
   })
-  // What the layout found likely wrong, at the frame it's heard.
-  const frameOf = (moment: Moment.Moment) => Math.min(video.durationInFrames, Moment.toFrame(moment, fps))
+  // What the layout found likely wrong, at the frame it's heard: what runs past the end, on the last.
+  const last = Composition.FrameIndex.make(Math.max(0, video.durationInFrames - 1))
+  const frameOf = (moment: Moment.Moment) =>
+    Composition.FrameIndex.make(Math.min(last, Math.max(0, Moment.toFrame(moment, fps))))
   const warnings = timing.problems.map(
     Match.valueTags({
       SoundBeforeStart: (problem) => ({
-        frame: 0,
+        frame: Composition.FrameIndex.make(0),
         message: `"${problem.sound}" starts ${seconds(Moment.distance(problem.start, Moment.zero))} before the film: what plays before the film starts isn't heard`,
       }),
       SoundPastEnd: (problem) => ({
-        frame: video.durationInFrames,
+        frame: last,
         message: `"${problem.sound}" ends ${seconds(Moment.distance(timing.end, problem.end))} past the film's end, and what's past it isn't heard: end it sooner, or let a shot run until it's done`,
       }),
       LinePastEnd: (problem) => ({
-        frame: video.durationInFrames,
+        frame: last,
         message: `"${problem.voice}" says "${problem.text}" until ${seconds(Moment.distance(timing.end, problem.end))} past the film's end, and what's past it isn't heard: say it sooner, or let a shot run until it's said`,
       }),
       LinesOverlap: (problem) => ({
@@ -1220,12 +1235,16 @@ const prepare = Effect.fnUntraced(function* <E, R, RA, S, C>(
   // Each line with a caption, from the frame it's heard on, while it's heard and a little after: from
   // the timeline's lines, so neither burning them in nor exporting them waits for the mix.
   const linger = options.captions?.linger
-  const cues = captionsOf(
-    laidOut,
-    fps,
-    video.durationInFrames,
-    linger === undefined ? Math.round(fps / 4) : Math.round(Duration.toSeconds(Duration.fromInputUnsafe(linger)) * fps),
-  )
+  const lingering = linger === undefined ? Option.some(Duration.millis(250)) : Duration.fromInput(linger)
+  if (Option.isNone(lingering) || !Duration.isFinite(lingering.value) || Duration.isNegative(lingering.value)) {
+    return yield* fail(
+      new InvalidValueError({
+        what: "caption",
+        detail: `Captions linger for ${String(linger)}: a caption lingers for some time, finite, or for none`,
+      }),
+    )
+  }
+  const cues = captionsOf(laidOut, fps, video.durationInFrames, Math.round(Duration.toSeconds(lingering.value) * fps))
   const drawCaption = options.captions?.draw
   const sceneAt = Effect.fnUntraced(function* (frame: Composition.FrameIndex) {
     const picture = yield* pictureAt(frame)

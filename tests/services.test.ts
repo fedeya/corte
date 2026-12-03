@@ -90,6 +90,7 @@ it.live("rasterizes frames concurrently and hands them to the encoder in order",
     })
     const received: Array<number> = []
     const encoder = Movie.Encoder.of({
+      mix: () => Effect.succeedNone,
       write: ({ frames }) =>
         Stream.runForEach(frames, (bytes) =>
           Effect.sync(() => {

@@ -269,7 +269,7 @@ const timeline = Command.make(
           : { ...scene, startSeconds: secondsOf(shot.start), endSeconds: secondsOf(shot.end) }
       })
       // Every sound and line where it plays, lines at the length they were said: the frames to cut on.
-      const audio = timing === undefined ? [] : filmAudio(timing, video)
+      const sounds = timing === undefined ? [] : filmAudio(timing, video)
       // What the film likely gets wrong.
       const warnings = prepared.warnings
       const lines = [
@@ -283,8 +283,8 @@ const timeline = Command.make(
               ? ""
               : ` · ${scene.transition.kind} over [${scene.transition.startFrame}, ${scene.transition.startFrame + scene.transition.durationInFrames})`),
         ),
-        ...(audio.length > 0 ? ["\nAudio"] : []),
-        ...[...audio]
+        ...(sounds.length > 0 ? ["\nSounds and lines"] : []),
+        ...[...sounds]
           .sort((a, b) => a.startFrame - b.startFrame)
           .map((clip) => {
             const range = `[${clip.startFrame}, ${clip.endFrame})`.padEnd(12)
@@ -294,7 +294,7 @@ const timeline = Command.make(
         ...(warnings.length > 0 ? ["\nWarnings"] : []),
         ...warnings.map(({ frame, message }) => `frame ${String(frame).padEnd(8)} ${message}`),
       ]
-      yield* say({ video, scenes, audio, warnings }, lines)
+      yield* say({ video, scenes, sounds, warnings }, lines)
     },
     Effect.scoped,
     answering,
@@ -367,7 +367,7 @@ const inProcesses = Effect.fnUntraced(function* ({
   const started = yield* Effect.clockWith((clock) => clock.currentTimeMillis)
   const directory = yield* fs.makeTempDirectoryScoped({ prefix: "corte-render-" })
   const extension = path.extname(output)
-  // The sound first: it says any lines not yet said, so the children find them cached.
+  // The sound first, mixed once for every part, then laid under them when they're joined.
   const sound = path.join(directory, "soundtrack.wav")
   const mixed = silent
     ? false
@@ -557,7 +557,12 @@ const captions = Command.make(
       const { fps } = prepared.video
       const text = /\.vtt$/i.test(output) ? Captions.toVtt(cues, fps) : Captions.toSrt(cues, fps)
       yield* Output.publish(output, (temporary) => fs.writeFileString(temporary, text))
-      yield* say({ output, captions: cues.length }, [`Wrote ${output} · ${cues.length} captions`])
+      yield* say({ output, captions: cues.length }, [
+        `Wrote ${output} · ${cues.length} captions`,
+        ...(prepared.layout === undefined
+          ? ["It's drawn frame by frame, so it has none: captions come from the lines a film's voices say"]
+          : []),
+      ])
     },
     Effect.scoped,
     answering,
@@ -727,6 +732,9 @@ const listen = Command.make(
       const { fps } = prepared.video
       yield* say(heard, [
         `${decibels(heard.loudness)} LUFS · peak ${decibels(heard.peak)} dBFS · platforms play at about ${Movie.platformLoudness}`,
+        ...(prepared.layout === undefined
+          ? ["It's drawn frame by frame, so it's silent: only a film plays sounds and says lines"]
+          : []),
         ...(heard.lines.length > 0
           ? [`\nVoices, in dB over what plays under them${transcribe === undefined ? "" : ", and what was heard"}`]
           : []),

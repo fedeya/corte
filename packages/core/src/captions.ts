@@ -70,7 +70,7 @@ export interface CaptionFrame {
  * @category drawing
  */
 export interface Options<E = never> {
-  /** A quarter of a second by default. */
+  /** How long a caption stays after its line: a quarter of a second by default, none or more. */
   readonly linger?: Duration.Input | undefined
   readonly draw?: ((caption: Active, at: CaptionFrame) => Effect.Effect<Scene.Frame, E>) | undefined
 }

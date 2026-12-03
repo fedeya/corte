@@ -3,7 +3,7 @@ import { expect, it } from "@effect/vitest"
 import { Effect, FileSystem, Path, Schema, Stream } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { inter } from "../examples/hello-video/settings.ts"
-import { Composition, Film, Movie, Scene, Sound, Video } from "corte"
+import { Assets, Composition, Film, Movie, Scene, Sound, Video, VideoUI } from "corte"
 import { resvg } from "./support.ts"
 
 const ffmpeg = Effect.fnUntraced(function* (args: ReadonlyArray<string>) {
@@ -195,3 +195,66 @@ it.live("mixes the soundtrack on its own, as the movie would carry it", () =>
     expect(yield* Movie.soundtrack({ prepared: silent, output: path.join(directory, "none.wav") })).toBe(false)
   }).pipe(Effect.provide(BunServices.layer)),
 )
+
+it.live("lays a soundtrack under the picture as long as it: cut when longer, padded when shorter", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    const path = yield* Path.Path
+    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
+    const directory = yield* fs.makeTempDirectoryScoped()
+    const video = { width: 16, height: 16, fps: 10, durationInFrames: 10 }
+    const black = new Uint8Array(video.width * video.height * 4)
+    for (const seconds of [3, 0.2]) {
+      const soundtrack = path.join(directory, `${seconds}.wav`)
+      yield* ffmpeg(["-f", "lavfi", "-i", `sine=frequency=440:sample_rate=48000:duration=${seconds}`, soundtrack])
+      const output = path.join(directory, `${seconds}.mp4`)
+      yield* Movie.write({ video, output, frames: Stream.make(...Array.from({ length: 10 }, () => black)), soundtrack })
+      const audio = yield* spawner.string(
+        ChildProcess.make("ffprobe", [
+          "-v",
+          "error",
+          "-select_streams",
+          "a:0",
+          "-show_entries",
+          "stream=duration",
+          "-of",
+          "csv=p=0",
+          output,
+        ]),
+      )
+      expect(Number(audio.trim()), `${seconds} s under 1 s of picture`).toBeCloseTo(1, 2)
+    }
+  }).pipe(Effect.provide(BunServices.layer)),
+)
+
+it("takes no sound files and no transitions in a composition drawn frame by frame", () => {
+  const frame = () => Effect.succeed(Scene.frame({ width: 16, height: 16 }, Scene.group([])))
+  const Brief = Assets.sound("Brief", new URL("./fixtures/brief.flac", import.meta.url))
+  Composition.make({
+    video: { width: 16, height: 16, fps: 10, durationInFrames: 10 },
+    // @ts-expect-error: a composition drawn frame by frame is silent; a film plays sound files.
+    assets: { fonts: { Inter: inter }, sounds: [Brief] },
+    prepare: () => Effect.succeed(frame),
+  })
+  Composition.make({
+    video: { width: 16, height: 16, fps: 10, durationInFrames: 10 },
+    assets: { fonts: { Inter: inter } },
+    scenes: [
+      {
+        name: "In",
+        startFrame: 0,
+        durationInFrames: 10,
+        // @ts-expect-error: only a film's shots enter with a transition.
+        transition: { kind: "fade", startFrame: 0, durationInFrames: 2 },
+      },
+    ],
+    prepare: () => Effect.succeed(frame),
+  })
+  const Blank = Video.view({ name: "Blank", view: (h) => h.group() })
+  VideoUI.composition({
+    video: { width: 16, height: 16, fps: 10, durationInFrames: 10 },
+    // @ts-expect-error: a composition drawn frame by frame is silent; a film plays sound files.
+    assets: { fonts: { Inter: inter }, sounds: [Brief] },
+    component: Blank,
+  })
+})

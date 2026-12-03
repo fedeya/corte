@@ -1007,5 +1007,5 @@ export const voiceWav = (seconds: number, make: () => Voice, gain = 1): Uint8Arr
   const bus = new Bus(Math.round(seconds * rate))
   play(bus, 0, seconds, make, gain)
   const scale = level([bus], 0.85)
-  return Speech.wav({ channels: [bus.left.map((sample) => Math.tanh(sample * 1.1) * scale)], sampleRate: rate })
+  return Speech.wav({ sampleRate: rate, channels: [bus.left.map((sample) => Math.tanh(sample * 1.1) * scale)] })
 }

@@ -12,7 +12,10 @@ const voice = Voice.toLayer({
   speak: (lines) =>
     Effect.succeed(
       lines.map(({ text }) =>
-        Speech.wav({ channels: [new Float32Array(Math.round(48_000 * (text === "Second" ? 1.728 : 0.5)))] }),
+        Speech.wav({
+          sampleRate: 48_000,
+          channels: [new Float32Array(Math.round(48_000 * (text === "Second" ? 1.728 : 0.5)))],
+        }),
       ),
     ),
 })
@@ -51,6 +54,21 @@ it.effect("times a film's captions from its lines, lingers, and never overlaps t
     expect(Captions.at(cues, 15)).toBeUndefined()
     expect(Captions.toSrt(cues.slice(0, 1), 10)).toBe("1\n00:00:00,000 --> 00:00:00,600\nFirst\n")
     expect(Captions.toVtt(cues.slice(2), 10)).toBe("WEBVTT\n\n00:00:02.000 --> 00:00:04.100\nSecond\n")
+  }).pipe(Effect.provide(BunServices.layer)),
+)
+
+it.effect("refuses captions that linger for less than no time, or forever", () =>
+  Effect.gen(function* () {
+    for (const linger of [-1000, "Infinity"] as const) {
+      const film = Film.composition({
+        video: { width: 32, height: 16, fps: 10 },
+        assets,
+        captions: { linger },
+        timeline: () => Film.shot(Black, Voice.say("First")),
+      }).pipe(Composition.provide(voice))
+      const error = yield* Effect.flip(Composition.prepare(film, undefined))
+      expect(error).toMatchObject({ _tag: "LayoutError", reason: { _tag: "InvalidValueError", what: "caption" } })
+    }
   }).pipe(Effect.provide(BunServices.layer)),
 )
 

@@ -10,6 +10,7 @@ import * as Path from "effect/Path"
 import * as PlatformError from "effect/PlatformError"
 import * as Ref from "effect/Ref"
 import * as Schema from "effect/Schema"
+import type * as Scope from "effect/Scope"
 import * as Stream from "effect/Stream"
 import * as ChildProcess from "effect/process/ChildProcess"
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner"
@@ -226,8 +227,8 @@ export interface WriteOptions<E> {
   readonly output: string
   readonly frames: Stream.Stream<Uint8Array, E>
   /**
-   * A WAV laid under the picture, as long as it, such as `Movie.soundtrack` writes. Without one the
-   * movie is silent, as a GIF always is.
+   * A WAV laid under the picture, such as `Movie.soundtrack` writes: cut to the picture's length, or
+   * padded with silence to it. Without one the movie is silent, as a GIF always is.
    */
   readonly soundtrack?: string | undefined
   readonly title?: string | undefined
@@ -258,7 +259,8 @@ export const write = Effect.fn("Movie.write")(function* <E>({
     output,
     Effect.fnUntraced(function* (temporary) {
       const path = yield* Path.Path
-      // GIFs have no sound; the others take the soundtrack in their own codec.
+      // GIFs have no sound; the others take the soundtrack in their own codec, as long as the picture.
+      const samples = Math.round((durationInFrames * sampleRate) / fps)
       const sound =
         format === "gif" || soundtrack === undefined
           ? { inputs: [], output: ["-an"] }
@@ -269,6 +271,8 @@ export const write = Effect.fn("Movie.write")(function* <E>({
                 "0:v:0",
                 "-map",
                 "1:a:0",
+                "-af",
+                `aresample=${sampleRate},apad=whole_len=${samples},atrim=end_sample=${samples}`,
                 ...(format === "webm"
                   ? ["-c:a", "libopus", "-b:a", "160k"]
                   : // Preserve sample-accurate audio duration in the MP4 and MOV edit lists.
@@ -382,14 +386,24 @@ export const write = Effect.fn("Movie.write")(function* <E>({
 
 type Written = ReturnType<typeof write<never>>
 
+type Mixed = ReturnType<typeof mixed<never>>
+
 /**
- * Encodes an RGBA frame stream, with its audio, through FFmpeg.
+ * What a movie goes through FFmpeg for: `mix` mixes a film's sound into a WAV, which lasts as long
+ * as the Scope, or gives none when it plays nothing, and `write` encodes an RGBA frame stream with
+ * that soundtrack under it.
  *
  * @category services
  */
 export class Encoder extends Context.Service<
   Encoder,
-  { readonly write: <E>(options: WriteOptions<E>) => Effect.Effect<Effect.Success<Written>, E | Effect.Error<Written>> }
+  {
+    readonly write: <E>(options: WriteOptions<E>) => Effect.Effect<Effect.Success<Written>, E | Effect.Error<Written>>
+    readonly mix: <E>(
+      prepared: Composition.Prepared<E>,
+      segment?: Span,
+    ) => Effect.Effect<Effect.Success<Mixed>, Effect.Error<Mixed>, Scope.Scope>
+  }
 >()("corte/Movie/Encoder") {
   static readonly layer = Layer.effect(
     Encoder,
@@ -399,6 +413,8 @@ export class Encoder extends Context.Service<
       >()
       return Encoder.of({
         write: <E>(options: WriteOptions<E>) => write(options).pipe(Effect.provideContext(platform)),
+        mix: <E>(prepared: Composition.Prepared<E>, segment?: Span) =>
+          mixed(prepared, segment).pipe(Effect.provideContext(platform)),
       })
     }),
   )
@@ -635,6 +651,16 @@ export const soundtrack = Effect.fn("Movie.soundtrack")(function* <E>({
   return yield* Output.publish(output, (temporary) => Effect.as(mixInto(temporary, prepared, clips, segment), true))
 })
 
+// A prepared film's sound mixed into a WAV in a directory of its own, for as long as the Scope.
+const mixed = Effect.fnUntraced(function* <E>(prepared: Composition.Prepared<E>, segment?: Span) {
+  const clips = clipsOfPrepared(prepared)
+  if (clips.length === 0) return Option.none<string>()
+  const directory = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped({ prefix: "corte-mix-" })
+  const file = (yield* Path.Path).join(directory, "soundtrack.wav")
+  yield* mixInto(file, prepared, clips, segment)
+  return Option.some(file)
+})
+
 // Rendering: a prepared composition, through the Rasterizer and the Encoder, to a movie.
 
 /**
@@ -692,15 +718,7 @@ export const render = Effect.fn("Movie.render")(function* <E>({
   const segment = yield* select(prepared, { scene, span })
   const canvas = yield* rasterizer.prepare(prepared.assets)
   // The sound is mixed first, into a WAV the encoder lays under the picture.
-  const clips = withAudio && format !== "gif" ? clipsOfPrepared(prepared) : []
-  const sound =
-    clips.length === 0
-      ? undefined
-      : (yield* Path.Path).join(
-          yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped({ prefix: "corte-render-" }),
-          "soundtrack.wav",
-        )
-  if (sound !== undefined) yield* mixInto(sound, prepared, clips, segment)
+  const sound = withAudio && format !== "gif" ? yield* encoder.mix(prepared, segment) : Option.none<string>()
   const { sceneAt } = prepared
   const { video } = windowOf(prepared, segment)
   const startFrame = segment?.startFrame ?? 0
@@ -723,7 +741,9 @@ export const render = Effect.fn("Movie.render")(function* <E>({
   const frames = Stream.range(0, video.durationInFrames - 1, 1).pipe(
     Stream.mapEffect(renderFrame, { concurrency: parallel }),
   )
-  const [wallTime, timings] = yield* Effect.timed(encoder.write({ video, output, frames, soundtrack: sound, title }))
+  const [wallTime, timings] = yield* Effect.timed(
+    encoder.write({ video, output, frames, soundtrack: Option.getOrUndefined(sound), title }),
+  )
   return {
     ...(yield* Ref.get(stages)),
     wallMs: Duration.toMillis(wallTime),
@@ -929,22 +949,24 @@ export const listen = Effect.fn("Movie.listen")(function* <E>({
   const warnings: Array<Composition.Warning> = []
   const who = (line: Heard) =>
     `${line.speaker === undefined ? "" : `${line.speaker} `}("${line.text.split("\n")[0] ?? line.text}")`
+  // A line already playing when what was listened to starts is warned about on its first frame.
+  const onFrame = (line: Heard) => Composition.FrameIndex.make(Math.max(0, line.startFrame))
   for (const line of lines) {
     if (line.margin < clearMargin) {
       warnings.push({
-        frame: line.startFrame,
+        frame: onFrame(line),
         message: `${who(line)} stands only ${line.margin.toFixed(1)} dB over what plays under it: it may be hard to make out`,
       })
     }
     if (line.understood !== undefined && line.understood < 0.75) {
       // Over a clear mix, what's misheard is how the voice says it, not what plays under it.
       const why = line.margin >= clearMargin ? ", over a clear mix: the voice itself may say it unclearly" : ""
-      warnings.push({ frame: line.startFrame, message: `${who(line)} is heard as "${line.transcript ?? ""}"${why}` })
+      warnings.push({ frame: onFrame(line), message: `${who(line)} is heard as "${line.transcript ?? ""}"${why}` })
     }
   }
   if (Number.isFinite(loudness) && Math.abs(loudness - platformLoudness) > 4) {
     warnings.push({
-      frame: 0,
+      frame: Composition.FrameIndex.make(0),
       message:
         `The mix is ${loudness.toFixed(1)} LUFS; platforms play videos at about ${platformLoudness}, ` +
         (loudness > platformLoudness ? "so they'll turn it down" : "so it will sound quiet next to others"),
