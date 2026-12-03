@@ -12,9 +12,11 @@ import * as Kokoro from "./kokoro.ts"
 import * as Models from "./model.ts"
 import * as Supertonic from "./supertonic.ts"
 import { type Line, SpeechError, Synthesizer, Transcriber } from "./synthesizer.ts"
+import type { Voice } from "./voice.ts"
 import * as Whisper from "./whisper.ts"
 
 export { Line, type Sound, SpeechError, Synthesizer, Transcriber } from "./synthesizer.ts"
+export { Voice } from "./voice.ts"
 
 /**
  * The speech models corte runs on this machine, by the name `corte install speech` gives them.
@@ -125,6 +127,9 @@ const settle = (line: Line, fallback: Model) => {
         `${engine.title} doesn't speak "${language}"${speakers.length === 0 ? "" : `; ${speakers.join(" and ")} does`}`,
       ),
     )
+  }
+  if (line.speed !== undefined && !(Number.isFinite(line.speed) && line.speed > 0)) {
+    return Effect.fail(failed(`"${line.text}" is said at a speed of ${line.speed}: a speed is a number above 0`))
   }
   return Effect.succeed({ model, take: { text: line.text, voice, language, speed: line.speed } })
 }
@@ -421,21 +426,120 @@ export const trimSilence = (wav: Uint8Array): Uint8Array => {
 }
 
 // A take is the line, its settings, what said it, and how corte trims it.
-const takeKey = (engine: string, source: SpeechSource) =>
+const takeKey = (engine: string, line: Line) =>
   createHash("sha256")
     .update(
       JSON.stringify([
         "trimmed",
         engine,
-        source.model ?? null,
-        source.text,
-        source.voice ?? null,
-        source.language ?? null,
-        source.speed ?? null,
+        line.model ?? null,
+        line.text,
+        line.voice ?? null,
+        line.language ?? null,
+        line.speed ?? null,
       ]),
     )
     .digest("hex")
     .slice(0, 32)
+
+/**
+ * Says lines with a synthesizer, each once: a take is kept in corte's cache, trimmed, and said
+ * again only when its text, voice or settings change.
+ */
+const takes = Effect.fnUntraced(function* (synthesizer: Synthesizer["Service"], lines: ReadonlyArray<Line>) {
+  const fs = yield* FileSystem.FileSystem
+  const path = yield* Path.Path
+  const failed = (message: string) => (cause: unknown) => new SpeechError({ message, cause })
+  const directory = path.join(yield* Cache.directory, "speech")
+  yield* fs.makeDirectory(directory, { recursive: true }).pipe(Effect.mapError(failed(`Cannot create ${directory}`)))
+  const files = lines.map((line) => ({
+    line,
+    file: path.join(directory, `${takeKey(synthesizer.id(line), line)}.wav`),
+  }))
+  const missing = yield* Effect.filter(files, ({ file }) =>
+    fs.exists(file).pipe(
+      Effect.map((exists) => !exists),
+      Effect.orElseSucceed(() => true),
+    ),
+  )
+  if (missing.length > 0) {
+    yield* Effect.logInfo(`Saying ${missing.length} ${missing.length === 1 ? "line" : "lines"}`)
+    const said = yield* synthesizer.speak(missing.map(({ line }) => line))
+    yield* Effect.forEach(
+      missing,
+      Effect.fnUntraced(function* ({ file, line }, index) {
+        const bytes = said[index]
+        if (bytes === undefined) {
+          return yield* new SpeechError({ message: `The synthesizer said nothing for "${line.text}"` })
+        }
+        // Written aside and moved into place, so a cut-short run never leaves half a take.
+        yield* fs.writeFile(`${file}.partial`, trimSilence(bytes)).pipe(Effect.mapError(failed(`Cannot write ${file}`)))
+        yield* fs.rename(`${file}.partial`, file).pipe(Effect.mapError(failed(`Cannot write ${file}`)))
+      }),
+      { discard: true },
+    )
+  }
+  return files
+})
+
+/**
+ * A voice of one of the models `corte install speech` downloads, for `toLayer` to cast a film's
+ * voice with: its voice, language and pace, each the model's own unless set. It says lines with the
+ * film's `Synthesizer`, which `corte` provides, and keeps each take in corte's cache, so a line is
+ * said once until its text or settings change. It's an Effect, built when the cast's Layer is, as
+ * `Command.Service`'s `toLayer` takes one; another engine is a `Speech.Voice.Implementation` of
+ * your own, given to `toLayer` as it is.
+ *
+ * ```ts
+ * import { Speech } from "corte"
+ *
+ * class Narrator extends Speech.Voice<Narrator>()("film/Narrator") {}
+ *
+ * export const cast = Narrator.toLayer(Speech.model("kokoro", { voice: "bm_george", speed: 0.92 }))
+ * ```
+ *
+ * @category voices
+ */
+export const model = Effect.fnUntraced(function* <const M extends Model>(
+  name: M,
+  options: {
+    /** Supertonic's are `F1`–`F5` and `M1`–`M5`; Kokoro's, `af_heart` and 27 more; Kitten's, `Leo` and 7 more. */
+    readonly voice?: Cast[M]["voice"] | undefined
+    /** An ISO 639-1 code, such as `en` or `es`. */
+    readonly language?: Cast[M]["language"] | undefined
+    /** 1 is the model's own pace; above is faster. A line's own speed wins. */
+    readonly speed?: number | undefined
+  } = {},
+): Effect.fn.Return<Voice.Implementation, never, Synthesizer | FileSystem.FileSystem | Path.Path> {
+  const synthesizer = yield* Synthesizer
+  const platform = yield* Effect.context<FileSystem.FileSystem | Path.Path>()
+  const settings = {
+    model: name,
+    ...(options.voice === undefined ? {} : { voice: options.voice }),
+    ...(options.language === undefined ? {} : { language: options.language }),
+  }
+  const implementation: Voice.Implementation = {
+    language: options.language ?? registry[name].language,
+    speak: (lines) =>
+      takes(
+        synthesizer,
+        lines.map((line): Line => {
+          const speed = line.speed ?? options.speed
+          return { text: line.text, ...settings, ...(speed === undefined ? {} : { speed }) }
+        }),
+      ).pipe(
+        Effect.flatMap((files) =>
+          Effect.forEach(files, ({ file }) =>
+            Effect.flatMap(FileSystem.FileSystem, (fs) => fs.readFile(file)).pipe(
+              Effect.mapError((cause) => new SpeechError({ message: `Cannot read ${file}`, cause })),
+            ),
+          ),
+        ),
+        Effect.provideContext(platform),
+      ),
+  }
+  return implementation
+})
 
 /**
  * Says every speech clip of a timeline and plays the WAVs instead. Takes are cached by line, so
@@ -456,41 +560,11 @@ export const resolve = Effect.fn("Speech.resolve")(function* (
       message: "This composition says lines with Speech.say: provide a Speech.Synthesizer, such as Speech.layer()",
     })
   }
-  const engine = synthesizer.value
-  const fs = yield* FileSystem.FileSystem
-  const path = yield* Path.Path
-  const failed = (message: string) => (cause: unknown) => new SpeechError({ message, cause })
-  const directory = path.join(yield* Cache.directory, "speech")
-  yield* fs.makeDirectory(directory, { recursive: true }).pipe(Effect.mapError(failed(`Cannot create ${directory}`)))
-  const takes = speech.map(({ index, source }) => ({
-    index,
-    source,
-    file: path.join(directory, `${takeKey(engine.id(lineOf(source)), source)}.wav`),
-  }))
-  const missing = yield* Effect.filter(takes, ({ file }) =>
-    fs.exists(file).pipe(
-      Effect.map((exists) => !exists),
-      Effect.orElseSucceed(() => true),
-    ),
+  const said = yield* takes(
+    synthesizer.value,
+    speech.map(({ source }) => lineOf(source)),
   )
-  if (missing.length > 0) {
-    yield* Effect.logInfo(`Saying ${missing.length} ${missing.length === 1 ? "line" : "lines"}`)
-    const said = yield* engine.speak(missing.map(({ source }) => lineOf(source)))
-    yield* Effect.forEach(
-      missing,
-      Effect.fnUntraced(function* ({ file, source }, index) {
-        const bytes = said[index]
-        if (bytes === undefined) {
-          return yield* new SpeechError({ message: `The synthesizer said nothing for "${source.text}"` })
-        }
-        // Written aside and moved into place, so a cut-short run never leaves half a take.
-        yield* fs.writeFile(`${file}.partial`, trimSilence(bytes)).pipe(Effect.mapError(failed(`Cannot write ${file}`)))
-        yield* fs.rename(`${file}.partial`, file).pipe(Effect.mapError(failed(`Cannot write ${file}`)))
-      }),
-      { discard: true },
-    )
-  }
-  const files = new Map(takes.map(({ index, file }) => [index, file]))
+  const files = new Map(speech.map(({ index }, position) => [index, said[position]?.file]))
   return {
     ...timeline,
     clips: timeline.clips.map((clip, index) => {

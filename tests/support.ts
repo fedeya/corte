@@ -2,7 +2,7 @@ import { existsSync } from "node:fs"
 import { fileURLToPath } from "node:url"
 import { BunServices } from "@effect/platform-bun"
 import { Effect, Layer } from "effect"
-import { Assets, Pixels, Resvg, type Scene } from "corte"
+import { Assets, Pixels, Resvg, type Scene, Speech } from "corte"
 import { inter } from "../examples/hello-video/settings.ts"
 
 export const mono = {
@@ -12,6 +12,9 @@ export const mono = {
 
 /** The platform and corte's GPU, for tests that draw 3D or shaders. */
 export const withGpu = Pixels.Gpu.layer.pipe(Layer.provideMerge(BunServices.layer))
+
+/** What the command provides an entry: the platform, the GPU, and the speech models' synthesizer. */
+export const provided = Layer.mergeAll(Pixels.Gpu.layer, Speech.layer()).pipe(Layer.provideMerge(BunServices.layer))
 
 /** Inter, the default, and JetBrains Mono under its own name. */
 export const fonts: Assets.Options = { fonts: { Inter: inter, [mono.family]: mono.path }, defaultFont: "Inter" }

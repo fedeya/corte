@@ -68,7 +68,7 @@ export default Composition.entry(
 - A composition module **exports its film as default, through `Composition.entry(…)`**. The CLI
   loads films at run time, when their types are gone, so `entry` is where a service the film needs
   and nobody provides becomes a type error; the CLI runs only an entry. It provides
-  `Composition.Provided`: the file system, paths, processes and `Pixels.Gpu`.
+  `Composition.Provided`: the file system, paths, processes, `Pixels.Gpu` and `Speech.Synthesizer`.
 - A view reads what every part of the film shares from its owners: `reads: { time: Video.Time }`
   for the moment, `reads: { fonts: Video.Fonts }` for the font metrics (next sections). Anything
   else it gets is a prop with a Schema (`Schema.String`, `Captions.Active`, your own structs).

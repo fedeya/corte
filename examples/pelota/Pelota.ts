@@ -1,9 +1,10 @@
 import { Effect, Option, Schema } from "effect"
-import { Composition, Cut, Film, Moment, Sound, Tempo, Video } from "corte"
+import { Composition, Cut, Film, Mix, Moment, Sound, Speech, Tempo, Video } from "corte"
 import { assets } from "../hello-video/settings.ts"
 
-// A ball drops on the beat: a film made from its timeline. The title pulses with the tempo, the ball
-// falls and lands with a thud on its hit, and a pad loops under all of it.
+// A ball drops on the beat: a film made from its timeline. The title pulses with the tempo, a
+// narrator introduces the ball, it falls and lands with a thud on its hit and says so, and a pad
+// loops under all of it.
 //
 //   bunx corte strip examples/pelota/Pelota.ts --frames 0,30,60,75,90,105 --output out/pelota.png
 //   bunx corte render examples/pelota/Pelota.ts --output out/pelota.mp4
@@ -44,6 +45,13 @@ const thud = Sound.synth("thud", {
 })
 
 // ---------------------------------------------------------------------------
+// Voices: roles, cast below.
+// ---------------------------------------------------------------------------
+
+class Narrator extends Speech.Voice<Narrator>()("pelota/Narrator") {}
+class Ball extends Speech.Voice<Ball>()("pelota/Ball", { speaker: "BALL" }) {}
+
+// ---------------------------------------------------------------------------
 // Views.
 // ---------------------------------------------------------------------------
 
@@ -67,8 +75,8 @@ const Title = Video.view({
   },
 })
 
-const Ball = Video.view({
-  name: "Ball",
+const Falling = Video.view({
+  name: "Falling",
   props: Schema.Struct({ drop: Moment.Moment, land: Moment.Moment }),
   reads: { time: Video.Time },
   view: (h, { drop, land }) => {
@@ -105,20 +113,29 @@ const timeline = Effect.gen(function* () {
     Effect.gen(function* () {
       // A kick on every beat for two bars; it stops with the shot.
       yield* Effect.forkScoped(Effect.forever(Effect.andThen(Sound.play(kick, { gain: 0.8 }), Tempo.next("beat"))))
+      // Said over the kicks, which go on, quieter while it's said; the shot then ends on the second
+      // bar line after it.
+      const line = yield* Narrator.say("A ball, on the beat.", { wait: false, gain: 2 })
+      yield* Mix.fade("effects", { to: 0.4, over: "0.2 seconds" })
+      yield* Film.until(line.end)
+      yield* Mix.fade("effects", { to: 1, over: "0.3 seconds" })
       yield* Tempo.next("bar")
       yield* Tempo.next("bar")
       return { text: "Una pelota" }
     }),
   )
   yield* Film.shot(
-    Ball,
+    Falling,
     Effect.gen(function* () {
       yield* Effect.sleep("0.4 seconds")
       const drop = yield* Film.now
       yield* Effect.sleep("0.7 seconds")
       const land = yield* Film.now
       yield* Sound.play(thud, { sync: "hit" })
-      yield* Effect.sleep("1.4 seconds")
+      yield* Effect.sleep("0.3 seconds")
+      // The shot waits for the line, however long its take turns out.
+      yield* Ball.say("¡Llegué!", { caption: "Made it!", gain: 1.8 })
+      yield* Effect.sleep("0.8 seconds")
       return { drop, land }
     }),
     { enter: { kind: "fade", over: "0.5 seconds" } },
@@ -126,6 +143,10 @@ const timeline = Effect.gen(function* () {
 })
 
 export default Film.composition({ video: { width, height, fps: 30 }, assets, timeline: () => timeline }).pipe(
-  Composition.provide(Tempo.layer({ bpm: 96 })),
+  Composition.provide([
+    Tempo.layer({ bpm: 96 }),
+    Narrator.toLayer(Speech.model("kokoro", { voice: "af_heart" })),
+    Ball.toLayer(Speech.model("supertonic-3", { voice: "M1", language: "es" })),
+  ]),
   Composition.entry,
 )

@@ -3,7 +3,7 @@ import { expect, it } from "@effect/vitest"
 import { Effect } from "effect"
 import showcase, { files } from "../examples/showcase/Showcase.ts"
 import { Composition, type Scene } from "corte"
-import { resvg, withGpu } from "./support.ts"
+import { provided, resvg } from "./support.ts"
 
 const labels = (node: Scene.Node): ReadonlyArray<string> => {
   switch (node.kind) {
@@ -72,6 +72,6 @@ it.effect("checks props a film gets from a program, even once its type no longer
     const { sceneAt } = yield* Composition.prepare(film, { title: "Typed", titleEdits: [] })
     const scene = yield* sceneAt(Composition.FrameIndex.make(0))
     expect(labels(scene.root)[1]).toBe("Typed")
-    // An entry may draw on the GPU, as the command provides it; this one never opens it.
-  }).pipe(Effect.scoped, Effect.provide(withGpu)),
+    // An entry may draw on the GPU and say lines, as the command provides both; this one does neither.
+  }).pipe(Effect.scoped, Effect.provide(provided)),
 )

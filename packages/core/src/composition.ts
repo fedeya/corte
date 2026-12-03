@@ -142,11 +142,17 @@ export interface Composition<out E = unknown, out R = never, out Props = unknown
 }
 
 /**
- * What `corte` provides a film: the platform, and the GPU that `Space` and shaders draw on.
+ * What `corte` provides a film: the platform, the GPU that `Space` and shaders draw on, and the
+ * `Speech.Synthesizer` that says its voices' lines with the models `corte install speech` downloads.
  *
  * @category type-level
  */
-export type Provided = FileSystem.FileSystem | Path.Path | ChildProcessSpawner.ChildProcessSpawner | Gpu
+export type Provided =
+  | FileSystem.FileSystem
+  | Path.Path
+  | ChildProcessSpawner.ChildProcessSpawner
+  | Gpu
+  | Speech.Synthesizer
 
 /**
  * A film the command can run: a composition that needs nothing besides what the command provides,
@@ -154,11 +160,7 @@ export type Provided = FileSystem.FileSystem | Path.Path | ChildProcessSpawner.C
  *
  * @category models
  */
-export interface Entry<out E = unknown, out R extends Provided = Provided, out Props = unknown> extends Composition<
-  E,
-  R,
-  Props
-> {
+export interface Entry<out E = unknown, out R = Provided, out Props = unknown> extends Composition<E, R, Props> {
   readonly [Internal.EntryId]: typeof Internal.EntryId
 }
 
@@ -268,8 +270,19 @@ export function make<Props, E, P, R, RA, S>(
  *
  * @category constructors
  */
-export const entry = <E, R extends Provided, Props>(composition: Composition<E, R, Props>): Entry<E, R, Props> =>
+export const entry = <E, R, Props>(composition: Composition<E, R, Props> & Unprovided<R>): Entry<E, R, Props> =>
   new Internal.EntryImpl(composition.video, composition.props, (props) => composition[Internal.PrepareId](props))
+
+/**
+ * What `Composition.entry` asks of a composition besides being one: nothing when it needs only what
+ * the command provides; otherwise the services it still needs, named in the type checker's error
+ * as what to provide with `Composition.provide`.
+ *
+ * @category type-level
+ */
+export type Unprovided<R> = [Exclude<R, Provided>] extends [never]
+  ? unknown
+  : { readonly "Provide these with Composition.provide": Exclude<R, Provided> }
 
 /**
  * True for a composition from any copy of corte, which `instanceof` can't promise.

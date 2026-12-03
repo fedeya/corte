@@ -1,0 +1,203 @@
+import * as Context from "effect/Context"
+import * as Duration from "effect/Duration"
+import * as Effect from "effect/Effect"
+import * as Layer from "effect/Layer"
+import type * as Scope from "effect/Scope"
+import { invalid, isGain, now, type OpenLine, registerCast, registerVoice, Timeline } from "../internal/timeline.ts"
+import * as Moment from "../moment.ts"
+import type { Line as SpeechLine, SpeechError } from "./synthesizer.ts"
+
+// A voice is a role in a film, as a service: its class is the key a timeline asks for, and a Layer
+// casts it, before film time starts. `say` places a line in film time and waits for it; the layout
+// asks the voice for the takes it doesn't have between runs, and runs the timeline again with them.
+
+/**
+ * A voice of a film, a role cast by a Layer: what its class makes, as `Command.Service` makes a
+ * Command's.
+ *
+ * @category voices
+ */
+export interface Voice<in out Self, in out Key extends string> extends Context.ServiceClass<
+  Self,
+  Key,
+  Voice.Implementation
+> {
+  /** Who says its lines, as captions name them. */
+  readonly speaker: string | undefined
+  /**
+   * Says a line now, in film time, and waits until it's said, so a shot that says it lasts as long
+   * as its take. With `wait: false` it goes on at once, and the line plays until it ends or its
+   * `stop`. A line that's interrupted, by a race or the end of the shot it was forked in, is cut there.
+   */
+  say(text: string, options?: Voice.SayOptions): Effect.Effect<Voice.Said, never, Self | Timeline>
+  /**
+   * Casts the voice: a Layer of what says its lines, `Speech.model("kokoro")` or one of your own,
+   * built once, before film time starts.
+   */
+  toLayer<E = never, R = never>(
+    build: Voice.Implementation | Effect.Effect<Voice.Implementation, E, R>,
+  ): Layer.Layer<Self, E, Exclude<R, Scope.Scope>>
+}
+
+/**
+ * Helper types for `Voice`.
+ *
+ * @category voices
+ */
+export declare namespace Voice {
+  /**
+   * A line a voice is asked to say: its text, and its pace when the line sets one.
+   *
+   * @category voices
+   */
+  export type Line = Pick<SpeechLine, "text" | "speed">
+
+  /**
+   * What says a voice's lines: a model, as `Speech.model` makes one, an engine of your own, such as
+   * a cloud service, or a fake in a test. `speak` returns one WAV for each line, in order.
+   *
+   * @category voices
+   */
+  export interface Implementation {
+    /** The language its lines are in, an ISO 639-1 code: what `corte listen` hears them in. */
+    readonly language?: string | undefined
+    readonly speak: (lines: ReadonlyArray<Line>) => Effect.Effect<ReadonlyArray<Uint8Array>, SpeechError>
+  }
+
+  /**
+   * How a line is said: whether `say` waits for it, its pace, how loud, and its caption.
+   *
+   * @category voices
+   */
+  export interface SayOptions {
+    /** Whether `say` waits until the line is said: it does unless this is `false`. */
+    readonly wait?: boolean | undefined
+    /** 1 is the voice's own pace; above is faster. */
+    readonly speed?: number | undefined
+    readonly gain?: number | undefined
+    /** What captions show while it's said, such as a translation: its text unless set, none with `false`. */
+    readonly caption?: string | false | undefined
+  }
+
+  /**
+   * A line said in the film: when it starts and ends, and how to stop it sooner.
+   *
+   * @category voices
+   */
+  export interface Said {
+    readonly start: Moment.Moment
+    readonly end: Moment.Moment
+    /** Stops it now, if it's still being said: the line is cut here. */
+    readonly stop: Effect.Effect<void, never, Timeline>
+  }
+}
+
+/**
+ * Makes a voice's class, as `Context.Service` makes a service's, and `Command.Service` a
+ * Command's. A film's timeline says its lines with `say`, and `toLayer` casts it. The key names it
+ * in the film, so each voice has its own: two classes with one key fail the layout.
+ *
+ * ```ts
+ * import { Film, Speech, Video } from "corte"
+ * import { Effect } from "effect"
+ *
+ * class Narrator extends Speech.Voice<Narrator>()("film/Narrator") {}
+ * class Fox extends Speech.Voice<Fox>()("film/Fox", { speaker: "FOX" }) {}
+ *
+ * const Pampa = Video.view({ name: "Pampa", view: (h) => h.group() })
+ *
+ * // A shot as long as what's said in it.
+ * export const timeline = Film.shot(
+ *   Pampa,
+ *   Effect.gen(function* () {
+ *     yield* Narrator.say("The pampas of Argentina.")
+ *     // Goes on at once: the fox answers while the narrator still talks.
+ *     const line = yield* Narrator.say("Flat as a table.", { wait: false })
+ *     yield* Fox.say("¿Todo bien?", { caption: "You good?" })
+ *     yield* Film.until(line.end)
+ *   }),
+ * )
+ *
+ * // Who plays each voice, provided to the film with `Composition.provide`.
+ * export const cast = [
+ *   Narrator.toLayer(Speech.model("kokoro", { voice: "bm_george", speed: 0.92 })),
+ *   Fox.toLayer(Speech.model("supertonic-3", { voice: "M2", language: "es" })),
+ * ] as const
+ * ```
+ *
+ * @category voices
+ */
+export const Voice =
+  <Self>() =>
+  <const Key extends string>(
+    key: Key,
+    options: {
+      /** Who says its lines, as captions name them. */
+      readonly speaker?: string | undefined
+    } = {},
+  ): Voice<Self, Key> => {
+    const Base = Context.Service<Self, Voice.Implementation>()(key)
+    const say = Effect.fnUntraced(function* (text: string, line: Voice.SayOptions = {}) {
+      const implementation = yield* Base
+      const recorder = yield* Timeline
+      registerVoice(recorder, key, Base)
+      registerCast(recorder, key, implementation)
+      const start = yield* now
+      const gain = line.gain ?? 1
+      const speed = line.speed
+      const spoken = text.trim().length > 0
+      const paced = speed === undefined || (Number.isFinite(speed) && speed > 0)
+      if (!spoken) invalid(recorder, "line", `"${key}" says an empty line: a line has words`)
+      if (!paced) {
+        invalid(recorder, "line", `"${key}" says "${text}" at a speed of ${speed}: a speed is a number above 0`)
+      }
+      if (!isGain(gain)) {
+        invalid(recorder, "gain", `"${key}" says "${text}" at a gain of ${gain}: a gain is a number from 0 up`)
+      }
+      // A take is the voice, the line and its pace: a voice is cast once, so that's who says it.
+      const take = JSON.stringify([key, text, speed ?? null])
+      const known = recorder.takes.get(take)
+      // A line this run has no take for yet lasts a guess; the layout asks for its take, and runs again.
+      if (known === undefined && spoken && paced) {
+        recorder.requests.set(take, {
+          voice: key,
+          implementation,
+          line: { text, ...(speed === undefined ? {} : { speed }) },
+        })
+      }
+      const end = Moment.add(start, known?.length ?? guess(text, speed))
+      const caption = line.caption === false ? undefined : (line.caption ?? text)
+      const record: OpenLine = {
+        voice: key,
+        ...(options.speaker === undefined ? {} : { speaker: options.speaker }),
+        text,
+        ...(caption === undefined || caption.length === 0 ? {} : { caption }),
+        ...(implementation.language === undefined ? {} : { language: implementation.language }),
+        start,
+        end,
+        take,
+        gain: isGain(gain) ? gain : 0,
+      }
+      recorder.lines.push(record)
+      // Cut now, if it's still being said.
+      const cut = Effect.map(now, (stopped) => {
+        if (record.end === undefined || Moment.isLessThan(stopped, record.end)) record.end = Moment.max(start, stopped)
+      })
+      const said: Voice.Said = { start, end, stop: cut }
+      if (line.wait === false) return said
+      yield* Effect.sleep(Moment.distance(start, end)).pipe(Effect.onInterrupt(() => cut))
+      return said
+    })
+    const toLayer = <E = never, R = never>(
+      build: Voice.Implementation | Effect.Effect<Voice.Implementation, E, R>,
+    ): Layer.Layer<Self, E, Exclude<R, Scope.Scope>> =>
+      Effect.isEffect(build) ? Layer.effect(Base, build) : Layer.succeed(Base, build)
+    return Object.assign(Base, { speaker: options.speaker, say, toLayer })
+  }
+
+/** How long a line lasts before its take is said: about two and a half words a second. */
+const guess = (text: string, speed: number | undefined) => {
+  const words = text.split(/\s+/).filter((word) => word.length > 0).length
+  const pace = speed !== undefined && Number.isFinite(speed) && speed > 0 ? speed : 1
+  return Duration.seconds((0.4 + words / 2.5) / pace)
+}

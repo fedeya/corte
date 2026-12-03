@@ -12,7 +12,7 @@ A film's module exports its composition as default, through `Composition.entry`:
 export default Composition.entry(Sequence.make({ … }))
 ```
 
-`corte` loads films at run time, when their types are gone, so `entry` is where the type checker checks that the film needs nothing the command doesn't provide: a film that requires a `Stats` service without providing it doesn't compile. What the command provides is `Composition.Provided`: the platform's file system, paths and processes, and `Pixels.Gpu`. The command runs only an entry, and says what to write when a module exports a composition that isn't one.
+`corte` loads films at run time, when their types are gone, so `entry` is where the type checker checks that the film needs nothing the command doesn't provide: a film that requires a `Stats` service without providing it doesn't compile. What the command provides is `Composition.Provided`: the platform's file system, paths and processes, `Pixels.Gpu`, and the `Speech.Synthesizer` that says lines with the models `corte install speech` downloads. The command runs only an entry, and says what to write when a module exports a composition that isn't one.
 
 ## Views
 
@@ -166,7 +166,51 @@ It has no `durationInFrames`: a film lasts as long as its picture, until the las
 
 What the timeline needs, such as the `Tempo` it waits on, is in the film's `R`, for `Composition.provide`. Every shot's view can read the cut, `reads: { cut: Cut.Cut }`: the film laid out, to show another shot, as a cold open does, or to keep time with the beat, `Cut.beat(h.reads.cut, h.reads.time.at)`, which gives the beat and bar it's on and how far through the beat. A shot that shares a value instead of passing props, `Film.shot(Stage, program, { shares: Key })`, gives it to every component inside it, at any depth, under that Effect UI key.
 
-The sounds a timeline plays are synthesized, `Sound.synth`, and heard from the sample they start on, with their gain and the fades `Mix.fade` gives their role; music ducks under dialogue. `corte timeline` lists each by its name, and warns of one that starts before the film or plays past its end. A film made from its timeline has no voices or captions yet: a film that speaks is a `Sequence` for now.
+The sounds a timeline plays are synthesized, `Sound.synth`, and heard from the sample they start on, with their gain and the fades `Mix.fade` gives their role; music ducks under dialogue. `corte timeline` lists each by its name, and warns of one that starts before the film or plays past its end.
+
+### Voices
+
+A voice is a role, a class as an Effect service is: the timeline says its lines, and a Layer casts it, with a model, an engine of your own, or, in a test, a fake. `say` waits until the line is said, so a shot that says a line lasts as long as its take; with `wait: false` it goes on at once, and what it returns says when the line ends, and stops it sooner.
+
+```ts
+class Narrator extends Speech.Voice<Narrator>()("pelota/Narrator") {}
+class Ball extends Speech.Voice<Ball>()("pelota/Ball", { speaker: "BALL" }) {}
+
+const timeline = Effect.gen(function* () {
+  yield* Film.shot(
+    Title,
+    Effect.gen(function* () {
+      const line = yield* Narrator.say("A ball, on the beat.", { wait: false })
+      yield* Mix.fade("effects", { to: 0.4, over: "0.2 seconds" })   // the kicks, quieter under it
+      yield* Film.until(line.end)
+      yield* Mix.fade("effects", { to: 1, over: "0.3 seconds" })
+      return { text: "Una pelota" }
+    }),
+  )
+  yield* Film.shot(
+    Falling,
+    Effect.gen(function* () {
+      const drop = yield* Film.now
+      yield* Effect.sleep("0.7 seconds")
+      const land = yield* Film.now
+      yield* Ball.say("¡Llegué!", { caption: "Made it!" })   // the shot waits for its take
+      return { drop, land }
+    }),
+  )
+})
+
+export default Film.composition({ video, assets, timeline: () => timeline }).pipe(
+  Composition.provide([
+    Narrator.toLayer(Speech.model("kokoro", { voice: "af_heart" })),
+    Ball.toLayer(Speech.model("supertonic-3", { voice: "M1", language: "es" })),
+  ]),
+  Composition.entry,
+)
+```
+
+A voice that isn't cast stays in the film's `R`, and `Composition.entry` doesn't compile: its error names what to provide. Each voice has a key of its own and is cast once, for the whole film; another actor is another voice. A line's length is known once it's said: laying the film out runs the timeline with a guess for each line it has no take for, asks each voice for its takes, all of them at once, and runs it again with them. A model keeps every take in corte's cache, so a line is said once until its text, voice or pace changes. A timeline whose lines change from run to run, eight in a row, fails with `TakesKeepChangingError`; a voice that can't say its lines, with `UnsaidError`, which names them and says why.
+
+Each line is heard from the sample it starts on, under the dialogue's fades, and captioned with its text, or its `caption`, under its voice's `speaker`: `Prepared.captions`, which `corte captions` exports. A line that's interrupted, by a race or the end of the shot it was forked in, is cut there, as one is by its `stop`. `corte timeline` warns of a line said past the film's end, and of a voice that starts a line before its last one ends.
 
 ## Compositions by hand
 

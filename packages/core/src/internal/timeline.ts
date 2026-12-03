@@ -1,11 +1,13 @@
 import type * as Component from "effect/ui/Component"
 import * as Clock from "effect/Clock"
 import * as Context from "effect/Context"
+import type * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
 import * as Schema from "effect/Schema"
 import type * as Scope from "effect/Scope"
 import * as Moment from "../moment.ts"
 import type * as Sound from "../sound.ts"
+import type * as Speech from "../speech/speech.ts"
 import type { Drawer } from "./film-render.ts"
 
 // What `Film`, `Sound`, `Tempo` and `Mix` share: the laid-out film as data, and the recording a layout
@@ -81,6 +83,28 @@ export const Placed = Schema.Struct({
 export type Placed = typeof Placed.Type
 
 /**
+ * A line said in the film: which voice says it, the take it plays, and when, cut where it stops.
+ *
+ * @category models
+ */
+export const Spoken = Schema.Struct({
+  /** The voice's key, as its class names it: `"film/Narrator"`. */
+  voice: Schema.String,
+  /** Who says it, as captions name them. */
+  speaker: Schema.optionalKey(Schema.String),
+  text: Schema.NonEmptyString,
+  /** What captions show while it's said; without one, it has none. */
+  caption: Schema.optionalKey(Schema.String),
+  /** The language it's said in, an ISO 639-1 code, when its voice says. */
+  language: Schema.optionalKey(Schema.String),
+  ...Span,
+  /** The take it plays, by its key in `Film.Layout`'s `takes`. */
+  take: Schema.String,
+  gain: NonNegative,
+})
+export type Spoken = typeof Spoken.Type
+
+/**
  * A change of tempo: from `at` on, `bpm` beats a minute and `beatsPerBar` to a bar.
  *
  * @category models
@@ -108,12 +132,20 @@ export type Fade = typeof Fade.Type
 export const Problem = Schema.Union([
   Schema.TaggedStruct("SoundBeforeStart", { sound: Schema.String, start: Moment.Moment }),
   Schema.TaggedStruct("SoundPastEnd", { sound: Schema.String, end: Moment.Moment }),
+  Schema.TaggedStruct("LinePastEnd", { voice: Schema.String, text: Schema.String, end: Moment.Moment }),
+  /** A voice starts a line before its last one ends: one voice says one line at a time. */
+  Schema.TaggedStruct("LinesOverlap", {
+    voice: Schema.String,
+    first: Schema.String,
+    second: Schema.String,
+    at: Moment.Moment,
+  }),
 ])
 export type Problem = typeof Problem.Type
 
 /**
- * The film laid out: when every shot and sound starts and ends, the tempo and the fades, at film
- * moments. Frames, the mix, captions and `corte timeline` read it.
+ * The film laid out: when every shot, sound and line starts and ends, the tempo and the fades, at
+ * film moments. Frames, the mix, captions and `corte timeline` read it.
  *
  * @category models
  */
@@ -122,6 +154,7 @@ export const Timing = Schema.Struct({
   end: Moment.Moment,
   shots: Schema.Array(Shot),
   sounds: Schema.Array(Placed),
+  lines: Schema.Array(Spoken),
   tempo: Schema.Array(TempoChange),
   fades: Schema.Array(Fade),
   problems: Schema.Array(Problem),
@@ -155,19 +188,38 @@ export interface OpenShot {
 }
 
 export type OpenSound = Open<Placed>
+export type OpenLine = Open<Spoken>
+
+/** A take a voice said, and how long it lasts. */
+export interface Take {
+  readonly wav: Uint8Array
+  readonly length: Duration.Duration
+}
+
+/** A line a run met whose take it doesn't have yet: the layout asks its voice for it before the next. */
+export interface Request {
+  readonly voice: string
+  readonly implementation: Speech.Voice.Implementation
+  readonly line: Speech.Voice.Line
+}
 
 /** What has a name in a layout: the renderer and the mix find each by it, so one name is one thing. */
-export type Named = "view" | "key" | "sound"
+export type Named = "view" | "key" | "sound" | "voice"
 
 /** A value the timeline gave that a film can't have: the first is the layout's error. */
 export interface Invalid {
-  readonly what: "shot" | "transition" | "gain" | "fade" | "tempo"
+  readonly what: "shot" | "transition" | "gain" | "fade" | "tempo" | "line" | "voice"
   readonly detail: string
 }
 
 export interface Recorder {
   readonly shots: Array<OpenShot>
   readonly sounds: Array<OpenSound>
+  readonly lines: Array<OpenLine>
+  /** The takes said before this run, by key. */
+  readonly takes: ReadonlyMap<string, Take>
+  /** The lines this run met without a take, by the key their take will have. */
+  readonly requests: Map<string, Request>
   readonly tempo: Array<TempoChange>
   /** What waits for a beat or bar line, woken when the tempo changes so it finds the line again. */
   readonly tempoWaiters: Set<() => void>
@@ -176,6 +228,10 @@ export interface Recorder {
   readonly views: Map<string, Component.Any>
   readonly keys: Map<string, Component.SharedKey.Any>
   readonly soundsByName: Map<string, Sound.Sound<string>>
+  /** Each voice's class, by its key. */
+  readonly voices: Map<string, unknown>
+  /** Who plays each voice, by its key: one for each, all film long. */
+  readonly casts: Map<string, Speech.Voice.Implementation>
   /** What draws each shot, by its key, made where the view's and the key's types are known. */
   readonly drawers: Map<string, Drawer>
   /** Two different things given one name: the first, which fails the layout. */
@@ -185,15 +241,20 @@ export interface Recorder {
   readonly scope: Scope.Scope
 }
 
-export const makeRecorder = (scope: Scope.Scope): Recorder => ({
+export const makeRecorder = (scope: Scope.Scope, takes: ReadonlyMap<string, Take> = new Map()): Recorder => ({
   shots: [],
   sounds: [],
+  lines: [],
+  takes,
+  requests: new Map(),
   tempo: [],
   tempoWaiters: new Set(),
   fades: [],
   views: new Map(),
   keys: new Map(),
   soundsByName: new Map(),
+  voices: new Map(),
+  casts: new Map(),
   drawers: new Map(),
   clash: undefined,
   invalid: undefined,
@@ -213,6 +274,21 @@ export const registerKey = (recorder: Recorder, key: Component.SharedKey.Any) =>
   remember(recorder, "key", recorder.keys, key.name, key)
 export const registerSound = (recorder: Recorder, sound: Sound.Sound<string>) =>
   remember(recorder, "sound", recorder.soundsByName, sound.name, sound)
+export const registerVoice = (recorder: Recorder, key: string, voice: unknown) =>
+  remember(recorder, "voice", recorder.voices, key, voice)
+
+/** Notes who plays a voice; another for the same voice, cast again inside the film, is invalid. */
+export const registerCast = (recorder: Recorder, key: string, implementation: Speech.Voice.Implementation) => {
+  const known = recorder.casts.get(key)
+  if (known === undefined) recorder.casts.set(key, implementation)
+  else if (known !== implementation) {
+    invalid(
+      recorder,
+      "voice",
+      `"${key}" is cast twice in one film: cast each voice once, with Composition.provide, and give another actor a voice of its own`,
+    )
+  }
+}
 
 /** Notes a value a film can't have; the layout fails with the first. */
 export const invalid = (recorder: Recorder, what: Invalid["what"], detail: string) => {
