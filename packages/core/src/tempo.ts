@@ -78,8 +78,14 @@ export const set = Effect.fnUntraced(function* (options: { readonly bpm: number;
   const { here, change } = yield* current
   const recorder = yield* Timeline
   const next = { bpm: options.bpm, beatsPerBar: options.beatsPerBar ?? change.beatsPerBar }
-  if (isTempo(next)) recorder.tempo.push({ at: here, ...next })
-  else invalid(recorder, "tempo", `A tempo of ${describe(next)} isn't one a film can keep`)
+  if (isTempo(next)) {
+    recorder.tempo.push({ at: here, ...next })
+    // Each woken wait looks for its line again and waits anew, adding itself back: wake the ones
+    // waiting now, not the ones that join while they're woken.
+    const waiting = Array.from(recorder.tempoWaiters)
+    recorder.tempoWaiters.clear()
+    for (const wake of waiting) wake()
+  } else invalid(recorder, "tempo", `A tempo of ${describe(next)} isn't one a film can keep`)
 })
 
 const lineLength = (change: TempoChange, of: "beat" | "bar") =>
@@ -102,30 +108,72 @@ export const beats = (count: number): Effect.Effect<Duration.Duration, never, Te
  */
 export const bars = (count: number): Effect.Effect<Duration.Duration, never, Tempo | Timeline> => span(count, "bar")
 
-// How long until the next beat or bar line after now: from one, the one after it. Lines fall between
-// whole flicks at most tempos, so a line is at its nearest flick, and a moment on that flick is on it.
-const untilNext = (of: "beat" | "bar") =>
-  Effect.map(current, ({ here, change }) => {
+// The first beat or bar line after `since`, on the grid as it stands now. Lines fall between whole
+// flicks at most tempos, so a line is at its nearest flick, and a moment on that flick is on it. A
+// change of tempo after `since` puts a downbeat where it happens, the first line after `since`.
+const lineAfter = (of: "beat" | "bar", since: Moment.Moment) =>
+  Effect.map(current, ({ change }) => {
+    if (Moment.isGreaterThan(change.at, since)) return change.at
     const length = lineLength(change, of) * Moment.flicksPerSecond
-    const since = here.flicks - change.at.flicks
-    const lines = Math.floor((since + 0.5) / length) + 1
-    return Moment.distance(here, Moment.fromFlicksUnsafe(change.at.flicks + Math.round(lines * length)))
+    const lines = Math.floor((since.flicks - change.at.flicks + 0.5) / length) + 1
+    return Moment.fromFlicksUnsafe(change.at.flicks + Math.round(lines * length))
+  })
+
+// Wakes when `Tempo.set` changes the tempo, from any part of the timeline.
+const tempoChanged = Effect.gen(function* () {
+  const recorder = yield* Timeline
+  return yield* Effect.callback<void>((resume) => {
+    const wake = () => resume(Effect.void)
+    recorder.tempoWaiters.add(wake)
+    return Effect.sync(() => {
+      recorder.tempoWaiters.delete(wake)
+    })
+  })
+})
+
+// Waits for the first line after now. A change of tempo while it waits moves the grid, so it looks
+// for the line again, from where it started waiting.
+const untilNextLine = (of: "beat" | "bar"): Effect.Effect<void, never, Tempo | Timeline> =>
+  Effect.gen(function* () {
+    const since = yield* now
+    for (;;) {
+      const line = yield* lineAfter(of, since)
+      const here = yield* now
+      if (!Moment.isLessThan(here, line)) return
+      const reached = yield* Effect.race(
+        Effect.as(Effect.sleep(Moment.distance(here, line)), true),
+        Effect.as(tempoChanged, false),
+      )
+      if (reached) return
+    }
   })
 
 /**
  * Waits for the next beat or bar line. From a line, that's the one after it, as "until the next bar"
- * means: a shot that starts on a downbeat and waits for the next bar lasts a bar.
+ * means: a shot that starts on a downbeat and waits for the next bar lasts a bar. A `Tempo.set` while
+ * it waits, from another part of the timeline, puts a downbeat where it happens, and it wakes there.
  *
  * @category waiting
  */
-export const next = (of: "beat" | "bar"): Effect.Effect<void, never, Tempo | Timeline> =>
-  Effect.flatMap(untilNext(of), Effect.sleep)
+export const next = (of: "beat" | "bar"): Effect.Effect<void, never, Tempo | Timeline> => untilNextLine(of)
 
 /**
  * Recurs on every beat or bar line, following tempo changes:
  * `Effect.repeat(Sound.play(kick), { schedule: Tempo.every("beat"), times: 7 })`.
  *
+ * As every `Schedule`, it decides how long to wait when the repeated effect ends, and
+ * `Effect.repeat` sleeps that long: a change of tempo made in the meantime by another part of the
+ * timeline moves the recurrences after that one. A beat that follows such a change at once waits
+ * with `Tempo.next`: `Effect.forever(Effect.andThen(Tempo.next("beat"), Sound.play(kick)))`.
+ *
  * @category schedules
  */
 export const every = (of: "beat" | "bar"): Schedule.Schedule<number, unknown, never, Tempo | Timeline> =>
-  Schedule.spaced(Duration.zero).pipe(Schedule.modifyDelay(() => untilNext(of)))
+  Schedule.spaced(Duration.zero).pipe(
+    Schedule.modifyDelay(() =>
+      Effect.gen(function* () {
+        const here = yield* now
+        return Moment.distance(here, yield* lineAfter(of, here))
+      }),
+    ),
+  )

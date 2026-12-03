@@ -225,6 +225,35 @@ describe("Film.layout", () => {
     }),
   )
 
+  it.effect("follows a change of tempo made while it waits, from another part of the timeline", () =>
+    Effect.gen(function* () {
+      let woke = Moment.zero
+      const { timing } = yield* Film.layout(
+        Film.shot(
+          Black,
+          Effect.gen(function* () {
+            yield* Effect.all(
+              [
+                Effect.repeat(Effect.andThen(Tempo.next("beat"), Sound.play(kick)), { times: 2 }),
+                Effect.gen(function* () {
+                  yield* Tempo.next("bar")
+                  woke = yield* Film.now
+                }),
+                // At 60 bpm from 0.25 s: its downbeat is there, and the beats a second apart.
+                Effect.andThen(Effect.sleep("0.25 seconds"), Tempo.set({ bpm: 60 })),
+              ],
+              { concurrency: 3 },
+            )
+            yield* Effect.sleep("0.5 seconds")
+          }),
+        ).pipe(Effect.provide(Tempo.layer({ bpm: 120 }))),
+      )
+      // The first beat after 0 was due at 0.5, and came at the change.
+      expect(timing.sounds.map((sound) => seconds(sound.start))).toEqual([0.25, 1.25, 2.25])
+      expect(seconds(woke)).toBe(0.25)
+    }),
+  )
+
   it.effect("keeps one tempo a film, and only one a film can keep", () =>
     Effect.gen(function* () {
       const reason = <R>(timeline: Effect.Effect<void, never, R>) =>
@@ -383,6 +412,42 @@ describe("Film.layout", () => {
       expect(
         yield* reason(Effect.asVoid(Effect.exit(Film.shot(Count, Effect.as(Effect.sleep("1 second"), { n: 1.5 }))))),
       ).toBe("InvalidValueError")
+    }),
+  )
+
+  it.effect("stops a timeline that can't finish, and runs its finalizers, the film's and its shots'", () =>
+    Effect.gen(function* () {
+      const failures = [
+        ["WaitsOutsideError", Effect.never],
+        ["WaitsForeverError", Effect.sleep(Duration.infinity)],
+        ["TooLongError", Effect.sleep("7 hours")],
+        ["StuckError", Effect.forever(Effect.void)],
+      ] as const
+      for (const [expected, wait] of failures) {
+        const released: Array<string> = []
+        const release = (what: string) =>
+          Effect.addFinalizer(() =>
+            Effect.sync(() => {
+              released.push(what)
+            }),
+          )
+        const timeline = Effect.gen(function* () {
+          yield* release("film")
+          yield* Film.shot(Black, Effect.andThen(release("shot"), wait))
+        })
+        const error = yield* Effect.flip(Film.layout(timeline))
+        expect([error.reason._tag, released]).toEqual([expected, ["shot", "film"]])
+      }
+    }),
+  )
+
+  it.effect("fails a sharing shot cut short before its program returned the value it shares", () =>
+    Effect.gen(function* () {
+      const Fall = Component.sharedKey({ name: "FallProvider", schema: Schema.Struct({ land: Moment.Moment }) })
+      const Stage = Video.view({ name: "Stage", view: (h) => h.group() })
+      const shared = Film.shot(Stage, Effect.as(Effect.sleep("2 seconds"), { land: at(0) }), { shares: Fall })
+      const error = yield* Effect.flip(Film.layout(Effect.asVoid(Effect.race(shared, Effect.sleep("1 second")))))
+      expect(error.reason._tag).toBe("ShotCutShortError")
     }),
   )
 

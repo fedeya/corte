@@ -39,6 +39,11 @@ describe("positions", () => {
     expect(span("1s:3.5s", 30)).toEqual({ startFrame: 30, durationInFrames: 75 })
     expect(span("00:00:01:00:00:00:01:10", 30)).toEqual({ startFrame: 30, durationInFrames: 10 })
     expect(span("1s:00:00:03:00", 30)).toEqual({ startFrame: 30, durationInFrames: 60 })
+    // A timecode next to a frame reads two ways: said in seconds, it reads one.
+    expect(() => decodeRange("00:00:00:10:60")).toThrow(
+      'The range "00:00:00:10:60" reads 2 ways, 00 to 00:00:10:60 or 00:00:00:10 to 60: say a frame in seconds (2s), or both ends as timecodes',
+    )
+    expect(span("00:00:00:10:2s", 30)).toEqual({ startFrame: 10, durationInFrames: 50 })
     const reversed = failure(Position.toSpan(decodeRange("2s:1s"), 30))
     expect(reversed.reason._tag).toBe("ReversedRangeError")
     expect(reversed.message).toBe("The range 2s:1s ends before it starts, at 30 fps")

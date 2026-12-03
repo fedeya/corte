@@ -136,8 +136,11 @@ type Open<T extends { readonly end: Moment.Moment }> = Omit<T, "end"> & { end: M
 export interface OpenShot {
   readonly key: string
   readonly view: string
-  /** Whether its view's Schema has fields: one without draws whatever its program returned, or didn't. */
-  readonly needsProps: boolean
+  /**
+   * Whether the shot needs what its program returns: a value it shares, or props for a view whose
+   * Schema has fields. A view without either draws whether its program returned or not.
+   */
+  readonly needsValue: boolean
   readonly start: Moment.Moment
   end: Moment.Moment | undefined
   /** Set when the program returns: what the shot gives its view, encoded. */
@@ -165,6 +168,8 @@ export interface Recorder {
   readonly shots: Array<OpenShot>
   readonly sounds: Array<OpenSound>
   readonly tempo: Array<TempoChange>
+  /** What waits for a beat or bar line, woken when the tempo changes so it finds the line again. */
+  readonly tempoWaiters: Set<() => void>
   readonly fades: Array<Fade>
   /** Views, Effect UI keys and sounds, by name. */
   readonly views: Map<string, Component.Any>
@@ -181,6 +186,7 @@ export const makeRecorder = (scope: Scope.Scope): Recorder => ({
   shots: [],
   sounds: [],
   tempo: [],
+  tempoWaiters: new Set(),
   fades: [],
   views: new Map(),
   keys: new Map(),

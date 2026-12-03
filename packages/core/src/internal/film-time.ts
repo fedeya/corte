@@ -101,6 +101,23 @@ export const run = <A, E>(
       }),
   }
   const at = () => Moment.fromFlicksUnsafe(now)
+  // Runs what's ready now, up to the limit; false when the limit was passed.
+  const flush = () => {
+    let ran = 0
+    for (let task = tasks.shift(); task !== undefined; task = tasks.shift()) {
+      task()
+      if (++ran > options.tasksPerInstant) return false
+    }
+    return true
+  }
+  // Stops a timeline that can't finish, so its finalizers run, the film's and its shots', before
+  // the run reports why: interrupted, it releases what it holds without waiting on film time.
+  const stop = (outcome: Outcome<A, E>): Outcome<A, E> => {
+    for (const wake of wakes) wake.cancelled = true
+    fiber.interruptUnsafe()
+    flush()
+    return outcome
+  }
   const fiber = Effect.runFork(
     make((effect) =>
       effect.pipe(
@@ -112,18 +129,14 @@ export const run = <A, E>(
     { scheduler },
   )
   for (;;) {
-    let ran = 0
-    for (let task = tasks.shift(); task !== undefined; task = tasks.shift()) {
-      task()
-      if (++ran > options.tasksPerInstant) return { _tag: "Stuck", at: at() }
-    }
+    if (!flush()) return stop({ _tag: "Stuck", at: at() })
     const exit = fiber.pollUnsafe()
     if (exit !== undefined) return { _tag: "Done", exit }
     let next = wakes.pop()
     while (next?.cancelled === true) next = wakes.pop()
-    if (next === undefined) return { _tag: "Waiting", at: at() }
-    if (!Number.isFinite(next.at)) return { _tag: "Forever", at: at() }
-    if (next.at > options.limit.flicks) return { _tag: "TooLong", at: at() }
+    if (next === undefined) return stop({ _tag: "Waiting", at: at() })
+    if (!Number.isFinite(next.at)) return stop({ _tag: "Forever", at: at() })
+    if (next.at > options.limit.flicks) return stop({ _tag: "TooLong", at: at() })
     now = next.at
     next.resume()
   }

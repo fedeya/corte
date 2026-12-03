@@ -186,7 +186,7 @@ export function shot<Props, A, E, R>(
     const record: OpenShot = {
       key: options.key ?? name,
       view: name,
-      needsProps: shares === undefined && hasFields(view.props),
+      needsValue: shares !== undefined || hasFields(view.props),
       start: yield* filmNow,
       end: undefined,
       value: undefined,
@@ -207,7 +207,7 @@ export function shot<Props, A, E, R>(
     record.value =
       shares !== undefined
         ? { _tag: "Shares", shares: shares.name, value: encode(recorder, record.key, shares.sharesSchema, value) }
-        : { _tag: "Props", props: record.needsProps ? encode(recorder, record.key, view.props, value) : {} }
+        : { _tag: "Props", props: record.needsValue ? encode(recorder, record.key, view.props, value) : {} }
     return value
   })
 }
@@ -384,8 +384,8 @@ export class DuplicateNameError extends Schema.TaggedError<DuplicateNameError>("
 }
 
 /**
- * A shot whose view takes props was cut short, by a race or a timeout, before its program
- * returned them.
+ * A shot that needs what its program returns, its view's props or the value it shares, was cut
+ * short, by a race or a timeout, before its program returned it.
  *
  * @category errors
  */
@@ -394,13 +394,13 @@ export class ShotCutShortError extends Schema.TaggedError<ShotCutShortError>("co
   { key: Schema.String },
 ) {
   override get message(): string {
-    return `The shot "${this.key}" was cut short before its program returned the props its view needs`
+    return `The shot "${this.key}" was cut short before its program returned what its view needs: its props, or the value it shares`
   }
 }
 
 /**
- * A shot whose view takes props failed, and the failure was recovered, before its program
- * returned them.
+ * A shot that needs what its program returns, its view's props or the value it shares, failed, and
+ * the failure was recovered, before its program returned it.
  *
  * @category errors
  */
@@ -409,7 +409,7 @@ export class ShotFailedError extends Schema.TaggedError<ShotFailedError>("corte/
   { key: Schema.String },
 ) {
   override get message(): string {
-    return `The shot "${this.key}" failed before its program returned the props its view needs`
+    return `The shot "${this.key}" failed before its program returned what its view needs: its props, or the value it shares`
   }
 }
 
@@ -586,7 +586,7 @@ const settle = Effect.fnUntraced(function* (recorder: Recorder) {
     if (keys.has(shot.key)) return yield* fail(new DuplicateShotError({ key: shot.key }))
     keys.add(shot.key)
     if (shot.outcome === "running") return yield* fail(new ShotUnfinishedError({ key: shot.key }))
-    if (shot.needsProps && shot.value === undefined) {
+    if (shot.needsValue && shot.value === undefined) {
       return yield* fail(
         shot.outcome === "failed" ? new ShotFailedError({ key: shot.key }) : new ShotCutShortError({ key: shot.key }),
       )

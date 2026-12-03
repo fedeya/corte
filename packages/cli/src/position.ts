@@ -68,21 +68,36 @@ export const PositionList = Schema.String.check(
   ),
 )
 
-// A range's two ends, split at the colon that leaves a position on each side: one or both may be a
-// timecode, which has colons of its own.
-const ends = (text: string): readonly [string, string] | undefined => {
+// A range's two ends: every colon that leaves a position on each side. One or both may be a
+// timecode, which has colons of its own, so a range of a timecode and a frame reads two ways.
+const splits = (text: string): ReadonlyArray<readonly [string, string]> => {
   const parts = text.split(":")
+  const found: Array<readonly [string, string]> = []
   for (let at = 1; at < parts.length; at++) {
     const start = parts.slice(0, at).join(":")
     const end = parts.slice(at).join(":")
-    if (isPosition(start) && isPosition(end)) return [start, end]
+    if (isPosition(start) && isPosition(end)) found.push([start, end])
   }
-  return undefined
+  return found
 }
 
-/** From one position up to another, not counting it: `120:480`, `1s:3.5s`, `1s:00:00:03:00`. */
+const ends = (text: string): readonly [string, string] | undefined => {
+  const found = splits(text)
+  return found.length === 1 ? found[0] : undefined
+}
+
+/**
+ * From one position up to another, not counting it: `120:480`, `1s:3.5s`, `1s:00:00:03:00`. A
+ * timecode next to a frame reads two ways, `00:00:00:10:60` as `00:00:00:10` to `60` or `00` to
+ * `00:00:10:60`, and fails: say the frame in seconds, or both ends as timecodes.
+ */
 export const RangeText = Schema.String.check(
-  Schema.makeFilter((text) => ends(text) !== undefined || `Expected start:end, each ${expected}`),
+  Schema.makeFilter((text) => {
+    const found = splits(text)
+    if (found.length === 1) return true
+    if (found.length === 0) return `Expected start:end, each ${expected}`
+    return `The range "${text}" reads ${found.length} ways, ${found.map(([start, end]) => `${start} to ${end}`).join(" or ")}: say a frame in seconds (2s), or both ends as timecodes`
+  }),
 ).pipe(
   Schema.decodeTo(
     Schema.Struct({ start: Position, end: Position }),
