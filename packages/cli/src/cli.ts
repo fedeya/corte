@@ -243,8 +243,9 @@ const timeline = Command.make(
         `${video.durationInFrames} frames · ${video.fps} fps`,
         ...(scenes.length === 0 ? ["No named scenes"] : []),
         ...scenes.map(
-          ({ name, startFrame, durationInFrames }) =>
-            `${name} · [${startFrame}, ${startFrame + durationInFrames}) · ${durationInFrames} frames`,
+          ({ name, startFrame, durationInFrames, transition }) =>
+            `${name} · [${startFrame}, ${startFrame + durationInFrames}) · ${durationInFrames} frames` +
+            (transition === undefined ? "" : ` · ${transition.kind} over ${transition.durationInFrames} frames`),
         ),
         ...(audio.length > 0 ? ["\nAudio"] : []),
         ...[...audio]

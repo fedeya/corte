@@ -138,7 +138,8 @@ export class AudioError extends Schema.TaggedError<AudioError>()("AudioError", {
  */
 export type Declaration = TimelineInput | Effect.Effect<TimelineInput, unknown>
 
-const describe = (cause: unknown) => (cause instanceof Error ? cause.message : String(cause))
+// A tagged error with no message field has an empty `message`: its tag says more.
+const describe = (cause: unknown) => (cause instanceof Error && cause.message !== "" ? cause.message : String(cause))
 
 /**
  * The timeline a declaration stands for.

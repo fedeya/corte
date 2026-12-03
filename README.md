@@ -110,7 +110,7 @@ bundles into the one published package, `corte`. As in Effect, every module is a
 
 | Package | What it is | Published |
 |---|---|---|
-| [`packages/core`](packages/core) (`@corte/core`) | The library: the scene IR, compositions and sequences, the Effect UI vocabulary, layout, animation, captions, assets and rendering. | Inside `corte` |
+| [`packages/core`](packages/core) (`@corte/core`) | The library: the scene IR, compositions and films, the Effect UI vocabulary, layout, animation, captions, assets and rendering. | Inside `corte` |
 | [`packages/cli`](packages/cli) (`@corte/cli`) | The `corte` command, the preview server included. Runs on Bun. | Inside `corte` |
 | [`packages/skia`](packages/skia) (`@corte/skia`) | The Skia rasterizer and its Rust addon. | Inside `corte` |
 | [`packages/corte`](packages/corte) (`corte`) | The published facade: re-exports the internal packages, bundled with their types. | Yes |
