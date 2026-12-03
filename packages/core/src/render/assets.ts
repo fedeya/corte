@@ -13,6 +13,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner"
 import { FfmpegUnavailableError } from "../internal/ffmpeg.ts"
 import type * as Timeline from "../internal/timeline.ts"
 import type * as Pixels from "../pixels.ts"
+import type * as Sound from "../sound.ts"
 import { AssetId } from "../scene.ts"
 import * as Metrics from "../text/metrics.ts"
 
@@ -132,7 +133,7 @@ export class NotAnImageError extends Schema.TaggedError<NotAnImageError>("corte/
  * @category errors
  */
 export class NotAFileError extends Schema.TaggedError<NotAFileError>("corte/Assets/NotAFileError")("NotAFileError", {
-  kind: AssetKind,
+  kind: Schema.Literals(["video", "sound"]),
   asset: Schema.String,
   path: Schema.String,
 }) {
@@ -155,8 +156,8 @@ export class InvalidAssetNameError extends Schema.TaggedError<InvalidAssetNameEr
 }
 
 /**
- * Two declared assets have the same key, which a scene names them by: two images, two videos, or
- * one of each.
+ * Two declared assets have one name: two images, two videos or one of each, which a scene names
+ * them by, or two sound files or two sources of pixels, which a film or a scene finds them by.
  *
  * @category errors
  */
@@ -214,17 +215,31 @@ export class NoFramesError extends Schema.TaggedError<NoFramesError>("corte/Asse
 }
 
 /**
- * A declared sound file isn't one FFmpeg can decode: it has no sound in it, or FFmpeg failed on it,
- * as `cause` says.
+ * A declared sound file has no sound FFmpeg can read in it: it's a picture, a font or text, or a
+ * video without sound.
  *
  * @category errors
  */
-export class SoundUnreadableError extends Schema.TaggedError<SoundUnreadableError>("corte/Assets/SoundUnreadableError")(
-  "SoundUnreadableError",
-  { asset: Schema.String, path: Schema.String, cause: Schema.Defect() },
+export class NoSoundError extends Schema.TaggedError<NoSoundError>("corte/Assets/NoSoundError")("NoSoundError", {
+  asset: Schema.String,
+  path: Schema.String,
+}) {
+  override get message(): string {
+    return `The sound "${this.asset}" has no sound FFmpeg can read in it: ${this.path}`
+  }
+}
+
+/**
+ * FFmpeg failed, with `exitCode`, decoding a declared sound file into samples.
+ *
+ * @category errors
+ */
+export class SoundDecodeError extends Schema.TaggedError<SoundDecodeError>("corte/Assets/SoundDecodeError")(
+  "SoundDecodeError",
+  { asset: Schema.String, path: Schema.String, exitCode: Schema.Int },
 ) {
   override get message(): string {
-    return `Cannot decode the sound "${this.asset}", which FFmpeg reads as audio: ${this.path}`
+    return `FFmpeg exited with code ${this.exitCode} decoding sound "${this.asset}": ${this.path}`
   }
 }
 
@@ -251,7 +266,8 @@ export class AssetError extends Schema.TaggedError<AssetError>("corte/Assets/Ass
     VideoUnreadableError,
     VideoDecodeError,
     NoFramesError,
-    SoundUnreadableError,
+    NoSoundError,
+    SoundDecodeError,
   ]),
 }) {
   override readonly cause = this.reason
@@ -293,10 +309,11 @@ export const isSoundFile = (u: unknown): u is SoundFile => Predicate.hasProperty
 type Points = Readonly<Record<string, Duration.Input>> & { readonly start?: never; readonly end?: never }
 
 /**
- * A sound file, for a film's timeline to play: a recorded line, a track, an effect from a library,
+ * A sound file, for a film's timeline to play: a track, a recording, an effect from a library,
  * anything FFmpeg reads. Effects unless `role` says. Declare it in the composition's `assets.sounds`
  * and play it as any sound, `Sound.play(Track, { sync: "drop" })`: the film reads its length when
- * the assets load.
+ * the assets load. A recording plays as a sound, not as a line: only what a voice says is
+ * captioned.
  *
  * ```ts
  * import { Assets, Composition, Film, Sound, Video } from "corte"
@@ -308,6 +325,7 @@ type Points = Readonly<Record<string, Duration.Input>> & { readonly start?: neve
  *   points: { drop: "12.4 seconds" },
  * })
  *
+ * const Dark = Video.view({ name: "Dark", view: (h) => h.group() })
  * const Title = Video.view({
  *   name: "Title",
  *   view: (h) => h.label.geometry({ x: 960, y: 540 }).style({ fontSize: 120, anchor: "middle" }).children("Drop"),
@@ -319,7 +337,7 @@ type Points = Readonly<Record<string, Duration.Input>> & { readonly start?: neve
  *   timeline: () =>
  *     Effect.gen(function* () {
  *       const track = yield* Sound.play(Track)
- *       yield* Film.until(track.at("drop"))
+ *       yield* Film.shot(Dark, Film.until(track.at("drop")))
  *       yield* Film.shot(Title, Effect.sleep("3 seconds"))
  *     }),
  * }).pipe(Composition.entry)
@@ -350,7 +368,10 @@ const identity = <A>(a: A) => a
  * ```ts
  * import { Assets } from "corte"
  *
- * const assets: Assets.Options = {
+ * // Made once, as a value: the timeline plays this one, `Sound.play(Crowd)`.
+ * export const Crowd = Assets.sound("Crowd", new URL("./crowd.wav", import.meta.url))
+ *
+ * export const assets: Assets.Options = {
  *   fonts: {
  *     Inter: new URL("./Inter-SemiBold.otf", import.meta.url),
  *     Mono: new URL("./JetBrainsMono-Medium.ttf", import.meta.url),
@@ -358,7 +379,7 @@ const identity = <A>(a: A) => a
  *   defaultFont: "Inter",
  *   images: { orbit: new URL("./orbit.png", import.meta.url) },
  *   videos: { crowd: new URL("./crowd.mp4", import.meta.url) },
- *   sounds: [Assets.sound("Crowd", new URL("./crowd.wav", import.meta.url))],
+ *   sounds: [Crowd],
  * }
  * ```
  *
@@ -377,7 +398,7 @@ export interface Options<R = never, E = never> {
   /** Video files by id, decoded with FFmpeg. A video node shows one with `asset` and a `time`. */
   readonly videos?: Readonly<Record<string, Source>>
   /** Sound files a film's timeline plays, made with `Assets.sound`, decoded with FFmpeg. */
-  readonly sounds?: ReadonlyArray<SoundFile> | undefined
+  readonly sounds?: ReadonlyArray<SoundFile>
   /**
    * Sources of pixels drawn by code, each under its own name: a `pixels` node names one in `source`.
    * `R` is what they need beyond the platform to get ready, such as `Pixels.Gpu`.
@@ -438,7 +459,7 @@ export interface DecodedSound {
   readonly file: SoundFile
   readonly path: string
   readonly sampleRate: number
-  readonly channels: readonly [Float32Array] | readonly [left: Float32Array, right: Float32Array]
+  readonly channels: Sound.Channels
 }
 
 /**
@@ -598,8 +619,11 @@ const clip = Effect.fnUntraced(function* (id: AssetId, file: string, { fps, widt
   return loaded
 })
 
+// ffprobe prints no streams for a file it can't read, as a font or text.
 const SoundProbe = Schema.Struct({
-  streams: Schema.Array(Schema.Struct({ sample_rate: Schema.FiniteFromString, channels: Schema.Int })),
+  streams: Schema.optionalKey(
+    Schema.Array(Schema.Struct({ sample_rate: Schema.FiniteFromString, channels: Schema.Int })),
+  ),
 })
 const decodeSoundProbe = Schema.decodeUnknownEffect(Schema.fromJsonString(SoundProbe))
 
@@ -611,8 +635,7 @@ const decodeSound = Effect.fnUntraced(function* (sound: SoundFile, file: string)
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
   const unavailable = (tool: FfmpegUnavailableError["tool"]) => (cause: unknown) =>
     new AssetError({ reason: new FfmpegUnavailableError({ tool, cause }) })
-  const undecodable = (cause: unknown) =>
-    new AssetError({ reason: new SoundUnreadableError({ asset: sound.name, path: file, cause }) })
+  const noSound = () => new AssetError({ reason: new NoSoundError({ asset: sound.name, path: file }) })
   const json = yield* spawner
     .string(
       ChildProcess.make("ffprobe", [
@@ -628,9 +651,9 @@ const decodeSound = Effect.fnUntraced(function* (sound: SoundFile, file: string)
       ]),
     )
     .pipe(Effect.mapError(unavailable("ffprobe")))
-  const probed = yield* decodeSoundProbe(json).pipe(Effect.mapError(undecodable))
-  const stream = probed.streams[0]
-  if (stream === undefined) return yield* undecodable("it has no sound in it")
+  const probed = yield* decodeSoundProbe(json).pipe(Effect.mapError(noSound))
+  const stream = probed.streams?.[0]
+  if (stream === undefined) return yield* noSound()
   const sampleRate = Math.round(stream.sample_rate)
   const count = stream.channels === 1 ? 1 : 2
   const directory = yield* fs.makeTempDirectoryScoped({ prefix: "corte-sound-" })
@@ -656,8 +679,19 @@ const decodeSound = Effect.fnUntraced(function* (sound: SoundFile, file: string)
       ]),
     )
     .pipe(Effect.mapError(unavailable("ffmpeg")))
-  if (exitCode !== 0) return yield* undecodable(`FFmpeg exited with code ${exitCode}`)
-  const bytes = yield* fs.readFile(output).pipe(Effect.mapError(undecodable))
+  if (exitCode !== 0) {
+    return yield* new AssetError({ reason: new SoundDecodeError({ asset: sound.name, path: file, exitCode }) })
+  }
+  const bytes = yield* fs
+    .readFile(output)
+    .pipe(
+      Effect.mapError(
+        (cause) =>
+          new AssetError({
+            reason: new AssetUnreadableError({ kind: "sound", asset: sound.name, path: output, cause }),
+          }),
+      ),
+    )
   // Interleaved little-endian floats, a frame of `count` samples at a time.
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
   const frames = Math.floor(bytes.byteLength / (4 * count))
@@ -722,7 +756,10 @@ export const load = Effect.fn("Assets.load")(function* <R = never, E = never>(
   }
   const sounds = new Map<string, DecodedSound>()
   for (const sound of options.sounds ?? []) {
-    if (sounds.has(sound.name)) {
+    const declared = sounds.get(sound.name)
+    // The same file declared twice is one file; another under its name takes it.
+    if (declared?.file === sound) continue
+    if (declared !== undefined) {
       return yield* fail(new AssetNameTakenError({ key: sound.name, first: "sound", second: "sound" }))
     }
     const unreadable = (path: string) => (cause: unknown) =>
