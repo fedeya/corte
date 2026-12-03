@@ -264,20 +264,25 @@ const attack = (age: number, rate: number) => Math.min(1, age * rate)
 const effect = (name: string, seconds: number, render: Play): Sound =>
   synth(`corte/${name}`, { length: Duration.seconds(seconds), render })
 
+// A whoosh rises to its peak faster than it falls from it, so the frame its peak starts is louder
+// than the one before it: played on a cut, it's loudest on the cut's frame, or a frame later when the
+// cut is at the very end of its frame, never a frame early.
 const whooshes = make("corte/whoosh", { args: { length: Schema.DurationFromString } }, ({ length }) => {
   const span = Duration.toSeconds(length)
+  const peak = span * 0.6
   return {
     length,
-    points: { peak: Duration.divideUnsafe(length, 2) },
+    points: { peak: Duration.seconds(peak) },
     render: (age, noise) => {
-      const swell = Math.sin(Math.PI * Math.min(1, age / span))
-      return noise() * 0.34 * swell * swell * (0.5 + 0.5 * sine(age * (300 + 1400 * age)))
+      const swell = age < peak ? (age / peak) ** 6 : Math.max(0, 1 - (age - peak) / (span - peak)) ** 2
+      return noise() * 0.34 * swell * (0.5 + 0.5 * sine(age * (300 + 1400 * age)))
     },
   }
 })
 /**
  * Air rushing past, for things that fly in: a swell of noise, `length` long, 0.45 seconds by
- * default. Its `peak`, halfway, is where it's loudest: play it with `sync: "peak"` on a cut.
+ * default. Its `peak`, 60% of the way in, is where it's loudest: it rises to it fast and falls
+ * slower, so played with `sync: "peak"` on a cut, the cut's frame is its loudest.
  *
  * @category sound effects
  */

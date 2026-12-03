@@ -115,14 +115,17 @@ export const beats = (count: number): Effect.Effect<Duration.Duration, never, Te
  */
 export const bars = (count: number): Effect.Effect<Duration.Duration, never, Tempo | Timeline> => span(count, "bar")
 
-// The first beat or bar line after `since`, on the grid as it stands now. Lines fall between whole
-// flicks at most tempos, so a line is at its nearest flick, and a moment on that flick is on it. A
-// change of tempo after `since` puts a downbeat where it happens, the first line after `since`.
-const lineAfter = (of: "beat" | "bar", since: Moment.Moment) =>
+// The first beat or bar line after `since`, or at it with `orNow`, on the grid as it stands now.
+// Lines fall between whole flicks at most tempos, so a line is at its nearest flick, and a moment on
+// that flick is on it. A change of tempo after `since` puts a downbeat where it happens, the first
+// line after `since`.
+const lineAfter = (of: "beat" | "bar", since: Moment.Moment, orNow = false) =>
   Effect.map(current, ({ change }) => {
     if (Moment.isGreaterThan(change.at, since)) return change.at
     const length = lineLength(change, of) * Moment.flicksPerSecond
-    const lines = Math.floor((since.flicks - change.at.flicks + 0.5) / length) + 1
+    const past = since.flicks - change.at.flicks
+    // The first line whose flick is at `since` or after it, or after it.
+    const lines = orNow ? Math.ceil((past - 0.5) / length) : Math.floor((past + 0.5) / length) + 1
     return Moment.fromFlicksUnsafe(change.at.flicks + Math.round(lines * length))
   })
 
@@ -140,11 +143,11 @@ const tempoChanged = Effect.gen(function* () {
 
 // Waits for the first line after now. A change of tempo while it waits moves the grid, so it looks
 // for the line again, from where it started waiting.
-const untilNextLine = (of: "beat" | "bar"): Effect.Effect<void, never, Tempo | Timeline> =>
+const untilNextLine = (of: "beat" | "bar", orNow: boolean): Effect.Effect<void, never, Tempo | Timeline> =>
   Effect.gen(function* () {
     const since = yield* now
     for (;;) {
-      const line = yield* lineAfter(of, since)
+      const line = yield* lineAfter(of, since, orNow)
       const here = yield* now
       if (!Moment.isLessThan(here, line)) return
       const reached = yield* Effect.race(
@@ -157,12 +160,38 @@ const untilNextLine = (of: "beat" | "bar"): Effect.Effect<void, never, Tempo | T
 
 /**
  * Waits for the next beat or bar line. From a line, that's the one after it, as "until the next bar"
- * means: a shot that starts on a downbeat and waits for the next bar lasts a bar. A `Tempo.set` while
- * it waits, from another part of the timeline, puts a downbeat where it happens, and it wakes there.
+ * means: a shot that starts on a downbeat and waits for the next bar lasts a bar. With `orNow`, a
+ * line it's on is the one: it returns at once, and otherwise waits as without, for "the first
+ * downbeat at or after the line ends". A `Tempo.set` while it waits, from another part of the
+ * timeline, puts a downbeat where it happens, and it wakes there.
+ *
+ * ```ts
+ * import { Effect } from "effect"
+ * import { Film, Speech, Tempo, Video } from "corte"
+ *
+ * const Card = Video.view({ name: "Card", view: (h) => h.label.geometry({ x: 640, y: 360 }).children("Tres") })
+ * class Narrator extends Speech.Voice<Narrator>()("film/Narrator") {}
+ *
+ * // The card lasts until the first downbeat half a bar or more after its line ends.
+ * export const card = Film.shot(
+ *   Card,
+ *   Effect.gen(function* () {
+ *     yield* Narrator.say("Three words. One beat.")
+ *     yield* Effect.sleep(yield* Tempo.bars(0.5))
+ *     yield* Tempo.next("bar", { orNow: true })
+ *   }),
+ * )
+ * ```
  *
  * @category waiting
  */
-export const next = (of: "beat" | "bar"): Effect.Effect<void, never, Tempo | Timeline> => untilNextLine(of)
+export const next = (
+  of: "beat" | "bar",
+  options?: {
+    /** On a line already, return at once instead of waiting for the one after it. */
+    readonly orNow?: boolean | undefined
+  },
+): Effect.Effect<void, never, Tempo | Timeline> => untilNextLine(of, options?.orNow ?? false)
 
 /**
  * Recurs on every beat or bar line, following tempo changes:

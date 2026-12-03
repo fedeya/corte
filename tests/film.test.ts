@@ -225,6 +225,35 @@ describe("Film.layout", () => {
     }),
   )
 
+  it.effect("waits for the line it's on with orNow: at once on one, and otherwise for the next", () =>
+    Effect.gen(function* () {
+      const { timing } = yield* Film.layout(
+        Effect.gen(function* () {
+          // On the film's first downbeat: no wait, then a bar.
+          yield* Film.shot(
+            Black,
+            Effect.andThen(Tempo.next("bar", { orNow: true }), Effect.sleep(yield* Tempo.bars(1))),
+            { key: "a" },
+          )
+          // On a downbeat again, after a bar: no wait, so it lasts a beat.
+          yield* Film.shot(
+            Black,
+            Effect.andThen(Tempo.next("bar", { orNow: true }), Effect.sleep(yield* Tempo.beats(1))),
+            { key: "b" },
+          )
+          // A beat past it: until the next downbeat, as without.
+          yield* Film.shot(Black, Tempo.next("bar", { orNow: true }), { key: "c" })
+        }).pipe(Effect.provide(Tempo.layer({ bpm: 97 }))),
+      )
+      const beat = (index: number) => Math.round((index * 60 * Moment.flicksPerSecond) / 97)
+      expect(timing.shots.map((shot) => [shot.key, shot.start.flicks, shot.end.flicks])).toEqual([
+        ["a", 0, beat(4)],
+        ["b", beat(4), beat(5)],
+        ["c", beat(5), beat(8)],
+      ])
+    }),
+  )
+
   it.effect("follows a change of tempo made while it waits, from another part of the timeline", () =>
     Effect.gen(function* () {
       let woke = Moment.zero

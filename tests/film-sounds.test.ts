@@ -38,7 +38,7 @@ describe("A film's sounds", () => {
             Effect.gen(function* () {
               yield* Sound.play(Sound.impact)
               yield* Sound.play(Sound.whoosh({ length: "0.8 seconds" }), { sync: "peak" })
-              yield* Effect.sleep("0.5 seconds")
+              yield* Effect.sleep("1 second")
               yield* Sound.play(Sound.whoosh({ length: "0.8 seconds" }), { sync: "peak" })
               yield* Sound.play(Sound.whoosh())
               yield* Effect.sleep("1 second")
@@ -53,12 +53,54 @@ describe("A film's sounds", () => {
         'corte/whoosh (length: "800 millis")',
         'corte/whoosh (length: "450 millis")',
       ])
-      // The second whoosh's peak is at 0.5 s: it starts 0.4 s before, on frame 1.
-      expect(clips[2]?.startFrame).toBe(1)
+      // The second whoosh's peak, 0.48 s into it, is at 1 s: it starts at 0.52 s, on frame 5.
+      expect(clips[2]?.startFrame).toBe(5)
       expect(Sound.whoosh({ length: "0.8 seconds" })).toBe(Sound.whoosh({ length: "800 millis" }))
       expect(Sound.chime({ notes: [60, 64, 67, 72, 76] })).toBe(Sound.chime())
       // Lengths a fraction of a millisecond apart are two sounds.
       expect(Sound.whoosh({ length: "450.2 millis" })).not.toBe(Sound.whoosh({ length: "450.4 millis" }))
+    }).pipe(Effect.provide(BunServices.layer)),
+  )
+
+  it.effect("is loudest on the frame of the cut it peaks on, wherever in its frame the cut falls", () =>
+    Effect.gen(function* () {
+      const fps = 30
+      // The loudest frame of a whoosh played on the cut, with the cut this far into its frame, and by
+      // how many decibels it's louder than the next loudest.
+      const loudest = Effect.fnUntraced(function* (into: number) {
+        const film = Film.composition({
+          video: { ...video, fps },
+          assets,
+          timeline: () =>
+            Effect.gen(function* () {
+              yield* Film.shot(Black, Effect.sleep(Duration.seconds((30 + into) / fps)))
+              yield* Film.shot(
+                Black,
+                Effect.andThen(Sound.play(Sound.whoosh(), { sync: "peak" }), Effect.sleep("1 second")),
+                { key: "after" },
+              )
+            }),
+        })
+        const prepared = yield* Composition.prepare(film, undefined)
+        const [clip] = (yield* prepared.audio)?.clips ?? []
+        const bytes = clip?.source.kind === "wav" ? clip.source.bytes : new Uint8Array()
+        const { channels, rate } = header(bytes)
+        const pcm = new DataView(bytes.buffer, bytes.byteOffset + 44, bytes.byteLength - 44)
+        // The energy of each of the film's frames, from the clip's, which starts on a frame's start.
+        const energy = new Map<number, number>()
+        for (let index = 0; index < pcm.byteLength / 2 / channels; index++) {
+          const frame = (clip?.startFrame ?? 0) + Math.floor((index * fps) / rate)
+          const sample = pcm.getInt16(index * 2 * channels, true) / 32_767
+          energy.set(frame, (energy.get(frame) ?? 0) + sample * sample)
+        }
+        const [first, second] = [...energy].sort((a, b) => b[1] - a[1])
+        return { frame: first?.[0], by: 10 * Math.log10((first?.[1] ?? 0) / (second?.[1] ?? 1)) }
+      })
+      for (const into of [0, 0.25, 0.5, 0.75]) {
+        const { frame, by } = yield* loudest(into)
+        expect(frame).toBe(30)
+        expect(by).toBeGreaterThan(0.5)
+      }
     }).pipe(Effect.provide(BunServices.layer)),
   )
 

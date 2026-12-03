@@ -103,7 +103,9 @@ that says its lines lasts as long as they do. Then:
    shot starts and ends.
 3. Give each shot room to breathe after its lines: half a second before a new idea, a full second
    after a punchline or a reveal. With music, hold to the next bar line instead,
-   `Tempo.next("bar")`, or give the shot whole bars.
+   `Tempo.next("bar")`, or give the shot whole bars. For "the first downbeat at least half a bar
+   after the line", sleep half a bar, `Effect.sleep(yield* Tempo.bars(0.5))`, then
+   `Tempo.next("bar", { orNow: true })`, which takes a downbeat it's already on.
 4. Inside shots, animate from the marks, `since(now, change.start)` and
    `Moment.progress(now.at, { from: line.start, to: line.end })`, never from frame numbers you
    counted. When a line changes, its picture and sounds move with it.
