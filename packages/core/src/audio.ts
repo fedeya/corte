@@ -9,7 +9,12 @@ const FileUrl = Schema.URL.check(Schema.makeFilter((url) => url.protocol === "fi
 
 const Source = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("file"), path: Schema.Union([Schema.NonEmptyString, FileUrl]) }),
-  Schema.Struct({ kind: Schema.Literal("wav"), bytes: Schema.Uint8Array }),
+  Schema.Struct({
+    kind: Schema.Literal("wav"),
+    bytes: Schema.Uint8Array,
+    /** What made it, for `corte timeline` to list it by: a film's sounds carry their own name. */
+    name: Schema.optionalKey(Schema.NonEmptyString),
+  }),
   /** A line for a synthesized voice to say: see `Speech.say`. It becomes a WAV before anything plays it. */
   Schema.Struct({
     kind: Schema.Literal("speech"),

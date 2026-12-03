@@ -1,6 +1,6 @@
 ---
 title: Compositions and sequences
-summary: Views, the moment and the fonts, shots, transitions and typed errors.
+summary: Views, the moment and the fonts, shots, transitions, films from a timeline and typed errors.
 order: 2
 ---
 
@@ -132,6 +132,42 @@ A cue is a moment by name, written once and kept time with by everything else: t
 
 `Door` reads its cues from its moment: `Video.cue(now, "no").start`, in the shot's own frames. Change the line, its voice or its speed, and the "No.", the hook it cues and the subtitle all move together, with no frame to count. A name no scene declares and no clip carries fails the frame, saying which names there are. Only a sequence that uses cues waits for its voices before it draws a frame.
 
+## Films from a timeline
+
+`Film.composition` makes a film from its timeline: an Effect run in film time, where `yield*` is "then", `Effect.sleep` a pause and a `Schedule` a rhythm. A shot is a view on screen while its program runs, and what the program returns is the view's props, so a ball's view gets the moments it drops and lands. A sound is played where the timeline is, lined up by one of its points, so a thud's hit lands when the ball does.
+
+```ts
+const thud = Sound.synth("thud", { length: "0.4 seconds", points: { hit: "15 millis" }, render })
+
+export default Film.composition({
+  video: { width: 1280, height: 720, fps: 30 },
+  assets,
+  timeline: () =>
+    Effect.gen(function* () {
+      yield* Sound.loop(pad, { gain: 0.6 })                       // under every shot, to the end
+      yield* Film.shot(Title, Effect.as(Tempo.next("bar"), { text: "Una pelota" }))
+      yield* Film.shot(
+        Ball,
+        Effect.gen(function* () {
+          const drop = yield* Film.now
+          yield* Effect.sleep("0.7 seconds")
+          yield* Sound.play(thud, { sync: "hit" })                // its hit lands now
+          const land = yield* Film.now
+          yield* Effect.sleep("1.4 seconds")
+          return { drop, land }                                   // Ball's props
+        }),
+        { enter: { kind: "fade", over: "0.5 seconds" } },
+      )
+    }),
+}).pipe(Composition.provide(Tempo.layer({ bpm: 96 })), Composition.entry)
+```
+
+It has no `durationInFrames`: a film lasts as long as its picture, until the last shot ends, so its `video` takes the size and frame rate alone. Preparing it lays the timeline out once, on film time's own clock, and fails with a `LayoutError` that says why when it can't: no shot at all, a stretch with nothing on screen, two shots at once, a shot too short for its transitions, a timeline that waits on a file. A shot so short that no frame starts in it fails too, with a `ShotBetweenFramesError`. Each frame draws the shot on screen at its moment, with the frame counted from the shot's start in `Video.Time`. A shot that enters with a transition blends over the one before it for `over`, half on each side of the cut, so neither shot gets shorter. The kinds are the ones in the table above.
+
+What the timeline needs, such as the `Tempo` it waits on, is in the film's `R`, for `Composition.provide`. Every shot's view can read the cut, `reads: { cut: Cut.Cut }`: the film laid out, to show another shot, as a cold open does, or to keep time with the beat, `Cut.beat(h.reads.cut, h.reads.time.at)`, which gives the beat and bar it's on and how far through the beat. A shot that shares a value instead of passing props, `Film.shot(Stage, program, { shares: Key })`, gives it to every component inside it, at any depth, under that Effect UI key.
+
+The sounds a timeline plays are synthesized, `Sound.synth`, and heard from the sample they start on, with their gain and the fades `Mix.fade` gives their role; music ducks under dialogue. `corte timeline` lists each by its name, and warns of one that starts before the film or plays past its end. A film made from its timeline has no voices or captions yet: a film that speaks is a `Sequence` for now.
+
 ## Compositions by hand
 
 `Composition.make` takes the spec, the props, the assets and a `prepare` that returns the frame function. Its error type is whatever `prepare` and the frames fail with, inferred from both.
@@ -170,7 +206,7 @@ corte timeline Trailer.ts
 corte inspect Trailer.ts --at 120 --json
 ```
 
-`timeline` lists every shot with its frame range and transition, every audio clip and cue with the frames it spans, and warnings: voices that talk over each other, and voices cut short by their scene. `inspect` prints the scene IR of one frame, which is what every renderer draws.
+`timeline` lists every shot with its frame range and transition, every audio clip and cue with the frames it spans, and warnings: voices that talk over each other, voices cut short by their scene, and, in a film, sounds that start before it or play past its end. `inspect` prints the scene IR of one frame, which is what every renderer draws.
 
 ## Errors keep their reasons
 

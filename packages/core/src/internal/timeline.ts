@@ -6,6 +6,7 @@ import * as Schema from "effect/Schema"
 import type * as Scope from "effect/Scope"
 import * as Moment from "../moment.ts"
 import type * as Sound from "../sound.ts"
+import type { Drawer } from "./film-render.ts"
 
 // What `Film`, `Sound`, `Tempo` and `Mix` share: the laid-out film as data, and the recording a layout
 // makes while its timeline runs in film time. Every placement is written when it starts and closed
@@ -160,7 +161,7 @@ export type Named = "view" | "key" | "sound"
 
 /** A value the timeline gave that a film can't have: the first is the layout's error. */
 export interface Invalid {
-  readonly what: "shot" | "gain" | "fade" | "tempo"
+  readonly what: "shot" | "transition" | "gain" | "fade" | "tempo"
   readonly detail: string
 }
 
@@ -175,6 +176,8 @@ export interface Recorder {
   readonly views: Map<string, Component.Any>
   readonly keys: Map<string, Component.SharedKey.Any>
   readonly soundsByName: Map<string, Sound.Sound<string>>
+  /** What draws each shot, by its key, made where the view's and the key's types are known. */
+  readonly drawers: Map<string, Drawer>
   /** Two different things given one name: the first, which fails the layout. */
   clash: { readonly kind: Named; readonly name: string } | undefined
   invalid: Invalid | undefined
@@ -191,6 +194,7 @@ export const makeRecorder = (scope: Scope.Scope): Recorder => ({
   views: new Map(),
   keys: new Map(),
   soundsByName: new Map(),
+  drawers: new Map(),
   clash: undefined,
   invalid: undefined,
   scope,
@@ -217,6 +221,14 @@ export const invalid = (recorder: Recorder, what: Invalid["what"], detail: strin
 
 /** A gain the mix can play: finite and not negative. */
 export const isGain = (gain: number) => Number.isFinite(gain) && gain >= 0
+
+/** A tempo a film can keep: some beats a minute, and a whole number of beats to a bar. */
+export const isTempo = (tempo: { readonly bpm: number; readonly beatsPerBar: number }) =>
+  Number.isFinite(tempo.bpm) && tempo.bpm > 0 && Number.isSafeInteger(tempo.beatsPerBar) && tempo.beatsPerBar > 0
+
+/** A tempo as an error says it. */
+export const describeTempo = (tempo: { readonly bpm: number; readonly beatsPerBar: number }) =>
+  `${tempo.bpm} bpm and ${tempo.beatsPerBar} beats a bar`
 
 /**
  * What a film's timeline runs in. Only `Film.layout` provides it, as only `Effect.scoped` provides a `Scope`.

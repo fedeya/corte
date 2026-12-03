@@ -3,7 +3,15 @@ import * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
 import * as Layer from "effect/Layer"
 import * as Schedule from "effect/Schedule"
-import { invalid, now, type Recorder, Timeline, type TempoChange } from "./internal/timeline.ts"
+import {
+  describeTempo as describe,
+  invalid,
+  isTempo,
+  now,
+  type Recorder,
+  Timeline,
+  type TempoChange,
+} from "./internal/timeline.ts"
 import * as Moment from "./moment.ts"
 
 // The grid the picture, the cuts and the score share. A film with a beat provides its tempo, a
@@ -34,14 +42,10 @@ export class Tempo extends Context.Service<Tempo, Beat>()("corte/Tempo") {}
  *
  * @category layers
  */
-export const layer = (options: { readonly bpm: number; readonly beatsPerBar?: number }): Layer.Layer<Tempo> =>
-  Layer.succeed(Tempo, { bpm: options.bpm, beatsPerBar: options.beatsPerBar ?? 4 })
-
-// A tempo a film can keep: some beats a minute, and a whole number of beats to a bar.
-const isTempo = (beat: Beat) =>
-  Number.isFinite(beat.bpm) && beat.bpm > 0 && Number.isSafeInteger(beat.beatsPerBar) && beat.beatsPerBar > 0
-
-const describe = (beat: Beat) => `${beat.bpm} bpm and ${beat.beatsPerBar} beats a bar`
+export const layer = (options: {
+  readonly bpm: number
+  readonly beatsPerBar?: number | undefined
+}): Layer.Layer<Tempo> => Layer.succeed(Tempo, { bpm: options.bpm, beatsPerBar: options.beatsPerBar ?? 4 })
 
 // The tempo at the film's moment now: its last change, or what the film started at, recorded the
 // first time the timeline asks. A film has one tempo: another provided further in is an error.
@@ -74,7 +78,10 @@ const lastChange = (recorder: Recorder, here: Moment.Moment): TempoChange => {
  *
  * @category changing
  */
-export const set = Effect.fnUntraced(function* (options: { readonly bpm: number; readonly beatsPerBar?: number }) {
+export const set = Effect.fnUntraced(function* (options: {
+  readonly bpm: number
+  readonly beatsPerBar?: number | undefined
+}) {
   const { here, change } = yield* current
   const recorder = yield* Timeline
   const next = { bpm: options.bpm, beatsPerBar: options.beatsPerBar ?? change.beatsPerBar }

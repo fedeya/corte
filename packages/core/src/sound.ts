@@ -3,6 +3,7 @@ import * as Effect from "effect/Effect"
 import type * as Types from "effect/Types"
 import type * as Audio from "./audio.ts"
 import * as Timeline from "./internal/timeline.ts"
+import * as Synth from "./internal/synth.ts"
 import { mono16 } from "./internal/wav.ts"
 import * as Moment from "./moment.ts"
 
@@ -46,16 +47,8 @@ const attack = (age: number, rate: number) => Math.min(1, age * rate)
 export type Play = (age: number, noise: () => number) => number
 
 /** `seconds` of a sound, from its value at each age in seconds, with seeded noise to hand. */
-const synthesize = (seconds: number, play: Play, seed = 1): Uint8Array => {
-  let state = seed >>> 0
-  const noise = () => {
-    state = (Math.imul(state, 1_664_525) + 1_013_904_223) >>> 0
-    return state / 0x80_00_00_00 - 1
-  }
-  const samples = new Float32Array(Math.round(seconds * sampleRate))
-  for (let index = 0; index < samples.length; index++) samples[index] = Math.tanh(play(index / sampleRate, noise))
-  return mono16(samples, sampleRate)
-}
+const synthesize = (seconds: number, play: Play, seed = 1): Uint8Array =>
+  mono16(Synth.samples(seconds, play, seed), sampleRate)
 
 const clip = (bytes: Uint8Array, options: Options): Clip => ({
   source: { kind: "wav", bytes },
@@ -374,10 +367,10 @@ export const synth = <
   name: string,
   options: {
     readonly length: Duration.Input
-    readonly role?: Timeline.Role
-    readonly points?: Points
+    readonly role?: Timeline.Role | undefined
+    readonly points?: Points | undefined
     readonly render: Play
-    readonly seed?: number
+    readonly seed?: number | undefined
   },
 ): Sound<Extract<keyof Points, string>> => ({
   [TypeId]: { _Point: identity },
@@ -421,10 +414,10 @@ export interface Playing<P extends string> {
  */
 export interface PlayOptions<P extends string> {
   /** The point that plays now: the sound's start by default, its end, or one it names. */
-  readonly sync?: Point<P>
+  readonly sync?: Point<P> | undefined
   /** From now; negative is before, as a sound that leads into a cut. */
-  readonly offset?: Duration.Input
-  readonly gain?: number
+  readonly offset?: Duration.Input | undefined
+  readonly gain?: number | undefined
 }
 
 /**
@@ -487,7 +480,10 @@ export interface Looping {
  *
  * @category playing
  */
-export const loop = Effect.fnUntraced(function* (sound: Sound<string>, options: { readonly gain?: number } = {}) {
+export const loop = Effect.fnUntraced(function* (
+  sound: Sound<string>,
+  options: { readonly gain?: number | undefined } = {},
+) {
   const recorder = yield* Timeline.Timeline
   Timeline.registerSound(recorder, sound)
   const start = yield* Timeline.now
