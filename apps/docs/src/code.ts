@@ -9,21 +9,40 @@ import typescript from "shiki/langs/typescript.mjs"
 // Shiki with only the grammars the docs use and the JavaScript regex engine (no WASM), created
 // synchronously so the prerender and the hydrated page tokenize the same code the same way.
 
+// The site draws code in one ink, so a token gets a class, not a colour: the theme below names each
+// kind of token with a colour that stands for its class, and `styles.css` decides how it looks.
 const palette = {
-  text: "#E9E3F5",
-  muted: "#8E86A3",
-  orange: "#FF6443",
-  lime: "#DCFF47",
-  solar: "#FFD048",
-  lilac: "#CCB7FF",
-  sky: "#9FD8FF",
-  paper: "#F0E7D5",
+  text: "#000001",
+  muted: "#000002",
+  orange: "#000003",
+  lime: "#000004",
+  solar: "#000005",
+  lilac: "#000006",
+  sky: "#000007",
+  paper: "#000008",
 }
+
+const classes = new Map<string, string>([
+  [palette.muted, "tk-u"],
+  [palette.orange, "tk-k"],
+  [palette.lime, "tk-s"],
+  [palette.solar, "tk-n"],
+  [palette.lilac, "tk-f"],
+  [palette.sky, "tk-t"],
+  [palette.paper, "tk-p"],
+])
+
+const classOf = (token: { readonly color?: string; readonly fontStyle?: number }) =>
+  token.fontStyle === 1 && token.color === palette.muted
+    ? "tk-c"
+    : token.fontStyle === 1
+      ? "tk-a"
+      : (classes.get(token.color ?? palette.text) ?? "")
 
 const corteTheme = {
   name: "corte",
   type: "dark" as const,
-  colors: { "editor.background": "#0E0C18", "editor.foreground": palette.text },
+  colors: { "editor.background": "#000000", "editor.foreground": palette.text },
   tokenColors: [
     {
       scope: ["comment", "punctuation.definition.comment"],
@@ -66,7 +85,7 @@ const corteTheme = {
     { scope: ["punctuation", "meta.brace", "keyword.operator"], settings: { foreground: palette.muted } },
     // Shell: the command, its flags and its arguments.
     { scope: ["entity.name.command", "support.function.builtin"], settings: { foreground: palette.lilac } },
-    { scope: ["constant.other.option", "string.unquoted.argument"], settings: { foreground: palette.solar } },
+    { scope: ["constant.other.option", "string.unquoted.argument"], settings: { foreground: palette.paper } },
   ],
 }
 
@@ -93,15 +112,7 @@ const tokenize = (code: string, language: string) =>
 const tokenSpans = <M>(h: Html.H<M>, code: string, language: string) =>
   tokenize(code, language).flatMap((line, index) => [
     ...(index === 0 ? [] : ["\n"]),
-    h.span
-      .class("line")
-      .children(
-        ...line.map((token) =>
-          h.span
-            .attr("style", `color:${token.color ?? palette.text}${token.fontStyle === 1 ? ";font-style:italic" : ""}`)
-            .children(token.content),
-        ),
-      ),
+    h.span.class("line").children(...line.map((token) => h.span.class(classOf(token)).children(token.content))),
   ])
 
 /** A highlighted code block. */
@@ -133,7 +144,7 @@ export const Change = <M>(h: Html.H<M>, change: string) =>
       const marker = line.slice(0, 2)
       return [
         ...(index === 0 ? [] : ["\n"]),
-        h.span.attr("style", `color:${palette.muted}`).children(marker),
+        h.span.class("tk-u").children(marker),
         ...tokenSpans(h, line.slice(2), shell ? "sh" : "ts"),
       ]
     }),

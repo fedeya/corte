@@ -1,151 +1,130 @@
 import { Easing, interpolate, spring, typewriter } from "@corte/core/Animation"
 import * as Scene from "@corte/core/Scene"
 
-// The landing's live demo: a pure function from a frame number to a corte scene.
+// The landing's live demo: a pure function from a frame number to a corte scene. It is a film
+// leader, the countdown spliced before a reel, and then the slate that marks the take.
 export const demo = { width: 960, height: 540, fps: 30, durationInFrames: 150 } as const
 
-const ink = "#141222"
-const white = "#FFFAED"
-const lime = "#DCFF47"
-const lilac = "#CCB7FF"
-const orange = "#FF6443"
+const black = "#0B0B0B"
+const board = "#1C1C1A"
+const sweep = "#34332F"
+const grey = "#8B8881"
+const white = "#F4F1EA"
 
-const card = (x: number, y: number, scale: number, rotation: number, label: string, accent: string): Scene.Node => ({
-  kind: "group",
-  translate: { x, y },
-  transform: { scale: Math.max(0.001, scale), rotation },
-  children: [
-    Scene.rect({ x: -207, y: -82, width: 414, height: 170, radius: 12, fill: "#0B0A14", opacity: 0.6 }),
-    Scene.rect({ x: -217, y: -92, width: 414, height: 170, radius: 12, fill: accent }),
-    Scene.rect({ x: -212, y: -87, width: 404, height: 152, radius: 9, fill: white }),
-    Scene.ellipse({ cx: -186, cy: -60, rx: 6, ry: 6, fill: accent }),
-    Scene.text({ x: -170, y: -53, fontSize: 18, fill: ink, opacity: 1, family: "JetBrains Mono" }, "TITLE CARD"),
-    Scene.text({ x: -188, y: 32, fontSize: 46, fill: ink, opacity: 1 }, label),
-  ],
-})
+const cx = demo.width / 2
+const cy = demo.height / 2
+/** Frames of countdown: three seconds, then the slate. */
+const leader = 3 * demo.fps
+/** The frame the sticks meet. */
+const clap = leader + 18
 
-const streaks = (x: number, y: number, power: number): ReadonlyArray<Scene.Node> =>
-  power <= 0
-    ? []
-    : Array.from({ length: 7 }, (_, index) =>
-        Scene.rect({
-          x: x - 260 - index * 46,
-          y: y - 54 + index * 18,
-          width: (30 + index * 22) * power,
-          height: 4,
-          radius: 2,
-          fill: index % 2 === 0 ? lilac : orange,
-        }),
-      )
+/** The leader's hand: a slice of a disc bigger than the frame, from twelve o'clock round to `degrees`. */
+const wedge = (degrees: number): Scene.Node => {
+  const radius = 640
+  const angle = (Math.min(degrees, 359.9) * Math.PI) / 180
+  const x = cx + radius * Math.sin(angle)
+  const y = cy - radius * Math.cos(angle)
+  return Scene.path({
+    d: `M ${cx} ${cy} L ${cx} ${cy - radius} A ${radius} ${radius} 0 ${degrees > 180 ? 1 : 0} 1 ${x} ${y} Z`,
+    fill: sweep,
+  })
+}
 
-export const demoFrame = (frame: number): Scene.Frame => {
-  const { width, height, fps } = demo
-  const enter = spring({ frame, fps, damping: 11 })
-  const label = typewriter("HELLO, WORLD.", frame, { start: 12, perFrame: 0.5 })
-  const shake = frame >= 50 && frame < 64 ? Math.sin(frame * 2.4) * 6 * ((frame - 50) / 14) : 0
-  const launch = interpolate(
+const countdown = (frame: number): ReadonlyArray<Scene.Node> => {
+  const { fps, width, height } = demo
+  const local = frame % fps
+  const ring = (radius: number): Scene.Node =>
+    Scene.ellipse({ cx, cy, rx: radius, ry: radius, stroke: { color: white, width: 4 } })
+  return [
+    wedge((local / fps) * 360),
+    Scene.rect({ x: 0, y: cy - 1, width, height: 2, fill: grey }),
+    Scene.rect({ x: cx - 1, y: 0, width: 2, height, fill: grey }),
+    ring(200),
+    ring(172),
+    {
+      kind: "group",
+      translate: { x: cx, y: cy },
+      transform: { scale: spring({ frame: local, fps, from: 1.25, to: 1, damping: 14 }) },
+      children: [
+        Scene.text(
+          { x: 0, y: 92, fontSize: 260, fill: white, opacity: 1, anchor: "middle" },
+          String(3 - Math.floor(frame / fps)),
+        ),
+      ],
+    },
+  ]
+}
+
+/** A stick's stripes: slanted bars along a bar `length` wide, from its hinge at the origin up. */
+const stripes = (length: number, height: number): ReadonlyArray<Scene.Node> =>
+  Array.from({ length: Math.ceil(length / 60) }, (_, index) => {
+    const left = 24 + index * 60
+    const right = Math.min(left + 30, length)
+    return Scene.path({
+      d: `M ${left} 0 L ${right} 0 L ${Math.min(right + 16, length)} ${-height} L ${Math.min(left + 16, length)} ${-height} Z`,
+      fill: black,
+    })
+  })
+
+const slate = (frame: number): ReadonlyArray<Scene.Node> => {
+  const { fps } = demo
+  const angle = interpolate(
     frame,
     [
-      [64, 0],
-      [84, 1],
+      [leader + 4, -26],
+      [clap, 0],
     ],
     Easing.easeIn,
   )
-  const back = interpolate(
-    frame,
-    [
-      [96, 0],
-      [118, 1],
-    ],
-    Easing.backOut,
-  )
-  const pop = frame >= 124 ? spring({ frame, fps, delay: 124, from: 1, to: 1.25, damping: 7 }) : 1
-  const returning = frame >= 96
-  const x = returning
-    ? interpolate(
-        frame,
-        [
-          [96, -500],
-          [118, width / 2],
-        ],
-        Easing.backOut,
-      )
-    : width / 2 + shake + 1300 * launch
-  const y = height / 2 - (returning ? 0 : 30 * launch)
-  const tilt = returning ? -12 * (1 - back) : -12 * launch + shake * 0.4
-  const trail = returning ? 1 - back : launch
-  const accent = frame >= 124 ? lime : lilac
-  const step = Math.floor(frame / 2)
+  const jolt = frame < clap ? 1 : spring({ frame, fps, delay: clap, from: 1.07, to: 1, damping: 9 })
+  const title = typewriter("corte", frame, { start: clap + 4, perFrame: 0.5 })
+  const mono = { fontSize: 16, fill: grey, opacity: 1, family: "JetBrains Mono" } as const
+  return [
+    {
+      kind: "group",
+      translate: { x: cx, y: cy + 20 },
+      transform: { scale: jolt },
+      children: [
+        Scene.rect({ x: -230, y: -110, width: 460, height: 250, fill: black, stroke: { color: white, width: 4 } }),
+        Scene.text({ x: -206, y: -78, ...mono }, "PROD."),
+        Scene.text({ x: -208, y: 36, fontSize: 112, fill: white, opacity: 1 }, title),
+        Scene.rect({ x: -230, y: 70, width: 460, height: 4, fill: white }),
+        Scene.rect({ x: -2, y: 70, width: 4, height: 70, fill: white }),
+        Scene.text({ x: -206, y: 96, ...mono }, "SCENE"),
+        Scene.text({ x: -206, y: 126, fontSize: 24, fill: white, opacity: 1, family: "JetBrains Mono" }, "01"),
+        Scene.text({ x: 22, y: 96, ...mono }, "TAKE"),
+        Scene.text({ x: 22, y: 126, fontSize: 24, fill: white, opacity: 1, family: "JetBrains Mono" }, "01"),
+        {
+          kind: "group",
+          translate: { x: -230, y: -116 },
+          transform: { rotation: angle },
+          children: [
+            Scene.rect({ x: 0, y: -46, width: 460, height: 46, fill: white, stroke: { color: white, width: 4 } }),
+            ...stripes(460, 46),
+          ],
+        },
+      ],
+    },
+  ]
+}
+
+export const demoFrame = (frame: number): Scene.Frame => {
+  const { width, height } = demo
+  // The frame the sticks meet is exposed white, as a flash frame is.
+  const flash = frame === clap || frame === clap + 1
   return Scene.frame(
     { width, height },
     Scene.group([
-      Scene.rect({
-        x: 0,
-        y: 0,
-        width,
-        height,
-        radius: 0,
-        fill: {
-          kind: "linear",
-          from: { x: 0, y: 0 },
-          to: { x: width, y: height },
-          stops: [
-            { offset: 0, color: "#1D1A30" },
-            { offset: 1, color: "#141222" },
-          ],
-        },
-      }),
-      ...Array.from({ length: 24 }, (_, index) =>
-        Scene.rect({
-          x: ((((index * 397 - step * (6 + (index % 5))) % (width + 80)) + width + 80) % (width + 80)) - 40,
-          y: 40 + ((index * 131) % 460),
-          width: 8 + (index % 4) * 10,
-          height: 2,
-          radius: 1,
-          fill: index % 6 === 0 ? orange : "#3A3557",
-        }),
-      ),
-      ...streaks(x, y, trail),
-      card(x, y, 0.3 + 0.7 * enter * pop, tilt, label, accent),
-      Scene.rect({
-        x: width / 2 - 150,
-        y: height - 64,
-        width: 300,
-        height: 40,
-        radius: 20,
-        fill: {
-          kind: "radial",
-          center: { x: width / 2, y: height - 44 },
-          radius: 150,
-          radiusY: 20,
-          stops: [
-            { offset: 0, color: "#000000", opacity: 0.35 },
-            { offset: 1, color: "#000000", opacity: 0 },
-          ],
-        },
-      }),
+      Scene.rect({ x: 0, y: 0, width, height, fill: flash ? white : board }),
+      ...(frame < leader ? countdown(frame) : slate(frame)),
       Scene.text(
-        { x: 28, y: 40, fontSize: 18, fill: lilac, opacity: 1, family: "JetBrains Mono" },
+        { x: 28, y: 40, fontSize: 18, fill: grey, opacity: 1, family: "JetBrains Mono" },
         `frame ${String(frame).padStart(3, "0")}`,
       ),
       Scene.text(
-        { x: width - 28, y: 40, fontSize: 18, fill: "#8E86A3", opacity: 1, family: "JetBrains Mono", anchor: "end" },
-        frame < 50 ? "the brief" : frame < 96 ? "space = Infinity" : frame < 124 ? "undo" : "make it pop",
+        { x: width - 28, y: 40, fontSize: 18, fill: grey, opacity: 1, family: "JetBrains Mono", anchor: "end" },
+        frame < leader ? "leader" : frame < clap ? "sticks in" : "mark",
       ),
     ]),
   )
 }
-
-/** What the page shows next to the player: the shape of `demoFrame`, not every line of it. */
-export const demoSource = `const frameAt = (frame: number) => {
-  const enter  = spring({ frame, fps, damping: 11 })
-  const label  = typewriter("HELLO, WORLD.", frame, { start: 12 })
-  const launch = interpolate(frame, [[64, 0], [84, 1]], "easeIn")
-  const back   = interpolate(frame, [[96, 0], [118, 1]], "backOut")
-
-  return Scene.frame(viewport, Scene.group([
-    background,
-    ...streaks(x, y, launch),
-    card(x, y, enter, label),
-  ]))
-}`

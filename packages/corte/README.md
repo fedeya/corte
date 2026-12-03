@@ -1,15 +1,23 @@
 # corte
 
-*corte* (/ˈkor.te/, Spanish for "cut"): TypeScript in. MP4 out.
+*corte* (/ˈkor.te/, Spanish for "cut"): a film studio for your coding agent.
 
-Compose video as [Effect UI](https://github.com/Effect-TS/ui) components, where every frame is a pure
-function of its frame number, preview it live, and render it natively to MP4, MOV, WebM or GIF:
-no browser, no Chromium.
+A video library made to be used by coding agents. Picture, 3D, voices, music and captions are all
+TypeScript, a film is one file, and every step prints something an agent can read, so it checks
+its own frames and its own mix before you watch. Rendered natively to MP4, MOV, WebM or GIF: no
+browser, no Chromium.
 
 ```sh
 bun add corte
-corte preview ./Trailer.ts
-corte render ./Trailer.ts --output trailer.mp4
+corte install skill    # corte's skill, for the coding agent in this project
+```
+
+Ask the agent for a video and it runs a writers' room on the idea, writes a timed script, designs
+the look and sound, builds every shot, checks its own frames and renders. Or drive it yourself:
+
+```sh
+corte preview ./Film.ts
+corte render ./Film.ts --output film.mp4
 ```
 
 Every module is a namespace of `"corte"`, as in Effect, and also its own entry point:
@@ -31,10 +39,6 @@ import { spring } from "corte/Animation"
   downloads once: Supertonic 3 (31 languages, OpenRAIL-M, which asks you to say the voice is
   machine-generated), Kokoro or Kitten (English, Apache-2.0). They run on `onnxruntime-node`, and
   Kokoro and Kitten on `phonemizer` too: optional peers, which only projects that speak install.
-
-With a coding agent: `corte install skill` adds corte's skill to your project (in `.agents/skills`,
-linked for Claude Code). Ask the agent for a video and it runs a writers' room on the idea, writes a
-timed script, designs the look and sound, builds every shot, checks its own frames and renders.
 
 Rendering needs FFmpeg on your `PATH`, with libx264 for MP4 and libvpx for WebM.
 

@@ -25,7 +25,7 @@ export const GuidePage = Html.component({
     const next = guides[index + 1]
     return h.div.class("docs").children(
       h.nav
-        .class("sidebar")
+        .class("sidebar guides")
         .attr("aria-label", "Guides")
         .children(
           h.p.class("sidebar-title").children("Guides"),
@@ -59,8 +59,15 @@ export const GuidePage = Html.component({
                 .children(
                   previous === undefined
                     ? null
-                    : h.a.attr("href", guideHref(previous.slug)).children(`← ${previous.title}`),
-                  next === undefined ? null : h.a.attr("href", guideHref(next.slug)).children(`${next.title} →`),
+                    : h.a
+                        .attr("href", guideHref(previous.slug))
+                        .children(h.small.children("← Previous"), previous.title),
+                  next === undefined
+                    ? null
+                    : h.a
+                        .class("next")
+                        .attr("href", guideHref(next.slug))
+                        .children(h.small.children("Next →"), next.title),
                 ),
             ),
     )

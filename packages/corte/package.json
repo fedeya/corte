@@ -2,7 +2,7 @@
   "name": "corte",
   "version": "0.0.0",
   "private": true,
-  "description": "TypeScript in. MP4 out. Compose video with Effect UI and render it natively.",
+  "description": "A film studio for your coding agent: picture, 3D, voices, music and captions in TypeScript, rendered natively.",
   "keywords": [
     "animation",
     "effect",
