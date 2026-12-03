@@ -1,25 +1,27 @@
 import { Animation, Captions, Video } from "corte"
 import { Schema } from "effect"
-import { cream, ink } from "./look.ts"
-import { shots } from "./score.ts"
+import { cream, filmTime, ink } from "./look.ts"
+import { startOf } from "./timeline.ts"
 
 // Subtitles as a documentary sets them: plain, low, and quiet. While Spot is tripping they shake
 // and shimmer with her; the fox's line comes with its translation.
 
-const tripping = (frame: number) => frame >= shots.efecto.from && frame < shots.bajon.from
+/** Where the trip is, in seconds of the film: from the texture taking effect to the comedown. */
+const trip = { from: startOf("Efecto"), to: startOf("Bajon") }
 
 export const Caption = Video.view({
   name: "Caption",
   props: Schema.Struct({ caption: Captions.Active }),
   reads: { time: Video.Time },
   view: (h, { caption }) => {
-    const { frame } = h.reads.time
+    const now = h.reads.time
+    const time = filmTime(now)
     const enter = Animation.progress(caption.age, 0, 6, "easeOut")
     const leave = Animation.progress(caption.remaining, 0, 6)
     const [line = caption.text, translation] = caption.text.split("\n")
-    const wild = tripping(frame)
-    const wobble = wild ? 3 * Math.sin(frame / 3) : 0
-    const glow = wild ? `hsl(${frame * 9} 100% 55%)` : ink
+    const wild = time >= trip.from && time < trip.to
+    const wobble = wild ? 3 * Math.sin(time * 10) : 0
+    const glow = wild ? `hsl(${time * 270} 100% 55%)` : ink
     return h.group
       .opacity(Math.min(enter, leave))
       .translateBy({ x: 0, y: 8 * (1 - enter) })

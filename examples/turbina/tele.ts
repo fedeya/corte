@@ -1,7 +1,6 @@
-import { Animation, type Space, type Video } from "corte"
+import { Animation, Cut, Moment, type Space, Video } from "corte"
 import { landscape } from "./act1.ts"
-import { frameBox, ink, PampaView, TripView, Vignette } from "./look.ts"
-import { beatAt, pulse, shots } from "./score.ts"
+import { type Beat, beatNow, filmTime, frameBox, ink, PampaView, pulse, TripView, Vignette } from "./look.ts"
 import { Skin } from "./skin.ts"
 import { acidSky } from "./trip.ts"
 import { air, cow, type Entry, heading, type Vec3 } from "./world.ts"
@@ -17,8 +16,8 @@ const fov = 40
 const ratio = 7
 const near = screen.height / 2 / Math.tan((fov / 2) * (Math.PI / 180))
 const far = near * ratio
-/** A dolly into the screen takes two bars at 150. */
-const cycle = 96
+/** A dolly into the screen takes two bars. */
+const cycle = 8
 
 const cameraAt = (distance: number): Space.Camera => ({
   position: [screen.center[0], screen.center[1], screen.center[2] + distance],
@@ -36,14 +35,12 @@ const inner = (box: Box, share: number): Box => ({
 })
 
 /** The set: the television, Spot beside it, and the pampa gone strange. */
-const set = (frame: number, global: number): Array<Entry> => {
-  const beat = beatAt(global)
+const set = (frame: number, beat: Beat): Array<Entry> => {
   const look =
     Math.floor(beat.index / 8) % 2 === 0
       ? heading([1.25, 0, 0.25], [0, 0.7, 5])
       : heading([1.25, 0, 0.25], [0, 0.7, 0.4])
   return landscape(
-    frame + 2370,
     [
       { mesh: "television", position: [0, 0, 0], color: "#FFFFFF", material: { roughness: 0.6 } },
       {
@@ -62,17 +59,18 @@ const set = (frame: number, global: number): Array<Entry> => {
 const TeleScreen = (
   h: Video.H,
   frame: number,
-  global: number,
+  time: number,
+  beat: Beat,
   distance: number,
   box: Box,
   depth: number,
 ): Video.Content => {
-  const world = air(acidSky(0.85), cameraAt(distance), set(frame, global), {
+  const world = air(acidSky(0.85), cameraAt(distance), set(frame, beat), {
     bloom: { strength: 0.6, threshold: 0.9, radius: 20 },
   })
   const share = near / distance
   const glass = inner(box, share)
-  const level = Math.floor(global / 3) + depth
+  const level = Math.floor(time * 10) + depth
   return h.group(
     PampaView(
       h,
@@ -82,7 +80,7 @@ const TeleScreen = (
           frame,
           missing: 1,
           rainbow: 0.6,
-          hue: global * 4 + depth * 90,
+          hue: time * 120 + depth * 90,
           eyes: depth % 2 === 0 ? "spiral" : "wide",
         }),
       ],
@@ -91,7 +89,7 @@ const TeleScreen = (
     depth <= 0 || glass.height < 2
       ? h.group()
       : h.group.clip({ ...glass, radius: glass.height * 0.04 }).children(
-          TeleScreen(h, frame, global, far, glass, depth - 1),
+          TeleScreen(h, frame, time, beat, far, glass, depth - 1),
           // Scanlines, fading out as the screen becomes the frame, so the loop closes on the same picture.
           h.group
             .opacity(0.22 * (1 - share ** 2) * (level % 2 === 0 ? 1 : 0.8))
@@ -111,35 +109,43 @@ const TeleScreen = (
   )
 }
 
-export const Tele = (h: Video.H, frame: number) => {
-  const global = shots.tele.from + frame
-  const kick = pulse(global, 5)
-  // Half a dolly in when the shot starts, so each ends on a bar.
-  const p = ((frame + cycle / 2) % cycle) / cycle
-  const distance = far * (near / far) ** p
-  const through = (frame + cycle / 2) % cycle
-  const snow = through < 3 ? 1 - through / 3 : 0
-  return h.group(
-    TripView(
-      h,
-      {
-        t: global / 30,
-        swirl: 0.12 * Math.sin(global / 20),
-        split: 0.003 + 0.007 * kick,
-        acid: 0.15,
-        bands: 1,
-        hue: global / 50,
-        zoom: 1 + 0.03 * kick,
-      },
-      [TeleScreen(h, frame, global, distance, frameBox, 3)],
-    ),
-    snow <= 0
-      ? h.group()
-      : h.layer
-          .opacity(0.85 * snow)
-          .filters({ kind: "grain", amount: 1, seed: global })
-          .children(h.rect.geometry(frameBox).style({ fill: "#808080" })),
-    Vignette(h, 0.45),
-    h.rect.geometry(frameBox).style({ fill: "#FFFFFF", opacity: 0.12 * kick * Animation.progress(frame, 0, 10) }),
-  )
-}
+/** Spot on television, the camera going through a screen every other bar, as the static is heard. */
+export const Tele = Video.view({
+  name: "Tele",
+  reads: { time: Video.Time, cut: Cut.Cut },
+  view: (h) => {
+    const now = h.reads.time
+    const { frame } = now
+    const time = filmTime(now)
+    const beat = beatNow(h.reads.cut, now)
+    const kick = pulse(h.reads.cut, now, 5)
+    // Half a dolly in when the shot starts, so each ends on a bar.
+    const through = (beat.index + beat.phase + cycle / 2) % cycle
+    const distance = far * (near / far) ** (through / cycle)
+    // Snow for the first three frames through the screen.
+    const snow = Math.max(0, 1 - (through * beat.frames) / 3)
+    return h.group(
+      TripView(
+        h,
+        {
+          t: time,
+          swirl: 0.12 * Math.sin(time * 1.5),
+          split: 0.003 + 0.007 * kick,
+          acid: 0.15,
+          bands: 1,
+          hue: time * 0.6,
+          zoom: 1 + 0.03 * kick,
+        },
+        [TeleScreen(h, frame, time, beat, distance, frameBox, 3)],
+      ),
+      snow <= 0
+        ? h.group()
+        : h.layer
+            .opacity(0.85 * snow)
+            .filters({ kind: "grain", amount: 1, seed: Moment.toFrame(now.at, now.fps) })
+            .children(h.rect.geometry(frameBox).style({ fill: "#808080" })),
+      Vignette(h, 0.45),
+      h.rect.geometry(frameBox).style({ fill: "#FFFFFF", opacity: 0.12 * kick * Animation.progress(frame, 0, 10) }),
+    )
+  },
+})
