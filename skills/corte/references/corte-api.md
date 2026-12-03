@@ -139,7 +139,8 @@ export default Film.composition({
 - **The tempo is a service:** `Tempo.layer({ bpm, beatsPerBar })` provides the film's (4 to a bar
   by default), and `Tempo.set({ bpm })` changes it from now, with a bar starting there.
   `Tempo.bars(n)` and `Tempo.beats(n)` are how long `n` last at the tempo now, `Tempo.next("bar")`
-  waits for the next line, and `Tempo.every("beat")` is a `Schedule`:
+  waits for the next line, the one after it from a line, `Tempo.next("bar", { orNow: true })` for
+  the first line at or after now (a line it's on is the one), and `Tempo.every("beat")` is a `Schedule`:
   `Effect.repeat(Sound.play(kick), { schedule: Tempo.every("beat"), times: 7 })`. A view reads the
   beat from the cut (below). To hold a shot for its bars:
   `const start = yield* Film.now`, its script, then `yield* Film.until(Moment.add(start, yield* Tempo.bars(4)))`.
@@ -254,7 +255,8 @@ const line = yield* Narrator.say("And the payoff.")         // { start, end }: a
 - **`Sound.play(sound, { sync, offset, trimStart, gain, filters })`** starts a sound where the
   timeline is and goes on at once; it returns `{ start, end, at(point), stop }`. `sync` is the
   point that plays now: its `start` by default, its `end`, or one it names (`Sound.whoosh`'s
-  `"peak"`), so a whoosh played at the start of a shot with `sync: "peak"` peaks on the cut.
+  `"peak"`), so a whoosh played at the start of a shot with `sync: "peak"` peaks on the cut: it's
+  loudest on the cut's frame.
   `offset` moves it later, or earlier when negative. `trimStart` plays it from partway in, a song
   from its chorus. **A sound isn't cut at its shot's end**: a whoosh across a cut, a sound that
   leads the next shot in (a J-cut) or trails one out (an L-cut), a reverb tail, a riser into the
