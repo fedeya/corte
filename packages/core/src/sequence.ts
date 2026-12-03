@@ -28,12 +28,20 @@ import type * as Metrics from "./text/metrics.ts"
 
 export { Transition } from "./composition.ts"
 
-/** What a shot's `prepare` may use: the platform, and the composition's assets. */
+/**
+ * What a shot's `prepare` may use: the platform, and the composition's assets.
+ *
+ * @category models
+ */
 export type Services = FileSystem.FileSystem | Path.Path | Assets.Assets
 
 type Clip = typeof Audio.Clip.Encoded
 
-/** Where a shot's frame sits in the whole sequence. */
+/**
+ * Where a shot's frame sits in the whole sequence.
+ *
+ * @category models
+ */
 export interface ShotFrame {
   /** The same frame counted from the start of the sequence. */
   readonly global: FrameIndex
@@ -54,7 +62,11 @@ export interface ShotFrame {
   readonly cue: (name: string) => Audio.Cue
 }
 
-/** A cue asked for by a shot that no scene declares and no clip is named. */
+/**
+ * A cue asked for by a shot that no scene declares and no clip is named.
+ *
+ * @category errors
+ */
 export class MissingCue extends Schema.TaggedError<MissingCue>()("MissingCue", {
   cue: Schema.String,
   known: Schema.Array(Schema.String),
@@ -64,7 +76,11 @@ export class MissingCue extends Schema.TaggedError<MissingCue>()("MissingCue", {
   }
 }
 
-/** Renders a shot's frame. `frame` counts from the shot's own start; `at` places it in the sequence. */
+/**
+ * Renders a shot's frame. `frame` counts from the shot's own start; `at` places it in the sequence.
+ *
+ * @category models
+ */
 export type ShotAt<E> = (frame: FrameIndex, at: ShotFrame) => Effect.Effect<Scene.Frame, E>
 
 interface ShotBase {
@@ -80,7 +96,11 @@ interface ShotBase {
   readonly transition?: typeof Transition.Encoded
 }
 
-/** A shot renders each frame with `render`, or builds that function once in `prepare`. */
+/**
+ * A shot renders each frame with `render`, or builds that function once in `prepare`.
+ *
+ * @category models
+ */
 export type Shot<E> = ShotBase &
   (
     | { readonly render: ShotAt<E>; readonly prepare?: never }
@@ -89,6 +109,11 @@ export type Shot<E> = ShotBase &
 
 // Why a sequence is invalid, found before any frame renders.
 
+/**
+ * A shot's definition doesn't decode: `cause` says why.
+ *
+ * @category errors
+ */
 export class InvalidShot extends Schema.TaggedError<InvalidShot>()("InvalidShot", {
   scene: Schema.String,
   cause: Schema.Defect(),
@@ -98,12 +123,22 @@ export class InvalidShot extends Schema.TaggedError<InvalidShot>()("InvalidShot"
   }
 }
 
+/**
+ * Two shots have the same name.
+ *
+ * @category errors
+ */
 export class DuplicateScene extends Schema.TaggedError<DuplicateScene>()("DuplicateScene", { scene: Schema.String }) {
   override get message(): string {
     return `Duplicate scene name "${this.scene}"`
   }
 }
 
+/**
+ * The first shot has a transition, and no shot before it to come from.
+ *
+ * @category errors
+ */
 export class NothingToTransitionFrom extends Schema.TaggedError<NothingToTransitionFrom>()("NothingToTransitionFrom", {
   scene: Schema.String,
 }) {
@@ -112,6 +147,11 @@ export class NothingToTransitionFrom extends Schema.TaggedError<NothingToTransit
   }
 }
 
+/**
+ * A transition lasts longer than the shot it enters, or the one it leaves.
+ *
+ * @category errors
+ */
 export class TransitionTooLong extends Schema.TaggedError<TransitionTooLong>()("TransitionTooLong", {
   scene: Schema.String,
   previous: Schema.String,
@@ -122,6 +162,11 @@ export class TransitionTooLong extends Schema.TaggedError<TransitionTooLong>()("
   }
 }
 
+/**
+ * A shot declares a cue at a frame past its end.
+ *
+ * @category errors
+ */
 export class CueOutsideScene extends Schema.TaggedError<CueOutsideScene>()("CueOutsideScene", {
   scene: Schema.String,
   frame: Schema.Int,
@@ -131,13 +176,23 @@ export class CueOutsideScene extends Schema.TaggedError<CueOutsideScene>()("CueO
   }
 }
 
+/**
+ * Two shots declare a cue of the same name.
+ *
+ * @category errors
+ */
 export class DuplicateCue extends Schema.TaggedError<DuplicateCue>()("DuplicateCue", { cue: Schema.String }) {
   override get message(): string {
     return `Two scenes declare the cue "${this.cue}"`
   }
 }
 
-/** The sequence's own definition is invalid: a bad shot, a repeated name, a transition or cue that doesn't fit. */
+/**
+ * The sequence's own definition is invalid: a bad shot, a repeated name, a transition or cue that
+ * doesn't fit.
+ *
+ * @category errors
+ */
 export class SequenceError extends Schema.TaggedError<SequenceError>()("SequenceError", {
   reason: Schema.Union([
     InvalidShot,
@@ -155,7 +210,11 @@ export class SequenceError extends Schema.TaggedError<SequenceError>()("Sequence
 
 const describe = (cause: unknown) => (cause instanceof Error ? cause.message : String(cause))
 
-/** A shot failed to prepare, or to build a frame. `cause` is the shot's own error, with its type. */
+/**
+ * A shot failed to prepare, or to build a frame. `cause` is the shot's own error, with its type.
+ *
+ * @category errors
+ */
 export class SceneError<out E> extends Data.TaggedError("SceneError")<{
   readonly scene: string
   /** The sequence's frame, when building it failed; absent when the shot failed to prepare. */
@@ -331,6 +390,8 @@ const blend = (
 /**
  * Shots back to back, or overlapped by their transitions. Each shot renders from its own frame
  * zero and owns its audio cues; captioned cues can be burned in over the whole sequence.
+ *
+ * @category constructors
  */
 export const make = <E, R = never, S = never>({
   format,

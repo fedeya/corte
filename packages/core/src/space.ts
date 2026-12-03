@@ -31,7 +31,11 @@ import { Color } from "./scene.ts"
 // Meshes: vertex positions and normals, three numbers each, and three vertex indices a triangle,
 // wound counterclockwise seen from outside.
 
-/** A triangle mesh, centered on its own origin unless it says otherwise. */
+/**
+ * A triangle mesh, centered on its own origin unless it says otherwise.
+ *
+ * @category meshes
+ */
 export interface Mesh {
   readonly positions: Float32Array
   readonly normals: Float32Array
@@ -63,10 +67,18 @@ export interface Mesh {
   readonly placed?: ReadonlyArray<number>
 }
 
-/** A point or a direction in the world: x, y up, and z toward the viewer of the default camera. */
+/**
+ * A point or a direction in the world: x, y up, and z toward the viewer of the default camera.
+ *
+ * @category worlds
+ */
 export type Vec3 = readonly [number, number, number]
 
-/** A bone: its parent's index, or -1 at the root, and how it sits on its parent at rest. */
+/**
+ * A bone: its parent's index, or -1 at the root, and how it sits on its parent at rest.
+ *
+ * @category skeletons
+ */
 export interface Bone {
   readonly name: string
   readonly parent: number
@@ -76,7 +88,11 @@ export interface Bone {
   readonly scale: Vec3
 }
 
-/** How one part of one bone moves through an animation: its keys' times, in seconds, and values. */
+/**
+ * How one part of one bone moves through an animation: its keys' times, in seconds, and values.
+ *
+ * @category skeletons
+ */
 export interface Track {
   readonly bone: number
   readonly path: "translation" | "rotation" | "scale"
@@ -85,7 +101,11 @@ export interface Track {
   readonly interpolation: "LINEAR" | "STEP" | "CUBICSPLINE"
 }
 
-/** An animation of a skeleton: what each bone does, for `duration` seconds. */
+/**
+ * An animation of a skeleton: what each bone does, for `duration` seconds.
+ *
+ * @category skeletons
+ */
 export interface Clip {
   readonly duration: number
   readonly tracks: ReadonlyArray<Track>
@@ -95,6 +115,8 @@ export interface Clip {
  * A skeleton and how a mesh hangs on it: four joints and four weights a vertex, each joint a bone
  * and the inverse of where that bone was when the mesh was bound to it, sixteen numbers a joint,
  * column by column. Its animations are clips, by name.
+ *
+ * @category skeletons
  */
 export interface Skin {
   readonly joints: Float32Array
@@ -187,6 +209,8 @@ const boxFaces: ReadonlyArray<readonly [Vec3, Vec3, Vec3]> = [
  * A box, `width` across x, `height` up y and `depth` along z. Its edges are sharp, or rounded to
  * `radius` in `segments` steps, smooth all round: toys, bricks, soft-cornered characters. Each
  * face shows a whole texture, upright seen from outside.
+ *
+ * @category meshes
  */
 export const box = ({
   width = 1,
@@ -268,6 +292,8 @@ export const box = ({
  * A flat rectangle, `width` across x and `height` up y, facing +z and drawn on both sides: a
  * card, a poster, a sprite stood up in the world, a floor laid down. Its texture shows once, or
  * `repeat` times across and down, tiled.
+ *
+ * @category meshes
  */
 export const plane = ({
   width = 1,
@@ -292,6 +318,8 @@ export const plane = ({
  * turned around the y axis in `segments` steps, smooth all round. Start and end at radius 0 to
  * close it; repeat a point to keep a sharp edge there, as the rim of a cup has. Chess pieces,
  * vases, bottles, columns. A texture wraps round it once, its top at the top.
+ *
+ * @category meshes
  */
 export const lathe = ({
   profile,
@@ -350,7 +378,11 @@ export const lathe = ({
   return mesh.build()
 }
 
-/** A sphere of `radius`, centered on its origin. */
+/**
+ * A sphere of `radius`, centered on its origin.
+ *
+ * @category meshes
+ */
 export const sphere = ({
   radius = 0.5,
   segments = 32,
@@ -364,7 +396,11 @@ export const sphere = ({
     }),
   })
 
-/** A cylinder of `radius` and `height`, centered on its origin, with sharp rims. */
+/**
+ * A cylinder of `radius` and `height`, centered on its origin, with sharp rims.
+ *
+ * @category meshes
+ */
 export const cylinder = ({
   radius = 0.5,
   height = 1,
@@ -419,6 +455,8 @@ const triangulate = (
  * A flat shape made solid: `shape` is a simple polygon in the x-y plane, as `[x, y]` points,
  * pushed `depth` along z and centered there. Arrows, logos, a slab cut to any outline. A texture
  * covers its front and back once, and runs round its sides.
+ *
+ * @category meshes
  */
 export const extrude = ({
   shape,
@@ -472,7 +510,11 @@ export const extrude = ({
   return mesh.build()
 }
 
-/** A part of a combined mesh: a mesh placed, turned, sized and colored as a thing is. */
+/**
+ * A part of a combined mesh: a mesh placed, turned, sized and colored as a thing is.
+ *
+ * @category meshes
+ */
 export interface Part {
   readonly mesh: Mesh
   readonly position?: Vec3
@@ -487,6 +529,8 @@ export interface Part {
  * Meshes put together into one, each part placed and colored: a character built from boxes, a
  * tree from a trunk and a crown. One mesh draws as one thing, so a crowd of a thousand built from
  * one costs a thousand things, not a thousand times its parts. Texture coordinates come along.
+ *
+ * @category meshes
  */
 export const combine = (parts: ReadonlyArray<Part>): Mesh => {
   const positions: Array<number> = []
@@ -611,6 +655,8 @@ const smoothNormals = (positions: ArrayLike<number>, triangles: ArrayLike<number
  * A mesh from the text of an OBJ file: its vertices, with colors when they have them
  * (`v x y z r g b`), its faces, split into triangles, its texture coordinates, and its normals,
  * or smooth ones when it has none. Materials are left out.
+ *
+ * @category mesh files
  */
 export const obj = (text: string): Effect.Effect<Mesh, SpaceError> => parse("obj", () => fromObj(text))
 
@@ -1189,7 +1235,11 @@ const skinOf = (
 const ascii = (bytes: Uint8Array, start: number, length: number) =>
   String.fromCharCode(...bytes.subarray(start, start + length))
 
-/** A mesh from a binary glTF file, a GLB: its JSON and its one binary buffer, in one file. */
+/**
+ * A mesh from a binary glTF file, a GLB: its JSON and its one binary buffer, in one file.
+ *
+ * @category mesh files
+ */
 export const glb = Effect.fnUntraced(function* (bytes: Uint8Array) {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
   if (bytes.length < 20 || ascii(bytes, 0, 4) !== "glTF") {
@@ -1224,6 +1274,8 @@ const notEmbedded = (uri: string) =>
 /**
  * A mesh from a glTF file's JSON. Its buffers are embedded as data URIs, or `buffer` reads the
  * ones it names by URI, such as a `.bin` beside it, and may fail with errors of its own.
+ *
+ * @category mesh files
  */
 export const gltf = Effect.fnUntraced(function* <E = never, R = never>(
   json: string,
@@ -1247,6 +1299,8 @@ export const gltf = Effect.fnUntraced(function* <E = never, R = never>(
 /**
  * A mesh made `size` units across its longest side, centered on the y axis, and standing on the
  * ground at y = 0: models come in any size, and this is the one to place them by.
+ *
+ * @category meshes
  */
 export const fit = (mesh: Mesh, { size = 1 }: { readonly size?: number } = {}): Mesh => {
   const low = [Infinity, Infinity, Infinity]
@@ -1267,7 +1321,11 @@ export const fit = (mesh: Mesh, { size = 1 }: { readonly size?: number } = {}): 
   return { ...mesh, positions: mesh.positions.map((value, index) => (value - (shift[index % 3] ?? 0)) * factor) }
 }
 
-/** A mesh in a file, read when its source gets ready: OBJ, glTF or GLB, by its extension. */
+/**
+ * A mesh in a file, read when its source gets ready: OBJ, glTF or GLB, by its extension.
+ *
+ * @category mesh files
+ */
 export interface MeshFile {
   readonly kind: "file"
   readonly path: string | URL
@@ -1275,14 +1333,23 @@ export interface MeshFile {
   readonly size?: number
 }
 
-/** A mesh from an `.obj`, `.gltf` or `.glb` file, made `size` across when it says. */
+/**
+ * A mesh from an `.obj`, `.gltf` or `.glb` file, made `size` across when it says.
+ *
+ * @category mesh files
+ */
 export const file = (path: string | URL, options: { readonly size?: number } = {}): MeshFile => ({
   kind: "file",
   path,
   ...options,
 })
 
-/** Text as a solid, made when its source gets ready: the outlines of a font's glyphs, filled and walled. */
+/**
+ * Text as a solid, made when its source gets ready: the outlines of a font's glyphs, filled and
+ * walled.
+ *
+ * @category meshes
+ */
 export interface TextShape {
   readonly kind: "text"
   readonly text: string
@@ -1295,6 +1362,8 @@ export interface TextShape {
  * `text` in 3D, from the outlines of a font file: filled front and back, walled round, `depth`
  * deep, 0.2 by default. A unit an em, its baseline at y = 0, centered across; `spacing` adds that
  * much between letters, in ems. Titles that stand in the world, cast shadows and shine.
+ *
+ * @category meshes
  */
 export const text = (
   text: string,
@@ -1350,6 +1419,8 @@ const load = Effect.fnUntraced(function* (reference: MeshFile) {
 /**
  * A picture to paint meshes with: straight RGBA, `width` by `height`, row by row from the top.
  * Make one in code, or read one from a file with `Space.image`. Its clear parts are holes.
+ *
+ * @category textures
  */
 export interface Texture {
   readonly width: number
@@ -1359,14 +1430,23 @@ export interface Texture {
   readonly sampling?: "smooth" | "pixelated"
 }
 
-/** A picture in a file, read when its source gets ready: PNG, JPEG, WebP or GIF, decoded with FFmpeg. */
+/**
+ * A picture in a file, read when its source gets ready: PNG, JPEG, WebP or GIF, decoded with
+ * FFmpeg.
+ *
+ * @category textures
+ */
 export interface ImageFile {
   readonly kind: "image"
   readonly path: string | URL
   readonly sampling?: "smooth" | "pixelated"
 }
 
-/** A texture from an image file, `pixelated` to keep its pixels square. */
+/**
+ * A texture from an image file, `pixelated` to keep its pixels square.
+ *
+ * @category textures
+ */
 export const image = (path: string | URL, options: { readonly sampling?: "smooth" | "pixelated" } = {}): ImageFile => ({
   kind: "image",
   path,
@@ -1470,6 +1550,8 @@ const Share = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }))
  * Where the camera is, what it looks at, and how it projects: `orthographic`, showing `height`
  * world units from the bottom of the picture to the top, so far things are as big as near ones,
  * or `perspective`, with a vertical field of view of `fov` degrees.
+ *
+ * @category worlds
  */
 export const Camera = Schema.Struct({
   position: Vector,
@@ -1497,6 +1579,8 @@ export type Camera = typeof Camera.Type
 /**
  * Light from one direction, the way the sun's comes, plus `ambient` light from everywhere: from
  * the `sky` above and the `ground` below, which can each be colored.
+ *
+ * @category worlds
  */
 export const Light = Schema.Struct({
   /** Where the light comes from, as a direction from the world toward it. */
@@ -1528,6 +1612,8 @@ const placed = {
 /**
  * What a thing is made of. Without a material it's matte, as chalk or clay; with one it shines,
  * and reflects the sky around it, sharp when smooth and soft when rough.
+ *
+ * @category worlds
  */
 export const Material = Schema.Struct({
   /** How rough its surface is, from 0, a mirror, to 1, chalk: 0.5 by default. */
@@ -1552,7 +1638,11 @@ export const Material = Schema.Struct({
 })
 export type Material = typeof Material.Type
 
-/** One thing in the world: a mesh by name, placed, turned, sized and colored. */
+/**
+ * One thing in the world: a mesh by name, placed, turned, sized and colored.
+ *
+ * @category worlds
+ */
 export const Thing = Schema.Struct({
   mesh: Schema.NonEmptyString,
   ...placed,
@@ -1577,6 +1667,8 @@ export type Thing = typeof Thing.Type
  * Things placed together: moved, turned and sized as one, each inside it placed relative to it.
  * A character whose arms swing from its shoulders is a group of a body and two arms, each arm a
  * group turned at the shoulder.
+ *
+ * @category worlds
  */
 export interface Group {
   readonly things: ReadonlyArray<Thing | Group>
@@ -1590,7 +1682,11 @@ export const Group: Schema.Codec<Group> = Schema.Struct({
   ...placed,
 })
 
-/** A light that shines every way from a point, as a bulb does, as far as `range`. */
+/**
+ * A light that shines every way from a point, as a bulb does, as far as `range`.
+ *
+ * @category worlds
+ */
 export const PointLight = Schema.Struct({
   kind: Schema.Literal("point"),
   position: Vector,
@@ -1604,6 +1700,8 @@ export const PointLight = Schema.Struct({
 /**
  * A light that shines from a point toward `target` in a cone `angle` degrees wide, as a stage
  * light does, its edge as soft as `softness`; it casts shadows when `shadow` says.
+ *
+ * @category worlds
  */
 export const SpotLight = Schema.Struct({
   kind: Schema.Literal("spot"),
@@ -1619,7 +1717,11 @@ export const SpotLight = Schema.Struct({
   shadow: Schema.optionalKey(Schema.Boolean),
 })
 
-/** What a 3D source draws each frame. */
+/**
+ * What a 3D source draws each frame.
+ *
+ * @category worlds
+ */
 export const World = Schema.Struct({
   camera: Camera,
   light: Schema.optionalKey(Light),
@@ -1691,7 +1793,11 @@ export const World = Schema.Struct({
 })
 export type World = typeof World.Type
 
-/** A world seen at several moments, averaged into one picture: what moves blurs along its path. */
+/**
+ * A world seen at several moments, averaged into one picture: what moves blurs along its path.
+ *
+ * @category motion blur
+ */
 export const Exposures = Schema.Struct({ exposures: Schema.NonEmptyArray(World) })
 export type Exposures = typeof Exposures.Type
 
@@ -1701,8 +1807,27 @@ export type Exposures = typeof Exposures.Type
  * frames from the frame's own moment, from `-open / 2` to `open / 2`; the source averages them.
  *
  * ```ts
- * h.pixels.source(Hero.with(Space.shutter({ samples: 8 }, (offset) => worldAt(frame + offset)))).geometry(box)
+ * import { Space, Video } from "corte"
+ *
+ * const Fan = Space.source("fan", { meshes: { blade: Space.box({ width: 3, height: 0.2, depth: 0.4 }) } })
+ *
+ * // The blade at any moment, in frames: 30 degrees a frame is fast enough to blur.
+ * const worldAt = (frame: number): Space.World => ({
+ *   camera: { position: [0, 0, 6], projection: { kind: "perspective", fov: 40 } },
+ *   things: [{ mesh: "blade", color: "#FF6443", rotation: [0, 0, frame * 30] }],
+ * })
+ *
+ * const Spinning = Video.view({
+ *   name: "Spinning",
+ *   reads: { time: Video.Time },
+ *   view: (h) =>
+ *     h.pixels
+ *       .source(Fan.with(Space.shutter({ samples: 8 }, (offset) => worldAt(h.reads.time.frame + offset))))
+ *       .geometry({ x: 0, y: 0, width: 1920, height: 1080 }),
+ * })
  * ```
+ *
+ * @category motion blur
  */
 export const shutter = (
   { samples = 8, open = 0.5 }: { readonly samples?: number; readonly open?: number },
@@ -1713,7 +1838,11 @@ export const shutter = (
   return { exposures: [at(0), ...Array.from({ length: count - 1 }, (_, index) => at(index + 1))] }
 }
 
-/** Where something is in its group: moved, turned and sized, as a thing or a group is. */
+/**
+ * Where something is in its group: moved, turned and sized, as a thing or a group is.
+ *
+ * @category worlds
+ */
 export interface Placement {
   readonly position?: Vec3
   /** Turns in degrees around x, then y, then z. */
@@ -1728,9 +1857,18 @@ export interface Placement {
  * world out, to project or to measure: lines drawn over a model's edges, a label on its nose.
  *
  * ```ts
+ * import { Space } from "corte"
+ *
+ * const camera: Space.Camera = { position: [0, 2, 10], projection: { kind: "perspective", fov: 35 } }
+ * const cow: Space.Thing = { mesh: "cow", color: "#FFFFFF", position: [1, 0, 0], rotation: [0, 90, 0] }
+ * const herd: Space.Group = { position: [-3, 0, 0], things: [cow] }
+ *
+ * // Where the cow's nose, a point of its mesh, lands in a 1920 by 1080 picture: to put a label on it.
  * const toWorld = Space.placement([herd, cow])
- * const nose = Space.project(camera, box, toWorld([0, 1.1, -0.8]))
+ * const nose = Space.project(camera, { x: 0, y: 0, width: 1920, height: 1080 }, toWorld([0, 1.1, -0.8]))
  * ```
+ *
+ * @category projection
  */
 export const placement = (placements: ReadonlyArray<Placement>): ((point: Vec3) => Vec3) => {
   const matrix = placements.reduce<M.Affine>((outer, inner) => M.compose(outer, M.affine(inner)), M.identity)
@@ -1746,6 +1884,8 @@ export const placement = (placements: ReadonlyArray<Placement>): ((point: Vec3) 
  * Where a point of the world lands in a box the world is drawn in: its x and y in the box's own
  * coordinates, and its depth, the distance in front of the camera. Nothing for a point behind a
  * perspective camera. Labels, captions and 2D shapes follow 3D things with it.
+ *
+ * @category projection
  */
 export const project = (
   camera: Camera,
@@ -1768,13 +1908,36 @@ export const project = (
  * `Space.shutter`'s exposures instead for motion blur.
  *
  * ```ts
+ * import { Space, Video } from "corte"
+ *
  * const Table = Space.source("table", {
- *   meshes: { top: Space.box({ width: 4, height: 0.2, depth: 4 }), cow: Space.file(new URL("./spot.obj", import.meta.url), { size: 1 }) },
+ *   meshes: {
+ *     top: Space.box({ width: 4, height: 0.2, depth: 4 }),
+ *     cow: Space.file(new URL("./spot.obj", import.meta.url), { size: 1 }),
+ *   },
  *   textures: { wood: Space.image(new URL("./wood.jpg", import.meta.url)) },
  * })
- * h.pixels.source(Table.with({ camera, things: [{ mesh: "top", color: "#FFFFFF", texture: "wood" }] }))
- *   .geometry({ x: 0, y: 0, width: 1920, height: 1080 })
+ *
+ * // A cow turning on a wooden table.
+ * const Still = Video.view({
+ *   name: "Still",
+ *   reads: { time: Video.Time },
+ *   view: (h) =>
+ *     h.pixels
+ *       .source(
+ *         Table.with({
+ *           camera: { position: [0, 4, 8], projection: { kind: "perspective", fov: 35 } },
+ *           things: [
+ *             { mesh: "top", color: "#FFFFFF", texture: "wood" },
+ *             { mesh: "cow", color: "#FFFFFF", position: [0, 0.1, 0], rotation: [0, h.reads.time.frame * 2, 0] },
+ *           ],
+ *         }),
+ *       )
+ *       .geometry({ x: 0, y: 0, width: 1920, height: 1080 }),
+ * })
  * ```
+ *
+ * @category sources
  */
 export const source = (
   name: string,

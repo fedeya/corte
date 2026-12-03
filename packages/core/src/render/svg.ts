@@ -9,7 +9,11 @@ import * as Metrics from "../text/metrics.ts"
 
 const assetKinds = { font: "Font", image: "Image", video: "Video", source: "Source of pixels" } as const
 
-/** A frame names a font, image, video or source of pixels its composition never declared. */
+/**
+ * A frame names a font, image, video or source of pixels its composition never declared.
+ *
+ * @category errors
+ */
 export class MissingAsset extends Schema.TaggedError<MissingAsset>()("MissingAsset", {
   kind: Schema.Literals(["font", "image", "video", "source"]),
   /** The key it was asked for by, which the composition's assets don't declare. */
@@ -20,7 +24,11 @@ export class MissingAsset extends Schema.TaggedError<MissingAsset>()("MissingAss
   }
 }
 
-/** How the SVG refers to the frame's pixels: each backend embeds or registers them its own way. */
+/**
+ * How the SVG refers to the frame's pixels: each backend embeds or registers them its own way.
+ *
+ * @category models
+ */
 export interface Hrefs {
   readonly image: (asset: Scene.AssetId) => string | undefined
   readonly video: (asset: Scene.AssetId, time: number) => string | undefined
@@ -31,7 +39,12 @@ interface Definitions {
   readonly entries: Array<string>
 }
 
-/** A layer drawn to pixels: their image href, and the box they cover in the layer group's own coordinates. */
+/**
+ * A layer drawn to pixels: their image href, and the box they cover in the layer group's own
+ * coordinates.
+ *
+ * @category models
+ */
 export interface Layer {
   readonly href: string
   readonly x: number
@@ -45,6 +58,8 @@ export interface Layer {
 /**
  * A frame's layers, drawn: `resolveLayers` makes them, and `render` shows each in place of its
  * group's children. Keyed by where each layer group is in the frame.
+ *
+ * @category models
  */
 export type Layers = ReadonlyMap<string, Layer>
 
@@ -565,7 +580,11 @@ const transformPoint = (group: Scene.GroupNode) => {
   return ([x, y]: readonly [number, number]): readonly [number, number] => [a * x + c * y + e, b * x + d * y + f]
 }
 
-/** The box a node covers in its parent's coordinates, as the stack places it. */
+/**
+ * The box a node covers in its parent's coordinates, as the stack places it.
+ *
+ * @category rendering
+ */
 export const boundsOf = (node: Scene.Node, fonts: Metrics.Fonts): Bounds | undefined => {
   switch (node.kind) {
     case "rect":
@@ -840,6 +859,8 @@ const draw = Effect.fnUntraced(function* (node: Scene.Node, context: Context): E
 /**
  * Every video frame a scene shows, so a backend can fetch them before it draws. Layers already
  * drawn to pixels show none of theirs.
+ *
+ * @category rendering
  */
 export const videoFrames = (
   scene: Scene.Frame,
@@ -1015,6 +1036,8 @@ const crop = (pixels: Uint8Array, width: number, columns: number, rows: number):
  * rasterizer passes `draw`, which draws a frame whose own layers are already drawn as straight
  * RGBA over transparency, `register`, which makes a PNG an image it can draw, under the href it
  * returns, and the composition's declared `sources`. A frame without either costs one walk of its tree.
+ *
+ * @category rendering
  */
 export const resolveLayers = <E>({
   scene,
@@ -1083,6 +1106,12 @@ export const resolveLayers = <E>({
   return resolve(scene)
 }
 
+/**
+ * A scene frame as SVG: its text laid out with the declared fonts' metrics, its pictures and pixels
+ * referred to as `hrefs` says, and its layers as `resolveLayers` drew them.
+ *
+ * @category rendering
+ */
 export const render = Effect.fnUntraced(function* ({
   scene,
   fonts,

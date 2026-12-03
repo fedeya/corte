@@ -16,7 +16,11 @@ import * as Whisper from "./whisper.ts"
 
 export { Line, type Sound, SpeechError, Synthesizer, Transcriber } from "./synthesizer.ts"
 
-/** The speech models corte runs on this machine, by the name `corte install speech` gives them. */
+/**
+ * The speech models corte runs on this machine, by the name `corte install speech` gives them.
+ *
+ * @category speech models
+ */
 export const Model = Schema.Literals(["supertonic-3", "kokoro", "kitten-nano"])
 export type Model = typeof Model.Type
 
@@ -24,14 +28,22 @@ const registry = { "supertonic-3": Supertonic.model, kokoro: Kokoro.model, "kitt
   readonly [M in Model]: Models.Model
 }
 
-/** What each model's lines can ask for. */
+/**
+ * What each model's lines can ask for.
+ *
+ * @category speech models
+ */
 export interface Cast {
   readonly "supertonic-3": { readonly voice: Supertonic.Voice; readonly language: Supertonic.Language }
   readonly kokoro: { readonly voice: Kokoro.Voice; readonly language: "en" }
   readonly "kitten-nano": { readonly voice: Kitten.Voice; readonly language: "en" }
 }
 
-/** A speech model, as `corte install speech` lists it. */
+/**
+ * A speech model, as `corte install speech` lists it.
+ *
+ * @category speech models
+ */
 export interface Info {
   readonly name: Model
   readonly title: string
@@ -51,7 +63,12 @@ export interface Info {
   readonly revision: string
 }
 
-/** Every model corte can install: Supertonic 3, the default, speaks 31 languages; Kokoro and Kitten, English. */
+/**
+ * Every model corte can install: Supertonic 3, the default, speaks 31 languages; Kokoro and Kitten,
+ * English.
+ *
+ * @category speech models
+ */
 export const models: ReadonlyArray<Info> = Model.literals.map((name) => {
   const model = registry[name]
   return {
@@ -70,10 +87,19 @@ export const models: ReadonlyArray<Info> = Model.literals.map((name) => {
   }
 })
 
-/** Downloads a speech model into corte's cache, checked file by file, as `corte install speech` does. */
+/**
+ * Downloads a speech model into corte's cache, checked file by file, as `corte install speech`
+ * does.
+ *
+ * @category speech models
+ */
 export const install = (name: Model) => Models.install(registry[name])
 
-/** Whether a speech model is installed. */
+/**
+ * Whether a speech model is installed.
+ *
+ * @category speech models
+ */
 export const installed = (name: Model) => Models.installed(registry[name])
 
 const megabytes = (model: Models.Download) => `${Math.round(Models.size(model) / 1e6)} MB`
@@ -137,6 +163,8 @@ const speakAll = Effect.fnUntraced(function* (lines: ReadonlyArray<Line>, fallba
  * `model` (Supertonic 3 unless set) when it names none. A model loads only when a line needs it,
  * and needs `onnxruntime-node`; Kokoro and Kitten also need `phonemizer`. Supertonic's license asks
  * you to say the voice is machine-generated.
+ *
+ * @category layers
  */
 export const layer = (
   options: { readonly model?: Model } = {},
@@ -164,7 +192,11 @@ export const layer = (
     }),
   )
 
-/** A model that hears, as `corte install hearing` lists it. */
+/**
+ * A model that hears, as `corte install hearing` lists it.
+ *
+ * @category hearing
+ */
 export interface Ears {
   readonly name: string
   readonly title: string
@@ -177,7 +209,11 @@ export interface Ears {
   readonly revision: string
 }
 
-/** The model `corte listen` hears with, and `corte install hearing` downloads: Whisper small. */
+/**
+ * The model `corte listen` hears with, and `corte install hearing` downloads: Whisper small.
+ *
+ * @category hearing
+ */
 export const hearing: Ears = {
   name: Whisper.model.name,
   title: Whisper.model.title,
@@ -189,16 +225,27 @@ export const hearing: Ears = {
   revision: Whisper.model.revision,
 }
 
-/** Downloads the model that hears into corte's cache, checked file by file, as `corte install hearing` does. */
+/**
+ * Downloads the model that hears into corte's cache, checked file by file, as `corte install
+ * hearing` does.
+ *
+ * @category hearing
+ */
 export const installHearing = Effect.suspend(() => Models.install(Whisper.model))
 
-/** Whether the model that hears is installed. */
+/**
+ * Whether the model that hears is installed.
+ *
+ * @category hearing
+ */
 export const hearingInstalled = Effect.suspend(() => Models.installed(Whisper.model))
 
 /**
  * Writes down what sounds say with Whisper small, on this machine, from the files `corte install
  * hearing` downloads; it needs `onnxruntime-node`. The model loads each time it's asked, for all
  * the sounds it's given, so hand it every line at once.
+ *
+ * @category hearing
  */
 export const transcriber: Layer.Layer<Transcriber, never, FileSystem.FileSystem | Path.Path> = Layer.effect(
   Transcriber,
@@ -227,11 +274,18 @@ type Clip = typeof Audio.Clip.Encoded
  * line itself unless `caption` gives another, such as a translation, or `false` for none.
  *
  * ```ts
- * clips: [
- *   Speech.say("¡Corten!", { id: "cut", startFrame: 150, language: "es", voice: "F2", caption: "Cut!", speaker: "DIRECTORA" }),
- *   Speech.say("That's a wrap.", { after: "cut", gap: 8, model: "kokoro", voice: "bm_george", filters: Audio.megaphone }),
- * ]
+ * import { Audio, Speech } from "corte"
+ *
+ * // The director's line in Spanish, captioned in English, and the answer through a megaphone.
+ * const audio: Audio.TimelineInput = {
+ *   clips: [
+ *     Speech.say("¡Corten!", { id: "cut", startFrame: 150, language: "es", voice: "F2", caption: "Cut!", speaker: "DIRECTORA" }),
+ *     Speech.say("That's a wrap.", { after: "cut", gap: 8, model: "kokoro", voice: "bm_george", filters: Audio.megaphone }),
+ *   ],
+ * }
  * ```
+ *
+ * @category lines
  */
 export const say = <const M extends Model = Model>(
   text: string,
@@ -308,6 +362,8 @@ const lineOf = (source: SpeechSource): Line => ({
  * A take without the silence around the voice, so a line starts on its `startFrame` and its
  * caption lasts as long as it is heard. Keeps 30 ms before the first sound and 150 ms after the last.
  * Anything but 16-bit PCM WAV is left as it is.
+ *
+ * @category lines
  */
 export const trimSilence = (wav: Uint8Array): Uint8Array => {
   const view = new DataView(wav.buffer, wav.byteOffset, wav.byteLength)
@@ -384,6 +440,8 @@ const takeKey = (engine: string, source: SpeechSource) =>
 /**
  * Says every speech clip of a timeline and plays the WAVs instead. Takes are cached by line, so
  * a line is synthesized once, until its text, voice or settings change.
+ *
+ * @category lines
  */
 export const resolve = Effect.fn("Speech.resolve")(function* (
   timeline: Audio.TimelineInput,

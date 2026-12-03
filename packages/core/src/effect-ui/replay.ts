@@ -19,6 +19,8 @@ interface Outcome<Model> {
  * A replayed `init` or `update` issued a Command, an event or a send, or read shared state. A frame
  * is the Model after its messages and nothing else: the export would drop what they issue, and a
  * replay has no tree to read from, so it refuses both.
+ *
+ * @category errors
  */
 export class ReplayError extends Schema.TaggedError<ReplayError>()("ReplayError", {
   frame: Schema.Int,
@@ -66,6 +68,8 @@ const check = <Model>(frame: number, outcome: Outcome<Model>) =>
  * them. Whoever draws decides it, so the component takes it as a prop, or reads it from `Video.Time`.
  * Pass a component made with `Video.component`, whose `init` and `update` it calls directly. A
  * replayed `update` changes the Model from its message alone: one that reads `$.reads` fails it.
+ *
+ * @category replay
  */
 export const prepare = <Frame extends number, Props, Model, Msg>({
   component,

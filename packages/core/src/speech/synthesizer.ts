@@ -2,7 +2,12 @@ import * as Context from "effect/Context"
 import type * as Effect from "effect/Effect"
 import * as Schema from "effect/Schema"
 
-/** A line for a voice to say. `model`, `voice`, `language` and `speed` mean what the synthesizer says they mean. */
+/**
+ * A line for a voice to say. `model`, `voice`, `language` and `speed` mean what the synthesizer
+ * says they mean.
+ *
+ * @category lines
+ */
 export const Line = Schema.Struct({
   text: Schema.NonEmptyString,
   model: Schema.optionalKey(Schema.NonEmptyString),
@@ -12,6 +17,12 @@ export const Line = Schema.Struct({
 })
 export type Line = typeof Line.Type
 
+/**
+ * A line couldn't be said or heard: a model isn't installed, or one failed. `message` says why, and
+ * `cause` holds what failed.
+ *
+ * @category errors
+ */
 export class SpeechError extends Schema.TaggedError<SpeechError>()("SpeechError", {
   message: Schema.String,
   cause: Schema.optionalKey(Schema.Defect()),
@@ -20,6 +31,8 @@ export class SpeechError extends Schema.TaggedError<SpeechError>()("SpeechError"
 /**
  * Says lines out loud: local models, a cloud service, or a fake in a test. `Speech.layer` runs the
  * models `corte install speech` downloads, on this machine.
+ *
+ * @category services
  */
 export class Synthesizer extends Context.Service<
   Synthesizer,
@@ -34,7 +47,11 @@ export class Synthesizer extends Context.Service<
   }
 >()("corte/Speech/Synthesizer") {}
 
-/** A sound to write down: one channel of samples, and its language when it's known. */
+/**
+ * A sound to write down: one channel of samples, and its language when it's known.
+ *
+ * @category hearing
+ */
 export interface Sound {
   readonly samples: Float32Array
   readonly sampleRate: number
@@ -45,6 +62,8 @@ export interface Sound {
 /**
  * Hears speech and writes it down: a local model, a cloud service, or a fake in a test.
  * `Speech.hearing` runs the model `corte install hearing` downloads, on this machine.
+ *
+ * @category services
  */
 export class Transcriber extends Context.Service<
   Transcriber,

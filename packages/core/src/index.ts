@@ -1,29 +1,132 @@
+/**
+ * Easing curves, interpolation, springs, keyframes, noise and typewriter text: plain math on a frame
+ * number.
+ *
+ * @category authoring
+ */
 export * as Animation from "./animation.ts"
-/** The fonts, images and videos a composition declares, loaded once: `Assets.load` and the `Assets` service. */
+/**
+ * The fonts, images and videos a composition declares, loaded once: `Assets.load` and the `Assets`
+ * service.
+ *
+ * @category rendering
+ */
 export * as Assets from "./render/assets.ts"
+/**
+ * A composition's sound: clips placed by frame or by cue, filters on them, and the timeline its
+ * movie mixes.
+ *
+ * @category authoring
+ */
 export * as Audio from "./audio.ts"
+/**
+ * Subtitles timed from the clips that say them: burned into the frames, or exported as SRT and
+ * WebVTT.
+ *
+ * @category authoring
+ */
 export * as Captions from "./captions.ts"
+/**
+ * A film: its format, its props, its assets and how it draws each frame. `Composition.make` makes
+ * one, `Composition.provide` gives it services, and `Composition.entry` checks the one a film's
+ * module exports.
+ *
+ * @category authoring
+ */
 export * as Composition from "./composition.ts"
-/** A prepared composition to a movie: MP4, MOV, WebM or GIF, through the `Rasterizer` and FFmpeg. */
+/**
+ * A prepared composition to a movie: MP4, MOV, WebM or GIF, through the `Rasterizer` and FFmpeg.
+ *
+ * @category rendering
+ */
 export * as Movie from "./render/movie.ts"
+/**
+ * Files written whole or not at all: one appears only once it's complete.
+ *
+ * @category rendering
+ */
 export * as Output from "./render/output.ts"
-/** Pixels drawn by code: `Pixels.source`, a pure function from params to pixels that a frame shows with `h.pixels`. */
+/**
+ * Pixels drawn by code: `Pixels.source`, a pure function from params to pixels that a frame shows
+ * with `h.pixels`, and `Pixels.shader`, one in WGSL on the GPU.
+ *
+ * @category authoring
+ */
 export * as Pixels from "./pixels.ts"
+/**
+ * The `Rasterizer` service, which draws scene frames to RGBA pixels, and how its backends fail.
+ *
+ * @category rendering
+ */
 export * as Rasterizer from "./render/rasterizer.ts"
+/**
+ * A component's Model at any frame, rebuilt from timed messages: edits replayed as the frames play.
+ *
+ * @category authoring
+ */
 export * as Replay from "./effect-ui/replay.ts"
-/** resvg as the `Rasterizer`. */
+/**
+ * resvg as the `Rasterizer`: portable, prebuilt for every platform resvg-js supports.
+ *
+ * @category rendering
+ */
 export * as Resvg from "./render/resvg.ts"
+/**
+ * The scene IR every frame is made of: groups, shapes, text, pictures and pixels, as plain data
+ * that any backend draws.
+ *
+ * @category authoring
+ */
 export * as Scene from "./scene.ts"
+/**
+ * Shots back to back, with transitions, cues and captions: `Sequence.make`.
+ *
+ * @category authoring
+ */
 export * as Sequence from "./sequence.ts"
-/** Lines said by a synthesized voice, on this machine: `Speech.say` and the `Synthesizer` service. */
+/**
+ * Lines said by a synthesized voice, on this machine: `Speech.say` and the `Synthesizer` service.
+ *
+ * @category authoring
+ */
 export * as Speech from "./speech/speech.ts"
-/** Sound effects synthesized in TypeScript, each a clip to place by frame: whooshes, impacts, clicks, chimes. */
+/**
+ * Sound effects synthesized in TypeScript, each a clip to place by frame: whooshes, impacts, clicks,
+ * chimes.
+ *
+ * @category authoring
+ */
 export * as Sound from "./sound.ts"
-/** 3D as a source of pixels: meshes, a world of them per frame, and a camera to draw and project it. */
+/**
+ * 3D as a source of pixels: meshes made in code or read from OBJ and glTF files, textures, and a
+ * world of them each frame, drawn on the GPU by a camera, with lights, shadows and motion blur.
+ *
+ * @category authoring
+ */
 export * as Space from "./space.ts"
+/**
+ * Contact sheets: chosen frames of a composition, labeled, in one picture.
+ *
+ * @category rendering
+ */
 export * as Strip from "./render/strip.ts"
+/**
+ * Scene frames as SVG, the way the rasterizers draw them.
+ *
+ * @category rendering
+ */
 export * as Svg from "./render/svg.ts"
-/** The Effect UI vocabulary: `Video.view`, `Video.component` and their `h.group`, `h.rect`, `h.label`, … */
+/**
+ * The Effect UI vocabulary: `Video.view`, `Video.component` and their `h.group`, `h.rect`,
+ * `h.label`, …, and the moment and fonts they read.
+ *
+ * @category authoring
+ */
 export * as Video from "./effect-ui/vocabulary.ts"
-/** Renders `Video` components to the scene IR: `VideoUI.composition`, `VideoUI.shot`, `VideoUI.prerender`. */
+/**
+ * Renders `Video` components to the scene IR: `VideoUI.composition`, `VideoUI.shot`,
+ * `VideoUI.prerender`.
+ *
+ * @category authoring
+ */
 export * as VideoUI from "./effect-ui/renderer.ts"

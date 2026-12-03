@@ -8,12 +8,21 @@ import type { SourceError } from "../pixels.ts"
 import type { AssetError, Loaded } from "./assets.ts"
 import type { MissingAsset } from "./svg.ts"
 
+/**
+ * The rasterizers there are: resvg, and Skia on the CPU.
+ *
+ * @category models
+ */
 export const Backend = Schema.Literals(["resvg", "skia-cpu"])
 export type Backend = typeof Backend.Type
 
 // Why a backend couldn't draw: it isn't installed, or it failed at one of its steps.
 
-/** What a backend was doing when it failed. */
+/**
+ * What a backend was doing when it failed.
+ *
+ * @category errors
+ */
 export const RasterOperation = Schema.Literals([
   "rasterize",
   "readPixels",
@@ -36,7 +45,11 @@ const operations: Record<RasterOperation, string> = {
 const textOf = (cause: unknown) =>
   Predicate.hasProperty(cause, "message") && Predicate.isString(cause.message) ? cause.message : String(cause)
 
-/** A step of the backend failed. */
+/**
+ * A step of the backend failed.
+ *
+ * @category errors
+ */
 export class RasterFailedError extends Schema.TaggedError<RasterFailedError>("corte/Rasterizer/RasterFailedError")(
   "RasterFailedError",
   { operation: RasterOperation, cause: Schema.Defect() },
@@ -46,7 +59,11 @@ export class RasterFailedError extends Schema.TaggedError<RasterFailedError>("co
   }
 }
 
-/** The backend draws text with a fallback font, and the assets it was given have none. */
+/**
+ * The backend draws text with a fallback font, and the assets it was given have none.
+ *
+ * @category errors
+ */
 export class NoFallbackFontError extends Schema.TaggedError<NoFallbackFontError>(
   "corte/Rasterizer/NoFallbackFontError",
 )("NoFallbackFontError", {}) {
@@ -55,7 +72,11 @@ export class NoFallbackFontError extends Schema.TaggedError<NoFallbackFontError>
   }
 }
 
-/** A native backend has no build for this machine, or was installed without it. */
+/**
+ * A native backend has no build for this machine, or was installed without it.
+ *
+ * @category errors
+ */
 export class BackendNotInstalledError extends Schema.TaggedError<BackendNotInstalledError>(
   "corte/Rasterizer/BackendNotInstalledError",
 )("BackendNotInstalledError", { platform: Schema.String, cause: Schema.Defect() }) {
@@ -69,7 +90,11 @@ export class BackendNotInstalledError extends Schema.TaggedError<BackendNotInsta
   }
 }
 
-/** A native backend is installed and couldn't be opened, or isn't the one corte expects. */
+/**
+ * A native backend is installed and couldn't be opened, or isn't the one corte expects.
+ *
+ * @category errors
+ */
 export class BackendLoadError extends Schema.TaggedError<BackendLoadError>("corte/Rasterizer/BackendLoadError")(
   "BackendLoadError",
   { platform: Schema.String, path: Schema.String, cause: Schema.Defect() },
@@ -84,7 +109,11 @@ export class BackendLoadError extends Schema.TaggedError<BackendLoadError>("cort
   }
 }
 
-/** A backend couldn't draw. `backend` names it, and `reason` says why. */
+/**
+ * A backend couldn't draw. `backend` names it, and `reason` says why.
+ *
+ * @category errors
+ */
 export class RasterError extends Schema.TaggedError<RasterError>("corte/Rasterizer/RasterError")("RasterError", {
   backend: Backend,
   reason: Schema.Union([RasterFailedError, NoFallbackFontError, BackendNotInstalledError, BackendLoadError]),
@@ -99,10 +128,16 @@ export class RasterError extends Schema.TaggedError<RasterError>("corte/Rasteriz
 /**
  * Why a frame couldn't be drawn: the backend failed, the frame names an asset that isn't there,
  * or a source of pixels couldn't draw.
+ *
+ * @category errors
  */
 export type DrawError = RasterError | MissingAsset | AssetError | SourceError
 
-/** A rasterizer ready for the frames of one composition, with its assets loaded. */
+/**
+ * A rasterizer ready for the frames of one composition, with its assets loaded.
+ *
+ * @category models
+ */
 export interface Canvas {
   /** The frame's RGBA pixels, over `background` when given and transparent otherwise. */
   readonly rgba: (
@@ -116,6 +151,8 @@ export interface Canvas {
 /**
  * Draws scene frames. `Resvg.layer` and `Skia.layer` provide it; the export, `frame`, `strip`
  * and `preview` all draw through it, so a backend is one layer away.
+ *
+ * @category services
  */
 export class Rasterizer extends Context.Service<
   Rasterizer,

@@ -16,16 +16,31 @@ import * as Metrics from "../text/metrics.ts"
 
 export { FfmpegUnavailableError }
 
-/** What kind of file an asset is. */
+/**
+ * What kind of file an asset is.
+ *
+ * @category models
+ */
 export const AssetKind = Schema.Literals(["font", "image", "video", "source"])
 export type AssetKind = typeof AssetKind.Type
 
+/**
+ * `assets.fonts` is empty: a composition needs a font to draw text with.
+ *
+ * @category errors
+ */
 export class NoFontsError extends Schema.TaggedError<NoFontsError>("corte/Assets/NoFontsError")("NoFontsError", {}) {
   override get message(): string {
     return "Declare at least one font in assets.fonts"
   }
 }
 
+/**
+ * There's more than one font, and no `defaultFont` to say which one text that names none uses.
+ * `fonts` lists the keys to choose from.
+ *
+ * @category errors
+ */
 export class NoDefaultFontError extends Schema.TaggedError<NoDefaultFontError>("corte/Assets/NoDefaultFontError")(
   "NoDefaultFontError",
   { fonts: Schema.Array(Schema.String) },
@@ -35,6 +50,11 @@ export class NoDefaultFontError extends Schema.TaggedError<NoDefaultFontError>("
   }
 }
 
+/**
+ * `defaultFont` names a key that isn't one of `assets.fonts`.
+ *
+ * @category errors
+ */
 export class UnknownDefaultFontError extends Schema.TaggedError<UnknownDefaultFontError>(
   "corte/Assets/UnknownDefaultFontError",
 )("UnknownDefaultFontError", { font: Schema.String, fonts: Schema.Array(Schema.String) }) {
@@ -43,6 +63,11 @@ export class UnknownDefaultFontError extends Schema.TaggedError<UnknownDefaultFo
   }
 }
 
+/**
+ * Two font keys are files of the same face, the same family, weight and style: declare it once.
+ *
+ * @category errors
+ */
 export class SameFaceError extends Schema.TaggedError<SameFaceError>("corte/Assets/SameFaceError")("SameFaceError", {
   first: Schema.String,
   second: Schema.String,
@@ -54,6 +79,11 @@ export class SameFaceError extends Schema.TaggedError<SameFaceError>("corte/Asse
   }
 }
 
+/**
+ * A declared font or image couldn't be read from its path.
+ *
+ * @category errors
+ */
 export class AssetUnreadableError extends Schema.TaggedError<AssetUnreadableError>("corte/Assets/AssetUnreadableError")(
   "AssetUnreadableError",
   { kind: AssetKind, asset: Schema.String, path: Schema.String, cause: Schema.Defect() },
@@ -63,6 +93,11 @@ export class AssetUnreadableError extends Schema.TaggedError<AssetUnreadableErro
   }
 }
 
+/**
+ * A declared font file isn't a font corte can read: `problem` says what's wrong with it.
+ *
+ * @category errors
+ */
 export class NotAFontError extends Schema.TaggedError<NotAFontError>("corte/Assets/NotAFontError")("NotAFontError", {
   asset: Schema.String,
   path: Schema.String,
@@ -73,6 +108,11 @@ export class NotAFontError extends Schema.TaggedError<NotAFontError>("corte/Asse
   }
 }
 
+/**
+ * A declared image isn't a PNG, JPEG, WebP or GIF.
+ *
+ * @category errors
+ */
 export class NotAnImageError extends Schema.TaggedError<NotAnImageError>("corte/Assets/NotAnImageError")(
   "NotAnImageError",
   { asset: Schema.String, path: Schema.String },
@@ -82,7 +122,11 @@ export class NotAnImageError extends Schema.TaggedError<NotAnImageError>("corte/
   }
 }
 
-/** A video's path names a directory or something else that isn't a file. */
+/**
+ * A video's path names a directory or something else that isn't a file.
+ *
+ * @category errors
+ */
 export class NotAFileError extends Schema.TaggedError<NotAFileError>("corte/Assets/NotAFileError")("NotAFileError", {
   asset: Schema.String,
   path: Schema.String,
@@ -92,7 +136,11 @@ export class NotAFileError extends Schema.TaggedError<NotAFileError>("corte/Asse
   }
 }
 
-/** An image's or a video's key, which a scene names it by, has characters an id can't hold. */
+/**
+ * An image's or a video's key, which a scene names it by, has characters an id can't hold.
+ *
+ * @category errors
+ */
 export class InvalidAssetNameError extends Schema.TaggedError<InvalidAssetNameError>(
   "corte/Assets/InvalidAssetNameError",
 )("InvalidAssetNameError", { kind: Schema.Literals(["image", "video"]), key: Schema.String }) {
@@ -101,6 +149,12 @@ export class InvalidAssetNameError extends Schema.TaggedError<InvalidAssetNameEr
   }
 }
 
+/**
+ * Two declared assets have the same key, which a scene names them by: two images, two videos, or
+ * one of each.
+ *
+ * @category errors
+ */
 export class AssetNameTakenError extends Schema.TaggedError<AssetNameTakenError>("corte/Assets/AssetNameTakenError")(
   "AssetNameTakenError",
   { key: Schema.String, first: AssetKind, second: AssetKind },
@@ -112,6 +166,11 @@ export class AssetNameTakenError extends Schema.TaggedError<AssetNameTakenError>
   }
 }
 
+/**
+ * A declared video's length couldn't be read: it's missing, or not a video FFmpeg knows.
+ *
+ * @category errors
+ */
 export class VideoUnreadableError extends Schema.TaggedError<VideoUnreadableError>("corte/Assets/VideoUnreadableError")(
   "VideoUnreadableError",
   { asset: Schema.String, path: Schema.String, cause: Schema.Defect() },
@@ -121,6 +180,11 @@ export class VideoUnreadableError extends Schema.TaggedError<VideoUnreadableErro
   }
 }
 
+/**
+ * FFmpeg failed, with `exitCode`, decoding a declared video into frames.
+ *
+ * @category errors
+ */
 export class VideoDecodeError extends Schema.TaggedError<VideoDecodeError>("corte/Assets/VideoDecodeError")(
   "VideoDecodeError",
   { asset: Schema.String, path: Schema.String, exitCode: Schema.Int },
@@ -130,6 +194,11 @@ export class VideoDecodeError extends Schema.TaggedError<VideoDecodeError>("cort
   }
 }
 
+/**
+ * A declared video decoded to no frames.
+ *
+ * @category errors
+ */
 export class NoFramesError extends Schema.TaggedError<NoFramesError>("corte/Assets/NoFramesError")("NoFramesError", {
   asset: Schema.String,
   path: Schema.String,
@@ -141,7 +210,11 @@ export class NoFramesError extends Schema.TaggedError<NoFramesError>("corte/Asse
 
 const article = (kind: AssetKind) => (kind === "image" ? "an image" : `a ${kind}`)
 
-/** A declared font, image, video or source of pixels that can't be loaded or drawn. */
+/**
+ * A declared font, image, video or source of pixels that can't be loaded or drawn.
+ *
+ * @category errors
+ */
 export class AssetError extends Schema.TaggedError<AssetError>("corte/Assets/AssetError")("AssetError", {
   reason: Schema.Union([
     NoFontsError,
@@ -173,7 +246,9 @@ type Source = string | URL
  * Everything a composition draws besides its shapes, read once before rendering:
  *
  * ```ts
- * assets: {
+ * import type { Assets } from "corte"
+ *
+ * const assets: Assets.Options = {
  *   fonts: {
  *     Inter: new URL("./Inter-SemiBold.otf", import.meta.url),
  *     Mono: new URL("./JetBrainsMono-Medium.ttf", import.meta.url),
@@ -183,6 +258,8 @@ type Source = string | URL
  *   videos: { crowd: new URL("./crowd.mp4", import.meta.url) },
  * }
  * ```
+ *
+ * @category models
  */
 export interface Options<R = never, E = never> {
   /**
@@ -203,7 +280,11 @@ export interface Options<R = never, E = never> {
   readonly sources?: ReadonlyArray<Pixels.Source<never, R, E>>
 }
 
-/** A declared font file and the face renderers know it by. */
+/**
+ * A declared font file and the face renderers know it by.
+ *
+ * @category models
+ */
 export interface FontFile {
   readonly key: string
   readonly face: Metrics.Face
@@ -211,15 +292,30 @@ export interface FontFile {
   readonly bytes: Uint8Array
 }
 
+/**
+ * The formats a declared image may have, by MIME type.
+ *
+ * @category models
+ */
 export type ImageType = "image/png" | "image/jpeg" | "image/webp" | "image/gif"
 
+/**
+ * A declared image, read: its id, its format and its bytes.
+ *
+ * @category models
+ */
 export interface Image {
   readonly id: AssetId
   readonly type: ImageType
   readonly bytes: Uint8Array
 }
 
-/** A declared video, decoded into JPEG frames at the composition's frame rate the first time a frame is drawn. */
+/**
+ * A declared video, decoded into JPEG frames at the composition's frame rate the first time a frame
+ * is drawn.
+ *
+ * @category models
+ */
 export interface Clip {
   readonly id: AssetId
   readonly seconds: number
@@ -228,6 +324,12 @@ export interface Clip {
   readonly frameAt: (time: number) => Effect.Effect<{ readonly index: number; readonly bytes: Uint8Array }, AssetError>
 }
 
+/**
+ * A composition's assets, loaded: the fonts' metrics and files, the images, the videos and the
+ * sources of pixels, ready. `Assets.load` reads them, and the `Assets` service holds them.
+ *
+ * @category models
+ */
 export interface Loaded {
   /** The metrics of every declared font, by key: what a sequence hands its shots as `at.fonts`. */
   readonly fonts: Metrics.Fonts
@@ -239,7 +341,12 @@ export interface Loaded {
   readonly sources: ReadonlyMap<string, Pixels.Drawer>
 }
 
-/** A composition's loaded assets. `Composition.prepare` loads them once and provides them to its `prepare`. */
+/**
+ * A composition's loaded assets. `Composition.prepare` loads them once and provides them to its
+ * `prepare`.
+ *
+ * @category services
+ */
 export class Assets extends Context.Service<Assets, Loaded>()("corte/Assets") {}
 
 const decodeAssetId = Schema.decodeUnknownEffect(AssetId)
@@ -266,6 +373,8 @@ const pathOf = (source: Source) =>
 /**
  * Reads the declared fonts: their files, in fallback order (the default first), their faces, and
  * their metrics. Two keys can't hold the same face: renderers couldn't tell them apart.
+ *
+ * @category loading
  */
 export const fonts = Effect.fn("Assets.fonts")(function* ({
   fonts: declared,
@@ -370,13 +479,22 @@ const clip = Effect.fnUntraced(function* (id: AssetId, file: string, { fps, widt
   return loaded
 })
 
-/** The frame rate a composition draws its videos at, and its width, which they are decoded no wider than. */
+/**
+ * The frame rate a composition draws its videos at, and its width, which they are decoded no wider
+ * than.
+ *
+ * @category models
+ */
 export interface VideoFormat {
   readonly fps: number
   readonly width: number
 }
 
-/** Reads the fonts and images and probes the videos, for a composition drawn at `format`. */
+/**
+ * Reads the fonts and images and probes the videos, for a composition drawn at `format`.
+ *
+ * @category loading
+ */
 export const load = Effect.fn("Assets.load")(function* <R = never, E = never>(
   options: Options<R, E>,
   format: VideoFormat,
@@ -421,10 +539,24 @@ export const load = Effect.fn("Assets.load")(function* <R = never, E = never>(
   return loaded
 })
 
-/** Loads assets as the `Assets` service, for the life of the layer. */
+/**
+ * Loads assets as the `Assets` service, for the life of the layer.
+ *
+ * @category layers
+ */
 export const layer = <R = never, E = never>(options: Options<R, E>, format: VideoFormat) =>
   Layer.effect(Assets, load(options, format))
 
-/** Why assets don't load. A source's own `prepare` may fail with its errors besides. */
+/**
+ * Why assets don't load. A source's own `prepare` may fail with its errors besides.
+ *
+ * @category errors
+ */
 export type LoadError = AssetError | Pixels.SourceError
+/**
+ * What loading assets needs: the file system and paths, processes for FFmpeg, and a scope that what
+ * it loads lasts for.
+ *
+ * @category loading
+ */
 export type LoadRequirements = FileSystem.FileSystem | Path.Path | ChildProcessSpawner.ChildProcessSpawner | Scope.Scope

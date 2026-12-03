@@ -7,6 +7,8 @@ export type Tool = typeof Tool.Type
 /**
  * FFmpeg couldn't run: most often, it isn't installed. Videos, textures and the export all use it,
  * so `AssetError`, `SpaceError` and `EncoderError` share this reason.
+ *
+ * @category errors
  */
 export class FfmpegUnavailableError extends Schema.TaggedError<FfmpegUnavailableError>("corte/FfmpegUnavailableError")(
   "FfmpegUnavailableError",

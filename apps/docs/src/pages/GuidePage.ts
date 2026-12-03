@@ -1,7 +1,7 @@
 import { Head } from "@effect/ui"
 import { Html, Markdown } from "@effect/ui/html"
 import { Schema } from "effect"
-import { Code } from "../code.ts"
+import { CodeBlock } from "../code.ts"
 import { findGuide, guides } from "../guides.ts"
 import { GuideIslands } from "../markdown.ts"
 import { SiteRoute } from "../routes.ts"
@@ -49,10 +49,7 @@ export const GuidePage = Html.component({
               h.h1.children(guide.title),
               h.p.class("summary").children(guide.summary),
               Markdown.view(h, Markdown.decodeDocument(guide.document), {
-                views: {
-                  CodeBlock: (h, { language, value }) =>
-                    Code(h, value, language._tag === "Some" ? language.value : "text"),
-                },
+                views: { CodeBlock },
                 islands: Markdown.islandsFor(GuideIslands, {
                   Callout: (h, { tone }, content) => h.aside.class(`callout ${tone}`).children(content),
                 }),

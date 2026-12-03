@@ -4,9 +4,19 @@ import { mono16 } from "./internal/wav.ts"
 // Sound effects synthesized in TypeScript: no files to find or license, and every render sounds
 // the same. Each is a clip, placed by frame like any other.
 
-/** What every sound effect is: a clip for a composition's audio, its WAV made in TypeScript. */
+/**
+ * What every sound effect is: a clip for a composition's audio, its WAV made in TypeScript.
+ *
+ * @category models
+ */
 export type Clip = typeof Audio.Clip.Encoded
 
+/**
+ * When and how loud a sound effect plays: at `startFrame`, or `at` or `after` a cue, `offset` or
+ * `gap` frames from it, at `gain`.
+ *
+ * @category models
+ */
 export interface Options {
   readonly startFrame?: number
   readonly gain?: number
@@ -49,11 +59,19 @@ const clip = (bytes: Uint8Array, options: Options): Clip => ({
     : { after: { cue: options.after, ...(options.gap === undefined ? {} : { gap: options.gap }) } }),
 })
 
-/** Any sound, from its value at each age in seconds: the clip of a sound effect of your own. */
+/**
+ * Any sound, from its value at each age in seconds: the clip of a sound effect of your own.
+ *
+ * @category effects
+ */
 export const custom = (seconds: number, play: Play, options: Options & { readonly seed?: number } = {}): Clip =>
   clip(synthesize(seconds, play, options.seed), options)
 
-/** Air rushing past, for things that fly in: a swell of noise, `seconds` long. */
+/**
+ * Air rushing past, for things that fly in: a swell of noise, `seconds` long.
+ *
+ * @category effects
+ */
 export const whoosh = (options: Options & { readonly seconds?: number } = {}): Clip => {
   const seconds = options.seconds ?? 0.45
   return clip(
@@ -65,7 +83,11 @@ export const whoosh = (options: Options & { readonly seconds?: number } = {}): C
   )
 }
 
-/** A heavy hit, for things that land: a low thump with a crack on top. */
+/**
+ * A heavy hit, for things that land: a low thump with a crack on top.
+ *
+ * @category effects
+ */
 export const impact = (options: Options = {}): Clip =>
   clip(
     synthesize(
@@ -77,7 +99,11 @@ export const impact = (options: Options = {}): Clip =>
     options,
   )
 
-/** A short dry click: a key, a switch, a labeler. */
+/**
+ * A short dry click: a key, a switch, a labeler.
+ *
+ * @category effects
+ */
 export const click = (options: Options = {}): Clip =>
   clip(
     synthesize(
@@ -88,7 +114,11 @@ export const click = (options: Options = {}): Clip =>
     options,
   )
 
-/** A clapperboard closing. */
+/**
+ * A clapperboard closing.
+ *
+ * @category effects
+ */
 export const clack = (options: Options = {}): Clip =>
   clip(
     synthesize(
@@ -102,7 +132,11 @@ export const clack = (options: Options = {}): Clip =>
     options,
   )
 
-/** A pair of scissors closing. */
+/**
+ * A pair of scissors closing.
+ *
+ * @category effects
+ */
 export const snip = (options: Options = {}): Clip =>
   clip(
     synthesize(
@@ -113,7 +147,11 @@ export const snip = (options: Options = {}): Clip =>
     options,
   )
 
-/** A blade drawn: a burst of air, then steel ringing. */
+/**
+ * A blade drawn: a burst of air, then steel ringing.
+ *
+ * @category effects
+ */
 export const shing = (options: Options = {}): Clip =>
   clip(
     synthesize(
@@ -126,7 +164,11 @@ export const shing = (options: Options = {}): Clip =>
     options,
   )
 
-/** An electric zap. */
+/**
+ * An electric zap.
+ *
+ * @category effects
+ */
 export const zap = (options: Options = {}): Clip =>
   clip(
     synthesize(
@@ -136,7 +178,11 @@ export const zap = (options: Options = {}): Clip =>
     options,
   )
 
-/** The mains hum winding down as the lights go out. */
+/**
+ * The mains hum winding down as the lights go out.
+ *
+ * @category effects
+ */
 export const powerDown = (options: Options = {}): Clip =>
   clip(
     synthesize(
@@ -148,7 +194,11 @@ export const powerDown = (options: Options = {}): Clip =>
     options,
   )
 
-/** A cleaver into a board. */
+/**
+ * A cleaver into a board.
+ *
+ * @category effects
+ */
 export const chop = (options: Options = {}): Clip =>
   clip(
     synthesize(
@@ -162,7 +212,11 @@ export const chop = (options: Options = {}): Clip =>
     options,
   )
 
-/** A cash register: the drawer's clunk, and its bell, twice. */
+/**
+ * A cash register: the drawer's clunk, and its bell, twice.
+ *
+ * @category effects
+ */
 export const kaching = (options: Options = {}): Clip =>
   clip(
     synthesize(1, (age, noise) => {
@@ -175,7 +229,12 @@ export const kaching = (options: Options = {}): Clip =>
     options,
   )
 
-/** A bright chord, struck note by note: a reveal, a win. `notes` are MIDI numbers, C major by default. */
+/**
+ * A bright chord, struck note by note: a reveal, a win. `notes` are MIDI numbers, C major by
+ * default.
+ *
+ * @category effects
+ */
 export const chime = (options: Options & { readonly notes?: ReadonlyArray<number> } = {}): Clip => {
   const notes = options.notes ?? [60, 64, 67, 72, 76]
   return clip(
@@ -193,7 +252,11 @@ export const chime = (options: Options & { readonly notes?: ReadonlyArray<number
   )
 }
 
-/** A tone gliding from one pitch to another, like a slide whistle: `from` and `to` in hertz. */
+/**
+ * A tone gliding from one pitch to another, like a slide whistle: `from` and `to` in hertz.
+ *
+ * @category effects
+ */
 export const sweep = (
   options: Options & { readonly from?: number; readonly to?: number; readonly seconds?: number } = {},
 ): Clip => {
@@ -210,7 +273,11 @@ export const sweep = (
   )
 }
 
-/** Noise and pitch rising to a peak at its end, `seconds` long: what builds to a hit. */
+/**
+ * Noise and pitch rising to a peak at its end, `seconds` long: what builds to a hit.
+ *
+ * @category effects
+ */
 export const riser = (options: Options & { readonly seconds?: number } = {}): Clip => {
   const seconds = options.seconds ?? 1.5
   return clip(
@@ -222,7 +289,11 @@ export const riser = (options: Options & { readonly seconds?: number } = {}): Cl
   )
 }
 
-/** A bubbly pop. */
+/**
+ * A bubbly pop.
+ *
+ * @category effects
+ */
 export const pop = (options: Options = {}): Clip =>
   clip(
     synthesize(0.15, (age) => sine(900 * age - 2000 * age * age) * 0.6 * Math.exp(-30 * age) * attack(age, 4000)),

@@ -6,7 +6,11 @@ import { FfmpegUnavailableError } from "./ffmpeg.ts"
 
 // Why a mesh or a texture can't be read: each reason says what was wrong with the file.
 
-/** An OBJ file's text is wrong. */
+/**
+ * An OBJ file's text is wrong.
+ *
+ * @category errors
+ */
 export class InvalidObjError extends Schema.TaggedError<InvalidObjError>("corte/Space/InvalidObjError")(
   "InvalidObjError",
   { issue: Schema.String },
@@ -16,7 +20,11 @@ export class InvalidObjError extends Schema.TaggedError<InvalidObjError>("corte/
   }
 }
 
-/** A glTF or GLB file's JSON, buffers or numbers are wrong. */
+/**
+ * A glTF or GLB file's JSON, buffers or numbers are wrong.
+ *
+ * @category errors
+ */
 export class InvalidGltfError extends Schema.TaggedError<InvalidGltfError>("corte/Space/InvalidGltfError")(
   "InvalidGltfError",
   { issue: Schema.String },
@@ -26,7 +34,11 @@ export class InvalidGltfError extends Schema.TaggedError<InvalidGltfError>("cort
   }
 }
 
-/** A file couldn't be read: a mesh, the buffer a glTF names, or a font for text. */
+/**
+ * A file couldn't be read: a mesh, the buffer a glTF names, or a font for text.
+ *
+ * @category errors
+ */
 export class MeshUnreadableError extends Schema.TaggedError<MeshUnreadableError>("corte/Space/MeshUnreadableError")(
   "MeshUnreadableError",
   { path: Schema.String, cause: Schema.Defect() },
@@ -36,6 +48,11 @@ export class MeshUnreadableError extends Schema.TaggedError<MeshUnreadableError>
   }
 }
 
+/**
+ * A mesh file's extension isn't `.obj`, `.gltf` or `.glb`.
+ *
+ * @category errors
+ */
 export class UnknownMeshFormatError extends Schema.TaggedError<UnknownMeshFormatError>(
   "corte/Space/UnknownMeshFormatError",
 )("UnknownMeshFormatError", { path: Schema.String }) {
@@ -44,7 +61,11 @@ export class UnknownMeshFormatError extends Schema.TaggedError<UnknownMeshFormat
   }
 }
 
-/** ffprobe couldn't tell a texture's size. */
+/**
+ * ffprobe couldn't tell a texture's size.
+ *
+ * @category errors
+ */
 export class TextureUnreadableError extends Schema.TaggedError<TextureUnreadableError>(
   "corte/Space/TextureUnreadableError",
 )("TextureUnreadableError", { path: Schema.String, cause: Schema.Defect() }) {
@@ -53,6 +74,11 @@ export class TextureUnreadableError extends Schema.TaggedError<TextureUnreadable
   }
 }
 
+/**
+ * FFmpeg failed, with `exitCode`, decoding a texture's image.
+ *
+ * @category errors
+ */
 export class TextureDecodeError extends Schema.TaggedError<TextureDecodeError>("corte/Space/TextureDecodeError")(
   "TextureDecodeError",
   { path: Schema.String, exitCode: Schema.Int },
@@ -62,6 +88,11 @@ export class TextureDecodeError extends Schema.TaggedError<TextureDecodeError>("
   }
 }
 
+/**
+ * A texture's image decoded to a different number of bytes than its size needs.
+ *
+ * @category errors
+ */
 export class TextureSizeError extends Schema.TaggedError<TextureSizeError>("corte/Space/TextureSizeError")(
   "TextureSizeError",
   { path: Schema.String, bytes: Schema.Int, expected: Schema.Int },
@@ -71,7 +102,11 @@ export class TextureSizeError extends Schema.TaggedError<TextureSizeError>("cort
   }
 }
 
-/** A mesh or a texture file couldn't be read: its format, its data or its numbers are wrong. */
+/**
+ * A mesh or a texture file couldn't be read: its format, its data or its numbers are wrong.
+ *
+ * @category errors
+ */
 export class SpaceError extends Schema.TaggedError<SpaceError>("corte/Space/SpaceError")("SpaceError", {
   reason: Schema.Union([
     InvalidObjError,

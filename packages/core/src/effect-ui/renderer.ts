@@ -31,7 +31,11 @@ import { type Fonts, FontsProvider, Moment, type Provided, TimeAt, type Timed } 
 
 // Why a component tree didn't become a scene frame.
 
-/** A component's `init`, `update` or `view` threw or failed. `cause` is what it threw. */
+/**
+ * A component's `init`, `update` or `view` threw or failed. `cause` is what it threw.
+ *
+ * @category errors
+ */
 export class ComponentFailedError extends Schema.TaggedError<ComponentFailedError>(
   "corte/VideoUI/ComponentFailedError",
 )("ComponentFailedError", {
@@ -47,7 +51,12 @@ export class ComponentFailedError extends Schema.TaggedError<ComponentFailedErro
   }
 }
 
-/** Instances that waited on something a frame can't wait for, such as a Layer or a Model that can't be encoded. */
+/**
+ * Instances that waited on something a frame can't wait for, such as a Layer or a Model that can't
+ * be encoded.
+ *
+ * @category errors
+ */
 export class ComponentDeferredError extends Schema.TaggedError<ComponentDeferredError>(
   "corte/VideoUI/ComponentDeferredError",
 )("ComponentDeferredError", { paths: Schema.Array(Schema.String) }) {
@@ -59,6 +68,8 @@ export class ComponentDeferredError extends Schema.TaggedError<ComponentDeferred
 /**
  * A component issued a Command. Frames are pure functions of their props: a Command would run
  * in a live preview and not in the export, so neither accepts one.
+ *
+ * @category errors
  */
 export class CommandIssuedError extends Schema.TaggedError<CommandIssuedError>("corte/VideoUI/CommandIssuedError")(
   "CommandIssuedError",
@@ -69,7 +80,11 @@ export class CommandIssuedError extends Schema.TaggedError<CommandIssuedError>("
   }
 }
 
-/** The view drew something the scene IR has no element for, or put it in the wrong place. */
+/**
+ * The view drew something the scene IR has no element for, or put it in the wrong place.
+ *
+ * @category errors
+ */
 export class InvalidTreeError extends Schema.TaggedError<InvalidTreeError>("corte/VideoUI/InvalidTreeError")(
   "InvalidTreeError",
   { problem: Schema.String },
@@ -79,7 +94,11 @@ export class InvalidTreeError extends Schema.TaggedError<InvalidTreeError>("cort
   }
 }
 
-/** The live preview closed, or a capture didn't commit a frame. */
+/**
+ * The live preview closed, or a capture didn't commit a frame.
+ *
+ * @category errors
+ */
 export class PreviewUnavailableError extends Schema.TaggedError<PreviewUnavailableError>(
   "corte/VideoUI/PreviewUnavailableError",
 )("PreviewUnavailableError", { component: Schema.String, closed: Schema.Boolean }) {
@@ -88,6 +107,12 @@ export class PreviewUnavailableError extends Schema.TaggedError<PreviewUnavailab
   }
 }
 
+/**
+ * A component couldn't be drawn to the scene IR: it failed, waited on something, issued a Command,
+ * or drew something the scene has no element for. `reason` says which.
+ *
+ * @category errors
+ */
 export class SceneTreeError extends Schema.TaggedError<SceneTreeError>("corte/VideoUI/SceneTreeError")(
   "SceneTreeError",
   {
@@ -319,7 +344,11 @@ const render = Effect.fnUntraced(function* <Name extends string, Props, Model, M
   return { scene, model: result.model }
 })
 
-/** A component VideoUI draws: one that reads the moment and the fonts, one of them, or neither. */
+/**
+ * A component VideoUI draws: one that reads the moment and the fonts, one of them, or neither.
+ *
+ * @category rendering
+ */
 export type Drawable<Name extends string, Props, Model, Msg, Events> = Component.Component<
   Name,
   Props,
@@ -378,6 +407,8 @@ const provided = <Name extends string, Props, Model, Msg, Events, R>(
 /**
  * Renders a component tree once, server-side, into a scene frame. A component that reads the moment,
  * or the fonts, renders at the moment, and with the fonts, it's given.
+ *
+ * @category rendering
  */
 export function prerender<Name extends string, Props, Model, Msg, Events, R>(
   component: Rooted<Name, Props, Model, Msg, Events, R>,
@@ -428,6 +459,8 @@ const cueSheet = Effect.serviceOption(CueSheet).pipe(
  * frame of the whole video: `propsAt` gives its props. For a composition's `prepare`, which has the
  * fonts. With `cues: true` the moment has the composition's cues, and every frame waits for the audio
  * they come from; without, it has none, and no frame waits.
+ *
+ * @category rendering
  */
 export const frames = Effect.fnUntraced(function* <Name extends string, Props, Model, Msg, Events>(
   component: Drawable<Name, Props, Model, Msg, Events>,
@@ -475,12 +508,28 @@ type CompositionOptions<R, S> = {
  * data: then, as a sequence that uses cues, it waits for its voices before it draws.
  *
  * ```ts
- * export default VideoUI.composition({
- *   video: { width: 1920, height: 1080, fps: 30, durationInFrames: 150 },
- *   assets: { fonts: { Inter } },
- *   component: Title,
+ * import { Animation, Composition, Video, VideoUI } from "corte"
+ *
+ * const Title = Video.view({
+ *   name: "Title",
+ *   reads: { time: Video.Time },
+ *   view: (h) =>
+ *     h.label
+ *       .geometry({ x: 960, y: 540 })
+ *       .style({ fontSize: 96, fill: "#FFFFFF", anchor: "middle", opacity: Animation.progress(h.reads.time.frame, 0, 30) })
+ *       .children("corte"),
  * })
+ *
+ * export default Composition.entry(
+ *   VideoUI.composition({
+ *     video: { width: 1920, height: 1080, fps: 30, durationInFrames: 150 },
+ *     assets: { fonts: { Inter: new URL("./Inter-SemiBold.otf", import.meta.url) } },
+ *     component: Title,
+ *   }),
+ * )
  * ```
+ *
+ * @category rendering
  */
 export function composition<const Name extends string, Model, Msg, Events, R = never, S = never>(
   options: CompositionOptions<R, S> & { readonly component: Drawable<Name, Record<never, never>, Model, Msg, Events> },
@@ -516,6 +565,8 @@ export function composition<const Name extends string, Props, Model, Msg, Events
  * frames, its length and its cues) and the composition's fonts. A component that only reads needs
  * no props, `render: VideoUI.shot(Title)`; one that takes them gets them from `props`, which also
  * has the frame and where it is in the sequence: `render: VideoUI.shot(Title, () => ({ text: "corte" }))`.
+ *
+ * @category rendering
  */
 export function shot<const Name extends string, Model, Msg, Events>(
   component: Drawable<Name, Record<never, never>, Model, Msg, Events>,
@@ -552,6 +603,8 @@ export function shot<const Name extends string, Props, Model, Msg, Events>(
  * Burned-in captions drawn by a component, under the film's moment and fonts:
  * `captions: { draw: VideoUI.overlay(Caption, (caption) => ({ caption })) }`.
  * Draw only the caption; the rest of the frame stays transparent over the picture.
+ *
+ * @category rendering
  */
 export const overlay = <Name extends string, Props, Model, Msg, Events>(
   component: Drawable<Name, Props, Model, Msg, Events>,
@@ -644,7 +697,11 @@ const mountTree = Effect.fnUntraced(function* <Name extends string, Props, Model
   }
 })
 
-/** A component mounted at a moment: each capture moves it to another moment, new props, or both. */
+/**
+ * A component mounted at a moment: each capture moves it to another moment, new props, or both.
+ *
+ * @category preview
+ */
 export interface Timeline<Props> {
   /**
    * Commits a new moment, new props, or both, and returns the frame they draw. Only the components
@@ -662,6 +719,8 @@ export interface Timeline<Props> {
  * A component that reads the moment, or the fonts, is mounted at the moment, and with the fonts,
  * it's given; each capture can move it to another moment. It's mounted below them, so it takes no
  * messages: a component with a Model takes the frame as a prop instead, and is mounted as it is.
+ *
+ * @category preview
  */
 export function mount<Name extends string, Props, Model, Msg, Events, R>(
   component: Rooted<Name, Props, Model, Msg, Events, R>,

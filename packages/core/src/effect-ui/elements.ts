@@ -7,6 +7,11 @@ import type * as Scene from "../scene.ts"
 // property per method. What draws takes its geometry and its style apart, as SVG splits geometry
 // properties from presentation ones: `h.rect.geometry(box).style({ fill })`.
 
+/**
+ * The vocabulary's name, as Effect UI knows it: `video`.
+ *
+ * @category views
+ */
 export const name = "video"
 
 /** Where text may go: inside a label or a span, and nowhere else. */
@@ -15,6 +20,8 @@ const textParents = ["text", "tspan"]
 /**
  * What a group, a stack, a layer, a mask, a pixels element or a texture holds: anything that draws,
  * and child components. Text goes inside a label, so a bare string doesn't compile here.
+ *
+ * @category views
  */
 export type Drawn<Msg, R = never> =
   | View.Element<Msg, R>
@@ -24,7 +31,12 @@ export type Drawn<Msg, R = never> =
   // oxlint-disable-next-line typescript/no-explicit-any
   | View.ElementBuilder<Msg, R, any, any>
 
-/** A child of what holds only drawings: one, a hole (`false`, `null`, `undefined`), or an array of them. */
+/**
+ * A child of what holds only drawings: one, a hole (`false`, `null`, `undefined`), or an array of
+ * them.
+ *
+ * @category views
+ */
 export type DrawnInput<Msg, R = never> =
   | Drawn<Msg, R>
   | false
@@ -364,6 +376,11 @@ interface Tags<Msg> {
   readonly texture: Needs<Texture<Msg>, "name" | "geometry">
 }
 
+/**
+ * The vocabulary's elements, for Effect UI: what `h` builds in a video view.
+ *
+ * @category views
+ */
 export interface Elements extends View.Elements {
   readonly Tags: Tags<this["Msg"]>
   readonly Host: never
@@ -389,12 +406,18 @@ const vocabulary: View.Vocabulary<Elements> = {
   textParents,
 }
 
-/** Defines a video component with a Model and messages, such as one that replays recorded edits. */
+/**
+ * Defines a video component with a Model and messages, such as one that replays recorded edits.
+ *
+ * @category views
+ */
 export const component = Component.withElements(vocabulary)
 
 /**
  * The view helper `h`, for helpers that build parts of a view outside it:
  * `const Card = (h: Video.H, title: string) => h.group(…)`, named in CapitalCase and returning
  * the builder, as Effect UI's view functions do.
+ *
+ * @category views
  */
 export type H<Msg = never> = View.WithTags<Msg, unknown, Elements>
