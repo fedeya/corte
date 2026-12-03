@@ -2,7 +2,7 @@ import { BunServices } from "@effect/platform-bun"
 import { expect, it } from "@effect/vitest"
 import { join } from "node:path"
 import { ConfigProvider, Effect, FileSystem, Layer } from "effect"
-import { stereoPcm16 } from "../examples/launch/wav.ts"
+import { stereoPcm16 } from "./fixtures/wav.ts"
 import { inter } from "../examples/hello-video/settings.ts"
 import { Audio, Captions, Composition, Scene, Speech } from "corte"
 
