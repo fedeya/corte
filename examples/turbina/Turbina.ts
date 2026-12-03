@@ -1,16 +1,16 @@
-import { Composition, Film, Moment, Sound, Video, VideoUI } from "corte"
-import { Effect } from "effect"
+import { Composition, Film, Moment, Sound, Tempo, VideoUI } from "corte"
+import { Duration, Effect } from "effect"
 import { Cubo, Pampas, Spot, SpotMesh } from "./act1.ts"
 import { Bajon, Fin } from "./act3.ts"
-import { FractalShot } from "./fractal.ts"
-import { Turbina } from "./peak.ts"
-import { avanceFrom, fps, frames, height, type ShotName, shots, width } from "./score.ts"
-import { Fractal, Viaje } from "./shaders.ts"
-import { Tele } from "./tele.ts"
-import { Bit, Efecto, Manada, Muuu } from "./trip.ts"
-import { cast, script } from "./voices.ts"
 import { Caption } from "./captions.ts"
-import { soundtrack } from "./music.ts"
+import { Fractal } from "./fractal.ts"
+import { Avance, Turbina } from "./peak.ts"
+import { score } from "./score.ts"
+import * as Script from "./script.ts"
+import { Fractal as Mandelbrot, Viaje } from "./shaders.ts"
+import { Tele } from "./tele.ts"
+import { bpm, fps, height, lengthOf, type ShotName, width } from "./timeline.ts"
+import { Bit, Efecto, Manada, Muuu } from "./trip.ts"
 import { Pampa } from "./world.ts"
 
 // TURBINA. A nature documentary about Spot, the most famous cow in computer graphics, who lives
@@ -33,51 +33,46 @@ export const assets = {
   },
   defaultFont: "Inter",
   images: { spot: new URL("./assets/spot/spot_texture.png", import.meta.url) },
-  sources: [Pampa, Viaje, Fractal],
+  sources: [Pampa, Viaje, Mandelbrot],
 }
 
-/** A shot drawn by a function of its own frame, which it reads from the film's time. */
-const drawn = <const Name extends string>(name: Name, draw: (h: Video.H, frame: number) => Video.Content) =>
-  Video.view({ name, reads: { time: Video.Time }, view: (h) => draw(h, h.reads.time.frame) })
-
-const Avance = drawn("Avance", (h, frame) => Turbina(h, avanceFrom + frame))
-const Efectos = drawn("Efecto", Efecto)
-const Bits = drawn("Bit", Bit)
-const Manadas = drawn("Manada", Manada)
-const Muuus = drawn("Muuu", Muuu)
-const Teles = drawn("Tele", Tele)
-const Fractales = drawn("Fractal", FractalShot)
-const Turbinas = drawn("Turbina", Turbina)
-const Bajones = drawn("Bajon", Bajon)
-const Fines = drawn("Fin", Fin)
-
-/** A shot's program: what's said in it, on its own frames, for as many frames as it lasts. */
-const program = (name: ShotName) =>
+/**
+ * A shot's program: its script from the shot's first frame, held for as long as the timeline says.
+ * What the script returns, where its lines were said and its sounds heard, is what the shot's view
+ * is drawn with.
+ */
+const hold = <A, E, R>(name: ShotName, script: Effect.Effect<A, E, R>) =>
   Effect.gen(function* () {
     const start = yield* Film.now
-    yield* script[name](start)
-    yield* Film.until(Moment.add(start, frames(shots[name].to - shots[name].from)))
+    const marks = yield* script
+    yield* Film.until(Moment.add(start, Duration.seconds(lengthOf(name))))
+    return marks
   })
 
 const timeline = () =>
   Effect.gen(function* () {
-    const { music, effects } = soundtrack()
-    yield* Sound.play(music, { gain: 0.4 })
-    yield* Sound.play(effects, { gain: 0.6 })
+    // Under every shot, ducking under the voices.
+    yield* Sound.play(score(), { gain: 0.4 })
     const mesh = yield* SpotMesh
-    yield* Film.shot(Avance, program("avance"))
-    yield* Film.shot(Pampas, program("pampa"))
-    yield* Film.shot(Spot, Effect.as(program("spot"), { mesh }))
-    yield* Film.shot(Cubo, program("cubo"))
-    yield* Film.shot(Efectos, program("efecto"))
-    yield* Film.shot(Bits, program("bit"))
-    yield* Film.shot(Manadas, program("manada"))
-    yield* Film.shot(Muuus, program("muuu"))
-    yield* Film.shot(Teles, program("tele"))
-    yield* Film.shot(Fractales, program("fractal"))
-    yield* Film.shot(Turbinas, program("turbina"))
-    yield* Film.shot(Bajones, program("bajon"))
-    yield* Film.shot(Fines, program("fin"))
+    yield* Film.shot(Avance, hold("Avance", Effect.void))
+    yield* Film.shot(Pampas, hold("Pampas", Script.pampas))
+    yield* Film.shot(
+      Spot,
+      hold(
+        "Spot",
+        Effect.map(Script.spot, (said) => ({ ...said, mesh })),
+      ),
+    )
+    yield* Film.shot(Cubo, hold("Cubo", Script.cubo))
+    yield* Film.shot(Efecto, hold("Efecto", Script.efecto))
+    yield* Film.shot(Bit, hold("Bit", Script.bit))
+    yield* Film.shot(Manada, hold("Manada", Script.manada))
+    yield* Film.shot(Muuu, hold("Muuu", Effect.void))
+    yield* Film.shot(Tele, hold("Tele", Script.tele))
+    yield* Film.shot(Fractal, hold("Fractal", Script.fractal))
+    yield* Film.shot(Turbina, hold("Turbina", Script.turbina))
+    yield* Film.shot(Bajon, hold("Bajon", Script.bajon))
+    yield* Film.shot(Fin, hold("Fin", Script.fin))
   })
 
 export default Film.composition({
@@ -85,4 +80,4 @@ export default Film.composition({
   assets,
   timeline,
   captions: { linger: "333 millis", draw: VideoUI.overlay(Caption, (caption) => ({ caption })) },
-}).pipe(Composition.provide([...cast, SpotMesh.layer]), Composition.entry)
+}).pipe(Composition.provide([Tempo.layer({ bpm }), ...Script.cast, SpotMesh.layer]), Composition.entry)
