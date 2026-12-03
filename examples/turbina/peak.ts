@@ -2,7 +2,7 @@ import { Animation, Cut, Moment, Space, Video } from "corte"
 import { Option, Schema } from "effect"
 import { mill } from "./act1.ts"
 import { Fractal } from "./fractal.ts"
-import { beatNow, filmTime, frameBox, into, PampaView, pulse, since, TripView, Vignette } from "./look.ts"
+import { beatNow, filmTime, frameBox, into, PampaView, pulse, TripView, Vignette } from "./look.ts"
 import { Skin } from "./skin.ts"
 import { Tele } from "./tele.ts"
 import { avance } from "./timeline.ts"
@@ -158,7 +158,7 @@ const Peak = (h: Video.H, now: Video.Now, cut: Cut.Shape, drop: Moment.Moment) =
   const beat = beatNow(cut, now)
   const beats = beat.index + beat.phase
   const kick = pulse(cut, now, 5)
-  const dropped = since(now, drop)
+  const dropped = Video.since(now, drop)
   const swallowed = (beats - swallow) * beat.frames
   const camera = cameraAt(frame, swallowed, pulse(cut, now, 4))
   const world = Space.shutter({ samples: 5, open: 0.7 }, (offset) =>
@@ -220,7 +220,7 @@ export const Turbina = Video.view({
     if (beats >= 40) return h.rect.geometry(frameBox).style({ fill: "#FFFFFF" })
     const white = Animation.progress(beats, 38.5, 1.5, "easeIn")
     const flash = beats >= montage.from && beats < montage.to && beat.index % 2 === 1
-    const dropped = since(now, drop)
+    const dropped = Video.since(now, drop)
     return h.group(
       flash ? Flashback(h, now, cut, beat.index, beat.phase * beat.frames) : Peak(h, now, cut, drop),
       Vignette(h, 0.5),

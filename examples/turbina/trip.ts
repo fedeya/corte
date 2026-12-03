@@ -12,7 +12,6 @@ import {
   mix,
   PampaView,
   pulse,
-  since,
   TripView,
   Vignette,
 } from "./look.ts"
@@ -86,7 +85,7 @@ export const Efecto = Video.view({
     const { cut } = h.reads
     const { frame } = now
     const time = filmTime(now)
-    const on = since(now, props.beat) >= 0
+    const on = Video.since(now, props.beat) >= 0
     const beat = on ? beatAt(cut, now) : Option.none()
     const level = Animation.progress(frame, 25, 370, "easeIn")
     const kick = on ? pulse(cut, now, 6) : 0
@@ -145,7 +144,7 @@ export const Efecto = Video.view({
                 Skin(h, {
                   frame,
                   missing: clamp01(level * 1.8),
-                  rainbow: clamp01(since(now, props.beat) / 150) * 0.8,
+                  rainbow: clamp01(Video.since(now, props.beat) / 150) * 0.8,
                   hue: time * 90,
                   crawl: level,
                   eyes,
