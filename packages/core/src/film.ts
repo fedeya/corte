@@ -543,8 +543,9 @@ export const layout = Effect.fnUntraced(function* <E, R>(timeline: Effect.Effect
   const outcome = FilmTime.run(
     (inFilmTime) =>
       timeline.pipe(
-        // The film's own Scope: what the timeline starts outside every shot stops when the film ends.
-        Effect.ensuring(Scope.close(scope, Exit.void)),
+        // The film's own Scope: what the timeline starts outside every shot stops when the film ends,
+        // and its finalizers see how it ended, as a shot's do.
+        Effect.onExit((exit) => Scope.close(scope, exit)),
         Effect.provideService(Scope.Scope, scope),
         Effect.provideService(Timeline, recorder),
         // Film time's clock, scheduler and random generator, inside the caller's services, so theirs never reach it.

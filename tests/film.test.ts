@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest"
-import { Duration, Effect, Equal, Option, Random, Schema } from "effect"
+import { Duration, Effect, Equal, Exit, Option, Random, Schema } from "effect"
 import { Component } from "effect/ui"
 import { Cut, Film, Mix, Moment, Sound, Tempo, Video } from "corte"
 
@@ -438,6 +438,24 @@ describe("Film.layout", () => {
         const error = yield* Effect.flip(Film.layout(timeline))
         expect([error.reason._tag, released]).toEqual([expected, ["shot", "film"]])
       }
+    }),
+  )
+
+  it.effect("tells the film's finalizers how the timeline ended", () =>
+    Effect.gen(function* () {
+      const ended: Array<string> = []
+      const timeline = Effect.gen(function* () {
+        yield* Effect.addFinalizer((exit) =>
+          Effect.sync(() => {
+            ended.push(Exit.isSuccess(exit) ? "returned" : Exit.hasInterrupts(exit) ? "interrupted" : "failed")
+          }),
+        )
+        yield* Film.shot(Black, Effect.sleep("1 second"))
+      })
+      yield* Film.layout(timeline)
+      yield* Effect.flip(Film.layout(Effect.andThen(timeline, Effect.fail("boom"))))
+      yield* Effect.flip(Film.layout(Effect.andThen(timeline, Effect.never)))
+      expect(ended).toEqual(["returned", "failed", "interrupted"])
     }),
   )
 
