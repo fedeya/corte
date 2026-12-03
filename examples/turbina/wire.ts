@@ -1,14 +1,16 @@
 import { Space } from "corte"
-import { Effect, FileSystem, Path } from "effect"
+import { Effect, FileSystem, Path, Schema } from "effect"
 import type { Vec3 } from "./world.ts"
 
 // Spot's triangles, as lines: read once from her file, then placed and projected each frame the
 // way the 3D source places her, with `Space.placement`, so the drawing lies exactly on her.
 
-export interface Wire {
-  readonly positions: Float32Array
-  readonly triangles: Uint32Array
-}
+/**
+ * Spot's mesh, as a shot passes it to her view: props cross the runtime as JSON, so as numbers, her
+ * vertices' positions three by three and her triangles' corners three by three.
+ */
+export const Wire = Schema.Struct({ positions: Schema.Array(Schema.Finite), triangles: Schema.Array(Schema.Int) })
+export type Wire = typeof Wire.Type
 
 /** Spot's mesh, fitted as the source fits it. */
 export const load = (url: URL, size: number) =>
@@ -17,7 +19,7 @@ export const load = (url: URL, size: number) =>
     const path = yield* Path.Path
     const text = yield* fs.readFileString(yield* path.fromFileUrl(url))
     const mesh = Space.fit(yield* Space.obj(text), { size })
-    return { positions: mesh.positions, triangles: mesh.triangles } satisfies Wire
+    return { positions: Array.from(mesh.positions), triangles: Array.from(mesh.triangles) } satisfies Wire
   })
 
 /** Path data, and how many triangles it draws. */

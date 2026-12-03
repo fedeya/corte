@@ -1,4 +1,4 @@
-import { Animation, Audio } from "corte"
+import { Animation, Audio, Sound } from "corte"
 import { avanceFrom, beatIn, fps, sections, shots, total } from "./score.ts"
 
 // Turbina's soundtrack, synthesized in TypeScript from the same score the picture keeps: wind and
@@ -975,10 +975,31 @@ export const level = (buses: ReadonlyArray<Bus>, ceiling = 0.9): number => {
   return peak > 0 ? ceiling / peak : 1
 }
 
-/** A bus as a stereo WAV, softly limited and scaled by `scale`. */
-export const wav = (bus: Bus, scale = level([bus])): Uint8Array => {
-  const limit = (channel: Float32Array) => channel.map((sample) => Math.tanh(sample * 1.1) * scale)
-  return Audio.wav({ channels: [limit(bus.left), limit(bus.right)], sampleRate: rate })
+let made: { readonly music: Sound.Sound; readonly effects: Sound.Sound } | undefined
+
+/**
+ * The soundtrack as two sounds, the score, which ducks under the voices, and the effects, which
+ * don't: made once, softly limited by one scale so they keep their balance, and cut at the film's
+ * end.
+ */
+export const soundtrack = () => {
+  if (made !== undefined) return made
+  const { music, effects } = compose()
+  const scale = level([music, effects])
+  const limit = (channel: Float32Array) =>
+    channel.subarray(0, at(total)).map((sample) => Math.tanh(sample * 1.1) * scale)
+  made = {
+    music: Sound.fromSamples("turbina/score", {
+      sampleRate: rate,
+      channels: [limit(music.left), limit(music.right)],
+      role: "music",
+    }),
+    effects: Sound.fromSamples("turbina/effects", {
+      sampleRate: rate,
+      channels: [limit(effects.left), limit(effects.right)],
+    }),
+  }
+  return made
 }
 
 /** A mono WAV of one voice, `seconds` long: the moo Spot says out loud. */

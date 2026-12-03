@@ -1,5 +1,5 @@
 import { Animation, type Space, Video } from "corte"
-import { Schema } from "effect"
+import { Context, Layer, Schema } from "effect"
 import { frameBox, PampaView, Vignette } from "./look.ts"
 import { Skin, type Eyes } from "./skin.ts"
 import { LowerThird } from "./text.ts"
@@ -131,14 +131,21 @@ const spotCamera = (frame: number): Space.Camera => {
   }
 }
 
-export const SpotProps = Schema.Struct({ wire: Schema.String, triangles: Schema.Finite })
+/** Spot's mesh, read from her file once, before the film is laid out: her shot passes it to her view. */
+export class SpotMesh extends Context.Service<SpotMesh, Wire.Wire>()("turbina/SpotMesh") {
+  static readonly layer = Layer.effect(
+    SpotMesh,
+    Wire.load(new URL("./assets/spot/spot_triangulated.obj", import.meta.url), spotSize),
+  )
+}
 
 export const Spot = Video.view({
   name: "Spot",
-  props: SpotProps,
+  props: Schema.Struct({ mesh: Wire.Wire }),
   reads: { time: Video.Time },
-  view: (h, { wire, triangles }) => {
+  view: (h, { mesh }) => {
     const { frame } = h.reads.time
+    const { d: wire, count: triangles } = wireAt(mesh, frame)
     const hero = cow({ position: [0, 0, 0], heading: spotHeading, graze: grazeAt(frame), texture: "skin" })
     const world = air(morning, spotCamera(frame), landscape(frame + 420, [hero]))
     const lines = Animation.progress(frame, 140, 8) * (1 - Animation.progress(frame, 330, 30))
@@ -178,24 +185,19 @@ export const Spot = Video.view({
   },
 })
 
-/** The spot shot's props, with her wire projected for each frame. */
-export const spotProps = (mesh: Wire.Wire) => (frame: number) => {
+/** Spot's wire at a frame of her shot: her triangles that face the camera, swept in from the top. */
+const wireAt = (mesh: Wire.Wire, frame: number): Wire.Drawing => {
+  if (frame < 140 || frame > 360) return { d: "", count: 0 }
   const sweep = 1080 * Animation.progress(frame, 140, 40, "easeInOut") + 40
-  const { d, count } =
-    frame < 140 || frame > 360
-      ? { d: "", count: 0 }
-      : Wire.draw(
-          mesh,
-          spotCamera(frame),
-          frameBox,
-          { position: [0, 0, 0], rotation: [0, spotHeading, 0] },
-          { rotation: [-grazeAt(frame), 0, 0] },
-          sweep,
-        )
-  return { wire: d, triangles: count }
+  return Wire.draw(
+    mesh,
+    spotCamera(frame),
+    frameBox,
+    { position: [0, 0, 0], rotation: [0, spotHeading, 0] },
+    { rotation: [-grazeAt(frame), 0, 0] },
+    sweep,
+  )
 }
-
-export const loadSpot = Wire.load(new URL("./assets/spot/spot_triangulated.obj", import.meta.url), spotSize)
 
 // ---------------------------------------------------------------------------------------------
 // The cube that isn't textured.
