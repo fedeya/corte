@@ -1,7 +1,7 @@
 import { Animation, Cut, Moment, type Space, Video } from "corte"
 import { Schema } from "effect"
 import { landscape, missing } from "./act1.ts"
-import { beatNow, cream, filmTime, frameBox, ink, magenta, PampaView, pulse, since, Vignette } from "./look.ts"
+import { beatNow, cream, filmTime, frameBox, ink, magenta, PampaView, pulse, Vignette } from "./look.ts"
 import { Said } from "./script.ts"
 import { Skin, type Eyes } from "./skin.ts"
 import { air, cow, dusk, type Entry, heading, type Vec3 } from "./world.ts"
@@ -51,8 +51,8 @@ export const Bajon = Video.view({
   view: (h, props) => {
     const now = h.reads.time
     const { frame } = now
-    const walked = since(now, props.fox)
-    const mostly = since(now, props.mostly.start)
+    const walked = Video.since(now, props.fox)
+    const mostly = Video.since(now, props.mostly.start)
     const eyes: Eyes =
       mostly >= 0 && mostly < 20
         ? "checker"
@@ -60,8 +60,8 @@ export const Bajon = Video.view({
           ? "closed"
           : "plain"
     const fox = foxAt(frame, walked)
-    const answered = since(now, props.mu.start) + 2
-    const back = since(now, props.returned.start) + 10
+    const answered = Video.since(now, props.mu.start) + 2
+    const back = Video.since(now, props.returned.start) + 10
     let camera: Space.Camera
     if (walked < 5) {
       const t = Math.min(1, frame / 125)
@@ -236,9 +236,9 @@ export const Fin = Video.view({
   reads: { time: Video.Time, cut: Cut.Cut },
   view: (h, { lunge, bite, title }) => {
     const now = h.reads.time
-    const titled = since(now, title)
+    const titled = Video.since(now, title)
     if (titled >= 0) return TitleCard(h, now, h.reads.cut, titled)
-    if (since(now, bite) >= 0) return h.rect.geometry(frameBox).style({ fill: "#000000" })
-    return FinOutro(h, now.frame, since(now, lunge))
+    if (Video.since(now, bite) >= 0) return h.rect.geometry(frameBox).style({ fill: "#000000" })
+    return FinOutro(h, now.frame, Video.since(now, lunge))
   },
 })

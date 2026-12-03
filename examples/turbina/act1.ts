@@ -1,6 +1,6 @@
 import { Animation, Moment, type Space, Video } from "corte"
 import { Context, Layer, Schema } from "effect"
-import { filmTime, frameBox, PampaView, since, Vignette } from "./look.ts"
+import { filmTime, frameBox, PampaView, Vignette } from "./look.ts"
 import { Said } from "./script.ts"
 import { glitching } from "./sounds.ts"
 import { Skin, type Eyes } from "./skin.ts"
@@ -95,7 +95,7 @@ export const Pampas = Video.view({
     const now = h.reads.time
     const { frame } = now
     const hero = cow({ position: [0, 0, 0], heading: 120, graze: 7 + 3 * Math.sin(frame / 11), texture: "skin" })
-    const close = since(now, herd.start) + 15
+    const close = Video.since(now, herd.start) + 15
     const wide = close < 0
     const t = wide ? Math.min(1, frame / 185) : close / 165
     const camera: Space.Camera = wide
@@ -157,8 +157,8 @@ export const Spot = Video.view({
   view: (h, { mesh, triangles: counted, know }) => {
     const now = h.reads.time
     const { frame } = now
-    const counting = since(now, counted.start)
-    const lines = Animation.progress(counting, 2, 8) * (1 - Animation.progress(since(now, know.start), 18, 30))
+    const counting = Video.since(now, counted.start)
+    const lines = Animation.progress(counting, 2, 8) * (1 - Animation.progress(Video.since(now, know.start), 18, 30))
     const { d: wire, count: triangles } = lines > 0 ? wireAt(mesh, frame, counting) : { d: "", count: 0 }
     const hero = cow({ position: [0, 0, 0], heading: spotHeading, graze: grazeAt(frame), texture: "skin" })
     const world = air(morning, spotCamera(frame), landscape([hero], { spin: spinAt(filmTime(now)) }))
@@ -281,12 +281,12 @@ export const Cubo = Video.view({
   view: (h, { found, wide, pov, dont, bite }) => {
     const now = h.reads.time
     const { frame } = now
-    if (since(now, bite) >= 0) return h.rect.geometry(frameBox).style({ fill: "#000000" })
+    if (Video.since(now, bite) >= 0) return h.rect.geometry(frameBox).style({ fill: "#000000" })
     // The cube keeps time with its hum.
-    const cube = since(now, found)
-    const noticed = since(now, wide)
-    const looking = since(now, pov)
-    const told = since(now, dont.start)
+    const cube = Video.since(now, found)
+    const noticed = Video.since(now, wide)
+    const looking = Video.since(now, pov)
+    const told = Video.since(now, dont.start)
     const walk = spotWalk(frame, noticed, told)
     const hero = cow({ ...walk, texture: "skin" })
     const eyes: Eyes = noticed >= 15 ? (looking >= 10 && looking < 15 ? "closed" : "wide") : blinkAt(frame, [60])
