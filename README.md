@@ -21,7 +21,9 @@ the look and the sound, builds every shot, checks its own frames and mix, and re
 
 Underneath, you compose video as [Effect UI](https://github.com/Effect-TS/ui) components, where
 every frame is a pure function of its frame number, preview it live, and render it to MP4, MOV,
-WebM or GIF with resvg or Skia and FFmpeg: no browser, no Chromium.
+WebM or GIF with resvg or Skia and FFmpeg: no browser, no Chromium. Effect is there because it
+suits agents: what can fail and what a film needs are in the types, so the type checker catches a
+mistake before a render does.
 
 ```ts
 import { Animation, Composition, Video, VideoUI } from "corte"
