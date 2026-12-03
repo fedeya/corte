@@ -1,7 +1,8 @@
 # Naming
 
-Source: `@effect/ui/AGENTS.md`, section Naming, which follows Foldkit's
-(https://foldkit.dev/best-practices/messages) with five differences listed at the end.
+Source: `ai-docs/src/90_ui/01_basics/20_naming.ts`, which follows Foldkit's
+(https://foldkit.dev/best-practices/messages), with five differences listed at the end, and the
+naming the other `90_ui` examples use (owners, closures, events that request).
 
 ## Messages are facts
 

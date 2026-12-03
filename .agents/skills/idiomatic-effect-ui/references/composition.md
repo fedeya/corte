@@ -1,9 +1,8 @@
 # Composition and state ownership
 
-Source: `@effect/ui/AGENTS.md` (Building user interfaces, Keep-alive children, Slots, Headless
-components, Shared state, Who owns the state, Organizing an app, Code splitting),
-`ai-docs/src/10_ui/20_composition.ts`, `22_headless-*.ts`, `23_shared-state.ts`,
-`27_state-ownership.ts`.
+Source: `ai-docs/src/90_ui/02_composition/` (children, slots, bound children, code splitting,
+project structure), `03_headless/`, `05_state/` (who owns the state, shared state, nested owners,
+Atoms) and `src/ui/Component.ts`.
 
 ## Children
 
@@ -57,7 +56,7 @@ A parent has only props. "Open the import wizard" renders the wizard
 (`model.importing && Wizard(h, …)`), which emits `Finished` or `Cancelled`. "The dialog must stay
 open" is an `open` prop.
 
-Compiles and shouldn't be written (`27_state-ownership.ts`):
+Compiles and shouldn't be written (`05_state/10_who-owns-the-state.ts`):
 
 - **Mirroring a controlled prop**: a live `open` prop and a Model copy the component's own buttons
   set. Two sources for one value.
@@ -124,21 +123,60 @@ shares: { value: ({ model }) => ({ open: model.open }), receives: ["FocusedToolt
 - Every reader re-renders when the value changes: keep readers few and the value small, and put
   normal components directly under an owner.
 
-## Keep-alive
+### Atoms as owners
 
-A child that the view stops declaring unmounts and loses its Model. When the user should find it as
-they left it (a tab with a half-filled form), write it inside `h.keepAlive` with the `s` it passes:
+When the state already lives in effect Atoms, or code outside the tree reads and writes it too (a
+global shortcut, a sync worker), share the Atom instead of writing an owner component:
+`UiAtom.share(atom, { name, schema })`, or `UiAtom.family(family, { name, schema })` for one Atom
+per id. Readers list it in `reads` like an owner (`starred: { owner: Starred, select: (_model,
+props) => props.noteId }`) and write it with the silent Commands `Starred.set(...)` and `refresh`.
+A reader requires `AtomRegistry` instead of `Component.Shared<...>`. Give the Atom `Atom.keepAlive`
+or an idle TTL, or it resets when its last reader unmounts. State only the tree uses still belongs
+in a Model.
+
+## Bound children
+
+A child that the view stops declaring unmounts: its Model goes and its Commands are interrupted.
+That's the default; keep it when the child has nothing to keep while it's absent. When the user
+should find it as they left it (a tab with a half-filled form, a wizard step, a panel a toggle
+hides), bind it in `children` on the definition and place it from the view:
 
 ```ts
-model.tab === "profile"
-  ? h.keepAlive((s) => Profile(s, { key: "profile" }))
-  : h.keepAlive((s) => Billing(s, { key: "billing" }))
+Html.component({
+  name: "NoteTabs",
+  props, model, message,
+  children: ($) => ({
+    scratchpad: Component.child(NoteEditor, { key: "scratchpad", props: { note: scratchpad } }),
+    editors: Component.childMany(NoteEditor, {
+      keys: Object.keys($.model.open),
+      props: (id) => ({ note: $.model.open[id]! }),
+      onEmit: { Saved: (_event, id) => NoteTabsMessage.SavedNote({ id }) },
+    }),
+    activity: $.model.showActivity && $.model.active !== null &&
+      Component.child(NoteActivity, { key: $.model.active, props: { noteId: $.model.active } }),
+  }),
+}).make({
+  init, update, // as usual
+  view: (h, model) =>
+    model.active === null
+      ? h.children.scratchpad()
+      : h.children.editors(model.active, { fallback: () => h.p("This note couldn't be opened.") }),
+})
 ```
 
-A list needs a predicate, `h.keepAlive(({ key, model }) => key in model.notes, (s) => …)`, that
-reads `model`, `props` or `queries` from its argument, never from the view's closure, and looks the
-key up in a record or `Map`. Children with different lifetimes go in different blocks. To start one
-over, change its key and have the predicate reject the old one.
+- A bound child starts with its parent, before any view places it, and lives while the parent
+  does and its entry resolves to the same component and key. `children` reads the current Model,
+  props and queries; `props` and `onEmit` are re-read after every update, so a hidden child still
+  gets fresh props and reports to its parent.
+- `undefined`, `null` or `false` unbinds an entry and ends the child; a key that leaves a
+  `childMany`'s `keys` ends that one; a changed key starts it over.
+- An unplaced child keeps its Model, query results, Subscriptions and running Commands; its view
+  stops and its nodes go, so focus, scroll and uncontrolled input text are lost. To keep the nodes
+  too, place it inside an element hidden with `hidden`.
+- Every bound child runs whether it's shown or not: don't bind a long list's rows to save a
+  render. Placing one child twice in a render fails the parent.
+- A bound child reads shared state and Layers from its parent, not from where it's placed. Its
+  requirements join the parent's even while unplaced.
 
 ## Features and lazy pages
 

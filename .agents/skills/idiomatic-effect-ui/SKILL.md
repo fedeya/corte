@@ -5,9 +5,9 @@ description: How Effect UI code is meant to be written, taken from Effect UI's a
 
 # Idiomatic Effect UI
 
-Write Effect UI the way Effect UI writes itself. Every rule here comes from Effect UI's
-`AGENTS.md`, its `ai-docs` examples, its sources (`View`, `Component`, `Command`, …), its
-first-party OpenTUI vocabulary, and Effect's own `AGENTS.md`. None of it is taken from this
+Write Effect UI the way Effect UI writes itself. Every rule here comes from Effect UI's guides
+and `ai-docs` examples, its sources (`View`, `Component`, `Command`, …), its first-party OpenTUI
+vocabulary, and the rest of Effect's `AGENTS.md`. None of it is taken from this
 repository's code: when the code here disagrees, the code is what changes.
 
 ## Sources, in order
@@ -25,9 +25,14 @@ the `Effect-TS/ui` repository are gone.
 5. Upstream `Effect-TS/effect` at the pinned version (see `package.json`), for what isn't
    installed, such as `packages/ui/opentui`. Not a blog post or an older copy: they go stale.
 
-The references below were written against the `@effect/ui` preview that came before 4.2.0, and
-their `Source:` lines name its files. Some of it has changed since (`h.keepAlive` became bound
-children, for one): where a reference and the installed sources disagree, the sources win.
+The references are checked against `effect` 4.2.0; their `Source:` lines name files under
+`node_modules/effect/ai-docs/src/90_ui/` and `node_modules/effect/src/ui/`. If a later `effect`
+disagrees with them, the installed sources win, and the reference is what changes.
+
+Apps import Effect UI's modules from its entry points, as its examples do:
+`import { Command, Component, UiSchema } from "effect/ui"`, `{ Html, BrowserHost } from
+"effect/ui/html"`, `{ Story } from "effect/ui/testing"`. A library may import each module from its
+own path (`effect/ui/View`), as this repository's `AGENTS.md` asks of `packages/*/src`.
 
 Effect UI needs `strict` and `exactOptionalPropertyTypes`; without the latter, component types
 infer too widely.
@@ -82,9 +87,9 @@ events, and state that many descendants need lives in an owner they read.
 | [references/components.md](references/components.md) | Defining a component: Schemas, `init`, `update` slices, `$` steps, `make`, Layers |
 | [references/naming.md](references/naming.md) | Naming messages, events, Commands, mounts, owners, Schemas, closures |
 | [references/effects.md](references/effects.md) | Commands, Subscriptions, queries, mounts, document and window events |
-| [references/composition.md](references/composition.md) | Children, keys, events, who owns state, slots, headless parts, shared state, keep-alive, features, lazy pages, app layout |
+| [references/composition.md](references/composition.md) | Children, keys, events, who owns state, slots, headless parts, shared state, Atoms, bound children, features, lazy pages, app layout |
 | [references/views.md](references/views.md) | Builders, handlers, view functions, `forward`, `h.lazy`, refs, custom elements |
-| [references/vocabularies.md](references/vocabularies.md) | Writing a vocabulary or a host: builder classes, `children`, `~With`, shorthands, typed setters |
+| [references/vocabularies.md](references/vocabularies.md) | Writing a vocabulary or a host: builder classes, `children`, `~With`, shorthands, typed setters, logic shared across hosts |
 | [references/testing.md](references/testing.md) | Story, Scene, Play, Case, explore, server rendering |
 | [references/effect.md](references/effect.md) | The Effect idioms Effect UI code relies on |
 | [references/parity.md](references/parity.md) | Designing or reviewing an API: compare it with its twin in Effect UI or Effect, side by side |

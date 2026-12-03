@@ -1,7 +1,7 @@
 # Testing
 
-Source: `ai-docs/src/10_ui/50_testing.ts`, `@effect/ui/src/testing` (Story, Scene, Play, Case,
-TestHost, Locator), `@effect/ui/AGENTS.md` (Command results, Loading data, Mounts, Shared state).
+Source: `ai-docs/src/90_ui/10_testing/` (Story, explore, Scene, Command, Play, headless, Case, the
+whole app, the timeline) and `src/ui/testing` (Story, Scene, Play, Case, TestHost, Locator).
 
 ## Pick the narrowest level
 
@@ -78,7 +78,9 @@ A Play mounts on `TestHost` and drives the tree with the Scene's steps while eff
 the Layers the test provides: a child's real view, a Command's real implementation, a Subscription
 on `TestClock`, the Router. Global sources are test Layers: `TestGlobalEvents.layer` with
 `TestGlobalEvents.fire(...)`, `TestAnimationFrames.layer` with `TestAnimationFrames.fire(16)`.
-`TestHost.settle` waits for what's in flight, a lazy load included.
+`TestHost.settle` waits for what's in flight, a lazy load included. `HtmlPlay.fromCase` starts a
+Play from a `Case`; `TestHost.formatTimeline` prints a Play's message log, which `Story.fromLog`
+replays.
 
 ## Testing a Command
 

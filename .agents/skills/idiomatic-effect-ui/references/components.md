@@ -1,7 +1,8 @@
 # Components
 
-Source: `@effect/ui/AGENTS.md` (Building user interfaces, Changing the Model, Organizing an app),
-`ai-docs/src/10_ui/10_basics.ts` and `fixtures/notes/components/NoteEditor.ts`.
+Source: `ai-docs/src/90_ui/01_basics/` (the guide, naming, updating the Model, Command results),
+`02_composition/20_providing-layers.ts`, `05_state/70_history-restore.ts` and
+`fixtures/notes/components/NoteEditor.ts`.
 
 ## Schemas first
 
@@ -52,6 +53,12 @@ export const NoteEditorNoDeps = NoteEditorDef.make({ init, update: { RequestedSa
 
 Type slices against the definition, never against the finished component: its requirements are
 read off what `update` returns, so typing against it is circular.
+
+`Def.logic({ init, update, subscriptions, head })` takes everything but the view, so one logic can
+be finished by several hosts: `Html.component(Logic).make({ view })`, `OpenTui.component(Logic,
+{ message: TuiMessage }).make({ update, view })`. A host may handle a shared tag after the logic
+does, and must handle every tag it adds. Logic can't have `shares` or `parts`, and a host can't add
+props, queries, `reads`, slots or events. A `Story` of the logic tests every rule with no host.
 
 - `Def.update(fn)` without a tag takes every message, for `$.combine` to reuse.
 - `Def.update("Tag", ($, message) => …)` is a slice for one tag; leave the message out when the
@@ -141,7 +148,8 @@ export const NoteEditor = NoteEditorNoDeps.pipe(
 
 ## Mounting
 
-`BrowserHost.mount(Component, props, element)` returns a Layer; the tree stays mounted while the
+`BrowserHost.mount(Component, props, element)` returns a Layer; `props` may also be an Effect
+that produces them, which is run (so props can't themselves be an Effect); the tree stays mounted while the
 Layer is built, and the component's requirements become the Layer's, so it doesn't compile until
 they're provided. Launch it with `Layer.launch(Main).pipe(Effect.runFork)`. A module others import
 wraps the mount in `Layer.suspend` so `document` is read when the Layer is built.

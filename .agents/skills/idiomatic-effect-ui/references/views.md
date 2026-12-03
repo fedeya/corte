@@ -1,8 +1,8 @@
 # Views and builders
 
-Source: `@effect/ui/src/View.ts` (ElementBuilder, ContainerBuilder, Shorthand, Helper),
-`@effect/ui/AGENTS.md` (Stateless view wrappers), `ai-docs/src/10_ui/10_basics.ts`,
-`21_view-functions.ts`, `24_custom-elements.ts`, `25_drawing-with-svg.ts`, `60_opentui.ts`.
+Source: `src/ui/View.ts` (ElementBuilder, ContainerBuilder, Shorthand, Helper),
+`src/ui/html/Html.ts`, `ai-docs/src/90_ui/01_basics/` (the guide, `60_view-functions.ts`),
+`07_browser/30_canvas.ts`, `40_svg.ts`, `50_custom-elements.ts`, `12_hosts/10_sharing-logic.ts`.
 
 ## A builder is a value
 
@@ -86,7 +86,7 @@ const Field = <M, C extends View.Children<M>>(h: Html.H<M>, options: {
 - `h.lazy(fn, ...args)`: the node `fn` builds, built again only when an argument changes (`===`).
   Declare `fn` outside the view, make it depend only on its arguments, and give each call its own
   first argument, such as the row it shows.
-- `h.keepAlive(...)`: see composition.
+- `h.children.<name>(...)`: places a child bound in the definition's `children`; see composition.
 - `h.el(tag)` and `h.text(text)`: any host element by name with untyped payloads, and a text node,
   for host-neutral code.
 
