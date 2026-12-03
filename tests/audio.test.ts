@@ -3,7 +3,7 @@ import { expect, it } from "@effect/vitest"
 import { Effect, FileSystem, Path, Schema, Stream } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { assets } from "../examples/hello-video/settings.ts"
-import { stereoPcm16 } from "../examples/launch/wav.ts"
+import { stereoPcm16 } from "./fixtures/wav.ts"
 import { Audio, Composition, Movie, Resvg, Scene } from "corte"
 
 const video = { width: 64, height: 32, fps: 29, durationInFrames: 55 }

@@ -2,13 +2,13 @@ import { BunServices } from "@effect/platform-bun"
 import { expect, it } from "@effect/vitest"
 import { Effect, FileSystem, Path } from "effect"
 import { assets } from "../examples/hello-video/settings.ts"
-import { stereoPcm16 } from "../examples/launch/wav.ts"
+import { stereoPcm16 } from "./fixtures/wav.ts"
 import { type Audio, Captions, Scene, Sequence } from "corte"
 import { resvg } from "./support.ts"
 import { FrameIndex, prepare } from "corte/Composition"
 
 const format = { width: 40, height: 20, fps: 10 }
-const flac = new URL("../examples/launch/assets/final-final/brief.flac", import.meta.url)
+const flac = new URL("./fixtures/brief.flac", import.meta.url)
 const halfSecond = stereoPcm16(48_000, 24_000).bytes
 
 it.effect("reads how long WAV and FLAC audio lasts from its header", () =>

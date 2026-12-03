@@ -131,8 +131,7 @@ X's 512 MB: re-encode it smaller (`tools.md`, FFmpeg).
   rather than from literal pixels, and a second `Film-vertical.ts` that sets 1080×1920 and moves
   what doesn't fit. Design for the main format first.
 - **Framed** (fast): the 16:9 picture in the middle of a 9:16 frame over a blurred, darkened copy
-  of itself, with the shot's title above it and big captions below, all in the safe box. The corte
-  repository's `examples/launch/EveryCutVertical.ts` does this.
+  of itself, with the shot's title above it and big captions below, all in the safe box.
 
 ## Texture and effects
 

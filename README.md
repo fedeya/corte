@@ -139,44 +139,16 @@ publishes, from the [Release](.github/workflows/release.yml) workflow on macOS A
 ## Examples
 
 ```sh
-bun run corte preview examples/launch/FinalFinal.ts
-bun run corte render examples/launch/FinalFinal.ts --output out/launch/final-final.mp4
-bun run corte strip examples/launch/FinalFinal.ts --scene orbit --output out/launch/orbit.png
-bun run corte captions examples/launch/FinalFinal.ts --output out/launch/final-final.srt
+bun run corte preview examples/pelota/Pelota.ts
+bun run corte strip examples/pelota/Pelota.ts --frames 0,30,60,75,90,105 --output out/pelota.png
+bun run corte render examples/cuadro/Cuadro.ts --backend skia-cpu --output out/cuadro.mp4
+bun run corte captions examples/cuadro/Cuadro.ts --output out/cuadro.srt
 bun run corte render examples/showcase/Showcase.ts --input props.json --output out/showcase.mp4
 ```
 
-- [`examples/launch/FinalFinal.ts`](examples/launch/FinalFinal.ts) is the launch trailer: 33
-  seconds at 1080p, seven shots on one timeline, a score synthesized in
-  [TypeScript](examples/launch/final-final-score.ts), voices with captions burned in by the
-  sequence, and the code in JetBrains Mono, one span per token.
-- [`examples/launch/Corten.ts`](examples/launch/Corten.ts) is a day on set: four takes, a
-  director who cuts the first three (the picture freezes black and white, a stamp lands, the
-  music tape-stops) and the line of code that fixes each, a playback monitor, credits laid out
-  by a stack, and an iris out. `bun examples/launch/render.ts --cut corten`.
-- [`examples/launch/EveryCut.ts`](examples/launch/EveryCut.ts) is the feature reel: ten
-  features, each cut off by a different kind of cut (a clapper, scissors, ⌘X, a katana, a power
-  cut, a butcher's chart, a price cut, a court's gavel, a tango), since in Spanish "corte" is all
-  of them.
-  A capybara directs through a megaphone; every voice is said on the machine with `Speech.say`,
-  three models in one film, and the picture keeps time with the lines by their cues. Its layers
-  bit enhances a security camera's picture until the suspect is one pixel, and its 3D bit makes
-  the logo, modeled in Blender by
-  [`assets/logo3d/make.py`](examples/launch/assets/logo3d/make.py), pop. `bun examples/launch/render.ts --cut every-cut`, or `--cut every-cut-vertical`
-  for Reels and Shorts: the same film upright, over a blurred copy of itself, its lines big below.
-- [`examples/launch/Trama.ts`](examples/launch/Trama.ts) draws one scene, a capybara riding a
-  tape over Buenos Aires at night, in one look after another, each a layer: color, a mosaic, one
-  bit, a Game Boy, four looks at once, and a dither that fades to paper. The captions, outside
-  every layer, stay sharp; the chiptune under it is synthesized in TypeScript and crushed under
-  the mosaic. In Spanish a "trama" is a plot and the dots a picture is printed in.
-  `bun examples/launch/render.ts --cut trama`.
-- [`examples/launch/Mano.ts`](examples/launch/Mano.ts) is a skit: two capybaras play rock,
-  paper, scissors on an isometric table, and one has scissors that cut everything, the rock, the
-  paper, the table and at last the film. All of it is primitives: the table is projected paths,
-  the scissors and the paper lie flat by a transform, the titles arch along curves over focus
-  lines drawn at random, the cuts shake by noise and flash in negative, and one layer draws it in
-  one bit under sharp captions. A "mano" is a hand, and one round of a game.
-  `bun examples/launch/render.ts --cut mano`.
+- [`examples/pelota/Pelota.ts`](examples/pelota/Pelota.ts) is the smallest film made from its
+  timeline: a ball drops on the beat, a narrator introduces it, it lands with a thud on its hit,
+  and a pad loops under all of it.
 - [`examples/cuadro/Cuadro.ts`](examples/cuadro/Cuadro.ts) is a brief history of the moving
   picture in 86 seconds, each era drawn with what corte has for it: Muybridge's horse of 1878,
   zoomed out of the real card and galloping as a video clip under grain; the jam that gave Méliès
@@ -191,18 +163,11 @@ bun run corte render examples/showcase/Showcase.ts --input props.json --output o
   modeled by [`assets/logo/make.py`](examples/cuadro/assets/logo/make.py). In Spanish a "cuadro"
   is a frame of film, and a painting.
   `bun run corte render examples/cuadro/Cuadro.ts --backend skia-cpu --output out/cuadro.mp4`.
-- [`examples/cubo/Cubo.ts`](examples/cubo/Cubo.ts) is the default cube, asked to make itself
-  better. It does, one version at a time, each through a bubble onto the next and each the line
-  of corte that made it: twelve edges projected, the gray cube on a grid, light from the sky,
-  shadows, round edges and darker corners, legs and arms that swing in groups, tiles and a
-  pixel-art photo as textures, fog over a forest, a portrait in focus, a dash in motion blur, and
-  copies combined into one mesh. Then it doesn't stop: a Cubo made of Cubos made of Cubos, a
-  meadow of them marching, a terminal where "stop" doesn't, and "delete the default cube". The
-  score is synthesized in [TypeScript](examples/cubo/score.ts) and gets better with it, until
-  the tape stops. In Spanish a "cubo" is a cube, and a bucket.
-  `examples/cubo/render.sh out/cubo.mp4` renders it scene by scene, several at once.
-- [`examples/launch/Launch.ts`](examples/launch/Launch.ts) and
-  [`MakeItPop.ts`](examples/launch/MakeItPop.ts) are shorter cuts.
+- [`examples/turbina/Turbina.ts`](examples/turbina/Turbina.ts) is a nature documentary about
+  Spot, the most famous cow in computer graphics, who lives on the Argentine pampa, and the
+  morning she ate a missing texture. Its trip is drawn in TypeScript a pixel at a time, so it
+  renders fastest in several processes:
+  `bun run corte render examples/turbina/Turbina.ts --backend skia-cpu --processes 4 --output out/turbina.mp4`.
 - [`examples/features/Features.ts`](examples/features/Features.ts) tours what corte lays out and
   draws on its own: a stack, wrapped text in a box, blur, a shadow, a blend, a mask, a line that
   draws itself, a video clip, and a pixelated layer.
@@ -214,7 +179,7 @@ bun run corte render examples/showcase/Showcase.ts --input props.json --output o
   queen, and pours.
 - [`examples/showcase/Showcase.ts`](examples/showcase/Showcase.ts) replays recorded title edits
   from its `--input`, with `Replay`.
-- [`examples/hello-video`](examples/hello-video) is the smallest one, and compares Effect UI's
+- [`examples/hello-video`](examples/hello-video) compares Effect UI's
   prerender, a mounted preview and a direct scene DSL in a benchmark.
 
 ## How it works
