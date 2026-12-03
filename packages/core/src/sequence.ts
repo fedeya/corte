@@ -2,21 +2,24 @@ import * as Cause from "effect/Cause"
 import * as Data from "effect/Data"
 import * as Effect from "effect/Effect"
 import * as Exit from "effect/Exit"
+import type * as FileSystem from "effect/FileSystem"
 import * as Option from "effect/Option"
+import type * as Path from "effect/Path"
 import * as Schema from "effect/Schema"
 import { Easing } from "./animation.ts"
 import * as Audio from "./audio.ts"
 import type * as Captions from "./captions.ts"
 import type * as Speech from "./speech/speech.ts"
 import {
-  Composition,
+  type Composition,
   CueSheet,
   FrameIndex,
   type SceneAt,
   type SceneSpan,
-  type Services,
   Spec,
   Transition,
+  make as makeComposition,
+  type NoProps,
 } from "./composition.ts"
 import * as Decoded from "./internal/decoded.ts"
 import * as Assets from "./render/assets.ts"
@@ -24,6 +27,9 @@ import * as Scene from "./scene.ts"
 import type * as Metrics from "./text/metrics.ts"
 
 export { Transition } from "./composition.ts"
+
+/** What a shot's `prepare` may use: the platform, and the composition's assets. */
+export type Services = FileSystem.FileSystem | Path.Path | Assets.Assets
 
 type Clip = typeof Audio.Clip.Encoded
 
@@ -338,7 +344,11 @@ export const make = <E, R = never, S = never>({
   readonly scenes: readonly [Shot<E>, ...Array<Shot<E>>]
   readonly audio?: Audio.Declaration
   readonly captions?: Captions.Options<E>
-}): Composition<SequenceError | SceneError<E | MissingCue> | Audio.AudioError | Speech.SpeechError | S, R> => {
+}): Composition<
+  SequenceError | SceneError<E | MissingCue> | Audio.AudioError | Speech.SpeechError | S,
+  R | FileSystem.FileSystem | Path.Path,
+  NoProps
+> => {
   const planned = plan(scenes)
   const valid = Exit.isSuccess(planned) ? planned.value : undefined
   // Only a sequence whose scenes declare cues or name clips waits for its audio to draw a frame.
@@ -350,7 +360,7 @@ export const make = <E, R = never, S = never>({
   }
   const master = Audio.resolve(audio)
   const drawCaption = captions?.draw
-  return new Composition<SequenceError | SceneError<E | MissingCue> | Audio.AudioError | Speech.SpeechError | S, R>({
+  return makeComposition({
     // An invalid plan never reaches a frame: `prepare` fails first.
     video,
     assets,
@@ -381,7 +391,8 @@ export const make = <E, R = never, S = never>({
                 }),
           },
         }),
-    prepare: Effect.fnUntraced(function* (input) {
+    // A sequence takes no props: its shots get the empty object `--input` decodes to.
+    prepare: Effect.fnUntraced(function* (input: NoProps) {
       const { shots } = yield* planned
       const { fonts } = yield* Assets.Assets
       const renderers = yield* Effect.forEach(shots, ({ span, transition, shot }) =>

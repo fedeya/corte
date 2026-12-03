@@ -4,7 +4,7 @@ import { Effect, FileSystem, Path, Schema, Stream } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { inter } from "../examples/hello-video/settings.ts"
 import { stereoPcm16 } from "../examples/launch/wav.ts"
-import { Composition, Movie, Scene } from "corte"
+import { type Audio, Composition, Movie, Scene } from "corte"
 import { resvg } from "./support.ts"
 
 const ffmpeg = Effect.fnUntraced(function* (args: ReadonlyArray<string>) {
@@ -162,11 +162,15 @@ it.live("mixes the soundtrack on its own, as the movie would carry it", () =>
     const directory = yield* fs.makeTempDirectoryScoped()
     const tone = stereoPcm16(48_000, 24_000)
     for (let i = 0; i < 24_000; i++) tone.write(i, 8192, 8192)
-    const composition = Composition.make({
-      video: { width: 16, height: 16, fps: 10, durationInFrames: 10 },
-      assets: { fonts: { Inter: inter } },
-      audio: { clips: [{ source: { kind: "wav", bytes: tone.bytes }, startFrame: Composition.FrameIndex.make(2) }] },
-      prepare: () => Effect.succeed(() => Effect.succeed(Scene.frame({ width: 16, height: 16 }, Scene.group([])))),
+    const withClips = (clips: Audio.Declaration) =>
+      Composition.make({
+        video: { width: 16, height: 16, fps: 10, durationInFrames: 10 },
+        assets: { fonts: { Inter: inter } },
+        audio: clips,
+        prepare: () => Effect.succeed(() => Effect.succeed(Scene.frame({ width: 16, height: 16 }, Scene.group([])))),
+      })
+    const composition = withClips({
+      clips: [{ source: { kind: "wav", bytes: tone.bytes }, startFrame: Composition.FrameIndex.make(2) }],
     })
     const prepared = yield* Composition.prepare(composition, undefined)
     const output = path.join(directory, "mix.wav")
@@ -176,10 +180,7 @@ it.live("mixes the soundtrack on its own, as the movie would carry it", () =>
     expect(bytes.length).toBeGreaterThanOrEqual(44 + 48_000 * 4)
     expect(bytes.length).toBeLessThan(44 + 48_000 * 4 + 1024)
 
-    const silent = yield* Composition.prepare(
-      Composition.make({ ...composition.definition, audio: { clips: [] } }),
-      undefined,
-    )
+    const silent = yield* Composition.prepare(withClips({ clips: [] }), undefined)
     expect(yield* Movie.soundtrack({ prepared: silent, output: path.join(directory, "none.wav") })).toBe(false)
   }).pipe(Effect.provide(BunServices.layer)),
 )

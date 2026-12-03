@@ -1,4 +1,4 @@
-import { Captions, Sequence, Video, VideoUI } from "corte"
+import { Captions, Composition, Sequence, Video, VideoUI } from "corte"
 import { Effect } from "effect"
 import { color, type Ctx, font, type Part } from "./look.ts"
 import { score } from "./score.ts"
@@ -60,23 +60,25 @@ const shot = (entry: (typeof shots)[number]): Sequence.Shot<VideoUI.SceneTreeErr
 
 const [first, ...rest] = shots
 
-export default Sequence.make({
-  format: { width, height, fps },
-  assets,
-  scenes: [shot(first), ...rest.map(shot)],
-  audio: Effect.sync(() => ({
-    duckMusic: true,
-    clips: [{ source: { kind: "wav", bytes: score() }, role: "music", gain: 0.5 }],
-  })),
-  captions: {
-    lingerFrames: 12,
-    draw: Captions.box({
-      fontSize: 44,
-      family: font.body,
-      fill: color.ink,
-      speakerFill: color.muted,
-      background: color.ground,
-      opacity: 0.85,
-    }),
-  },
-})
+export default Composition.entry(
+  Sequence.make({
+    format: { width, height, fps },
+    assets,
+    scenes: [shot(first), ...rest.map(shot)],
+    audio: Effect.sync(() => ({
+      duckMusic: true,
+      clips: [{ source: { kind: "wav", bytes: score() }, role: "music", gain: 0.5 }],
+    })),
+    captions: {
+      lingerFrames: 12,
+      draw: Captions.box({
+        fontSize: 44,
+        family: font.body,
+        fill: color.ink,
+        speakerFill: color.muted,
+        background: color.ground,
+        opacity: 0.85,
+      }),
+    },
+  }),
+)

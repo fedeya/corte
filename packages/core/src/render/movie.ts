@@ -10,13 +10,14 @@ import * as Path from "effect/Path"
 import * as PlatformError from "effect/PlatformError"
 import * as Ref from "effect/Ref"
 import * as Schema from "effect/Schema"
-import { FfmpegUnavailableError } from "../internal/ffmpeg.ts"
 import * as Stream from "effect/Stream"
 import * as ChildProcess from "effect/process/ChildProcess"
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner"
 import type { TimelineInput } from "../audio.ts"
 import * as Clips from "../audio.ts"
+import { FfmpegUnavailableError } from "../internal/ffmpeg.ts"
 import * as Loudness from "../internal/loudness.ts"
+import { findScene } from "../internal/scenes.ts"
 import { read as readWav } from "../internal/wav.ts"
 import * as Words from "../internal/words.ts"
 import type { Sound, SpeechError } from "../speech/synthesizer.ts"
@@ -354,7 +355,7 @@ export const select = Effect.fnUntraced(function* <E>(
   prepared: Composition.Prepared<E>,
   { scene, span }: { readonly scene?: string | undefined; readonly span?: Span | undefined },
 ) {
-  const named = scene === undefined ? undefined : yield* Composition.findScene(prepared.scenes, scene)
+  const named = scene === undefined ? undefined : yield* findScene(prepared.scenes, scene)
   if (span === undefined) return named
   const base = named ?? {
     startFrame: Composition.FrameIndex.make(0),

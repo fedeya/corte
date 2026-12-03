@@ -95,13 +95,13 @@ const resvgWorker = Effect.fn("RasterBenchmark.resvg")(function* (directory: str
 const prepareFixture = Effect.fn("RasterBenchmark.prepareFixture")(function* (directory: string) {
   const fs = yield* FileSystem.FileSystem
   const path = yield* Path.Path
-  const { default: showcase } = yield* Effect.tryPromise({
+  const { default: showcase, files } = yield* Effect.tryPromise({
     try: () => import("../examples/showcase/Showcase.ts"),
     catch: (cause) => new BenchmarkError({ message: "Could not load the showcase", cause }),
   })
-  const { video, sceneAt, assets } = yield* Composition.prepare(showcase, undefined)
+  const { video, sceneAt, assets } = yield* Composition.prepare(showcase)
   const toSvg = Resvg.svg(assets)
-  const { fonts, images = {} } = showcase.definition.assets
+  const { fonts, images } = files
   const [fontFamily, font] = Object.entries(fonts)[0] ?? ["Inter", ""]
   const absolutePath = (file: string | URL) =>
     typeof file === "string" ? Effect.succeed(path.resolve(file)) : path.fromFileUrl(file)

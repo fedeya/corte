@@ -42,17 +42,14 @@ it.effect("says lines once, captions them with their text, and plays the takes",
   withCache((directory) =>
     Effect.gen(function* () {
       const spoken: Array<string> = []
-      const composition = Composition.make({
-        video,
-        assets: { fonts: { Inter: inter } },
-        prepare: blank,
-        audio: {
-          clips: [
-            Speech.say("Hello there.", { startFrame: 0 }),
-            Speech.say("¡Corten!", { startFrame: 30, language: "es", voice: "F2", caption: "Cut!" }),
-            Speech.say("Off the record.", { startFrame: 45, caption: false }),
-          ],
-        },
+      const saying = (clips: Audio.Declaration) =>
+        Composition.make({ video, assets: { fonts: { Inter: inter } }, prepare: blank, audio: clips })
+      const composition = saying({
+        clips: [
+          Speech.say("Hello there.", { startFrame: 0 }),
+          Speech.say("¡Corten!", { startFrame: 30, language: "es", voice: "F2", caption: "Cut!" }),
+          Speech.say("Off the record.", { startFrame: 45, caption: false }),
+        ],
       })
       const synthesizer = toneSynthesizer(spoken)
       const prepared = yield* Composition.prepare(composition, undefined).pipe(Effect.provide(synthesizer))
@@ -75,9 +72,8 @@ it.effect("says lines once, captions them with their text, and plays the takes",
       yield* again.audio
       expect(spoken).toHaveLength(3)
       // A new setting or model is a new take.
-      const other = Composition.make({
-        ...composition.definition,
-        audio: { clips: [Speech.say("Hello there.", { speed: 1.3 }), Speech.say("Hello there.", { model: "kokoro" })] },
+      const other = saying({
+        clips: [Speech.say("Hello there.", { speed: 1.3 }), Speech.say("Hello there.", { model: "kokoro" })],
       })
       yield* (yield* Composition.prepare(other, undefined).pipe(Effect.provide(synthesizer))).audio
       expect(spoken).toEqual(["Hello there.", "¡Corten!", "Off the record.", "Hello there.", "Hello there."])

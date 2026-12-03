@@ -1,5 +1,5 @@
 import { Schema } from "effect"
-import { Audio, Captions, Sequence, Video, VideoUI } from "corte"
+import { Audio, Captions, Composition, Sequence, Video, VideoUI } from "corte"
 import { soundtrack } from "./cuts-score.ts"
 import { fps, segments } from "./cuts-timeline.ts"
 import {
@@ -146,12 +146,14 @@ const UprightCaption = Video.view({
   },
 })
 
-export default Sequence.make({
-  format: { width, height, fps },
-  audio: soundtrack,
-  captions: { lingerFrames: 6, draw: VideoUI.overlay(UprightCaption, (caption) => ({ caption })) },
-  assets,
-  scenes: scenes((scene) =>
-    VideoUI.shot(Upright, (_, at) => ({ scene, cues: typeof scene === "number" ? segmentCues(scene, at) : {} })),
-  ),
-})
+export default Composition.entry(
+  Sequence.make({
+    format: { width, height, fps },
+    audio: soundtrack,
+    captions: { lingerFrames: 6, draw: VideoUI.overlay(UprightCaption, (caption) => ({ caption })) },
+    assets,
+    scenes: scenes((scene) =>
+      VideoUI.shot(Upright, (_, at) => ({ scene, cues: typeof scene === "number" ? segmentCues(scene, at) : {} })),
+    ),
+  }),
+)

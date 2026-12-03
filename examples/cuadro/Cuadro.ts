@@ -1,4 +1,4 @@
-import { Captions, type Scene, Sequence, Video, VideoUI } from "corte"
+import { Captions, Composition, type Scene, Sequence, Video, VideoUI } from "corte"
 import { Effect, Schema } from "effect"
 import { Demo, PixelEra, Triangles } from "./digital.ts"
 import { Corte, Now } from "./finale.ts"
@@ -214,13 +214,15 @@ const Caption = Video.view({
   },
 })
 
-export default Sequence.make({
-  format: { width, height, fps },
-  assets,
-  scenes: [shot(eras[0], 0), ...eras.slice(1).map((era, index) => shot(era, index + 1))],
-  audio: Effect.sync(() => ({
-    duckMusic: true,
-    clips: [{ source: { kind: "wav", bytes: score() }, role: "music", gain: 0.6 }],
-  })),
-  captions: { lingerFrames: 6, draw: VideoUI.overlay(Caption, (caption) => ({ caption })) },
-})
+export default Composition.entry(
+  Sequence.make({
+    format: { width, height, fps },
+    assets,
+    scenes: [shot(eras[0], 0), ...eras.slice(1).map((era, index) => shot(era, index + 1))],
+    audio: Effect.sync(() => ({
+      duckMusic: true,
+      clips: [{ source: { kind: "wav", bytes: score() }, role: "music", gain: 0.6 }],
+    })),
+    captions: { lingerFrames: 6, draw: VideoUI.overlay(Caption, (caption) => ({ caption })) },
+  }),
+)

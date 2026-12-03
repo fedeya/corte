@@ -25,7 +25,8 @@
     "./Strip": "./src/render/strip.ts",
     "./Svg": "./src/render/svg.ts",
     "./Video": "./src/effect-ui/vocabulary.ts",
-    "./VideoUI": "./src/effect-ui/renderer.ts"
+    "./VideoUI": "./src/effect-ui/renderer.ts",
+    "./internal/scenes": "./src/internal/scenes.ts"
   },
   "dependencies": {
     "@effect/ui": "https://pkg.pr.new/Effect-TS/ui/@effect/ui@f4cddd0dc9fbea80811ae6b4de3a49e1328951fb",

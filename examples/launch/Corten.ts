@@ -1,5 +1,5 @@
 import { Schema } from "effect"
-import { Animation, Captions, Sequence, Speech, Video, VideoUI } from "corte"
+import { Animation, Captions, Composition, Sequence, Speech, Video, VideoUI } from "corte"
 import { AssetId } from "corte/Scene"
 import { inter } from "../hello-video/settings.ts"
 import { soundtrack } from "./corten-score.ts"
@@ -673,53 +673,60 @@ const voices = (list: ReadonlyArray<Line>) =>
 const shot = (take: TakeName) => VideoUI.shot(Take, () => ({ take }))
 const wipe = { kind: "wipe", durationInFrames: transition.wipe } as const
 
-export default Sequence.make({
-  format: { width, height, fps },
-  audio: soundtrack,
-  captions: {
-    lingerFrames: 8,
-    draw: VideoUI.overlay(DirectorCaption, (caption, at) => ({ caption, hidden: at.frame >= start.logo + logo.cut })),
-  },
-  assets: {
-    fonts: { Inter: inter, [mono]: new URL("./assets/final-final/JetBrainsMono-Medium.ttf", import.meta.url) },
-    defaultFont: "Inter",
-    images: { grain: new URL("./assets/final-final/grain.png", import.meta.url) },
-    videos: { dailies: new URL("./assets/corten/dailies.mp4", import.meta.url) },
-  },
-  scenes: [
-    {
-      name: takes.first.name,
-      durationInFrames: takes.first.durationInFrames,
-      clips: voices(lines.first),
-      render: shot("first"),
+export default Composition.entry(
+  Sequence.make({
+    format: { width, height, fps },
+    audio: soundtrack,
+    captions: {
+      lingerFrames: 8,
+      draw: VideoUI.overlay(DirectorCaption, (caption, at) => ({ caption, hidden: at.frame >= start.logo + logo.cut })),
     },
-    {
-      name: takes.second.name,
-      durationInFrames: takes.second.durationInFrames,
-      transition: wipe,
-      clips: voices(lines.second),
-      render: shot("second"),
+    assets: {
+      fonts: { Inter: inter, [mono]: new URL("./assets/final-final/JetBrainsMono-Medium.ttf", import.meta.url) },
+      defaultFont: "Inter",
+      images: { grain: new URL("./assets/final-final/grain.png", import.meta.url) },
+      videos: { dailies: new URL("./assets/corten/dailies.mp4", import.meta.url) },
     },
-    {
-      name: takes.third.name,
-      durationInFrames: takes.third.durationInFrames,
-      transition: wipe,
-      clips: voices(lines.third),
-      render: shot("third"),
-    },
-    {
-      name: takes.last.name,
-      durationInFrames: takes.last.durationInFrames,
-      transition: wipe,
-      clips: voices(lines.last),
-      render: shot("last"),
-    },
-    {
-      name: credits.name,
-      durationInFrames: credits.durationInFrames,
-      transition: { kind: "fade", durationInFrames: credits.fade },
-      render: VideoUI.shot(Credits),
-    },
-    { name: logo.name, durationInFrames: logo.durationInFrames, clips: voices(lines.logo), render: VideoUI.shot(Logo) },
-  ],
-})
+    scenes: [
+      {
+        name: takes.first.name,
+        durationInFrames: takes.first.durationInFrames,
+        clips: voices(lines.first),
+        render: shot("first"),
+      },
+      {
+        name: takes.second.name,
+        durationInFrames: takes.second.durationInFrames,
+        transition: wipe,
+        clips: voices(lines.second),
+        render: shot("second"),
+      },
+      {
+        name: takes.third.name,
+        durationInFrames: takes.third.durationInFrames,
+        transition: wipe,
+        clips: voices(lines.third),
+        render: shot("third"),
+      },
+      {
+        name: takes.last.name,
+        durationInFrames: takes.last.durationInFrames,
+        transition: wipe,
+        clips: voices(lines.last),
+        render: shot("last"),
+      },
+      {
+        name: credits.name,
+        durationInFrames: credits.durationInFrames,
+        transition: { kind: "fade", durationInFrames: credits.fade },
+        render: VideoUI.shot(Credits),
+      },
+      {
+        name: logo.name,
+        durationInFrames: logo.durationInFrames,
+        clips: voices(lines.logo),
+        render: VideoUI.shot(Logo),
+      },
+    ],
+  }),
+)

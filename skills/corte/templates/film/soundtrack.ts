@@ -10,7 +10,7 @@ const output = process.argv[2] ?? "soundtrack.wav"
 
 BunRuntime.runMain(
   Effect.gen(function* () {
-    const prepared = yield* Composition.prepare(film, undefined)
+    const prepared = yield* Composition.prepare(film)
     yield* Movie.soundtrack({ prepared, output })
     yield* Console.log(`Wrote ${output}`)
   }).pipe(

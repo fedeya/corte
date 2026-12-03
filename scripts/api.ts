@@ -63,7 +63,8 @@ const program = Effect.gen(function* () {
   const { exports } = yield* Schema.decodeEffect(Manifest)(yield* fs.readFileString(path.join(core, "package.json")))
   const modules = [
     ...Object.entries(exports)
-      .filter(([subpath]) => !skipped.has(subpath))
+      // `./internal/*` is for corte's own packages, the command's, never a film's.
+      .filter(([subpath]) => !skipped.has(subpath) && !subpath.startsWith("./internal/"))
       .map(([subpath, target]) => ({ name: subpath.slice(2), file: path.join(core, target) })),
     { name: "Skia", file: path.join(root, "packages/skia/src/index.ts") },
   ].map(({ name, file }) => ({ slug: name.toLowerCase(), name, file }))

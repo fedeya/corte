@@ -60,18 +60,18 @@ const Showcase = Video.component({
   },
 })
 
-const ShowcaseInput = Schema.Struct({
-  title: Title,
+/** What `--input` gives the film: its title, and the edits to it, each from a frame on. */
+const Input = Schema.Struct({
+  title: Title.pipe(Schema.withDecodingDefaultKey(Effect.succeed("Built with Effect"))),
   titleEdits: Schema.Array(
     Schema.Struct({ frame: FrameIndex.check(Schema.isLessThan(video.durationInFrames)), title: Title }),
-  ),
+  ).pipe(Schema.withDecodingDefaultKey(Effect.succeed([{ frame: 150, title: "Rendered natively" }]))),
 })
 
-const decodeInput = Schema.decodeUnknownEffect(ShowcaseInput, { onExcessProperty: "error" })
-const defaultInput = { title: "Built with Effect", titleEdits: [{ frame: 150, title: "Rendered natively" }] }
+/** The showcase's files, for a benchmark that reads them itself. */
+export const files = { fonts: assets.fonts, images: { [artwork]: new URL("./assets/wave.png", import.meta.url) } }
 
-const prepare = Effect.fn("Showcase.prepare")(function* (input: unknown) {
-  const { title, titleEdits } = yield* decodeInput(input === undefined ? defaultInput : input)
+export const prepare = Effect.fn("Showcase.prepare")(function* ({ title, titleEdits }: typeof Input.Type) {
   const initialProps = Object.freeze({ frame: FrameIndex.make(0), initialModel: Object.freeze({ title }) })
   const modelAt = Replay.prepare({
     component: Showcase,
@@ -85,8 +85,4 @@ const prepare = Effect.fn("Showcase.prepare")(function* (input: unknown) {
     )
 })
 
-export default Composition.make({
-  video,
-  prepare,
-  assets: { fonts: assets.fonts, images: { [artwork]: new URL("./assets/wave.png", import.meta.url) } },
-})
+export default Composition.entry(Composition.make({ video, props: Input, assets: files, prepare }))

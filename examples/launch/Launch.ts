@@ -1,4 +1,4 @@
-import { Video, VideoUI } from "corte"
+import { Composition, Video, VideoUI } from "corte"
 import { AssetId } from "corte/Scene"
 import { assets } from "../hello-video/settings.ts"
 import { soundtrack } from "./audio.ts"
@@ -239,14 +239,19 @@ const Broadcast = Video.view({
   },
 })
 
-export default VideoUI.composition({
-  video,
-  audio: soundtrack({ score: wav, voices }),
-  assets: {
-    fonts: assets.fonts,
-    images: Object.fromEntries(
-      [terminal, rupture, city, pilot, poster, strip].map((id) => [id, new URL(`./assets/${id}.png`, import.meta.url)]),
-    ),
-  },
-  component: Broadcast,
-})
+export default Composition.entry(
+  VideoUI.composition({
+    video,
+    audio: soundtrack({ score: wav, voices }),
+    assets: {
+      fonts: assets.fonts,
+      images: Object.fromEntries(
+        [terminal, rupture, city, pilot, poster, strip].map((id) => [
+          id,
+          new URL(`./assets/${id}.png`, import.meta.url),
+        ]),
+      ),
+    },
+    component: Broadcast,
+  }),
+)

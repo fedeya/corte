@@ -1,7 +1,7 @@
 import { Schema } from "effect"
 import { Easing, graphemes, keyframesUnsafe } from "corte/Animation"
 import { FrameIndex } from "corte/Composition"
-import { Captions, Sequence, Video, VideoUI } from "corte"
+import { Captions, Composition, Sequence, Video, VideoUI } from "corte"
 import { AssetId, type TextBox } from "corte/Scene"
 import { inter } from "../hello-video/settings.ts"
 import { soundtrack, voiceClip } from "./audio.ts"
@@ -769,25 +769,27 @@ const section = (name: string, start: number, end: number) => ({
   render: everyShot,
 })
 
-export default Sequence.make({
-  format: { width, height, fps: video.fps },
-  audio: soundtrack({ score: wav, voices: [] }),
-  captions: { draw: VideoUI.overlay(Caption, (caption) => ({ caption })) },
-  assets: {
-    fonts: { Inter: inter, [monoFamily]: new URL("./assets/final-final/JetBrainsMono-Medium.ttf", import.meta.url) },
-    defaultFont: "Inter",
-    images: {
-      orbit: new URL("./assets/final-final/orbit.png", import.meta.url),
-      grain: new URL("./assets/final-final/grain.png", import.meta.url),
+export default Composition.entry(
+  Sequence.make({
+    format: { width, height, fps: video.fps },
+    audio: soundtrack({ score: wav, voices: [] }),
+    captions: { draw: VideoUI.overlay(Caption, (caption) => ({ caption })) },
+    assets: {
+      fonts: { Inter: inter, [monoFamily]: new URL("./assets/final-final/JetBrainsMono-Medium.ttf", import.meta.url) },
+      defaultFont: "Inter",
+      images: {
+        orbit: new URL("./assets/final-final/orbit.png", import.meta.url),
+        grain: new URL("./assets/final-final/grain.png", import.meta.url),
+      },
     },
-  },
-  scenes: [
-    section("brief", 0, cut.space),
-    section("orbit", cut.space, cut.undo),
-    section("undo", cut.undo, cut.montage),
-    section("montage", cut.montage, cut.delivery),
-    section("delivery", cut.delivery, cut.release),
-    section("release", cut.release, cut.stinger),
-    section("stinger", cut.stinger, cut.end),
-  ],
-})
+    scenes: [
+      section("brief", 0, cut.space),
+      section("orbit", cut.space, cut.undo),
+      section("undo", cut.undo, cut.montage),
+      section("montage", cut.montage, cut.delivery),
+      section("delivery", cut.delivery, cut.release),
+      section("release", cut.release, cut.stinger),
+      section("stinger", cut.stinger, cut.end),
+    ],
+  }),
+)

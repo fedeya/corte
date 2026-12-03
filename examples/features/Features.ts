@@ -1,4 +1,4 @@
-import { Animation, Video, VideoUI } from "corte"
+import { Animation, Composition, Video, VideoUI } from "corte"
 import { AssetId } from "corte/Scene"
 import { inter } from "../hello-video/settings.ts"
 
@@ -125,12 +125,14 @@ const Tour = Video.view({
   },
 })
 
-export default VideoUI.composition({
-  video,
-  assets: {
-    fonts: { Inter: inter },
-    images: { wave: new URL("../showcase/assets/wave.png", import.meta.url) },
-    videos: { bars: new URL("./assets/bars.mp4", import.meta.url) },
-  },
-  component: Tour,
-})
+export default Composition.entry(
+  VideoUI.composition({
+    video,
+    assets: {
+      fonts: { Inter: inter },
+      images: { wave: new URL("../showcase/assets/wave.png", import.meta.url) },
+      videos: { bars: new URL("./assets/bars.mp4", import.meta.url) },
+    },
+    component: Tour,
+  }),
+)

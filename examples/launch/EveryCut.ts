@@ -1,5 +1,17 @@
 import { Schema } from "effect"
-import { Animation, Audio, Captions, Pixels, type Scene, Sequence, Space, Speech, Video, VideoUI } from "corte"
+import {
+  Animation,
+  Audio,
+  Captions,
+  Composition,
+  Pixels,
+  type Scene,
+  Sequence,
+  Space,
+  Speech,
+  Video,
+  VideoUI,
+} from "corte"
 
 /** The moments a bit keeps time with, in its scene's frames, by name. */
 type Moments = (name: string) => Audio.Cue
@@ -2795,18 +2807,20 @@ export const scenes = <R>(draw: (scene: SceneName) => R) =>
     { name: "finale", durationInFrames: finale.durationInFrames, clips: lines(finale.lines), render: draw("finale") },
   ] as const
 
-export default Sequence.make({
-  format: { width, height, fps },
-  audio: soundtrack,
-  captions: { lingerFrames: 6, draw: VideoUI.overlay(Caption, (caption) => ({ caption })) },
-  assets,
-  scenes: scenes((scene) =>
-    scene === "intro"
-      ? VideoUI.shot(Intro)
-      : scene === "storm"
-        ? VideoUI.shot(Storm)
-        : scene === "finale"
-          ? VideoUI.shot(Finale)
-          : VideoUI.shot(Segment, (_, at) => ({ index: scene, cues: segmentCues(scene, at) })),
-  ),
-})
+export default Composition.entry(
+  Sequence.make({
+    format: { width, height, fps },
+    audio: soundtrack,
+    captions: { lingerFrames: 6, draw: VideoUI.overlay(Caption, (caption) => ({ caption })) },
+    assets,
+    scenes: scenes((scene) =>
+      scene === "intro"
+        ? VideoUI.shot(Intro)
+        : scene === "storm"
+          ? VideoUI.shot(Storm)
+          : scene === "finale"
+            ? VideoUI.shot(Finale)
+            : VideoUI.shot(Segment, (_, at) => ({ index: scene, cues: segmentCues(scene, at) })),
+    ),
+  }),
+)

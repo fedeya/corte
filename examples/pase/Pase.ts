@@ -1,4 +1,4 @@
-import { type Audio, Sequence, Video, VideoUI } from "corte"
+import { type Audio, Composition, Sequence, Video, VideoUI } from "corte"
 import { Effect } from "effect"
 import { score as cuboScore } from "../cubo/score.ts"
 import { World as CuboWorld } from "../cubo/model.ts"
@@ -82,9 +82,11 @@ const shot = (name: PartName): Sequence.Shot<VideoUI.SceneTreeError> => ({
   render: VideoUI.shot(view(name)),
 })
 
-export default Sequence.make({
-  format: { width, height, fps },
-  assets,
-  scenes: [shot(parts[0].name), ...parts.slice(1).map(({ name }) => shot(name))],
-  audio,
-})
+export default Composition.entry(
+  Sequence.make({
+    format: { width, height, fps },
+    assets,
+    scenes: [shot(parts[0].name), ...parts.slice(1).map(({ name }) => shot(name))],
+    audio,
+  }),
+)

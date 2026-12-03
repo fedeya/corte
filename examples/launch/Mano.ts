@@ -1,5 +1,5 @@
 import { Schema } from "effect"
-import { Animation, Captions, Sequence, Speech, Video, VideoUI } from "corte"
+import { Animation, Captions, Composition, Sequence, Speech, Video, VideoUI } from "corte"
 import { AssetId } from "corte/Scene"
 import { inter } from "../hello-video/settings.ts"
 import { soundtrack } from "./mano-score.ts"
@@ -466,29 +466,31 @@ const Caption = Video.view({
 
 const image = (file: string) => new URL(`./assets/${file}`, import.meta.url)
 
-export default Sequence.make({
-  format: { width, height, fps },
-  audio: soundtrack,
-  captions: { lingerFrames: 6, draw: VideoUI.overlay(Caption, (caption) => ({ caption })) },
-  assets: {
-    fonts: { Inter: inter, [mono]: image("final-final/JetBrainsMono-Medium.ttf") },
-    defaultFont: "Inter",
-    images: { capi: image("cuts/snip.webp"), bara: image("cuts/slash.webp"), shocked: image("cuts/blackout.webp") },
-  },
-  scenes: [
-    {
-      name: "game",
-      durationInFrames: skitFrames,
-      clips: lines.map((line) =>
-        Speech.say(line.text, { ...cast[line.speaker], startFrame: line.frame, speaker: line.speaker }),
-      ),
-      render: VideoUI.shot(Game),
+export default Composition.entry(
+  Sequence.make({
+    format: { width, height, fps },
+    audio: soundtrack,
+    captions: { lingerFrames: 6, draw: VideoUI.overlay(Caption, (caption) => ({ caption })) },
+    assets: {
+      fonts: { Inter: inter, [mono]: image("final-final/JetBrainsMono-Medium.ttf") },
+      defaultFont: "Inter",
+      images: { capi: image("cuts/snip.webp"), bara: image("cuts/slash.webp"), shocked: image("cuts/blackout.webp") },
     },
-    {
-      name: "end",
-      durationInFrames: endFrames,
-      transition: { kind: "slice", durationInFrames: sliceFrames },
-      render: VideoUI.shot(End),
-    },
-  ],
-})
+    scenes: [
+      {
+        name: "game",
+        durationInFrames: skitFrames,
+        clips: lines.map((line) =>
+          Speech.say(line.text, { ...cast[line.speaker], startFrame: line.frame, speaker: line.speaker }),
+        ),
+        render: VideoUI.shot(Game),
+      },
+      {
+        name: "end",
+        durationInFrames: endFrames,
+        transition: { kind: "slice", durationInFrames: sliceFrames },
+        render: VideoUI.shot(End),
+      },
+    ],
+  }),
+)

@@ -12,7 +12,14 @@ import type * as Scope from "effect/Scope"
 import * as Semaphore from "effect/Semaphore"
 import type * as Audio from "../audio.ts"
 import type * as Captions from "../captions.ts"
-import { Composition, CueSheet, type FrameIndex, type Spec } from "../composition.ts"
+import {
+  type Composition,
+  CueSheet,
+  type FrameIndex,
+  make as makeComposition,
+  type NoProps,
+  type Spec,
+} from "../composition.ts"
 import * as Assets from "../render/assets.ts"
 import * as Scene from "../scene.ts"
 import { MissingCue, type ShotAt, type ShotFrame } from "../sequence.ts"
@@ -477,13 +484,13 @@ type CompositionOptions<R, S> = {
  */
 export function composition<const Name extends string, Model, Msg, Events, R = never, S = never>(
   options: CompositionOptions<R, S> & { readonly component: Drawable<Name, Record<never, never>, Model, Msg, Events> },
-): Composition<SceneTreeError | Audio.AudioError | Speech.SpeechError | S, R>
+): Composition<SceneTreeError | Audio.AudioError | Speech.SpeechError | S, R, NoProps>
 export function composition<const Name extends string, Props, Model, Msg, Events, R = never, S = never>(
   options: CompositionOptions<R, S> & {
     readonly component: Drawable<Name, Props, Model, Msg, Events>
     readonly props: (frame: FrameIndex) => Props
   },
-): Composition<SceneTreeError | Audio.AudioError | Speech.SpeechError | S, R>
+): Composition<SceneTreeError | Audio.AudioError | Speech.SpeechError | S, R, NoProps>
 export function composition<const Name extends string, Props, Model, Msg, Events, R = never, S = never>({
   video,
   assets,
@@ -494,8 +501,8 @@ export function composition<const Name extends string, Props, Model, Msg, Events
 }: CompositionOptions<R, S> & {
   readonly component: Drawable<Name, Props, Model, Msg, Events>
   readonly props?: (frame: FrameIndex) => Props
-}): Composition<SceneTreeError | Audio.AudioError | Speech.SpeechError | S, R> {
-  return new Composition<SceneTreeError | Audio.AudioError | Speech.SpeechError | S, R>({
+}): Composition<SceneTreeError | Audio.AudioError | Speech.SpeechError | S, R, NoProps> {
+  return makeComposition({
     video,
     assets,
     ...(audio === undefined ? {} : { audio }),
