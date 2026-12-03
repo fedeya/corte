@@ -130,8 +130,6 @@ export interface CaptionFrame {
   readonly frame: FrameIndex
   readonly video: Spec
   readonly fonts: Metrics.Fonts
-  /** A `Sequence`'s named cues, in its frames. A film made from its timeline has none. */
-  readonly cues: Audio.Cues
 }
 
 /**

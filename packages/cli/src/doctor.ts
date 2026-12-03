@@ -97,7 +97,7 @@ export const checks = Effect.gen(function* () {
       Effect.map((ok) =>
         check(
           `voice:${model.name}`,
-          "Speech.say",
+          "Speech.model",
           `corte install speech ${model.name}`,
         )(ok, ok ? model.title : `not installed (${Math.round(model.size / 1e6)} MB)`),
       ),

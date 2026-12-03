@@ -23,19 +23,20 @@ corte render ./Film.ts --output film.mp4
 Every module is a namespace of `"corte"`, as in Effect, and also its own entry point:
 
 ```ts
-import { Animation, Composition, Movie, Resvg, Scene, Sequence, Skia, Video, VideoUI } from "corte"
+import { Animation, Composition, Film, Movie, Resvg, Scene, Skia, Video, VideoUI } from "corte"
 import { spring } from "corte/Animation"
 ```
 
 - Authoring: `Video` (the Effect UI vocabulary and `Video.view`), `VideoUI`, `Scene`,
-  `Composition`, `Sequence`, `Animation`, `Audio`, `Sound`, `Speech`, `Captions`, `Replay`.
+  `Composition`, `Film`, `Moment`, `Tempo`, `Cut`, `Mix`, `Animation`, `Audio`, `Sound`, `Speech`,
+  `Captions`, `Replay`.
 - Rendering: `Movie.render` and the `Encoder` service, `Resvg` and `Skia` behind the same
   `Rasterizer` service, `Assets`, `Svg`, `Strip`, `Output`. Skia's native addon comes in an
   optional, per-platform package (macOS ARM64 for now) that your package manager installs only
   where it runs.
 - The `corte` command: `preview`, `render`, `frame`, `strip`, `timeline`, `inspect`, `captions`
   and `install`. It runs on Bun, which loads your TypeScript compositions as they are.
-- Voices: `Speech.say` lines are said on your machine by a model that `corte install speech`
+- Voices: a film's lines are said on your machine by a model that `corte install speech`
   downloads once: Supertonic 3 (31 languages, OpenRAIL-M, which asks you to say the voice is
   machine-generated), Kokoro or Kitten (English, Apache-2.0). They run on `onnxruntime-node`, and
   Kokoro and Kitten on `phonemizer` too: optional peers, which only projects that speak install.

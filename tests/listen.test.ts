@@ -2,7 +2,7 @@ import { BunServices } from "@effect/platform-bun"
 import { expect, it } from "@effect/vitest"
 import { Effect, Layer } from "effect"
 import { assets } from "../examples/hello-video/settings.ts"
-import { Audio, Movie, Scene, Sequence, Speech } from "corte"
+import { Audio, Composition, Film, Movie, Scene, Sound, Speech, Video } from "corte"
 import { prepare } from "corte/Composition"
 
 // Listening to a mix: its loudness as BS.1770 measures it, how far each voice stands over what
@@ -17,13 +17,11 @@ const tone = (hertz: number, amplitude: number, seconds: number) =>
 const stereo = (samples: Float32Array) => Audio.wav({ channels: [samples, samples] })
 
 const movie = (clips: ReadonlyArray<typeof Audio.Clip.Encoded>, duckMusic = false) =>
-  Sequence.make({
-    format,
+  Composition.make({
+    video: { ...format, durationInFrames: 40 },
     assets,
     audio: { duckMusic, clips },
-    scenes: [
-      { name: "only", durationInFrames: 40, render: () => Effect.succeed(Scene.frame(format, Scene.group([]))) },
-    ],
+    prepare: () => Effect.succeed(() => Effect.succeed(Scene.frame(format, Scene.group([])))),
   })
 
 it.effect("measures a mix as BS.1770 does: a 1 kHz sine at -20 dBFS in both channels is -20 LUFS", () =>
@@ -134,18 +132,31 @@ const ready = await Effect.runPromise(
   ),
 )
 
+class Narrator extends Speech.Voice<Narrator>()("listen/Narrator") {}
+const Black = Video.view({ name: "Black", view: (h) => h.group() })
+
 it.effect.skipIf(!ready)(
   "hears a line said by Kokoro over quiet music",
   () =>
     Effect.gen(function* () {
-      const said = (gain: number) =>
-        movie([
-          { source: { kind: "wav", bytes: stereo(tone(220, gain, 4)) }, role: "music" },
-          Speech.say("The herd has noticed.", { startFrame: 5, model: "kokoro", voice: "bm_george" }),
-        ])
+      const music = Sound.fromSamples("music", { sampleRate: 48_000, channels: [tone(220, 0.02, 4)], role: "music" })
+      const said = Film.composition({
+        video: format,
+        assets,
+        timeline: () =>
+          Film.shot(
+            Black,
+            Effect.gen(function* () {
+              yield* Sound.play(music)
+              yield* Effect.sleep("0.5 seconds")
+              yield* Narrator.say("The herd has noticed.")
+              yield* Effect.sleep("1 second")
+            }),
+          ),
+      }).pipe(Composition.provide(Narrator.toLayer(Speech.model("kokoro", { voice: "bm_george" }))))
       const transcriber = yield* Speech.Transcriber
       const quiet = yield* Movie.listen({
-        prepared: yield* prepare(said(0.02), undefined),
+        prepared: yield* prepare(said, undefined),
         transcribe: transcriber.transcribe,
       })
       expect(quiet.lines[0]?.understood).toBe(1)

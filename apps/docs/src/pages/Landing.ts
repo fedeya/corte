@@ -124,15 +124,15 @@ const crew = [
   },
   {
     department: "Sound",
-    does: "Clips placed by frame, music ducked under voice, effects synthesized in TypeScript, lines said by AI voices on your machine, and captions timed from them.",
+    does: "Sounds played where the timeline is, effects synthesized in TypeScript, lines said by AI voices on your machine, music ducked under them, and captions timed from them.",
     guides: ["audio-and-captions"],
-    modules: ["Audio", "Speech", "Sound", "Captions"],
+    modules: ["Sound", "Speech", "Mix", "Captions"],
   },
   {
     department: "Editing",
-    does: "Named shots back to back, with cuts, fades, wipes, slides, irises and zooms, and cues the picture and the sound both keep time with.",
+    does: "A film from its timeline: shots one after another, cut on the beat or on a line, with fades, wipes, slides, irises and zooms, and the moments the picture and the sound both keep time with.",
     guides: ["compositions"],
-    modules: ["Sequence", "Composition"],
+    modules: ["Film", "Tempo", "Cut", "Composition"],
   },
   {
     department: "Lab",

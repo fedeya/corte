@@ -62,8 +62,9 @@ The [docs site](apps/docs) has the guides and the API reference.
 
 - **Composing.** `Video.view` components on a small vocabulary (`h.group`, `h.stack`, `h.layer`,
   `h.rect`, `h.ellipse`, `h.path`, `h.label`, `h.span`, `h.image`, `h.video`, `h.mask`),
-  `VideoUI.composition` for one component, and `Sequence.make` for named shots with fade, wipe and
-  slide transitions.
+  `VideoUI.composition` for one component, and `Film.composition` for a film made from its
+  timeline: shots one after another, the sounds and lines they play, and transitions centred on
+  each cut.
 - **Text and layout** from the fonts' own metrics: anchors, lines, wrapping, boxes, badges and
   stacks, with no measuring in the view, and text along any curve. Fonts are faces under keys you
   choose.

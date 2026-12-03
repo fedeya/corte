@@ -4,10 +4,9 @@ import { join } from "node:path"
 import { ConfigProvider, Effect, FileSystem, Layer } from "effect"
 import { stereoPcm16 } from "./fixtures/wav.ts"
 import { inter } from "../examples/hello-video/settings.ts"
-import { Audio, Captions, Composition, Scene, Speech } from "corte"
+import { Captions, Composition, Film, Speech, Video } from "corte"
 
-const video = { width: 32, height: 16, fps: 10, durationInFrames: 60 }
-const blank = () => Effect.succeed(() => Effect.succeed(Scene.frame(video, Scene.group([]))))
+const video = { width: 32, height: 16, fps: 10 }
 
 // A synthesizer that says every line as a tone a twentieth of a second per character, and counts.
 const toneSynthesizer = (spoken: Array<string>) =>
@@ -38,105 +37,37 @@ const withCache = <A, E, R>(effect: (directory: string) => Effect.Effect<A, E, R
     )
   })
 
-it.effect("says lines once, captions them with their text, and plays the takes", () =>
+class Narrator extends Speech.Voice<Narrator>()("speech/Narrator") {}
+const Black = Video.view({ name: "Black", view: (h) => h.group() })
+
+it.effect("trims the silence around a model's takes: a line starts when it's said, captioned while it's heard", () =>
   withCache((directory) =>
     Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
       const spoken: Array<string> = []
-      const saying = (clips: Audio.Declaration) =>
-        Composition.make({ video, assets: { fonts: { Inter: inter } }, prepare: blank, audio: clips })
-      const composition = saying({
-        clips: [
-          Speech.say("Hello there.", { startFrame: 0 }),
-          Speech.say("¡Corten!", { startFrame: 30, language: "es", voice: "F2", caption: "Cut!" }),
-          Speech.say("Off the record.", { startFrame: 45, caption: false }),
-        ],
-      })
-      const synthesizer = toneSynthesizer(spoken)
-      const prepared = yield* Composition.prepare(composition, undefined).pipe(Effect.provide(synthesizer))
-      const timeline = yield* prepared.audio
-      expect(timeline?.clips.map((clip) => clip.source.kind)).toEqual(["file", "file", "file"])
-      expect(timeline?.clips.map((clip) => clip.role)).toEqual(["voice", "voice", "voice"])
-      const files =
-        timeline?.clips.flatMap((clip) => (clip.source.kind === "file" ? [String(clip.source.path)] : [])) ?? []
-      expect(files.every((file) => file.startsWith(join(directory, "speech")))).toBe(true)
-      // Captions time from the trimmed takes: "Hello there." is 12 characters, 0.6 s of tone plus the
-      // 0.18 s kept around it, so 8 frames, and it lingers 3.
-      expect(yield* prepared.captions).toEqual([
-        { text: "Hello there.", startFrame: 0, endFrame: 11 },
-        { text: "Cut!", startFrame: 30, endFrame: 39 },
-      ])
-      expect(spoken).toEqual(["Hello there.", "¡Corten!", "Off the record."])
-
-      // A second preparation finds every take in the cache.
-      const again = yield* Composition.prepare(composition, undefined).pipe(Effect.provide(synthesizer))
-      yield* again.audio
-      expect(spoken).toHaveLength(3)
-      // A new setting or model is a new take.
-      const other = saying({
-        clips: [Speech.say("Hello there.", { speed: 1.3 }), Speech.say("Hello there.", { model: "kokoro" })],
-      })
-      yield* (yield* Composition.prepare(other, undefined).pipe(Effect.provide(synthesizer))).audio
-      expect(spoken).toEqual(["Hello there.", "¡Corten!", "Off the record.", "Hello there.", "Hello there."])
-    }),
-  ).pipe(Effect.provide(BunServices.layer)),
-)
-
-it.effect("says lines one after another, however long each one turns out", () =>
-  withCache(() =>
-    Effect.gen(function* () {
-      const synthesizer = toneSynthesizer([])
-      const prepare = (clips: ReadonlyArray<ReturnType<typeof Speech.say>>) =>
-        Composition.prepare(
-          Composition.make({ video, assets: { fonts: { Inter: inter } }, prepare: blank, audio: { clips } }),
-          undefined,
-        ).pipe(Effect.provide(synthesizer))
-      const prepared = yield* prepare([
-        Speech.say("Three.", { after: { cue: "two", gap: -2 } }),
-        Speech.say("One.", { id: "one", startFrame: 2, speaker: "ANA" }),
-        Speech.say("And two.", { id: "two", after: "one", gap: 3, speaker: "BEA", filters: Audio.radio }),
-      ])
-      // Each take is its tone plus 0.18 s kept around it: "One." 0.38 s, 4 frames; "And two." 0.58 s, 6.
-      const timeline = yield* prepared.audio
-      expect(timeline?.clips.map((clip) => clip.startFrame)).toEqual([13, 2, 9])
-      expect(timeline?.clips[2]?.filters).toEqual(Audio.radio)
-      expect(
-        (yield* prepared.captions).map(({ text, startFrame, speaker }) => ({ text, startFrame, speaker })),
-      ).toEqual([
-        { text: "One.", startFrame: 2, speaker: "ANA" },
-        { text: "And two.", startFrame: 9, speaker: "BEA" },
-        { text: "Three.", startFrame: 13, speaker: undefined },
-      ])
-      const missing = yield* Effect.flip((yield* prepare([Speech.say("Hi.", { after: "nobody" })])).audio)
-      expect(missing.message).toContain('No cue is named "nobody"')
-      const circle = yield* Effect.flip(
-        (yield* prepare([Speech.say("Hi.", { id: "a", after: "b" }), Speech.say("Hey.", { id: "b", after: "a" })]))
-          .audio,
+      const film = Film.composition({
+        video,
+        assets: { fonts: { Inter: inter } },
+        timeline: () =>
+          Film.shot(
+            Black,
+            Effect.gen(function* () {
+              yield* Narrator.say("Hello there.")
+              yield* Effect.sleep("1 second")
+            }),
+          ),
+        captions: { linger: "0.3 seconds" },
+      }).pipe(
+        Composition.provide(
+          Narrator.toLayer(Speech.model("supertonic-3")).pipe(Layer.provide(toneSynthesizer(spoken))),
+        ),
       )
-      expect(circle.message).toContain("go round in a circle")
-    }),
-  ).pipe(Effect.provide(BunServices.layer)),
-)
-
-it.effect("asks for a synthesizer only when there is something to say", () =>
-  withCache(() =>
-    Effect.gen(function* () {
-      const silent = yield* Composition.prepare(
-        Composition.make({ video, assets: { fonts: { Inter: inter } }, prepare: blank }),
-        undefined,
-      )
-      expect(yield* silent.audio).toBeUndefined()
-      const speaking = yield* Composition.prepare(
-        Composition.make({
-          video,
-          assets: { fonts: { Inter: inter } },
-          prepare: blank,
-          audio: { clips: [Speech.say("Is anyone there?")] },
-        }),
-        undefined,
-      )
-      const error = yield* Effect.flip(speaking.audio)
-      expect(error._tag).toBe("SpeechError")
-      expect(error.message).toContain("provide a Speech.Synthesizer")
+      const prepared = yield* Composition.prepare(film, undefined)
+      // "Hello there." is 12 characters, 0.6 s of tone, and its take keeps 0.18 s around it of the
+      // second of silence it was said with: 0.78 s, heard on 8 frames, and it lingers 3.
+      expect(yield* prepared.captions).toEqual([{ text: "Hello there.", startFrame: 0, endFrame: 11 }])
+      expect(spoken).toEqual(["Hello there."])
+      expect(yield* fs.readDirectory(join(directory, "speech"))).toHaveLength(1)
     }),
   ).pipe(Effect.provide(BunServices.layer)),
 )

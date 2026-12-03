@@ -1131,7 +1131,6 @@ const prepare = Effect.fnUntraced(function* <E, R, RA, S, C>(
         durationInFrames: placed.last - placed.first,
         fps,
         at: Moment.fromFrameUnsafe(frame, fps),
-        cues: {},
       },
       fonts: assets.fonts,
       cut,
@@ -1139,7 +1138,7 @@ const prepare = Effect.fnUntraced(function* <E, R, RA, S, C>(
     })
 
   // Two shots over a transition centred on their cut, the incoming one over the outgoing one as the
-  // frame goes through it: every frame of it shows both, as `Sequence`'s do.
+  // frame goes through it: every frame of it shows both.
   const frameLength = Moment.flicksPerSecond / fps
   const across = Effect.fnUntraced(function* (outgoing: Placed, incoming: Placed, enter: Transition, frame: number) {
     const over = Duration.toSeconds(enter.over) * Moment.flicksPerSecond
@@ -1231,7 +1230,7 @@ const prepare = Effect.fnUntraced(function* <E, R, RA, S, C>(
     const picture = yield* pictureAt(frame)
     const caption = drawCaption === undefined ? undefined : Captions.at(cues, frame)
     if (drawCaption === undefined || caption === undefined) return picture
-    const drawn = yield* drawCaption(caption, { frame, video, fonts: assets.fonts, cues: {} })
+    const drawn = yield* drawCaption(caption, { frame, video, fonts: assets.fonts })
     const overlay = Decoded.has(drawn)
       ? drawn
       : yield* Scene.decode(drawn).pipe(
@@ -1248,7 +1247,6 @@ const prepare = Effect.fnUntraced(function* <E, R, RA, S, C>(
     scenes,
     audio,
     captions: Effect.succeed(cues),
-    cues: Effect.succeed({}),
     problems: Effect.succeed(problems),
   }
   return prepared

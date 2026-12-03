@@ -302,7 +302,58 @@ describe("Cut.beat", () => {
   )
 })
 
+// Plain grounds, for what a transition shows of each.
+const Scarlet = Video.view({
+  name: "Scarlet",
+  view: (h) => h.rect.geometry({ x: 0, y: 0, width: 40, height: 20 }).style({ fill: "#FF0000" }),
+})
+const Navy = Video.view({
+  name: "Navy",
+  view: (h) => h.rect.geometry({ x: 0, y: 0, width: 40, height: 20 }).style({ fill: "#0000FF" }),
+})
+
 describe("Film.layout's transitions", () => {
+  it.effect("wipes, slides, opens an iris, slices the last shot in two and zooms in, across the cut", () =>
+    Effect.gen(function* () {
+      type Kind = "wipe" | "slide" | "iris" | "slice" | "zoom"
+      // The frame on the cut, halfway through a transition from 0.8 to 1.2 seconds.
+      const middle = Effect.fnUntraced(function* (kind: Kind) {
+        const prepared = yield* prepare(
+          Film.composition({
+            video,
+            assets,
+            timeline: () =>
+              Effect.gen(function* () {
+                yield* Film.shot(Scarlet, Effect.sleep("1 second"))
+                yield* Film.shot(Navy, Effect.sleep("1 second"), { enter: { kind, over: "0.4 seconds" } })
+              }),
+          }),
+        )
+        return yield* resvgOver(prepared.assets).look(yield* prepared.sceneAt(Composition.FrameIndex.make(10)))
+      })
+      // The wipe has come from the left; the slide pushes the last shot out to the left.
+      const wipe = yield* middle("wipe")
+      expect(wipe.at(2, 10)).toEqual([0, 0, 255])
+      expect(wipe.at(37, 10)).toEqual([255, 0, 0])
+      const slide = yield* middle("slide")
+      expect(slide.at(2, 10)).toEqual([255, 0, 0])
+      expect(slide.at(37, 10)).toEqual([0, 0, 255])
+      // The iris shows the next shot in the middle and the last one in the corners.
+      const iris = yield* middle("iris")
+      expect(iris.at(20, 10)).toEqual([0, 0, 255])
+      expect(iris.at(1, 1)).toEqual([255, 0, 0])
+      // The slice has parted along the diagonal: the next shot on the cut, the last in the far corners.
+      const slice = yield* middle("slice")
+      expect(slice.at(20, 10)).toEqual([0, 0, 255])
+      expect(slice.at(1, 1)).toEqual([255, 0, 0])
+      expect(slice.at(38, 18)).toEqual([255, 0, 0])
+      // The zoom is half faded in everywhere.
+      const [red = 0, , blue = 0] = (yield* middle("zoom")).at(20, 10)
+      expect(red).toBeGreaterThan(60)
+      expect(blue).toBeGreaterThan(60)
+    }).pipe(Effect.provide(BunServices.layer)),
+  )
+
   it.effect("fails a shot too short for half of the transition into it and half of the one out of it", () =>
     Effect.gen(function* () {
       const fade = { kind: "fade", over: "0.6 seconds" } as const
