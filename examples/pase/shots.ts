@@ -1,4 +1,5 @@
 import { Animation, Space, Video } from "corte"
+import { fromFrameUnsafe } from "corte/Moment"
 import { Fractal, March } from "../cubo/crowd.ts"
 import { Aerial, End as cuboEnd, Party } from "../cubo/finale.ts"
 import type { Ctx, Part as CuboPart } from "../cubo/look.ts"
@@ -30,7 +31,7 @@ import { height, startOf, width } from "./timeline.ts"
 // The film, shot by shot: dusk at the drive-in, the audience arriving, night and its lights, the
 // projector, Cubo on the screen, a dive into the screen and out, fireworks, and the end.
 
-export type Part = (h: Video.H, now: Video.Moment, ctx: Ctx) => Video.Content
+export type Part = (h: Video.H, now: Video.Now, ctx: Ctx) => Video.Content
 
 const seconds = (frame: number) => frame / 30
 
@@ -54,13 +55,18 @@ const Film = (h: Video.H, at: number, ctx: Ctx) => {
   const { part, local } = cuboPartAt(reel)
   const draw = filmParts[part]
   // Cubo's film keeps its own time, whatever moment the drive-in is at: the part at its frame of it.
-  const moment = { frame: local, durationInFrames: cuboLengthOf(part), fps: cuboFps, global: reel, cues: {} }
+  const now = Video.makeNow({
+    frame: local,
+    durationInFrames: cuboLengthOf(part),
+    fps: cuboFps,
+    at: fromFrameUnsafe(reel, cuboFps),
+  })
   return h.group
     .transform({ scale: 2 / 3 })
     .children(
       draw === undefined
         ? h.rect.geometry({ x: 0, y: 0, width, height }).style({ fill: "#000000" })
-        : Video.at(h, { key: "reel", moment }, (then) => draw(h, then, ctx)),
+        : Video.at(h, { key: "reel", now }, (then) => draw(h, then, ctx)),
     )
 }
 

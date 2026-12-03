@@ -24,7 +24,7 @@ Every command takes `--json`: it answers with one JSON object on stdout, `ok` an
 
 `render` builds and rasterizes one frame per core at a time. `--concurrency` changes that; frames still reach FFmpeg in order, and the output is identical to a render one frame at a time. `--backend skia-cpu` picks Skia for `render`, `frame`, `strip` and `preview` alike.
 
-`--range 120:480` renders only those frames, from 120 up to 480, of the composition or of the `--scene`, and `--silent` leaves the sound out.
+`--range 120:480` renders only those frames, from 120 up to 480, of the composition or of the `--scene`, and `--silent` leaves the sound out. Its ends can be moments too, in seconds or as timecodes: `--range 4s:16s`.
 
 A frame's rasterizing runs on threads of its own, but everything built in TypeScript, the views and any source of pixels that draws in code, runs on the one thread of its process. When that's what takes the time, `--processes 4` splits the frames among four processes, each with a thread of its own: it mixes the soundtrack once, saying any lines not yet said, renders each share without sound, and joins the parts without encoding them again, with the sound under them. Each process builds frames on as many cores as are its share, or `--concurrency`. A GIF renders in one process, since its palette comes from every frame.
 

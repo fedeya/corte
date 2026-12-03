@@ -24,10 +24,11 @@ import * as Assets from "../render/assets.ts"
 import * as Scene from "../scene.ts"
 import { MissingCue, type ShotAt, type ShotFrame } from "../sequence.ts"
 import type * as Speech from "../speech/speech.ts"
+import * as Moment from "../moment.ts"
 import * as Metrics from "../text/metrics.ts"
 import { component as define, type Elements, name } from "./elements.ts"
 import * as Host from "./host.ts"
-import { type Fonts, FontsProvider, Moment, type Provided, TimeAt, type Timed } from "./shared.ts"
+import { type Fonts, FontsProvider, Now, type Provided, TimeAt, type Timed } from "./shared.ts"
 
 // Why a component tree didn't become a scene frame.
 
@@ -375,13 +376,13 @@ const timed = <Name extends string, Props, Model, Msg, Events, R>(
 ) =>
   define({
     name: "Frame",
-    props: Schema.Struct({ moment: Moment, props: component.props }),
+    props: Schema.Struct({ now: Now, props: component.props }),
     model: Schema.Struct({}),
     message: Schema.Never,
   }).make({
     init: () => ({}),
     update: {},
-    view: (h) => TimeAt(h, { props: { moment: h.props.moment }, view: () => component(h, { props: h.props.props }) }),
+    view: (h) => TimeAt(h, { props: { now: h.props.now }, view: () => component(h, { props: h.props.props }) }),
   })
 
 // The root of a frame VideoUI draws: the component under the frame's moment and the fonts.
@@ -390,7 +391,7 @@ const provided = <Name extends string, Props, Model, Msg, Events, R>(
 ) =>
   define({
     name: "Frame",
-    props: Schema.Struct({ moment: Moment, fonts: Metrics.Fonts, props: component.props }),
+    props: Schema.Struct({ now: Now, fonts: Metrics.Fonts, props: component.props }),
     model: Schema.Struct({}),
     message: Schema.Never,
   }).make({
@@ -398,7 +399,7 @@ const provided = <Name extends string, Props, Model, Msg, Events, R>(
     update: {},
     view: (h) =>
       TimeAt(h, {
-        props: { moment: h.props.moment },
+        props: { now: h.props.now },
         view: () =>
           FontsProvider(h, { props: { fonts: h.props.fonts }, view: () => component(h, { props: h.props.props }) }),
       }),
@@ -419,25 +420,25 @@ export function prerender<Name extends string, Props, Model, Msg, Events, R>(
   component: Rooted<Name, Props, Model, Msg, Events, R>,
   props: Props,
   viewport: Scene.Viewport,
-  at: { readonly moment: Moment; readonly fonts: Fonts },
+  at: { readonly now: Now; readonly fonts: Fonts },
 ): Effect.Effect<{ readonly scene: Scene.Frame }, SceneTreeError, Exclude<R, Provided>>
 export function prerender<Name extends string, Props, Model, Msg, Events, R>(
   component: Rooted<Name, Props, Model, Msg, Events, R>,
   props: Props,
   viewport: Scene.Viewport,
-  at: { readonly moment: Moment },
+  at: { readonly now: Now },
 ): Effect.Effect<{ readonly scene: Scene.Frame }, SceneTreeError, Exclude<R, Timed>>
 export function prerender<Name extends string, Props, Model, Msg, Events, R>(
   component: Rooted<Name, Props, Model, Msg, Events, R>,
   props: Props,
   viewport: Scene.Viewport,
-  at?: { readonly moment: Moment; readonly fonts?: Fonts },
+  at?: { readonly now: Now; readonly fonts?: Fonts },
 ): Effect.Effect<{ readonly scene: Scene.Frame; readonly model?: Model }, SceneTreeError, R> {
   if (at === undefined) return render(component, props, viewport)
-  const { moment, fonts } = at
+  const { now, fonts } = at
   return fonts === undefined
-    ? render(timed(component), { moment, props }, viewport).pipe(Effect.map(({ scene }) => ({ scene })))
-    : render(provided(component), { moment, fonts, props }, viewport).pipe(Effect.map(({ scene }) => ({ scene })))
+    ? render(timed(component), { now, props }, viewport).pipe(Effect.map(({ scene }) => ({ scene })))
+    : render(provided(component), { now, fonts, props }, viewport).pipe(Effect.map(({ scene }) => ({ scene })))
 }
 
 // The props of a component that takes none, as its own Schema has them.
@@ -477,7 +478,13 @@ export const frames = Effect.fnUntraced(function* <Name extends string, Props, M
         render(
           root,
           {
-            moment: { frame, durationInFrames: video.durationInFrames, fps: video.fps, global: frame, cues },
+            now: {
+              frame,
+              durationInFrames: video.durationInFrames,
+              fps: video.fps,
+              at: Moment.fromFrameUnsafe(frame, video.fps),
+              cues,
+            },
             fonts,
             props: propsAt(frame),
           },
@@ -585,11 +592,11 @@ export function shot<const Name extends string, Props, Model, Msg, Events>(
     render(
       root,
       {
-        moment: {
+        now: {
           frame,
           durationInFrames: at.scene.durationInFrames,
           fps: at.video.fps,
-          global: at.global,
+          at: Moment.fromFrameUnsafe(at.global, at.video.fps),
           cues: at.cues,
         },
         fonts: at.fonts,
@@ -615,11 +622,11 @@ export const overlay = <Name extends string, Props, Model, Msg, Events>(
     render(
       root,
       {
-        moment: {
+        now: {
           frame: at.frame,
           durationInFrames: at.video.durationInFrames,
           fps: at.video.fps,
-          global: at.frame,
+          at: Moment.fromFrameUnsafe(at.frame, at.video.fps),
           cues: at.cues,
         },
         fonts: at.fonts,
@@ -709,7 +716,7 @@ export interface Timeline<Props> {
    */
   readonly capture: (change?: {
     readonly props?: Props
-    readonly moment?: Moment
+    readonly now?: Now
   }) => Effect.Effect<{ readonly scene: Scene.Frame }, SceneTreeError>
 }
 
@@ -740,32 +747,32 @@ export function mount<Name extends string, Props, Model, Msg, Events, R>(
   component: Rooted<Name, Props, Model, Msg, Events, R>,
   props: Props,
   viewport: Scene.Viewport,
-  at: { readonly moment: Moment; readonly fonts: Fonts },
+  at: { readonly now: Now; readonly fonts: Fonts },
 ): Effect.Effect<Timeline<Props>, never, Scope.Scope | Exclude<R, Provided>>
 export function mount<Name extends string, Props, Model, Msg, Events, R>(
   component: Rooted<Name, Props, Model, Msg, Events, R>,
   props: Props,
   viewport: Scene.Viewport,
-  at: { readonly moment: Moment },
+  at: { readonly now: Now },
 ): Effect.Effect<Timeline<Props>, never, Scope.Scope | Exclude<R, Timed>>
 export function mount<Name extends string, Props, Model, Msg, Events, R>(
   component: Rooted<Name, Props, Model, Msg, Events, R>,
   props: Props,
   viewport: Scene.Viewport,
-  at?: { readonly moment: Moment; readonly fonts?: Fonts },
+  at?: { readonly now: Now; readonly fonts?: Fonts },
 ): Effect.Effect<unknown, never, Scope.Scope | R> {
   if (at === undefined) return mountTree(component, props, viewport).pipe(Effect.withSpan("VideoUI.mount"))
   const { fonts } = at
   return Effect.gen(function* () {
-    const current = yield* Ref.make({ moment: at.moment, props })
+    const current = yield* Ref.make({ now: at.now, props })
     // The next moment and props, from what changed: only what a capture gives moves.
-    const next = (change: { readonly props?: Props; readonly moment?: Moment }) =>
+    const next = (change: { readonly props?: Props; readonly now?: Now }) =>
       Ref.updateAndGet(current, (now) => ({
-        moment: change.moment ?? now.moment,
+        now: change.now ?? now.now,
         props: change.props === undefined ? now.props : change.props,
       }))
     if (fonts === undefined) {
-      const live = yield* mountTree(timed(component), { moment: at.moment, props }, viewport)
+      const live = yield* mountTree(timed(component), { now: at.now, props }, viewport)
       return {
         capture: (change = {}) =>
           next(change).pipe(
@@ -774,7 +781,7 @@ export function mount<Name extends string, Props, Model, Msg, Events, R>(
           ),
       } satisfies Timeline<Props>
     }
-    const live = yield* mountTree(provided(component), { moment: at.moment, fonts, props }, viewport)
+    const live = yield* mountTree(provided(component), { now: at.now, fonts, props }, viewport)
     return {
       capture: (change = {}) =>
         next(change).pipe(

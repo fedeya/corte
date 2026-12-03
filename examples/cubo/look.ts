@@ -6,7 +6,7 @@ import { height, width } from "./timeline.ts"
 // skies, and the counter.
 
 /** One part of the film, drawn at its moment: its frame counted from its start. */
-export type Part = (h: Video.H, now: Video.Moment, ctx: Ctx) => Video.Content
+export type Part = (h: Video.H, now: Video.Now, ctx: Ctx) => Video.Content
 
 export interface Ctx {
   readonly fonts: Video.Fonts

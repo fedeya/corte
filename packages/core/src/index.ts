@@ -35,6 +35,33 @@ export * as Captions from "./captions.ts"
  */
 export * as Composition from "./composition.ts"
 /**
+ * The laid-out film as Effect UI shared state, for the views that read across time, such as a cold
+ * open that shows a later shot: `Cut.find` and `Cut.at`.
+ *
+ * @category authoring
+ */
+export * as Cut from "./cut.ts"
+/**
+ * A film's timeline, an Effect run in film time: shots as Scopes, `Film.now` and `Film.until`, and
+ * `Film.layout`, which lays it out as data.
+ *
+ * @category authoring
+ */
+export * as Film from "./film.ts"
+/**
+ * The mix over time: `Mix.fade` a role's gain from the film's moment now.
+ *
+ * @category authoring
+ */
+export * as Mix from "./mix.ts"
+/**
+ * A point in a film, in flicks, as `DateTime` is a point in real time: `Moment.make("1.6 seconds")`,
+ * read as frames, seconds, samples or a timecode.
+ *
+ * @category authoring
+ */
+export * as Moment from "./moment.ts"
+/**
  * A prepared composition to a movie: MP4, MOV, WebM or GIF, through the `Rasterizer` and FFmpeg.
  *
  * @category rendering
@@ -91,8 +118,8 @@ export * as Sequence from "./sequence.ts"
  */
 export * as Speech from "./speech/speech.ts"
 /**
- * Sound effects synthesized in TypeScript, each a clip to place by frame: whooshes, impacts, clicks,
- * chimes.
+ * Sounds synthesized in TypeScript: clips to place by frame, whooshes, impacts, clicks and chimes,
+ * and `Sound.synth`, `play` and `loop` in a film's timeline.
  *
  * @category authoring
  */
@@ -116,6 +143,13 @@ export * as Strip from "./render/strip.ts"
  * @category rendering
  */
 export * as Svg from "./render/svg.ts"
+/**
+ * The beat a film keeps, as a service: `Tempo.layer({ bpm })`, `Tempo.set`, `Tempo.next` and the
+ * `Tempo.every` schedule.
+ *
+ * @category authoring
+ */
+export * as Tempo from "./tempo.ts"
 /**
  * The Effect UI vocabulary: `Video.view`, `Video.component` and their `h.group`, `h.rect`,
  * `h.label`, …, and the moment and fonts they read.

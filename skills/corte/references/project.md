@@ -56,7 +56,8 @@ Keep one file per concern. When a film passes about 300 lines in a file, split s
 Music and picture share one clock, a tempo map. With `fps` 30 and 120 BPM a beat is 15 frames and
 a bar 60, and every shot lasts whole bars at the tempo in effect, so every cut lands on a downbeat.
 A shot with a `bpm` changes the tempo from there on. Shots read the beat with `beatAt(frame)` and
-`pulse(frame)` (pass them `now.global`), and the score reads the same map. `timeline.ts` keeps
+`pulse(frame)` (pass them the film's frame, `Moment.toFrame(now.at, now.fps)`), and the score reads
+the same map. `timeline.ts` keeps
 the list:
 
 ```ts
@@ -77,8 +78,8 @@ export const shots = [
   nearest frame, which no one can hear.
 - A transition overlaps the end of the previous shot, so that shot's length adds the next
   transition (`lengthOf` does it). The next shot still starts on its bar line.
-- Inside a shot, put hits on beats: `pulse(now.global)` peaks on every beat and
-  `beatAt(now.global).downbeat` says when a bar starts. Accents, text
+- Inside a shot, put hits on beats: with `const at = Moment.toFrame(now.at, now.fps)`, `pulse(at)`
+  peaks on every beat and `beatAt(at).downbeat` says when a bar starts. Accents, text
   landing and camera moves that fall on the grid feel edited; ones a few frames off feel sloppy.
 - Using a track you were given: find its BPM (it is often in the file name or metadata; otherwise
   count beats over 30 seconds) and the frame of its first downbeat, then offset the grid by it.
@@ -117,7 +118,8 @@ takes to say. Then:
 The template's shots are `Part` functions named in CapitalCase, `Hook: Part = (h, now, ctx) => …`, drawn by one
 `Video.view` per shot in `Film.ts`. That view reads the shot's moment from `Video.Time` and the
 font metrics from `Video.Fonts`. `now` is the moment: `now.frame` counts from the shot's start,
-`now.global` from the film's, and `Video.cue(now, "id")` is one of its cues. `Ctx` carries what a
+`now.at` is the same instant in the whole film, a `Moment` (`Moment.toFrame(now.at, now.fps)` is
+the film's frame), and `Video.cue(now, "id")` is one of its cues. `Ctx` carries what a
 shot needs besides its moment: the font metrics, other shots, and anything else every shot shares.
 Add to `Ctx` rather than reaching for module state: frames are drawn in any order on many cores.
 

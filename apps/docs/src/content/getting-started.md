@@ -71,7 +71,7 @@ corte frame Title.ts --at 45 --output frame.png
 corte strip Title.ts --frames 0,15,30,60 --output sheet.png
 ```
 
-`render` writes MP4, and MOV, WebM or GIF by the file's extension. `frame` renders one frame without playing the ones before it: every frame is a function, so seeking is free. `strip` lays chosen frames out as a contact sheet, which is the fastest way to review motion from a terminal, or for an agent to check its own work.
+`render` writes MP4, and MOV, WebM or GIF by the file's extension. `frame` renders one frame without playing the ones before it: every frame is a function, so seeking is free. A position is a frame, `--at 45`, or a moment, in seconds, `--at 1.5s`, or as a timecode, `--at 00:00:01:15`; a moment becomes the frame it falls in at the film's rate, and the answer names both: `frame 45 (00:00:01:15)`. `strip` lays chosen frames out as a contact sheet, which is the fastest way to review motion from a terminal, or for an agent to check its own work.
 
 :::Callout{tone="tip"}
 Keep `corte preview` open while you work, or run `strip` after every change. A sheet of eight frames tells you more about timing than a full render, in a fraction of the time.
