@@ -525,7 +525,12 @@ const place = (
   sound?: { readonly name: string; readonly role: Timeline.Role },
 ): Clip => ({
   source: { kind: "wav", bytes, ...(sound === undefined ? {} : { name: sound.name }) },
-  ...(sound?.role === "music" ? { role: "music" } : sound?.role === "dialogue" ? { role: "voice" } : {}),
+  // On the mix's buses as a film puts them: ambience ducks under the voices, as music does.
+  ...(sound?.role === "music" || sound?.role === "ambience"
+    ? { role: "music" }
+    : sound?.role === "dialogue"
+      ? { role: "voice" }
+      : {}),
   ...(options.startFrame === undefined ? {} : { startFrame: options.startFrame }),
   ...(options.gain === undefined ? {} : { gain: options.gain }),
   ...(options.at === undefined
