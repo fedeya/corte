@@ -38,12 +38,14 @@ const CutProvider = component({
 
 /**
  * What draws the shots of `view`, and, with `shares`, under an owner of that key. A layout makes one
- * when a shot starts, where the view's and the key's types are known.
+ * when a shot starts. The view reads what every shot has, and the key's value is anything its Schema
+ * decodes: `Film.shot`'s overloads check, where the view's and the key's types are known, that the
+ * view reads nothing else and the program returns the key's value.
  */
-export const drawerOf = <Props, A>(
-  view: View<string, Props, unknown, unknown, unknown, Component.Shared<string>>,
-  shares: Component.SharedKey<string, A> | undefined,
-  schema: Schema.Codec<A, unknown> | undefined,
+export const drawerOf = <Props>(
+  view: View<string, Props, unknown, unknown, unknown>,
+  shares: Component.SharedKey<string, unknown> | undefined,
+  schema: Schema.Codec<unknown, unknown> | undefined,
 ): Drawer => {
   const decodeProps = Schema.decodeUnknownEffect(Schema.toCodecJson(view.props))
   if (shares === undefined || schema === undefined) {
@@ -62,7 +64,7 @@ export const drawerOf = <Props, A>(
         decodeProps("props" in recorded ? recorded.props : {}),
         (props) => (at) =>
           Effect.map(
-            ownedAbove(prerender(Shot, { cut: at.cut, props }, at.viewport, { now: at.now, fonts: at.fonts })),
+            prerender(Shot, { cut: at.cut, props }, at.viewport, { now: at.now, fonts: at.fonts }),
             ({ scene }) => scene,
           ),
       )
@@ -73,7 +75,7 @@ export const drawerOf = <Props, A>(
     model: Schema.Struct({}),
     message: Schema.Never,
     shares: { key: shares, schema, value: ({ props }) => props.value },
-  }).make({ init: () => ({}), update: {}, parts: (p) => ({ value: p.props.value }) })
+  }).make({ init: () => ({}), update: {} })
   const Shot = component({
     name: "Shot",
     props: Schema.Struct({ cut: Shape, props: view.props, value: schema }),
@@ -96,17 +98,9 @@ export const drawerOf = <Props, A>(
       const value = yield* decodeValue("value" in recorded ? recorded.value : undefined)
       const draw: Draw = (at) =>
         Effect.map(
-          ownedAbove(prerender(Shot, { cut: at.cut, props, value }, at.viewport, { now: at.now, fonts: at.fonts })),
+          prerender(Shot, { cut: at.cut, props, value }, at.viewport, { now: at.now, fonts: at.fonts }),
           ({ scene }) => scene,
         )
       return draw
     })
 }
-
-// Every key a shot's view reads has its owner above it: the moment and the fonts from the frame, the
-// cut and the shot's key from `drawerOf`. `Film.shot`'s overloads check, where the view's and the
-// key's types are known, that it reads nothing else. Effect UI can't see an owner discharge a key
-// whose name is a type parameter, as here, so what's left of `R` names keys that are owned.
-const ownedAbove = <A, E, R>(drawn: Effect.Effect<A, E, R>): Effect.Effect<A, E> =>
-  // oxlint-disable-next-line typescript/no-unsafe-type-assertion
-  drawn as Effect.Effect<A, E>

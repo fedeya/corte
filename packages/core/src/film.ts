@@ -189,10 +189,12 @@ export function shot<
   program: Effect.Effect<A, E, R>,
   options: ShotOptions & { readonly shares: Component.SharedKey<Owner, A> },
 ): Effect.Effect<A, E, Exclude<R, Scope.Scope> | Timeline>
+// The overloads check what a view reads and what a shot shares; past them, a view reads what every
+// shot has, and a key's value is decoded with its own Schema.
 export function shot<Props, A, E, R>(
-  view: View<string, Props, unknown, unknown, unknown, Component.Shared<string>>,
+  view: View<string, Props, unknown, unknown, unknown>,
   program: Effect.Effect<A, E, R>,
-  options: ShotOptions & { readonly shares?: Component.SharedKey<string, A> | undefined } = {},
+  options: ShotOptions & { readonly shares?: Component.SharedKey<string, unknown> | undefined } = {},
 ): Effect.Effect<A, E, Exclude<R, Scope.Scope> | Timeline> {
   return Effect.gen(function* () {
     const recorder = yield* Timeline
