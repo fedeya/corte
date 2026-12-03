@@ -1,5 +1,5 @@
 import { Animation, Scene, Space, type Video } from "corte"
-import { clamp01, cueOr, full, lerp, type Part, Stamp, Vignette } from "./look.ts"
+import { clamp01, lineOr, full, lerp, type Part, Stamp, Vignette } from "./look.ts"
 import { Stage, Tunnel } from "./sources.ts"
 import { beat, height, width } from "./timeline.ts"
 
@@ -53,7 +53,7 @@ export const PixelEra: Part = (h, now, ctx) => {
   })
   const palette = game >= 45 ? arcade : gameBoy
   const blink = Math.floor(frame / 8) % 2 === 0
-  const ready = frame >= cueOr(now, "arcade", { start: 118, end: 170 }).start
+  const ready = frame >= lineOr(ctx, "arcade", { start: 118, end: 170 }).start
   return h.group(
     mac
       ? h.layer

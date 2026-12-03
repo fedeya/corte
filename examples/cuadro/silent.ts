@@ -209,9 +209,10 @@ const Gallop = (h: Video.H, now: Video.Now, ctx: Ctx) => {
 
 // 1896 ------------------------------------------------------------------------------------------
 
-const jamAt = 105
-const burnAt = 117
-const resumeAt = 150
+/** The frames of the jam: the gate catches, the film burns, and it runs again, cut. */
+export const jamAt = 105
+export const burnAt = 117
+export const resumeAt = 150
 
 /** Scissors, open by `open` degrees, pointing along +x from their pivot. */
 const Scissors = (h: Video.H, open: number) => {
@@ -385,7 +386,8 @@ const moonBox = {
 }
 const eye = { x: moonBox.x + 423 * moonScale, y: moonBox.y + 525 * moonScale }
 const launchAt = 16
-const hitAt = 105
+/** The frame the rocket hits the Moon's eye. */
+export const hitAt = 105
 const launch = { x: -140, y: 1180 }
 const bend = { x: 380, y: 230 }
 

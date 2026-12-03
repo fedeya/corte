@@ -1,3 +1,4 @@
+import { Sound } from "corte"
 import { bar, type Era, fps, startOf, total } from "./timeline.ts"
 
 // The score, synthesized in TypeScript: one tune, played by each era's instruments. Silent-film
@@ -739,8 +740,14 @@ const drop = (master: Bus, room: Bus) => {
   mix(room, synths, 0.35)
 }
 
-/** The whole score, as a stereo WAV: 16 bits at 48 kHz, as long as the film. */
-export const score = (): Uint8Array => {
+let made: Sound.Sound | undefined
+
+/**
+ * The whole score, in stereo at 48 kHz, as long as the film: a sound of the film's music, made the
+ * first time it's asked for.
+ */
+export const score = (): Sound.Sound => {
+  if (made !== undefined) return made
   const master = bus()
   const room = bus()
   silent(master)
@@ -758,27 +765,11 @@ export const score = (): Uint8Array => {
     peak = Math.max(peak, Math.abs(master.left[index] ?? 0), Math.abs(master.right[index] ?? 0))
   }
   const scale = peak === 0 ? 0 : 0.9 / peak
-  const bytes = new Uint8Array(44 + length * 4)
-  const view = new DataView(bytes.buffer)
-  const text = (at: number, value: string) => bytes.set(new TextEncoder().encode(value), at)
-  text(0, "RIFF")
-  view.setUint32(4, 36 + length * 4, true)
-  text(8, "WAVE")
-  text(12, "fmt ")
-  view.setUint32(16, 16, true)
-  view.setUint16(20, 1, true)
-  view.setUint16(22, 2, true)
-  view.setUint32(24, rate, true)
-  view.setUint32(28, rate * 4, true)
-  view.setUint16(32, 4, true)
-  view.setUint16(34, 16, true)
-  text(36, "data")
-  view.setUint32(40, length * 4, true)
-  for (let index = 0; index < length; index++) {
-    const left = Math.tanh((master.left[index] ?? 0) * scale * 1.1)
-    const right = Math.tanh((master.right[index] ?? 0) * scale * 1.1)
-    view.setInt16(44 + index * 4, Math.round(left * 32_767), true)
-    view.setInt16(46 + index * 4, Math.round(right * 32_767), true)
-  }
-  return bytes
+  const soften = (channel: Float32Array) => channel.map((value) => Math.tanh(value * scale * 1.1))
+  made = Sound.fromSamples("score", {
+    sampleRate: rate,
+    channels: [soften(master.left), soften(master.right)],
+    role: "music",
+  })
+  return made
 }

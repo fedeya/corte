@@ -1,14 +1,14 @@
-import { Captions, Composition, type Scene, Sequence, Video, VideoUI } from "corte"
-import { Effect, Schema } from "effect"
+import { Captions, Composition, Cut, Film, Moment, type Scene, Sound, Tempo, Video, VideoUI } from "corte"
+import { Effect, Option, Schema } from "effect"
 import { Demo, PixelEra, Triangles } from "./digital.ts"
 import { Corte, Now } from "./finale.ts"
 import type { Ctx, Part } from "./look.ts"
 import { Horse, Jam, Moon } from "./silent.ts"
 import { Color, Talkie, Tv } from "./talkies.ts"
 import { score } from "./score.ts"
-import { clips } from "./script.ts"
+import { cast, type Lines, script } from "./script.ts"
 import { Burn, Stage, Snow, Tunnel } from "./sources.ts"
-import { type Era, eraAt, eras, fps, height, lengthOf, startOf, width } from "./timeline.ts"
+import { bar, bpm, type Era, eraAt, eras, fps, height, startOf, width } from "./timeline.ts"
 
 // Cuadro: a brief history of the moving picture, from Muybridge's horse to this file. In
 // Spanish a "cuadro" is a frame of film, and a painting.
@@ -55,40 +55,85 @@ const parts: Readonly<Record<Era, Part>> = {
   corte: Corte,
 }
 
+/** Where a line is said, from its start to its end. */
+const Said = Schema.Struct({ start: Moment.Moment, end: Moment.Moment })
+
+/** What an era's shot draws with: the lines its picture follows, by name. */
+const Props = Schema.Struct({ lines: Schema.Record(Schema.String, Said) })
+
+const lengthOf = (era: Era) => (eras.find(({ name }) => name === era)?.bars ?? 0) * bar
+
+/** The first frame that starts at `moment` or after it. */
+const frameFrom = (moment: Moment.Moment) => {
+  const frame = Moment.toFrame(moment, fps)
+  return Moment.Equivalence(Moment.fromFrameUnsafe(frame, fps), moment) ? frame : frame + 1
+}
+
+/** An era's lines, in its own frames: the frames that start while each is said. */
+const local = (lines: Lines, era: Era): Ctx["lines"] =>
+  Object.fromEntries(
+    Object.entries(lines).map(([name, { start, end }]) => [
+      name,
+      { start: frameFrom(start) - startOf(era), end: frameFrom(end) - startOf(era) },
+    ]),
+  )
+
 /**
- * What `era` knows, drawn inside `here`: the fonts, and the film at any other frame. That frame is
- * drawn `Video.at` its own era's moment, so its windows and cues count from that era's start.
+ * What `era` knows, drawn inside `here`: the fonts, its lines, and the film at any other frame. That
+ * frame is drawn `Video.at` its own era's moment, with that era's lines as the cut has them.
  */
-const context = (fonts: Video.Fonts, here: Era, era: Era): Ctx => ({
+const context = (fonts: Video.Fonts, cut: Cut.Shape, here: Era, era: Era, lines: Lines): Ctx => ({
   fonts,
+  lines: local(lines, era),
   film: (h, frame) => {
-    const { era: then, local } = eraAt(frame)
+    const { era: then, local: at } = eraAt(frame)
     if (then === here || then === era) return h.group()
-    const at = {
-      key: `${frame}`,
-      from: startOf(then) - startOf(era),
-      durationInFrames: lengthOf(eras.findIndex(({ name }) => name === then)),
-      frame: local,
-    }
-    return Video.at(h, at, (now) => parts[then](h, now, context(fonts, here, then)))
+    const theirs = Option.match(Cut.find(cut, views[then]), { onNone: () => ({}), onSome: ({ props }) => props.lines })
+    const drawn = { key: `${frame}`, from: startOf(then) - startOf(era), durationInFrames: lengthOf(then), frame: at }
+    return Video.at(h, drawn, (now) => parts[then](h, now, context(fonts, cut, here, then, theirs)))
   },
 })
 
-/** An era as a view: its part at the shot's moment, with the composition's fonts. */
+/** An era as a view: its part at the shot's moment, with the composition's fonts and its lines. */
 const view = (era: Era) =>
   Video.view({
     name: era,
-    reads: { time: Video.Time, fonts: Video.Fonts },
-    view: (h) => parts[era](h, h.reads.time, context(h.reads.fonts, era, era)),
+    props: Props,
+    reads: { time: Video.Time, fonts: Video.Fonts, cut: Cut.Cut },
+    view: (h, { lines }) => parts[era](h, h.reads.time, context(h.reads.fonts, h.reads.cut, era, era, lines)),
   })
 
-const shot = (era: (typeof eras)[number], index: number): Sequence.Shot<VideoUI.SceneTreeError> => ({
-  name: era.name,
-  durationInFrames: lengthOf(index),
-  ...("transition" in era ? { transition: era.transition } : {}),
-  clips: clips[era.name],
-  render: VideoUI.shot(view(era.name)),
-})
+const views: Readonly<Record<Era, ReturnType<typeof view>>> = {
+  horse: view("horse"),
+  jam: view("jam"),
+  moon: view("moon"),
+  talkie: view("talkie"),
+  color: view("color"),
+  tv: view("tv"),
+  pixels: view("pixels"),
+  demo: view("demo"),
+  triangles: view("triangles"),
+  now: view("now"),
+  corte: view("corte"),
+}
+
+/** The film: the score from the start, and each era for its bars, playing its script. */
+const timeline = () =>
+  Effect.gen(function* () {
+    yield* Sound.play(score(), { gain: 0.6 })
+    for (const era of eras) {
+      yield* Film.shot(
+        views[era.name],
+        Effect.gen(function* () {
+          const start = yield* Film.now
+          const lines = yield* script[era.name](start)
+          yield* Film.until(Moment.add(start, yield* Tempo.bars(era.bars)))
+          return { lines }
+        }),
+        "enter" in era ? { enter: era.enter } : {},
+      )
+    }
+  })
 
 /** How each era sets its subtitles: in its own type, on its own kind of card. */
 interface Look {
@@ -214,15 +259,9 @@ const Caption = Video.view({
   },
 })
 
-export default Composition.entry(
-  Sequence.make({
-    format: { width, height, fps },
-    assets,
-    scenes: [shot(eras[0], 0), ...eras.slice(1).map((era, index) => shot(era, index + 1))],
-    audio: Effect.sync(() => ({
-      duckMusic: true,
-      clips: [{ source: { kind: "wav", bytes: score() }, role: "music", gain: 0.6 }],
-    })),
-    captions: { lingerFrames: 6, draw: VideoUI.overlay(Caption, (caption) => ({ caption })) },
-  }),
-)
+export default Film.composition({
+  video: { width, height, fps },
+  assets,
+  timeline,
+  captions: { linger: "0.2 seconds", draw: VideoUI.overlay(Caption, (caption) => ({ caption })) },
+}).pipe(Composition.provide([Tempo.layer({ bpm }), ...cast]), Composition.entry)

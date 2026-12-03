@@ -1,7 +1,7 @@
 import type * as Component from "effect/ui/Component"
 import * as Clock from "effect/Clock"
 import * as Context from "effect/Context"
-import type * as Duration from "effect/Duration"
+import * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
 import * as Schema from "effect/Schema"
 import type * as Scope from "effect/Scope"
@@ -24,6 +24,39 @@ export type Role = typeof Role.Type
 
 const Positive = Schema.Finite.check(Schema.isGreaterThan(0))
 const NonNegative = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0))
+
+const Hertz = Schema.Finite.check(Schema.isBetween({ minimum: 20, maximum: 20_000 }))
+const Unit = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }))
+const Delay = Schema.Duration.check(
+  Schema.makeFilter(
+    (delay) =>
+      (Duration.isGreaterThanOrEqualTo(delay, Duration.millis(10)) &&
+        Duration.isLessThanOrEqualTo(delay, Duration.seconds(2))) ||
+      "an echo's delay is from 10 milliseconds to 2 seconds",
+  ),
+)
+
+/**
+ * What a sound or a line goes through before it's mixed, in order, as a channel strip's inserts.
+ * Make one with `Mix.highpass`, `lowpass`, `drive` or `echo`, which the film checks when it's
+ * played; `Mix.radio`, `megaphone`, `telephone` and `hall` are chains of them.
+ *
+ * - `Highpass` cuts what is below `frequency`, in hertz: thinner, as through a small speaker.
+ * - `Lowpass` cuts what is above it: muffled, as through a wall.
+ * - `Drive` overdrives it, from 0, clean, to 1, broken up.
+ * - `Echo` repeats it `delay` apart, each repeat `decay` times as loud as the one before.
+ *
+ * @category models
+ */
+export const Filter = Schema.TaggedUnion({
+  Highpass: { frequency: Hertz },
+  Lowpass: { frequency: Hertz },
+  Drive: { amount: Unit },
+  Echo: { delay: Delay, decay: Unit },
+})
+export type Filter = typeof Filter.Type
+
+const isFilter = Schema.is(Filter)
 
 /**
  * How a shot enters over the end of the one before it, centred on the cut, as in OpenTimelineIO:
@@ -79,6 +112,7 @@ export const Placed = Schema.Struct({
   from: Schema.Duration,
   gain: NonNegative,
   loop: Schema.Boolean,
+  filters: Schema.Array(Filter),
 })
 export type Placed = typeof Placed.Type
 
@@ -101,6 +135,7 @@ export const Spoken = Schema.Struct({
   /** The take it plays, by its key in `Film.Layout`'s `takes`. */
   take: Schema.String,
   gain: NonNegative,
+  filters: Schema.Array(Filter),
 })
 export type Spoken = typeof Spoken.Type
 
@@ -208,7 +243,7 @@ export type Named = "view" | "key" | "sound" | "voice"
 
 /** A value the timeline gave that a film can't have: the first is the layout's error. */
 export interface Invalid {
-  readonly what: "shot" | "transition" | "gain" | "fade" | "tempo" | "line" | "voice"
+  readonly what: "shot" | "transition" | "gain" | "fade" | "tempo" | "line" | "voice" | "sound" | "filter"
   readonly detail: string
 }
 
@@ -227,7 +262,7 @@ export interface Recorder {
   /** Views, Effect UI keys and sounds, by name. */
   readonly views: Map<string, Component.Any>
   readonly keys: Map<string, Component.SharedKey.Any>
-  readonly soundsByName: Map<string, Sound.Sound<string>>
+  readonly soundsByName: Map<string, Sound.Sound>
   /** Each voice's class, by its key. */
   readonly voices: Map<string, unknown>
   /** Who plays each voice, by its key: one for each, all film long. */
@@ -272,7 +307,7 @@ export const registerView = (recorder: Recorder, name: string, view: Component.A
   remember(recorder, "view", recorder.views, name, view)
 export const registerKey = (recorder: Recorder, key: Component.SharedKey.Any) =>
   remember(recorder, "key", recorder.keys, key.name, key)
-export const registerSound = (recorder: Recorder, sound: Sound.Sound<string>) =>
+export const registerSound = (recorder: Recorder, sound: Sound.Sound) =>
   remember(recorder, "sound", recorder.soundsByName, sound.name, sound)
 export const registerVoice = (recorder: Recorder, key: string, voice: unknown) =>
   remember(recorder, "voice", recorder.voices, key, voice)
@@ -293,6 +328,42 @@ export const registerCast = (recorder: Recorder, key: string, implementation: Sp
 /** Notes a value a film can't have; the layout fails with the first. */
 export const invalid = (recorder: Recorder, what: Invalid["what"], detail: string) => {
   if (recorder.invalid === undefined) recorder.invalid = { what, detail }
+}
+
+/**
+ * The filters a sound or a line goes through, when each is one; none, and the film invalid, when one
+ * isn't, as a frequency past hearing.
+ */
+export const filtersOf = (
+  recorder: Recorder,
+  who: string,
+  filters: ReadonlyArray<Filter> | undefined,
+): ReadonlyArray<Filter> => {
+  if (filters === undefined) return []
+  const wrong = filters.find((filter) => !isFilter(filter))
+  if (wrong === undefined) return filters
+  invalid(
+    recorder,
+    "filter",
+    `${who} goes through ${describe(wrong)}: a highpass or lowpass is from 20 to 20,000 Hz, a drive's amount and an echo's decay from 0 to 1, and an echo's delay from 10 milliseconds to 2 seconds`,
+  )
+  return []
+}
+
+// What isn't a filter may not even have a known tag, or a Duration for a delay.
+const describe = (filter: Filter): string => {
+  switch (filter._tag) {
+    case "Highpass":
+      return `a highpass at ${filter.frequency} Hz`
+    case "Lowpass":
+      return `a lowpass at ${filter.frequency} Hz`
+    case "Drive":
+      return `a drive of ${filter.amount}`
+    case "Echo":
+      return `an echo ${Duration.isDuration(filter.delay) ? Duration.format(filter.delay) : String(filter.delay)} apart, decaying by ${filter.decay}`
+    default:
+      return "a filter corte doesn't know"
+  }
 }
 
 /** A gain the mix can play: finite and not negative. */
