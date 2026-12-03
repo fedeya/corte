@@ -35,6 +35,22 @@ const studio = [
   { word: "Cut.", line: "The render, with captions and sound. You hear the result before it calls it done." },
 ] as const
 
+// Why Effect: what it gives an agent that writes a film without watching it.
+const stock = [
+  {
+    word: "Pure views.",
+    line: "A shot is an Effect UI component: a function of the frame it reads. What it draws at frame 90 never depends on frame 89, so any frame can be drawn, and checked, alone.",
+  },
+  {
+    word: "Typed errors.",
+    line: "What can fail is in the signature, each failure with its reason, so an agent reads what to change instead of guessing from a stack trace.",
+  },
+  {
+    word: "Checked needs.",
+    line: "A film that needs a service nobody provides doesn't compile. The type checker says so at the entry, before a single frame renders.",
+  },
+] as const
+
 // A film, start to finish: the file, then the two commands.
 const film = `import { Animation, Composition, Video, VideoUI } from "corte"
 
@@ -181,7 +197,7 @@ export const Landing = Html.component({
             h.p
               .class("lede")
               .children(
-                "corte is a video library made for coding agents. Picture, 3D, voices, music and captions are all TypeScript, ",
+                "corte is a video library made for coding agents, built on Effect. Picture, 3D, voices, music and captions are all TypeScript, ",
                 "and every step prints something an agent can read, so it checks its own film before you watch it.",
               ),
             h.div
@@ -316,12 +332,39 @@ export const Landing = Html.component({
       cut("Cut to:"),
 
       h.section
+        .class("prompts")
+        .children(
+          h.div
+            .class("section-head")
+            .children(
+              h.p.class("label").children("Scene 05 · The stock"),
+              h.h2.children("Shot on Effect."),
+              h.p.children(
+                "corte is built on ",
+                h.a.attr("href", "https://effect.website").children("Effect"),
+                " and ",
+                h.a.attr("href", "https://github.com/Effect-TS/ui").children("Effect UI"),
+                " because they suit agents: the type checker catches a mistake before a render does.",
+              ),
+            ),
+          h.ul
+            .class("prompt-wall studio")
+            .children(
+              ...stock.map(({ word, line }) =>
+                h.li.class("prompt").children(h.h3.children(word), h.p.class("gloss").children(line)),
+              ),
+            ),
+        ),
+
+      cut("Dissolve to:"),
+
+      h.section
         .class("workflow")
         .children(
           h.div
             .class("section-head")
             .children(
-              h.p.class("label").children("Scene 05 · Int. terminal"),
+              h.p.class("label").children("Scene 06 · Int. terminal"),
               h.h2.children("The film is one file."),
               h.p.children(
                 "No timeline to drag and no project file, which is why an agent can write it, diff it and fix it like any other code. So can you.",

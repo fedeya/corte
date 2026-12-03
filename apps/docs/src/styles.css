@@ -1374,3 +1374,7 @@ main {
     gap: 40px;
   }
 }
+
+.studio .prompt h3:first-child {
+  margin-top: 4px;
+}
