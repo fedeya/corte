@@ -312,6 +312,7 @@ describe("Film.composition", () => {
 describe("Cut.beat", () => {
   const cut: Cut.Shape = {
     end: at(10),
+    fps: 4,
     shots: [],
     tempo: [
       { at: Moment.zero, bpm: 120, beatsPerBar: 4 },
@@ -329,6 +330,28 @@ describe("Cut.beat", () => {
     expect(beat(7)).toEqual({ index: 10, bar: 3, beat: 1, phase: 0, bpm: 60, beatsPerBar: 3 })
     expect(Cut.beat({ ...cut, tempo: [] }, at(1))).toEqual(Option.none())
   })
+
+  it.effect("reads a moment by the frame it falls in, as the picture does: a beat and a cut between frames", () =>
+    Effect.gen(function* () {
+      // At 96 bpm the second beat is at 0.625 s, in frame 18 at 30 fps, where the cut on it is drawn.
+      const { timing } = yield* Film.layout(
+        Effect.gen(function* () {
+          yield* Film.shot(Red, Tempo.next("beat"))
+          yield* Film.shot(Blue, Effect.sleep("1 second"))
+        }),
+      ).pipe(Effect.provide(Tempo.layer({ bpm: 96 })))
+      const thirty = Cut.fromTiming(timing, 30)
+      const frame = (index: number) => Moment.fromFrameUnsafe(index, 30)
+      expect(Option.map(Cut.at(thirty, frame(17)), ({ view }) => view)).toEqual(Option.some("Red"))
+      expect(Option.map(Cut.at(thirty, frame(18)), ({ view }) => view)).toEqual(Option.some("Blue"))
+      expect(Option.map(Cut.beat(thirty, frame(17)), ({ index }) => index)).toEqual(Option.some(0))
+      expect(Option.map(Cut.beat(thirty, frame(18)), ({ index, phase }) => [index, phase])).toEqual(Option.some([1, 0]))
+      expect(Option.map(Cut.beat(thirty, frame(19)), ({ index }) => index)).toEqual(Option.some(1))
+      // The film's last frame shows its last shot; past it, none.
+      expect(Option.map(Cut.at(thirty, frame(48)), ({ view }) => view)).toEqual(Option.some("Blue"))
+      expect(Cut.at(thirty, frame(49))).toEqual(Option.none())
+    }),
+  )
 
   it.effect("has the tempo a film is provided, whether or not its timeline asked for it", () =>
     Effect.gen(function* () {

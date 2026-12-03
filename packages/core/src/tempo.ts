@@ -12,6 +12,7 @@ import {
   Timeline,
   type TempoChange,
 } from "./internal/timeline.ts"
+import { onLine } from "./internal/frames.ts"
 import * as Moment from "./moment.ts"
 
 // The grid the picture, the cuts and the score share. A film with a beat provides its tempo, a
@@ -116,16 +117,16 @@ export const beats = (count: number): Effect.Effect<Duration.Duration, never, Te
 export const bars = (count: number): Effect.Effect<Duration.Duration, never, Tempo | Timeline> => span(count, "bar")
 
 // The first beat or bar line after `since`, or at it with `orNow`, on the grid as it stands now.
-// Lines fall between whole flicks at most tempos, so a line is at its nearest flick, and a moment on
-// that flick is on it. A change of tempo after `since` puts a downbeat where it happens, the first
-// line after `since`.
+// Lines fall between whole flicks at most tempos, so a line is at its nearest flick, and a moment
+// within a microsecond of it, as sleeping whole beats from a line lands, is on it. A change of tempo
+// after `since` puts a downbeat where it happens, the first line after `since`.
 const lineAfter = (of: "beat" | "bar", since: Moment.Moment, orNow = false) =>
   Effect.map(current, ({ change }) => {
     if (Moment.isGreaterThan(change.at, since)) return change.at
     const length = lineLength(change, of) * Moment.flicksPerSecond
     const past = since.flicks - change.at.flicks
-    // The first line whose flick is at `since` or after it, or after it.
-    const lines = orNow ? Math.ceil((past - 0.5) / length) : Math.floor((past + 0.5) / length) + 1
+    // The first line `since` is on or before, or the first it's before.
+    const lines = orNow ? Math.ceil((past - onLine) / length) : Math.floor((past + onLine) / length) + 1
     return Moment.fromFlicksUnsafe(change.at.flicks + Math.round(lines * length))
   })
 

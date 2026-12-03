@@ -5,7 +5,7 @@ import { component, type Drawn, type Elements, type H } from "./elements.ts"
 import type { Fonts, Provided } from "./shared.ts"
 
 export { component, type Drawn, type DrawnInput, type Elements, type H, name } from "./elements.ts"
-export { at, during, Fonts, makeNow, Now, type Provided, Time, type Timed, type Window } from "./shared.ts"
+export { at, during, Fonts, makeNow, Now, type Provided, since, Time, type Timed, type Window } from "./shared.ts"
 
 /**
  * What a view or a view helper returns: an element, or a builder still taking children. Never bare

@@ -414,10 +414,7 @@ moves the picture with it:
 
 ```ts
 import { Animation, Moment, Video } from "corte"
-import { Duration, Schema } from "effect"
-
-/** Frames since `mark` at `now`, below 0 before it, as the template's `look.ts` has it. */
-const since = (now: Video.Now, mark: Moment.Moment) => Duration.toSeconds(Moment.distance(mark, now.at)) * now.fps
+import { Schema } from "effect"
 
 const Said = Schema.Struct({ start: Moment.Moment, end: Moment.Moment })
 
@@ -427,31 +424,33 @@ export const Reveal = Video.view({
   reads: { time: Video.Time },
   view: (h, { slam, line }) => {
     const now = h.reads.time
-    const pop = Animation.spring({ frame: since(now, slam), fps: now.fps, damping: 12 }) // from the hit on
+    const pop = Animation.spring({ frame: Video.since(now, slam), fps: now.fps, damping: 12 }) // from the hit on
     const read = Moment.progress(now.at, { from: line.start, to: line.end })            // through the line
     return h.group(
-      h.label.geometry({ x: 960, y: 540 }).transform({ scale: pop })
-        .style({ fontSize: 120, fill: "#FFFAED", anchor: "middle" }).children("THERE"),
+      h.group.translateBy({ x: 960, y: 540 }).transform({ scale: pop }).children(
+        h.label.geometry({ x: 0, y: 0 }).style({ fontSize: 120, fill: "#FFFAED", anchor: "middle" }).children("THERE"),
+      ),
       h.rect.geometry({ x: 0, y: 1060, width: 1920 * read, height: 20 }).style({ fill: "#FFFAED" }),
     )
   },
 })
 ```
 
-- `Animation.spring` holds its `from` until its frame passes 0, and `Animation.progress` clamps,
-  so a motion keyed to a mark waits for it with no `if`.
+- `Video.since(now, mark)` is the frames since the frame a mark falls in: 0 on the frame the hit is
+  heard in, below 0 before it. `Animation.spring` holds its `from` until its frame passes 0, and
+  `Animation.progress` clamps, so a motion keyed to a mark waits for it with no `if`.
 - `Video.during(h, { key, from, durationInFrames }, (now) => ...)` is a window, as Remotion's
   `<Sequence from>`: it draws only inside its frames (from the shot's start), and there its moment
   counts from `from`. On marks, `from` and `until` take the moments themselves:
-  `Video.during(h, { from: line.start, until: line.end }, (now) => ...)` opens on the frame the
-  line starts in and closes on the one it ends in, as a shot does. Components inside read the
+  `Video.during(h, { from: line.start, until: line.end }, (now) => ...)` is open on every frame
+  the line is heard in, as its caption is, from the one it starts in. Components inside read the
   window's moment. Windows nest; two that open and last alike need a `key` each.
 - **Read the moment once, as `now`, and call each window's moment `now` too.** Inside a window,
   `now` is then the window's; `h.reads.time` is still the view's, so don't read it there.
 - Helpers take the moment as an argument, `(h, now: Video.Now) => …`, and can open windows of
   their own.
 - **The cut** is the film laid out, `reads: { cut: Cut.Cut }`: `Cut.beat(h.reads.cut, now.at)` is
-  where the moment falls on the beat, an `Option` of `{ index, bar, beat, phase, bpm }`, `phase`
+  where the moment falls on the beat, a beat whose line falls in the frame counted from that frame, an `Option` of `{ index, bar, beat, phase, bpm }`, `phase`
   from 0 on the beat to 1 before the next, so a pulse on every beat needs no beat table;
   `Cut.find(cut, View)` finds a shot (next section) and `Cut.at(cut, moment)` the shot on screen
   then.

@@ -1,6 +1,6 @@
 import { Animation, Cut, Moment, Video } from "corte"
 import { Option, Schema } from "effect"
-import { center, clamp01, color, font, full, lerp, pulse, safe, since, size } from "./look.ts"
+import { center, clamp01, color, font, full, lerp, pulse, safe, size } from "./look.ts"
 import { Said } from "./script.ts"
 
 // The shots, as placeholders that show the mechanics, not a look: frame 0 that is a thumbnail,
@@ -37,14 +37,14 @@ export const Hook = Video.view({
   view: (h, { punch }) => {
     const now = h.reads.time
     const pop = Animation.spring({
-      frame: since(now, punch),
+      frame: Video.since(now, punch),
       fps: now.fps,
       from: 1.08,
       to: 1,
       stiffness: 260,
       damping: 18,
     })
-    const jolt = shake(since(now, punch), 10)
+    const jolt = shake(Video.since(now, punch), 10)
     return h.group(
       h.rect.geometry(full).style({ fill: color.ground }),
       h.group
@@ -71,7 +71,7 @@ export const Turn = Video.view({
   reads: { time: Video.Time, cut: Cut.Cut },
   view: (h, { setup, change }) => {
     const now = h.reads.time
-    const morph = Animation.spring({ frame: since(now, change.start), fps: now.fps, stiffness: 160, damping: 14 })
+    const morph = Animation.spring({ frame: Video.since(now, change.start), fps: now.fps, stiffness: 160, damping: 14 })
     const beat = 1 + 0.04 * pulse(h.reads.cut, now)
     const side = 260
     // Each word from its line on, faded in over a few frames.
@@ -83,7 +83,7 @@ export const Turn = Video.view({
           fontSize: size.title,
           family: font.display,
           fill: color.ink,
-          opacity: Animation.progress(since(now, from), 0, 6),
+          opacity: Animation.progress(Video.since(now, from), 0, 6),
         })
         .children(text)
     return h.group(
@@ -116,7 +116,7 @@ export const Button = Video.view({
   reads: { time: Video.Time },
   view: (h, { payoff }) => {
     const now = h.reads.time
-    const age = since(now, payoff.start)
+    const age = Video.since(now, payoff.start)
     const slam = Animation.spring({ frame: age, fps: now.fps, stiffness: 300, damping: 16 })
     const flash = age < 0 ? 0 : Math.exp(-age / 3)
     const jolt = shake(age, 18)

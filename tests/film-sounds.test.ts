@@ -62,7 +62,7 @@ describe("A film's sounds", () => {
     }).pipe(Effect.provide(BunServices.layer)),
   )
 
-  it.effect("is loudest on the frame of the cut it peaks on, wherever in its frame the cut falls", () =>
+  it.effect("is loudest on the frame of the cut it peaks on, or late at the end of its frame, never early", () =>
     Effect.gen(function* () {
       const fps = 30
       // The loudest frame of a whoosh played on the cut, with the cut this far into its frame, and by
@@ -101,6 +101,8 @@ describe("A film's sounds", () => {
         expect(frame).toBe(30)
         expect(by).toBeGreaterThan(0.5)
       }
+      // Late in its frame, the frame after can be louder; the one before never is.
+      for (const into of [0.9, 0.99]) expect([30, 31]).toContain((yield* loudest(into)).frame)
     }).pipe(Effect.provide(BunServices.layer)),
   )
 

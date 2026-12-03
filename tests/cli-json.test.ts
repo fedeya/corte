@@ -573,17 +573,19 @@ describe("the CLI answers in JSON", () => {
           ok: true,
           video: { width: 40, height: 20, fps: 10, durationInFrames: 14 },
           scenes: [
-            { name: "Red", startFrame: 0, durationInFrames: 10, start: 0, end: 1.05 },
+            { name: "Red", startFrame: 0, durationInFrames: 10, startSeconds: 0, endSeconds: 1.05 },
             {
               name: "Blue",
               startFrame: 10,
               durationInFrames: 4,
               transition: { kind: "fade", startFrame: 8, durationInFrames: 4 },
-              start: 1.05,
-              end: 1.35,
+              startSeconds: 1.05,
+              endSeconds: 1.35,
             },
           ],
-          audio: [{ startFrame: 10, endFrame: 11, start: 1.05, end: 1.1, role: "effects", source: "tick" }],
+          audio: [
+            { startFrame: 10, endFrame: 11, startSeconds: 1.05, endSeconds: 1.1, role: "effects", source: "tick" },
+          ],
           warnings: [],
         })
       }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
