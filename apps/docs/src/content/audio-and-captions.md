@@ -33,23 +33,32 @@ The launch trailer synthesizes its whole score this way, kicks and risers includ
 
 ## Sound effects
 
-`Sound` makes the effects a video cuts on, synthesized the same way, with nothing to find or license: each is a clip to place by frame.
+`Sound` makes the effects a video cuts on, synthesized the same way, with nothing to find or license. Each is a sound a film's timeline plays where it is, `Sound.play(Sound.impact)`; those that take options, as a whoosh's length, are one sound for each.
 
 ```ts
+import { Effect } from "effect"
 import { Sound } from "corte"
 
-clips: [
-  Sound.whoosh({ startFrame: 118 }),
-  Sound.impact({ startFrame: 126, gain: 0.8 }),
-  Sound.chime({ startFrame: 300, notes: [67, 71, 74, 79] }),
-]
+const hit = Effect.gen(function* () {
+  yield* Sound.play(Sound.whoosh({ length: "0.8 seconds" }), { sync: "peak" })   // its peak on the hit
+  yield* Sound.play(Sound.impact, { gain: 0.8 })
+  yield* Effect.sleep("2 seconds")
+  yield* Sound.play(Sound.chime({ notes: [67, 71, 74, 79] }))
+})
 ```
 
-There are `whoosh`, `impact`, `click`, `clack`, `snip`, `shing`, `zap`, `powerDown`, `chop`, `kaching`, `chime`, `sweep`, `riser` and `pop`, and `Sound.custom(seconds, (age) => sample)` for one of your own. Every render sounds the same.
+There are `whoosh`, `impact`, `click`, `clack`, `snip`, `shing`, `zap`, `powerDown`, `chop`, `kaching`, `chime`, `sweep`, `riser` and `pop`, named under `corte/` so a sound of yours never takes their names, `Sound.synth(name, { length, render })` for one of your own, `Sound.make(name, { args }, (args) => …)` for a kind of them that differ by their args, and `Sound.fromSamples` for samples you computed. Every render sounds the same. A `Sequence` places one by frame as a clip, `Sound.clip(Sound.impact, { startFrame: 126, gain: 0.8 })`, and makes one of its own with `Sound.custom(seconds, (age) => sample)`.
 
 ## Filters
 
-A clip's `filters` change how it sounds before it is mixed: `highpass` and `lowpass` cut below or above a frequency, `drive` breaks it up, and `echo` repeats it. `Audio.megaphone`, `radio`, `telephone` and `hall` are chains of them, ready to use.
+A film's sounds and lines go through `filters` before they're mixed: `Mix.highpass(hertz)` and `Mix.lowpass(hertz)` to cut below or above a frequency, `Mix.drive(amount)` to break it up, and `Mix.echo({ delay, decay })` to repeat it. `Mix.megaphone`, `radio`, `telephone` and `hall` are chains of them, ready to use. One out of range, a lowpass past hearing, fails the film and names what goes through it.
+
+```ts
+yield* Arcade.say("Player one. Ready!", { filters: Mix.megaphone })
+yield* Sound.play(Sound.impact, { filters: [Mix.lowpass(900)] })
+```
+
+A `Sequence`'s clips take filters of their own until `Sequence` goes, data with a `kind` and an echo's delay in seconds, `Audio.megaphone` and the rest:
 
 ```ts
 Speech.say("Cut!", { startFrame: 150, filters: Audio.megaphone })

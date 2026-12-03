@@ -101,7 +101,7 @@ export default Composition.entry(
         name: "reveal", durationInFrames: 120,
         transition: { kind: "iris", durationInFrames: 14 },
         cues: { slam: 40 },
-        clips: [Sound.impact({ at: "slam" }), Speech.say("There it is.", { id: "line", after: "slam", gap: 6 })],
+        clips: [Sound.clip(Sound.impact, { at: "slam" }), Speech.say("There it is.", { id: "line", after: "slam", gap: 6 })],
         render: VideoUI.shot(Reveal),
       },
     ],
@@ -236,10 +236,12 @@ audio: {
   (`startOf("next") - 8` with the template's `timeline.ts`), never on a shot.
 - Audio that takes time to build is an Effect: `audio: Effect.sync(() => ({ clips: [...] }))`. It
   runs once, when sound or captions are first needed, so `corte frame` never waits for it.
-- **Sound effects**, synthesized, nothing to license: `Sound.whoosh`, `impact`, `click`, `clack`,
-  `snip`, `shing`, `zap`, `powerDown`, `chop`, `kaching`, `chime({ notes })`, `sweep({ from, to })`,
-  `riser({ seconds })`, `pop`, and `Sound.custom(seconds, (age, noise) => sample, options)`. Each
-  takes `{ startFrame | at + offset | after + gap, gain }`.
+- **Sound effects**, synthesized, nothing to license: `Sound.impact`, `click`, `clack`, `snip`,
+  `shing`, `zap`, `powerDown`, `chop`, `kaching`, `pop`, and `Sound.whoosh({ length })`,
+  `chime({ notes })`, `sweep({ from, to, length })`, `riser({ length })`, with lengths as
+  `"0.8 seconds"`. Each is a sound; `Sound.clip(sound, { startFrame | at + offset | after + gap, gain })`
+  places one in a sequence, and `Sound.custom(seconds, (age, noise) => sample, options)` makes a clip
+  of your own.
 - **Filters** on any clip: `{ kind: "highpass" | "lowpass", frequency }`, `{ kind: "drive", amount }`,
   `{ kind: "echo", delay, decay }`, and the chains `Audio.megaphone`, `Audio.radio`,
   `Audio.telephone`, `Audio.hall`.

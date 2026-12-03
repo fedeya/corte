@@ -50,7 +50,7 @@ it.effect("gives every shot the sequence's cues in its own frames: declared mome
             clips: [
               Speech.say("One.", { id: "one", startFrame: 2 }),
               Speech.say("And two.", { id: "two", after: "one", gap: 3 }),
-              Sound.click({ at: "clap", offset: 1 }),
+              Sound.clip(Sound.click, { at: "clap", offset: 1 }),
             ],
             render: (_, at) =>
               Effect.sync(() => {

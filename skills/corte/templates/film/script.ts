@@ -32,7 +32,7 @@ export const moments: Partial<Readonly<Record<ShotName, Readonly<Record<string, 
 
 export const clips: Readonly<Record<ShotName, ReadonlyArray<Clip>>> = {
   hook: [
-    Sound.impact({ at: "punch", offset: 2, gain: 0.7 }),
+    Sound.clip(Sound.impact, { at: "punch", offset: 2, gain: 0.7 }),
     say("NARRATOR", "This is the hook.", { id: "hook", startFrame: 10 }),
   ],
   turn: [
@@ -42,7 +42,7 @@ export const clips: Readonly<Record<ShotName, ReadonlyArray<Clip>>> = {
   button: [
     say("NARRATOR", "Then a pause.", { id: "pause", startFrame: 4 }),
     say("NARRATOR", "And the payoff.", { id: "payoff", after: "pause", gap: 20 }),
-    Sound.impact({ at: "payoff", offset: 2, gain: 0.9 }),
+    Sound.clip(Sound.impact, { at: "payoff", offset: 2, gain: 0.9 }),
   ],
   landing: [],
 }

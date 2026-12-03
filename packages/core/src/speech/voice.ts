@@ -3,7 +3,17 @@ import * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
 import * as Layer from "effect/Layer"
 import type * as Scope from "effect/Scope"
-import { invalid, isGain, now, type OpenLine, registerCast, registerVoice, Timeline } from "../internal/timeline.ts"
+import {
+  type Filter,
+  filtersOf,
+  invalid,
+  isGain,
+  now,
+  type OpenLine,
+  registerCast,
+  registerVoice,
+  Timeline,
+} from "../internal/timeline.ts"
 import * as Moment from "../moment.ts"
 import type { Line as SpeechLine, SpeechError } from "./synthesizer.ts"
 
@@ -65,7 +75,8 @@ export declare namespace Voice {
   }
 
   /**
-   * How a line is said: whether `say` waits for it, its pace, how loud, and its caption.
+   * How a line is said: whether `say` waits for it, its pace, how loud, its caption, and what it
+   * goes through before it's mixed, as a voice on the radio.
    *
    * @category voices
    */
@@ -77,6 +88,8 @@ export declare namespace Voice {
     readonly gain?: number | undefined
     /** What captions show while it's said, such as a translation: its text unless set, none with `false`. */
     readonly caption?: string | false | undefined
+    /** What the line goes through before it's mixed, in order: `Mix.radio`, `Mix.hall`, or filters of your own. */
+    readonly filters?: ReadonlyArray<Filter> | undefined
   }
 
   /**
@@ -177,6 +190,7 @@ export const Voice =
         end,
         take,
         gain: isGain(gain) ? gain : 0,
+        filters: filtersOf(recorder, `"${text}"`, line.filters),
       }
       recorder.lines.push(record)
       // Cut now, if it's still being said.

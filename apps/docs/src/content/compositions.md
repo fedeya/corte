@@ -122,7 +122,7 @@ A cue is a moment by name, written once and kept time with by everything else: t
   name: "door", durationInFrames: 200,
   cues: { knock: 12 },
   clips: [
-    Sound.click({ at: "knock" }),
+    Sound.clip(Sound.click, { at: "knock" }),
     Speech.say("Can I come in?", { id: "ask", after: "knock", gap: 6 }),
     Speech.say("No.", { id: "no", after: "ask", gap: 4 }),
   ],
@@ -166,7 +166,24 @@ It has no `durationInFrames`: a film lasts as long as its picture, until the las
 
 What the timeline needs, such as the `Tempo` it waits on, is in the film's `R`, for `Composition.provide`. Every shot's view can read the cut, `reads: { cut: Cut.Cut }`: the film laid out, to show another shot, as a cold open does, or to keep time with the beat, `Cut.beat(h.reads.cut, h.reads.time.at)`, which gives the beat and bar it's on and how far through the beat. A shot that shares a value instead of passing props, `Film.shot(Stage, program, { shares: Key })`, gives it to every component inside it, at any depth, under that Effect UI key.
 
-The sounds a timeline plays are synthesized, `Sound.synth`, and heard from the sample they start on, with their gain and the fades `Mix.fade` gives their role; music ducks under dialogue. `corte timeline` lists each by its name, and warns of one that starts before the film or plays past its end.
+The sounds a timeline plays are synthesized, `Sound.synth`, corte's own effects, as `Sound.impact` or `Sound.whoosh({ length: "0.8 seconds" })`, or samples in hand, `Sound.fromSamples`, as a score computed whole, in mono or stereo. A film finds each sound by its name, so make each once, as a value; sounds that differ by a value, a tick at each pitch, are a kind made with `Sound.make(name, { args }, (args) => …)`, which gives the same args the same sound, as `Sound.whoosh` does. Each is heard from the sample it starts on, at its own rate, with its gain and the fades `Mix.fade` gives its role; music ducks under dialogue. A sound and a line can go through filters before they're mixed, `filters: Mix.radio`, or your own, `Mix.lowpass(900)`. `corte timeline` lists each sound by its name, and warns of one that starts before the film or plays past its end. A sound that can't be played, as one that lasts forever or a `sync` on a point it doesn't have, fails the film and says why.
+
+```ts
+const score = Sound.fromSamples("score", { sampleRate: 48_000, channels: [left, right], role: "music" })
+
+const timeline = Effect.gen(function* () {
+  yield* Sound.play(score, { gain: 0.6 })                          // from the film's start
+  yield* Film.shot(
+    Launch,
+    Effect.gen(function* () {
+      yield* Sound.play(Sound.whoosh({ length: "2 seconds" }), { sync: "peak" })
+      yield* Effect.sleep("1 second")
+      yield* Sound.play(Sound.impact, { filters: [Mix.lowpass(900)] })
+      yield* Effect.sleep("2 seconds")
+    }),
+  )
+})
+```
 
 ### Voices
 
@@ -210,7 +227,7 @@ export default Film.composition({ video, assets, timeline: () => timeline }).pip
 
 A voice that isn't cast stays in the film's `R`, and `Composition.entry` doesn't compile: its error names what to provide. Each voice has a key of its own and is cast once, for the whole film; another actor is another voice. A line's length is known once it's said: laying the film out runs the timeline with a guess for each line it has no take for, asks each voice for its takes, all of them at once, and runs it again with them. A model keeps every take in corte's cache, so a line is said once until its text, voice or pace changes. A timeline whose lines change from run to run, eight in a row, fails with `TakesKeepChangingError`; a voice that can't say its lines, with `UnsaidError`, which names them and says why.
 
-Each line is heard from the sample it starts on, under the dialogue's fades, and captioned with its text, or its `caption`, under its voice's `speaker`: `Prepared.captions`, which `corte captions` exports. A line that's interrupted, by a race or the end of the shot it was forked in, is cut there, as one is by its `stop`. `corte timeline` warns of a line said past the film's end, and of a voice that starts a line before its last one ends.
+Each line is heard from the sample it starts on, under the dialogue's fades, and captioned with its text, or its `caption`, under its voice's `speaker`: `Prepared.captions`, which `corte captions` exports. `Film.composition`'s `captions` burns them in too, drawn over every frame a line is said on, as `Composition.make`'s are: `captions: { draw: VideoUI.overlay(Caption, (caption) => ({ caption })) }`. A line that's interrupted, by a race or the end of the shot it was forked in, is cut there, as one is by its `stop`. `corte timeline` warns of a line said past the film's end, and of a voice that starts a line before its last one ends.
 
 ## Compositions by hand
 
