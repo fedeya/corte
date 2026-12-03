@@ -1,4 +1,4 @@
-import { Animation, Scene, Video } from "corte"
+import { Animation, Moment, Scene, Video } from "corte"
 import { Burn } from "./sources.ts"
 import { clamp01, type Ctx, Film, full, length, lerp, type Part, Stamp, type Token, Typed, Vignette } from "./look.ts"
 import { height, width } from "./timeline.ts"
@@ -122,7 +122,7 @@ export const Horse: Part = (h, _, ctx) =>
  * Muybridge's card under the lamp: twelve cameras trip one after another, the camera moves into
  * the first photograph, and it runs. Then today's version of it: one function of the frame.
  */
-const Gallop = (h: Video.H, now: Video.Moment, ctx: Ctx) => {
+const Gallop = (h: Video.H, now: Video.Now, ctx: Ctx) => {
   const f = now.frame
   // The camera moves into the first photograph until it fills the frame.
   const zoom = Animation.progress(f, 78, 42, "easeInOut")
@@ -143,7 +143,7 @@ const Gallop = (h: Video.H, now: Video.Moment, ctx: Ctx) => {
     h.rect.geometry(full).style({ fill: "#000000" }),
     Film(
       h,
-      now.global,
+      Moment.toFrame(now.at, now.fps),
       { sepia: 0.7, grain: 0.18 },
       h.group.opacity(lamp).children(
         h.rect.geometry(full).style({ fill: "#D9D2C3" }),
@@ -187,14 +187,17 @@ const Gallop = (h: Video.H, now: Video.Moment, ctx: Ctx) => {
             .children(...Typed(h, gallopCode, code)),
           h.rect
             .geometry({ x: 134 + caret, y: 758, width: 4, height: 46 })
-            .style({ fill: "#DCFF47", opacity: done && Math.floor(now.global / 8) % 2 === 0 ? 0 : 1 }),
+            .style({
+              fill: "#DCFF47",
+              opacity: done && Math.floor(Moment.toFrame(now.at, now.fps) / 8) % 2 === 0 ? 0 : 1,
+            }),
           ...(done
             ? [
                 h.label
                   .geometry({ x: 132, y: 870 })
                   .style({ fontSize: 34, fill: muted, family: "Mono" })
                   .children(
-                    `// frame ${String(now.global).padStart(3, "0")}  →  `,
+                    `// frame ${String(Moment.toFrame(now.at, now.fps)).padStart(3, "0")}  →  `,
                     h.span.style({ fill: "#DCFF47" }).children(`photos[${photo(running)}]`),
                   ),
               ]

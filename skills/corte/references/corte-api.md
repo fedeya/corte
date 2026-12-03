@@ -343,9 +343,18 @@ h.pixels.source(Bend.with({ t: frame / 30, swirl: 1.5 }))
 ## The moment: windows and cues
 
 Everything `VideoUI` draws sits under `Video.Time`, which shares the **moment** with the tree
-below it, as Effect UI shared state: `frame` (from the shot's start), `durationInFrames`, `fps`,
-`global` (from the film's start, for the beat) and `cues` (every cue of the film, in the shot's
-frames). A view lists it in `reads` and takes no frame prop:
+below it, as Effect UI shared state, a `Video.Now`: `frame` (from the shot's start),
+`durationInFrames`, `fps`, `at` (the same instant in the whole film, a `Moment`) and `cues` (every
+cue of the film, in the shot's frames). A view lists it in `reads` and takes no frame prop.
+
+A `Moment` is a point in the film in flicks, an integer that every common frame and sample rate
+divides, so a frame and a sound at the same moment agree exactly. Read it with the `Moment` module:
+`Moment.toFrame(now.at, now.fps)` is the film's frame (for the beat), `Moment.toSeconds(now.at)` its
+seconds, and `Moment.progress(now.at, { from, to, easing })` how far a motion between two moments
+has gone, linear unless eased. A `Moment` is an opaque value, as `DateTime` is, never a number, so
+it can't be passed where frames or milliseconds go. `Moment.makeUnsafe("1.6 seconds")` makes one
+(`Moment.make` gives an `Option`); spans between moments are `Duration`s. A view that reads the
+moment:
 
 ```ts
 const Reveal = Video.view({
@@ -373,7 +382,7 @@ const Reveal = Video.view({
   naming `TimeProvider[key]`. Use one instead of `frame < at ? [] : [...]` and `frame - at` sums.
 - **Read the moment once, as `now`, and call each window's moment `now` too.** Inside a window,
   `now` is then the window's; `h.reads.time` is still the view's, so don't read it there.
-- Helpers take the moment as an argument, `(h, now: Video.Moment) => Video.Content`, and can open
+- Helpers take the moment as an argument, `(h, now: Video.Now) => Video.Content`, and can open
   windows of their own.
 - `Video.cue(now, name)` is a cue in the moment's frames. A name the film doesn't have fails the
   frame with a typed `MissingCue`, listing the names it has.
@@ -399,12 +408,13 @@ Every frame is a function of its number, so any frame can draw any other: draw a
 Draw the called part `Video.at` its own moment, so its windows and cues count from its start and
 not from the shot that draws it. Another stretch of the same film is said by where it starts, in
 this shot's frames, how long it lasts and which of its frames to draw; its cues move into its
-frames and its `global` follows; a `frame` between two, such as `now.frame / 2`, is slow motion.
-Something with a timeline of its own takes its whole `moment`:
+frames and its `at` follows; a `frame` between two, such as `now.frame / 2`, is slow motion.
+Something with a timeline of its own takes its whole `now`, made with `Video.makeNow`, whose `at`
+follows from its frame unless given:
 
 ```ts
 Video.at(h, { key: "callback", from: startOf("hook") - startOf("landing"), durationInFrames: lengthOf("hook"), frame: 0 }, (now) => Hook(h, now, ctx))
-Video.at(h, { key: "reel", moment: { frame, durationInFrames, fps, global: frame, cues: {} } }, (now) => Reel(h, now, ctx))
+Video.at(h, { key: "reel", now: Video.makeNow({ frame, durationInFrames, fps }) }, (now) => Reel(h, now, ctx))
 ```
 
 The template's `ctx.shot(h, name, frame)` does the first.
@@ -416,8 +426,8 @@ Run it as `bunx corte <command>` in a project (`bun run corte <command>` inside 
 | Command | Use it to |
 |---|---|
 | `corte preview Film.ts [--port 3210]` | Serve a live preview that redraws on save. Long-running: start it in the background and give the user the URL |
-| `corte frame Film.ts --at 45 [--scene hook] --output out/f.png` | Render one frame to PNG, then look at it |
-| `corte strip Film.ts [--scene hook] --frames 0,12,30,60 --output out/s.png` | A labeled contact sheet of chosen frames (up to 24), or `--samples 8` evenly spaced: the fastest review of motion |
+| `corte frame Film.ts --at 45 [--scene hook] --output out/f.png` | Render one frame to PNG, then look at it. `--at` takes a frame, seconds (`1.6s`) or a timecode (`00:00:01:18`), and the answer names the frame and its timecode |
+| `corte strip Film.ts [--scene hook] --frames 0,12,1.5s --output out/s.png` | A labeled contact sheet of chosen frames (up to 24, frames or moments), or `--samples 8` evenly spaced: the fastest review of motion |
 | `corte timeline Film.ts [--json]` | Every shot's frame range, every clip at the length it was said, every cue, and warnings (voices that overlap, voices cut short) |
 | `corte inspect Film.ts --at 120 [--json]` | The scene IR of one frame: positions, sizes and text as the renderer sees them |
 | `corte render Film.ts --output out/film.mp4 [--scene hook] [--backend skia-cpu] [--concurrency 4]` | Export `.mp4` (H.264, no alpha), `.mov` (ProRes 4444, alpha), `.webm` (VP9, alpha) or `.gif` |

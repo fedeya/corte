@@ -1,7 +1,7 @@
 import { Schema } from "effect"
 import { Easing, graphemes, keyframesUnsafe } from "corte/Animation"
 import { FrameIndex } from "corte/Composition"
-import { Captions, Composition, Sequence, Video, VideoUI } from "corte"
+import { Captions, Composition, Moment, Sequence, Video, VideoUI } from "corte"
 import { AssetId, type TextBox } from "corte/Scene"
 import { inter } from "../hello-video/settings.ts"
 import { soundtrack, voiceClip } from "./audio.ts"
@@ -157,7 +157,7 @@ const FinalFinal = Video.view({
   name: "FinalFinal",
   reads: { time: Video.Time, fonts: Video.Fonts },
   view: (h) => {
-    const { global: frame } = h.reads.time
+    const frame = Moment.toFrame(h.reads.time.at, h.reads.time.fps)
     const { fonts } = h.reads
     const measure = (line: string, fontSize: number) => Video.textWidth(fonts, line, fontSize)
     type Shot = Video.Content

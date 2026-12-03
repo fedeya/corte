@@ -41,7 +41,7 @@ export interface Ctx {
 
 /**
  * A shot, drawn at its moment: `now.frame` counts from the shot's start, `Video.cue(now, "id")` is a
- * line's `id` from script.ts or a moment a shot declares, in the shot's frames, and `now.global`
- * counts from the film's start, for the beat: `pulse(now.global)`.
+ * line's `id` from script.ts or a moment a shot declares, in the shot's frames, and `now.at` is the
+ * same instant in the whole film, a `Moment`: for the beat, `pulse(Moment.toFrame(now.at, now.fps))`.
  */
-export type Part = (h: Video.H, now: Video.Moment, ctx: Ctx) => Video.Content
+export type Part = (h: Video.H, now: Video.Now, ctx: Ctx) => Video.Content

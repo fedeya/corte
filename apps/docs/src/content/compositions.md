@@ -47,7 +47,7 @@ Leave the return type out: annotated `Video.Content`, a view function hands back
 
 ## The moment and the fonts
 
-Everything `VideoUI` draws sits under two owners. `Video.Time` shares the **moment**: `frame`, counted from the shot's start, `durationInFrames`, `fps`, `global`, counted from the film's start, and `cues`, every cue of the film in the shot's frames. `Video.Fonts` shares the composition's font metrics, to measure text with `Video.textWidth(h.reads.fonts, text, size)`. Rendering a component that reads one with nothing above it to provide it doesn't type-check.
+Everything `VideoUI` draws sits under two owners. `Video.Time` shares the **moment**, a `Video.Now`: `frame`, counted from the shot's start, `durationInFrames`, `fps`, `at`, the same instant in the whole film, and `cues`, every cue of the film in the shot's frames. `at` is a `Moment`, a point in the film counted in flicks, an integer every common frame rate and sample rate divides, so a picture and a sound placed at one moment agree to the frame. The `Moment` module reads it: `Moment.toFrame(now.at, now.fps)` is the film's frame, `Moment.toSeconds` its seconds, and `Moment.progress(now.at, { from, to, easing })` how far a motion between two moments has gone. A `Moment` isn't a number: it can't be passed where frames or milliseconds go, and moments are made with `Moment.make`, `Moment.fromFrame` and `Video.makeNow`; the first two give an `Option`, with an `Unsafe` form that throws, as `DateTime`'s do, and `Video.makeNow` validates as a Schema's `make` does. `Video.Fonts` shares the composition's font metrics, to measure text with `Video.textWidth(h.reads.fonts, text, size)`. Rendering a component that reads one with nothing above it to provide it doesn't type-check.
 
 `Video.during` opens a window, as Remotion's `<Sequence from>`: what it draws shows only inside its frames, and there the moment counts from its start, frames and cues alike. Components inside read the window's moment, and the closure gets it too, for parts that take it as an argument. Windows nest. Each is keyed by where it opens and how long it lasts; two that open and last alike need a `key` each, as any two children do:
 
@@ -68,14 +68,14 @@ const Reveal = Video.view({
 
 Read the moment once, as `now`, and call each window's `now` too: inside a window, `now` is the window's, while `h.reads.time` stays the view's. `Video.cue(now, name)` is one cue in the moment's frames; a name the film doesn't have fails the frame, typed, saying which names there are. A moment's `frame` may fall between two frames, as when `Video.at` draws a stretch at half its frame for slow motion.
 
-`Video.at` draws at another moment, whatever the moment around it: another shot's first frame for a callback, a film inside the film. Windows and components inside count from that moment. Another stretch of the same film is said by where it starts in this one's frames, how long it lasts and, if not the same instant, which of its frames; something with a timeline of its own takes its whole `moment`:
+`Video.at` draws at another moment, whatever the moment around it: another shot's first frame for a callback, a film inside the film. Windows and components inside count from that moment. Another stretch of the same film is said by where it starts in this one's frames, how long it lasts and, if not the same instant, which of its frames; something with a timeline of its own takes its whole `now`, made with `Video.makeNow`:
 
 ```ts
 Video.at(h, { key: "callback", from: startOf("hook") - startOf("landing"), durationInFrames: 120, frame: 0 }, (now) => Hook(h, now))
-Video.at(h, { key: "reel", moment: { frame, durationInFrames, fps: 24, global: frame, cues: {} } }, (now) => Reel(h, now))
+Video.at(h, { key: "reel", now: Video.makeNow({ frame, durationInFrames, fps: 24 }) }, (now) => Reel(h, now))
 ```
 
-`VideoUI.prerender` and `VideoUI.mount` draw a component that reads them at the moment, and with the fonts, they're given; a mounted one moves to another moment with `capture({ moment })`, and only the components that read it draw again.
+`VideoUI.prerender` and `VideoUI.mount` draw a component that reads them at the moment, and with the fonts, they're given; a mounted one moves to another moment with `capture({ now })`, and only the components that read it draw again.
 
 ## Shots
 

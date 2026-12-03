@@ -3,7 +3,7 @@ import { expect, it } from "@effect/vitest"
 import { expectTypeOf } from "vitest"
 import { Effect, Schema } from "effect"
 import { assets } from "../examples/hello-video/settings.ts"
-import { Assets, Captions, Composition, Replay, type Scene, Sequence, Video, VideoUI } from "corte"
+import { Assets, Captions, Composition, Moment, Replay, type Scene, Sequence, Video, VideoUI } from "corte"
 
 /** What a voice that was never recorded fails with. */
 class NoSuchVoice extends Schema.TaggedError<NoSuchVoice>()("NoSuchVoice", { voice: Schema.String }) {}
@@ -36,7 +36,7 @@ const Film = Video.view({
       Video.during(h, { key: "late", from: 2, durationInFrames: 3 }, (now) =>
         h.group(
           Clock(h, { props: { label: "late" } }),
-          Line(h, `helper ${now.frame} hit ${Video.cue(now, "hit").start} beat ${now.global}`),
+          Line(h, `helper ${now.frame} hit ${Video.cue(now, "hit").start} beat ${Moment.toFrame(now.at, now.fps)}`),
           Video.during(h, { key: "inner", from: 1 }, () => Clock(h, { props: { label: "inner" } })),
         ),
       ),
@@ -118,7 +118,7 @@ it.effect("draws at a moment of its own, whatever the moment around it", () =>
           Video.at(h, { key: "then", from: 30, durationInFrames: 60, frame: 40 }, (now) =>
             h.group(
               Clock(h, { props: { label: "then" } }),
-              Line(h, `global ${now.global}`),
+              Line(h, `global ${Moment.toFrame(now.at, now.fps)}`),
               Video.during(h, { key: "late", from: 30 }, (late) => Line(h, `late ${late.frame}`)),
             ),
           ),
@@ -134,16 +134,16 @@ it.effect("draws at a moment of its own, whatever the moment around it", () =>
     ])
 
     // A moment of its own needs nothing above it: a film inside the film keeps its own time.
-    const moment = { frame: 0, durationInFrames: 30, fps: 10, global: 0, cues: {} }
+    const now = Video.makeNow({ frame: 0, durationInFrames: 30, fps: 10 })
     const Root = Video.view({
       name: "Root",
-      view: (h) => Video.at(h, { key: "reel", moment }, () => Clock(h, { props: { label: "reel" } })),
+      view: (h) => Video.at(h, { key: "reel", now }, () => Clock(h, { props: { label: "reel" } })),
     })
     expect(texts((yield* VideoUI.prerender(Root, {}, viewport)).scene.root)).toEqual(["reel 0/30"])
     // A moment that can't be is refused when it's drawn.
     const Broken = Video.view({
       name: "Broken",
-      view: (h) => Video.at(h, { moment: { ...moment, fps: 0 } }, () => Clock(h, { props: { label: "never" } })),
+      view: (h) => Video.at(h, { now: { ...now, fps: 0 } }, () => Clock(h, { props: { label: "never" } })),
     })
     expect((yield* Effect.flip(VideoUI.prerender(Broken, {}, viewport))).message).toContain("fps")
   }).pipe(Effect.provide(BunServices.layer)),
@@ -151,15 +151,15 @@ it.effect("draws at a moment of its own, whatever the moment around it", () =>
 
 it.effect("renders and mounts a component that reads the moment, at the moment it's given", () =>
   Effect.gen(function* () {
-    const moment = (frame: number) => ({ frame, durationInFrames: 10, fps: 10, global: frame, cues: {} })
-    const once = yield* VideoUI.prerender(Clock, { label: "once" }, viewport, { moment: moment(4) })
+    const moment = (frame: number) => Video.makeNow({ frame, durationInFrames: 10, fps: 10 })
+    const once = yield* VideoUI.prerender(Clock, { label: "once" }, viewport, { now: moment(4) })
     expect(texts(once.scene.root)).toEqual(["once 4/10"])
 
-    const live = yield* VideoUI.mount(Clock, { label: "live" }, viewport, { moment: moment(0) })
+    const live = yield* VideoUI.mount(Clock, { label: "live" }, viewport, { now: moment(0) })
     expect(texts((yield* live.capture()).scene.root)).toEqual(["live 0/10"])
-    expect(texts((yield* live.capture({ moment: moment(7) })).scene.root)).toEqual(["live 7/10"])
+    expect(texts((yield* live.capture({ now: moment(7) })).scene.root)).toEqual(["live 7/10"])
     // The same moment again draws the same frame.
-    expect(texts((yield* live.capture({ moment: moment(7) })).scene.root)).toEqual(["live 7/10"])
+    expect(texts((yield* live.capture({ now: moment(7) })).scene.root)).toEqual(["live 7/10"])
     expect(texts((yield* live.capture({ props: { label: "edited" } })).scene.root)).toEqual(["edited 7/10"])
 
     const { fonts } = yield* Assets.load(assets, { fps: 10, width: 40 })
@@ -168,7 +168,7 @@ it.effect("renders and mounts a component that reads the moment, at the moment i
       reads: { fonts: Video.Fonts },
       view: (h) => Line(h, `${Math.round(Video.textWidth(h.reads.fonts, "corte", 10))}`),
     })
-    const measured = yield* VideoUI.prerender(Measured, {}, viewport, { moment: moment(0), fonts })
+    const measured = yield* VideoUI.prerender(Measured, {}, viewport, { now: moment(0), fonts })
     expect(Number(texts(measured.scene.root)[0])).toBeGreaterThan(0)
   }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
 )
@@ -209,8 +209,8 @@ it.effect("reads the moment where there is one, and goes without where there isn
       view: (h) => Line(h, h.reads.time === undefined ? "still" : `frame ${h.reads.time.frame}`),
     })
     expect(texts((yield* VideoUI.prerender(Maybe, {}, viewport)).scene.root)).toEqual(["still"])
-    const moment = { frame: 5, durationInFrames: 10, fps: 10, global: 5, cues: {} }
-    expect(texts((yield* VideoUI.prerender(Maybe, {}, viewport, { moment })).scene.root)).toEqual(["frame 5"])
+    const now = Video.makeNow({ frame: 5, durationInFrames: 10, fps: 10 })
+    expect(texts((yield* VideoUI.prerender(Maybe, {}, viewport, { now })).scene.root)).toEqual(["frame 5"])
   }),
 )
 
@@ -220,7 +220,7 @@ it("needs a moment above every reader and every window, before it runs", () => {
   expectTypeOf(VideoUI.prerender(Film, {}, viewport)).not.toExtend<Effect.Effect<unknown, unknown>>()
   // Given one, neither needs anything.
   const given = VideoUI.prerender(Film, {}, viewport, {
-    moment: { frame: 0, durationInFrames: 1, fps: 10, global: 0, cues: {} },
+    now: Video.makeNow({ frame: 0, durationInFrames: 1, fps: 10 }),
   })
   expectTypeOf(given).toExtend<Effect.Effect<unknown, unknown>>()
   // The key names the moment; only VideoUI, a window or `Video.at` provide one.

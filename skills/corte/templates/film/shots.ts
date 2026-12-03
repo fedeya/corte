@@ -1,4 +1,4 @@
-import { Animation, Video } from "corte"
+import { Animation, Moment, Video } from "corte"
 import { center, clamp01, color, font, full, lerp, type Part, safe, size } from "./look.ts"
 import { pulse } from "./timeline.ts"
 
@@ -63,7 +63,7 @@ export const Turn: Part = (h, now) => {
   const setup = Video.cue(now, "setup")
   const change = Video.cue(now, "change")
   const morph = Animation.spring({ frame, fps, delay: change.start, stiffness: 160, damping: 14 })
-  const beat = 1 + 0.04 * pulse(now.global)
+  const beat = 1 + 0.04 * pulse(Moment.toFrame(now.at, fps))
   const side = 260
   // Each word from its cue on: a window, keyed by what it says and where it starts.
   const word = (text: string, at: number, y: number) =>

@@ -11,7 +11,6 @@ import * as Option from "effect/Option"
 import * as Path from "effect/Path"
 import * as Predicate from "effect/Predicate"
 import * as Schema from "effect/Schema"
-import * as SchemaTransformation from "effect/SchemaTransformation"
 import * as Stream from "effect/Stream"
 import * as Argument from "effect/cli/Argument"
 import * as CliError from "effect/cli/CliError"
@@ -35,6 +34,7 @@ import * as Strip from "@corte/core/Strip"
 import { doctor } from "./doctor.ts"
 import { generate } from "./make.ts"
 import { answering, Json, say } from "./report.ts"
+import * as Position from "./position.ts"
 import * as Preview from "./preview.ts"
 import * as Skill from "./skill.ts"
 import type * as SkiaModule from "@corte/skia"
@@ -59,7 +59,10 @@ const sourceArgs = {
   ),
 }
 
-const at = Flag.Int("at").pipe(Flag.withSchema(Composition.FrameIndex), Flag.withDescription("Zero-based frame index"))
+const at = Flag.String("at").pipe(
+  Flag.withSchema(Position.PositionText),
+  Flag.withDescription("Where: a zero-based frame (48), seconds (1.6s) or a timecode (00:00:01:18)"),
+)
 const namedScene = Flag.String("scene").pipe(
   Flag.withDescription("Select a named scene; frames are relative to it"),
   Flag.optional,
@@ -89,39 +92,11 @@ const concurrency = Flag.Int("concurrency").pipe(
   Flag.optional,
 )
 
-/** Exact frames for a sheet, local to the selected scene: `0,20,45`. */
-const FrameList = Schema.String.check(Schema.isPattern(/^\d+(,\d+){0,23}$/)).pipe(
-  Schema.decodeTo(
-    Schema.Array(Composition.FrameIndex),
-    SchemaTransformation.transform({
-      decode: (list: string): ReadonlyArray<number> => list.split(",").map(Number),
-      encode: (frames: ReadonlyArray<number>) => frames.join(","),
-    }),
-  ),
-)
-/** Frames `start` up to `end`, not counting it: `120:480`. */
-const SpanText = Schema.String.check(
-  Schema.isPattern(/^\d+:\d+$/),
-  Schema.makeFilter((text) => {
-    const [start = 0, end = 0] = text.split(":").map(Number)
-    return end > start || `The range ${text} ends before it starts`
-  }),
-).pipe(
-  Schema.decodeTo(
-    Schema.Struct({ startFrame: Schema.Int, durationInFrames: Schema.Int }),
-    SchemaTransformation.transform({
-      decode: (text: string) => {
-        const [start = 0, end = 0] = text.split(":").map(Number)
-        return { startFrame: start, durationInFrames: end - start }
-      },
-      encode: ({ startFrame, durationInFrames }: { readonly startFrame: number; readonly durationInFrames: number }) =>
-        `${startFrame}:${startFrame + durationInFrames}`,
-    }),
-  ),
-)
 const range = Flag.String("range").pipe(
-  Flag.withSchema(SpanText),
-  Flag.withDescription("Only frames start up to end, not counting it (local to --scene): 120:480"),
+  Flag.withSchema(Position.RangeText),
+  Flag.withDescription(
+    "Only start up to end, not counting it (local to --scene): frames, seconds or timecodes, 120:480, 1s:3.5s",
+  ),
   Flag.optional,
 )
 const silent = Flag.Boolean("silent").pipe(Flag.withDescription("Leave the sound out"), Flag.withDefault(false))
@@ -134,8 +109,10 @@ const processes = Flag.Int("processes").pipe(
   Flag.withDefault(1),
 )
 const frameList = Flag.String("frames").pipe(
-  Flag.withSchema(FrameList),
-  Flag.withDescription("Exact frames to show, comma separated (local to --scene): 0,20,45"),
+  Flag.withSchema(Position.PositionList),
+  Flag.withDescription(
+    "Exact frames to show, comma separated (local to --scene): frames, seconds or timecodes, 0,20,1.5s,00:00:02:10",
+  ),
   Flag.optional,
 )
 
@@ -179,15 +156,16 @@ const frame = Command.make(
   Effect.fn("CLI.frame")(
     function* ({ composition, input, at, output, scene }) {
       const prepared = yield* prepare(composition, input)
+      const { fps } = prepared.video
       const selected = Option.isSome(scene) ? yield* Scenes.findScene(prepared.scenes, scene.value) : undefined
-      const index = yield* Scenes.globalFrame(selected, at)
+      const index = yield* Scenes.globalFrame(selected, yield* Position.toFrame(at, fps))
       const picture = yield* prepared.sceneAt(index)
       const canvas = yield* (yield* Rasterizer.Rasterizer).prepare(prepared.assets)
       const png = yield* canvas.png(picture)
       const fs = yield* FileSystem.FileSystem
       yield* Output.publish(output, (path) => fs.writeFile(path, png))
-      yield* say({ output, frame: index, width: picture.width, height: picture.height }, [
-        `${output} · frame ${index} · ${picture.width}×${picture.height}`,
+      yield* say({ output, frame: index, time: index / fps, width: picture.width, height: picture.height }, [
+        `${output} · ${Position.describe(index, fps)} · ${picture.width}×${picture.height}`,
       ])
     },
     (effect, { backend }) => effect.pipe(Effect.provide(rasterizer(backend)), Effect.scoped, answering),
@@ -196,6 +174,7 @@ const frame = Command.make(
   Command.withDescription("Render a single frame to PNG"),
   Command.withExamples([
     { command: "corte frame Film.ts --at 90 --output out/frame.png", description: "Frame 90 of the film" },
+    { command: "corte frame Film.ts --at 1.6s --output out/thud.png", description: "The frame 1.6 seconds in" },
     {
       command: "corte frame Film.ts --scene title --at 0 --output out/title.png --json",
       description: "The first frame of the shot named title",
@@ -210,17 +189,18 @@ const inspect = Command.make(
     function* ({ composition, input, at, scene: selection }) {
       const prepared = yield* prepare(composition, input)
       const selected = Option.isSome(selection) ? yield* Scenes.findScene(prepared.scenes, selection.value) : undefined
-      const index = yield* Scenes.globalFrame(selected, at)
+      const localFrame = yield* Position.toFrame(at, prepared.video.fps)
+      const index = yield* Scenes.globalFrame(selected, localFrame)
       const scene = yield* prepared.sceneAt(index)
       const result = {
         frame: index,
         time: index / prepared.video.fps,
         video: prepared.video,
         scene,
-        ...(selected === undefined ? {} : { segment: selected, localFrame: at }),
+        ...(selected === undefined ? {} : { segment: selected, localFrame }),
       }
       yield* say(result, [
-        `Frame ${index} · ${result.time.toFixed(3)}s · ${scene.width}×${scene.height} · scene IR v${scene.version}`,
+        `${Position.describe(index, prepared.video.fps)} · ${result.time.toFixed(3)}s · ${scene.width}×${scene.height} · scene IR v${scene.version}`,
         JSON.stringify(scene.root, null, 2),
       ])
     },
@@ -301,7 +281,10 @@ const strip = Command.make(
     function* ({ composition, input, scene, samples, frames, output }) {
       const prepared = yield* prepare(composition, input)
       const segment = Option.isSome(scene) ? yield* Scenes.findScene(prepared.scenes, scene.value) : undefined
-      yield* Strip.write({ prepared, output, samples, segment, frames: Option.getOrUndefined(frames) })
+      const shown = Option.isSome(frames)
+        ? yield* Effect.forEach(frames.value, (position) => Position.toFrame(position, prepared.video.fps))
+        : undefined
+      yield* Strip.write({ prepared, output, samples, segment, frames: shown })
       yield* say({ output }, [`Wrote ${output}`])
     },
     (effect, { backend }) => effect.pipe(Effect.provide(rasterizer(backend)), Effect.scoped, answering),
@@ -440,20 +423,17 @@ const render = Command.make(
   { ...sourceArgs, scene: namedScene, range, output: moviePath, backend, concurrency, silent, processes },
   Effect.fn("CLI.render")(
     function* ({ composition, input, output, scene, range, concurrency, silent, processes, backend: backendName }) {
-      const [prepTime, { prepared, selected }] = yield* Effect.timed(
+      const [prepTime, { prepared, selected, span }] = yield* Effect.timed(
         Effect.gen(function* () {
           const prepared = yield* prepare(composition, input)
-          const selected = yield* Movie.select(prepared, {
-            scene: Option.getOrUndefined(scene),
-            span: Option.getOrUndefined(range),
-          })
-          return { prepared, selected }
+          const span = Option.isSome(range) ? yield* Position.toSpan(range.value, prepared.video.fps) : undefined
+          const selected = yield* Movie.select(prepared, { scene: Option.getOrUndefined(scene), span })
+          return { prepared, selected, span }
         }),
       )
       const { width, height, fps, durationInFrames } = prepared.video
       const count = selected?.durationInFrames ?? durationInFrames
       const named = Option.getOrUndefined(scene)
-      const span = Option.getOrUndefined(range)
       if (processes > 1 && !output.toLowerCase().endsWith(".gif")) {
         return yield* inProcesses({
           composition,
@@ -710,7 +690,7 @@ const listen = Command.make(
       const heard = yield* Movie.listen({
         prepared,
         ...(Option.isSome(scene) ? { scene: scene.value } : {}),
-        ...(Option.isSome(range) ? { span: range.value } : {}),
+        ...(Option.isSome(range) ? { span: yield* Position.toSpan(range.value, prepared.video.fps) } : {}),
         ...(transcribe === undefined ? {} : { transcribe }),
       })
       const { fps } = prepared.video

@@ -1,5 +1,10 @@
+import * as Duration from "effect/Duration"
+import * as Effect from "effect/Effect"
+import type * as Types from "effect/Types"
 import type * as Audio from "./audio.ts"
+import * as Timeline from "./internal/timeline.ts"
 import { mono16 } from "./internal/wav.ts"
+import * as Moment from "./moment.ts"
 
 // Sound effects synthesized in TypeScript: no files to find or license, and every render sounds
 // the same. Each is a clip, placed by frame like any other.
@@ -33,7 +38,12 @@ const sine = (cycles: number) => Math.sin(2 * Math.PI * cycles)
 const hertz = (note: number) => 440 * 2 ** ((note - 69) / 12)
 const attack = (age: number, rate: number) => Math.min(1, age * rate)
 
-type Play = (age: number, noise: () => number) => number
+/**
+ * A sound's value at each age in seconds, with seeded noise from -1 to 1 to hand.
+ *
+ * @category models
+ */
+export type Play = (age: number, noise: () => number) => number
 
 /** `seconds` of a sound, from its value at each age in seconds, with seeded noise to hand. */
 const synthesize = (seconds: number, play: Play, seed = 1): Uint8Array => {
@@ -299,3 +309,206 @@ export const pop = (options: Options = {}): Clip =>
     synthesize(0.15, (age) => sine(900 * age - 2000 * age * age) * 0.6 * Math.exp(-30 * age) * attack(age, 4000)),
     options,
   )
+
+// ---------------------------------------------------------------------------
+// Sounds as values, for a film's timeline: `Sound.play(thud)` places one at the film's moment now.
+// The sound effects above stay clips placed by frame until `Sequence` goes.
+// ---------------------------------------------------------------------------
+
+/**
+ * The key every `Sound` carries its type parameters under.
+ *
+ * @category symbols
+ */
+export const TypeId = "~corte/Sound" as const
+
+/**
+ * A sound a film plays: its length, its role in the mix, and points by name inside it that a
+ * placement lines up, as a whoosh's `peak` or a door's `slam`. Its samples come from `render`, its
+ * value at each age in seconds, with seeded noise to hand.
+ *
+ * @category models
+ */
+export interface Sound<out Point extends string = never> {
+  readonly [TypeId]: { readonly _Point: Types.Covariant<Point> }
+  readonly name: string
+  readonly length: Duration.Duration
+  readonly role: Timeline.Role
+  readonly points: ReadonlyMap<string, Duration.Duration>
+  readonly render: Play
+  readonly seed: number
+}
+
+/**
+ * A point of a sound: one it names, or its `start` or `end`, which every sound has.
+ *
+ * @category type-level
+ */
+export type Point<P extends string> = P | "start" | "end"
+
+/**
+ * A sound made in TypeScript, from its value at each age in seconds. Effects unless `role` says.
+ * `start` and `end` are every sound's own points, so `points` can't name them.
+ *
+ * ```ts
+ * import { Sound } from "corte"
+ *
+ * // A low thump whose hit, 20 ms in, is what a placement lines up.
+ * export const thud = Sound.synth("thud", {
+ *   length: "0.4 seconds",
+ *   points: { hit: "20 millis" },
+ *   render: (age) => Math.sin(2 * Math.PI * 60 * age) * Math.exp(-age * 12),
+ * })
+ * ```
+ *
+ * A film finds each sound by its name: make each once, as a value, and play it as often as it's heard.
+ * A function that makes a new one on every call makes two sounds of one name, and the layout fails
+ * with a `DuplicateNameError`; give each its own name, `tick-${pitch}`, when they differ.
+ *
+ * @category constructors
+ */
+export const synth = <
+  const Points extends Readonly<Record<string, Duration.Input>> & { readonly start?: never; readonly end?: never } =
+    Record<never, never>,
+>(
+  name: string,
+  options: {
+    readonly length: Duration.Input
+    readonly role?: Timeline.Role
+    readonly points?: Points
+    readonly render: Play
+    readonly seed?: number
+  },
+): Sound<Extract<keyof Points, string>> => ({
+  [TypeId]: { _Point: identity },
+  name,
+  length: Duration.fromInputUnsafe(options.length),
+  role: options.role ?? "effects",
+  points: new Map(Object.entries(options.points ?? {}).map(([point, at]) => [point, Duration.fromInputUnsafe(at)])),
+  render: options.render,
+  seed: options.seed ?? 1,
+})
+
+const identity = <A>(a: A) => a
+
+/** Where a point is inside a sound, from its start. */
+const offsetOf = <P extends string>(sound: Sound<P>, point: Point<P> | undefined): Duration.Duration =>
+  point === undefined || point === "start"
+    ? Duration.zero
+    : point === "end"
+      ? sound.length
+      : (sound.points.get(point) ?? Duration.zero)
+
+/**
+ * A sound playing in the film: where it starts and ends, where each of its points falls, and how to stop it.
+ *
+ * @category models
+ */
+export interface Playing<P extends string> {
+  readonly start: Moment.Moment
+  readonly end: Moment.Moment
+  /** The film's moment a point of the sound plays at: `Film.until(track.at("drop"))`. */
+  readonly at: (point: Point<P>) => Moment.Moment
+  /** Stops it now, if it's still playing. */
+  readonly stop: Effect.Effect<void, never, Timeline.Timeline>
+}
+
+/**
+ * Where a sound is placed: which of its points lines up with now, `sync`, how far off,
+ * `offset`, and how loud, `gain`.
+ *
+ * @category models
+ */
+export interface PlayOptions<P extends string> {
+  /** The point that plays now: the sound's start by default, its end, or one it names. */
+  readonly sync?: Point<P>
+  /** From now; negative is before, as a sound that leads into a cut. */
+  readonly offset?: Duration.Input
+  readonly gain?: number
+}
+
+/**
+ * Starts a sound and goes on at once: sounds overlap what follows. It rings out past the end of its
+ * shot if it gets there. What it returns says where it is in the film, so the timeline can wait for
+ * one of its points: `yield* Film.until(track.at("drop"))`.
+ *
+ * @category playing
+ */
+export const play = Effect.fnUntraced(function* <P extends string>(
+  sound: Sound<P>,
+  options: PlayOptions<NoInfer<P>> = {},
+) {
+  const recorder = yield* Timeline.Timeline
+  Timeline.registerSound(recorder, sound)
+  const here = yield* Timeline.now
+  const start = Moment.subtract(
+    options.offset === undefined ? here : Moment.add(here, options.offset),
+    offsetOf(sound, options.sync),
+  )
+  const end = Moment.add(start, sound.length)
+  const gain = options.gain ?? 1
+  if (!Timeline.isGain(gain)) {
+    Timeline.invalid(recorder, "gain", `"${sound.name}" plays at a gain of ${gain}: a gain is a number from 0 up`)
+  }
+  const record: Timeline.OpenSound = {
+    sound: sound.name,
+    role: sound.role,
+    start,
+    end,
+    from: Duration.zero,
+    gain: Timeline.isGain(gain) ? gain : 0,
+    loop: false,
+  }
+  recorder.sounds.push(record)
+  const playing: Playing<P> = {
+    start,
+    end,
+    at: (point) => Moment.add(start, offsetOf(sound, point)),
+    stop: Effect.map(Timeline.now, (stopped) => {
+      if (record.end === undefined || Moment.isLessThan(stopped, record.end)) record.end = Moment.max(start, stopped)
+    }),
+  }
+  return playing
+})
+
+/**
+ * A sound looping in the film: where it started, and how to stop it before its Scope closes.
+ *
+ * @category models
+ */
+export interface Looping {
+  readonly start: Moment.Moment
+  readonly stop: Effect.Effect<void, never, Timeline.Timeline>
+}
+
+/**
+ * Starts a sound that repeats, and goes on at once. It plays until the Scope it was started in
+ * closes: a shot's, or the film's when it starts outside every shot, as a score does.
+ *
+ * @category playing
+ */
+export const loop = Effect.fnUntraced(function* (sound: Sound<string>, options: { readonly gain?: number } = {}) {
+  const recorder = yield* Timeline.Timeline
+  Timeline.registerSound(recorder, sound)
+  const start = yield* Timeline.now
+  const gain = options.gain ?? 1
+  if (!Timeline.isGain(gain)) {
+    Timeline.invalid(recorder, "gain", `"${sound.name}" loops at a gain of ${gain}: a gain is a number from 0 up`)
+  }
+  const record: Timeline.OpenSound = {
+    sound: sound.name,
+    role: sound.role,
+    start,
+    end: undefined,
+    from: Duration.zero,
+    gain: Timeline.isGain(gain) ? gain : 0,
+    loop: true,
+  }
+  recorder.sounds.push(record)
+  const stop = Effect.map(Timeline.now, (stopped) => {
+    if (record.end === undefined) record.end = stopped
+  })
+  yield* Effect.addFinalizer(() => stop.pipe(Effect.provideService(Timeline.Timeline, recorder)))
+  const looping: Looping = { start, stop }
+  return looping
+})

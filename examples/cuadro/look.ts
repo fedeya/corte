@@ -12,10 +12,10 @@ export interface Ctx {
 }
 
 /** One era of the film, drawn at its moment: its frame counted from its start, and its cues. */
-export type Part = (h: Video.H, now: Video.Moment, ctx: Ctx) => Video.Content
+export type Part = (h: Video.H, now: Video.Now, ctx: Ctx) => Video.Content
 
 /** A cue in the era's own frames, or `fallback` where the film has none by that name. */
-export const cueOr = (now: Video.Moment, name: string, fallback: Audio.Cue): Audio.Cue => now.cues[name] ?? fallback
+export const cueOr = (now: Video.Now, name: string, fallback: Audio.Cue): Audio.Cue => now.cues[name] ?? fallback
 
 export const clamp01 = (value: number) => Math.max(0, Math.min(1, value))
 export const lerp = (from: number, to: number, share: number) => from + (to - from) * share
