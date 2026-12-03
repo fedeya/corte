@@ -39,7 +39,7 @@ export const App = Html.component({
     const section = route._tag
     return h.div.class("site").children(
       h.header.class("topbar").children(
-        h.a.class("brand").attr("href", home).children("corte", h.span.class("dot").children(".")),
+        h.a.class("brand").attr("href", home).children(h.span.class("mark").attr("aria-hidden", "true"), "corte"),
         h.nav.class("links").children(
           h.a
             .class(section === "Guide" ? "active" : "")
@@ -72,7 +72,7 @@ export const App = Html.component({
         .class("footer")
         .children(
           h.p.children("corte · TypeScript in. MP4 out."),
-          h.p.children("This site is an Effect UI app. The trailer on it was rendered with corte."),
+          h.p.children("This site is an Effect UI app. The only colour on it is the film's."),
         ),
     )
   },
