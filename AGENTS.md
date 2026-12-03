@@ -38,8 +38,9 @@ For anything built on Effect UI, the vocabulary included, apply
 [Idiomatic Effect UI](.agents/skills/idiomatic-effect-ui/SKILL.md).
 Before merging a change to corte's public API, run the [API review](.agents/skills/api-review/SKILL.md):
 a fresh agent reviews it adversarially, and every finding is checked before it reaches the user.
-Read [`node_modules/effect/AGENTS.md`](node_modules/effect/AGENTS.md) and, for
-Effect UI, [`node_modules/@effect/ui/AGENTS.md`](node_modules/@effect/ui/AGENTS.md).
+Read [`node_modules/effect/AGENTS.md`](node_modules/effect/AGENTS.md); Effect UI ships inside
+`effect` as `effect/ui`, and its section "Building user interfaces with `effect/ui`" links the
+guides in `node_modules/effect/ai-docs/src/90_ui`.
 Use the installed sources for APIs at the pinned versions. If more upstream
 source is needed, clone the repo at the pinned revision.
 
@@ -57,7 +58,7 @@ source is needed, clone the repo at the pinned revision.
   and prerender APIs.
 - In `packages/*/src`, import Effect's modules whole, from their own paths, as
   Effect's packages do: `import * as Effect from "effect/Effect"`,
-  `import * as View from "@effect/ui/View"`. Examples, tests and scripts import
+  `import * as View from "effect/ui/View"`. Examples, tests and scripts import
   from `"effect"`, as Effect's docs do. `bun run lint` checks it.
 
 ## Commits and pull requests

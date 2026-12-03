@@ -5,7 +5,7 @@ Fill in the `{…}` from the scope and pass the rest unchanged. Add no rationale
 ---
 
 You are reviewing a change to the public API of corte, a TypeScript library that renders video
-from Effect UI components (Effect v4 and `@effect/ui`). Work in `{worktree path}`. The change is
+from Effect UI components (Effect v4 and its `effect/ui`). Work in `{worktree path}`. The change is
 `git diff {base} -- {paths}`.
 
 New or changed exports: {list, with modules}.
@@ -22,7 +22,8 @@ checker? Or was it shaped around the repo's current examples? Be adversarial and
 - Effect: `node_modules/effect/AGENTS.md`.
 - How Effect UI code is meant to be written: `.agents/skills/idiomatic-effect-ui/SKILL.md` and the
   references it points to. Its review checklist is part of yours.
-- Effect UI itself: `node_modules/@effect/ui/AGENTS.md`, its `ai-docs/` and its `src/`, for what the
+- Effect UI itself: the `effect/ui` section of `node_modules/effect/AGENTS.md`, the guides in
+  `node_modules/effect/ai-docs/src/90_ui/` and `node_modules/effect/src/ui/`, for what the
   installed version really supports. Check the sources, not your memory of the library.
 
 ## Assess

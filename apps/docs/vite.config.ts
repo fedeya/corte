@@ -1,5 +1,5 @@
-import { plugin as serverRender } from "@effect/ui/html/HtmlServerVite"
-import { markdown } from "@effect/ui/html/MarkdownVite"
+import { plugin as serverRender } from "effect/ui/html/HtmlServerVite"
+import { markdown } from "effect/ui/html/MarkdownVite"
 import { defineConfig } from "vite"
 import { GuideFrontmatter, GuideIslands } from "./src/markdown.ts"
 

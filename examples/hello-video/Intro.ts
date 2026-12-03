@@ -1,4 +1,4 @@
-import { UiSchema } from "@effect/ui"
+import { UiSchema } from "effect/ui"
 import { Effect, Schema } from "effect"
 import { Replay, Scene, Video } from "corte"
 

@@ -1,5 +1,5 @@
-import { Head, UiSchema } from "@effect/ui"
-import { Html, Markdown } from "@effect/ui/html"
+import { Head, UiSchema } from "effect/ui"
+import { Html, Markdown } from "effect/ui/html"
 import { Schema } from "effect"
 import { Code, CodeBlock, CodeSpans } from "../code.ts"
 import api from "../generated/api.json" with { type: "json" }

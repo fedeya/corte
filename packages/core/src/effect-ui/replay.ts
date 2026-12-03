@@ -1,4 +1,4 @@
-import type * as Component from "@effect/ui/Component"
+import type * as Component from "effect/ui/Component"
 import * as Effect from "effect/Effect"
 import * as Schema from "effect/Schema"
 

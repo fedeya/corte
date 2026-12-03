@@ -1,5 +1,5 @@
-import * as Component from "@effect/ui/Component"
-import * as View from "@effect/ui/View"
+import * as Component from "effect/ui/Component"
+import * as View from "effect/ui/View"
 import type * as Scene from "../scene.ts"
 
 // The builders on `h`. As Effect UI's own, each method returns a copy of the builder, so the methods
@@ -56,7 +56,7 @@ type Settable<T> = { readonly [K in keyof T]: Record<never, never> extends Pick<
 // Any builder: its handlers and host node are invariant, so only any matches every kind.
 // oxlint-disable-next-line typescript/no-explicit-any
 const merge = <B extends View.ElementBuilder<unknown, unknown, any, any>>(builder: B, fields: object): B => {
-  const held = builder.props["paint"]
+  const held = builder.elementProps["paint"]
   const paint: Record<string, unknown> = typeof held === "object" && held !== null ? { ...held } : {}
   const entries: ReadonlyArray<readonly [string, unknown]> = Object.entries(fields)
   for (const [key, value] of entries) {

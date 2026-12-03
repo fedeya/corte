@@ -31,9 +31,9 @@
           "effect/http",
           "effect/http-api",
           "effect/net",
-          "effect/process"
+          "effect/process",
+          "effect/ui"
         ],
-        "allowedExperimentalApis": ["@effect/ui"],
         "brandedSchemaClasses": ["Class", "TaggedClass", "Opaque"],
         "overrides": [
           { "include": ["packages/*/src/**/*.ts"], "options": { "namespaceImportPackages": ["effect", "@effect/*"] } }

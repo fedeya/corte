@@ -46,10 +46,9 @@
     "build": "tsdown && bun ../../scripts/manifest.ts"
   },
   "dependencies": {
-    "@effect/platform-bun": "4.1.7",
-    "@effect/ui": "https://pkg.pr.new/Effect-TS/ui/@effect/ui@f4cddd0dc9fbea80811ae6b4de3a49e1328951fb",
+    "@effect/platform-bun": "4.2.0",
     "@resvg/resvg-js": "2.6.2",
-    "effect": "4.1.7"
+    "effect": "4.2.0"
   },
   "devDependencies": {
     "@corte/cli": "workspace:*",

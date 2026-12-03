@@ -147,7 +147,7 @@ over, change its key and have the predicate reject the old one.
   implementation.
 - A page most visits don't show: `Component.lazy("SearchPage", () => import(...).then((m) =>
   m.SearchPage))`, called as the component would be, with a `fallback`. Any static import of the
-  page's module pulls it back into the entry chunk. Don't put `@effect/ui` in one vendor chunk.
+  page's module pulls it back into the entry chunk. Don't put `effect/ui` in one vendor chunk.
 
 ## Laying out an app
 

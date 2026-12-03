@@ -1,6 +1,6 @@
 import { BunRuntime, BunServices } from "@effect/platform-bun"
-import type * as Markdown from "@effect/ui/html/Markdown"
-import * as MarkdownParser from "@effect/ui/html/MarkdownParser"
+import type * as Markdown from "effect/ui/html/Markdown"
+import * as MarkdownParser from "effect/ui/html/MarkdownParser"
 import { Console, Effect, FileSystem, Path, Predicate, Result, Schema } from "effect"
 import ts from "typescript"
 import { type Entry, Group, type Module, ReferenceJson } from "../apps/docs/src/reference.ts"

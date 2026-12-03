@@ -1,6 +1,6 @@
 ---
 name: idiomatic-effect-ui
-description: How Effect UI code is meant to be written, taken from Effect UI's and Effect's own guides and sources. Use when writing, reviewing or refactoring anything built on @effect/ui — components, views, view functions, Commands, Subscriptions, queries, mounts, headless components, shared state, tests — and when designing a vocabulary or a host for a new target, so its builders behave like Effect UI's own.
+description: How Effect UI code is meant to be written, taken from Effect UI's and Effect's own guides and sources. Use when writing, reviewing or refactoring anything built on effect/ui — components, views, view functions, Commands, Subscriptions, queries, mounts, headless components, shared state, tests — and when designing a vocabulary or a host for a new target, so its builders behave like Effect UI's own.
 ---
 
 # Idiomatic Effect UI
@@ -12,13 +12,22 @@ repository's code: when the code here disagrees, the code is what changes.
 
 ## Sources, in order
 
-1. `node_modules/@effect/ui/AGENTS.md`: the guide. Read the section for the task.
-2. `node_modules/@effect/ui/ai-docs/src/10_ui/*.ts` and `fixtures/`: one runnable example per
-   topic, a notes app laid out as a real one.
-3. `node_modules/@effect/ui/src`: the TSDoc of the installed version, for any API not above.
-4. `node_modules/effect/AGENTS.md` and the [Effect skill](../effect/SKILL.md) for Effect itself.
-5. Upstream `Effect-TS/ui` at the pinned commit (see `package.json`), for what isn't installed,
-   such as `packages/ui-opentui`. Not a blog post or an older copy: they go stale.
+Effect UI ships inside `effect` as `effect/ui` since 4.2.0; the separate `@effect/ui` package and
+the `Effect-TS/ui` repository are gone.
+
+1. `node_modules/effect/AGENTS.md`, section "Building user interfaces with `effect/ui`": the
+   guide. It links one `LLMS.md` per topic; read the basics, then the one for the task.
+2. `node_modules/effect/ai-docs/src/90_ui/*/*.ts` and `fixtures/`: one runnable example per
+   topic.
+3. `node_modules/effect/src/ui`: the TSDoc of the installed version, for any API not above.
+4. The rest of `node_modules/effect/AGENTS.md` and the [Effect skill](../effect/SKILL.md) for
+   Effect itself.
+5. Upstream `Effect-TS/effect` at the pinned version (see `package.json`), for what isn't
+   installed, such as `packages/ui/opentui`. Not a blog post or an older copy: they go stale.
+
+The references below were written against the `@effect/ui` preview that came before 4.2.0, and
+their `Source:` lines name its files. Some of it has changed since (`h.keepAlive` became bound
+children, for one): where a reference and the installed sources disagree, the sources win.
 
 Effect UI needs `strict` and `exactOptionalPropertyTypes`; without the latter, component types
 infer too widely.

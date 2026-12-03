@@ -1,5 +1,5 @@
 import { BunServices } from "@effect/platform-bun"
-import { Command, Component, Subscription, UiSchema } from "@effect/ui"
+import { Command, Component, Subscription, UiSchema } from "effect/ui"
 import { expect, it } from "@effect/vitest"
 import { Effect, Queue, Schema, Stream } from "effect"
 import { assets } from "../examples/hello-video/settings.ts"

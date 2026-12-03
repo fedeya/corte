@@ -1,5 +1,5 @@
-import { Command, Head, Router, UiSchema } from "@effect/ui"
-import { Html, HtmlHead } from "@effect/ui/html"
+import { Command, Head, Router, UiSchema } from "effect/ui"
+import { Html, HtmlHead } from "effect/ui/html"
 import { Schema } from "effect"
 import { GuidePage } from "./pages/GuidePage.ts"
 import { Landing } from "./pages/Landing.ts"

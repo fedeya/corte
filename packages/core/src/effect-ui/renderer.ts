@@ -1,6 +1,6 @@
-import type * as Component from "@effect/ui/Component"
-import * as MessageLog from "@effect/ui/MessageLog"
-import * as Renderer from "@effect/ui/Renderer"
+import type * as Component from "effect/ui/Component"
+import * as MessageLog from "effect/ui/MessageLog"
+import * as Renderer from "effect/ui/Renderer"
 import type * as Cause from "effect/Cause"
 import * as Effect from "effect/Effect"
 import * as Option from "effect/Option"
@@ -325,7 +325,7 @@ const render = Effect.fnUntraced(function* <Name extends string, Props, Model, M
   viewport: Scene.Viewport,
 ) {
   const trouble: Trouble = { failed: [], issued: [], changed: [] }
-  const result = yield* Renderer.prerender(component, props, options).pipe(
+  const result = yield* Renderer.prerender(component, Effect.succeed(props), options).pipe(
     Effect.provideService(MessageLog.MessageLog, watch(trouble)),
   )
   const [failed] = trouble.failed
@@ -643,7 +643,7 @@ const mountTree = Effect.fnUntraced(function* <Name extends string, Props, Model
   const host = Host.make()
   const mutex = yield* Semaphore.make(1)
   const trouble: Trouble = { failed: [], issued: [], changed: [] }
-  const root = yield* Renderer.mount(component, props, host.container, { head: false }).pipe(
+  const root = yield* Renderer.mount(component, Effect.succeed(props), host.container, { head: false }).pipe(
     Effect.provide(Renderer.layer(host.host)),
     Effect.provideService(MessageLog.MessageLog, watch(trouble)),
   )

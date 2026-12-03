@@ -1,5 +1,5 @@
 import { BunServices } from "@effect/platform-bun"
-import { Html, HtmlServer } from "@effect/ui/html"
+import { Html, HtmlServer } from "effect/ui/html"
 import { expect, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
 import { existsSync } from "node:fs"
@@ -157,7 +157,7 @@ it.effect("sets the same paint in any order, and unsets a key with undefined", (
         const last = h.rect.geometry(box).style({ fill: "#FFFFFF", stroke: ring }).key("b").style({ stroke: undefined })
         expect(first.elementKey).toBe("a")
         expect(last.elementKey).toBe("b")
-        expect(first.props["paint"]).toEqual(last.props["paint"])
+        expect(first.elementProps["paint"]).toEqual(last.elementProps["paint"])
         return h.group(
           first,
           last,

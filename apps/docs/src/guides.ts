@@ -1,4 +1,4 @@
-/// <reference types="@effect/ui/html/MarkdownContent" />
+/// <reference types="effect/ui/html/MarkdownContent" />
 import animation, { frontmatter as animationMeta } from "./content/animation.md"
 import audio, { frontmatter as audioMeta } from "./content/audio-and-captions.md"
 import compositions, { frontmatter as compositionsMeta } from "./content/compositions.md"

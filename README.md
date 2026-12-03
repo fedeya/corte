@@ -19,7 +19,7 @@ Then ask for a film ("use the corte skill to make a 30-second sketch about our l
 works like a small studio: it pitches three films and you pick one, writes a timed script, designs
 the look and the sound, builds every shot, checks its own frames and mix, and renders.
 
-Underneath, you compose video as [Effect UI](https://github.com/Effect-TS/ui) components, where
+Underneath, you compose video as [Effect UI](https://github.com/Effect-TS/effect/tree/main/packages/effect/src/ui) components, where
 every frame is a pure function of its frame number, preview it live, and render it to MP4, MOV,
 WebM or GIF with resvg or Skia and FFmpeg: no browser, no Chromium. Effect is there because it
 suits agents: what can fail and what a film needs are in the types, so the type checker catches a
@@ -134,8 +134,7 @@ bun run docs:build     # the API reference and the prerendered site in apps/docs
 ```
 
 Versions are managed with Changesets (`bunx changeset`, `bun run version`); `bun run release`
-publishes, from the [Release](.github/workflows/release.yml) workflow on macOS ARM64, and refuses
-while `@effect/ui` comes from a preview URL.
+publishes, from the [Release](.github/workflows/release.yml) workflow on macOS ARM64.
 
 ## Examples
 

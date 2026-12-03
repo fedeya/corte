@@ -1,4 +1,4 @@
-import type * as Renderer from "@effect/ui/Renderer"
+import type * as Renderer from "effect/ui/Renderer"
 import { name } from "./vocabulary.ts"
 
 interface Element {
@@ -61,7 +61,6 @@ export const make = () => {
     runsMounts: false,
     createElement,
     createText: (text) => ({ _tag: "Text", text, parent: undefined }),
-    createContainer: () => createElement("container"),
     setText(node, text) {
       if (node._tag === "Text") node.text = text
     },

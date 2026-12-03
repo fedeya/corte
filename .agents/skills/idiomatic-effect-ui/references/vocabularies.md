@@ -4,8 +4,8 @@ How to put Effect UI on a new target so its builders behave like `Html`'s and `O
 `@effect/ui/src/View.ts` (ElementBuilder, ContainerBuilder, withFields, withContent,
 withNoTextContent, Shorthand, shorthand, Vocabulary, Elements, WithTags, WithRequirements),
 `@effect/ui/src/html/Html.ts`, and the first-party OpenTUI vocabulary
-(`Effect-TS/ui/packages/ui-opentui/src/OpenTui.ts`, not installed here: read it at the pinned
-commit), plus `ai-docs/src/10_ui/60_opentui.ts`.
+(`Effect-TS/effect/packages/ui/opentui/src/OpenTui.ts`, not installed here: read it at the
+pinned version), plus `ai-docs/src/10_ui/60_opentui.ts`.
 
 ## The pieces
 
@@ -103,7 +103,7 @@ class LayoutElement<out Msg, out R = never, /* … */> extends VoidElement<Msg, 
 A host renders a vocabulary's nodes: `Renderer.mount(component, props, container)` with a Layer
 from `Renderer.layer(host)`, and server-side `Renderer.prerender(component, props, options)`.
 Run Commands and Subscriptions through the runtime; don't call host APIs from views. First-party
-hosts to compare: `@effect/ui/html` (browser, server, hydration) and `@effect/ui-opentui`
+hosts to compare: `effect/ui/html` (browser, server, hydration) and `@effect/ui-opentui`
 (terminal, with FFI-free tests through `TestHost.layer()`).
 
 ## Checks for a vocabulary

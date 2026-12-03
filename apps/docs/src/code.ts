@@ -1,4 +1,4 @@
-import type { Html, Markdown } from "@effect/ui/html"
+import type { Html, Markdown } from "effect/ui/html"
 import { Option } from "effect"
 import { createHighlighterCoreSync } from "shiki/core"
 import { createJavaScriptRegexEngine } from "shiki/engine/javascript"

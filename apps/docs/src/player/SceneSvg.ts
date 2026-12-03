@@ -1,5 +1,5 @@
 import type * as Scene from "@corte/core/Scene"
-import type { Html } from "@effect/ui/html"
+import type { Html } from "effect/ui/html"
 
 // Draws a corte scene frame with Effect UI's SVG elements: the same IR the MP4 renderer
 // rasterizes, live in the page. Gradients and clips go to <defs> under ids unique to `id`.

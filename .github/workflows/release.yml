@@ -20,12 +20,6 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.4.3
-      - name: Refuse to publish while @effect/ui comes from a preview URL
-        run: |
-          if grep -q "pkg.pr.new" packages/corte/package.json; then
-            echo "corte depends on an unpublished @effect/ui preview. Publish once @effect/ui is on npm."
-            exit 1
-          fi
       - uses: dtolnay/rust-toolchain@stable
       - run: bun install --frozen-lockfile
       - name: Build the Skia addon
