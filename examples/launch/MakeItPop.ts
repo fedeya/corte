@@ -1,5 +1,5 @@
 import type { Spec } from "corte/Composition"
-import { Video, VideoUI } from "corte"
+import { Composition, Video, VideoUI } from "corte"
 import { assets } from "../hello-video/settings.ts"
 
 export const cut = { hop: 72, bigger: 156, boss: 240, smaller: 360, export: 420, release: 510 }
@@ -181,4 +181,4 @@ const Trailer = Video.view({
   },
 })
 
-export default VideoUI.composition({ video, assets, component: Trailer })
+export default Composition.entry(VideoUI.composition({ video, assets, component: Trailer }))

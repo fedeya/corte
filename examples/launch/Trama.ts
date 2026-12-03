@@ -1,4 +1,4 @@
-import { Animation, Video, VideoUI } from "corte"
+import { Animation, Composition, Video, VideoUI } from "corte"
 import { AssetId, type Filter } from "corte/Scene"
 import { inter } from "../hello-video/settings.ts"
 import { soundtrack } from "./trama-score.ts"
@@ -328,13 +328,15 @@ const Trama = Video.view({
 
 const image = (file: string) => new URL(`./assets/${file}`, import.meta.url)
 
-export default VideoUI.composition({
-  video,
-  assets: {
-    fonts: { Inter: inter, [mono]: image("final-final/JetBrainsMono-Medium.ttf") },
-    defaultFont: "Inter",
-    images: { city: image("orbita.png"), pilot: image("piloto.png"), director: image("cuts/take.webp") },
-  },
-  audio: soundtrack,
-  component: Trama,
-})
+export default Composition.entry(
+  VideoUI.composition({
+    video,
+    assets: {
+      fonts: { Inter: inter, [mono]: image("final-final/JetBrainsMono-Medium.ttf") },
+      defaultFont: "Inter",
+      images: { city: image("orbita.png"), pilot: image("piloto.png"), director: image("cuts/take.webp") },
+    },
+    audio: soundtrack,
+    component: Trama,
+  }),
+)

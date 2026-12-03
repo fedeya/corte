@@ -1,4 +1,4 @@
-import { Animation, Space, Video, VideoUI } from "corte"
+import { Animation, Composition, Space, Video, VideoUI } from "corte"
 import type { Thing } from "corte/Space"
 import { inter } from "../hello-video/settings.ts"
 
@@ -178,4 +178,6 @@ const Chess = Video.view({
   },
 })
 
-export default VideoUI.composition({ video, assets: { fonts: { Inter: inter }, sources: [Board] }, component: Chess })
+export default Composition.entry(
+  VideoUI.composition({ video, assets: { fonts: { Inter: inter }, sources: [Board] }, component: Chess }),
+)

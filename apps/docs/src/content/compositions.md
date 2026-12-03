@@ -6,6 +6,14 @@ order: 2
 
 A `Composition` is the unit corte renders. It declares its video spec, its assets, and a `prepare` step that returns a function from a frame to a scene. You rarely write that function by hand: `VideoUI.composition` draws one component, and `Sequence.make` places named shots back to back.
 
+A film's module exports its composition as default, through `Composition.entry`:
+
+```ts
+export default Composition.entry(Sequence.make({ … }))
+```
+
+`corte` loads films at run time, when their types are gone, so `entry` is where the type checker checks that the film needs nothing the command doesn't provide: a film that requires a `Stats` service without providing it doesn't compile. What the command provides is `Composition.Provided`: the platform's file system, paths and processes, and `Pixels.Gpu`. The command runs only an entry, and says what to write when a module exports a composition that isn't one.
+
 ## Views
 
 Most video components keep nothing between frames: they draw their props, at the moment they're at. `Video.view` defines one. What every part of a frame needs, the moment and the fonts, isn't passed down as props: it lives in owners above the tree, as Effect UI shared state, and a view lists the ones it reads.
@@ -126,19 +134,34 @@ A cue is a moment by name, written once and kept time with by everything else: t
 
 ## Compositions by hand
 
-`Composition.make` takes the spec, the assets and a `prepare` that returns the frame function. Its error type is whatever `prepare` and the frames fail with, inferred from both.
+`Composition.make` takes the spec, the props, the assets and a `prepare` that returns the frame function. Its error type is whatever `prepare` and the frames fail with, inferred from both.
 
 ```ts
-export default Composition.make({
-  video: { width: 1080, height: 1080, fps: 30, durationInFrames: 300 },
-  assets,
-  prepare: (input) => decodeInput(input).pipe(
-    Effect.flatMap((props) => VideoUI.frames(Card, () => props, video)),
-  ),
-})
+export default Composition.entry(
+  Composition.make({
+    video: { width: 1080, height: 1080, fps: 30, durationInFrames: 300 },
+    props: Schema.Struct({ title: Schema.String }),
+    assets,
+    prepare: (props) => VideoUI.frames(Card, () => props, video),
+  }),
+)
 ```
 
+`props` is the Schema that `--input` decodes with, so `prepare` gets typed props. `--input` is JSON, decoded with the Schema's JSON form, so a `Schema.Date` takes an ISO string. A key the Schema doesn't name is an error, not something to ignore, and no `--input` decodes `{}`: give a prop a default with `Schema.withDecodingDefaultKey`. A film without `props` takes none, and fails on any input but `{}`. `Sequence.make` and `VideoUI.composition` take no props yet.
+
+A program prepares a film with typed props, `Composition.prepare(film, { title: "Hi" })`, or decodes JSON first, as the command does: `Composition.decodeInput(film, json)`.
+
 `VideoUI.frames` draws `Card` at each frame of `video`, under its moment and the fonts it reads from the `Assets` service, which `prepare` has. `prepare` can read the loaded assets there too. Frames built without Effect UI, with `Scene.group`, `Scene.rect` and friends, are checked like any other.
+
+`Composition.make`'s `prepare` may require any service, and the composition says so in its type, `Composition<E, R>`. `Composition.provide` gives it services as `Effect.provide` gives an Effect them: a Layer, a tuple of them, or a `Context`. What they provide leaves `R`, what they need joins it, and their errors join `E`. As with `Effect.provide`, the Layers of a tuple don't feed each other, so a Layer that needs another comes after it:
+
+```ts
+export default Composition.entry(
+  Composition.make({ … }).pipe(Composition.provide(Stats.layer), Composition.provide(FetchHttpClient.layer)),
+)
+```
+
+The Layers are built once a preparation, before the assets load, and last as long as it: a pool or a connection opened there serves every frame, and closes when the render ends.
 
 ## Inspect a timeline
 
@@ -154,7 +177,7 @@ corte inspect Trailer.ts --at 120 --json
 A sequence that is invalid, such as two shots with one name or a cue past the end of its shot, fails in `prepare` with a `SequenceError` instead of throwing when the module loads. Its `reason` says which: `DuplicateScene`, `TransitionTooLong`, `CueOutsideScene`, … Handle one with `Effect.catchReason`:
 
 ```ts
-Composition.prepare(trailer, undefined).pipe(
+Composition.prepare(trailer).pipe(
   Effect.catchReason("SequenceError", "DuplicateScene", ({ scene }) => Console.error(`Two shots are named "${scene}"`)),
 )
 ```

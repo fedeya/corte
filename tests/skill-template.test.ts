@@ -1,12 +1,12 @@
 import { BunServices } from "@effect/platform-bun"
 import { expect, it } from "@effect/vitest"
-import { ConfigProvider, Effect, FileSystem, Layer } from "effect"
-import { Composition, Speech } from "corte"
+import { fileURLToPath, pathToFileURL } from "node:url"
+import { ConfigProvider, Effect, FileSystem, Layer, Path, Predicate } from "effect"
+import { Composition, Pixels, Speech } from "corte"
 import { stereoPcm16 } from "../examples/launch/wav.ts"
 import { inter } from "../examples/hello-video/settings.ts"
-import film from "../skills/corte/templates/film/Film.ts"
 import { beatAt, beats, shots, startOf, total } from "../skills/corte/templates/film/timeline.ts"
-import { mono, resvg } from "./support.ts"
+import { mono, resvgOver } from "./support.ts"
 
 // The skill's film template is what agents copy to start a film, so it has to run on the API as it
 // is: every shot drawn, every cue found, every cut on a bar line.
@@ -28,10 +28,24 @@ const tones = Layer.succeed(
   }),
 )
 
-// The template's fonts are placeholders for the faces a film picks: Inter and JetBrains Mono stand in.
-const template = Composition.make({
-  ...film.definition,
-  assets: { ...film.definition.assets, fonts: { Display: inter, Body: mono.path } },
+// The template's fonts are placeholders for the faces a film picks. As an agent does, the test
+// copies the template and gives it fonts, Inter and JetBrains Mono, in a folder git ignores.
+const copied = Effect.gen(function* () {
+  const fs = yield* FileSystem.FileSystem
+  const path = yield* Path.Path
+  const root = fileURLToPath(new URL("..", import.meta.url))
+  yield* fs.makeDirectory(path.join(root, "out"), { recursive: true })
+  const directory = yield* fs.makeTempDirectoryScoped({ directory: path.join(root, "out"), prefix: "template-" })
+  yield* fs.copy(fileURLToPath(new URL("../skills/corte/templates/film", import.meta.url)), directory, {
+    overwrite: true,
+  })
+  yield* fs.makeDirectory(path.join(directory, "assets", "fonts"), { recursive: true })
+  yield* fs.copyFile(fileURLToPath(inter), path.join(directory, "assets", "fonts", "Display.ttf"))
+  yield* fs.copyFile(fileURLToPath(mono.path), path.join(directory, "assets", "fonts", "Body.ttf"))
+  const module: unknown = yield* Effect.promise(() => import(pathToFileURL(path.join(directory, "Film.ts")).href))
+  const film = Predicate.hasProperty(module, "default") ? module.default : undefined
+  // A module loaded at run time has no types left: `Composition.entry` checked them, as the command trusts.
+  return Composition.isEntry(film) ? film : yield* Effect.die(new Error("The template's Film.ts exports no entry"))
 })
 
 // Takes go to a cache of the test's own, never the machine's.
@@ -48,7 +62,7 @@ it.effect(
   () =>
     withCache(
       Effect.gen(function* () {
-        const prepared = yield* Composition.prepare(template, undefined)
+        const prepared = yield* Composition.prepare(yield* copied)
         expect(prepared.video.durationInFrames).toBe(total)
         expect(prepared.scenes.map(({ name, startFrame }) => ({ name, startFrame }))).toEqual(
           shots.map(({ name }) => ({ name, startFrame: startOf(name) })),
@@ -60,7 +74,7 @@ it.effect(
         const cues = yield* prepared.cues
         expect(Object.keys(cues).sort()).toEqual(["change", "hook", "pause", "payoff", "punch", "setup"])
 
-        const { look } = yield* resvg(template.definition.assets)
+        const { look } = resvgOver(prepared.assets)
         const frames = prepared.scenes.flatMap(({ startFrame, durationInFrames }) => [
           startFrame,
           startFrame + Math.floor(durationInFrames / 2),
@@ -81,6 +95,6 @@ it.effect(
         ])
         expect(new Set(captions.map(({ speaker }) => speaker))).toEqual(new Set(["NARRATOR"]))
       }),
-    ).pipe(Effect.provide(tones), Effect.scoped, Effect.provide(BunServices.layer)),
+    ).pipe(Effect.provide([tones, Pixels.Gpu.layer]), Effect.scoped, Effect.provide(BunServices.layer)),
   60_000,
 )

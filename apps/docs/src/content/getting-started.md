@@ -22,7 +22,7 @@ brew install ffmpeg   # or apt install ffmpeg: it needs libx264, and libvpx for 
 A composition module exports a `Composition` as its default. `Video.view` defines a component, and `VideoUI.composition` renders it at every frame. The component reads the frame it is at from `Video.Time`:
 
 ```ts
-import { Animation, Video, VideoUI } from "corte"
+import { Animation, Composition, Video, VideoUI } from "corte"
 
 const video = { width: 1280, height: 720, fps: 30, durationInFrames: 90 }
 
@@ -40,12 +40,16 @@ const Title = Video.view({
   },
 })
 
-export default VideoUI.composition({
-  video,
-  assets: { fonts: { Inter: new URL("./Inter-SemiBold.otf", import.meta.url) } },
-  component: Title,
-})
+export default Composition.entry(
+  VideoUI.composition({
+    video,
+    assets: { fonts: { Inter: new URL("./Inter-SemiBold.otf", import.meta.url) } },
+    component: Title,
+  }),
+)
 ```
+
+`Composition.entry` marks the film's entry, and checks that it needs nothing besides what `corte` provides, so a service it needs and nobody provides is a type error here, not a failure when it renders.
 
 `assets` lists the files a composition draws with: fonts, images and videos, each under a name you choose. The font is a file you ship with the composition: corte never reads system fonts, so a render looks the same on every machine.
 

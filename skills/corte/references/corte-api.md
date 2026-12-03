@@ -56,14 +56,19 @@ const Title = Video.view({
   },
 })
 
-export default VideoUI.composition({
-  video,
-  assets: { fonts: { Body: new URL("./assets/fonts/Inter-SemiBold.otf", import.meta.url) } },
-  component: Title,
-})
+export default Composition.entry(
+  VideoUI.composition({
+    video,
+    assets: { fonts: { Body: new URL("./assets/fonts/Inter-SemiBold.otf", import.meta.url) } },
+    component: Title,
+  }),
+)
 ```
 
-- A composition module **exports the Composition as default**. The CLI loads that.
+- A composition module **exports its film as default, through `Composition.entry(…)`**. The CLI
+  loads films at run time, when their types are gone, so `entry` is where a service the film needs
+  and nobody provides becomes a type error; the CLI runs only an entry. It provides
+  `Composition.Provided`: the file system, paths, processes and `Pixels.Gpu`.
 - A view reads what every part of the film shares from its owners: `reads: { time: Video.Time }`
   for the moment, `reads: { fonts: Video.Fonts }` for the font metrics (next sections). Anything
   else it gets is a prop with a Schema (`Schema.String`, `Captions.Active`, your own structs).
@@ -73,28 +78,37 @@ export default VideoUI.composition({
   `Card(h, "Brief").opacity(0.8)`. Only a recursive one writes its return type out.
   That is how films grow: one function per part, called from a few views.
 - `VideoUI.composition` draws one component. A film with shots uses `Sequence.make`.
-- `Composition.make({ video, assets, prepare })` builds one by hand: `prepare` returns the frame
-  function from an Effect, after reading files or decoding input once.
+- `Composition.make({ video, props, assets, prepare })` builds one by hand: `prepare` gets the
+  props `--input` decodes to, JSON through the `props` Schema's JSON form (none: `{}`; a key it
+  doesn't name fails), and returns the frame function from an Effect, after reading files once.
+  Only `Composition.make` takes `props` so far; `Sequence.make` and `VideoUI.composition` take none.
+- A film that needs a service of its own, such as data from an API, requires it in
+  `Composition.make`'s `prepare` and provides it as an Effect does, a Layer that needs another
+  after it: `.pipe(Composition.provide(Stats.layer), Composition.provide(FetchHttpClient.layer))`.
+  The Layers are built once and serve every frame. A `Sequence` shot's `prepare` can't require
+  services of its own.
 
 ## Sequences: shots, transitions, cues
 
 ```ts
-export default Sequence.make({
-  format: { width: 1920, height: 1080, fps: 30 },
-  assets,
-  scenes: [
-    { name: "hook", durationInFrames: 90, render: VideoUI.shot(Hook) },
-    {
-      name: "reveal", durationInFrames: 120,
-      transition: { kind: "iris", durationInFrames: 14 },
-      cues: { slam: 40 },
-      clips: [Sound.impact({ at: "slam" }), Speech.say("There it is.", { id: "line", after: "slam", gap: 6 })],
-      render: VideoUI.shot(Reveal),
-    },
-  ],
-  audio: { duckMusic: true, clips: [music] },
-  captions: { draw: Captions.box({ fontSize: 46 }) },
-})
+export default Composition.entry(
+  Sequence.make({
+    format: { width: 1920, height: 1080, fps: 30 },
+    assets,
+    scenes: [
+      { name: "hook", durationInFrames: 90, render: VideoUI.shot(Hook) },
+      {
+        name: "reveal", durationInFrames: 120,
+        transition: { kind: "iris", durationInFrames: 14 },
+        cues: { slam: 40 },
+        clips: [Sound.impact({ at: "slam" }), Speech.say("There it is.", { id: "line", after: "slam", gap: 6 })],
+        render: VideoUI.shot(Reveal),
+      },
+    ],
+    audio: { duckMusic: true, clips: [music] },
+    captions: { draw: Captions.box({ fontSize: 46 }) },
+  }),
+)
 ```
 
 - A shot draws from **its own frame 0**, so shots reorder and trim without touching their
@@ -113,7 +127,7 @@ export default Sequence.make({
   frames after its end, which may be negative). A shot reads `at.cue("line").start` and `.end` in
   its own frames. Change a line and everything cued to it moves. A name nobody declares fails the
   frame and lists the names there are.
-- A shot that must read files once uses `prepare: (input) => Effect<render function>` instead of
+- A shot that must read files once uses `prepare: () => Effect<render function>` instead of
   `render`.
 
 ## The vocabulary on `h`

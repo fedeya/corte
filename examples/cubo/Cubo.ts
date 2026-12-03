@@ -1,4 +1,4 @@
-import { Sequence, Video, VideoUI } from "corte"
+import { Composition, Sequence, Video, VideoUI } from "corte"
 import { Effect } from "effect"
 import type { Ctx, Part } from "./look.ts"
 import { World } from "./model.ts"
@@ -63,11 +63,13 @@ const shot = (name: PartName): Sequence.Shot<VideoUI.SceneTreeError> => ({
   render: VideoUI.shot(view(name)),
 })
 
-export default Sequence.make({
-  format: { width, height, fps },
-  assets,
-  scenes: [shot(parts[0].name), ...parts.slice(1).map(({ name }) => shot(name))],
-  audio: Effect.sync(() => ({
-    clips: [{ source: { kind: "wav", bytes: score() }, role: "music", gain: 0.75 }, ...sounds],
-  })),
-})
+export default Composition.entry(
+  Sequence.make({
+    format: { width, height, fps },
+    assets,
+    scenes: [shot(parts[0].name), ...parts.slice(1).map(({ name }) => shot(name))],
+    audio: Effect.sync(() => ({
+      clips: [{ source: { kind: "wav", bytes: score() }, role: "music", gain: 0.75 }, ...sounds],
+    })),
+  }),
+)

@@ -24,6 +24,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner"
 import * as Audio from "@corte/core/Audio"
 import * as Captions from "@corte/core/Captions"
 import * as Composition from "@corte/core/Composition"
+import * as Scenes from "@corte/core/internal/scenes"
 import * as Movie from "@corte/core/Movie"
 import * as Output from "@corte/core/Output"
 import * as Pixels from "@corte/core/Pixels"
@@ -53,7 +54,7 @@ const sourceArgs = {
     Argument.withDescription("Local TypeScript module exporting a Composition as default"),
   ),
   input: Flag.FileSchema("input", Schema.Json, { format: "json" }).pipe(
-    Flag.withDescription("JSON input for the composition, including any recorded edits"),
+    Flag.withDescription("JSON for the film's props, which its `props` Schema decodes; without it, {}"),
     Flag.optional,
   ),
 }
@@ -149,20 +150,25 @@ const load = Effect.fn("CLI.loadComposition")(function* (source: string) {
         cause,
       }),
   })
-  if (!Predicate.hasProperty(module, "default") || !Composition.isComposition(module.default)) {
-    return yield* new CliError.UserError({
-      userMessage: `${source} must export a Composition as default`,
-      cause: source,
-    })
-  }
-  // A module loaded at run time has no static types: its errors arrive with their tags, and it gets
-  // what the command provides, the platform and the GPU.
-  const composition: Composition.Composition<unknown, Pixels.Gpu> = module.default
-  return composition
+  const film = Predicate.hasProperty(module, "default") ? module.default : undefined
+  // A module loaded at run time has no types left to check: `Composition.entry` checked them.
+  if (Composition.isEntry(film)) return film
+  return yield* new CliError.UserError({
+    userMessage: Composition.isComposition(film)
+      ? `${source} exports a composition that isn't an entry. Export it as \`export default Composition.entry(film)\`, which checks that it needs only what corte provides.`
+      : `${source} must export its film as default: \`export default Composition.entry(film)\``,
+    cause: source,
+  })
 })
 
 const prepare = (source: string, input: Option.Option<unknown>) =>
-  load(source).pipe(Effect.flatMap((composition) => Composition.prepare(composition, Option.getOrUndefined(input))))
+  load(source).pipe(
+    Effect.flatMap((film) =>
+      Composition.decodeInput(film, Option.getOrUndefined(input)).pipe(
+        Effect.flatMap((props) => Composition.prepare(film, props)),
+      ),
+    ),
+  )
 
 const seconds = (milliseconds: number) => `${(milliseconds / 1000).toFixed(3)}s`
 const peakRssMiB = Effect.sync(() => process.resourceUsage().maxRSS / 1024)
@@ -173,8 +179,8 @@ const frame = Command.make(
   Effect.fn("CLI.frame")(
     function* ({ composition, input, at, output, scene }) {
       const prepared = yield* prepare(composition, input)
-      const selected = Option.isSome(scene) ? yield* Composition.findScene(prepared.scenes, scene.value) : undefined
-      const index = yield* Composition.globalFrame(selected, at)
+      const selected = Option.isSome(scene) ? yield* Scenes.findScene(prepared.scenes, scene.value) : undefined
+      const index = yield* Scenes.globalFrame(selected, at)
       const picture = yield* prepared.sceneAt(index)
       const canvas = yield* (yield* Rasterizer.Rasterizer).prepare(prepared.assets)
       const png = yield* canvas.png(picture)
@@ -203,10 +209,8 @@ const inspect = Command.make(
   Effect.fn("CLI.inspect")(
     function* ({ composition, input, at, scene: selection }) {
       const prepared = yield* prepare(composition, input)
-      const selected = Option.isSome(selection)
-        ? yield* Composition.findScene(prepared.scenes, selection.value)
-        : undefined
-      const index = yield* Composition.globalFrame(selected, at)
+      const selected = Option.isSome(selection) ? yield* Scenes.findScene(prepared.scenes, selection.value) : undefined
+      const index = yield* Scenes.globalFrame(selected, at)
       const scene = yield* prepared.sceneAt(index)
       const result = {
         frame: index,
@@ -296,7 +300,7 @@ const strip = Command.make(
   Effect.fn("CLI.strip")(
     function* ({ composition, input, scene, samples, frames, output }) {
       const prepared = yield* prepare(composition, input)
-      const segment = Option.isSome(scene) ? yield* Composition.findScene(prepared.scenes, scene.value) : undefined
+      const segment = Option.isSome(scene) ? yield* Scenes.findScene(prepared.scenes, scene.value) : undefined
       yield* Strip.write({ prepared, output, samples, segment, frames: Option.getOrUndefined(frames) })
       yield* say({ output }, [`Wrote ${output}`])
     },

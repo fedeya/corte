@@ -9,7 +9,7 @@ pure function of its frame number, preview it live, and render it to MP4, MOV, W
 resvg or Skia and FFmpeg: no browser, no Chromium.
 
 ```ts
-import { Animation, Video, VideoUI } from "corte"
+import { Animation, Composition, Video, VideoUI } from "corte"
 
 const Title = Video.view({
   name: "Title",
@@ -25,11 +25,13 @@ const Title = Video.view({
   },
 })
 
-export default VideoUI.composition({
-  video: { width: 1280, height: 720, fps: 30, durationInFrames: 90 },
-  assets: { fonts: { Inter: new URL("./Inter-SemiBold.otf", import.meta.url) } },
-  component: Title,
-})
+export default Composition.entry(
+  VideoUI.composition({
+    video: { width: 1280, height: 720, fps: 30, durationInFrames: 90 },
+    assets: { fonts: { Inter: new URL("./Inter-SemiBold.otf", import.meta.url) } },
+    component: Title,
+  }),
+)
 ```
 
 ```sh

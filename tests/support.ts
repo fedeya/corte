@@ -18,7 +18,11 @@ export const fonts: Assets.Options = { fonts: { Inter: inter, [mono.family]: mon
 
 /** resvg over these assets, to look at frames: their SVG, their pixels, and where they have ink. */
 export const resvg = Effect.fnUntraced(function* <R = never, E = never>(options: Assets.Options<R, E> = fonts) {
-  const loaded = yield* Assets.load(options, { fps: 30, width: 1920 })
+  return resvgOver(yield* Assets.load(options, { fps: 30, width: 1920 }))
+})
+
+/** resvg over assets already loaded, such as a prepared composition's. */
+export const resvgOver = (loaded: Assets.Loaded) => {
   const canvas = Resvg.prepare(loaded)
   const toSvg = Resvg.svg(loaded)
   const look = Effect.fnUntraced(function* (scene: Scene.Frame) {
@@ -54,7 +58,7 @@ export const resvg = Effect.fnUntraced(function* <R = never, E = never>(options:
     return { svg: yield* toSvg(scene), pixels, at, inkColumns, inkRows }
   })
   return { loaded, canvas, look }
-})
+}
 
 /**
  * Whether Space's GPU renderer is built here: only on macOS ARM64, with `bun run build:space`.

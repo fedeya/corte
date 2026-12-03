@@ -32,11 +32,7 @@ const cut = Flag.Literals("cut", [
 
 const cuts: Record<
   "escaped" | "final-final" | "corten" | "every-cut" | "every-cut-vertical" | "trama" | "mano",
-  {
-    readonly composition: Composition.Composition<unknown, Pixels.Gpu>
-    readonly output: string
-    readonly title: string
-  }
+  { readonly composition: Composition.Entry; readonly output: string; readonly title: string }
 > = {
   escaped: { composition: launch, output: "out/launch/se-nos-escapo.mp4", title: "Se nos escapó un MP4 | corte" },
   "final-final": { composition: finalFinal, output: finalOutput, title: "FINAL_FINAL | corte" },
@@ -59,7 +55,7 @@ const render = Command.make(
       const path = yield* Path.Path
       const { composition, output: destination, title } = cuts[cut]
       const output = path.resolve(destination)
-      const prepared = yield* Composition.prepare(composition, undefined)
+      const prepared = yield* Composition.prepare(composition)
       const { wallMs } = yield* Movie.render({
         prepared,
         output,

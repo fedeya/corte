@@ -9,7 +9,7 @@ const output = process.argv[2] ?? "cubo.wav"
 
 BunRuntime.runMain(
   Effect.gen(function* () {
-    const prepared = yield* Composition.prepare(Cubo, undefined)
+    const prepared = yield* Composition.prepare(Cubo)
     yield* Movie.soundtrack({ prepared, output })
     yield* Console.log(`Wrote ${output}`)
   }).pipe(Effect.scoped, Effect.provide(Pixels.Gpu.layer.pipe(Layer.provideMerge(BunServices.layer)))),

@@ -1,9 +1,9 @@
 import { BunServices } from "@effect/platform-bun"
 import { expect, it } from "@effect/vitest"
 import { Effect } from "effect"
-import showcase from "../examples/showcase/Showcase.ts"
+import showcase, { files } from "../examples/showcase/Showcase.ts"
 import { Composition, type Scene } from "corte"
-import { resvg } from "./support.ts"
+import { resvg, withGpu } from "./support.ts"
 
 const labels = (node: Scene.Node): ReadonlyArray<string> => {
   switch (node.kind) {
@@ -26,7 +26,8 @@ it.effect("replays frozen title edits when seeking the showcase out of order", (
         { frame: 150, title: "Middle" },
       ],
     }
-    const { sceneAt } = yield* Composition.prepare(showcase, input)
+    // As `--input` gives it: JSON, decoded with the film's props.
+    const { sceneAt } = yield* Composition.prepare(showcase, yield* Composition.decodeInput(showcase, input))
     input.title = "Mutation"
     input.titleEdits.splice(0)
 
@@ -46,14 +47,31 @@ it.effect("rasterizes the bundled image and reports undeclared image IDs", () =>
   Effect.gen(function* () {
     const { sceneAt } = yield* Composition.prepare(showcase, undefined)
     const scene = yield* sceneAt(Composition.FrameIndex.make(150))
-    const { look } = yield* resvg(showcase.definition.assets)
+    const { look } = yield* resvg(files)
     const raster = yield* look(scene)
     const center = (540 * scene.width + 1435) * 4
     expect(raster.svg).toContain("data:image/png;base64,")
     expect([...raster.pixels.subarray(center, center + 4)]).not.toEqual([11, 18, 29, 255])
 
-    const missing = yield* resvg({ fonts: showcase.definition.assets.fonts })
+    const missing = yield* resvg({ fonts: files.fonts })
     const error = yield* Effect.flip(missing.look(scene))
     expect(error.message).toBe('Image "wave" is not declared in the composition assets')
   }).pipe(Effect.provide(BunServices.layer)),
+)
+
+it.effect("checks props a film gets from a program, even once its type no longer knows them", () =>
+  Effect.gen(function* () {
+    // In a list of films, each one's props widen to `unknown`, so any props type-check.
+    const films: ReadonlyArray<Composition.Entry> = [showcase]
+    const [film] = films
+    if (film === undefined) return yield* Effect.die("no film")
+    const number = yield* Effect.flip(Composition.prepare(film, 123))
+    expect(number).toMatchObject({ _tag: "SchemaError" })
+    const shape = yield* Effect.flip(Composition.prepare(film, { title: "", titleEdits: [] }))
+    expect(shape).toMatchObject({ _tag: "SchemaError" })
+    const { sceneAt } = yield* Composition.prepare(film, { title: "Typed", titleEdits: [] })
+    const scene = yield* sceneAt(Composition.FrameIndex.make(0))
+    expect(labels(scene.root)[1]).toBe("Typed")
+    // An entry may draw on the GPU, as the command provides it; this one never opens it.
+  }).pipe(Effect.scoped, Effect.provide(withGpu)),
 )

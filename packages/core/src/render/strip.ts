@@ -3,14 +3,8 @@ import * as FileSystem from "effect/FileSystem"
 import type * as Path from "effect/Path"
 import type * as PlatformError from "effect/PlatformError"
 import * as Schema from "effect/Schema"
-import {
-  FrameError,
-  FrameIndex,
-  globalFrame,
-  FrameOutOfRangeError,
-  type Prepared,
-  type SceneSpan,
-} from "../composition.ts"
+import { FrameError, FrameIndex, FrameOutOfRangeError, type Prepared, type SceneSpan } from "../composition.ts"
+import { globalFrame } from "../internal/scenes.ts"
 import * as Scene from "../scene.ts"
 import type { Image } from "./assets.ts"
 import * as Output from "./output.ts"

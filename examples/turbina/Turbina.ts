@@ -1,4 +1,4 @@
-import { Sequence, Video, VideoUI } from "corte"
+import { Composition, Sequence, Video, VideoUI } from "corte"
 import { Effect } from "effect"
 import { Cubo, loadSpot, Pampas, Spot, spotProps } from "./act1.ts"
 import { Bajon, Fin } from "./act3.ts"
@@ -44,41 +44,43 @@ const shot = (name: keyof typeof shots) => ({ name, durationInFrames: length(nam
 const drawn = <const Name extends string>(name: Name, draw: (h: Video.H, frame: number) => Video.Content) =>
   VideoUI.shot(Video.view({ name, reads: { time: Video.Time }, view: (h) => draw(h, h.reads.time.frame) }))
 
-export default Sequence.make({
-  format: { width, height, fps },
-  assets,
-  audio: Effect.sync(() => {
-    const { music, effects } = compose()
-    const scale = level([music, effects])
-    return {
-      duckMusic: true,
-      clips: [
-        { source: { kind: "wav", bytes: wav(music, scale) }, role: "music", gain: 0.4 },
-        { source: { kind: "wav", bytes: wav(effects, scale) }, gain: 0.6 },
-      ],
-    }
+export default Composition.entry(
+  Sequence.make({
+    format: { width, height, fps },
+    assets,
+    audio: Effect.sync(() => {
+      const { music, effects } = compose()
+      const scale = level([music, effects])
+      return {
+        duckMusic: true,
+        clips: [
+          { source: { kind: "wav", bytes: wav(music, scale) }, role: "music", gain: 0.4 },
+          { source: { kind: "wav", bytes: wav(effects, scale) }, gain: 0.6 },
+        ],
+      }
+    }),
+    captions: { lingerFrames: 10, draw: VideoUI.overlay(Caption, (caption) => ({ caption })) },
+    scenes: [
+      { ...shot("avance"), render: drawn("Avance", (h, frame) => Turbina(h, avanceFrom + frame)) },
+      { ...shot("pampa"), render: VideoUI.shot(Pampas) },
+      {
+        ...shot("spot"),
+        prepare: () =>
+          loadSpot.pipe(
+            Effect.map((mesh) => VideoUI.shot(Spot, spotProps(mesh))),
+            Effect.orDie,
+          ),
+      },
+      { ...shot("cubo"), render: VideoUI.shot(Cubo) },
+      { ...shot("efecto"), render: drawn("Efecto", Efecto) },
+      { ...shot("bit"), render: drawn("Bit", Bit) },
+      { ...shot("manada"), render: drawn("Manada", Manada) },
+      { ...shot("muuu"), render: drawn("Muuu", Muuu) },
+      { ...shot("tele"), render: drawn("Tele", Tele) },
+      { ...shot("fractal"), render: drawn("Fractal", FractalShot) },
+      { ...shot("turbina"), render: drawn("Turbina", Turbina) },
+      { ...shot("bajon"), render: drawn("Bajon", Bajon) },
+      { ...shot("fin"), render: drawn("Fin", Fin) },
+    ],
   }),
-  captions: { lingerFrames: 10, draw: VideoUI.overlay(Caption, (caption) => ({ caption })) },
-  scenes: [
-    { ...shot("avance"), render: drawn("Avance", (h, frame) => Turbina(h, avanceFrom + frame)) },
-    { ...shot("pampa"), render: VideoUI.shot(Pampas) },
-    {
-      ...shot("spot"),
-      prepare: () =>
-        loadSpot.pipe(
-          Effect.map((mesh) => VideoUI.shot(Spot, spotProps(mesh))),
-          Effect.orDie,
-        ),
-    },
-    { ...shot("cubo"), render: VideoUI.shot(Cubo) },
-    { ...shot("efecto"), render: drawn("Efecto", Efecto) },
-    { ...shot("bit"), render: drawn("Bit", Bit) },
-    { ...shot("manada"), render: drawn("Manada", Manada) },
-    { ...shot("muuu"), render: drawn("Muuu", Muuu) },
-    { ...shot("tele"), render: drawn("Tele", Tele) },
-    { ...shot("fractal"), render: drawn("Fractal", FractalShot) },
-    { ...shot("turbina"), render: drawn("Turbina", Turbina) },
-    { ...shot("bajon"), render: drawn("Bajon", Bajon) },
-    { ...shot("fin"), render: drawn("Fin", Fin) },
-  ],
-})
+)

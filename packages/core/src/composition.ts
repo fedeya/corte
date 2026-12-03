@@ -1,10 +1,15 @@
 import * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
 import type * as FileSystem from "effect/FileSystem"
+import * as Function from "effect/Function"
+import * as Layer from "effect/Layer"
 import type * as Path from "effect/Path"
+import * as Pipeable from "effect/Pipeable"
+import type * as PlatformError from "effect/PlatformError"
 import * as Predicate from "effect/Predicate"
 import * as Schema from "effect/Schema"
 import type * as Scope from "effect/Scope"
+import type * as Types from "effect/Types"
 import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner"
 import * as Audio from "./audio.ts"
 import * as Captions from "./captions.ts"
@@ -20,7 +25,7 @@ export const Spec = Schema.Struct({ ...Scene.Viewport.fields, fps: PositiveInt, 
 export type Spec = typeof Spec.Type
 
 export { FrameIndex } from "./internal/frame.ts"
-import { FrameIndex } from "./internal/frame.ts"
+import type { FrameIndex } from "./internal/frame.ts"
 
 /**
  * How a scene enters over the end of the one before it: a `fade`, a `wipe` from the left, a `slide`
@@ -47,55 +52,239 @@ export interface SceneSpan {
 
 export type SceneAt<E> = (frame: FrameIndex) => Effect.Effect<Scene.Frame, E>
 
-/** What a composition's `prepare` may use: the platform, and its assets, loaded once. */
-export type Services = FileSystem.FileSystem | Path.Path | Assets.Assets
-
 /**
- * `E` is whatever the composition's own code fails with; it reaches the caller unchanged. `R` is
- * what its sources need beyond the platform, such as `Pixels.Gpu`.
+ * What a composition is made from. `prepare` gets its props, and may use the composition's assets
+ * (`Assets.Assets`) and anything else it requires: that goes in `R`, for `Composition.provide` or
+ * the command to provide.
  */
-export interface Definition<E, R = never> {
+export interface Definition<Props, E, P, R, RA, S> {
   readonly video: Spec
+  /**
+   * The props `prepare` gets. `--input` holds them as JSON, decoded with this Schema's JSON form,
+   * so a `Schema.Date` takes an ISO string. No input decodes `{}`: give a prop a default with
+   * `Schema.withDecodingDefaultKey`.
+   */
+  readonly props?: Schema.Codec<Props, unknown>
   /** What it draws with. A source whose own `prepare` fails puts its errors in `E`. */
-  readonly assets: Assets.Options<R, E>
+  readonly assets: Assets.Options<RA, S>
   readonly audio?: Audio.Declaration
   /** Burned-in captions from the audio's captioned clips: how long they linger and how they're drawn. */
   readonly captions?: Captions.Options<E>
   readonly scenes?: ReadonlyArray<SceneSpan>
   /** Moments by name, in the composition's frames, that clips can start `at` or `after`. */
   readonly cues?: Readonly<Record<string, number>>
-  readonly prepare: (input: unknown) => Effect.Effect<SceneAt<E>, E, Services>
+  /** Runs once per preparation, and returns what draws each frame; it captures what frames need. */
+  readonly prepare: (props: Props) => Effect.Effect<SceneAt<E>, P, R>
 }
 
-const TypeId: unique symbol = Symbol.for("corte/Composition")
+export const TypeId = "~corte/Composition" as const
 
-export class Composition<out E = unknown, out R = never> {
-  readonly [TypeId] = TypeId
-  readonly definition: Definition<E, R>
+const PrepareId = "~corte/Composition/prepare" as const
 
-  constructor(definition: Definition<E, R>) {
-    this.definition = definition
+const EntryId = "~corte/Composition/Entry" as const
+
+/**
+ * A film: its format, its props, and how it prepares and draws its frames. `E` is what it fails
+ * with, `R` what it needs that nothing has provided yet. It's a value: `Composition.provide` gives
+ * it services, as `Effect.provide` gives an Effect them.
+ */
+export interface Composition<out E = unknown, out R = never, out Props = unknown> extends Pipeable.Pipeable {
+  readonly [TypeId]: {
+    readonly _E: Types.Covariant<E>
+    readonly _R: Types.Covariant<R>
+    readonly _Props: Types.Covariant<Props>
+  }
+  readonly video: Spec
+  /** The Schema of its props, which `Composition.decodeInput` decodes `--input` with. */
+  readonly props: Schema.Codec<Props, unknown>
+  /** corte's own: what `Composition.prepare` runs, with the props decoded. */
+  [PrepareId](props: Props): Effect.Effect<Prepared<E>, E | PrepareError, R | PrepareRequirements>
+}
+
+/** What `corte` provides a film: the platform, and the GPU that `Space` and shaders draw on. */
+export type Provided = FileSystem.FileSystem | Path.Path | ChildProcessSpawner.ChildProcessSpawner | Gpu
+
+/**
+ * A film the command can run: a composition that needs nothing besides what the command provides,
+ * as `Composition.entry` checks. It's what a film's module exports as default.
+ */
+export interface Entry<out E = unknown, out R extends Provided = Provided, out Props = unknown> extends Composition<
+  E,
+  R,
+  Props
+> {
+  readonly [EntryId]: typeof EntryId
+}
+
+const variance = { _E: Function.identity, _R: Function.identity, _Props: Function.identity }
+
+class CompositionImpl<E, R, Props> extends Pipeable.Class implements Composition<E, R, Props> {
+  readonly [TypeId] = variance
+  readonly video: Spec
+  readonly props: Schema.Codec<Props, unknown>
+  readonly [PrepareId]: (props: Props) => Effect.Effect<Prepared<E>, E | PrepareError, R | PrepareRequirements>
+
+  constructor(video: Spec, props: Schema.Codec<Props, unknown>, run: CompositionImpl<E, R, Props>[typeof PrepareId]) {
+    super()
+    this.video = video
+    this.props = props
+    this[PrepareId] = run
   }
 }
 
-/**
- * A composition: its format, assets and audio, and how it renders each frame. Its error is
- * whatever `prepare` and the frames it returns fail with, each inferred on its own.
- */
-export const make = <E = never, P = never, R = never, S = never>(
-  definition: Omit<Definition<E, R>, "prepare" | "assets"> & {
-    readonly assets: Assets.Options<R, S>
-    readonly prepare: (input: unknown) => Effect.Effect<SceneAt<E>, P, Services>
-  },
-): Composition<E | P | S, R> => new Composition<E | P | S, R>(definition)
+class EntryImpl<E, R extends Provided, Props> extends CompositionImpl<E, R, Props> implements Entry<E, R, Props> {
+  readonly [EntryId] = EntryId
+}
+
+/** The props of a film that declares none: an empty object, and nothing else decodes to it. */
+export const NoProps = Schema.Record(
+  Schema.String,
+  Schema.Never.annotate({ message: "This film takes no props: give it no --input, or {}" }),
+)
+export type NoProps = typeof NoProps.Type
+
+type WithoutProps<E, P, R, RA, S> = Omit<Definition<NoProps, E, P, R, RA, S>, "props"> & { readonly props?: undefined }
+type WithProps<Props, E, P, R, RA, S> = Definition<Props, E, P, R, RA, S> & {
+  readonly props: Schema.Codec<Props, unknown>
+}
 
 /**
- * True for a composition from any copy of corte, which `instanceof` can't promise. A module
- * loaded at run time has no static types, so it's taken to need what corte's own sources may:
- * the platform and the GPU, which corte's command provides.
+ * A composition: its format, props, assets and audio, and how it renders each frame. Its error is
+ * whatever `prepare`, the frames it returns, and its sources fail with, each inferred on its own.
+ *
+ * ```ts
+ * export default Composition.entry(
+ *   Composition.make({
+ *     video: { width: 1920, height: 1080, fps: 30, durationInFrames: 90 },
+ *     props: Schema.Struct({ title: Schema.String }),
+ *     assets: { fonts: { Inter } },
+ *     prepare: ({ title }) => Effect.succeed((frame) => Effect.succeed(titleCard(title, frame))),
+ *   }),
+ * )
+ * ```
  */
-export const isComposition = (value: unknown): value is Composition<unknown, Gpu> =>
-  Predicate.hasProperty(value, TypeId) && value[TypeId] === TypeId
+export function make<E = never, P = never, R = never, RA = never, S = never>(
+  definition: WithoutProps<E, P, R, RA, S>,
+): Composition<E | P | S, Exclude<R, Assets.Assets> | RA, NoProps>
+export function make<Props, E = never, P = never, R = never, RA = never, S = never>(
+  definition: WithProps<Props, E, P, R, RA, S>,
+): Composition<E | P | S, Exclude<R, Assets.Assets> | RA, Props>
+export function make<Props, E, P, R, RA, S>(
+  definition: WithoutProps<E, P, R, RA, S> | WithProps<Props, E, P, R, RA, S>,
+):
+  | Composition<E | P | S, Exclude<R, Assets.Assets> | RA, NoProps>
+  | Composition<E | P | S, Exclude<R, Assets.Assets> | RA, Props> {
+  if (definition.props === undefined) {
+    const { props: _, ...rest } = definition
+    return new CompositionImpl<E | P | S, Exclude<R, Assets.Assets> | RA, NoProps>(definition.video, NoProps, (props) =>
+      run(rest, props),
+    )
+  }
+  return new CompositionImpl<E | P | S, Exclude<R, Assets.Assets> | RA, Props>(
+    definition.video,
+    definition.props,
+    (props) => run(definition, props),
+  )
+}
+
+/**
+ * A film's entry: the composition its module exports as default, for the command to run. The type
+ * checker checks here that it needs nothing besides what the command provides, `Provided`; what
+ * else it needs, it provides itself with `Composition.provide`. The command runs only an entry, so
+ * the check can't be skipped.
+ *
+ * ```ts
+ * export default Composition.entry(Sequence.make({ … }).pipe(Composition.provide(Stats.layer)))
+ * ```
+ */
+export const entry = <E, R extends Provided, Props>(composition: Composition<E, R, Props>): Entry<E, R, Props> =>
+  new EntryImpl(composition.video, composition.props, (props) => composition[PrepareId](props))
+
+/** True for a composition from any copy of corte, which `instanceof` can't promise. */
+export const isComposition = (value: unknown): value is Composition<unknown, unknown, unknown> =>
+  Predicate.hasProperty(value, TypeId) && Predicate.hasProperty(value, PrepareId)
+
+/**
+ * True for a composition that went through `Composition.entry`, which checked that it needs only
+ * what the command provides: a module loaded at run time has no types left to check.
+ */
+export const isEntry = (value: unknown): value is Entry =>
+  isComposition(value) && Predicate.hasProperty(value, EntryId) && value[EntryId] === EntryId
+
+/**
+ * Gives a composition services, from a Layer, several, or a Context: what it needs that they
+ * provide leaves its `R`, and what they need joins it. As with `Effect.provide`, the Layers of a
+ * tuple don't feed each other: provide one after another for that. They're built once a
+ * preparation, before its assets load, and last as long as it: frames drawn later still use them.
+ * A Layer that fails fails the preparation.
+ *
+ * ```ts
+ * Composition.make({ … }).pipe(Composition.provide(Stats.layer), Composition.provide(FetchHttpClient.layer))
+ * ```
+ */
+export const provide: {
+  <const Layers extends [Layer.Any, ...Array<Layer.Any>]>(
+    layers: Layers,
+  ): <E, R, Props>(
+    self: Composition<E, R, Props>,
+  ) => Composition<
+    E | Layer.Error<Layers[number]>,
+    Layer.Services<Layers[number]> | Exclude<R, Layer.Success<Layers[number]>>,
+    Props
+  >
+  <ROut, E2, RIn>(
+    layer: Layer.Layer<ROut, E2, RIn>,
+  ): <E, R, Props>(self: Composition<E, R, Props>) => Composition<E | E2, RIn | Exclude<R, ROut>, Props>
+  <R2>(
+    context: Context.Context<R2>,
+  ): <E, R, Props>(self: Composition<E, R, Props>) => Composition<E, Exclude<R, R2>, Props>
+  <E, R, Props, const Layers extends [Layer.Any, ...Array<Layer.Any>]>(
+    self: Composition<E, R, Props>,
+    layers: Layers,
+  ): Composition<
+    E | Layer.Error<Layers[number]>,
+    Layer.Services<Layers[number]> | Exclude<R, Layer.Success<Layers[number]>>,
+    Props
+  >
+  <E, R, Props, ROut, E2, RIn>(
+    self: Composition<E, R, Props>,
+    layer: Layer.Layer<ROut, E2, RIn>,
+  ): Composition<E | E2, RIn | Exclude<R, ROut>, Props>
+  <E, R, Props, R2>(self: Composition<E, R, Props>, context: Context.Context<R2>): Composition<E, Exclude<R, R2>, Props>
+} = Function.dual(
+  2,
+  <E, R, Props>(
+    self: Composition<E, R, Props>,
+    source: AnyLayer | readonly [AnyLayer, ...Array<AnyLayer>] | Context.Context<never>,
+  ) =>
+    provideLayer(
+      self,
+      Context.isContext(source) ? Layer.succeedContext(source) : isLayers(source) ? Layer.mergeAll(...source) : source,
+    ),
+)
+
+// Every Layer is one of these: a Layer is contravariant in what it provides.
+type AnyLayer = Layer.Layer<never, unknown, unknown>
+const isLayers = (
+  layers: AnyLayer | readonly [AnyLayer, ...Array<AnyLayer>],
+): layers is readonly [AnyLayer, ...Array<AnyLayer>] => !Layer.isLayer(layers)
+
+const provideLayer = <E, R, Props, ROut, E2, RIn>(
+  self: Composition<E, R, Props>,
+  layer: Layer.Layer<ROut, E2, RIn>,
+): Composition<E | E2, RIn | Exclude<R, ROut>, Props> =>
+  new CompositionImpl(self.video, self.props, (props) =>
+    // Built in the preparation's scope, not just around `prepare`, so the services outlive it and
+    // serve every frame: `Effect.provide` would release them as soon as `prepare` returned.
+    Layer.build(layer).pipe(Effect.flatMap((context) => self[PrepareId](props).pipe(Effect.provide(context)))),
+  )
+
+/** The error a composition fails with. */
+export type Error<C> = C extends Composition<infer E, infer _R, infer _Props> ? E : never
+/** What a composition needs that nothing has provided yet. */
+export type Services<C> = C extends Composition<infer _E, infer R, infer _Props> ? R : never
+/** The props a composition's `prepare` gets. */
+export type Props<C> = C extends Composition<infer _E, infer _R, infer P> ? P : never
 
 // Why a frame can't be had: each reason says what the frame was and what it should have been.
 
@@ -182,49 +371,57 @@ export interface Prepared<E> {
   readonly cues: Effect.Effect<Audio.Cues, Audio.AudioError | Speech.SpeechError>
 }
 
-export const findScene = (scenes: ReadonlyArray<SceneSpan>, name: string) => {
-  const scene = scenes.find((candidate) => candidate.name === name)
-  return scene === undefined
-    ? Effect.fail(
-        new FrameError({
-          reason: new UnknownSceneError({ scene: name, available: scenes.map((scene) => scene.name) }),
-        }),
-      )
-    : Effect.succeed(scene)
-}
-
-export const globalFrame = (scene: SceneSpan | undefined, frame: FrameIndex) =>
-  scene === undefined
-    ? Effect.succeed(frame)
-    : frame >= scene.durationInFrames
-      ? Effect.fail(
-          new FrameError({
-            reason: new OutsideSceneError({ scene: scene.name, frame, durationInFrames: scene.durationInFrames }),
-          }),
-        )
-      : Effect.succeed(FrameIndex.make(scene.startFrame + frame))
-
 const decodeSpec = Schema.decodeUnknownEffect(Spec, { onExcessProperty: "error" })
 
 export type PrepareError =
   | Schema.SchemaError
+  | PlatformError.PlatformError
   | Assets.LoadError
   | Captions.CaptionError
   | Audio.AudioError
   | Speech.SpeechError
 
 /**
- * Loads a composition's assets, runs its `prepare` and checks every frame it renders: in range,
- * the declared size, and a valid scene. Burned-in captions draw on top.
+ * Prepares a composition with these props, or, without them, the ones `{}` decodes to: loads its
+ * assets, runs its `prepare` and checks every frame it renders: in range, the declared size, and a
+ * valid scene. Burned-in captions draw on top. It needs a `Scope`: what the composition was
+ * provided lasts as long as it. Props from JSON go through `Composition.decodeInput` first.
+ *
+ * The props are checked against the composition's Schema even when they type-check: a
+ * `Composition<E, R, unknown>`, such as an entry in a list of films, takes any props, and a wrong
+ * one fails here with a `SchemaError` instead of reaching `prepare`.
  */
-export const prepare = Effect.fn("Composition.prepare")(function* <E, R>(
-  composition: Composition<E, R>,
+export const prepare = <E, R, Props>(
+  composition: Composition<E, R, Props>,
+  props?: Props,
+): Effect.Effect<Prepared<E>, E | PrepareError, R | PrepareRequirements> =>
+  (props === undefined
+    ? decodeInput(composition, undefined)
+    : Schema.decodeEffect(Schema.toType(composition.props))(props)
+  ).pipe(
+    Effect.flatMap((props) => composition[PrepareId](props)),
+    Effect.withSpan("Composition.prepare"),
+  )
+
+/**
+ * A composition's props from JSON, as `--input` holds them, decoded with the JSON form of its
+ * `props` Schema. No input is `{}`; a key the Schema doesn't name is an error, not a typo to ignore.
+ */
+export const decodeInput = <E, R, Props>(
+  composition: Composition<E, R, Props>,
   input: unknown,
+): Effect.Effect<Props, Schema.SchemaError> =>
+  Schema.decodeUnknownEffect(Schema.toCodecJson(composition.props))(input === undefined ? {} : input, {
+    onExcessProperty: "error",
+  })
+
+const run = Effect.fnUntraced(function* <Props, E, P, R, RA, S>(
+  definition: Omit<Definition<Props, E, P, R, RA, S>, "props">,
+  props: Props,
 ) {
-  const { definition } = composition
   const video = Object.freeze({ ...(yield* decodeSpec(definition.video)) })
   const assets = yield* Assets.load(definition.assets, video)
-  const render = yield* definition.prepare(input).pipe(Effect.provideService(Assets.Assets, assets))
+  const render = yield* definition.prepare(props).pipe(Effect.provideService(Assets.Assets, assets))
 
   const platform = yield* Effect.context<FileSystem.FileSystem | Path.Path>()
   // Lines said by Speech.say need a synthesizer; a composition without them needs none.
