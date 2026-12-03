@@ -109,6 +109,10 @@ export default Film.composition({
 )
 ```
 
+- `Composition.provide` takes a Layer or a list of them written in the call, as `Effect.provide`
+  does: a list kept in a constant, such as the template's `cast`, is spread into one,
+  `Composition.provide([Tempo.layer({ bpm }), ...cast])`. Passed whole, an `as const` list doesn't
+  type-check: TypeScript says it "is 'readonly' and cannot be assigned to the mutable type".
 - A composition module **exports its film as default, through `Composition.entry`**. The CLI loads
   films at run time, when their types are gone, so `entry` is where something the film needs and
   nobody provides becomes a type error, naming it; the CLI runs only an entry. The command provides
@@ -438,8 +442,10 @@ export const Reveal = Video.view({
   so a motion keyed to a mark waits for it with no `if`.
 - `Video.during(h, { key, from, durationInFrames }, (now) => ...)` is a window, as Remotion's
   `<Sequence from>`: it draws only inside its frames (from the shot's start), and there its moment
-  counts from `from`. A mark's frame in the shot is `now.frame - since(now, mark)`. Components
-  inside read the window's moment. Windows nest; two that open and last alike need a `key` each.
+  counts from `from`. On marks, `from` and `until` take the moments themselves:
+  `Video.during(h, { from: line.start, until: line.end }, (now) => ...)` opens on the frame the
+  line starts in and closes on the one it ends in, as a shot does. Components inside read the
+  window's moment. Windows nest; two that open and last alike need a `key` each.
 - **Read the moment once, as `now`, and call each window's moment `now` too.** Inside a window,
   `now` is then the window's; `h.reads.time` is still the view's, so don't read it there.
 - Helpers take the moment as an argument, `(h, now: Video.Now) => …`, and can open windows of

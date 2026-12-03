@@ -117,10 +117,14 @@ export const TimeAt = component({
 }).make({ init: () => ({}), update: {}, parts: (p) => ({ now: p.props.now }) })
 
 const Stretch = Schema.Struct({
-  /** Where the stretch starts, in the frames of the one it's in. */
-  from: Schema.Int,
-  /** How long it lasts; without a length, until the one it's in ends. */
+  /** Where the stretch starts, in the frames of the one it's in: 0 without it or `opens`. */
+  from: Schema.optional(Schema.Finite),
+  /** Or the moment of the film it starts at: on the frame that moment falls in. */
+  opens: Schema.optional(MomentValue.Moment),
+  /** How long it lasts; without a length or `closes`, until the one it's in ends. */
   durationInFrames: Schema.optional(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
+  /** Or the moment of the film it ends at: it's over from the frame that moment falls in. */
+  closes: Schema.optional(MomentValue.Moment),
   /** The stretch's frame to draw; without one, the same instant as the one it's in. */
   frame: Schema.optional(Schema.Finite),
 })
@@ -128,19 +132,68 @@ const decodeStretch = Schema.decodeUnknownSync(Stretch)
 // A moment someone built, checked where it's drawn: a frame that can't be fails, saying what's wrong.
 const decodeNow = Schema.decodeUnknownSync(Now)
 
-// The stretch of `above` that starts at its frame `from`: its frames count from there, and its
-// film's moment follows the frame it's drawn at.
-const stretch = (above: Now, { from, durationInFrames, frame }: typeof Stretch.Type): Now => {
-  const at = frame ?? above.frame - from
+// The frame of `above` a moment of the film falls in, as a shot's start does: as many frames from
+// the one drawn as the film's frames between them.
+const frameOf = (above: Now, moment: MomentValue.Moment) =>
+  above.frame - (MomentValue.toFrame(above.at, above.fps) - MomentValue.toFrame(moment, above.fps))
+
+// The stretch of `above` that starts at its frame `from`, or on the frame `opens` falls in: its
+// frames count from there, and its film's moment follows the frame it's drawn at.
+const stretch = (above: Now, { from, opens, durationInFrames, closes, frame }: typeof Stretch.Type): Now => {
+  const start = opens === undefined ? (from ?? 0) : frameOf(above, opens)
+  const end = closes === undefined ? above.durationInFrames : frameOf(above, closes)
+  const at = frame ?? above.frame - start
   return {
     frame: at,
-    durationInFrames: durationInFrames ?? Math.max(0, above.durationInFrames - from),
+    // Its frames count up from 0 by one: those before its end.
+    durationInFrames: durationInFrames ?? Math.max(0, Math.ceil(end - start)),
     fps: above.fps,
     // The film's moment moves with the frame: as many frames on, or back, as it's drawn from.
     at: MomentValue.fromFlicksUnsafe(
-      Math.ceil(above.at.flicks + ((from + at - above.frame) * MomentValue.flicksPerSecond) / above.fps),
+      Math.ceil(above.at.flicks + ((start + at - above.frame) * MomentValue.flicksPerSecond) / above.fps),
     ),
   }
+}
+
+/**
+ * Where a window opens and how long it's open, for `Video.during` and `Video.at`: from a frame of the
+ * stretch it's in, or a moment of the film, for some frames, or until a moment.
+ *
+ * @category timing
+ */
+export type Window = {
+  /** Tells two windows that open and last alike apart. */
+  readonly key?: string
+  /**
+   * Where it opens: a frame of the stretch it's in, 0 by default, or a moment of the film, such as
+   * the start of a line, on the frame that moment falls in, as a shot is.
+   */
+  readonly from?: number | MomentValue.Moment
+} & (
+  | {
+      /** How many frames it's open; without it or `until`, to the end of the stretch it's in. */
+      readonly durationInFrames?: number
+      readonly until?: never
+    }
+  | {
+      /** The moment of the film it closes at: it's over from the frame that moment falls in. */
+      readonly until: MomentValue.Moment
+      readonly durationInFrames?: never
+    }
+)
+
+const windowProps = ({ from, durationInFrames, until }: Window) =>
+  decodeStretch({
+    ...(typeof from === "number" ? { from } : from === undefined ? {} : { opens: from }),
+    ...(durationInFrames === undefined ? {} : { durationInFrames }),
+    ...(until === undefined ? {} : { closes: until }),
+  })
+
+// A window's key among its view's others: where it opens and how long it lasts.
+const windowKey = (kind: string, { from = 0, durationInFrames, until }: Window) => {
+  const instant = (moment: number | MomentValue.Moment) =>
+    typeof moment === "number" ? `${moment}` : `${MomentValue.toSeconds(moment)}s`
+  return `${kind} ${instant(from)}+${until === undefined ? (durationInFrames ?? "") : `${instant(until)}`}`
 }
 
 /** A stretch of the moment above: its frames count from `from`. */
@@ -166,6 +219,9 @@ export const FontsProvider = component({
  * A window of the stretch it's in, as Remotion's `<Sequence from>`: `draw` runs only from frame
  * `from`, for `durationInFrames` or to the end, and gets the window's moment, whose frames count
  * from its start. Components inside read that moment too.
+ *
+ * In a film, a window opens on a moment, `from: said.start`, and closes on one, `until: said.end`,
+ * from the frame each falls in, as a shot does, wherever in the film the shot is.
  *
  * Its key, among the other windows of the view, is where it opens and how long it lasts; two that
  * open and last alike need a `key` each, as any two children do.
@@ -198,18 +254,10 @@ export const FontsProvider = component({
  *
  * @category timing
  */
-export const during = <Msg, R = never>(
-  h: H<Msg>,
-  {
-    key,
-    from = 0,
-    durationInFrames,
-  }: { readonly key?: string; readonly from?: number; readonly durationInFrames?: number },
-  draw: (now: Now) => Drawn<Msg, R>,
-) =>
+export const during = <Msg, R = never>(h: H<Msg>, window: Window, draw: (now: Now) => Drawn<Msg, R>) =>
   TimeStretch(h, {
-    key: key ?? `during ${from}+${durationInFrames ?? ""}`,
-    props: decodeStretch({ from, durationInFrames }),
+    key: window.key ?? windowKey("during", window),
+    props: windowProps(window),
     view: ({ now }) => (now.frame >= 0 && now.frame < now.durationInFrames ? draw(now) : h.group()),
   })
 
@@ -217,11 +265,13 @@ export const during = <Msg, R = never>(
  * Draws at another moment, whatever the moment around it: windows and components inside count from
  * that moment, not from the one drawing them.
  *
- * - Another stretch of the same film: where it starts, in this stretch's frames, and how long it
- *   lasts. It's drawn at `frame`, or at the same instant without one: at 30 fps, a replay of the
- *   shot's first two seconds that starts on its frame 120 is
- *   `Video.at(h, { from: 0, durationInFrames: 60, frame: now.frame - 120 }, (replay) => Recap(h, replay))`.
- *   A `frame` between two, such as `(now.frame - 120) / 2`, stretches its time.
+ * - Another stretch of the same film: a window, as `Video.during` takes, where it starts and how
+ *   long it lasts, in this stretch's frames or at the film's moments. It's drawn at `frame`, or at
+ *   the same instant without one: at 30 fps, a replay of the shot's first two seconds that starts on
+ *   its frame 120 is
+ *   `Video.at(h, { from: 0, durationInFrames: 60, frame: now.frame - 120 }, (replay) => Recap(h, replay))`,
+ *   and of a line, `Video.at(h, { from: said.start, until: said.end, frame }, …)`. A `frame` between
+ *   two, such as `(now.frame - 120) / 2`, stretches its time.
  * - Something with a timeline of its own, such as a film inside the film, or another shot found with
  *   `Cut.find`: its whole `now`, made with `Video.makeNow`.
  *
@@ -229,7 +279,10 @@ export const during = <Msg, R = never>(
  */
 export function at<Msg, R = never>(
   h: H<Msg>,
-  options: { readonly key?: string; readonly from: number; readonly durationInFrames: number; readonly frame?: number },
+  options: Window & {
+    /** The window's frame to draw; without one, the same instant as the stretch it's in. */
+    readonly frame?: number
+  },
   draw: (now: Now) => Drawn<Msg, R>,
 ): View.Child<Msg, Exclude<R, Timed> | Timed>
 export function at<Msg, R = never>(
@@ -239,19 +292,17 @@ export function at<Msg, R = never>(
 ): View.Child<Msg, Exclude<R, Timed>>
 export function at<Msg, R = never>(
   h: H<Msg>,
-  options:
-    | { readonly key?: string; readonly from: number; readonly durationInFrames: number; readonly frame?: number }
-    | { readonly key?: string; readonly now: Now },
+  options: (Window & { readonly frame?: number }) | { readonly key?: string; readonly now: Now },
   draw: (now: Now) => Drawn<Msg, R>,
 ): View.Child<Msg, Exclude<R, Timed> | Timed> {
   if ("now" in options) {
     const now = decodeNow(options.now)
     return TimeAt(h, { key: options.key ?? "at", props: { now }, view: () => draw(now) })
   }
-  const { key, ...props } = options
+  const { frame } = options
   return TimeStretch(h, {
-    key: key ?? `at ${props.from}+${props.durationInFrames}`,
-    props: decodeStretch(props),
+    key: options.key ?? windowKey("at", options),
+    props: frame === undefined ? windowProps(options) : { ...windowProps(options), frame },
     view: ({ now }) => draw(now),
   })
 }
