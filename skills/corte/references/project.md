@@ -136,7 +136,8 @@ never kept in module state: frames are drawn in any order on many cores.
 
 A stretch of a shot that starts later, such as a panel after the reveal, goes in a window:
 `Video.during(h, { key, from, durationInFrames }, (now) => ...)` draws only inside its frames, and
-there `now` counts from its start. It reads better than `frame < at ? [] : [...]` and `frame - at`
+there `now` counts from its start; on marks, `{ from: line.start, until: line.end }`, from the frame
+the line starts in to the one it ends in. It reads better than `frame < at ? [] : [...]` and `frame - at`
 sums, and stays right when the shot is drawn at another moment. Something that starts on a mark
 needs no window: `Animation.spring` holds until its frame passes 0, so `since(now, mark)` is its
 frame.

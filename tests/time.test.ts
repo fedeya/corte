@@ -69,6 +69,67 @@ it.effect("shares the shot's moment, and each window's, with the components belo
   }).pipe(Effect.provide(BunServices.layer)),
 )
 
+it.effect("opens and closes a window on the film's moments, on the frames they fall in, wherever its shot is", () =>
+  Effect.gen(function* () {
+    const Marked = Video.view({
+      name: "Marked",
+      props: Schema.Struct({ opens: Moment.Moment, closes: Moment.Moment }),
+      view: (h, { opens, closes }) =>
+        h.group(
+          Video.during(h, { key: "line", from: opens, until: closes }, (now) =>
+            h.group(Clock(h, { props: { label: "line" } }), Line(h, `film ${Moment.toFrame(now.at, now.fps)}`)),
+          ),
+          Video.during(h, { key: "two", from: opens, durationInFrames: 2 }, () =>
+            Clock(h, { props: { label: "two" } }),
+          ),
+          // Its first frame, whenever it's drawn.
+          Video.at(h, { key: "first", from: opens, until: closes, frame: 0 }, (now) =>
+            Line(h, `first ${now.frame}/${now.durationInFrames} film ${Moment.toFrame(now.at, now.fps)}`),
+          ),
+        ),
+    })
+    const film = Film.composition({
+      video: format,
+      assets,
+      timeline: () =>
+        Effect.gen(function* () {
+          yield* Film.shot(Reel, Effect.sleep("1 second"))
+          yield* Film.shot(
+            Marked,
+            Effect.gen(function* () {
+              // Between frames: 1.35 s is in frame 13, and 1.65 s in frame 16.
+              yield* Effect.sleep("0.35 seconds")
+              const opens = yield* Film.now
+              yield* Effect.sleep("0.3 seconds")
+              const closes = yield* Film.now
+              yield* Effect.sleep("0.5 seconds")
+              return { opens, closes }
+            }),
+          )
+        }),
+    })
+    const prepared = yield* Composition.prepare(film, undefined)
+    const at = (frame: number) =>
+      prepared.sceneAt(Composition.FrameIndex.make(frame)).pipe(Effect.map((scene) => texts(scene.root)))
+    expect(yield* at(12)).toEqual(["first 0/3 film 13"])
+    expect(yield* at(13)).toEqual(["line 0/3", "film 13", "two 0/2", "first 0/3 film 13"])
+    expect(yield* at(15)).toEqual(["line 2/3", "film 15", "first 0/3 film 13"])
+    expect(yield* at(16)).toEqual(["first 0/3 film 13"])
+
+    const moment = Moment.zero
+    const Typed = Video.view({
+      name: "Typed",
+      view: (h) =>
+        h.group(
+          // @ts-expect-error a window closes at a moment or lasts some frames, not both
+          Video.during(h, { from: moment, until: moment, durationInFrames: 3 }, () => h.group()),
+          Video.at(h, { from: 0, until: moment, frame: 0 }, () => h.group()),
+        ),
+    })
+    expect(Typed).toBeDefined()
+  }).pipe(Effect.provide(BunServices.layer)),
+)
+
 it.effect("draws a whole composition from the moment and the fonts, with no props", () =>
   Effect.gen(function* () {
     const Measured = Video.view({

@@ -15,7 +15,11 @@ import { frames } from "./timeline.ts"
 /** A voice is a role: who says the lines. Its speaker names it in the captions. */
 export class Narrator extends Speech.Voice<Narrator>()("film/Narrator", { speaker: "NARRATOR" }) {}
 
-/** Who plays each voice. Cast them for this film: these are only so the template runs. */
+/**
+ * Who plays each voice. Cast them for this film: these are only so the template runs. `Film.ts`
+ * spreads it into `Composition.provide([..., ...cast])`; passed whole, a readonly list doesn't
+ * type-check.
+ */
 export const cast = [Narrator.toLayer(Speech.model("kokoro", { voice: "bm_george", speed: 0.95 }))] as const
 
 /** Where a line is said, from its start to its end: what a picture keys to. */
