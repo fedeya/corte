@@ -335,7 +335,7 @@ main {
   font-size: clamp(56px, 7.9vw, 124px);
   font-weight: 900;
   font-stretch: 62%;
-  line-height: 0.86;
+  line-height: 1;
   letter-spacing: -0.02em;
   text-wrap: balance;
 }
@@ -445,7 +445,7 @@ main {
   font-size: clamp(44px, 7vw, 104px);
   font-weight: 850;
   font-stretch: 64%;
-  line-height: 0.92;
+  line-height: 1.02;
   letter-spacing: -0.02em;
   margin: 0 0 18px;
   text-wrap: balance;
@@ -814,7 +814,7 @@ main {
   font-size: clamp(48px, 6.4vw, 84px);
   font-weight: 850;
   font-stretch: 64%;
-  line-height: 0.95;
+  line-height: 1;
   letter-spacing: -0.015em;
   margin: 0 0 16px;
   text-wrap: balance;
