@@ -624,6 +624,26 @@ const offsetOf = (
   return Duration.zero
 }
 
+// How much of a sound's start a play cuts: from none up to its length, not all of it.
+const trimOf = (
+  recorder: Timeline.Recorder,
+  sound: Sound,
+  length: Duration.Duration,
+  trimStart: Duration.Input | undefined,
+): Duration.Duration => {
+  if (trimStart === undefined) return Duration.zero
+  const trim = Duration.fromInput(trimStart)
+  if (Option.isSome(trim) && Duration.isGreaterThanOrEqualTo(trim.value, Duration.zero)) {
+    if (Duration.isLessThan(trim.value, length) || Duration.isZero(length)) return trim.value
+  }
+  Timeline.invalid(
+    recorder,
+    "sound",
+    `"${sound.name}" is played with a trimStart of ${String(trimStart)}: a trim is from none up to less than its length, ${Duration.format(length)}`,
+  )
+  return Duration.zero
+}
+
 /**
  * A sound playing in the film: where it starts and ends, where each of its points falls, and how to stop it.
  *
@@ -639,8 +659,8 @@ export interface Playing<P extends string> {
 }
 
 /**
- * Where a sound is placed: which of its points lines up with now, `sync`, how far off,
- * `offset`, and how loud, `gain`.
+ * Where a sound is placed: which of its points lines up with now, `sync`, how far off, `offset`,
+ * how much of its start isn't heard, `trimStart`, and how loud, `gain`.
  *
  * @category models
  */
@@ -649,6 +669,11 @@ export interface PlayOptions<P extends string> {
   readonly sync?: Point<P> | undefined
   /** From now; negative is before, as a sound that leads into a cut. */
   readonly offset?: Duration.Input | undefined
+  /**
+   * How much of its start isn't heard, as a song played from its chorus: it's heard from there,
+   * which is its `start` now, and its other points stay where they are in it. None by default.
+   */
+  readonly trimStart?: Duration.Input | undefined
   readonly gain?: number | undefined
   /** What it goes through before it's mixed, in order: `Mix.radio`, or filters of your own. */
   readonly filters?: ReadonlyArray<Timeline.Filter> | undefined
@@ -658,19 +683,27 @@ export interface PlayOptions<P extends string> {
 // played. Kept as naming any point, so it's the sound of whichever points its file names.
 const fromFiles = new WeakMap<Assets.DecodedSound, Sound<string>>()
 
-// What plays when a file can't: nothing, under its name.
-const unplayed = (file: Assets.SoundFile): Sound<string> => ({
-  [TypeId]: { _Point: identity },
-  name: file.name,
-  length: Duration.zero,
-  role: file.role,
-  points: file.points,
-  source: { _tag: "Samples", sampleRate: 1, channels: [new Float32Array(0)] },
-})
+// What plays when a file isn't in the film's assets: nothing, under its name, one for each file, so
+// playing it again isn't another sound of that name.
+const unplayed = new WeakMap<Assets.SoundFile, Sound<string>>()
+const silent = (file: Assets.SoundFile): Sound<string> => {
+  const known = unplayed.get(file)
+  if (known !== undefined) return known
+  const made: Sound<string> = {
+    [TypeId]: { _Point: identity },
+    name: file.name,
+    length: Duration.zero,
+    role: file.role,
+    points: file.points,
+    source: { _tag: "Samples", sampleRate: 1, channels: [new Float32Array(0)] },
+  }
+  unplayed.set(file, made)
+  return made
+}
 
 /**
  * The sound a file holds, as the film's assets decoded it. One the assets don't hold, or hold another
- * file under its name, makes the film invalid and plays nothing.
+ * file under its name, makes the film invalid: meanwhile it plays nothing, or the file they hold.
  */
 const fileSound = Effect.fnUntraced(function* <P extends string>(file: Assets.SoundFile<P>) {
   const loaded = yield* Assets.Assets
@@ -683,27 +716,29 @@ const fileSound = Effect.fnUntraced(function* <P extends string>(file: Assets.So
         ? `The sound file "${file.name}" isn't in the film's assets: declare it in assets.sounds`
         : `"${file.name}" names another sound file in assets.sounds: make each file once, as a value, and declare that one`,
     )
-    const silent: Sound<P> = unplayed(file)
-    return silent
   }
+  const sound: Sound<P> = decoded === undefined ? silent(file) : decodedSound(decoded)
+  return sound
+})
+
+const decodedSound = (decoded: Assets.DecodedSound): Sound<string> => {
   const known = fromFiles.get(decoded)
-  if (known !== undefined) {
-    const sound: Sound<P> = known
-    return sound
-  }
+  if (known !== undefined) return known
   const { sampleRate, channels } = decoded
   let samples = 0
   for (const channel of channels) samples = Math.max(samples, channel.length)
   const made: Sound<string> = {
-    ...unplayed(file),
+    [TypeId]: { _Point: identity },
+    name: decoded.file.name,
+    role: decoded.file.role,
+    points: decoded.file.points,
     // A rate that isn't one plays nothing; `play` says why.
     length: isRate(sampleRate) ? Duration.seconds(samples / sampleRate) : Duration.zero,
     source: { _tag: "Samples", sampleRate, channels },
   }
   fromFiles.set(decoded, made)
-  const sound: Sound<P> = made
-  return sound
-})
+  return made
+}
 
 /**
  * Starts a sound and goes on at once: sounds overlap what follows. It rings out past the end of its
@@ -715,17 +750,13 @@ const fileSound = Effect.fnUntraced(function* <P extends string>(file: Assets.So
  *
  * @category playing
  */
-export function play<P extends string>(
-  sound: Sound<P>,
+export function play<P extends string, S extends Sound<P> | Assets.SoundFile<P>>(
+  sound: S & (Sound<P> | Assets.SoundFile<P>),
   options?: PlayOptions<NoInfer<P>>,
-): Effect.Effect<Playing<P>, never, Timeline.Timeline>
-export function play<P extends string>(
-  sound: Assets.SoundFile<P>,
-  options?: PlayOptions<NoInfer<P>>,
-): Effect.Effect<Playing<P>, never, Timeline.Timeline | Assets.Assets>
+): Effect.Effect<Playing<P>, never, Timeline.Timeline | (S extends Assets.SoundFile<never> ? Assets.Assets : never)>
 export function play<P extends string>(
   sound: Sound<P> | Assets.SoundFile<P>,
-  options: PlayOptions<NoInfer<P>> = {},
+  options: PlayOptions<P> = {},
 ): Effect.Effect<Playing<P>, never, Timeline.Timeline | Assets.Assets> {
   // A sound file has its file where a sound has its source.
   return "source" in sound
@@ -737,12 +768,23 @@ const playSound = Effect.fnUntraced(function* <P extends string>(sound: Sound<P>
   const recorder = yield* Timeline.Timeline
   Timeline.registerSound(recorder, sound)
   const length = lengthOf(recorder, sound)
+  const trim = trimOf(recorder, sound, length, options.trimStart)
+  // Where each point of it is: its start is where it's heard from.
+  const into = (point: string | undefined) =>
+    point === undefined || point === "start" ? trim : offsetOf(recorder, sound, length, point)
+  const synced = into(options.sync)
+  if (Duration.isLessThan(synced, trim)) {
+    Timeline.invalid(
+      recorder,
+      "sound",
+      `"${sound.name}" plays on "${options.sync}", ${Duration.format(synced)} into it, which its trimStart of ${Duration.format(trim)} cuts`,
+    )
+  }
   const here = yield* Timeline.now
-  const start = Moment.subtract(
-    options.offset === undefined ? here : Moment.add(here, options.offset),
-    offsetOf(recorder, sound, length, options.sync),
-  )
-  const end = Moment.add(start, length)
+  // Where the sound's own start falls, heard or not.
+  const zero = Moment.subtract(options.offset === undefined ? here : Moment.add(here, options.offset), synced)
+  const start = Moment.add(zero, trim)
+  const end = Moment.add(zero, length)
   const gain = options.gain ?? 1
   if (!Timeline.isGain(gain)) {
     Timeline.invalid(recorder, "gain", `"${sound.name}" plays at a gain of ${gain}: a gain is a number from 0 up`)
@@ -752,7 +794,7 @@ const playSound = Effect.fnUntraced(function* <P extends string>(sound: Sound<P>
     role: sound.role,
     start,
     end,
-    from: Duration.zero,
+    from: trim,
     gain: Timeline.isGain(gain) ? gain : 0,
     loop: false,
     filters: Timeline.filtersOf(recorder, `"${sound.name}"`, options.filters),
@@ -761,7 +803,7 @@ const playSound = Effect.fnUntraced(function* <P extends string>(sound: Sound<P>
   const playing: Playing<P> = {
     start,
     end,
-    at: (point) => Moment.add(start, offsetOf(recorder, sound, length, point)),
+    at: (point) => Moment.add(zero, into(point)),
     stop: Effect.map(Timeline.now, (stopped) => {
       if (record.end === undefined || Moment.isLessThan(stopped, record.end)) record.end = Moment.max(start, stopped)
     }),
@@ -797,14 +839,14 @@ export interface LoopOptions {
  *
  * @category playing
  */
-export function loop(
-  sound: Sound,
+export function loop<S extends Sound | Assets.SoundFile>(
+  sound: S,
   options?: LoopOptions,
-): Effect.Effect<Looping, never, Timeline.Timeline | Scope.Scope>
-export function loop(
-  sound: Assets.SoundFile,
-  options?: LoopOptions,
-): Effect.Effect<Looping, never, Timeline.Timeline | Scope.Scope | Assets.Assets>
+): Effect.Effect<
+  Looping,
+  never,
+  Timeline.Timeline | Scope.Scope | (S extends Assets.SoundFile<never> ? Assets.Assets : never)
+>
 export function loop(
   sound: Sound | Assets.SoundFile,
   options: LoopOptions = {},

@@ -1,6 +1,6 @@
 import { BunServices } from "@effect/platform-bun"
 import { describe, expect, expectTypeOf, it } from "@effect/vitest"
-import { Duration, Effect, FileSystem, Path } from "effect"
+import { Duration, Effect, FileSystem, Path, type Scope } from "effect"
 import { assets } from "../examples/hello-video/settings.ts"
 import { Assets, Composition, Film, Moment, Sound, Video } from "corte"
 import { stereoPcm16 } from "./fixtures/wav.ts"
@@ -94,6 +94,47 @@ describe("Sound files", () => {
     }).pipe(Effect.provide(BunServices.layer)),
   )
 
+  it.effect("play from partway in, their points where they are in them", () =>
+    Effect.gen(function* () {
+      const { file } = yield* writeWav
+      const Hit = Assets.sound("hit", file, { points: { crack: "0.3 seconds" } })
+      let at: { start: number; crack: number; end: number } | undefined
+      const prepared = yield* prepare([Hit], () =>
+        Film.shot(
+          Black,
+          Effect.gen(function* () {
+            yield* Effect.sleep("0.4 seconds")
+            const playing = yield* Sound.play(Hit, { trimStart: "0.2 seconds" })
+            at = {
+              start: Moment.toSeconds(playing.start),
+              crack: Moment.toSeconds(playing.at("crack")),
+              end: Moment.toSeconds(playing.end),
+            }
+            yield* Effect.sleep("1 second")
+          }),
+        ),
+      )
+      expect(at).toEqual({ start: 0.4, crack: 0.5, end: 0.7 })
+      const clip = (yield* prepared.audio)?.clips[0]
+      if (clip?.source.kind !== "wav") return yield* Effect.die("not a WAV")
+      expect(clip.startFrame).toBe(4)
+      // What's heard is what's left of it: 0.3 seconds, two channels of 16 bits after the header.
+      expect(clip.source.bytes.byteLength - 44).toBe(Math.round(0.3 * 44_100) * 4)
+      const trimmed = (trimStart: Duration.Input, sync?: "crack") =>
+        Effect.flip(
+          prepare([Hit], () =>
+            Film.shot(Black, Effect.andThen(Sound.play(Hit, { trimStart, sync }), Effect.sleep("1 second"))),
+          ),
+        )
+      expect((yield* trimmed("1 second")).message).toBe(
+        `"hit" is played with a trimStart of 1 second: a trim is from none up to less than its length, 500ms`,
+      )
+      expect((yield* trimmed("0.4 seconds", "crack")).message).toBe(
+        `"hit" plays on "crack", 300ms into it, which its trimStart of 400ms cuts`,
+      )
+    }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
+  )
+
   it.effect("loop until their shot ends", () =>
     Effect.gen(function* () {
       const { file } = yield* writeWav
@@ -114,12 +155,17 @@ describe("Sound files", () => {
       const Hit = Assets.sound("hit", file)
       const play = (sound: Assets.SoundFile) => () =>
         Film.shot(Black, Effect.andThen(Sound.play(sound), Effect.sleep("1 second")))
+      const twice = (sound: Assets.SoundFile) => () =>
+        Film.shot(Black, Effect.all([Sound.play(Hit), Sound.play(sound), Effect.sleep("1 second")]))
       const missing = yield* Effect.flip(prepare([], play(Hit)))
       expect(missing.message).toBe(`The sound file "hit" isn't in the film's assets: declare it in assets.sounds`)
+      // Played again, it's still the file to declare, not two sounds of one name.
+      expect((yield* Effect.flip(prepare([], twice(Hit)))).message).toBe(missing.message)
       const other = yield* Effect.flip(prepare([Hit], play(Assets.sound("hit", file))))
       expect(other.message).toBe(
         `"hit" names another sound file in assets.sounds: make each file once, as a value, and declare that one`,
       )
+      expect((yield* Effect.flip(prepare([Hit], twice(Assets.sound("hit", file))))).message).toBe(other.message)
     }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
   )
 
@@ -131,13 +177,18 @@ describe("Sound files", () => {
         Effect.flip(Assets.load({ ...assets, sounds }, { fps: 10, width: 40 }))
       const missing = yield* load([Assets.sound("gone", path.join(directory, "gone.wav"))])
       expect(missing.reason).toMatchObject({ _tag: "AssetUnreadableError", kind: "sound", asset: "gone" })
-      const text = yield* load([Assets.sound("notes", path.join(directory, "notes.txt"))])
-      expect(text.reason._tag).toBe("SoundUnreadableError")
-      expect(text.message).toContain(`Cannot decode the sound "notes"`)
+      const notes = path.join(directory, "notes.txt")
+      const text = yield* load([Assets.sound("notes", notes)])
+      expect(text.reason._tag).toBe("NoSoundError")
+      expect(text.message).toBe(`The sound "notes" has no sound FFmpeg can read in it: ${notes}`)
       const folder = yield* load([Assets.sound("folder", directory)])
       expect(folder.message).toBe(`The sound "folder" is not a regular file: ${directory}`)
       const twice = yield* load([Assets.sound("hit", file), Assets.sound("hit", file)])
       expect(twice.message).toBe(`Two sounds are both named "hit"`)
+      // One file declared twice is one file.
+      const Hit = Assets.sound("hit", file)
+      const loaded = yield* Assets.load({ ...assets, sounds: [Hit, Hit] }, { fps: 10, width: 40 })
+      expect([...loaded.sounds.keys()]).toEqual(["hit"])
     }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
   )
 
@@ -149,6 +200,19 @@ describe("Sound files", () => {
     // @ts-expect-error the track has no point "peek"
     const peek = Sound.play(Track, { sync: "peek" })
     expect(Effect.isEffect(peek)).toBe(true)
+    expectTypeOf(Sound.play(Sound.impact)).toEqualTypeOf<Effect.Effect<Sound.Playing<never>, never, Film.Timeline>>()
+    // Either kind plays, and a file in it needs the film's assets.
+    const either = (sound: Sound.Sound | Assets.SoundFile) => Sound.play(sound)
+    expectTypeOf(either).returns.toEqualTypeOf<
+      Effect.Effect<Sound.Playing<never>, never, Film.Timeline | Assets.Assets>
+    >()
+    expectTypeOf(Sound.loop(Track)).toEqualTypeOf<
+      Effect.Effect<Sound.Looping, never, Film.Timeline | Scope.Scope | Assets.Assets>
+    >()
+    expect(() =>
+      // @ts-expect-error only a video or a sound is a path that isn't a file
+      Assets.NotAFileError.make({ kind: "font", asset: "x", path: "/x" }),
+    ).toThrow()
     // @ts-expect-error start and end are every sound's own points
     Assets.sound("bad", "bad.wav", { points: { start: "0 seconds" } })
     const any: ReadonlyArray<Assets.SoundFile> = [Track, Assets.sound("hit", "hit.wav")]
