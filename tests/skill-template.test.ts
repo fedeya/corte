@@ -5,11 +5,11 @@ import { ConfigProvider, Effect, FileSystem, Layer, Path, Predicate } from "effe
 import { Composition, Pixels, Speech } from "corte"
 import { stereoPcm16 } from "./fixtures/wav.ts"
 import { inter } from "../examples/hello-video/settings.ts"
-import { beatAt, beats, shots, startOf, total } from "../skills/corte/templates/film/timeline.ts"
+import { beats, fps, shots, startOf, total } from "../skills/corte/templates/film/timeline.ts"
 import { mono, resvgOver } from "./support.ts"
 
 // The skill's film template is what agents copy to start a film, so it has to run on the API as it
-// is: every shot drawn, every cue found, every cut on a bar line.
+// is: every shot drawn, every cut on a bar line, every hit where its script plays it.
 
 // Says every line as a tone, a twentieth of a second a character, between half seconds of silence.
 const tones = Layer.succeed(
@@ -58,21 +58,26 @@ const withCache = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
   })
 
 it.effect(
-  "draws every shot of the skill's film template, with its cues, on the beat",
+  "draws every shot of the skill's film template on the beat, with its hits and lines",
   () =>
     withCache(
       Effect.gen(function* () {
         const prepared = yield* Composition.prepare(yield* copied)
-        expect(prepared.video.durationInFrames).toBe(total)
+        // Every script fits its bars, so each shot starts on its bar line, through the tempo change.
+        expect(prepared.video.durationInFrames).toBe(Math.round(total * fps))
         expect(prepared.scenes.map(({ name, startFrame }) => ({ name, startFrame }))).toEqual(
-          shots.map(({ name }) => ({ name, startFrame: startOf(name) })),
+          shots.map(({ name }) => ({ name, startFrame: Math.round(startOf(name) * fps) })),
         )
-        // Every shot starts on a downbeat, through the tempo change.
-        for (const { startFrame } of prepared.scenes) expect(beatAt(startFrame).downbeat).toBe(true)
         expect(beats().length).toBe(shots.reduce((sum, shot) => sum + shot.bars * 4, 0))
 
-        const cues = yield* prepared.cues
-        expect(Object.keys(cues).sort()).toEqual(["change", "hook", "pause", "payoff", "punch", "setup"])
+        // The score from the start, and a hit two frames after the title punches in and the payoff starts.
+        const captions = yield* prepared.captions
+        const payoff = captions.find(({ text }) => text === "And the payoff.")
+        const clips = (yield* prepared.audio)?.clips ?? []
+        const placed = (name: string) =>
+          clips.flatMap(({ source, startFrame }) => (source.kind === "wav" && source.name === name ? [startFrame] : []))
+        expect(placed("film/score")).toEqual([0])
+        expect(placed("corte/impact")).toEqual([2, (payoff?.startFrame ?? 0) + 2])
 
         const { look } = resvgOver(prepared.assets)
         const frames = prepared.scenes.flatMap(({ startFrame, durationInFrames }) => [
@@ -85,7 +90,6 @@ it.effect(
           yield* look(scene)
         }
         // Every line is captioned, with its speaker: the words on screen are keywords, not the lines.
-        const captions = yield* prepared.captions
         expect(captions.map(({ text }) => text)).toEqual([
           "This is the hook.",
           "This shot says one thing,",

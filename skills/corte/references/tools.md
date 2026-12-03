@@ -23,7 +23,7 @@ with its source, author and license.
 Shapes, type, gradients, masks, layers with dither and grain, pixel sources, WGSL shaders
 (`Pixels.shader`), 3D meshes made in code (`Space.box`, `lathe`, `extrude`, `combine`, `text`),
 synthesized sound effects
-(`Sound.*`, `Sound.custom`), a synthesized score and local voices need no files and no licenses,
+(`Sound.*`, `Sound.synth`), a synthesized score and local voices need no files and no licenses,
 and render the same everywhere. A picture made from shapes also animates: its parts move,
 draw on and recolor. Reach for files when the film needs something corte can't draw well: a
 photograph, a real place, a character with a skeleton, a real sound.
@@ -34,8 +34,9 @@ Two limits shape every file you bring in:
   material's base color and its first base-color texture when it is embedded PNG or JPEG. Draco
   or meshopt compression, KTX2 or WebP textures and morph targets don't come through. Deliver
   one GLB with one texture atlas.
-- **Sound** clips have their length read from WAV or FLAC headers. Convert voices and effects to
-  WAV (`ffmpeg -i in.mp3 -ar 48000 out.wav`) so captions and cues know how long they last.
+- **Sound** files are anything FFmpeg reads, decoded when the film loads, at their own rate,
+  mono or stereo: declare each with `Assets.sound(name, file, { role, points })` in
+  `assets.sounds`. Trim a file's silence first (below), so it lasts as long as it sounds.
 
 ## 3D: Blender and model libraries
 
@@ -188,7 +189,7 @@ generator ignores the take.
   Use it only for footage the user owns, public-domain footage, or footage with a license that
   allows it (check `license` in `--write-info-json`).
 - In corte a clip is `assets.videos` and `h.video` with a `time` in seconds; its sound is a
-  separate audio clip on the same file.
+  sound file on the same file, `Assets.sound`, played from where the clip starts.
 
 ## Sound effects and music
 
@@ -224,22 +225,24 @@ rest (the music's license doesn't change).
 
 ## Voices and word timings
 
-- corte's local voices (`Speech.say`: Supertonic, Kokoro, Kitten) come first: free, offline,
-  cached, and their lines are cues.
-- Cloud voices (ElevenLabs, OpenAI's speech models) go behind `Speech.Synthesizer` as a layer of
-  your own, or as WAV files you generate and place as `voice` clips. Their terms require saying
-  the voice is AI and, for commercial use, a paid plan. Piper is local but GPL, with per-voice
-  rights.
+- corte's local voices (`Speech.model`: Supertonic, Kokoro, Kitten) come first: free, offline,
+  cached, and each line lasts as long as its take.
+- Cloud voices (ElevenLabs, OpenAI's speech models) cast a voice as a model does, with an engine
+  of your own: `Narrator.toLayer({ language: "en", speak: (lines) => … })`, an Effect that gives
+  one WAV for each line, in order, calling the service with `HttpClient`. Their lines are still
+  lines: timed, captioned, in the dialogue's mix. Their terms require saying the voice is AI and,
+  for commercial use, a paid plan. Piper is local but GPL, with per-voice rights.
 - **A voice the user recorded**: convert it (`ffmpeg -i take.m4a -ar 16000 -ac 1 -c:a pcm_s16le
   take.wav`), transcribe it with word timestamps, and turn the words the picture must hit into
-  cues on the shot, at `Math.round(seconds * fps)` frames:
+  marks: the moment it started playing plus each word's seconds,
+  `Moment.add(playing.start, Duration.seconds(word.start))`:
   - `whisper-cli -m ggml-large-v3-turbo.bin -f take.wav -ml 1 -sow -oj` (whisper.cpp,
     `brew install whisper-cpp`; one word per segment, in JSON);
   - `mlx_whisper take.wav --model mlx-community/whisper-large-v3-turbo --word-timestamps True -f json`
     on Apple silicon;
   - `uvx whisperx take.wav --compute_type int8 --output_format json` for the tightest alignment.
-  Put the recording itself in the film at its full quality (`{ kind: "file" }`, WAV), not the
-  16 kHz copy.
+  Put the recording itself in the film at its full quality (`Assets.sound`, `role: "dialogue"`),
+  not the 16 kHz copy.
 
 ## Fonts
 
