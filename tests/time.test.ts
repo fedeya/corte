@@ -1,7 +1,7 @@
 import { BunServices } from "@effect/platform-bun"
 import { expect, it } from "@effect/vitest"
 import { expectTypeOf } from "vitest"
-import { Effect, Schema } from "effect"
+import { Duration, Effect, Schema } from "effect"
 import { assets } from "../examples/hello-video/settings.ts"
 import { Assets, Captions, Composition, Film, Moment, Replay, type Scene, Video, VideoUI } from "corte"
 
@@ -116,6 +116,63 @@ it.effect("opens and closes a window on the film's moments, on the frames they f
     expect(yield* at(13)).toEqual(["line 0/4", "film 13", "two 0/2", "first 0/4 film 13"])
     expect(yield* at(16)).toEqual(["line 3/4", "film 16", "first 0/4 film 13"])
     expect(yield* at(17)).toEqual(["first 0/4 film 13"])
+
+    // Two that open alike, one lasting two frames and one closing at frame 2, are two windows.
+    const Twins = Video.view({
+      name: "Twins",
+      view: (h) =>
+        h.group(
+          Video.during(h, { from: 1, durationInFrames: 2 }, (now) => Line(h, `lasts ${now.frame}`)),
+          Video.during(h, { from: 1, until: 2 }, (now) => Line(h, `closes ${now.frame}`)),
+        ),
+    })
+    const twins = (frame: number) =>
+      Effect.map(
+        VideoUI.prerender(
+          Video.view({
+            name: "TwinsAt",
+            view: (h) =>
+              Video.at(h, { now: Video.makeNow({ frame, durationInFrames: 10, fps: 10 }) }, () => Twins(h, {})),
+          }),
+          {},
+          viewport,
+        ),
+        ({ scene }) => texts(scene.root),
+      )
+    expect(yield* twins(1)).toEqual(["lasts 0", "closes 0"])
+    expect(yield* twins(2)).toEqual(["lasts 1"])
+
+    // A clock set off the film's grid: frame 2 at 1.25 s, in the film's frame 12. A window opening at
+    // 1.3 s, in frame 13, isn't open yet, and is half a frame in at 1.35 s.
+    const offGrid = (frame: number, seconds: number) =>
+      Effect.map(
+        VideoUI.prerender(
+          Video.view({
+            name: "OffGrid",
+            view: (h) =>
+              Video.at(
+                h,
+                {
+                  now: Video.makeNow({
+                    frame,
+                    durationInFrames: 30,
+                    fps: 10,
+                    at: Moment.makeUnsafe(Duration.seconds(seconds)),
+                  }),
+                },
+                () =>
+                  Video.during(h, { from: Moment.makeUnsafe(Duration.seconds(1.3)), durationInFrames: 2 }, (now) =>
+                    Line(h, `open ${now.frame}`),
+                  ),
+              ),
+          }),
+          {},
+          viewport,
+        ),
+        ({ scene }) => texts(scene.root),
+      )
+    expect(yield* offGrid(2, 1.25)).toEqual([])
+    expect(yield* offGrid(3, 1.35)).toEqual(["open 0.5"])
 
     const moment = Moment.zero
     const maybe: number | undefined = undefined
