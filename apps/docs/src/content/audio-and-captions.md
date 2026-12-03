@@ -68,7 +68,7 @@ class Director extends Speech.Voice<Director>()("film/Director", { speaker: "DIR
 class Narrator extends Speech.Voice<Narrator>()("film/Narrator") {}
 
 const timeline = Film.shot(
-  Set,
+  Stage,
   Effect.gen(function* () {
     yield* Director.say("¡Corten! ¿Qué es este quilombo?", { caption: "Cut! What is this mess?" })
     yield* Effect.sleep("0.3 seconds")
@@ -183,7 +183,7 @@ A line misheard over a buried mix needs the music down or the voice up; a line m
 
 ## Clips by hand
 
-A composition made with `Composition.make` has no timeline: its audio is a list of clips that FFmpeg mixes into the movie's sound track. A clip is a file or generated WAV bytes, placed at a frame, trimmed, and turned up or down.
+A composition made with `Composition.make` or `VideoUI.composition` has no timeline: its audio is a list of clips that FFmpeg mixes into the movie's sound track. A clip is a file or generated WAV bytes, placed at a frame, trimmed, and turned up or down.
 
 ```ts
 audio: {

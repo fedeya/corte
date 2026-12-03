@@ -218,10 +218,10 @@ export const during = <Msg, R = never>(
  * that moment, not from the one drawing them.
  *
  * - Another stretch of the same film: where it starts, in this stretch's frames, and how long it
- *   lasts. It's drawn at `frame`, or at the same instant without one: the four seconds that ended a
- *   second ago, from their start, are
- *   `Video.at(h, { from: -150, durationInFrames: 120, frame: 0 }, (now) => Recap(h, now))`.
- *   A `frame` between two, such as `now.frame / 2`, stretches its time.
+ *   lasts. It's drawn at `frame`, or at the same instant without one: at 30 fps, a replay of the
+ *   shot's first two seconds that starts on its frame 120 is
+ *   `Video.at(h, { from: 0, durationInFrames: 60, frame: now.frame - 120 }, (replay) => Recap(h, replay))`.
+ *   A `frame` between two, such as `(now.frame - 120) / 2`, stretches its time.
  * - Something with a timeline of its own, such as a film inside the film, or another shot found with
  *   `Cut.find`: its whole `now`, made with `Video.makeNow`.
  *
