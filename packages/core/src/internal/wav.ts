@@ -52,6 +52,8 @@ export const read = (
     const id = ascii(at)
     const size = view.getUint32(at + 4, true)
     if (id === "fmt ") {
+      // A format chunk is 16 bytes at least; one cut short isn't a WAV.
+      if (size < 16 || at + 24 > bytes.length) return undefined
       format = {
         tag: view.getUint16(at + 8, true),
         count: view.getUint16(at + 10, true),
@@ -64,7 +66,7 @@ export const read = (
       // 0xFFFE is WAVE_FORMAT_EXTENSIBLE, which FFmpeg writes for float; the bits tell which.
       const float = (tag === 3 || tag === 0xff_fe) && bits === 32
       const pcm = (tag === 1 || tag === 0xff_fe) && bits === 16
-      if ((!float && !pcm) || count < 1) return undefined
+      if ((!float && !pcm) || count < 1 || sampleRate < 1) return undefined
       const width = bits / 8
       // Streamed WAVs leave the size at its maximum; the bytes on hand are the length.
       const length = Math.floor(Math.min(size, bytes.length - at - 8) / (width * count))

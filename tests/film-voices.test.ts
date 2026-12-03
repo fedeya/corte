@@ -174,6 +174,24 @@ describe("Speech.Voice", () => {
     }),
   )
 
+  it.effect("fails on a take that isn't a WAV, one whose format is cut short included", () =>
+    Effect.gen(function* () {
+      // RIFF, WAVE and a format chunk's name, but none of its 16 bytes.
+      const cut = new Uint8Array(20)
+      cut.set(new TextEncoder().encode("RIFF"), 0)
+      cut.set(new TextEncoder().encode("WAVEfmt "), 8)
+      const error = yield* Effect.flip(
+        Film.layout(Film.shot(Black, Narrator.say("Hello."))).pipe(
+          Effect.provide(Narrator.toLayer({ speak: (lines) => Effect.succeed(lines.map(() => cut)) })),
+        ),
+      )
+      expect(error.reason._tag).toBe("UnsaidError")
+      expect(error.message).toBe(
+        '"film/Narrator" couldn\'t say "Hello.": its voice\'s take isn\'t a WAV of 16-bit PCM or 32-bit float samples',
+      )
+    }),
+  )
+
   it.effect("fails on two voices with one key, which the film can't tell apart", () =>
     Effect.gen(function* () {
       class Copy extends Speech.Voice<Copy>()("film/Narrator", { speaker: "COPY" }) {}
@@ -320,6 +338,35 @@ describe("A film's voices in the mix", () => {
         expect(yield* prepared.captions).toEqual([{ text: "Hi, cow.", speaker: "FOX", startFrame: 8, endFrame: 23 }])
         expect(yield* prepared.problems).toEqual([])
       }).pipe(Effect.provide(BunServices.layer)),
+  )
+
+  it.effect("plays a take at a rate whose samples fall between flicks, from the sample it starts on", () =>
+    Effect.gen(function* () {
+      // At 22,000 Hz a sample is 32,072.7… flicks.
+      const tone = stereoPcm16(22_000, 2200)
+      for (let i = 0; i < 2200; i++) tone.write(i, 8000, 8000)
+      const film = Film.composition({
+        video,
+        assets,
+        timeline: () =>
+          Film.shot(
+            Black,
+            Effect.gen(function* () {
+              yield* Effect.sleep("0.10001 seconds")
+              yield* Narrator.say("Hi.")
+            }),
+          ),
+      }).pipe(Composition.provide(Narrator.toLayer({ speak: (lines) => Effect.succeed(lines.map(() => tone.bytes)) })))
+      const prepared = yield* Composition.prepare(film, undefined)
+      const audio = yield* prepared.audio
+      const source = audio?.clips[0]?.source
+      if (source?.kind !== "wav") return yield* Effect.die("not a WAV")
+      // Sample 2,201 is the first after 0.10001 s, one into frame 1, which starts on sample 2,200.
+      expect(audio?.clips[0]?.startFrame).toBe(1)
+      const view = new DataView(source.bytes.buffer, source.bytes.byteOffset)
+      expect(view.getUint32(24, true)).toBe(22_000)
+      expect([view.getInt16(44, true), view.getInt16(46, true)]).toEqual([0, 8000])
+    }).pipe(Effect.provide(BunServices.layer)),
   )
 
   it.effect("casts a voice with a model, saying each take once and keeping it in corte's cache", () =>

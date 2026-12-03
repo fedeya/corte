@@ -149,7 +149,9 @@ const say = (
   const first = Math.max(0, Math.ceil(line.start.flicks / perSample))
   const last = Math.min(Math.ceil(Moment.min(line.end, filmEnd).flicks / perSample), first + (channels[0]?.length ?? 0))
   if (last <= first) return undefined
-  const startFrame = Moment.toFrame(Moment.fromFlicksUnsafe(first * perSample), fps)
+  // Counted in samples, not flicks: a sample at a rate that doesn't divide a second's flicks, such
+  // as 22,000 Hz, starts between two of them.
+  const startFrame = Math.floor((first * fps) / rate)
   const lead = Math.max(0, first - Math.round((startFrame * rate) / fps))
   const samples = new Float32Array(lead + last - first)
   let loudest = 0
