@@ -386,12 +386,19 @@ export type PrepareError =
  * assets, runs its `prepare` and checks every frame it renders: in range, the declared size, and a
  * valid scene. Burned-in captions draw on top. It needs a `Scope`: what the composition was
  * provided lasts as long as it. Props from JSON go through `Composition.decodeInput` first.
+ *
+ * The props are checked against the composition's Schema even when they type-check: a
+ * `Composition<E, R, unknown>`, such as an entry in a list of films, takes any props, and a wrong
+ * one fails here with a `SchemaError` instead of reaching `prepare`.
  */
 export const prepare = <E, R, Props>(
   composition: Composition<E, R, Props>,
   props?: Props,
 ): Effect.Effect<Prepared<E>, E | PrepareError, R | PrepareRequirements> =>
-  (props === undefined ? decodeInput(composition, undefined) : Effect.succeed(props)).pipe(
+  (props === undefined
+    ? decodeInput(composition, undefined)
+    : Schema.decodeEffect(Schema.toType(composition.props))(props)
+  ).pipe(
     Effect.flatMap((props) => composition[PrepareId](props)),
     Effect.withSpan("Composition.prepare"),
   )

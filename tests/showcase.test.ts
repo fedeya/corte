@@ -3,7 +3,7 @@ import { expect, it } from "@effect/vitest"
 import { Effect } from "effect"
 import showcase, { files } from "../examples/showcase/Showcase.ts"
 import { Composition, type Scene } from "corte"
-import { resvg } from "./support.ts"
+import { resvg, withGpu } from "./support.ts"
 
 const labels = (node: Scene.Node): ReadonlyArray<string> => {
   switch (node.kind) {
@@ -57,4 +57,21 @@ it.effect("rasterizes the bundled image and reports undeclared image IDs", () =>
     const error = yield* Effect.flip(missing.look(scene))
     expect(error.message).toBe('Image "wave" is not declared in the composition assets')
   }).pipe(Effect.provide(BunServices.layer)),
+)
+
+it.effect("checks props a film gets from a program, even once its type no longer knows them", () =>
+  Effect.gen(function* () {
+    // In a list of films, each one's props widen to `unknown`, so any props type-check.
+    const films: ReadonlyArray<Composition.Entry> = [showcase]
+    const [film] = films
+    if (film === undefined) return yield* Effect.die("no film")
+    const number = yield* Effect.flip(Composition.prepare(film, 123))
+    expect(number).toMatchObject({ _tag: "SchemaError" })
+    const shape = yield* Effect.flip(Composition.prepare(film, { title: "", titleEdits: [] }))
+    expect(shape).toMatchObject({ _tag: "SchemaError" })
+    const { sceneAt } = yield* Composition.prepare(film, { title: "Typed", titleEdits: [] })
+    const scene = yield* sceneAt(Composition.FrameIndex.make(0))
+    expect(labels(scene.root)[1]).toBe("Typed")
+    // An entry may draw on the GPU, as the command provides it; this one never opens it.
+  }).pipe(Effect.scoped, Effect.provide(withGpu)),
 )
