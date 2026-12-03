@@ -68,24 +68,19 @@ it.live("preserves the previous output and removes staging on frame failure", ()
   }).pipe(Effect.provide(BunServices.layer)),
 )
 
-it.live("cancels FFmpeg and discards staged audio and video on interruption", () =>
+it.live("cancels FFmpeg and discards the movie it staged on interruption", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem
     const path = yield* Path.Path
     const directory = yield* fs.makeTempDirectoryScoped()
+    const soundtrack = path.join(yield* fs.makeTempDirectoryScoped(), "soundtrack.wav")
+    yield* fs.writeFile(soundtrack, stereoPcm16(48_000, 48_000).bytes)
     const output = path.join(directory, "video.mp4")
     yield* fs.writeFileString(output, "previous output")
     const started = yield* Deferred.make<void>()
     const stalled = Stream.fromEffect(Deferred.succeed(started, undefined).pipe(Effect.andThen(Effect.never)))
     const frames = Stream.concat(Stream.make(rgba), stalled)
-    const encoding = yield* Effect.forkScoped(
-      Movie.write({
-        video,
-        output,
-        frames,
-        audio: { clips: [{ source: { kind: "wav", bytes: stereoPcm16(48_000, 48_000).bytes } }] },
-      }),
-    )
+    const encoding = yield* Effect.forkScoped(Movie.write({ video, output, frames, soundtrack }))
     yield* Deferred.await(started)
 
     yield* Fiber.interrupt(encoding)

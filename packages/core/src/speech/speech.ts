@@ -5,6 +5,7 @@ import * as Layer from "effect/Layer"
 import * as Option from "effect/Option"
 import * as Path from "effect/Path"
 import * as Schema from "effect/Schema"
+import { pcm16 } from "../internal/wav.ts"
 import * as Cache from "./cache.ts"
 import * as Kitten from "./kitten.ts"
 import * as Kokoro from "./kokoro.ts"
@@ -270,6 +271,33 @@ export const transcriber: Layer.Layer<Transcriber, never, FileSystem.FileSystem 
     })
   }),
 )
+
+/**
+ * A take made in TypeScript, as a voice's `speak` returns one: a 16-bit WAV of one channel, or a left
+ * and a right, from samples from -1 to 1, clipped past them. 48 kHz unless `sampleRate` says; a
+ * shorter channel is padded with silence.
+ *
+ * ```ts
+ * import { Speech } from "corte"
+ * import { Effect } from "effect"
+ *
+ * // A voice that hums a second of A for whatever it's given to say.
+ * class Hum extends Speech.Voice<Hum>()("film/Hum") {}
+ *
+ * const a = Float32Array.from({ length: 48_000 }, (_, sample) => 0.2 * Math.sin((2 * Math.PI * 440 * sample) / 48_000))
+ *
+ * export const cast = Hum.toLayer({ speak: (lines) => Effect.succeed(lines.map(() => Speech.wav({ channels: [a] }))) })
+ * ```
+ *
+ * @category lines
+ */
+export const wav = ({
+  channels,
+  sampleRate = 48_000,
+}: {
+  readonly channels: readonly [Float32Array] | readonly [Float32Array, Float32Array]
+  readonly sampleRate?: number | undefined
+}): Uint8Array => pcm16(channels, sampleRate)
 
 /**
  * A take without the silence around the voice, so a line starts when it's said and its

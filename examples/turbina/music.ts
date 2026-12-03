@@ -1,4 +1,4 @@
-import { Animation, Audio, Sound } from "corte"
+import { Animation, Sound, Speech } from "corte"
 import { avanceFrom, beatIn, fps, sections, shots, total } from "./score.ts"
 
 // Turbina's soundtrack, synthesized in TypeScript from the same score the picture keeps: wind and
@@ -1007,5 +1007,5 @@ export const voiceWav = (seconds: number, make: () => Voice, gain = 1): Uint8Arr
   const bus = new Bus(Math.round(seconds * rate))
   play(bus, 0, seconds, make, gain)
   const scale = level([bus], 0.85)
-  return Audio.wav({ channels: [bus.left.map((sample) => Math.tanh(sample * 1.1) * scale)], sampleRate: rate })
+  return Speech.wav({ channels: [bus.left.map((sample) => Math.tanh(sample * 1.1) * scale)], sampleRate: rate })
 }

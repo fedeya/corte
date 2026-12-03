@@ -4,6 +4,7 @@ import { ConfigProvider, Duration, Effect, FileSystem, Layer } from "effect"
 import { stereoPcm16 } from "./fixtures/wav.ts"
 import { assets } from "../examples/hello-video/settings.ts"
 import { Composition, Film, Mix, Moment, Speech, Video } from "corte"
+import { clipsOf } from "./fixtures/mix.ts"
 
 // A film's voices: roles cast by Layers, lines said in film time, their takes asked for between
 // runs of the layout, and heard in the mix with their captions.
@@ -297,46 +298,33 @@ describe("A film's voices in the mix", () => {
         const prepared = yield* Composition.prepare(film, undefined)
         // 0.25 + 0.6 + 1.1 + 0.5 seconds.
         expect(prepared.video.durationInFrames).toBe(25)
-        const audio = yield* prepared.audio
-        const clips = audio?.clips ?? []
+        const clips = clipsOf(prepared)
+        expect(clips.map(({ startFrame, role, name }) => ({ startFrame, role, name }))).toEqual([
+          { startFrame: 2, role: "dialogue", name: "film/Narrator" },
+          { startFrame: 8, role: "dialogue", name: "film/Fox" },
+        ])
+        // What each line says and in what language, who says it and its caption, for listen and captions.
         expect(
-          clips.map(({ startFrame, role, caption, speaker, script, source }) => ({
-            startFrame,
-            role,
-            caption,
+          prepared.layout?.timing.lines.map(({ text, language, speaker, caption }) => ({
+            text,
+            language,
             speaker,
-            script,
-            name: source.kind === "wav" ? source.name : undefined,
+            caption,
           })),
         ).toEqual([
-          {
-            startFrame: 2,
-            role: "voice",
-            caption: undefined,
-            speaker: undefined,
-            script: { text: "Hello.", language: "en" },
-            name: "film/Narrator",
-          },
-          {
-            startFrame: 8,
-            role: "voice",
-            caption: "Hi, cow.",
-            speaker: "FOX",
-            script: { text: "Hola, vaca.", language: "es" },
-            name: "film/Fox",
-          },
+          { text: "Hello.", language: "en", speaker: undefined, caption: undefined },
+          { text: "Hola, vaca.", language: "es", speaker: "FOX", caption: "Hi, cow." },
         ])
         // The narrator starts half a frame into its frame, 1,200 samples of silence at 24 kHz; the fox
         // starts half a frame in too, at half the gain from the fade.
-        const first = clips[0]?.source
-        const second = clips[1]?.source
-        if (first?.kind !== "wav" || second?.kind !== "wav") return yield* Effect.die("not WAVs")
+        const [first, second] = clips
+        if (first === undefined || second === undefined) return yield* Effect.die("no clips")
         const level = (bytes: Uint8Array, sample: number) =>
           new DataView(bytes.buffer, bytes.byteOffset).getInt16(44 + sample * 2, true)
-        expect([level(first.bytes, 1199), level(first.bytes, 1200)]).toEqual([0, 8000])
-        expect(level(second.bytes, 1200 + 10)).toBe(4000)
-        expect(yield* prepared.captions).toEqual([{ text: "Hi, cow.", speaker: "FOX", startFrame: 8, endFrame: 23 }])
-        expect(yield* prepared.problems).toEqual([])
+        expect([level(first.wav, 1199), level(first.wav, 1200)]).toEqual([0, 8000])
+        expect(level(second.wav, 1200 + 10)).toBe(4000)
+        expect(prepared.captions).toEqual([{ text: "Hi, cow.", speaker: "FOX", startFrame: 8, endFrame: 23 }])
+        expect(prepared.warnings).toEqual([])
       }).pipe(Effect.provide(BunServices.layer)),
   )
 
@@ -358,12 +346,11 @@ describe("A film's voices in the mix", () => {
           ),
       }).pipe(Composition.provide(Narrator.toLayer({ speak: (lines) => Effect.succeed(lines.map(() => tone.bytes)) })))
       const prepared = yield* Composition.prepare(film, undefined)
-      const audio = yield* prepared.audio
-      const source = audio?.clips[0]?.source
-      if (source?.kind !== "wav") return yield* Effect.die("not a WAV")
+      const clip = clipsOf(prepared)[0]
+      if (clip === undefined) return yield* Effect.die("no clip")
       // Sample 2,201 is the first after 0.10001 s, one into frame 1, which starts on sample 2,200.
-      expect(audio?.clips[0]?.startFrame).toBe(1)
-      const view = new DataView(source.bytes.buffer, source.bytes.byteOffset)
+      expect(clip.startFrame).toBe(1)
+      const view = new DataView(clip.wav.buffer, clip.wav.byteOffset)
       expect(view.getUint32(24, true)).toBe(22_000)
       expect([view.getInt16(44, true), view.getInt16(46, true)]).toEqual([0, 8000])
     }).pipe(Effect.provide(BunServices.layer)),

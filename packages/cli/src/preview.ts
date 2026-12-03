@@ -103,14 +103,14 @@ export const serve = Effect.fn("CLI.preview.serve")(function* <E, R>({
   const timeline = Effect.gen(function* () {
     if (Exit.isFailure(loaded)) return yield* HttpServerResponse.json({ error: describe(Cause.squash(loaded.cause)) })
     const { prepared } = loaded.value
-    const audio = yield* prepared.audio.pipe(Effect.orElseSucceed(() => undefined))
+    const timing = prepared.layout?.timing
     return yield* HttpServerResponse.json({
       file,
       build,
       backend: rasterizer.backend,
       video: prepared.video,
       scenes: prepared.scenes.map(({ name, startFrame, durationInFrames }) => ({ name, startFrame, durationInFrames })),
-      audio: audio !== undefined && audio.clips.length > 0,
+      audio: timing !== undefined && timing.sounds.length + timing.lines.length > 0,
     })
   })
 
@@ -140,7 +140,7 @@ export const serve = Effect.fn("CLI.preview.serve")(function* <E, R>({
   const audio = soundtrack.pipe(
     Effect.map((bytes) =>
       bytes === undefined
-        ? HttpServerResponse.text("This composition has no audio", { status: 404 })
+        ? HttpServerResponse.text("This composition plays no sound", { status: 404 })
         : HttpServerResponse.uint8Array(bytes, { contentType: "audio/wav", headers: { "cache-control": "no-store" } }),
     ),
     Effect.catch((error) => Effect.succeed(failure(error))),

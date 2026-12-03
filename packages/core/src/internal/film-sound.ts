@@ -1,16 +1,17 @@
 import * as Duration from "effect/Duration"
-import type * as Audio from "../audio.ts"
 import type * as Captions from "../captions.ts"
+import type * as Film from "../film.ts"
 import * as Moment from "../moment.ts"
+import type { Clip } from "../render/soundtrack.ts"
 import type * as Sound from "../sound.ts"
-import { type Fade, Filter, type Placed, type Role, type Spoken, type Timing } from "./timeline.ts"
+import type { Fade, Placed, Role, Spoken } from "./timeline.ts"
 import * as Synth from "./synth.ts"
 import { mono16, pcm16, read } from "./wav.ts"
 
-// What a film's timeline plays, heard through the composition's audio: every placement of a sound
-// rendered on its own, from the sample it starts on, with its gain and its role's fades in it. The
-// mix sums them as clips, ducking the music under the dialogue. Sample-exact: a sample is 14,700
-// flicks at 48 kHz, so a placement starts on its own sample, not on the frame before it.
+// What a film's timeline plays, as the mix takes it: every placement of a sound rendered on its own,
+// from the sample it starts on, with its gain and its role's fades in it. The mix sums them as clips,
+// ducking the music under the dialogue. Sample-exact: a sample is 14,700 flicks at 48 kHz, so a
+// placement starts on its own sample, not on the frame before it.
 
 /** A sound's samples, a channel each, at their rate: a synthesized one's are mono, at 48 kHz. */
 interface Pass {
@@ -48,20 +49,6 @@ const envelope = (fades: ReadonlyArray<Fade>) => {
   }
 }
 
-const bus = (role: Role): Audio.Clip["role"] =>
-  role === "dialogue" ? "voice" : role === "music" || role === "ambience" ? "music" : undefined
-
-/** A film's filter as the mix takes it. */
-const clipFilter = (filter: Filter): Audio.Filter =>
-  Filter.match(filter, {
-    Highpass: ({ frequency }): Audio.Filter => ({ kind: "highpass", frequency }),
-    Lowpass: ({ frequency }): Audio.Filter => ({ kind: "lowpass", frequency }),
-    Drive: ({ amount }): Audio.Filter => ({ kind: "drive", amount }),
-    Echo: ({ delay, decay }): Audio.Filter => ({ kind: "echo", delay: Duration.toSeconds(delay), decay }),
-  })
-
-const filtersOf = (filters: ReadonlyArray<Filter>) => (filters.length === 0 ? {} : { filters: filters.map(clipFilter) })
-
 /**
  * Where a clip starts: on the frame its first sample falls in, counted in samples, not flicks, since
  * a sample at a rate that doesn't divide a second's flicks, such as 22,000 Hz, starts between two of
@@ -82,16 +69,8 @@ const fit = (channels: ReadonlyArray<Float32Array>, loudest: number) => {
   return above
 }
 
-/**
- * The film's sounds and lines as the composition's audio, at `fps` frames a second: `undefined` when
- * nothing plays.
- */
-export const soundtrack = (
-  timing: Timing,
-  sounds: ReadonlyMap<string, Sound.Sound>,
-  takes: ReadonlyMap<string, Uint8Array>,
-  fps: number,
-): Audio.TimelineInput | undefined => {
+/** The film's sounds and lines as clips for the mix, at `fps` frames a second: none when nothing plays. */
+export const soundtrack = ({ timing, sounds, takes }: Film.Layout, fps: number): ReadonlyArray<Clip> => {
   const passes = new Map<string, Pass>()
   const passFor = (sound: Sound.Sound) => {
     const known = passes.get(sound.name)
@@ -108,7 +87,7 @@ export const soundtrack = (
     roles.set(role, gain)
     return gain
   }
-  const clips: Array<typeof Audio.Clip.Encoded> = []
+  const clips: Array<Clip> = []
   for (const placed of timing.sounds) {
     const clip = place(placed, sounds, passFor, gainOf, timing.end, fps)
     if (clip !== undefined) clips.push(clip)
@@ -117,7 +96,7 @@ export const soundtrack = (
     const clip = say(line, takes, gainOf("dialogue"), timing.end, fps)
     if (clip !== undefined) clips.push(clip)
   }
-  return clips.length === 0 ? undefined : { clips, duckMusic: true }
+  return clips
 }
 
 const place = (
@@ -127,7 +106,7 @@ const place = (
   gainOf: (role: Role) => (flicks: number) => number,
   filmEnd: Moment.Moment,
   fps: number,
-): typeof Audio.Clip.Encoded | undefined => {
+): Clip | undefined => {
   const sound = sounds.get(placed.sound)
   if (sound === undefined || placed.gain === 0) return undefined
   const { rate, channels } = passFor(sound)
@@ -157,21 +136,16 @@ const place = (
   }
   // A WAV holds -1 to 1: a fade above full is taken out of the samples and given as the clip's gain.
   const above = fit(out, loudest)
-  const role = bus(placed.role)
   return {
-    source: { kind: "wav", bytes: pcm16(out, rate), ...(placed.sound.length === 0 ? {} : { name: placed.sound }) },
+    wav: pcm16(out, rate),
+    name: placed.sound,
     startFrame,
     gain: placed.gain * above,
-    ...(role === undefined ? {} : { role }),
-    ...filtersOf(placed.filters),
+    role: placed.role,
+    filters: placed.filters,
   }
 }
 
-/**
- * A line as a voice clip: its take from the sample it starts on, at the take's own rate, cut where
- * the line stops or the film ends, with the dialogue's fades in it, its caption, who says it, and
- * what it says, for `corte listen`.
- */
 /**
  * Where a line's take is heard in the mix: its samples from `first` to `last`, at its own rate, in a
  * clip that starts on `startFrame`, `lead` samples before the first.
@@ -193,60 +167,66 @@ const heardOf = (
 }
 
 /**
+ * Each line the mix plays, where it's heard: from the frame its clip starts on, for the frames its
+ * take lasts there, cut where the line stops or the film ends, in the order they start.
+ */
+export const linesHeard = (
+  { timing, takes }: Pick<Film.Layout, "timing" | "takes">,
+  fps: number,
+): ReadonlyArray<{ readonly line: Spoken; readonly startFrame: number; readonly frames: number }> => {
+  const heard: Array<{ readonly line: Spoken; readonly startFrame: number; readonly frames: number }> = []
+  for (const line of timing.lines) {
+    const wav = line.gain === 0 ? undefined : takes.get(line.take)
+    const take = wav === undefined ? undefined : read(wav)
+    const at = take === undefined ? undefined : heardOf(line, take, timing.end, fps)
+    if (at === undefined) continue
+    const seconds = (at.lead + at.last - at.first) / at.rate
+    heard.push({ line, startFrame: at.startFrame, frames: Math.max(1, Math.ceil(seconds * fps)) })
+  }
+  return heard.sort((a, b) => a.startFrame - b.startFrame)
+}
+
+/**
  * The captions of a film's lines, as `corte captions` exports them and a film burns them in: each
  * line with a caption, from the frame its clip in the mix starts on, for the frames it's heard and
  * `linger` more, never into the next. No mix is made for them.
  */
 export const captionsOf = (
-  timing: Timing,
-  takes: ReadonlyMap<string, Uint8Array>,
+  layout: Pick<Film.Layout, "timing" | "takes">,
   fps: number,
   totalFrames: number,
   linger: number,
 ): ReadonlyArray<Captions.Cue> => {
-  const timed: Array<{
-    readonly line: Spoken
-    readonly text: string
-    readonly startFrame: number
-    readonly frames: number
-  }> = []
-  for (const line of timing.lines) {
-    const wav = line.caption === undefined || line.gain === 0 ? undefined : takes.get(line.take)
-    const take = wav === undefined ? undefined : read(wav)
-    const heard = take === undefined ? undefined : heardOf(line, take, timing.end, fps)
-    if (heard === undefined || line.caption === undefined) continue
-    const seconds = (heard.lead + heard.last - heard.first) / heard.rate
-    timed.push({
-      line,
-      text: line.caption,
-      startFrame: heard.startFrame,
-      frames: Math.max(1, Math.ceil(seconds * fps)),
-    })
-  }
-  const ordered = timed.sort((a, b) => a.startFrame - b.startFrame)
-  return ordered
+  const captioned = linesHeard(layout, fps).flatMap(({ line, startFrame, frames }) =>
+    line.caption === undefined ? [] : [{ line, text: line.caption, startFrame, frames }],
+  )
+  return captioned
     .map(({ line, text, startFrame, frames }, index) => ({
       text,
       startFrame,
-      endFrame: Math.min(totalFrames, ordered[index + 1]?.startFrame ?? totalFrames, startFrame + frames + linger),
+      endFrame: Math.min(totalFrames, captioned[index + 1]?.startFrame ?? totalFrames, startFrame + frames + linger),
       ...(line.speaker === undefined || line.speaker.length === 0 ? {} : { speaker: line.speaker }),
     }))
     .filter((cue) => cue.endFrame > cue.startFrame)
 }
 
+/**
+ * A line as a clip: its take from the sample it starts on, at the take's own rate, cut where the line
+ * stops or the film ends, with the dialogue's fades in it.
+ */
 const say = (
   line: Spoken,
   takes: ReadonlyMap<string, Uint8Array>,
   fade: (flicks: number) => number,
   filmEnd: Moment.Moment,
   fps: number,
-): typeof Audio.Clip.Encoded | undefined => {
+): Clip | undefined => {
   const wav = takes.get(line.take)
   const take = wav === undefined ? undefined : read(wav)
   if (take === undefined || line.gain === 0) return undefined
   const heard = heardOf(line, take, filmEnd, fps)
   if (heard === undefined) return undefined
-  const { rate, perSample, first, last, startFrame, lead } = heard
+  const { rate, perSample, first, last, lead } = heard
   const channels = take.channels
   const samples = new Float32Array(lead + last - first)
   let loudest = 0
@@ -260,13 +240,11 @@ const say = (
   }
   const above = fit([samples], loudest)
   return {
-    source: { kind: "wav", bytes: mono16(samples, rate), name: line.voice },
-    startFrame,
+    wav: mono16(samples, rate),
+    name: line.voice,
+    startFrame: heard.startFrame,
     gain: line.gain * above,
-    role: "voice",
-    ...(line.caption === undefined ? {} : { caption: line.caption }),
-    ...(line.speaker === undefined || line.speaker.length === 0 ? {} : { speaker: line.speaker }),
-    script: { text: line.text, ...(line.language === undefined ? {} : { language: line.language }) },
-    ...filtersOf(line.filters),
+    role: "dialogue",
+    filters: line.filters,
   }
 }

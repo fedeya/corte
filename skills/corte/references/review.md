@@ -101,7 +101,8 @@ Read these against the sheets. Each failure becomes a note with its frame.
 **Sound** (from `corte timeline` and the script, since you can't hear it)
 - Every visible hit has an effect on its frame, and every effect has something to see.
 - No voices overlap unless the script means them to; no line is cut by its shot's end.
-- The music is ducked under voices (`duckMusic: true`), changes where the story changes, and
+- The music stands under the voices (a film ducks music and ambience under every line, and
+  `corte listen` measures each line's margin), changes where the story changes, and
   stops or drops before the punchline.
 
 **Shape**

@@ -22,7 +22,6 @@
     ".": "./src/index.ts",
     "./Animation": "./src/Animation.ts",
     "./Assets": "./src/Assets.ts",
-    "./Audio": "./src/Audio.ts",
     "./Captions": "./src/Captions.ts",
     "./Composition": "./src/Composition.ts",
     "./Cut": "./src/Cut.ts",

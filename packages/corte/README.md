@@ -28,7 +28,7 @@ import { spring } from "corte/Animation"
 ```
 
 - Authoring: `Video` (the Effect UI vocabulary and `Video.view`), `VideoUI`, `Scene`,
-  `Composition`, `Film`, `Moment`, `Tempo`, `Cut`, `Mix`, `Animation`, `Audio`, `Sound`, `Speech`,
+  `Composition`, `Film`, `Moment`, `Tempo`, `Cut`, `Mix`, `Animation`, `Sound`, `Speech`,
   `Captions`, `Replay`.
 - Rendering: `Movie.render` and the `Encoder` service, `Resvg` and `Skia` behind the same
   `Rasterizer` service, `Assets`, `Svg`, `Strip`, `Output`. Skia's native addon comes in an

@@ -2,9 +2,9 @@ import { BunServices } from "@effect/platform-bun"
 import { expect, it } from "@effect/vitest"
 import { join } from "node:path"
 import { ConfigProvider, Effect, FileSystem, Layer } from "effect"
-import { stereoPcm16 } from "./fixtures/wav.ts"
+import { stereoPcm16, wavSeconds } from "./fixtures/wav.ts"
 import { inter } from "../examples/hello-video/settings.ts"
-import { Captions, Composition, Film, Speech, Video } from "corte"
+import { Composition, Film, Speech, Video } from "corte"
 
 const video = { width: 32, height: 16, fps: 10 }
 
@@ -65,7 +65,7 @@ it.effect("trims the silence around a model's takes: a line starts when it's sai
       const prepared = yield* Composition.prepare(film, undefined)
       // "Hello there." is 12 characters, 0.6 s of tone, and its take keeps 0.18 s around it of the
       // second of silence it was said with: 0.78 s, heard on 8 frames, and it lingers 3.
-      expect(yield* prepared.captions).toEqual([{ text: "Hello there.", startFrame: 0, endFrame: 11 }])
+      expect(prepared.captions).toEqual([{ text: "Hello there.", startFrame: 0, endFrame: 11 }])
       expect(spoken).toEqual(["Hello there."])
       expect(yield* fs.readDirectory(join(directory, "speech"))).toHaveLength(1)
     }),
@@ -188,7 +188,7 @@ for (const [name, first, second] of lines) {
         const synthesizer = yield* Speech.Synthesizer.pipe(Effect.provide(Speech.layer()))
         const [one, two] = yield* synthesizer.speak([first, second])
         const [again] = yield* synthesizer.speak([first])
-        const seconds = (wav: Uint8Array | undefined) => (wav === undefined ? 0 : (Captions.audioSeconds(wav) ?? 0))
+        const seconds = (wav: Uint8Array | undefined) => (wav === undefined ? 0 : (wavSeconds(wav) ?? 0))
         // Speech has unvoiced sounds and pauses; a voice pitched all the way through is a drone.
         expect(voiced(two)).toBeLessThan(0.95)
         expect(seconds(one)).toBeGreaterThan(0.3)

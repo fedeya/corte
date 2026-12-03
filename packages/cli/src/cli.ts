@@ -20,10 +20,10 @@ import * as Prompt from "effect/cli/Prompt"
 import * as TerminalCapabilities from "effect/cli/TerminalCapabilities"
 import * as ChildProcess from "effect/process/ChildProcess"
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner"
-import * as Audio from "@corte/core/Audio"
 import * as Captions from "@corte/core/Captions"
 import * as Composition from "@corte/core/Composition"
 import type * as Film from "@corte/core/Film"
+import type * as Mix from "@corte/core/Mix"
 import * as Scenes from "@corte/core/internal/scenes"
 import * as Moment from "@corte/core/Moment"
 import * as Movie from "@corte/core/Movie"
@@ -211,15 +211,13 @@ const inspect = Command.make(
   ),
 ).pipe(Command.withDescription("Inspect the scene IR for a frame"))
 
-const decodeClip = Schema.decodeUnknownEffect(Audio.Clip)
-
-// A sound or line in the timeline: the frames it spans, and for a film its seconds.
+// A sound or line in the timeline: the frames it spans, and its seconds.
 interface Heard {
   readonly startFrame: number
-  readonly endFrame?: number
-  readonly startSeconds?: number
-  readonly endSeconds?: number
-  readonly role?: string
+  readonly endFrame: number
+  readonly startSeconds: number
+  readonly endSeconds: number
+  readonly role: Mix.Role
   readonly speaker?: string
   readonly caption?: string
   readonly source: string
@@ -252,7 +250,7 @@ const filmAudio = (timing: Film.Timing, video: Composition.Spec): ReadonlyArray<
       source: line.voice,
     })),
   ]
-  return heard.filter(({ startFrame, endFrame }) => endFrame === undefined || startFrame < endFrame)
+  return heard.filter(({ startFrame, endFrame }) => startFrame < endFrame)
 }
 
 const timeline = Command.make(
@@ -261,7 +259,8 @@ const timeline = Command.make(
   Effect.fn("CLI.timeline")(
     function* ({ composition, input }) {
       const prepared = yield* prepare(composition, input)
-      const { video, timing } = prepared
+      const { video } = prepared
+      const timing = prepared.layout?.timing
       // A film's shots with their seconds; a composition's scenes as it named them.
       const scenes = prepared.scenes.map((scene) => {
         const shot = timing?.shots.find(({ key }) => key === scene.name)
@@ -269,28 +268,10 @@ const timeline = Command.make(
           ? scene
           : { ...scene, startSeconds: secondsOf(shot.start), endSeconds: secondsOf(shot.end) }
       })
-      // Every sound and line where it plays, voices at the length they were said: the frames to cut on.
-      const resolved = timing === undefined ? yield* prepared.audio : undefined
-      const clips = yield* Effect.forEach(
-        resolved?.clips ?? [],
-        Effect.fnUntraced(function* (encoded) {
-          const clip = yield* decodeClip(encoded)
-          const startFrame = clip.startFrame ?? 0
-          const frames = yield* Audio.playedFrames(clip, video.fps)
-          const source = clip.source.kind === "file" ? String(clip.source.path) : (clip.source.name ?? "generated WAV")
-          return {
-            startFrame,
-            ...(frames === undefined ? {} : { endFrame: Math.min(video.durationInFrames, startFrame + frames) }),
-            ...(clip.role === undefined ? {} : { role: clip.role }),
-            ...(clip.speaker === undefined ? {} : { speaker: clip.speaker }),
-            ...(clip.caption === undefined ? {} : { caption: clip.caption }),
-            source,
-          }
-        }),
-      )
-      const audio: ReadonlyArray<Heard> = timing === undefined ? clips : filmAudio(timing, video)
-      // What the timeline likely gets wrong.
-      const warnings = yield* prepared.problems
+      // Every sound and line where it plays, lines at the length they were said: the frames to cut on.
+      const audio = timing === undefined ? [] : filmAudio(timing, video)
+      // What the film likely gets wrong.
+      const warnings = prepared.warnings
       const lines = [
         `${video.durationInFrames} frames · ${video.fps} fps`,
         ...(scenes.length === 0 ? ["No named scenes"] : []),
@@ -306,13 +287,9 @@ const timeline = Command.make(
         ...[...audio]
           .sort((a, b) => a.startFrame - b.startFrame)
           .map((clip) => {
-            const range = `[${clip.startFrame}, ${clip.endFrame ?? "?"})`.padEnd(12)
-            const exact =
-              clip.startSeconds === undefined || clip.endSeconds === undefined
-                ? ""
-                : `${interval(clip.startSeconds, clip.endSeconds)}  `
+            const range = `[${clip.startFrame}, ${clip.endFrame})`.padEnd(12)
             const who = clip.speaker === undefined ? "" : `${clip.speaker}: `
-            return `${range} ${exact}${(clip.role ?? "").padEnd(8)}  ${who}${clip.caption ?? clip.source}`
+            return `${range} ${interval(clip.startSeconds, clip.endSeconds)}  ${clip.role.padEnd(8)}  ${who}${clip.caption ?? clip.source}`
           }),
         ...(warnings.length > 0 ? ["\nWarnings"] : []),
         ...warnings.map(({ frame, message }) => `frame ${String(frame).padEnd(8)} ${message}`),
@@ -324,7 +301,7 @@ const timeline = Command.make(
   ),
 ).pipe(
   Command.withDescription(
-    "List named scenes and audio clips with the frames each spans, a film's in seconds too, and what looks wrong",
+    "List a composition's scenes, and a film's sounds and lines, with the frames and seconds each spans, and what looks wrong",
   ),
 )
 
@@ -575,8 +552,8 @@ const captions = Command.make(
     function* ({ composition, input, output }) {
       const prepared = yield* prepare(composition, input)
       const fs = yield* FileSystem.FileSystem
-      // The same cues the composition burns in, lingering as long.
-      const cues = yield* prepared.captions
+      // The same cues the film burns in, lingering as long.
+      const cues = prepared.captions
       const { fps } = prepared.video
       const text = /\.vtt$/i.test(output) ? Captions.toVtt(cues, fps) : Captions.toSrt(cues, fps)
       yield* Output.publish(output, (temporary) => fs.writeFileString(temporary, text))
@@ -585,7 +562,7 @@ const captions = Command.make(
     Effect.scoped,
     answering,
   ),
-).pipe(Command.withDescription("Export the captions of voice clips as SRT or VTT"))
+).pipe(Command.withDescription("Export a film's captions, from the lines its voices say, as SRT or VTT"))
 
 const port = Flag.Int("port").pipe(
   Flag.withSchema(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 65_535 }))),

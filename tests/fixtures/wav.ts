@@ -1,3 +1,5 @@
+import { read } from "../../packages/core/src/internal/wav.ts"
+
 export const stereoPcm16 = (sampleRate: number, samples: number) => {
   const bytes = new Uint8Array(44 + samples * 4)
   const pcm = new DataView(bytes.buffer)
@@ -21,4 +23,10 @@ export const stereoPcm16 = (sampleRate: number, samples: number) => {
       pcm.setInt16(46 + index * 4, right, true)
     },
   }
+}
+
+/** How long a WAV lasts, in seconds, as corte reads it; `undefined` when it isn't one. */
+export const wavSeconds = (bytes: Uint8Array): number | undefined => {
+  const wav = read(bytes)
+  return wav === undefined ? undefined : (wav.channels[0]?.length ?? 0) / wav.sampleRate
 }

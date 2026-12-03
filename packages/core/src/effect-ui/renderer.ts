@@ -9,7 +9,6 @@ import * as Scheduler from "effect/Scheduler"
 import * as Schema from "effect/Schema"
 import type * as Scope from "effect/Scope"
 import * as Semaphore from "effect/Semaphore"
-import type * as Audio from "../audio.ts"
 import type * as Captions from "../captions.ts"
 import { type Composition, type FrameIndex, make as makeComposition, type NoProps, type Spec } from "../composition.ts"
 import * as Assets from "../render/assets.ts"
@@ -466,14 +465,13 @@ type CompositionOptions<R, S> = {
   readonly video: Spec
   /** What it draws with; a source that needs a service, such as the GPU, puts it in `R`. */
   readonly assets: Assets.Options<R, S>
-  readonly audio?: Audio.Declaration
-  readonly captions?: Captions.Options<SceneTreeError>
 }
 
 /**
  * A composition that draws one component at every frame, under its moment and the composition's
  * fonts. A component that takes props gets them from `props(frame)`; one that only reads needs none.
- * A film with shots, voices and sounds is made from its timeline instead, with `Film.composition`.
+ * It's silent: a film with shots, voices, sounds and captions is made from its timeline instead, with
+ * `Film.composition`.
  *
  * ```ts
  * import { Animation, Composition, Video, VideoUI } from "corte"
@@ -511,26 +509,18 @@ export function composition<const Name extends string, Props, Model, Msg, Events
 export function composition<const Name extends string, Props, Model, Msg, Events, R = never, S = never>({
   video,
   assets,
-  audio,
-  captions,
   component,
   props,
 }: CompositionOptions<R, S> & {
   readonly component: Drawable<Name, Props, Model, Msg, Events>
   readonly props?: (frame: FrameIndex) => Props
 }): Composition<SceneTreeError | S, R, NoProps> {
-  return makeComposition({
-    video,
-    assets,
-    ...(audio === undefined ? {} : { audio }),
-    ...(captions === undefined ? {} : { captions }),
-    prepare: () => frames(component, props ?? noProps(component), video),
-  })
+  return makeComposition({ video, assets, prepare: () => frames(component, props ?? noProps(component), video) })
 }
 
 /**
- * Burned-in captions drawn by a component, under the film's moment and fonts:
- * `captions: { draw: VideoUI.overlay(Caption, (caption) => ({ caption })) }`.
+ * Burned-in captions drawn by a component, under the film's moment and fonts, for
+ * `Film.composition`'s `captions: { draw: VideoUI.overlay(Caption, (caption) => ({ caption })) }`.
  * Draw only the caption; the rest of the frame stays transparent over the picture.
  *
  * @category rendering

@@ -3,8 +3,7 @@ import { expect, it } from "@effect/vitest"
 import { Effect, FileSystem, Path, Schema, Stream } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { inter } from "../examples/hello-video/settings.ts"
-import { stereoPcm16 } from "./fixtures/wav.ts"
-import { type Audio, Composition, Movie, Scene } from "corte"
+import { Composition, Film, Movie, Scene, Sound, Video } from "corte"
 import { resvg } from "./support.ts"
 
 const ffmpeg = Effect.fnUntraced(function* (args: ReadonlyArray<string>) {
@@ -160,19 +159,23 @@ it.live("mixes the soundtrack on its own, as the movie would carry it", () =>
     const fs = yield* FileSystem.FileSystem
     const path = yield* Path.Path
     const directory = yield* fs.makeTempDirectoryScoped()
-    const tone = stereoPcm16(48_000, 24_000)
-    for (let i = 0; i < 24_000; i++) tone.write(i, 8192, 8192)
-    const withClips = (clips: Audio.Declaration) =>
-      Composition.make({
-        video: { width: 16, height: 16, fps: 10, durationInFrames: 10 },
-        assets: { fonts: { Inter: inter } },
-        audio: clips,
-        prepare: () => Effect.succeed(() => Effect.succeed(Scene.frame({ width: 16, height: 16 }, Scene.group([])))),
-      })
-    const composition = withClips({
-      clips: [{ source: { kind: "wav", bytes: tone.bytes }, startFrame: Composition.FrameIndex.make(2) }],
+    const tone = new Float32Array(24_000).fill(0.25)
+    const Blank = Video.view({ name: "Blank", view: (h) => h.group() })
+    // A second of film, with half a second of tone from 0.2 s.
+    const film = Film.composition({
+      video: { width: 16, height: 16, fps: 10 },
+      assets: { fonts: { Inter: inter } },
+      timeline: () =>
+        Film.shot(
+          Blank,
+          Effect.gen(function* () {
+            yield* Effect.sleep("0.2 seconds")
+            yield* Sound.play(Sound.fromSamples("tone", { sampleRate: 48_000, channels: [tone, tone] }))
+            yield* Effect.sleep("0.8 seconds")
+          }),
+        ),
     })
-    const prepared = yield* Composition.prepare(composition, undefined)
+    const prepared = yield* Composition.prepare(film, undefined)
     const output = path.join(directory, "mix.wav")
     expect(yield* Movie.soundtrack({ prepared, output })).toBe(true)
     const bytes = yield* fs.readFile(output)
@@ -180,7 +183,15 @@ it.live("mixes the soundtrack on its own, as the movie would carry it", () =>
     expect(bytes.length).toBeGreaterThanOrEqual(44 + 48_000 * 4)
     expect(bytes.length).toBeLessThan(44 + 48_000 * 4 + 1024)
 
-    const silent = yield* Composition.prepare(withClips({ clips: [] }), undefined)
+    // A composition drawn frame by frame plays nothing.
+    const silent = yield* Composition.prepare(
+      Composition.make({
+        video: { width: 16, height: 16, fps: 10, durationInFrames: 10 },
+        assets: { fonts: { Inter: inter } },
+        prepare: () => Effect.succeed(() => Effect.succeed(Scene.frame({ width: 16, height: 16 }, Scene.group([])))),
+      }),
+      undefined,
+    )
     expect(yield* Movie.soundtrack({ prepared: silent, output: path.join(directory, "none.wav") })).toBe(false)
   }).pipe(Effect.provide(BunServices.layer)),
 )

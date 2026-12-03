@@ -1,0 +1,139 @@
+import * as Duration from "effect/Duration"
+import * as Effect from "effect/Effect"
+import * as FileSystem from "effect/FileSystem"
+import type { FrameIndex, Spec } from "../composition.ts"
+import { Filter, type Role } from "../internal/timeline.ts"
+
+// The FFmpeg graph that mixes a film's sound: each sound and line as a clip, rendered ahead with its
+// gain and fades in it, and summed on two buses, the voices and everything under them, the music
+// ducked under the voices.
+
+/**
+ * One placement of a sound or a line, as the mix plays it: its samples as a WAV, from the frame it
+ * starts on, with its gain, its role and what it goes through before it's mixed.
+ */
+export interface Clip {
+  readonly wav: Uint8Array
+  /** The sound's name or the line's voice, for tests and for whoever reads a graph. */
+  readonly name: string
+  readonly startFrame: number
+  readonly gain: number
+  readonly role: Role
+  readonly filters: ReadonlyArray<Filter>
+}
+
+/** Part of a film: `video.durationInFrames` of its `totalFrames`, from `startFrame`. */
+export interface Window {
+  readonly startFrame: FrameIndex
+  readonly totalFrames: number
+}
+
+const sampleRate = 48_000
+const mix = (labels: ReadonlyArray<string>) => `${labels.join("")}amix=inputs=${labels.length}:normalize=0`
+
+const effect = Filter.match({
+  Highpass: ({ frequency }) => `highpass=f=${frequency}:poles=2`,
+  Lowpass: ({ frequency }) => `lowpass=f=${frequency}:poles=2`,
+  Drive: ({ amount }) => {
+    // Pushed into a soft clipper, then brought back down near its own level.
+    const gain = 1 + 15 * amount
+    return `volume=${gain},asoftclip=type=tanh,volume=${(1 / Math.sqrt(gain)).toFixed(4)}`
+  },
+  Echo: ({ delay, decay }) => {
+    // Four repeats, with room after the clip for them to ring out.
+    const seconds = Duration.toSeconds(delay)
+    const repeats = [1, 2, 3, 4]
+    return (
+      `apad=pad_dur=${(seconds * 5).toFixed(3)},aecho=in_gain=1:out_gain=0.9:` +
+      `delays=${repeats.map((repeat) => Math.round(seconds * 1000 * repeat)).join("|")}:` +
+      `decays=${repeats.map((repeat) => (decay ** repeat).toFixed(4)).join("|")}`
+    )
+  },
+})
+
+/**
+ * The inputs and the filter graph that mix `clips` into `[audio]` for `video`, or, with `stems`, also
+ * the voices as `[voice]` and everything under them as `[under]`. Input 0 is the picture, or a silent
+ * source in its place: the clips are inputs 1 on.
+ */
+export const ffmpegArgs = Effect.fn("Movie.mix")(function* ({
+  clips,
+  video,
+  directory,
+  window,
+  stems = false,
+}: {
+  readonly clips: ReadonlyArray<Clip>
+  readonly video: Spec
+  readonly directory: string
+  readonly window?: Window | undefined
+  readonly stems?: boolean
+}) {
+  const fs = yield* FileSystem.FileSystem
+  const samplesAt = (frame: number) => Math.round((frame * sampleRate) / video.fps)
+  const totalFrames = window?.totalFrames ?? video.durationInFrames
+  const totalSamples = samplesAt(totalFrames)
+  const outputSamples = samplesAt(video.durationInFrames)
+  const startFrame = window?.startFrame ?? 0
+
+  const inputs: Array<string> = []
+  const filters: Array<string> = []
+  const music: Array<string> = []
+  const voices: Array<string> = []
+  const other: Array<string> = []
+
+  for (const [index, clip] of clips.entries()) {
+    const input = index + 1
+    const file = yield* fs.makeTempFileScoped({ directory, prefix: "clip-", suffix: ".wav" })
+    yield* fs.writeFile(file, clip.wav)
+    inputs.push("-f", "wav", "-i", file)
+    const label = `[clip${input}]`
+    filters.push(
+      `[${input}:a:0]aformat=sample_fmts=fltp:sample_rates=${sampleRate}:channel_layouts=stereo,` +
+        clip.filters.map((filter) => `${effect(filter)},`).join("") +
+        `volume=${clip.gain},adelay=${samplesAt(clip.startFrame)}S:all=1${label}`,
+    )
+    const bus = clip.role === "dialogue" ? voices : clip.role === "music" || clip.role === "ambience" ? music : other
+    bus.push(label)
+  }
+
+  // Two buses: the voices, and everything under them, the music ducked under the voices.
+  const under = [...other]
+  const spoken: Array<string> = []
+  if (music.length > 0 && voices.length > 0) {
+    filters.push(
+      `${mix(music)}[music]`,
+      // Keep the sidechain running in silence after the last voice so the music can recover.
+      `${mix(voices)},apad=whole_len=${totalSamples},asplit=2[voices][sidechain]`,
+      "[music][sidechain]sidechaincompress=threshold=0.075:ratio=3:attack=8:release=150[ducked]",
+    )
+    under.push("[ducked]")
+    spoken.push("[voices]")
+  } else {
+    under.push(...music)
+    spoken.push(...voices)
+  }
+  // Slice after mixing so the limiter and ducking keep their history at the cut.
+  const slice =
+    window === undefined
+      ? `atrim=end_sample=${totalSamples}`
+      : `atrim=start_sample=${samplesAt(startFrame)}:end_sample=${samplesAt(startFrame + video.durationInFrames)},` +
+        `asetpts=N/SR/TB,apad=whole_len=${outputSamples},atrim=end_sample=${outputSamples}`
+  const limiter = "alimiter=limit=0.89:attack=4:release=65:level=false:latency=true"
+  if (stems) {
+    const bus = (labels: ReadonlyArray<string>) =>
+      labels.length === 0
+        ? `anullsrc=r=${sampleRate}:cl=stereo,atrim=end_sample=${totalSamples}`
+        : `${mix(labels)},apad=whole_len=${totalSamples}`
+    filters.push(
+      `${bus(under)},asplit=2[undermix][understem]`,
+      `${bus(spoken)},asplit=2[voicemix][voicestem]`,
+      `[undermix][voicemix]amix=inputs=2:normalize=0,${limiter},${slice}[audio]`,
+      `[understem]${slice}[under]`,
+      `[voicestem]${slice}[voice]`,
+    )
+  } else {
+    filters.push(`${mix([...under, ...spoken])},apad=whole_len=${totalSamples},${limiter},${slice}[audio]`)
+  }
+  return { inputs, filters: ["-filter_complex", filters.join(";")] }
+})

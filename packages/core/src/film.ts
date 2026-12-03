@@ -19,7 +19,7 @@ import type { Provided } from "./effect-ui/shared.ts"
 import * as Internal from "./internal/composition.ts"
 import * as Decoded from "./internal/decoded.ts"
 import { drawerOf } from "./internal/film-render.ts"
-import { captionsOf, soundtrack } from "./internal/film-sound.ts"
+import { captionsOf } from "./internal/film-sound.ts"
 import * as FilmTime from "./internal/film-time.ts"
 import { framesBefore } from "./internal/frames.ts"
 import { blend } from "./internal/transition.ts"
@@ -937,19 +937,7 @@ export interface Options<Props, E, R, RA, S, C = never> {
    * how it's burned in over the picture, such as `VideoUI.overlay(Caption, …)`. Without `draw`,
    * captions are only exported, by `corte captions`. What drawing one fails with is in `C`.
    */
-  readonly captions?: CaptionOptions<C> | undefined
-}
-
-/**
- * A film's captions: how long each stays after its line ends, at most until the next starts, and,
- * to burn them in, how one is drawn over the picture, transparent but for the caption.
- *
- * @category models
- */
-export interface CaptionOptions<E = never> {
-  /** A quarter of a second by default. */
-  readonly linger?: Duration.Input | undefined
-  readonly draw?: ((caption: Captions.Active, at: Captions.CaptionFrame) => Effect.Effect<Scene.Frame, E>) | undefined
+  readonly captions?: Captions.Options<C> | undefined
 }
 
 /**
@@ -1091,7 +1079,7 @@ const prepare = Effect.fnUntraced(function* <E, R, RA, S, C>(
   options: {
     readonly video: Composition.Format
     readonly assets: Assets.Options<RA, S>
-    readonly captions?: CaptionOptions<C> | undefined
+    readonly captions?: Captions.Options<C> | undefined
   },
   timeline: Effect.Effect<void, E, R>,
 ) {
@@ -1207,10 +1195,9 @@ const prepare = Effect.fnUntraced(function* <E, R, RA, S, C>(
           }),
     }
   })
-  const audio = yield* Effect.cached(Effect.sync(() => soundtrack(timing, laidOut.sounds, laidOut.takes, fps)))
   // What the layout found likely wrong, at the frame it's heard.
   const frameOf = (moment: Moment.Moment) => Math.min(video.durationInFrames, Moment.toFrame(moment, fps))
-  const problems = timing.problems.map(
+  const warnings = timing.problems.map(
     Match.valueTags({
       SoundBeforeStart: (problem) => ({
         frame: 0,
@@ -1234,8 +1221,7 @@ const prepare = Effect.fnUntraced(function* <E, R, RA, S, C>(
   // the timeline's lines, so neither burning them in nor exporting them waits for the mix.
   const linger = options.captions?.linger
   const cues = captionsOf(
-    timing,
-    laidOut.takes,
+    laidOut,
     fps,
     video.durationInFrames,
     linger === undefined ? Math.round(fps / 4) : Math.round(Duration.toSeconds(Duration.fromInputUnsafe(linger)) * fps),
@@ -1260,10 +1246,9 @@ const prepare = Effect.fnUntraced(function* <E, R, RA, S, C>(
     assets,
     sceneAt,
     scenes,
-    audio,
-    captions: Effect.succeed(cues),
-    problems: Effect.succeed(problems),
-    timing,
+    layout: laidOut,
+    captions: cues,
+    warnings,
   }
   return prepared
 })

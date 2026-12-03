@@ -3,10 +3,7 @@ import { expect, it } from "@effect/vitest"
 import { expectTypeOf } from "vitest"
 import { Duration, Effect, Schema } from "effect"
 import { assets } from "../examples/hello-video/settings.ts"
-import { Assets, Captions, Composition, Film, Moment, Replay, type Scene, Video, VideoUI } from "corte"
-
-/** What a voice that was never recorded fails with. */
-class NoSuchVoice extends Schema.TaggedError<NoSuchVoice>()("NoSuchVoice", { voice: Schema.String }) {}
+import { Assets, Captions, Composition, Film, Moment, Replay, type Scene, Speech, Video, VideoUI } from "corte"
 
 const viewport = { width: 40, height: 24 }
 
@@ -282,13 +279,17 @@ it.effect("hands burned-in captions the film's moment", () =>
       reads: { time: Video.Time },
       view: (h, { caption }) => Line(h, `${caption.text} at ${h.reads.time.frame}`),
     })
-    const whole = VideoUI.composition({
-      video: { ...format, durationInFrames: 6 },
-      assets,
-      component: Reel,
-      audio: { clips: [{ source: { kind: "wav", bytes: new Uint8Array(0) }, durationInFrames: 4, caption: "hi" }] },
-      captions: { draw: VideoUI.overlay(Caption, (caption) => ({ caption })) },
+    // A voice that says anything in a tenth of a second of silence.
+    class Voice extends Speech.Voice<Voice>()("time/Voice") {}
+    const hush = Voice.toLayer({
+      speak: (lines) => Effect.succeed(lines.map(() => Speech.wav({ channels: [new Float32Array(4800)] }))),
     })
+    const whole = Film.composition({
+      video: format,
+      assets,
+      timeline: () => Film.shot(Reel, Effect.andThen(Voice.say("hi", { wait: false }), Effect.sleep("0.6 seconds"))),
+      captions: { draw: VideoUI.overlay(Caption, (caption) => ({ caption })) },
+    }).pipe(Composition.provide(hush))
     const prepared = yield* Composition.prepare(whole, undefined)
     expect(texts((yield* prepared.sceneAt(Composition.FrameIndex.make(1))).root)).toContain("hi at 1")
   }).pipe(Effect.provide(BunServices.layer)),
@@ -320,10 +321,8 @@ it("needs a moment above every reader and every window, before it runs", () => {
   expectTypeOf(Video.Time).not.toBeFunction()
 })
 
-it.effect("draws frames without waiting for the audio, and takes slow motion and unkeyed windows", () =>
+it.effect("takes slow motion and unkeyed windows", () =>
   Effect.gen(function* () {
-    // The audio is an Effect that fails: no frame asks for it.
-    const audio = Effect.fail(new NoSuchVoice({ voice: "narrator" }))
     const Slow = Video.view({
       name: "Slow",
       reads: { time: Video.Time },
@@ -340,7 +339,7 @@ it.effect("draws frames without waiting for the audio, and takes slow motion and
         )
       },
     })
-    const whole = VideoUI.composition({ video: { ...format, durationInFrames: 6 }, assets, audio, component: Slow })
+    const whole = VideoUI.composition({ video: { ...format, durationInFrames: 6 }, assets, component: Slow })
     const prepared = yield* Composition.prepare(whole, undefined)
     expect(texts((yield* prepared.sceneAt(Composition.FrameIndex.make(5))).root)).toEqual(["slow 2.5", "then"])
   }).pipe(Effect.provide(BunServices.layer)),

@@ -5,6 +5,7 @@ import { Component } from "effect/ui"
 import { assets } from "../examples/hello-video/settings.ts"
 import { Composition, Cut, Film, Mix, Moment, Sound, Tempo, Video } from "corte"
 import { resvgOver } from "./support.ts"
+import { clipsOf } from "./fixtures/mix.ts"
 
 // A film drawn and heard from its timeline: frames from the shot on screen, transitions centred on
 // the cut, sounds from the sample they start on.
@@ -125,7 +126,7 @@ describe("Film.composition", () => {
       const [, , blue = 0] = (yield* look(yield* prepared.sceneAt(Composition.FrameIndex.make(12)))).at(20, 5)
       expect(blue).toBe(128)
       // The tick it plays as it starts is heard in frame 10, 0.05 s in.
-      const timing = prepared.timing
+      const timing = prepared.layout?.timing
       expect(timing?.sounds.map(({ start }) => Moment.toFrame(start, video.fps))).toEqual([10])
     }).pipe(Effect.provide(BunServices.layer)),
   )
@@ -202,24 +203,21 @@ describe("Film.composition", () => {
             }),
         }),
       )
-      const audio = yield* prepared.audio
-      expect(audio?.duckMusic).toBe(true)
-      const [loop, click] = audio?.clips ?? []
+      const [loop, click] = clipsOf(prepared)
       const samples = (clip: typeof loop) => {
-        const bytes = clip?.source.kind === "wav" ? clip.source.bytes : new Uint8Array()
+        const bytes = clip?.wav ?? new Uint8Array()
         const view = new DataView(bytes.buffer, bytes.byteOffset + 44, bytes.byteLength - 44)
         return (index: number) => view.getInt16(index * 2, true) / 32_767
       }
       const full = Math.tanh(0.5)
       // The tick starts at 0.33 s: on frame 3, 0.03 s into it, so 1,440 samples of silence lead it.
-      expect(click).toMatchObject({ startFrame: 3, gain: 1, source: { kind: "wav", name: "tick" } })
-      expect(click?.role).toBeUndefined()
+      expect(click).toMatchObject({ startFrame: 3, gain: 1, name: "tick", role: "effects" })
       const tickAt = samples(click)
       expect(tickAt(1439)).toBe(0)
       expect(tickAt(1440)).toBeCloseTo(full, 3)
       expect(tickAt(1440 + 2399)).toBeCloseTo(full, 3)
       // The bed loops to the film's end, as music, and halves where the music fades.
-      expect(loop).toMatchObject({ startFrame: 0, gain: 0.8, role: "music", source: { kind: "wav", name: "bed" } })
+      expect(loop).toMatchObject({ startFrame: 0, gain: 0.8, role: "music", name: "bed" })
       const bedAt = samples(loop)
       expect(bedAt(23_999)).toBeCloseTo(full, 3)
       expect(bedAt(24_000)).toBeCloseTo(full / 2, 3)
@@ -246,7 +244,7 @@ describe("Film.composition", () => {
             ),
         }),
       )
-      expect(yield* prepared.problems).toEqual([
+      expect(prepared.warnings).toEqual([
         {
           frame: 0,
           message: `"swoosh" starts 1 second before the film: what plays before the film starts isn't heard`,

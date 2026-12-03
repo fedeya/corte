@@ -183,11 +183,11 @@ export default Film.composition({ video, assets, timeline: () => timeline }).pip
 
 A voice that isn't cast stays in the film's `R`, and `Composition.entry` doesn't compile: its error names what to provide. Each voice has a key of its own and is cast once, for the whole film; another actor is another voice. A line's length is known once it's said: laying the film out runs the timeline with a guess for each line it has no take for, asks each voice for its takes, all of them at once, and runs it again with them. A model keeps every take in corte's cache, so a line is said once until its text, voice or pace changes. A timeline whose lines change from run to run, eight in a row, fails with `TakesKeepChangingError`; a voice that can't say its lines, with `UnsaidError`, which names them and says why.
 
-Each line is heard from the sample it starts on, under the dialogue's fades, and captioned with its text, or its `caption`, under its voice's `speaker`: `Prepared.captions`, which `corte captions` exports. `Film.composition`'s `captions` burns them in too, drawn over every frame a line is said on, as `Composition.make`'s are: `captions: { draw: VideoUI.overlay(Caption, (caption) => ({ caption })) }`. A line that's interrupted, by a race or the end of the shot it was forked in, is cut there, as one is by its `stop`. `corte timeline` warns of a line said past the film's end, and of a voice that starts a line before its last one ends.
+Each line is heard from the sample it starts on, under the dialogue's fades, and captioned with its text, or its `caption`, under its voice's `speaker`: `Prepared.captions`, which `corte captions` exports. `Film.composition`'s `captions` burns them in too, drawn over every frame a line is said on: `captions: { draw: VideoUI.overlay(Caption, (caption) => ({ caption })) }`. A line that's interrupted, by a race or the end of the shot it was forked in, is cut there, as one is by its `stop`. `corte timeline` warns of a line said past the film's end, and of a voice that starts a line before its last one ends.
 
 ## Compositions by hand
 
-`Composition.make` takes the spec, the props, the assets and a `prepare` that returns the frame function. Its error type is whatever `prepare` and the frames fail with, inferred from both.
+`Composition.make` takes the spec, the props, the assets and a `prepare` that returns the frame function. It's silent: sound, voices and captions come from a film's timeline. Its error type is whatever `prepare` and the frames fail with, inferred from both.
 
 ```ts
 export default Composition.entry(
@@ -223,7 +223,7 @@ corte timeline Trailer.ts
 corte inspect Trailer.ts --at 120 --json
 ```
 
-`timeline` lists every shot with its frame range, and in a film its start and end in seconds and the frames its transition blends over, every sound and line with the frames it spans and, in a film, its start and end in seconds (`startSeconds` and `endSeconds` in `--json`), and warnings: a voice that starts a line before its last one ends, a line said past the film's end, and sounds that start before the film or play past its end. `inspect` prints the scene IR of one frame, which is what every renderer draws.
+`timeline` lists every shot with its frame range, and in a film its start and end in seconds and the frames its transition blends over, a film's every sound and line with the frames it spans and its start and end in seconds (`startSeconds` and `endSeconds` in `--json`), and warnings: a voice that starts a line before its last one ends, a line said past the film's end, and sounds that start before the film or play past its end. `inspect` prints the scene IR of one frame, which is what every renderer draws.
 
 ## Errors keep their reasons
 

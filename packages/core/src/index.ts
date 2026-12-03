@@ -13,14 +13,7 @@ export * as Animation from "./animation.ts"
  */
 export * as Assets from "./render/assets.ts"
 /**
- * A composition's sound as clips placed by frame, filters on them, and the timeline its movie
- * mixes.
- *
- * @category authoring
- */
-export * as Audio from "./audio.ts"
-/**
- * Subtitles timed from the clips that say them: burned into the frames, or exported as SRT and
+ * A film's subtitles, from the lines its voices say: burned into the frames, or exported as SRT and
  * WebVTT.
  *
  * @category authoring
