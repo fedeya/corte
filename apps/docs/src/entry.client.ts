@@ -3,7 +3,6 @@ import { BrowserRouter, HtmlHydrate } from "@effect/ui/html"
 import { Effect, Layer } from "effect"
 import { App } from "./App.ts"
 import { SiteRoute } from "./routes.ts"
-import "./styles.css"
 
 const container = document.getElementById("app")
 // The server embeds the state it rendered with; the client adopts it as is, as Effect UI's own
