@@ -1,13 +1,17 @@
 import * as Context from "effect/Context"
+import * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
 import * as FileSystem from "effect/FileSystem"
 import * as Layer from "effect/Layer"
 import * as Path from "effect/Path"
+import * as Predicate from "effect/Predicate"
 import * as Schema from "effect/Schema"
 import type * as Scope from "effect/Scope"
+import type * as Types from "effect/Types"
 import * as ChildProcess from "effect/process/ChildProcess"
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner"
 import { FfmpegUnavailableError } from "../internal/ffmpeg.ts"
+import type * as Timeline from "../internal/timeline.ts"
 import type * as Pixels from "../pixels.ts"
 import { AssetId } from "../scene.ts"
 import * as Metrics from "../text/metrics.ts"
@@ -21,7 +25,7 @@ export { FfmpegUnavailableError }
  *
  * @category models
  */
-export const AssetKind = Schema.Literals(["font", "image", "video", "source"])
+export const AssetKind = Schema.Literals(["font", "image", "video", "sound", "source"])
 export type AssetKind = typeof AssetKind.Type
 
 /**
@@ -80,7 +84,7 @@ export class SameFaceError extends Schema.TaggedError<SameFaceError>("corte/Asse
 }
 
 /**
- * A declared font or image couldn't be read from its path.
+ * A declared font, image, video or sound couldn't be read from its path.
  *
  * @category errors
  */
@@ -123,16 +127,17 @@ export class NotAnImageError extends Schema.TaggedError<NotAnImageError>("corte/
 }
 
 /**
- * A video's path names a directory or something else that isn't a file.
+ * A video's or a sound's path names a directory or something else that isn't a file.
  *
  * @category errors
  */
 export class NotAFileError extends Schema.TaggedError<NotAFileError>("corte/Assets/NotAFileError")("NotAFileError", {
+  kind: AssetKind,
   asset: Schema.String,
   path: Schema.String,
 }) {
   override get message(): string {
-    return `The video "${this.asset}" is not a regular file: ${this.path}`
+    return `The ${this.kind} "${this.asset}" is not a regular file: ${this.path}`
   }
 }
 
@@ -208,10 +213,25 @@ export class NoFramesError extends Schema.TaggedError<NoFramesError>("corte/Asse
   }
 }
 
+/**
+ * A declared sound file isn't one FFmpeg can decode: it has no sound in it, or FFmpeg failed on it,
+ * as `cause` says.
+ *
+ * @category errors
+ */
+export class SoundUnreadableError extends Schema.TaggedError<SoundUnreadableError>("corte/Assets/SoundUnreadableError")(
+  "SoundUnreadableError",
+  { asset: Schema.String, path: Schema.String, cause: Schema.Defect() },
+) {
+  override get message(): string {
+    return `Cannot decode the sound "${this.asset}", which FFmpeg reads as audio: ${this.path}`
+  }
+}
+
 const article = (kind: AssetKind) => (kind === "image" ? "an image" : `a ${kind}`)
 
 /**
- * A declared font, image, video or source of pixels that can't be loaded or drawn.
+ * A declared font, image, video, sound or source of pixels that can't be loaded or drawn.
  *
  * @category errors
  */
@@ -231,6 +251,7 @@ export class AssetError extends Schema.TaggedError<AssetError>("corte/Assets/Ass
     VideoUnreadableError,
     VideoDecodeError,
     NoFramesError,
+    SoundUnreadableError,
   ]),
 }) {
   override readonly cause = this.reason
@@ -242,11 +263,92 @@ export class AssetError extends Schema.TaggedError<AssetError>("corte/Assets/Ass
 
 type Source = string | URL
 
+const SoundFileTypeId = "~corte/Assets/SoundFile"
+
 /**
- * Everything a composition draws besides its shapes, read once before rendering:
+ * A sound file a film's timeline plays: its name, its file, its role in the mix, and points by name
+ * inside it that a placement lines up, as a track's `drop`. It's declared in `assets.sounds`, and
+ * its length is read when the assets load, before the timeline runs.
+ *
+ * `Point` is the points it names, as `Sound.Sound`'s: `Assets.SoundFile` alone is any sound file.
+ *
+ * @category models
+ */
+export interface SoundFile<in Point extends string = never> {
+  readonly [SoundFileTypeId]: { readonly _Point: Types.Contravariant<Point> }
+  readonly name: string
+  readonly file: Source
+  readonly role: Timeline.Role
+  readonly points: ReadonlyMap<string, Duration.Duration>
+}
+
+/**
+ * Whether a value is an `Assets.SoundFile`.
+ *
+ * @category guards
+ */
+export const isSoundFile = (u: unknown): u is SoundFile => Predicate.hasProperty(u, SoundFileTypeId)
+
+/** Points by name, from a sound's start: never `start` or `end`, which every sound has. */
+type Points = Readonly<Record<string, Duration.Input>> & { readonly start?: never; readonly end?: never }
+
+/**
+ * A sound file, for a film's timeline to play: a recorded line, a track, an effect from a library,
+ * anything FFmpeg reads. Effects unless `role` says. Declare it in the composition's `assets.sounds`
+ * and play it as any sound, `Sound.play(Track, { sync: "drop" })`: the film reads its length when
+ * the assets load.
  *
  * ```ts
- * import type { Assets } from "corte"
+ * import { Assets, Composition, Film, Sound, Video } from "corte"
+ * import { Effect } from "effect"
+ *
+ * // A track whose drop, 12.4 seconds in, lands on the title.
+ * const Track = Assets.sound("Track", new URL("./track.mp3", import.meta.url), {
+ *   role: "music",
+ *   points: { drop: "12.4 seconds" },
+ * })
+ *
+ * const Title = Video.view({
+ *   name: "Title",
+ *   view: (h) => h.label.geometry({ x: 960, y: 540 }).style({ fontSize: 120, anchor: "middle" }).children("Drop"),
+ * })
+ *
+ * export default Film.composition({
+ *   video: { width: 1920, height: 1080, fps: 30 },
+ *   assets: { fonts: { Body: new URL("./Inter.otf", import.meta.url) }, sounds: [Track] },
+ *   timeline: () =>
+ *     Effect.gen(function* () {
+ *       const track = yield* Sound.play(Track)
+ *       yield* Film.until(track.at("drop"))
+ *       yield* Film.shot(Title, Effect.sleep("3 seconds"))
+ *     }),
+ * }).pipe(Composition.entry)
+ * ```
+ *
+ * A film finds each sound by its name, so a file and a sound made in code don't share one.
+ *
+ * @category constructors
+ */
+export const sound = <const P extends Points = Record<never, never>>(
+  name: string,
+  file: Source,
+  options: { readonly role?: Timeline.Role | undefined; readonly points?: P | undefined } = {},
+): SoundFile<Extract<keyof P, string>> => ({
+  [SoundFileTypeId]: { _Point: identity },
+  name,
+  file,
+  role: options.role ?? "effects",
+  points: new Map(Object.entries(options.points ?? {}).map(([point, at]) => [point, Duration.fromInputUnsafe(at)])),
+})
+
+const identity = <A>(a: A) => a
+
+/**
+ * Everything a composition draws besides its shapes, and the sound files its timeline plays, read
+ * once before rendering:
+ *
+ * ```ts
+ * import { Assets } from "corte"
  *
  * const assets: Assets.Options = {
  *   fonts: {
@@ -256,6 +358,7 @@ type Source = string | URL
  *   defaultFont: "Inter",
  *   images: { orbit: new URL("./orbit.png", import.meta.url) },
  *   videos: { crowd: new URL("./crowd.mp4", import.meta.url) },
+ *   sounds: [Assets.sound("Crowd", new URL("./crowd.wav", import.meta.url))],
  * }
  * ```
  *
@@ -273,6 +376,8 @@ export interface Options<R = never, E = never> {
   readonly images?: Readonly<Record<string, Source>>
   /** Video files by id, decoded with FFmpeg. A video node shows one with `asset` and a `time`. */
   readonly videos?: Readonly<Record<string, Source>>
+  /** Sound files a film's timeline plays, made with `Assets.sound`, decoded with FFmpeg. */
+  readonly sounds?: ReadonlyArray<SoundFile> | undefined
   /**
    * Sources of pixels drawn by code, each under its own name: a `pixels` node names one in `source`.
    * `R` is what they need beyond the platform to get ready, such as `Pixels.Gpu`.
@@ -325,8 +430,20 @@ export interface Clip {
 }
 
 /**
- * A composition's assets, loaded: the fonts' metrics and files, the images, the videos and the
- * sources of pixels, ready. `Assets.load` reads them, and the `Assets` service holds them.
+ * A declared sound file, decoded: its samples, a channel each, at the file's own rate.
+ *
+ * @category models
+ */
+export interface DecodedSound {
+  readonly file: SoundFile
+  readonly path: string
+  readonly sampleRate: number
+  readonly channels: readonly [Float32Array] | readonly [left: Float32Array, right: Float32Array]
+}
+
+/**
+ * A composition's assets, loaded: the fonts' metrics and files, the images, the videos, the sounds
+ * and the sources of pixels, ready. `Assets.load` reads them, and the `Assets` service holds them.
  *
  * @category models
  */
@@ -337,6 +454,8 @@ export interface Loaded {
   readonly files: ReadonlyArray<FontFile>
   readonly images: ReadonlyMap<AssetId, Image>
   readonly videos: ReadonlyMap<AssetId, Clip>
+  /** The declared sound files, decoded, by name. */
+  readonly sounds: ReadonlyMap<string, DecodedSound>
   /** The declared sources of pixels, prepared, by name. */
   readonly sources: ReadonlyMap<string, Pixels.Drawer>
 }
@@ -479,6 +598,79 @@ const clip = Effect.fnUntraced(function* (id: AssetId, file: string, { fps, widt
   return loaded
 })
 
+const SoundProbe = Schema.Struct({
+  streams: Schema.Array(Schema.Struct({ sample_rate: Schema.FiniteFromString, channels: Schema.Int })),
+})
+const decodeSoundProbe = Schema.decodeUnknownEffect(Schema.fromJsonString(SoundProbe))
+
+// A sound file's first sound, decoded with FFmpeg into 32-bit floats at its own rate: mono stays
+// mono, and more than two channels are mixed down to two.
+const decodeSound = Effect.fnUntraced(function* (sound: SoundFile, file: string) {
+  const fs = yield* FileSystem.FileSystem
+  const path = yield* Path.Path
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
+  const unavailable = (tool: FfmpegUnavailableError["tool"]) => (cause: unknown) =>
+    new AssetError({ reason: new FfmpegUnavailableError({ tool, cause }) })
+  const undecodable = (cause: unknown) =>
+    new AssetError({ reason: new SoundUnreadableError({ asset: sound.name, path: file, cause }) })
+  const json = yield* spawner
+    .string(
+      ChildProcess.make("ffprobe", [
+        "-v",
+        "error",
+        "-select_streams",
+        "a:0",
+        "-show_entries",
+        "stream=sample_rate,channels",
+        "-of",
+        "json",
+        file,
+      ]),
+    )
+    .pipe(Effect.mapError(unavailable("ffprobe")))
+  const probed = yield* decodeSoundProbe(json).pipe(Effect.mapError(undecodable))
+  const stream = probed.streams[0]
+  if (stream === undefined) return yield* undecodable("it has no sound in it")
+  const sampleRate = Math.round(stream.sample_rate)
+  const count = stream.channels === 1 ? 1 : 2
+  const directory = yield* fs.makeTempDirectoryScoped({ prefix: "corte-sound-" })
+  const output = path.join(directory, "samples.f32")
+  const exitCode = yield* spawner
+    .exitCode(
+      ChildProcess.make("ffmpeg", [
+        "-v",
+        "error",
+        "-nostdin",
+        "-y",
+        "-i",
+        file,
+        "-map",
+        "0:a:0",
+        "-ac",
+        String(count),
+        "-f",
+        "f32le",
+        "-c:a",
+        "pcm_f32le",
+        output,
+      ]),
+    )
+    .pipe(Effect.mapError(unavailable("ffmpeg")))
+  if (exitCode !== 0) return yield* undecodable(`FFmpeg exited with code ${exitCode}`)
+  const bytes = yield* fs.readFile(output).pipe(Effect.mapError(undecodable))
+  // Interleaved little-endian floats, a frame of `count` samples at a time.
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+  const frames = Math.floor(bytes.byteLength / (4 * count))
+  const left = new Float32Array(frames)
+  const right = new Float32Array(count === 2 ? frames : 0)
+  for (let frame = 0; frame < frames; frame++) {
+    left[frame] = view.getFloat32(frame * 4 * count, true)
+    if (count === 2) right[frame] = view.getFloat32(frame * 8 + 4, true)
+  }
+  const decoded: DecodedSound = { file: sound, path: file, sampleRate, channels: count === 2 ? [left, right] : [left] }
+  return decoded
+})
+
 /**
  * The frame rate a composition draws its videos at, and its width, which they are decoded no wider
  * than.
@@ -491,7 +683,8 @@ export interface VideoFormat {
 }
 
 /**
- * Reads the fonts and images and probes the videos, for a composition drawn at `format`.
+ * Reads the fonts and images, probes the videos and decodes the sounds, for a composition drawn at
+ * `format`.
  *
  * @category loading
  */
@@ -524,8 +717,20 @@ export const load = Effect.fn("Assets.load")(function* <R = never, E = never>(
       new AssetError({ reason: new AssetUnreadableError({ kind: "video", asset: id, path, cause }) })
     const file = yield* pathOf(source).pipe(Effect.mapError(unreadable(String(source))))
     const info = yield* fs.stat(file).pipe(Effect.mapError(unreadable(file)))
-    if (info.type !== "File") return yield* fail(new NotAFileError({ asset: id, path: file }))
+    if (info.type !== "File") return yield* fail(new NotAFileError({ kind: "video", asset: id, path: file }))
     videos.set(id, yield* clip(id, file, format))
+  }
+  const sounds = new Map<string, DecodedSound>()
+  for (const sound of options.sounds ?? []) {
+    if (sounds.has(sound.name)) {
+      return yield* fail(new AssetNameTakenError({ key: sound.name, first: "sound", second: "sound" }))
+    }
+    const unreadable = (path: string) => (cause: unknown) =>
+      new AssetError({ reason: new AssetUnreadableError({ kind: "sound", asset: sound.name, path, cause }) })
+    const file = yield* pathOf(sound.file).pipe(Effect.mapError(unreadable(String(sound.file))))
+    const info = yield* fs.stat(file).pipe(Effect.mapError(unreadable(file)))
+    if (info.type !== "File") return yield* fail(new NotAFileError({ kind: "sound", asset: sound.name, path: file }))
+    sounds.set(sound.name, yield* decodeSound(sound, file))
   }
   // Each source gets ready once: a 3D source reads its models here.
   const sources = new Map<string, Pixels.Drawer>()
@@ -535,7 +740,7 @@ export const load = Effect.fn("Assets.load")(function* <R = never, E = never>(
     }
     sources.set(source.name, yield* source.prepare)
   }
-  const loaded: Loaded = { fonts: measured, files, images, videos, sources }
+  const loaded: Loaded = { fonts: measured, files, images, videos, sounds, sources }
   return loaded
 })
 

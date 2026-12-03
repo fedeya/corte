@@ -6,8 +6,8 @@
  */
 export * as Animation from "./animation.ts"
 /**
- * The fonts, images and videos a composition declares, loaded once: `Assets.load` and the `Assets`
- * service.
+ * The fonts, images, videos and sound files a composition declares, loaded once: `Assets.sound`,
+ * `Assets.load` and the `Assets` service.
  *
  * @category rendering
  */
