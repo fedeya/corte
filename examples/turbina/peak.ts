@@ -1,15 +1,17 @@
-import { Animation, Space, type Video } from "corte"
+import { Animation, Cut, Moment, Space, Video } from "corte"
+import { Option, Schema } from "effect"
 import { mill } from "./act1.ts"
-import { FractalView } from "./fractal.ts"
-import { frameBox, PampaView, TripView, Vignette } from "./look.ts"
-import { beatAt, pulse, shots } from "./score.ts"
+import { Fractal } from "./fractal.ts"
+import { beatNow, filmTime, frameBox, into, PampaView, pulse, since, TripView, Vignette } from "./look.ts"
 import { Skin } from "./skin.ts"
 import { Tele } from "./tele.ts"
+import { avance } from "./timeline.ts"
 import { acidSky, Bit, Manada, Muuu } from "./trip.ts"
 import { air, type Entry, fenceAlong, groundAt, type Vec3, windmill } from "./world.ts"
 
-// The peak. The windmill spins up until it's a turbine, the turbine says its name, and every look
-// of the trip comes back a beat at a time, until the turbine swallows all of it.
+// The peak. The windmill spins up until it's a turbine, the turbine says its name where it's heard,
+// and every look of the trip comes back a beat at a time, until the turbine swallows all of it, on
+// beat 36, and the picture goes white as the tape stops.
 
 const radians = Math.PI / 180
 const facing = mill.facing
@@ -29,13 +31,13 @@ const spinAt = (frame: number) => {
   return f * 4 + 1.6 * f ** 2 + 0.004 * f ** 3.2
 }
 
-const drop = 100
-const montage = { from: 160, to: 360 }
-const swallow = 360
+/** The beats the flashbacks come back on, and the one the turbine swallows the trip on. */
+const montage = { from: 16, to: 36 }
+const swallow = 36
 
-const turbineThings = (frame: number): Array<Entry> => {
+/** The turbine at its `frame`, and its name since `drop`, the frame it's heard on. */
+const turbineThings = (frame: number, drop: number, kick: number, time: number): Array<Entry> => {
   const morph = Animation.progress(frame, 60, 36, "easeInOut")
-  const kick = pulse(shots.turbina.from + frame, 5)
   const spin = spinAt(frame)
   const title = Animation.spring({ frame: frame - drop, fps: 30, damping: 7, mass: 0.6 })
   const out: Array<Entry> = [
@@ -59,7 +61,7 @@ const turbineThings = (frame: number): Array<Entry> => {
       mesh: "ball",
       position: along(hub, front, 0.3),
       scale: 0.5 * morph,
-      color: `hsl(${frame * 7} 100% 60%)`,
+      color: `hsl(${time * 210} 100% 60%)`,
       material: { emission: 3 + 4 * kick },
       shadow: false,
     },
@@ -77,11 +79,16 @@ const turbineThings = (frame: number): Array<Entry> => {
   return out
 }
 
-const peakWorld = (frame: number, camera: Space.Camera, blurOffset = 0): Space.World => {
+const peakWorld = (
+  frame: number,
+  drop: number,
+  kick: number,
+  time: number,
+  camera: Space.Camera,
+  blurOffset = 0,
+): Space.World => {
   const f = frame + blurOffset
   const morph = Animation.progress(f, 60, 36, "easeInOut")
-  const global = shots.turbina.from + frame
-  const kick = pulse(global, 5)
   const tower = windmill({ ...mill, spin: spinAt(f) })
   return air(
     acidSky(1),
@@ -92,14 +99,14 @@ const peakWorld = (frame: number, camera: Space.Camera, blurOffset = 0): Space.W
       // oxlint-disable-next-line typescript/no-misused-spread
       morph >= 1 ? { ...tower, things: tower.things.filter((_, index) => index !== 1) } : tower,
       ...fenceAlong(-22, -60, 60),
-      ...turbineThings(f),
+      ...turbineThings(f, drop, kick, time),
     ],
     {
       bloom: { strength: 1.2, threshold: 0.9, radius: 40 },
       lights: Array.from({ length: 4 }, (_, index) => ({
         kind: "point" as const,
         position: along(along(hub, front, 3), side, (index - 1.5) * 4),
-        color: `hsl(${index * 90 + global * 9} 100% 60%)`,
+        color: `hsl(${index * 90 + time * 270} 100% 60%)`,
         intensity: 2 + 6 * kick,
         range: 14,
       })),
@@ -108,12 +115,11 @@ const peakWorld = (frame: number, camera: Space.Camera, blurOffset = 0): Space.W
   )
 }
 
-const cameraAt = (frame: number): Space.Camera => {
-  const global = shots.turbina.from + frame
-  const kick = pulse(global, 4)
+/** The camera at the shot's `frame`, `swallowed` frames after the swallow. */
+const cameraAt = (frame: number, swallowed: number, kick: number): Space.Camera => {
   const shake: Vec3 = [
-    0.08 * kick * (Animation.random(5, global) - 0.5),
-    0.08 * kick * (Animation.random(6, global) - 0.5),
+    0.08 * kick * (Animation.random(5, Math.round(frame)) - 0.5),
+    0.08 * kick * (Animation.random(6, Math.round(frame)) - 0.5),
     0,
   ]
   if (frame < 60) {
@@ -124,7 +130,7 @@ const cameraAt = (frame: number): Space.Camera => {
       projection: { kind: "perspective", fov: 50 },
     }
   }
-  if (frame < swallow) {
+  if (swallowed < 0) {
     const pull = Animation.progress(frame, 60, 40, "easeInOut")
     const distance = lerp(7, 10.5, pull)
     const sway = 1.2 * Math.sin(frame / 25)
@@ -136,7 +142,7 @@ const cameraAt = (frame: number): Space.Camera => {
     }
   }
   // Into the core.
-  const t = Animation.Easing.easeIn(Animation.progress(frame, swallow, 40))
+  const t = Animation.Easing.easeIn(Animation.progress(swallowed, 0, 40))
   return {
     position: along([hub[0], hub[1] - 0.6 * (1 - t), hub[2]], front, lerp(10.5, 0.6, t)),
     target: hub,
@@ -146,51 +152,97 @@ const cameraAt = (frame: number): Space.Camera => {
 }
 
 /** The turbine and its name, with the fan blurred as it spins. */
-const Peak = (h: Video.H, frame: number) => {
-  const global = shots.turbina.from + frame
-  const kick = pulse(global, 5)
-  const camera = cameraAt(frame)
-  const world = Space.shutter({ samples: 5, open: 0.7 }, (offset) => peakWorld(frame, camera, offset))
-  const swirl = frame >= swallow ? 6 * Animation.progress(frame, swallow, 40, "easeIn") ** 2 : 0
+const Peak = (h: Video.H, now: Video.Now, cut: Cut.Shape, drop: Moment.Moment) => {
+  const { frame } = now
+  const time = filmTime(now)
+  const beat = beatNow(cut, now)
+  const beats = beat.index + beat.phase
+  const kick = pulse(cut, now, 5)
+  const dropped = since(now, drop)
+  const swallowed = (beats - swallow) * beat.frames
+  const camera = cameraAt(frame, swallowed, pulse(cut, now, 4))
+  const world = Space.shutter({ samples: 5, open: 0.7 }, (offset) =>
+    peakWorld(frame, frame - dropped, kick, time, camera, offset),
+  )
+  const swirl = swallowed >= 0 ? 6 * Animation.progress(swallowed, 0, 40, "easeIn") ** 2 : 0
   return TripView(
     h,
     {
-      t: global / 30,
-      swirl: swirl + (frame >= drop ? 0.15 * Math.sin(frame / 8) : 0),
+      t: time,
+      swirl: swirl + (dropped >= 0 ? 0.15 * Math.sin(frame / 8) : 0),
       split: 0.004 + 0.012 * kick,
-      acid: frame >= drop ? 0.08 + 0.25 * kick : 0.1,
+      acid: dropped >= 0 ? 0.08 + 0.25 * kick : 0.1,
       bands: 1.5,
-      hue: global / 20,
+      hue: time * 1.5,
       zoom: 1 + 0.07 * kick + 1.5 * (swirl / 6),
-      kaleido: frame >= 280 && frame < swallow ? 8 : 0,
-      spin: global / 30,
+      kaleido: beats >= 28 && beats < swallow ? 8 : 0,
+      spin: time,
     },
-    [PampaView(h, world, [Skin(h, { frame, missing: 1, rainbow: 0.8, hue: global * 8, eyes: "spiral" })])],
+    [PampaView(h, world, [Skin(h, { frame, missing: 1, rainbow: 0.8, hue: time * 240, eyes: "spiral" })])],
   )
 }
 
-/** Every other beat of the montage, a look from earlier in the trip, at its own wildest. */
-type Flash = (h: Video.H, beat: number, age: number) => Video.Content
+/** A look from earlier in the trip, and how far into its shot it's at its wildest, by the beat it comes back on. */
+interface Flash {
+  readonly view: typeof Manada | typeof Bit | typeof Muuu | typeof Tele | typeof Fractal
+  readonly from: (beat: number) => number
+}
 const flashes: readonly [Flash, ...Array<Flash>] = [
-  (h, beat, age) => Manada(h, 300 + ((beat * 7) % 50) + age),
-  (h, beat, age) => Bit(h, 120 + ((beat * 13) % 100) + age),
-  (h, beat, age) => Muuu(h, 100 + ((beat * 11) % 120) + age),
-  (h, beat, age) => Tele(h, 40 + ((beat * 17) % 200) + age),
-  (h, beat, age) => FractalView(h, 150 + ((beat * 5) % 80) + age, 0.5),
+  { view: Manada, from: (beat) => 300 + ((beat * 7) % 50) },
+  { view: Bit, from: (beat) => 120 + ((beat * 13) % 100) },
+  { view: Muuu, from: (beat) => 100 + ((beat * 11) % 120) },
+  { view: Tele, from: (beat) => 40 + ((beat * 17) % 200) },
+  { view: Fractal, from: (beat) => 150 + ((beat * 5) % 80) },
 ]
 
-export const Turbina = (h: Video.H, frame: number) => {
-  const global = shots.turbina.from + frame
-  const beat = beatAt(global)
-  const white = Animation.progress(frame, 385, 15, "easeIn")
-  if (frame >= 400) return h.rect.geometry(frameBox).style({ fill: "#FFFFFF" })
-  const flash = frame >= montage.from && frame < montage.to && beat.index % 2 === 1
-  const which = Math.floor(beat.index / 2) % flashes.length
-  return h.group(
-    flash ? (flashes[which] ?? flashes[0])(h, beat.index, beat.age) : Peak(h, frame),
-    Vignette(h, 0.5),
-    h.rect
-      .geometry(frameBox)
-      .style({ fill: "#FFFFFF", opacity: Math.max(white, frame === drop || frame === drop + 1 ? 0.9 : 0) }),
-  )
+/** Every other beat of the montage, a look from earlier in the trip, drawn at a moment of its own shot. */
+const Flashback = (h: Video.H, now: Video.Now, cut: Cut.Shape, index: number, age: number) => {
+  const flash = flashes[Math.floor(index / 2) % flashes.length] ?? flashes[0]
+  return Option.match(Cut.find(cut, flash.view), {
+    onNone: () => h.group(),
+    onSome: (shot) => {
+      const then = into(shot, now.fps, (flash.from(index) + age) / now.fps)
+      return Video.at(h, { key: `flash ${index}`, now: then }, () => flash.view(h, { key: `flash ${index}` }))
+    },
+  })
 }
+
+/** The peak: the windmill a turbine, its name where it's heard, the montage, and white. */
+export const Turbina = Video.view({
+  name: "Turbina",
+  props: Schema.Struct({ drop: Moment.Moment }),
+  reads: { time: Video.Time, cut: Cut.Cut },
+  view: (h, { drop }) => {
+    const now = h.reads.time
+    const { cut } = h.reads
+    const beat = beatNow(cut, now)
+    const beats = beat.index + beat.phase
+    if (beats >= 40) return h.rect.geometry(frameBox).style({ fill: "#FFFFFF" })
+    const white = Animation.progress(beats, 38.5, 1.5, "easeIn")
+    const flash = beats >= montage.from && beats < montage.to && beat.index % 2 === 1
+    const dropped = since(now, drop)
+    return h.group(
+      flash ? Flashback(h, now, cut, beat.index, beat.phase * beat.frames) : Peak(h, now, cut, drop),
+      Vignette(h, 0.5),
+      h.rect
+        .geometry(frameBox)
+        .style({ fill: "#FFFFFF", opacity: Math.max(white, dropped >= 0 && dropped < 2 ? 0.9 : 0) }),
+    )
+  },
+})
+
+/** The cold open: a second and a half of the peak, from `avance` seconds into it. */
+export const Avance = Video.view({
+  name: "Avance",
+  reads: { time: Video.Time, cut: Cut.Cut },
+  view: (h) => {
+    const now = h.reads.time
+    return Option.match(Cut.find(h.reads.cut, Turbina), {
+      onNone: () => h.group(),
+      onSome: ({ props, ...shot }) =>
+        Video.at(h, { key: "avance", now: into(shot, now.fps, avance + now.frame / now.fps) }, () =>
+          Turbina(h, { key: "avance", props }),
+        ),
+    })
+  },
+})
