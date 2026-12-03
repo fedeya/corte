@@ -1,0 +1,50 @@
+import type * as Effect from "effect/Effect"
+import * as Function from "effect/Function"
+import * as Pipeable from "effect/Pipeable"
+import type * as Schema from "effect/Schema"
+import type {
+  Composition,
+  Entry,
+  Format,
+  Prepared,
+  PrepareError,
+  PrepareRequirements,
+  Provided,
+} from "../composition.ts"
+
+// A composition's value, apart from the public module so that `Composition.make` and
+// `Film.composition` build one alike: its format, its props' Schema, and how it prepares.
+
+export const TypeId = "~corte/Composition" as const
+
+export const PrepareId = "~corte/Composition/prepare" as const
+
+export const EntryId = "~corte/Composition/Entry" as const
+
+const variance = { _E: Function.identity, _R: Function.identity, _Props: Function.identity }
+
+/** What preparing a composition runs, once its props are decoded. */
+export type Prepare<E, R, Props> = (
+  props: Props,
+) => Effect.Effect<Prepared<E>, E | PrepareError, R | PrepareRequirements>
+
+export class CompositionImpl<E, R, Props> extends Pipeable.Class implements Composition<E, R, Props> {
+  readonly [TypeId] = variance
+  readonly video: Format
+  readonly props: Schema.Codec<Props, unknown>
+  readonly [PrepareId]: Prepare<E, R, Props>
+
+  constructor(video: Format, props: Schema.Codec<Props, unknown>, prepare: Prepare<E, R, Props>) {
+    super()
+    this.video = video
+    this.props = props
+    this[PrepareId] = prepare
+  }
+}
+
+export class EntryImpl<E, R extends Provided, Props>
+  extends CompositionImpl<E, R, Props>
+  implements Entry<E, R, Props>
+{
+  readonly [EntryId] = EntryId
+}

@@ -13,7 +13,7 @@ export { Role } from "./internal/timeline.ts"
  */
 export const fade = Effect.fnUntraced(function* (
   role: Role,
-  options: { readonly to: number; readonly over?: Duration.Input },
+  options: { readonly to: number; readonly over?: Duration.Input | undefined },
 ) {
   const recorder = yield* Timeline
   if (!isGain(options.to)) invalid(recorder, "fade", `A fade of ${role} to ${options.to}: a gain is a number from 0 up`)

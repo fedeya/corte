@@ -4,7 +4,7 @@ import type * as FileSystem from "effect/FileSystem"
 import * as Function from "effect/Function"
 import * as Layer from "effect/Layer"
 import type * as Path from "effect/Path"
-import * as Pipeable from "effect/Pipeable"
+import type * as Pipeable from "effect/Pipeable"
 import type * as PlatformError from "effect/PlatformError"
 import * as Predicate from "effect/Predicate"
 import * as Schema from "effect/Schema"
@@ -13,6 +13,7 @@ import type * as Types from "effect/Types"
 import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner"
 import * as Audio from "./audio.ts"
 import * as Captions from "./captions.ts"
+import * as Internal from "./internal/composition.ts"
 import * as Decoded from "./internal/decoded.ts"
 import type { Gpu } from "./internal/gpu.ts"
 import * as Assets from "./render/assets.ts"
@@ -22,11 +23,21 @@ import * as Speech from "./speech/speech.ts"
 const PositiveInt = Schema.Int.check(Schema.isGreaterThan(0))
 
 /**
- * A composition's format: its size in pixels, its frame rate, and how many frames it lasts.
+ * A film's size in pixels and its frame rate: what a film whose length comes from its timeline,
+ * `Film.composition`, is given.
  *
  * @category models
  */
-export const Spec = Schema.Struct({ ...Scene.Viewport.fields, fps: PositiveInt, durationInFrames: PositiveInt })
+export const Format = Schema.Struct({ ...Scene.Viewport.fields, fps: PositiveInt })
+export type Format = typeof Format.Type
+
+/**
+ * A composition's format and how many frames it lasts: what `Composition.make` is given, and what
+ * every prepared composition has.
+ *
+ * @category models
+ */
+export const Spec = Schema.Struct({ ...Format.fields, durationInFrames: PositiveInt })
 export type Spec = typeof Spec.Type
 
 export { FrameIndex } from "./internal/frame.ts"
@@ -55,6 +66,11 @@ export interface SceneSpan {
   readonly name: string
   readonly startFrame: FrameIndex
   readonly durationInFrames: number
+  /**
+   * How it enters, and the frames it blends with the scene before: in a `Sequence`, its first
+   * `durationInFrames`; in a film made with `Film.composition`, as many centred on `startFrame`, its
+   * cut.
+   */
   readonly transition?: Transition
   readonly audioCues?: ReadonlyArray<{
     readonly localFrame: FrameIndex
@@ -102,11 +118,7 @@ export interface Definition<Props, E, P, R, RA, S> {
  *
  * @category symbols
  */
-export const TypeId = "~corte/Composition" as const
-
-const PrepareId = "~corte/Composition/prepare" as const
-
-const EntryId = "~corte/Composition/Entry" as const
+export const TypeId = Internal.TypeId
 
 /**
  * A film: its format, its props, and how it prepares and draws its frames. `E` is what it fails
@@ -116,16 +128,17 @@ const EntryId = "~corte/Composition/Entry" as const
  * @category models
  */
 export interface Composition<out E = unknown, out R = never, out Props = unknown> extends Pipeable.Pipeable {
-  readonly [TypeId]: {
+  readonly [Internal.TypeId]: {
     readonly _E: Types.Covariant<E>
     readonly _R: Types.Covariant<R>
     readonly _Props: Types.Covariant<Props>
   }
-  readonly video: Spec
+  /** Its size and frame rate. How long it lasts is known once it's prepared: `Prepared.video`. */
+  readonly video: Format
   /** The Schema of its props, which `Composition.decodeInput` decodes `--input` with. */
   readonly props: Schema.Codec<Props, unknown>
   /** corte's own: what `Composition.prepare` runs, with the props decoded. */
-  [PrepareId](props: Props): Effect.Effect<Prepared<E>, E | PrepareError, R | PrepareRequirements>
+  [Internal.PrepareId](props: Props): Effect.Effect<Prepared<E>, E | PrepareError, R | PrepareRequirements>
 }
 
 /**
@@ -146,27 +159,7 @@ export interface Entry<out E = unknown, out R extends Provided = Provided, out P
   R,
   Props
 > {
-  readonly [EntryId]: typeof EntryId
-}
-
-const variance = { _E: Function.identity, _R: Function.identity, _Props: Function.identity }
-
-class CompositionImpl<E, R, Props> extends Pipeable.Class implements Composition<E, R, Props> {
-  readonly [TypeId] = variance
-  readonly video: Spec
-  readonly props: Schema.Codec<Props, unknown>
-  readonly [PrepareId]: (props: Props) => Effect.Effect<Prepared<E>, E | PrepareError, R | PrepareRequirements>
-
-  constructor(video: Spec, props: Schema.Codec<Props, unknown>, run: CompositionImpl<E, R, Props>[typeof PrepareId]) {
-    super()
-    this.video = video
-    this.props = props
-    this[PrepareId] = run
-  }
-}
-
-class EntryImpl<E, R extends Provided, Props> extends CompositionImpl<E, R, Props> implements Entry<E, R, Props> {
-  readonly [EntryId] = EntryId
+  readonly [Internal.EntryId]: typeof Internal.EntryId
 }
 
 /**
@@ -235,11 +228,13 @@ export function make<Props, E, P, R, RA, S>(
   | Composition<E | P | S, Exclude<R, Assets.Assets> | RA, Props> {
   if (definition.props === undefined) {
     const { props: _, ...rest } = definition
-    return new CompositionImpl<E | P | S, Exclude<R, Assets.Assets> | RA, NoProps>(definition.video, NoProps, (props) =>
-      run(rest, props),
+    return new Internal.CompositionImpl<E | P | S, Exclude<R, Assets.Assets> | RA, NoProps>(
+      definition.video,
+      NoProps,
+      (props) => run(rest, props),
     )
   }
-  return new CompositionImpl<E | P | S, Exclude<R, Assets.Assets> | RA, Props>(
+  return new Internal.CompositionImpl<E | P | S, Exclude<R, Assets.Assets> | RA, Props>(
     definition.video,
     definition.props,
     (props) => run(definition, props),
@@ -274,7 +269,7 @@ export function make<Props, E, P, R, RA, S>(
  * @category constructors
  */
 export const entry = <E, R extends Provided, Props>(composition: Composition<E, R, Props>): Entry<E, R, Props> =>
-  new EntryImpl(composition.video, composition.props, (props) => composition[PrepareId](props))
+  new Internal.EntryImpl(composition.video, composition.props, (props) => composition[Internal.PrepareId](props))
 
 /**
  * True for a composition from any copy of corte, which `instanceof` can't promise.
@@ -282,7 +277,7 @@ export const entry = <E, R extends Provided, Props>(composition: Composition<E, 
  * @category guards
  */
 export const isComposition = (value: unknown): value is Composition<unknown, unknown, unknown> =>
-  Predicate.hasProperty(value, TypeId) && Predicate.hasProperty(value, PrepareId)
+  Predicate.hasProperty(value, Internal.TypeId) && Predicate.hasProperty(value, Internal.PrepareId)
 
 /**
  * True for a composition that went through `Composition.entry`, which checked that it needs only
@@ -291,7 +286,7 @@ export const isComposition = (value: unknown): value is Composition<unknown, unk
  * @category guards
  */
 export const isEntry = (value: unknown): value is Entry =>
-  isComposition(value) && Predicate.hasProperty(value, EntryId) && value[EntryId] === EntryId
+  isComposition(value) && Predicate.hasProperty(value, Internal.EntryId) && value[Internal.EntryId] === Internal.EntryId
 
 /**
  * Gives a composition services, from a Layer, several, or a Context: what it needs that they
@@ -377,10 +372,10 @@ const provideLayer = <E, R, Props, ROut, E2, RIn>(
   self: Composition<E, R, Props>,
   layer: Layer.Layer<ROut, E2, RIn>,
 ): Composition<E | E2, RIn | Exclude<R, ROut>, Props> =>
-  new CompositionImpl(self.video, self.props, (props) =>
+  new Internal.CompositionImpl(self.video, self.props, (props) =>
     // Built in the preparation's scope, not just around `prepare`, so the services outlive it and
     // serve every frame: `Effect.provide` would release them as soon as `prepare` returned.
-    Layer.build(layer).pipe(Effect.flatMap((context) => self[PrepareId](props).pipe(Effect.provide(context)))),
+    Layer.build(layer).pipe(Effect.flatMap((context) => self[Internal.PrepareId](props).pipe(Effect.provide(context)))),
   )
 
 /**
@@ -523,6 +518,11 @@ export interface Prepared<E> {
   >
   /** Every cue by name: the declared moments, and the clips with an `id` as they were placed and said. */
   readonly cues: Effect.Effect<Audio.Cues, Audio.AudioError | Speech.SpeechError>
+  /**
+   * What it likely gets wrong, at the frame where it happens: voices over each other or cut short,
+   * and, in a film, sounds that start before it or play past its end. `corte timeline` lists them.
+   */
+  readonly problems: Effect.Effect<ReadonlyArray<Audio.Problem>, Audio.AudioError | Speech.SpeechError>
 }
 
 const decodeSpec = Schema.decodeUnknownEffect(Spec, { onExcessProperty: "error" })
@@ -561,7 +561,7 @@ export const prepare = <E, R, Props>(
     ? decodeInput(composition, undefined)
     : Schema.decodeEffect(Schema.toType(composition.props))(props)
   ).pipe(
-    Effect.flatMap((props) => composition[PrepareId](props)),
+    Effect.flatMap((props) => composition[Internal.PrepareId](props)),
     Effect.withSpan("Composition.prepare"),
   )
 
@@ -660,7 +660,11 @@ const run = Effect.fnUntraced(function* <Props, E, P, R, RA, S>(
   })
 
   const { scenes = [] } = definition
-  const prepared: Prepared<E> = { video, assets, sceneAt, scenes, audio, captions, cues: cueSheet }
+  const problems = audio.pipe(
+    Effect.flatMap((timeline) => Audio.problems(timeline, video.fps)),
+    Effect.provideContext(platform),
+  )
+  const prepared: Prepared<E> = { video, assets, sceneAt, scenes, audio, captions, cues: cueSheet, problems }
   return prepared
 })
 

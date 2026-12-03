@@ -4,7 +4,7 @@ import { FrameIndex, type Spec } from "corte/Composition"
 import { Composition, Replay, Scene, Video, VideoUI } from "corte"
 import { assets } from "../hello-video/settings.ts"
 
-const video = Object.freeze({ width: 1920, height: 1080, fps: 30, durationInFrames: 300 } satisfies Spec)
+export const video = Object.freeze({ width: 1920, height: 1080, fps: 30, durationInFrames: 300 } satisfies Spec)
 const artwork = Scene.AssetId.make("wave")
 
 const Title = Scene.PlainText.check(Schema.isMinLength(1))

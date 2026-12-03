@@ -230,7 +230,7 @@ const timeline = Command.make(
             clip.source.kind === "file"
               ? String(clip.source.path)
               : clip.source.kind === "wav"
-                ? "generated WAV"
+                ? (clip.source.name ?? "generated WAV")
                 : clip.source.text
           return {
             startFrame,
@@ -244,7 +244,7 @@ const timeline = Command.make(
       )
       // The cues the picture keeps time with, and what the timeline likely gets wrong.
       const cues = Object.entries(yield* prepared.cues).sort(([, a], [, b]) => a.start - b.start)
-      const warnings = yield* Audio.problems(resolved, video.fps)
+      const warnings = yield* prepared.problems
       const lines = [
         `${video.durationInFrames} frames · ${video.fps} fps`,
         ...(scenes.length === 0 ? ["No named scenes"] : []),

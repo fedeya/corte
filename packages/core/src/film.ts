@@ -1,17 +1,30 @@
 import type * as Component from "effect/ui/Component"
 import * as Cause from "effect/Cause"
+import * as Context from "effect/Context"
 import * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
 import * as Exit from "effect/Exit"
+import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
 import * as SchemaAST from "effect/SchemaAST"
 import * as Scope from "effect/Scope"
+import { Easing } from "./animation.ts"
+import * as Composition from "./composition.ts"
+import * as Cut from "./cut.ts"
 import type { Elements } from "./effect-ui/elements.ts"
+import type { SceneTreeError } from "./effect-ui/renderer.ts"
 import type { Provided } from "./effect-ui/shared.ts"
+import * as Internal from "./internal/composition.ts"
+import * as Decoded from "./internal/decoded.ts"
+import { drawerOf } from "./internal/film-render.ts"
+import { soundtrack } from "./internal/film-sound.ts"
 import * as FilmTime from "./internal/film-time.ts"
+import { blend } from "./internal/transition.ts"
 import {
   now as filmNow,
+  describeTempo,
   invalid,
+  isTempo,
   makeRecorder,
   type OpenShot,
   type Recorder,
@@ -22,7 +35,9 @@ import {
   type Transition,
 } from "./internal/timeline.ts"
 import * as Moment from "./moment.ts"
+import * as Assets from "./render/assets.ts"
 import type * as Sound from "./sound.ts"
+import { Tempo } from "./tempo.ts"
 
 // A film's timeline is an ordinary Effect, run in film time: `Effect.sleep` is a pause, `yield*` is
 // "then", `Effect.all` with concurrency is "together", `Effect.repeat` with a Schedule is a rhythm,
@@ -101,9 +116,12 @@ export type ReadsNoKey<S> = [Exclude<S, Provided | Component.Shared<"CutProvider
  */
 export interface ShotOptions {
   /** Tells two shots of one view apart, in the layout and for `Cut.find`. The view's name by default. */
-  readonly key?: string
-  /** How it enters over the end of the shot before it, centred on the cut. */
-  readonly enter?: { readonly kind: Transition["kind"]; readonly over: Duration.Input }
+  readonly key?: string | undefined
+  /**
+   * How it enters over the end of the shot before it, centred on the cut: `over` some time, more
+   * than none. Without it, the shot cuts in.
+   */
+  readonly enter?: { readonly kind: Transition["kind"]; readonly over: Duration.Input } | undefined
 }
 
 /**
@@ -171,10 +189,12 @@ export function shot<
   program: Effect.Effect<A, E, R>,
   options: ShotOptions & { readonly shares: Component.SharedKey<Owner, A> },
 ): Effect.Effect<A, E, Exclude<R, Scope.Scope> | Timeline>
+// The overloads check what a view reads and what a shot shares; past them, a view reads what every
+// shot has, and a key's value is decoded with its own Schema.
 export function shot<Props, A, E, R>(
-  view: View<string, Props, unknown, unknown, unknown, Component.Shared<string>>,
+  view: View<string, Props, unknown, unknown, unknown>,
   program: Effect.Effect<A, E, R>,
-  options: ShotOptions & { readonly shares?: Component.SharedKey<string, A> } = {},
+  options: ShotOptions & { readonly shares?: Component.SharedKey<string, unknown> | undefined } = {},
 ): Effect.Effect<A, E, Exclude<R, Scope.Scope> | Timeline> {
   return Effect.gen(function* () {
     const recorder = yield* Timeline
@@ -182,18 +202,22 @@ export function shot<Props, A, E, R>(
     registerView(recorder, name, view)
     const shares = options.shares
     if (shares !== undefined) registerKey(recorder, shares)
-    const enter = options.enter
+    const key = options.key ?? name
+    const enter = options.enter === undefined ? undefined : entrance(recorder, key, options.enter)
     const record: OpenShot = {
-      key: options.key ?? name,
+      key,
       view: name,
       needsValue: shares !== undefined || hasFields(view.props),
       start: yield* filmNow,
       end: undefined,
       value: undefined,
       outcome: "running",
-      ...(enter === undefined ? {} : { enter: { kind: enter.kind, over: Duration.fromInputUnsafe(enter.over) } }),
+      ...(enter === undefined ? {} : { enter }),
     }
     recorder.shots.push(record)
+    if (!recorder.drawers.has(record.key)) {
+      recorder.drawers.set(record.key, drawerOf(view, shares, shares?.sharesSchema))
+    }
     // However the program ends, the shot ends there: returned, failed, or cut short.
     const value = yield* Effect.scoped(program).pipe(
       Effect.onExit((exit) =>
@@ -210,6 +234,25 @@ export function shot<Props, A, E, R>(
         : { _tag: "Props", props: record.needsValue ? encode(recorder, record.key, view.props, value) : {} }
     return value
   })
+}
+
+// A shot's entrance, over a span a transition can take: some time, finite. Another is noted, and
+// fails the layout; the shot cuts in meanwhile.
+const entrance = (
+  recorder: Recorder,
+  key: string,
+  enter: NonNullable<ShotOptions["enter"]>,
+): Transition | undefined => {
+  const over = Duration.fromInput(enter.over)
+  if (Option.isSome(over) && Duration.isFinite(over.value) && Duration.toMillis(over.value) > 0) {
+    return { kind: enter.kind, over: over.value }
+  }
+  invalid(
+    recorder,
+    "transition",
+    `The shot "${key}" enters over ${String(enter.over)}: a transition takes some time, finite and more than none. Leave enter out for a cut`,
+  )
+  return undefined
 }
 
 // A view takes props only when its Schema has fields: one without ignores what its program returns.
@@ -428,14 +471,15 @@ export class ShotUnfinishedError extends Schema.TaggedError<ShotUnfinishedError>
 }
 
 /**
- * The timeline gave a value a film can't keep: a shot's value its Schema doesn't encode, a gain or
- * a fade that isn't a number from 0 up, or a tempo that isn't one.
+ * The timeline gave a value a film can't keep: a shot's value its Schema doesn't encode, a
+ * transition over no time, a gain or a fade that isn't a number from 0 up, or a tempo that isn't
+ * one, read or only provided.
  *
  * @category errors
  */
 export class InvalidValueError extends Schema.TaggedError<InvalidValueError>("corte/Film/InvalidValueError")(
   "InvalidValueError",
-  { what: Schema.Literals(["shot", "gain", "fade", "tempo"]), detail: Schema.String },
+  { what: Schema.Literals(["shot", "transition", "gain", "fade", "tempo"]), detail: Schema.String },
 ) {
   override get message(): string {
     return this.detail
@@ -456,16 +500,49 @@ export class NothingToTransitionFromError extends Schema.TaggedError<NothingToTr
 }
 
 /**
- * A transition was longer than its shot, or the one before it, can cover: half of it falls on
- * each side of the cut.
+ * A shot is too short for its transitions: half of its own entrance falls after its start, half of
+ * the next shot's before its end, and together they take more than it lasts. `key` is that shot,
+ * `next` the one whose entrance it also covers.
  *
  * @category errors
  */
 export class TransitionTooLongError extends Schema.TaggedError<TransitionTooLongError>(
   "corte/Film/TransitionTooLongError",
-)("TransitionTooLongError", { key: Schema.String }) {
+)("TransitionTooLongError", {
+  key: Schema.String,
+  /** How long the shot lasts. */
+  length: Schema.Duration,
+  /** Half its own entrance: zero when it cuts in. */
+  entering: Schema.Duration,
+  /** Half the next shot's entrance: zero when the next one cuts in, or there is none. */
+  leaving: Schema.Duration,
+  next: Schema.optionalKey(Schema.String),
+}) {
   override get message(): string {
-    return `The shot "${this.key}" enters with a transition longer than it, or than the shot before it, can cover: half of it falls on each side of the cut`
+    const parts = [
+      ...(Duration.isZero(this.entering) ? [] : [`half of its own entrance, ${seconds(this.entering)}`]),
+      ...(Duration.isZero(this.leaving)
+        ? []
+        : [`half of "${this.next ?? "the next shot"}"'s, ${seconds(this.leaving)}`]),
+    ]
+    return `The shot "${this.key}" lasts ${seconds(this.length)}, and its transitions take ${seconds(Duration.sum(this.entering, this.leaving))} of it: ${parts.join(", and ")}. A transition is centred on its cut; make the shot longer, or a transition shorter`
+  }
+}
+
+const seconds = (span: Duration.Duration) => {
+  const count = Number(Duration.toSeconds(span).toFixed(3))
+  return `${count} ${count === 1 ? "second" : "seconds"}`
+}
+
+/**
+ * A film's timeline put no shot on screen: a film lasts as long as its picture, so a timeline with
+ * no shot isn't one.
+ *
+ * @category errors
+ */
+export class NoShotsError extends Schema.TaggedError<NoShotsError>("corte/Film/NoShotsError")("NoShotsError", {}) {
+  override get message(): string {
+    return "The timeline put no shot on screen: a film lasts as long as its picture, so start one with Film.shot"
   }
 }
 
@@ -492,6 +569,7 @@ export class LayoutError extends Schema.TaggedError<LayoutError>("corte/Film/Lay
     InvalidValueError,
     NothingToTransitionFromError,
     TransitionTooLongError,
+    NoShotsError,
   ]),
 }) {
   override readonly cause = this.reason
@@ -536,7 +614,13 @@ const tasksPerInstant = 100_000
  *
  * @category laying out
  */
-export const layout = Effect.fnUntraced(function* <E, R>(timeline: Effect.Effect<void, E, R>) {
+export const layout = <E, R>(
+  timeline: Effect.Effect<void, E, R>,
+): Effect.Effect<Layout, LayoutError | E, Exclude<Exclude<R, Scope.Scope>, Timeline>> =>
+  Effect.map(run(timeline), ({ layout }) => layout)
+
+// Lays a film out, and keeps what draws each of its shots, for `Film.composition`.
+const run = Effect.fnUntraced(function* <E, R>(timeline: Effect.Effect<void, E, R>) {
   const context = yield* Effect.context<Exclude<Exclude<R, Scope.Scope>, Timeline>>()
   const scope = yield* Scope.make()
   const recorder = makeRecorder(scope)
@@ -571,9 +655,16 @@ export const layout = Effect.fnUntraced(function* <E, R>(timeline: Effect.Effect
     return yield* fail(new InterruptedError())
   }
   yield* outcome.exit
+  // A film provided a tempo has it from the start, whether or not its timeline asked for it.
+  const tempo = Context.getOption(context, Tempo)
+  if (recorder.tempo.length === 0 && Option.isSome(tempo)) {
+    const { bpm, beatsPerBar } = tempo.value
+    if (isTempo(tempo.value)) recorder.tempo.push({ at: Moment.zero, bpm, beatsPerBar })
+    else invalid(recorder, "tempo", `A tempo of ${describeTempo(tempo.value)} isn't one a film can keep`)
+  }
   const timing = yield* settle(recorder)
   const laidOut: Layout = { timing, views: recorder.views, keys: recorder.keys, sounds: recorder.soundsByName }
-  return laidOut
+  return { layout: laidOut, drawers: recorder.drawers }
 })
 
 // The recording closed and checked: what can't render fails, what's only likely wrong is a problem.
@@ -593,9 +684,13 @@ const settle = Effect.fnUntraced(function* (recorder: Recorder) {
       )
     }
   }
+  if (recorder.shots.length === 0) return yield* fail(new NoShotsError())
   const shots = recorder.shots.map((shot) => ({ ...shot, end: shot.end ?? shot.start }))
   const ordered = [...shots].sort((a, b) => Moment.Order(a.start, b.start))
   let covered = Moment.zero
+  // Half a shot's entrance: a transition is centred on its cut, half over each shot.
+  const half = (shot: { readonly enter?: Transition } | undefined) =>
+    shot?.enter === undefined ? Duration.zero : Duration.divideUnsafe(shot.enter.over, 2)
   for (const [index, shot] of ordered.entries()) {
     if (!Moment.isGreaterThan(shot.end, shot.start)) return yield* fail(new EmptyShotError({ key: shot.key }))
     if (Moment.isGreaterThan(shot.start, covered)) {
@@ -605,14 +700,24 @@ const settle = Effect.fnUntraced(function* (recorder: Recorder) {
     if (before !== undefined && Moment.isGreaterThan(before.end, shot.start)) {
       return yield* fail(new ShotsOverlapError({ first: before.key, second: shot.key }))
     }
-    if (shot.enter !== undefined) {
-      if (before === undefined) return yield* fail(new NothingToTransitionFromError({ key: shot.key }))
-      // Centred on the cut: half over the end of the shot before, half over the start of this one.
-      const half = Duration.toSeconds(shot.enter.over) / 2
-      const length = (from: Moment.Moment, to: Moment.Moment) => Moment.toSeconds(to) - Moment.toSeconds(from)
-      if (half > length(before.start, before.end) || half > length(shot.start, shot.end)) {
-        return yield* fail(new TransitionTooLongError({ key: shot.key }))
-      }
+    if (shot.enter !== undefined && before === undefined) {
+      return yield* fail(new NothingToTransitionFromError({ key: shot.key }))
+    }
+    // A shot covers the second half of its own entrance and the first half of the next one's.
+    const next = ordered[index + 1]
+    const entering = half(shot)
+    const leaving = half(next)
+    const length = Moment.distance(shot.start, shot.end)
+    if (Duration.isGreaterThan(Duration.sum(entering, leaving), length)) {
+      return yield* fail(
+        new TransitionTooLongError({
+          key: shot.key,
+          length,
+          entering,
+          leaving,
+          ...(next === undefined || Duration.isZero(leaving) ? {} : { next: next.key }),
+        }),
+      )
     }
     covered = shot.end
   }
@@ -643,4 +748,295 @@ const settle = Effect.fnUntraced(function* (recorder: Recorder) {
     problems,
   }
   return timing
+})
+
+// ---------------------------------------------------------------------------
+// A film as a composition.
+// ---------------------------------------------------------------------------
+
+/**
+ * What a film is made from: its size and frame rate, what it draws with, and its timeline, which
+ * gets the film's props.
+ *
+ * @category models
+ */
+export interface Options<Props, E, R, RA, S> {
+  /**
+   * Its size and frame rate, and nothing else: it lasts as long as its timeline keeps a shot on
+   * screen, so a `Composition.Spec`, which has a length, isn't one.
+   */
+  readonly video: Composition.Format & { readonly durationInFrames?: never }
+  /**
+   * The props `--input` gives, as JSON, decoded with this Schema's JSON form. A film without them
+   * takes no `--input`.
+   */
+  readonly props?: Schema.Codec<Props, unknown> | undefined
+  /** What it draws with. A source whose own `prepare` fails puts its errors in `E`. */
+  readonly assets: Assets.Options<RA, S>
+  /** The film's timeline, laid out once a preparation, with the film's props. */
+  readonly timeline: (props: Props) => Effect.Effect<void, E, R>
+}
+
+/**
+ * What a film's timeline needs that the film doesn't provide itself: all but its timeline, its
+ * Scope and its assets.
+ *
+ * @category type-level
+ */
+export type Needs<R> = Exclude<Exclude<Exclude<R, Assets.Assets>, Scope.Scope>, Timeline>
+
+/**
+ * A film made from its timeline: it lays the timeline out when it's prepared, lasts as long as its
+ * picture, draws each frame from the shot on screen then, blending two over a transition centred on
+ * their cut, and plays what the timeline plays. Every shot's view reads the moment, the fonts and
+ * the cut (`Cut.Cut`). What the timeline needs, such as a `Tempo`, goes in `R`, for
+ * `Composition.provide`.
+ *
+ * ```ts
+ * import { Effect, Schema } from "effect"
+ * import { Animation, Composition, Film, Moment, Sound, Tempo, Video } from "corte"
+ *
+ * const Title = Video.view({
+ *   name: "Title",
+ *   props: Schema.Struct({ text: Schema.String }),
+ *   reads: { time: Video.Time },
+ *   view: (h, { text }) =>
+ *     h.label
+ *       .geometry({ x: 960, y: 540 })
+ *       .style({ fontSize: 96, fill: "#FFFFFF", anchor: "middle", opacity: Animation.progress(h.reads.time.frame, 0, 12) })
+ *       .children(text),
+ * })
+ *
+ * const Ball = Video.view({
+ *   name: "Ball",
+ *   props: Schema.Struct({ drop: Moment.Moment, land: Moment.Moment }),
+ *   reads: { time: Video.Time },
+ *   view: (h, { drop, land }) => {
+ *     const fall = Moment.progress(h.reads.time.at, { from: drop, to: land })
+ *     return h.ellipse.geometry({ cx: 960, cy: 100 + 800 * fall * fall, rx: 60, ry: 60 }).style({ fill: "#FFFFFF" })
+ *   },
+ * })
+ *
+ * const thud = Sound.synth("thud", {
+ *   length: "0.4 seconds",
+ *   points: { hit: "20 millis" },
+ *   render: (age) => Math.sin(2 * Math.PI * 60 * age) * Math.exp(-age * 12),
+ * })
+ *
+ * export default Film.composition({
+ *   video: { width: 1920, height: 1080, fps: 30 },
+ *   assets: { fonts: { Inter: new URL("./Inter-SemiBold.otf", import.meta.url) } },
+ *   timeline: () =>
+ *     Effect.gen(function* () {
+ *       yield* Film.shot(Title, Effect.as(Tempo.next("bar"), { text: "Una pelota" }))
+ *       yield* Film.shot(
+ *         Ball,
+ *         Effect.gen(function* () {
+ *           const drop = yield* Film.now
+ *           yield* Effect.sleep("0.6 seconds")
+ *           yield* Sound.play(thud, { sync: "hit" })
+ *           const land = yield* Film.now
+ *           yield* Effect.sleep("1 second")
+ *           return { drop, land }
+ *         }),
+ *         { enter: { kind: "fade", over: "0.4 seconds" } },
+ *       )
+ *     }),
+ * }).pipe(Composition.provide(Tempo.layer({ bpm: 96 })), Composition.entry)
+ * ```
+ *
+ * @category constructors
+ */
+export function composition<E = never, R = never, RA = never, S = never>(
+  options: Options<Record<never, never>, E, R, RA, S> & { readonly props?: undefined },
+): Composition.Composition<
+  E | LayoutError | ShotBetweenFramesError | SceneTreeError | S,
+  Needs<R> | RA,
+  Composition.NoProps
+>
+/**
+ * A film that takes props: `--input` holds them as JSON, decoded with `props`, and its timeline gets them.
+ *
+ * @category constructors
+ */
+export function composition<Props, E = never, R = never, RA = never, S = never>(
+  options: Options<Props, E, R, RA, S> & { readonly props: Schema.Codec<Props, unknown> },
+): Composition.Composition<E | LayoutError | ShotBetweenFramesError | SceneTreeError | S, Needs<R> | RA, Props>
+export function composition<Props, E, R, RA, S>(
+  options:
+    | (Options<Record<never, never>, E, R, RA, S> & { readonly props?: undefined })
+    | (Options<Props, E, R, RA, S> & { readonly props: Schema.Codec<Props, unknown> }),
+):
+  | Composition.Composition<
+      E | LayoutError | ShotBetweenFramesError | SceneTreeError | S,
+      Needs<R> | RA,
+      Composition.NoProps
+    >
+  | Composition.Composition<E | LayoutError | ShotBetweenFramesError | SceneTreeError | S, Needs<R> | RA, Props> {
+  if (options.props === undefined) {
+    const { timeline } = options
+    return new Internal.CompositionImpl<
+      E | LayoutError | ShotBetweenFramesError | SceneTreeError | S,
+      Needs<R> | RA,
+      Composition.NoProps
+    >(options.video, Composition.NoProps, (props) => prepare(options, timeline(props)))
+  }
+  const { timeline } = options
+  return new Internal.CompositionImpl<
+    E | LayoutError | ShotBetweenFramesError | SceneTreeError | S,
+    Needs<R> | RA,
+    Props
+  >(options.video, options.props, (props) => prepare(options, timeline(props)))
+}
+
+/**
+ * A shot no frame shows: it starts and ends between two frames' starts, at the film's frame rate.
+ *
+ * @category errors
+ */
+export class ShotBetweenFramesError extends Schema.TaggedError<ShotBetweenFramesError>(
+  "corte/Film/ShotBetweenFramesError",
+)("ShotBetweenFramesError", { key: Schema.String, length: Schema.Duration, fps: Schema.Finite }) {
+  override get message(): string {
+    return `The shot "${this.key}" lasts ${seconds(this.length)}, and no frame starts in it at ${this.fps} fps, so it's never on screen: make it last at least a frame, 1/${this.fps} of a second, or leave it out`
+  }
+}
+
+const decodeFormat = Schema.decodeUnknownEffect(
+  Composition.Format.annotate({
+    messageUnexpectedKey:
+      "A film's video takes its width, height and fps alone: it lasts as long as its timeline keeps a shot on screen",
+  }),
+  { onExcessProperty: "error" },
+)
+
+// The frames that start before a moment: the frame a moment is in starts at or before it.
+const framesBefore = (moment: Moment.Moment, fps: number) =>
+  moment.flicks <= 0 ? 0 : Moment.toFrame(Moment.fromFlicksUnsafe(moment.flicks - 1), fps) + 1
+
+const prepare = Effect.fnUntraced(function* <E, R, RA, S>(
+  options: { readonly video: Composition.Format; readonly assets: Assets.Options<RA, S> },
+  timeline: Effect.Effect<void, E, R>,
+) {
+  const format = Object.freeze({ ...(yield* decodeFormat(options.video)) })
+  const { fps } = format
+  const assets = yield* Assets.load(options.assets, format)
+  const { layout: laidOut, drawers } = yield* run(timeline.pipe(Effect.provideService(Assets.Assets, assets)))
+  const { timing } = laidOut
+  const video: Composition.Spec = Object.freeze({ ...format, durationInFrames: framesBefore(timing.end, fps) })
+  const cut = Cut.fromTiming(timing)
+  const ordered = [...timing.shots].sort((a, b) => Moment.Order(a.start, b.start))
+  for (const shot of ordered) {
+    if (framesBefore(shot.start, fps) === framesBefore(shot.end, fps)) {
+      return yield* new ShotBetweenFramesError({ key: shot.key, length: Moment.distance(shot.start, shot.end), fps })
+    }
+  }
+
+  // Each shot's drawing, its props or the value it shares decoded once, and the frames it's on screen.
+  const shots = yield* Effect.forEach(ordered, (shot) => {
+    const drawer = drawers.get(shot.key)
+    // `Film.shot` makes one for each key it records.
+    if (drawer === undefined) return Effect.die(`No drawing for the shot "${shot.key}"`)
+    return Effect.map(drawer(shot._tag === "Props" ? { props: shot.props } : { value: shot.value }), (draw) => ({
+      shot,
+      draw,
+      first: framesBefore(shot.start, fps),
+      last: framesBefore(shot.end, fps),
+    }))
+  })
+  type Placed = (typeof shots)[number]
+
+  const draw = (placed: Placed, frame: number) =>
+    placed.draw({
+      now: {
+        frame: frame - placed.first,
+        durationInFrames: placed.last - placed.first,
+        fps,
+        at: Moment.fromFrameUnsafe(frame, fps),
+        cues: {},
+      },
+      fonts: assets.fonts,
+      cut,
+      viewport: format,
+    })
+
+  // Two shots over a transition centred on their cut, the incoming one over the outgoing one as the
+  // frame goes through it: every frame of it shows both, as `Sequence`'s do.
+  const frameLength = Moment.flicksPerSecond / fps
+  const across = Effect.fnUntraced(function* (outgoing: Placed, incoming: Placed, enter: Transition, frame: number) {
+    const over = Duration.toSeconds(enter.over) * Moment.flicksPerSecond
+    const from = incoming.shot.start.flicks - over / 2
+    const at = Moment.fromFrameUnsafe(frame, fps).flicks
+    const progress = Easing.easeInOut(Math.min(1, Math.max(0, (at - from + frameLength) / (over + frameLength))))
+    const [before, after] = yield* Effect.all([draw(outgoing, frame), draw(incoming, frame)], { concurrency: 2 })
+    const blended = blend(enter.kind, progress, before, after)
+    // Built only from checked frames and an eased progress in [0, 1].
+    return Decoded.has(before) && Decoded.has(after) ? Decoded.mark(blended) : blended
+  })
+
+  const sceneAt = Effect.fnUntraced(function* (frame: Composition.FrameIndex) {
+    if (frame >= video.durationInFrames) {
+      return yield* new Composition.FrameError({
+        reason: new Composition.FrameOutOfRangeError({ frame, durationInFrames: video.durationInFrames }),
+      })
+    }
+    const at = Moment.fromFrameUnsafe(frame, fps).flicks
+    const index = shots.findIndex(({ shot }) => shot.start.flicks <= at && at < shot.end.flicks)
+    const current = shots[index]
+    // Shots cover the film from its start to its end, and frames past it fail above.
+    if (current === undefined) return yield* Effect.die(`No shot covers frame ${frame}`)
+    const half = (enter: Transition) => (Duration.toSeconds(enter.over) * Moment.flicksPerSecond) / 2
+    const previous = shots[index - 1]
+    const entering = current.shot.enter
+    if (previous !== undefined && entering !== undefined && at < current.shot.start.flicks + half(entering)) {
+      return yield* across(previous, current, entering, frame)
+    }
+    const next = shots[index + 1]
+    const leaving = next?.shot.enter
+    if (next !== undefined && leaving !== undefined && at >= next.shot.start.flicks - half(leaving)) {
+      return yield* across(current, next, leaving, frame)
+    }
+    return yield* draw(current, frame)
+  })
+
+  // A scene's transition is the frames that blend: centred on its start, as its cut is.
+  const blended = (start: Moment.Moment, enter: Transition) => {
+    const half = Duration.divideUnsafe(enter.over, 2)
+    return framesBefore(Moment.add(start, half), fps) - framesBefore(Moment.subtract(start, half), fps)
+  }
+  const scenes: ReadonlyArray<Composition.SceneSpan> = shots.map(({ shot, first, last }) => {
+    const frames = shot.enter === undefined ? 0 : blended(shot.start, shot.enter)
+    return {
+      name: shot.key,
+      startFrame: Composition.FrameIndex.make(first),
+      durationInFrames: last - first,
+      ...(shot.enter === undefined || frames === 0
+        ? {}
+        : { transition: { kind: shot.enter.kind, durationInFrames: frames } }),
+    }
+  })
+  const audio = yield* Effect.cached(Effect.sync(() => soundtrack(timing, laidOut.sounds, fps)))
+  // What the layout found likely wrong, at the frame it's heard: a film has no voices yet to check.
+  const problems = timing.problems.map((problem) =>
+    problem._tag === "SoundBeforeStart"
+      ? {
+          frame: 0,
+          message: `"${problem.sound}" starts ${seconds(Moment.distance(problem.start, Moment.zero))} before the film: what plays before the film starts isn't heard`,
+        }
+      : {
+          frame: video.durationInFrames,
+          message: `"${problem.sound}" plays ${seconds(Moment.distance(timing.end, problem.end))} past the film's end, which cuts it: end it sooner, or let a shot run until it's done`,
+        },
+  )
+  const prepared: Composition.Prepared<SceneTreeError> = {
+    video,
+    assets,
+    sceneAt,
+    scenes,
+    audio,
+    captions: Effect.succeed([]),
+    cues: Effect.succeed({}),
+    problems: Effect.succeed(problems),
+  }
+  return prepared
 })
