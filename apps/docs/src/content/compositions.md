@@ -107,7 +107,7 @@ export default Film.composition({
 }).pipe(Composition.provide(Tempo.layer({ bpm: 96 })), Composition.entry)
 ```
 
-It has no `durationInFrames`: a film lasts as long as its picture, until the last shot ends, so its `video` takes the size and frame rate alone. Preparing it lays the timeline out once, on film time's own clock, and fails with a `LayoutError` that says why when it can't: no shot at all, a stretch with nothing on screen, two shots at once, a shot too short for its transitions, a timeline that waits on a file. A shot so short that no frame starts in it fails too, with a `ShotBetweenFramesError`. Each frame draws the shot on screen at its moment, with the frame counted from the shot's start in `Video.Time`. A shot that enters with a transition blends over the one before it for `over`, half on each side of the cut, so neither shot gets shorter:
+It has no `durationInFrames`: a film lasts as long as its picture, until the last shot ends, so its `video` takes the size and frame rate alone. Preparing it lays the timeline out once, on film time's own clock, and fails with a `LayoutError` that says why when it can't: no shot at all, a stretch with nothing on screen, two shots at once, a shot too short for its transitions, a timeline that waits on a file. A shot is on screen from the frame its start falls in, so its cut is on that frame, and a sound that starts with the shot is heard in it; a frame two shots start in shows the later one, so a shot so short that the next one starts in its frame is never on screen, and fails with a `ShotBetweenFramesError`. Each frame draws the shot on screen then, with the frame counted from the shot's start in `Video.Time`. A shot that enters with a transition blends over the one before it for `over`, half on each side of the cut, the start of the shot's first frame, so neither shot gets shorter. The incoming shot shows for half of `over` before its program starts, and what that plays on its first moment:
 
 | Kind | What it does |
 |---|---|
@@ -223,7 +223,7 @@ corte timeline Trailer.ts
 corte inspect Trailer.ts --at 120 --json
 ```
 
-`timeline` lists every shot with its frame range and transition, every sound and line with the frames it spans, and warnings: a voice that starts a line before its last one ends, a line said past the film's end, and sounds that start before the film or play past its end. `inspect` prints the scene IR of one frame, which is what every renderer draws.
+`timeline` lists every shot with its frame range, and in a film its start and end to the flick and the frames its transition blends over, every sound and line with the frames it spans and when it starts and ends, and warnings: a voice that starts a line before its last one ends, a line said past the film's end, and sounds that start before the film or play past its end. `inspect` prints the scene IR of one frame, which is what every renderer draws.
 
 ## Errors keep their reasons
 

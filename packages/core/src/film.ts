@@ -962,7 +962,8 @@ export type Needs<R> = Exclude<Exclude<Exclude<R, Assets.Assets>, Scope.Scope>, 
 /**
  * A film made from its timeline: it lays the timeline out when it's prepared, lasts as long as its
  * picture, draws each frame from the shot on screen then, blending two over a transition centred on
- * their cut, and plays what the timeline plays. Every shot's view reads the moment, the fonts and
+ * their cut, and plays what the timeline plays. A shot is on screen from the frame its start falls
+ * in, so what starts with it is heard on its first frame. Every shot's view reads the moment, the fonts and
  * the cut (`Cut.Cut`). What the timeline needs, such as a `Tempo`, goes in `R`, for
  * `Composition.provide`.
  *
@@ -1064,7 +1065,8 @@ export function composition<Props, E, R, RA, S, C>(
 }
 
 /**
- * A shot no frame shows: it starts and ends between two frames' starts, at the film's frame rate.
+ * A shot no frame shows: the next shot starts in the frame it starts in, at the film's frame rate,
+ * and a frame shows the last shot to start in it.
  *
  * @category errors
  */
@@ -1072,7 +1074,7 @@ export class ShotBetweenFramesError extends Schema.TaggedError<ShotBetweenFrames
   "corte/Film/ShotBetweenFramesError",
 )("ShotBetweenFramesError", { key: Schema.String, length: Schema.Duration, fps: Schema.Finite }) {
   override get message(): string {
-    return `The shot "${this.key}" lasts ${seconds(this.length)}, and no frame starts in it at ${this.fps} fps, so it's never on screen: make it last at least a frame, 1/${this.fps} of a second, or leave it out`
+    return `The shot "${this.key}" lasts ${seconds(this.length)}, and the next one starts in the same frame at ${this.fps} fps, so it's never on screen: make it last at least a frame, 1/${this.fps} of a second, or leave it out`
   }
 }
 
@@ -1104,22 +1106,31 @@ const prepare = Effect.fnUntraced(function* <E, R, RA, S, C>(
   const video: Composition.Spec = Object.freeze({ ...format, durationInFrames: framesBefore(timing.end, fps) })
   const cut = Cut.fromTiming(timing)
   const ordered = [...timing.shots].sort((a, b) => Moment.Order(a.start, b.start))
-  for (const shot of ordered) {
-    if (framesBefore(shot.start, fps) === framesBefore(shot.end, fps)) {
+  // A shot is on screen from the frame its start falls in, so a cut shows on the frame it happens in,
+  // and what starts with the shot is heard in that frame; the last shot runs to the film's last frame.
+  const frames = ordered.map((shot, index) => ({
+    first: Moment.toFrame(shot.start, fps),
+    last: index === ordered.length - 1 ? video.durationInFrames : Moment.toFrame(shot.end, fps),
+  }))
+  for (const [index, shot] of ordered.entries()) {
+    const span = frames[index]
+    if (span !== undefined && span.first >= span.last) {
       return yield* new ShotBetweenFramesError({ key: shot.key, length: Moment.distance(shot.start, shot.end), fps })
     }
   }
 
   // Each shot's drawing, its props or the value it shares decoded once, and the frames it's on screen.
-  const shots = yield* Effect.forEach(ordered, (shot) => {
+  const shots = yield* Effect.forEach(ordered, (shot, index) => {
     const drawer = drawers.get(shot.key)
-    // `Film.shot` makes one for each key it records.
-    if (drawer === undefined) return Effect.die(`No drawing for the shot "${shot.key}"`)
+    const span = frames[index]
+    // `Film.shot` makes one for each key it records, and every shot has its frames.
+    if (drawer === undefined || span === undefined) return Effect.die(`No drawing for the shot "${shot.key}"`)
     return Effect.map(drawer(shot._tag === "Props" ? { props: shot.props } : { value: shot.value }), (draw) => ({
       shot,
       draw,
-      first: framesBefore(shot.start, fps),
-      last: framesBefore(shot.end, fps),
+      ...span,
+      // Where its cut is drawn: the start of the frame it shows on. A transition is centred there.
+      cut: Moment.fromFrameUnsafe(span.first, fps).flicks,
     }))
   })
   type Placed = (typeof shots)[number]
@@ -1142,7 +1153,7 @@ const prepare = Effect.fnUntraced(function* <E, R, RA, S, C>(
   const frameLength = Moment.flicksPerSecond / fps
   const across = Effect.fnUntraced(function* (outgoing: Placed, incoming: Placed, enter: Transition, frame: number) {
     const over = Duration.toSeconds(enter.over) * Moment.flicksPerSecond
-    const from = incoming.shot.start.flicks - over / 2
+    const from = incoming.cut - over / 2
     const at = Moment.fromFrameUnsafe(frame, fps).flicks
     const progress = Easing.easeInOut(Math.min(1, Math.max(0, (at - from + frameLength) / (over + frameLength))))
     const [before, after] = yield* Effect.all([draw(outgoing, frame), draw(incoming, frame)], { concurrency: 2 })
@@ -1158,38 +1169,45 @@ const prepare = Effect.fnUntraced(function* <E, R, RA, S, C>(
       })
     }
     const at = Moment.fromFrameUnsafe(frame, fps).flicks
-    const index = shots.findIndex(({ shot }) => shot.start.flicks <= at && at < shot.end.flicks)
+    const index = shots.findIndex(({ first, last }) => first <= frame && frame < last)
     const current = shots[index]
     // Shots cover the film from its start to its end, and frames past it fail above.
     if (current === undefined) return yield* Effect.die(`No shot covers frame ${frame}`)
     const half = (enter: Transition) => (Duration.toSeconds(enter.over) * Moment.flicksPerSecond) / 2
     const previous = shots[index - 1]
     const entering = current.shot.enter
-    if (previous !== undefined && entering !== undefined && at < current.shot.start.flicks + half(entering)) {
+    if (previous !== undefined && entering !== undefined && at < current.cut + half(entering)) {
       return yield* across(previous, current, entering, frame)
     }
     const next = shots[index + 1]
     const leaving = next?.shot.enter
-    if (next !== undefined && leaving !== undefined && at >= next.shot.start.flicks - half(leaving)) {
+    if (next !== undefined && leaving !== undefined && at >= next.cut - half(leaving)) {
       return yield* across(current, next, leaving, frame)
     }
     return yield* draw(current, frame)
   })
 
-  // A scene's transition is the frames that blend: centred on its start, as its cut is.
-  const blended = (start: Moment.Moment, enter: Transition) => {
+  // A scene's transition is the frames that blend: centred on its cut, the start of its first frame.
+  const blended = (cutAt: Moment.Moment, enter: Transition) => {
     const half = Duration.divideUnsafe(enter.over, 2)
-    return framesBefore(Moment.add(start, half), fps) - framesBefore(Moment.subtract(start, half), fps)
+    const from = framesBefore(Moment.subtract(cutAt, half), fps)
+    return { from, frames: framesBefore(Moment.add(cutAt, half), fps) - from }
   }
-  const scenes: ReadonlyArray<Composition.SceneSpan> = shots.map(({ shot, first, last }) => {
-    const frames = shot.enter === undefined ? 0 : blended(shot.start, shot.enter)
+  const scenes: ReadonlyArray<Composition.SceneSpan> = shots.map(({ shot, first, last, cut: cutAt }) => {
+    const blend = shot.enter === undefined ? undefined : blended(Moment.fromFlicksUnsafe(cutAt), shot.enter)
     return {
       name: shot.key,
       startFrame: Composition.FrameIndex.make(first),
       durationInFrames: last - first,
-      ...(shot.enter === undefined || frames === 0
+      ...(shot.enter === undefined || blend === undefined || blend.frames === 0
         ? {}
-        : { transition: { kind: shot.enter.kind, durationInFrames: frames } }),
+        : {
+            transition: {
+              kind: shot.enter.kind,
+              startFrame: Composition.FrameIndex.make(blend.from),
+              durationInFrames: blend.frames,
+            },
+          }),
     }
   })
   const audio = yield* Effect.cached(Effect.sync(() => soundtrack(timing, laidOut.sounds, laidOut.takes, fps)))
@@ -1248,6 +1266,7 @@ const prepare = Effect.fnUntraced(function* <E, R, RA, S, C>(
     audio,
     captions: Effect.succeed(cues),
     problems: Effect.succeed(problems),
+    timing,
   }
   return prepared
 })

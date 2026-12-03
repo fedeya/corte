@@ -16,6 +16,7 @@ import * as Captions from "./captions.ts"
 import * as Internal from "./internal/composition.ts"
 import * as Decoded from "./internal/decoded.ts"
 import type { Gpu } from "./internal/gpu.ts"
+import type { Timing } from "./internal/timeline.ts"
 import * as Assets from "./render/assets.ts"
 import * as Scene from "./scene.ts"
 import type * as Speech from "./speech/speech.ts"
@@ -41,7 +42,7 @@ export const Spec = Schema.Struct({ ...Format.fields, durationInFrames: Positive
 export type Spec = typeof Spec.Type
 
 export { FrameIndex } from "./internal/frame.ts"
-import type { FrameIndex } from "./internal/frame.ts"
+import { FrameIndex } from "./internal/frame.ts"
 
 /**
  * How a scene enters over the end of the one before it: a `fade`, a `wipe` from the left, a `slide`
@@ -52,6 +53,8 @@ import type { FrameIndex } from "./internal/frame.ts"
  */
 export const Transition = Schema.Struct({
   kind: Schema.Literals(["fade", "wipe", "slide", "iris", "slice", "zoom"]),
+  /** The first frame that blends: a film's transition is centred on the cut, so it starts before the scene does. */
+  startFrame: FrameIndex,
   durationInFrames: PositiveInt,
 })
 export type Transition = typeof Transition.Type
@@ -67,7 +70,8 @@ export interface SceneSpan {
   readonly durationInFrames: number
   /**
    * How it enters, and the frames it blends with the scene before: in a film made with
-   * `Film.composition`, `durationInFrames` of them centred on `startFrame`, its cut.
+   * `Film.composition`, `durationInFrames` of them from the transition's own `startFrame`, centred
+   * on the scene's, its cut.
    */
   readonly transition?: Transition
 }
@@ -514,6 +518,11 @@ export interface Prepared<E> {
    * and, in a film, sounds that start before it or play past its end. `corte timeline` lists them.
    */
   readonly problems: Effect.Effect<ReadonlyArray<Audio.Problem>, Audio.AudioError | Speech.SpeechError>
+  /**
+   * A film's timing, exact to the flick: when each shot, sound and line starts and ends, and how
+   * each shot enters. A composition without a timeline has none.
+   */
+  readonly timing?: Timing | undefined
 }
 
 const decodeSpec = Schema.decodeUnknownEffect(Spec, { onExcessProperty: "error" })
