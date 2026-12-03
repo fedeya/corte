@@ -1,10 +1,61 @@
-import type { Space, Video } from "corte"
+import { Cut, Moment, type Space, Video } from "corte"
+import { Duration, Option } from "effect"
 import { Pampa } from "./world.ts"
 import { Viaje, type Trip } from "./shaders.ts"
-import { height, width } from "./score.ts"
+import { height, width } from "./timeline.ts"
 
-// What every shot shares: colors, the frame's box, the pampa drawn with its painted textures,
-// and the trip laid over anything.
+// What every shot shares: how it reads the time and the beat, colors, the frame's box, the pampa
+// drawn with its painted textures, and the trip laid over anything.
+
+/** The film's time now, in seconds: what goes on through every cut, as a hue turning or the trip's waves. */
+export const filmTime = (now: Video.Now): number => Moment.toSeconds(now.at)
+
+/** The moment `seconds` into a shot of the cut, to draw it there with `Video.at`. */
+export const into = (shot: Cut.Placement, fps: number, seconds: number): Video.Now =>
+  Video.makeNow({
+    frame: seconds * fps,
+    durationInFrames: Moment.toFrame(shot.end, fps) - Moment.toFrame(shot.start, fps),
+    fps,
+    at: Moment.add(shot.start, Duration.seconds(seconds)),
+  })
+
+/** Where the music is on its beat: beats since its tempo last changed, how far into this one, and how many frames one lasts. */
+export interface Beat {
+  readonly index: number
+  readonly phase: number
+  readonly frames: number
+}
+
+/**
+ * The beat now, counted from where the tempo last changed: each stretch of the trip counts its own,
+ * as its patterns do.
+ */
+export const beatAt = (cut: Cut.Shape, now: Video.Now): Option.Option<Beat> => {
+  const change = [...cut.tempo]
+    .filter(({ at }) => Moment.isLessThanOrEqualTo(at, now.at))
+    .sort((a, b) => Moment.Order(a.at, b.at))
+    .at(-1)
+  if (change === undefined) return Option.none()
+  const from = Option.match(Cut.beat(cut, change.at), { onNone: () => 0, onSome: ({ index }) => index })
+  return Option.map(Cut.beat(cut, now.at), ({ index, phase, bpm }) => ({
+    index: index - from,
+    phase,
+    frames: (60 * now.fps) / bpm,
+  }))
+}
+
+/** Where nothing keeps a beat: the first, standing still. */
+export const noBeat: Beat = { index: 0, phase: 0, frames: 1 }
+
+/** The beat now, or `noBeat` in a film without a tempo. */
+export const beatNow = (cut: Cut.Shape, now: Video.Now): Beat => Option.getOrElse(beatAt(cut, now), () => noBeat)
+
+/** A flash that peaks on every beat and dies out over `frames`: a light, a scale, a shake. */
+export const pulse = (cut: Cut.Shape, now: Video.Now, frames = 6): number =>
+  Option.match(beatAt(cut, now), {
+    onNone: () => 0,
+    onSome: ({ phase, frames: length }) => Math.max(0, 1 - (phase * length) / frames),
+  })
 
 export const frameBox = { x: 0, y: 0, width, height }
 
