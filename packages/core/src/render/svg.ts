@@ -383,10 +383,14 @@ const layoutText = (node: Scene.TextNode, fonts: Metrics.Fonts) => {
       cursor += entry.width + (badge ? entry.pad.x : 0)
       return { ...entry, x: start, baseline: badge ? baseline + middle - (entry.descent - entry.ascent) / 2 : baseline }
     })
+    // A badge reaches past its glyphs by its padding.
     const extents =
       placedPieces.length === 0
         ? [{ top: baseline - line.ascent, bottom: baseline + line.descent }]
-        : placedPieces.map(({ baseline, ascent, descent }) => ({ top: baseline - ascent, bottom: baseline + descent }))
+        : placedPieces.map(({ run, baseline, ascent, descent, pad }) => {
+            const reach = run.box === undefined ? 0 : pad.y
+            return { top: baseline - ascent - reach, bottom: baseline + descent + reach }
+          })
     return {
       pieces: placedPieces,
       badges: placedPieces.some(({ run }) => run.box !== undefined),
@@ -418,7 +422,7 @@ const rectAround = (
   )
 }
 
-/** The box a text covers, its own box's padding included, from its layout. */
+/** The box a text covers, its own box's padding and its badges' included, from its layout. */
 const textBounds = (node: Scene.TextNode, { bounds }: ReturnType<typeof layoutText>): Bounds => {
   const extra = node.paint.box === undefined ? { x: 0, y: 0 } : paddingOf(node.paint.box)
   return {
@@ -1211,43 +1215,63 @@ const stackPlacement = measuredOnce((group: Scene.GroupNode, fonts: Metrics.Font
         measured.reduce((sum, { bounds }) => sum + (bounds === undefined ? 0 : main(bounds)), 0) -
         gap * Math.max(0, taking.length - 1),
     )
-  // Text that fits shares the space as water fills it: what needs less than an even share takes
-  // what it needs, at its own size, and leaves the rest to the others, which shrink to the level
-  // that's left.
-  const needs = fixed
-    .flatMap(({ child }) => {
-      if (!fits(child)) return []
-      const natural = layoutBoundsOf(child, fonts)
-      return [natural === undefined ? 0 : main(natural)]
-    })
-    .sort((one, other) => one - other)
-  const level = needs.reduce(
-    (water, need) =>
-      water.waiting > 0 && need <= water.left / water.waiting
-        ? { left: water.left - need, waiting: water.waiting - 1, highest: need }
-        : water,
-    { left: spaceLeft(fixed), waiting: needs.length, highest: 0 },
-  )
-  const forText = Math.max(level.waiting === 0 ? level.highest : level.left / level.waiting, 1e-3)
+  // Text that fits shares the space as water fills it, between the height it takes at its smallest
+  // size and the height it takes at its own: each rises to one level, as high as the space allows,
+  // what needs less than it stays at its own size, and what can't shrink to it keeps its smallest.
+  const heightOf = (child: Scene.TextNode, maxHeight: number) => {
+    const bounds = layoutBoundsOf({ ...child, paint: { ...child.paint, maxHeight } }, fonts)
+    return bounds === undefined ? 0 : main(bounds)
+  }
+  const ranges = fixed.flatMap(({ child }) => {
+    if (!fits(child) || child.kind !== "text") return []
+    const natural = layoutBoundsOf(child, fonts)
+    const highest = natural === undefined ? 0 : main(natural)
+    return [{ child, lowest: Math.min(heightOf(child, 0), highest), highest }]
+  })
+  const filled = (level: number) =>
+    ranges.reduce((sum, { lowest, highest }) => sum + Math.min(highest, Math.max(lowest, level)), 0)
+  const room = spaceLeft(fixed)
+  let level = Math.max(0, ...ranges.map(({ highest }) => highest))
+  if (filled(level) > room) {
+    // The highest level that fills no more than the room, to a millionth of the tallest.
+    let low = 0
+    for (let step = 0; step < 20; step++) {
+      const middle = (low + level) / 2
+      if (filled(middle) <= room) low = middle
+      else level = middle
+    }
+    level = low
+  }
   const withText = fixed.map(({ child, bounds }) => {
-    if (!fits(child) || child.kind !== "text") return { child, bounds }
-    const fitted: Scene.Node = { ...child, paint: { ...child.paint, maxHeight: forText } }
+    const range = ranges.find((entry) => entry.child === child)
+    if (range === undefined || child.kind !== "text") return { child, bounds }
+    const maxHeight = Math.max(level, range.lowest, 1e-3)
+    const fitted: Scene.Node = { ...child, paint: { ...child.paint, maxHeight } }
     return { child: fitted, bounds: layoutBoundsOf(fitted, fonts) }
   })
   const shares = withText.reduce((sum, { child }) => sum + shareOf(child), 0)
   const forGrowth = spaceLeft(withText)
-  const measured = withText.map(({ child, bounds }) => {
+  const grown = withText.map(({ child, bounds }) => {
     const share = shareOf(child)
     if (child.kind !== "group" || child.stack === undefined || share === 0) return { child, bounds }
-    const grown = withStack(child, { ...child.stack, [mainKey]: (forGrowth * share) / shares })
-    return { child: grown, bounds: layoutBoundsOf(grown, fonts) }
+    const sizedAlong = withStack(child, { ...child.stack, [mainKey]: (forGrowth * share) / shares })
+    return { child: sizedAlong, bounds: layoutBoundsOf(sizedAlong, fonts) }
   })
+  // Across, the box is its size, or as big as the biggest it holds; without a size, what stretches
+  // takes that once it's known.
+  const crossSpace = innerCross ?? Math.max(0, ...grown.map(({ bounds }) => (bounds === undefined ? 0 : cross(bounds))))
+  const measured =
+    align === "stretch" && innerCross === undefined
+      ? grown.map(({ child, bounds }) => {
+          const across = stretched(child, crossKey, crossSpace)
+          return across === child ? { child, bounds } : { child: across, bounds: layoutBoundsOf(across, fonts) }
+        })
+      : grown
 
   const sized = measured.filter(({ bounds }) => bounds !== undefined)
   const count = sized.length
   const total =
     sized.reduce((sum, { bounds }) => sum + (bounds === undefined ? 0 : main(bounds)), 0) + gap * Math.max(0, count - 1)
-  const crossSpace = innerCross ?? Math.max(0, ...sized.map(({ bounds }) => (bounds === undefined ? 0 : cross(bounds))))
   // The box: its size, or what it holds, with its padding; nothing for an empty stack without one.
   // A size it's given stays its size, even where its padding leaves nothing inside.
   const [mainSize, crossSize] = column ? [height, width] : [width, height]
@@ -1715,7 +1739,10 @@ const draw = Effect.fnUntraced(function* (
  * @category rendering
  */
 export interface Laid {
-  /** Where it is in the frame's tree, as errors name it: `r.0.2` is the third child of the root's first. */
+  /**
+   * Where it is in the frame's tree, as errors name it: `r.0.2` is the third child of the root's
+   * first, and `r.0~1` the second node of its mask.
+   */
   readonly node: string
   readonly kind: Scene.Node["kind"]
   /** What it covers, in the frame's pixels; nothing for what draws nothing. */
@@ -1726,7 +1753,8 @@ export interface Laid {
 
 /**
  * Where each node of a frame lands once its stacks are laid out and its text is fitted, in the
- * frame's pixels, root first: what `corte inspect --json` prints as `layout`.
+ * frame's pixels, root first and a group's mask after what it holds: what `corte inspect --json`
+ * prints as `layout`.
  *
  * @category rendering
  */
@@ -1746,9 +1774,12 @@ export const layout = (scene: Scene.Frame, fonts: Metrics.Fonts): ReadonlyArray<
       return
     }
     const inside = compose(outside, affineOf(node))
+    // A mask is drawn in the group's coordinates, stack or not.
+    const visitMask = () => node.mask?.forEach((child, index) => visit(child, maskPath(path, index), inside))
     if (node.stack === undefined) {
       found.push({ node: path, kind: node.kind, box })
       node.children.forEach((child, index) => visit(child, childPath(path, index), inside))
+      visitMask()
       return
     }
     const laid = stackPlacement(node, fonts)
@@ -1775,6 +1806,7 @@ export const layout = (scene: Scene.Frame, fonts: Metrics.Fonts): ReadonlyArray<
     laid.placed.forEach(({ child, offset }, index) =>
       visit(child, childPath(path, index), compose(inside, moved(offset.x, offset.y))),
     )
+    visitMask()
   }
   visit(scene.root, rootPath, identity)
   return found
