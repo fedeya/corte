@@ -1,4 +1,4 @@
-import { Animation, Space, type Video } from "corte"
+import { Animation, Scene, Space, type Video } from "corte"
 import { clamp01, lineOr, Film, full, lerp, type Part, Stamp, Vignette } from "./look.ts"
 import { Valley } from "./media.ts"
 import { Snow, Stage, type StageThing } from "./sources.ts"
@@ -17,8 +17,7 @@ const Curtain = (h: Video.H, side: 1 | -1) => {
   const folds = Array.from({ length: 8 }, (_, index) => {
     const x = index * 58
     return h.rect.geometry({ x, y: 0, width: 62, height }).style({
-      fill: {
-        kind: "linear",
+      fill: Scene.Gradient.Linear({
         from: { x, y: 0 },
         to: { x: x + 62, y: 0 },
         stops: [
@@ -26,7 +25,7 @@ const Curtain = (h: Video.H, side: 1 | -1) => {
           { offset: 0.45, color: "#7A7A7A" },
           { offset: 1, color: "#202020" },
         ],
-      },
+      }),
     })
   })
   const edge = "M 0 0 L 470 0 Q 380 520 300 1080 L 0 1080 Z"
@@ -46,15 +45,14 @@ const Valance = (h: Video.H) => {
   )
   return h.group(
     h.path.geometry({ d: `M 0 0 L 1920 0 L 1920 130 L 0 130 Z M 0 130 ${scallops}` }).style({
-      fill: {
-        kind: "linear",
+      fill: Scene.Gradient.Linear({
         from: { x: 0, y: 0 },
         to: { x: 0, y: 200 },
         stops: [
           { offset: 0, color: "#3C3C3C" },
           { offset: 1, color: "#6E6E6E" },
         ],
-      },
+      }),
     }),
     h.path.geometry({ d: `M 0 130 ${scallops}` }).style({ stroke: { color: "#C9C9C9", width: 6, dash: [3, 6] } }),
   )
@@ -145,27 +143,25 @@ export const Talkie: Part = (h, now, ctx) => {
       h.rect.geometry(full).style({ fill: "#0B0B0B" }),
       Sunburst(h, frame),
       h.rect.geometry(full).style({
-        fill: {
-          kind: "radial",
+        fill: Scene.Gradient.Radial({
           center: { x: 960, y: 700 },
           radius: 900,
           stops: [
             { offset: 0.3, color: "#0B0B0B", opacity: 0 },
             { offset: 1, color: "#0B0B0B" },
           ],
-        },
+        }),
       }),
       // The stage floor and the spotlight's pool on it.
       h.path.geometry({ d: "M 0 1080 L 300 860 L 1620 860 L 1920 1080 Z" }).style({
-        fill: {
-          kind: "linear",
+        fill: Scene.Gradient.Linear({
           from: { x: 0, y: 860 },
           to: { x: 0, y: 1080 },
           stops: [
             { offset: 0, color: "#2E2E2E" },
             { offset: 1, color: "#121212" },
           ],
-        },
+        }),
       }),
       ...Array.from({ length: 13 }, (_, index) =>
         h.path
@@ -173,8 +169,7 @@ export const Talkie: Part = (h, now, ctx) => {
           .style({ stroke: { color: "#0E0E0E", width: 3 } }),
       ),
       h.ellipse.geometry({ cx: 960, cy: 930, rx: 420, ry: 70 }).style({
-        fill: {
-          kind: "radial",
+        fill: Scene.Gradient.Radial({
           center: { x: 960, y: 930 },
           radius: 420,
           radiusY: 70,
@@ -182,20 +177,19 @@ export const Talkie: Part = (h, now, ctx) => {
             { offset: 0, color: "#FFFFFF", opacity: 0.5 },
             { offset: 1, color: "#FFFFFF", opacity: 0 },
           ],
-        },
+        }),
       }),
       ...(talking
         ? [
             h.ellipse.geometry({ cx: 960, cy: 470, rx: 300, ry: 300 }).style({
-              fill: {
-                kind: "radial",
+              fill: Scene.Gradient.Radial({
                 center: { x: 960, y: 470 },
                 radius: 300,
                 stops: [
                   { offset: 0, color: "#FFFFFF", opacity: 0.45 },
                   { offset: 1, color: "#FFFFFF", opacity: 0 },
                 ],
-              },
+              }),
             }),
           ]
         : []),
@@ -239,15 +233,14 @@ export const Talkie: Part = (h, now, ctx) => {
         .opacity(0.55 + 0.08 * Animation.noise(frame / 3, 29))
         .children(
           h.path.geometry({ d: "M 880 -40 L 1040 -40 L 1400 940 L 520 940 Z" }).style({
-            fill: {
-              kind: "linear",
+            fill: Scene.Gradient.Linear({
               from: { x: 0, y: 0 },
               to: { x: 0, y: 940 },
               stops: [
                 { offset: 0, color: "#FFFFFF", opacity: 0.55 },
                 { offset: 1, color: "#FFFFFF", opacity: 0.05 },
               ],
-            },
+            }),
           }),
         ),
       Curtain(h, 1),
@@ -302,18 +295,21 @@ export const Color: Part = (h, now, ctx) => {
       h.group.children(
         h.mask(
           h.ellipse.geometry({ cx: city.x, cy: city.y, rx: Math.max(1, radius), ry: Math.max(1, radius) }).style({
-            fill: {
-              kind: "radial",
+            fill: Scene.Gradient.Radial({
               center: city,
               radius: Math.max(1, radius),
               stops: [
                 { offset: 0.72, color: "#FFFFFF" },
                 { offset: 1, color: "#FFFFFF", opacity: 0 },
               ],
-            },
+            }),
           }),
         ),
-        h.layer.filters({ kind: "grain", amount: 0.05, seed: frame }).saturate(1.35).contrast(1.06).children(valley),
+        h.layer
+          .filters(Scene.Filter.Grain({ amount: 0.05, seed: frame }))
+          .saturate(1.35)
+          .contrast(1.06)
+          .children(valley),
       ),
       ...(frame < bloomAt
         ? []
@@ -455,7 +451,7 @@ const Broadcast = (h: Video.H, frame: number) => {
   return h.group(
     h.layer
       .resolution(0.5)
-      .filters({ kind: "grain", amount: 0.22, seed: frame })
+      .filters(Scene.Filter.Grain({ amount: 0.22, seed: frame }))
       .saturate(0)
       .contrast(1.25)
       .brightness(1.1)
@@ -469,8 +465,7 @@ const Broadcast = (h: Video.H, frame: number) => {
           .children(h.pixels.source(world).geometry(tube)),
       ),
     h.rect.geometry({ x: 0, y: hum, width: w, height: 60 }).style({
-      fill: {
-        kind: "linear",
+      fill: Scene.Gradient.Linear({
         from: { x: 0, y: hum },
         to: { x: 0, y: hum + 60 },
         stops: [
@@ -478,7 +473,7 @@ const Broadcast = (h: Video.H, frame: number) => {
           { offset: 0.5, color: "#FFFFFF", opacity: 0.08 },
           { offset: 1, color: "#FFFFFF", opacity: 0 },
         ],
-      },
+      }),
     }),
     ...scanlines,
     h.label
@@ -513,15 +508,14 @@ const Room = (h: Video.H, frame: number, glow: number) => {
       .transform({ rotation: turn })
       .children(
         h.ellipse.geometry({ cx: 0, cy: 0, rx: 40, ry: 40 }).style({
-          fill: {
-            kind: "radial",
+          fill: Scene.Gradient.Radial({
             center: { x: -10, y: -12 },
             radius: 52,
             stops: [
               { offset: 0, color: "#F2F2F2" },
               { offset: 1, color: "#6B6B6B" },
             ],
-          },
+          }),
           stroke: { color: "#222222", width: 3 },
         }),
         h.rect.geometry({ x: -3, y: -36, width: 6, height: 22 }).style({ fill: "#222222" }),
@@ -541,8 +535,7 @@ const Room = (h: Video.H, frame: number, glow: number) => {
     ...stripes,
     h.rect.geometry({ x: -200, y: 900, width: 2320, height: 400 }).style({ fill: "#1B120C" }),
     h.ellipse.geometry({ cx: 960, cy: 520, rx: 900, ry: 650 }).style({
-      fill: {
-        kind: "radial",
+      fill: Scene.Gradient.Radial({
         center: { x: 960, y: 520 },
         radius: 900,
         radiusY: 650,
@@ -550,18 +543,17 @@ const Room = (h: Video.H, frame: number, glow: number) => {
           { offset: 0, color: "#9DB8E0", opacity: 0.38 * glow },
           { offset: 1, color: "#9DB8E0", opacity: 0 },
         ],
-      },
+      }),
     }),
     h.ellipse.geometry({ cx: 1720, cy: 470, rx: 420, ry: 420 }).style({
-      fill: {
-        kind: "radial",
+      fill: Scene.Gradient.Radial({
         center: { x: 1720, y: 470 },
         radius: 420,
         stops: [
           { offset: 0, color: "#FFC27A", opacity: 0.35 },
           { offset: 1, color: "#FFC27A", opacity: 0 },
         ],
-      },
+      }),
     }),
     h.path.geometry({ d: "M 1640 380 L 1800 380 L 1840 520 L 1600 520 Z" }).style({ fill: "#D9A55E" }),
     h.rect.geometry({ x: 1712, y: 520, width: 16, height: 380 }).style({ fill: "#3A2A1A" }),
@@ -576,15 +568,14 @@ const Room = (h: Video.H, frame: number, glow: number) => {
       .style({ fill: "#2A1A0E" }),
     h.group.shadow({ x: 0, y: 30, blur: 40, color: "#000000", opacity: 0.6 }).children(
       h.rect.geometry({ x: 560, y: 230, width: 800, height: 640, radius: 34 }).style({
-        fill: {
-          kind: "linear",
+        fill: Scene.Gradient.Linear({
           from: { x: 0, y: 230 },
           to: { x: 0, y: 870 },
           stops: [
             { offset: 0, color: "#7A4C2C" },
             { offset: 1, color: "#46291A" },
           ],
-        },
+        }),
         stroke: { color: "#9A6A44", width: 3 },
       }),
     ),
@@ -625,8 +616,7 @@ export const Tv: Part = (h, { frame }, ctx) => {
           h.rect.geometry({ x: 0, y: 0, width: screen.width, height: screen.height }).style({ fill: "#000000" }),
           Broadcast(h, frame),
           h.rect.geometry({ x: 0, y: 0, width: screen.width, height: screen.height }).style({
-            fill: {
-              kind: "radial",
+            fill: Scene.Gradient.Radial({
               center: { x: screen.width / 2, y: screen.height / 2 },
               radius: screen.width * 0.62,
               radiusY: screen.height * 0.66,
@@ -634,12 +624,11 @@ export const Tv: Part = (h, { frame }, ctx) => {
                 { offset: 0.6, color: "#000000", opacity: 0 },
                 { offset: 1, color: "#000000", opacity: 0.65 },
               ],
-            },
+            }),
           }),
           h.group.blend("screen").children(
             h.ellipse.geometry({ cx: 150, cy: 90, rx: 220, ry: 120 }).style({
-              fill: {
-                kind: "radial",
+              fill: Scene.Gradient.Radial({
                 center: { x: 150, y: 90 },
                 radius: 220,
                 radiusY: 120,
@@ -647,7 +636,7 @@ export const Tv: Part = (h, { frame }, ctx) => {
                   { offset: 0, color: "#FFFFFF", opacity: 0.16 },
                   { offset: 1, color: "#FFFFFF", opacity: 0 },
                 ],
-              },
+              }),
             }),
           ),
         ),

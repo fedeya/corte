@@ -14,7 +14,7 @@ const Bars = Assets.video("Bars", new URL("../examples/features/assets/bars.mp4"
 const format = { fps: 30, width: 320 }
 
 const images = (node: Scene.Node): ReadonlyArray<Scene.Node> =>
-  node.kind === "group" ? node.children.flatMap(images) : node.kind === "image" ? [node] : []
+  node._tag === "Group" ? node.children.flatMap(images) : node._tag === "Image" ? [node] : []
 
 const ffmpeg = Effect.fnUntraced(function* (args: ReadonlyArray<string>) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
@@ -80,7 +80,7 @@ describe("Asset handles", () => {
       })
       const { sceneAt } = yield* Composition.prepare(film)
       const scene = yield* sceneAt(Composition.FrameIndex.make(0))
-      expect(images(scene.root)).toMatchObject([{ kind: "image", paint: { asset: "Wave", width: 80, height: 80 } }])
+      expect(images(scene.root)).toMatchObject([{ _tag: "Image", asset: "Wave", width: 80, height: 80 }])
     }).pipe(Effect.scoped, Effect.provide(services)),
   )
 

@@ -125,13 +125,11 @@ export const serve = Effect.fn("CLI.preview.serve")(function* <E, R>({
     const sized =
       scale === 1
         ? scene
-        : Scene.frame(
-            {
-              width: Math.max(1, Math.round(scene.width * scale)),
-              height: Math.max(1, Math.round(scene.height * scale)),
-            },
-            { kind: "group", transform: { scale }, children: [scene.root] },
-          )
+        : Scene.Frame({
+            width: Math.max(1, Math.round(scene.width * scale)),
+            height: Math.max(1, Math.round(scene.height * scale)),
+            root: Scene.Group({ transform: { scale }, children: [scene.root] }),
+          })
     const png = yield* canvas
       .png(sized)
       .pipe(Effect.catchTag(["OutOfReachError", "TextWithoutFontError"], (error) => Effect.fail(error.inFrame(index))))

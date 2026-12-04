@@ -238,7 +238,7 @@ export default Composition.entry(
 
 A program prepares a film with typed props, `Composition.prepare(film, { title: "Hi" })`, or decodes JSON first, as the command does: `Composition.decodeInput(film, json)`.
 
-`VideoUI.frames` draws `Card` at each frame of `video`, under its moment and the fonts it reads from the `Assets` service, which `prepare` has. `prepare` can read the loaded assets there too. Frames built without Effect UI, with `Scene.group`, `Scene.rect` and friends, are checked like any other.
+`VideoUI.frames` draws `Card` at each frame of `video`, under its moment and the fonts it reads from the `Assets` service, which `prepare` has. `prepare` can read the loaded assets there too. Frames built without Effect UI, with `Scene.Frame`, `Scene.Group`, `Scene.Rect` and friends, are checked like any other.
 
 `Composition.make`'s `prepare` may require any service, and the composition says so in its type, `Composition<E, R>`. `Composition.provide` gives it services as `Effect.provide` gives an Effect them: a Layer, a tuple of them, or a `Context`. What they provide leaves `R`, what they need joins it, and their errors join `E`. As with `Effect.provide`, the Layers of a tuple don't feed each other, so a Layer that needs another comes after it:
 

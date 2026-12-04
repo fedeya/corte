@@ -1,4 +1,4 @@
-import { Animation, Moment, Video } from "corte"
+import { Animation, Moment, Scene, Video } from "corte"
 import { GallopClip, Hearse, HorseCard, MoonPhoto, Street } from "./media.ts"
 import { Burn } from "./sources.ts"
 import { clamp01, type Ctx, Film, full, length, lerp, type Part, Stamp, type Token, Typed, Vignette } from "./look.ts"
@@ -40,15 +40,14 @@ const Clapper = (h: Video.H, frame: number) => {
   return h.group(
     h.rect.geometry(full).style({ fill: "#0A0A0A" }),
     h.rect.geometry(full).style({
-      fill: {
-        kind: "radial",
+      fill: Scene.Gradient.Radial({
         center: { x: 960, y: 520 },
         radius: 900,
         stops: [
           { offset: 0, color: "#3A3A3A" },
           { offset: 1, color: "#0A0A0A" },
         ],
-      },
+      }),
     }),
     h.group
       .translateBy({ x: 510, y: 250 + knock })
@@ -449,15 +448,14 @@ export const Moon: Part = (h, { frame }, ctx) => {
       { color: true, sepia: 0.25, grain: 0.18, seed: 19 },
       h.group.translateBy({ x: shake * Animation.noise(frame, 3), y: shake * Animation.noise(frame, 4) }).children(
         h.rect.geometry(full).style({
-          fill: {
-            kind: "radial",
+          fill: Scene.Gradient.Radial({
             center: { x: 1100, y: 480 },
             radius: 1300,
             stops: [
               { offset: 0, color: "#1B2A4A" },
               { offset: 1, color: "#05070D" },
             ],
-          },
+          }),
         }),
         ...stars,
         h.group
@@ -467,15 +465,14 @@ export const Moon: Part = (h, { frame }, ctx) => {
             h.group.children(
               h.mask(
                 h.ellipse.geometry({ cx: moonCenter.x, cy: moonCenter.y, rx: moonRadius, ry: moonRadius }).style({
-                  fill: {
-                    kind: "radial",
+                  fill: Scene.Gradient.Radial({
                     center: moonCenter,
                     radius: moonRadius,
                     stops: [
                       { offset: 0.94, color: "#FFFFFF" },
                       { offset: 1, color: "#FFFFFF", opacity: 0 },
                     ],
-                  },
+                  }),
                 }),
               ),
               h.image.source(MoonPhoto).geometry(moonBox),

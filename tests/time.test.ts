@@ -10,7 +10,7 @@ import { services } from "./support.ts"
 const viewport = { width: 40, height: 24 }
 
 const texts = (node: Scene.Node): ReadonlyArray<string> =>
-  node.kind === "group" ? node.children.flatMap(texts) : node.kind === "text" ? [node.text] : []
+  node._tag === "Group" ? node.children.flatMap(texts) : node._tag === "Text" ? [node.text] : []
 
 const Line = (h: Video.H, text: string) =>
   h.label.geometry({ x: 0, y: 10 }).style({ fontSize: 8, fill: "#FFFFFF" }).children(text)
@@ -452,7 +452,7 @@ it.effect("draws each shot of a film alone as the film draws it, on every frame 
     )
     const json = (node: Scene.Node) => JSON.stringify(node)
     const has = (node: Scene.Node, wanted: string): boolean =>
-      json(node) === wanted || (node.kind === "group" && node.children.some((child) => has(child, wanted)))
+      json(node) === wanted || (node._tag === "Group" && node.children.some((child) => has(child, wanted)))
     const differ: Array<string> = []
     let blended = 0
     for (const scene of prepared.scenes) {

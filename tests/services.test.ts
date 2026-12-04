@@ -29,10 +29,13 @@ const film = (scenes: ReadonlyArray<readonly [string, number]>, failAt?: number)
         frame === failAt
           ? Effect.fail(new Glitch({ frame }))
           : Effect.succeed(
-              Scene.frame(
-                format,
-                Scene.group([Scene.rect({ x: frame, y: 0, width: 1, height: 1, radius: 0, fill: "#FFFFFF" })]),
-              ),
+              Scene.Frame({
+                width: format.width,
+                height: format.height,
+                root: Scene.Group({
+                  children: [Scene.Rect({ x: frame, y: 0, width: 1, height: 1, radius: 0, fill: "#FFFFFF" })],
+                }),
+              }),
             ),
       ),
   })

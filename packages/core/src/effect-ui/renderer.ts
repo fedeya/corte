@@ -206,6 +206,12 @@ const drawnIn = (node: VisibleNode, view: string) => {
   return Predicate.isString(named) ? named : view
 }
 
+// The tag of the node each element that draws one shape draws.
+const leafTags = { rect: "Rect", ellipse: "Ellipse", path: "Path", image: "Image", video: "Video" } as const
+
+// What an element's methods set, such as its geometry and its style: the fields of its node.
+const fieldsOf = (paint: unknown): object => (typeof paint === "object" && paint !== null ? paint : {})
+
 const sceneNodeOf = Effect.fnUntraced(function* (
   node: VisibleNode,
   view: string,
@@ -234,7 +240,7 @@ const sceneNodeOf = Effect.fnUntraced(function* (
       }
       const color = definedProps(node.props, colorProps)
       return {
-        kind: "group",
+        _tag: "Group",
         children,
         ...definedProps(node.props, groupProps),
         ...(Object.keys(color).length > 0 ? { color } : {}),
@@ -251,7 +257,7 @@ const sceneNodeOf = Effect.fnUntraced(function* (
     case "image":
     case "video":
       if (node.children.length !== 0) return yield* treeError(`A video ${node.tag} cannot contain children`)
-      return { kind: node.tag, paint: node.props["paint"] }
+      return { ...fieldsOf(node.props["paint"]), _tag: leafTags[node.tag] }
     case "pixels": {
       const inputs: Array<unknown> = []
       for (const [child, at] of visible(node.children, view)) {
@@ -265,11 +271,11 @@ const sceneNodeOf = Effect.fnUntraced(function* (
         for (const [inner, inTexture] of visible(child.children, texture)) {
           children.push(yield* sceneNode(inner, inTexture, drawers))
         }
-        const input = { ...(typeof paint === "object" && paint !== null ? paint : {}), children }
+        const input = { ...fieldsOf(paint), children }
         drawers.set(input, texture)
         inputs.push(input)
       }
-      return { kind: "pixels", paint: node.props["paint"], ...(inputs.length === 0 ? {} : { inputs }) }
+      return { ...fieldsOf(node.props["paint"]), _tag: "Pixels", ...(inputs.length === 0 ? {} : { inputs }) }
     }
     case "texture":
       return yield* treeError("A video texture belongs directly inside a pixels element")
@@ -290,17 +296,18 @@ const sceneNodeOf = Effect.fnUntraced(function* (
           text += inner.text
         }
         const paint: unknown = child.props["paint"]
-        const run = { ...(typeof paint === "object" && paint !== null ? paint : {}), text }
+        const run = { ...fieldsOf(paint), text }
         drawers.set(run, span)
         runs.push(run)
         styled = true
       }
       const text = runs.map((run) => run.text).join("")
-      const paint: unknown = node.props["paint"]
-      if (styled && Predicate.hasProperty(paint, "path")) {
-        return yield* treeError("A video label along a path is drawn in one style; its spans can't be")
+      const fields = fieldsOf(node.props["paint"])
+      if (Predicate.hasProperty(fields, "path") && fields.path !== undefined) {
+        if (styled) return yield* treeError("A video label along a path is drawn in one style; its spans can't be")
+        return { ...fields, _tag: "TextPath", text }
       }
-      return { kind: "text", paint, text, ...(styled ? { runs } : {}) }
+      return { ...fields, _tag: "Text", text, ...(styled ? { runs } : {}) }
     }
     default:
       return yield* treeError(`Unsupported video element: <${node.tag}>`)
@@ -357,8 +364,8 @@ const compile = Effect.fnUntraced(function* (
   const group =
     root._tag === "Element" && (root.tag === "group" || root.tag === "stack" || root.tag === "layer")
       ? node
-      : { kind: "group", children: [node] }
-  const scene = { version: 1, width, height, root: group }
+      : { _tag: "Group", children: [node] }
+  const scene = { version: 2, width, height, root: group }
   return yield* Scene.decode(scene).pipe(Effect.mapError((cause) => invalidScene(scene, cause, drawers)))
 })
 

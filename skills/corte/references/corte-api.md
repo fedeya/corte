@@ -203,7 +203,7 @@ export default Film.composition({
 |---|---|
 | `h.group(...)` / `h.group.<method>(...).children(...)` | Children, with `.translateBy({x,y})`, `.transform({...})`, `.opacity(n)`, `.clip(rect or {d})`, `.blur(px)`, `.shadow({x,y,blur,color,opacity})`, `.blend(mode)`, `.grayscale(n)`, `.saturate(n)`, `.brightness(n)`, `.contrast(n)`, `.hueRotate(deg)` |
 | `h.stack` | A group that lays children out: `.row()`, `.gap(px)`, `.align("start" \| "center" \| "end" \| "stretch")`, `.justify(... \| "between" \| "around" \| "evenly")`, `.size({ width, height })`, `.padding(...)`, `.grow(n)`, `.box({ fill, radius?, stroke? })` |
-| `h.layer` | A group drawn to its own pixels first: `.resolution(share)`, `.pixelated()`, `.filters({ kind: "dither", palette, pattern, bias }, { kind: "grain", amount, seed })` |
+| `h.layer` | A group drawn to its own pixels first: `.resolution(share)`, `.pixelated()`, `.filters(Scene.Filter.Dither({ palette, pattern, bias }), Scene.Filter.Grain({ amount, seed }))` |
 | `h.mask(...)` | Inside a group: shows the group's other children only where the mask draws, by its alpha |
 | `h.rect.geometry({ x, y, width, height, radius?, radiusY? })` | Rectangle |
 | `h.ellipse.geometry({ cx, cy, rx, ry })` | Ellipse, or a circle |
@@ -238,8 +238,8 @@ Blend modes: `multiply`, `screen`, `overlay`, `darken`, `lighten`, `color-dodge`
   `fillOpacity` for a shape's inside alone.
 - A rect, an ellipse or a path without `fill` leaves its inside clear; with only a `stroke` it is
   an outline.
-- Gradients: `{ kind: "linear", from: {x,y}, to: {x,y}, stops: [{ offset, color, opacity? }] }`
-  and `{ kind: "radial", center, radius, radiusY?, stops }`, in the coordinates the node's `x`
+- Gradients: `Scene.Gradient.Linear({ from: {x,y}, to: {x,y}, stops: [{ offset, color, opacity? }] })`
+  and `Scene.Gradient.Radial({ center, radius, radiusY?, stops })`, in the coordinates the node's `x`
   and `y` are in, not its box: a rect at y 600 that fades from its top starts `from` at y 600.
 - Strokes: `{ color, width, cap, join, miterLimit, dash: [on, off], dashOffset, opacity }`. A line draws on
   with `dash: [length, length]` and `dashOffset: length * (1 - progress)`.
@@ -542,7 +542,7 @@ h.pixels.source(Bend.with({ t: frame / 30, swirl: 1.5 }))
 - `Space.shutter({ samples, open }, (offset) => worldAt(frame + offset))` is motion blur.
 - `Space.project(camera, box, point)` gives where a 3D point lands in the picture, to pin sharp
   labels and captions to 3D things. It is `undefined` behind a perspective camera.
-- A 3D world inside `h.layer.resolution(1 / 3).pixelated().filters({ kind: "dither", palette })`
+- A 3D world inside `h.layer.resolution(1 / 3).pixelated().filters(Scene.Filter.Dither({ palette }))`
   is a 1-bit or Game Boy world, with sharp text outside the layer.
 
 ## The moment and marks
@@ -703,7 +703,7 @@ with `next: "corte doctor"` when something isn't installed.
 | `ShotBetweenFramesError` | A shot so short that no frame starts in it |
 | `FrameError` with `InvalidSceneError` ("Frame N is not a valid scene: …") | A geometry or style field has the wrong shape: a color that isn't `#RRGGBB`, a NaN from a division by zero, path data that doesn't start with a move or leaves a command unfinished. The message names the field |
 | `FrameError` with `FrameOutOfRangeError` or `OutsideSceneError` | A frame past the end of the film or of the `--scene`; frames count from 0 |
-| `OutOfReachError` | resvg, the default backend, would draw a node more than twice the frame's size from the pixels it joins, under a group's opacity, blend, clip, mask, blur or shadow: a shadow cast from far outside the frame, say. Its message names the node's kind, its place in `corte inspect --json`'s tree and the pixels it would cover. Bring what lies far outside the frame nearer it or leave it out, or shorten the shadow's offset or the blur. `corte check` names every one before a render |
+| `OutOfReachError` | resvg, the default backend, would draw a node more than twice the frame's size from the pixels it joins, under a group's opacity, blend, clip, mask, blur or shadow: a shadow cast from far outside the frame, say. Its message names the node's tag, its place in `corte inspect --json`'s tree and the pixels it would cover. Bring what lies far outside the frame nearer it or leave it out, or shorten the shadow's offset or the blur. `corte check` names every one before a render |
 | `MissingAsset` | Text names a font key, or an image or video names an id, that `assets` doesn't declare. `corte check` names every one before a render |
 | `TextWithoutFontError` | Text names no font in a film that declares none: declare the font to set it in. Its message names the text, its node and the frame. `corte check` names every one before a render (`text_without_font`) |
 | `SceneTreeError` with `InvalidTreeError` | A view drew something the scene doesn't take: a `NaN` or `Infinity` in a position or a path, an element where it can't go. The message names the view by its `Video.view` name, the value, `got "M 12 NaN L 40 NaN"`, and where in the scene: fix the arithmetic that made it, often a division by a length that can be 0 |

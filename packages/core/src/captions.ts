@@ -126,25 +126,20 @@ export const box =
     const named = speaker ? caption.speaker : undefined
     const center = x ?? width / 2
     const widest = Math.min(width * 0.8, 2 * Math.min(center, width - center) - fontSize)
-    const line = Scene.text(
-      {
-        x: center,
-        y: height - bottom,
-        fontSize,
-        fill,
-        anchor: "middle",
-        baseline: "last",
-        maxWidth: maxWidth ?? Math.max(fontSize, widest),
-        ...(font === undefined ? {} : { family: font.name }),
-        box: { fill: background, opacity, padding: { x: fontSize * 0.5, y: fontSize * 0.3 }, radius: fontSize * 0.3 },
-      },
-      named === undefined ? caption.text : `${named}  ${caption.text}`,
-    )
-    const drawn =
-      named === undefined
-        ? line
-        : { ...line, runs: [{ text: `${named}  `, fill: speakerFill }, { text: caption.text }] as const }
-    return Effect.succeed(Scene.frame(at.video, Scene.group([drawn])))
+    const line = Scene.Text({
+      x: center,
+      y: height - bottom,
+      fontSize,
+      fill,
+      anchor: "middle",
+      baseline: "last",
+      maxWidth: maxWidth ?? Math.max(fontSize, widest),
+      family: font?.name,
+      box: { fill: background, opacity, padding: { x: fontSize * 0.5, y: fontSize * 0.3 }, radius: fontSize * 0.3 },
+      text: named === undefined ? caption.text : `${named}  ${caption.text}`,
+      runs: named === undefined ? undefined : [{ text: `${named}  `, fill: speakerFill }, { text: caption.text }],
+    })
+    return Effect.succeed(Scene.Frame({ width, height, root: Scene.Group({ children: [line] }) }))
   }
 
 const clock = (frame: number, fps: number, separator: "," | ".") => {

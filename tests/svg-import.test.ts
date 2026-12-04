@@ -30,13 +30,16 @@ const reference = (width: number) =>
 
 /** The logo `width` wide in a frame its size, over black. */
 const logoFrame = (width: number) =>
-  Scene.frame(
-    { width, height: width / 2 },
-    Scene.group([
-      Scene.rect({ x: 0, y: 0, width, height: width / 2, fill: "#000000" }),
-      Scene.image({ asset: Scene.AssetId.make("Logo"), x: 0, y: 0, width, height: width / 2 }),
-    ]),
-  )
+  Scene.Frame({
+    width,
+    height: width / 2,
+    root: Scene.Group({
+      children: [
+        Scene.Rect({ x: 0, y: 0, width, height: width / 2, fill: "#000000" }),
+        Scene.Image({ asset: Scene.AssetId.make("Logo"), x: 0, y: 0, width, height: width / 2 }),
+      ],
+    }),
+  })
 
 const meanDifference = (a: Uint8Array, b: Uint8Array) => {
   let total = 0
@@ -105,10 +108,13 @@ describe("SVG images", () => {
         const frame = logoFrame(width)
         expect(meanDifference(yield* skia.rgba(frame), yield* resvgCanvas.rgba(frame))).toBeLessThan(3)
       }
-      const badgeFrame = Scene.frame(
-        { width: 40, height: 20 },
-        Scene.group([Scene.image({ asset: Scene.AssetId.make("Badge"), x: 0, y: 0, width: 40, height: 20 })]),
-      )
+      const badgeFrame = Scene.Frame({
+        width: 40,
+        height: 20,
+        root: Scene.Group({
+          children: [Scene.Image({ asset: Scene.AssetId.make("Badge"), x: 0, y: 0, width: 40, height: 20 })],
+        }),
+      })
       for (const drawn of [yield* skia.rgba(badgeFrame), yield* resvgCanvas.rgba(badgeFrame)]) {
         const at = (x: number, y: number) => [...drawn.subarray((y * 40 + x) * 4, (y * 40 + x) * 4 + 3)]
         expect([at(10, 10), at(30, 10)]).toEqual([
@@ -116,13 +122,16 @@ describe("SVG images", () => {
           [0, 255, 0],
         ])
       }
-      const pair = Scene.frame(
-        { width: 40, height: 20 },
-        Scene.group([
-          Scene.image({ asset: Scene.AssetId.make("a"), x: 0, y: 0, width: 20, height: 20 }),
-          Scene.image({ asset: Scene.AssetId.make("a-b"), x: 20, y: 0, width: 20, height: 20 }),
-        ]),
-      )
+      const pair = Scene.Frame({
+        width: 40,
+        height: 20,
+        root: Scene.Group({
+          children: [
+            Scene.Image({ asset: Scene.AssetId.make("a"), x: 0, y: 0, width: 20, height: 20 }),
+            Scene.Image({ asset: Scene.AssetId.make("a-b"), x: 20, y: 0, width: 20, height: 20 }),
+          ],
+        }),
+      })
       for (const drawn of [yield* skia.rgba(pair), yield* resvgCanvas.rgba(pair)]) {
         const at = (x: number, y: number) => [...drawn.subarray((y * 40 + x) * 4, (y * 40 + x) * 4 + 3)]
         expect([at(10, 10), at(30, 10)]).toEqual([
@@ -151,12 +160,15 @@ describe("SVG images", () => {
       const square = loaded.images.get(Scene.AssetId.make("Square"))
       expect([square?.type, square?.width, square?.height]).toEqual(["image/svg+xml", 240, 120])
       const drawn = yield* canvas.rgba(
-        Scene.frame(
-          { width: 240, height: 120 },
-          Scene.group([
-            Scene.image({ asset: Scene.AssetId.make("Square"), x: 0, y: 0, width: 240, height: 120, fit: "fill" }),
-          ]),
-        ),
+        Scene.Frame({
+          width: 240,
+          height: 120,
+          root: Scene.Group({
+            children: [
+              Scene.Image({ asset: Scene.AssetId.make("Square"), x: 0, y: 0, width: 240, height: 120, fit: "fill" }),
+            ],
+          }),
+        }),
       )
       const expected = new Resvg(text, { font: { loadSystemFonts: false } }).render().pixels
       expect(meanDifference(drawn, expected)).toBeLessThan(1)
@@ -183,10 +195,13 @@ describe("SVG images", () => {
       const read = loaded.images.get(Scene.AssetId.make("Prefixed"))
       expect([read?.type, read?.width, read?.height]).toEqual(["image/svg+xml", 10, 10])
       const drawn = yield* canvas.rgba(
-        Scene.frame(
-          { width: 10, height: 10 },
-          Scene.group([Scene.image({ asset: Scene.AssetId.make("Prefixed"), x: 0, y: 0, width: 10, height: 10 })]),
-        ),
+        Scene.Frame({
+          width: 10,
+          height: 10,
+          root: Scene.Group({
+            children: [Scene.Image({ asset: Scene.AssetId.make("Prefixed"), x: 0, y: 0, width: 10, height: 10 })],
+          }),
+        }),
       )
       expect([...drawn.subarray((5 * 10 + 5) * 4, (5 * 10 + 5) * 4 + 4)]).toEqual([0, 255, 0, 255])
       // Its HTML refused as an unprefixed one's is.

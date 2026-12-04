@@ -10,8 +10,12 @@ const Size = Schema.Struct({ width: Schema.Finite, height: Schema.Finite })
 const drawn = Effect.fnUntraced(function* (scene: Scene.Frame) {
   const { look } = yield* resvg()
   const viewport = { width: scene.width, height: scene.height }
-  const backdrop = Scene.rect({ x: 0, y: 0, width: viewport.width, height: viewport.height, fill: "#000000" })
-  const frame = Scene.frame(viewport, Scene.group([backdrop, scene.root]))
+  const backdrop = Scene.Rect({ x: 0, y: 0, width: viewport.width, height: viewport.height, fill: "#000000" })
+  const frame = Scene.Frame({
+    width: viewport.width,
+    height: viewport.height,
+    root: Scene.Group({ children: [backdrop, scene.root] }),
+  })
   const seen = yield* look(frame)
   const boxOf = (color: string) => {
     const [r, g, b] = [1, 3, 5].map((at) => Number.parseInt(color.slice(at, at + 2), 16))
@@ -167,15 +171,24 @@ it.effect("centers a title, a subtitle and a button in a box, wrapping the title
 it.effect("shrinks a long title to fit its box, down to its smallest size, past which it overflows", () =>
   Effect.gen(function* () {
     const title = (style: Partial<Scene.TextStyle>, text: string) =>
-      Scene.frame(
-        { width: 320, height: 180 },
-        Scene.group([
-          Scene.text(
-            { x: 20, y: 40, fontSize: 48, fill: "#FFFFFF", family: mono.family, maxWidth: 200, ...style },
-            text,
-          ),
-        ]),
-      )
+      Scene.Frame({
+        width: 320,
+        height: 180,
+        root: Scene.Group({
+          children: [
+            Scene.Text({
+              x: 20,
+              y: 40,
+              fontSize: 48,
+              fill: "#FFFFFF",
+              family: mono.family,
+              maxWidth: 200,
+              ...style,
+              text: text,
+            }),
+          ],
+        }),
+      })
     const fitted = yield* drawn(title({ maxHeight: 64 }, "a title much too long"))
     const size = Number(/font-size="([\d.]+)"/.exec(fitted.svg)?.[1])
     expect(size).toBeLessThan(48)
@@ -425,8 +438,8 @@ it.effect("says where each node lands, the size its text is drawn at, and what d
     const { scene } = yield* VideoUI.prerender(View, {}, { width: 320, height: 180 })
     const laid = Svg.layout(scene, loaded.fonts)
     const stack = laid.find(({ node }) => node === "r")
-    const title = laid.find(({ kind }) => kind === "text")
-    const rect = laid.find(({ kind }) => kind === "rect")
+    const title = laid.find(({ kind }) => kind === "Text")
+    const rect = laid.find(({ kind }) => kind === "Rect")
     // The box, in the frame's pixels; what it holds runs past it.
     expect(stack?.stack).toEqual({ box: { left: 20, top: 10, right: 220, bottom: 70 }, overflows: true })
     // Wrapped at the box's width less its padding, it can't shrink below 30 px: it doesn't fit.
@@ -459,16 +472,17 @@ it.effect("lays out nothing under a mask that lets nothing through, and what its
     })
     const { scene } = yield* VideoUI.prerender(View, {}, { width: 320, height: 180 })
     expect(Svg.layout(scene, loaded.fonts).some(({ stack }) => stack?.overflows === true)).toBe(true)
-    const masked = Scene.frame({ width: 320, height: 180 }, { kind: "group", mask: [], children: [scene.root] })
+    const masked = Scene.Frame({ width: 320, height: 180, root: { _tag: "Group", mask: [], children: [scene.root] } })
     expect(Svg.layout(masked, loaded.fonts)).toEqual([])
     // A mask whose shape lies past the clip, but whose stroke reaches into it, lets that much through.
-    const stroked = Scene.frame(
-      { width: 320, height: 180 },
-      {
-        kind: "group",
+    const stroked = Scene.Frame({
+      width: 320,
+      height: 180,
+      root: {
+        _tag: "Group",
         clip: { x: 0, y: 0, width: 100, height: 180 },
         mask: [
-          Scene.rect({
+          Scene.Rect({
             x: 110,
             y: 0,
             width: 10,
@@ -479,27 +493,28 @@ it.effect("lays out nothing under a mask that lets nothing through, and what its
         ],
         children: [scene.root],
       },
-    )
+    })
     expect(Svg.layout(stroked, loaded.fonts).some(({ stack }) => stack?.overflows === true)).toBe(true)
     const shown = (yield* drawn(stroked)).boxOf("#FFFFFF")
     expect(shown?.left).toBe(90)
     expect(shown?.right).toBe(100)
     // So does a shape past the clip whose group casts a shadow into it.
-    const shadowed = Scene.frame(
-      { width: 320, height: 180 },
-      {
-        kind: "group",
+    const shadowed = Scene.Frame({
+      width: 320,
+      height: 180,
+      root: {
+        _tag: "Group",
         clip: { x: 0, y: 0, width: 100, height: 180 },
         mask: [
           {
-            kind: "group",
+            _tag: "Group",
             shadow: { x: -30, y: 0, blur: 0, color: "#FFFFFF" },
-            children: [Scene.rect({ x: 110, y: 0, width: 10, height: 100, fill: "#FFFFFF" })],
+            children: [Scene.Rect({ x: 110, y: 0, width: 10, height: 100, fill: "#FFFFFF" })],
           },
         ],
         children: [scene.root],
       },
-    )
+    })
     expect(Svg.layout(shadowed, loaded.fonts).some(({ stack }) => stack?.overflows === true)).toBe(true)
     const cast = (yield* drawn(shadowed)).boxOf("#FFFFFF")
     expect(cast?.left).toBe(80)
@@ -566,14 +581,25 @@ it.effect("says a stack overflows when a child it holds is moved out of it", () 
 it.effect("gives no gap to text at no size in a column", () =>
   Effect.gen(function* () {
     const { loaded } = yield* resvg()
-    const hidden = Scene.text({ x: 0, y: 0, fontSize: 0, fill: "#FFFFFF", family: mono.family, minFontSize: 1 }, "gone")
-    const cell: Scene.Node = { kind: "group", stack: { grow: 1 }, children: [] }
-    const scene = Scene.frame(
-      { width: 200, height: 200 },
-      Scene.group([
-        { kind: "group", stack: { height: 100, gap: 10, align: "stretch", width: 50 }, children: [hidden, cell] },
-      ]),
-    )
+    const hidden = Scene.Text({
+      x: 0,
+      y: 0,
+      fontSize: 0,
+      fill: "#FFFFFF",
+      family: mono.family,
+      minFontSize: 1,
+      text: "gone",
+    })
+    const cell: Scene.Node = { _tag: "Group", stack: { grow: 1 }, children: [] }
+    const scene = Scene.Frame({
+      width: 200,
+      height: 200,
+      root: Scene.Group({
+        children: [
+          { _tag: "Group", stack: { height: 100, gap: 10, align: "stretch", width: 50 }, children: [hidden, cell] },
+        ],
+      }),
+    })
     // The cell takes the whole height, as it does without the text.
     expect(Svg.layout(scene, loaded.fonts).find(({ node }) => node === "r.0.1")?.stack?.box).toMatchObject({
       top: 0,
@@ -648,15 +674,22 @@ it.effect("fits a label to its height with its badges' padding", () =>
   Effect.gen(function* () {
     const { loaded } = yield* resvg()
     const label: Scene.Node = {
-      ...Scene.text(
-        { x: 0, y: 40, fontSize: 20, fill: "#FFFFFF", family: mono.family, maxHeight: 50, minFontSize: 1 },
-        "a",
-      ),
+      ...Scene.Text({
+        x: 0,
+        y: 40,
+        fontSize: 20,
+        fill: "#FFFFFF",
+        family: mono.family,
+        maxHeight: 50,
+        minFontSize: 1,
+        text: "a",
+      }),
       runs: [{ text: "a", box: { fill: "#FF0000", padding: { x: 4, y: 20 } } }],
     }
-    const laid = Svg.layout(Scene.frame({ width: 160, height: 160 }, Scene.group([label])), loaded.fonts).find(
-      ({ kind }) => kind === "text",
-    )
+    const laid = Svg.layout(
+      Scene.Frame({ width: 160, height: 160, root: Scene.Group({ children: [label] }) }),
+      loaded.fonts,
+    ).find(({ kind }) => kind === "Text")
     // The badge is 40 pixels of padding and a line: the line shrinks to the 10 left.
     expect(laid?.text?.fits).toBe(true)
     expect(laid?.text?.fontSize ?? Infinity).toBeLessThan(10)
@@ -700,28 +733,37 @@ it.effect("gives text that fits the height another fitting text's smallest size 
 it.effect("says where a mask's nodes land and the size its text is drawn at", () =>
   Effect.gen(function* () {
     const { loaded } = yield* resvg()
-    const title = Scene.text(
-      { x: 0, y: 40, fontSize: 40, fill: "#FFFFFF", family: mono.family, maxHeight: 30, minFontSize: 30 },
-      "masked",
-    )
-    const scene = Scene.frame(
-      { width: 320, height: 180 },
-      Scene.group([
-        {
-          kind: "group",
-          translate: { x: 10, y: 0 },
-          mask: [title],
-          children: [Scene.rect({ x: 0, y: 0, width: 200, height: 60, fill: "#FF0000" })],
-        },
-        {
-          kind: "group",
-          translate: { x: 20, y: 0 },
-          stack: { width: 200, height: 60 },
-          mask: [title],
-          children: [Scene.rect({ x: 0, y: 0, width: 200, height: 60, fill: "#FF0000" })],
-        },
-      ]),
-    )
+    const title = Scene.Text({
+      x: 0,
+      y: 40,
+      fontSize: 40,
+      fill: "#FFFFFF",
+      family: mono.family,
+      maxHeight: 30,
+      minFontSize: 30,
+      text: "masked",
+    })
+    const scene = Scene.Frame({
+      width: 320,
+      height: 180,
+      root: Scene.Group({
+        children: [
+          {
+            _tag: "Group",
+            translate: { x: 10, y: 0 },
+            mask: [title],
+            children: [Scene.Rect({ x: 0, y: 0, width: 200, height: 60, fill: "#FF0000" })],
+          },
+          {
+            _tag: "Group",
+            translate: { x: 20, y: 0 },
+            stack: { width: 200, height: 60 },
+            mask: [title],
+            children: [Scene.Rect({ x: 0, y: 0, width: 200, height: 60, fill: "#FF0000" })],
+          },
+        ],
+      }),
+    })
     const laid = Svg.layout(scene, loaded.fonts)
     // In the group's coordinates, as it's drawn: it can't shrink below 30 px to fit.
     for (const [node, left] of [
@@ -739,18 +781,24 @@ it.effect("wraps a boxed label in a column inside its box's padding, and keeps t
   Effect.gen(function* () {
     const { loaded } = yield* resvg()
     const column = (width: number, text: Scene.Node): Scene.Frame =>
-      Scene.frame({ width: 200, height: 200 }, Scene.group([{ kind: "group", stack: { width }, children: [text] }]))
+      Scene.Frame({
+        width: 200,
+        height: 200,
+        root: Scene.Group({ children: [{ _tag: "Group", stack: { width }, children: [text] }] }),
+      })
     const style = { x: 0, y: 40, fontSize: 20, fill: "#FFFFFF", family: mono.family }
-    const textBox = (scene: Scene.Frame) => Svg.layout(scene, loaded.fonts).find(({ kind }) => kind === "text")?.box
+    const textBox = (scene: Scene.Frame) => Svg.layout(scene, loaded.fonts).find(({ kind }) => kind === "Text")?.box
     // 0.6 em a letter: "aaaa aaaa" is 108 px, and 128 with its padding, too wide for 110.
-    const boxed = textBox(column(110, Scene.text({ ...style, box: { fill: "#FF0000", padding: 10 } }, "aaaa aaaa")))
+    const boxed = textBox(
+      column(110, Scene.Text({ ...style, box: { fill: "#FF0000", padding: 10 }, text: "aaaa aaaa" })),
+    )
     expect(boxed === undefined ? Infinity : boxed.right - boxed.left).toBeLessThanOrEqual(110)
     expect(boxed === undefined ? 0 : boxed.bottom - boxed.top).toBeGreaterThan(48)
     // Four spaces and a letter are drawn 60 px wide, and measured so.
-    const spaced = textBox(column(100, Scene.text(style, "    a")))
+    const spaced = textBox(column(100, Scene.Text({ ...style, text: "    a" })))
     expect(spaced === undefined ? 0 : spaced.right - spaced.left).toBeCloseTo(60, 6)
     // Where the text wraps, the spaces at the break belong to neither line.
-    const wrapped = textBox(column(100, Scene.text(style, "  aaaa      aaaa")))
+    const wrapped = textBox(column(100, Scene.Text({ ...style, text: "  aaaa      aaaa" })))
     expect(wrapped === undefined ? 0 : wrapped.right - wrapped.left).toBeCloseTo(72, 6)
   }).pipe(Effect.provide(services)),
 )
@@ -762,68 +810,75 @@ it.effect(
       const { loaded } = yield* resvg()
       const overflows = (child: Scene.Node) =>
         Svg.layout(
-          Scene.frame(
-            { width: 320, height: 180 },
-            Scene.group([{ kind: "group", stack: { direction: "row", width: 100, height: 40 }, children: [child] }]),
-          ),
+          Scene.Frame({
+            width: 320,
+            height: 180,
+            root: Scene.Group({
+              children: [{ _tag: "Group", stack: { direction: "row", width: 100, height: 40 }, children: [child] }],
+            }),
+          }),
           loaded.fonts,
         ).find(({ node }) => node === "r.0")?.stack?.overflows
       // A line has no area, but runs 100 px past the stack. Its stroke is left out, as the stack leaves
       // it out placing the line on its top edge.
-      expect(overflows(Scene.path({ d: "M0 0 H200", stroke: { color: "#FFFFFF", width: 4 } }))).toBe(true)
-      expect(overflows(Scene.path({ d: "M0 20 H90", stroke: { color: "#FFFFFF", width: 4 } }))).toBe(false)
+      expect(overflows(Scene.Path({ d: "M0 0 H200", stroke: { color: "#FFFFFF", width: 4 } }))).toBe(true)
+      expect(overflows(Scene.Path({ d: "M0 20 H90", stroke: { color: "#FFFFFF", width: 4 } }))).toBe(false)
       // A square past the stack, under a mask that paints nothing, or only within the stack.
-      const square = Scene.rect({ x: 0, y: 0, width: 100, height: 100, fill: "#FFFFFF" })
-      const under = (mask: ReadonlyArray<Scene.Node>): Scene.Node => ({ kind: "group", mask, children: [square] })
+      const square = Scene.Rect({ x: 0, y: 0, width: 100, height: 100, fill: "#FFFFFF" })
+      const under = (mask: ReadonlyArray<Scene.Node>): Scene.Node => ({ _tag: "Group", mask, children: [square] })
       expect(overflows(under([]))).toBe(false)
-      expect(overflows(under([Scene.rect({ x: 0, y: 0, width: 100, height: 40, fill: "#FFFFFF" })]))).toBe(false)
-      expect(overflows(under([Scene.rect({ x: 0, y: 0, width: 100, height: 80, fill: "#FFFFFF" })]))).toBe(true)
+      expect(overflows(under([Scene.Rect({ x: 0, y: 0, width: 100, height: 40, fill: "#FFFFFF" })]))).toBe(false)
+      expect(overflows(under([Scene.Rect({ x: 0, y: 0, width: 100, height: 80, fill: "#FFFFFF" })]))).toBe(true)
       // A square with neither fill nor stroke paints nothing, though it takes its place.
-      expect(overflows(Scene.rect({ x: 0, y: 0, width: 100, height: 100 }))).toBe(false)
+      expect(overflows(Scene.Rect({ x: 0, y: 0, width: 100, height: 100 }))).toBe(false)
       // A stack clipped to its box, turned: what its clip cuts away doesn't show, however it's turned.
       const turned = (rotation: number) =>
         Svg.layout(
-          Scene.frame(
-            { width: 320, height: 180 },
-            Scene.group([
-              {
-                kind: "group",
-                translate: { x: 100, y: 60 },
-                ...(rotation === 0 ? {} : { transform: { rotation } }),
-                clip: { x: 0, y: 0, width: 100, height: 40 },
-                stack: { width: 100, height: 40 },
-                children: [square],
-              },
-            ]),
-          ),
+          Scene.Frame({
+            width: 320,
+            height: 180,
+            root: Scene.Group({
+              children: [
+                {
+                  _tag: "Group",
+                  translate: { x: 100, y: 60 },
+                  ...(rotation === 0 ? {} : { transform: { rotation } }),
+                  clip: { x: 0, y: 0, width: 100, height: 40 },
+                  stack: { width: 100, height: 40 },
+                  children: [square],
+                },
+              ],
+            }),
+          }),
           loaded.fonts,
         ).find(({ node }) => node === "r.0")?.stack?.overflows
       expect(turned(0)).toBe(false)
       expect(turned(45)).toBe(false)
       // A stack masked to its box, or inside a group masked so: the mask hides what runs past it.
-      const box = Scene.rect({ x: 0, y: 0, width: 100, height: 40, fill: "#FFFFFF" })
-      const stack = (extra: Partial<Scene.GroupNode>): Scene.Node => ({
-        kind: "group",
+      const box = Scene.Rect({ x: 0, y: 0, width: 100, height: 40, fill: "#FFFFFF" })
+      const stack = (extra: Partial<Scene.Group>): Scene.Node => ({
+        _tag: "Group",
         stack: { width: 100, height: 40 },
         children: [square],
         ...extra,
       })
       const of = (root: Scene.Node, node: string) =>
-        Svg.layout(Scene.frame({ width: 320, height: 180 }, Scene.group([root])), loaded.fonts).find(
-          (entry) => entry.node === node,
-        )?.stack?.overflows
+        Svg.layout(
+          Scene.Frame({ width: 320, height: 180, root: Scene.Group({ children: [root] }) }),
+          loaded.fonts,
+        ).find((entry) => entry.node === node)?.stack?.overflows
       expect(of(stack({ mask: [box] }), "r.0")).toBe(false)
-      expect(of({ kind: "group", mask: [box], children: [stack({})] }, "r.0.0")).toBe(false)
-      expect(of(stack({ mask: [Scene.rect({ x: 0, y: 0, width: 100, height: 80, fill: "#FFFFFF" })] }), "r.0")).toBe(
+      expect(of({ _tag: "Group", mask: [box], children: [stack({})] }, "r.0.0")).toBe(false)
+      expect(of(stack({ mask: [Scene.Rect({ x: 0, y: 0, width: 100, height: 80, fill: "#FFFFFF" })] }), "r.0")).toBe(
         true,
       )
       // A line past a row stack still overflows it once the stack is turned.
-      const line = Scene.path({ d: "M0 0 H200", stroke: { color: "#FFFFFF", width: 4 } })
+      const line = Scene.Path({ d: "M0 0 H200", stroke: { color: "#FFFFFF", width: 4 } })
       for (const rotation of [0, 90, 30]) {
         expect(
           of(
             {
-              kind: "group",
+              _tag: "Group",
               translate: { x: 160, y: 20 },
               transform: { rotation },
               stack: { direction: "row", width: 100, height: 40 },
@@ -834,9 +889,9 @@ it.effect(
         ).toBe(true)
       }
       // A group in it clipped to its box, by a rectangle or a path, shows nothing past it.
-      expect(overflows({ kind: "group", clip: { x: 0, y: 0, width: 100, height: 40 }, children: [square] })).toBe(false)
-      expect(overflows({ kind: "group", clip: { d: "M0 0H100V40H0Z" }, children: [square] })).toBe(false)
+      expect(overflows({ _tag: "Group", clip: { x: 0, y: 0, width: 100, height: 40 }, children: [square] })).toBe(false)
+      expect(overflows({ _tag: "Group", clip: { d: "M0 0H100V40H0Z" }, children: [square] })).toBe(false)
       // A group squashed to nothing in it draws nothing, so runs past nothing.
-      expect(overflows({ kind: "group", transform: { scaleX: 0 }, children: [square] })).toBe(false)
+      expect(overflows({ _tag: "Group", transform: { scaleX: 0 }, children: [square] })).toBe(false)
     }).pipe(Effect.provide(services)),
 )

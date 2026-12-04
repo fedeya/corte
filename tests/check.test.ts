@@ -35,12 +35,12 @@ const nodeAt = (root: Scene.Node, path: string) => {
   for (const [, step, index] of path.matchAll(/([.~:])(\d+)/g)) {
     const i = Number(index)
     if (at === undefined) return undefined
-    if ("kind" in at && at.kind === "group" && step !== ":") at = step === "." ? at.children[i] : at.mask?.[i]
-    else if ("kind" in at && at.kind === "pixels" && step === ":") at = at.inputs?.[i]?.children
-    else if (!("kind" in at) && step === ".") at = at[i]
+    if ("_tag" in at && at._tag === "Group" && step !== ":") at = step === "." ? at.children[i] : at.mask?.[i]
+    else if ("_tag" in at && at._tag === "Pixels" && step === ":") at = at.inputs?.[i]?.children
+    else if (!("_tag" in at) && step === ".") at = at[i]
     else return undefined
   }
-  return at !== undefined && "kind" in at ? at : undefined
+  return at !== undefined && "_tag" in at ? at : undefined
 }
 
 const prepare = (declared: Assets.Options) =>
@@ -147,7 +147,7 @@ describe("corte check", () => {
       expect(broken.map(({ code, firstFrame, frames }) => [code, firstFrame, frames])).toEqual([
         ["out_of_reach_error", 3, 7],
       ])
-      expect(broken[0]?.message).toContain("Frame 3 can't be drawn with resvg: the ellipse at r.")
+      expect(broken[0]?.message).toContain("Frame 3 can't be drawn with resvg: the Ellipse at r.")
     }).pipe(Effect.provide(services)),
   )
 
@@ -222,9 +222,9 @@ describe("corte check", () => {
         )
         const { broken } = yield* Check.check(prepared)
         expect(broken.map(({ code }) => code)).toEqual(["out_of_reach_error"])
-        const path = /the ellipse at (\S+) /.exec(broken[0]?.message ?? "")?.[1] ?? ""
+        const path = /the Ellipse at (\S+) /.exec(broken[0]?.message ?? "")?.[1] ?? ""
         const scene = yield* prepared.sceneAt(Composition.FrameIndex.make(0))
-        expect(nodeAt(scene.root, path)?.kind).toBe("ellipse")
+        expect(nodeAt(scene.root, path)?._tag).toBe("Ellipse")
         // Its box is in the pixels it's drawn on, and the message says which.
         expect(broken[0]?.message).toContain(
           view === Fed ? "twice the size of the pixels node's input it's in" : "twice the size of the frame",

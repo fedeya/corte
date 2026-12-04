@@ -9,8 +9,9 @@ import { resvg, services } from "./support.ts"
 
 const viewport = { width: 120, height: 80 }
 const white = "#FFFFFF"
-const black = Scene.rect({ x: 0, y: 0, width: 120, height: 80, fill: "#000000" })
-const frame = (...nodes: ReadonlyArray<Scene.Node>) => Scene.frame(viewport, Scene.group([black, ...nodes]))
+const black = Scene.Rect({ x: 0, y: 0, width: 120, height: 80, fill: "#000000" })
+const frame = (...nodes: ReadonlyArray<Scene.Node>) =>
+  Scene.Frame({ width: viewport.width, height: viewport.height, root: Scene.Group({ children: [black, ...nodes] }) })
 
 const lit = (pixels: Uint8Array) => {
   let count = 0
@@ -56,24 +57,24 @@ describe("Culling", () => {
       const { look } = yield* resvg()
       const drawn = (node: Scene.Node) => Effect.map(look(frame(node)), ({ pixels }) => lit(pixels))
       // An arc whose radii are too small, which SVG scales up: the same picture as radius 70.
-      expect(yield* drawn(Scene.path({ d: "M -10 -10 A 1 1 0 0 0 130 -10 Z", fill: white }))).toBe(
-        yield* drawn(Scene.path({ d: "M -10 -10 A 70 70 0 0 0 130 -10 Z", fill: white })),
+      expect(yield* drawn(Scene.Path({ d: "M -10 -10 A 1 1 0 0 0 130 -10 Z", fill: white }))).toBe(
+        yield* drawn(Scene.Path({ d: "M -10 -10 A 70 70 0 0 0 130 -10 Z", fill: white })),
       )
       // A smooth quadratic, then the same with its reflected control point written out.
-      expect(yield* drawn(Scene.path({ d: "M -100 -10 Q -60 -100 -20 -10 T 60 -10 Z", fill: white }))).toBe(
-        yield* drawn(Scene.path({ d: "M -100 -10 Q -60 -100 -20 -10 Q 20 80 60 -10 Z", fill: white })),
+      expect(yield* drawn(Scene.Path({ d: "M -100 -10 Q -60 -100 -20 -10 T 60 -10 Z", fill: white }))).toBe(
+        yield* drawn(Scene.Path({ d: "M -100 -10 Q -60 -100 -20 -10 Q 20 80 60 -10 Z", fill: white })),
       )
       // A smooth cubic, then the same with its reflected control point written out.
       expect(
-        yield* drawn(Scene.path({ d: "M -100 -10 C -80 -10 -40 -100 -20 -10 S 60 -10 60 -10 Z", fill: white })),
+        yield* drawn(Scene.Path({ d: "M -100 -10 C -80 -10 -40 -100 -20 -10 S 60 -10 60 -10 Z", fill: white })),
       ).toBe(
-        yield* drawn(Scene.path({ d: "M -100 -10 C -80 -10 -40 -100 -20 -10 C 0 80 60 -10 60 -10 Z", fill: white })),
+        yield* drawn(Scene.Path({ d: "M -100 -10 C -80 -10 -40 -100 -20 -10 C 0 80 60 -10 60 -10 Z", fill: white })),
       )
       // A clip by the small-radius arc keeps what's under it.
       const clipped = yield* drawn({
-        kind: "group",
+        _tag: "Group",
         clip: { d: "M -10 -10 A 1 1 0 0 0 130 -10 Z" },
-        children: [Scene.rect({ x: 0, y: 0, width: 120, height: 80, fill: white })],
+        children: [Scene.Rect({ x: 0, y: 0, width: 120, height: 80, fill: white })],
       })
       expect(clipped).toBeGreaterThan(5000)
     }).pipe(Effect.provide(services)),
@@ -85,14 +86,18 @@ describe("Culling", () => {
       const drawn = (node: Scene.Node) => Effect.map(look(frame(node)), ({ pixels }) => lit(pixels))
       const thick = { color: white, width: 100 }
       // An empty label left of the frame: only its box's stroke reaches in.
-      const boxed = Scene.text(
-        { x: -40, y: 40, fontSize: 10, fill: white, box: { fill: "none", padding: 10, stroke: thick } },
-        "",
-      )
+      const boxed = Scene.Text({
+        x: -40,
+        y: 40,
+        fontSize: 10,
+        fill: white,
+        box: { fill: "none", padding: 10, stroke: thick },
+        text: "",
+      })
       expect(yield* drawn(boxed)).toBeGreaterThan(0)
       // A badge left of the frame: only its stroke reaches in.
       const badge: Scene.Node = {
-        ...Scene.text({ x: -40, y: 40, fontSize: 10, fill: "none" }, "a"),
+        ...Scene.Text({ x: -40, y: 40, fontSize: 10, fill: "none", text: "a" }),
         runs: [{ text: "a", box: { fill: "none", padding: 10, stroke: thick } }],
       }
       expect(yield* drawn(badge)).toBeGreaterThan(0)
@@ -105,7 +110,7 @@ describe("Culling", () => {
       const drawn = (node: Scene.Node) => Effect.map(look(frame(node)), ({ pixels }) => lit(pixels))
       // Small lines far below the frame, around a large one that reaches up into it.
       const tall: Scene.Node = {
-        ...Scene.text({ x: 10, y: 260, fontSize: 10, fill: white }, "a\nA\na"),
+        ...Scene.Text({ x: 10, y: 260, fontSize: 10, fill: white, text: "a\nA\na" }),
         runs: [{ text: "a\n" }, { text: "A", fontSize: 300 }, { text: "\na" }],
       }
       expect(yield* drawn(tall)).toBeGreaterThan(0)
@@ -116,7 +121,7 @@ describe("Culling", () => {
     Effect.gen(function* () {
       const { look } = yield* resvg()
       // Its measured width is negative, but its first glyph starts inside the frame.
-      const back = Scene.text({ x: 2, y: 40, fontSize: 20, fill: white, letterSpacing: -50 }, "AA")
+      const back = Scene.Text({ x: 2, y: 40, fontSize: 20, fill: white, letterSpacing: -50, text: "AA" })
       expect(lit((yield* look(frame(back))).pixels)).toBeGreaterThan(0)
     }).pipe(Effect.provide(services)),
   )
@@ -127,7 +132,7 @@ describe("Culling", () => {
       const { look } = yield* resvg({ fonts: [Assets.font("Michroma", michroma)] })
       // Œ is 1.72 em wide in Michroma, measured at its table's average, 0.77: the last of four set
       // 80 px before the frame reaches into it.
-      const wide = Scene.text({ x: -80, y: 40, fontSize: 20, fill: white }, "ŒŒŒŒ")
+      const wide = Scene.Text({ x: -80, y: 40, fontSize: 20, fill: white, text: "ŒŒŒŒ" })
       expect(lit((yield* look(frame(wide))).pixels)).toBeGreaterThan(0)
     }).pipe(Effect.provide(services)),
   )
@@ -135,7 +140,7 @@ describe("Culling", () => {
   it.effect("draws a path of more points than a call takes arguments", () =>
     Effect.gen(function* () {
       const { look } = yield* resvg()
-      const long = Scene.path({ d: `M 0 0 ${"L 100 70 ".repeat(200_000)}Z`, stroke: { color: white, width: 4 } })
+      const long = Scene.Path({ d: `M 0 0 ${"L 100 70 ".repeat(200_000)}Z`, stroke: { color: white, width: 4 } })
       expect(lit((yield* look(frame(long))).pixels)).toBeGreaterThan(0)
     }).pipe(Effect.provide(services)),
   )
@@ -145,19 +150,21 @@ describe("Culling", () => {
       const { look } = yield* resvg()
       // Shrunk to a millionth and grown back: Skia draws the square, though resvg drops a
       // transform this small on its own.
-      const tiny = Scene.group([
-        {
-          kind: "group",
-          transform: { scale: 1e-6 },
-          children: [
-            {
-              kind: "group",
-              transform: { scale: 1e6 },
-              children: [Scene.rect({ x: 0, y: 0, width: 100, height: 100, fill: white })],
-            },
-          ],
-        },
-      ])
+      const tiny = Scene.Group({
+        children: [
+          {
+            _tag: "Group",
+            transform: { scale: 1e-6 },
+            children: [
+              {
+                _tag: "Group",
+                transform: { scale: 1e6 },
+                children: [Scene.Rect({ x: 0, y: 0, width: 100, height: 100, fill: white })],
+              },
+            ],
+          },
+        ],
+      })
       const { svg } = yield* look(frame(tiny))
       expect(svg).toContain('<rect x="0" y="0" width="100" height="100" rx="0" fill="#FFFFFF"/>')
     }).pipe(Effect.provide(services)),
@@ -185,7 +192,9 @@ describe("Culling", () => {
             { x: 60 - box.x - box.width / 2, y: 0.5 - box.y - box.height },
           ]
           for (const move of moves) {
-            const { svg } = yield* look(frame(Scene.group([Scene.path({ d, fill: white })], move)))
+            const { svg } = yield* look(
+              frame(Scene.Group({ translate: move, children: [Scene.Path({ d, fill: white })] })),
+            )
             if (!svg.includes(`d="${d}"`)) missed.push(`${d} moved by ${JSON.stringify(move)}`)
           }
         }

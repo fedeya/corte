@@ -102,17 +102,17 @@ it.effect("draws a caption where it's told, as wide as it's told, and without th
       const scene = yield* prepared.sceneAt(Composition.FrameIndex.make(1))
       const texts: Array<Scene.Node> = []
       const visit = (node: Scene.Node): void => {
-        if (node.kind === "text") texts.push(node)
-        if (node.kind === "group") node.children.forEach(visit)
+        if (node._tag === "Text") texts.push(node)
+        if (node._tag === "Group") node.children.forEach(visit)
       }
       visit(scene.root)
       return texts
     })
     // Vertical: centered in the safe area, clear of the buttons down the right.
     expect(yield* drawn(Captions.box({ fontSize: 8, bottom: 72, x: 50, maxWidth: 74, speaker: false }))).toMatchObject([
-      { text: "Three hearts", paint: { x: 50, maxWidth: 74 } },
+      { text: "Three hearts", x: 50, maxWidth: 74 },
     ])
     // Off the middle without a width, it wraps narrower, so its box stays in the frame.
-    expect(yield* drawn(Captions.box({ fontSize: 8, x: 30 }))).toMatchObject([{ paint: { x: 30, maxWidth: 52 } }])
+    expect(yield* drawn(Captions.box({ fontSize: 8, x: 30 }))).toMatchObject([{ x: 30, maxWidth: 52 }])
   }).pipe(Effect.provide(services)),
 )

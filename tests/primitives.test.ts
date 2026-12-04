@@ -9,17 +9,19 @@ import { Assets, Rasterizer, Resvg, Scene, Skia, Strip, Video, VideoUI } from "c
 import { fonts as declared, mono, Mono, resvg, services, withCache } from "./support.ts"
 
 const viewport = { width: 200, height: 100 }
-const black = Scene.rect({ x: 0, y: 0, width: 200, height: 100, fill: "#000000" })
+const black = Scene.Rect({ x: 0, y: 0, width: 200, height: 100, fill: "#000000" })
 
 const raster = Effect.fnUntraced(function* (...nodes: ReadonlyArray<Scene.Node>) {
   const { look } = yield* resvg()
-  return yield* look(Scene.frame(viewport, Scene.group([black, ...nodes])))
+  return yield* look(
+    Scene.Frame({ width: viewport.width, height: viewport.height, root: Scene.Group({ children: [black, ...nodes] }) }),
+  )
 })
 
 it.effect("centers and right-aligns text on its anchor", () =>
   Effect.gen(function* () {
     const line = (anchor: "middle" | "end") =>
-      Scene.text({ x: 100, y: 60, fontSize: 30, fill: "#FFFFFF", opacity: 1, anchor }, "HELLO")
+      Scene.Text({ x: 100, y: 60, fontSize: 30, fill: "#FFFFFF", opacity: 1, anchor, text: "HELLO" })
     const centered = (yield* raster(line("middle"))).inkColumns()
     const left = centered[0] ?? 0
     const right = centered.at(-1) ?? 0
@@ -33,8 +35,12 @@ it.effect("centers and right-aligns text on its anchor", () =>
 it.effect("styles runs of one line and keeps its spaces", () =>
   Effect.gen(function* () {
     const { svg, at } = yield* raster({
-      kind: "text",
-      paint: { x: 10, y: 70, fontSize: 60, fill: "#FFFFFF", opacity: 1 },
+      _tag: "Text",
+      x: 10,
+      y: 70,
+      fontSize: 60,
+      fill: "#FFFFFF",
+      opacity: 1,
       text: "■  ■",
       runs: [{ text: "■", fill: "#FF0000" }, { text: "  " }, { text: "■", fill: "#00FF00", family: mono.family }],
     })
@@ -46,19 +52,19 @@ it.effect("styles runs of one line and keeps its spaces", () =>
 
 it.effect("fades groups, clips them, and paints ellipses, strokes and gradients", () =>
   Effect.gen(function* () {
-    const white = Scene.rect({ x: 0, y: 0, width: 200, height: 100, radius: 0, fill: "#FFFFFF" })
+    const white = Scene.Rect({ x: 0, y: 0, width: 200, height: 100, radius: 0, fill: "#FFFFFF" })
     const { at } = yield* raster(
-      { kind: "group", opacity: 0.5, clip: { x: 0, y: 0, width: 50, height: 50 }, children: [white] },
-      Scene.ellipse({ cx: 150, cy: 25, rx: 20, ry: 20, fill: "#00FF00" }),
-      Scene.path({ d: "M 60 80 L 140 80", stroke: { color: "#0000FF", width: 6 } }),
-      Scene.rect({
+      { _tag: "Group", opacity: 0.5, clip: { x: 0, y: 0, width: 50, height: 50 }, children: [white] },
+      Scene.Ellipse({ cx: 150, cy: 25, rx: 20, ry: 20, fill: "#00FF00" }),
+      Scene.Path({ d: "M 60 80 L 140 80", stroke: { color: "#0000FF", width: 6 } }),
+      Scene.Rect({
         x: 0,
         y: 90,
         width: 200,
         height: 10,
         radius: 0,
         fill: {
-          kind: "linear",
+          _tag: "Linear",
           from: { x: 0, y: 0 },
           to: { x: 200, y: 0 },
           stops: [
@@ -79,14 +85,14 @@ it.effect("fades groups, clips them, and paints ellipses, strokes and gradients"
 
     // An elliptical radial gradient reaches its edge sooner vertically than horizontally.
     const vignette = yield* raster(
-      Scene.rect({
+      Scene.Rect({
         x: 0,
         y: 0,
         width: 200,
         height: 100,
         radius: 0,
         fill: {
-          kind: "radial",
+          _tag: "Radial",
           center: { x: 100, y: 50 },
           radius: 100,
           radiusY: 50,
@@ -119,7 +125,7 @@ const Outline = Video.view({
 const outlines = (canvas: Rasterizer.Canvas) =>
   Effect.gen(function* () {
     const { scene } = yield* VideoUI.prerender(Outline, {}, viewport)
-    expect(scene.root.children.map((node) => node.kind)).toEqual(["rect", "rect"])
+    expect(scene.root.children.map((node) => node._tag)).toEqual(["Rect", "Rect"])
     const pixels = yield* canvas.rgba(scene)
     const at = (x: number, y: number) => [
       ...pixels.subarray((y * viewport.width + x) * 4, (y * viewport.width + x) * 4 + 4),
@@ -174,7 +180,7 @@ it.effect("compiles spans, shapes, opacity and clips from an Effect UI view", ()
     })
     const { scene } = yield* VideoUI.prerender(Card, { frame: FrameIndex.make(0) }, viewport)
     expect(scene.root).toMatchObject({ opacity: 0.8, clip: { radius: 12 } })
-    expect(scene.root.children.map((node) => node.kind)).toEqual(["ellipse", "path", "text"])
+    expect(scene.root.children.map((node) => node._tag)).toEqual(["Ellipse", "Path", "Text"])
     expect(scene.root.children[2]).toMatchObject({
       text: "const space",
       runs: [{ text: "const " }, { text: "space", fill: "#FF6443" }],
@@ -302,7 +308,7 @@ it.effect("draws exact frames of a scene in a strip, counted from the scene's st
           return (frame: FrameIndex) =>
             Effect.sync(() => {
               seen.push(frame)
-              return Scene.frame(format, Scene.group([]))
+              return Scene.Frame({ width: format.width, height: format.height, root: Scene.Group({ children: [] }) })
             })
         }),
     })
@@ -323,7 +329,12 @@ it.effect("draws exact frames of a scene in a strip, counted from the scene's st
       make({
         video: { ...format, durationInFrames: 1 },
         assets: {},
-        prepare: () => Effect.succeed(() => Effect.succeed(Scene.frame(format, Scene.group([])))),
+        prepare: () =>
+          Effect.succeed(() =>
+            Effect.succeed(
+              Scene.Frame({ width: format.width, height: format.height, root: Scene.Group({ children: [] }) }),
+            ),
+          ),
       }),
       undefined,
     )
@@ -334,16 +345,14 @@ it.effect("draws exact frames of a scene in a strip, counted from the scene's st
 it.effect("sizes a text box to its line, around the anchor", () =>
   Effect.gen(function* () {
     const boxed = (anchor: "start" | "middle") => ({
-      kind: "text" as const,
-      paint: {
-        x: 100,
-        y: 60,
-        fontSize: 24,
-        fill: "#000000",
-        opacity: 1,
-        anchor,
-        box: { fill: "#FFFFFF", padding: { x: 12, y: 6 }, radius: 6 },
-      },
+      _tag: "Text",
+      x: 100,
+      y: 60,
+      fontSize: 24,
+      fill: "#000000",
+      opacity: 1,
+      anchor,
+      box: { fill: "#FFFFFF", padding: { x: 12, y: 6 }, radius: 6 },
       text: "HELLO",
       runs: [{ text: "HEL" }, { text: "LO", family: mono.family }],
     })
@@ -366,8 +375,12 @@ it.effect("sizes runs on one baseline and makes room for badges", () =>
   Effect.gen(function* () {
     // A smaller run flows on the line's baseline: SVG lays it out, no positions needed.
     const sized = yield* raster({
-      kind: "text",
-      paint: { x: 10, y: 60, fontSize: 40, fill: "#FFFFFF", opacity: 1 },
+      _tag: "Text",
+      x: 10,
+      y: 60,
+      fontSize: 40,
+      fill: "#FFFFFF",
+      opacity: 1,
       text: "12 / 99",
       runs: [{ text: "12" }, { text: " / 99", fontSize: 16 }],
     })
@@ -377,8 +390,13 @@ it.effect("sizes runs on one baseline and makes room for badges", () =>
     // A badge gets room for its padding: the text after it starts past the badge's right edge.
     const badge = { fill: "#FF0000", padding: { x: 10, y: 4 }, radius: 0 } as const
     const { svg, at } = yield* raster({
-      kind: "text",
-      paint: { x: 20, y: 60, fontSize: 24, fill: "#00FF00", opacity: 1, family: mono.family },
+      _tag: "Text",
+      x: 20,
+      y: 60,
+      fontSize: 24,
+      fill: "#00FF00",
+      opacity: 1,
+      family: mono.family,
       text: "TAG ok",
       runs: [{ text: "TAG", box: badge, fill: "#FFFFFF" }, { text: " ok" }],
     })

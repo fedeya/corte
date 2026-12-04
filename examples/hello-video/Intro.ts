@@ -99,14 +99,20 @@ export const prepareIntro = Effect.fn("Intro.prepare")(function* (input: unknown
 
 export const direct = (frame: IntroFrame, model: IntroModel): Scene.Frame => {
   const motion = motionAt(frame)
-  return Scene.frame(
-    video,
-    Scene.group([
-      Scene.rect({ ...background, ...night }),
-      Scene.group(
-        [Scene.rect({ ...motion.bar, ...mint }), Scene.text({ ...motion.title, ...motion.titleStyle }, model.title)],
-        inset,
-      ),
-    ]),
-  )
+  return Scene.Frame({
+    width: video.width,
+    height: video.height,
+    root: Scene.Group({
+      children: [
+        Scene.Rect({ ...background, ...night }),
+        Scene.Group({
+          translate: inset,
+          children: [
+            Scene.Rect({ ...motion.bar, ...mint }),
+            Scene.Text({ ...motion.title, ...motion.titleStyle, text: model.title }),
+          ],
+        }),
+      ],
+    }),
+  })
 }

@@ -1,4 +1,4 @@
-import { Cut, Moment, type Space, Video } from "corte"
+import { Cut, Moment, Scene, type Space, Video } from "corte"
 import { Duration, Option } from "effect"
 import { type Mesh, Pampa } from "./world.ts"
 import { Viaje, type Trip } from "./shaders.ts"
@@ -126,8 +126,7 @@ export const TripView = (h: Video.H, params: Trip, content: ReadonlyArray<Video.
 /** A soft dark edge round the frame. */
 export const Vignette = (h: Video.H, strength = 0.45) =>
   h.rect.geometry({ x: 0, y: 0, width, height }).style({
-    fill: {
-      kind: "radial",
+    fill: Scene.Gradient.Radial({
       center: { x: width / 2, y: height / 2 },
       radius: width * 0.62,
       radiusY: height * 0.75,
@@ -135,5 +134,5 @@ export const Vignette = (h: Video.H, strength = 0.45) =>
         { offset: 0.55, color: ink, opacity: 0 },
         { offset: 1, color: ink, opacity: strength },
       ],
-    },
+    }),
   })
