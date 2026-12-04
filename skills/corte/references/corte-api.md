@@ -602,8 +602,11 @@ export const Reveal = Video.view({
 - Helpers take the moment as an argument, `(h, now: Video.Now) => …`, and can open windows of
   their own.
 - **The cut** is the film laid out, `reads: { cut: Cut.Cut }`: `Cut.beat(h.reads.cut, now.at)` is
-  where the moment falls on the beat, a beat whose line falls in the frame counted from that frame, an `Option` of `{ index, bar, beat, phase, bpm }`, `phase`
-  from 0 on the beat to 1 before the next, so a pulse on every beat needs no beat table;
+  where the moment falls on the beat, a beat whose line falls in the frame counted from that frame, an `Option` of `{ index, bar, beat, phase, since, bpm }`, `phase`
+  from 0 on the beat to 1 before the next, so a pulse on every beat needs no beat table, and
+  `since` the `Duration` since the beat's line, so a flash that lasts a while from a beat is
+  `Option.exists(beat, ({ beat, since }) => beat % 2 === 1 && Duration.isLessThan(since, Duration.millis(100)))`,
+  at any tempo: never work a beat's length out of the bpm in a view, or a new tempo means retyping it;
   `Cut.find(cut, View)` finds a shot (next section) and `Cut.at(cut, moment)` the shot on screen
   then, which `Cut.is(View)` tells by its view: `Option.exists(Cut.at(cut, now.at), Cut.is(Night))`.
 - **Exact time and the frame it's shown in.** The timeline places everything at exact moments,

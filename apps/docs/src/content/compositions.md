@@ -131,6 +131,33 @@ const prepared = yield* Composition.prepare(film)
 const recap = yield* Film.still(prepared, Recap, { at: "0.5 seconds" })   // half a second into the shot
 ```
 
+A view that keeps time with the beat reads it from the cut, so nothing in it knows the tempo: give the film another, and every flash, pulse and cut moves with it. `Cut.beat` gives the beat and bar the moment is on, `phase`, how far through the beat, and `since`, how long since the beat's line, for what lasts a while from a beat. Here a bar of colour flashes a square on its second and fourth beats, for a tenth of a second from each, in shots a bar long:
+
+```ts
+const Bar = Video.view({
+  name: "Bar",
+  props: Schema.Struct({ color: Schema.String }),
+  reads: { cut: Cut.Cut, time: Video.Time },
+  view: (h, { color }) => {
+    const flash = Option.exists(
+      Cut.beat(h.reads.cut, h.reads.time.at),
+      ({ beat, since }) => beat % 2 === 1 && Duration.isLessThan(since, Duration.millis(100)),
+    )
+    return h.group(
+      h.rect.geometry({ x: 0, y: 0, width: 640, height: 360 }).style({ fill: color }),
+      flash && h.rect.geometry({ x: 260, y: 120, width: 120, height: 120 }).style({ fill: "#FFFFFF" }),
+    )
+  },
+})
+
+const timeline = Effect.gen(function* () {
+  for (const color of ["#FF0000", "#0000FF"]) {
+    yield* Film.shot(Bar, Effect.succeed({ color }), { key: color, length: yield* Tempo.bars(1) })
+  }
+})
+// The tempo is said once, where the film is provided: Composition.provide(Tempo.layer({ bpm: 120 }))
+```
+
 The sounds a timeline plays are synthesized, `Sound.synth`, corte's own effects, as `Sound.impact` or `Sound.whoosh({ length: "0.8 seconds" })`, samples in hand, `Sound.fromSamples`, as a score computed whole, in mono or stereo, or files, `Assets.sound`, declared in the film's `assets.sounds` and decoded when they load. A film finds each sound by its name, so make each once, as a value; sounds that differ by a value, a tick at each pitch, are a kind made with `Sound.make(name, { args }, (args) => …)`, which gives the same args the same sound, as `Sound.whoosh` does. Each is heard from the sample it starts on, at its own rate, with its gain and the fades `Mix.fade` gives its role; music ducks under dialogue. A sound and a line can go through filters before they're mixed, `filters: Mix.radio`, or your own, `Mix.lowpass(900)`. `corte timeline` lists each sound by its name, and warns of one that starts before the film or plays past its end. A sound that can't be played, as one that lasts forever or a `sync` on a point it doesn't have, fails the film and says why.
 
 ```ts
