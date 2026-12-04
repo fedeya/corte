@@ -127,6 +127,66 @@ it.effect("counts mixing the sound in the render's wall time, as writing the mov
   }).pipe(Effect.provide(services)),
 )
 
+it.effect("writes only the frames a sink is for, drawn for its format, and says which one it didn't expect", () =>
+  Effect.gen(function* () {
+    const prepared = yield* prepare(
+      film([
+        ["a", 2],
+        ["b", 3],
+      ]),
+      undefined,
+    )
+    const rasterizer = Rasterizer.of({
+      backend: "resvg",
+      prepare: () =>
+        Effect.succeed({ png: () => Effect.succeed(new Uint8Array()), rgba: () => Effect.succeed(new Uint8Array()) }),
+    })
+    const encoder = Movie.Encoder.of({
+      mix: () => Effect.succeedNone,
+      write: ({ frames }) => Stream.runDrain(frames).pipe(Effect.as(undefined)),
+    })
+    const provided = Effect.provide([Layer.succeed(Rasterizer, rasterizer), Layer.succeed(Movie.Encoder, encoder)])
+    // Each frame says where it is among those drawn, for a progress bar.
+    const drawn = yield* Movie.frames(prepared, { scene: "b" }).pipe(Stream.runCollect, provided)
+    expect(drawn.map(({ frame, index, count }) => [frame, index, count])).toEqual([
+      [2, 0, 3],
+      [3, 1, 3],
+      [4, 2, 3],
+    ])
+    yield* Movie.frames(prepared, { scene: "b" }).pipe(
+      Stream.run(Movie.sink(prepared, { scene: "b", output: "b.mp4" })),
+      provided,
+    )
+    yield* Movie.frames(prepared, { transparent: true }).pipe(
+      Stream.run(Movie.sink(prepared, { output: "overlay.mov" })),
+      provided,
+    )
+
+    const failed = (frames: Movie.FramesOptions, sink: Movie.SinkOptions) =>
+      Movie.frames(prepared, frames).pipe(
+        Stream.run(Movie.sink(prepared, sink)),
+        provided,
+        Effect.flip,
+        Effect.map((error) => (error._tag === "EncoderError" ? error.reason : error)),
+      )
+    const elsewhere = yield* failed({ scene: "b" }, { output: "film.mp4" })
+    expect(elsewhere).toMatchObject({ _tag: "UnexpectedFrameError", expected: 0, received: 2 })
+    expect(elsewhere.message).toBe(
+      "Movie.sink writes frame 0 next and was given frame 2: give Movie.frames the scene and span you give Movie.sink",
+    )
+    const short = yield* failed({ scene: "a" }, { output: "film.mp4" })
+    expect(short.message).toBe(
+      "The movie has 5 frames, and its frame stream ended after 2: draw the frames of the scene and span it's written for",
+    )
+    const opaque = yield* failed({}, { output: "overlay.mov" })
+    expect(opaque.message).toBe(
+      "overlay.mov keeps transparency, and frame 0 was drawn over black: give Movie.frames { transparent: true }",
+    )
+    const clear = yield* failed({ transparent: true }, { output: "film.mp4" })
+    expect(clear).toMatchObject({ _tag: "WrongTransparencyError", frame: 0, transparent: true })
+  }).pipe(Effect.provide(services)),
+)
+
 it.effect("rejects keyframes out of order in the error channel", () =>
   Effect.gen(function* () {
     const error = yield* Effect.flip(

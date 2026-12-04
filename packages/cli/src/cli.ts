@@ -11,6 +11,7 @@ import * as Layer from "effect/Layer"
 import * as Option from "effect/Option"
 import * as Path from "effect/Path"
 import * as Predicate from "effect/Predicate"
+import * as Ref from "effect/Ref"
 import * as Schema from "effect/Schema"
 import * as Stream from "effect/Stream"
 import * as Argument from "effect/cli/Argument"
@@ -390,11 +391,10 @@ const strip = Command.make(
   Effect.fn("CLI.strip")(
     function* ({ composition, input, scene, samples, frames, output }) {
       const prepared = yield* prepare(composition, input)
-      const segment = Option.isSome(scene) ? yield* Scenes.findScene(prepared.scenes, scene.value) : undefined
       const shown = Option.isSome(frames)
         ? yield* Effect.forEach(frames.value, (position) => Position.toFrame(position, prepared.video.fps))
         : undefined
-      yield* Strip.write(prepared, { output, samples, segment, frames: shown })
+      yield* Strip.write(prepared, { output, samples, scene: Option.getOrUndefined(scene), frames: shown })
       yield* say({ output }, [`Wrote ${output}`])
     },
     (effect, { backend }) => effect.pipe(Effect.provide(rasterizer(backend)), Effect.scoped, answering),
@@ -565,25 +565,26 @@ const render = Command.make(
       )
       // Movie.render, with a line a second of film on how far it's got.
       const selection = { scene: named, span }
-      const stages = { sceneMs: 0, rasterMs: 0, completed: 0 }
+      const stages = yield* Ref.make({ sceneMs: 0, rasterMs: 0 })
       const [wallTime, encoder] = yield* Effect.timed(
         Movie.frames(prepared, {
           ...selection,
           concurrency: parallel,
           transparent: Movie.transparent(Movie.formatOf(output) ?? "mp4"),
         }).pipe(
-          Stream.tap(({ sceneMs, rasterMs }) => {
-            stages.sceneMs += sceneMs
-            stages.rasterMs += rasterMs
-            stages.completed++
-            return stages.completed === count || stages.completed % fps === 0
-              ? Console.error(`Prepared ${stages.completed}/${count} frames for FFmpeg`)
-              : Effect.void
-          }),
+          Stream.tap(({ sceneMs, rasterMs, index, count }) =>
+            Ref.update(stages, (sum) => ({ sceneMs: sum.sceneMs + sceneMs, rasterMs: sum.rasterMs + rasterMs })).pipe(
+              Effect.andThen(
+                index + 1 === count || (index + 1) % fps === 0
+                  ? Console.error(`Prepared ${index + 1}/${count} frames for FFmpeg`)
+                  : Effect.void,
+              ),
+            ),
+          ),
           Stream.run(Movie.sink(prepared, { ...selection, output, audio: !silent })),
         ),
       )
-      const result = { ...stages, wallMs: Duration.toMillis(wallTime), encoder }
+      const result = { ...(yield* Ref.get(stages)), wallMs: Duration.toMillis(wallTime), encoder }
       const prepMs = Duration.toMillis(prepTime)
       const rss = yield* peakRssMiB
       yield* say(

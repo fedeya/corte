@@ -79,10 +79,12 @@ const program = Effect.gen(function* () {
 
 ```ts
 yield* Movie.frames(prepared).pipe(
-  Stream.tap(({ frame }) => Console.log(`Frame ${frame}`)),
+  Stream.tap(({ index, count }) => Console.log(`Frame ${index + 1} of ${count}`)),
   Stream.run(Movie.sink(prepared, { output: "trailer.mp4" })),
 )
 ```
+
+Give both the same `scene` and `span`, and `Movie.frames` `transparent: true` for a MOV or a WebM, which keep what nothing draws on transparent: the sink checks each frame and says which one it didn't expect.
 
 `Skia.layer` in place of `Resvg.layer` picks the Skia backend. `Composition.prepare` loads the composition's fonts, images and videos once, and gets its sources of pixels ready, as `prepared.assets`. A composition whose sources draw on the GPU, a `Space` world or a `Pixels.shader`, says so in its type, `Composition<E, Pixels.Gpu>`, and `prepare` needs `Pixels.Gpu`: provide `Pixels.Gpu.layer` beside the platform's layers, as `corte` itself does, or give the film its own with `Composition.provide`. It opens the GPU only when a source first asks for it. A `Rasterizer` turns the assets into a canvas that draws frames to RGBA or PNG:
 

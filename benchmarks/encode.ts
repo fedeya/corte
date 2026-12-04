@@ -34,8 +34,8 @@ const verify = Effect.fn("SkiaProbe.verify")(function* () {
           const secondFrame = yield* Deferred.make<void>()
           const encode = yield* Effect.forkScoped(
             Movie.frames(prepared).pipe(
-              Stream.tap(({ frame }) =>
-                frame === 1 ? Deferred.succeed(secondFrame, undefined).pipe(Effect.andThen(Effect.never)) : Effect.void,
+              Stream.tap(({ index }) =>
+                index === 1 ? Deferred.succeed(secondFrame, undefined).pipe(Effect.andThen(Effect.never)) : Effect.void,
               ),
               Stream.run(Movie.sink(prepared, { output })),
               Effect.provide([
