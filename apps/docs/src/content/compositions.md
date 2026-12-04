@@ -131,7 +131,7 @@ const prepared = yield* Composition.prepare(film)
 const recap = yield* Film.still(prepared, Recap, { at: "0.5 seconds" })   // half a second into the shot
 ```
 
-A view that keeps time with the beat reads it from the cut, so nothing in it knows the tempo: give the film another, and every flash, pulse and cut moves with it. `Cut.beat` gives the beat and bar the moment is on, `phase`, how far through the beat, and `since`, how long since the beat's line, for what lasts a while from a beat. Here a bar of colour flashes a square on its second and fourth beats, for a tenth of a second from each, in shots a bar long:
+A view that keeps time with the beat reads it from the cut, so nothing in it knows the tempo: give the film another, and every flash, pulse and cut moves with it. `Cut.beat` gives the beat and bar the moment is on, `phase`, how far through the beat, and `from` and `to`, its line and the next as moments, so what's keyed to the line counts frames from it as the picture shows them, `Video.since(now, from)`, and a beat is a motion for `Moment.progress`. Here a bar of colour flashes a square on its second and fourth beats, for three frames from each, a tenth of a second at 30 fps, in shots a bar long:
 
 ```ts
 const Bar = Video.view({
@@ -139,10 +139,8 @@ const Bar = Video.view({
   props: Schema.Struct({ color: Schema.String }),
   reads: { cut: Cut.Cut, time: Video.Time },
   view: (h, { color }) => {
-    const flash = Option.exists(
-      Cut.beat(h.reads.cut, h.reads.time.at),
-      ({ beat, since }) => beat % 2 === 1 && Duration.isLessThan(since, Duration.millis(100)),
-    )
+    const now = h.reads.time
+    const flash = Option.exists(Cut.beat(h.reads.cut, now.at), (on) => on.beat % 2 === 1 && Video.since(now, on.from) < 3)
     return h.group(
       h.rect.geometry({ x: 0, y: 0, width: 640, height: 360 }).style({ fill: color }),
       flash && h.rect.geometry({ x: 260, y: 120, width: 120, height: 120 }).style({ fill: "#FFFFFF" }),

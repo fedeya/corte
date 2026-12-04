@@ -1,5 +1,4 @@
 import * as Component from "effect/ui/Component"
-import * as Duration from "effect/Duration"
 import * as Function from "effect/Function"
 import * as Option from "effect/Option"
 import * as Predicate from "effect/Predicate"
@@ -237,10 +236,12 @@ export const BeatPosition = Schema.Struct({
   /** How far through its beat, from 0 on the beat line toward 1 at the next. */
   phase: Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 })),
   /**
-   * How long since its beat line, 0 until the line: what lasts a while from a beat, such as a flash
-   * of a tenth of a second, is `Duration.isLessThan(since, Duration.millis(100))`, at any tempo.
+   * Its beat line and the next one, a change of tempo's downbeat when one comes first: a beat is a
+   * `Moment.Motion`, so `Moment.progress(now.at, beat)` is its phase, and what's keyed to the line
+   * counts from it, as a flash of three frames does, `Video.since(now, beat.from) < 3`.
    */
-  since: Schema.Duration,
+  from: Moment.Moment,
+  to: Moment.Moment,
   /** The tempo then: beats a minute, and beats to a bar. */
   bpm: Schema.Finite.check(Schema.isGreaterThan(0)),
   beatsPerBar: Schema.Int.check(Schema.isGreaterThan(0)),
@@ -255,24 +256,22 @@ export type BeatPosition = typeof BeatPosition.Type
  * so a moment the timeline reached with `Tempo.next` is on its line, with phase 0.
  *
  * ```ts
- * import { Duration, Option } from "effect"
+ * import { Option } from "effect"
  * import { Cut, Video } from "corte"
  *
- * // A ring that swells on every beat and twice as much on the downbeat, and a dot that flashes for a
- * // tenth of a second on the second and fourth beats of the bar.
+ * // A ring that swells on every beat and twice as much on the downbeat, and a dot that flashes for
+ * // three frames from the second and fourth beats of the bar.
  * export const Pulse = Video.view({
  *   name: "Pulse",
  *   reads: { time: Video.Time, cut: Cut.Cut },
  *   view: (h) => {
- *     const beat = Cut.beat(h.reads.cut, h.reads.time.at)
+ *     const now = h.reads.time
+ *     const beat = Cut.beat(h.reads.cut, now.at)
  *     const swell = Option.match(beat, {
  *       onNone: () => 0,
  *       onSome: ({ beat, phase }) => (beat === 0 ? 2 : 1) * (1 - phase) ** 3,
  *     })
- *     const flash = Option.exists(
- *       beat,
- *       ({ beat, since }) => beat % 2 === 1 && Duration.isLessThan(since, Duration.millis(100)),
- *     )
+ *     const flash = Option.exists(beat, (on) => on.beat % 2 === 1 && Video.since(now, on.from) < 3)
  *     const r = 200 + 40 * swell
  *     return h.group(
  *       h.ellipse.geometry({ cx: 960, cy: 540, rx: r, ry: r }).style({ stroke: { width: 8, color: "#FFFFFF" } }),
@@ -316,7 +315,10 @@ export const beat: {
       bar: bar + bars,
       beat: beats - bars * change.beatsPerBar,
       phase: Math.min(1, Math.max(0, (at - line) / beatLength)),
-      since: Duration.seconds(Math.max(0, at - line) / Moment.flicksPerSecond),
+      from: Moment.fromFlicksUnsafe(line),
+      to: Moment.fromFlicksUnsafe(
+        Math.min(change.at.flicks + Math.round((beats + 1) * beatLength), next?.at.flicks ?? Number.POSITIVE_INFINITY),
+      ),
       bpm: change.bpm,
       beatsPerBar: change.beatsPerBar,
     })
