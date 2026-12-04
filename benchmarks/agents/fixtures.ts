@@ -104,55 +104,62 @@ export const writeReference = Effect.fn("AgentPilot.writeReference")(function* (
     `${spec.shots.map((_, index) => `[s${index}]`).join("")}concat=n=${spec.shots.length}:v=1:a=0${[...hollow, ...boxes].map((box) => `,${box}`).join("")},format=yuv420p[v]`,
     ...sounds,
     ...extra,
-    `${mixed.join("")}amix=inputs=${mixed.length}:normalize=0,apad,atrim=0:${moved(spec.duration).toFixed(6)}[a]`,
+    `${mixed.join("")}amix=inputs=${mixed.length}:normalize=0,apad=whole_dur=${moved(spec.duration).toFixed(6)},atrim=0:${moved(spec.duration).toFixed(6)}[a]`,
   ].join(";")
   // A padded film is the good one with its sound padded in a second pass: one graph whose picture
   // ends long before its sound stalls older FFmpegs.
   const made = faults.padded === undefined ? output : path.join(directory, "unpadded.mp4")
-  const code = yield* spawner.exitCode(
-    ChildProcess.make("ffmpeg", [
-      "-v",
-      "error",
-      "-nostdin",
-      "-y",
-      ...spec.sounds.flatMap(({ file }) => ["-i", path.join(directory, file)]),
-      "-filter_complex",
-      graph,
-      "-map",
-      "[v]",
-      "-map",
-      "[a]",
-      "-c:v",
-      "libx264",
-      // A reference is only checked, never watched: the fastest preset keeps the checker's tests short.
-      "-preset",
-      "ultrafast",
-      "-c:a",
-      "aac",
-      "-r",
-      `${fps}`,
-      made,
-    ]),
-  )
+  // A run that hangs fails naming itself, and its ffmpeg is killed, rather than holding the test
+  // until it times out with nothing said.
+  const ffmpeg = (args: ReadonlyArray<string>) =>
+    spawner
+      .exitCode(ChildProcess.make("ffmpeg", args, { forceKillAfter: "2 seconds" }))
+      .pipe(
+        Effect.timeoutOrElse({
+          duration: "1 minute",
+          orElse: () => new ReferenceError({ message: `ffmpeg ${args.join(" ")} didn't end in a minute` }),
+        }),
+      )
+  const code = yield* ffmpeg([
+    "-v",
+    "error",
+    "-nostdin",
+    "-y",
+    ...spec.sounds.flatMap(({ file }) => ["-i", path.join(directory, file)]),
+    "-filter_complex",
+    graph,
+    "-map",
+    "[v]",
+    "-map",
+    "[a]",
+    "-c:v",
+    "libx264",
+    // A reference is only checked, never watched: the fastest preset keeps the checker's tests short.
+    "-preset",
+    "ultrafast",
+    "-c:a",
+    "aac",
+    "-r",
+    `${fps}`,
+    made,
+  ])
   if (code !== 0) return yield* new ReferenceError({ message: `ffmpeg exited with ${code} making ${output}` })
   if (faults.padded === undefined) return
-  const padded = yield* spawner.exitCode(
-    ChildProcess.make("ffmpeg", [
-      "-v",
-      "error",
-      "-nostdin",
-      "-y",
-      "-i",
-      made,
-      "-c:v",
-      "copy",
-      "-af",
-      `apad=whole_dur=${faults.padded}`,
-      "-c:a",
-      "aac",
-      output,
-    ]),
-  )
+  const padded = yield* ffmpeg([
+    "-v",
+    "error",
+    "-nostdin",
+    "-y",
+    "-i",
+    made,
+    "-c:v",
+    "copy",
+    "-af",
+    `apad=whole_dur=${faults.padded}`,
+    "-c:a",
+    "aac",
+    output,
+  ])
   if (padded !== 0) return yield* new ReferenceError({ message: `ffmpeg exited with ${padded} padding ${output}` })
 }, Effect.scoped)
 
