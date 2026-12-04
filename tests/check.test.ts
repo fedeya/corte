@@ -180,6 +180,10 @@ describe("corte check", () => {
         const path = /the ellipse at (\S+) /.exec(broken[0]?.message ?? "")?.[1] ?? ""
         const scene = yield* prepared.sceneAt(Composition.FrameIndex.make(0))
         expect(nodeAt(scene.root, path)?.kind).toBe("ellipse")
+        // Its box is in the pixels it's drawn on, and the message says which.
+        expect(broken[0]?.message).toContain(
+          view === Fed ? "twice the size of the pixels node's input it's in" : "twice the size of the frame",
+        )
       }
     }).pipe(Effect.provide(BunServices.layer)),
   )
