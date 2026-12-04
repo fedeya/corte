@@ -477,8 +477,10 @@ export const check = Effect.fnUntraced(function* <E>(prepared: Composition.Prepa
         })
       } else if (seen.lastFrame !== frame) {
         // Found twice in a frame, as two labels missing the same characters are, it's one frame.
+        // Back after a gap, held still from the frame before in the same shot, it was there too.
+        const back = sinceBefore && seen.lastFrame < frame - 1 && shotAt(frame - 1) === shot
         seen.lastFrame = frame
-        seen.frames++
+        seen.frames += back ? 2 : 1
       }
     }
     before = { at: new Map(), saying: new Map() }
