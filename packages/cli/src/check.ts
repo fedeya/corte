@@ -350,8 +350,29 @@ export const references = (node: Scene.Node): ReadonlyArray<Reference> => {
   }
 }
 
+// Whether a node sets text in the default font: text, or a run of it, that names no family.
+const setsDefault = (node: Scene.Node): boolean => {
+  switch (node.kind) {
+    case "group":
+      return [...(node.mask ?? []), ...node.children].some(setsDefault)
+    case "text":
+      return (
+        node.paint.family === undefined &&
+        (!("runs" in node) || node.runs === undefined || node.runs.some((run) => run.family === undefined))
+      )
+    case "pixels":
+      return (node.inputs ?? []).some((input) => input.children.some(setsDefault))
+    default:
+      return false
+  }
+}
+
 const declare = {
-  font: (key: string) => `Font "${key}" isn't declared: add a file for it to assets.fonts, under "${key}"`,
+  // The key "" is the default font, which a film that declares no font hasn't.
+  font: (key: string) =>
+    key === ""
+      ? "Text names no font, and assets.fonts declares none: declare the font to set it in"
+      : `Font "${key}" isn't declared: add a file for it to assets.fonts, under "${key}"`,
   image: (key: string) =>
     `Image "${key}" isn't declared: add the value Assets.image("${key}", …) makes to assets.images`,
   video: (key: string) =>
@@ -404,7 +425,9 @@ export const check = Effect.fnUntraced(function* <E>(prepared: Composition.Prepa
       ? undefined
       : prepared.scenes.find((scene) => within(frame, scene))?.name
   // An SVG's text is set when it loads: in the default font where it asks for one there isn't.
-  const drawnIn = assets.fonts.families[assets.fonts.defaultFamily]?.face.family ?? assets.fonts.defaultFamily
+  // A film with no font has no SVG with text: it fails to load.
+  const fallback = assets.fonts.defaultFamily ?? ""
+  const drawnIn = assets.fonts.families[fallback]?.face.family ?? fallback
   const svgOf = (asset: Scene.AssetId) => {
     const image = assets.images.get(asset)
     return image?.type === "image/svg+xml" ? { missingFonts: image.drawing.missingFonts, drawnIn } : undefined
@@ -493,7 +516,12 @@ export const check = Effect.fnUntraced(function* <E>(prepared: Composition.Prepa
     }
     // Each name once a frame.
     const named = new Map(
-      references(built.value.root).map((reference) => [`${reference.kind}:${reference.key}`, reference]),
+      [
+        ...references(built.value.root),
+        ...(assets.fonts.defaultFamily === undefined && setsDefault(built.value.root)
+          ? [{ kind: "font" as const, key: "" }]
+          : []),
+      ].map((reference) => [`${reference.kind}:${reference.key}`, reference]),
     )
     for (const [id, { kind, key }] of named) {
       if (declared[kind].has(key)) continue

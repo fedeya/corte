@@ -31,7 +31,11 @@ export const Metrics = Schema.Struct({
 export type Metrics = typeof Metrics.Type
 
 /** The metrics of every font a composition declares, published as `Video.Fonts`. */
-export const Fonts = Schema.Struct({ defaultFamily: Schema.String, families: Schema.Record(Schema.String, Metrics) })
+export const Fonts = Schema.Struct({
+  /** The key of the font text that names none is set in; none when the film declares no font. */
+  defaultFamily: Schema.optionalKey(Schema.String),
+  families: Schema.Record(Schema.String, Metrics),
+})
 export type Fonts = typeof Fonts.Type
 
 /** Why font bytes can't be measured. */
@@ -117,9 +121,15 @@ export const measure = (metrics: Metrics, text: string, fontSize: number, letter
   return width * fontSize + characters * letterSpacing
 }
 
+/** The metrics of the font `family` names, or of the default font: none for a key not declared, or no font at all. */
+export const metricsOf = (fonts: Fonts, family?: string): Metrics | undefined => {
+  const key = family ?? fonts.defaultFamily
+  return key === undefined ? undefined : fonts.families[key]
+}
+
 /** Width of `text` set at `fontSize` in `family`, or in the default font, in pixels. */
 export const width = (fonts: Fonts, text: string, fontSize: number, family?: string, letterSpacing = 0): number => {
-  const metrics = fonts.families[family ?? fonts.defaultFamily]
+  const metrics = metricsOf(fonts, family)
   return metrics === undefined ? 0 : measure(metrics, text, fontSize, letterSpacing)
 }
 

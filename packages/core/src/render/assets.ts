@@ -35,13 +35,24 @@ export const AssetKind = Schema.Literals(["font", "image", "video", "sound", "so
 export type AssetKind = typeof AssetKind.Type
 
 /**
- * `assets.fonts` is empty: a composition needs a font to draw text with.
+ * A film draws text and `assets.fonts` declares no font to set it in. A film without text needs
+ * none. `path` is where the text is in the frame, as `corte inspect` prints it; `asset`, the SVG
+ * image whose text it is.
  *
  * @category errors
  */
-export class NoFontsError extends Schema.TaggedError<NoFontsError>("corte/Assets/NoFontsError")("NoFontsError", {}) {
+export class NoFontsError extends Schema.TaggedError<NoFontsError>("corte/Assets/NoFontsError")("NoFontsError", {
+  path: Schema.optionalKey(Schema.String),
+  asset: Schema.optionalKey(Schema.String),
+}) {
   override get message(): string {
-    return "Declare at least one font in assets.fonts"
+    const what =
+      this.asset !== undefined
+        ? `The SVG "${this.asset}" draws text`
+        : this.path !== undefined
+          ? `The text at ${this.path} needs a font`
+          : "Text needs a font"
+    return `${what}, and assets.fonts declares none: declare the font to set it in`
   }
 }
 
@@ -507,9 +518,10 @@ const identity = <A>(a: A) => a
 export interface Options<Sources extends Pixels.Any = Pixels.Source<never>> {
   /**
    * Font files by key. Text names a key in `family`; text that names none uses `defaultFont`.
-   * Each file is one face, so weights are keys of their own: `{ Inter, "Inter Bold": bold }`.
+   * Each file is one face, so weights are keys of their own: `{ Inter, "Inter Bold": bold }`. A
+   * film that draws no text needs none; one that does fails with `NoFontsError` where it's drawn.
    */
-  readonly fonts: Readonly<Record<string, Source>>
+  readonly fonts?: Readonly<Record<string, Source>>
   /** The key for text that names none. Only needed when there is more than one font. */
   readonly defaultFont?: string
   /** Image files the composition draws, made with `Assets.image`: `h.image.source(Logo)` draws one. */
@@ -727,15 +739,17 @@ const pathOf = (source: Source) =>
  */
 export const fonts = Effect.fn("Assets.fonts")(function* (options: Pick<Options, "fonts" | "defaultFont">) {
   const fs = yield* FileSystem.FileSystem
-  // A composition written in JavaScript, or cast, may leave them out: as if it declared none.
-  const given: Options["fonts"] | undefined = options.fonts
-  const declared = given ?? {}
+  const declared = options.fonts ?? {}
   const { defaultFont } = options
   const keys = Object.keys(declared)
   const defaultFamily = defaultFont ?? (keys.length === 1 ? keys[0] : undefined)
-  if (defaultFamily === undefined) {
-    return yield* fail(keys.length === 0 ? new NoFontsError() : new NoDefaultFontError({ fonts: keys }))
+  // A film without text needs no font: text fails where it's drawn, with `NoFontsError`.
+  if (keys.length === 0 && defaultFont === undefined) {
+    const fonts: Metrics.Fonts = { families: {} }
+    const files: ReadonlyArray<FontFile> = []
+    return { fonts, files }
   }
+  if (defaultFamily === undefined) return yield* fail(new NoDefaultFontError({ fonts: keys }))
   if (!keys.includes(defaultFamily)) {
     return yield* fail(new UnknownDefaultFontError({ font: defaultFamily, fonts: keys }))
   }
@@ -1142,10 +1156,14 @@ const loadAll = Effect.fn("Assets.load")(function* <R, E>(
     if (type === undefined) {
       const text = Vector.svgText(bytes)
       if (text === undefined) return yield* notAnImage
+      const fallback = measured.defaultFamily
+      if (fallback === undefined && Vector.textIn(text)) {
+        return yield* fail(new NoFontsError({ asset: id }))
+      }
       const { width, height, content, pictures, missingFonts } = yield* Vector.read(text, id, {
         files: files.map(({ path }) => path),
         // resvg finds faces by the family their files name, not by the composition's keys.
-        family: measured.families[measured.defaultFamily]?.face.family ?? measured.defaultFamily,
+        family: fallback === undefined ? undefined : (measured.families[fallback]?.face.family ?? fallback),
         keys: new Map(Object.entries(measured.families).map(([key, { face }]) => [key, face.family])),
       }).pipe(
         Effect.mapError(

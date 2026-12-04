@@ -58,6 +58,41 @@ it.effect("names fonts by any key: the SVG names the face the file holds", () =>
   }).pipe(Effect.provide(BunServices.layer)),
 )
 
+it.effect("draws a film without text with no font, and names the text and the SVG that need one", () =>
+  Effect.gen(function* () {
+    const { look } = yield* resvg({})
+    const blank = yield* look(
+      Scene.frame(
+        { width: 40, height: 20 },
+        Scene.group([Scene.rect({ x: 0, y: 0, width: 40, height: 20, fill: "#FF0000" })]),
+      ),
+    )
+    expect(blank.at(20, 10)).toEqual([255, 0, 0])
+    expect(blank.svg).not.toContain("font-family")
+
+    const error = yield* Effect.flip(look(line()))
+    expect(error).toMatchObject({ _tag: "AssetError", reason: { _tag: "NoFontsError", path: "r.1" } })
+    expect(error.message).toBe(
+      "The text at r.1 needs a font, and assets.fonts declares none: declare the font to set it in",
+    )
+
+    const fs = yield* FileSystem.FileSystem
+    const directory = yield* fs.makeTempDirectoryScoped()
+    const svg = (body: string) =>
+      `<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20" viewBox="0 0 40 20">${body}</svg>`
+    yield* fs.writeFileString(`${directory}/dot.svg`, svg('<circle cx="10" cy="10" r="5" fill="#00FF00"/>'))
+    yield* fs.writeFileString(`${directory}/sign.svg`, svg('<text x="0" y="15">Open</text>'))
+    const format = { fps: 30, width: 320 }
+    const loaded = yield* Assets.load({ images: [Assets.image("dot", `${directory}/dot.svg`)] }, format)
+    expect(loaded.fonts).toEqual({ families: {} })
+    const sign = yield* Effect.flip(Assets.load({ images: [Assets.image("sign", `${directory}/sign.svg`)] }, format))
+    expect(sign.reason).toMatchObject({ _tag: "NoFontsError", asset: "sign" })
+    expect(sign.message).toBe(
+      'The SVG "sign" draws text, and assets.fonts declares none: declare the font to set it in',
+    )
+  }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
+)
+
 it.effect("needs a default among several fonts and checks image ids and formats", () =>
   Effect.gen(function* () {
     const load = (options: Assets.Options) => Effect.flip(Assets.load(options, { fps: 30, width: 320 }))

@@ -59,7 +59,7 @@ describe("answers", () => {
         new Assets.AssetError({ reason: new Assets.FfmpegUnavailableError({ tool: "ffprobe", cause: "ENOENT" }) }),
       ),
     ).toMatchObject({ code: "asset_error", reason: "ffmpeg_unavailable_error", next: "corte doctor" })
-    expect(problemOf(new Assets.AssetError({ reason: new Assets.NoFontsError() }))).not.toHaveProperty("next")
+    expect(problemOf(new Assets.AssetError({ reason: new Assets.NoFontsError({}) }))).not.toHaveProperty("next")
   })
 })
 

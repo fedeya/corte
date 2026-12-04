@@ -23,6 +23,8 @@ assets: {
 
 Each file is one face, so weights and italics are keys of their own. corte reads each file's family name, weight and style and asks the renderer for exactly that face, so a key needn't match the file. Naming a key that isn't declared is a typed `MissingAsset` error rather than a silent fallback.
 
+A film that draws no text needs no font: leave `fonts` out. Text in one that declares none fails where it's drawn with `NoFontsError`, naming where it is, and `corte check` reports it before a render.
+
 ## Lines
 
 `anchor` aligns each line to the start, middle or end of its `x`, so centering needs no measuring. Spaces stay as you write them. A `h.span` gives part of the text its own fill, family, size or opacity:

@@ -8,7 +8,7 @@ import * as Png from "../internal/png.ts"
 import type * as Pixels from "../pixels.ts"
 import * as Scene from "../scene.ts"
 import * as Metrics from "../text/metrics.ts"
-import type * as Assets from "./assets.ts"
+import * as Assets from "./assets.ts"
 import type * as Rasterizer from "./rasterizer.ts"
 
 const assetKinds = { font: "Font", image: "Image", video: "Video", source: "Source of pixels" } as const
@@ -189,7 +189,7 @@ interface Context {
 }
 
 /** Errors drawing a node can fail with. */
-type DrawError = MissingAsset | OutOfReachError
+type DrawError = MissingAsset | OutOfReachError | Assets.AssetError
 
 const escapeXml = (value: string): string =>
   value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;")
@@ -261,6 +261,14 @@ const faceOf = (fonts: Metrics.Fonts, key: string) => {
   return metrics === undefined ? Effect.fail(new MissingAsset({ kind: "font", key })) : Effect.succeed(metrics)
 }
 
+// The face text is set in: the one it names, or the default; a film that declares no font has none.
+const textFaceOf = (fonts: Metrics.Fonts, family: string | undefined, path: string) => {
+  const key = family ?? fonts.defaultFamily
+  return key === undefined
+    ? Effect.fail(new Assets.AssetError({ reason: new Assets.NoFontsError({ path }) }))
+    : faceOf(fonts, key)
+}
+
 const faceAttributes = ({ face }: Metrics.Metrics) =>
   ` font-family="${escapeXml(face.family)}" font-weight="${face.weight}"${face.style === "normal" ? "" : ` font-style="${face.style}"`}`
 
@@ -281,7 +289,7 @@ interface Placed {
   readonly run: Scene.Run
   readonly text: string
   readonly size: number
-  readonly key: string
+  readonly key: string | undefined
   readonly ascent: number
   readonly descent: number
   readonly pad: { readonly x: number; readonly y: number }
@@ -305,8 +313,8 @@ interface Line {
 const layoutText = (node: Scene.TextNode, fonts: Metrics.Fonts) => {
   const { x, fontSize, anchor, letterSpacing = 0, lineHeight = 1.2, maxWidth, baseline: from = "first" } = node.paint
   const lineKey = node.paint.family ?? fonts.defaultFamily
-  const extentOf = (key: string, size: number) => {
-    const metrics = fonts.families[key]
+  const extentOf = (key: string | undefined, size: number) => {
+    const metrics = Metrics.metricsOf(fonts, key)
     return { ascent: (metrics?.ascent ?? 0.9) * size, descent: (metrics?.descent ?? 0.25) * size }
   }
   const runs: ReadonlyArray<Scene.Run> = node.runs ?? [{ text: node.text }]
@@ -535,8 +543,7 @@ const textReach = (node: Scene.TextNode, fonts: Metrics.Fonts): Spread => {
   // A character the font's table doesn't list is measured at the table's average, which a wide one
   // (Œ, an ideograph) runs past: to tell whether it shows, each counts as 2 em wide instead.
   const unlisted = (node.runs ?? [{ text: node.text }]).reduce((reach, run) => {
-    const metrics =
-      fonts.families[("family" in run ? run.family : undefined) ?? node.paint.family ?? fonts.defaultFamily]
+    const metrics = Metrics.metricsOf(fonts, ("family" in run ? run.family : undefined) ?? node.paint.family)
     if (metrics === undefined) return reach
     const size = ("fontSize" in run ? run.fontSize : undefined) ?? fontSize
     let unknown = 0
@@ -551,7 +558,7 @@ const drawText = Effect.fnUntraced(function* (given: Scene.TextNode, context: Co
   const node = fitText(given, fonts)
   const { x, y, fontSize, fill, opacity = 1, anchor, letterSpacing, stroke, box } = node.paint
   if (fontSize === 0) return undefined
-  const lineFace = yield* faceOf(fonts, node.paint.family ?? fonts.defaultFamily)
+  const lineFace = yield* textFaceOf(fonts, node.paint.family, context.path)
   // Every font the text names must be declared, whether or not it shows in this frame.
   yield* Effect.forEach(node.runs ?? [], ({ family }) => (family === undefined ? Effect.void : faceOf(fonts, family)), {
     discard: true,
@@ -628,7 +635,7 @@ const drawTextAlong = Effect.fnUntraced(function* (node: Scene.TextPathNode, con
   const { fonts, defs } = context
   const { x, y, fontSize, fill, opacity = 1, anchor, letterSpacing, stroke, path } = node.paint
   if (fontSize === 0) return undefined
-  const face = yield* faceOf(fonts, node.paint.family ?? fonts.defaultFamily)
+  const face = yield* textFaceOf(fonts, node.paint.family, context.path)
   const bounds = boundsOf(node, fonts)
   const seen = visible(context, bounds === undefined ? undefined : grow(bounds, strokeReach(stroke)), opacity)
   if (seen === undefined) return undefined
@@ -2245,7 +2252,7 @@ export const layout = (scene: Scene.Frame, fonts: Metrics.Fonts): ReadonlyArray<
     const box = drawn === undefined || seen === undefined ? drawn : meet(drawn, seen)
     // Along a curve, its characters are checked as any text's; it has no lines to fit or keep in.
     if (node.kind === "text" && Scene.isTextPath(node)) {
-      const metrics = fonts.families[node.paint.family ?? fonts.defaultFamily]
+      const metrics = Metrics.metricsOf(fonts, node.paint.family)
       const missing = metrics === undefined ? [] : Metrics.missing(metrics, node.text)
       const text = {
         text: node.text,
@@ -2270,7 +2277,7 @@ export const layout = (scene: Scene.Frame, fonts: Metrics.Fonts): ReadonlyArray<
       const missing = [
         ...new Set(
           (node.runs ?? [{ text: node.text }]).flatMap((run) => {
-            const metrics = fonts.families[run.family ?? node.paint.family ?? fonts.defaultFamily]
+            const metrics = Metrics.metricsOf(fonts, run.family ?? node.paint.family)
             return metrics === undefined ? [] : Metrics.missing(metrics, run.text)
           }),
         ),
@@ -2793,7 +2800,7 @@ export const render = Effect.fnUntraced(function* ({
   readonly backend: Rasterizer.Backend
 }) {
   const { width, height, root } = scene
-  const fallback = yield* faceOf(fonts, fonts.defaultFamily)
+  const fallback = fonts.defaultFamily === undefined ? undefined : yield* faceOf(fonts, fonts.defaultFamily)
   const defs: Definitions = { entries: [] }
   const frame = { left: 0, top: 0, right: width, bottom: height }
   const reach = backend === "resvg" ? { x: 2 * width - width / 8, y: 2 * height - height / 8 } : undefined
@@ -2814,6 +2821,6 @@ export const render = Effect.fnUntraced(function* ({
   const definitions = defs.entries.length === 0 ? "" : `<defs>${defs.entries.join("")}</defs>`
   return (
     `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="${width}" height="${height}" ` +
-    `viewBox="0 0 ${width} ${height}"${faceAttributes(fallback)}>${definitions}${contents?.svg ?? ""}</svg>\n`
+    `viewBox="0 0 ${width} ${height}"${fallback === undefined ? "" : faceAttributes(fallback)}>${definitions}${contents?.svg ?? ""}</svg>\n`
   )
 })

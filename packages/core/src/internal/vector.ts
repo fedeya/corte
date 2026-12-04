@@ -37,11 +37,17 @@ const placeholders = /corte:picture:(\d+)/g
 export const withHrefs = (content: string, href: (index: number) => string): string =>
   content.replaceAll(placeholders, (_, index: string) => href(Number(index)))
 
+/** Whether an SVG has text to set, in a `<text>` of any prefix. */
+export const textIn = (text: string): boolean => /<(?:[\w.-]+:)?text\b/.test(text)
+
 /** The fonts an SVG's text is drawn with: the film's own, never the machine's. */
 export interface Fonts {
   readonly files: ReadonlyArray<string>
-  /** The family of the default font's face, as its file names it: what any other family falls back to. */
-  readonly family: string
+  /**
+   * The family of the default font's face, as its file names it: what any other family falls back
+   * to. None when the film declares no font, and then an SVG has no text to set.
+   */
+  readonly family: string | undefined
   /** Each font's face family by the composition's key for it: a family an SVG names is either. */
   readonly keys: ReadonlyMap<string, string>
 }
@@ -102,7 +108,7 @@ const withFonts = (text: string, fonts: Fonts) => {
   const keys = new Map([...fonts.keys].map(([key, face]) => [key.toLowerCase(), face]))
   const faces = new Set([...fonts.keys.values()].map((face) => face.toLowerCase()))
   const missing = new Set<string>()
-  const drawsText = /<(?:[\w.-]+:)?text\b/.test(text)
+  const drawsText = textIn(text)
   // The classes and ids its elements carry, for a rule to apply to.
   const classes = new Set(
     [...text.matchAll(/(?<![\w-])class\s*=\s*(?:"([^"]*)"|'([^']*)')/gi)].flatMap(([, double, single]) =>
@@ -264,12 +270,16 @@ const readAt = Effect.fnUntraced(function* (
         font: {
           loadSystemFonts: false,
           fontFiles: [...fonts.files],
-          defaultFontFamily: fonts.family,
-          serifFamily: fonts.family,
-          sansSerifFamily: fonts.family,
-          monospaceFamily: fonts.family,
-          cursiveFamily: fonts.family,
-          fantasyFamily: fonts.family,
+          ...(fonts.family === undefined
+            ? {}
+            : {
+                defaultFontFamily: fonts.family,
+                serifFamily: fonts.family,
+                sansSerifFamily: fonts.family,
+                monospaceFamily: fonts.family,
+                cursiveFamily: fonts.family,
+                fantasyFamily: fonts.family,
+              }),
         },
       }),
     catch: (cause): Problem => ({ kind: "unreadable", detail: `resvg can't read it (${String(cause)})` }),
