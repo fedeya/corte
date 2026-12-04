@@ -645,15 +645,19 @@ export class DuplicateShotError extends Schema.TaggedError<DuplicateShotError>("
 }
 
 /**
- * Two different views, keys or sounds had one name: the film finds each by its name.
+ * Two different views, keys or sounds had one name, or a sound had the name of a video whose sound
+ * `Footage.play` plays: the film finds each by its name.
  *
  * @category errors
  */
 export class DuplicateNameError extends Schema.TaggedError<DuplicateNameError>("corte/Film/DuplicateNameError")(
   "DuplicateNameError",
-  { kind: Schema.Literals(["view", "key", "sound", "voice"]), named: Schema.String },
+  { kind: Schema.Literals(["view", "key", "sound", "voice", "footage"]), named: Schema.String },
 ) {
   override get message(): string {
+    if (this.kind === "footage") {
+      return `A sound and a video are both named "${this.named}": a video's sound, played by Footage.play, goes by the video's name, so give the sound another name, or play the video's sound with Footage.play alone`
+    }
     const advice =
       this.kind === "sound"
         ? "so make each once, as a value, and make sounds that differ by a value with Sound.make(name, { args }, …), which gives the same args the same sound"

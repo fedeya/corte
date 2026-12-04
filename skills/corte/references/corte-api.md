@@ -319,7 +319,7 @@ const line = yield* Narrator.say("And the payoff.")         // { start, end }: a
   sound, not a line: it isn't captioned.
 - **Footage, a video's picture and its sound together:** `Footage.play(Demo, { from, to, rate, gain })`
   plays an excerpt of an `Assets.video` declared in `assets.videos`, from now, and returns an
-  `Excerpt` (`{ video, start, end, from, rate }`) with `stop` and `ended`. The shot returns it as a
+  `Excerpt` (`{ video, start, end, from, rate }`) with `stop`, `ended` and `at`. The shot returns it as a
   prop, typed `Footage.Excerpt`, and the view draws it with `h.video.excerpt(excerpt, h.reads.time)`:
   never compute the clip's time in the view, never `Sound.play` the same file for its sound, or a
   changed trim desyncs them. Hold the shot for it with `yield* Film.until(excerpt.end)`, or with
@@ -413,7 +413,12 @@ yield* Film.shot(Screen, Effect.gen(function* () {
   put a shot before it, and both move. A whole frame of the video is seen on the frame its sound
   is heard in.
 - **`from`/`to`** are the video's in and out points; **`length`** is how long it plays in the film
-  instead of `to` (both don't compile). Without them, the whole video.
+  instead of `to` (both don't compile). Without them, the whole video. Each is a `Footage.Span`, in
+  words or a `Duration` (`"2.5 seconds"`): a bare number doesn't compile, since Effect reads it as
+  milliseconds.
+- **`excerpt.at("15.2 seconds")`** is the film's moment the video's 15.2 s is placed at: wait for it
+  (`yield* Film.until(excerpt.at(...))`) to time a callout to what happens in the recording, and a
+  changed trim or rate keeps it there.
 - **`rate`** from 0.1 to 10: its sound goes as fast and its **pitch follows** (an octave up at 2),
   as a tape's does; mute it with `gain: 0` if that's not wanted.
 - **`gain`, `role`, `filters`** for its sound, as `Sound.play`'s; effects by default. A video
@@ -423,6 +428,8 @@ yield* Film.shot(Screen, Effect.gen(function* () {
   them holds the picture to `end`: end the shot at the stop (`yield* excerpt.ended`).
 - **Before its start and past its end** the view holds its first and last frame, as over a
   transition.
+- **Its sound goes by the video's name:** a sound of the film named as the video fails the layout
+  with `DuplicateNameError`; play the video's sound with `Footage.play` alone.
 - Out of scope today: freeze, loop, reverse, speed ramps, keeping the pitch at other rates, and
   playing its sound apart from its picture.
 

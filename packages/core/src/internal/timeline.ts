@@ -328,7 +328,7 @@ export interface Request {
 }
 
 /** What has a name in a layout: the renderer and the mix find each by it, so one name is one thing. */
-export type Named = "view" | "key" | "sound" | "voice"
+export type Named = "view" | "key" | "sound" | "voice" | "footage"
 
 /**
  * The timeline gave a value a film can't keep: a gain, a speed or a fade that isn't one, a point a
@@ -465,7 +465,7 @@ export const registerKey = (recorder: Recorder, key: Component.SharedKey.Any) =>
   remember(recorder, "key", recorder.keys, key.name, key)
 // A sound's name is one sound's: a video whose sound an excerpt plays has its name among them.
 const clashes = (recorder: Recorder, taken: ReadonlyMap<string, unknown>, name: string) => {
-  if (taken.has(name) && recorder.clash === undefined) recorder.clash = { kind: "sound", name }
+  if (taken.has(name) && recorder.clash === undefined) recorder.clash = { kind: "footage", name }
 }
 export const registerSound = (recorder: Recorder, sound: Sound.Sound) => {
   clashes(recorder, recorder.footage, sound.name)

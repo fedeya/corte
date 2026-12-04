@@ -210,6 +210,48 @@ describe("Footage", () => {
     60_000,
   )
 
+  it.live(
+    "keeps a flash on its click when the recording's picture starts after its file does",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem
+        const path = yield* Path.Path
+        const directory = yield* fs.makeTempDirectoryScoped()
+        const { file: picture, flashes } = yield* recording(directory, "picture", { rate: "30", silent: true })
+        // The picture starts 0.2 s into the file, its sound at 0: a click 0.2 s after each flash's
+        // time in the picture, with it in a player.
+        const late = flashes.map((at) => at + 0.2)
+        const clicks = late.map((at) => `between(t,${at},${at + 0.01})`).join("+")
+        const file = path.join(directory, "offset.mp4")
+        yield* ffmpeg([
+          "-itsoffset",
+          "0.2",
+          "-i",
+          picture,
+          "-f",
+          "lavfi",
+          "-i",
+          `aevalsrc='0.8*sin(2*PI*1500*t)*(${clicks})':s=48000:c=stereo:d=4.2`,
+          "-map",
+          "0:v",
+          "-map",
+          "1:a",
+          "-c:v",
+          "copy",
+          "-c:a",
+          "aac",
+          "-b:a",
+          "192k",
+          file,
+        ])
+        const Offset = Assets.video("Offset", file)
+        const prepared = yield* prepare([Offset], () => shotOf(Footage.play(Offset, { to: "4 seconds" }), "offset"))
+        // Each flash at 1.2 s and 3.2 s of the file, seen and heard on the same frame.
+        expect(yield* seenAndHeard(prepared, directory)).toEqual({ seen: [36, 96], heard: [36, 96] })
+      }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
+    60_000,
+  )
+
   it.live("plays a recording without sound silent, its picture as any", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem
@@ -246,7 +288,9 @@ describe("Footage", () => {
             Effect.gen(function* () {
               const excerpt = yield* Footage.play(Demo, { from: "1 second", rate: 1.5 })
               yield* Effect.forkScoped(Effect.andThen(Effect.sleep("1 second"), excerpt.stop))
-              ended.push(seconds(yield* excerpt.ended))
+              // 2.5 s of the video is 1.5 s past its in point, a second of film at 1.5x.
+              const placed = seconds(excerpt.at("2.5 seconds"))
+              ended.push(placed, seconds(yield* excerpt.ended))
               return { excerpt, title: "stopped" }
             }),
             { key: "stopped" },
@@ -261,7 +305,7 @@ describe("Footage", () => {
           yield* shotOf(Footage.play(Demo, { length: "0.2 seconds", gain: 0 }), "muted")
         }),
       )
-      expect(ended).toEqual([1])
+      expect(ended).toEqual([1, 1])
       const sounds = prepared.layout?.timing.sounds.map(({ sound, start, end, from, gain, rate }) => ({
         sound,
         start: seconds(start),
@@ -298,7 +342,7 @@ describe("Footage", () => {
           }),
         ),
       )
-      expect(clash.message).toContain(`Two different sounds are named "Demo"`)
+      expect(clash.message).toContain(`A sound and a video are both named "Demo"`)
     }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
   )
 
@@ -333,6 +377,9 @@ describe("Footage", () => {
       // @ts-expect-error an excerpt ends at its out point or lasts its length, not both
       const both: Footage.PlayOptions = { to: "1 second", length: "1 second" }
       expect(both).toBeDefined()
+      // @ts-expect-error a bare number is milliseconds to Effect and seconds to a video: say which
+      const bare: Footage.PlayOptions = { from: 2 }
+      expect(bare).toBeDefined()
       // Caught, it's a value the timeline can recover from.
       const caught = yield* prepare([Demo], () =>
         Effect.gen(function* () {

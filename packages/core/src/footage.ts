@@ -33,10 +33,11 @@ export type Excerpt = Excerpts.Excerpt
  */
 export interface Playing extends Excerpt {
   /**
-   * Stops it now, its picture and its sound: its sound ends here, and `ended` with it. Stopped again,
-   * or once it's over, nothing changes; stopped before it starts, it plays nothing. A view drawn from
-   * it holds its picture to where it was placed: a shot held with `yield* excerpt.ended` ends at the
-   * stop, and the picture with it.
+   * Stops its sound now, and `ended` with it. Stopped again, or once it's over, nothing changes;
+   * stopped before it starts, it plays nothing. The picture is what the shot's view draws from the
+   * value the shot returned, where it was placed, as a `Sound.Playing`'s `start` and `end` don't
+   * move: hold the shot with `yield* excerpt.ended`, and the shot, and the picture with it, ends at
+   * the stop.
    */
   readonly stop: Effect.Effect<void, never, Timeline.Timeline>
   /**
@@ -44,7 +45,20 @@ export interface Playing extends Excerpt {
    * ended, at once.
    */
   readonly ended: Effect.Effect<Moment.Moment, never, Timeline.Timeline>
+  /**
+   * The film's moment the video's time `time` is placed at, shown or not: `excerpt.at("15.2 seconds")`
+   * for a callout on what happens 15.2 s into the recording, which a changed trim or rate keeps on it.
+   */
+  readonly at: (time: Span) => Moment.Moment
 }
+
+/**
+ * A span of a video or of the film, in words or as a `Duration`: `"2.5 seconds"`. Not a bare number,
+ * which Effect reads as milliseconds where a video's time reads as seconds.
+ *
+ * @category models
+ */
+export type Span = Exclude<Duration.Input, number | bigint>
 
 /**
  * Which part of a video plays and how: from its time `from` to its time `to`, or for `length` of
@@ -53,8 +67,11 @@ export interface Playing extends Excerpt {
  * @category models
  */
 export type PlayOptions = {
-  /** The video's time it starts at, its in point: its start by default. */
-  readonly from?: Duration.Input | undefined
+  /**
+   * The video's time it starts at, its in point: its start by default. A span in words or a
+   * `Duration`, `"2 seconds"`: a bare number, which Effect reads as milliseconds, doesn't compile.
+   */
+  readonly from?: Span | undefined
   /**
    * How many of the video's seconds it plays a film second: 1 by default, as it was shot, 2 twice as
    * fast, from 0.1 to 10. Its sound goes as fast, and its pitch follows, as a tape's does: an
@@ -70,12 +87,12 @@ export type PlayOptions = {
 } & (
   | {
       /** The video's time it ends at, its out point: the video's end by default. */
-      readonly to?: Duration.Input | undefined
+      readonly to?: Span | undefined
       readonly length?: undefined
     }
   | {
       /** Or how long it plays in the film, as a shot's `length`: at 2, two seconds of it take four of the video. */
-      readonly length: Duration.Input
+      readonly length: Span
       readonly to?: undefined
     }
 )
@@ -204,6 +221,7 @@ const playExcerpt = Effect.fnUntraced(function* (video: Assets.VideoFile, option
     from: Duration.seconds(from),
     rate,
     stop,
+    at: (time) => Moment.add(start, Duration.seconds(((secondsOf(time) ?? from) - from) / rate)),
     ended: Effect.map(Effect.raceFirst(Timeline.until(end), Deferred.await(stopped)), () => endedAt),
   }
   return playing

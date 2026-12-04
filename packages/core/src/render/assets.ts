@@ -695,7 +695,7 @@ export const fonts = Effect.fn("Assets.fonts")(function* ({
 })
 
 const Probe = Schema.Struct({
-  format: Schema.Struct({ duration: Schema.FiniteFromString }),
+  format: Schema.Struct({ duration: Schema.FiniteFromString, start_time: Schema.optionalKey(Schema.String) }),
   streams: Schema.optionalKey(
     Schema.Array(
       Schema.Struct({
@@ -754,7 +754,7 @@ const clip = Effect.fnUntraced(function* (
         "-select_streams",
         "v:0",
         "-show_entries",
-        "format=duration:stream=width,height,start_time,pix_fmt,sample_aspect_ratio:stream_tags=alpha_mode:stream_side_data=rotation",
+        "format=duration,start_time:stream=width,height,start_time,pix_fmt,sample_aspect_ratio:stream_tags=alpha_mode:stream_side_data=rotation",
         "-of",
         "json",
         file,
@@ -844,7 +844,8 @@ const clip = Effect.fnUntraced(function* (
         return yield* fail(new NoFramesError({ asset: id, path: file }))
       }),
     )
-  // Its sound, when it has one, starts where its stream does, which may be after its picture.
+  // Its sound, when it has one, starts where its stream does in the file: its frames are counted
+  // from the file's start, as seeking counts them, and its picture's stream may start later.
   // Decoded once, when it's asked for, with what loading had: its files last only as long as reading them.
   const audio = yield* probeSound(file, unavailable)
   const services = yield* Effect.context<FileSystem.FileSystem | Path.Path | ChildProcessSpawner.ChildProcessSpawner>()
@@ -854,7 +855,7 @@ const clip = Effect.fnUntraced(function* (
       : yield* Effect.cached(
           decodeSamples(id, file, audio, {
             kind: "video",
-            lead: startOf(audio.start_time) - startOf(stream.start_time),
+            lead: startOf(audio.start_time) - startOf(probed.format.start_time),
           }).pipe(Effect.scoped, Effect.provideContext(services)),
         )
   const loaded: Clip = { id, from: String(handle.file), ...shown(stream), seconds, frames, alpha, sound, frameAt }
