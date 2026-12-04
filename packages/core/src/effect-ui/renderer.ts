@@ -259,11 +259,15 @@ const sceneNodeOf = Effect.fnUntraced(function* (
           return yield* treeError("A video pixels element can only contain textures")
         }
         const paint: unknown = child.props["paint"]
+        // A texture a view returns is that view's, its own fields as well as what it holds.
+        const texture = drawnIn(child, at)
         const children: Array<unknown> = []
-        for (const [inner, inTexture] of visible(child.children, drawnIn(child, at))) {
+        for (const [inner, inTexture] of visible(child.children, texture)) {
           children.push(yield* sceneNode(inner, inTexture, drawers))
         }
-        inputs.push({ ...(typeof paint === "object" && paint !== null ? paint : {}), children })
+        const input = { ...(typeof paint === "object" && paint !== null ? paint : {}), children }
+        drawers.set(input, texture)
+        inputs.push(input)
       }
       return { kind: "pixels", paint: node.props["paint"], ...(inputs.length === 0 ? {} : { inputs }) }
     }
