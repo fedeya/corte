@@ -12,6 +12,7 @@
     "./Composition": "./src/composition.ts",
     "./Cut": "./src/cut.ts",
     "./Film": "./src/film.ts",
+    "./Footage": "./src/footage.ts",
     "./Mix": "./src/mix.ts",
     "./Moment": "./src/moment.ts",
     "./Movie": "./src/render/movie.ts",

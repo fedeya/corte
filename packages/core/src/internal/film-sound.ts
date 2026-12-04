@@ -112,9 +112,13 @@ const place = (
 ): Clip | undefined => {
   const sound = sounds.get(placed.sound)
   if (sound === undefined || placed.gain === 0) return undefined
-  const { rate, channels } = passFor(sound)
+  const { rate: own, channels } = passFor(sound)
   const length = channels.reduce((longest, channel) => Math.max(longest, channel.length), 0)
   if (length === 0) return undefined
+  // Played faster or slower, its samples go by as many times faster: they're written at that rate,
+  // which the mix resamples, so its pitch follows, as a tape's does, and each sample is where the
+  // picture is. A rate is a whole number of samples a second; the excerpt's is within one.
+  const rate = placed.rate === undefined ? own : Math.max(1, Math.round(own * placed.rate))
   const perSample = Moment.flicksPerSecond / rate
   // What's heard of it: from the film's start, or its own, to the film's end, or its own.
   const first = Math.max(0, Math.ceil(placed.start.flicks / perSample))
@@ -122,7 +126,8 @@ const place = (
   if (last <= first) return undefined
   // The clip starts on the frame that sample falls in, and waits the rest in silence.
   const { startFrame, lead } = startOf(first, rate, fps)
-  const into = Duration.toSeconds(placed.from) * rate
+  // How far into its samples it starts, at their own rate.
+  const into = Duration.toSeconds(placed.from) * own
   const fade = gainOf(placed.role)
   const out = channels.map(() => new Float32Array(lead + last - first))
   let loudest = 0
