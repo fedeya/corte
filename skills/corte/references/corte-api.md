@@ -429,7 +429,10 @@ h.pixels.source(Bend.with({ t: frame / 30, swirl: 1.5 }))
   `plane({ width, height, repeat })`, `sphere`, `cylinder`, `lathe({ profile })`,
   `extrude({ shape, depth })`, `combine(parts)`, `text(text, { font, depth })`,
   `file(url, { size })` for OBJ, glTF and GLB (skins and animation clips included).
-  Textures: RGBA from code, or `Space.image(url, { sampling })`.
+  Textures: RGBA from code, or `Space.image(url, { sampling })`. A thing's `mesh` is one of the
+  source's keys, checked by the compiler; a world or a thing built in a helper is typed
+  `Space.World<Space.MeshName<typeof Stage>>` (a plain `Space.World` names any mesh, which
+  `Stage.with` refuses).
 - Each frame passes a `World`: `camera` (`position`, `target`, `up`, `projection`:
   `{ kind: "perspective", fov }` or `{ kind: "orthographic", height }`, `focus: { blur }`),
   `light` (`direction`, `color`, `ambient`, `sky`, `ground`, `shadow: { softness }`), `things`
