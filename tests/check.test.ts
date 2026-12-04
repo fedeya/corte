@@ -637,6 +637,31 @@ describe("corte check", () => {
     }).pipe(Effect.provide(BunServices.layer)),
   )
 
+  it.effect("doesn't report text that doesn't fit inside a group scaled to nothing", () =>
+    Effect.gen(function* () {
+      const Collapsed = Video.view({
+        name: "Collapsed",
+        view: (h) =>
+          h.group
+            .transform({ scale: 0 })
+            .children(
+              h.label
+                .geometry({ x: 10, y: 20 })
+                .style({ fontSize: 20, fill: "#FFFFFF", maxWidth: 1, maxHeight: 1, minFontSize: 20 })
+                .children("Hello"),
+            ),
+      })
+      const prepared = yield* Composition.prepare(
+        Film.composition({
+          video: { width: 200, height: 100, fps: 10 },
+          assets,
+          timeline: () => Film.shot(Collapsed, Effect.sleep("0.1 seconds")),
+        }),
+      )
+      expect((yield* Check.check(prepared)).picture).toEqual([])
+    }).pipe(Effect.provide(BunServices.layer)),
+  )
+
   it.effect("doesn't report what a stack holds past its box where nothing is drawn, as when it's faded out", () =>
     Effect.gen(function* () {
       // 100 by 40 stacks, each holding what's 100 high but faded out where it runs past the box.
