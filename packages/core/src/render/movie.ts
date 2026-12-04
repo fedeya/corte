@@ -717,8 +717,6 @@ export const render = Effect.fn("Movie.render")(function* <E>({
   if (format === undefined) return yield* encoderError(new UnsupportedFormatError({ output }))
   const segment = yield* select(prepared, { scene, span })
   const canvas = yield* rasterizer.prepare(prepared.assets)
-  // The sound is mixed first, into a WAV the encoder lays under the picture.
-  const sound = withAudio && format !== "gif" ? yield* encoder.mix(prepared, segment) : Option.none<string>()
   const { sceneAt } = prepared
   const { video } = windowOf(prepared, segment)
   const startFrame = segment?.startFrame ?? 0
@@ -741,8 +739,11 @@ export const render = Effect.fn("Movie.render")(function* <E>({
   const frames = Stream.range(0, video.durationInFrames - 1, 1).pipe(
     Stream.mapEffect(renderFrame, { concurrency: parallel }),
   )
+  // The sound is mixed first, into a WAV the encoder lays under the picture: the wall time counts both.
   const [wallTime, timings] = yield* Effect.timed(
-    encoder.write({ video, output, frames, soundtrack: Option.getOrUndefined(sound), title }),
+    Effect.flatMap(withAudio && format !== "gif" ? encoder.mix(prepared, segment) : Effect.succeedNone, (sound) =>
+      encoder.write({ video, output, frames, soundtrack: Option.getOrUndefined(sound), title }),
+    ),
   )
   return {
     ...(yield* Ref.get(stages)),
