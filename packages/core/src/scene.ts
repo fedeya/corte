@@ -2,10 +2,10 @@ import * as Effect from "effect/Effect"
 import * as Record from "effect/Record"
 import * as Schema from "effect/Schema"
 import * as SchemaTransformation from "effect/SchemaTransformation"
-import * as UiSchema from "effect/ui/UiSchema"
 import * as Css from "./internal/color.ts"
 import * as Decoded from "./internal/decoded.ts"
 import * as SvgPath from "./internal/path-data.ts"
+import { taggedEnum } from "./internal/tagged-enum.ts"
 
 // Animation lands on the edges of these ranges all the time: a spring starts at scale 0, an
 // overshooting easing takes opacity to 1.04, a shrinking bar reaches a width of -0.0001. Decoding
@@ -154,16 +154,19 @@ const Stops = Schema.Array(Stop).check(Schema.isMinLength(1))
  *
  * @category style
  */
-export const Gradient = UiSchema.TaggedEnum({
-  Linear: { from: Translation, to: Translation, stops: Stops },
-  Radial: {
-    center: Translation,
-    radius: Length,
-    /** Vertical radius for an elliptical gradient, such as a vignette on a wide frame. */
-    radiusY: Schema.optional(Length),
-    stops: Stops,
+export const Gradient = taggedEnum(
+  {
+    Linear: { from: Translation, to: Translation, stops: Stops },
+    Radial: {
+      center: Translation,
+      radius: Length,
+      /** Vertical radius for an elliptical gradient, such as a vignette on a wide frame. */
+      radiusY: Schema.optional(Length),
+      stops: Stops,
+    },
   },
-}).annotate({ expected: "a gradient, whose _tag is Linear or Radial" })
+  "a gradient, whose _tag is Linear or Radial",
+)
 export type Gradient = typeof Gradient.Type
 
 /**
@@ -667,24 +670,27 @@ const Signed = Schema.Finite.pipe(
  *
  * @category groups
  */
-export const Filter = UiSchema.TaggedEnum({
-  Dither: {
-    /** Two colors or more: an array, so a palette worked out in code needs no tuple. */
-    palette: Schema.Array(Color).check(Schema.isMinLength(2)),
-    /**
-     * What the shades in between become: an ordered grid of thresholds 2, 4 or 8 pixels across,
-     * which holds still from frame to frame (`bayer4` by default), or `none`, the nearest color.
-     */
-    pattern: Schema.optional(Schema.Literals(["none", "bayer2", "bayer4", "bayer8"])),
-    /** Pushes every pixel toward the palette's first color (-1) or its last (1): animated, it fades through the pattern. */
-    bias: Schema.optional(Signed),
+export const Filter = taggedEnum(
+  {
+    Dither: {
+      /** Two colors or more: an array, so a palette worked out in code needs no tuple. */
+      palette: Schema.Array(Color).check(Schema.isMinLength(2)),
+      /**
+       * What the shades in between become: an ordered grid of thresholds 2, 4 or 8 pixels across,
+       * which holds still from frame to frame (`bayer4` by default), or `none`, the nearest color.
+       */
+      pattern: Schema.optional(Schema.Literals(["none", "bayer2", "bayer4", "bayer8"])),
+      /** Pushes every pixel toward the palette's first color (-1) or its last (1): animated, it fades through the pattern. */
+      bias: Schema.optional(Signed),
+    },
+    Grain: {
+      /** How strong, from 0 to 1. */
+      amount: Unit,
+      seed: Schema.optional(Schema.Int),
+    },
   },
-  Grain: {
-    /** How strong, from 0 to 1. */
-    amount: Unit,
-    seed: Schema.optional(Schema.Int),
-  },
-}).annotate({ expected: "a filter, whose _tag is Dither or Grain" })
+  "a filter, whose _tag is Dither or Grain",
+)
 export type Filter = typeof Filter.Type
 
 /**

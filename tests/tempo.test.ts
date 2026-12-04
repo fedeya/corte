@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest"
-import { Effect, Option, Stream } from "effect"
+import { Effect, Fiber, Option, Stream } from "effect"
 import { Cut, Film, Moment, Sound, Tempo, Video } from "corte"
 
 // A score on the beat, played from `Tempo.lines` while the tempo changes, held to what `Cut.beat`
@@ -146,40 +146,37 @@ describe("Tempo.lines", () => {
 })
 
 describe("Tempo.set", () => {
-  it.effect("joins changes made one after another at one moment, and fails on two side by side that differ", () =>
+  it.effect("joins changes at one moment into one, the last to run holding, joined children and lanes alike", () =>
     Effect.gen(function* () {
-      const twice = (second: number) =>
-        layout(
-          Effect.andThen(
-            Effect.sleep("1 second"),
-            Effect.asVoid(Effect.all([Tempo.set({ bpm: 90 }), Tempo.set({ bpm: second })], { concurrency: 2 })),
-          ),
+      const tempo = (program: Effect.Effect<void, Film.InvalidValueError, Tempo.Tempo | Film.Timeline>) =>
+        Effect.map(layout(Effect.andThen(Effect.sleep("1 second"), program)), ({ timing }) =>
+          timing.tempo.map(({ at, bpm, beatsPerBar }) => [seconds(at), bpm, beatsPerBar]),
         )
-      const { timing } = yield* twice(90)
-      expect(timing.tempo.map(({ at, bpm }) => [seconds(at), bpm])).toEqual([
-        [0, 120],
-        [1, 90],
-      ])
       // One part of the timeline, the tempo and then the meter: one change.
-      const { timing: merged } = yield* layout(
-        Effect.gen(function* () {
-          yield* Effect.sleep("1 second")
-          yield* Tempo.set({ bpm: 140 })
-          yield* Tempo.set({ beatsPerBar: 3 })
-          yield* Effect.sleep("1 second")
-        }),
-      )
-      expect(merged.tempo.map(({ at, bpm, beatsPerBar }) => [seconds(at), bpm, beatsPerBar])).toEqual([
+      expect(yield* tempo(Effect.andThen(Tempo.set({ bpm: 140 }), Tempo.set({ beatsPerBar: 3 })))).toEqual([
         [0, 120, 4],
         [1, 140, 3],
       ])
+      // A child that sets the tempo, joined, and then the meter from the parent: one change.
+      const joined = Effect.gen(function* () {
+        const child = yield* Effect.forkChild(Tempo.set({ bpm: 90 }))
+        yield* Fiber.join(child)
+        yield* Tempo.set({ beatsPerBar: 3 })
+      })
+      expect(yield* tempo(joined)).toEqual([
+        [0, 120, 4],
+        [1, 90, 3],
+      ])
+      // Two lanes side by side: the last to run holds, the same every layout.
+      const lanes = Effect.asVoid(Effect.all([Tempo.set({ bpm: 90 }), Tempo.set({ bpm: 100 })], { concurrency: 2 }))
+      const first = yield* tempo(lanes)
+      expect(first).toEqual([
+        [0, 120, 4],
+        [1, 100, 4],
+      ])
+      expect(yield* tempo(lanes)).toEqual(first)
       // @ts-expect-error: a change gives the bpm, the meter or both
       expect(Tempo.set({})).toBeDefined()
-      const error = yield* Effect.flip(twice(100))
-      expect(error).toMatchObject({ _tag: "LayoutError", reason: { _tag: "InvalidValueError", what: "tempo" } })
-      expect(error.message).toContain(
-        "Two parts of the timeline set the tempo at this moment, one to 90 bpm and 4 beats a bar and one to 100 bpm and 4 beats a bar: set it from one of them",
-      )
     }),
   )
 
