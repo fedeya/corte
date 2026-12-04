@@ -49,6 +49,29 @@ const hit = Effect.gen(function* () {
 
 There are `whoosh`, `impact`, `click`, `clack`, `snip`, `shing`, `zap`, `powerDown`, `chop`, `kaching`, `chime`, `sweep`, `riser` and `pop`, named under `corte/` so a sound of yours never takes their names, `Sound.synth(name, { length, render })` for one of your own, `Sound.make(name, { args }, (args) => …)` for a kind of them that differ by their args, and `Sound.fromSamples` for samples you computed. Every render sounds the same. A `Sequence` places one by frame as a clip, `Sound.clip(Sound.impact, { startFrame: 126, gain: 0.8 })`, and makes one of its own with `Sound.custom(seconds, (age) => sample)`.
 
+## Sound files
+
+A film made from its timeline plays files as it plays any sound: a track, a recording, an effect from a library, anything FFmpeg reads. `Assets.sound(name, file, { role, points })` names one and the points in it a placement lines up, and the film's `assets.sounds` declares it. Its samples are decoded when the assets load, at the file's own rate, mono or stereo, so its length is known before the timeline runs.
+
+```ts
+const Track = Assets.sound("Track", new URL("./track.mp3", import.meta.url), {
+  role: "music",
+  points: { drop: "12.4 seconds" },
+})
+
+const timeline = Effect.gen(function* () {
+  const track = yield* Sound.play(Track, { gain: 0.5 })
+  yield* Film.shot(Intro, Film.until(track.at("drop")))   // cut on the drop
+  yield* Film.shot(Title, Effect.sleep("4 seconds"))
+})
+
+export default Film.composition({ video, assets: { fonts, sounds: [Track] }, timeline: () => timeline })
+```
+
+Any sound can be heard from partway in, `trimStart`: a song from its chorus, as `Sound.play(Track, { trimStart: "48 seconds" })` plays it from now. Where it's heard from is its `start`, and its other points stay where they are in it.
+
+Playing a file needs the loaded assets, which the film provides. Make each file once, as a value, and declare that one: one its assets don't declare fails the film and says to declare it, and one that can't be read or decoded fails as the assets load, with an `AssetError` that names it and says why, `NoSoundError` for a file with no sound in it and `SoundDecodeError` when FFmpeg fails. A recording plays as a sound, not as a line: only what a voice says is captioned.
+
 ## Filters
 
 A film's sounds and lines go through `filters` before they're mixed: `Mix.highpass(hertz)` and `Mix.lowpass(hertz)` to cut below or above a frequency, `Mix.drive(amount)` to break it up, and `Mix.echo({ delay, decay })` to repeat it. `Mix.megaphone`, `radio`, `telephone` and `hall` are chains of them, ready to use. One out of range, a lowpass past hearing, fails the film and names what goes through it.
