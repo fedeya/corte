@@ -9,7 +9,7 @@ sounds the brief supplies, which an agent has to read rather than be told.
 |---|---|
 | [`briefs/`](briefs) | What to make (`dialogue`, `beat`), and the change each revision asks for |
 | [`spec.ts`](spec.ts) | The briefs' numbers: the sounds each supplies, and the shots, squares and sounds a film must have |
-| [`check.ts`](check.ts) | Grades a film against its spec: format, the colour of each frame, the square and its size, the tones in the mix, and silence everywhere else |
+| [`check.ts`](check.ts) | Grades a film against its spec: format, the colour of each frame, all of it, the square and its size, the tones in the mix, and silence everywhere else |
 | [`fixtures.ts`](fixtures.ts) | Writes a brief's sounds, and a reference film made with ffmpeg alone |
 | [`setup.sh`](setup.sh) | Makes a fresh project for one run of one arm: the tool, its official docs, the brief, `./render` |
 | [`revise.sh`](revise.sh) | Turns a delivered film into the start of its revision: new takes, `REVISION.md` |
@@ -18,7 +18,8 @@ sounds the brief supplies, which an agent has to read rather than be told.
 | [`results/`](results) | Each pilot's data and what it found |
 
 `tests/agent-pilot.test.ts` holds the checker to the reference films: it passes them, and fails
-ones with a cut three frames late, a square too big, a hum under the lines or a hit that rings on.
+ones with a cut three frames late, a square too big, shots coloured only round the edge, a hum
+under the lines, or a hit that rings on or is cut short.
 
 ## Running a pilot
 

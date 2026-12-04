@@ -27,7 +27,7 @@ describe("the agent pilot's checker", () => {
   })
 
   it.effect(
-    "passes a film that does what each brief asks, and fails one with a cut late, a square too big, a hum, a ringing hit or a cut one",
+    "passes a film that does what each brief asks, and fails one with a cut late, a square too big, a hum, a ringing hit or a cut one, or shots coloured only round the edge",
     () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem
@@ -53,6 +53,7 @@ describe("the agent pilot's checker", () => {
         )
         // A white rectangle of the wrong size at the right times.
         expect(yield* failed("dialogue", "wide", { square: { width: 560, height: 280 } })).toEqual([
+          "shots fill the frame",
           "square's size",
           "squares",
           "square 1",
@@ -64,6 +65,8 @@ describe("the agent pilot's checker", () => {
           "3000 Hz 1",
           "nothing else heard",
         ])
+        // Each shot's colour only round the edge, black inside, the square where it should be.
+        expect(yield* failed("dialogue", "hollow", { hollow: true })).toEqual(["shots fill the frame"])
         // A hit cut off after 30 ms of its 100.
         expect(yield* failed("beat", "cut", { cut: { file: "hit.wav", seconds: 0.03 } })).toEqual(["3000 Hz 1"])
       }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),

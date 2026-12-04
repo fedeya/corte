@@ -39,6 +39,8 @@ export interface Faults {
   readonly ringing?: { readonly file: string; readonly seconds: number }
   /** A supplied sound cut off after this many seconds. */
   readonly cut?: { readonly file: string; readonly seconds: number }
+  /** Each shot's colour only round the frame's edge, 40 px wide, and black inside. */
+  readonly hollow?: boolean
 }
 
 /** A film that does what the brief asks, from its spec, but for `faults`, which the checker must fail. */
@@ -62,6 +64,7 @@ export const writeReference = Effect.fn("AgentPilot.writeReference")(function* (
     return `color=c=0x${hex[colour]}:s=${width}x${height}:r=${fps}:d=${(moved(to) - moved(from)).toFixed(6)}[s${index}]`
   })
   const square = faults.square ?? { width: 120, height: 120 }
+  const hollow = faults.hollow === true ? [`drawbox=x=40:y=40:w=${width - 80}:h=${height - 80}:color=black:t=fill`] : []
   const boxes = spec.squares.map(
     ({ from, to }) =>
       `drawbox=x=${(width - square.width) / 2}:y=${(height - square.height) / 2}:w=${square.width}:h=${square.height}:color=white:t=fill:` +
@@ -93,7 +96,7 @@ export const writeReference = Effect.fn("AgentPilot.writeReference")(function* (
   ]
   const graph = [
     ...shots,
-    `${spec.shots.map((_, index) => `[s${index}]`).join("")}concat=n=${spec.shots.length}:v=1:a=0${boxes.length === 0 ? "" : `,${boxes.join(",")}`},format=yuv420p[v]`,
+    `${spec.shots.map((_, index) => `[s${index}]`).join("")}concat=n=${spec.shots.length}:v=1:a=0${[...hollow, ...boxes].map((box) => `,${box}`).join("")},format=yuv420p[v]`,
     ...sounds,
     ...extra,
     `${mixed.join("")}amix=inputs=${mixed.length}:normalize=0,apad,atrim=0:${moved(spec.duration).toFixed(6)}[a]`,

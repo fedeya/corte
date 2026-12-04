@@ -4,7 +4,8 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { Brief, type Colour, palette, type Spec, specOf, type Tone, Version, video } from "./spec.ts"
 
 // Holds a rendered film to its brief without watching it: the frame shrunk to 16×9 cells of 40 px
-// tells its shot from the border's colour, and the square from the cells it covers whole and the
+// tells its shot from the border's colour, every cell away from the square holding it too, and the
+// square from the cells it covers whole and the
 // ones around it; the sound, resampled to 16 kHz, tells each tone by a Goertzel filter on 20 ms
 // windows every 5 ms, and anything else by its level where the brief's sounds are silent. Picture
 // times are checked to a frame, sound times to 20 ms.
@@ -84,10 +85,10 @@ const squareCells = {
 /** Whether a frame shows the square, none, or something white of another size. */
 type Square = "square" | "none" | "misshapen"
 
-/** Each frame's border colour, and whether it shows the square. */
+/** Each frame's border colour, whether every cell away from the square has it, and whether it shows the square. */
 const framesOf = (raw: Uint8Array) => {
   const size = cells.columns * cells.rows * 3
-  const frames: Array<{ readonly border: Colour; readonly square: Square }> = []
+  const frames: Array<{ readonly border: Colour; readonly filled: boolean; readonly square: Square }> = []
   for (let offset = 0; offset + size <= raw.length; offset += size) {
     const at = (column: number, row: number) => {
       const index = offset + (row * cells.columns + column) * 3
@@ -113,8 +114,18 @@ const framesOf = (raw: Uint8Array) => {
         [8, 4],
       ]),
     )
+    // The square covers part of columns 6 to 9 and rows 3 to 5; every other cell is the shot's.
+    const shot = nearest(mean(border))
+    let filled = true
+    for (let column = 0; column < cells.columns; column++) {
+      for (let row = 0; row < cells.rows; row++) {
+        const square = column >= 6 && column <= 9 && row >= 3 && row <= 5
+        if (!square && nearest(at(column, row)) !== shot) filled = false
+      }
+    }
     frames.push({
-      border: nearest(mean(border)),
+      border: shot,
+      filled,
       square:
         center !== "white"
           ? "none"
@@ -211,7 +222,7 @@ export const assess = (
   spec: Spec,
   measured: {
     readonly format: { readonly width: number; readonly height: number; readonly fps: string; readonly codecs: string }
-    readonly frames: ReadonlyArray<{ readonly border: Colour; readonly square: Square }>
+    readonly frames: ReadonlyArray<{ readonly border: Colour; readonly filled: boolean; readonly square: Square }>
     readonly tones: ReadonlyMap<number, ReadonlyArray<{ readonly from: number; readonly to: number }>>
     /** Sound where the brief's sounds are silent. */
     readonly noise: ReadonlyArray<{ readonly from: number; readonly to: number; readonly level: number }>
@@ -254,6 +265,15 @@ export const assess = (
       shot !== undefined && Math.abs(shot.from - frameOf(from)) <= pictureTolerance,
     )
   })
+  const unfilled = measured.frames.flatMap(({ filled }, index) => (filled ? [] : [index]))
+  check(
+    "shots fill the frame",
+    "each frame one flat colour, but for the square",
+    unfilled.length === 0
+      ? "as asked"
+      : `another colour inside on ${unfilled.length} frames, from ${frames(unfilled[0] ?? 0)}`,
+    unfilled.length === 0,
+  )
   const misshapen = measured.frames.flatMap(({ square }, index) => (square === "misshapen" ? [index] : []))
   check(
     "square's size",
