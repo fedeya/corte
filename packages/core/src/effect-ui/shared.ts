@@ -2,8 +2,6 @@ import * as Component from "effect/ui/Component"
 import type * as View from "effect/ui/View"
 import * as Schema from "effect/Schema"
 import * as MomentValue from "../moment.ts"
-import { type Cue, Cues } from "../audio.ts"
-import { MissingCue } from "../sequence.ts"
 import * as Metrics from "../text/metrics.ts"
 import { component, type Drawn, type H } from "./elements.ts"
 
@@ -31,8 +29,6 @@ export const Now = Schema.Struct({
    * such as the beat or a sound, reads this. `Moment.toFrame(now.at, now.fps)` is the film's frame.
    */
   at: MomentValue.Moment,
-  /** Every cue of the film, in the stretch's own frames: one that started before it has a negative `start`. */
-  cues: Cues,
 })
 export type Now = typeof Now.Type
 
@@ -69,14 +65,12 @@ export const makeNow = (options: {
   readonly durationInFrames: number
   readonly fps: number
   readonly at?: MomentValue.Moment
-  readonly cues?: Cues
 }): Now =>
   Now.make({
     frame: options.frame,
     durationInFrames: options.durationInFrames,
     fps: options.fps,
     at: options.at ?? MomentValue.fromFrameUnsafe(options.frame, options.fps),
-    cues: options.cues ?? {},
   })
 
 /**
@@ -134,15 +128,10 @@ const decodeStretch = Schema.decodeUnknownSync(Stretch)
 // A moment someone built, checked where it's drawn: a frame that can't be fails, saying what's wrong.
 const decodeNow = Schema.decodeUnknownSync(Now)
 
-// The stretch of `above` that starts at its frame `from`: its frames and cues count from there, and
-// its film's frame follows the frame it's drawn at.
+// The stretch of `above` that starts at its frame `from`: its frames count from there, and its
+// film's moment follows the frame it's drawn at.
 const stretch = (above: Now, { from, durationInFrames, frame }: typeof Stretch.Type): Now => {
   const at = frame ?? above.frame - from
-  const cues: Record<string, Cue> = {}
-  for (const name in above.cues) {
-    const cue = above.cues[name]
-    if (cue !== undefined) cues[name] = { start: cue.start - from, end: cue.end - from }
-  }
   return {
     frame: at,
     durationInFrames: durationInFrames ?? Math.max(0, above.durationInFrames - from),
@@ -151,11 +140,10 @@ const stretch = (above: Now, { from, durationInFrames, frame }: typeof Stretch.T
     at: MomentValue.fromFlicksUnsafe(
       Math.ceil(above.at.flicks + ((from + at - above.frame) * MomentValue.flicksPerSecond) / above.fps),
     ),
-    cues,
   }
 }
 
-/** A stretch of the moment above: its frames and cues count from `from`. */
+/** A stretch of the moment above: its frames count from `from`. */
 const TimeStretch = component({
   name: "TimeProvider",
   props: Stretch,
@@ -176,8 +164,8 @@ export const FontsProvider = component({
 
 /**
  * A window of the stretch it's in, as Remotion's `<Sequence from>`: `draw` runs only from frame
- * `from`, for `durationInFrames` or to the end, and gets the window's moment, whose frames and cues
- * count from its start. Components inside read that moment too.
+ * `from`, for `durationInFrames` or to the end, and gets the window's moment, whose frames count
+ * from its start. Components inside read that moment too.
  *
  * Its key, among the other windows of the view, is where it opens and how long it lasts; two that
  * open and last alike need a `key` each, as any two children do.
@@ -230,11 +218,12 @@ export const during = <Msg, R = never>(
  * that moment, not from the one drawing them.
  *
  * - Another stretch of the same film: where it starts, in this stretch's frames, and how long it
- *   lasts. It's drawn at `frame`, or at the same instant without one, its cues moved into its frames:
- *   `Video.at(h, { from: startOf("hook") - startOf("landing"), durationInFrames: 120, frame: 0 }, (now) => Hook(h, now))`.
- *   A `frame` between two, such as `now.frame / 2`, stretches its time.
- * - Something with a timeline of its own, such as a film inside the film: its whole `now`, made
- *   with `Video.makeNow`.
+ *   lasts. It's drawn at `frame`, or at the same instant without one: at 30 fps, a replay of the
+ *   shot's first two seconds that starts on its frame 120 is
+ *   `Video.at(h, { from: 0, durationInFrames: 60, frame: now.frame - 120 }, (replay) => Recap(h, replay))`.
+ *   A `frame` between two, such as `(now.frame - 120) / 2`, stretches its time.
+ * - Something with a timeline of its own, such as a film inside the film, or another shot found with
+ *   `Cut.find`: its whole `now`, made with `Video.makeNow`.
  *
  * @category timing
  */
@@ -265,16 +254,4 @@ export function at<Msg, R = never>(
     props: decodeStretch(props),
     view: ({ now }) => draw(now),
   })
-}
-
-/**
- * One cue of `now`, in its stretch's frames. A name the film doesn't have fails the frame, listing
- * the ones it has.
- *
- * @category timing
- */
-export const cue = (now: Now, name: string): Cue => {
-  const found = now.cues[name]
-  if (found === undefined) throw new MissingCue({ cue: name, known: Object.keys(now.cues) })
-  return found
 }

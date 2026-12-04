@@ -1,13 +1,10 @@
 import { BunServices } from "@effect/platform-bun"
 import { expect, it } from "@effect/vitest"
 import { Effect, FileSystem, Path } from "effect"
-import { assets } from "../examples/hello-video/settings.ts"
 import { stereoPcm16 } from "./fixtures/wav.ts"
-import { type Audio, Captions, Scene, Sequence } from "corte"
-import { resvg } from "./support.ts"
-import { FrameIndex, prepare } from "corte/Composition"
+import { Captions } from "corte"
+import { FrameIndex } from "corte/Composition"
 
-const format = { width: 40, height: 20, fps: 10 }
 const flac = new URL("./fixtures/brief.flac", import.meta.url)
 const halfSecond = stereoPcm16(48_000, 24_000).bytes
 
@@ -69,125 +66,6 @@ it.effect("times cues from their audio, lingers, and never overlaps the next one
   }).pipe(Effect.provide(BunServices.layer)),
 )
 
-const solid = (
-  name: string,
-  durationInFrames: number,
-  fill: string,
-  options: Partial<{
-    readonly transition: typeof Sequence.Transition.Encoded
-    readonly clips: ReadonlyArray<typeof Audio.Clip.Encoded>
-  }> = {},
-) => ({
-  name,
-  durationInFrames,
-  ...(options.transition === undefined ? {} : { transition: options.transition }),
-  ...(options.clips === undefined ? {} : { clips: options.clips }),
-  render: () =>
-    Effect.succeed(Scene.frame(format, Scene.group([Scene.rect({ x: 0, y: 0, width: 40, height: 20, fill })]))),
-})
-
-it.effect("burns captions in once over the sequence, transitions included, and exports the same cues", () =>
-  Effect.gen(function* () {
-    const drawn: Array<readonly [number, Captions.Active]> = []
-    const composition = Sequence.make({
-      format,
-      assets,
-      captions: {
-        lingerFrames: 0,
-        draw: (caption, at) =>
-          Effect.sync(() => {
-            drawn.push([at.frame, caption])
-            return Scene.frame(
-              at.video,
-              Scene.group([Scene.rect({ x: 0, y: 15, width: 40, height: 5, fill: "#FFFFFF" })]),
-            )
-          }),
-      },
-      scenes: [
-        solid("a", 4, "#000000"),
-        solid("b", 10, "#000000", {
-          transition: { kind: "fade", durationInFrames: 2 },
-          clips: [{ source: { kind: "wav", bytes: halfSecond }, startFrame: FrameIndex.make(0), caption: "Hi" }],
-        }),
-      ],
-    })
-    const prepared = yield* prepare(composition, undefined)
-    // "b" starts at frame 2, inside the fade: the caption is drawn once over both shots.
-    const fading = yield* prepared.sceneAt(FrameIndex.make(3))
-    expect(fading.root.children).toHaveLength(2)
-    expect(drawn).toEqual([[3, { text: "Hi", age: 1, remaining: 4 }]])
-    yield* prepared.sceneAt(FrameIndex.make(8))
-    expect(drawn).toHaveLength(1)
-    expect(yield* prepared.captions).toEqual([{ text: "Hi", startFrame: 2, endFrame: 7 }])
-
-    const { look } = yield* resvg(assets)
-    expect((yield* look(fading)).at(20, 17)).toEqual([255, 255, 255])
-  }).pipe(Effect.provide(BunServices.layer)),
-)
-
-it.effect("overlaps shots with fade, wipe and slide transitions", () =>
-  Effect.gen(function* () {
-    const make = (kind: "fade" | "wipe" | "slide") =>
-      Sequence.make({
-        format,
-        assets,
-        scenes: [
-          solid("red", 10, "#FF0000"),
-          solid("blue", 10, "#0000FF", { transition: { kind, durationInFrames: 4 } }),
-        ],
-      })
-    const fade = yield* prepare(make("fade"), undefined)
-    expect(fade.video.durationInFrames).toBe(16)
-    expect(fade.scenes[1]).toMatchObject({ startFrame: 6, transition: { kind: "fade", durationInFrames: 4 } })
-    const { look } = yield* resvg(assets)
-    const pixel = Effect.fnUntraced(function* (prepared: typeof fade, frame: number, x: number) {
-      return (yield* look(yield* prepared.sceneAt(FrameIndex.make(frame)))).at(x, 10)
-    })
-    expect(yield* pixel(fade, 5, 20)).toEqual([255, 0, 0])
-    const [red = 0, , blue = 0] = yield* pixel(fade, 8, 20)
-    expect(red).toBeGreaterThan(60)
-    expect(blue).toBeGreaterThan(60)
-    expect(yield* pixel(fade, 10, 20)).toEqual([0, 0, 255])
-
-    const wipe = yield* prepare(make("wipe"), undefined)
-    expect(yield* pixel(wipe, 8, 2)).toEqual([0, 0, 255])
-    expect(yield* pixel(wipe, 8, 37)).toEqual([255, 0, 0])
-    const slide = yield* prepare(make("slide"), undefined)
-    expect(yield* pixel(slide, 8, 2)).toEqual([255, 0, 0])
-    expect(yield* pixel(slide, 8, 37)).toEqual([0, 0, 255])
-
-    const first = yield* Effect.flip(
-      prepare(
-        Sequence.make({
-          format,
-          assets,
-          scenes: [solid("a", 4, "#000000", { transition: { kind: "fade", durationInFrames: 2 } })],
-        }),
-        undefined,
-      ),
-    )
-    expect(first.message).toContain("nothing to transition from")
-    expect(first).toMatchObject({ _tag: "SequenceError", reason: { _tag: "NothingToTransitionFrom", scene: "a" } })
-    const long = yield* Effect.flip(
-      prepare(
-        Sequence.make({
-          format,
-          assets,
-          scenes: [
-            solid("a", 4, "#000000"),
-            solid("b", 9, "#000000", { transition: { kind: "wipe", durationInFrames: 5 } }),
-          ],
-        }),
-        undefined,
-      ),
-    )
-    expect(long).toMatchObject({
-      _tag: "SequenceError",
-      reason: { _tag: "TransitionTooLong", scene: "b", durationInFrames: 5 },
-    })
-  }).pipe(Effect.provide(BunServices.layer)),
-)
-
 it("names the speaker in WebVTT voice tags and before SubRip lines", () => {
   const list = [
     { text: "Cut! <now> & again", startFrame: 0, endFrame: 30, speaker: "DIRECTOR" },
@@ -200,34 +78,3 @@ it("names the speaker in WebVTT voice tags and before SubRip lines", () => {
     "1\n00:00:00,000 --> 00:00:01,000\nDIRECTOR: Cut! <now> & again\n\n2\n00:00:01,000 --> 00:00:01,500\nFine.\n",
   )
 })
-
-it.effect("opens an iris, slices the last shot in two, and zooms in", () =>
-  Effect.gen(function* () {
-    const make = (kind: "iris" | "slice" | "zoom") =>
-      Sequence.make({
-        format,
-        assets,
-        scenes: [
-          solid("red", 10, "#FF0000"),
-          solid("blue", 10, "#0000FF", { transition: { kind, durationInFrames: 4 } }),
-        ],
-      })
-    const { look } = yield* resvg(assets)
-    const middle = Effect.fnUntraced(function* (kind: "iris" | "slice" | "zoom") {
-      return yield* look(yield* (yield* prepare(make(kind), undefined)).sceneAt(FrameIndex.make(8)))
-    })
-    // Halfway, the iris shows the blue shot in the middle and the red one in the corners.
-    const iris = yield* middle("iris")
-    expect(iris.at(20, 10)).toEqual([0, 0, 255])
-    expect(iris.at(1, 1)).toEqual([255, 0, 0])
-    // The slice has parted along the diagonal: blue on the cut, red still in the far corners.
-    const slice = yield* middle("slice")
-    expect(slice.at(20, 10)).toEqual([0, 0, 255])
-    expect(slice.at(1, 1)).toEqual([255, 0, 0])
-    expect(slice.at(38, 18)).toEqual([255, 0, 0])
-    // The zoom is half faded in everywhere.
-    const [red = 0, , blue = 0] = (yield* middle("zoom")).at(20, 10)
-    expect(red).toBeGreaterThan(60)
-    expect(blue).toBeGreaterThan(60)
-  }).pipe(Effect.provide(BunServices.layer)),
-)

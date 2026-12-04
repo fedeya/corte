@@ -878,7 +878,7 @@ export const listen = Effect.fn("Movie.listen")(function* <E>({
       Math.round(start * samplesPerFrame),
       Math.round(end * samplesPerFrame),
     )
-    const text = clip.script?.text ?? clip.caption ?? (clip.source.kind === "speech" ? clip.source.text : "")
+    const text = clip.script?.text ?? clip.caption ?? ""
     return {
       clip,
       start,

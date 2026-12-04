@@ -1,7 +1,6 @@
 import * as Scene from "../scene.ts"
 
-// How one shot gives way to the next, for `Sequence` and for a film's cuts: both draw the two
-// shots at the same frame and blend them.
+// How one shot gives way to the next at a film's cut: both are drawn at the same frame and blended.
 
 /** The kinds of transition: a `fade`, a `wipe`, a `slide`, an `iris`, a `slice` or a `zoom`. */
 export type Kind = "fade" | "wipe" | "slide" | "iris" | "slice" | "zoom"

@@ -13,8 +13,8 @@ export * as Animation from "./animation.ts"
  */
 export * as Assets from "./render/assets.ts"
 /**
- * A composition's sound: clips placed by frame or by cue, filters on them, and the timeline its
- * movie mixes.
+ * A composition's sound as clips placed by frame, filters on them, and the timeline its movie
+ * mixes.
  *
  * @category authoring
  */
@@ -107,13 +107,8 @@ export * as Resvg from "./render/resvg.ts"
  */
 export * as Scene from "./scene.ts"
 /**
- * Shots back to back, with transitions, cues and captions: `Sequence.make`.
- *
- * @category authoring
- */
-export * as Sequence from "./sequence.ts"
-/**
- * Lines said by a synthesized voice, on this machine: `Speech.say` and the `Synthesizer` service.
+ * A film's voices and the models that say their lines on this machine: `Speech.Voice`,
+ * `Speech.model` and the `Synthesizer` service.
  *
  * @category authoring
  */
@@ -121,7 +116,7 @@ export * as Speech from "./speech/speech.ts"
 /**
  * Sounds as values a film's timeline plays: synthesized in TypeScript, `Sound.synth` and kinds of
  * them by their args, `Sound.make`, samples in hand, `Sound.fromSamples`, and corte's whooshes,
- * impacts, clicks and chimes; `Sound.play` and `loop` place them, and `Sound.clip` a `Sequence`'s.
+ * impacts, clicks and chimes; `Sound.play` and `loop` place them.
  *
  * @category authoring
  */
@@ -160,7 +155,7 @@ export * as Tempo from "./tempo.ts"
  */
 export * as Video from "./effect-ui/vocabulary.ts"
 /**
- * Renders `Video` components to the scene IR: `VideoUI.composition`, `VideoUI.shot`,
+ * Renders `Video` components to the scene IR: `VideoUI.composition`, `VideoUI.frames`,
  * `VideoUI.prerender`.
  *
  * @category authoring

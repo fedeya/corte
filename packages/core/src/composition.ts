@@ -18,7 +18,7 @@ import * as Decoded from "./internal/decoded.ts"
 import type { Gpu } from "./internal/gpu.ts"
 import * as Assets from "./render/assets.ts"
 import * as Scene from "./scene.ts"
-import * as Speech from "./speech/speech.ts"
+import type * as Speech from "./speech/speech.ts"
 
 const PositiveInt = Schema.Int.check(Schema.isGreaterThan(0))
 
@@ -57,8 +57,7 @@ export const Transition = Schema.Struct({
 export type Transition = typeof Transition.Type
 
 /**
- * A named scene of a composition: where it starts, how long it lasts, how it enters, and where the
- * audio it starts plays in it.
+ * A named scene of a composition: where it starts, how long it lasts, and how it enters.
  *
  * @category models
  */
@@ -67,16 +66,10 @@ export interface SceneSpan {
   readonly startFrame: FrameIndex
   readonly durationInFrames: number
   /**
-   * How it enters, and the frames it blends with the scene before: in a `Sequence`, its first
-   * `durationInFrames`; in a film made with `Film.composition`, as many centred on `startFrame`, its
-   * cut.
+   * How it enters, and the frames it blends with the scene before: in a film made with
+   * `Film.composition`, `durationInFrames` of them centred on `startFrame`, its cut.
    */
   readonly transition?: Transition
-  readonly audioCues?: ReadonlyArray<{
-    readonly localFrame: FrameIndex
-    readonly role?: typeof Audio.Clip.Type.role
-    readonly source: string
-  }>
 }
 
 /**
@@ -107,8 +100,6 @@ export interface Definition<Props, E, P, R, RA, S> {
   /** Burned-in captions from the audio's captioned clips: how long they linger and how they're drawn. */
   readonly captions?: Captions.Options<E>
   readonly scenes?: ReadonlyArray<SceneSpan>
-  /** Moments by name, in the composition's frames, that clips can start `at` or `after`. */
-  readonly cues?: Readonly<Record<string, number>>
   /** Runs once per preparation, and returns what draws each frame; it captures what frames need. */
   readonly prepare: (props: Props) => Effect.Effect<SceneAt<E>, P, R>
 }
@@ -500,17 +491,6 @@ export class FrameError extends Schema.TaggedError<FrameError>("corte/Compositio
 }
 
 /**
- * The composition's cues, for its frames to keep time with: every moment declared by name, and every
- * clip with an `id`, from where it starts to where it stops, once the audio is placed and said.
- *
- * @category services
- */
-export class CueSheet extends Context.Service<
-  CueSheet,
-  { readonly cues: Effect.Effect<Audio.Cues, Audio.AudioError | Speech.SpeechError> }
->()("corte/Composition/CueSheet") {}
-
-/**
  * A composition ready to render: its format, its assets loaded, its frames by number, its scenes
  * and its audio. `Composition.prepare` makes it, and `Movie.render` and `Strip.write` take it.
  *
@@ -522,15 +502,13 @@ export interface Prepared<E> {
   readonly assets: Assets.Loaded
   readonly sceneAt: (frame: FrameIndex) => Effect.Effect<Scene.Frame, E | FrameError>
   readonly scenes: ReadonlyArray<SceneSpan>
-  /** The audio timeline, built the first time it is asked for, with its speech said. */
+  /** The audio timeline, built the first time it is asked for, with its lines said. */
   readonly audio: Effect.Effect<Audio.TimelineInput | undefined, Audio.AudioError | Speech.SpeechError>
   /** The subtitles of the audio's captioned clips, timed as they show on screen. */
   readonly captions: Effect.Effect<
     ReadonlyArray<Captions.Cue>,
     Captions.CaptionError | Audio.AudioError | Speech.SpeechError
   >
-  /** Every cue by name: the declared moments, and the clips with an `id` as they were placed and said. */
-  readonly cues: Effect.Effect<Audio.Cues, Audio.AudioError | Speech.SpeechError>
   /**
    * What it likely gets wrong, at the frame where it happens: voices over each other or cut short,
    * and, in a film, sounds that start before it or play past its end. `corte timeline` lists them.
@@ -601,24 +579,7 @@ const run = Effect.fnUntraced(function* <Props, E, P, R, RA, S>(
   const render = yield* definition.prepare(props).pipe(Effect.provideService(Assets.Assets, assets))
 
   const platform = yield* Effect.context<FileSystem.FileSystem | Path.Path>()
-  // Lines said by Speech.say need a synthesizer; a composition without them needs none.
-  const synthesizer = yield* Effect.serviceOption(Speech.Synthesizer)
-  const audio = yield* Effect.cached(
-    Audio.resolve(definition.audio).pipe(
-      Effect.flatMap((timeline) => (timeline === undefined ? Effect.undefined : Speech.resolve(timeline, synthesizer))),
-      // Once every line has its length, the ones said one after another find their frames.
-      Effect.flatMap((timeline) =>
-        timeline === undefined ? Effect.undefined : Audio.place(timeline, video.fps, definition.cues),
-      ),
-      Effect.provideContext(platform),
-    ),
-  )
-  const cueSheet = yield* Effect.cached(
-    audio.pipe(
-      Effect.flatMap((timeline) => Audio.cues(timeline, video.fps, definition.cues)),
-      Effect.provideContext(platform),
-    ),
-  )
+  const audio = yield* Effect.cached(Audio.resolve(definition.audio))
   const captions = yield* Effect.cached(
     audio.pipe(
       Effect.flatMap((timeline) =>
@@ -638,8 +599,6 @@ const run = Effect.fnUntraced(function* <Props, E, P, R, RA, S>(
   )
   const draw = definition.captions?.draw
   const cues = draw === undefined ? [] : yield* captions
-  // Captions come from the audio, so drawing them waits for it anyway: they keep time with its cues too.
-  const sheet = draw === undefined ? {} : yield* cueSheet
 
   const checked = Effect.fnUntraced(function* (frame: FrameIndex, scene: Scene.Frame) {
     if (scene.width !== video.width || scene.height !== video.height) {
@@ -661,14 +620,10 @@ const run = Effect.fnUntraced(function* <Props, E, P, R, RA, S>(
         reason: new FrameOutOfRangeError({ frame, durationInFrames: video.durationInFrames }),
       })
     }
-    // A frame that keeps time with its cues asks for them; the others never wait for the audio.
-    const picture = yield* checked(
-      frame,
-      yield* render(frame).pipe(Effect.provideService(CueSheet, { cues: cueSheet })),
-    )
+    const picture = yield* checked(frame, yield* render(frame))
     const caption = draw === undefined ? undefined : Captions.at(cues, frame)
     if (draw === undefined || caption === undefined) return picture
-    const overlay = yield* checked(frame, yield* draw(caption, { frame, video, fonts: assets.fonts, cues: sheet }))
+    const overlay = yield* checked(frame, yield* draw(caption, { frame, video, fonts: assets.fonts }))
     return Decoded.mark(Scene.frame(video, Scene.group([picture.root, overlay.root])))
   })
 
@@ -677,7 +632,7 @@ const run = Effect.fnUntraced(function* <Props, E, P, R, RA, S>(
     Effect.flatMap((timeline) => Audio.problems(timeline, video.fps)),
     Effect.provideContext(platform),
   )
-  const prepared: Prepared<E> = { video, assets, sceneAt, scenes, audio, captions, cues: cueSheet, problems }
+  const prepared: Prepared<E> = { video, assets, sceneAt, scenes, audio, captions, problems }
   return prepared
 })
 

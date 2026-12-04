@@ -5,8 +5,8 @@ import { fileURLToPath } from "node:url"
 import { Effect, FileSystem, Path, Schema } from "effect"
 import { assets } from "../examples/hello-video/settings.ts"
 import { Easing, interpolate, keyframes, noise, progress, random, spring, stagger, typewriter } from "corte/Animation"
-import { FrameIndex, prepare } from "corte/Composition"
-import { Assets, Rasterizer, Resvg, Scene, Sequence, Skia, Strip, Video, VideoUI } from "corte"
+import { FrameIndex, make, prepare } from "corte/Composition"
+import { Assets, Rasterizer, Resvg, Scene, Skia, Strip, Video, VideoUI } from "corte"
 import { fonts as declared, mono, resvg } from "./support.ts"
 
 const viewport = { width: 200, height: 100 }
@@ -285,35 +285,36 @@ it.effect("measures text from the declared fonts' own tables", () =>
   }).pipe(Effect.provide(BunServices.layer)),
 )
 
-it.effect("gives each shot its global frame and draws exact frames in a strip", () =>
+it.effect("draws exact frames of a scene in a strip, counted from the scene's start", () =>
   Effect.gen(function* () {
     const format = { width: 32, height: 16, fps: 10 }
-    const seen: Array<readonly [number, number, string]> = []
-    const shot = (name: string) => ({
-      name,
-      durationInFrames: 3,
+    const seen: Array<number> = []
+    const composition = make({
+      video: { ...format, durationInFrames: 6 },
+      assets,
+      scenes: [
+        { name: "a", startFrame: FrameIndex.make(0), durationInFrames: 3 },
+        { name: "b", startFrame: FrameIndex.make(3), durationInFrames: 3 },
+      ],
       prepare: () =>
-        Effect.succeed((frame: FrameIndex, at: Sequence.ShotFrame) =>
-          Effect.sync(() => {
-            seen.push([frame, at.global, at.scene.name])
-            expect(at.fonts.defaultFamily).toBe("Inter")
-            return Scene.frame(format, Scene.group([]))
-          }),
-        ),
+        Effect.gen(function* () {
+          const { fonts } = yield* Assets.Assets
+          expect(fonts.defaultFamily).toBe("Inter")
+          return (frame: FrameIndex) =>
+            Effect.sync(() => {
+              seen.push(frame)
+              return Scene.frame(format, Scene.group([]))
+            })
+        }),
     })
-    const prepared = yield* prepare(Sequence.make({ format, assets, scenes: [shot("a"), shot("b")] }), undefined)
-    yield* prepared.sceneAt(FrameIndex.make(4))
-    expect(seen).toEqual([[1, 4, "b"]])
+    const prepared = yield* prepare(composition, undefined)
 
     const fs = yield* FileSystem.FileSystem
     const path = yield* Path.Path
     const output = path.join(yield* fs.makeTempDirectoryScoped(), "sheet.png")
     const segment = prepared.scenes[1]
     yield* Strip.write({ prepared, output, segment, frames: [FrameIndex.make(0), FrameIndex.make(2)] })
-    expect(seen.slice(1)).toEqual([
-      [0, 3, "b"],
-      [2, 5, "b"],
-    ])
+    expect(seen).toEqual([3, 5])
     expect(yield* fs.exists(output)).toBe(true)
     const outside = yield* Effect.flip(Strip.write({ prepared, output, segment, frames: [FrameIndex.make(3)] }))
     expect(outside._tag).toBe("FrameError")

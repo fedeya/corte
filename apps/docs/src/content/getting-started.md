@@ -87,7 +87,7 @@ corte install skill
 
 ## Where next
 
-- Compositions and sequences: shots, transitions, the global timeline and typed errors.
+- Compositions and films: views, the moment, films from a timeline, transitions, voices and typed errors.
 - Drawing: shapes, fills, effects, images and video clips.
 - Text and layout: lines, wrapping, boxes, badges and stacks.
 - Animation: easing, interpolation, springs and keyframes.

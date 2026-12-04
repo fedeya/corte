@@ -226,12 +226,7 @@ const timeline = Command.make(
           const clip = yield* decodeClip(encoded)
           const startFrame = clip.startFrame ?? 0
           const frames = yield* Audio.playedFrames(clip, video.fps)
-          const source =
-            clip.source.kind === "file"
-              ? String(clip.source.path)
-              : clip.source.kind === "wav"
-                ? (clip.source.name ?? "generated WAV")
-                : clip.source.text
+          const source = clip.source.kind === "file" ? String(clip.source.path) : (clip.source.name ?? "generated WAV")
           return {
             startFrame,
             ...(frames === undefined ? {} : { endFrame: Math.min(video.durationInFrames, startFrame + frames) }),
@@ -242,15 +237,15 @@ const timeline = Command.make(
           }
         }),
       )
-      // The cues the picture keeps time with, and what the timeline likely gets wrong.
-      const cues = Object.entries(yield* prepared.cues).sort(([, a], [, b]) => a.start - b.start)
+      // What the timeline likely gets wrong.
       const warnings = yield* prepared.problems
       const lines = [
         `${video.durationInFrames} frames · ${video.fps} fps`,
         ...(scenes.length === 0 ? ["No named scenes"] : []),
         ...scenes.map(
-          ({ name, startFrame, durationInFrames }) =>
-            `${name} · [${startFrame}, ${startFrame + durationInFrames}) · ${durationInFrames} frames`,
+          ({ name, startFrame, durationInFrames, transition }) =>
+            `${name} · [${startFrame}, ${startFrame + durationInFrames}) · ${durationInFrames} frames` +
+            (transition === undefined ? "" : ` · ${transition.kind} over ${transition.durationInFrames} frames`),
         ),
         ...(audio.length > 0 ? ["\nAudio"] : []),
         ...[...audio]
@@ -260,19 +255,15 @@ const timeline = Command.make(
             const who = clip.speaker === undefined ? "" : `${clip.speaker}: `
             return `${range} ${(clip.role ?? "").padEnd(5)}  ${who}${clip.caption ?? clip.source}`
           }),
-        ...(cues.length > 0 ? ["\nCues"] : []),
-        ...cues.map(([name, { start, end }]) => `${`[${start}, ${end})`.padEnd(14)} ${name}`),
         ...(warnings.length > 0 ? ["\nWarnings"] : []),
         ...warnings.map(({ frame, message }) => `frame ${String(frame).padEnd(8)} ${message}`),
       ]
-      yield* say({ video, scenes, audio, cues: Object.fromEntries(cues), warnings }, lines)
+      yield* say({ video, scenes, audio, warnings }, lines)
     },
     Effect.scoped,
     answering,
   ),
-).pipe(
-  Command.withDescription("List named scenes, audio clips and cues with the frames each spans, and what looks wrong"),
-)
+).pipe(Command.withDescription("List named scenes and audio clips with the frames each spans, and what looks wrong"))
 
 const strip = Command.make(
   "strip",
@@ -609,7 +600,7 @@ const install = Command.make(
   {
     what: Argument.Literals("what", ["speech", "hearing", "skill"]).pipe(
       Argument.withDescription(
-        `speech: the voices behind Speech.say; hearing: the ears behind corte listen, ${Speech.hearing.title} (${megabytes(Speech.hearing.size)}); skill: corte's skill for coding agents, in this project`,
+        `speech: the models behind Speech.model's voices; hearing: the ears behind corte listen, ${Speech.hearing.title} (${megabytes(Speech.hearing.size)}); skill: corte's skill for coding agents, in this project`,
       ),
     ),
     models: Argument.Literals("model", Speech.Model.literals).pipe(
@@ -746,7 +737,7 @@ const cli = Command.make("corte").pipe(
   ]),
   Command.withGlobalFlags([Json]),
   Command.run({ version: "0.0.0" }),
-  // Lines said with Speech.say are synthesized on this machine, and heard by corte listen; nothing
+  // A film's voices say their lines on this machine, and heard by corte listen; nothing
   // loads until a line is said or heard. The GPU opens when a source first draws on it.
   Effect.provide([Speech.layer(), Speech.transcriber, Pixels.Gpu.layer]),
   Effect.provide([BunServices.layer, BunCrypto.layerDigest]),

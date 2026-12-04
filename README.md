@@ -62,8 +62,9 @@ The [docs site](apps/docs) has the guides and the API reference.
 
 - **Composing.** `Video.view` components on a small vocabulary (`h.group`, `h.stack`, `h.layer`,
   `h.rect`, `h.ellipse`, `h.path`, `h.label`, `h.span`, `h.image`, `h.video`, `h.mask`),
-  `VideoUI.composition` for one component, and `Sequence.make` for named shots with fade, wipe and
-  slide transitions.
+  `VideoUI.composition` for one component, and `Film.composition` for a film made from its
+  timeline: shots one after another, the sounds and lines they play, and transitions centred on
+  each cut.
 - **Text and layout** from the fonts' own metrics: anchors, lines, wrapping, boxes, badges and
   stacks, with no measuring in the view, and text along any curve. Fonts are faces under keys you
   choose.
@@ -109,7 +110,7 @@ bundles into the one published package, `corte`. As in Effect, every module is a
 
 | Package | What it is | Published |
 |---|---|---|
-| [`packages/core`](packages/core) (`@corte/core`) | The library: the scene IR, compositions and sequences, the Effect UI vocabulary, layout, animation, captions, assets and rendering. | Inside `corte` |
+| [`packages/core`](packages/core) (`@corte/core`) | The library: the scene IR, compositions and films, the Effect UI vocabulary, layout, animation, captions, assets and rendering. | Inside `corte` |
 | [`packages/cli`](packages/cli) (`@corte/cli`) | The `corte` command, the preview server included. Runs on Bun. | Inside `corte` |
 | [`packages/skia`](packages/skia) (`@corte/skia`) | The Skia rasterizer and its Rust addon. | Inside `corte` |
 | [`packages/corte`](packages/corte) (`corte`) | The published facade: re-exports the internal packages, bundled with their types. | Yes |

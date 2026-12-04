@@ -36,7 +36,6 @@
     "./Replay": "./src/Replay.ts",
     "./Resvg": "./src/Resvg.ts",
     "./Scene": "./src/Scene.ts",
-    "./Sequence": "./src/Sequence.ts",
     "./Skia": "./src/Skia.ts",
     "./Sound": "./src/Sound.ts",
     "./Space": "./src/Space.ts",

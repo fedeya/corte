@@ -469,7 +469,7 @@ export interface DecodedSound {
  * @category models
  */
 export interface Loaded {
-  /** The metrics of every declared font, by key: what a sequence hands its shots as `at.fonts`. */
+  /** The metrics of every declared font, by key: what every frame shares as `Video.Fonts`. */
   readonly fonts: Metrics.Fonts
   /** The font files, the default first. */
   readonly files: ReadonlyArray<FontFile>

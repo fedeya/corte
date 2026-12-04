@@ -3,7 +3,7 @@ import { expect, it } from "@effect/vitest"
 import { expectTypeOf } from "vitest"
 import { Effect, Schema } from "effect"
 import { assets } from "../examples/hello-video/settings.ts"
-import { Assets, Captions, Composition, Moment, Replay, type Scene, Sequence, Video, VideoUI } from "corte"
+import { Assets, Captions, Composition, Film, Moment, Replay, type Scene, Video, VideoUI } from "corte"
 
 /** What a voice that was never recorded fails with. */
 class NoSuchVoice extends Schema.TaggedError<NoSuchVoice>()("NoSuchVoice", { voice: Schema.String }) {}
@@ -28,15 +28,15 @@ const Clock = Video.view({
 })
 
 // One that never reads the moment: its windows, and the readers and helpers in them, do.
-const Film = Video.view({
-  name: "Film",
+const Reel = Video.view({
+  name: "Reel",
   view: (h) =>
     h.group(
       Clock(h, { key: "shot", props: { label: "shot" } }),
       Video.during(h, { key: "late", from: 2, durationInFrames: 3 }, (now) =>
         h.group(
           Clock(h, { props: { label: "late" } }),
-          Line(h, `helper ${now.frame} hit ${Video.cue(now, "hit").start} beat ${Moment.toFrame(now.at, now.fps)}`),
+          Line(h, `helper ${now.frame} beat ${Moment.toFrame(now.at, now.fps)}`),
           Video.during(h, { key: "inner", from: 1 }, () => Clock(h, { props: { label: "inner" } })),
         ),
       ),
@@ -47,47 +47,25 @@ const format = { width: 40, height: 24, fps: 10 }
 
 it.effect("shares the shot's moment, and each window's, with the components below", () =>
   Effect.gen(function* () {
-    const sequence = Sequence.make({
-      format,
+    const film = Film.composition({
+      video: format,
       assets,
-      scenes: [
-        { name: "a", durationInFrames: 4, render: VideoUI.shot(Film) },
-        { name: "b", durationInFrames: 8, cues: { hit: 4 }, render: VideoUI.shot(Film) },
-      ],
+      timeline: () =>
+        Effect.gen(function* () {
+          yield* Film.shot(Reel, Effect.sleep("0.4 seconds"), { key: "a" })
+          yield* Film.shot(Reel, Effect.sleep("0.8 seconds"), { key: "b" })
+        }),
     })
-    const prepared = yield* Composition.prepare(sequence, undefined)
+    const prepared = yield* Composition.prepare(film, undefined)
     const at = (frame: number) =>
       prepared.sceneAt(Composition.FrameIndex.make(frame)).pipe(Effect.map((scene) => texts(scene.root)))
 
     // Before the window opens, and after it closes, nothing in it is drawn.
     expect(yield* at(4)).toEqual(["shot 0/8"])
     expect(yield* at(9)).toEqual(["shot 5/8"])
-    // Inside it, frames, length and cues count from where it opens; the film's frame doesn't move.
-    expect(yield* at(7)).toEqual(["shot 3/8", "late 1/3", "helper 1 hit 2 beat 7", "inner 0/2"])
-    // Every shot has every cue of the film, in its own frames: the hit is at 8 in the first shot's.
-    expect(yield* at(2)).toEqual(["shot 2/4", "late 0/3", "helper 0 hit 6 beat 2"])
-  }).pipe(Effect.provide(BunServices.layer)),
-)
-
-it.effect("fails a frame that asks for a cue the film doesn't have, typed, with the names it has", () =>
-  Effect.gen(function* () {
-    const Late = Video.view({
-      name: "Late",
-      reads: { time: Video.Time },
-      view: (h) => Line(h, `${Video.cue(h.reads.time, "late").start}`),
-    })
-    const sequence = Sequence.make({
-      format,
-      assets,
-      scenes: [{ name: "only", durationInFrames: 4, cues: { hit: 2 }, render: VideoUI.shot(Late) }],
-    })
-    const prepared = yield* Composition.prepare(sequence, undefined)
-    const error = yield* Effect.flip(prepared.sceneAt(Composition.FrameIndex.make(0)))
-    expect(error).toMatchObject({
-      _tag: "SceneError",
-      cause: { _tag: "SceneTreeError", reason: { _tag: "MissingCue", cue: "late", known: ["hit"] } },
-    })
-    expect(error.message).toContain(`No cue is named "late": there are hit`)
+    // Inside it, frames and length count from where it opens; the film's frame doesn't move.
+    expect(yield* at(7)).toEqual(["shot 3/8", "late 1/3", "helper 1 beat 7", "inner 0/2"])
+    expect(yield* at(2)).toEqual(["shot 2/4", "late 0/3", "helper 0 beat 2"])
   }).pipe(Effect.provide(BunServices.layer)),
 )
 
@@ -173,31 +151,23 @@ it.effect("renders and mounts a component that reads the moment, at the moment i
   }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
 )
 
-it.effect("hands burned-in captions the film's moment, cues included", () =>
+it.effect("hands burned-in captions the film's moment", () =>
   Effect.gen(function* () {
     const Caption = Video.view({
       name: "Caption",
       props: Schema.Struct({ caption: Captions.Active }),
       reads: { time: Video.Time },
-      view: (h, { caption }) =>
-        Line(h, `${caption.text} at ${h.reads.time.frame}, hit ${Video.cue(h.reads.time, "hit").start}`),
+      view: (h, { caption }) => Line(h, `${caption.text} at ${h.reads.time.frame}`),
     })
-    const sequence = Sequence.make({
-      format,
+    const whole = VideoUI.composition({
+      video: { ...format, durationInFrames: 6 },
       assets,
+      component: Reel,
+      audio: { clips: [{ source: { kind: "wav", bytes: new Uint8Array(0) }, durationInFrames: 4, caption: "hi" }] },
       captions: { draw: VideoUI.overlay(Caption, (caption) => ({ caption })) },
-      scenes: [
-        {
-          name: "only",
-          durationInFrames: 6,
-          cues: { hit: 2 },
-          render: VideoUI.shot(Film),
-          clips: [{ source: { kind: "wav", bytes: new Uint8Array(0) }, durationInFrames: 4, caption: "hi" }],
-        },
-      ],
     })
-    const prepared = yield* Composition.prepare(sequence, undefined)
-    expect(texts((yield* prepared.sceneAt(Composition.FrameIndex.make(1))).root)).toContain("hi at 1, hit 2")
+    const prepared = yield* Composition.prepare(whole, undefined)
+    expect(texts((yield* prepared.sceneAt(Composition.FrameIndex.make(1))).root)).toContain("hi at 1")
   }).pipe(Effect.provide(BunServices.layer)),
 )
 
@@ -217,9 +187,9 @@ it.effect("reads the moment where there is one, and goes without where there isn
 it("needs a moment above every reader and every window, before it runs", () => {
   // A reader has no moment to read without a Video.Time above it, nor has a window, to open.
   expectTypeOf(VideoUI.prerender(Clock, { label: "orphan" }, viewport)).not.toExtend<Effect.Effect<unknown, unknown>>()
-  expectTypeOf(VideoUI.prerender(Film, {}, viewport)).not.toExtend<Effect.Effect<unknown, unknown>>()
+  expectTypeOf(VideoUI.prerender(Reel, {}, viewport)).not.toExtend<Effect.Effect<unknown, unknown>>()
   // Given one, neither needs anything.
-  const given = VideoUI.prerender(Film, {}, viewport, {
+  const given = VideoUI.prerender(Reel, {}, viewport, {
     now: Video.makeNow({ frame: 0, durationInFrames: 1, fps: 10 }),
   })
   expectTypeOf(given).toExtend<Effect.Effect<unknown, unknown>>()
@@ -227,9 +197,9 @@ it("needs a moment above every reader and every window, before it runs", () => {
   expectTypeOf(Video.Time).not.toBeFunction()
 })
 
-it.effect("waits for no audio it doesn't keep time with, and takes slow motion and unkeyed windows", () =>
+it.effect("draws frames without waiting for the audio, and takes slow motion and unkeyed windows", () =>
   Effect.gen(function* () {
-    // The audio is an Effect that fails: a component that reads no cue never asks for it.
+    // The audio is an Effect that fails: no frame asks for it.
     const audio = Effect.fail(new NoSuchVoice({ voice: "narrator" }))
     const Slow = Video.view({
       name: "Slow",
