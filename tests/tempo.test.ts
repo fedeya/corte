@@ -97,6 +97,13 @@ describe("Tempo.lines", () => {
     }),
   )
 
+  it.effect("fails as stuck when it's read again and again at one instant", () =>
+    Effect.gen(function* () {
+      const error = yield* Effect.flip(layout(Effect.forever(Stream.runHead(Tempo.lines("beat", { orNow: true })))))
+      expect(error).toMatchObject({ _tag: "LayoutError", reason: { _tag: "StuckError" } })
+    }),
+  )
+
   it.effect("starts on the line it's on with orNow, and otherwise on the next", () =>
     Effect.gen(function* () {
       const first = (orNow: boolean) =>

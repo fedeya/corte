@@ -116,9 +116,15 @@ export const run = <A, E>(
       })
     })
   const at = () => Moment.fromFlicksUnsafe(now)
-  // Runs what's ready now, up to the limit; false when the limit was passed.
+  // Runs what's ready now, up to the limit; false when the limit was passed. The count is the
+  // instant's, across its wakes, so a loop that wakes at the instant it's at again is stuck too.
+  let ran = 0
+  let counting = now
   const flush = () => {
-    let ran = 0
+    if (counting !== now) {
+      counting = now
+      ran = 0
+    }
     for (let task = tasks.shift(); task !== undefined; task = tasks.shift()) {
       task()
       if (++ran > options.tasksPerInstant) return false
@@ -131,6 +137,8 @@ export const run = <A, E>(
     for (const wake of wakes) wake.cancelled = true
     options.onStop?.()
     fiber.interruptUnsafe()
+    // The finalizers get the instant's whole budget again.
+    ran = 0
     flush()
     return outcome
   }

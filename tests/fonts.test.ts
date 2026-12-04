@@ -117,6 +117,11 @@ it.effect("draws a film without text with no font offline, and names the text an
               Scene.Rect({ x: 0, y: 0, width: 40, height: 20, fill: "#FF0000" }),
               Scene.Text({ ...hidden, text: "hidden" }),
               Scene.TextPath({ ...hidden, path: { d: "M0 10 L40 10" }, text: "hidden" }),
+              // Under a mask that lets nothing through, as one faded out, it shows nothing either.
+              Scene.Group({
+                mask: [Scene.Rect({ x: 0, y: 0, width: 40, height: 20, fill: "#FFFFFF", opacity: 0 })],
+                children: [Scene.Text({ ...hidden, opacity: 1, text: "masked" })],
+              }),
             ],
           }),
         }),
