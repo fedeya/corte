@@ -81,13 +81,14 @@ const shorthandWord = (word: string) =>
 const familyAttributes = /((?<![\w-])font-family\s*=\s*)(?:"([^"]*)"|'([^']*)')/gi
 const styleAttributes = /((?<![\w-])style\s*=\s*)(?:"([^"]*)"|'([^']*)')/gi
 // What's styled: a `<style>` sheet's contents, and each tag; never the text an SVG shows.
-const sheets = /(<style\b[^>]*>)([\s\S]*?)(<\/style>)/gi
+const sheets = /(<(?:[\w.-]+:)?style\b[^>]*>)([\s\S]*?)(<\/(?:[\w.-]+:)?style>)/gi
 const tags = /<[A-Za-z][^<>]*>/g
 // A sheet's rules, outside any block they're nested in: what they select, and their declarations.
 const rules = /([^{}]*)\{([^{}]*)\}/g
 // The elements whose font draws text: the text itself, and what holds it and passes its font down.
 const textual = new Set(["text", "tspan", "textpath", "svg", "g", "a", "switch", "symbol", "use"])
-const nameOf = (tag: string) => /^<([A-Za-z][\w:.-]*)/.exec(tag)?.[1]?.toLowerCase() ?? ""
+// Its local name: an element may carry a namespace's prefix (`<ns0:text>`), as Python's ElementTree writes it.
+const nameOf = (tag: string) => /^<(?:[\w.-]+:)?([A-Za-z][\w.-]*)/.exec(tag)?.[1]?.toLowerCase() ?? ""
 
 /**
  * An SVG's text with each font family it names by a composition's key renamed to that font's face,
@@ -99,7 +100,7 @@ const withFonts = (text: string, fonts: Fonts) => {
   const keys = new Map([...fonts.keys].map(([key, face]) => [key.toLowerCase(), face]))
   const faces = new Set([...fonts.keys.values()].map((face) => face.toLowerCase()))
   const missing = new Set<string>()
-  const drawsText = /<text\b/.test(text)
+  const drawsText = /<(?:[\w.-]+:)?text\b/.test(text)
   // The classes and ids its elements carry, for a rule to apply to.
   const classes = new Set(
     [...text.matchAll(/(?<![\w-])class\s*=\s*(?:"([^"]*)"|'([^']*)')/gi)].flatMap(([, double, single]) =>

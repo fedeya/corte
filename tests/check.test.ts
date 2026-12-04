@@ -304,6 +304,35 @@ describe("corte check", () => {
       }).pipe(Effect.provide(BunServices.layer)),
   )
 
+  it.effect("names each font's missing characters apart when a text changes font", () =>
+    Effect.gen(function* () {
+      // Bungee has "→" and not "№", VT323 the other way round.
+      const bungee = new URL("../examples/turbina/assets/fonts/Bungee-Regular.ttf", import.meta.url)
+      const vt = new URL("../examples/cuadro/assets/fonts/VT323-Regular.ttf", import.meta.url)
+      const Switch = Video.view({
+        name: "Switch",
+        reads: { time: Video.Time },
+        view: (h) =>
+          h.label
+            .geometry({ x: 20, y: 60 })
+            .style({ fontSize: 20, fill: "#FFFFFF", family: h.reads.time.frame < 2 ? "Bungee" : "VT" })
+            .children("→№"),
+      })
+      const prepared = yield* Composition.prepare(
+        Film.composition({
+          video: { width: 320, height: 180, fps: 10 },
+          assets: { fonts: { ...assets.fonts, Bungee: bungee, VT: vt }, defaultFont: "Inter" },
+          timeline: () => Film.shot(Switch, Effect.sleep("0.4 seconds")),
+        }),
+      )
+      const { picture } = yield* Check.check(prepared)
+      expect(picture.map(({ code, missing, firstFrame, frames }) => [code, missing, firstFrame, frames])).toEqual([
+        ["text_missing_glyphs", ["№"], 0, 2],
+        ["text_missing_glyphs", ["→"], 2, 2],
+      ])
+    }).pipe(Effect.provide(BunServices.layer)),
+  )
+
   it("reads --safe-area as one share for every edge, or four in CSS's order", () => {
     const decode = Schema.decodeUnknownSync(Check.SafeAreaText)
     expect(decode("0.05")).toEqual({ top: 0.05, right: 0.05, bottom: 0.05, left: 0.05 })
@@ -503,7 +532,11 @@ describe("corte check", () => {
         fonts: Assets.Options["fonts"] = {},
         copies = 1,
         shown = "onda",
+        // A namespace's prefix for its elements, `ns0` for `<ns0:svg>`.
+        namespace?: string,
       ) {
+        const prefix = namespace === undefined ? "" : `${namespace}:`
+        const declared = namespace === undefined ? "xmlns" : `xmlns:${namespace}`
         const file = `${directory}/${files++}.svg`
         const [sheet, attributes] = font.startsWith("text{")
           ? [`<style>${font}</style>`, ""]
@@ -512,7 +545,8 @@ describe("corte check", () => {
             : ["", font]
         yield* fs.writeFileString(
           file,
-          `<svg xmlns="http://www.w3.org/2000/svg" width="200" height="60">${sheet}<text x="10" y="40" ${attributes} font-size="30">${shown}</text></svg>`,
+          `<${prefix}svg ${declared}="http://www.w3.org/2000/svg" width="200" height="60">${sheet}` +
+            `<${prefix}text x="10" y="40" ${attributes} font-size="30">${shown}</${prefix}text></${prefix}svg>`,
         )
         const Logo = Assets.image("Logo", file)
         const Card = Video.view({
@@ -550,6 +584,10 @@ describe("corte check", () => {
       // A face it has, by the name its file gives it, or only a generic family: nothing to say.
       expect((yield* checked('font-family="Inter"')).picture).toEqual([])
       expect((yield* checked('font-family="sans-serif"')).picture).toEqual([])
+      // Text in an element with a namespace's prefix, as Python's ElementTree writes it, asks too.
+      expect(
+        (yield* checked('font-family="Arial"', {}, 1, "onda", "ns0")).picture.map(({ missing }) => missing),
+      ).toEqual([["Arial"]])
       // A keyword that says where the family comes from names no font.
       for (const keyword of ['font-family="inherit"', `style="font-family: initial"`, "text{font-family:unset}"]) {
         expect((yield* checked(keyword)).picture).toEqual([])
