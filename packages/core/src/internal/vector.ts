@@ -38,12 +38,14 @@ export const withHrefs = (content: string, href: (index: number) => string): str
   content.replaceAll(placeholders, (_, index: string) => href(Number(index)))
 
 /**
- * Whether an SVG has text to set: a `<text>` of any prefix with something in it, outside comments
- * and CDATA sections.
+ * Whether an SVG has text to set: a `<text>` of any prefix with something in it, outside comments.
+ * A CDATA section is text, never elements: what it holds counts as the characters it is.
  */
 export const textIn = (text: string): boolean =>
   /<(?:[\w.-]+:)?text\b[^>]*(?<!\/)>(?!\s*<\/(?:[\w.-]+:)?text\s*>)/.test(
-    text.replaceAll(/<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>/g, ""),
+    text
+      .replaceAll(/<!--[\s\S]*?-->/g, "")
+      .replaceAll(/<!\[CDATA\[([\s\S]*?)\]\]>/g, (_, characters: string) => characters.replaceAll("<", "&lt;")),
   )
 
 /** The fonts an SVG's text is drawn with: the film's own, never the machine's. */
@@ -211,7 +213,8 @@ const withFonts = (text: string, fonts: Fonts) => {
 
 /** Why an SVG can't be drawn: what kind of problem, and what it is, in words that say what to change. */
 export interface Problem {
-  readonly kind: "unreadable" | "linked" | "unsupported" | "dropped" | "sizeless"
+  /** `fontless`: it draws text, at any depth, and the film has no font to set it in. */
+  readonly kind: "unreadable" | "linked" | "unsupported" | "dropped" | "sizeless" | "fontless"
   readonly detail: string
 }
 
@@ -259,6 +262,8 @@ const readAt = Effect.fnUntraced(function* (
   found: Found,
   depth: number,
 ): Effect.fn.Return<Omit<Vector, "pictures" | "missingFonts">, Problem> {
+  // Checked here, for an SVG embedded in another too: with no font its text would draw as nothing.
+  if (fonts.family === undefined && textIn(source)) return yield* problem("fontless", "it draws text")
   const named = withFonts(source, fonts)
   for (const family of named.missing) found.missingFonts.add(family)
   const text = named.text

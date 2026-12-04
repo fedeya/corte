@@ -209,6 +209,21 @@ const pictureOf = (
   svg: (asset: Scene.AssetId) => { readonly missingFonts: ReadonlyArray<string>; readonly drawnIn: string } | undefined,
 ) =>
   laid.flatMap(({ node, text, stack, box, texture, asset }): ReadonlyArray<Found> => {
+    // Text with no font measures nothing, so a clip around it leaves it no box: it's reported where
+    // it would be, and fails the render all the same.
+    if (text?.fontless === true) {
+      const quoted = JSON.stringify(text.text.length > 40 ? `${text.text.slice(0, 39)}…` : text.text)
+      return [
+        {
+          code: "text_without_font",
+          severity: "error",
+          node,
+          text: text.text,
+          box: box ?? text.whole ?? { left: 0, top: 0, right: 0, bottom: 0 },
+          message: `Text ${quoted} at ${node} has no font: assets.fonts declares none, and Google's Inter, which it would be set in, didn't download. Connect once to download Inter, or declare a font`,
+        },
+      ]
+    }
     if (box === undefined) return []
     const drawing = asset === undefined ? undefined : svg(asset)
     if (asset !== undefined && drawing !== undefined && drawing.missingFonts.length > 0) {
@@ -239,18 +254,6 @@ const pictureOf = (
     }
     if (text === undefined) return []
     const quoted = JSON.stringify(text.text.length > 40 ? `${text.text.slice(0, 39)}…` : text.text)
-    if (text.fontless === true) {
-      return [
-        {
-          code: "text_without_font",
-          severity: "error",
-          node,
-          text: text.text,
-          box,
-          message: `Text ${quoted} at ${node} has no font: assets.fonts declares none, and Google's Inter, which it would be set in, didn't download. Connect once to download Inter, or declare a font`,
-        },
-      ]
-    }
     const found: Array<Found> = []
     if (!text.fits) {
       found.push({

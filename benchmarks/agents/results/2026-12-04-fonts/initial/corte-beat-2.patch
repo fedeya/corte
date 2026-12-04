@@ -1,0 +1,68 @@
+ film.ts | 60 ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+ 1 file changed, 60 insertions(+)
+diff --git a/film.ts b/film.ts
+new file mode 100644
+index 0000000..0b1375c
+--- /dev/null
++++ b/film.ts
+@@ -0,0 +1,60 @@
++import { Effect, Schema } from "effect"
++import { Assets, Composition, Film, Sound, Video } from "corte"
++
++const width = 640
++const height = 360
++const fps = 30
++const beat = "0.5 seconds" // 120 bpm
++const square = 120
++
++const Click = Assets.sound("Click", new URL("./assets/click.wav", import.meta.url))
++const Hit = Assets.sound("Hit", new URL("./assets/hit.wav", import.meta.url))
++
++// A flash is 0.1 s from its beat: 3 frames at 30 fps. Beats 2 and 4 of a bar start at
++// frames 15 and 45 of its shot.
++const flashFrames = 3
++const flashBeats = [1, 3] as const
++
++const Bar = Video.view({
++  name: "Bar",
++  props: Schema.Struct({ colour: Schema.String }),
++  reads: { time: Video.Time },
++  view: (h, { colour }) =>
++    h.group(
++      h.rect.geometry({ x: 0, y: 0, width, height }).style({ fill: colour }),
++      ...flashBeats.map((b) =>
++        Video.during(h, { key: `flash-${b}`, from: (b * fps) / 2, durationInFrames: flashFrames }, () =>
++          h.rect
++            .geometry({ x: (width - square) / 2, y: (height - square) / 2, width: square, height: square })
++            .style({ fill: "#FFFFFF" }),
++        ),
++      ),
++    ),
++})
++
++const bar = (colour: string, options: { readonly hit?: boolean } = {}) =>
++  Film.shot(
++    Bar,
++    Effect.gen(function* () {
++      if (options.hit === true) yield* Sound.play(Hit)
++      yield* Effect.sleep(beat)
++      yield* Effect.sleep(beat)
++      yield* Effect.sleep(beat)
++      yield* Effect.sleep(beat)
++      return { colour }
++    }),
++    { key: colour },
++  )
++
++export default Film.composition({
++  video: { width, height, fps },
++  assets: { sounds: [Click, Hit] },
++  timeline: () =>
++    Effect.gen(function* () {
++      yield* Sound.play(Click)
++      yield* bar("#FF0000")
++      yield* bar("#0000FF")
++      yield* bar("#00FF00", { hit: true })
++      yield* bar("#FFFF00")
++    }),
++}).pipe(Composition.entry)

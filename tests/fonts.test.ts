@@ -1,8 +1,10 @@
 import { expect, it } from "@effect/vitest"
-import { Effect, FileSystem } from "effect"
+import { Effect, Fiber, FileSystem, Layer } from "effect"
 import { existsSync } from "node:fs"
 import { fileURLToPath } from "node:url"
 import { inter } from "../examples/hello-video/settings.ts"
+import { HttpClient } from "effect/http"
+import { TestClock } from "effect/testing"
 import { Assets, GoogleFonts, Rasterizer, Scene, Skia, Video } from "corte"
 import { fonts, google, mono, resvg, services, withCache } from "./support.ts"
 import * as Metrics from "../packages/core/src/text/metrics.ts"
@@ -101,6 +103,29 @@ it.effect("draws a film without text with no font offline, and names the text an
       expect(sign.message).toBe(
         `The SVG "sign" (${directory}/sign.svg) draws text, and there is no font to set it in: connect once to download Google's Inter, declare a font, or export its text as paths`,
       )
+      // Text in a CDATA section, and text in an SVG embedded in another beside a shape, need a font too.
+      yield* fs.writeFileString(`${directory}/cdata.svg`, svg('<text x="0" y="15"><![CDATA[Open]]></text>'))
+      const inner = Buffer.from(svg('<text x="0" y="15">Open</text>')).toString("base64")
+      yield* fs.writeFileString(
+        `${directory}/nested.svg`,
+        svg(
+          `<rect width="40" height="20" fill="#FF0000"/><image width="40" height="20" href="data:image/svg+xml;base64,${inner}"/>`,
+        ),
+      )
+      for (const name of ["cdata", "nested"]) {
+        const error = yield* Effect.flip(
+          Assets.load({ images: [Assets.image(name, `${directory}/${name}.svg`)] }, format),
+        )
+        expect(error.reason).toMatchObject({ _tag: "NoFontsError", asset: name })
+      }
+      // A CDATA section with nothing in it, or only markup-looking characters outside a <text>, sets nothing.
+      yield* fs.writeFileString(
+        `${directory}/blank.svg`,
+        svg(
+          '<style><![CDATA[ <text>rule</text> ]]></style><text x="0" y="15"><![CDATA[]]></text><circle cx="5" cy="5" r="2"/>',
+        ),
+      )
+      yield* Assets.load({ images: [Assets.image("blank", `${directory}/blank.svg`)] }, format)
     }),
   ).pipe(Effect.scoped, Effect.provide(services)),
 )
@@ -120,6 +145,22 @@ it.effect("sets text in Google's Inter when a film declares no font, downloaded 
       const { look } = yield* resvg({})
       const declared = yield* resvg({ fonts: [Assets.font("Inter", inter)] })
       expect((yield* look(line())).inkColumns()).toEqual((yield* declared.look(line())).inkColumns())
+    }),
+  ).pipe(Effect.scoped, Effect.provide(services)),
+)
+
+it.effect("gives up on a Google that never answers, and loads a film that declares no font without one", () =>
+  withCache(
+    Effect.gen(function* () {
+      const silent = Layer.succeed(
+        HttpClient.HttpClient,
+        HttpClient.make(() => Effect.never),
+      )
+      const loading = yield* Effect.forkChild(Assets.fonts({}).pipe(Effect.provide(silent)))
+      yield* TestClock.adjust("15 seconds")
+      const { fonts } = yield* Fiber.join(loading)
+      expect(fonts.families).toEqual({})
+      expect(fonts.unavailable).toContain("no answer in 15 seconds")
     }),
   ).pipe(Effect.scoped, Effect.provide(services)),
 )
