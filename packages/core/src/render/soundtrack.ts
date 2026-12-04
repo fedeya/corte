@@ -102,9 +102,12 @@ export const ffmpegArgs = Effect.fn("Soundtrack.ffmpegArgs")(function* ({
   const spoken: Array<string> = []
   if (music.length > 0 && voices.length > 0) {
     filters.push(
-      `${mix(music)}[music]`,
-      // Keep the sidechain running in silence after the last voice so the music can recover.
-      `${mix(voices)},apad=whole_len=${totalSamples},asplit=2[voices][sidechain]`,
+      // The compressor ends its output as soon as either input ends, dropping what it holds of the
+      // other: FFmpeg reads each input on its own thread, so the sidechain can lag the music when the
+      // music ends, and the music's last part would be lost. Neither ends: both run on in silence, the
+      // sidechain so the music can recover after the last voice, until the slice below ends the mix.
+      `${mix(music)},apad[music]`,
+      `${mix(voices)},apad,asplit=2[voices][sidechain]`,
       "[music][sidechain]sidechaincompress=threshold=0.075:ratio=3:attack=8:release=150[ducked]",
     )
     under.push("[ducked]")
