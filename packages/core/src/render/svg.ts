@@ -1,6 +1,7 @@
 import * as Effect from "effect/Effect"
 import * as Schema from "effect/Schema"
 import * as Filters from "../internal/filters.ts"
+import { FrameIndex } from "../internal/frame.ts"
 import * as SvgPath from "../internal/path-data.ts"
 import * as Png from "../internal/png.ts"
 import type * as Pixels from "../pixels.ts"
@@ -30,7 +31,7 @@ export class MissingAsset extends Schema.TaggedError<MissingAsset>()("MissingAss
  * an opacity, a blend, a clip, a mask or a filter on pixels of its own, and panics when that group
  * lands more than twice the frame's size away from the pixels it joins, such as when a shadow is
  * cast from more than twice the frame's width. Only SVG written for resvg fails with it; Skia has no
- * such limit.
+ * such limit. `Svg.render` fails with it, and a render, a strip or `corte frame` adds the frame.
  *
  * @category errors
  */
@@ -38,25 +39,33 @@ export class OutOfReachError extends Schema.TaggedError<OutOfReachError>("corte/
   "OutOfReachError",
   {
     /**
-     * Where the node is in the frame: `r`, the root, then a child's index (`.2`) or a mask's (`~0`)
-     * at every level down.
+     * Where the node is in the frame, as `corte inspect` prints the frame: `r`, the root, then a
+     * child's index (`.2`) or a mask's (`~0`) at every level down.
      */
     node: Schema.String,
+    /** What the node is: its kind in the scene IR, `group`, `text`, `image`, and so on. */
+    kind: Schema.String,
+    /** The pixels resvg would draw it on, in the frame's pixels. */
+    box: Schema.Struct({ left: Schema.Finite, top: Schema.Finite, right: Schema.Finite, bottom: Schema.Finite }),
     /** The frame it happened in, once a render, a strip or `corte frame` knows it. */
-    frame: Schema.optionalKey(Schema.Int),
+    frame: Schema.optionalKey(FrameIndex),
   },
 ) {
   override get message(): string {
+    const { left, top, right, bottom } = this.box
+    const round = (value: number) => Math.round(value)
     return (
-      `${this.frame === undefined ? "A frame" : `Frame ${this.frame}`} can't be drawn with resvg: the node at ` +
-      `${this.node} lands more than twice the frame's size away from the pixels it joins. ` +
-      "Bring it nearer the frame, or draw with --backend skia-cpu."
+      `${this.frame === undefined ? "A frame" : `Frame ${this.frame}`} can't be drawn with resvg: the ${this.kind} ` +
+      `at ${this.node} (corte inspect --json prints the frame's tree) is drawn on pixels from (${round(left)}, ` +
+      `${round(top)}) to (${round(right)}, ${round(bottom)}), more than twice the frame's size from the pixels it ` +
+      "joins, under the opacity, blend, clip, mask, blur or shadow of a group around it. Bring what lies far " +
+      "outside the frame nearer it or leave it out, or shorten that shadow's offset or that blur."
     )
   }
 
   /** The same error, naming the frame it happened in. */
-  inFrame(frame: number): OutOfReachError {
-    return new OutOfReachError({ node: this.node, frame })
+  inFrame(frame: FrameIndex): OutOfReachError {
+    return new OutOfReachError({ node: this.node, kind: this.kind, box: this.box, frame })
   }
 }
 
@@ -106,6 +115,19 @@ const rootPath = "r"
 const childPath = (path: string, index: number) => `${path}.${index}`
 const maskPath = (path: string, index: number) => `${path}~${index}`
 
+/** The kind of the node at `path` under `root`. */
+const kindAt = (root: Scene.Node, path: string): string => {
+  let node: Scene.Node | undefined = root
+  for (const [, step, index] of path.matchAll(/([.~])(\d+)/g)) {
+    if (node?.kind !== "group") return "node"
+    node = step === "." ? node.children[Number(index)] : node.mask?.[Number(index)]
+  }
+  return node?.kind ?? "node"
+}
+
+const outOfReach = (root: Scene.Node, { path, box }: Pixmap) =>
+  new OutOfReachError({ node: path, kind: kindAt(root, path), box })
+
 interface Context {
   readonly fonts: Metrics.Fonts
   readonly hrefs: Hrefs
@@ -125,6 +147,8 @@ interface Context {
    * an offset measured on the frame is rounded to the nearest pixel instead.
    */
   readonly wholeOffsets: boolean
+  /** The frame's root, to say what a node out of reach is. */
+  readonly root: Scene.Node
 }
 
 /** Errors drawing a node can fail with. */
@@ -502,22 +526,29 @@ const union = (all: ReadonlyArray<Bounds | undefined>): Bounds | undefined => {
       }
 }
 
-// Every point a path's commands visit, control points included: a bounding box that may be a
-// little generous around curves and arcs.
+// Every point a path's commands visit, control points included, the ones `S` and `T` reflect too,
+// and the box of each arc's whole ellipse, with its radii scaled up as SVG scales radii too small
+// to reach its end: a bounding box that may be a little generous around curves and arcs, never short.
 const pathPoints = (d: string): ReadonlyArray<readonly [number, number]> => {
   const points: Array<readonly [number, number]> = []
   let x = 0
   let y = 0
   let start: readonly [number, number] = [0, 0]
+  // The last segment's second control point, for `S` to reflect after a cubic, `T` after a quadratic.
+  let cubic: readonly [number, number] | undefined
+  let quadratic: readonly [number, number] | undefined
+  const reflected = (control: readonly [number, number] | undefined): readonly [number, number] =>
+    control === undefined ? [x, y] : [2 * x - control[0], 2 * y - control[1]]
   const valid = SvgPath.scan(d, (command, values) => {
     const upper = command.toUpperCase()
     const relative = command === command.toLowerCase()
     const base = (dx: number, dy: number): readonly [number, number] => (relative ? [x + dx, y + dy] : [dx, dy])
     const [x1 = 0, y1 = 0, x2 = 0, y2 = 0, x3 = 0, y3 = 0] = values
+    let nextCubic: readonly [number, number] | undefined
+    let nextQuadratic: readonly [number, number] | undefined
     switch (upper) {
       case "M":
-      case "L":
-      case "T": {
+      case "L": {
         const point = base(x1, y1)
         points.push(point)
         ;[x, y] = point
@@ -535,27 +566,42 @@ const pathPoints = (d: string): ReadonlyArray<readonly [number, number]> => {
         break
       }
       case "C": {
-        const one = base(x1, y1)
         const two = base(x2, y2)
         const end = base(x3, y3)
-        points.push(one, two, end)
+        points.push(base(x1, y1), two, end)
+        nextCubic = two
         ;[x, y] = end
         break
       }
-      case "S":
+      case "S": {
+        const one = reflected(cubic)
+        const two = base(x1, y1)
+        const end = base(x2, y2)
+        points.push(one, two, end)
+        nextCubic = two
+        ;[x, y] = end
+        break
+      }
       case "Q": {
         const control = base(x1, y1)
         const end = base(x2, y2)
         points.push(control, end)
+        nextQuadratic = control
+        ;[x, y] = end
+        break
+      }
+      case "T": {
+        const control = reflected(quadratic)
+        const end = base(x1, y1)
+        points.push(control, end)
+        nextQuadratic = control
         ;[x, y] = end
         break
       }
       case "A": {
-        const [radiusX = 0, radiusY = 0, , , , endX = 0, endY = 0] = values
-        const rx = Math.abs(radiusX)
-        const ry = Math.abs(radiusY)
+        const [radiusX = 0, radiusY = 0, rotation = 0, large = 0, sweep = 0, endX = 0, endY = 0] = values
         const end = base(endX, endY)
-        points.push([x - rx, y - ry], [x + rx, y + ry], [end[0] - rx, end[1] - ry], [end[0] + rx, end[1] + ry])
+        points.push(end, ...arcBox([x, y], end, { radiusX, radiusY, rotation, large, sweep }))
         ;[x, y] = end
         break
       }
@@ -563,8 +609,47 @@ const pathPoints = (d: string): ReadonlyArray<readonly [number, number]> => {
         ;[x, y] = start
         break
     }
+    cubic = nextCubic
+    quadratic = nextQuadratic
   })
   return valid ? points : []
+}
+
+// The corners of the box around an arc's whole ellipse, its center found as SVG finds it (SVG 1.1,
+// F.6.5 and F.6.6): none when it's a line, as with a zero radius or the same start and end.
+const arcBox = (
+  [fromX, fromY]: readonly [number, number],
+  [toX, toY]: readonly [number, number],
+  arc: { radiusX: number; radiusY: number; rotation: number; large: number; sweep: number },
+): ReadonlyArray<readonly [number, number]> => {
+  let rx = Math.abs(arc.radiusX)
+  let ry = Math.abs(arc.radiusY)
+  if (rx === 0 || ry === 0 || (fromX === toX && fromY === toY)) return []
+  const angle = (arc.rotation * Math.PI) / 180
+  const cos = Math.cos(angle)
+  const sin = Math.sin(angle)
+  const halfX = (fromX - toX) / 2
+  const halfY = (fromY - toY) / 2
+  const x1 = cos * halfX + sin * halfY
+  const y1 = -sin * halfX + cos * halfY
+  const lambda = (x1 * x1) / (rx * rx) + (y1 * y1) / (ry * ry)
+  if (lambda > 1) {
+    rx *= Math.sqrt(lambda)
+    ry *= Math.sqrt(lambda)
+  }
+  const sign = arc.large === arc.sweep ? -1 : 1
+  const over = rx * rx * y1 * y1 + ry * ry * x1 * x1
+  const coefficient = sign * Math.sqrt(Math.max(0, (rx * rx * ry * ry - over) / over))
+  const centerX1 = (coefficient * rx * y1) / ry
+  const centerY1 = (-coefficient * ry * x1) / rx
+  const centerX = cos * centerX1 - sin * centerY1 + (fromX + toX) / 2
+  const centerY = sin * centerX1 + cos * centerY1 + (fromY + toY) / 2
+  const reachX = Math.hypot(rx * cos, ry * sin)
+  const reachY = Math.hypot(rx * sin, ry * cos)
+  return [
+    [centerX - reachX, centerY - reachY],
+    [centerX + reachX, centerY + reachY],
+  ]
 }
 
 const pathBounds = (d: string): Bounds | undefined => {
@@ -1101,24 +1186,26 @@ const drawGroup = Effect.fnUntraced(function* (
    * Where a pixmap would land out of resvg's reach, if one would. Inside a bound, only what's in the
    * bound needs to: the bound cuts the rest.
    */
-  const stranded = (chain: ReadonlyArray<Wrapper>, bound?: Bounds): string | undefined => {
+  const stranded = (chain: ReadonlyArray<Wrapper>, bound?: Bounds): Pixmap | undefined => {
     if (reach === undefined) return undefined
     let corner: { readonly x: number; readonly y: number } | undefined
     for (const wrapper of chain) {
       if (corner !== undefined && !fits(reach, wrapper.box, corner, view)) {
         // Too big for the pixels around it: it's the child that lies too far that's out of reach.
         const around = corner
-        return contents.find((child) => !fits(reach, child.box, around, view))?.path ?? context.path
+        return (
+          contents.find((child) => !fits(reach, child.box, around, view)) ?? { path: context.path, box: wrapper.box }
+        )
       }
       corner = cornerOf(wrapper.box, wrapper.filtered)
       const at = corner
       const out = wrapper.holds.find((pixmap) => !fits(reach, pixmap.box, at, view))
-      if (out !== undefined) return out.path
+      if (out !== undefined) return out
     }
     const innermost = corner
     return innermost === undefined
       ? undefined
-      : childPixmaps.find((pixmap) => !fits(reach, pixmap.box, innermost, bound ?? view))?.path
+      : childPixmaps.find((pixmap) => !fits(reach, pixmap.box, innermost, bound ?? view))
   }
   const inFrame = region !== undefined || stranded(local) !== undefined
   // A group that reaches far before the frame puts its pixels' corner there, which can leave the
@@ -1127,7 +1214,7 @@ const drawGroup = Effect.fnUntraced(function* (
   const bound = inFrame && stranded(framed(undefined)) !== undefined ? shown : undefined
   const chain = inFrame ? framed(bound) : local
   const out = stranded(chain, bound)
-  if (out !== undefined) return yield* new OutOfReachError({ node: out })
+  if (out !== undefined) return yield* outOfReach(context.root, out)
 
   const look = [
     opacity === undefined ? "" : ` opacity="${opacity}"`,
@@ -1547,7 +1634,8 @@ export const resolveLayers = <E>({
  * referred to as `hrefs` says, and its layers as `resolveLayers` drew them. It writes only what can
  * change one of the frame's pixels: a node faded out, empty, out of view or clipped away is left out,
  * and so is a group left with nothing to show. Filters work on the frame's pixels, so a blur or a
- * shadow under any transform covers all it reaches.
+ * shadow under a turn or a zoom covers all it reaches; under a skew, or a turn of an uneven scale, a
+ * blur stays round on the frame, where SVG would stretch it with the group.
  *
  * @category rendering
  */
@@ -1567,9 +1655,10 @@ export const render = Effect.fnUntraced(function* ({
   /**
    * The backend that draws the SVG. resvg aborts the process on a group it draws on pixels of its
    * own that lands too far from the pixels it joins: for resvg, such a group is drawn so it lands in
-   * reach, or the frame fails with `OutOfReachError` when it can't be. Other backends need neither.
+   * reach, or the frame fails with `OutOfReachError` when it can't be, and shadows move by whole
+   * pixels, as resvg moves them. Skia needs neither.
    */
-  readonly backend?: Rasterizer.Backend
+  readonly backend: Rasterizer.Backend
 }) {
   const { width, height, root } = scene
   const fallback = yield* faceOf(fonts, fonts.defaultFamily)
@@ -1585,10 +1674,11 @@ export const render = Effect.fnUntraced(function* ({
     sight: { toFrame: identity, view: frame },
     reach,
     wholeOffsets: backend === "resvg",
+    root,
   })
   const out =
     reach === undefined ? undefined : contents?.pixmaps.find(({ box }) => !fits(reach, box, { x: 0, y: 0 }, frame))
-  if (out !== undefined) return yield* new OutOfReachError({ node: out.path })
+  if (out !== undefined) return yield* outOfReach(root, out)
   const definitions = defs.entries.length === 0 ? "" : `<defs>${defs.entries.join("")}</defs>`
   return (
     `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="${width}" height="${height}" ` +

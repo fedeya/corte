@@ -847,7 +847,7 @@ const check = Command.make(
           ({ firstFrame, lastFrame, frames, message }) =>
             `${at(firstFrame)}  ${message} (on ${frames} ${frames === 1 ? "frame" : `frames, to frame ${lastFrame}`})`,
         ),
-        ...(report.broken.length > 0 ? ["\nFrames that don't build"] : []),
+        ...(report.broken.length > 0 ? ["\nFrames that don't build or draw"] : []),
         ...report.broken.map(
           ({ firstFrame, frames, message }) =>
             `${at(firstFrame)}  ${message}${frames === 1 ? "" : ` (and ${frames - 1} more ${frames === 2 ? "frame" : "frames"})`}`,
@@ -864,7 +864,7 @@ const check = Command.make(
   ),
 ).pipe(
   Command.withDescription(
-    "Build every frame's scene IR, as a render does without drawing it, and name the fonts, images, videos and sources a frame draws that the composition doesn't declare, and the frames that fail",
+    "Build every frame's scene IR, as a render does without drawing it, and name the fonts, images, videos and sources a frame draws that the composition doesn't declare, the frames that fail, and the nodes resvg couldn't draw",
   ),
 )
 

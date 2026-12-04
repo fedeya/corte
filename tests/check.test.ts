@@ -61,6 +61,35 @@ describe("corte check", () => {
     }).pipe(Effect.provide(BunServices.layer)),
   )
 
+  it.effect("names a node resvg couldn't reach, once, with its frames", () =>
+    Effect.gen(function* () {
+      // From frame 3, a shadow brings in a disc from more than twice the frame's width away.
+      const Far = Video.view({
+        name: "Far",
+        reads: { time: Video.Time },
+        view: (h) =>
+          h.group
+            .shadow({ x: h.reads.time.frame < 3 ? -20 : -200, y: 0, blur: 0, color: "#FFFFFF" })
+            .children(
+              h.rect.geometry({ x: 0, y: 30, width: 80, height: 10 }).style({ fill: "#224466" }),
+              h.ellipse.geometry({ cx: 230, cy: 20, rx: 4, ry: 4 }).style({ fill: "#FFFFFF", opacity: 0.5 }),
+            ),
+      })
+      const prepared = yield* Composition.prepare(
+        Film.composition({
+          video: { width: 80, height: 40, fps: 10 },
+          assets,
+          timeline: () => Film.shot(Far, Effect.sleep("1 second")),
+        }),
+      )
+      const { broken } = yield* Check.check(prepared)
+      expect(broken.map(({ code, firstFrame, frames }) => [code, firstFrame, frames])).toEqual([
+        ["out_of_reach_error", 3, 7],
+      ])
+      expect(broken[0]?.message).toContain("Frame 3 can't be drawn with resvg: the ellipse at r.")
+    }).pipe(Effect.provide(BunServices.layer)),
+  )
+
   it.effect("finds nothing once all of it is declared", () =>
     Effect.gen(function* () {
       const declared = {

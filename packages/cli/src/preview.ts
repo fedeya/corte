@@ -134,7 +134,9 @@ export const serve = Effect.fn("CLI.preview.serve")(function* <E, R>({
             },
             { kind: "group", transform: { scale }, children: [scene.root] },
           )
-    const png = yield* canvas.png(sized)
+    const png = yield* canvas
+      .png(sized)
+      .pipe(Effect.catchTag("OutOfReachError", (error) => Effect.fail(error.inFrame(index))))
     return HttpServerResponse.uint8Array(png, { contentType: "image/png", headers: { "cache-control": "no-store" } })
   }).pipe(Effect.catch((error) => Effect.succeed(failure(error))))
 

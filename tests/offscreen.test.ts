@@ -4,7 +4,7 @@ import { existsSync } from "node:fs"
 import { fileURLToPath } from "node:url"
 import { Effect, Option, Schema } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
-import { Assets, Svg } from "corte"
+import { Assets, Composition, Svg } from "corte"
 import { assets, type Name, scenes } from "./offscreen.ts"
 
 // resvg panics, and takes the whole process down, on a group it draws on pixels of its own whose
@@ -72,8 +72,8 @@ it.effect("refuses, as a typed error naming the node, a frame resvg can't reach"
     // The shadow brings in a disc from more than twice the frame's width away, too far for resvg's pixels.
     const error = yield* Effect.flip(svgOf("cast"))
     expect(error).toBeInstanceOf(Svg.OutOfReachError)
-    expect(error._tag === "OutOfReachError" ? error.inFrame(12).message : "").toContain(
-      "Frame 12 can't be drawn with resvg: the node at r.1.1 ",
+    expect(error._tag === "OutOfReachError" ? error.inFrame(Composition.FrameIndex.make(12)).message : "").toContain(
+      "Frame 12 can't be drawn with resvg: the ellipse at r.1.1 (corte inspect --json prints the frame's tree) is drawn on pixels from",
     )
   }).pipe(Effect.provide(BunServices.layer)),
 )

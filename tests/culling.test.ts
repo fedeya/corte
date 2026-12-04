@@ -1,0 +1,113 @@
+import { BunServices } from "@effect/platform-bun"
+import { describe, expect, it } from "@effect/vitest"
+import { Resvg } from "@resvg/resvg-js"
+import { Effect } from "effect"
+import { Scene } from "corte"
+import { resvg } from "./support.ts"
+
+// The SVG writer leaves out what can't show, so the box it gives a path must hold all its ink: an
+// arc's radii scaled up as SVG scales them, and the control points `S` and `T` reflect.
+
+const viewport = { width: 120, height: 80 }
+const white = "#FFFFFF"
+const black = Scene.rect({ x: 0, y: 0, width: 120, height: 80, fill: "#000000" })
+const frame = (...nodes: ReadonlyArray<Scene.Node>) => Scene.frame(viewport, Scene.group([black, ...nodes]))
+
+const lit = (pixels: Uint8Array) => {
+  let count = 0
+  for (let i = 0; i < pixels.length; i += 4) if ((pixels[i] ?? 0) > 128) count++
+  return count
+}
+
+// A fixed sequence of numbers, so every run draws the same paths.
+const sequence = (seed: number) => {
+  let state = seed
+  return () => {
+    state = (state * 16_807) % 2_147_483_647
+    return state / 2_147_483_647
+  }
+}
+
+/** A random path of four segments of any kind, absolute or relative, around the origin. */
+const randomPath = (random: () => number) => {
+  const n = () => Math.round((random() * 200 - 100) * 10) / 10
+  const flag = () => (random() < 0.5 ? 1 : 0)
+  let d = `M ${n()} ${n()}`
+  for (let i = 0; i < 4; i++) {
+    const kind = "LCSQTAHV"[Math.floor(random() * 8)] ?? "L"
+    const command = random() < 0.5 ? kind.toLowerCase() : kind
+    const values =
+      kind === "A"
+        ? [Math.abs(n()) / (random() < 0.5 ? 20 : 1), Math.abs(n()), n(), flag(), flag(), n(), n()]
+        : kind === "C"
+          ? [n(), n(), n(), n(), n(), n()]
+          : kind === "S" || kind === "Q"
+            ? [n(), n(), n(), n()]
+            : kind === "H" || kind === "V"
+              ? [n()]
+              : [n(), n()]
+    d += ` ${command} ${values.join(" ")}`
+  }
+  return `${d} Z`
+}
+
+describe("Culling", () => {
+  it.effect("draws a path whose ink is in view, wherever its written points are", () =>
+    Effect.gen(function* () {
+      const { look } = yield* resvg()
+      const drawn = (node: Scene.Node) => Effect.map(look(frame(node)), ({ pixels }) => lit(pixels))
+      // An arc whose radii are too small, which SVG scales up: the same picture as radius 70.
+      expect(yield* drawn(Scene.path({ d: "M -10 -10 A 1 1 0 0 0 130 -10 Z", fill: white }))).toBe(
+        yield* drawn(Scene.path({ d: "M -10 -10 A 70 70 0 0 0 130 -10 Z", fill: white })),
+      )
+      // A smooth quadratic, then the same with its reflected control point written out.
+      expect(yield* drawn(Scene.path({ d: "M -100 -10 Q -60 -100 -20 -10 T 60 -10 Z", fill: white }))).toBe(
+        yield* drawn(Scene.path({ d: "M -100 -10 Q -60 -100 -20 -10 Q 20 80 60 -10 Z", fill: white })),
+      )
+      // A smooth cubic, then the same with its reflected control point written out.
+      expect(
+        yield* drawn(Scene.path({ d: "M -100 -10 C -80 -10 -40 -100 -20 -10 S 60 -10 60 -10 Z", fill: white })),
+      ).toBe(
+        yield* drawn(Scene.path({ d: "M -100 -10 C -80 -10 -40 -100 -20 -10 C 0 80 60 -10 60 -10 Z", fill: white })),
+      )
+      // A clip by the small-radius arc keeps what's under it.
+      const clipped = yield* drawn({
+        kind: "group",
+        clip: { d: "M -10 -10 A 1 1 0 0 0 130 -10 Z" },
+        children: [Scene.rect({ x: 0, y: 0, width: 120, height: 80, fill: white })],
+      })
+      expect(clipped).toBeGreaterThan(5000)
+    }).pipe(Effect.provide(BunServices.layer)),
+  )
+
+  it.effect(
+    "writes every random path whose ink just touches an edge of the frame",
+    () =>
+      Effect.gen(function* () {
+        const { look } = yield* resvg()
+        const random = sequence(7)
+        const missed: Array<string> = []
+        for (let i = 0; i < 60; i++) {
+          const d = randomPath(random)
+          // resvg's own box of its ink.
+          const box = new Resvg(
+            `<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><path d="${d}" fill="#fff"/></svg>`,
+          ).getBBox()
+          if (box === undefined || box.width < 1 || box.height < 1) continue
+          // Moved so that box overlaps each edge of the frame by half a pixel.
+          const moves = [
+            { x: 120 - box.x - 0.5, y: 40 - box.y - box.height / 2 },
+            { x: 0.5 - box.x - box.width, y: 40 - box.y - box.height / 2 },
+            { x: 60 - box.x - box.width / 2, y: 80 - box.y - 0.5 },
+            { x: 60 - box.x - box.width / 2, y: 0.5 - box.y - box.height },
+          ]
+          for (const move of moves) {
+            const { svg } = yield* look(frame(Scene.group([Scene.path({ d, fill: white })], move)))
+            if (!svg.includes(`d="${d}"`)) missed.push(`${d} moved by ${JSON.stringify(move)}`)
+          }
+        }
+        expect(missed).toEqual([])
+      }).pipe(Effect.provide(BunServices.layer)),
+    30_000,
+  )
+})

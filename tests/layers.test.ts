@@ -508,6 +508,7 @@ it.effect("writes a layer as a plain group for a rasterizer that doesn't draw la
       scene,
       fonts: loaded.fonts,
       hrefs: { image: () => undefined, video: () => undefined },
+      backend: "skia-cpu",
     })
     expect(plain).toContain("<ellipse")
     expect(plain).not.toContain("<image")

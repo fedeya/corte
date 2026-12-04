@@ -124,6 +124,8 @@ h.group.blend("screen").children(light)
 | `.brightness(b)`, `.contrast(c)` | Darker or brighter, flatter or harsher: 1 leaves the group as it is |
 | `.hueRotate(degrees)` | Turns every hue around the color wheel |
 
+A blur and a shadow work on the frame's pixels, so they keep their size under a group's zoom and stay round under its turn; under a skew, or a turn of a group scaled more one way than the other, a blur stays round where SVG would stretch it. resvg moves a shadow by whole pixels.
+
 A mask is softer than a clip: a group shows its children only where its `h.mask` draws, through the mask's alpha. A gradient from opaque to transparent fades a picture out:
 
 ```ts

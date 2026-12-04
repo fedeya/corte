@@ -14,7 +14,7 @@ order: 7
 | `corte strip` | Lays out chosen `--frames` as a PNG contact sheet |
 | `corte timeline` | Lists shots and their frame ranges |
 | `corte inspect` | Prints the scene IR of a frame |
-| `corte check` | Builds every frame's scene IR without drawing it, and names each font, image, video or source a frame draws that the assets don't declare, and each frame that fails; it exits with an error when it finds one |
+| `corte check` | Builds every frame's scene IR without drawing it, and names each font, image, video or source a frame draws that the assets don't declare, each frame that fails, and each node resvg couldn't draw; it exits with an error when it finds one |
 | `corte captions` | Writes the captions as SRT or VTT |
 | `corte listen` | Measures the mix: its loudness, how far each voice stands over the music, and, with a model that hears, the words |
 | `corte generate image` | Asks a generator (OpenAI, Gemini, a ChatGPT plan through Codex, or a program of yours) for a picture, cut to the size you'll use, kept and credited; `generate images` makes a JSON plan of many |
@@ -56,7 +56,7 @@ MOV and WebM keep what the composition leaves transparent, for overlays and lowe
 
 ## Backends
 
-resvg is the default rasterizer and runs everywhere resvg-js does. Skia (`--backend skia-cpu`, macOS ARM64 for now) decodes images and video frames once instead of on every frame and draws several frames at once on worker threads; on the launch trailer's image-heavy scene it renders in two thirds of resvg's time with an eighth of its CPU. Both draw the same scene IR.
+resvg is the default rasterizer and runs everywhere resvg-js does. Skia (`--backend skia-cpu`, macOS ARM64 for now) decodes images and video frames once instead of on every frame and draws several frames at once on worker threads; on the launch trailer's image-heavy scene it renders in two thirds of resvg's time with an eighth of its CPU. Both draw the same scene IR. resvg draws a group with an opacity, a blend, a clip, a mask or a filter on pixels of its own, and can't draw one that lands more than twice the frame's size from the pixels it joins, such as a shadow cast from far outside the frame: corte moves such groups into reach, and a frame where it can't fails with `Svg.OutOfReachError`, which names the node, rather than abort. Skia has no such limit.
 
 ## From an Effect program
 
