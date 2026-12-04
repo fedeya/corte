@@ -179,7 +179,7 @@ export default Film.composition({
   shows.
 - **The tempo is a service:** `Tempo.layer({ bpm, beatsPerBar })` provides the film's (4 to a bar
   by default), and `Tempo.set({ bpm })` changes it from now, with a bar starting there:
-  changes one after another at one moment are one change. `Tempo.bars(n)` and `Tempo.beats(n)` are lengths, how long `n` last at the tempo now: a
+  changes at one moment are one change, the last to run holding. `Tempo.bars(n)` and `Tempo.beats(n)` are lengths, how long `n` last at the tempo now: a
   sleep of them doesn't follow a change. What follows the grid waits for its lines:
   `Tempo.next("bar")` waits for the next line, the one after it from a line,
   `Tempo.next("bar", { orNow: true })` for the first line at or after now (a line it's on is the

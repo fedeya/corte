@@ -98,10 +98,11 @@ const lastChange = (recorder: Recorder, here: Moment.Moment): TempoChange => {
  * so `Cut.beat` counts the next bar from the change and `Tempo.next` and `Tempo.lines` find their
  * lines on the new grid, waits already under way included.
  *
- * `Tempo.set({})` doesn't compile: a change gives the bpm, the meter or both. Changes made one after
- * another at one moment are one change, the last holding what each gives. Two parts of the timeline
- * running side by side that set different tempos at one moment can't both hold: the second fails
- * with `Film.InvalidValueError`, as one a film can't keep does, and the tempo stays as it was.
+ * `Tempo.set({})` doesn't compile: a change gives the bpm, the meter or both. Changes at one moment
+ * are one change, as sets of a `Ref` are one value: each keeps what the one before gave and it
+ * doesn't, and the last to run holds. Film time runs them in one order every layout, so parts of the
+ * timeline side by side that set it at one moment get the same tempo every time; set it from one
+ * of them to say which holds.
  *
  * @category changing
  */
@@ -115,20 +116,10 @@ export const set = Effect.fnUntraced(function* (
   const next = { bpm: options.bpm ?? change.bpm, beatsPerBar: options.beatsPerBar ?? change.beatsPerBar }
   if (!isTempo(next)) return yield* refuse("tempo", `A tempo of ${describe(next)} isn't one a film can keep`)
   // The tempo a film starts at isn't a change: a change at its first moment comes after it.
-  const fiber = yield* Effect.fiberId
   const last = recorder.tempo.length > 1 ? recorder.tempo.at(-1) : undefined
   const made = { at: here, ...next }
-  if (last !== undefined && last.at.flicks === here.flicks) {
-    if (setBy.get(last) === fiber) recorder.tempo.splice(-1, 1, made)
-    else if (last.bpm === next.bpm && last.beatsPerBar === next.beatsPerBar) return
-    else {
-      return yield* refuse(
-        "tempo",
-        `Two parts of the timeline set the tempo at this moment, one to ${describe(last)} and one to ${describe(next)}: set it from one of them`,
-      )
-    }
-  } else recorder.tempo.push(made)
-  setBy.set(made, fiber)
+  if (last?.at.flicks === here.flicks) recorder.tempo.splice(-1, 1, made)
+  else recorder.tempo.push(made)
   const inShot = recorder.shots.filter(({ outcome }) => outcome === "running").at(-1)
   const noted = recorder.tempoInShots.at(-1)
   if (inShot !== undefined && !(noted?.key === inShot.key && noted.at.flicks === here.flicks)) {
@@ -140,9 +131,6 @@ export const set = Effect.fnUntraced(function* (
   recorder.tempoWaiters.clear()
   for (const wake of waiting) wake()
 })
-
-// Which fiber made each change: one at the moment of another, from the same fiber, joins it.
-const setBy = new WeakMap<TempoChange, number>()
 
 const lineLength = (change: TempoChange, of: "beat" | "bar") =>
   (60 / change.bpm) * (of === "bar" ? change.beatsPerBar : 1)

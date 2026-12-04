@@ -122,6 +122,15 @@ it.effect("draws a film without text with no font offline, and names the text an
                 mask: [Scene.Rect({ x: 0, y: 0, width: 40, height: 20, fill: "#FFFFFF", opacity: 0 })],
                 children: [Scene.Text({ ...hidden, opacity: 1, text: "masked" })],
               }),
+              // A layer is drawn apart before the frame is, so it's passed by there too: faded out, or
+              // under a mask that lets nothing through.
+              Scene.Group({ layer: {}, opacity: 0, children: [Scene.Text({ ...hidden, opacity: 1, text: "layer" })] }),
+              Scene.Group({
+                mask: [],
+                children: [
+                  Scene.Group({ layer: {}, children: [Scene.Text({ ...hidden, opacity: 1, text: "layer" })] }),
+                ],
+              }),
             ],
           }),
         }),
