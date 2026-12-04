@@ -53,6 +53,15 @@ describe("Film.shot's length", () => {
       expect(error.message).toBe(
         `The shot "Said" lasts exactly 5.333 seconds, to 5.333 s, but its program ran 7.8 seconds, to 7.8 s: 2.467 seconds over. Past its length, "length/Narrator" says "${long}" to 7.8 s. Shorten what it does, cut it short inside its program, as Effect.race with Film.until does, or give it length: { atLeast } to let it run on and move the cuts after it`,
       )
+      // The lines it waited on, wherever they start: not one let ring out, and one started past the cut.
+      const overrun = <A, E>(program: Effect.Effect<A, E, Film.Timeline | Narrator>) =>
+        Effect.flip(Film.layout(Film.shot(Black, program, { length: "1 second" })).pipe(Effect.provide(narrator)))
+      const ringing = yield* overrun(
+        Effect.andThen(Narrator.say("Twelve chars", { wait: false }), Effect.sleep("2 seconds")),
+      )
+      expect(ringing.reason).toMatchObject({ _tag: "ShotOverrunError", lines: [] })
+      const late = yield* overrun(Effect.andThen(Effect.sleep("1.1 seconds"), Narrator.say("Twelve chars")))
+      expect(late.reason).toMatchObject({ _tag: "ShotOverrunError", lines: [{ text: "Twelve chars" }] })
     }),
   )
 
