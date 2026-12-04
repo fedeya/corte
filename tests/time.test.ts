@@ -142,7 +142,11 @@ it.effect("opens and closes a window on the film's moments, on the frames they f
 
     // A clock set off the film's grid: frame 2 at 1.25 s, in the film's frame 12. A window opening at
     // 1.3 s, in frame 13, isn't open yet, and is half a frame in at 1.35 s.
-    const offGrid = (frame: number, seconds: number) =>
+    const offGrid = (
+      frame: number,
+      seconds: number,
+      window: Video.Window = { from: Moment.makeUnsafe(Duration.seconds(1.3)), durationInFrames: 2 },
+    ) =>
       Effect.map(
         VideoUI.prerender(
           Video.view({
@@ -158,10 +162,7 @@ it.effect("opens and closes a window on the film's moments, on the frames they f
                     at: Moment.makeUnsafe(Duration.seconds(seconds)),
                   }),
                 },
-                () =>
-                  Video.during(h, { from: Moment.makeUnsafe(Duration.seconds(1.3)), durationInFrames: 2 }, (now) =>
-                    Line(h, `open ${now.frame}`),
-                  ),
+                () => Video.during(h, window, (now) => Line(h, `open ${now.frame}`)),
               ),
           }),
           {},
@@ -171,6 +172,13 @@ it.effect("opens and closes a window on the film's moments, on the frames they f
       )
     expect(yield* offGrid(2, 1.25)).toEqual([])
     expect(yield* offGrid(3, 1.35)).toEqual(["open 0.5"])
+    // Opening half a frame into its frame 0 and closing at its frame 3, a window is open on frames 1
+    // and 2, and not on 3, its `until`, though it's two and a half frames from where it opened.
+    const closing = { from: Moment.makeUnsafe(Duration.seconds(1.1)), until: 3 }
+    expect(yield* offGrid(0, 1.05, closing)).toEqual([])
+    expect(yield* offGrid(1, 1.15, closing)).toEqual(["open 0.5"])
+    expect(yield* offGrid(2, 1.25, closing)).toEqual(["open 1.5"])
+    expect(yield* offGrid(3, 1.35, closing)).toEqual([])
 
     const moment = Moment.zero
     const maybe: number | undefined = undefined
@@ -405,13 +413,17 @@ it.effect("hands burned-in captions the film's cut, to style one by the shot it'
       props: Schema.Struct({ caption: Captions.Active, size: Schema.Finite }),
       view: (h, { caption, size }) => Line(h, `${caption.text} ${size}`),
     })
+    // A composition's component is drawn with no film, so with no cut.
+    const OnCut = Video.view({ name: "OnCut", reads: { cut: Cut.Cut }, view: (h) => Line(h, String(h.reads.cut.fps)) })
     const misuses = [
       // @ts-expect-error A caption reads only Video.Time, Video.Fonts and Cut.Cut.
       VideoUI.overlay(Moody),
       // @ts-expect-error A caption with props of its own needs them mapped from the caption.
       VideoUI.overlay(Sized),
+      // @ts-expect-error A composition's component reads only Video.Time and Video.Fonts.
+      VideoUI.composition({ video: { ...format, durationInFrames: 6 }, assets, component: OnCut }),
     ]
-    expect(misuses).toHaveLength(2)
+    expect(misuses).toHaveLength(3)
     const sized = yield* VideoUI.overlay(Sized, (caption) => ({ caption, size: 44 }))(
       { text: "hi", age: 0, remaining: 3 },
       frame,

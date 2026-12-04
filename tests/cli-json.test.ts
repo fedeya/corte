@@ -568,7 +568,9 @@ describe("the CLI answers in JSON", () => {
         const root = fileURLToPath(new URL("..", import.meta.url))
         const { answer, code } = yield* corte(root, ["timeline", "tests/fixtures/film.ts", "--json"])
         expect(code).toBe(0)
-        // Blue starts at 1.05 s, so it's on screen from frame 10, and its fade is centred on 1 s.
+        // Blue starts at 1.05 s, so it's on screen from frame 10, and its fade is centred on 1 s. Of its
+        // four ticks and its line, only the first tick is heard: the one stopped as it starts, the one
+        // past the end, and the muted tick and line aren't.
         expect(answer).toEqual({
           ok: true,
           video: { width: 40, height: 20, fps: 10, durationInFrames: 14 },

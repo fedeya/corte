@@ -32,7 +32,8 @@
           "effect/http-api",
           "effect/net",
           "effect/process",
-          "effect/ui"
+          "effect/ui",
+          "effect/reactivity"
         ],
         "brandedSchemaClasses": ["Class", "TaggedClass", "Opaque"],
         "overrides": [
