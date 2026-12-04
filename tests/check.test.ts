@@ -548,13 +548,26 @@ describe("corte check", () => {
         `style="font-family:&quot;Arial&quot;;fill:#000"`,
         'text{font-family:"Arial", sans-serif}',
         `style="font:italic 30px/1.2 'Arial', sans-serif"`,
+        // A weight is a bare number, the size a length or a keyword.
+        `style="font:italic 400 30px Arial"`,
+        `style="font:small-caps bold large Arial"`,
       ]) {
-        expect((yield* checked(font)).picture.map(({ code }) => code)).toEqual(["svg_font_missing"])
+        expect((yield* checked(font)).picture.map(({ missing }) => missing)).toEqual([["Arial"]])
       }
       // A font declared under the name it asks for draws it, here in another face.
       const stood = yield* checked('font-family="Arial, sans-serif"', { Arial: bungee })
       expect(stood.picture).toEqual([])
       expect(stood.content).not.toBe(inInter)
+      // So in the shorthand, past its style and weight: Bungee has neither, so it draws the same.
+      const shorthand = yield* checked(`style="font:italic 400 30px Arial"`, { Arial: bungee })
+      expect(shorthand.picture).toEqual([])
+      expect(shorthand.content).toBe(stood.content)
+      // resvg doesn't read the shorthand: it's written out, its size and family drawn as longhands are.
+      const large = yield* checked(`style="font:50px/1.2 Arial"`, { Arial: bungee })
+      expect(large.content).not.toBe(stood.content)
+      expect(large.content).toBe(
+        (yield* checked(`style="font-size:50px;line-height:1.2;font-family:Arial"`, { Arial: bungee })).content,
+      )
       // Its priority kept, and a name that needs quotes in an attribute in single ones.
       const important = yield* checked('style="font-family: Arial !important"', { Arial: bungee })
       expect(important.picture).toEqual([])
@@ -656,6 +669,30 @@ describe("corte check", () => {
           video: { width: 200, height: 100, fps: 10 },
           assets,
           timeline: () => Film.shot(Collapsed, Effect.sleep("0.1 seconds")),
+        }),
+      )
+      expect((yield* Check.check(prepared)).picture).toEqual([])
+    }).pipe(Effect.provide(BunServices.layer)),
+  )
+
+  it.effect("doesn't report what a mask lets nothing of through", () =>
+    Effect.gen(function* () {
+      // A 100 by 40 stack holding what's 100 high, under a mask faded out.
+      const Masked = Video.view({
+        name: "Masked",
+        view: (h) =>
+          h.group(
+            h.mask(h.rect.geometry({ x: 0, y: 0, width: 200, height: 100 }).style({ fill: "#FFFFFF", opacity: 0 })),
+            h.stack
+              .size({ width: 100, height: 40 })
+              .children(h.rect.geometry({ x: 0, y: 0, width: 100, height: 100 }).style({ fill: "#FFFFFF" })),
+          ),
+      })
+      const prepared = yield* Composition.prepare(
+        Film.composition({
+          video: { width: 200, height: 100, fps: 10 },
+          assets,
+          timeline: () => Film.shot(Masked, Effect.sleep("0.1 seconds")),
         }),
       )
       expect((yield* Check.check(prepared)).picture).toEqual([])
@@ -785,6 +822,32 @@ describe("corte check", () => {
           video: { width: 200, height: 80, fps: 10 },
           assets,
           timeline: () => Film.shot(Slow, Effect.sleep("16 seconds")),
+        }),
+      )
+      expect((yield* Check.check(prepared)).picture).toEqual([])
+    }).pipe(Effect.provide(BunServices.layer)),
+  )
+
+  it.effect("tells text moving under a clip that holds one of its edges still from text that holds still", () =>
+    Effect.gen(function* () {
+      // Moving right 5 px a frame from 40 px before the frame, inside a clip from 10 px before it:
+      // what shows of it starts at the clip on every frame, but the text moves.
+      const Clipped = Video.view({
+        name: "Clipped",
+        reads: { time: Video.Time },
+        view: (h) =>
+          h.group.clip({ x: -10, y: 0, width: 400, height: 80 }).children(
+            h.label
+              .geometry({ x: -40 + h.reads.time.frame * 5, y: 40 })
+              .style({ fontSize: 20, fill: "#FFFFFF" })
+              .children("Sliding in"),
+          ),
+      })
+      const prepared = yield* Composition.prepare(
+        Film.composition({
+          video: { width: 200, height: 80, fps: 10 },
+          assets,
+          timeline: () => Film.shot(Clipped, Effect.sleep("0.5 seconds")),
         }),
       )
       expect((yield* Check.check(prepared)).picture).toEqual([])

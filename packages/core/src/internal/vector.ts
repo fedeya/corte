@@ -52,15 +52,29 @@ const generic = /^(?:serif|sans-serif|monospace|cursive|fantasy|system-ui|ui-[a-
 // A CSS family list: names bare or quoted, in a `style` attribute (`&quot;`) or a `<style>`, up to the
 // end of its declaration.
 const cssList = String.raw`((?:&quot;[^&;]*&quot;|'[^']*'|"[^"]*"|[^;"'}<])+)`
-// In CSS: a `font-family` declaration, or the `font` shorthand, whose list follows its size and
-// line height.
+// A font size in the `font` shorthand: a length, a percentage or a keyword, never a bare number,
+// which is a weight there.
+const cssSize = String.raw`(?:[\d.]+(?:[a-z]+|%)|0|(?:xx?-|xxx-)?(?:small|large)|medium|larger|smaller)(?![\w-])`
+// In CSS: a `font-family` declaration, or the `font` shorthand: its style, variant, weight and
+// stretch, its size, its line height and its family list.
 const cssFamilies = new RegExp(
   [
     String.raw`(font-family\s*:\s*)${cssList}`,
-    String.raw`((?<![\w-])font\s*:\s*(?:[^;"'}<]*?\s)?[\d.]+[a-z%]*(?:\s*\/\s*[\d.]+[a-z%]*)?\s+)${cssList}`,
+    String.raw`(?<![\w-])font\s*:\s*((?:[^;"'}<]*?\s)?)(${cssSize})(?:\s*\/\s*([\d.]+[a-z%]*))?\s+${cssList}`,
   ].join("|"),
   "gi",
 )
+// What the words before the shorthand's size set; `normal` sets nothing a longhand would change.
+const shorthandWord = (word: string) =>
+  /^(?:italic|oblique)$/i.test(word)
+    ? `font-style:${word}`
+    : /^small-caps$/i.test(word)
+      ? `font-variant:${word}`
+      : /^(?:bold|bolder|lighter|\d+)$/i.test(word)
+        ? `font-weight:${word}`
+        : /condensed|expanded/i.test(word)
+          ? `font-stretch:${word}`
+          : undefined
 // In a tag: a `font-family` attribute, in either quotes, and a `style` attribute.
 const familyAttributes = /((?<![\w-])font-family\s*=\s*)(?:"([^"]*)"|'([^']*)')/gi
 const styleAttributes = /((?<![\w-])style\s*=\s*)(?:"([^"]*)"|'([^']*)')/gi
@@ -125,12 +139,22 @@ const withFonts = (text: string, fonts: Fonts) => {
     const listed = named.map((name) => (/^[\p{L}_][\p{L}\p{N}_ -]*$/u.test(name) ? name : `${quote}${name}${quote}`))
     return `${listed.join(", ")}${priority}`
   }
+  // The `font` shorthand, which resvg doesn't read, is written out as the longhands it stands for.
   const css = (declarations: string, quote = "'", styles = true) =>
-    declarations.replaceAll(
-      cssFamilies,
-      (_whole: string, ...groups: Array<string | undefined>) =>
-        `${groups[0] ?? groups[2] ?? ""}${rewrite(groups[1] ?? groups[3] ?? "", quote, styles)}`,
-    )
+    declarations.replaceAll(cssFamilies, (_whole: string, ...groups: Array<string | undefined>) => {
+      const [lead, list, words, size, lineHeight, families] = groups
+      if (lead !== undefined) return `${lead}${rewrite(list ?? "", quote, styles)}`
+      // Its priority, if it has one, is each longhand's.
+      const [, named = "", priority = ""] = /^([\s\S]*?)(\s*!\s*important\s*)?$/i.exec(families ?? "") ?? []
+      return [
+        ...(words ?? "").split(/\s+/).flatMap((word) => shorthandWord(word) ?? []),
+        `font-size:${size ?? ""}`,
+        ...(lineHeight === undefined ? [] : [`line-height:${lineHeight}`]),
+        `font-family:${rewrite(named, quote, styles)}`,
+      ]
+        .map((declaration) => `${declaration}${priority}`)
+        .join(";")
+    })
   const sheet = (rulesOf: string) =>
     rulesOf.replaceAll(
       rules,

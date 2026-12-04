@@ -186,10 +186,16 @@ const holds = (before: Box, now: Box) => {
 /** A finding of one frame, and whether the text it's about was found so on the frame before as well. */
 type Found = Omit<Finding, "firstFrame" | "lastFrame" | "frames" | "shot"> & { readonly sinceBefore?: boolean }
 
+/** Where text's lines are: what shows of them, inside the clips around them, and whole. */
+interface Placed {
+  readonly lines: Box
+  readonly whole: Box
+}
+
 /** Where the lines of text were on the frame before: by the place in the tree, and by what they say. */
 interface Before {
-  readonly at: Map<string, Box>
-  readonly saying: Map<string, ReadonlyArray<Box>>
+  readonly at: Map<string, Placed>
+  readonly saying: Map<string, ReadonlyArray<Placed>>
 }
 
 /** What's wrong with one frame's picture, before it's gathered over frames. */
@@ -255,15 +261,16 @@ const pictureOf = (
       })
     }
     // The edges are about its lines, not the padding of a box around them. Only text that holds
-    // still: one moving across the edge is on its way in or out.
-    const { lines } = text
+    // still: one moving across the edge is on its way in or out. Whether it moves is told from its
+    // lines whole: a clip can hold one edge of what shows still while the text moves.
+    const { lines, whole } = text
     // Where it was the frame before: at the same place in the tree, as a counter that ticks is,
     // or saying the same in the same place, wherever the tree, which moves as what's around it comes
     // and goes, puts it now.
-    if (lines === undefined) return found
+    if (lines === undefined || whole === undefined) return found
+    const still = (placed: Placed) => holds(placed.whole, whole)
     const at = before.at.get(node)
-    const previous =
-      at !== undefined && holds(at, lines) ? at : (before.saying.get(text.text) ?? []).find((box) => holds(box, lines))
+    const previous = (at !== undefined && still(at) ? at : (before.saying.get(text.text) ?? []).find(still))?.lines
     if (previous === undefined) return found
     const shown = (box: Box, within: Box) =>
       box.right > within.left && box.left < within.right && box.bottom > within.top && box.top < within.bottom
@@ -476,9 +483,10 @@ export const check = Effect.fnUntraced(function* <E>(prepared: Composition.Prepa
     }
     before = { at: new Map(), saying: new Map() }
     for (const { node, text } of laid) {
-      if (text?.lines === undefined) continue
-      before.at.set(node, text.lines)
-      before.saying.set(text.text, [...(before.saying.get(text.text) ?? []), text.lines])
+      if (text?.lines === undefined || text.whole === undefined) continue
+      const where = { lines: text.lines, whole: text.whole }
+      before.at.set(node, where)
+      before.saying.set(text.text, [...(before.saying.get(text.text) ?? []), where])
     }
     // Each name once a frame.
     const named = new Map(

@@ -61,7 +61,8 @@ describe("SVG images", () => {
       }
       // Drawn inline, its ids its own: no picture of it, and nothing it says runs.
       const { svg } = yield* look(logoFrame(120))
-      expect(svg).toContain('viewBox="-40 -20 480 240"')
+      // Its viewBox, -40 -20 480 240, fitted in its 240 by 120, then in its box at a quarter of that.
+      expect(svg).toContain('transform="matrix(0.25 0 0 0.25 10 5)"')
       expect(svg).toContain('id="svg.Logo.1"')
       expect(svg).not.toContain("data:image/svg+xml")
     }).pipe(Effect.provide(BunServices.layer)),
