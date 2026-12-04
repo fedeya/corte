@@ -2686,8 +2686,8 @@ interface Resolver<A, E> {
 
 /** A frame's layers and pixels from sources, innermost first, as a resolver draws or writes them. */
 const resolveWith = <A, E>(scene: Scene.Frame, fonts: Metrics.Fonts, resolver: Resolver<A, E>) => {
-  const resolve: (frame: Scene.Frame) => Effect.Effect<Layers, E | OutOfReachError> = Effect.fnUntraced(
-    function* (frame) {
+  const resolve: (frame: Scene.Frame) => Effect.Effect<Layers, E | OutOfReachError | TextWithoutFontError> =
+    Effect.fnUntraced(function* (frame) {
       const placements = layersIn(frame.root, fonts)
       if (placements.length === 0) return noLayers
       // A frame drawn for a layer or an input names what's out of reach in it where it is in this one.
@@ -2728,8 +2728,7 @@ const resolveWith = <A, E>(scene: Scene.Frame, fonts: Metrics.Fonts, resolver: R
         })
       }
       return drawn
-    },
-  )
+    })
   return resolve(scene)
 }
 
@@ -2738,7 +2737,8 @@ const resolveWith = <A, E>(scene: Scene.Frame, fonts: Metrics.Fonts, resolver: R
  * rasterizer passes `draw`, which draws a frame whose own layers are already drawn as straight
  * RGBA over transparency, `register`, which makes a PNG an image it can draw, under the href it
  * returns, and the composition's declared `sources`. A frame without either costs one walk of its
- * tree. A node out of reach in a layer or an input is named where it is in `scene`.
+ * tree. A node out of reach, or text without a font, in a layer or an input is named where it is in
+ * `scene`.
  *
  * @category rendering
  */
@@ -2754,7 +2754,7 @@ export const resolveLayers = <E>({
   readonly sources: ReadonlyMap<string, Pixels.Drawer>
   readonly draw: (frame: Scene.Frame, layers: Layers) => Effect.Effect<Uint8Array, E>
   readonly register: (png: Uint8Array) => Effect.Effect<string, E>
-}): Effect.Effect<Layers, E | MissingAsset | Pixels.SourceError | OutOfReachError> =>
+}): Effect.Effect<Layers, E | MissingAsset | Pixels.SourceError | OutOfReachError | TextWithoutFontError> =>
   resolveWith<Uint8Array, E | MissingAsset | Pixels.SourceError>(scene, fonts, {
     frame: draw,
     layer: Effect.fnUntraced(function* ({ layer }, plan, pixels) {
