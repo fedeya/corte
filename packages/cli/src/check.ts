@@ -183,8 +183,8 @@ const holds = (before: Box, now: Box) => {
   )
 }
 
-// What's found only of text that holds still, which it's seen to the frame after it's first drawn.
-const held = new Set<Finding["code"]>(["text_off_frame", "text_off_safe_area", "text_off_texture"])
+/** A finding of one frame, and whether the text it's about was found so on the frame before as well. */
+type Found = Omit<Finding, "firstFrame" | "lastFrame" | "frames" | "shot"> & { readonly sinceBefore?: boolean }
 
 /** Where the lines of text were on the frame before: by the place in the tree, and by what they say. */
 interface Before {
@@ -200,131 +200,126 @@ const pictureOf = (
   safe: Box | undefined,
   svg: (asset: Scene.AssetId) => { readonly missingFonts: ReadonlyArray<string>; readonly drawnIn: string } | undefined,
 ) =>
-  laid.flatMap(
-    ({
-      node,
-      text,
-      stack,
-      box,
-      texture,
-      asset,
-    }): ReadonlyArray<Omit<Finding, "firstFrame" | "lastFrame" | "frames" | "shot">> => {
-      if (box === undefined) return []
-      const drawing = asset === undefined ? undefined : svg(asset)
-      if (asset !== undefined && drawing !== undefined && drawing.missingFonts.length > 0) {
-        const named = drawing.missingFonts.map((family) => `"${family}"`).join(", ")
-        return [
-          {
-            code: "svg_font_missing",
-            severity: "warning",
-            node,
-            box,
-            missing: drawing.missingFonts,
-            asset,
-            message: `Image "${asset}" at ${node} sets text in ${named}, which none of assets.fonts is, so it's drawn in "${drawing.drawnIn}" instead: declare a font under that name in assets.fonts, its own file or one with its metrics, or export the SVG's text as paths`,
-          },
-        ]
-      }
-      if (stack?.overflows === true) {
-        return [
-          {
-            code: "stack_overflow",
-            severity: "error",
-            node,
-            box,
-            within: stack.box,
-            message: `What the stack at ${node} holds runs past its box: give it more room, less in it, or text that fits (minFontSize)`,
-          },
-        ]
-      }
-      if (text === undefined) return []
-      const quoted = JSON.stringify(text.text.length > 40 ? `${text.text.slice(0, 39)}…` : text.text)
-      const found: Array<Omit<Finding, "firstFrame" | "lastFrame" | "frames" | "shot">> = []
-      if (!text.fits) {
-        found.push({
-          code: "text_overflow",
+  laid.flatMap(({ node, text, stack, box, texture, asset }): ReadonlyArray<Found> => {
+    if (box === undefined) return []
+    const drawing = asset === undefined ? undefined : svg(asset)
+    if (asset !== undefined && drawing !== undefined && drawing.missingFonts.length > 0) {
+      const named = drawing.missingFonts.map((family) => `"${family}"`).join(", ")
+      return [
+        {
+          code: "svg_font_missing",
+          severity: "warning",
+          node,
+          box,
+          missing: drawing.missingFonts,
+          asset,
+          message: `Image "${asset}" at ${node} sets text in ${named}, which none of assets.fonts is, so it's drawn in "${drawing.drawnIn}" instead: declare a font under that name in assets.fonts, its own file or one with its metrics, or export the SVG's text as paths`,
+        },
+      ]
+    }
+    if (stack?.overflows === true) {
+      return [
+        {
+          code: "stack_overflow",
           severity: "error",
           node,
-          text: text.text,
           box,
-          message: `Text ${quoted} at ${node} doesn't fit its maxWidth and maxHeight even at ${text.fontSize.toFixed(1)} px: shorten it, give it more room, or a smaller minFontSize`,
-        })
-      }
-      if (text.missing !== undefined) {
-        const characters = text.missing.map((character) => JSON.stringify(character)).join(", ")
-        found.push({
-          code: "text_missing_glyphs",
-          severity: "warning",
-          node,
-          text: text.text,
-          missing: text.missing,
-          box,
-          message: `Text ${quoted} at ${node} has ${characters}, which its font lacks: they draw as an empty box or nothing. Use other characters, or a font that has them`,
-        })
-      }
-      // The edges are about its lines, not the padding of a box around them. Only text that holds
-      // still: one moving across the edge is on its way in or out.
-      const { lines } = text
-      // Where it was the frame before: at the same place in the tree, as a counter that ticks is,
-      // or saying the same in the same place, wherever the tree, which moves as what's around it comes
-      // and goes, puts it now.
-      const at = before.at.get(node)
-      const still =
-        lines !== undefined &&
-        ((at !== undefined && holds(at, lines)) ||
-          (before.saying.get(text.text) ?? []).some((box) => holds(box, lines)))
-      if (!still) return found
-      if (texture !== undefined) {
-        // A texture cuts what it draws at its edges, wherever a source puts it on the frame.
-        const edges = { left: 0, top: 0, right: texture.width, bottom: texture.height }
-        const off = past(lines, edges)
-        if (off === "") return found
-        // Wholly outside, it was most likely laid out for another size: the frame's.
-        const shows = lines.right > 0 && lines.left < texture.width && lines.bottom > 0 && lines.top < texture.height
-        const where = `in texture "${texture.name}" (${texture.width}×${texture.height}) of the pixels at ${texture.node}`
-        found.push({
-          code: "text_off_texture",
-          severity: "warning",
-          node,
-          text: text.text,
-          box: lines,
-          within: edges,
-          message: shows
-            ? `Text ${quoted} at ${node}, ${where}, runs past its ${off}: move it in, make it smaller, or the texture bigger`
-            : `Text ${quoted} at ${node}, ${where}, lies wholly outside it, so it doesn't show: a view laid out from Video.Size inside a texture needs Video.sized(h, { width, height }, …)`,
-        })
-        return found
-      }
-      const onFrame = past(lines, frame)
-      const onScreen =
-        lines.right > frame.left && lines.left < frame.right && lines.bottom > frame.top && lines.top < frame.bottom
-      if (onFrame !== "" && onScreen) {
-        found.push({
-          code: "text_off_frame",
-          severity: "warning",
-          node,
-          text: text.text,
-          box: lines,
-          within: frame,
-          message: `Text ${quoted} at ${node} runs past the frame's ${onFrame}: ${remedy(onFrame)}`,
-        })
-      } else if (safe !== undefined && onScreen) {
-        const offSafe = past(lines, safe)
-        if (offSafe !== "") {
-          found.push({
-            code: "text_off_safe_area",
-            severity: "warning",
-            node,
-            text: text.text,
-            box: lines,
-            within: safe,
-            message: `Text ${quoted} at ${node} runs past the safe area's ${offSafe}: ${remedy(offSafe)}`,
-          })
-        }
-      }
+          within: stack.box,
+          message: `What the stack at ${node} holds runs past its box: give it more room, less in it, or text that fits (minFontSize)`,
+        },
+      ]
+    }
+    if (text === undefined) return []
+    const quoted = JSON.stringify(text.text.length > 40 ? `${text.text.slice(0, 39)}…` : text.text)
+    const found: Array<Found> = []
+    if (!text.fits) {
+      found.push({
+        code: "text_overflow",
+        severity: "error",
+        node,
+        text: text.text,
+        box,
+        message: `Text ${quoted} at ${node} doesn't fit its maxWidth and maxHeight even at ${text.fontSize.toFixed(1)} px: shorten it, give it more room, or a smaller minFontSize`,
+      })
+    }
+    if (text.missing !== undefined) {
+      const characters = text.missing.map((character) => JSON.stringify(character)).join(", ")
+      found.push({
+        code: "text_missing_glyphs",
+        severity: "warning",
+        node,
+        text: text.text,
+        missing: text.missing,
+        box,
+        message: `Text ${quoted} at ${node} has ${characters}, which its font lacks: they draw as an empty box or nothing. Use other characters, or a font that has them`,
+      })
+    }
+    // The edges are about its lines, not the padding of a box around them. Only text that holds
+    // still: one moving across the edge is on its way in or out.
+    const { lines } = text
+    // Where it was the frame before: at the same place in the tree, as a counter that ticks is,
+    // or saying the same in the same place, wherever the tree, which moves as what's around it comes
+    // and goes, puts it now.
+    if (lines === undefined) return found
+    const at = before.at.get(node)
+    const previous =
+      at !== undefined && holds(at, lines) ? at : (before.saying.get(text.text) ?? []).find((box) => holds(box, lines))
+    if (previous === undefined) return found
+    const shown = (box: Box, within: Box) =>
+      box.right > within.left && box.left < within.right && box.bottom > within.top && box.top < within.bottom
+    if (texture !== undefined) {
+      // A texture cuts what it draws at its edges, wherever a source puts it on the frame.
+      const edges = { left: 0, top: 0, right: texture.width, bottom: texture.height }
+      const off = past(lines, edges)
+      if (off === "") return found
+      const sinceBefore = past(previous, edges) !== ""
+      // Wholly outside, it was most likely laid out for another size: the frame's.
+      const shows = lines.right > 0 && lines.left < texture.width && lines.bottom > 0 && lines.top < texture.height
+      const where = `in texture "${texture.name}" (${texture.width}×${texture.height}) of the pixels at ${texture.node}`
+      found.push({
+        code: "text_off_texture",
+        severity: "warning",
+        node,
+        text: text.text,
+        box: lines,
+        within: edges,
+        sinceBefore,
+        message: shows
+          ? `Text ${quoted} at ${node}, ${where}, runs past its ${off}: move it in, make it smaller, or the texture bigger`
+          : `Text ${quoted} at ${node}, ${where}, lies wholly outside it, so it doesn't show: a view laid out from Video.Size inside a texture needs Video.sized(h, { width, height }, …)`,
+      })
       return found
-    },
-  )
+    }
+    const onFrame = past(lines, frame)
+    const onScreen = shown(lines, frame)
+    if (onFrame !== "" && onScreen) {
+      found.push({
+        code: "text_off_frame",
+        severity: "warning",
+        node,
+        text: text.text,
+        box: lines,
+        within: frame,
+        sinceBefore: past(previous, frame) !== "" && shown(previous, frame),
+        message: `Text ${quoted} at ${node} runs past the frame's ${onFrame}: ${remedy(onFrame)}`,
+      })
+    } else if (safe !== undefined && onScreen) {
+      const offSafe = past(lines, safe)
+      if (offSafe !== "") {
+        found.push({
+          code: "text_off_safe_area",
+          severity: "warning",
+          node,
+          text: text.text,
+          box: lines,
+          within: safe,
+          sinceBefore: past(previous, safe) !== "" && shown(previous, frame),
+          message: `Text ${quoted} at ${node} runs past the safe area's ${offSafe}: ${remedy(offSafe)}`,
+        })
+      }
+    }
+    return found
+  })
 
 /** Every font, image, video and source a node draws with, inputs to sources and masks included. */
 export const references = (node: Scene.Node): ReadonlyArray<Reference> => {
@@ -440,7 +435,7 @@ export const check = Effect.fnUntraced(function* <E>(prepared: Composition.Prepa
     // for the image, wherever it's drawn.
     const laid = Svg.layout(built.value, assets.fonts)
     const shot = shotAt(frame)
-    for (const found of pictureOf(laid, before, whole, safe, svgOf)) {
+    for (const { sinceBefore = false, ...found } of pictureOf(laid, before, whole, safe, svgOf)) {
       const id =
         found.missing === undefined
           ? `${found.code}|${found.node}|${shot ?? ""}`
@@ -464,8 +459,8 @@ export const check = Effect.fnUntraced(function* <E>(prepared: Composition.Prepa
         seen = moved[1]
       }
       if (seen === undefined) {
-        // Text found holding still was there the frame before too.
-        const since = held.has(found.code) ? Math.max(0, frame - 1) : frame
+        // Text that held still from the frame before, and was found so there too, in the same shot.
+        const since = sinceBefore && frame > 0 && shotAt(frame - 1) === shot ? frame - 1 : frame
         picture.set(id, {
           ...found,
           ...(shot === undefined ? {} : { shot }),

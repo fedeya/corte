@@ -497,7 +497,11 @@ describe("corte check", () => {
         shown = "onda",
       ) {
         const file = `${directory}/${files++}.svg`
-        const [sheet, attributes] = font.startsWith("text{") ? [`<style>${font}</style>`, ""] : ["", font]
+        const [sheet, attributes] = font.startsWith("text{")
+          ? [`<style>${font}</style>`, ""]
+          : font.startsWith("<")
+            ? [font, 'font-family="Inter"']
+            : ["", font]
         yield* fs.writeFileString(
           file,
           `<svg xmlns="http://www.w3.org/2000/svg" width="200" height="60">${sheet}<text x="10" y="40" ${attributes} font-size="30">${shown}</text></svg>`,
@@ -556,6 +560,15 @@ describe("corte check", () => {
       expect(important.picture).toEqual([])
       expect(important.content).toBe(stood.content)
       expect((yield* checked("font-family='Logo Sans'", { "Logo Sans": bungee })).picture).toEqual([])
+      // A family only what draws no text asks for: a rule that matches nothing, a rectangle's, and a
+      // font's own declaration.
+      for (const unused of [
+        "<style>.unused { font-family: Arial }</style>",
+        '<rect width="10" height="10" font-family="Arial"/>',
+        "<style>@font-face { font-family: Arial; src: local(Arial) }</style>",
+      ]) {
+        expect((yield* checked(unused)).picture).toEqual([])
+      }
       // Text it shows that reads as CSS isn't its styling.
       expect((yield* checked('font-family="Inter"', {}, 1, "font-family: Arial;")).picture).toEqual([])
       // And so in CSS, in quotes.
@@ -621,6 +634,31 @@ describe("corte check", () => {
       expect(picture.map(({ code, within }) => [code, within])).toEqual([
         ["stack_overflow", { left: 10, top: 70, right: 110, bottom: 110 }],
       ])
+    }).pipe(Effect.provide(BunServices.layer)),
+  )
+
+  it.effect("doesn't report text that doesn't fit inside a group scaled to nothing", () =>
+    Effect.gen(function* () {
+      const Collapsed = Video.view({
+        name: "Collapsed",
+        view: (h) =>
+          h.group
+            .transform({ scale: 0 })
+            .children(
+              h.label
+                .geometry({ x: 10, y: 20 })
+                .style({ fontSize: 20, fill: "#FFFFFF", maxWidth: 1, maxHeight: 1, minFontSize: 20 })
+                .children("Hello"),
+            ),
+      })
+      const prepared = yield* Composition.prepare(
+        Film.composition({
+          video: { width: 200, height: 100, fps: 10 },
+          assets,
+          timeline: () => Film.shot(Collapsed, Effect.sleep("0.1 seconds")),
+        }),
+      )
+      expect((yield* Check.check(prepared)).picture).toEqual([])
     }).pipe(Effect.provide(BunServices.layer)),
   )
 
@@ -718,12 +756,13 @@ describe("corte check", () => {
         }),
       )
       const { picture } = yield* Check.check(prepared)
-      // One for each label, whatever it says, from the first frame: it holds still from there on.
+      // One for each label, whatever it says, from the first frame it runs past the edge on: the
+      // counter that grows fits on the first, "9", and runs past from the second, "99".
       expect(picture.map(({ code, node, text, firstFrame, frames }) => [code, node, text, firstFrame, frames])).toEqual(
         [
           ["text_off_frame", "r.0", "101", 0, 5],
           ["text_off_frame", "r.1", "00:01", 0, 5],
-          ["text_off_frame", "r.2", "99", 0, 5],
+          ["text_off_frame", "r.2", "99", 1, 4],
         ],
       )
     }).pipe(Effect.provide(BunServices.layer)),
