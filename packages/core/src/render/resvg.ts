@@ -47,8 +47,8 @@ const make = (assets: Loaded) => {
     for (const { asset, time } of Svg.videoFrames(scene, layers)) {
       const clip = assets.videos.get(asset)
       if (clip === undefined || frames.has(`${asset}@${time}`)) continue
-      const { bytes } = yield* clip.frameAt(time)
-      frames.set(`${asset}@${time}`, `data:image/jpeg;base64,${Base64.encode(bytes)}`)
+      const { bytes, type } = yield* clip.frameAt(time)
+      frames.set(`${asset}@${time}`, `data:${type};base64,${Base64.encode(bytes)}`)
     }
     return yield* Svg.render({
       scene,

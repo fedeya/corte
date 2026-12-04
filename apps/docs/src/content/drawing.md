@@ -196,7 +196,7 @@ A video clip is drawn a frame at a time: `time` is seconds into the clip, so `fr
 h.video.source(Footage).time(frame / 30).geometry({ x: 0, y: 0, width: 1920, height: 1080 }).style({ fit: "cover" })
 ```
 
-corte decodes each clip with FFmpeg the first time a frame of it is drawn. Its sound is a sound file like any other, for a film's timeline to play: `Assets.sound("Crowd", crowdUrl)`.
+corte decodes a clip with FFmpeg a window of two seconds at a time, around the frame drawn, and keeps a few windows: a frame near the end of an hour-long recording decodes only the seconds around it, and the same frame comes out whatever was drawn before it. Frames are at the composition's frame rate, each the one the clip shows then, a variable frame rate included. Anything FFmpeg reads plays. A clip with an alpha channel keeps it, as PNG frames: ProRes 4444, PNG or QuickTime Animation in a `.mov`, and VP9 with alpha in a `.webm` (read with libvpx, which FFmpeg needs to have). Other clips' frames are high-quality JPEGs. Its sound is a sound file like any other, for a film's timeline to play: `Assets.sound("Crowd", crowdUrl)`.
 
 ## The scene IR
 
