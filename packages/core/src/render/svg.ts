@@ -1704,7 +1704,8 @@ export interface Laid {
   /**
    * For text: what it says, the size it's drawn at once fitted, whether it fits its `maxWidth` and
    * `maxHeight`, the box its lines cover without its own box's padding, cut by the same clips, and
-   * the characters its fonts lack, when it has any.
+   * the characters its fonts lack, when it has any. Text along a curve has no lines to fit: only what
+   * it says, its size and the characters its font lacks.
    */
   readonly text?: {
     readonly text: string
@@ -1749,7 +1750,21 @@ export const layout = (scene: Scene.Frame, fonts: Metrics.Fonts): ReadonlyArray<
     const ink = boundsOf(node, fonts)
     const drawn = ink === undefined ? undefined : through(ink, outside)
     const box = drawn === undefined || seen === undefined ? drawn : meet(drawn, seen)
-    if (node.kind === "text" && !Scene.isTextPath(node)) {
+    // Along a curve, its characters are checked as any text's; it has no lines to fit or keep in.
+    if (node.kind === "text" && Scene.isTextPath(node)) {
+      const metrics = fonts.families[node.paint.family ?? fonts.defaultFamily]
+      const missing = metrics === undefined ? [] : Metrics.missing(metrics, node.text)
+      const text = {
+        text: node.text,
+        fontSize: node.paint.fontSize,
+        fits: true,
+        lines: undefined,
+        ...(missing.length === 0 ? {} : { missing }),
+      }
+      add({ node: path, kind: node.kind, box, text })
+      return
+    }
+    if (node.kind === "text") {
       const fitted = fitText(node, fonts)
       const { bounds } = layoutText(fitted, fonts)
       const own = through(

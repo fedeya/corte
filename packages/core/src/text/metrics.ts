@@ -85,16 +85,20 @@ const within = (ranges: ReadonlyArray<readonly [number, number]>, code: number) 
   return false
 }
 
+// Variation selectors choose how the character before them is drawn, as text or as an emoji: a font
+// draws that character without a glyph of their own.
+const selectors = /^[\u{FE00}-\u{FE0F}\u{E0100}-\u{E01EF}]$/u
+
 /**
  * The characters of `text` its font lacks, each once, which draw as an empty box or nothing, since
  * corte never falls back to another font. Spaces, line breaks and invisible format characters,
- * such as a soft hyphen or an emoji's joiner, don't count. Metrics made without the font's
+ * such as a soft hyphen or an emoji's joiner, and variation selectors don't count. Metrics made without the font's
  * character map can only tell for the characters corte measures.
  */
 export const missing = (metrics: Metrics, text: string): ReadonlyArray<string> => [
   ...new Set(
     Array.from(text).filter((character) => {
-      if (/^[\p{Z}\p{Cc}\p{Cf}]$/u.test(character)) return false
+      if (/^[\p{Z}\p{Cc}\p{Cf}]$/u.test(character) || selectors.test(character)) return false
       const { covers } = metrics
       if (covers !== undefined) return !within(covers, character.codePointAt(0) ?? 0)
       return measured.has(character) && metrics.advances[character] === undefined

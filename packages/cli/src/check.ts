@@ -452,7 +452,8 @@ export const check = Effect.fnUntraced(function* <E>(prepared: Composition.Prepa
           lastFrame: frame,
           frames: frame - since + 1,
         })
-      } else {
+      } else if (seen.lastFrame !== frame) {
+        // Found twice in a frame, as two labels missing the same characters are, it's one frame.
         seen.lastFrame = frame
         seen.frames++
       }

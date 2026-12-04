@@ -82,5 +82,7 @@ it.effect("tells a font's missing characters from its character map, past those 
     // Cyrillic, which corte doesn't measure, is in Inter; Japanese and emoji aren't. Spaces and an
     // emoji's joiner draw nothing either way.
     expect(Metrics.missing(metrics, "Жук 映画 🎬‍✓")).toEqual(["映", "画", "🎬"])
+    // A variation selector picks how the character before it is drawn: it needs no glyph of its own.
+    expect(Metrics.missing(metrics, "✓\uFE0F ✓\uFE0E")).toEqual([])
   }).pipe(Effect.provide(BunServices.layer)),
 )

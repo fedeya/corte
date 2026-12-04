@@ -217,7 +217,7 @@ describe("corte check", () => {
   it.effect("names characters a text's font has no glyph for, once for the text wherever it moves in the tree", () =>
     Effect.gen(function* () {
       const bungee = new URL("../examples/turbina/assets/fonts/Bungee-Regular.ttf", import.meta.url)
-      const Tick = (fixed: boolean) =>
+      const Tick = (fixed: boolean, curved = false) =>
         Video.view({
           name: "Tick",
           reads: { time: Video.Time },
@@ -226,17 +226,17 @@ describe("corte check", () => {
               // Something before it from frame 5 moves it from r.0 to r.1 in the tree.
               h.reads.time.frame >= 5 ? h.rect.geometry({ x: 0, y: 0, width: 4, height: 4 }) : null,
               h.label
-                .geometry({ x: 20, y: 60 })
+                .geometry(curved ? { x: 20, y: 60, path: { d: "M 0 0 Q 100 -40 200 0" } } : { x: 20, y: 60 })
                 .style({ fontSize: 20, fill: "#FFFFFF", family: "Bungee" })
                 .children(fixed ? "Done!" : "Done ✓"),
             ),
         })
-      const checked = (fixed: boolean) =>
+      const checked = (fixed: boolean, curved = false) =>
         Composition.prepare(
           Film.composition({
             video: { width: 320, height: 180, fps: 10 },
             assets: { fonts: { ...assets.fonts, Bungee: bungee }, defaultFont: "Inter" },
-            timeline: () => Film.shot(Tick(fixed), Effect.sleep("1 second")),
+            timeline: () => Film.shot(Tick(fixed, curved), Effect.sleep("1 second")),
           }),
         ).pipe(Effect.flatMap((prepared) => Check.check(prepared)))
       const { picture } = yield* checked(false)
@@ -245,6 +245,9 @@ describe("corte check", () => {
       ])
       expect(picture[0]?.message).toMatch(/^Text "Done ✓" at r\.\d has "✓", which its font lacks/)
       expect((yield* checked(true)).picture).toEqual([])
+      // Along a curve, the same.
+      expect((yield* checked(false, true)).picture.map(({ code }) => code)).toEqual(["text_missing_glyphs"])
+      expect((yield* checked(true, true)).picture).toEqual([])
     }).pipe(Effect.provide(BunServices.layer)),
   )
 
@@ -428,7 +431,7 @@ describe("corte check", () => {
         'Image "Logo" at r.0 sets text in "Arial", which none of assets.fonts is, so it\'s drawn in "Inter" instead: declare a font under that name in assets.fonts, its own file or one with its metrics, or export the SVG\'s text as paths',
       )
       // Drawn twice, it's one finding: the fault is the image's.
-      expect((yield* checked('font-family="Arial"', {}, 2)).picture).toHaveLength(1)
+      expect((yield* checked('font-family="Arial"', {}, 2)).picture.map(({ frames }) => frames)).toEqual([10])
       // A face it has, by the name its file gives it, or only a generic family: nothing to say.
       expect((yield* checked('font-family="Inter"')).picture).toEqual([])
       expect((yield* checked('font-family="sans-serif"')).picture).toEqual([])
