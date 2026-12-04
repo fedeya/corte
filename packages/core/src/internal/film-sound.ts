@@ -237,15 +237,28 @@ export const linesHeard = (
 // Quieter than this at its loudest, before its gain, a recording says nothing there: -60 dBFS.
 const silent = 0.001
 
+/** The loudest sample of any channel from `start` to `end`. */
+const loudestIn = (channels: ReadonlyArray<Float32Array>, start: number, end: number) => {
+  let loudest = 0
+  for (const channel of channels) {
+    for (let index = Math.max(0, start); index < Math.min(channel.length, end); index++) {
+      loudest = Math.max(loudest, Math.abs(channel[index] ?? 0))
+    }
+  }
+  return loudest
+}
+
 /**
  * Each recording the mix plays as dialogue, a clip of footage or a sound with the dialogue role,
  * where it's heard: from the frame it starts on, for the frames it plays, in the order they start.
  * One that's silent where it plays, a pause or a tail, is left out: that's told from its own
- * samples, whatever its gain and whatever else the dialogue plays over it.
+ * samples, whatever its gain and whatever else the dialogue plays over it, within `frames` of the
+ * film when it's given, the frames listened to.
  */
 export const recordingsHeard = (
   { timing, sounds }: Pick<Film.Layout, "timing" | "sounds">,
   fps: number,
+  frames?: { readonly start: number; readonly end: number },
 ): ReadonlyArray<{
   readonly name: string
   readonly startFrame: number
@@ -259,8 +272,18 @@ export const recordingsHeard = (
       const sound = sounds.get(placed.sound)
       if (sound === undefined || placed.role !== "dialogue" || placed.gain === 0) return []
       const heard = samplesOf(placed, passOf(sound), () => 1, timing.end, fps)
-      if (heard === undefined || heard.loudest < silent) return []
-      const { startFrame, lead, first, last, rate } = heard
+      if (heard === undefined) return []
+      const { out, startFrame, lead, first, last, rate } = heard
+      // The film's sample `index` is at `lead + index - first` in its clip.
+      const loudest =
+        frames === undefined
+          ? heard.loudest
+          : loudestIn(
+              out,
+              lead - first + Math.max(first, Math.ceil((frames.start / fps) * rate)),
+              lead - first + Math.min(last, Math.ceil((frames.end / fps) * rate)),
+            )
+      if (loudest < silent) return []
       return [
         {
           name: placed.sound,

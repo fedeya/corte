@@ -240,6 +240,23 @@ it.effect("measures a recording played as dialogue, and doesn't hold a stopped o
   }).pipe(Effect.provide([BunServices.layer, garbled])),
 )
 
+it.effect("tells a recording silent where it's listened to by its samples there", () =>
+  Effect.gen(function* () {
+    // A second said, then a second of nothing.
+    const said = new Float32Array(48_000 * 2)
+    said.set(tone(300, 0.3, 1))
+    const prepared = yield* prepare(
+      movie(Sound.play(Sound.fromSamples("demo", { sampleRate: 48_000, channels: [said], role: "dialogue" }))),
+      undefined,
+    )
+    const names = (heard: Movie.Listening) => heard.lines.map((line) => (line._tag === "Recording" ? line.name : ""))
+    expect(names(yield* Movie.listen({ prepared }))).toEqual(["demo"])
+    expect(names(yield* Movie.listen({ prepared, span: { startFrame: 5, durationInFrames: 10 } }))).toEqual(["demo"])
+    // Its silent second alone: nothing said there.
+    expect(names(yield* Movie.listen({ prepared, span: { startFrame: 10, durationInFrames: 10 } }))).toEqual([])
+  }).pipe(Effect.provide(BunServices.layer)),
+)
+
 it.effect("holds lines said back to back, or over a recording, to their text, and hears a recording mixed low", () =>
   Effect.gen(function* () {
     const film = movie(
