@@ -39,10 +39,11 @@ export const withHrefs = (content: string, href: (index: number) => string): str
 
 /**
  * Whether an SVG has text to set: a `<text>` of any prefix with something in it, outside comments.
- * A CDATA section is text, never elements: what it holds counts as the characters it is.
+ * A CDATA section is text, never elements: what it holds counts as the characters it is. A `>` in a
+ * quoted attribute doesn't end the tag.
  */
 export const textIn = (text: string): boolean =>
-  /<(?:[\w.-]+:)?text\b[^>]*(?<!\/)>(?!\s*<\/(?:[\w.-]+:)?text\s*>)/.test(
+  /<(?:[\w.-]+:)?text\b(?:[^>"']|"[^"]*"|'[^']*')*(?<!\/)>(?!\s*<\/(?:[\w.-]+:)?text\s*>)/.test(
     // Read from the start, as a parser does: a comment in a CDATA section is characters, and a CDATA
     // section in a comment is commentary.
     text.replaceAll(/<!--[\s\S]*?-->|<!\[CDATA\[([\s\S]*?)\]\]>/g, (_, characters: string | undefined) =>
