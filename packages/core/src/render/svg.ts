@@ -1180,8 +1180,8 @@ const throughMask = (group: Scene.GroupNode, content: Bounds | undefined, fonts:
 
 /**
  * The box of what a node may paint in its parent's coordinates, as a render culls it: what `shownOf`
- * measures, grown by its strokes and by what its glyphs and badges reach past their metrics, and
- * nothing for a shape with neither fill nor stroke.
+ * measures, grown by its strokes, by what its glyphs and badges reach past their metrics, and by a
+ * group's blur and shadow, and nothing for a shape with neither fill nor stroke.
  */
 const paintedOf = (node: Scene.Node, fonts: Metrics.Fonts): Bounds | undefined => {
   if (fadedOut(node)) return undefined
@@ -1189,7 +1189,16 @@ const paintedOf = (node: Scene.Node, fonts: Metrics.Fonts): Bounds | undefined =
     case "group": {
       if (invert(affineOf(node)) === undefined) return undefined
       const content = throughMask(node, contentOf(node, fonts, paintedOf), fonts)
-      return content === undefined ? undefined : through(content, affineOf(node))
+      if (content === undefined) return undefined
+      // Its blur spreads it by three deviations, and its shadow casts it by its offset and spreads
+      // that by three of its own, as `drawGroup` measures them, here in its own coordinates.
+      const { blur = 0, shadow } = node
+      const blurred = grow(content, 3 * Math.max(0, blur))
+      const filtered =
+        shadow === undefined
+          ? blurred
+          : hull(blurred, grow(shift(blurred, shadow.x, shadow.y), 3 * Math.max(0, shadow.blur)))
+      return through(filtered, affineOf(node))
     }
     case "rect":
     case "ellipse":

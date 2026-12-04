@@ -451,6 +451,27 @@ it.effect("lays out nothing under a mask that lets nothing through, and what its
     const shown = (yield* drawn(stroked)).boxOf("#FFFFFF")
     expect(shown?.left).toBe(90)
     expect(shown?.right).toBe(100)
+    // So does a shape past the clip whose group casts a shadow into it.
+    const shadowed = Scene.frame(
+      { width: 320, height: 180 },
+      {
+        kind: "group",
+        clip: { x: 0, y: 0, width: 100, height: 180 },
+        mask: [
+          {
+            kind: "group",
+            shadow: { x: -30, y: 0, blur: 0, color: "#FFFFFF" },
+            children: [Scene.rect({ x: 110, y: 0, width: 10, height: 100, fill: "#FFFFFF" })],
+          },
+        ],
+        children: [scene.root],
+      },
+    )
+    expect(Svg.layout(shadowed, loaded.fonts).some(({ stack }) => stack?.overflows === true)).toBe(true)
+    const cast = (yield* drawn(shadowed)).boxOf("#FFFFFF")
+    expect(cast?.left).toBe(80)
+    expect(cast?.right ?? 0).toBeGreaterThanOrEqual(90)
+    expect(cast?.right ?? Infinity).toBeLessThanOrEqual(91)
   }).pipe(Effect.provide(BunServices.layer)),
 )
 it.effect("keeps a stack's size when its padding is wider than it", () =>
