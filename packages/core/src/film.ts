@@ -315,11 +315,13 @@ const encode = (
 // ---------------------------------------------------------------------------
 
 /**
- * The timeline waited on something outside film time, such as a file, a request or a promise, and
- * nothing in it was left to move time. `shot` is the key of the innermost shot it waited in, if any.
- * Film time doesn't wait on the real world, and a layout may run the timeline more than once, so what
- * the timeline reads from outside is prepared before it: in a Layer given with
- * `Composition.provide`, built once, whose service the timeline reads.
+ * The timeline waited on something film time can't move, and nothing in it was left to move time:
+ * something outside the film, such as a file, a request or a promise, or something in it that never
+ * happens, such as a `Deferred` nothing completes or `Effect.never`. `shot` is the key of the shot
+ * still running it waited in, if any; a shot's own errors call it `key`. Film time doesn't wait on
+ * the real world, and a layout may run the timeline more than once, so what the timeline reads from
+ * outside is prepared before it: in a Layer given with `Composition.provide`, built once, whose
+ * service the timeline reads.
  *
  * @category errors
  */
@@ -330,7 +332,7 @@ export class WaitsOutsideError extends Schema.TaggedError<WaitsOutsideError>("co
   override get message(): string {
     const where = this.shot === undefined ? "" : `In the shot "${this.shot}", `
     const when = `${where}at ${Moment.toSeconds(this.at)} s`
-    return `${when.charAt(0).toUpperCase()}${when.slice(1)} the timeline waits on something film time can't move, such as a file, a request or a promise. Prepare it before the film: build it in a Layer given with Composition.provide, which runs once, before film time starts, and read its service in the timeline`
+    return `${when.charAt(0).toUpperCase()}${when.slice(1)} the timeline waits on something film time can't move: something outside the film, such as a file, a request or a promise, or something in it that never happens, such as a Deferred nothing completes or Effect.never. Prepare what it reads from outside before the film: build it in a Layer given with Composition.provide, which runs once, before film time starts, and read its service in the timeline`
   }
 }
 
@@ -800,11 +802,16 @@ function surface<A>(exit: Exit.Exit<A, unknown>): Effect.Effect<A, unknown> {
 }
 
 // The innermost shot a timeline that stopped waiting was in: the latest started at or before then
-// whose program hadn't returned.
+// and still running, which the layout then stops; not one that returned or failed, nor one cut short
+// before.
 const waitedIn = (recorder: Recorder, at: Moment.Moment): string | undefined =>
   recorder.shots
     .filter(
-      (shot) => shot.outcome !== "returned" && shot.outcome !== "failed" && Moment.isLessThanOrEqualTo(shot.start, at),
+      (shot) =>
+        shot.outcome !== "returned" &&
+        shot.outcome !== "failed" &&
+        Moment.isLessThanOrEqualTo(shot.start, at) &&
+        (shot.end === undefined || !Moment.isLessThan(shot.end, at)),
     )
     .at(-1)?.key
 
