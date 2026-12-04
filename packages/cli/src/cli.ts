@@ -261,6 +261,25 @@ const filmAudio = (timing: Film.Timing, video: Composition.Spec): ReadonlyArray<
   return heard.filter(({ startFrame, endFrame }) => startFrame < endFrame)
 }
 
+// The length a shot was given, in seconds, and how far past it a shot of at least that length ran.
+interface GivenLength {
+  readonly holds: "exactly" | "atLeast"
+  readonly seconds: number
+  readonly overSeconds?: number
+}
+
+const lengthOf = (length: Film.ShotLength, start: Moment.Moment, end: Moment.Moment): GivenLength => {
+  const seconds = Number(Duration.toSeconds(length.length).toFixed(6))
+  if (length._tag === "Exactly") return { holds: "exactly", seconds }
+  const over = Number((Duration.toSeconds(Moment.distance(start, end)) - seconds).toFixed(6))
+  return over > 0 ? { holds: "atLeast", seconds, overSeconds: over } : { holds: "atLeast", seconds }
+}
+
+const describeLength = ({ holds, seconds, overSeconds }: GivenLength) =>
+  holds === "exactly"
+    ? `exactly ${seconds.toFixed(3)} s`
+    : `at least ${seconds.toFixed(3)} s` + (overSeconds === undefined ? "" : `, ran ${overSeconds.toFixed(3)} s over`)
+
 const timeline = Command.make(
   "timeline",
   { ...sourceArgs },
@@ -269,12 +288,17 @@ const timeline = Command.make(
       const prepared = yield* prepare(composition, input)
       const { video } = prepared
       const timing = prepared.layout?.timing
-      // A film's shots with their seconds; a composition's scenes as it named them.
+      // A film's shots with their seconds, and the length each was given; a composition's scenes as it named them.
       const scenes = prepared.scenes.map((scene) => {
         const shot = timing?.shots.find(({ key }) => key === scene.name)
         return shot === undefined
           ? scene
-          : { ...scene, startSeconds: secondsOf(shot.start), endSeconds: secondsOf(shot.end) }
+          : {
+              ...scene,
+              startSeconds: secondsOf(shot.start),
+              endSeconds: secondsOf(shot.end),
+              ...(shot.length === undefined ? {} : { length: lengthOf(shot.length, shot.start, shot.end) }),
+            }
       })
       // Every sound and line where it plays, lines at the length they were said: the frames to cut on.
       const sounds = timing === undefined ? [] : filmAudio(timing, video)
@@ -287,6 +311,7 @@ const timeline = Command.make(
           (scene) =>
             `${scene.name} · [${scene.startFrame}, ${scene.startFrame + scene.durationInFrames}) · ${scene.durationInFrames} frames` +
             ("startSeconds" in scene ? ` · ${interval(scene.startSeconds, scene.endSeconds)}` : "") +
+            ("length" in scene && scene.length !== undefined ? ` · ${describeLength(scene.length)}` : "") +
             (scene.transition === undefined
               ? ""
               : ` · ${scene.transition.kind} over [${scene.transition.startFrame}, ${scene.transition.startFrame + scene.transition.durationInFrames})`),

@@ -575,7 +575,14 @@ describe("the CLI answers in JSON", () => {
           ok: true,
           video: { width: 40, height: 20, fps: 10, durationInFrames: 14 },
           scenes: [
-            { name: "Red", startFrame: 0, durationInFrames: 10, startSeconds: 0, endSeconds: 1.05 },
+            {
+              name: "Red",
+              startFrame: 0,
+              durationInFrames: 10,
+              startSeconds: 0,
+              endSeconds: 1.05,
+              length: { holds: "atLeast", seconds: 1, overSeconds: 0.05 },
+            },
             {
               name: "Blue",
               startFrame: 10,
@@ -583,6 +590,7 @@ describe("the CLI answers in JSON", () => {
               transition: { kind: "fade", startFrame: 8, durationInFrames: 4 },
               startSeconds: 1.05,
               endSeconds: 1.35,
+              length: { holds: "exactly", seconds: 0.3 },
             },
           ],
           sounds: [

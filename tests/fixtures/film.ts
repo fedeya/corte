@@ -3,7 +3,8 @@ import { Composition, Film, Sound, Speech, Video } from "corte"
 import { assets } from "../../examples/hello-video/settings.ts"
 import { stereoPcm16 } from "./wav.ts"
 
-// A film for the CLI's tests: a cut between two frames, a fade centred on it, and a sound on it.
+// A film for the CLI's tests: a cut between two frames, a fade centred on it, a sound on it, and
+// the length each shot was given.
 
 const Red = Video.view({ name: "Red", view: (h) => h.rect.geometry({ x: 0, y: 0, width: 40, height: 20 }) })
 const Blue = Video.view({ name: "Blue", view: (h) => h.rect.geometry({ x: 0, y: 0, width: 40, height: 20 }) })
@@ -18,7 +19,8 @@ const film = Film.composition({
   assets,
   timeline: () =>
     Effect.gen(function* () {
-      yield* Film.shot(Red, Effect.sleep("1.05 seconds"))
+      // At least a second, and a little longer while its program runs.
+      yield* Film.shot(Red, Effect.sleep("1.05 seconds"), { length: { atLeast: "1 second" } })
       yield* Film.shot(
         Blue,
         Effect.gen(function* () {
@@ -33,7 +35,7 @@ const film = Film.composition({
           yield* Sound.play(tick, { offset: "2 seconds" })
           yield* Effect.sleep("0.3 seconds")
         }),
-        { enter: { kind: "fade", over: "0.4 seconds" } },
+        { enter: { kind: "fade", over: "0.4 seconds" }, length: "0.3 seconds" },
       )
     }),
 })

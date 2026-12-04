@@ -67,9 +67,10 @@ export const shots = [
 ] as const
 ```
 
-`Film.ts` plays it: each shot's program sets its `bpm` with `Tempo.set`, runs its script, and holds
-until its bars are up, `Film.until(Moment.add(start, yield* Tempo.bars(bars)))` (the template's
-`forBars`). The score reads the same table, in seconds. Shots read the beat from the cut:
+`Film.ts` plays it: before each shot it sets the shot's `bpm` with `Tempo.set`, and gives the shot
+a length of exactly its bars, `Film.shot(View, script, { length: yield* Tempo.bars(bars) })` (the
+template's `forBars`). A length in bars is the tempo's when it's computed, so set the tempo first.
+The score reads the same table, in seconds. Shots read the beat from the cut:
 `pulse(h.reads.cut, now)` peaks on every beat, and `Cut.beat(h.reads.cut, now.at)` says which beat
 of which bar a moment is on.
 
@@ -79,9 +80,11 @@ of which bar a moment is on.
 - Frames a beat: `fps * 60 / bpm`. At 30 fps: 100 BPM is 18, 120 is 15, 90 is 20. A tempo that
   doesn't divide evenly (128 BPM is 14.06 frames) keeps its moments exact, in flicks, and each cut
   is on the frame its moment falls in, where what starts with the shot is heard too.
-- **A script longer than its shot's bars pushes every cut after it off the grid.** `corte timeline`
-  shows where each shot starts: compare it with the bar lines, and give the shot another bar or
-  the script fewer words.
+- **A script longer than its shot's bars fails the layout** with `ShotOverrunError`, which says by
+  how much and which lines run past: give the shot another bar or the script fewer words. A shot of
+  exactly its bars never moves the cuts after it; one of `length: { atLeast }` does, and
+  `corte timeline` says by how much it ran over. Without `length`, a shot lasts as long as its
+  script, and every cut after it moves with it.
 - A transition, `enter: { kind, over }` beside its shot in `Film.ts`, is centred on its cut, so the
   film keeps its length and the next shot still starts on its bar line.
 - Inside a shot, put hits on beats. Accents, text landing and camera moves that fall on the grid
@@ -102,8 +105,8 @@ that says its lines lasts as long as they do. Then:
 2. Run `bunx corte timeline Film.ts`. It says each line at its real length and shows where each
    shot starts and ends.
 3. Give each shot room to breathe after its lines: half a second before a new idea, a full second
-   after a punchline or a reveal. With music, hold to the next bar line instead,
-   `Tempo.next("bar")`, or give the shot whole bars. For "the first downbeat at least half a bar
+   after a punchline or a reveal. Leave its `length` out, so it lasts as long as its script. With
+   music, end the script on the next bar line instead, `Tempo.next("bar")`. For "the first downbeat at least half a bar
    after the line", sleep half a bar, `Effect.sleep(yield* Tempo.bars(0.5))`, then
    `Tempo.next("bar", { orNow: true })`, which takes a downbeat it's already on.
 4. Inside shots, animate from the marks, `Video.since(now, change.start)` and
