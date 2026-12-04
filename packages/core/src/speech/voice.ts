@@ -131,7 +131,7 @@ export declare namespace Voice {
  *   }),
  * )
  *
- * // Who plays each voice, provided to the film with `Composition.provide`.
+ * // Who plays each voice, spread into the film's `Composition.provide([Tempo.layer({ bpm }), ...cast])`.
  * export const cast = [
  *   Narrator.toLayer(Speech.model("kokoro", { voice: "bm_george", speed: 0.92 })),
  *   Fox.toLayer(Speech.model("supertonic-3", { voice: "M2", language: "es" })),

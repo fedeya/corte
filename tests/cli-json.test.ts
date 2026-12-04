@@ -562,6 +562,39 @@ describe("the CLI answers in JSON", () => {
   )
 
   it.effect(
+    "timeline: a film's shots and sounds to the frame and to the second, and where a transition blends",
+    () =>
+      Effect.gen(function* () {
+        const root = fileURLToPath(new URL("..", import.meta.url))
+        const { answer, code } = yield* corte(root, ["timeline", "tests/fixtures/film.ts", "--json"])
+        expect(code).toBe(0)
+        // Blue starts at 1.05 s, so it's on screen from frame 10, and its fade is centred on 1 s. Of its
+        // four ticks and its line, only the first tick is heard: the one stopped as it starts, the one
+        // past the end, and the muted tick and line aren't.
+        expect(answer).toEqual({
+          ok: true,
+          video: { width: 40, height: 20, fps: 10, durationInFrames: 14 },
+          scenes: [
+            { name: "Red", startFrame: 0, durationInFrames: 10, startSeconds: 0, endSeconds: 1.05 },
+            {
+              name: "Blue",
+              startFrame: 10,
+              durationInFrames: 4,
+              transition: { kind: "fade", startFrame: 8, durationInFrames: 4 },
+              startSeconds: 1.05,
+              endSeconds: 1.35,
+            },
+          ],
+          audio: [
+            { startFrame: 10, endFrame: 11, startSeconds: 1.05, endSeconds: 1.1, role: "effects", source: "tick" },
+          ],
+          warnings: [{ frame: 14, message: expect.stringContaining("isn't heard") }],
+        })
+      }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
+    60_000,
+  )
+
+  it.effect(
     "doctor: what this machine has, and how to get what's missing",
     () =>
       Effect.gen(function* () {

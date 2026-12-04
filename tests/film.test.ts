@@ -96,7 +96,7 @@ describe("Film.layout", () => {
       expect(timing.shots[0]).toMatchObject({ _tag: "Shares", view: "Stage", shares: "FallProvider" })
       expect(timing.shots[0]?._tag === "Shares" && timing.shots[0].value).toEqual({ land: at(0.5).flicks })
       // Its view is found as any other, with no props.
-      expect(Option.map(Cut.find(Cut.fromTiming(timing), Stage), ({ key, props }) => [key, props])).toEqual(
+      expect(Option.map(Cut.find(Cut.fromTiming(timing, 30), Stage), ({ key, props }) => [key, props])).toEqual(
         Option.some(["Stage", {}]),
       )
       const misuses = [
@@ -222,6 +222,56 @@ describe("Film.layout", () => {
         ["c", beat(8), beat(12)],
       ])
       expect(timing.sounds.map((sound) => sound.start.flicks)).toEqual([beat(9), beat(10), beat(11)])
+    }),
+  )
+
+  it.effect("waits for the line it's on with orNow: at once on one, and otherwise for the next", () =>
+    Effect.gen(function* () {
+      const { timing } = yield* Film.layout(
+        Effect.gen(function* () {
+          // On the film's first downbeat: no wait, then a bar.
+          yield* Film.shot(
+            Black,
+            Effect.andThen(Tempo.next("bar", { orNow: true }), Effect.sleep(yield* Tempo.bars(1))),
+            { key: "a" },
+          )
+          // On a downbeat again, after a bar: no wait, so it lasts a beat.
+          yield* Film.shot(
+            Black,
+            Effect.andThen(Tempo.next("bar", { orNow: true }), Effect.sleep(yield* Tempo.beats(1))),
+            { key: "b" },
+          )
+          // A beat past it: until the next downbeat, as without.
+          yield* Film.shot(Black, Tempo.next("bar", { orNow: true }), { key: "c" })
+        }).pipe(Effect.provide(Tempo.layer({ bpm: 97 }))),
+      )
+      const beat = (index: number) => Math.round((index * 60 * Moment.flicksPerSecond) / 97)
+      expect(timing.shots.map((shot) => [shot.key, shot.start.flicks, shot.end.flicks])).toEqual([
+        ["a", 0, beat(4)],
+        ["b", beat(4), beat(5)],
+        ["c", beat(5), beat(8)],
+      ])
+    }),
+  )
+
+  it.effect("takes a moment that slept whole bars from a line as on a line, at any tempo", () =>
+    Effect.gen(function* () {
+      // At 137 bpm a bar is 1.75... s: sleeping it lands a flick from where the line rounds to.
+      const after = (wait: Effect.Effect<void, never, Tempo.Tempo | Film.Timeline>) =>
+        Effect.map(
+          Film.layout(
+            Film.shot(
+              Black,
+              Effect.gen(function* () {
+                yield* Effect.sleep(yield* Tempo.bars(1))
+                yield* wait
+              }),
+            ),
+          ).pipe(Effect.provide(Tempo.layer({ bpm: 137 }))),
+          ({ timing }) => Math.round((Moment.toSeconds(timing.end) * 137) / 240),
+        )
+      expect(yield* after(Tempo.next("bar", { orNow: true }))).toBe(1)
+      expect(yield* after(Tempo.next("bar"))).toBe(2)
     }),
   )
 
@@ -487,7 +537,7 @@ describe("Film.layout", () => {
       const { timing } = yield* Film.layout(
         Effect.andThen(Film.shot(Title, Effect.as(Effect.sleep("1 second"), { text: "Hola" })), fall),
       )
-      const cut = Cut.fromTiming(timing)
+      const cut = Cut.fromTiming(timing, 30)
       const found = Option.getOrThrow(Cut.find(cut, Ball))
       expect(seconds(found.props.land)).toBe(2.6)
       expect(Option.map(Cut.find(cut, Title), (title) => title.props)).toEqual(Option.some({ text: "Hola" }))

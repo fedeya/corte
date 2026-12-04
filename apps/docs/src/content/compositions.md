@@ -49,7 +49,7 @@ Leave the return type out: annotated `Video.Content`, a view function hands back
 
 Everything `VideoUI` draws sits under two owners. `Video.Time` shares the **moment**, a `Video.Now`: `frame`, counted from the shot's start, `durationInFrames`, `fps`, and `at`, the same instant in the whole film. `at` is a `Moment`, a point in the film counted in flicks, an integer every common frame rate and sample rate divides, so a picture and a sound placed at one moment agree to the frame. The `Moment` module reads it: `Moment.toFrame(now.at, now.fps)` is the film's frame, `Moment.toSeconds` its seconds, and `Moment.progress(now.at, { from, to, easing })` how far a motion between two moments has gone. A `Moment` isn't a number: it can't be passed where frames or milliseconds go, and moments are made with `Moment.make`, `Moment.fromFrame` and `Video.makeNow`; the first two give an `Option`, with an `Unsafe` form that throws, as `DateTime`'s do, and `Video.makeNow` validates as a Schema's `make` does. `Video.Fonts` shares the composition's font metrics, to measure text with `Video.textWidth(h.reads.fonts, text, size)`. Rendering a component that reads one with nothing above it to provide it doesn't type-check.
 
-`Video.during` opens a window, as Remotion's `<Sequence from>`: what it draws shows only inside its frames, and there the moment counts from its start. Components inside read the window's moment, and the closure gets it too, for parts that take it as an argument. Windows nest. Each is keyed by where it opens and how long it lasts; two that open and last alike need a `key` each, as any two children do:
+`Video.during` opens a window, as Remotion's `<Sequence from>`: what it draws shows only inside its frames, and there the moment counts from its start. Components inside read the window's moment, and the closure gets it too, for parts that take it as an argument. Windows nest. Each is keyed by where it opens and how long it lasts; two that open and last alike need a `key` each, as any two children do. In a film, a window opens and closes on the timeline's moments, `{ from: line.start, until: line.end }`: it's open on every frame the line is heard in, from the one it starts in, as a shot is on screen from the frame its start falls in and a caption on every frame its line is heard in:
 
 ```ts
 const Reveal = Video.view({
@@ -68,7 +68,7 @@ const Reveal = Video.view({
 
 Read the moment once, as `now`, and call each window's `now` too: inside a window, `now` is the window's, while `h.reads.time` stays the view's. A moment's `frame` may fall between two frames, as when `Video.at` draws a stretch at half its frame for slow motion. A motion that starts on something the timeline said or played, rather than on a frame you counted, takes that moment as a prop, as films from a timeline do, below.
 
-`Video.at` draws at another moment, whatever the moment around it: another shot's first frame for a callback, a film inside the film. Windows and components inside count from that moment. Another stretch of the same film is said by where it starts in this one's frames, how long it lasts and, if not the same instant, which of its frames; something with a timeline of its own, or another shot found in the cut, takes its whole `now`, made with `Video.makeNow`:
+`Video.at` draws at another moment, whatever the moment around it: another shot's first frame for a callback, a film inside the film. Windows and components inside count from that moment. Another stretch of the same film is a window, as `Video.during` takes, where it starts and how long it lasts, in this one's frames or at the film's moments, and, if not the same instant, which of its frames; something with a timeline of its own, or another shot found in the cut, takes its whole `now`, made with `Video.makeNow`:
 
 ```ts
 Video.at(h, { key: "replay", from: -60, durationInFrames: 60, frame: now.frame / 2 }, (now) => Replay(h, now))
@@ -107,7 +107,7 @@ export default Film.composition({
 }).pipe(Composition.provide(Tempo.layer({ bpm: 96 })), Composition.entry)
 ```
 
-It has no `durationInFrames`: a film lasts as long as its picture, until the last shot ends, so its `video` takes the size and frame rate alone. Preparing it lays the timeline out once, on film time's own clock, and fails with a `LayoutError` that says why when it can't: no shot at all, a stretch with nothing on screen, two shots at once, a shot too short for its transitions, a timeline that waits on a file. A shot so short that no frame starts in it fails too, with a `ShotBetweenFramesError`. Each frame draws the shot on screen at its moment, with the frame counted from the shot's start in `Video.Time`. A shot that enters with a transition blends over the one before it for `over`, half on each side of the cut, so neither shot gets shorter:
+It has no `durationInFrames`: a film lasts as long as its picture, until the last shot ends, so its `video` takes the size and frame rate alone. Preparing it lays the timeline out once, on film time's own clock, and fails with a `LayoutError` that says why when it can't: no shot at all, a stretch with nothing on screen, two shots at once, a shot too short for its transitions, a timeline that waits on a file. A shot is on screen from the frame its start falls in, so its cut is on that frame, and a sound that starts with the shot is heard in it; a frame two shots start in shows the later one, so a shot so short that the next one starts in its frame is never on screen, and fails with a `ShotBetweenFramesError`. Each frame draws the shot on screen then, with the frame counted from the shot's start in `Video.Time`. A shot that enters with a transition blends over the one before it for `over`, half on each side of the cut, the start of the shot's first frame, so neither shot gets shorter. The incoming shot shows for half of `over` before its program starts, and what that plays on its first moment:
 
 | Kind | What it does |
 |---|---|
@@ -118,7 +118,7 @@ It has no `durationInFrames`: a film lasts as long as its picture, until the las
 | `slice` | The outgoing shot is cut in two along the diagonal, and its halves part. |
 | `zoom` | The incoming shot fades in as it settles from a slight zoom. |
 
-A shot's program returns the moments its picture keys to, so the picture keeps time with the sound with no frame counted: change a line, or its voice, and the motion on it moves with it. A view animates from them with `Moment.progress(now.at, { from: drop, to: land })`, how far between two moments it is, or from the seconds since one, `Duration.toSeconds(Moment.distance(drop, now.at))`.
+A shot's program returns the moments its picture keys to, so the picture keeps time with the sound with no frame counted: change a line, or its voice, and the motion on it moves with it. A view animates from them with `Moment.progress(now.at, { from: drop, to: land })`, how far between two moments it is, or from the frames since one, `Video.since(now, drop)`, 0 on the frame the moment falls in, as a shot's frames count from the frame its start falls in. `Cut.at` and `Cut.beat` read a moment the same way: a shot or a beat that starts in a frame is the one on it.
 
 What the timeline needs, such as the `Tempo` it waits on, is in the film's `R`, for `Composition.provide`. Every shot's view can read the cut, `reads: { cut: Cut.Cut }`: the film laid out, to show another shot, as a cold open does, or to keep time with the beat, `Cut.beat(h.reads.cut, h.reads.time.at)`, which gives the beat and bar it's on and how far through the beat. A shot that shares a value instead of passing props, `Film.shot(Stage, program, { shares: Key })`, gives it to every component inside it, at any depth, under that Effect UI key.
 
@@ -223,7 +223,7 @@ corte timeline Trailer.ts
 corte inspect Trailer.ts --at 120 --json
 ```
 
-`timeline` lists every shot with its frame range and transition, every sound and line with the frames it spans, and warnings: a voice that starts a line before its last one ends, a line said past the film's end, and sounds that start before the film or play past its end. `inspect` prints the scene IR of one frame, which is what every renderer draws.
+`timeline` lists every shot with its frame range, and in a film its start and end in seconds and the frames its transition blends over, every sound and line with the frames it spans and, in a film, its start and end in seconds (`startSeconds` and `endSeconds` in `--json`), and warnings: a voice that starts a line before its last one ends, a line said past the film's end, and sounds that start before the film or play past its end. `inspect` prints the scene IR of one frame, which is what every renderer draws.
 
 ## Errors keep their reasons
 

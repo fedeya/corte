@@ -1,5 +1,5 @@
-import { Cut, Moment, type Video } from "corte"
-import { Duration, Option } from "effect"
+import { Cut, type Video } from "corte"
+import { Option } from "effect"
 import { height, width } from "./timeline.ts"
 
 // The film's look in one place: its colors, its type, and what every shot shares. Until the look
@@ -31,13 +31,6 @@ export const center = { x: width / 2, y: height / 2 }
 
 export const clamp01 = (value: number) => Math.max(0, Math.min(1, value))
 export const lerp = (from: number, to: number, share: number) => from + (to - from) * share
-
-/**
- * Frames since `mark` at `now`, below 0 before it: a motion that starts on a mark the script gave,
- * a hit or a line, counts from it, `Animation.spring({ frame: since(now, hit), fps: now.fps })`.
- */
-export const since = (now: Video.Now, mark: Moment.Moment) =>
-  Duration.toSeconds(Moment.distance(mark, now.at)) * now.fps
 
 /** A flash that peaks on every beat of the cut and dies out over `frames`: a light, a scale, a shake. */
 export const pulse = (cut: Cut.Shape, now: Video.Now, frames = 6) =>

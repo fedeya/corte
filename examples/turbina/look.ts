@@ -7,11 +7,6 @@ import { height, width } from "./timeline.ts"
 // What every shot shares: how it reads the time and the beat, colors, the frame's box, the pampa
 // drawn with its painted textures, and the trip laid over anything.
 
-/** Frames from the frame `mark` is in to now, negative before it: what a shot keys a motion to. */
-export const since = (now: Video.Now, mark: Moment.Moment): number =>
-  (Moment.toSeconds(now.at) - Moment.toSeconds(Moment.fromFrameUnsafe(Moment.toFrame(mark, now.fps), now.fps))) *
-  now.fps
-
 /** The film's time now, in seconds: what goes on through every cut, as a hue turning or the trip's waves. */
 export const filmTime = (now: Video.Now): number => Moment.toSeconds(now.at)
 

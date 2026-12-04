@@ -109,6 +109,10 @@ export default Film.composition({
 )
 ```
 
+- `Composition.provide` takes a Layer or a list of them written in the call, as `Effect.provide`
+  does: a list kept in a constant, such as the template's `cast`, is spread into one,
+  `Composition.provide([Tempo.layer({ bpm }), ...cast])`. Passed whole, an `as const` list doesn't
+  type-check: TypeScript says it "is 'readonly' and cannot be assigned to the mutable type".
 - A composition module **exports its film as default, through `Composition.entry`**. The CLI loads
   films at run time, when their types are gone, so `entry` is where something the film needs and
   nobody provides becomes a type error, naming it; the CLI runs only an entry. The command provides
@@ -139,7 +143,8 @@ export default Film.composition({
 - **The tempo is a service:** `Tempo.layer({ bpm, beatsPerBar })` provides the film's (4 to a bar
   by default), and `Tempo.set({ bpm })` changes it from now, with a bar starting there.
   `Tempo.bars(n)` and `Tempo.beats(n)` are how long `n` last at the tempo now, `Tempo.next("bar")`
-  waits for the next line, and `Tempo.every("beat")` is a `Schedule`:
+  waits for the next line, the one after it from a line, `Tempo.next("bar", { orNow: true })` for
+  the first line at or after now (a line it's on is the one), and `Tempo.every("beat")` is a `Schedule`:
   `Effect.repeat(Sound.play(kick), { schedule: Tempo.every("beat"), times: 7 })`. A view reads the
   beat from the cut (below). To hold a shot for its bars:
   `const start = yield* Film.now`, its script, then `yield* Film.until(Moment.add(start, yield* Tempo.bars(4)))`.
@@ -254,7 +259,8 @@ const line = yield* Narrator.say("And the payoff.")         // { start, end }: a
 - **`Sound.play(sound, { sync, offset, trimStart, gain, filters })`** starts a sound where the
   timeline is and goes on at once; it returns `{ start, end, at(point), stop }`. `sync` is the
   point that plays now: its `start` by default, its `end`, or one it names (`Sound.whoosh`'s
-  `"peak"`), so a whoosh played at the start of a shot with `sync: "peak"` peaks on the cut.
+  `"peak"`), so a whoosh played at the start of a shot with `sync: "peak"` peaks on the cut: it's
+  loudest on the cut's frame.
   `offset` moves it later, or earlier when negative. `trimStart` plays it from partway in, a song
   from its chorus. **A sound isn't cut at its shot's end**: a whoosh across a cut, a sound that
   leads the next shot in (a J-cut) or trails one out (an L-cut), a reverb tail, a riser into the
@@ -408,10 +414,7 @@ moves the picture with it:
 
 ```ts
 import { Animation, Moment, Video } from "corte"
-import { Duration, Schema } from "effect"
-
-/** Frames since `mark` at `now`, below 0 before it, as the template's `look.ts` has it. */
-const since = (now: Video.Now, mark: Moment.Moment) => Duration.toSeconds(Moment.distance(mark, now.at)) * now.fps
+import { Schema } from "effect"
 
 const Said = Schema.Struct({ start: Moment.Moment, end: Moment.Moment })
 
@@ -421,29 +424,33 @@ export const Reveal = Video.view({
   reads: { time: Video.Time },
   view: (h, { slam, line }) => {
     const now = h.reads.time
-    const pop = Animation.spring({ frame: since(now, slam), fps: now.fps, damping: 12 }) // from the hit on
+    const pop = Animation.spring({ frame: Video.since(now, slam), fps: now.fps, damping: 12 }) // from the hit on
     const read = Moment.progress(now.at, { from: line.start, to: line.end })            // through the line
     return h.group(
-      h.label.geometry({ x: 960, y: 540 }).transform({ scale: pop })
-        .style({ fontSize: 120, fill: "#FFFAED", anchor: "middle" }).children("THERE"),
+      h.group.translateBy({ x: 960, y: 540 }).transform({ scale: pop }).children(
+        h.label.geometry({ x: 0, y: 0 }).style({ fontSize: 120, fill: "#FFFAED", anchor: "middle" }).children("THERE"),
+      ),
       h.rect.geometry({ x: 0, y: 1060, width: 1920 * read, height: 20 }).style({ fill: "#FFFAED" }),
     )
   },
 })
 ```
 
-- `Animation.spring` holds its `from` until its frame passes 0, and `Animation.progress` clamps,
-  so a motion keyed to a mark waits for it with no `if`.
+- `Video.since(now, mark)` is the frames since the frame a mark falls in: 0 on the frame the hit is
+  heard in, below 0 before it. `Animation.spring` holds its `from` until its frame passes 0, and
+  `Animation.progress` clamps, so a motion keyed to a mark waits for it with no `if`.
 - `Video.during(h, { key, from, durationInFrames }, (now) => ...)` is a window, as Remotion's
   `<Sequence from>`: it draws only inside its frames (from the shot's start), and there its moment
-  counts from `from`. A mark's frame in the shot is `now.frame - since(now, mark)`. Components
-  inside read the window's moment. Windows nest; two that open and last alike need a `key` each.
+  counts from `from`. On marks, `from` and `until` take the moments themselves:
+  `Video.during(h, { from: line.start, until: line.end }, (now) => ...)` is open on every frame
+  the line is heard in, as its caption is, from the one it starts in. Components inside read the
+  window's moment. Windows nest; two that open and last alike need a `key` each.
 - **Read the moment once, as `now`, and call each window's moment `now` too.** Inside a window,
   `now` is then the window's; `h.reads.time` is still the view's, so don't read it there.
 - Helpers take the moment as an argument, `(h, now: Video.Now) => …`, and can open windows of
   their own.
 - **The cut** is the film laid out, `reads: { cut: Cut.Cut }`: `Cut.beat(h.reads.cut, now.at)` is
-  where the moment falls on the beat, an `Option` of `{ index, bar, beat, phase, bpm }`, `phase`
+  where the moment falls on the beat, a beat whose line falls in the frame counted from that frame, an `Option` of `{ index, bar, beat, phase, bpm }`, `phase`
   from 0 on the beat to 1 before the next, so a pulse on every beat needs no beat table;
   `Cut.find(cut, View)` finds a shot (next section) and `Cut.at(cut, moment)` the shot on screen
   then.

@@ -120,7 +120,7 @@ scaled from 24 fps to 30; the last two are working rules of thumb to adjust by e
 
 In corte the hit is a mark: the shot's script takes it, `const slam = yield* Film.now`, plays its
 sound two frames later, `Sound.play(Sound.impact, { offset: frames(2) })`, and returns it for the
-picture to draw the impact from, `since(now, slam)`.
+picture to draw the impact from, `Video.since(now, slam)`.
 
 ## Words and time
 

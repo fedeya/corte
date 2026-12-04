@@ -1,7 +1,7 @@
 import { BunServices } from "@effect/platform-bun"
 import { expect, it } from "@effect/vitest"
 import { expectTypeOf } from "vitest"
-import { Effect, Schema } from "effect"
+import { Duration, Effect, Schema } from "effect"
 import { assets } from "../examples/hello-video/settings.ts"
 import { Assets, Captions, Composition, Film, Moment, Replay, type Scene, Video, VideoUI } from "corte"
 
@@ -66,6 +66,137 @@ it.effect("shares the shot's moment, and each window's, with the components belo
     // Inside it, frames and length count from where it opens; the film's frame doesn't move.
     expect(yield* at(7)).toEqual(["shot 3/8", "late 1/3", "helper 1 beat 7", "inner 0/2"])
     expect(yield* at(2)).toEqual(["shot 2/4", "late 0/3", "helper 0 beat 2"])
+  }).pipe(Effect.provide(BunServices.layer)),
+)
+
+it.effect("opens and closes a window on the film's moments, on the frames they fall in, wherever its shot is", () =>
+  Effect.gen(function* () {
+    const Marked = Video.view({
+      name: "Marked",
+      props: Schema.Struct({ opens: Moment.Moment, closes: Moment.Moment }),
+      view: (h, { opens, closes }) =>
+        h.group(
+          Video.during(h, { key: "line", from: opens, until: closes }, (now) =>
+            h.group(Clock(h, { props: { label: "line" } }), Line(h, `film ${Moment.toFrame(now.at, now.fps)}`)),
+          ),
+          Video.during(h, { key: "two", from: opens, durationInFrames: 2 }, () =>
+            Clock(h, { props: { label: "two" } }),
+          ),
+          // Its first frame, whenever it's drawn.
+          Video.at(h, { key: "first", from: opens, until: closes, frame: 0 }, (now) =>
+            Line(h, `first ${now.frame}/${now.durationInFrames} film ${Moment.toFrame(now.at, now.fps)}`),
+          ),
+        ),
+    })
+    const film = Film.composition({
+      video: format,
+      assets,
+      timeline: () =>
+        Effect.gen(function* () {
+          yield* Film.shot(Reel, Effect.sleep("1 second"))
+          yield* Film.shot(
+            Marked,
+            Effect.gen(function* () {
+              // Between frames: 1.35 s is in frame 13, and 1.65 s in frame 16.
+              yield* Effect.sleep("0.35 seconds")
+              const opens = yield* Film.now
+              yield* Effect.sleep("0.3 seconds")
+              const closes = yield* Film.now
+              yield* Effect.sleep("0.5 seconds")
+              return { opens, closes }
+            }),
+          )
+        }),
+    })
+    const prepared = yield* Composition.prepare(film, undefined)
+    const at = (frame: number) =>
+      prepared.sceneAt(Composition.FrameIndex.make(frame)).pipe(Effect.map((scene) => texts(scene.root)))
+    // Open from the frame 1.35 s falls in, on every frame that starts before 1.65 s.
+    expect(yield* at(12)).toEqual(["first 0/4 film 13"])
+    expect(yield* at(13)).toEqual(["line 0/4", "film 13", "two 0/2", "first 0/4 film 13"])
+    expect(yield* at(16)).toEqual(["line 3/4", "film 16", "first 0/4 film 13"])
+    expect(yield* at(17)).toEqual(["first 0/4 film 13"])
+
+    // Two that open alike, one lasting two frames and one closing at frame 2, are two windows.
+    const Twins = Video.view({
+      name: "Twins",
+      view: (h) =>
+        h.group(
+          Video.during(h, { from: 1, durationInFrames: 2 }, (now) => Line(h, `lasts ${now.frame}`)),
+          Video.during(h, { from: 1, until: 2 }, (now) => Line(h, `closes ${now.frame}`)),
+        ),
+    })
+    const twins = (frame: number) =>
+      Effect.map(
+        VideoUI.prerender(
+          Video.view({
+            name: "TwinsAt",
+            view: (h) =>
+              Video.at(h, { now: Video.makeNow({ frame, durationInFrames: 10, fps: 10 }) }, () => Twins(h, {})),
+          }),
+          {},
+          viewport,
+        ),
+        ({ scene }) => texts(scene.root),
+      )
+    expect(yield* twins(1)).toEqual(["lasts 0", "closes 0"])
+    expect(yield* twins(2)).toEqual(["lasts 1"])
+
+    // A clock set off the film's grid: frame 2 at 1.25 s, in the film's frame 12. A window opening at
+    // 1.3 s, in frame 13, isn't open yet, and is half a frame in at 1.35 s.
+    const offGrid = (
+      frame: number,
+      seconds: number,
+      window: Video.Window = { from: Moment.makeUnsafe(Duration.seconds(1.3)), durationInFrames: 2 },
+    ) =>
+      Effect.map(
+        VideoUI.prerender(
+          Video.view({
+            name: "OffGrid",
+            view: (h) =>
+              Video.at(
+                h,
+                {
+                  now: Video.makeNow({
+                    frame,
+                    durationInFrames: 30,
+                    fps: 10,
+                    at: Moment.makeUnsafe(Duration.seconds(seconds)),
+                  }),
+                },
+                () => Video.during(h, window, (now) => Line(h, `open ${now.frame}`)),
+              ),
+          }),
+          {},
+          viewport,
+        ),
+        ({ scene }) => texts(scene.root),
+      )
+    expect(yield* offGrid(2, 1.25)).toEqual([])
+    expect(yield* offGrid(3, 1.35)).toEqual(["open 0.5"])
+    // Opening half a frame into its frame 0 and closing at its frame 3, a window is open on frames 1
+    // and 2, and not on 3, its `until`, though it's two and a half frames from where it opened.
+    const closing = { from: Moment.makeUnsafe(Duration.seconds(1.1)), until: 3 }
+    expect(yield* offGrid(0, 1.05, closing)).toEqual([])
+    expect(yield* offGrid(1, 1.15, closing)).toEqual(["open 0.5"])
+    expect(yield* offGrid(2, 1.25, closing)).toEqual(["open 1.5"])
+    expect(yield* offGrid(3, 1.35, closing)).toEqual([])
+
+    const moment = Moment.zero
+    const maybe: number | undefined = undefined
+    const Typed = Video.view({
+      name: "Typed",
+      view: (h) =>
+        h.group(
+          // @ts-expect-error a window closes at a moment or lasts some frames, not both
+          Video.during(h, { from: moment, until: moment, durationInFrames: 3 }, () => h.group()),
+          Video.at(h, { from: 0, until: moment, frame: 0 }, () => h.group()),
+          // Frames and moments at either end, and options that may be undefined.
+          Video.during(h, { from: moment, until: 30 }, () => h.group()),
+          Video.during(h, { key: undefined, from: undefined, durationInFrames: maybe }, () => h.group()),
+        ),
+    })
+    expect(Typed).toBeDefined()
   }).pipe(Effect.provide(BunServices.layer)),
 )
 

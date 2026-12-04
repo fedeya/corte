@@ -50,7 +50,10 @@ repository.
   the next shot only need the moment they start (`Sound.play(whoosh, { sync: "peak" })` at the
   start of the next shot peaks on the cut).
 - A transition, `enter: { kind, over }`, is centred on its cut, half over each shot, and the film
-  keeps its length: cuts stay on the grid.
+  keeps its length: cuts stay on the grid. The incoming shot shows half of `over` before its program
+  starts; `corte timeline` prints the frames it blends over.
+- A shot is on screen from the frame its start falls in, and so is what starts with it: a sound
+  on its first moment is heard on its first frame.
 - A film finds each view, sound and voice by its name: make each once, as a value.
 - Voices cast with `Speech.model` need the model on the machine (`bunx corte install speech kokoro`)
   and its runtime in the project (`bun add onnxruntime-node phonemizer`). A film says every line

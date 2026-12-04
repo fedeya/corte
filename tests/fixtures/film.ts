@@ -1,0 +1,44 @@
+import { Effect } from "effect"
+import { Composition, Film, Sound, Speech, Video } from "corte"
+import { assets } from "../../examples/hello-video/settings.ts"
+import { stereoPcm16 } from "./wav.ts"
+
+// A film for the CLI's tests: a cut between two frames, a fade centred on it, and a sound on it.
+
+const Red = Video.view({ name: "Red", view: (h) => h.rect.geometry({ x: 0, y: 0, width: 40, height: 20 }) })
+const Blue = Video.view({ name: "Blue", view: (h) => h.rect.geometry({ x: 0, y: 0, width: 40, height: 20 }) })
+const tick = Sound.synth("tick", { length: "50 millis", render: () => 0.5 })
+
+// A voice whose every take is a tenth of a second at 24 kHz.
+class Narrator extends Speech.Voice<Narrator>()("fixture/Narrator") {}
+const take = stereoPcm16(24_000, 2400).bytes
+
+const film = Film.composition({
+  video: { width: 40, height: 20, fps: 10 },
+  assets,
+  timeline: () =>
+    Effect.gen(function* () {
+      yield* Film.shot(Red, Effect.sleep("1.05 seconds"))
+      yield* Film.shot(
+        Blue,
+        Effect.gen(function* () {
+          yield* Sound.play(tick)
+          // Stopped as it starts, between two frames: it plays nothing, so it isn't heard.
+          const silenced = yield* Sound.play(tick)
+          yield* silenced.stop
+          // Muted, a sound and a line: placed, and not heard.
+          yield* Sound.play(tick, { gain: 0 })
+          yield* Narrator.say("Shh.", { gain: 0, wait: false })
+          // Wholly past the film's end: warned of, and not heard.
+          yield* Sound.play(tick, { offset: "2 seconds" })
+          yield* Effect.sleep("0.3 seconds")
+        }),
+        { enter: { kind: "fade", over: "0.4 seconds" } },
+      )
+    }),
+})
+
+export default film.pipe(
+  Composition.provide(Narrator.toLayer({ speak: (lines) => Effect.succeed(lines.map(() => take)) })),
+  Composition.entry,
+)

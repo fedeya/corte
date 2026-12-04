@@ -56,7 +56,12 @@ describe("Film.composition", () => {
       expect(prepared.video).toEqual({ ...video, durationInFrames: 20 })
       expect(prepared.scenes).toEqual([
         { name: "Red", startFrame: 0, durationInFrames: 10 },
-        { name: "Blue", startFrame: 10, durationInFrames: 10, transition: { kind: "fade", durationInFrames: 4 } },
+        {
+          name: "Blue",
+          startFrame: 10,
+          durationInFrames: 10,
+          transition: { kind: "fade", startFrame: 8, durationInFrames: 4 },
+        },
       ])
       const { look } = resvgOver(prepared.assets)
       const frame = Effect.fnUntraced(function* (index: number) {
@@ -82,6 +87,46 @@ describe("Film.composition", () => {
 
       const past = yield* Effect.flip(prepared.sceneAt(Composition.FrameIndex.make(20)))
       expect(past._tag === "FrameError" && past.reason._tag).toBe("FrameOutOfRangeError")
+    }).pipe(Effect.provide(BunServices.layer)),
+  )
+
+  it.effect("cuts at the start of the frame a shot starts in, where what starts with it is heard", () =>
+    Effect.gen(function* () {
+      const tick = Sound.synth("tick", { length: "50 millis", render: () => 0.5 })
+      const prepared = yield* prepare(
+        Film.composition({
+          video,
+          assets,
+          timeline: () =>
+            Effect.gen(function* () {
+              yield* Film.shot(Red, Effect.sleep("1.05 seconds"))
+              yield* Film.shot(
+                Blue,
+                Effect.gen(function* () {
+                  yield* Sound.play(tick)
+                  yield* Effect.sleep("1 second")
+                }),
+                { enter: { kind: "fade", over: "0.4 seconds" } },
+              )
+            }),
+        }),
+      )
+      // Blue starts at 1.05 s, in frame 10: it's on screen from there, its fade centred on 1 s.
+      expect(prepared.scenes).toEqual([
+        { name: "Red", startFrame: 0, durationInFrames: 10 },
+        {
+          name: "Blue",
+          startFrame: 10,
+          durationInFrames: 11,
+          transition: { kind: "fade", startFrame: 8, durationInFrames: 4 },
+        },
+      ])
+      const { look } = resvgOver(prepared.assets)
+      const [, , blue = 0] = (yield* look(yield* prepared.sceneAt(Composition.FrameIndex.make(12)))).at(20, 5)
+      expect(blue).toBe(128)
+      // The tick it plays as it starts is heard in frame 10, 0.05 s in.
+      const timing = prepared.timing
+      expect(timing?.sounds.map(({ start }) => Moment.toFrame(start, video.fps))).toEqual([10])
     }).pipe(Effect.provide(BunServices.layer)),
   )
 
@@ -208,7 +253,7 @@ describe("Film.composition", () => {
         },
         {
           frame: 10,
-          message: `"ring" plays 3 seconds past the film's end, which cuts it: end it sooner, or let a shot run until it's done`,
+          message: `"ring" ends 3 seconds past the film's end, and what's past it isn't heard: end it sooner, or let a shot run until it's done`,
         },
       ])
     }).pipe(Effect.provide(BunServices.layer)),
@@ -267,6 +312,7 @@ describe("Film.composition", () => {
 describe("Cut.beat", () => {
   const cut: Cut.Shape = {
     end: at(10),
+    fps: 4,
     shots: [],
     tempo: [
       { at: Moment.zero, bpm: 120, beatsPerBar: 4 },
@@ -284,6 +330,28 @@ describe("Cut.beat", () => {
     expect(beat(7)).toEqual({ index: 10, bar: 3, beat: 1, phase: 0, bpm: 60, beatsPerBar: 3 })
     expect(Cut.beat({ ...cut, tempo: [] }, at(1))).toEqual(Option.none())
   })
+
+  it.effect("reads a moment by the frame it falls in, as the picture does: a beat and a cut between frames", () =>
+    Effect.gen(function* () {
+      // At 96 bpm the second beat is at 0.625 s, in frame 18 at 30 fps, where the cut on it is drawn.
+      const { timing } = yield* Film.layout(
+        Effect.gen(function* () {
+          yield* Film.shot(Red, Tempo.next("beat"))
+          yield* Film.shot(Blue, Effect.sleep("1 second"))
+        }),
+      ).pipe(Effect.provide(Tempo.layer({ bpm: 96 })))
+      const thirty = Cut.fromTiming(timing, 30)
+      const frame = (index: number) => Moment.fromFrameUnsafe(index, 30)
+      expect(Option.map(Cut.at(thirty, frame(17)), ({ view }) => view)).toEqual(Option.some("Red"))
+      expect(Option.map(Cut.at(thirty, frame(18)), ({ view }) => view)).toEqual(Option.some("Blue"))
+      expect(Option.map(Cut.beat(thirty, frame(17)), ({ index }) => index)).toEqual(Option.some(0))
+      expect(Option.map(Cut.beat(thirty, frame(18)), ({ index, phase }) => [index, phase])).toEqual(Option.some([1, 0]))
+      expect(Option.map(Cut.beat(thirty, frame(19)), ({ index }) => index)).toEqual(Option.some(1))
+      // The film's last frame shows its last shot; past it, none.
+      expect(Option.map(Cut.at(thirty, frame(48)), ({ view }) => view)).toEqual(Option.some("Blue"))
+      expect(Cut.at(thirty, frame(49))).toEqual(Option.none())
+    }),
+  )
 
   it.effect("has the tempo a film is provided, whether or not its timeline asked for it", () =>
     Effect.gen(function* () {
@@ -372,6 +440,31 @@ describe("Film.layout's transitions", () => {
         `The shot "short" lasts 0.5 seconds, and its transitions take 0.6 seconds of it: half of its own entrance, 0.3 seconds, and half of "last"'s, 0.3 seconds. A transition is centred on its cut; make the shot longer, or a transition shorter`,
       )
     }),
+  )
+
+  it.effect("fails a shot that fits its transitions as laid out, and not on the frames it's on", () =>
+    Effect.gen(function* () {
+      const fade = { kind: "fade", over: "0.28 seconds" } as const
+      const timeline = () =>
+        Effect.gen(function* () {
+          yield* Film.shot(Red, Effect.sleep("1.01 seconds"))
+          yield* Film.shot(Blue, Effect.sleep("0.28 seconds"), { enter: fade, key: "short" })
+          yield* Film.shot(Red, Effect.sleep("1 second"), { enter: fade, key: "last" })
+        })
+      // Laid out, the shot in the middle lasts 0.28 s, as long as half of each entrance.
+      expect((yield* Film.layout(timeline())).timing.shots).toHaveLength(3)
+      // On frames, it's on frames 10 and 11 only, cut at 1 s and 1.2 s: its entrance blends frames 9
+      // to 11, and the next one's 11 to 13, so frame 11 would show two transitions.
+      const error = yield* Effect.flip(prepare(Film.composition({ video, assets, timeline })))
+      expect(error._tag === "LayoutError" && error.reason).toMatchObject({
+        _tag: "TransitionTooLongError",
+        key: "short",
+        next: "last",
+      })
+      expect(error.message).toBe(
+        `The shot "short" lasts 0.2 seconds, and its transitions take 0.28 seconds of it: half of its own entrance, 0.14 seconds, and half of "last"'s, 0.14 seconds. A transition is centred on its cut; make the shot longer, or a transition shorter`,
+      )
+    }).pipe(Effect.provide(BunServices.layer)),
   )
 
   it.effect("fails a transition over no time, and takes an entrance left undefined as a cut", () =>

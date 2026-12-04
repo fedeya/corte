@@ -23,7 +23,9 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner"
 import * as Audio from "@corte/core/Audio"
 import * as Captions from "@corte/core/Captions"
 import * as Composition from "@corte/core/Composition"
+import type * as Film from "@corte/core/Film"
 import * as Scenes from "@corte/core/internal/scenes"
+import * as Moment from "@corte/core/Moment"
 import * as Movie from "@corte/core/Movie"
 import * as Output from "@corte/core/Output"
 import * as Pixels from "@corte/core/Pixels"
@@ -211,16 +213,73 @@ const inspect = Command.make(
 
 const decodeClip = Schema.decodeUnknownEffect(Audio.Clip)
 
+// A sound or line in the timeline: the frames it spans, and for a film its seconds.
+interface Heard {
+  readonly startFrame: number
+  readonly endFrame?: number
+  readonly startSeconds?: number
+  readonly endSeconds?: number
+  readonly role?: string
+  readonly speaker?: string
+  readonly caption?: string
+  readonly source: string
+}
+
+// Seconds to the microsecond, as a timeline gives them, and a span of them as text.
+const interval = (start: number, end: number) => `${start.toFixed(3)}–${end.toFixed(3)} s`
+const secondsOf = (moment: Moment.Moment) => Number(Moment.toSeconds(moment).toFixed(6))
+// The frames that start before a moment: the first frame at or after it is where something past it is gone.
+const framesBefore = (moment: Moment.Moment, fps: number) =>
+  moment.flicks <= 0 ? 0 : Moment.toFrame(Moment.fromFlicksUnsafe(moment.flicks - 1), fps) + 1
+
+// A film's sounds and lines, exactly: from the frame each starts in to the first frame it's over by,
+// and the seconds between. One the film doesn't play any of, wholly before or after it, stopped as it
+// starts, or muted, isn't heard, as the soundtrack leaves it out; the warnings say so.
+const filmAudio = (timing: Film.Timing, video: Composition.Spec): ReadonlyArray<Heard> => {
+  const span = (start: Moment.Moment, end: Moment.Moment) => ({
+    startFrame: Math.max(0, Moment.toFrame(start, video.fps)),
+    endFrame: Math.min(video.durationInFrames, framesBefore(end, video.fps)),
+    startSeconds: secondsOf(start),
+    endSeconds: secondsOf(end),
+  })
+  // Between two frames, one that ends as it starts would still span the frame it's in; one at no gain
+  // is placed, and plays nothing.
+  const heardAt = ({ start, end, gain }: Pick<Film.Timing["sounds"][number], "start" | "end" | "gain">) =>
+    gain > 0 && Moment.isGreaterThan(end, start)
+  const heard: ReadonlyArray<Heard> = [
+    ...timing.sounds
+      .filter(heardAt)
+      .map((sound) => ({ ...span(sound.start, sound.end), role: sound.role, source: sound.sound })),
+    ...timing.lines
+      .filter(heardAt)
+      .map((line) => ({
+        ...span(line.start, line.end),
+        role: "dialogue" as const,
+        ...(line.speaker === undefined ? {} : { speaker: line.speaker }),
+        caption: line.caption ?? line.text,
+        source: line.voice,
+      })),
+  ]
+  return heard.filter(({ startFrame, endFrame }) => endFrame === undefined || startFrame < endFrame)
+}
+
 const timeline = Command.make(
   "timeline",
   { ...sourceArgs },
   Effect.fn("CLI.timeline")(
     function* ({ composition, input }) {
       const prepared = yield* prepare(composition, input)
-      const { video, scenes } = prepared
-      // Every clip where it plays, voices at the length they were said: the frames to cut on.
-      const resolved = yield* prepared.audio
-      const audio = yield* Effect.forEach(
+      const { video, timing } = prepared
+      // A film's shots with their seconds; a composition's scenes as it named them.
+      const scenes = prepared.scenes.map((scene) => {
+        const shot = timing?.shots.find(({ key }) => key === scene.name)
+        return shot === undefined
+          ? scene
+          : { ...scene, startSeconds: secondsOf(shot.start), endSeconds: secondsOf(shot.end) }
+      })
+      // Every sound and line where it plays, voices at the length they were said: the frames to cut on.
+      const resolved = timing === undefined ? yield* prepared.audio : undefined
+      const clips = yield* Effect.forEach(
         resolved?.clips ?? [],
         Effect.fnUntraced(function* (encoded) {
           const clip = yield* decodeClip(encoded)
@@ -237,23 +296,31 @@ const timeline = Command.make(
           }
         }),
       )
+      const audio: ReadonlyArray<Heard> = timing === undefined ? clips : filmAudio(timing, video)
       // What the timeline likely gets wrong.
       const warnings = yield* prepared.problems
       const lines = [
         `${video.durationInFrames} frames · ${video.fps} fps`,
         ...(scenes.length === 0 ? ["No named scenes"] : []),
         ...scenes.map(
-          ({ name, startFrame, durationInFrames, transition }) =>
-            `${name} · [${startFrame}, ${startFrame + durationInFrames}) · ${durationInFrames} frames` +
-            (transition === undefined ? "" : ` · ${transition.kind} over ${transition.durationInFrames} frames`),
+          (scene) =>
+            `${scene.name} · [${scene.startFrame}, ${scene.startFrame + scene.durationInFrames}) · ${scene.durationInFrames} frames` +
+            ("startSeconds" in scene ? ` · ${interval(scene.startSeconds, scene.endSeconds)}` : "") +
+            (scene.transition === undefined
+              ? ""
+              : ` · ${scene.transition.kind} over [${scene.transition.startFrame}, ${scene.transition.startFrame + scene.transition.durationInFrames})`),
         ),
         ...(audio.length > 0 ? ["\nAudio"] : []),
         ...[...audio]
           .sort((a, b) => a.startFrame - b.startFrame)
           .map((clip) => {
-            const range = `[${clip.startFrame}, ${clip.endFrame ?? "?"})`.padEnd(14)
+            const range = `[${clip.startFrame}, ${clip.endFrame ?? "?"})`.padEnd(12)
+            const exact =
+              clip.startSeconds === undefined || clip.endSeconds === undefined
+                ? ""
+                : `${interval(clip.startSeconds, clip.endSeconds)}  `
             const who = clip.speaker === undefined ? "" : `${clip.speaker}: `
-            return `${range} ${(clip.role ?? "").padEnd(5)}  ${who}${clip.caption ?? clip.source}`
+            return `${range} ${exact}${(clip.role ?? "").padEnd(8)}  ${who}${clip.caption ?? clip.source}`
           }),
         ...(warnings.length > 0 ? ["\nWarnings"] : []),
         ...warnings.map(({ frame, message }) => `frame ${String(frame).padEnd(8)} ${message}`),
@@ -263,7 +330,11 @@ const timeline = Command.make(
     Effect.scoped,
     answering,
   ),
-).pipe(Command.withDescription("List named scenes and audio clips with the frames each spans, and what looks wrong"))
+).pipe(
+  Command.withDescription(
+    "List named scenes and audio clips with the frames each spans, a film's in seconds too, and what looks wrong",
+  ),
+)
 
 const strip = Command.make(
   "strip",
