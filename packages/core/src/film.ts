@@ -53,7 +53,7 @@ import * as Moment from "./moment.ts"
 import type * as Pixels from "./pixels.ts"
 import * as Assets from "./render/assets.ts"
 import * as Scene from "./scene.ts"
-import type * as Sound from "./sound.ts"
+import * as Sound from "./sound.ts"
 import * as Speech from "./speech/speech.ts"
 import { Tempo } from "./tempo.ts"
 
@@ -645,15 +645,19 @@ export class DuplicateShotError extends Schema.TaggedError<DuplicateShotError>("
 }
 
 /**
- * Two different views, keys or sounds had one name: the film finds each by its name.
+ * Two different views, keys or sounds had one name, or a sound had the name of a video whose sound
+ * `Footage.play` plays: the film finds each by its name.
  *
  * @category errors
  */
 export class DuplicateNameError extends Schema.TaggedError<DuplicateNameError>("corte/Film/DuplicateNameError")(
   "DuplicateNameError",
-  { kind: Schema.Literals(["view", "key", "sound", "voice"]), named: Schema.String },
+  { kind: Schema.Literals(["view", "key", "sound", "voice", "footage"]), named: Schema.String },
 ) {
   override get message(): string {
+    if (this.kind === "footage") {
+      return `A sound and a video are both named "${this.named}": a video's sound, played by Footage.play, goes by the video's name, so give the sound another name, or play the video's sound with Footage.play alone`
+    }
     const advice =
       this.kind === "sound"
         ? "so make each once, as a value, and make sounds that differ by a value with Sound.make(name, { args }, …), which gives the same args the same sound"
@@ -897,7 +901,10 @@ export interface Layout {
   readonly views: ReadonlyMap<string, Component.Any>
   /** The Effect UI keys its shots share values under, by name. */
   readonly keys: ReadonlyMap<string, Component.SharedKey.Any>
-  /** The sounds it plays, by name. */
+  /**
+   * The sounds it plays, by name. The sound of the footage it plays is decoded once it's laid out,
+   * by `Film.composition`: a layout of its own has the placements, not those sounds.
+   */
   readonly sounds: ReadonlyMap<string, Sound.Sound>
   /** The WAV of each line's take, by the key `Timing`'s lines give. */
   readonly takes: ReadonlyMap<string, Uint8Array>
@@ -1106,7 +1113,12 @@ const finish = Effect.fnUntraced(function* <E, R>(
     }),
   )
   const laidOut: Layout = { timing, views: recorder.views, keys: recorder.keys, sounds: recorder.soundsByName, takes }
-  return { layout: laidOut, drawers: recorder.drawers, overlayDrawers: recorder.overlayDrawers }
+  return {
+    layout: laidOut,
+    drawers: recorder.drawers,
+    overlayDrawers: recorder.overlayDrawers,
+    footage: recorder.footage,
+  }
 })
 
 // What the layout says of an overlay no frame shows.
@@ -1527,6 +1539,20 @@ const decodeFormat = Schema.decodeUnknownEffect(
   { onExcessProperty: "error" },
 )
 
+// The layout with the sound of the footage it plays: decoded once laid out, as film time can't wait on
+// FFmpeg, and only for the videos an excerpt plays heard, so a recording drawn silent is never decoded.
+const withFootage = Effect.fnUntraced(function* (layout: Layout, footage: ReadonlyMap<string, Assets.Clip>) {
+  const heard = new Set(layout.timing.sounds.filter(({ gain }) => gain > 0).map(({ sound }) => sound))
+  const sounds = new Map(layout.sounds)
+  for (const [name, clip] of footage) {
+    if (!heard.has(name) || clip.sound === undefined) continue
+    const { sampleRate, channels } = yield* clip.sound
+    sounds.set(name, Sound.fromSamples(name, { sampleRate, channels }))
+  }
+  const withSound: Layout = { ...layout, sounds }
+  return withSound
+})
+
 const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C>(
   options: {
     readonly video: Composition.Format
@@ -1539,10 +1565,12 @@ const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C
   const { fps } = format
   const assets = yield* Assets.load(options.assets, format)
   const {
-    layout: laidOut,
+    layout: timed,
     drawers,
     overlayDrawers,
+    footage,
   } = yield* run(timeline.pipe(Effect.provideService(Assets.Assets, assets)))
+  const laidOut = yield* withFootage(timed, footage)
   const { timing } = laidOut
   const video: Composition.Spec = Object.freeze({ ...format, durationInFrames: framesBefore(timing.end, fps) })
   const cut = Cut.fromTiming(timing, fps)

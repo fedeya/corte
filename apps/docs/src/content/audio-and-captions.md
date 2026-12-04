@@ -45,6 +45,8 @@ export default Film.composition({ video, assets: { fonts, sounds: [Track] }, tim
 
 Any sound can be heard from partway in, `trimStart`: a song from its chorus, as `Sound.play(Track, { trimStart: "48 seconds" })` plays it from now. Where it's heard from is its `start`, and its other points stay where they are in it.
 
+The sound of a recording whose picture the film shows is played with its picture, not as a sound file: `Footage.play` places both from one excerpt, so they stay in sync however the film is cut (see [Drawing](/docs/drawing), "Footage").
+
 Playing a file needs the loaded assets, which the film provides. Make each file once, as a value, and declare that one: one its assets don't declare fails the film and says to declare it, and one that can't be read or decoded fails as the assets load, with an `AssetError` that names it and says why, `NoSoundError` for a file with no sound in it and `SoundDecodeError` when FFmpeg fails. A recording plays as a sound, not as a line: only what a voice says is captioned.
 
 ## Filters

@@ -43,6 +43,13 @@ export * as Cut from "./cut.ts"
  */
 export * as Film from "./film.ts"
 /**
+ * Footage in a film: an excerpt of a video, its picture and its sound placed together in film time
+ * by `Footage.play`, trimmed and sped up from one mapping that a view's `h.video.excerpt` draws.
+ *
+ * @category authoring
+ */
+export * as Footage from "./footage.ts"
+/**
  * The mix over time and what goes into it: `Mix.fade` a role's gain from the film's moment now,
  * and the filters a sound or a line goes through, `Mix.lowpass(900)` or `Mix.radio`.
  *

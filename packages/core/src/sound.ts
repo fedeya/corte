@@ -626,7 +626,8 @@ export interface Playing<P extends string> {
   readonly ended: Effect.Effect<Moment.Moment, never, Timeline.Timeline>
   /**
    * Waits for a point to be heard and returns its moment, or `Option.none()` as soon as it won't be:
-   * cut off by `trimStart`, or stopped before it, while waiting or before. A point already heard
+   * cut off by `trimStart`, placed before the film starts, as `sync` can place it, or stopped
+   * before it, while waiting or before. A point already heard
    * returns at once.
    */
   readonly heard: (point: Point<P>) => Effect.Effect<Option.Option<Moment.Moment>, never, Timeline.Timeline>
@@ -792,7 +793,8 @@ const playSound = Effect.fnUntraced(function* <P extends string>(sound: Sound<P>
     ended: Effect.map(untilOrStopped(end), endsAt),
     heard: (point) => {
       const moment = at(point)
-      if (Moment.isLessThan(moment, start)) return Effect.succeedNone
+      // Before its start, or before the film's, which the soundtrack begins at: never heard.
+      if (Moment.isLessThan(moment, start) || moment.flicks < 0) return Effect.succeedNone
       return Effect.map(untilOrStopped(moment), () =>
         Moment.isLessThan(moment, endsAt()) ? Option.some(moment) : Option.none(),
       )

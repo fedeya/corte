@@ -7,6 +7,7 @@ import * as Predicate from "effect/Predicate"
 import * as Ref from "effect/Ref"
 import * as Scheduler from "effect/Scheduler"
 import * as Schema from "effect/Schema"
+import * as SchemaIssue from "effect/SchemaIssue"
 import type * as Scope from "effect/Scope"
 import * as Semaphore from "effect/Semaphore"
 import type * as Captions from "../captions.ts"
@@ -20,7 +21,7 @@ import * as Assets from "../render/assets.ts"
 import * as Scene from "../scene.ts"
 import * as Moment from "../moment.ts"
 import * as Metrics from "../text/metrics.ts"
-import { component as define, type Drawn, type Elements, name } from "./elements.ts"
+import { component as define, type Drawn, type Elements, name, viewProp } from "./elements.ts"
 import * as Host from "./host.ts"
 import { Fonts, FontsProvider, Now, type Provided, Time, TimeAt } from "./shared.ts"
 
@@ -76,13 +77,15 @@ export class CommandIssuedError extends Schema.TaggedError<CommandIssuedError>("
 }
 
 /**
- * The view drew something the scene IR has no element for, or put it in the wrong place.
+ * The view drew something the scene IR has no element for, put it in the wrong place, or drew a
+ * value the scene doesn't take, such as a path with a `NaN` in it. `view` names the view that drew
+ * it, by its `Video.view` name, when it's known.
  *
  * @category errors
  */
 export class InvalidTreeError extends Schema.TaggedError<InvalidTreeError>("corte/VideoUI/InvalidTreeError")(
   "InvalidTreeError",
-  { problem: Schema.String },
+  { problem: Schema.String, view: Schema.optionalKey(Schema.String) },
 ) {
   override get message(): string {
     return this.problem
@@ -145,14 +148,23 @@ export class SceneTreeError extends Schema.TaggedError<SceneTreeError>("corte/Vi
   }
 }
 
-const treeError = (problem: string) => new SceneTreeError({ reason: new InvalidTreeError({ problem }) })
+const treeError = (problem: string, view?: string) =>
+  new SceneTreeError({ reason: new InvalidTreeError(view === undefined ? { problem } : { problem, view }) })
 
 type VisibleNode = Exclude<Renderer.ServerNode, { readonly _tag: "Range" }>
 
-function* visible(nodes: ReadonlyArray<Renderer.ServerNode>): IterableIterator<VisibleNode> {
+// The views each scene node was drawn by, the innermost instance's path, kept to name the view that
+// drew a value the scene doesn't take.
+type Drawers = WeakMap<object, string>
+
+// Nodes as drawn, each with the path of the innermost view instance it's in: a range is one.
+function* visible(
+  nodes: ReadonlyArray<Renderer.ServerNode>,
+  view: string,
+): IterableIterator<readonly [VisibleNode, string]> {
   for (const node of nodes) {
-    if (node._tag === "Range") yield* visible(node.children)
-    else yield node
+    if (node._tag === "Range") yield* visible(node.children, node.path)
+    else yield [node, view]
   }
 }
 
@@ -168,7 +180,32 @@ const definedProps = (props: Record<string, unknown>, keys: ReadonlyArray<string
   return fields
 }
 
-const sceneNode = Effect.fnUntraced(function* (node: VisibleNode): Effect.fn.Return<unknown, SceneTreeError> {
+// A drawn node as a scene node, remembered as drawn by the view it's in.
+const sceneNode = Effect.fnUntraced(function* (
+  node: VisibleNode,
+  view: string,
+  drawers: Drawers,
+): Effect.fn.Return<unknown, SceneTreeError> {
+  // A view's root element says its name; a view instance with state is a range around it.
+  const named = node._tag === "Element" ? node.props[viewProp] : undefined
+  const at = Predicate.isString(named) ? named : view
+  const built = yield* sceneNodeOf(node, at, drawers).pipe(
+    // What's wrong where it's drawn is the innermost view's: a view inside it named it already.
+    Effect.mapError((error) =>
+      error.reason._tag === "InvalidTreeError" && error.reason.view === undefined
+        ? treeError(error.reason.problem, viewName(at))
+        : error,
+    ),
+  )
+  if (typeof built === "object" && built !== null) drawers.set(built, at)
+  return built
+})
+
+const sceneNodeOf = Effect.fnUntraced(function* (
+  node: VisibleNode,
+  view: string,
+  drawers: Drawers,
+): Effect.fn.Return<unknown, SceneTreeError> {
   if (node._tag === "Text") return yield* treeError("Text belongs inside a video label")
   // Video elements draw what their methods set, such as `geometry` and `style`; HTML attributes would be lost.
   if (Object.keys(node.attrs).length > 0) {
@@ -183,10 +220,12 @@ const sceneNode = Effect.fnUntraced(function* (node: VisibleNode): Effect.fn.Ret
     case "layer": {
       const masks: Array<unknown> = []
       const children: Array<unknown> = []
-      for (const child of visible(node.children)) {
+      for (const [child, at] of visible(node.children, view)) {
         if (child._tag === "Element" && child.tag === "mask") {
-          for (const shape of visible(child.children)) masks.push(yield* sceneNode(shape))
-        } else children.push(yield* sceneNode(child))
+          for (const [shape, inMask] of visible(child.children, at)) {
+            masks.push(yield* sceneNode(shape, inMask, drawers))
+          }
+        } else children.push(yield* sceneNode(child, at, drawers))
       }
       const color = definedProps(node.props, colorProps)
       return {
@@ -210,13 +249,15 @@ const sceneNode = Effect.fnUntraced(function* (node: VisibleNode): Effect.fn.Ret
       return { kind: node.tag, paint: node.props["paint"] }
     case "pixels": {
       const inputs: Array<unknown> = []
-      for (const child of visible(node.children)) {
+      for (const [child, at] of visible(node.children, view)) {
         if (child._tag !== "Element" || child.tag !== "texture") {
           return yield* treeError("A video pixels element can only contain textures")
         }
         const paint: unknown = child.props["paint"]
         const children: Array<unknown> = []
-        for (const inner of visible(child.children)) children.push(yield* sceneNode(inner))
+        for (const [inner, inTexture] of visible(child.children, at)) {
+          children.push(yield* sceneNode(inner, inTexture, drawers))
+        }
         inputs.push({ ...(typeof paint === "object" && paint !== null ? paint : {}), children })
       }
       return { kind: "pixels", paint: node.props["paint"], ...(inputs.length === 0 ? {} : { inputs }) }
@@ -226,14 +267,14 @@ const sceneNode = Effect.fnUntraced(function* (node: VisibleNode): Effect.fn.Ret
     case "text": {
       const runs: Array<Record<string, unknown> & { readonly text: string }> = []
       let styled = false
-      for (const child of visible(node.children)) {
+      for (const [child] of visible(node.children, view)) {
         if (child._tag === "Text") {
           runs.push({ text: child.text })
           continue
         }
         if (child.tag !== "tspan") return yield* treeError("A video label can only contain text and spans")
         let text = ""
-        for (const inner of visible(child.children)) {
+        for (const [inner] of visible(child.children, view)) {
           if (inner._tag !== "Text") return yield* treeError("A video span can only contain text")
           text += inner.text
         }
@@ -253,23 +294,59 @@ const sceneNode = Effect.fnUntraced(function* (node: VisibleNode): Effect.fn.Ret
   }
 })
 
+// A view instance's name, from its path: `/Frame/TimeProvider[]/Title[]` is "Title".
+const viewName = (path: string) => {
+  const last = path.split("/").at(-1) ?? ""
+  const bracket = last.indexOf("[")
+  return bracket === -1 ? last : last.slice(0, bracket)
+}
+
+// A value as an error shows it: text quoted and cut short, a number as it is.
+const shown = (value: unknown) => {
+  if (typeof value === "number" || typeof value === "boolean") return String(value)
+  if (typeof value !== "string") return undefined
+  return JSON.stringify(value.length > 60 ? `${value.slice(0, 57)}…` : value)
+}
+
+// A scene the views drew that doesn't decode: what's wrong, the value, the view that drew it, and where.
+const invalidScene = (scene: unknown, error: Schema.SchemaError, drawers: Drawers) => {
+  const [issue] = SchemaIssue.makeFormatterStandardSchemaV1()(error.issue).issues
+  if (issue === undefined) return treeError(`A view drew an invalid scene: ${error.message}`)
+  const path = (issue.path ?? []).map((segment) => (typeof segment === "object" ? segment.key : segment))
+  let at: unknown = scene
+  let view: string | undefined
+  for (const key of path) {
+    if (typeof at === "object" && at !== null) view = drawers.get(at) ?? view
+    at = Predicate.hasProperty(at, key) ? at[key] : undefined
+  }
+  const value = shown(at)
+  const got = value === undefined || issue.message.includes(", got ") ? "" : `, got ${value}`
+  const where = path.map((key) => (typeof key === "number" ? `[${key}]` : `[${JSON.stringify(String(key))}]`))
+  const name = view === undefined ? undefined : viewName(view)
+  return treeError(
+    `${name === undefined ? "A view" : `The view "${name}"`} drew an invalid scene: ${issue.message}${got}\n  at ${where.join("")}`,
+    name,
+  )
+}
+
 const compile = Effect.fnUntraced(function* (
   { width, height }: Scene.Viewport,
   nodes: ReadonlyArray<Renderer.ServerNode>,
 ) {
-  const [root, ...rest] = visible(nodes)
-  if (root === undefined || rest.length !== 0) {
+  const [first, ...rest] = visible(nodes, "")
+  if (first === undefined || rest.length !== 0) {
     return yield* treeError("A video view must render exactly one root element")
   }
-  const node = yield* sceneNode(root)
+  const [root, view] = first
+  const drawers: Drawers = new WeakMap()
+  const node = yield* sceneNode(root, view, drawers)
   // A view may draw a lone label or shape, such as a caption; a frame's root is always a group.
   const group =
     root._tag === "Element" && (root.tag === "group" || root.tag === "stack" || root.tag === "layer")
       ? node
       : { kind: "group", children: [node] }
-  return yield* Scene.decode({ version: 1, width, height, root: group }).pipe(
-    Effect.mapError((cause) => treeError(`The view drew an invalid scene: ${cause.message}`)),
-  )
+  const scene = { version: 1, width, height, root: group }
+  return yield* Scene.decode(scene).pipe(Effect.mapError((cause) => invalidScene(scene, cause, drawers)))
 })
 
 type Members<Name extends string, Props, Model, Msg, Events, R> = Component.Members<

@@ -155,6 +155,43 @@ it.effect("compiles stacks, masks and video elements, and refuses attributes it 
     })
     const error = yield* Effect.flip(VideoUI.prerender(Attributed, {}, viewport))
     expect(error.message).toBe("A video group takes no attributes (class); use its methods")
+    expect(error.reason).toMatchObject({ _tag: "InvalidTreeError", view: "Attributed" })
+  }),
+)
+
+it.effect("names the view that drew a value the scene doesn't take, and the value", () =>
+  Effect.gen(function* () {
+    const Door = Video.view({
+      name: "Door",
+      props: Schema.Struct({ open: Schema.Finite }),
+      // Half open, over a span that's 0 long: 0 / 0.
+      view: (h, { open }) =>
+        h.group(
+          h.rect.geometry({ x: 0, y: 0, width: 10, height: 10 }),
+          h.path
+            .geometry({ d: `M 12 ${open / open} L 40 ${open / open}` })
+            .style({ stroke: { color: "#FFFFFF", width: 1 } }),
+        ),
+    })
+    const Room = Video.view({
+      name: "Room",
+      props: Schema.Struct({ open: Schema.Finite }),
+      view: (h, { open }) =>
+        h.group(h.group(h.rect.geometry({ x: 0, y: 0, width: 4, height: 4 })), Door(h, { props: { open } })),
+    })
+    const error = yield* Effect.flip(VideoUI.prerender(Room, { open: 0 }, viewport))
+    expect(error.reason).toMatchObject({ _tag: "InvalidTreeError", view: "Door" })
+    expect(error.message).toBe(
+      'The view "Door" drew an invalid scene: Expected SVG path data beginning with a move (M or m), with complete commands and finite coordinates, got "M 12 NaN L 40 NaN"\n  at ["root"]["children"][1]["children"][1]["paint"]["d"]',
+    )
+    // A number the scene refuses is shown as it is, and the view that drew it named.
+    const Bar = Video.view({
+      name: "Bar",
+      props: Schema.Struct({ scale: Schema.Finite }),
+      view: (h, { scale }) => h.group(h.rect.geometry({ x: 0, y: 0, width: 4 / scale, height: 4 })),
+    })
+    const bar = yield* Effect.flip(VideoUI.prerender(Bar, { scale: 0 }, viewport))
+    expect(bar.message).toMatch(/^The view "Bar" drew an invalid scene: .*Infinity/)
   }),
 )
 

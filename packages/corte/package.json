@@ -26,6 +26,7 @@
     "./Composition": "./src/Composition.ts",
     "./Cut": "./src/Cut.ts",
     "./Film": "./src/Film.ts",
+    "./Footage": "./src/Footage.ts",
     "./Mix": "./src/Mix.ts",
     "./Moment": "./src/Moment.ts",
     "./Movie": "./src/Movie.ts",
