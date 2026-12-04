@@ -1,9 +1,9 @@
-import { BunServices } from "@effect/platform-bun"
 import { describe, expect, it } from "@effect/vitest"
 import { Effect, FileSystem, Path, Stream } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { inter } from "../examples/hello-video/settings.ts"
 import { Assets } from "corte"
+import { services } from "./support.ts"
 
 // A clip's frames are decoded a window at a time around the one drawn, never the whole file, with
 // the pictures the whole file's decoding would give, in any order; a clip with alpha keeps it.
@@ -101,7 +101,10 @@ describe("A clip's frames", () => {
         const Long = Assets.video("Long", long)
         const Varying = Assets.video("Varying", varying)
         const Straddling = Assets.video("Straddling", straddling)
-        const loaded = yield* Assets.load({ fonts: { Inter: inter }, videos: [Long, Varying, Straddling] }, format)
+        const loaded = yield* Assets.load(
+          { fonts: [Assets.font("Inter", inter)], videos: [Long, Varying, Straddling] },
+          format,
+        )
         const clip = clipOf(loaded, long)
         const vfr = clipOf(loaded, varying)
         const straddle = clipOf(loaded, straddling)
@@ -153,7 +156,7 @@ describe("A clip's frames", () => {
           straddle.frameAt(time).pipe(Effect.flatMap(shown)),
         )
         expect(meanDifference(atStart ?? new Uint8Array(), atNext ?? new Uint8Array())).toBeGreaterThan(40)
-      }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
+      }).pipe(Effect.scoped, Effect.provide(services)),
     60_000,
   )
 
@@ -165,7 +168,7 @@ describe("A clip's frames", () => {
       const file = path.join(directory, "half.mov")
       yield* ffmpeg(["-f", "lavfi", "-i", "color=c=red@0.5:s=32x32:r=10,format=rgba", "-t", "1", "-c:v", "png", file])
       const Half = Assets.video("Half", file)
-      const loaded = yield* Assets.load({ fonts: { Inter: inter }, videos: [Half] }, format)
+      const loaded = yield* Assets.load({ fonts: [Assets.font("Inter", inter)], videos: [Half] }, format)
       const clip = clipOf(loaded, file)
       if (clip === undefined) return expect.fail("the clip wasn't loaded")
       const picture = yield* clip.frameAt(0.5)
@@ -174,7 +177,7 @@ describe("A clip's frames", () => {
       yield* fs.writeFile(png, picture.bytes)
       const rgba = yield* pixelsOf(["-i", png], "rgba")
       expect([rgba[0], rgba[3]]).toEqual([255, 127])
-    }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
+    }).pipe(Effect.scoped, Effect.provide(services)),
   )
 
   it.effect("keeps the alpha of a WebM in VP8 and in VP9", () =>
@@ -199,7 +202,10 @@ describe("A clip's frames", () => {
           "0",
           file,
         ])
-        const loaded = yield* Assets.load({ fonts: { Inter: inter }, videos: [Assets.video("Half", file)] }, format)
+        const loaded = yield* Assets.load(
+          { fonts: [Assets.font("Inter", inter)], videos: [Assets.video("Half", file)] },
+          format,
+        )
         const clip = clipOf(loaded, file)
         if (clip === undefined) return expect.fail("the clip wasn't loaded")
         const picture = yield* clip.frameAt(0.5)
@@ -209,6 +215,6 @@ describe("A clip's frames", () => {
         const rgba = yield* pixelsOf(["-i", png], "rgba")
         expect(Math.abs((rgba[3] ?? 0) - 128)).toBeLessThan(4)
       }
-    }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
+    }).pipe(Effect.scoped, Effect.provide(services)),
   )
 })

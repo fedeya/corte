@@ -64,7 +64,7 @@ Consistency comes from code, not prose: shots that take their colors, sizes and 
 Choose faces for this film, deliberately: the face is part of the picture. One family for
 kinetic type, two at most per look (display and body), plus a monospace if the film shows code;
 a film with a look per section has faces per section.
-Fonts are files (`tools.md`).
+Faces are values: `GoogleFonts.<Family>({ weight })`, or a file of your own (`tools.md`).
 
 Build hierarchy from scale plus one more of weight, color, placement or motion, not all of them,
 and check it with a squint: blur your eyes at the sheet and the first thing you see should be the

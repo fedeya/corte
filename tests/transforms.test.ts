@@ -1,10 +1,9 @@
-import { BunServices } from "@effect/platform-bun"
 import { expect, it } from "@effect/vitest"
 import { existsSync } from "node:fs"
 import { fileURLToPath } from "node:url"
 import { Effect } from "effect"
 import { Rasterizer, Scene, Skia } from "corte"
-import { resvg } from "./support.ts"
+import { resvg, services } from "./support.ts"
 
 const viewport = { width: 120, height: 80 }
 const white = "#FFFFFF"
@@ -47,7 +46,7 @@ it.effect("stretches a group across and down on their own, and slants it", () =>
     )
     expect(lowered.at(15, 20)).toEqual([255, 255, 255])
     expect(lowered.at(15, 5)).toEqual([0, 0, 0])
-  }).pipe(Effect.provide(BunServices.layer)),
+  }).pipe(Effect.provide(services)),
 )
 
 it.effect("draws a matrix as the parts it's made of, around the same origin", () =>
@@ -65,7 +64,7 @@ it.effect("draws a matrix as the parts it's made of, around the same origin", ()
     const fromMatrix = yield* canvas.rgba(frame(matrix))
     expect(difference(fromParts, fromMatrix)).toBeLessThanOrEqual(2)
     expect(difference(fromParts, yield* canvas.rgba(frame(Scene.group([...content]))))).toBeGreaterThan(100)
-  }).pipe(Effect.provide(BunServices.layer)),
+  }).pipe(Effect.provide(services)),
 )
 
 it.effect("lays out a stack by its children's own boxes, their transforms moving them from there", () =>
@@ -89,7 +88,7 @@ it.effect("lays out a stack by its children's own boxes, their transforms moving
     )
     const span = (from: number, to: number) => Array.from({ length: to - from }, (_, x) => x + from)
     expect(inkColumns()).toEqual([...span(5, 34), ...span(52, 62), ...span(68, 78)])
-  }).pipe(Effect.provide(BunServices.layer)),
+  }).pipe(Effect.provide(services)),
 )
 
 it.effect("stretches a layer's pixels with the transforms on it", () =>
@@ -118,7 +117,7 @@ it.effect("stretches a layer's pixels with the transforms on it", () =>
     }
     expect(uniform(8, 4)).toBe(true)
     expect(uniform(8, 8)).toBe(false)
-  }).pipe(Effect.provide(BunServices.layer)),
+  }).pipe(Effect.provide(services)),
 )
 
 it.effect("clamps a slant short of a right angle, and refuses a transform that is both parts and a matrix", () =>
@@ -167,5 +166,5 @@ it.effect.skipIf(!skiaBuild)("transforms on Skia as on resvg", () =>
       }
       expect(differing / (expected.length / 4)).toBeLessThan(0.01)
     }
-  }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
+  }).pipe(Effect.scoped, Effect.provide(services)),
 )

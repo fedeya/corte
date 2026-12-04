@@ -3,6 +3,7 @@ import { GallopClip, Hearse, HorseCard, MoonPhoto, Street } from "./media.ts"
 import { Burn } from "./sources.ts"
 import { clamp01, type Ctx, Film, full, length, lerp, type Part, Stamp, type Token, Typed, Vignette } from "./look.ts"
 import { height, width } from "./timeline.ts"
+import { Black, Fell, FellItalic, Mono } from "./fonts.ts"
 
 // The silent eras: Muybridge's horse, the jam that gave Méliès the cut, and his rocket in the
 // Moon's eye. Each draws its era's frame, counted from the era's own start.
@@ -34,8 +35,8 @@ const Clapper = (h: Video.H, frame: number) => {
   const line = (y: number, label: string, value: string) =>
     h.label
       .geometry({ x: 70, y })
-      .style({ fontSize: 46, fill: "#EDEDED", family: "Fell" })
-      .children(label, h.span.style({ fill: "#FFFFFF", fontSize: 64, family: "FellItalic" }).children(`  ${value}`))
+      .style({ fontSize: 46, fill: "#EDEDED", font: Fell })
+      .children(label, h.span.style({ fill: "#FFFFFF", fontSize: 64, font: FellItalic }).children(`  ${value}`))
   return h.group(
     h.rect.geometry(full).style({ fill: "#0A0A0A" }),
     h.rect.geometry(full).style({
@@ -66,23 +67,17 @@ const Clapper = (h: Video.H, frame: number) => {
           ),
         h.label
           .geometry({ x: 450, y: 210 })
-          .style({ fontSize: 92, fill: "#FFFFFF", family: "Fell", anchor: "middle", letterSpacing: 18 })
+          .style({ fontSize: 92, fill: "#FFFFFF", font: Fell, anchor: "middle", letterSpacing: 18 })
           .children("CUADRO"),
         h.rect.geometry({ x: 40, y: 250, width: 820, height: 3 }).style({ fill: "#BDBDBD" }),
         line(340, "SCENE", "1878"),
         line(430, "TAKE", "1"),
         line(520, "DIRECTOR", "corte"),
         h.rect.geometry({ x: 450, y: 250, width: 3, height: 360 }).style({ fill: "#BDBDBD" }),
-        h.label.geometry({ x: 500, y: 340 }).style({ fontSize: 40, fill: "#EDEDED", family: "Fell" }).children("ROLL"),
-        h.label.geometry({ x: 500, y: 430 }).style({ fontSize: 40, fill: "#EDEDED", family: "Fell" }).children("FPS"),
-        h.label
-          .geometry({ x: 660, y: 430 })
-          .style({ fontSize: 64, fill: "#FFFFFF", family: "FellItalic" })
-          .children("30"),
-        h.label
-          .geometry({ x: 660, y: 340 })
-          .style({ fontSize: 64, fill: "#FFFFFF", family: "FellItalic" })
-          .children("A"),
+        h.label.geometry({ x: 500, y: 340 }).style({ fontSize: 40, fill: "#EDEDED", font: Fell }).children("ROLL"),
+        h.label.geometry({ x: 500, y: 430 }).style({ fontSize: 40, fill: "#EDEDED", font: Fell }).children("FPS"),
+        h.label.geometry({ x: 660, y: 430 }).style({ fontSize: 64, fill: "#FFFFFF", font: FellItalic }).children("30"),
+        h.label.geometry({ x: 660, y: 340 }).style({ fontSize: 64, fill: "#FFFFFF", font: FellItalic }).children("A"),
       ),
   )
 }
@@ -157,7 +152,7 @@ const Gallop = (h: Video.H, now: Video.Now, ctx: Ctx) => {
     ),
     Stamp(h, f, ctx, {
       text: "1878",
-      family: "Fell",
+      font: Fell,
       fill: cream,
       stroke: { color: ink, width: 10 },
       letterSpacing: 24,
@@ -172,7 +167,7 @@ const Gallop = (h: Video.H, now: Video.Now, ctx: Ctx) => {
         .join("")
         .slice(0, Math.floor(code))
       const done = code >= length(gallopCode)
-      const caret = Video.textWidth(ctx.fonts, shown, 40, "Mono")
+      const caret = Video.textWidth(ctx.fonts, shown, 40, Mono)
       return h.group
         .translateBy({ x: 0, y: 80 * (1 - panelIn) })
         .opacity(clamp01(panelIn * 1.5))
@@ -183,7 +178,7 @@ const Gallop = (h: Video.H, now: Video.Now, ctx: Ctx) => {
             .style({ fill: "#0E0C16", opacity: 0.92, stroke: { color: "#3A3550", width: 2 } }),
           h.label
             .geometry({ x: 132, y: 794 })
-            .style({ fontSize: 40, fill: plain, family: "Mono" })
+            .style({ fontSize: 40, fill: plain, font: Mono })
             .children(...Typed(h, gallopCode, code)),
           h.rect
             .geometry({ x: 134 + caret, y: 758, width: 4, height: 46 })
@@ -195,7 +190,7 @@ const Gallop = (h: Video.H, now: Video.Now, ctx: Ctx) => {
             ? [
                 h.label
                   .geometry({ x: 132, y: 870 })
-                  .style({ fontSize: 34, fill: muted, family: "Mono" })
+                  .style({ fontSize: 34, fill: muted, font: Mono })
                   .children(
                     `// frame ${String(Moment.toFrame(now.at, now.fps)).padStart(3, "0")}  →  `,
                     h.span.style({ fill: "#DCFF47" }).children(`photos[${photo(running)}]`),
@@ -312,7 +307,7 @@ export const Jam: Part = (h, { frame }, ctx) => {
     ...(frame === resumeAt - 1 ? [h.rect.geometry(full).style({ fill: "#FFF6E0" })] : []),
     Stamp(h, frame, ctx, {
       text: "1896",
-      family: "Fell",
+      font: Fell,
       fill: cream,
       stroke: { color: ink, width: 10 },
       letterSpacing: 24,
@@ -323,7 +318,7 @@ export const Jam: Part = (h, { frame }, ctx) => {
       : [
           h.label
             .geometry({ x: 64, y: 196 })
-            .style({ fontSize: 34, fill: cream, family: "FellItalic", opacity: Animation.progress(frame, 40, 10) })
+            .style({ fontSize: 34, fill: cream, font: FellItalic, opacity: Animation.progress(frame, 40, 10) })
             .children("Georges Méliès, Paris"),
         ]),
     // Over the print, in today's red marker: what changed in the cut.
@@ -350,7 +345,7 @@ export const Jam: Part = (h, { frame }, ctx) => {
                         .style({
                           fontSize: 64,
                           fill: "#FFFFFF",
-                          family: "Black",
+                          font: Black,
                           box: { fill: "#FF2D2D", padding: { x: 22, y: 10 }, radius: 8 },
                         })
                         .children("THIS WAS A BUS"),
@@ -543,7 +538,7 @@ export const Moon: Part = (h, { frame }, ctx) => {
             .style({
               fontSize: 78,
               fill: "#F6E9C8",
-              family: "Fell",
+              font: Fell,
               anchor: "middle",
               letterSpacing: 8,
               opacity: clamp01(title * 3),
@@ -556,7 +551,7 @@ export const Moon: Part = (h, { frame }, ctx) => {
     Vignette(h, 0.4),
     Stamp(h, frame, ctx, {
       text: "1902",
-      family: "Fell",
+      font: Fell,
       fill: cream,
       stroke: { color: ink, width: 10 },
       letterSpacing: 24,

@@ -79,7 +79,7 @@ export const Title = Video.view({
 ## A film from its timeline
 
 ```ts
-import { Captions, Composition, Film, Moment, Sound, Speech, Tempo } from "corte"
+import { Captions, Composition, Film, GoogleFonts, Moment, Sound, Speech, Tempo } from "corte"
 import { Effect } from "effect"
 
 class Narrator extends Speech.Voice<Narrator>()("film/Narrator", { speaker: "NARRATOR" }) {}
@@ -103,7 +103,7 @@ const timeline = () =>
 
 export default Film.composition({
   video: { width: 1920, height: 1080, fps: 30 },
-  assets: { fonts: { Body: new URL("./assets/fonts/Body.ttf", import.meta.url) } },
+  assets: { fonts: [GoogleFonts.Inter({ weight: 600 })] },
   timeline,
   captions: { linger: "0.4 seconds", draw: Captions.box({ fontSize: 46 }) },
 }).pipe(
@@ -249,21 +249,25 @@ Blend modes: `multiply`, `screen`, `overlay`, `darken`, `lighten`, `color-dodge`
   timeline reads its size, and a clip's length, with `yield* Assets.info(Logo)`. A logo or an icon
   as an SVG file is an image too, `Assets.image("Logo", new URL("./logo.svg", import.meta.url))`,
   drawn as vectors at any size: don't redraw it with `h.path` or turn it into a PNG. Its text is
-  drawn with the film's fonts: a family it names (`font-family="Arial"`) is the font under that
-  key, or the one whose file's face it is, and otherwise the default, which `corte check` warns of
-  (`svg_font_missing`). Declare the font it asks for under its name, its own file or one with its
-  metrics, `fonts: { Arial: new URL("./fonts/Arimo-Bold.ttf", import.meta.url) }`. A picture it
-  links to rather than embeds fails the load.
+  drawn with the film's fonts: a family it names (`font-family="Arial"`) is the font of that
+  name, or the one whose file's face it is, and otherwise the default, which `corte check` warns
+  of (`svg_font_missing`). Declare the font it asks for by its name, its own file or one with its
+  metrics, `GoogleFonts.Arimo({ weight: 700, name: "Arial" })`. A picture it links to rather than
+  embeds fails the load.
 - Text without a style is 16 pixels and black, as in CSS: give a label its `fontSize` and `fill`.
 - `fit` is `contain` (default), `cover` or `fill`. `sampling: "pixelated"` for pixel art.
 - Text `y` is the **baseline** of the first line, not its top.
 
 ## Text and layout
 
-- Fonts are TTF or OTF files declared in `assets.fonts` under keys you pick; text picks one with
-  `family: "Key"`. One file is one face, so weights are keys of their own. With more than one
-  font, set `defaultFont`. corte never reads system fonts. A missing key is a typed error. A film
-  without text needs no font: leave `fonts` out.
+- A font face is a value, declared in `assets.fonts: [Body, Bold]` and set by value,
+  `.style({ font: Bold })` on a label or a span. `GoogleFonts` has a function per Google Fonts
+  family, named as next/font names them (`Inter`, `Press_Start_2P`), typed with its weights and
+  italics: `GoogleFonts.Lora({ weight: 500, style: "italic" })`; a weight it lacks doesn't
+  compile. It downloads once into corte's cache and loads offline after. `Assets.font("Brand",
+  url)` is a static TTF or OTF file of your own. One value is one face, so bold is a value of its
+  own, and a span's face replaces its label's. The first declared face is the default; a film
+  that declares none is set in Google's Inter. corte never reads system fonts.
 - `anchor: "start" | "middle" | "end"` aligns each line to `x`; centering needs no measuring.
 - `maxWidth` wraps at spaces, `lineHeight` (1.2) spaces lines, `\n` breaks, `baseline: "last"`
   makes `y` the last line's baseline, so text grows upward (subtitles).
@@ -289,7 +293,7 @@ Blend modes: `multiply`, `screen`, `overlay`, `darken`, `lighten`, `color-dodge`
 - `corte inspect Film.ts --at <frame> --json` prints `layout`: each node's box in the frame, the
   size each text is drawn at and whether it fits, and the stacks whose contents overflow them.
 - When nothing else fits, measure: read the fonts, `reads: { fonts: Video.Fonts }`, and call
-  `Video.textWidth(h.reads.fonts, text, fontSize, family)`. Kerning isn't applied.
+  `Video.textWidth(h.reads.fonts, text, fontSize, Bold)`. Kerning isn't applied.
 
 ## Animation helpers
 
@@ -391,7 +395,7 @@ const line = yield* Narrator.say("And the payoff.")         // { start, end }: a
   Supertonic's license asks you to say the voice is machine-generated, in the credits for
   example, and to impersonate no one.
 - **Captions** come from the lines, under each voice's `speaker`. Burn them in with
-  `captions: { linger: "0.4 seconds", draw: Captions.box({ fontSize, fill, speakerFill, family, background, opacity, bottom }) }`,
+  `captions: { linger: "0.4 seconds", draw: Captions.box({ fontSize, fill, speakerFill, font, background, opacity, bottom }) }`,
   or draw your own with `draw: VideoUI.overlay(Caption)`, a view whose props are
   `{ caption: Captions.Active }`, with `text`, `speaker`, `age` and `remaining` frames; one with
   props of its own maps the caption to them, `VideoUI.overlay(Caption, (caption) => ({ caption, size }))`.

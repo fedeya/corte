@@ -32,8 +32,10 @@ export type Metrics = typeof Metrics.Type
 
 /** The metrics of every font a composition declares, published as `Video.Fonts`. */
 export const Fonts = Schema.Struct({
-  /** The key of the font text that names none is set in; none when the film declares no font. */
+  /** The name of the face text that names none is set in; none when there is no face at all. */
   defaultFamily: Schema.optionalKey(Schema.String),
+  /** Why there is no face at all: the film declares none, and Google's Inter couldn't be downloaded. */
+  unavailable: Schema.optionalKey(Schema.String),
   families: Schema.Record(Schema.String, Metrics),
 })
 export type Fonts = typeof Fonts.Type

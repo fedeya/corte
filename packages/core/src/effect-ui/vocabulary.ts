@@ -1,6 +1,7 @@
 import type * as Component from "effect/ui/Component"
 import * as View from "effect/ui/View"
 import * as Schema from "effect/Schema"
+import type * as Assets from "../render/assets.ts"
 import * as Metrics from "../text/metrics.ts"
 import { component, type Drawn, type Elements, type H, viewProp } from "./elements.ts"
 import type { Fonts, Provided } from "./shared.ts"
@@ -110,11 +111,12 @@ export const view = <
 }
 
 /**
- * Width of `text` at `fontSize`, in `family` or the default font, in pixels, from the fonts a view
- * reads: `Video.textWidth(h.reads.fonts, text, 96)`. Kerning isn't applied. Reach for it only where
- * boxes, badges, wrapping and stacks don't already lay the text out.
+ * Width of `text` at `fontSize`, in `font` or the default face, in pixels, from the fonts a view
+ * reads: `Video.textWidth(h.reads.fonts, text, 96, Bold)`. Kerning isn't applied. Reach for it only
+ * where boxes, badges, wrapping and stacks don't already lay the text out. A face the composition
+ * doesn't declare measures 0.
  *
  * @category measuring
  */
-export const textWidth = (fonts: Fonts, text: string, fontSize: number, family?: string): number =>
-  Metrics.width(fonts, text, fontSize, family)
+export const textWidth = (fonts: Fonts, text: string, fontSize: number, font?: Assets.FontFile): number =>
+  Metrics.width(fonts, text, fontSize, font?.name)

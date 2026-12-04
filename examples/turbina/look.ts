@@ -3,6 +3,7 @@ import { Duration, Option } from "effect"
 import { type Mesh, Pampa } from "./world.ts"
 import { Viaje, type Trip } from "./shaders.ts"
 import { height, width } from "./timeline.ts"
+import { Bungee, Inter } from "./fonts.ts"
 
 // What every shot shares: how it reads the time and the beat, colors, the frame's box, the pampa
 // drawn with its painted textures, and the trip laid over anything.
@@ -87,11 +88,11 @@ export const Vane = (h: Video.H, name = "vane") =>
         .style({ fill: "#C8C0AE", stroke: { color: "#8E2A1F", width: 6 } }),
       h.label
         .geometry({ x: 256, y: 160 })
-        .style({ fontSize: 88, fill: "#9B2B20", anchor: "middle", family: "Bungee" })
+        .style({ fontSize: 88, fill: "#9B2B20", anchor: "middle", font: Bungee })
         .children("TURBINA"),
       h.label
         .geometry({ x: 256, y: 214 })
-        .style({ fontSize: 24, fill: "#5C4A3A", anchor: "middle", family: "Inter", letterSpacing: 6 })
+        .style({ fontSize: 24, fill: "#5C4A3A", anchor: "middle", font: Inter, letterSpacing: 6 })
         .children("AYACUCHO · 1931"),
     )
 

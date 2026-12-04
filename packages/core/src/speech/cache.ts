@@ -1,5 +1,4 @@
 import { createHash } from "node:crypto"
-import * as Config from "effect/Config"
 import * as Effect from "effect/Effect"
 import * as FileSystem from "effect/FileSystem"
 import * as Option from "effect/Option"
@@ -8,19 +7,13 @@ import * as Ref from "effect/Ref"
 import * as Stream from "effect/Stream"
 import * as FetchHttpClient from "effect/http/FetchHttpClient"
 import * as HttpClient from "effect/http/HttpClient"
+import * as Cache from "../internal/cache.ts"
 import { SpeechError } from "./synthesizer.ts"
 
 /** Where corte keeps what it downloads and synthesizes: `$CORTE_CACHE`, else `~/.cache/corte`. */
-export const directory = Effect.gen(function* () {
-  const path = yield* Path.Path
-  const read = (name: string) => Config.String(name).pipe(Config.option)
-  const explicit = yield* read("CORTE_CACHE")
-  if (Option.isSome(explicit)) return path.resolve(explicit.value)
-  const xdg = yield* read("XDG_CACHE_HOME")
-  if (Option.isSome(xdg)) return path.join(xdg.value, "corte")
-  const home = yield* read("HOME")
-  return Option.isSome(home) ? path.join(home.value, ".cache", "corte") : path.resolve(".corte-cache")
-}).pipe(Effect.mapError((cause) => new SpeechError({ message: "Cannot tell where to cache speech", cause })))
+export const directory = Cache.directory.pipe(
+  Effect.mapError((cause) => new SpeechError({ message: "Cannot tell where to cache speech", cause })),
+)
 
 /** A file to fetch once and check: its URL, how big it is, and its SHA-256. */
 export interface Download {

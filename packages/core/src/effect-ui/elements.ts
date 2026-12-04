@@ -55,6 +55,23 @@ export type DrawnInput<Msg, R = never> =
 type Input<S extends { readonly Encoded: unknown }> = Settable<S["Encoded"]>
 type Settable<T> = { readonly [K in keyof T]: Record<never, never> extends Pick<T, K> ? T[K] | undefined : T[K] }
 
+/**
+ * A text style as a view gives it: the face is a font value, made with `Assets.font` or
+ * `GoogleFonts` and declared in `assets.fonts`, where the frame keeps its name, `family`.
+ */
+type WithFont<S> = Omit<S, "family"> & {
+  /**
+   * The face to set the text in: `.style({ font: Bold })`. Text without one is set in its label's,
+   * or the first of `assets.fonts`. A face is whole, weight and slant both: a bold stretch inside
+   * italic text is a face of its own, `GoogleFonts.Inter({ weight: 700, style: "italic" })`.
+   */
+  readonly font?: Assets.FontFile | undefined
+}
+
+/** The style with its font value turned into the name the frame keeps. */
+const withFamily = ({ font, ...style }: { readonly font?: Assets.FontFile | undefined }) =>
+  font === undefined ? { ...style, family: undefined } : { ...style, family: font.name }
+
 /** The builder with `fields` set in its paint, over what earlier calls set; `undefined` unsets a field. */
 // Any builder: its handlers and host node are invariant, so only any matches every kind.
 // oxlint-disable-next-line typescript/no-explicit-any
@@ -334,8 +351,8 @@ class Label<Msg, R = never> extends View.ContainerBuilder<Msg, R> {
    * How the text looks: size, font, fill, outline, spacing. `lineHeight`, `maxWidth`, `baseline` and
    * `box` lay out lines, so text along a curve takes none of them. Later calls add to earlier ones.
    */
-  style(style: Input<typeof Scene.TextStyle>): this {
-    return merge(this, style)
+  style(style: WithFont<Input<typeof Scene.TextStyle>>): this {
+    return merge(this, "font" in style ? withFamily(style) : style)
   }
 }
 
@@ -344,8 +361,8 @@ class Span<Msg, R = never> extends View.ContainerBuilder<Msg, R> {
   declare readonly "~With"?: Span<Msg, R | this["~Add"]>
 
   /** What sets the stretch apart; the rest it takes from its label. Later calls add to earlier ones. */
-  style(style: Input<typeof Scene.RunStyle>): this {
-    return merge(this, style)
+  style(style: WithFont<Input<typeof Scene.RunStyle>>): this {
+    return merge(this, "font" in style ? withFamily(style) : style)
   }
 }
 

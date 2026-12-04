@@ -1,7 +1,7 @@
-import { BunServices } from "@effect/platform-bun"
 import { expect, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
 import { Pixels, Scene, Space } from "corte"
+import { services } from "./support.ts"
 
 // The GPU is a service: what Space and shaders use of it, typed. These tests stand others in for
 // corte's renderer, so they never open it and run on any platform: one that has nothing to draw
@@ -76,7 +76,7 @@ it.effect("fails a shader or a world with why, when the GPU it's given has nothi
       source: "Room",
       reason: { _tag: "GpuFailedError", cause: failing },
     })
-  }).pipe(Effect.provideService(Pixels.Gpu, nowhere), Effect.provide(BunServices.layer)),
+  }).pipe(Effect.provideService(Pixels.Gpu, nowhere), Effect.provide(services)),
 )
 
 /** Its params in the struct as WGSL lays it out: a number after a color packs into the color's last four bytes. */
@@ -102,7 +102,7 @@ it.effect("hands a shader's GPU its own code first, the struct its params make, 
     expect(wgsl).toContain("struct Params {\n  a: f32,\n  tint: vec3f,\n  b: f32,\n  at: vec2f,\n}")
     expect([...(asked.params[0] ?? [])]).toEqual([0.25, 0, 0, 0, 0, 1, 0, 0.5, 3, 4, 0, 0])
     expect([...canvas.rgba]).toEqual([255, 0, 128, 255, 255, 0, 128, 255])
-  }).pipe(Effect.provide(BunServices.layer)),
+  }).pipe(Effect.provide(services)),
 )
 
 it.effect("stages a world's meshes on the GPU it's given, and hands it each exposure of a frame", () =>
@@ -123,5 +123,5 @@ it.effect("stages a world's meshes on the GPU it's given, and hands it each expo
     expect(asked.frames[0]?.length).toBe(3)
     expect(asked.frames[0]?.[0]?.rows.length).toBeGreaterThan(0)
     expect([...canvas.rgba.subarray(0, 4)]).toEqual([10, 20, 30, 255])
-  }).pipe(Effect.provide(BunServices.layer)),
+  }).pipe(Effect.provide(services)),
 )

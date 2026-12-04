@@ -43,7 +43,7 @@ const Title = Video.view({
 export default Composition.entry(
   VideoUI.composition({
     video,
-    assets: { fonts: { Inter: new URL("./Inter-SemiBold.otf", import.meta.url) } },
+    assets: {},
     component: Title,
   }),
 )
@@ -51,7 +51,7 @@ export default Composition.entry(
 
 `Composition.entry` marks the film's entry, and checks that it needs nothing besides what `corte` provides, so a service it needs and nobody provides is a type error here, not a failure when it renders.
 
-`assets` lists the files a composition draws with: fonts, images and videos, each under a name you choose. The font is a file you ship with the composition: corte never reads system fonts, so a render looks the same on every machine.
+`assets` lists what a composition draws with: fonts, images and videos, each a value with a name you choose. This one declares none, so its text is set in Google's Inter, which corte downloads once into its cache. corte never reads system fonts, so a render looks the same on every machine; to pick a face, declare it, `fonts: [GoogleFonts.Inter({ weight: 600 })]`.
 
 Values that animation pushes past their range are fine. The spring above starts at a scale of 0 and overshoots 1; an easing can take an opacity to 1.04. corte clamps them when it checks the frame.
 

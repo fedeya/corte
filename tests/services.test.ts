@@ -1,4 +1,3 @@
-import { BunServices } from "@effect/platform-bun"
 import { expect, it } from "@effect/vitest"
 import { Effect, Fiber, FileSystem, Layer, Option, Path, Ref, Schema, Stream } from "effect"
 import { TestClock } from "effect/testing"
@@ -7,6 +6,7 @@ import { keyframes } from "corte/Animation"
 import { FrameIndex, make, prepare } from "corte/Composition"
 import { Movie, Resvg, Scene } from "corte"
 import { Rasterizer } from "corte/Rasterizer"
+import { services } from "./support.ts"
 
 const format = { width: 16, height: 16, fps: 10 }
 
@@ -64,7 +64,7 @@ it.live("keeps a frame's own error, with its tag, through the MP4 export", () =>
     const glitch: Glitch = error
     expect(glitch.frame).toBe(3)
     expect(yield* fs.readDirectory(directory)).toEqual([])
-  }).pipe(Effect.provide(BunServices.layer)),
+  }).pipe(Effect.provide(services)),
 )
 
 it.live("rasterizes frames concurrently and hands them to the encoder in order", () =>
@@ -104,7 +104,7 @@ it.live("rasterizes frames concurrently and hands them to the encoder in order",
     )
     expect(received).toEqual([0, 1, 2, 3, 4, 5, 6, 7])
     expect(yield* Ref.get(peak)).toBeGreaterThan(1)
-  }).pipe(Effect.provide(BunServices.layer)),
+  }).pipe(Effect.provide(services)),
 )
 
 it.effect("counts mixing the sound in the render's wall time, as writing the movie", () =>
@@ -126,7 +126,7 @@ it.effect("counts mixing the sound in the render's wall time, as writing the mov
     )
     yield* TestClock.adjust("1 second")
     expect((yield* Fiber.join(rendering)).wallMs).toBe(1000)
-  }).pipe(Effect.provide(BunServices.layer)),
+  }).pipe(Effect.provide(services)),
 )
 
 it.effect("rejects keyframes out of order in the error channel", () =>

@@ -1,0 +1,36 @@
+import * as Fonts from "./fonts.ts"
+
+// What every function of `corte/GoogleFonts` is: a Google Fonts family, whose call makes one of its
+// faces. The family's weights, upright and italic, are its type, so a face it lacks doesn't compile.
+
+/** A face of a family: a weight it has, upright or italic, and the name it goes by. */
+export type Options<Upright extends number, Italic extends number> = (
+  | (Weight<Upright> & { readonly style?: "normal" | undefined })
+  | ([Italic] extends [never] ? never : Weight<Italic> & { readonly style: "italic" })
+) & {
+  /**
+   * The name frames and SVGs know the face by: `Inter`, `Inter 700` or `Inter 700 italic` unless
+   * given. Name it as an imported SVG's text does to set that text in it: `{ name: "Arial" }`.
+   */
+  readonly name?: string | undefined
+}
+
+// Weight 400 is the default, where the family has it.
+type Weight<W extends number> = 400 extends W ? { readonly weight?: W | undefined } : { readonly weight: W }
+
+/** The arguments of a family's call: its face's options, which a family without a 400 can't leave out. */
+export type Arguments<Upright extends number, Italic extends number> = 400 extends Upright
+  ? [options?: Options<Upright, Italic>]
+  : [options: Options<Upright, Italic>]
+
+/** A Google Fonts family: call it for one of its faces, an `Assets.FontFile`. */
+export type Family<Upright extends number, Italic extends number> = (
+  ...options: Arguments<Upright, Italic>
+) => Fonts.FontFile
+
+export const family =
+  <Upright extends number, Italic extends number = never>(name: string): Family<Upright, Italic> =>
+  (...[options]: Arguments<Upright, Italic>) => {
+    const face: Fonts.GoogleFace = { family: name, weight: options?.weight ?? 400, style: options?.style ?? "normal" }
+    return Fonts.make(options?.name ?? Fonts.googleName(face), { _tag: "Google", ...face })
+  }

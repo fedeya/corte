@@ -1,7 +1,7 @@
-import { BunServices } from "@effect/platform-bun"
 import { expect, it } from "@effect/vitest"
 import { Effect, FileSystem, Path } from "effect"
 import * as Skill from "../packages/cli/src/skill.ts"
+import { services } from "./support.ts"
 
 it.effect("installs corte's skill once for every agent, linked for Claude Code, and replaces an older one", () =>
   Effect.gen(function* () {
@@ -24,5 +24,5 @@ it.effect("installs corte's skill once for every agent, linked for Claude Code, 
     expect(second).toMatchObject({ linked: true, replaced: true })
     expect(yield* fs.exists(path.join(project, ".agents/skills/corte/stale.md"))).toBe(false)
     expect(yield* fs.exists(path.join(project, ".claude/skills/corte/templates/film/Film.ts"))).toBe(true)
-  }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
+  }).pipe(Effect.scoped, Effect.provide(services)),
 )

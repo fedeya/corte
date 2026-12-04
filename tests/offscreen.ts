@@ -1,8 +1,7 @@
-import { BunServices } from "@effect/platform-bun"
 import { Effect, Layer } from "effect"
 import { Base64 } from "effect/encoding"
 import { Assets, Rasterizer, Resvg, Scene, Skia } from "corte"
-import { fonts } from "./support.ts"
+import { fonts, services } from "./support.ts"
 
 // Frames resvg used to abort the whole process on, with a node out of the frame. Run as a script,
 // this draws one of them in its own process and prints what came of it, so a test can watch a
@@ -151,7 +150,7 @@ if (import.meta.main) {
     )
   }).pipe(
     Effect.scoped,
-    Effect.provide((backend === "skia-cpu" ? Skia.layer : Resvg.layer).pipe(Layer.provideMerge(BunServices.layer))),
+    Effect.provide((backend === "skia-cpu" ? Skia.layer : Resvg.layer).pipe(Layer.provideMerge(services))),
   )
   console.log(JSON.stringify(await Effect.runPromise(program)))
 }

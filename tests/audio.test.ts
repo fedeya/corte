@@ -1,9 +1,9 @@
-import { BunServices } from "@effect/platform-bun"
 import { expect, it } from "@effect/vitest"
 import { Duration, Effect, FileSystem, Path, Schema, Stream } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { assets } from "../examples/hello-video/settings.ts"
 import { Composition, Film, Mix, Moment, Movie, Resvg, Sound, Video } from "corte"
+import { services } from "./support.ts"
 
 const format = { width: 64, height: 32, fps: 25 }
 const sampleRate = 48_000
@@ -141,7 +141,7 @@ it.live(
       expect(rms(0, 1.15, 1.35)).toBeCloseTo(unducked, 2)
       expect(rms(0, 1.45, 1.75)).toBeLessThan(0.005)
       expect(rms(1, 1.45, 1.75)).toBeLessThan(0.005)
-    }).pipe(Effect.provide(BunServices.layer)),
+    }).pipe(Effect.provide(services)),
 )
 
 it.live("keeps the output as it was when the soundtrack under it can't be read", () =>
@@ -160,7 +160,7 @@ it.live("keeps the output as it was when the soundtrack under it can't be read",
     expect(error.message).toContain("FFmpeg")
     expect(yield* fs.readFileString(output)).toBe("previous output")
     expect(yield* fs.readDirectory(directory)).toEqual(["video.mp4"])
-  }).pipe(Effect.provide(BunServices.layer)),
+  }).pipe(Effect.provide(services)),
 )
 
 it.live("filters each sound on its own: a megaphone thins a hum, a hall rings after a click", () =>
@@ -196,7 +196,7 @@ it.live("filters each sound on its own: a megaphone thins a hum, a hall rings af
     expect(rms(0, 0.1, 0.5)).toBeLessThan(rms(1, 0.1, 0.5) * 0.25)
     // The click is over 50 ms after 1.2 s; its echoes come back for a while after.
     expect(rms(0, clicked + 0.08, clicked + 0.4)).toBeGreaterThan(0.01)
-  }).pipe(Effect.provide(BunServices.layer)),
+  }).pipe(Effect.provide(services)),
 )
 
 it.live("ducks music and ambience under dialogue, and leaves effects as they are", () =>
@@ -235,5 +235,5 @@ it.live("ducks music and ambience under dialogue, and leaves effects as they are
     expect(yield* level("music")).toBeLessThan(0.8)
     expect(yield* level("ambience")).toBeLessThan(0.8)
     expect(yield* level("effects")).toBeCloseTo(1, 2)
-  }).pipe(Effect.provide(BunServices.layer)),
+  }).pipe(Effect.provide(services)),
 )

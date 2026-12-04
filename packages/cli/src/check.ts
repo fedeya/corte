@@ -59,8 +59,9 @@ export interface Box {
  *   cuts it before a source draws the texture on the frame.
  * - `text_missing_glyphs` (warning): text with characters its font has no glyph for, which draw as
  *   an empty box or nothing.
- * - `svg_font_missing` (warning): an SVG image whose text asks for a font family that is neither a
- *   key of the composition's fonts nor a face of one, so it's drawn in the default font instead.
+ * - `svg_font_missing` (warning): an SVG image whose text asks for a font family that is neither
+ *   the name of one of the composition's fonts nor a face of one, so it's drawn in the default font
+ *   instead.
  */
 export interface Finding {
   readonly code:
@@ -220,7 +221,7 @@ const pictureOf = (
           box,
           missing: drawing.missingFonts,
           asset,
-          message: `Image "${asset}" at ${node} sets text in ${named}, which none of assets.fonts is, so it's drawn in "${drawing.drawnIn}" instead: declare a font under that name in assets.fonts, its own file or one with its metrics, or export the SVG's text as paths`,
+          message: `Image "${asset}" at ${node} sets text in ${named}, which none of assets.fonts is, so it's drawn in "${drawing.drawnIn}" instead: declare a font by that name in assets.fonts, its own file (Assets.font(${JSON.stringify(drawing.missingFonts[0])}, file)) or a Google face with its metrics ({ name: ${JSON.stringify(drawing.missingFonts[0])} }), or export the SVG's text as paths`,
         },
       ]
     }
@@ -246,7 +247,7 @@ const pictureOf = (
           node,
           text: text.text,
           box,
-          message: `Text ${quoted} at ${node} names no font, and assets.fonts declares none: declare the font to set it in`,
+          message: `Text ${quoted} at ${node} has no font: assets.fonts declares none, and Google's Inter, which it would be set in, didn't download. Connect once to download Inter, or declare a font`,
         },
       ]
     }

@@ -1,5 +1,6 @@
 import { BunRuntime, BunServices } from "@effect/platform-bun"
 import { Console, Duration, Effect, Equal, FileSystem, Path, Schema, Stdio, Stream } from "effect"
+import { FetchHttpClient } from "effect/http"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { renderAsync } from "@resvg/resvg-js"
 import { Composition, Resvg } from "corte"
@@ -102,7 +103,9 @@ const prepareFixture = Effect.fn("RasterBenchmark.prepareFixture")(function* (di
   const { video, sceneAt, assets } = yield* Composition.prepare(showcase)
   const toSvg = Resvg.svg(assets)
   const { fonts, images } = files
-  const [fontFamily, font] = Object.entries(fonts)[0] ?? ["Inter", ""]
+  const [first] = fonts ?? []
+  const fontFamily = first?.name ?? "Inter"
+  const font = first?.origin._tag === "File" ? first.origin.file : ""
   const absolutePath = (file: string | URL) =>
     typeof file === "string" ? Effect.succeed(path.resolve(file)) : path.fromFileUrl(file)
   const fontPath = yield* absolutePath(font)
@@ -280,6 +283,6 @@ const main = Effect.gen(function* () {
   if (mode === "--resvg-worker" && directory !== undefined) return yield* resvgWorker(directory, samples)
   if (args.length !== 0) return yield* new BenchmarkError({ message: "Usage: bun run benchmark:raster" })
   return yield* benchmark
-}).pipe(Effect.scoped, Effect.provide(BunServices.layer))
+}).pipe(Effect.scoped, Effect.provide([BunServices.layer, FetchHttpClient.layer]))
 
 BunRuntime.runMain(main)

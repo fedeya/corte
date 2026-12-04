@@ -1,5 +1,6 @@
 import { BunRuntime, BunServices } from "@effect/platform-bun"
 import { Console, Deferred, Duration, Effect, Fiber, FileSystem, Layer, Path, Schema, Stdio } from "effect"
+import { FetchHttpClient } from "effect/http"
 import showcase from "../examples/showcase/Showcase.ts"
 import { Composition, Movie, Resvg, Skia } from "corte"
 import { RasterError, RasterFailedError, Rasterizer } from "corte/Rasterizer"
@@ -112,6 +113,6 @@ const main = Effect.gen(function* () {
   const prepareMs = Duration.toMillis(preparation)
   const peakRssMiB = yield* Effect.sync(() => process.resourceUsage().maxRSS / 1024)
   yield* Console.log(JSON.stringify({ ...result, prepareMs, totalMs: prepareMs + result.wallMs, peakRssMiB }))
-}).pipe(Effect.scoped, Effect.provide(BunServices.layer))
+}).pipe(Effect.scoped, Effect.provide([BunServices.layer, FetchHttpClient.layer]))
 
 BunRuntime.runMain(main)

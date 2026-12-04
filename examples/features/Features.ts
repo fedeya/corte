@@ -124,5 +124,9 @@ const Tour = Video.view({
 })
 
 export default Composition.entry(
-  VideoUI.composition({ video, assets: { fonts: { Inter: inter }, images: [Wave], videos: [Bars] }, component: Tour }),
+  VideoUI.composition({
+    video,
+    assets: { fonts: [Assets.font("Inter", inter)], images: [Wave], videos: [Bars] },
+    component: Tour,
+  }),
 )

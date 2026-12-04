@@ -1,4 +1,4 @@
-import { Cut, type Video } from "corte"
+import { Cut, GoogleFonts, type Video } from "corte"
 import { Option } from "effect"
 import { height, width } from "./timeline.ts"
 
@@ -17,8 +17,11 @@ export const color = {
   placeholder: "#FF00FF",
 } as const
 
-/** Font keys, as `assets.fonts` in Film.ts declares them. */
-export const font = { display: "Display", body: "Body" } as const
+/**
+ * The film's faces, placeholders until the look is designed: replace them with the film's own, a
+ * Google family's (`GoogleFonts.Archivo({ weight: 800 })`) or a file's (`Assets.font(name, url)`).
+ */
+export const font = { display: GoogleFonts.Inter({ weight: 700 }), body: GoogleFonts.Inter({ weight: 600 }) } as const
 
 /** Type sizes for a frame 1080 pixels high. Nothing that must be read is smaller than `small`. */
 export const size = { hero: 168, title: 104, body: 60, small: 42 } as const

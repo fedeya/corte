@@ -79,8 +79,8 @@ export class OutOfReachError extends Schema.TaggedError<OutOfReachError>("corte/
 }
 
 /**
- * Text that names no font, in a film that declares none: `assets.fonts` needs the font to set it
- * in. `Svg.render` fails with it, and a render, a strip or `corte frame` adds the frame.
+ * Text that names no font, in a film that declares none and couldn't download Google's Inter, which
+ * it would be set in by default: `assets.fonts` needs a font to set it in, or Inter needs to download. `Svg.render` fails with it, and a render, a strip or `corte frame` adds the frame.
  *
  * @category errors
  */
@@ -93,17 +93,24 @@ export class TextWithoutFontError extends Schema.TaggedError<TextWithoutFontErro
     text: Schema.String,
     /** The frame it happened in, once a render, a strip or `corte frame` knows it. */
     frame: Schema.optionalKey(FrameIndex),
+    /** Why Google's Inter, which a film that declares no font is set in, isn't there. */
+    unavailable: Schema.optionalKey(Schema.String),
   },
 ) {
   override get message(): string {
     const said = JSON.stringify(this.text.length > 40 ? `${this.text.slice(0, 39)}…` : this.text)
     const where = this.frame === undefined ? "" : ` in frame ${this.frame}`
-    return `Text ${said} at ${this.node}${where} names no font, and assets.fonts declares none: declare the font to set it in`
+    const why =
+      this.unavailable === undefined
+        ? ""
+        : `, and Google's Inter, which it would be set in, didn't download (${this.unavailable})`
+    return `Text ${said} at ${this.node}${where} has no font: assets.fonts declares none${why}. Connect once to download Inter, or declare a font`
   }
 
   /** The same error, naming the frame it happened in. */
   inFrame(frame: FrameIndex): TextWithoutFontError {
-    return new TextWithoutFontError({ node: this.node, text: this.text, frame })
+    const { node, text, unavailable } = this
+    return new TextWithoutFontError({ node, text, frame, ...(unavailable === undefined ? {} : { unavailable }) })
   }
 }
 
@@ -293,7 +300,15 @@ const faceOf = (fonts: Metrics.Fonts, key: string) => {
 // The face text is set in: the one it names, or the default; a film that declares no font has none.
 const textFaceOf = (fonts: Metrics.Fonts, family: string | undefined, node: string, text: string) => {
   const key = family ?? fonts.defaultFamily
-  return key === undefined ? Effect.fail(new TextWithoutFontError({ node, text })) : faceOf(fonts, key)
+  return key === undefined
+    ? Effect.fail(
+        new TextWithoutFontError({
+          node,
+          text,
+          ...(fonts.unavailable === undefined ? {} : { unavailable: fonts.unavailable }),
+        }),
+      )
+    : faceOf(fonts, key)
 }
 
 const faceAttributes = ({ face }: Metrics.Metrics) =>

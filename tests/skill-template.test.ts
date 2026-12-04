@@ -1,12 +1,18 @@
-import { BunServices } from "@effect/platform-bun"
 import { expect, it } from "@effect/vitest"
 import { fileURLToPath, pathToFileURL } from "node:url"
 import { ConfigProvider, Effect, FileSystem, Layer, Path, Predicate } from "effect"
 import { Composition, Pixels, Speech } from "corte"
 import { stereoPcm16 } from "./fixtures/wav.ts"
 import { inter } from "../examples/hello-video/settings.ts"
+
+// The template's placeholder faces, Google's Inter at 600 and 700, served from files here.
+const fonts = google({
+  "Inter 600": inter,
+  "Inter 700": new URL("../examples/cuadro/assets/fonts/Inter-Bold.otf", import.meta.url),
+})
 import { beats, fps, shots, startOf, total } from "../skills/corte/templates/film/timeline.ts"
-import { mono, resvgOver } from "./support.ts"
+import { BunServices } from "@effect/platform-bun"
+import { google, resvgOver } from "./support.ts"
 import { clipsOf } from "./fixtures/mix.ts"
 
 // The skill's film template is what agents copy to start a film, so it has to run on the API as it
@@ -40,9 +46,6 @@ const copied = Effect.gen(function* () {
   yield* fs.copy(fileURLToPath(new URL("../skills/corte/templates/film", import.meta.url)), directory, {
     overwrite: true,
   })
-  yield* fs.makeDirectory(path.join(directory, "assets", "fonts"), { recursive: true })
-  yield* fs.copyFile(fileURLToPath(inter), path.join(directory, "assets", "fonts", "Display.ttf"))
-  yield* fs.copyFile(fileURLToPath(mono.path), path.join(directory, "assets", "fonts", "Body.ttf"))
   const module: unknown = yield* Effect.promise(() => import(pathToFileURL(path.join(directory, "Film.ts")).href))
   const film = Predicate.hasProperty(module, "default") ? module.default : undefined
   // A module loaded at run time has no types left: `Composition.entry` checked them, as the command trusts.
@@ -99,6 +102,6 @@ it.effect(
         ])
         expect(new Set(captions.map(({ speaker }) => speaker))).toEqual(new Set(["NARRATOR"]))
       }),
-    ).pipe(Effect.provide([tones, Pixels.Gpu.layer]), Effect.scoped, Effect.provide(BunServices.layer)),
+    ).pipe(Effect.provide([tones, Pixels.Gpu.layer]), Effect.scoped, Effect.provide([BunServices.layer, fonts])),
   60_000,
 )

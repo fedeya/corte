@@ -1,4 +1,3 @@
-import { BunServices } from "@effect/platform-bun"
 import { expect, it } from "@effect/vitest"
 import { existsSync } from "node:fs"
 import { fileURLToPath } from "node:url"
@@ -6,6 +5,7 @@ import { Effect, Option, Schema } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { Assets, Composition, Svg } from "corte"
 import { assets, type Name, scenes } from "./offscreen.ts"
+import { services } from "./support.ts"
 
 // resvg panics, and takes the whole process down, on a group it draws on pixels of its own whose
 // box lands wholly outside a region twice the frame's size around the pixels it joins. These frames
@@ -48,7 +48,7 @@ it.effect("leaves out what can't show: a label beside the frame, a splash faded 
     const pieces = yield* svgOf("pieces")
     expect(pieces.match(/<image/g)).toHaveLength(1)
     expect(pieces.match(/<clipPath/g)).toHaveLength(1)
-  }).pipe(Effect.provide(BunServices.layer)),
+  }).pipe(Effect.provide(services)),
 )
 
 it.effect("bounds a group reaching far before the frame, so the fading groups inside it stay in resvg's reach", () =>
@@ -64,7 +64,7 @@ it.effect("bounds a group reaching far before the frame, so the fading groups in
     expect(yield* svgOf("blurred")).toContain(
       '<filter id="f0" filterUnits="userSpaceOnUse" x="-6" y="-6" width="132" height="92"',
     )
-  }).pipe(Effect.provide(BunServices.layer)),
+  }).pipe(Effect.provide(services)),
 )
 
 it.effect("refuses, as a typed error naming the node, a frame resvg can't reach", () =>
@@ -77,7 +77,7 @@ it.effect("refuses, as a typed error naming the node, a frame resvg can't reach"
     expect(error._tag === "OutOfReachError" ? error.inFrame(Composition.FrameIndex.make(12)).message : "").toContain(
       "Frame 12 can't be drawn with resvg: the ellipse at r.1.1 (corte inspect --json prints the frame's tree) is drawn on pixels from",
     )
-  }).pipe(Effect.provide(BunServices.layer)),
+  }).pipe(Effect.provide(services)),
 )
 
 it.effect(
@@ -100,7 +100,7 @@ it.effect(
       expect(Option.isSome(layered) && "failed" in layered.value ? layered.value.message : "").toContain(
         "the ellipse at r.1.0.1 (corte inspect",
       )
-    }).pipe(Effect.provide(BunServices.layer)),
+    }).pipe(Effect.provide(services)),
   60_000,
 )
 
@@ -123,7 +123,7 @@ it.effect(
         [0x22, 0x44, 0x66],
         [0x22, 0x44, 0x66],
       ])
-    }).pipe(Effect.provide(BunServices.layer)),
+    }).pipe(Effect.provide(services)),
   60_000,
 )
 
@@ -141,6 +141,6 @@ it.effect.skipIf(!skiaBuild)(
         const outcome = yield* drawApart(name, "skia-cpu")
         expect({ name, drawn: pixelsOf(outcome)?.length }).toEqual({ name, drawn: 120 * 80 * 4 })
       }
-    }).pipe(Effect.provide(BunServices.layer)),
+    }).pipe(Effect.provide(services)),
   60_000,
 )

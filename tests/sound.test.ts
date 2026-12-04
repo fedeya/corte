@@ -1,10 +1,10 @@
-import { BunServices } from "@effect/platform-bun"
 import { expect, it } from "@effect/vitest"
 import { Effect } from "effect"
 import { assets } from "../examples/hello-video/settings.ts"
 import { Composition, Film, Sound, Speech, Video } from "corte"
 import { clipsOf } from "./fixtures/mix.ts"
 import { wavSeconds } from "./fixtures/wav.ts"
+import { services } from "./support.ts"
 
 const effects = {
   whoosh: Sound.whoosh(),
@@ -71,7 +71,7 @@ it.effect("synthesizes every effect as an audible WAV, the same every time", () 
     const made = yield* mixOf([long, tone])
     expect(wavSeconds(made.get(long.name)?.bytes ?? new Uint8Array())).toBeCloseTo(1, 3)
     expect(wavSeconds(made.get("tone")?.bytes ?? new Uint8Array())).toBeCloseTo(0.5, 3)
-  }).pipe(Effect.provide(BunServices.layer)),
+  }).pipe(Effect.provide(services)),
 )
 
 it("writes a take made in TypeScript as a WAV, in mono or stereo, as long as its longest channel", () => {
@@ -98,5 +98,5 @@ it.effect("keeps each sound's role in the mix: effects unless it says", () =>
     expect(mix.get("score")?.role).toBe("music")
     expect(mix.get("rain")?.role).toBe("ambience")
     expect(mix.get(Sound.impact.name)?.role).toBe("effects")
-  }).pipe(Effect.provide(BunServices.layer)),
+  }).pipe(Effect.provide(services)),
 )

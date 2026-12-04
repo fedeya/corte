@@ -17,6 +17,7 @@ import {
 } from "./look.ts"
 import { Skin } from "./skin.ts"
 import { air, cow, type Entry, groundAt, heading, type Mesh, morning, type Sky, type Vec3, windmill } from "./world.ts"
+import { Mono, Shrikhand } from "./fonts.ts"
 
 // Act two: the trip, on the beat. Each shot reads the moment it's drawn at and the cut, so the peak
 // can draw any of them again, at any moment of its own.
@@ -241,7 +242,7 @@ export const Bit = Video.view({
         .style({
           fontSize: 34,
           fill: palette.colors.at(-1) ?? cream,
-          family: "Mono",
+          font: Mono,
           letterSpacing: 6,
           box: { fill: palette.colors[0], padding: { x: 14, y: 8 } },
         })
@@ -484,7 +485,7 @@ export const Muuu = Video.view({
                     fontSize: 104 + 16 * kick,
                     fill: arm % 2 === 0 ? cream : "#FFE14D",
                     anchor: "start",
-                    family: "Shrikhand",
+                    font: Shrikhand,
                     stroke: { color: ink, width: 9, join: "round" },
                   })
                   .children(word),

@@ -1,9 +1,9 @@
-import { BunServices } from "@effect/platform-bun"
 import { expect, it } from "@effect/vitest"
 import { Duration, Effect } from "effect"
 import { assets } from "../examples/hello-video/settings.ts"
 import { Captions, Composition, Film, Moment, Speech, Video } from "corte"
 import type { Scene } from "corte"
+import { services } from "./support.ts"
 
 const Black = Video.view({ name: "Black", view: (h) => h.group() })
 
@@ -56,7 +56,7 @@ it.effect("times a film's captions from its lines, lingers, and never overlaps t
     expect(Captions.at(cues, 15)).toBeUndefined()
     expect(Captions.toSrt(cues.slice(0, 1), 10)).toBe("1\n00:00:00,000 --> 00:00:00,600\nFirst\n")
     expect(Captions.toVtt(cues.slice(2), 10)).toBe("WEBVTT\n\n00:00:02.000 --> 00:00:04.100\nSecond\n")
-  }).pipe(Effect.provide(BunServices.layer)),
+  }).pipe(Effect.provide(services)),
 )
 
 it.effect("refuses captions that linger for less than no time, or forever", () =>
@@ -71,7 +71,7 @@ it.effect("refuses captions that linger for less than no time, or forever", () =
       const error = yield* Effect.flip(Composition.prepare(film, undefined))
       expect(error).toMatchObject({ _tag: "LayoutError", reason: { _tag: "InvalidValueError", what: "caption" } })
     }
-  }).pipe(Effect.provide(BunServices.layer)),
+  }).pipe(Effect.provide(services)),
 )
 
 it("names the speaker in WebVTT voice tags and before SubRip lines", () => {
@@ -114,5 +114,5 @@ it.effect("draws a caption where it's told, as wide as it's told, and without th
     ])
     // Off the middle without a width, it wraps narrower, so its box stays in the frame.
     expect(yield* drawn(Captions.box({ fontSize: 8, x: 30 }))).toMatchObject([{ paint: { x: 30, maxWidth: 52 } }])
-  }).pipe(Effect.provide(BunServices.layer)),
+  }).pipe(Effect.provide(services)),
 )

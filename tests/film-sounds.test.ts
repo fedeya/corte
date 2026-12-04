@@ -1,10 +1,10 @@
-import { BunServices } from "@effect/platform-bun"
 import { describe, expect, it } from "@effect/vitest"
 import { Data, Duration, Effect, Schema } from "effect"
 import { assets } from "../examples/hello-video/settings.ts"
 import { Captions, Composition, Film, Mix, Sound, Speech, Video, VideoUI } from "corte"
 import { stereoPcm16 } from "./fixtures/wav.ts"
 import { clipsOf } from "./fixtures/mix.ts"
+import { services } from "./support.ts"
 
 // What a film plays besides its own synths: corte's sound effects, sounds from samples in hand,
 // filters on sounds and lines, and captions burned into the picture.
@@ -60,7 +60,7 @@ describe("A film's sounds", () => {
       expect(Sound.chime({ notes: [60, 64, 67, 72, 76] })).toBe(Sound.chime())
       // Lengths a fraction of a millisecond apart are two sounds.
       expect(Sound.whoosh({ length: "450.2 millis" })).not.toBe(Sound.whoosh({ length: "450.4 millis" }))
-    }).pipe(Effect.provide(BunServices.layer)),
+    }).pipe(Effect.provide(services)),
   )
 
   it.effect("is loudest on the frame of the cut it peaks on, or late at the end of its frame, never early", () =>
@@ -104,7 +104,7 @@ describe("A film's sounds", () => {
       }
       // Late in its frame, the frame after can be louder; the one before never is.
       for (const into of [0.9, 0.99]) expect([30, 31]).toContain((yield* loudest(into)).frame)
-    }).pipe(Effect.provide(BunServices.layer)),
+    }).pipe(Effect.provide(services)),
   )
 
   it.effect(
@@ -219,7 +219,7 @@ describe("A film's sounds", () => {
       expect([sample(2204, 0), sample(2204, 1)]).toEqual([0, 0])
       expect(sample(2205, 0)).toBeCloseTo(0.5, 3)
       expect(sample(2205, 1)).toBeCloseTo(-0.25, 3)
-    }).pipe(Effect.provide(BunServices.layer)),
+    }).pipe(Effect.provide(services)),
   )
 
   it.effect("fails on samples at a rate that isn't one, or no samples at all", () =>
@@ -256,7 +256,7 @@ describe("Filters", () => {
       const prepared = yield* Composition.prepare(film, undefined)
       const clips = clipsOf(prepared)
       expect(clips.map(({ filters }) => filters)).toEqual([[Mix.lowpass(800)], Mix.hall])
-    }).pipe(Effect.provide(BunServices.layer)),
+    }).pipe(Effect.provide(services)),
   )
 
   it.effect("fail the film when one isn't a filter, naming what goes through it", () =>
@@ -313,7 +313,7 @@ describe("Burned-in captions", () => {
       expect(drawn.every(([, text]) => text === "Hola.")).toBe(true)
       // `corte captions` exports the same cue.
       expect(prepared.captions).toEqual([{ text: "Hola.", startFrame: 2, endFrame: 9 }])
-    }).pipe(Effect.provide(BunServices.layer)),
+    }).pipe(Effect.provide(services)),
   )
 
   it.effect("keep their errors apart from the timeline's", () =>
@@ -332,6 +332,6 @@ describe("Burned-in captions", () => {
       })
       const error = yield* Effect.flip(Composition.prepare(film, undefined))
       expect(error._tag).toBe("Missing")
-    }).pipe(Effect.provide(BunServices.layer)),
+    }).pipe(Effect.provide(services)),
   )
 })
