@@ -421,9 +421,9 @@ const startOverlay = Effect.fnUntraced(function* <Props>(
   registerView(recorder, name, view)
   const key = options.key ?? name
   // Recorded encoded, as a shot's props are, and decoded where it's drawn; a view whose props are all
-  // optional may be given none.
+  // optional may be given none, and props given, `null` included, are its Schema's to judge.
   const encoded = hasFields(view.props)
-    ? Schema.encodeUnknownExit(Schema.toCodecJson(view.props))(options.props ?? {})
+    ? Schema.encodeUnknownExit(Schema.toCodecJson(view.props))(options.props === undefined ? {} : options.props)
     : Exit.succeed({})
   if (Exit.isFailure(encoded)) {
     return yield* refuse(
@@ -1623,12 +1623,15 @@ const prepare = Effect.fnUntraced(function* <E, R, RA, S, C>(
     if (drawer === undefined) return Effect.die(`No drawing for the overlay "${overlay.key}"`)
     const own = overlay.shot === undefined ? undefined : ordered.find(({ key }) => key === overlay.shot)
     const span = overlayFrames(overlay, { end: timing.end, fps, durationInFrames: video.durationInFrames })
+    const seen = own !== undefined && span.first < span.last
     return Effect.map(drawer({ props: overlay.props }), (draw) => ({
       overlay,
       draw,
       ...span,
-      from: own !== undefined && !Moment.isGreaterThan(overlay.start, own.start) ? -Infinity : span.first,
-      until: own !== undefined && !Moment.isLessThan(overlay.end, own.end) ? Infinity : span.last,
+      // Only one some frame shows is drawn through its shot's transitions: one on for no time, or
+      // within a frame, stays off them.
+      from: seen && !Moment.isGreaterThan(overlay.start, own.start) ? -Infinity : span.first,
+      until: seen && !Moment.isLessThan(overlay.end, own.end) ? Infinity : span.last,
     }))
   })
   type Over = (typeof overlays)[number]

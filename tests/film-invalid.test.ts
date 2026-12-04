@@ -156,6 +156,27 @@ describe("Film.InvalidValueError", () => {
       }),
   )
 
+  it.effect("fails the layout with a point a sound's type names and the sound lacks", () =>
+    Effect.gen(function* () {
+      // Points from a record: the type is any name, so `at("typo")` compiles, and the sound has only "hit".
+      const points = Object.fromEntries([["hit", "20 millis"]])
+      const loose = Sound.synth("loose", { length: "0.4 seconds", points, render: () => 0 })
+      const timeline = Film.shot(
+        Black,
+        Effect.gen(function* () {
+          yield* Effect.sleep("0.5 seconds")
+          const playing = yield* Sound.play(loose)
+          yield* Film.until(playing.at("typo"))
+          yield* Effect.sleep("1 second")
+        }),
+      )
+      const failed = yield* Effect.flip(Film.layout(timeline))
+      expect(failed.message).toBe(
+        '"loose" has no point "typo": play it on its "start" or "end", or on "hit" (in the shot "Black", at 0.5 s)',
+      )
+    }),
+  )
+
   it.effect("lays out a value timed from a line once the line's take is said, not from its guess", () =>
     Effect.gen(function* () {
       // Every take four seconds long, whatever its text: longer than any guess at "Hola."

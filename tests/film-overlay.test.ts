@@ -146,6 +146,32 @@ describe("Film.overlay", () => {
     }).pipe(Effect.provide(BunServices.layer)),
   )
 
+  it.effect("keeps one no frame shows off its shot's transitions", () =>
+    Effect.gen(function* () {
+      const prepared = yield* prepare(
+        Effect.gen(function* () {
+          yield* Film.shot(A, Effect.sleep("1 second"))
+          yield* Film.shot(
+            B,
+            Effect.gen(function* () {
+              // Taken off as it starts, and within a frame: on at the shot's start, but on no frame.
+              const none = yield* Film.overlay(Name, { props: { name: "None" }, key: "none" })
+              yield* none.stop
+              const brief = yield* Film.overlay(Name, { props: { name: "Brief" }, key: "brief" })
+              yield* Effect.sleep("0.05 seconds")
+              yield* brief.stop
+              yield* Effect.sleep("0.95 seconds")
+            }),
+            { enter: { kind: "fade", over: "0.6 seconds" } },
+          )
+        }),
+      )
+      for (const frame of [7, 9, 10, 12, 15]) {
+        expect(texts(yield* at(prepared, frame)).filter((text) => text === "None" || text === "Brief")).toEqual([])
+      }
+    }).pipe(Effect.provide(BunServices.layer)),
+  )
+
   it.effect("takes one name per shot, and puts a logo back on after a full-screen shot", () =>
     Effect.gen(function* () {
       const prepared = yield* prepare(
@@ -212,7 +238,14 @@ describe("Film.overlay", () => {
       )
       expect(texts(yield* at(prepared, 0))).toEqual(["A", "LOGO"])
       // A film that ends between two frames: on at its end, it's on its last frame, as the last shot is.
-      const between = yield* prepare(Effect.andThen(Film.overlay(Logo), Film.shot(A, Effect.sleep("1.05 seconds"))))
+      const between = yield* prepare(
+        Effect.gen(function* () {
+          yield* Film.overlay(Logo)
+          yield* Film.shot(A, Effect.sleep("1.05 seconds"))
+          // Started as the film ends: on no frame, its last one included.
+          yield* Film.overlay(Clock)
+        }),
+      )
       expect(between.video.durationInFrames).toBe(11)
       expect(texts(yield* at(between, 10))).toEqual(["A", "LOGO"])
     }).pipe(Effect.provide(BunServices.layer)),
@@ -245,6 +278,17 @@ describe("Film.overlay", () => {
         ),
       )
       expect(error.reason).toMatchObject({ _tag: "InvalidValueError", what: "overlay", shot: "A" })
+      // Props given are its Schema's to judge, `null` too, which only a cast reaches: none is a default.
+      const Tag = Video.view({
+        name: "Tag",
+        props: Schema.Struct({ text: Schema.optionalKey(Schema.String) }),
+        view: (h) => h.group(),
+      })
+      const nulled = yield* Effect.flip(
+        // @ts-expect-error props are an object of the view's props
+        Film.layout(Film.shot(A, Effect.andThen(Film.overlay(Tag, { props: null }), Effect.sleep("1 second")))),
+      )
+      expect(nulled.reason).toMatchObject({ _tag: "InvalidValueError", what: "overlay", shot: "A" })
     }),
   )
 })

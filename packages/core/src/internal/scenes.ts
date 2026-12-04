@@ -32,14 +32,17 @@ export const globalFrame = (scene: SceneSpan | undefined, frame: FrameIndex) =>
 /**
  * The frames an overlay is on, from `first` to the one past its last: from the frame its start falls
  * in to the one its end does, as a shot's are, so one its shot's Scope ends leaves on the frame its
- * cut shows on; one on at the film's end to the film's last frame, as the last shot is. None when
- * they're equal.
+ * cut shows on; one on at the film's end to the film's last frame, as the last shot is. None for one
+ * on for no time, or that starts at the film's end or past it, and none when they're equal.
  */
 export const overlayFrames = (
   overlay: { readonly start: Moment.Moment; readonly end: Moment.Moment },
   film: { readonly end: Moment.Moment; readonly fps: number; readonly durationInFrames: number },
 ) => {
   const first = Moment.toFrame(overlay.start, film.fps)
+  if (!Moment.isLessThan(overlay.start, overlay.end) || !Moment.isLessThan(overlay.start, film.end)) {
+    return { first, last: first }
+  }
   const last = Moment.isLessThan(overlay.end, film.end) ? Moment.toFrame(overlay.end, film.fps) : film.durationInFrames
   return { first, last: Math.max(first, last) }
 }
