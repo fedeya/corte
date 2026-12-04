@@ -181,7 +181,7 @@ it.effect.skipIf(!spaceBuild)("loads models from files with the composition's as
     const loaded = yield* Assets.load({ ...fonts, sources: [Models] }, { fps: 30, width: 120 })
     const canvas = Resvg.prepare(loaded)
     const camera: Space.Camera = { position: [0, 0, 6], projection: { kind: "orthographic", height: 4 } }
-    for (const mesh of ["cube", "split", "packed"]) {
+    for (const mesh of ["cube", "split", "packed"] as const) {
       const pixels = yield* canvas.rgba(
         Scene.frame(
           { width: 120, height: 120 },

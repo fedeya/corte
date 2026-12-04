@@ -109,7 +109,7 @@ it.effect("stages a world's meshes on the GPU it's given, and hands it each expo
   Effect.gen(function* () {
     const { gpu, asked } = recording([10, 20, 30, 255])
     const canvas = { width: 3, height: 2, rgba: new Uint8Array(24) }
-    const world: Space.World = {
+    const world: Space.World<Space.MeshName<typeof Room>> = {
       camera: { position: [0, 2, 6], target: [0, 0, 0], projection: { kind: "perspective", fov: 40 } },
       things: [
         { mesh: "cube", color: "#FFFFFF" },

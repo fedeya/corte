@@ -1,7 +1,7 @@
 import { Animation, type Scene, Space, type Video } from "corte"
 import { clamp01, lineOr, full, lerp, type Part, Stamp, Vignette } from "./look.ts"
 import { GallopClip } from "./media.ts"
-import { Stage, Tunnel } from "./sources.ts"
+import { Stage, type StageThing, Tunnel } from "./sources.ts"
 import { beat, height, width } from "./timeline.ts"
 
 // Computers learn to draw: one bit, then four greens, then the demoscene's tunnels, then whole
@@ -313,13 +313,13 @@ export const Triangles: Part = (h, { frame }, ctx) => {
   }
   const box = full
   const appear = Animation.spring({ frame: frame - 60, fps: 30, damping: 11 })
-  const floor: ReadonlyArray<Space.Thing> = Array.from({ length: 144 }, (_, index) => ({
+  const floor: ReadonlyArray<StageThing> = Array.from({ length: 144 }, (_, index) => ({
     mesh: "box",
     position: [(index % 12) - 5.5, -0.1, Math.floor(index / 12) - 5.5],
     scale: [1, 0.2, 1],
     color: ((index % 12) + Math.floor(index / 12)) % 2 === 0 ? red : yellow,
   }))
-  const things: ReadonlyArray<Space.Thing> = [
+  const things: ReadonlyArray<StageThing> = [
     ...floor,
     ...(frame < 60
       ? []
@@ -330,7 +330,7 @@ export const Triangles: Part = (h, { frame }, ctx) => {
             rotation: [0, 160 + frame * 0.6, 0],
             scale: Math.max(0.001, 1.25 * appear),
             color: "#FFFFFF",
-          } satisfies Space.Thing,
+          } satisfies StageThing,
         ]),
     { mesh: smooth ? "ball" : "ballLow", position: sphere, scale: 2.2, color: "#3D8BFF" },
     { mesh: smooth ? "ball" : "ballLow", position: [-3.1, 0.45, 0.9], scale: 0.9, color: "#FF4F5E" },

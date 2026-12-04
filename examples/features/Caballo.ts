@@ -1,5 +1,5 @@
 import { Animation, Composition, Space, Video, VideoUI } from "corte"
-import type { Thing, Vec3 } from "corte/Space"
+import type { MeshName, Thing, Vec3 } from "corte/Space"
 import { inter } from "../hello-video/settings.ts"
 
 // Caballo: a chess endgame played with the models every renderer draws first. We had no knights,
@@ -69,6 +69,7 @@ const ChessSet = Space.source("ChessSet", {
     teapot: Space.file(model("teapot.obj"), { size: 1.1 }),
   },
 })
+type Piece = Thing<MeshName<typeof ChessSet>>
 
 /** The middle of a square, files a to h and ranks 1 to 8 counted from 0, white's side toward +z. */
 const at = (file: number, rank: number, y = 0.1): Vec3 => [file - 3.5, y, 3.5 - rank]
@@ -142,23 +143,23 @@ const Caballo = Video.view({
     const pour = ease((frame - pourFrom) / 24) * (1 - ease((frame - pourFrom - 40) / 20))
     const cow = jumpAt(jumped)
 
-    const squares = Array.from({ length: 64 }, (_, index): Thing => ({
+    const squares = Array.from({ length: 64 }, (_, index): Piece => ({
       mesh: "square",
       position: at(index % 8, Math.floor(index / 8), 0),
       scale: [1, 0.2, 1],
       color: ((index % 8) + Math.floor(index / 8)) % 2 === 0 ? "#585858" : "#B4B4B4",
     }))
     // The cow's head points along -z, the teapot's spout along +x: turned here to show their sides.
-    const pieces: ReadonlyArray<Thing> = [
+    const pieces: ReadonlyArray<Piece> = [
       { mesh: "cow", color: white, position: cow, rotation: [0, -40, 0] },
       // Tipped on its middle, it rises as it pours, so its spout side clears the board.
       { mesh: "teapot", color: white, position: at(3, 2, 0.1 + 0.26 * pour), rotation: [0, 0, -42 * pour] },
       { mesh: "king", color: white, position: at(6, 0) },
-      ...[5, 6, 7].map((file): Thing => ({ mesh: "pawn", color: white, position: at(file, 1) })),
+      ...[5, 6, 7].map((file): Piece => ({ mesh: "pawn", color: white, position: at(file, 1) })),
       { mesh: "king", color: black, position: at(4, 7) },
       { mesh: "rook", color: black, position: at(0, 7) },
       { mesh: "cow", color: black, position: at(6, 7), rotation: [0, 130, 0] },
-      ...[0, 5, 6, 7].map((file): Thing => ({ mesh: "pawn", color: black, position: at(file, 6) })),
+      ...[0, 5, 6, 7].map((file): Piece => ({ mesh: "pawn", color: black, position: at(file, 6) })),
     ]
 
     // Sharp marks over the world: the jump's trail, then the two pieces the cow attacks from c7.

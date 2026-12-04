@@ -169,3 +169,6 @@ export const Stage = Space.source("Stage", {
     e: letter("e"),
   },
 })
+
+/** A thing on the Stage: its mesh one of the Stage's. */
+export type StageThing = Space.Thing<Space.MeshName<typeof Stage>>

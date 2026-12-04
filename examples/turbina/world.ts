@@ -4,7 +4,9 @@ import { Animation, Space } from "corte"
 // at dusk, or anywhere in between. One unit is a metre.
 
 export type Vec3 = readonly [number, number, number]
-export type Entry = Space.Thing | Space.Group
+/** A mesh of the pampa's, by name. */
+export type Mesh = Space.MeshName<typeof Pampa>
+export type Entry = Space.Thing<Mesh> | Space.Group<Mesh>
 
 const degrees = 180 / Math.PI
 const asset = (path: string) => new URL(`./assets/${path}`, import.meta.url)
@@ -361,7 +363,7 @@ export const cow = ({
   color = "#FFFFFF",
   texture = "spot",
   material,
-}: Cow): Space.Group => ({
+}: Cow): Space.Group<Mesh> => ({
   position,
   rotation: [0, turn, 0],
   scale,
@@ -381,7 +383,7 @@ export const windmill = ({
   readonly facing: number
   readonly spin: number
   readonly vane?: string
-}): Space.Group => ({
+}): Space.Group<Mesh> => ({
   position,
   rotation: [0, facing, 0],
   things: [
@@ -497,8 +499,8 @@ export const air = (
   sky: Sky,
   camera: Space.Camera,
   things: ReadonlyArray<Entry>,
-  extra: Partial<Space.World> = {},
-): Space.World => ({
+  extra: Partial<Space.World<Mesh>> = {},
+): Space.World<Mesh> => ({
   camera,
   light: { direction: sky.sun, color: sky.sunColor, ambient: 0.5, shadow: { softness: 0.06 } },
   sky: { zenith: sky.zenith, horizon: sky.horizon, ground: sky.ground, sun: { size: 2.2, glow: sky.glow } },
