@@ -844,18 +844,27 @@ const listen = Command.make(
   ),
 )
 
+const safeArea = Flag.Finite("safe-area").pipe(
+  Flag.withSchema(Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 0.45 }))),
+  Flag.withDescription(
+    "Also warn of text past a margin this share of the frame's width and height at each edge, as a platform's interface covers (0.05)",
+  ),
+  Flag.optional,
+)
+
 const check = Command.make(
   "check",
-  { ...sourceArgs },
+  { ...sourceArgs, safeArea },
   Effect.fn("CLI.check")(
-    function* ({ composition, input }) {
+    function* ({ composition, input, safeArea: margin }) {
       const prepared = yield* prepare(composition, input)
       const { fps } = prepared.video
-      const report = yield* Check.check(prepared)
+      const report = yield* Check.check(prepared, Option.isSome(margin) ? { safeArea: margin.value } : {})
       const at = (frame: number) => `frame ${String(frame).padEnd(6)} ${(frame / fps).toFixed(1).padStart(6)}s`
-      const found = report.undeclared.length + report.broken.length
+      const errors = report.picture.filter(({ severity }) => severity === "error").length
+      const found = report.undeclared.length + report.broken.length + errors
       const lines = [
-        `${report.frames} frames · ${fps} fps, each built as a render builds it`,
+        `${report.frames} frames · ${fps} fps, each built and laid out as a render does`,
         ...(found === 0 ? ["Every frame builds, and draws only what the composition declares"] : []),
         ...(report.undeclared.length > 0 ? ["\nNot declared"] : []),
         ...report.undeclared.map(
@@ -867,9 +876,14 @@ const check = Command.make(
           ({ firstFrame, frames, message }) =>
             `${at(firstFrame)}  ${message}${frames === 1 ? "" : ` (and ${frames - 1} more ${frames === 2 ? "frame" : "frames"})`}`,
         ),
+        ...(report.picture.length > 0 ? ["\nThe picture"] : []),
+        ...report.picture.map(
+          ({ firstFrame, lastFrame, frames, severity, code, shot, message }) =>
+            `${at(firstFrame)}  ${severity} ${code}${shot === undefined ? "" : ` in ${shot}`}: ${message} (on ${frames} ${frames === 1 ? "frame" : `frames, to frame ${lastFrame}`})`,
+        ),
       ]
       if (found === 0) return yield* say(report, lines)
-      const message = `${found} ${found === 1 ? "thing" : "things"} would stop a render: declare what's named, or fix the frames that fail`
+      const message = `${found} ${found === 1 ? "thing" : "things"} to fix: declare what's named, fix the frames that fail, and make what overflows fit`
       if (yield* Json) yield* Console.log(JSON.stringify({ ok: false, code: "check_failed", message, ...report }))
       else for (const line of lines) yield* Console.log(line)
       return yield* new Check.CheckFailed({ message, reported: true })
@@ -879,7 +893,7 @@ const check = Command.make(
   ),
 ).pipe(
   Command.withDescription(
-    "Build every frame's scene IR, as a render does without drawing it, and name the fonts, images, videos and sources a frame draws that the composition doesn't declare, the frames that fail, and the nodes resvg couldn't draw",
+    "Build and lay out every frame, as a render does without drawing it, and name the fonts, images, videos and sources a frame draws that the composition doesn't declare, the frames that fail, the nodes resvg couldn't draw, text and stacks that overflow their boxes, and text cut by the frame's edge or, with --safe-area, the safe area's",
   ),
 )
 

@@ -1693,7 +1693,7 @@ export interface Laid {
   /** Where it is in the frame's tree, as errors name it: `r.0.2` is the third child of the root's first. */
   readonly node: string
   readonly kind: Scene.Node["kind"]
-  /** What it covers, in the frame's pixels; nothing for what draws nothing. */
+  /** What it covers, in the frame's pixels, inside the clips around it; nothing for what draws nothing. */
   readonly box: Bounds | undefined
   readonly text?: { readonly text: string; readonly fontSize: number; readonly fits: boolean }
   readonly stack?: { readonly box: Bounds; readonly overflows: boolean }
@@ -1701,15 +1701,20 @@ export interface Laid {
 
 /**
  * Where each node of a frame lands once its stacks are laid out and its text is fitted, in the
- * frame's pixels, root first: what `corte inspect --json` prints as `layout`.
+ * frame's pixels, root first, cut by the clips around it: what `corte inspect --json` prints as
+ * `layout`. What a fade or a clip hides whole is left out.
  *
  * @category rendering
  */
 export const layout = (scene: Scene.Frame, fonts: Metrics.Fonts): ReadonlyArray<Laid> => {
   const found: Array<Laid> = []
-  const visit = (node: Scene.Node, path: string, outside: Affine): void => {
+  // `seen`: where the groups above clip what they hold to, in the frame's pixels.
+  const visit = (node: Scene.Node, path: string, outside: Affine, seen: Bounds | undefined): void => {
+    // Faded out, it shows nothing, nor does anything it holds.
+    if (node.kind === "group" ? node.opacity === 0 : "opacity" in node.paint && node.paint.opacity === 0) return
     const ink = boundsOf(node, fonts)
-    const box = ink === undefined ? undefined : through(ink, outside)
+    const drawn = ink === undefined ? undefined : through(ink, outside)
+    const box = drawn === undefined || seen === undefined ? drawn : meet(drawn, seen)
     if (node.kind === "text" && !Scene.isTextPath(node)) {
       const fitted = fitText(node, fonts)
       const text = { text: node.text, fontSize: fitted.paint.fontSize, fits: textFits(fitted, fonts) }
@@ -1721,9 +1726,24 @@ export const layout = (scene: Scene.Frame, fonts: Metrics.Fonts): ReadonlyArray<
       return
     }
     const inside = compose(outside, affineOf(node))
+    const { clip } = node
+    const clipped =
+      clip === undefined
+        ? undefined
+        : "d" in clip
+          ? pathBounds(clip.d)
+          : { left: clip.x, top: clip.y, right: clip.x + clip.width, bottom: clip.y + clip.height }
+    const within =
+      clipped === undefined
+        ? seen
+        : seen === undefined
+          ? through(clipped, inside)
+          : meet(through(clipped, inside), seen)
+    // Clipped away whole, it shows nothing.
+    if (clip !== undefined && within === undefined) return
     if (node.stack === undefined) {
       found.push({ node: path, kind: node.kind, box })
-      node.children.forEach((child, index) => visit(child, childPath(path, index), inside))
+      node.children.forEach((child, index) => visit(child, childPath(path, index), inside, within))
       return
     }
     const laid = stackPlacement(node, fonts)
@@ -1747,10 +1767,10 @@ export const layout = (scene: Scene.Frame, fonts: Metrics.Fonts): ReadonlyArray<
       found.push({ node: path, kind: node.kind, box, stack: { box: through(laid.box, inside), overflows } })
     } else found.push({ node: path, kind: node.kind, box })
     laid.placed.forEach(({ child, offset }, index) =>
-      visit(child, childPath(path, index), compose(inside, moved(offset.x, offset.y))),
+      visit(child, childPath(path, index), compose(inside, moved(offset.x, offset.y)), within),
     )
   }
-  visit(scene.root, rootPath, identity)
+  visit(scene.root, rootPath, identity, undefined)
   return found
 }
 

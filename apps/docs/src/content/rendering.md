@@ -14,7 +14,7 @@ order: 7
 | `corte strip` | Lays out chosen `--frames` as a PNG contact sheet |
 | `corte timeline` | Lists shots and their frame ranges |
 | `corte inspect` | Prints the scene IR of a frame |
-| `corte check` | Builds every frame's scene IR without drawing it, and names each font, image, video or source a frame draws that the assets don't declare, each frame that fails, and each node resvg couldn't draw; it exits with an error when it finds one |
+| `corte check` | Builds and lays out every frame without drawing it, and names each font, image, video or source a frame draws that the assets don't declare, each frame that fails, each node resvg couldn't draw, and text or a stack with a size that doesn't fit its box; it exits with an error when it finds one. It also warns of text that holds still past the frame's edge, or with `--safe-area 0.05` past a margin that share of the frame at each edge. Text that moves across the edge, as an entrance does, isn't reported. Each finding has a stable `code`, its node, its text, its shot, its frames and its box in the frame's pixels |
 | `corte captions` | Writes the captions as SRT or VTT |
 | `corte listen` | Measures the mix: its loudness, how far each voice stands over the music, and, with a model that hears, the words |
 | `corte generate image` | Asks a generator (OpenAI, Gemini, a ChatGPT plan through Codex, or a program of yours) for a picture, cut to the size you'll use, kept and credited; `generate images` makes a JSON plan of many |

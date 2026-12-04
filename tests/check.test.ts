@@ -103,4 +103,101 @@ describe("corte check", () => {
       expect(report.broken.map(({ firstFrame }) => firstFrame)).toEqual([7])
     }).pipe(Effect.provide(BunServices.layer)),
   )
+
+  it.effect(
+    "names text and stacks that don't fit their boxes, and text cut by the frame's edge, until they're fixed",
+    () =>
+      Effect.gen(function* () {
+        const Poster = (fixed: boolean) =>
+          Video.view({
+            name: "Poster",
+            reads: { time: Video.Time },
+            view: (h) => {
+              const { frame } = h.reads.time
+              // From frame 5 to 14, a title too long for its box, in a scaled group.
+              const title =
+                frame >= 5 && frame < 15 && !fixed
+                  ? "A title much too long for this box, which keeps going and going on"
+                  : "A title"
+              return h.group(
+                h.group
+                  .translateBy({ x: 20, y: 10 })
+                  .transform({ scale: 1.5 })
+                  .children(
+                    h.stack
+                      .size({ width: 120, height: 40 })
+                      .children(
+                        h.label
+                          .geometry({ x: 0, y: 0 })
+                          .style({ fontSize: 16, fill: "#FFFFFF", maxHeight: 40, minFontSize: 12 })
+                          .children(title),
+                      ),
+                  ),
+                // A label wrapped to fit, and one that enters across the left edge: nothing to report.
+                h.label
+                  .geometry({ x: 20, y: 120 })
+                  .style({ fontSize: 14, fill: "#FFFFFF", maxWidth: 120 })
+                  .children("Wrapped, as it should be, inside the frame"),
+                h.label
+                  .geometry({ x: -150 + frame * 12, y: 160 })
+                  .style({ fontSize: 14, fill: "#FFFFFF" })
+                  .children("Coming in"),
+                // One that holds still inside the frame, but nearer its edge than the safe area allows.
+                h.label
+                  .geometry({ x: fixed ? 30 : 4, y: 60 })
+                  .style({ fontSize: 12, fill: "#FFFFFF" })
+                  .children("Near the edge"),
+                // One that holds still past the right edge.
+                h.label
+                  .geometry({ x: fixed ? 200 : 280, y: 100 })
+                  .style({ fontSize: 14, fill: "#FFFFFF" })
+                  .children("Cut off"),
+              )
+            },
+          })
+        const checked = (fixed: boolean) =>
+          Composition.prepare(
+            Film.composition({
+              video: { width: 320, height: 180, fps: 10 },
+              assets,
+              timeline: () => Film.shot(Poster(fixed), Effect.sleep("2 seconds")),
+            }),
+          ).pipe(Effect.flatMap((prepared) => Check.check(prepared, { safeArea: 0.05 })))
+
+        const { picture } = yield* checked(false)
+        expect(
+          picture.map(({ code, severity, text, firstFrame, lastFrame, frames }) => [
+            code,
+            severity,
+            text,
+            firstFrame,
+            lastFrame,
+            frames,
+          ]),
+        ).toEqual([
+          ["text_off_safe_area", "warning", "Near the edge", 1, 19, 19],
+          ["text_off_frame", "warning", "Cut off", 1, 19, 19],
+          ["stack_overflow", "error", undefined, 5, 14, 10],
+          ["text_overflow", "error", "A title much too long for this box, which keeps going and going on", 5, 14, 10],
+        ])
+        const overflow = picture.find(({ code }) => code === "text_overflow")
+        expect(overflow?.message).toContain("doesn't fit its maxWidth and maxHeight even at 12.0 px")
+        // Measured where the scaled group draws it: from 20, 10 in the frame, 1.5 times as big.
+        expect(overflow?.box.left).toBeCloseTo(20, 0)
+        expect(overflow?.box.right).toBeLessThanOrEqual(20 + 120 * 1.5 + 1)
+        expect(overflow?.box.bottom).toBeGreaterThan(10 + 40 * 1.5)
+        expect(picture.find(({ code }) => code === "stack_overflow")?.within).toEqual({
+          left: 20,
+          top: 10,
+          right: 200,
+          bottom: 70,
+        })
+        expect(picture.find(({ code }) => code === "text_off_frame")?.message).toMatch(
+          /^Text "Cut off" at r\.[\d.]+ runs past the frame's right by \d+ px/,
+        )
+
+        // Fixed, the same check finds nothing.
+        expect((yield* checked(true)).picture).toEqual([])
+      }).pipe(Effect.provide(BunServices.layer)),
+  )
 })
