@@ -160,7 +160,7 @@ The timeline keeps time with the beat in two ways, and they differ when the temp
 
 ```ts
 const groove = Tempo.lines("beat", { orNow: true }).pipe(
-  Stream.take(16),                                                // four bars, at whatever tempo
+  Stream.take(16),                                                // sixteen beats, at whatever tempo
   Stream.runForEach((line) => Sound.play(line.beat === 0 ? kick : hat)),
 )
 
@@ -170,7 +170,7 @@ const timeline = Effect.gen(function* () {
 })
 ```
 
-A film changes its tempo once a moment: two parts of the timeline that set different tempos at the same moment fail the layout with an `InvalidValueError`.
+A count of lines is a count of beats; once the tempo changes mid-bar, bars are counted from `Tempo.lines("bar")`. Changes made one after another at one moment are one change, so `Tempo.set({ bpm: 140 })` and then `Tempo.set({ beatsPerBar: 3 })` is a bar of three at 140; two parts of the timeline running side by side that set different tempos at one moment fail the layout with an `InvalidValueError`.
 
 The sounds a timeline plays are synthesized, `Sound.synth`, corte's own effects, as `Sound.impact` or `Sound.whoosh({ length: "0.8 seconds" })`, samples in hand, `Sound.fromSamples`, as a score computed whole, in mono or stereo, or files, `Assets.sound`, declared in the film's `assets.sounds` and decoded when they load. A film finds each sound by its name, so make each once, as a value; sounds that differ by a value, a tick at each pitch, are a kind made with `Sound.make(name, { args }, (args) => …)`, which gives the same args the same sound, as `Sound.whoosh` does. Each is heard from the sample it starts on, at its own rate, with its gain and the fades `Mix.fade` gives its role; music ducks under dialogue. A sound and a line can go through filters before they're mixed, `filters: Mix.radio`, or your own, `Mix.lowpass(900)`. `corte timeline` lists each sound by its name, and warns of one that starts before the film or plays past its end. A sound that can't be played, as one that lasts forever or a `sync` on a point it doesn't have, fails the film and says why.
 

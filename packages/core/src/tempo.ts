@@ -2,6 +2,7 @@ import * as Context from "effect/Context"
 import * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
 import * as Layer from "effect/Layer"
+import * as Schema from "effect/Schema"
 import * as Stream from "effect/Stream"
 import {
   describeTempo as describe,
@@ -14,6 +15,7 @@ import {
   Timeline,
   type TempoChange,
 } from "./internal/timeline.ts"
+import { EndOfInstant } from "./internal/film-time.ts"
 import { onLine } from "./internal/frames.ts"
 import { placeOf } from "./internal/grid.ts"
 import * as Moment from "./moment.ts"
@@ -96,38 +98,51 @@ const lastChange = (recorder: Recorder, here: Moment.Moment): TempoChange => {
  * so `Cut.beat` counts the next bar from the change and `Tempo.next` and `Tempo.lines` find their
  * lines on the new grid, waits already under way included.
  *
- * A film changes its tempo once a moment. Setting the tempo it has now at the moment it was set does
- * nothing; another fails with `Film.InvalidValueError`, as two parts of the timeline that set it at
- * once can't both hold. So does one a film can't keep, and the tempo stays as it was.
+ * `Tempo.set({})` doesn't compile: a change gives the bpm, the meter or both. Changes made one after
+ * another at one moment are one change, the last holding what each gives. Two parts of the timeline
+ * running side by side that set different tempos at one moment can't both hold: the second fails
+ * with `Film.InvalidValueError`, as one a film can't keep does, and the tempo stays as it was.
  *
  * @category changing
  */
-export const set = Effect.fnUntraced(function* (options: {
-  readonly bpm?: number | undefined
-  readonly beatsPerBar?: number | undefined
-}) {
+export const set = Effect.fnUntraced(function* (
+  options:
+    | { readonly bpm: number; readonly beatsPerBar?: number | undefined }
+    | { readonly bpm?: number | undefined; readonly beatsPerBar: number },
+) {
   const { here, change } = yield* current
   const recorder = yield* Timeline
   const next = { bpm: options.bpm ?? change.bpm, beatsPerBar: options.beatsPerBar ?? change.beatsPerBar }
   if (!isTempo(next)) return yield* refuse("tempo", `A tempo of ${describe(next)} isn't one a film can keep`)
-  // The tempo a film starts at isn't a change: a change at its first moment replaces it.
-  const already = recorder.tempo.slice(1).filter(({ at }) => at.flicks === here.flicks).at(-1)
-  if (already !== undefined) {
-    if (already.bpm === next.bpm && already.beatsPerBar === next.beatsPerBar) return
-    return yield* refuse(
-      "tempo",
-      `The tempo was set to ${describe(already)} at this moment, and then to ${describe(next)}: a film changes its tempo once a moment, from one part of its timeline`,
-    )
-  }
-  recorder.tempo.push({ at: here, ...next })
+  // The tempo a film starts at isn't a change: a change at its first moment comes after it.
+  const fiber = yield* Effect.fiberId
+  const last = recorder.tempo.length > 1 ? recorder.tempo.at(-1) : undefined
+  const made = { at: here, ...next }
+  if (last !== undefined && last.at.flicks === here.flicks) {
+    if (setBy.get(last) === fiber) recorder.tempo.splice(-1, 1, made)
+    else if (last.bpm === next.bpm && last.beatsPerBar === next.beatsPerBar) return
+    else {
+      return yield* refuse(
+        "tempo",
+        `Two parts of the timeline set the tempo at this moment, one to ${describe(last)} and one to ${describe(next)}: set it from one of them`,
+      )
+    }
+  } else recorder.tempo.push(made)
+  setBy.set(made, fiber)
   const inShot = recorder.shots.filter(({ outcome }) => outcome === "running").at(-1)
-  if (inShot !== undefined) recorder.tempoInShots.push({ key: inShot.key, at: here })
+  const noted = recorder.tempoInShots.at(-1)
+  if (inShot !== undefined && !(noted?.key === inShot.key && noted.at.flicks === here.flicks)) {
+    recorder.tempoInShots.push({ key: inShot.key, at: here })
+  }
   // Each woken wait looks for its line again and waits anew, adding itself back: wake the ones
   // waiting now, not the ones that join while they're woken.
   const waiting = Array.from(recorder.tempoWaiters)
   recorder.tempoWaiters.clear()
   for (const wake of waiting) wake()
 })
+
+// Which fiber made each change: one at the moment of another, from the same fiber, joins it.
+const setBy = new WeakMap<TempoChange, number>()
 
 const lineLength = (change: TempoChange, of: "beat" | "bar") =>
   (60 / change.bpm) * (of === "bar" ? change.beatsPerBar : 1)
@@ -236,35 +251,45 @@ export const next = (
 
 /**
  * A beat or bar line the timeline has reached, as `Tempo.lines` gives it: when it is, its beat and bar
- * since the film began, from 0, the beat in its bar, 0 on a downbeat, and the tempo there.
+ * since the film began, the beat in its bar, and the tempo there. `Cut.beat` at `at` reads the same
+ * beat, unless a change of tempo comes later in the frame `at` falls in, as a view reads the frame.
  *
  * @category models
  */
-export interface Line {
-  readonly at: Moment.Moment
-  readonly index: number
-  readonly bar: number
-  readonly beat: number
-  readonly bpm: number
-  readonly beatsPerBar: number
-}
+export const Line = Schema.Struct({
+  /** The line. */
+  at: Moment.Moment,
+  /** Beats since the film began, from 0. */
+  index: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+  /** Bars since the film began, from 0. */
+  bar: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+  /** The beat in its bar, from 0, the downbeat. */
+  beat: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+  /** The tempo from the line: beats a minute, and beats to a bar. */
+  bpm: Schema.Finite.check(Schema.isGreaterThan(0)),
+  beatsPerBar: Schema.Int.check(Schema.isGreaterThan(0)),
+})
+export type Line = typeof Line.Type
 
-const lineAt = (of: "beat" | "bar", orNow: boolean): Effect.Effect<Line, never, Tempo | Timeline> =>
-  Effect.gen(function* () {
-    yield* untilNextLine(of, orNow)
-    const here = yield* now
-    const recorder = yield* Timeline
-    const place = placeOf(recorder.tempo, here.flicks + onLine)
-    const change = place?.change ?? lastChange(recorder, here)
-    return {
-      at: here,
-      index: place?.index ?? 0,
-      bar: place?.bar ?? 0,
-      beat: place?.beat ?? 0,
-      bpm: change.bpm,
-      beatsPerBar: change.beatsPerBar,
-    }
+// Waits for a line, then reads it once what else happens at its instant has, a change of tempo
+// from another part of the timeline included: a change there is a downbeat, and the line it.
+const lineAt = Effect.fnUntraced(function* (of: "beat" | "bar", orNow: boolean) {
+  yield* untilNextLine(of, orNow)
+  yield* yield* EndOfInstant
+  const here = yield* now
+  const recorder = yield* Timeline
+  const place = placeOf(recorder.tempo, here.flicks + onLine)
+  // The timeline records the tempo it starts at before it waits for a line.
+  if (place === undefined) return yield* Effect.die(new Error("A line was reached before the film's tempo"))
+  return Line.make({
+    at: here,
+    index: place.index,
+    bar: place.bar,
+    beat: place.beat,
+    bpm: place.change.bpm,
+    beatsPerBar: place.change.beatsPerBar,
   })
+})
 
 /**
  * Every beat or bar line from now on, each when the timeline reaches it, on the grid as it stands
@@ -273,7 +298,10 @@ const lineAt = (of: "beat" | "bar", orNow: boolean): Effect.Effect<Line, never, 
  * `orNow`. It never ends: take what the score needs.
  *
  * A stream is pulled: it looks for its next line when the effect run on the last one ends, so a line
- * passed meanwhile isn't played late but skipped. `Sound.play` takes no time; fork what does.
+ * passed meanwhile isn't played late but skipped. `Sound.play` takes no time; fork what does. An
+ * operator that pulls ahead, as `Stream.buffer`, hands lines over after they've passed: play them
+ * as they come. A count of lines is a count of beats, not bars, once the tempo changes: take bars
+ * from `Tempo.lines("bar")`.
  *
  * ```ts
  * import { Effect, Stream } from "effect"

@@ -67,6 +67,36 @@ describe("Tempo.lines", () => {
     }),
   )
 
+  it.effect("reads a line at the instant of a change as its downbeat, whichever part reached the instant first", () =>
+    Effect.gen(function* () {
+      // The change sleeps last, after the line's wait began, or first: the line waits for it either way.
+      const changes = [
+        Effect.andThen(Effect.sleep("1 second"), Tempo.set({ bpm: 60 })),
+        Effect.andThen(
+          Effect.andThen(Effect.sleep("0.9 seconds"), Effect.sleep("0.1 seconds")),
+          Tempo.set({ bpm: 60 }),
+        ),
+      ]
+      for (const change of changes) {
+        const lines: Array<Tempo.Line> = []
+        yield* layout(
+          Effect.asVoid(
+            Effect.all(
+              [Tempo.lines("beat", { orNow: true }).pipe(Stream.take(4), Stream.runForEach(record(lines))), change],
+              { concurrency: 2 },
+            ),
+          ),
+        )
+        expect(lines.map(({ at, bar, beat, bpm }) => [seconds(at), bar, beat, bpm])).toEqual([
+          [0, 0, 0, 120],
+          [0.5, 0, 1, 120],
+          [1, 1, 0, 60],
+          [2, 1, 1, 60],
+        ])
+      }
+    }),
+  )
+
   it.effect("starts on the line it's on with orNow, and otherwise on the next", () =>
     Effect.gen(function* () {
       const first = (orNow: boolean) =>
@@ -109,7 +139,7 @@ describe("Tempo.lines", () => {
 })
 
 describe("Tempo.set", () => {
-  it.effect("changes the tempo once a moment: the same twice is one change, and two that differ fail", () =>
+  it.effect("joins changes made one after another at one moment, and fails on two side by side that differ", () =>
     Effect.gen(function* () {
       const twice = (second: number) =>
         layout(
@@ -123,10 +153,25 @@ describe("Tempo.set", () => {
         [0, 120],
         [1, 90],
       ])
+      // One part of the timeline, the tempo and then the meter: one change.
+      const { timing: merged } = yield* layout(
+        Effect.gen(function* () {
+          yield* Effect.sleep("1 second")
+          yield* Tempo.set({ bpm: 140 })
+          yield* Tempo.set({ beatsPerBar: 3 })
+          yield* Effect.sleep("1 second")
+        }),
+      )
+      expect(merged.tempo.map(({ at, bpm, beatsPerBar }) => [seconds(at), bpm, beatsPerBar])).toEqual([
+        [0, 120, 4],
+        [1, 140, 3],
+      ])
+      // @ts-expect-error: a change gives the bpm, the meter or both
+      expect(Tempo.set({})).toBeDefined()
       const error = yield* Effect.flip(twice(100))
       expect(error).toMatchObject({ _tag: "LayoutError", reason: { _tag: "InvalidValueError", what: "tempo" } })
       expect(error.message).toContain(
-        "The tempo was set to 90 bpm and 4 beats a bar at this moment, and then to 100 bpm and 4 beats a bar: a film changes its tempo once a moment",
+        "Two parts of the timeline set the tempo at this moment, one to 90 bpm and 4 beats a bar and one to 100 bpm and 4 beats a bar: set it from one of them",
       )
     }),
   )
