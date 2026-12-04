@@ -101,6 +101,21 @@ export const scenes = {
       Scene.ellipse({ cx: 305, cy: 40, rx: 5, ry: 5, fill: white, opacity: 0.5 }),
     ],
   }),
+  // The same shadow in a layer, on the layer's own pixels.
+  castInLayer: frame({
+    kind: "group",
+    layer: {},
+    children: [
+      {
+        kind: "group",
+        shadow: { x: -228, y: 0, blur: 0, color: white },
+        children: [
+          Scene.rect({ x: 0, y: 70, width: 120, height: 10, fill: "#224466" }),
+          Scene.ellipse({ cx: 305, cy: 40, rx: 5, ry: 5, fill: white, opacity: 0.5 }),
+        ],
+      },
+    ],
+  }),
 } satisfies Record<string, Scene.Frame>
 
 export type Name = keyof typeof scenes
