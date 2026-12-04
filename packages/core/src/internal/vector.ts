@@ -43,9 +43,11 @@ export const withHrefs = (content: string, href: (index: number) => string): str
  */
 export const textIn = (text: string): boolean =>
   /<(?:[\w.-]+:)?text\b[^>]*(?<!\/)>(?!\s*<\/(?:[\w.-]+:)?text\s*>)/.test(
-    text
-      .replaceAll(/<!--[\s\S]*?-->/g, "")
-      .replaceAll(/<!\[CDATA\[([\s\S]*?)\]\]>/g, (_, characters: string) => characters.replaceAll("<", "&lt;")),
+    // Read from the start, as a parser does: a comment in a CDATA section is characters, and a CDATA
+    // section in a comment is commentary.
+    text.replaceAll(/<!--[\s\S]*?-->|<!\[CDATA\[([\s\S]*?)\]\]>/g, (_, characters: string | undefined) =>
+      characters === undefined ? "" : characters.replaceAll("<", "&lt;"),
+    ),
   )
 
 /** The fonts an SVG's text is drawn with: the film's own, never the machine's. */
