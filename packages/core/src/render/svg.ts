@@ -1169,13 +1169,22 @@ const touch = (one: Bounds, other: Bounds): Bounds | undefined => {
 }
 
 /**
- * What a group's children cover that its mask lets through, in the group's coordinates, where the
- * mask is drawn: all of it without a mask, nothing through one that paints nothing.
+ * What a group's children cover that its clip and its mask let through, in the group's coordinates,
+ * where both are drawn: `contentOf` cuts it by a rectangle's clip already, this by a path's box, and
+ * by what its mask paints, nothing through a mask that paints nothing.
  */
 const throughMask = (group: Scene.GroupNode, content: Bounds | undefined, fonts: Metrics.Fonts) => {
-  if (content === undefined || group.mask === undefined) return content
+  const { clip } = group
+  const path = clip !== undefined && "d" in clip ? pathBounds(clip.d) : undefined
+  const clipped =
+    content === undefined || clip === undefined || !("d" in clip)
+      ? content
+      : path === undefined
+        ? undefined
+        : touch(content, path)
+  if (clipped === undefined || group.mask === undefined) return clipped
   const mask = union(group.mask.map((node) => paintedOf(node, fonts)))
-  return mask === undefined ? undefined : touch(content, mask)
+  return mask === undefined ? undefined : touch(clipped, mask)
 }
 
 /**
