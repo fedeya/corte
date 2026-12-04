@@ -16,6 +16,8 @@ export class CheckError extends Schema.TaggedError<CheckError>()("CheckError", {
 
 const pictureTolerance = 1
 const soundTolerance = 0.02
+// How much longer than its picture a film may last: AAC ends on a whole packet of 1,024 samples.
+const lengthTolerance = 0.05
 // Where the brief's sounds are silent, nothing louder than this, in dBFS, a window.
 const silenceFloor = -45
 // How far around each expected tone its sound may spread once encoded.
@@ -32,6 +34,7 @@ const Probe = Schema.fromJsonString(
         r_frame_rate: Schema.optionalKey(Schema.String),
       }),
     ),
+    format: Schema.Struct({ duration: Schema.optionalKey(Schema.FiniteFromString) }),
   }),
 )
 
@@ -232,6 +235,8 @@ export const assess = (
   measured: {
     readonly format: { readonly width: number; readonly height: number; readonly fps: string; readonly codecs: string }
     readonly frames: ReadonlyArray<{ readonly border: Seen; readonly filled: boolean; readonly square: Square }>
+    /** How long the file plays, its sound included, in seconds. */
+    readonly length: number
     readonly tones: ReadonlyMap<number, ReadonlyArray<{ readonly from: number; readonly to: number }>>
     /** Sound where the brief's sounds are silent. */
     readonly noise: ReadonlyArray<{ readonly from: number; readonly to: number; readonly level: number }>
@@ -256,6 +261,13 @@ export const assess = (
     frames(length),
     frames(measured.frames.length),
     Math.abs(measured.frames.length - length) <= pictureTolerance,
+  )
+  // A picture of the right length can come with sound that plays on, silent, past it.
+  check(
+    "length",
+    seconds(spec.duration),
+    seconds(measured.length),
+    Math.abs(measured.length - spec.duration) <= pictureTolerance / video.fps + lengthTolerance,
   )
   const shots = runs(measured.frames.map(({ border }) => border))
   check(
@@ -347,7 +359,7 @@ export const checkVideo = Effect.fn("AgentPilot.check")(function* (brief: Brief,
         "-v",
         "error",
         "-show_entries",
-        "stream=codec_type,codec_name,width,height,r_frame_rate",
+        "stream=codec_type,codec_name,width,height,r_frame_rate:format=duration",
         "-of",
         "json",
         file,
@@ -387,6 +399,7 @@ export const checkVideo = Effect.fn("AgentPilot.check")(function* (brief: Brief,
     const bytes = yield* fs.readFile(pcm)
     samples = new Float32Array(bytes.buffer, bytes.byteOffset, Math.floor(bytes.byteLength / 4))
   }
+  const pictures = framesOf(yield* fs.readFile(raw))
   const spec = specOf(brief, version)
   const hertz = [...new Set(spec.tones.map(({ hz }) => hz))]
   const assertions = assess(spec, {
@@ -396,7 +409,9 @@ export const checkVideo = Effect.fn("AgentPilot.check")(function* (brief: Brief,
       fps: picture?.r_frame_rate ?? "none",
       codecs: `${picture?.codec_name ?? "no video"} and ${sound?.codec_name ?? "no audio"}`,
     },
-    frames: framesOf(yield* fs.readFile(raw)),
+    frames: pictures,
+    // The longest of the file, its picture and its sound: a player plays until the last ends.
+    length: Math.max(probe.format.duration ?? 0, pictures.length / video.fps, samples.length / rate),
     tones: new Map(hertz.map((hz) => [hz, toneRuns(samples, rate, hz)])),
     noise: noiseRuns(samples, rate, spec.tones, silenceFloor, toneMargin),
   })

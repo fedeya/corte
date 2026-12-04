@@ -43,6 +43,8 @@ export interface Faults {
   readonly hollow?: boolean
   /** Each shot's colour dimmed to 140 where the brief's has 255: dark red for red. */
   readonly dim?: boolean
+  /** The sound padded with silence to this many seconds, past the picture's end. */
+  readonly padded?: number
 }
 
 /** A film that does what the brief asks, from its spec, but for `faults`, which the checker must fail. */
@@ -102,7 +104,7 @@ export const writeReference = Effect.fn("AgentPilot.writeReference")(function* (
     `${spec.shots.map((_, index) => `[s${index}]`).join("")}concat=n=${spec.shots.length}:v=1:a=0${[...hollow, ...boxes].map((box) => `,${box}`).join("")},format=yuv420p[v]`,
     ...sounds,
     ...extra,
-    `${mixed.join("")}amix=inputs=${mixed.length}:normalize=0,apad,atrim=0:${moved(spec.duration).toFixed(6)}[a]`,
+    `${mixed.join("")}amix=inputs=${mixed.length}:normalize=0,apad,atrim=0:${(faults.padded ?? moved(spec.duration)).toFixed(6)}[a]`,
   ].join(";")
   const code = yield* spawner.exitCode(
     ChildProcess.make("ffmpeg", [
