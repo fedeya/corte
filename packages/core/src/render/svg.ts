@@ -40,12 +40,13 @@ export class OutOfReachError extends Schema.TaggedError<OutOfReachError>("corte/
   {
     /**
      * Where the node is in the frame, as `corte inspect` prints the frame: `r`, the root, then a
-     * child's index (`.2`) or a mask's (`~0`) at every level down.
+     * child's index (`.2`), a mask's (`~0`) or, under a pixels node, an input's (`:0`) at every
+     * level down.
      */
     node: Schema.String,
     /** What the node is: its kind in the scene IR, `group`, `text`, `image`, and so on. */
     kind: Schema.String,
-    /** The pixels resvg would draw it on, in the frame's pixels. */
+    /** The pixels resvg would draw it on, in the frame's pixels, or in its input's for a node in one. */
     box: Schema.Struct({ left: Schema.Finite, top: Schema.Finite, right: Schema.Finite, bottom: Schema.Finite }),
     /** The frame it happened in, once a render, a strip or `corte frame` knows it. */
     frame: Schema.optionalKey(FrameIndex),
@@ -110,10 +111,12 @@ export type Layers = ReadonlyMap<string, Layer>
 
 const noLayers: Layers = new Map()
 
-// Where a node is in its frame: the root, then a child's index or a mask's, at every level down.
+// Where a node is in its frame: the root, then a child's index, a mask's or an input's, at every
+// level down.
 const rootPath = "r"
 const childPath = (path: string, index: number) => `${path}.${index}`
 const maskPath = (path: string, index: number) => `${path}~${index}`
+const inputPath = (path: string, index: number) => `${path}:${index}`
 
 /** The kind of the node at `path` under `root`. */
 const kindAt = (root: Scene.Node, path: string): string => {
@@ -369,12 +372,15 @@ const layoutText = (node: Scene.TextNode, fonts: Metrics.Fonts) => {
       bottom: Math.max(...extents.map(({ bottom }) => bottom)),
     }
   })
+  // A line in the middle can reach past the first and the last, by a run larger than theirs.
   const left = Math.min(...placed.map((line) => line.left))
   const right = Math.max(...placed.map((line) => line.left + line.width))
+  const top = Math.min(...placed.map((line) => line.top))
+  const bottom = Math.max(...placed.map((line) => line.bottom))
   return {
     lines: placed,
     simple: placed.length === 1 && !(placed[0]?.badges ?? false),
-    bounds: { left, top: placed[0]?.top ?? y, width: right - left, bottom: placed.at(-1)?.bottom ?? y },
+    bounds: { left, top, width: right - left, bottom },
   }
 }
 
@@ -1561,50 +1567,89 @@ const crop = (pixels: Uint8Array, width: number, columns: number, rows: number):
   return cropped
 }
 
+type LayerPlacement = Extract<Placement, { readonly kind: "layer" }>
+type PixelsPlacement = Extract<Placement, { readonly kind: "pixels" }>
+
+/** Where a frame drawn for a layer or an input lies in the frame around it. */
+interface Within {
+  /** Where the node at `path` in it is in the frame around it. */
+  readonly path: (path: string) => string
+  /** From its pixels to the pixels of the frame around it, or nothing for an input's own. */
+  readonly toFrame: Affine | undefined
+}
+
+/** A layer's frame: its root and, for a stack, the group under it are the layer group itself. */
+const layerWithin = ({ node, path, toFrame }: LayerPlacement, frame: Scene.Frame): Within => {
+  const top = node.stack === undefined ? rootPath : childPath(rootPath, 0)
+  const back = invert(affineOf(frame.root))
+  return {
+    path: (inner) => (inner.startsWith(top) ? path + inner.slice(top.length) : path),
+    toFrame: back === undefined ? undefined : compose(toFrame, back),
+  }
+}
+
+/** An input's frame: its root is the input, and its children are the input's. */
+const inputWithin = ({ path }: PixelsPlacement, index: number): Within => ({
+  path: (inner) => inputPath(path, index) + inner.slice(rootPath.length),
+  toFrame: undefined,
+})
+
+/** A node out of reach in a frame drawn for a layer or an input, named where it is in the frame around it. */
+const rebased =
+  ({ path, toFrame }: Within) =>
+  <E>(error: E | OutOfReachError): E | OutOfReachError =>
+    error instanceof OutOfReachError
+      ? new OutOfReachError({
+          node: path(error.node),
+          kind: error.kind,
+          box: toFrame === undefined ? error.box : through(error.box, toFrame),
+          ...(error.frame === undefined ? {} : { frame: error.frame }),
+        })
+      : error
+
 /**
- * Draws a frame's layers and its pixels from sources, innermost first, for `render` to show. A
- * rasterizer passes `draw`, which draws a frame whose own layers are already drawn as straight
- * RGBA over transparency, `register`, which makes a PNG an image it can draw, under the href it
- * returns, and the composition's declared `sources`. A frame without either costs one walk of its tree.
- *
- * @category rendering
+ * How layers are resolved: `frame` draws or writes a frame whose own layers are resolved, and
+ * `layer` and `pixels` make the href of a layer's picture and of a pixels node's from what it gave.
  */
-export const resolveLayers = <E>({
-  scene,
-  fonts,
-  sources,
-  draw: drawFrame,
-  register,
-}: {
-  readonly scene: Scene.Frame
-  readonly fonts: Metrics.Fonts
-  readonly sources: ReadonlyMap<string, Pixels.Drawer>
-  readonly draw: (frame: Scene.Frame, layers: Layers) => Effect.Effect<Uint8Array, E>
-  readonly register: (png: Uint8Array) => Effect.Effect<string, E>
-}): Effect.Effect<Layers, E | MissingAsset | Pixels.SourceError> => {
-  const resolve: (frame: Scene.Frame) => Effect.Effect<Layers, E | MissingAsset | Pixels.SourceError> =
-    Effect.fnUntraced(function* (frame) {
+interface Resolver<A, E> {
+  readonly frame: (frame: Scene.Frame, layers: Layers) => Effect.Effect<A, E>
+  readonly layer: (
+    placement: LayerPlacement,
+    plan: NonNullable<ReturnType<typeof planLayer>>,
+    drawn: A,
+  ) => Effect.Effect<string, E>
+  readonly pixels: (
+    placement: PixelsPlacement,
+    plan: NonNullable<ReturnType<typeof planPixels>>,
+    inputs: ReadonlyArray<{ readonly input: Scene.PixelsInput<Scene.Node>; readonly drawn: A }>,
+  ) => Effect.Effect<string, E>
+}
+
+/** A frame's layers and pixels from sources, innermost first, as a resolver draws or writes them. */
+const resolveWith = <A, E>(scene: Scene.Frame, fonts: Metrics.Fonts, resolver: Resolver<A, E>) => {
+  const resolve: (frame: Scene.Frame) => Effect.Effect<Layers, E | OutOfReachError> = Effect.fnUntraced(
+    function* (frame) {
       const placements = layersIn(frame.root, fonts)
       if (placements.length === 0) return noLayers
+      // A frame drawn for a layer or an input names what's out of reach in it where it is in this one.
+      const inPlace = (inner: Scene.Frame, within: Within) =>
+        resolve(inner).pipe(
+          Effect.flatMap((layers) => resolver.frame(inner, layers)),
+          Effect.mapError(rebased(within)),
+        )
       const drawn = new Map<string, Layer>()
       for (const placement of placements) {
         if (placement.kind === "pixels") {
           const { paint } = placement.node
           const plan = planPixels(placement, frame)
           if (plan === undefined) continue
-          const source = sources.get(paint.source)
-          if (source === undefined) return yield* new MissingAsset({ kind: "source", key: paint.source })
-          const canvas = { width: plan.columns, height: plan.rows, rgba: new Uint8Array(plan.columns * plan.rows * 4) }
-          const inputs = new Map<string, Pixels.Canvas>()
-          for (const input of placement.node.inputs ?? []) {
+          const inputs: Array<{ readonly input: Scene.PixelsInput<Scene.Node>; readonly drawn: A }> = []
+          for (const [index, input] of (placement.node.inputs ?? []).entries()) {
             const scene = Scene.frame({ width: input.width, height: input.height }, Scene.group(input.children))
-            const rgba = yield* drawFrame(scene, yield* resolve(scene))
-            inputs.set(input.name, { width: input.width, height: input.height, rgba })
+            inputs.push({ input, drawn: yield* inPlace(scene, inputWithin(placement, index)) })
           }
-          yield* source.fill(canvas, paint.params ?? {}, inputs)
-          const href = yield* register(Png.encode(canvas))
           drawn.set(placement.path, {
-            href,
+            href: yield* resolver.pixels(placement, plan, inputs),
             x: paint.x,
             y: paint.y,
             width: paint.width,
@@ -1616,25 +1661,87 @@ export const resolveLayers = <E>({
         }
         const plan = planLayer(placement, frame)
         if (plan === undefined) continue
-        const pixels = yield* drawFrame(plan.frame, yield* resolve(plan.frame))
-        if (pixels.length !== frame.width * frame.height * 4) {
-          return yield* Effect.die(
-            new Error(
-              `A layer drew ${pixels.length} bytes; a ${frame.width}×${frame.height} RGBA frame has ${frame.width * frame.height * 4}`,
-            ),
-          )
-        }
-        const rgba = crop(pixels, frame.width, plan.columns, plan.rows)
-        if (placement.layer.filters !== undefined) {
-          Filters.apply({ rgba, width: plan.columns, height: plan.rows, ...plan.corner }, placement.layer.filters)
-        }
-        const href = yield* register(Png.encode({ width: plan.columns, height: plan.rows, rgba }))
-        drawn.set(placement.path, { href, ...plan.place, sampling: placement.layer.sampling ?? "smooth" })
+        const pixels = yield* inPlace(plan.frame, layerWithin(placement, plan.frame))
+        drawn.set(placement.path, {
+          href: yield* resolver.layer(placement, plan, pixels),
+          ...plan.place,
+          sampling: placement.layer.sampling ?? "smooth",
+        })
       }
       return drawn
-    })
+    },
+  )
   return resolve(scene)
 }
+
+/**
+ * Draws a frame's layers and its pixels from sources, innermost first, for `render` to show. A
+ * rasterizer passes `draw`, which draws a frame whose own layers are already drawn as straight
+ * RGBA over transparency, `register`, which makes a PNG an image it can draw, under the href it
+ * returns, and the composition's declared `sources`. A frame without either costs one walk of its
+ * tree. A node out of reach in a layer or an input is named where it is in `scene`.
+ *
+ * @category rendering
+ */
+export const resolveLayers = <E>({
+  scene,
+  fonts,
+  sources,
+  draw,
+  register,
+}: {
+  readonly scene: Scene.Frame
+  readonly fonts: Metrics.Fonts
+  readonly sources: ReadonlyMap<string, Pixels.Drawer>
+  readonly draw: (frame: Scene.Frame, layers: Layers) => Effect.Effect<Uint8Array, E>
+  readonly register: (png: Uint8Array) => Effect.Effect<string, E>
+}): Effect.Effect<Layers, E | MissingAsset | Pixels.SourceError | OutOfReachError> =>
+  resolveWith<Uint8Array, E | MissingAsset | Pixels.SourceError>(scene, fonts, {
+    frame: draw,
+    layer: Effect.fnUntraced(function* ({ layer }, plan, pixels) {
+      const { width, height } = plan.frame
+      if (pixels.length !== width * height * 4) {
+        return yield* Effect.die(
+          new Error(`A layer drew ${pixels.length} bytes; a ${width}×${height} RGBA frame has ${width * height * 4}`),
+        )
+      }
+      const rgba = crop(pixels, width, plan.columns, plan.rows)
+      if (layer.filters !== undefined) {
+        Filters.apply({ rgba, width: plan.columns, height: plan.rows, ...plan.corner }, layer.filters)
+      }
+      return yield* register(Png.encode({ width: plan.columns, height: plan.rows, rgba }))
+    }),
+    pixels: Effect.fnUntraced(function* ({ node: { paint } }, plan, inputs) {
+      const source = sources.get(paint.source)
+      if (source === undefined) return yield* new MissingAsset({ kind: "source", key: paint.source })
+      const canvas = { width: plan.columns, height: plan.rows, rgba: new Uint8Array(plan.columns * plan.rows * 4) }
+      const canvases = new Map(
+        inputs.map(({ input: { name, width, height }, drawn }) => [name, { width, height, rgba: drawn }] as const),
+      )
+      yield* source.fill(canvas, paint.params ?? {}, canvases)
+      return yield* register(Png.encode(canvas))
+    }),
+  })
+
+/**
+ * Places a frame's layers and its pixels from sources as `resolveLayers` does, without drawing
+ * them: `write` gets each frame `resolveLayers` would draw, with its own layers placed, and each
+ * layer is placed with an empty href. A check of what a render would fail on writes these frames,
+ * then the frame with the layers this gives, at the cost of their SVG alone. A node out of reach in
+ * a layer or an input is named where it is in `scene`.
+ *
+ * @category rendering
+ */
+export const planLayers = <E>({
+  scene,
+  fonts,
+  write,
+}: {
+  readonly scene: Scene.Frame
+  readonly fonts: Metrics.Fonts
+  readonly write: (frame: Scene.Frame, layers: Layers) => Effect.Effect<unknown, E>
+}): Effect.Effect<Layers, E | OutOfReachError> =>
+  resolveWith(scene, fonts, { frame: write, layer: () => Effect.succeed(""), pixels: () => Effect.succeed("") })
 
 /**
  * A scene frame as SVG: its text laid out with the declared fonts' metrics, its pictures and pixels
