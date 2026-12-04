@@ -4,7 +4,6 @@ import * as Exit from "effect/Exit"
 import * as Schema from "effect/Schema"
 import * as SchemaTransformation from "effect/SchemaTransformation"
 import * as Composition from "@corte/core/Composition"
-import type * as Pixels from "@corte/core/Pixels"
 import type * as Scene from "@corte/core/Scene"
 import * as Svg from "@corte/core/Svg"
 import { problemOf } from "./report.ts"
@@ -169,21 +168,34 @@ const remedy = (off: string) =>
     ? "move it in, or wrap it with maxWidth"
     : "move it in, or make it smaller"
 
-// The same box, but for the rounding of the numbers that place it: text that moves a fraction of a
-// pixel a frame is still moving.
-const same = (one: Box, other: Box) =>
-  Math.abs(one.left - other.left) < 1e-3 &&
-  Math.abs(one.top - other.top) < 1e-3 &&
-  Math.abs(one.right - other.right) < 1e-3 &&
-  Math.abs(one.bottom - other.bottom) < 1e-3
+// Whether text's lines hold still from one frame to the next: the same top and bottom, and the same
+// left, right or middle, whichever its anchor holds while what it says changes, as a counter's does.
+// Text that moves, or scales, moves them all. The same but for the rounding of the numbers that place
+// it: text that moves a fraction of a pixel a frame is still moving.
+const holds = (before: Box, now: Box) => {
+  const same = (one: number, other: number) => Math.abs(one - other) < 1e-3
+  return (
+    same(before.top, now.top) &&
+    same(before.bottom, now.bottom) &&
+    (same(before.left, now.left) ||
+      same(before.right, now.right) ||
+      same(before.left + before.right, now.left + now.right))
+  )
+}
 
 // What's found only of text that holds still, which it's seen to the frame after it's first drawn.
 const held = new Set<Finding["code"]>(["text_off_frame", "text_off_safe_area", "text_off_texture"])
 
+/** Where the lines of text were on the frame before: by the place in the tree, and by what they say. */
+interface Before {
+  readonly at: Map<string, Box>
+  readonly saying: Map<string, ReadonlyArray<Box>>
+}
+
 /** What's wrong with one frame's picture, before it's gathered over frames. */
 const pictureOf = (
   laid: ReadonlyArray<Svg.Laid>,
-  before: ReadonlyMap<string, ReadonlyArray<Box>>,
+  before: Before,
   frame: Box,
   safe: Box | undefined,
   svg: (asset: Scene.AssetId) => { readonly missingFonts: ReadonlyArray<string>; readonly drawnIn: string } | undefined,
@@ -253,9 +265,15 @@ const pictureOf = (
       // The edges are about its lines, not the padding of a box around them. Only text that holds
       // still: one moving across the edge is on its way in or out.
       const { lines } = text
-      // By what it says and where, not by its place in the tree, which moves as what's around it
-      // comes and goes.
-      if (lines === undefined || !(before.get(text.text) ?? []).some((box) => same(box, lines))) return found
+      // Where it was the frame before: at the same place in the tree, as a counter that ticks is,
+      // or saying the same in the same place, wherever the tree, which moves as what's around it comes
+      // and goes, puts it now.
+      const at = before.at.get(node)
+      const still =
+        lines !== undefined &&
+        ((at !== undefined && holds(at, lines)) ||
+          (before.saying.get(text.text) ?? []).some((box) => holds(box, lines)))
+      if (!still) return found
       if (texture !== undefined) {
         // A texture cuts what it draws at its edges, wherever a source puts it on the frame.
         const edges = { left: 0, top: 0, right: texture.width, bottom: texture.height }
@@ -349,9 +367,6 @@ const placeholders = (assets: Composition.Prepared<unknown>["assets"]): Svg.Href
   video: () => "",
 })
 
-// A source that fills nothing: a layer's pixels are planned as a render plans them, never drawn.
-const idle: Pixels.Drawer = { fill: () => Effect.void }
-
 /** Builds the Scene IR of each of a prepared composition's frames, and says what isn't declared and what doesn't fit. */
 export const check = Effect.fnUntraced(function* <E>(prepared: Composition.Prepared<E>, options: Options = {}) {
   const { assets } = prepared
@@ -392,8 +407,9 @@ export const check = Effect.fnUntraced(function* <E>(prepared: Composition.Prepa
     const image = assets.images.get(asset)
     return image?.type === "image/svg+xml" ? { missingFonts: image.drawing.missingFonts, drawnIn } : undefined
   }
-  // Where each text was on the frame before, to tell text that holds still from text that moves.
-  let before = new Map<string, ReadonlyArray<Box>>()
+  // Where the lines of each text were on the frame before, by the place in the tree and by what they
+  // say, to tell text that holds still from text that moves.
+  let before: Before = { at: new Map(), saying: new Map() }
   for (let frame = 0; frame < prepared.video.durationInFrames; frame++) {
     const built = yield* Effect.exit(prepared.sceneAt(Composition.FrameIndex.make(frame)))
     if (Exit.isFailure(built)) {
@@ -403,28 +419,14 @@ export const check = Effect.fnUntraced(function* <E>(prepared: Composition.Prepa
       else seen.frames++
       continue
     }
-    // Written as for resvg, without the pictures: a node resvg couldn't reach, once for each node.
-    // Its layers are written first as groups. Only a frame that can't be written so is written as a
-    // render writes it, each layer's children on the layer's own pixels, left blank, and the frame
-    // with the layer's picture in their place: planning a layer culls what it can't show, but costs
-    // a frame of pixels.
-    const write = (scene: Scene.Frame, layers?: Svg.Layers) =>
-      Svg.render({
-        scene,
-        fonts: assets.fonts,
-        hrefs: placeholders(assets),
-        ...(layers === undefined ? {} : { layers }),
-        backend: "resvg",
-      })
-    const asRendered = Svg.resolveLayers({
-      scene: built.value,
-      fonts: assets.fonts,
-      sources: new Map([...assets.sources.keys()].map((key) => [key, idle])),
-      draw: (scene, layers) => write(scene, layers).pipe(Effect.as(new Uint8Array(scene.width * scene.height * 4))),
-      register: () => Effect.succeed(""),
-    }).pipe(Effect.flatMap((layers) => write(built.value, layers)))
-    const unreached = yield* write(built.value).pipe(
-      Effect.catchTag("OutOfReachError", () => asRendered),
+    // Written as a render writes it for resvg, without the pictures and without drawing a pixel:
+    // each layer's children on the layer's own pixels and each input of a pixels node on its own,
+    // then the frame with a blank picture in each one's place. A node resvg couldn't reach, once for
+    // each node.
+    const write = (scene: Scene.Frame, layers: Svg.Layers) =>
+      Svg.render({ scene, fonts: assets.fonts, hrefs: placeholders(assets), layers, backend: "resvg" })
+    const unreached = yield* Svg.planLayers({ scene: built.value, fonts: assets.fonts, write }).pipe(
+      Effect.flatMap((layers) => write(built.value, layers)),
       Effect.as(undefined),
       Effect.catchTag("OutOfReachError", Effect.succeed),
       // What else stops writing it, a name it doesn't declare, is found below.
@@ -482,9 +484,11 @@ export const check = Effect.fnUntraced(function* <E>(prepared: Composition.Prepa
         seen.frames++
       }
     }
-    before = new Map()
-    for (const { text } of laid) {
-      if (text?.lines !== undefined) before.set(text.text, [...(before.get(text.text) ?? []), text.lines])
+    before = { at: new Map(), saying: new Map() }
+    for (const { node, text } of laid) {
+      if (text?.lines === undefined) continue
+      before.at.set(node, text.lines)
+      before.saying.set(text.text, [...(before.saying.get(text.text) ?? []), text.lines])
     }
     // Each name once a frame.
     const named = new Map(

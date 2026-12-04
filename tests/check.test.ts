@@ -26,6 +26,21 @@ const Busy = Video.view({
   },
 })
 
+/** The node at a path as an error names it: a child's index (`.2`), a mask's (`~0`) or an input's (`:0`). */
+const nodeAt = (root: Scene.Node, path: string) => {
+  // What the last step leads to: a node, or the children of an input.
+  let at: Scene.Node | ReadonlyArray<Scene.Node> | undefined = root
+  for (const [, step, index] of path.matchAll(/([.~:])(\d+)/g)) {
+    const i = Number(index)
+    if (at === undefined) return undefined
+    if ("kind" in at && at.kind === "group" && step !== ":") at = step === "." ? at.children[i] : at.mask?.[i]
+    else if ("kind" in at && at.kind === "pixels" && step === ":") at = at.inputs?.[i]?.children
+    else if (!("kind" in at) && step === ".") at = at[i]
+    else return undefined
+  }
+  return at !== undefined && "kind" in at ? at : undefined
+}
+
 const prepare = (declared: Assets.Options) =>
   Composition.prepare(
     Film.composition({
@@ -119,6 +134,53 @@ describe("corte check", () => {
       const scene = yield* prepared.sceneAt(Composition.FrameIndex.make(0))
       const { canvas } = resvgOver(prepared.assets)
       expect((yield* canvas.rgba(scene)).length).toBe(120 * 80 * 4)
+    }).pipe(Effect.provide(BunServices.layer)),
+  )
+
+  it.effect("names a node out of reach in a layer or a pixels node's input where it is in the frame", () =>
+    Effect.gen(function* () {
+      // A shadow cast from more than twice the frame's width away, in the layer's or the input's
+      // own pixels, as wide as the frame's.
+      const Cast = Video.view({
+        name: "Cast",
+        view: (h) =>
+          h.group
+            .shadow({ x: -228, y: 0, blur: 0, color: "#FFFFFF" })
+            .children(
+              h.rect.geometry({ x: 0, y: 70, width: 120, height: 10 }).style({ fill: "#224466" }),
+              h.ellipse.geometry({ cx: 305, cy: 40, rx: 5, ry: 5 }).style({ fill: "#FFFFFF", opacity: 0.5 }),
+            ),
+      })
+      const Layered = Video.view({
+        name: "Layered",
+        view: (h) =>
+          h.group(
+            h.rect.geometry({ x: 0, y: 0, width: 120, height: 80 }).style({ fill: "#000000" }),
+            h.layer(h.group(h.rect.geometry({ x: 0, y: 0, width: 10, height: 10 }), Cast(h, {}))),
+          ),
+      })
+      const Fed = Video.view({
+        name: "Fed",
+        view: (h) =>
+          h.pixels
+            .source(Stripes.with({}))
+            .geometry({ x: 0, y: 0, width: 120, height: 80 })
+            .children(h.texture.name("in").geometry({ width: 120, height: 80 }).children(Cast(h, {}))),
+      })
+      for (const view of [Layered, Fed]) {
+        const prepared = yield* Composition.prepare(
+          Film.composition({
+            video: { width: 120, height: 80, fps: 10 },
+            assets: { ...assets, sources: [Stripes] },
+            timeline: () => Film.shot(view, Effect.sleep("100 millis")),
+          }),
+        )
+        const { broken } = yield* Check.check(prepared)
+        expect(broken.map(({ code }) => code)).toEqual(["out_of_reach_error"])
+        const path = /the ellipse at (\S+) /.exec(broken[0]?.message ?? "")?.[1] ?? ""
+        const scene = yield* prepared.sceneAt(Composition.FrameIndex.make(0))
+        expect(nodeAt(scene.root, path)?.kind).toBe("ellipse")
+      }
     }).pipe(Effect.provide(BunServices.layer)),
   )
 
@@ -316,10 +378,10 @@ describe("corte check", () => {
 
       const { picture } = yield* checked(false)
       expect(picture.map(({ code, node, within }) => [code, node, within])).toEqual([
-        ["text_off_texture", "r.0.inputs.0.0", { left: 0, top: 0, right: 100, bottom: 40 }],
+        ["text_off_texture", "r.0:0.0", { left: 0, top: 0, right: 100, bottom: 40 }],
       ])
       expect(picture[0]?.message).toMatch(
-        /^Text "THE LAST LIGHTHOUSE" at r\.0\.inputs\.0\.0, in texture "title" \(100×40\) of the pixels at r\.0, runs past its right by \d+ px/,
+        /^Text "THE LAST LIGHTHOUSE" at r\.0:0\.0, in texture "title" \(100×40\) of the pixels at r\.0, runs past its right by \d+ px/,
       )
       expect((yield* checked(true)).picture).toEqual([])
     }).pipe(Effect.provide(BunServices.layer)),
@@ -555,6 +617,111 @@ describe("corte check", () => {
       expect(picture.map(({ code, within }) => [code, within])).toEqual([
         ["stack_overflow", { left: 10, top: 70, right: 110, bottom: 110 }],
       ])
+    }).pipe(Effect.provide(BunServices.layer)),
+  )
+
+  it.effect("doesn't report what a stack holds past its box where nothing is drawn, as when it's faded out", () =>
+    Effect.gen(function* () {
+      // 100 by 40 stacks, each holding what's 100 high but faded out where it runs past the box.
+      const Faded = Video.view({
+        name: "Faded",
+        view: (h) =>
+          h.group(
+            // A shape faded out.
+            h.stack
+              .size({ width: 100, height: 40 })
+              .children(
+                h.rect.geometry({ x: 0, y: 0, width: 100, height: 100 }).style({ fill: "#FFFFFF", opacity: 0 }),
+              ),
+            // A group faded out.
+            h.group
+              .translateBy({ x: 0, y: 50 })
+              .children(
+                h.stack
+                  .size({ width: 100, height: 40 })
+                  .children(
+                    h.group
+                      .opacity(0)
+                      .children(h.rect.geometry({ x: 0, y: 0, width: 100, height: 100 }).style({ fill: "#FFFFFF" })),
+                  ),
+              ),
+            // A group whose big shape is faded out, and its small one fits.
+            h.group
+              .translateBy({ x: 0, y: 100 })
+              .children(
+                h.stack
+                  .size({ width: 100, height: 40 })
+                  .children(
+                    h.group(
+                      h.rect.geometry({ x: 0, y: 0, width: 100, height: 100 }).style({ fill: "#FFFFFF", opacity: 0 }),
+                      h.rect.geometry({ x: 0, y: 0, width: 20, height: 20 }).style({ fill: "#FFFFFF" }),
+                    ),
+                  ),
+              ),
+            // Drawn, the same shape is reported.
+            h.group
+              .translateBy({ x: 0, y: 150 })
+              .children(
+                h.stack
+                  .size({ width: 100, height: 40 })
+                  .children(h.rect.geometry({ x: 0, y: 0, width: 100, height: 100 }).style({ fill: "#FFFFFF" })),
+              ),
+          ),
+      })
+      const prepared = yield* Composition.prepare(
+        Film.composition({
+          video: { width: 200, height: 300, fps: 10 },
+          assets,
+          timeline: () => Film.shot(Faded, Effect.sleep("0.1 seconds")),
+        }),
+      )
+      const { picture } = yield* Check.check(prepared)
+      expect(picture.map(({ code, within }) => [code, within])).toEqual([
+        ["stack_overflow", { left: 0, top: 150, right: 100, bottom: 190 }],
+      ])
+    }).pipe(Effect.provide(BunServices.layer)),
+  )
+
+  it.effect("reports text that holds still past the frame's edge while what it says changes", () =>
+    Effect.gen(function* () {
+      // A counter at the right edge, a timecode as wide on every frame, and a counter that grows.
+      const Counter = Video.view({
+        name: "Counter",
+        reads: { time: Video.Time },
+        view: (h) => {
+          const { frame } = h.reads.time
+          return h.group(
+            h.label
+              .geometry({ x: 190, y: 20 })
+              .style({ fontSize: 14, fill: "#FFFFFF" })
+              .children(`${100 + frame}`),
+            h.label
+              .geometry({ x: 10, y: 50 })
+              .style({ fontSize: 14, fill: "#FFFFFF", anchor: "end" })
+              .children(`00:0${frame}`),
+            h.label
+              .geometry({ x: 190, y: 80 })
+              .style({ fontSize: 14, fill: "#FFFFFF" })
+              .children("9".repeat(frame + 1)),
+          )
+        },
+      })
+      const prepared = yield* Composition.prepare(
+        Film.composition({
+          video: { width: 200, height: 100, fps: 10 },
+          assets,
+          timeline: () => Film.shot(Counter, Effect.sleep("0.5 seconds")),
+        }),
+      )
+      const { picture } = yield* Check.check(prepared)
+      // One for each label, whatever it says, from the first frame: it holds still from there on.
+      expect(picture.map(({ code, node, text, firstFrame, frames }) => [code, node, text, firstFrame, frames])).toEqual(
+        [
+          ["text_off_frame", "r.0", "101", 0, 5],
+          ["text_off_frame", "r.1", "00:01", 0, 5],
+          ["text_off_frame", "r.2", "99", 0, 5],
+        ],
+      )
     }).pipe(Effect.provide(BunServices.layer)),
   )
 
