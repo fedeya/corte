@@ -102,17 +102,17 @@ export const soundtrack = (
   return clips
 }
 
-const place = (
+/**
+ * A placement's samples as the mix hears them, its role's fades in them but not its gain, from the
+ * frame it starts on; and the loudest of them. Nothing when nothing of it is heard.
+ */
+const samplesOf = (
   placed: Placed,
-  sounds: ReadonlyMap<string, Sound.Sound>,
-  passFor: (sound: Sound.Sound) => Pass,
-  gainOf: (role: Role) => (flicks: number) => number,
+  { rate: own, channels }: Pass,
+  fade: (flicks: number) => number,
   filmEnd: Moment.Moment,
   fps: number,
-): Clip | undefined => {
-  const sound = sounds.get(placed.sound)
-  if (sound === undefined || placed.gain === 0) return undefined
-  const { rate: own, channels } = passFor(sound)
+) => {
   const length = channels.reduce((longest, channel) => Math.max(longest, channel.length), 0)
   if (length === 0) return undefined
   // Played faster or slower, its samples go by as many times faster: they're written at that rate,
@@ -130,7 +130,6 @@ const place = (
   const { startFrame, lead } = startOf(first, rate, fps)
   // How far into its samples it starts, at their own rate.
   const into = Duration.toSeconds(placed.from) * own
-  const fade = gainOf(placed.role)
   const out = channels.map(() => new Float32Array(lead + last - first))
   let loudest = 0
   for (let index = first; index < last; index++) {
@@ -144,12 +143,27 @@ const place = (
       loudest = Math.max(loudest, Math.abs(value))
     }
   }
+  return { out, rate, startFrame, lead, first, last, loudest }
+}
+
+const place = (
+  placed: Placed,
+  sounds: ReadonlyMap<string, Sound.Sound>,
+  passFor: (sound: Sound.Sound) => Pass,
+  gainOf: (role: Role) => (flicks: number) => number,
+  filmEnd: Moment.Moment,
+  fps: number,
+): Clip | undefined => {
+  const sound = sounds.get(placed.sound)
+  if (sound === undefined || placed.gain === 0) return undefined
+  const heard = samplesOf(placed, passFor(sound), gainOf(placed.role), filmEnd, fps)
+  if (heard === undefined) return undefined
   // A WAV holds -1 to 1: a fade above full is taken out of the samples and given as the clip's gain.
-  const above = fit(out, loudest)
+  const above = fit(heard.out, heard.loudest)
   return {
-    wav: pcm16(out, rate),
+    wav: pcm16(heard.out, heard.rate),
     name: placed.sound,
-    startFrame,
+    startFrame: heard.startFrame,
     gain: placed.gain * above,
     role: placed.role,
     filters: placed.filters,
@@ -220,9 +234,14 @@ export const linesHeard = (
   return heard.sort((a, b) => a.startFrame - b.startFrame)
 }
 
+// Quieter than this at its loudest, before its gain, a recording says nothing there: -60 dBFS.
+const silent = 0.001
+
 /**
  * Each recording the mix plays as dialogue, a clip of footage or a sound with the dialogue role,
  * where it's heard: from the frame it starts on, for the frames it plays, in the order they start.
+ * One that's silent where it plays, a pause or a tail, is left out: that's told from its own
+ * samples, whatever its gain and whatever else the dialogue plays over it.
  */
 export const recordingsHeard = (
   { timing, sounds }: Pick<Film.Layout, "timing" | "sounds">,
@@ -234,20 +253,14 @@ export const recordingsHeard = (
   /** When it's heard, in seconds of the film, exactly. */
   readonly from: number
   readonly to: number
-  /** Its gain in the mix, before its role's fades. */
-  readonly gain: number
 }> =>
   timing.sounds
     .flatMap((placed) => {
       const sound = sounds.get(placed.sound)
       if (sound === undefined || placed.role !== "dialogue" || placed.gain === 0) return []
-      const own = sound.source._tag === "Samples" ? sound.source.sampleRate : Synth.sampleRate
-      const rate = placed.rate === undefined ? own : Math.max(1, Math.round(own * placed.rate))
-      const perSample = Moment.flicksPerSecond / rate
-      const first = Math.max(0, Math.ceil(placed.start.flicks / perSample))
-      const last = Math.min(Moment.toSample(timing.end, rate), Math.ceil(placed.end.flicks / perSample))
-      if (last <= first) return []
-      const { startFrame, lead } = startOf(first, rate, fps)
+      const heard = samplesOf(placed, passOf(sound), () => 1, timing.end, fps)
+      if (heard === undefined || heard.loudest < silent) return []
+      const { startFrame, lead, first, last, rate } = heard
       return [
         {
           name: placed.sound,
@@ -255,7 +268,6 @@ export const recordingsHeard = (
           frames: Math.max(1, Math.ceil(((lead + last - first) / rate) * fps)),
           from: first / rate,
           to: last / rate,
-          gain: placed.gain,
         },
       ]
     })

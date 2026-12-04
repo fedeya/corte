@@ -844,9 +844,6 @@ export const clearMargin = 6
  */
 export const platformLoudness = -14
 
-// Quieter than this, in LUFS before its gain, a recording says nothing there.
-const silence = -40
-
 /**
  * Listens to a film's mix, or a scene's, or a span's, as a movie of it would carry it. Measures its
  * loudness, and how far every line stands over the music and sounds under it, from the voices and
@@ -948,40 +945,37 @@ export const listen = Effect.fn("Movie.listen")(function* <E>({
   const spoken = [
     ...linesHeard(layout, fps).map(({ line, startFrame, frames, cut, from, to }) => ({
       line: { text: line.text, speaker: line.speaker, language: line.language, recording: undefined, cut },
-      gain: 1,
       heard: { from, to },
       ...within(startFrame, frames),
     })),
-    ...recordingsHeard(layout, fps).map(({ name, startFrame, frames, from, to, gain }) => ({
+    ...recordingsHeard(layout, fps).map(({ name, startFrame, frames, from, to }) => ({
       line: { text: "", speaker: undefined, language: undefined, recording: name, cut: false },
-      gain,
       heard: { from, to },
       ...within(startFrame, frames),
     })),
   ].sort((a, b) => a.start - b.start)
   const placed = spoken.filter(({ start, end }) => end > start && start < video.durationInFrames)
-  const measured = placed.flatMap(({ line, gain, heard, start, end }) => {
+  const measured = placed.map(({ line, heard, start, end }) => {
     const { voice: loud, under: quiet } = Loudness.over(
       weighted.voice,
       weighted.under,
       Math.round(start * samplesPerFrame),
       Math.round(end * samplesPerFrame),
     )
-    // Where a recording says nothing, a pause or its tail, there's nothing to hear. Turned down in
-    // the mix, it still says what it says: that's measured before its gain.
-    if (line.recording !== undefined && !(loud - 20 * Math.log10(gain) > silence)) return []
-    return [
-      {
-        line,
-        heard,
-        start,
-        end,
-        voice: loud,
-        under: quiet,
-        // Nothing under it at all is as clear as a line gets.
-        margin: Number.isFinite(quiet) ? loud - quiet : Number.POSITIVE_INFINITY,
-      },
-    ]
+    return {
+      line,
+      heard,
+      start,
+      end,
+      voice: loud,
+      under: quiet,
+      // Too quiet to measure at all, it can't be made out; nothing under it is as clear as it gets.
+      margin: !Number.isFinite(loud)
+        ? Number.NEGATIVE_INFINITY
+        : Number.isFinite(quiet)
+          ? loud - quiet
+          : Number.POSITIVE_INFINITY,
+    }
   })
 
   // What a model makes of each line, from the finished mix, a little round its edges.
@@ -1039,7 +1033,9 @@ export const listen = Effect.fn("Movie.listen")(function* <E>({
     if (line.margin < clearMargin) {
       warnings.push({
         frame: onFrame(line),
-        message: `${who(line)} stands only ${line.margin.toFixed(1)} dB over what plays under it: it may be hard to make out`,
+        message: Number.isFinite(line.margin)
+          ? `${who(line)} stands only ${line.margin.toFixed(1)} dB over what plays under it: it may be hard to make out`
+          : `${who(line)} is too quiet in the mix to be heard: turn it up`,
       })
     }
     if (line._tag === "Line" && line.understood !== undefined && line.understood < 0.75 && unclear[index] === true) {

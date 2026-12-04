@@ -41,6 +41,9 @@ offset=$(echo "$before" | field target_offset)
 echo "$input: $i LUFS integrated, $tp dBTP true peak, $lra LU range"
 
 [ -n "$output" ] || exit 0
+# Every attempt reads the input again: it can't be written over.
+same() { [ "$(cd "$(dirname "$1")" && pwd)/$(basename "$1")" = "$(cd "$(dirname "$2")" && pwd)/$(basename "$2")" ]; }
+if same "$input" "$output"; then echo "Write it to another file than $input" >&2; exit 1; fi
 
 # One gain to the target, then the limiter at four times the sample rate, so it holds the points
 # between samples under the limit as well as the samples.
@@ -49,7 +52,9 @@ gain=$(awk -v t="$target" -v i="$i" 'BEGIN { printf "%.2f", t - i }')
 limit=$(awk -v c="$ceiling" 'BEGIN { printf "%.2f", c - 0.3 }')
 # Each attempt is measured as written, AAC and all, whose overshoot varies from one to the next:
 # the loudest one under the ceiling is the one kept.
-attempt_file="${output%.*}.attempt.${output##*.}"
+# Each is written to a file of this run's own beside the output, so moving it there is one step and
+# nothing else is overwritten or removed.
+attempt_file=$(mktemp "$(dirname "$output")/.loudness.XXXXXX") || exit 1
 best=""
 best_loud=""
 trap 'rm -f "$attempt_file"' EXIT
@@ -64,6 +69,8 @@ for attempt in 1 2 3 4 5 6 7 8; do
   over=$(awk -v p="$peak" -v c="$ceiling" 'BEGIN { print (p > c) ? 1 : 0 }')
   short=$(awk -v l="$loud" -v t="$target" 'BEGIN { print (t - l > 0.3) ? 1 : 0 }')
   if [ "$over" = 0 ] && { [ -z "$best" ] || awk -v l="$loud" -v b="$best_loud" 'BEGIN { exit (l > b) ? 0 : 1 }'; }; then
+    # mktemp makes it for its owner alone: a film is for anyone to read, as any file written is.
+    chmod "$(printf '%o' $((0666 & ~$(umask))))" "$attempt_file"
     mv "$attempt_file" "$output"
     best="$peak"
     best_loud="$loud"
@@ -79,7 +86,6 @@ for attempt in 1 2 3 4 5 6 7 8; do
 done
 
 if [ -z "$best" ]; then
-  rm -f "$output"
   echo "Every attempt's true peak was over $ceiling dBTP (the last, $peak), so nothing was written: turn the loudest sounds down in the mix, and run this again" >&2
   exit 1
 fi

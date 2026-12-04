@@ -49,49 +49,72 @@ export interface Fonts {
 // Families CSS names by what they look like, which fall back to the default font as they should.
 const generic = /^(?:serif|sans-serif|monospace|cursive|fantasy|system-ui|ui-[a-z-]+|emoji|math|fangsong)$/i
 
-// A CSS family list: names bare or quoted, in a `style` attribute (`&quot;`) or a `<style>`. A double
-// quote that closes the attribute isn't one: what follows it has an `=` or a `>`.
-const cssList = String.raw`((?:&quot;[^&;]*&quot;|'[^']*'|"[^"<>=]*"|[^;"'}<])+)`
-// A `font-family` attribute, in either quotes, a CSS `font-family` declaration, or the `font`
-// shorthand, whose family list follows its size and line height.
-const familyLists = new RegExp(
+// A CSS family list: names bare or quoted, in a `style` attribute (`&quot;`) or a `<style>`, up to the
+// end of its declaration.
+const cssList = String.raw`((?:&quot;[^&;]*&quot;|'[^']*'|"[^"]*"|[^;"'}<])+)`
+// In CSS: a `font-family` declaration, or the `font` shorthand, whose list follows its size and
+// line height.
+const cssFamilies = new RegExp(
   [
-    String.raw`(font-family\s*=\s*")([^"]*)(")`,
-    String.raw`(font-family\s*=\s*')([^']*)(')`,
-    String.raw`(font-family\s*:\s*)${cssList}()`,
-    String.raw`((?<![\w-])font\s*:\s*(?:[^;"'}<]*?\s)?[\d.]+[a-z%]*(?:\s*\/\s*[\d.]+[a-z%]*)?\s+)${cssList}()`,
+    String.raw`(font-family\s*:\s*)${cssList}`,
+    String.raw`((?<![\w-])font\s*:\s*(?:[^;"'}<]*?\s)?[\d.]+[a-z%]*(?:\s*\/\s*[\d.]+[a-z%]*)?\s+)${cssList}`,
   ].join("|"),
-  "g",
+  "gi",
 )
+// In a tag: a `font-family` attribute, in either quotes, and a `style` attribute.
+const familyAttributes = /((?<![\w-])font-family\s*=\s*)(?:"([^"]*)"|'([^']*)')/gi
+const styleAttributes = /((?<![\w-])style\s*=\s*)(?:"([^"]*)"|'([^']*)')/gi
+// What's styled: a `<style>` sheet's contents, and each tag; never the text an SVG shows.
+const sheets = /(<style\b[^>]*>)([\s\S]*?)(<\/style>)/gi
+const tags = /<[A-Za-z][^<>]*>/g
 
 /**
  * An SVG's text with each font family it names by a composition's key renamed to that font's face,
  * and the families it asks for that are neither a key nor a face: the first named in each list
- * that has none, generic families aside.
+ * that has none, generic families aside. Only its styling is read, in its tags' attributes and its
+ * style sheets, so text it shows that looks like CSS stays as it is.
  */
 const withFonts = (text: string, fonts: Fonts) => {
   const keys = new Map([...fonts.keys].map(([key, face]) => [key.toLowerCase(), face]))
   const faces = new Set([...fonts.keys.values()].map((face) => face.toLowerCase()))
   const missing = new Set<string>()
-  const written = text.replaceAll(familyLists, (whole: string, ...groups: Array<string | undefined>) => {
-    const [before, list, after] =
-      groups[0] !== undefined
-        ? [groups[0], groups[1] ?? "", groups[2] ?? ""]
-        : groups[3] !== undefined
-          ? [groups[3], groups[4] ?? "", groups[5] ?? ""]
-          : groups[6] !== undefined
-            ? [groups[6], groups[7] ?? "", ""]
-            : [groups[9] ?? "", groups[10] ?? "", ""]
-    const names = list.split(",").map((name) => name.trim().replaceAll(/^["']|["']$|&quot;/g, ""))
+  const drawsText = /<text\b/.test(text)
+  // A family list renamed, its `!important` kept after it; names that need quotes take `quote`, the
+  // one the attribute around them doesn't.
+  const rewrite = (list: string, quote = "'") => {
+    const [, families = "", priority = ""] = /^([\s\S]*?)(\s*!\s*important\s*)?$/i.exec(list) ?? []
+    const names = families.split(",").map((name) => name.trim().replaceAll(/^["']|["']$|&quot;/g, ""))
     const named = names.map((name) => keys.get(name.toLowerCase()) ?? name)
     const asked = names.filter((name) => name !== "" && !generic.test(name))
-    if (asked.length > 0 && !named.some((name) => faces.has(name.toLowerCase())) && /<text\b/.test(text)) {
+    if (asked.length > 0 && !named.some((name) => faces.has(name.toLowerCase())) && drawsText) {
       missing.add(asked[0] ?? "")
     }
-    // Plain names need no quotes, which the attribute's own would clash with.
-    const listed = named.map((name) => (/^[\p{L}_][\p{L}\p{N}_ -]*$/u.test(name) ? name : `'${name}'`))
-    return before === "" ? whole : `${before}${listed.join(", ")}${after}`
-  })
+    const listed = named.map((name) => (/^[\p{L}_][\p{L}\p{N}_ -]*$/u.test(name) ? name : `${quote}${name}${quote}`))
+    return `${listed.join(", ")}${priority}`
+  }
+  const css = (sheet: string, quote = "'") =>
+    sheet.replaceAll(
+      cssFamilies,
+      (_whole: string, ...groups: Array<string | undefined>) =>
+        `${groups[0] ?? groups[2] ?? ""}${rewrite(groups[1] ?? groups[3] ?? "", quote)}`,
+    )
+  const quoted = (
+    before: string,
+    double: string | undefined,
+    single: string | undefined,
+    as: (value: string, quote: string) => string,
+  ) => (double === undefined ? `${before}'${as(single ?? "", '"')}'` : `${before}"${as(double, "'")}"`)
+  const written = text
+    .replaceAll(sheets, (_whole: string, open: string, sheet: string, close: string) => `${open}${css(sheet)}${close}`)
+    .replaceAll(tags, (tag) =>
+      tag
+        .replaceAll(familyAttributes, (_whole: string, before: string, double?: string, single?: string) =>
+          quoted(before, double, single, rewrite),
+        )
+        .replaceAll(styleAttributes, (_whole: string, before: string, double?: string, single?: string) =>
+          quoted(before, double, single, css),
+        ),
+    )
   return { text: written, missing }
 }
 

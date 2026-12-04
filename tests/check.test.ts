@@ -424,12 +424,17 @@ describe("corte check", () => {
       const bungee = new URL("../examples/turbina/assets/fonts/Bungee-Regular.ttf", import.meta.url)
       let files = 0
       // `font` is how the text names its family: an attribute, a `style`, or a `<style>` sheet.
-      const checked = Effect.fnUntraced(function* (font: string, fonts: Assets.Options["fonts"] = {}, copies = 1) {
+      const checked = Effect.fnUntraced(function* (
+        font: string,
+        fonts: Assets.Options["fonts"] = {},
+        copies = 1,
+        shown = "onda",
+      ) {
         const file = `${directory}/${files++}.svg`
         const [sheet, attributes] = font.startsWith("text{") ? [`<style>${font}</style>`, ""] : ["", font]
         yield* fs.writeFileString(
           file,
-          `<svg xmlns="http://www.w3.org/2000/svg" width="200" height="60">${sheet}<text x="10" y="40" ${attributes} font-size="30">onda</text></svg>`,
+          `<svg xmlns="http://www.w3.org/2000/svg" width="200" height="60">${sheet}<text x="10" y="40" ${attributes} font-size="30">${shown}</text></svg>`,
         )
         const Logo = Assets.image("Logo", file)
         const Card = Video.view({
@@ -480,6 +485,13 @@ describe("corte check", () => {
       const stood = yield* checked('font-family="Arial, sans-serif"', { Arial: bungee })
       expect(stood.picture).toEqual([])
       expect(stood.content).not.toBe(inInter)
+      // Its priority kept, and a name that needs quotes in an attribute in single ones.
+      const important = yield* checked('style="font-family: Arial !important"', { Arial: bungee })
+      expect(important.picture).toEqual([])
+      expect(important.content).toBe(stood.content)
+      expect((yield* checked("font-family='Logo Sans'", { "Logo Sans": bungee })).picture).toEqual([])
+      // Text it shows that reads as CSS isn't its styling.
+      expect((yield* checked('font-family="Inter"', {}, 1, "font-family: Arial;")).picture).toEqual([])
       // And so in CSS, in quotes.
       const quoted = yield* checked('text{font-family:"Arial"}', { Arial: bungee })
       expect(quoted.picture).toEqual([])

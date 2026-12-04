@@ -276,6 +276,35 @@ it.effect("holds lines said back to back, or over a recording, to their text, an
   }).pipe(Effect.provide([BunServices.layer, garbled])),
 )
 
+it.effect("tells a recording's silence from its own samples, whatever its gain or what's said over it", () =>
+  Effect.gen(function* () {
+    const film = movie(
+      Effect.gen(function* () {
+        // Turned all but off: it still says something, too quiet to hear.
+        yield* Sound.play(
+          Sound.fromSamples("whisper", { sampleRate: 48_000, channels: [tone(300, 0.3, 1)], role: "dialogue" }),
+          { gain: 0.0001 },
+        )
+        yield* at(1.5)
+        // Silent, under a narrator: the narrator's words aren't its own.
+        yield* Sound.play(
+          Sound.fromSamples("room", { sampleRate: 48_000, channels: [new Float32Array(48_000)], role: "dialogue" }),
+        )
+        yield* Host.say("Over the silence.")
+      }),
+    ).pipe(Composition.provide([Host.toLayer(saying(tone(300, 0.3, 1)))]))
+    const prepared = yield* prepare(film, undefined)
+    const heard = yield* Movie.listen({ prepared })
+    expect(heard.lines.map((line) => (line._tag === "Line" ? line.text : line.name))).toEqual([
+      "whisper",
+      "Over the silence.",
+    ])
+    expect(heard.warnings.map(({ message }) => message)).toContain(
+      'The recording "whisper" is too quiet in the mix to be heard: turn it up',
+    )
+  }).pipe(Effect.provide(BunServices.layer)),
+)
+
 // Whisper is 250 MB: this runs where `corte install hearing` put it, with Kokoro to say a line. corte
 // tells where that is from its own config, `CORTE_CACHE` first, as it does when it renders.
 const ready = await Effect.runPromise(
