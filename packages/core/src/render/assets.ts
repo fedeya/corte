@@ -771,6 +771,7 @@ const Probe = Schema.Struct({
         height: Schema.Int,
         start_time: Schema.optionalKey(Schema.String),
         pix_fmt: Schema.optionalKey(Schema.String),
+        codec_name: Schema.optionalKey(Schema.String),
         tags: Schema.optionalKey(Schema.Struct({ alpha_mode: Schema.optionalKey(Schema.String) })),
         sample_aspect_ratio: Schema.optionalKey(Schema.String),
         side_data_list: Schema.optionalKey(
@@ -795,8 +796,16 @@ const decodeProbe = Schema.decodeUnknownEffect(Schema.fromJsonString(Probe))
 
 // A pixel format with an alpha channel, as FFmpeg names them.
 const alphaFormat = /^(yuva|rgba|bgra|argb|abgr|ya[0-9]|gbrap|rgba64|bgra64)/
-// VP9 keeps alpha in a side stream only libvpx decodes, which FFmpeg's own decoder drops.
-const vp9Alpha = (stream: NonNullable<(typeof Probe.Type)["streams"]>[number]) => stream.tags?.alpha_mode === "1"
+// VP8 and VP9 in WebM keep alpha in a side stream only libvpx decodes, which FFmpeg's own decoders
+// drop: the libvpx decoder for the stream's codec, when it has alpha.
+const alphaDecoder = (stream: NonNullable<(typeof Probe.Type)["streams"]>[number]) =>
+  stream.tags?.alpha_mode !== "1"
+    ? undefined
+    : stream.codec_name === "vp9"
+      ? "libvpx-vp9"
+      : stream.codec_name === "vp8"
+        ? "libvpx"
+        : undefined
 
 // Frames are decoded this many seconds' worth at a time, and this many windows are kept on disk: a
 // frame near the end of a long recording decodes a window there, not everything before it.
@@ -822,7 +831,7 @@ const clip = Effect.fnUntraced(function* (
         "-select_streams",
         "v:0",
         "-show_entries",
-        "format=duration,start_time:stream=width,height,start_time,pix_fmt,sample_aspect_ratio:stream_tags=alpha_mode:stream_side_data=rotation",
+        "format=duration,start_time:stream=codec_name,width,height,start_time,pix_fmt,sample_aspect_ratio:stream_tags=alpha_mode:stream_side_data=rotation",
         "-of",
         "json",
         file,
@@ -838,8 +847,8 @@ const clip = Effect.fnUntraced(function* (
   const seconds = probed.format.duration
   const frames = Math.max(1, Math.round(seconds * fps))
   const directory = yield* fs.makeTempDirectoryScoped({ prefix: `corte-video-${id}-` })
-  const libvpx = vp9Alpha(stream)
-  const alpha = libvpx || alphaFormat.test(stream.pix_fmt ?? "")
+  const libvpx = alphaDecoder(stream)
+  const alpha = libvpx !== undefined || alphaFormat.test(stream.pix_fmt ?? "")
   const extension = alpha ? "png" : "jpg"
   const type = alpha ? "image/png" : "image/jpeg"
   // Windows of frames, aligned to the composition's frames, so a frame comes from the same window
@@ -856,8 +865,11 @@ const clip = Effect.fnUntraced(function* (
           "error",
           "-nostdin",
           "-y",
-          ...(libvpx ? ["-c:v", "libvpx-vp9"] : []),
-          // Seeking on the input, then decoding from the keyframe before, is exact and stops at the window.
+          ...(libvpx === undefined ? [] : ["-c:v", libvpx]),
+          // Seeking on the input decodes from the keyframe before the window and keeps what's before
+          // it, which `fps` then drops but for the picture still showing as the window starts: with
+          // a variable frame rate, one from before it.
+          "-noaccurate_seek",
           "-ss",
           (first / fps).toFixed(6),
           "-i",
@@ -865,7 +877,7 @@ const clip = Effect.fnUntraced(function* (
           "-frames:v",
           String(count),
           "-vf",
-          `fps=${fps},scale='min(${maxWidth},iw)':-2`,
+          `fps=${fps}:start_time=0,scale='min(${maxWidth},iw)':-2`,
           ...(alpha ? ["-pix_fmt", "rgba"] : ["-q:v", "2"]),
           "-start_number",
           String(first),
