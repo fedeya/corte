@@ -357,13 +357,21 @@ describe("Cut.beat", () => {
         Effect.provide(Tempo.layer({ bpm: 90 })),
       )
       expect(timing.tempo).toEqual([{ at: Moment.zero, bpm: 90, beatsPerBar: 4 }])
-      // One it can't keep fails, read or not.
+      // One it can't keep fails where it's provided, read or not: its Layer doesn't build.
       const error = yield* Effect.flip(
         Film.layout(Effect.asVoid(Film.shot(Red, Effect.sleep("1 second")))).pipe(
           Effect.provide(Tempo.layer({ bpm: -5 })),
         ),
       )
-      expect(error.reason).toMatchObject({ _tag: "InvalidValueError", what: "tempo" })
+      expect(error).toMatchObject({ _tag: "InvalidValueError", what: "tempo" })
+      expect(error.message).toBe("A tempo of -5 bpm and 4 beats a bar isn't one a film can keep")
+      // One made by hand, without the Layer, fails the layout.
+      const byHand = yield* Effect.flip(
+        Film.layout(Effect.asVoid(Film.shot(Red, Effect.sleep("1 second")))).pipe(
+          Effect.provideService(Tempo.Tempo, { bpm: 0, beatsPerBar: 4 }),
+        ),
+      )
+      expect(byHand).toMatchObject({ _tag: "LayoutError", reason: { _tag: "InvalidValueError", what: "tempo" } })
     }),
   )
 })

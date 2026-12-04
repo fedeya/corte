@@ -3,6 +3,7 @@ import * as Clock from "effect/Clock"
 import * as Context from "effect/Context"
 import * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
+import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
 import type * as Scope from "effect/Scope"
 import * as Moment from "../moment.ts"
@@ -172,6 +173,20 @@ export type TempoChange = typeof TempoChange.Type
 export const Fade = Schema.Struct({ role: Role, at: Moment.Moment, to: NonNegative, over: Schema.Duration })
 export type Fade = typeof Fade.Type
 
+/** What kind of value an operation refused: `InvalidValueError`'s `what`. */
+const Refusable = Schema.Literals([
+  "shot",
+  "transition",
+  "gain",
+  "fade",
+  "tempo",
+  "line",
+  "voice",
+  "sound",
+  "filter",
+  "caption",
+])
+
 /**
  * What a layout reports without failing: likely wrong, still renderable.
  *
@@ -187,6 +202,16 @@ export const Problem = Schema.Union([
     first: Schema.String,
     second: Schema.String,
     at: Moment.Moment,
+  }),
+  /**
+   * An operation refused a value no film keeps, and the timeline caught it and played on without
+   * what it refused: a sound, a line, a fade or a tempo change.
+   */
+  Schema.TaggedStruct("Refused", {
+    what: Refusable,
+    detail: Schema.String,
+    at: Moment.Moment,
+    shot: Schema.optionalKey(Schema.String),
   }),
 ])
 export type Problem = typeof Problem.Type
@@ -232,6 +257,8 @@ export interface OpenShot {
     | undefined
   /** How its program ended: still running when the film did, returned, failed or interrupted. */
   outcome: "running" | "returned" | "failed" | "interrupted"
+  /** What its program was refused, when that's how it failed. */
+  refused?: InvalidValueError
   readonly enter?: Transition
 }
 
@@ -257,45 +284,52 @@ export type Named = "view" | "key" | "sound" | "voice"
 /**
  * The timeline gave a value a film can't keep: a gain, a speed or a fade that isn't one, a point a
  * sound doesn't have, a trim past its length, a filter past hearing, a transition over no time, a
- * tempo that isn't one, a shot's value its Schema doesn't encode, a sound file the film doesn't
+ * length or a count of beats that isn't one, a tempo that isn't one, a sound file the film doesn't
  * declare, or captions that linger for less than no time. The operation that was given it fails
  * with it, where the timeline can catch it; one it doesn't catch fails the layout, as its
- * `LayoutError`'s reason. A voice cast twice is found only across the film, and fails the layout.
+ * `LayoutError`'s reason, and one it catches is in the layout's problems, as `Refused`. A voice cast
+ * twice and a shot's value its Schema doesn't encode are found only across the film, and fail the
+ * layout. `at` and `shot` say where in the film it was given, when it was given in one: the moment,
+ * and the key of the shot running then.
  *
  * @category errors
  */
 export class InvalidValueError extends Schema.TaggedError<InvalidValueError>("corte/Film/InvalidValueError")(
   "InvalidValueError",
   {
-    what: Schema.Literals([
-      "shot",
-      "transition",
-      "gain",
-      "fade",
-      "tempo",
-      "line",
-      "voice",
-      "sound",
-      "filter",
-      "caption",
-    ]),
+    what: Refusable,
     detail: Schema.String,
+    at: Schema.optionalKey(Moment.Moment),
+    shot: Schema.optionalKey(Schema.String),
   },
 ) {
   override get message(): string {
-    return this.detail
+    if (this.at === undefined) return this.detail
+    const at = `at ${Number(Moment.toSeconds(this.at).toFixed(3))} s`
+    return `${this.detail} (${this.shot === undefined ? at : `in the shot "${this.shot}", ${at}`})`
   }
 }
 
-/** A value the timeline gave that a film can't have, found across the film: the first is the layout's error. */
-export interface Invalid {
-  readonly what: InvalidValueError["what"]
-  readonly detail: string
-}
+// Where in the film the timeline is now: its moment and the shot running, innermost, when it's in one.
+const here = Effect.gen(function* () {
+  const recorder = yield* Effect.serviceOption(Timeline)
+  if (Option.isNone(recorder)) return {}
+  const at = yield* now
+  const shot = recorder.value.shots.filter(({ outcome }) => outcome === "running").at(-1)?.key
+  return shot === undefined ? { at } : { at, shot }
+})
 
-/** Fails the operation that was given a value a film can't keep. */
+/**
+ * Fails the operation that was given a value a film can't keep, saying where; the layout keeps it,
+ * in case the timeline catches it.
+ */
 export const refuse = (what: InvalidValueError["what"], detail: string): Effect.Effect<never, InvalidValueError> =>
-  Effect.fail(new InvalidValueError({ what, detail }))
+  Effect.gen(function* () {
+    const error = new InvalidValueError({ what, detail, ...(yield* here) })
+    const recorder = yield* Effect.serviceOption(Timeline)
+    if (Option.isSome(recorder)) recorder.value.refused.push(error)
+    return yield* error
+  })
 
 export interface Recorder {
   readonly shots: Array<OpenShot>
@@ -321,7 +355,10 @@ export interface Recorder {
   readonly drawers: Map<string, Drawer>
   /** Two different things given one name: the first, which fails the layout. */
   clash: { readonly kind: Named; readonly name: string } | undefined
-  invalid: Invalid | undefined
+  /** A value a film can't have, found across the film: the first, which fails the layout. */
+  invalid: InvalidValueError | undefined
+  /** Every value an operation refused, in order: one the timeline caught is a problem. */
+  readonly refused: Array<InvalidValueError>
   /** The film's own Scope: what the timeline starts outside every shot stops when the film ends. */
   readonly scope: Scope.Scope
 }
@@ -343,6 +380,7 @@ export const makeRecorder = (scope: Scope.Scope, takes: ReadonlyMap<string, Take
   drawers: new Map(),
   clash: undefined,
   invalid: undefined,
+  refused: [],
   scope,
 })
 
@@ -363,22 +401,27 @@ export const registerVoice = (recorder: Recorder, key: string, voice: unknown) =
   remember(recorder, "voice", recorder.voices, key, voice)
 
 /** Notes who plays a voice; another for the same voice, cast again inside the film, is invalid. */
-export const registerCast = (recorder: Recorder, key: string, implementation: Speech.Voice.Implementation) => {
+export const registerCast = Effect.fnUntraced(function* (
+  recorder: Recorder,
+  key: string,
+  implementation: Speech.Voice.Implementation,
+) {
   const known = recorder.casts.get(key)
   if (known === undefined) recorder.casts.set(key, implementation)
   else if (known !== implementation) {
-    invalid(
-      recorder,
+    yield* invalid(
       "voice",
       `"${key}" is cast twice in one film: cast each voice once, with Composition.provide, and give another actor a voice of its own`,
     )
   }
-}
+})
 
-/** Notes a value a film can't have, found across the film; the layout fails with the first. */
-export const invalid = (recorder: Recorder, what: Invalid["what"], detail: string) => {
-  if (recorder.invalid === undefined) recorder.invalid = { what, detail }
-}
+/** Notes a value a film can't have, found across the film, and where; the layout fails with the first. */
+export const invalid = (what: InvalidValueError["what"], detail: string): Effect.Effect<void, never, Timeline> =>
+  Effect.gen(function* () {
+    const recorder = yield* Timeline
+    if (recorder.invalid === undefined) recorder.invalid = new InvalidValueError({ what, detail, ...(yield* here) })
+  })
 
 /** The filters a sound or a line goes through, when each is one; one that isn't, as a frequency past hearing, fails. */
 export const filtersOf = (

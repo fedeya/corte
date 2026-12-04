@@ -86,7 +86,8 @@ export const telephone: ReadonlyArray<Filter> = [highpass(400), lowpass(3200)]
 export const hall: ReadonlyArray<Filter> = [echo({ delay: "90 millis", decay: 0.4 })]
 
 /**
- * Fades every sound of `role` to the gain `to`, from now, over `over`: at once without it.
+ * Fades every sound of `role` to the gain `to`, from now, over `over`: at once without it. A gain
+ * below 0 or an `over` that isn't a finite Duration fails it with `Film.InvalidValueError`.
  *
  * @category mixing
  */

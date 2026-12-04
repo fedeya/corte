@@ -318,12 +318,18 @@ describe("Film.layout", () => {
     Effect.gen(function* () {
       const reason = <R>(timeline: Effect.Effect<void, Film.InvalidValueError, R>) =>
         Effect.map(Effect.flip(Film.layout(timeline)), (error) => [error.reason._tag, error.message])
+      // One it can't keep fails where it's provided: its Layer doesn't build.
       const beat = Film.shot(Black, Effect.andThen(Tempo.next("beat"), Tempo.next("beat")))
-      expect(yield* reason(beat.pipe(Effect.provide(Tempo.layer({ bpm: 0 }))))).toEqual([
+      const provided = (bpm: number, beatsPerBar?: number) =>
+        Effect.map(Effect.flip(Film.layout(beat).pipe(Effect.provide(Tempo.layer({ bpm, beatsPerBar })))), (error) => [
+          error._tag,
+          error.message,
+        ])
+      expect(yield* provided(0)).toEqual([
         "InvalidValueError",
         "A tempo of 0 bpm and 4 beats a bar isn't one a film can keep",
       ])
-      expect(yield* reason(beat.pipe(Effect.provide(Tempo.layer({ bpm: 90, beatsPerBar: 3.5 }))))).toEqual([
+      expect(yield* provided(90, 3.5)).toEqual([
         "InvalidValueError",
         "A tempo of 90 bpm and 3.5 beats a bar isn't one a film can keep",
       ])
@@ -343,7 +349,7 @@ describe("Film.layout", () => {
       )
       expect(yield* reason(nested.pipe(Effect.provide(Tempo.layer({ bpm: 120 }))))).toEqual([
         "InvalidValueError",
-        "A film keeps one tempo: it started at 120 bpm and 4 beats a bar, and a part of it is provided 90 bpm and 4 beats a bar. Provide it once, and change it with Tempo.set",
+        'A film keeps one tempo: it started at 120 bpm and 4 beats a bar, and a part of it is provided 90 bpm and 4 beats a bar. Provide it once, and change it with Tempo.set (in the shot "Black", at 0.5 s)',
       ])
     }),
   )

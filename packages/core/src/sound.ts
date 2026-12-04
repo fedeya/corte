@@ -664,6 +664,9 @@ const decodedSound = (decoded: Assets.DecodedSound): Sound<string> => {
  * A sound file, `Assets.sound`, plays as the film's assets decoded it: it needs them, and the film
  * provides them.
  *
+ * A gain, a point, a trim or a filter a film can't keep, or a sound file the film doesn't declare,
+ * fails it with `Film.InvalidValueError`, and nothing plays.
+ *
  * @category playing
  */
 export function play<P extends string, S extends Sound<P> | Assets.SoundFile<P>>(
@@ -757,7 +760,7 @@ export interface LoopOptions {
 /**
  * Starts a sound that repeats, and goes on at once. It plays until the Scope it was started in
  * closes: a shot's, or the film's when it starts outside every shot, as a score does. A sound file
- * loops as `play` plays one.
+ * loops as `play` plays one, and fails as it does, with `Film.InvalidValueError`.
  *
  * @category playing
  */
