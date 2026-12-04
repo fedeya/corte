@@ -1204,8 +1204,24 @@ const stackPlacement = measuredOnce((group: Scene.GroupNode, fonts: Metrics.Font
         measured.reduce((sum, { bounds }) => sum + (bounds === undefined ? 0 : main(bounds)), 0) -
         gap * Math.max(0, taking.length - 1),
     )
-  const fitting = fixed.filter(({ child }) => fits(child)).length
-  const forText = fitting === 0 ? 0 : Math.max(spaceLeft(fixed) / fitting, 1e-3)
+  // Text that fits shares the space as water fills it: what needs less than an even share takes
+  // what it needs, at its own size, and leaves the rest to the others, which shrink to the level
+  // that's left.
+  const needs = fixed
+    .flatMap(({ child }) => {
+      if (!fits(child)) return []
+      const natural = layoutBoundsOf(child, fonts)
+      return [natural === undefined ? 0 : main(natural)]
+    })
+    .sort((one, other) => one - other)
+  const level = needs.reduce(
+    (water, need) =>
+      water.waiting > 0 && need <= water.left / water.waiting
+        ? { left: water.left - need, waiting: water.waiting - 1, highest: need }
+        : water,
+    { left: spaceLeft(fixed), waiting: needs.length, highest: 0 },
+  )
+  const forText = Math.max(level.waiting === 0 ? level.highest : level.left / level.waiting, 1e-3)
   const withText = fixed.map(({ child, bounds }) => {
     if (!fits(child) || child.kind !== "text") return { child, bounds }
     const fitted: Scene.Node = { ...child, paint: { ...child.paint, maxHeight: forText } }
@@ -1226,8 +1242,10 @@ const stackPlacement = measuredOnce((group: Scene.GroupNode, fonts: Metrics.Font
     sized.reduce((sum, { bounds }) => sum + (bounds === undefined ? 0 : main(bounds)), 0) + gap * Math.max(0, count - 1)
   const crossSpace = innerCross ?? Math.max(0, ...sized.map(({ bounds }) => (bounds === undefined ? 0 : cross(bounds))))
   // The box: its size, or what it holds, with its padding; nothing for an empty stack without one.
-  const boxMain = (innerMain ?? total) + (column ? inset.top + inset.bottom : inset.left + inset.right)
-  const boxCross = crossSpace + (column ? inset.left + inset.right : inset.top + inset.bottom)
+  // A size it's given stays its size, even where its padding leaves nothing inside.
+  const [mainSize, crossSize] = column ? [height, width] : [width, height]
+  const boxMain = mainSize ?? total + (column ? inset.top + inset.bottom : inset.left + inset.right)
+  const boxCross = crossSize ?? crossSpace + (column ? inset.left + inset.right : inset.top + inset.bottom)
   const empty = count === 0 && width === undefined && height === undefined
   // The box on the origin, as `anchor` places text.
   const alongOrigin = justify === "center" ? -boxMain / 2 : justify === "end" ? -boxMain : 0
@@ -1737,9 +1755,10 @@ export const layout = (scene: Scene.Frame, fonts: Metrics.Fonts): ReadonlyArray<
         right: laid.box.right - inset.right,
         bottom: laid.box.bottom - inset.bottom,
       }
-      const overflows = laid.placed.some(({ bounds, offset }) => {
+      const overflows = laid.placed.some(({ child, bounds, offset }) => {
         if (bounds === undefined) return false
-        const placed = shift(bounds, offset.x, offset.y)
+        // Where it draws: its place, moved by its own `translate` and `transform`.
+        const placed = shift(child.kind === "group" ? through(bounds, affineOf(child)) : bounds, offset.x, offset.y)
         const across = width !== undefined && (placed.left < inner.left - 0.5 || placed.right > inner.right + 0.5)
         const down = height !== undefined && (placed.top < inner.top - 0.5 || placed.bottom > inner.bottom + 0.5)
         return across || down

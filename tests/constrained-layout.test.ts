@@ -404,3 +404,75 @@ it.effect("says where each node lands, the size its text is drawn at, and what d
     expect(rect?.box?.top).toBe(title?.box?.bottom)
   }).pipe(Effect.provide(BunServices.layer)),
 )
+
+it.effect("keeps a stack's size when its padding is wider than it", () =>
+  Effect.gen(function* () {
+    const { loaded } = yield* resvg()
+    const View = Video.view({
+      name: "Padded",
+      props: Schema.Struct({}),
+      view: (h) =>
+        h.stack
+          .size({ width: 100, height: 40 })
+          .padding(60)
+          .box({ fill: "#FF0000" })
+          .children(h.rect.geometry({ x: 0, y: 0, width: 10, height: 10 }).style({ fill: "#00FF00" })),
+    })
+    const { scene } = yield* VideoUI.prerender(View, {}, { width: 320, height: 180 })
+    const stack = Svg.layout(scene, loaded.fonts).find(({ node }) => node === "r")
+    // The size it's given, whatever its padding leaves inside: what it holds overflows it.
+    expect(stack?.stack).toEqual({ box: { left: 0, top: 0, right: 100, bottom: 40 }, overflows: true })
+    const padded = yield* drawn(scene)
+    expect(padded.boxOf("#FF0000")).toEqual({ left: 0, top: 0, right: 100, bottom: 40 })
+  }).pipe(Effect.provide(BunServices.layer)),
+)
+
+it.effect("says a stack overflows when a child it holds is moved out of it", () =>
+  Effect.gen(function* () {
+    const { loaded } = yield* resvg()
+    const View = Video.view({
+      name: "Moved",
+      props: Schema.Struct({}),
+      view: (h) =>
+        h.stack
+          .size({ width: 100, height: 100 })
+          .children(h.stack.size({ width: 20, height: 20 }).translateBy({ x: 200, y: 0 }).box({ fill: "#FF0000" })),
+    })
+    const { scene } = yield* VideoUI.prerender(View, {}, { width: 320, height: 180 })
+    const laid = Svg.layout(scene, loaded.fonts)
+    // Drawn from 200 to 220, out of the box it's in.
+    expect(laid.find(({ node }) => node === "r.0")?.stack?.box).toEqual({ left: 200, top: 0, right: 220, bottom: 20 })
+    expect(laid.find(({ node }) => node === "r")?.stack?.overflows).toBe(true)
+  }).pipe(Effect.provide(BunServices.layer)),
+)
+
+it.effect("gives text that fits the height another fitting text in its column doesn't need", () =>
+  Effect.gen(function* () {
+    const { loaded } = yield* resvg()
+    const View = Video.view({
+      name: "Shared",
+      props: Schema.Struct({}),
+      view: (h) =>
+        h.stack
+          .size({ width: 400, height: 120 })
+          .children(
+            h.label
+              .geometry({ x: 0, y: 0 })
+              .style({ fontSize: 20, fill: "#FFFFFF", family: mono.family, minFontSize: 10 })
+              .children("small"),
+            h.label
+              .geometry({ x: 0, y: 0 })
+              .style({ fontSize: 60, fill: "#FFFFFF", family: mono.family, minFontSize: 50 })
+              .children("large"),
+          ),
+    })
+    const { scene } = yield* VideoUI.prerender(View, {}, { width: 400, height: 120 })
+    const laid = Svg.layout(scene, loaded.fonts)
+    // Both fit at their own sizes: half the column each would shrink the large one.
+    expect(laid.flatMap(({ text }) => (text === undefined ? [] : [text]))).toEqual([
+      { text: "small", fontSize: 20, fits: true },
+      { text: "large", fontSize: 60, fits: true },
+    ])
+    expect(laid.find(({ node }) => node === "r")?.stack?.overflows).toBe(false)
+  }).pipe(Effect.provide(BunServices.layer)),
+)
