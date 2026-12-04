@@ -693,7 +693,7 @@ const framesOf = Effect.fnUntraced(function* <Props>(
     ).pipe(Effect.map(({ scene }) => scene))
 })
 
-type CompositionOptions<Sources extends ReadonlyArray<Pixels.Any>> = {
+type CompositionOptions<Sources extends Pixels.Any> = {
   readonly video: Spec
   /** What it draws with; what a source needs to get ready, such as the GPU, the composition needs. */
   readonly assets: Assets.Options<Sources> & {
@@ -732,18 +732,11 @@ type CompositionOptions<Sources extends ReadonlyArray<Pixels.Any>> = {
  *
  * @category rendering
  */
-export function composition<
-  const Name extends string,
-  Model,
-  Msg,
-  Events,
-  Reads,
-  const Sources extends ReadonlyArray<Pixels.Any> = readonly [],
->(
+export function composition<const Name extends string, Model, Msg, Events, Reads, Sources extends Pixels.Any = never>(
   options: CompositionOptions<Sources> & {
     readonly component: Framed<Name, Record<never, never>, Model, Msg, Events, Reads>
   },
-): Composition<SceneTreeError | Pixels.Error<Sources[number]>, Pixels.Services<Sources[number]>, NoProps>
+): Composition<SceneTreeError | Pixels.Error<Sources>, Pixels.Services<Sources>, NoProps>
 export function composition<
   const Name extends string,
   Props,
@@ -751,15 +744,15 @@ export function composition<
   Msg,
   Events,
   Reads,
-  const Sources extends ReadonlyArray<Pixels.Any> = readonly [],
+  Sources extends Pixels.Any = never,
 >(
   options: CompositionOptions<Sources> & {
     readonly component: Framed<Name, Props, Model, Msg, Events, Reads>
     readonly props: (frame: FrameIndex) => Props
   },
-): Composition<SceneTreeError | Pixels.Error<Sources[number]>, Pixels.Services<Sources[number]>, NoProps>
+): Composition<SceneTreeError | Pixels.Error<Sources>, Pixels.Services<Sources>, NoProps>
 // The overloads check what the component reads; past them, it reads the moment and the fonts.
-export function composition<Props, Sources extends ReadonlyArray<Pixels.Any>>({
+export function composition<Props, Sources extends Pixels.Any>({
   video,
   assets,
   component,
@@ -767,7 +760,7 @@ export function composition<Props, Sources extends ReadonlyArray<Pixels.Any>>({
 }: CompositionOptions<Sources> & {
   readonly component: Rooted<string, Props, unknown, unknown, unknown, Provided>
   readonly props?: (frame: FrameIndex) => Props
-}): Composition<SceneTreeError | Pixels.Error<Sources[number]>, Pixels.Services<Sources[number]>, NoProps> {
+}): Composition<SceneTreeError | Pixels.Error<Sources>, Pixels.Services<Sources>, NoProps> {
   return makeComposition({ video, assets, prepare: () => framesOf(component, props ?? noProps(component), video) })
 }
 

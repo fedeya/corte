@@ -474,7 +474,7 @@ const identity = <A>(a: A) => a
  *
  * @category models
  */
-export interface Options<Sources extends ReadonlyArray<Pixels.Any> = ReadonlyArray<Pixels.Source<never>>> {
+export interface Options<Sources extends Pixels.Any = Pixels.Source<never>> {
   /**
    * Font files by key. Text names a key in `family`; text that names none uses `defaultFont`.
    * Each file is one face, so weights are keys of their own: `{ Inter, "Inter Bold": bold }`.
@@ -491,10 +491,11 @@ export interface Options<Sources extends ReadonlyArray<Pixels.Any> = ReadonlyArr
   /**
    * Sources of pixels drawn by code, each under its own name: a `pixels` node names one in `source`.
    * What any of them needs to get ready, such as `Pixels.Gpu` or a service of the film's own, the
-   * composition needs, `Pixels.Services<Sources[number]>`. The same source declared twice gets
-   * ready once.
+   * composition needs, `Pixels.Services<Sources>`, `Sources` being the union of the list's
+   * sources, inferred: an annotation `Assets.Options` takes only sources that need nothing. The same
+   * source declared twice gets ready once.
    */
-  readonly sources?: Sources
+  readonly sources?: ReadonlyArray<Sources>
 }
 
 /**
@@ -868,25 +869,26 @@ export interface VideoFormat {
  *
  * @category loading
  */
-export function load<const Sources extends ReadonlyArray<Pixels.Any> = readonly []>(
+export function load<Sources extends Pixels.Any = never>(
   options: Options<Sources>,
   format: VideoFormat,
 ): Effect.Effect<
   Loaded,
-  LoadError | PlatformError.PlatformError | Pixels.Error<Sources[number]>,
-  LoadRequirements | Pixels.Services<Sources[number]>
+  LoadError | PlatformError.PlatformError | Pixels.Error<Sources>,
+  LoadRequirements | Pixels.Services<Sources>
 >
 // What a list of sources needs is the union of what each one does, which the signature above reads
-// from their tuple; here they're read as one, which TypeScript can't type from a type parameter.
+// from their union; here they're read as one Source, as TypeScript can't read a type parameter's R.
+// tests/source-requirements.test.ts checks the signature above against what loading does.
 export function load<R, E>(
-  options: Options<ReadonlyArray<Pixels.Source<never, R, E>>>,
+  options: Options<Pixels.Source<never, R, E>>,
   format: VideoFormat,
 ): Effect.Effect<Loaded, LoadError | PlatformError.PlatformError | E, LoadRequirements | R> {
   return loadAll(options, format)
 }
 
 const loadAll = Effect.fn("Assets.load")(function* <R, E>(
-  options: Options<ReadonlyArray<Pixels.Source<never, R, E>>>,
+  options: Options<Pixels.Source<never, R, E>>,
   format: VideoFormat,
 ) {
   const fs = yield* FileSystem.FileSystem
@@ -1046,13 +1048,13 @@ export function info(file: ImageFile | VideoFile): Effect.Effect<ImageInfo | Vid
  *
  * @category layers
  */
-export const layer = <const Sources extends ReadonlyArray<Pixels.Any> = readonly []>(
+export const layer = <Sources extends Pixels.Any = never>(
   options: Options<Sources>,
   format: VideoFormat,
 ): Layer.Layer<
   Assets,
-  LoadError | PlatformError.PlatformError | Pixels.Error<Sources[number]>,
-  Exclude<LoadRequirements, Scope.Scope> | Pixels.Services<Sources[number]>
+  LoadError | PlatformError.PlatformError | Pixels.Error<Sources>,
+  Exclude<LoadRequirements, Scope.Scope> | Pixels.Services<Sources>
 > => Layer.effect(Assets, load(options, format))
 
 /**
