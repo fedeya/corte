@@ -163,6 +163,40 @@ describe("SVG images", () => {
     }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
   )
 
+  it.effect("reads an SVG whose elements carry a namespace's prefix, as Python's ElementTree writes them", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const path = yield* Path.Path
+      const directory = yield* fs.makeTempDirectoryScoped()
+      const file = path.join(directory, "prefixed.svg")
+      yield* fs.writeFileString(
+        file,
+        `<ns0:svg xmlns:ns0="http://www.w3.org/2000/svg" width="10" height="10">` +
+          `<ns0:rect width="10" height="10" fill="#00FF00"/></ns0:svg>`,
+      )
+      const { canvas, loaded } = yield* resvg({ fonts: { Inter: inter }, images: [Assets.image("Prefixed", file)] })
+      const read = loaded.images.get(Scene.AssetId.make("Prefixed"))
+      expect([read?.type, read?.width, read?.height]).toEqual(["image/svg+xml", 10, 10])
+      const drawn = yield* canvas.rgba(
+        Scene.frame(
+          { width: 10, height: 10 },
+          Scene.group([Scene.image({ asset: Scene.AssetId.make("Prefixed"), x: 0, y: 0, width: 10, height: 10 })]),
+        ),
+      )
+      expect([...drawn.subarray((5 * 10 + 5) * 4, (5 * 10 + 5) * 4 + 4)]).toEqual([0, 255, 0, 255])
+      // Its HTML refused as an unprefixed one's is.
+      const html = path.join(directory, "html.svg")
+      yield* fs.writeFileString(
+        html,
+        `<ns0:svg xmlns:ns0="http://www.w3.org/2000/svg" width="10" height="10"><ns0:foreignObject/></ns0:svg>`,
+      )
+      const error = yield* Effect.flip(
+        Assets.load({ fonts: { Inter: inter }, images: [Assets.image("Html", html)] }, { fps: 30, width: 320 }),
+      )
+      expect(error.reason._tag === "UnsupportedSvgError" ? error.reason.kind : error.reason._tag).toBe("unsupported")
+    }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
+  )
+
   it.effect("sets an SVG's text in the film's default font, whatever key names it", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem

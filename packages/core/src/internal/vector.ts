@@ -48,6 +48,8 @@ export interface Fonts {
 
 // Families CSS names by what they look like, which fall back to the default font as they should.
 const generic = /^(?:serif|sans-serif|monospace|cursive|fantasy|system-ui|ui-[a-z-]+|emoji|math|fangsong)$/i
+// What CSS lets any property take, a family's included: it says where the value comes from, not a font.
+const cssWide = /^(?:inherit|initial|unset|revert|revert-layer)$/i
 
 // A CSS family list: names bare or quoted, in a `style` attribute (`&quot;`) or a `<style>`, up to the
 // end of its declaration.
@@ -132,7 +134,7 @@ const withFonts = (text: string, fonts: Fonts) => {
     const [, families = "", priority = ""] = /^([\s\S]*?)(\s*!\s*important\s*)?$/i.exec(list) ?? []
     const names = families.split(",").map((name) => name.trim().replaceAll(/^["']|["']$|&quot;/g, ""))
     const named = names.map((name) => keys.get(name.toLowerCase()) ?? name)
-    const asked = names.filter((name) => name !== "" && !generic.test(name))
+    const asked = names.filter((name) => name !== "" && !generic.test(name) && !cssWide.test(name))
     if (asked.length > 0 && !named.some((name) => faces.has(name.toLowerCase())) && drawsText && styles) {
       missing.add(asked[0] ?? "")
     }
@@ -199,7 +201,7 @@ export const svgText = (bytes: Uint8Array): string | undefined => {
   const plain = bytes[0] === 0x1f && bytes[1] === 0x8b ? Result.try(() => gunzipSync(bytes)) : Result.succeed(bytes)
   if (Result.isFailure(plain)) return undefined
   const text = Result.try(() => new TextDecoder("utf-8", { fatal: true }).decode(plain.success))
-  return Result.isSuccess(text) && /<svg[\s>]/.test(text.success) ? text.success : undefined
+  return Result.isSuccess(text) && /<(?:[\w.-]+:)?svg[\s>]/.test(text.success) ? text.success : undefined
 }
 
 const deepest = 4
@@ -207,7 +209,8 @@ const deepest = 4
 const attribute = (attributes: string, name: string) => new RegExp(`(?:^|\\s)${name}="([^"]*)"`).exec(attributes)?.[1]
 
 // What draws, in a source and in what usvg wrote of it: fewer written than read means usvg left some out.
-const drawn = /<(?:path|rect|circle|ellipse|line|polyline|polygon|text|image|use)\b/g
+// A source's elements may carry a namespace's prefix (`<ns0:path>`), as Python's ElementTree writes them.
+const drawn = /<(?:[\w.-]+:)?(?:path|rect|circle|ellipse|line|polyline|polygon|text|image|use)\b/g
 const count = (text: string, pattern: RegExp) => [...text.matchAll(pattern)].length
 
 /** What reading an SVG found so far: the pictures it embeds, and how many ids it renumbered. */
@@ -240,7 +243,7 @@ const readAt = Effect.fnUntraced(function* (
   const text = named.text
   // Its markup, without what is only text in it: comments and CDATA sections hold no element.
   const markup = text.replaceAll(/<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>/g, "")
-  if (/<foreignObject\b/.test(markup)) {
+  if (/<(?:[\w.-]+:)?foreignObject\b/.test(markup)) {
     return yield* problem(
       "unsupported",
       "it has a <foreignObject>, HTML inside the SVG, which a film doesn't draw: draw that part as SVG, or export it as paths",
@@ -263,7 +266,7 @@ const readAt = Effect.fnUntraced(function* (
     catch: (cause): Problem => ({ kind: "unreadable", detail: `resvg can't read it (${String(cause)})` }),
   })
   // A picture it links to, by URL or by a path, rather than holds as data.
-  const linked = [...markup.matchAll(/<image\b[^>]*?\s(?:xlink:)?href\s*=\s*["']([^"']*)["']/g)].flatMap(
+  const linked = [...markup.matchAll(/<(?:[\w.-]+:)?image\b[^>]*?\s(?:[\w.-]+:)?href\s*=\s*["']([^"']*)["']/g)].flatMap(
     ([, href = ""]) => (href.startsWith("data:") ? [] : [href]),
   )
   const external = [...new Set([...linked, ...parsed.imagesToResolve()])]
@@ -283,9 +286,9 @@ const readAt = Effect.fnUntraced(function* (
   }
   // A picture usvg can't decode it leaves out, as it does one hidden or never used: each is read on
   // its own, and one it doesn't write back is one it can't draw.
-  const embedded = [...markup.matchAll(/<image\b[^>]*?\s(?:xlink:)?href\s*=\s*(?:"(data:[^"]*)"|'(data:[^']*)')/g)].map(
-    ([, double, single]) => (double ?? single ?? "").replaceAll('"', "&quot;"),
-  )
+  const embedded = [
+    ...markup.matchAll(/<(?:[\w.-]+:)?image\b[^>]*?\s(?:[\w.-]+:)?href\s*=\s*(?:"(data:[^"]*)"|'(data:[^']*)')/g),
+  ].map(([, double, single]) => (double ?? single ?? "").replaceAll('"', "&quot;"))
   for (const href of new Set(embedded)) {
     const alone = Result.try(() =>
       new Resvg(
@@ -298,7 +301,10 @@ const readAt = Effect.fnUntraced(function* (
     }
   }
   // A source that draws something, of which usvg wrote nothing, had what it doesn't draw.
-  if (count(inside, drawn) === 0 && count(markup.replaceAll(/<defs\b[\s\S]*?<\/defs>/g, ""), drawn) > 0) {
+  if (
+    count(inside, drawn) === 0 &&
+    count(markup.replaceAll(/<(?:[\w.-]+:)?defs\b[\s\S]*?<\/(?:[\w.-]+:)?defs>/g, ""), drawn) > 0
+  ) {
     return yield* problem("dropped", "resvg draws nothing of it: check it draws in a browser, or export it again")
   }
 

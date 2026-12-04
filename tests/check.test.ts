@@ -550,6 +550,10 @@ describe("corte check", () => {
       // A face it has, by the name its file gives it, or only a generic family: nothing to say.
       expect((yield* checked('font-family="Inter"')).picture).toEqual([])
       expect((yield* checked('font-family="sans-serif"')).picture).toEqual([])
+      // A keyword that says where the family comes from names no font.
+      for (const keyword of ['font-family="inherit"', `style="font-family: initial"`, "text{font-family:unset}"]) {
+        expect((yield* checked(keyword)).picture).toEqual([])
+      }
       // Quoted in CSS, as editors write it, and in the `font` shorthand.
       for (const font of [
         `style="font-family:'Arial'"`,

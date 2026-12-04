@@ -183,6 +183,10 @@ it("reads numbers as the line's language says them", () => {
   expect(Words.understood("500 vaches", "cinq cents vaches", "fr")).toBeGreaterThanOrEqual(0.75)
   expect(Words.understood("Cinq cents vaches", "500 chats", "fr")).toBeLessThan(0.75)
   expect(Words.understood("Les vaches dorment 5", "5", "fr")).toBeLessThan(0.75)
+  // Another number in digits is another number.
+  expect(Words.understood("500", "2", "fr")).toBe(0)
+  expect(Words.understood("Il a 500 vaches", "Il a 2 vaches", "fr")).toBe(0.75)
+  expect(Words.understood("Il a 500 vaches", "Il a 0500 vaches", "fr")).toBe(1)
 })
 
 // A transcriber that writes down each sound as a word it wasn't told.
