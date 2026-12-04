@@ -5,6 +5,7 @@ import * as Layer from "effect/Layer"
 import * as Schedule from "effect/Schedule"
 import {
   describeTempo as describe,
+  invalid,
   type InvalidValueError,
   isTempo,
   now,
@@ -40,27 +41,34 @@ export class Tempo extends Context.Service<Tempo, Beat>()("corte/Tempo") {}
 
 /**
  * A tempo of `bpm` beats a minute, and `beatsPerBar` to a bar, 4 unless given. There's no tempo
- * without a bpm. A film has one: provide it once, around the whole timeline.
+ * without a bpm. A film has one: provide it once, around the whole timeline. One a film can't keep,
+ * no beats a minute or a bar that isn't a whole number of them, fails to build with
+ * `Film.InvalidValueError`.
  *
  * @category layers
  */
 export const layer = (options: {
   readonly bpm: number
   readonly beatsPerBar?: number | undefined
-}): Layer.Layer<Tempo> => Layer.succeed(Tempo, { bpm: options.bpm, beatsPerBar: options.beatsPerBar ?? 4 })
+}): Layer.Layer<Tempo, InvalidValueError> => {
+  const tempo = { bpm: options.bpm, beatsPerBar: options.beatsPerBar ?? 4 }
+  return isTempo(tempo)
+    ? Layer.succeed(Tempo, tempo)
+    : Layer.effect(Tempo, refuse("tempo", `A tempo of ${describe(tempo)} isn't one a film can keep`))
+}
 
 // The tempo at the film's moment now: its last change, or what the film started at, recorded the
-// first time the timeline asks. One that isn't a tempo, or another provided further in, fails: a
-// film has one tempo.
+// first time the timeline asks. One that isn't a tempo, made without `layer`, or another provided
+// further in fails the layout, where it's provided rather than where it's read: a film has one tempo.
 const current = Effect.gen(function* () {
   const start = yield* Tempo
   const recorder = yield* Timeline
   const first = recorder.tempo[0]
   if (first === undefined) {
-    if (!isTempo(start)) return yield* refuse("tempo", `A tempo of ${describe(start)} isn't one a film can keep`)
-    recorder.tempo.push({ at: Moment.zero, ...start })
+    if (isTempo(start)) recorder.tempo.push({ at: Moment.zero, ...start })
+    else yield* invalid("tempo", `A tempo of ${describe(start)} isn't one a film can keep`)
   } else if (first.bpm !== start.bpm || first.beatsPerBar !== start.beatsPerBar) {
-    return yield* refuse(
+    yield* invalid(
       "tempo",
       `A film keeps one tempo: it started at ${describe(first)}, and a part of it is provided ${describe(start)}. Provide it once, and change it with Tempo.set`,
     )
@@ -77,6 +85,7 @@ const lastChange = (recorder: Recorder, here: Moment.Moment): TempoChange => {
 
 /**
  * From now on, `bpm` beats a minute and `beatsPerBar` to a bar; the grid's next downbeat is now.
+ * One a film can't keep fails with `Film.InvalidValueError`, and the tempo stays as it was.
  *
  * @category changing
  */
@@ -99,11 +108,15 @@ export const set = Effect.fnUntraced(function* (options: {
 const lineLength = (change: TempoChange, of: "beat" | "bar") =>
   (60 / change.bpm) * (of === "bar" ? change.beatsPerBar : 1)
 
+// A count of beats or bars is a number from 0 up; another fails.
 const span = (count: number, of: "beat" | "bar") =>
-  Effect.map(current, ({ change }) => Duration.seconds(count * lineLength(change, of)))
+  Number.isFinite(count) && count >= 0
+    ? Effect.map(current, ({ change }) => Duration.seconds(count * lineLength(change, of)))
+    : refuse("tempo", `${count} ${of}s isn't a length: a count of ${of}s is a number from 0 up`)
 
 /**
- * How long `count` beats last at the tempo now.
+ * How long `count` beats last at the tempo now. A count that isn't a number from 0 up fails with
+ * `Film.InvalidValueError`.
  *
  * @category lengths
  */
@@ -111,7 +124,8 @@ export const beats = (count: number): Effect.Effect<Duration.Duration, InvalidVa
   span(count, "beat")
 
 /**
- * How long `count` bars last at the tempo now.
+ * How long `count` bars last at the tempo now. A count that isn't a number from 0 up fails with
+ * `Film.InvalidValueError`.
  *
  * @category lengths
  */
@@ -146,7 +160,7 @@ const tempoChanged = Effect.gen(function* () {
 
 // Waits for the first line after now. A change of tempo while it waits moves the grid, so it looks
 // for the line again, from where it started waiting.
-const untilNextLine = (of: "beat" | "bar", orNow: boolean): Effect.Effect<void, InvalidValueError, Tempo | Timeline> =>
+const untilNextLine = (of: "beat" | "bar", orNow: boolean): Effect.Effect<void, never, Tempo | Timeline> =>
   Effect.gen(function* () {
     const since = yield* now
     for (;;) {
@@ -194,7 +208,7 @@ export const next = (
     /** On a line already, return at once instead of waiting for the one after it. */
     readonly orNow?: boolean | undefined
   },
-): Effect.Effect<void, InvalidValueError, Tempo | Timeline> => untilNextLine(of, options?.orNow ?? false)
+): Effect.Effect<void, never, Tempo | Timeline> => untilNextLine(of, options?.orNow ?? false)
 
 /**
  * Recurs on every beat or bar line, following tempo changes:
@@ -207,7 +221,7 @@ export const next = (
  *
  * @category schedules
  */
-export const every = (of: "beat" | "bar"): Schedule.Schedule<number, unknown, InvalidValueError, Tempo | Timeline> =>
+export const every = (of: "beat" | "bar"): Schedule.Schedule<number, unknown, never, Tempo | Timeline> =>
   Schedule.spaced(Duration.zero).pipe(
     Schedule.modifyDelay(() =>
       Effect.gen(function* () {

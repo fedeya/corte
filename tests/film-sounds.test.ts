@@ -144,16 +144,20 @@ describe("A film's sounds", () => {
           (error) => error.message,
         )
       const endless = Sound.synth("drone", { length: Duration.infinity, render: () => 0 })
-      expect(yield* fail(Sound.play(endless))).toBe('"drone" lasts Infinity: a sound lasts some time, and not forever')
+      expect(yield* fail(Sound.play(endless))).toBe(
+        '"drone" lasts Infinity: a sound lasts some time, and not forever (in the shot "Black", at 0 s)',
+      )
       const backwards = Sound.synth("backwards", { length: "-1 seconds", render: () => 0 })
-      expect(yield* fail(Sound.play(backwards))).toBe('"backwards" lasts -1s: a sound lasts some time, and not forever')
+      expect(yield* fail(Sound.play(backwards))).toBe(
+        '"backwards" lasts -1s: a sound lasts some time, and not forever (in the shot "Black", at 0 s)',
+      )
       const late = Sound.synth("late", { length: "0.2 seconds", points: { hit: "1 second" }, render: () => 0 })
       expect(yield* fail(Sound.play(late, { sync: "hit" }))).toBe(
-        '"late" has its point "hit" at 1s, outside it: a point is from its start to its end, 200ms',
+        '"late" has its point "hit" at 1s, outside it: a point is from its start to its end, 200ms (in the shot "Black", at 0 s)',
       )
       // @ts-expect-error a whoosh has no point "peek"
       expect(yield* fail(Sound.play(Sound.whoosh(), { sync: "peek" }))).toBe(
-        '"corte/whoosh (length: "450 millis")" has no point "peek": play it on its "start" or "end", or on "peak"',
+        '"corte/whoosh (length: "450 millis")" has no point "peek": play it on its "start" or "end", or on "peak" (in the shot "Black", at 0 s)',
       )
       const tone = Sound.make(
         "tone",
@@ -161,7 +165,7 @@ describe("A film's sounds", () => {
         ({ hertz }) => ({ length: "0.1 seconds", render: (age) => Math.sin(2 * Math.PI * hertz * age) }),
       )
       expect(yield* fail(Sound.play(tone({ hertz: 30_000 })))).toBe(
-        '"tone" can\'t take its args: Expected a value between 20 and 20000\n  at ["hertz"]',
+        '"tone" can\'t take its args: Expected a value between 20 and 20000\n  at ["hertz"] (in the shot "Black", at 0 s)',
       )
     }),
   )
@@ -224,10 +228,12 @@ describe("A film's sounds", () => {
         Effect.flip(Film.layout(Film.shot(Black, Effect.andThen(Sound.play(sound), Effect.sleep("1 second")))))
       const odd = yield* fail(Sound.fromSamples("odd", { sampleRate: 44_100.5, channels: [new Float32Array(10)] }))
       expect(odd.message).toBe(
-        '"odd" has samples at 44100.5 a second: a sample rate is a whole number above 0, as 48,000',
+        '"odd" has samples at 44100.5 a second: a sample rate is a whole number above 0, as 48,000 (in the shot "Black", at 0 s)',
       )
       const none = yield* fail(Sound.fromSamples("none", { sampleRate: 48_000, channels: [new Float32Array(0)] }))
-      expect(none.message).toBe('"none" has no samples: give it a channel of them, or two for stereo')
+      expect(none.message).toBe(
+        '"none" has no samples: give it a channel of them, or two for stereo (in the shot "Black", at 0 s)',
+      )
     }),
   )
 })
@@ -262,7 +268,7 @@ describe("Filters", () => {
       )
       expect(error.reason._tag).toBe("InvalidValueError")
       expect(error.message).toBe(
-        "\"Hello.\" goes through a highpass at 30000 Hz: a highpass or lowpass is from 20 to 20,000 Hz, a drive's amount and an echo's decay from 0 to 1, and an echo's delay from 10 milliseconds to 2 seconds",
+        '"Hello." goes through a highpass at 30000 Hz: a highpass or lowpass is from 20 to 20,000 Hz, a drive\'s amount and an echo\'s decay from 0 to 1, and an echo\'s delay from 10 milliseconds to 2 seconds (in the shot "Black", at 0 s)',
       )
     }),
   )

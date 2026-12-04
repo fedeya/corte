@@ -231,7 +231,7 @@ describe("Speech.Voice", () => {
       )
       const error = yield* Effect.flip(Film.layout(timeline).pipe(Effect.provide(Narrator.toLayer(fake(asked)))))
       expect(error.message).toBe(
-        '"film/Narrator" is cast twice in one film: cast each voice once, with Composition.provide, and give another actor a voice of its own',
+        '"film/Narrator" is cast twice in one film: cast each voice once, with Composition.provide, and give another actor a voice of its own (in the shot "Black", at 1.2 s)',
       )
       expect(asked).toEqual([])
     }),
@@ -241,22 +241,38 @@ describe("Speech.Voice", () => {
     Effect.gen(function* () {
       const cast = Effect.provide(Narrator.toLayer(fake([])))
       const empty = yield* Effect.flip(Film.layout(Film.shot(Black, Narrator.say(" "))).pipe(cast))
-      expect(empty.message).toBe('"film/Narrator" says an empty line: a line has words')
+      expect(empty.message).toBe('"film/Narrator" says an empty line: a line has words (in the shot "Black", at 0 s)')
       const still = yield* Effect.flip(Film.layout(Film.shot(Black, Narrator.say("Hi.", { speed: 0 }))).pipe(cast))
-      expect(still.message).toBe('"film/Narrator" says "Hi." at a speed of 0: a speed is a number above 0')
+      expect(still.message).toBe(
+        '"film/Narrator" says "Hi." at a speed of 0: a speed is a number above 0 (in the shot "Black", at 0 s)',
+      )
       const quiet = yield* Effect.flip(Film.layout(Film.shot(Black, Narrator.say("Hi.", { gain: -1 }))).pipe(cast))
-      expect(quiet.message).toBe('"film/Narrator" says "Hi." at a gain of -1: a gain is a number from 0 up')
-      // A run that already can't be a film asks for no takes: a cloud voice isn't paid for nothing.
+      expect(quiet.message).toBe(
+        '"film/Narrator" says "Hi." at a gain of -1: a gain is a number from 0 up (in the shot "Black", at 0 s)',
+      )
+      // A run that can't be a film whatever its takes asks for none: a cloud voice isn't paid for nothing.
       const asked: Array<ReadonlyArray<string>> = []
-      const timeline = Film.shot(
+      const before = Film.shot(
+        Black,
+        Effect.gen(function* () {
+          yield* Narrator.say("Too quiet.", { gain: -1 })
+          yield* Narrator.say("Fine.")
+        }),
+      )
+      yield* Effect.flip(Film.layout(before).pipe(Effect.provide(Narrator.toLayer(fake(asked)))))
+      expect(asked).toEqual([])
+      // Refused after a line met without its take, it may be the guess's: the takes are said, and the
+      // run that has them refuses it.
+      const after = Film.shot(
         Black,
         Effect.gen(function* () {
           yield* Narrator.say("Fine.")
           yield* Narrator.say("Too quiet.", { gain: -1 })
         }),
       )
-      yield* Effect.flip(Film.layout(timeline).pipe(Effect.provide(Narrator.toLayer(fake(asked)))))
-      expect(asked).toEqual([])
+      const late = yield* Effect.flip(Film.layout(after).pipe(Effect.provide(Narrator.toLayer(fake(asked)))))
+      expect(asked).toEqual([["Fine."]])
+      expect(late.reason).toMatchObject({ _tag: "InvalidValueError", what: "gain", shot: "Black" })
     }),
   )
 

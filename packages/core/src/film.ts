@@ -6,6 +6,7 @@ import * as Effect from "effect/Effect"
 import * as Exit from "effect/Exit"
 import * as Match from "effect/Match"
 import * as Option from "effect/Option"
+import * as Result from "effect/Result"
 import * as Schema from "effect/Schema"
 import * as SchemaAST from "effect/SchemaAST"
 import * as Scope from "effect/Scope"
@@ -271,21 +272,18 @@ export function shot<Props, A, E, R>(
     if (!recorder.drawers.has(record.key)) {
       recorder.drawers.set(record.key, drawerOf(view, shares, shares?.sharesSchema))
     }
-    // Recorded encoded, with the view's or the key's own Schema, and decoded where it's drawn.
-    // A value that doesn't encode fails the shot; a timeline that catches it still has a shot on screen
-    // with nothing to draw, so the layout fails with it too.
-    const encoded = (schema: Schema.Codec<unknown, unknown> | undefined, value: unknown) =>
-      Effect.tapError(encode(record.key, schema, value), (error) =>
-        Effect.sync(() => invalid(recorder, error.what, error.detail)),
-      )
-    // What the program returns is the shot's as it returns, so a shot cut short while it holds to
-    // its length still has it; it holds in the program's Scope, so what the program started goes on.
+    // What the program returns is the shot's as it returns, so a shot cut short while it holds to its
+    // length still has it. Recorded encoded, with the view's or the key's own Schema, and decoded where
+    // it's drawn: a value that doesn't encode leaves the shot nothing to draw, and the layout fails.
+    // The shot holds in the program's Scope, so what the program started goes on while it does.
     const held = Effect.gen(function* () {
       const value = yield* program
-      record.value =
-        shares !== undefined
-          ? { _tag: "Shares", shares: shares.name, value: yield* encoded(shares.sharesSchema, value) }
-          : { _tag: "Props", props: record.needsValue ? yield* encoded(view.props, value) : {} }
+      const encoded = record.needsValue
+        ? encode(record.key, shares !== undefined ? shares.sharesSchema : view.props, value)
+        : Result.succeed({})
+      if (Result.isFailure(encoded)) yield* invalid("shot", encoded.failure)
+      else if (shares !== undefined) record.value = { _tag: "Shares", shares: shares.name, value: encoded.success }
+      else record.value = { _tag: "Props", props: encoded.success }
       if (length !== undefined) yield* until(Moment.add(record.start, length.length))
       return value
     })
@@ -295,6 +293,8 @@ export function shot<Props, A, E, R>(
         Effect.map(filmNow, (end) => {
           record.end = end
           record.outcome = Exit.isSuccess(exit) ? "returned" : Exit.hasInterrupts(exit) ? "interrupted" : "failed"
+          const refused = Exit.isFailure(exit) ? Cause.findErrorOption(exit.cause) : Option.none()
+          if (Option.isSome(refused) && refused.value instanceof InvalidValueError) record.refused = refused.value
         }),
       ),
     )
@@ -306,7 +306,10 @@ const isAtLeast = (length: NonNullable<ShotOptions["length"]>): length is { read
   typeof length === "object" && "atLeast" in length
 
 // A shot's length, some time and finite. Another fails the shot.
-const lengthOf = (key: string, length: NonNullable<ShotOptions["length"]>): Effect.Effect<ShotLength, InvalidValueError> => {
+const lengthOf = (
+  key: string,
+  length: NonNullable<ShotOptions["length"]>,
+): Effect.Effect<ShotLength, InvalidValueError> => {
   const input = isAtLeast(length) ? length.atLeast : length
   const span = Duration.fromInput(input)
   if (Option.isSome(span) && Duration.isFinite(span.value) && Duration.toMillis(span.value) > 0) {
@@ -339,22 +342,19 @@ const hasFields = (schema: Schema.Top) => {
   return !SchemaAST.isObjects(ast) || ast.propertySignatures.length > 0 || ast.indexSignatures.length > 0
 }
 
-// Encodes what a shot returned, as JSON; what doesn't encode fails the shot.
+// Encodes what a shot returned, as JSON; what doesn't encode says why, and the layout fails with it.
 const encode = (
   key: string,
   schema: Schema.Codec<unknown, unknown> | undefined,
   value: unknown,
-): Effect.Effect<unknown, InvalidValueError> => {
+): Result.Result<unknown, string> => {
   // Effect UI's keys made with `Component.sharedKey` always have one; a film records what's shared, so it needs it.
   if (schema === undefined) {
-    return refuse("shot", `The shot "${key}" shares under a key without a Schema: a film records what it shares`)
+    return Result.fail(`The shot "${key}" shares under a key without a Schema: a film records what it shares`)
   }
   const encoded = Schema.encodeUnknownExit(Schema.toCodecJson(schema))(value)
-  if (Exit.isSuccess(encoded)) return Effect.succeed(encoded.value)
-  return refuse(
-    "shot",
-    `What the shot "${key}" returned doesn't encode with its Schema: ${Cause.pretty(encoded.cause)}`,
-  )
+  if (Exit.isSuccess(encoded)) return Result.succeed(encoded.value)
+  return Result.fail(`What the shot "${key}" returned doesn't encode with its Schema: ${Cause.pretty(encoded.cause)}`)
 }
 
 // ---------------------------------------------------------------------------
@@ -362,11 +362,13 @@ const encode = (
 // ---------------------------------------------------------------------------
 
 /**
- * The timeline waited on something outside film time, such as a file, a request or a promise, and
- * nothing in it was left to move time. `shot` is the key of the innermost shot it waited in, if any.
- * Film time doesn't wait on the real world, and a layout may run the timeline more than once, so what
- * the timeline reads from outside is prepared before it: in a Layer given with
- * `Composition.provide`, built once, whose service the timeline reads.
+ * The timeline waited on something film time can't move, and nothing in it was left to move time:
+ * something outside the film, such as a file, a request or a promise, or something in it that never
+ * happens, such as a `Deferred` nothing completes or `Effect.never`. `shot` is the key of the shot
+ * still running it waited in, if any; a shot's own errors call it `key`. Film time doesn't wait on
+ * the real world, and a layout may run the timeline more than once, so what the timeline reads from
+ * outside is prepared before it: in a Layer given with `Composition.provide`, built once, whose
+ * service the timeline reads.
  *
  * @category errors
  */
@@ -377,7 +379,7 @@ export class WaitsOutsideError extends Schema.TaggedError<WaitsOutsideError>("co
   override get message(): string {
     const where = this.shot === undefined ? "" : `In the shot "${this.shot}", `
     const when = `${where}at ${Moment.toSeconds(this.at)} s`
-    return `${when.charAt(0).toUpperCase()}${when.slice(1)} the timeline waits on something film time can't move, such as a file, a request or a promise. Prepare it before the film: build it in a Layer given with Composition.provide, which runs once, before film time starts, and read its service in the timeline`
+    return `${when.charAt(0).toUpperCase()}${when.slice(1)} the timeline waits on something film time can't move: something outside the film, such as a file, a request or a promise, or something in it that never happens, such as a Deferred nothing completes or Effect.never. Prepare what it reads from outside before the film: build it in a Layer given with Composition.provide, which runs once, before film time starts, and read its service in the timeline`
   }
 }
 
@@ -785,13 +787,10 @@ const run = Effect.fnUntraced(function* <E, R>(timeline: Effect.Effect<void, E, 
   const takes = new Map<string, Take>()
   for (let round = 1; ; round++) {
     const { recorder, outcome } = yield* once(timeline, context, takes)
-    // A run that met every take is the layout; one that met a value no film can have fails without asking for more.
-    const refused =
-      outcome._tag === "Done" &&
-      Exit.isFailure(outcome.exit) &&
-      Option.exists(Cause.findErrorOption(outcome.exit.cause), (error) => error instanceof InvalidValueError)
-    const failed = recorder.invalid !== undefined || recorder.clash !== undefined || refused
-    if (recorder.requests.size === 0 || failed) return yield* finish(recorder, outcome, context)
+    // A run that met every take is the layout; so is one that can't be a film whatever its takes, so
+    // a voice isn't asked for takes for nothing. What a run refused after a line it met without its
+    // take may be the guess's, timed from it: say the takes and run again.
+    if (recorder.requests.size === 0 || final(recorder, outcome)) return yield* finish(recorder, outcome, context)
     if (round === runs) {
       return yield* fail(
         new TakesKeepChangingError({ runs, lines: [...recorder.requests.values()].map(({ line }) => line.text) }),
@@ -800,6 +799,18 @@ const run = Effect.fnUntraced(function* <E, R>(timeline: Effect.Effect<void, E, 
     yield* sayRequested(recorder.requests, takes)
   }
 })
+
+// Whether what a run found wrong is wrong whatever its takes: a clash or a value found across the film,
+// or one refused before any line met without its take started, so not timed from a guess.
+const final = <E>(recorder: Recorder, outcome: FilmTime.Outcome<void, E>) => {
+  if (recorder.clash !== undefined || recorder.invalid !== undefined) return true
+  if (outcome._tag !== "Done" || Exit.isSuccess(outcome.exit)) return false
+  const refused = Cause.findErrorOption(outcome.exit.cause)
+  if (Option.isNone(refused) || !(refused.value instanceof InvalidValueError)) return false
+  const at = refused.value.at
+  const guessed = recorder.lines.filter(({ take }) => recorder.requests.has(take))
+  return at !== undefined && guessed.every(({ start }) => Moment.isGreaterThan(start, at))
+}
 
 // One run of the timeline in film time, with the takes said so far.
 const once = Effect.fnUntraced(function* <E, R>(
@@ -879,11 +890,16 @@ function surface<A>(exit: Exit.Exit<A, unknown>): Effect.Effect<A, unknown> {
 }
 
 // The innermost shot a timeline that stopped waiting was in: the latest started at or before then
-// whose program hadn't returned.
+// and still running, which the layout then stops; not one that returned or failed, nor one cut short
+// before.
 const waitedIn = (recorder: Recorder, at: Moment.Moment): string | undefined =>
   recorder.shots
     .filter(
-      (shot) => shot.outcome !== "returned" && shot.outcome !== "failed" && Moment.isLessThanOrEqualTo(shot.start, at),
+      (shot) =>
+        shot.outcome !== "returned" &&
+        shot.outcome !== "failed" &&
+        Moment.isLessThanOrEqualTo(shot.start, at) &&
+        (shot.end === undefined || !Moment.isLessThan(shot.end, at)),
     )
     .at(-1)?.key
 
@@ -917,7 +933,12 @@ const finish = Effect.fnUntraced(function* <E, R>(
   if (recorder.tempo.length === 0 && Option.isSome(tempo)) {
     const { bpm, beatsPerBar } = tempo.value
     if (isTempo(tempo.value)) recorder.tempo.push({ at: Moment.zero, bpm, beatsPerBar })
-    else invalid(recorder, "tempo", `A tempo of ${describeTempo(tempo.value)} isn't one a film can keep`)
+    else if (recorder.invalid === undefined) {
+      recorder.invalid = new InvalidValueError({
+        what: "tempo",
+        detail: `A tempo of ${describeTempo(tempo.value)} isn't one a film can keep`,
+      })
+    }
   }
   const timing = yield* settle(recorder)
   const takes = new Map(
@@ -935,12 +956,17 @@ const settle = Effect.fnUntraced(function* (recorder: Recorder) {
   if (recorder.clash !== undefined) {
     return yield* fail(new DuplicateNameError({ kind: recorder.clash.kind, named: recorder.clash.name }))
   }
-  if (recorder.invalid !== undefined) return yield* fail(new InvalidValueError(recorder.invalid))
+  if (recorder.invalid !== undefined) return yield* fail(recorder.invalid)
   const keys = new Set<string>()
   for (const shot of recorder.shots) {
     if (keys.has(shot.key)) return yield* fail(new DuplicateShotError({ key: shot.key }))
     keys.add(shot.key)
     if (shot.outcome === "running") return yield* fail(new ShotUnfinishedError({ key: shot.key }))
+    // A shot whose program was refused, caught outside it, fails with what was refused, not with what it left.
+    const empty = shot.end === undefined || !Moment.isGreaterThan(shot.end, shot.start)
+    if (shot.refused !== undefined && ((shot.needsValue && shot.value === undefined) || empty)) {
+      return yield* fail(shot.refused)
+    }
     if (shot.needsValue && shot.value === undefined) {
       return yield* fail(
         shot.outcome === "failed"
@@ -1005,6 +1031,9 @@ const settle = Effect.fnUntraced(function* (recorder: Recorder) {
       .filter((line) => Moment.isGreaterThan(line.end, end))
       .map((line) => ({ _tag: "LinePastEnd" as const, voice: line.voice, text: line.text, end: line.end })),
     ...overlaps(lines),
+    ...recorder.refused.flatMap(({ what, detail, at, shot }) =>
+      at === undefined ? [] : [{ _tag: "Refused" as const, what, detail, at, ...(shot === undefined ? {} : { shot }) }],
+    ),
   ]
   const timing: Timing = {
     end,
@@ -1036,7 +1065,10 @@ const overrunOf = (recorder: Recorder, shot: OpenShot) => {
   const due = Moment.add(shot.start, shot.length.length)
   if (!Moment.isGreaterThan(shot.end, due)) return undefined
   const lines = recorder.lines.flatMap(({ voice, text, start, end }) =>
-    end !== undefined && !Moment.isLessThan(start, shot.start) && Moment.isLessThan(start, due) && Moment.isGreaterThan(end, due)
+    end !== undefined &&
+    !Moment.isLessThan(start, shot.start) &&
+    Moment.isLessThan(start, due) &&
+    Moment.isGreaterThan(end, due)
       ? [{ voice, text, end }]
       : [],
   )
@@ -1501,6 +1533,10 @@ const prepare = Effect.fnUntraced(function* <E, R, RA, S, C>(
       LinesOverlap: (problem) => ({
         frame: frameOf(problem.at),
         message: `"${problem.voice}" starts "${problem.second}" while still saying "${problem.first}": one voice says one line at a time, so wait for the first, or give the second another voice`,
+      }),
+      Refused: ({ _tag, ...refused }) => ({
+        frame: frameOf(refused.at),
+        message: `${new InvalidValueError(refused).message}. The timeline caught it and played on without it: give it a value a film keeps, or catch only what you mean to`,
       }),
     }),
   )

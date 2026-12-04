@@ -39,6 +39,8 @@ export interface Voice<in out Self, in out Key extends string> extends Context.S
    * Says a line now, in film time, and waits until it's said, so a shot that says it lasts as long
    * as its take. With `wait: false` it goes on at once, and the line plays until it ends or its
    * `stop`. A line that's interrupted, by a race or the end of the shot it was forked in, is cut there.
+   * An empty line, or a speed, a gain or a filter a film can't keep, fails it with
+   * `Film.InvalidValueError`, and nothing is said.
    */
   say(text: string, options?: Voice.SayOptions): Effect.Effect<Voice.Said, InvalidValueError, Self | Timeline>
   /**
@@ -155,7 +157,7 @@ export const Voice =
       const implementation = yield* Base
       const recorder = yield* Timeline
       registerVoice(recorder, key, Base)
-      registerCast(recorder, key, implementation)
+      yield* registerCast(recorder, key, implementation)
       const speed = line.speed
       if (text.trim().length === 0) return yield* refuse("line", `"${key}" says an empty line: a line has words`)
       if (speed !== undefined && !(Number.isFinite(speed) && speed > 0)) {

@@ -101,11 +101,20 @@ describe("Film's timeline and the real world", () => {
       const error = yield* Effect.flip(Film.layout(timeline))
       expect(error.reason).toMatchObject({ _tag: "WaitsOutsideError", shot: "Reading" })
       expect(error.message).toBe(
-        'In the shot "Reading", at 1.5 s the timeline waits on something film time can\'t move, such as a file, a request or a promise. Prepare it before the film: build it in a Layer given with Composition.provide, which runs once, before film time starts, and read its service in the timeline',
+        'In the shot "Reading", at 1.5 s the timeline waits on something film time can\'t move: something outside the film, such as a file, a request or a promise, or something in it that never happens, such as a Deferred nothing completes or Effect.never. Prepare what it reads from outside before the film: build it in a Layer given with Composition.provide, which runs once, before film time starts, and read its service in the timeline',
       )
-      // Outside every shot, it says when.
-      const outside = yield* Effect.flip(Film.layout(Effect.andThen(Effect.sleep("2 seconds"), Effect.never)))
+      // Outside every shot, it says when, though a shot cut short before it was still running there.
+      const outside = yield* Effect.flip(
+        Film.layout(
+          Effect.gen(function* () {
+            yield* Effect.race(Film.shot(Black, Effect.sleep("5 seconds"), { key: "Raced" }), Effect.sleep("1 second"))
+            yield* Film.shot(Black, Effect.sleep("1 second"), { key: "After" })
+            return yield* Effect.never
+          }),
+        ),
+      )
       expect(outside.reason).toMatchObject({ _tag: "WaitsOutsideError" })
+      expect(outside.reason).not.toHaveProperty("shot")
       expect(outside.message.startsWith("At 2 s the timeline waits")).toBe(true)
     }),
   )

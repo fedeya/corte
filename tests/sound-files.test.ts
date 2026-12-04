@@ -126,10 +126,10 @@ describe("Sound files", () => {
           ),
         )
       expect((yield* trimmed("1 second")).message).toBe(
-        `"hit" is played with a trimStart of 1 second: a trim is from none up to less than its length, 500ms`,
+        `"hit" is played with a trimStart of 1 second: a trim is from none up to less than its length, 500ms (in the shot "Black", at 0 s)`,
       )
       expect((yield* trimmed("0.4 seconds", "crack")).message).toBe(
-        `"hit" plays on "crack", 300ms into it, which its trimStart of 400ms cuts`,
+        `"hit" plays on "crack", 300ms into it, which its trimStart of 400ms cuts (in the shot "Black", at 0 s)`,
       )
     }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
   )
@@ -157,12 +157,14 @@ describe("Sound files", () => {
       const twice = (sound: Assets.SoundFile) => () =>
         Film.shot(Black, Effect.all([Sound.play(Hit), Sound.play(sound), Effect.sleep("1 second")]))
       const missing = yield* Effect.flip(prepare([], play(Hit)))
-      expect(missing.message).toBe(`The sound file "hit" isn't in the film's assets: declare it in assets.sounds`)
+      expect(missing.message).toBe(
+        `The sound file "hit" isn't in the film's assets: declare it in assets.sounds (in the shot "Black", at 0 s)`,
+      )
       // Played again, it's still the file to declare, not two sounds of one name.
       expect((yield* Effect.flip(prepare([], twice(Hit)))).message).toBe(missing.message)
       const other = yield* Effect.flip(prepare([Hit], play(Assets.sound("hit", file))))
       expect(other.message).toBe(
-        `"hit" names another sound file in assets.sounds: make each file once, as a value, and declare that one`,
+        `"hit" names another sound file in assets.sounds: make each file once, as a value, and declare that one (in the shot "Black", at 0 s)`,
       )
       expect((yield* Effect.flip(prepare([Hit], twice(Assets.sound("hit", file))))).message).toBe(other.message)
     }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
