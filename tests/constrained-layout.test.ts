@@ -413,7 +413,7 @@ it.effect("says where each node lands, the size its text is drawn at, and what d
   }).pipe(Effect.provide(BunServices.layer)),
 )
 
-it.effect("lays out nothing under an empty mask, which lets nothing through", () =>
+it.effect("lays out nothing under a mask that lets nothing through, and what its stroke lets through", () =>
   Effect.gen(function* () {
     const { loaded } = yield* resvg()
     const View = Video.view({
@@ -428,6 +428,29 @@ it.effect("lays out nothing under an empty mask, which lets nothing through", ()
     expect(Svg.layout(scene, loaded.fonts).some(({ stack }) => stack?.overflows === true)).toBe(true)
     const masked = Scene.frame({ width: 320, height: 180 }, { kind: "group", mask: [], children: [scene.root] })
     expect(Svg.layout(masked, loaded.fonts)).toEqual([])
+    // A mask whose shape lies past the clip, but whose stroke reaches into it, lets that much through.
+    const stroked = Scene.frame(
+      { width: 320, height: 180 },
+      {
+        kind: "group",
+        clip: { x: 0, y: 0, width: 100, height: 180 },
+        mask: [
+          Scene.rect({
+            x: 110,
+            y: 0,
+            width: 10,
+            height: 100,
+            fill: "#FFFFFF",
+            stroke: { color: "#FFFFFF", width: 40 },
+          }),
+        ],
+        children: [scene.root],
+      },
+    )
+    expect(Svg.layout(stroked, loaded.fonts).some(({ stack }) => stack?.overflows === true)).toBe(true)
+    const shown = (yield* drawn(stroked)).boxOf("#FFFFFF")
+    expect(shown?.left).toBe(90)
+    expect(shown?.right).toBe(100)
   }).pipe(Effect.provide(BunServices.layer)),
 )
 it.effect("keeps a stack's size when its padding is wider than it", () =>

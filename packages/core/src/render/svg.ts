@@ -517,17 +517,13 @@ const fitText = measuredOnce((node: Scene.TextNode, fonts: Metrics.Fonts): Scene
   return scaled(low)
 })
 
-const drawText = Effect.fnUntraced(function* (given: Scene.TextNode, context: Context) {
-  const { fonts, defs } = context
-  const node = fitText(given, fonts)
-  const { x, y, fontSize, fill, opacity = 1, anchor, letterSpacing, stroke, box } = node.paint
-  if (fontSize === 0) return undefined
-  const lineFace = yield* faceOf(fonts, node.paint.family ?? fonts.defaultFamily)
-  // Every font the text names must be declared, whether or not it shows in this frame.
-  yield* Effect.forEach(node.runs ?? [], ({ family }) => (family === undefined ? Effect.void : faceOf(fonts, family)), {
-    discard: true,
-  })
-  const layout = layoutText(node, fonts)
+/**
+ * How far fitted text may paint past the box its lines are measured to cover: glyphs past the
+ * metrics, badges past the line, the strokes of the text, its box and its badges, and characters its
+ * font's table doesn't list.
+ */
+const textReach = (node: Scene.TextNode, fonts: Metrics.Fonts): Spread => {
+  const { fontSize, stroke, box } = node.paint
   // Glyphs can reach past the metrics a line is measured with, badges past the line, and the
   // strokes of the text's box and its badges past the boxes.
   const runs = node.runs ?? []
@@ -550,7 +546,21 @@ const drawText = Effect.fnUntraced(function* (given: Scene.TextNode, context: Co
     for (const character of run.text) if (character !== "\n" && metrics.advances[character] === undefined) unknown++
     return reach + unknown * Math.max(0, 2 - metrics.fallback) * size
   }, 0)
-  const seen = visible(context, grow(textBounds(node, layout), { x: ink + unlisted, y: ink }), opacity)
+  return { x: ink + unlisted, y: ink }
+}
+
+const drawText = Effect.fnUntraced(function* (given: Scene.TextNode, context: Context) {
+  const { fonts, defs } = context
+  const node = fitText(given, fonts)
+  const { x, y, fontSize, fill, opacity = 1, anchor, letterSpacing, stroke, box } = node.paint
+  if (fontSize === 0) return undefined
+  const lineFace = yield* faceOf(fonts, node.paint.family ?? fonts.defaultFamily)
+  // Every font the text names must be declared, whether or not it shows in this frame.
+  yield* Effect.forEach(node.runs ?? [], ({ family }) => (family === undefined ? Effect.void : faceOf(fonts, family)), {
+    discard: true,
+  })
+  const layout = layoutText(node, fonts)
+  const seen = visible(context, grow(textBounds(node, layout), textReach(node, fonts)), opacity)
   if (seen === undefined) return undefined
   const styled = node.runs !== undefined
   const span = Effect.fnUntraced(function* (piece: Placed, position: string) {
@@ -1141,6 +1151,38 @@ const shownOf = (node: Scene.Node, fonts: Metrics.Fonts): Bounds | undefined => 
   if (node.kind !== "group") return boundsOf(node, fonts)
   const content = contentOf(node, fonts, shownOf)
   return content === undefined ? undefined : through(content, affineOf(node))
+}
+
+/**
+ * The box of what a node may paint in its parent's coordinates, as a render culls it: what `shownOf`
+ * measures, grown by its strokes and by what its glyphs and badges reach past their metrics, and
+ * nothing for a shape with neither fill nor stroke.
+ */
+const paintedOf = (node: Scene.Node, fonts: Metrics.Fonts): Bounds | undefined => {
+  if (fadedOut(node)) return undefined
+  switch (node.kind) {
+    case "group": {
+      const content = contentOf(node, fonts, paintedOf)
+      return content === undefined ? undefined : through(content, affineOf(node))
+    }
+    case "rect":
+    case "ellipse":
+    case "path": {
+      const bounds = unpainted(node.paint) ? undefined : boundsOf(node, fonts)
+      return bounds === undefined ? undefined : grow(bounds, strokeReach(node.paint.stroke))
+    }
+    case "text": {
+      if (node.paint.fontSize === 0) return undefined
+      if (Scene.isTextPath(node)) {
+        const bounds = boundsOf(node, fonts)
+        return bounds === undefined ? undefined : grow(bounds, strokeReach(node.paint.stroke))
+      }
+      const fitted = fitText(node, fonts)
+      return grow(textBounds(fitted, layoutText(fitted, fonts)), textReach(fitted, fonts))
+    }
+    default:
+      return boundsOf(node, fonts)
+  }
 }
 
 /** A padding's space on each side: a side's own, or its axis's, or 0. */
@@ -2167,10 +2209,10 @@ export const layout = (scene: Scene.Frame, fonts: Metrics.Fonts): ReadonlyArray<
           : meet(through(clipped, inside), seen)
     // Clipped away whole, it shows nothing.
     if (clip !== undefined && within === undefined) return
-    // A mask with nothing shown where the clips let it lets nothing through, as a render draws it:
-    // an empty one, or one faded out.
+    // A mask with nothing painted where the clips let it lets nothing through, as a render draws it:
+    // an empty one, or one faded out. Its strokes paint too, past its shapes.
     const lets = (child: Scene.Node) => {
-      const shown = shownOf(child, fonts)
+      const shown = paintedOf(child, fonts)
       return shown !== undefined && (within === undefined || meet(through(shown, inside), within) !== undefined)
     }
     if (node.mask !== undefined && !node.mask.some(lets)) return
