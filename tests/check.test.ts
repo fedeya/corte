@@ -205,4 +205,88 @@ describe("corte check", () => {
         expect((yield* checked(true)).picture).toEqual([])
       }).pipe(Effect.provide(BunServices.layer)),
   )
+
+  it("reads --safe-area as one share for every edge, or four in CSS's order", () => {
+    const decode = Schema.decodeUnknownSync(Check.SafeAreaText)
+    expect(decode("0.05")).toEqual({ top: 0.05, right: 0.05, bottom: 0.05, left: 0.05 })
+    expect(decode("0.15,0.18,0.35,0.11")).toEqual({ top: 0.15, right: 0.18, bottom: 0.35, left: 0.11 })
+    expect(() => decode("0.5")).toThrow(/from 0 to 0\.45/)
+    expect(() => decode("0.1,0.2")).toThrow(/one share for every edge/)
+  })
+
+  it.effect("names characters a text's font has no glyph for, once for the text wherever it moves in the tree", () =>
+    Effect.gen(function* () {
+      const bungee = new URL("../examples/turbina/assets/fonts/Bungee-Regular.ttf", import.meta.url)
+      const Tick = (fixed: boolean) =>
+        Video.view({
+          name: "Tick",
+          reads: { time: Video.Time },
+          view: (h) =>
+            h.group(
+              // Something before it from frame 5 moves it from r.0 to r.1 in the tree.
+              h.reads.time.frame >= 5 ? h.rect.geometry({ x: 0, y: 0, width: 4, height: 4 }) : null,
+              h.label
+                .geometry({ x: 20, y: 60 })
+                .style({ fontSize: 20, fill: "#FFFFFF", family: "Bungee" })
+                .children(fixed ? "Done!" : "Done ✓"),
+            ),
+        })
+      const checked = (fixed: boolean) =>
+        Composition.prepare(
+          Film.composition({
+            video: { width: 320, height: 180, fps: 10 },
+            assets: { fonts: { ...assets.fonts, Bungee: bungee }, defaultFont: "Inter" },
+            timeline: () => Film.shot(Tick(fixed), Effect.sleep("1 second")),
+          }),
+        ).pipe(Effect.flatMap((prepared) => Check.check(prepared)))
+      const { picture } = yield* checked(false)
+      expect(picture.map(({ code, firstFrame, lastFrame, frames }) => [code, firstFrame, lastFrame, frames])).toEqual([
+        ["text_missing_glyphs", 0, 9, 10],
+      ])
+      expect(picture[0]?.message).toMatch(/^Text "Done ✓" at r\.\d has "✓", which its font lacks/)
+      expect((yield* checked(true)).picture).toEqual([])
+    }).pipe(Effect.provide(BunServices.layer)),
+  )
+
+  it.effect("names text cut by the edge of the texture a source draws it from", () =>
+    Effect.gen(function* () {
+      // A title drawn to a 100×40 texture, which a source then puts on the frame as it likes.
+      const Screen = (fixed: boolean) =>
+        Video.view({
+          name: "Screen",
+          view: (h) =>
+            h.pixels
+              .source(Stripes.with({}))
+              .geometry({ x: 0, y: 0, width: 320, height: 180 })
+              .children(
+                h.texture
+                  .name("title")
+                  .geometry({ width: 100, height: 40 })
+                  .children(
+                    h.label
+                      .geometry({ x: 4, y: 24 })
+                      .style({ fontSize: fixed ? 7 : 24, fill: "#FFFFFF" })
+                      .children("THE LAST LIGHTHOUSE"),
+                  ),
+              ),
+        })
+      const checked = (fixed: boolean) =>
+        Composition.prepare(
+          Film.composition({
+            video: { width: 320, height: 180, fps: 10 },
+            assets: { ...assets, sources: [Stripes] },
+            timeline: () => Film.shot(Screen(fixed), Effect.sleep("1 second")),
+          }),
+        ).pipe(Effect.flatMap((prepared) => Check.check(prepared, { safeArea: 0.05 })))
+
+      const { picture } = yield* checked(false)
+      expect(picture.map(({ code, node, within }) => [code, node, within])).toEqual([
+        ["text_off_texture", "r.0.inputs.0.0", { left: 0, top: 0, right: 100, bottom: 40 }],
+      ])
+      expect(picture[0]?.message).toMatch(
+        /^Text "THE LAST LIGHTHOUSE" at r\.0\.inputs\.0\.0, in texture "title" \(100×40\) of the pixels at r\.0, runs past its right by \d+ px/,
+      )
+      expect((yield* checked(true)).picture).toEqual([])
+    }).pipe(Effect.provide(BunServices.layer)),
+  )
 })

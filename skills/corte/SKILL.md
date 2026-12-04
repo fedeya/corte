@@ -176,14 +176,18 @@ Build the peak, or the riskiest shot, first, as a proof; then the rest in story 
 minute, split the shots by act and, if you can start subagents, give each act to a builder that
 shares `look.ts`, `timeline.ts` and the motif (`references/project.md`). After each shot:
 
-1. `bunx corte strip Film.ts --scene <shot> --frames <key poses> --output out/<shot>.png`, with
+1. `bunx tsc` after each edit, with the template's `tsconfig.json` (once per project,
+   `bun add -d typescript @types/node`): the types say what's wrong before a render does.
+2. `bunx corte strip Film.ts --scene <shot> --frames <key poses> --output out/<shot>.png`, with
    the first frame, the anticipation, the hit, the settle and the last frame, and look at it.
-2. Fix what the sheet shows before the next shot (`references/review.md`).
-3. After any script change, `bunx corte timeline` again, and read its warnings.
-4. Before a render, and before looking at frames, `bunx corte check Film.ts --safe-area 0.05`: it
-   names, in seconds, every font, image, video or source a frame draws that the assets don't
-   declare, which a render would stop at, and text that doesn't fit its box or holds still past
-   the frame's edge or the safe area. Fix what it names, run it again, then review by eye.
+3. Fix what the sheet shows before the next shot (`references/review.md`).
+4. After any script change, `bunx corte timeline` again, and read its warnings.
+5. Before a render, and before looking at frames, `bunx corte check Film.ts --safe-area 0.05`
+   (`0.15,0.18,0.35,0.11` at 9:16, for the platforms' interface): it names, in seconds, every
+   font, image, video or source a frame draws that the assets don't declare, which a render would
+   stop at, text that doesn't fit its box or holds still past the frame's edge, the safe area or
+   its texture's edge, and characters its font lacks. Fix what it names, run it again, then review
+   by eye.
 
 Once the film runs, start `bunx corte preview Film.ts` in the background and give the user its
 URL. If they edit a file, keep their change, build on it, and write the preference it shows into

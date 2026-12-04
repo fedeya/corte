@@ -4,14 +4,14 @@ import * as Schema from "effect/Schema"
 import { Shape } from "../cut.ts"
 import { component } from "../effect-ui/elements.ts"
 import { prerender, type SceneTreeError } from "../effect-ui/renderer.ts"
-import { type Fonts, FontsProvider, Now, TimeAt } from "../effect-ui/shared.ts"
+import { type Fonts, FontsProvider, Now, SizeProvider, TimeAt } from "../effect-ui/shared.ts"
 import * as Metrics from "../text/metrics.ts"
 import { CutProvider } from "./cut-provider.ts"
 import type { View } from "../film.ts"
-import type * as Scene from "../scene.ts"
+import * as Scene from "../scene.ts"
 
-// How a film draws a shot: its view under everything a shot has above it, the moment, the fonts and
-// the cut, and, for a shot that shares a value, an owner of its key.
+// How a film draws a shot: its view under everything a shot has above it, the moment, the fonts, the
+// frame's size and the cut, and, for a shot that shares a value, an owner of its key.
 
 /** Where a shot is drawn: the frame's moment in the shot, the fonts, the film's cut and its size. */
 export interface ShotAt {
@@ -44,7 +44,7 @@ export const drawerOf = <Props>(
   if (shares === undefined || schema === undefined) {
     const Shot = component({
       name: "Shot",
-      props: Schema.Struct({ now: Now, fonts: Metrics.Fonts, cut: Shape, props: view.props }),
+      props: Schema.Struct({ now: Now, fonts: Metrics.Fonts, size: Scene.Viewport, cut: Shape, props: view.props }),
       model: Schema.Struct({}),
       message: Schema.Never,
     }).make({
@@ -57,7 +57,11 @@ export const drawerOf = <Props>(
             FontsProvider(h, {
               props: { fonts: h.props.fonts },
               view: () =>
-                CutProvider(h, { props: { cut: h.props.cut }, view: () => view(h, { props: h.props.props }) }),
+                SizeProvider(h, {
+                  props: { size: h.props.size },
+                  view: () =>
+                    CutProvider(h, { props: { cut: h.props.cut }, view: () => view(h, { props: h.props.props }) }),
+                }),
             }),
         }),
     })
@@ -66,7 +70,7 @@ export const drawerOf = <Props>(
         decodeProps("props" in recorded ? recorded.props : {}),
         (props) => (at) =>
           Effect.map(
-            prerender(Shot, { now: at.now, fonts: at.fonts, cut: at.cut, props }, at.viewport),
+            prerender(Shot, { now: at.now, fonts: at.fonts, size: at.viewport, cut: at.cut, props }, at.viewport),
             ({ scene }) => scene,
           ),
       )
@@ -80,7 +84,14 @@ export const drawerOf = <Props>(
   }).make({ init: () => ({}), update: {} })
   const Shot = component({
     name: "Shot",
-    props: Schema.Struct({ now: Now, fonts: Metrics.Fonts, cut: Shape, props: view.props, value: schema }),
+    props: Schema.Struct({
+      now: Now,
+      fonts: Metrics.Fonts,
+      size: Scene.Viewport,
+      cut: Shape,
+      props: view.props,
+      value: schema,
+    }),
     model: Schema.Struct({}),
     message: Schema.Never,
   }).make({
@@ -93,10 +104,14 @@ export const drawerOf = <Props>(
           FontsProvider(h, {
             props: { fonts: h.props.fonts },
             view: () =>
-              CutProvider(h, {
-                props: { cut: h.props.cut },
+              SizeProvider(h, {
+                props: { size: h.props.size },
                 view: () =>
-                  Owner(h, { props: { value: h.props.value }, view: () => view(h, { props: h.props.props }) }),
+                  CutProvider(h, {
+                    props: { cut: h.props.cut },
+                    view: () =>
+                      Owner(h, { props: { value: h.props.value }, view: () => view(h, { props: h.props.props }) }),
+                  }),
               }),
           }),
       }),
@@ -109,7 +124,7 @@ export const drawerOf = <Props>(
       const value = yield* decodeValue("value" in recorded ? recorded.value : undefined)
       const draw: Draw = (at) =>
         Effect.map(
-          prerender(Shot, { now: at.now, fonts: at.fonts, cut: at.cut, props, value }, at.viewport),
+          prerender(Shot, { now: at.now, fonts: at.fonts, size: at.viewport, cut: at.cut, props, value }, at.viewport),
           ({ scene }) => scene,
         )
       return draw

@@ -2,6 +2,7 @@ import * as Cause from "effect/Cause"
 import * as Effect from "effect/Effect"
 import * as Exit from "effect/Exit"
 import * as Schema from "effect/Schema"
+import * as SchemaTransformation from "effect/SchemaTransformation"
 import * as Composition from "@corte/core/Composition"
 import type * as Scene from "@corte/core/Scene"
 import * as Svg from "@corte/core/Svg"
@@ -54,9 +55,19 @@ export interface Box {
  *   padding of a box around them doesn't count. Text that moves across it, as an entrance does,
  *   and text wholly off the frame aren't reported.
  * - `text_off_safe_area` (warning, with `--safe-area`): the same, past the safe area's edge.
+ * - `text_off_texture` (warning): the same, past the edge of the `h.texture` it's drawn in, which
+ *   cuts it before a source draws the texture on the frame.
+ * - `text_missing_glyphs` (warning): text with characters its font has no glyph for, which draw as
+ *   an empty box or nothing.
  */
 export interface Finding {
-  readonly code: "text_overflow" | "stack_overflow" | "text_off_frame" | "text_off_safe_area"
+  readonly code:
+    | "text_overflow"
+    | "stack_overflow"
+    | "text_off_frame"
+    | "text_off_safe_area"
+    | "text_off_texture"
+    | "text_missing_glyphs"
   readonly severity: "error" | "warning"
   /** Where it is in the frame's tree, as `corte inspect --json` prints it. */
   readonly node: string
@@ -66,9 +77,9 @@ export interface Finding {
   readonly firstFrame: number
   readonly lastFrame: number
   readonly frames: number
-  /** What it covers on its first frame, in the frame's pixels. */
+  /** What it covers on its first frame, in the frame's pixels, or in a texture's for what one draws. */
   readonly box: Box
-  /** Where it should be: the frame, the safe area, or the stack's box. */
+  /** Where it should be: the frame, the safe area, the stack's box, or the texture. */
   readonly within?: Box
   /** What's wrong, and what to change. */
   readonly message: string
@@ -83,10 +94,52 @@ export interface Report {
   readonly picture: ReadonlyArray<Finding>
 }
 
+/** The share of the frame's height or width kept clear at each edge, as a platform's interface needs. */
+export interface Margins {
+  readonly top: number
+  readonly right: number
+  readonly bottom: number
+  readonly left: number
+}
+
+const Share = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 0.45 }))
+
+/**
+ * `--safe-area` as it's typed: one share for every edge, `0.05`, or four, in CSS's order, top,
+ * right, bottom and left: `0.15,0.18,0.35,0.11` is what TikTok, Reels and Shorts all leave clear
+ * at 9:16.
+ */
+export const SafeAreaText = Schema.String.check(
+  Schema.makeFilter((text) => {
+    const shares = text.split(",").map((part) => Number(part.trim()))
+    if (shares.length !== 1 && shares.length !== 4) {
+      return `Expected one share for every edge (0.05) or four, top,right,bottom,left (0.15,0.18,0.35,0.11), not "${text}"`
+    }
+    return shares.every((share) => Number.isFinite(share) && share >= 0 && share <= 0.45)
+      ? true
+      : `Each share of "${text}" is a number from 0 to 0.45, a share of the frame's height or width`
+  }),
+).pipe(
+  Schema.decodeTo(
+    Schema.Struct({ top: Share, right: Share, bottom: Share, left: Share }),
+    SchemaTransformation.transform({
+      decode: (text: string): Margins => {
+        const [top = 0, right = top, bottom = top, left = right] = text.split(",").map((part) => Number(part.trim()))
+        return { top, right, bottom, left }
+      },
+      encode: ({ top, right, bottom, left }: Margins) =>
+        top === right && right === bottom && bottom === left ? `${top}` : `${top},${right},${bottom},${left}`,
+    }),
+  ),
+)
+
 /** How `corte check` looks at the picture. */
 export interface Options {
-  /** The share of the frame's width and height kept clear at each edge, as a platform's interface needs. */
-  readonly safeArea?: number
+  /**
+   * What's kept clear at the edges, as a platform's interface needs: one share of the frame's width
+   * and height for every edge, or a share for each.
+   */
+  readonly safeArea?: number | Margins
 }
 
 // How far, and past which edges, a box runs out of another.
@@ -116,7 +169,13 @@ const pictureOf = (
   safe: Box | undefined,
 ) =>
   laid.flatMap(
-    ({ node, text, stack, box }): ReadonlyArray<Omit<Finding, "firstFrame" | "lastFrame" | "frames" | "shot">> => {
+    ({
+      node,
+      text,
+      stack,
+      box,
+      texture,
+    }): ReadonlyArray<Omit<Finding, "firstFrame" | "lastFrame" | "frames" | "shot">> => {
       if (box === undefined) return []
       if (stack?.overflows === true) {
         return [
@@ -143,11 +202,39 @@ const pictureOf = (
           message: `Text ${quoted} at ${node} doesn't fit its maxWidth and maxHeight even at ${text.fontSize.toFixed(1)} px: shorten it, give it more room, or a smaller minFontSize`,
         })
       }
+      if (text.missing !== undefined) {
+        const characters = text.missing.map((character) => JSON.stringify(character)).join(", ")
+        found.push({
+          code: "text_missing_glyphs",
+          severity: "warning",
+          node,
+          text: text.text,
+          box,
+          message: `Text ${quoted} at ${node} has ${characters}, which its font lacks: they draw as an empty box or nothing. Use other characters, or a font that has them`,
+        })
+      }
       // The edges are about its lines, not the padding of a box around them. Only text that holds
       // still: one moving across the edge is on its way in or out.
       const { lines } = text
       const still = before.get(`${node}|${text.text}`)
       if (lines === undefined || still === undefined || !same(still, lines)) return found
+      if (texture !== undefined) {
+        // A texture cuts what it draws at its edges, wherever a source puts it on the frame.
+        const edges = { left: 0, top: 0, right: texture.width, bottom: texture.height }
+        const off = past(lines, edges)
+        const shows = lines.right > 0 && lines.left < texture.width && lines.bottom > 0 && lines.top < texture.height
+        if (off === "" || !shows) return found
+        found.push({
+          code: "text_off_texture",
+          severity: "warning",
+          node,
+          text: text.text,
+          box: lines,
+          within: edges,
+          message: `Text ${quoted} at ${node}, in texture "${texture.name}" (${texture.width}×${texture.height}) of the pixels at ${texture.node}, runs past its ${off}: move it in, make it smaller, or the texture bigger`,
+        })
+        return found
+      }
       const onFrame = past(lines, frame)
       const onScreen =
         lines.right > frame.left && lines.left < frame.right && lines.bottom > frame.top && lines.top < frame.bottom
@@ -234,11 +321,19 @@ export const check = Effect.fnUntraced(function* <E>(prepared: Composition.Prepa
   const picture = new Map<string, { -readonly [K in keyof Finding]: Finding[K] }>()
   const { width, height } = prepared.video
   const whole: Box = { left: 0, top: 0, right: width, bottom: height }
-  const margin = options.safeArea
+  const margins =
+    typeof options.safeArea === "number"
+      ? { top: options.safeArea, right: options.safeArea, bottom: options.safeArea, left: options.safeArea }
+      : options.safeArea
   const safe: Box | undefined =
-    margin === undefined
+    margins === undefined
       ? undefined
-      : { left: width * margin, top: height * margin, right: width * (1 - margin), bottom: height * (1 - margin) }
+      : {
+          left: width * margins.left,
+          top: height * margins.top,
+          right: width * (1 - margins.right),
+          bottom: height * (1 - margins.bottom),
+        }
   const shotAt = (frame: number) =>
     prepared.scenes.find(
       ({ startFrame, durationInFrames }) => frame >= startFrame && frame < startFrame + durationInFrames,
@@ -278,7 +373,9 @@ export const check = Effect.fnUntraced(function* <E>(prepared: Composition.Prepa
     const laid = Svg.layout(built.value, assets.fonts)
     const shot = shotAt(frame)
     for (const found of pictureOf(laid, before, whole, safe)) {
-      const id = `${found.code}|${found.node}|${found.text ?? ""}|${shot ?? ""}`
+      // Text by what it says, wherever it is in the tree, which changes as what's around it comes and
+      // goes; a stack by its place.
+      const id = `${found.code}|${found.text ?? found.node}|${shot ?? ""}`
       const seen = picture.get(id)
       if (seen === undefined) {
         picture.set(id, {

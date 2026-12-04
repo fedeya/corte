@@ -792,8 +792,11 @@ export interface Heard {
 export interface Listening {
   /** Integrated loudness of the mix, in LUFS, as platforms measure it before they turn videos up or down. */
   readonly loudness: number
-  /** Its loudest sample, in dB below full scale. */
-  readonly peak: number
+  /**
+   * Its true peak, in dBTP: the loudest point between samples too, as BS.1770 measures it, which an
+   * encoder can reach. Over −1, a platform's AAC may clip it.
+   */
+  readonly truePeak: number
   readonly lines: ReadonlyArray<Heard>
   readonly warnings: ReadonlyArray<Composition.Warning>
 }
@@ -837,7 +840,7 @@ export const listen = Effect.fn("Movie.listen")(function* <E>({
   const clips = clipsOfPrepared(prepared)
   const silent: Listening = {
     loudness: Number.NEGATIVE_INFINITY,
-    peak: Number.NEGATIVE_INFINITY,
+    truePeak: Number.NEGATIVE_INFINITY,
     lines: [],
     warnings: [],
   }
@@ -978,10 +981,12 @@ export const listen = Effect.fn("Movie.listen")(function* <E>({
         (loudness > platformLoudness ? "so they'll turn it down" : "so it will sound quiet next to others"),
     })
   }
-  return {
-    loudness,
-    peak: Loudness.peak(mix),
-    lines,
-    warnings: warnings.sort((a, b) => a.frame - b.frame),
-  } satisfies Listening
+  const truePeak = Loudness.truePeak(mix)
+  if (truePeak > -1) {
+    warnings.push({
+      frame: Composition.FrameIndex.make(0),
+      message: `The mix's true peak is ${truePeak.toFixed(1)} dBTP, over −1: an encoder may clip it. Turn the loudest sounds down`,
+    })
+  }
+  return { loudness, truePeak, lines, warnings: warnings.sort((a, b) => a.frame - b.frame) } satisfies Listening
 }, Effect.scoped)

@@ -4,6 +4,7 @@ import * as Schema from "effect/Schema"
 import { framesBefore } from "../internal/frames.ts"
 import * as MomentValue from "../moment.ts"
 import * as Metrics from "../text/metrics.ts"
+import * as Scene from "../scene.ts"
 import { component, type Drawn, type H } from "./elements.ts"
 
 // What every part of a frame's tree shares, as Effect UI shared state: the moment it's at, and the
@@ -125,6 +126,33 @@ export const Fonts = Component.sharedKey({ name: "FontsProvider", schema: Metric
 export type Fonts = Metrics.Fonts
 
 /**
+ * The size of the frame, in pixels: `reads: { size: Video.Size }`, then `h.reads.size`. VideoUI
+ * puts it above everything it draws, so one view lays out a 16:9 and a 9:16 version of a film
+ * from its size alone.
+ *
+ * ```ts
+ * import { Video } from "corte"
+ *
+ * // A title that sits a tenth of the way up from the bottom, in the middle, at any size.
+ * export const Lower = Video.view({
+ *   name: "Lower",
+ *   reads: { size: Video.Size },
+ *   view: (h) => {
+ *     const { width, height } = h.reads.size
+ *     return h.label
+ *       .geometry({ x: width / 2, y: height * 0.9 })
+ *       .style({ fontSize: Math.min(width, height) / 12, anchor: "middle", maxWidth: width * 0.8 })
+ *       .children("corte")
+ *   },
+ * })
+ * ```
+ *
+ * @category shared state
+ */
+export const Size = Component.sharedKey({ name: "SizeProvider", schema: Scene.Viewport })
+export type Size = Scene.Viewport
+
+/**
  * What reading the moment adds to a component's requirements.
  *
  * @category shared state
@@ -132,11 +160,12 @@ export type Fonts = Metrics.Fonts
 export type Timed = Component.Shared<"TimeProvider">
 
 /**
- * What VideoUI puts above everything it draws, the moment and the fonts, as requirements.
+ * What VideoUI puts above everything it draws, the moment, the fonts and the frame's size, as
+ * requirements.
  *
  * @category shared state
  */
-export type Provided = Timed | Component.Shared<"FontsProvider">
+export type Provided = Timed | Component.Shared<"FontsProvider"> | Component.Shared<"SizeProvider">
 
 // The owners, each named for the key it adopts, so a reader finds the nearest one, whichever.
 
@@ -262,6 +291,15 @@ export const FontsProvider = component({
   model: Schema.Struct({}),
   message: Schema.Never,
   shares: { key: Fonts, schema: Metrics.Fonts, value: ({ props }) => props.fonts },
+}).make({ init: () => ({}), update: {} })
+
+/** Shares the frame's size with everything below it. */
+export const SizeProvider = component({
+  name: "SizeProvider",
+  props: Schema.Struct({ size: Scene.Viewport }),
+  model: Schema.Struct({}),
+  message: Schema.Never,
+  shares: { key: Size, schema: Scene.Viewport, value: ({ props }) => props.size },
 }).make({ init: () => ({}), update: {} })
 
 /**

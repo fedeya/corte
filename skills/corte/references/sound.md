@@ -131,7 +131,8 @@ end card's sting, let the last chord ring out rather than cutting it.
   start from a music `gain` of 0.3 to 0.5 under narration and 0.6 to 0.9 where nothing is said,
   and bring a role down around a line with `Mix.fade(role, { to, over })`.
 - Effects sit under the voice too; an impact louder than the line it lands on hides the line.
-- corte's mix ends in a limiter at about −1 dBFS, so nothing clips, but a mix pushed into the
+- corte's mix ends in a limiter that holds its true peak, between samples too, under −1.5 dBTP,
+  so an encoder doesn't clip it; `corte listen` prints the true peak. A mix pushed into the
   limiter sounds squashed: raise the quiet parts rather than everything.
 
 ## Loudness and delivery

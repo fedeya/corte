@@ -4,6 +4,7 @@ import { Duration, Effect, Layer } from "effect"
 import { assets } from "../examples/hello-video/settings.ts"
 import { Composition, Film, Moment, Movie, Sound, Speech, Video } from "corte"
 import { prepare } from "corte/Composition"
+import * as Loudness from "../packages/core/src/internal/loudness.ts"
 
 // Listening to a mix: its loudness as BS.1770 measures it, how far each voice stands over what
 // plays under it, and what a model that hears makes of the lines.
@@ -44,12 +45,30 @@ it.effect("measures a mix as BS.1770 does: a 1 kHz sine at -20 dBFS in both chan
     )
     const heard = yield* Movie.listen({ prepared })
     expect(heard.loudness).toBeCloseTo(-20, 0)
-    expect(heard.peak).toBeCloseTo(-20, 0)
+    expect(heard.truePeak).toBeCloseTo(-20, 0)
     expect(heard.lines).toEqual([])
     // Far from what platforms play at.
     expect(heard.warnings.map(({ message }) => message)).toEqual([
       "The mix is -20.0 LUFS; platforms play videos at about -14, so it will sound quiet next to others",
     ])
+  }).pipe(Effect.provide(BunServices.layer)),
+)
+
+it.effect("holds the mix's true peak under -1 dBTP, between samples too, and measures it there", () =>
+  Effect.gen(function* () {
+    // 12 kHz at a quarter of the sample rate, a quarter turn late: every sample is at 0.707, -3 dBFS,
+    // and the wave peaks between them at full scale, 0 dBTP, which an encoder reaches.
+    const between = Float32Array.from({ length: 48_000 * 4 }, (_, index) =>
+      Math.sin((Math.PI * index) / 2 + Math.PI / 4),
+    )
+    expect(Loudness.truePeak([between])).toBeCloseTo(0, 0)
+    const prepared = yield* prepare(
+      movie(Sound.play(Sound.fromSamples("hot", { sampleRate: 48_000, channels: [between, between], role: "music" }))),
+      undefined,
+    )
+    const heard = yield* Movie.listen({ prepared })
+    expect(heard.truePeak).toBeLessThan(-1)
+    expect(heard.truePeak).toBeGreaterThan(-2.5)
   }).pipe(Effect.provide(BunServices.layer)),
 )
 

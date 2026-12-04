@@ -187,7 +187,7 @@ corte listen Trailer.ts
 ```
 
 ```
--16.4 LUFS · peak -1.0 dBFS · platforms play at about -14
+-16.4 LUFS · true peak -1.6 dBTP · platforms play at about -14
 
 Voices, in dB over what plays under them, and what was heard
 [67, 144)       +20.3 dB  ✓  NARRATOR: The pampas of Argentina.

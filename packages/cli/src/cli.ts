@@ -807,7 +807,7 @@ const listen = Command.make(
       })
       const { fps } = prepared.video
       yield* say(heard, [
-        `${decibels(heard.loudness)} LUFS · peak ${decibels(heard.peak)} dBFS · platforms play at about ${Movie.platformLoudness}`,
+        `${decibels(heard.loudness)} LUFS · true peak ${decibels(heard.truePeak)} dBTP · platforms play at about ${Movie.platformLoudness}`,
         ...(prepared.layout === undefined
           ? ["It's drawn frame by frame, so it's silent: only a film plays sounds and says lines"]
           : []),
@@ -844,10 +844,10 @@ const listen = Command.make(
   ),
 )
 
-const safeArea = Flag.Finite("safe-area").pipe(
-  Flag.withSchema(Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 0.45 }))),
+const safeArea = Flag.String("safe-area").pipe(
+  Flag.withSchema(Check.SafeAreaText),
   Flag.withDescription(
-    "Also warn of text past a margin this share of the frame's width and height at each edge, as a platform's interface covers (0.05)",
+    "Also warn of text past margins at the edges, as a platform's interface covers: one share of the frame's width and height for every edge (0.05), or four, top,right,bottom,left (0.15,0.18,0.35,0.11 for 9:16)",
   ),
   Flag.optional,
 )

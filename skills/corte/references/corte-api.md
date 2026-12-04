@@ -1,8 +1,9 @@
 # corte API, for building
 
 What you need to write a film with corte, with the shapes that the Schemas check. For an exact
-signature, read the module's types in `node_modules/corte/dist/<Module>.d.ts` (in the corte
-repository, `packages/core/src`). Import every module from `"corte"`:
+signature, read the module's types in `node_modules/corte/<Module>.d.ts`, which re-exports them
+from a chunk beside it (in the corte repository, `packages/core/src`), or let the type checker
+say: the template's `tsconfig.json` and `bunx tsc` (see the template). Import every module from `"corte"`:
 `import { Animation, Assets, Captions, Composition, Cut, Film, Mix, Moment, Movie, Pixels, Scene, Sound, Space, Speech, Tempo, Video, VideoUI } from "corte"`.
 
 ## Contents
@@ -61,8 +62,9 @@ export const Title = Video.view({
 ```
 
 - A view reads what every part of the film shares from its owners: `reads: { time: Video.Time }`
-  for the moment, `reads: { fonts: Video.Fonts }` for the font metrics, `reads: { cut: Cut.Cut }`
-  for the film laid out (later sections). Anything else it gets is a prop with a Schema
+  for the moment, `reads: { fonts: Video.Fonts }` for the font metrics, `reads: { size: Video.Size }`
+  for the frame's width and height, `reads: { cut: Cut.Cut }` for the film laid out (later
+  sections). Anything else it gets is a prop with a Schema
   (`Schema.String`, `Moment.Moment`, your own structs): `props: Schema.Struct({ punch: Moment.Moment })`,
   then `view: (h, { punch }) => …`.
 - Parts of a view live outside it as view functions, as in Effect UI: named in CapitalCase like
@@ -268,8 +270,9 @@ Blend modes: `multiply`, `screen`, `overlay`, `darken`, `lighten`, `color-dodge`
 - A stack is a box: `.size({ width, height })`, or as big as what it holds along an axis without
   one. `align` and `justify` place the children in it and place it on the stack's origin the same
   way: `start` puts its top-left on the origin, `center` its middle. Use a sized stack whenever a
-  layout has to fit a frame: the same view makes 16:9 and 9:16 by its size alone, and a longer
-  title pushes the rest down instead of overlapping it. In one: `padding`, `justify` spreads
+  layout has to fit a frame: the same view makes 16:9 and 9:16 by its size alone, the frame's,
+  `.size(h.reads.size)` with `reads: { size: Video.Size }`, and a longer title pushes the rest
+  down instead of overlapping it. In one: `padding`, `justify` spreads
   (`between`, `around`, `evenly`), `align("stretch")` (stacks, rects, pictures), cells with
   `.grow(1)` that split the space whatever they hold, text in the column wrapping at its width,
   and `.box({ fill, radius })` for a card's background.
@@ -386,7 +389,7 @@ const line = yield* Narrator.say("And the payoff.")         // { start, end }: a
   or draw your own with `draw: VideoUI.overlay(Caption)`, a view whose props are
   `{ caption: Captions.Active }`, with `text`, `speaker`, `age` and `remaining` frames; one with
   props of its own maps the caption to them, `VideoUI.overlay(Caption, (caption) => ({ caption, size }))`.
-  A caption reads what a shot's view reads, `Video.Time`, `Video.Fonts` and `Cut.Cut`, and nothing
+  A caption reads what a shot's view reads, `Video.Time`, `Video.Fonts`, `Video.Size` and `Cut.Cut`, and nothing
   else. Its `Video.Time` is the film's, `frame` counted from the film's start. To style it by the
   shot it's over: `Option.exists(Cut.at(h.reads.cut, h.reads.time.at), Cut.is(Night))`, or
   `Cut.isAnyOf([Efecto, Bit])` for several views; `Video.since(now, shot.start)` counts the frames
@@ -652,10 +655,15 @@ Run it as `bunx corte <command>` in a project (`bun run corte <command>` inside 
 | `corte strip Film.ts [--scene Hook] --frames 0,12,1.5s --output out/s.png` | A labeled contact sheet of chosen frames (up to 24, frames or moments), or `--samples 8` evenly spaced: the fastest review of motion |
 | `corte timeline Film.ts [--json]` | Every shot's frame range and transition, every sound and line where it plays, at the length it turned out, and warnings (a voice over its own last line, a sound before or past the film) |
 | `corte inspect Film.ts --at 120 [--json]` | The scene IR of one frame: positions, sizes and text as the renderer sees them |
-| `corte check Film.ts [--safe-area 0.05] [--json]` | Builds and lays out every frame, as a render does, without drawing it, and names each font, image, video or source a frame draws that the assets don't declare, with the frames it's on, each frame that fails to build, and each node resvg couldn't draw. Run it before a render: the render stops at the first of them. Its `picture` findings: `text_overflow` and `stack_overflow` (errors: text or a sized stack's contents that don't fit the box), `text_off_frame` and `text_off_safe_area` (warnings: text that holds still past the edge; one moving across it, as an entrance, isn't reported), each with its node, text, shot, frames, box and the box it should be within |
+| `corte check Film.ts [--safe-area 0.05] [--json]` | Builds and lays out every frame, as a render does, without drawing it, and names each font, image, video or source a frame draws that the assets don't declare, with the frames it's on, each frame that fails to build, and each node resvg couldn't draw. Run it before a render: the render stops at the first of them. Its `picture` findings: `text_overflow` and `stack_overflow` (errors: text or a sized stack's contents that don't fit the box); `text_off_frame`, `text_off_safe_area` and `text_off_texture` (warnings: text whose lines hold still past the frame's edge, the safe area's, or the edge of the `h.texture` a source draws it from; one moving across it, as an entrance, isn't reported); `text_missing_glyphs` (warning: characters the font has no glyph for, which draw as an empty box or nothing). Each has its node, text, shot, frames, box and the box it should be within. `--safe-area` takes one share for every edge, or four, top,right,bottom,left: `0.15,0.18,0.35,0.11` is what TikTok, Reels and Shorts leave clear at 9:16 |
 | `corte render Film.ts --output out/film.mp4 [--scene Hook] [--backend skia-cpu] [--processes 4]` | Export `.mp4` (H.264, no alpha), `.mov` (ProRes 4444, alpha), `.webm` (VP9, alpha) or `.gif` |
 | `corte captions Film.ts --output out/film.srt` | Subtitles as SRT or VTT |
+| `corte listen Film.ts [--scene Hook] [--json]` | Measure the mix: its loudness (LUFS) and true peak (dBTP), how far each voice line stands over what plays under it, and, after `corte install hearing`, the words a speech model hears in each line; with warnings for a buried or misheard line, a mix far from −14 LUFS, and a true peak over −1 |
 | `corte install speech [models]` | Download speech models once |
+| `corte install hearing` | Download the model `corte listen` hears the words of each line with |
+| `corte install skill` | Add this skill to a project, for coding agents |
+| `corte doctor [--json]` | What this machine can do: FFmpeg, the GPU (3D and shaders), voices, image generators, Blender, uv, and how to get what's missing |
+| `corte generate image "<prompt>" [--json]` | Make a picture with a generator on this machine (`tools.md`) |
 
 `--backend skia-cpu` (macOS ARM64) decodes images once and is faster on image-heavy films; it is
 also what the preview and strips use when passed. `--processes 4` renders a film whose frames are

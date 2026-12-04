@@ -68,6 +68,25 @@ export const defaultCharacters = [
   ...Array.from("…–—‘’“”•·→←↑↓✓✗×€™"),
 ]
 
+const measured = new Set(defaultCharacters)
+
+/**
+ * The characters of `text` its font lacks, each once: of those corte measures, the ones the font
+ * has no glyph for, which draw as an empty box or nothing, since corte never falls back to another.
+ */
+export const missing = (metrics: Metrics, text: string): ReadonlyArray<string> => [
+  ...new Set(
+    Array.from(text).filter(
+      (character) =>
+        measured.has(character) &&
+        // Spaces and the soft hyphen draw nothing either way.
+        character.trim() !== "" &&
+        character !== "\u00AD" &&
+        metrics.advances[character] === undefined,
+    ),
+  ),
+]
+
 /** Width of `text` set at `fontSize`, in pixels, with `letterSpacing` after every character. */
 export const measure = (metrics: Metrics, text: string, fontSize: number, letterSpacing = 0): number => {
   let width = 0

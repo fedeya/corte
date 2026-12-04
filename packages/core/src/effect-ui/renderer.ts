@@ -23,7 +23,7 @@ import * as Moment from "../moment.ts"
 import * as Metrics from "../text/metrics.ts"
 import { component as define, type Drawn, type Elements, name, viewProp } from "./elements.ts"
 import * as Host from "./host.ts"
-import { Fonts, FontsProvider, Now, type Provided, Time, TimeAt } from "./shared.ts"
+import { Fonts, FontsProvider, Now, type Provided, SizeProvider, Time, TimeAt } from "./shared.ts"
 
 // Why a component tree didn't become a scene frame.
 
@@ -473,13 +473,13 @@ type Rooted<Name extends string, Props, Model, Msg, Events, R> = Component.Compo
   Elements
 >
 
-// The root of a frame VideoUI draws: the component under the frame's moment and the fonts.
+// The root of a frame VideoUI draws: the component under the frame's moment, the fonts and its size.
 const provided = <Name extends string, Props, Model, Msg, Events, R>(
   component: Rooted<Name, Props, Model, Msg, Events, R>,
 ) =>
   define({
     name: "Frame",
-    props: Schema.Struct({ now: Now, fonts: Metrics.Fonts, props: component.props }),
+    props: Schema.Struct({ now: Now, fonts: Metrics.Fonts, size: Scene.Viewport, props: component.props }),
     model: Schema.Struct({}),
     message: Schema.Never,
   }).make({
@@ -489,7 +489,11 @@ const provided = <Name extends string, Props, Model, Msg, Events, R>(
       TimeAt(h, {
         props: { now: h.props.now },
         view: () =>
-          FontsProvider(h, { props: { fonts: h.props.fonts }, view: () => component(h, { props: h.props.props }) }),
+          FontsProvider(h, {
+            props: { fonts: h.props.fonts },
+            view: () =>
+              SizeProvider(h, { props: { size: h.props.size }, view: () => component(h, { props: h.props.props }) }),
+          }),
       }),
   })
 
@@ -777,6 +781,7 @@ const framesOf = Effect.fnUntraced(function* <Props>(
           at: Moment.fromFrameUnsafe(frame, video.fps),
         },
         fonts,
+        size: { width: video.width, height: video.height },
         props: propsAt(frame),
       },
       video,
@@ -927,6 +932,7 @@ export function overlay<Props>(
           at: Moment.fromFrameUnsafe(at.frame, at.video.fps),
         },
         fonts: at.fonts,
+        size: { width: at.video.width, height: at.video.height },
         props: { cut: at.cut, props: propsOf(caption) },
       },
       at.video,
