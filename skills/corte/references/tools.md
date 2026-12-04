@@ -249,6 +249,32 @@ rest (the music's license doesn't change).
   - `uvx whisperx take.wav --compute_type int8 --output_format json` for the tightest alignment.
   Put the recording itself in the film at its full quality (`Assets.sound`, `role: "dialogue"`),
   not the 16 kHz copy.
+- **Words in a clip's sound** (archival radio, an interview, a video's own sound), to find where
+  they fall without those tools: `Speech.transcriber`, the Whisper model `corte install hearing`
+  fetched, writes down what each sound says, without word times. Hand it overlapping pieces at
+  once, so the model loads once, and read where each word first appears:
+
+  ```ts
+  // ffmpeg -i clip.mp4 -vn -ac 1 -ar 16000 -f f32le clip.f32 && bun find-words.ts clip.f32
+  import { BunRuntime, BunServices } from "@effect/platform-bun"
+  import { Speech } from "corte"
+  import { Console, Effect, FileSystem, Layer } from "effect"
+
+  const rate = 16_000
+  BunRuntime.runMain(
+    Effect.gen(function* () {
+      const bytes = yield* (yield* FileSystem.FileSystem).readFile(process.argv[2] ?? "clip.f32")
+      const samples = new Float32Array(bytes.buffer, bytes.byteOffset, bytes.byteLength / 4)
+      const starts = Array.from({ length: Math.ceil(samples.length / rate / 4) }, (_, piece) => piece * 4)
+      const sounds = starts.map((at) => ({ samples: samples.slice(at * rate, (at + 8) * rate), sampleRate: rate, language: "en" }))
+      const texts = yield* (yield* Speech.Transcriber).transcribe(sounds)
+      for (const [index, text] of texts.entries()) yield* Console.log(`${starts[index]}s\t${text}`)
+    }).pipe(Effect.provide(Speech.transcriber.pipe(Layer.provideMerge(BunServices.layer)))),
+  )
+  ```
+
+  Eight-second pieces every four seconds place a word within a few seconds; narrow the pieces
+  around it to place it closer.
 
 ## Fonts
 

@@ -112,7 +112,7 @@ it.effect("says how far each line stands over what's under it, and warns when it
     const [first, second] = heard.lines
     expect(first?.startFrame).toBe(5)
     expect(first?.endFrame).toBe(15)
-    expect(first?.speaker).toBe("A")
+    expect(first).toMatchObject({ _tag: "Line", speaker: "A" })
     expect(first?.margin).toBeCloseTo(12, 0)
     expect(second?.margin).toBeCloseTo(-1.9, 0)
     expect(heard.warnings.map(({ frame, message }) => `${frame} ${message}`)).toContain(
@@ -120,7 +120,9 @@ it.effect("says how far each line stands over what's under it, and warns when it
     )
     // Within a span, its own frames.
     const late = yield* Movie.listen({ prepared, span: { startFrame: 20, durationInFrames: 20 } })
-    expect(late.lines.map(({ startFrame, text }) => `${startFrame} ${text}`)).toEqual(["5 Buried."])
+    expect(late.lines.map((line) => `${line.startFrame} ${line._tag === "Line" ? line.text : line.name}`)).toEqual([
+      "5 Buried.",
+    ])
   }).pipe(Effect.provide(BunServices.layer)),
 )
 
@@ -158,7 +160,7 @@ it.effect("hands each line, from the finished mix, to whatever hears, and compar
     const prepared = yield* prepare(film, undefined)
     const transcriber = yield* Speech.Transcriber
     const heard = yield* Movie.listen({ prepared, transcribe: transcriber.transcribe })
-    expect(heard.lines.map(({ understood }) => understood)).toEqual([1, 0.5, 1])
+    expect(heard.lines.map((line) => (line._tag === "Line" ? line.understood : undefined))).toEqual([1, 0.5, 1])
     expect(heard.warnings.map(({ message }) => message)).toEqual([
       '("The herd has noticed.") is heard as "The hood has no taste.", over a clear mix: the voice itself may say it unclearly',
     ])
@@ -175,6 +177,12 @@ it("reads numbers as the line's language says them", () => {
   expect(Words.understood("Tres.", "3, 2, 1.", "es")).toBe(1)
   expect(Words.understood("Veintiún mil cuatrocientos treinta y dos", "21.432", "es")).toBe(1)
   expect(Words.understood("Five thousand.", "5,000.", "en")).toBe(1)
+  // "Una" is "uno" as a number spells it, and a language corte doesn't spell takes a number for its words.
+  expect(Words.understood("Una vaca", "1 vaca", "es")).toBe(1)
+  expect(Words.understood("Cinq cents vaches", "500 vaches", "fr")).toBeGreaterThanOrEqual(0.75)
+  expect(Words.understood("500 vaches", "cinq cents vaches", "fr")).toBeGreaterThanOrEqual(0.75)
+  expect(Words.understood("Cinq cents vaches", "500 chats", "fr")).toBeLessThan(0.75)
+  expect(Words.understood("Les vaches dorment 5", "5", "fr")).toBeLessThan(0.75)
 })
 
 // A transcriber that writes down each sound as a word it wasn't told.
@@ -220,16 +228,51 @@ it.effect("measures a recording played as dialogue, and doesn't hold a stopped o
     const prepared = yield* prepare(film, undefined)
     const transcriber = yield* Speech.Transcriber
     const heard = yield* Movie.listen({ prepared, transcribe: transcriber.transcribe })
-    const recording = heard.lines.find((line) => line.recording === "demo")
-    expect(recording).toMatchObject({ startFrame: 0, endFrame: 10, text: "", transcript: "Wow." })
+    const recording = heard.lines.find((line) => line._tag === "Recording" && line.name === "demo")
+    expect(recording).toEqual(
+      expect.objectContaining({ _tag: "Recording", startFrame: 0, endFrame: 10, transcript: "Wow." }),
+    )
     expect(recording?.margin).toBeGreaterThan(10)
-    expect(recording?.understood).toBeUndefined()
-    expect(heard.lines.some((line) => line.recording === "tail")).toBe(false)
+    expect(heard.lines.some((line) => line._tag === "Recording" && line.name === "tail")).toBe(false)
     // Each line heard wrong, none warned about.
-    expect(heard.lines.filter((line) => line.recording === undefined).map(({ understood }) => understood)).toEqual([
-      0, 0, 0.5,
-    ])
+    expect(heard.lines.flatMap((line) => (line._tag === "Line" ? [line.understood] : []))).toEqual([0, 0, 0.5])
     expect(heard.warnings.filter(({ message }) => message.includes("is heard as"))).toEqual([])
+  }).pipe(Effect.provide([BunServices.layer, garbled])),
+)
+
+it.effect("holds lines said back to back, or over a recording, to their text, and hears a recording mixed low", () =>
+  Effect.gen(function* () {
+    const film = movie(
+      Effect.gen(function* () {
+        yield* Sound.play(
+          Sound.fromSamples("bed", { sampleRate: 48_000, channels: [tone(220, 0.3, 4)], role: "music" }),
+        )
+        // An interview, turned far down under the music: the most buried thing in the film.
+        yield* Sound.play(
+          Sound.fromSamples("interview", { sampleRate: 48_000, channels: [tone(300, 0.3, 1)], role: "dialogue" }),
+          { gain: 0.02 },
+        )
+        yield* at(0.5)
+        // Said over it.
+        yield* Host.say("Over the interview.")
+        // Back to back, each starting where the last ended, mid-frame.
+        yield* Host.say("One.")
+        yield* Host.say("Two.")
+      }),
+    ).pipe(Composition.provide([Host.toLayer(saying(tone(300, 0.3, 0.73)))]))
+    const prepared = yield* prepare(film, undefined)
+    const transcriber = yield* Speech.Transcriber
+    const heard = yield* Movie.listen({ prepared, transcribe: transcriber.transcribe })
+    const interview = heard.lines.find((line) => line._tag === "Recording" && line.name === "interview")
+    expect(interview?.margin).toBeLessThan(Movie.clearMargin)
+    expect(heard.warnings.map(({ message }) => message)).toEqual(
+      expect.arrayContaining([
+        expect.stringContaining('The recording "interview" stands only'),
+        expect.stringContaining('("Over the interview.") is heard as "Wow."'),
+        expect.stringContaining('("One.") is heard as "Wow."'),
+        expect.stringContaining('("Two.") is heard as "Wow."'),
+      ]),
+    )
   }).pipe(Effect.provide([BunServices.layer, garbled])),
 )
 
@@ -268,7 +311,7 @@ it.effect.skipIf(!ready)(
         prepared: yield* prepare(said, undefined),
         transcribe: transcriber.transcribe,
       })
-      expect(quiet.lines[0]?.understood).toBe(1)
+      expect(quiet.lines[0]).toMatchObject({ _tag: "Line", understood: 1 })
       expect(quiet.lines[0]?.margin).toBeGreaterThan(10)
     }).pipe(Effect.provide([Speech.layer(), Speech.transcriber]), Effect.provide(BunServices.layer)),
   120_000,

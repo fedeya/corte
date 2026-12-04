@@ -49,8 +49,20 @@ export interface Fonts {
 // Families CSS names by what they look like, which fall back to the default font as they should.
 const generic = /^(?:serif|sans-serif|monospace|cursive|fantasy|system-ui|ui-[a-z-]+|emoji|math|fangsong)$/i
 
-// A `font-family` attribute, in either quotes, or a CSS declaration.
-const familyLists = /(font-family\s*=\s*")([^"]*)(")|(font-family\s*=\s*')([^']*)(')|(font-family\s*:\s*)([^;"'}<]+)()/g
+// A CSS family list: names bare or quoted, in a `style` attribute (`&quot;`) or a `<style>`. A double
+// quote that closes the attribute isn't one: what follows it has an `=` or a `>`.
+const cssList = String.raw`((?:&quot;[^&;]*&quot;|'[^']*'|"[^"<>=]*"|[^;"'}<])+)`
+// A `font-family` attribute, in either quotes, a CSS `font-family` declaration, or the `font`
+// shorthand, whose family list follows its size and line height.
+const familyLists = new RegExp(
+  [
+    String.raw`(font-family\s*=\s*")([^"]*)(")`,
+    String.raw`(font-family\s*=\s*')([^']*)(')`,
+    String.raw`(font-family\s*:\s*)${cssList}()`,
+    String.raw`((?<![\w-])font\s*:\s*(?:[^;"'}<]*?\s)?[\d.]+[a-z%]*(?:\s*\/\s*[\d.]+[a-z%]*)?\s+)${cssList}()`,
+  ].join("|"),
+  "g",
+)
 
 /**
  * An SVG's text with each font family it names by a composition's key renamed to that font's face,
@@ -67,7 +79,9 @@ const withFonts = (text: string, fonts: Fonts) => {
         ? [groups[0], groups[1] ?? "", groups[2] ?? ""]
         : groups[3] !== undefined
           ? [groups[3], groups[4] ?? "", groups[5] ?? ""]
-          : [groups[6] ?? "", groups[7] ?? "", ""]
+          : groups[6] !== undefined
+            ? [groups[6], groups[7] ?? "", ""]
+            : [groups[9] ?? "", groups[10] ?? "", ""]
     const names = list.split(",").map((name) => name.trim().replaceAll(/^["']|["']$|&quot;/g, ""))
     const named = names.map((name) => keys.get(name.toLowerCase()) ?? name)
     const asked = names.filter((name) => name !== "" && !generic.test(name))

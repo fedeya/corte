@@ -91,21 +91,28 @@ class Narrator extends Speech.Voice<Narrator>()("captions/Narrator", { speaker: 
 
 it.effect("draws a caption where it's told, as wide as it's told, and without the speaker's name", () =>
   Effect.gen(function* () {
-    const film = Film.composition({
-      video: { width: 108, height: 192, fps: 10 },
-      assets,
-      // Vertical: centered in the safe area, clear of the buttons down the right.
-      captions: { draw: Captions.box({ fontSize: 8, bottom: 72, x: 50, maxWidth: 74, speaker: false }) },
-      timeline: () => Film.shot(Black, Narrator.say("Three hearts")),
-    }).pipe(Composition.provide(Narrator.toLayer(speak)))
-    const prepared = yield* Composition.prepare(film)
-    const scene = yield* prepared.sceneAt(Composition.FrameIndex.make(1))
-    const texts: Array<Scene.Node> = []
-    const visit = (node: Scene.Node): void => {
-      if (node.kind === "text") texts.push(node)
-      if (node.kind === "group") node.children.forEach(visit)
-    }
-    visit(scene.root)
-    expect(texts).toMatchObject([{ text: "Three hearts", paint: { x: 50, maxWidth: 74 } }])
+    const drawn = Effect.fnUntraced(function* (draw: ReturnType<typeof Captions.box>) {
+      const film = Film.composition({
+        video: { width: 108, height: 192, fps: 10 },
+        assets,
+        captions: { draw },
+        timeline: () => Film.shot(Black, Narrator.say("Three hearts")),
+      }).pipe(Composition.provide(Narrator.toLayer(speak)))
+      const prepared = yield* Composition.prepare(film)
+      const scene = yield* prepared.sceneAt(Composition.FrameIndex.make(1))
+      const texts: Array<Scene.Node> = []
+      const visit = (node: Scene.Node): void => {
+        if (node.kind === "text") texts.push(node)
+        if (node.kind === "group") node.children.forEach(visit)
+      }
+      visit(scene.root)
+      return texts
+    })
+    // Vertical: centered in the safe area, clear of the buttons down the right.
+    expect(yield* drawn(Captions.box({ fontSize: 8, bottom: 72, x: 50, maxWidth: 74, speaker: false }))).toMatchObject([
+      { text: "Three hearts", paint: { x: 50, maxWidth: 74 } },
+    ])
+    // Off the middle without a width, it wraps narrower, so its box stays in the frame.
+    expect(yield* drawn(Captions.box({ fontSize: 8, x: 30 }))).toMatchObject([{ paint: { x: 30, maxWidth: 52 } }])
   }).pipe(Effect.provide(BunServices.layer)),
 )

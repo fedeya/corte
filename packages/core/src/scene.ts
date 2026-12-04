@@ -122,7 +122,8 @@ const Stop = Schema.Struct({ offset: Unit, color: Color, opacity: Schema.optiona
 const Stops = Schema.Array(Stop).check(Schema.isMinLength(1))
 
 /**
- * A gradient in the painted node's own coordinates.
+ * A gradient in the coordinates the painted node's own `x` and `y` are in, not its box: a rect at
+ * y 600 that fades from its top starts `from` at y 600.
  *
  * @category style
  */

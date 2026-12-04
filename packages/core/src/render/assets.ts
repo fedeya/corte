@@ -725,12 +725,11 @@ const pathOf = (source: Source) =>
  *
  * @category loading
  */
-export const fonts = Effect.fn("Assets.fonts")(function* (
-  options: Partial<Pick<Options, "fonts">> & Pick<Options, "defaultFont">,
-) {
+export const fonts = Effect.fn("Assets.fonts")(function* (options: Pick<Options, "fonts" | "defaultFont">) {
   const fs = yield* FileSystem.FileSystem
   // A composition written in JavaScript, or cast, may leave them out: as if it declared none.
-  const declared = options.fonts ?? {}
+  const given: Options["fonts"] | undefined = options.fonts
+  const declared = given ?? {}
   const { defaultFont } = options
   const keys = Object.keys(declared)
   const defaultFamily = defaultFont ?? (keys.length === 1 ? keys[0] : undefined)

@@ -109,7 +109,11 @@ export const checks = Effect.gen(function* () {
             id,
             use,
             `bun add ${missing.join(" ")}`,
-          )(false, `${title}, but this project lacks ${missing.join(" and ")}`),
+          )(
+            false,
+            // Resolved from this corte: a film run by its project's own corte resolves from there.
+            `${title}, but ${missing.join(" and ")} ${missing.length === 1 ? "doesn't" : "don't"} resolve where this corte runs: add ${missing.length === 1 ? "it" : "them"} to the film's project`,
+          ),
     )
   const voices = Effect.forEach(Speech.models, (model) =>
     Speech.installed(model.name).pipe(

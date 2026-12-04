@@ -387,16 +387,24 @@ describe("corte check", () => {
       const fs = yield* FileSystem.FileSystem
       const directory = yield* fs.makeTempDirectoryScoped()
       const bungee = new URL("../examples/turbina/assets/fonts/Bungee-Regular.ttf", import.meta.url)
-      const checked = Effect.fnUntraced(function* (family: string, fonts: Assets.Options["fonts"] = {}) {
-        const file = `${directory}/${family.replaceAll(/\W/g, "")}.svg`
+      let files = 0
+      // `font` is how the text names its family: an attribute, a `style`, or a `<style>` sheet.
+      const checked = Effect.fnUntraced(function* (font: string, fonts: Assets.Options["fonts"] = {}, copies = 1) {
+        const file = `${directory}/${files++}.svg`
+        const [sheet, attributes] = font.startsWith("text{") ? [`<style>${font}</style>`, ""] : ["", font]
         yield* fs.writeFileString(
           file,
-          `<svg xmlns="http://www.w3.org/2000/svg" width="200" height="60"><text x="10" y="40" font-family="${family}" font-size="30">onda</text></svg>`,
+          `<svg xmlns="http://www.w3.org/2000/svg" width="200" height="60">${sheet}<text x="10" y="40" ${attributes} font-size="30">onda</text></svg>`,
         )
         const Logo = Assets.image("Logo", file)
         const Card = Video.view({
           name: "Card",
-          view: (h) => h.image.source(Logo).geometry({ x: 20, y: 20, width: 200, height: 60 }),
+          view: (h) =>
+            h.group(
+              ...Array.from({ length: copies }, (_, copy) =>
+                h.image.source(Logo).geometry({ x: 20, y: 20 + copy * 70, width: 200, height: 60 }),
+              ),
+            ),
         })
         // Under a key that isn't the face's own name: the SVG falls back to the face, Inter.
         const prepared = yield* Composition.prepare(
@@ -412,18 +420,35 @@ describe("corte check", () => {
           content: drawing?.type === "image/svg+xml" ? drawing.drawing.content : "",
         }
       })
-      const { picture, content: inInter } = yield* checked("Arial, sans-serif")
-      expect(picture.map(({ code, node, frames }) => [code, node, frames])).toEqual([["svg_font_missing", "r.0", 10]])
+      const { picture, content: inInter } = yield* checked('font-family="Arial, sans-serif"')
+      expect(picture.map(({ code, node, frames, asset, missing }) => [code, node, frames, asset, missing])).toEqual([
+        ["svg_font_missing", "r.0", 10, "Logo", ["Arial"]],
+      ])
       expect(picture[0]?.message).toBe(
         'Image "Logo" at r.0 sets text in "Arial", which none of assets.fonts is, so it\'s drawn in "Inter" instead: declare a font under that name in assets.fonts, its own file or one with its metrics, or export the SVG\'s text as paths',
       )
+      // Drawn twice, it's one finding: the fault is the image's.
+      expect((yield* checked('font-family="Arial"', {}, 2)).picture).toHaveLength(1)
       // A face it has, by the name its file gives it, or only a generic family: nothing to say.
-      expect((yield* checked("Inter")).picture).toEqual([])
-      expect((yield* checked("sans-serif")).picture).toEqual([])
+      expect((yield* checked('font-family="Inter"')).picture).toEqual([])
+      expect((yield* checked('font-family="sans-serif"')).picture).toEqual([])
+      // Quoted in CSS, as editors write it, and in the `font` shorthand.
+      for (const font of [
+        `style="font-family:'Arial'"`,
+        `style="font-family:&quot;Arial&quot;;fill:#000"`,
+        'text{font-family:"Arial", sans-serif}',
+        `style="font:italic 30px/1.2 'Arial', sans-serif"`,
+      ]) {
+        expect((yield* checked(font)).picture.map(({ code }) => code)).toEqual(["svg_font_missing"])
+      }
       // A font declared under the name it asks for draws it, here in another face.
-      const stood = yield* checked("Arial, sans-serif", { Arial: bungee })
+      const stood = yield* checked('font-family="Arial, sans-serif"', { Arial: bungee })
       expect(stood.picture).toEqual([])
       expect(stood.content).not.toBe(inInter)
+      // And so in CSS, in quotes.
+      const quoted = yield* checked('text{font-family:"Arial"}', { Arial: bungee })
+      expect(quoted.picture).toEqual([])
+      expect(quoted.content).not.toBe((yield* checked('text{font-family:"Inter"}')).content)
     }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
   )
 

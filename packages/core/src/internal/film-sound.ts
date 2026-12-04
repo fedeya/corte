@@ -186,12 +186,17 @@ export const linesHeard = (
   readonly startFrame: number
   readonly frames: number
   readonly cut: boolean
+  /** When it's heard, in seconds of the film, exactly: two lines said back to back share a frame. */
+  readonly from: number
+  readonly to: number
 }> => {
   const heard: Array<{
     readonly line: Spoken
     readonly startFrame: number
     readonly frames: number
     readonly cut: boolean
+    readonly from: number
+    readonly to: number
   }> = []
   for (const line of timing.lines) {
     const wav = line.gain === 0 ? undefined : takes.get(line.take)
@@ -201,7 +206,14 @@ export const linesHeard = (
     const seconds = (at.lead + at.last - at.first) / at.rate
     // Stopped before its take ends, or by the film's end.
     const cut = at.last - at.first < (take?.channels[0]?.length ?? 0) - 1
-    heard.push({ line, startFrame: at.startFrame, frames: Math.max(1, Math.ceil(seconds * fps)), cut })
+    heard.push({
+      line,
+      startFrame: at.startFrame,
+      frames: Math.max(1, Math.ceil(seconds * fps)),
+      cut,
+      from: at.first / at.rate,
+      to: at.last / at.rate,
+    })
   }
   return heard.sort((a, b) => a.startFrame - b.startFrame)
 }
@@ -213,7 +225,16 @@ export const linesHeard = (
 export const recordingsHeard = (
   { timing, sounds }: Pick<Film.Layout, "timing" | "sounds">,
   fps: number,
-): ReadonlyArray<{ readonly name: string; readonly startFrame: number; readonly frames: number }> =>
+): ReadonlyArray<{
+  readonly name: string
+  readonly startFrame: number
+  readonly frames: number
+  /** When it's heard, in seconds of the film, exactly. */
+  readonly from: number
+  readonly to: number
+  /** Its gain in the mix, before its role's fades. */
+  readonly gain: number
+}> =>
   timing.sounds
     .flatMap((placed) => {
       const sound = sounds.get(placed.sound)
@@ -225,7 +246,16 @@ export const recordingsHeard = (
       const last = Math.min(Moment.toSample(timing.end, rate), Math.ceil(placed.end.flicks / perSample))
       if (last <= first) return []
       const { startFrame, lead } = startOf(first, rate, fps)
-      return [{ name: placed.sound, startFrame, frames: Math.max(1, Math.ceil(((lead + last - first) / rate) * fps)) }]
+      return [
+        {
+          name: placed.sound,
+          startFrame,
+          frames: Math.max(1, Math.ceil(((lead + last - first) / rate) * fps)),
+          from: first / rate,
+          to: last / rate,
+          gain: placed.gain,
+        },
+      ]
     })
     .sort((a, b) => a.startFrame - b.startFrame)
 

@@ -68,7 +68,7 @@ const at = Flag.String("at").pipe(
   Flag.withDescription("Where: a zero-based frame (48), seconds (1.6s) or a timecode (00:00:01:18)"),
 )
 const namedScene = Flag.String("scene").pipe(
-  Flag.withDescription("Select a named scene; frames are relative to it"),
+  Flag.withDescription("Select one named scene; frames are relative to it"),
   Flag.optional,
 )
 const samples = Flag.Int("samples").pipe(
@@ -817,16 +817,15 @@ const listen = Command.make(
         ...heard.lines.map((line) => {
           const range = `[${line.startFrame}, ${line.endFrame})`.padEnd(14)
           const margin = `${decibels(line.margin)} dB`.padStart(9)
+          if (line._tag === "Recording") {
+            // Its words aren't known: what was heard is all there is to read.
+            const heardAs = line.transcript === undefined ? "" : `  → "${line.transcript}"`
+            return `${range} ${margin}  (recording ${line.name})${heardAs}`
+          }
           const mark = line.understood === undefined ? "" : line.understood >= 0.75 ? "  ✓" : "  ✗"
           const who = line.speaker === undefined ? "" : `${line.speaker}: `
-          const text =
-            line.recording === undefined ? line.text.replaceAll("\n", " / ") : `(recording ${line.recording})`
-          // A recording's words aren't known: what was heard is all there is to read.
-          const misheard =
-            line.transcript !== undefined && (line.recording !== undefined || (line.understood ?? 1) < 1)
-              ? `  → "${line.transcript}"`
-              : ""
-          return `${range} ${margin}${mark}  ${who}${text}${misheard}`
+          const misheard = line.transcript !== undefined && (line.understood ?? 1) < 1 ? `  → "${line.transcript}"` : ""
+          return `${range} ${margin}${mark}  ${who}${line.text.replaceAll("\n", " / ")}${misheard}`
         }),
         ...(heard.warnings.length > 0 ? ["\nWarnings"] : []),
         ...heard.warnings.map(

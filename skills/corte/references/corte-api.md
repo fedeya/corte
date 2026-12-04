@@ -239,7 +239,8 @@ Blend modes: `multiply`, `screen`, `overlay`, `darken`, `lighten`, `color-dodge`
 - A rect, an ellipse or a path without `fill` leaves its inside clear; with only a `stroke` it is
   an outline.
 - Gradients: `{ kind: "linear", from: {x,y}, to: {x,y}, stops: [{ offset, color, opacity? }] }`
-  and `{ kind: "radial", center, radius, radiusY?, stops }`, in the node's own coordinates.
+  and `{ kind: "radial", center, radius, radiusY?, stops }`, in the coordinates the node's `x`
+  and `y` are in, not its box: a rect at y 600 that fades from its top starts `from` at y 600.
 - Strokes: `{ color, width, cap, join, miterLimit, dash: [on, off], dashOffset, opacity }`. A line draws on
   with `dash: [length, length]` and `dashOffset: length * (1 - progress)`.
 - Path data starts with a move (`M` or `m`) and allows only complete SVG path commands.

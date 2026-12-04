@@ -56,7 +56,8 @@ repository.
   on its first moment is heard on its first frame.
 - A film finds each view, sound and voice by its name: make each once, as a value.
 - Voices cast with `Speech.model` need the model on the machine (`bunx corte install speech kokoro`)
-  and its runtime in the project (`bun add onnxruntime-node phonemizer`). A film says every line
+  and its runtime in the project (`bun add onnxruntime-node phonemizer`; Bun blocks
+  onnxruntime-node's postinstall, which corte doesn't need). A film says every line
   when it's laid out, before its first frame, so the first `strip` is slow; later ones read the
   cache.
 - A shot's view gets what its program returns as props, encoded with its Schema: return moments

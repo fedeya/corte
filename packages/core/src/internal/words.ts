@@ -126,25 +126,34 @@ export const deletreado = (value: number): string => {
     .join(" ")
 }
 
+// How a language says a number, for the languages corte spells: a line without one is English.
+const spellerOf = (language: string | undefined): ((value: number) => string) | undefined => {
+  const code = language?.toLowerCase()
+  return code === undefined || code.startsWith("en") ? spelled : code.startsWith("es") ? deletreado : undefined
+}
+
+/** A number written in digits in a language corte doesn't spell: it may stand for any words. */
+const anyNumber = "#"
+
 /**
  * Text as plain lowercase words: accents, punctuation and "and" dropped, numbers spelled out in
- * Spanish for a `language` that starts with "es", and in English otherwise.
+ * English or Spanish as `language` says, and in another language left as a number that stands for
+ * a word or more. In Spanish, "un" and "una" are "uno", as a number spells it.
  */
-export const plain = (text: string, language?: string): ReadonlyArray<string> =>
-  text
+export const plain = (text: string, language?: string): ReadonlyArray<string> => {
+  const speller = spellerOf(language)
+  const words = text
     .toLowerCase()
     .normalize("NFD")
     .replaceAll(/\p{M}/gu, "")
     .replaceAll(/(?<=\d)[,.](?=\d{3}\b)/g, "")
-    .replaceAll(
-      /\d+/g,
-      (digits) =>
-        ` ${language?.toLowerCase().startsWith("es") === true ? deletreado(Number(digits)) : spelled(Number(digits))} `,
-    )
-    .replaceAll(/[^\p{L}\p{N}'\s]+/gu, " ")
+    .replaceAll(/\d+/g, (digits) => ` ${speller === undefined ? anyNumber : speller(Number(digits))} `)
+    .replaceAll(/[^\p{L}\p{N}'#\s]+/gu, " ")
     .replaceAll("'", "")
     .split(/\s+/)
     .filter((word) => word !== "" && word !== "and")
+  return speller === deletreado ? words.map((word) => (word === "un" || word === "una" ? "uno" : word)) : words
+}
 
 /** Letters apart: how many to change, add or drop to make one word the other. */
 const apart = (a: string, b: string): number => {
@@ -181,9 +190,19 @@ export const understood = (said: string, heard: string, language?: string): numb
   for (let row = 1; row <= expected.length; row++) {
     const current = [row]
     for (let column = 1; column <= got.length; column++) {
-      const cost = same(expected[row - 1] ?? "", got[column - 1] ?? "") ? 0 : 1
+      const word = got[column - 1] ?? ""
+      const meant = expected[row - 1] ?? ""
+      const cost = word === anyNumber || meant === anyNumber || same(meant, word) ? 0 : 1
+      // A number in digits stands for a word or more, on either side: each more it takes is half a
+      // word missed, so a line heard as a number alone isn't understood.
+      const said = word === anyNumber ? 0.5 : 1
+      const heardMore = meant === anyNumber ? 0.5 : 1
       current.push(
-        Math.min((previous[column] ?? 0) + 1, (current[column - 1] ?? 0) + 1, (previous[column - 1] ?? 0) + cost),
+        Math.min(
+          (previous[column] ?? 0) + said,
+          (current[column - 1] ?? 0) + heardMore,
+          (previous[column - 1] ?? 0) + cost,
+        ),
       )
     }
     previous = current

@@ -49,7 +49,7 @@ h.rect.geometry({ x: 0, y: 0, width: 1920, height: 1080 }).style({ fill: `hsl(${
 
 A rect, an ellipse or a path without a `fill` leaves its inside clear, and without a `stroke` its outline: a stamp's frame is a rect with only a stroke. With neither, it draws nothing. A fill is a color or a gradient. A path fills `nonzero` by default; `fillRule: "evenodd"` makes a nested contour a hole whichever way it runs.
 
-Gradients are in the painted node's own coordinates. A radial gradient with `radiusY` is elliptical, which makes a vignette on a wide frame:
+A gradient is in the coordinates the painted node's own `x` and `y` are in, not its box: a rect at y 600 that fades from its top starts `from` at y 600. A radial gradient with `radiusY` is elliptical, which makes a vignette on a wide frame:
 
 ```ts
 fill: { kind: "radial", center: { x: 960, y: 540 }, radius: 1200, radiusY: 675, stops: [

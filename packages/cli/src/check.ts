@@ -75,8 +75,10 @@ export interface Finding {
   /** Where it is in the frame's tree, as `corte inspect --json` prints it. */
   readonly node: string
   readonly text?: string
-  /** For `text_missing_glyphs`, the characters its font lacks. */
+  /** For `text_missing_glyphs`, the characters its font lacks; for `svg_font_missing`, the families. */
   readonly missing?: ReadonlyArray<string>
+  /** For `svg_font_missing`, the image asset whose text asks for them. */
+  readonly asset?: string
   /** The shot it's in, by the name `--scene` takes. */
   readonly shot?: string
   readonly firstFrame: number
@@ -194,7 +196,7 @@ const pictureOf = (
     }): ReadonlyArray<Omit<Finding, "firstFrame" | "lastFrame" | "frames" | "shot">> => {
       if (box === undefined) return []
       const drawing = asset === undefined ? undefined : svg(asset)
-      if (drawing !== undefined && drawing.missingFonts.length > 0) {
+      if (asset !== undefined && drawing !== undefined && drawing.missingFonts.length > 0) {
         const named = drawing.missingFonts.map((family) => `"${family}"`).join(", ")
         return [
           {
@@ -202,6 +204,8 @@ const pictureOf = (
             severity: "warning",
             node,
             box,
+            missing: drawing.missingFonts,
+            asset,
             message: `Image "${asset}" at ${node} sets text in ${named}, which none of assets.fonts is, so it's drawn in "${drawing.drawnIn}" instead: declare a font under that name in assets.fonts, its own file or one with its metrics, or export the SVG's text as paths`,
           },
         ]
@@ -410,15 +414,16 @@ export const check = Effect.fnUntraced(function* <E>(prepared: Composition.Prepa
         broken.set(id, { firstFrame: frame, frames: 1, code, message })
       } else seen.frames++
     }
-    // The picture, as the renderer lays it out: each finding once for a node and its shot, and
-    // missing characters once for the characters, whatever text they're in.
+    // The picture, as the renderer lays it out: each finding once for a node and its shot, missing
+    // characters once for the characters, whatever text they're in, and an SVG's missing fonts once
+    // for the image, wherever it's drawn.
     const laid = Svg.layout(built.value, assets.fonts)
     const shot = shotAt(frame)
     for (const found of pictureOf(laid, before, whole, safe, svgOf)) {
       const id =
         found.missing === undefined
           ? `${found.code}|${found.node}|${shot ?? ""}`
-          : `${found.code}|${found.missing.join("")}|${shot ?? ""}`
+          : `${found.code}|${found.asset ?? ""}|${found.missing.join("\n")}|${shot ?? ""}`
       let seen = picture.get(id)
       // The same text the frame before at another place in the tree, which moves as what's around it
       // comes and goes: the same finding.
