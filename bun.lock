@@ -53,6 +53,7 @@
       "dependencies": {
         "@resvg/resvg-js": "2.6.2",
         "effect": "4.2.0",
+        "image-size": "2.3.0",
       },
       "optionalDependencies": {
         "corte-space-darwin-arm64": "workspace:*",
@@ -76,6 +77,7 @@
         "@effect/platform-bun": "4.2.0",
         "@resvg/resvg-js": "2.6.2",
         "effect": "4.2.0",
+        "image-size": "2.3.0",
       },
       "devDependencies": {
         "@corte/cli": "workspace:*",
@@ -554,6 +556,8 @@
     "iconv-lite": ["iconv-lite@0.7.3", "", { "dependencies": { "safer-buffer": ">= 2.1.2 < 3.0.0" } }, "sha512-IKXpvIzjnC9XTAUbVBcMfGS0EPaIXtW6v+zr+RRp+hqULEpo0owZax6wyRwPOJbWbzjYspQwusTsfVr0ifh4uQ=="],
 
     "ignore": ["ignore@5.3.2", "", {}, "sha512-hsBTNUqQTDwkWtcdYI2i06Y/nUBEsNEDJKjWdigLvegy8kDuJAS8uRlpkkcQpyEXL0Z/pjDy5HBmMjRCJ2gq+g=="],
+
+    "image-size": ["image-size@2.3.0", "", { "bin": { "image-size": "bin/image-size.js" } }, "sha512-OirTT5/ya5cES3zMK1MHMIZMI+ibRSbLLoggn6dKJxdGI257GjXjmTz2+a5DzCSXrItGJuJb9H4pWYVMtUQ5JQ=="],
 
     "import-without-cache": ["import-without-cache@0.4.1", "", {}, "sha512-vXoV9PjKHEednCUu01e98TkImxy67e3BJXbTIOmIq4Hyzw3IAwYRcuPkfeTzJzwyyts4kjuA73x+pWJLc4f86A=="],
 

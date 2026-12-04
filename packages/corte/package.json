@@ -51,7 +51,8 @@
   "dependencies": {
     "@effect/platform-bun": "4.2.0",
     "@resvg/resvg-js": "2.6.2",
-    "effect": "4.2.0"
+    "effect": "4.2.0",
+    "image-size": "2.3.0"
   },
   "devDependencies": {
     "@corte/cli": "workspace:*",

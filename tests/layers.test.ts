@@ -3,7 +3,7 @@ import { expect, it } from "@effect/vitest"
 import { existsSync } from "node:fs"
 import { fileURLToPath } from "node:url"
 import { Effect, FileSystem, Path, Schema } from "effect"
-import { Rasterizer, Resvg, Scene, Skia, Svg, Video, VideoUI } from "corte"
+import { Assets, Rasterizer, Resvg, Scene, Skia, Svg, Video, VideoUI } from "corte"
 import { fonts, resvg } from "./support.ts"
 
 const viewport = { width: 120, height: 80 }
@@ -230,7 +230,7 @@ it.effect("scales images smoothly or as hard-edged pixels", () =>
         ),
       ),
     )
-    const { look } = yield* resvg({ ...fonts, images: { pair } })
+    const { look } = yield* resvg({ ...fonts, images: [Assets.image("pair", pair)] })
     const drawn = (sampling: Scene.Sampling) =>
       look(
         Scene.frame(

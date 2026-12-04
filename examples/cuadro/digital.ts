@@ -1,12 +1,11 @@
-import { Animation, Scene, Space, type Video } from "corte"
+import { Animation, type Scene, Space, type Video } from "corte"
 import { clamp01, lineOr, full, lerp, type Part, Stamp, Vignette } from "./look.ts"
+import { GallopClip } from "./media.ts"
 import { Stage, Tunnel } from "./sources.ts"
 import { beat, height, width } from "./timeline.ts"
 
 // Computers learn to draw: one bit, then four greens, then the demoscene's tunnels, then whole
 // worlds of triangles.
-
-const asset = (id: string) => Scene.AssetId.make(id)
 
 /** The horse of 1878 again, as a sprite: its paper burned to white, its silhouette to black. */
 const Sprite = (h: Video.H, frame: number, box: { x: number; y: number; width: number; height: number }) =>
@@ -16,7 +15,7 @@ const Sprite = (h: Video.H, frame: number, box: { x: number; y: number; width: n
     .saturate(0)
     .children(
       h.video
-        .source(asset("gallop"))
+        .source(GallopClip)
         .time(((Math.floor(frame / 2) % 11) + 0.5) / 12)
         .geometry(box)
         .style({ fit: "cover" }),

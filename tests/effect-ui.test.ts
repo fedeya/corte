@@ -3,7 +3,7 @@ import { Command, Component, Subscription, UiSchema } from "effect/ui"
 import { expect, it } from "@effect/vitest"
 import { Effect, Queue, Schema, Stream } from "effect"
 import { assets } from "../examples/hello-video/settings.ts"
-import { Composition, Replay, Scene, Video, VideoUI } from "corte"
+import { Assets, Composition, Replay, Video, VideoUI } from "corte"
 
 const ReadyChildEvents = UiSchema.TaggedEnum({ Ready: {} })
 const ReadyChild = Video.component({
@@ -128,7 +128,7 @@ it.effect("compiles stacks, masks and video elements, and refuses attributes it 
             .children(
               h.mask(h.ellipse.geometry({ cx: 8, cy: 8, rx: 8, ry: 8 }).style({ fill: "#FFFFFF" })),
               h.video
-                .source(Scene.AssetId.make("clip"))
+                .source(Assets.video("clip", "clip.mp4"))
                 .time(0.5)
                 .geometry({ x: 0, y: 0, width: 16, height: 16 })
                 .style({ fit: "cover" }),

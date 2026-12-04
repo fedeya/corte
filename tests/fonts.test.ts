@@ -65,9 +65,9 @@ it.effect("needs a default among several fonts and checks image ids and formats"
     const unknown = yield* load({ fonts: { Inter: inter }, defaultFont: "Helvetica" })
     expect(unknown.reason).toMatchObject({ _tag: "UnknownDefaultFontError", font: "Helvetica", fonts: ["Inter"] })
     expect(unknown.message).toBe('The defaultFont "Helvetica" is not one of assets.fonts: "Inter"')
-    const badId = yield* load({ fonts: { Inter: inter }, images: { "wave art": inter } })
+    const badId = yield* load({ fonts: { Inter: inter }, images: [Assets.image("wave art", inter)] })
     expect(badId.reason).toMatchObject({ _tag: "InvalidAssetNameError", kind: "image", key: "wave art" })
-    const notAnImage = yield* load({ fonts: { Inter: inter }, images: { wave: inter } })
+    const notAnImage = yield* load({ fonts: { Inter: inter }, images: [Assets.image("wave", inter)] })
     expect(notAnImage.reason).toMatchObject({ _tag: "NotAnImageError", asset: "wave" })
     expect(notAnImage.message).toContain("must be a PNG, JPEG, WebP or GIF")
   }).pipe(Effect.provide(BunServices.layer)),

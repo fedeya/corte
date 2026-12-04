@@ -1,11 +1,11 @@
 import { UiSchema } from "effect/ui"
 import { Effect, Schema } from "effect"
 import { FrameIndex, type Spec } from "corte/Composition"
-import { Composition, Replay, Scene, Video, VideoUI } from "corte"
+import { Assets, Composition, Replay, Scene, Video, VideoUI } from "corte"
 import { assets } from "../hello-video/settings.ts"
 
 export const video = Object.freeze({ width: 1920, height: 1080, fps: 30, durationInFrames: 300 } satisfies Spec)
-const artwork = Scene.AssetId.make("wave")
+const artwork = Assets.image("wave", new URL("./assets/wave.png", import.meta.url))
 
 const Title = Scene.PlainText.check(Schema.isMinLength(1))
 /** What edits change: the title. The frame is the renderer's, so it comes in as a prop. */
@@ -69,7 +69,7 @@ const Input = Schema.Struct({
 })
 
 /** The showcase's files, for a benchmark that reads them itself. */
-export const files = { fonts: assets.fonts, images: { [artwork]: new URL("./assets/wave.png", import.meta.url) } }
+export const files = { fonts: assets.fonts, images: [artwork] }
 
 export const prepare = Effect.fn("Showcase.prepare")(function* ({ title, titleEdits }: typeof Input.Type) {
   const initialProps = Object.freeze({ frame: FrameIndex.make(0), initialModel: Object.freeze({ title }) })

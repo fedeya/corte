@@ -1,5 +1,6 @@
 import * as Component from "effect/ui/Component"
 import * as View from "effect/ui/View"
+import type * as Assets from "../render/assets.ts"
 import type * as Scene from "../scene.ts"
 
 // The builders on `h`. As Effect UI's own, each method returns a copy of the builder, so the methods
@@ -277,9 +278,9 @@ class Span<Msg, R = never> extends View.ContainerBuilder<Msg, R> {
 class Image<Msg, R = never> extends View.ElementBuilder<Msg, R> {
   declare readonly "~With"?: Image<Msg, R | this["~Add"]>
 
-  /** The picture: a PNG, JPEG, WebP or GIF in the composition's assets. */
-  source(asset: Scene.AssetId): this {
-    return merge(this, { asset })
+  /** The picture: an image file made with `Assets.image`, declared in the composition's `assets.images`. */
+  source(file: Assets.ImageFile): this {
+    return merge(this, { asset: file.name })
   }
 
   /** The box it's drawn in. */
@@ -297,9 +298,9 @@ class Image<Msg, R = never> extends View.ElementBuilder<Msg, R> {
 class VideoClip<Msg, R = never> extends View.ElementBuilder<Msg, R> {
   declare readonly "~With"?: VideoClip<Msg, R | this["~Add"]>
 
-  /** The clip, in the composition's assets. */
-  source(asset: Scene.AssetId): this {
-    return merge(this, { asset })
+  /** The clip: a video file made with `Assets.video`, declared in the composition's `assets.videos`. */
+  source(file: Assets.VideoFile): this {
+    return merge(this, { asset: file.name })
   }
 
   /** Seconds into the clip: `frame / fps` plays it from the start. Past its end, the last frame holds. */

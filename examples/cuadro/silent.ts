@@ -1,4 +1,5 @@
-import { Animation, Moment, Scene, Video } from "corte"
+import { Animation, Moment, Video } from "corte"
+import { GallopClip, Hearse, HorseCard, MoonPhoto, Street } from "./media.ts"
 import { Burn } from "./sources.ts"
 import { clamp01, type Ctx, Film, full, length, lerp, type Part, Stamp, type Token, Typed, Vignette } from "./look.ts"
 import { height, width } from "./timeline.ts"
@@ -6,7 +7,6 @@ import { height, width } from "./timeline.ts"
 // The silent eras: Muybridge's horse, the jam that gave Méliès the cut, and his rocket in the
 // Moon's eye. Each draws its era's frame, counted from the era's own start.
 
-const asset = (id: string) => Scene.AssetId.make(id)
 const cream = "#F4EAD5"
 const ink = "#17110C"
 
@@ -147,9 +147,9 @@ const Gallop = (h: Video.H, now: Video.Now, ctx: Ctx) => {
       { sepia: 0.7, grain: 0.18 },
       h.group.opacity(lamp).children(
         h.rect.geometry(full).style({ fill: "#D9D2C3" }),
-        h.group.transform({ matrix }).children(h.image.source(asset("card")).geometry(card), ...flashes),
+        h.group.transform({ matrix }).children(h.image.source(HorseCard).geometry(card), ...flashes),
         h.video
-          .source(asset("gallop"))
+          .source(GallopClip)
           .time((photo(running) + 0.5) / 12)
           .geometry(full)
           .style({ fit: "cover", opacity: video }),
@@ -264,7 +264,7 @@ export const Jam: Part = (h, { frame }, ctx) => {
   const push = { scale: 1.02 + (0.05 * frame) / 300, origin: { x: 960, y: 560 } }
   const before = frame < resumeAt
   const street = h.image
-    .source(asset(before ? "street" : "hearse"))
+    .source(before ? Street : Hearse)
     .geometry(full)
     .style({ fit: "cover" })
   // The film slips in the gate: the picture rolls, and the line between two frames shows.
@@ -483,7 +483,7 @@ export const Moon: Part = (h, { frame }, ctx) => {
                   },
                 }),
               ),
-              h.image.source(asset("moon")).geometry(moonBox),
+              h.image.source(MoonPhoto).geometry(moonBox),
               // Tinted by hand, as prints of the film were, frame by frame.
               h.group
                 .blend("color")
@@ -498,7 +498,7 @@ export const Moon: Part = (h, { frame }, ctx) => {
                     .children(h.group.translateBy({ x: -24, y: 0 }).children(Rocket(h))),
                   // The eye closes over the nose: the moon drawn again, only round the eye.
                   h.group.clip({ d: `M ${eye.x - 34} ${eye.y} a 34 26 0 1 0 68 0 a 34 26 0 1 0 -68 0 Z` }).children(
-                    h.image.source(asset("moon")).geometry(moonBox),
+                    h.image.source(MoonPhoto).geometry(moonBox),
                     h.group
                       .blend("color")
                       .opacity(0.55)

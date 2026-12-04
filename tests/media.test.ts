@@ -41,7 +41,7 @@ it.effect("draws a video clip's frame at any time, holding its last one past the
     const fs = yield* FileSystem.FileSystem
     const directory = yield* fs.makeTempDirectoryScoped()
     const file = yield* clip(directory)
-    const { look, loaded } = yield* resvg({ fonts: { Inter: inter }, videos: { clip: file } })
+    const { look, loaded } = yield* resvg({ fonts: { Inter: inter }, videos: [Assets.video("clip", file)] })
     const shown = loaded.videos.get(Scene.AssetId.make("clip"))
     expect(shown?.frames).toBe(60)
     const at = (time: number) =>
@@ -81,7 +81,7 @@ it.effect("reads JPEG images as well as PNG", () =>
     const directory = yield* fs.makeTempDirectoryScoped()
     const jpeg = path.join(directory, "green.jpg")
     yield* ffmpeg(["-f", "lavfi", "-i", "color=c=lime:s=16x16:d=0.04", "-frames:v", "1", jpeg])
-    const { look, loaded } = yield* resvg({ fonts: { Inter: inter }, images: { green: jpeg } })
+    const { look, loaded } = yield* resvg({ fonts: { Inter: inter }, images: [Assets.image("green", jpeg)] })
     expect(loaded.images.get(Scene.AssetId.make("green"))?.type).toBe("image/jpeg")
     const { svg, at } = yield* look(
       Scene.frame(

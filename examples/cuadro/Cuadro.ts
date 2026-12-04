@@ -3,6 +3,7 @@ import { Effect, Option, Schema } from "effect"
 import { Demo, PixelEra, Triangles } from "./digital.ts"
 import { Corte, Now } from "./finale.ts"
 import type { Ctx, Part } from "./look.ts"
+import { images, videos } from "./media.ts"
 import { Horse, Jam, Moon } from "./silent.ts"
 import { Color, Talkie, Tv } from "./talkies.ts"
 import { score } from "./score.ts"
@@ -14,7 +15,6 @@ import { bar, bpm, type Era, eraAt, eras, fps, height, startOf, width } from "./
 // Spanish a "cuadro" is a frame of film, and a painting.
 
 const font = (file: string) => new URL(`./assets/fonts/${file}`, import.meta.url)
-const file = (name: string) => new URL(`./assets/${name}`, import.meta.url)
 
 const assets = {
   fonts: {
@@ -30,14 +30,8 @@ const assets = {
     Term: font("VT323-Regular.ttf"),
   },
   defaultFont: "Body",
-  images: {
-    card: file("horse-in-motion.jpg"),
-    street: file("paris-omnibus.jpg"),
-    hearse: file("paris-hearse.jpg"),
-    moon: file("moon.jpg"),
-    valley: file("valley.jpg"),
-  },
-  videos: { gallop: file("gallop.mp4") },
+  images,
+  videos,
   sources: [Stage, Snow, Tunnel, Burn],
 }
 

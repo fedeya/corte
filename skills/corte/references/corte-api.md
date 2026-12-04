@@ -207,8 +207,8 @@ export default Film.composition({
 | `h.path.geometry({ d })` | SVG path data |
 | `.style({ fill?, fillOpacity?, stroke?, opacity? })` | How a rect, an ellipse or a path is painted; a path also takes `fillRule` |
 | `h.label.geometry({ x, y }).style({...}).children("text", h.span.style({...}).children("styled"))` | Text in lines, or along a curve with `geometry({ x, y, path })` |
-| `h.image.source(asset).geometry({ x, y, width, height }).style({ fit, sampling, opacity })` | An image declared in `assets.images` |
-| `h.video.source(asset).time(seconds).geometry(box).style({ fit })` | A frame of a clip in `assets.videos`, `time` in seconds into it |
+| `h.image.source(Logo).geometry({ x, y, width, height }).style({ fit, sampling, opacity })` | An image made with `Assets.image` and declared in `assets.images` |
+| `h.video.source(Clip).time(seconds).geometry(box).style({ fit })` | A frame of a clip made with `Assets.video` and declared in `assets.videos`, `time` in seconds into it |
 | `h.pixels.source(Source.with(params)).geometry(box).style({ resolution, sampling })` | A pixel source, 3D included |
 | `h.texture.name("screen").geometry({ width, height }).children(...)` | Inside `h.pixels`: a scene drawn as a texture the source can use |
 
@@ -239,7 +239,9 @@ Blend modes: `multiply`, `screen`, `overlay`, `darken`, `lighten`, `color-dodge`
 - Strokes: `{ color, width, cap, join, miterLimit, dash: [on, off], dashOffset, opacity }`. A line draws on
   with `dash: [length, length]` and `dashOffset: length * (1 - progress)`.
 - Path data starts with a move (`M` or `m`) and allows only complete SVG path commands.
-- `Scene.AssetId.make("name")` makes the `.source(...)` of an image or video (a branded string).
+- An image or a clip is a value, made once: `const Logo = Assets.image("logo", new URL("./logo.png", import.meta.url))`.
+  Declare it, `assets: { images: [Logo] }`, and draw it, `h.image.source(Logo)`. A film's
+  timeline reads its size, and a clip's length, with `yield* Assets.info(Logo)`.
 - Text without a style is 16 pixels and black, as in CSS: give a label its `fontSize` and `fill`.
 - `fit` is `contain` (default), `cover` or `fill`. `sampling: "pixelated"` for pixel art.
 - Text `y` is the **baseline** of the first line, not its top.
