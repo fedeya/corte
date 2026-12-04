@@ -50,8 +50,9 @@ export interface Box {
  * - `text_overflow` (error): text with a `maxWidth` or `maxHeight` that doesn't fit them at its
  *   smallest size.
  * - `stack_overflow` (error): what a stack with a size holds runs past its box.
- * - `text_off_frame` (warning): text that holds still partly past the frame's edge. Text that moves
- *   across it, as an entrance does, and text wholly off the frame aren't reported.
+ * - `text_off_frame` (warning): text whose lines hold still partly past the frame's edge; the
+ *   padding of a box around them doesn't count. Text that moves across it, as an entrance does,
+ *   and text wholly off the frame aren't reported.
  * - `text_off_safe_area` (warning, with `--safe-area`): the same, past the safe area's edge.
  */
 export interface Finding {
@@ -142,31 +143,33 @@ const pictureOf = (
           message: `Text ${quoted} at ${node} doesn't fit its maxWidth and maxHeight even at ${text.fontSize.toFixed(1)} px: shorten it, give it more room, or a smaller minFontSize`,
         })
       }
-      // Only text that holds still: one moving across the edge is on its way in or out.
+      // The edges are about its lines, not the padding of a box around them. Only text that holds
+      // still: one moving across the edge is on its way in or out.
+      const { lines } = text
       const still = before.get(`${node}|${text.text}`)
-      if (still === undefined || !same(still, box)) return found
-      const onFrame = past(box, frame)
+      if (lines === undefined || still === undefined || !same(still, lines)) return found
+      const onFrame = past(lines, frame)
       const onScreen =
-        box.right > frame.left && box.left < frame.right && box.bottom > frame.top && box.top < frame.bottom
+        lines.right > frame.left && lines.left < frame.right && lines.bottom > frame.top && lines.top < frame.bottom
       if (onFrame !== "" && onScreen) {
         found.push({
           code: "text_off_frame",
           severity: "warning",
           node,
           text: text.text,
-          box,
+          box: lines,
           within: frame,
           message: `Text ${quoted} at ${node} runs past the frame's ${onFrame}: move it in, or wrap it with maxWidth`,
         })
       } else if (safe !== undefined && onScreen) {
-        const offSafe = past(box, safe)
+        const offSafe = past(lines, safe)
         if (offSafe !== "") {
           found.push({
             code: "text_off_safe_area",
             severity: "warning",
             node,
             text: text.text,
-            box,
+            box: lines,
             within: safe,
             message: `Text ${quoted} at ${node} runs past the safe area's ${offSafe}: move it in, or wrap it with maxWidth`,
           })
@@ -291,9 +294,7 @@ export const check = Effect.fnUntraced(function* <E>(prepared: Composition.Prepa
       }
     }
     before = new Map(
-      laid.flatMap(({ node, text, box }) =>
-        text === undefined || box === undefined ? [] : [[`${node}|${text.text}`, box]],
-      ),
+      laid.flatMap(({ node, text }) => (text?.lines === undefined ? [] : [[`${node}|${text.text}`, text.lines]])),
     )
     // Each name once a frame.
     const named = new Map(

@@ -397,7 +397,13 @@ it.effect("says where each node lands, the size its text is drawn at, and what d
     // The box, in the frame's pixels; what it holds runs past it.
     expect(stack?.stack).toEqual({ box: { left: 20, top: 10, right: 220, bottom: 70 }, overflows: true })
     // Wrapped at the box's width less its padding, it can't shrink below 30 px: it doesn't fit.
-    expect(title?.text).toEqual({ text: "much too long to fit", fontSize: 30, fits: false })
+    expect(title?.text).toEqual({
+      text: "much too long to fit",
+      fontSize: 30,
+      fits: false,
+      // Its lines, past the bottom of the stack's box (it has no box of its own to pad them).
+      lines: { left: 30, top: 20, right: 174, bottom: 131.6 },
+    })
     expect(title?.box?.left).toBe(30)
     // Under the title, where the stack puts it.
     expect(rect?.box?.left).toBe(30)

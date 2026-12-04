@@ -1695,7 +1695,16 @@ export interface Laid {
   readonly kind: Scene.Node["kind"]
   /** What it covers, in the frame's pixels, inside the clips around it; nothing for what draws nothing. */
   readonly box: Bounds | undefined
-  readonly text?: { readonly text: string; readonly fontSize: number; readonly fits: boolean }
+  /**
+   * For text: what it says, the size it's drawn at once fitted, whether it fits its `maxWidth` and
+   * `maxHeight`, and the box its lines cover without its own box's padding, cut by the same clips.
+   */
+  readonly text?: {
+    readonly text: string
+    readonly fontSize: number
+    readonly fits: boolean
+    readonly lines: Bounds | undefined
+  }
   readonly stack?: { readonly box: Bounds; readonly overflows: boolean }
 }
 
@@ -1717,7 +1726,13 @@ export const layout = (scene: Scene.Frame, fonts: Metrics.Fonts): ReadonlyArray<
     const box = drawn === undefined || seen === undefined ? drawn : meet(drawn, seen)
     if (node.kind === "text" && !Scene.isTextPath(node)) {
       const fitted = fitText(node, fonts)
-      const text = { text: node.text, fontSize: fitted.paint.fontSize, fits: textFits(fitted, fonts) }
+      const { bounds } = layoutText(fitted, fonts)
+      const own = through(
+        { left: bounds.left, top: bounds.top, right: bounds.left + bounds.width, bottom: bounds.bottom },
+        outside,
+      )
+      const lines = seen === undefined ? own : meet(own, seen)
+      const text = { text: node.text, fontSize: fitted.paint.fontSize, fits: textFits(fitted, fonts), lines }
       found.push({ node: path, kind: node.kind, box, text })
       return
     }

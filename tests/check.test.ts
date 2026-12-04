@@ -152,6 +152,11 @@ describe("corte check", () => {
                   .geometry({ x: fixed ? 200 : 280, y: 100 })
                   .style({ fontSize: 14, fill: "#FFFFFF" })
                   .children("Cut off"),
+                // One whose words are inside the safe area, with only its box's padding past it.
+                h.label
+                  .geometry({ x: 20, y: 140 })
+                  .style({ fontSize: 12, fill: "#FFFFFF", box: { fill: "#AA00AA", padding: { x: 8, y: 4 } } })
+                  .children("Tagged"),
               )
             },
           })
