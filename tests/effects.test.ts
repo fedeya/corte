@@ -1,10 +1,9 @@
-import { BunServices } from "@effect/platform-bun"
 import { expect, it } from "@effect/vitest"
 import { existsSync } from "node:fs"
 import { fileURLToPath } from "node:url"
 import { Effect } from "effect"
 import { Rasterizer, Scene, Skia } from "corte"
-import { resvg } from "./support.ts"
+import { resvg, services } from "./support.ts"
 
 const viewport = { width: 200, height: 120 }
 const frame = (...nodes: ReadonlyArray<Scene.Node>) =>
@@ -60,7 +59,7 @@ it.effect("blurs, casts shadows, blends, masks, clips to paths and dashes stroke
     // The dash, offset by half its length, draws the line's first half only.
     expect(at(150, 85)).toEqual([255, 255, 255])
     expect(at(185, 85)).toEqual([0, 0, 0])
-  }).pipe(Effect.provide(BunServices.layer)),
+  }).pipe(Effect.provide(services)),
 )
 
 // The addon is built only on macOS ARM64 (bun run build:skia); elsewhere this comparison is skipped.
@@ -112,7 +111,7 @@ it.effect("adjusts saturation, brightness, contrast and hue", () =>
     expect(Math.max(r, b)).toBeLessThan(20)
     // Adjustments that change nothing add no filter.
     near(at(75, 75), [255, 0, 0])
-  }).pipe(Effect.provide(BunServices.layer)),
+  }).pipe(Effect.provide(services)),
 )
 
 // Effects inside transforms: a shadow turned a quarter with its group, and a blur four times as big.
@@ -151,7 +150,7 @@ it.effect("turns and scales shadows and blurs with the transforms around them", 
     expect(at(40, 60)[0]).toBeGreaterThan(200)
     expect(at(26, 60)[0]).toBeGreaterThan(20)
     expect(at(20, 60)[0]).toBeLessThan(at(26, 60)[0] ?? 0)
-  }).pipe(Effect.provide(BunServices.layer)),
+  }).pipe(Effect.provide(services)),
 )
 
 // A turned, faded group that clips, masks and blurs: the clip and the mask cut before the blur
@@ -178,7 +177,7 @@ it.effect("clips and masks a turned group before it blurs it", () =>
     // Past the disc's edge by more than the blur spreads, nothing.
     expect(at(150, 90)).toEqual([0, 0, 0])
     expect(at(185, 60)).toEqual([0, 0, 0])
-  }).pipe(Effect.provide(BunServices.layer)),
+  }).pipe(Effect.provide(services)),
 )
 
 it.effect("fades a label's box and badges along with its text", () =>
@@ -203,7 +202,7 @@ it.effect("fades a label's box and badges along with its text", () =>
     const shown = yield* look(label(1))
     expect(shown.at(12, 70)).toEqual([255, 0, 0])
     expect(shown.at(140, 50)).toEqual([0, 255, 0])
-  }).pipe(Effect.provide(BunServices.layer)),
+  }).pipe(Effect.provide(services)),
 )
 
 const skiaBuild =
@@ -228,5 +227,5 @@ it.effect.skipIf(!skiaBuild)("draws every effect on Skia as resvg does", () =>
       // Antialiasing and blur kernels differ a little; the pictures don't.
       expect(differing / (expected.length / 4)).toBeLessThan(0.01)
     }
-  }).pipe(Effect.provide(BunServices.layer)),
+  }).pipe(Effect.provide(services)),
 )

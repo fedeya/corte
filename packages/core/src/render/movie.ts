@@ -282,7 +282,7 @@ export const write = Effect.fn("Movie.write")(function* <E>({
             }
       const frameBytes = width * height * 4
       const supplied = yield* Ref.make(0)
-      const frameFailure = yield* Ref.make(Option.none<E | EncoderError>())
+      const frameFailure = yield* Ref.make(Option.none<Cause.Cause<E | EncoderError>>())
       const stdin = frames.pipe(
         Stream.mapEffect(
           Effect.fnUntraced(function* (bytes) {
@@ -299,8 +299,9 @@ export const write = Effect.fn("Movie.write")(function* <E>({
             return bytes
           }),
         ),
-        // The process API takes only PlatformError on stdin; keep the original to report it unchanged.
-        Stream.tapError((cause) => Ref.set(frameFailure, Option.some(cause))),
+        // The process API takes only PlatformError on stdin; keep the original to report it unchanged,
+        // whole: a failure of a stream run into a Sink reaches here as a defect that Stream.run restores.
+        Stream.tapCause((cause) => Ref.set(frameFailure, Option.some(cause))),
         Stream.mapError((cause) =>
           PlatformError.systemError({
             _tag: "Unknown",
@@ -370,7 +371,7 @@ export const write = Effect.fn("Movie.write")(function* <E>({
         { concurrency: 2 },
       )
       const stopped = yield* Ref.get(frameFailure)
-      if (Option.isSome(stopped)) return yield* Effect.fail(stopped.value)
+      if (Option.isSome(stopped)) return yield* Effect.failCause(stopped.value)
       const log = stderr.trim().split("\n").slice(-8).join("\n")
       if (Exit.isFailure(status)) {
         return yield* encoderError(new FfmpegFailedError({ log, cause: Cause.squash(status.cause) }))
@@ -758,7 +759,11 @@ export const frames = <E>(
         const [rasterTime, rgba] = yield* Effect.timed(
           canvas
             .rgba(scene, background)
-            .pipe(Effect.catchTag("OutOfReachError", (error) => Effect.fail(error.inFrame(frame)))),
+            .pipe(
+              Effect.catchTag(["OutOfReachError", "TextWithoutFontError"], (error) =>
+                Effect.fail(error.inFrame(frame)),
+              ),
+            ),
         )
         const drawn: Frame = {
           frame,

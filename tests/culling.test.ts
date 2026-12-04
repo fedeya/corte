@@ -1,9 +1,8 @@
-import { BunServices } from "@effect/platform-bun"
 import { describe, expect, it } from "@effect/vitest"
 import { Resvg } from "@resvg/resvg-js"
 import { Effect } from "effect"
-import { Scene } from "corte"
-import { resvg } from "./support.ts"
+import { Assets, Scene } from "corte"
+import { resvg, services } from "./support.ts"
 
 // The SVG writer leaves out what can't show, so the box it gives a path must hold all its ink: an
 // arc's radii scaled up as SVG scales them, and the control points `S` and `T` reflect.
@@ -77,7 +76,7 @@ describe("Culling", () => {
         children: [Scene.rect({ x: 0, y: 0, width: 120, height: 80, fill: white })],
       })
       expect(clipped).toBeGreaterThan(5000)
-    }).pipe(Effect.provide(BunServices.layer)),
+    }).pipe(Effect.provide(services)),
   )
 
   it.effect("draws a label beside the frame whose box's or badge's stroke reaches into it", () =>
@@ -97,7 +96,7 @@ describe("Culling", () => {
         runs: [{ text: "a", box: { fill: "none", padding: 10, stroke: thick } }],
       }
       expect(yield* drawn(badge)).toBeGreaterThan(0)
-    }).pipe(Effect.provide(BunServices.layer)),
+    }).pipe(Effect.provide(services)),
   )
 
   it.effect("draws text whose tallest line is neither its first nor its last", () =>
@@ -110,7 +109,7 @@ describe("Culling", () => {
         runs: [{ text: "a\n" }, { text: "A", fontSize: 300 }, { text: "\na" }],
       }
       expect(yield* drawn(tall)).toBeGreaterThan(0)
-    }).pipe(Effect.provide(BunServices.layer)),
+    }).pipe(Effect.provide(services)),
   )
 
   it.effect("draws text whose letter spacing runs it back to the left of where it starts", () =>
@@ -119,18 +118,18 @@ describe("Culling", () => {
       // Its measured width is negative, but its first glyph starts inside the frame.
       const back = Scene.text({ x: 2, y: 40, fontSize: 20, fill: white, letterSpacing: -50 }, "AA")
       expect(lit((yield* look(frame(back))).pixels)).toBeGreaterThan(0)
-    }).pipe(Effect.provide(BunServices.layer)),
+    }).pipe(Effect.provide(services)),
   )
 
   it.effect("draws text whose characters its font's table doesn't measure, however wide they are", () =>
     Effect.gen(function* () {
       const michroma = new URL("../examples/cuadro/assets/fonts/Michroma-Regular.ttf", import.meta.url)
-      const { look } = yield* resvg({ fonts: { Michroma: michroma } })
+      const { look } = yield* resvg({ fonts: [Assets.font("Michroma", michroma)] })
       // Œ is 1.72 em wide in Michroma, measured at its table's average, 0.77: the last of four set
       // 80 px before the frame reaches into it.
       const wide = Scene.text({ x: -80, y: 40, fontSize: 20, fill: white }, "ŒŒŒŒ")
       expect(lit((yield* look(frame(wide))).pixels)).toBeGreaterThan(0)
-    }).pipe(Effect.provide(BunServices.layer)),
+    }).pipe(Effect.provide(services)),
   )
 
   it.effect("draws a path of more points than a call takes arguments", () =>
@@ -138,7 +137,7 @@ describe("Culling", () => {
       const { look } = yield* resvg()
       const long = Scene.path({ d: `M 0 0 ${"L 100 70 ".repeat(200_000)}Z`, stroke: { color: white, width: 4 } })
       expect(lit((yield* look(frame(long))).pixels)).toBeGreaterThan(0)
-    }).pipe(Effect.provide(BunServices.layer)),
+    }).pipe(Effect.provide(services)),
   )
 
   it.effect("writes what's under a group scaled small, once a group inside it scales it back", () =>
@@ -161,7 +160,7 @@ describe("Culling", () => {
       ])
       const { svg } = yield* look(frame(tiny))
       expect(svg).toContain('<rect x="0" y="0" width="100" height="100" rx="0" fill="#FFFFFF"/>')
-    }).pipe(Effect.provide(BunServices.layer)),
+    }).pipe(Effect.provide(services)),
   )
 
   it.effect(
@@ -191,7 +190,7 @@ describe("Culling", () => {
           }
         }
         expect(missed).toEqual([])
-      }).pipe(Effect.provide(BunServices.layer)),
+      }).pipe(Effect.provide(services)),
     30_000,
   )
 })

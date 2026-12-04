@@ -1,8 +1,8 @@
-import { BunServices } from "@effect/platform-bun"
 import { describe, expect, it } from "@effect/vitest"
 import { Effect, Schema, type Scope } from "effect"
 import { assets } from "../examples/hello-video/settings.ts"
 import { Composition, Film, Moment, type Scene, Video } from "corte"
+import { services } from "./support.ts"
 
 // A view drawn over the shots for as long as the Scope it started in: a logo all film long, a name
 // for one shot, stacked in the order they started, outside the shots' transitions.
@@ -61,7 +61,7 @@ describe("Film.overlay", () => {
       const overlays = prepared.layout?.timing.overlays ?? []
       expect(overlays.map(({ key, start, end }) => [key, seconds(start), seconds(end)])).toEqual([["LOGO", 0, 2]])
       expect(prepared.warnings).toEqual([])
-    }).pipe(Effect.provide(BunServices.layer)),
+    }).pipe(Effect.provide(services)),
   )
 
   it.effect("lasts for its shot's Scope, or until it's stopped, stacked in the order they started", () =>
@@ -94,7 +94,7 @@ describe("Film.overlay", () => {
         ["Name", 0, 1, { name: "Ada" }],
         ["LOGO", 0.5, 0.8, {}],
       ])
-    }).pipe(Effect.provide(BunServices.layer)),
+    }).pipe(Effect.provide(services)),
   )
 
   it.effect("counts its Video.Time from its own start, and is drawn in a still of its shot", () =>
@@ -118,7 +118,7 @@ describe("Film.overlay", () => {
       const still = yield* Film.still(prepared, B, { at: "0.5 seconds" })
       expect(texts(still.root)).toEqual(["B", "frame 2"])
       expect(prepared.layout?.timing.overlays.map(({ key, shot }) => [key, shot])).toEqual([["Clock", "B"]])
-    }).pipe(Effect.provide(BunServices.layer)),
+    }).pipe(Effect.provide(services)),
   )
 
   it.effect("fades with the shot it's part of, and stays whole over the film", () =>
@@ -143,7 +143,7 @@ describe("Film.overlay", () => {
       }
       expect(texts(yield* at(prepared, 5))).toEqual(["A", "Ada", "LOGO"])
       expect(texts(yield* at(prepared, 15))).toEqual(["B", "Grace", "LOGO"])
-    }).pipe(Effect.provide(BunServices.layer)),
+    }).pipe(Effect.provide(services)),
   )
 
   it.effect("keeps one no frame shows off its shot's transitions", () =>
@@ -169,7 +169,7 @@ describe("Film.overlay", () => {
       for (const frame of [7, 9, 10, 12, 15]) {
         expect(texts(yield* at(prepared, frame)).filter((text) => text === "None" || text === "Brief")).toEqual([])
       }
-    }).pipe(Effect.provide(BunServices.layer)),
+    }).pipe(Effect.provide(services)),
   )
 
   it.effect("takes one name per shot, and puts a logo back on after a full-screen shot", () =>
@@ -198,7 +198,7 @@ describe("Film.overlay", () => {
       expect(texts(yield* at(prepared, 15))).toEqual(["A", "Grace", "LOGO"])
       expect(texts(yield* at(prepared, 25))).toEqual(["B"])
       expect(texts(yield* at(prepared, 35))).toEqual(["A", "LOGO"])
-    }).pipe(Effect.provide(BunServices.layer)),
+    }).pipe(Effect.provide(services)),
   )
 
   it.effect("ends with the film, and warns of one no frame shows", () =>
@@ -248,7 +248,7 @@ describe("Film.overlay", () => {
       )
       expect(between.video.durationInFrames).toBe(11)
       expect(texts(yield* at(between, 10))).toEqual(["A", "LOGO"])
-    }).pipe(Effect.provide(BunServices.layer)),
+    }).pipe(Effect.provide(services)),
   )
 
   it.effect("takes no props for a view whose props are all optional", () =>
@@ -262,7 +262,7 @@ describe("Film.overlay", () => {
       expect(texts(yield* at(prepared, 0))).toEqual(["A", "tag"])
       const options: Film.OverlayOptions<{ readonly name: string }> = { key: "named", props: { name: "Ada" } }
       expect(options.props.name).toBe("Ada")
-    }).pipe(Effect.provide(BunServices.layer)),
+    }).pipe(Effect.provide(services)),
   )
 
   it.effect("refuses props that don't encode, where they're given", () =>

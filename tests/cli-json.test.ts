@@ -1,5 +1,4 @@
 import { fileURLToPath } from "node:url"
-import { BunServices } from "@effect/platform-bun"
 import { describe, expect, it } from "@effect/vitest"
 import { Effect, FileSystem, Path, Schema, Stream } from "effect"
 import { CliError } from "effect/cli"
@@ -9,6 +8,7 @@ import * as Generate from "../packages/cli/src/generate.ts"
 import * as Make from "../packages/cli/src/make.ts"
 import { problemOf } from "../packages/cli/src/report.ts"
 import * as Sheet from "../packages/cli/src/sheet.ts"
+import { services } from "./support.ts"
 
 const cli = fileURLToPath(new URL("../packages/cli/src/cli.ts", import.meta.url))
 const png = fileURLToPath(new URL("../packages/core/src/internal/png.ts", import.meta.url))
@@ -42,11 +42,19 @@ describe("answers", () => {
 
   it("names an error's reason, and sends a broken install found anywhere under it to corte doctor", () => {
     expect(
-      problemOf(new Assets.AssetError({ reason: new Assets.NoDefaultFontError({ fonts: ["Inter", "Mono"] }) })),
+      problemOf(
+        new Assets.AssetError({
+          reason: new Assets.SameFaceError({
+            first: "Inter",
+            second: "Body",
+            face: { family: "Inter", weight: 600, style: "normal" },
+          }),
+        }),
+      ),
     ).toEqual({
       code: "asset_error",
-      reason: "no_default_font_error",
-      message: 'Name the defaultFont among "Inter", "Mono"',
+      reason: "same_face_error",
+      message: '"Inter" and "Body" are the same face (Inter 600 normal); declare it once',
     })
     const noGpu = new Pixels.GpuError({
       reason: new Pixels.GpuNotInstalledError({ platform: "linux-x64", cause: new Error("not found") }),
@@ -59,7 +67,9 @@ describe("answers", () => {
         new Assets.AssetError({ reason: new Assets.FfmpegUnavailableError({ tool: "ffprobe", cause: "ENOENT" }) }),
       ),
     ).toMatchObject({ code: "asset_error", reason: "ffmpeg_unavailable_error", next: "corte doctor" })
-    expect(problemOf(new Assets.AssetError({ reason: new Assets.NoFontsError({}) }))).not.toHaveProperty("next")
+    expect(
+      problemOf(new Assets.AssetError({ reason: new Assets.NoFontsError({ asset: "Logo", path: "logo.svg" }) })),
+    ).not.toHaveProperty("next")
   })
 })
 
@@ -127,7 +137,7 @@ describe("plans", () => {
         references: [`${film}/assets/ref.png`],
         background: "transparent",
       })
-    }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
+    }).pipe(Effect.scoped, Effect.provide(services)),
   )
 })
 
@@ -329,7 +339,7 @@ describe("the CLI answers in JSON", () => {
         expect(credits).toMatch(
           /\| `green\.png` \| Generated with the test painter on [-\d]+, take 2\..* \| Cut to 100×100 from 32×32, enlarged 3\.13× \|/,
         )
-      }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
+      }).pipe(Effect.scoped, Effect.provide(services)),
     180_000,
   )
 
@@ -378,7 +388,7 @@ describe("the CLI answers in JSON", () => {
         const credits = yield* fs.readFileString(path.join(film, "assets/CREDITS.md"))
         expect(credits).toContain("| `green.png` |")
         expect(credits).toContain("| `yellow.png` |")
-      }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
+      }).pipe(Effect.scoped, Effect.provide(services)),
     180_000,
   )
 
@@ -447,7 +457,7 @@ describe("the CLI answers in JSON", () => {
         ])
         expect(takes.answer).toMatchObject({ ok: false, code: "generate_error", next: "start lower: --take 98" })
         expect(yield* fs.exists(path.join(film, "out"))).toBe(false)
-      }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
+      }).pipe(Effect.scoped, Effect.provide(services)),
     120_000,
   )
 
@@ -472,7 +482,7 @@ describe("the CLI answers in JSON", () => {
         const plan = yield* corte(outside, ["generate", "images", "film/assets/pictures.json", "--json"])
         expect(plan).toMatchObject({ code: 0, answer: { ok: true, generated: 1 } })
         expect(yield* fs.exists(path.join(film, "assets/kite.png"))).toBe(true)
-      }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
+      }).pipe(Effect.scoped, Effect.provide(services)),
     120_000,
   )
 
@@ -506,7 +516,7 @@ describe("the CLI answers in JSON", () => {
           width: 100,
           height: 100,
         })
-      }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
+      }).pipe(Effect.scoped, Effect.provide(services)),
     120_000,
   )
 
@@ -537,7 +547,7 @@ describe("the CLI answers in JSON", () => {
         })
         const pick = yield* corte(outside, [...ask, "--take", "2", "--json"])
         expect(pick.answer).toMatchObject({ ok: true, output: "film/assets/lantern.png", generated: false, take: 2 })
-      }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
+      }).pipe(Effect.scoped, Effect.provide(services)),
     120_000,
   )
 
@@ -557,7 +567,7 @@ describe("the CLI answers in JSON", () => {
           },
         })
         expect(failed.code).not.toBe(0)
-      }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
+      }).pipe(Effect.scoped, Effect.provide(services)),
     60_000,
   )
 
@@ -609,7 +619,7 @@ describe("the CLI answers in JSON", () => {
           ],
           warnings: [{ frame: 13, message: expect.stringContaining("isn't heard") }],
         })
-      }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
+      }).pipe(Effect.scoped, Effect.provide(services)),
     60_000,
   )
 
@@ -645,7 +655,7 @@ describe("the CLI answers in JSON", () => {
           ok: false,
           next: "export OPENAI_API_KEY=…",
         })
-      }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
+      }).pipe(Effect.scoped, Effect.provide(services)),
     120_000,
   )
 })

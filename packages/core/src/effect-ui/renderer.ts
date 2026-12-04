@@ -821,7 +821,7 @@ type CompositionOptions<Sources extends Pixels.Any> = {
  * export default Composition.entry(
  *   VideoUI.composition({
  *     video: { width: 1920, height: 1080, fps: 30, durationInFrames: 150 },
- *     assets: { fonts: { Inter: new URL("./Inter-SemiBold.otf", import.meta.url) } },
+ *     assets: {},
  *     component: Title,
  *   }),
  * )

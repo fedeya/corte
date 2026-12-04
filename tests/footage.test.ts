@@ -1,4 +1,3 @@
-import { BunServices } from "@effect/platform-bun"
 import { describe, expect, it } from "@effect/vitest"
 import { Duration, Effect, FileSystem, Option, Path, Schema, type Scope, Stream } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
@@ -7,6 +6,7 @@ import { Assets, Composition, Film, Footage, Moment, Movie, Resvg, Sound, Video 
 import { soundtrack } from "../packages/core/src/internal/film-sound.ts"
 import { read } from "../packages/core/src/internal/wav.ts"
 import { clipsOf } from "./fixtures/mix.ts"
+import { services } from "./support.ts"
 
 // Footage: an excerpt of a video, its picture and its sound placed in film time from one mapping.
 // Each check renders the film and finds, in its frames, when the video's flash is seen, and, in its
@@ -177,7 +177,7 @@ describe("Footage", () => {
           // A flash on a whole frame of the video is seen on the very frame its click is heard in.
           expect(yield* seenAndHeard(prepared, directory)).toEqual({ seen: options.heard, heard: options.heard })
         }
-      }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
+      }).pipe(Effect.scoped, Effect.provide(services)),
     60_000,
   )
 
@@ -206,7 +206,7 @@ describe("Footage", () => {
           expect(lag).toBeGreaterThanOrEqual(0)
           expect(lag).toBeLessThanOrEqual(1)
         }
-      }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
+      }).pipe(Effect.scoped, Effect.provide(services)),
     60_000,
   )
 
@@ -248,7 +248,7 @@ describe("Footage", () => {
         const prepared = yield* prepare([Offset], () => shotOf(Footage.play(Offset, { to: "4 seconds" }), "offset"))
         // Each flash at 1.2 s and 3.2 s of the file, seen and heard on the same frame.
         expect(yield* seenAndHeard(prepared, directory)).toEqual({ seen: [36, 96], heard: [36, 96] })
-      }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
+      }).pipe(Effect.scoped, Effect.provide(services)),
     60_000,
   )
 
@@ -270,7 +270,7 @@ describe("Footage", () => {
       expect(clipsOf(prepared)).toEqual([])
       const { seen, heard } = yield* seenAndHeard(prepared, directory)
       expect([seen, heard]).toEqual([[15], []])
-    }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
+    }).pipe(Effect.scoped, Effect.provide(services)),
   )
 
   it.effect("places its sound as its picture, cut where it's stopped or its shot ends, and mutes at gain 0", () =>
@@ -343,7 +343,7 @@ describe("Footage", () => {
         ),
       )
       expect(clash.message).toContain(`A sound and a video are both named "Demo"`)
-    }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
+    }).pipe(Effect.scoped, Effect.provide(services)),
   )
 
   it.effect("keeps its sound on its picture at a rate that isn't a whole number of samples a second", () =>
@@ -379,7 +379,7 @@ describe("Footage", () => {
       // within two of the clip's samples, not 0.19 s early from a rate rounded to 801 samples a second.
       const heard = (clip?.startFrame ?? 0) / fps + loud / wav.sampleRate
       expect(Math.abs(heard - 30 / rate)).toBeLessThan(2 / wav.sampleRate)
-    }).pipe(Effect.provide(BunServices.layer)),
+    }).pipe(Effect.provide(services)),
   )
 
   it.effect("refuses a range, a rate or a video a film can't keep, saying what to change", () =>
@@ -425,6 +425,6 @@ describe("Footage", () => {
         }),
       )
       expect(caught.layout?.timing.problems.map(({ _tag }) => _tag)).toEqual(["Refused"])
-    }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
+    }).pipe(Effect.scoped, Effect.provide(services)),
   )
 })

@@ -1,10 +1,10 @@
-import { BunServices } from "@effect/platform-bun"
 import { describe, expect, it } from "@effect/vitest"
 import { ConfigProvider, Duration, Effect, FileSystem, Layer } from "effect"
 import { stereoPcm16 } from "./fixtures/wav.ts"
 import { assets } from "../examples/hello-video/settings.ts"
 import { Composition, Film, Mix, Moment, Speech, Video } from "corte"
 import { clipsOf } from "./fixtures/mix.ts"
+import { services } from "./support.ts"
 
 // A film's voices: roles cast by Layers, lines said in film time, their takes asked for between
 // runs of the layout, and heard in the mix with their captions.
@@ -290,7 +290,7 @@ describe("Speech.Voice", () => {
       expect(error.message).toBe(
         '"film/Narrator" couldn\'t say "Hello.": "Hello." is said at a speed of 0: a speed is a number above 0',
       )
-    }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
+    }).pipe(Effect.scoped, Effect.provide(services)),
   )
 })
 
@@ -344,7 +344,7 @@ describe("A film's voices in the mix", () => {
         expect(level(second.wav, 1200 + 10)).toBe(4000)
         expect(prepared.captions).toEqual([{ text: "Hi, cow.", speaker: "FOX", startFrame: 8, endFrame: 23 }])
         expect(prepared.warnings).toEqual([])
-      }).pipe(Effect.provide(BunServices.layer)),
+      }).pipe(Effect.provide(services)),
   )
 
   it.effect("plays a take at a rate whose samples fall between flicks, from the sample it starts on", () =>
@@ -372,7 +372,7 @@ describe("A film's voices in the mix", () => {
       const view = new DataView(clip.wav.buffer, clip.wav.byteOffset)
       expect(view.getUint32(24, true)).toBe(22_000)
       expect([view.getInt16(44, true), view.getInt16(46, true)]).toEqual([0, 8000])
-    }).pipe(Effect.provide(BunServices.layer)),
+    }).pipe(Effect.provide(services)),
   )
 
   it.effect("casts a voice with a model, saying each take once and keeping it in corte's cache", () =>
@@ -414,7 +414,7 @@ describe("A film's voices in the mix", () => {
       // Laid out again, every take is in the cache.
       yield* layout
       expect(spoken).toHaveLength(2)
-    }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
+    }).pipe(Effect.scoped, Effect.provide(services)),
   )
 })
 

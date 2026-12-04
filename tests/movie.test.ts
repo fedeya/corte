@@ -1,9 +1,9 @@
-import { BunServices } from "@effect/platform-bun"
 import { expect, it } from "@effect/vitest"
 import { Deferred, Effect, Fiber, FileSystem, Path, Schema, Stream } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { stereoPcm16 } from "./fixtures/wav.ts"
 import { Movie } from "corte"
+import { services } from "./support.ts"
 
 const video = { width: 64, height: 32, fps: 2, durationInFrames: 3 }
 const rgba = new Uint8Array(video.width * video.height * 4).fill(255)
@@ -49,7 +49,7 @@ it.live("writes a complete H.264 MP4 from a stream of RGBA frames", () =>
       { codec_name: "h264", width: 64, height: 32, pix_fmt: "yuv420p", r_frame_rate: "2/1", nb_read_frames: "3" },
     ])
     expect(yield* fs.readDirectory(directory)).toEqual(["video.mp4"])
-  }).pipe(Effect.provide(BunServices.layer)),
+  }).pipe(Effect.provide(services)),
 )
 
 it.live("preserves the previous output and removes staging on frame failure", () =>
@@ -65,7 +65,7 @@ it.live("preserves the previous output and removes staging on frame failure", ()
     expect(error.message).toContain("frame evaluation failed")
     expect(yield* fs.readFileString(output)).toBe("previous output")
     expect(yield* fs.readDirectory(directory)).toEqual(["video.mp4"])
-  }).pipe(Effect.provide(BunServices.layer)),
+  }).pipe(Effect.provide(services)),
 )
 
 it.live("cancels FFmpeg and discards the movie it staged on interruption", () =>
@@ -86,5 +86,5 @@ it.live("cancels FFmpeg and discards the movie it staged on interruption", () =>
     yield* Fiber.interrupt(encoding)
     expect(yield* fs.readDirectory(directory)).toEqual(["video.mp4"])
     expect(yield* fs.readFileString(output)).toBe("previous output")
-  }).pipe(Effect.provide(BunServices.layer)),
+  }).pipe(Effect.provide(services)),
 )

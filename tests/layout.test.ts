@@ -1,8 +1,7 @@
-import { BunServices } from "@effect/platform-bun"
 import { expect, it } from "@effect/vitest"
 import { Effect } from "effect"
 import { Scene } from "corte"
-import { mono, resvg } from "./support.ts"
+import { mono, resvg, services } from "./support.ts"
 
 const viewport = { width: 400, height: 240 }
 const frame = (...nodes: ReadonlyArray<Scene.Node>) =>
@@ -44,7 +43,7 @@ it.effect("breaks text at newlines and wraps it at a width, a line height apart"
     )
     expect(up.svg).toContain('<tspan x="20" y="200">cccc</tspan>')
     expect(up.svg).toContain('<tspan x="20" y="152">aaaa</tspan>')
-  }).pipe(Effect.provide(BunServices.layer)),
+  }).pipe(Effect.provide(services)),
 )
 
 it.effect("keeps a badge whole when wrapping, and boxes every line", () =>
@@ -72,7 +71,7 @@ it.effect("keeps a badge whole when wrapping, and boxes every line", () =>
     expect(svg).toMatch(/<tspan x="20" y="64">words here<\/tspan>/)
     // One box around both lines: as wide as the widest, from the first line's top to the last's bottom.
     expect(svg).toMatch(/<rect x="10" y="[\d.]+" width="[\d.]+" height="[\d.]+" rx="0" fill="#202020"\/>/)
-  }).pipe(Effect.provide(BunServices.layer)),
+  }).pipe(Effect.provide(services)),
 )
 
 it.effect("tracks letters out and measures them that wide", () =>
@@ -87,7 +86,7 @@ it.effect("tracks letters out and measures them that wide", () =>
     expect(tracked.svg).toContain('letter-spacing="10"')
     // Four gaps between five letters, ten pixels each.
     expect((tracked.inkColumns().at(-1) ?? 0) - (tight.at(-1) ?? 0)).toBeGreaterThan(36)
-  }).pipe(Effect.provide(BunServices.layer)),
+  }).pipe(Effect.provide(services)),
 )
 
 it.effect("stacks children without measuring: columns aligned on the origin, rows with gaps", () =>
@@ -125,7 +124,7 @@ it.effect("stacks children without measuring: columns aligned on the origin, row
     // "ab" is 24 px wide in JetBrains Mono at 20 px: the blue bar starts at 20 + 30 + 8 + 24 + 8.
     expect(row.at(89, 110)).toEqual([0, 0, 0])
     expect(row.at(91, 110)).toEqual([0, 0, 255])
-  }).pipe(Effect.provide(BunServices.layer)),
+  }).pipe(Effect.provide(services)),
 )
 
 it.effect("clamps animation overshoot instead of failing the frame, and defaults what's optional", () =>
@@ -171,5 +170,5 @@ it.effect("clamps animation overshoot instead of failing the frame, and defaults
     expect(svg).toContain('rx="0"')
     expect(svg).not.toContain("hidden")
     expect(at(10, 10)).toEqual([255, 255, 255])
-  }).pipe(Effect.provide(BunServices.layer)),
+  }).pipe(Effect.provide(services)),
 )

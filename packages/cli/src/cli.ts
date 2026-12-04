@@ -2,6 +2,7 @@
 import * as BunCrypto from "@effect/platform-bun/BunCrypto"
 import * as BunRuntime from "@effect/platform-bun/BunRuntime"
 import * as BunServices from "@effect/platform-bun/BunServices"
+import * as FetchHttpClient from "effect/http/FetchHttpClient"
 import * as Console from "effect/Console"
 import * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
@@ -167,7 +168,9 @@ const frame = Command.make(
       const canvas = yield* (yield* Rasterizer.Rasterizer).prepare(prepared.assets)
       const png = yield* canvas
         .png(picture)
-        .pipe(Effect.catchTag("OutOfReachError", (error) => Effect.fail(error.inFrame(index))))
+        .pipe(
+          Effect.catchTag(["OutOfReachError", "TextWithoutFontError"], (error) => Effect.fail(error.inFrame(index))),
+        )
       const fs = yield* FileSystem.FileSystem
       yield* Output.publish(output, (path) => fs.writeFile(path, png))
       yield* say({ output, frame: index, time: index / fps, width: picture.width, height: picture.height }, [
@@ -929,7 +932,7 @@ const cli = Command.make("corte").pipe(
   // A film's voices say their lines on this machine, and heard by corte listen; nothing
   // loads until a line is said or heard. The GPU opens when a source first draws on it.
   Effect.provide([Speech.layer(), Speech.transcriber, Pixels.Gpu.layer]),
-  Effect.provide([BunServices.layer, BunCrypto.layerDigest]),
+  Effect.provide([BunServices.layer, BunCrypto.layerDigest, FetchHttpClient.layer]),
 )
 
 BunRuntime.runMain(cli)

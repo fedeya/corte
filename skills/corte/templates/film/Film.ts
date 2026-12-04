@@ -14,13 +14,11 @@ import { bpmAt, fps, frames, height, type ShotName, shots, width } from "./timel
 //   ./animatic.sh            one still per shot over the soundtrack, in seconds
 //   bunx corte render Film.ts --output out/film.mp4
 
-const file = (name: string) => new URL(`./assets/${name}`, import.meta.url)
-
 const assets = {
-  // Static TTF or OTF files, one face each, with their licenses beside them: references/tools.md.
-  fonts: { [font.display]: file("fonts/Display.ttf"), [font.body]: file("fonts/Body.ttf") },
-  defaultFont: font.body,
-  // Sound files the script plays, Assets.sound(name, file, { role, points }): a track, a recording.
+  // The faces in look.ts; text that names none is set in the first.
+  fonts: [font.body, font.display],
+  // Sound files the script plays, Assets.sound(name, new URL("./assets/…", import.meta.url), { role,
+  // points }): a track, a recording.
   sounds: [],
 }
 
@@ -55,7 +53,7 @@ export default Film.composition({
     linger: "0.4 seconds",
     draw: Captions.box({
       fontSize: 44,
-      family: font.body,
+      font: font.body,
       fill: color.ink,
       speakerFill: color.muted,
       background: color.ground,

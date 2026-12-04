@@ -1,4 +1,3 @@
-import { BunServices } from "@effect/platform-bun"
 import { describe, expect, it } from "@effect/vitest"
 import { Resvg } from "@resvg/resvg-js"
 import { existsSync, readFileSync } from "node:fs"
@@ -7,7 +6,7 @@ import { fileURLToPath } from "node:url"
 import { Effect, FileSystem, Path } from "effect"
 import { Assets, Rasterizer, Scene, Skia } from "corte"
 import { inter } from "../examples/hello-video/settings.ts"
-import { mono, resvg } from "./support.ts"
+import { mono, resvg, services } from "./support.ts"
 
 // An SVG file is an image like any other: declared with Assets.image and drawn with h.image, inline,
 // as vectors at any size, on resvg and Skia, as resvg draws the file itself.
@@ -19,7 +18,7 @@ const skiaBuild =
 
 const logoFile = new URL("./fixtures/logo.svg", import.meta.url)
 const Logo = Assets.image("Logo", logoFile)
-const declared = { fonts: { Inter: inter }, images: [Logo] }
+const declared = { fonts: [Assets.font("Inter", inter)], images: [Logo] }
 
 /** resvg's own picture of the file, `width` wide, over black: what a frame drawing it must look like. */
 const reference = (width: number) =>
@@ -65,7 +64,7 @@ describe("SVG images", () => {
       expect(svg).toContain('transform="matrix(0.25 0 0 0.25 10 5)"')
       expect(svg).toContain('id="svg.Logo.1"')
       expect(svg).not.toContain("data:image/svg+xml")
-    }).pipe(Effect.provide(BunServices.layer)),
+    }).pipe(Effect.provide(services)),
   )
 
   it.effect.skipIf(!skiaBuild)("draws it on Skia as on resvg, with a picture it embeds", () =>
@@ -131,7 +130,7 @@ describe("SVG images", () => {
           [0, 0, 255],
         ])
       }
-    }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
+    }).pipe(Effect.scoped, Effect.provide(services)),
   )
 
   it.effect("reads a gzipped SVG, and fits its viewBox in its size as the file does", () =>
@@ -145,7 +144,10 @@ describe("SVG images", () => {
         `<rect width="480" height="480" fill="#FF0000"/></svg>`
       const zipped = path.join(directory, "square.svgz")
       yield* fs.writeFile(zipped, gzipSync(text))
-      const { canvas, loaded } = yield* resvg({ fonts: { Inter: inter }, images: [Assets.image("Square", zipped)] })
+      const { canvas, loaded } = yield* resvg({
+        fonts: [Assets.font("Inter", inter)],
+        images: [Assets.image("Square", zipped)],
+      })
       const square = loaded.images.get(Scene.AssetId.make("Square"))
       expect([square?.type, square?.width, square?.height]).toEqual(["image/svg+xml", 240, 120])
       const drawn = yield* canvas.rgba(
@@ -160,7 +162,7 @@ describe("SVG images", () => {
       expect(meanDifference(drawn, expected)).toBeLessThan(1)
       // Red in the middle, nothing at the sides.
       expect([drawn[(60 * 240 + 120) * 4], drawn[(60 * 240 + 10) * 4 + 3]]).toEqual([255, 0])
-    }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
+    }).pipe(Effect.scoped, Effect.provide(services)),
   )
 
   it.effect("reads an SVG whose elements carry a namespace's prefix, as Python's ElementTree writes them", () =>
@@ -174,7 +176,10 @@ describe("SVG images", () => {
         `<ns0:svg xmlns:ns0="http://www.w3.org/2000/svg" width="10" height="10">` +
           `<ns0:rect width="10" height="10" fill="#00FF00"/></ns0:svg>`,
       )
-      const { canvas, loaded } = yield* resvg({ fonts: { Inter: inter }, images: [Assets.image("Prefixed", file)] })
+      const { canvas, loaded } = yield* resvg({
+        fonts: [Assets.font("Inter", inter)],
+        images: [Assets.image("Prefixed", file)],
+      })
       const read = loaded.images.get(Scene.AssetId.make("Prefixed"))
       expect([read?.type, read?.width, read?.height]).toEqual(["image/svg+xml", 10, 10])
       const drawn = yield* canvas.rgba(
@@ -191,10 +196,13 @@ describe("SVG images", () => {
         `<ns0:svg xmlns:ns0="http://www.w3.org/2000/svg" width="10" height="10"><ns0:foreignObject/></ns0:svg>`,
       )
       const error = yield* Effect.flip(
-        Assets.load({ fonts: { Inter: inter }, images: [Assets.image("Html", html)] }, { fps: 30, width: 320 }),
+        Assets.load(
+          { fonts: [Assets.font("Inter", inter)], images: [Assets.image("Html", html)] },
+          { fps: 30, width: 320 },
+        ),
       )
       expect(error.reason._tag === "UnsupportedSvgError" ? error.reason.kind : error.reason._tag).toBe("unsupported")
-    }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
+    }).pipe(Effect.scoped, Effect.provide(services)),
   )
 
   it.effect("sets an SVG's text in the film's default font, whatever key names it", () =>
@@ -214,15 +222,15 @@ describe("SVG images", () => {
         const image = loaded.images.get(Scene.AssetId.make("Words"))
         return image?.type === "image/svg+xml" ? image.drawing.content : undefined
       })
-      const inInter = yield* drawing({ fonts: { Inter: inter }, images: [Words] })
+      const inInter = yield* drawing({ fonts: [Assets.font("Inter", inter)], images: [Words] })
       // The default's key isn't its file's family, or is another file's: the text is still Inter.
-      expect(yield* drawing({ fonts: { Body: inter, Heading: mono.path }, defaultFont: "Body", images: [Words] })).toBe(
-        inInter,
-      )
       expect(
-        yield* drawing({ fonts: { [mono.family]: inter, Body: mono.path }, defaultFont: mono.family, images: [Words] }),
+        yield* drawing({ fonts: [Assets.font("Body", inter), Assets.font("Heading", mono.path)], images: [Words] }),
       ).toBe(inInter)
-    }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
+      expect(
+        yield* drawing({ fonts: [Assets.font(mono.family, inter), Assets.font("Body", mono.path)], images: [Words] }),
+      ).toBe(inInter)
+    }).pipe(Effect.scoped, Effect.provide(services)),
   )
 
   it.effect("draws an SVG whose pictures resvg leaves out unseen, and refuses one it can't decode", () =>
@@ -243,7 +251,7 @@ describe("SVG images", () => {
           `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="10" height="10" fill="#FF0000"/>${inside}</svg>`,
         )
         return yield* Assets.load(
-          { fonts: { Inter: inter }, images: [Assets.image(name, file)] },
+          { fonts: [Assets.font("Inter", inter)], images: [Assets.image(name, file)] },
           { fps: 30, width: 320 },
         )
       })
@@ -261,7 +269,7 @@ describe("SVG images", () => {
         load("Damaged", `<image width="10" height="10" href="data:image/png;base64,AAAA"/>`),
       )
       expect(damaged.reason).toMatchObject({ _tag: "UnsupportedSvgError", kind: "unreadable" })
-    }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
+    }).pipe(Effect.scoped, Effect.provide(services)),
   )
 
   it.effect("draws an SVG whose comments and CDATA hold markup it would refuse", () =>
@@ -288,7 +296,7 @@ describe("SVG images", () => {
           const file = path.join(directory, `${name}.svg`)
           yield* fs.writeFileString(file, `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10">${inside}</svg>`)
           const loaded = yield* Assets.load(
-            { fonts: { Inter: inter }, images: [Assets.image(name, file)] },
+            { fonts: [Assets.font("Inter", inter)], images: [Assets.image(name, file)] },
             { fps: 30, width: 320 },
           )
           const image = loaded.images.get(Scene.AssetId.make(name))
@@ -296,7 +304,7 @@ describe("SVG images", () => {
         }),
       )
       expect(pictures).toEqual(sources.map(() => []))
-    }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
+    }).pipe(Effect.scoped, Effect.provide(services)),
   )
 
   it.effect("refuses an SVG it can't draw, saying what to change", () =>
@@ -308,7 +316,10 @@ describe("SVG images", () => {
         const file = path.join(directory, `${name}.svg`)
         yield* fs.writeFileString(file, text)
         const error = yield* Effect.flip(
-          Assets.load({ fonts: { Inter: inter }, images: [Assets.image(name, file)] }, { fps: 30, width: 320 }),
+          Assets.load(
+            { fonts: [Assets.font("Inter", inter)], images: [Assets.image(name, file)] },
+            { fps: 30, width: 320 },
+          ),
         )
         return error.message.replace(file, "<file>")
       })
@@ -350,7 +361,10 @@ describe("SVG images", () => {
             const file = path.join(directory, `${name}.svg`)
             yield* fs.writeFileString(file, text)
             const error = yield* Effect.flip(
-              Assets.load({ fonts: { Inter: inter }, images: [Assets.image(name, file)] }, { fps: 30, width: 320 }),
+              Assets.load(
+                { fonts: [Assets.font("Inter", inter)], images: [Assets.image(name, file)] },
+                { fps: 30, width: 320 },
+              ),
             )
             return error.reason._tag === "UnsupportedSvgError" ? error.reason.kind : error.reason._tag
           }),
@@ -358,11 +372,11 @@ describe("SVG images", () => {
       expect(kinds).toEqual(["linked", "unsupported"])
       const missing = yield* Effect.flip(
         Assets.load(
-          { fonts: { Inter: inter }, images: [Assets.image("Gone", path.join(directory, "gone.svg"))] },
+          { fonts: [Assets.font("Inter", inter)], images: [Assets.image("Gone", path.join(directory, "gone.svg"))] },
           { fps: 30, width: 320 },
         ),
       )
       expect(missing.message).toContain(`Cannot read the image "Gone"`)
-    }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
+    }).pipe(Effect.scoped, Effect.provide(services)),
   )
 })

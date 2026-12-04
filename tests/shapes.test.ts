@@ -1,4 +1,3 @@
-import { BunServices } from "@effect/platform-bun"
 import { Html, HtmlServer } from "effect/ui/html"
 import { expect, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
@@ -7,7 +6,7 @@ import { fileURLToPath } from "node:url"
 import { Assets, Rasterizer, Scene, Skia, Video, VideoUI } from "corte"
 import { expectTypeOf } from "vitest"
 import { SceneSvg } from "../apps/docs/src/player/SceneSvg.ts"
-import { resvg } from "./support.ts"
+import { resvg, services } from "./support.ts"
 
 const viewport = { width: 180, height: 100 }
 const nested = "M64 10H106V50H64Z M76 22H94V38H76Z"
@@ -220,7 +219,7 @@ it.effect("renders the shared shape paint and both path fill rules with resvg", 
     const { scene } = yield* prerender()
     const { canvas } = yield* resvg()
     yield* checkPixels(canvas, scene)
-  }).pipe(Effect.provide(BunServices.layer)),
+  }).pipe(Effect.provide(services)),
 )
 
 const skiaBuild =
@@ -234,7 +233,7 @@ it.effect.skipIf(!skiaBuild)("renders the shared shape paint and both path fill 
     const { loaded } = yield* resvg()
     const skia = yield* Rasterizer.Rasterizer.pipe(Effect.provide(Skia.layer))
     yield* checkPixels(yield* skia.prepare(loaded), scene)
-  }).pipe(Effect.provide(BunServices.layer)),
+  }).pipe(Effect.provide(services)),
 )
 
 it.effect("writes shape paint to the export SVG and to the browser preview", () =>
@@ -266,5 +265,5 @@ it.effect("writes shape paint to the export SVG and to the browser preview", () 
         expect(output).toContain(attribute)
       }
     }
-  }).pipe(Effect.provide(BunServices.layer)),
+  }).pipe(Effect.provide(services)),
 )

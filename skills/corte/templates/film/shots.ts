@@ -16,7 +16,7 @@ const Tag = (h: Video.H, text: string) =>
     .geometry({ x: safe.x, y: safe.y + 34 })
     .style({
       fontSize: 30,
-      family: font.body,
+      font: font.body,
       fill: "#FFFFFF",
       box: { fill: color.placeholder, padding: { x: 14, y: 8 }, radius: 6 },
     })
@@ -53,7 +53,7 @@ export const Hook = Video.view({
         .children(
           h.label
             .geometry({ x: 0, y: size.hero * 0.35 })
-            .style({ fontSize: size.hero, family: font.display, fill: color.ink, anchor: "middle" })
+            .style({ fontSize: size.hero, font: font.display, fill: color.ink, anchor: "middle" })
             .children("HOOK"),
         ),
       Tag(h, "hook: a specific image, moving, on frame 0"),
@@ -81,7 +81,7 @@ export const Turn = Video.view({
         .geometry({ x: center.x + 260, y })
         .style({
           fontSize: size.title,
-          family: font.display,
+          font: font.display,
           fill: color.ink,
           opacity: Animation.progress(Video.since(now, from), 0, 6),
         })
@@ -129,7 +129,7 @@ export const Button = Video.view({
         .children(
           h.label
             .geometry({ x: 0, y: size.hero * 0.35 })
-            .style({ fontSize: size.hero, family: font.display, fill: color.accent, anchor: "middle" })
+            .style({ fontSize: size.hero, font: font.display, fill: color.accent, anchor: "middle" })
             .children("PAYOFF"),
         ),
       h.rect.geometry(full).style({ fill: "#FFFFFF", opacity: 0.5 * flash }),

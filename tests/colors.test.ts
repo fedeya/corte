@@ -1,8 +1,7 @@
-import { BunServices } from "@effect/platform-bun"
 import { expect, it } from "@effect/vitest"
 import { Effect, Exit, Schema } from "effect"
 import { Scene, Space } from "corte"
-import { resvg, spaceBuild, withGpu } from "./support.ts"
+import { resvg, spaceBuild, withGpu, services } from "./support.ts"
 
 // Colors as CSS writes them, read into the `#rrggbb` every renderer draws; gradients and palettes
 // worked out in loops.
@@ -44,7 +43,7 @@ it.effect("turns a hue with the frame, and draws what it reads", () =>
     const blue = yield* look(yield* Scene.decode(filled(`hsl(${2 * 120} 100% 50%)`)))
     expect(red.at(20, 10)).toEqual([255, 0, 0])
     expect(blue.at(20, 10)).toEqual([0, 0, 255])
-  }).pipe(Effect.provide(BunServices.layer)),
+  }).pipe(Effect.provide(services)),
 )
 
 it.effect("refuses what isn't an opaque color, saying what is", () =>

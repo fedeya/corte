@@ -1,8 +1,7 @@
-import { BunServices } from "@effect/platform-bun"
 import { describe, expect, expectTypeOf, it } from "@effect/vitest"
 import { Context, Effect, Layer, Schema, type Scope } from "effect"
 import { Assets, Composition, Film, Pixels, Video } from "corte"
-import { fonts, resvgOver } from "./support.ts"
+import { fonts, resvgOver, services } from "./support.ts"
 
 // A source of pixels gets ready with what it needs: a service of the film's own, which the
 // composition then needs, and a resource held until the preparation closes.
@@ -91,7 +90,7 @@ describe("What a source of pixels needs", () => {
         }),
       )
       expect(opened).toEqual(["lamp on", "lamp off"])
-    }).pipe(Effect.provide(BunServices.layer)),
+    }).pipe(Effect.provide(services)),
   )
 
   it.effect("refuses another source under a declared source's name", () =>
@@ -109,6 +108,6 @@ describe("What a source of pixels needs", () => {
         first: "source",
         second: "source",
       })
-    }).pipe(Effect.provide(BunServices.layer)),
+    }).pipe(Effect.provide(services)),
   )
 })

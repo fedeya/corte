@@ -3,6 +3,7 @@ import { clamp01, lineOr, full, lerp, type Part, Stamp, Vignette } from "./look.
 import { GallopClip } from "./media.ts"
 import { Stage, type StageThing, Tunnel } from "./sources.ts"
 import { beat, height, width } from "./timeline.ts"
+import { Black, Mono, Pixel, Term } from "./fonts.ts"
 
 // Computers learn to draw: one bit, then four greens, then the demoscene's tunnels, then whole
 // worlds of triangles.
@@ -64,7 +65,7 @@ export const PixelEra: Part = (h, now, ctx) => {
             h.rect.geometry({ x: 0, y: 0, width, height: 56 }).style({ fill: "#FFFFFF" }),
             h.label
               .geometry({ x: 40, y: 44 })
-              .style({ fontSize: 32, fill: "#000000", family: "Pixel" })
+              .style({ fontSize: 32, fill: "#000000", font: Pixel })
               .children("*  File  Edit  View  Special"),
             h.rect.geometry({ x: 0, y: 56, width, height: 4 }).style({ fill: "#000000" }),
             h.group
@@ -80,7 +81,7 @@ export const PixelEra: Part = (h, now, ctx) => {
               .style({
                 fontSize: 32,
                 fill: "#000000",
-                family: "Pixel",
+                font: Pixel,
                 anchor: "middle",
                 box: { fill: "#FFFFFF", padding: { x: 18, y: 8 } },
               })
@@ -130,39 +131,27 @@ export const PixelEra: Part = (h, now, ctx) => {
             h.group.blend("multiply").children(Sprite(h, game, { x: 560, y: 380, width: 800, height: 510 })),
             h.label
               .geometry({ x: width - 120, y: 150 })
-              .style({ fontSize: 64, fill: "#1E1E1E", family: "Pixel", anchor: "end" })
+              .style({ fontSize: 64, fill: "#1E1E1E", font: Pixel, anchor: "end" })
               .children(`SCORE ${String(1878 + game * 7).padStart(6, "0")}`),
             ...(ready
               ? [
                   h.label
                     .geometry({ x: 960, y: 360 })
-                    .style({
-                      fontSize: 96,
-                      fill: "#000000",
-                      family: "Pixel",
-                      anchor: "middle",
-                      opacity: blink ? 1 : 0.15,
-                    })
+                    .style({ fontSize: 96, fill: "#000000", font: Pixel, anchor: "middle", opacity: blink ? 1 : 0.15 })
                     .children("PLAYER 1 READY"),
                 ]
               : game >= 6
                 ? [
                     h.label
                       .geometry({ x: 960, y: 360 })
-                      .style({
-                        fontSize: 80,
-                        fill: "#141414",
-                        family: "Pixel",
-                        anchor: "middle",
-                        opacity: blink ? 1 : 0,
-                      })
+                      .style({ fontSize: 80, fill: "#141414", font: Pixel, anchor: "middle", opacity: blink ? 1 : 0 })
                       .children("INSERT COIN"),
                   ]
                 : []),
           ),
     Stamp(h, frame, ctx, {
       text: "1984",
-      family: "Pixel",
+      font: Pixel,
       fill: mac ? "#FFFFFF" : (palette.at(-1) ?? "#FFFFFF"),
       size: 170,
       small: 44,
@@ -265,7 +254,7 @@ export const Demo: Part = (h, { frame }, ctx) => {
                     .style({
                       fontSize: 230,
                       fill: chrome,
-                      family: "Black",
+                      font: Black,
                       anchor: "middle",
                       stroke: { color: "#0B0B2E", width: 8, join: "round" },
                     })
@@ -288,11 +277,11 @@ export const Demo: Part = (h, { frame }, ctx) => {
               { offset: 1, color: "#FF2E63" },
             ],
           },
-          family: "Pixel",
+          font: Pixel,
         })
         .children(scrollText),
     ),
-    Stamp(h, frame, ctx, { text: "1993", family: "Term", fill: "#7CFF6B", size: 300, small: 80, start: 2 }),
+    Stamp(h, frame, ctx, { text: "1993", font: Term, fill: "#7CFF6B", size: 300, small: 80, start: 2 }),
   )
 }
 
@@ -360,7 +349,7 @@ export const Triangles: Part = (h, { frame }, ctx) => {
         .style({
           fontSize: 30,
           fill: "#FFFFFF",
-          family: "Mono",
+          font: Mono,
           anchor: side === 1 ? "start" : "end",
           opacity: clamp01(shown * 2 - 1),
           box: {
@@ -397,7 +386,7 @@ export const Triangles: Part = (h, { frame }, ctx) => {
               .style({ stroke: { color, width: 5, cap: "round" } }),
             h.label
               .geometry({ x: end.x + (dx / length) * 18, y: end.y + (dy / length) * 18 + 9 })
-              .style({ fontSize: 24, fill: color, family: "Mono", anchor: "middle" })
+              .style({ fontSize: 24, fill: color, font: Mono, anchor: "middle" })
               .children(name),
           ]
         })
@@ -427,12 +416,12 @@ export const Triangles: Part = (h, { frame }, ctx) => {
     ...gizmo,
     h.label
       .geometry({ x: width - 64, y: 112 })
-      .style({ fontSize: 26, fill: "#FFFFFF", family: "Mono", anchor: "end", opacity: 0.8 })
+      .style({ fontSize: 26, fill: "#FFFFFF", font: Mono, anchor: "end", opacity: 0.8 })
       .children("PERSPECTIVE · ", h.span.style({ fill: "#DCFF47" }).children(smooth ? "SMOOTH" : "FLAT")),
     Vignette(h, 0.45),
     Stamp(h, frame, ctx, {
       text: "1995",
-      family: "Black",
+      font: Black,
       fill: "#FFFFFF",
       stroke: { color: "#7B2CBF", width: 14 },
       size: 240,

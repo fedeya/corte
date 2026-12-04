@@ -1,10 +1,9 @@
-import { BunServices } from "@effect/platform-bun"
 import { expect, it } from "@effect/vitest"
 import { Effect, Equal } from "effect"
 import { Intro, IntroFrame, IntroMessage, direct, prepareIntro, video } from "../examples/hello-video/Intro.ts"
 import { assets, title } from "../examples/hello-video/settings.ts"
 import { VideoUI } from "corte"
-import { resvg } from "./support.ts"
+import { resvg, services } from "./support.ts"
 
 // Whoever draws the intro decides its frame: a seek is a new `frame` prop, and the Model keeps its title.
 const seek = (frame: number) => ({ props: { frame: IntroFrame.make(frame), initialModel: { title } } })
@@ -79,7 +78,7 @@ it.effect("renders identical pixels and PNGs across fresh and persistent seeks",
       }),
       { concurrency: 3, discard: true },
     )
-  }).pipe(Effect.provide(BunServices.layer)),
+  }).pipe(Effect.provide(services)),
 )
 
 it.effect("freezes export inputs and replays title edits in frame order", () =>
@@ -116,7 +115,7 @@ it.effect("freezes export inputs and replays title edits in frame order", () =>
     const { look } = yield* resvg(assets)
     const frame = yield* look(live.scene)
     expect(frame.svg).toContain("Live &lt;edit&gt; &amp; title")
-  }).pipe(Effect.provide(BunServices.layer)),
+  }).pipe(Effect.provide(services)),
 )
 
 it.effect("rejects out-of-range edits before opening the renderer", () =>

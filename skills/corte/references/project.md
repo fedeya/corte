@@ -27,7 +27,7 @@ The structure every corte film so far has converged on, and what `templates/film
   render.sh      renders scenes in parallel and joins them, for long or heavy films
   animatic.sh    one still per shot over the whole soundtrack: the timing, in seconds
   assets/
-    fonts/       TTF or OTF faces, each with its license (OFL.txt)
+    fonts/       TTF or OTF faces not on Google Fonts, each with its license (OFL.txt)
     images/ models/ video/
     CREDITS.md   where every asset came from, and its license
   plan/          brief, room, script, boards, review: see below
@@ -43,8 +43,9 @@ Keep one file per concern. When a film passes about 300 lines in a file, split s
    magenta tag that show the mechanics (marks, the beat, a callback), not a look: none of them
    should survive into the film. In a project of its own, `bun add corte effect
    @effect/platform-bun`: the template imports both, and corte uses the project's copy.
-2. Download the faces you chose into `assets/fonts/` (see `tools.md`) and point the keys in
-   `Film.ts` at them. Two keys can't name the same face: corte refuses it.
+2. Set the faces you chose in `look.ts`: `GoogleFonts.<Family>({ weight })` for a Google family,
+   which corte downloads once into its cache, or `Assets.font(name, url)` for a file in
+   `assets/fonts/` (see `tools.md`). Two names can't hold the same face: corte refuses it.
 3. Run `bunx corte strip Film.ts --samples 8 --output out/first.png` and look at the sheet. The
    narrator is cast with a speech model: `bunx corte install speech kokoro` and
    `bun add onnxruntime-node phonemizer`. Without them the film fails with an `UnsaidError` that

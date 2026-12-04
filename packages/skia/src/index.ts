@@ -9,7 +9,6 @@ import {
   BackendNotInstalledError,
   type Canvas,
   type DrawError,
-  NoFallbackFontError,
   RasterError,
   RasterFailedError,
   type RasterOperation,
@@ -80,10 +79,8 @@ const keptVideoFrames = 16
 const prepare = (binding: Binding, assets: Assets.Loaded) =>
   Effect.gen(function* () {
     const { CpuRasterizer, methods } = binding
+    // Text that names no family falls back to the first font; a film without text may have none.
     const [fallback] = assets.files
-    if (fallback === undefined) {
-      return yield* skiaError(new NoFallbackFontError())
-    }
     const fonts = assets.files.map(({ bytes }) => bytes)
     // What Skia decodes once: each image of pixels, and each picture an SVG image embeds, which Skia
     // doesn't draw from data. An SVG image is drawn inline, naming its pictures by those hrefs.
@@ -128,7 +125,7 @@ const prepare = (binding: Binding, assets: Assets.Loaded) =>
             width,
             height,
             fonts,
-            fallback.face.family,
+            fallback?.face.family ?? "",
             hrefs,
             decoded.map(({ bytes }) => bytes),
           ])

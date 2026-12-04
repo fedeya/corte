@@ -5,6 +5,7 @@ import { cream, filmTime, ink } from "./look.ts"
 import { Turbina } from "./peak.ts"
 import { Tele } from "./tele.ts"
 import { Bit, Efecto, Manada, Muuu } from "./trip.ts"
+import { CrimsonItalic } from "./fonts.ts"
 
 // Subtitles as a documentary sets them: plain, low, and quiet. While Spot is tripping they shake
 // and shimmer with her; the fox's line comes with its translation.
@@ -45,7 +46,7 @@ export const Caption = Video.view({
                     .children(line),
                   h.label
                     .geometry({ x: 960, y: 1012 })
-                    .style({ fontSize: 38, fill: "#E9DCC8", anchor: "middle", family: "CrimsonItalic" })
+                    .style({ fontSize: 38, fill: "#E9DCC8", anchor: "middle", font: CrimsonItalic })
                     .children(translation),
                 ),
           ),

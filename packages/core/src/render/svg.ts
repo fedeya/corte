@@ -8,7 +8,7 @@ import * as Png from "../internal/png.ts"
 import type * as Pixels from "../pixels.ts"
 import * as Scene from "../scene.ts"
 import * as Metrics from "../text/metrics.ts"
-import * as Assets from "./assets.ts"
+import type * as Assets from "./assets.ts"
 import type * as Rasterizer from "./rasterizer.ts"
 
 const assetKinds = { font: "Font", image: "Image", video: "Video", source: "Source of pixels" } as const
@@ -75,6 +75,42 @@ export class OutOfReachError extends Schema.TaggedError<OutOfReachError>("corte/
   /** The same error, naming the frame it happened in. */
   inFrame(frame: FrameIndex): OutOfReachError {
     return new OutOfReachError({ node: this.node, kind: this.kind, box: this.box, frame })
+  }
+}
+
+/**
+ * Text that names no font, in a film that declares none and couldn't download Google's Inter, which
+ * it would be set in by default: `assets.fonts` needs a font to set it in, or Inter needs to download. `Svg.render` fails with it, and a render, a strip or `corte frame` adds the frame.
+ *
+ * @category errors
+ */
+export class TextWithoutFontError extends Schema.TaggedError<TextWithoutFontError>("corte/Svg/TextWithoutFontError")(
+  "TextWithoutFontError",
+  {
+    /** Where the text is in the frame, as `corte inspect` prints the frame. */
+    node: Schema.String,
+    /** What it says. */
+    text: Schema.String,
+    /** The frame it happened in, once a render, a strip or `corte frame` knows it. */
+    frame: Schema.optionalKey(FrameIndex),
+    /** Why Google's Inter, which a film that declares no font is set in, isn't there. */
+    unavailable: Schema.optionalKey(Schema.String),
+  },
+) {
+  override get message(): string {
+    const said = JSON.stringify(this.text.length > 40 ? `${this.text.slice(0, 39)}…` : this.text)
+    const where = this.frame === undefined ? "" : ` in frame ${this.frame}`
+    const why =
+      this.unavailable === undefined
+        ? ""
+        : `, and Google's Inter, which it would be set in, didn't download (${this.unavailable})`
+    return `Text ${said} at ${this.node}${where} has no font: assets.fonts declares none${why}. Connect once to download Inter, or declare a font`
+  }
+
+  /** The same error, naming the frame it happened in. */
+  inFrame(frame: FrameIndex): TextWithoutFontError {
+    const { node, text, unavailable } = this
+    return new TextWithoutFontError({ node, text, frame, ...(unavailable === undefined ? {} : { unavailable }) })
   }
 }
 
@@ -189,7 +225,7 @@ interface Context {
 }
 
 /** Errors drawing a node can fail with. */
-type DrawError = MissingAsset | OutOfReachError | Assets.AssetError
+type DrawError = MissingAsset | OutOfReachError | TextWithoutFontError
 
 const escapeXml = (value: string): string =>
   value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;")
@@ -262,10 +298,16 @@ const faceOf = (fonts: Metrics.Fonts, key: string) => {
 }
 
 // The face text is set in: the one it names, or the default; a film that declares no font has none.
-const textFaceOf = (fonts: Metrics.Fonts, family: string | undefined, path: string) => {
+const textFaceOf = (fonts: Metrics.Fonts, family: string | undefined, node: string, text: string) => {
   const key = family ?? fonts.defaultFamily
   return key === undefined
-    ? Effect.fail(new Assets.AssetError({ reason: new Assets.NoFontsError({ path }) }))
+    ? Effect.fail(
+        new TextWithoutFontError({
+          node,
+          text,
+          ...(fonts.unavailable === undefined ? {} : { unavailable: fonts.unavailable }),
+        }),
+      )
     : faceOf(fonts, key)
 }
 
@@ -558,7 +600,7 @@ const drawText = Effect.fnUntraced(function* (given: Scene.TextNode, context: Co
   const node = fitText(given, fonts)
   const { x, y, fontSize, fill, opacity = 1, anchor, letterSpacing, stroke, box } = node.paint
   if (fontSize === 0) return undefined
-  const lineFace = yield* textFaceOf(fonts, node.paint.family, context.path)
+  const lineFace = yield* textFaceOf(fonts, node.paint.family, context.path, node.text)
   // Every font the text names must be declared, whether or not it shows in this frame.
   yield* Effect.forEach(node.runs ?? [], ({ family }) => (family === undefined ? Effect.void : faceOf(fonts, family)), {
     discard: true,
@@ -635,7 +677,7 @@ const drawTextAlong = Effect.fnUntraced(function* (node: Scene.TextPathNode, con
   const { fonts, defs } = context
   const { x, y, fontSize, fill, opacity = 1, anchor, letterSpacing, stroke, path } = node.paint
   if (fontSize === 0) return undefined
-  const face = yield* textFaceOf(fonts, node.paint.family, context.path)
+  const face = yield* textFaceOf(fonts, node.paint.family, context.path, node.text)
   const bounds = boundsOf(node, fonts)
   const seen = visible(context, bounds === undefined ? undefined : grow(bounds, strokeReach(stroke)), opacity)
   if (seen === undefined) return undefined
@@ -2214,6 +2256,8 @@ export interface Laid {
     readonly lines: Bounds | undefined
     readonly whole: Bounds | undefined
     readonly missing?: ReadonlyArray<string>
+    /** It names no font and the film declares none, so it can't be drawn. */
+    readonly fontless?: true
   }
   readonly stack?: { readonly box: Bounds; readonly overflows: boolean }
   /** For an image or a video, the asset it draws. */
@@ -2261,6 +2305,9 @@ export const layout = (scene: Scene.Frame, fonts: Metrics.Fonts): ReadonlyArray<
         lines: undefined,
         whole: undefined,
         ...(missing.length === 0 ? {} : { missing }),
+        ...(node.paint.family === undefined && fonts.defaultFamily === undefined && node.paint.fontSize > 0
+          ? { fontless: true as const }
+          : {}),
       }
       add({ node: path, kind: node.kind, box, text })
       return
@@ -2282,6 +2329,7 @@ export const layout = (scene: Scene.Frame, fonts: Metrics.Fonts): ReadonlyArray<
           }),
         ),
       ]
+      const fontless = node.paint.family === undefined && fonts.defaultFamily === undefined && fitted.paint.fontSize > 0
       const text = {
         text: node.text,
         fontSize: fitted.paint.fontSize,
@@ -2289,6 +2337,7 @@ export const layout = (scene: Scene.Frame, fonts: Metrics.Fonts): ReadonlyArray<
         lines,
         whole: own,
         ...(missing.length === 0 ? {} : { missing }),
+        ...(fontless ? { fontless: true as const } : {}),
       }
       add({ node: path, kind: node.kind, box, text })
       return

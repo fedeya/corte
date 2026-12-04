@@ -1,4 +1,3 @@
-import { BunServices } from "@effect/platform-bun"
 import { expect, it } from "@effect/vitest"
 import { Duration, Effect, Layer } from "effect"
 import { assets } from "../examples/hello-video/settings.ts"
@@ -6,6 +5,7 @@ import { Composition, Film, Moment, Movie, Sound, Speech, Video } from "corte"
 import { prepare } from "corte/Composition"
 import * as Loudness from "../packages/core/src/internal/loudness.ts"
 import * as Words from "../packages/core/src/internal/words.ts"
+import { services } from "./support.ts"
 
 // Listening to a mix: its loudness as BS.1770 measures it, how far each voice stands over what
 // plays under it, and what a model that hears makes of the lines.
@@ -52,7 +52,7 @@ it.effect("measures a mix as BS.1770 does: a 1 kHz sine at -20 dBFS in both chan
     expect(heard.warnings.map(({ message }) => message)).toEqual([
       "The mix is -20.0 LUFS; platforms play videos at about -14, so it will sound quiet next to others",
     ])
-  }).pipe(Effect.provide(BunServices.layer)),
+  }).pipe(Effect.provide(services)),
 )
 
 it.effect("holds the mix's true peak under -1 dBTP, between samples too, and measures it there", () =>
@@ -72,7 +72,7 @@ it.effect("holds the mix's true peak under -1 dBTP, between samples too, and mea
     expect(heard.truePeak).toBeGreaterThan(-2.5)
     // Under 3 dB off its peaks, the limiter isn't worth a word.
     expect(heard.warnings.map(({ message }) => message).filter((message) => message.includes("limiter"))).toEqual([])
-  }).pipe(Effect.provide(BunServices.layer)),
+  }).pipe(Effect.provide(services)),
 )
 
 it.effect("says how far the limiter pulls a mix too loud for it down", () =>
@@ -87,7 +87,7 @@ it.effect("says how far the limiter pulls a mix too loud for it down", () =>
     expect(heard.warnings.map(({ message }) => message)).toContainEqual(
       expect.stringMatching(/^The limiter pulls the mix's peaks down \d+\.\d dB: it may sound squashed/),
     )
-  }).pipe(Effect.provide(BunServices.layer)),
+  }).pipe(Effect.provide(services)),
 )
 
 class Loud extends Speech.Voice<Loud>()("listen/Loud", { speaker: "A" }) {}
@@ -123,7 +123,7 @@ it.effect("says how far each line stands over what's under it, and warns when it
     expect(late.lines.map((line) => `${line.startFrame} ${line._tag === "Line" ? line.text : line.name}`)).toEqual([
       "5 Buried.",
     ])
-  }).pipe(Effect.provide(BunServices.layer)),
+  }).pipe(Effect.provide(services)),
 )
 
 // A transcriber that writes down the same three things, and keeps what it was handed.
@@ -167,7 +167,7 @@ it.effect("hands each line, from the finished mix, to whatever hears, and compar
     // A second each, a quarter before it and a third after, but none before the start.
     expect(heardBy.map(({ seconds }) => Math.round(seconds * 10) / 10)).toEqual([1.4, 1.6, 1.6])
     expect(heardBy.map(({ language }) => language)).toEqual([undefined, undefined, "es"])
-  }).pipe(Effect.provide([BunServices.layer, ears])),
+  }).pipe(Effect.provide([services, ears])),
 )
 
 it("reads numbers as the line's language says them", () => {
@@ -241,7 +241,7 @@ it.effect("measures a recording played as dialogue, and doesn't hold a stopped o
     // Each line heard wrong, none warned about.
     expect(heard.lines.flatMap((line) => (line._tag === "Line" ? [line.understood] : []))).toEqual([0, 0, 0.5])
     expect(heard.warnings.filter(({ message }) => message.includes("is heard as"))).toEqual([])
-  }).pipe(Effect.provide([BunServices.layer, garbled])),
+  }).pipe(Effect.provide([services, garbled])),
 )
 
 it.effect("tells a recording silent where it's listened to by its samples there", () =>
@@ -258,7 +258,7 @@ it.effect("tells a recording silent where it's listened to by its samples there"
     expect(names(yield* Movie.listen(prepared, { span: { startFrame: 5, durationInFrames: 10 } }))).toEqual(["demo"])
     // Its silent second alone: nothing said there.
     expect(names(yield* Movie.listen(prepared, { span: { startFrame: 10, durationInFrames: 10 } }))).toEqual([])
-  }).pipe(Effect.provide(BunServices.layer)),
+  }).pipe(Effect.provide(services)),
 )
 
 it.effect("holds lines said back to back, or over a recording, to their text, and hears a recording mixed low", () =>
@@ -294,7 +294,7 @@ it.effect("holds lines said back to back, or over a recording, to their text, an
         expect.stringContaining('("Two.") is heard as "Wow."'),
       ]),
     )
-  }).pipe(Effect.provide([BunServices.layer, garbled])),
+  }).pipe(Effect.provide([services, garbled])),
 )
 
 it.effect("tells a recording's silence from its own samples, whatever its gain or what's said over it", () =>
@@ -323,7 +323,7 @@ it.effect("tells a recording's silence from its own samples, whatever its gain o
     expect(heard.warnings.map(({ message }) => message)).toContain(
       'The recording "whisper" is too quiet in the mix to be heard: turn it up',
     )
-  }).pipe(Effect.provide(BunServices.layer)),
+  }).pipe(Effect.provide(services)),
 )
 
 // Whisper is 250 MB: this runs where `corte install hearing` put it, with Kokoro to say a line. corte
@@ -331,7 +331,7 @@ it.effect("tells a recording's silence from its own samples, whatever its gain o
 const ready = await Effect.runPromise(
   Effect.all([Speech.hearingInstalled, Speech.installed("kokoro")]).pipe(
     Effect.map(([hearing, kokoro]) => hearing && kokoro),
-    Effect.provide(BunServices.layer),
+    Effect.provide(services),
   ),
 )
 
@@ -360,6 +360,6 @@ it.effect.skipIf(!ready)(
       const quiet = yield* Movie.listen(yield* prepare(said, undefined), { transcribe: transcriber.transcribe })
       expect(quiet.lines[0]).toMatchObject({ _tag: "Line", understood: 1 })
       expect(quiet.lines[0]?.margin).toBeGreaterThan(10)
-    }).pipe(Effect.provide([Speech.layer(), Speech.transcriber]), Effect.provide(BunServices.layer)),
+    }).pipe(Effect.provide([Speech.layer(), Speech.transcriber]), Effect.provide(services)),
   120_000,
 )

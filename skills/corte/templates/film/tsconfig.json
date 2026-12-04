@@ -11,7 +11,7 @@
     "noUncheckedIndexedAccess": true,
     "skipLibCheck": true,
     "types": ["node"],
-    "plugins": [{ "name": "@effect/language-service", "allowedUnstableApis": ["@effect/platform-bun"] }]
+    "plugins": [{ "name": "@effect/language-service", "allowedUnstableApis": ["@effect/platform-bun", "effect/http"] }]
   },
   "include": ["**/*.ts"]
 }

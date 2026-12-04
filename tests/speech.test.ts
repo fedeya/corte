@@ -1,10 +1,10 @@
-import { BunServices } from "@effect/platform-bun"
 import { expect, it } from "@effect/vitest"
 import { join } from "node:path"
 import { ConfigProvider, Effect, FileSystem, Layer } from "effect"
 import { stereoPcm16, wavSeconds } from "./fixtures/wav.ts"
 import { inter } from "../examples/hello-video/settings.ts"
-import { Composition, Film, Speech, Video } from "corte"
+import { Assets, Composition, Film, Speech, Video } from "corte"
+import { services } from "./support.ts"
 
 const video = { width: 32, height: 16, fps: 10 }
 
@@ -47,7 +47,7 @@ it.effect("trims the silence around a model's takes: a line starts when it's sai
       const spoken: Array<string> = []
       const film = Film.composition({
         video,
-        assets: { fonts: { Inter: inter } },
+        assets: { fonts: [Assets.font("Inter", inter)] },
         timeline: () =>
           Film.shot(
             Black,
@@ -69,7 +69,7 @@ it.effect("trims the silence around a model's takes: a line starts when it's sai
       expect(spoken).toEqual(["Hello there."])
       expect(yield* fs.readDirectory(join(directory, "speech"))).toHaveLength(1)
     }),
-  ).pipe(Effect.provide(BunServices.layer)),
+  ).pipe(Effect.provide(services)),
 )
 
 it.effect("checks every line's model, voice and language before loading anything", () =>
@@ -92,7 +92,7 @@ it.effect("checks every line's model, voice and language before loading anything
       expect(yield* refusal({ text: "Hi.", language: "tlh" })).toBe('Supertonic 3 doesn\'t speak "tlh"')
       expect(yield* fs.readDirectory(directory)).toEqual([])
     }),
-  ).pipe(Effect.provide(BunServices.layer)),
+  ).pipe(Effect.provide(services)),
 )
 
 it.effect("says how to install a model that isn't there", () =>
@@ -107,7 +107,7 @@ it.effect("says how to install a model that isn't there", () =>
       )
       expect(yield* Speech.installed("kitten-nano")).toBe(false)
     }),
-  ).pipe(Effect.provide(BunServices.layer)),
+  ).pipe(Effect.provide(services)),
 )
 
 it("lists every model with what it speaks and needs", () => {
@@ -128,7 +128,7 @@ const installed = await Effect.runPromise(
     Effect.map(Speech.installed(name), (present) => (present ? [name] : [])),
   ).pipe(
     Effect.map((names) => new Set(names.flat())),
-    Effect.provide(BunServices.layer),
+    Effect.provide(services),
   ),
 )
 const present = (name: Speech.Model) => installed.has(name)
@@ -195,7 +195,7 @@ for (const [name, first, second] of lines) {
         expect(seconds(two)).toBeGreaterThan(0.5)
         expect(one?.length).toBe(again?.length)
         expect(one?.every((byte, index) => byte === again?.[index])).toBe(true)
-      }).pipe(Effect.provide(BunServices.layer)),
+      }).pipe(Effect.provide(services)),
     120_000,
   )
 }

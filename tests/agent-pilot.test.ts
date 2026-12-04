@@ -1,9 +1,9 @@
-import { BunServices } from "@effect/platform-bun"
 import { describe, expect, it } from "@effect/vitest"
 import { Effect, FileSystem, Path } from "effect"
 import { checkVideo } from "../benchmarks/agents/check.ts"
 import { type Faults, writeReference } from "../benchmarks/agents/fixtures.ts"
 import { specOf } from "../benchmarks/agents/spec.ts"
+import { services } from "./support.ts"
 
 // The pilot's checker, held to films ffmpeg makes from the briefs' own numbers.
 describe("the agent pilot's checker", () => {
@@ -71,7 +71,7 @@ describe("the agent pilot's checker", () => {
         expect(yield* failed("dialogue", "dim", { dim: true })).toEqual(["shot order", "cut to blue", "cut to green"])
         // A hit cut off after 30 ms of its 100.
         expect(yield* failed("beat", "cut", { cut: { file: "hit.wav", seconds: 0.03 } })).toEqual(["3000 Hz 1"])
-      }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
+      }).pipe(Effect.scoped, Effect.provide(services)),
     120_000,
   )
 })

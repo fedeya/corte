@@ -79,7 +79,7 @@ export const Title = Video.view({
 ## A film from its timeline
 
 ```ts
-import { Captions, Composition, Film, Moment, Sound, Speech, Tempo } from "corte"
+import { Captions, Composition, Film, GoogleFonts, Moment, Sound, Speech, Tempo } from "corte"
 import { Effect } from "effect"
 
 class Narrator extends Speech.Voice<Narrator>()("film/Narrator", { speaker: "NARRATOR" }) {}
@@ -103,7 +103,7 @@ const timeline = () =>
 
 export default Film.composition({
   video: { width: 1920, height: 1080, fps: 30 },
-  assets: { fonts: { Body: new URL("./assets/fonts/Body.ttf", import.meta.url) } },
+  assets: { fonts: [GoogleFonts.Inter({ weight: 600 })] },
   timeline,
   captions: { linger: "0.4 seconds", draw: Captions.box({ fontSize: 46 }) },
 }).pipe(
@@ -249,20 +249,25 @@ Blend modes: `multiply`, `screen`, `overlay`, `darken`, `lighten`, `color-dodge`
   timeline reads its size, and a clip's length, with `yield* Assets.info(Logo)`. A logo or an icon
   as an SVG file is an image too, `Assets.image("Logo", new URL("./logo.svg", import.meta.url))`,
   drawn as vectors at any size: don't redraw it with `h.path` or turn it into a PNG. Its text is
-  drawn with the film's fonts: a family it names (`font-family="Arial"`) is the font under that
-  key, or the one whose file's face it is, and otherwise the default, which `corte check` warns of
-  (`svg_font_missing`). Declare the font it asks for under its name, its own file or one with its
-  metrics, `fonts: { Arial: new URL("./fonts/Arimo-Bold.ttf", import.meta.url) }`. A picture it
-  links to rather than embeds fails the load.
+  drawn with the film's fonts: a family it names (`font-family="Arial"`) is the font of that
+  name, or the one whose file's face it is, and otherwise the default, which `corte check` warns
+  of (`svg_font_missing`). Declare the font it asks for by its name, its own file or one with its
+  metrics, `GoogleFonts.Arimo({ weight: 700, name: "Arial" })`. A picture it links to rather than
+  embeds fails the load.
 - Text without a style is 16 pixels and black, as in CSS: give a label its `fontSize` and `fill`.
 - `fit` is `contain` (default), `cover` or `fill`. `sampling: "pixelated"` for pixel art.
 - Text `y` is the **baseline** of the first line, not its top.
 
 ## Text and layout
 
-- Fonts are TTF or OTF files declared in `assets.fonts` under keys you pick; text picks one with
-  `family: "Key"`. One file is one face, so weights are keys of their own. With more than one
-  font, set `defaultFont`. corte never reads system fonts. A missing key is a typed error.
+- A font face is a value, declared in `assets.fonts: [Body, Bold]` and set by value,
+  `.style({ font: Bold })` on a label or a span. `GoogleFonts` has a function per Google Fonts
+  family, named as next/font names them (`Inter`, `Press_Start_2P`), typed with its weights and
+  italics: `GoogleFonts.Lora({ weight: 500, style: "italic" })`; a weight it lacks doesn't
+  compile. It downloads once into corte's cache and loads offline after. `Assets.font("Brand",
+  url)` is a static TTF or OTF file of your own. One value is one face, so bold is a value of its
+  own, and a span's face replaces its label's. The first declared face is the default; a film
+  that declares none is set in Google's Inter. corte never reads system fonts.
 - `anchor: "start" | "middle" | "end"` aligns each line to `x`; centering needs no measuring.
 - `maxWidth` wraps at spaces, `lineHeight` (1.2) spaces lines, `\n` breaks, `baseline: "last"`
   makes `y` the last line's baseline, so text grows upward (subtitles).
@@ -288,7 +293,7 @@ Blend modes: `multiply`, `screen`, `overlay`, `darken`, `lighten`, `color-dodge`
 - `corte inspect Film.ts --at <frame> --json` prints `layout`: each node's box in the frame, the
   size each text is drawn at and whether it fits, and the stacks whose contents overflow them.
 - When nothing else fits, measure: read the fonts, `reads: { fonts: Video.Fonts }`, and call
-  `Video.textWidth(h.reads.fonts, text, fontSize, family)`. Kerning isn't applied.
+  `Video.textWidth(h.reads.fonts, text, fontSize, Bold)`. Kerning isn't applied.
 
 ## Animation helpers
 
@@ -390,7 +395,7 @@ const line = yield* Narrator.say("And the payoff.")         // { start, end }: a
   Supertonic's license asks you to say the voice is machine-generated, in the credits for
   example, and to impersonate no one.
 - **Captions** come from the lines, under each voice's `speaker`. Burn them in with
-  `captions: { linger: "0.4 seconds", draw: Captions.box({ fontSize, fill, speakerFill, family, background, opacity, bottom }) }`,
+  `captions: { linger: "0.4 seconds", draw: Captions.box({ fontSize, fill, speakerFill, font, background, opacity, bottom }) }`,
   or draw your own with `draw: VideoUI.overlay(Caption)`, a view whose props are
   `{ caption: Captions.Active }`, with `text`, `speaker`, `age` and `remaining` frames; one with
   props of its own maps the caption to them, `VideoUI.overlay(Caption, (caption) => ({ caption, size }))`.
@@ -660,7 +665,7 @@ Run it as `bunx corte <command>` in a project (`bun run corte <command>` inside 
 | `corte strip Film.ts [--scene Hook] --frames 0,12,1.5s --output out/s.png` | A labeled contact sheet of chosen frames (up to 24, frames or moments), or `--samples 8` evenly spaced: the fastest review of motion |
 | `corte timeline Film.ts [--json]` | Every shot's frame range and transition, every sound and line where it plays, at the length it turned out, and warnings (a voice over its own last line, a sound before or past the film) |
 | `corte inspect Film.ts --at 120 [--json]` | The scene IR of one frame: positions, sizes and text as the renderer sees them |
-| `corte check Film.ts [--safe-area 0.05] [--json]` | Builds and lays out every frame, as a render does, without drawing it, and names each font, image, video or source a frame draws that the assets don't declare, with the frames it's on, each frame that fails to build, and each node resvg couldn't draw. Run it before a render: the render stops at the first of them. Its `picture` findings: `text_overflow` and `stack_overflow` (errors: text or a sized stack's contents that don't fit the box); `text_off_frame`, `text_off_safe_area` and `text_off_texture` (warnings: text whose lines hold still past the frame's edge, the safe area's, or the edge of the `h.texture` a source draws it from; one moving across it, as an entrance, isn't reported); `text_missing_glyphs` (warning: characters the font has no glyph for, which draw as an empty box or nothing). Each has its node, text, shot, frames, box and the box it should be within. `--safe-area` takes one share for every edge, or four, top,right,bottom,left: `0.15,0.18,0.35,0.11` is what TikTok, Reels and Shorts leave clear at 9:16 |
+| `corte check Film.ts [--safe-area 0.05] [--json]` | Builds and lays out every frame, as a render does, without drawing it, and names each font, image, video or source a frame draws that the assets don't declare, with the frames it's on, each frame that fails to build, and each node resvg couldn't draw. Run it before a render: the render stops at the first of them. Its `picture` findings: `text_overflow` and `stack_overflow` (errors: text or a sized stack's contents that don't fit the box); `text_off_frame`, `text_off_safe_area` and `text_off_texture` (warnings: text whose lines hold still past the frame's edge, the safe area's, or the edge of the `h.texture` a source draws it from; one moving across it, as an entrance, isn't reported); `text_missing_glyphs` (warning: characters the font has no glyph for, which draw as an empty box or nothing); `text_without_font` (error: text that names no font in a film that declares none). Each has its node, text, shot, frames, box and the box it should be within. `--safe-area` takes one share for every edge, or four, top,right,bottom,left: `0.15,0.18,0.35,0.11` is what TikTok, Reels and Shorts leave clear at 9:16 |
 | `corte render Film.ts --output out/film.mp4 [--scene Hook] [--backend skia-cpu] [--processes 4]` | Export `.mp4` (H.264, no alpha), `.mov` (ProRes 4444, alpha), `.webm` (VP9, alpha) or `.gif` |
 | `corte captions Film.ts --output out/film.srt` | Subtitles as SRT or VTT |
 | `corte listen Film.ts [--scene Hook] [--json]` | Measure the mix: its loudness (LUFS) and true peak (dBTP), how far each voice line stands over what plays under it, and, after `corte install hearing`, the words a speech model hears in each line; with warnings for a buried or misheard line, a mix far from −14 LUFS, and a true peak over −1 |
@@ -696,9 +701,10 @@ with `next: "corte doctor"` when something isn't installed.
 | `FrameError` with `FrameOutOfRangeError` or `OutsideSceneError` | A frame past the end of the film or of the `--scene`; frames count from 0 |
 | `OutOfReachError` | resvg, the default backend, would draw a node more than twice the frame's size from the pixels it joins, under a group's opacity, blend, clip, mask, blur or shadow: a shadow cast from far outside the frame, say. Its message names the node's kind, its place in `corte inspect --json`'s tree and the pixels it would cover. Bring what lies far outside the frame nearer it or leave it out, or shorten the shadow's offset or the blur. `corte check` names every one before a render |
 | `MissingAsset` | Text names a font key, or an image or video names an id, that `assets` doesn't declare. `corte check` names every one before a render |
+| `TextWithoutFontError` | Text names no font in a film that declares none: declare the font to set it in. Its message names the text, its node and the frame. `corte check` names every one before a render (`text_without_font`) |
 | `SceneTreeError` with `InvalidTreeError` | A view drew something the scene doesn't take: a `NaN` or `Infinity` in a position or a path, an element where it can't go. The message names the view by its `Video.view` name, the value, `got "M 12 NaN L 40 NaN"`, and where in the scene: fix the arithmetic that made it, often a division by a length that can be 0 |
 | `SceneTreeError` with `ComponentFailedError` | A view threw: which component and what it threw |
-| `AssetError` with `NoDefaultFontError`, `SameFaceError`, `AssetUnreadableError`, `NotAFontError`, `NotAnImageError`, `NoSoundError`, `SoundDecodeError`, `AssetNameTakenError`, `FfmpegUnavailableError`, … | A declared font, image, video or sound file can't load; fails before the first frame, naming the asset and its file |
+| `AssetError` with `NoDefaultFontError`, `NoFontsError` (an SVG draws text and the film declares no font), `SameFaceError`, `AssetUnreadableError`, `NotAFontError`, `NotAnImageError`, `NoSoundError`, `SoundDecodeError`, `AssetNameTakenError`, `FfmpegUnavailableError`, … | A declared font, image, video or sound file can't load; fails before the first frame, naming the asset and its file |
 | `SourceError` with `InvalidParamsError`, `DrawFailedError`, `PartUnreadableError`, `GpuFailedError`, … | A pixel source or 3D world failed, named by `source`. `PartUnreadableError` holds the `SpaceError` of the mesh or texture it couldn't read; `GpuFailedError` holds the `GpuError`, whose `GpuNotInstalledError` means the native 3D renderer isn't on this machine |
 | `SpaceError` with `InvalidObjError`, `InvalidGltfError`, `MeshUnreadableError`, `UnknownMeshFormatError`, … | `Space.obj`, `Space.gltf` or `Space.glb` can't read a mesh. In a render it arrives inside a `SourceError`'s `PartUnreadableError` |
 | `RasterError` with `RasterFailedError`, `BackendNotInstalledError`, `BackendLoadError`, … | The rasterizer couldn't draw; `BackendNotInstalledError` means the skia-cpu backend has no build here: use `--backend resvg` |

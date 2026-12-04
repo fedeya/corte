@@ -7,14 +7,18 @@ import * as Option from "effect/Option"
 import * as Path from "effect/Path"
 import type * as PlatformError from "effect/PlatformError"
 import * as Predicate from "effect/Predicate"
+import * as Result from "effect/Result"
 import * as Schema from "effect/Schema"
 import type * as Scope from "effect/Scope"
 import * as Semaphore from "effect/Semaphore"
 import type * as Types from "effect/Types"
 import * as ChildProcess from "effect/process/ChildProcess"
+import type * as HttpClient from "effect/http/HttpClient"
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner"
 import { imageSize } from "image-size"
 import { FfmpegUnavailableError } from "../internal/ffmpeg.ts"
+import * as Fonts from "../internal/fonts.ts"
+import { FontDownloadError, isFontFile, type FontFile } from "../internal/fonts.ts"
 import * as Vector from "../internal/vector.ts"
 import type * as Timeline from "../internal/timeline.ts"
 import type * as Pixels from "../pixels.ts"
@@ -25,6 +29,8 @@ import * as Metrics from "../text/metrics.ts"
 // Why the assets can't load: each reason names the asset and what was wrong with it.
 
 export { FfmpegUnavailableError }
+export { FontDownloadError, isFontFile }
+export type { FontFile }
 
 /**
  * What kind of file an asset is.
@@ -35,57 +41,24 @@ export const AssetKind = Schema.Literals(["font", "image", "video", "sound", "so
 export type AssetKind = typeof AssetKind.Type
 
 /**
- * A film draws text and `assets.fonts` declares no font to set it in. A film without text needs
- * none. `path` is where the text is in the frame, as `corte inspect` prints it; `asset`, the SVG
- * image whose text it is.
+ * An SVG image draws text, and there is no font to set it in: the film declares none, and Google's
+ * Inter, which it would be set in, didn't download. Connect once, declare a font, or export the
+ * SVG's text as paths. `asset` is the image, `path` its file.
  *
  * @category errors
  */
 export class NoFontsError extends Schema.TaggedError<NoFontsError>("corte/Assets/NoFontsError")("NoFontsError", {
-  path: Schema.optionalKey(Schema.String),
-  asset: Schema.optionalKey(Schema.String),
+  asset: Schema.String,
+  path: Schema.String,
 }) {
   override get message(): string {
-    const what =
-      this.asset !== undefined
-        ? `The SVG "${this.asset}" draws text`
-        : this.path !== undefined
-          ? `The text at ${this.path} needs a font`
-          : "Text needs a font"
-    return `${what}, and assets.fonts declares none: declare the font to set it in`
+    return `The SVG "${this.asset}" (${this.path}) draws text, and there is no font to set it in: connect once to download Google's Inter, declare a font, or export its text as paths`
   }
 }
 
 /**
- * There's more than one font, and no `defaultFont` to say which one text that names none uses.
- * `fonts` lists the keys to choose from.
- *
- * @category errors
- */
-export class NoDefaultFontError extends Schema.TaggedError<NoDefaultFontError>("corte/Assets/NoDefaultFontError")(
-  "NoDefaultFontError",
-  { fonts: Schema.Array(Schema.String) },
-) {
-  override get message(): string {
-    return `Name the defaultFont among ${this.fonts.map((key) => `"${key}"`).join(", ")}`
-  }
-}
-
-/**
- * `defaultFont` names a key that isn't one of `assets.fonts`.
- *
- * @category errors
- */
-export class UnknownDefaultFontError extends Schema.TaggedError<UnknownDefaultFontError>(
-  "corte/Assets/UnknownDefaultFontError",
-)("UnknownDefaultFontError", { font: Schema.String, fonts: Schema.Array(Schema.String) }) {
-  override get message(): string {
-    return `The defaultFont "${this.font}" is not one of assets.fonts: ${this.fonts.map((key) => `"${key}"`).join(", ")}`
-  }
-}
-
-/**
- * Two font keys are files of the same face, the same family, weight and style: declare it once.
+ * Two fonts under different names are the same face, the same family, weight and style: declare it
+ * once.
  *
  * @category errors
  */
@@ -292,8 +265,7 @@ const article = (kind: AssetKind) => (kind === "image" ? "an image" : `a ${kind}
 export class AssetError extends Schema.TaggedError<AssetError>("corte/Assets/AssetError")("AssetError", {
   reason: Schema.Union([
     NoFontsError,
-    NoDefaultFontError,
-    UnknownDefaultFontError,
+    FontDownloadError,
     SameFaceError,
     AssetUnreadableError,
     NotAFontError,
@@ -318,6 +290,26 @@ export class AssetError extends Schema.TaggedError<AssetError>("corte/Assets/Ass
 }
 
 type Source = string | URL
+
+/**
+ * A font file, TTF or OTF, for a composition to set text in: one face, under a name. Make it once,
+ * as a value, declare it in the composition's `assets.fonts`, and set text in it with
+ * `.style({ font: Brand })`. The name is what an imported SVG's text names it by: an SVG asking for
+ * `font-family="Arial"` is set in the face named `Arial`. Google Fonts' faces come from `GoogleFonts`.
+ *
+ * ```ts
+ * import { Assets, GoogleFonts } from "corte"
+ *
+ * export const Brand = Assets.font("Brand", new URL("./Brand-Bold.otf", import.meta.url))
+ * export const Body = GoogleFonts.Inter()
+ *
+ * // Text that names no font is set in the first.
+ * export const assets: Assets.Options = { fonts: [Body, Brand] }
+ * ```
+ *
+ * @category constructors
+ */
+export const font = (name: string, file: Source): FontFile => Fonts.make(name, { _tag: "File", file })
 
 const ImageFileTypeId = "~corte/Assets/ImageFile"
 
@@ -365,7 +357,7 @@ export const isImageFile = (u: unknown): u is ImageFile => Predicate.hasProperty
  *
  * export default Film.composition({
  *   video: { width: 1920, height: 1080, fps: 30 },
- *   assets: { fonts: { Body: new URL("./Inter.otf", import.meta.url) }, images: [Logo] },
+ *   assets: { images: [Logo] },
  *   timeline: () => Film.shot(Card, Effect.sleep("2 seconds")),
  * }).pipe(Composition.entry)
  * ```
@@ -461,7 +453,7 @@ type Points = Readonly<Record<string, Duration.Input>> & { readonly start?: neve
  *
  * export default Film.composition({
  *   video: { width: 1920, height: 1080, fps: 30 },
- *   assets: { fonts: { Body: new URL("./Inter.otf", import.meta.url) }, sounds: [Track] },
+ *   assets: { sounds: [Track] },
  *   timeline: () =>
  *     Effect.gen(function* () {
  *       const track = yield* Sound.play(Track)
@@ -494,19 +486,17 @@ const identity = <A>(a: A) => a
  * once before rendering:
  *
  * ```ts
- * import { Assets } from "corte"
+ * import { Assets, GoogleFonts } from "corte"
  *
  * // Made once, as values: the timeline plays this one, `Sound.play(Crowd)`, and views draw the others.
  * export const Crowd = Assets.sound("Crowd", new URL("./crowd.wav", import.meta.url))
  * export const Orbit = Assets.image("Orbit", new URL("./orbit.png", import.meta.url))
  * export const Footage = Assets.video("Footage", new URL("./crowd.mp4", import.meta.url))
+ * export const Body = GoogleFonts.Inter()
+ * export const Mono = Assets.font("Mono", new URL("./JetBrainsMono-Medium.ttf", import.meta.url))
  *
  * export const assets: Assets.Options = {
- *   fonts: {
- *     Inter: new URL("./Inter-SemiBold.otf", import.meta.url),
- *     Mono: new URL("./JetBrainsMono-Medium.ttf", import.meta.url),
- *   },
- *   defaultFont: "Inter",
+ *   fonts: [Body, Mono],
  *   images: [Orbit],
  *   videos: [Footage],
  *   sounds: [Crowd],
@@ -517,13 +507,12 @@ const identity = <A>(a: A) => a
  */
 export interface Options<Sources extends Pixels.Any = Pixels.Source<never>> {
   /**
-   * Font files by key. Text names a key in `family`; text that names none uses `defaultFont`.
-   * Each file is one face, so weights are keys of their own: `{ Inter, "Inter Bold": bold }`. A
-   * film that draws no text needs none; one that does fails with `NoFontsError` where it's drawn.
+   * The faces text is set in, made with `Assets.font` or `GoogleFonts`: `.style({ font: Bold })`
+   * sets text in one. Text that names none is set in the first, and a face that lacks a character
+   * falls back to the next. Left out, text is set in Google's Inter, downloaded once into corte's
+   * cache; a film without text needs no font and no download.
    */
-  readonly fonts?: Readonly<Record<string, Source>>
-  /** The key for text that names none. Only needed when there is more than one font. */
-  readonly defaultFont?: string
+  readonly fonts?: ReadonlyArray<FontFile> | undefined
   /** Image files the composition draws, made with `Assets.image`: `h.image.source(Logo)` draws one. */
   readonly images?: ReadonlyArray<ImageFile>
   /** Video files the composition draws frames of, made with `Assets.video`, decoded with FFmpeg. */
@@ -541,12 +530,12 @@ export interface Options<Sources extends Pixels.Any = Pixels.Source<never>> {
 }
 
 /**
- * A declared font file and the face renderers know it by.
+ * A declared font, loaded: its name, the face renderers know it by, and its file.
  *
  * @category models
  */
-export interface FontFile {
-  readonly key: string
+export interface Font {
+  readonly name: string
   readonly face: Metrics.Face
   readonly path: string
   readonly bytes: Uint8Array
@@ -578,10 +567,10 @@ export interface Drawing {
   readonly content: string
   readonly pictures: ReadonlyArray<{ readonly type: RasterType; readonly bytes: Uint8Array }>
   /**
-   * The font families its text asks for that are neither a key of the composition's fonts nor a
-   * face of one, which it draws in the default font instead: `corte check` names them. A family
-   * named by a key is drawn in that key's font: `fonts: { Arial: arimo }` draws a logo's Arial in
-   * Arimo, which has its metrics.
+   * The font families its text asks for that are neither the name of one of the composition's fonts
+   * nor a face of one, which it draws in the default font instead: `corte check` names them. A
+   * family a font is named by is drawn in that font: `GoogleFonts.Arimo({ name: "Arial" })` draws a
+   * logo's Arial in Arimo, which has its metrics.
    */
   readonly missingFonts: ReadonlyArray<string>
 }
@@ -690,10 +679,10 @@ export interface DecodedSound extends Samples {
  * @category models
  */
 export interface Loaded {
-  /** The metrics of every declared font, by key: what every frame shares as `Video.Fonts`. */
+  /** The metrics of every declared font, by name: what every frame shares as `Video.Fonts`. */
   readonly fonts: Metrics.Fonts
-  /** The font files, the default first. */
-  readonly files: ReadonlyArray<FontFile>
+  /** The fonts, in fallback order, the default first. */
+  readonly files: ReadonlyArray<Font>
   readonly images: ReadonlyMap<AssetId, Image>
   readonly videos: ReadonlyMap<AssetId, Clip>
   /** The declared sound files, decoded, by name. */
@@ -732,57 +721,77 @@ const pathOf = (source: Source) =>
   })
 
 /**
- * Reads the declared fonts: their files, in fallback order (the default first), their faces, and
- * their metrics. Two keys can't hold the same face: renderers couldn't tell them apart.
+ * Reads the declared fonts, in fallback order (the default first): their files, downloading Google
+ * faces into corte's cache, their faces and their metrics. One name is one face: the same font
+ * declared twice loads once, and another under its name fails. Two names can't hold the same face:
+ * renderers couldn't tell them apart. A film that declares none gets Google's Inter; when it can't
+ * be downloaded, the film loads without a font, and only text fails, where it's drawn.
  *
  * @category loading
  */
-export const fonts = Effect.fn("Assets.fonts")(function* (options: Pick<Options, "fonts" | "defaultFont">) {
+export const fonts = Effect.fn("Assets.fonts")(function* (options: Pick<Options, "fonts">) {
   const fs = yield* FileSystem.FileSystem
-  const declared = options.fonts ?? {}
-  const { defaultFont } = options
-  const keys = Object.keys(declared)
-  const defaultFamily = defaultFont ?? (keys.length === 1 ? keys[0] : undefined)
-  // A film without text needs no font: text fails where it's drawn, with `NoFontsError`.
-  if (keys.length === 0 && defaultFont === undefined) {
-    const fonts: Metrics.Fonts = { families: {} }
-    const files: ReadonlyArray<FontFile> = []
-    return { fonts, files }
+  const given = options.fonts ?? []
+  const declared: ReadonlyArray<FontFile> =
+    given.length > 0
+      ? given
+      : [Fonts.make(Fonts.googleName(Fonts.defaultFace), { _tag: "Google", ...Fonts.defaultFace })]
+  // The default Inter is only needed for text: without it, the film loads, and text fails where it's
+  // drawn, saying why.
+  if (given.length === 0) {
+    const fetched = yield* Fonts.google(Fonts.googleName(Fonts.defaultFace), Fonts.defaultFace).pipe(Effect.result)
+    if (Result.isFailure(fetched)) {
+      const fonts: Metrics.Fonts = { families: {}, unavailable: String(fetched.failure.cause) }
+      const none: ReadonlyArray<Font> = []
+      return { fonts, files: none }
+    }
   }
-  if (defaultFamily === undefined) return yield* fail(new NoDefaultFontError({ fonts: keys }))
-  if (!keys.includes(defaultFamily)) {
-    return yield* fail(new UnknownDefaultFontError({ font: defaultFamily, fonts: keys }))
+  const byName = new Map<string, FontFile>()
+  for (const font of declared) {
+    const other = byName.get(font.name)
+    if (other === undefined) byName.set(font.name, font)
+    else if (!sameOrigin(other.origin, font.origin)) {
+      return yield* fail(new AssetNameTakenError({ key: font.name, first: "font", second: "font" }))
+    }
   }
-  const ordered = [defaultFamily, ...keys.filter((key) => key !== defaultFamily)]
   const files = yield* Effect.forEach(
-    ordered,
-    Effect.fnUntraced(function* (key) {
-      const source = declared[key] ?? ""
+    [...byName.values()],
+    Effect.fnUntraced(function* ({ name, origin }) {
       const unreadable = (path: string) => (cause: unknown) =>
-        new AssetError({ reason: new AssetUnreadableError({ kind: "font", asset: key, path, cause }) })
-      const file = yield* pathOf(source).pipe(Effect.mapError(unreadable(String(source))))
+        new AssetError({ reason: new AssetUnreadableError({ kind: "font", asset: name, path, cause }) })
+      const file =
+        origin._tag === "File"
+          ? yield* pathOf(origin.file).pipe(Effect.mapError(unreadable(String(origin.file))))
+          : yield* Fonts.google(name, origin).pipe(Effect.mapError((reason) => new AssetError({ reason })))
       const bytes = yield* fs.readFile(file).pipe(Effect.mapError(unreadable(file)))
-      const metrics = yield* Metrics.parse(bytes, key).pipe(
+      const metrics = yield* Metrics.parse(bytes, name).pipe(
         Effect.mapError(
-          ({ problem }) => new AssetError({ reason: new NotAFontError({ asset: key, path: file, problem }) }),
+          ({ problem }) => new AssetError({ reason: new NotAFontError({ asset: name, path: file, problem }) }),
         ),
       )
-      return { key, face: metrics.face, path: file, bytes, metrics }
+      return { name, face: metrics.face, path: file, bytes, metrics }
     }),
   )
   const seen = new Map<string, string>()
-  for (const { key, face } of files) {
+  for (const { name, face } of files) {
     const id = `${face.family}/${face.weight}/${face.style}`
     const other = seen.get(id)
-    if (other !== undefined) return yield* fail(new SameFaceError({ first: other, second: key, face }))
-    seen.set(id, key)
+    if (other !== undefined) return yield* fail(new SameFaceError({ first: other, second: name, face }))
+    seen.set(id, name)
   }
   const measured: Metrics.Fonts = {
-    defaultFamily,
-    families: Object.fromEntries(files.map(({ key, metrics }) => [key, metrics])),
+    ...(files[0] === undefined ? {} : { defaultFamily: files[0].name }),
+    families: Object.fromEntries(files.map(({ name, metrics }) => [name, metrics])),
   }
-  return { fonts: measured, files: files.map(({ key, face, path, bytes }): FontFile => ({ key, face, path, bytes })) }
+  return { fonts: measured, files: files.map(({ name, face, path, bytes }): Font => ({ name, face, path, bytes })) }
 })
+
+const sameOrigin = (a: Fonts.FontOrigin, b: Fonts.FontOrigin) =>
+  a._tag === "File" && b._tag === "File"
+    ? String(a.file) === String(b.file)
+    : a._tag === "Google" && b._tag === "Google"
+      ? a.family === b.family && a.weight === b.weight && a.style === b.style
+      : false
 
 const Probe = Schema.Struct({
   format: Schema.Struct({ duration: Schema.FiniteFromString, start_time: Schema.optionalKey(Schema.String) }),
@@ -1158,7 +1167,7 @@ const loadAll = Effect.fn("Assets.load")(function* <R, E>(
       if (text === undefined) return yield* notAnImage
       const fallback = measured.defaultFamily
       if (fallback === undefined && Vector.textIn(text)) {
-        return yield* fail(new NoFontsError({ asset: id }))
+        return yield* fail(new NoFontsError({ asset: id, path: file }))
       }
       const { width, height, content, pictures, missingFonts } = yield* Vector.read(text, id, {
         files: files.map(({ path }) => path),
@@ -1345,9 +1354,16 @@ export const layer = <Sources extends Pixels.Any = never>(
  */
 export type LoadError = AssetError | Pixels.SourceError
 /**
- * What loading assets needs: the file system and paths, processes for FFmpeg, and a scope that what
- * it loads lasts for.
+ * What loading assets needs: the file system and paths, processes for FFmpeg, HTTP for Google
+ * Fonts' faces not yet in corte's cache, and a scope that what it loads lasts for. The `corte`
+ * command provides them all; a program of its own provides `FetchHttpClient.layer` besides its
+ * platform's services.
  *
  * @category loading
  */
-export type LoadRequirements = FileSystem.FileSystem | Path.Path | ChildProcessSpawner.ChildProcessSpawner | Scope.Scope
+export type LoadRequirements =
+  | FileSystem.FileSystem
+  | Path.Path
+  | ChildProcessSpawner.ChildProcessSpawner
+  | HttpClient.HttpClient
+  | Scope.Scope

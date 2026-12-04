@@ -128,7 +128,7 @@ export type PlayOptions = {
  *
  * export default Film.composition({
  *   video: { width: 1920, height: 1080, fps: 30 },
- *   assets: { fonts: { Inter: new URL("./Inter-SemiBold.otf", import.meta.url) }, videos: [Demo] },
+ *   assets: { videos: [Demo] },
  *   timeline: () =>
  *     Effect.gen(function* () {
  *       // Three seconds of the video, from 2 s in, as they were shot.

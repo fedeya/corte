@@ -21,6 +21,7 @@ import {
   type Vec3,
   windmill,
 } from "./world.ts"
+import { Mono } from "./fonts.ts"
 
 // Act one: a nature documentary. The pampa at dawn, Spot, and what someone forgot to load.
 
@@ -180,15 +181,15 @@ export const Spot = Video.view({
               .children(
                 h.label
                   .geometry({ x: 120, y: 190 })
-                  .style({ fontSize: 120, fill: "#E8FCFF", family: "Mono" })
+                  .style({ fontSize: 120, fill: "#E8FCFF", font: Mono })
                   .children(count.toLocaleString("en-US")),
                 h.label
                   .geometry({ x: 126, y: 246 })
-                  .style({ fontSize: 34, fill: "#9EEFFF", family: "Mono", letterSpacing: 10 })
+                  .style({ fontSize: 34, fill: "#9EEFFF", font: Mono, letterSpacing: 10 })
                   .children("TRIANGLES"),
                 h.label
                   .geometry({ x: 126, y: 290 })
-                  .style({ fontSize: 24, fill: "#6FD3E6", family: "Mono", letterSpacing: 4 })
+                  .style({ fontSize: 24, fill: "#6FD3E6", font: Mono, letterSpacing: 4 })
                   .children(`${triangles} facing the camera`),
               ),
           ),

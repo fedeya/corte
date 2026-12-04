@@ -1,10 +1,9 @@
-import { BunServices } from "@effect/platform-bun"
 import { expect, it } from "@effect/vitest"
 import { existsSync } from "node:fs"
 import { fileURLToPath } from "node:url"
 import { Effect, Schema } from "effect"
 import { Rasterizer, Scene, Skia, Video, VideoUI } from "corte"
-import { resvg } from "./support.ts"
+import { resvg, services } from "./support.ts"
 
 const viewport = { width: 400, height: 200 }
 const black = Scene.rect({ x: 0, y: 0, width: 400, height: 200, fill: "#000000" })
@@ -39,7 +38,7 @@ it.effect("runs text along a curve, its anchor at an offset along it", () =>
     // Drawn the other way, the curve carries the word on its other side: under the arch.
     const under = yield* look(frame(along({ d: "M 400 0 Q 200 -150 0 0", offset: 0.5 }, { anchor: "middle" })))
     expect(under.inkRows()[0]).toBeGreaterThan(65)
-  }).pipe(Effect.provide(BunServices.layer)),
+  }).pipe(Effect.provide(services)),
 )
 
 it.effect("gives a stack the curve's box, grown by the text's size", () =>
@@ -58,7 +57,7 @@ it.effect("gives a stack the curve's box, grown by the text's size", () =>
     )
     expect(at(145, 5)).toEqual([255, 255, 255])
     expect(at(135, 5)).toEqual([0, 0, 0])
-  }).pipe(Effect.provide(BunServices.layer)),
+  }).pipe(Effect.provide(services)),
 )
 
 it.effect("compiles a label with a path, and refuses spans on one, or the fields of text in lines", () =>
@@ -99,7 +98,7 @@ it.effect("compiles a label with a path, and refuses spans on one, or the fields
     })
     yield* Effect.flip(decode({ kind: "text", text: "a", paint: { ...curved, maxWidth: 100 } }))
     yield* Effect.flip(decode({ kind: "text", text: "a", paint: curved, runs: [{ text: "a" }] }))
-  }).pipe(Effect.provide(BunServices.layer)),
+  }).pipe(Effect.provide(services)),
 )
 
 // The addon is built only on macOS ARM64 (bun run build:skia); elsewhere this comparison is skipped.
@@ -133,5 +132,5 @@ it.effect.skipIf(!skiaBuild)("sets text along a curve on Skia as on resvg", () =
       }
       expect(differing / (expected.length / 4)).toBeLessThan(0.01)
     }
-  }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
+  }).pipe(Effect.scoped, Effect.provide(services)),
 )

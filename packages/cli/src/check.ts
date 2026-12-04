@@ -59,8 +59,9 @@ export interface Box {
  *   cuts it before a source draws the texture on the frame.
  * - `text_missing_glyphs` (warning): text with characters its font has no glyph for, which draw as
  *   an empty box or nothing.
- * - `svg_font_missing` (warning): an SVG image whose text asks for a font family that is neither a
- *   key of the composition's fonts nor a face of one, so it's drawn in the default font instead.
+ * - `svg_font_missing` (warning): an SVG image whose text asks for a font family that is neither
+ *   the name of one of the composition's fonts nor a face of one, so it's drawn in the default font
+ *   instead.
  */
 export interface Finding {
   readonly code:
@@ -71,6 +72,7 @@ export interface Finding {
     | "text_off_texture"
     | "text_missing_glyphs"
     | "svg_font_missing"
+    | "text_without_font"
   readonly severity: "error" | "warning"
   /** Where it is in the frame's tree, as `corte inspect --json` prints it. */
   readonly node: string
@@ -219,7 +221,7 @@ const pictureOf = (
           box,
           missing: drawing.missingFonts,
           asset,
-          message: `Image "${asset}" at ${node} sets text in ${named}, which none of assets.fonts is, so it's drawn in "${drawing.drawnIn}" instead: declare a font under that name in assets.fonts, its own file or one with its metrics, or export the SVG's text as paths`,
+          message: `Image "${asset}" at ${node} sets text in ${named}, which none of assets.fonts is, so it's drawn in "${drawing.drawnIn}" instead: declare a font by that name in assets.fonts, its own file (Assets.font(${JSON.stringify(drawing.missingFonts[0])}, file)) or a Google face with its metrics ({ name: ${JSON.stringify(drawing.missingFonts[0])} }), or export the SVG's text as paths`,
         },
       ]
     }
@@ -237,6 +239,18 @@ const pictureOf = (
     }
     if (text === undefined) return []
     const quoted = JSON.stringify(text.text.length > 40 ? `${text.text.slice(0, 39)}…` : text.text)
+    if (text.fontless === true) {
+      return [
+        {
+          code: "text_without_font",
+          severity: "error",
+          node,
+          text: text.text,
+          box,
+          message: `Text ${quoted} at ${node} has no font: assets.fonts declares none, and Google's Inter, which it would be set in, didn't download. Connect once to download Inter, or declare a font`,
+        },
+      ]
+    }
     const found: Array<Found> = []
     if (!text.fits) {
       found.push({
@@ -350,29 +364,8 @@ export const references = (node: Scene.Node): ReadonlyArray<Reference> => {
   }
 }
 
-// Whether a node sets text in the default font: text, or a run of it, that names no family.
-const setsDefault = (node: Scene.Node): boolean => {
-  switch (node.kind) {
-    case "group":
-      return [...(node.mask ?? []), ...node.children].some(setsDefault)
-    case "text":
-      return (
-        node.paint.family === undefined &&
-        (!("runs" in node) || node.runs === undefined || node.runs.some((run) => run.family === undefined))
-      )
-    case "pixels":
-      return (node.inputs ?? []).some((input) => input.children.some(setsDefault))
-    default:
-      return false
-  }
-}
-
 const declare = {
-  // The key "" is the default font, which a film that declares no font hasn't.
-  font: (key: string) =>
-    key === ""
-      ? "Text names no font, and assets.fonts declares none: declare the font to set it in"
-      : `Font "${key}" isn't declared: add a file for it to assets.fonts, under "${key}"`,
+  font: (key: string) => `Font "${key}" isn't declared: add a file for it to assets.fonts, under "${key}"`,
   image: (key: string) =>
     `Image "${key}" isn't declared: add the value Assets.image("${key}", …) makes to assets.images`,
   video: (key: string) =>
@@ -516,12 +509,7 @@ export const check = Effect.fnUntraced(function* <E>(prepared: Composition.Prepa
     }
     // Each name once a frame.
     const named = new Map(
-      [
-        ...references(built.value.root),
-        ...(assets.fonts.defaultFamily === undefined && setsDefault(built.value.root)
-          ? [{ kind: "font" as const, key: "" }]
-          : []),
-      ].map((reference) => [`${reference.kind}:${reference.key}`, reference]),
+      references(built.value.root).map((reference) => [`${reference.kind}:${reference.key}`, reference]),
     )
     for (const [id, { kind, key }] of named) {
       if (declared[kind].has(key)) continue

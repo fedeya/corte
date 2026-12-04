@@ -1,4 +1,3 @@
-import { BunServices } from "@effect/platform-bun"
 import { expect, it } from "@effect/vitest"
 import { expectTypeOf } from "vitest"
 import { Atom } from "effect/reactivity"
@@ -6,6 +5,7 @@ import { Component, UiAtom, UiSchema } from "effect/ui"
 import { Duration, Effect, Option, Schema } from "effect"
 import { assets } from "../examples/hello-video/settings.ts"
 import { Assets, Captions, Composition, Cut, Film, Moment, Replay, type Scene, Speech, Video, VideoUI } from "corte"
+import { services } from "./support.ts"
 
 const viewport = { width: 40, height: 24 }
 
@@ -65,7 +65,7 @@ it.effect("shares the shot's moment, and each window's, with the components belo
     // Inside it, frames and length count from where it opens; the film's frame doesn't move.
     expect(yield* at(7)).toEqual(["shot 3/8", "late 1/3", "helper 1 beat 7", "inner 0/2"])
     expect(yield* at(2)).toEqual(["shot 2/4", "late 0/3", "helper 0 beat 2"])
-  }).pipe(Effect.provide(BunServices.layer)),
+  }).pipe(Effect.provide(services)),
 )
 
 it.effect("opens and closes a window on the film's moments, on the frames they fall in, wherever its shot is", () =>
@@ -196,7 +196,7 @@ it.effect("opens and closes a window on the film's moments, on the frames they f
         ),
     })
     expect(Typed).toBeDefined()
-  }).pipe(Effect.provide(BunServices.layer)),
+  }).pipe(Effect.provide(services)),
 )
 
 it.effect("draws a whole composition from the moment and the fonts, with no props", () =>
@@ -210,7 +210,7 @@ it.effect("draws a whole composition from the moment and the fonts, with no prop
     const whole = VideoUI.composition({ video: { ...format, durationInFrames: 6 }, assets, component: Measured })
     const prepared = yield* Composition.prepare(whole, undefined)
     expect(texts((yield* prepared.sceneAt(Composition.FrameIndex.make(3))).root)).toEqual(["3 measured"])
-  }).pipe(Effect.provide(BunServices.layer)),
+  }).pipe(Effect.provide(services)),
 )
 
 it.effect("draws at a moment of its own, whatever the moment around it", () =>
@@ -254,7 +254,7 @@ it.effect("draws at a moment of its own, whatever the moment around it", () =>
       view: (h) => Video.at(h, { now: { ...now, fps: 0 } }, () => Clock(h, { props: { label: "never" } })),
     })
     expect((yield* Effect.flip(VideoUI.prerender(Broken, {}, viewport))).message).toContain("fps")
-  }).pipe(Effect.provide(BunServices.layer)),
+  }).pipe(Effect.provide(services)),
 )
 
 it.effect("draws a component under the shared values it's given, by key", () =>
@@ -333,7 +333,7 @@ it.effect("draws a component under the shared values it's given, by key", () =>
       VideoUI.mount(Clock, { label: "live" }, viewport),
     ]
     expect(misuses).toHaveLength(5)
-  }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
+  }).pipe(Effect.scoped, Effect.provide(services)),
 )
 
 it.effect("gives the moment a film gives a view, the film's or a shot's", () =>
@@ -402,7 +402,7 @@ it.effect("gives the moment a film gives a view, the film's or a shot's", () =>
     expect(refused.reason).toMatchObject({ _tag: "InvalidSharedValueError", key: "Cut.Cut" })
     // @ts-expect-error Without the cut, it doesn't compile: it reads it.
     expect(VideoUI.prerender(Which, {}, viewport, { shared: [[Video.Time, shot]] })).toBeDefined()
-  }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
+  }).pipe(Effect.scoped, Effect.provide(services)),
 )
 
 it.effect("draws each shot of a film alone as the film draws it, on every frame it's on", () =>
@@ -494,7 +494,7 @@ it.effect("draws each shot of a film alone as the film draws it, on every frame 
     const notFilm = yield* Effect.flip(Film.still(other, Plain))
     expect(notFilm).toMatchObject({ reason: { _tag: "UnknownShotError", view: "Plain", shots: [] } })
     expect(notFilm.message).toContain("this composition isn't a film")
-  }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
+  }).pipe(Effect.scoped, Effect.provide(services)),
 )
 
 it.effect("finds a view's shot as corte frame --scene does: keyed by its name, else its first", () =>
@@ -534,7 +534,7 @@ it.effect("finds a view's shot as corte frame --scene does: keyed by its name, e
     expect(Option.map(found, ({ key, props }) => [key, props])).toEqual(Option.some(["Title", { text: "Day" }]))
     expect(Option.map(Cut.find(cut, Title, { key: "night" }), ({ key }) => key)).toEqual(Option.some("night"))
     expect(Option.map(Cut.find(cut, Plain), ({ key }) => key)).toEqual(Option.some("first"))
-  }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
+  }).pipe(Effect.scoped, Effect.provide(services)),
 )
 
 it.effect("hands burned-in captions the film's moment", () =>
@@ -559,7 +559,7 @@ it.effect("hands burned-in captions the film's moment", () =>
     }).pipe(Composition.provide(hush))
     const prepared = yield* Composition.prepare(whole, undefined)
     expect(texts((yield* prepared.sceneAt(Composition.FrameIndex.make(1))).root)).toContain("hi at 1")
-  }).pipe(Effect.provide(BunServices.layer)),
+  }).pipe(Effect.provide(services)),
 )
 
 it.effect("hands burned-in captions the film's cut, to style one by the shot it's over", () =>
@@ -641,7 +641,7 @@ it.effect("hands burned-in captions the film's cut, to style one by the shot it'
       frame,
     )
     expect(texts(sized.root)).toEqual(["hi 44"])
-  }).pipe(Effect.provide(BunServices.layer)),
+  }).pipe(Effect.provide(services)),
 )
 
 it.effect("reads the moment where there is one, and goes without where there isn't", () =>
@@ -698,7 +698,7 @@ it.effect("takes slow motion and unkeyed windows", () =>
     const whole = VideoUI.composition({ video: { ...format, durationInFrames: 6 }, assets, component: Slow })
     const prepared = yield* Composition.prepare(whole, undefined)
     expect(texts((yield* prepared.sceneAt(Composition.FrameIndex.make(5))).root)).toEqual(["slow 2.5", "then"])
-  }).pipe(Effect.provide(BunServices.layer)),
+  }).pipe(Effect.provide(services)),
 )
 
 it.effect("refuses to replay an edit that reads shared state, typed", () =>

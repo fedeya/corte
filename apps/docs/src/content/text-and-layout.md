@@ -8,30 +8,32 @@ corte reads the declared fonts' tables, so it knows how wide text is before anyt
 
 ## Fonts
 
-Fonts are declared in the assets under keys you choose; text names a key in `family`. Text that names none uses `defaultFont`, which you only spell out when there is more than one font.
+A font face is a value, as an image is: made once, declared in `assets.fonts`, and set by its value with `.style({ font })`, so a face the film doesn't have doesn't compile. `GoogleFonts` has one function per Google Fonts family, named as `next/font/google` names them, typed with the weights and italics it has; `Assets.font` makes one from a file of your own.
 
 ```ts
-assets: {
-  fonts: {
-    Body: new URL("./Inter-Regular.otf", import.meta.url),
-    Bold: new URL("./Inter-Bold.otf", import.meta.url),
-    Code: new URL("./JetBrainsMono-Medium.ttf", import.meta.url),
-  },
-  defaultFont: "Body",
-}
+import { Assets, GoogleFonts } from "corte"
+
+const Body = GoogleFonts.Inter()
+const Bold = GoogleFonts.Inter({ weight: 700 })
+const Code = GoogleFonts.JetBrains_Mono({ weight: 500 })
+const Brand = Assets.font("Brand", new URL("./Brand-Regular.otf", import.meta.url))
+
+assets: { fonts: [Body, Bold, Code, Brand] }
 ```
 
-Each file is one face, so weights and italics are keys of their own. corte reads each file's family name, weight and style and asks the renderer for exactly that face, so a key needn't match the file. Naming a key that isn't declared is a typed `MissingAsset` error rather than a silent fallback.
+One value is one face, so a weight or an italic is a value of its own: `GoogleFonts.Lora({ weight: 500, style: "italic" })`. A weight the family lacks doesn't compile, and a family without a 400 needs its weight. Text that names no face is set in the first one. corte reads each file's family name, weight and style and asks the renderer for exactly that face. A face that's set but not declared fails at the frame that draws it, with `MissingAsset`.
 
-A film that draws no text needs no font: leave `fonts` out. Text in one that declares none fails where it's drawn with `NoFontsError`, naming where it is, and `corte check` reports it before a render.
+A Google face downloads the first time a film loads it, into corte's cache (`$CORTE_CACHE`, else `$XDG_CACHE_HOME/corte`, else `~/.cache/corte`), and loads offline from then on; one that can't download fails the load with `FontDownloadError`. Its name is `Inter`, `Inter 700` or `Inter 700 italic`, unless you give it one.
+
+A film that declares no font sets its text in Google's Inter. Offline, with Inter not in the cache yet, a film without text still renders; text fails where it's drawn with `Svg.TextWithoutFontError`, naming the text, its node and the frame, and `corte check` reports it before a render.
 
 ## Lines
 
-`anchor` aligns each line to the start, middle or end of its `x`, so centering needs no measuring. Spaces stay as you write them. A `h.span` gives part of the text its own fill, family, size or opacity:
+`anchor` aligns each line to the start, middle or end of its `x`, so centering needs no measuring. Spaces stay as you write them. A `h.span` gives part of the text its own fill, face, size or opacity. Its face replaces the label's whole: an italic label with a bold span draws upright bold, and bold italic is a face of its own.
 
 ```ts
 h.label.geometry({ x: 960, y: 540 }).style({ fontSize: 64, fill: "#FFFAED", anchor: "middle" })
-  .children("const ", h.span.style({ fill: "#DCFF47", family: "Code" }).children("space"))
+  .children("const ", h.span.style({ fill: "#DCFF47", font: Code }).children("space"))
 ```
 
 `\n` starts a new line, `lineHeight` (1.2 by default) spaces the baselines, and `maxWidth` wraps the text at spaces into lines no wider than that. `y` is the first line's baseline; with `baseline: "last"` it is the last one's, so text that wraps grows upward, as a subtitle does from the bottom of the frame.
