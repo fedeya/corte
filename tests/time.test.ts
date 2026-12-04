@@ -272,6 +272,51 @@ it.effect("renders and mounts a component that reads the moment, at the moment i
   }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
 )
 
+it.effect("renders and mounts a component that reads the cut, under the cut it's given", () =>
+  Effect.gen(function* () {
+    const Day = Video.view({ name: "Day", view: (h) => h.group() })
+    const Night = Video.view({ name: "Night", view: (h) => h.group() })
+    const Which = Video.view({
+      name: "Which",
+      reads: { time: Video.Time, cut: Cut.Cut },
+      view: (h) => {
+        const night = Option.exists(Cut.at(h.reads.cut, h.reads.time.at), Cut.is(Night))
+        return Line(h, `${h.reads.time.frame} ${night ? "night" : "day"}`)
+      },
+    })
+    const layout = yield* Film.layout(
+      Effect.gen(function* () {
+        yield* Film.shot(Day, Effect.sleep("0.3 seconds"))
+        yield* Film.shot(Night, Effect.sleep("0.5 seconds"))
+      }),
+    )
+    const cut = Cut.fromTiming(layout.timing, 10)
+    const moment = (frame: number) => Video.makeNow({ frame, durationInFrames: 8, fps: 10 })
+
+    const once = (frame: number) =>
+      Effect.map(VideoUI.prerender(Which, {}, viewport, { now: moment(frame), cut }), ({ scene }) => texts(scene.root))
+    expect(yield* once(2)).toEqual(["2 day"])
+    expect(yield* once(3)).toEqual(["3 night"])
+    // With the fonts too.
+    const { fonts } = yield* Assets.load(assets, { fps: 10, width: 40 })
+    const all = yield* VideoUI.prerender(Which, {}, viewport, { now: moment(5), fonts, cut })
+    expect(texts(all.scene.root)).toEqual(["5 night"])
+
+    // Mounted, each capture moves the moment under the same cut.
+    const live = yield* VideoUI.mount(Which, {}, viewport, { now: moment(0), cut })
+    expect(texts((yield* live.capture()).scene.root)).toEqual(["0 day"])
+    expect(texts((yield* live.capture({ now: moment(6) })).scene.root)).toEqual(["6 night"])
+
+    // Without the cut, it doesn't run: what it reads stays in what it needs.
+    expectTypeOf(VideoUI.prerender(Which, {}, viewport, { now: moment(0) })).not.toExtend<
+      Effect.Effect<unknown, unknown>
+    >()
+    expectTypeOf(VideoUI.prerender(Which, {}, viewport, { now: moment(0), cut })).toExtend<
+      Effect.Effect<unknown, unknown>
+    >()
+  }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
+)
+
 it.effect("hands burned-in captions the film's moment", () =>
   Effect.gen(function* () {
     const Caption = Video.view({

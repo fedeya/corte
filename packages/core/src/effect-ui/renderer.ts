@@ -393,9 +393,82 @@ const provided = <Name extends string, Props, Model, Msg, Events, R>(
       }),
   })
 
+// A component under the film's cut, which it reads with `Cut.Cut`, as a film draws its shots and
+// its captions.
+const cutUnder = <Name extends string, Props, Model, Msg, Events, R>(
+  component: Rooted<Name, Props, Model, Msg, Events, R>,
+) =>
+  define({
+    name: "Cut",
+    props: Schema.Struct({ cut: Cut.Shape, props: component.props }),
+    model: Schema.Struct({}),
+    message: Schema.Never,
+  }).make({
+    init: () => ({}),
+    update: {},
+    view: (h) => CutProvider(h, { props: { cut: h.props.cut }, view: () => component(h, { props: h.props.props }) }),
+  })
+
 /**
- * Renders a component tree once, server-side, into a scene frame. A component that reads the moment,
- * or the fonts, renders at the moment, and with the fonts, it's given.
+ * What a component is drawn under when it's drawn alone, as a film draws it: the moment, and the
+ * fonts and the film's cut for one that reads them. `Film.layout` lays a timeline out, and
+ * `Cut.fromTiming(layout.timing, fps)` is its cut.
+ *
+ * @category models
+ */
+export interface At {
+  readonly now: Now
+  readonly fonts?: Fonts | undefined
+  readonly cut?: Cut.Shape | undefined
+}
+
+/**
+ * What an `At` gives the component drawn under it: `Video.Time`, and `Video.Fonts` and `Cut.Cut`
+ * when it has them.
+ *
+ * @category type-level
+ */
+export type Supplied<A extends At> =
+  | Timed
+  | (A extends { readonly fonts: Fonts } ? Component.Shared<"FontsProvider"> : never)
+  | (A extends { readonly cut: Cut.Shape } ? Component.Shared<"CutProvider"> : never)
+
+/**
+ * Renders a component tree once, server-side, into a scene frame. A component that reads the
+ * moment, the fonts or the film's cut renders under the ones `at` gives, as a film draws it, so a
+ * shot's view or a caption that reads `Cut.Cut` is checked alone. What `at` doesn't give stays in
+ * the Effect's requirements, and it doesn't run.
+ *
+ * ```ts
+ * import { Cut, Film, Video, VideoUI } from "corte"
+ * import { Effect, Option } from "effect"
+ *
+ * const Day = Video.view({ name: "Day", view: (h) => h.group() })
+ * const Night = Video.view({ name: "Night", view: (h) => h.group() })
+ *
+ * // Says which shot is on screen.
+ * const Which = Video.view({
+ *   name: "Which",
+ *   reads: { time: Video.Time, cut: Cut.Cut },
+ *   view: (h) => {
+ *     const night = Option.exists(Cut.at(h.reads.cut, h.reads.time.at), Cut.is(Night))
+ *     return h.label.geometry({ x: 0, y: 40 }).children(night ? "night" : "day")
+ *   },
+ * })
+ *
+ * // Which, a second and a half in: the cut of a film that holds Day one second and Night one more.
+ * export const check = Effect.gen(function* () {
+ *   const layout = yield* Film.layout(
+ *     Effect.gen(function* () {
+ *       yield* Film.shot(Day, Effect.sleep("1 second"))
+ *       yield* Film.shot(Night, Effect.sleep("1 second"))
+ *     }),
+ *   )
+ *   const now = Video.makeNow({ frame: 45, durationInFrames: 60, fps: 30 })
+ *   const cut = Cut.fromTiming(layout.timing, 30)
+ *   return yield* VideoUI.prerender(Which, {}, { width: 320, height: 80 }, { now, cut })
+ * })
+ * ```
  *
  * @category rendering
  */
@@ -404,30 +477,35 @@ export function prerender<Name extends string, Props, Model, Msg, Events, R>(
   props: Props,
   viewport: Scene.Viewport,
 ): Effect.Effect<{ readonly scene: Scene.Frame; readonly model: Model }, SceneTreeError, R>
+export function prerender<Name extends string, Props, Model, Msg, Events, R, const A extends At>(
+  component: Rooted<Name, Props, Model, Msg, Events, R>,
+  props: Props,
+  viewport: Scene.Viewport,
+  at: A,
+): Effect.Effect<{ readonly scene: Scene.Frame }, SceneTreeError, Exclude<R, Supplied<A>>>
 export function prerender<Name extends string, Props, Model, Msg, Events, R>(
   component: Rooted<Name, Props, Model, Msg, Events, R>,
   props: Props,
   viewport: Scene.Viewport,
-  at: { readonly now: Now; readonly fonts: Fonts },
-): Effect.Effect<{ readonly scene: Scene.Frame }, SceneTreeError, Exclude<R, Provided>>
-export function prerender<Name extends string, Props, Model, Msg, Events, R>(
-  component: Rooted<Name, Props, Model, Msg, Events, R>,
-  props: Props,
-  viewport: Scene.Viewport,
-  at: { readonly now: Now },
-): Effect.Effect<{ readonly scene: Scene.Frame }, SceneTreeError, Exclude<R, Timed>>
-export function prerender<Name extends string, Props, Model, Msg, Events, R>(
-  component: Rooted<Name, Props, Model, Msg, Events, R>,
-  props: Props,
-  viewport: Scene.Viewport,
-  at?: { readonly now: Now; readonly fonts?: Fonts },
+  at?: At,
 ): Effect.Effect<{ readonly scene: Scene.Frame; readonly model?: Model }, SceneTreeError, R> {
   if (at === undefined) return render(component, props, viewport)
-  const { now, fonts } = at
-  return fonts === undefined
+  const { cut } = at
+  return cut === undefined
+    ? renderAt(component, props, viewport, at)
+    : renderAt(cutUnder(component), { cut, props }, viewport, at)
+}
+
+// A component drawn once under a moment, and the fonts when there are some.
+const renderAt = <Name extends string, Props, Model, Msg, Events, R>(
+  component: Rooted<Name, Props, Model, Msg, Events, R>,
+  props: Props,
+  viewport: Scene.Viewport,
+  { now, fonts }: At,
+) =>
+  fonts === undefined
     ? render(timed(component), { now, props }, viewport).pipe(Effect.map(({ scene }) => ({ scene })))
     : render(provided(component), { now, fonts, props }, viewport).pipe(Effect.map(({ scene }) => ({ scene })))
-}
 
 // The props of a component that takes none, as its own Schema has them.
 const noProps = <Props>(component: { readonly props: Schema.Codec<Props, unknown> }): (() => Props) => {
@@ -589,17 +667,7 @@ export function overlay<Props>(
 ): (caption: Captions.Active, at: Captions.CaptionFrame) => Effect.Effect<Scene.Frame, SceneTreeError> {
   const decode = Schema.decodeSync(component.props)
   const propsOf = props ?? ((caption: Captions.Active) => decode({ caption }))
-  const Overlay = define({
-    name: "Overlay",
-    props: Schema.Struct({ cut: Cut.Shape, props: component.props }),
-    model: Schema.Struct({}),
-    message: Schema.Never,
-  }).make({
-    init: () => ({}),
-    update: {},
-    view: (h) => CutProvider(h, { props: { cut: h.props.cut }, view: () => component(h, { props: h.props.props }) }),
-  })
-  const root = provided(Overlay)
+  const root = provided(cutUnder(component))
   return (caption, at) =>
     render(
       root,
@@ -704,9 +772,10 @@ export interface Timeline<Props> {
 /**
  * Mounts a component for a live preview, for the life of the scope. `capture` sends it new props
  * or messages and returns the frame it commits. Commands fail the capture, as they fail the export.
- * A component that reads the moment, or the fonts, is mounted at the moment, and with the fonts,
- * it's given; each capture can move it to another moment. It's mounted below them, so it takes no
- * messages: a component with a Model takes the frame as a prop instead, and is mounted as it is.
+ * A component that reads the moment, the fonts or the film's cut is mounted under the ones `at`
+ * gives; each capture can move it to another moment, under the same cut. It's mounted below them,
+ * so it takes no messages: a component with a Model takes the frame as a prop instead, and is
+ * mounted as it is.
  *
  * @category preview
  */
@@ -724,51 +793,63 @@ export function mount<Name extends string, Props, Model, Msg, Events, R>(
   never,
   Scope.Scope | R
 >
+export function mount<Name extends string, Props, Model, Msg, Events, R, const A extends At>(
+  component: Rooted<Name, Props, Model, Msg, Events, R>,
+  props: Props,
+  viewport: Scene.Viewport,
+  at: A,
+): Effect.Effect<Timeline<Props>, never, Scope.Scope | Exclude<R, Supplied<A>>>
 export function mount<Name extends string, Props, Model, Msg, Events, R>(
   component: Rooted<Name, Props, Model, Msg, Events, R>,
   props: Props,
   viewport: Scene.Viewport,
-  at: { readonly now: Now; readonly fonts: Fonts },
-): Effect.Effect<Timeline<Props>, never, Scope.Scope | Exclude<R, Provided>>
-export function mount<Name extends string, Props, Model, Msg, Events, R>(
-  component: Rooted<Name, Props, Model, Msg, Events, R>,
-  props: Props,
-  viewport: Scene.Viewport,
-  at: { readonly now: Now },
-): Effect.Effect<Timeline<Props>, never, Scope.Scope | Exclude<R, Timed>>
-export function mount<Name extends string, Props, Model, Msg, Events, R>(
-  component: Rooted<Name, Props, Model, Msg, Events, R>,
-  props: Props,
-  viewport: Scene.Viewport,
-  at?: { readonly now: Now; readonly fonts?: Fonts },
+  at?: At,
 ): Effect.Effect<unknown, never, Scope.Scope | R> {
   if (at === undefined) return mountTree(component, props, viewport).pipe(Effect.withSpan("VideoUI.mount"))
-  const { fonts } = at
-  return Effect.gen(function* () {
-    const current = yield* Ref.make({ now: at.now, props })
-    // The next moment and props, from what changed: only what a capture gives moves.
-    const next = (change: { readonly props?: Props; readonly now?: Now }) =>
-      Ref.updateAndGet(current, (now) => ({
-        now: change.now ?? now.now,
-        props: change.props === undefined ? now.props : change.props,
-      }))
-    if (fonts === undefined) {
-      const live = yield* mountTree(timed(component), { now: at.now, props }, viewport)
-      return {
-        capture: (change = {}) =>
-          next(change).pipe(
-            Effect.flatMap((root) => live.capture({ props: root })),
-            Effect.map(({ scene }) => ({ scene })),
-          ),
-      } satisfies Timeline<Props>
-    }
-    const live = yield* mountTree(provided(component), { now: at.now, fonts, props }, viewport)
+  const { cut } = at
+  if (cut === undefined) return mountAt(component, props, viewport, at).pipe(Effect.withSpan("VideoUI.mount"))
+  return mountAt(cutUnder(component), { cut, props }, viewport, at).pipe(
+    Effect.map((live): Timeline<Props> => ({
+      capture: (change = {}) =>
+        live.capture({
+          ...(change.now === undefined ? {} : { now: change.now }),
+          ...(change.props === undefined ? {} : { props: { cut, props: change.props } }),
+        }),
+    })),
+    Effect.withSpan("VideoUI.mount"),
+  )
+}
+
+// A component mounted under a moment, and the fonts when there are some.
+const mountAt = Effect.fnUntraced(function* <Name extends string, Props, Model, Msg, Events, R>(
+  component: Rooted<Name, Props, Model, Msg, Events, R>,
+  props: Props,
+  viewport: Scene.Viewport,
+  { now, fonts }: At,
+) {
+  const current = yield* Ref.make({ now, props })
+  // The next moment and props, from what changed: only what a capture gives moves.
+  const next = (change: { readonly props?: Props; readonly now?: Now }) =>
+    Ref.updateAndGet(current, (root) => ({
+      now: change.now ?? root.now,
+      props: change.props === undefined ? root.props : change.props,
+    }))
+  if (fonts === undefined) {
+    const live = yield* mountTree(timed(component), { now, props }, viewport)
     return {
       capture: (change = {}) =>
         next(change).pipe(
-          Effect.flatMap((root) => live.capture({ props: { ...root, fonts } })),
+          Effect.flatMap((root) => live.capture({ props: root })),
           Effect.map(({ scene }) => ({ scene })),
         ),
     } satisfies Timeline<Props>
-  }).pipe(Effect.withSpan("VideoUI.mount"))
-}
+  }
+  const live = yield* mountTree(provided(component), { now, fonts, props }, viewport)
+  return {
+    capture: (change = {}) =>
+      next(change).pipe(
+        Effect.flatMap((root) => live.capture({ props: { ...root, fonts } })),
+        Effect.map(({ scene }) => ({ scene })),
+      ),
+  } satisfies Timeline<Props>
+})

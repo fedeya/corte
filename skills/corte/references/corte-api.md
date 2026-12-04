@@ -462,7 +462,8 @@ export const Reveal = Video.view({
   then, which `Cut.is(View)` tells by its view: `Option.exists(Cut.at(cut, now.at), Cut.is(Night))`.
 - Rendering a view that reads the moment, or opens a window, with no moment above it doesn't
   type-check. `Film.composition` and `VideoUI.composition` provide one, and so do
-  `VideoUI.prerender` and `VideoUI.mount` given `{ moment }`.
+  `VideoUI.prerender` and `VideoUI.mount` given `{ now }`. A view or a caption that reads the cut
+  is drawn alone given `{ now, cut }`, the cut `Cut.fromTiming((yield* Film.layout(timeline)).timing, fps)`.
 
 ## Frames of the film inside the film
 
