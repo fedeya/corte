@@ -104,12 +104,16 @@ export const writeReference = Effect.fn("AgentPilot.writeReference")(function* (
     `${spec.shots.map((_, index) => `[s${index}]`).join("")}concat=n=${spec.shots.length}:v=1:a=0${[...hollow, ...boxes].map((box) => `,${box}`).join("")},format=yuv420p[v]`,
     ...sounds,
     ...extra,
-    `${mixed.join("")}amix=inputs=${mixed.length}:normalize=0,apad,atrim=0:${(faults.padded ?? moved(spec.duration)).toFixed(6)}[a]`,
+    `${mixed.join("")}amix=inputs=${mixed.length}:normalize=0,apad,atrim=0:${moved(spec.duration).toFixed(6)}[a]`,
   ].join(";")
+  // A padded film is the good one with its sound padded in a second pass: one graph whose picture
+  // ends long before its sound stalls older FFmpegs.
+  const made = faults.padded === undefined ? output : path.join(directory, "unpadded.mp4")
   const code = yield* spawner.exitCode(
     ChildProcess.make("ffmpeg", [
       "-v",
       "error",
+      "-nostdin",
       "-y",
       ...spec.sounds.flatMap(({ file }) => ["-i", path.join(directory, file)]),
       "-filter_complex",
@@ -120,14 +124,36 @@ export const writeReference = Effect.fn("AgentPilot.writeReference")(function* (
       "[a]",
       "-c:v",
       "libx264",
+      // A reference is only checked, never watched: the fastest preset keeps the checker's tests short.
+      "-preset",
+      "ultrafast",
       "-c:a",
       "aac",
       "-r",
       `${fps}`,
-      output,
+      made,
     ]),
   )
   if (code !== 0) return yield* new ReferenceError({ message: `ffmpeg exited with ${code} making ${output}` })
+  if (faults.padded === undefined) return
+  const padded = yield* spawner.exitCode(
+    ChildProcess.make("ffmpeg", [
+      "-v",
+      "error",
+      "-nostdin",
+      "-y",
+      "-i",
+      made,
+      "-c:v",
+      "copy",
+      "-af",
+      `apad=whole_dur=${faults.padded}`,
+      "-c:a",
+      "aac",
+      output,
+    ]),
+  )
+  if (padded !== 0) return yield* new ReferenceError({ message: `ffmpeg exited with ${padded} padding ${output}` })
 }, Effect.scoped)
 
 if (import.meta.main) {
