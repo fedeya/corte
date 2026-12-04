@@ -103,14 +103,9 @@ export const check = Effect.fnUntraced(function* <E>(prepared: Composition.Prepa
       else seen.frames++
       continue
     }
-    // Written as a render writes it for resvg, without the pictures and without drawing a pixel:
-    // each layer's children on the layer's own pixels and each input of a pixels node on its own,
-    // then the frame with a blank picture in each one's place. A node resvg couldn't reach, once for
-    // each node.
-    const write = (scene: Scene.Frame, layers: Svg.Layers) =>
-      Svg.render({ scene, fonts: assets.fonts, hrefs: placeholders(assets), layers, backend: "resvg" })
-    const unreached = yield* Svg.planLayers({ scene: built.value, fonts: assets.fonts, write }).pipe(
-      Effect.flatMap((layers) => write(built.value, layers)),
+    // Written as a render writes it for resvg, without the pictures: a node resvg couldn't reach, once
+    // for each node.
+    const unreached = yield* Svg.reach({ scene: built.value, fonts: assets.fonts, hrefs: placeholders(assets) }).pipe(
       Effect.as(undefined),
       Effect.catchTag("OutOfReachError", Effect.succeed),
       // What else stops writing it, a name it doesn't declare, is found below.
