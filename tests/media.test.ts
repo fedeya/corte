@@ -3,7 +3,7 @@ import { expect, it } from "@effect/vitest"
 import { Effect, FileSystem, Path, Schema, Stream } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { inter } from "../examples/hello-video/settings.ts"
-import { stereoPcm16 } from "../examples/launch/wav.ts"
+import { stereoPcm16 } from "./fixtures/wav.ts"
 import { type Audio, Composition, Movie, Scene } from "corte"
 import { resvg } from "./support.ts"
 

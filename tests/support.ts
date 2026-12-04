@@ -5,10 +5,7 @@ import { Effect, Layer } from "effect"
 import { Assets, Pixels, Resvg, type Scene, Speech } from "corte"
 import { inter } from "../examples/hello-video/settings.ts"
 
-export const mono = {
-  path: new URL("../examples/launch/assets/final-final/JetBrainsMono-Medium.ttf", import.meta.url),
-  family: "JetBrains Mono",
-}
+export const mono = { path: new URL("./fixtures/JetBrainsMono-Medium.ttf", import.meta.url), family: "JetBrains Mono" }
 
 /** The platform and corte's GPU, for tests that draw 3D or shaders. */
 export const withGpu = Pixels.Gpu.layer.pipe(Layer.provideMerge(BunServices.layer))
