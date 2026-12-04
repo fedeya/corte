@@ -1136,7 +1136,8 @@ const loadAll = Effect.fn("Assets.load")(function* <R, E>(
       if (text === undefined) return yield* notAnImage
       const { width, height, content, pictures } = yield* Vector.read(text, id, {
         files: files.map(({ path }) => path),
-        family: measured.defaultFamily,
+        // resvg finds a face by the family its file names, not by the composition's key for it.
+        family: measured.families[measured.defaultFamily]?.face.family ?? measured.defaultFamily,
       }).pipe(
         Effect.mapError(
           ({ kind, detail }) =>
