@@ -111,6 +111,14 @@ it.effect("draws a film without text with no font, and names the text and the SV
             mask: [Scene.rect({ x: 0, y: 0, width: 40, height: 20, fill: "#FFFFFF", opacity: 0 })],
             children: [Scene.text({ ...hidden, opacity: 1 }, "masked")],
           },
+          // A layer is drawn apart before the frame is, so it's passed by there too: faded out, or
+          // under a mask that lets nothing through.
+          { kind: "group", layer: {}, opacity: 0, children: [Scene.text({ ...hidden, opacity: 1 }, "layer")] },
+          {
+            kind: "group",
+            mask: [],
+            children: [{ kind: "group", layer: {}, children: [Scene.text({ ...hidden, opacity: 1 }, "layer")] }],
+          },
         ]),
       ),
     )

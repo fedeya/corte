@@ -2497,8 +2497,12 @@ type Placement =
 const layersIn = (root: Scene.GroupNode, fonts: Metrics.Fonts): ReadonlyArray<Placement> => {
   const found: Array<Placement> = []
   const visit = (node: Scene.Node, path: string, outside: Affine): void => {
+    // What shows nothing isn't drawn, nor what it holds, as `layout` passes it by: faded out, or
+    // under a mask that paints nothing.
+    if (fadedOut(node)) return
     if (node.kind === "pixels") found.push({ kind: "pixels", node, path, toFrame: outside })
     if (node.kind !== "group") return
+    if (node.mask !== undefined && union(node.mask.map((child) => paintedOf(child, fonts))) === undefined) return
     const inside = compose(outside, affineOf(node))
     // A layer's mask is drawn in the frame, over its pixels.
     node.mask?.forEach((child, index) => visit(child, maskPath(path, index), inside))
