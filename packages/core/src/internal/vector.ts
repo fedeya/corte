@@ -130,9 +130,21 @@ const readAt = Effect.fnUntraced(function* (
   if (!(width > 0 && height > 0)) {
     return yield* problem("sizeless", "it has no size: give its root a width and a height, or a viewBox")
   }
-  // A picture usvg couldn't decode it leaves out: one in the source it didn't write is one it can't draw.
-  if (count(text, /<image\b/g) > count(inside, /<image\b/g)) {
-    return yield* problem("unreadable", "it embeds a picture resvg can't decode: embed it again as a PNG or a JPEG")
+  // A picture usvg can't decode it leaves out, as it does one hidden or never used: each is read on
+  // its own, and one it doesn't write back is one it can't draw.
+  const embedded = [...text.matchAll(/<image\b[^>]*?\s(?:xlink:)?href\s*=\s*(?:"(data:[^"]*)"|'(data:[^']*)')/g)].map(
+    ([, double, single]) => (double ?? single ?? "").replaceAll('"', "&quot;"),
+  )
+  for (const href of new Set(embedded)) {
+    const alone = Result.try(() =>
+      new Resvg(
+        `<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"><image width="1" height="1" href="${href}"/></svg>`,
+        { font: { loadSystemFonts: false } },
+      ).toString(),
+    )
+    if (Result.isFailure(alone) || !/<image\b/.test(alone.success)) {
+      return yield* problem("unreadable", "it embeds a picture resvg can't decode: embed it again as a PNG or a JPEG")
+    }
   }
   // A source that draws something, of which usvg wrote nothing, had what it doesn't draw.
   if (count(inside, drawn) === 0 && count(text.replaceAll(/<defs\b[\s\S]*?<\/defs>/g, ""), drawn) > 0) {
