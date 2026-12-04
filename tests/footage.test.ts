@@ -4,6 +4,8 @@ import { Duration, Effect, FileSystem, Option, Path, Schema, type Scope, Stream 
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { assets } from "../examples/hello-video/settings.ts"
 import { Assets, Composition, Film, Footage, Moment, Movie, Resvg, Sound, Video } from "corte"
+import { soundtrack } from "../packages/core/src/internal/film-sound.ts"
+import { read } from "../packages/core/src/internal/wav.ts"
 import { clipsOf } from "./fixtures/mix.ts"
 
 // Footage: an excerpt of a video, its picture and its sound placed in film time from one mapping.
@@ -344,6 +346,42 @@ describe("Footage", () => {
       )
       expect(clash.message).toContain(`A sound and a video are both named "Demo"`)
     }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
+  )
+
+  it.effect("keeps its sound on its picture at a rate that isn't a whole number of samples a second", () =>
+    Effect.gen(function* () {
+      // 40 s at 8,000 Hz, silent until 30 s and loud from there: 0.1000625x is 800.5 samples a second.
+      const own = 8000
+      const samples = new Float32Array(40 * own)
+      samples.fill(0.5, 30 * own)
+      const step = Sound.fromSamples("Step", { sampleRate: own, channels: [samples] })
+      const prepared = yield* Composition.prepare(
+        Film.composition({
+          video,
+          assets,
+          timeline: () =>
+            Film.shot(
+              Black,
+              Effect.gen(function* () {
+                yield* Sound.play(step)
+                yield* Effect.sleep("320 seconds")
+              }),
+            ),
+        }),
+        undefined,
+      )
+      const layout = prepared.layout ?? expect.fail("a film has a layout")
+      // Placed as an excerpt played at that rate, to the film's end.
+      const rate = 0.1000625
+      const sounds = layout.timing.sounds.map((placed) => ({ ...placed, end: layout.timing.end, rate }))
+      const [clip] = soundtrack({ ...layout, timing: { ...layout.timing, sounds } }, fps)
+      const wav = read(clip?.wav ?? expect.fail("the sound is mixed")) ?? expect.fail("a clip is a WAV")
+      const loud = wav.channels[0]?.findIndex((value) => value > 0.25) ?? -1
+      // Its picture shows the video's 30 s at 30 / rate film seconds: its sound is heard there too,
+      // within two of the clip's samples, not 0.19 s early from a rate rounded to 801 samples a second.
+      const heard = (clip?.startFrame ?? 0) / fps + loud / wav.sampleRate
+      expect(Math.abs(heard - 30 / rate)).toBeLessThan(2 / wav.sampleRate)
+    }).pipe(Effect.provide(BunServices.layer)),
   )
 
   it.effect("refuses a range, a rate or a video a film can't keep, saying what to change", () =>
