@@ -2330,9 +2330,12 @@ export const layout = (scene: Scene.Frame, fonts: Metrics.Fonts): ReadonlyArray<
         bottom: laid.box.bottom - inset.bottom,
       }
       // What's past it shows more than half a pixel along the side it runs past, and across it as
-      // much, or as little as a line drawn along that way has.
+      // much, or as little as a line drawn along that way has. Its own clip cuts it where both lie,
+      // before it's turned with the stack: a box around each, turned, can meet where they don't.
       const shows = (past: Bounds, along: "x" | "y") => {
-        const shown = within === undefined ? through(past, inside) : touch(through(past, inside), within)
+        const cut = clipped === undefined ? past : touch(past, clipped)
+        if (cut === undefined || (along === "x" ? cut.right <= cut.left : cut.bottom <= cut.top)) return false
+        const shown = within === undefined ? through(cut, inside) : touch(through(cut, inside), within)
         if (shown === undefined) return false
         const width = shown.right - shown.left
         const height = shown.bottom - shown.top
