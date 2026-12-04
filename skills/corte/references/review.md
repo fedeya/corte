@@ -24,7 +24,7 @@ how to hand the looking to fresh eyes, and how to check the file you deliver.
 | A line on screen | `corte strip` | The frame the text lands, and the last frame it shows: did it hold long enough to read? |
 | Reading on a phone | `corte frame`, then shrink it: `sips -Z 640 f.png --out small.png` (macOS) or `ffmpeg -i f.png -vf scale=640:-1 small.png` | Read every word at the size a phone shows a 16:9 video in a feed (640 wide), or 360 wide for 9:16 |
 | Positions and sizes | `corte inspect Film.ts --at <frame> --json` | Font sizes, positions against the safe margins, what's off frame |
-| Timing of sound | `corte timeline Film.ts` | Every clip and cue with its frames, and the warnings |
+| Timing of sound | `corte timeline Film.ts` | Every shot, sound and line with its frames, and the warnings |
 | The whole film at a glance | `ffmpeg -i out/film.mp4 -vf "fps=1/2,scale=320:-2,tile=8x9" -frames:v 1 out/whole.png` | A frame every two seconds: does each section look different from the last? |
 | Frame by frame, past 24 | `ffmpeg -i out/film.mp4 -vf "select='between(n,120,151)',scale=320:-2,tile=8x4" -frames:v 1 out/dense.png` | 32 frames in a row, for motion that pops or a cut that jumps |
 
@@ -157,8 +157,9 @@ sheets cold against the checklists, writing notes before fixing anything.
 
 ## Verifying audio you can't hear
 
-- `corte timeline Film.ts` lists every clip with the frames it plays, voices at the length they
-  were said, every cue, and warnings: voices that talk over each other and voices cut short.
+- `corte timeline Film.ts` lists every sound with the frames it plays, lines at the length they
+  were said, and warnings: a voice that starts a line before its last one ends, a sound that
+  starts before the film or plays past its end.
 - Write the mix alone and measure it: `bun soundtrack.ts out/mix.wav`, then
   `ffmpeg -hide_banner -i out/mix.wav -af ebur128=peak=true -f null - 2>&1 | tail -12` for its
   integrated loudness (LUFS) and true peak. See `sound.md` for the targets.

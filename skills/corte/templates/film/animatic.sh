@@ -3,19 +3,21 @@
 # the film's timing, voices and music before anything moves, and takes seconds, however heavy the
 # film: one frame per shot is drawn, not every frame.
 #   ./animatic.sh [output]
-# Each shot's still is its middle frame, unless timeline.ts gives the shot a `board` frame.
+# The shots and their lengths come from the film laid out (`corte timeline --json`). Each shot's
+# still is its middle frame, unless timeline.ts gives the shot a `board` frame.
 set -euo pipefail
 cd "$(dirname "$0")"
 output=${1:-out/animatic.mp4}
 boards=out/boards
 mkdir -p "$boards"
+bunx corte timeline Film.ts --json > "$boards/timeline.json"
 plan=$(bun -e '
-import { fps, shots, startOf, total } from "./timeline.ts"
-const rows = shots.map((shot, index) => {
-  const start = startOf(shot.name)
-  const end = index + 1 < shots.length ? startOf(shots[index + 1]!.name) : total
-  const board = "board" in shot && typeof shot.board === "number" ? shot.board : Math.floor((end - start) / 2)
-  return `${String(index).padStart(2, "0")}-${shot.name} ${shot.name} ${board} ${((end - start) / fps).toFixed(4)}`
+import { shots } from "./timeline.ts"
+const { video, scenes } = await Bun.file("'"$boards"'/timeline.json").json()
+const rows = scenes.map((scene, index) => {
+  const shot = shots.find(({ name }) => name === scene.name)
+  const board = shot !== undefined && "board" in shot ? shot.board : Math.floor(scene.durationInFrames / 2)
+  return `${String(index).padStart(2, "0")}-${scene.name} ${scene.name} ${board} ${(scene.durationInFrames / video.fps).toFixed(4)}`
 })
 console.log(rows.join("\n"))
 ')

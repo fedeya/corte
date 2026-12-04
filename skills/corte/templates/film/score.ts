@@ -1,4 +1,5 @@
-import { beatFrames, fps, type ShotName, shots, total } from "./timeline.ts"
+import { Sound } from "corte"
+import { beatSeconds, type ShotName, shots, total } from "./timeline.ts"
 
 // The score, built the way references/score.md says: a motif first, instruments as functions of
 // time, an arrangement table that says what plays in each shot and how the motif is set there,
@@ -29,10 +30,10 @@ const arrangement: Readonly<
     { readonly root: number; readonly motif: Setting; readonly parts: ReadonlyArray<"kick" | "bass" | "hat" | "pad"> }
   >
 > = {
-  hook: { root: 57, motif: "plain", parts: ["pad"] },
-  turn: { root: 57, motif: "plain", parts: ["kick", "bass", "hat", "pad"] },
-  button: { root: 53, motif: "inverted", parts: ["bass", "pad"] },
-  landing: { root: 60, motif: "high", parts: ["pad"] },
+  Hook: { root: 57, motif: "plain", parts: ["pad"] },
+  Turn: { root: 57, motif: "plain", parts: ["kick", "bass", "hat", "pad"] },
+  Button: { root: 53, motif: "inverted", parts: ["bass", "pad"] },
+  Landing: { root: 60, motif: "high", parts: ["pad"] },
 }
 
 /** A sound's value at each age in seconds, called once a sample, in order. */
@@ -153,35 +154,15 @@ const notesOf = (setting: Setting, root: number): ReadonlyArray<{ readonly note:
       })
 }
 
-/** Sixteen-bit stereo WAV bytes, softly limited so nothing clips. */
-const wav = (left: Float32Array, right: Float32Array): Uint8Array => {
-  const frames = left.length
-  const bytes = new Uint8Array(44 + frames * 4)
-  const view = new DataView(bytes.buffer)
-  const text = (at: number, value: string) => bytes.set(new TextEncoder().encode(value), at)
-  text(0, "RIFF")
-  view.setUint32(4, 36 + frames * 4, true)
-  text(8, "WAVE")
-  text(12, "fmt ")
-  view.setUint32(16, 16, true)
-  view.setUint16(20, 1, true)
-  view.setUint16(22, 2, true)
-  view.setUint32(24, rate, true)
-  view.setUint32(28, rate * 4, true)
-  view.setUint16(32, 4, true)
-  view.setUint16(34, 16, true)
-  text(36, "data")
-  view.setUint32(40, frames * 4, true)
-  for (let index = 0; index < frames; index++) {
-    view.setInt16(44 + index * 4, Math.round(Math.tanh(left[index] ?? 0) * 30_000), true)
-    view.setInt16(46 + index * 4, Math.round(Math.tanh(right[index] ?? 0) * 30_000), true)
-  }
-  return bytes
-}
+let made: Sound.Sound | undefined
 
-/** The whole score, as WAV bytes as long as the film. */
-export const score = (): Uint8Array => {
-  const length = Math.ceil((total / fps) * rate)
+/**
+ * The whole score, as long as the film: a sound, softly limited so nothing clips, made the first
+ * time it's asked for. Its role is music, so it ducks under the voices.
+ */
+export const score = (): Sound.Sound => {
+  if (made !== undefined) return made
+  const length = Math.ceil(total * rate)
   const left = new Float32Array(length)
   const right = new Float32Array(length)
   // The bus: everything summed, with a dotted-eighth delay on what's sent to it.
@@ -201,7 +182,7 @@ export const score = (): Uint8Array => {
   const random = noise(7)
   let start = 0
   shots.forEach((shot, index) => {
-    const beat = beatFrames(index) / fps
+    const beat = beatSeconds(index)
     const plan = arrangement[shot.name]
     for (let bar = 0; bar < shot.bars; bar++) {
       const downbeat = start + bar * 4 * beat
@@ -224,7 +205,7 @@ export const score = (): Uint8Array => {
     start += shot.bars * 4 * beat
   })
   // The delay on the bus: a dotted eighth at the first tempo, each repeat quieter and darker.
-  const time = Math.round((beatFrames(0) / fps) * 0.75 * rate)
+  const time = Math.round(beatSeconds(0) * 0.75 * rate)
   const darker = lowpass(0.6)
   for (let index = time; index < length; index++) {
     const echo = darker(send[index - time] ?? 0, 3000)
@@ -232,5 +213,7 @@ export const score = (): Uint8Array => {
     left[index] = (left[index] ?? 0) + echo * 0.7
     right[index] = (right[index] ?? 0) + echo
   }
-  return wav(left, right)
+  const limit = (channel: Float32Array) => channel.map((sample) => Math.tanh(sample) * 0.92)
+  made = Sound.fromSamples("film/score", { sampleRate: rate, channels: [limit(left), limit(right)], role: "music" })
+  return made
 }

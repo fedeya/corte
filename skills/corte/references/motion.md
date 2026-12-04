@@ -147,9 +147,10 @@ the path for the fastest frames (a smear), or nothing: at 30 fps short moves rea
 - Keep where the eye is: if the last frame's focus is on the right, the next shot's focus starts
   near there.
 - **J and L cuts**: let the next scene's sound start 4 to 12 frames before its picture (a J-cut),
-  or the last scene's sound trail into the next picture (an L-cut). In corte a clip on a shot is
-  cut off at the shot's end, so put these in the sequence's own `audio.clips`, at frames of the
-  whole film (`startOf("next") - 8`).
+  or the last scene's sound trail into the next picture (an L-cut). In corte a sound isn't cut at
+  its shot's end, so play it where it starts: near the end of the last shot's script for a J-cut
+  (`Sound.play(door, { offset: frames(-8) })` at the start of the next shot's script does the same),
+  and in the last shot's script, ringing on, for an L-cut.
 - On a beat grid, cut on downbeats; inside a shot, land hits on beats.
 
 ## What looks amateur
