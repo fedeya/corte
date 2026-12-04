@@ -265,15 +265,20 @@ Blend modes: `multiply`, `screen`, `overlay`, `darken`, `lighten`, `color-dodge`
 - `path: { d, offset }` sets one line of text along a curve; animate `offset` to slide it.
 - `h.stack` lays out children by their bounds, so a title, a subtitle and a row of tags line up
   without measuring.
-- Without a size, a stack is as big as what it holds, placed around its origin: for a title and
-  its tags at a point. With `.size({ width, height })` it is that box, from its top-left, and lays
-  out inside it: `padding`, `justify` (`between`, `around`, `evenly` spread), `align("stretch")`,
-  cells with `.grow(1)` that split the space evenly whatever they hold, text in a column wrapping
-  at its width, and `.box({ fill, radius })` for a card's background. Use a sized stack whenever a
+- A stack is a box: `.size({ width, height })`, or as big as what it holds along an axis without
+  one. `align` and `justify` place the children in it and place it on the stack's origin the same
+  way: `start` puts its top-left on the origin, `center` its middle. Use a sized stack whenever a
   layout has to fit a frame: the same view makes 16:9 and 9:16 by its size alone, and a longer
-  title pushes the rest down instead of overlapping it.
+  title pushes the rest down instead of overlapping it. In one: `padding`, `justify` spreads
+  (`between`, `around`, `evenly`), `align("stretch")` (stacks, rects, pictures), cells with
+  `.grow(1)` that split the space whatever they hold, text in the column wrapping at its width,
+  and `.box({ fill, radius })` for a card's background.
+- A child group's `translateBy` and `transform` move it from its place without moving the others,
+  as in CSS: animate a card in a grid with them. They turn and scale about its middle.
 - `maxHeight` on text shrinks it to fit, down to `minFontSize` (half its size by default); past
-  that it overflows.
+  that it overflows. Text with a `minFontSize` in a sized column fits the height the rest leaves.
+- `corte inspect Film.ts --at <frame> --json` prints `layout`: each node's box in the frame, the
+  size each text is drawn at and whether it fits, and the stacks whose contents overflow them.
 - When nothing else fits, measure: read the fonts, `reads: { fonts: Video.Fonts }`, and call
   `Video.textWidth(h.reads.fonts, text, fontSize, family)`. Kerning isn't applied.
 

@@ -31,6 +31,7 @@ import * as Output from "@corte/core/Output"
 import * as Pixels from "@corte/core/Pixels"
 import * as Rasterizer from "@corte/core/Rasterizer"
 import * as Resvg from "@corte/core/Resvg"
+import * as Svg from "@corte/core/Svg"
 import * as Speech from "@corte/core/Speech"
 import * as Strip from "@corte/core/Strip"
 import * as Check from "./check.ts"
@@ -197,22 +198,36 @@ const inspect = Command.make(
       const localFrame = yield* Position.toFrame(at, prepared.video.fps)
       const index = yield* Scenes.globalFrame(selected, localFrame)
       const scene = yield* prepared.sceneAt(index)
+      // Where each node lands once laid out, and what doesn't fit its box.
+      const layout = Svg.layout(scene, prepared.assets.fonts)
       const result = {
         frame: index,
         time: index / prepared.video.fps,
         video: prepared.video,
         scene,
+        layout,
         ...(selected === undefined ? {} : { segment: selected, localFrame }),
       }
+      const unfit = layout.flatMap(({ node, text, stack }) => [
+        ...(text !== undefined && !text.fits
+          ? [`${node}: text ${JSON.stringify(text.text)} doesn't fit its box at ${text.fontSize.toFixed(1)} px`]
+          : []),
+        ...(stack?.overflows === true ? [`${node}: what this stack holds overflows its box`] : []),
+      ])
       yield* say(result, [
         `${Position.describe(index, prepared.video.fps)} · ${result.time.toFixed(3)}s · ${scene.width}×${scene.height} · scene IR v${scene.version}`,
         JSON.stringify(scene.root, null, 2),
+        ...unfit,
       ])
     },
     Effect.scoped,
     answering,
   ),
-).pipe(Command.withDescription("Inspect the scene IR for a frame"))
+).pipe(
+  Command.withDescription(
+    "Inspect a frame: its scene IR, where each node lands once laid out, and what doesn't fit its box",
+  ),
+)
 
 // A sound or line in the timeline: the frames it spans, and its seconds.
 interface Heard {

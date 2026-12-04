@@ -1,7 +1,7 @@
 import { BunServices } from "@effect/platform-bun"
 import { expect, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
-import { Scene, Video, VideoUI } from "corte"
+import { Scene, Svg, Video, VideoUI } from "corte"
 import { mono, resvg } from "./support.ts"
 
 const Size = Schema.Struct({ width: Schema.Finite, height: Schema.Finite })
@@ -82,8 +82,10 @@ const Card = Video.view({
   name: "Card",
   props: Schema.Struct({ ...Size.fields, title: Schema.String }),
   view: (h, { width, height, title }) =>
+    // Centered, the box is centered on its origin, as a centered stack without a size is.
     h.stack
       .size({ width, height })
+      .translateBy({ x: width / 2, y: height / 2 })
       .padding(16)
       .gap(10)
       .align("center")
@@ -163,7 +165,7 @@ it.effect("shrinks a long title to fit its box, down to its smallest size, past 
   }).pipe(Effect.provide(BunServices.layer)),
 )
 
-it.effect("lays out inside transformed groups, and a turned stack by the box it takes turned", () =>
+it.effect("lays out inside transformed groups, and moves a child by its own transforms without moving the rest", () =>
   Effect.gen(function* () {
     const View = Video.view({
       name: "Nested",
@@ -182,10 +184,14 @@ it.effect("lays out inside transformed groups, and a turned stack by the box it 
             ),
           h.stack
             .row()
-            .translateBy({ x: 10, y: 140 })
+            .gap(10)
+            .translateBy({ x: 10, y: 120 })
             .children(
               h.stack.size({ width: 20, height: 30 }).transform({ rotation: 90 }).box({ fill: "#0000FF" }),
               h.stack.size({ width: 30, height: 10 }).box({ fill: "#FFFF00" }),
+              h.stack.size({ width: 20, height: 20 }).translateBy({ x: 0, y: 30 }).box({ fill: "#FF00FF" }),
+              h.stack.size({ width: 20, height: 20 }).transform({ scale: 0.5 }).box({ fill: "#00FFFF" }),
+              h.stack.size({ width: 20, height: 20 }).box({ fill: "#FFFFFF" }),
             ),
         ),
     })
@@ -193,9 +199,14 @@ it.effect("lays out inside transformed groups, and a turned stack by the box it 
     const nested = yield* drawn(scene)
     expect(nested.boxOf("#FF0000")).toEqual({ left: 40, top: 20, right: 140, bottom: 100 })
     expect(nested.boxOf("#00FF00")).toEqual({ left: 140, top: 20, right: 240, bottom: 100 })
-    // Turned a quarter, the 20 × 30 box takes 30 × 20, and the next one starts after it.
-    expect(nested.boxOf("#0000FF")).toEqual({ left: 10, top: 140, right: 40, bottom: 160 })
-    expect(nested.boxOf("#FFFF00")).toEqual({ left: 40, top: 140, right: 70, bottom: 150 })
+    // Each in its own place, 10 apart: 10, 40, 80, 110, 140. Turned a quarter about its middle, the
+    // 20 × 30 box lies 30 × 20 over its place; moved down, one moves alone; scaled to half about its
+    // middle, one shrinks in its place; the others stay where they would have been.
+    expect(nested.boxOf("#0000FF")).toEqual({ left: 5, top: 125, right: 35, bottom: 145 })
+    expect(nested.boxOf("#FFFF00")).toEqual({ left: 40, top: 120, right: 70, bottom: 130 })
+    expect(nested.boxOf("#FF00FF")).toEqual({ left: 80, top: 150, right: 100, bottom: 170 })
+    expect(nested.boxOf("#00FFFF")).toEqual({ left: 115, top: 125, right: 125, bottom: 135 })
+    expect(nested.boxOf("#FFFFFF")).toEqual({ left: 140, top: 120, right: 160, bottom: 140 })
   }).pipe(Effect.provide(BunServices.layer)),
 )
 
@@ -250,7 +261,7 @@ it.effect("spreads children over the space left, and lets what doesn't fit overf
     expect(shared.boxOf("#00FF00")).toEqual({ left: 110, top: 0, right: 220, bottom: 60 })
 
     // Wider than its box, a child overflows it, from where the stack puts it; a padded box without
-    // a size is drawn around its children.
+    // a size is as big as what it holds and its padding, from its origin.
     const Over = Video.view({
       name: "Over",
       props: Schema.Struct({}),
@@ -270,7 +281,126 @@ it.effect("spreads children over the space left, and lets what doesn't fit overf
     const { scene } = yield* VideoUI.prerender(Over, {}, { width: 240, height: 80 })
     const over = yield* drawn(scene)
     expect(over.boxOf("#FF0000")).toEqual({ left: 10, top: 0, right: 210, bottom: 10 })
-    expect(over.boxOf("#0000FF")).toEqual({ left: 16, top: 56, right: 34, bottom: 74 })
-    expect(over.boxOf("#00FF00")).toEqual({ left: 20, top: 60, right: 30, bottom: 70 })
+    expect(over.boxOf("#0000FF")).toEqual({ left: 20, top: 60, right: 38, bottom: 78 })
+    expect(over.boxOf("#00FF00")).toEqual({ left: 24, top: 64, right: 34, bottom: 74 })
+  }).pipe(Effect.provide(BunServices.layer)),
+)
+
+it.effect("keeps a centered stack's middle where it was when it's given a size", () =>
+  Effect.gen(function* () {
+    const Centered = Video.view({
+      name: "Centered",
+      props: Schema.Struct({ sized: Schema.Boolean }),
+      view: (h, { sized }) => {
+        const stack = h.stack.align("center").justify("center").translateBy({ x: 160, y: 90 })
+        return (sized ? stack.size({ width: 320, height: 180 }).box({ fill: "#202020" }) : stack).children(
+          h.rect.geometry({ x: 0, y: 0, width: 20, height: 40 }).style({ fill: "#FF0000" }),
+        )
+      },
+    })
+    for (const sized of [false, true]) {
+      const { scene } = yield* VideoUI.prerender(Centered, { sized }, { width: 320, height: 180 })
+      const centered = yield* drawn(scene)
+      expect(centered.boxOf("#FF0000")).toEqual({ left: 150, top: 70, right: 170, bottom: 110 })
+      if (sized) expect(centered.boxOf("#202020")).toEqual({ left: 0, top: 0, right: 320, bottom: 180 })
+    }
+  }).pipe(Effect.provide(BunServices.layer)),
+)
+
+it.effect("merges sizes and boxes as styles merge, pads by side, and stretches rects", () =>
+  Effect.gen(function* () {
+    const View = Video.view({
+      name: "Merged",
+      props: Schema.Struct({}),
+      view: (h) =>
+        h.group(
+          h.stack
+            .size({ width: 100 })
+            .size({ height: 50 })
+            .box({ fill: "#FF0000" })
+            .box({ radius: 0 })
+            .padding({ top: 10, x: 5 })
+            .align("stretch")
+            .children(h.rect.geometry({ x: 0, y: 0, width: 1, height: 4 }).style({ fill: "#00FF00" })),
+        ),
+    })
+    const { scene } = yield* VideoUI.prerender(View, {}, { width: 120, height: 60 })
+    const merged = yield* drawn(scene)
+    expect(merged.boxOf("#FF0000")).toEqual({ left: 0, top: 0, right: 100, bottom: 50 })
+    // Stretched across the box less its padding: 5 on either side, 10 above.
+    expect(merged.boxOf("#00FF00")).toEqual({ left: 5, top: 10, right: 95, bottom: 14 })
+  }).pipe(Effect.provide(BunServices.layer)),
+)
+
+it.effect("fits text with a smallest size to the height the rest of its column leaves it", () =>
+  Effect.gen(function* () {
+    const Fitted = Video.view({
+      name: "Fitted",
+      props: Size,
+      view: (h, { width, height }) =>
+        h.stack
+          .size({ width, height })
+          .padding(10)
+          .gap(10)
+          .align("stretch")
+          .children(
+            h.label
+              .geometry({ x: 0, y: 0 })
+              .style({ fontSize: 60, fill: "#FFFFFF", family: mono.family, minFontSize: 8 })
+              .children("a title that has to fit"),
+            h.stack.size({ height: 40 }).box({ fill: "#FF0000" }),
+          ),
+    })
+    for (const [width, height] of [
+      [320, 180],
+      [180, 320],
+    ] as const) {
+      const { scene } = yield* VideoUI.prerender(Fitted, { width, height }, { width, height })
+      const fitted = yield* drawn(scene)
+      const title = fitted.boxOf("#FFFFFF")
+      const bar = fitted.boxOf("#FF0000")
+      if (title === undefined || bar === undefined) return yield* Effect.die("the title or the bar isn't drawn")
+      // Inside the padding and above the bar, which sits under it, 10 apart.
+      expect(title.top).toBeGreaterThanOrEqual(10)
+      expect(title.right).toBeLessThanOrEqual(width - 10)
+      expect(title.bottom).toBeLessThanOrEqual(height - 10 - 40 - 10)
+      expect(bar.top).toBeGreaterThan(title.bottom)
+      expect(bar.bottom).toBeLessThanOrEqual(height - 10)
+    }
+  }).pipe(Effect.provide(BunServices.layer)),
+)
+
+it.effect("says where each node lands, the size its text is drawn at, and what doesn't fit its box", () =>
+  Effect.gen(function* () {
+    const { loaded } = yield* resvg()
+    const View = Video.view({
+      name: "Laid",
+      props: Schema.Struct({}),
+      view: (h) =>
+        h.stack
+          .size({ width: 200, height: 60 })
+          .translateBy({ x: 20, y: 10 })
+          .padding(10)
+          .children(
+            h.label
+              .geometry({ x: 0, y: 0 })
+              .style({ fontSize: 40, fill: "#FFFFFF", family: mono.family, maxHeight: 30, minFontSize: 30 })
+              .children("much too long to fit"),
+            h.rect.geometry({ x: 0, y: 0, width: 50, height: 10 }).style({ fill: "#FF0000" }),
+          ),
+    })
+    const { scene } = yield* VideoUI.prerender(View, {}, { width: 320, height: 180 })
+    const laid = Svg.layout(scene, loaded.fonts)
+    const stack = laid.find(({ node }) => node === "r")
+    const title = laid.find(({ kind }) => kind === "text")
+    const rect = laid.find(({ kind }) => kind === "rect")
+    // The box, in the frame's pixels; what it holds runs past it.
+    expect(stack?.stack).toEqual({ box: { left: 20, top: 10, right: 220, bottom: 70 }, overflows: true })
+    // Wrapped at the box's width less its padding, it can't shrink below 30 px: it doesn't fit.
+    expect(title?.text).toEqual({ text: "much too long to fit", fontSize: 30, fits: false })
+    expect(title?.box?.left).toBe(30)
+    // Under the title, where the stack puts it.
+    expect(rect?.box?.left).toBe(30)
+    expect(rect?.box?.top).toBe(title?.box?.bottom)
   }).pipe(Effect.provide(BunServices.layer)),
 )

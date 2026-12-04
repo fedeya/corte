@@ -339,7 +339,8 @@ export const TextStyle = Schema.Struct({
   maxHeight: Schema.optionalKey(Positive),
   /**
    * The smallest size fitting shrinks text to, half its `fontSize` by default. Set alone, the text
-   * shrinks to keep each word inside `maxWidth`.
+   * shrinks to keep each word inside `maxWidth`, and in a column with a height, to fit the height
+   * the rest of the column leaves it.
    */
   minFontSize: Schema.optionalKey(Positive),
   /**
@@ -611,14 +612,21 @@ export const BlendMode = Schema.Literals([
 export type BlendMode = typeof BlendMode.Type
 
 /**
- * Space inside a box, around what it lays out: the same on every side, `{ x, y }`, or each side's.
+ * Space inside a box, around what it lays out: the same on every side, or by axis and by side,
+ * `{ x, y }`, `{ top, left }`, a side's own over its axis's, the rest 0.
  *
  * @category groups
  */
 export const Padding = Schema.Union([
   Length,
-  Schema.Struct({ x: Length, y: Length }),
-  Schema.Struct({ top: Length, right: Length, bottom: Length, left: Length }),
+  Schema.Struct({
+    x: Schema.optionalKey(Length),
+    y: Schema.optionalKey(Length),
+    top: Schema.optionalKey(Length),
+    right: Schema.optionalKey(Length),
+    bottom: Schema.optionalKey(Length),
+    left: Schema.optionalKey(Length),
+  }),
 ])
 export type Padding = typeof Padding.Type
 
@@ -637,23 +645,26 @@ export const StackBox = Schema.Struct({
 export type StackBox = typeof StackBox.Type
 
 /**
- * Lays the children out one after another, top to bottom or side by side, so nothing needs
- * measuring.
+ * Lays the children out one after another, top to bottom or side by side, in a box, so nothing
+ * needs measuring.
  *
- * Without a size, from the group's origin: `align` places them across the stack and `justify`
- * places the stack along its direction, each the way `anchor` places text: `center` centers on the
- * origin.
+ * The box is `width` by `height`, and along an axis without one, as big as what it holds; `padding`
+ * is inside it. `align` places the children across the box and `justify` along it, and each places
+ * the box on the stack's origin the same way, as `anchor` places text: with `start` the origin is
+ * the box's top-left corner, with `center` its middle. So a stack without a size, centered, centers
+ * what it holds on its origin, and giving it a size keeps that middle where it was.
  *
- * With a `width` or a `height`, the stack is that box, from its origin, its top-left corner, and lays
- * its children out inside it, less its `padding`: `align` and `justify` place them in the box.
- * `justify` can then spread them, `between` with the space left between them, `around` with half of
- * it at either end, `evenly` with as much at the ends as between; `align: "stretch"` gives a child
- * stack the box's size across. A child stack with `grow` takes that share of the space its siblings
- * leave along the direction, and text in a column, without a `maxWidth` of its own, wraps at the
- * box's width.
+ * In a box with a size along it, `justify` can spread the children, `between` with the space left
+ * between them, `around` with half as much at either end, `evenly` with as much at the ends as
+ * between; a child stack with `grow` takes that share of the space its siblings leave, whatever it
+ * holds, as CSS's `flex: n`; and text with a `minFontSize` in a column fits the height they leave.
+ * `align: "stretch"` sizes a child stack, rect, image or video to the box across, and text in a
+ * column with a width, without a `maxWidth` of its own, wraps at it.
  *
- * Without a size, `padding` only grows the box around the children. `box` draws the box behind
- * them, as a card's background.
+ * Children are placed by their own boxes: a child group's `translate` and `transform` move it from
+ * its place without moving the others, as CSS transforms do, to animate it, and turn and scale it
+ * about its middle unless it names an `origin`. What doesn't fit overflows, from where it's placed.
+ * `box` draws the box behind the children, as a card's background.
  *
  * @category groups
  */
@@ -662,15 +673,15 @@ export const Stack = Schema.Struct({
   gap: Schema.optionalKey(Length),
   align: Schema.optionalKey(Schema.Literals(["start", "center", "end", "stretch"])),
   justify: Schema.optionalKey(Schema.Literals(["start", "center", "end", "between", "around", "evenly"])),
-  /** The box's width: with it, or a height, the stack lays its children out inside its box. */
+  /** The box's width; without one, as wide as what it holds. */
   width: Schema.optionalKey(Length),
-  /** The box's height. */
+  /** The box's height; without one, as tall as what it holds. */
   height: Schema.optionalKey(Length),
   /** Space inside the box, around the children. */
   padding: Schema.optionalKey(Padding),
   /** Inside a stack with a size along its direction, the share of the space left that this one takes. */
   grow: Schema.optionalKey(Length),
-  /** Draws the stack's box behind its children: its size, or what its children take and its padding. */
+  /** Draws the stack's box behind its children. */
   box: Schema.optionalKey(StackBox),
 })
 export type Stack = typeof Stack.Type

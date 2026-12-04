@@ -171,7 +171,12 @@ class Group<Msg, R = never> extends Holder<Msg, R> {
   }
 }
 
-/** A group that lays its children out one after another, so nothing needs measuring. */
+/**
+ * A group that lays its children out one after another in a box, so nothing needs measuring. Its
+ * layout is set with methods, as a group's other parts are: OpenTUI's `box` takes the same in one
+ * `.style({ flexDirection, width, padding, flexGrow, … })`, where corte's stack already had
+ * `.row()`, `.gap()`, `.align()` and `.justify()`.
+ */
 class Stack<Msg, R = never> extends Group<Msg, R> {
   declare readonly "~With"?: Stack<Msg, R | this["~Add"]>
 
@@ -180,57 +185,74 @@ class Stack<Msg, R = never> extends Group<Msg, R> {
     return this.prop("direction", "row")
   }
 
+  /** Lays the children out top to bottom, as a stack does unless `row` says otherwise. */
+  column(): this {
+    return this.prop("direction", "column")
+  }
+
   gap(gap: number): this {
     return this.prop("gap", gap)
   }
 
   /**
-   * Places the children across the stack. Without a size, the way `anchor` places text: `center`
-   * centers them on the origin. With one, in its box: `stretch` gives a child stack its width
-   * across a column, or its height across a row.
+   * Places the children across the box, and the box across the origin: `center` centers them in
+   * the box and the box on the origin. `stretch` sizes a child stack, rect, image or video to the
+   * box across: its width in a column, its height in a row.
    */
   align(align: NonNullable<Scene.Stack["align"]>): this {
     return this.prop("align", align)
   }
 
   /**
-   * Places the children along the stack. Without a size, the whole stack: `center` centers it on
-   * the origin. With one along its direction, in its box, where `between`, `around` and `evenly`
-   * spread them over the space left.
+   * Places the children along the box, and the box along the origin: `center` centers them in the
+   * box and the box on the origin. `between`, `around` and `evenly` spread them over the space a
+   * size along leaves, and place the box as `start` does.
    */
   justify(justify: NonNullable<Scene.Stack["justify"]>): this {
     return this.prop("justify", justify)
   }
 
   /**
-   * The box the stack lays its children out in, from its origin, its top-left corner: a width, a
-   * height or both. Without one, it lays them out from its origin and takes the size they have.
-   * Set as a group's other methods, a method, not a style, as the stack's direction and gap are:
-   * OpenTUI's `box` takes them all in `.style`.
+   * The size of the stack's box, over what earlier calls set: `undefined` unsets one. Along an axis
+   * without one, the box is as big as what it holds.
    */
-  size(size: { readonly width?: number; readonly height?: number }): this {
-    return this.prop("width", size.width).prop("height", size.height)
+  size(size: { readonly width?: number | undefined; readonly height?: number | undefined }): this {
+    let sized = this
+    if (Object.hasOwn(size, "width")) sized = sized.prop("width", size.width)
+    if (Object.hasOwn(size, "height")) sized = sized.prop("height", size.height)
+    return sized
   }
 
-  /** Space inside the stack's box, around its children: the same on every side, `{ x, y }`, or each side's. */
+  /**
+   * Space inside the stack's box, around its children: the same on every side, or by axis and by
+   * side, `{ x, y }`, `{ top, left }`, a side's own over its axis's, the rest 0.
+   */
   padding(padding: Scene.Padding): this {
     return this.prop("padding", padding)
   }
 
   /**
    * Inside a stack with a size along its direction, the share of the space its siblings leave that
-   * this stack takes along it, as `flex-grow`: two stacks with `grow(1)` split it evenly.
+   * this stack takes along it, whatever it holds, as CSS's `flex: n`: two with `grow(1)` are the
+   * same size.
    */
   grow(share: number): this {
     return this.prop("grow", share)
   }
 
   /**
-   * Draws the stack's box behind its children, as a rect is drawn: its size where it has one, or
-   * what its children take, with its padding around them.
+   * Draws the stack's box behind its children, as a rect is drawn, over what earlier calls set:
+   * `undefined` unsets a field.
    */
-  box(box: Scene.StackBox): this {
-    return this.prop("box", box)
+  box(box: Input<typeof Scene.StackBox>): this {
+    const held = this.elementProps["box"]
+    const merged: Record<string, unknown> = typeof held === "object" && held !== null ? { ...held } : {}
+    const entries: ReadonlyArray<readonly [string, unknown]> = Object.entries(box)
+    for (const [key, value] of entries) {
+      if (value === undefined) delete merged[key]
+      else merged[key] = value
+    }
+    return this.prop("box", merged)
   }
 }
 
