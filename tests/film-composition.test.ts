@@ -333,6 +333,17 @@ describe("Cut.beat", () => {
     const on = beat(3.5)
     if (on !== undefined) expect(Moment.progress(at(3.5), on)).toBe(on.phase)
     expect(Cut.beat({ ...cut, tempo: [] }, at(1))).toEqual(Option.none())
+    // A change between two lines cuts the beat before it short: its phase runs to the change.
+    const between: Cut.Shape = {
+      ...cut,
+      tempo: [
+        { at: Moment.zero, bpm: 120, beatsPerBar: 4 },
+        { at: at(0.75), bpm: 60, beatsPerBar: 4 },
+      ],
+    }
+    const short = Option.getOrThrow(Cut.beat(between, at(0.625)))
+    expect(short).toMatchObject({ index: 1, phase: 0.5, ...line(0.5, 0.75) })
+    expect(Moment.progress(at(0.625), short)).toBe(short.phase)
   })
 
   it.effect("reads a moment by the frame it falls in, as the picture does: a beat and a cut between frames", () =>

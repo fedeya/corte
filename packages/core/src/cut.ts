@@ -233,7 +233,7 @@ export const BeatPosition = Schema.Struct({
   bar: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
   /** The beat in its bar, from 0, the downbeat. */
   beat: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
-  /** How far through its beat, from 0 on the beat line toward 1 at the next. */
+  /** How far through its beat, from 0 on its line toward 1 at `to`, the next or a change of tempo. */
   phase: Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 })),
   /**
    * Its beat line and the next one, a change of tempo's downbeat when one comes first: a beat is a
@@ -310,15 +310,18 @@ export const beat: {
     const beats = linesTo(until, beatLength) - 1
     const bars = linesTo(until, barLength) - 1
     const line = change.at.flicks + Math.round(beats * beatLength)
+    const end = Math.min(
+      change.at.flicks + Math.round((beats + 1) * beatLength),
+      next?.at.flicks ?? Number.POSITIVE_INFINITY,
+    )
     return Option.some({
       index: index + beats,
       bar: bar + bars,
       beat: beats - bars * change.beatsPerBar,
-      phase: Math.min(1, Math.max(0, (at - line) / beatLength)),
+      // From its line to the next, so a beat a change cuts short goes through its phase before it.
+      phase: Math.min(1, Math.max(0, (at - line) / (end - line))),
       from: Moment.fromFlicksUnsafe(line),
-      to: Moment.fromFlicksUnsafe(
-        Math.min(change.at.flicks + Math.round((beats + 1) * beatLength), next?.at.flicks ?? Number.POSITIVE_INFINITY),
-      ),
+      to: Moment.fromFlicksUnsafe(end),
       bpm: change.bpm,
       beatsPerBar: change.beatsPerBar,
     })
