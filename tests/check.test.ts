@@ -79,21 +79,27 @@ describe("corte check", () => {
 
   it.effect("names text that needs a font when the film declares none, and nothing in a film without text", () =>
     Effect.gen(function* () {
-      const Titled = (title: boolean) =>
+      const Titled = (title: boolean, clipped = false) =>
         Video.view({
           name: "Titled",
           view: (h) =>
             h.group(
               h.rect.geometry({ x: 0, y: 0, width: 80, height: 40 }).style({ fill: "#0000FF" }),
-              title ? h.label.geometry({ x: 0, y: 20 }).children("Hi") : null,
+              title
+                ? clipped
+                  ? h.group
+                      .clip({ x: 0, y: 0, width: 80, height: 40 })
+                      .children(h.label.geometry({ x: 10, y: 20 }).children("Hi"))
+                  : h.label.geometry({ x: 0, y: 20 }).children("Hi")
+                : null,
             ),
         })
-      const checked = (title: boolean) =>
+      const checked = (title: boolean, clipped = false) =>
         Composition.prepare(
           Film.composition({
             video: { width: 80, height: 40, fps: 10 },
             assets: {},
-            timeline: () => Film.shot(Titled(title), Effect.sleep("1 second")),
+            timeline: () => Film.shot(Titled(title, clipped), Effect.sleep("1 second")),
           }),
         ).pipe(Effect.flatMap((prepared) => Check.check(prepared)))
       const titled = yield* checked(true)
@@ -104,6 +110,11 @@ describe("corte check", () => {
       expect(titled.picture[0]?.message).toBe(
         'Text "Hi" at r.1 names no font, and assets.fonts declares none: declare the font to set it in',
       )
+      // In a clip too, where text with no font measures nothing and has no box.
+      const clipped = yield* checked(true, true)
+      expect(clipped.picture.map(({ code, node, text }) => [code, node, text])).toEqual([
+        ["text_without_font", "r.1.0", "Hi"],
+      ])
       const plain = yield* checked(false)
       expect([plain.undeclared, plain.broken, plain.picture]).toEqual([[], [], []])
     }).pipe(Effect.provide(BunServices.layer)),

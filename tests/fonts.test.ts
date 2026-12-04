@@ -103,6 +103,29 @@ it.effect("draws a film without text with no font, and names the text and the SV
     expect(sign.message).toBe(
       `The SVG "sign" (${directory}/sign.svg) draws text, and assets.fonts declares no font to set it in: declare one, or export its text as paths`,
     )
+    // Text in a CDATA section, and text in an SVG embedded in another beside a shape, need a font too.
+    yield* fs.writeFileString(`${directory}/cdata.svg`, svg('<text x="0" y="15"><![CDATA[Open]]></text>'))
+    const inner = Buffer.from(svg('<text x="0" y="15">Open</text>')).toString("base64")
+    yield* fs.writeFileString(
+      `${directory}/nested.svg`,
+      svg(
+        `<rect width="40" height="20" fill="#FF0000"/><image width="40" height="20" href="data:image/svg+xml;base64,${inner}"/>`,
+      ),
+    )
+    for (const name of ["cdata", "nested"]) {
+      const error = yield* Effect.flip(
+        Assets.load({ images: [Assets.image(name, `${directory}/${name}.svg`)] }, format),
+      )
+      expect(error.reason).toMatchObject({ _tag: "NoFontsError", asset: name })
+    }
+    // A CDATA section with nothing in it, or only markup-looking characters outside a <text>, sets nothing.
+    yield* fs.writeFileString(
+      `${directory}/blank.svg`,
+      svg(
+        '<style><![CDATA[ <text>rule</text> ]]></style><text x="0" y="15"><![CDATA[]]></text><circle cx="5" cy="5" r="2"/>',
+      ),
+    )
+    yield* Assets.load({ images: [Assets.image("blank", `${directory}/blank.svg`)] }, format)
   }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
 )
 
