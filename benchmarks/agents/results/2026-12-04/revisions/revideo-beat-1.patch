@@ -1,0 +1,47 @@
+ public/click.wav      | Bin 768044 -> 921644 bytes
+ public/hit-padded.wav | Bin 384078 -> 768078 bytes
+ src/project.ts        |   2 +-
+ src/scenes/film.tsx   |   9 +++++----
+ 4 files changed, 6 insertions(+), 5 deletions(-)
+diff --git a/src/project.ts b/src/project.ts
+index 9af9229..45ab595 100644
+--- a/src/project.ts
++++ b/src/project.ts
+@@ -4,7 +4,7 @@ import film from './scenes/film?scene';
+ export default makeProject({
+   scenes: [film],
+   settings: {
+-    shared: {size: {x: 640, y: 360}, background: '#000000', range: [0, 7.96]},
++    shared: {size: {x: 640, y: 360}, background: '#000000', range: [0, 9.56]},
+     rendering: {fps: 30},
+     preview: {fps: 30},
+   },
+diff --git a/src/scenes/film.tsx b/src/scenes/film.tsx
+index 8008ee6..d632408 100644
+--- a/src/scenes/film.tsx
++++ b/src/scenes/film.tsx
+@@ -4,11 +4,12 @@ import {createRef, usePlayback} from '@revideo/core';
+ // Revideo samples a media node's clock after the frame's time step, so audio started
+ // on a frame would be trimmed by one frame. Starting each clip at -1 frame cancels it.
+ const LEAD = -1 / 30;
+-const BEAT = 15; // frames per beat at 120 BPM, 30 fps
+-// hit-padded.wav is assets/hit.wav followed by silence to 4 s, so it lasts to the film's end:
++const BEAT = 18; // frames per beat at 100 BPM, 30 fps
++// hit-padded.wav is assets/hit.wav followed by silence to 8 s, so it outlasts the film (it starts at 2.4 s; the film ends at 9.6 s):
+ // Revideo mixes tracks with ffmpeg's amix, which turns the remaining tracks up when one ends.
+ const FLASH = 3; // 0.1 s
+-const COLORS = ['#FF0000', '#0000FF', '#00FF00', '#FFFF00'];
++const COLORS = ['#FF0000', '#00FF00', '#0000FF', '#FFFF00'];
++const GREEN_BAR = COLORS.indexOf('#00FF00');
+ 
+ // Waits until the given absolute frame, so cuts never drift with float time.
+ function* untilFrame(frame: number) {
+@@ -33,7 +34,7 @@ export default makeScene2D('film', function* (view) {
+       const start = (bar * 4 + beat) * BEAT;
+       yield* untilFrame(start);
+       if (beat === 0) shot().fill(COLORS[bar]);
+-      if (bar === 2 && beat === 0) {
++      if (bar === GREEN_BAR && beat === 0) {
+         yield view.add(<Audio ref={hit} src={'/hit-padded.wav'} time={LEAD} play={true} />);
+       }
+       if (beat % 2 === 1) {

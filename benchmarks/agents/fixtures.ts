@@ -1,0 +1,103 @@
+import { BunRuntime, BunServices } from "@effect/platform-bun"
+import { Console, Effect, FileSystem, Path, Schema } from "effect"
+import { ChildProcess, ChildProcessSpawner } from "effect/process"
+import { Brief, fixtures, specOf, Version, video, wav } from "./spec.ts"
+
+// The sounds a brief supplies, and a reference film that does exactly what the brief asks, made
+// with ffmpeg alone: the checker must pass it, and fail it once a cut moves.
+//
+//   bun benchmarks/agents/fixtures.ts dialogue initial run/assets
+//   bun benchmarks/agents/fixtures.ts dialogue initial out/reference.mp4 --reference
+
+export class ReferenceError extends Schema.TaggedError<ReferenceError>()("ReferenceError", {
+  message: Schema.String,
+}) {}
+
+/** Writes the brief's sounds at a version into `directory`. */
+export const writeFixtures = Effect.fn("AgentPilot.writeFixtures")(function* (
+  brief: Brief,
+  version: Version,
+  directory: string,
+) {
+  const fs = yield* FileSystem.FileSystem
+  const path = yield* Path.Path
+  yield* fs.makeDirectory(directory, { recursive: true })
+  for (const fixture of fixtures(brief, version)) yield* fs.writeFile(path.join(directory, fixture.file), wav(fixture))
+})
+
+const hex = { red: "FF0000", blue: "0000FF", green: "00FF00", yellow: "FFFF00", white: "FFFFFF", black: "000000" }
+
+/**
+ * A film that does what the brief asks, from its spec, with every time moved by `shift` seconds
+ * after the first shot: a shift of a few frames makes one the checker must fail.
+ */
+export const writeReference = Effect.fn("AgentPilot.writeReference")(function* (
+  brief: Brief,
+  version: Version,
+  output: string,
+  shift: number = 0,
+) {
+  const fs = yield* FileSystem.FileSystem
+  const path = yield* Path.Path
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
+  const directory = yield* fs.makeTempDirectoryScoped({ prefix: "agent-pilot-reference-" })
+  yield* writeFixtures(brief, version, directory)
+  const spec = specOf(brief, version)
+  const moved = (seconds: number) => (seconds === 0 ? 0 : seconds + shift)
+  const { width, height, fps } = video
+  const shots = spec.shots.map(({ colour, from }, index) => {
+    const to = spec.shots[index + 1]?.from ?? spec.duration
+    return `color=c=0x${hex[colour]}:s=${width}x${height}:r=${fps}:d=${(moved(to) - moved(from)).toFixed(6)}[s${index}]`
+  })
+  const boxes = spec.squares.map(
+    ({ from, to }) =>
+      `drawbox=x=${(width - 120) / 2}:y=${(height - 120) / 2}:w=120:h=120:color=white:t=fill:` +
+      `enable='gte(t,${moved(from).toFixed(6)})*lt(t,${(moved(to) - 0.001).toFixed(6)})'`,
+  )
+  const sounds = spec.sounds.map(({ at }, index) => {
+    const delay = Math.round(moved(at) * 1000)
+    return `[${index}:a]adelay=${delay}|${delay}[a${index}]`
+  })
+  const graph = [
+    ...shots,
+    `${spec.shots.map((_, index) => `[s${index}]`).join("")}concat=n=${spec.shots.length}:v=1:a=0${boxes.length === 0 ? "" : `,${boxes.join(",")}`},format=yuv420p[v]`,
+    ...sounds,
+    `${spec.sounds.map((_, index) => `[a${index}]`).join("")}amix=inputs=${spec.sounds.length}:normalize=0,apad,atrim=0:${moved(spec.duration).toFixed(6)}[a]`,
+  ].join(";")
+  const code = yield* spawner.exitCode(
+    ChildProcess.make("ffmpeg", [
+      "-v",
+      "error",
+      "-y",
+      ...spec.sounds.flatMap(({ file }) => ["-i", path.join(directory, file)]),
+      "-filter_complex",
+      graph,
+      "-map",
+      "[v]",
+      "-map",
+      "[a]",
+      "-c:v",
+      "libx264",
+      "-c:a",
+      "aac",
+      "-r",
+      `${fps}`,
+      output,
+    ]),
+  )
+  if (code !== 0) return yield* new ReferenceError({ message: `ffmpeg exited with ${code} making ${output}` })
+}, Effect.scoped)
+
+if (import.meta.main) {
+  const [brief, version, target, flag] = process.argv.slice(2)
+  Effect.gen(function* () {
+    const decoded = {
+      brief: yield* Schema.decodeUnknownEffect(Brief)(brief),
+      version: yield* Schema.decodeUnknownEffect(Version)(version),
+    }
+    const into = target ?? "."
+    if (flag === "--reference") yield* writeReference(decoded.brief, decoded.version, into)
+    else yield* writeFixtures(decoded.brief, decoded.version, into)
+    yield* Console.log(`Wrote ${into}`)
+  }).pipe(Effect.provide(BunServices.layer), BunRuntime.runMain)
+}

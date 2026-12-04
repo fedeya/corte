@@ -1,0 +1,51 @@
+ Beat.ts | 21 ++++++++++-----------
+ 1 file changed, 10 insertions(+), 11 deletions(-)
+diff --git a/Beat.ts b/Beat.ts
+index a6854ab..b8f0a14 100644
+--- a/Beat.ts
++++ b/Beat.ts
+@@ -1,5 +1,5 @@
+-import { Effect, Schema } from "effect"
+-import { Assets, Composition, Film, Sound, Tempo, Video } from "corte"
++import { Effect, Option, Schema } from "effect"
++import { Assets, Composition, Cut, Film, Sound, Tempo, Video } from "corte"
+ 
+ const WIDTH = 640
+ const HEIGHT = 360
+@@ -12,14 +12,13 @@ const Hit = Assets.sound("Hit", new URL("./assets/hit.wav", import.meta.url), {
+ const Bar = Video.view({
+   name: "Bar",
+   props: Schema.Struct({ color: Schema.String }),
+-  reads: { time: Video.Time },
++  reads: { time: Video.Time, cut: Cut.Cut },
+   view: (h, { color }) => {
+-    const { frame, fps } = h.reads.time
+-    const seconds = frame / fps
+-    const beatLength = 0.5 // 120 bpm
+-    const beat = Math.floor(seconds / beatLength + 1e-9)
+-    const into = seconds - beat * beatLength
+-    const flash = beat % 2 === 1 && into < 0.1 - 1e-9
++    // The beat this frame is on, at the film's tempo; the square shows for 0.1 s from beats 2 and 4.
++    const flash = Option.match(Cut.beat(h.reads.cut, h.reads.time.at), {
++      onNone: () => false,
++      onSome: ({ beat, phase, bpm }) => beat % 2 === 1 && phase * (60 / bpm) < 0.1 - 1e-9,
++    })
+     return h.group(
+       h.rect.geometry({ x: 0, y: 0, width: WIDTH, height: HEIGHT }).style({ fill: color }),
+       ...(flash
+@@ -43,8 +42,8 @@ const bar = <E, R>(color: string, program: Effect.Effect<unknown, E, R>) =>
+ const timeline = Effect.gen(function* () {
+   yield* Sound.play(Click)
+   yield* bar("#FF0000", Effect.void)
+-  yield* bar("#0000FF", Effect.void)
+   yield* bar("#00FF00", Sound.play(Hit))
++  yield* bar("#0000FF", Effect.void)
+   yield* bar("#FFFF00", Effect.void)
+ })
+ 
+@@ -54,4 +53,4 @@ export default Film.composition({
+   // (made by tools/blank_font.py).
+   assets: { fonts: { Blank: new URL("./assets/Blank.ttf", import.meta.url) }, sounds: [Click, Hit] },
+   timeline: () => timeline,
+-}).pipe(Composition.provide(Tempo.layer({ bpm: 120 })), Composition.entry)
++}).pipe(Composition.provide(Tempo.layer({ bpm: 100 })), Composition.entry)
