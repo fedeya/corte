@@ -667,7 +667,7 @@ it.effect("wraps a boxed label in a column inside its box's padding, and keeps t
   }).pipe(Effect.provide(BunServices.layer)),
 )
 
-it.effect("tells a stack overflows by what its children show: a line, and what a mask lets through", () =>
+it.effect("tells a stack overflows by what its children show: a line, not what a mask or its clip hides", () =>
   Effect.gen(function* () {
     const { loaded } = yield* resvg()
     const overflows = (child: Scene.Node) =>
@@ -688,5 +688,27 @@ it.effect("tells a stack overflows by what its children show: a line, and what a
     expect(overflows(under([]))).toBe(false)
     expect(overflows(under([Scene.rect({ x: 0, y: 0, width: 100, height: 40, fill: "#FFFFFF" })]))).toBe(false)
     expect(overflows(under([Scene.rect({ x: 0, y: 0, width: 100, height: 80, fill: "#FFFFFF" })]))).toBe(true)
+    // A square with neither fill nor stroke paints nothing, though it takes its place.
+    expect(overflows(Scene.rect({ x: 0, y: 0, width: 100, height: 100 }))).toBe(false)
+    // A stack clipped to its box, turned: what its clip cuts away doesn't show, however it's turned.
+    const turned = (rotation: number) =>
+      Svg.layout(
+        Scene.frame(
+          { width: 320, height: 180 },
+          Scene.group([
+            {
+              kind: "group",
+              translate: { x: 100, y: 60 },
+              ...(rotation === 0 ? {} : { transform: { rotation } }),
+              clip: { x: 0, y: 0, width: 100, height: 40 },
+              stack: { width: 100, height: 40 },
+              children: [square],
+            },
+          ]),
+        ),
+        loaded.fonts,
+      ).find(({ node }) => node === "r.0")?.stack?.overflows
+    expect(turned(0)).toBe(false)
+    expect(turned(45)).toBe(false)
   }).pipe(Effect.provide(BunServices.layer)),
 )
