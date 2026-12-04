@@ -147,7 +147,7 @@ export default Film.composition({
   Without it the shot cuts in, as most should: a transition is a choice that has to mean something.
 - **Parts of the timeline run side by side** as Effects do. `Effect.forkScoped` in a shot runs
   beside its program and stops with the shot:
-  `yield* Effect.forkScoped(Effect.forever(Effect.andThen(Sound.play(kick), Tempo.next("beat"))))`.
+  `yield* Effect.forkScoped(Stream.runForEach(Tempo.lines("beat", { orNow: true }), () => Sound.play(kick)))`.
   `Effect.race` and `Effect.timeout` cut a program short.
 - **A shot's `length`:** without it, a shot lasts as long as its program. `length: "4 seconds"`
   makes it exactly that long: a program that returns sooner is held to it, and one that runs past
@@ -178,11 +178,14 @@ export default Film.composition({
   needs none. `corte timeline` lists them, with the shot each is part of, and warns of one no frame
   shows.
 - **The tempo is a service:** `Tempo.layer({ bpm, beatsPerBar })` provides the film's (4 to a bar
-  by default), and `Tempo.set({ bpm })` changes it from now, with a bar starting there.
-  `Tempo.bars(n)` and `Tempo.beats(n)` are how long `n` last at the tempo now, `Tempo.next("bar")`
-  waits for the next line, the one after it from a line, `Tempo.next("bar", { orNow: true })` for
-  the first line at or after now (a line it's on is the one), and `Tempo.every("beat")` is a `Schedule`:
-  `Effect.repeat(Sound.play(kick), { schedule: Tempo.every("beat"), times: 7 })`. A view reads the
+  by default), and `Tempo.set({ bpm })` changes it from now, with a bar starting there, once a
+  moment. `Tempo.bars(n)` and `Tempo.beats(n)` are lengths, how long `n` last at the tempo now: a
+  sleep of them doesn't follow a change. What follows the grid waits for its lines:
+  `Tempo.next("bar")` waits for the next line, the one after it from a line,
+  `Tempo.next("bar", { orNow: true })` for the first line at or after now (a line it's on is the
+  one), and `Tempo.lines("beat")` is a `Stream` of every line as it comes, with its `bar` and `beat`:
+  `Tempo.lines("beat", { orNow: true }).pipe(Stream.take(8), Stream.runForEach((line) => Sound.play(line.beat === 0 ? kick : hat)))`.
+  Score on the beat with them, never with a sleep of `Tempo.beats(1)` in a loop. A view reads the
   beat from the cut (below). A shot of exactly its bars is `{ length: yield* Tempo.bars(4) }`; a
   voice-led one leaves `length` out and ends its script on `Tempo.next("bar", { orNow: true })`.
 - What the timeline needs, `Tempo`, the voices, a service of your own such as data from an API, is
