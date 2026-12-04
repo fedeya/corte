@@ -272,6 +272,118 @@ describe("corte check", () => {
     }).pipe(Effect.provide(BunServices.layer)),
   )
 
+  it.effect("doesn't report what a stack holds past its box where nothing is drawn, as when it's faded out", () =>
+    Effect.gen(function* () {
+      // 100 by 40 stacks, each holding what's 100 high but faded out where it runs past the box.
+      const Faded = Video.view({
+        name: "Faded",
+        view: (h) =>
+          h.group(
+            // A shape faded out.
+            h.stack
+              .size({ width: 100, height: 40 })
+              .children(
+                h.rect.geometry({ x: 0, y: 0, width: 100, height: 100 }).style({ fill: "#FFFFFF", opacity: 0 }),
+              ),
+            // A group faded out.
+            h.group
+              .translateBy({ x: 0, y: 50 })
+              .children(
+                h.stack
+                  .size({ width: 100, height: 40 })
+                  .children(
+                    h.group
+                      .opacity(0)
+                      .children(h.rect.geometry({ x: 0, y: 0, width: 100, height: 100 }).style({ fill: "#FFFFFF" })),
+                  ),
+              ),
+            // A group whose big shape is faded out, and its small one fits.
+            h.group
+              .translateBy({ x: 0, y: 100 })
+              .children(
+                h.stack
+                  .size({ width: 100, height: 40 })
+                  .children(
+                    h.group(
+                      h.rect.geometry({ x: 0, y: 0, width: 100, height: 100 }).style({ fill: "#FFFFFF", opacity: 0 }),
+                      h.rect.geometry({ x: 0, y: 0, width: 20, height: 20 }).style({ fill: "#FFFFFF" }),
+                    ),
+                  ),
+              ),
+            // Drawn, the same shape is reported.
+            h.group
+              .translateBy({ x: 0, y: 150 })
+              .children(
+                h.stack
+                  .size({ width: 100, height: 40 })
+                  .children(h.rect.geometry({ x: 0, y: 0, width: 100, height: 100 }).style({ fill: "#FFFFFF" })),
+              ),
+          ),
+      })
+      const prepared = yield* Composition.prepare(
+        Film.composition({
+          video: { width: 200, height: 300, fps: 10 },
+          assets,
+          timeline: () => Film.shot(Faded, Effect.sleep("0.1 seconds")),
+        }),
+      )
+      const { picture } = yield* Check.check(prepared)
+      expect(picture.map(({ code, within }) => [code, within])).toEqual([
+        ["stack_overflow", { left: 0, top: 150, right: 100, bottom: 190 }],
+      ])
+    }).pipe(Effect.provide(BunServices.layer)),
+  )
+
+  it.effect("reports text that holds still past the frame's edge while what it says changes", () =>
+    Effect.gen(function* () {
+      // A counter at the right edge, a timecode as wide on every frame, and a counter that grows.
+      const Counter = Video.view({
+        name: "Counter",
+        reads: { time: Video.Time },
+        view: (h) => {
+          const { frame } = h.reads.time
+          return h.group(
+            h.label
+              .geometry({ x: 190, y: 20 })
+              .style({ fontSize: 14, fill: "#FFFFFF" })
+              .children(`${100 + frame}`),
+            h.label
+              .geometry({ x: 10, y: 50 })
+              .style({ fontSize: 14, fill: "#FFFFFF", anchor: "end" })
+              .children(`00:0${frame}`),
+            h.label
+              .geometry({ x: 190, y: 80 })
+              .style({ fontSize: 14, fill: "#FFFFFF" })
+              .children("9".repeat(frame + 1)),
+          )
+        },
+      })
+      const prepared = yield* Composition.prepare(
+        Film.composition({
+          video: { width: 200, height: 100, fps: 10 },
+          assets,
+          timeline: () => Film.shot(Counter, Effect.sleep("0.5 seconds")),
+        }),
+      )
+      const { picture } = yield* Check.check(prepared)
+      // Each from the second frame: the first has no frame before it to hold still on.
+      expect(picture.map(({ code, text, firstFrame }) => [code, text, firstFrame])).toEqual([
+        ["text_off_frame", "101", 1],
+        ["text_off_frame", "00:01", 1],
+        ["text_off_frame", "99", 1],
+        ["text_off_frame", "102", 2],
+        ["text_off_frame", "00:02", 2],
+        ["text_off_frame", "999", 2],
+        ["text_off_frame", "103", 3],
+        ["text_off_frame", "00:03", 3],
+        ["text_off_frame", "9999", 3],
+        ["text_off_frame", "104", 4],
+        ["text_off_frame", "00:04", 4],
+        ["text_off_frame", "99999", 4],
+      ])
+    }).pipe(Effect.provide(BunServices.layer)),
+  )
+
   it.effect("tells text that moves slowly across the frame's edge from text that holds still past it", () =>
     Effect.gen(function* () {
       // A quarter of a pixel a frame, over 160 frames: it comes in all along.

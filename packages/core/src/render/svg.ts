@@ -1021,16 +1021,23 @@ const cornerOf = (box: Bounds, filtered: boolean) => ({
   y: Math.floor(box.top) - (filtered ? 0 : 2),
 })
 
-/** The box a group's children cover in its own coordinates, where its stack puts them, inside its clip. */
-const contentOf = (group: Scene.GroupNode, fonts: Metrics.Fonts): Bounds | undefined => {
+/**
+ * The box a group's children cover in its own coordinates, where its stack puts them, inside its
+ * clip: each child's box as `measure` takes it, `boundsOf` unless said otherwise.
+ */
+const contentOf = (
+  group: Scene.GroupNode,
+  fonts: Metrics.Fonts,
+  measure: (node: Scene.Node, fonts: Metrics.Fonts) => Bounds | undefined = boundsOf,
+): Bounds | undefined => {
   const backdrop = backdropOf(group, fonts)
   const inner =
     group.stack === undefined
-      ? union(group.children.map((child) => boundsOf(child, fonts)))
+      ? union(group.children.map((child) => measure(child, fonts)))
       : union([
-          backdrop === undefined ? undefined : boundsOf(backdrop, fonts),
+          backdrop === undefined ? undefined : measure(backdrop, fonts),
           ...stackPlacement(group, fonts).placed.map(({ child, offset }) => {
-            const ink = boundsOf(child, fonts)
+            const ink = measure(child, fonts)
             return ink === undefined ? undefined : shift(ink, offset.x, offset.y)
           }),
         ])
@@ -1081,6 +1088,21 @@ export const boundsOf = (node: Scene.Node, fonts: Metrics.Fonts): Bounds | undef
       return content === undefined ? undefined : through(content, affineOf(node))
     }
   }
+}
+
+/** Whether a node is faded out: it shows nothing, nor does anything it holds. */
+const fadedOut = (node: Scene.Node) =>
+  node.kind === "group" ? node.opacity === 0 : "opacity" in node.paint && node.paint.opacity === 0
+
+/**
+ * The box of what a node draws in its parent's coordinates, as `boundsOf` measures it, but without
+ * what's faded out: it still takes its place in a stack, but shows nothing there.
+ */
+const shownOf = (node: Scene.Node, fonts: Metrics.Fonts): Bounds | undefined => {
+  if (fadedOut(node)) return undefined
+  if (node.kind !== "group") return boundsOf(node, fonts)
+  const content = contentOf(node, fonts, shownOf)
+  return content === undefined ? undefined : through(content, affineOf(node))
 }
 
 /** A padding's space on each side: a side's own, or its axis's, or 0. */
@@ -1710,7 +1732,7 @@ const draw = Effect.fnUntraced(function* (
  * A node as a frame lays it out, for an agent to check what it can't see: where it lands, in the
  * frame's pixels; for text in lines, the size it's drawn at once fitted, and whether it fits its
  * `maxWidth` and `maxHeight` there; for a stack with a size, its box and whether what it holds
- * overflows it where the clips around it let that show.
+ * draws past it, where the clips around it let that show: what's faded out doesn't.
  *
  * @category rendering
  */
@@ -1744,8 +1766,7 @@ export const layout = (scene: Scene.Frame, fonts: Metrics.Fonts): ReadonlyArray<
   const found: Array<Laid> = []
   // `seen`: where the groups above clip what they hold to, in the frame's pixels.
   const visit = (node: Scene.Node, path: string, outside: Affine, seen: Bounds | undefined): void => {
-    // Faded out, it shows nothing, nor does anything it holds.
-    if (node.kind === "group" ? node.opacity === 0 : "opacity" in node.paint && node.paint.opacity === 0) return
+    if (fadedOut(node)) return
     const ink = boundsOf(node, fonts)
     const drawn = ink === undefined ? undefined : through(ink, outside)
     const box = drawn === undefined || seen === undefined ? drawn : meet(drawn, seen)
@@ -1803,9 +1824,13 @@ export const layout = (scene: Scene.Frame, fonts: Metrics.Fonts): ReadonlyArray<
         return shown !== undefined && shown.right - shown.left > 0.5 && shown.bottom - shown.top > 0.5
       }
       const overflows = laid.placed.some(({ child, bounds, offset }) => {
-        if (bounds === undefined) return false
-        // Where it draws: its place, moved by its own `translate` and `transform`.
-        const placed = shift(child.kind === "group" ? through(bounds, affineOf(child)) : bounds, offset.x, offset.y)
+        // Where it draws: its place, moved by its own `translate` and `transform`, where it shows
+        // something. What's faded out takes its place, but doesn't run past the box.
+        const shown = shownOf(child, fonts)
+        if (bounds === undefined || shown === undefined) return false
+        const own = meet(child.kind === "group" ? through(bounds, affineOf(child)) : bounds, shown)
+        if (own === undefined) return false
+        const placed = shift(own, offset.x, offset.y)
         const across =
           width !== undefined &&
           ((placed.left < inner.left - 0.5 && shows({ ...placed, right: Math.min(placed.right, inner.left) })) ||

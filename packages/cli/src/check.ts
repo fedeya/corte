@@ -103,13 +103,20 @@ const past = (box: Box, within: Box) =>
     .flatMap(([edge, by]) => (by > 0.5 ? [`${edge} by ${Math.round(by)} px`] : []))
     .join(", ")
 
-// The same box, but for the rounding of the numbers that place it: text that moves a fraction of a
-// pixel a frame is still moving.
-const same = (one: Box, other: Box) =>
-  Math.abs(one.left - other.left) < 1e-3 &&
-  Math.abs(one.top - other.top) < 1e-3 &&
-  Math.abs(one.right - other.right) < 1e-3 &&
-  Math.abs(one.bottom - other.bottom) < 1e-3
+// Whether text's lines hold still from one frame to the next: the same top and bottom, and the same
+// left, right or middle, whichever its anchor holds while what it says changes, as a counter's does.
+// Text that moves, or scales, moves them all. The same but for the rounding of the numbers that place
+// it: text that moves a fraction of a pixel a frame is still moving.
+const holds = (before: Box, now: Box) => {
+  const same = (one: number, other: number) => Math.abs(one - other) < 1e-3
+  return (
+    same(before.top, now.top) &&
+    same(before.bottom, now.bottom) &&
+    (same(before.left, now.left) ||
+      same(before.right, now.right) ||
+      same(before.left + before.right, now.left + now.right))
+  )
+}
 
 /** What's wrong with one frame's picture, before it's gathered over frames. */
 const pictureOf = (
@@ -149,8 +156,9 @@ const pictureOf = (
       // The edges are about its lines, not the padding of a box around them. Only text that holds
       // still: one moving across the edge is on its way in or out.
       const { lines } = text
-      const still = before.get(`${node}|${text.text}`)
-      if (lines === undefined || still === undefined || !same(still, lines)) return found
+      // By where it is in the tree, whatever it says: a counter that ticks holds still.
+      const still = before.get(node)
+      if (lines === undefined || still === undefined || !holds(still, lines)) return found
       const onFrame = past(lines, frame)
       const onScreen =
         lines.right > frame.left && lines.left < frame.right && lines.bottom > frame.top && lines.top < frame.bottom
@@ -252,7 +260,8 @@ export const check = Effect.fnUntraced(function* <E>(prepared: Composition.Prepa
     prepared.scenes.some(({ transition }) => transition !== undefined && within(frame, transition))
       ? undefined
       : prepared.scenes.find((scene) => within(frame, scene))?.name
-  // Where each text was on the frame before, to tell text that holds still from text that moves.
+  // Where the lines of the text at each node were on the frame before, to tell text that holds still
+  // from text that moves.
   let before = new Map<string, Box>()
   for (let frame = 0; frame < prepared.video.durationInFrames; frame++) {
     const built = yield* Effect.exit(prepared.sceneAt(Composition.FrameIndex.make(frame)))
@@ -317,9 +326,7 @@ export const check = Effect.fnUntraced(function* <E>(prepared: Composition.Prepa
         seen.frames++
       }
     }
-    before = new Map(
-      laid.flatMap(({ node, text }) => (text?.lines === undefined ? [] : [[`${node}|${text.text}`, text.lines]])),
-    )
+    before = new Map(laid.flatMap(({ node, text }) => (text?.lines === undefined ? [] : [[node, text.lines]])))
     // Each name once a frame.
     const named = new Map(
       references(built.value.root).map((reference) => [`${reference.kind}:${reference.key}`, reference]),
