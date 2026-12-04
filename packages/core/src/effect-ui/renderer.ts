@@ -186,9 +186,7 @@ const sceneNode = Effect.fnUntraced(function* (
   view: string,
   drawers: Drawers,
 ): Effect.fn.Return<unknown, SceneTreeError> {
-  // A view's root element says its name; a view instance with state is a range around it.
-  const named = node._tag === "Element" ? node.props[viewProp] : undefined
-  const at = Predicate.isString(named) ? named : view
+  const at = drawnIn(node, view)
   const built = yield* sceneNodeOf(node, at, drawers).pipe(
     // What's wrong where it's drawn is the innermost view's: a view inside it named it already.
     Effect.mapError((error) =>
@@ -200,6 +198,13 @@ const sceneNode = Effect.fnUntraced(function* (
   if (typeof built === "object" && built !== null) drawers.set(built, at)
   return built
 })
+
+// The view a node is drawn by: its own, when a view returns it, or the one it's in. A view's root
+// element says its name; a view instance with state is a range around it.
+const drawnIn = (node: VisibleNode, view: string) => {
+  const named = node._tag === "Element" ? node.props[viewProp] : undefined
+  return Predicate.isString(named) ? named : view
+}
 
 const sceneNodeOf = Effect.fnUntraced(function* (
   node: VisibleNode,
@@ -222,7 +227,7 @@ const sceneNodeOf = Effect.fnUntraced(function* (
       const children: Array<unknown> = []
       for (const [child, at] of visible(node.children, view)) {
         if (child._tag === "Element" && child.tag === "mask") {
-          for (const [shape, inMask] of visible(child.children, at)) {
+          for (const [shape, inMask] of visible(child.children, drawnIn(child, at))) {
             masks.push(yield* sceneNode(shape, inMask, drawers))
           }
         } else children.push(yield* sceneNode(child, at, drawers))
@@ -255,7 +260,7 @@ const sceneNodeOf = Effect.fnUntraced(function* (
         }
         const paint: unknown = child.props["paint"]
         const children: Array<unknown> = []
-        for (const [inner, inTexture] of visible(child.children, at)) {
+        for (const [inner, inTexture] of visible(child.children, drawnIn(child, at))) {
           children.push(yield* sceneNode(inner, inTexture, drawers))
         }
         inputs.push({ ...(typeof paint === "object" && paint !== null ? paint : {}), children })
@@ -267,19 +272,23 @@ const sceneNodeOf = Effect.fnUntraced(function* (
     case "text": {
       const runs: Array<Record<string, unknown> & { readonly text: string }> = []
       let styled = false
-      for (const [child] of visible(node.children, view)) {
+      for (const [child, at] of visible(node.children, view)) {
         if (child._tag === "Text") {
           runs.push({ text: child.text })
           continue
         }
         if (child.tag !== "tspan") return yield* treeError("A video label can only contain text and spans")
+        // A span a view returns is that view's, as an element is.
+        const span = drawnIn(child, at)
         let text = ""
-        for (const [inner] of visible(child.children, view)) {
-          if (inner._tag !== "Text") return yield* treeError("A video span can only contain text")
+        for (const [inner] of visible(child.children, span)) {
+          if (inner._tag !== "Text") return yield* treeError("A video span can only contain text", viewName(span))
           text += inner.text
         }
         const paint: unknown = child.props["paint"]
-        runs.push({ ...(typeof paint === "object" && paint !== null ? paint : {}), text })
+        const run = { ...(typeof paint === "object" && paint !== null ? paint : {}), text }
+        drawers.set(run, span)
+        runs.push(run)
         styled = true
       }
       const text = runs.map((run) => run.text).join("")
