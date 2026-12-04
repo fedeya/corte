@@ -66,17 +66,19 @@ const cssFamilies = new RegExp(
   ].join("|"),
   "gi",
 )
-// What the words before the shorthand's size set; `normal` sets nothing a longhand would change.
+// What the words before the shorthand's size set; `normal` leaves its longhand at its initial value.
 const shorthandWord = (word: string) =>
   /^(?:italic|oblique)$/i.test(word)
-    ? `font-style:${word}`
+    ? (["font-style", word] as const)
     : /^small-caps$/i.test(word)
-      ? `font-variant:${word}`
+      ? (["font-variant", word] as const)
       : /^(?:bold|bolder|lighter|\d+)$/i.test(word)
-        ? `font-weight:${word}`
+        ? (["font-weight", word] as const)
         : /condensed|expanded/i.test(word)
-          ? `font-stretch:${word}`
+          ? (["font-stretch", word] as const)
           : undefined
+// What the shorthand sets that it doesn't say, as CSS does: each back to its initial value.
+const shorthandInitial = ["font-style", "font-variant", "font-weight", "font-stretch", "line-height"] as const
 // In a tag: a `font-family` attribute, in either quotes, and a `style` attribute.
 const familyAttributes = /((?<![\w-])font-family\s*=\s*)(?:"([^"]*)"|'([^']*)')/gi
 const styleAttributes = /((?<![\w-])style\s*=\s*)(?:"([^"]*)"|'([^']*)')/gi
@@ -142,17 +144,23 @@ const withFonts = (text: string, fonts: Fonts) => {
     const listed = named.map((name) => (/^[\p{L}_][\p{L}\p{N}_ -]*$/u.test(name) ? name : `${quote}${name}${quote}`))
     return `${listed.join(", ")}${priority}`
   }
-  // The `font` shorthand, which resvg doesn't read, is written out as the longhands it stands for.
+  // The `font` shorthand, which resvg doesn't read, is written out as the longhands it stands for,
+  // those it doesn't say back to `normal`, so it overrides a shorthand or a font before it.
   const css = (declarations: string, quote = "'", styles = true) =>
     declarations.replaceAll(cssFamilies, (_whole: string, ...groups: Array<string | undefined>) => {
       const [lead, list, words, size, lineHeight, families] = groups
       if (lead !== undefined) return `${lead}${rewrite(list ?? "", quote, styles)}`
       // Its priority, if it has one, is each longhand's.
       const [, named = "", priority = ""] = /^([\s\S]*?)(\s*!\s*important\s*)?$/i.exec(families ?? "") ?? []
+      const said = new Map<string, string>(shorthandInitial.map((property) => [property, "normal"]))
+      for (const word of (words ?? "").split(/\s+/)) {
+        const [property, value] = shorthandWord(word) ?? []
+        if (property !== undefined && value !== undefined) said.set(property, value)
+      }
+      if (lineHeight !== undefined) said.set("line-height", lineHeight)
       return [
-        ...(words ?? "").split(/\s+/).flatMap((word) => shorthandWord(word) ?? []),
+        ...[...said].map(([property, value]) => `${property}:${value}`),
         `font-size:${size ?? ""}`,
-        ...(lineHeight === undefined ? [] : [`line-height:${lineHeight}`]),
         `font-family:${rewrite(named, quote, styles)}`,
       ]
         .map((declaration) => `${declaration}${priority}`)

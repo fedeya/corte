@@ -618,6 +618,11 @@ describe("corte check", () => {
       expect(large.content).toBe(
         (yield* checked(`style="font-size:50px;line-height:1.2;font-family:Arial"`, { Arial: bungee })).content,
       )
+      // Each shorthand sets what it doesn't say back to normal, as CSS does: a bold one before it is undone.
+      const weights = { Bold: new URL("../examples/cuadro/assets/fonts/Inter-Bold.otf", import.meta.url) }
+      const regular = (yield* checked(`style="font:30px Inter"`, weights)).content
+      expect((yield* checked(`style="font:bold 30px Inter"`, weights)).content).not.toBe(regular)
+      expect((yield* checked(`style="font:bold 30px Inter;font:30px Inter"`, weights)).content).toBe(regular)
       // Its priority kept, and a name that needs quotes in an attribute in single ones.
       const important = yield* checked('style="font-family: Arial !important"', { Arial: bungee })
       expect(important.picture).toEqual([])
