@@ -37,6 +37,8 @@ export interface Faults {
   readonly extra?: number
   /** A supplied sound played on for this many seconds past its end, as a burst that doesn't stop. */
   readonly ringing?: { readonly file: string; readonly seconds: number }
+  /** A supplied sound cut off after this many seconds. */
+  readonly cut?: { readonly file: string; readonly seconds: number }
 }
 
 /** A film that does what the brief asks, from its spec, but for `faults`, which the checker must fail. */
@@ -65,9 +67,10 @@ export const writeReference = Effect.fn("AgentPilot.writeReference")(function* (
       `drawbox=x=${(width - square.width) / 2}:y=${(height - square.height) / 2}:w=${square.width}:h=${square.height}:color=white:t=fill:` +
       `enable='gte(t,${moved(from).toFixed(6)})*lt(t,${(moved(to) - 0.001).toFixed(6)})'`,
   )
-  const sounds = spec.sounds.map(({ at }, index) => {
+  const sounds = spec.sounds.map(({ file, at }, index) => {
     const delay = Math.round(moved(at) * 1000)
-    return `[${index}:a]adelay=${delay}|${delay}[a${index}]`
+    const cut = faults.cut?.file === file ? `atrim=0:${faults.cut.seconds.toFixed(6)},` : ""
+    return `[${index}:a]${cut}adelay=${delay}|${delay}[a${index}]`
   })
   // A sine as loud as the fixtures', from `at` for `seconds`: ffmpeg's is at an eighth of full scale.
   const sine = (hz: number, at: number, seconds: number, label: string) => {

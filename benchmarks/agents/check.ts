@@ -15,8 +15,6 @@ export class CheckError extends Schema.TaggedError<CheckError>()("CheckError", {
 
 const pictureTolerance = 1
 const soundTolerance = 0.02
-// A burst too short for the windows to time its end still can't outlast them.
-const burstTolerance = 0.05
 // Where the brief's sounds are silent, nothing louder than this, in dBFS, a window.
 const silenceFloor = -45
 // How far around each expected tone its sound may spread once encoded.
@@ -285,15 +283,13 @@ export const assess = (
     check(`${hz} Hz count`, `${expected.length}`, `${heard.length}`, heard.length === expected.length)
     expected.forEach(({ from, to }, index) => {
       const run = heard[index]
-      // A short burst is timed by its start, its end within a window of it: it mustn't outlast that.
-      const long = to - from >= 0.2
+      // A burst as short as a click's 30 ms is timed at both ends too: the windows find it 15 to 20
+      // ms long, starting 5 ms late.
       check(
         `${hz} Hz ${index + 1}`,
-        long ? `${seconds(from)} to ${seconds(to)}` : `from ${seconds(from)}, until ${seconds(to)} at most`,
+        `${seconds(from)} to ${seconds(to)}`,
         run === undefined ? "none" : `${seconds(run.from)} to ${seconds(run.to)}`,
-        run !== undefined &&
-          Math.abs(run.from - from) <= soundTolerance &&
-          (long ? Math.abs(run.to - to) <= soundTolerance : run.to <= to + burstTolerance),
+        run !== undefined && Math.abs(run.from - from) <= soundTolerance && Math.abs(run.to - to) <= soundTolerance,
       )
     })
   }
