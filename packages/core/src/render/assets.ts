@@ -306,14 +306,17 @@ export const isImageFile = (u: unknown): u is ImageFile => Predicate.hasProperty
  * An image file, a PNG, JPEG, WebP or GIF, for a composition to draw. Make it once, as a value,
  * declare it in the composition's `assets.images`, and draw it, `h.image.source(Logo)`: a view names
  * it by its value, so a misspelled name doesn't compile. Its size is read when the assets load,
- * `yield* Assets.info(Logo)`. Its name is letters, digits, `_` and `-`, and its own among the
- * composition's images and videos.
+ * `yield* Assets.info(Logo)`. Its name is letters, digits, `_` and `-`, its binding's, as a sound's
+ * is, and its own among the composition's images and videos: a name is one file, so two values made
+ * of one name and one file are the same file, and another file under a declared name fails to load.
+ * A view keeps only the name, so drawing a file the assets don't declare fails at the frame that
+ * draws it, with `MissingAsset`.
  *
  * ```ts
  * import { Assets, Composition, Film, Video } from "corte"
  * import { Effect } from "effect"
  *
- * const Logo = Assets.image("logo", new URL("./logo.png", import.meta.url))
+ * const Logo = Assets.image("Logo", new URL("./logo.png", import.meta.url))
  *
  * const Card = Video.view({
  *   name: "Card",
@@ -454,8 +457,8 @@ const identity = <A>(a: A) => a
  *
  * // Made once, as values: the timeline plays this one, `Sound.play(Crowd)`, and views draw the others.
  * export const Crowd = Assets.sound("Crowd", new URL("./crowd.wav", import.meta.url))
- * export const Orbit = Assets.image("orbit", new URL("./orbit.png", import.meta.url))
- * export const Footage = Assets.video("crowd", new URL("./crowd.mp4", import.meta.url))
+ * export const Orbit = Assets.image("Orbit", new URL("./orbit.png", import.meta.url))
+ * export const Footage = Assets.video("Footage", new URL("./crowd.mp4", import.meta.url))
  *
  * export const assets: Assets.Options = {
  *   fonts: {
@@ -514,13 +517,15 @@ export interface FontFile {
 export type ImageType = "image/png" | "image/jpeg" | "image/webp" | "image/gif"
 
 /**
- * A declared image, read: its id, its file, its format, its size in pixels and its bytes.
+ * A declared image, read: its id, the file it was read from, its format, its size in pixels and its
+ * bytes.
  *
  * @category models
  */
 export interface Image {
   readonly id: AssetId
-  readonly file: ImageFile
+  /** The file it was read from, as declared: its path or URL. None for a picture made in memory. */
+  readonly from?: string
   readonly type: ImageType
   readonly width: number
   readonly height: number
@@ -535,8 +540,9 @@ export interface Image {
  */
 export interface Clip {
   readonly id: AssetId
-  readonly file: VideoFile
-  /** Its size in pixels, as FFmpeg reads its first video stream. */
+  /** The file it was read from, as declared: its path or URL. */
+  readonly from: string
+  /** Its size in pixels as it's drawn: its first video stream's, turned and stretched as it's shown. */
   readonly width: number
   readonly height: number
   readonly seconds: number
@@ -657,8 +663,30 @@ export const fonts = Effect.fn("Assets.fonts")(function* ({
 
 const Probe = Schema.Struct({
   format: Schema.Struct({ duration: Schema.FiniteFromString }),
-  streams: Schema.NonEmptyArray(Schema.Struct({ width: Schema.Int, height: Schema.Int })),
+  streams: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        width: Schema.Int,
+        height: Schema.Int,
+        sample_aspect_ratio: Schema.optionalKey(Schema.String),
+        side_data_list: Schema.optionalKey(
+          Schema.Array(Schema.Struct({ rotation: Schema.optionalKey(Schema.Finite) })),
+        ),
+      }),
+    ),
+  ),
 })
+
+// A video stream's size as FFmpeg decodes it: stretched by its pixels' aspect ratio, and turned a
+// quarter or three when it's tagged to be shown so, as a phone's portrait clips are.
+const shown = (stream: NonNullable<(typeof Probe.Type)["streams"]>[number]) => {
+  const [across = 1, down = 1] = (stream.sample_aspect_ratio ?? "1:1").split(":").map(Number)
+  const stretch = across > 0 && down > 0 ? across / down : 1
+  const width = Math.round(stream.width * stretch)
+  const rotation = stream.side_data_list?.find((side) => side.rotation !== undefined)?.rotation ?? 0
+  const turned = Math.abs(Math.round(rotation / 90)) % 2 === 1
+  return turned ? { width: stream.height, height: width } : { width, height: stream.height }
+}
 const decodeProbe = Schema.decodeUnknownEffect(Schema.fromJsonString(Probe))
 
 const clip = Effect.fnUntraced(function* (
@@ -680,7 +708,7 @@ const clip = Effect.fnUntraced(function* (
         "-select_streams",
         "v:0",
         "-show_entries",
-        "format=duration:stream=width,height",
+        "format=duration:stream=width,height,sample_aspect_ratio:stream_side_data=rotation",
         "-of",
         "json",
         file,
@@ -690,6 +718,9 @@ const clip = Effect.fnUntraced(function* (
   const probed = yield* decodeProbe(json).pipe(
     Effect.mapError((cause) => new AssetError({ reason: new VideoUnreadableError({ asset: id, path: file, cause }) })),
   )
+  // A file with sound and no picture has no frames to draw.
+  const stream = probed.streams?.[0]
+  if (stream === undefined) return yield* fail(new NoFramesError({ asset: id, path: file }))
   const seconds = probed.format.duration
   const frames = Math.max(1, Math.round(seconds * fps))
   const directory = yield* fs.makeTempDirectoryScoped({ prefix: `corte-video-${id}-` })
@@ -730,8 +761,7 @@ const clip = Effect.fnUntraced(function* (
     }
     return yield* fail(new NoFramesError({ asset: id, path: file }))
   })
-  const [{ width, height }] = probed.streams
-  const loaded: Clip = { id, file: handle, width, height, seconds, frames, frameAt }
+  const loaded: Clip = { id, from: String(handle.file), ...shown(stream), seconds, frames, frameAt }
   return loaded
 })
 
@@ -867,8 +897,9 @@ const loadAll = Effect.fn("Assets.load")(function* <R, E>(
       Effect.mapError(() => new AssetError({ reason: new InvalidAssetNameError({ kind: "image", key: handle.name }) })),
     )
     const declared = images.get(id)
-    // The same file declared twice is one file; another under its name takes it.
-    if (declared?.file === handle) continue
+    // A name is one file: the same file declared twice, even as two values, is loaded once, and
+    // another under its name takes it.
+    if (declared !== undefined && declared.from === String(handle.file)) continue
     if (declared !== undefined) {
       return yield* fail(new AssetNameTakenError({ key: id, first: "image", second: "image" }))
     }
@@ -880,7 +911,7 @@ const loadAll = Effect.fn("Assets.load")(function* <R, E>(
     const notAnImage = new AssetError({ reason: new NotAnImageError({ asset: id, path: file }) })
     if (type === undefined) return yield* notAnImage
     const { width, height } = yield* Effect.try({ try: () => imageSize(bytes), catch: () => notAnImage })
-    images.set(id, { id, file: handle, type, width, height, bytes })
+    images.set(id, { id, from: String(handle.file), type, width, height, bytes })
   }
   const videos = new Map<AssetId, Clip>()
   for (const handle of options.videos ?? []) {
@@ -888,7 +919,7 @@ const loadAll = Effect.fn("Assets.load")(function* <R, E>(
       Effect.mapError(() => new AssetError({ reason: new InvalidAssetNameError({ kind: "video", key: handle.name }) })),
     )
     const declared = videos.get(id)
-    if (declared?.file === handle) continue
+    if (declared !== undefined && declared.from === String(handle.file)) continue
     if (declared !== undefined) {
       return yield* fail(new AssetNameTakenError({ key: id, first: "video", second: "video" }))
     }
@@ -933,99 +964,81 @@ const loadAll = Effect.fn("Assets.load")(function* <R, E>(
 })
 
 /**
- * A file used that the composition's assets don't declare, or that names another file of its kind:
- * declare that one, made once, as a value.
+ * An image or a video a film's timeline asks `Assets.info` about that the composition's assets don't
+ * declare, or that names another file than the one they declare under its name: declare it, or use
+ * the one they declare.
  *
  * @category errors
  */
 export class UndeclaredAssetError extends Schema.TaggedError<UndeclaredAssetError>("corte/Assets/UndeclaredAssetError")(
   "UndeclaredAssetError",
   {
-    kind: AssetKind,
+    kind: Schema.Literals(["image", "video"]),
     asset: Schema.String,
-    /** Whether another file of its kind is declared under its name. */
-    other: Schema.Boolean,
+    /** The file the assets declare under its name, when they declare another. */
+    declared: Schema.optionalKey(Schema.String),
   },
 ) {
   override get message(): string {
-    return this.other
-      ? `"${this.asset}" names another ${this.kind} file in assets.${this.kind}s: make each file once, as a value, and declare that one`
-      : `The ${this.kind} file "${this.asset}" isn't in the composition's assets: declare it in assets.${this.kind}s`
+    return this.declared === undefined
+      ? `The ${this.kind} file "${this.asset}" isn't in the composition's assets: declare it in assets.${this.kind}s`
+      : `"${this.asset}" names ${this.declared} in assets.${this.kind}s, not this file: give each file its own name, made once as a value`
   }
 }
 
 /**
- * What loading an image file read: its size in pixels.
+ * What loading an image file read: its size in pixels. A Schema, for the props of a view drawn by it.
  *
  * @category models
  */
-export interface ImageInfo {
-  readonly width: number
-  readonly height: number
-}
+export const ImageInfo = Schema.Struct({ width: Schema.Int, height: Schema.Int })
+export type ImageInfo = typeof ImageInfo.Type
 
 /**
- * What probing a video file read: its size in pixels, as its first video stream has it, and how long
- * it lasts.
+ * What probing a video file read: its size in pixels as it's drawn, turned and stretched as a player
+ * shows it, and its length. A Schema, for the props of a view drawn by it.
  *
  * @category models
  */
-export interface VideoInfo {
-  readonly width: number
-  readonly height: number
-  readonly duration: Duration.Duration
-}
+export const VideoInfo = Schema.Struct({ width: Schema.Int, height: Schema.Int, length: Schema.Duration })
+export type VideoInfo = typeof VideoInfo.Type
+
+const lookUp = Effect.fnUntraced(function* (file: ImageFile | VideoFile) {
+  const loaded = yield* Assets
+  const kind = ImageFileTypeId in file ? "image" : "video"
+  const found = [...(kind === "image" ? loaded.images : loaded.videos).values()].find(({ id }) => id === file.name)
+  if (found === undefined) return yield* new UndeclaredAssetError({ kind, asset: file.name })
+  if (found.from !== String(file.file)) {
+    return yield* new UndeclaredAssetError({
+      kind,
+      asset: file.name,
+      declared: found.from ?? "a picture made in memory",
+    })
+  }
+  return found
+})
 
 /**
- * What decoding a sound file read: how long it lasts, its sample rate, and how many channels it has.
- *
- * @category models
- */
-export interface SoundInfo {
-  readonly duration: Duration.Duration
-  readonly sampleRate: number
-  readonly channels: number
-}
-
-/**
- * What loading a declared file read of it: an image's size, a video's size and length, a sound's
- * length. A film's timeline reads it to lay out what draws the file, and gives it to a view as
- * props: `const { width, height } = yield* Assets.info(Logo)`. A file the composition doesn't
- * declare fails with `UndeclaredAssetError`.
+ * What loading a declared image or video read of it: an image's size, a video's size as it's drawn
+ * and its length. A film's timeline reads it to lay out what draws the file, and gives it to a view
+ * as props, `ImageInfo` and `VideoInfo` being Schemas: `const { width, height } = yield*
+ * Assets.info(Logo)`. A file is its name and its path: one the assets don't declare, or another
+ * under a name they do, fails with `UndeclaredAssetError`.
  *
  * @category loading
  */
 export function info(file: ImageFile): Effect.Effect<ImageInfo, UndeclaredAssetError, Assets>
 export function info(file: VideoFile): Effect.Effect<VideoInfo, UndeclaredAssetError, Assets>
-export function info(file: SoundFile): Effect.Effect<SoundInfo, UndeclaredAssetError, Assets>
-export function info(
-  file: ImageFile | VideoFile | SoundFile,
-): Effect.Effect<ImageInfo | VideoInfo | SoundInfo, UndeclaredAssetError, Assets> {
-  return Effect.gen(function* () {
-    const loaded = yield* Assets
-    const undeclared = (kind: AssetKind, other: boolean) =>
-      Effect.fail(new UndeclaredAssetError({ kind, asset: file.name, other }))
-    if (ImageFileTypeId in file) {
-      const found = [...loaded.images.values()].find(({ id }) => id === file.name)
-      if (found === undefined || found.file !== file) return yield* undeclared("image", found !== undefined)
-      const read: ImageInfo = { width: found.width, height: found.height }
-      return read
-    }
-    if (VideoFileTypeId in file) {
-      const found = [...loaded.videos.values()].find(({ id }) => id === file.name)
-      if (found === undefined || found.file !== file) return yield* undeclared("video", found !== undefined)
-      const read: VideoInfo = { width: found.width, height: found.height, duration: Duration.seconds(found.seconds) }
-      return read
-    }
-    const found = loaded.sounds.get(file.name)
-    if (found === undefined || found.file !== file) return yield* undeclared("sound", found !== undefined)
-    const read: SoundInfo = {
-      duration: Duration.seconds((found.channels[0]?.length ?? 0) / found.sampleRate),
-      sampleRate: found.sampleRate,
-      channels: found.channels.length,
-    }
-    return read
-  })
+export function info(file: ImageFile | VideoFile): Effect.Effect<ImageInfo | VideoInfo, UndeclaredAssetError, Assets>
+export function info(file: ImageFile | VideoFile): Effect.Effect<ImageInfo | VideoInfo, UndeclaredAssetError, Assets> {
+  return lookUp(file).pipe(
+    Effect.map((found): ImageInfo | VideoInfo =>
+      "seconds" in found
+        ? { width: found.width, height: found.height, length: Duration.seconds(found.seconds) }
+        : { width: found.width, height: found.height },
+    ),
+    Effect.withSpan("Assets.info"),
+  )
 }
 
 /**

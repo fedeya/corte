@@ -239,7 +239,7 @@ Blend modes: `multiply`, `screen`, `overlay`, `darken`, `lighten`, `color-dodge`
 - Strokes: `{ color, width, cap, join, miterLimit, dash: [on, off], dashOffset, opacity }`. A line draws on
   with `dash: [length, length]` and `dashOffset: length * (1 - progress)`.
 - Path data starts with a move (`M` or `m`) and allows only complete SVG path commands.
-- An image or a clip is a value, made once: `const Logo = Assets.image("logo", new URL("./logo.png", import.meta.url))`.
+- An image or a clip is a value, made once: `const Logo = Assets.image("Logo", new URL("./logo.png", import.meta.url))`.
   Declare it, `assets: { images: [Logo] }`, and draw it, `h.image.source(Logo)`. A film's
   timeline reads its size, and a clip's length, with `yield* Assets.info(Logo)`.
 - Text without a style is 16 pixels and black, as in CSS: give a label its `fontSize` and `fill`.

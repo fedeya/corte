@@ -5,12 +5,12 @@ import { Assets } from "corte"
 
 const file = (name: string) => new URL(`./assets/${name}`, import.meta.url)
 
-export const HorseCard = Assets.image("card", file("horse-in-motion.jpg"))
-export const Street = Assets.image("street", file("paris-omnibus.jpg"))
-export const Hearse = Assets.image("hearse", file("paris-hearse.jpg"))
-export const MoonPhoto = Assets.image("moon", file("moon.jpg"))
-export const Valley = Assets.image("valley", file("valley.jpg"))
-export const GallopClip = Assets.video("gallop", file("gallop.mp4"))
+export const HorseCard = Assets.image("HorseCard", file("horse-in-motion.jpg"))
+export const Street = Assets.image("Street", file("paris-omnibus.jpg"))
+export const Hearse = Assets.image("Hearse", file("paris-hearse.jpg"))
+export const MoonPhoto = Assets.image("MoonPhoto", file("moon.jpg"))
+export const Valley = Assets.image("Valley", file("valley.jpg"))
+export const GallopClip = Assets.video("GallopClip", file("gallop.mp4"))
 
 export const images = [HorseCard, Street, Hearse, MoonPhoto, Valley]
 export const videos = [GallopClip]
