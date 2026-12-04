@@ -319,6 +319,16 @@ it.effect("draws exact frames of a scene in a strip, counted from the scene's st
     const outside = yield* Effect.flip(Strip.write({ prepared, output, segment, frames: [FrameIndex.make(3)] }))
     expect(outside._tag).toBe("FrameError")
     expect(outside.message).toContain("outside")
+    // A film with no font has frames without labels.
+    const fontless = yield* prepare(
+      make({
+        video: { ...format, durationInFrames: 1 },
+        assets: {},
+        prepare: () => Effect.succeed(() => Effect.succeed(Scene.frame(format, Scene.group([])))),
+      }),
+      undefined,
+    )
+    yield* Strip.write({ prepared: fontless, output, frames: [FrameIndex.make(0)] })
   }).pipe(Effect.provide([Resvg.layer, BunServices.layer])),
 )
 
