@@ -1,6 +1,8 @@
-import { Animation, type Space, Video } from "corte"
-import { Schema } from "effect"
-import { frameBox, PampaView, Vignette } from "./look.ts"
+import { Animation, Moment, type Space, Video } from "corte"
+import { Context, Layer, Schema } from "effect"
+import { filmTime, frameBox, PampaView, since, Vignette } from "./look.ts"
+import { Said } from "./script.ts"
+import { glitching } from "./sounds.ts"
 import { Skin, type Eyes } from "./skin.ts"
 import { LowerThird } from "./text.ts"
 import * as Wire from "./wire.ts"
@@ -30,8 +32,8 @@ export const lerp3 = (a: Vec3, b: Vec3, t: number): Vec3 => [
 ]
 
 export const mill = { position: [-7, 0, -12] as Vec3, facing: 25 }
-/** The fan turns slowly in a dawn breeze. */
-export const spinAt = (frame: number) => frame * 2.4
+/** The fan turns slowly in a dawn breeze, a fifth of a turn a second: at a time of the film, in seconds. */
+export const spinAt = (seconds: number) => seconds * 72
 
 // What doesn't move: placed once.
 const grassNear = scatter([0, 0, 0], 34, 650, 1.1, 1)
@@ -52,18 +54,18 @@ const nearHerd = (frame: number): Array<Entry> =>
 
 /** The pampa round Spot: the windmill, the tank, the fence, the grass and the herd. */
 export const landscape = (
-  frame: number,
   extra: ReadonlyArray<Entry>,
   {
-    spin = spinAt(frame),
+    spin,
     ground = "#FFFFFF",
     clear = [],
   }: {
-    readonly spin?: number
+    /** How far the windmill has turned, in degrees. */
+    readonly spin: number
     readonly ground?: string
     /** Places to keep the grass off, each with how far round it. */
     readonly clear?: ReadonlyArray<readonly [number, number, number]>
-  } = {},
+  },
 ): Array<Entry> => [
   groundAt(ground),
   windmill({ ...mill, spin }),
@@ -84,14 +86,18 @@ const perspective = (fov: number) => ({ kind: "perspective", fov }) as const
 // ---------------------------------------------------------------------------------------------
 // The pampas.
 
+/** The pampa wide, then, half a second before its line, the herd up close. */
 export const Pampas = Video.view({
   name: "Pampas",
+  props: Schema.Struct({ herd: Said }),
   reads: { time: Video.Time },
-  view: (h) => {
-    const { frame } = h.reads.time
+  view: (h, { herd }) => {
+    const now = h.reads.time
+    const { frame } = now
     const hero = cow({ position: [0, 0, 0], heading: 120, graze: 7 + 3 * Math.sin(frame / 11), texture: "skin" })
-    const wide = frame < 185
-    const t = wide ? frame / 185 : (frame - 185) / 165
+    const close = since(now, herd.start) + 15
+    const wide = close < 0
+    const t = wide ? Math.min(1, frame / 185) : close / 165
     const camera: Space.Camera = wide
       ? {
           position: lerp3([17, 1.6, 27], [11, 1.9, 17], Animation.Easing.easeInOut(t)),
@@ -104,7 +110,11 @@ export const Pampas = Video.view({
           projection: perspective(30),
           focus: { blur: 0.012 },
         }
-    const world = air(dawn, camera, landscape(frame, [hero, ...(wide ? [] : nearHerd(frame))]))
+    const world = air(
+      dawn,
+      camera,
+      landscape([hero, ...(wide ? [] : nearHerd(frame))], { spin: spinAt(filmTime(now)) }),
+    )
     return h.group(
       PampaView(h, world, [Skin(h, { frame })]),
       Vignette(h, 0.5),
@@ -131,18 +141,28 @@ const spotCamera = (frame: number): Space.Camera => {
   }
 }
 
-export const SpotProps = Schema.Struct({ wire: Schema.String, triangles: Schema.Finite })
+/** Spot's mesh, read from her file once, before the film is laid out: her shot passes it to her view. */
+export class SpotMesh extends Context.Service<SpotMesh, Wire.Wire>()("turbina/SpotMesh") {
+  static readonly layer = Layer.effect(
+    SpotMesh,
+    Wire.load(new URL("./assets/spot/spot_triangulated.obj", import.meta.url), spotSize),
+  )
+}
 
+/** Spot, and her triangles, drawn over her while the narrator counts them, until she doesn't know. */
 export const Spot = Video.view({
   name: "Spot",
-  props: SpotProps,
+  props: Schema.Struct({ mesh: Wire.Wire, triangles: Said, know: Said }),
   reads: { time: Video.Time },
-  view: (h, { wire, triangles }) => {
-    const { frame } = h.reads.time
+  view: (h, { mesh, triangles: counted, know }) => {
+    const now = h.reads.time
+    const { frame } = now
+    const counting = since(now, counted.start)
+    const lines = Animation.progress(counting, 2, 8) * (1 - Animation.progress(since(now, know.start), 18, 30))
+    const { d: wire, count: triangles } = lines > 0 ? wireAt(mesh, frame, counting) : { d: "", count: 0 }
     const hero = cow({ position: [0, 0, 0], heading: spotHeading, graze: grazeAt(frame), texture: "skin" })
-    const world = air(morning, spotCamera(frame), landscape(frame + 420, [hero]))
-    const lines = Animation.progress(frame, 140, 8) * (1 - Animation.progress(frame, 330, 30))
-    const count = Math.round(5856 * Animation.progress(frame, 142, 70, "easeOut"))
+    const world = air(morning, spotCamera(frame), landscape([hero], { spin: spinAt(filmTime(now)) }))
+    const count = Math.round(5856 * Animation.progress(counting, 4, 70, "easeOut"))
     return h.group(
       h.group
         .brightness(1 - 0.35 * lines)
@@ -178,24 +198,18 @@ export const Spot = Video.view({
   },
 })
 
-/** The spot shot's props, with her wire projected for each frame. */
-export const spotProps = (mesh: Wire.Wire) => (frame: number) => {
-  const sweep = 1080 * Animation.progress(frame, 140, 40, "easeInOut") + 40
-  const { d, count } =
-    frame < 140 || frame > 360
-      ? { d: "", count: 0 }
-      : Wire.draw(
-          mesh,
-          spotCamera(frame),
-          frameBox,
-          { position: [0, 0, 0], rotation: [0, spotHeading, 0] },
-          { rotation: [-grazeAt(frame), 0, 0] },
-          sweep,
-        )
-  return { wire: d, triangles: count }
+/** Spot's wire at a frame of her shot, `counting` frames since they're counted: her triangles that face the camera, swept in from the top. */
+const wireAt = (mesh: Wire.Wire, frame: number, counting: number): Wire.Drawing => {
+  const sweep = 1080 * Animation.progress(counting, 2, 40, "easeInOut") + 40
+  return Wire.draw(
+    mesh,
+    spotCamera(frame),
+    frameBox,
+    { position: [0, 0, 0], rotation: [0, spotHeading, 0] },
+    { rotation: [-grazeAt(frame), 0, 0] },
+    sweep,
+  )
 }
-
-export const loadSpot = Wire.load(new URL("./assets/spot/spot_triangulated.obj", import.meta.url), spotSize)
 
 // ---------------------------------------------------------------------------------------------
 // The cube that isn't textured.
@@ -204,7 +218,7 @@ export const cubeAt: Vec3 = [1.7, 0.2, -1.3]
 
 /** The missing texture, glowing and glitching where it sits. */
 export const missing = (frame: number, at: Vec3 = cubeAt): Entry => {
-  const glitch = Animation.random(88, Math.floor(frame / 3)) > 0.86
+  const glitch = glitching(frame)
   const jitter = glitch ? 0.04 * (Animation.random(89, frame) - 0.5) : 0
   return {
     mesh: "cube",
@@ -221,10 +235,14 @@ export const missing = (frame: number, at: Vec3 = cubeAt): Entry => {
 const startHeading = spotHeading
 const towardCube = heading([0, 0, 0], cubeAt)
 
-/** Where Spot is in the cube shot: grazing, then turning, then walking to it. */
-export const spotWalk = (frame: number) => {
-  const turn = Animation.progress(frame, 222, 24, "easeInOut")
-  const walk = Animation.progress(frame, 240, 90, "easeInOut")
+/**
+ * Where Spot is in the cube shot, at its `frame`: grazing until she notices the cube, `noticed`
+ * frames ago, then turning, walking to it, and putting her head down when told not to, `told`
+ * frames ago.
+ */
+const spotWalk = (frame: number, noticed: number, told: number) => {
+  const turn = Animation.progress(noticed, 7, 24, "easeInOut")
+  const walk = Animation.progress(noticed, 25, 90, "easeInOut")
   const distance = Math.hypot(cubeAt[0], cubeAt[2]) - 1.25
   const direction = [cubeAt[0], cubeAt[2]].map((value) => value / Math.hypot(cubeAt[0], cubeAt[2]))
   const step = Math.sin(frame / 4.5)
@@ -237,52 +255,68 @@ export const spotWalk = (frame: number) => {
     ] as Vec3,
     heading: lerp(startHeading, towardCube, turn),
     graze:
-      frame < 215
+      noticed < 0
         ? grazeAt(frame)
-        : frame < 330
-          ? lerp(grazeAt(215), 0, Animation.progress(frame, 215, 12))
-          : lerp(0, 22, Animation.progress(frame, 330, 18, "easeIn")),
+        : told < 8
+          ? lerp(grazeAt(frame - noticed), 0, Animation.progress(noticed, 0, 12))
+          : lerp(0, 22, Animation.progress(told, 8, 18, "easeIn")),
     roll: moving ? 2 * step : 0,
   }
 }
 
+/**
+ * The cube, found by the camera where its hum starts: close on it, then wide as Spot notices it and
+ * walks to it, then its own view of her face coming down, until the bite, and black.
+ */
 export const Cubo = Video.view({
   name: "Cubo",
+  props: Schema.Struct({
+    found: Moment.Moment,
+    wide: Moment.Moment,
+    pov: Moment.Moment,
+    dont: Said,
+    bite: Moment.Moment,
+  }),
   reads: { time: Video.Time },
-  view: (h) => {
-    const { frame } = h.reads.time
-    if (frame >= 349) return h.rect.geometry({ x: 0, y: 0, width: 1920, height: 1080 }).style({ fill: "#000000" })
-    const walk = spotWalk(frame)
+  view: (h, { found, wide, pov, dont, bite }) => {
+    const now = h.reads.time
+    const { frame } = now
+    if (since(now, bite) >= 0) return h.rect.geometry(frameBox).style({ fill: "#000000" })
+    // The cube keeps time with its hum.
+    const cube = since(now, found)
+    const noticed = since(now, wide)
+    const looking = since(now, pov)
+    const told = since(now, dont.start)
+    const walk = spotWalk(frame, noticed, told)
     const hero = cow({ ...walk, texture: "skin" })
-    const eyes: Eyes = frame >= 230 ? (frame >= 300 && frame < 305 ? "closed" : "wide") : blinkAt(frame, [60])
+    const eyes: Eyes = noticed >= 15 ? (looking >= 10 && looking < 15 ? "closed" : "wide") : blinkAt(frame, [60])
     let camera: Space.Camera
-    if (frame < 110) {
+    if (cube < 0) {
       camera = {
-        position: lerp3([4.6, 1.5, 3.6], [4.2, 1.45, 3.2], frame / 110),
+        position: lerp3([4.6, 1.5, 3.6], [4.2, 1.45, 3.2], Math.min(1, frame / 110)),
         target: [0.6, 0.6, -0.4],
         projection: perspective(36),
       }
-    } else if (frame < 215) {
-      const t = (frame - 110) / 105
+    } else if (noticed < 0) {
       camera = {
         position: lerp3(
           [cubeAt[0] + 0.75, 0.24, cubeAt[2] + 0.95],
           [cubeAt[0] + 0.55, 0.22, cubeAt[2] + 0.7],
-          Animation.Easing.easeInOut(t),
+          Animation.Easing.easeInOut(Math.min(1, cube / 105)),
         ),
         target: [cubeAt[0], cubeAt[1] + 0.02, cubeAt[2]],
         projection: perspective(34),
         focus: { blur: 0.03 },
       }
-    } else if (frame < 290) {
+    } else if (looking < 0) {
       camera = {
         position: [4.8, 1.0, 1.2],
-        target: lerp3([0.6, 0.6, -0.4], [1.0, 0.5, -0.8], (frame - 215) / 75),
+        target: lerp3([0.6, 0.6, -0.4], [1.0, 0.5, -0.8], Math.min(1, noticed / 75)),
         projection: perspective(38),
       }
     } else {
       // The cube's view: Spot's face, coming down to it.
-      const head: Vec3 = [walk.position[0], 1.05 - 0.4 * Animation.progress(frame, 330, 18, "easeIn"), walk.position[2]]
+      const head: Vec3 = [walk.position[0], 1.05 - 0.4 * Animation.progress(told, 8, 18, "easeIn"), walk.position[2]]
       const away = [cubeAt[0] - walk.position[0], cubeAt[2] - walk.position[2]]
       const length = Math.hypot(away[0] ?? 0, away[1] ?? 0)
       const back = [(away[0] ?? 0) / length, (away[1] ?? 0) / length]
@@ -293,9 +327,9 @@ export const Cubo = Video.view({
         focus: { distance: 1.2, blur: 0.02 },
       }
     }
-    const world = air(morning, camera, landscape(frame + 750, [hero, missing(frame)]), {
+    const world = air(morning, camera, landscape([hero, missing(cube)], { spin: spinAt(filmTime(now)) }), {
       bloom: { strength: 0.7, threshold: 0.95, radius: 24 },
     })
-    return h.group(PampaView(h, world, [Skin(h, { frame, eyes })]), Vignette(h, frame >= 290 ? 0.6 : 0.4))
+    return h.group(PampaView(h, world, [Skin(h, { frame, eyes })]), Vignette(h, looking >= 0 ? 0.6 : 0.4))
   },
 })
