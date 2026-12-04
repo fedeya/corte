@@ -116,6 +116,18 @@ describe("Film's timeline and the real world", () => {
       expect(outside.reason).toMatchObject({ _tag: "WaitsOutsideError" })
       expect(outside.reason).not.toHaveProperty("shot")
       expect(outside.message.startsWith("At 2 s the timeline waits")).toBe(true)
+      // Cut short at the very moment the timeline starts waiting, outside it: not the shot it waits in.
+      const atOnce = yield* Effect.flip(
+        Film.layout(
+          Effect.gen(function* () {
+            yield* Effect.race(Film.shot(Black, Effect.sleep("5 seconds"), { key: "Raced" }), Effect.sleep("1 second"))
+            return yield* Effect.never
+          }),
+        ),
+      )
+      expect(atOnce.reason).toMatchObject({ _tag: "WaitsOutsideError" })
+      expect(atOnce.reason).not.toHaveProperty("shot")
+      expect(atOnce.message.startsWith("At 1 s the timeline waits")).toBe(true)
     }),
   )
 })
