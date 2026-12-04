@@ -1,5 +1,5 @@
 import { expect, it } from "@effect/vitest"
-import { Effect, Fiber, FileSystem, Layer } from "effect"
+import { Effect, FileSystem, Layer } from "effect"
 import { existsSync } from "node:fs"
 import { fileURLToPath } from "node:url"
 import { inter } from "../examples/hello-video/settings.ts"
@@ -156,9 +156,12 @@ it.effect("gives up on a Google that never answers, and loads a film that declar
         HttpClient.HttpClient,
         HttpClient.make(() => Effect.never),
       )
-      const loading = yield* Effect.forkChild(Assets.fonts({}).pipe(Effect.provide(silent)))
-      yield* TestClock.adjust("15 seconds")
-      const { fonts } = yield* Fiber.join(loading)
+      // The load reads the cache on the real file system before it asks Google, so the test clock
+      // moves on, a second at a time, until it ends.
+      const ticking = Effect.forever(
+        TestClock.adjust("1 second").pipe(Effect.andThen(TestClock.withLive(Effect.sleep("1 millis")))),
+      )
+      const { fonts } = yield* Effect.raceFirst(Assets.fonts({}).pipe(Effect.provide(silent)), ticking)
       expect(fonts.families).toEqual({})
       expect(fonts.unavailable).toContain("no answer in 15 seconds")
     }),
