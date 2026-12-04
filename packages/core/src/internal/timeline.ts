@@ -128,12 +128,19 @@ export const Shot = Schema.Union([PropsShot, SharesShot])
 export type Shot = typeof Shot.Type
 
 /**
- * A view drawn over the film's shots while it's on, as `Film.overlay` placed it: its key, its view's
- * name, its span and its props, encoded with the view's Schema.
+ * A view drawn over the film while it's on, as `Film.overlay` placed it: its key, its view's name, its
+ * span, ended by the film's end, its props, encoded with the view's Schema, and the shot it was
+ * started in, which draws it, if any.
  *
  * @category models
  */
-export const Overlay = Schema.Struct({ key: Schema.String, view: Schema.String, ...Span, props: Schema.Unknown })
+export const Overlay = Schema.Struct({
+  key: Schema.String,
+  view: Schema.String,
+  ...Span,
+  props: Schema.Unknown,
+  shot: Schema.optionalKey(Schema.String),
+})
 export type Overlay = typeof Overlay.Type
 
 /**
@@ -236,8 +243,8 @@ export const Problem = Schema.Union([
    * before, so it isn't the bars the new tempo has.
    */
   Schema.TaggedStruct("TempoSetInShot", { key: Schema.String, at: Moment.Moment }),
-  /** An overlay started at or after the film's end: it's never seen. */
-  Schema.TaggedStruct("OverlayPastEnd", { key: Schema.String, start: Moment.Moment }),
+  /** An overlay on for no time, started past the film's end or taken off as it starts: it's never seen. */
+  Schema.TaggedStruct("OverlayNeverSeen", { key: Schema.String, start: Moment.Moment }),
   Schema.TaggedStruct("Refused", {
     what: Refusable,
     detail: Schema.String,
@@ -257,7 +264,7 @@ export const Timing = Schema.Struct({
   /** The film's length: its picture's. Sound past it is cut. */
   end: Moment.Moment,
   shots: Schema.Array(Shot),
-  /** The views drawn over the shots, in the order they started: a later one over an earlier one. */
+  /** The views drawn over the film, in the order they started: of each kind, a later one over an earlier one. */
   overlays: Schema.Array(Overlay),
   sounds: Schema.Array(Placed),
   lines: Schema.Array(Spoken),

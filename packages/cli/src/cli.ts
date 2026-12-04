@@ -303,16 +303,19 @@ const timeline = Command.make(
               ...(shot.length === undefined ? {} : { length: lengthOf(shot.length, shot.start, shot.end) }),
             }
       })
-      // Every overlay, over the shots, in the order they started: from the frame its start falls in to
-      // the one its end does, or to the last frame when it's on at the film's end, as the film draws it.
-      const overlays = (timing?.overlays ?? []).flatMap(({ key, view, start, end }) => {
-        const startFrame = Moment.toFrame(start, video.fps)
-        const endFrame = Moment.isLessThan(end, timing?.end ?? end)
-          ? Moment.toFrame(end, video.fps)
-          : video.durationInFrames
-        return startFrame < endFrame
-          ? [{ key, view, startFrame, endFrame, startSeconds: secondsOf(start), endSeconds: secondsOf(end) }]
-          : []
+      // Every overlay, in the order they started, with the frames it's on, as the film draws it, and the
+      // shot it's part of.
+      const overlays = (timing?.overlays ?? []).map(({ key, view, start, end, shot }) => {
+        const { first, last } = Scenes.overlayFrames({ start, end }, { end: timing?.end ?? end, ...video })
+        return {
+          key,
+          view,
+          ...(shot === undefined ? {} : { shot }),
+          startFrame: first,
+          endFrame: last,
+          startSeconds: secondsOf(start),
+          endSeconds: secondsOf(end),
+        }
       })
       // Every sound and line where it plays, lines at the length they were said: the frames to cut on.
       const sounds = timing === undefined ? [] : filmAudio(timing, video)
@@ -334,7 +337,9 @@ const timeline = Command.make(
         ...overlays.map(
           (overlay) =>
             `${`[${overlay.startFrame}, ${overlay.endFrame})`.padEnd(12)} ${interval(overlay.startSeconds, overlay.endSeconds)}  ${overlay.key}` +
-            (overlay.key === overlay.view ? "" : ` (${overlay.view})`),
+            (overlay.key === overlay.view ? "" : ` (${overlay.view})`) +
+            (overlay.shot === undefined ? " · over the film" : ` · in ${overlay.shot}`) +
+            (overlay.startFrame === overlay.endFrame ? " · on no frame" : ""),
         ),
         ...(sounds.length > 0 ? ["\nSounds and lines"] : []),
         ...[...sounds]

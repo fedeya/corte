@@ -20,6 +20,7 @@ import type { Provided } from "./effect-ui/shared.ts"
 import * as Internal from "./internal/composition.ts"
 import * as Decoded from "./internal/decoded.ts"
 import { type Draw, drawerOf } from "./internal/film-render.ts"
+import { overlayFrames } from "./internal/scenes.ts"
 import { captionsOf } from "./internal/film-sound.ts"
 import * as FilmTime from "./internal/film-time.ts"
 import { framesBefore, onLine } from "./internal/frames.ts"
@@ -65,6 +66,7 @@ export {
   Transition,
   Shot,
   ShotLength,
+  Overlay,
   Placed,
   Spoken,
   TempoChange,
@@ -284,7 +286,7 @@ export function shot<Props, A, E, R>(
     // it's drawn: a value that doesn't encode leaves the shot nothing to draw, and the layout fails.
     // The shot holds in the program's Scope, so what the program started goes on while it does.
     const held = Effect.gen(function* () {
-      const value = yield* program
+      const value = yield* Effect.provideService(program, InShot, record.key)
       const encoded = record.needsValue
         ? encode(record.key, shares !== undefined ? shares.sharesSchema : view.props, value)
         : Result.succeed({})
@@ -309,14 +311,18 @@ export function shot<Props, A, E, R>(
 }
 
 /**
- * How an overlay is told apart: its `key`, its view's name unless given. Each overlay of a film has a
- * key of its own.
+ * What an overlay of a view with props `Props` is given: its props, encoded with its view's Schema,
+ * which a view without props, or with only optional ones, may leave out; and its `key`, its view's
+ * name unless given, which tells it apart in `Timing.overlays` and `corte timeline`.
  *
  * @category models
  */
-export interface OverlayOptions {
-  readonly key?: string | undefined
-}
+export type OverlayOptions<Props = Record<never, never>> = { readonly key?: string | undefined } & (Record<
+  never,
+  never
+> extends Props
+  ? { readonly props?: Props | undefined }
+  : { readonly props: Props })
 
 /**
  * An overlay on screen: where it started, and how to take it off before its Scope closes.
@@ -326,24 +332,36 @@ export interface OverlayOptions {
 export interface Overlaying {
   /** Where it started. */
   readonly start: Moment.Moment
-  /** Takes it off now, if it's still on. Taken off again, or once its Scope has closed, nothing changes. */
+  /**
+   * Takes it off now, if it's still on, as `Sound.Looping`'s `stop` stops a loop. Taken off again,
+   * or once its Scope has closed, nothing changes.
+   */
   readonly stop: Effect.Effect<void, never, Timeline>
 }
 
+// The shot whose program a part of the timeline runs in, by key: what an overlay started there is
+// drawn with.
+class InShot extends Context.Service<InShot, string>()("corte/Film/InShot") {}
+
 /**
  * Draws `view` over the film from now until the Scope it was started in closes, and goes on at once,
- * as `Sound.loop` plays: a shot's, for the rest of that shot, or the film's when it starts outside
- * every shot, as a logo on all film long does. `stop` takes it off sooner.
+ * as `Sound.loop` plays. `stop` takes it off sooner.
  *
- * - It's drawn above the shots and below the captions, a later overlay over an earlier one.
- * - The shots' transitions don't touch it: over a fade, it's drawn once, whole.
- * - Its view reads what a shot's reads, `Video.Time` counting from the overlay's own start.
- * - Its props are given here, encoded with its view's Schema, as a shot's program returns them.
- * - Past the film's end it isn't drawn, and one started there is warned of.
+ * - **Started in a shot's program,** it's part of that shot: on until the shot's cut, over the
+ *   shot's own picture, and blended with it through the shot's transitions, as a name over an
+ *   interview is. `Film.still` draws the shot with it.
+ * - **Started outside every shot,** it's over the film: above every shot, and drawn once over a
+ *   transition, whole, as a logo all film long is. One started in an `Effect.scoped` around a few
+ *   shots is on across them.
+ * - Of each kind, a later overlay is drawn over an earlier one; captions are drawn over them all.
+ * - Its view reads what a shot's reads: its `Video.Time` counts from the overlay's own start, over
+ *   its own span, so a view can animate its entrance and its exit.
+ * - Its props are given here, encoded with its view's Schema, as a shot's program returns them;
+ *   props that don't encode fail with `Film.InvalidValueError`.
+ * - The film's end ends it. One that's on no frame, started past the end or taken off within a
+ *   frame, is warned of.
  *
- * `Timing.overlays` lists them and `corte timeline` shows them. `Film.still` draws a shot alone,
- * without them. Two overlays with one key fail the layout with a `DuplicateOverlayError`, and props
- * that don't encode fail with `Film.InvalidValueError`.
+ * `Timing.overlays` lists them, with the shot each was started in, and `corte timeline` shows them.
  *
  * ```ts
  * import { Effect, Schema } from "effect"
@@ -358,17 +376,19 @@ export interface Overlaying {
  * const Black = Video.view({ name: "Black", view: (h) => h.group() })
  *
  * export const timeline = Effect.gen(function* () {
- *   // On all film long: started outside every shot, it lasts for the film.
+ *   // Over the film: started outside every shot, it's on all film long, whole through the fade.
  *   yield* Film.overlay(Logo)
- *   yield* Film.shot(
- *     Black,
- *     Effect.gen(function* () {
- *       // On for this shot only: its Scope closes at the cut.
- *       yield* Film.overlay(Title, { props: { name: "Ada" } })
- *       yield* Effect.sleep("3 seconds")
- *     }),
- *   )
- *   yield* Film.shot(Black, Effect.sleep("2 seconds"), { key: "End", enter: { kind: "fade", over: "1 second" } })
+ *   for (const name of ["Ada", "Grace"]) {
+ *     yield* Film.shot(
+ *       Black,
+ *       Effect.gen(function* () {
+ *         // Part of this shot: it fades out with it.
+ *         yield* Film.overlay(Title, { props: { name } })
+ *         yield* Effect.sleep("3 seconds")
+ *       }),
+ *       { key: name, enter: { kind: "fade", over: "1 second" } },
+ *     )
+ *   }
  * })
  * ```
  *
@@ -381,40 +401,55 @@ export function overlay<const Name extends string, Props, Model, Msg, Events, S 
       "an overlay's view reads only Video.Time, Video.Fonts and Cut.Cut",
       "an overlay's view needs no service and no atom: give it what it needs as props"
     >,
-  ...options: [keyof Props] extends [never]
-    ? [options?: OverlayOptions]
-    : [options: OverlayOptions & { readonly props: NoInfer<Props> }]
+  ...options: Record<never, never> extends Props
+    ? [options?: OverlayOptions<NoInfer<Props>>]
+    : [options: OverlayOptions<NoInfer<Props>>]
 ): Effect.Effect<Overlaying, InvalidValueError, Timeline | Scope.Scope>
 export function overlay<Props>(
   view: View<string, Props, unknown, unknown, unknown>,
-  options: OverlayOptions & { readonly props?: Props } = {},
+  options?: { readonly key?: string | undefined; readonly props?: Props | undefined },
 ): Effect.Effect<Overlaying, InvalidValueError, Timeline | Scope.Scope> {
-  return Effect.gen(function* () {
-    const recorder = yield* Timeline
-    const name = view.definition.name
-    registerView(recorder, name, view)
-    const key = options.key ?? name
-    // Recorded encoded, as a shot's props are, and decoded where it's drawn.
-    const encoded = hasFields(view.props)
-      ? Schema.encodeUnknownExit(Schema.toCodecJson(view.props))(options.props)
-      : Exit.succeed({})
-    if (Exit.isFailure(encoded)) {
-      return yield* refuse(
-        "overlay",
-        `The props given the overlay "${key}" don't encode with its view's Schema: ${Cause.pretty(encoded.cause)}`,
-      )
-    }
-    const record: OpenOverlay = { key, view: name, start: yield* filmNow, end: undefined, props: encoded.value }
-    recorder.overlays.push(record)
-    if (!recorder.overlayDrawers.has(key)) recorder.overlayDrawers.set(key, drawerOf(view, undefined, undefined))
-    const stop = Effect.map(filmNow, (here) => {
-      if (record.end === undefined) record.end = here
-    })
-    yield* Effect.addFinalizer(() => stop)
-    const overlaying: Overlaying = { start: record.start, stop }
-    return overlaying
-  })
+  return startOverlay(view, options ?? {})
 }
+
+const startOverlay = Effect.fnUntraced(function* <Props>(
+  view: View<string, Props, unknown, unknown, unknown>,
+  options: { readonly key?: string | undefined; readonly props?: Props | undefined },
+) {
+  const recorder = yield* Timeline
+  const name = view.definition.name
+  registerView(recorder, name, view)
+  const key = options.key ?? name
+  // Recorded encoded, as a shot's props are, and decoded where it's drawn; a view whose props are all
+  // optional may be given none.
+  const encoded = hasFields(view.props)
+    ? Schema.encodeUnknownExit(Schema.toCodecJson(view.props))(options.props ?? {})
+    : Exit.succeed({})
+  if (Exit.isFailure(encoded)) {
+    return yield* refuse(
+      "overlay",
+      `The props given the overlay "${key}" don't encode with its view's Schema: ${Cause.pretty(encoded.cause)}`,
+    )
+  }
+  const shot = yield* Effect.serviceOption(InShot)
+  const record: OpenOverlay = {
+    key,
+    view: name,
+    start: yield* filmNow,
+    end: undefined,
+    props: encoded.value,
+    ...(Option.isSome(shot) ? { shot: shot.value } : {}),
+  }
+  recorder.overlays.push(record)
+  // One view draws one way: what tells two overlays of it apart is their props.
+  if (!recorder.overlayDrawers.has(name)) recorder.overlayDrawers.set(name, drawerOf(view, undefined, undefined))
+  const stop = Effect.map(filmNow, (here) => {
+    if (record.end === undefined) record.end = here
+  })
+  yield* Effect.addFinalizer(() => stop)
+  const overlaying: Overlaying = { start: record.start, stop }
+  return overlaying
+})
 
 // Whether a shot's length is a least one, held longer while its program runs.
 const isAtLeast = (length: NonNullable<ShotOptions["length"]>): length is { readonly atLeast: Duration.Input } =>
@@ -605,19 +640,6 @@ export class DuplicateShotError extends Schema.TaggedError<DuplicateShotError>("
 ) {
   override get message(): string {
     return `Two shots have the key "${this.key}": give each a key of its own`
-  }
-}
-
-/**
- * Two overlays had one key: give each a key of its own with `{ key }`.
- *
- * @category errors
- */
-export class DuplicateOverlayError extends Schema.TaggedError<DuplicateOverlayError>(
-  "corte/Film/DuplicateOverlayError",
-)("DuplicateOverlayError", { key: Schema.String }) {
-  override get message(): string {
-    return `Two overlays have the key "${this.key}": give each a key of its own, Film.overlay(view, { key })`
   }
 }
 
@@ -837,7 +859,6 @@ export class LayoutError extends Schema.TaggedError<LayoutError>("corte/Film/Lay
     NoPictureError,
     EmptyShotError,
     DuplicateShotError,
-    DuplicateOverlayError,
     DuplicateNameError,
     ShotCutShortError,
     ShotOverrunError,
@@ -1087,15 +1108,9 @@ const finish = Effect.fnUntraced(function* <E, R>(
   return { layout: laidOut, drawers: recorder.drawers, overlayDrawers: recorder.overlayDrawers }
 })
 
-// The frames an overlay is on, from the first to the one past its last: none when they're equal.
-const overlayFrames = (
-  overlay: { readonly start: Moment.Moment; readonly end: Moment.Moment },
-  end: Moment.Moment,
-  video: Composition.Spec,
-) => ({
-  first: Moment.toFrame(overlay.start, video.fps),
-  last: Moment.isLessThan(overlay.end, end) ? Moment.toFrame(overlay.end, video.fps) : video.durationInFrames,
-})
+// What the layout says of an overlay no frame shows.
+const neverSeen = (key: string, start: Moment.Moment) =>
+  `The overlay "${key}", started at ${secondsAt(start)}, is on no frame of the film: it starts past the film's end, or it's taken off before the next frame, as one in an Effect.scoped of its own is. Start it sooner, or keep it on longer`
 
 // The recording closed and checked: what can't render fails, what's only likely wrong is a problem.
 const settle = Effect.fnUntraced(function* (recorder: Recorder) {
@@ -1122,11 +1137,6 @@ const settle = Effect.fnUntraced(function* (recorder: Recorder) {
     }
     const overrun = overrunOf(recorder, shot)
     if (overrun !== undefined) return yield* fail(overrun)
-  }
-  const overlayKeys = new Set<string>()
-  for (const overlay of recorder.overlays) {
-    if (overlayKeys.has(overlay.key)) return yield* fail(new DuplicateOverlayError({ key: overlay.key }))
-    overlayKeys.add(overlay.key)
   }
   if (recorder.shots.length === 0) return yield* fail(new NoShotsError())
   const shots = recorder.shots.map((shot) => ({ ...shot, end: shot.end ?? shot.start }))
@@ -1168,12 +1178,12 @@ const settle = Effect.fnUntraced(function* (recorder: Recorder) {
   const end = covered
   const sounds = recorder.sounds.map((sound) => ({ ...sound, end: Moment.max(sound.start, sound.end ?? end) }))
   const lines = recorder.lines.map((line) => ({ ...line, end: line.end ?? line.start }))
-  // An overlay is drawn until it's taken off or the film ends, whichever is first: one on when the
-  // film ends ends with it, as a logo started outside every shot does.
-  const overlays = recorder.overlays.flatMap(({ key, view, start, end: stopped, props }) => {
-    const until = Moment.min(stopped ?? end, end)
-    return Moment.isLessThan(start, until) ? [{ key, view, start, end: until, props }] : []
-  })
+  // An overlay is on until it's taken off or the film ends, whichever is first; one on for no time
+  // is never seen, and warned of.
+  const overlays = recorder.overlays.map(({ end: stopped, ...overlay }) => ({
+    ...overlay,
+    end: Moment.max(overlay.start, Moment.min(stopped ?? end, end)),
+  }))
   const problems: Array<Timing["problems"][number]> = [
     ...sounds
       .filter((sound) => Moment.isLessThan(sound.start, Moment.zero))
@@ -1188,9 +1198,9 @@ const settle = Effect.fnUntraced(function* (recorder: Recorder) {
       .filter((line) => Moment.isGreaterThan(line.end, end))
       .map((line) => ({ _tag: "LinePastEnd" as const, voice: line.voice, text: line.text, end: line.end })),
     ...overlaps(lines),
-    ...recorder.overlays
-      .filter(({ start }) => !Moment.isLessThan(start, end))
-      .map(({ key, start }) => ({ _tag: "OverlayPastEnd" as const, key, start })),
+    ...overlays
+      .filter((overlay) => !Moment.isLessThan(overlay.start, overlay.end))
+      .map(({ key, start }) => ({ _tag: "OverlayNeverSeen" as const, key, start })),
     ...recorder.tempoInShots.flatMap(({ key, at }) =>
       recorder.shots.some((shot) => shot.key === key && shot.length !== undefined)
         ? [{ _tag: "TempoSetInShot" as const, key, at }]
@@ -1604,18 +1614,38 @@ const prepare = Effect.fnUntraced(function* <E, R, RA, S, C>(
   })
   type Placed = (typeof shots)[number]
 
-  // Each overlay's drawing, its props decoded once, and the frames it's on: from the frame its start
-  // falls in to the one its end does, as a shot's are, so one its shot's Scope ends leaves on the frame
-  // its cut shows on; one on at the film's end to its last frame, as the last shot is.
+  // Each overlay's drawing, its props decoded once, the frames it's on, and the shot it's part of. One
+  // part of a shot that's on at the shot's start or end is on for as long as the shot is drawn there,
+  // through its transitions: it's drawn with it.
   const overlays = yield* Effect.forEach(timing.overlays, (overlay) => {
-    const drawer = overlayDrawers.get(overlay.key)
-    // `Film.overlay` makes one for each key it records.
+    const drawer = overlayDrawers.get(overlay.view)
+    // `Film.overlay` makes one for each view it draws.
     if (drawer === undefined) return Effect.die(`No drawing for the overlay "${overlay.key}"`)
+    const own = overlay.shot === undefined ? undefined : ordered.find(({ key }) => key === overlay.shot)
+    const span = overlayFrames(overlay, { end: timing.end, fps, durationInFrames: video.durationInFrames })
     return Effect.map(drawer({ props: overlay.props }), (draw) => ({
+      overlay,
       draw,
-      ...overlayFrames(overlay, timing.end, video),
+      ...span,
+      from: own !== undefined && !Moment.isGreaterThan(overlay.start, own.start) ? -Infinity : span.first,
+      until: own !== undefined && !Moment.isLessThan(overlay.end, own.end) ? Infinity : span.last,
     }))
   })
+  type Over = (typeof overlays)[number]
+  // The overlays of `shot`, or over the film with none, on at a frame, in the order they started.
+  const onAt = (shot: string | undefined, frame: number) =>
+    overlays.filter(({ overlay, from, until }) => overlay.shot === shot && from <= frame && frame < until)
+  // A frame with what's drawn over it.
+  const over = Effect.fnUntraced(function* (picture: Scene.Frame, on: ReadonlyArray<Over>, frame: number) {
+    if (on.length === 0) return picture
+    const drawn = yield* Effect.forEach(on, (overlay) => draw(overlay, frame))
+    const group = Scene.frame(video, Scene.group([picture.root, ...drawn.map(({ root }) => root)]))
+    // Built only from checked frames.
+    return Decoded.has(picture) && drawn.every(Decoded.has) ? Decoded.mark(group) : group
+  })
+  // A shot at a frame, with the overlays that are part of it.
+  const drawShot = (placed: Placed, frame: number) =>
+    Effect.flatMap(draw(placed, frame), (picture) => over(picture, onAt(placed.shot.key, frame), frame))
 
   const draw = (placed: { readonly draw: Draw; readonly first: number; readonly last: number }, frame: number) =>
     placed.draw({
@@ -1658,7 +1688,7 @@ const prepare = Effect.fnUntraced(function* <E, R, RA, S, C>(
         }),
       )
     }
-    return draw(placed, placed.first + frame)
+    return drawShot(placed, placed.first + frame)
   }
 
   // Two shots over a transition centred on their cut, the incoming one over the outgoing one as the
@@ -1669,7 +1699,9 @@ const prepare = Effect.fnUntraced(function* <E, R, RA, S, C>(
     const from = incoming.cut - over / 2
     const at = Moment.fromFrameUnsafe(frame, fps).flicks
     const progress = Easing.easeInOut(Math.min(1, Math.max(0, (at - from + frameLength) / (over + frameLength))))
-    const [before, after] = yield* Effect.all([draw(outgoing, frame), draw(incoming, frame)], { concurrency: 2 })
+    const [before, after] = yield* Effect.all([drawShot(outgoing, frame), drawShot(incoming, frame)], {
+      concurrency: 2,
+    })
     const blended = blend(enter.kind, progress, before, after)
     // Built only from checked frames and an eased progress in [0, 1].
     return Decoded.has(before) && Decoded.has(after) ? Decoded.mark(blended) : blended
@@ -1697,20 +1729,12 @@ const prepare = Effect.fnUntraced(function* <E, R, RA, S, C>(
     if (next !== undefined && leaving !== undefined && at >= next.cut - half(leaving)) {
       return yield* across(current, next, leaving, frame)
     }
-    return yield* draw(current, frame)
+    return yield* drawShot(current, frame)
   })
 
-  // The shots, and the overlays on at the frame over them, in the order they started: drawn once, outside
-  // the shots' transitions.
-  const withOverlays = Effect.fnUntraced(function* (frame: Composition.FrameIndex) {
-    const picture = yield* pictureAt(frame)
-    const on = overlays.filter(({ first, last }) => first <= frame && frame < last)
-    if (on.length === 0) return picture
-    const drawn = yield* Effect.forEach(on, (overlay) => draw(overlay, frame))
-    const group = Scene.frame(video, Scene.group([picture.root, ...drawn.map(({ root }) => root)]))
-    // Built only from checked frames.
-    return Decoded.has(picture) && drawn.every(Decoded.has) ? Decoded.mark(group) : group
-  })
+  // The shots, and the overlays over the film on at the frame over them, outside the shots' transitions.
+  const withOverlays = (frame: Composition.FrameIndex) =>
+    Effect.flatMap(pictureAt(frame), (picture) => over(picture, onAt(undefined, frame), frame))
 
   const scenes: ReadonlyArray<Composition.SceneSpan> = shots.map(({ shot, first, last }, index) => {
     const blend = entrances[index]
@@ -1751,9 +1775,9 @@ const prepare = Effect.fnUntraced(function* <E, R, RA, S, C>(
         frame: frameOf(problem.at),
         message: `"${problem.voice}" starts "${problem.second}" while still saying "${problem.first}": one voice says one line at a time, so wait for the first, or give the second another voice`,
       }),
-      OverlayPastEnd: (problem) => ({
-        frame: last,
-        message: `The overlay "${problem.key}" starts at ${secondsAt(problem.start)}, at or past the film's end, so it's never seen: start it sooner, or let a shot run past it`,
+      OverlayNeverSeen: (problem) => ({
+        frame: frameOf(problem.start),
+        message: neverSeen(problem.key, problem.start),
       }),
       TempoSetInShot: (problem) => ({
         frame: frameOf(problem.at),
@@ -1764,6 +1788,16 @@ const prepare = Effect.fnUntraced(function* <E, R, RA, S, C>(
         message: `${new InvalidValueError(refused).message}. The timeline caught it and played on without it: give it a value a film keeps, or catch only what you mean to`,
       }),
     }),
+  )
+  // An overlay on for some time, but within a frame: no frame shows it.
+  const withinAFrame = overlays.filter(
+    ({ overlay, first, last }) => first === last && Moment.isLessThan(overlay.start, overlay.end),
+  )
+  warnings.push(
+    ...withinAFrame.map(({ overlay }) => ({
+      frame: frameOf(overlay.start),
+      message: neverSeen(overlay.key, overlay.start),
+    })),
   )
   // Each line with a caption, from the frame it's heard on, while it's heard and a little after: from
   // the timeline's lines, so neither burning them in nor exporting them waits for the mix.

@@ -1,5 +1,6 @@
 import * as Effect from "effect/Effect"
 import { FrameError, FrameIndex, OutsideSceneError, type SceneSpan, UnknownSceneError } from "../composition.ts"
+import * as Moment from "../moment.ts"
 
 // Picking a named scene of a prepared composition, and a frame in it, for the command, `Movie` and
 // `Strip`. Not public: a film never needs it.
@@ -27,3 +28,18 @@ export const globalFrame = (scene: SceneSpan | undefined, frame: FrameIndex) =>
           }),
         )
       : Effect.succeed(FrameIndex.make(scene.startFrame + frame))
+
+/**
+ * The frames an overlay is on, from `first` to the one past its last: from the frame its start falls
+ * in to the one its end does, as a shot's are, so one its shot's Scope ends leaves on the frame its
+ * cut shows on; one on at the film's end to the film's last frame, as the last shot is. None when
+ * they're equal.
+ */
+export const overlayFrames = (
+  overlay: { readonly start: Moment.Moment; readonly end: Moment.Moment },
+  film: { readonly end: Moment.Moment; readonly fps: number; readonly durationInFrames: number },
+) => {
+  const first = Moment.toFrame(overlay.start, film.fps)
+  const last = Moment.isLessThan(overlay.end, film.end) ? Moment.toFrame(overlay.end, film.fps) : film.durationInFrames
+  return { first, last: Math.max(first, last) }
+}

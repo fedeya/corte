@@ -164,14 +164,16 @@ export default Film.composition({
   `return props`. A shot raced from outside ends there, and one whose view needs a value it hadn't
   returned fails with `ShotCutShortError`; one that returned its props and holds to its `length`
   keeps them.
-- **Overlays: a view over the shots.** `yield* Film.overlay(Logo)` draws a view above every shot
-  and below the captions from now until the Scope it starts in closes, and goes on at once, as
-  `Sound.loop` plays: started outside every shot, it's on all film long, a logo or a watermark;
-  started in a shot, until that shot's cut, a name over an interview. `.stop` takes it off sooner.
-  A view with props takes them here, `Film.overlay(Name, { props: { name: "Ada" } })`. The shots'
-  transitions don't touch it, so it's drawn once over a fade, whole; a later overlay is drawn over
-  an earlier one; its `Video.Time` counts from its own start. Two of one view need a `key` each.
-  `corte timeline` lists them, and `Film.still` draws a shot without them.
+- **Overlays: a view over the picture.** `yield* Film.overlay(view, { props })` draws a view from
+  now until the Scope it starts in closes, and goes on at once, as `Sound.loop` plays; `.stop`
+  takes it off sooner. Started in a shot's program, it's part of that shot: on until its cut, over
+  its picture, fading with it through its transitions, and in its `Film.still`, as a name over an
+  interview. Started outside every shot, it's over the film: above every shot and drawn once over a
+  transition, whole, as a logo all film long; `.stop` it before a full-screen shot and start it
+  again after. Of each kind a later one is drawn over an earlier one, and captions over them all.
+  Its `Video.Time` counts from its own start, over its own span. A view with only optional props
+  needs none. `corte timeline` lists them, with the shot each is part of, and warns of one no frame
+  shows.
 - **The tempo is a service:** `Tempo.layer({ bpm, beatsPerBar })` provides the film's (4 to a bar
   by default), and `Tempo.set({ bpm })` changes it from now, with a bar starting there.
   `Tempo.bars(n)` and `Tempo.beats(n)` are how long `n` last at the tempo now, `Tempo.next("bar")`
@@ -579,7 +581,7 @@ with `next: "corte doctor"` when something isn't installed.
 
 | Error | Means |
 |---|---|
-| `LayoutError` with `NoPictureError`, `ShotsOverlapError`, `EmptyShotError`, `DuplicateShotError`, `DuplicateOverlayError`, `TransitionTooLongError`, `NothingToTransitionFromError`, `ShotCutShortError`, … | The timeline can't be laid out; fails in `prepare`, before any frame, and says why: a stretch with nothing on screen, two shots at once, a shot that lasts no time, two shots or two overlays with one key, a shot too short for its transitions, a first shot that enters with one, a shot raced or timed out before it returned its props. `ShotOverrunError`: a shot given an exact `length` whose program ran past it, by how much, and the lines it waited on that ran past; or one still running when the timeline stopped, which never ends |
+| `LayoutError` with `NoPictureError`, `ShotsOverlapError`, `EmptyShotError`, `DuplicateShotError`, `TransitionTooLongError`, `NothingToTransitionFromError`, `ShotCutShortError`, … | The timeline can't be laid out; fails in `prepare`, before any frame, and says why: a stretch with nothing on screen, two shots at once, a shot that lasts no time, two shots with one key, a shot too short for its transitions, a first shot that enters with one, a shot raced or timed out before it returned its props. `ShotOverrunError`: a shot given an exact `length` whose program ran past it, by how much, and the lines it waited on that ran past; or one still running when the timeline stopped, which never ends |
 | `Film.InvalidValueError`, then `LayoutError` with it | The timeline gave a value a film can't keep: a sound's point it doesn't have, a gain below 0, a trim past the sound, a filter past hearing, a transition over no time, a count of beats below 0, a tempo that isn't one, a sound file the film doesn't declare. The operation given it (`Sound.play`, `Sound.loop`, `say`, `Mix.fade`, `Tempo.set`, `Tempo.beats`, `Tempo.bars`, `Film.shot`'s options) fails with it, and its message ends with where: the shot and the second. Uncaught, it's the layout's reason. Caught inside the shot's program, with `Effect.catchTag("InvalidValueError", …)`, the film plays on without what was refused, and `corte timeline` warns of it; caught around a shot that it leaves with nothing to draw, it's still the layout's reason. `Tempo.layer` fails to build with one; a shot's value its Schema doesn't encode fails the layout, not the shot. The message says which value and what to change |
 | `LayoutError` with `DuplicateNameError` | Two different views, sounds or voices share a name: make each once, as a value |
 | `LayoutError` with `WaitsOutsideError`, `WaitsForeverError`, `StuckError`, `TooLongError` | The timeline waited on a file, a request or a promise (in the shot it names: load it in a Layer the composition provides), or on something in the film that never happens (a `Deferred` nothing completes, `Effect.never`), forever, or never let time move, or ran past six hours |

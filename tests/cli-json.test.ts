@@ -594,7 +594,15 @@ describe("the CLI answers in JSON", () => {
             },
           ],
           overlays: [
-            { key: "badge", view: "Badge", startFrame: 10, endFrame: 14, startSeconds: 1.05, endSeconds: 1.35 },
+            {
+              key: "badge",
+              view: "Badge",
+              shot: "Blue",
+              startFrame: 10,
+              endFrame: 14,
+              startSeconds: 1.05,
+              endSeconds: 1.35,
+            },
           ],
           sounds: [
             { startFrame: 10, endFrame: 11, startSeconds: 1.05, endSeconds: 1.1, role: "effects", source: "tick" },

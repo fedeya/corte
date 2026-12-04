@@ -97,7 +97,7 @@ describe("Film.overlay", () => {
     }).pipe(Effect.provide(BunServices.layer)),
   )
 
-  it.effect("counts its Video.Time from its own start, and stays out of a still", () =>
+  it.effect("counts its Video.Time from its own start, and is drawn in a still of its shot", () =>
     Effect.gen(function* () {
       const prepared = yield* prepare(
         Effect.gen(function* () {
@@ -114,17 +114,83 @@ describe("Film.overlay", () => {
       )
       expect(texts(yield* at(prepared, 13))).toEqual(["B", "frame 0"])
       expect(texts(yield* at(prepared, 16))).toEqual(["B", "frame 3"])
+      // Part of its shot, it's in the shot's still, half a second in: two frames into the overlay.
       const still = yield* Film.still(prepared, B, { at: "0.5 seconds" })
-      expect(texts(still.root)).toEqual(["B"])
+      expect(texts(still.root)).toEqual(["B", "frame 2"])
+      expect(prepared.layout?.timing.overlays.map(({ key, shot }) => [key, shot])).toEqual([["Clock", "B"]])
     }).pipe(Effect.provide(BunServices.layer)),
   )
 
-  it.effect("ends with the film, warns of one started past it, and fails two with one key", () =>
+  it.effect("fades with the shot it's part of, and stays whole over the film", () =>
     Effect.gen(function* () {
       const prepared = yield* prepare(
         Effect.gen(function* () {
           yield* Film.overlay(Logo)
-          yield* Film.shot(A, Effect.sleep("1 second"))
+          yield* Film.shot(A, Effect.andThen(Film.overlay(Name, { props: { name: "Ada" } }), Effect.sleep("1 second")))
+          yield* Film.shot(
+            B,
+            Effect.andThen(Film.overlay(Name, { props: { name: "Grace" } }), Effect.sleep("1 second")),
+            { enter: { kind: "fade", over: "0.6 seconds" } },
+          )
+        }),
+      )
+      // Across the fade, from frame 7 to 12, each name is drawn with its shot, as long as its shot is,
+      // at its shot's opacity; the logo is over them both, whole.
+      for (const frame of [7, 9, 10, 12]) {
+        const drawn = opacities(yield* at(prepared, frame))
+        const of = (text: string) => drawn.find(([seen]) => seen === text)?.[1]
+        expect([of("Ada"), of("Grace"), of("LOGO")]).toEqual([of("A"), of("B"), 1])
+      }
+      expect(texts(yield* at(prepared, 5))).toEqual(["A", "Ada", "LOGO"])
+      expect(texts(yield* at(prepared, 15))).toEqual(["B", "Grace", "LOGO"])
+    }).pipe(Effect.provide(BunServices.layer)),
+  )
+
+  it.effect("takes one name per shot, and puts a logo back on after a full-screen shot", () =>
+    Effect.gen(function* () {
+      const prepared = yield* prepare(
+        Effect.gen(function* () {
+          const logo = yield* Film.overlay(Logo)
+          for (const name of ["Ada", "Grace"]) {
+            yield* Film.shot(A, Effect.andThen(Film.overlay(Name, { props: { name } }), Effect.sleep("1 second")), {
+              key: name,
+            })
+          }
+          yield* logo.stop
+          yield* Film.shot(B, Effect.sleep("1 second"), { key: "Full" })
+          yield* Film.overlay(Logo)
+          yield* Film.shot(A, Effect.sleep("1 second"), { key: "After" })
+        }),
+      )
+      const overlays = prepared.layout?.timing.overlays ?? []
+      expect(overlays.map(({ key, start, end, shot }) => [key, seconds(start), seconds(end), shot])).toEqual([
+        ["LOGO", 0, 2, undefined],
+        ["Name", 0, 1, "Ada"],
+        ["Name", 1, 2, "Grace"],
+        ["LOGO", 3, 4, undefined],
+      ])
+      expect(texts(yield* at(prepared, 15))).toEqual(["A", "Grace", "LOGO"])
+      expect(texts(yield* at(prepared, 25))).toEqual(["B"])
+      expect(texts(yield* at(prepared, 35))).toEqual(["A", "LOGO"])
+    }).pipe(Effect.provide(BunServices.layer)),
+  )
+
+  it.effect("ends with the film, and warns of one no frame shows", () =>
+    Effect.gen(function* () {
+      const prepared = yield* prepare(
+        Effect.gen(function* () {
+          yield* Film.overlay(Logo)
+          yield* Film.shot(
+            A,
+            Effect.gen(function* () {
+              // Taken off as it starts, and within a frame.
+              yield* Effect.scoped(Film.overlay(Name, { props: { name: "Gone" }, key: "scoped" }))
+              const brief = yield* Film.overlay(Name, { props: { name: "Brief" }, key: "brief" })
+              yield* Effect.sleep("0.05 seconds")
+              yield* brief.stop
+              yield* Effect.sleep("0.95 seconds")
+            }),
+          )
           // Past the last shot: the film has ended.
           yield* Effect.sleep("1 second")
           yield* Film.overlay(Clock)
@@ -132,26 +198,37 @@ describe("Film.overlay", () => {
         }),
       )
       const overlays = prepared.layout?.timing.overlays ?? []
-      expect(overlays.map(({ key, start, end }) => [key, seconds(start), seconds(end)])).toEqual([["LOGO", 0, 1]])
-      expect(prepared.warnings.map(({ message }) => message)).toContain(
-        `The overlay "Clock" starts at 2 s, at or past the film's end, so it's never seen: start it sooner, or let a shot run past it`,
+      expect(overlays.map(({ key, start, end }) => [key, seconds(start), seconds(end)])).toEqual([
+        ["LOGO", 0, 1],
+        ["scoped", 0, 0],
+        ["brief", 0, 0.05],
+        ["Clock", 2, 2],
+      ])
+      const never = (key: string, at: string) =>
+        `The overlay "${key}", started at ${at}, is on no frame of the film: it starts past the film's end, or it's taken off before the next frame, as one in an Effect.scoped of its own is. Start it sooner, or keep it on longer`
+      const messages = prepared.warnings.map(({ message }) => message)
+      expect(messages).toEqual(
+        expect.arrayContaining([never("scoped", "0 s"), never("brief", "0 s"), never("Clock", "2 s")]),
       )
+      expect(texts(yield* at(prepared, 0))).toEqual(["A", "LOGO"])
       // A film that ends between two frames: on at its end, it's on its last frame, as the last shot is.
       const between = yield* prepare(Effect.andThen(Film.overlay(Logo), Film.shot(A, Effect.sleep("1.05 seconds"))))
       expect(between.video.durationInFrames).toBe(11)
       expect(texts(yield* at(between, 10))).toEqual(["A", "LOGO"])
-      const twice = yield* Effect.flip(
-        Film.layout(
-          Effect.gen(function* () {
-            yield* Film.overlay(Logo)
-            yield* Film.shot(A, Effect.andThen(Film.overlay(Logo), Effect.sleep("1 second")))
-          }),
-        ),
-      )
-      expect(twice.reason).toMatchObject({ _tag: "DuplicateOverlayError", key: "LOGO" })
-      expect(twice.message).toBe(
-        'Two overlays have the key "LOGO": give each a key of its own, Film.overlay(view, { key })',
-      )
+    }).pipe(Effect.provide(BunServices.layer)),
+  )
+
+  it.effect("takes no props for a view whose props are all optional", () =>
+    Effect.gen(function* () {
+      const Tag = Video.view({
+        name: "Tag",
+        props: Schema.Struct({ text: Schema.optionalKey(Schema.String) }),
+        view: (h, { text }) => h.label.geometry({ x: 0, y: 0 }).children(text ?? "tag"),
+      })
+      const prepared = yield* prepare(Effect.andThen(Film.overlay(Tag), Film.shot(A, Effect.sleep("1 second"))))
+      expect(texts(yield* at(prepared, 0))).toEqual(["A", "tag"])
+      const options: Film.OverlayOptions<{ readonly name: string }> = { key: "named", props: { name: "Ada" } }
+      expect(options.props.name).toBe("Ada")
     }).pipe(Effect.provide(BunServices.layer)),
   )
 
