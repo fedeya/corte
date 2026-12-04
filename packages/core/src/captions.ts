@@ -67,7 +67,7 @@ export interface CaptionFrame {
  * A film's captions, from the lines said with a caption: how long each stays after its line ends, at
  * most until the next starts, and, to burn them in, how one is drawn over the picture, once over
  * every frame, transitions included. `draw` returns a frame transparent but for the caption, such as
- * `Captions.box()` or `VideoUI.overlay(Caption, …)`. Without it, they're only exported, by
+ * `Captions.box()` or `VideoUI.overlay(Caption)`. Without it, they're only exported, by
  * `corte captions`.
  *
  * @category drawing

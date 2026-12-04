@@ -1,13 +1,16 @@
 import { Animation, Captions, Cut, Video } from "corte"
 import { Option, Schema } from "effect"
+import { Fractal } from "./fractal.ts"
 import { cream, filmTime, ink } from "./look.ts"
-import type { ShotName } from "./timeline.ts"
+import { Turbina } from "./peak.ts"
+import { Tele } from "./tele.ts"
+import { Bit, Efecto, Manada, Muuu } from "./trip.ts"
 
 // Subtitles as a documentary sets them: plain, low, and quiet. While Spot is tripping they shake
 // and shimmer with her; the fox's line comes with its translation.
 
-/** The trip's shots: from the texture taking effect to the comedown. */
-const trip: ReadonlySet<string> = new Set<ShotName>(["Efecto", "Bit", "Manada", "Muuu", "Tele", "Fractal", "Turbina"])
+/** Whether a shot is one of the trip's: from the texture taking effect to the comedown. */
+const trip = Cut.isAnyOf([Efecto, Bit, Manada, Muuu, Tele, Fractal, Turbina])
 
 export const Caption = Video.view({
   name: "Caption",
@@ -19,7 +22,7 @@ export const Caption = Video.view({
     const enter = Animation.progress(caption.age, 0, 6, "easeOut")
     const leave = Animation.progress(caption.remaining, 0, 6)
     const [line = caption.text, translation] = caption.text.split("\n")
-    const wild = Option.exists(Cut.at(h.reads.cut, now.at), ({ view }) => trip.has(view))
+    const wild = Option.exists(Cut.at(h.reads.cut, now.at), trip)
     const wobble = wild ? 3 * Math.sin(time * 10) : 0
     const glow = wild ? `hsl(${time * 270} 100% 55%)` : ink
     return h.group

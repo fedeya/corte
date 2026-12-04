@@ -313,10 +313,14 @@ const line = yield* Narrator.say("And the payoff.")         // { start, end }: a
   example, and to impersonate no one.
 - **Captions** come from the lines, under each voice's `speaker`. Burn them in with
   `captions: { linger: "0.4 seconds", draw: Captions.box({ fontSize, fill, speakerFill, family, background, opacity, bottom }) }`,
-  or draw your own with `draw: VideoUI.overlay(Caption, (caption) => ({ caption }))`, where
-  `caption` is a `Captions.Active` with `text`, `speaker`, `age` and `remaining` frames. It reads
-  what a shot does, `Video.Time` and `Cut.Cut`: `Cut.at(h.reads.cut, h.reads.time.at)` is the shot
-  it's over, to style it by.
+  or draw your own with `draw: VideoUI.overlay(Caption)`, a view whose props are
+  `{ caption: Captions.Active }`, with `text`, `speaker`, `age` and `remaining` frames; one with
+  props of its own maps the caption to them, `VideoUI.overlay(Caption, (caption) => ({ caption, size }))`.
+  A caption reads what a shot's view reads, `Video.Time`, `Video.Fonts` and `Cut.Cut`, and nothing
+  else. Its `Video.Time` is the film's, `frame` counted from the film's start. To style it by the
+  shot it's over: `Option.exists(Cut.at(h.reads.cut, h.reads.time.at), Cut.is(Night))`, or
+  `Cut.isAnyOf([Efecto, Bit])` for several views; `Video.since(now, shot.start)` counts the frames
+  since the cut. Over a transition the shot changes on the cut's frame, halfway through it.
   `corte captions Film.ts --output film.srt` writes them as SRT or VTT.
 - `Movie.soundtrack({ prepared, output })` writes the mixed sound alone, as a WAV.
 - A script that prepares a composition with `Space` or `Pixels.shader` in it provides
@@ -455,7 +459,7 @@ export const Reveal = Video.view({
   where the moment falls on the beat, a beat whose line falls in the frame counted from that frame, an `Option` of `{ index, bar, beat, phase, bpm }`, `phase`
   from 0 on the beat to 1 before the next, so a pulse on every beat needs no beat table;
   `Cut.find(cut, View)` finds a shot (next section) and `Cut.at(cut, moment)` the shot on screen
-  then.
+  then, which `Cut.is(View)` tells by its view: `Option.exists(Cut.at(cut, now.at), Cut.is(Night))`.
 - Rendering a view that reads the moment, or opens a window, with no moment above it doesn't
   type-check. `Film.composition` and `VideoUI.composition` provide one, and so do
   `VideoUI.prerender` and `VideoUI.mount` given `{ moment }`.

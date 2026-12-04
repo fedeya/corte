@@ -1,6 +1,7 @@
 import { BunServices } from "@effect/platform-bun"
 import { expect, it } from "@effect/vitest"
 import { expectTypeOf } from "vitest"
+import { Component } from "effect/ui"
 import { Duration, Effect, Option, Schema } from "effect"
 import { assets } from "../examples/hello-video/settings.ts"
 import { Assets, Captions, Composition, Cut, Film, Moment, Replay, type Scene, Speech, Video, VideoUI } from "corte"
@@ -289,7 +290,7 @@ it.effect("hands burned-in captions the film's moment", () =>
       video: format,
       assets,
       timeline: () => Film.shot(Reel, Effect.andThen(Voice.say("hi", { wait: false }), Effect.sleep("0.6 seconds"))),
-      captions: { draw: VideoUI.overlay(Caption, (caption) => ({ caption })) },
+      captions: { draw: VideoUI.overlay(Caption) },
     }).pipe(Composition.provide(hush))
     const prepared = yield* Composition.prepare(whole, undefined)
     expect(texts((yield* prepared.sceneAt(Composition.FrameIndex.make(1))).root)).toContain("hi at 1")
@@ -305,11 +306,10 @@ it.effect("hands burned-in captions the film's cut, to style one by the shot it'
       props: Schema.Struct({ caption: Captions.Active }),
       reads: { time: Video.Time, cut: Cut.Cut },
       view: (h, { caption }) => {
-        const over = Option.match(Cut.at(h.reads.cut, h.reads.time.at), {
-          onNone: () => "nothing",
-          onSome: ({ view }) => view,
-        })
-        return Line(h, `${caption.text} over ${over}`)
+        const shot = Cut.at(h.reads.cut, h.reads.time.at)
+        const over = Option.match(shot, { onNone: () => "nothing", onSome: ({ view }) => view })
+        const night = Option.exists(shot, Cut.is(Night))
+        return Line(h, `${caption.text} over ${over}${night ? ", in gold" : ""}`)
       },
     })
     // Half a second of speech, said across the cut.
@@ -318,6 +318,9 @@ it.effect("hands burned-in captions the film's cut, to style one by the shot it'
       speak: (lines) =>
         Effect.succeed(lines.map(() => Speech.wav({ sampleRate: 48_000, channels: [new Float32Array(24_000)] }))),
     })
+    // What each caption is drawn with, to draw another caption with.
+    const frames: Array<Captions.CaptionFrame> = []
+    const draw = VideoUI.overlay(Caption)
     const whole = Film.composition({
       video: format,
       assets,
@@ -326,13 +329,49 @@ it.effect("hands burned-in captions the film's cut, to style one by the shot it'
           yield* Film.shot(Day, Effect.andThen(Voice.say("hi", { wait: false }), Effect.sleep("0.3 seconds")))
           yield* Film.shot(Night, Effect.sleep("0.5 seconds"))
         }),
-      captions: { draw: VideoUI.overlay(Caption, (caption) => ({ caption })) },
+      captions: {
+        draw: (caption, at) => {
+          frames.push(at)
+          return draw(caption, at)
+        },
+      },
     }).pipe(Composition.provide(hush))
     const prepared = yield* Composition.prepare(whole, undefined)
     const at = (frame: number) =>
       Effect.map(prepared.sceneAt(Composition.FrameIndex.make(frame)), (scene) => texts(scene.root))
     expect(yield* at(1)).toContain("hi over Day")
-    expect(yield* at(4)).toContain("hi over Night")
+    expect(yield* at(4)).toContain("hi over Night, in gold")
+    const [frame] = frames
+    if (frame === undefined) return yield* Effect.die("no caption was drawn")
+    // A shot is told by its view, typed by the view's name.
+    expectTypeOf(Option.filter(Cut.at(frame.cut, frame.cut.end), Cut.is(Night))).toEqualTypeOf<
+      Option.Option<Cut.Placement & { readonly view: "Night" }>
+    >()
+    // A caption reads what a shot's view reads, and takes the caption alone unless it's mapped.
+    const Mood = Component.sharedKey({ name: "MoodProvider", schema: Schema.String })
+    const Moody = Video.view({
+      name: "Moody",
+      props: Schema.Struct({ caption: Captions.Active }),
+      reads: { mood: Mood },
+      view: (h, { caption }) => Line(h, `${h.reads.mood} ${caption.text}`),
+    })
+    const Sized = Video.view({
+      name: "Sized",
+      props: Schema.Struct({ caption: Captions.Active, size: Schema.Finite }),
+      view: (h, { caption, size }) => Line(h, `${caption.text} ${size}`),
+    })
+    const misuses = [
+      // @ts-expect-error A caption reads only Video.Time, Video.Fonts and Cut.Cut.
+      VideoUI.overlay(Moody),
+      // @ts-expect-error A caption with props of its own needs them mapped from the caption.
+      VideoUI.overlay(Sized),
+    ]
+    expect(misuses).toHaveLength(2)
+    const sized = yield* VideoUI.overlay(Sized, (caption) => ({ caption, size: 44 }))(
+      { text: "hi", age: 0, remaining: 3 },
+      frame,
+    )
+    expect(texts(sized.root)).toEqual(["hi 44"])
   }).pipe(Effect.provide(BunServices.layer)),
 )
 
