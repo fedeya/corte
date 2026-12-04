@@ -94,6 +94,21 @@ it.effect("draws a film without text with no font offline, and names the text an
       )
       expect(layered).toMatchObject({ _tag: "TextWithoutFontError", node: "r.1.0", text: "iiiiiiii" })
 
+      // Faded out, as a label before it fades in, text shows nothing and needs no font, in lines or
+      // along a curve: the frame draws as `corte check` reads it.
+      const hidden = { x: 0, y: 10, fontSize: 12, fill: "#FFFFFF", opacity: 0 }
+      const faded = yield* look(
+        Scene.frame(
+          { width: 40, height: 20 },
+          Scene.group([
+            Scene.rect({ x: 0, y: 0, width: 40, height: 20, fill: "#FF0000" }),
+            Scene.text(hidden, "hidden"),
+            Scene.text({ ...hidden, path: { d: "M0 10 L40 10" } }, "hidden"),
+          ]),
+        ),
+      )
+      expect(faded.at(20, 10)).toEqual([255, 0, 0])
+
       const fs = yield* FileSystem.FileSystem
       const directory = yield* fs.makeTempDirectoryScoped()
       const svg = (body: string) =>
@@ -131,7 +146,12 @@ it.effect("draws a film without text with no font offline, and names the text an
           `<rect width="40" height="20" fill="#FF0000"/><image width="40" height="20" href="data:image/svg+xml;base64,${inner}"/>`,
         ),
       )
-      for (const name of ["cdata", "remark", "nested"]) {
+      // A `>` in a quoted attribute doesn't end the tag.
+      yield* fs.writeFileString(
+        `${directory}/quoted.svg`,
+        svg('<rect width="40" height="20"/><text x="0" y="15" data-note="a>b">Open</text>'),
+      )
+      for (const name of ["cdata", "remark", "nested", "quoted"]) {
         const error = yield* Effect.flip(
           Assets.load({ images: [Assets.image(name, `${directory}/${name}.svg`)] }, format),
         )
@@ -141,7 +161,7 @@ it.effect("draws a film without text with no font offline, and names the text an
       yield* fs.writeFileString(
         `${directory}/blank.svg`,
         svg(
-          '<style><![CDATA[ <text>rule</text> ]]></style><text x="0" y="15"><![CDATA[]]></text><circle cx="5" cy="5" r="2"/>',
+          '<style><![CDATA[ <text>rule</text> ]]></style><text x="0" y="15"><![CDATA[]]></text><text data-note="a>b"/><circle cx="5" cy="5" r="2"/>',
         ),
       )
       yield* Assets.load({ images: [Assets.image("blank", `${directory}/blank.svg`)] }, format)
