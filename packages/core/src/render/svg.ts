@@ -539,7 +539,18 @@ const drawText = Effect.fnUntraced(function* (given: Scene.TextNode, context: Co
     ),
   )
   const ink = largest / 2 + badgeReach + Math.max(strokeReach(stroke), strokeReach(box?.stroke))
-  const seen = visible(context, grow(textBounds(node, layout), ink), opacity)
+  // A character the font's table doesn't list is measured at the table's average, which a wide one
+  // (Œ, an ideograph) runs past: to tell whether it shows, each counts as 2 em wide instead.
+  const unlisted = (node.runs ?? [{ text: node.text }]).reduce((reach, run) => {
+    const metrics =
+      fonts.families[("family" in run ? run.family : undefined) ?? node.paint.family ?? fonts.defaultFamily]
+    if (metrics === undefined) return reach
+    const size = ("fontSize" in run ? run.fontSize : undefined) ?? fontSize
+    let unknown = 0
+    for (const character of run.text) if (character !== "\n" && metrics.advances[character] === undefined) unknown++
+    return reach + unknown * Math.max(0, 2 - metrics.fallback) * size
+  }, 0)
+  const seen = visible(context, grow(textBounds(node, layout), { x: ink + unlisted, y: ink }), opacity)
   if (seen === undefined) return undefined
   const styled = node.runs !== undefined
   const span = Effect.fnUntraced(function* (piece: Placed, position: string) {
@@ -1002,6 +1013,9 @@ interface Pixmap {
   readonly box: Bounds
   readonly path: string
 }
+
+/** A shape with neither a fill nor a stroke: it paints nothing, nor casts a shadow. */
+const unpainted = ({ fill, stroke }: Scene.ShapeStyle) => fill === undefined && stroke === undefined
 
 /** Where a leaf lands in the frame, if it can show there: it isn't faded out and its ink meets the view. */
 const visible = ({ sight }: Context, ink: Bounds | undefined, opacity: number | undefined): Bounds | undefined => {
@@ -1964,14 +1978,14 @@ const draw = Effect.fnUntraced(function* (
   context: Context,
 ): Effect.fn.Return<Drawn | undefined, DrawError> {
   const { defs, hrefs, path } = context
-  // Each leaf is drawn only where it can show: not faded out, not empty, and with its ink, stroke
-  // included, in view.
+  // Each leaf is drawn only where it can show: not faded out, not empty, painted, and with its ink,
+  // stroke included, in view.
   switch (node.kind) {
     case "group":
       return yield* drawGroup(node, context)
     case "rect": {
       const { x, y, width, height, radius, radiusY, stroke, opacity } = node.paint
-      if (width === 0 || height === 0) return undefined
+      if (width === 0 || height === 0 || unpainted(node.paint)) return undefined
       const seen = visible(
         context,
         grow({ left: x, top: y, right: x + width, bottom: y + height }, strokeReach(stroke)),
@@ -1988,7 +2002,7 @@ const draw = Effect.fnUntraced(function* (
     }
     case "ellipse": {
       const { cx, cy, rx, ry, stroke, opacity } = node.paint
-      if (rx === 0 || ry === 0) return undefined
+      if (rx === 0 || ry === 0 || unpainted(node.paint)) return undefined
       const seen = visible(
         context,
         grow({ left: cx - rx, top: cy - ry, right: cx + rx, bottom: cy + ry }, strokeReach(stroke)),
@@ -2004,6 +2018,7 @@ const draw = Effect.fnUntraced(function* (
     }
     case "path": {
       const { d, fillRule, stroke, opacity } = node.paint
+      if (unpainted(node.paint)) return undefined
       const bounds = pathBounds(d)
       const seen = visible(context, bounds === undefined ? undefined : grow(bounds, strokeReach(stroke)), opacity)
       if (seen === undefined) return undefined
