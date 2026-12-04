@@ -41,6 +41,8 @@ export interface Faults {
   readonly cut?: { readonly file: string; readonly seconds: number }
   /** Each shot's colour only round the frame's edge, 40 px wide, and black inside. */
   readonly hollow?: boolean
+  /** Each shot's colour dimmed to 140 where the brief's has 255: dark red for red. */
+  readonly dim?: boolean
 }
 
 /** A film that does what the brief asks, from its spec, but for `faults`, which the checker must fail. */
@@ -61,7 +63,8 @@ export const writeReference = Effect.fn("AgentPilot.writeReference")(function* (
   const { width, height, fps } = video
   const shots = spec.shots.map(({ colour, from }, index) => {
     const to = spec.shots[index + 1]?.from ?? spec.duration
-    return `color=c=0x${hex[colour]}:s=${width}x${height}:r=${fps}:d=${(moved(to) - moved(from)).toFixed(6)}[s${index}]`
+    const shown = faults.dim === true ? hex[colour].replaceAll("FF", "8C") : hex[colour]
+    return `color=c=0x${shown}:s=${width}x${height}:r=${fps}:d=${(moved(to) - moved(from)).toFixed(6)}[s${index}]`
   })
   const square = faults.square ?? { width: 120, height: 120 }
   const hollow = faults.hollow === true ? [`drawbox=x=40:y=40:w=${width - 80}:h=${height - 80}:color=black:t=fill`] : []

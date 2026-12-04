@@ -19,7 +19,7 @@ sounds the brief supplies, which an agent has to read rather than be told.
 
 `tests/agent-pilot.test.ts` holds the checker to the reference films: it passes them, and fails
 ones with a cut three frames late, a square too big, shots coloured only round the edge, a hum
-under the lines, or a hit that rings on or is cut short.
+under the lines, a hit that rings on or is cut short, or shots darker than the brief's colours.
 
 ## Running a pilot
 

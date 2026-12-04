@@ -56,7 +56,14 @@ const cells = { columns: 16, rows: 9 } as const
 
 const colours: ReadonlyArray<Colour> = ["red", "blue", "green", "yellow", "white", "black"]
 
-const nearest = (rgb: readonly [number, number, number]): Colour => {
+// How far a channel may stray from the palette's colour and still be it: the pilot's films, at the
+// square's edges, are up to 61 off; a primary dimmed to 140 is 115 off.
+const colourTolerance = 80
+
+/** A frame cell's colour: the palette's nearest, or `"other"` past `colourTolerance` from all of them. */
+type Seen = Colour | "other"
+
+const nearest = (rgb: readonly [number, number, number]): Seen => {
   let best: Colour = "black"
   let distance = Number.POSITIVE_INFINITY
   for (const name of colours) {
@@ -67,7 +74,9 @@ const nearest = (rgb: readonly [number, number, number]): Colour => {
       best = name
     }
   }
-  return best
+  const [r, g, b] = palette[best]
+  const off = Math.max(Math.abs(rgb[0] - r), Math.abs(rgb[1] - g), Math.abs(rgb[2] - b))
+  return off > colourTolerance ? "other" : best
 }
 
 /**
@@ -88,7 +97,7 @@ type Square = "square" | "none" | "misshapen"
 /** Each frame's border colour, whether every cell away from the square has it, and whether it shows the square. */
 const framesOf = (raw: Uint8Array) => {
   const size = cells.columns * cells.rows * 3
-  const frames: Array<{ readonly border: Colour; readonly filled: boolean; readonly square: Square }> = []
+  const frames: Array<{ readonly border: Seen; readonly filled: boolean; readonly square: Square }> = []
   for (let offset = 0; offset + size <= raw.length; offset += size) {
     const at = (column: number, row: number) => {
       const index = offset + (row * cells.columns + column) * 3
@@ -222,7 +231,7 @@ export const assess = (
   spec: Spec,
   measured: {
     readonly format: { readonly width: number; readonly height: number; readonly fps: string; readonly codecs: string }
-    readonly frames: ReadonlyArray<{ readonly border: Colour; readonly filled: boolean; readonly square: Square }>
+    readonly frames: ReadonlyArray<{ readonly border: Seen; readonly filled: boolean; readonly square: Square }>
     readonly tones: ReadonlyMap<number, ReadonlyArray<{ readonly from: number; readonly to: number }>>
     /** Sound where the brief's sounds are silent. */
     readonly noise: ReadonlyArray<{ readonly from: number; readonly to: number; readonly level: number }>
