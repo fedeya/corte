@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url"
 import { Effect, FileSystem, Path } from "effect"
 import { Assets, Rasterizer, Scene, Skia } from "corte"
 import { inter } from "../examples/hello-video/settings.ts"
-import { resvg } from "./support.ts"
+import { mono, resvg } from "./support.ts"
 
 // An SVG file is an image like any other: declared with Assets.image and drawn with h.image, inline,
 // as vectors at any size, on resvg and Skia, as resvg draws the file itself.
@@ -159,6 +159,73 @@ describe("SVG images", () => {
       expect(meanDifference(drawn, expected)).toBeLessThan(1)
       // Red in the middle, nothing at the sides.
       expect([drawn[(60 * 240 + 120) * 4], drawn[(60 * 240 + 10) * 4 + 3]]).toEqual([255, 0])
+    }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
+  )
+
+  it.effect("sets an SVG's text in the film's default font, whatever key names it", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const path = yield* Path.Path
+      const directory = yield* fs.makeTempDirectoryScoped()
+      const file = path.join(directory, "words.svg")
+      yield* fs.writeFileString(
+        file,
+        `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 120"><text x="10" y="50" font-size="40">iiiiiiii</text>` +
+          `<text x="10" y="100" font-size="40" font-family="sans-serif">iiiiiiii</text></svg>`,
+      )
+      const Words = Assets.image("Words", file)
+      const drawing = Effect.fnUntraced(function* (options: Assets.Options) {
+        const loaded = yield* Assets.load(options, { fps: 30, width: 320 })
+        const image = loaded.images.get(Scene.AssetId.make("Words"))
+        return image?.type === "image/svg+xml" ? image.drawing.content : undefined
+      })
+      const inInter = yield* drawing({ fonts: { Inter: inter }, images: [Words] })
+      // The default's key isn't its file's family, or is another file's: the text is still Inter.
+      expect(yield* drawing({ fonts: { Body: inter, Heading: mono.path }, defaultFont: "Body", images: [Words] })).toBe(
+        inInter,
+      )
+      expect(
+        yield* drawing({ fonts: { [mono.family]: inter, Body: mono.path }, defaultFont: mono.family, images: [Words] }),
+      ).toBe(inInter)
+    }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
+  )
+
+  it.effect("draws an SVG whose pictures resvg leaves out unseen, and refuses one it can't decode", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const path = yield* Path.Path
+      const directory = yield* fs.makeTempDirectoryScoped()
+      const png = new Resvg(
+        `<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4"><rect width="4" height="4" fill="#00FF00"/></svg>`,
+      )
+        .render()
+        .asPng()
+      const green = `data:image/png;base64,${Buffer.from(png).toString("base64")}`
+      const load = Effect.fnUntraced(function* (name: string, inside: string) {
+        const file = path.join(directory, `${name}.svg`)
+        yield* fs.writeFileString(
+          file,
+          `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="10" height="10" fill="#FF0000"/>${inside}</svg>`,
+        )
+        return yield* Assets.load(
+          { fonts: { Inter: inter }, images: [Assets.image(name, file)] },
+          { fps: 30, width: 320 },
+        )
+      })
+      // A picture hidden, or defined and never used: usvg leaves it out, and the rest draws.
+      const hidden = yield* load("Hidden", `<image display="none" width="10" height="10" href="${green}"/>`)
+      const unused = yield* load("Unused", `<defs><image id="p" width="10" height="10" href="${green}"/></defs>`)
+      for (const [loaded, name] of [
+        [hidden, "Hidden"],
+        [unused, "Unused"],
+      ] as const) {
+        const image = loaded.images.get(Scene.AssetId.make(name))
+        expect(image?.type === "image/svg+xml" ? image.drawing.pictures : undefined).toEqual([])
+      }
+      const damaged = yield* Effect.flip(
+        load("Damaged", `<image width="10" height="10" href="data:image/png;base64,AAAA"/>`),
+      )
+      expect(damaged.reason).toMatchObject({ _tag: "UnsupportedSvgError", kind: "unreadable" })
     }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
   )
 

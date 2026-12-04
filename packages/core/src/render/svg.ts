@@ -506,14 +506,18 @@ const drawText = Effect.fnUntraced(function* (given: Scene.TextNode, context: Co
     discard: true,
   })
   const layout = layoutText(node, fonts)
-  // Glyphs can reach past the metrics a line is measured with, and badges past the line.
+  // Glyphs can reach past the metrics a line is measured with, badges past the line, and the
+  // strokes of the text's box and its badges past the boxes.
   const runs = node.runs ?? []
   const largest = Math.max(fontSize, ...runs.map((run) => run.fontSize ?? 0))
-  const badgePad = Math.max(
+  const badgeReach = Math.max(
     0,
-    ...runs.map(({ box }) => (box === undefined ? 0 : Math.max(paddingOf(box).x, paddingOf(box).y))),
+    ...runs.map(({ box }) =>
+      box === undefined ? 0 : Math.max(paddingOf(box).x, paddingOf(box).y) + strokeReach(box.stroke),
+    ),
   )
-  const seen = visible(context, grow(textBounds(node, layout), largest / 2 + badgePad + strokeReach(stroke)), opacity)
+  const ink = largest / 2 + badgeReach + Math.max(strokeReach(stroke), strokeReach(box?.stroke))
+  const seen = visible(context, grow(textBounds(node, layout), ink), opacity)
   if (seen === undefined) return undefined
   const styled = node.runs !== undefined
   const span = Effect.fnUntraced(function* (piece: Placed, position: string) {
@@ -858,11 +862,13 @@ const stretchOf = ({ a, b, c, d }: Affine) => {
   return Math.sqrt((sum + Math.sqrt(Math.max(0, sum * sum - 4 * determinant * determinant))) / 2)
 }
 
-/** The map that undoes this one, or nothing for one that flattens the plane to a line or a point. */
+/**
+ * The map that undoes this one, or nothing for one that flattens the plane to a line or a point. A
+ * map that only shrinks the plane a great deal still has one: a group inside can scale it back up.
+ */
 const invert = ({ a, b, c, d, e, f }: Affine): Affine | undefined => {
   const determinant = a * d - b * c
-  if (!(Math.abs(determinant) > 1e-12)) return undefined
-  return {
+  const back = {
     a: d / determinant,
     b: -b / determinant,
     c: -c / determinant,
@@ -870,6 +876,7 @@ const invert = ({ a, b, c, d, e, f }: Affine): Affine | undefined => {
     e: (c * f - d * e) / determinant,
     f: (b * e - a * f) / determinant,
   }
+  return Object.values(back).every(Number.isFinite) ? back : undefined
 }
 
 const isIdentity = ({ a, b, c, d, e, f }: Affine) => a === 1 && b === 0 && c === 0 && d === 1 && e === 0 && f === 0
@@ -1204,8 +1211,24 @@ const stackPlacement = measuredOnce((group: Scene.GroupNode, fonts: Metrics.Font
         measured.reduce((sum, { bounds }) => sum + (bounds === undefined ? 0 : main(bounds)), 0) -
         gap * Math.max(0, taking.length - 1),
     )
-  const fitting = fixed.filter(({ child }) => fits(child)).length
-  const forText = fitting === 0 ? 0 : Math.max(spaceLeft(fixed) / fitting, 1e-3)
+  // Text that fits shares the space as water fills it: what needs less than an even share takes
+  // what it needs, at its own size, and leaves the rest to the others, which shrink to the level
+  // that's left.
+  const needs = fixed
+    .flatMap(({ child }) => {
+      if (!fits(child)) return []
+      const natural = layoutBoundsOf(child, fonts)
+      return [natural === undefined ? 0 : main(natural)]
+    })
+    .sort((one, other) => one - other)
+  const level = needs.reduce(
+    (water, need) =>
+      water.waiting > 0 && need <= water.left / water.waiting
+        ? { left: water.left - need, waiting: water.waiting - 1, highest: need }
+        : water,
+    { left: spaceLeft(fixed), waiting: needs.length, highest: 0 },
+  )
+  const forText = Math.max(level.waiting === 0 ? level.highest : level.left / level.waiting, 1e-3)
   const withText = fixed.map(({ child, bounds }) => {
     if (!fits(child) || child.kind !== "text") return { child, bounds }
     const fitted: Scene.Node = { ...child, paint: { ...child.paint, maxHeight: forText } }
@@ -1226,8 +1249,10 @@ const stackPlacement = measuredOnce((group: Scene.GroupNode, fonts: Metrics.Font
     sized.reduce((sum, { bounds }) => sum + (bounds === undefined ? 0 : main(bounds)), 0) + gap * Math.max(0, count - 1)
   const crossSpace = innerCross ?? Math.max(0, ...sized.map(({ bounds }) => (bounds === undefined ? 0 : cross(bounds))))
   // The box: its size, or what it holds, with its padding; nothing for an empty stack without one.
-  const boxMain = (innerMain ?? total) + (column ? inset.top + inset.bottom : inset.left + inset.right)
-  const boxCross = crossSpace + (column ? inset.left + inset.right : inset.top + inset.bottom)
+  // A size it's given stays its size, even where its padding leaves nothing inside.
+  const [mainSize, crossSize] = column ? [height, width] : [width, height]
+  const boxMain = mainSize ?? total + (column ? inset.top + inset.bottom : inset.left + inset.right)
+  const boxCross = crossSize ?? crossSpace + (column ? inset.left + inset.right : inset.top + inset.bottom)
   const empty = count === 0 && width === undefined && height === undefined
   // The box on the origin, as `anchor` places text.
   const alongOrigin = justify === "center" ? -boxMain / 2 : justify === "end" ? -boxMain : 0
@@ -1777,9 +1802,10 @@ export const layout = (scene: Scene.Frame, fonts: Metrics.Fonts): ReadonlyArray<
         const shown = within === undefined ? through(past, inside) : meet(through(past, inside), within)
         return shown !== undefined && shown.right - shown.left > 0.5 && shown.bottom - shown.top > 0.5
       }
-      const overflows = laid.placed.some(({ bounds, offset }) => {
+      const overflows = laid.placed.some(({ child, bounds, offset }) => {
         if (bounds === undefined) return false
-        const placed = shift(bounds, offset.x, offset.y)
+        // Where it draws: its place, moved by its own `translate` and `transform`.
+        const placed = shift(child.kind === "group" ? through(bounds, affineOf(child)) : bounds, offset.x, offset.y)
         const across =
           width !== undefined &&
           ((placed.left < inner.left - 0.5 && shows({ ...placed, right: Math.min(placed.right, inner.left) })) ||

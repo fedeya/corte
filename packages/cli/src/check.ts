@@ -3,6 +3,7 @@ import * as Effect from "effect/Effect"
 import * as Exit from "effect/Exit"
 import * as Schema from "effect/Schema"
 import * as Composition from "@corte/core/Composition"
+import type * as Pixels from "@corte/core/Pixels"
 import type * as Scene from "@corte/core/Scene"
 import * as Svg from "@corte/core/Svg"
 import { problemOf } from "./report.ts"
@@ -212,7 +213,6 @@ const declare = {
   source: (key: string) => `Source of pixels "${key}" isn't declared: add the source it names to assets.sources`,
 } as const
 
-/** Builds the Scene IR of each of a prepared composition's frames, and says what isn't declared. */
 // Every picture as an empty link: writing the SVG needs no decoded frame. SVG images are drawn, as
 // they would be.
 const placeholders = (assets: Composition.Prepared<unknown>["assets"]): Svg.Hrefs => ({
@@ -223,6 +223,10 @@ const placeholders = (assets: Composition.Prepared<unknown>["assets"]): Svg.Href
   video: () => "",
 })
 
+// A source that fills nothing: a layer's pixels are planned as a render plans them, never drawn.
+const idle: Pixels.Drawer = { fill: () => Effect.void }
+
+/** Builds the Scene IR of each of a prepared composition's frames, and says what isn't declared and what doesn't fit. */
 export const check = Effect.fnUntraced(function* <E>(prepared: Composition.Prepared<E>, options: Options = {}) {
   const { assets } = prepared
   const declared = {
@@ -260,12 +264,18 @@ export const check = Effect.fnUntraced(function* <E>(prepared: Composition.Prepa
       continue
     }
     // Written as for resvg, without the pictures: a node resvg couldn't reach, once for each node.
-    const unreached = yield* Svg.render({
+    // Each layer is written as a render writes it, its children on the layer's own pixels, which
+    // are left blank, and the frame shows the layer's picture in their place.
+    const write = (scene: Scene.Frame, layers: Svg.Layers) =>
+      Svg.render({ scene, fonts: assets.fonts, hrefs: placeholders(assets), layers, backend: "resvg" })
+    const unreached = yield* Svg.resolveLayers({
       scene: built.value,
       fonts: assets.fonts,
-      hrefs: placeholders(assets),
-      backend: "resvg",
+      sources: new Map([...assets.sources.keys()].map((key) => [key, idle])),
+      draw: (scene, layers) => write(scene, layers).pipe(Effect.as(new Uint8Array(scene.width * scene.height * 4))),
+      register: () => Effect.succeed(""),
     }).pipe(
+      Effect.flatMap((layers) => write(built.value, layers)),
       Effect.as(undefined),
       Effect.catchTag("OutOfReachError", Effect.succeed),
       // What else stops writing it, a name it doesn't declare, is found below.

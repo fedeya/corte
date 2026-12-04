@@ -80,6 +80,49 @@ describe("Culling", () => {
     }).pipe(Effect.provide(BunServices.layer)),
   )
 
+  it.effect("draws a label beside the frame whose box's or badge's stroke reaches into it", () =>
+    Effect.gen(function* () {
+      const { look } = yield* resvg()
+      const drawn = (node: Scene.Node) => Effect.map(look(frame(node)), ({ pixels }) => lit(pixels))
+      const thick = { color: white, width: 100 }
+      // An empty label left of the frame: only its box's stroke reaches in.
+      const boxed = Scene.text(
+        { x: -40, y: 40, fontSize: 10, fill: white, box: { fill: "none", padding: 10, stroke: thick } },
+        "",
+      )
+      expect(yield* drawn(boxed)).toBeGreaterThan(0)
+      // A badge left of the frame: only its stroke reaches in.
+      const badge: Scene.Node = {
+        ...Scene.text({ x: -40, y: 40, fontSize: 10, fill: "none" }, "a"),
+        runs: [{ text: "a", box: { fill: "none", padding: 10, stroke: thick } }],
+      }
+      expect(yield* drawn(badge)).toBeGreaterThan(0)
+    }).pipe(Effect.provide(BunServices.layer)),
+  )
+
+  it.effect("writes what's under a group scaled small, once a group inside it scales it back", () =>
+    Effect.gen(function* () {
+      const { look } = yield* resvg()
+      // Shrunk to a millionth and grown back: Skia draws the square, though resvg drops a
+      // transform this small on its own.
+      const tiny = Scene.group([
+        {
+          kind: "group",
+          transform: { scale: 1e-6 },
+          children: [
+            {
+              kind: "group",
+              transform: { scale: 1e6 },
+              children: [Scene.rect({ x: 0, y: 0, width: 100, height: 100, fill: white })],
+            },
+          ],
+        },
+      ])
+      const { svg } = yield* look(frame(tiny))
+      expect(svg).toContain('<rect x="0" y="0" width="100" height="100" rx="0" fill="#FFFFFF"/>')
+    }).pipe(Effect.provide(BunServices.layer)),
+  )
+
   it.effect(
     "writes every random path whose ink just touches an edge of the frame",
     () =>
