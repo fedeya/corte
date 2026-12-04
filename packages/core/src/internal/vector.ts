@@ -89,7 +89,9 @@ const readAt = Effect.fnUntraced(function* (
   found: Found,
   depth: number,
 ): Effect.fn.Return<Omit<Vector, "pictures">, Problem> {
-  if (/<foreignObject\b/.test(text)) {
+  // Its markup, without what is only text in it: comments and CDATA sections hold no element.
+  const markup = text.replaceAll(/<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>/g, "")
+  if (/<foreignObject\b/.test(markup)) {
     return yield* problem(
       "unsupported",
       "it has a <foreignObject>, HTML inside the SVG, which a film doesn't draw: draw that part as SVG, or export it as paths",
@@ -112,7 +114,7 @@ const readAt = Effect.fnUntraced(function* (
     catch: (cause): Problem => ({ kind: "unreadable", detail: `resvg can't read it (${String(cause)})` }),
   })
   // A picture it links to, by URL or by a path, rather than holds as data.
-  const linked = [...text.matchAll(/<image\b[^>]*?\s(?:xlink:)?href\s*=\s*["']([^"']*)["']/g)].flatMap(
+  const linked = [...markup.matchAll(/<image\b[^>]*?\s(?:xlink:)?href\s*=\s*["']([^"']*)["']/g)].flatMap(
     ([, href = ""]) => (href.startsWith("data:") ? [] : [href]),
   )
   const external = [...new Set([...linked, ...parsed.imagesToResolve()])]
@@ -132,7 +134,7 @@ const readAt = Effect.fnUntraced(function* (
   }
   // A picture usvg can't decode it leaves out, as it does one hidden or never used: each is read on
   // its own, and one it doesn't write back is one it can't draw.
-  const embedded = [...text.matchAll(/<image\b[^>]*?\s(?:xlink:)?href\s*=\s*(?:"(data:[^"]*)"|'(data:[^']*)')/g)].map(
+  const embedded = [...markup.matchAll(/<image\b[^>]*?\s(?:xlink:)?href\s*=\s*(?:"(data:[^"]*)"|'(data:[^']*)')/g)].map(
     ([, double, single]) => (double ?? single ?? "").replaceAll('"', "&quot;"),
   )
   for (const href of new Set(embedded)) {
@@ -147,7 +149,7 @@ const readAt = Effect.fnUntraced(function* (
     }
   }
   // A source that draws something, of which usvg wrote nothing, had what it doesn't draw.
-  if (count(inside, drawn) === 0 && count(text.replaceAll(/<defs\b[\s\S]*?<\/defs>/g, ""), drawn) > 0) {
+  if (count(inside, drawn) === 0 && count(markup.replaceAll(/<defs\b[\s\S]*?<\/defs>/g, ""), drawn) > 0) {
     return yield* problem("dropped", "resvg draws nothing of it: check it draws in a browser, or export it again")
   }
 

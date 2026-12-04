@@ -229,6 +229,41 @@ describe("SVG images", () => {
     }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
   )
 
+  it.effect("draws an SVG whose comments and CDATA hold markup it would refuse", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const path = yield* Path.Path
+      const directory = yield* fs.makeTempDirectoryScoped()
+      // Markup in a comment or a CDATA section is text, not an element: none of it draws.
+      const unseen = [
+        `<image width="10" height="10" href="old.png"/>`,
+        `<image width="10" height="10" href="data:image/png;base64,AAAA"/>`,
+        `<foreignObject width="10" height="10"><div>hi</div></foreignObject>`,
+      ]
+      const sources = [
+        ...unseen.map((markup) => `<rect width="10" height="10" fill="#FF0000"/><!-- ${markup} -->`),
+        ...unseen.map(
+          (markup) => `<rect width="10" height="10" fill="#FF0000"/><style><![CDATA[ ${markup} ]]></style>`,
+        ),
+        `<!-- <rect width="10" height="10" fill="#FF0000"/> -->`,
+      ]
+      const pictures = yield* Effect.forEach(sources, (inside, index) =>
+        Effect.gen(function* () {
+          const name = `Unseen${index}`
+          const file = path.join(directory, `${name}.svg`)
+          yield* fs.writeFileString(file, `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10">${inside}</svg>`)
+          const loaded = yield* Assets.load(
+            { fonts: { Inter: inter }, images: [Assets.image(name, file)] },
+            { fps: 30, width: 320 },
+          )
+          const image = loaded.images.get(Scene.AssetId.make(name))
+          return image?.type === "image/svg+xml" ? image.drawing.pictures : undefined
+        }),
+      )
+      expect(pictures).toEqual(sources.map(() => []))
+    }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
+  )
+
   it.effect("refuses an SVG it can't draw, saying what to change", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem

@@ -482,3 +482,125 @@ it.effect("gives text that fits the height another fitting text in its column do
     expect(laid.find(({ node }) => node === "r")?.stack?.overflows).toBe(false)
   }).pipe(Effect.provide(BunServices.layer)),
 )
+
+it.effect("stretches children to the size across that what a stack holds gives it, when it has none", () =>
+  Effect.gen(function* () {
+    const View = Video.view({
+      name: "Intrinsic",
+      props: Schema.Struct({}),
+      view: (h) =>
+        h.group(
+          h.stack
+            .align("stretch")
+            .children(
+              h.rect.geometry({ x: 0, y: 0, width: 100, height: 10 }).style({ fill: "#FF0000" }),
+              h.rect.geometry({ x: 0, y: 0, width: 20, height: 10 }).style({ fill: "#00FF00" }),
+            ),
+          h.stack
+            .row()
+            .align("stretch")
+            .translateBy({ x: 0, y: 40 })
+            .children(
+              h.rect.geometry({ x: 0, y: 0, width: 10, height: 100 }).style({ fill: "#0000FF" }),
+              h.rect.geometry({ x: 0, y: 0, width: 10, height: 20 }).style({ fill: "#FFFF00" }),
+            ),
+        ),
+    })
+    const { scene } = yield* VideoUI.prerender(View, {}, { width: 160, height: 160 })
+    const stretched = yield* drawn(scene)
+    // As wide as the widest in a column, as tall as the tallest in a row.
+    expect(stretched.boxOf("#00FF00")).toEqual({ left: 0, top: 10, right: 100, bottom: 20 })
+    expect(stretched.boxOf("#FFFF00")).toEqual({ left: 10, top: 40, right: 20, bottom: 140 })
+  }).pipe(Effect.provide(BunServices.layer)),
+)
+
+it.effect("fits a label to its height with its badges' padding", () =>
+  Effect.gen(function* () {
+    const { loaded } = yield* resvg()
+    const label: Scene.Node = {
+      ...Scene.text(
+        { x: 0, y: 40, fontSize: 20, fill: "#FFFFFF", family: mono.family, maxHeight: 50, minFontSize: 1 },
+        "a",
+      ),
+      runs: [{ text: "a", box: { fill: "#FF0000", padding: { x: 4, y: 20 } } }],
+    }
+    const laid = Svg.layout(Scene.frame({ width: 160, height: 160 }, Scene.group([label])), loaded.fonts).find(
+      ({ kind }) => kind === "text",
+    )
+    // The badge is 40 pixels of padding and a line: the line shrinks to the 10 left.
+    expect(laid?.text?.fits).toBe(true)
+    expect(laid?.text?.fontSize ?? Infinity).toBeLessThan(10)
+    const box = laid?.box
+    expect(box === undefined ? Infinity : box.bottom - box.top).toBeLessThanOrEqual(50 + 1e-6)
+    expect(box === undefined ? 0 : box.bottom - box.top).toBeGreaterThan(48)
+  }).pipe(Effect.provide(BunServices.layer)),
+)
+
+it.effect("gives text that fits the height another fitting text's smallest size leaves it", () =>
+  Effect.gen(function* () {
+    const { loaded } = yield* resvg()
+    const View = Video.view({
+      name: "Floors",
+      props: Schema.Struct({}),
+      view: (h) =>
+        h.stack
+          .size({ width: 1000, height: 150 })
+          .children(
+            h.label
+              .geometry({ x: 0, y: 0 })
+              .style({ fontSize: 100, fill: "#FFFFFF", family: mono.family, minFontSize: 80 })
+              .children("a"),
+            h.label
+              .geometry({ x: 0, y: 0 })
+              .style({ fontSize: 100, fill: "#FFFFFF", family: mono.family, minFontSize: 10 })
+              .children("b"),
+          ),
+    })
+    const { scene } = yield* VideoUI.prerender(View, {}, { width: 1000, height: 150 })
+    const laid = Svg.layout(scene, loaded.fonts)
+    const [first, second] = laid.flatMap(({ text }) => (text === undefined ? [] : [text]))
+    // The first can't go below 80 px; the second takes what that leaves, and both fit.
+    expect(first).toMatchObject({ text: "a", fontSize: 80, fits: true })
+    expect(second?.fits).toBe(true)
+    expect(second?.fontSize ?? 0).toBeGreaterThan(20)
+    expect(laid.find(({ node }) => node === "r")?.stack?.overflows).toBe(false)
+  }).pipe(Effect.provide(BunServices.layer)),
+)
+
+it.effect("says where a mask's nodes land and the size its text is drawn at", () =>
+  Effect.gen(function* () {
+    const { loaded } = yield* resvg()
+    const title = Scene.text(
+      { x: 0, y: 40, fontSize: 40, fill: "#FFFFFF", family: mono.family, maxHeight: 30, minFontSize: 30 },
+      "masked",
+    )
+    const scene = Scene.frame(
+      { width: 320, height: 180 },
+      Scene.group([
+        {
+          kind: "group",
+          translate: { x: 10, y: 0 },
+          mask: [title],
+          children: [Scene.rect({ x: 0, y: 0, width: 200, height: 60, fill: "#FF0000" })],
+        },
+        {
+          kind: "group",
+          translate: { x: 20, y: 0 },
+          stack: { width: 200, height: 60 },
+          mask: [title],
+          children: [Scene.rect({ x: 0, y: 0, width: 200, height: 60, fill: "#FF0000" })],
+        },
+      ]),
+    )
+    const laid = Svg.layout(scene, loaded.fonts)
+    // In the group's coordinates, as it's drawn: it can't shrink below 30 px to fit.
+    for (const [node, left] of [
+      ["r.0~0", 10],
+      ["r.1~0", 20],
+    ] as const) {
+      const masked = laid.find((entry) => entry.node === node)
+      expect(masked?.text).toMatchObject({ text: "masked", fontSize: 30, fits: false })
+      expect(masked?.box?.left).toBe(left)
+    }
+  }).pipe(Effect.provide(BunServices.layer)),
+)
