@@ -33,6 +33,7 @@ import * as Rasterizer from "@corte/core/Rasterizer"
 import * as Resvg from "@corte/core/Resvg"
 import * as Speech from "@corte/core/Speech"
 import * as Strip from "@corte/core/Strip"
+import * as Check from "./check.ts"
 import { doctor } from "./doctor.ts"
 import { generate } from "./make.ts"
 import { answering, Json, say } from "./report.ts"
@@ -826,12 +827,52 @@ const listen = Command.make(
   ),
 )
 
+const check = Command.make(
+  "check",
+  { ...sourceArgs },
+  Effect.fn("CLI.check")(
+    function* ({ composition, input }) {
+      const prepared = yield* prepare(composition, input)
+      const { fps } = prepared.video
+      const report = yield* Check.check(prepared)
+      const at = (frame: number) => `frame ${String(frame).padEnd(6)} ${(frame / fps).toFixed(1).padStart(6)}s`
+      const found = report.undeclared.length + report.broken.length
+      const lines = [
+        `${report.frames} frames · ${fps} fps, each built as a render builds it`,
+        ...(found === 0 ? ["Every frame builds, and draws only what the composition declares"] : []),
+        ...(report.undeclared.length > 0 ? ["\nNot declared"] : []),
+        ...report.undeclared.map(
+          ({ firstFrame, lastFrame, frames, message }) =>
+            `${at(firstFrame)}  ${message} (on ${frames} ${frames === 1 ? "frame" : `frames, to frame ${lastFrame}`})`,
+        ),
+        ...(report.broken.length > 0 ? ["\nFrames that don't build"] : []),
+        ...report.broken.map(
+          ({ firstFrame, frames, message }) =>
+            `${at(firstFrame)}  ${message}${frames === 1 ? "" : ` (and ${frames - 1} more ${frames === 2 ? "frame" : "frames"})`}`,
+        ),
+      ]
+      if (found === 0) return yield* say(report, lines)
+      const message = `${found} ${found === 1 ? "thing" : "things"} would stop a render: declare what's named, or fix the frames that fail`
+      if (yield* Json) yield* Console.log(JSON.stringify({ ok: false, code: "check_failed", message, ...report }))
+      else for (const line of lines) yield* Console.log(line)
+      return yield* new Check.CheckFailed({ message, reported: true })
+    },
+    Effect.scoped,
+    answering,
+  ),
+).pipe(
+  Command.withDescription(
+    "Build every frame's scene IR, as a render does without drawing it, and name the fonts, images, videos and sources a frame draws that the composition doesn't declare, and the frames that fail",
+  ),
+)
+
 const cli = Command.make("corte").pipe(
   Command.withDescription("Render TypeScript compositions with Effect UI"),
   Command.withSubcommands([
     frame,
     inspect,
     timeline,
+    check,
     strip,
     render,
     captions,
