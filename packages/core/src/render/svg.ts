@@ -336,25 +336,22 @@ const layoutText = (node: Scene.TextNode, fonts: Metrics.Fonts) => {
           )
           const result: Array<Array<Piece>> = [[]]
           let width = 0
+          const isBlank = (piece: Piece) => piece.run.box === undefined && piece.text.trim() === ""
           for (const word of words) {
-            const blank = word.run.box === undefined && word.text.trim() === ""
+            const blank = isBlank(word)
             const pad = word.run.box === undefined ? 0 : paddingOf(word.run.box).x * 2
             const wordWidth = measure(word.run, word.text).width + pad
             const current = result.at(-1) ?? []
-            if (!blank && width > 0 && width + wordWidth > maxWidth) {
+            // A line breaks only after a word: spaces it starts with stay on it, as they're drawn.
+            if (!blank && current.some((piece) => !isBlank(piece)) && width + wordWidth > maxWidth) {
               // Spaces where a line breaks belong to neither line.
-              while (
-                current.length > 0 &&
-                current.at(-1)?.run.box === undefined &&
-                current.at(-1)?.text.trim() === ""
-              ) {
-                current.pop()
-              }
+              for (let last = current.at(-1); last !== undefined && isBlank(last); last = current.at(-1)) current.pop()
               result.push([word])
               width = wordWidth
               continue
             }
-            if (blank && current.length === 0) continue
+            // Spaces at the start of a line the text wrapped onto belong to neither line.
+            if (blank && current.length === 0 && result.length > 1) continue
             current.push(word)
             width += wordWidth
           }
@@ -1280,12 +1277,16 @@ const stackPlacement = measuredOnce((group: Scene.GroupNode, fonts: Metrics.Font
   const mainKey = column ? "height" : "width"
   const crossKey = column ? "width" : "height"
 
-  // What the box decides of each child: text in a column wraps at its width, and what stretches
-  // takes its size across.
+  // What the box decides of each child: text in a column wraps at its width, inside its own box's
+  // padding, and what stretches takes its size across.
   const shaped = group.children.map((child): Scene.Node => {
     if (child.kind === "text" && !Scene.isTextPath(child)) {
-      return column && innerCross !== undefined && innerCross > 0 && child.paint.maxWidth === undefined
-        ? { ...child, paint: { ...child.paint, maxWidth: innerCross } }
+      const wrapAt =
+        innerCross === undefined
+          ? undefined
+          : innerCross - (child.paint.box === undefined ? 0 : paddingOf(child.paint.box).x * 2)
+      return column && wrapAt !== undefined && wrapAt > 0 && child.paint.maxWidth === undefined
+        ? { ...child, paint: { ...child.paint, maxWidth: wrapAt } }
         : child
     }
     return align === "stretch" && innerCross !== undefined ? stretched(child, crossKey, innerCross) : child
