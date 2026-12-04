@@ -116,9 +116,11 @@ const place = (
   const length = channels.reduce((longest, channel) => Math.max(longest, channel.length), 0)
   if (length === 0) return undefined
   // Played faster or slower, its samples go by as many times faster: they're written at that rate,
-  // which the mix resamples, so its pitch follows, as a tape's does, and each sample is where the
-  // picture is. A rate is a whole number of samples a second; the excerpt's is within one.
-  const rate = placed.rate === undefined ? own : Math.max(1, Math.round(own * placed.rate))
+  // which the mix resamples, so its pitch follows, as a tape's does. A WAV's rate is a whole number
+  // of samples a second, within one of the excerpt's: which of its samples each one is comes from
+  // the excerpt's own rate, so each is where the picture is, however long it plays.
+  const speed = own * (placed.rate ?? 1)
+  const rate = placed.rate === undefined ? own : Math.max(1, Math.round(speed))
   const perSample = Moment.flicksPerSecond / rate
   // What's heard of it: from the film's start, or its own, to the film's end, or its own.
   const first = Math.max(0, Math.ceil(placed.start.flicks / perSample))
@@ -132,7 +134,7 @@ const place = (
   const out = channels.map(() => new Float32Array(lead + last - first))
   let loudest = 0
   for (let index = first; index < last; index++) {
-    const age = Math.round(index - placed.start.flicks / perSample + into)
+    const age = Math.round(((index * perSample - placed.start.flicks) / Moment.flicksPerSecond) * speed + into)
     const at = placed.loop ? ((age % length) + length) % length : age
     const gain = fade(index * perSample)
     for (const [channel, samples] of channels.entries()) {

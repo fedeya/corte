@@ -4,6 +4,7 @@ import * as Exit from "effect/Exit"
 import * as Schema from "effect/Schema"
 import * as SchemaTransformation from "effect/SchemaTransformation"
 import * as Composition from "@corte/core/Composition"
+import type * as Pixels from "@corte/core/Pixels"
 import type * as Scene from "@corte/core/Scene"
 import * as Svg from "@corte/core/Svg"
 import { problemOf } from "./report.ts"
@@ -79,7 +80,7 @@ export interface Finding {
   readonly missing?: ReadonlyArray<string>
   /** For `svg_font_missing`, the image asset whose text asks for them. */
   readonly asset?: string
-  /** The shot it's in, by the name `--scene` takes. */
+  /** The shot it's in, by the name `--scene` takes; none while a transition blends two. */
   readonly shot?: string
   readonly firstFrame: number
   readonly lastFrame: number
@@ -168,11 +169,13 @@ const remedy = (off: string) =>
     ? "move it in, or wrap it with maxWidth"
     : "move it in, or make it smaller"
 
+// The same box, but for the rounding of the numbers that place it: text that moves a fraction of a
+// pixel a frame is still moving.
 const same = (one: Box, other: Box) =>
-  Math.abs(one.left - other.left) < 0.5 &&
-  Math.abs(one.top - other.top) < 0.5 &&
-  Math.abs(one.right - other.right) < 0.5 &&
-  Math.abs(one.bottom - other.bottom) < 0.5
+  Math.abs(one.left - other.left) < 1e-3 &&
+  Math.abs(one.top - other.top) < 1e-3 &&
+  Math.abs(one.right - other.right) < 1e-3 &&
+  Math.abs(one.bottom - other.bottom) < 1e-3
 
 // What's found only of text that holds still, which it's seen to the frame after it's first drawn.
 const held = new Set<Finding["code"]>(["text_off_frame", "text_off_safe_area", "text_off_texture"])
@@ -336,7 +339,6 @@ const declare = {
   source: (key: string) => `Source of pixels "${key}" isn't declared: add the source it names to assets.sources`,
 } as const
 
-/** Builds the Scene IR of each of a prepared composition's frames, and says what isn't declared. */
 // Every picture as an empty link: writing the SVG needs no decoded frame. SVG images are drawn, as
 // they would be.
 const placeholders = (assets: Composition.Prepared<unknown>["assets"]): Svg.Hrefs => ({
@@ -347,6 +349,10 @@ const placeholders = (assets: Composition.Prepared<unknown>["assets"]): Svg.Href
   video: () => "",
 })
 
+// A source that fills nothing: a layer's pixels are planned as a render plans them, never drawn.
+const idle: Pixels.Drawer = { fill: () => Effect.void }
+
+/** Builds the Scene IR of each of a prepared composition's frames, and says what isn't declared and what doesn't fit. */
 export const check = Effect.fnUntraced(function* <E>(prepared: Composition.Prepared<E>, options: Options = {}) {
   const { assets } = prepared
   const declared = {
@@ -373,10 +379,13 @@ export const check = Effect.fnUntraced(function* <E>(prepared: Composition.Prepa
           right: width * (1 - margins.right),
           bottom: height * (1 - margins.bottom),
         }
+  // The shot a frame shows, but none while a transition blends two: what's found then may be in either.
+  const within = (frame: number, span: { readonly startFrame: number; readonly durationInFrames: number }) =>
+    frame >= span.startFrame && frame < span.startFrame + span.durationInFrames
   const shotAt = (frame: number) =>
-    prepared.scenes.find(
-      ({ startFrame, durationInFrames }) => frame >= startFrame && frame < startFrame + durationInFrames,
-    )?.name
+    prepared.scenes.some(({ transition }) => transition !== undefined && within(frame, transition))
+      ? undefined
+      : prepared.scenes.find((scene) => within(frame, scene))?.name
   // An SVG's text is set when it loads: in the default font where it asks for one there isn't.
   const drawnIn = assets.fonts.families[assets.fonts.defaultFamily]?.face.family ?? assets.fonts.defaultFamily
   const svgOf = (asset: Scene.AssetId) => {
@@ -395,12 +404,18 @@ export const check = Effect.fnUntraced(function* <E>(prepared: Composition.Prepa
       continue
     }
     // Written as for resvg, without the pictures: a node resvg couldn't reach, once for each node.
-    const unreached = yield* Svg.render({
+    // Each layer is written as a render writes it, its children on the layer's own pixels, which
+    // are left blank, and the frame shows the layer's picture in their place.
+    const write = (scene: Scene.Frame, layers: Svg.Layers) =>
+      Svg.render({ scene, fonts: assets.fonts, hrefs: placeholders(assets), layers, backend: "resvg" })
+    const unreached = yield* Svg.resolveLayers({
       scene: built.value,
       fonts: assets.fonts,
-      hrefs: placeholders(assets),
-      backend: "resvg",
+      sources: new Map([...assets.sources.keys()].map((key) => [key, idle])),
+      draw: (scene, layers) => write(scene, layers).pipe(Effect.as(new Uint8Array(scene.width * scene.height * 4))),
+      register: () => Effect.succeed(""),
     }).pipe(
+      Effect.flatMap((layers) => write(built.value, layers)),
       Effect.as(undefined),
       Effect.catchTag("OutOfReachError", Effect.succeed),
       // What else stops writing it, a name it doesn't declare, is found below.

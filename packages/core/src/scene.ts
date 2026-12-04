@@ -658,7 +658,8 @@ export type StackBox = typeof StackBox.Type
  * In a box with a size along it, `justify` can spread the children, `between` with the space left
  * between them, `around` with half as much at either end, `evenly` with as much at the ends as
  * between; a child stack with `grow` takes that share of the space its siblings leave, whatever it
- * holds, as CSS's `flex: n`; and text with a `minFontSize` in a column fits the height they leave.
+ * holds, as CSS's `flex: n`; and text with a `minFontSize` in a column fits the height they leave,
+ * each text taking what it needs at its own size and those that need more sharing what's left.
  * `align: "stretch"` sizes a child stack, rect, image or video to the box across, and text in a
  * column with a width, without a `maxWidth` of its own, wraps at it.
  *
