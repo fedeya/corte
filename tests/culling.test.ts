@@ -113,6 +113,23 @@ describe("Culling", () => {
     }).pipe(Effect.provide(BunServices.layer)),
   )
 
+  it.effect("draws text whose letter spacing runs it back to the left of where it starts", () =>
+    Effect.gen(function* () {
+      const { look } = yield* resvg()
+      // Its measured width is negative, but its first glyph starts inside the frame.
+      const back = Scene.text({ x: 2, y: 40, fontSize: 20, fill: white, letterSpacing: -50 }, "AA")
+      expect(lit((yield* look(frame(back))).pixels)).toBeGreaterThan(0)
+    }).pipe(Effect.provide(BunServices.layer)),
+  )
+
+  it.effect("draws a path of more points than a call takes arguments", () =>
+    Effect.gen(function* () {
+      const { look } = yield* resvg()
+      const long = Scene.path({ d: `M 0 0 ${"L 100 70 ".repeat(200_000)}Z`, stroke: { color: white, width: 4 } })
+      expect(lit((yield* look(frame(long))).pixels)).toBeGreaterThan(0)
+    }).pipe(Effect.provide(BunServices.layer)),
+  )
+
   it.effect("writes what's under a group scaled small, once a group inside it scales it back", () =>
     Effect.gen(function* () {
       const { look } = yield* resvg()

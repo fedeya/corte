@@ -402,9 +402,15 @@ const layoutText = (node: Scene.TextNode, fonts: Metrics.Fonts) => {
       bottom: Math.max(...extents.map(({ bottom }) => bottom)),
     }
   })
-  // A line in the middle can reach past the first and the last, by a run larger than theirs.
-  const left = Math.min(...placed.map((line) => line.left))
-  const right = Math.max(...placed.map((line) => line.left + line.width))
+  // A line in the middle can reach past the first and the last, by a run larger than theirs. A
+  // letter spacing below a glyph's advance runs a line back to the left of where it starts, but each
+  // glyph is still drawn rightward from where it's placed, up to an em of its size.
+  const left = Math.min(...placed.map((line) => Math.min(line.left, line.left + line.width)))
+  const right = Math.max(
+    ...placed.map((line) =>
+      line.width >= 0 ? line.left + line.width : line.left + Math.max(0, ...line.pieces.map(({ size }) => size)),
+    ),
+  )
   const top = Math.min(...placed.map((line) => line.top))
   const bottom = Math.max(...placed.map((line) => line.bottom))
   return {
@@ -694,14 +700,16 @@ const arcBox = (
 
 const pathBounds = (d: string): Bounds | undefined => {
   const points = pathPoints(d)
-  return points.length === 0
-    ? undefined
-    : {
-        left: Math.min(...points.map(([x]) => x)),
-        top: Math.min(...points.map(([, y]) => y)),
-        right: Math.max(...points.map(([x]) => x)),
-        bottom: Math.max(...points.map(([, y]) => y)),
-      }
+  if (points.length === 0) return undefined
+  // In a loop, not spread as arguments: a path can hold more points than a call takes arguments.
+  let [left, top, right, bottom] = [Infinity, Infinity, -Infinity, -Infinity]
+  for (const [x, y] of points) {
+    left = Math.min(left, x)
+    top = Math.min(top, y)
+    right = Math.max(right, x)
+    bottom = Math.max(bottom, y)
+  }
+  return { left, top, right, bottom }
 }
 
 // Transforms: one affine map per group, which the SVG, the bounds and the layers all agree on.
