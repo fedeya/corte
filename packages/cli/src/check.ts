@@ -74,8 +74,13 @@ const declare = {
 } as const
 
 /** Builds the Scene IR of each of a prepared composition's frames, and says what isn't declared. */
-// Every picture as an empty link: writing the SVG needs no decoded frame.
-const placeholders: Svg.Hrefs = { image: () => "", video: () => "" }
+// Every picture as an empty link: writing the SVG needs no decoded frame. SVG images are drawn, as
+// they would be.
+const placeholders = (assets: Composition.Prepared<unknown>["assets"]): Svg.Hrefs => ({
+  image: () => "",
+  video: () => "",
+  drawing: (id) => assets.images.get(id)?.drawing,
+})
 
 export const check = Effect.fnUntraced(function* <E>(prepared: Composition.Prepared<E>) {
   const { assets } = prepared
@@ -100,7 +105,7 @@ export const check = Effect.fnUntraced(function* <E>(prepared: Composition.Prepa
     const unreached = yield* Svg.render({
       scene: built.value,
       fonts: assets.fonts,
-      hrefs: placeholders,
+      hrefs: placeholders(assets),
       backend: "resvg",
     }).pipe(
       Effect.as(undefined),

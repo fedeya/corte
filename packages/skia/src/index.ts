@@ -85,7 +85,8 @@ const prepare = (binding: Binding, assets: Assets.Loaded) =>
       return yield* skiaError(new NoFallbackFontError())
     }
     const fonts = assets.files.map(({ bytes }) => bytes)
-    const images = [...assets.images.values()]
+    // An SVG image is drawn inline, from its drawing: Skia gets only the pictures it decodes.
+    const images = [...assets.images.values()].filter(({ drawing }) => drawing === undefined)
     const hrefs = images.map(({ id }) => `corte:image:${id}`)
     const renderers = new Map<
       string,
@@ -147,6 +148,7 @@ const prepare = (binding: Binding, assets: Assets.Loaded) =>
           hrefs: {
             image: (id) => (assets.images.has(id) ? `corte:image:${id}` : undefined),
             video: (id, time) => frames.get(`${id}@${time}`)?.href,
+            drawing: (id) => assets.images.get(id)?.drawing,
           },
           layers,
           backend: "skia-cpu",

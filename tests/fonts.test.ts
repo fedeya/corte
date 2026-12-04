@@ -69,6 +69,6 @@ it.effect("needs a default among several fonts and checks image ids and formats"
     expect(badId.reason).toMatchObject({ _tag: "InvalidAssetNameError", kind: "image", key: "wave art" })
     const notAnImage = yield* load({ fonts: { Inter: inter }, images: [Assets.image("wave", inter)] })
     expect(notAnImage.reason).toMatchObject({ _tag: "NotAnImageError", asset: "wave" })
-    expect(notAnImage.message).toContain("must be a PNG, JPEG, WebP or GIF")
+    expect(notAnImage.message).toContain("must be a PNG, JPEG, WebP, GIF or SVG")
   }).pipe(Effect.provide(BunServices.layer)),
 )

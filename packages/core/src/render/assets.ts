@@ -15,6 +15,7 @@ import * as ChildProcess from "effect/process/ChildProcess"
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner"
 import { imageSize } from "image-size"
 import { FfmpegUnavailableError } from "../internal/ffmpeg.ts"
+import * as Vector from "../internal/vector.ts"
 import type * as Timeline from "../internal/timeline.ts"
 import type * as Pixels from "../pixels.ts"
 import type * as Sound from "../sound.ts"
@@ -118,7 +119,7 @@ export class NotAFontError extends Schema.TaggedError<NotAFontError>("corte/Asse
 }
 
 /**
- * A declared image isn't a PNG, JPEG, WebP or GIF.
+ * A declared image isn't a PNG, JPEG, WebP, GIF or SVG.
  *
  * @category errors
  */
@@ -127,7 +128,22 @@ export class NotAnImageError extends Schema.TaggedError<NotAnImageError>("corte/
   { asset: Schema.String, path: Schema.String },
 ) {
   override get message(): string {
-    return `Image "${this.asset}" must be a PNG, JPEG, WebP or GIF: ${this.path}`
+    return `Image "${this.asset}" must be a PNG, JPEG, WebP, GIF or SVG: ${this.path}`
+  }
+}
+
+/**
+ * A declared SVG a film can't draw: `problem` says what's wrong with it and what to change, such as
+ * a link to a picture outside it, which a film doesn't fetch.
+ *
+ * @category errors
+ */
+export class UnsupportedSvgError extends Schema.TaggedError<UnsupportedSvgError>("corte/Assets/UnsupportedSvgError")(
+  "UnsupportedSvgError",
+  { asset: Schema.String, path: Schema.String, problem: Schema.String },
+) {
+  override get message(): string {
+    return `The SVG "${this.asset}" can't be drawn: ${this.problem}: ${this.path}`
   }
 }
 
@@ -263,6 +279,7 @@ export class AssetError extends Schema.TaggedError<AssetError>("corte/Assets/Ass
     AssetUnreadableError,
     NotAFontError,
     NotAnImageError,
+    UnsupportedSvgError,
     NotAFileError,
     InvalidAssetNameError,
     AssetNameTakenError,
@@ -305,7 +322,9 @@ export interface ImageFile {
 export const isImageFile = (u: unknown): u is ImageFile => Predicate.hasProperty(u, ImageFileTypeId)
 
 /**
- * An image file, a PNG, JPEG, WebP or GIF, for a composition to draw. Make it once, as a value,
+ * An image file, a PNG, JPEG, WebP, GIF or SVG, for a composition to draw. An SVG, a logo or an
+ * icon, is drawn as vectors, sharp at any size, its text with the composition's fonts; one that
+ * links to a picture outside it fails to load with `UnsupportedSvgError`. Make it once, as a value,
  * declare it in the composition's `assets.images`, and draw it, `h.image.source(Logo)`: a view names
  * it by its value, so a misspelled name doesn't compile. Its size is read when the assets load,
  * `yield* Assets.info(Logo)`. Its name is letters, digits, `_` and `-`, its binding's, as a sound's
@@ -518,7 +537,18 @@ export interface FontFile {
  *
  * @category models
  */
-export type ImageType = "image/png" | "image/jpeg" | "image/webp" | "image/gif"
+export type ImageType = "image/png" | "image/jpeg" | "image/webp" | "image/gif" | "image/svg+xml"
+
+/**
+ * An SVG image, read to draw inside a frame: its viewBox and what's inside its root, written plain,
+ * its CSS applied, its shapes and text turned to paths with the film's fonts, and its ids its own.
+ *
+ * @category models
+ */
+export interface Drawing {
+  readonly viewBox: string
+  readonly content: string
+}
 
 /**
  * A declared image, read: its id, the file it was read from, its format, its size in pixels and its
@@ -534,6 +564,8 @@ export interface Image {
   readonly width: number
   readonly height: number
   readonly bytes: Uint8Array
+  /** An SVG's drawing, which the frame's SVG draws inline, at any size, as vectors. */
+  readonly drawing?: Drawing
 }
 
 /**
@@ -1051,7 +1083,36 @@ const loadAll = Effect.fn("Assets.load")(function* <R, E>(
     const bytes = yield* fs.readFile(file).pipe(Effect.mapError(unreadable(file)))
     const type = imageType(bytes)
     const notAnImage = new AssetError({ reason: new NotAnImageError({ asset: id, path: file }) })
-    if (type === undefined) return yield* notAnImage
+    if (type === undefined) {
+      const text = Vector.svgText(bytes)
+      if (text === undefined) return yield* notAnImage
+      const { vector, embedded } = yield* Vector.read(text, `${id}-`, {
+        files: files.map(({ path }) => path),
+        family: measured.defaultFamily,
+      }).pipe(
+        Effect.mapError(
+          (problem) => new AssetError({ reason: new UnsupportedSvgError({ asset: id, path: file, problem }) }),
+        ),
+      )
+      const { width, height, viewBox, content } = vector
+      images.set(id, {
+        id,
+        from: String(handle.file),
+        type: "image/svg+xml",
+        width,
+        height,
+        bytes,
+        drawing: { viewBox, content },
+      })
+      // What it embeds, as images of their own, which every backend draws.
+      for (const picture of embedded) {
+        const key = yield* decodeAssetId(picture.key).pipe(Effect.mapError(() => notAnImage))
+        if (images.has(key)) return yield* fail(new AssetNameTakenError({ key, first: "image", second: "image" }))
+        const size = yield* Effect.try({ try: () => imageSize(picture.bytes), catch: () => notAnImage })
+        images.set(key, { id: key, type: picture.type, width: size.width, height: size.height, bytes: picture.bytes })
+      }
+      continue
+    }
     const { width, height } = yield* Effect.try({ try: () => imageSize(bytes), catch: () => notAnImage })
     images.set(id, { id, from: String(handle.file), type, width, height, bytes })
   }

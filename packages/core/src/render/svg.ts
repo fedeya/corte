@@ -1,12 +1,14 @@
 import * as Effect from "effect/Effect"
 import * as Schema from "effect/Schema"
 import * as Filters from "../internal/filters.ts"
+import * as Vector from "../internal/vector.ts"
 import { FrameIndex } from "../internal/frame.ts"
 import * as SvgPath from "../internal/path-data.ts"
 import * as Png from "../internal/png.ts"
 import type * as Pixels from "../pixels.ts"
 import * as Scene from "../scene.ts"
 import * as Metrics from "../text/metrics.ts"
+import type * as Assets from "./assets.ts"
 import type * as Rasterizer from "./rasterizer.ts"
 
 const assetKinds = { font: "Font", image: "Image", video: "Video", source: "Source of pixels" } as const
@@ -77,6 +79,8 @@ export class OutOfReachError extends Schema.TaggedError<OutOfReachError>("corte/
 export interface Hrefs {
   readonly image: (asset: Scene.AssetId) => string | undefined
   readonly video: (asset: Scene.AssetId, time: number) => string | undefined
+  /** An SVG image's drawing, `Assets.Image`'s `drawing`, drawn inline instead of as an href. */
+  readonly drawing?: (asset: Scene.AssetId) => Assets.Drawing | undefined
 }
 
 /** Per-frame `<defs>`: gradients, clips, masks and filters, each under an id unique to the frame. */
@@ -1296,6 +1300,36 @@ const drawLayer = ({ href, x, y, width, height, sampling, opacity }: Layer) =>
   `<image x="${x}" y="${y}" width="${width}" height="${height}"${aspect.fill}${sampled[sampling]}` +
   `${opacity === undefined ? "" : ` opacity="${opacity}"`} xlink:href="${href}"/>`
 
+// An SVG image, drawn inline as an `<svg>` of its own, as vectors at any size. Its viewport clips it,
+// which resvg draws on pixels of its own, as a clipped group.
+const drawDrawing = Effect.fnUntraced(function* (
+  drawing: Assets.Drawing,
+  { x, y, width, height, opacity, fit }: Scene.ImagePaint,
+  context: Context,
+) {
+  if (width === 0 || height === 0) return undefined
+  const seen = visible(context, { left: x, top: y, right: x + width, bottom: y + height }, opacity)
+  if (seen === undefined) return undefined
+  const pictures: Array<string> = []
+  for (const [, key = ""] of drawing.content.matchAll(Vector.embeddedHrefs)) {
+    const href = context.hrefs.image(Scene.AssetId.make(key))
+    if (href === undefined) return yield* new MissingAsset({ kind: "image", key })
+    pictures.push(href)
+  }
+  let next = 0
+  const content = drawing.content.replaceAll(Vector.embeddedHrefs, () => pictures[next++] ?? "")
+  const svg =
+    `<svg x="${x}" y="${y}" width="${width}" height="${height}" viewBox="${drawing.viewBox}"${aspect[fit ?? "contain"]}>` +
+    `${content}</svg>`
+  const drawn: Drawn = {
+    svg: opacity === undefined ? svg : `<g opacity="${opacity}">${svg}</g>`,
+    path: context.path,
+    box: seen,
+    pixmaps: [{ box: seen, path: context.path }],
+  }
+  return drawn
+})
+
 const draw = Effect.fnUntraced(function* (
   node: Scene.Node,
   context: Context,
@@ -1352,6 +1386,8 @@ const draw = Effect.fnUntraced(function* (
     case "image":
     case "video": {
       const { asset, x, y, width, height, opacity, fit, sampling } = node.paint
+      const drawing = node.kind === "image" ? hrefs.drawing?.(asset) : undefined
+      if (drawing !== undefined) return yield* drawDrawing(drawing, node.paint, context)
       const href = node.kind === "image" ? hrefs.image(asset) : hrefs.video(asset, node.paint.time)
       if (href === undefined) return yield* new MissingAsset({ kind: node.kind, key: asset })
       if (width === 0 || height === 0) return undefined

@@ -18,7 +18,7 @@ A frame is a tree of a few primitives. You build it with the Effect UI vocabular
 | `h.ellipse.geometry({ cx, cy, rx, ry })` | An ellipse, or a circle when the radii are equal |
 | `h.path.geometry({ d })` | A shape drawn by SVG path data |
 | `h.label.geometry({ x, y })` | Text, its children, with `h.span` for stretches in a style of their own |
-| `h.image.source(Logo).geometry(box)` | A PNG, JPEG, WebP or GIF made with `Assets.image` and declared in the composition's assets |
+| `h.image.source(Logo).geometry(box)` | A PNG, JPEG, WebP, GIF or SVG made with `Assets.image` and declared in the composition's assets |
 | `h.video.source(Clip).time(seconds).geometry(box)` | A frame of a video clip made with `Assets.video` and declared in the assets |
 
 A group sets one property per method. What draws is split as SVG splits it: its geometry says where it is and what shape it has, and its style says how it looks. `.geometry(...)` is required, and so are an image's or a clip's `.source(...)` and a clip's `.time(...)`: an element missing one isn't content yet, so a view that forgets it doesn't compile. `.style(...)` is optional. Every method returns the element, so they go in any order, `.key(...)` included, and a helper can return an element for its caller to style:
@@ -191,6 +191,8 @@ assets: {
 ```
 
 What loading read of a file, an image's size and a clip's size as it's drawn and its length, a film's timeline reads with `Assets.info`, to lay out what draws it: `const { width, height } = yield* Assets.info(Orbit)`.
+
+An SVG file, a logo, an icon or an illustration, is an image like any other, `Assets.image("Logo", new URL("./logo.svg", import.meta.url))`, and it's drawn as vectors, sharp at any size and zoom, on both backends. Its size is its root's `width` and `height`, or its `viewBox`'s. corte reads it with resvg's parser, which applies its CSS and turns its text into paths with the film's own fonts, never the machine's, and draws it static: its scripts and animations don't run. A picture it embeds as data is drawn; one it links to, which a film doesn't fetch, fails the load with `UnsupportedSvgError`, which says what to change.
 
 A video clip is drawn a frame at a time: `time` is seconds into the clip, so `frame / fps` plays it from the start, at any speed you like. Past its end, the last frame holds.
 

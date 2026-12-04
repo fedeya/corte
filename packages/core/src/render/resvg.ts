@@ -32,9 +32,12 @@ const unpremultiply = (pixels: Uint8Array): Uint8Array => {
 
 /** resvg over these assets: the SVG it draws for a frame, and that SVG rasterized. */
 const make = (assets: Loaded) => {
-  const images = new Map(
-    [...assets.images].map(([id, { type, bytes }]) => [id, `data:${type};base64,${Base64.encode(bytes)}`]),
-  )
+  // An SVG image is drawn inline, from its drawing.
+  const images = new Map<Scene.AssetId, string>()
+  for (const [id, { type, bytes, drawing }] of assets.images) {
+    if (drawing === undefined) images.set(id, `data:${type};base64,${Base64.encode(bytes)}`)
+  }
+  const drawing = (id: Scene.AssetId) => assets.images.get(id)?.drawing
   const [fallback] = assets.files
   const font = {
     fontFiles: assets.files.map(({ path }) => path),
@@ -53,7 +56,7 @@ const make = (assets: Loaded) => {
     return yield* Svg.render({
       scene,
       fonts: assets.fonts,
-      hrefs: { image: (id) => images.get(id), video: (id, time) => frames.get(`${id}@${time}`) },
+      hrefs: { image: (id) => images.get(id), video: (id, time) => frames.get(`${id}@${time}`), drawing },
       layers,
       backend: "resvg",
     })
