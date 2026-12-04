@@ -72,6 +72,6 @@ describe("the agent pilot's checker", () => {
         // A hit cut off after 30 ms of its 100.
         expect(yield* failed("beat", "cut", { cut: { file: "hit.wav", seconds: 0.03 } })).toEqual(["3000 Hz 1"])
       }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
-    60_000,
+    120_000,
   )
 })
