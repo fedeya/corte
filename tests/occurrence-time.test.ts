@@ -151,7 +151,14 @@ describe("Waiting for where a line or a sound ends", () => {
           const stopped = yield* Sound.play(swell).pipe(Effect.orDie)
           yield* Effect.forkScoped(Effect.andThen(Effect.sleep("0.25 seconds"), stopped.stop))
           const never = yield* stopped.heard("peak")
-          return { start, cutOff, startedAt, peak, peakAt, again, never, neverAt: yield* at() }
+          const neverAt = yield* at()
+          // Its peak now, 0.75 s in: its start, 1.5 s before the peak, is before the film, and isn't heard.
+          const synced = yield* Sound.play(swell, { sync: "peak" }).pipe(Effect.orDie)
+          const early = {
+            before: yield* synced.heard("start"),
+            onTime: Option.map(yield* synced.heard("peak"), seconds),
+          }
+          return { start, cutOff, startedAt, peak, peakAt, again, never, neverAt, early }
         }).pipe(Effect.scoped),
       )
       expect(seen).toEqual({
@@ -163,6 +170,7 @@ describe("Waiting for where a line or a sound ends", () => {
         again: Option.some(0.5),
         never: Option.none(),
         neverAt: 0.75,
+        early: { before: Option.none(), onTime: Option.some(0.75) },
       })
     }),
   )
