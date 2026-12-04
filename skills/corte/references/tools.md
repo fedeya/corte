@@ -234,8 +234,12 @@ rest (the music's license doesn't change).
   one WAV for each line, in order, calling the service with `HttpClient`. Their lines are still
   lines: timed, captioned, in the dialogue's mix. Their terms require saying the voice is AI and,
   for commercial use, a paid plan. Piper is local but GPL, with per-voice rights.
-- **A voice the user recorded**: convert it (`ffmpeg -i take.m4a -ar 16000 -ac 1 -c:a pcm_s16le
-  take.wav`), transcribe it with word timestamps, and turn the words the picture must hit into
+- **A voice the user recorded**: played in the film as dialogue (footage's own sound, or
+  `role: "dialogue"`), `corte listen` measures it against what plays under it and, with
+  `corte install hearing`, writes down what it hears of it, without word times. Its captions are
+  yours to write: `captions:` and `corte captions` cover lines said with `say`. For the picture to
+  hit its words, convert it (`ffmpeg -i take.m4a -ar 16000 -ac 1 -c:a pcm_s16le take.wav`),
+  transcribe it with word timestamps, and turn the words the picture must hit into
   marks: the moment it started playing plus each word's seconds,
   `Moment.add(playing.start, Duration.seconds(word.start))`:
   - `whisper-cli -m ggml-large-v3-turbo.bin -f take.wav -ml 1 -sow -oj` (whisper.cpp,

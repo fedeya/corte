@@ -26,6 +26,8 @@ export interface Vector {
   readonly content: string
   /** The pictures it embeds, by the index its placeholders name. */
   readonly pictures: ReadonlyArray<Picture>
+  /** The font families its text asks for that none of the film's fonts is: drawn in the default. */
+  readonly missingFonts: ReadonlyArray<string>
 }
 
 const placeholder = (index: number) => `corte:picture:${index}`
@@ -38,7 +40,39 @@ export const withHrefs = (content: string, href: (index: number) => string): str
 /** The fonts an SVG's text is drawn with: the film's own, never the machine's. */
 export interface Fonts {
   readonly files: ReadonlyArray<string>
+  /** The family of the default font's face, as its file names it: what any other family falls back to. */
   readonly family: string
+  /** The families of every font's face, as their files name them. */
+  readonly families: ReadonlyArray<string>
+}
+
+// Families CSS names by what they look like, which fall back to the default font as they should.
+const generic = /^(?:serif|sans-serif|monospace|cursive|fantasy|system-ui|ui-[a-z-]+|emoji|math|fangsong)$/i
+
+/**
+ * The families an SVG's text asks for, in `font-family` attributes and CSS, of which no font is
+ * one: the first named in each list that has none, generic families aside.
+ */
+const missingFamilies = (text: string, families: ReadonlyArray<string>): ReadonlyArray<string> => {
+  if (!/<text\b/.test(text)) return []
+  const known = new Set(families.map((family) => family.toLowerCase()))
+  const lists = [
+    ...text.matchAll(/font-family\s*(?:=\s*"([^"]*)"|=\s*'([^']*)'|:\s*([^;"'}]+(?:(?:"[^"]*"|'[^']*')[^;"'}]*)*))/g),
+  ]
+  const missing = lists.flatMap(([, double, single, css]) => {
+    const named = (double ?? single ?? css ?? "")
+      .split(",")
+      .map((family) =>
+        family
+          .trim()
+          .replaceAll(/^["']|["']$/g, "")
+          .replaceAll("&quot;", ""),
+      )
+      .filter((family) => family !== "" && !generic.test(family))
+    const [first] = named
+    return first === undefined || named.some((family) => known.has(family.toLowerCase())) ? [] : [first]
+  })
+  return [...new Set(missing)]
 }
 
 /** Why an SVG can't be drawn: what kind of problem, and what it is, in words that say what to change. */
@@ -69,6 +103,7 @@ const count = (text: string, pattern: RegExp) => [...text.matchAll(pattern)].len
 interface Found {
   readonly pictures: Array<Picture>
   ids: number
+  readonly missingFonts: Set<string>
 }
 
 /**
@@ -76,9 +111,9 @@ interface Found {
  * and the frame's own ids none either, so they can't meet another SVG's or the frame's.
  */
 export const read = Effect.fnUntraced(function* (text: string, name: string, fonts: Fonts) {
-  const found: Found = { pictures: [], ids: 0 }
+  const found: Found = { pictures: [], ids: 0, missingFonts: new Set() }
   const vector = yield* readAt(text, name, fonts, found, 0)
-  const read: Vector = { ...vector, pictures: found.pictures }
+  const read: Vector = { ...vector, pictures: found.pictures, missingFonts: [...found.missingFonts] }
   return read
 })
 
@@ -88,7 +123,8 @@ const readAt = Effect.fnUntraced(function* (
   fonts: Fonts,
   found: Found,
   depth: number,
-): Effect.fn.Return<Omit<Vector, "pictures">, Problem> {
+): Effect.fn.Return<Omit<Vector, "pictures" | "missingFonts">, Problem> {
+  for (const family of missingFamilies(text, fonts.families)) found.missingFonts.add(family)
   if (/<foreignObject\b/.test(text)) {
     return yield* problem(
       "unsupported",

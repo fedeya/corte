@@ -163,7 +163,9 @@ sheets cold against the checklists, writing notes before fixing anything.
   stands over what plays under it, with warnings.
 - `corte timeline Film.ts` lists every sound with the frames it plays, lines at the length they
   were said, and warnings: a voice that starts a line before its last one ends, a sound that
-  starts before the film or plays past its end.
+  starts before the film or plays past its end. Music and ambience are left out of that last one,
+  since a bed is cut by the end on purpose: a button or a sting with the `music` role that rings
+  past the end is yours to see in the list.
 - Write the mix alone and measure it: `bun soundtrack.ts out/mix.wav`, then
   `ffmpeg -hide_banner -i out/mix.wav -af ebur128=peak=true -f null - 2>&1 | tail -12` for its
   integrated loudness (LUFS) and true peak. See `sound.md` for the targets.

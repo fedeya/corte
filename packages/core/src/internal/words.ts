@@ -1,5 +1,5 @@
 // Comparing what a line says with what a model heard: both reduced to plain words, numbers
-// spelled out as English says them, then counted against each other word by word.
+// spelled out as the line's language says them, then counted against each other word by word.
 
 const ones = [
   "zero",
@@ -52,14 +52,95 @@ export const spelled = (value: number): string => {
   return groups.join(" ")
 }
 
-/** Text as plain lowercase words: accents, punctuation and "and" dropped, numbers spelled out in English. */
-export const plain = (text: string): ReadonlyArray<string> =>
+const unidades = [
+  "cero",
+  "uno",
+  "dos",
+  "tres",
+  "cuatro",
+  "cinco",
+  "seis",
+  "siete",
+  "ocho",
+  "nueve",
+  "diez",
+  "once",
+  "doce",
+  "trece",
+  "catorce",
+  "quince",
+  "dieciseis",
+  "diecisiete",
+  "dieciocho",
+  "diecinueve",
+  "veinte",
+  "veintiuno",
+  "veintidos",
+  "veintitres",
+  "veinticuatro",
+  "veinticinco",
+  "veintiseis",
+  "veintisiete",
+  "veintiocho",
+  "veintinueve",
+]
+const decenas = ["", "", "", "treinta", "cuarenta", "cincuenta", "sesenta", "setenta", "ochenta", "noventa"]
+const centenas = [
+  "",
+  "ciento",
+  "doscientos",
+  "trescientos",
+  "cuatrocientos",
+  "quinientos",
+  "seiscientos",
+  "setecientos",
+  "ochocientos",
+  "novecientos",
+]
+
+const bajoMil = (value: number): string => {
+  if (value === 100) return "cien"
+  const rest = value % 100
+  const tail =
+    rest === 0
+      ? ""
+      : rest < 30
+        ? (unidades[rest] ?? "")
+        : `${decenas[Math.floor(rest / 10)] ?? ""}${rest % 10 === 0 ? "" : ` y ${unidades[rest % 10] ?? ""}`}`
+  return [centenas[Math.floor(value / 100)] ?? "", tail].filter((part) => part !== "").join(" ")
+}
+
+/** A whole number in Spanish words, unaccented: 500000000, "quinientos millones". */
+export const deletreado = (value: number): string => {
+  if (!Number.isSafeInteger(value) || value < 0) return String(value)
+  if (value === 0) return "cero"
+  const millones = Math.floor(value / 1_000_000)
+  const miles = Math.floor(value / 1000) % 1000
+  const resto = value % 1000
+  return [
+    millones === 0 ? "" : millones === 1 ? "un millon" : `${deletreado(millones).replace(/uno$/, "un")} millones`,
+    miles === 0 ? "" : miles === 1 ? "mil" : `${bajoMil(miles).replace(/uno$/, "un")} mil`,
+    resto === 0 ? "" : bajoMil(resto),
+  ]
+    .filter((part) => part !== "")
+    .join(" ")
+}
+
+/**
+ * Text as plain lowercase words: accents, punctuation and "and" dropped, numbers spelled out in
+ * Spanish for a `language` that starts with "es", and in English otherwise.
+ */
+export const plain = (text: string, language?: string): ReadonlyArray<string> =>
   text
     .toLowerCase()
     .normalize("NFD")
     .replaceAll(/\p{M}/gu, "")
     .replaceAll(/(?<=\d)[,.](?=\d{3}\b)/g, "")
-    .replaceAll(/\d+/g, (digits) => ` ${spelled(Number(digits))} `)
+    .replaceAll(
+      /\d+/g,
+      (digits) =>
+        ` ${language?.toLowerCase().startsWith("es") === true ? deletreado(Number(digits)) : spelled(Number(digits))} `,
+    )
     .replaceAll(/[^\p{L}\p{N}'\s]+/gu, " ")
     .replaceAll("'", "")
     .split(/\s+/)
@@ -91,9 +172,9 @@ const same = (a: string, b: string) => a === b || (Math.min(a.length, b.length) 
  * How much of what was said was heard: the share of its words found, in order, in what a model
  * wrote down, which may run on into the next line or start in the one before. 1 is every word.
  */
-export const understood = (said: string, heard: string): number => {
-  const expected = plain(said)
-  const got = plain(heard)
+export const understood = (said: string, heard: string, language?: string): number => {
+  const expected = plain(said, language)
+  const got = plain(heard, language)
   if (expected.length === 0) return 1
   // Free to skip what was heard before the line starts, and after it ends.
   let previous = Array.from({ length: got.length + 1 }, () => 0)

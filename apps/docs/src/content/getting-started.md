@@ -11,11 +11,11 @@ corte turns TypeScript into video. A video is a composition: a spec (size, frame
 corte runs on Bun, which loads your compositions as TypeScript, and encodes through FFmpeg.
 
 ```sh
-bun add corte effect
+bun add corte effect @effect/platform-bun
 brew install ffmpeg   # or apt install ffmpeg: it needs libx264, and libvpx for WebM
 ```
 
-`bun add corte` brings the library, the `corte` command and the Skia backend, whose native part installs only on machines it was built for.
+`bun add corte` brings the library, the `corte` command and the Skia backend, whose native part installs only on machines it was built for. `effect` and `@effect/platform-bun` are corte's peers: your compositions import them, and corte uses the same copy.
 
 ## A first composition
 

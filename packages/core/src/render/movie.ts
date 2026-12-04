@@ -14,7 +14,7 @@ import type * as Scope from "effect/Scope"
 import * as Stream from "effect/Stream"
 import * as ChildProcess from "effect/process/ChildProcess"
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner"
-import { linesHeard, soundtrack as clipsOf } from "../internal/film-sound.ts"
+import { linesHeard, recordingsHeard, soundtrack as clipsOf } from "../internal/film-sound.ts"
 import { FfmpegUnavailableError } from "../internal/ffmpeg.ts"
 import * as Loudness from "../internal/loudness.ts"
 import { findScene } from "../internal/scenes.ts"
@@ -771,8 +771,13 @@ export interface Heard {
   readonly startFrame: number
   readonly endFrame: number
   readonly speaker?: string
-  /** What it says. */
+  /** What it says: nothing for a recording, whose words corte doesn't know. */
   readonly text: string
+  /**
+   * For a recording played as dialogue, footage's sound or a sound with the dialogue role, its
+   * name: it's measured as a line is, and what a model hears of it written down.
+   */
+  readonly recording?: string
   /** Its loudness, and that of everything under it while it speaks, in LUFS. */
   readonly voice: number
   readonly under: number
@@ -903,11 +908,22 @@ export const listen = Effect.fn("Movie.listen")(function* <E>({
   }
   const samplesPerFrame = sampleRate / fps
 
-  // Each line from the frame it's heard on, in the frames of what's listened to.
-  const spoken = linesHeard(layout, fps).map(({ line, startFrame, frames }) => {
+  // Each line, and each recording played as dialogue, from the frame it's heard on, in the frames
+  // of what's listened to.
+  const within = (startFrame: number, frames: number) => {
     const start = startFrame - offset
-    return { line, start: Math.max(0, start), end: Math.min(video.durationInFrames, start + frames) }
-  })
+    return { start: Math.max(0, start), end: Math.min(video.durationInFrames, start + frames) }
+  }
+  const spoken = [
+    ...linesHeard(layout, fps).map(({ line, startFrame, frames, cut }) => ({
+      line: { text: line.text, speaker: line.speaker, language: line.language, recording: undefined, cut },
+      ...within(startFrame, frames),
+    })),
+    ...recordingsHeard(layout, fps).map(({ name, startFrame, frames }) => ({
+      line: { text: "", speaker: undefined, language: undefined, recording: name, cut: false },
+      ...within(startFrame, frames),
+    })),
+  ].sort((a, b) => a.start - b.start)
   const placed = spoken.filter(({ start, end }) => end > start && start < video.durationInFrames)
   const measured = placed.map(({ line, start, end }) => {
     const { voice: loud, under: quiet } = Loudness.over(
@@ -948,26 +964,39 @@ export const listen = Effect.fn("Movie.listen")(function* <E>({
       endFrame: end,
       ...(line.speaker === undefined || line.speaker.length === 0 ? {} : { speaker: line.speaker }),
       text: line.text,
+      ...(line.recording === undefined ? {} : { recording: line.recording }),
       voice: loud,
       under: quiet,
       margin,
-      ...(transcript === undefined ? {} : { transcript, understood: Words.understood(line.text, transcript) }),
+      ...(transcript === undefined
+        ? {}
+        : line.recording === undefined
+          ? { transcript, understood: Words.understood(line.text, transcript, line.language) }
+          : { transcript }),
     }
   })
+  // A line stopped before its end, or said over another, is heard so on purpose: what a model
+  // writes down of it can't be held against its text.
+  const unclear = measured.map(
+    ({ line, start, end }, index) =>
+      !line.cut && !measured.some((other, at) => at !== index && other.start < end && start < other.end),
+  )
   const loudness = Loudness.integrated(weighted.mix)
   const warnings: Array<Composition.Warning> = []
   const who = (line: Heard) =>
-    `${line.speaker === undefined ? "" : `${line.speaker} `}("${line.text.split("\n")[0] ?? line.text}")`
+    line.recording === undefined
+      ? `${line.speaker === undefined ? "" : `${line.speaker} `}("${line.text.split("\n")[0] ?? line.text}")`
+      : `The recording "${line.recording}"`
   // A line already playing when what was listened to starts is warned about on its first frame.
   const onFrame = (line: Heard) => Composition.FrameIndex.make(Math.max(0, line.startFrame))
-  for (const line of lines) {
+  for (const [index, line] of lines.entries()) {
     if (line.margin < clearMargin) {
       warnings.push({
         frame: onFrame(line),
         message: `${who(line)} stands only ${line.margin.toFixed(1)} dB over what plays under it: it may be hard to make out`,
       })
     }
-    if (line.understood !== undefined && line.understood < 0.75) {
+    if (line.understood !== undefined && line.understood < 0.75 && unclear[index] === true) {
       // Over a clear mix, what's misheard is how the voice says it, not what plays under it.
       const why = line.margin >= clearMargin ? ", over a clear mix: the voice itself may say it unclearly" : ""
       warnings.push({ frame: onFrame(line), message: `${who(line)} is heard as "${line.transcript ?? ""}"${why}` })

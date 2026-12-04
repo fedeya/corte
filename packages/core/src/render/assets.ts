@@ -565,6 +565,11 @@ export type RasterType = "image/png" | "image/jpeg" | "image/webp" | "image/gif"
 export interface Drawing {
   readonly content: string
   readonly pictures: ReadonlyArray<{ readonly type: RasterType; readonly bytes: Uint8Array }>
+  /**
+   * The font families its text asks for that none of the composition's fonts is, which it draws in
+   * the default font instead: `corte check` names them.
+   */
+  readonly missingFonts: ReadonlyArray<string>
 }
 
 /**
@@ -718,11 +723,13 @@ const pathOf = (source: Source) =>
  *
  * @category loading
  */
-export const fonts = Effect.fn("Assets.fonts")(function* ({
-  fonts: declared,
-  defaultFont,
-}: Pick<Options, "fonts" | "defaultFont">) {
+export const fonts = Effect.fn("Assets.fonts")(function* (
+  options: Partial<Pick<Options, "fonts">> & Pick<Options, "defaultFont">,
+) {
   const fs = yield* FileSystem.FileSystem
+  // A composition written in JavaScript, or cast, may leave them out: as if it declared none.
+  const declared = options.fonts ?? {}
+  const { defaultFont } = options
   const keys = Object.keys(declared)
   const defaultFamily = defaultFont ?? (keys.length === 1 ? keys[0] : undefined)
   if (defaultFamily === undefined) {
@@ -1134,9 +1141,11 @@ const loadAll = Effect.fn("Assets.load")(function* <R, E>(
     if (type === undefined) {
       const text = Vector.svgText(bytes)
       if (text === undefined) return yield* notAnImage
-      const { width, height, content, pictures } = yield* Vector.read(text, id, {
+      const { width, height, content, pictures, missingFonts } = yield* Vector.read(text, id, {
         files: files.map(({ path }) => path),
-        family: measured.defaultFamily,
+        // resvg finds faces by the family their files name, not by the composition's keys.
+        family: measured.families[measured.defaultFamily]?.face.family ?? measured.defaultFamily,
+        families: Object.values(measured.families).map(({ face }) => face.family),
       }).pipe(
         Effect.mapError(
           ({ kind, detail }) =>
@@ -1150,7 +1159,7 @@ const loadAll = Effect.fn("Assets.load")(function* <R, E>(
         width,
         height,
         bytes,
-        drawing: { content, pictures },
+        drawing: { content, pictures, missingFonts },
       })
       continue
     }

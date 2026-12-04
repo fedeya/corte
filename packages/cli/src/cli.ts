@@ -819,8 +819,13 @@ const listen = Command.make(
           const margin = `${decibels(line.margin)} dB`.padStart(9)
           const mark = line.understood === undefined ? "" : line.understood >= 0.75 ? "  ✓" : "  ✗"
           const who = line.speaker === undefined ? "" : `${line.speaker}: `
-          const text = line.text.replaceAll("\n", " / ")
-          const misheard = line.understood !== undefined && line.understood < 1 ? `  → "${line.transcript ?? ""}"` : ""
+          const text =
+            line.recording === undefined ? line.text.replaceAll("\n", " / ") : `(recording ${line.recording})`
+          // A recording's words aren't known: what was heard is all there is to read.
+          const misheard =
+            line.transcript !== undefined && (line.recording !== undefined || (line.understood ?? 1) < 1)
+              ? `  → "${line.transcript}"`
+              : ""
           return `${range} ${margin}${mark}  ${who}${text}${misheard}`
         }),
         ...(heard.warnings.length > 0 ? ["\nWarnings"] : []),

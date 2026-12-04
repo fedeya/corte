@@ -105,8 +105,10 @@ first thing to read.
 | **One master for all three** | **Text and faces inside x 120 to 888, y 288 to 1248** |
 
 - Instagram's profile grid crops a Reel to its middle 3:4; keep the cover's subject there.
-- Burned-in captions in vertical video sit above the interface: `Captions.box({ bottom: 700 })`
-  at 1080×1920, since its default (72) lands under the buttons.
+- Burned-in captions in vertical video sit above the interface and clear of the buttons down the
+  right: `Captions.box({ bottom: 720, x: 500, maxWidth: 740 })` at 1080×1920 centers them in the
+  master box, since its defaults (72 from the bottom, 80 percent wide) land under the buttons. A
+  narrator needs no name before each line: `speaker: false`.
 - Check with `corte frame` and a rectangle drawn at the safe box while you build, then remove it,
   and with `corte check Film-vertical.ts --safe-area 0.15,0.18,0.35,0.11`: the master box above,
   as shares of the frame's top, right, bottom and left.

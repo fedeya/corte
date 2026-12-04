@@ -181,18 +181,53 @@ const heardOf = (
 export const linesHeard = (
   { timing, takes }: Pick<Film.Layout, "timing" | "takes">,
   fps: number,
-): ReadonlyArray<{ readonly line: Spoken; readonly startFrame: number; readonly frames: number }> => {
-  const heard: Array<{ readonly line: Spoken; readonly startFrame: number; readonly frames: number }> = []
+): ReadonlyArray<{
+  readonly line: Spoken
+  readonly startFrame: number
+  readonly frames: number
+  readonly cut: boolean
+}> => {
+  const heard: Array<{
+    readonly line: Spoken
+    readonly startFrame: number
+    readonly frames: number
+    readonly cut: boolean
+  }> = []
   for (const line of timing.lines) {
     const wav = line.gain === 0 ? undefined : takes.get(line.take)
     const take = wav === undefined ? undefined : read(wav)
     const at = take === undefined ? undefined : heardOf(line, take, timing.end, fps)
     if (at === undefined) continue
     const seconds = (at.lead + at.last - at.first) / at.rate
-    heard.push({ line, startFrame: at.startFrame, frames: Math.max(1, Math.ceil(seconds * fps)) })
+    // Stopped before its take ends, or by the film's end.
+    const cut = at.last - at.first < (take?.channels[0]?.length ?? 0) - 1
+    heard.push({ line, startFrame: at.startFrame, frames: Math.max(1, Math.ceil(seconds * fps)), cut })
   }
   return heard.sort((a, b) => a.startFrame - b.startFrame)
 }
+
+/**
+ * Each recording the mix plays as dialogue, a clip of footage or a sound with the dialogue role,
+ * where it's heard: from the frame it starts on, for the frames it plays, in the order they start.
+ */
+export const recordingsHeard = (
+  { timing, sounds }: Pick<Film.Layout, "timing" | "sounds">,
+  fps: number,
+): ReadonlyArray<{ readonly name: string; readonly startFrame: number; readonly frames: number }> =>
+  timing.sounds
+    .flatMap((placed) => {
+      const sound = sounds.get(placed.sound)
+      if (sound === undefined || placed.role !== "dialogue" || placed.gain === 0) return []
+      const own = sound.source._tag === "Samples" ? sound.source.sampleRate : Synth.sampleRate
+      const rate = placed.rate === undefined ? own : Math.max(1, Math.round(own * placed.rate))
+      const perSample = Moment.flicksPerSecond / rate
+      const first = Math.max(0, Math.ceil(placed.start.flicks / perSample))
+      const last = Math.min(Moment.toSample(timing.end, rate), Math.ceil(placed.end.flicks / perSample))
+      if (last <= first) return []
+      const { startFrame, lead } = startOf(first, rate, fps)
+      return [{ name: placed.sound, startFrame, frames: Math.max(1, Math.ceil(((lead + last - first) / rate) * fps)) }]
+    })
+    .sort((a, b) => a.startFrame - b.startFrame)
 
 /**
  * The captions of a film's lines, as `corte captions` exports them and a film burns them in: each

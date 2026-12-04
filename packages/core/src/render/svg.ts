@@ -1714,6 +1714,8 @@ export interface Laid {
     readonly missing?: ReadonlyArray<string>
   }
   readonly stack?: { readonly box: Bounds; readonly overflows: boolean }
+  /** For an image or a video, the asset it draws. */
+  readonly asset?: Scene.AssetId
   /**
    * For what a texture draws, the pixels node it's an input of, the texture's name and its size: a
    * source draws it on the frame as it likes, so its boxes are in the texture's pixels.
@@ -1775,7 +1777,12 @@ export const layout = (scene: Scene.Frame, fonts: Metrics.Fonts): ReadonlyArray<
       return
     }
     if (node.kind !== "group") {
-      add({ node: path, kind: node.kind, box })
+      add({
+        node: path,
+        kind: node.kind,
+        box,
+        ...(node.kind === "image" || node.kind === "video" ? { asset: node.paint.asset } : {}),
+      })
       // A texture draws what it holds to pixels of its own, cut at its edges.
       if (node.kind === "pixels") {
         node.inputs?.forEach(({ name, width, height, children }, input) => {

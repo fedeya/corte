@@ -4,7 +4,7 @@ What you need to write a film with corte, with the shapes that the Schemas check
 signature, read the module's types in `node_modules/corte/<Module>.d.ts`, which re-exports them
 from a chunk beside it (in the corte repository, `packages/core/src`), or let the type checker
 say: the template's `tsconfig.json` and `bunx tsc` (see the template). Import every module from `"corte"`:
-`import { Animation, Assets, Captions, Composition, Cut, Film, Mix, Moment, Movie, Pixels, Scene, Sound, Space, Speech, Tempo, Video, VideoUI } from "corte"`.
+`import { Animation, Assets, Captions, Composition, Cut, Film, Footage, Mix, Moment, Movie, Pixels, Scene, Sound, Space, Speech, Tempo, Video, VideoUI } from "corte"`.
 
 ## Contents
 
@@ -294,7 +294,7 @@ Animation.spring({ frame, fps, delay, stiffness: 170, damping: 26, mass: 1, from
 Animation.keyframesUnsafe([{ frame: 84, value: 0 }, { frame: 108, value: 1, easing: "backOut" }])(frame)
 Animation.stagger(index, each, start)                     // start frame of item `index`
 Animation.typewriter(text, frame, { start, perFrame })    // the text typed so far
-Animation.random(seed, ...keys)                           // [0, 1), same for the same keys
+Animation.random(seed, ...keys)                           // [0, 1), same for the same keys (numbers)
 Animation.noise(t, seed)                                  // smooth [-1, 1), for drift and shake
 ```
 

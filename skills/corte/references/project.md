@@ -41,7 +41,8 @@ Keep one file per concern. When a film passes about 300 lines in a file, split s
 1. Copy `templates/film/` from this skill to where the film lives: a folder of the user's
    project, or `examples/<name>/` inside the corte repository. Its shots are placeholders with a
    magenta tag that show the mechanics (marks, the beat, a callback), not a look: none of them
-   should survive into the film.
+   should survive into the film. In a project of its own, `bun add corte effect
+   @effect/platform-bun`: the template imports both, and corte uses the project's copy.
 2. Download the faces you chose into `assets/fonts/` (see `tools.md`) and point the keys in
    `Film.ts` at them. Two keys can't name the same face: corte refuses it.
 3. Run `bunx corte strip Film.ts --samples 8 --output out/first.png` and look at the sheet. The
@@ -114,6 +115,13 @@ that says its lines lasts as long as they do. Then:
    counted. When a line changes, its picture and sounds move with it.
 5. Run `timeline` again after every script change: it warns about a voice that starts a line
    before its last one ends.
+6. Score it without knowing its length: the template's `score()` is as long as a film cut on bars,
+   and this one is as long as its lines. Write a loop a bar or two long that repeats seamlessly
+   and start it in the timeline before the first shot, `yield* Sound.loop(bed, { gain })`: it
+   plays under every shot until the film ends. Give a shot its own loop by starting it in the
+   shot's program, which stops it at the cut. End on a button, a chord or a hit played in the last
+   shot, `const ring = yield* Sound.play(button)`, and hold the shot until it rings out,
+   `yield* Film.until(ring.end)`: music isn't warned about when the film's end cuts it.
 
 ## Building a long film
 

@@ -92,6 +92,9 @@ export const box =
     background = "#000000",
     opacity = 0.8,
     bottom = 72,
+    x,
+    maxWidth,
+    speaker = true,
   }: {
     readonly fontSize?: number
     readonly fill?: Scene.Fill
@@ -103,28 +106,38 @@ export const box =
     readonly opacity?: number
     /** Distance from the frame's bottom edge to the last line's baseline. */
     readonly bottom?: number
+    /**
+     * Where the caption is centered across: the frame's middle by default. In vertical video, the
+     * middle of the safe area, clear of the buttons down the right.
+     */
+    readonly x?: number | undefined
+    /** How wide its lines wrap: 80 percent of the frame by default. */
+    readonly maxWidth?: number | undefined
+    /** Whether to name the speaker before the line, when its voice names one: yes by default. */
+    readonly speaker?: boolean | undefined
   } = {}) =>
   (caption: Active, at: CaptionFrame): Effect.Effect<Scene.Frame> => {
     const { width, height } = at.video
+    const named = speaker ? caption.speaker : undefined
     const line = Scene.text(
       {
-        x: width / 2,
+        x: x ?? width / 2,
         y: height - bottom,
         fontSize,
         fill,
         anchor: "middle",
         baseline: "last",
-        maxWidth: width * 0.8,
+        maxWidth: maxWidth ?? width * 0.8,
         ...(family === undefined ? {} : { family }),
         box: { fill: background, opacity, padding: { x: fontSize * 0.5, y: fontSize * 0.3 }, radius: fontSize * 0.3 },
       },
-      caption.speaker === undefined ? caption.text : `${caption.speaker}  ${caption.text}`,
+      named === undefined ? caption.text : `${named}  ${caption.text}`,
     )
-    const named =
-      caption.speaker === undefined
+    const drawn =
+      named === undefined
         ? line
-        : { ...line, runs: [{ text: `${caption.speaker}  `, fill: speakerFill }, { text: caption.text }] as const }
-    return Effect.succeed(Scene.frame(at.video, Scene.group([named])))
+        : { ...line, runs: [{ text: `${named}  `, fill: speakerFill }, { text: caption.text }] as const }
+    return Effect.succeed(Scene.frame(at.video, Scene.group([drawn])))
   }
 
 const clock = (frame: number, fps: number, separator: "," | ".") => {

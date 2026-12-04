@@ -1,6 +1,6 @@
 import { BunServices } from "@effect/platform-bun"
 import { describe, expect, it } from "@effect/vitest"
-import { Effect, Schema } from "effect"
+import { Effect, FileSystem, Schema } from "effect"
 import { Assets, Composition, Film, Pixels, Video } from "corte"
 import { assets } from "../examples/hello-video/settings.ts"
 import * as Check from "../packages/cli/src/check.ts"
@@ -180,8 +180,8 @@ describe("corte check", () => {
             frames,
           ]),
         ).toEqual([
-          ["text_off_safe_area", "warning", "Near the edge", 1, 19, 19],
-          ["text_off_frame", "warning", "Cut off", 1, 19, 19],
+          ["text_off_safe_area", "warning", "Near the edge", 0, 19, 20],
+          ["text_off_frame", "warning", "Cut off", 0, 19, 20],
           ["stack_overflow", "error", undefined, 5, 14, 10],
           ["text_overflow", "error", "A title much too long for this box, which keeps going and going on", 5, 14, 10],
         ])
@@ -331,9 +331,9 @@ describe("corte check", () => {
           ).pipe(Effect.flatMap((prepared) => Check.check(prepared)))
         // Laid out for the 320×180 frame, it lands at (160, 162), past the 100×40 texture.
         const { picture } = yield* checked(false)
-        // From the second frame, once it's seen to hold still.
+        // From the first frame, seen to hold still at the second.
         expect(picture.map(({ code, firstFrame, frames }) => [code, firstFrame, frames])).toEqual([
-          ["text_off_texture", 1, 9],
+          ["text_off_texture", 0, 10],
         ])
         expect(picture[0]?.message).toMatch(/lies wholly outside it, so it doesn't show: .*Video\.sized/)
         expect((yield* checked(true)).picture).toEqual([])
@@ -357,6 +357,8 @@ describe("corte check", () => {
               // Two of the same text, both past the frame's right.
               h.label.geometry({ x: 300, y: 100 }).style({ fontSize: 30, fill: "#FFFFFF" }).children("GO GO"),
               h.label.geometry({ x: 300, y: 150 }).style({ fontSize: 30, fill: "#FFFFFF" }).children("GO GO"),
+              // And one past the bottom, which wrapping wouldn't bring in.
+              h.label.geometry({ x: 20, y: 190 }).style({ fontSize: 30, fill: "#FFFFFF" }).children("low"),
             ),
         })
         const { picture } = yield* Composition.prepare(
@@ -368,10 +370,76 @@ describe("corte check", () => {
         ).pipe(Effect.flatMap((prepared) => Check.check(prepared)))
         expect(picture.map(({ code, node, frames }) => [code, node, frames])).toEqual([
           ["text_missing_glyphs", "r.0", 10],
-          ["text_off_frame", "r.1", 9],
-          ["text_off_frame", "r.2", 9],
+          ["text_off_frame", "r.1", 10],
+          ["text_off_frame", "r.2", 10],
+          ["text_off_frame", "r.3", 10],
         ])
         expect(picture[0]?.missing).toEqual(["✓"])
+        expect(picture[1]?.message).toMatch(
+          /runs past the frame's right by \d+ px: move it in, or wrap it with maxWidth$/,
+        )
+        expect(picture[3]?.message).toMatch(/runs past the frame's bottom by \d+ px: move it in, or make it smaller$/)
       }).pipe(Effect.provide(BunServices.layer)),
+  )
+
+  it.effect("names an SVG whose text asks for a font the composition doesn't have", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const directory = yield* fs.makeTempDirectoryScoped()
+      const checked = Effect.fnUntraced(function* (family: string) {
+        const file = `${directory}/${family.replaceAll(/\W/g, "")}.svg`
+        yield* fs.writeFileString(
+          file,
+          `<svg xmlns="http://www.w3.org/2000/svg" width="200" height="60"><text x="10" y="40" font-family="${family}" font-size="30">onda</text></svg>`,
+        )
+        const Logo = Assets.image("Logo", file)
+        const Card = Video.view({
+          name: "Card",
+          view: (h) => h.image.source(Logo).geometry({ x: 20, y: 20, width: 200, height: 60 }),
+        })
+        // Under a key that isn't the face's own name: the SVG falls back to the face, Inter.
+        const prepared = yield* Composition.prepare(
+          Film.composition({
+            video: { width: 320, height: 180, fps: 10 },
+            assets: { fonts: { Body: assets.fonts.Inter }, images: [Logo] },
+            timeline: () => Film.shot(Card, Effect.sleep("1 second")),
+          }),
+        )
+        return (yield* Check.check(prepared)).picture
+      })
+      const picture = yield* checked("Arial, sans-serif")
+      expect(picture.map(({ code, node, frames }) => [code, node, frames])).toEqual([["svg_font_missing", "r.0", 10]])
+      expect(picture[0]?.message).toBe(
+        'Image "Logo" at r.0 sets text in "Arial", which none of assets.fonts is, so it\'s drawn in "Inter" instead: declare a font file whose face is "Arial", or export the SVG\'s text as paths',
+      )
+      // A face it has, by the name its file gives it, or only a generic family: nothing to say.
+      expect(yield* checked("Inter")).toEqual([])
+      expect(yield* checked("sans-serif")).toEqual([])
+    }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
+  )
+
+  it.effect("keeps one finding for text that holds still while a sibling moves it in the tree", () =>
+    Effect.gen(function* () {
+      const Shifted = Video.view({
+        name: "Shifted",
+        reads: { time: Video.Time },
+        view: (h) =>
+          h.group(
+            // From frame 5, something before it moves it from r.0 to r.1.
+            h.reads.time.frame >= 5 ? h.rect.geometry({ x: 0, y: 0, width: 4, height: 4 }) : null,
+            h.label.geometry({ x: 280, y: 100 }).style({ fontSize: 30, fill: "#FFFFFF" }).children("EDGE"),
+          ),
+      })
+      const { picture } = yield* Composition.prepare(
+        Film.composition({
+          video: { width: 320, height: 180, fps: 10 },
+          assets,
+          timeline: () => Film.shot(Shifted, Effect.sleep("1 second")),
+        }),
+      ).pipe(Effect.flatMap((prepared) => Check.check(prepared)))
+      expect(picture.map(({ code, node, firstFrame, frames }) => [code, node, firstFrame, frames])).toEqual([
+        ["text_off_frame", "r.0", 0, 10],
+      ])
+    }).pipe(Effect.provide(BunServices.layer)),
   )
 })

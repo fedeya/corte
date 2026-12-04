@@ -5,6 +5,7 @@ import { assets } from "../examples/hello-video/settings.ts"
 import { Composition, Film, Moment, Movie, Sound, Speech, Video } from "corte"
 import { prepare } from "corte/Composition"
 import * as Loudness from "../packages/core/src/internal/loudness.ts"
+import * as Words from "../packages/core/src/internal/words.ts"
 
 // Listening to a mix: its loudness as BS.1770 measures it, how far each voice stands over what
 // plays under it, and what a model that hears makes of the lines.
@@ -165,6 +166,61 @@ it.effect("hands each line, from the finished mix, to whatever hears, and compar
     expect(heardBy.map(({ seconds }) => Math.round(seconds * 10) / 10)).toEqual([1.4, 1.6, 1.6])
     expect(heardBy.map(({ language }) => language)).toEqual([undefined, undefined, "es"])
   }).pipe(Effect.provide([BunServices.layer, ears])),
+)
+
+it("reads numbers as the line's language says them", () => {
+  expect(
+    Words.understood("Tiene unos quinientos millones de neuronas", "Tiene unos 500 millones de neuronas", "es"),
+  ).toBe(1)
+  expect(Words.understood("Tres.", "3, 2, 1.", "es")).toBe(1)
+  expect(Words.understood("Veintiún mil cuatrocientos treinta y dos", "21.432", "es")).toBe(1)
+  expect(Words.understood("Five thousand.", "5,000.", "en")).toBe(1)
+})
+
+// A transcriber that writes down each sound as a word it wasn't told.
+const garbled = Layer.succeed(
+  Speech.Transcriber,
+  Speech.Transcriber.of({ transcribe: (sounds) => Effect.succeed(sounds.map(() => "Wow.")) }),
+)
+
+class Host extends Speech.Voice<Host>()("listen/Host") {}
+
+it.effect("measures a recording played as dialogue, and doesn't hold a stopped or overlapped line to its text", () =>
+  Effect.gen(function* () {
+    const film = movie(
+      Effect.gen(function* () {
+        yield* Sound.play(
+          Sound.fromSamples("bed", { sampleRate: 48_000, channels: [tone(220, 0.02, 4)], role: "music" }),
+        )
+        // A founder's recording, ten decibels and more over the music.
+        yield* Sound.play(
+          Sound.fromSamples("demo", { sampleRate: 48_000, channels: [tone(300, 0.3, 1)], role: "dialogue" }),
+        )
+        yield* at(1.5)
+        // Stopped half way.
+        const cut = yield* Host.say("Surprise!", { wait: false })
+        yield* at(1.8)
+        yield* cut.stop
+        // Two said over each other.
+        yield* at(2.5)
+        yield* Host.say("Whoa!", { wait: false })
+        yield* at(2.7)
+        yield* English.say("Wow, okay.")
+      }),
+    ).pipe(Composition.provide([Host.toLayer(saying(tone(300, 0.3, 1))), English.toLayer(saying(tone(300, 0.3, 1)))]))
+    const prepared = yield* prepare(film, undefined)
+    const transcriber = yield* Speech.Transcriber
+    const heard = yield* Movie.listen({ prepared, transcribe: transcriber.transcribe })
+    const recording = heard.lines.find((line) => line.recording === "demo")
+    expect(recording).toMatchObject({ startFrame: 0, endFrame: 10, text: "", transcript: "Wow." })
+    expect(recording?.margin).toBeGreaterThan(10)
+    expect(recording?.understood).toBeUndefined()
+    // Each line heard wrong, none warned about.
+    expect(heard.lines.filter((line) => line.recording === undefined).map(({ understood }) => understood)).toEqual([
+      0, 0, 0.5,
+    ])
+    expect(heard.warnings.filter(({ message }) => message.includes("is heard as"))).toEqual([])
+  }).pipe(Effect.provide([BunServices.layer, garbled])),
 )
 
 // Whisper is 250 MB: this runs where `corte install hearing` put it, with Kokoro to say a line. corte
