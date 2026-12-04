@@ -14,6 +14,7 @@ import { type Composition, type FrameIndex, make as makeComposition, type NoProp
 import * as Cut from "../cut.ts"
 import type { View } from "../film.ts"
 import { CutProvider } from "../internal/cut-provider.ts"
+import type { ReadsOnly } from "../internal/reads.ts"
 import * as Assets from "../render/assets.ts"
 import * as Scene from "../scene.ts"
 import * as Moment from "../moment.ts"
@@ -331,22 +332,18 @@ const render = Effect.fnUntraced(function* <Name extends string, Props, Model, M
   return { scene, model: result.model }
 })
 
-/**
- * A component `VideoUI.composition` and `VideoUI.frames` draw: one that reads the moment and the
- * fonts, one of them, or neither. A caption `VideoUI.overlay` draws, and a shot's view, can read the
- * film's cut too: `Film.View`.
- *
- * @category rendering
- */
-export type Drawable<Name extends string, Props, Model, Msg, Events> = Component.Component<
+// A component `VideoUI.composition` and `VideoUI.frames` draw, which reads the moment, the fonts, one
+// of them, or neither: what it reads is `Reads`, and it reads nothing else.
+type Framed<Name extends string, Props, Model, Msg, Events, Reads> = Component.Component<
   Name,
   Props,
   Model,
   Msg,
   Events,
-  Provided,
+  Reads,
   Elements
->
+> &
+  ReadsOnly<Exclude<Reads, Provided>, "a composition's component reads only Video.Time and Video.Fonts">
 
 type Rooted<Name extends string, Props, Model, Msg, Events, R> = Component.Component<
   Name,
@@ -442,8 +439,22 @@ const noProps = <Props>(component: { readonly props: Schema.Codec<Props, unknown
  *
  * @category rendering
  */
-export const frames = Effect.fnUntraced(function* <Name extends string, Props, Model, Msg, Events>(
-  component: Drawable<Name, Props, Model, Msg, Events>,
+export function frames<Name extends string, Props, Model, Msg, Events, Reads>(
+  component: Framed<Name, Props, Model, Msg, Events, Reads>,
+  propsAt: (frame: FrameIndex) => Props,
+  video: Spec,
+): Effect.Effect<(frame: FrameIndex) => Effect.Effect<Scene.Frame, SceneTreeError>, never, Assets.Assets>
+// The overload checks what the component reads; past it, it reads the moment and the fonts.
+export function frames<Props>(
+  component: Rooted<string, Props, unknown, unknown, unknown, Provided>,
+  propsAt: (frame: FrameIndex) => Props,
+  video: Spec,
+): Effect.Effect<(frame: FrameIndex) => Effect.Effect<Scene.Frame, SceneTreeError>, never, Assets.Assets> {
+  return framesOf(component, propsAt, video)
+}
+
+const framesOf = Effect.fnUntraced(function* <Props>(
+  component: Rooted<string, Props, unknown, unknown, unknown, Provided>,
   propsAt: (frame: FrameIndex) => Props,
   video: Spec,
 ) {
@@ -505,36 +516,36 @@ type CompositionOptions<R, S> = {
  *
  * @category rendering
  */
-export function composition<const Name extends string, Model, Msg, Events, R = never, S = never>(
-  options: CompositionOptions<R, S> & { readonly component: Drawable<Name, Record<never, never>, Model, Msg, Events> },
-): Composition<SceneTreeError | S, R, NoProps>
-export function composition<const Name extends string, Props, Model, Msg, Events, R = never, S = never>(
+export function composition<const Name extends string, Model, Msg, Events, Reads, R = never, S = never>(
   options: CompositionOptions<R, S> & {
-    readonly component: Drawable<Name, Props, Model, Msg, Events>
+    readonly component: Framed<Name, Record<never, never>, Model, Msg, Events, Reads>
+  },
+): Composition<SceneTreeError | S, R, NoProps>
+export function composition<const Name extends string, Props, Model, Msg, Events, Reads, R = never, S = never>(
+  options: CompositionOptions<R, S> & {
+    readonly component: Framed<Name, Props, Model, Msg, Events, Reads>
     readonly props: (frame: FrameIndex) => Props
   },
 ): Composition<SceneTreeError | S, R, NoProps>
-export function composition<const Name extends string, Props, Model, Msg, Events, R = never, S = never>({
+// The overloads check what the component reads; past them, it reads the moment and the fonts.
+export function composition<Props, R = never, S = never>({
   video,
   assets,
   component,
   props,
 }: CompositionOptions<R, S> & {
-  readonly component: Drawable<Name, Props, Model, Msg, Events>
+  readonly component: Rooted<string, Props, unknown, unknown, unknown, Provided>
   readonly props?: (frame: FrameIndex) => Props
 }): Composition<SceneTreeError | S, R, NoProps> {
-  return makeComposition({ video, assets, prepare: () => frames(component, props ?? noProps(component), video) })
+  return makeComposition({ video, assets, prepare: () => framesOf(component, props ?? noProps(component), video) })
 }
 
-/**
- * A caption that reads no key of its own: a caption is drawn under the film's moment, its fonts and
- * its cut, and nothing else.
- *
- * @category type-level
- */
-export type CaptionReadsNoKey<S> = [Exclude<S, Provided | Component.Shared<"CutProvider">>] extends [never]
-  ? unknown
-  : { readonly "a caption reads only Video.Time, Video.Fonts and Cut.Cut": S }
+// What a caption reads: what a shot's view does, the film's moment, its fonts and its cut, and no key
+// of its own.
+type CaptionReads<S> = ReadsOnly<
+  Exclude<S, Provided | Component.Shared<"CutProvider">>,
+  "a caption reads only Video.Time, Video.Fonts and Cut.Cut"
+>
 
 /**
  * Burned-in captions drawn by a component, for `Film.composition`'s
@@ -575,10 +586,10 @@ export type CaptionReadsNoKey<S> = [Exclude<S, Provided | Component.Shared<"CutP
  * @category rendering
  */
 export function overlay<const Name extends string, Model, Msg, Events, S = never>(
-  component: View<Name, { readonly caption: Captions.Active }, Model, Msg, Events, S> & CaptionReadsNoKey<S>,
+  component: View<Name, { readonly caption: Captions.Active }, Model, Msg, Events, S> & CaptionReads<S>,
 ): (caption: Captions.Active, at: Captions.CaptionFrame) => Effect.Effect<Scene.Frame, SceneTreeError>
 export function overlay<const Name extends string, Props, Model, Msg, Events, S = never>(
-  component: View<Name, Props, Model, Msg, Events, S> & CaptionReadsNoKey<S>,
+  component: View<Name, Props, Model, Msg, Events, S> & CaptionReads<S>,
   props: (caption: Captions.Active) => Props,
 ): (caption: Captions.Active, at: Captions.CaptionFrame) => Effect.Effect<Scene.Frame, SceneTreeError>
 // The overloads check what a caption reads; past them, it reads what a shot's view does, and a

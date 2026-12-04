@@ -368,13 +368,17 @@ it.effect("hands burned-in captions the film's cut, to style one by the shot it'
       props: Schema.Struct({ caption: Captions.Active, size: Schema.Finite }),
       view: (h, { caption, size }) => Line(h, `${caption.text} ${size}`),
     })
+    // A composition's component is drawn with no film, so with no cut.
+    const OnCut = Video.view({ name: "OnCut", reads: { cut: Cut.Cut }, view: (h) => Line(h, String(h.reads.cut.fps)) })
     const misuses = [
       // @ts-expect-error A caption reads only Video.Time, Video.Fonts and Cut.Cut.
       VideoUI.overlay(Moody),
       // @ts-expect-error A caption with props of its own needs them mapped from the caption.
       VideoUI.overlay(Sized),
+      // @ts-expect-error A composition's component reads only Video.Time and Video.Fonts.
+      VideoUI.composition({ video: { ...format, durationInFrames: 6 }, assets, component: OnCut }),
     ]
-    expect(misuses).toHaveLength(2)
+    expect(misuses).toHaveLength(3)
     const sized = yield* VideoUI.overlay(Sized, (caption) => ({ caption, size: 44 }))(
       { text: "hi", age: 0, remaining: 3 },
       frame,
