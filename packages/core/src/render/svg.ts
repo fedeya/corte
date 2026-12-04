@@ -2259,6 +2259,41 @@ export interface Laid {
 }
 
 /**
+ * What a group lets show, given where it is (`inside`, from its own coordinates to the frame's
+ * pixels) and what the groups above let show (`seen`, in the frame's pixels): what it holds, cut by
+ * its clip and its mask, and its mask, cut by its clip. Nothing when it shows nothing: scaled to
+ * nothing, clipped away whole, or under a mask that paints nothing there. `layout` and `layersIn`
+ * both pass by what this says shows nothing, so a frame draws what `corte check` read of it.
+ */
+const sightOf = (node: Scene.GroupNode, inside: Affine, seen: Bounds | undefined, fonts: Metrics.Fonts) => {
+  // Scaled to nothing, as a render leaves it out, it shows nothing, nor does anything it holds.
+  const back = invert(inside)
+  if (back === undefined) return undefined
+  const { clip } = node
+  const clipped =
+    clip === undefined
+      ? undefined
+      : "d" in clip
+        ? pathBounds(clip.d)
+        : { left: clip.x, top: clip.y, right: clip.x + clip.width, bottom: clip.y + clip.height }
+  const within = (region: Bounds | undefined) =>
+    region === undefined ? seen : seen === undefined ? through(region, inside) : meet(through(region, inside), seen)
+  // Clipped away whole, it shows nothing.
+  if (clipped !== undefined && within(clipped) === undefined) return undefined
+  // What it shows, in its own coordinates: what its clip and its mask both let through, as a render
+  // draws it. A mask that paints nothing there, empty or faded out, lets nothing through; its
+  // strokes paint too, past its shapes.
+  const painted = node.mask === undefined ? undefined : union(node.mask.map((child) => paintedOf(child, fonts)))
+  if (node.mask !== undefined && painted === undefined) return undefined
+  const region = clipped === undefined ? painted : painted === undefined ? clipped : meet(clipped, painted)
+  if ((clipped !== undefined || painted !== undefined) && region === undefined) return undefined
+  const children = within(region)
+  if (region !== undefined && children === undefined) return undefined
+  // A mask is drawn in the group's coordinates, stack or not, cut by the clip, not by itself.
+  return { back, region, children, mask: within(clipped) }
+}
+
+/**
  * Where each node of a frame lands once its stacks are laid out and its text is fitted, in the
  * frame's pixels, root first and a group's mask after what it holds, cut by the clips around it:
  * what `corte inspect --json` prints as `layout`. What a fade or a clip hides whole is left out.
@@ -2352,32 +2387,12 @@ export const layout = (scene: Scene.Frame, fonts: Metrics.Fonts): ReadonlyArray<
       return
     }
     const inside = compose(outside, affineOf(node))
-    // Scaled to nothing, as a render leaves it out, it shows nothing, nor does anything it holds.
-    const back = invert(inside)
-    if (back === undefined) return
-    const { clip } = node
-    const clipped =
-      clip === undefined
-        ? undefined
-        : "d" in clip
-          ? pathBounds(clip.d)
-          : { left: clip.x, top: clip.y, right: clip.x + clip.width, bottom: clip.y + clip.height }
-    const within = (region: Bounds | undefined) =>
-      region === undefined ? seen : seen === undefined ? through(region, inside) : meet(through(region, inside), seen)
-    // Clipped away whole, it shows nothing.
-    if (clipped !== undefined && within(clipped) === undefined) return
-    // What it shows, in its own coordinates: what its clip and its mask both let through, as a render
-    // draws it. A mask that paints nothing there, empty or faded out, lets nothing through; its
-    // strokes paint too, past its shapes.
-    const painted = node.mask === undefined ? undefined : union(node.mask.map((child) => paintedOf(child, fonts)))
-    if (node.mask !== undefined && painted === undefined) return
-    const region = clipped === undefined ? painted : painted === undefined ? clipped : meet(clipped, painted)
-    if ((clipped !== undefined || painted !== undefined) && region === undefined) return
-    const shownWithin = within(region)
-    if (region !== undefined && shownWithin === undefined) return
+    const sight = sightOf(node, inside, seen, fonts)
+    if (sight === undefined) return
+    const { back, region, children: shownWithin } = sight
     // A mask is drawn in the group's coordinates, stack or not, cut by the clip, not by itself.
     const visitMask = () =>
-      node.mask?.forEach((child, index) => visit(child, maskPath(path, index), inside, within(clipped), texture))
+      node.mask?.forEach((child, index) => visit(child, maskPath(path, index), inside, sight.mask, texture))
     if (node.stack === undefined) {
       add({ node: path, kind: node.kind, box })
       node.children.forEach((child, index) => visit(child, childPath(path, index), inside, shownWithin, texture))
@@ -2496,16 +2511,18 @@ type Placement =
 /** The layers and pixels a frame draws itself. The ones inside its layers are theirs to draw. */
 const layersIn = (root: Scene.GroupNode, fonts: Metrics.Fonts): ReadonlyArray<Placement> => {
   const found: Array<Placement> = []
-  const visit = (node: Scene.Node, path: string, outside: Affine): void => {
-    // What shows nothing isn't drawn, nor what it holds, as `layout` passes it by: faded out, or
-    // under a mask that paints nothing.
+  // `seen`: what the groups above let show, in the frame's pixels. What shows nothing isn't drawn,
+  // nor what it holds, as `layout` passes it by: faded out, clipped away, or under a mask that paints
+  // nothing.
+  const visit = (node: Scene.Node, path: string, outside: Affine, seen: Bounds | undefined): void => {
     if (fadedOut(node)) return
     if (node.kind === "pixels") found.push({ kind: "pixels", node, path, toFrame: outside })
     if (node.kind !== "group") return
-    if (node.mask !== undefined && union(node.mask.map((child) => paintedOf(child, fonts))) === undefined) return
     const inside = compose(outside, affineOf(node))
+    const sight = sightOf(node, inside, seen, fonts)
+    if (sight === undefined) return
     // A layer's mask is drawn in the frame, over its pixels.
-    node.mask?.forEach((child, index) => visit(child, maskPath(path, index), inside))
+    node.mask?.forEach((child, index) => visit(child, maskPath(path, index), inside, sight.mask))
     if (node.layer !== undefined) {
       found.push({ kind: "layer", node, layer: node.layer, path, toFrame: inside })
       return
@@ -2515,10 +2532,10 @@ const layersIn = (root: Scene.GroupNode, fonts: Metrics.Fonts): ReadonlyArray<Pl
         ? node.children.map((child) => ({ child, offset: { x: 0, y: 0 } }))
         : stackPlacement(node, fonts).placed
     placed.forEach(({ child, offset }, index) =>
-      visit(child, childPath(path, index), compose(inside, moved(offset.x, offset.y))),
+      visit(child, childPath(path, index), compose(inside, moved(offset.x, offset.y)), sight.children),
     )
   }
-  if (hasBitmaps(root)) visit(root, rootPath, identity)
+  if (hasBitmaps(root)) visit(root, rootPath, identity, undefined)
   return found
 }
 
