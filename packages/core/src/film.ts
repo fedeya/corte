@@ -1101,9 +1101,9 @@ const overrunOf = (recorder: Recorder, shot: OpenShot) => {
 }
 
 // A shot of an exact length still running past it when the timeline stopped, never ending: the
-// innermost.
+// latest started of those running then.
 const neverEnds = (recorder: Recorder, at: Moment.Moment) => {
-  const shot = recorder.shots.filter(({ outcome }) => outcome !== "returned" && outcome !== "failed").at(-1)
+  const shot = recorder.runningAtStop.at(-1)
   if (shot?.length?._tag !== "Exactly" || !pastBy(at, Moment.add(shot.start, shot.length.duration))) return undefined
   return new ShotOverrunError({
     key: shot.key,
