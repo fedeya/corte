@@ -4,6 +4,7 @@ import { Effect, Schema } from "effect"
 import { Assets, Composition, Film, Pixels, Video } from "corte"
 import { assets } from "../examples/hello-video/settings.ts"
 import * as Check from "../packages/cli/src/check.ts"
+import { resvgOver } from "./support.ts"
 
 // `corte check` builds every frame's Scene IR, draws nothing, and names everything a render would
 // stop at: what a frame draws that the composition doesn't declare, and the frames that don't build.
@@ -87,6 +88,37 @@ describe("corte check", () => {
         ["out_of_reach_error", 3, 7],
       ])
       expect(broken[0]?.message).toContain("Frame 3 can't be drawn with resvg: the ellipse at r.")
+    }).pipe(Effect.provide(BunServices.layer)),
+  )
+
+  it.effect("checks a layer's children on the layer's own pixels, as a render draws them", () =>
+    Effect.gen(function* () {
+      // The disc lies beside the layer's pixels, so the layer leaves it out, and the shadow casts
+      // only the layer's picture: resvg draws the frame.
+      const Layered = Video.view({
+        name: "Layered",
+        view: (h) =>
+          h.group
+            .shadow({ x: -228, y: 0, blur: 0, color: "#FFFFFF" })
+            .children(
+              h.layer(
+                h.rect.geometry({ x: 0, y: 30, width: 80, height: 10 }).style({ fill: "#224466" }),
+                h.ellipse.geometry({ cx: 305, cy: 20, rx: 4, ry: 4 }).style({ fill: "#FFFFFF", opacity: 0.5 }),
+              ),
+            ),
+      })
+      const prepared = yield* Composition.prepare(
+        Film.composition({
+          video: { width: 120, height: 80, fps: 10 },
+          assets,
+          timeline: () => Film.shot(Layered, Effect.sleep("100 millis")),
+        }),
+      )
+      const { broken } = yield* Check.check(prepared)
+      expect(broken).toEqual([])
+      const scene = yield* prepared.sceneAt(Composition.FrameIndex.make(0))
+      const { canvas } = resvgOver(prepared.assets)
+      expect((yield* canvas.rgba(scene)).length).toBe(120 * 80 * 4)
     }).pipe(Effect.provide(BunServices.layer)),
   )
 

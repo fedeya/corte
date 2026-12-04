@@ -411,14 +411,18 @@ const drawText = Effect.fnUntraced(function* (node: Scene.TextNode, context: Con
     discard: true,
   })
   const layout = layoutText(node, fonts)
-  // Glyphs can reach past the metrics a line is measured with, and badges past the line.
+  // Glyphs can reach past the metrics a line is measured with, badges past the line, and the
+  // strokes of the text's box and its badges past the boxes.
   const runs = node.runs ?? []
   const largest = Math.max(fontSize, ...runs.map((run) => run.fontSize ?? 0))
-  const badgePad = Math.max(
+  const badgeReach = Math.max(
     0,
-    ...runs.map(({ box }) => (box === undefined ? 0 : Math.max(paddingOf(box).x, paddingOf(box).y))),
+    ...runs.map(({ box }) =>
+      box === undefined ? 0 : Math.max(paddingOf(box).x, paddingOf(box).y) + strokeReach(box.stroke),
+    ),
   )
-  const seen = visible(context, grow(textBounds(node, layout), largest / 2 + badgePad + strokeReach(stroke)), opacity)
+  const ink = largest / 2 + badgeReach + Math.max(strokeReach(stroke), strokeReach(box?.stroke))
+  const seen = visible(context, grow(textBounds(node, layout), ink), opacity)
   if (seen === undefined) return undefined
   const styled = node.runs !== undefined
   const span = Effect.fnUntraced(function* (piece: Placed, position: string) {
@@ -758,11 +762,13 @@ const stretchOf = ({ a, b, c, d }: Affine) => {
   return Math.sqrt((sum + Math.sqrt(Math.max(0, sum * sum - 4 * determinant * determinant))) / 2)
 }
 
-/** The map that undoes this one, or nothing for one that flattens the plane to a line or a point. */
+/**
+ * The map that undoes this one, or nothing for one that flattens the plane to a line or a point. A
+ * map that only shrinks the plane a great deal still has one: a group inside can scale it back up.
+ */
 const invert = ({ a, b, c, d, e, f }: Affine): Affine | undefined => {
   const determinant = a * d - b * c
-  if (!(Math.abs(determinant) > 1e-12)) return undefined
-  return {
+  const back = {
     a: d / determinant,
     b: -b / determinant,
     c: -c / determinant,
@@ -770,6 +776,7 @@ const invert = ({ a, b, c, d, e, f }: Affine): Affine | undefined => {
     e: (c * f - d * e) / determinant,
     f: (b * e - a * f) / determinant,
   }
+  return Object.values(back).every(Number.isFinite) ? back : undefined
 }
 
 const isIdentity = ({ a, b, c, d, e, f }: Affine) => a === 1 && b === 0 && c === 0 && d === 1 && e === 0 && f === 0
