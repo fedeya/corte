@@ -249,9 +249,11 @@ it.effect("draws at a moment of its own, whatever the moment around it", () =>
     })
     expect(texts((yield* VideoUI.prerender(Root, {}, viewport)).scene.root)).toEqual(["reel 0/30"])
     // A moment that can't be is refused when it's drawn.
+    // @ts-expect-error A rate of 0 isn't a frame rate: it doesn't compile, and it's refused when drawn.
+    const stopped: Video.Now = { ...now, fps: 0 }
     const Broken = Video.view({
       name: "Broken",
-      view: (h) => Video.at(h, { now: { ...now, fps: 0 } }, () => Clock(h, { props: { label: "never" } })),
+      view: (h) => Video.at(h, { now: stopped }, () => Clock(h, { props: { label: "never" } })),
     })
     expect((yield* Effect.flip(VideoUI.prerender(Broken, {}, viewport))).message).toContain("fps")
   }).pipe(Effect.provide(services)),
@@ -305,6 +307,7 @@ it.effect("draws a component under the shared values it's given, by key", () =>
 
     // Each value is decoded with its key's Schema before anything is drawn.
     const refused = yield* Effect.flip(
+      // @ts-expect-error A rate of 0 isn't a frame rate: it doesn't compile, and it's refused when decoded.
       VideoUI.prerender(Clock, { label: "never" }, viewport, { shared: [[Video.Time, { ...moment(0), fps: 0 }]] }),
     )
     expect(refused.reason).toMatchObject({ _tag: "InvalidSharedValueError", key: "Video.Time" })
@@ -354,7 +357,7 @@ it.effect("gives the moment a film gives a view, the film's or a shot's", () =>
         yield* Film.shot(Night, Effect.sleep("0.5 seconds"))
       }),
     )
-    const cut = Cut.fromTiming(layout.timing, 10)
+    const cut = Cut.fromTiming(layout.timing, Moment.FrameRate.make(10))
     const seconds = (value: number) => Moment.makeUnsafe(`${value} seconds`)
 
     // The film's moment, as a caption has it.
@@ -395,6 +398,7 @@ it.effect("gives the moment a film gives a view, the film's or a shot's", () =>
       VideoUI.prerender(Which, {}, viewport, {
         shared: [
           [Video.Time, shot],
+          // @ts-expect-error 29.97 isn't a frame rate: it doesn't compile, and it's refused when decoded.
           [Cut.Cut, Cut.fromTiming(layout.timing, 29.97)],
         ],
       }),
@@ -529,7 +533,7 @@ it.effect("finds a view's shot as corte frame --scene does: keyed by its name, e
     expect(JSON.stringify(first.root)).toBe(JSON.stringify(film.root))
 
     // `Cut.find` picks the same shots.
-    const cut = Cut.fromTiming((yield* Film.layout(timeline())).timing, 10)
+    const cut = Cut.fromTiming((yield* Film.layout(timeline())).timing, Moment.FrameRate.make(10))
     const found = Cut.find(cut, Title)
     expect(Option.map(found, ({ key, props }) => [key, props])).toEqual(Option.some(["Title", { text: "Day" }]))
     expect(Option.map(Cut.find(cut, Title, { key: "night" }), ({ key }) => key)).toEqual(Option.some("night"))

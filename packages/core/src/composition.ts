@@ -18,6 +18,7 @@ import * as Internal from "./internal/composition.ts"
 import * as Decoded from "./internal/decoded.ts"
 import type { Gpu } from "./internal/gpu.ts"
 import type * as Pixels from "./pixels.ts"
+import { FrameRate } from "./internal/rate.ts"
 import * as Assets from "./render/assets.ts"
 import * as Scene from "./scene.ts"
 import type * as Speech from "./speech/speech.ts"
@@ -26,16 +27,18 @@ const PositiveInt = Schema.Int.check(Schema.isGreaterThan(0))
 
 /**
  * A film's size in pixels and its frame rate: what a film whose length comes from its timeline,
- * `Film.composition`, is given.
+ * `Film.composition`, is given. A film writes it as plain numbers, its encoded form,
+ * `{ width: 1920, height: 1080, fps: 30 }` or `fps: 30000 / 1001`, and it's decoded when the film is
+ * prepared: what corte hands back has its `fps` a `Moment.FrameRate`.
  *
  * @category models
  */
-export const Format = Schema.Struct({ ...Scene.Viewport.fields, fps: PositiveInt })
+export const Format = Schema.Struct({ ...Scene.Viewport.fields, fps: FrameRate })
 export type Format = typeof Format.Type
 
 /**
- * A composition's format and how many frames it lasts: what `Composition.make` is given, and what
- * every prepared composition has.
+ * A composition's format and how many frames it lasts: what `Composition.make` is given, as plain
+ * numbers, its encoded form, and what every prepared composition has, decoded.
  *
  * @category models
  */
@@ -93,7 +96,8 @@ export type SceneAt<E> = (frame: FrameIndex) => Effect.Effect<Scene.Frame, E>
  * @category models
  */
 export interface Definition<Props, E, P, R, Sources extends Pixels.Any> {
-  readonly video: Spec
+  /** Its format and length, as numbers: `{ width: 1920, height: 1080, fps: 30, durationInFrames: 90 }`. */
+  readonly video: typeof Spec.Encoded
   /**
    * The props `prepare` gets. `--input` holds them as JSON, decoded with this Schema's JSON form,
    * so a `Schema.Date` takes an ISO string. No input decodes `{}`: give a prop a default with
@@ -136,8 +140,11 @@ export interface Composition<out E = unknown, out R = never, out Props = unknown
     readonly _R: Types.Covariant<R>
     readonly _Props: Types.Covariant<Props>
   }
-  /** Its size and frame rate. How long it lasts is known once it's prepared: `Prepared.video`. */
-  readonly video: Format
+  /**
+   * Its size and frame rate, as it was written. How long it lasts is known once it's prepared, and
+   * its rate decoded: `Prepared.video`.
+   */
+  readonly video: typeof Format.Encoded
   /** The Schema of its props, which `Composition.decodeInput` decodes `--input` with. */
   readonly props: Schema.Codec<Props, unknown>
   /** corte's own: what `Composition.prepare` runs, with the props decoded. */

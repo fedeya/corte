@@ -5,10 +5,12 @@ import * as Schema from "effect/Schema"
 import * as SchemaTransformation from "effect/SchemaTransformation"
 import * as Composition from "@corte/core/Composition"
 import * as Moment from "@corte/core/Moment"
+import * as Rate from "@corte/core/internal/rate"
 
 // A position in a film as the command takes it: a frame, as before, or a moment, in seconds or as a
 // timecode, which becomes a frame at the film's own rate once it has loaded. `--at 48`, `--at 1.6s`
-// and `--at 00:00:01:18` are the same frame at 30 fps.
+// and `--at 00:00:01:18` are the same frame at 30 fps. A timecode is read as `Moment.formatTimecode`
+// prints it, non-drop-frame: a timecode second counts the rate's nominal frames, 30 at 30000/1001.
 
 const NonNegativeInt = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
 const Sixty = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 59 }))
@@ -121,19 +123,22 @@ export class TooFarError extends Schema.TaggedError<TooFarError>("corte/cli/TooF
 
 export class FrameOutOfSecondError extends Schema.TaggedError<FrameOutOfSecondError>("corte/cli/FrameOutOfSecondError")(
   "FrameOutOfSecondError",
-  { position: Schema.String, fps: Schema.Int },
+  { position: Schema.String, fps: Moment.FrameRate },
 ) {
   override get message(): string {
-    return `${this.position} names a frame past the ${this.fps} a second this film has`
+    const nominal = Rate.nominal(this.fps)
+    return nominal === this.fps
+      ? `${this.position} names a frame past the ${nominal} a second this film has`
+      : `${this.position} names a frame past the ${nominal} a timecode second counts at ${Rate.format(this.fps)}`
   }
 }
 
 export class ReversedRangeError extends Schema.TaggedError<ReversedRangeError>("corte/cli/ReversedRangeError")(
   "ReversedRangeError",
-  { range: Schema.String, fps: Schema.Int },
+  { range: Schema.String, fps: Moment.FrameRate },
 ) {
   override get message(): string {
-    return `The range ${this.range} ends before it starts, at ${this.fps} fps`
+    return `The range ${this.range} ends before it starts, at ${Rate.format(this.fps)}`
   }
 }
 
@@ -150,8 +155,14 @@ export class PositionError extends Schema.TaggedError<PositionError>("corte/cli/
 
 const fail = (reason: PositionError["reason"]) => Effect.fail(new PositionError({ reason }))
 
-/** The frame a position is at `fps`: a moment falls in the frame it's in. */
-export const toFrame = (position: Position, fps: number): Effect.Effect<Composition.FrameIndex, PositionError> => {
+/**
+ * The frame a position is at `fps`: a moment falls in the frame it's in, and a timecode counts the
+ * rate's nominal frames a second, as `Moment.formatTimecode` prints it.
+ */
+export const toFrame = (
+  position: Position,
+  fps: Moment.FrameRate,
+): Effect.Effect<Composition.FrameIndex, PositionError> => {
   switch (position._tag) {
     case "Frame":
       return Effect.succeed(Composition.FrameIndex.make(position.index))
@@ -160,21 +171,23 @@ export const toFrame = (position: Position, fps: number): Effect.Effect<Composit
         onNone: () => fail(new TooFarError({ position: print(position) })),
         onSome: (moment) => Effect.succeed(Composition.FrameIndex.make(Moment.toFrame(moment, fps))),
       })
-    case "Timecode":
-      return position.frames >= fps
+    case "Timecode": {
+      const nominal = Rate.nominal(fps)
+      return position.frames >= nominal
         ? fail(new FrameOutOfSecondError({ position: print(position), fps }))
         : Effect.succeed(
             Composition.FrameIndex.make(
-              (position.hours * 3600 + position.minutes * 60 + position.seconds) * fps + position.frames,
+              (position.hours * 3600 + position.minutes * 60 + position.seconds) * nominal + position.frames,
             ),
           )
+    }
   }
 }
 
 /** A range as frames at `fps`: where it starts and how many frames it lasts. */
 export const toSpan = Effect.fnUntraced(function* (
   range: { readonly start: Position; readonly end: Position },
-  fps: number,
+  fps: Moment.FrameRate,
 ) {
   const startFrame = yield* toFrame(range.start, fps)
   const endFrame = yield* toFrame(range.end, fps)
@@ -185,5 +198,5 @@ export const toSpan = Effect.fnUntraced(function* (
 })
 
 /** A frame as a person reads it: `frame 48 (00:00:01:18)`. */
-export const describe = (frame: number, fps: number) =>
+export const describe = (frame: number, fps: Moment.FrameRate) =>
   `frame ${frame} (${Moment.formatTimecode(Moment.fromFrameUnsafe(frame, fps), fps)})`

@@ -26,6 +26,7 @@ import * as Captions from "@corte/core/Captions"
 import * as Composition from "@corte/core/Composition"
 import type * as Film from "@corte/core/Film"
 import type * as Mix from "@corte/core/Mix"
+import * as Rate from "@corte/core/internal/rate"
 import * as Scenes from "@corte/core/internal/scenes"
 import * as Moment from "@corte/core/Moment"
 import * as Movie from "@corte/core/Movie"
@@ -207,7 +208,7 @@ const inspect = Command.make(
       const result = {
         frame: index,
         time: index / prepared.video.fps,
-        video: prepared.video,
+        video: withRatio(prepared.video),
         scene,
         layout,
         ...(selected === undefined ? {} : { segment: selected, localFrame }),
@@ -245,11 +246,20 @@ interface Heard {
   readonly source: string
 }
 
+// A video's format as `--json` gives it: a rate that isn't whole also as the ratio FFmpeg writes,
+// `rate: "30000/1001"`, since its `fps` is a double.
+const withRatio = (video: Composition.Spec) =>
+  Number.isInteger(video.fps) ? video : { ...video, rate: Rate.ratio(video.fps) }
+
+// The whole second of film a frame starts in.
+const secondOf = (frame: number, fps: Moment.FrameRate) =>
+  Math.floor(Rate.frameStart(frame, fps) / Rate.flicksPerSecond)
+
 // Seconds to the microsecond, as a timeline gives them, and a span of them as text.
 const interval = (start: number, end: number) => `${start.toFixed(3)}–${end.toFixed(3)} s`
 const secondsOf = (moment: Moment.Moment) => Number(Moment.toSeconds(moment).toFixed(6))
 // The frames that start before a moment: the first frame at or after it is where something past it is gone.
-const framesBefore = (moment: Moment.Moment, fps: number) =>
+const framesBefore = (moment: Moment.Moment, fps: Moment.FrameRate) =>
   moment.flicks <= 0 ? 0 : Moment.toFrame(Moment.fromFlicksUnsafe(moment.flicks - 1), fps) + 1
 
 // A film's sounds and lines, exactly: from the frame each starts in to the first frame it's over by,
@@ -344,7 +354,7 @@ const timeline = Command.make(
       // What the film likely gets wrong.
       const warnings = prepared.warnings
       const lines = [
-        `${video.durationInFrames} frames · ${video.fps} fps`,
+        `${video.durationInFrames} frames · ${Rate.format(video.fps)}`,
         ...(scenes.length === 0 ? ["No named scenes"] : []),
         ...scenes.map(
           (scene) =>
@@ -374,7 +384,7 @@ const timeline = Command.make(
         ...(warnings.length > 0 ? ["\nWarnings"] : []),
         ...warnings.map(({ frame, message }) => `frame ${String(frame).padEnd(8)} ${message}`),
       ]
-      yield* say({ video, scenes, overlays, sounds, warnings }, lines)
+      yield* say({ video: withRatio(video), scenes, overlays, sounds, warnings }, lines)
     },
     Effect.scoped,
     answering,
@@ -561,7 +571,7 @@ const render = Command.make(
       const parallel = Option.getOrUndefined(concurrency) ?? (yield* Movie.defaultConcurrency)
       const { backend } = yield* Rasterizer.Rasterizer
       yield* Console.error(
-        `Rendering ${named === undefined ? "" : `${named} · `}${count} frames · ${width}×${height} at ${fps} fps · ${backend} · ${parallel} at once`,
+        `Rendering ${named === undefined ? "" : `${named} · `}${count} frames · ${width}×${height} at ${Rate.format(fps)} · ${backend} · ${parallel} at once`,
       )
       // Movie.render, with a line a second of film on how far it's got.
       const selection = { scene: named, span }
@@ -575,7 +585,8 @@ const render = Command.make(
           Stream.tap(({ sceneMs, rasterMs, index, count }) =>
             Ref.update(stages, (sum) => ({ sceneMs: sum.sceneMs + sceneMs, rasterMs: sum.rasterMs + rasterMs })).pipe(
               Effect.andThen(
-                index + 1 === count || (index + 1) % fps === 0
+                // A line a second of film: on the last frame that starts in it, at 30000/1001 too.
+                index + 1 === count || secondOf(index + 1, fps) > secondOf(index, fps)
                   ? Console.error(`Prepared ${index + 1}/${count} frames for FFmpeg`)
                   : Effect.void,
               ),
@@ -879,7 +890,7 @@ const check = Command.make(
       const errors = report.picture.filter(({ severity }) => severity === "error").length
       const found = report.undeclared.length + report.broken.length + errors
       const lines = [
-        `${report.frames} frames · ${fps} fps, each built and laid out as a render does`,
+        `${report.frames} frames · ${Rate.format(fps)}, each built and laid out as a render does`,
         ...(found === 0 ? ["Every frame builds, and draws only what the composition declares"] : []),
         ...(report.undeclared.length > 0 ? ["\nNot declared"] : []),
         ...report.undeclared.map(

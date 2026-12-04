@@ -24,6 +24,7 @@ import { overlayFrames } from "./internal/scenes.ts"
 import { captionsOf } from "./internal/film-sound.ts"
 import * as FilmTime from "./internal/film-time.ts"
 import { framesBefore, onLine } from "./internal/frames.ts"
+import * as Rate from "./internal/rate.ts"
 import type { ReadsOnly } from "./internal/reads.ts"
 import { blend } from "./internal/transition.ts"
 import {
@@ -1311,9 +1312,10 @@ const overlaps = (lines: ReadonlyArray<Spoken>) => {
 export interface Options<Props, E, R, Sources extends Pixels.Any, C = never> {
   /**
    * Its size and frame rate, and nothing else: it lasts as long as its timeline keeps a shot on
-   * screen, so a `Composition.Spec`, which has a length, isn't one.
+   * screen, so a `Composition.Spec`, which has a length, isn't one. Plain numbers, decoded when the
+   * film is prepared: `fps: 30`, or `fps: 30000 / 1001` for NTSC's 29.97.
    */
-  readonly video: Composition.Format & { readonly durationInFrames?: never }
+  readonly video: typeof Composition.Format.Encoded & { readonly durationInFrames?: never }
   /**
    * The props `--input` gives, as JSON, decoded with this Schema's JSON form. A film without them
    * takes no `--input`.
@@ -1525,9 +1527,9 @@ export const still = <E>(
  */
 export class ShotBetweenFramesError extends Schema.TaggedError<ShotBetweenFramesError>(
   "corte/Film/ShotBetweenFramesError",
-)("ShotBetweenFramesError", { key: Schema.String, length: Schema.Duration, fps: Schema.Finite }) {
+)("ShotBetweenFramesError", { key: Schema.String, length: Schema.Duration, fps: Moment.FrameRate }) {
   override get message(): string {
-    return `The shot "${this.key}" lasts ${seconds(this.length)}, and the next one starts in the same frame at ${this.fps} fps, so it's never on screen: make it last at least a frame, 1/${this.fps} of a second, or leave it out`
+    return `The shot "${this.key}" lasts ${seconds(this.length)}, and the next one starts in the same frame at ${Rate.format(this.fps)}, so it's never on screen: make it last at least a frame, ${Rate.frameLength(this.fps)}, or leave it out`
   }
 }
 
@@ -1555,7 +1557,7 @@ const withFootage = Effect.fnUntraced(function* (layout: Layout, footage: Readon
 
 const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C>(
   options: {
-    readonly video: Composition.Format
+    readonly video: typeof Composition.Format.Encoded
     readonly assets: Assets.Options<Sources>
     readonly captions?: Captions.Options<C> | undefined
   },

@@ -39,7 +39,10 @@ export type Excerpt = typeof Excerpt.Type
  * start, its first frame; past its end, its last, held. Its frames are the video's at the film's
  * rate, as a clip is decoded, so its last is the last of those before its out point.
  */
-export const timeAt = (excerpt: Excerpt, now: { readonly at: Moment.Moment; readonly fps: number }): number => {
+export const timeAt = (
+  excerpt: Excerpt,
+  now: { readonly at: Moment.Moment; readonly fps: Moment.FrameRate },
+): number => {
   const { start, end, rate } = excerpt
   const from = Duration.toSeconds(excerpt.from)
   const to = from + ((end.flicks - start.flicks) / Moment.flicksPerSecond) * rate

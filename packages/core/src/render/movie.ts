@@ -19,11 +19,11 @@ import { linesHeard, recordingsHeard, soundtrack as clipsOf } from "../internal/
 import { FfmpegUnavailableError } from "../internal/ffmpeg.ts"
 import * as Loudness from "../internal/loudness.ts"
 import { findScene } from "../internal/scenes.ts"
+import * as Rate from "../internal/rate.ts"
 import { read as readWav } from "../internal/wav.ts"
 import * as Words from "../internal/words.ts"
 import type { Sound, SpeechError } from "../speech/synthesizer.ts"
 import * as Composition from "../composition.ts"
-import type { Spec } from "../composition.ts"
 import * as Output from "./output.ts"
 import { type DrawError, Rasterizer } from "./rasterizer.ts"
 import * as Soundtrack from "./soundtrack.ts"
@@ -249,6 +249,8 @@ const videoArgs = (format: Format): ReadonlyArray<string> => {
   }
 }
 
+const decodeSpec = Schema.decodeUnknownEffect(Composition.Spec)
+
 /**
  * What `Movie.write` writes a movie from: its format, the path, the RGBA frames in order, its sound
  * and its title.
@@ -256,7 +258,11 @@ const videoArgs = (format: Format): ReadonlyArray<string> => {
  * @category rendering
  */
 export interface WriteOptions<E> {
-  readonly video: Spec
+  /**
+   * Its format and length: a prepared composition's `video`, or one written as numbers,
+   * `{ width: 1920, height: 1080, fps: 30000 / 1001, durationInFrames: 90 }`, decoded here.
+   */
+  readonly video: typeof Composition.Spec.Encoded
   readonly output: string
   readonly frames: Stream.Stream<Uint8Array, E>
   /**
@@ -268,8 +274,8 @@ export interface WriteOptions<E> {
 }
 
 /**
- * Fails with the frame stream's own error when it stops early, and with an `EncoderError` when
- * FFmpeg does.
+ * Fails with the frame stream's own error when it stops early, with an `EncoderError` when FFmpeg
+ * does, and with a `SchemaError` for a `video` that doesn't decode, such as `fps: 29.97`.
  *
  * @category rendering
  */
@@ -280,7 +286,7 @@ export const write = Effect.fn("Movie.write")(function* <E>({
   soundtrack,
   title,
 }: WriteOptions<E>) {
-  const { width, height, fps, durationInFrames } = video
+  const { width, height, fps, durationInFrames } = yield* decodeSpec(video)
   const format = formatOf(output)
   if (format === undefined) return yield* encoderError(new UnsupportedFormatError({ output }))
   if ((format === "mp4" || format === "webm") && (width % 2 !== 0 || height % 2 !== 0)) {
@@ -293,7 +299,7 @@ export const write = Effect.fn("Movie.write")(function* <E>({
     Effect.fnUntraced(function* (temporary) {
       const path = yield* Path.Path
       // GIFs have no sound; the others take the soundtrack in their own codec, as long as the picture.
-      const samples = Math.round((durationInFrames * sampleRate) / fps)
+      const samples = Rate.firstSample(durationInFrames, sampleRate, fps)
       const sound =
         format === "gif" || soundtrack === undefined
           ? { inputs: [], output: ["-an"] }
@@ -371,7 +377,8 @@ export const write = Effect.fn("Movie.write")(function* <E>({
           "-video_size",
           `${width}x${height}`,
           "-framerate",
-          String(fps),
+          // The rate as a ratio, `30000/1001`, so FFmpeg keeps it exactly.
+          Rate.ratio(fps),
           "-i",
           "pipe:0",
           ...sound.inputs,
@@ -597,7 +604,6 @@ export const join = Effect.fn("Movie.join")(function* (
 })
 
 const sampleRate = 48_000
-
 // What a prepared film plays, as clips for the mix: nothing for a composition drawn frame by frame.
 const clipsOfPrepared = <E>(prepared: Composition.Prepared<E>): ReadonlyArray<Soundtrack.Clip> =>
   prepared.layout === undefined ? [] : clipsOf(prepared.layout, prepared.video.fps)
@@ -1140,7 +1146,6 @@ export const listen = Effect.fn("Movie.listen")(function* <E>(
     voice: voice.map(Loudness.kWeighted),
     under: under.map(Loudness.kWeighted),
   }
-  const samplesPerFrame = sampleRate / fps
 
   // Each line, and each recording played as dialogue, from the frame it's heard on, in the frames
   // of what's listened to.
@@ -1167,8 +1172,8 @@ export const listen = Effect.fn("Movie.listen")(function* <E>(
     const { voice: loud, under: quiet } = Loudness.over(
       weighted.voice,
       weighted.under,
-      Math.round(start * samplesPerFrame),
-      Math.round(end * samplesPerFrame),
+      Rate.firstSample(start, sampleRate, fps),
+      Rate.firstSample(end, sampleRate, fps),
     )
     return {
       line,
@@ -1188,8 +1193,8 @@ export const listen = Effect.fn("Movie.listen")(function* <E>(
 
   // What a model makes of each line, from the finished mix, a little round its edges.
   const sounds = measured.map(({ line, start, end }): Sound => {
-    const from = Math.max(0, Math.round((start - fps * 0.25) * samplesPerFrame))
-    const to = Math.min(mix[0]?.length ?? 0, Math.round((end + fps * 0.35) * samplesPerFrame))
+    const from = Math.max(0, Rate.firstSample(start, sampleRate, fps) - Math.round(sampleRate * 0.25))
+    const to = Math.min(mix[0]?.length ?? 0, Rate.firstSample(end, sampleRate, fps) + Math.round(sampleRate * 0.35))
     const left = mix[0] ?? new Float32Array(0)
     const right = mix[1] ?? left
     const samples = Float32Array.from(

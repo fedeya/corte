@@ -53,7 +53,7 @@ describe("Tempo.lines", () => {
         [5, 1, 2, 60],
       ])
       // Each line is where `Cut.beat` puts a beat's line, numbered as it numbers them.
-      const cut = Cut.fromTiming(timing, 30)
+      const cut = Cut.fromTiming(timing, Moment.FrameRate.make(30))
       for (const line of lines) {
         const read = Option.getOrThrow(Cut.beat(cut, line.at))
         expect([read.index, read.bar, read.beat, read.from.flicks, read.phase]).toEqual([

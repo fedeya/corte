@@ -17,6 +17,7 @@ import type * as HttpClient from "effect/http/HttpClient"
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner"
 import { imageSize } from "image-size"
 import { FfmpegUnavailableError } from "../internal/ffmpeg.ts"
+import * as Rate from "../internal/rate.ts"
 import * as Fonts from "../internal/fonts.ts"
 import { FontDownloadError, isFontFile, type FontFile } from "../internal/fonts.ts"
 import * as Vector from "../internal/vector.ts"
@@ -227,6 +228,22 @@ export class NoFramesError extends Schema.TaggedError<NoFramesError>("corte/Asse
 }
 
 /**
+ * The rate a composition's videos are drawn at isn't a frame rate: a whole number of frames a
+ * second, or one slowed by 1.001 for NTSC, `30000 / 1001`.
+ *
+ * @category errors
+ */
+export class NotAFrameRateError extends Schema.TaggedError<NotAFrameRateError>("corte/Assets/NotAFrameRateError")(
+  "NotAFrameRateError",
+  /** The rate as it was written, as text: it may be any number, `NaN` included. */
+  { fps: Schema.String },
+) {
+  override get message(): string {
+    return `The videos can't be drawn at this rate: ${Rate.problem(Number(this.fps))}`
+  }
+}
+
+/**
  * A declared sound file has no sound FFmpeg can read in it: it's a picture, a font or text, or a
  * video without sound.
  *
@@ -280,6 +297,7 @@ export class AssetError extends Schema.TaggedError<AssetError>("corte/Assets/Ass
     NoFramesError,
     NoSoundError,
     SoundDecodeError,
+    NotAFrameRateError,
   ]),
 }) {
   override readonly cause = this.reason
@@ -848,8 +866,11 @@ const clip = Effect.fnUntraced(function* (
   handle: VideoFile,
   id: AssetId,
   file: string,
-  { fps, width: maxWidth }: VideoFormat,
+  { fps: written, width: maxWidth }: VideoFormat,
 ) {
+  // Its frames are picked at the composition's rate, exactly: decoded as a film's video is.
+  const fps = Rate.snap(written)
+  if (fps === undefined) return yield* fail(new NotAFrameRateError({ fps: String(written) }))
   const fs = yield* FileSystem.FileSystem
   const path = yield* Path.Path
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
@@ -909,7 +930,8 @@ const clip = Effect.fnUntraced(function* (
           "-frames:v",
           String(count),
           "-vf",
-          `fps=${fps}:start_time=0,scale='min(${maxWidth},iw)':-2`,
+          // The rate as a ratio, `30000/1001`, so FFmpeg picks the frames at it exactly.
+          `fps=${Rate.ratio(fps)}:start_time=0,scale='min(${maxWidth},iw)':-2`,
           ...(alpha ? ["-pix_fmt", "rgba"] : ["-q:v", "2"]),
           "-start_number",
           String(first),
@@ -1106,7 +1128,8 @@ const decodeSound = Effect.fnUntraced(function* (sound: SoundFile, file: string)
 
 /**
  * The frame rate a composition draws its videos at, and its width, which they are decoded no wider
- * than.
+ * than. The rate is a number as a film's video writes it, `30` or `30000 / 1001`, decoded as
+ * `Moment.FrameRate` decodes it.
  *
  * @category models
  */

@@ -2,6 +2,7 @@ import * as Duration from "effect/Duration"
 import type * as Captions from "../captions.ts"
 import type * as Film from "../film.ts"
 import * as Moment from "../moment.ts"
+import * as Rate from "./rate.ts"
 import type { Clip } from "../render/soundtrack.ts"
 import type * as Sound from "../sound.ts"
 import type { Fade, Placed, Role, Spoken } from "./timeline.ts"
@@ -54,9 +55,9 @@ const envelope = (fades: ReadonlyArray<Fade>) => {
  * a sample at a rate that doesn't divide a second's flicks, such as 22,000 Hz, starts between two of
  * them; and how many samples of silence it waits there.
  */
-const startOf = (first: number, rate: number, fps: number) => {
-  const startFrame = Math.floor((first * fps) / rate)
-  return { startFrame, lead: Math.max(0, first - Math.round((startFrame * rate) / fps)) }
+const startOf = (first: number, rate: number, fps: Moment.FrameRate) => {
+  const startFrame = Rate.frameOfSample(first, rate, fps)
+  return { startFrame, lead: Math.max(0, first - Rate.firstSample(startFrame, rate, fps)) }
 }
 
 /** Samples scaled into -1 to 1, a WAV's range: what's above full is given back as the clip's gain. */
@@ -72,7 +73,7 @@ const fit = (channels: ReadonlyArray<Float32Array>, loudest: number) => {
 /** The film's sounds and lines as clips for the mix, at `fps` frames a second: none when nothing plays. */
 export const soundtrack = (
   { timing, sounds, takes }: Pick<Film.Layout, "timing" | "sounds" | "takes">,
-  fps: number,
+  fps: Moment.FrameRate,
 ): ReadonlyArray<Clip> => {
   const passes = new Map<string, Pass>()
   const passFor = (sound: Sound.Sound) => {
@@ -111,7 +112,7 @@ const samplesOf = (
   { rate: own, channels }: Pass,
   fade: (flicks: number) => number,
   filmEnd: Moment.Moment,
-  fps: number,
+  fps: Moment.FrameRate,
 ) => {
   const length = channels.reduce((longest, channel) => Math.max(longest, channel.length), 0)
   if (length === 0) return undefined
@@ -152,7 +153,7 @@ const place = (
   passFor: (sound: Sound.Sound) => Pass,
   gainOf: (role: Role) => (flicks: number) => number,
   filmEnd: Moment.Moment,
-  fps: number,
+  fps: Moment.FrameRate,
 ): Clip | undefined => {
   const sound = sounds.get(placed.sound)
   if (sound === undefined || placed.gain === 0) return undefined
@@ -178,7 +179,7 @@ const heardOf = (
   line: Spoken,
   take: { readonly sampleRate: number; readonly channels: ReadonlyArray<Float32Array> },
   filmEnd: Moment.Moment,
-  fps: number,
+  fps: Moment.FrameRate,
 ) => {
   const rate = take.sampleRate
   const perSample = Moment.flicksPerSecond / rate
@@ -196,7 +197,7 @@ const heardOf = (
  */
 export const linesHeard = (
   { timing, takes }: Pick<Film.Layout, "timing" | "takes">,
-  fps: number,
+  fps: Moment.FrameRate,
 ): ReadonlyArray<{
   readonly line: Spoken
   readonly startFrame: number
@@ -219,13 +220,12 @@ export const linesHeard = (
     const take = wav === undefined ? undefined : read(wav)
     const at = take === undefined ? undefined : heardOf(line, take, timing.end, fps)
     if (at === undefined) continue
-    const seconds = (at.lead + at.last - at.first) / at.rate
     // Stopped before its take ends, or by the film's end.
     const cut = at.last - at.first < (take?.channels[0]?.length ?? 0) - 1
     heard.push({
       line,
       startFrame: at.startFrame,
-      frames: Math.max(1, Math.ceil(seconds * fps)),
+      frames: Math.max(1, Rate.framesOfSamples(at.lead + at.last - at.first, at.rate, fps)),
       cut,
       from: at.first / at.rate,
       to: at.last / at.rate,
@@ -257,7 +257,7 @@ const loudestIn = (channels: ReadonlyArray<Float32Array>, start: number, end: nu
  */
 export const recordingsHeard = (
   { timing, sounds }: Pick<Film.Layout, "timing" | "sounds">,
-  fps: number,
+  fps: Moment.FrameRate,
   frames?: { readonly start: number; readonly end: number },
 ): ReadonlyArray<{
   readonly name: string
@@ -280,15 +280,15 @@ export const recordingsHeard = (
           ? heard.loudest
           : loudestIn(
               out,
-              lead - first + Math.max(first, Math.ceil((frames.start / fps) * rate)),
-              lead - first + Math.min(last, Math.ceil((frames.end / fps) * rate)),
+              lead - first + Math.max(first, Rate.sampleAtOrAfter(frames.start, rate, fps)),
+              lead - first + Math.min(last, Rate.sampleAtOrAfter(frames.end, rate, fps)),
             )
       if (loudest < silent) return []
       return [
         {
           name: placed.sound,
           startFrame,
-          frames: Math.max(1, Math.ceil(((lead + last - first) / rate) * fps)),
+          frames: Math.max(1, Rate.framesOfSamples(lead + last - first, rate, fps)),
           from: first / rate,
           to: last / rate,
         },
@@ -303,7 +303,7 @@ export const recordingsHeard = (
  */
 export const captionsOf = (
   layout: Pick<Film.Layout, "timing" | "takes">,
-  fps: number,
+  fps: Moment.FrameRate,
   totalFrames: number,
   linger: number,
 ): ReadonlyArray<Captions.Cue> => {
@@ -329,7 +329,7 @@ const say = (
   takes: ReadonlyMap<string, Uint8Array>,
   fade: (flicks: number) => number,
   filmEnd: Moment.Moment,
-  fps: number,
+  fps: Moment.FrameRate,
 ): Clip | undefined => {
   const wav = takes.get(line.take)
   const take = wav === undefined ? undefined : read(wav)

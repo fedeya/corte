@@ -12,14 +12,16 @@ import * as Predicate from "effect/Predicate"
 import * as Schema from "effect/Schema"
 import * as SchemaTransformation from "effect/SchemaTransformation"
 import { Easing, type EasingName } from "./animation.ts"
+import * as Rate from "./internal/rate.ts"
+import type { FrameRate } from "./internal/rate.ts"
 
 // A point in a film, as `DateTime` is a point in real time: a whole number of flicks since the film
 // began, behind an opaque value as `DateTime` and `Duration` are, so a moment is never taken for a
 // number of frames or milliseconds. A flick is 1/705,600,000 of a second, the unit Oculus published
 // for media timelines: one frame at every common rate (24, 25, 30, 48, 50, 60, 120) and one audio
-// sample at 44.1 and 48 kHz are whole numbers of flicks. At any rate, a frame starts at its first
-// whole flick and frames are counted with exact integer division, so "has frame 48 reached the
-// thud?" never sees 47.999…. A span between moments is a `Duration`, as everywhere in Effect.
+// sample at 44.1 and 48 kHz are whole numbers of flicks, and so is a frame at 24000 / 1001,
+// 30000 / 1001 and 60000 / 1001. At any rate, a frame starts at its first whole flick and frames are
+// counted with exact integer division, so "has frame 48 reached the thud?" never sees 47.999…. A span between moments is a `Duration`, as everywhere in Effect.
 
 /**
  * The key every `Moment` carries, which `isMoment` looks for.
@@ -33,7 +35,9 @@ export const TypeId = "~corte/Moment" as const
  *
  * @category constants
  */
-export const flicksPerSecond = 705_600_000
+export const flicksPerSecond = Rate.flicksPerSecond
+
+export { FrameRate } from "./internal/rate.ts"
 
 /**
  * A point in a film: whole flicks since it began. Read it through this module.
@@ -142,30 +146,28 @@ export const makeUnsafe = (since: Duration.Input): Moment =>
   checked(toFlicks(Duration.fromInputUnsafe(since)), String(since))
 
 /**
- * Where frame `frame` starts at `fps` frames a second: its first whole flick, so the moment reads
- * back as that frame at any rate. A frame between two, as slow motion draws, is the flick at or
- * after it. `None` for a rate that isn't a positive integer, or a frame that isn't finite.
+ * Where frame `frame` starts at a frame rate: its first whole flick, so the moment reads back as that
+ * frame at any rate, 30000 / 1001 included. A frame between two, as slow motion draws, is the flick
+ * at or after it. `None` for a frame that isn't finite. The rate is the film's, `now.fps` or
+ * `video.fps`, or `Moment.FrameRate.make(30)` for a literal.
  *
  * @category constructors
  */
-export const fromFrame = (frame: number, fps: number): Option.Option<Moment> =>
-  Number.isSafeInteger(fps) && fps > 0 && Number.isFinite(frame)
-    ? fromFlicks(
-        Number.isSafeInteger(frame)
-          ? Number(ceilDiv(BigInt(frame) * BigInt(flicksPerSecond), BigInt(fps)))
-          : Math.ceil((frame * flicksPerSecond) / fps),
-      )
-    : Option.none()
+export const fromFrame = (frame: number, fps: FrameRate): Option.Option<Moment> =>
+  Rate.isRate(fps) && Number.isFinite(frame) ? fromFlicks(Rate.frameStart(frame, fps)) : Option.none()
 
 /**
  * `fromFrame`, throwing an `IllegalArgumentError` where `fromFrame` gives `None`.
  *
  * @category constructors
  */
-export const fromFrameUnsafe = (frame: number, fps: number): Moment =>
+export const fromFrameUnsafe = (frame: number, fps: FrameRate): Moment =>
   Option.getOrThrowWith(
     fromFrame(frame, fps),
-    () => new Cause.IllegalArgumentError(`Frame ${frame} at ${fps} fps isn't a moment in a film`),
+    () =>
+      new Cause.IllegalArgumentError(
+        `Frame ${frame} at ${Rate.isRate(fps) ? Rate.format(fps) : Rate.problem(fps)} isn't a moment in a film`,
+      ),
   )
 
 /**
@@ -183,19 +185,28 @@ export const toSeconds = (self: Moment): number => self.flicks / flicksPerSecond
 export const toDuration = (self: Moment): Duration.Duration => Duration.seconds(toSeconds(self))
 
 /**
- * The frame the moment falls in at `fps` frames a second, counted exactly. A rate that isn't a
- * positive integer, such as 29.97, is a mistake in the film and throws an `IllegalArgumentError`:
- * corte renders at whole rates.
+ * The frame the moment falls in at a frame rate, counted exactly, at 30000 / 1001 as at 30. The rate
+ * is the film's, `now.fps` or `video.fps`, or `Moment.FrameRate.make(30)`: a sample rate isn't one,
+ * and doesn't type-check.
+ *
+ * ```ts
+ * import { Moment } from "corte"
+ *
+ * const ntsc = Moment.FrameRate.make(30000 / 1001)
+ * // Ten seconds of 29.97 fps is 299 frames and a bit: the moment is in frame 299.
+ * export const frame = Moment.toFrame(Moment.makeUnsafe("10 seconds"), ntsc)
+ * ```
  *
  * @category converting
  */
-export const toFrame: { (fps: number): (self: Moment) => number; (self: Moment, fps: number): number } = Function.dual(
-  2,
-  (self: Moment, fps: number): number => countOf(self, fps),
-)
+export const toFrame: { (fps: FrameRate): (self: Moment) => number; (self: Moment, fps: FrameRate): number } =
+  Function.dual(2, (self: Moment, fps: FrameRate): number => Rate.frameOf(self.flicks, fps))
 
 /**
- * The audio sample the moment falls in at `rate` samples a second, counted exactly; throws as `toFrame` does.
+ * The audio sample the moment falls in at `rate` samples a second, counted exactly; throws an
+ * `IllegalArgumentError` for a rate that isn't a positive whole number. A frame's sound starts on
+ * the sample nearest its start, which at a frame rate that doesn't divide the sample rate, such as
+ * 30000 / 1001 at 48 kHz, can be one after `toSample(fromFrame(frame, fps), rate)`.
  *
  * @category converting
  */
@@ -203,18 +214,33 @@ export const toSample: { (rate: number): (self: Moment) => number; (self: Moment
   Function.dual(2, (self: Moment, rate: number): number => countOf(self, rate))
 
 /**
- * The moment as a timecode at `fps`: hours, minutes, seconds and frames, `00:00:01:18`; throws as `toFrame` does.
+ * The moment as a timecode at a frame rate: hours, minutes, seconds and frames, `00:00:01:18`.
+ *
+ * It's non-drop-frame: a timecode second counts the rate's nominal frames, 30 at 30000 / 1001 and 24
+ * at 24000 / 1001, so at 29.97 fps it runs 3.6 seconds an hour behind the clock. Drop-frame timecode
+ * (`00:00:01;18`) isn't supported; OpenTimelineIO and DaVinci Resolve default to it at 29.97 and
+ * 59.94, so set them to non-drop-frame to read corte's. `corte frame --at` reads a timecode the same
+ * way.
+ *
+ * ```ts
+ * import { Moment } from "corte"
+ *
+ * const ntsc = Moment.FrameRate.make(30000 / 1001)
+ * // Frame 300 at 29.97 fps: "00:00:10:00", ten timecode seconds, 10.01 seconds of film.
+ * export const timecode = Moment.formatTimecode(Moment.fromFrameUnsafe(300, ntsc), ntsc)
+ * ```
  *
  * @category formatting
  */
-export const formatTimecode: { (fps: number): (self: Moment) => string; (self: Moment, fps: number): string } =
-  Function.dual(2, (self: Moment, fps: number): string => {
-    const frames = countOf(self, fps)
+export const formatTimecode: { (fps: FrameRate): (self: Moment) => string; (self: Moment, fps: FrameRate): string } =
+  Function.dual(2, (self: Moment, fps: FrameRate): string => {
+    const frames = Rate.frameOf(self.flicks, fps)
+    const nominal = Rate.nominal(fps)
     const sign = frames < 0 ? "-" : ""
     const total = Math.abs(frames)
-    const whole = Math.floor(total / fps)
+    const whole = Math.floor(total / nominal)
     const pad = (value: number, width = 2) => String(value).padStart(width, "0")
-    return `${sign}${pad(Math.floor(whole / 3600))}:${pad(Math.floor(whole / 60) % 60)}:${pad(whole % 60)}:${pad(total % fps, String(fps - 1).length)}`
+    return `${sign}${pad(Math.floor(whole / 3600))}:${pad(Math.floor(whole / 60) % 60)}:${pad(whole % 60)}:${pad(total % nominal, String(nominal - 1).length)}`
   })
 
 /**
@@ -357,17 +383,13 @@ export const max = Order_.max(Order)
  */
 export const clamp = Order_.clamp(Order)
 
-// Exact integer division, rounding down or up, for negatives too.
-const floorDiv = (a: bigint, b: bigint) => (a >= 0n ? a / b : -((-a + b - 1n) / b))
-const ceilDiv = (a: bigint, b: bigint) => -floorDiv(-a, b)
-
-// The count of `rate` a second that a moment falls in: exact, so a frame's first flick reads back as
-// that frame, and the flick before it as the one before.
+// The count of `rate` a second that a moment falls in: exact, so a sample's first flick reads back as
+// that sample, and the flick before it as the one before.
 const countOf = (self: Moment, rate: number) => {
   if (!Number.isSafeInteger(rate) || rate <= 0) {
     throw new Cause.IllegalArgumentError(`${rate} a second isn't a rate to count a film in`)
   }
-  return Number(floorDiv(BigInt(self.flicks) * BigInt(rate), BigInt(flicksPerSecond)))
+  return Number(Rate.floorDiv(BigInt(self.flicks) * BigInt(rate), BigInt(flicksPerSecond)))
 }
 
 // A span in flicks: whole milliseconds are exact, as `"0.6 seconds"` is 423,360,000.

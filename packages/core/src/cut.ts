@@ -23,7 +23,7 @@ import * as Moment from "./moment.ts"
  */
 export const Shape = Schema.Struct({
   end: Moment.Moment,
-  fps: Schema.Int.check(Schema.isGreaterThan(0)),
+  fps: Moment.FrameRate,
   shots: Schema.Array(Shot),
   tempo: Schema.Array(TempoChange),
 })
@@ -41,7 +41,7 @@ export const Cut = Component.sharedKey({ name: "CutProvider", schema: Shape })
  *
  * @category constructors
  */
-export const fromTiming = (timing: Timing, fps: number): Shape => ({
+export const fromTiming = (timing: Timing, fps: Moment.FrameRate): Shape => ({
   end: timing.end,
   fps,
   shots: timing.shots,

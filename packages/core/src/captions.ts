@@ -3,6 +3,8 @@ import * as Effect from "effect/Effect"
 import * as Schema from "effect/Schema"
 import type { FrameIndex, Spec } from "./composition.ts"
 import type * as Cut from "./cut.ts"
+import * as Rate from "./internal/rate.ts"
+import type { FrameRate } from "./internal/rate.ts"
 import type * as Assets from "./render/assets.ts"
 import * as Scene from "./scene.ts"
 import type * as Metrics from "./text/metrics.ts"
@@ -142,8 +144,9 @@ export const box =
     return Effect.succeed(Scene.Frame({ width, height, root: Scene.Group({ children: [line] }) }))
   }
 
-const clock = (frame: number, fps: number, separator: "," | ".") => {
-  const milliseconds = Math.round((frame / fps) * 1000)
+// A frame's start to the nearest millisecond, counted exactly at any rate.
+const clock = (frame: number, fps: FrameRate, separator: "," | ".") => {
+  const milliseconds = Rate.millisOf(frame, fps)
   const pad = (value: number, digits = 2) => String(value).padStart(digits, "0")
   return (
     `${pad(Math.floor(milliseconds / 3_600_000))}:${pad(Math.floor(milliseconds / 60_000) % 60)}:` +
@@ -152,11 +155,12 @@ const clock = (frame: number, fps: number, separator: "," | ".") => {
 }
 
 /**
- * SubRip: each cue's speaker, when it has one, goes before its line, as `SPEAKER: line`.
+ * SubRip: each cue's speaker, when it has one, goes before its line, as `SPEAKER: line`. Its frames
+ * are counted at `fps`, the film's, `prepared.video.fps`.
  *
  * @category export
  */
-export const toSrt = (list: ReadonlyArray<Cue>, fps: number) =>
+export const toSrt = (list: ReadonlyArray<Cue>, fps: FrameRate) =>
   list
     .map(
       (cue, index) =>
@@ -168,11 +172,12 @@ export const toSrt = (list: ReadonlyArray<Cue>, fps: number) =>
 const escape = (text: string) => text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;")
 
 /**
- * WebVTT: each cue's speaker, when it has one, tags its voice, as `<v SPEAKER>line`.
+ * WebVTT: each cue's speaker, when it has one, tags its voice, as `<v SPEAKER>line`. Its frames are
+ * counted at `fps`, the film's, `prepared.video.fps`.
  *
  * @category export
  */
-export const toVtt = (list: ReadonlyArray<Cue>, fps: number) =>
+export const toVtt = (list: ReadonlyArray<Cue>, fps: FrameRate) =>
   `WEBVTT\n\n${list
     .map(
       (cue) =>

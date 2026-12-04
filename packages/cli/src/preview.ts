@@ -15,6 +15,7 @@ import * as HttpServerResponse from "effect/http/HttpServerResponse"
 import * as ChildProcess from "effect/process/ChildProcess"
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner"
 import * as Composition from "@corte/core/Composition"
+import * as Rate from "@corte/core/internal/rate"
 import * as Movie from "@corte/core/Movie"
 import { type Canvas, Rasterizer } from "@corte/core/Rasterizer"
 import * as Scene from "@corte/core/Scene"
@@ -107,6 +108,8 @@ export const serve = Effect.fn("CLI.preview.serve")(function* <E, R>({
       build,
       backend: rasterizer.backend,
       video: prepared.video,
+      // The rate as a person reads it, `29.97 fps (30000/1001)`, for the page to show.
+      frameRate: Rate.format(prepared.video.fps),
       scenes: prepared.scenes.map(({ name, startFrame, durationInFrames }) => ({ name, startFrame, durationInFrames })),
       // What the mix leaves out plays at no gain.
       audio: timing !== undefined && [...timing.sounds, ...timing.lines].some(({ gain }) => gain > 0),

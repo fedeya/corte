@@ -1,6 +1,7 @@
 import { Head, UiSchema } from "effect/ui"
 import { Html, HtmlSubscription } from "effect/ui/html"
 import { Schema } from "effect"
+import * as Moment from "@corte/core/Moment"
 import { Change, Code, CodeSpans } from "../code.ts"
 import { demo, demoFrame } from "../player/demo.ts"
 import { SceneSvg } from "../player/SceneSvg.ts"
@@ -158,11 +159,10 @@ const dailies = [
   { command: "corte install skill", line: "corte's skill for coding agents: from a one-line idea to a reviewed film." },
 ] as const
 
-const two = (value: number) => String(value).padStart(2, "0")
+const rate = Moment.FrameRate.make(demo.fps)
 
 /** A frame as a slate reads it: hours, minutes, seconds, frames. */
-const timecode = (frame: number) =>
-  `00:${two(Math.floor(frame / demo.fps / 60))}:${two(Math.floor(frame / demo.fps) % 60)}:${two(frame % demo.fps)}`
+const timecode = (frame: number) => Moment.formatTimecode(Moment.fromFrameUnsafe(frame, rate), rate)
 
 export const Landing = Html.component({
   name: "Landing",

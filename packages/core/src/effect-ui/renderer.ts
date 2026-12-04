@@ -11,7 +11,7 @@ import * as SchemaIssue from "effect/SchemaIssue"
 import type * as Scope from "effect/Scope"
 import * as Semaphore from "effect/Semaphore"
 import type * as Captions from "../captions.ts"
-import { type Composition, type FrameIndex, make as makeComposition, type NoProps, type Spec } from "../composition.ts"
+import { type Composition, type FrameIndex, make as makeComposition, type NoProps, Spec } from "../composition.ts"
 import * as Cut from "../cut.ts"
 import type { View } from "../film.ts"
 import { CutProvider } from "../internal/cut-provider.ts"
@@ -754,20 +754,21 @@ const noProps = <Props>(component: { readonly props: Schema.Codec<Props, unknown
 /**
  * Each frame of a component, with the composition's fonts, under a `Video.Time` whose moment is that
  * frame of the whole video: `propsAt` gives its props. For a composition's `prepare`, which has the
- * fonts.
+ * fonts. `video` is the composition's, as it was written or as it was prepared: a rate that isn't
+ * one, which preparing the composition fails on first, is a defect here.
  *
  * @category rendering
  */
 export function frames<Name extends string, Props, Model, Msg, Events, Reads>(
   component: Framed<Name, Props, Model, Msg, Events, Reads>,
   propsAt: (frame: FrameIndex) => Props,
-  video: Spec,
+  video: typeof Spec.Encoded,
 ): Effect.Effect<(frame: FrameIndex) => Effect.Effect<Scene.Frame, SceneTreeError>, never, Assets.Assets>
 // The overload checks what the component reads; past it, it reads the moment, the fonts and the size.
 export function frames<Props>(
   component: Rooted<string, Props, unknown, unknown, unknown, Provided>,
   propsAt: (frame: FrameIndex) => Props,
-  video: Spec,
+  video: typeof Spec.Encoded,
 ): Effect.Effect<(frame: FrameIndex) => Effect.Effect<Scene.Frame, SceneTreeError>, never, Assets.Assets> {
   return framesOf(component, propsAt, video)
 }
@@ -775,8 +776,9 @@ export function frames<Props>(
 const framesOf = Effect.fnUntraced(function* <Props>(
   component: Rooted<string, Props, unknown, unknown, unknown, Provided>,
   propsAt: (frame: FrameIndex) => Props,
-  video: Spec,
+  written: typeof Spec.Encoded,
 ) {
+  const video = yield* decodeSpec(written).pipe(Effect.orDie)
   const { fonts } = yield* Assets.Assets
   const root = provided(component)
   return (frame: FrameIndex): Effect.Effect<Scene.Frame, SceneTreeError> =>
@@ -797,8 +799,11 @@ const framesOf = Effect.fnUntraced(function* <Props>(
     ).pipe(Effect.map(({ scene }) => scene))
 })
 
+const decodeSpec = Schema.decodeUnknownEffect(Spec)
+
 type CompositionOptions<Sources extends Pixels.Any> = {
-  readonly video: Spec
+  /** Its format and length, as numbers: `{ width: 1920, height: 1080, fps: 30, durationInFrames: 150 }`. */
+  readonly video: typeof Spec.Encoded
   /** What it draws with; what a source needs to get ready, such as the GPU, the composition needs. */
   readonly assets: Assets.Options<Sources> & {
     /** A composition drawn frame by frame is silent: a film plays sound files, `Sound.play` in `Film.composition`. */
