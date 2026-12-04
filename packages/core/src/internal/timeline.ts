@@ -85,6 +85,18 @@ export type Transition = typeof Transition.Type
 
 const Span = { start: Moment.Moment, end: Moment.Moment }
 
+/**
+ * How long a shot was given to last: exactly some time, or at least some time and longer while its
+ * program runs. A shot without one lasts as long as its program.
+ *
+ * @category models
+ */
+export const ShotLength = Schema.Union([
+  Schema.TaggedStruct("Exactly", { length: Schema.Duration }),
+  Schema.TaggedStruct("AtLeast", { length: Schema.Duration }),
+])
+export type ShotLength = typeof ShotLength.Type
+
 /** A shot whose view takes props: what its program returned, encoded with the view's Schema. */
 export const PropsShot = Schema.TaggedStruct("Props", {
   key: Schema.String,
@@ -92,6 +104,7 @@ export const PropsShot = Schema.TaggedStruct("Props", {
   ...Span,
   props: Schema.Unknown,
   enter: Schema.optionalKey(Transition),
+  length: Schema.optionalKey(ShotLength),
 })
 
 /** A shot that shares what its program returned under an Effect UI key, encoded with the key's Schema. */
@@ -102,6 +115,7 @@ export const SharesShot = Schema.TaggedStruct("Shares", {
   shares: Schema.String,
   value: Schema.Unknown,
   enter: Schema.optionalKey(Transition),
+  length: Schema.optionalKey(ShotLength),
 })
 
 /**
@@ -233,6 +247,7 @@ export interface OpenShot {
   /** How its program ended: still running when the film did, returned, failed or interrupted. */
   outcome: "running" | "returned" | "failed" | "interrupted"
   readonly enter?: Transition
+  readonly length?: ShotLength
 }
 
 export type OpenSound = Open<Placed>
