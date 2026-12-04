@@ -331,7 +331,8 @@ export class InvalidValueError extends Schema.TaggedError<InvalidValueError>("co
 }
 
 // Where in the film the timeline is now: its moment and the shot running, innermost, when it's in one.
-const here = Effect.gen(function* () {
+/** Where the timeline is now, for an error that says where: the moment, and the shot running. */
+export const here = Effect.gen(function* () {
   const recorder = yield* Effect.serviceOption(Timeline)
   if (Option.isNone(recorder)) return {}
   const at = yield* now

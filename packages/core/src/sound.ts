@@ -539,12 +539,12 @@ const pointOf = (
   point: string | undefined,
 ): Effect.Effect<Duration.Duration, Timeline.InvalidValueError> => {
   const at = offsetOf(sound, length, point)
-  if (at !== undefined) return Effect.succeed(at)
+  return at === undefined ? Timeline.refuse("sound", noPoint(sound, point)) : Effect.succeed(at)
+}
+
+const noPoint = (sound: Sound, point: string | undefined) => {
   const named = [...sound.points.keys()].map((name) => `"${name}"`)
-  return Timeline.refuse(
-    "sound",
-    `"${sound.name}" has no point "${point}": play it on its "start" or "end"${named.length === 0 ? "" : `, or on ${named.join(", ")}`}`,
-  )
+  return `"${sound.name}" has no point "${point}": play it on its "start" or "end"${named.length === 0 ? "" : `, or on ${named.join(", ")}`}`
 }
 
 // How much of a sound's start a play cuts: from none up to its length, not all of it.
@@ -723,8 +723,17 @@ const playSound = Effect.fnUntraced(function* <P extends string>(sound: Sound<P>
     filters,
   }
   recorder.sounds.push(record)
-  // A point's type is one the sound names, so it has it; its start is where it's heard from.
-  const into = (point: string) => (point === "start" ? trim : (offsetOf(sound, length, point) ?? Duration.zero))
+  // A point's start is where it's heard from. A point its type names that the sound lacks, as a
+  // sound whose points came from a record can, makes the film invalid: the layout fails with it.
+  const where = yield* Timeline.here
+  const into = (point: string) => {
+    if (point === "start") return trim
+    const found = offsetOf(sound, length, point)
+    if (found === undefined && recorder.invalid === undefined) {
+      recorder.invalid = new Timeline.InvalidValueError({ what: "sound", detail: noPoint(sound, point), ...where })
+    }
+    return found ?? Duration.zero
+  }
   const playing: Playing<P> = {
     start,
     end,
