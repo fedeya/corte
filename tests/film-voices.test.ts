@@ -1,0 +1,423 @@
+import { BunServices } from "@effect/platform-bun"
+import { describe, expect, it } from "@effect/vitest"
+import { ConfigProvider, Duration, Effect, FileSystem, Layer } from "effect"
+import { stereoPcm16 } from "../examples/launch/wav.ts"
+import { assets } from "../examples/hello-video/settings.ts"
+import { Composition, Film, Mix, Moment, Speech, Video } from "corte"
+
+// A film's voices: roles cast by Layers, lines said in film time, their takes asked for between
+// runs of the layout, and heard in the mix with their captions.
+
+const video = { width: 40, height: 20, fps: 10 }
+const at = (seconds: number) => Moment.makeUnsafe(Duration.seconds(seconds))
+const seconds = (moment: Moment.Moment) => Moment.toSeconds(moment)
+
+const Black = Video.view({ name: "Black", view: (h) => h.group() })
+
+class Narrator extends Speech.Voice<Narrator>()("film/Narrator") {}
+class Fox extends Speech.Voice<Fox>()("film/Fox", { speaker: "FOX" }) {}
+
+// A take a tenth of a second per character, at 24 kHz: a tone, so it's heard.
+const takeOf = (text: string, speed = 1) => {
+  const samples = Math.round((24_000 * text.length) / 10 / speed)
+  const tone = stereoPcm16(24_000, samples)
+  for (let i = 0; i < samples; i++) tone.write(i, 8000, 8000)
+  return tone.bytes
+}
+
+// A voice that says each line as `takeOf` does, and keeps what it was asked, call by call.
+const fake = (asked: Array<ReadonlyArray<string>>, language?: string): Speech.Voice.Implementation => ({
+  ...(language === undefined ? {} : { language }),
+  speak: (lines) =>
+    Effect.sync(() => {
+      asked.push(lines.map(({ text }) => text))
+      return lines.map(({ text, speed }) => takeOf(text, speed))
+    }),
+})
+
+describe("Speech.Voice", () => {
+  it.effect("asks for every take a run met, a voice's all at once, and lays the film out with their lengths", () =>
+    Effect.gen(function* () {
+      const narrator: Array<ReadonlyArray<string>> = []
+      const fox: Array<ReadonlyArray<string>> = []
+      const said: Array<Speech.Voice.Said> = []
+      const timeline = Film.shot(
+        Black,
+        Effect.gen(function* () {
+          const pampas = yield* Narrator.say("The pampas.")
+          const fine = yield* Fox.say("¿Todo bien?", { caption: "You good?" })
+          said.push(pampas, fine, yield* Narrator.say("Flat.", { speed: 2 }))
+        }),
+      )
+      const { timing, takes } = yield* Film.layout(timeline).pipe(
+        Effect.provide([Narrator.toLayer(fake(narrator, "en")), Fox.toLayer(fake(fox, "es"))]),
+      )
+      // One call a voice, between the first run and the second, which met every take.
+      expect(narrator).toEqual([["The pampas.", "Flat."]])
+      expect(fox).toEqual([["¿Todo bien?"]])
+      // 11 characters, 1.1 s; 11 more; 5 at twice the pace, 0.25 s.
+      expect(said.slice(-3).map(({ start, end }) => [seconds(start), seconds(end)])).toEqual([
+        [0, 1.1],
+        [1.1, 2.2],
+        [2.2, 2.45],
+      ])
+      expect(seconds(timing.end)).toBe(2.45)
+      expect(
+        timing.lines.map(({ voice, speaker, text, caption, language }) => ({
+          voice,
+          speaker,
+          text,
+          caption,
+          language,
+        })),
+      ).toEqual([
+        { voice: "film/Narrator", speaker: undefined, text: "The pampas.", caption: "The pampas.", language: "en" },
+        { voice: "film/Fox", speaker: "FOX", text: "¿Todo bien?", caption: "You good?", language: "es" },
+        { voice: "film/Narrator", speaker: undefined, text: "Flat.", caption: "Flat.", language: "en" },
+      ])
+      expect(timing.lines.map(({ take }) => takes.get(take)?.length)).toEqual([
+        takeOf("The pampas.").length,
+        takeOf("¿Todo bien?").length,
+        takeOf("Flat.", 2).length,
+      ])
+    }),
+  )
+
+  it.effect("goes on at once with `wait: false`, and cuts a line where it's interrupted or stopped", () =>
+    Effect.gen(function* () {
+      const times: Array<ReadonlyArray<number>> = []
+      const timeline = Film.shot(
+        Black,
+        Effect.gen(function* () {
+          // Ten letters, a second: the fox talks over it, and it goes on at once.
+          const over = yield* Narrator.say("Ten letter", { wait: false })
+          times.push([seconds(over.start), seconds(over.end), seconds(yield* Film.now)])
+          yield* Effect.sleep("0.2 seconds")
+          // Twelve characters, cut at half a second, as a shot raced against a pause is.
+          yield* Effect.race(Fox.say("Eleven chars"), Effect.sleep("0.5 seconds"))
+          yield* Effect.sleep("0.3 seconds")
+          // Ten letters again, stopped at 0.4 seconds.
+          const stopped = yield* Narrator.say("Ten again.", { wait: false })
+          yield* Effect.sleep("0.4 seconds")
+          yield* stopped.stop
+          yield* Effect.sleep("0.1 seconds")
+        }),
+      )
+      const { timing } = yield* Film.layout(timeline).pipe(
+        Effect.provide([Narrator.toLayer(fake([])), Fox.toLayer(fake([]))]),
+      )
+      expect(times.at(-1)).toEqual([0, 1, 0])
+      expect(timing.lines.map(({ text, start, end }) => [text, seconds(start), seconds(end)])).toEqual([
+        ["Ten letter", 0, 1],
+        ["Eleven chars", 0.2, 0.7],
+        ["Ten again.", 1, 1.4],
+      ])
+      expect(timing.problems).toEqual([])
+    }),
+  )
+
+  it.effect("reports a line past the film's end, and a voice that talks over itself", () =>
+    Effect.gen(function* () {
+      const timeline = Film.shot(
+        Black,
+        Effect.gen(function* () {
+          yield* Narrator.say("One two three", { wait: false })
+          yield* Effect.sleep("0.5 seconds")
+          yield* Narrator.say("Four", { wait: false })
+          yield* Effect.sleep("0.5 seconds")
+        }),
+      )
+      const { timing } = yield* Film.layout(timeline).pipe(Effect.provide(Narrator.toLayer(fake([]))))
+      expect(timing.problems).toEqual([
+        { _tag: "LinePastEnd", voice: "film/Narrator", text: "One two three", end: at(1.3) },
+        { _tag: "LinesOverlap", voice: "film/Narrator", first: "One two three", second: "Four", at: at(0.5) },
+      ])
+    }),
+  )
+
+  it.effect("fails when every run meets new lines, as one whose text changes from run to run does", () =>
+    Effect.gen(function* () {
+      let runs = 0
+      const timeline = Film.shot(
+        Black,
+        Effect.suspend(() => {
+          runs++
+          return Narrator.say(`Take ${runs}`)
+        }),
+      )
+      const error = yield* Effect.flip(Film.layout(timeline).pipe(Effect.provide(Narrator.toLayer(fake([])))))
+      expect(runs).toBe(8)
+      expect(error.reason._tag).toBe("TakesKeepChangingError")
+      expect(error.message).toBe(
+        `Each of the timeline's 8 runs met lines it had no take for, the last "Take 8": what a line says mustn't change from one run to the next, as it does when it depends on how long other lines last`,
+      )
+    }),
+  )
+
+  it.effect("names the voice and the line it couldn't say, when one engine plays two voices too", () =>
+    Effect.gen(function* () {
+      const timeline = Film.shot(
+        Black,
+        Effect.gen(function* () {
+          yield* Narrator.say("Hello.")
+          yield* Fox.say("Hola.")
+        }),
+      )
+      const failing: Speech.Voice.Implementation = {
+        speak: () => Effect.fail(new Speech.SpeechError({ message: "Kokoro is not installed" })),
+      }
+      const error = yield* Effect.flip(
+        Film.layout(timeline).pipe(Effect.provide([Narrator.toLayer(failing), Fox.toLayer(failing)])),
+      )
+      expect(error.reason._tag).toBe("UnsaidError")
+      expect(error.message).toBe('"film/Narrator" couldn\'t say "Hello.": Kokoro is not installed')
+    }),
+  )
+
+  it.effect("fails on a take that isn't a WAV, one whose format is cut short included", () =>
+    Effect.gen(function* () {
+      // RIFF, WAVE and a format chunk's name, but none of its 16 bytes.
+      const cut = new Uint8Array(20)
+      cut.set(new TextEncoder().encode("RIFF"), 0)
+      cut.set(new TextEncoder().encode("WAVEfmt "), 8)
+      const error = yield* Effect.flip(
+        Film.layout(Film.shot(Black, Narrator.say("Hello."))).pipe(
+          Effect.provide(Narrator.toLayer({ speak: (lines) => Effect.succeed(lines.map(() => cut)) })),
+        ),
+      )
+      expect(error.reason._tag).toBe("UnsaidError")
+      expect(error.message).toBe(
+        '"film/Narrator" couldn\'t say "Hello.": its voice\'s take isn\'t a WAV of 16-bit PCM or 32-bit float samples',
+      )
+    }),
+  )
+
+  it.effect("fails on two voices with one key, which the film can't tell apart", () =>
+    Effect.gen(function* () {
+      class Copy extends Speech.Voice<Copy>()("film/Narrator", { speaker: "COPY" }) {}
+      const asked: Array<ReadonlyArray<string>> = []
+      const timeline = Film.shot(
+        Black,
+        Effect.gen(function* () {
+          yield* Narrator.say("From the narrator.")
+          yield* Copy.say("From the copy.")
+        }),
+      )
+      const error = yield* Effect.flip(
+        Film.layout(timeline).pipe(Effect.provide([Narrator.toLayer(fake(asked)), Copy.toLayer(fake(asked))])),
+      )
+      expect(error.reason._tag).toBe("DuplicateNameError")
+      expect(error.message).toBe(
+        'Two different voices are named "film/Narrator": the film finds each by its name, so make each once and give it a name of its own',
+      )
+      // It fails on the first run, before any take is asked for.
+      expect(asked).toEqual([])
+    }),
+  )
+
+  it.effect("fails on a voice cast again inside the film: another actor is another voice", () =>
+    Effect.gen(function* () {
+      const asked: Array<ReadonlyArray<string>> = []
+      const timeline = Film.shot(
+        Black,
+        Effect.gen(function* () {
+          yield* Narrator.say("Hello there.")
+          yield* Narrator.say("Hello there.").pipe(Effect.provide(Narrator.toLayer(fake(asked))))
+        }),
+      )
+      const error = yield* Effect.flip(Film.layout(timeline).pipe(Effect.provide(Narrator.toLayer(fake(asked)))))
+      expect(error.message).toBe(
+        '"film/Narrator" is cast twice in one film: cast each voice once, with Composition.provide, and give another actor a voice of its own',
+      )
+      expect(asked).toEqual([])
+    }),
+  )
+
+  it.effect("fails on an empty line, a speed that isn't one, or a gain below zero", () =>
+    Effect.gen(function* () {
+      const cast = Effect.provide(Narrator.toLayer(fake([])))
+      const empty = yield* Effect.flip(Film.layout(Film.shot(Black, Narrator.say(" "))).pipe(cast))
+      expect(empty.message).toBe('"film/Narrator" says an empty line: a line has words')
+      const still = yield* Effect.flip(Film.layout(Film.shot(Black, Narrator.say("Hi.", { speed: 0 }))).pipe(cast))
+      expect(still.message).toBe('"film/Narrator" says "Hi." at a speed of 0: a speed is a number above 0')
+      const quiet = yield* Effect.flip(Film.layout(Film.shot(Black, Narrator.say("Hi.", { gain: -1 }))).pipe(cast))
+      expect(quiet.message).toBe('"film/Narrator" says "Hi." at a gain of -1: a gain is a number from 0 up')
+      // A run that already can't be a film asks for no takes: a cloud voice isn't paid for nothing.
+      const asked: Array<ReadonlyArray<string>> = []
+      const timeline = Film.shot(
+        Black,
+        Effect.gen(function* () {
+          yield* Narrator.say("Fine.")
+          yield* Narrator.say("Too quiet.", { gain: -1 })
+        }),
+      )
+      yield* Effect.flip(Film.layout(timeline).pipe(Effect.provide(Narrator.toLayer(fake(asked)))))
+      expect(asked).toEqual([])
+    }),
+  )
+
+  it.effect("fails on a model's pace that isn't one, naming the line, before a model loads", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const directory = yield* fs.makeTempDirectoryScoped()
+      const cast = Narrator.toLayer(Speech.model("kokoro", { speed: 0 })).pipe(Layer.provide(Speech.layer()))
+      const error = yield* Effect.flip(
+        Film.layout(Film.shot(Black, Narrator.say("Hello."))).pipe(
+          Effect.provide(cast),
+          Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromUnknown({ CORTE_CACHE: directory })),
+        ),
+      )
+      expect(error.message).toBe(
+        '"film/Narrator" couldn\'t say "Hello.": "Hello." is said at a speed of 0: a speed is a number above 0',
+      )
+    }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
+  )
+})
+
+describe("A film's voices in the mix", () => {
+  it.effect(
+    "plays each line's take from its moment, with its caption, speaker and script, under the dialogue's fades",
+    () =>
+      Effect.gen(function* () {
+        const film = Film.composition({
+          video,
+          assets,
+          timeline: () =>
+            Film.shot(
+              Black,
+              Effect.gen(function* () {
+                yield* Effect.sleep("0.25 seconds")
+                yield* Narrator.say("Hello.", { caption: false })
+                yield* Mix.fade("dialogue", { to: 0.5, over: "0 seconds" })
+                yield* Fox.say("Hola, vaca.", { caption: "Hi, cow." })
+                yield* Effect.sleep("0.5 seconds")
+              }),
+            ),
+        }).pipe(Composition.provide([Narrator.toLayer(fake([], "en")), Fox.toLayer(fake([], "es"))]))
+        const prepared = yield* Composition.prepare(film, undefined)
+        // 0.25 + 0.6 + 1.1 + 0.5 seconds.
+        expect(prepared.video.durationInFrames).toBe(25)
+        const audio = yield* prepared.audio
+        const clips = audio?.clips ?? []
+        expect(
+          clips.map(({ startFrame, role, caption, speaker, script, source }) => ({
+            startFrame,
+            role,
+            caption,
+            speaker,
+            script,
+            name: source.kind === "wav" ? source.name : undefined,
+          })),
+        ).toEqual([
+          {
+            startFrame: 2,
+            role: "voice",
+            caption: undefined,
+            speaker: undefined,
+            script: { text: "Hello.", language: "en" },
+            name: "film/Narrator",
+          },
+          {
+            startFrame: 8,
+            role: "voice",
+            caption: "Hi, cow.",
+            speaker: "FOX",
+            script: { text: "Hola, vaca.", language: "es" },
+            name: "film/Fox",
+          },
+        ])
+        // The narrator starts half a frame into its frame, 1,200 samples of silence at 24 kHz; the fox
+        // starts half a frame in too, at half the gain from the fade.
+        const first = clips[0]?.source
+        const second = clips[1]?.source
+        if (first?.kind !== "wav" || second?.kind !== "wav") return yield* Effect.die("not WAVs")
+        const level = (bytes: Uint8Array, sample: number) =>
+          new DataView(bytes.buffer, bytes.byteOffset).getInt16(44 + sample * 2, true)
+        expect([level(first.bytes, 1199), level(first.bytes, 1200)]).toEqual([0, 8000])
+        expect(level(second.bytes, 1200 + 10)).toBe(4000)
+        expect(yield* prepared.captions).toEqual([{ text: "Hi, cow.", speaker: "FOX", startFrame: 8, endFrame: 23 }])
+        expect(yield* prepared.problems).toEqual([])
+      }).pipe(Effect.provide(BunServices.layer)),
+  )
+
+  it.effect("plays a take at a rate whose samples fall between flicks, from the sample it starts on", () =>
+    Effect.gen(function* () {
+      // At 22,000 Hz a sample is 32,072.7… flicks.
+      const tone = stereoPcm16(22_000, 2200)
+      for (let i = 0; i < 2200; i++) tone.write(i, 8000, 8000)
+      const film = Film.composition({
+        video,
+        assets,
+        timeline: () =>
+          Film.shot(
+            Black,
+            Effect.gen(function* () {
+              yield* Effect.sleep("0.10001 seconds")
+              yield* Narrator.say("Hi.")
+            }),
+          ),
+      }).pipe(Composition.provide(Narrator.toLayer({ speak: (lines) => Effect.succeed(lines.map(() => tone.bytes)) })))
+      const prepared = yield* Composition.prepare(film, undefined)
+      const audio = yield* prepared.audio
+      const source = audio?.clips[0]?.source
+      if (source?.kind !== "wav") return yield* Effect.die("not a WAV")
+      // Sample 2,201 is the first after 0.10001 s, one into frame 1, which starts on sample 2,200.
+      expect(audio?.clips[0]?.startFrame).toBe(1)
+      const view = new DataView(source.bytes.buffer, source.bytes.byteOffset)
+      expect(view.getUint32(24, true)).toBe(22_000)
+      expect([view.getInt16(44, true), view.getInt16(46, true)]).toEqual([0, 8000])
+    }).pipe(Effect.provide(BunServices.layer)),
+  )
+
+  it.effect("casts a voice with a model, saying each take once and keeping it in corte's cache", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const directory = yield* fs.makeTempDirectoryScoped()
+      const spoken: Array<string> = []
+      const synthesizer = Layer.succeed(
+        Speech.Synthesizer,
+        Speech.Synthesizer.of({
+          id: (line) => `tone/${line.voice}/${line.language}`,
+          speak: (lines) =>
+            Effect.sync(() =>
+              lines.map((line) => {
+                spoken.push(`${line.model} ${line.voice} ${line.language} ${line.speed} ${line.text}`)
+                return takeOf(line.text)
+              }),
+            ),
+        }),
+      )
+      const cast = Narrator.toLayer(Speech.model("kokoro", { voice: "bm_george", speed: 0.9 })).pipe(
+        Layer.provide(synthesizer),
+      )
+      const timeline = Film.shot(
+        Black,
+        Effect.gen(function* () {
+          yield* Narrator.say("This is Spot.")
+          yield* Narrator.say("Mostly.", { speed: 0.8 })
+        }),
+      )
+      const layout = Film.layout(timeline).pipe(
+        Effect.provide(cast),
+        Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromUnknown({ CORTE_CACHE: directory })),
+      )
+      const { timing } = yield* layout
+      expect(spoken).toEqual(["kokoro bm_george undefined 0.9 This is Spot.", "kokoro bm_george undefined 0.8 Mostly."])
+      expect(timing.lines.map(({ language }) => language)).toEqual(["en", "en"])
+      expect(yield* fs.readDirectory(`${directory}/speech`)).toHaveLength(2)
+      // Laid out again, every take is in the cache.
+      yield* layout
+      expect(spoken).toHaveLength(2)
+    }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
+  )
+})
+
+// The type checker sees a voice that isn't cast: it stays in the composition's requirements.
+export const uncast = Film.composition({ video, assets, timeline: () => Film.shot(Black, Narrator.say("Hi.")) })
+// @ts-expect-error `Narrator` isn't provided, and the command doesn't provide it
+export const refused = Composition.entry(uncast)
+// A model's voices and languages are its own: a typo doesn't compile.
+// @ts-expect-error Kokoro has no voice "af_hart"
+export const typo = Speech.model("kokoro", { voice: "af_hart" })
+// Cast with a model, it needs only the synthesizer, which the command provides.
+export const accepted = Composition.entry(uncast.pipe(Composition.provide(Narrator.toLayer(Speech.model("kokoro")))))

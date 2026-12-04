@@ -99,6 +99,8 @@ clips: [
 
 `corte timeline` lists every clip and every cue with the frames it spans, voices at the length they were said, and warns of what looks wrong: voices of different speakers talking over each other, and voices cut short by the end of their scene.
 
+A film made from its timeline speaks through voices instead: roles a Layer casts with `Speech.model`, whose lines the timeline says in film time (see [Voices](/docs/compositions)). Another engine for a film's voice is a `Speech.Voice.Implementation` of your own, `{ language, speak }`, given to the voice's `toLayer`.
+
 Supertonic's license asks you to say that the voice is machine-generated, in the credits for example, and to impersonate no one without consent. Another engine, a cloud service for one, fits behind the `Speech.Synthesizer` service: provide your own layer instead of `Speech.layer()`.
 
 ## Captions

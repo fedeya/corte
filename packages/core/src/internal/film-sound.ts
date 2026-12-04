@@ -2,9 +2,9 @@ import * as Duration from "effect/Duration"
 import type * as Audio from "../audio.ts"
 import * as Moment from "../moment.ts"
 import type * as Sound from "../sound.ts"
-import type { Fade, Placed, Role, Timing } from "./timeline.ts"
+import type { Fade, Placed, Role, Spoken, Timing } from "./timeline.ts"
 import * as Synth from "./synth.ts"
-import { mono16 } from "./wav.ts"
+import { mono16, read } from "./wav.ts"
 
 // What a film's timeline plays, heard through the composition's audio: every placement of a sound
 // rendered on its own, from the sample it starts on, with its gain and its role's fades in it. The
@@ -45,12 +45,13 @@ const bus = (role: Role): Audio.Clip["role"] =>
   role === "dialogue" ? "voice" : role === "music" || role === "ambience" ? "music" : undefined
 
 /**
- * The film's sounds as the composition's audio, at `fps` frames a second: `undefined` when nothing
- * plays.
+ * The film's sounds and lines as the composition's audio, at `fps` frames a second: `undefined` when
+ * nothing plays.
  */
 export const soundtrack = (
   timing: Timing,
   sounds: ReadonlyMap<string, Sound.Sound<string>>,
+  takes: ReadonlyMap<string, Uint8Array>,
   fps: number,
 ): Audio.TimelineInput | undefined => {
   const passes = new Map<string, Float32Array>()
@@ -73,6 +74,10 @@ export const soundtrack = (
   const clips: Array<typeof Audio.Clip.Encoded> = []
   for (const placed of timing.sounds) {
     const clip = place(placed, sounds, passOf, gainOf, end, fps)
+    if (clip !== undefined) clips.push(clip)
+  }
+  for (const line of timing.lines) {
+    const clip = say(line, takes, gainOf("dialogue"), timing.end, fps)
     if (clip !== undefined) clips.push(clip)
   }
   return clips.length === 0 ? undefined : { clips, duckMusic: true }
@@ -120,5 +125,53 @@ const place = (
     startFrame,
     gain: placed.gain * above,
     ...(role === undefined ? {} : { role }),
+  }
+}
+
+/**
+ * A line as a voice clip: its take from the sample it starts on, at the take's own rate, cut where
+ * the line stops or the film ends, with the dialogue's fades in it, its caption, who says it, and
+ * what it says, for `corte listen`.
+ */
+const say = (
+  line: Spoken,
+  takes: ReadonlyMap<string, Uint8Array>,
+  fade: (flicks: number) => number,
+  filmEnd: Moment.Moment,
+  fps: number,
+): typeof Audio.Clip.Encoded | undefined => {
+  const wav = takes.get(line.take)
+  const take = wav === undefined ? undefined : read(wav)
+  if (take === undefined || line.gain === 0) return undefined
+  const rate = take.sampleRate
+  const perSample = Moment.flicksPerSecond / rate
+  const channels = take.channels
+  const first = Math.max(0, Math.ceil(line.start.flicks / perSample))
+  const last = Math.min(Math.ceil(Moment.min(line.end, filmEnd).flicks / perSample), first + (channels[0]?.length ?? 0))
+  if (last <= first) return undefined
+  // Counted in samples, not flicks: a sample at a rate that doesn't divide a second's flicks, such
+  // as 22,000 Hz, starts between two of them.
+  const startFrame = Math.floor((first * fps) / rate)
+  const lead = Math.max(0, first - Math.round((startFrame * rate) / fps))
+  const samples = new Float32Array(lead + last - first)
+  let loudest = 0
+  for (let index = first; index < last; index++) {
+    // A take of several channels is heard as one, the mean of them.
+    let sum = 0
+    for (const channel of channels) sum += channel[index - first] ?? 0
+    const value = (sum / channels.length) * fade(index * perSample)
+    samples[lead + index - first] = value
+    loudest = Math.max(loudest, Math.abs(value))
+  }
+  const above = Math.max(1, loudest)
+  if (above > 1) for (let index = 0; index < samples.length; index++) samples[index] = (samples[index] ?? 0) / above
+  return {
+    source: { kind: "wav", bytes: mono16(samples, rate), name: line.voice },
+    startFrame,
+    gain: line.gain * above,
+    role: "voice",
+    ...(line.caption === undefined ? {} : { caption: line.caption }),
+    ...(line.speaker === undefined || line.speaker.length === 0 ? {} : { speaker: line.speaker }),
+    script: { text: line.text, ...(line.language === undefined ? {} : { language: line.language }) },
   }
 }

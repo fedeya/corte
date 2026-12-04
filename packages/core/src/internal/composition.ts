@@ -2,15 +2,7 @@ import type * as Effect from "effect/Effect"
 import * as Function from "effect/Function"
 import * as Pipeable from "effect/Pipeable"
 import type * as Schema from "effect/Schema"
-import type {
-  Composition,
-  Entry,
-  Format,
-  Prepared,
-  PrepareError,
-  PrepareRequirements,
-  Provided,
-} from "../composition.ts"
+import type { Composition, Entry, Format, Prepared, PrepareError, PrepareRequirements } from "../composition.ts"
 
 // A composition's value, apart from the public module so that `Composition.make` and
 // `Film.composition` build one alike: its format, its props' Schema, and how it prepares.
@@ -42,9 +34,6 @@ export class CompositionImpl<E, R, Props> extends Pipeable.Class implements Comp
   }
 }
 
-export class EntryImpl<E, R extends Provided, Props>
-  extends CompositionImpl<E, R, Props>
-  implements Entry<E, R, Props>
-{
+export class EntryImpl<E, R, Props> extends CompositionImpl<E, R, Props> implements Entry<E, R, Props> {
   readonly [EntryId] = EntryId
 }

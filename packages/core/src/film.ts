@@ -4,11 +4,15 @@ import * as Context from "effect/Context"
 import * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
 import * as Exit from "effect/Exit"
+import type * as FileSystem from "effect/FileSystem"
+import * as Match from "effect/Match"
 import * as Option from "effect/Option"
+import type * as Path from "effect/Path"
 import * as Schema from "effect/Schema"
 import * as SchemaAST from "effect/SchemaAST"
 import * as Scope from "effect/Scope"
 import { Easing } from "./animation.ts"
+import * as Captions from "./captions.ts"
 import * as Composition from "./composition.ts"
 import * as Cut from "./cut.ts"
 import type { Elements } from "./effect-ui/elements.ts"
@@ -30,13 +34,18 @@ import {
   type Recorder,
   registerKey,
   registerView,
+  type Request,
+  type Spoken,
+  type Take,
   Timeline,
   type Timing,
   type Transition,
 } from "./internal/timeline.ts"
+import * as Wav from "./internal/wav.ts"
 import * as Moment from "./moment.ts"
 import * as Assets from "./render/assets.ts"
 import type * as Sound from "./sound.ts"
+import * as Speech from "./speech/speech.ts"
 import { Tempo } from "./tempo.ts"
 
 // A film's timeline is an ordinary Effect, run in film time: `Effect.sleep` is a pause, `yield*` is
@@ -44,7 +53,7 @@ import { Tempo } from "./tempo.ts"
 // `Effect.race` cuts on whichever comes first, and a shot is a Scope. Laying it out runs it,
 // synchronously, on a clock only waiting moves, and records what plays when.
 
-export { Timing, Transition, Shot, Placed, TempoChange, Fade, Problem } from "./internal/timeline.ts"
+export { Timing, Transition, Shot, Placed, Spoken, TempoChange, Fade, Problem } from "./internal/timeline.ts"
 // Only `Film.layout` provides the timeline's service, so only its type is public: it's what `R` names.
 export type { Timeline } from "./internal/timeline.ts"
 
@@ -419,7 +428,7 @@ export class DuplicateShotError extends Schema.TaggedError<DuplicateShotError>("
  */
 export class DuplicateNameError extends Schema.TaggedError<DuplicateNameError>("corte/Film/DuplicateNameError")(
   "DuplicateNameError",
-  { kind: Schema.Literals(["view", "key", "sound"]), named: Schema.String },
+  { kind: Schema.Literals(["view", "key", "sound", "voice"]), named: Schema.String },
 ) {
   override get message(): string {
     return `Two different ${this.kind}s are named "${this.named}": the film finds each by its name, so make each once and give it a name of its own`
@@ -479,7 +488,7 @@ export class ShotUnfinishedError extends Schema.TaggedError<ShotUnfinishedError>
  */
 export class InvalidValueError extends Schema.TaggedError<InvalidValueError>("corte/Film/InvalidValueError")(
   "InvalidValueError",
-  { what: Schema.Literals(["shot", "transition", "gain", "fade", "tempo"]), detail: Schema.String },
+  { what: Schema.Literals(["shot", "transition", "gain", "fade", "tempo", "line", "voice"]), detail: Schema.String },
 ) {
   override get message(): string {
     return this.detail
@@ -529,6 +538,43 @@ export class TransitionTooLongError extends Schema.TaggedError<TransitionTooLong
   }
 }
 
+/**
+ * A voice couldn't say its lines: its model isn't installed, or failed. `voice` is its key, `lines`
+ * what it was asked to say, and `cause` its error, which says what to do.
+ *
+ * @category errors
+ */
+export class UnsaidError extends Schema.TaggedError<UnsaidError>("corte/Film/UnsaidError")("UnsaidError", {
+  voice: Schema.String,
+  lines: Schema.Array(Schema.String),
+  cause: Speech.SpeechError,
+}) {
+  override get message(): string {
+    const [first] = this.lines
+    const what = this.lines.length === 1 && first !== undefined ? `"${first}"` : `its ${this.lines.length} lines`
+    return `"${this.voice}" couldn't say ${what}: ${this.cause.message}`
+  }
+}
+
+/**
+ * Every run of the timeline met lines it had no takes for, as many runs as a layout makes. A line's
+ * length is known once it's said, so the layout runs again with its take: a line whose text depends
+ * on how long others last can keep asking for new ones.
+ *
+ * @category errors
+ */
+export class TakesKeepChangingError extends Schema.TaggedError<TakesKeepChangingError>(
+  "corte/Film/TakesKeepChangingError",
+)("TakesKeepChangingError", { runs: Schema.Int, lines: Schema.Array(Schema.String) }) {
+  override get message(): string {
+    const said = this.lines
+      .slice(0, 3)
+      .map((line) => `"${line}"`)
+      .join(", ")
+    return `Each of the timeline's ${this.runs} runs met lines it had no take for, the last ${said}${this.lines.length > 3 ? ", …" : ""}: what a line says mustn't change from one run to the next, as it does when it depends on how long other lines last`
+  }
+}
+
 const seconds = (span: Duration.Duration) => {
   const count = Number(Duration.toSeconds(span).toFixed(3))
   return `${count} ${count === 1 ? "second" : "seconds"}`
@@ -570,6 +616,8 @@ export class LayoutError extends Schema.TaggedError<LayoutError>("corte/Film/Lay
     NothingToTransitionFromError,
     TransitionTooLongError,
     NoShotsError,
+    UnsaidError,
+    TakesKeepChangingError,
   ]),
 }) {
   override readonly cause = this.reason
@@ -598,6 +646,8 @@ export interface Layout {
   readonly keys: ReadonlyMap<string, Component.SharedKey.Any>
   /** The sounds it plays, by name. */
   readonly sounds: ReadonlyMap<string, Sound.Sound<string>>
+  /** The WAV of each line's take, by the key `Timing`'s lines give. */
+  readonly takes: ReadonlyMap<string, Uint8Array>
 }
 
 /** The longest a film lays out. */
@@ -605,6 +655,9 @@ const longest = Moment.makeUnsafe("6 hours")
 
 /** How much may happen at one instant before the timeline is taken for stuck. */
 const tasksPerInstant = 100_000
+
+/** How many times a layout runs a timeline to learn how long its lines last. */
+const runs = 8
 
 /**
  * Lays a film out: runs its timeline in film time, synchronously, and returns when every shot and
@@ -619,11 +672,34 @@ export const layout = <E, R>(
 ): Effect.Effect<Layout, LayoutError | E, Exclude<Exclude<R, Scope.Scope>, Timeline>> =>
   Effect.map(run(timeline), ({ layout }) => layout)
 
-// Lays a film out, and keeps what draws each of its shots, for `Film.composition`.
+// Lays a film out, and keeps what draws each of its shots, for `Film.composition`. A line lasts as
+// long as its take, which its voice says between runs: a run that meets lines without takes guesses
+// how long they last, and the layout asks for them and runs the timeline again, until one meets none.
 const run = Effect.fnUntraced(function* <E, R>(timeline: Effect.Effect<void, E, R>) {
   const context = yield* Effect.context<Exclude<Exclude<R, Scope.Scope>, Timeline>>()
+  const takes = new Map<string, Take>()
+  for (let round = 1; ; round++) {
+    const { recorder, outcome } = yield* once(timeline, context, takes)
+    // A run that met every take is the layout; one that met a value no film can have fails without asking for more.
+    const failed = recorder.invalid !== undefined || recorder.clash !== undefined
+    if (recorder.requests.size === 0 || failed) return yield* finish(recorder, outcome, context)
+    if (round === runs) {
+      return yield* fail(
+        new TakesKeepChangingError({ runs, lines: [...recorder.requests.values()].map(({ line }) => line.text) }),
+      )
+    }
+    yield* sayRequested(recorder.requests, takes)
+  }
+})
+
+// One run of the timeline in film time, with the takes said so far.
+const once = Effect.fnUntraced(function* <E, R>(
+  timeline: Effect.Effect<void, E, R>,
+  context: Context.Context<Exclude<Exclude<R, Scope.Scope>, Timeline>>,
+  takes: ReadonlyMap<string, Take>,
+) {
   const scope = yield* Scope.make()
-  const recorder = makeRecorder(scope)
+  const recorder = makeRecorder(scope, takes)
   const outcome = FilmTime.run(
     (inFilmTime) =>
       timeline.pipe(
@@ -638,6 +714,54 @@ const run = Effect.fnUntraced(function* <E, R>(timeline: Effect.Effect<void, E, 
       ),
     { seed: "corte/Film", limit: longest, tasksPerInstant },
   )
+  return { recorder, outcome }
+})
+
+// Asks each voice for the takes a run met without, all of a voice's at once, and keeps them.
+const sayRequested = Effect.fnUntraced(function* (requests: ReadonlyMap<string, Request>, takes: Map<string, Take>) {
+  // By voice, each cast once: an implementation two voices share says each one's lines apart.
+  const groups = new Map<string, Array<[string, Request]>>()
+  for (const entry of requests) {
+    const asked = groups.get(entry[1].voice)
+    if (asked === undefined) groups.set(entry[1].voice, [entry])
+    else asked.push(entry)
+  }
+  for (const asked of groups.values()) {
+    const [first] = asked
+    if (first === undefined) continue
+    const { voice, implementation } = first[1]
+    const unsaid = (lines: ReadonlyArray<string>, cause: Speech.SpeechError) =>
+      new LayoutError({ reason: new UnsaidError({ voice, lines, cause }) })
+    const wavs = yield* implementation.speak(asked.map(([, { line }]) => line)).pipe(
+      Effect.mapError((cause) =>
+        unsaid(
+          asked.map(([, { line }]) => line.text),
+          cause,
+        ),
+      ),
+    )
+    for (const [index, [key, { line }]] of asked.entries()) {
+      const wav = wavs[index]
+      const read = wav === undefined ? undefined : Wav.read(wav)
+      const samples = read?.channels[0]?.length ?? 0
+      if (wav === undefined || read === undefined || samples === 0) {
+        const message =
+          wav === undefined
+            ? "its voice said nothing for it"
+            : "its voice's take isn't a WAV of 16-bit PCM or 32-bit float samples"
+        return yield* unsaid([line.text], new Speech.SpeechError({ message }))
+      }
+      takes.set(key, { wav, length: Duration.seconds(samples / read.sampleRate) })
+    }
+  }
+})
+
+// A run that met every line's take: how it ended, checked, and what it recorded, settled.
+const finish = Effect.fnUntraced(function* <E, R>(
+  recorder: Recorder,
+  outcome: FilmTime.Outcome<void, E>,
+  context: Context.Context<Exclude<Exclude<R, Scope.Scope>, Timeline>>,
+) {
   switch (outcome._tag) {
     case "Waiting":
       return yield* fail(new WaitsOutsideError({ at: outcome.at }))
@@ -663,7 +787,13 @@ const run = Effect.fnUntraced(function* <E, R>(timeline: Effect.Effect<void, E, 
     else invalid(recorder, "tempo", `A tempo of ${describeTempo(tempo.value)} isn't one a film can keep`)
   }
   const timing = yield* settle(recorder)
-  const laidOut: Layout = { timing, views: recorder.views, keys: recorder.keys, sounds: recorder.soundsByName }
+  const takes = new Map(
+    timing.lines.flatMap(({ take }) => {
+      const said = recorder.takes.get(take)
+      return said === undefined ? [] : [[take, said.wav] as const]
+    }),
+  )
+  const laidOut: Layout = { timing, views: recorder.views, keys: recorder.keys, sounds: recorder.soundsByName, takes }
   return { layout: laidOut, drawers: recorder.drawers }
 })
 
@@ -723,6 +853,7 @@ const settle = Effect.fnUntraced(function* (recorder: Recorder) {
   }
   const end = covered
   const sounds = recorder.sounds.map((sound) => ({ ...sound, end: Moment.max(sound.start, sound.end ?? end) }))
+  const lines = recorder.lines.map((line) => ({ ...line, end: line.end ?? line.start }))
   const problems: Array<Timing["problems"][number]> = [
     ...sounds
       .filter((sound) => Moment.isLessThan(sound.start, Moment.zero))
@@ -733,6 +864,10 @@ const settle = Effect.fnUntraced(function* (recorder: Recorder) {
           !sound.loop && sound.role !== "music" && sound.role !== "ambience" && Moment.isGreaterThan(sound.end, end),
       )
       .map((sound) => ({ _tag: "SoundPastEnd" as const, sound: sound.sound, end: sound.end })),
+    ...lines
+      .filter((line) => Moment.isGreaterThan(line.end, end))
+      .map((line) => ({ _tag: "LinePastEnd" as const, voice: line.voice, text: line.text, end: line.end })),
+    ...overlaps(lines),
   ]
   const timing: Timing = {
     end,
@@ -743,12 +878,27 @@ const settle = Effect.fnUntraced(function* (recorder: Recorder) {
         : { _tag: "Props" as const, ...shared, props: value?._tag === "Props" ? value.props : {} }
     }),
     sounds,
+    lines,
     tempo: recorder.tempo,
     fades: recorder.fades,
     problems,
   }
   return timing
 })
+
+// One voice says one line at a time: a line it starts before its last ends is likely a mistake.
+const overlaps = (lines: ReadonlyArray<Spoken>) => {
+  const last = new Map<string, Spoken>()
+  const found: Array<Timing["problems"][number]> = []
+  for (const line of [...lines].sort((a, b) => Moment.Order(a.start, b.start))) {
+    const before = last.get(line.voice)
+    if (before !== undefined && Moment.isLessThan(line.start, before.end)) {
+      found.push({ _tag: "LinesOverlap", voice: line.voice, first: before.text, second: line.text, at: line.start })
+    }
+    if (before === undefined || Moment.isGreaterThan(line.end, before.end)) last.set(line.voice, line)
+  }
+  return found
+}
 
 // ---------------------------------------------------------------------------
 // A film as a composition.
@@ -920,6 +1070,7 @@ const prepare = Effect.fnUntraced(function* <E, R, RA, S>(
 ) {
   const format = Object.freeze({ ...(yield* decodeFormat(options.video)) })
   const { fps } = format
+  const platform = yield* Effect.context<FileSystem.FileSystem | Path.Path>()
   const assets = yield* Assets.load(options.assets, format)
   const { layout: laidOut, drawers } = yield* run(timeline.pipe(Effect.provideService(Assets.Assets, assets)))
   const { timing } = laidOut
@@ -1015,18 +1166,39 @@ const prepare = Effect.fnUntraced(function* <E, R, RA, S>(
         : { transition: { kind: shot.enter.kind, durationInFrames: frames } }),
     }
   })
-  const audio = yield* Effect.cached(Effect.sync(() => soundtrack(timing, laidOut.sounds, fps)))
-  // What the layout found likely wrong, at the frame it's heard: a film has no voices yet to check.
-  const problems = timing.problems.map((problem) =>
-    problem._tag === "SoundBeforeStart"
-      ? {
-          frame: 0,
-          message: `"${problem.sound}" starts ${seconds(Moment.distance(problem.start, Moment.zero))} before the film: what plays before the film starts isn't heard`,
-        }
-      : {
-          frame: video.durationInFrames,
-          message: `"${problem.sound}" plays ${seconds(Moment.distance(timing.end, problem.end))} past the film's end, which cuts it: end it sooner, or let a shot run until it's done`,
-        },
+  const audio = yield* Effect.cached(Effect.sync(() => soundtrack(timing, laidOut.sounds, laidOut.takes, fps)))
+  // What the layout found likely wrong, at the frame it's heard.
+  const frameOf = (moment: Moment.Moment) => Math.min(video.durationInFrames, Moment.toFrame(moment, fps))
+  const problems = timing.problems.map(
+    Match.valueTags({
+      SoundBeforeStart: (problem) => ({
+        frame: 0,
+        message: `"${problem.sound}" starts ${seconds(Moment.distance(problem.start, Moment.zero))} before the film: what plays before the film starts isn't heard`,
+      }),
+      SoundPastEnd: (problem) => ({
+        frame: video.durationInFrames,
+        message: `"${problem.sound}" plays ${seconds(Moment.distance(timing.end, problem.end))} past the film's end, which cuts it: end it sooner, or let a shot run until it's done`,
+      }),
+      LinePastEnd: (problem) => ({
+        frame: video.durationInFrames,
+        message: `"${problem.voice}" says "${problem.text}" ${seconds(Moment.distance(timing.end, problem.end))} past the film's end, which cuts it: say it sooner, or let a shot run until it's said`,
+      }),
+      LinesOverlap: (problem) => ({
+        frame: frameOf(problem.at),
+        message: `"${problem.voice}" starts "${problem.second}" while still saying "${problem.first}": one voice says one line at a time, so wait for the first, or give the second another voice`,
+      }),
+    }),
+  )
+  // Each line with a caption, on screen from its first frame while it's said, and a little after.
+  const captions = yield* Effect.cached(
+    audio.pipe(
+      Effect.flatMap((sound) =>
+        sound === undefined || !sound.clips.some((clip) => clip.caption !== undefined)
+          ? Effect.succeed([])
+          : Captions.cues({ clips: sound.clips, fps, totalFrames: video.durationInFrames }),
+      ),
+      Effect.provideContext(platform),
+    ),
   )
   const prepared: Composition.Prepared<SceneTreeError> = {
     video,
@@ -1034,7 +1206,7 @@ const prepare = Effect.fnUntraced(function* <E, R, RA, S>(
     sceneAt,
     scenes,
     audio,
-    captions: Effect.succeed([]),
+    captions,
     cues: Effect.succeed({}),
     problems: Effect.succeed(problems),
   }
