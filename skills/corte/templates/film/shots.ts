@@ -151,11 +151,11 @@ export const Landing = Video.view({
     const settle = Animation.progress(now.frame, 0, 24, "easeOut")
     const scale = lerp(0.62, 0.5, settle)
     // The opening's first frame, as the film drew it.
-    const hook = Option.map(Cut.find(h.reads.cut, Hook), (shot) =>
-      Video.at(h, { key: "hook", now: Cut.time(h.reads.cut, shot.start, { shot }) }, () =>
-        Hook(h, { key: "hook", props: shot.props }),
-      ),
-    )
+    const hook = Option.gen(function* () {
+      const shot = yield* Cut.find(h.reads.cut, Hook)
+      const now = yield* Cut.time(h.reads.cut, shot.start, { shot })
+      return Video.at(h, { key: "hook", now }, () => Hook(h, { key: "hook", props: shot.props }))
+    })
     return h.group(
       h.rect.geometry(full).style({ fill: color.surface }),
       h.group

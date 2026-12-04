@@ -16,6 +16,7 @@ import type * as Film from "./film.ts"
 import * as Internal from "./internal/composition.ts"
 import * as Decoded from "./internal/decoded.ts"
 import type { Gpu } from "./internal/gpu.ts"
+import type * as Moment from "./moment.ts"
 import * as Assets from "./render/assets.ts"
 import * as Scene from "./scene.ts"
 import type * as Speech from "./speech/speech.ts"
@@ -537,6 +538,13 @@ export interface Prepared<E> {
    * end, and a voice that starts a line before its last one ends. `corte timeline` lists them.
    */
   readonly warnings: ReadonlyArray<Warning>
+  /**
+   * corte's own, a film's alone: what `Film.still` draws one shot with, by its view's name, its key
+   * when the film has two shots of the view, and how far into the shot.
+   */
+  readonly [Internal.StillId]?:
+    | ((view: string, key: string | undefined, at: Moment.Moment) => Effect.Effect<Scene.Frame, E | FrameError>)
+    | undefined
 }
 
 const decodeSpec = Schema.decodeUnknownEffect(Spec, { onExcessProperty: "error" })

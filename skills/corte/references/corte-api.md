@@ -461,11 +461,12 @@ export const Reveal = Video.view({
   `Cut.find(cut, View)` finds a shot (next section) and `Cut.at(cut, moment)` the shot on screen
   then, which `Cut.is(View)` tells by its view: `Option.exists(Cut.at(cut, now.at), Cut.is(Night))`.
 - Rendering a view that reads the moment, or opens a window, with no moment above it doesn't
-  type-check. `Film.composition` and `VideoUI.composition` provide one. `VideoUI.prerender` and
-  `VideoUI.mount` draw a view alone under the shared values they're given, by key:
-  `{ shared: [[Video.Time, now], [Cut.Cut, cut]] }`. Don't build a film's moment by hand:
-  `Cut.time(cut, moment, { shot })` is the one the film gives a shot's view, and `Cut.time(cut,
-  moment)` a caption's, the cut `Cut.fromTiming((yield* Film.layout(timeline)).timing, fps)`.
+  type-check. `Film.composition` and `VideoUI.composition` provide one. To check a shot of your
+  film, draw it alone as the film does, `Film.still(yield* Composition.prepare(film), Night, { at:
+  "0.5 seconds" })`, half a second into the shot, with nothing rebuilt by hand; `corte frame
+  Film.ts --scene Night --at 0.5s` prints the whole frame. `VideoUI.prerender` draws a component on
+  its own terms, under shared values you give by key, written in the call or `as const`:
+  `{ shared: [[Video.Time, now], [Mood, { hue: 30 }]] }`.
 
 ## Frames of the film inside the film
 
@@ -484,16 +485,16 @@ devices that cost a video editor a render pass:
 The cut says where each shot is and what it was drawn with: `Cut.find(h.reads.cut, Hook)` is an
 `Option` of `{ key, view, start, end, props }`, the props decoded with the view's own Schema. Draw
 it `Video.at` its own moment, so its windows count from its start and not from the shot that draws
-it; `Cut.time(h.reads.cut, moment, { shot })` is the moment the film gave it then, with no frame
-counted by hand:
+it; `Cut.time(h.reads.cut, moment, { shot })` is the moment the film gave it then, an `Option`,
+with no frame counted by hand:
 
 ```ts
-const hook = Option.map(Cut.find(h.reads.cut, Hook), (shot) =>
+const hook = Option.gen(function* () {
+  const shot = yield* Cut.find(h.reads.cut, Hook)
   // its first frame; half a second in is Moment.add(shot.start, "0.5 seconds")
-  Video.at(h, { key: "hook", now: Cut.time(h.reads.cut, shot.start, { shot }) }, () =>
-    Hook(h, { key: "hook", props: shot.props }),
-  ),
-)
+  const now = yield* Cut.time(h.reads.cut, shot.start, { shot })
+  return Video.at(h, { key: "hook", now }, () => Hook(h, { key: "hook", props: shot.props }))
+})
 return h.group(Backdrop(h), Option.getOrNull(hook))
 ```
 

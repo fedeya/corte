@@ -172,7 +172,8 @@ export function shot<
   view: View<Name, Props, Model, Msg, Events, S> &
     ReadsOnly<
       Exclude<S, Given>,
-      "a shot's view reads only Video.Time, Video.Fonts and Cut.Cut: share the rest, Film.shot(view, program, { shares: Key })"
+      "a shot's view reads only Video.Time, Video.Fonts and Cut.Cut: share the rest, Film.shot(view, program, { shares: Key })",
+      "a shot's view needs no service and no atom: give it what it needs as props, or share it"
     >,
   program: Effect.Effect<A, E, R>,
   options?: ShotOptions,
@@ -197,7 +198,8 @@ export function shot<
   view: View<Name, Props, Model, Msg, Events, S> &
     ReadsOnly<
       Exclude<S, Given | Component.Shared<NoInfer<Owner>>>,
-      "a shot's view reads only Video.Time, Video.Fonts, Cut.Cut and the key its shot shares"
+      "a shot's view reads only Video.Time, Video.Fonts, Cut.Cut and the key its shot shares",
+      "a shot's view needs no service and no atom: give it what it needs in the value its shot shares"
     > &
     WithoutProps<Props>,
   program: Effect.Effect<A, E, R>,
@@ -1074,6 +1076,63 @@ export function composition<Props, E, R, RA, S, C>(
 }
 
 /**
+ * A shot of a prepared film, alone, as the film draws it `at` into the shot: its view under the
+ * moment, the fonts and the cut the film gives it on that frame, and the value its shot shares, with
+ * no transition and no caption over it. `at` counts from the shot's start, as
+ * `corte frame Film.ts --scene Night --at 0.5s` does, and is its first frame by default. It's the
+ * film's shot of `view`, or of `key` when the film has two. When the film has no such shot, or `at`
+ * is before the shot or past it, a `Composition.FrameError` says so, and a composition that isn't a
+ * film has no shots.
+ *
+ * ```ts
+ * import { Composition, Film, Video } from "corte"
+ * import { Effect, Schema } from "effect"
+ *
+ * const Title = Video.view({
+ *   name: "Title",
+ *   props: Schema.Struct({ text: Schema.String }),
+ *   reads: { time: Video.Time },
+ *   view: (h, { text }) => h.label.geometry({ x: 0, y: 40 }).children(`${text} ${h.reads.time.frame}`),
+ * })
+ *
+ * const film = Film.composition({
+ *   video: { width: 320, height: 80, fps: 30 },
+ *   assets: { fonts: { Inter: new URL("./Inter-SemiBold.otf", import.meta.url) } },
+ *   timeline: () =>
+ *     Effect.gen(function* () {
+ *       yield* Film.shot(Title, Effect.as(Effect.sleep("1 second"), { text: "Day" }))
+ *       yield* Film.shot(Title, Effect.as(Effect.sleep("1 second"), { text: "Night" }), { key: "night" })
+ *     }),
+ * })
+ *
+ * // "Night 15": the night half a second in, as the film draws it.
+ * export const check = Effect.gen(function* () {
+ *   const prepared = yield* Composition.prepare(film)
+ *   return yield* Film.still(prepared, Title, { key: "night", at: "0.5 seconds" })
+ * })
+ * ```
+ *
+ * @category shots
+ */
+export const still = <E>(
+  prepared: Composition.Prepared<E>,
+  view: { readonly definition: { readonly name: string } },
+  options: { readonly at?: Duration.Input | undefined; readonly key?: string | undefined } = {},
+): Effect.Effect<Scene.Frame, E | Composition.FrameError> => {
+  const draw = prepared[Internal.StillId]
+  const name = view.definition.name
+  if (draw === undefined) {
+    return Effect.fail(
+      new Composition.FrameError({
+        reason: new Composition.UnknownSceneError({ scene: options.key ?? name, available: [] }),
+      }),
+    )
+  }
+  // A span a moment can't hold is a mistake in the call, as `Moment.makeUnsafe` takes it.
+  return Effect.suspend(() => draw(name, options.key, Moment.makeUnsafe(options.at ?? Duration.zero)))
+}
+
+/**
  * A shot no frame shows: the next shot starts in the frame it starts in, at the film's frame rate,
  * and a frame shows the last shot to start in it.
  *
@@ -1189,6 +1248,31 @@ const prepare = Effect.fnUntraced(function* <E, R, RA, S, C>(
       cut,
       viewport: format,
     })
+
+  // One shot alone, `at` into it, on the frame that shows it there, as that frame draws it.
+  const still = (name: string, key: string | undefined, at: Moment.Moment) => {
+    const placed = shots.find(({ shot }) => shot.view === name && (key === undefined || shot.key === key))
+    if (placed === undefined) {
+      return Effect.fail(
+        new Composition.FrameError({
+          reason: new Composition.UnknownSceneError({
+            scene: key ?? name,
+            available: shots.map(({ shot }) => shot.key),
+          }),
+        }),
+      )
+    }
+    const frame = Moment.toFrame(at, fps)
+    const durationInFrames = placed.last - placed.first
+    if (frame < 0 || frame >= durationInFrames) {
+      return Effect.fail(
+        new Composition.FrameError({
+          reason: new Composition.OutsideSceneError({ scene: placed.shot.key, frame, durationInFrames }),
+        }),
+      )
+    }
+    return draw(placed, placed.first + frame)
+  }
 
   // Two shots over a transition centred on their cut, the incoming one over the outgoing one as the
   // frame goes through it: every frame of it shows both.
@@ -1306,6 +1390,7 @@ const prepare = Effect.fnUntraced(function* <E, R, RA, S, C>(
     layout: laidOut,
     captions: cues,
     warnings,
+    [Internal.StillId]: still,
   }
   return prepared
 })

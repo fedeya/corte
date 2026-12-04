@@ -102,17 +102,18 @@ export class PreviewUnavailableError extends Schema.TaggedError<PreviewUnavailab
 }
 
 /**
- * A value given to draw a component under, `VideoUI.prerender`'s or `VideoUI.mount`'s `shared`, isn't
- * one its key takes, such as a moment at 0 fps or a cut at 29.97: each is decoded with its key's own
- * Schema before anything is drawn. `key` is the key as a view reads it, `Video.Time` or `Cut.Cut`.
+ * A value `VideoUI.prerender`'s `shared` gives isn't one its key takes, such as a moment at 0 fps or
+ * a cut at 29.97: each is decoded with its key's own Schema before anything is drawn. `key` is the key
+ * as a view reads it, `Video.Time` or `Cut.Cut`, and `cause` the Schema's error.
  *
  * @category errors
  */
 export class InvalidSharedValueError extends Schema.TaggedError<InvalidSharedValueError>(
   "corte/VideoUI/InvalidSharedValueError",
-)("InvalidSharedValueError", { key: Schema.String, problem: Schema.String }) {
+)("InvalidSharedValueError", { key: Schema.String, cause: Schema.Defect() }) {
   override get message(): string {
-    return `The value given for ${this.key} isn't one it takes: ${this.problem}`
+    const cause = this.cause instanceof Error ? this.cause.message : String(this.cause)
+    return `The value given for ${this.key} isn't one it takes: ${cause}`
   }
 }
 
@@ -365,7 +366,11 @@ type Framed<Name extends string, Props, Model, Msg, Events, Reads> = Component.C
   Reads,
   Elements
 > &
-  ReadsOnly<Exclude<Reads, Provided>, "a composition's component reads only Video.Time and Video.Fonts">
+  ReadsOnly<
+    Exclude<Reads, Provided>,
+    "a composition's component reads only Video.Time and Video.Fonts",
+    "a composition's component needs no service and no atom: draw what it needs from its props"
+  >
 
 type Rooted<Name extends string, Props, Model, Msg, Events, R> = Component.Component<
   Name,
@@ -423,18 +428,25 @@ type Given<O extends ReadonlyArray<Component.SharedKey.Any>> = {
   readonly [K in keyof O]: readonly [key: O[K], value: Component.Shared.Value<O[K]>]
 }
 
-// An atom's key is read from the atom's registry, not from an owner above, so it can't be given.
-type NoAtomKeys<O extends ReadonlyArray<Component.SharedKey.Any>> = [
+// Keys a value can't stand in for: an atom's, read from the atom's registry, not from an owner above;
+// and one whose owner receives messages, which only that owner can take.
+type Givable<O extends ReadonlyArray<Component.SharedKey.Any>> = ([
   Exclude<Component.Shared.Of<O[number]>, Component.Shared.Any>,
 ] extends [never]
   ? unknown
-  : { readonly "an atom's key reads its atom: provide the atom's registry instead of a value": never }
+  : { readonly "an atom's key reads its atom: provide the atom's registry instead of a value": never }) &
+  ([Component.Shared.Receives<O[number]>] extends [never]
+    ? unknown
+    : {
+        readonly "this key's owner receives messages, which a value can't take: draw the component under that owner": never
+      })
 
 // What a component drawn alone reads that it isn't given: shared state only, since what else it
-// needs, a service, stays in the Effect's requirements, where an Effect asks for one.
+// needs, a service, stays in the Effect's requirements, where an Effect asks for one. A list built
+// before the call loses which key is which unless it's `as const`, so the hint says so.
 type DrawnAlone<R, O extends ReadonlyArray<Component.SharedKey.Any>> = ReadsOnly<
   Extract<Exclude<R, Component.Shared.Of<O[number]>>, Component.Shared.Any>,
-  "it reads shared state it isn't given: give it, { shared: [[Key, value]] }"
+  "it reads shared state it isn't given: give it, { shared: [[Key, value]] }, written in the call or as const"
 >
 
 // A key as a view reads it, for messages: the export's name for corte's own.
@@ -490,6 +502,34 @@ const under = <Name extends string, Props, Model, Msg, Events, R>(
   return { root, path }
 }
 
+// A path below the owners as it is with the component drawn alone: `/Given/TimeProvider[]/Clock[]/Hand[]`
+// is `/Clock/Hand[]`, in the errors a drawing fails with.
+const alone =
+  (path: string, name: string) =>
+  (error: SceneTreeError): SceneTreeError => {
+    const local = (at: string) => (at === path || at.startsWith(`${path}/`) ? `/${name}${at.slice(path.length)}` : at)
+    const { reason } = error
+    switch (reason._tag) {
+      case "ComponentFailedError":
+        return new SceneTreeError({
+          reason: new ComponentFailedError({
+            component: reason.component,
+            path: local(reason.path),
+            phase: reason.phase,
+            cause: reason.cause,
+          }),
+        })
+      case "ComponentDeferredError":
+        return new SceneTreeError({ reason: new ComponentDeferredError({ paths: reason.paths.map(local) }) })
+      case "CommandIssuedError":
+        return new SceneTreeError({
+          reason: new CommandIssuedError({ path: local(reason.path), command: reason.command }),
+        })
+      default:
+        return error
+    }
+  }
+
 // Each value decoded with its key's own Schema, before anything is drawn: a moment at 0 fps fails
 // here, naming its key, not in the view that reads it.
 const decodeGiven = (shared: ReadonlyArray<readonly [Keyed, unknown]>) =>
@@ -498,10 +538,7 @@ const decodeGiven = (shared: ReadonlyArray<readonly [Keyed, unknown]>) =>
       ? Effect.succeed(value)
       : Schema.decodeUnknownEffect(Schema.toType(key.sharesSchema))(value).pipe(
           Effect.mapError(
-            (cause) =>
-              new SceneTreeError({
-                reason: new InvalidSharedValueError({ key: keyName(key), problem: cause.message }),
-              }),
+            (cause) => new SceneTreeError({ reason: new InvalidSharedValueError({ key: keyName(key), cause }) }),
           ),
         ),
   )
@@ -520,46 +557,33 @@ const modelAt = <Model>(
 
 /**
  * Renders a component tree once, server-side, into a scene frame, and returns its Model. A component
- * that reads shared state, as a shot's view reads the moment, the fonts and the film's cut, is drawn
- * under the values `shared` gives, each under the key it's read by, as Effect UI's `Steps.given`
- * gives them: `{ shared: [[Video.Time, now], [Cut.Cut, cut]] }`. One that reads a key it isn't given
- * doesn't compile. Each value is decoded with its key's Schema first, and one it doesn't take fails
- * with `InvalidSharedValueError`.
- *
- * `Cut.time` gives the moment a film gives a view: a shot's, counted from the frame it starts in, or
- * a caption's, the film's own. With `Cut.find` for its props, a shot's view is drawn alone as the
- * film draws it.
+ * that reads shared state is drawn under the values `shared` gives, each under the key it's read by,
+ * as Effect UI's `Steps.given` gives them: `{ shared: [[Video.Time, now], [Mood, { hue: 30 }]] }`,
+ * written in the call or `as const`. One that reads a key it isn't given doesn't compile. Each value
+ * is decoded with its key's Schema first, and one it doesn't take fails with
+ * `InvalidSharedValueError`. It's for a component on its own terms, at a moment and under values you
+ * choose; a shot of a film, as the film draws it, is `Film.still`'s.
  *
  * ```ts
- * import { Cut, Film, Moment, Video, VideoUI } from "corte"
- * import { Effect, Option } from "effect"
+ * import { Video, VideoUI } from "corte"
+ * import { Component } from "effect/ui"
+ * import { Schema } from "effect"
  *
- * const Day = Video.view({ name: "Day", view: (h) => h.group() })
+ * const Mood = Component.sharedKey({ name: "MoodProvider", schema: Schema.Struct({ hue: Schema.Finite }) })
  *
- * // Says which shot is on screen, and its frame.
- * const Night = Video.view({
- *   name: "Night",
- *   reads: { time: Video.Time, cut: Cut.Cut },
- *   view: (h) => {
- *     const day = Option.exists(Cut.at(h.reads.cut, h.reads.time.at), Cut.is(Day))
- *     return h.label.geometry({ x: 0, y: 40 }).children(`${day ? "day" : "night"} ${h.reads.time.frame}`)
- *   },
+ * // Says its frame, and the mood above it.
+ * const Sky = Video.view({
+ *   name: "Sky",
+ *   reads: { time: Video.Time, mood: Mood },
+ *   view: (h) => h.label.geometry({ x: 0, y: 40 }).children(`${h.reads.mood.hue}° at ${h.reads.time.frame}`),
  * })
  *
- * // Night as the film draws it a second and a half in: "night 15", half a second into its shot.
- * export const check = Effect.gen(function* () {
- *   const layout = yield* Film.layout(
- *     Effect.gen(function* () {
- *       yield* Film.shot(Day, Effect.sleep("1 second"))
- *       yield* Film.shot(Night, Effect.sleep("1 second"))
- *     }),
- *   )
- *   const cut = Cut.fromTiming(layout.timing, 30)
- *   const shot = yield* Effect.fromOption(Cut.find(cut, Night))
- *   const now = Cut.time(cut, Moment.makeUnsafe("1.5 seconds"), { shot })
- *   return yield* VideoUI.prerender(Night, shot.props, { width: 320, height: 80 }, {
- *     shared: [[Video.Time, now], [Cut.Cut, cut]],
- *   })
+ * // "30° at 12": the sky at its twelfth frame of sixty, under a warm mood.
+ * export const check = VideoUI.prerender(Sky, {}, { width: 320, height: 80 }, {
+ *   shared: [
+ *     [Video.Time, Video.makeNow({ frame: 12, durationInFrames: 60, fps: 30 })],
+ *     [Mood, { hue: 30 }],
+ *   ],
  * })
  * ```
  *
@@ -577,7 +601,7 @@ export function prerender<
   component: Rooted<Name, Props, Model, Msg, Events, R> & DrawnAlone<R, O>,
   props: Props,
   viewport: Scene.Viewport,
-  options?: { readonly shared?: Given<O> | undefined } & NoAtomKeys<O>,
+  options?: { readonly shared?: Given<O> | undefined } & Givable<O>,
 ): Effect.Effect<
   { readonly scene: Scene.Frame; readonly model: Model },
   SceneTreeError,
@@ -603,7 +627,7 @@ export function prerender<Name extends string, Props, Model, Msg, Events, R>(
     const values = yield* decodeGiven(shared)
     const { scene, models } = yield* render(root, { values, props }, viewport)
     return { scene, model: yield* modelAt(component, models, path) }
-  })
+  }).pipe(Effect.mapError(alone(path, component.definition.name)))
 }
 
 // The props of a component that takes none, as its own Schema has them.
@@ -724,7 +748,8 @@ export function composition<Props, R = never, S = never>({
 // of its own.
 type CaptionReads<S> = ReadsOnly<
   Exclude<S, Provided | Component.Shared<"CutProvider">>,
-  "a caption reads only Video.Time, Video.Fonts and Cut.Cut"
+  "a caption reads only Video.Time, Video.Fonts and Cut.Cut",
+  "a caption needs no service and no atom: draw it from the caption and the cut"
 >
 
 /**
@@ -867,123 +892,36 @@ const mountTree = Effect.fnUntraced(function* <Name extends string, Props, Model
 })
 
 /**
- * A component mounted for a live preview: each capture commits a change and returns the frame it
- * draws, with the component's Model.
+ * A component mounted for a live preview: each capture commits new props, messages, or both, and
+ * returns the frame they draw, with the component's Model, as Effect UI's `Root` takes props and
+ * messages.
  *
  * @category preview
  */
-export interface Mounted<Change, Model> {
+export interface Mounted<Model, Msg, Props> {
   /** Commits `change` and returns the frame it draws. Only the components that read what changed draw again. */
-  readonly capture: (
-    change?: Change,
-  ) => Effect.Effect<{ readonly scene: Scene.Frame; readonly model: Model }, SceneTreeError>
+  readonly capture: (change?: {
+    readonly props?: Props
+    readonly messages?: ReadonlyArray<Msg>
+  }) => Effect.Effect<{ readonly scene: Scene.Frame; readonly model: Model }, SceneTreeError>
 }
 
 /**
  * Mounts a component for a live preview, for the life of the scope: `capture` commits new props,
- * messages, or both, and returns the frame. Commands fail the capture, as they fail the export.
- *
- * A component that reads shared state is mounted under the values `shared` gives, each under the
- * key it's read by, as `VideoUI.prerender` draws it: `{ shared: [[Video.Time, now]] }`, and a value
- * its key doesn't take fails the mount with `InvalidSharedValueError`. A capture
- * then gives new props, new values for those keys, or both, so it moves through time with
- * `capture({ shared: [[Video.Time, Cut.time(cut, moment)]] })`. It's mounted below the owners, so it
- * takes no messages: a component with a Model takes what changes as a prop instead.
+ * messages, or both, and returns the frame. Commands fail the capture, as they fail the export. A
+ * component that reads shared state it isn't given doesn't compile: mount the component that owns
+ * it, or draw it once with `VideoUI.prerender`, which gives values by key.
  *
  * @category preview
  */
-export function mount<Name extends string, Props, Model, Msg, Events, R>(
+export const mount = <Name extends string, Props, Model, Msg, Events, R>(
   component: Rooted<Name, Props, Model, Msg, Events, R> & DrawnAlone<R, []>,
   props: Props,
   viewport: Scene.Viewport,
-): Effect.Effect<
-  Mounted<{ readonly props?: Props; readonly messages?: ReadonlyArray<Msg> }, Model>,
-  never,
-  Scope.Scope | R
->
-export function mount<
-  Name extends string,
-  Props,
-  Model,
-  Msg,
-  Events,
-  R,
-  const O extends ReadonlyArray<Component.SharedKey.Any>,
->(
-  component: Rooted<Name, Props, Model, Msg, Events, R> & DrawnAlone<R, O>,
-  props: Props,
-  viewport: Scene.Viewport,
-  options: { readonly shared: Given<O> } & NoAtomKeys<O>,
-): Effect.Effect<
-  Mounted<{ readonly props?: Props; readonly shared?: ReadonlyArray<Given<O>[number]> }, Model>,
-  SceneTreeError,
-  Scope.Scope | Exclude<R, Component.Shared.Of<O[number]>>
->
-// The overloads check what the component reads and what each key is given; past them, a key is any
-// key, and its value is decoded with its Schema.
-export function mount<Name extends string, Props, Model, Msg, Events, R>(
-  component: Rooted<Name, Props, Model, Msg, Events, R>,
-  props: Props,
-  viewport: Scene.Viewport,
-  options?: { readonly shared: ReadonlyArray<readonly [Keyed, unknown]> },
-): Effect.Effect<unknown, SceneTreeError, unknown> {
-  if (options === undefined) {
-    return mountTree(component, props, viewport).pipe(
-      Effect.map((live): Mounted<{ readonly props?: Props; readonly messages?: ReadonlyArray<Msg> }, Model> => ({
-        capture: (change) => Effect.map(live.capture(change), ({ scene, model }) => ({ scene, model })),
-      })),
-      Effect.withSpan("VideoUI.mount"),
-    )
-  }
-  return mountGiven(component, props, viewport, options.shared).pipe(Effect.withSpan("VideoUI.mount"))
-}
-
-// A component mounted under an owner of each key given: a capture moves the values under them.
-const mountGiven = Effect.fnUntraced(function* <Name extends string, Props, Model, Msg, Events, R>(
-  component: Rooted<Name, Props, Model, Msg, Events, R>,
-  props: Props,
-  viewport: Scene.Viewport,
-  shared: ReadonlyArray<readonly [Keyed, unknown]>,
-) {
-  const keys = shared.map(([key]) => key)
-  const { root, path } = under(component, keys)
-  const values = yield* decodeGiven(shared)
-  const current = yield* Ref.make({ values, props })
-  const live = yield* mountTree(root, { values, props }, viewport)
-  // The next values and props, from what changed: a value replaces the one under its key.
-  const next = Effect.fnUntraced(function* (change: {
-    readonly props?: Props | undefined
-    readonly shared?: ReadonlyArray<readonly [Keyed, unknown]> | undefined
-  }) {
-    const given = change.shared ?? []
-    const unmounted = given.find(([key]) => !keys.includes(key))
-    if (unmounted !== undefined) {
-      return yield* new SceneTreeError({
-        reason: new InvalidSharedValueError({
-          key: keyName(unmounted[0]),
-          problem: "it wasn't given when the component was mounted, so a capture can't give it",
-        }),
-      })
-    }
-    const decoded = yield* decodeGiven(given)
-    return yield* Ref.updateAndGet(current, (before) => ({
-      values: before.values.map((value, index) =>
-        given.reduce((latest, [key], at) => (key === keys[index] ? decoded[at] : latest), value),
-      ),
-      props: change.props === undefined ? before.props : change.props,
-    }))
-  })
-  const mounted: Mounted<
-    { readonly props?: Props; readonly shared?: ReadonlyArray<readonly [Keyed, unknown]> },
-    Model
-  > = {
-    capture: (change = {}) =>
-      next(change).pipe(
-        Effect.flatMap((given) => live.capture({ props: given })),
-        Effect.flatMap(({ scene, models }) =>
-          Effect.map(modelAt(component, models, `${path}`), (model) => ({ scene, model })),
-        ),
-      ),
-  }
-  return mounted
-})
+): Effect.Effect<Mounted<Model, Msg, Props>, never, Scope.Scope | R> =>
+  mountTree(component, props, viewport).pipe(
+    Effect.map((live): Mounted<Model, Msg, Props> => ({
+      capture: (change) => Effect.map(live.capture(change), ({ scene, model }) => ({ scene, model })),
+    })),
+    Effect.withSpan("VideoUI.mount"),
+  )

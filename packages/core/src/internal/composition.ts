@@ -13,6 +13,10 @@ export const PrepareId = "~corte/Composition/prepare" as const
 
 export const EntryId = "~corte/Composition/Entry" as const
 
+// What a film's prepared composition draws one shot alone with, for `Film.still`: the shot's view by
+// name, its key when the film has two of it, and how far into the shot.
+export const StillId = "~corte/Film/still" as const
+
 const variance = { _E: Function.identity, _R: Function.identity, _Props: Function.identity }
 
 /** What preparing a composition runs, once its props are decoded. */

@@ -160,12 +160,13 @@ export const isAnyOf =
 
 /**
  * The moment a film gives a view at `moment`, as `Video.Time` has it: a caption's, the film's own,
- * its frame counted from the film's start and its length the film's; or, with `shot`, that shot's,
- * its frame counted from the frame the shot starts in and its length the shot's, the last shot
- * running to the film's end. A shot is drawn past its span over a transition, so its frame can be
- * negative or past its length there, as the film draws it. With `VideoUI.prerender`, a view is drawn
- * alone as the film draws it; with `Video.at`, a view draws another shot at one of its moments, as a
- * callback to the opening does.
+ * its frame counted from the film's start and its length the film's; or, with `shot`, that shot's
+ * as this cut has it, its frame counted from the frame the shot starts in and its length the
+ * shot's, the last shot running to the film's end. A shot is drawn past its span over a transition,
+ * so its frame can be negative or past its length there, as the film draws it. `None` before the
+ * film or past its last frame, as `Cut.at` gives, and for a shot the cut doesn't have. With
+ * `Video.at`, a view draws another shot at one of its moments, as a callback to the opening does; a
+ * shot drawn alone, from outside the film, is `Film.still`'s.
  *
  * ```ts
  * import { Option } from "effect"
@@ -177,37 +178,39 @@ export const isAnyOf =
  * export const Landing = Video.view({
  *   name: "Landing",
  *   reads: { cut: Cut.Cut },
- *   view: (h) =>
- *     h.group(
- *       Option.getOrNull(
- *         Option.map(Cut.find(h.reads.cut, Hook), (hook) =>
- *           Video.at(h, { key: "hook", now: Cut.time(h.reads.cut, hook.start, { shot: hook }) }, () =>
- *             Hook(h, { props: hook.props }),
- *           ),
- *         ),
- *       ),
- *     ),
+ *   view: (h) => {
+ *     const hook = Option.gen(function* () {
+ *       const shot = yield* Cut.find(h.reads.cut, Hook)
+ *       const now = yield* Cut.time(h.reads.cut, shot.start, { shot })
+ *       return Video.at(h, { key: "hook", now }, () => Hook(h, { props: shot.props }))
+ *     })
+ *     return h.group(Option.getOrNull(hook))
+ *   },
  * })
  * ```
  *
  * @category finding
  */
 export const time: {
-  (moment: Moment.Moment, options?: { readonly shot?: Placement | undefined }): (cut: Shape) => Now
-  (cut: Shape, moment: Moment.Moment, options?: { readonly shot?: Placement | undefined }): Now
+  (moment: Moment.Moment, options?: { readonly shot?: Placement | undefined }): (cut: Shape) => Option.Option<Now>
+  (cut: Shape, moment: Moment.Moment, options?: { readonly shot?: Placement | undefined }): Option.Option<Now>
 } = Function.dual(
   (args) => Predicate.hasProperty(args[0], "shots"),
-  (cut: Shape, moment: Moment.Moment, options: { readonly shot?: Placement | undefined } = {}): Now => {
+  (cut: Shape, moment: Moment.Moment, options: { readonly shot?: Placement | undefined } = {}): Option.Option<Now> => {
     const frame = Moment.toFrame(moment, cut.fps)
-    const at = Moment.fromFrameUnsafe(frame, cut.fps)
     const end = framesBefore(cut.end, cut.fps)
+    if (moment.flicks < 0 || frame >= end) return Option.none()
+    const at = Moment.fromFrameUnsafe(frame, cut.fps)
     const { shot } = options
-    if (shot === undefined) return { frame, durationInFrames: end, fps: cut.fps, at }
+    if (shot === undefined) return Option.some({ frame, durationInFrames: end, fps: cut.fps, at })
+    // The shot as this cut has it, by its key: one made by hand, or from a film without it, isn't.
+    const own = cut.shots.find((other) => other.key === shot.key && other.view === shot.view)
+    if (own === undefined) return Option.none()
     // A shot is on screen from the frame its start falls in; the last runs to the film's last frame.
-    const first = Moment.toFrame(shot.start, cut.fps)
-    const latest = cut.shots.every((other) => Moment.isLessThanOrEqualTo(other.start, shot.start))
-    const last = latest ? end : Moment.toFrame(shot.end, cut.fps)
-    return { frame: frame - first, durationInFrames: last - first, fps: cut.fps, at }
+    const first = Moment.toFrame(own.start, cut.fps)
+    const latest = cut.shots.every((other) => Moment.isLessThanOrEqualTo(other.start, own.start))
+    const last = latest ? end : Moment.toFrame(own.end, cut.fps)
+    return Option.some({ frame: frame - first, durationInFrames: last - first, fps: cut.fps, at })
   },
 )
 
