@@ -102,6 +102,29 @@ it.effect(
   60_000,
 )
 
+it.effect(
+  "draws an SVG image's own groups within resvg's reach, or names the image",
+  () =>
+    Effect.gen(function* () {
+      // Its fading disc lies far from the corner of the group it's in: an error, not an abort.
+      const far = yield* drawApart("far")
+      expect(Option.isSome(far) && "failed" in far.value ? far.value.message : "").toContain(
+        "the image at r.1, or a group in the SVG it draws,",
+      )
+      // A backdrop reaching before the picture is drawn whole where it shows, not cut short.
+      const wide = pixelsOf(yield* drawApart("wide"))
+      expect(wide).toBeDefined()
+      const at = (x: number) =>
+        wide === undefined ? [] : [...wide.subarray((40 * 120 + x) * 4, (40 * 120 + x) * 4 + 3)]
+      expect([at(5), at(60), at(115)]).toEqual([
+        [0x22, 0x44, 0x66],
+        [0x22, 0x44, 0x66],
+        [0x22, 0x44, 0x66],
+      ])
+    }).pipe(Effect.provide(BunServices.layer)),
+  60_000,
+)
+
 // The addon is built only on macOS ARM64 (bun run build:skia); elsewhere this check is skipped.
 const skiaBuild =
   process.platform === "darwin" &&
