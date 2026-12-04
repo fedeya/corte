@@ -834,6 +834,9 @@ it.effect(
           ),
         ).toBe(true)
       }
+      // A group in it clipped to its box, by a rectangle or a path, shows nothing past it.
+      expect(overflows({ kind: "group", clip: { x: 0, y: 0, width: 100, height: 40 }, children: [square] })).toBe(false)
+      expect(overflows({ kind: "group", clip: { d: "M0 0H100V40H0Z" }, children: [square] })).toBe(false)
       // A group squashed to nothing in it draws nothing, so runs past nothing.
       expect(overflows({ kind: "group", transform: { scaleX: 0 }, children: [square] })).toBe(false)
     }).pipe(Effect.provide(BunServices.layer)),
