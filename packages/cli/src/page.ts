@@ -93,7 +93,7 @@ function draw(f) {
 }
 
 function show(f) {
-  frame = Math.max(0, Math.min(total() - 1, f));
+  frame = Math.max(0, Math.min(total() - 1, Math.round(f)));
   $("scrub").value = frame;
   const scene = sceneOf(frame);
   $("clock").innerHTML = time(frame) + " / " + time(total()) + "  <span class=frame>FRAME " + pad(frame, 4) + " / " + total() + "</span>" +
@@ -206,7 +206,8 @@ $("loop").onclick = () => { loop = !loop; $("loop").classList.toggle("on", loop)
 $("mute").onclick = () => { muted = !muted; $("mute").classList.toggle("on", muted); if (muted) audio.pause(); else if (playing) play(); };
 document.addEventListener("keydown", (event) => {
   if (timeline === null || event.target.tagName === "INPUT") return;
-  const step = event.shiftKey ? timeline.video.fps : 1;
+  // A second of frames, whole at NTSC's rates too: 30 at 29.97 fps.
+  const step = event.shiftKey ? Math.round(timeline.video.fps) : 1;
   if (event.key === " ") { event.preventDefault(); playing ? pause() : play(); }
   else if (event.key === "ArrowRight") { pause(); show(frame + step); }
   else if (event.key === "ArrowLeft") { pause(); show(frame - step); }
