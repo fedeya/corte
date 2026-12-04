@@ -92,7 +92,7 @@ export type SceneAt<E> = (frame: FrameIndex) => Effect.Effect<Scene.Frame, E>
  *
  * @category models
  */
-export interface Definition<Props, E, P, R, Sources extends ReadonlyArray<Pixels.Any>> {
+export interface Definition<Props, E, P, R, Sources extends Pixels.Any> {
   readonly video: Spec
   /**
    * The props `prepare` gets. `--input` holds them as JSON, decoded with this Schema's JSON form,
@@ -178,11 +178,10 @@ export const NoProps = Schema.Record(
 )
 export type NoProps = typeof NoProps.Type
 
-type WithoutProps<E, P, R, Sources extends ReadonlyArray<Pixels.Any>> = Omit<
-  Definition<NoProps, E, P, R, Sources>,
-  "props"
-> & { readonly props?: undefined }
-type WithProps<Props, E, P, R, Sources extends ReadonlyArray<Pixels.Any>> = Definition<Props, E, P, R, Sources> & {
+type WithoutProps<E, P, R, Sources extends Pixels.Any> = Omit<Definition<NoProps, E, P, R, Sources>, "props"> & {
+  readonly props?: undefined
+}
+type WithProps<Props, E, P, R, Sources extends Pixels.Any> = Definition<Props, E, P, R, Sources> & {
   readonly props: Schema.Codec<Props, unknown>
 }
 
@@ -225,50 +224,28 @@ type WithProps<Props, E, P, R, Sources extends ReadonlyArray<Pixels.Any>> = Defi
  *
  * @category constructors
  */
-export function make<E = never, P = never, R = never, const Sources extends ReadonlyArray<Pixels.Any> = readonly []>(
+export function make<E = never, P = never, R = never, Sources extends Pixels.Any = never>(
   definition: WithoutProps<E, P, R, Sources>,
-): Composition<
-  E | P | Pixels.Error<Sources[number]>,
-  Exclude<R, Assets.Assets> | Pixels.Services<Sources[number]>,
-  NoProps
->
-export function make<
-  Props,
-  E = never,
-  P = never,
-  R = never,
-  const Sources extends ReadonlyArray<Pixels.Any> = readonly [],
->(
+): Composition<E | P | Pixels.Error<Sources>, Exclude<R, Assets.Assets> | Pixels.Services<Sources>, NoProps>
+export function make<Props, E = never, P = never, R = never, Sources extends Pixels.Any = never>(
   definition: WithProps<Props, E, P, R, Sources>,
-): Composition<
-  E | P | Pixels.Error<Sources[number]>,
-  Exclude<R, Assets.Assets> | Pixels.Services<Sources[number]>,
-  Props
->
-export function make<Props, E, P, R, Sources extends ReadonlyArray<Pixels.Any>>(
+): Composition<E | P | Pixels.Error<Sources>, Exclude<R, Assets.Assets> | Pixels.Services<Sources>, Props>
+export function make<Props, E, P, R, Sources extends Pixels.Any>(
   definition: WithoutProps<E, P, R, Sources> | WithProps<Props, E, P, R, Sources>,
 ):
-  | Composition<
-      E | P | Pixels.Error<Sources[number]>,
-      Exclude<R, Assets.Assets> | Pixels.Services<Sources[number]>,
-      NoProps
-    >
-  | Composition<
-      E | P | Pixels.Error<Sources[number]>,
-      Exclude<R, Assets.Assets> | Pixels.Services<Sources[number]>,
-      Props
-    > {
+  | Composition<E | P | Pixels.Error<Sources>, Exclude<R, Assets.Assets> | Pixels.Services<Sources>, NoProps>
+  | Composition<E | P | Pixels.Error<Sources>, Exclude<R, Assets.Assets> | Pixels.Services<Sources>, Props> {
   if (definition.props === undefined) {
     const { props: _, ...rest } = definition
     return new Internal.CompositionImpl<
-      E | P | Pixels.Error<Sources[number]>,
-      Exclude<R, Assets.Assets> | Pixels.Services<Sources[number]>,
+      E | P | Pixels.Error<Sources>,
+      Exclude<R, Assets.Assets> | Pixels.Services<Sources>,
       NoProps
     >(definition.video, NoProps, (props) => run(rest, props))
   }
   return new Internal.CompositionImpl<
-    E | P | Pixels.Error<Sources[number]>,
-    Exclude<R, Assets.Assets> | Pixels.Services<Sources[number]>,
+    E | P | Pixels.Error<Sources>,
+    Exclude<R, Assets.Assets> | Pixels.Services<Sources>,
     Props
   >(definition.video, definition.props, (props) => run(definition, props))
 }
@@ -658,7 +635,7 @@ export const decodeInput = <E, R, Props>(
 
 const decodeScenes = Schema.decodeUnknownEffect(Schema.Array(Schema.Struct(sceneFields)), { onExcessProperty: "error" })
 
-const run = Effect.fnUntraced(function* <Props, E, P, R, Sources extends ReadonlyArray<Pixels.Any>>(
+const run = Effect.fnUntraced(function* <Props, E, P, R, Sources extends Pixels.Any>(
   definition: Omit<Definition<Props, E, P, R, Sources>, "props">,
   props: Props,
 ) {

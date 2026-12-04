@@ -223,7 +223,10 @@ export interface Source<P, R = never, E = never> {
 }
 
 /**
- * Any source of pixels, whatever it draws and needs: what `assets.sources` holds.
+ * Any source of pixels, whatever it draws and needs, for a type parameter's constraint. A list of
+ * sources is left to be inferred: one annotated `ReadonlyArray<Pixels.Any>` forgets what its sources
+ * need, and the composition then needs `unknown`, which nothing provides. Its params are `never`, as
+ * a source's `with` takes its own params and any source is one whose params can't be named.
  *
  * @category sources
  */
@@ -270,7 +273,8 @@ const toJson = Schema.decodeUnknownSync(Schema.Json)
  * returns its `draw`; it may run processes, as FFmpeg decodes images, and fail with errors of its
  * own, which loading the composition's assets fails with unchanged. It may need a service of the
  * film's own, which the composition then needs, for `Composition.provide`, and hold a resource with
- * `Effect.acquireRelease` until the preparation closes.
+ * `Effect.acquireRelease` until the preparation closes. It gets ready before the composition's
+ * assets are loaded, so it can't read `Assets.Assets`: declare a file it reads as its own.
  *
  * ```ts
  * import { Composition, Pixels, Video, VideoUI } from "corte"
@@ -303,6 +307,43 @@ const toJson = Schema.decodeUnknownSync(Schema.Json)
  *     component: Ripples,
  *   }),
  * )
+ * ```
+ *
+ * A source that needs a service of the film's own reads it in `prepare`, and the composition needs
+ * it until `Composition.provide` gives it:
+ *
+ * ```ts
+ * import { Composition, Pixels, Video, VideoUI } from "corte"
+ * import { Context, Effect, Layer, Schema } from "effect"
+ *
+ * class Palette extends Context.Service<Palette, ReadonlyArray<readonly [number, number, number]>>()("film/Palette") {}
+ *
+ * // Bands of the film's palette, one a color, `shift` bands along.
+ * const Bands = Pixels.source("Bands", {
+ *   params: Schema.Struct({ shift: Schema.Int }),
+ *   prepare: Effect.gen(function* () {
+ *     const colors = yield* Palette
+ *     return ({ width, height, rgba }, { shift }) => {
+ *       for (let x = 0; x < width; x++) {
+ *         const [r, g, b] = colors[(Math.floor((x / width) * colors.length) + shift) % colors.length] ?? [0, 0, 0]
+ *         for (let y = 0; y < height; y++) rgba.set([r, g, b, 255], (y * width + x) * 4)
+ *       }
+ *     }
+ *   }),
+ * })
+ *
+ * const Flag = Video.view({
+ *   name: "Flag",
+ *   reads: { time: Video.Time },
+ *   view: (h) =>
+ *     h.pixels.source(Bands.with({ shift: Math.floor(h.reads.time.frame / 15) })).geometry({ x: 0, y: 0, width: 1920, height: 1080 }),
+ * })
+ *
+ * export default VideoUI.composition({
+ *   video: { width: 1920, height: 1080, fps: 30, durationInFrames: 120 },
+ *   assets: { fonts: { Inter: new URL("./Inter-SemiBold.otf", import.meta.url) }, sources: [Bands] },
+ *   component: Flag,
+ * }).pipe(Composition.provide(Layer.succeed(Palette, [[255, 100, 67], [220, 255, 71], [91, 61, 213]])), Composition.entry)
  * ```
  *
  * @category sources

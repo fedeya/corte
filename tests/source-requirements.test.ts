@@ -1,6 +1,6 @@
 import { BunServices } from "@effect/platform-bun"
 import { describe, expect, expectTypeOf, it } from "@effect/vitest"
-import { Context, Effect, Layer, Schema } from "effect"
+import { Context, Effect, Layer, Schema, type Scope } from "effect"
 import { Assets, Composition, Film, Pixels, Video } from "corte"
 import { fonts, resvgOver } from "./support.ts"
 
@@ -61,6 +61,18 @@ describe("What a source of pixels needs", () => {
     Composition.entry(
       film.pipe(Composition.provide(Layer.mergeAll(Layer.succeed(Level, 1), Layer.succeed(Tone, [0, 0, 0])))),
     )
+    // Loading them needs what they do, and fails with what their own prepare does.
+    class Broke extends Schema.TaggedError<Broke>("test/Broke")("Broke", {}) {}
+    const Fragile = Pixels.source("Fragile", { params: Schema.Struct({}), prepare: Effect.fail(new Broke()) })
+    expectTypeOf<Pixels.Error<typeof Fragile | typeof Gray>>().toEqualTypeOf<Broke>()
+    const loading = Assets.load({ ...fonts, sources: [Gray, Tinted, Fragile] }, { fps: 30, width: 20 })
+    expectTypeOf<Effect.Services<typeof loading>>().toEqualTypeOf<Assets.LoadRequirements | Level | Tone>()
+    expectTypeOf<Broke>().toExtend<Effect.Error<typeof loading>>()
+    const layer = Assets.layer({ ...fonts, sources: [Gray] }, { fps: 30, width: 20 })
+    expectTypeOf<Layer.Services<typeof layer>>().toEqualTypeOf<Exclude<Assets.LoadRequirements, Scope.Scope> | Level>()
+    // A list's order and length are free: an annotation names what it holds, not where.
+    const options: Assets.Options<typeof Gray | typeof Tinted> = { ...fonts, sources: [Tinted, Gray, Tinted] }
+    expectTypeOf(options.sources).toEqualTypeOf<ReadonlyArray<typeof Gray | typeof Tinted> | undefined>()
   })
 
   it.effect("gets each source ready once, with the services provided, until the preparation closes", () =>
