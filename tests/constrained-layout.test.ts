@@ -447,7 +447,7 @@ it.effect("says where each node lands, the size its text is drawn at, and what d
   }).pipe(Effect.provide(BunServices.layer)),
 )
 
-it.effect("lays out nothing under an empty mask, which lets nothing through", () =>
+it.effect("lays out nothing under a mask that lets nothing through, and what its stroke lets through", () =>
   Effect.gen(function* () {
     const { loaded } = yield* resvg()
     const View = Video.view({
@@ -462,6 +462,29 @@ it.effect("lays out nothing under an empty mask, which lets nothing through", ()
     expect(Svg.layout(scene, loaded.fonts).some(({ stack }) => stack?.overflows === true)).toBe(true)
     const masked = Scene.frame({ width: 320, height: 180 }, { kind: "group", mask: [], children: [scene.root] })
     expect(Svg.layout(masked, loaded.fonts)).toEqual([])
+    // A mask whose shape lies past the clip, but whose stroke reaches into it, lets that much through.
+    const stroked = Scene.frame(
+      { width: 320, height: 180 },
+      {
+        kind: "group",
+        clip: { x: 0, y: 0, width: 100, height: 180 },
+        mask: [
+          Scene.rect({
+            x: 110,
+            y: 0,
+            width: 10,
+            height: 100,
+            fill: "#FFFFFF",
+            stroke: { color: "#FFFFFF", width: 40 },
+          }),
+        ],
+        children: [scene.root],
+      },
+    )
+    expect(Svg.layout(stroked, loaded.fonts).some(({ stack }) => stack?.overflows === true)).toBe(true)
+    const shown = (yield* drawn(stroked)).boxOf("#FFFFFF")
+    expect(shown?.left).toBe(90)
+    expect(shown?.right).toBe(100)
   }).pipe(Effect.provide(BunServices.layer)),
 )
 it.effect("keeps a stack's size when its padding is wider than it", () =>
@@ -655,5 +678,25 @@ it.effect("says where a mask's nodes land and the size its text is drawn at", ()
       expect(masked?.text).toMatchObject({ text: "masked", fontSize: 30, fits: false })
       expect(masked?.box?.left).toBe(left)
     }
+  }).pipe(Effect.provide(BunServices.layer)),
+)
+
+it.effect("wraps a boxed label in a column inside its box's padding, and keeps the spaces it starts with", () =>
+  Effect.gen(function* () {
+    const { loaded } = yield* resvg()
+    const column = (width: number, text: Scene.Node): Scene.Frame =>
+      Scene.frame({ width: 200, height: 200 }, Scene.group([{ kind: "group", stack: { width }, children: [text] }]))
+    const style = { x: 0, y: 40, fontSize: 20, fill: "#FFFFFF", family: mono.family }
+    const textBox = (scene: Scene.Frame) => Svg.layout(scene, loaded.fonts).find(({ kind }) => kind === "text")?.box
+    // 0.6 em a letter: "aaaa aaaa" is 108 px, and 128 with its padding, too wide for 110.
+    const boxed = textBox(column(110, Scene.text({ ...style, box: { fill: "#FF0000", padding: 10 } }, "aaaa aaaa")))
+    expect(boxed === undefined ? Infinity : boxed.right - boxed.left).toBeLessThanOrEqual(110)
+    expect(boxed === undefined ? 0 : boxed.bottom - boxed.top).toBeGreaterThan(48)
+    // Four spaces and a letter are drawn 60 px wide, and measured so.
+    const spaced = textBox(column(100, Scene.text(style, "    a")))
+    expect(spaced === undefined ? 0 : spaced.right - spaced.left).toBeCloseTo(60, 6)
+    // Where the text wraps, the spaces at the break belong to neither line.
+    const wrapped = textBox(column(100, Scene.text(style, "  aaaa      aaaa")))
+    expect(wrapped === undefined ? 0 : wrapped.right - wrapped.left).toBeCloseTo(72, 6)
   }).pipe(Effect.provide(BunServices.layer)),
 )
