@@ -122,6 +122,17 @@ describe("Culling", () => {
     }).pipe(Effect.provide(BunServices.layer)),
   )
 
+  it.effect("draws text whose characters its font's table doesn't measure, however wide they are", () =>
+    Effect.gen(function* () {
+      const michroma = new URL("../examples/cuadro/assets/fonts/Michroma-Regular.ttf", import.meta.url)
+      const { look } = yield* resvg({ fonts: { Michroma: michroma } })
+      // Œ is 1.72 em wide in Michroma, measured at its table's average, 0.77: the last of four set
+      // 80 px before the frame reaches into it.
+      const wide = Scene.text({ x: -80, y: 40, fontSize: 20, fill: white }, "ŒŒŒŒ")
+      expect(lit((yield* look(frame(wide))).pixels)).toBeGreaterThan(0)
+    }).pipe(Effect.provide(BunServices.layer)),
+  )
+
   it.effect("draws a path of more points than a call takes arguments", () =>
     Effect.gen(function* () {
       const { look } = yield* resvg()

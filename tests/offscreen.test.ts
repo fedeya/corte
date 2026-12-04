@@ -70,6 +70,8 @@ it.effect("bounds a group reaching far before the frame, so the fading groups in
 it.effect("refuses, as a typed error naming the node, a frame resvg can't reach", () =>
   Effect.gen(function* () {
     // The shadow brings in a disc from more than twice the frame's width away, too far for resvg's pixels.
+    // A disc with neither a fill nor a stroke paints nothing, and casts nothing to reach for.
+    expect(yield* svgOf("castUnpainted")).not.toContain("<ellipse")
     const error = yield* Effect.flip(svgOf("cast"))
     expect(error).toBeInstanceOf(Svg.OutOfReachError)
     expect(error._tag === "OutOfReachError" ? error.inFrame(Composition.FrameIndex.make(12)).message : "").toContain(
