@@ -38,6 +38,8 @@ export interface Options {
   readonly limit: Moment.Moment
   /** How many tasks may run at one instant before the run is stuck. */
   readonly tasksPerInstant: number
+  /** Called when a timeline that can't finish is stopped, before it's interrupted: what's running then still is. */
+  readonly onStop?: (() => void) | undefined
 }
 
 const nanosPerFlick = 1e9 / Moment.flicksPerSecond
@@ -114,6 +116,7 @@ export const run = <A, E>(
   // the run reports why: interrupted, it releases what it holds without waiting on film time.
   const stop = (outcome: Outcome<A, E>): Outcome<A, E> => {
     for (const wake of wakes) wake.cancelled = true
+    options.onStop?.()
     fiber.interruptUnsafe()
     flush()
     return outcome
