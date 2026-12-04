@@ -1,3 +1,4 @@
+import * as Deferred from "effect/Deferred"
 import * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
 import * as MutableHashMap from "effect/MutableHashMap"
@@ -580,26 +581,55 @@ const offsetFrom = (
 
 /**
  * A sound playing in the film: where it's placed to start and end, where each of its points falls,
- * how to stop it, and where it ends once stopped. `start`, `end` and `at` are where it was placed,
- * values a shot can return its view: `stop` doesn't change them. Where it ends as things stand is
- * `ended`, and a point at or past it isn't heard: `Moment.isLessThan(track.at("drop"), yield* track.ended)`.
+ * how to stop it, and waits for where it ends and for a point heard. `start`, `end` and `at` are
+ * where it was placed, values a shot can return its view: `stop` doesn't change them, so a view
+ * drawn from them doesn't follow a `stop` made later. What's heard is what `ended` and `heard` wait
+ * for: a sound that may be stopped, by a cue forked anywhere in the timeline, is waited on with them.
+ *
+ * ```ts
+ * import { Effect } from "effect"
+ * import { Film, Sound, Video } from "corte"
+ *
+ * const Black = Video.view({ name: "Black", view: (h) => h.group() })
+ * const swell = Sound.synth("swell", { length: "4 seconds", points: { drop: "3 seconds" }, render: () => 0 })
+ *
+ * export const drop = Film.shot(
+ *   Black,
+ *   Effect.gen(function* () {
+ *     const track = yield* Sound.play(swell, { trimStart: "1 second" })
+ *     // A cue stops the swell at 2 s, before its drop: the shot ends there, not at 3 s.
+ *     yield* Effect.forkScoped(Effect.andThen(Effect.sleep("2 seconds"), track.stop))
+ *     yield* track.heard("drop")
+ *   }),
+ * )
+ * ```
  *
  * @category models
  */
 export interface Playing<P extends string> {
   /** Where it's placed to start. */
   readonly start: Moment.Moment
-  /** Where it's placed to end: its length from `start`, unless it's stopped sooner. */
+  /** Where it's placed to end: its length from `start`. `stop` doesn't move it; `ended` waits for where it ends. */
   readonly end: Moment.Moment
-  /** The film's moment a point of the sound is placed at: `Film.until(track.at("drop"))`. */
+  /** The film's moment a point of the sound is placed at, heard or not; `heard` waits for one that is. */
   readonly at: (point: Point<P>) => Moment.Moment
   /**
    * Stops it now, if it's still playing: it ends here. Stopped again, or once it's over, it's
    * already ended, and nothing changes; stopped before it starts, it plays nothing.
    */
   readonly stop: Effect.Effect<void, never, Timeline.Timeline>
-  /** Where it ends as things stand: `end`, or where `stop` cut it; its `start` when stopped before it. */
+  /**
+   * Waits for it to end, as `Fiber.await` waits for a fiber, and returns where: at `end`, or where
+   * `stop` cuts it, from any part of the timeline; its `start` when stopped before it. Once it's
+   * ended, it returns at once.
+   */
   readonly ended: Effect.Effect<Moment.Moment, never, Timeline.Timeline>
+  /**
+   * Waits for a point to be heard and returns its moment, or `Option.none()` as soon as it won't be:
+   * cut off by `trimStart`, or stopped before it, while waiting or before. A point already heard
+   * returns at once.
+   */
+  readonly heard: (point: Point<P>) => Effect.Effect<Option.Option<Moment.Moment>, never, Timeline.Timeline>
 }
 
 /**
@@ -735,14 +765,29 @@ const playSound = Effect.fnUntraced(function* <P extends string>(sound: Sound<P>
   recorder.sounds.push(record)
   // A point's type is one the sound names, so it has it; its start is where it's heard from.
   const into = (point: string) => (point === "start" ? trim : (offsetOf(sound, length, point) ?? Duration.zero))
+  const at = (point: Point<P>) => Moment.add(zero, into(point))
+  // Completed by `stop`, which may come from any fiber: what waits on the sound wakes there.
+  const stopped = yield* Deferred.make<void>()
+  const endsAt = () => record.end ?? end
+  // Waits for a moment, or for the sound to be stopped, whichever comes first.
+  const untilOrStopped = (moment: Moment.Moment) => Effect.raceFirst(Timeline.until(moment), Deferred.await(stopped))
   const playing: Playing<P> = {
     start,
     end,
-    at: (point) => Moment.add(zero, into(point)),
-    stop: Effect.map(Timeline.now, (stopped) => {
-      if (record.end === undefined || Moment.isLessThan(stopped, record.end)) record.end = Moment.max(start, stopped)
+    at,
+    stop: Effect.gen(function* () {
+      const here = yield* Timeline.now
+      if (record.end === undefined || Moment.isLessThan(here, record.end)) record.end = Moment.max(start, here)
+      yield* Deferred.succeed(stopped, undefined)
     }),
-    ended: Effect.sync(() => record.end ?? end),
+    ended: Effect.map(untilOrStopped(end), endsAt),
+    heard: (point) => {
+      const moment = at(point)
+      if (Moment.isLessThan(moment, start)) return Effect.succeedNone
+      return Effect.map(untilOrStopped(moment), () =>
+        Moment.isLessThan(moment, endsAt()) ? Option.some(moment) : Option.none(),
+      )
+    },
   }
   return playing
 })

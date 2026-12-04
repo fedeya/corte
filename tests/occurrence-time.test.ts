@@ -26,6 +26,7 @@ const takeOf = (text: string) => {
 const narrator = Narrator.toLayer({ speak: (lines) => Effect.sync(() => lines.map(({ text }) => takeOf(text))) })
 
 const seconds = (moment: Moment.Moment) => Number(Moment.toSeconds(moment).toFixed(6))
+const spans = (timing: Film.Timing) => timing.shots.map(({ view, start, end }) => [view, seconds(start), seconds(end)])
 
 describe("A line or a sound stopped early", () => {
   it.effect("keeps where it was placed, and says where it ended, to the mix and the captions", () =>
@@ -54,7 +55,7 @@ describe("A line or a sound stopped early", () => {
                 placed: [seconds(line.end), seconds(track.end)],
                 ended: [seconds(ended.line), seconds(ended.track)],
                 // The peak was placed at 1.5 s, past where the swell ended: it isn't heard.
-                peakHeard: Moment.isLessThan(track.at("peak"), ended.track),
+                peakHeard: Option.isSome(yield* track.heard("peak")),
               })
               // Waiting on where it ended doesn't wait on where it was placed.
               yield* Film.until(ended.line)
@@ -87,6 +88,110 @@ describe("A line or a sound stopped early", () => {
       // The whole caption, until the cut and its linger: the words cut aren't guessed.
       expect(prepared.captions).toEqual([{ text: "A long one", startFrame: 0, endFrame: 13 }])
     }).pipe(Effect.provide(BunServices.layer)),
+  )
+})
+
+describe("Waiting for where a line or a sound ends", () => {
+  const program = <A>(body: Effect.Effect<A, never, Film.Timeline | Narrator>) =>
+    Effect.gen(function* () {
+      let seen: A | undefined
+      const { timing } = yield* Film.layout(
+        Film.shot(
+          Black,
+          Effect.map(body, (value) => {
+            seen = value
+          }),
+        ),
+      ).pipe(Effect.provide(narrator))
+      return { seen, timing }
+    })
+
+  it.effect("waits for a cut a cue forked elsewhere makes, as Fiber.await waits for a fiber", () =>
+    Effect.gen(function* () {
+      // A 2.4 s line and a 2 s swell, which a cue stops at 1 s, after the shot starts waiting.
+      const { seen, timing } = yield* program(
+        Effect.gen(function* () {
+          const line = yield* Narrator.say("A line that runs a while", { wait: false }).pipe(Effect.orDie)
+          const track = yield* Sound.play(swell).pipe(Effect.orDie)
+          yield* Effect.forkScoped(Effect.andThen(Effect.sleep("1 second"), Effect.andThen(line.stop, track.stop)))
+          const ended = [seconds(yield* line.ended), seconds(yield* track.ended)]
+          return { ended, now: seconds(yield* Film.now) }
+        }).pipe(Effect.scoped),
+      )
+      expect(seen).toEqual({ ended: [1, 1], now: 1 })
+      expect(spans(timing)).toEqual([["Black", 0, 1]])
+      // Not stopped, it waits for where it was placed to end.
+      const whole = yield* program(
+        Effect.gen(function* () {
+          const line = yield* Narrator.say("A line that runs a while", { wait: false }).pipe(Effect.orDie)
+          return seconds(yield* line.ended)
+        }),
+      )
+      expect(whole.seen).toBe(2.4)
+      expect(spans(whole.timing)).toEqual([["Black", 0, 2.4]])
+    }),
+  )
+
+  it.effect("waits for a point heard, and says at once when it won't be", () =>
+    Effect.gen(function* () {
+      const { seen } = yield* program(
+        Effect.gen(function* () {
+          const at = () => Effect.map(Film.now, seconds)
+          // Trimmed from 1 s, it starts with its peak 0.5 s in; the start itself isn't heard.
+          const trimmed = yield* Sound.play(swell, { trimStart: "1 second" }).pipe(Effect.orDie)
+          const start = Option.map(yield* trimmed.heard("start"), seconds)
+          const intro = yield* Sound.play(swell, { trimStart: "1.6 seconds" }).pipe(Effect.orDie)
+          const cutOff = yield* intro.heard("peak")
+          const startedAt = yield* at()
+          const peak = Option.map(yield* trimmed.heard("peak"), seconds)
+          const peakAt = yield* at()
+          // Heard already: at once.
+          const again = Option.map(yield* trimmed.heard("peak"), seconds)
+          // Stopped while waiting, at 0.75 s: none, there and then.
+          const stopped = yield* Sound.play(swell).pipe(Effect.orDie)
+          yield* Effect.forkScoped(Effect.andThen(Effect.sleep("0.25 seconds"), stopped.stop))
+          const never = yield* stopped.heard("peak")
+          return { start, cutOff, startedAt, peak, peakAt, again, never, neverAt: yield* at() }
+        }).pipe(Effect.scoped),
+      )
+      expect(seen).toEqual({
+        start: Option.some(0),
+        cutOff: Option.none(),
+        startedAt: 0,
+        peak: Option.some(0.5),
+        peakAt: 0.5,
+        again: Option.some(0.5),
+        never: Option.none(),
+        neverAt: 0.75,
+      })
+    }),
+  )
+
+  it.effect("stops a sound from the shot after the one it was played in, across the cut", () =>
+    Effect.gen(function* () {
+      const long = Sound.synth("long", { length: "3 seconds", render: () => 0 })
+      let ended: number | undefined
+      const timeline = Effect.gen(function* () {
+        // Played in the first shot, it rings past the cut at 1 s; the next shot stops it at 1.5 s.
+        const track = yield* Film.shot(Black, Sound.play(long), { length: "1 second" })
+        yield* Film.shot(
+          Red,
+          Effect.gen(function* () {
+            yield* Effect.sleep("0.5 seconds")
+            yield* track.stop
+            ended = seconds(yield* track.ended)
+            yield* Effect.sleep("0.5 seconds")
+          }),
+        )
+      })
+      const { timing } = yield* Film.layout(timeline)
+      expect(spans(timing)).toEqual([
+        ["Black", 0, 1],
+        ["Red", 1, 2],
+      ])
+      expect(timing.sounds.map(({ start, end }) => [seconds(start), seconds(end)])).toEqual([[0, 1.5]])
+      expect(ended).toBe(1.5)
+    }),
   )
 })
 

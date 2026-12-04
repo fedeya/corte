@@ -280,7 +280,7 @@ const line = yield* Narrator.say("And the payoff.")         // { start, end }: a
 ```
 
 - **`Sound.play(sound, { sync, offset, trimStart, gain, filters })`** starts a sound where the
-  timeline is and goes on at once; it returns `{ start, end, at(point), stop, ended }`. `sync` is the
+  timeline is and goes on at once; it returns `{ start, end, at(point), stop, ended, heard(point) }`. `sync` is the
   point that plays now: its `start` by default, its `end`, or one it names (`Sound.whoosh`'s
   `"peak"`), so a whoosh played at the start of a shot with `sync: "peak"` peaks on the cut: it's
   loudest on the cut's frame.
@@ -319,10 +319,12 @@ const line = yield* Narrator.say("And the payoff.")         // { start, end }: a
   a view's props (a Schema of two `Moment.Moment`s): `stop` isn't data.
 - **Placed, and where it ended.** A line's or a sound's `start`, `end` and points are where it was
   placed, and `stop` doesn't change them: a line stopped at 1 s still has the `end` its take gave
-  it. `yield* line.ended` is where it ends as things stand, `end` or where `stop` cut it, so wait
-  for a line that may be cut with `Film.until(yield* line.ended)`, and a point at or past a sound's
-  `ended` isn't heard. Stopping one again changes nothing; stopping a sound before it starts plays
-  none of it. A cut line's caption shows whole until the cut: give it a `caption` of the words
+  it, and a view drawn from them doesn't follow a `stop` made later. `yield* line.ended` waits for
+  the line to end, at its `end` or where `stop` cuts it from any part of the timeline, and returns
+  where, as `Fiber.await` waits for a fiber: wait on a line that a forked cue may stop with it.
+  `yield* track.heard("drop")` waits for a sound's point to be heard and returns its moment, or
+  `Option.none()` as soon as it won't be, trimmed off or stopped before it. Stopping one again
+  changes nothing; stopping a sound before it starts plays none of it. A cut line's caption shows whole until the cut: give it a `caption` of the words
   heard if they matter. Each take is said on this
   machine, cached by its text and settings, trimmed of silence, and captioned with its text unless
   `caption` says otherwise (`false` for none). A line's length is known once it's said, so the

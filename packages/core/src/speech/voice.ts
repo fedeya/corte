@@ -1,4 +1,5 @@
 import * as Context from "effect/Context"
+import * as Deferred from "effect/Deferred"
 import * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
 import * as Layer from "effect/Layer"
@@ -14,6 +15,7 @@ import {
   refuse,
   registerVoice,
   Timeline,
+  until,
 } from "../internal/timeline.ts"
 import * as Moment from "../moment.ts"
 import type { Line as SpeechLine, SpeechError } from "./synthesizer.ts"
@@ -96,17 +98,18 @@ export declare namespace Voice {
   }
 
   /**
-   * A line said in the film: when it's placed to start and end, how to stop it sooner, and where it
-   * ends once stopped. `start` and `end` are where it was placed, values a shot can return its view:
-   * `stop` doesn't change them. Where it ends as things stand is `ended`; wait for that,
-   * `Film.until(yield* line.ended)`, to wait for a line that may have been cut.
+   * A line said in the film: when it's placed to start and end, how to stop it sooner, and a wait for
+   * where it ends. `start` and `end` are where it was placed, values a shot can return its view:
+   * `stop` doesn't change them, so a view drawn from them doesn't follow a `stop` made later. A line
+   * said without waiting that may be stopped, by a cue forked anywhere in the timeline, is waited on
+   * with `yield* line.ended`.
    *
    * @category voices
    */
   export interface Said {
     /** Where it's placed to start. */
     readonly start: Moment.Moment
-    /** Where it's placed to end: its take's length from `start`, unless it's stopped sooner. */
+    /** Where it's placed to end: its take's length from `start`. `stop` doesn't move it; `ended` waits for where it ends. */
     readonly end: Moment.Moment
     /**
      * Stops it now, if it's still being said: the line is cut here, and its caption with it, the
@@ -114,7 +117,11 @@ export declare namespace Voice {
      * before it starts, nothing is said.
      */
     readonly stop: Effect.Effect<void, never, Timeline>
-    /** Where it ends as things stand: `end`, or where `stop` or an interruption cut it. */
+    /**
+     * Waits for it to end, as `Fiber.await` waits for a fiber, and returns where: at `end`, or where
+     * `stop` cuts it, from any part of the timeline; its `start` when stopped before it. Once it's
+     * ended, it returns at once.
+     */
     readonly ended: Effect.Effect<Moment.Moment, never, Timeline>
   }
 }
@@ -206,11 +213,15 @@ export const Voice =
         filters,
       }
       recorder.lines.push(record)
-      // Cut now, if it's still being said.
-      const cut = Effect.map(now, (stopped) => {
-        if (record.end === undefined || Moment.isLessThan(stopped, record.end)) record.end = Moment.max(start, stopped)
+      // Cut now, if it's still being said, waking what waits for its end.
+      const stopped = yield* Deferred.make<void>()
+      const cut = Effect.gen(function* () {
+        const here = yield* now
+        if (record.end === undefined || Moment.isLessThan(here, record.end)) record.end = Moment.max(start, here)
+        yield* Deferred.succeed(stopped, undefined)
       })
-      const said: Voice.Said = { start, end, stop: cut, ended: Effect.sync(() => record.end ?? end) }
+      const ended = Effect.map(Effect.raceFirst(until(end), Deferred.await(stopped)), () => record.end ?? end)
+      const said: Voice.Said = { start, end, stop: cut, ended }
       if (line.wait === false) return said
       yield* Effect.sleep(Moment.distance(start, end)).pipe(Effect.onInterrupt(() => cut))
       return said
