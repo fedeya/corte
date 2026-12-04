@@ -27,7 +27,7 @@ describe("the agent pilot's checker", () => {
   })
 
   it.effect(
-    "passes a film that does what each brief asks, and fails one with a cut late, a square too big, a hum, a ringing hit or a cut one, shots coloured only round the edge, or shots too dark",
+    "passes a film that does what each brief asks, and fails one with a cut late, a square too big, a hum, a ringing hit or a cut one, shots coloured only round the edge, shots too dark, or sound that plays on past the picture",
     () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem
@@ -69,6 +69,8 @@ describe("the agent pilot's checker", () => {
         expect(yield* failed("dialogue", "hollow", { hollow: true })).toEqual(["shots fill the frame"])
         // Each shot a darker colour than the brief's: #8C0000 for red.
         expect(yield* failed("dialogue", "dim", { dim: true })).toEqual(["shot order", "cut to blue", "cut to green"])
+        // The right picture, with sound padded with silence to 20 s.
+        expect(yield* failed("dialogue", "padded", { padded: 20 })).toEqual(["length"])
         // A hit cut off after 30 ms of its 100.
         expect(yield* failed("beat", "cut", { cut: { file: "hit.wav", seconds: 0.03 } })).toEqual(["3000 Hz 1"])
       }).pipe(Effect.scoped, Effect.provide(services)),
