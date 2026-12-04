@@ -1575,6 +1575,16 @@ const drawGroup = Effect.fnUntraced(function* (
   const view = clipBox === undefined ? reached : meet(reached, through(clipBox, inside))
   if (view === undefined) return undefined
 
+  const masks =
+    mask === undefined
+      ? undefined
+      : (yield* Effect.forEach(mask, (child, index) =>
+          draw(child, { ...context, path: maskPath(context.path, index), sight: { toFrame: inside, view } }),
+        )).filter((drawn) => drawn !== undefined)
+  // A mask with nothing in view lets nothing through, so what it covers isn't drawn, nor needs a
+  // font, as `Svg.layout` and `corte check` pass it by.
+  if (masks !== undefined && masks.length === 0) return undefined
+
   const operations: Array<string> = []
   if (translate !== undefined) operations.push(`translate(${translate.x} ${translate.y})`)
   if (transform !== undefined) operations.push(...transformOf(transform).operations)
@@ -1623,14 +1633,6 @@ const drawGroup = Effect.fnUntraced(function* (
   // Nothing left to show: the group draws nothing, and resvg gets no empty group to place.
   if (first === undefined) return undefined
   const content = rest.reduce((box, { box: next }) => hull(box, next), first.box)
-  const masks =
-    mask === undefined
-      ? undefined
-      : (yield* Effect.forEach(mask, (child, index) =>
-          draw(child, { ...context, path: maskPath(context.path, index), sight: { toFrame: inside, view } }),
-        )).filter((drawn) => drawn !== undefined)
-  // A mask with nothing in view lets nothing through.
-  if (masks !== undefined && masks.length === 0) return undefined
 
   const effects: Array<string> = []
   // Colors first, as CSS filters do, so the blur and the shadow take the adjusted colors.

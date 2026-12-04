@@ -105,6 +105,12 @@ it.effect("draws a film without text with no font, and names the text and the SV
           Scene.rect({ x: 0, y: 0, width: 40, height: 20, fill: "#FF0000" }),
           Scene.text(hidden, "hidden"),
           Scene.text({ ...hidden, path: { d: "M0 10 L40 10" } }, "hidden"),
+          // Under a mask that lets nothing through, as one faded out, it shows nothing either.
+          {
+            kind: "group",
+            mask: [Scene.rect({ x: 0, y: 0, width: 40, height: 20, fill: "#FFFFFF", opacity: 0 })],
+            children: [Scene.text({ ...hidden, opacity: 1 }, "masked")],
+          },
         ]),
       ),
     )
