@@ -132,8 +132,12 @@ const spellerOf = (language: string | undefined): ((value: number) => string) | 
   return code === undefined || code.startsWith("en") ? spelled : code.startsWith("es") ? deletreado : undefined
 }
 
-/** A number written in digits in a language corte doesn't spell: it may stand for any words. */
-const anyNumber = "#"
+/**
+ * A number written in digits in a language corte doesn't spell, `#` and its value: it may stand for
+ * any words, but not for another number.
+ */
+const numeral = (digits: string) => `#${digits.replace(/^0+(?=\d)/, "")}`
+const isNumeral = (word: string) => word.startsWith("#")
 
 /**
  * Text as plain lowercase words: accents, punctuation and "and" dropped, numbers spelled out in
@@ -147,7 +151,7 @@ export const plain = (text: string, language?: string): ReadonlyArray<string> =>
     .normalize("NFD")
     .replaceAll(/\p{M}/gu, "")
     .replaceAll(/(?<=\d)[,.](?=\d{3}\b)/g, "")
-    .replaceAll(/\d+/g, (digits) => ` ${speller === undefined ? anyNumber : speller(Number(digits))} `)
+    .replaceAll(/\d+/g, (digits) => ` ${speller === undefined ? numeral(digits) : speller(Number(digits))} `)
     .replaceAll(/[^\p{L}\p{N}'#\s]+/gu, " ")
     .replaceAll("'", "")
     .split(/\s+/)
@@ -192,11 +196,19 @@ export const understood = (said: string, heard: string, language?: string): numb
     for (let column = 1; column <= got.length; column++) {
       const word = got[column - 1] ?? ""
       const meant = expected[row - 1] ?? ""
-      const cost = word === anyNumber || meant === anyNumber || same(meant, word) ? 0 : 1
-      // A number in digits stands for a word or more, on either side: each more it takes is half a
-      // word missed, so a line heard as a number alone isn't understood.
-      const said = word === anyNumber ? 0.5 : 1
-      const heardMore = meant === anyNumber ? 0.5 : 1
+      // Two numbers in digits are the same number or not; one stands for any words.
+      const cost =
+        isNumeral(word) && isNumeral(meant)
+          ? word === meant
+            ? 0
+            : 1
+          : isNumeral(word) || isNumeral(meant) || same(meant, word)
+            ? 0
+            : 1
+      // A number in digits stands for a word or more on either side, never for another number: each
+      // more it takes is half a word missed, so a line heard as a number alone isn't understood.
+      const said = isNumeral(word) && !isNumeral(meant) ? 0.5 : 1
+      const heardMore = isNumeral(meant) && !isNumeral(word) ? 0.5 : 1
       current.push(
         Math.min(
           (previous[column] ?? 0) + said,
