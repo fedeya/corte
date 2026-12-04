@@ -846,7 +846,15 @@ const once = Effect.fnUntraced(function* <E, R>(
         inFilmTime,
         Effect.provideContext(context),
       ),
-    { seed: "corte/Film", limit: longest, tasksPerInstant },
+    {
+      seed: "corte/Film",
+      limit: longest,
+      tasksPerInstant,
+      // Which shots were still running when it stopped, before stopping it interrupts them too.
+      onStop: () => {
+        recorder.runningAtStop = recorder.shots.filter(({ outcome }) => outcome === "running")
+      },
+    },
   )
   return { recorder, outcome }
 })
@@ -903,19 +911,10 @@ function surface<A>(exit: Exit.Exit<A, unknown>): Effect.Effect<A, unknown> {
   )
 }
 
-// The innermost shot a timeline that stopped waiting was in: the latest started at or before then
-// and still running, which the layout then stops; not one that returned or failed, nor one cut short
-// before.
-const waitedIn = (recorder: Recorder, at: Moment.Moment): string | undefined =>
-  recorder.shots
-    .filter(
-      (shot) =>
-        shot.outcome !== "returned" &&
-        shot.outcome !== "failed" &&
-        Moment.isLessThanOrEqualTo(shot.start, at) &&
-        (shot.end === undefined || !Moment.isLessThan(shot.end, at)),
-    )
-    .at(-1)?.key
+// The shot a timeline that stopped waiting was in: the latest started of those still running when
+// film time stopped it, before stopping interrupted them; not one that returned, failed or was cut
+// short before, even at that moment.
+const waitedIn = (recorder: Recorder): string | undefined => recorder.runningAtStop.at(-1)?.key
 
 // A run that met every line's take: how it ended, checked, and what it recorded, settled.
 const finish = Effect.fnUntraced(function* <E, R>(
@@ -925,7 +924,7 @@ const finish = Effect.fnUntraced(function* <E, R>(
 ) {
   switch (outcome._tag) {
     case "Waiting": {
-      const shot = waitedIn(recorder, outcome.at)
+      const shot = waitedIn(recorder)
       return yield* fail(new WaitsOutsideError({ at: outcome.at, ...(shot === undefined ? {} : { shot }) }))
     }
     case "Forever":
@@ -1102,9 +1101,9 @@ const overrunOf = (recorder: Recorder, shot: OpenShot) => {
 }
 
 // A shot of an exact length still running past it when the timeline stopped, never ending: the
-// innermost.
+// latest started of those running then.
 const neverEnds = (recorder: Recorder, at: Moment.Moment) => {
-  const shot = recorder.shots.filter(({ outcome }) => outcome !== "returned" && outcome !== "failed").at(-1)
+  const shot = recorder.runningAtStop.at(-1)
   if (shot?.length?._tag !== "Exactly" || !pastBy(at, Moment.add(shot.start, shot.length.duration))) return undefined
   return new ShotOverrunError({
     key: shot.key,
