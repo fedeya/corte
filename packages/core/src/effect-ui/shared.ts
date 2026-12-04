@@ -184,10 +184,7 @@ const origin = (above: Now) => {
 // `closes`: its frames count from its start, and its film's moment follows the frame it's drawn at.
 // `length` is where it ends, in its own frames, exactly: between two when its clock is off the grid,
 // where its `durationInFrames` rounds it up, so a frame past it is still before that.
-const stretch = (
-  above: Now,
-  { from, opens, durationInFrames, to, closes, frame }: typeof Stretch.Type,
-): { readonly now: Now; readonly length: number } => {
+const stretch = (above: Now, { from, opens, durationInFrames, to, closes, frame }: typeof Stretch.Type) => {
   const start = opens === undefined ? (from ?? 0) : MomentValue.toFrame(opens, above.fps) - origin(above)
   const end = closes === undefined ? (to ?? above.durationInFrames) : framesBefore(closes, above.fps) - origin(above)
   const at = frame ?? above.frame - start
@@ -202,7 +199,7 @@ const stretch = (
       at: MomentValue.fromFlicksUnsafe(
         Math.ceil(above.at.flicks + ((start + at - above.frame) * MomentValue.flicksPerSecond) / above.fps),
       ),
-    },
+    } satisfies Now,
     length,
   }
 }
