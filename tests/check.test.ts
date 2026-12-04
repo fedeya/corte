@@ -548,13 +548,26 @@ describe("corte check", () => {
         `style="font-family:&quot;Arial&quot;;fill:#000"`,
         'text{font-family:"Arial", sans-serif}',
         `style="font:italic 30px/1.2 'Arial', sans-serif"`,
+        // A weight is a bare number, the size a length or a keyword.
+        `style="font:italic 400 30px Arial"`,
+        `style="font:small-caps bold large Arial"`,
       ]) {
-        expect((yield* checked(font)).picture.map(({ code }) => code)).toEqual(["svg_font_missing"])
+        expect((yield* checked(font)).picture.map(({ missing }) => missing)).toEqual([["Arial"]])
       }
       // A font declared under the name it asks for draws it, here in another face.
       const stood = yield* checked('font-family="Arial, sans-serif"', { Arial: bungee })
       expect(stood.picture).toEqual([])
       expect(stood.content).not.toBe(inInter)
+      // So in the shorthand, past its style and weight: Bungee has neither, so it draws the same.
+      const shorthand = yield* checked(`style="font:italic 400 30px Arial"`, { Arial: bungee })
+      expect(shorthand.picture).toEqual([])
+      expect(shorthand.content).toBe(stood.content)
+      // resvg doesn't read the shorthand: it's written out, its size and family drawn as longhands are.
+      const large = yield* checked(`style="font:50px/1.2 Arial"`, { Arial: bungee })
+      expect(large.content).not.toBe(stood.content)
+      expect(large.content).toBe(
+        (yield* checked(`style="font-size:50px;line-height:1.2;font-family:Arial"`, { Arial: bungee })).content,
+      )
       // Its priority kept, and a name that needs quotes in an attribute in single ones.
       const important = yield* checked('style="font-family: Arial !important"', { Arial: bungee })
       expect(important.picture).toEqual([])
