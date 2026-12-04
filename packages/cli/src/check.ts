@@ -61,7 +61,7 @@ export interface Finding {
   /** Where it is in the frame's tree, as `corte inspect --json` prints it. */
   readonly node: string
   readonly text?: string
-  /** The shot it's in, by the name `--scene` takes. */
+  /** The shot it's in, by the name `--scene` takes; none while a transition blends two. */
   readonly shot?: string
   readonly firstFrame: number
   readonly lastFrame: number
@@ -102,11 +102,13 @@ const past = (box: Box, within: Box) =>
     .flatMap(([edge, by]) => (by > 0.5 ? [`${edge} by ${Math.round(by)} px`] : []))
     .join(", ")
 
+// The same box, but for the rounding of the numbers that place it: text that moves a fraction of a
+// pixel a frame is still moving.
 const same = (one: Box, other: Box) =>
-  Math.abs(one.left - other.left) < 0.5 &&
-  Math.abs(one.top - other.top) < 0.5 &&
-  Math.abs(one.right - other.right) < 0.5 &&
-  Math.abs(one.bottom - other.bottom) < 0.5
+  Math.abs(one.left - other.left) < 1e-3 &&
+  Math.abs(one.top - other.top) < 1e-3 &&
+  Math.abs(one.right - other.right) < 1e-3 &&
+  Math.abs(one.bottom - other.bottom) < 1e-3
 
 /** What's wrong with one frame's picture, before it's gathered over frames. */
 const pictureOf = (
@@ -239,10 +241,13 @@ export const check = Effect.fnUntraced(function* <E>(prepared: Composition.Prepa
     margin === undefined
       ? undefined
       : { left: width * margin, top: height * margin, right: width * (1 - margin), bottom: height * (1 - margin) }
+  // The shot a frame shows, but none while a transition blends two: what's found then may be in either.
+  const within = (frame: number, span: { readonly startFrame: number; readonly durationInFrames: number }) =>
+    frame >= span.startFrame && frame < span.startFrame + span.durationInFrames
   const shotAt = (frame: number) =>
-    prepared.scenes.find(
-      ({ startFrame, durationInFrames }) => frame >= startFrame && frame < startFrame + durationInFrames,
-    )?.name
+    prepared.scenes.some(({ transition }) => transition !== undefined && within(frame, transition))
+      ? undefined
+      : prepared.scenes.find((scene) => within(frame, scene))?.name
   // Where each text was on the frame before, to tell text that holds still from text that moves.
   let before = new Map<string, Box>()
   for (let frame = 0; frame < prepared.video.durationInFrames; frame++) {

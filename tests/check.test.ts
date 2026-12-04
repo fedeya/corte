@@ -205,4 +205,92 @@ describe("corte check", () => {
         expect((yield* checked(true)).picture).toEqual([])
       }).pipe(Effect.provide(BunServices.layer)),
   )
+
+  it.effect("doesn't report what a stack holds past its box where its clip cuts it off", () =>
+    Effect.gen(function* () {
+      // A 100 by 40 stack, clipped to its box, holding a 100 by 100 rect: what runs past it isn't drawn.
+      const Cropped = Video.view({
+        name: "Cropped",
+        view: (h) =>
+          h.group.translateBy({ x: 10, y: 10 }).children(
+            h.stack
+              .size({ width: 100, height: 40 })
+              .clip({ x: 0, y: 0, width: 100, height: 40 })
+              .children(h.rect.geometry({ x: 0, y: 0, width: 100, height: 100 }).style({ fill: "#FFFFFF" })),
+            // The same, clipped a little lower than its box: what shows past it is still reported.
+            h.group.translateBy({ x: 0, y: 60 }).children(
+              h.stack
+                .size({ width: 100, height: 40 })
+                .clip({ x: 0, y: 0, width: 100, height: 50 })
+                .children(h.rect.geometry({ x: 0, y: 0, width: 100, height: 100 }).style({ fill: "#FFFFFF" })),
+            ),
+          ),
+      })
+      const prepared = yield* Composition.prepare(
+        Film.composition({
+          video: { width: 200, height: 200, fps: 10 },
+          assets,
+          timeline: () => Film.shot(Cropped, Effect.sleep("0.1 seconds")),
+        }),
+      )
+      const { picture } = yield* Check.check(prepared)
+      expect(picture.map(({ code, within }) => [code, within])).toEqual([
+        ["stack_overflow", { left: 10, top: 70, right: 110, bottom: 110 }],
+      ])
+    }).pipe(Effect.provide(BunServices.layer)),
+  )
+
+  it.effect("tells text that moves slowly across the frame's edge from text that holds still past it", () =>
+    Effect.gen(function* () {
+      // A quarter of a pixel a frame, over 160 frames: it comes in all along.
+      const Slow = Video.view({
+        name: "Slow",
+        reads: { time: Video.Time },
+        view: (h) =>
+          h.label
+            .geometry({ x: -20 + h.reads.time.frame * 0.25, y: 40 })
+            .style({ fontSize: 20, fill: "#FFFFFF" })
+            .children("Slowly"),
+      })
+      const prepared = yield* Composition.prepare(
+        Film.composition({
+          video: { width: 200, height: 80, fps: 10 },
+          assets,
+          timeline: () => Film.shot(Slow, Effect.sleep("16 seconds")),
+        }),
+      )
+      expect((yield* Check.check(prepared)).picture).toEqual([])
+    }).pipe(Effect.provide(BunServices.layer)),
+  )
+
+  it.effect("names no shot for what's found while a transition draws two of them", () =>
+    Effect.gen(function* () {
+      const Long = Video.view({
+        name: "Long",
+        view: (h) =>
+          h.label
+            .geometry({ x: 0, y: 20 })
+            .style({ fontSize: 16, fill: "#FFFFFF", maxWidth: 30, maxHeight: 20, minFontSize: 14 })
+            .children("Much too long to fit"),
+      })
+      const Empty = Video.view({ name: "Empty", view: (h) => h.group })
+      const prepared = yield* Composition.prepare(
+        Film.composition({
+          video: { width: 200, height: 200, fps: 10 },
+          assets,
+          timeline: () =>
+            Effect.gen(function* () {
+              yield* Film.shot(Long, Effect.sleep("1 second"))
+              yield* Film.shot(Empty, Effect.sleep("1 second"), { enter: { kind: "fade", over: "0.4 seconds" } })
+            }),
+        }),
+      )
+      // The fade blends frames 8 to 11: the long text there is in neither shot alone.
+      const { picture } = yield* Check.check(prepared)
+      expect(picture.map(({ code, shot, firstFrame, frames }) => [code, shot, firstFrame, frames])).toEqual([
+        ["text_overflow", "Long", 0, 8],
+        ["text_overflow", undefined, 8, 4],
+      ])
+    }).pipe(Effect.provide(BunServices.layer)),
+  )
 })

@@ -1685,7 +1685,7 @@ const draw = Effect.fnUntraced(function* (
  * A node as a frame lays it out, for an agent to check what it can't see: where it lands, in the
  * frame's pixels; for text in lines, the size it's drawn at once fitted, and whether it fits its
  * `maxWidth` and `maxHeight` there; for a stack with a size, its box and whether what it holds
- * overflows it.
+ * overflows it where the clips around it let that show.
  *
  * @category rendering
  */
@@ -1764,7 +1764,8 @@ export const layout = (scene: Scene.Frame, fonts: Metrics.Fonts): ReadonlyArray<
     const laid = stackPlacement(node, fonts)
     const { width, height, padding } = node.stack
     if (laid.box !== undefined && (width !== undefined || height !== undefined)) {
-      // What it holds overflows it past its padding, along a side it has a size on.
+      // What it holds overflows it past its padding, along a side it has a size on, where the clips
+      // around it, its own included, let what's past it show.
       const inset = insetOf(padding)
       const inner = {
         left: laid.box.left + inset.left,
@@ -1772,11 +1773,21 @@ export const layout = (scene: Scene.Frame, fonts: Metrics.Fonts): ReadonlyArray<
         right: laid.box.right - inset.right,
         bottom: laid.box.bottom - inset.bottom,
       }
+      const shows = (past: Bounds) => {
+        const shown = within === undefined ? through(past, inside) : meet(through(past, inside), within)
+        return shown !== undefined && shown.right - shown.left > 0.5 && shown.bottom - shown.top > 0.5
+      }
       const overflows = laid.placed.some(({ bounds, offset }) => {
         if (bounds === undefined) return false
         const placed = shift(bounds, offset.x, offset.y)
-        const across = width !== undefined && (placed.left < inner.left - 0.5 || placed.right > inner.right + 0.5)
-        const down = height !== undefined && (placed.top < inner.top - 0.5 || placed.bottom > inner.bottom + 0.5)
+        const across =
+          width !== undefined &&
+          ((placed.left < inner.left - 0.5 && shows({ ...placed, right: Math.min(placed.right, inner.left) })) ||
+            (placed.right > inner.right + 0.5 && shows({ ...placed, left: Math.max(placed.left, inner.right) })))
+        const down =
+          height !== undefined &&
+          ((placed.top < inner.top - 0.5 && shows({ ...placed, bottom: Math.min(placed.bottom, inner.top) })) ||
+            (placed.bottom > inner.bottom + 0.5 && shows({ ...placed, top: Math.max(placed.top, inner.bottom) })))
         return across || down
       })
       found.push({ node: path, kind: node.kind, box, stack: { box: through(laid.box, inside), overflows } })
