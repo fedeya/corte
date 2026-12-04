@@ -358,6 +358,8 @@ export interface Recorder {
   runningAtStop: ReadonlyArray<OpenShot>
   readonly sounds: Array<OpenSound>
   readonly lines: Array<OpenLine>
+  /** The lines a shot's program waited on, as `say` does, by the shot: the innermost running then. */
+  readonly waited: Map<OpenLine, OpenShot>
   /** The takes said before this run, by key. */
   readonly takes: ReadonlyMap<string, Take>
   /** The lines this run met without a take, by the key their take will have. */
@@ -393,6 +395,7 @@ export const makeRecorder = (scope: Scope.Scope, takes: ReadonlyMap<string, Take
   runningAtStop: [],
   sounds: [],
   lines: [],
+  waited: new Map(),
   takes,
   requests: new Map(),
   tempo: [],

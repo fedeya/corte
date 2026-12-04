@@ -201,6 +201,9 @@ export const Voice =
       })
       const said: Voice.Said = { start, end, stop: cut }
       if (line.wait === false) return said
+      // Waited on by the shot it's said in: if the line runs past the shot's length, that's what ran over.
+      const inShot = recorder.shots.filter(({ outcome }) => outcome === "running").at(-1)
+      if (inShot !== undefined) recorder.waited.set(record, inShot)
       yield* Effect.sleep(Moment.distance(start, end)).pipe(Effect.onInterrupt(() => cut))
       return said
     })
