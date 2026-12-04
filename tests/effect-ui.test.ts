@@ -3,7 +3,7 @@ import { Command, Component, Subscription, UiSchema } from "effect/ui"
 import { expect, it } from "@effect/vitest"
 import { Effect, Queue, Schema, Stream } from "effect"
 import { assets } from "../examples/hello-video/settings.ts"
-import { Assets, Composition, Replay, Video, VideoUI } from "corte"
+import { Assets, Composition, Pixels, Replay, Video, VideoUI } from "corte"
 
 const ReadyChildEvents = UiSchema.TaggedEnum({ Ready: {} })
 const ReadyChild = Video.component({
@@ -216,6 +216,29 @@ it.effect("names the view that drew a value the scene doesn't take, and the valu
     expect(masked.reason).toMatchObject({ _tag: "InvalidTreeError", view: "Reveal" })
     const spanned = yield* Effect.flip(VideoUI.prerender(Hall, { open: 0, badge: true }, viewport))
     expect(spanned.reason).toMatchObject({ _tag: "InvalidTreeError", view: "Badge" })
+
+    // A view that returns a texture is named for the texture's own fields, too.
+    const Plain = Pixels.source("Plain", { params: Schema.Struct({}), draw: ({ rgba }) => rgba.fill(255) })
+    const Screen = Video.view({
+      name: "Screen",
+      props: Schema.Struct({ open: Schema.Finite }),
+      view: (h, { open }) =>
+        h.texture
+          .name("screen")
+          .geometry({ width: open / open, height: 4 })
+          .children(h.rect.geometry({ x: 0, y: 0, width: 4, height: 4 })),
+    })
+    const Wall = Video.view({
+      name: "Wall",
+      props: Schema.Struct({ open: Schema.Finite }),
+      view: (h, { open }) =>
+        h.pixels
+          .source(Plain.with({}))
+          .geometry({ x: 0, y: 0, width: 4, height: 4 })
+          .children(Screen(h, { props: { open } })),
+    })
+    const textured = yield* Effect.flip(VideoUI.prerender(Wall, { open: 0 }, viewport))
+    expect(textured.reason).toMatchObject({ _tag: "InvalidTreeError", view: "Screen" })
   }),
 )
 
