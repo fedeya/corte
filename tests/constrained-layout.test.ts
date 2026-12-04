@@ -525,6 +525,40 @@ it.effect("says a stack overflows when a child it holds is moved out of it", () 
     // Drawn from 200 to 220, out of the box it's in.
     expect(laid.find(({ node }) => node === "r.0")?.stack?.box).toEqual({ left: 200, top: 0, right: 220, bottom: 20 })
     expect(laid.find(({ node }) => node === "r")?.stack?.overflows).toBe(true)
+    // Moved inside a stack with no size of its own, which can't overflow: the outer one does.
+    const Nested = Video.view({
+      name: "Nested",
+      props: Schema.Struct({}),
+      view: (h) =>
+        h.stack
+          .size({ width: 100, height: 100 })
+          .children(
+            h.stack.children(
+              h.stack.size({ width: 20, height: 20 }).translateBy({ x: 200, y: 0 }).box({ fill: "#FF0000" }),
+            ),
+          ),
+    })
+    const nested = yield* VideoUI.prerender(Nested, {}, { width: 320, height: 180 })
+    expect(Svg.layout(nested.scene, loaded.fonts).find(({ node }) => node === "r")?.stack?.overflows).toBe(true)
+  }).pipe(Effect.provide(BunServices.layer)),
+)
+
+it.effect("gives no gap to text at no size in a column", () =>
+  Effect.gen(function* () {
+    const { loaded } = yield* resvg()
+    const hidden = Scene.text({ x: 0, y: 0, fontSize: 0, fill: "#FFFFFF", family: mono.family, minFontSize: 1 }, "gone")
+    const cell: Scene.Node = { kind: "group", stack: { grow: 1 }, children: [] }
+    const scene = Scene.frame(
+      { width: 200, height: 200 },
+      Scene.group([
+        { kind: "group", stack: { height: 100, gap: 10, align: "stretch", width: 50 }, children: [hidden, cell] },
+      ]),
+    )
+    // The cell takes the whole height, as it does without the text.
+    expect(Svg.layout(scene, loaded.fonts).find(({ node }) => node === "r.0.1")?.stack?.box).toMatchObject({
+      top: 0,
+      bottom: 100,
+    })
   }).pipe(Effect.provide(BunServices.layer)),
 )
 
@@ -701,48 +735,85 @@ it.effect("wraps a boxed label in a column inside its box's padding, and keeps t
   }).pipe(Effect.provide(BunServices.layer)),
 )
 
-it.effect("tells a stack overflows by what its children show: a line, not what a mask or its clip hides", () =>
-  Effect.gen(function* () {
-    const { loaded } = yield* resvg()
-    const overflows = (child: Scene.Node) =>
-      Svg.layout(
-        Scene.frame(
-          { width: 320, height: 180 },
-          Scene.group([{ kind: "group", stack: { direction: "row", width: 100, height: 40 }, children: [child] }]),
-        ),
-        loaded.fonts,
-      ).find(({ node }) => node === "r.0")?.stack?.overflows
-    // A line has no area, but runs 100 px past the stack. Its stroke is left out, as the stack leaves
-    // it out placing the line on its top edge.
-    expect(overflows(Scene.path({ d: "M0 0 H200", stroke: { color: "#FFFFFF", width: 4 } }))).toBe(true)
-    expect(overflows(Scene.path({ d: "M0 20 H90", stroke: { color: "#FFFFFF", width: 4 } }))).toBe(false)
-    // A square past the stack, under a mask that paints nothing, or only within the stack.
-    const square = Scene.rect({ x: 0, y: 0, width: 100, height: 100, fill: "#FFFFFF" })
-    const under = (mask: ReadonlyArray<Scene.Node>): Scene.Node => ({ kind: "group", mask, children: [square] })
-    expect(overflows(under([]))).toBe(false)
-    expect(overflows(under([Scene.rect({ x: 0, y: 0, width: 100, height: 40, fill: "#FFFFFF" })]))).toBe(false)
-    expect(overflows(under([Scene.rect({ x: 0, y: 0, width: 100, height: 80, fill: "#FFFFFF" })]))).toBe(true)
-    // A square with neither fill nor stroke paints nothing, though it takes its place.
-    expect(overflows(Scene.rect({ x: 0, y: 0, width: 100, height: 100 }))).toBe(false)
-    // A stack clipped to its box, turned: what its clip cuts away doesn't show, however it's turned.
-    const turned = (rotation: number) =>
-      Svg.layout(
-        Scene.frame(
-          { width: 320, height: 180 },
-          Scene.group([
+it.effect(
+  "tells a stack overflows by what its children show, turned or not: a line, not what a mask or a clip hides",
+  () =>
+    Effect.gen(function* () {
+      const { loaded } = yield* resvg()
+      const overflows = (child: Scene.Node) =>
+        Svg.layout(
+          Scene.frame(
+            { width: 320, height: 180 },
+            Scene.group([{ kind: "group", stack: { direction: "row", width: 100, height: 40 }, children: [child] }]),
+          ),
+          loaded.fonts,
+        ).find(({ node }) => node === "r.0")?.stack?.overflows
+      // A line has no area, but runs 100 px past the stack. Its stroke is left out, as the stack leaves
+      // it out placing the line on its top edge.
+      expect(overflows(Scene.path({ d: "M0 0 H200", stroke: { color: "#FFFFFF", width: 4 } }))).toBe(true)
+      expect(overflows(Scene.path({ d: "M0 20 H90", stroke: { color: "#FFFFFF", width: 4 } }))).toBe(false)
+      // A square past the stack, under a mask that paints nothing, or only within the stack.
+      const square = Scene.rect({ x: 0, y: 0, width: 100, height: 100, fill: "#FFFFFF" })
+      const under = (mask: ReadonlyArray<Scene.Node>): Scene.Node => ({ kind: "group", mask, children: [square] })
+      expect(overflows(under([]))).toBe(false)
+      expect(overflows(under([Scene.rect({ x: 0, y: 0, width: 100, height: 40, fill: "#FFFFFF" })]))).toBe(false)
+      expect(overflows(under([Scene.rect({ x: 0, y: 0, width: 100, height: 80, fill: "#FFFFFF" })]))).toBe(true)
+      // A square with neither fill nor stroke paints nothing, though it takes its place.
+      expect(overflows(Scene.rect({ x: 0, y: 0, width: 100, height: 100 }))).toBe(false)
+      // A stack clipped to its box, turned: what its clip cuts away doesn't show, however it's turned.
+      const turned = (rotation: number) =>
+        Svg.layout(
+          Scene.frame(
+            { width: 320, height: 180 },
+            Scene.group([
+              {
+                kind: "group",
+                translate: { x: 100, y: 60 },
+                ...(rotation === 0 ? {} : { transform: { rotation } }),
+                clip: { x: 0, y: 0, width: 100, height: 40 },
+                stack: { width: 100, height: 40 },
+                children: [square],
+              },
+            ]),
+          ),
+          loaded.fonts,
+        ).find(({ node }) => node === "r.0")?.stack?.overflows
+      expect(turned(0)).toBe(false)
+      expect(turned(45)).toBe(false)
+      // A stack masked to its box, or inside a group masked so: the mask hides what runs past it.
+      const box = Scene.rect({ x: 0, y: 0, width: 100, height: 40, fill: "#FFFFFF" })
+      const stack = (extra: Partial<Scene.GroupNode>): Scene.Node => ({
+        kind: "group",
+        stack: { width: 100, height: 40 },
+        children: [square],
+        ...extra,
+      })
+      const of = (root: Scene.Node, node: string) =>
+        Svg.layout(Scene.frame({ width: 320, height: 180 }, Scene.group([root])), loaded.fonts).find(
+          (entry) => entry.node === node,
+        )?.stack?.overflows
+      expect(of(stack({ mask: [box] }), "r.0")).toBe(false)
+      expect(of({ kind: "group", mask: [box], children: [stack({})] }, "r.0.0")).toBe(false)
+      expect(of(stack({ mask: [Scene.rect({ x: 0, y: 0, width: 100, height: 80, fill: "#FFFFFF" })] }), "r.0")).toBe(
+        true,
+      )
+      // A line past a row stack still overflows it once the stack is turned.
+      const line = Scene.path({ d: "M0 0 H200", stroke: { color: "#FFFFFF", width: 4 } })
+      for (const rotation of [0, 90, 30]) {
+        expect(
+          of(
             {
               kind: "group",
-              translate: { x: 100, y: 60 },
-              ...(rotation === 0 ? {} : { transform: { rotation } }),
-              clip: { x: 0, y: 0, width: 100, height: 40 },
-              stack: { width: 100, height: 40 },
-              children: [square],
+              translate: { x: 160, y: 20 },
+              transform: { rotation },
+              stack: { direction: "row", width: 100, height: 40 },
+              children: [line],
             },
-          ]),
-        ),
-        loaded.fonts,
-      ).find(({ node }) => node === "r.0")?.stack?.overflows
-    expect(turned(0)).toBe(false)
-    expect(turned(45)).toBe(false)
-  }).pipe(Effect.provide(BunServices.layer)),
+            "r.0",
+          ),
+        ).toBe(true)
+      }
+      // A group squashed to nothing in it draws nothing, so runs past nothing.
+      expect(overflows({ kind: "group", transform: { scaleX: 0 }, children: [square] })).toBe(false)
+    }).pipe(Effect.provide(BunServices.layer)),
 )

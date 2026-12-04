@@ -1147,6 +1147,8 @@ const fadedOut = (node: Scene.Node) =>
 const shownOf = (node: Scene.Node, fonts: Metrics.Fonts): Bounds | undefined => {
   if (fadedOut(node)) return undefined
   if (node.kind === "group") {
+    // Scaled to nothing, as a render leaves it out, it shows nothing.
+    if (invert(affineOf(node)) === undefined) return undefined
     const content = throughMask(node, contentOf(node, fonts, shownOf), fonts)
     return content === undefined ? undefined : through(content, affineOf(node))
   }
@@ -1185,6 +1187,7 @@ const paintedOf = (node: Scene.Node, fonts: Metrics.Fonts): Bounds | undefined =
   if (fadedOut(node)) return undefined
   switch (node.kind) {
     case "group": {
+      if (invert(affineOf(node)) === undefined) return undefined
       const content = throughMask(node, contentOf(node, fonts, paintedOf), fonts)
       return content === undefined ? undefined : through(content, affineOf(node))
     }
@@ -1327,7 +1330,9 @@ const stackPlacement = measuredOnce((group: Scene.GroupNode, fonts: Metrics.Font
     child.kind === "text" &&
     !Scene.isTextPath(child) &&
     child.paint.minFontSize !== undefined &&
-    child.paint.maxHeight === undefined
+    child.paint.maxHeight === undefined &&
+    // Text at no size takes no place, nor a gap.
+    child.paint.fontSize > 0
   const fixed = shaped.map((child) => ({
     child,
     bounds: shareOf(child) > 0 || fits(child) ? undefined : layoutBoundsOf(child, fonts),
@@ -2285,7 +2290,8 @@ export const layout = (scene: Scene.Frame, fonts: Metrics.Fonts): ReadonlyArray<
     }
     const inside = compose(outside, affineOf(node))
     // Scaled to nothing, as a render leaves it out, it shows nothing, nor does anything it holds.
-    if (invert(inside) === undefined) return
+    const back = invert(inside)
+    if (back === undefined) return
     const { clip } = node
     const clipped =
       clip === undefined
@@ -2293,27 +2299,25 @@ export const layout = (scene: Scene.Frame, fonts: Metrics.Fonts): ReadonlyArray<
         : "d" in clip
           ? pathBounds(clip.d)
           : { left: clip.x, top: clip.y, right: clip.x + clip.width, bottom: clip.y + clip.height }
-    const within =
-      clipped === undefined
-        ? seen
-        : seen === undefined
-          ? through(clipped, inside)
-          : meet(through(clipped, inside), seen)
+    const within = (region: Bounds | undefined) =>
+      region === undefined ? seen : seen === undefined ? through(region, inside) : meet(through(region, inside), seen)
     // Clipped away whole, it shows nothing.
-    if (clip !== undefined && within === undefined) return
-    // A mask with nothing painted where the clips let it lets nothing through, as a render draws it:
-    // an empty one, or one faded out. Its strokes paint too, past its shapes.
-    const lets = (child: Scene.Node) => {
-      const shown = paintedOf(child, fonts)
-      return shown !== undefined && (within === undefined || meet(through(shown, inside), within) !== undefined)
-    }
-    if (node.mask !== undefined && !node.mask.some(lets)) return
-    // A mask is drawn in the group's coordinates, stack or not.
+    if (clipped !== undefined && within(clipped) === undefined) return
+    // What it shows, in its own coordinates: what its clip and its mask both let through, as a render
+    // draws it. A mask that paints nothing there, empty or faded out, lets nothing through; its
+    // strokes paint too, past its shapes.
+    const painted = node.mask === undefined ? undefined : union(node.mask.map((child) => paintedOf(child, fonts)))
+    if (node.mask !== undefined && painted === undefined) return
+    const region = clipped === undefined ? painted : painted === undefined ? clipped : meet(clipped, painted)
+    if ((clipped !== undefined || painted !== undefined) && region === undefined) return
+    const shownWithin = within(region)
+    if (region !== undefined && shownWithin === undefined) return
+    // A mask is drawn in the group's coordinates, stack or not, cut by the clip, not by itself.
     const visitMask = () =>
-      node.mask?.forEach((child, index) => visit(child, maskPath(path, index), inside, within, texture))
+      node.mask?.forEach((child, index) => visit(child, maskPath(path, index), inside, within(clipped), texture))
     if (node.stack === undefined) {
       add({ node: path, kind: node.kind, box })
-      node.children.forEach((child, index) => visit(child, childPath(path, index), inside, within, texture))
+      node.children.forEach((child, index) => visit(child, childPath(path, index), inside, shownWithin, texture))
       visitMask()
       return
     }
@@ -2329,27 +2333,33 @@ export const layout = (scene: Scene.Frame, fonts: Metrics.Fonts): ReadonlyArray<
         right: laid.box.right - inset.right,
         bottom: laid.box.bottom - inset.bottom,
       }
-      // What's past it shows more than half a pixel along the side it runs past, and across it as
-      // much, or as little as a line drawn along that way has. Its own clip cuts it where both lie,
-      // before it's turned with the stack: a box around each, turned, can meet where they don't.
+      // What's past it shows more than half a pixel of the frame along the side it runs past, and
+      // across it as much, or as little as a line drawn along that way has. It's measured in the
+      // stack's own coordinates, where its clip and its mask cut it, and the clips around it are
+      // brought back into them: a box around each, turned, can meet where they don't.
+      const pixels = { x: Math.hypot(inside.a, inside.b), y: Math.hypot(inside.c, inside.d) }
+      const around = seen === undefined ? undefined : through(seen, back)
       const shows = (past: Bounds, along: "x" | "y") => {
-        const cut = clipped === undefined ? past : touch(past, clipped)
-        if (cut === undefined || (along === "x" ? cut.right <= cut.left : cut.bottom <= cut.top)) return false
-        const shown = within === undefined ? through(cut, inside) : touch(through(cut, inside), within)
+        const cut = region === undefined ? past : touch(past, region)
+        const shown = cut === undefined || around === undefined ? cut : touch(cut, around)
         if (shown === undefined) return false
-        const width = shown.right - shown.left
-        const height = shown.bottom - shown.top
+        const width = (shown.right - shown.left) * pixels.x
+        const height = (shown.bottom - shown.top) * pixels.y
         return along === "x"
           ? width > 0.5 && (height > 0.5 || past.bottom === past.top)
           : height > 0.5 && (width > 0.5 || past.right === past.left)
       }
       const overflows = laid.placed.some(({ child, bounds, offset }) => {
         // Where it draws: its place, moved by its own `translate` and `transform`, where it shows
-        // something. What shows nothing takes its place, but doesn't run past the box. Strokes are
-        // left out, as the stack leaves them out placing what it holds.
+        // something. What shows nothing takes its place, but doesn't run past the box. A group
+        // without a size of its own reaches as far as what it shows, moved by their own: past its
+        // own box, it's this stack that it overflows. One with a size overflows that itself. Strokes
+        // are left out, as the stack leaves them out placing what it holds.
         const shown = shownOf(child, fonts)
         if (bounds === undefined || shown === undefined) return false
-        const own = touch(child.kind === "group" ? through(bounds, affineOf(child)) : bounds, shown)
+        const sized = child.kind === "group" && (child.stack?.width !== undefined || child.stack?.height !== undefined)
+        const own =
+          child.kind !== "group" ? touch(bounds, shown) : sized ? touch(through(bounds, affineOf(child)), shown) : shown
         if (own === undefined) return false
         const placed = shift(own, offset.x, offset.y)
         const across =
@@ -2365,7 +2375,7 @@ export const layout = (scene: Scene.Frame, fonts: Metrics.Fonts): ReadonlyArray<
       add({ node: path, kind: node.kind, box, stack: { box: through(laid.box, inside), overflows } })
     } else add({ node: path, kind: node.kind, box })
     laid.placed.forEach(({ child, offset }, index) =>
-      visit(child, childPath(path, index), compose(inside, moved(offset.x, offset.y)), within, texture),
+      visit(child, childPath(path, index), compose(inside, moved(offset.x, offset.y)), shownWithin, texture),
     )
     visitMask()
   }
