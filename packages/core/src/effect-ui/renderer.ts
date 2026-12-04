@@ -23,7 +23,7 @@ import * as Moment from "../moment.ts"
 import * as Metrics from "../text/metrics.ts"
 import { component as define, type Drawn, type Elements, name, viewProp } from "./elements.ts"
 import * as Host from "./host.ts"
-import { Fonts, FontsProvider, Now, type Provided, SizeProvider, Time, TimeAt } from "./shared.ts"
+import { Fonts, FontsProvider, Now, type Provided, Size, SizeProvider, Time, TimeAt } from "./shared.ts"
 
 // Why a component tree didn't become a scene frame.
 
@@ -459,7 +459,7 @@ type Framed<Name extends string, Props, Model, Msg, Events, Reads> = Component.C
 > &
   ReadsOnly<
     Exclude<Reads, Provided>,
-    "a composition's component reads only Video.Time and Video.Fonts",
+    "a composition's component reads only Video.Time, Video.Fonts and Video.Size",
     "a composition's component needs no service and no atom: draw what it needs from its props"
   >
 
@@ -559,9 +559,11 @@ const keyName = (key: Keyed) =>
     ? "Video.Time"
     : key.name === Fonts.name
       ? "Video.Fonts"
-      : key.name === Cut.Cut.name
-        ? "Cut.Cut"
-        : key.name
+      : key.name === Size.name
+        ? "Video.Size"
+        : key.name === Cut.Cut.name
+          ? "Cut.Cut"
+          : key.name
 
 // An owner of a key, for any key: what a film builds for a shot that shares a value.
 const makeOwner = (key: Keyed) =>
@@ -754,7 +756,7 @@ export function frames<Name extends string, Props, Model, Msg, Events, Reads>(
   propsAt: (frame: FrameIndex) => Props,
   video: Spec,
 ): Effect.Effect<(frame: FrameIndex) => Effect.Effect<Scene.Frame, SceneTreeError>, never, Assets.Assets>
-// The overload checks what the component reads; past it, it reads the moment and the fonts.
+// The overload checks what the component reads; past it, it reads the moment, the fonts and the size.
 export function frames<Props>(
   component: Rooted<string, Props, unknown, unknown, unknown, Provided>,
   propsAt: (frame: FrameIndex) => Props,
@@ -846,7 +848,7 @@ export function composition<
     readonly props: (frame: FrameIndex) => Props
   },
 ): Composition<SceneTreeError | Pixels.Error<Sources>, Pixels.Services<Sources>, NoProps>
-// The overloads check what the component reads; past them, it reads the moment and the fonts.
+// The overloads check what the component reads; past them, it reads the moment, the fonts and the size.
 export function composition<Props, Sources extends Pixels.Any>({
   video,
   assets,
@@ -863,7 +865,7 @@ export function composition<Props, Sources extends Pixels.Any>({
 // of its own.
 type CaptionReads<S> = ReadsOnly<
   Exclude<S, Provided | Component.Shared<"CutProvider">>,
-  "a caption reads only Video.Time, Video.Fonts and Cut.Cut",
+  "a caption reads only Video.Time, Video.Fonts, Video.Size and Cut.Cut",
   "a caption needs no service and no atom: draw it from the caption and the cut"
 >
 

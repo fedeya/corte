@@ -72,6 +72,8 @@ export interface Finding {
   /** Where it is in the frame's tree, as `corte inspect --json` prints it. */
   readonly node: string
   readonly text?: string
+  /** For `text_missing_glyphs`, the characters its font lacks. */
+  readonly missing?: ReadonlyArray<string>
   /** The shot it's in, by the name `--scene` takes. */
   readonly shot?: string
   readonly firstFrame: number
@@ -209,6 +211,7 @@ const pictureOf = (
           severity: "warning",
           node,
           text: text.text,
+          missing: text.missing,
           box,
           message: `Text ${quoted} at ${node} has ${characters}, which its font lacks: they draw as an empty box or nothing. Use other characters, or a font that has them`,
         })
@@ -222,8 +225,10 @@ const pictureOf = (
         // A texture cuts what it draws at its edges, wherever a source puts it on the frame.
         const edges = { left: 0, top: 0, right: texture.width, bottom: texture.height }
         const off = past(lines, edges)
+        if (off === "") return found
+        // Wholly outside, it was most likely laid out for another size: the frame's.
         const shows = lines.right > 0 && lines.left < texture.width && lines.bottom > 0 && lines.top < texture.height
-        if (off === "" || !shows) return found
+        const where = `in texture "${texture.name}" (${texture.width}×${texture.height}) of the pixels at ${texture.node}`
         found.push({
           code: "text_off_texture",
           severity: "warning",
@@ -231,7 +236,9 @@ const pictureOf = (
           text: text.text,
           box: lines,
           within: edges,
-          message: `Text ${quoted} at ${node}, in texture "${texture.name}" (${texture.width}×${texture.height}) of the pixels at ${texture.node}, runs past its ${off}: move it in, make it smaller, or the texture bigger`,
+          message: shows
+            ? `Text ${quoted} at ${node}, ${where}, runs past its ${off}: move it in, make it smaller, or the texture bigger`
+            : `Text ${quoted} at ${node}, ${where}, lies wholly outside it, so it doesn't show: a view laid out from Video.Size inside a texture needs Video.sized(h, { width, height }, …)`,
         })
         return found
       }
@@ -369,14 +376,33 @@ export const check = Effect.fnUntraced(function* <E>(prepared: Composition.Prepa
         broken.set(id, { firstFrame: frame, frames: 1, code, message })
       } else seen.frames++
     }
-    // The picture, as the renderer lays it out: each finding once for a node, its text and its shot.
+    // The picture, as the renderer lays it out: each finding once for a node and its shot, and
+    // missing characters once for the characters, whatever text they're in.
     const laid = Svg.layout(built.value, assets.fonts)
     const shot = shotAt(frame)
     for (const found of pictureOf(laid, before, whole, safe)) {
-      // Text by what it says, wherever it is in the tree, which changes as what's around it comes and
-      // goes; a stack by its place.
-      const id = `${found.code}|${found.text ?? found.node}|${shot ?? ""}`
-      const seen = picture.get(id)
+      const id =
+        found.missing === undefined
+          ? `${found.code}|${found.node}|${shot ?? ""}`
+          : `${found.code}|${found.missing.join("")}|${shot ?? ""}`
+      let seen = picture.get(id)
+      // The same text the frame before at another place in the tree, which moves as what's around it
+      // comes and goes: the same finding.
+      const moved =
+        seen === undefined && found.text !== undefined
+          ? [...picture].find(
+              ([, earlier]) =>
+                earlier.code === found.code &&
+                earlier.text === found.text &&
+                earlier.shot === shot &&
+                earlier.lastFrame === frame - 1,
+            )
+          : undefined
+      if (moved !== undefined) {
+        picture.delete(moved[0])
+        picture.set(id, moved[1])
+        seen = moved[1]
+      }
       if (seen === undefined) {
         picture.set(id, {
           ...found,
@@ -412,7 +438,7 @@ export const check = Effect.fnUntraced(function* <E>(prepared: Composition.Prepa
     frames: prepared.video.durationInFrames,
     undeclared: [...undeclared.values()],
     broken: [...broken.values()],
-    picture: [...picture.values()],
+    picture: [...picture.values()].sort((a, b) => a.firstFrame - b.firstFrame),
   }
   return report
 })

@@ -982,6 +982,19 @@ export const listen = Effect.fn("Movie.listen")(function* <E>({
     })
   }
   const truePeak = Loudness.truePeak(mix)
+  // The voices and the rest, before the limiter: how far it pulls the peaks down.
+  const unlimited = Loudness.truePeak(
+    voice.map((channel, index) => {
+      const rest = under[index]
+      return rest === undefined ? channel : channel.map((sample, at) => sample + (rest[at] ?? 0))
+    }),
+  )
+  if (unlimited - truePeak > 3) {
+    warnings.push({
+      frame: Composition.FrameIndex.make(0),
+      message: `The limiter pulls the mix's peaks down ${(unlimited - truePeak).toFixed(1)} dB: it may sound squashed. Turn the loudest sounds down`,
+    })
+  }
   if (truePeak > -1) {
     warnings.push({
       frame: Composition.FrameIndex.make(0),

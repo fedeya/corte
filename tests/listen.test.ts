@@ -69,6 +69,23 @@ it.effect("holds the mix's true peak under -1 dBTP, between samples too, and mea
     const heard = yield* Movie.listen({ prepared })
     expect(heard.truePeak).toBeLessThan(-1)
     expect(heard.truePeak).toBeGreaterThan(-2.5)
+    // Under 3 dB off its peaks, the limiter isn't worth a word.
+    expect(heard.warnings.map(({ message }) => message).filter((message) => message.includes("limiter"))).toEqual([])
+  }).pipe(Effect.provide(BunServices.layer)),
+)
+
+it.effect("says how far the limiter pulls a mix too loud for it down", () =>
+  Effect.gen(function* () {
+    // A sine at twice full scale, +6 dBFS, which the limiter takes down to -1.5 dBTP.
+    const loud = tone(1000, 2, 4)
+    const prepared = yield* prepare(
+      movie(Sound.play(Sound.fromSamples("loud", { sampleRate: 48_000, channels: [loud, loud], role: "music" }))),
+      undefined,
+    )
+    const heard = yield* Movie.listen({ prepared })
+    expect(heard.warnings.map(({ message }) => message)).toContainEqual(
+      expect.stringMatching(/^The limiter pulls the mix's peaks down \d+\.\d dB: it may sound squashed/),
+    )
   }).pipe(Effect.provide(BunServices.layer)),
 )
 

@@ -67,14 +67,23 @@ export const integrated = (weighted: ReadonlyArray<Float32Array>): number => {
 }
 
 // Four times as many points as samples, as BS.1770 finds a true peak: each point between two samples
-// is a windowed sinc of the twelve around it, the sound a converter would play there.
-const taps = 12
+// is a sinc of the 32 around it under a Kaiser window, the sound a converter would play there. It
+// reads within a tenth of a decibel of FFmpeg's ebur128, even on clipped noise.
+const taps = 32
+const bessel = (x: number) => {
+  let [sum, term] = [1, 1]
+  for (let k = 1; k < 30; k++) {
+    term *= (x / (2 * k)) ** 2
+    sum += term
+  }
+  return sum
+}
 const phases = [0.25, 0.5, 0.75].map((phase) => {
   const weights = Array.from({ length: taps }, (_, tap) => {
     const t = tap - taps / 2 + 1 - phase
     const sinc = t === 0 ? 1 : Math.sin(Math.PI * t) / (Math.PI * t)
-    const window = 0.5 + 0.5 * Math.cos((Math.PI * t) / (taps / 2))
-    return sinc * window
+    const x = t / (taps / 2)
+    return (sinc * bessel(8 * Math.sqrt(Math.max(0, 1 - x * x)))) / bessel(8)
   })
   const sum = weights.reduce((total, weight) => total + weight, 0)
   return weights.map((weight) => weight / sum)

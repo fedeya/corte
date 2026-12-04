@@ -893,7 +893,7 @@ const check = Command.make(
   ),
 ).pipe(
   Command.withDescription(
-    "Build and lay out every frame, as a render does without drawing it, and name the fonts, images, videos and sources a frame draws that the composition doesn't declare, the frames that fail, the nodes resvg couldn't draw, text and stacks that overflow their boxes, and text cut by the frame's edge or, with --safe-area, the safe area's",
+    "Build and lay out every frame, as a render does without drawing it, and name the fonts, images, videos and sources a frame draws that the composition doesn't declare, the frames that fail, the nodes resvg couldn't draw, text and stacks that overflow their boxes, text cut by the frame's edge, its texture's or, with --safe-area, the safe area's, and characters a font lacks",
   ),
 )
 

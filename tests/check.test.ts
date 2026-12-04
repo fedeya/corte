@@ -289,4 +289,89 @@ describe("corte check", () => {
       expect((yield* checked(true)).picture).toEqual([])
     }).pipe(Effect.provide(BunServices.layer)),
   )
+
+  it.effect(
+    "names a text laid out from Video.Size wholly outside its texture, and nothing once Video.sized gives it the texture's",
+    () =>
+      Effect.gen(function* () {
+        const Caption = Video.view({
+          name: "Caption",
+          reads: { size: Video.Size },
+          view: (h) => {
+            const { width, height } = h.reads.size
+            return h.label
+              .geometry({ x: width / 2, y: height * 0.9 })
+              .style({ fontSize: height / 10, anchor: "middle", fill: "#FFFFFF" })
+              .children("hi")
+          },
+        })
+        const Screen = (sized: boolean) =>
+          Video.view({
+            name: "Screen",
+            view: (h) =>
+              h.pixels
+                .source(Stripes.with({}))
+                .geometry({ x: 0, y: 0, width: 320, height: 180 })
+                .children(
+                  h.texture
+                    .name("screen")
+                    .geometry({ width: 100, height: 40 })
+                    .children(
+                      sized ? Video.sized(h, { width: 100, height: 40 }, () => Caption(h, {})) : Caption(h, {}),
+                    ),
+                ),
+          })
+        const checked = (sized: boolean) =>
+          Composition.prepare(
+            Film.composition({
+              video: { width: 320, height: 180, fps: 10 },
+              assets: { ...assets, sources: [Stripes] },
+              timeline: () => Film.shot(Screen(sized), Effect.sleep("1 second")),
+            }),
+          ).pipe(Effect.flatMap((prepared) => Check.check(prepared)))
+        // Laid out for the 320×180 frame, it lands at (160, 162), past the 100×40 texture.
+        const { picture } = yield* checked(false)
+        // From the second frame, once it's seen to hold still.
+        expect(picture.map(({ code, firstFrame, frames }) => [code, firstFrame, frames])).toEqual([
+          ["text_off_texture", 1, 9],
+        ])
+        expect(picture[0]?.message).toMatch(/lies wholly outside it, so it doesn't show: .*Video\.sized/)
+        expect((yield* checked(true)).picture).toEqual([])
+      }).pipe(Effect.provide(BunServices.layer)),
+  )
+
+  it.effect(
+    "names missing characters once for a counter whose text changes each frame, and two texts that say the same apart",
+    () =>
+      Effect.gen(function* () {
+        const bungee = new URL("../examples/turbina/assets/fonts/Bungee-Regular.ttf", import.meta.url)
+        const Counter = Video.view({
+          name: "Counter",
+          reads: { time: Video.Time },
+          view: (h) =>
+            h.group(
+              h.label
+                .geometry({ x: 20, y: 60 })
+                .style({ fontSize: 20, fill: "#FFFFFF", family: "Bungee" })
+                .children(`${h.reads.time.frame} ✓`),
+              // Two of the same text, both past the frame's right.
+              h.label.geometry({ x: 300, y: 100 }).style({ fontSize: 30, fill: "#FFFFFF" }).children("GO GO"),
+              h.label.geometry({ x: 300, y: 150 }).style({ fontSize: 30, fill: "#FFFFFF" }).children("GO GO"),
+            ),
+        })
+        const { picture } = yield* Composition.prepare(
+          Film.composition({
+            video: { width: 320, height: 180, fps: 10 },
+            assets: { fonts: { ...assets.fonts, Bungee: bungee }, defaultFont: "Inter" },
+            timeline: () => Film.shot(Counter, Effect.sleep("1 second")),
+          }),
+        ).pipe(Effect.flatMap((prepared) => Check.check(prepared)))
+        expect(picture.map(({ code, node, frames }) => [code, node, frames])).toEqual([
+          ["text_missing_glyphs", "r.0", 10],
+          ["text_off_frame", "r.1", 9],
+          ["text_off_frame", "r.2", 9],
+        ])
+        expect(picture[0]?.missing).toEqual(["✓"])
+      }).pipe(Effect.provide(BunServices.layer)),
+  )
 })

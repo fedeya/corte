@@ -700,7 +700,7 @@ with `next: "corte doctor"` when something isn't installed.
 | `EncoderError` with `FfmpegFailedError` or `FfmpegUnavailableError` | FFmpeg isn't on `PATH`, or lacks libx264 or libvpx; the end of its log is attached |
 
 A view that reads more than where it's drawn gives fails at the call, with a property named for what
-to do: "a shot's view reads only Video.Time, Video.Fonts and Cut.Cut: share the rest, …", "a caption
+to do: "a shot's view reads only Video.Time, Video.Fonts, Video.Size and Cut.Cut: share the rest, …", "a caption
 reads only …" or "a composition's component reads only …", typed as what it reads, such as
 `Shared<"MoodProvider">`. A view whose type is wrong, such as a style field it doesn't have, can
 surface the same way: look for the error inside the view first.

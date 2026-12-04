@@ -398,3 +398,57 @@ export function at<Msg, R = never>(
     view: ({ now }) => draw(now),
   })
 }
+
+/**
+ * Draws at another size: what reads `Video.Size` inside gets `width` and `height` instead of the
+ * frame's, as `Video.at` gives it another moment. An `h.texture` draws its contents to pixels of
+ * their own, at its own size, so a view laid out from `Video.Size` goes inside one this way:
+ *
+ * ```ts
+ * import { Pixels, Video } from "corte"
+ * import { Schema } from "effect"
+ *
+ * const Phone = Pixels.source("Phone", { params: Schema.Struct({}), draw: ({ rgba }) => rgba.fill(255) })
+ *
+ * // A caption laid out from the size it's drawn at.
+ * const Caption = Video.view({
+ *   name: "Caption",
+ *   reads: { size: Video.Size },
+ *   view: (h) => {
+ *     const { width, height } = h.reads.size
+ *     return h.label.geometry({ x: width / 2, y: height * 0.9 }).style({ fontSize: height / 10, anchor: "middle" }).children("hi")
+ *   },
+ * })
+ *
+ * // On a 540×960 screen, it's laid out for the screen, not the frame.
+ * export const Screen = Video.view({
+ *   name: "Screen",
+ *   view: (h) =>
+ *     h.pixels
+ *       .source(Phone.with({}))
+ *       .geometry({ x: 0, y: 0, width: 1920, height: 1080 })
+ *       .children(
+ *         h.texture
+ *           .name("screen")
+ *           .geometry({ width: 540, height: 960 })
+ *           .children(Video.sized(h, { width: 540, height: 960 }, () => Caption(h, {}))),
+ *       ),
+ * })
+ * ```
+ *
+ * Its key, among the other children, is its size; two of one size side by side need a `key` each.
+ *
+ * @category layout
+ */
+export const sized = <Msg, R = never>(
+  h: H<Msg>,
+  size: Size & { readonly key?: string | undefined },
+  draw: (size: Size) => Drawn<Msg, R>,
+) => {
+  const { key, ...given } = size
+  return SizeProvider(h, {
+    key: key ?? `sized ${given.width}×${given.height}`,
+    props: { size: given },
+    view: () => draw(given),
+  })
+}
