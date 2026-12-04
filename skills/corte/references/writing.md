@@ -119,7 +119,7 @@ scaled from 24 fps to 30; the last two are working rules of thumb to adjust by e
 | A reaction after the punchline | 15 to 30 frames, held, before the next beat |
 
 In corte the hit is a cue: draw the impact at `Video.cue(now, "slam").start` and put its sound two
-frames later with `Sound.impact({ at: "slam", offset: 2 })`.
+frames later with `Sound.clip(Sound.impact, { at: "slam", offset: 2 })`.
 
 ## Words and time
 

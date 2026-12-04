@@ -49,7 +49,8 @@ export * as Cut from "./cut.ts"
  */
 export * as Film from "./film.ts"
 /**
- * The mix over time: `Mix.fade` a role's gain from the film's moment now.
+ * The mix over time and what goes into it: `Mix.fade` a role's gain from the film's moment now,
+ * and the filters a sound or a line goes through, `Mix.lowpass(900)` or `Mix.radio`.
  *
  * @category authoring
  */
@@ -118,8 +119,9 @@ export * as Sequence from "./sequence.ts"
  */
 export * as Speech from "./speech/speech.ts"
 /**
- * Sounds synthesized in TypeScript: clips to place by frame, whooshes, impacts, clicks and chimes,
- * and `Sound.synth`, `play` and `loop` in a film's timeline.
+ * Sounds as values a film's timeline plays: synthesized in TypeScript, `Sound.synth` and kinds of
+ * them by their args, `Sound.make`, samples in hand, `Sound.fromSamples`, and corte's whooshes,
+ * impacts, clicks and chimes; `Sound.play` and `loop` place them, and `Sound.clip` a `Sequence`'s.
  *
  * @category authoring
  */

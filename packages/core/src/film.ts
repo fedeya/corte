@@ -4,10 +4,8 @@ import * as Context from "effect/Context"
 import * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
 import * as Exit from "effect/Exit"
-import type * as FileSystem from "effect/FileSystem"
 import * as Match from "effect/Match"
 import * as Option from "effect/Option"
-import type * as Path from "effect/Path"
 import * as Schema from "effect/Schema"
 import * as SchemaAST from "effect/SchemaAST"
 import * as Scope from "effect/Scope"
@@ -21,7 +19,7 @@ import type { Provided } from "./effect-ui/shared.ts"
 import * as Internal from "./internal/composition.ts"
 import * as Decoded from "./internal/decoded.ts"
 import { drawerOf } from "./internal/film-render.ts"
-import { soundtrack } from "./internal/film-sound.ts"
+import { captionsOf, soundtrack } from "./internal/film-sound.ts"
 import * as FilmTime from "./internal/film-time.ts"
 import { blend } from "./internal/transition.ts"
 import {
@@ -44,6 +42,7 @@ import {
 import * as Wav from "./internal/wav.ts"
 import * as Moment from "./moment.ts"
 import * as Assets from "./render/assets.ts"
+import * as Scene from "./scene.ts"
 import type * as Sound from "./sound.ts"
 import * as Speech from "./speech/speech.ts"
 import { Tempo } from "./tempo.ts"
@@ -431,7 +430,11 @@ export class DuplicateNameError extends Schema.TaggedError<DuplicateNameError>("
   { kind: Schema.Literals(["view", "key", "sound", "voice"]), named: Schema.String },
 ) {
   override get message(): string {
-    return `Two different ${this.kind}s are named "${this.named}": the film finds each by its name, so make each once and give it a name of its own`
+    const advice =
+      this.kind === "sound"
+        ? "so make each once, as a value, and make sounds that differ by a value with Sound.make(name, { args }, …), which gives the same args the same sound"
+        : "so make each once and give it a name of its own"
+    return `Two different ${this.kind}s are named "${this.named}": the film finds each by its name, ${advice}`
   }
 }
 
@@ -488,7 +491,10 @@ export class ShotUnfinishedError extends Schema.TaggedError<ShotUnfinishedError>
  */
 export class InvalidValueError extends Schema.TaggedError<InvalidValueError>("corte/Film/InvalidValueError")(
   "InvalidValueError",
-  { what: Schema.Literals(["shot", "transition", "gain", "fade", "tempo", "line", "voice"]), detail: Schema.String },
+  {
+    what: Schema.Literals(["shot", "transition", "gain", "fade", "tempo", "line", "voice", "sound", "filter"]),
+    detail: Schema.String,
+  },
 ) {
   override get message(): string {
     return this.detail
@@ -645,7 +651,7 @@ export interface Layout {
   /** The Effect UI keys its shots share values under, by name. */
   readonly keys: ReadonlyMap<string, Component.SharedKey.Any>
   /** The sounds it plays, by name. */
-  readonly sounds: ReadonlyMap<string, Sound.Sound<string>>
+  readonly sounds: ReadonlyMap<string, Sound.Sound>
   /** The WAV of each line's take, by the key `Timing`'s lines give. */
   readonly takes: ReadonlyMap<string, Uint8Array>
 }
@@ -910,7 +916,7 @@ const overlaps = (lines: ReadonlyArray<Spoken>) => {
  *
  * @category models
  */
-export interface Options<Props, E, R, RA, S> {
+export interface Options<Props, E, R, RA, S, C = never> {
   /**
    * Its size and frame rate, and nothing else: it lasts as long as its timeline keeps a shot on
    * screen, so a `Composition.Spec`, which has a length, isn't one.
@@ -925,6 +931,24 @@ export interface Options<Props, E, R, RA, S> {
   readonly assets: Assets.Options<RA, S>
   /** The film's timeline, laid out once a preparation, with the film's props. */
   readonly timeline: (props: Props) => Effect.Effect<void, E, R>
+  /**
+   * Its captions, from the lines said with a caption: how long each stays after its line ends, and
+   * how it's burned in over the picture, such as `VideoUI.overlay(Caption, …)`. Without `draw`,
+   * captions are only exported, by `corte captions`. What drawing one fails with is in `C`.
+   */
+  readonly captions?: CaptionOptions<C> | undefined
+}
+
+/**
+ * A film's captions: how long each stays after its line ends, at most until the next starts, and,
+ * to burn them in, how one is drawn over the picture, transparent but for the caption.
+ *
+ * @category models
+ */
+export interface CaptionOptions<E = never> {
+  /** A quarter of a second by default. */
+  readonly linger?: Duration.Input | undefined
+  readonly draw?: ((caption: Captions.Active, at: Captions.CaptionFrame) => Effect.Effect<Scene.Frame, E>) | undefined
 }
 
 /**
@@ -997,10 +1021,10 @@ export type Needs<R> = Exclude<Exclude<Exclude<R, Assets.Assets>, Scope.Scope>, 
  *
  * @category constructors
  */
-export function composition<E = never, R = never, RA = never, S = never>(
-  options: Options<Record<never, never>, E, R, RA, S> & { readonly props?: undefined },
+export function composition<E = never, R = never, RA = never, S = never, C = never>(
+  options: Options<Record<never, never>, E, R, RA, S, C> & { readonly props?: undefined },
 ): Composition.Composition<
-  E | LayoutError | ShotBetweenFramesError | SceneTreeError | S,
+  E | C | LayoutError | ShotBetweenFramesError | SceneTreeError | S,
   Needs<R> | RA,
   Composition.NoProps
 >
@@ -1009,31 +1033,31 @@ export function composition<E = never, R = never, RA = never, S = never>(
  *
  * @category constructors
  */
-export function composition<Props, E = never, R = never, RA = never, S = never>(
-  options: Options<Props, E, R, RA, S> & { readonly props: Schema.Codec<Props, unknown> },
-): Composition.Composition<E | LayoutError | ShotBetweenFramesError | SceneTreeError | S, Needs<R> | RA, Props>
-export function composition<Props, E, R, RA, S>(
+export function composition<Props, E = never, R = never, RA = never, S = never, C = never>(
+  options: Options<Props, E, R, RA, S, C> & { readonly props: Schema.Codec<Props, unknown> },
+): Composition.Composition<E | C | LayoutError | ShotBetweenFramesError | SceneTreeError | S, Needs<R> | RA, Props>
+export function composition<Props, E, R, RA, S, C>(
   options:
-    | (Options<Record<never, never>, E, R, RA, S> & { readonly props?: undefined })
-    | (Options<Props, E, R, RA, S> & { readonly props: Schema.Codec<Props, unknown> }),
+    | (Options<Record<never, never>, E, R, RA, S, C> & { readonly props?: undefined })
+    | (Options<Props, E, R, RA, S, C> & { readonly props: Schema.Codec<Props, unknown> }),
 ):
   | Composition.Composition<
-      E | LayoutError | ShotBetweenFramesError | SceneTreeError | S,
+      E | C | LayoutError | ShotBetweenFramesError | SceneTreeError | S,
       Needs<R> | RA,
       Composition.NoProps
     >
-  | Composition.Composition<E | LayoutError | ShotBetweenFramesError | SceneTreeError | S, Needs<R> | RA, Props> {
+  | Composition.Composition<E | C | LayoutError | ShotBetweenFramesError | SceneTreeError | S, Needs<R> | RA, Props> {
   if (options.props === undefined) {
     const { timeline } = options
     return new Internal.CompositionImpl<
-      E | LayoutError | ShotBetweenFramesError | SceneTreeError | S,
+      E | C | LayoutError | ShotBetweenFramesError | SceneTreeError | S,
       Needs<R> | RA,
       Composition.NoProps
     >(options.video, Composition.NoProps, (props) => prepare(options, timeline(props)))
   }
   const { timeline } = options
   return new Internal.CompositionImpl<
-    E | LayoutError | ShotBetweenFramesError | SceneTreeError | S,
+    E | C | LayoutError | ShotBetweenFramesError | SceneTreeError | S,
     Needs<R> | RA,
     Props
   >(options.video, options.props, (props) => prepare(options, timeline(props)))
@@ -1064,13 +1088,16 @@ const decodeFormat = Schema.decodeUnknownEffect(
 const framesBefore = (moment: Moment.Moment, fps: number) =>
   moment.flicks <= 0 ? 0 : Moment.toFrame(Moment.fromFlicksUnsafe(moment.flicks - 1), fps) + 1
 
-const prepare = Effect.fnUntraced(function* <E, R, RA, S>(
-  options: { readonly video: Composition.Format; readonly assets: Assets.Options<RA, S> },
+const prepare = Effect.fnUntraced(function* <E, R, RA, S, C>(
+  options: {
+    readonly video: Composition.Format
+    readonly assets: Assets.Options<RA, S>
+    readonly captions?: CaptionOptions<C> | undefined
+  },
   timeline: Effect.Effect<void, E, R>,
 ) {
   const format = Object.freeze({ ...(yield* decodeFormat(options.video)) })
   const { fps } = format
-  const platform = yield* Effect.context<FileSystem.FileSystem | Path.Path>()
   const assets = yield* Assets.load(options.assets, format)
   const { layout: laidOut, drawers } = yield* run(timeline.pipe(Effect.provideService(Assets.Assets, assets)))
   const { timing } = laidOut
@@ -1125,7 +1152,7 @@ const prepare = Effect.fnUntraced(function* <E, R, RA, S>(
     return Decoded.has(before) && Decoded.has(after) ? Decoded.mark(blended) : blended
   })
 
-  const sceneAt = Effect.fnUntraced(function* (frame: Composition.FrameIndex) {
+  const pictureAt = Effect.fnUntraced(function* (frame: Composition.FrameIndex) {
     if (frame >= video.durationInFrames) {
       return yield* new Composition.FrameError({
         reason: new Composition.FrameOutOfRangeError({ frame, durationInFrames: video.durationInFrames }),
@@ -1189,24 +1216,38 @@ const prepare = Effect.fnUntraced(function* <E, R, RA, S>(
       }),
     }),
   )
-  // Each line with a caption, on screen from its first frame while it's said, and a little after.
-  const captions = yield* Effect.cached(
-    audio.pipe(
-      Effect.flatMap((sound) =>
-        sound === undefined || !sound.clips.some((clip) => clip.caption !== undefined)
-          ? Effect.succeed([])
-          : Captions.cues({ clips: sound.clips, fps, totalFrames: video.durationInFrames }),
-      ),
-      Effect.provideContext(platform),
-    ),
+  // Each line with a caption, from the frame it's heard on, while it's heard and a little after: from
+  // the timeline's lines, so neither burning them in nor exporting them waits for the mix.
+  const linger = options.captions?.linger
+  const cues = captionsOf(
+    timing,
+    laidOut.takes,
+    fps,
+    video.durationInFrames,
+    linger === undefined ? Math.round(fps / 4) : Math.round(Duration.toSeconds(Duration.fromInputUnsafe(linger)) * fps),
   )
-  const prepared: Composition.Prepared<SceneTreeError> = {
+  const drawCaption = options.captions?.draw
+  const sceneAt = Effect.fnUntraced(function* (frame: Composition.FrameIndex) {
+    const picture = yield* pictureAt(frame)
+    const caption = drawCaption === undefined ? undefined : Captions.at(cues, frame)
+    if (drawCaption === undefined || caption === undefined) return picture
+    const drawn = yield* drawCaption(caption, { frame, video, fonts: assets.fonts, cues: {} })
+    const overlay = Decoded.has(drawn)
+      ? drawn
+      : yield* Scene.decode(drawn).pipe(
+          Effect.mapError(
+            (cause) => new Composition.FrameError({ reason: new Composition.InvalidSceneError({ frame, cause }) }),
+          ),
+        )
+    return Decoded.mark(Scene.frame(video, Scene.group([picture.root, overlay.root])))
+  })
+  const prepared: Composition.Prepared<SceneTreeError | C> = {
     video,
     assets,
     sceneAt,
     scenes,
     audio,
-    captions,
+    captions: Effect.succeed(cues),
     cues: Effect.succeed({}),
     problems: Effect.succeed(problems),
   }

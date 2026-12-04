@@ -1,5 +1,5 @@
 import { Animation, Scene, Space, type Video } from "corte"
-import { clamp01, cueOr, Film, full, lerp, type Part, Stamp, Vignette } from "./look.ts"
+import { clamp01, lineOr, Film, full, lerp, type Part, Stamp, Vignette } from "./look.ts"
 import { Stage, Snow } from "./sources.ts"
 import { height, width } from "./timeline.ts"
 
@@ -115,8 +115,8 @@ const Soundtrack = (h: Video.H, frame: number, speaking: (at: number) => boolean
 
 export const Talkie: Part = (h, now, ctx) => {
   const { frame } = now
-  const narrator = cueOr(now, "talk", { start: 6, end: 90 })
-  const voice = cueOr(now, "film", { start: 100, end: 127 })
+  const narrator = lineOr(ctx, "talk", { start: 6, end: 90 })
+  const voice = lineOr(ctx, "film", { start: 100, end: 127 })
   const speaking = (at: number) => (at >= narrator.start && at < narrator.end) || (at >= voice.start && at < voice.end)
   const talking = frame >= voice.start && frame < voice.end + 6
   const box = { x: 460, y: 60, width: 1000, height: 1000 }
@@ -279,7 +279,7 @@ const Glint = (h: Video.H, x: number, y: number, size: number, opacity: number) 
 
 export const Color: Part = (h, now, ctx) => {
   const { frame } = now
-  const bloomAt = cueOr(now, "color", { start: 2, end: 76 }).end - 4
+  const bloomAt = lineOr(ctx, "color", { start: 2, end: 76 }).end - 4
   const bloom = Animation.progress(frame, bloomAt, 46, "easeInOut")
   const push = { scale: 1 + 0.14 * Animation.progress(frame, 0, 180, "easeInOut"), origin: city }
   const valley = h.image.source(asset("valley")).geometry(full).style({ fit: "cover" })

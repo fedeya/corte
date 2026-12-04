@@ -1,21 +1,29 @@
-import { Animation, type Audio, Video } from "corte"
+import { Animation, Video } from "corte"
 import { height, width } from "./timeline.ts"
 
 // What every era shares: how a part of the film is drawn, old film stock, the year that opens
 // each era, and code typed one token at a time.
 
-/** What a part of the film knows besides its moment: the fonts, to measure by. */
+/** When a line is said, in the frames of the era it's said in. */
+export interface Said {
+  readonly start: number
+  readonly end: number
+}
+
+/** What a part of the film knows besides its moment: the fonts, to measure by, and its lines. */
 export interface Ctx {
   readonly fonts: Video.Fonts
   /** The film at any frame before this era, counted from the film's start: every frame is a function. */
   readonly film: (h: Video.H, frame: number) => Video.Content
+  /** The lines its picture follows, by name, as long as their takes. */
+  readonly lines: Readonly<Record<string, Said>>
 }
 
-/** One era of the film, drawn at its moment: its frame counted from its start, and its cues. */
+/** One era of the film, drawn at its moment: its frame counted from its start. */
 export type Part = (h: Video.H, now: Video.Now, ctx: Ctx) => Video.Content
 
-/** A cue in the era's own frames, or `fallback` where the film has none by that name. */
-export const cueOr = (now: Video.Now, name: string, fallback: Audio.Cue): Audio.Cue => now.cues[name] ?? fallback
+/** A line of the era by name, or `fallback` where the era has none by that name. */
+export const lineOr = (ctx: Ctx, name: string, fallback: Said): Said => ctx.lines[name] ?? fallback
 
 export const clamp01 = (value: number) => Math.max(0, Math.min(1, value))
 export const lerp = (from: number, to: number, share: number) => from + (to - from) * share
