@@ -948,11 +948,13 @@ export const listen = Effect.fn("Movie.listen")(function* <E>({
       heard: { from, to },
       ...within(startFrame, frames),
     })),
-    ...recordingsHeard(layout, fps).map(({ name, startFrame, frames, from, to }) => ({
-      line: { text: "", speaker: undefined, language: undefined, recording: name, cut: false },
-      heard: { from, to },
-      ...within(startFrame, frames),
-    })),
+    ...recordingsHeard(layout, fps, { start: offset, end: offset + video.durationInFrames }).map(
+      ({ name, startFrame, frames, from, to }) => ({
+        line: { text: "", speaker: undefined, language: undefined, recording: name, cut: false },
+        heard: { from, to },
+        ...within(startFrame, frames),
+      }),
+    ),
   ].sort((a, b) => a.start - b.start)
   const placed = spoken.filter(({ start, end }) => end > start && start < video.durationInFrames)
   const measured = placed.map(({ line, heard, start, end }) => {
