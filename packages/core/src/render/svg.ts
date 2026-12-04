@@ -1822,6 +1822,8 @@ export const layout = (scene: Scene.Frame, fonts: Metrics.Fonts): ReadonlyArray<
       return
     }
     const inside = compose(outside, affineOf(node))
+    // Scaled to nothing, as a render leaves it out, it shows nothing, nor does anything it holds.
+    if (invert(inside) === undefined) return
     const { clip } = node
     const clipped =
       clip === undefined
