@@ -431,8 +431,13 @@ h.pixels.source(Bend.with({ t: frame / 30, swirl: 1.5 }))
   `file(url, { size })` for OBJ, glTF and GLB (skins and animation clips included).
   Textures: RGBA from code, or `Space.image(url, { sampling })`. A thing's `mesh` is one of the
   source's keys, checked by the compiler; a world or a thing built in a helper is typed
-  `Space.World<Space.MeshName<typeof Stage>>` (a plain `Space.World` names any mesh, which
-  `Stage.with` refuses).
+  `Space.World<Space.MeshName<typeof Stage>>`, or by only the names it uses,
+  `Space.Thing<"cow">`, which fits every source with a `cow`. A plain `Space.World`, or a helper
+  left to infer `mesh: string`, names any mesh, which `Stage.with` refuses. A helper for any 3D
+  source is generic: `<N extends string>(source: Pixels.Source<Space.World<N> | Space.Exposures<N>, Pixels.Gpu>)`.
+  Meshes made in a loop go in a record typed by its keys, `Record<"c" | "o", Space.Mesh>`: one
+  typed `Record<string, Space.Mesh>` loses its names when it's spread into `meshes`, and no
+  thing can name them. Textures and animation clips stay strings, checked when a frame draws.
 - Each frame passes a `World`: `camera` (`position`, `target`, `up`, `projection`:
   `{ kind: "perspective", fov }` or `{ kind: "orthographic", height }`, `focus: { blur }`),
   `light` (`direction`, `color`, `ambient`, `sky`, `ground`, `shadow: { softness }`), `things`

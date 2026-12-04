@@ -1817,8 +1817,12 @@ export interface Exposures<Names extends string = string> {
 /**
  * The names of a 3D source's meshes, for a world or a thing built apart from its `with`:
  * `const cow: Space.Thing<Space.MeshName<typeof Farm>> = { mesh: "cow", color: "#FFFFFF" }`.
+ * `Space.Thing<"cow">` fits every source with a `cow`; a plain `Space.Thing` names any mesh, which
+ * a source with names refuses. Meshes made in a loop go in a record typed by its keys,
+ * `Record<"c" | "o", Space.Mesh>`: a `Record<string, Space.Mesh>` spread into `meshes` loses its
+ * names. `never` for a source that doesn't draw worlds.
  *
- * @category worlds
+ * @category type-level
  */
 export type MeshName<S> =
   S extends Pixels.Source<World<infer Names> | Exposures<infer Names>, infer _R, infer _E> ? Names : never
@@ -1831,7 +1835,7 @@ export type MeshName<S> =
  * ```ts
  * import { Space, Video } from "corte"
  *
- * const Fan = Space.source("fan", { meshes: { blade: Space.box({ width: 3, height: 0.2, depth: 0.4 }) } })
+ * const Fan = Space.source("Fan", { meshes: { blade: Space.box({ width: 3, height: 0.2, depth: 0.4 }) } })
  *
  * // The blade at any moment, in frames: 30 degrees a frame is fast enough to blur.
  * const worldAt = (frame: number): Space.World<Space.MeshName<typeof Fan>> => ({
@@ -1932,7 +1936,7 @@ export const project = (
  * ```ts
  * import { Space, Video } from "corte"
  *
- * const Table = Space.source("table", {
+ * const Table = Space.source("Table", {
  *   meshes: {
  *     top: Space.box({ width: 4, height: 0.2, depth: 4 }),
  *     cow: Space.file(new URL("./spot.obj", import.meta.url), { size: 1 }),
