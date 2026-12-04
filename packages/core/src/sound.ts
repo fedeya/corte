@@ -579,17 +579,27 @@ const offsetFrom = (
 }
 
 /**
- * A sound playing in the film: where it starts and ends, where each of its points falls, and how to stop it.
+ * A sound playing in the film: where it's placed to start and end, where each of its points falls,
+ * how to stop it, and where it ends once stopped. `start`, `end` and `at` are where it was placed,
+ * values a shot can return its view: `stop` doesn't change them. Where it ends as things stand is
+ * `ended`, and a point at or past it isn't heard: `Moment.isLessThan(track.at("drop"), yield* track.ended)`.
  *
  * @category models
  */
 export interface Playing<P extends string> {
+  /** Where it's placed to start. */
   readonly start: Moment.Moment
+  /** Where it's placed to end: its length from `start`, unless it's stopped sooner. */
   readonly end: Moment.Moment
-  /** The film's moment a point of the sound plays at: `Film.until(track.at("drop"))`. */
+  /** The film's moment a point of the sound is placed at: `Film.until(track.at("drop"))`. */
   readonly at: (point: Point<P>) => Moment.Moment
-  /** Stops it now, if it's still playing. */
+  /**
+   * Stops it now, if it's still playing: it ends here. Stopped again, or once it's over, it's
+   * already ended, and nothing changes; stopped before it starts, it plays nothing.
+   */
   readonly stop: Effect.Effect<void, never, Timeline.Timeline>
+  /** Where it ends as things stand: `end`, or where `stop` cut it; its `start` when stopped before it. */
+  readonly ended: Effect.Effect<Moment.Moment, never, Timeline.Timeline>
 }
 
 /**
@@ -732,6 +742,7 @@ const playSound = Effect.fnUntraced(function* <P extends string>(sound: Sound<P>
     stop: Effect.map(Timeline.now, (stopped) => {
       if (record.end === undefined || Moment.isLessThan(stopped, record.end)) record.end = Moment.max(start, stopped)
     }),
+    ended: Effect.sync(() => record.end ?? end),
   }
   return playing
 })

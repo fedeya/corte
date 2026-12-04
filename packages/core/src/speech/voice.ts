@@ -96,15 +96,26 @@ export declare namespace Voice {
   }
 
   /**
-   * A line said in the film: when it starts and ends, and how to stop it sooner.
+   * A line said in the film: when it's placed to start and end, how to stop it sooner, and where it
+   * ends once stopped. `start` and `end` are where it was placed, values a shot can return its view:
+   * `stop` doesn't change them. Where it ends as things stand is `ended`; wait for that,
+   * `Film.until(yield* line.ended)`, to wait for a line that may have been cut.
    *
    * @category voices
    */
   export interface Said {
+    /** Where it's placed to start. */
     readonly start: Moment.Moment
+    /** Where it's placed to end: its take's length from `start`, unless it's stopped sooner. */
     readonly end: Moment.Moment
-    /** Stops it now, if it's still being said: the line is cut here. */
+    /**
+     * Stops it now, if it's still being said: the line is cut here, and its caption with it, the
+     * whole caption shown until the cut. Stopped again, or once it's said, nothing changes; stopped
+     * before it starts, nothing is said.
+     */
     readonly stop: Effect.Effect<void, never, Timeline>
+    /** Where it ends as things stand: `end`, or where `stop` or an interruption cut it. */
+    readonly ended: Effect.Effect<Moment.Moment, never, Timeline>
   }
 }
 
@@ -199,7 +210,7 @@ export const Voice =
       const cut = Effect.map(now, (stopped) => {
         if (record.end === undefined || Moment.isLessThan(stopped, record.end)) record.end = Moment.max(start, stopped)
       })
-      const said: Voice.Said = { start, end, stop: cut }
+      const said: Voice.Said = { start, end, stop: cut, ended: Effect.sync(() => record.end ?? end) }
       if (line.wait === false) return said
       yield* Effect.sleep(Moment.distance(start, end)).pipe(Effect.onInterrupt(() => cut))
       return said
