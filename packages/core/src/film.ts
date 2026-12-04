@@ -22,7 +22,7 @@ import * as Decoded from "./internal/decoded.ts"
 import { drawerOf } from "./internal/film-render.ts"
 import { captionsOf } from "./internal/film-sound.ts"
 import * as FilmTime from "./internal/film-time.ts"
-import { framesBefore } from "./internal/frames.ts"
+import { framesBefore, onLine } from "./internal/frames.ts"
 import type { ReadsOnly } from "./internal/reads.ts"
 import { blend } from "./internal/transition.ts"
 import {
@@ -40,7 +40,7 @@ import {
   refuse,
   registerView,
   type Request,
-  type Spoken,
+  Spoken,
   type Take,
   Timeline,
   type Timing,
@@ -144,18 +144,24 @@ export interface ShotOptions {
    */
   readonly enter?: { readonly kind: Transition["kind"]; readonly over: Duration.Input } | undefined
   /**
-   * How long it lasts, from its start. Without it, as long as its program.
+   * How long it lasts, from its start, as a sound's `length` is how long it plays. Without it, as
+   * long as its program.
    *
-   * - A Duration: exactly that long. A program that returns sooner is held to it, and one that runs
-   *   past it fails the layout with a `ShotOverrunError` that says by how much, so the cuts after it
-   *   stay where they were.
-   * - `{ atLeast }`: that long, or longer while its program runs; `corte timeline` says by how much
-   *   it ran over.
+   * - A Duration: exactly that long. A program that returns sooner is held to it. One that runs past
+   *   it, by more than a microsecond, fails the layout with a `ShotOverrunError` that says by how
+   *   much, so the cuts after it stay where they were. It isn't a timeout: the program isn't cut, as
+   *   a line cut off mid-word isn't what a fixed length means.
+   * - `{ atLeast }`: that long, or longer while its program runs, "at least" as a filmmaker says it;
+   *   `corte timeline` says by how much it ran over.
    *
-   * A length in bars is the tempo's when it's computed: `{ length: yield* Tempo.bars(2) }` before
-   * the shot. While the shot holds, what its program started in its Scope goes on, a loop included.
+   * A length in bars is the tempo's when it's computed: set the tempo before the shot, then
+   * `{ length: yield* Tempo.bars(2) }`; a shot with a length that changes the tempo inside it is
+   * warned of. While the shot holds, what its program started in its Scope goes on, a loop included.
    */
-  readonly length?: Duration.Input | { readonly atLeast: Duration.Input } | undefined
+  readonly length?:
+    | Duration.Input
+    | ({ readonly atLeast: Duration.Input } & { readonly [K in keyof Duration.DurationObject]?: never })
+    | undefined
 }
 
 /**
@@ -284,7 +290,7 @@ export function shot<Props, A, E, R>(
       if (Result.isFailure(encoded)) yield* invalid("shot", encoded.failure)
       else if (shares !== undefined) record.value = { _tag: "Shares", shares: shares.name, value: encoded.success }
       else record.value = { _tag: "Props", props: encoded.success }
-      if (length !== undefined) yield* until(Moment.add(record.start, length.length))
+      if (length !== undefined) yield* until(Moment.add(record.start, length.duration))
       return value
     })
     // However it ends, the shot ends there: returned, failed, or cut short.
@@ -313,7 +319,7 @@ const lengthOf = (
   const input = isAtLeast(length) ? length.atLeast : length
   const span = Duration.fromInput(input)
   if (Option.isSome(span) && Duration.isFinite(span.value) && Duration.toMillis(span.value) > 0) {
-    return Effect.succeed({ _tag: isAtLeast(length) ? "AtLeast" : "Exactly", length: span.value })
+    return Effect.succeed({ _tag: isAtLeast(length) ? "AtLeast" : "Exactly", duration: span.value })
   }
   return refuse(
     "shot",
@@ -528,7 +534,8 @@ export class ShotCutShortError extends Schema.TaggedError<ShotCutShortError>("co
 
 /**
  * A shot given an exact `length` whose program ran past it: it would have moved every cut after it.
- * `lines` are the lines said in it that ended past its length.
+ * `lines` are the lines its program waited on that ended past its length. With `running`, its program
+ * was still running at `end`, when the timeline stopped: it never ends.
  *
  * @category errors
  */
@@ -539,15 +546,22 @@ export class ShotOverrunError extends Schema.TaggedError<ShotOverrunError>("cort
     length: Schema.Duration,
     start: Moment.Moment,
     end: Moment.Moment,
-    lines: Schema.Array(Schema.Struct({ voice: Schema.String, text: Schema.String, end: Moment.Moment })),
+    lines: Schema.Array(
+      Schema.Struct({ voice: Spoken.fields.voice, text: Spoken.fields.text, end: Spoken.fields.end }),
+    ),
+    running: Schema.optionalKey(Schema.Boolean),
   },
 ) {
   override get message(): string {
     const ran = Moment.distance(this.start, this.end)
     const over = Duration.subtract(ran, this.length)
     const lines = this.lines.map(({ voice, text, end }) => `"${voice}" says "${text}" to ${secondsAt(end)}`)
+    const exactly = `The shot "${this.key}" lasts exactly ${seconds(this.length)}, to ${secondsAt(Moment.add(this.start, this.length))}`
+    if (this.running === true) {
+      return `${exactly}, but its program was still running at ${secondsAt(this.end)}, when the timeline stopped: it never ends. End it inside the program, as Effect.race with Film.until does, or start what never ends outside the shot`
+    }
     return (
-      `The shot "${this.key}" lasts exactly ${seconds(this.length)}, to ${secondsAt(Moment.add(this.start, this.length))}, but its program ran ${seconds(ran)}, to ${secondsAt(this.end)}: ${seconds(over)} over` +
+      `${exactly}, but its program ran ${seconds(ran)}, to ${secondsAt(this.end)}: ${seconds(over)} over` +
       (lines.length === 0 ? "" : `. Past its length, ${lines.join(", and ")}`) +
       `. Shorten what it does, cut it short inside its program, as Effect.race with Film.until does, or give it length: { atLeast } to let it run on and move the cuts after it`
     )
@@ -915,9 +929,9 @@ const finish = Effect.fnUntraced(function* <E, R>(
       return yield* fail(new WaitsOutsideError({ at: outcome.at, ...(shot === undefined ? {} : { shot }) }))
     }
     case "Forever":
-      return yield* fail(new WaitsForeverError({ at: outcome.at }))
+      return yield* fail(neverEnds(recorder, outcome.at) ?? new WaitsForeverError({ at: outcome.at }))
     case "TooLong":
-      return yield* fail(new TooLongError({ at: outcome.at }))
+      return yield* fail(neverEnds(recorder, outcome.at) ?? new TooLongError({ at: outcome.at }))
     case "Stuck":
       return yield* fail(new StuckError({ at: outcome.at }))
     case "Done":
@@ -1031,6 +1045,11 @@ const settle = Effect.fnUntraced(function* (recorder: Recorder) {
       .filter((line) => Moment.isGreaterThan(line.end, end))
       .map((line) => ({ _tag: "LinePastEnd" as const, voice: line.voice, text: line.text, end: line.end })),
     ...overlaps(lines),
+    ...recorder.tempoInShots.flatMap(({ key, at }) =>
+      recorder.shots.some((shot) => shot.key === key && shot.length !== undefined)
+        ? [{ _tag: "TempoSetInShot" as const, key, at }]
+        : [],
+    ),
     ...recorder.refused.flatMap(({ what, detail, at, shot }) =>
       at === undefined ? [] : [{ _tag: "Refused" as const, what, detail, at, ...(shot === undefined ? {} : { shot }) }],
     ),
@@ -1059,20 +1078,42 @@ const settle = Effect.fnUntraced(function* (recorder: Recorder) {
   return timing
 })
 
-// A shot of an exact length whose program ran past it, with the lines it said that ended past it.
+// Past a moment by more than a microsecond: a beat or bar line is at its nearest flick, and a length
+// in bars lands within a flick of it, so a program that ends on the line is on time.
+const pastBy = (moment: Moment.Moment, due: Moment.Moment) => moment.flicks - due.flicks > onLine
+
+// A shot of an exact length whose program ran past it, with the lines it waited on that ended past it:
+// a line it didn't wait on, said to ring out past the cut, isn't what ran over.
 const overrunOf = (recorder: Recorder, shot: OpenShot) => {
   if (shot.length?._tag !== "Exactly" || shot.end === undefined) return undefined
-  const due = Moment.add(shot.start, shot.length.length)
-  if (!Moment.isGreaterThan(shot.end, due)) return undefined
-  const lines = recorder.lines.flatMap(({ voice, text, start, end }) =>
-    end !== undefined &&
+  const due = Moment.add(shot.start, shot.length.duration)
+  const end = shot.end
+  if (!pastBy(end, due)) return undefined
+  const lines = recorder.lines.flatMap(({ voice, text, start, end: said }) =>
+    said !== undefined &&
     !Moment.isLessThan(start, shot.start) &&
     Moment.isLessThan(start, due) &&
-    Moment.isGreaterThan(end, due)
-      ? [{ voice, text, end }]
+    pastBy(said, due) &&
+    !Moment.isGreaterThan(said, end)
+      ? [{ voice, text, end: said }]
       : [],
   )
-  return new ShotOverrunError({ key: shot.key, length: shot.length.length, start: shot.start, end: shot.end, lines })
+  return new ShotOverrunError({ key: shot.key, length: shot.length.duration, start: shot.start, end, lines })
+}
+
+// A shot of an exact length still running past it when the timeline stopped, never ending: the
+// innermost.
+const neverEnds = (recorder: Recorder, at: Moment.Moment) => {
+  const shot = recorder.shots.filter(({ outcome }) => outcome !== "returned" && outcome !== "failed").at(-1)
+  if (shot?.length?._tag !== "Exactly" || !pastBy(at, Moment.add(shot.start, shot.length.duration))) return undefined
+  return new ShotOverrunError({
+    key: shot.key,
+    length: shot.length.duration,
+    start: shot.start,
+    end: at,
+    lines: [],
+    running: true,
+  })
 }
 
 // One voice says one line at a time: a line it starts before its last ends is likely a mistake.
@@ -1533,6 +1574,10 @@ const prepare = Effect.fnUntraced(function* <E, R, RA, S, C>(
       LinesOverlap: (problem) => ({
         frame: frameOf(problem.at),
         message: `"${problem.voice}" starts "${problem.second}" while still saying "${problem.first}": one voice says one line at a time, so wait for the first, or give the second another voice`,
+      }),
+      TempoSetInShot: (problem) => ({
+        frame: frameOf(problem.at),
+        message: `The shot "${problem.key}" changes the tempo inside it, at ${secondsAt(problem.at)}, but its length was worked out before, at the tempo then: set the tempo before the shot, then give it { length: yield* Tempo.bars(n) }`,
       }),
       Refused: ({ _tag, ...refused }) => ({
         frame: frameOf(refused.at),

@@ -98,6 +98,8 @@ export const set = Effect.fnUntraced(function* (options: {
   const next = { bpm: options.bpm, beatsPerBar: options.beatsPerBar ?? change.beatsPerBar }
   if (!isTempo(next)) return yield* refuse("tempo", `A tempo of ${describe(next)} isn't one a film can keep`)
   recorder.tempo.push({ at: here, ...next })
+  const inShot = recorder.shots.filter(({ outcome }) => outcome === "running").at(-1)
+  if (inShot !== undefined) recorder.tempoInShots.push({ key: inShot.key, at: here })
   // Each woken wait looks for its line again and waits anew, adding itself back: wake the ones
   // waiting now, not the ones that join while they're woken.
   const waiting = Array.from(recorder.tempoWaiters)
