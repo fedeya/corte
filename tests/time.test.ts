@@ -1,7 +1,8 @@
 import { BunServices } from "@effect/platform-bun"
 import { expect, it } from "@effect/vitest"
 import { expectTypeOf } from "vitest"
-import { Component } from "effect/ui"
+import { Atom } from "effect/reactivity"
+import { Component, UiAtom } from "effect/ui"
 import { Duration, Effect, Option, Schema } from "effect"
 import { assets } from "../examples/hello-video/settings.ts"
 import { Assets, Captions, Composition, Cut, Film, Moment, Replay, type Scene, Speech, Video, VideoUI } from "corte"
@@ -256,17 +257,17 @@ it.effect("draws at a moment of its own, whatever the moment around it", () =>
   }).pipe(Effect.provide(BunServices.layer)),
 )
 
-it.effect("renders and mounts a component that reads the moment, at the moment it's given", () =>
+it.effect("renders and mounts a component under the shared values it's given, by key", () =>
   Effect.gen(function* () {
     const moment = (frame: number) => Video.makeNow({ frame, durationInFrames: 10, fps: 10 })
-    const once = yield* VideoUI.prerender(Clock, { label: "once" }, viewport, { now: moment(4) })
+    const once = yield* VideoUI.prerender(Clock, { label: "once" }, viewport, { shared: [[Video.Time, moment(4)]] })
     expect(texts(once.scene.root)).toEqual(["once 4/10"])
 
-    const live = yield* VideoUI.mount(Clock, { label: "live" }, viewport, { now: moment(0) })
+    const live = yield* VideoUI.mount(Clock, { label: "live" }, viewport, { shared: [[Video.Time, moment(0)]] })
     expect(texts((yield* live.capture()).scene.root)).toEqual(["live 0/10"])
-    expect(texts((yield* live.capture({ now: moment(7) })).scene.root)).toEqual(["live 7/10"])
+    expect(texts((yield* live.capture({ shared: [[Video.Time, moment(7)]] })).scene.root)).toEqual(["live 7/10"])
     // The same moment again draws the same frame.
-    expect(texts((yield* live.capture({ now: moment(7) })).scene.root)).toEqual(["live 7/10"])
+    expect(texts((yield* live.capture({ shared: [[Video.Time, moment(7)]] })).scene.root)).toEqual(["live 7/10"])
     expect(texts((yield* live.capture({ props: { label: "edited" } })).scene.root)).toEqual(["edited 7/10"])
 
     const { fonts } = yield* Assets.load(assets, { fps: 10, width: 40 })
@@ -275,12 +276,50 @@ it.effect("renders and mounts a component that reads the moment, at the moment i
       reads: { fonts: Video.Fonts },
       view: (h) => Line(h, `${Math.round(Video.textWidth(h.reads.fonts, "corte", 10))}`),
     })
-    const measured = yield* VideoUI.prerender(Measured, {}, viewport, { now: moment(0), fonts })
+    const measured = yield* VideoUI.prerender(Measured, {}, viewport, { shared: [[Video.Fonts, fonts]] })
     expect(Number(texts(measured.scene.root)[0])).toBeGreaterThan(0)
+
+    // A component's Model comes back from under the owners, mounted or not.
+    const Counter = Video.component({
+      name: "Counter",
+      props: Schema.Struct({ from: Schema.Int }),
+      model: Schema.Struct({ count: Schema.Int }),
+      message: Schema.Never,
+      reads: { time: Video.Time },
+    }).make({
+      init: ({ props }) => ({ count: props.from }),
+      update: {},
+      view: (h, { count }) => Line(h, `${count} at ${h.reads.time.frame}`),
+    })
+    const counted = yield* VideoUI.prerender(Counter, { from: 3 }, viewport, { shared: [[Video.Time, moment(2)]] })
+    expect([texts(counted.scene.root), counted.model]).toEqual([["3 at 2"], { count: 3 }])
+    const counting = yield* VideoUI.mount(Counter, { from: 5 }, viewport, { shared: [[Video.Time, moment(1)]] })
+    expect((yield* counting.capture({ shared: [[Video.Time, moment(6)]] })).model).toEqual({ count: 5 })
+
+    // Each value is decoded with its key's Schema before anything is drawn.
+    const refused = yield* Effect.flip(
+      VideoUI.prerender(Clock, { label: "never" }, viewport, { shared: [[Video.Time, { ...moment(0), fps: 0 }]] }),
+    )
+    expect(refused.reason).toMatchObject({ _tag: "InvalidSharedValueError", key: "Video.Time" })
+    expect(refused.message).toContain("The value given for Video.Time isn't one it takes")
+
+    const count = UiAtom.share(Atom.make(0), { name: "Count", schema: Schema.Int })
+    const Counted = Video.view({ name: "Counted", reads: { count }, view: (h) => Line(h, `${h.reads.count}`) })
+    const misuses = [
+      // @ts-expect-error It reads the moment, which it isn't given.
+      VideoUI.prerender(Clock, { label: "alone" }, viewport),
+      // @ts-expect-error A moment's key takes a moment.
+      VideoUI.prerender(Clock, { label: "wrong" }, viewport, { shared: [[Video.Time, fonts]] }),
+      // @ts-expect-error An atom's key reads its atom, from a registry: it can't be given a value.
+      VideoUI.prerender(Counted, {}, viewport, { shared: [[count, 5]] }),
+      // @ts-expect-error A capture gives only the keys the mount was given.
+      live.capture({ shared: [[Video.Fonts, fonts]] }),
+    ]
+    expect(misuses).toHaveLength(4)
   }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
 )
 
-it.effect("renders and mounts a component that reads the cut, under the cut it's given", () =>
+it.effect("draws a component that reads the cut alone, at the moment the film gives it", () =>
   Effect.gen(function* () {
     const Day = Video.view({ name: "Day", view: (h) => h.group() })
     const Night = Video.view({ name: "Night", view: (h) => h.group() })
@@ -289,7 +328,7 @@ it.effect("renders and mounts a component that reads the cut, under the cut it's
       reads: { time: Video.Time, cut: Cut.Cut },
       view: (h) => {
         const night = Option.exists(Cut.at(h.reads.cut, h.reads.time.at), Cut.is(Night))
-        return Line(h, `${h.reads.time.frame} ${night ? "night" : "day"}`)
+        return Line(h, `${h.reads.time.frame}/${h.reads.time.durationInFrames} ${night ? "night" : "day"}`)
       },
     })
     const layout = yield* Film.layout(
@@ -299,29 +338,132 @@ it.effect("renders and mounts a component that reads the cut, under the cut it's
       }),
     )
     const cut = Cut.fromTiming(layout.timing, 10)
-    const moment = (frame: number) => Video.makeNow({ frame, durationInFrames: 8, fps: 10 })
+    const seconds = (value: number) => Moment.makeUnsafe(`${value} seconds`)
 
-    const once = (frame: number) =>
-      Effect.map(VideoUI.prerender(Which, {}, viewport, { now: moment(frame), cut }), ({ scene }) => texts(scene.root))
-    expect(yield* once(2)).toEqual(["2 day"])
-    expect(yield* once(3)).toEqual(["3 night"])
+    // The film's moment, as a caption has it.
+    const once = (at: Moment.Moment) =>
+      Effect.map(
+        VideoUI.prerender(Which, {}, viewport, {
+          shared: [
+            [Video.Time, Cut.time(cut, at)],
+            [Cut.Cut, cut],
+          ],
+        }),
+        ({ scene }) => texts(scene.root),
+      )
+    expect(yield* once(seconds(0.2))).toEqual(["2/8 day"])
+    expect(yield* once(seconds(0.3))).toEqual(["3/8 night"])
+    // The night shot's, counted from its first frame, as its view has it.
+    const night = yield* Effect.fromOption(Cut.find(cut, Night))
+    const shot = Cut.time(cut, seconds(0.5), { shot: night })
+    expect(shot).toMatchObject({ frame: 2, durationInFrames: 5, fps: 10 })
+    expect(Cut.time(seconds(0.5), { shot: night })(cut)).toEqual(shot)
     // With the fonts too.
     const { fonts } = yield* Assets.load(assets, { fps: 10, width: 40 })
-    const all = yield* VideoUI.prerender(Which, {}, viewport, { now: moment(5), fonts, cut })
-    expect(texts(all.scene.root)).toEqual(["5 night"])
+    const all = yield* VideoUI.prerender(Which, {}, viewport, {
+      shared: [
+        [Video.Time, shot],
+        [Video.Fonts, fonts],
+        [Cut.Cut, cut],
+      ],
+    })
+    expect(texts(all.scene.root)).toEqual(["2/5 night"])
 
     // Mounted, each capture moves the moment under the same cut.
-    const live = yield* VideoUI.mount(Which, {}, viewport, { now: moment(0), cut })
-    expect(texts((yield* live.capture()).scene.root)).toEqual(["0 day"])
-    expect(texts((yield* live.capture({ now: moment(6) })).scene.root)).toEqual(["6 night"])
+    const live = yield* VideoUI.mount(Which, {}, viewport, {
+      shared: [
+        [Video.Time, Cut.time(cut, seconds(0))],
+        [Cut.Cut, cut],
+      ],
+    })
+    expect(texts((yield* live.capture()).scene.root)).toEqual(["0/8 day"])
+    expect(texts((yield* live.capture({ shared: [[Video.Time, Cut.time(cut, seconds(0.6))]] })).scene.root)).toEqual([
+      "6/8 night",
+    ])
 
-    // Without the cut, it doesn't run: what it reads stays in what it needs.
-    expectTypeOf(VideoUI.prerender(Which, {}, viewport, { now: moment(0) })).not.toExtend<
-      Effect.Effect<unknown, unknown>
-    >()
-    expectTypeOf(VideoUI.prerender(Which, {}, viewport, { now: moment(0), cut })).toExtend<
-      Effect.Effect<unknown, unknown>
-    >()
+    // A cut at a rate no film has is refused, naming its key.
+    const refused = yield* Effect.flip(
+      VideoUI.prerender(Which, {}, viewport, {
+        shared: [
+          [Video.Time, Cut.time(cut, seconds(0))],
+          [Cut.Cut, Cut.fromTiming(layout.timing, 29.97)],
+        ],
+      }),
+    )
+    expect(refused.reason).toMatchObject({ _tag: "InvalidSharedValueError", key: "Cut.Cut" })
+    // @ts-expect-error Without the cut, it doesn't compile: it reads it.
+    expect(VideoUI.prerender(Which, {}, viewport, { shared: [[Video.Time, shot]] })).toBeDefined()
+  }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
+)
+
+it.effect("gives each shot alone, on every frame, the moment the film gives it", () =>
+  Effect.gen(function* () {
+    const fps = 30
+    // A view that says its moment and the shot the cut has on screen.
+    const Probe = <const Name extends string>(name: Name) =>
+      Video.view({
+        name,
+        reads: { time: Video.Time, cut: Cut.Cut },
+        view: (h) => {
+          const now = h.reads.time
+          const on = Option.match(Cut.at(h.reads.cut, now.at), { onNone: () => "none", onSome: ({ view }) => view })
+          return Line(h, `${name} ${now.frame}/${now.durationInFrames} ${now.at.flicks} on ${on}`)
+        },
+      })
+    const A = Probe("A")
+    const B = Probe("B")
+    const C = Probe("C")
+    const Stage = Component.sharedKey({ name: "StageProvider", schema: Schema.Struct({ title: Schema.String }) })
+    const Staged = Video.view({
+      name: "Staged",
+      reads: { time: Video.Time, stage: Stage },
+      view: (h) => Line(h, `Staged ${h.reads.stage.title} ${h.reads.time.frame}/${h.reads.time.durationInFrames}`),
+    })
+    // Lengths between frames, a transition, a shot that shares, and a last shot.
+    const timeline = () =>
+      Effect.gen(function* () {
+        yield* Film.shot(A, Effect.sleep("0.31 seconds"))
+        yield* Film.shot(B, Effect.sleep("0.47 seconds"), { enter: { kind: "fade", over: "0.2 seconds" } })
+        yield* Film.shot(Staged, Effect.as(Effect.sleep("0.23 seconds"), { title: "Act I" }), { shares: Stage })
+        yield* Film.shot(C, Effect.sleep("0.55 seconds"))
+      })
+    const prepared = yield* Composition.prepare(Film.composition({ video: { ...viewport, fps }, assets, timeline }))
+    const cut = Cut.fromTiming((yield* Film.layout(timeline())).timing, fps)
+    const alone = (said: string, at: Moment.Moment) => {
+      if (said.startsWith("Staged")) {
+        const shot = Option.getOrThrow(Cut.find(cut, Staged))
+        const now = Cut.time(cut, at, { shot })
+        return VideoUI.prerender(Staged, {}, viewport, {
+          shared: [
+            [Video.Time, now],
+            [Stage, { title: "Act I" }],
+          ],
+        })
+      }
+      const view = said.startsWith("A") ? A : said.startsWith("B") ? B : C
+      const shot = Option.getOrThrow(Cut.find(cut, view))
+      return VideoUI.prerender(view, {}, viewport, {
+        shared: [
+          [Video.Time, Cut.time(cut, at, { shot })],
+          [Cut.Cut, cut],
+        ],
+      })
+    }
+    const differ: Array<string> = []
+    let drawn = 0
+    for (let frame = 0; frame < prepared.video.durationInFrames; frame++) {
+      const at = Moment.fromFrameUnsafe(frame, fps)
+      // The film's own moment is a caption's.
+      expect(Cut.time(cut, at)).toMatchObject({ frame, durationInFrames: prepared.video.durationInFrames })
+      for (const said of texts((yield* prepared.sceneAt(Composition.FrameIndex.make(frame))).root)) {
+        drawn++
+        const own = texts((yield* alone(said, at)).scene.root).join()
+        if (own !== said) differ.push(`${frame}: the film "${said}", alone "${own}"`)
+      }
+    }
+    // Both shots over the transition are drawn on its frames.
+    expect(drawn).toBeGreaterThan(prepared.video.durationInFrames)
+    expect(differ).toEqual([])
   }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
 )
 
@@ -441,17 +583,24 @@ it.effect("reads the moment where there is one, and goes without where there isn
     })
     expect(texts((yield* VideoUI.prerender(Maybe, {}, viewport)).scene.root)).toEqual(["still"])
     const now = Video.makeNow({ frame: 5, durationInFrames: 10, fps: 10 })
-    expect(texts((yield* VideoUI.prerender(Maybe, {}, viewport, { now })).scene.root)).toEqual(["frame 5"])
+    expect(texts((yield* VideoUI.prerender(Maybe, {}, viewport, { shared: [[Video.Time, now]] })).scene.root)).toEqual([
+      "frame 5",
+    ])
   }),
 )
 
 it("needs a moment above every reader and every window, before it runs", () => {
   // A reader has no moment to read without a Video.Time above it, nor has a window, to open.
-  expectTypeOf(VideoUI.prerender(Clock, { label: "orphan" }, viewport)).not.toExtend<Effect.Effect<unknown, unknown>>()
-  expectTypeOf(VideoUI.prerender(Reel, {}, viewport)).not.toExtend<Effect.Effect<unknown, unknown>>()
+  const orphans = [
+    // @ts-expect-error It reads the moment, which it isn't given.
+    VideoUI.prerender(Clock, { label: "orphan" }, viewport),
+    // @ts-expect-error Its windows read the moment, which it isn't given.
+    VideoUI.prerender(Reel, {}, viewport),
+  ]
+  expect(orphans).toHaveLength(2)
   // Given one, neither needs anything.
   const given = VideoUI.prerender(Reel, {}, viewport, {
-    now: Video.makeNow({ frame: 0, durationInFrames: 1, fps: 10 }),
+    shared: [[Video.Time, Video.makeNow({ frame: 0, durationInFrames: 1, fps: 10 })]],
   })
   expectTypeOf(given).toExtend<Effect.Effect<unknown, unknown>>()
   // The key names the moment; only VideoUI, a window or `Video.at` provide one.

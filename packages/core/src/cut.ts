@@ -1,7 +1,9 @@
 import * as Component from "effect/ui/Component"
 import * as Function from "effect/Function"
 import * as Option from "effect/Option"
+import * as Predicate from "effect/Predicate"
 import * as Schema from "effect/Schema"
+import type { Now } from "./effect-ui/shared.ts"
 import type { View } from "./film.ts"
 import { frameEnd, framesBefore, onLine } from "./internal/frames.ts"
 import { Shot, TempoChange, type Timing } from "./internal/timeline.ts"
@@ -155,6 +157,59 @@ export const isAnyOf =
   <const Name extends string>(views: ReadonlyArray<{ readonly definition: { readonly name: Name } }>) =>
   (placement: Placement): placement is Placement & { readonly view: Name } =>
     views.some((view) => placement.view === view.definition.name)
+
+/**
+ * The moment a film gives a view at `moment`, as `Video.Time` has it: a caption's, the film's own,
+ * its frame counted from the film's start and its length the film's; or, with `shot`, that shot's,
+ * its frame counted from the frame the shot starts in and its length the shot's, the last shot
+ * running to the film's end. A shot is drawn past its span over a transition, so its frame can be
+ * negative or past its length there, as the film draws it. With `VideoUI.prerender`, a view is drawn
+ * alone as the film draws it; with `Video.at`, a view draws another shot at one of its moments, as a
+ * callback to the opening does.
+ *
+ * ```ts
+ * import { Option } from "effect"
+ * import { Cut, Video } from "corte"
+ *
+ * const Hook = Video.view({ name: "Hook", reads: { time: Video.Time }, view: (h) => h.group() })
+ *
+ * // The landing draws the opening's first frame again, as the film drew it.
+ * export const Landing = Video.view({
+ *   name: "Landing",
+ *   reads: { cut: Cut.Cut },
+ *   view: (h) =>
+ *     h.group(
+ *       Option.getOrNull(
+ *         Option.map(Cut.find(h.reads.cut, Hook), (hook) =>
+ *           Video.at(h, { key: "hook", now: Cut.time(h.reads.cut, hook.start, { shot: hook }) }, () =>
+ *             Hook(h, { props: hook.props }),
+ *           ),
+ *         ),
+ *       ),
+ *     ),
+ * })
+ * ```
+ *
+ * @category finding
+ */
+export const time: {
+  (moment: Moment.Moment, options?: { readonly shot?: Placement | undefined }): (cut: Shape) => Now
+  (cut: Shape, moment: Moment.Moment, options?: { readonly shot?: Placement | undefined }): Now
+} = Function.dual(
+  (args) => Predicate.hasProperty(args[0], "shots"),
+  (cut: Shape, moment: Moment.Moment, options: { readonly shot?: Placement | undefined } = {}): Now => {
+    const frame = Moment.toFrame(moment, cut.fps)
+    const at = Moment.fromFrameUnsafe(frame, cut.fps)
+    const end = framesBefore(cut.end, cut.fps)
+    const { shot } = options
+    if (shot === undefined) return { frame, durationInFrames: end, fps: cut.fps, at }
+    // A shot is on screen from the frame its start falls in; the last runs to the film's last frame.
+    const first = Moment.toFrame(shot.start, cut.fps)
+    const latest = cut.shots.every((other) => Moment.isLessThanOrEqualTo(other.start, shot.start))
+    const last = latest ? end : Moment.toFrame(shot.end, cut.fps)
+    return { frame: frame - first, durationInFrames: last - first, fps: cut.fps, at }
+  },
+)
 
 /**
  * Where a moment falls on the film's beat: its beat and bar since the film began, the beat in its

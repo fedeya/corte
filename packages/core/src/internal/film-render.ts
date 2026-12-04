@@ -4,8 +4,9 @@ import * as Schema from "effect/Schema"
 import { Shape } from "../cut.ts"
 import { component } from "../effect-ui/elements.ts"
 import { prerender, type SceneTreeError } from "../effect-ui/renderer.ts"
+import { type Fonts, FontsProvider, Now, TimeAt } from "../effect-ui/shared.ts"
+import * as Metrics from "../text/metrics.ts"
 import { CutProvider } from "./cut-provider.ts"
-import type { Fonts, Now } from "../effect-ui/shared.ts"
 import type { View } from "../film.ts"
 import type * as Scene from "../scene.ts"
 
@@ -43,20 +44,29 @@ export const drawerOf = <Props>(
   if (shares === undefined || schema === undefined) {
     const Shot = component({
       name: "Shot",
-      props: Schema.Struct({ cut: Shape, props: view.props }),
+      props: Schema.Struct({ now: Now, fonts: Metrics.Fonts, cut: Shape, props: view.props }),
       model: Schema.Struct({}),
       message: Schema.Never,
     }).make({
       init: () => ({}),
       update: {},
-      view: (h) => CutProvider(h, { props: { cut: h.props.cut }, view: () => view(h, { props: h.props.props }) }),
+      view: (h) =>
+        TimeAt(h, {
+          props: { now: h.props.now },
+          view: () =>
+            FontsProvider(h, {
+              props: { fonts: h.props.fonts },
+              view: () =>
+                CutProvider(h, { props: { cut: h.props.cut }, view: () => view(h, { props: h.props.props }) }),
+            }),
+        }),
     })
     return (recorded) =>
       Effect.map(
         decodeProps("props" in recorded ? recorded.props : {}),
         (props) => (at) =>
           Effect.map(
-            prerender(Shot, { cut: at.cut, props }, at.viewport, { now: at.now, fonts: at.fonts }),
+            prerender(Shot, { now: at.now, fonts: at.fonts, cut: at.cut, props }, at.viewport),
             ({ scene }) => scene,
           ),
       )
@@ -70,16 +80,25 @@ export const drawerOf = <Props>(
   }).make({ init: () => ({}), update: {} })
   const Shot = component({
     name: "Shot",
-    props: Schema.Struct({ cut: Shape, props: view.props, value: schema }),
+    props: Schema.Struct({ now: Now, fonts: Metrics.Fonts, cut: Shape, props: view.props, value: schema }),
     model: Schema.Struct({}),
     message: Schema.Never,
   }).make({
     init: () => ({}),
     update: {},
     view: (h) =>
-      CutProvider(h, {
-        props: { cut: h.props.cut },
-        view: () => Owner(h, { props: { value: h.props.value }, view: () => view(h, { props: h.props.props }) }),
+      TimeAt(h, {
+        props: { now: h.props.now },
+        view: () =>
+          FontsProvider(h, {
+            props: { fonts: h.props.fonts },
+            view: () =>
+              CutProvider(h, {
+                props: { cut: h.props.cut },
+                view: () =>
+                  Owner(h, { props: { value: h.props.value }, view: () => view(h, { props: h.props.props }) }),
+              }),
+          }),
       }),
   })
   const decodeValue = Schema.decodeUnknownEffect(Schema.toCodecJson(schema))
@@ -90,7 +109,7 @@ export const drawerOf = <Props>(
       const value = yield* decodeValue("value" in recorded ? recorded.value : undefined)
       const draw: Draw = (at) =>
         Effect.map(
-          prerender(Shot, { cut: at.cut, props, value }, at.viewport, { now: at.now, fonts: at.fonts }),
+          prerender(Shot, { now: at.now, fonts: at.fonts, cut: at.cut, props, value }, at.viewport),
           ({ scene }) => scene,
         )
       return draw
