@@ -450,8 +450,9 @@ export const check = Effect.fnUntraced(function* <E>(prepared: Composition.Prepa
       let seen = picture.get(id)
       // The same text the frame before at another place in the tree, which moves as what's around it
       // comes and goes: the same finding.
+      // Missing characters are told apart by the characters, not the text: never moved.
       const moved =
-        seen === undefined && found.text !== undefined
+        seen === undefined && found.text !== undefined && found.missing === undefined
           ? [...picture].find(
               ([, earlier]) =>
                 earlier.code === found.code &&
