@@ -4,7 +4,7 @@ import { Animation, Assets, type Video } from "corte"
 // it. Her spots turn into the missing texture, her eyes into spirals, her hide into a rainbow.
 
 /** Spot's picture, her hide and face, which the skin draws over. */
-export const SpotTexture = Assets.image("spot", new URL("./assets/spot/spot_texture.png", import.meta.url))
+export const SpotTexture = Assets.image("SpotTexture", new URL("./assets/spot/spot_texture.png", import.meta.url))
 
 export type Eyes = "plain" | "closed" | "spiral" | "pinned" | "wide" | "checker"
 

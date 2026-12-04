@@ -12,8 +12,8 @@ const lilac = "#CCB7FF"
 const orange = "#FF6443"
 const solar = "#FFD048"
 const violet = "#5B3DD5"
-const Wave = Assets.image("wave", new URL("../showcase/assets/wave.png", import.meta.url))
-const Bars = Assets.video("bars", new URL("./assets/bars.mp4", import.meta.url))
+const Wave = Assets.image("Wave", new URL("../showcase/assets/wave.png", import.meta.url))
+const Bars = Assets.video("Bars", new URL("./assets/bars.mp4", import.meta.url))
 
 const Chip = (h: Video.H, word: string, fill: string) =>
   h.label

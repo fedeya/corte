@@ -175,11 +175,11 @@ The pattern is on the layer's own grid, so it moves with the layer and holds sti
 
 ## Images and video
 
-An image is a value, made once with its name and its file, declared in the assets and drawn by its value, so a view can't name one that isn't there. `fit` says how a picture fills its box: whole and centered (`contain`, the default), cropped to cover it (`cover`), or stretched (`fill`). `sampling: "pixelated"` scales a picture's pixels as hard-edged squares, for pixel art, where the default, `smooth`, blends them.
+An image is a value, made once with its name and its file, declared in the assets and drawn by its value, so a misspelled name doesn't compile. A name is one file: another file under a declared name fails to load, and a file the assets don't declare fails at the frame that draws it, with `MissingAsset`. `fit` says how a picture fills its box: whole and centered (`contain`, the default), cropped to cover it (`cover`), or stretched (`fill`). `sampling: "pixelated"` scales a picture's pixels as hard-edged squares, for pixel art, where the default, `smooth`, blends them.
 
 ```ts
-const Orbit = Assets.image("orbit", new URL("./orbit.jpg", import.meta.url))
-const Footage = Assets.video("crowd", new URL("./crowd.mp4", import.meta.url))
+const Orbit = Assets.image("Orbit", new URL("./orbit.jpg", import.meta.url))
+const Footage = Assets.video("Footage", new URL("./crowd.mp4", import.meta.url))
 
 assets: {
   fonts: { Inter: new URL("./Inter-SemiBold.otf", import.meta.url) },
@@ -188,7 +188,7 @@ assets: {
 }
 ```
 
-What loading read of a file, an image's size and a clip's size and length, a film's timeline reads with `Assets.info`, to lay out what draws it: `const { width, height } = yield* Assets.info(Orbit)`.
+What loading read of a file, an image's size and a clip's size as it's drawn and its length, a film's timeline reads with `Assets.info`, to lay out what draws it: `const { width, height } = yield* Assets.info(Orbit)`.
 
 A video clip is drawn a frame at a time: `time` is seconds into the clip, so `frame / fps` plays it from the start, at any speed you like. Past its end, the last frame holds.
 

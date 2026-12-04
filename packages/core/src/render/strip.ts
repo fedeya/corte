@@ -6,7 +6,6 @@ import * as Schema from "effect/Schema"
 import { FrameError, FrameIndex, FrameOutOfRangeError, type Prepared, type SceneSpan } from "../composition.ts"
 import { globalFrame } from "../internal/scenes.ts"
 import * as Scene from "../scene.ts"
-import * as Assets from "./assets.ts"
 import type { Image } from "./assets.ts"
 import * as Output from "./output.ts"
 import { type DrawError, type RasterError, Rasterizer } from "./rasterizer.ts"
@@ -110,14 +109,7 @@ export const write: <E>(
             `${label}  ·  ${(frame / video.fps).toFixed(2)}s`,
           ),
         ])
-        const image: Image = {
-          id,
-          file: Assets.image(id, `frame-${frame}.png`),
-          type: "image/png",
-          width: video.width,
-          height: video.height,
-          bytes: png,
-        }
+        const image: Image = { id, type: "image/png", width: video.width, height: video.height, bytes: png }
         return { image, node }
       }),
     )

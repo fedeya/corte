@@ -55,7 +55,7 @@ it.effect("rasterizes the bundled image and reports undeclared image IDs", () =>
 
     const missing = yield* resvg({ fonts: files.fonts })
     const error = yield* Effect.flip(missing.look(scene))
-    expect(error.message).toBe('Image "wave" is not declared in the composition assets')
+    expect(error.message).toBe('Image "Wave" is not declared in the composition assets')
   }).pipe(Effect.provide(BunServices.layer)),
 )
 
