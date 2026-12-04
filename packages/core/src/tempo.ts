@@ -5,10 +5,11 @@ import * as Layer from "effect/Layer"
 import * as Schedule from "effect/Schedule"
 import {
   describeTempo as describe,
-  invalid,
+  type InvalidValueError,
   isTempo,
   now,
   type Recorder,
+  refuse,
   Timeline,
   type TempoChange,
 } from "./internal/timeline.ts"
@@ -49,17 +50,17 @@ export const layer = (options: {
 }): Layer.Layer<Tempo> => Layer.succeed(Tempo, { bpm: options.bpm, beatsPerBar: options.beatsPerBar ?? 4 })
 
 // The tempo at the film's moment now: its last change, or what the film started at, recorded the
-// first time the timeline asks. A film has one tempo: another provided further in is an error.
+// first time the timeline asks. One that isn't a tempo, or another provided further in, fails: a
+// film has one tempo.
 const current = Effect.gen(function* () {
   const start = yield* Tempo
   const recorder = yield* Timeline
   const first = recorder.tempo[0]
   if (first === undefined) {
-    if (isTempo(start)) recorder.tempo.push({ at: Moment.zero, ...start })
-    else invalid(recorder, "tempo", `A tempo of ${describe(start)} isn't one a film can keep`)
+    if (!isTempo(start)) return yield* refuse("tempo", `A tempo of ${describe(start)} isn't one a film can keep`)
+    recorder.tempo.push({ at: Moment.zero, ...start })
   } else if (first.bpm !== start.bpm || first.beatsPerBar !== start.beatsPerBar) {
-    invalid(
-      recorder,
+    return yield* refuse(
       "tempo",
       `A film keeps one tempo: it started at ${describe(first)}, and a part of it is provided ${describe(start)}. Provide it once, and change it with Tempo.set`,
     )
@@ -86,14 +87,13 @@ export const set = Effect.fnUntraced(function* (options: {
   const { here, change } = yield* current
   const recorder = yield* Timeline
   const next = { bpm: options.bpm, beatsPerBar: options.beatsPerBar ?? change.beatsPerBar }
-  if (isTempo(next)) {
-    recorder.tempo.push({ at: here, ...next })
-    // Each woken wait looks for its line again and waits anew, adding itself back: wake the ones
-    // waiting now, not the ones that join while they're woken.
-    const waiting = Array.from(recorder.tempoWaiters)
-    recorder.tempoWaiters.clear()
-    for (const wake of waiting) wake()
-  } else invalid(recorder, "tempo", `A tempo of ${describe(next)} isn't one a film can keep`)
+  if (!isTempo(next)) return yield* refuse("tempo", `A tempo of ${describe(next)} isn't one a film can keep`)
+  recorder.tempo.push({ at: here, ...next })
+  // Each woken wait looks for its line again and waits anew, adding itself back: wake the ones
+  // waiting now, not the ones that join while they're woken.
+  const waiting = Array.from(recorder.tempoWaiters)
+  recorder.tempoWaiters.clear()
+  for (const wake of waiting) wake()
 })
 
 const lineLength = (change: TempoChange, of: "beat" | "bar") =>
@@ -107,14 +107,16 @@ const span = (count: number, of: "beat" | "bar") =>
  *
  * @category lengths
  */
-export const beats = (count: number): Effect.Effect<Duration.Duration, never, Tempo | Timeline> => span(count, "beat")
+export const beats = (count: number): Effect.Effect<Duration.Duration, InvalidValueError, Tempo | Timeline> =>
+  span(count, "beat")
 
 /**
  * How long `count` bars last at the tempo now.
  *
  * @category lengths
  */
-export const bars = (count: number): Effect.Effect<Duration.Duration, never, Tempo | Timeline> => span(count, "bar")
+export const bars = (count: number): Effect.Effect<Duration.Duration, InvalidValueError, Tempo | Timeline> =>
+  span(count, "bar")
 
 // The first beat or bar line after `since`, or at it with `orNow`, on the grid as it stands now.
 // Lines fall between whole flicks at most tempos, so a line is at its nearest flick, and a moment
@@ -144,7 +146,7 @@ const tempoChanged = Effect.gen(function* () {
 
 // Waits for the first line after now. A change of tempo while it waits moves the grid, so it looks
 // for the line again, from where it started waiting.
-const untilNextLine = (of: "beat" | "bar", orNow: boolean): Effect.Effect<void, never, Tempo | Timeline> =>
+const untilNextLine = (of: "beat" | "bar", orNow: boolean): Effect.Effect<void, InvalidValueError, Tempo | Timeline> =>
   Effect.gen(function* () {
     const since = yield* now
     for (;;) {
@@ -192,7 +194,7 @@ export const next = (
     /** On a line already, return at once instead of waiting for the one after it. */
     readonly orNow?: boolean | undefined
   },
-): Effect.Effect<void, never, Tempo | Timeline> => untilNextLine(of, options?.orNow ?? false)
+): Effect.Effect<void, InvalidValueError, Tempo | Timeline> => untilNextLine(of, options?.orNow ?? false)
 
 /**
  * Recurs on every beat or bar line, following tempo changes:
@@ -205,7 +207,7 @@ export const next = (
  *
  * @category schedules
  */
-export const every = (of: "beat" | "bar"): Schedule.Schedule<number, unknown, never, Tempo | Timeline> =>
+export const every = (of: "beat" | "bar"): Schedule.Schedule<number, unknown, InvalidValueError, Tempo | Timeline> =>
   Schedule.spaced(Duration.zero).pipe(
     Schedule.modifyDelay(() =>
       Effect.gen(function* () {

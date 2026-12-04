@@ -138,7 +138,7 @@ describe("A film's sounds", () => {
 
   it.effect("fails on a sound it can't play, saying why", () =>
     Effect.gen(function* () {
-      const fail = (timeline: Effect.Effect<unknown, never, Film.Timeline>) =>
+      const fail = (timeline: Effect.Effect<unknown, Film.InvalidValueError, Film.Timeline>) =>
         Effect.map(
           Effect.flip(Film.layout(Film.shot(Black, Effect.andThen(timeline, Effect.sleep("1 second"))))),
           (error) => error.message,

@@ -254,11 +254,48 @@ export interface Request {
 /** What has a name in a layout: the renderer and the mix find each by it, so one name is one thing. */
 export type Named = "view" | "key" | "sound" | "voice"
 
-/** A value the timeline gave that a film can't have: the first is the layout's error. */
+/**
+ * The timeline gave a value a film can't keep: a gain, a speed or a fade that isn't one, a point a
+ * sound doesn't have, a trim past its length, a filter past hearing, a transition over no time, a
+ * tempo that isn't one, a shot's value its Schema doesn't encode, a sound file the film doesn't
+ * declare, or captions that linger for less than no time. The operation that was given it fails
+ * with it, where the timeline can catch it; one it doesn't catch fails the layout, as its
+ * `LayoutError`'s reason. A voice cast twice is found only across the film, and fails the layout.
+ *
+ * @category errors
+ */
+export class InvalidValueError extends Schema.TaggedError<InvalidValueError>("corte/Film/InvalidValueError")(
+  "InvalidValueError",
+  {
+    what: Schema.Literals([
+      "shot",
+      "transition",
+      "gain",
+      "fade",
+      "tempo",
+      "line",
+      "voice",
+      "sound",
+      "filter",
+      "caption",
+    ]),
+    detail: Schema.String,
+  },
+) {
+  override get message(): string {
+    return this.detail
+  }
+}
+
+/** A value the timeline gave that a film can't have, found across the film: the first is the layout's error. */
 export interface Invalid {
-  readonly what: "shot" | "transition" | "gain" | "fade" | "tempo" | "line" | "voice" | "sound" | "filter"
+  readonly what: InvalidValueError["what"]
   readonly detail: string
 }
+
+/** Fails the operation that was given a value a film can't keep. */
+export const refuse = (what: InvalidValueError["what"], detail: string): Effect.Effect<never, InvalidValueError> =>
+  Effect.fail(new InvalidValueError({ what, detail }))
 
 export interface Recorder {
   readonly shots: Array<OpenShot>
@@ -338,30 +375,28 @@ export const registerCast = (recorder: Recorder, key: string, implementation: Sp
   }
 }
 
-/** Notes a value a film can't have; the layout fails with the first. */
+/** Notes a value a film can't have, found across the film; the layout fails with the first. */
 export const invalid = (recorder: Recorder, what: Invalid["what"], detail: string) => {
   if (recorder.invalid === undefined) recorder.invalid = { what, detail }
 }
 
-/**
- * The filters a sound or a line goes through, when each is one; none, and the film invalid, when one
- * isn't, as a frequency past hearing.
- */
+/** The filters a sound or a line goes through, when each is one; one that isn't, as a frequency past hearing, fails. */
 export const filtersOf = (
-  recorder: Recorder,
   who: string,
   filters: ReadonlyArray<Filter> | undefined,
-): ReadonlyArray<Filter> => {
-  if (filters === undefined) return []
+): Effect.Effect<ReadonlyArray<Filter>, InvalidValueError> => {
+  if (filters === undefined) return Effect.succeed([])
   const wrong = filters.find((filter) => !isFilter(filter))
-  if (wrong === undefined) return filters
-  invalid(
-    recorder,
+  if (wrong === undefined) return Effect.succeed(filters)
+  return refuse(
     "filter",
     `${who} goes through ${describe(wrong)}: a highpass or lowpass is from 20 to 20,000 Hz, a drive's amount and an echo's decay from 0 to 1, and an echo's delay from 10 milliseconds to 2 seconds`,
   )
-  return []
 }
+
+/** A gain, when it's one: a number from 0 up. */
+export const gainOf = (gain: number, detail: string): Effect.Effect<number, InvalidValueError> =>
+  isGain(gain) ? Effect.succeed(gain) : refuse("gain", detail)
 
 // What isn't a filter may not even have a known tag, or a Duration for a delay.
 const describe = (filter: Filter): string => {

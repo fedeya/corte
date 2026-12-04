@@ -267,7 +267,7 @@ describe("Film.layout", () => {
   it.effect("takes a moment that slept whole bars from a line as on a line, at any tempo", () =>
     Effect.gen(function* () {
       // At 137 bpm a bar is 1.75... s: sleeping it lands a flick from where the line rounds to.
-      const after = (wait: Effect.Effect<void, never, Tempo.Tempo | Film.Timeline>) =>
+      const after = (wait: Effect.Effect<void, Film.InvalidValueError, Tempo.Tempo | Film.Timeline>) =>
         Effect.map(
           Film.layout(
             Film.shot(
@@ -316,7 +316,7 @@ describe("Film.layout", () => {
 
   it.effect("keeps one tempo a film, and only one a film can keep", () =>
     Effect.gen(function* () {
-      const reason = <R>(timeline: Effect.Effect<void, never, R>) =>
+      const reason = <R>(timeline: Effect.Effect<void, Film.InvalidValueError, R>) =>
         Effect.map(Effect.flip(Film.layout(timeline)), (error) => [error.reason._tag, error.message])
       const beat = Film.shot(Black, Effect.andThen(Tempo.next("beat"), Tempo.next("beat")))
       expect(yield* reason(beat.pipe(Effect.provide(Tempo.layer({ bpm: 0 }))))).toEqual([
@@ -364,7 +364,7 @@ describe("Film.layout", () => {
 
   it.effect("fails with the reason a film can't be laid out", () =>
     Effect.gen(function* () {
-      const reason = <R>(timeline: Effect.Effect<void, never, R>) =>
+      const reason = <R>(timeline: Effect.Effect<void, Film.InvalidValueError, R>) =>
         Effect.map(Effect.flip(Film.layout(timeline)), (error) => error.reason._tag)
       const second = Film.shot(Black, Effect.sleep("1 second"), { key: "second" })
       expect(yield* reason(Effect.andThen(Effect.sleep("1 second"), second))).toBe("NoPictureError")
@@ -438,9 +438,9 @@ describe("Film.layout", () => {
 
   it.effect("ends a shot however its program does, and fails a film whose view lost its props", () =>
     Effect.gen(function* () {
-      const reason = <R>(timeline: Effect.Effect<void, never, R>) =>
+      const reason = <R>(timeline: Effect.Effect<void, Film.InvalidValueError, R>) =>
         Effect.map(Effect.flip(Film.layout(timeline)), (error) => error.reason._tag)
-      const spans = <R>(timeline: Effect.Effect<void, never, R>) =>
+      const spans = <R>(timeline: Effect.Effect<void, Film.InvalidValueError, R>) =>
         Effect.map(Film.layout(timeline), ({ timing }) =>
           timing.shots.map((shot) => [shot.key, seconds(shot.start), seconds(shot.end)]),
         )

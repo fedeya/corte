@@ -34,7 +34,7 @@ const writeWav = Effect.gen(function* () {
 
 const prepare = (
   sounds: ReadonlyArray<Assets.SoundFile>,
-  timeline: () => Effect.Effect<void, never, Film.Timeline | Assets.Assets>,
+  timeline: () => Effect.Effect<void, Film.InvalidValueError, Film.Timeline | Assets.Assets>,
 ) => Composition.prepare(Film.composition({ video, assets: { ...assets, sounds }, timeline }), undefined)
 
 describe("Sound files", () => {
@@ -194,19 +194,21 @@ describe("Sound files", () => {
   it("name their points, which a placement checks, and need the film's assets to play", () => {
     const Track = Assets.sound("track", "track.wav", { role: "music", points: { drop: "12 seconds" } })
     expectTypeOf(Sound.play(Track, { sync: "drop" })).toEqualTypeOf<
-      Effect.Effect<Sound.Playing<"drop">, never, Film.Timeline | Assets.Assets>
+      Effect.Effect<Sound.Playing<"drop">, Film.InvalidValueError, Film.Timeline | Assets.Assets>
     >()
     // @ts-expect-error the track has no point "peek"
     const peek = Sound.play(Track, { sync: "peek" })
     expect(Effect.isEffect(peek)).toBe(true)
-    expectTypeOf(Sound.play(Sound.impact)).toEqualTypeOf<Effect.Effect<Sound.Playing<never>, never, Film.Timeline>>()
+    expectTypeOf(Sound.play(Sound.impact)).toEqualTypeOf<
+      Effect.Effect<Sound.Playing<never>, Film.InvalidValueError, Film.Timeline>
+    >()
     // Either kind plays, and a file in it needs the film's assets.
     const either = (sound: Sound.Sound | Assets.SoundFile) => Sound.play(sound)
     expectTypeOf(either).returns.toEqualTypeOf<
-      Effect.Effect<Sound.Playing<never>, never, Film.Timeline | Assets.Assets>
+      Effect.Effect<Sound.Playing<never>, Film.InvalidValueError, Film.Timeline | Assets.Assets>
     >()
     expectTypeOf(Sound.loop(Track)).toEqualTypeOf<
-      Effect.Effect<Sound.Looping, never, Film.Timeline | Scope.Scope | Assets.Assets>
+      Effect.Effect<Sound.Looping, Film.InvalidValueError, Film.Timeline | Scope.Scope | Assets.Assets>
     >()
     expect(() =>
       // @ts-expect-error only a video or a sound is a path that isn't a file

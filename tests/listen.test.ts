@@ -25,7 +25,7 @@ const saying = (samples: Float32Array, language?: string) => ({
 })
 
 /** Four seconds of film, at 10 fps: forty frames, under what `play` plays. */
-const movie = <R>(play: Effect.Effect<void, never, R>) =>
+const movie = <R>(play: Effect.Effect<void, Film.InvalidValueError, R>) =>
   Film.composition({
     video: format,
     assets,

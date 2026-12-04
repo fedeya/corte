@@ -75,8 +75,10 @@ const placement = (shot: Shot): Placement => ({ key: shot.key, view: shot.view, 
  * `corte frame --scene` finds one, or, with no key asked and none keyed by the view's name, the
  * view's first: its place in the cut and its props, decoded with the view's own Schema, as
  * `Array.findFirst` finds, `None` when the film has no such shot. A view drawn by a shot that shares
- * a value has no props: it's found with `{}`. A layout gives every view a name of its own, so its
- * name finds it.
+ * a value has no props: it's found with `{}`, and `Film.still` draws it under the value it shares. A
+ * layout gives every view a name of its own and encodes each shot's props with that view's Schema, so
+ * its name finds it and its props decode; in a cut built by hand from another film's timing they may
+ * not, and that's `None` too.
  *
  * @category finding
  */
