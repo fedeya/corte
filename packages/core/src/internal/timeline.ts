@@ -15,6 +15,19 @@ import type { Drawer } from "./film-render.ts"
 // when it stops: when its sound ends, when it's stopped or interrupted, or when the film ends.
 
 /**
+ * The shot of `view` keyed `key`, by default the view's name, as `Film.shot` keys a shot and
+ * `corte frame --scene` finds one; with no key asked and no shot of the view keyed by its name, the
+ * view's first. `Cut.find` and `Film.still` both pick a shot this way.
+ */
+export const pickShot = <S extends { readonly key: string; readonly view: string }>(
+  shots: ReadonlyArray<S>,
+  view: string,
+  key: string | undefined,
+): S | undefined =>
+  shots.find((shot) => shot.view === view && shot.key === (key ?? view)) ??
+  (key === undefined ? shots.find((shot) => shot.view === view) : undefined)
+
+/**
  * Who a sound is for in the mix, as Final Cut's roles: a bus and a stem each.
  *
  * @category models

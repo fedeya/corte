@@ -1,4 +1,5 @@
 import * as Context from "effect/Context"
+import type * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
 import type * as FileSystem from "effect/FileSystem"
 import * as Function from "effect/Function"
@@ -16,7 +17,6 @@ import type * as Film from "./film.ts"
 import * as Internal from "./internal/composition.ts"
 import * as Decoded from "./internal/decoded.ts"
 import type { Gpu } from "./internal/gpu.ts"
-import type * as Moment from "./moment.ts"
 import * as Assets from "./render/assets.ts"
 import * as Scene from "./scene.ts"
 import type * as Speech from "./speech/speech.ts"
@@ -460,6 +460,33 @@ export class UnknownSceneError extends Schema.TaggedError<UnknownSceneError>("co
 }
 
 /**
+ * A film has no shot of `view`, keyed `key` when one was asked for, to draw alone: `shots` are the
+ * shots it has, each its key and its view's name, none when the composition isn't a film.
+ *
+ * @category errors
+ */
+export class UnknownShotError extends Schema.TaggedError<UnknownShotError>("corte/Composition/UnknownShotError")(
+  "UnknownShotError",
+  {
+    view: Schema.String,
+    key: Schema.optionalKey(Schema.String),
+    shots: Schema.Array(Schema.Struct({ key: Schema.String, view: Schema.String })),
+  },
+) {
+  override get message(): string {
+    if (this.shots.length === 0) {
+      return `There's no shot of ${this.view} to draw alone: this composition isn't a film, so draw its frames with sceneAt`
+    }
+    const listed = this.shots.map((shot) => (shot.key === shot.view ? shot.key : `"${shot.key}" (${shot.view})`))
+    const other = this.shots.find((shot) => shot.key === this.key)
+    if (other !== undefined) return `The shot "${this.key}" is a shot of ${other.view}, not of ${this.view}`
+    return this.key === undefined
+      ? `The film has no shot of ${this.view}. Its shots: ${listed.join(", ")}`
+      : `The film has no shot "${this.key}". Its shots: ${listed.join(", ")}`
+  }
+}
+
+/**
  * A frame number past the end of the scene it's counted in.
  *
  * @category errors
@@ -488,13 +515,20 @@ export class InvalidSceneError extends Schema.TaggedError<InvalidSceneError>("co
 }
 
 /**
- * A frame couldn't be drawn: its number is out of range, its size is wrong, it names a scene there
- * isn't, or it isn't a valid scene frame. `reason` says which.
+ * A frame couldn't be drawn: its number is out of range, its size is wrong, it names a scene or a
+ * shot there isn't, or it isn't a valid scene frame. `reason` says which.
  *
  * @category errors
  */
 export class FrameError extends Schema.TaggedError<FrameError>("corte/Composition/FrameError")("FrameError", {
-  reason: Schema.Union([FrameOutOfRangeError, FrameSizeError, UnknownSceneError, OutsideSceneError, InvalidSceneError]),
+  reason: Schema.Union([
+    FrameOutOfRangeError,
+    FrameSizeError,
+    UnknownSceneError,
+    UnknownShotError,
+    OutsideSceneError,
+    InvalidSceneError,
+  ]),
 }) {
   override readonly cause = this.reason
 
@@ -543,7 +577,7 @@ export interface Prepared<E> {
    * when the film has two shots of the view, and how far into the shot.
    */
   readonly [Internal.StillId]?:
-    | ((view: string, key: string | undefined, at: Moment.Moment) => Effect.Effect<Scene.Frame, E | FrameError>)
+    | ((view: string, key: string | undefined, at: Duration.Input) => Effect.Effect<Scene.Frame, E | FrameError>)
     | undefined
 }
 

@@ -6,7 +6,7 @@ import * as Schema from "effect/Schema"
 import type { Now } from "./effect-ui/shared.ts"
 import type { View } from "./film.ts"
 import { frameEnd, framesBefore, onLine } from "./internal/frames.ts"
-import { Shot, TempoChange, type Timing } from "./internal/timeline.ts"
+import { pickShot, Shot, TempoChange, type Timing } from "./internal/timeline.ts"
 import * as Moment from "./moment.ts"
 
 // The laid-out film as Effect UI shared state, for the parts of the picture that read across time:
@@ -71,10 +71,12 @@ export interface Found<Props> extends Placement {
 const placement = (shot: Shot): Placement => ({ key: shot.key, view: shot.view, start: shot.start, end: shot.end })
 
 /**
- * The shot of `view`, and of `key` when the film has two of it: its place in the cut and its props,
- * decoded with the view's own Schema, as `Array.findFirst` finds, `None` when the film has no such
- * shot. A view drawn by a shot that shares a value has no props: it's found with `{}`. A layout gives
- * every view a name of its own, so its name finds it.
+ * The shot of `view` keyed `key`, by default the view's name, as `Film.shot` keys a shot and
+ * `corte frame --scene` finds one, or, with no key asked and none keyed by the view's name, the
+ * view's first: its place in the cut and its props, decoded with the view's own Schema, as
+ * `Array.findFirst` finds, `None` when the film has no such shot. A view drawn by a shot that shares
+ * a value has no props: it's found with `{}`. A layout gives every view a name of its own, so its
+ * name finds it.
  *
  * @category finding
  */
@@ -83,18 +85,11 @@ export const find = <const Name extends string, Props, Model, Msg, Events, S>(
   view: View<Name, Props, Model, Msg, Events, S>,
   options: { readonly key?: string | undefined } = {},
 ): Option.Option<Found<Props>> =>
-  Option.flatMap(
-    Option.fromUndefinedOr(
-      cut.shots.find(
-        (candidate) =>
-          candidate.view === view.definition.name && (options.key === undefined || candidate.key === options.key),
-      ),
+  Option.flatMap(Option.fromUndefinedOr(pickShot(cut.shots, view.definition.name, options.key)), (shot) =>
+    Option.map(
+      Schema.decodeUnknownOption(Schema.toCodecJson(view.props))(shot._tag === "Props" ? shot.props : {}),
+      (props) => ({ ...placement(shot), props }),
     ),
-    (shot) =>
-      Option.map(
-        Schema.decodeUnknownOption(Schema.toCodecJson(view.props))(shot._tag === "Props" ? shot.props : {}),
-        (props) => ({ ...placement(shot), props }),
-      ),
   )
 
 /**
@@ -158,6 +153,9 @@ export const isAnyOf =
   (placement: Placement): placement is Placement & { readonly view: Name } =>
     views.some((view) => placement.view === view.definition.name)
 
+// What names a shot: its key and its view, as a placement `Cut.find` gives has them.
+type Named = Pick<Placement, "key" | "view">
+
 /**
  * The moment a film gives a view at `moment`, as `Video.Time` has it: a caption's, the film's own,
  * its frame counted from the film's start and its length the film's; or, with `shot`, that shot's
@@ -192,11 +190,11 @@ export const isAnyOf =
  * @category finding
  */
 export const time: {
-  (moment: Moment.Moment, options?: { readonly shot?: Placement | undefined }): (cut: Shape) => Option.Option<Now>
-  (cut: Shape, moment: Moment.Moment, options?: { readonly shot?: Placement | undefined }): Option.Option<Now>
+  (moment: Moment.Moment, options?: { readonly shot?: Named | undefined }): (cut: Shape) => Option.Option<Now>
+  (cut: Shape, moment: Moment.Moment, options?: { readonly shot?: Named | undefined }): Option.Option<Now>
 } = Function.dual(
   (args) => Predicate.hasProperty(args[0], "shots"),
-  (cut: Shape, moment: Moment.Moment, options: { readonly shot?: Placement | undefined } = {}): Option.Option<Now> => {
+  (cut: Shape, moment: Moment.Moment, options: { readonly shot?: Named | undefined } = {}): Option.Option<Now> => {
     const frame = Moment.toFrame(moment, cut.fps)
     const end = framesBefore(cut.end, cut.fps)
     if (moment.flicks < 0 || frame >= end) return Option.none()

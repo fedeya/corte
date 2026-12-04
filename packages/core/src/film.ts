@@ -31,6 +31,7 @@ import {
   isTempo,
   makeRecorder,
   type OpenShot,
+  pickShot,
   type Recorder,
   registerKey,
   registerView,
@@ -1078,11 +1079,13 @@ export function composition<Props, E, R, RA, S, C>(
 /**
  * A shot of a prepared film, alone, as the film draws it `at` into the shot: its view under the
  * moment, the fonts and the cut the film gives it on that frame, and the value its shot shares, with
- * no transition and no caption over it. `at` counts from the shot's start, as
- * `corte frame Film.ts --scene Night --at 0.5s` does, and is its first frame by default. It's the
- * film's shot of `view`, or of `key` when the film has two. When the film has no such shot, or `at`
- * is before the shot or past it, a `Composition.FrameError` says so, and a composition that isn't a
- * film has no shots.
+ * no transition and no caption over it, a frame as `sceneAt` gives one. `at` counts from the shot's
+ * start, its first frame by default, as `corte frame Film.ts --scene Night --at 0.5s` does; a number
+ * is milliseconds, as for any `Duration`. The shot is the one keyed `key`, by default the view's
+ * name, as `Film.shot` keys it and `--scene` finds it, or, with no key asked and none keyed by the
+ * view's name, the view's first, as `Cut.find` finds it. When the film has no such shot, or `at` is
+ * before the shot or past it, a `Composition.FrameError` says so; a composition that isn't a film has
+ * no shots.
  *
  * ```ts
  * import { Composition, Film, Video } from "corte"
@@ -1121,15 +1124,19 @@ export const still = <E>(
 ): Effect.Effect<Scene.Frame, E | Composition.FrameError> => {
   const draw = prepared[Internal.StillId]
   const name = view.definition.name
-  if (draw === undefined) {
-    return Effect.fail(
-      new Composition.FrameError({
-        reason: new Composition.UnknownSceneError({ scene: options.key ?? name, available: [] }),
-      }),
-    )
-  }
-  // A span a moment can't hold is a mistake in the call, as `Moment.makeUnsafe` takes it.
-  return Effect.suspend(() => draw(name, options.key, Moment.makeUnsafe(options.at ?? Duration.zero)))
+  const drawn =
+    draw === undefined
+      ? Effect.fail(
+          new Composition.FrameError({
+            reason: new Composition.UnknownShotError({
+              view: name,
+              ...(options.key === undefined ? {} : { key: options.key }),
+              shots: [],
+            }),
+          }),
+        )
+      : Effect.suspend(() => draw(name, options.key, options.at ?? Duration.zero))
+  return drawn.pipe(Effect.withSpan("Film.still"))
 }
 
 /**
@@ -1250,19 +1257,25 @@ const prepare = Effect.fnUntraced(function* <E, R, RA, S, C>(
     })
 
   // One shot alone, `at` into it, on the frame that shows it there, as that frame draws it.
-  const still = (name: string, key: string | undefined, at: Moment.Moment) => {
-    const placed = shots.find(({ shot }) => shot.view === name && (key === undefined || shot.key === key))
+  const still = (name: string, key: string | undefined, at: Duration.Input) => {
+    const picked = pickShot(ordered, name, key)
+    const placed = picked === undefined ? undefined : shots[ordered.indexOf(picked)]
     if (placed === undefined) {
       return Effect.fail(
         new Composition.FrameError({
-          reason: new Composition.UnknownSceneError({
-            scene: key ?? name,
-            available: shots.map(({ shot }) => shot.key),
+          reason: new Composition.UnknownShotError({
+            view: name,
+            ...(key === undefined ? {} : { key }),
+            shots: ordered.map((shot) => ({ key: shot.key, view: shot.view })),
           }),
         }),
       )
     }
-    const frame = Moment.toFrame(at, fps)
+    // A span no moment holds, as an infinite one, is past every frame of the shot.
+    const frame = Option.match(Moment.make(at), {
+      onNone: () => Number.MAX_SAFE_INTEGER,
+      onSome: (moment) => Moment.toFrame(moment, fps),
+    })
     const durationInFrames = placed.last - placed.first
     if (frame < 0 || frame >= durationInFrames) {
       return Effect.fail(

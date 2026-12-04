@@ -75,7 +75,7 @@ Video.at(h, { key: "replay", from: -60, durationInFrames: 60, frame: now.frame /
 Video.at(h, { key: "reel", now: Video.makeNow({ frame, durationInFrames, fps: 24 }) }, (now) => Reel(h, now))
 ```
 
-`VideoUI.prerender` draws a component on its own terms, under the shared values it's given, each under the key it's read by, as Effect UI's `Steps.given` gives them: `{ shared: [[Video.Time, now], [Video.Fonts, fonts]] }`, written in the call or `as const`. A component that reads a key it isn't given doesn't compile, and a value its key doesn't take, such as a moment at 0 fps, fails with `InvalidSharedValueError` before anything is drawn. `VideoUI.mount` keeps one mounted for a live preview, taking new props and messages; it reads only what's above it, so mount the component that owns what it reads.
+`VideoUI.prerender` draws a component on its own terms, under the shared values it's given, each under the key it's read by, as Effect UI's `Steps.given` gives them: `{ shared: [[Video.Time, now], [Video.Fonts, fonts]] }`, written in the call or `as const`. A component that reads a key it isn't given doesn't compile, and a value its key doesn't take, such as a moment at 0 fps, fails with `InvalidSharedValueError` before anything is drawn. `VideoUI.mount` keeps one mounted for a live preview, taking new props and messages, as Effect UI's `Root` does. A mounted component reads only what's above it, so a component that reads the moment is mounted inside a view that takes the moment as a prop and draws it under `Video.at`; each capture with new props moves it.
 
 ## Films from a timeline
 

@@ -475,20 +475,65 @@ it.effect("draws each shot of a film alone as the film draws it, on every frame 
     expect(blended).toBeGreaterThan(0)
     expect(differ).toEqual([])
 
-    // A shot the film doesn't have, a moment past the shot, and a composition that isn't a film.
+    // A shot the film doesn't have, a key of another view's shot, a moment before the shot, past it or
+    // past any end, and a composition that isn't a film: each says what's wrong.
     const unknown = yield* Effect.flip(Film.still(prepared, Probe("D")))
-    expect(unknown).toMatchObject({
-      reason: { _tag: "UnknownSceneError", scene: "D", available: ["A", "B", "Staged", "C"] },
-    })
+    expect(unknown.message).toBe("The film has no shot of D. Its shots: A, B, Staged, C")
+    const elsewhere = yield* Effect.flip(Film.still(prepared, A, { key: "C" }))
+    expect(elsewhere.message).toBe('The shot "C" is a shot of C, not of A')
     const past = yield* Effect.flip(Film.still(prepared, C, { at: "10 seconds" }))
     expect(past).toMatchObject({ reason: { _tag: "OutsideSceneError", scene: "C" } })
     const before = yield* Effect.flip(Film.still(prepared, C, { at: Duration.seconds(-0.1) }))
     expect(before).toMatchObject({ reason: { _tag: "OutsideSceneError", scene: "C" } })
+    const never = yield* Effect.flip(Film.still(prepared, C, { at: Duration.infinity }))
+    expect(never).toMatchObject({ reason: { _tag: "OutsideSceneError", scene: "C" } })
     const Plain = Video.view({ name: "Plain", view: (h) => Line(h, "plain") })
     const other = yield* Composition.prepare(
       VideoUI.composition({ video: { ...format, durationInFrames: 3 }, assets, component: Plain }),
     )
-    expect((yield* Effect.flip(Film.still(other, Plain))).reason).toMatchObject({ _tag: "UnknownSceneError" })
+    const notFilm = yield* Effect.flip(Film.still(other, Plain))
+    expect(notFilm).toMatchObject({ reason: { _tag: "UnknownShotError", view: "Plain", shots: [] } })
+    expect(notFilm.message).toContain("this composition isn't a film")
+  }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
+)
+
+it.effect("finds a view's shot as corte frame --scene does: keyed by its name, else its first", () =>
+  Effect.gen(function* () {
+    const Title = Video.view({
+      name: "Title",
+      props: Schema.Struct({ text: Schema.String }),
+      reads: { time: Video.Time },
+      view: (h, { text }) => Line(h, `${text} ${h.reads.time.frame}`),
+    })
+    const Plain = Video.view({ name: "Plain", view: (h) => Line(h, "plain") })
+    // The view's first shot is keyed "night"; the one keyed by its name comes after.
+    const timeline = () =>
+      Effect.gen(function* () {
+        yield* Film.shot(Title, Effect.as(Effect.sleep("0.5 seconds"), { text: "Night" }), { key: "night" })
+        yield* Film.shot(Title, Effect.as(Effect.sleep("0.5 seconds"), { text: "Day" }))
+        yield* Film.shot(Plain, Effect.sleep("0.3 seconds"), { key: "first" })
+        yield* Film.shot(Plain, Effect.sleep("0.3 seconds"), { key: "second" })
+      })
+    const prepared = yield* Composition.prepare(Film.composition({ video: format, assets, timeline }))
+    const title = prepared.scenes.find(({ name }) => name === "Title")
+    expect(title).toBeDefined()
+
+    // With no key, the shot keyed by the view's name, as `--scene Title` finds it.
+    const day = yield* Film.still(prepared, Title, { at: "0.2 seconds" })
+    expect(texts(day.root)).toEqual(["Day 2"])
+    const night = yield* Film.still(prepared, Title, { key: "night" })
+    expect(texts(night.root)).toEqual(["Night 0"])
+    // With none keyed by its name, the view's first.
+    const first = yield* Film.still(prepared, Plain)
+    const film = yield* prepared.sceneAt(Composition.FrameIndex.make(10))
+    expect(JSON.stringify(first.root)).toBe(JSON.stringify(film.root))
+
+    // `Cut.find` picks the same shots.
+    const cut = Cut.fromTiming((yield* Film.layout(timeline())).timing, 10)
+    const found = Cut.find(cut, Title)
+    expect(Option.map(found, ({ key, props }) => [key, props])).toEqual(Option.some(["Title", { text: "Day" }]))
+    expect(Option.map(Cut.find(cut, Title, { key: "night" }), ({ key }) => key)).toEqual(Option.some("night"))
+    expect(Option.map(Cut.find(cut, Plain), ({ key }) => key)).toEqual(Option.some("first"))
   }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
 )
 

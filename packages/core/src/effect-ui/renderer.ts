@@ -429,7 +429,9 @@ type Given<O extends ReadonlyArray<Component.SharedKey.Any>> = {
 }
 
 // Keys a value can't stand in for: an atom's, read from the atom's registry, not from an owner above;
-// and one whose owner receives messages, which only that owner can take.
+// and one whose owner receives messages, which only that owner can take. The second is refused even
+// for a component that only reads the key: its type can't say whether it sends to the owner, and one
+// that does would send to nobody, so it's drawn under its owner instead.
 type Givable<O extends ReadonlyArray<Component.SharedKey.Any>> = ([
   Exclude<Component.Shared.Of<O[number]>, Component.Shared.Any>,
 ] extends [never]
@@ -446,7 +448,14 @@ type Givable<O extends ReadonlyArray<Component.SharedKey.Any>> = ([
 // before the call loses which key is which unless it's `as const`, so the hint says so.
 type DrawnAlone<R, O extends ReadonlyArray<Component.SharedKey.Any>> = ReadsOnly<
   Extract<Exclude<R, Component.Shared.Of<O[number]>>, Component.Shared.Any>,
-  "it reads shared state it isn't given: give it, { shared: [[Key, value]] }, written in the call or as const"
+  "it reads shared state it isn't given: give a value by its key, { shared: [[Key, value]] }, written in the call or as const"
+>
+
+// What a mounted component reads that's above it in a film or another component: nothing gives it a
+// value here, so a component that reads the moment is mounted inside one that takes it as a prop.
+type MountedAlone<R> = ReadsOnly<
+  Extract<R, Component.Shared.Any>,
+  "mounted, it reads only what's above it: mount a view that takes what it reads as a prop and draws it under its owner, such as Video.at, or draw it once with VideoUI.prerender"
 >
 
 // A key as a view reads it, for messages: the export's name for corte's own.
@@ -525,7 +534,9 @@ const alone =
         return new SceneTreeError({
           reason: new CommandIssuedError({ path: local(reason.path), command: reason.command }),
         })
-      default:
+      case "InvalidTreeError":
+      case "PreviewUnavailableError":
+      case "InvalidSharedValueError":
         return error
     }
   }
@@ -849,8 +860,8 @@ const mountTree = Effect.fnUntraced(function* <Name extends string, Props, Model
     props: next,
     messages = [],
   }: {
-    readonly props?: Props
-    readonly messages?: ReadonlyArray<Msg>
+    readonly props?: Props | undefined
+    readonly messages?: ReadonlyArray<Msg> | undefined
   }) {
     if (yield* Ref.get(closed)) {
       return yield* new SceneTreeError({
@@ -886,8 +897,9 @@ const mountTree = Effect.fnUntraced(function* <Name extends string, Props, Model
 
   return {
     /** Commits new props, messages, or both, and returns the frame they draw. */
-    capture: (change: { readonly props?: Props; readonly messages?: ReadonlyArray<Msg> } = {}) =>
-      mutex.withPermit(captureCommitted(change)),
+    capture: (
+      change: { readonly props?: Props | undefined; readonly messages?: ReadonlyArray<Msg> | undefined } = {},
+    ) => mutex.withPermit(captureCommitted(change)),
   }
 })
 
@@ -901,21 +913,54 @@ const mountTree = Effect.fnUntraced(function* <Name extends string, Props, Model
 export interface Mounted<Model, Msg, Props> {
   /** Commits `change` and returns the frame it draws. Only the components that read what changed draw again. */
   readonly capture: (change?: {
-    readonly props?: Props
-    readonly messages?: ReadonlyArray<Msg>
+    readonly props?: Props | undefined
+    readonly messages?: ReadonlyArray<Msg> | undefined
   }) => Effect.Effect<{ readonly scene: Scene.Frame; readonly model: Model }, SceneTreeError>
 }
 
 /**
  * Mounts a component for a live preview, for the life of the scope: `capture` commits new props,
- * messages, or both, and returns the frame. Commands fail the capture, as they fail the export. A
- * component that reads shared state it isn't given doesn't compile: mount the component that owns
- * it, or draw it once with `VideoUI.prerender`, which gives values by key.
+ * messages, or both, and returns the frame, as Effect UI's `Root` takes props and messages. Commands
+ * fail the capture, as they fail the export. A mounted component reads only what's above it, so one
+ * that reads shared state doesn't compile: mount a view that takes what it reads as a prop and draws
+ * it under its owner, as `Video.at` owns the moment, and move it by capturing new props. To draw it
+ * once under values you choose, use `VideoUI.prerender`.
+ *
+ * ```ts
+ * import { Video, VideoUI } from "corte"
+ * import { Effect, Schema } from "effect"
+ *
+ * // Reads the moment, so it isn't mounted itself.
+ * const Clock = Video.view({
+ *   name: "Clock",
+ *   reads: { time: Video.Time },
+ *   view: (h) => h.label.geometry({ x: 0, y: 40 }).children(`frame ${h.reads.time.frame}`),
+ * })
+ *
+ * // Takes the moment as a prop and draws the clock under it.
+ * const LiveClock = Video.view({
+ *   name: "LiveClock",
+ *   props: Schema.Struct({ now: Video.Now }),
+ *   view: (h, { now }) => Video.at(h, { key: "clock", now }, () => Clock(h, {})),
+ * })
+ *
+ * const at = (frame: number) => Video.makeNow({ frame, durationInFrames: 60, fps: 30 })
+ *
+ * // "frame 0", then "frame 12".
+ * export const preview = Effect.scoped(
+ *   Effect.gen(function* () {
+ *     const live = yield* VideoUI.mount(LiveClock, { now: at(0) }, { width: 320, height: 80 })
+ *     const first = yield* live.capture()
+ *     const later = yield* live.capture({ props: { now: at(12) } })
+ *     return [first.scene, later.scene]
+ *   }),
+ * )
+ * ```
  *
  * @category preview
  */
 export const mount = <Name extends string, Props, Model, Msg, Events, R>(
-  component: Rooted<Name, Props, Model, Msg, Events, R> & DrawnAlone<R, []>,
+  component: Rooted<Name, Props, Model, Msg, Events, R> & MountedAlone<R>,
   props: Props,
   viewport: Scene.Viewport,
 ): Effect.Effect<Mounted<Model, Msg, Props>, never, Scope.Scope | R> =>
