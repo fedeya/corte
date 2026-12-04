@@ -159,7 +159,7 @@ describe("Film.InvalidValueError", () => {
   it.effect("fails the layout with a point a sound's type names and the sound lacks", () =>
     Effect.gen(function* () {
       // Points from a record: the type is any name, so `at("typo")` compiles, and the sound has only "hit".
-      const points: Record<string, Duration.Input> = { hit: "20 millis" }
+      const points = Object.fromEntries([["hit", "20 millis"]])
       const loose = Sound.synth("loose", { length: "0.4 seconds", points, render: () => 0 })
       const timeline = Film.shot(
         Black,
