@@ -153,11 +153,12 @@ const pictureOf = (
         })
       }
       // The edges are about its lines, not the padding of a box around them. Only text that holds
-      // still: one moving across the edge is on its way in or out.
-      const { lines } = text
+      // still: one moving across the edge is on its way in or out. Whether it moves is told from
+      // its lines whole: a clip can hold one edge of what shows still while the text moves.
+      const { lines, whole } = text
       // By where it is in the tree, whatever it says: a counter that ticks holds still.
       const still = before.get(node)
-      if (lines === undefined || still === undefined || !holds(still, lines)) return found
+      if (lines === undefined || still === undefined || !holds(still, whole)) return found
       const onFrame = past(lines, frame)
       const onScreen =
         lines.right > frame.left && lines.left < frame.right && lines.bottom > frame.top && lines.top < frame.bottom
@@ -303,7 +304,7 @@ export const check = Effect.fnUntraced(function* <E>(prepared: Composition.Prepa
         seen.frames++
       }
     }
-    before = new Map(laid.flatMap(({ node, text }) => (text?.lines === undefined ? [] : [[node, text.lines]])))
+    before = new Map(laid.flatMap(({ node, text }) => (text?.lines === undefined ? [] : [[node, text.whole]])))
     // Each name once a frame.
     const named = new Map(
       references(built.value.root).map((reference) => [`${reference.kind}:${reference.key}`, reference]),

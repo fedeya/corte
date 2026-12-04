@@ -403,6 +403,8 @@ it.effect("says where each node lands, the size its text is drawn at, and what d
       fits: false,
       // Its lines, past the bottom of the stack's box (it has no box of its own to pad them).
       lines: { left: 30, top: 20, right: 174, bottom: 131.6 },
+      // Nothing clips them: whole, they're the same.
+      whole: { left: 30, top: 20, right: 174, bottom: 131.6 },
     })
     expect(title?.box?.left).toBe(30)
     // Under the title, where the stack puts it.
@@ -411,6 +413,23 @@ it.effect("says where each node lands, the size its text is drawn at, and what d
   }).pipe(Effect.provide(BunServices.layer)),
 )
 
+it.effect("lays out nothing under an empty mask, which lets nothing through", () =>
+  Effect.gen(function* () {
+    const { loaded } = yield* resvg()
+    const View = Video.view({
+      name: "Overflowing",
+      props: Schema.Struct({}),
+      view: (h) =>
+        h.stack
+          .size({ width: 100, height: 40 })
+          .children(h.rect.geometry({ x: 0, y: 0, width: 100, height: 100 }).style({ fill: "#FFFFFF" })),
+    })
+    const { scene } = yield* VideoUI.prerender(View, {}, { width: 320, height: 180 })
+    expect(Svg.layout(scene, loaded.fonts).some(({ stack }) => stack?.overflows === true)).toBe(true)
+    const masked = Scene.frame({ width: 320, height: 180 }, { kind: "group", mask: [], children: [scene.root] })
+    expect(Svg.layout(masked, loaded.fonts)).toEqual([])
+  }).pipe(Effect.provide(BunServices.layer)),
+)
 it.effect("keeps a stack's size when its padding is wider than it", () =>
   Effect.gen(function* () {
     const { loaded } = yield* resvg()

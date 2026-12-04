@@ -1787,13 +1787,15 @@ export interface Laid {
   readonly box: Bounds | undefined
   /**
    * For text: what it says, the size it's drawn at once fitted, whether it fits its `maxWidth` and
-   * `maxHeight`, and the box its lines cover without its own box's padding, cut by the same clips.
+   * `maxHeight`, and the box its lines cover without its own box's padding, cut by the same clips,
+   * and whole, where they are whatever cuts them.
    */
   readonly text?: {
     readonly text: string
     readonly fontSize: number
     readonly fits: boolean
     readonly lines: Bounds | undefined
+    readonly whole: Bounds
   }
   readonly stack?: { readonly box: Bounds; readonly overflows: boolean }
 }
@@ -1821,7 +1823,13 @@ export const layout = (scene: Scene.Frame, fonts: Metrics.Fonts): ReadonlyArray<
         outside,
       )
       const lines = seen === undefined ? own : meet(own, seen)
-      const text = { text: node.text, fontSize: fitted.paint.fontSize, fits: textFits(fitted, fonts), lines }
+      const text = {
+        text: node.text,
+        fontSize: fitted.paint.fontSize,
+        fits: textFits(fitted, fonts),
+        lines,
+        whole: own,
+      }
       found.push({ node: path, kind: node.kind, box, text })
       return
     }
@@ -1847,6 +1855,13 @@ export const layout = (scene: Scene.Frame, fonts: Metrics.Fonts): ReadonlyArray<
           : meet(through(clipped, inside), seen)
     // Clipped away whole, it shows nothing.
     if (clip !== undefined && within === undefined) return
+    // A mask with nothing shown where the clips let it lets nothing through, as a render draws it:
+    // an empty one, or one faded out.
+    const lets = (child: Scene.Node) => {
+      const shown = shownOf(child, fonts)
+      return shown !== undefined && (within === undefined || meet(through(shown, inside), within) !== undefined)
+    }
+    if (node.mask !== undefined && !node.mask.some(lets)) return
     // A mask is drawn in the group's coordinates, stack or not.
     const visitMask = () => node.mask?.forEach((child, index) => visit(child, maskPath(path, index), inside, within))
     if (node.stack === undefined) {

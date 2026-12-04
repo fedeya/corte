@@ -363,6 +363,30 @@ describe("corte check", () => {
     }).pipe(Effect.provide(BunServices.layer)),
   )
 
+  it.effect("doesn't report what a mask lets nothing of through", () =>
+    Effect.gen(function* () {
+      // A 100 by 40 stack holding what's 100 high, under a mask faded out.
+      const Masked = Video.view({
+        name: "Masked",
+        view: (h) =>
+          h.group(
+            h.mask(h.rect.geometry({ x: 0, y: 0, width: 200, height: 100 }).style({ fill: "#FFFFFF", opacity: 0 })),
+            h.stack
+              .size({ width: 100, height: 40 })
+              .children(h.rect.geometry({ x: 0, y: 0, width: 100, height: 100 }).style({ fill: "#FFFFFF" })),
+          ),
+      })
+      const prepared = yield* Composition.prepare(
+        Film.composition({
+          video: { width: 200, height: 100, fps: 10 },
+          assets,
+          timeline: () => Film.shot(Masked, Effect.sleep("0.1 seconds")),
+        }),
+      )
+      expect((yield* Check.check(prepared)).picture).toEqual([])
+    }).pipe(Effect.provide(BunServices.layer)),
+  )
+
   it.effect("doesn't report what a stack holds past its box where nothing is drawn, as when it's faded out", () =>
     Effect.gen(function* () {
       // 100 by 40 stacks, each holding what's 100 high but faded out where it runs past the box.
@@ -492,6 +516,32 @@ describe("corte check", () => {
           video: { width: 200, height: 80, fps: 10 },
           assets,
           timeline: () => Film.shot(Slow, Effect.sleep("16 seconds")),
+        }),
+      )
+      expect((yield* Check.check(prepared)).picture).toEqual([])
+    }).pipe(Effect.provide(BunServices.layer)),
+  )
+
+  it.effect("tells text moving under a clip that holds one of its edges still from text that holds still", () =>
+    Effect.gen(function* () {
+      // Moving right 5 px a frame from 40 px before the frame, inside a clip from 10 px before it:
+      // what shows of it starts at the clip on every frame, but the text moves.
+      const Clipped = Video.view({
+        name: "Clipped",
+        reads: { time: Video.Time },
+        view: (h) =>
+          h.group.clip({ x: -10, y: 0, width: 400, height: 80 }).children(
+            h.label
+              .geometry({ x: -40 + h.reads.time.frame * 5, y: 40 })
+              .style({ fontSize: 20, fill: "#FFFFFF" })
+              .children("Sliding in"),
+          ),
+      })
+      const prepared = yield* Composition.prepare(
+        Film.composition({
+          video: { width: 200, height: 80, fps: 10 },
+          assets,
+          timeline: () => Film.shot(Clipped, Effect.sleep("0.5 seconds")),
         }),
       )
       expect((yield* Check.check(prepared)).picture).toEqual([])
