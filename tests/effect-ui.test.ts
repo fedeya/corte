@@ -192,6 +192,30 @@ it.effect("names the view that drew a value the scene doesn't take, and the valu
     })
     const bar = yield* Effect.flip(VideoUI.prerender(Bar, { scale: 0 }, viewport))
     expect(bar.message).toMatch(/^The view "Bar" drew an invalid scene: .*Infinity/)
+
+    // A view that returns a mask or a span is named for what's wrong inside it, not the view around.
+    const Reveal = Video.view({
+      name: "Reveal",
+      props: Schema.Struct({ open: Schema.Finite }),
+      view: (h, { open }) => h.mask(h.path.geometry({ d: `M 0 0 L ${open / open} 4` }).style({ fill: "#FFFFFF" })),
+    })
+    const Badge = Video.view({
+      name: "Badge",
+      props: Schema.Struct({ open: Schema.Finite }),
+      view: (h, { open }) => h.span.style({ fontSize: open / open }).children("new"),
+    })
+    const Hall = Video.view({
+      name: "Hall",
+      props: Schema.Struct({ open: Schema.Finite, badge: Schema.Boolean }),
+      view: (h, { open, badge }) =>
+        badge
+          ? h.label.geometry({ x: 0, y: 10 }).children("a ", Badge(h, { props: { open } }))
+          : h.group(h.rect.geometry({ x: 0, y: 0, width: 4, height: 4 }), Reveal(h, { props: { open } })),
+    })
+    const masked = yield* Effect.flip(VideoUI.prerender(Hall, { open: 0, badge: false }, viewport))
+    expect(masked.reason).toMatchObject({ _tag: "InvalidTreeError", view: "Reveal" })
+    const spanned = yield* Effect.flip(VideoUI.prerender(Hall, { open: 0, badge: true }, viewport))
+    expect(spanned.reason).toMatchObject({ _tag: "InvalidTreeError", view: "Badge" })
   }),
 )
 

@@ -81,12 +81,33 @@ describe("A clip's frames", () => {
           "libx264",
           varying,
         ])
+        // Pictures at 0, 1.9, 2.1 and 3 s: the one from 1.9 s still shows as the second window starts, at 2 s.
+        const straddling = path.join(directory, "straddling.mp4")
+        yield* ffmpeg([
+          "-f",
+          "lavfi",
+          "-i",
+          "color=black:s=16x16:r=30,geq=lum='N*60+10':cb=128:cr=128",
+          "-frames:v",
+          "4",
+          "-vf",
+          String.raw`setpts='if(eq(N\,0)\,0\,if(eq(N\,1)\,1.9\,if(eq(N\,2)\,2.1\,3)))/TB'`,
+          "-fps_mode",
+          "vfr",
+          "-c:v",
+          "libx264",
+          straddling,
+        ])
         const Long = Assets.video("Long", long)
         const Varying = Assets.video("Varying", varying)
-        const loaded = yield* Assets.load({ fonts: { Inter: inter }, videos: [Long, Varying] }, format)
+        const Straddling = Assets.video("Straddling", straddling)
+        const loaded = yield* Assets.load({ fonts: { Inter: inter }, videos: [Long, Varying, Straddling] }, format)
         const clip = clipOf(loaded, long)
         const vfr = clipOf(loaded, varying)
-        if (clip === undefined || vfr === undefined) return expect.fail("the clips weren't loaded")
+        const straddle = clipOf(loaded, straddling)
+        if (clip === undefined || vfr === undefined || straddle === undefined) {
+          return expect.fail("the clips weren't loaded")
+        }
         expect([clip.frames, clip.alpha]).toEqual([18_000, false])
 
         const shown = Effect.fnUntraced(function* (picture: Assets.VideoFrame) {
@@ -122,6 +143,16 @@ describe("A clip's frames", () => {
           const ours = yield* shown(picture)
           expect(meanDifference(ours, yield* wholeFile(varying, picture.index))).toBeLessThan(2)
         }
+        // At a window's start, the picture still showing from before it; then the next, at 2.1 s.
+        for (const time of [2, 2.1]) {
+          const picture = yield* straddle.frameAt(time)
+          const ours = yield* shown(picture)
+          expect(meanDifference(ours, yield* wholeFile(straddling, picture.index))).toBeLessThan(2)
+        }
+        const [atStart, atNext] = yield* Effect.forEach([2, 2.1], (time) =>
+          straddle.frameAt(time).pipe(Effect.flatMap(shown)),
+        )
+        expect(meanDifference(atStart ?? new Uint8Array(), atNext ?? new Uint8Array())).toBeGreaterThan(40)
       }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
     60_000,
   )
@@ -143,6 +174,41 @@ describe("A clip's frames", () => {
       yield* fs.writeFile(png, picture.bytes)
       const rgba = yield* pixelsOf(["-i", png], "rgba")
       expect([rgba[0], rgba[3]]).toEqual([255, 127])
+    }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
+  )
+
+  it.effect("keeps the alpha of a WebM in VP8 and in VP9", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const path = yield* Path.Path
+      const directory = yield* fs.makeTempDirectoryScoped()
+      for (const encoder of ["libvpx", "libvpx-vp9"]) {
+        const file = path.join(directory, `${encoder}.webm`)
+        yield* ffmpeg([
+          "-f",
+          "lavfi",
+          "-i",
+          "color=c=red@0.5:s=32x32:r=10,format=yuva420p",
+          "-t",
+          "1",
+          "-c:v",
+          encoder,
+          "-pix_fmt",
+          "yuva420p",
+          "-auto-alt-ref",
+          "0",
+          file,
+        ])
+        const loaded = yield* Assets.load({ fonts: { Inter: inter }, videos: [Assets.video("Half", file)] }, format)
+        const clip = clipOf(loaded, file)
+        if (clip === undefined) return expect.fail("the clip wasn't loaded")
+        const picture = yield* clip.frameAt(0.5)
+        expect([clip.alpha, picture.type]).toEqual([true, "image/png"])
+        const png = path.join(directory, `${encoder}.png`)
+        yield* fs.writeFile(png, picture.bytes)
+        const rgba = yield* pixelsOf(["-i", png], "rgba")
+        expect(Math.abs((rgba[3] ?? 0) - 128)).toBeLessThan(4)
+      }
     }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
   )
 })
