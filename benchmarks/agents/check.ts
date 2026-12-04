@@ -3,10 +3,11 @@ import { Console, Effect, FileSystem, Path, Schema } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { Brief, type Colour, palette, type Spec, specOf, type Tone, Version, video } from "./spec.ts"
 
-// Holds a rendered film to its brief without watching it: the frame shrunk to 16×9 cells tells its
-// shot from the border's colour and the square from the center's, and the sound, resampled to
-// 16 kHz, tells each tone by a Goertzel filter on 20 ms windows every 5 ms. Picture times are
-// checked to a frame, sound times to 20 ms.
+// Holds a rendered film to its brief without watching it: the frame shrunk to 16×9 cells of 40 px
+// tells its shot from the border's colour, and the square from the cells it covers whole and the
+// ones around it; the sound, resampled to 16 kHz, tells each tone by a Goertzel filter on 20 ms
+// windows every 5 ms, and anything else by its level where the brief's sounds are silent. Picture
+// times are checked to a frame, sound times to 20 ms.
 //
 //   bun benchmarks/agents/check.ts dialogue initial film.mp4
 
@@ -14,6 +15,12 @@ export class CheckError extends Schema.TaggedError<CheckError>()("CheckError", {
 
 const pictureTolerance = 1
 const soundTolerance = 0.02
+// A burst too short for the windows to time its end still can't outlast them.
+const burstTolerance = 0.05
+// Where the brief's sounds are silent, nothing louder than this, in dBFS, a window.
+const silenceFloor = -45
+// How far around each expected tone its sound may spread once encoded.
+const toneMargin = 0.05
 
 const Probe = Schema.fromJsonString(
   Schema.Struct({
@@ -64,10 +71,25 @@ const nearest = (rgb: readonly [number, number, number]): Colour => {
   return best
 }
 
-/** Each frame's border colour, and whether its center is white. */
+/**
+ * Where the 120 px square shows: the 640×360 frame's 40 px cells it covers whole (columns 7 and 8,
+ * rows 3 to 5), and the ones beside them it mustn't reach (columns 5 and 10, rows 2 and 6).
+ */
+const squareCells = {
+  inside: [7, 8].flatMap((column) => [3, 4, 5].map((row) => [column, row] as const)),
+  around: [
+    ...[3, 4, 5].flatMap((row) => [[5, row] as const, [10, row] as const]),
+    ...[7, 8].flatMap((column) => [[column, 2] as const, [column, 6] as const]),
+  ],
+}
+
+/** Whether a frame shows the square, none, or something white of another size. */
+type Square = "square" | "none" | "misshapen"
+
+/** Each frame's border colour, and whether it shows the square. */
 const framesOf = (raw: Uint8Array) => {
   const size = cells.columns * cells.rows * 3
-  const frames: Array<{ readonly border: Colour; readonly square: boolean }> = []
+  const frames: Array<{ readonly border: Colour; readonly square: Square }> = []
   for (let offset = 0; offset + size <= raw.length; offset += size) {
     const at = (column: number, row: number) => {
       const index = offset + (row * cells.columns + column) * 3
@@ -86,15 +108,21 @@ const framesOf = (raw: Uint8Array) => {
     const border: Array<readonly [number, number]> = []
     for (let column = 0; column < cells.columns; column++) border.push([column, 0], [column, cells.rows - 1])
     for (let row = 1; row < cells.rows - 1; row++) border.push([0, row], [cells.columns - 1, row])
+    const white = ([column, row]: readonly [number, number]) => nearest(at(column, row)) === "white"
+    const center = nearest(
+      mean([
+        [7, 4],
+        [8, 4],
+      ]),
+    )
     frames.push({
       border: nearest(mean(border)),
       square:
-        nearest(
-          mean([
-            [7, 4],
-            [8, 4],
-          ]),
-        ) === "white",
+        center !== "white"
+          ? "none"
+          : squareCells.inside.every(white) && !squareCells.around.some(white)
+            ? "square"
+            : "misshapen",
     })
   }
   return frames
@@ -109,6 +137,37 @@ const runs = <A>(values: ReadonlyArray<A>) => {
     else found.push({ value, from: index, to: index + 1 })
   })
   return found
+}
+
+/**
+ * Where `samples` are louder than `floor` dBFS outside `expected`, in seconds: 20 ms windows every
+ * 5 ms, each wholly outside the expected sounds grown by `margin`.
+ */
+export const noiseRuns = (
+  samples: Float32Array,
+  rate: number,
+  expected: ReadonlyArray<{ readonly from: number; readonly to: number }>,
+  floor: number,
+  margin: number,
+) => {
+  const size = Math.round(rate * 0.02)
+  const hop = Math.round(rate * 0.005)
+  const loud: Array<{ from: number; to: number; level: number }> = []
+  for (let start = 0; start + size <= samples.length; start += hop) {
+    const from = start / rate
+    const to = (start + size) / rate
+    if (expected.some((tone) => from < tone.to + margin && to > tone.from - margin)) continue
+    let power = 0
+    for (let index = start; index < start + size; index++) power += (samples[index] ?? 0) ** 2
+    const level = 10 * Math.log10(power / size + 1e-24)
+    if (level <= floor) continue
+    const last = loud.at(-1)
+    if (last !== undefined && from <= last.to) {
+      last.to = to
+      last.level = Math.max(last.level, level)
+    } else loud.push({ from, to, level })
+  }
+  return loud
 }
 
 /** Where a sine of `hz` sounds in `samples`, in seconds: within 10 dB of its loudest, if it's heard at all. */
@@ -154,8 +213,10 @@ export const assess = (
   spec: Spec,
   measured: {
     readonly format: { readonly width: number; readonly height: number; readonly fps: string; readonly codecs: string }
-    readonly frames: ReadonlyArray<{ readonly border: Colour; readonly square: boolean }>
+    readonly frames: ReadonlyArray<{ readonly border: Colour; readonly square: Square }>
     readonly tones: ReadonlyMap<number, ReadonlyArray<{ readonly from: number; readonly to: number }>>
+    /** Sound where the brief's sounds are silent. */
+    readonly noise: ReadonlyArray<{ readonly from: number; readonly to: number; readonly level: number }>
   },
 ): ReadonlyArray<Assertion> => {
   const assertions: Array<Assertion> = []
@@ -195,7 +256,16 @@ export const assess = (
       shot !== undefined && Math.abs(shot.from - frameOf(from)) <= pictureTolerance,
     )
   })
-  const squares = runs(measured.frames.map(({ square }) => square)).filter(({ value }) => value)
+  const misshapen = measured.frames.flatMap(({ square }, index) => (square === "misshapen" ? [index] : []))
+  check(
+    "square's size",
+    "120×120 px at the center, or nothing white",
+    misshapen.length === 0
+      ? "as asked"
+      : `another white shape on ${misshapen.length} frames, from ${frames(misshapen[0] ?? 0)}`,
+    misshapen.length === 0,
+  )
+  const squares = runs(measured.frames.map(({ square }) => square === "square")).filter(({ value }) => value)
   check("squares", `${spec.squares.length}`, `${squares.length}`, squares.length === spec.squares.length)
   spec.squares.forEach(({ from, to }, index) => {
     const square = squares[index]
@@ -215,18 +285,27 @@ export const assess = (
     check(`${hz} Hz count`, `${expected.length}`, `${heard.length}`, heard.length === expected.length)
     expected.forEach(({ from, to }, index) => {
       const run = heard[index]
-      // A short burst is checked by its start: its end is within a window of it.
+      // A short burst is timed by its start, its end within a window of it: it mustn't outlast that.
       const long = to - from >= 0.2
       check(
         `${hz} Hz ${index + 1}`,
-        long ? `${seconds(from)} to ${seconds(to)}` : `from ${seconds(from)}`,
-        run === undefined ? "none" : long ? `${seconds(run.from)} to ${seconds(run.to)}` : `from ${seconds(run.from)}`,
+        long ? `${seconds(from)} to ${seconds(to)}` : `from ${seconds(from)}, until ${seconds(to)} at most`,
+        run === undefined ? "none" : `${seconds(run.from)} to ${seconds(run.to)}`,
         run !== undefined &&
           Math.abs(run.from - from) <= soundTolerance &&
-          (!long || Math.abs(run.to - to) <= soundTolerance),
+          (long ? Math.abs(run.to - to) <= soundTolerance : run.to <= to + burstTolerance),
       )
     })
   }
+  const [first] = measured.noise
+  check(
+    "nothing else heard",
+    `silence, below ${silenceFloor} dBFS, outside the brief's sounds`,
+    first === undefined
+      ? "silence"
+      : `${measured.noise.length} sounds, the first from ${seconds(first.from)} to ${seconds(first.to)} at ${first.level.toFixed(1)} dBFS`,
+    first === undefined,
+  )
   return assertions
 }
 
@@ -236,6 +315,7 @@ export const checkVideo = Effect.fn("AgentPilot.check")(function* (brief: Brief,
   const path = yield* Path.Path
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
   if (!(yield* fs.exists(file))) return yield* new CheckError({ message: `There's no film at ${file}` })
+  // A file ffprobe can't read is a film that fails, not a checker that does.
   const probe = yield* Schema.decodeEffect(Probe)(
     yield* spawner.string(
       ChildProcess.make("ffprobe", [
@@ -248,7 +328,7 @@ export const checkVideo = Effect.fn("AgentPilot.check")(function* (brief: Brief,
         file,
       ]),
     ),
-  )
+  ).pipe(Effect.mapError(() => new CheckError({ message: `ffprobe can't read ${file} as a film` })))
   const picture = probe.streams.find(({ codec_type }) => codec_type === "video")
   const sound = probe.streams.find(({ codec_type }) => codec_type === "audio")
   const directory = yield* fs.makeTempDirectoryScoped({ prefix: "agent-pilot-" })
@@ -293,6 +373,7 @@ export const checkVideo = Effect.fn("AgentPilot.check")(function* (brief: Brief,
     },
     frames: framesOf(yield* fs.readFile(raw)),
     tones: new Map(hertz.map((hz) => [hz, toneRuns(samples, rate, hz)])),
+    noise: noiseRuns(samples, rate, spec.tones, silenceFloor, toneMargin),
   })
   const failures = assertions.filter(({ pass }) => !pass).length
   return { brief, version, video: file, passed: failures === 0, failures, assertions } satisfies Report

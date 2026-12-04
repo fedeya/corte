@@ -5,7 +5,8 @@
 #
 #   benchmarks/agents/setup.sh corte dialogue /path/to/run
 #
-# Run it from the repository's root. Downloads are cached in out/agent-pilot/cache.
+# Run it from the repository's root. Downloads, and corte's build for each revision, are cached in
+# out/agent-pilot/cache.
 set -euo pipefail
 
 arm=${1:?arm: corte, remotion or revideo}
@@ -46,11 +47,18 @@ EOF
 
 case "$arm" in
   corte)
-    tarball=$(ls "$cache"/corte-*.tgz 2>/dev/null | head -1 || true)
+    # The build of the checkout as it is, its docs copied from the same checkout below: keyed by its
+    # commit, and by what's changed since in the sources and docs when it has uncommitted changes.
+    revision=$(git -C "$root" rev-parse --short HEAD)
+    changed=$( (git -C "$root" diff HEAD -- packages apps/docs; git -C "$root" ls-files --others --exclude-standard -- packages apps/docs) | shasum | cut -c1-12)
+    [ -n "$(git -C "$root" status --porcelain -- packages apps/docs)" ] && revision="$revision-$changed"
+    built="$cache/corte-$revision"
+    tarball=$(ls "$built"/corte-*.tgz 2>/dev/null | head -1 || true)
     if [ -z "$tarball" ]; then
+      mkdir -p "$built"
       (cd "$root" && bun run build >/dev/null)
-      (cd "$root/packages/corte/dist" && bun pm pack --destination "$cache" >/dev/null)
-      tarball=$(ls "$cache"/corte-*.tgz | head -1)
+      (cd "$root/packages/corte/dist" && bun pm pack --destination "$built" >/dev/null)
+      tarball=$(ls "$built"/corte-*.tgz | head -1)
     fi
     cat > "$run/package.json" <<EOF
 { "name": "film", "private": true, "type": "module",

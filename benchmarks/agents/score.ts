@@ -73,6 +73,9 @@ const scoreRun = Effect.fn("AgentPilot.scoreRun")(function* (runs: string, name:
     )
   const initial = yield* film(revised ? "initial.mp4" : "film.mp4")
   const revision = revised ? yield* film("film.mp4") : undefined
+  // Sources a revision added without staging them count as much as the ones it did: marked as
+  // intended for the index, they show in the diff, ignored files aside.
+  if (revised) yield* git("add", "--intent-to-add", "--all", "--", ".")
   return {
     run: name,
     arm,
@@ -97,8 +100,12 @@ const scoreRun = Effect.fn("AgentPilot.scoreRun")(function* (runs: string, name:
                 ":(exclude)package-lock.json",
               ),
             ),
-            // What the first film did right that the revised one gets wrong.
-            regressions: initial.passing.filter((name) => revision.failed.some((failed) => failed.name === name)),
+            // What the first film did right that the revised one gets wrong: all of it, when the
+            // revised one can't be checked at all.
+            regressions:
+              "error" in revision
+                ? initial.passing
+                : initial.passing.filter((name) => revision.failed.some((failed) => failed.name === name)),
           },
         }
       : {}),

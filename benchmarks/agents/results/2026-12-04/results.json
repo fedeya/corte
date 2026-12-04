@@ -15,6 +15,7 @@
         "cut to blue",
         "cut to green",
         "cut to yellow",
+        "square's size",
         "squares",
         "square 1",
         "square 2",
@@ -42,7 +43,8 @@
         "2000 Hz 15",
         "2000 Hz 16",
         "3000 Hz count",
-        "3000 Hz 1"
+        "3000 Hz 1",
+        "nothing else heard"
       ],
       "renders": 1,
       "tokens": 101828,
@@ -60,6 +62,7 @@
         "cut to green",
         "cut to blue",
         "cut to yellow",
+        "square's size",
         "squares",
         "square 1",
         "square 2",
@@ -87,7 +90,8 @@
         "2000 Hz 15",
         "2000 Hz 16",
         "3000 Hz count",
-        "3000 Hz 1"
+        "3000 Hz 1",
+        "nothing else heard"
       ],
       "renders": 1,
       "tokens": 76172,
@@ -113,6 +117,7 @@
         "cut to blue",
         "cut to green",
         "cut to yellow",
+        "square's size",
         "squares",
         "square 1",
         "square 2",
@@ -140,7 +145,8 @@
         "2000 Hz 15",
         "2000 Hz 16",
         "3000 Hz count",
-        "3000 Hz 1"
+        "3000 Hz 1",
+        "nothing else heard"
       ],
       "renders": 1,
       "tokens": 105686,
@@ -158,6 +164,7 @@
         "cut to green",
         "cut to blue",
         "cut to yellow",
+        "square's size",
         "squares",
         "square 1",
         "square 2",
@@ -185,7 +192,8 @@
         "2000 Hz 15",
         "2000 Hz 16",
         "3000 Hz count",
-        "3000 Hz 1"
+        "3000 Hz 1",
+        "nothing else heard"
       ],
       "renders": 1,
       "tokens": 59920,
@@ -210,6 +218,7 @@
         "shot order",
         "cut to blue",
         "cut to green",
+        "square's size",
         "squares",
         "square 1",
         "440 Hz count",
@@ -217,7 +226,8 @@
         "660 Hz count",
         "660 Hz 1",
         "990 Hz count",
-        "990 Hz 1"
+        "990 Hz 1",
+        "nothing else heard"
       ],
       "renders": 1,
       "tokens": 104481,
@@ -235,6 +245,7 @@
         "cut to yellow",
         "cut to blue",
         "cut to green",
+        "square's size",
         "squares",
         "square 1",
         "440 Hz count",
@@ -242,7 +253,8 @@
         "660 Hz count",
         "660 Hz 1",
         "990 Hz count",
-        "990 Hz 1"
+        "990 Hz 1",
+        "nothing else heard"
       ],
       "renders": 1,
       "tokens": 56650,
@@ -267,6 +279,7 @@
         "shot order",
         "cut to blue",
         "cut to green",
+        "square's size",
         "squares",
         "square 1",
         "440 Hz count",
@@ -274,7 +287,8 @@
         "660 Hz count",
         "660 Hz 1",
         "990 Hz count",
-        "990 Hz 1"
+        "990 Hz 1",
+        "nothing else heard"
       ],
       "renders": 1,
       "tokens": 112357,
@@ -292,6 +306,7 @@
         "cut to yellow",
         "cut to blue",
         "cut to green",
+        "square's size",
         "squares",
         "square 1",
         "440 Hz count",
@@ -299,7 +314,8 @@
         "660 Hz count",
         "660 Hz 1",
         "990 Hz count",
-        "990 Hz 1"
+        "990 Hz 1",
+        "nothing else heard"
       ],
       "renders": 1,
       "tokens": 57520,
@@ -325,6 +341,7 @@
         "cut to blue",
         "cut to green",
         "cut to yellow",
+        "square's size",
         "squares",
         "square 1",
         "square 2",
@@ -352,7 +369,8 @@
         "2000 Hz 15",
         "2000 Hz 16",
         "3000 Hz count",
-        "3000 Hz 1"
+        "3000 Hz 1",
+        "nothing else heard"
       ],
       "renders": 1,
       "tokens": 62524,
@@ -370,6 +388,7 @@
         "cut to green",
         "cut to blue",
         "cut to yellow",
+        "square's size",
         "squares",
         "square 1",
         "square 2",
@@ -397,7 +416,8 @@
         "2000 Hz 15",
         "2000 Hz 16",
         "3000 Hz count",
-        "3000 Hz 1"
+        "3000 Hz 1",
+        "nothing else heard"
       ],
       "renders": 1,
       "tokens": 58453,
@@ -423,6 +443,7 @@
         "cut to blue",
         "cut to green",
         "cut to yellow",
+        "square's size",
         "squares",
         "square 1",
         "square 2",
@@ -450,7 +471,8 @@
         "2000 Hz 15",
         "2000 Hz 16",
         "3000 Hz count",
-        "3000 Hz 1"
+        "3000 Hz 1",
+        "nothing else heard"
       ],
       "renders": 1,
       "tokens": 61532,
@@ -468,6 +490,7 @@
         "cut to green",
         "cut to blue",
         "cut to yellow",
+        "square's size",
         "squares",
         "square 1",
         "square 2",
@@ -495,7 +518,8 @@
         "2000 Hz 15",
         "2000 Hz 16",
         "3000 Hz count",
-        "3000 Hz 1"
+        "3000 Hz 1",
+        "nothing else heard"
       ],
       "renders": 1,
       "tokens": 59906,
@@ -520,6 +544,7 @@
         "shot order",
         "cut to blue",
         "cut to green",
+        "square's size",
         "squares",
         "square 1",
         "440 Hz count",
@@ -527,7 +552,8 @@
         "660 Hz count",
         "660 Hz 1",
         "990 Hz count",
-        "990 Hz 1"
+        "990 Hz 1",
+        "nothing else heard"
       ],
       "renders": 1,
       "tokens": 63380,
@@ -545,6 +571,7 @@
         "cut to yellow",
         "cut to blue",
         "cut to green",
+        "square's size",
         "squares",
         "square 1",
         "440 Hz count",
@@ -552,7 +579,8 @@
         "660 Hz count",
         "660 Hz 1",
         "990 Hz count",
-        "990 Hz 1"
+        "990 Hz 1",
+        "nothing else heard"
       ],
       "renders": 1,
       "tokens": 56864,
@@ -577,6 +605,7 @@
         "shot order",
         "cut to blue",
         "cut to green",
+        "square's size",
         "squares",
         "square 1",
         "440 Hz count",
@@ -584,7 +613,8 @@
         "660 Hz count",
         "660 Hz 1",
         "990 Hz count",
-        "990 Hz 1"
+        "990 Hz 1",
+        "nothing else heard"
       ],
       "renders": 1,
       "tokens": 72724,
@@ -602,6 +632,7 @@
         "cut to yellow",
         "cut to blue",
         "cut to green",
+        "square's size",
         "squares",
         "square 1",
         "440 Hz count",
@@ -609,7 +640,8 @@
         "660 Hz count",
         "660 Hz 1",
         "990 Hz count",
-        "990 Hz 1"
+        "990 Hz 1",
+        "nothing else heard"
       ],
       "renders": 1,
       "tokens": 58107,
@@ -635,6 +667,7 @@
         "cut to blue",
         "cut to green",
         "cut to yellow",
+        "square's size",
         "squares",
         "square 1",
         "square 2",
@@ -662,7 +695,8 @@
         "2000 Hz 15",
         "2000 Hz 16",
         "3000 Hz count",
-        "3000 Hz 1"
+        "3000 Hz 1",
+        "nothing else heard"
       ],
       "renders": 5,
       "tokens": 130874,
@@ -680,6 +714,7 @@
         "cut to green",
         "cut to blue",
         "cut to yellow",
+        "square's size",
         "squares",
         "square 1",
         "square 2",
@@ -707,7 +742,8 @@
         "2000 Hz 15",
         "2000 Hz 16",
         "3000 Hz count",
-        "3000 Hz 1"
+        "3000 Hz 1",
+        "nothing else heard"
       ],
       "renders": 3,
       "tokens": 65334,
@@ -733,6 +769,7 @@
         "cut to blue",
         "cut to green",
         "cut to yellow",
+        "square's size",
         "squares",
         "square 1",
         "square 2",
@@ -760,7 +797,8 @@
         "2000 Hz 15",
         "2000 Hz 16",
         "3000 Hz count",
-        "3000 Hz 1"
+        "3000 Hz 1",
+        "nothing else heard"
       ],
       "renders": 7,
       "tokens": 134795,
@@ -778,6 +816,7 @@
         "cut to green",
         "cut to blue",
         "cut to yellow",
+        "square's size",
         "squares",
         "square 1",
         "square 2",
@@ -805,7 +844,8 @@
         "2000 Hz 15",
         "2000 Hz 16",
         "3000 Hz count",
-        "3000 Hz 1"
+        "3000 Hz 1",
+        "nothing else heard"
       ],
       "renders": 1,
       "tokens": 58742,
@@ -830,6 +870,7 @@
         "shot order",
         "cut to blue",
         "cut to green",
+        "square's size",
         "squares",
         "square 1",
         "440 Hz count",
@@ -837,7 +878,8 @@
         "660 Hz count",
         "660 Hz 1",
         "990 Hz count",
-        "990 Hz 1"
+        "990 Hz 1",
+        "nothing else heard"
       ],
       "renders": 4,
       "tokens": 110646,
@@ -855,6 +897,7 @@
         "cut to yellow",
         "cut to blue",
         "cut to green",
+        "square's size",
         "squares",
         "square 1",
         "440 Hz count",
@@ -862,7 +905,8 @@
         "660 Hz count",
         "660 Hz 1",
         "990 Hz count",
-        "990 Hz 1"
+        "990 Hz 1",
+        "nothing else heard"
       ],
       "renders": 1,
       "tokens": 57622,
@@ -887,6 +931,7 @@
         "shot order",
         "cut to blue",
         "cut to green",
+        "square's size",
         "squares",
         "square 1",
         "440 Hz count",
@@ -894,7 +939,8 @@
         "660 Hz count",
         "660 Hz 1",
         "990 Hz count",
-        "990 Hz 1"
+        "990 Hz 1",
+        "nothing else heard"
       ],
       "renders": 4,
       "tokens": 96328,
@@ -912,6 +958,7 @@
         "cut to yellow",
         "cut to blue",
         "cut to green",
+        "square's size",
         "squares",
         "square 1",
         "440 Hz count",
@@ -919,7 +966,8 @@
         "660 Hz count",
         "660 Hz 1",
         "990 Hz count",
-        "990 Hz 1"
+        "990 Hz 1",
+        "nothing else heard"
       ],
       "renders": 1,
       "tokens": 58084,

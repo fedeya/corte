@@ -27,16 +27,26 @@ export const writeFixtures = Effect.fn("AgentPilot.writeFixtures")(function* (
 
 const hex = { red: "FF0000", blue: "0000FF", green: "00FF00", yellow: "FFFF00", white: "FFFFFF", black: "000000" }
 
-/**
- * A film that does what the brief asks, from its spec, with every time moved by `shift` seconds
- * after the first shot: a shift of a few frames makes one the checker must fail.
- */
+/** What a reference film gets wrong on purpose, for the checker to catch. */
+export interface Faults {
+  /** Every time after the first shot moved by this many seconds. */
+  readonly shift?: number
+  /** The square drawn this size instead of 120 by 120. */
+  readonly square?: { readonly width: number; readonly height: number }
+  /** A sine of this many hertz heard from start to end, under the brief's sounds. */
+  readonly extra?: number
+  /** A supplied sound played on for this many seconds past its end, as a burst that doesn't stop. */
+  readonly ringing?: { readonly file: string; readonly seconds: number }
+}
+
+/** A film that does what the brief asks, from its spec, but for `faults`, which the checker must fail. */
 export const writeReference = Effect.fn("AgentPilot.writeReference")(function* (
   brief: Brief,
   version: Version,
   output: string,
-  shift: number = 0,
+  faults: Faults = {},
 ) {
+  const shift = faults.shift ?? 0
   const fs = yield* FileSystem.FileSystem
   const path = yield* Path.Path
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
@@ -49,20 +59,41 @@ export const writeReference = Effect.fn("AgentPilot.writeReference")(function* (
     const to = spec.shots[index + 1]?.from ?? spec.duration
     return `color=c=0x${hex[colour]}:s=${width}x${height}:r=${fps}:d=${(moved(to) - moved(from)).toFixed(6)}[s${index}]`
   })
+  const square = faults.square ?? { width: 120, height: 120 }
   const boxes = spec.squares.map(
     ({ from, to }) =>
-      `drawbox=x=${(width - 120) / 2}:y=${(height - 120) / 2}:w=120:h=120:color=white:t=fill:` +
+      `drawbox=x=${(width - square.width) / 2}:y=${(height - square.height) / 2}:w=${square.width}:h=${square.height}:color=white:t=fill:` +
       `enable='gte(t,${moved(from).toFixed(6)})*lt(t,${(moved(to) - 0.001).toFixed(6)})'`,
   )
   const sounds = spec.sounds.map(({ at }, index) => {
     const delay = Math.round(moved(at) * 1000)
     return `[${index}:a]adelay=${delay}|${delay}[a${index}]`
   })
+  // A sine as loud as the fixtures', from `at` for `seconds`: ffmpeg's is at an eighth of full scale.
+  const sine = (hz: number, at: number, seconds: number, label: string) => {
+    const delay = Math.round(at * 1000)
+    return `sine=frequency=${hz}:sample_rate=48000:duration=${seconds.toFixed(6)},volume=2.4,adelay=${delay}|${delay}[${label}]`
+  }
+  const ringing = faults.ringing
+  const placed = ringing === undefined ? undefined : spec.sounds.find(({ file }) => file === ringing.file)
+  const fixture = ringing === undefined ? undefined : fixtures(brief, version).find(({ file }) => file === ringing.file)
+  const extra = [
+    ...(faults.extra === undefined ? [] : [sine(faults.extra, 0, moved(spec.duration), "x")]),
+    ...(ringing === undefined || placed === undefined || fixture === undefined
+      ? []
+      : [sine(fixture.tones[0]?.hz ?? 0, moved(placed.at) + fixture.seconds, ringing.seconds, "r")]),
+  ]
+  const mixed = [
+    ...spec.sounds.map((_, index) => `[a${index}]`),
+    ...(faults.extra === undefined ? [] : ["[x]"]),
+    ...(extra.length > (faults.extra === undefined ? 0 : 1) ? ["[r]"] : []),
+  ]
   const graph = [
     ...shots,
     `${spec.shots.map((_, index) => `[s${index}]`).join("")}concat=n=${spec.shots.length}:v=1:a=0${boxes.length === 0 ? "" : `,${boxes.join(",")}`},format=yuv420p[v]`,
     ...sounds,
-    `${spec.sounds.map((_, index) => `[a${index}]`).join("")}amix=inputs=${spec.sounds.length}:normalize=0,apad,atrim=0:${moved(spec.duration).toFixed(6)}[a]`,
+    ...extra,
+    `${mixed.join("")}amix=inputs=${mixed.length}:normalize=0,apad,atrim=0:${moved(spec.duration).toFixed(6)}[a]`,
   ].join(";")
   const code = yield* spawner.exitCode(
     ChildProcess.make("ffmpeg", [

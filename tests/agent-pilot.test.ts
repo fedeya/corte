@@ -2,7 +2,7 @@ import { BunServices } from "@effect/platform-bun"
 import { describe, expect, it } from "@effect/vitest"
 import { Effect, FileSystem, Path } from "effect"
 import { checkVideo } from "../benchmarks/agents/check.ts"
-import { writeReference } from "../benchmarks/agents/fixtures.ts"
+import { type Faults, writeReference } from "../benchmarks/agents/fixtures.ts"
 import { specOf } from "../benchmarks/agents/spec.ts"
 
 // The pilot's checker, held to films ffmpeg makes from the briefs' own numbers.
@@ -27,7 +27,7 @@ describe("the agent pilot's checker", () => {
   })
 
   it.effect(
-    "passes a film that does what each brief asks, and fails one cut three frames late",
+    "passes a film that does what each brief asks, and fails one with a cut late, a square too big, a hum or a ringing hit",
     () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem
@@ -41,13 +41,29 @@ describe("the agent pilot's checker", () => {
             expect(report.assertions.filter(({ pass }) => !pass)).toEqual([])
           }
         }
-        const late = path.join(directory, "late.mp4")
-        yield* writeReference("dialogue", "initial", late, 0.1)
-        const report = yield* checkVideo("dialogue", "initial", late)
-        expect(report.passed).toBe(false)
-        expect(report.assertions.filter(({ pass }) => !pass).map(({ name }) => name)).toEqual(
+        // What each fault fails, and only that.
+        const failed = Effect.fnUntraced(function* (brief: "dialogue" | "beat", name: string, faults: Faults) {
+          const film = path.join(directory, `${name}.mp4`)
+          yield* writeReference(brief, "initial", film, faults)
+          const report = yield* checkVideo(brief, "initial", film)
+          return report.assertions.filter(({ pass }) => !pass).map(({ name }) => name)
+        })
+        expect(yield* failed("dialogue", "late", { shift: 0.1 })).toEqual(
           expect.arrayContaining(["cut to blue", "cut to green", "square 1", "660 Hz 1", "990 Hz 1"]),
         )
+        // A white rectangle of the wrong size at the right times.
+        expect(yield* failed("dialogue", "wide", { square: { width: 560, height: 280 } })).toEqual([
+          "square's size",
+          "squares",
+          "square 1",
+        ])
+        // A hum under the lines, heard in their pauses.
+        expect(yield* failed("dialogue", "hum", { extra: 100 })).toEqual(["nothing else heard"])
+        // A hit that rings on for 3 s: past its own end, and where the brief is silent.
+        expect(yield* failed("beat", "ringing", { ringing: { file: "hit.wav", seconds: 3 } })).toEqual([
+          "3000 Hz 1",
+          "nothing else heard",
+        ])
       }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
     60_000,
   )

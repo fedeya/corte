@@ -6,7 +6,7 @@ the prompts in [`prompt.md`](../../prompt.md). corte was the package built from 
 
 ## What came out
 
-Every film passed: 24 of 24, none with a regression after its revision.
+Every film passed: 24 of 24, none with a regression after its revision. They were scored again once review tightened the checker (the square's footprint, the end of short sounds, silence outside the brief's sounds), and all still pass.
 
 | Arm | Phase | Tokens | Time | Tool uses | Renders |
 |---|---|---:|---:|---:|---:|
