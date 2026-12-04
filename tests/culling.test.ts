@@ -100,6 +100,19 @@ describe("Culling", () => {
     }).pipe(Effect.provide(BunServices.layer)),
   )
 
+  it.effect("draws text whose tallest line is neither its first nor its last", () =>
+    Effect.gen(function* () {
+      const { look } = yield* resvg()
+      const drawn = (node: Scene.Node) => Effect.map(look(frame(node)), ({ pixels }) => lit(pixels))
+      // Small lines far below the frame, around a large one that reaches up into it.
+      const tall: Scene.Node = {
+        ...Scene.text({ x: 10, y: 260, fontSize: 10, fill: white }, "a\nA\na"),
+        runs: [{ text: "a\n" }, { text: "A", fontSize: 300 }, { text: "\na" }],
+      }
+      expect(yield* drawn(tall)).toBeGreaterThan(0)
+    }).pipe(Effect.provide(BunServices.layer)),
+  )
+
   it.effect("writes what's under a group scaled small, once a group inside it scales it back", () =>
     Effect.gen(function* () {
       const { look } = yield* resvg()

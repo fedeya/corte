@@ -3,7 +3,6 @@ import * as Effect from "effect/Effect"
 import * as Exit from "effect/Exit"
 import * as Schema from "effect/Schema"
 import * as Composition from "@corte/core/Composition"
-import type * as Pixels from "@corte/core/Pixels"
 import type * as Scene from "@corte/core/Scene"
 import * as Svg from "@corte/core/Svg"
 import { problemOf } from "./report.ts"
@@ -84,9 +83,6 @@ const placeholders = (assets: Composition.Prepared<unknown>["assets"]): Svg.Href
   video: () => "",
 })
 
-// A source that fills nothing: a layer's pixels are planned as a render plans them, never drawn.
-const idle: Pixels.Drawer = { fill: () => Effect.void }
-
 /** Builds the Scene IR of each of a prepared composition's frames, and says what isn't declared. */
 export const check = Effect.fnUntraced(function* <E>(prepared: Composition.Prepared<E>) {
   const { assets } = prepared
@@ -107,28 +103,14 @@ export const check = Effect.fnUntraced(function* <E>(prepared: Composition.Prepa
       else seen.frames++
       continue
     }
-    // Written as for resvg, without the pictures: a node resvg couldn't reach, once for each node.
-    // Its layers are written first as groups. Only a frame that can't be written so is written as a
-    // render writes it, each layer's children on the layer's own pixels, left blank, and the frame
-    // with the layer's picture in their place: planning a layer culls what it can't show, but costs
-    // a frame of pixels.
-    const write = (scene: Scene.Frame, layers?: Svg.Layers) =>
-      Svg.render({
-        scene,
-        fonts: assets.fonts,
-        hrefs: placeholders(assets),
-        ...(layers === undefined ? {} : { layers }),
-        backend: "resvg",
-      })
-    const asRendered = Svg.resolveLayers({
-      scene: built.value,
-      fonts: assets.fonts,
-      sources: new Map([...assets.sources.keys()].map((key) => [key, idle])),
-      draw: (scene, layers) => write(scene, layers).pipe(Effect.as(new Uint8Array(scene.width * scene.height * 4))),
-      register: () => Effect.succeed(""),
-    }).pipe(Effect.flatMap((layers) => write(built.value, layers)))
-    const unreached = yield* write(built.value).pipe(
-      Effect.catchTag("OutOfReachError", () => asRendered),
+    // Written as a render writes it for resvg, without the pictures and without drawing a pixel:
+    // each layer's children on the layer's own pixels and each input of a pixels node on its own,
+    // then the frame with a blank picture in each one's place. A node resvg couldn't reach, once for
+    // each node.
+    const write = (scene: Scene.Frame, layers: Svg.Layers) =>
+      Svg.render({ scene, fonts: assets.fonts, hrefs: placeholders(assets), layers, backend: "resvg" })
+    const unreached = yield* Svg.planLayers({ scene: built.value, fonts: assets.fonts, write }).pipe(
+      Effect.flatMap((layers) => write(built.value, layers)),
       Effect.as(undefined),
       Effect.catchTag("OutOfReachError", Effect.succeed),
       // What else stops writing it, a name it doesn't declare, is found below.

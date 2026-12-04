@@ -93,6 +93,11 @@ it.effect(
       // The one it can't reach fails as an error, and the process ends on its own.
       const cast = yield* drawApart("cast")
       expect(Option.isSome(cast) && "failed" in cast.value ? cast.value.failed : undefined).toBe("OutOfReachError")
+      // In a layer, it's named where it is in the frame, not in the layer's own.
+      const layered = yield* drawApart("castInLayer")
+      expect(Option.isSome(layered) && "failed" in layered.value ? layered.value.message : "").toContain(
+        "the ellipse at r.1.0.1 (corte inspect",
+      )
     }).pipe(Effect.provide(BunServices.layer)),
   60_000,
 )
