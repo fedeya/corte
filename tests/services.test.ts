@@ -55,9 +55,7 @@ it.live("keeps a frame's own error, with its tag, through the MP4 export", () =>
       undefined,
     )
     const error = yield* Effect.flip(
-      Movie.render({ prepared, output, onProgress: () => Effect.void }).pipe(
-        Effect.provide([Resvg.layer, Movie.Encoder.layer]),
-      ),
+      Movie.render(prepared, { output }).pipe(Effect.provide([Resvg.layer, Movie.Encoder.layer])),
     )
     if (error._tag !== "Glitch") return yield* Effect.die(error)
     // The frame's own error, typed: no cast needed to read its frame.
@@ -99,7 +97,7 @@ it.live("rasterizes frames concurrently and hands them to the encoder in order",
           }),
         ).pipe(Effect.as(undefined)),
     })
-    yield* Movie.render({ prepared, output: "unused.mp4", concurrency: 4, onProgress: () => Effect.void }).pipe(
+    yield* Movie.render(prepared, { output: "unused.mp4", concurrency: 4 }).pipe(
       Effect.provide([Layer.succeed(Rasterizer, rasterizer), Layer.succeed(Movie.Encoder, encoder)]),
     )
     expect(received).toEqual([0, 1, 2, 3, 4, 5, 6, 7])
@@ -120,7 +118,7 @@ it.effect("counts mixing the sound in the render's wall time, as writing the mov
       mix: () => Effect.as(Effect.sleep("1 second"), Option.some("soundtrack.wav")),
       write: ({ frames }) => Stream.runDrain(frames).pipe(Effect.as(undefined)),
     })
-    const rendering = yield* Movie.render({ prepared, output: "unused.mp4", onProgress: () => Effect.void }).pipe(
+    const rendering = yield* Movie.render(prepared, { output: "unused.mp4" }).pipe(
       Effect.provide([Layer.succeed(Rasterizer, rasterizer), Layer.succeed(Movie.Encoder, encoder)]),
       Effect.forkChild,
     )

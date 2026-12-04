@@ -69,10 +69,19 @@ import trailer from "./Trailer.ts"
 
 const program = Effect.gen(function* () {
   const prepared = yield* Composition.prepare(trailer)
-  return yield* Movie.render({ prepared, output: "trailer.mp4", onProgress: () => Effect.void }).pipe(
+  return yield* Movie.render(prepared, { output: "trailer.mp4" }).pipe(
     Effect.provide([Resvg.layer, Movie.Encoder.layer]),
   )
 })
+```
+
+`Movie.render` is `Movie.frames`, a `Stream` of the frames drawn in order, run into `Movie.sink`, which writes them with the film's sound under them. Take them apart to watch or change the frames on their way, such as for a progress bar:
+
+```ts
+yield* Movie.frames(prepared).pipe(
+  Stream.tap(({ frame }) => Console.log(`Frame ${frame}`)),
+  Stream.run(Movie.sink(prepared, { output: "trailer.mp4" })),
+)
 ```
 
 `Skia.layer` in place of `Resvg.layer` picks the Skia backend. `Composition.prepare` loads the composition's fonts, images and videos once, and gets its sources of pixels ready, as `prepared.assets`. A composition whose sources draw on the GPU, a `Space` world or a `Pixels.shader`, says so in its type, `Composition<E, Pixels.Gpu>`, and `prepare` needs `Pixels.Gpu`: provide `Pixels.Gpu.layer` beside the platform's layers, as `corte` itself does, or give the film its own with `Composition.provide`. It opens the GPU only when a source first asks for it. A `Rasterizer` turns the assets into a canvas that draws frames to RGBA or PNG:
@@ -87,9 +96,9 @@ const png = yield* canvas.png(yield* prepared.sceneAt(Composition.FrameIndex.mak
 
 ```ts
 const parts = yield* Effect.forEach(spans, (span, index) =>
-  Movie.render({ prepared, output: `part-${index}.mp4`, span, audio: false, onProgress: () => Effect.void }).pipe(Effect.as(`part-${index}.mp4`)))
-yield* Movie.soundtrack({ prepared, output: "sound.wav" })
-yield* Movie.join({ parts: [first, ...rest], output: "film.mp4", soundtrack: "sound.wav" })
+  Movie.render(prepared, { output: `part-${index}.mp4`, span, audio: false }).pipe(Effect.as(`part-${index}.mp4`)))
+yield* Movie.soundtrack(prepared, { output: "sound.wav" })
+yield* Movie.join([first, ...rest], { output: "film.mp4", soundtrack: "sound.wav" })
 ```
 
 Every module is a namespace of `"corte"`, as in Effect, and also its own entry point: `import { Movie } from "corte"` and `import * as Movie from "corte/Movie"` are the same module.

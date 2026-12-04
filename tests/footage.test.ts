@@ -85,10 +85,8 @@ const seenAndHeard = Effect.fnUntraced(function* (prepared: Composition.Prepared
   const path = yield* Path.Path
   const output = path.join(directory, "film.mp4")
   const wav = path.join(directory, "film.wav")
-  yield* Movie.render({ prepared, output, audio: false, onProgress: () => Effect.void }).pipe(
-    Effect.provide([Resvg.layer, Movie.Encoder.layer]),
-  )
-  yield* Movie.soundtrack({ prepared, output: wav })
+  yield* Movie.render(prepared, { output, audio: false }).pipe(Effect.provide([Resvg.layer, Movie.Encoder.layer]))
+  yield* Movie.soundtrack(prepared, { output: wav })
   const pixels = yield* decode(["-i", output, "-f", "rawvideo", "-pix_fmt", "gray"])
   const size = video.width * video.height
   const brightness = Array.from({ length: pixels.length / size }, (_, frame) => {

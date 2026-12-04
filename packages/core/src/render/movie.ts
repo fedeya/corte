@@ -11,6 +11,7 @@ import * as PlatformError from "effect/PlatformError"
 import * as Ref from "effect/Ref"
 import * as Schema from "effect/Schema"
 import type * as Scope from "effect/Scope"
+import * as Sink from "effect/Sink"
 import * as Stream from "effect/Stream"
 import * as ChildProcess from "effect/process/ChildProcess"
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner"
@@ -24,7 +25,7 @@ import type { Sound, SpeechError } from "../speech/synthesizer.ts"
 import * as Composition from "../composition.ts"
 import type { Spec } from "../composition.ts"
 import * as Output from "./output.ts"
-import { Rasterizer } from "./rasterizer.ts"
+import { type DrawError, Rasterizer } from "./rasterizer.ts"
 import * as Soundtrack from "./soundtrack.ts"
 
 /**
@@ -474,17 +475,14 @@ export const select = Effect.fnUntraced(function* <E>(
  *
  * @category rendering
  */
-export const join = Effect.fn("Movie.join")(function* ({
-  parts,
-  output,
-  soundtrack: sound,
-  title,
-}: {
-  readonly parts: readonly [string, ...Array<string>]
-  readonly output: string
-  readonly soundtrack?: string | undefined
-  readonly title?: string | undefined
-}) {
+export const join = Effect.fn("Movie.join")(function* (
+  parts: readonly [string, ...Array<string>],
+  {
+    output,
+    soundtrack: sound,
+    title,
+  }: { readonly output: string; readonly soundtrack?: string | undefined; readonly title?: string | undefined },
+) {
   const format = formatOf(output)
   if (format === undefined || format === "gif") return yield* encoderError(new UnsupportedFormatError({ output }))
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
@@ -633,18 +631,19 @@ const mixInto = Effect.fnUntraced(function* <E>(
  *
  * @category rendering
  */
-export const soundtrack = Effect.fn("Movie.soundtrack")(function* <E>({
-  prepared,
-  output,
-  scene,
-  span,
-}: {
-  readonly prepared: Composition.Prepared<E>
-  readonly output: string
-  /** Only the sound under this scene, or under these frames of it, as a movie of them would carry it. */
-  readonly scene?: string
-  readonly span?: Span
-}) {
+export const soundtrack = Effect.fn("Movie.soundtrack")(function* <E>(
+  prepared: Composition.Prepared<E>,
+  {
+    output,
+    scene,
+    span,
+  }: {
+    readonly output: string
+    /** Only the sound under this scene, or under these frames of it, as a movie of them would carry it. */
+    readonly scene?: string | undefined
+    readonly span?: Span | undefined
+  },
+) {
   const segment = yield* select(prepared, { scene, span })
   const clips = clipsOfPrepared(prepared)
   if (clips.length === 0) return false
@@ -681,75 +680,187 @@ export const defaultConcurrency = Effect.sync(() =>
 )
 
 /**
- * Renders a prepared composition to a movie, in the format `output`'s extension asks for: each
- * frame built and rasterized, `concurrency` at once and in order, through the `Rasterizer` to the
- * `Encoder`, with its mixed sound. `scene` and `span` render part of it. Returns how long each
- * stage took.
+ * The part of a composition a render covers, in its own frames: a scene's, a span of the
+ * composition's or of that scene's, or all of it.
  *
  * @category rendering
  */
-export const render = Effect.fn("Movie.render")(function* <E>({
-  prepared,
-  output,
-  onProgress,
-  title,
-  scene,
-  span,
-  audio: withAudio = true,
-  concurrency,
-}: {
-  readonly prepared: Composition.Prepared<E>
-  readonly output: string
-  readonly title?: string
-  readonly scene?: string
+export interface Selection {
+  readonly scene?: string | undefined
   /** Only these frames: of the composition, or of `scene` when one is named. */
-  readonly span?: Span
+  readonly span?: Span | undefined
+}
+
+/**
+ * One frame of a render: where it is in the composition, its RGBA pixels, `width × height × 4`
+ * bytes, and how long it took to build its Scene IR and to rasterize it.
+ *
+ * @category rendering
+ */
+export interface Frame {
+  readonly frame: Composition.FrameIndex
+  readonly rgba: Uint8Array
+  readonly sceneMs: number
+  readonly rasterMs: number
+}
+
+/**
+ * How `Movie.frames` draws.
+ *
+ * @category rendering
+ */
+export interface FramesOptions extends Selection {
+  /** Frames in flight at once; one per core by default. They still come out in order. */
+  readonly concurrency?: number | undefined
+  /**
+   * Leaves what nothing draws on transparent, for a MOV or a WebM to keep. Without it, frames are
+   * drawn over black, as an MP4 or a GIF shows them.
+   */
+  readonly transparent?: boolean | undefined
+}
+
+/**
+ * A prepared composition's frames, built and rasterized by the `Rasterizer`, `concurrency` at once
+ * and in order: all of them, or a `scene`'s or a `span`'s. Pipe them into `Movie.sink` to write a
+ * movie, through whatever watches or changes them on the way, such as a progress bar's
+ * `Stream.tap`; `Movie.render` does both at once.
+ *
+ * ```ts
+ * import { Effect, Stream } from "effect"
+ * import { Composition, Movie } from "corte"
+ *
+ * declare const prepared: Composition.Prepared<never>
+ *
+ * const film = Movie.frames(prepared).pipe(
+ *   Stream.tap(({ frame }) => Effect.log(`frame ${frame}`)),
+ *   Stream.run(Movie.sink(prepared, { output: "film.mp4" })),
+ * )
+ * ```
+ *
+ * @category rendering
+ */
+export const frames = <E>(
+  prepared: Composition.Prepared<E>,
+  options: FramesOptions = {},
+): Stream.Stream<Frame, E | DrawError | Composition.FrameError | Schema.SchemaError, Rasterizer> =>
+  Stream.unwrap(
+    Effect.gen(function* () {
+      const rasterizer = yield* Rasterizer
+      const parallel = yield* decodeConcurrency(options.concurrency ?? (yield* defaultConcurrency))
+      const segment = yield* select(prepared, options)
+      const canvas = yield* rasterizer.prepare(prepared.assets)
+      const startFrame = segment?.startFrame ?? 0
+      const count = segment?.durationInFrames ?? prepared.video.durationInFrames
+      const background = options.transparent === true ? {} : { background: "#000000" }
+      const draw = Effect.fnUntraced(function* (index: number) {
+        const frame = Composition.FrameIndex.make(startFrame + index)
+        const [sceneTime, scene] = yield* Effect.timed(prepared.sceneAt(frame))
+        const [rasterTime, rgba] = yield* Effect.timed(
+          canvas
+            .rgba(scene, background)
+            .pipe(Effect.catchTag("OutOfReachError", (error) => Effect.fail(error.inFrame(frame)))),
+        )
+        const drawn: Frame = {
+          frame,
+          rgba,
+          sceneMs: Duration.toMillis(sceneTime),
+          rasterMs: Duration.toMillis(rasterTime),
+        }
+        return drawn
+      })
+      // Ordered concurrency keeps at most `parallel` frames in flight, behind whoever pulls them.
+      return Stream.range(0, count - 1, 1).pipe(Stream.mapEffect(draw, { concurrency: parallel }))
+    }),
+  )
+
+/**
+ * How `Movie.sink` writes: where, in the format the extension asks for, which part of the
+ * composition its frames are, and whether with sound.
+ *
+ * @category rendering
+ */
+export interface SinkOptions extends Selection {
+  readonly output: string
+  readonly title?: string | undefined
   /** `false` leaves the sound out, for parts whose soundtrack is laid under them when they're joined. */
-  readonly audio?: boolean
+  readonly audio?: boolean | undefined
+}
+
+/**
+ * What FFmpeg reports it took to encode a movie, when it does.
+ *
+ * @category rendering
+ */
+export type EncoderTimings = Effect.Success<Written>
+
+/**
+ * Writes the frames it's given as a movie of a prepared composition, with its mixed sound under
+ * them, through the `Encoder`: as many frames as the part of it `scene` and `span` select, in
+ * order, as `Movie.frames` gives them for the same selection. Too many or too few fail with
+ * `WrongFrameCountError`. Ends with what FFmpeg reports it took.
+ *
+ * @category rendering
+ */
+export const sink = <E>(
+  prepared: Composition.Prepared<E>,
+  options: SinkOptions,
+): Sink.Sink<EncoderTimings, Frame, never, EncoderError | Composition.FrameError | Effect.Error<Written>, Encoder> =>
+  Sink.fromTransform((upstream) =>
+    Effect.gen(function* () {
+      const encoder = yield* Encoder
+      const { output, title, audio = true } = options
+      const format = formatOf(output)
+      if (format === undefined) return yield* encoderError(new UnsupportedFormatError({ output }))
+      const segment = yield* select(prepared, options)
+      const { video } = windowOf(prepared, segment)
+      const sound = audio && format !== "gif" ? yield* encoder.mix(prepared, segment) : Option.none<string>()
+      const pictures = Stream.fromPull(Effect.succeed(upstream)).pipe(Stream.map(({ rgba }) => rgba))
+      const timings = yield* encoder.write({
+        video,
+        output,
+        frames: pictures,
+        soundtrack: Option.getOrUndefined(sound),
+        title,
+      })
+      const end: Sink.End<EncoderTimings> = [timings]
+      return end
+    }).pipe(Effect.scoped),
+  )
+
+/**
+ * How `Movie.render` renders: `Movie.sink`'s options and `Movie.frames`' concurrency.
+ *
+ * @category rendering
+ */
+export interface RenderOptions extends SinkOptions {
   /** Frames in flight at once; one per core by default. */
-  readonly concurrency?: number
-  readonly onProgress: (completed: number, total: number) => Effect.Effect<void>
-}) {
+  readonly concurrency?: number | undefined
+}
+
+/**
+ * Renders a prepared composition to a movie, in the format `output`'s extension asks for: its
+ * frames, as `Movie.frames` draws them, written by `Movie.sink` with its mixed sound. `scene` and
+ * `span` render part of it. Returns how long each stage took.
+ *
+ * @category rendering
+ */
+export const render = Effect.fn("Movie.render")(function* <E>(
+  prepared: Composition.Prepared<E>,
+  options: RenderOptions,
+) {
   const rasterizer = yield* Rasterizer
-  const encoder = yield* Encoder
-  const parallel = yield* decodeConcurrency(concurrency ?? (yield* defaultConcurrency))
-  const format = formatOf(output)
-  if (format === undefined) return yield* encoderError(new UnsupportedFormatError({ output }))
-  const segment = yield* select(prepared, { scene, span })
-  const canvas = yield* rasterizer.prepare(prepared.assets)
-  const { sceneAt } = prepared
-  const { video } = windowOf(prepared, segment)
-  const startFrame = segment?.startFrame ?? 0
-  const background = transparent(format) ? {} : { background: "#000000" }
+  const format = formatOf(options.output)
+  if (format === undefined) return yield* encoderError(new UnsupportedFormatError({ output: options.output }))
+  const parallel = yield* decodeConcurrency(options.concurrency ?? (yield* defaultConcurrency))
   // Stage times add up across concurrent frames, so they can exceed the wall time.
   const stages = yield* Ref.make({ sceneMs: 0, rasterMs: 0 })
-  const completed = yield* Ref.make(0)
-  const renderFrame = Effect.fnUntraced(function* (index: number) {
-    const at = Composition.FrameIndex.make(startFrame + index)
-    const [sceneTime, frame] = yield* Effect.timed(sceneAt(at))
-    const [rasterTime, pixels] = yield* Effect.timed(
-      canvas
-        .rgba(frame, background)
-        .pipe(Effect.catchTag("OutOfReachError", (error) => Effect.fail(error.inFrame(at)))),
-    )
-    yield* Ref.update(stages, ({ sceneMs, rasterMs }) => ({
-      sceneMs: sceneMs + Duration.toMillis(sceneTime),
-      rasterMs: rasterMs + Duration.toMillis(rasterTime),
-    }))
-    yield* onProgress(yield* Ref.updateAndGet(completed, (count) => count + 1), video.durationInFrames)
-    return pixels
-  })
-
-  // Ordered concurrency keeps at most `parallel` frames in flight behind FFmpeg's stdin backpressure.
-  const frames = Stream.range(0, video.durationInFrames - 1, 1).pipe(
-    Stream.mapEffect(renderFrame, { concurrency: parallel }),
-  )
-  // The sound is mixed first, into a WAV the encoder lays under the picture: the wall time counts both.
-  const [wallTime, timings] = yield* Effect.timed(
-    Effect.flatMap(withAudio && format !== "gif" ? encoder.mix(prepared, segment) : Effect.succeedNone, (sound) =>
-      encoder.write({ video, output, frames, soundtrack: Option.getOrUndefined(sound), title }),
+  const drawn = frames(prepared, { ...options, concurrency: parallel, transparent: transparent(format) }).pipe(
+    Stream.tap(({ sceneMs, rasterMs }) =>
+      Ref.update(stages, (sum) => ({ sceneMs: sum.sceneMs + sceneMs, rasterMs: sum.rasterMs + rasterMs })),
     ),
   )
+  // The sound is mixed first, into a WAV the encoder lays under the picture: the wall time counts both.
+  const [wallTime, timings] = yield* Effect.timed(Stream.run(drawn, sink(prepared, options)))
   return {
     ...(yield* Ref.get(stages)),
     wallMs: Duration.toMillis(wallTime),
@@ -757,7 +868,7 @@ export const render = Effect.fn("Movie.render")(function* <E>({
     backend: rasterizer.backend,
     concurrency: parallel,
   }
-}, Effect.scoped)
+})
 
 // Listening: the mix measured as platforms and ears take it.
 
@@ -857,17 +968,18 @@ export const platformLoudness = -14
  *
  * @category listening
  */
-export const listen = Effect.fn("Movie.listen")(function* <E>({
-  prepared,
-  scene,
-  span,
-  transcribe,
-}: {
-  readonly prepared: Composition.Prepared<E>
-  readonly scene?: string
-  readonly span?: Span
-  readonly transcribe?: (sounds: ReadonlyArray<Sound>) => Effect.Effect<ReadonlyArray<string>, SpeechError>
-}) {
+export const listen = Effect.fn("Movie.listen")(function* <E>(
+  prepared: Composition.Prepared<E>,
+  {
+    scene,
+    span,
+    transcribe,
+  }: Selection & {
+    readonly transcribe?:
+      | ((sounds: ReadonlyArray<Sound>) => Effect.Effect<ReadonlyArray<string>, SpeechError>)
+      | undefined
+  } = {},
+) {
   const segment = yield* select(prepared, { scene, span })
   const { layout } = prepared
   const clips = clipsOfPrepared(prepared)

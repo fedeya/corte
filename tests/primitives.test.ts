@@ -313,10 +313,10 @@ it.effect("draws exact frames of a scene in a strip, counted from the scene's st
     const path = yield* Path.Path
     const output = path.join(yield* fs.makeTempDirectoryScoped(), "sheet.png")
     const segment = prepared.scenes[1]
-    yield* Strip.write({ prepared, output, segment, frames: [FrameIndex.make(0), FrameIndex.make(2)] })
+    yield* Strip.write(prepared, { output, segment, frames: [FrameIndex.make(0), FrameIndex.make(2)] })
     expect(seen).toEqual([3, 5])
     expect(yield* fs.exists(output)).toBe(true)
-    const outside = yield* Effect.flip(Strip.write({ prepared, output, segment, frames: [FrameIndex.make(3)] }))
+    const outside = yield* Effect.flip(Strip.write(prepared, { output, segment, frames: [FrameIndex.make(3)] }))
     expect(outside._tag).toBe("FrameError")
     expect(outside.message).toContain("outside")
     // A film with no font has frames without labels.
@@ -328,7 +328,7 @@ it.effect("draws exact frames of a scene in a strip, counted from the scene's st
       }),
       undefined,
     )
-    yield* Strip.write({ prepared: fontless, output, frames: [FrameIndex.make(0)] })
+    yield* Strip.write(fontless, { output, frames: [FrameIndex.make(0)] })
   }).pipe(Effect.provide([Resvg.layer, BunServices.layer])),
 )
 

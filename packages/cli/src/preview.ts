@@ -93,9 +93,7 @@ export const serve = Effect.fn("CLI.preview.serve")(function* <E, R>({
     ? yield* Effect.cached(
         Effect.gen(function* () {
           const output = path.join(directory, `${build}.wav`)
-          return (yield* Movie.soundtrack({ prepared: loaded.value.prepared, output }))
-            ? yield* fs.readFile(output)
-            : undefined
+          return (yield* Movie.soundtrack(loaded.value.prepared, { output })) ? yield* fs.readFile(output) : undefined
         }),
       )
     : Effect.undefined

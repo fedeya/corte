@@ -16,8 +16,7 @@ import { type DrawError, type RasterError, Rasterizer } from "./rasterizer.ts"
  *
  * @category contact sheets
  */
-export interface WriteOptions<E> {
-  readonly prepared: Prepared<E>
+export interface WriteOptions {
   readonly output: string
   /** How many evenly spaced frames to show. Six by default. */
   readonly samples?: number | undefined
@@ -47,9 +46,10 @@ const gutter = 8
  * @category contact sheets
  */
 export const write: <E>(
-  options: WriteOptions<E>,
+  prepared: Prepared<E>,
+  options: WriteOptions,
 ) => Effect.Effect<void, E | WriteError, FileSystem.FileSystem | Path.Path | Rasterizer> = Effect.fn("Strip.write")(
-  function* <E>({ prepared, output, samples = 6, segment, frames }: WriteOptions<E>) {
+  function* <E>(prepared: Prepared<E>, { output, samples = 6, segment, frames }: WriteOptions) {
     const fs = yield* FileSystem.FileSystem
     const rasterizer = yield* Rasterizer
     const { video } = prepared

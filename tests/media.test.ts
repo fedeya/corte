@@ -177,7 +177,7 @@ it.live("mixes the soundtrack on its own, as the movie would carry it", () =>
     })
     const prepared = yield* Composition.prepare(film, undefined)
     const output = path.join(directory, "mix.wav")
-    expect(yield* Movie.soundtrack({ prepared, output })).toBe(true)
+    expect(yield* Movie.soundtrack(prepared, { output })).toBe(true)
     const bytes = yield* fs.readFile(output)
     // One second at 48 kHz, 16-bit stereo, after a 44-byte header.
     expect(bytes.length).toBeGreaterThanOrEqual(44 + 48_000 * 4)
@@ -192,7 +192,7 @@ it.live("mixes the soundtrack on its own, as the movie would carry it", () =>
       }),
       undefined,
     )
-    expect(yield* Movie.soundtrack({ prepared: silent, output: path.join(directory, "none.wav") })).toBe(false)
+    expect(yield* Movie.soundtrack(silent, { output: path.join(directory, "none.wav") })).toBe(false)
   }).pipe(Effect.provide(BunServices.layer)),
 )
 

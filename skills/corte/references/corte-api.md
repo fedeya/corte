@@ -400,7 +400,7 @@ const line = yield* Narrator.say("And the payoff.")         // { start, end }: a
   `Cut.isAnyOf([Efecto, Bit])` for several views; `Video.since(now, shot.start)` counts the frames
   since the cut. Over a transition the shot changes on the cut's frame, halfway through it.
   `corte captions Film.ts --output film.srt` writes them as SRT or VTT.
-- `Movie.soundtrack({ prepared, output })` writes the mixed sound alone, as a WAV.
+- `Movie.soundtrack(prepared, { output })` writes the mixed sound alone, as a WAV.
 - A script that prepares a composition with `Space` or `Pixels.shader` in it provides
   `Pixels.Gpu.layer` beside `BunServices.layer` (the template's `soundtrack.ts` does); the `corte`
   command provides it already.

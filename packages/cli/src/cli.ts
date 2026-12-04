@@ -391,7 +391,7 @@ const strip = Command.make(
       const shown = Option.isSome(frames)
         ? yield* Effect.forEach(frames.value, (position) => Position.toFrame(position, prepared.video.fps))
         : undefined
-      yield* Strip.write({ prepared, output, samples, segment, frames: shown })
+      yield* Strip.write(prepared, { output, samples, segment, frames: shown })
       yield* say({ output }, [`Wrote ${output}`])
     },
     (effect, { backend }) => effect.pipe(Effect.provide(rasterizer(backend)), Effect.scoped, answering),
@@ -447,8 +447,7 @@ const inProcesses = Effect.fnUntraced(function* ({
   const sound = path.join(directory, "soundtrack.wav")
   const mixed = silent
     ? false
-    : yield* Movie.soundtrack({
-        prepared,
+    : yield* Movie.soundtrack(prepared, {
         output: sound,
         ...(scene === undefined ? {} : { scene }),
         ...(span === undefined ? {} : { span }),
@@ -518,7 +517,7 @@ const inProcesses = Effect.fnUntraced(function* ({
   )
   const [first, ...rest] = parts.map(({ file }) => file)
   if (first === undefined) return yield* new CliError.UserError({ userMessage: "Nothing to render", cause: count })
-  yield* Movie.join({ parts: [first, ...rest], output, soundtrack: mixed === true ? sound : undefined })
+  yield* Movie.join([first, ...rest], { output, soundtrack: mixed === true ? sound : undefined })
   const finished = yield* Effect.clockWith((clock) => clock.currentTimeMillis)
   yield* say({ output, seconds: (finished - started) / 1000, processes: shares }, [
     `Wrote ${output} · ${seconds(finished - started)} in ${shares} processes`,
@@ -561,18 +560,27 @@ const render = Command.make(
       yield* Console.error(
         `Rendering ${named === undefined ? "" : `${named} · `}${count} frames · ${width}×${height} at ${fps} fps · ${backend} · ${parallel} at once`,
       )
-      const result = yield* Movie.render({
-        prepared,
-        output,
-        concurrency: parallel,
-        audio: !silent,
-        ...(named === undefined ? {} : { scene: named }),
-        ...(span === undefined ? {} : { span }),
-        onProgress: (completed, total) =>
-          completed === total || completed % fps === 0
-            ? Console.error(`Prepared ${completed}/${total} frames for FFmpeg`)
-            : Effect.void,
-      })
+      // Movie.render, with a line a second of film on how far it's got.
+      const selection = { scene: named, span }
+      const stages = { sceneMs: 0, rasterMs: 0, completed: 0 }
+      const [wallTime, encoder] = yield* Effect.timed(
+        Movie.frames(prepared, {
+          ...selection,
+          concurrency: parallel,
+          transparent: Movie.transparent(Movie.formatOf(output) ?? "mp4"),
+        }).pipe(
+          Stream.tap(({ sceneMs, rasterMs }) => {
+            stages.sceneMs += sceneMs
+            stages.rasterMs += rasterMs
+            stages.completed++
+            return stages.completed === count || stages.completed % fps === 0
+              ? Console.error(`Prepared ${stages.completed}/${count} frames for FFmpeg`)
+              : Effect.void
+          }),
+          Stream.run(Movie.sink(prepared, { ...selection, output, audio: !silent })),
+        ),
+      )
+      const result = { ...stages, wallMs: Duration.toMillis(wallTime), encoder }
       const prepMs = Duration.toMillis(prepTime)
       const rss = yield* peakRssMiB
       yield* say(
@@ -799,8 +807,7 @@ const listen = Command.make(
       const transcriber = yield* Effect.serviceOption(Speech.Transcriber)
       const transcribe = hearing && Option.isSome(transcriber) ? transcriber.value.transcribe : undefined
       if (transcribe !== undefined && !json) yield* Console.error(`Listening with ${Speech.hearing.title}…`)
-      const heard = yield* Movie.listen({
-        prepared,
+      const heard = yield* Movie.listen(prepared, {
         ...(Option.isSome(scene) ? { scene: scene.value } : {}),
         ...(Option.isSome(range) ? { span: yield* Position.toSpan(range.value, prepared.video.fps) } : {}),
         ...(transcribe === undefined ? {} : { transcribe }),

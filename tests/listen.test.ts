@@ -44,7 +44,7 @@ it.effect("measures a mix as BS.1770 does: a 1 kHz sine at -20 dBFS in both chan
       movie(Sound.play(Sound.fromSamples("sine", { sampleRate: 48_000, channels: [sine, sine], role: "music" }))),
       undefined,
     )
-    const heard = yield* Movie.listen({ prepared })
+    const heard = yield* Movie.listen(prepared)
     expect(heard.loudness).toBeCloseTo(-20, 0)
     expect(heard.truePeak).toBeCloseTo(-20, 0)
     expect(heard.lines).toEqual([])
@@ -67,7 +67,7 @@ it.effect("holds the mix's true peak under -1 dBTP, between samples too, and mea
       movie(Sound.play(Sound.fromSamples("hot", { sampleRate: 48_000, channels: [between, between], role: "music" }))),
       undefined,
     )
-    const heard = yield* Movie.listen({ prepared })
+    const heard = yield* Movie.listen(prepared)
     expect(heard.truePeak).toBeLessThan(-1)
     expect(heard.truePeak).toBeGreaterThan(-2.5)
     // Under 3 dB off its peaks, the limiter isn't worth a word.
@@ -83,7 +83,7 @@ it.effect("says how far the limiter pulls a mix too loud for it down", () =>
       movie(Sound.play(Sound.fromSamples("loud", { sampleRate: 48_000, channels: [loud, loud], role: "music" }))),
       undefined,
     )
-    const heard = yield* Movie.listen({ prepared })
+    const heard = yield* Movie.listen(prepared)
     expect(heard.warnings.map(({ message }) => message)).toContainEqual(
       expect.stringMatching(/^The limiter pulls the mix's peaks down \d+\.\d dB: it may sound squashed/),
     )
@@ -108,7 +108,7 @@ it.effect("says how far each line stands over what's under it, and warns when it
       }),
     ).pipe(Composition.provide([Loud.toLayer(saying(tone(1000, 0.4, 1))), Soft.toLayer(saying(tone(1000, 0.08, 1)))]))
     const prepared = yield* prepare(film, undefined)
-    const heard = yield* Movie.listen({ prepared })
+    const heard = yield* Movie.listen(prepared)
     const [first, second] = heard.lines
     expect(first?.startFrame).toBe(5)
     expect(first?.endFrame).toBe(15)
@@ -119,7 +119,7 @@ it.effect("says how far each line stands over what's under it, and warns when it
       '25 ("Buried.") stands only -1.9 dB over what plays under it: it may be hard to make out',
     )
     // Within a span, its own frames.
-    const late = yield* Movie.listen({ prepared, span: { startFrame: 20, durationInFrames: 20 } })
+    const late = yield* Movie.listen(prepared, { span: { startFrame: 20, durationInFrames: 20 } })
     expect(late.lines.map((line) => `${line.startFrame} ${line._tag === "Line" ? line.text : line.name}`)).toEqual([
       "5 Buried.",
     ])
@@ -159,7 +159,7 @@ it.effect("hands each line, from the finished mix, to whatever hears, and compar
     ).pipe(Composition.provide([English.toLayer(saying(line)), Spanish.toLayer(saying(line, "es"))]))
     const prepared = yield* prepare(film, undefined)
     const transcriber = yield* Speech.Transcriber
-    const heard = yield* Movie.listen({ prepared, transcribe: transcriber.transcribe })
+    const heard = yield* Movie.listen(prepared, { transcribe: transcriber.transcribe })
     expect(heard.lines.map((line) => (line._tag === "Line" ? line.understood : undefined))).toEqual([1, 0.5, 1])
     expect(heard.warnings.map(({ message }) => message)).toEqual([
       '("The herd has noticed.") is heard as "The hood has no taste.", over a clear mix: the voice itself may say it unclearly',
@@ -231,7 +231,7 @@ it.effect("measures a recording played as dialogue, and doesn't hold a stopped o
     ).pipe(Composition.provide([Host.toLayer(saying(tone(300, 0.3, 1))), English.toLayer(saying(tone(300, 0.3, 1)))]))
     const prepared = yield* prepare(film, undefined)
     const transcriber = yield* Speech.Transcriber
-    const heard = yield* Movie.listen({ prepared, transcribe: transcriber.transcribe })
+    const heard = yield* Movie.listen(prepared, { transcribe: transcriber.transcribe })
     const recording = heard.lines.find((line) => line._tag === "Recording" && line.name === "demo")
     expect(recording).toEqual(
       expect.objectContaining({ _tag: "Recording", startFrame: 0, endFrame: 10, transcript: "Wow." }),
@@ -254,10 +254,10 @@ it.effect("tells a recording silent where it's listened to by its samples there"
       undefined,
     )
     const names = (heard: Movie.Listening) => heard.lines.map((line) => (line._tag === "Recording" ? line.name : ""))
-    expect(names(yield* Movie.listen({ prepared }))).toEqual(["demo"])
-    expect(names(yield* Movie.listen({ prepared, span: { startFrame: 5, durationInFrames: 10 } }))).toEqual(["demo"])
+    expect(names(yield* Movie.listen(prepared))).toEqual(["demo"])
+    expect(names(yield* Movie.listen(prepared, { span: { startFrame: 5, durationInFrames: 10 } }))).toEqual(["demo"])
     // Its silent second alone: nothing said there.
-    expect(names(yield* Movie.listen({ prepared, span: { startFrame: 10, durationInFrames: 10 } }))).toEqual([])
+    expect(names(yield* Movie.listen(prepared, { span: { startFrame: 10, durationInFrames: 10 } }))).toEqual([])
   }).pipe(Effect.provide(BunServices.layer)),
 )
 
@@ -283,7 +283,7 @@ it.effect("holds lines said back to back, or over a recording, to their text, an
     ).pipe(Composition.provide([Host.toLayer(saying(tone(300, 0.3, 0.73)))]))
     const prepared = yield* prepare(film, undefined)
     const transcriber = yield* Speech.Transcriber
-    const heard = yield* Movie.listen({ prepared, transcribe: transcriber.transcribe })
+    const heard = yield* Movie.listen(prepared, { transcribe: transcriber.transcribe })
     const interview = heard.lines.find((line) => line._tag === "Recording" && line.name === "interview")
     expect(interview?.margin).toBeLessThan(Movie.clearMargin)
     expect(heard.warnings.map(({ message }) => message)).toEqual(
@@ -315,7 +315,7 @@ it.effect("tells a recording's silence from its own samples, whatever its gain o
       }),
     ).pipe(Composition.provide([Host.toLayer(saying(tone(300, 0.3, 1)))]))
     const prepared = yield* prepare(film, undefined)
-    const heard = yield* Movie.listen({ prepared })
+    const heard = yield* Movie.listen(prepared)
     expect(heard.lines.map((line) => (line._tag === "Line" ? line.text : line.name))).toEqual([
       "whisper",
       "Over the silence.",
@@ -357,10 +357,7 @@ it.effect.skipIf(!ready)(
           ),
       }).pipe(Composition.provide(Narrator.toLayer(Speech.model("kokoro", { voice: "bm_george" }))))
       const transcriber = yield* Speech.Transcriber
-      const quiet = yield* Movie.listen({
-        prepared: yield* prepare(said, undefined),
-        transcribe: transcriber.transcribe,
-      })
+      const quiet = yield* Movie.listen(yield* prepare(said, undefined), { transcribe: transcriber.transcribe })
       expect(quiet.lines[0]).toMatchObject({ _tag: "Line", understood: 1 })
       expect(quiet.lines[0]?.margin).toBeGreaterThan(10)
     }).pipe(Effect.provide([Speech.layer(), Speech.transcriber]), Effect.provide(BunServices.layer)),

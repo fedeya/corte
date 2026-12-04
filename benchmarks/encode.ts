@@ -1,5 +1,5 @@
 import { BunRuntime, BunServices } from "@effect/platform-bun"
-import { Console, Deferred, Duration, Effect, Fiber, FileSystem, Layer, Path, Schema, Stdio } from "effect"
+import { Console, Deferred, Duration, Effect, Fiber, FileSystem, Layer, Path, Schema, Stdio, Stream } from "effect"
 import showcase from "../examples/showcase/Showcase.ts"
 import { Composition, Movie, Resvg, Skia } from "corte"
 import { RasterError, RasterFailedError, Rasterizer } from "corte/Rasterizer"
@@ -32,22 +32,24 @@ const verify = Effect.fn("SkiaProbe.verify")(function* () {
         if (test === "cancel") {
           const secondFrame = yield* Deferred.make<void>()
           const encode = yield* Effect.forkScoped(
-            Movie.render({
-              prepared,
-              output,
-              onProgress: (completed) =>
-                completed === 2
-                  ? Deferred.succeed(secondFrame, undefined).pipe(Effect.andThen(Effect.never))
-                  : Effect.void,
-            }).pipe(
-              Effect.provide([
-                Layer.succeed(
-                  Rasterizer,
-                  Rasterizer.of({ backend: "skia-cpu", prepare: () => Effect.succeed(canvas) }),
+            Movie.frames(prepared)
+              .pipe(
+                Stream.tap(({ frame }) =>
+                  frame === 1
+                    ? Deferred.succeed(secondFrame, undefined).pipe(Effect.andThen(Effect.never))
+                    : Effect.void,
                 ),
-                Movie.Encoder.layer,
-              ]),
-            ),
+                Stream.run(Movie.sink(prepared, { output })),
+              )
+              .pipe(
+                Effect.provide([
+                  Layer.succeed(
+                    Rasterizer,
+                    Rasterizer.of({ backend: "skia-cpu", prepare: () => Effect.succeed(canvas) }),
+                  ),
+                  Movie.Encoder.layer,
+                ]),
+              ),
           )
           yield* Effect.raceFirst(
             Deferred.await(secondFrame),
@@ -73,7 +75,7 @@ const verify = Effect.fn("SkiaProbe.verify")(function* () {
               }),
           })
           const error = yield* Effect.flip(
-            Movie.render({ prepared, output, onProgress: () => Effect.void, concurrency: 1 }).pipe(
+            Movie.render(prepared, { output, concurrency: 1 }).pipe(
               Effect.provide([Layer.succeed(Rasterizer, failing), Movie.Encoder.layer]),
             ),
           )
@@ -106,7 +108,7 @@ const main = Effect.gen(function* () {
   if (backend === "verify") return yield* verify()
 
   const [preparation, prepared] = yield* Effect.timed(Composition.prepare(showcase, undefined))
-  const result = yield* Movie.render({ prepared, output, onProgress: () => Effect.void }).pipe(
+  const result = yield* Movie.render(prepared, { output }).pipe(
     Effect.provide([backend === "skia-cpu" ? Skia.layer : Resvg.layer, Movie.Encoder.layer]),
   )
   const prepareMs = Duration.toMillis(preparation)
