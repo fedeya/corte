@@ -518,7 +518,9 @@ export class NothingToTransitionFromError extends Schema.TaggedError<NothingToTr
 /**
  * A shot is too short for its transitions: half of its own entrance falls after its start, half of
  * the next shot's before its end, and together they take more than it lasts. `key` is that shot,
- * `next` the one whose entrance it also covers.
+ * `next` the one whose entrance it also covers. A film checks it again on its frames, where a shot
+ * lasts from the frame its start falls in to the one the next shot's does, a little less than it was
+ * laid out at times: `length` is then how long it's on screen.
  *
  * @category errors
  */
@@ -1116,6 +1118,43 @@ const prepare = Effect.fnUntraced(function* <E, R, RA, S, C>(
     }
   }
 
+  // A scene's transition is the frames that blend: centred on its cut, the start of its first frame.
+  const blended = (cutAt: Moment.Moment, enter: Transition) => {
+    const half = Duration.divideUnsafe(enter.over, 2)
+    const from = framesBefore(Moment.subtract(cutAt, half), fps)
+    return { from, frames: framesBefore(Moment.add(cutAt, half), fps) - from }
+  }
+  // Each shot's entrance, on the frames it blends.
+  const entrances = ordered.map((shot, index) => {
+    const span = frames[index]
+    return shot.enter === undefined || span === undefined
+      ? undefined
+      : blended(Moment.fromFrameUnsafe(span.first, fps), shot.enter)
+  })
+  // Cut on frames, a shot can be shorter than it was laid out, by less than a frame: its own entrance
+  // and the next one's have to fit in the frames it's on, one after the other, or a frame would show
+  // two transitions, and one of them would lose it.
+  for (const [index, shot] of ordered.entries()) {
+    const span = frames[index]
+    if (span === undefined) continue
+    const entered = entrances[index]
+    const leaving = entrances[index + 1]
+    const next = ordered[index + 1]
+    const enteredUntil = entered === undefined ? span.first : entered.from + entered.frames
+    const leavingFrom = leaving === undefined ? span.last : leaving.from
+    if (enteredUntil > leavingFrom) {
+      return yield* new LayoutError({
+        reason: new TransitionTooLongError({
+          key: shot.key,
+          length: Duration.seconds((span.last - span.first) / fps),
+          entering: shot.enter === undefined ? Duration.zero : Duration.divideUnsafe(shot.enter.over, 2),
+          leaving: next?.enter === undefined ? Duration.zero : Duration.divideUnsafe(next.enter.over, 2),
+          ...(next?.enter === undefined ? {} : { next: next.key }),
+        }),
+      })
+    }
+  }
+
   // Each shot's drawing, its props or the value it shares decoded once, and the frames it's on screen.
   const shots = yield* Effect.forEach(ordered, (shot, index) => {
     const drawer = drawers.get(shot.key)
@@ -1184,14 +1223,8 @@ const prepare = Effect.fnUntraced(function* <E, R, RA, S, C>(
     return yield* draw(current, frame)
   })
 
-  // A scene's transition is the frames that blend: centred on its cut, the start of its first frame.
-  const blended = (cutAt: Moment.Moment, enter: Transition) => {
-    const half = Duration.divideUnsafe(enter.over, 2)
-    const from = framesBefore(Moment.subtract(cutAt, half), fps)
-    return { from, frames: framesBefore(Moment.add(cutAt, half), fps) - from }
-  }
-  const scenes: ReadonlyArray<Composition.SceneSpan> = shots.map(({ shot, first, last, cut: cutAt }) => {
-    const blend = shot.enter === undefined ? undefined : blended(Moment.fromFlicksUnsafe(cutAt), shot.enter)
+  const scenes: ReadonlyArray<Composition.SceneSpan> = shots.map(({ shot, first, last }, index) => {
+    const blend = entrances[index]
     return {
       name: shot.key,
       startFrame: Composition.FrameIndex.make(first),

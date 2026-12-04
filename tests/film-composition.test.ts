@@ -442,6 +442,31 @@ describe("Film.layout's transitions", () => {
     }),
   )
 
+  it.effect("fails a shot that fits its transitions as laid out, and not on the frames it's on", () =>
+    Effect.gen(function* () {
+      const fade = { kind: "fade", over: "0.28 seconds" } as const
+      const timeline = () =>
+        Effect.gen(function* () {
+          yield* Film.shot(Red, Effect.sleep("1.01 seconds"))
+          yield* Film.shot(Blue, Effect.sleep("0.28 seconds"), { enter: fade, key: "short" })
+          yield* Film.shot(Red, Effect.sleep("1 second"), { enter: fade, key: "last" })
+        })
+      // Laid out, the shot in the middle lasts 0.28 s, as long as half of each entrance.
+      expect((yield* Film.layout(timeline())).timing.shots).toHaveLength(3)
+      // On frames, it's on frames 10 and 11 only, cut at 1 s and 1.2 s: its entrance blends frames 9
+      // to 11, and the next one's 11 to 13, so frame 11 would show two transitions.
+      const error = yield* Effect.flip(prepare(Film.composition({ video, assets, timeline })))
+      expect(error._tag === "LayoutError" && error.reason).toMatchObject({
+        _tag: "TransitionTooLongError",
+        key: "short",
+        next: "last",
+      })
+      expect(error.message).toBe(
+        `The shot "short" lasts 0.2 seconds, and its transitions take 0.28 seconds of it: half of its own entrance, 0.14 seconds, and half of "last"'s, 0.14 seconds. A transition is centred on its cut; make the shot longer, or a transition shorter`,
+      )
+    }).pipe(Effect.provide(BunServices.layer)),
+  )
+
   it.effect("fails a transition over no time, and takes an entrance left undefined as a cut", () =>
     Effect.gen(function* () {
       const into = (over: Duration.Input) =>
