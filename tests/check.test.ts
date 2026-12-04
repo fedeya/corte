@@ -352,31 +352,37 @@ describe("corte check", () => {
   it.effect("names text cut by the edge of the texture a source draws it from", () =>
     Effect.gen(function* () {
       // A title drawn to a 100×40 texture, which a source then puts on the frame as it likes.
-      const Screen = (fixed: boolean) =>
+      const Screen = (fixed: boolean, hidden = false) =>
         Video.view({
           name: "Screen",
           view: (h) =>
-            h.pixels
-              .source(Stripes.with({}))
-              .geometry({ x: 0, y: 0, width: 320, height: 180 })
+            h.group
+              .clip(hidden ? { x: 0, y: 0, width: 10, height: 10 } : { x: 0, y: 0, width: 320, height: 180 })
               .children(
-                h.texture
-                  .name("title")
-                  .geometry({ width: 100, height: 40 })
+                h.pixels
+                  .source(Stripes.with({}))
+                  .geometry(
+                    hidden ? { x: 100, y: 100, width: 100, height: 50 } : { x: 0, y: 0, width: 320, height: 180 },
+                  )
                   .children(
-                    h.label
-                      .geometry({ x: 4, y: 24 })
-                      .style({ fontSize: fixed ? 7 : 24, fill: "#FFFFFF" })
-                      .children("THE LAST LIGHTHOUSE"),
+                    h.texture
+                      .name("title")
+                      .geometry({ width: 100, height: 40 })
+                      .children(
+                        h.label
+                          .geometry({ x: 4, y: 24 })
+                          .style({ fontSize: fixed ? 7 : 24, fill: "#FFFFFF" })
+                          .children("THE LAST LIGHTHOUSE"),
+                      ),
                   ),
               ),
         })
-      const checked = (fixed: boolean) =>
+      const checked = (fixed: boolean, hidden = false) =>
         Composition.prepare(
           Film.composition({
             video: { width: 320, height: 180, fps: 10 },
             assets: { ...assets, sources: [Stripes] },
-            timeline: () => Film.shot(Screen(fixed), Effect.sleep("1 second")),
+            timeline: () => Film.shot(Screen(fixed, hidden), Effect.sleep("1 second")),
           }),
         ).pipe(Effect.flatMap((prepared) => Check.check(prepared, { safeArea: 0.05 })))
 
@@ -388,6 +394,8 @@ describe("corte check", () => {
         /^Text "THE LAST LIGHTHOUSE" at r\.0:0\.0, in texture "title" \(100×40\) of the pixels at r\.0, runs past its right by \d+ px/,
       )
       expect((yield* checked(true)).picture).toEqual([])
+      // Its pixels hidden whole by a clip around them: nothing of the texture shows.
+      expect((yield* checked(false, true)).picture).toEqual([])
     }).pipe(Effect.provide(BunServices.layer)),
   )
 

@@ -2201,8 +2201,9 @@ export const layout = (scene: Scene.Frame, fonts: Metrics.Fonts): ReadonlyArray<
         box,
         ...(node.kind === "image" || node.kind === "video" ? { asset: node.paint.asset } : {}),
       })
-      // A texture draws what it holds to pixels of its own, cut at its edges.
-      if (node.kind === "pixels") {
+      // A texture draws what it holds to pixels of its own, cut at its edges; what the clips around
+      // the node hide whole shows none of them.
+      if (node.kind === "pixels" && box !== undefined) {
         node.inputs?.forEach(({ name, width, height, children }, input) => {
           // As the frame's own, its boxes aren't cut at its edges, so what runs past them shows.
           const into = { node: path, name, width, height }
