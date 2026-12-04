@@ -81,6 +81,20 @@ it.effect("draws a film without text with no font, and names the text and the SV
       'Text "iiiiiiii" at r.1 names no font, and assets.fonts declares none: declare the font to set it in',
     )
 
+    // Text in a layer is named where it is in the frame, not in the layer's own.
+    const layered = yield* Effect.flip(
+      look(
+        Scene.frame(
+          { width: 320, height: 80 },
+          Scene.group([
+            Scene.rect({ x: 0, y: 0, width: 320, height: 80, fill: "#000000" }),
+            { kind: "group", layer: {}, children: [line().root.children[1] ?? Scene.group([])] },
+          ]),
+        ),
+      ),
+    )
+    expect(layered).toMatchObject({ _tag: "TextWithoutFontError", node: "r.1.0", text: "iiiiiiii" })
+
     const fs = yield* FileSystem.FileSystem
     const directory = yield* fs.makeTempDirectoryScoped()
     const svg = (body: string) =>
@@ -103,8 +117,13 @@ it.effect("draws a film without text with no font, and names the text and the SV
     expect(sign.message).toBe(
       `The SVG "sign" (${directory}/sign.svg) draws text, and assets.fonts declares no font to set it in: declare one, or export its text as paths`,
     )
-    // Text in a CDATA section, and text in an SVG embedded in another beside a shape, need a font too.
+    // Text in a CDATA section, what looks like a comment in one included, and text in an SVG embedded
+    // in another beside a shape, need a font too.
     yield* fs.writeFileString(`${directory}/cdata.svg`, svg('<text x="0" y="15"><![CDATA[Open]]></text>'))
+    yield* fs.writeFileString(
+      `${directory}/remark.svg`,
+      svg('<rect width="40" height="20"/><text x="0" y="15"><![CDATA[<!--Open-->]]></text>'),
+    )
     const inner = Buffer.from(svg('<text x="0" y="15">Open</text>')).toString("base64")
     yield* fs.writeFileString(
       `${directory}/nested.svg`,
@@ -112,7 +131,7 @@ it.effect("draws a film without text with no font, and names the text and the SV
         `<rect width="40" height="20" fill="#FF0000"/><image width="40" height="20" href="data:image/svg+xml;base64,${inner}"/>`,
       ),
     )
-    for (const name of ["cdata", "nested"]) {
+    for (const name of ["cdata", "remark", "nested"]) {
       const error = yield* Effect.flip(
         Assets.load({ images: [Assets.image(name, `${directory}/${name}.svg`)] }, format),
       )

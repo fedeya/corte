@@ -2644,18 +2644,27 @@ const inputWithin = ({ path }: PixelsPlacement, index: number): Within => ({
   toFrame: undefined,
 })
 
-/** A node out of reach in a frame drawn for a layer or an input, named where it is in the frame around it. */
+/**
+ * A node out of reach, or text without a font, in a frame drawn for a layer or an input, named where
+ * it is in the frame around it.
+ */
 const rebased =
   ({ path, toFrame }: Within) =>
-  <E>(error: E | OutOfReachError): E | OutOfReachError =>
-    error instanceof OutOfReachError
-      ? new OutOfReachError({
-          node: path(error.node),
-          kind: error.kind,
-          box: toFrame === undefined ? error.box : through(error.box, toFrame),
-          ...(error.frame === undefined ? {} : { frame: error.frame }),
-        })
+  <E>(error: E | OutOfReachError | TextWithoutFontError): E | OutOfReachError | TextWithoutFontError => {
+    const frame = (error: OutOfReachError | TextWithoutFontError) =>
+      error.frame === undefined ? {} : { frame: error.frame }
+    if (error instanceof OutOfReachError) {
+      return new OutOfReachError({
+        node: path(error.node),
+        kind: error.kind,
+        box: toFrame === undefined ? error.box : through(error.box, toFrame),
+        ...frame(error),
+      })
+    }
+    return error instanceof TextWithoutFontError
+      ? new TextWithoutFontError({ node: path(error.node), text: error.text, ...frame(error) })
       : error
+  }
 
 /**
  * How layers are resolved: `frame` draws or writes a frame whose own layers are resolved, and
