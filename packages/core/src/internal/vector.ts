@@ -42,37 +42,43 @@ export interface Fonts {
   readonly files: ReadonlyArray<string>
   /** The family of the default font's face, as its file names it: what any other family falls back to. */
   readonly family: string
-  /** The families of every font's face, as their files name them. */
-  readonly families: ReadonlyArray<string>
+  /** Each font's face family by the composition's key for it: a family an SVG names is either. */
+  readonly keys: ReadonlyMap<string, string>
 }
 
 // Families CSS names by what they look like, which fall back to the default font as they should.
 const generic = /^(?:serif|sans-serif|monospace|cursive|fantasy|system-ui|ui-[a-z-]+|emoji|math|fangsong)$/i
 
+// A `font-family` attribute, in either quotes, or a CSS declaration.
+const familyLists = /(font-family\s*=\s*")([^"]*)(")|(font-family\s*=\s*')([^']*)(')|(font-family\s*:\s*)([^;"'}<]+)()/g
+
 /**
- * The families an SVG's text asks for, in `font-family` attributes and CSS, of which no font is
- * one: the first named in each list that has none, generic families aside.
+ * An SVG's text with each font family it names by a composition's key renamed to that font's face,
+ * and the families it asks for that are neither a key nor a face: the first named in each list
+ * that has none, generic families aside.
  */
-const missingFamilies = (text: string, families: ReadonlyArray<string>): ReadonlyArray<string> => {
-  if (!/<text\b/.test(text)) return []
-  const known = new Set(families.map((family) => family.toLowerCase()))
-  const lists = [
-    ...text.matchAll(/font-family\s*(?:=\s*"([^"]*)"|=\s*'([^']*)'|:\s*([^;"'}]+(?:(?:"[^"]*"|'[^']*')[^;"'}]*)*))/g),
-  ]
-  const missing = lists.flatMap(([, double, single, css]) => {
-    const named = (double ?? single ?? css ?? "")
-      .split(",")
-      .map((family) =>
-        family
-          .trim()
-          .replaceAll(/^["']|["']$/g, "")
-          .replaceAll("&quot;", ""),
-      )
-      .filter((family) => family !== "" && !generic.test(family))
-    const [first] = named
-    return first === undefined || named.some((family) => known.has(family.toLowerCase())) ? [] : [first]
+const withFonts = (text: string, fonts: Fonts) => {
+  const keys = new Map([...fonts.keys].map(([key, face]) => [key.toLowerCase(), face]))
+  const faces = new Set([...fonts.keys.values()].map((face) => face.toLowerCase()))
+  const missing = new Set<string>()
+  const written = text.replaceAll(familyLists, (whole: string, ...groups: Array<string | undefined>) => {
+    const [before, list, after] =
+      groups[0] !== undefined
+        ? [groups[0], groups[1] ?? "", groups[2] ?? ""]
+        : groups[3] !== undefined
+          ? [groups[3], groups[4] ?? "", groups[5] ?? ""]
+          : [groups[6] ?? "", groups[7] ?? "", ""]
+    const names = list.split(",").map((name) => name.trim().replaceAll(/^["']|["']$|&quot;/g, ""))
+    const named = names.map((name) => keys.get(name.toLowerCase()) ?? name)
+    const asked = names.filter((name) => name !== "" && !generic.test(name))
+    if (asked.length > 0 && !named.some((name) => faces.has(name.toLowerCase())) && /<text\b/.test(text)) {
+      missing.add(asked[0] ?? "")
+    }
+    // Plain names need no quotes, which the attribute's own would clash with.
+    const listed = named.map((name) => (/^[\p{L}_][\p{L}\p{N}_ -]*$/u.test(name) ? name : `'${name}'`))
+    return before === "" ? whole : `${before}${listed.join(", ")}${after}`
   })
-  return [...new Set(missing)]
+  return { text: written, missing }
 }
 
 /** Why an SVG can't be drawn: what kind of problem, and what it is, in words that say what to change. */
@@ -118,13 +124,15 @@ export const read = Effect.fnUntraced(function* (text: string, name: string, fon
 })
 
 const readAt = Effect.fnUntraced(function* (
-  text: string,
+  source: string,
   name: string,
   fonts: Fonts,
   found: Found,
   depth: number,
 ): Effect.fn.Return<Omit<Vector, "pictures" | "missingFonts">, Problem> {
-  for (const family of missingFamilies(text, fonts.families)) found.missingFonts.add(family)
+  const named = withFonts(source, fonts)
+  for (const family of named.missing) found.missingFonts.add(family)
+  const text = named.text
   if (/<foreignObject\b/.test(text)) {
     return yield* problem(
       "unsupported",

@@ -819,6 +819,9 @@ export const clearMargin = 6
  */
 export const platformLoudness = -14
 
+// Quieter than this, in LUFS, a recording says nothing there.
+const silence = -40
+
 /**
  * Listens to a film's mix, or a scene's, or a span's, as a movie of it would carry it. Measures its
  * loudness, and how far every line stands over the music and sounds under it, from the voices and
@@ -925,22 +928,26 @@ export const listen = Effect.fn("Movie.listen")(function* <E>({
     })),
   ].sort((a, b) => a.start - b.start)
   const placed = spoken.filter(({ start, end }) => end > start && start < video.durationInFrames)
-  const measured = placed.map(({ line, start, end }) => {
+  const measured = placed.flatMap(({ line, start, end }) => {
     const { voice: loud, under: quiet } = Loudness.over(
       weighted.voice,
       weighted.under,
       Math.round(start * samplesPerFrame),
       Math.round(end * samplesPerFrame),
     )
-    return {
-      line,
-      start,
-      end,
-      voice: loud,
-      under: quiet,
-      // Nothing under it at all is as clear as a line gets.
-      margin: Number.isFinite(quiet) ? loud - quiet : Number.POSITIVE_INFINITY,
-    }
+    // Where a recording says nothing, a pause or its tail, there's nothing to hear.
+    if (line.recording !== undefined && !(loud > silence)) return []
+    return [
+      {
+        line,
+        start,
+        end,
+        voice: loud,
+        under: quiet,
+        // Nothing under it at all is as clear as a line gets.
+        margin: Number.isFinite(quiet) ? loud - quiet : Number.POSITIVE_INFINITY,
+      },
+    ]
   })
 
   // What a model makes of each line, from the finished mix, a little round its edges.

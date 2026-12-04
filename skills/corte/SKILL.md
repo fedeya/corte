@@ -186,7 +186,8 @@ shares `look.ts`, `timeline.ts` and the motif (`references/project.md`). After e
    (`0.15,0.18,0.35,0.11` at 9:16, for the platforms' interface): it names, in seconds, every
    font, image, video or source a frame draws that the assets don't declare, which a render would
    stop at, text that doesn't fit its box or holds still past the frame's edge, the safe area or
-   its texture's edge, and characters its font lacks. Fix what it names, run it again, then review
+   its texture's edge, characters its font lacks, and an SVG's text in a font the film doesn't
+   have. Fix what it names, run it again, then review
    by eye.
 
 Once the film runs, start `bunx corte preview Film.ts` in the background and give the user its

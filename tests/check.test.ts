@@ -1,7 +1,7 @@
 import { BunServices } from "@effect/platform-bun"
 import { describe, expect, it } from "@effect/vitest"
 import { Effect, FileSystem, Schema } from "effect"
-import { Assets, Composition, Film, Pixels, Video } from "corte"
+import { Assets, Composition, Film, Pixels, Scene, Video } from "corte"
 import { assets } from "../examples/hello-video/settings.ts"
 import * as Check from "../packages/cli/src/check.ts"
 
@@ -386,7 +386,8 @@ describe("corte check", () => {
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem
       const directory = yield* fs.makeTempDirectoryScoped()
-      const checked = Effect.fnUntraced(function* (family: string) {
+      const bungee = new URL("../examples/turbina/assets/fonts/Bungee-Regular.ttf", import.meta.url)
+      const checked = Effect.fnUntraced(function* (family: string, fonts: Assets.Options["fonts"] = {}) {
         const file = `${directory}/${family.replaceAll(/\W/g, "")}.svg`
         yield* fs.writeFileString(
           file,
@@ -401,20 +402,28 @@ describe("corte check", () => {
         const prepared = yield* Composition.prepare(
           Film.composition({
             video: { width: 320, height: 180, fps: 10 },
-            assets: { fonts: { Body: assets.fonts.Inter }, images: [Logo] },
+            assets: { fonts: { Body: assets.fonts.Inter, ...fonts }, defaultFont: "Body", images: [Logo] },
             timeline: () => Film.shot(Card, Effect.sleep("1 second")),
           }),
         )
-        return (yield* Check.check(prepared)).picture
+        const drawing = prepared.assets.images.get(Scene.AssetId.make("Logo"))
+        return {
+          picture: (yield* Check.check(prepared)).picture,
+          content: drawing?.type === "image/svg+xml" ? drawing.drawing.content : "",
+        }
       })
-      const picture = yield* checked("Arial, sans-serif")
+      const { picture, content: inInter } = yield* checked("Arial, sans-serif")
       expect(picture.map(({ code, node, frames }) => [code, node, frames])).toEqual([["svg_font_missing", "r.0", 10]])
       expect(picture[0]?.message).toBe(
-        'Image "Logo" at r.0 sets text in "Arial", which none of assets.fonts is, so it\'s drawn in "Inter" instead: declare a font file whose face is "Arial", or export the SVG\'s text as paths',
+        'Image "Logo" at r.0 sets text in "Arial", which none of assets.fonts is, so it\'s drawn in "Inter" instead: declare a font under that name in assets.fonts, its own file or one with its metrics, or export the SVG\'s text as paths',
       )
       // A face it has, by the name its file gives it, or only a generic family: nothing to say.
-      expect(yield* checked("Inter")).toEqual([])
-      expect(yield* checked("sans-serif")).toEqual([])
+      expect((yield* checked("Inter")).picture).toEqual([])
+      expect((yield* checked("sans-serif")).picture).toEqual([])
+      // A font declared under the name it asks for draws it, here in another face.
+      const stood = yield* checked("Arial, sans-serif", { Arial: bungee })
+      expect(stood.picture).toEqual([])
+      expect(stood.content).not.toBe(inInter)
     }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
   )
 

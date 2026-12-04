@@ -248,7 +248,11 @@ Blend modes: `multiply`, `screen`, `overlay`, `darken`, `lighten`, `color-dodge`
   timeline reads its size, and a clip's length, with `yield* Assets.info(Logo)`. A logo or an icon
   as an SVG file is an image too, `Assets.image("Logo", new URL("./logo.svg", import.meta.url))`,
   drawn as vectors at any size: don't redraw it with `h.path` or turn it into a PNG. Its text is
-  drawn with the film's fonts; a picture it links to rather than embeds fails the load.
+  drawn with the film's fonts: a family it names (`font-family="Arial"`) is the font under that
+  key, or the one whose file's face it is, and otherwise the default, which `corte check` warns of
+  (`svg_font_missing`). Declare the font it asks for under its name, its own file or one with its
+  metrics, `fonts: { Arial: new URL("./fonts/Arimo-Bold.ttf", import.meta.url) }`. A picture it
+  links to rather than embeds fails the load.
 - Text without a style is 16 pixels and black, as in CSS: give a label its `fontSize` and `fill`.
 - `fit` is `contain` (default), `cover` or `fill`. `sampling: "pixelated"` for pixel art.
 - Text `y` is the **baseline** of the first line, not its top.

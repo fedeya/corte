@@ -59,8 +59,8 @@ export interface Box {
  *   cuts it before a source draws the texture on the frame.
  * - `text_missing_glyphs` (warning): text with characters its font has no glyph for, which draw as
  *   an empty box or nothing.
- * - `svg_font_missing` (warning): an SVG image whose text asks for a font family none of the
- *   composition's fonts is, so it's drawn in the default font instead.
+ * - `svg_font_missing` (warning): an SVG image whose text asks for a font family that is neither a
+ *   key of the composition's fonts nor a face of one, so it's drawn in the default font instead.
  */
 export interface Finding {
   readonly code:
@@ -202,7 +202,7 @@ const pictureOf = (
             severity: "warning",
             node,
             box,
-            message: `Image "${asset}" at ${node} sets text in ${named}, which none of assets.fonts is, so it's drawn in "${drawing.drawnIn}" instead: declare a font file whose face is ${named}, or export the SVG's text as paths`,
+            message: `Image "${asset}" at ${node} sets text in ${named}, which none of assets.fonts is, so it's drawn in "${drawing.drawnIn}" instead: declare a font under that name in assets.fonts, its own file or one with its metrics, or export the SVG's text as paths`,
           },
         ]
       }

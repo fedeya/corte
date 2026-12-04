@@ -196,6 +196,15 @@ it.effect("measures a recording played as dialogue, and doesn't hold a stopped o
         yield* Sound.play(
           Sound.fromSamples("demo", { sampleRate: 48_000, channels: [tone(300, 0.3, 1)], role: "dialogue" }),
         )
+        yield* at(1)
+        // A recording's tail where it says nothing.
+        yield* Sound.play(
+          Sound.fromSamples("tail", {
+            sampleRate: 48_000,
+            channels: [new Float32Array(48_000 * 0.4)],
+            role: "dialogue",
+          }),
+        )
         yield* at(1.5)
         // Stopped half way.
         const cut = yield* Host.say("Surprise!", { wait: false })
@@ -215,6 +224,7 @@ it.effect("measures a recording played as dialogue, and doesn't hold a stopped o
     expect(recording).toMatchObject({ startFrame: 0, endFrame: 10, text: "", transcript: "Wow." })
     expect(recording?.margin).toBeGreaterThan(10)
     expect(recording?.understood).toBeUndefined()
+    expect(heard.lines.some((line) => line.recording === "tail")).toBe(false)
     // Each line heard wrong, none warned about.
     expect(heard.lines.filter((line) => line.recording === undefined).map(({ understood }) => understood)).toEqual([
       0, 0, 0.5,

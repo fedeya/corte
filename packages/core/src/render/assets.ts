@@ -566,8 +566,10 @@ export interface Drawing {
   readonly content: string
   readonly pictures: ReadonlyArray<{ readonly type: RasterType; readonly bytes: Uint8Array }>
   /**
-   * The font families its text asks for that none of the composition's fonts is, which it draws in
-   * the default font instead: `corte check` names them.
+   * The font families its text asks for that are neither a key of the composition's fonts nor a
+   * face of one, which it draws in the default font instead: `corte check` names them. A family
+   * named by a key is drawn in that key's font: `fonts: { Arial: arimo }` draws a logo's Arial in
+   * Arimo, which has its metrics.
    */
   readonly missingFonts: ReadonlyArray<string>
 }
@@ -1145,7 +1147,7 @@ const loadAll = Effect.fn("Assets.load")(function* <R, E>(
         files: files.map(({ path }) => path),
         // resvg finds faces by the family their files name, not by the composition's keys.
         family: measured.families[measured.defaultFamily]?.face.family ?? measured.defaultFamily,
-        families: Object.values(measured.families).map(({ face }) => face.family),
+        keys: new Map(Object.entries(measured.families).map(([key, { face }]) => [key, face.family])),
       }).pipe(
         Effect.mapError(
           ({ kind, detail }) =>
