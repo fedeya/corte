@@ -67,6 +67,11 @@ const styleAttributes = /((?<![\w-])style\s*=\s*)(?:"([^"]*)"|'([^']*)')/gi
 // What's styled: a `<style>` sheet's contents, and each tag; never the text an SVG shows.
 const sheets = /(<style\b[^>]*>)([\s\S]*?)(<\/style>)/gi
 const tags = /<[A-Za-z][^<>]*>/g
+// A sheet's rules, outside any block they're nested in: what they select, and their declarations.
+const rules = /([^{}]*)\{([^{}]*)\}/g
+// The elements whose font draws text: the text itself, and what holds it and passes its font down.
+const textual = new Set(["text", "tspan", "textpath", "svg", "g", "a", "switch", "symbol", "use"])
+const nameOf = (tag: string) => /^<([A-Za-z][\w:.-]*)/.exec(tag)?.[1]?.toLowerCase() ?? ""
 
 /**
  * An SVG's text with each font family it names by a composition's key renamed to that font's face,
@@ -79,24 +84,58 @@ const withFonts = (text: string, fonts: Fonts) => {
   const faces = new Set([...fonts.keys.values()].map((face) => face.toLowerCase()))
   const missing = new Set<string>()
   const drawsText = /<text\b/.test(text)
+  // The classes and ids its elements carry, for a rule to apply to.
+  const classes = new Set(
+    [...text.matchAll(/(?<![\w-])class\s*=\s*(?:"([^"]*)"|'([^']*)')/gi)].flatMap(([, double, single]) =>
+      (double ?? single ?? "").split(/\s+/),
+    ),
+  )
+  const ids = new Set(
+    [...text.matchAll(/(?<![\w-])id\s*=\s*(?:"([^"]*)"|'([^']*)')/gi)].map(
+      ([, double, single]) => double ?? single ?? "",
+    ),
+  )
+  // Whether a rule can style text: one of its selectors ends on an element that draws or holds text,
+  // or any element, with classes and an id the SVG uses. `@font-face` names a family; it asks for none.
+  const stylesText = (selector: string) =>
+    !/^\s*@font-face/i.test(selector) &&
+    selector.split(",").some((part) => {
+      const last =
+        part
+          .trim()
+          .split(/[\s>+~]+/)
+          .at(-1) ?? ""
+      const element = /^[A-Za-z][\w-]*/.exec(last)?.[0]?.toLowerCase()
+      return (
+        (element === undefined || textual.has(element)) &&
+        [...last.matchAll(/\.([\w-]+)/g)].every(([, name = ""]) => classes.has(name)) &&
+        [...last.matchAll(/#([\w-]+)/g)].every(([, name = ""]) => ids.has(name))
+      )
+    })
   // A family list renamed, its `!important` kept after it; names that need quotes take `quote`, the
-  // one the attribute around them doesn't.
-  const rewrite = (list: string, quote = "'") => {
+  // one the attribute around them doesn't. Only a list that styles text asks for a font.
+  const rewrite = (list: string, quote = "'", styles = true) => {
     const [, families = "", priority = ""] = /^([\s\S]*?)(\s*!\s*important\s*)?$/i.exec(list) ?? []
     const names = families.split(",").map((name) => name.trim().replaceAll(/^["']|["']$|&quot;/g, ""))
     const named = names.map((name) => keys.get(name.toLowerCase()) ?? name)
     const asked = names.filter((name) => name !== "" && !generic.test(name))
-    if (asked.length > 0 && !named.some((name) => faces.has(name.toLowerCase())) && drawsText) {
+    if (asked.length > 0 && !named.some((name) => faces.has(name.toLowerCase())) && drawsText && styles) {
       missing.add(asked[0] ?? "")
     }
     const listed = named.map((name) => (/^[\p{L}_][\p{L}\p{N}_ -]*$/u.test(name) ? name : `${quote}${name}${quote}`))
     return `${listed.join(", ")}${priority}`
   }
-  const css = (sheet: string, quote = "'") =>
-    sheet.replaceAll(
+  const css = (declarations: string, quote = "'", styles = true) =>
+    declarations.replaceAll(
       cssFamilies,
       (_whole: string, ...groups: Array<string | undefined>) =>
-        `${groups[0] ?? groups[2] ?? ""}${rewrite(groups[1] ?? groups[3] ?? "", quote)}`,
+        `${groups[0] ?? groups[2] ?? ""}${rewrite(groups[1] ?? groups[3] ?? "", quote, styles)}`,
+    )
+  const sheet = (rulesOf: string) =>
+    rulesOf.replaceAll(
+      rules,
+      (_whole: string, selector: string, declarations: string) =>
+        `${selector}{${css(declarations, "'", stylesText(selector))}}`,
     )
   const quoted = (
     before: string,
@@ -105,16 +144,21 @@ const withFonts = (text: string, fonts: Fonts) => {
     as: (value: string, quote: string) => string,
   ) => (double === undefined ? `${before}'${as(single ?? "", '"')}'` : `${before}"${as(double, "'")}"`)
   const written = text
-    .replaceAll(sheets, (_whole: string, open: string, sheet: string, close: string) => `${open}${css(sheet)}${close}`)
-    .replaceAll(tags, (tag) =>
-      tag
+    .replaceAll(
+      sheets,
+      (_whole: string, open: string, rulesOf: string, close: string) => `${open}${sheet(rulesOf)}${close}`,
+    )
+    .replaceAll(tags, (tag) => {
+      // A rectangle's font draws nothing, nor does anything else's that holds no text.
+      const styles = textual.has(nameOf(tag))
+      return tag
         .replaceAll(familyAttributes, (_whole: string, before: string, double?: string, single?: string) =>
-          quoted(before, double, single, rewrite),
+          quoted(before, double, single, (list, quote) => rewrite(list, quote, styles)),
         )
         .replaceAll(styleAttributes, (_whole: string, before: string, double?: string, single?: string) =>
-          quoted(before, double, single, css),
-        ),
-    )
+          quoted(before, double, single, (declarations, quote) => css(declarations, quote, styles)),
+        )
+    })
   return { text: written, missing }
 }
 
