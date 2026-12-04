@@ -32,12 +32,21 @@ const unpremultiply = (pixels: Uint8Array): Uint8Array => {
 
 /** resvg over these assets: the SVG it draws for a frame, and that SVG rasterized. */
 const make = (assets: Loaded) => {
-  // An SVG image is drawn inline, from its drawing.
-  const images = new Map<Scene.AssetId, string>()
-  for (const [id, { type, bytes, drawing }] of assets.images) {
-    if (drawing === undefined) images.set(id, `data:${type};base64,${Base64.encode(bytes)}`)
+  // A picture as data; an SVG image drawn inline, the pictures it embeds as data too.
+  const dataOf = ({ type, bytes }: { readonly type: string; readonly bytes: Uint8Array }) =>
+    `data:${type};base64,${Base64.encode(bytes)}`
+  const images = new Map<Scene.AssetId, string | Svg.Inline>()
+  for (const [id, image] of assets.images) {
+    images.set(
+      id,
+      image.type === "image/svg+xml"
+        ? Svg.inline(image, (index) => {
+            const picture = image.drawing.pictures[index]
+            return picture === undefined ? "" : dataOf(picture)
+          })
+        : dataOf(image),
+    )
   }
-  const drawing = (id: Scene.AssetId) => assets.images.get(id)?.drawing
   const [fallback] = assets.files
   const font = {
     fontFiles: assets.files.map(({ path }) => path),
@@ -56,7 +65,7 @@ const make = (assets: Loaded) => {
     return yield* Svg.render({
       scene,
       fonts: assets.fonts,
-      hrefs: { image: (id) => images.get(id), video: (id, time) => frames.get(`${id}@${time}`), drawing },
+      hrefs: { image: (id) => images.get(id), video: (id, time) => frames.get(`${id}@${time}`) },
       layers,
       backend: "resvg",
     })

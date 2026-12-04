@@ -77,11 +77,35 @@ export class OutOfReachError extends Schema.TaggedError<OutOfReachError>("corte/
  * @category models
  */
 export interface Hrefs {
-  readonly image: (asset: Scene.AssetId) => string | undefined
+  /** A picture's href, or, for an SVG image, the markup the frame draws inline, `Svg.inline`. */
+  readonly image: (asset: Scene.AssetId) => string | Inline | undefined
   readonly video: (asset: Scene.AssetId, time: number) => string | undefined
-  /** An SVG image's drawing, `Assets.Image`'s `drawing`, drawn inline instead of as an href. */
-  readonly drawing?: (asset: Scene.AssetId) => Assets.Drawing | undefined
 }
+
+/**
+ * An SVG image as a frame draws it inline: its size and its markup, each picture it embeds given
+ * the href its backend gives it.
+ *
+ * @category models
+ */
+export interface Inline {
+  readonly width: number
+  readonly height: number
+  readonly markup: string
+}
+
+/**
+ * An SVG image, ready to draw inline: its drawing, each picture it embeds given the href `href`
+ * gives it, by its index in the drawing's `pictures`. A backend makes it once for each SVG image,
+ * and gives it from `Hrefs.image`.
+ *
+ * @category rendering
+ */
+export const inline = (image: Assets.VectorImage, href: (index: number) => string): Inline => ({
+  width: image.width,
+  height: image.height,
+  markup: Vector.withHrefs(image.drawing.content, href),
+})
 
 /** Per-frame `<defs>`: gradients, clips, masks and filters, each under an id unique to the frame. */
 interface Definitions {
@@ -1300,35 +1324,26 @@ const drawLayer = ({ href, x, y, width, height, sampling, opacity }: Layer) =>
   `<image x="${x}" y="${y}" width="${width}" height="${height}"${aspect.fill}${sampled[sampling]}` +
   `${opacity === undefined ? "" : ` opacity="${opacity}"`} xlink:href="${href}"/>`
 
-// An SVG image, drawn inline as an `<svg>` of its own, as vectors at any size. Its viewport clips it,
-// which resvg draws on pixels of its own, as a clipped group.
-const drawDrawing = Effect.fnUntraced(function* (
-  drawing: Assets.Drawing,
+// An SVG image, drawn inline as an `<svg>` of its own, as vectors at any size, `fit` in its box as a
+// picture's is. Its viewport clips it, which resvg draws on pixels of its own, as a clipped group.
+const drawInline = (
+  { width: naturalWidth, height: naturalHeight, markup }: Inline,
   { x, y, width, height, opacity, fit }: Scene.ImagePaint,
   context: Context,
-) {
+): Drawn | undefined => {
   if (width === 0 || height === 0) return undefined
   const seen = visible(context, { left: x, top: y, right: x + width, bottom: y + height }, opacity)
   if (seen === undefined) return undefined
-  const pictures: Array<string> = []
-  for (const [, key = ""] of drawing.content.matchAll(Vector.embeddedHrefs)) {
-    const href = context.hrefs.image(Scene.AssetId.make(key))
-    if (href === undefined) return yield* new MissingAsset({ kind: "image", key })
-    pictures.push(href)
-  }
-  let next = 0
-  const content = drawing.content.replaceAll(Vector.embeddedHrefs, () => pictures[next++] ?? "")
   const svg =
-    `<svg x="${x}" y="${y}" width="${width}" height="${height}" viewBox="${drawing.viewBox}"${aspect[fit ?? "contain"]}>` +
-    `${content}</svg>`
-  const drawn: Drawn = {
+    `<svg x="${x}" y="${y}" width="${width}" height="${height}" viewBox="0 0 ${naturalWidth} ${naturalHeight}"` +
+    `${aspect[fit ?? "contain"]}>${markup}</svg>`
+  return {
     svg: opacity === undefined ? svg : `<g opacity="${opacity}">${svg}</g>`,
     path: context.path,
     box: seen,
     pixmaps: [{ box: seen, path: context.path }],
   }
-  return drawn
-})
+}
 
 const draw = Effect.fnUntraced(function* (
   node: Scene.Node,
@@ -1386,10 +1401,9 @@ const draw = Effect.fnUntraced(function* (
     case "image":
     case "video": {
       const { asset, x, y, width, height, opacity, fit, sampling } = node.paint
-      const drawing = node.kind === "image" ? hrefs.drawing?.(asset) : undefined
-      if (drawing !== undefined) return yield* drawDrawing(drawing, node.paint, context)
       const href = node.kind === "image" ? hrefs.image(asset) : hrefs.video(asset, node.paint.time)
       if (href === undefined) return yield* new MissingAsset({ kind: node.kind, key: asset })
+      if (typeof href !== "string") return drawInline(href, node.paint, context)
       if (width === 0 || height === 0) return undefined
       const seen = visible(context, { left: x, top: y, right: x + width, bottom: y + height }, opacity)
       if (seen === undefined) return undefined

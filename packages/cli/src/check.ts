@@ -77,9 +77,11 @@ const declare = {
 // Every picture as an empty link: writing the SVG needs no decoded frame. SVG images are drawn, as
 // they would be.
 const placeholders = (assets: Composition.Prepared<unknown>["assets"]): Svg.Hrefs => ({
-  image: () => "",
+  image: (id) => {
+    const image = assets.images.get(id)
+    return image?.type === "image/svg+xml" ? Svg.inline(image, () => "") : ""
+  },
   video: () => "",
-  drawing: (id) => assets.images.get(id)?.drawing,
 })
 
 export const check = Effect.fnUntraced(function* <E>(prepared: Composition.Prepared<E>) {

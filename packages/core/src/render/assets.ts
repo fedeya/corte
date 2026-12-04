@@ -133,17 +133,25 @@ export class NotAnImageError extends Schema.TaggedError<NotAnImageError>("corte/
 }
 
 /**
- * A declared SVG a film can't draw: `problem` says what's wrong with it and what to change, such as
- * a link to a picture outside it, which a film doesn't fetch.
+ * A declared SVG a film can't draw. `kind` says what kind of problem: resvg can't read it or a
+ * picture in it (`unreadable`), it links to a picture outside it, which a film doesn't fetch
+ * (`linked`), it has what a film doesn't draw, such as a `<foreignObject>` (`unsupported`), resvg
+ * would draw nothing of what it has (`dropped`), or it has no size (`sizeless`). `detail` says what
+ * it is and what to change.
  *
  * @category errors
  */
 export class UnsupportedSvgError extends Schema.TaggedError<UnsupportedSvgError>("corte/Assets/UnsupportedSvgError")(
   "UnsupportedSvgError",
-  { asset: Schema.String, path: Schema.String, problem: Schema.String },
+  {
+    asset: Schema.String,
+    path: Schema.String,
+    kind: Schema.Literals(["unreadable", "linked", "unsupported", "dropped", "sizeless"]),
+    detail: Schema.String,
+  },
 ) {
   override get message(): string {
-    return `The SVG "${this.asset}" can't be drawn: ${this.problem}: ${this.path}`
+    return `The SVG "${this.asset}" can't be drawn: ${this.detail}: ${this.path}`
   }
 }
 
@@ -537,35 +545,63 @@ export interface FontFile {
  *
  * @category models
  */
-export type ImageType = "image/png" | "image/jpeg" | "image/webp" | "image/gif" | "image/svg+xml"
+export type ImageType = RasterType | "image/svg+xml"
 
 /**
- * An SVG image, read to draw inside a frame: its viewBox and what's inside its root, written plain,
- * its CSS applied, its shapes and text turned to paths with the film's fonts, and its ids its own.
+ * The formats of an image made of pixels, by MIME type.
+ *
+ * @category models
+ */
+export type RasterType = "image/png" | "image/jpeg" | "image/webp" | "image/gif"
+
+/**
+ * An SVG image, read to draw inline in a frame, as vectors at any size: its markup, written plain,
+ * its CSS applied, its shapes and text turned to paths with the film's fonts and its ids its own, and
+ * the pictures it embeds, which its markup names by index for a backend to give each an href,
+ * `Svg.inline`.
  *
  * @category models
  */
 export interface Drawing {
-  readonly viewBox: string
   readonly content: string
+  readonly pictures: ReadonlyArray<{ readonly type: RasterType; readonly bytes: Uint8Array }>
 }
 
 /**
- * A declared image, read: its id, the file it was read from, its format, its size in pixels and its
- * bytes.
+ * A declared image, read: its id, the file it was read from, its format, its size and its bytes. A
+ * raster's size is in pixels. An SVG's is its root's `width` and `height`, or its viewBox's, in its
+ * own units: a 24 by 24 icon is drawn as big as the box it's given. An SVG has its drawing too.
  *
  * @category models
  */
-export interface Image {
+export type Image = RasterImage | VectorImage
+
+interface ImageFields {
   readonly id: AssetId
   /** The file it was read from, as declared: its path or URL. None for a picture made in memory. */
   readonly from?: string
-  readonly type: ImageType
   readonly width: number
   readonly height: number
   readonly bytes: Uint8Array
-  /** An SVG's drawing, which the frame's SVG draws inline, at any size, as vectors. */
-  readonly drawing?: Drawing
+}
+
+/**
+ * An image made of pixels: a PNG, JPEG, WebP or GIF.
+ *
+ * @category models
+ */
+export interface RasterImage extends ImageFields {
+  readonly type: RasterType
+}
+
+/**
+ * An SVG image, which a frame draws inline, as vectors.
+ *
+ * @category models
+ */
+export interface VectorImage extends ImageFields {
+  readonly type: "image/svg+xml"
+  readonly drawing: Drawing
 }
 
 /**
@@ -657,7 +693,7 @@ export class Assets extends Context.Service<Assets, Loaded>()("corte/Assets") {}
 
 const decodeAssetId = Schema.decodeUnknownEffect(AssetId)
 
-const imageType = (bytes: Uint8Array): ImageType | undefined => {
+const imageType = (bytes: Uint8Array): RasterType | undefined => {
   const starts = (...signature: ReadonlyArray<number>) => signature.every((byte, index) => bytes[index] === byte)
   const ascii = (at: number, text: string) =>
     new TextEncoder().encode(text).every((byte, index) => bytes[at + index] === byte)
@@ -1086,15 +1122,15 @@ const loadAll = Effect.fn("Assets.load")(function* <R, E>(
     if (type === undefined) {
       const text = Vector.svgText(bytes)
       if (text === undefined) return yield* notAnImage
-      const { vector, embedded } = yield* Vector.read(text, `${id}-`, {
+      const { width, height, content, pictures } = yield* Vector.read(text, id, {
         files: files.map(({ path }) => path),
         family: measured.defaultFamily,
       }).pipe(
         Effect.mapError(
-          (problem) => new AssetError({ reason: new UnsupportedSvgError({ asset: id, path: file, problem }) }),
+          ({ kind, detail }) =>
+            new AssetError({ reason: new UnsupportedSvgError({ asset: id, path: file, kind, detail }) }),
         ),
       )
-      const { width, height, viewBox, content } = vector
       images.set(id, {
         id,
         from: String(handle.file),
@@ -1102,15 +1138,8 @@ const loadAll = Effect.fn("Assets.load")(function* <R, E>(
         width,
         height,
         bytes,
-        drawing: { viewBox, content },
+        drawing: { content, pictures },
       })
-      // What it embeds, as images of their own, which every backend draws.
-      for (const picture of embedded) {
-        const key = yield* decodeAssetId(picture.key).pipe(Effect.mapError(() => notAnImage))
-        if (images.has(key)) return yield* fail(new AssetNameTakenError({ key, first: "image", second: "image" }))
-        const size = yield* Effect.try({ try: () => imageSize(picture.bytes), catch: () => notAnImage })
-        images.set(key, { id: key, type: picture.type, width: size.width, height: size.height, bytes: picture.bytes })
-      }
       continue
     }
     const { width, height } = yield* Effect.try({ try: () => imageSize(bytes), catch: () => notAnImage })
