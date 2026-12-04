@@ -817,6 +817,35 @@ describe("corte check", () => {
     }).pipe(Effect.provide(BunServices.layer)),
   )
 
+  it.effect("counts every frame text past the edge shows on, when it comes back after a gap", () =>
+    Effect.gen(function* () {
+      // Past the right edge on frames 0–1 and 4–5, gone between.
+      const Blink = Video.view({
+        name: "Blink",
+        reads: { time: Video.Time },
+        view: (h) => {
+          const { frame } = h.reads.time
+          return h.group(
+            frame === 2 || frame === 3
+              ? null
+              : h.label.geometry({ x: 190, y: 20 }).style({ fontSize: 14, fill: "#FFFFFF" }).children("Back"),
+          )
+        },
+      })
+      const prepared = yield* Composition.prepare(
+        Film.composition({
+          video: { width: 200, height: 100, fps: 10 },
+          assets,
+          timeline: () => Film.shot(Blink, Effect.sleep("0.6 seconds")),
+        }),
+      )
+      const { picture } = yield* Check.check(prepared)
+      expect(picture.map(({ code, firstFrame, lastFrame, frames }) => [code, firstFrame, lastFrame, frames])).toEqual([
+        ["text_off_frame", 0, 5, 4],
+      ])
+    }).pipe(Effect.provide(BunServices.layer)),
+  )
+
   it.effect("tells text that moves slowly across the frame's edge from text that holds still past it", () =>
     Effect.gen(function* () {
       // A quarter of a pixel a frame, over 160 frames: it comes in all along.
