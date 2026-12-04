@@ -1239,22 +1239,20 @@ const settle = Effect.fnUntraced(function* (recorder: Recorder) {
 // in bars lands within a flick of it, so a program that ends on the line is on time.
 const pastBy = (moment: Moment.Moment, due: Moment.Moment) => moment.flicks - due.flicks > onLine
 
-// A shot of an exact length whose program ran past it, with the lines it waited on that ended past it:
-// a line it didn't wait on, said to ring out past the cut, isn't what ran over.
+// A shot of an exact length whose program ran past it, with the lines its program waited on that ended
+// past it, whenever they started: a line said with { wait: false }, to ring out past the cut, isn't
+// what ran over.
 const overrunOf = (recorder: Recorder, shot: OpenShot) => {
   if (shot.length?._tag !== "Exactly" || shot.end === undefined) return undefined
   const due = Moment.add(shot.start, shot.length.duration)
   const end = shot.end
   if (!pastBy(end, due)) return undefined
-  const lines = recorder.lines.flatMap(({ voice, text, start, end: said }) =>
-    said !== undefined &&
-    !Moment.isLessThan(start, shot.start) &&
-    Moment.isLessThan(start, due) &&
-    pastBy(said, due) &&
-    !Moment.isGreaterThan(said, end)
-      ? [{ voice, text, end: said }]
-      : [],
-  )
+  const lines = recorder.lines.flatMap((line) => {
+    const said = line.end
+    return recorder.waited.get(line) === shot && said !== undefined && pastBy(said, due)
+      ? [{ voice: line.voice, text: line.text, end: said }]
+      : []
+  })
   return new ShotOverrunError({ key: shot.key, length: shot.length.duration, start: shot.start, end, lines })
 }
 
