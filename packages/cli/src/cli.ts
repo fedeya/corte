@@ -164,7 +164,9 @@ const frame = Command.make(
       const index = yield* Scenes.globalFrame(selected, yield* Position.toFrame(at, fps))
       const picture = yield* prepared.sceneAt(index)
       const canvas = yield* (yield* Rasterizer.Rasterizer).prepare(prepared.assets)
-      const png = yield* canvas.png(picture)
+      const png = yield* canvas
+        .png(picture)
+        .pipe(Effect.catchTag("OutOfReachError", (error) => Effect.fail(error.inFrame(index))))
       const fs = yield* FileSystem.FileSystem
       yield* Output.publish(output, (path) => fs.writeFile(path, png))
       yield* say({ output, frame: index, time: index / fps, width: picture.width, height: picture.height }, [

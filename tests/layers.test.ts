@@ -517,3 +517,120 @@ it.effect("writes a layer as a plain group for a rasterizer that doesn't draw la
     expect(drawn).toContain('preserveAspectRatio="none" image-rendering="optimizeSpeed"')
   }).pipe(Effect.provide(BunServices.layer)),
 )
+
+// A still filmed as phone footage: zoomed far past the frame, turned, softened by a blur, in a
+// layer. resvg once drew the filter on a box grown from everything the group held and clamped the
+// groups inside to a few frames around it, so a clipped picture in the shot came out cut in two.
+it.effect("blurs a zoomed, turned picture in a layer as it draws it sharp, on every backend", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    const path = yield* Path.Path
+    const directory = yield* fs.makeTempDirectoryScoped()
+    // Bands of color crossed by white lines, drawn by corte itself: wherever a part of it lands shows.
+    const still = path.join(directory, "still.png")
+    const bands = [
+      "#D62828",
+      "#F77F00",
+      "#FCBF49",
+      "#90BE6D",
+      "#43AA8B",
+      "#277DA1",
+      "#577590",
+      "#7B2CBF",
+      "#C9184A",
+      "#3A0CA3",
+    ]
+    yield* fs.writeFile(
+      still,
+      yield* (yield* resvg()).canvas.png(
+        Scene.frame(
+          { width: 145, height: 255 },
+          Scene.group([
+            ...bands.map((fill, band) => Scene.rect({ x: 0, y: band * 25.5, width: 145, height: 25.5, fill })),
+            ...Array.from({ length: 12 }, (_, line) =>
+              Scene.rect({ x: line * 12, y: 0, width: 2, height: 255, fill: white }),
+            ),
+          ]),
+        ),
+      ),
+    )
+    const reference = yield* resvg({ ...fonts, images: [Assets.image("still", still)] })
+    const asset = Scene.AssetId.make("still")
+    // A quarter of a 1080 × 1920 shot: the picture 1.9 times as big and turned 2.4 degrees, with
+    // a smaller copy of it, clipped and turned, on top.
+    const shown = { width: 270, height: 480 }
+    const picture = Scene.group(
+      [
+        Scene.image({ asset, x: -10, y: -15, width: 290, height: 510, fit: "cover" }),
+        {
+          kind: "group",
+          clip: { x: 0, y: 0, width: 270, height: 254 },
+          children: [
+            {
+              kind: "group",
+              translate: { x: 100, y: 75 },
+              transform: { rotation: 12 },
+              children: [Scene.image({ asset, x: -25, y: -37.5, width: 50, height: 75, fit: "cover" })],
+            },
+          ],
+        },
+      ],
+      { x: -140, y: -140 },
+    )
+    const zoomed = (children: ReadonlyArray<Scene.Node>): Scene.Node => ({
+      kind: "group",
+      translate: { x: 142, y: 298 },
+      transform: { scale: 1.9, rotation: 2.4 },
+      children,
+    })
+    const blurred = (blur: number, children: ReadonlyArray<Scene.Node>): Scene.Node => ({
+      kind: "group",
+      blur,
+      children,
+    })
+    const filmed = (shot: Scene.Node) =>
+      Scene.frame(
+        shown,
+        Scene.group([
+          Scene.rect({ x: 0, y: 0, width: 270, height: 480, fill: "#000000" }),
+          layer({ filters: [{ kind: "grain", amount: 0.07, seed: 3 }] }, [shot]),
+        ]),
+      )
+    // The blur around the zoom, as the footage had it, and inside it, measured in the picture's units.
+    const shots = [
+      (blur: number) => filmed(blurred(blur, [zoomed([picture])])),
+      (blur: number) => filmed(zoomed([blurred(blur / 1.9, [picture])])),
+    ]
+    const canvases = [reference.canvas]
+    if (skiaBuild) {
+      canvases.push(yield* (yield* Rasterizer.Rasterizer.pipe(Effect.provide(Skia.layer))).prepare(reference.loaded))
+    }
+    for (const [canvas, shot] of canvases.flatMap((canvas) => shots.map((shot) => [canvas, shot] as const))) {
+      const [sharp, soft] = [yield* canvas.rgba(shot(0)), yield* canvas.rgba(shot(0.6))]
+      const at = (x: number, y: number) => {
+        const index = (y * shown.width + x) * 4
+        return Math.max(
+          ...[0, 1, 2].map((channel) => Math.abs((sharp[index + channel] ?? 0) - (soft[index + channel] ?? 0))),
+        )
+      }
+      // The corners, and a row across the small picture, where the blurred one used to stop.
+      const points = [
+        [2, 2],
+        [267, 2],
+        [2, 477],
+        [267, 477],
+        [20, 200],
+        [50, 200],
+        [70, 200],
+        [80, 200],
+        [100, 200],
+        [120, 200],
+      ] as const
+      for (const [x, y] of points) expect(at(x, y)).toBeLessThanOrEqual(64)
+      let differing = 0
+      for (let y = 0; y < shown.height; y++) for (let x = 0; x < shown.width; x++) if (at(x, y) > 64) differing++
+      // A blur this small only softens the lines' edges.
+      expect(differing / (shown.width * shown.height)).toBeLessThan(0.005)
+    }
+  }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
+)

@@ -149,6 +149,7 @@ const prepare = (binding: Binding, assets: Assets.Loaded) =>
             video: (id, time) => frames.get(`${id}@${time}`)?.href,
           },
           layers,
+          backend: "skia-cpu",
         })
         const shown = [...new Set([...frames.values()].map(({ href }) => href))]
         // Register what this frame shows and count it in use until the frame is drawn.
