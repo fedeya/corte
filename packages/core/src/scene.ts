@@ -333,6 +333,16 @@ export const TextStyle = Schema.Struct({
   /** Wraps the text at spaces into lines no wider than this, measured with the declared fonts. */
   maxWidth: Schema.optionalKey(Positive),
   /**
+   * Fits the text in this height: while its lines are taller, or a word is wider than `maxWidth`,
+   * its size shrinks, down to `minFontSize`. Still too big there, it overflows.
+   */
+  maxHeight: Schema.optionalKey(Positive),
+  /**
+   * The smallest size fitting shrinks text to, half its `fontSize` by default. Set alone, the text
+   * shrinks to keep each word inside `maxWidth`.
+   */
+  minFontSize: Schema.optionalKey(Positive),
+  /**
    * Which line's baseline sits at `y`: the first (the default), or the last, so text that wraps
    * grows upward from `y`, as a subtitle does from the bottom of the frame.
    */
@@ -601,17 +611,67 @@ export const BlendMode = Schema.Literals([
 export type BlendMode = typeof BlendMode.Type
 
 /**
- * Lays the children out one after another from the group's origin, so nothing needs measuring.
- * `align` places them across the stack and `justify` places the stack along its direction, each
- * the way `anchor` places text: `center` centers on the origin.
+ * Space inside a box, around what it lays out: the same on every side, `{ x, y }`, or each side's.
+ *
+ * @category groups
+ */
+export const Padding = Schema.Union([
+  Length,
+  Schema.Struct({ x: Length, y: Length }),
+  Schema.Struct({ top: Length, right: Length, bottom: Length, left: Length }),
+])
+export type Padding = typeof Padding.Type
+
+/**
+ * How a stack's box is drawn behind its children, as a rect is: its fill, stroke and corners.
+ *
+ * @category groups
+ */
+export const StackBox = Schema.Struct({
+  ...ShapeStyle.fields,
+  /** Corner radius on both axes, or just the horizontal one when `radiusY` is set. */
+  radius: Schema.optionalKey(Length),
+  /** Vertical corner radius. */
+  radiusY: Schema.optionalKey(Length),
+})
+export type StackBox = typeof StackBox.Type
+
+/**
+ * Lays the children out one after another, top to bottom or side by side, so nothing needs
+ * measuring.
+ *
+ * Without a size, from the group's origin: `align` places them across the stack and `justify`
+ * places the stack along its direction, each the way `anchor` places text: `center` centers on the
+ * origin.
+ *
+ * With a `width` or a `height`, the stack is that box, from its origin, its top-left corner, and lays
+ * its children out inside it, less its `padding`: `align` and `justify` place them in the box.
+ * `justify` can then spread them, `between` with the space left between them, `around` with half of
+ * it at either end, `evenly` with as much at the ends as between; `align: "stretch"` gives a child
+ * stack the box's size across. A child stack with `grow` takes that share of the space its siblings
+ * leave along the direction, and text in a column, without a `maxWidth` of its own, wraps at the
+ * box's width.
+ *
+ * Without a size, `padding` only grows the box around the children. `box` draws the box behind
+ * them, as a card's background.
  *
  * @category groups
  */
 export const Stack = Schema.Struct({
   direction: Schema.optionalKey(Schema.Literals(["column", "row"])),
   gap: Schema.optionalKey(Length),
-  align: Schema.optionalKey(Schema.Literals(["start", "center", "end"])),
-  justify: Schema.optionalKey(Schema.Literals(["start", "center", "end"])),
+  align: Schema.optionalKey(Schema.Literals(["start", "center", "end", "stretch"])),
+  justify: Schema.optionalKey(Schema.Literals(["start", "center", "end", "between", "around", "evenly"])),
+  /** The box's width: with it, or a height, the stack lays its children out inside its box. */
+  width: Schema.optionalKey(Length),
+  /** The box's height. */
+  height: Schema.optionalKey(Length),
+  /** Space inside the box, around the children. */
+  padding: Schema.optionalKey(Padding),
+  /** Inside a stack with a size along its direction, the share of the space left that this one takes. */
+  grow: Schema.optionalKey(Length),
+  /** Draws the stack's box behind its children: its size, or what its children take and its padding. */
+  box: Schema.optionalKey(StackBox),
 })
 export type Stack = typeof Stack.Type
 

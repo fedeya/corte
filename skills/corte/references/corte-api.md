@@ -200,7 +200,7 @@ export default Film.composition({
 | Element | Draws |
 |---|---|
 | `h.group(...)` / `h.group.<method>(...).children(...)` | Children, with `.translateBy({x,y})`, `.transform({...})`, `.opacity(n)`, `.clip(rect or {d})`, `.blur(px)`, `.shadow({x,y,blur,color,opacity})`, `.blend(mode)`, `.grayscale(n)`, `.saturate(n)`, `.brightness(n)`, `.contrast(n)`, `.hueRotate(deg)` |
-| `h.stack` | A group that lays children out: `.row()`, `.gap(px)`, `.align("start" \| "center" \| "end")`, `.justify(...)` |
+| `h.stack` | A group that lays children out: `.row()`, `.gap(px)`, `.align("start" \| "center" \| "end" \| "stretch")`, `.justify(... \| "between" \| "around" \| "evenly")`, `.size({ width, height })`, `.padding(...)`, `.grow(n)`, `.box({ fill, radius?, stroke? })` |
 | `h.layer` | A group drawn to its own pixels first: `.resolution(share)`, `.pixelated()`, `.filters({ kind: "dither", palette, pattern, bias }, { kind: "grain", amount, seed })` |
 | `h.mask(...)` | Inside a group: shows the group's other children only where the mask draws, by its alpha |
 | `h.rect.geometry({ x, y, width, height, radius?, radiusY? })` | Rectangle |
@@ -265,6 +265,15 @@ Blend modes: `multiply`, `screen`, `overlay`, `darken`, `lighten`, `color-dodge`
 - `path: { d, offset }` sets one line of text along a curve; animate `offset` to slide it.
 - `h.stack` lays out children by their bounds, so a title, a subtitle and a row of tags line up
   without measuring.
+- Without a size, a stack is as big as what it holds, placed around its origin: for a title and
+  its tags at a point. With `.size({ width, height })` it is that box, from its top-left, and lays
+  out inside it: `padding`, `justify` (`between`, `around`, `evenly` spread), `align("stretch")`,
+  cells with `.grow(1)` that split the space evenly whatever they hold, text in a column wrapping
+  at its width, and `.box({ fill, radius })` for a card's background. Use a sized stack whenever a
+  layout has to fit a frame: the same view makes 16:9 and 9:16 by its size alone, and a longer
+  title pushes the rest down instead of overlapping it.
+- `maxHeight` on text shrinks it to fit, down to `minFontSize` (half its size by default); past
+  that it overflows.
 - When nothing else fits, measure: read the fonts, `reads: { fonts: Video.Fonts }`, and call
   `Video.textWidth(h.reads.fonts, text, fontSize, family)`. Kerning isn't applied.
 
