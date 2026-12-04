@@ -1140,14 +1140,40 @@ const fadedOut = (node: Scene.Node) =>
   node.kind === "group" ? node.opacity === 0 : "opacity" in node.paint && node.paint.opacity === 0
 
 /**
- * The box of what a node draws in its parent's coordinates, as `boundsOf` measures it, but without
- * what's faded out: it still takes its place in a stack, but shows nothing there.
+ * The box of what a node draws in its parent's coordinates, as `boundsOf` measures it, a line's
+ * with no area, but without what shows nothing: what's faded out, a shape with neither fill nor
+ * stroke, what its group's mask lets nothing of through. That still takes its place in a stack.
  */
 const shownOf = (node: Scene.Node, fonts: Metrics.Fonts): Bounds | undefined => {
   if (fadedOut(node)) return undefined
-  if (node.kind !== "group") return boundsOf(node, fonts)
-  const content = contentOf(node, fonts, shownOf)
-  return content === undefined ? undefined : through(content, affineOf(node))
+  if (node.kind === "group") {
+    const content = throughMask(node, contentOf(node, fonts, shownOf), fonts)
+    return content === undefined ? undefined : through(content, affineOf(node))
+  }
+  return (node.kind === "rect" || node.kind === "ellipse" || node.kind === "path") && unpainted(node.paint)
+    ? undefined
+    : boundsOf(node, fonts)
+}
+
+/** Where two boxes meet, an edge or a corner included: a line's box has no area. */
+const touch = (one: Bounds, other: Bounds): Bounds | undefined => {
+  const met = {
+    left: Math.max(one.left, other.left),
+    top: Math.max(one.top, other.top),
+    right: Math.min(one.right, other.right),
+    bottom: Math.min(one.bottom, other.bottom),
+  }
+  return met.left <= met.right && met.top <= met.bottom ? met : undefined
+}
+
+/**
+ * What a group's children cover that its mask lets through, in the group's coordinates, where the
+ * mask is drawn: all of it without a mask, nothing through one that paints nothing.
+ */
+const throughMask = (group: Scene.GroupNode, content: Bounds | undefined, fonts: Metrics.Fonts) => {
+  if (content === undefined || group.mask === undefined) return content
+  const mask = union(group.mask.map((node) => paintedOf(node, fonts)))
+  return mask === undefined ? undefined : touch(content, mask)
 }
 
 /**
@@ -1159,7 +1185,7 @@ const paintedOf = (node: Scene.Node, fonts: Metrics.Fonts): Bounds | undefined =
   if (fadedOut(node)) return undefined
   switch (node.kind) {
     case "group": {
-      const content = contentOf(node, fonts, paintedOf)
+      const content = throughMask(node, contentOf(node, fonts, paintedOf), fonts)
       return content === undefined ? undefined : through(content, affineOf(node))
     }
     case "rect":
@@ -2237,26 +2263,34 @@ export const layout = (scene: Scene.Frame, fonts: Metrics.Fonts): ReadonlyArray<
         right: laid.box.right - inset.right,
         bottom: laid.box.bottom - inset.bottom,
       }
-      const shows = (past: Bounds) => {
-        const shown = within === undefined ? through(past, inside) : meet(through(past, inside), within)
-        return shown !== undefined && shown.right - shown.left > 0.5 && shown.bottom - shown.top > 0.5
+      // What's past it shows more than half a pixel along the side it runs past, and across it as
+      // much, or as little as a line drawn along that way has.
+      const shows = (past: Bounds, along: "x" | "y") => {
+        const shown = within === undefined ? through(past, inside) : touch(through(past, inside), within)
+        if (shown === undefined) return false
+        const width = shown.right - shown.left
+        const height = shown.bottom - shown.top
+        return along === "x"
+          ? width > 0.5 && (height > 0.5 || past.bottom === past.top)
+          : height > 0.5 && (width > 0.5 || past.right === past.left)
       }
       const overflows = laid.placed.some(({ child, bounds, offset }) => {
         // Where it draws: its place, moved by its own `translate` and `transform`, where it shows
-        // something. What's faded out takes its place, but doesn't run past the box.
+        // something. What shows nothing takes its place, but doesn't run past the box. Strokes are
+        // left out, as the stack leaves them out placing what it holds.
         const shown = shownOf(child, fonts)
         if (bounds === undefined || shown === undefined) return false
-        const own = meet(child.kind === "group" ? through(bounds, affineOf(child)) : bounds, shown)
+        const own = touch(child.kind === "group" ? through(bounds, affineOf(child)) : bounds, shown)
         if (own === undefined) return false
         const placed = shift(own, offset.x, offset.y)
         const across =
           width !== undefined &&
-          ((placed.left < inner.left - 0.5 && shows({ ...placed, right: Math.min(placed.right, inner.left) })) ||
-            (placed.right > inner.right + 0.5 && shows({ ...placed, left: Math.max(placed.left, inner.right) })))
+          ((placed.left < inner.left - 0.5 && shows({ ...placed, right: Math.min(placed.right, inner.left) }, "x")) ||
+            (placed.right > inner.right + 0.5 && shows({ ...placed, left: Math.max(placed.left, inner.right) }, "x")))
         const down =
           height !== undefined &&
-          ((placed.top < inner.top - 0.5 && shows({ ...placed, bottom: Math.min(placed.bottom, inner.top) })) ||
-            (placed.bottom > inner.bottom + 0.5 && shows({ ...placed, top: Math.max(placed.top, inner.bottom) })))
+          ((placed.top < inner.top - 0.5 && shows({ ...placed, bottom: Math.min(placed.bottom, inner.top) }, "y")) ||
+            (placed.bottom > inner.bottom + 0.5 && shows({ ...placed, top: Math.max(placed.top, inner.bottom) }, "y")))
         return across || down
       })
       found.push({ node: path, kind: node.kind, box, stack: { box: through(laid.box, inside), overflows } })

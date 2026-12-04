@@ -666,3 +666,27 @@ it.effect("wraps a boxed label in a column inside its box's padding, and keeps t
     expect(wrapped === undefined ? 0 : wrapped.right - wrapped.left).toBeCloseTo(72, 6)
   }).pipe(Effect.provide(BunServices.layer)),
 )
+
+it.effect("tells a stack overflows by what its children show: a line, and what a mask lets through", () =>
+  Effect.gen(function* () {
+    const { loaded } = yield* resvg()
+    const overflows = (child: Scene.Node) =>
+      Svg.layout(
+        Scene.frame(
+          { width: 320, height: 180 },
+          Scene.group([{ kind: "group", stack: { direction: "row", width: 100, height: 40 }, children: [child] }]),
+        ),
+        loaded.fonts,
+      ).find(({ node }) => node === "r.0")?.stack?.overflows
+    // A line has no area, but runs 100 px past the stack. Its stroke is left out, as the stack leaves
+    // it out placing the line on its top edge.
+    expect(overflows(Scene.path({ d: "M0 0 H200", stroke: { color: "#FFFFFF", width: 4 } }))).toBe(true)
+    expect(overflows(Scene.path({ d: "M0 20 H90", stroke: { color: "#FFFFFF", width: 4 } }))).toBe(false)
+    // A square past the stack, under a mask that paints nothing, or only within the stack.
+    const square = Scene.rect({ x: 0, y: 0, width: 100, height: 100, fill: "#FFFFFF" })
+    const under = (mask: ReadonlyArray<Scene.Node>): Scene.Node => ({ kind: "group", mask, children: [square] })
+    expect(overflows(under([]))).toBe(false)
+    expect(overflows(under([Scene.rect({ x: 0, y: 0, width: 100, height: 40, fill: "#FFFFFF" })]))).toBe(false)
+    expect(overflows(under([Scene.rect({ x: 0, y: 0, width: 100, height: 80, fill: "#FFFFFF" })]))).toBe(true)
+  }).pipe(Effect.provide(BunServices.layer)),
+)
