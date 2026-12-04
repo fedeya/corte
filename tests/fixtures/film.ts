@@ -18,6 +18,9 @@ const film = Film.composition({
         Blue,
         Effect.gen(function* () {
           yield* Sound.play(tick)
+          // Stopped as it starts, between two frames: it plays nothing, so it isn't heard.
+          const silenced = yield* Sound.play(tick)
+          yield* silenced.stop
           // Wholly past the film's end: warned of, and not heard.
           yield* Sound.play(tick, { offset: "2 seconds" })
           yield* Effect.sleep("0.3 seconds")

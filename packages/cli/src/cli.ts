@@ -231,8 +231,8 @@ const framesBefore = (moment: Moment.Moment, fps: number) =>
   moment.flicks <= 0 ? 0 : Moment.toFrame(Moment.fromFlicksUnsafe(moment.flicks - 1), fps) + 1
 
 // A film's sounds and lines, exactly: from the frame each starts in to the first frame it's over by,
-// and the seconds between. One the film doesn't play any of, wholly before or after it, isn't heard,
-// as the soundtrack leaves it out; the warnings say so.
+// and the seconds between. One the film doesn't play any of, wholly before or after it, or stopped as
+// it starts, isn't heard, as the soundtrack leaves it out; the warnings say so.
 const filmAudio = (timing: Film.Timing, video: Composition.Spec): ReadonlyArray<Heard> => {
   const span = (start: Moment.Moment, end: Moment.Moment) => ({
     startFrame: Math.max(0, Moment.toFrame(start, video.fps)),
@@ -240,15 +240,22 @@ const filmAudio = (timing: Film.Timing, video: Composition.Spec): ReadonlyArray<
     startSeconds: secondsOf(start),
     endSeconds: secondsOf(end),
   })
+  // Between two frames, one that ends as it starts would still span the frame it's in.
+  const lasts = ({ start, end }: { readonly start: Moment.Moment; readonly end: Moment.Moment }) =>
+    Moment.isGreaterThan(end, start)
   const heard: ReadonlyArray<Heard> = [
-    ...timing.sounds.map((sound) => ({ ...span(sound.start, sound.end), role: sound.role, source: sound.sound })),
-    ...timing.lines.map((line) => ({
-      ...span(line.start, line.end),
-      role: "dialogue" as const,
-      ...(line.speaker === undefined ? {} : { speaker: line.speaker }),
-      caption: line.caption ?? line.text,
-      source: line.voice,
-    })),
+    ...timing.sounds
+      .filter(lasts)
+      .map((sound) => ({ ...span(sound.start, sound.end), role: sound.role, source: sound.sound })),
+    ...timing.lines
+      .filter(lasts)
+      .map((line) => ({
+        ...span(line.start, line.end),
+        role: "dialogue" as const,
+        ...(line.speaker === undefined ? {} : { speaker: line.speaker }),
+        caption: line.caption ?? line.text,
+        source: line.voice,
+      })),
   ]
   return heard.filter(({ startFrame, endFrame }) => startFrame < endFrame)
 }
