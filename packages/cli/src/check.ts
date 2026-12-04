@@ -108,18 +108,27 @@ export const check = Effect.fnUntraced(function* <E>(prepared: Composition.Prepa
       continue
     }
     // Written as for resvg, without the pictures: a node resvg couldn't reach, once for each node.
-    // Each layer is written as a render writes it, its children on the layer's own pixels, which
-    // are left blank, and the frame shows the layer's picture in their place.
-    const write = (scene: Scene.Frame, layers: Svg.Layers) =>
-      Svg.render({ scene, fonts: assets.fonts, hrefs: placeholders(assets), layers, backend: "resvg" })
-    const unreached = yield* Svg.resolveLayers({
+    // Its layers are written first as groups. Only a frame that can't be written so is written as a
+    // render writes it, each layer's children on the layer's own pixels, left blank, and the frame
+    // with the layer's picture in their place: planning a layer culls what it can't show, but costs
+    // a frame of pixels.
+    const write = (scene: Scene.Frame, layers?: Svg.Layers) =>
+      Svg.render({
+        scene,
+        fonts: assets.fonts,
+        hrefs: placeholders(assets),
+        ...(layers === undefined ? {} : { layers }),
+        backend: "resvg",
+      })
+    const asRendered = Svg.resolveLayers({
       scene: built.value,
       fonts: assets.fonts,
       sources: new Map([...assets.sources.keys()].map((key) => [key, idle])),
       draw: (scene, layers) => write(scene, layers).pipe(Effect.as(new Uint8Array(scene.width * scene.height * 4))),
       register: () => Effect.succeed(""),
-    }).pipe(
-      Effect.flatMap((layers) => write(built.value, layers)),
+    }).pipe(Effect.flatMap((layers) => write(built.value, layers)))
+    const unreached = yield* write(built.value).pipe(
+      Effect.catchTag("OutOfReachError", () => asRendered),
       Effect.as(undefined),
       Effect.catchTag("OutOfReachError", Effect.succeed),
       // What else stops writing it, a name it doesn't declare, is found below.
