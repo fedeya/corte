@@ -23,7 +23,7 @@ assets: {
 
 Each file is one face, so weights and italics are keys of their own. corte reads each file's family name, weight and style and asks the renderer for exactly that face, so a key needn't match the file. Naming a key that isn't declared is a typed `MissingAsset` error rather than a silent fallback.
 
-A film that draws no text needs no font: leave `fonts` out. Text in one that declares none fails where it's drawn with `NoFontsError`, naming where it is, and `corte check` reports it before a render.
+A film that draws no text needs no font: leave `fonts` out. Text in one that declares none fails where it's drawn with `Svg.TextWithoutFontError`, naming the text, its node and the frame, and `corte check` reports it before a render.
 
 ## Lines
 

@@ -35,24 +35,17 @@ export const AssetKind = Schema.Literals(["font", "image", "video", "sound", "so
 export type AssetKind = typeof AssetKind.Type
 
 /**
- * A film draws text and `assets.fonts` declares no font to set it in. A film without text needs
- * none. `path` is where the text is in the frame, as `corte inspect` prints it; `asset`, the SVG
- * image whose text it is.
+ * An SVG image draws text, and `assets.fonts` declares no font to set it in: declare one, or export
+ * the SVG's text as paths. `asset` is the image, `path` its file.
  *
  * @category errors
  */
 export class NoFontsError extends Schema.TaggedError<NoFontsError>("corte/Assets/NoFontsError")("NoFontsError", {
-  path: Schema.optionalKey(Schema.String),
-  asset: Schema.optionalKey(Schema.String),
+  asset: Schema.String,
+  path: Schema.String,
 }) {
   override get message(): string {
-    const what =
-      this.asset !== undefined
-        ? `The SVG "${this.asset}" draws text`
-        : this.path !== undefined
-          ? `The text at ${this.path} needs a font`
-          : "Text needs a font"
-    return `${what}, and assets.fonts declares none: declare the font to set it in`
+    return `The SVG "${this.asset}" (${this.path}) draws text, and assets.fonts declares no font to set it in: declare one, or export its text as paths`
   }
 }
 
@@ -515,15 +508,26 @@ const identity = <A>(a: A) => a
  *
  * @category models
  */
-export interface Options<Sources extends Pixels.Any = Pixels.Source<never>> {
-  /**
-   * Font files by key. Text names a key in `family`; text that names none uses `defaultFont`.
-   * Each file is one face, so weights are keys of their own: `{ Inter, "Inter Bold": bold }`. A
-   * film that draws no text needs none; one that does fails with `NoFontsError` where it's drawn.
-   */
-  readonly fonts?: Readonly<Record<string, Source>>
-  /** The key for text that names none. Only needed when there is more than one font. */
-  readonly defaultFont?: string
+export type Options<Sources extends Pixels.Any = Pixels.Source<never>> = FontOptions & Files<Sources>
+
+/**
+ * The fonts text is set in: files by key. Text names a key in `family`; text that names none uses
+ * `defaultFont`, which is only needed when there is more than one font. Each file is one face, so
+ * weights are keys of their own: `{ Inter, "Inter Bold": bold }`. A film that draws no text needs
+ * no font; text in one that declares none fails where it's drawn, with `Svg.TextWithoutFontError`.
+ *
+ * @category models
+ */
+export type FontOptions =
+  | { readonly fonts?: undefined; readonly defaultFont?: undefined }
+  | { readonly fonts: Readonly<Record<string, Source>>; readonly defaultFont?: string | undefined }
+
+/**
+ * The files a composition draws and plays besides its fonts, and its sources of pixels.
+ *
+ * @category models
+ */
+export interface Files<Sources extends Pixels.Any = Pixels.Source<never>> {
   /** Image files the composition draws, made with `Assets.image`: `h.image.source(Logo)` draws one. */
   readonly images?: ReadonlyArray<ImageFile>
   /** Video files the composition draws frames of, made with `Assets.video`, decoded with FFmpeg. */
@@ -737,7 +741,7 @@ const pathOf = (source: Source) =>
  *
  * @category loading
  */
-export const fonts = Effect.fn("Assets.fonts")(function* (options: Pick<Options, "fonts" | "defaultFont">) {
+export const fonts = Effect.fn("Assets.fonts")(function* (options: FontOptions) {
   const fs = yield* FileSystem.FileSystem
   const declared = options.fonts ?? {}
   const { defaultFont } = options
@@ -1158,7 +1162,7 @@ const loadAll = Effect.fn("Assets.load")(function* <R, E>(
       if (text === undefined) return yield* notAnImage
       const fallback = measured.defaultFamily
       if (fallback === undefined && Vector.textIn(text)) {
-        return yield* fail(new NoFontsError({ asset: id }))
+        return yield* fail(new NoFontsError({ asset: id, path: file }))
       }
       const { width, height, content, pictures, missingFonts } = yield* Vector.read(text, id, {
         files: files.map(({ path }) => path),

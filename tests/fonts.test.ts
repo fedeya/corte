@@ -1,9 +1,10 @@
 import { BunServices } from "@effect/platform-bun"
 import { expect, it } from "@effect/vitest"
 import { Effect, FileSystem } from "effect"
+import { existsSync } from "node:fs"
 import { fileURLToPath } from "node:url"
 import { inter } from "../examples/hello-video/settings.ts"
-import { Assets, Scene } from "corte"
+import { Assets, Rasterizer, Scene, Skia } from "corte"
 import { fonts, mono, resvg } from "./support.ts"
 import * as Metrics from "../packages/core/src/text/metrics.ts"
 
@@ -60,6 +61,10 @@ it.effect("names fonts by any key: the SVG names the face the file holds", () =>
 
 it.effect("draws a film without text with no font, and names the text and the SVG that need one", () =>
   Effect.gen(function* () {
+    // A default font needs fonts to choose it from.
+    // @ts-expect-error: `defaultFont` without `fonts`
+    const alone: Assets.Options = { defaultFont: "Inter" }
+    expect(alone).toEqual({ defaultFont: "Inter" })
     const { look } = yield* resvg({})
     const blank = yield* look(
       Scene.frame(
@@ -71,9 +76,9 @@ it.effect("draws a film without text with no font, and names the text and the SV
     expect(blank.svg).not.toContain("font-family")
 
     const error = yield* Effect.flip(look(line()))
-    expect(error).toMatchObject({ _tag: "AssetError", reason: { _tag: "NoFontsError", path: "r.1" } })
+    expect(error).toMatchObject({ _tag: "TextWithoutFontError", node: "r.1", text: "iiiiiiii" })
     expect(error.message).toBe(
-      "The text at r.1 needs a font, and assets.fonts declares none: declare the font to set it in",
+      'Text "iiiiiiii" at r.1 names no font, and assets.fonts declares none: declare the font to set it in',
     )
 
     const fs = yield* FileSystem.FileSystem
@@ -82,13 +87,21 @@ it.effect("draws a film without text with no font, and names the text and the SV
       `<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20" viewBox="0 0 40 20">${body}</svg>`
     yield* fs.writeFileString(`${directory}/dot.svg`, svg('<circle cx="10" cy="10" r="5" fill="#00FF00"/>'))
     yield* fs.writeFileString(`${directory}/sign.svg`, svg('<text x="0" y="15">Open</text>'))
+    // Text commented out, or with nothing in it, sets nothing.
+    yield* fs.writeFileString(
+      `${directory}/quiet.svg`,
+      svg('<!-- <text x="0" y="15">Open</text> --><text x="0" y="15"> </text><text/><circle cx="5" cy="5" r="2"/>'),
+    )
     const format = { fps: 30, width: 320 }
-    const loaded = yield* Assets.load({ images: [Assets.image("dot", `${directory}/dot.svg`)] }, format)
+    const loaded = yield* Assets.load(
+      { images: [Assets.image("dot", `${directory}/dot.svg`), Assets.image("quiet", `${directory}/quiet.svg`)] },
+      format,
+    )
     expect(loaded.fonts).toEqual({ families: {} })
     const sign = yield* Effect.flip(Assets.load({ images: [Assets.image("sign", `${directory}/sign.svg`)] }, format))
-    expect(sign.reason).toMatchObject({ _tag: "NoFontsError", asset: "sign" })
+    expect(sign.reason).toMatchObject({ _tag: "NoFontsError", asset: "sign", path: `${directory}/sign.svg` })
     expect(sign.message).toBe(
-      'The SVG "sign" draws text, and assets.fonts declares none: declare the font to set it in',
+      `The SVG "sign" (${directory}/sign.svg) draws text, and assets.fonts declares no font to set it in: declare one, or export its text as paths`,
     )
   }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
 )
@@ -120,4 +133,25 @@ it.effect("tells a font's missing characters from its character map, past those 
     // A variation selector picks how the character before it is drawn: it needs no glyph of its own.
     expect(Metrics.missing(metrics, "✓\uFE0F ✓\uFE0E")).toEqual([])
   }).pipe(Effect.provide(BunServices.layer)),
+)
+
+const skiaBuild =
+  process.platform === "darwin" &&
+  process.arch === "arm64" &&
+  existsSync(fileURLToPath(new URL("../packages/skia-darwin-arm64/corte_skia.node", import.meta.url)))
+
+it.effect.skipIf(!skiaBuild)("draws a film without text with no font on Skia too", () =>
+  Effect.gen(function* () {
+    const loaded = yield* Assets.load({}, { fps: 30, width: 40 })
+    const skia = yield* Rasterizer.Rasterizer.pipe(Effect.provide(Skia.layer))
+    const canvas = yield* skia.prepare(loaded)
+    const frame = Scene.frame(
+      { width: 40, height: 20 },
+      Scene.group([Scene.rect({ x: 0, y: 0, width: 40, height: 20, fill: "#FF0000" })]),
+    )
+    const rgba = yield* canvas.rgba(frame)
+    expect([...rgba.subarray((10 * 40 + 20) * 4, (10 * 40 + 20) * 4 + 3)]).toEqual([255, 0, 0])
+    const error = yield* Effect.flip(canvas.rgba(Scene.frame({ width: 40, height: 20 }, line().root)))
+    expect(error).toMatchObject({ _tag: "TextWithoutFontError", node: "r.1" })
+  }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
 )

@@ -6,7 +6,7 @@ import type * as Scope from "effect/Scope"
 import type * as Scene from "../scene.ts"
 import type { SourceError } from "../pixels.ts"
 import type { AssetError, Loaded } from "./assets.ts"
-import type { MissingAsset, OutOfReachError } from "./svg.ts"
+import type { MissingAsset, OutOfReachError, TextWithoutFontError } from "./svg.ts"
 
 /**
  * The rasterizers there are: resvg, and Skia on the CPU.
@@ -60,19 +60,6 @@ export class RasterFailedError extends Schema.TaggedError<RasterFailedError>("co
 }
 
 /**
- * The backend draws text with a fallback font, and the assets it was given have none.
- *
- * @category errors
- */
-export class NoFallbackFontError extends Schema.TaggedError<NoFallbackFontError>(
-  "corte/Rasterizer/NoFallbackFontError",
-)("NoFallbackFontError", {}) {
-  override get message(): string {
-    return "The assets have no font to fall back to"
-  }
-}
-
-/**
  * A native backend has no build for this machine, or was installed without it.
  *
  * @category errors
@@ -116,7 +103,7 @@ export class BackendLoadError extends Schema.TaggedError<BackendLoadError>("cort
  */
 export class RasterError extends Schema.TaggedError<RasterError>("corte/Rasterizer/RasterError")("RasterError", {
   backend: Backend,
-  reason: Schema.Union([RasterFailedError, NoFallbackFontError, BackendNotInstalledError, BackendLoadError]),
+  reason: Schema.Union([RasterFailedError, BackendNotInstalledError, BackendLoadError]),
 }) {
   override readonly cause = this.reason
 
@@ -131,7 +118,7 @@ export class RasterError extends Schema.TaggedError<RasterError>("corte/Rasteriz
  *
  * @category errors
  */
-export type DrawError = RasterError | MissingAsset | OutOfReachError | AssetError | SourceError
+export type DrawError = RasterError | MissingAsset | OutOfReachError | TextWithoutFontError | AssetError | SourceError
 
 /**
  * A rasterizer ready for the frames of one composition, with its assets loaded.

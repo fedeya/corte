@@ -97,9 +97,12 @@ describe("corte check", () => {
           }),
         ).pipe(Effect.flatMap((prepared) => Check.check(prepared)))
       const titled = yield* checked(true)
-      expect(titled.undeclared.map(({ kind, key, frames }) => [kind, key, frames])).toEqual([["font", "", 10]])
-      expect(titled.undeclared[0]?.message).toBe(
-        "Text names no font, and assets.fonts declares none: declare the font to set it in",
+      expect(titled.undeclared).toEqual([])
+      expect(titled.picture.map(({ code, node, text, frames }) => [code, node, text, frames])).toEqual([
+        ["text_without_font", "r.1", "Hi", 10],
+      ])
+      expect(titled.picture[0]?.message).toBe(
+        'Text "Hi" at r.1 names no font, and assets.fonts declares none: declare the font to set it in',
       )
       const plain = yield* checked(false)
       expect([plain.undeclared, plain.broken, plain.picture]).toEqual([[], [], []])

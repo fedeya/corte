@@ -22,7 +22,7 @@ pub struct Assets {
 
 impl Assets {
     // The first font is the fallback; text picks the others by the family, weight and style the
-    // SVG names.
+    // SVG names. A film without text may declare no font, and then `font_family` is empty.
     pub fn new(fonts: Vec<Vec<u8>>, font_family: String) -> Result<Self> {
         let mut database = fontdb::Database::new();
         for font in fonts {
@@ -30,8 +30,9 @@ impl Assets {
             database.load_font_data(font);
             ensure!(database.len() > before, "no font face loaded from a declared font");
         }
-        ensure!(database.faces().next().is_some(), "no font face loaded");
-        database.set_sans_serif_family(&font_family);
+        if !font_family.is_empty() {
+            database.set_sans_serif_family(&font_family);
+        }
         Ok(Self {
             fonts: database,
             font_family,

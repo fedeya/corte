@@ -37,8 +37,14 @@ const placeholders = /corte:picture:(\d+)/g
 export const withHrefs = (content: string, href: (index: number) => string): string =>
   content.replaceAll(placeholders, (_, index: string) => href(Number(index)))
 
-/** Whether an SVG has text to set, in a `<text>` of any prefix. */
-export const textIn = (text: string): boolean => /<(?:[\w.-]+:)?text\b/.test(text)
+/**
+ * Whether an SVG has text to set: a `<text>` of any prefix with something in it, outside comments
+ * and CDATA sections.
+ */
+export const textIn = (text: string): boolean =>
+  /<(?:[\w.-]+:)?text\b[^>]*(?<!\/)>(?!\s*<\/(?:[\w.-]+:)?text\s*>)/.test(
+    text.replaceAll(/<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>/g, ""),
+  )
 
 /** The fonts an SVG's text is drawn with: the film's own, never the machine's. */
 export interface Fonts {
