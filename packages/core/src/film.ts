@@ -50,6 +50,7 @@ import {
 } from "./internal/timeline.ts"
 import * as Wav from "./internal/wav.ts"
 import * as Moment from "./moment.ts"
+import type * as Pixels from "./pixels.ts"
 import * as Assets from "./render/assets.ts"
 import * as Scene from "./scene.ts"
 import type * as Sound from "./sound.ts"
@@ -1297,7 +1298,7 @@ const overlaps = (lines: ReadonlyArray<Spoken>) => {
  *
  * @category models
  */
-export interface Options<Props, E, R, RA, S, C = never> {
+export interface Options<Props, E, R, Sources extends ReadonlyArray<Pixels.Any>, C = never> {
   /**
    * Its size and frame rate, and nothing else: it lasts as long as its timeline keeps a shot on
    * screen, so a `Composition.Spec`, which has a length, isn't one.
@@ -1309,7 +1310,7 @@ export interface Options<Props, E, R, RA, S, C = never> {
    */
   readonly props?: Schema.Codec<Props, unknown> | undefined
   /** What it draws with. A source whose own `prepare` fails puts its errors in `E`. */
-  readonly assets: Assets.Options<RA, S>
+  readonly assets: Assets.Options<Sources>
   /** The film's timeline, laid out once a preparation, with the film's props. */
   readonly timeline: (props: Props) => Effect.Effect<void, E, R>
   /**
@@ -1393,11 +1394,21 @@ export type Needs<R> = Exclude<Exclude<Exclude<R, Assets.Assets>, Scope.Scope>, 
  *
  * @category constructors
  */
-export function composition<E = never, R = never, RA = never, S = never, C = never>(
-  options: Options<Record<never, never>, E, R, RA, S, C> & { readonly props?: undefined },
+export function composition<
+  E = never,
+  R = never,
+  const Sources extends ReadonlyArray<Pixels.Any> = readonly [],
+  C = never,
+>(
+  options: Options<Record<never, never>, E, R, Sources, C> & { readonly props?: undefined },
 ): Composition.Composition<
-  Exclude<E, InvalidValueError> | C | LayoutError | ShotBetweenFramesError | SceneTreeError | S,
-  Needs<R> | RA,
+  | Exclude<E, InvalidValueError>
+  | C
+  | LayoutError
+  | ShotBetweenFramesError
+  | SceneTreeError
+  | Pixels.Error<Sources[number]>,
+  Needs<R> | Pixels.Services<Sources[number]>,
   Composition.NoProps
 >
 /**
@@ -1405,40 +1416,71 @@ export function composition<E = never, R = never, RA = never, S = never, C = nev
  *
  * @category constructors
  */
-export function composition<Props, E = never, R = never, RA = never, S = never, C = never>(
-  options: Options<Props, E, R, RA, S, C> & { readonly props: Schema.Codec<Props, unknown> },
+export function composition<
+  Props,
+  E = never,
+  R = never,
+  const Sources extends ReadonlyArray<Pixels.Any> = readonly [],
+  C = never,
+>(
+  options: Options<Props, E, R, Sources, C> & { readonly props: Schema.Codec<Props, unknown> },
 ): Composition.Composition<
-  Exclude<E, InvalidValueError> | C | LayoutError | ShotBetweenFramesError | SceneTreeError | S,
-  Needs<R> | RA,
+  | Exclude<E, InvalidValueError>
+  | C
+  | LayoutError
+  | ShotBetweenFramesError
+  | SceneTreeError
+  | Pixels.Error<Sources[number]>,
+  Needs<R> | Pixels.Services<Sources[number]>,
   Props
 >
-export function composition<Props, E, R, RA, S, C>(
+export function composition<Props, E, R, Sources extends ReadonlyArray<Pixels.Any>, C>(
   options:
-    | (Options<Record<never, never>, E, R, RA, S, C> & { readonly props?: undefined })
-    | (Options<Props, E, R, RA, S, C> & { readonly props: Schema.Codec<Props, unknown> }),
+    | (Options<Record<never, never>, E, R, Sources, C> & { readonly props?: undefined })
+    | (Options<Props, E, R, Sources, C> & { readonly props: Schema.Codec<Props, unknown> }),
 ):
   | Composition.Composition<
-      Exclude<E, InvalidValueError> | C | LayoutError | ShotBetweenFramesError | SceneTreeError | S,
-      Needs<R> | RA,
+      | Exclude<E, InvalidValueError>
+      | C
+      | LayoutError
+      | ShotBetweenFramesError
+      | SceneTreeError
+      | Pixels.Error<Sources[number]>,
+      Needs<R> | Pixels.Services<Sources[number]>,
       Composition.NoProps
     >
   | Composition.Composition<
-      Exclude<E, InvalidValueError> | C | LayoutError | ShotBetweenFramesError | SceneTreeError | S,
-      Needs<R> | RA,
+      | Exclude<E, InvalidValueError>
+      | C
+      | LayoutError
+      | ShotBetweenFramesError
+      | SceneTreeError
+      | Pixels.Error<Sources[number]>,
+      Needs<R> | Pixels.Services<Sources[number]>,
       Props
     > {
   if (options.props === undefined) {
     const { timeline } = options
     return new Internal.CompositionImpl<
-      Exclude<E, InvalidValueError> | C | LayoutError | ShotBetweenFramesError | SceneTreeError | S,
-      Needs<R> | RA,
+      | Exclude<E, InvalidValueError>
+      | C
+      | LayoutError
+      | ShotBetweenFramesError
+      | SceneTreeError
+      | Pixels.Error<Sources[number]>,
+      Needs<R> | Pixels.Services<Sources[number]>,
       Composition.NoProps
     >(options.video, Composition.NoProps, (props) => prepare(options, timeline(props)))
   }
   const { timeline } = options
   return new Internal.CompositionImpl<
-    Exclude<E, InvalidValueError> | C | LayoutError | ShotBetweenFramesError | SceneTreeError | S,
-    Needs<R> | RA,
+    | Exclude<E, InvalidValueError>
+    | C
+    | LayoutError
+    | ShotBetweenFramesError
+    | SceneTreeError
+    | Pixels.Error<Sources[number]>,
+    Needs<R> | Pixels.Services<Sources[number]>,
     Props
   >(options.video, options.props, (props) => prepare(options, timeline(props)))
 }
@@ -1528,10 +1570,10 @@ const decodeFormat = Schema.decodeUnknownEffect(
   { onExcessProperty: "error" },
 )
 
-const prepare = Effect.fnUntraced(function* <E, R, RA, S, C>(
+const prepare = Effect.fnUntraced(function* <E, R, Sources extends ReadonlyArray<Pixels.Any>, C>(
   options: {
     readonly video: Composition.Format
-    readonly assets: Assets.Options<RA, S>
+    readonly assets: Assets.Options<Sources>
     readonly captions?: Captions.Options<C> | undefined
   },
   timeline: Effect.Effect<void, E, R>,

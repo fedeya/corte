@@ -380,7 +380,9 @@ const line = yield* Narrator.say("And the payoff.")         // { start, end }: a
   `Space.source("cubo/World", …)`. Declare it in `assets.sources`, show it with
   `h.pixels.source(Source.with(params)).geometry({ x, y, width, height }).style({ resolution, sampling })`. `draw`
   must be pure; pass the frame (or seconds) as a param for pixels that move. `prepare` instead of
-  `draw` reads files once. `resolution` (a share of the pixels, such as 0.5) makes a costly
+  `draw` reads files once a preparation, and may read a service of the film's own (the
+  composition then needs it, for `Composition.provide`) or hold a resource with
+  `Effect.acquireRelease` until the preparation closes. `resolution` (a share of the pixels, such as 0.5) makes a costly
   source affordable while you iterate, and `sampling: "pixelated"` keeps its pixels square.
 - **A shader over any scene: `Pixels.shader`.** A fragment shader in WGSL on the GPU, declared
   and shown like any source. A source's `inputs` are the `h.texture` children of its `h.pixels`,

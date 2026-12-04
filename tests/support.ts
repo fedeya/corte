@@ -17,8 +17,11 @@ export const provided = Layer.mergeAll(Pixels.Gpu.layer, Speech.layer()).pipe(La
 export const fonts: Assets.Options = { fonts: { Inter: inter, [mono.family]: mono.path }, defaultFont: "Inter" }
 
 /** resvg over these assets, to look at frames: their SVG, their pixels, and where they have ink. */
-export const resvg = Effect.fnUntraced(function* <R = never, E = never>(options: Assets.Options<R, E> = fonts) {
-  return resvgOver(yield* Assets.load(options, { fps: 30, width: 1920 }))
+export const resvg = Effect.fnUntraced(function* <const Sources extends ReadonlyArray<Pixels.Any> = readonly []>(
+  options?: Assets.Options<Sources>,
+) {
+  const format = { fps: 30, width: 1920 }
+  return resvgOver(yield* options === undefined ? Assets.load(fonts, format) : Assets.load(options, format))
 })
 
 /** resvg over assets already loaded, such as a prepared composition's. */

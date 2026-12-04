@@ -17,6 +17,7 @@ import type * as Film from "./film.ts"
 import * as Internal from "./internal/composition.ts"
 import * as Decoded from "./internal/decoded.ts"
 import type { Gpu } from "./internal/gpu.ts"
+import type * as Pixels from "./pixels.ts"
 import * as Assets from "./render/assets.ts"
 import * as Scene from "./scene.ts"
 import type * as Speech from "./speech/speech.ts"
@@ -91,7 +92,7 @@ export type SceneAt<E> = (frame: FrameIndex) => Effect.Effect<Scene.Frame, E>
  *
  * @category models
  */
-export interface Definition<Props, E, P, R, RA, S> {
+export interface Definition<Props, E, P, R, Sources extends ReadonlyArray<Pixels.Any>> {
   readonly video: Spec
   /**
    * The props `prepare` gets. `--input` holds them as JSON, decoded with this Schema's JSON form,
@@ -100,7 +101,7 @@ export interface Definition<Props, E, P, R, RA, S> {
    */
   readonly props?: Schema.Codec<Props, unknown>
   /** What it draws with. A source whose own `prepare` fails puts its errors in `E`. */
-  readonly assets: Assets.Options<RA, S> & {
+  readonly assets: Assets.Options<Sources> & {
     /** A composition drawn frame by frame is silent: a film plays sound files, `Sound.play` in `Film.composition`. */
     readonly sounds?: never
   }
@@ -177,8 +178,11 @@ export const NoProps = Schema.Record(
 )
 export type NoProps = typeof NoProps.Type
 
-type WithoutProps<E, P, R, RA, S> = Omit<Definition<NoProps, E, P, R, RA, S>, "props"> & { readonly props?: undefined }
-type WithProps<Props, E, P, R, RA, S> = Definition<Props, E, P, R, RA, S> & {
+type WithoutProps<E, P, R, Sources extends ReadonlyArray<Pixels.Any>> = Omit<
+  Definition<NoProps, E, P, R, Sources>,
+  "props"
+> & { readonly props?: undefined }
+type WithProps<Props, E, P, R, Sources extends ReadonlyArray<Pixels.Any>> = Definition<Props, E, P, R, Sources> & {
   readonly props: Schema.Codec<Props, unknown>
 }
 
@@ -221,30 +225,52 @@ type WithProps<Props, E, P, R, RA, S> = Definition<Props, E, P, R, RA, S> & {
  *
  * @category constructors
  */
-export function make<E = never, P = never, R = never, RA = never, S = never>(
-  definition: WithoutProps<E, P, R, RA, S>,
-): Composition<E | P | S, Exclude<R, Assets.Assets> | RA, NoProps>
-export function make<Props, E = never, P = never, R = never, RA = never, S = never>(
-  definition: WithProps<Props, E, P, R, RA, S>,
-): Composition<E | P | S, Exclude<R, Assets.Assets> | RA, Props>
-export function make<Props, E, P, R, RA, S>(
-  definition: WithoutProps<E, P, R, RA, S> | WithProps<Props, E, P, R, RA, S>,
+export function make<E = never, P = never, R = never, const Sources extends ReadonlyArray<Pixels.Any> = readonly []>(
+  definition: WithoutProps<E, P, R, Sources>,
+): Composition<
+  E | P | Pixels.Error<Sources[number]>,
+  Exclude<R, Assets.Assets> | Pixels.Services<Sources[number]>,
+  NoProps
+>
+export function make<
+  Props,
+  E = never,
+  P = never,
+  R = never,
+  const Sources extends ReadonlyArray<Pixels.Any> = readonly [],
+>(
+  definition: WithProps<Props, E, P, R, Sources>,
+): Composition<
+  E | P | Pixels.Error<Sources[number]>,
+  Exclude<R, Assets.Assets> | Pixels.Services<Sources[number]>,
+  Props
+>
+export function make<Props, E, P, R, Sources extends ReadonlyArray<Pixels.Any>>(
+  definition: WithoutProps<E, P, R, Sources> | WithProps<Props, E, P, R, Sources>,
 ):
-  | Composition<E | P | S, Exclude<R, Assets.Assets> | RA, NoProps>
-  | Composition<E | P | S, Exclude<R, Assets.Assets> | RA, Props> {
+  | Composition<
+      E | P | Pixels.Error<Sources[number]>,
+      Exclude<R, Assets.Assets> | Pixels.Services<Sources[number]>,
+      NoProps
+    >
+  | Composition<
+      E | P | Pixels.Error<Sources[number]>,
+      Exclude<R, Assets.Assets> | Pixels.Services<Sources[number]>,
+      Props
+    > {
   if (definition.props === undefined) {
     const { props: _, ...rest } = definition
-    return new Internal.CompositionImpl<E | P | S, Exclude<R, Assets.Assets> | RA, NoProps>(
-      definition.video,
-      NoProps,
-      (props) => run(rest, props),
-    )
+    return new Internal.CompositionImpl<
+      E | P | Pixels.Error<Sources[number]>,
+      Exclude<R, Assets.Assets> | Pixels.Services<Sources[number]>,
+      NoProps
+    >(definition.video, NoProps, (props) => run(rest, props))
   }
-  return new Internal.CompositionImpl<E | P | S, Exclude<R, Assets.Assets> | RA, Props>(
-    definition.video,
-    definition.props,
-    (props) => run(definition, props),
-  )
+  return new Internal.CompositionImpl<
+    E | P | Pixels.Error<Sources[number]>,
+    Exclude<R, Assets.Assets> | Pixels.Services<Sources[number]>,
+    Props
+  >(definition.video, definition.props, (props) => run(definition, props))
 }
 
 /**
@@ -632,8 +658,8 @@ export const decodeInput = <E, R, Props>(
 
 const decodeScenes = Schema.decodeUnknownEffect(Schema.Array(Schema.Struct(sceneFields)), { onExcessProperty: "error" })
 
-const run = Effect.fnUntraced(function* <Props, E, P, R, RA, S>(
-  definition: Omit<Definition<Props, E, P, R, RA, S>, "props">,
+const run = Effect.fnUntraced(function* <Props, E, P, R, Sources extends ReadonlyArray<Pixels.Any>>(
+  definition: Omit<Definition<Props, E, P, R, Sources>, "props">,
   props: Props,
 ) {
   const video = Object.freeze({ ...(yield* decodeSpec(definition.video)) })
