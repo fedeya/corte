@@ -373,8 +373,14 @@ export const checkVideo = Effect.fn("AgentPilot.check")(function* (brief: Brief,
   const pcm = path.join(directory, "sound.f32")
   const run = (args: ReadonlyArray<string>) =>
     spawner
-      .exitCode(ChildProcess.make("ffmpeg", ["-v", "error", "-nostdin", "-y", ...args]))
+      .exitCode(
+        ChildProcess.make("ffmpeg", ["-v", "error", "-nostdin", "-y", ...args], { forceKillAfter: "2 seconds" }),
+      )
       .pipe(
+        Effect.timeoutOrElse({
+          duration: "1 minute",
+          orElse: () => new CheckError({ message: `ffmpeg ${args.join(" ")} didn't end in a minute` }),
+        }),
         Effect.flatMap((code) =>
           code === 0 ? Effect.void : new CheckError({ message: `ffmpeg ${args.join(" ")} exited with ${code}` }),
         ),

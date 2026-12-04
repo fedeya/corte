@@ -6,6 +6,7 @@ import * as Schema from "effect/Schema"
 import type { Now } from "./effect-ui/shared.ts"
 import type { View } from "./film.ts"
 import { frameEnd, framesBefore, onLine } from "./internal/frames.ts"
+import { placeOf } from "./internal/grid.ts"
 import { pickShot, Shot, TempoChange, type Timing } from "./internal/timeline.ts"
 import * as Moment from "./moment.ts"
 
@@ -233,7 +234,7 @@ export const BeatPosition = Schema.Struct({
   bar: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
   /** The beat in its bar, from 0, the downbeat. */
   beat: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
-  /** How far through its beat, from 0 on the beat line toward 1 at the next. */
+  /** How far through its beat, from 0 on its line toward 1 at `to`, the next or a change of tempo. */
   phase: Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 })),
   /**
    * Its beat line and the next one, a change of tempo's downbeat when one comes first: a beat is a
@@ -287,41 +288,20 @@ export const beat: {
   (moment: Moment.Moment): (cut: Shape) => Option.Option<BeatPosition>
   (cut: Shape, moment: Moment.Moment): Option.Option<BeatPosition>
 } = Function.dual(2, (cut: Shape, moment: Moment.Moment): Option.Option<BeatPosition> => {
-  const changes = [...cut.tempo].sort((a, b) => Moment.Order(a.at, b.at))
   // Lines are counted to the end of the moment's frame, and a line within a microsecond after the
   // moment is on it; the phase is from the moment itself.
-  const at = moment.flicks
-  const until = Math.max(at + onLine, frameEnd(moment, cut.fps))
-  let index = 0
-  let bar = 0
-  for (const [position, change] of changes.entries()) {
-    if (until < change.at.flicks) break
-    const next = changes[position + 1]
-    const beatLength = (60 / change.bpm) * Moment.flicksPerSecond
-    const barLength = beatLength * change.beatsPerBar
-    // Lines at or before a flick, on a grid that starts with a downbeat at the change: a line is on
-    // its nearest flick.
-    const linesTo = (flicks: number, length: number) => Math.floor((flicks - change.at.flicks + 0.5) / length) + 1
-    if (next !== undefined && until >= next.at.flicks) {
-      index += linesTo(next.at.flicks - 1, beatLength)
-      bar += linesTo(next.at.flicks - 1, barLength)
-      continue
-    }
-    const beats = linesTo(until, beatLength) - 1
-    const bars = linesTo(until, barLength) - 1
-    const line = change.at.flicks + Math.round(beats * beatLength)
-    return Option.some({
-      index: index + beats,
-      bar: bar + bars,
-      beat: beats - bars * change.beatsPerBar,
-      phase: Math.min(1, Math.max(0, (at - line) / beatLength)),
-      from: Moment.fromFlicksUnsafe(line),
-      to: Moment.fromFlicksUnsafe(
-        Math.min(change.at.flicks + Math.round((beats + 1) * beatLength), next?.at.flicks ?? Number.POSITIVE_INFINITY),
-      ),
-      bpm: change.bpm,
-      beatsPerBar: change.beatsPerBar,
-    })
-  }
-  return Option.none()
+  const place = placeOf(cut.tempo, Math.max(moment.flicks + onLine, frameEnd(moment, cut.fps)))
+  if (place === undefined) return Option.none()
+  const { index, bar, beat, line, next, change } = place
+  return Option.some({
+    index,
+    bar,
+    beat,
+    // From its line to the next, so a beat a change cuts short goes through its phase before it.
+    phase: Math.min(1, Math.max(0, (moment.flicks - line) / (next - line))),
+    from: Moment.fromFlicksUnsafe(line),
+    to: Moment.fromFlicksUnsafe(next),
+    bpm: change.bpm,
+    beatsPerBar: change.beatsPerBar,
+  })
 })
