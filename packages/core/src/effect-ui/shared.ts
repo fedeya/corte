@@ -182,19 +182,28 @@ const origin = (above: Now) => {
 // The stretch of `above` that starts at its frame `from`, or on the frame `opens` falls in, and ends
 // after `durationInFrames`, before its frame `to`, or after the last frame that starts before
 // `closes`: its frames count from its start, and its film's moment follows the frame it's drawn at.
-const stretch = (above: Now, { from, opens, durationInFrames, to, closes, frame }: typeof Stretch.Type): Now => {
+// `length` is where it ends, in its own frames, exactly: between two when its clock is off the grid,
+// where its `durationInFrames` rounds it up, so a frame past it is still before that.
+const stretch = (
+  above: Now,
+  { from, opens, durationInFrames, to, closes, frame }: typeof Stretch.Type,
+): { readonly now: Now; readonly length: number } => {
   const start = opens === undefined ? (from ?? 0) : MomentValue.toFrame(opens, above.fps) - origin(above)
   const end = closes === undefined ? (to ?? above.durationInFrames) : framesBefore(closes, above.fps) - origin(above)
   const at = frame ?? above.frame - start
+  const length = durationInFrames ?? Math.max(0, end - start)
   return {
-    frame: at,
-    // Its frames count up from 0 by one: those before its end.
-    durationInFrames: durationInFrames ?? Math.max(0, Math.ceil(end - start)),
-    fps: above.fps,
-    // The film's moment moves with the frame: as many frames on, or back, as it's drawn from.
-    at: MomentValue.fromFlicksUnsafe(
-      Math.ceil(above.at.flicks + ((start + at - above.frame) * MomentValue.flicksPerSecond) / above.fps),
-    ),
+    now: {
+      frame: at,
+      // Its frames count up from 0 by one: those before its end.
+      durationInFrames: Math.ceil(length),
+      fps: above.fps,
+      // The film's moment moves with the frame: as many frames on, or back, as it's drawn from.
+      at: MomentValue.fromFlicksUnsafe(
+        Math.ceil(above.at.flicks + ((start + at - above.frame) * MomentValue.flicksPerSecond) / above.fps),
+      ),
+    },
+    length,
   }
 }
 
@@ -245,9 +254,9 @@ const TimeStretch = component({
   props: Stretch,
   model: Schema.Struct({}),
   message: Schema.Never,
-  shares: { key: Time, schema: Now, value: ({ props, reads }) => stretch(reads.parent, props) },
+  shares: { key: Time, schema: Now, value: ({ props, reads }) => stretch(reads.parent, props).now },
   reads: { parent: Time },
-}).make({ init: () => ({}), update: {}, parts: (p) => ({ now: stretch(p.reads.parent, p.props) }) })
+}).make({ init: () => ({}), update: {}, parts: (p) => stretch(p.reads.parent, p.props) })
 
 /** Shares the fonts' metrics with everything below it. */
 export const FontsProvider = component({
@@ -302,7 +311,9 @@ export const during = <Msg, R = never>(h: H<Msg>, window: Window, draw: (now: No
   TimeStretch(h, {
     key: window.key ?? windowKey("during", window),
     props: windowProps(window),
-    view: ({ now }) => (now.frame >= 0 && now.frame < now.durationInFrames ? draw(now) : h.group()),
+    // Open on the frames before where it ends, exactly: off the grid, a frame can fall past its end
+    // and still before the whole frames it rounds up to.
+    view: ({ now, length }) => (now.frame >= 0 && now.frame < length ? draw(now) : h.group()),
   })
 
 /**
