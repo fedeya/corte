@@ -86,6 +86,9 @@ export class FontDownloadError extends Schema.TaggedError<FontDownloadError>("co
   }
 }
 
+// How long a request to Google gets before the download fails.
+const timeout = "15 seconds"
+
 const cssUrl = ({ family, weight, style }: GoogleFace) =>
   `https://fonts.googleapis.com/css2?family=${encodeURIComponent(family)}:${style === "italic" ? `ital,wght@1,${weight}` : `wght@${weight}`}`
 
@@ -120,10 +123,14 @@ export const google = Effect.fnUntraced(function* (asset: string, face: GoogleFa
   )
   if (yield* fs.exists(file).pipe(Effect.orElseSucceed(() => false))) return file
   const client = yield* HttpClient.HttpClient
+  // A network that never answers fails the download in a while, as one that's down does at once.
+  const answered = (url: string) =>
+    Effect.timeoutOrElse({ duration: timeout, orElse: () => Effect.fail(failed(url)(`no answer in ${timeout}`)) })
   const stylesheet = yield* client.get(css).pipe(
     Effect.flatMap(HttpClientResponse.filterStatusOk),
     Effect.flatMap((response) => response.text),
     Effect.mapError(failed(css)),
+    answered(css),
   )
   const url = /url\((https:[^)]+)\)\s*format\('truetype'\)/.exec(stylesheet)?.[1]
   if (url === undefined) return yield* failed(css)("Google served no TrueType file for it")
@@ -131,6 +138,7 @@ export const google = Effect.fnUntraced(function* (asset: string, face: GoogleFa
     Effect.flatMap(HttpClientResponse.filterStatusOk),
     Effect.flatMap((response) => response.arrayBuffer),
     Effect.mapError(failed(url)),
+    answered(url),
   )
   // Written beside its place under a name of its own, then moved there: another render downloading
   // the same face at once never reads half a file.

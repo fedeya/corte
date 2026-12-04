@@ -509,8 +509,9 @@ export interface Options<Sources extends Pixels.Any = Pixels.Source<never>> {
   /**
    * The faces text is set in, made with `Assets.font` or `GoogleFonts`: `.style({ font: Bold })`
    * sets text in one. Text that names none is set in the first, and a face that lacks a character
-   * falls back to the next. Left out, text is set in Google's Inter, downloaded once into corte's
-   * cache; a film without text needs no font and no download.
+   * falls back to the next. Left out, text is set in Google's Inter, which the first film to load
+   * on a machine downloads into corte's cache: a film without text needs no font, so when the
+   * download fails it renders all the same.
    */
   readonly fonts?: ReadonlyArray<FontFile> | undefined
   /** Image files the composition draws, made with `Assets.image`: `h.image.source(Logo)` draws one. */
@@ -1166,9 +1167,6 @@ const loadAll = Effect.fn("Assets.load")(function* <R, E>(
       const text = Vector.svgText(bytes)
       if (text === undefined) return yield* notAnImage
       const fallback = measured.defaultFamily
-      if (fallback === undefined && Vector.textIn(text)) {
-        return yield* fail(new NoFontsError({ asset: id, path: file }))
-      }
       const { width, height, content, pictures, missingFonts } = yield* Vector.read(text, id, {
         files: files.map(({ path }) => path),
         // resvg finds faces by the family their files name, not by the composition's keys.
@@ -1177,7 +1175,12 @@ const loadAll = Effect.fn("Assets.load")(function* <R, E>(
       }).pipe(
         Effect.mapError(
           ({ kind, detail }) =>
-            new AssetError({ reason: new UnsupportedSvgError({ asset: id, path: file, kind, detail }) }),
+            new AssetError({
+              reason:
+                kind === "fontless"
+                  ? new NoFontsError({ asset: id, path: file })
+                  : new UnsupportedSvgError({ asset: id, path: file, kind, detail }),
+            }),
         ),
       )
       images.set(id, {
