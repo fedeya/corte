@@ -1237,7 +1237,9 @@ const stackPlacement = measuredOnce((group: Scene.GroupNode, fonts: Metrics.Font
     child.kind === "text" &&
     !Scene.isTextPath(child) &&
     child.paint.minFontSize !== undefined &&
-    child.paint.maxHeight === undefined
+    child.paint.maxHeight === undefined &&
+    // Text at no size takes no place, nor a gap.
+    child.paint.fontSize > 0
   const fixed = shaped.map((child) => ({
     child,
     bounds: shareOf(child) > 0 || fits(child) ? undefined : layoutBoundsOf(child, fonts),
@@ -2124,8 +2126,14 @@ export const layout = (scene: Scene.Frame, fonts: Metrics.Fonts): ReadonlyArray<
       }
       const overflows = laid.placed.some(({ child, bounds, offset }) => {
         if (bounds === undefined) return false
-        // Where it draws: its place, moved by its own `translate` and `transform`.
-        const placed = shift(child.kind === "group" ? through(bounds, affineOf(child)) : bounds, offset.x, offset.y)
+        // Where it draws: its place, moved by its own `translate` and `transform`. A group without a
+        // size of its own reaches as far as what it holds, moved by theirs: past its own box, it's
+        // this stack that it overflows. One with a size overflows that itself.
+        const own = child.kind === "group" ? through(bounds, affineOf(child)) : bounds
+        const sized = child.kind === "group" && (child.stack?.width !== undefined || child.stack?.height !== undefined)
+        const reach = child.kind === "group" && !sized ? union([own, boundsOf(child, fonts)]) : own
+        if (reach === undefined) return false
+        const placed = shift(reach, offset.x, offset.y)
         const across = width !== undefined && (placed.left < inner.left - 0.5 || placed.right > inner.right + 0.5)
         const down = height !== undefined && (placed.top < inner.top - 0.5 || placed.bottom > inner.bottom + 0.5)
         return across || down

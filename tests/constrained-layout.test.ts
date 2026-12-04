@@ -443,6 +443,40 @@ it.effect("says a stack overflows when a child it holds is moved out of it", () 
     // Drawn from 200 to 220, out of the box it's in.
     expect(laid.find(({ node }) => node === "r.0")?.stack?.box).toEqual({ left: 200, top: 0, right: 220, bottom: 20 })
     expect(laid.find(({ node }) => node === "r")?.stack?.overflows).toBe(true)
+    // Moved inside a stack with no size of its own, which can't overflow: the outer one does.
+    const Nested = Video.view({
+      name: "Nested",
+      props: Schema.Struct({}),
+      view: (h) =>
+        h.stack
+          .size({ width: 100, height: 100 })
+          .children(
+            h.stack.children(
+              h.stack.size({ width: 20, height: 20 }).translateBy({ x: 200, y: 0 }).box({ fill: "#FF0000" }),
+            ),
+          ),
+    })
+    const nested = yield* VideoUI.prerender(Nested, {}, { width: 320, height: 180 })
+    expect(Svg.layout(nested.scene, loaded.fonts).find(({ node }) => node === "r")?.stack?.overflows).toBe(true)
+  }).pipe(Effect.provide(BunServices.layer)),
+)
+
+it.effect("gives no gap to text at no size in a column", () =>
+  Effect.gen(function* () {
+    const { loaded } = yield* resvg()
+    const hidden = Scene.text({ x: 0, y: 0, fontSize: 0, fill: "#FFFFFF", family: mono.family, minFontSize: 1 }, "gone")
+    const cell: Scene.Node = { kind: "group", stack: { grow: 1 }, children: [] }
+    const scene = Scene.frame(
+      { width: 200, height: 200 },
+      Scene.group([
+        { kind: "group", stack: { height: 100, gap: 10, align: "stretch", width: 50 }, children: [hidden, cell] },
+      ]),
+    )
+    // The cell takes the whole height, as it does without the text.
+    expect(Svg.layout(scene, loaded.fonts).find(({ node }) => node === "r.0.1")?.stack?.box).toMatchObject({
+      top: 0,
+      bottom: 100,
+    })
   }).pipe(Effect.provide(BunServices.layer)),
 )
 
