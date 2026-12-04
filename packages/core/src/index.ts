@@ -36,8 +36,8 @@ export * as Composition from "./composition.ts"
  */
 export * as Cut from "./cut.ts"
 /**
- * A film's timeline, an Effect run in film time: shots as Scopes, `Film.now` and `Film.until`, and
- * `Film.layout`, which lays it out as data.
+ * A film's timeline, an Effect run in film time: shots as Scopes, overlays drawn over them,
+ * `Film.now` and `Film.until`, and `Film.layout`, which lays it out as data.
  *
  * @category authoring
  */

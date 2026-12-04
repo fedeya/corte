@@ -128,6 +128,15 @@ export const Shot = Schema.Union([PropsShot, SharesShot])
 export type Shot = typeof Shot.Type
 
 /**
+ * A view drawn over the film's shots while it's on, as `Film.overlay` placed it: its key, its view's
+ * name, its span and its props, encoded with the view's Schema.
+ *
+ * @category models
+ */
+export const Overlay = Schema.Struct({ key: Schema.String, view: Schema.String, ...Span, props: Schema.Unknown })
+export type Overlay = typeof Overlay.Type
+
+/**
  * A sound placed in the film, as the mix plays it.
  *
  * @category models
@@ -190,6 +199,7 @@ export type Fade = typeof Fade.Type
 /** What kind of value an operation refused: `InvalidValueError`'s `what`. */
 const Refusable = Schema.Literals([
   "shot",
+  "overlay",
   "transition",
   "gain",
   "fade",
@@ -226,6 +236,8 @@ export const Problem = Schema.Union([
    * before, so it isn't the bars the new tempo has.
    */
   Schema.TaggedStruct("TempoSetInShot", { key: Schema.String, at: Moment.Moment }),
+  /** An overlay started at or after the film's end: it's never seen. */
+  Schema.TaggedStruct("OverlayPastEnd", { key: Schema.String, start: Moment.Moment }),
   Schema.TaggedStruct("Refused", {
     what: Refusable,
     detail: Schema.String,
@@ -245,6 +257,8 @@ export const Timing = Schema.Struct({
   /** The film's length: its picture's. Sound past it is cut. */
   end: Moment.Moment,
   shots: Schema.Array(Shot),
+  /** The views drawn over the shots, in the order they started: a later one over an earlier one. */
+  overlays: Schema.Array(Overlay),
   sounds: Schema.Array(Placed),
   lines: Schema.Array(Spoken),
   tempo: Schema.Array(TempoChange),
@@ -282,6 +296,7 @@ export interface OpenShot {
   readonly length?: ShotLength
 }
 
+export type OpenOverlay = Open<Overlay>
 export type OpenSound = Open<Placed>
 export type OpenLine = Open<Spoken>
 
@@ -353,6 +368,7 @@ export const refuse = (what: InvalidValueError["what"], detail: string): Effect.
 
 export interface Recorder {
   readonly shots: Array<OpenShot>
+  readonly overlays: Array<OpenOverlay>
   /** The shots still running when film time stopped a timeline that couldn't finish, before it interrupted them. */
   runningAtStop: ReadonlyArray<OpenShot>
   readonly sounds: Array<OpenSound>
@@ -377,6 +393,8 @@ export interface Recorder {
   readonly casts: Map<string, Speech.Voice.Implementation>
   /** What draws each shot, by its key, made where the view's and the key's types are known. */
   readonly drawers: Map<string, Drawer>
+  /** What draws each overlay, by its key. */
+  readonly overlayDrawers: Map<string, Drawer>
   /** Two different things given one name: the first, which fails the layout. */
   clash: { readonly kind: Named; readonly name: string } | undefined
   /** A value a film can't have, found across the film: the first, which fails the layout. */
@@ -389,6 +407,7 @@ export interface Recorder {
 
 export const makeRecorder = (scope: Scope.Scope, takes: ReadonlyMap<string, Take> = new Map()): Recorder => ({
   shots: [],
+  overlays: [],
   runningAtStop: [],
   sounds: [],
   lines: [],
@@ -404,6 +423,7 @@ export const makeRecorder = (scope: Scope.Scope, takes: ReadonlyMap<string, Take
   voices: new Map(),
   casts: new Map(),
   drawers: new Map(),
+  overlayDrawers: new Map(),
   clash: undefined,
   invalid: undefined,
   refused: [],
