@@ -55,12 +55,14 @@ export class OutOfReachError extends Schema.TaggedError<OutOfReachError>("corte/
   override get message(): string {
     const { left, top, right, bottom } = this.box
     const round = (value: number) => Math.round(value)
+    // A node in a pixels node's input is drawn on the input's own pixels, and its box is in them.
+    const within = this.node.includes(":") ? "the pixels node's input it's in" : "the frame"
     return (
       `${this.frame === undefined ? "A frame" : `Frame ${this.frame}`} can't be drawn with resvg: the ${this.kind} ` +
       `at ${this.node} (corte inspect --json prints the frame's tree) is drawn on pixels from (${round(left)}, ` +
-      `${round(top)}) to (${round(right)}, ${round(bottom)}), more than twice the frame's size from the pixels it ` +
-      "joins, under the opacity, blend, clip, mask, blur or shadow of a group around it. Bring what lies far " +
-      "outside the frame nearer it or leave it out, or shorten that shadow's offset or that blur."
+      `${round(top)}) to (${round(right)}, ${round(bottom)}), more than twice the size of ${within} from the ` +
+      "pixels it joins, under the opacity, blend, clip, mask, blur or shadow of a group around it. Bring what " +
+      `lies far outside ${within} nearer it or leave it out, or shorten that shadow's offset or that blur.`
     )
   }
 
@@ -1724,24 +1726,33 @@ export const resolveLayers = <E>({
   })
 
 /**
- * Places a frame's layers and its pixels from sources as `resolveLayers` does, without drawing
- * them: `write` gets each frame `resolveLayers` would draw, with its own layers placed, and each
- * layer is placed with an empty href. A check of what a render would fail on writes these frames,
- * then the frame with the layers this gives, at the cost of their SVG alone. A node out of reach in
- * a layer or an input is named where it is in `scene`.
+ * Whether resvg can draw a frame, without drawing a pixel: it writes the frame as a render for resvg
+ * writes it, each layer's children on the layer's own pixels and each input of a pixels node on its
+ * own, then the frame with a blank picture in each one's place. It fails with `OutOfReachError` for
+ * the first node resvg couldn't reach, named where it is in `scene`, or with what else stops writing
+ * the frame. It doesn't read the pixels sources: one the composition doesn't declare isn't found.
  *
  * @category rendering
  */
-export const planLayers = <E>({
+export const reach = Effect.fnUntraced(function* ({
   scene,
   fonts,
-  write,
+  hrefs,
 }: {
   readonly scene: Scene.Frame
+  /** The declared fonts: the keys text may name, their faces, and the metrics boxes are sized with. */
   readonly fonts: Metrics.Fonts
-  readonly write: (frame: Scene.Frame, layers: Layers) => Effect.Effect<unknown, E>
-}): Effect.Effect<Layers, E | OutOfReachError> =>
-  resolveWith(scene, fonts, { frame: write, layer: () => Effect.succeed(""), pixels: () => Effect.succeed("") })
+  /** The frame's pictures and pixels; empty links will do, as nothing is drawn. */
+  readonly hrefs: Hrefs
+}) {
+  const write = (frame: Scene.Frame, layers: Layers) => render({ scene: frame, fonts, hrefs, layers, backend: "resvg" })
+  const layers = yield* resolveWith(scene, fonts, {
+    frame: write,
+    layer: () => Effect.succeed(""),
+    pixels: () => Effect.succeed(""),
+  })
+  yield* write(scene, layers)
+})
 
 /**
  * A scene frame as SVG: its text laid out with the declared fonts' metrics, its pictures and pixels
