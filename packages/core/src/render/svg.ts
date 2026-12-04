@@ -584,7 +584,9 @@ const drawText = Effect.fnUntraced(function* (given: Scene.TextNode, context: Co
   const { fonts, defs } = context
   const node = fitText(given, fonts)
   const { x, y, fontSize, fill, opacity = 1, anchor, letterSpacing, stroke, box } = node.paint
-  if (fontSize === 0) return undefined
+  // Text too small or too faded to show sets nothing, so it needs no font, as `Svg.layout` and
+  // `corte check` pass it by.
+  if (fontSize === 0 || opacity === 0) return undefined
   const lineFace = yield* textFaceOf(fonts, node.paint.family, context.path, node.text)
   // Every font the text names must be declared, whether or not it shows in this frame.
   yield* Effect.forEach(node.runs ?? [], ({ family }) => (family === undefined ? Effect.void : faceOf(fonts, family)), {
@@ -661,7 +663,7 @@ const drawText = Effect.fnUntraced(function* (given: Scene.TextNode, context: Co
 const drawTextAlong = Effect.fnUntraced(function* (node: Scene.TextPathNode, context: Context) {
   const { fonts, defs } = context
   const { x, y, fontSize, fill, opacity = 1, anchor, letterSpacing, stroke, path } = node.paint
-  if (fontSize === 0) return undefined
+  if (fontSize === 0 || opacity === 0) return undefined
   const face = yield* textFaceOf(fonts, node.paint.family, context.path, node.text)
   const bounds = boundsOf(node, fonts)
   const seen = visible(context, bounds === undefined ? undefined : grow(bounds, strokeReach(stroke)), opacity)
