@@ -48,6 +48,8 @@ export interface Fonts {
 
 // Families CSS names by what they look like, which fall back to the default font as they should.
 const generic = /^(?:serif|sans-serif|monospace|cursive|fantasy|system-ui|ui-[a-z-]+|emoji|math|fangsong)$/i
+// What CSS lets any property take, a family's included: it says where the value comes from, not a font.
+const cssWide = /^(?:inherit|initial|unset|revert|revert-layer)$/i
 
 // A CSS family list: names bare or quoted, in a `style` attribute (`&quot;`) or a `<style>`, up to the
 // end of its declaration.
@@ -132,7 +134,7 @@ const withFonts = (text: string, fonts: Fonts) => {
     const [, families = "", priority = ""] = /^([\s\S]*?)(\s*!\s*important\s*)?$/i.exec(list) ?? []
     const names = families.split(",").map((name) => name.trim().replaceAll(/^["']|["']$|&quot;/g, ""))
     const named = names.map((name) => keys.get(name.toLowerCase()) ?? name)
-    const asked = names.filter((name) => name !== "" && !generic.test(name))
+    const asked = names.filter((name) => name !== "" && !generic.test(name) && !cssWide.test(name))
     if (asked.length > 0 && !named.some((name) => faces.has(name.toLowerCase())) && drawsText && styles) {
       missing.add(asked[0] ?? "")
     }
