@@ -93,8 +93,8 @@ const Span = { start: Moment.Moment, end: Moment.Moment }
  * @category models
  */
 export const ShotLength = Schema.Union([
-  Schema.TaggedStruct("Exactly", { length: Schema.Duration }),
-  Schema.TaggedStruct("AtLeast", { length: Schema.Duration }),
+  Schema.TaggedStruct("Exactly", { duration: Schema.Duration }),
+  Schema.TaggedStruct("AtLeast", { duration: Schema.Duration }),
 ])
 export type ShotLength = typeof ShotLength.Type
 
@@ -221,6 +221,11 @@ export const Problem = Schema.Union([
    * An operation refused a value no film keeps, and the timeline caught it and played on without
    * what it refused: a sound, a line, a fade or a tempo change.
    */
+  /**
+   * A shot given a `length` changes the tempo inside it: its length was worked out at the tempo
+   * before, so it isn't the bars the new tempo has.
+   */
+  Schema.TaggedStruct("TempoSetInShot", { key: Schema.String, at: Moment.Moment }),
   Schema.TaggedStruct("Refused", {
     what: Refusable,
     detail: Schema.String,
@@ -355,6 +360,8 @@ export interface Recorder {
   /** The lines this run met without a take, by the key their take will have. */
   readonly requests: Map<string, Request>
   readonly tempo: Array<TempoChange>
+  /** Where `Tempo.set` changed the tempo inside a shot, and which: the innermost running then. */
+  readonly tempoInShots: Array<{ readonly key: string; readonly at: Moment.Moment }>
   /** What waits for a beat or bar line, woken when the tempo changes so it finds the line again. */
   readonly tempoWaiters: Set<() => void>
   readonly fades: Array<Fade>
@@ -385,6 +392,7 @@ export const makeRecorder = (scope: Scope.Scope, takes: ReadonlyMap<string, Take
   takes,
   requests: new Map(),
   tempo: [],
+  tempoInShots: [],
   tempoWaiters: new Set(),
   fades: [],
   views: new Map(),

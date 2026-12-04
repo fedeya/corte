@@ -261,24 +261,27 @@ const filmAudio = (timing: Film.Timing, video: Composition.Spec): ReadonlyArray<
   return heard.filter(({ startFrame, endFrame }) => startFrame < endFrame)
 }
 
-// The length a shot was given, in seconds, and how far past it a shot of at least that length ran.
+// The length a shot was given, in seconds; how far past it a shot of at least that length ran; and
+// how much short of it a shot was cut, by a race or a timeout.
 interface GivenLength {
   readonly holds: "exactly" | "atLeast"
   readonly seconds: number
   readonly overSeconds?: number
+  readonly shortSeconds?: number
 }
 
 const lengthOf = (length: Film.ShotLength, start: Moment.Moment, end: Moment.Moment): GivenLength => {
-  const seconds = Number(Duration.toSeconds(length.length).toFixed(6))
-  if (length._tag === "Exactly") return { holds: "exactly", seconds }
-  const over = Number((Duration.toSeconds(Moment.distance(start, end)) - seconds).toFixed(6))
-  return over > 0 ? { holds: "atLeast", seconds, overSeconds: over } : { holds: "atLeast", seconds }
+  const seconds = Number(Duration.toSeconds(length.duration).toFixed(6))
+  const ran = Number((Duration.toSeconds(Moment.distance(start, end)) - seconds).toFixed(6))
+  const holds = length._tag === "Exactly" ? "exactly" : "atLeast"
+  if (ran < 0) return { holds, seconds, shortSeconds: -ran }
+  return holds === "atLeast" && ran > 0 ? { holds, seconds, overSeconds: ran } : { holds, seconds }
 }
 
-const describeLength = ({ holds, seconds, overSeconds }: GivenLength) =>
-  holds === "exactly"
-    ? `exactly ${seconds.toFixed(3)} s`
-    : `at least ${seconds.toFixed(3)} s` + (overSeconds === undefined ? "" : `, ran ${overSeconds.toFixed(3)} s over`)
+const describeLength = ({ holds, seconds, overSeconds, shortSeconds }: GivenLength) =>
+  (holds === "exactly" ? `exactly ${seconds.toFixed(3)} s` : `at least ${seconds.toFixed(3)} s`) +
+  (overSeconds === undefined ? "" : `, ran ${overSeconds.toFixed(3)} s over`) +
+  (shortSeconds === undefined ? "" : `, cut ${shortSeconds.toFixed(3)} s short`)
 
 const timeline = Command.make(
   "timeline",

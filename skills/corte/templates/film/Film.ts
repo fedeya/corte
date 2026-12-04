@@ -31,12 +31,11 @@ const assets = {
  * another bar or the script fewer words. A film led by its voice instead leaves `length` out and
  * ends each script on `Tempo.next("bar", { orNow: true })`: references/project.md.
  */
-const forBars = (name: ShotName) =>
-  Effect.gen(function* () {
-    const shot = shots.find((candidate) => candidate.name === name)
-    if (shot !== undefined && "bpm" in shot) yield* Tempo.set({ bpm: shot.bpm })
-    return { length: yield* Tempo.bars(shot?.bars ?? 1) }
-  })
+const forBars = Effect.fn("forBars")(function* (name: ShotName) {
+  const shot = shots.find((candidate) => candidate.name === name)
+  if (shot !== undefined && "bpm" in shot) yield* Tempo.set({ bpm: shot.bpm })
+  return { length: yield* Tempo.bars(shot?.bars ?? 1) }
+})
 
 const timeline = () =>
   Effect.gen(function* () {

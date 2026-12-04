@@ -45,7 +45,7 @@ describe("Film.shot's length", () => {
         ["Answer", 5.333333, 10.666667],
         ["After", 10.666667, 11.666667],
       ])
-      expect(timing.shots[0]?.length).toEqual({ _tag: "Exactly", length: Duration.seconds(bars) })
+      expect(timing.shots[0]?.length).toEqual({ _tag: "Exactly", duration: Duration.seconds(bars) })
       // The line revised past two bars: the layout fails, saying by how much, and no cut moves.
       const long = "Two bars here, and then a good many more words than two bars hold, said slowly"
       const error = yield* Effect.flip(Film.layout(scene(long, Duration.seconds(bars))))
@@ -63,7 +63,7 @@ describe("Film.shot's length", () => {
       // The answer's line is 3.7 s: at least one second, it runs on, and the cut after it moves with it.
       const said = timing.shots.find(({ key }) => key === "Answer")
       expect(said === undefined ? undefined : [seconds(said.start), seconds(said.end)]).toEqual([5.333333, 9.033333])
-      expect(said?.length).toEqual({ _tag: "AtLeast", length: Duration.seconds(1) })
+      expect(said?.length).toEqual({ _tag: "AtLeast", duration: Duration.seconds(1) })
       // A short one holds to its least.
       const short = yield* Film.layout(scene("Hi.", { atLeast: "1 second" }))
       expect(spans(short.timing)[1]).toEqual(["Answer", 5.333333, 6.333333])
@@ -187,6 +187,72 @@ describe("Film.shot's length", () => {
       const { timing } = yield* Film.layout(inside).pipe(Effect.provide(narrator))
       expect(spans(timing)).toEqual([["Line", 0, 1]])
       expect(timing.lines.map(({ start, end }) => [seconds(start), seconds(end)])).toEqual([[0, 1]])
+    }),
+  )
+
+  it.effect("holds a shot to bars that end on a beat line at any tempo, as Tempo.next waits for", () =>
+    Effect.gen(function* () {
+      // A length in bars lands within a flick of the line Tempo.next wakes on: not an overrun.
+      for (const bpm of [60, 72, 90, 97, 110, 113, 128, 133, 140, 157, 174, 199]) {
+        const timeline = Effect.gen(function* () {
+          yield* Film.shot(Black, Tempo.next("bar"), { key: "One", length: yield* Tempo.bars(1) })
+          yield* Film.shot(Black, Tempo.next("bar"), { key: "Two", length: yield* Tempo.bars(1) })
+        }).pipe(Effect.provide(Tempo.layer({ bpm })))
+        const { timing } = yield* Film.layout(timeline)
+        expect(timing.shots).toHaveLength(2)
+      }
+    }),
+  )
+
+  it.effect("warns of a shot with a length that changes the tempo inside it", () =>
+    Effect.gen(function* () {
+      const timeline = Effect.gen(function* () {
+        yield* Film.shot(
+          Black,
+          Effect.gen(function* () {
+            yield* Effect.sleep("0.5 seconds")
+            yield* Tempo.set({ bpm: 140 })
+          }),
+          { key: "Turn", length: yield* Tempo.bars(1) },
+        )
+      }).pipe(Effect.provide(Tempo.layer({ bpm: 120 })))
+      const { timing } = yield* Film.layout(timeline)
+      expect(timing.problems).toEqual([{ _tag: "TempoSetInShot", key: "Turn", at: Moment.makeUnsafe("0.5 seconds") }])
+      // Without a length, the shot follows its program: nothing to warn of.
+      const free = yield* Film.layout(
+        Film.shot(Black, Effect.andThen(Effect.sleep("0.5 seconds"), Tempo.set({ bpm: 140 }))).pipe(
+          Effect.provide(Tempo.layer({ bpm: 120 })),
+        ),
+      )
+      expect(free.timing.problems).toEqual([])
+    }),
+  )
+
+  it.effect("fails a shot of an exact length whose program never ends, naming it", () =>
+    Effect.gen(function* () {
+      const error = yield* Effect.flip(
+        Film.layout(Film.shot(Black, Effect.forever(Effect.sleep("1 second")), { key: "Loop", length: "2 seconds" })),
+      )
+      expect(error.reason).toMatchObject({ _tag: "ShotOverrunError", key: "Loop", running: true })
+      expect(error.message).toMatch(
+        /^The shot "Loop" lasts exactly 2 seconds, to 2 s, but its program was still running at .+, when the timeline stopped: it never ends/,
+      )
+    }),
+  )
+
+  it.effect("doesn't blame an overrun on a line said to ring out past the cut", () =>
+    Effect.gen(function* () {
+      const timeline = Film.shot(
+        Black,
+        Effect.gen(function* () {
+          // Rings out to 1.2 s, past the shot's end: not what ran over.
+          yield* Narrator.say("Twelve chars", { wait: false })
+          yield* Effect.sleep("0.7 seconds")
+        }),
+        { key: "Short", length: "0.5 seconds" },
+      )
+      const error = yield* Effect.flip(Film.layout(timeline).pipe(Effect.provide(narrator)))
+      expect(error.reason).toMatchObject({ _tag: "ShotOverrunError", key: "Short", lines: [] })
     }),
   )
 
