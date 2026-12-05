@@ -21,11 +21,13 @@ const soft = "#cbc7be"
 const muted = "#8b8881"
 
 // The stage, 1440 × 1050, at two thirds: Clac stands in the right half, beret to shoes.
-const stage = { x: 260, y: -40, width: 960, height: 700 }
+const stage = { x: 320, y: -40, width: 960, height: 700 }
 // The board ends here, and fades into the stage's wall over `fade`.
-const edge = 560
+const edge = 620
 const fade = 220
 const margin = 64
+// Room the text keeps before the board's edge.
+const gutter = 40
 // The mark and the domain, centered on this line, near the bottom edge.
 const footer = 556
 
@@ -55,7 +57,7 @@ const Card = Video.view({
         }),
       }),
       h.stack
-        .size({ width: edge - margin, height: 420 })
+        .size({ width: edge - margin - gutter, height: 420 })
         .translateBy({ x: margin, y: 70 })
         .gap(22)
         .children(
