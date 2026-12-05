@@ -22,7 +22,7 @@ export const transparent = (format: Format) => format === "mov" || format === "w
 // composition's or of that scene's, or all of them (`undefined`). A span that runs outside fails
 // with the frame that's out of range.
 export const select = Effect.fnUntraced(function* <E>(prepared: Composition.Prepared<E>, { scene, span }: Selection) {
-  const named = scene === undefined ? undefined : yield* findScene(prepared.scenes, scene)
+  const named = scene === undefined ? undefined : yield* findScene(prepared, scene)
   if (span === undefined) return named
   const base = named ?? {
     startFrame: Composition.FrameIndex.make(0),

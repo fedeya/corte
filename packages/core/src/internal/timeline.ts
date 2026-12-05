@@ -171,6 +171,23 @@ export const Overlay = Schema.Struct({
 export type Overlay = typeof Overlay.Type
 
 /**
+ * A fade of a role: from `at`, its gain moves to `to` over `over`.
+ *
+ * @category models
+ */
+export const Fade = Schema.Struct({ role: Role, at: Moment.Moment, to: NonNegative, over: Schema.Duration })
+export type Fade = typeof Fade.Type
+
+/**
+ * A fade of a nest a sound plays in, as the film's time places it: from `at`, the nest's gain for the
+ * sound's role moves to `to` over `over`.
+ *
+ * @category models
+ */
+export const NestFade = Schema.Struct({ at: Moment.Moment, to: NonNegative, over: Schema.Duration })
+export type NestFade = typeof NestFade.Type
+
+/**
  * A sound placed in the film, as the mix plays it.
  *
  * @category models
@@ -189,6 +206,12 @@ export const Placed = Schema.Struct({
    * faster or slower, its pitch following, as a tape's does.
    */
   rate: Schema.optionalKey(Positive),
+  /**
+   * The fades of the nests it plays in, its role's, a list for each nest that fades it, as the
+   * film's time places them: a nest's fades are its own sounds', and its gain is each list's times
+   * its role's in the film.
+   */
+  nestFades: Schema.optionalKey(Schema.Array(Schema.Array(NestFade))),
 })
 export type Placed = typeof Placed.Type
 
@@ -212,6 +235,19 @@ export const Spoken = Schema.Struct({
   take: Schema.String,
   gain: NonNegative,
   filters: Schema.Array(Filter),
+  /**
+   * How far into its take it starts, when not at its start: a nest placed from partway through the
+   * line. Optional, unlike a sound's, as a line the film says itself always starts at its take's start.
+   */
+  from: Schema.optionalKey(Schema.Duration),
+  /** How many of its take's seconds it plays a film second, when it isn't 1: a nest played slower or faster. */
+  rate: Schema.optionalKey(Positive),
+  /**
+   * The fades of the nests it plays in, the dialogue's, a list for each nest that fades it, as the
+   * film's time places them: a nest's fades are its own sounds', and its gain is each list's times
+   * the dialogue's in the film.
+   */
+  nestFades: Schema.optionalKey(Schema.Array(Schema.Array(NestFade))),
 })
 export type Spoken = typeof Spoken.Type
 
@@ -227,14 +263,6 @@ export const TempoChange = Schema.Struct({
 })
 export type TempoChange = typeof TempoChange.Type
 
-/**
- * A fade of a role: from `at`, its gain moves to `to` over `over`.
- *
- * @category models
- */
-export const Fade = Schema.Struct({ role: Role, at: Moment.Moment, to: NonNegative, over: Schema.Duration })
-export type Fade = typeof Fade.Type
-
 /** What kind of value an operation refused: `InvalidValueError`'s `what`. */
 const Refusable = Schema.Literals([
   "shot",
@@ -249,14 +277,10 @@ const Refusable = Schema.Literals([
   "filter",
   "caption",
   "footage",
+  "nest",
 ])
 
-/**
- * What a layout reports without failing: likely wrong, still renderable.
- *
- * @category models
- */
-export const Problem = Schema.Union([
+const Problems = [
   Schema.TaggedStruct("SoundBeforeStart", { sound: Schema.String, start: Moment.Moment }),
   Schema.TaggedStruct("SoundPastEnd", { sound: Schema.String, end: Moment.Moment }),
   Schema.TaggedStruct("LinePastEnd", { voice: Schema.String, text: Schema.String, end: Moment.Moment }),
@@ -276,6 +300,11 @@ export const Problem = Schema.Union([
    * before, so it isn't the bars the new tempo has.
    */
   Schema.TaggedStruct("TempoSetInShot", { key: Schema.String, at: Moment.Moment }),
+  /**
+   * A nest laid out but placed nowhere: no frame shows it, and nothing of it is heard. `at` is where
+   * `Film.nest` laid it out, in the time of the cut that called it.
+   */
+  Schema.TaggedStruct("NestNeverPlaced", { nest: Schema.String, at: Moment.Moment }),
   /** An overlay on for no time, started past the film's end or taken off as it starts: it's never seen. */
   Schema.TaggedStruct("OverlayNeverSeen", { key: Schema.String, start: Moment.Moment }),
   Schema.TaggedStruct("Refused", {
@@ -284,6 +313,17 @@ export const Problem = Schema.Union([
     at: Moment.Moment,
     shot: Schema.optionalKey(Schema.String),
   }),
+] as const
+
+/**
+ * What a layout reports without failing: likely wrong, still renderable. `InNest` is one found in a
+ * nest, at a moment of the nest's own time, named by the nest it's in, however deep.
+ *
+ * @category models
+ */
+export const Problem = Schema.Union([
+  ...Problems,
+  Schema.TaggedStruct("InNest", { nest: Schema.String, problem: Schema.Union(Problems) }),
 ])
 export type Problem = typeof Problem.Type
 
@@ -354,7 +394,23 @@ export interface Request {
 }
 
 /** What has a name in a layout: the renderer and the mix find each by it, so one name is one thing. */
-export type Named = "view" | "key" | "sound" | "voice" | "footage"
+export type Named = "view" | "key" | "sound" | "voice" | "footage" | "nest"
+
+/**
+ * A nest laid out: its name, the size its shots are drawn at, its own timing from its own zero, and
+ * what draws its shots and overlays. A placement of it draws and plays it through an excerpt.
+ */
+export interface NestLayout {
+  readonly name: string
+  /** Where `Film.nest` laid it out, in the time of the cut that called it. */
+  readonly at: Moment.Moment
+  readonly size: { readonly width: number; readonly height: number }
+  readonly timing: Timing
+  readonly drawers: ReadonlyMap<string, Drawer>
+  readonly overlayDrawers: ReadonlyMap<string, Drawer>
+  /** Where it plays the nests it places, in its own time. */
+  readonly placements: ReadonlyArray<NestPlacement>
+}
 
 /**
  * The timeline gave a value a film can't keep: a gain, a speed or a fade that isn't one, a point a
@@ -449,6 +505,111 @@ export interface Recorder {
   readonly refused: Array<InvalidValueError>
   /** The film's own Scope: what the timeline starts outside every shot stops when the film ends. */
   readonly scope: Scope.Scope
+  /** The nests laid out so far, by name, at every depth: the film finds each by it, as it finds a video. */
+  readonly nests: Map<string, NestLayout>
+  /** What the nests laid out in this cut found likely wrong, each named by its nest. */
+  readonly nestProblems: Array<Problem>
+  /** Where `Footage.play` placed a nest, whose sounds and lines play there, mapped as its picture is. */
+  readonly placements: Array<NestPlacement>
+  /** The names of the nests placed anywhere in the film, at every depth. */
+  readonly placed: Set<string>
+  /**
+   * Whether a nest laid out in this cut, at any depth, timed a line from a guess: what this cut then
+   * refuses may be the guess's, so the layout asks for the takes and runs again.
+   */
+  guessedInNests: boolean
+  /** The nest this recording is, by name: none for the film's own. */
+  readonly nest: string | undefined
+}
+
+/** A nest placed in a cut: where, from which of its seconds, how fast and how loud. A stop moves `end`. */
+export interface NestPlacement {
+  readonly nest: string
+  readonly start: Moment.Moment
+  end: Moment.Moment
+  /** The nest's time at its start, in seconds. */
+  readonly from: number
+  readonly rate: number
+  readonly gain: number
+  readonly filters: ReadonlyArray<Filter>
+}
+
+/**
+ * The sounds and lines of the nests a cut placed, where each placement plays them: what of each the
+ * placement shows, at its rate, its gain times their own, through their filters then its own. Each
+ * keeps its own role, so a nest's dialogue is still dialogue.
+ */
+export const placedSounds = (recorder: Recorder) => {
+  const sounds: Array<Placed> = []
+  const lines: Array<Spoken> = []
+  for (const placement of recorder.placements) {
+    const nest = recorder.nests.get(placement.nest)
+    if (nest === undefined || placement.gain === 0) continue
+    const seconds = (moment: Moment.Moment) => moment.flicks / Moment.flicksPerSecond
+    const shown = (Math.max(0, placement.end.flicks - placement.start.flicks) / Moment.flicksPerSecond) * placement.rate
+    const until = placement.from + shown
+    // In the film, the moment the nest's second `time` plays at.
+    const inFilm = (time: number) =>
+      Moment.add(placement.start, Duration.seconds((time - placement.from) / placement.rate))
+    // A fade the nest recorded, where this placement plays it in the film.
+    const fadeInFilm = (fade: NestFade): NestFade => ({
+      to: fade.to,
+      at: Moment.fromFlicksUnsafe(
+        Math.round(
+          placement.start.flicks + ((seconds(fade.at) - placement.from) / placement.rate) * Moment.flicksPerSecond,
+        ),
+      ),
+      over: Duration.seconds(Duration.toSeconds(fade.over) / placement.rate),
+    })
+    // The fades a sound of `role` plays under: those of the nests inside this one, then this one's own.
+    const fadesOf = (role: Role, inner: ReadonlyArray<ReadonlyArray<NestFade>> | undefined) => {
+      const own = nest.timing.fades.filter((fade) => fade.role === role)
+      const lists = [...(inner ?? []), ...(own.length === 0 ? [] : [own])].map((list) => list.map(fadeInFilm))
+      return lists.length === 0 ? {} : { nestFades: lists }
+    }
+    const window = (start: Moment.Moment, end: Moment.Moment) => {
+      const from = Math.max(seconds(start), placement.from)
+      const to = Math.min(seconds(end), until)
+      return to > from ? { from, to, into: from - seconds(start) } : undefined
+    }
+    for (const sound of nest.timing.sounds) {
+      const heard = window(sound.start, sound.end)
+      if (heard === undefined) continue
+      const own = sound.rate ?? 1
+      const rate = own * placement.rate
+      // Its own rate composed with the placement's, which may cancel it.
+      const { rate: _rate, nestFades, ...placed } = sound
+      sounds.push({
+        ...placed,
+        ...fadesOf(sound.role, nestFades),
+        start: inFilm(heard.from),
+        end: inFilm(heard.to),
+        from: Duration.sum(sound.from, Duration.seconds(heard.into * own)),
+        gain: sound.gain * placement.gain,
+        filters: [...sound.filters, ...placement.filters],
+        ...(rate === 1 ? {} : { rate }),
+      })
+    }
+    for (const line of nest.timing.lines) {
+      const heard = window(line.start, line.end)
+      if (heard === undefined) continue
+      const own = line.rate ?? 1
+      const rate = own * placement.rate
+      const { rate: _rate, from: _from, nestFades, ...said } = line
+      const from = Duration.sum(line.from ?? Duration.zero, Duration.seconds(heard.into * own))
+      lines.push({
+        ...said,
+        ...fadesOf("dialogue", nestFades),
+        start: inFilm(heard.from),
+        end: inFilm(heard.to),
+        gain: line.gain * placement.gain,
+        filters: [...line.filters, ...placement.filters],
+        ...(Duration.isZero(from) ? {} : { from }),
+        ...(rate === 1 ? {} : { rate }),
+      })
+    }
+  }
+  return { sounds, lines }
 }
 
 export const makeRecorder = (scope: Scope.Scope, takes: ReadonlyMap<string, Take> = new Map()): Recorder => ({
@@ -476,7 +637,48 @@ export const makeRecorder = (scope: Scope.Scope, takes: ReadonlyMap<string, Take
   invalid: undefined,
   refused: [],
   scope,
+  nests: new Map(),
+  nestProblems: [],
+  placements: [],
+  placed: new Set(),
+  guessedInNests: false,
+  nest: undefined,
 })
+
+/**
+ * The recording of a nest inside `parent`'s: its own shots, overlays, sounds, lines, tempo and fades,
+ * from its own zero, and the film's names, takes and nests, which are one film's whatever depth.
+ */
+export const makeNestRecorder = (
+  parent: Recorder,
+  name: string,
+  scope: Scope.Scope,
+  tempo: ReadonlyArray<TempoChange>,
+): Recorder => ({
+  ...makeRecorder(scope, parent.takes),
+  tempo: [...tempo],
+  requests: parent.requests,
+  views: parent.views,
+  keys: parent.keys,
+  soundsByName: parent.soundsByName,
+  footage: parent.footage,
+  voices: parent.voices,
+  casts: parent.casts,
+  nests: parent.nests,
+  placed: parent.placed,
+  nest: name,
+})
+
+/** Notes a nest under its name, which no other nest, video or sound may have. */
+export const registerNest = (recorder: Recorder, nest: NestLayout) => {
+  if (
+    (recorder.nests.has(nest.name) || recorder.footage.has(nest.name) || recorder.soundsByName.has(nest.name)) &&
+    recorder.clash === undefined
+  ) {
+    recorder.clash = { kind: "nest", name: nest.name }
+  }
+  recorder.nests.set(nest.name, nest)
+}
 
 /** Remembers `value` under its name; another value under the same name is a clash. */
 const remember = <A>(recorder: Recorder, kind: Named, names: Map<string, A>, name: string, value: A) => {
@@ -491,7 +693,9 @@ export const registerKey = (recorder: Recorder, key: Component.SharedKey.Any) =>
   remember(recorder, "key", recorder.keys, key.name, key)
 // A sound's name is one sound's: a video whose sound an excerpt plays has its name among them.
 const clashes = (recorder: Recorder, taken: ReadonlyMap<string, unknown>, name: string) => {
-  if (taken.has(name) && recorder.clash === undefined) recorder.clash = { kind: "footage", name }
+  if (recorder.clash !== undefined) return
+  if (taken.has(name)) recorder.clash = { kind: "footage", name }
+  else if (recorder.nests.has(name)) recorder.clash = { kind: "nest", name }
 }
 export const registerSound = (recorder: Recorder, sound: Sound.Sound) => {
   clashes(recorder, recorder.footage, sound.name)

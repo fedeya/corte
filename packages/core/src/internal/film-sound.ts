@@ -5,7 +5,7 @@ import * as Moment from "../moment.ts"
 import * as Rate from "./rate.ts"
 import type { Clip } from "../render/soundtrack.ts"
 import type * as Sound from "../sound.ts"
-import type { Fade, Placed, Role, Spoken } from "./timeline.ts"
+import type { NestFade, Placed, Role, Spoken } from "./timeline.ts"
 import * as Synth from "./synth.ts"
 import { mono16, pcm16, read } from "./wav.ts"
 
@@ -28,7 +28,7 @@ const passOf = (sound: Sound.Sound): Pass => {
 }
 
 /** A role's gain at a moment, in flicks: 1 until its first fade, then each fade from where the last left it. */
-const envelope = (fades: ReadonlyArray<Fade>) => {
+const envelope = (fades: ReadonlyArray<NestFade>) => {
   const ramps = fades.map((fade) => ({
     at: fade.at.flicks,
     to: fade.to,
@@ -48,6 +48,16 @@ const envelope = (fades: ReadonlyArray<Fade>) => {
     }
     return valueAt(flicks)
   }
+}
+
+/** A role's gain in the film times that of each nest a sound plays in. */
+const withNests = (
+  gain: (flicks: number) => number,
+  nests: ReadonlyArray<ReadonlyArray<NestFade>> | undefined,
+): ((flicks: number) => number) => {
+  if (nests === undefined || nests.length === 0) return gain
+  const envelopes = nests.map(envelope)
+  return (flicks) => envelopes.reduce((product, nest) => product * nest(flicks), gain(flicks))
 }
 
 /**
@@ -97,7 +107,7 @@ export const soundtrack = (
     if (clip !== undefined) clips.push(clip)
   }
   for (const line of timing.lines) {
-    const clip = say(line, takes, gainOf("dialogue"), timing.end, fps)
+    const clip = say(line, takes, withNests(gainOf("dialogue"), line.nestFades), timing.end, fps)
     if (clip !== undefined) clips.push(clip)
   }
   return clips
@@ -157,7 +167,7 @@ const place = (
 ): Clip | undefined => {
   const sound = sounds.get(placed.sound)
   if (sound === undefined || placed.gain === 0) return undefined
-  const heard = samplesOf(placed, passFor(sound), gainOf(placed.role), filmEnd, fps)
+  const heard = samplesOf(placed, passFor(sound), withNests(gainOf(placed.role), placed.nestFades), filmEnd, fps)
   if (heard === undefined) return undefined
   // A WAV holds -1 to 1: a fade above full is taken out of the samples and given as the clip's gain.
   const above = fit(heard.out, heard.loudest)
@@ -181,14 +191,25 @@ const heardOf = (
   filmEnd: Moment.Moment,
   fps: Moment.FrameRate,
 ) => {
-  const rate = take.sampleRate
+  // A line a nest plays slower or faster is written at that rate, which the mix resamples, as an
+  // excerpt's sound is; one placed from partway through starts that far into its take.
+  const own = take.sampleRate
+  const speed = line.rate ?? 1
+  const rate = line.rate === undefined ? own : Math.max(1, Math.round(own * speed))
   const perSample = Moment.flicksPerSecond / rate
+  const into = line.from === undefined ? 0 : Duration.toSeconds(line.from) * own
+  const left = Math.max(0, (take.channels[0]?.length ?? 0) - into)
+  // Written at `rate`, each output sample is one of the take's: what's left of it is as many.
+  const available = Math.floor((left * rate) / (own * speed))
   const first = Math.max(0, Math.ceil(line.start.flicks / perSample))
-  const last = Math.min(
-    Math.ceil(Moment.min(line.end, filmEnd).flicks / perSample),
-    first + (take.channels[0]?.length ?? 0),
-  )
-  return last <= first ? undefined : { rate, perSample, first, last, ...startOf(first, rate, fps) }
+  const last = Math.min(Math.ceil(Moment.min(line.end, filmEnd).flicks / perSample), first + available)
+  // Which of the take's samples the output's `index` is.
+  const sampleAt =
+    line.rate === undefined && line.from === undefined
+      ? (index: number) => index - first
+      : (index: number) =>
+          Math.round(((index * perSample - line.start.flicks) / Moment.flicksPerSecond) * own * speed + into)
+  return last <= first ? undefined : { rate, perSample, first, last, available, sampleAt, ...startOf(first, rate, fps) }
 }
 
 /**
@@ -221,7 +242,7 @@ export const linesHeard = (
     const at = take === undefined ? undefined : heardOf(line, take, timing.end, fps)
     if (at === undefined) continue
     // Stopped before its take ends, or by the film's end.
-    const cut = at.last - at.first < (take?.channels[0]?.length ?? 0) - 1
+    const cut = at.last - at.first < at.available - 1
     heard.push({
       line,
       startFrame: at.startFrame,
@@ -336,14 +357,14 @@ const say = (
   if (take === undefined || line.gain === 0) return undefined
   const heard = heardOf(line, take, filmEnd, fps)
   if (heard === undefined) return undefined
-  const { rate, perSample, first, last, lead } = heard
+  const { rate, perSample, first, last, lead, sampleAt } = heard
   const channels = take.channels
   const samples = new Float32Array(lead + last - first)
   let loudest = 0
   for (let index = first; index < last; index++) {
     // A take of several channels is heard as one, the mean of them.
     let sum = 0
-    for (const channel of channels) sum += channel[index - first] ?? 0
+    for (const channel of channels) sum += channel[sampleAt(index)] ?? 0
     const value = (sum / channels.length) * fade(index * perSample)
     samples[lead + index - first] = value
     loudest = Math.max(loudest, Math.abs(value))

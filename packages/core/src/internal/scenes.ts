@@ -1,20 +1,54 @@
 import * as Effect from "effect/Effect"
-import { FrameError, FrameIndex, OutsideSceneError, type SceneSpan, UnknownSceneError } from "../composition.ts"
+import {
+  FrameError,
+  FrameIndex,
+  OutsideSceneError,
+  type Prepared,
+  type SceneSpan,
+  UnknownNestError,
+  UnknownSceneError,
+} from "../composition.ts"
+import { NestsId } from "./composition.ts"
 import * as Moment from "../moment.ts"
 
 // Picking a named scene of a prepared composition, and a frame in it, for the command, `Movie` and
 // `Strip`. Not public: a film never needs it.
 
-/** The scene named `name`, or a `FrameError` that lists the ones there are. */
-export const findScene = (scenes: ReadonlyArray<SceneSpan>, name: string) => {
-  const scene = scenes.find((candidate) => candidate.name === name)
-  return scene === undefined
+/**
+ * The scene named `name`, or a `FrameError` that lists the ones there are, and the nests of a film
+ * that have a scene of that name.
+ */
+export const findScene = <E>(prepared: Prepared<E>, name: string) => {
+  const scene = prepared.scenes.find((candidate) => candidate.name === name)
+  if (scene !== undefined) return Effect.succeed(scene)
+  const nests = nestsOf(prepared).flatMap(([nest, { scenes }]) =>
+    scenes.some((other) => other.name === name) ? [nest] : [],
+  )
+  return Effect.fail(
+    new FrameError({
+      reason: new UnknownSceneError({
+        scene: name,
+        available: prepared.scenes.map((scene) => scene.name),
+        ...(nests.length === 0 ? {} : { nests }),
+      }),
+    }),
+  )
+}
+
+/** A film's nests, each by its name and as a composition of its own: none for a composition that isn't a film. */
+export const nestsOf = <E>(prepared: Prepared<E>): ReadonlyArray<readonly [string, Prepared<E>]> => [
+  ...(prepared[NestsId]?.entries() ?? []),
+]
+
+/** A film's nest named `name`, as a composition of its own, or a `FrameError` that lists its nests. */
+export const findNest = <E>(prepared: Prepared<E>, name: string): Effect.Effect<Prepared<E>, FrameError> => {
+  const nests = prepared[NestsId]
+  const nest = nests?.get(name)
+  return nest === undefined
     ? Effect.fail(
-        new FrameError({
-          reason: new UnknownSceneError({ scene: name, available: scenes.map((scene) => scene.name) }),
-        }),
+        new FrameError({ reason: new UnknownNestError({ nest: name, available: [...(nests?.keys() ?? [])] }) }),
       )
-    : Effect.succeed(scene)
+    : Effect.succeed(nest)
 }
 
 /** A frame of `scene`, counted from its start, as a frame of the whole composition. */

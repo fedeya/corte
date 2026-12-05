@@ -53,7 +53,7 @@ export const write: <E>(
     const fs = yield* FileSystem.FileSystem
     const rasterizer = yield* Rasterizer
     const { video } = prepared
-    const segment = scene === undefined ? undefined : yield* findScene(prepared.scenes, scene)
+    const segment = scene === undefined ? undefined : yield* findScene(prepared, scene)
     const duration = segment?.durationInFrames ?? video.durationInFrames
     const evenCount = Math.min(yield* decodeSamples(samples), duration)
     const picked =

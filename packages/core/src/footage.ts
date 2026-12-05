@@ -4,6 +4,7 @@ import * as Effect from "effect/Effect"
 import * as Option from "effect/Option"
 import type * as Scope from "effect/Scope"
 import * as Excerpts from "./internal/excerpt.ts"
+import { isNest, type Nest } from "./internal/nest.ts"
 import * as Timeline from "./internal/timeline.ts"
 import * as Moment from "./moment.ts"
 import * as Assets from "./render/assets.ts"
@@ -48,8 +49,10 @@ export interface Playing extends Excerpt {
   /**
    * The film's moment the video's time `time` is placed at, shown or not: `excerpt.at("15.2 seconds")`
    * for a callout on what happens 15.2 s into the recording, which a changed trim or rate keeps on it.
+   * A nest's moment, one its program marked in its own time and returned, is placed the same way:
+   * `placed.at(nest.value.mark)`.
    */
-  readonly at: (time: Span) => Moment.Moment
+  readonly at: (time: Span | Moment.Moment) => Moment.Moment
 }
 
 /**
@@ -84,7 +87,40 @@ export type PlayOptions = {
   readonly role?: Timeline.Role | undefined
   /** What its sound goes through before it's mixed, in order: `Futz.radio()`, or filters of your own. */
   readonly filters?: ReadonlyArray<Timeline.Filter> | undefined
-} & (
+} & PlayRange
+
+/**
+ * Which part of a nest plays and how, as a video's: from its time `from` to its time `to`, or for
+ * `length` of the film, at `rate`, its sound at `gain`, through `filters`.
+ *
+ * @category models
+ */
+export type NestPlayOptions = {
+  /**
+   * The video's time it starts at, its in point: its start by default. A span in words or a
+   * `Duration`, `"2 seconds"`: a bare number, which Effect reads as milliseconds, doesn't compile.
+   */
+  readonly from?: Span | undefined
+  /**
+   * How many of the video's seconds it plays a film second: 1 by default, as it was shot, 2 twice as
+   * fast, from 0.1 to 10. Its sound goes as fast, and its pitch follows, as a tape's does: an
+   * octave higher at 2.
+   */
+  readonly rate?: number | undefined
+  /** How loud its sound plays: 1 by default, 0 for none. Each sound and line in the nest plays at its own gain times this. */
+  readonly gain?: number | undefined
+  /** None: each sound and line in the nest keeps its own role, so its dialogue is still dialogue. */
+  readonly role?: undefined
+  /** What its sounds go through before they're mixed, after their own: `Futz.radio()`, or filters of your own. */
+  readonly filters?: ReadonlyArray<Timeline.Filter> | undefined
+} & PlayRange
+
+/**
+ * Where an excerpt ends: at its time `to`, or after `length` of the film, one or the other.
+ *
+ * @category models
+ */
+export type PlayRange =
   | {
       /** The video's time it ends at, its out point: the video's end by default. */
       readonly to?: Span | undefined
@@ -95,7 +131,6 @@ export type PlayOptions = {
       readonly length: Span
       readonly to?: undefined
     }
-)
 
 /**
  * Plays an excerpt of a video, its picture and its sound together, from the film's moment now, and
@@ -159,11 +194,63 @@ export type PlayOptions = {
  *
  * @category playing
  */
-export const play = (
+export function play(
   video: Assets.VideoFile,
-  options: PlayOptions = {},
-): Effect.Effect<Playing, Timeline.InvalidValueError, Timeline.Timeline | Assets.Assets | Scope.Scope> =>
-  playExcerpt(video, options)
+  options?: PlayOptions,
+): Effect.Effect<Playing, Timeline.InvalidValueError, Timeline.Timeline | Assets.Assets | Scope.Scope>
+/**
+ * Plays a nest, a cut the film edits itself with `Film.nest`, as it plays a video: its picture, drawn
+ * with `h.video.excerpt`, and its sounds and lines, each in its own role, mapped as its picture is.
+ * It needs no `assets.videos` entry.
+ */
+export function play(
+  nest: Nest<unknown>,
+  options?: NestPlayOptions,
+): Effect.Effect<Playing, Timeline.InvalidValueError, Timeline.Timeline | Scope.Scope>
+/** Plays a video or a nest, whichever `source` is, with the options both take. */
+export function play(
+  source: Assets.VideoFile | Nest<unknown>,
+  options?: NestPlayOptions,
+): Effect.Effect<Playing, Timeline.InvalidValueError, Timeline.Timeline | Assets.Assets | Scope.Scope>
+export function play(
+  source: Assets.VideoFile | Nest<unknown>,
+  options: PlayOptions | NestPlayOptions = {},
+): Effect.Effect<Playing, Timeline.InvalidValueError, Timeline.Timeline | Assets.Assets | Scope.Scope> {
+  return isNest(source) ? playNest(source, options) : playExcerpt(source, options)
+}
+
+const playNest = Effect.fnUntraced(function* (nest: Nest<unknown>, options: PlayOptions | NestPlayOptions) {
+  const recorder = yield* Timeline.Timeline
+  const name = `The nest "${nest.name}"`
+  const laidOut = recorder.nests.get(nest.name)
+  if (laidOut === undefined) {
+    return yield* Timeline.refuse(
+      "nest",
+      `${name} isn't one this film laid out: place a nest the film's own Film.nest returned`,
+    )
+  }
+  // As long as the film laid it out, whatever the value given says.
+  const length = Moment.toSeconds(laidOut.timing.end)
+  const rate = yield* rateOf(name, options.rate)
+  const from = yield* inPointOf(name, options.from, length)
+  const to =
+    options.length === undefined
+      ? yield* outPointOf(name, options.to, from, length)
+      : yield* lengthOf(name, options.length, from, rate, length)
+  const gain = yield* Timeline.gainOf(
+    options.gain ?? 1,
+    `${name} plays its sound at a gain of ${options.gain}: a gain is a number from 0 up, 0 for none`,
+  )
+  const filters = yield* Timeline.filtersOf(name, options.filters)
+  const start = yield* Timeline.now
+  const end = Moment.add(start, Duration.seconds((to - from) / rate))
+  const placement: Timeline.NestPlacement = { nest: nest.name, start, end, from, rate, gain, filters }
+  recorder.placements.push(placement)
+  recorder.placed.add(nest.name)
+  return yield* playing(nest.name, start, end, from, rate, (at) => {
+    placement.end = at
+  })
+})
 
 const playExcerpt = Effect.fnUntraced(function* (video: Assets.VideoFile, options: PlayOptions) {
   const recorder = yield* Timeline.Timeline
@@ -202,6 +289,21 @@ const playExcerpt = Effect.fnUntraced(function* (video: Assets.VideoFile, option
     Timeline.registerFootage(recorder, clip)
     recorder.sounds.push(record)
   }
+  return yield* playing(video.name, start, end, from, rate, (at) => {
+    if (record !== undefined) record.end = at
+  })
+})
+
+// What plays from `start` to `end`, a video's excerpt or a nest's: how to stop it, which `cut` records,
+// and wait for its end. Its Scope closing stops it.
+const playing = Effect.fnUntraced(function* (
+  video: string,
+  start: Moment.Moment,
+  end: Moment.Moment,
+  from: number,
+  rate: number,
+  cut: (at: Moment.Moment) => void,
+) {
   // Where it ended: where it was placed, until a stop or its Scope cut it sooner.
   let endedAt = end
   const stopped = yield* Deferred.make<void>()
@@ -209,22 +311,26 @@ const playExcerpt = Effect.fnUntraced(function* (video: Assets.VideoFile, option
     const here = yield* Timeline.now
     if (Moment.isLessThan(here, endedAt)) {
       endedAt = Moment.max(start, here)
-      if (record !== undefined) record.end = endedAt
+      cut(endedAt)
     }
     yield* Deferred.succeed(stopped, undefined)
   })
   yield* Effect.addFinalizer(() => stop)
-  const playing: Playing = {
-    video: video.name,
+  const made: Playing = {
+    video,
     start,
     end,
     from: Duration.seconds(from),
     rate,
     stop,
-    at: (time) => Moment.add(start, Duration.seconds(((secondsOf(time) ?? from) - from) / rate)),
+    at: (time) =>
+      Moment.add(
+        start,
+        Duration.seconds(((Moment.isMoment(time) ? Moment.toSeconds(time) : (secondsOf(time) ?? from)) - from) / rate),
+      ),
     ended: Effect.map(Effect.raceFirst(Timeline.until(end), Deferred.await(stopped)), () => endedAt),
   }
-  return playing
+  return made
 })
 
 /** The video as the film's assets loaded it: one they don't declare, or declare as another file, fails. */

@@ -116,7 +116,8 @@ export const tremolo = (options: { readonly frequency: number; readonly depth: n
   Filter.cases.Tremolo.make({ frequency: options.frequency, depth: options.depth }, unchecked)
 
 /**
- * Fades every sound of `role` to the gain `to`, from now, over `over`: at once without it. A gain
+ * Fades every sound of `role` to the gain `to`, from now, over `over`: at once without it. Inside
+ * `Film.nest` it fades the nest's own sounds, in the nest's time, wherever the film plays it. A gain
  * below 0 or an `over` that isn't a finite Duration fails it with `Film.InvalidValueError`.
  *
  * @category mixing

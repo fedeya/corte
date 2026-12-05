@@ -1,6 +1,7 @@
 import * as Duration from "effect/Duration"
 import * as Schema from "effect/Schema"
 import * as Moment from "../moment.ts"
+import { framesBefore } from "./frames.ts"
 
 // An excerpt of a video placed in film time, and the video's time it shows at a frame: one mapping
 // that its picture and its sound both follow. Here, apart from `Footage`, so `h.video` reads it
@@ -19,7 +20,7 @@ export const rates = { minimum: 0.1, maximum: 10 } as const
  * @category models
  */
 export const Excerpt = Schema.Struct({
-  /** The name of the video, as `Assets.video` made it. */
+  /** The name of the video, as `Assets.video` made it, or of the nest, as `Film.nest` named it. */
   video: Schema.String,
   /** Where it starts in the film. */
   start: Moment.Moment,
@@ -51,4 +52,13 @@ export const timeAt = (
   // A clip's frame is the one its time falls in, give or take a microsecond, as `frameAt` reads it.
   const last = Math.max(from, (Math.ceil(to * now.fps - 1e-6) - 1) / now.fps)
   return Math.min(from + elapsed * rate, last)
+}
+
+/**
+ * The frame of a nest that ends at `end` its picture draws at its second `time`: the one that time
+ * falls in, give or take a microsecond, held before its first and past its last.
+ */
+export const nestFrame = (time: number, fps: Moment.FrameRate, end: Moment.Moment): number => {
+  const frames = Math.max(1, framesBefore(end, fps))
+  return Math.min(frames - 1, Math.max(0, Math.floor(time * fps + 1e-6)))
 }
