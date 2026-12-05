@@ -112,6 +112,33 @@ it.effect("reads a mesh file into a mesh, sized as its source sizes it", () =>
     expect(bounds(read)).toEqual({ low: [-2, 0, -2], high: [2, 4, 2] })
     const missing = yield* Effect.flip(Space.read(Space.file(path.join(directory, "gone.obj"))))
     expect(missing.reason._tag).toBe("MeshUnreadableError")
+
+    // glTF with its buffer beside it, and GLB, read as their parsers read them, colors included.
+    const { binary, document } = quad()
+    yield* fs.writeFileString(path.join(directory, "quad.gltf"), JSON.stringify(document("quad.bin")))
+    yield* fs.writeFile(path.join(directory, "quad.bin"), binary)
+    yield* fs.writeFile(path.join(directory, "quad.glb"), glbOf(JSON.stringify(document()), binary))
+    const parsed = yield* MeshFiles.glb(glbOf(JSON.stringify(document()), binary))
+    for (const name of ["quad.gltf", "quad.glb"]) {
+      const quadRead = yield* Space.read(Space.file(path.join(directory, name)))
+      expect(quadRead.positions).toEqual(parsed.positions)
+      expect(quadRead.colors).toEqual(parsed.colors)
+      // Sized, each format stands on the ground, centered, its longest side `size` across.
+      expect(bounds(yield* Space.read(Space.file(path.join(directory, name), { size: 4 })))).toEqual({
+        low: [-2, 0, 0],
+        high: [2, 4, 0],
+      })
+    }
+
+    // A skinned GLB keeps its skeleton and its clips, sized or not.
+    yield* fs.writeFile(path.join(directory, "bending.glb"), bending())
+    for (const size of [undefined, 2]) {
+      const bent = yield* Space.read(
+        Space.file(path.join(directory, "bending.glb"), size === undefined ? {} : { size }),
+      )
+      expect(bent.skin?.bones.map(({ name }) => name)).toEqual(["node 0", "root", "tip"])
+      expect(bent.skin?.clips["bend"]?.duration).toBe(1)
+    }
   }).pipe(Effect.scoped, Effect.provide(services)),
 )
 
