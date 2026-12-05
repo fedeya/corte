@@ -1,0 +1,66 @@
+ film.ts | 58 ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+ 1 file changed, 58 insertions(+)
+diff --git a/film.ts b/film.ts
+new file mode 100644
+index 0000000..4877981
+--- /dev/null
++++ b/film.ts
+@@ -0,0 +1,58 @@
++import { Effect } from "effect"
++import { Assets, Composition, Film, Sound, Video } from "corte"
++
++const W = 640
++const H = 360
++
++const A = Assets.sound("a", new URL("./assets/a.wav", import.meta.url), { role: "dialogue" })
++const B = Assets.sound("b", new URL("./assets/b.wav", import.meta.url), { role: "dialogue" })
++const C = Assets.sound("c", new URL("./assets/c.wav", import.meta.url), { role: "dialogue" })
++
++const Flat = (h: Video.H, fill: string) => h.rect.geometry({ x: 0, y: 0, width: W, height: H }).style({ fill })
++
++const Red = Video.view({ name: "Red", view: (h) => Flat(h, "#FF0000") })
++const Blue = Video.view({ name: "Blue", view: (h) => Flat(h, "#0000FF") })
++const Green = Video.view({ name: "Green", view: (h) => Flat(h, "#00FF00") })
++
++const Square = Video.view({
++  name: "Square",
++  view: (h) => h.rect.geometry({ x: (W - 120) / 2, y: (H - 120) / 2, width: 120, height: 120 }).style({ fill: "#FFFFFF" }),
++})
++
++const timeline = Effect.gen(function* () {
++  yield* Film.shot(
++    Red,
++    Effect.gen(function* () {
++      yield* Effect.sleep("0.5 seconds")
++      const a = yield* Sound.play(A)
++      yield* Film.until(a.end)
++      yield* Effect.sleep("0.5 seconds")
++    }),
++  )
++  yield* Film.shot(
++    Blue,
++    Effect.gen(function* () {
++      const b = yield* Sound.play(B)
++      yield* Film.until(b.end)
++      yield* Effect.sleep("0.2 seconds")
++      const square = yield* Film.overlay(Square)
++      yield* Effect.sleep("0.4 seconds")
++      yield* square.stop
++    }),
++  )
++  yield* Film.shot(
++    Green,
++    Effect.gen(function* () {
++      yield* Effect.sleep("0.2 seconds")
++      const c = yield* Sound.play(C)
++      yield* Film.until(c.end)
++      yield* Effect.sleep("1 second")
++    }),
++  )
++})
++
++export default Film.composition({
++  video: { width: W, height: H, fps: 30 },
++  assets: { sounds: [A, B, C] },
++  timeline: () => timeline,
++}).pipe(Composition.entry)

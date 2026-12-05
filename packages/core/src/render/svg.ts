@@ -79,6 +79,35 @@ export class OutOfReachError extends Schema.TaggedError<OutOfReachError>("corte/
 }
 
 /**
+ * Text that names no font, in a film that declares none: `assets.fonts` needs the font to set it
+ * in. `Svg.render` fails with it, and a render, a strip or `corte frame` adds the frame.
+ *
+ * @category errors
+ */
+export class TextWithoutFontError extends Schema.TaggedError<TextWithoutFontError>("corte/Svg/TextWithoutFontError")(
+  "TextWithoutFontError",
+  {
+    /** Where the text is in the frame, as `corte inspect` prints the frame. */
+    node: Schema.String,
+    /** What it says. */
+    text: Schema.String,
+    /** The frame it happened in, once a render, a strip or `corte frame` knows it. */
+    frame: Schema.optionalKey(FrameIndex),
+  },
+) {
+  override get message(): string {
+    const said = JSON.stringify(this.text.length > 40 ? `${this.text.slice(0, 39)}…` : this.text)
+    const where = this.frame === undefined ? "" : ` in frame ${this.frame}`
+    return `Text ${said} at ${this.node}${where} names no font, and assets.fonts declares none: declare the font to set it in`
+  }
+
+  /** The same error, naming the frame it happened in. */
+  inFrame(frame: FrameIndex): TextWithoutFontError {
+    return new TextWithoutFontError({ node: this.node, text: this.text, frame })
+  }
+}
+
+/**
  * How the SVG refers to the frame's pixels: each backend embeds or registers them its own way.
  *
  * @category models
@@ -189,7 +218,7 @@ interface Context {
 }
 
 /** Errors drawing a node can fail with. */
-type DrawError = MissingAsset | OutOfReachError
+type DrawError = MissingAsset | OutOfReachError | TextWithoutFontError
 
 const escapeXml = (value: string): string =>
   value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;")
@@ -261,6 +290,12 @@ const faceOf = (fonts: Metrics.Fonts, key: string) => {
   return metrics === undefined ? Effect.fail(new MissingAsset({ kind: "font", key })) : Effect.succeed(metrics)
 }
 
+// The face text is set in: the one it names, or the default; a film that declares no font has none.
+const textFaceOf = (fonts: Metrics.Fonts, family: string | undefined, node: string, text: string) => {
+  const key = family ?? fonts.defaultFamily
+  return key === undefined ? Effect.fail(new TextWithoutFontError({ node, text })) : faceOf(fonts, key)
+}
+
 const faceAttributes = ({ face }: Metrics.Metrics) =>
   ` font-family="${escapeXml(face.family)}" font-weight="${face.weight}"${face.style === "normal" ? "" : ` font-style="${face.style}"`}`
 
@@ -281,7 +316,7 @@ interface Placed {
   readonly run: Scene.Run
   readonly text: string
   readonly size: number
-  readonly key: string
+  readonly key: string | undefined
   readonly ascent: number
   readonly descent: number
   readonly pad: { readonly x: number; readonly y: number }
@@ -305,8 +340,8 @@ interface Line {
 const layoutText = (node: Scene.TextNode, fonts: Metrics.Fonts) => {
   const { x, fontSize, anchor, letterSpacing = 0, lineHeight = 1.2, maxWidth, baseline: from = "first" } = node.paint
   const lineKey = node.paint.family ?? fonts.defaultFamily
-  const extentOf = (key: string, size: number) => {
-    const metrics = fonts.families[key]
+  const extentOf = (key: string | undefined, size: number) => {
+    const metrics = Metrics.metricsOf(fonts, key)
     return { ascent: (metrics?.ascent ?? 0.9) * size, descent: (metrics?.descent ?? 0.25) * size }
   }
   const runs: ReadonlyArray<Scene.Run> = node.runs ?? [{ text: node.text }]
@@ -535,8 +570,7 @@ const textReach = (node: Scene.TextNode, fonts: Metrics.Fonts): Spread => {
   // A character the font's table doesn't list is measured at the table's average, which a wide one
   // (Œ, an ideograph) runs past: to tell whether it shows, each counts as 2 em wide instead.
   const unlisted = (node.runs ?? [{ text: node.text }]).reduce((reach, run) => {
-    const metrics =
-      fonts.families[("family" in run ? run.family : undefined) ?? node.paint.family ?? fonts.defaultFamily]
+    const metrics = Metrics.metricsOf(fonts, ("family" in run ? run.family : undefined) ?? node.paint.family)
     if (metrics === undefined) return reach
     const size = ("fontSize" in run ? run.fontSize : undefined) ?? fontSize
     let unknown = 0
@@ -550,8 +584,10 @@ const drawText = Effect.fnUntraced(function* (given: Scene.TextNode, context: Co
   const { fonts, defs } = context
   const node = fitText(given, fonts)
   const { x, y, fontSize, fill, opacity = 1, anchor, letterSpacing, stroke, box } = node.paint
-  if (fontSize === 0) return undefined
-  const lineFace = yield* faceOf(fonts, node.paint.family ?? fonts.defaultFamily)
+  // Text too small or too faded to show sets nothing, so it needs no font, as `Svg.layout` and
+  // `corte check` pass it by.
+  if (fontSize === 0 || opacity === 0) return undefined
+  const lineFace = yield* textFaceOf(fonts, node.paint.family, context.path, node.text)
   // Every font the text names must be declared, whether or not it shows in this frame.
   yield* Effect.forEach(node.runs ?? [], ({ family }) => (family === undefined ? Effect.void : faceOf(fonts, family)), {
     discard: true,
@@ -627,8 +663,8 @@ const drawText = Effect.fnUntraced(function* (given: Scene.TextNode, context: Co
 const drawTextAlong = Effect.fnUntraced(function* (node: Scene.TextPathNode, context: Context) {
   const { fonts, defs } = context
   const { x, y, fontSize, fill, opacity = 1, anchor, letterSpacing, stroke, path } = node.paint
-  if (fontSize === 0) return undefined
-  const face = yield* faceOf(fonts, node.paint.family ?? fonts.defaultFamily)
+  if (fontSize === 0 || opacity === 0) return undefined
+  const face = yield* textFaceOf(fonts, node.paint.family, context.path, node.text)
   const bounds = boundsOf(node, fonts)
   const seen = visible(context, bounds === undefined ? undefined : grow(bounds, strokeReach(stroke)), opacity)
   if (seen === undefined) return undefined
@@ -1482,26 +1518,21 @@ interface Wrapper {
 /** A blur's standard deviation along the frame's axes, as SVG writes it: one number when they match. */
 const deviation = ({ x, y }: { readonly x: number; readonly y: number }) => (x === y ? `${x}` : `${x} ${y}`)
 
-const drawGroup = Effect.fnUntraced(function* (
-  node: Scene.GroupNode,
-  context: Context,
-): Effect.fn.Return<Drawn | undefined, DrawError> {
-  const { translate, transform, opacity, clip, blur, shadow, blend, color, mask, stack, children } = node
-  const { defs, sight, reach } = context
-  // Faded out, or scaled to nothing, a group shows nothing.
-  if (opacity === 0) return undefined
-  const inside = compose(sight.toFrame, affineOf(node))
-  const back = invert(inside)
-  if (back === undefined) return undefined
-
+/**
+ * How a group's blur and shadow spread what it draws, measured on the frame's pixels: `outward`, where
+ * what's drawn in a box can show once filtered, and `inward`, where what's drawn can still show in a
+ * box. `wholeOffsets` rounds a shadow's offset to whole pixels, as a rasterizer that needs them does.
+ */
+const filtersOf = (node: Scene.GroupNode, inside: Affine, wholeOffsets: boolean) => {
   // Filters work on the frame's pixels, so their blurs and shadows are measured there: a length
   // along each of the frame's axes is this many pixels once drawn, and a shadow's offset goes
   // through the map. Exact under any scale and turn that keeps both axes alike; under a skew or an
   // uneven scale that is turned, the blur stays square to the frame.
   const { a, b, c, d } = inside
+  const { blur, shadow } = node
   const along = (length: number) => ({ x: length * Math.hypot(a, c), y: length * Math.hypot(b, d) })
   const blurred = blur !== undefined && blur > 0 ? along(blur) : undefined
-  const offset = (length: number) => (context.wholeOffsets ? Math.round(length) : length)
+  const offset = (length: number) => (wholeOffsets ? Math.round(length) : length)
   const cast =
     shadow === undefined
       ? undefined
@@ -1527,6 +1558,22 @@ const drawGroup = Effect.fnUntraced(function* (
       ? spreadIn
       : hull(spreadIn, grow(shift(box, -cast.x, -cast.y), { x: spread.x + castSpread.x, y: spread.y + castSpread.y }))
   }
+  return { blurred, cast, outward, inward }
+}
+
+const drawGroup = Effect.fnUntraced(function* (
+  node: Scene.GroupNode,
+  context: Context,
+): Effect.fn.Return<Drawn | undefined, DrawError> {
+  const { translate, transform, opacity, clip, shadow, blend, color, mask, stack, children } = node
+  const { defs, sight, reach } = context
+  // Faded out, or scaled to nothing, a group shows nothing.
+  if (opacity === 0) return undefined
+  const inside = compose(sight.toFrame, affineOf(node))
+  const back = invert(inside)
+  if (back === undefined) return undefined
+
+  const { blurred, cast, outward, inward } = filtersOf(node, inside, context.wholeOffsets)
   // The clip cuts what's drawn before the filter spreads it; a group clipped out of view shows nothing.
   const clipBox =
     clip === undefined
@@ -1538,6 +1585,16 @@ const drawGroup = Effect.fnUntraced(function* (
   const reached = inward(sight.view)
   const view = clipBox === undefined ? reached : meet(reached, through(clipBox, inside))
   if (view === undefined) return undefined
+
+  const masks =
+    mask === undefined
+      ? undefined
+      : (yield* Effect.forEach(mask, (child, index) =>
+          draw(child, { ...context, path: maskPath(context.path, index), sight: { toFrame: inside, view } }),
+        )).filter((drawn) => drawn !== undefined)
+  // A mask with nothing in view lets nothing through, so what it covers isn't drawn, nor needs a
+  // font, as `Svg.layout` and `corte check` pass it by.
+  if (masks !== undefined && masks.length === 0) return undefined
 
   const operations: Array<string> = []
   if (translate !== undefined) operations.push(`translate(${translate.x} ${translate.y})`)
@@ -1587,14 +1644,6 @@ const drawGroup = Effect.fnUntraced(function* (
   // Nothing left to show: the group draws nothing, and resvg gets no empty group to place.
   if (first === undefined) return undefined
   const content = rest.reduce((box, { box: next }) => hull(box, next), first.box)
-  const masks =
-    mask === undefined
-      ? undefined
-      : (yield* Effect.forEach(mask, (child, index) =>
-          draw(child, { ...context, path: maskPath(context.path, index), sight: { toFrame: inside, view } }),
-        )).filter((drawn) => drawn !== undefined)
-  // A mask with nothing in view lets nothing through.
-  if (masks !== undefined && masks.length === 0) return undefined
 
   const effects: Array<string> = []
   // Colors first, as CSS filters do, so the blur and the shadow take the adjusted colors.
@@ -2207,6 +2256,8 @@ export interface Laid {
     readonly lines: Bounds | undefined
     readonly whole: Bounds | undefined
     readonly missing?: ReadonlyArray<string>
+    /** It names no font and the film declares none, so it can't be drawn. */
+    readonly fontless?: true
   }
   readonly stack?: { readonly box: Bounds; readonly overflows: boolean }
   /** For an image or a video, the asset it draws. */
@@ -2216,6 +2267,50 @@ export interface Laid {
    * source draws it on the frame as it likes, so its boxes are in the texture's pixels.
    */
   readonly texture?: { readonly node: string; readonly name: string; readonly width: number; readonly height: number }
+}
+
+/**
+ * What a group lets show, given where it is (`inside`, from its own coordinates to the frame's
+ * pixels) and what the groups above let show (`seen`, in the frame's pixels): what it holds, cut by
+ * its clip and its mask, and its mask, cut by its clip. Nothing when it shows nothing: scaled to
+ * nothing, clipped away whole, or under a mask that paints nothing there. `layout` and `layersIn`
+ * both pass by what this says shows nothing, so a frame draws what `corte check` read of it.
+ */
+const sightOf = (node: Scene.GroupNode, inside: Affine, seen: Bounds | undefined, fonts: Metrics.Fonts) => {
+  // Scaled to nothing, as a render leaves it out, it shows nothing, nor does anything it holds.
+  const back = invert(inside)
+  if (back === undefined) return undefined
+  const { clip } = node
+  const clipped =
+    clip === undefined
+      ? undefined
+      : "d" in clip
+        ? pathBounds(clip.d)
+        : { left: clip.x, top: clip.y, right: clip.x + clip.width, bottom: clip.y + clip.height }
+  // Its blur and shadow bring what it draws past the groups above into view, as a render draws it:
+  // by half a pixel more, a shadow's offset rounded or not.
+  const { blurred, cast, inward } = filtersOf(node, inside, false)
+  const around =
+    seen === undefined || (blurred === undefined && cast === undefined) ? seen : grow(inward(seen), { x: 0.5, y: 0.5 })
+  const within = (region: Bounds | undefined) =>
+    region === undefined
+      ? around
+      : around === undefined
+        ? through(region, inside)
+        : meet(through(region, inside), around)
+  // Clipped away whole, it shows nothing.
+  if (clipped !== undefined && within(clipped) === undefined) return undefined
+  // What it shows, in its own coordinates: what its clip and its mask both let through, as a render
+  // draws it. A mask that paints nothing there, empty or faded out, lets nothing through; its
+  // strokes paint too, past its shapes.
+  const painted = node.mask === undefined ? undefined : union(node.mask.map((child) => paintedOf(child, fonts)))
+  if (node.mask !== undefined && painted === undefined) return undefined
+  const region = clipped === undefined ? painted : painted === undefined ? clipped : meet(clipped, painted)
+  if ((clipped !== undefined || painted !== undefined) && region === undefined) return undefined
+  const children = within(region)
+  if (region !== undefined && children === undefined) return undefined
+  // A mask is drawn in the group's coordinates, stack or not, cut by the clip, not by itself.
+  return { back, region, children, mask: within(clipped) }
 }
 
 /**
@@ -2245,7 +2340,7 @@ export const layout = (scene: Scene.Frame, fonts: Metrics.Fonts): ReadonlyArray<
     const box = drawn === undefined || seen === undefined ? drawn : meet(drawn, seen)
     // Along a curve, its characters are checked as any text's; it has no lines to fit or keep in.
     if (node.kind === "text" && Scene.isTextPath(node)) {
-      const metrics = fonts.families[node.paint.family ?? fonts.defaultFamily]
+      const metrics = Metrics.metricsOf(fonts, node.paint.family)
       const missing = metrics === undefined ? [] : Metrics.missing(metrics, node.text)
       const text = {
         text: node.text,
@@ -2254,6 +2349,9 @@ export const layout = (scene: Scene.Frame, fonts: Metrics.Fonts): ReadonlyArray<
         lines: undefined,
         whole: undefined,
         ...(missing.length === 0 ? {} : { missing }),
+        ...(node.paint.family === undefined && fonts.defaultFamily === undefined && node.paint.fontSize > 0
+          ? { fontless: true as const }
+          : {}),
       }
       add({ node: path, kind: node.kind, box, text })
       return
@@ -2270,11 +2368,12 @@ export const layout = (scene: Scene.Frame, fonts: Metrics.Fonts): ReadonlyArray<
       const missing = [
         ...new Set(
           (node.runs ?? [{ text: node.text }]).flatMap((run) => {
-            const metrics = fonts.families[run.family ?? node.paint.family ?? fonts.defaultFamily]
+            const metrics = Metrics.metricsOf(fonts, run.family ?? node.paint.family)
             return metrics === undefined ? [] : Metrics.missing(metrics, run.text)
           }),
         ),
       ]
+      const fontless = node.paint.family === undefined && fonts.defaultFamily === undefined && fitted.paint.fontSize > 0
       const text = {
         text: node.text,
         fontSize: fitted.paint.fontSize,
@@ -2282,6 +2381,7 @@ export const layout = (scene: Scene.Frame, fonts: Metrics.Fonts): ReadonlyArray<
         lines,
         whole: own,
         ...(missing.length === 0 ? {} : { missing }),
+        ...(fontless ? { fontless: true as const } : {}),
       }
       add({ node: path, kind: node.kind, box, text })
       return
@@ -2307,32 +2407,12 @@ export const layout = (scene: Scene.Frame, fonts: Metrics.Fonts): ReadonlyArray<
       return
     }
     const inside = compose(outside, affineOf(node))
-    // Scaled to nothing, as a render leaves it out, it shows nothing, nor does anything it holds.
-    const back = invert(inside)
-    if (back === undefined) return
-    const { clip } = node
-    const clipped =
-      clip === undefined
-        ? undefined
-        : "d" in clip
-          ? pathBounds(clip.d)
-          : { left: clip.x, top: clip.y, right: clip.x + clip.width, bottom: clip.y + clip.height }
-    const within = (region: Bounds | undefined) =>
-      region === undefined ? seen : seen === undefined ? through(region, inside) : meet(through(region, inside), seen)
-    // Clipped away whole, it shows nothing.
-    if (clipped !== undefined && within(clipped) === undefined) return
-    // What it shows, in its own coordinates: what its clip and its mask both let through, as a render
-    // draws it. A mask that paints nothing there, empty or faded out, lets nothing through; its
-    // strokes paint too, past its shapes.
-    const painted = node.mask === undefined ? undefined : union(node.mask.map((child) => paintedOf(child, fonts)))
-    if (node.mask !== undefined && painted === undefined) return
-    const region = clipped === undefined ? painted : painted === undefined ? clipped : meet(clipped, painted)
-    if ((clipped !== undefined || painted !== undefined) && region === undefined) return
-    const shownWithin = within(region)
-    if (region !== undefined && shownWithin === undefined) return
+    const sight = sightOf(node, inside, seen, fonts)
+    if (sight === undefined) return
+    const { back, region, children: shownWithin } = sight
     // A mask is drawn in the group's coordinates, stack or not, cut by the clip, not by itself.
     const visitMask = () =>
-      node.mask?.forEach((child, index) => visit(child, maskPath(path, index), inside, within(clipped), texture))
+      node.mask?.forEach((child, index) => visit(child, maskPath(path, index), inside, sight.mask, texture))
     if (node.stack === undefined) {
       add({ node: path, kind: node.kind, box })
       node.children.forEach((child, index) => visit(child, childPath(path, index), inside, shownWithin, texture))
@@ -2451,12 +2531,18 @@ type Placement =
 /** The layers and pixels a frame draws itself. The ones inside its layers are theirs to draw. */
 const layersIn = (root: Scene.GroupNode, fonts: Metrics.Fonts): ReadonlyArray<Placement> => {
   const found: Array<Placement> = []
-  const visit = (node: Scene.Node, path: string, outside: Affine): void => {
+  // `seen`: what the groups above let show, in the frame's pixels. What shows nothing isn't drawn,
+  // nor what it holds, as `layout` passes it by: faded out, clipped away, or under a mask that paints
+  // nothing.
+  const visit = (node: Scene.Node, path: string, outside: Affine, seen: Bounds | undefined): void => {
+    if (fadedOut(node)) return
     if (node.kind === "pixels") found.push({ kind: "pixels", node, path, toFrame: outside })
     if (node.kind !== "group") return
     const inside = compose(outside, affineOf(node))
+    const sight = sightOf(node, inside, seen, fonts)
+    if (sight === undefined) return
     // A layer's mask is drawn in the frame, over its pixels.
-    node.mask?.forEach((child, index) => visit(child, maskPath(path, index), inside))
+    node.mask?.forEach((child, index) => visit(child, maskPath(path, index), inside, sight.mask))
     if (node.layer !== undefined) {
       found.push({ kind: "layer", node, layer: node.layer, path, toFrame: inside })
       return
@@ -2466,10 +2552,10 @@ const layersIn = (root: Scene.GroupNode, fonts: Metrics.Fonts): ReadonlyArray<Pl
         ? node.children.map((child) => ({ child, offset: { x: 0, y: 0 } }))
         : stackPlacement(node, fonts).placed
     placed.forEach(({ child, offset }, index) =>
-      visit(child, childPath(path, index), compose(inside, moved(offset.x, offset.y))),
+      visit(child, childPath(path, index), compose(inside, moved(offset.x, offset.y)), sight.children),
     )
   }
-  if (hasBitmaps(root)) visit(root, rootPath, identity)
+  if (hasBitmaps(root)) visit(root, rootPath, identity, undefined)
   return found
 }
 
@@ -2603,18 +2689,27 @@ const inputWithin = ({ path }: PixelsPlacement, index: number): Within => ({
   toFrame: undefined,
 })
 
-/** A node out of reach in a frame drawn for a layer or an input, named where it is in the frame around it. */
+/**
+ * A node out of reach, or text without a font, in a frame drawn for a layer or an input, named where
+ * it is in the frame around it.
+ */
 const rebased =
   ({ path, toFrame }: Within) =>
-  <E>(error: E | OutOfReachError): E | OutOfReachError =>
-    error instanceof OutOfReachError
-      ? new OutOfReachError({
-          node: path(error.node),
-          kind: error.kind,
-          box: toFrame === undefined ? error.box : through(error.box, toFrame),
-          ...(error.frame === undefined ? {} : { frame: error.frame }),
-        })
+  <E>(error: E | OutOfReachError | TextWithoutFontError): E | OutOfReachError | TextWithoutFontError => {
+    const frame = (error: OutOfReachError | TextWithoutFontError) =>
+      error.frame === undefined ? {} : { frame: error.frame }
+    if (error instanceof OutOfReachError) {
+      return new OutOfReachError({
+        node: path(error.node),
+        kind: error.kind,
+        box: toFrame === undefined ? error.box : through(error.box, toFrame),
+        ...frame(error),
+      })
+    }
+    return error instanceof TextWithoutFontError
+      ? new TextWithoutFontError({ node: path(error.node), text: error.text, ...frame(error) })
       : error
+  }
 
 /**
  * How layers are resolved: `frame` draws or writes a frame whose own layers are resolved, and
@@ -2636,8 +2731,8 @@ interface Resolver<A, E> {
 
 /** A frame's layers and pixels from sources, innermost first, as a resolver draws or writes them. */
 const resolveWith = <A, E>(scene: Scene.Frame, fonts: Metrics.Fonts, resolver: Resolver<A, E>) => {
-  const resolve: (frame: Scene.Frame) => Effect.Effect<Layers, E | OutOfReachError> = Effect.fnUntraced(
-    function* (frame) {
+  const resolve: (frame: Scene.Frame) => Effect.Effect<Layers, E | OutOfReachError | TextWithoutFontError> =
+    Effect.fnUntraced(function* (frame) {
       const placements = layersIn(frame.root, fonts)
       if (placements.length === 0) return noLayers
       // A frame drawn for a layer or an input names what's out of reach in it where it is in this one.
@@ -2678,8 +2773,7 @@ const resolveWith = <A, E>(scene: Scene.Frame, fonts: Metrics.Fonts, resolver: R
         })
       }
       return drawn
-    },
-  )
+    })
   return resolve(scene)
 }
 
@@ -2688,7 +2782,8 @@ const resolveWith = <A, E>(scene: Scene.Frame, fonts: Metrics.Fonts, resolver: R
  * rasterizer passes `draw`, which draws a frame whose own layers are already drawn as straight
  * RGBA over transparency, `register`, which makes a PNG an image it can draw, under the href it
  * returns, and the composition's declared `sources`. A frame without either costs one walk of its
- * tree. A node out of reach in a layer or an input is named where it is in `scene`.
+ * tree. A node out of reach, or text without a font, in a layer or an input is named where it is in
+ * `scene`.
  *
  * @category rendering
  */
@@ -2704,7 +2799,7 @@ export const resolveLayers = <E>({
   readonly sources: ReadonlyMap<string, Pixels.Drawer>
   readonly draw: (frame: Scene.Frame, layers: Layers) => Effect.Effect<Uint8Array, E>
   readonly register: (png: Uint8Array) => Effect.Effect<string, E>
-}): Effect.Effect<Layers, E | MissingAsset | Pixels.SourceError | OutOfReachError> =>
+}): Effect.Effect<Layers, E | MissingAsset | Pixels.SourceError | OutOfReachError | TextWithoutFontError> =>
   resolveWith<Uint8Array, E | MissingAsset | Pixels.SourceError>(scene, fonts, {
     frame: draw,
     layer: Effect.fnUntraced(function* ({ layer }, plan, pixels) {
@@ -2793,7 +2888,7 @@ export const render = Effect.fnUntraced(function* ({
   readonly backend: Rasterizer.Backend
 }) {
   const { width, height, root } = scene
-  const fallback = yield* faceOf(fonts, fonts.defaultFamily)
+  const fallback = fonts.defaultFamily === undefined ? undefined : yield* faceOf(fonts, fonts.defaultFamily)
   const defs: Definitions = { entries: [] }
   const frame = { left: 0, top: 0, right: width, bottom: height }
   const reach = backend === "resvg" ? { x: 2 * width - width / 8, y: 2 * height - height / 8 } : undefined
@@ -2814,6 +2909,6 @@ export const render = Effect.fnUntraced(function* ({
   const definitions = defs.entries.length === 0 ? "" : `<defs>${defs.entries.join("")}</defs>`
   return (
     `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="${width}" height="${height}" ` +
-    `viewBox="0 0 ${width} ${height}"${faceAttributes(fallback)}>${definitions}${contents?.svg ?? ""}</svg>\n`
+    `viewBox="0 0 ${width} ${height}"${fallback === undefined ? "" : faceAttributes(fallback)}>${definitions}${contents?.svg ?? ""}</svg>\n`
   )
 })

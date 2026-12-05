@@ -1,0 +1,69 @@
+ film.ts | 61 +++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+ 1 file changed, 61 insertions(+)
+diff --git a/film.ts b/film.ts
+new file mode 100644
+index 0000000..10f5e76
+--- /dev/null
++++ b/film.ts
+@@ -0,0 +1,61 @@
++import { Effect, Schema } from "effect"
++import { Assets, Composition, Film, Sound, Tempo, Video } from "corte"
++
++const width = 640
++const height = 360
++const video = { width, height, fps: 30 }
++
++const Click = Assets.sound("Click", new URL("./assets/click.wav", import.meta.url), { role: "music" })
++const Hit = Assets.sound("Hit", new URL("./assets/hit.wav", import.meta.url), { role: "effects" })
++
++/** One bar: the whole frame in one flat colour. */
++const Bar = Video.view({
++  name: "Bar",
++  props: Schema.Struct({ color: Schema.String }),
++  view: (h, { color }) => h.rect.geometry({ x: 0, y: 0, width, height }).style({ fill: color }),
++})
++
++/** A white 120×120 square at the center of the frame. */
++const Flash = Video.view({
++  name: "Flash",
++  view: (h) =>
++    h.rect.geometry({ x: (width - 120) / 2, y: (height - 120) / 2, width: 120, height: 120 }).style({ fill: "#FFFFFF" }),
++})
++
++/** The square, on from now for 0.1 seconds. */
++const flash = Effect.gen(function* () {
++  const square = yield* Film.overlay(Flash)
++  yield* Effect.sleep("0.1 seconds")
++  yield* square.stop
++})
++
++/** A bar of four beats: the square flashes on beats two and four. */
++const bar = (key: string, color: string, options: { readonly hit?: boolean } = {}) =>
++  Effect.gen(function* () {
++    yield* Film.shot(
++      Bar,
++      Effect.gen(function* () {
++        if (options.hit === true) yield* Sound.play(Hit)
++        yield* Tempo.next("beat") // beat 2
++        yield* flash
++        yield* Tempo.next("beat") // beat 3
++        yield* Tempo.next("beat") // beat 4
++        yield* flash
++        return { color }
++      }),
++      { key, length: yield* Tempo.bars(1) },
++    )
++  })
++
++const timeline = Effect.gen(function* () {
++  yield* Sound.play(Click)
++  yield* bar("red", "#FF0000")
++  yield* bar("blue", "#0000FF")
++  yield* bar("green", "#00FF00", { hit: true })
++  yield* bar("yellow", "#FFFF00")
++})
++
++export default Film.composition({ video, assets: { sounds: [Click, Hit] }, timeline: () => timeline }).pipe(
++  Composition.provide(Tempo.layer({ bpm: 120, beatsPerBar: 4 })),
++  Composition.entry,
++)

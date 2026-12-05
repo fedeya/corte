@@ -35,13 +35,17 @@ export const AssetKind = Schema.Literals(["font", "image", "video", "sound", "so
 export type AssetKind = typeof AssetKind.Type
 
 /**
- * `assets.fonts` is empty: a composition needs a font to draw text with.
+ * An SVG image draws text, and `assets.fonts` declares no font to set it in: declare one, or export
+ * the SVG's text as paths. `asset` is the image, `path` its file.
  *
  * @category errors
  */
-export class NoFontsError extends Schema.TaggedError<NoFontsError>("corte/Assets/NoFontsError")("NoFontsError", {}) {
+export class NoFontsError extends Schema.TaggedError<NoFontsError>("corte/Assets/NoFontsError")("NoFontsError", {
+  asset: Schema.String,
+  path: Schema.String,
+}) {
   override get message(): string {
-    return "Declare at least one font in assets.fonts"
+    return `The SVG "${this.asset}" (${this.path}) draws text, and assets.fonts declares no font to set it in: declare one, or export its text as paths`
   }
 }
 
@@ -504,14 +508,26 @@ const identity = <A>(a: A) => a
  *
  * @category models
  */
-export interface Options<Sources extends Pixels.Any = Pixels.Source<never>> {
-  /**
-   * Font files by key. Text names a key in `family`; text that names none uses `defaultFont`.
-   * Each file is one face, so weights are keys of their own: `{ Inter, "Inter Bold": bold }`.
-   */
-  readonly fonts: Readonly<Record<string, Source>>
-  /** The key for text that names none. Only needed when there is more than one font. */
-  readonly defaultFont?: string
+export type Options<Sources extends Pixels.Any = Pixels.Source<never>> = FontOptions & Files<Sources>
+
+/**
+ * The fonts text is set in: files by key. Text names a key in `family`; text that names none uses
+ * `defaultFont`, which is only needed when there is more than one font. Each file is one face, so
+ * weights are keys of their own: `{ Inter, "Inter Bold": bold }`. A film that draws no text needs
+ * no font; text in one that declares none fails where it's drawn, with `Svg.TextWithoutFontError`.
+ *
+ * @category models
+ */
+export type FontOptions =
+  | { readonly fonts?: undefined; readonly defaultFont?: undefined }
+  | { readonly fonts: Readonly<Record<string, Source>>; readonly defaultFont?: string | undefined }
+
+/**
+ * The files a composition draws and plays besides its fonts, and its sources of pixels.
+ *
+ * @category models
+ */
+export interface Files<Sources extends Pixels.Any = Pixels.Source<never>> {
   /** Image files the composition draws, made with `Assets.image`: `h.image.source(Logo)` draws one. */
   readonly images?: ReadonlyArray<ImageFile>
   /** Video files the composition draws frames of, made with `Assets.video`, decoded with FFmpeg. */
@@ -725,17 +741,19 @@ const pathOf = (source: Source) =>
  *
  * @category loading
  */
-export const fonts = Effect.fn("Assets.fonts")(function* (options: Pick<Options, "fonts" | "defaultFont">) {
+export const fonts = Effect.fn("Assets.fonts")(function* (options: FontOptions) {
   const fs = yield* FileSystem.FileSystem
-  // A composition written in JavaScript, or cast, may leave them out: as if it declared none.
-  const given: Options["fonts"] | undefined = options.fonts
-  const declared = given ?? {}
+  const declared = options.fonts ?? {}
   const { defaultFont } = options
   const keys = Object.keys(declared)
   const defaultFamily = defaultFont ?? (keys.length === 1 ? keys[0] : undefined)
-  if (defaultFamily === undefined) {
-    return yield* fail(keys.length === 0 ? new NoFontsError() : new NoDefaultFontError({ fonts: keys }))
+  // A film without text needs no font: text fails where it's drawn, with `NoFontsError`.
+  if (keys.length === 0 && defaultFont === undefined) {
+    const fonts: Metrics.Fonts = { families: {} }
+    const files: ReadonlyArray<FontFile> = []
+    return { fonts, files }
   }
+  if (defaultFamily === undefined) return yield* fail(new NoDefaultFontError({ fonts: keys }))
   if (!keys.includes(defaultFamily)) {
     return yield* fail(new UnknownDefaultFontError({ font: defaultFamily, fonts: keys }))
   }
@@ -1142,15 +1160,21 @@ const loadAll = Effect.fn("Assets.load")(function* <R, E>(
     if (type === undefined) {
       const text = Vector.svgText(bytes)
       if (text === undefined) return yield* notAnImage
+      const fallback = measured.defaultFamily
       const { width, height, content, pictures, missingFonts } = yield* Vector.read(text, id, {
         files: files.map(({ path }) => path),
         // resvg finds faces by the family their files name, not by the composition's keys.
-        family: measured.families[measured.defaultFamily]?.face.family ?? measured.defaultFamily,
+        family: fallback === undefined ? undefined : (measured.families[fallback]?.face.family ?? fallback),
         keys: new Map(Object.entries(measured.families).map(([key, { face }]) => [key, face.family])),
       }).pipe(
         Effect.mapError(
           ({ kind, detail }) =>
-            new AssetError({ reason: new UnsupportedSvgError({ asset: id, path: file, kind, detail }) }),
+            new AssetError({
+              reason:
+                kind === "fontless"
+                  ? new NoFontsError({ asset: id, path: file })
+                  : new UnsupportedSvgError({ asset: id, path: file, kind, detail }),
+            }),
         ),
       )
       images.set(id, {

@@ -730,7 +730,7 @@ export const render = Effect.fn("Movie.render")(function* <E>({
     const [rasterTime, pixels] = yield* Effect.timed(
       canvas
         .rgba(frame, background)
-        .pipe(Effect.catchTag("OutOfReachError", (error) => Effect.fail(error.inFrame(at)))),
+        .pipe(Effect.catchTag(["OutOfReachError", "TextWithoutFontError"], (error) => Effect.fail(error.inFrame(at)))),
     )
     yield* Ref.update(stages, ({ sceneMs, rasterMs }) => ({
       sceneMs: sceneMs + Duration.toMillis(sceneTime),

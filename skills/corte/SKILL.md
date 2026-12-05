@@ -41,8 +41,8 @@ repository.
 - Colors are `#RRGGBB` only. Transparency is `opacity`, on the node, group, stop or stroke.
 - Fonts are **static** TTF or OTF files declared in `assets.fonts`; corte never reads system
   fonts. A variable font draws differently in resvg and Skia: make static instances
-  (`references/tools.md`). One key per face, and two keys can't name the same face. Text `y` is
-  the baseline, not the top.
+  (`references/tools.md`). One key per face, and two keys can't name the same face. A film
+  without text needs no font: leave `fonts` out. Text `y` is the baseline, not the top.
 - Models come in as OBJ, glTF or GLB, with base-color textures embedded as PNG or JPEG; Draco,
   KTX2, WebP textures and morph targets don't load. Sound files are anything FFmpeg reads,
   declared in `assets.sounds` with `Assets.sound`.

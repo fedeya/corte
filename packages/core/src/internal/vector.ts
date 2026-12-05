@@ -37,11 +37,80 @@ const placeholders = /corte:picture:(\d+)/g
 export const withHrefs = (content: string, href: (index: number) => string): string =>
   content.replaceAll(placeholders, (_, index: string) => href(Number(index)))
 
+/**
+ * Whether an SVG has text to set: a `<text>` of any prefix with something in it, outside comments.
+ * A CDATA section is text, never elements: what it holds counts as the characters it is. A `>` in a
+ * quoted attribute doesn't end the tag.
+ */
+export const textIn = (text: string): boolean =>
+  /<(?:[\w.-]+:)?text\b(?:[^>"']|"[^"]*"|'[^']*')*(?<!\/)>(?!\s*<\/(?:[\w.-]+:)?text\s*>)/.test(
+    // Read from the start, as a parser does: a comment in a CDATA section is characters, and a CDATA
+    // section in a comment is commentary.
+    text.replaceAll(/<!--[\s\S]*?-->|<!\[CDATA\[([\s\S]*?)\]\]>/g, (_, characters: string | undefined) =>
+      characters === undefined ? "" : characters.replaceAll("<", "&lt;"),
+    ),
+  )
+
+// A <text>, its tag's prefix and its attributes; and of those, the ones that decide whether it's
+// drawn at all, whatever paints it: what refers to it, what a style sheet picks it by, and `display`.
+const textElement = /<((?:[\w.-]+:)?)text\b((?:[^>"']|"[^"]*"|'[^']*')*?)(?<!\/)>[\s\S]*?<\/\1text\s*>/g
+const deciding = /\s(?:id|class|display|systemLanguage|requiredFeatures|requiredExtensions)\s*=\s*(?:"[^"]*"|'[^']*')/g
+const inlineDisplay = /(?:^|;)\s*(display\s*:[^;]*)/i
+
+/** How many shapes usvg writes back for an SVG, with no fonts; undefined when it can't read it. */
+const shapesIn = (text: string) =>
+  Result.try(
+    () => [...new Resvg(text, { font: { loadSystemFonts: false } }).toString().matchAll(/<path\b/g)].length,
+  ).pipe(Result.getOrUndefined)
+
+// Shapes that can stand in for text wherever it can be, a clip path included, with what draws each.
+const standIns = [
+  ["rect", 'width="1" height="1"'],
+  ["circle", 'r="1"'],
+  ["ellipse", 'rx="1" ry="1"'],
+  ["polygon", 'points="0,0 1,0 1,1"'],
+  ["path", 'd="M0 0h1v1z"'],
+] as const
+const styleSheet = /<(?:[\w.-]+:)?style\b(?:[^>"']|"[^"]*"|'[^']*')*>([\s\S]*?)<\/(?:[\w.-]+:)?style\s*>/g
+
+/**
+ * Whether usvg draws any of an SVG's text: with no font, the text it draws and the text it leaves out
+ * (in `<defs>` and never used, under `display="none"`, hidden by CSS) both come back as nothing, so
+ * each `<text>` stands in as a shape that needs no font, keeping what decides whether it's drawn
+ * (its id, its class, its `display` and conditions) and painted whatever paints the text or its
+ * spans, and the shapes usvg writes back are the text it draws. Its style sheets pick the stand-in
+ * as they pick the text, by class, id and place, and the shape is one they don't name, so no rule
+ * for that kind of shape hides it. A sheet that could tell the two apart, by naming text, by an
+ * attribute, by `:not()` or by `*-of-type`, every shape named, or an SVG usvg can't read: the text
+ * is taken to be drawn.
+ */
+const showsText = (text: string): boolean => {
+  const sheets = [...text.matchAll(styleSheet)].map(([, sheet = ""]) => sheet).join("\n")
+  if (/(?<![\w-])(?:text|tspan|textPath)(?![\w-])|\[|:not\(|-of-type/i.test(sheets)) return true
+  const standIn = standIns.find(([name]) => !new RegExp(`(?<![\\w-])${name}(?![\\w-])`, "i").test(sheets))
+  if (standIn === undefined) return true
+  const [shape, drawn] = standIn
+  const without = shapesIn(text)
+  const standing = shapesIn(
+    text.replaceAll(textElement, (_, prefix: string, attributes: string) => {
+      const kept = [...attributes.matchAll(deciding)].map(([attribute]) => attribute).join("")
+      const style = /\sstyle\s*=\s*(?:"([^"]*)"|'([^']*)')/.exec(attributes)
+      const display = inlineDisplay.exec(style?.[1] ?? style?.[2] ?? "")?.[1]
+      const painted = `${display === undefined ? "" : `${display};`}fill:#000;stroke:none;visibility:visible;opacity:1`
+      return `<${prefix}${shape}${kept} style="${painted.replaceAll('"', "'")}" ${drawn}/>`
+    }),
+  )
+  return without === undefined || standing === undefined || standing > without
+}
+
 /** The fonts an SVG's text is drawn with: the film's own, never the machine's. */
 export interface Fonts {
   readonly files: ReadonlyArray<string>
-  /** The family of the default font's face, as its file names it: what any other family falls back to. */
-  readonly family: string
+  /**
+   * The family of the default font's face, as its file names it: what any other family falls back
+   * to. None when the film declares no font, and then an SVG has no text to set.
+   */
+  readonly family: string | undefined
   /** Each font's face family by the composition's key for it: a family an SVG names is either. */
   readonly keys: ReadonlyMap<string, string>
 }
@@ -102,7 +171,7 @@ const withFonts = (text: string, fonts: Fonts) => {
   const keys = new Map([...fonts.keys].map(([key, face]) => [key.toLowerCase(), face]))
   const faces = new Set([...fonts.keys.values()].map((face) => face.toLowerCase()))
   const missing = new Set<string>()
-  const drawsText = /<(?:[\w.-]+:)?text\b/.test(text)
+  const drawsText = textIn(text)
   // The classes and ids its elements carry, for a rule to apply to.
   const classes = new Set(
     [...text.matchAll(/(?<![\w-])class\s*=\s*(?:"([^"]*)"|'([^']*)')/gi)].flatMap(([, double, single]) =>
@@ -199,7 +268,8 @@ const withFonts = (text: string, fonts: Fonts) => {
 
 /** Why an SVG can't be drawn: what kind of problem, and what it is, in words that say what to change. */
 export interface Problem {
-  readonly kind: "unreadable" | "linked" | "unsupported" | "dropped" | "sizeless"
+  /** `fontless`: it draws text, at any depth, and the film has no font to set it in. */
+  readonly kind: "unreadable" | "linked" | "unsupported" | "dropped" | "sizeless" | "fontless"
   readonly detail: string
 }
 
@@ -247,6 +317,10 @@ const readAt = Effect.fnUntraced(function* (
   found: Found,
   depth: number,
 ): Effect.fn.Return<Omit<Vector, "pictures" | "missingFonts">, Problem> {
+  // Checked here, for an SVG embedded in another too: with no font its text would draw as nothing.
+  if (fonts.family === undefined && textIn(source) && showsText(source)) {
+    return yield* problem("fontless", "it draws text")
+  }
   const named = withFonts(source, fonts)
   for (const family of named.missing) found.missingFonts.add(family)
   const text = named.text
@@ -264,12 +338,16 @@ const readAt = Effect.fnUntraced(function* (
         font: {
           loadSystemFonts: false,
           fontFiles: [...fonts.files],
-          defaultFontFamily: fonts.family,
-          serifFamily: fonts.family,
-          sansSerifFamily: fonts.family,
-          monospaceFamily: fonts.family,
-          cursiveFamily: fonts.family,
-          fantasyFamily: fonts.family,
+          ...(fonts.family === undefined
+            ? {}
+            : {
+                defaultFontFamily: fonts.family,
+                serifFamily: fonts.family,
+                sansSerifFamily: fonts.family,
+                monospaceFamily: fonts.family,
+                cursiveFamily: fonts.family,
+                fantasyFamily: fonts.family,
+              }),
         },
       }),
     catch: (cause): Problem => ({ kind: "unreadable", detail: `resvg can't read it (${String(cause)})` }),

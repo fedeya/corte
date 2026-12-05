@@ -93,7 +93,9 @@ export const write: <E>(
       Effect.fnUntraced(function* (frame, i) {
         const png = yield* canvas
           .png(yield* prepared.sceneAt(frame))
-          .pipe(Effect.catchTag("OutOfReachError", (error) => Effect.fail(error.inFrame(frame))))
+          .pipe(
+            Effect.catchTag(["OutOfReachError", "TextWithoutFontError"], (error) => Effect.fail(error.inFrame(frame))),
+          )
         const id = Scene.AssetId.make(`frame-${frame}`)
         const x = gutter + (i % columns) * (pictureWidth + gutter)
         const y = gutter + Math.floor(i / columns) * (pictureHeight + labelHeight + gutter)
@@ -106,10 +108,15 @@ export const write: <E>(
         const node = Scene.group([
           Scene.rect({ x, y, width: pictureWidth, height: pictureHeight, fill: "#000000" }),
           Scene.image({ asset: id, x, y, width: pictureWidth, height: pictureHeight }),
-          Scene.text(
-            { x: x + 8, y: y + pictureHeight + 22, fontSize: 17, fill: "#F4EFFF" },
-            `${label}  ·  ${(frame / video.fps).toFixed(2)}s`,
-          ),
+          // Labelled in the film's own default font: a film with no font has frames without labels.
+          ...(prepared.assets.fonts.defaultFamily === undefined
+            ? []
+            : [
+                Scene.text(
+                  { x: x + 8, y: y + pictureHeight + 22, fontSize: 17, fill: "#F4EFFF" },
+                  `${label}  ·  ${(frame / video.fps).toFixed(2)}s`,
+                ),
+              ]),
         ])
         const image: Image = { id, type: "image/png", width: video.width, height: video.height, bytes: png }
         return { image, node }
