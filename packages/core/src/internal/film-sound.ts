@@ -181,14 +181,25 @@ const heardOf = (
   filmEnd: Moment.Moment,
   fps: Moment.FrameRate,
 ) => {
-  const rate = take.sampleRate
+  // A line a nest plays slower or faster is written at that rate, which the mix resamples, as an
+  // excerpt's sound is; one placed from partway through starts that far into its take.
+  const own = take.sampleRate
+  const speed = line.rate ?? 1
+  const rate = line.rate === undefined ? own : Math.max(1, Math.round(own * speed))
   const perSample = Moment.flicksPerSecond / rate
+  const into = line.from === undefined ? 0 : Duration.toSeconds(line.from) * own
+  const left = Math.max(0, (take.channels[0]?.length ?? 0) - into)
   const first = Math.max(0, Math.ceil(line.start.flicks / perSample))
-  const last = Math.min(
-    Math.ceil(Moment.min(line.end, filmEnd).flicks / perSample),
-    first + (take.channels[0]?.length ?? 0),
-  )
-  return last <= first ? undefined : { rate, perSample, first, last, ...startOf(first, rate, fps) }
+  const last = Math.min(Math.ceil(Moment.min(line.end, filmEnd).flicks / perSample), first + Math.floor(left / speed))
+  // Which of the take's samples the output's `index` is.
+  const sampleAt =
+    line.rate === undefined && line.from === undefined
+      ? (index: number) => index - first
+      : (index: number) =>
+          Math.round(((index * perSample - line.start.flicks) / Moment.flicksPerSecond) * own * speed + into)
+  return last <= first
+    ? undefined
+    : { rate, perSample, first, last, available: Math.floor(left / speed), sampleAt, ...startOf(first, rate, fps) }
 }
 
 /**
@@ -221,7 +232,7 @@ export const linesHeard = (
     const at = take === undefined ? undefined : heardOf(line, take, timing.end, fps)
     if (at === undefined) continue
     // Stopped before its take ends, or by the film's end.
-    const cut = at.last - at.first < (take?.channels[0]?.length ?? 0) - 1
+    const cut = at.last - at.first < at.available - 1
     heard.push({
       line,
       startFrame: at.startFrame,
@@ -336,14 +347,14 @@ const say = (
   if (take === undefined || line.gain === 0) return undefined
   const heard = heardOf(line, take, filmEnd, fps)
   if (heard === undefined) return undefined
-  const { rate, perSample, first, last, lead } = heard
+  const { rate, perSample, first, last, lead, sampleAt } = heard
   const channels = take.channels
   const samples = new Float32Array(lead + last - first)
   let loudest = 0
   for (let index = first; index < last; index++) {
     // A take of several channels is heard as one, the mean of them.
     let sum = 0
-    for (const channel of channels) sum += channel[index - first] ?? 0
+    for (const channel of channels) sum += channel[sampleAt(index)] ?? 0
     const value = (sum / channels.length) * fade(index * perSample)
     samples[lead + index - first] = value
     loudest = Math.max(loudest, Math.abs(value))
