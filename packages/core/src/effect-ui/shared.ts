@@ -316,8 +316,8 @@ export const SizeProvider = component({
 // its type, `(_h, options) => make(component, options)` in effect/ui's Component.ts; a texture's
 // builder has no helper, and the provider draws what it's handed.
 const noHelper = <Msg>(): H<Msg> => undefined as never // oxlint-disable-line typescript/no-unsafe-type-assertion
-provideTextureSize(<Msg>(size: Scene.Viewport, held: View.Content<Msg, unknown>) =>
-  SizeProvider(noHelper<Msg>(), { key: "texture", props: { size }, view: () => held }),
+provideTextureSize(<Msg>(key: string, size: Scene.Viewport, held: View.Content<Msg, unknown>) =>
+  SizeProvider(noHelper<Msg>(), { key, props: { size }, view: () => held }),
 )
 
 /**

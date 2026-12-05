@@ -466,6 +466,8 @@ class Texture<Msg, R = never> extends View.ElementBuilder<Msg, R> {
   /**
    * What it draws, laid out in its own pixels: `Video.Size` inside is the texture's. Its size is
    * given first and stays: what it holds is laid out at that size, so `geometry` can't follow.
+   * Textures in one view are told apart by name, so two of one name, in two pixels side by side,
+   * each take a `key` before their children.
    */
   children<This, const C extends ReadonlyArray<DrawnInput<Msg, unknown>>>(
     this: This,
@@ -473,14 +475,19 @@ class Texture<Msg, R = never> extends View.ElementBuilder<Msg, R> {
   ): Filled<View.WithRequirements<This, View.Requirements<C[number]>>>
   children(...inputs: ReadonlyArray<View.Input<Msg, unknown>>): unknown {
     // `Needs` gives `children` only once `geometry` is given, so the size is here.
-    const { width, height } = sizeOf(this.elementProps["paint"])
+    const paint = this.elementProps["paint"]
+    const { width, height } = sizeOf(paint)
     // One child goes in as it is, so its path is what it was; several, in a group.
     const [only] = inputs
     const held =
       inputs.length === 1 && isContent(only)
         ? only
         : View.withNoTextContent(new Group<Msg>("group"), inputs, { name, textParents })
-    return View.withNoTextContent(this, [underSize({ width, height }, held)], { name, textParents })
+    // Elements aren't in the path of the components under them, so textures side by side, as a world's
+    // often are, each key their provider: by the key given, or by the name `Needs` gives first.
+    const named = typeof paint === "object" && paint !== null && "name" in paint ? String(paint.name) : ""
+    const key = this.elementKey ?? `texture ${named}`
+    return View.withNoTextContent(this, [underSize(key, { width, height }, held)], { name, textParents })
   }
 }
 
@@ -502,7 +509,11 @@ const sizeOf = (paint: unknown): Scene.Viewport =>
 // What a texture holds, under its size as `Video.Size`. The provider is a component made with
 // `component` from this module, in shared.ts, so shared.ts hands it in when it loads, as the
 // renderer always loads it, instead of a cycle of imports.
-let underSize = <Msg>(_size: Scene.Viewport, held: View.Content<Msg, unknown>): View.Content<Msg, unknown> => held
+let underSize = <Msg>(
+  _key: string,
+  _size: Scene.Viewport,
+  held: View.Content<Msg, unknown>,
+): View.Content<Msg, unknown> => held
 
 /** @internal */
 export const provideTextureSize = (provide: typeof underSize): void => {

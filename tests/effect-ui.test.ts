@@ -272,3 +272,50 @@ it.effect("lays a view out at another size, where it's placed", () =>
     ).toEqual([true, true])
   }),
 )
+
+it.effect("lays out textures side by side, and one inside another, each at its own size", () =>
+  Effect.gen(function* () {
+    const Plain = Pixels.source("Plain", { params: Schema.Struct({}), draw: ({ rgba }) => rgba.fill(255) })
+    const Fill = Video.view({
+      name: "Fill",
+      reads: { size: Video.Size },
+      view: (h) => h.rect.geometry({ x: 0, y: 0, width: h.reads.size.width, height: h.reads.size.height }),
+    })
+    // Two textures of one source, side by side, and a third in a pixels inside the second.
+    const Screens = Video.view({
+      name: "Screens",
+      view: (h) =>
+        h.pixels
+          .source(Plain.with({}))
+          .geometry({ x: 0, y: 0, width: 40, height: 24 })
+          .children(
+            h.texture.name("left").geometry({ width: 8, height: 6 }).children(Fill(h, {})),
+            h.texture
+              .name("right")
+              .geometry({ width: 12, height: 10 })
+              .children(
+                Fill(h, {}),
+                h.pixels
+                  .source(Plain.with({}))
+                  .geometry({ x: 0, y: 0, width: 12, height: 10 })
+                  .children(h.texture.name("inner").geometry({ width: 4, height: 2 }).children(Fill(h, {}))),
+              ),
+          ),
+    })
+    const { scene } = yield* VideoUI.prerender(
+      Screens,
+      {},
+      { width: 40, height: 24 },
+      { shared: [[Video.Size, { width: 40, height: 24 }]] },
+    )
+    const sizes = JSON.stringify(scene)
+      .match(/"_tag":"Rect"[^}]*/g)
+      ?.map((rect) =>
+        rect
+          .match(/"width":(\d+),"height":(\d+)/)
+          ?.slice(1)
+          .join("×"),
+      )
+    expect(sizes).toEqual(["8×6", "12×10", "4×2"])
+  }),
+)
