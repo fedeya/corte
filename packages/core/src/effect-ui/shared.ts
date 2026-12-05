@@ -416,3 +416,52 @@ export function at<Msg, R = never>(
     view: ({ now }) => draw(now),
   })
 }
+
+/**
+ * Draws at another size: what reads `Video.Size` inside gets `width` and `height` instead of the
+ * frame's, as `Video.at` gives it another moment. It's drawn in the frame's coordinates still,
+ * from its top-left corner: place it with a group, and clip it there if it spills. An `h.texture`
+ * does this for what it holds, at its own size.
+ *
+ * ```ts
+ * import { Video } from "corte"
+ *
+ * // A card laid out from the size it's drawn at.
+ * const Card = Video.view({
+ *   name: "Card",
+ *   reads: { size: Video.Size },
+ *   view: (h) => {
+ *     const { width, height } = h.reads.size
+ *     return h.label.geometry({ x: width / 2, y: height / 2 }).style({ fontSize: width / 12, anchor: "middle" }).children("hi")
+ *   },
+ * })
+ *
+ * // A split screen: each half lays the card out for 960×1080, not for the whole frame.
+ * export const Split = Video.view({
+ *   name: "Split",
+ *   view: (h) =>
+ *     h.group(
+ *       Video.sized(h, { key: "left", width: 960, height: 1080 }, () => Card(h, {})),
+ *       h.group.translateBy({ x: 960, y: 0 }).children(
+ *         Video.sized(h, { key: "right", width: 960, height: 1080 }, () => Card(h, {})),
+ *       ),
+ *     ),
+ * })
+ * ```
+ *
+ * Its key, among the other children, is its size; two of one size side by side need a `key` each.
+ *
+ * @category layout
+ */
+export const sized = <Msg, R = never>(
+  h: H<Msg>,
+  size: Size & { readonly key?: string | undefined },
+  draw: (size: Size) => Drawn<Msg, R>,
+) => {
+  const { key, ...given } = size
+  return SizeProvider(h, {
+    key: key ?? `sized ${given.width}×${given.height}`,
+    props: { size: given },
+    view: () => draw(given),
+  })
+}

@@ -53,7 +53,6 @@ export const Easing = {
   elasticOut: (t) => (t === 0 || t === 1 ? t : 2 ** (-10 * t) * Math.sin((t * 10 - 0.75) * ((2 * Math.PI) / 3)) + 1),
 } as const satisfies Record<EasingName, Easing>
 
-
 const curveOf = (easing: Easing | EasingName): Easing => (typeof easing === "string" ? Easing[easing] : easing)
 
 /**

@@ -246,3 +246,29 @@ it.effect("names the view that drew a value the scene doesn't take, and the valu
     expect(textured.reason).toMatchObject({ _tag: "InvalidTreeError", view: "Screen" })
   }),
 )
+
+it.effect("lays a view out at another size, where it's placed", () =>
+  Effect.gen(function* () {
+    const Card = Video.view({
+      name: "Card",
+      reads: { size: Video.Size },
+      view: (h) => h.rect.geometry({ x: 0, y: 0, width: h.reads.size.width, height: h.reads.size.height }),
+    })
+    const Split = Video.view({
+      name: "Split",
+      view: (h) =>
+        h.group(
+          Video.sized(h, { key: "left", width: 20, height: 24 }, () => Card(h, {})),
+          h.group
+            .translateBy({ x: 20, y: 0 })
+            .children(Video.sized(h, { key: "right", width: 20, height: 24 }, () => Card(h, {}))),
+        ),
+    })
+    const { scene } = yield* VideoUI.prerender(Split, {}, { width: 40, height: 24 })
+    expect(
+      JSON.stringify(scene)
+        .match(/"_tag":"Rect"[^}]*/g)
+        ?.map((rect) => rect.includes('"width":20')),
+    ).toEqual([true, true])
+  }),
+)

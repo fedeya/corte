@@ -86,7 +86,7 @@ The [docs site](apps/docs) has the guides and the API reference.
   glass, toon shading and outlines, a sun that casts soft shadows, colored lamps and spots, a
   drawn sky, ambient occlusion, low fog, bloom, rays of light, focus and motion blur, and
   `Space.project` for labels that follow 3D things.
-- **Animation**: easing, interpolation, physical springs, keyframes, staggers, typewriter text,
+- **Animation**: easing, tracks of points each eased its own way, physical springs, typewriter text,
   and random numbers and smooth noise that are the same on every render.
   Values that animation pushes past their range are clamped, not rejected.
 - **Sound**: clips placed by frame, music ducked under voice, a limiter, generated WAVs, and
