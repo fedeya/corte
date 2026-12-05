@@ -4,7 +4,7 @@ What you need to write a film with corte, with the shapes that the Schemas check
 signature, read the module's types in `node_modules/corte/<Module>.d.ts`, which re-exports them
 from a chunk beside it (in the corte repository, `packages/core/src`), or let the type checker
 say: the template's `tsconfig.json` and `bunx tsc` (see the template). Import every module from `"corte"`:
-`import { Animation, Assets, Captions, Composition, Cut, Film, Footage, Mix, Moment, Movie, Pixels, Scene, Sound, Space, Speech, Tempo, Video, VideoUI } from "corte"`.
+`import { Animation, Assets, Captions, Composition, Cut, Film, Foley, Footage, Futz, Mix, Moment, Movie, Pixels, Scene, Sound, Space, Speech, Tempo, Video, VideoUI } from "corte"`.
 
 ## Contents
 
@@ -79,7 +79,7 @@ export const Title = Video.view({
 ## A film from its timeline
 
 ```ts
-import { Captions, Composition, Film, GoogleFonts, Moment, Sound, Speech, Tempo } from "corte"
+import { Captions, Composition, Film, Foley, GoogleFonts, Moment, Sound, Speech, Tempo } from "corte"
 import { Effect } from "effect"
 
 class Narrator extends Speech.Voice<Narrator>()("film/Narrator", { speaker: "NARRATOR" }) {}
@@ -91,7 +91,7 @@ const timeline = () =>
       Hook,
       Effect.gen(function* () {
         const punch = yield* Film.now                            // a mark: this moment
-        yield* Sound.play(Sound.impact, { offset: "66 millis" }) // two frames after it
+        yield* Sound.play(Foley.impact(), { offset: "66 millis" }) // two frames after it
         yield* Effect.sleep("0.3 seconds")
         yield* Narrator.say("This is the hook.")                 // waits until it's said
         yield* Tempo.next("bar")                                 // then holds to the next bar line
@@ -324,15 +324,15 @@ are in physical units, so they feel the same at any fps. A staggered row starts 
 ```ts
 const track = yield* Sound.play(Track, { gain: 0.5 })      // starts now, goes on at once
 yield* Film.until(track.at("drop"))                         // waits for one of its points
-yield* Sound.play(Sound.whoosh({ length: "0.8 seconds" }), { sync: "peak" }) // its peak lands now
-yield* Sound.play(Sound.impact, { offset: "-66 millis", filters: [Mix.lowpass(900)] })
+yield* Sound.play(Foley.whoosh({ length: "0.8 seconds" }), { sync: "peak" }) // its peak lands now
+yield* Sound.play(Foley.impact(), { offset: "-66 millis", filters: [Mix.lowpass(900)] })
 yield* Sound.loop(rain, { gain: 0.3 })                      // until its shot ends
 const line = yield* Narrator.say("And the payoff.")         // { start, end }: a mark for the picture
 ```
 
 - **`Sound.play(sound, { sync, offset, trimStart, gain, filters })`** starts a sound where the
   timeline is and goes on at once; it returns `{ start, end, at(point), stop, ended, heard(point) }`. `sync` is the
-  point that plays now: its `start` by default, its `end`, or one it names (`Sound.whoosh`'s
+  point that plays now: its `start` by default, its `end`, or one it names (`Foley.whoosh`'s
   `"peak"`), so a whoosh played at the start of a shot with `sync: "peak"` peaks on the cut: it's
   loudest on the cut's frame.
   `offset` moves it later, or earlier when negative. `trimStart` plays it from partway in, a song
@@ -341,9 +341,12 @@ const line = yield* Narrator.say("And the payoff.")         // { start, end }: a
   next shot need nothing but the moment they start.
 - **`Sound.loop(sound, { gain, filters })`** repeats until its Scope closes: its shot's, or the
   film's when it starts outside every shot, as a score's bed does.
-- **corte's sound effects**, synthesized, nothing to license: `Sound.impact`, `click`, `clack`,
-  `snip`, `shing`, `zap`, `powerDown`, `chop`, `kaching`, `pop`, and `Sound.whoosh({ length })`,
-  `chime({ notes })`, `sweep({ from, to, length })`, `riser({ length })`.
+- **`Foley`, corte's catalog of sound effects**, synthesized, nothing to license, each a function
+  of its options: the hits and clicks `Foley.impact()`, `chop`, `clack`, `click`, `snip`, `pop`,
+  `shing`, `zap`, `powerDown`, each with a `pitch` (2 an octave up and half as long), and
+  `kaching({ pitch, strikes })`, `whoosh({ length })` with its `peak`, `riser({ length })`,
+  `chime({ notes })`, `sweep({ from, to, length })`. Each is made with `Sound.make` from the public
+  API: when its options aren't enough, copy it from its source and change it.
 - **Sounds of your own:** `Sound.synth(name, { length, points, render: (age, noise) => sample })`
   from a sample at each age in seconds; `Sound.fromSamples(name, { sampleRate, channels: [left, right], role, points })`
   from samples in hand, as a score computed whole; `Sound.make(name, { args }, (args) => …)` for a
@@ -364,9 +367,15 @@ const line = yield* Narrator.say("And the payoff.")         // { start, end }: a
 - **Roles:** `effects` (the default), `music`, `ambience` and `dialogue`. Music and ambience duck
   under dialogue. `Mix.fade(role, { to, over })` fades a role's gain from now, to bring the effects
   down under a line: `yield* Mix.fade("effects", { to: 0.4, over: "0.2 seconds" })`.
-- **Filters** on a sound or a line: `Mix.highpass(hertz)`, `Mix.lowpass(hertz)`, `Mix.drive(amount)`,
-  `Mix.echo({ delay, decay })`, and the chains `Mix.megaphone`, `Mix.radio`, `Mix.telephone`,
-  `Mix.hall`: `filters: Mix.radio`.
+- **Filters** on a sound or a line, in order: the primitives `Mix.highpass(hertz)`,
+  `Mix.lowpass(hertz)`, `Mix.eq({ frequency, gain, width })`, `Mix.drive(amount)`,
+  `Mix.crush({ bits, rate })`, `Mix.compress(amount)`, `Mix.echo({ delay, decay })`,
+  `Mix.reverb({ tail, wet })`, `Mix.pitch(semitones)`, `Mix.tremolo({ rate, depth })`; and **`Futz`**,
+  a catalog of chains of them, each a function of its options: devices `telephone`, `radio`,
+  `megaphone`, `walkieTalkie`, `stadium` (`{ grit }` or `{ tail, wet }`); spaces `room`, `hall`,
+  `cathedral`, `cave`, `nextRoom`, `underwater`; characters `monster({ semitones })`, `chipmunk`,
+  `robot({ bits })`, `ghost`. `filters: Futz.radio()`, two in a row
+  `[...Futz.telephone(), ...Futz.hall()]`, or a chain of your own when none fits.
 - **Voices** are roles, each a class, as an Effect service is:
   `class Narrator extends Speech.Voice<Narrator>()("film/Narrator", { speaker: "NARRATOR" }) {}`.
   The film casts each once, in `Composition.provide`:

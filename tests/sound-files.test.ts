@@ -1,7 +1,7 @@
 import { describe, expect, expectTypeOf, it } from "@effect/vitest"
 import { Duration, Effect, FileSystem, Path, type Scope } from "effect"
 import { assets } from "../examples/hello-video/settings.ts"
-import { Assets, Composition, Film, Moment, Sound, Video } from "corte"
+import { Assets, Composition, Film, Foley, Moment, Sound, Video } from "corte"
 import { stereoPcm16 } from "./fixtures/wav.ts"
 import { clipsOf } from "./fixtures/mix.ts"
 import { services } from "./support.ts"
@@ -201,7 +201,7 @@ describe("Sound files", () => {
     // @ts-expect-error the track has no point "peek"
     const peek = Sound.play(Track, { sync: "peek" })
     expect(Effect.isEffect(peek)).toBe(true)
-    expectTypeOf(Sound.play(Sound.impact)).toEqualTypeOf<
+    expectTypeOf(Sound.play(Foley.impact())).toEqualTypeOf<
       Effect.Effect<Sound.Playing<never>, Film.InvalidValueError, Film.Timeline>
     >()
     // Either kind plays, and a file in it needs the film's assets.
@@ -220,7 +220,7 @@ describe("Sound files", () => {
     Assets.sound("bad", "bad.wav", { points: { start: "0 seconds" } })
     const any: ReadonlyArray<Assets.SoundFile> = [Track, Assets.sound("hit", "hit.wav")]
     expect(any.every(Assets.isSoundFile)).toBe(true)
-    expect(Assets.isSoundFile(Sound.impact)).toBe(false)
+    expect(Assets.isSoundFile(Foley.impact())).toBe(false)
     expect(Track.points.get("drop")).toEqual(Duration.seconds(12))
   })
 })

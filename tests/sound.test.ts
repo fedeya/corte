@@ -1,26 +1,26 @@
 import { expect, it } from "@effect/vitest"
 import { Effect } from "effect"
 import { assets } from "../examples/hello-video/settings.ts"
-import { Composition, Film, Sound, Speech, Video } from "corte"
+import { Composition, Film, Foley, Sound, Speech, Video } from "corte"
 import { clipsOf } from "./fixtures/mix.ts"
 import { wavSeconds } from "./fixtures/wav.ts"
 import { services } from "./support.ts"
 
 const effects = {
-  whoosh: Sound.whoosh(),
-  impact: Sound.impact,
-  click: Sound.click,
-  clack: Sound.clack,
-  snip: Sound.snip,
-  shing: Sound.shing,
-  zap: Sound.zap,
-  powerDown: Sound.powerDown,
-  chop: Sound.chop,
-  kaching: Sound.kaching,
-  chime: Sound.chime(),
-  sweep: Sound.sweep(),
-  riser: Sound.riser(),
-  pop: Sound.pop,
+  whoosh: Foley.whoosh(),
+  impact: Foley.impact(),
+  click: Foley.click(),
+  clack: Foley.clack(),
+  snip: Foley.snip(),
+  shing: Foley.shing(),
+  zap: Foley.zap(),
+  powerDown: Foley.powerDown(),
+  chop: Foley.chop(),
+  kaching: Foley.kaching(),
+  chime: Foley.chime(),
+  sweep: Foley.sweep(),
+  riser: Foley.riser(),
+  pop: Foley.pop(),
 }
 
 const peak = (wav: Uint8Array) => {
@@ -63,7 +63,7 @@ it.effect("synthesizes every effect as an audible WAV, the same every time", () 
       expect(peak(wav), sound.name).toBeGreaterThan(0.05)
       expect(second.get(sound.name)?.bytes, sound.name).toEqual(wav)
     }
-    const long = Sound.whoosh({ length: "1 second" })
+    const long = Foley.whoosh({ length: "1 second" })
     const tone = Sound.synth("tone", {
       length: "0.5 seconds",
       render: (age) => 0.5 * Math.sin(2 * Math.PI * 440 * age),
@@ -94,9 +94,9 @@ it.effect("keeps each sound's role in the mix: effects unless it says", () =>
   Effect.gen(function* () {
     const silence = (name: string, role: "music" | "ambience") =>
       Sound.fromSamples(name, { sampleRate: 48_000, channels: [new Float32Array(480).fill(0.1)], role })
-    const mix = yield* mixOf([silence("score", "music"), silence("rain", "ambience"), Sound.impact])
+    const mix = yield* mixOf([silence("score", "music"), silence("rain", "ambience"), Foley.impact()])
     expect(mix.get("score")?.role).toBe("music")
     expect(mix.get("rain")?.role).toBe("ambience")
-    expect(mix.get(Sound.impact.name)?.role).toBe("effects")
+    expect(mix.get(Foley.impact().name)?.role).toBe("effects")
   }).pipe(Effect.provide(services)),
 )

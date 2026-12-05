@@ -93,7 +93,7 @@ export declare namespace Voice {
     readonly gain?: number | undefined
     /** What captions show while it's said, such as a translation: its text unless set, none with `false`. */
     readonly caption?: string | false | undefined
-    /** What the line goes through before it's mixed, in order: `Mix.radio`, `Mix.hall`, or filters of your own. */
+    /** What the line goes through before it's mixed, in order: `Futz.radio()`, `Futz.hall()`, or filters of your own. */
     readonly filters?: ReadonlyArray<Filter> | undefined
   }
 

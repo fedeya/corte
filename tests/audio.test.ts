@@ -2,7 +2,7 @@ import { expect, it } from "@effect/vitest"
 import { Duration, Effect, FileSystem, Path, Schema, Stream } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { assets } from "../examples/hello-video/settings.ts"
-import { Composition, Film, Mix, Moment, Movie, Resvg, Sound, Video } from "corte"
+import { Composition, Film, Futz, Mix, Moment, Movie, Resvg, Sound, Video } from "corte"
 import { services } from "./support.ts"
 
 const format = { width: 64, height: 32, fps: 25 }
@@ -40,7 +40,31 @@ const samples = (seconds: number, sample: (i: number) => number) =>
 const silence = (seconds: number) => samples(seconds, () => 0)
 
 /** The movie's sound, decoded: the RMS of a channel from one second to another. */
-const decoded = Effect.fnUntraced(function* (output: string) {
+const decoded = (output: string) =>
+  Effect.map(pcmOf(output), (pcm) => (channel: 0 | 1, from: number, until: number) => {
+    const start = Math.round(from * sampleRate)
+    const end = Math.round(until * sampleRate)
+    let sum = 0
+    for (let i = start; i < end; i++) sum += (pcm.getInt16(i * 4 + channel * 2, true) / 32_768) ** 2
+    return Math.sqrt(sum / (end - start))
+  })
+
+/** How many times a second a channel crosses zero from one second to another: twice its pitch. */
+const crossings = (pcm: DataView, channel: 0 | 1, from: number, until: number) => {
+  let count = 0
+  let before = 0
+  for (let i = Math.round(from * sampleRate); i < Math.round(until * sampleRate); i++) {
+    const sample = pcm.getInt16(i * 4 + channel * 2, true)
+    if (sample !== 0) {
+      if (before !== 0 && Math.sign(sample) !== Math.sign(before)) count++
+      before = sample
+    }
+  }
+  return count / (until - from)
+}
+
+/** The movie's sound, decoded to 16-bit stereo samples. */
+const pcmOf = Effect.fnUntraced(function* (output: string) {
   const fs = yield* FileSystem.FileSystem
   const path = yield* Path.Path
   const processes = yield* ChildProcessSpawner.ChildProcessSpawner
@@ -63,14 +87,7 @@ const decoded = Effect.fnUntraced(function* (output: string) {
   if (code !== 0) return yield* Effect.die(`FFmpeg couldn't decode ${output}: exit code ${code}`)
   const bytes = yield* fs.readFile(pcmPath)
   yield* fs.remove(pcmPath)
-  const pcm = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
-  return (channel: 0 | 1, from: number, until: number) => {
-    const start = Math.round(from * sampleRate)
-    const end = Math.round(until * sampleRate)
-    let sum = 0
-    for (let i = start; i < end; i++) sum += (pcm.getInt16(i * 4 + channel * 2, true) / 32_768) ** 2
-    return Math.sqrt(sum / (end - start))
-  }
+  return new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
 })
 
 it.live(
@@ -178,10 +195,12 @@ it.live("filters each sound on its own: a megaphone thins a hum, a hall rings af
     const prepared = yield* Composition.prepare(
       film(
         Effect.gen(function* () {
-          yield* Sound.play(left, { filters: Mix.megaphone })
+          yield* Sound.play(left, { filters: Futz.megaphone() })
           yield* Sound.play(right)
           yield* at(clicked)
-          yield* Sound.play(Sound.fromSamples("click", { sampleRate, channels: [click, click] }), { filters: Mix.hall })
+          yield* Sound.play(Sound.fromSamples("click", { sampleRate, channels: [click, click] }), {
+            filters: Futz.hall(),
+          })
         }),
       ),
       undefined,
@@ -192,6 +211,91 @@ it.live("filters each sound on its own: a megaphone thins a hum, a hall rings af
     expect(rms(0, 0.1, 0.5)).toBeLessThan(rms(1, 0.1, 0.5) * 0.25)
     // The click is over 50 ms after 1.2 s; its echoes come back for a while after.
     expect(rms(0, clicked + 0.08, clicked + 0.4)).toBeGreaterThan(0.01)
+  }).pipe(Effect.provide(services)),
+)
+
+it.live("moves a pitch, lifts a band, wavers, and plays every filter in a chain", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    const path = yield* Path.Path
+    const directory = yield* fs.makeTempDirectoryScoped()
+    const tone = (name: string, hertz: number, side: 0 | 1, seconds = 0.8) => {
+      const sound = samples(seconds, (i) => 0.2 * Math.sin((2 * Math.PI * hertz * i) / sampleRate))
+      return Sound.fromSamples(name, {
+        sampleRate,
+        channels: side === 0 ? [sound, silence(seconds)] : [silence(seconds), sound],
+      })
+    }
+    const output = path.join(directory, "filters.wav")
+    const prepared = yield* Composition.prepare(
+      film(
+        Effect.gen(function* () {
+          // An octave up on the left; a band lifted by 12 dB on the right.
+          yield* Sound.play(tone("low", 220, 0), { filters: [Mix.pitch(12)] })
+          yield* Sound.play(tone("band", 1000, 1), { filters: [Mix.eq({ frequency: 1000, gain: 12 })] })
+          yield* at(0.9)
+          // Wavering four times a second on the left; the same band, untouched, on the right.
+          yield* Sound.play(tone("steady", 300, 0), { filters: [Mix.tremolo({ rate: 4, depth: 1 })] })
+          yield* Sound.play(tone("plain", 1000, 1))
+        }),
+      ),
+      undefined,
+    )
+    expect(yield* Movie.soundtrack(prepared, { output })).toBe(true)
+    const pcm = yield* pcmOf(output)
+    const rms = yield* decoded(output)
+    // Twice 440 crossings a second, an octave above 220 Hz, at the same speed.
+    expect(crossings(pcm, 0, 0.1, 0.7)).toBeGreaterThan(840)
+    expect(crossings(pcm, 0, 0.1, 0.7)).toBeLessThan(920)
+    expect(rms(1, 0.1, 0.7) / rms(1, 1.0, 1.6)).toBeGreaterThan(3.5)
+    // A trough and a crest of the tremolo, a quarter of a second apart.
+    const windows = Array.from({ length: 24 }, (_, index) => rms(0, 1.0 + index * 0.025, 1.025 + index * 0.025))
+    expect(Math.min(...windows)).toBeLessThan(Math.max(...windows) * 0.3)
+
+    // Every filter, one after another, and every chain of Futz: each one FFmpeg runs.
+    const chained = path.join(directory, "chained.wav")
+    const all = [
+      Mix.highpass(100),
+      Mix.lowpass(8000),
+      Mix.eq({ frequency: 800, gain: -6, width: 2 }),
+      Mix.drive(0.3),
+      Mix.crush({ bits: 6, rate: 11_025 }),
+      Mix.compress(0.8),
+      Mix.echo({ delay: "120 millis", decay: 0.3 }),
+      Mix.reverb({ tail: "1 second" }),
+      Mix.pitch(-5),
+      Mix.tremolo({ rate: 6, depth: 0.5 }),
+    ]
+    const chains = [
+      Futz.telephone({ grit: 0.2 }),
+      Futz.radio(),
+      Futz.megaphone(),
+      Futz.walkieTalkie(),
+      Futz.stadium(),
+      Futz.room(),
+      Futz.hall(),
+      Futz.cathedral(),
+      Futz.cave(),
+      Futz.nextRoom(),
+      Futz.underwater(),
+      Futz.monster(),
+      Futz.chipmunk(),
+      Futz.robot(),
+      Futz.ghost(),
+    ]
+    const everything = yield* Composition.prepare(
+      film(
+        Effect.gen(function* () {
+          yield* Sound.play(tone("all", 440, 0, 0.3), { filters: all })
+          for (const [index, filters] of chains.entries()) {
+            yield* Sound.play(tone(`chain ${index}`, 440, 1, 0.1), { filters, gain: 0.3 })
+          }
+        }),
+      ),
+      undefined,
+    )
+    expect(yield* Movie.soundtrack(everything, { output: chained })).toBe(true)
+    expect((yield* decoded(chained))(0, 0, 0.3)).toBeGreaterThan(0.005)
   }).pipe(Effect.provide(services)),
 )
 

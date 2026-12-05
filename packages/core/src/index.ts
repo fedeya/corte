@@ -43,12 +43,28 @@ export * as Cut from "./cut.ts"
  */
 export * as Film from "./film.ts"
 /**
+ * A catalog of sound effects, as `GoogleFonts` is of fonts: `Foley.whoosh()`, `Foley.impact()`,
+ * `Foley.kaching({ strikes: 1 })`, …, each made with `Sound.make` from corte's public API, so any of
+ * them can be copied out and changed. Play one with `Sound.play`.
+ *
+ * @category authoring
+ */
+export * as Foley from "./foley.ts"
+/**
  * Footage in a film: an excerpt of a video, its picture and its sound placed together in film time
  * by `Footage.play`, trimmed and sped up from one mapping that a view's `h.video.excerpt` draws.
  *
  * @category authoring
  */
 export * as Footage from "./footage.ts"
+/**
+ * A catalog of what a sound or a line goes through, as `Foley` is of effects: `Futz.telephone()`,
+ * `Futz.hall()`, `Futz.monster({ semitones: -9 })`, …, each a chain of `Mix` filters for `filters`,
+ * so any of them can be copied out and changed, and two put in a row.
+ *
+ * @category authoring
+ */
+export * as Futz from "./futz.ts"
 /**
  * Google Fonts' families, one function each, named as \`next/font/google\` names them: \`Inter()\`,
  * \`Press_Start_2P()\`, \`Lora({ weight: 500, style: "italic" })\`. Each call is one face, an
@@ -59,7 +75,7 @@ export * as Footage from "./footage.ts"
 export * as GoogleFonts from "./google-fonts.ts"
 /**
  * The mix over time and what goes into it: `Mix.fade` a role's gain from the film's moment now,
- * and the filters a sound or a line goes through, `Mix.lowpass(900)` or `Mix.radio`.
+ * and the filters a sound or a line goes through, `Mix.lowpass(900)` or `Mix.reverb({ tail: "2 seconds" })`.
  *
  * @category authoring
  */
@@ -124,8 +140,8 @@ export * as Scene from "./scene.ts"
 export * as Speech from "./speech/speech.ts"
 /**
  * Sounds as values a film's timeline plays: synthesized in TypeScript, `Sound.synth` and kinds of
- * them by their args, `Sound.make`, samples in hand, `Sound.fromSamples`, and corte's whooshes,
- * impacts, clicks and chimes; `Sound.play` and `loop` place them.
+ * them by their args, `Sound.make`, and samples in hand, `Sound.fromSamples`; `Sound.play` and
+ * `loop` place them. Ready-made effects are in `Foley`.
  *
  * @category authoring
  */

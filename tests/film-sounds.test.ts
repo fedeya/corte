@@ -1,7 +1,7 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Data, Duration, Effect, Schema } from "effect"
 import { assets } from "../examples/hello-video/settings.ts"
-import { Captions, Composition, Film, Mix, Sound, Speech, Video, VideoUI } from "corte"
+import { Captions, Composition, Film, Foley, Futz, Mix, Sound, Speech, Video, VideoUI } from "corte"
 import { stereoPcm16 } from "./fixtures/wav.ts"
 import { clipsOf } from "./fixtures/mix.ts"
 import { services } from "./support.ts"
@@ -37,11 +37,11 @@ describe("A film's sounds", () => {
           Film.shot(
             Black,
             Effect.gen(function* () {
-              yield* Sound.play(Sound.impact)
-              yield* Sound.play(Sound.whoosh({ length: "0.8 seconds" }), { sync: "peak" })
+              yield* Sound.play(Foley.impact())
+              yield* Sound.play(Foley.whoosh({ length: "0.8 seconds" }), { sync: "peak" })
               yield* Effect.sleep("1 second")
-              yield* Sound.play(Sound.whoosh({ length: "0.8 seconds" }), { sync: "peak" })
-              yield* Sound.play(Sound.whoosh())
+              yield* Sound.play(Foley.whoosh({ length: "0.8 seconds" }), { sync: "peak" })
+              yield* Sound.play(Foley.whoosh())
               yield* Effect.sleep("1 second")
             }),
           ),
@@ -56,10 +56,31 @@ describe("A film's sounds", () => {
       ])
       // The second whoosh's peak, 0.48 s into it, is at 1 s: it starts at 0.52 s, on frame 5.
       expect(clips[2]?.startFrame).toBe(5)
-      expect(Sound.whoosh({ length: "0.8 seconds" })).toBe(Sound.whoosh({ length: "800 millis" }))
-      expect(Sound.chime({ notes: [60, 64, 67, 72, 76] })).toBe(Sound.chime())
+      expect(Foley.whoosh({ length: "0.8 seconds" })).toBe(Foley.whoosh({ length: "800 millis" }))
+      expect(Foley.chime({ notes: [60, 64, 67, 72, 76] })).toBe(Foley.chime())
       // Lengths a fraction of a millisecond apart are two sounds.
-      expect(Sound.whoosh({ length: "450.2 millis" })).not.toBe(Sound.whoosh({ length: "450.4 millis" }))
+      expect(Foley.whoosh({ length: "450.2 millis" })).not.toBe(Foley.whoosh({ length: "450.4 millis" }))
+    }).pipe(Effect.provide(services)),
+  )
+
+  it.effect("plays a struck effect at a pitch, as a tape faster or slower, named by what isn't its default", () =>
+    Effect.gen(function* () {
+      expect(Foley.impact({ pitch: 1 })).toBe(Foley.impact())
+      expect(Foley.impact({ pitch: 2 }).name).toBe("corte/impact (pitch: 2)")
+      expect(Duration.toMillis(Foley.impact({ pitch: 2 }).length)).toBeCloseTo(300)
+      expect(Duration.toMillis(Foley.impact({ pitch: 0.5 }).length)).toBeCloseTo(1200)
+      // A register struck once rings out sooner than one struck twice, its default.
+      expect(Foley.kaching({ strikes: 2 })).toBe(Foley.kaching())
+      expect(Duration.toMillis(Foley.kaching({ strikes: 1 }).length)).toBeCloseTo(880)
+      expect(Duration.toMillis(Foley.kaching().length)).toBeCloseTo(1000)
+      // A pitch that isn't one fails the film when it's played, saying why.
+      const film = Film.composition({
+        video,
+        assets,
+        timeline: () => Film.shot(Black, Effect.andThen(Sound.play(Foley.zap({ pitch: 0 })), Effect.sleep("1 second"))),
+      })
+      const error = yield* Effect.flip(Composition.prepare(film, undefined))
+      expect(error.message).toContain(`"corte/zap" can't take its args`)
     }).pipe(Effect.provide(services)),
   )
 
@@ -77,7 +98,7 @@ describe("A film's sounds", () => {
               yield* Film.shot(Black, Effect.sleep(Duration.seconds((30 + into) / fps)))
               yield* Film.shot(
                 Black,
-                Effect.andThen(Sound.play(Sound.whoosh(), { sync: "peak" }), Effect.sleep("1 second")),
+                Effect.andThen(Sound.play(Foley.whoosh(), { sync: "peak" }), Effect.sleep("1 second")),
                 { key: "after" },
               )
             }),
@@ -121,7 +142,7 @@ describe("A film's sounds", () => {
           yield* Sound.play(tick({ hertz: 880 }))
           yield* Sound.play(tick({ hertz: 660 }))
           yield* Sound.play(impact)
-          yield* Sound.play(Sound.impact)
+          yield* Sound.play(Foley.impact())
           yield* Effect.sleep("1 second")
         })
         const layout = yield* Film.layout(Film.shot(Black, timeline))
@@ -156,7 +177,7 @@ describe("A film's sounds", () => {
         '"late" has its point "hit" at 1s, outside it: a point is from its start to its end, 200ms (in the shot "Black", at 0 s)',
       )
       // @ts-expect-error a whoosh has no point "peek"
-      expect(yield* fail(Sound.play(Sound.whoosh(), { sync: "peek" }))).toBe(
+      expect(yield* fail(Sound.play(Foley.whoosh(), { sync: "peek" }))).toBe(
         '"corte/whoosh (length: "450 millis")" has no point "peek": play it on its "start" or "end", or on "peak" (in the shot "Black", at 0 s)',
       )
       const tone = Sound.make(
@@ -184,7 +205,7 @@ describe("A film's sounds", () => {
   )
 
   it("takes any sound where a sound is all it needs", () => {
-    const sounds: ReadonlyArray<Sound.Sound> = [Sound.impact, Sound.whoosh(), Sound.chime()]
+    const sounds: ReadonlyArray<Sound.Sound> = [Foley.impact(), Foley.whoosh(), Foley.chime()]
     expect(sounds.every(Sound.isSound)).toBe(true)
     expect(Sound.isSound({ name: "impact" })).toBe(false)
   })
@@ -248,14 +269,14 @@ describe("Filters", () => {
           Film.shot(
             Black,
             Effect.gen(function* () {
-              yield* Sound.play(Sound.click, { filters: [Mix.lowpass(800)] })
-              yield* Narrator.say("Hello.", { filters: Mix.hall })
+              yield* Sound.play(Foley.click(), { filters: [Mix.lowpass(800)] })
+              yield* Narrator.say("Hello.", { filters: Futz.hall() })
             }),
           ),
       }).pipe(Composition.provide(voice))
       const prepared = yield* Composition.prepare(film, undefined)
       const clips = clipsOf(prepared)
-      expect(clips.map(({ filters }) => filters)).toEqual([[Mix.lowpass(800)], Mix.hall])
+      expect(clips.map(({ filters }) => filters)).toEqual([[Mix.lowpass(800)], Futz.hall()])
     }).pipe(Effect.provide(services)),
   )
 
@@ -268,7 +289,7 @@ describe("Filters", () => {
       )
       expect(error.reason._tag).toBe("InvalidValueError")
       expect(error.message).toBe(
-        '"Hello." goes through a highpass at 30000 Hz: a highpass or lowpass is from 20 to 20,000 Hz, a drive\'s amount and an echo\'s decay from 0 to 1, and an echo\'s delay from 10 milliseconds to 2 seconds (in the shot "Black", at 0 s)',
+        '"Hello." goes through a highpass at 30000 Hz: a highpass\'s frequency is from 20 to 20,000 Hz (in the shot "Black", at 0 s)',
       )
     }),
   )

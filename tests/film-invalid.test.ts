@@ -61,8 +61,7 @@ describe("Film.InvalidValueError", () => {
         {
           _tag: "InvalidValueError",
           what: "filter",
-          detail:
-            "\"thud\" goes through a highpass at 5 Hz: a highpass or lowpass is from 20 to 20,000 Hz, a drive's amount and an echo's decay from 0 to 1, and an echo's delay from 10 milliseconds to 2 seconds",
+          detail: '"thud" goes through a highpass at 5 Hz: a highpass\'s frequency is from 20 to 20,000 Hz',
         },
         {
           _tag: "InvalidValueError",

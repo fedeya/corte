@@ -82,7 +82,7 @@ export type PlayOptions = {
   readonly gain?: number | undefined
   /** Its sound's place in the mix: effects by default. */
   readonly role?: Timeline.Role | undefined
-  /** What its sound goes through before it's mixed, in order: `Mix.radio`, or filters of your own. */
+  /** What its sound goes through before it's mixed, in order: `Futz.radio()`, or filters of your own. */
   readonly filters?: ReadonlyArray<Timeline.Filter> | undefined
 } & (
   | {

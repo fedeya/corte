@@ -50,24 +50,50 @@ const Delay = Schema.Duration.check(
       "an echo's delay is from 10 milliseconds to 2 seconds",
   ),
 )
+const Tail = Schema.Duration.check(
+  Schema.makeFilter(
+    (tail) =>
+      (Duration.isGreaterThanOrEqualTo(tail, Duration.millis(100)) &&
+        Duration.isLessThanOrEqualTo(tail, Duration.seconds(10))) ||
+      "a reverb's tail is from 100 milliseconds to 10 seconds",
+  ),
+)
+const Semitones = Schema.Finite.check(Schema.isBetween({ minimum: -12, maximum: 12 }))
+const Bits = Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 16 }))
+const Rate = Schema.Finite.check(Schema.isBetween({ minimum: 1000, maximum: 48_000 }))
+const Decibels = Schema.Finite.check(Schema.isBetween({ minimum: -24, maximum: 24 }))
+const Octaves = Schema.Finite.check(Schema.isBetween({ minimum: 0.1, maximum: 4 }))
+const Wobble = Schema.Finite.check(Schema.isBetween({ minimum: 0.1, maximum: 20 }))
 
 /**
  * What a sound or a line goes through before it's mixed, in order, as a channel strip's inserts.
- * Make one with `Mix.highpass`, `lowpass`, `drive` or `echo`, which the film checks when it's
- * played; `Mix.radio`, `megaphone`, `telephone` and `hall` are chains of them.
+ * Make one with `Mix.highpass`, `lowpass`, `eq`, `drive`, `crush`, `compress`, `echo`, `reverb`,
+ * `pitch` or `tremolo`, which the film checks when it's played; `Futz` has chains of them.
  *
  * - `Highpass` cuts what is below `frequency`, in hertz: thinner, as through a small speaker.
  * - `Lowpass` cuts what is above it: muffled, as through a wall.
+ * - `Eq` raises or lowers by `gain` decibels a band `width` octaves wide around `frequency`.
  * - `Drive` overdrives it, from 0, clean, to 1, broken up.
+ * - `Crush` keeps `bits` bits of each sample and `rate` samples a second: a toy, a robot.
+ * - `Compress` evens out its loud and quiet parts, from 0, untouched, to 1, flat and close.
  * - `Echo` repeats it `delay` apart, each repeat `decay` times as loud as the one before.
+ * - `Reverb` rings in a space whose sound dies away over `tail`, `wet` from 0, dry, to 1.
+ * - `Pitch` moves it `semitones` up or down, at its own speed.
+ * - `Tremolo` swells and dips its loudness `rate` times a second, `depth` from 0 to 1.
  *
  * @category models
  */
 export const Filter = Schema.TaggedUnion({
   Highpass: { frequency: Hertz },
   Lowpass: { frequency: Hertz },
+  Eq: { frequency: Hertz, gain: Decibels, width: Octaves },
   Drive: { amount: Unit },
+  Crush: { bits: Bits, rate: Rate },
+  Compress: { amount: Unit },
   Echo: { delay: Delay, decay: Unit },
+  Reverb: { tail: Tail, wet: Unit },
+  Pitch: { semitones: Semitones },
+  Tremolo: { rate: Wobble, depth: Unit },
 })
 export type Filter = typeof Filter.Type
 
@@ -510,15 +536,41 @@ export const filtersOf = (
   if (filters === undefined) return Effect.succeed([])
   const wrong = filters.find((filter) => !isFilter(filter))
   if (wrong === undefined) return Effect.succeed(filters)
-  return refuse(
-    "filter",
-    `${who} goes through ${describe(wrong)}: a highpass or lowpass is from 20 to 20,000 Hz, a drive's amount and an echo's decay from 0 to 1, and an echo's delay from 10 milliseconds to 2 seconds`,
-  )
+  return refuse("filter", `${who} goes through ${describe(wrong)}: ${rangeOf(wrong)}`)
 }
 
 /** A gain, when it's one: a number from 0 up. */
 export const gainOf = (gain: number, detail: string): Effect.Effect<number, InvalidValueError> =>
   isGain(gain) ? Effect.succeed(gain) : refuse("gain", detail)
+
+const durationOf = (value: unknown) => (Duration.isDuration(value) ? Duration.format(value) : String(value))
+
+// The values a filter of its kind takes, to say what to change in one that isn't a filter.
+const rangeOf = (filter: Filter): string => {
+  switch (filter._tag) {
+    case "Highpass":
+    case "Lowpass":
+      return `a ${filter._tag.toLowerCase()}'s frequency is from 20 to 20,000 Hz`
+    case "Eq":
+      return "an eq's frequency is from 20 to 20,000 Hz, its gain from -24 to 24 dB and its width from 0.1 to 4 octaves"
+    case "Drive":
+      return "a drive's amount is from 0 to 1"
+    case "Crush":
+      return "a crush keeps 1 to 16 bits, a whole number, at 1,000 to 48,000 samples a second"
+    case "Compress":
+      return "a compression's amount is from 0 to 1"
+    case "Echo":
+      return "an echo's delay is from 10 milliseconds to 2 seconds and its decay from 0 to 1"
+    case "Reverb":
+      return "a reverb's tail is from 100 milliseconds to 10 seconds and its wet from 0 to 1"
+    case "Pitch":
+      return "a pitch is from -12 to 12 semitones"
+    case "Tremolo":
+      return "a tremolo's rate is from 0.1 to 20 a second and its depth from 0 to 1"
+    default:
+      return "make each filter with one of Mix's, such as Mix.lowpass(900)"
+  }
+}
 
 // What isn't a filter may not even have a known tag, or a Duration for a delay.
 const describe = (filter: Filter): string => {
@@ -529,8 +581,20 @@ const describe = (filter: Filter): string => {
       return `a lowpass at ${filter.frequency} Hz`
     case "Drive":
       return `a drive of ${filter.amount}`
+    case "Eq":
+      return `an eq of ${filter.gain} dB at ${filter.frequency} Hz, ${filter.width} octaves wide`
+    case "Crush":
+      return `a crush to ${filter.bits} bits at ${filter.rate} samples a second`
+    case "Compress":
+      return `a compression of ${filter.amount}`
     case "Echo":
-      return `an echo ${Duration.isDuration(filter.delay) ? Duration.format(filter.delay) : String(filter.delay)} apart, decaying by ${filter.decay}`
+      return `an echo ${durationOf(filter.delay)} apart, decaying by ${filter.decay}`
+    case "Reverb":
+      return `a reverb with a ${durationOf(filter.tail)} tail, ${filter.wet} wet`
+    case "Pitch":
+      return `a pitch of ${filter.semitones} semitones`
+    case "Tremolo":
+      return `a tremolo ${filter.rate} times a second, ${filter.depth} deep`
     default:
       return "a filter corte doesn't know"
   }

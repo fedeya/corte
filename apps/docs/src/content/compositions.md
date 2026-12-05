@@ -172,7 +172,7 @@ const timeline = Effect.gen(function* () {
 
 A count of lines is a count of beats; once the tempo changes mid-bar, bars are counted from `Tempo.lines("bar")`. Changes at one moment are one change, so `Tempo.set({ bpm: 140 })` and then `Tempo.set({ beatsPerBar: 3 })` is a bar of three at 140; when parts of the timeline side by side set it at one moment, the last to run holds, the same every layout.
 
-The sounds a timeline plays are synthesized, `Sound.synth`, corte's own effects, as `Sound.impact` or `Sound.whoosh({ length: "0.8 seconds" })`, samples in hand, `Sound.fromSamples`, as a score computed whole, in mono or stereo, or files, `Assets.sound`, declared in the film's `assets.sounds` and decoded when they load. A film finds each sound by its name, so make each once, as a value; sounds that differ by a value, a tick at each pitch, are a kind made with `Sound.make(name, { args }, (args) => …)`, which gives the same args the same sound, as `Sound.whoosh` does. Each is heard from the sample it starts on, at its own rate, with its gain and the fades `Mix.fade` gives its role; music ducks under dialogue. A sound and a line can go through filters before they're mixed, `filters: Mix.radio`, or your own, `Mix.lowpass(900)`. `corte timeline` lists each sound by its name, and warns of one that starts before the film or plays past its end. A sound that can't be played, as one that lasts forever or a `sync` on a point it doesn't have, fails the film and says why.
+The sounds a timeline plays are synthesized, `Sound.synth`, the effects of corte's `Foley` catalog, as `Foley.impact()` or `Foley.whoosh({ length: "0.8 seconds" })`, samples in hand, `Sound.fromSamples`, as a score computed whole, in mono or stereo, or files, `Assets.sound`, declared in the film's `assets.sounds` and decoded when they load. A film finds each sound by its name, so make each once, as a value; sounds that differ by a value, a tick at each pitch, are a kind made with `Sound.make(name, { args }, (args) => …)`, which gives the same args the same sound, as every `Foley` effect is made. Each is heard from the sample it starts on, at its own rate, with its gain and the fades `Mix.fade` gives its role; music ducks under dialogue. A sound and a line can go through filters before they're mixed, `filters: Futz.radio()`, or your own, `Mix.lowpass(900)`. `corte timeline` lists each sound by its name, and warns of one that starts before the film or plays past its end. A sound that can't be played, as one that lasts forever or a `sync` on a point it doesn't have, fails the film and says why.
 
 ```ts
 const score = Sound.fromSamples("score", { sampleRate: 48_000, channels: [left, right], role: "music" })
@@ -182,9 +182,9 @@ const timeline = Effect.gen(function* () {
   yield* Film.shot(
     Launch,
     Effect.gen(function* () {
-      yield* Sound.play(Sound.whoosh({ length: "2 seconds" }), { sync: "peak" })
+      yield* Sound.play(Foley.whoosh({ length: "2 seconds" }), { sync: "peak" })
       yield* Effect.sleep("1 second")
-      yield* Sound.play(Sound.impact, { filters: [Mix.lowpass(900)] })
+      yield* Sound.play(Foley.impact(), { filters: [Mix.lowpass(900)] })
       yield* Effect.sleep("2 seconds")
     }),
   )

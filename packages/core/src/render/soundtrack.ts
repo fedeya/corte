@@ -32,9 +32,40 @@ export interface Window {
 const sampleRate = 48_000
 const mix = (labels: ReadonlyArray<string>) => `${labels.join("")}amix=inputs=${labels.length}:normalize=0`
 
+// When a reverb's reflections come back, as shares of its tail.
+const reflections = [
+  0.02, 0.035, 0.042, 0.057, 0.079, 0.098, 0.124, 0.146, 0.179, 0.209, 0.253, 0.29, 0.334, 0.389, 0.445, 0.5,
+]
+
 const effect = Filter.match({
   Highpass: ({ frequency }) => `highpass=f=${frequency}:poles=2`,
   Lowpass: ({ frequency }) => `lowpass=f=${frequency}:poles=2`,
+  Eq: ({ frequency, gain, width }) => `equalizer=f=${frequency}:t=o:w=${width}:g=${gain}`,
+  Crush: ({ bits, rate }) =>
+    `acrusher=bits=${bits}:mode=lin:mix=1:samples=${Math.max(1, Math.min(250, Math.round(sampleRate / rate)))}`,
+  Compress: ({ amount }) =>
+    // From a threshold of -6 dB at a ratio of 1, untouched, to -30 dB at 10, made up by up to 12 dB.
+    `acompressor=threshold=${(10 ** (-(6 + 24 * amount) / 20)).toFixed(5)}:ratio=${(1 + 9 * amount).toFixed(3)}:` +
+    `attack=5:release=80:makeup=${(10 ** ((12 * amount) / 20)).toFixed(4)}`,
+  Reverb: ({ tail, wet }) => {
+    // A space's reflections: sixteen, ever later and fainter, unevenly spaced so they don't ring as
+    // one pitch, the last half the tail in, each down by 60 dB at the tail's end, with room after the
+    // clip for them to die away.
+    const seconds = Duration.toSeconds(tail)
+    const taps = reflections.map((at) => Math.max(1, Math.round(at * seconds * 1000)))
+    const gains = taps.map((millis) => wet * 0.7 * 10 ** ((-3 * millis) / 1000 / seconds))
+    const level = 1 / Math.sqrt(1 + gains.reduce((sum, gain) => sum + gain * gain, 0))
+    return (
+      `apad=pad_dur=${seconds.toFixed(3)},aecho=in_gain=1:out_gain=${level.toFixed(4)}:` +
+      `delays=${taps.join("|")}:decays=${gains.map((gain) => gain.toFixed(4)).join("|")}`
+    )
+  },
+  Pitch: ({ semitones }) => {
+    // Played at another rate, which moves the pitch and the speed, then stretched back to its speed.
+    const rate = Math.round(sampleRate * 2 ** (semitones / 12))
+    return `asetrate=${rate},aresample=${sampleRate},atempo=${(sampleRate / rate).toFixed(6)}`
+  },
+  Tremolo: ({ rate, depth }) => `tremolo=f=${rate}:d=${depth}`,
   Drive: ({ amount }) => {
     // Pushed into a soft clipper, then brought back down near its own level.
     const gain = 1 + 15 * amount

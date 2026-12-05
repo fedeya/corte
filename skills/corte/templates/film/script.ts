@@ -1,5 +1,5 @@
 import { Effect, Schema } from "effect"
-import { Film, Moment, Sound, Speech } from "corte"
+import { Film, Foley, Moment, Sound, Speech } from "corte"
 import { frames } from "./timeline.ts"
 
 // Who says what, and every sound, shot by shot: each shot's script runs from its first frame, in
@@ -32,7 +32,7 @@ const say = (text: string, options?: Speech.Voice.SayOptions) =>
 /** The hook: the title punches in on its first frame, with a hit two frames later, so the eye leads the ear. */
 export const hook = Effect.gen(function* () {
   const punch = yield* Film.now
-  yield* Sound.play(Sound.impact, { offset: frames(2), gain: 0.7 })
+  yield* Sound.play(Foley.impact(), { offset: frames(2), gain: 0.7 })
   yield* Effect.sleep(frames(10))
   yield* say("This is the hook.")
   return { punch }
@@ -52,7 +52,7 @@ export const button = Effect.gen(function* () {
   yield* Effect.sleep(frames(4))
   yield* say("Then a pause.")
   yield* Effect.sleep(frames(20))
-  yield* Sound.play(Sound.impact, { offset: frames(2), gain: 0.9 })
+  yield* Sound.play(Foley.impact(), { offset: frames(2), gain: 0.9 })
   const payoff = yield* say("And the payoff.")
   return { payoff }
 })
