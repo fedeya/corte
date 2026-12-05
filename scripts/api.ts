@@ -157,6 +157,10 @@ const program = Effect.gen(function* () {
     isObject(type) && (type.objectFlags & ts.ObjectFlags.Reference) !== 0
 
   const isTuple = (type: ts.GenericType): type is ts.TupleType => "elementFlags" in type
+  const nodeFlags =
+    ts.NodeBuilderFlags.NoTruncation |
+    ts.NodeBuilderFlags.UseAliasDefinedOutsideCurrentScope |
+    ts.NodeBuilderFlags.IgnoreErrors
 
   /** A type as TypeScript, its parts that corte names by their names; the outermost spelled out at depth 0. */
   const show = (type: ts.Type, at: ts.Node, depth: number): string => {
@@ -207,7 +211,30 @@ const program = Effect.gen(function* () {
       type.getCallSignatures().length === 0 &&
       alias === undefined
     if (!anonymous) return checker.typeToString(type, at, flags)
-    const fields = checker.getPropertiesOfType(type).map((property) => {
+    // Which fields are readonly, as TypeScript's own printer marks them: a mapped type's fields
+    // have no declaration of their own to read it from.
+    const node = checker.typeToTypeNode(type, at, nodeFlags)
+    const readonly = new Set(
+      node !== undefined && ts.isTypeLiteralNode(node)
+        ? node.members.flatMap((member) =>
+            ts.isPropertySignature(member) &&
+            member.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.ReadonlyKeyword) === true &&
+            (ts.isIdentifier(member.name) || ts.isStringLiteral(member.name))
+              ? [member.name.text]
+              : [],
+          )
+        : [],
+    )
+    const properties = checker.getPropertiesOfType(type)
+    const indexInfos = checker.getIndexInfosOfType(type)
+    // An object whose every field is readonly, as nearly all of corte's are, is written
+    // `Readonly<{ … }>`: the same type, with `readonly` said once rather than on every line.
+    const allReadonly =
+      properties.length + indexInfos.length > 0 &&
+      properties.every((property) => readonly.has(property.name)) &&
+      indexInfos.every((index) => index.isReadonly)
+    const modifier = (isReadonly: boolean) => (isReadonly && !allReadonly ? "readonly " : "")
+    const fields = properties.map((property) => {
       const optional = property.flags & ts.SymbolFlags.Optional
       // An optional field's `| undefined` goes with its `?`; `unknown` without it would read `{}`.
       const declared = checker.getTypeOfSymbolAtLocation(property, at)
@@ -216,22 +243,19 @@ const program = Effect.gen(function* () {
           ? checker.getNonNullableType(declared)
           : declared
       const key = /^[A-Za-z_$][\w$]*$/.test(property.name) ? property.name : JSON.stringify(property.name)
-      return `${key}${optional ? "?" : ""}: ${inner(value)}`
+      return `${modifier(readonly.has(property.name))}${key}${optional ? "?" : ""}: ${inner(value)}`
     })
     // A record's keys are an index signature, not properties: `{ [key: string]: T }`.
-    const indexes = checker.getIndexInfosOfType(type).map((index) => {
+    const indexes = indexInfos.map((index) => {
       const key = checker.typeToString(index.keyType, at, flags)
-      return `${index.isReadonly ? "readonly " : ""}[key: ${key}]: ${inner(index.type)}`
+      return `${modifier(index.isReadonly)}[key: ${key}]: ${inner(index.type)}`
     })
-    return `{ ${[...indexes, ...fields].join("; ")} }`
+    const object = `{ ${[...indexes, ...fields].join("; ")} }`
+    return allReadonly ? `Readonly<${object}>` : object
   }
 
   // A parameter written as a pattern, `{ fontSize, fill }`, is printed as `options`: its type says the rest.
   const printer = ts.createPrinter({ removeComments: true })
-  const nodeFlags =
-    ts.NodeBuilderFlags.NoTruncation |
-    ts.NodeBuilderFlags.UseAliasDefinedOutsideCurrentScope |
-    ts.NodeBuilderFlags.IgnoreErrors
   // A long list of type parameters, one a line, buries the parameters: past a line's worth, each is
   // its name alone, without its bound or default, as a reader calling the function passes none.
   const briefly = (
