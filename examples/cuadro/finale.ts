@@ -1,6 +1,6 @@
 import { Animation, Space, Video } from "corte"
 import { clamp01, Film, full, lerp, type Part, Stamp, type Token, Typed } from "./look.ts"
-import { Stage } from "./sources.ts"
+import { Stage, type StageThing } from "./sources.ts"
 import { bar, type Era, eras, height, startOf, total, width } from "./timeline.ts"
 
 // Today, and the cut: every frame of the film is a function of its number, so this era can play
@@ -351,9 +351,9 @@ export const Corte: Part = (h, { frame }, ctx) => {
     projection: { kind: "perspective", fov: 32 },
   }
   const landings = letters.map((_, index) => frame - landAt(index))
-  const things: ReadonlyArray<Space.Thing> = [
+  const things: ReadonlyArray<StageThing> = [
     { mesh: "box", position: [0, -0.06, 0], scale: [60, 0.1, 60], color: "#1A1430" },
-    ...letters.map((mesh, index): Space.Thing => {
+    ...letters.map((mesh, index): StageThing => {
       const fall = Animation.spring({ frame: landings[index] ?? 0, fps: 30, damping: 13, stiffness: 300 })
       return {
         mesh,

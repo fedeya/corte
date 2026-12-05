@@ -4,7 +4,7 @@ import { landscape, missing } from "./act1.ts"
 import { beatNow, cream, filmTime, frameBox, ink, magenta, PampaView, pulse, Vignette } from "./look.ts"
 import { Said } from "./script.ts"
 import { Skin, type Eyes } from "./skin.ts"
-import { air, cow, dusk, type Entry, heading, type Vec3 } from "./world.ts"
+import { air, cow, dusk, type Entry, heading, type Mesh, type Vec3 } from "./world.ts"
 
 // Act three: the comedown. Dusk, the same spot, the same cow. A fox comes to ask. And then the
 // fox finds something in the grass. Each keys to where its lines are said and its sounds heard.
@@ -20,7 +20,7 @@ const stop: Vec3 = [1.35, 0, 1.25]
 const foxFacing = (from: Vec3, to: Vec3) => heading(from, to)
 
 /** The fox, `walked` frames after it came, at the shot's `frame`: walking in, then stopping to look at her. */
-const foxAt = (frame: number, walked: number): Space.Thing => {
+const foxAt = (frame: number, walked: number): Space.Thing<Mesh> => {
   const walk = Animation.progress(walked, 0, 110, "easeOut")
   const walking = walked >= 0 && walked < 106
   const position = lerp3(enter, stop, walk)
@@ -140,7 +140,7 @@ const FinOutro = (h: Video.H, frame: number, lunged: number) => {
   const look = Animation.progress(frame, 8, 20, "easeInOut")
   const pounce = Animation.progress(lunged, 0, 12, "easeIn")
   const position = lerp3(stop, [cubeNearFox[0] - 0.25, 0, cubeNearFox[2] - 0.25], pounce)
-  const fox: Space.Thing = {
+  const fox: Space.Thing<Mesh> = {
     mesh: "fox",
     position,
     rotation: [0, lerp(foxFacing(stop, [0, 0, 0]), foxFacing(stop, cubeNearFox), look), 0],

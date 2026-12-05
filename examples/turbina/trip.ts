@@ -16,7 +16,7 @@ import {
   Vignette,
 } from "./look.ts"
 import { Skin } from "./skin.ts"
-import { air, cow, type Entry, groundAt, heading, morning, type Sky, type Vec3, windmill } from "./world.ts"
+import { air, cow, type Entry, groundAt, heading, type Mesh, morning, type Sky, type Vec3, windmill } from "./world.ts"
 
 // Act two: the trip, on the beat. Each shot reads the moment it's drawn at and the cut, so the peak
 // can draw any of them again, at any moment of its own.
@@ -296,7 +296,7 @@ const mandala = (beat: Beat, time: number, chrome = 1): Array<Entry> => {
   return out
 }
 
-const night: Partial<Space.World> = {
+const night: Partial<Space.World<Mesh>> = {
   sky: { zenith: "#06020F", horizon: "#3A0B5A", ground: "#0A0410", sun: { size: 1.2, glow: 0.3 } },
   light: { direction: [0.3, 1, 0.4], color: "#F5E9FF", ambient: 0.35, shadow: { softness: 0.04 } },
   bloom: { strength: 1.1, threshold: 0.85, radius: 36 },
@@ -336,7 +336,7 @@ export const Manada = Video.view({
       up: [Math.sin(turn), 0, Math.cos(turn)],
       projection: perspective(50 - 6 * kick),
     }
-    const world: Space.World = {
+    const world: Space.World<Mesh> = {
       ...night,
       camera,
       lights: lamps(time),
@@ -447,7 +447,7 @@ export const Muuu = Video.view({
       34,
       10 * Math.sin(frame / 17),
     )
-    const world: Space.World = {
+    const world: Space.World<Mesh> = {
       camera,
       light: { direction: [-0.4, 0.8, 1], color: "#FFFFFF", ambient: 0.55 },
       outline: { color: "#140A1E", width: 3 },

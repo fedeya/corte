@@ -7,7 +7,7 @@ import { Skin } from "./skin.ts"
 import { Tele } from "./tele.ts"
 import { avance } from "./timeline.ts"
 import { acidSky, Bit, Manada, Muuu } from "./trip.ts"
-import { air, type Entry, fenceAlong, groundAt, type Vec3, windmill } from "./world.ts"
+import { air, type Entry, fenceAlong, groundAt, type Mesh, type Vec3, windmill } from "./world.ts"
 
 // The peak. The windmill spins up until it's a turbine, the turbine says its name where it's heard,
 // and every look of the trip comes back a beat at a time, until the turbine swallows all of it, on
@@ -86,7 +86,7 @@ const peakWorld = (
   time: number,
   camera: Space.Camera,
   blurOffset = 0,
-): Space.World => {
+): Space.World<Mesh> => {
   const f = frame + blurOffset
   const morph = Animation.progress(f, 60, 36, "easeInOut")
   const tower = windmill({ ...mill, spin: spinAt(f) })

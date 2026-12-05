@@ -1,7 +1,7 @@
 import { Animation, Space, type Video } from "corte"
 import { clamp01, lineOr, Film, full, lerp, type Part, Stamp, Vignette } from "./look.ts"
 import { Valley } from "./media.ts"
-import { Stage, Snow } from "./sources.ts"
+import { Snow, Stage, type StageThing } from "./sources.ts"
 import { height, width } from "./timeline.ts"
 
 // Pictures learn to talk, dream in color, and come home: the microphone of 1927, the color of
@@ -407,18 +407,18 @@ const Broadcast = (h: Video.H, frame: number) => {
     target: [0, 1.2, 0],
     projection: { kind: "perspective", fov: 40 },
   }
-  const craters: ReadonlyArray<Space.Thing> = Array.from({ length: 14 }, (_, index) => ({
+  const craters: ReadonlyArray<StageThing> = Array.from({ length: 14 }, (_, index) => ({
     mesh: "ball",
     position: [(Animation.random(43, index, 0) - 0.5) * 24, -0.06, -Animation.random(43, index, 1) * 18 + 3],
     scale: [1 + Animation.random(43, index, 2) * 3, 0.22, 1 + Animation.random(43, index, 2) * 3],
     color: index % 2 === 0 ? "#9A9A9A" : "#6C6C6C",
   }))
-  const legs: ReadonlyArray<Space.Thing> = [
+  const legs: ReadonlyArray<StageThing> = [
     [1, 1],
     [1, -1],
     [-1, 1],
     [-1, -1],
-  ].flatMap(([x = 0, z = 0]): ReadonlyArray<Space.Thing> => [
+  ].flatMap(([x = 0, z = 0]): ReadonlyArray<StageThing> => [
     {
       mesh: "can",
       position: [x * 1.05, 0.6, z * 1.05],

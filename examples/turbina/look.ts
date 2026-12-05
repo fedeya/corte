@@ -1,6 +1,6 @@
 import { Cut, Moment, type Space, Video } from "corte"
 import { Duration, Option } from "effect"
-import { Pampa } from "./world.ts"
+import { type Mesh, Pampa } from "./world.ts"
 import { Viaje, type Trip } from "./shaders.ts"
 import { height, width } from "./timeline.ts"
 
@@ -98,7 +98,7 @@ export const Vane = (h: Video.H, name = "vane") =>
 /** A world of the pampa in `box`, with the textures its frame paints: Spot's skin, the vane, and any screens. */
 export const PampaView = (
   h: Video.H,
-  world: Space.World | Space.Exposures,
+  world: Space.World<Mesh> | Space.Exposures<Mesh>,
   textures: ReadonlyArray<Video.Content>,
   box = frameBox,
 ) =>

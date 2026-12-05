@@ -1,5 +1,5 @@
 import { Animation, Composition, Space, Video, VideoUI } from "corte"
-import type { Thing } from "corte/Space"
+import type { MeshName, Thing } from "corte/Space"
 import { inter } from "../hello-video/settings.ts"
 
 // A chessboard in 3D, drawn in one bit: the camera turns a quarter of the way round the board,
@@ -60,13 +60,14 @@ const rook = Space.lathe({
   ],
 })
 const Board = Space.source("Board", { meshes: { square: Space.box(), base: Space.box(), pawn, king, rook } })
+type Piece = Thing<MeshName<typeof Board>>
 
 const at = (file: number, rank: number, y = 0.1): readonly [number, number, number] => [file - 3.5, y, 3.5 - rank]
 const light = "#FFFFFF"
 const dark = "#262626"
 
 /** The pieces at the start of a game, as files and ranks counted from 0. */
-const lineup: ReadonlyArray<readonly [string, number, number, string]> = [
+const lineup: ReadonlyArray<readonly [Piece["mesh"], number, number, string]> = [
   ...Array.from({ length: 8 }, (_, file) => ["pawn", file, 1, light] as const),
   ...Array.from({ length: 8 }, (_, file) => ["pawn", file, 6, dark] as const),
   ["rook", 0, 0, light],
@@ -105,13 +106,13 @@ const Chess = Video.view({
     const camera = cameraAt(frame)
     const box = { x: 0, y: 0, width, height }
     const jumped = ease((frame - jumpFrom) / 24)
-    const squares: ReadonlyArray<Thing> = Array.from({ length: 64 }, (_, index) => ({
+    const squares: ReadonlyArray<Piece> = Array.from({ length: 64 }, (_, index) => ({
       mesh: "square",
       position: at(index % 8, Math.floor(index / 8), 0),
       scale: [1, 0.2, 1],
       color: ((index % 8) + Math.floor(index / 8)) % 2 === 0 ? "#5A4A3C" : "#CBBFA9",
     }))
-    const pieces: ReadonlyArray<Thing> = lineup.map(([mesh, file, rank, color]) => ({
+    const pieces: ReadonlyArray<Piece> = lineup.map(([mesh, file, rank, color]) => ({
       mesh,
       color,
       position: mesh === "pawn" && file === 4 && rank === 1 ? jumpAt(jumped) : at(file, rank),

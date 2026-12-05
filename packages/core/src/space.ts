@@ -1661,7 +1661,11 @@ export const Thing = Schema.Struct({
    */
   animation: Schema.optionalKey(Schema.Struct({ clip: Schema.NonEmptyString, time: Schema.Finite })),
 })
-export type Thing = typeof Thing.Type
+/**
+ * One thing in a world drawn by a source whose meshes are `Names`: `Space.Thing<"cow" | "floor">`
+ * names one of them, and any other name doesn't compile. Without `Names`, any name.
+ */
+export type Thing<Names extends string = string> = Omit<typeof Thing.Type, "mesh"> & { readonly mesh: Names }
 
 /**
  * Things placed together: moved, turned and sized as one, each inside it placed relative to it.
@@ -1670,8 +1674,8 @@ export type Thing = typeof Thing.Type
  *
  * @category worlds
  */
-export interface Group {
-  readonly things: ReadonlyArray<Thing | Group>
+export interface Group<Names extends string = string> {
+  readonly things: ReadonlyArray<Thing<Names> | Group<Names>>
   readonly position?: Vec3
   readonly rotation?: Vec3
   readonly scale?: number | Vec3
@@ -1791,7 +1795,13 @@ export const World = Schema.Struct({
     Schema.Struct({ strength: Schema.optionalKey(NonNegative), decay: Schema.optionalKey(Share) }),
   ),
 })
-export type World = typeof World.Type
+/**
+ * A world for a source whose meshes are `Names`, as its `with` takes it: `Space.World<"cow">`.
+ * Without `Names`, a world of any meshes, which a source whose meshes have names doesn't take.
+ */
+export type World<Names extends string = string> = Omit<typeof World.Type, "things"> & {
+  readonly things: ReadonlyArray<Thing<Names> | Group<Names>>
+}
 
 /**
  * A world seen at several moments, averaged into one picture: what moves blurs along its path.
@@ -1799,7 +1809,23 @@ export type World = typeof World.Type
  * @category motion blur
  */
 export const Exposures = Schema.Struct({ exposures: Schema.NonEmptyArray(World) })
-export type Exposures = typeof Exposures.Type
+/** A world for a source whose meshes are `Names`, seen at several moments. */
+export interface Exposures<Names extends string = string> {
+  readonly exposures: readonly [World<Names>, ...Array<World<Names>>]
+}
+
+/**
+ * The names of a 3D source's meshes, for a world or a thing built apart from its `with`:
+ * `const cow: Space.Thing<Space.MeshName<typeof Farm>> = { mesh: "cow", color: "#FFFFFF" }`.
+ * `Space.Thing<"cow">` fits every source with a `cow`; a plain `Space.Thing` names any mesh, which
+ * a source with names refuses. Meshes made in a loop go in a record typed by its keys,
+ * `Record<"c" | "o", Space.Mesh>`: a `Record<string, Space.Mesh>` spread into `meshes` loses its
+ * names. `never` for a source that doesn't draw worlds.
+ *
+ * @category type-level
+ */
+export type MeshName<S> =
+  S extends Pixels.Source<World<infer Names> | Exposures<infer Names>, infer _R, infer _E> ? Names : never
 
 /**
  * Motion blur: the world as a camera sees it with its shutter open for `open` of a frame, half by
@@ -1809,10 +1835,10 @@ export type Exposures = typeof Exposures.Type
  * ```ts
  * import { Space, Video } from "corte"
  *
- * const Fan = Space.source("fan", { meshes: { blade: Space.box({ width: 3, height: 0.2, depth: 0.4 }) } })
+ * const Fan = Space.source("Fan", { meshes: { blade: Space.box({ width: 3, height: 0.2, depth: 0.4 }) } })
  *
  * // The blade at any moment, in frames: 30 degrees a frame is fast enough to blur.
- * const worldAt = (frame: number): Space.World => ({
+ * const worldAt = (frame: number): Space.World<Space.MeshName<typeof Fan>> => ({
  *   camera: { position: [0, 0, 6], projection: { kind: "perspective", fov: 40 } },
  *   things: [{ mesh: "blade", color: "#FF6443", rotation: [0, 0, frame * 30] }],
  * })
@@ -1829,10 +1855,10 @@ export type Exposures = typeof Exposures.Type
  *
  * @category motion blur
  */
-export const shutter = (
+export const shutter = <Names extends string = string>(
   { samples = 8, open = 0.5 }: { readonly samples?: number; readonly open?: number },
-  world: (offset: number) => World,
-): Exposures => {
+  world: (offset: number) => World<Names>,
+): Exposures<Names> => {
   const count = Math.max(1, Math.round(samples))
   const at = (index: number) => world(open * ((index + 0.5) / count - 0.5))
   return { exposures: [at(0), ...Array.from({ length: count - 1 }, (_, index) => at(index + 1))] }
@@ -1910,7 +1936,7 @@ export const project = (
  * ```ts
  * import { Space, Video } from "corte"
  *
- * const Table = Space.source("table", {
+ * const Table = Space.source("Table", {
  *   meshes: {
  *     top: Space.box({ width: 4, height: 0.2, depth: 4 }),
  *     cow: Space.file(new URL("./spot.obj", import.meta.url), { size: 1 }),
@@ -1939,16 +1965,16 @@ export const project = (
  *
  * @category sources
  */
-export const source = (
+export const source = <const Names extends string>(
   name: string,
   {
     meshes,
     textures = {},
   }: {
-    readonly meshes: Readonly<Record<string, Mesh | MeshFile | TextShape>>
+    readonly meshes: Readonly<Record<Names, Mesh | MeshFile | TextShape>>
     readonly textures?: Readonly<Record<string, Texture | ImageFile>>
   },
-): Pixels.Source<World | Exposures, Pixels.Gpu> => {
+): Pixels.Source<World<Names> | Exposures<Names>, Pixels.Gpu> => {
   const Params = Schema.Union([World, Exposures])
   const encode = Schema.encodeSync(Params)
   const decode = Schema.decodeUnknownEffect(Params)
@@ -1957,7 +1983,8 @@ export const source = (
     with: (value) => ({ source: name, params: toJson(encode(value)) }),
     prepare: Effect.gen(function* () {
       const loaded: Record<string, Mesh> = {}
-      for (const [key, mesh] of Object.entries(meshes)) {
+      const parts: Readonly<Record<string, Mesh | MeshFile | TextShape>> = meshes
+      for (const [key, mesh] of Object.entries(parts)) {
         const failed = (cause: SpaceError | Pixels.SourceError) =>
           Schema.is(Pixels.SourceError)(cause)
             ? cause
