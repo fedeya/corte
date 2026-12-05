@@ -283,7 +283,19 @@ it("eases each point of a track by its own curve, at any frame", () => {
       [4, 0],
       [2, 1],
     ]),
-  ).toThrow("A point at frame 2 must come after the one at frame 4")
+  ).toThrow("A point at frame 2 can't come after the one at frame 4")
+  // Two points on one frame are a step: from that frame on, the second holds.
+  const flash = (frame: number) =>
+    interpolate(frame, [
+      [30, 0],
+      [30, 1],
+      [40, 0],
+    ])
+  expect([flash(29), flash(30), flash(35), flash(40)]).toEqual([0, 1, 0.5, 0])
+  // The first point has nothing to ease from.
+  const eased = [0, 0, "easeIn"] as const
+  // @ts-expect-error the first point takes no easing
+  expect(interpolate(5, [eased, [10, 1]])).toBe(0.5)
 })
 
 it.effect("measures text from the declared fonts' own tables", () =>

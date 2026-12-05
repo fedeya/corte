@@ -319,7 +319,7 @@ Animation.noise(t, seed)                                  // smooth [-1, 1), for
 Easings: `linear`, `easeIn`, `easeOut`, `easeInOut`, `backIn`, `backOut`, `elasticOut`, or any
 `(t) => number`. A spring with low damping (8 to 12) overshoots; 20 to 30 settles cleanly. Springs
 are in physical units, so they feel the same at any fps. A staggered row starts item `index` at
-`start + index * each`. Points out of order throw, naming them.
+`start + index * each`. Two points on one frame are a step; a point before the one ahead throws, naming them.
 ## Sounds, voices, captions
 
 ```ts

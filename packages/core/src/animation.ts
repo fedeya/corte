@@ -49,9 +49,11 @@ export type Point = readonly [frame: number, value: number, easing?: Easing | Ea
 /**
  * The value at `frame` along a track of points, each `[frame, value]` or `[frame, value, easing]`,
  * in ascending frame order. Between two points it eases with the second point's easing, or with
- * `easing`, linear unless given. Before the first point and after the last, it holds their values.
- * A frame may be negative or between two, as a view's often is. Points out of order are a mistake
- * in the code, and throw an `IllegalArgumentError` that names them.
+ * `easing`, linear unless given; the first has nothing before it to ease from, so it takes none.
+ * Two points on one frame are a step: the value jumps there, and from that frame on it's the
+ * second's. Before the first point and after the last, it holds their values. A frame may be
+ * negative or between two, as a view's often is. A point before the one ahead of it is a mistake
+ * in the code, and throws an `IllegalArgumentError` that names them.
  *
  * ```ts
  * import { Animation } from "corte"
@@ -59,27 +61,32 @@ export type Point = readonly [frame: number, value: number, easing?: Easing | Ea
  * // Anticipation: a small counter-move, then the jump, landing with an overshoot.
  * export const lift = (frame: number) =>
  *   Animation.interpolate(frame, [[84, 0], [87, -0.08, "easeOut"], [108, 1, "backOut"]])
+ *
+ * // On at frame 30, at once, off over the next ten.
+ * export const flash = (frame: number) => Animation.interpolate(frame, [[30, 0], [30, 1], [40, 0]])
  * ```
  *
  * @category motion
  */
 export const interpolate = (
   frame: number,
-  points: readonly [Point, ...Array<Point>],
+  points: readonly [readonly [frame: number, value: number], ...Array<Point>],
   easing: Easing | EasingName = "linear",
 ): number => {
   const [first] = points
-  let from = first
+  let from: readonly [number, number, (Easing | EasingName)?] = first
   for (const to of points.slice(1)) {
-    if (!(to[0] > from[0])) {
-      throw new Cause.IllegalArgumentError(`A point at frame ${to[0]} must come after the one at frame ${from[0]}`)
+    if (to[0] < from[0]) {
+      throw new Cause.IllegalArgumentError(`A point at frame ${to[0]} can't come after the one at frame ${from[0]}`)
     }
     from = to
   }
-  if (frame <= first[0]) return first[1]
+  if (frame < first[0]) return first[1]
   from = first
+  // Past every point at or before `frame`, so of two on one frame the second holds from it on; a
+  // point ahead is always later than the one before it here, so the span between them isn't empty.
   for (const to of points.slice(1)) {
-    if (frame <= to[0]) {
+    if (frame < to[0]) {
       return from[1] + (to[1] - from[1]) * curveOf(to[2] ?? easing)((frame - from[0]) / (to[0] - from[0]))
     }
     from = to

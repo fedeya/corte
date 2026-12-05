@@ -31,7 +31,7 @@ A point can carry its own easing, `[frame, value, easing]`, for the way to it. C
 const lift = Animation.interpolate(frame, [[84, 0], [87, -0.08, "easeOut"], [108, 1, "backOut"]])
 ```
 
-Points must move forward; a track out of order throws and names the two points.
+Two points on one frame are a step, `[[30, 0], [30, 1]]`: from that frame on, the second holds. A point before the one ahead of it throws and names the two. The first point takes no easing, since nothing comes before it.
 
 ## Springs
 
