@@ -955,8 +955,8 @@ const check = Command.make(
         ),
         ...(report.footage.length > 0 ? ["\nFootage"] : []),
         ...report.footage.map(
-          ({ firstFrame, lastFrame, frames, severity, code, shot, message }) =>
-            `${at(firstFrame)}  ${severity} ${code}${shot === undefined ? "" : ` in ${shot}`}: ${message} (on ${frames} ${frames === 1 ? "frame" : `frames, to frame ${lastFrame}`})`,
+          ({ firstFrame, lastFrame, frames, severity, code, nest, shot, message }) =>
+            `${nest === undefined ? at(firstFrame) : `nest ${nest}, ${at(firstFrame)}`}  ${severity} ${code}${shot === undefined ? "" : ` in ${shot}`}: ${message} (on ${frames} ${frames === 1 ? "frame" : `frames, to frame ${lastFrame}`})`,
         ),
       ]
       if (found === 0) return yield* say(report, lines)

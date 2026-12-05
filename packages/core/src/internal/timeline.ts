@@ -207,8 +207,9 @@ export const Placed = Schema.Struct({
    */
   rate: Schema.optionalKey(Positive),
   /**
-   * Played by `Footage.play`: the sound of the video it's named for, whose picture the clip it
-   * returned draws. A sound file or a synth played with the same name isn't.
+   * Played by `Footage.play` in this cut: the sound of the video it's named for, whose picture the
+   * clip it returned draws. A sound file or a synth played with the same name isn't, nor a nest's
+   * clip heard through the nest, which is in the nest's own timing.
    */
   footage: Schema.optionalKey(Schema.Literal(true)),
   /**
@@ -582,8 +583,9 @@ export const placedSounds = (recorder: Recorder) => {
       if (heard === undefined) continue
       const own = sound.rate ?? 1
       const rate = own * placement.rate
-      // Its own rate composed with the placement's, which may cancel it.
-      const { rate: _rate, nestFades, ...placed } = sound
+      // Its own rate composed with the placement's, which may cancel it. A clip of footage is the
+      // nest's, whose frames draw it: in the film, its sound is a sound of the nest.
+      const { rate: _rate, nestFades, footage: _footage, ...placed } = sound
       sounds.push({
         ...placed,
         ...fadesOf(sound.role, nestFades),

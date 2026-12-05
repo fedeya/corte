@@ -523,8 +523,47 @@ describe("Footage", () => {
           ),
           (prepared) => Check.check(prepared),
         )
-        expect(nested.footage.map(({ code }) => code)).toEqual(["footage_unseen"])
-        expect(nested.footage[0]?.message).toContain(`if it plays in the nest "inset", the nest's shot,`)
+        expect(nested.footage.map(({ code, nest }) => [code, nest])).toEqual([["footage_unseen", "inset"]])
+        expect(nested.footage[0]?.message).toContain(`of the nest "inset", heard, and no frame draws it`)
+        // A nest whose clip is stopped half a second in and held, placed from its second second: its
+        // sound isn't in the film's span, and its picture moves on without it, in the nest's frames.
+        const nestedSilent = yield* Effect.flatMap(
+          Composition.prepare(
+            Film.composition({
+              video,
+              assets: { ...assets, videos: [Demo] },
+              timeline: () =>
+                Effect.gen(function* () {
+                  const inset = yield* Film.nest(
+                    "inset",
+                    Film.shot(
+                      Screen,
+                      Effect.gen(function* () {
+                        const clip = yield* Footage.play(Demo, { to: "2 seconds" })
+                        yield* Effect.forkScoped(Effect.andThen(Effect.sleep("0.5 seconds"), clip.stop))
+                        yield* Film.until(clip.end)
+                        return { clip, title: "inside" }
+                      }),
+                      { key: "inside" },
+                    ),
+                    { size: { width: 64, height: 36 } },
+                  )
+                  yield* shotOf(Footage.play(inset, { from: "1 second" }), "outer")
+                }),
+            }),
+            undefined,
+          ),
+          (prepared) => Check.check(prepared),
+        )
+        expect(
+          nestedSilent.footage.map(({ code, nest, shot, firstFrame, frames }) => ({
+            code,
+            nest,
+            shot,
+            firstFrame,
+            frames,
+          })),
+        ).toEqual([{ code: "footage_silent", nest: "inset", shot: "inside", firstFrame: 15, frames: 45 }])
         // Nothing to say: drawn, ending on its own with the shot held on its last frame, stopped with
         // the shot ending at the stop, muted and not drawn, and played again in the next shot.
         const fine = yield* footageOf(() =>
@@ -631,6 +670,30 @@ describe("Footage", () => {
           ),
         )
         expect(named).toEqual([])
+        // All of a 4 s video, and a view that times it itself, as it was placed, for a second past
+        // its end: the decoder holds its last frame there, so it doesn't move.
+        const timedByHand = Video.view({
+          name: "TimedByHand",
+          reads: { time: Video.Time },
+          view: (h) => {
+            const { frame, fps } = h.reads.time
+            return h.video
+              .source(Demo)
+              .time(frame / fps)
+              .geometry({ x: 0, y: 0, width: 64, height: 36 })
+          },
+        })
+        const pastItsEnd = yield* footageOf(() =>
+          Film.shot(
+            timedByHand,
+            Effect.gen(function* () {
+              const clip = yield* Footage.play(Demo)
+              yield* Film.until(Moment.add(clip.end, Duration.seconds(1)))
+            }),
+            { key: "past its end" },
+          ),
+        )
+        expect(pastItsEnd).toEqual([])
       }).pipe(Effect.scoped, Effect.provide(services)),
   )
 })
