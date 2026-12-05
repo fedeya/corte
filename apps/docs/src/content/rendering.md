@@ -54,6 +54,8 @@ The output's extension picks the format:
 
 MOV and WebM keep what the composition leaves transparent, for overlays and lower thirds to place in an editor.
 
+MP4, MOV and WebM take BT.709's matrix and primaries in the limited range, with sRGB's transfer curve, and say so in the file, so a player, a browser or an editor shows the colours the composition drew.
+
 ## Backends
 
 resvg is the default rasterizer and runs everywhere resvg-js does. Skia (`--backend skia-cpu`, macOS ARM64 for now) decodes images and video frames once instead of on every frame and draws several frames at once on worker threads; on the launch trailer's image-heavy scene it renders in two thirds of resvg's time with an eighth of its CPU. Both draw the same scene IR. resvg draws a group with an opacity, a blend, a clip, a mask or a filter on pixels of its own, and can't draw one that lands more than twice the frame's size from the pixels it joins, such as a shadow cast from far outside the frame: corte moves such groups into reach, and a frame where it can't fails with `Svg.OutOfReachError`, which names the node, rather than abort. Skia has no such limit.

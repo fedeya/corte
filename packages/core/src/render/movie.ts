@@ -204,10 +204,22 @@ const timings = (stderr: string) => {
 
 const describe = (cause: unknown) => (cause instanceof Error ? cause.message : String(cause))
 
+// Frames are sRGB. FFmpeg turns RGB into YUV with BT.601's matrix unless told otherwise and marks
+// no colour space, so a player that takes an HD film for BT.709, as most do, showed #FF0000 as
+// (255, 24, 0), and Apple's players lifted a mid grey of 128 to 138 under BT.709's transfer curve.
+// Convert with BT.709's matrix into the limited range, and mark the primaries as BT.709 and the
+// curve as sRGB's, which the samples still follow. The marks go on the frames: there, they win over
+// FFmpeg's own -color_* options.
+const bt709 = [
+  "-vf",
+  "setparams=color_primaries=bt709:color_trc=iec61966-2-1,scale=out_color_matrix=bt709:out_range=tv",
+]
+
 const videoArgs = (format: Format): ReadonlyArray<string> => {
   switch (format) {
     case "mp4":
       return [
+        ...bt709,
         "-c:v",
         "libx264",
         "-preset",
@@ -222,9 +234,22 @@ const videoArgs = (format: Format): ReadonlyArray<string> => {
         "mp4",
       ]
     case "mov":
-      return ["-c:v", "prores_ks", "-profile:v", "4444", "-pix_fmt", "yuva444p10le", "-vendor", "apl0", "-f", "mov"]
+      return [
+        ...bt709,
+        "-c:v",
+        "prores_ks",
+        "-profile:v",
+        "4444",
+        "-pix_fmt",
+        "yuva444p10le",
+        "-vendor",
+        "apl0",
+        "-f",
+        "mov",
+      ]
     case "webm":
       return [
+        ...bt709,
         "-c:v",
         "libvpx-vp9",
         "-pix_fmt",
