@@ -182,7 +182,12 @@ it.effect("draws a film without text with no font, and names the text and the SV
       `${directory}/used.svg`,
       svg('<defs><text id="label" x="0" y="15">Open</text></defs><rect width="40" height="20"/><use href="#label"/>'),
     )
-    for (const name of ["cdata", "remark", "nested", "quoted", "used"]) {
+    // A rule that hides every rect doesn't hide text.
+    yield* fs.writeFileString(
+      `${directory}/typed.svg`,
+      svg('<style>rect { display: none }</style><text x="0" y="15">Open</text><circle cx="5" cy="5" r="2"/>'),
+    )
+    for (const name of ["cdata", "remark", "nested", "quoted", "used", "typed"]) {
       const error = yield* Effect.flip(
         Assets.load({ images: [Assets.image(name, `${directory}/${name}.svg`)] }, format),
       )
