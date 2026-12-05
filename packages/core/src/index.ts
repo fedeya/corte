@@ -150,8 +150,8 @@ export * as Strip from "./render/strip.ts"
  */
 export * as Svg from "./render/svg.ts"
 /**
- * The beat a film keeps, as a service: `Tempo.layer({ bpm })`, `Tempo.set`, `Tempo.next` and the
- * `Tempo.every` schedule.
+ * The beat a film keeps, as a service: `Tempo.layer({ bpm })`, `Tempo.set`, the lengths
+ * `Tempo.beats` and `Tempo.bars`, and `Tempo.next` and `Tempo.lines`, which follow its grid.
  *
  * @category authoring
  */

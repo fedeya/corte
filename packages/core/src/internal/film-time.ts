@@ -1,4 +1,5 @@
 import * as Clock from "effect/Clock"
+import * as Context from "effect/Context"
 import * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
 import type * as Exit from "effect/Exit"
@@ -12,6 +13,15 @@ import * as Moment from "../moment.ts"
 // time moves to the earliest wake-up, in whole flicks; nothing waits on the real world. A fiber that
 // waits on anything else, a file, a request, a timer of the host, never resumes here, so a timeline
 // that needs one ends `Waiting`, the same way every time.
+
+/**
+ * Waits until what else wakes at this instant of film time has run, as what reads the film's state
+ * at an instant, a beat line, must see a change made at it from any part of the timeline. Outside
+ * film time, it returns at once.
+ */
+export const EndOfInstant = Context.Reference<Effect.Effect<void>>("corte/internal/EndOfInstant", {
+  defaultValue: () => Effect.void,
+})
 
 interface Wake {
   readonly at: number
@@ -79,33 +89,42 @@ export const run = <A, E>(
     currentTimeNanos: Effect.sync(nanos),
     monotonicTimeNanosUnsafe: nanos,
     monotonicTimeNanos: Effect.sync(nanos),
-    sleep: (duration) =>
-      Effect.callback<void>((resume) => {
-        // A span past what a moment holds never ends, as an infinite one doesn't.
-        const flicks = Duration.isFinite(duration)
-          ? Option.match(Moment.make(duration), { onNone: () => Infinity, onSome: (span) => span.flicks })
-          : Infinity
-        if (!(flicks > 0)) return resume(Effect.void)
-        const wake: Wake = { at: now + flicks, order: order++, resume: () => resume(Effect.void), cancelled: false }
-        let low = 0
-        let high = wakes.length
-        while (low < high) {
-          const middle = (low + high) >>> 1
-          const other = wakes[middle]
-          if (other !== undefined && (other.at > wake.at || (other.at === wake.at && other.order > wake.order))) {
-            low = middle + 1
-          } else high = middle
-        }
-        wakes.splice(low, 0, wake)
-        return Effect.sync(() => {
-          wake.cancelled = true
-        })
-      }),
+    sleep: (duration) => {
+      // A span past what a moment holds never ends, as an infinite one doesn't.
+      const flicks = Duration.isFinite(duration)
+        ? Option.match(Moment.make(duration), { onNone: () => Infinity, onSome: (span) => span.flicks })
+        : Infinity
+      return flicks > 0 ? Effect.suspend(() => wakeAt(now + flicks)) : Effect.void
+    },
   }
+  // Waits for film time to reach `at`: of the wakes at one instant, after the ones that slept first.
+  const wakeAt = (at: number) =>
+    Effect.callback<void>((resume) => {
+      const wake: Wake = { at, order: order++, resume: () => resume(Effect.void), cancelled: false }
+      let low = 0
+      let high = wakes.length
+      while (low < high) {
+        const middle = (low + high) >>> 1
+        const other = wakes[middle]
+        if (other !== undefined && (other.at > wake.at || (other.at === wake.at && other.order > wake.order))) {
+          low = middle + 1
+        } else high = middle
+      }
+      wakes.splice(low, 0, wake)
+      return Effect.sync(() => {
+        wake.cancelled = true
+      })
+    })
   const at = () => Moment.fromFlicksUnsafe(now)
-  // Runs what's ready now, up to the limit; false when the limit was passed.
+  // Runs what's ready now, up to the limit; false when the limit was passed. The count is the
+  // instant's, across its wakes, so a loop that wakes at the instant it's at again is stuck too.
+  let ran = 0
+  let counting = now
   const flush = () => {
-    let ran = 0
+    if (counting !== now) {
+      counting = now
+      ran = 0
+    }
     for (let task = tasks.shift(); task !== undefined; task = tasks.shift()) {
       task()
       if (++ran > options.tasksPerInstant) return false
@@ -118,6 +137,8 @@ export const run = <A, E>(
     for (const wake of wakes) wake.cancelled = true
     options.onStop?.()
     fiber.interruptUnsafe()
+    // The finalizers get the instant's whole budget again.
+    ran = 0
     flush()
     return outcome
   }
@@ -125,6 +146,10 @@ export const run = <A, E>(
     make((effect) =>
       effect.pipe(
         Effect.provideService(Clock.Clock, clock),
+        Effect.provideService(
+          EndOfInstant,
+          Effect.suspend(() => wakeAt(now)),
+        ),
         Effect.provideService(Scheduler.Scheduler, scheduler),
         Random.withSeed(options.seed),
       ),

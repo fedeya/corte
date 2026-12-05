@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest"
-import { Duration, Effect, Equal, Exit, Option, Random, Schema } from "effect"
+import { Duration, Effect, Equal, Exit, Option, Random, Schema, Stream } from "effect"
 import { Atom } from "effect/reactivity"
 import { Component, UiAtom } from "effect/ui"
 import { Cut, Film, Mix, Moment, Sound, Tempo, Video } from "corte"
@@ -180,7 +180,7 @@ describe("Film.layout", () => {
     }),
   )
 
-  it.effect("keeps a tempo as a service: beats, bars, changes, and a schedule on its grid", () =>
+  it.effect("keeps a tempo as a service: beats, bars, changes, and the lines of its grid", () =>
     Effect.gen(function* () {
       const { timing } = yield* Film.layout(
         Film.shot(
@@ -191,7 +191,10 @@ describe("Film.layout", () => {
             yield* Effect.sleep("0.3 seconds")
             yield* Tempo.next("beat")
             expect(seconds(yield* Film.now)).toBe(0.5)
-            yield* Effect.repeat(Sound.play(kick), { schedule: Tempo.every("beat"), times: 3 })
+            yield* Tempo.lines("beat", { orNow: true }).pipe(
+              Stream.take(4),
+              Stream.runForEach(() => Sound.play(kick)),
+            )
             yield* Tempo.set({ bpm: 60 })
             // From a line, the next is the one after it: a bar at 60 bpm.
             yield* Tempo.next("bar")

@@ -156,6 +156,22 @@ const timeline = Effect.gen(function* () {
 // The tempo is said once, where the film is provided: Composition.provide(Tempo.layer({ bpm: 120 }))
 ```
 
+The timeline keeps time with the beat in two ways, and they differ when the tempo changes. `Tempo.beats(n)` and `Tempo.bars(n)` are lengths, how long `n` last at the tempo now, so a sleep of them lasts as long whatever happens meanwhile: a shot's `length` is one. `Tempo.next` and `Tempo.lines` follow the grid: `Tempo.next("bar")` waits for the next bar line, and `Tempo.lines("beat")` is a `Stream` of every beat line as the timeline reaches it, with its bar and its beat in the bar. A `Tempo.set` from any part of the timeline puts a downbeat where it happens, and what follows the grid finds its next line there, a wait under way included. Score on the beat with them, never with a sleep of a beat in a loop:
+
+```ts
+const groove = Tempo.lines("beat", { orNow: true }).pipe(
+  Stream.take(16),                                                // sixteen beats, at whatever tempo
+  Stream.runForEach((line) => Sound.play(line.beat === 0 ? kick : hat)),
+)
+
+const timeline = Effect.gen(function* () {
+  const faster = Effect.andThen(Effect.sleep("3.25 seconds"), Tempo.set({ bpm: 140 }))
+  yield* Film.shot(Floor, Effect.all([groove, faster], { concurrency: 2 }))
+})
+```
+
+A count of lines is a count of beats; once the tempo changes mid-bar, bars are counted from `Tempo.lines("bar")`. Changes at one moment are one change, so `Tempo.set({ bpm: 140 })` and then `Tempo.set({ beatsPerBar: 3 })` is a bar of three at 140; when parts of the timeline side by side set it at one moment, the last to run holds, the same every layout.
+
 The sounds a timeline plays are synthesized, `Sound.synth`, corte's own effects, as `Sound.impact` or `Sound.whoosh({ length: "0.8 seconds" })`, samples in hand, `Sound.fromSamples`, as a score computed whole, in mono or stereo, or files, `Assets.sound`, declared in the film's `assets.sounds` and decoded when they load. A film finds each sound by its name, so make each once, as a value; sounds that differ by a value, a tick at each pitch, are a kind made with `Sound.make(name, { args }, (args) => …)`, which gives the same args the same sound, as `Sound.whoosh` does. Each is heard from the sample it starts on, at its own rate, with its gain and the fades `Mix.fade` gives its role; music ducks under dialogue. A sound and a line can go through filters before they're mixed, `filters: Mix.radio`, or your own, `Mix.lowpass(900)`. `corte timeline` lists each sound by its name, and warns of one that starts before the film or plays past its end. A sound that can't be played, as one that lasts forever or a `sync` on a point it doesn't have, fails the film and says why.
 
 ```ts
