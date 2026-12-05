@@ -233,6 +233,12 @@ describe("Film.nest", () => {
       rate: 1,
     }
     expect(Cut.nested(cut, excerpt, { at: Moment.zero, fps: Moment.FrameRate.make(10) })).toEqual(Option.none())
+    // A cut built by hand leaves its nests out: it has none, and decodes as one.
+    const { nests: _, ...without } = cut
+    expect(Schema.decodeSync(Cut.Shape)(without)).toEqual(without)
+    expect(
+      Cut.nested(without, { ...excerpt, video: "inset" }, { at: Moment.zero, fps: Moment.FrameRate.make(10) }),
+    ).toEqual(Option.none())
   })
 
   it.effect("keeps the tempo a film is provided, though nothing in the film asks for it", () =>

@@ -31,9 +31,10 @@ export type NestCut = typeof NestCut.Type
 
 /**
  * The cut a view reads: the film's end, its frame rate, its shots laid out, its tempo's changes, for
- * `Cut.beat`, and the nests it lays out, by name, for `Cut.nested`. A frame shows what happens in it,
- * so `Cut.at` and `Cut.beat` read a moment by the frame it falls in. A nest's views read the nest's
- * cut, in its own time, the film's nests in it.
+ * `Cut.beat`, and the nests it lays out, by name, for `Cut.nested`: none when left out, as a cut built
+ * by hand for a test usually has. A frame shows what happens in it, so `Cut.at` and `Cut.beat` read a
+ * moment by the frame it falls in. A nest's views read the nest's cut, in its own time, the film's
+ * nests in it.
  *
  * @category models
  */
@@ -42,7 +43,7 @@ export const Shape = Schema.Struct({
   fps: Moment.FrameRate,
   shots: Schema.Array(Shot),
   tempo: Schema.Array(TempoChange),
-  nests: Schema.Record(Schema.String, NestCut),
+  nests: Schema.optionalKey(Schema.Record(Schema.String, NestCut)),
 })
 export type Shape = typeof Shape.Type
 
@@ -64,16 +65,18 @@ export const fromTiming = (timing: Timing, fps: Moment.FrameRate): Shape => ({
   fps,
   shots: timing.shots,
   tempo: timing.tempo,
-  nests: {},
 })
 
 /**
  * The cut a film's layout gives, drawn at `fps` frames a second, with the nests it lays out, by name,
- * for `Cut.nested`: the cut its views read, for a Story or a Scene of one.
+ * for `Cut.nested`, always there, though none: the cut its views read, for a Story or a Scene of one.
  *
  * @category constructors
  */
-export const fromLayout = (layout: Pick<Layout, "timing" | "nests">, fps: Moment.FrameRate): Shape => ({
+export const fromLayout = (
+  layout: Pick<Layout, "timing" | "nests">,
+  fps: Moment.FrameRate,
+): Shape & { readonly nests: { readonly [name: string]: NestCut } } => ({
   ...fromTiming(layout.timing, fps),
   nests: Object.fromEntries(
     [...layout.nests].map(([name, { timing }]) => [
@@ -306,14 +309,15 @@ export const nested: {
   (cut: Shape, excerpt: Excerpt, now: Pick<Now, "at" | "fps">): Option.Option<Nested>
 } = Function.dual(3, (cut: Shape, excerpt: Excerpt, now: Pick<Now, "at" | "fps">): Option.Option<Nested> => {
   // Its own nests only: a video named like a property every object has, `toString`, isn't one.
-  const found = Record.get(cut.nests, excerpt.video)
+  const found = cut.nests === undefined ? Option.none() : Record.get(cut.nests, excerpt.video)
   const { at, fps } = now
   if (Option.isNone(found) || at.flicks < 0 || Moment.toFrame(at, fps) >= framesBefore(cut.end, fps)) {
     return Option.none()
   }
   const nest = found.value
   const frame = nestFrame(timeAt(excerpt, now), fps, nest.end)
-  return Option.some({ cut: { ...nest, fps, nests: cut.nests }, at: Moment.fromFrameUnsafe(frame, fps) })
+  // The film's frame rate and nests, the nest's own end, shots and tempo.
+  return Option.some({ cut: { ...cut, ...nest }, at: Moment.fromFrameUnsafe(frame, fps) })
 })
 
 /**
