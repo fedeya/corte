@@ -49,8 +49,10 @@ export interface Playing extends Excerpt {
   /**
    * The film's moment the video's time `time` is placed at, shown or not: `excerpt.at("15.2 seconds")`
    * for a callout on what happens 15.2 s into the recording, which a changed trim or rate keeps on it.
+   * A nest's moment, one its program marked in its own time and returned, is placed the same way:
+   * `placed.at(nest.value.mark)`.
    */
-  readonly at: (time: Span) => Moment.Moment
+  readonly at: (time: Span | Moment.Moment) => Moment.Moment
 }
 
 /**
@@ -67,21 +69,7 @@ export type Span = Exclude<Duration.Input, number | bigint>
  *
  * @category models
  */
-export type PlayOptions = Common & {
-  /** Its sound's place in the mix: effects by default. */
-  readonly role?: Timeline.Role | undefined
-} & Range
-
-/**
- * Which part of a nest plays and how, as a video's: from its time `from` to its time `to`, or for
- * `length` of the film, at `rate`, its sound at `gain`, through `filters`. It takes no `role`: each
- * sound and line in the nest keeps its own.
- *
- * @category models
- */
-export type NestPlayOptions = Common & { readonly role?: never } & Range
-
-type Common = {
+export type PlayOptions = {
   /**
    * The video's time it starts at, its in point: its start by default. A span in words or a
    * `Duration`, `"2 seconds"`: a bare number, which Effect reads as milliseconds, doesn't compile.
@@ -99,9 +87,40 @@ type Common = {
   readonly role?: Timeline.Role | undefined
   /** What its sound goes through before it's mixed, in order: `Futz.radio()`, or filters of your own. */
   readonly filters?: ReadonlyArray<Timeline.Filter> | undefined
-}
+} & PlayRange
 
-type Range =
+/**
+ * Which part of a nest plays and how, as a video's: from its time `from` to its time `to`, or for
+ * `length` of the film, at `rate`, its sound at `gain`, through `filters`.
+ *
+ * @category models
+ */
+export type NestPlayOptions = {
+  /**
+   * The video's time it starts at, its in point: its start by default. A span in words or a
+   * `Duration`, `"2 seconds"`: a bare number, which Effect reads as milliseconds, doesn't compile.
+   */
+  readonly from?: Span | undefined
+  /**
+   * How many of the video's seconds it plays a film second: 1 by default, as it was shot, 2 twice as
+   * fast, from 0.1 to 10. Its sound goes as fast, and its pitch follows, as a tape's does: an
+   * octave higher at 2.
+   */
+  readonly rate?: number | undefined
+  /** How loud its sound plays: 1 by default, 0 for none. Each sound and line in the nest plays at its own gain times this. */
+  readonly gain?: number | undefined
+  /** None: each sound and line in the nest keeps its own role, so its dialogue is still dialogue. */
+  readonly role?: undefined
+  /** What its sounds go through before they're mixed, after their own: `Mix.radio`, or filters of your own. */
+  readonly filters?: ReadonlyArray<Timeline.Filter> | undefined
+} & PlayRange
+
+/**
+ * Where an excerpt ends: at its time `to`, or after `length` of the film, one or the other.
+ *
+ * @category models
+ */
+export type PlayRange =
   | {
       /** The video's time it ends at, its out point: the video's end by default. */
       readonly to?: Span | undefined
@@ -188,23 +207,30 @@ export function play(
   nest: Nest<unknown>,
   options?: NestPlayOptions,
 ): Effect.Effect<Playing, Timeline.InvalidValueError, Timeline.Timeline | Scope.Scope>
+/** Plays a video or a nest, whichever `source` is, with the options both take. */
 export function play(
   source: Assets.VideoFile | Nest<unknown>,
-  options: PlayOptions = {},
+  options?: NestPlayOptions,
+): Effect.Effect<Playing, Timeline.InvalidValueError, Timeline.Timeline | Assets.Assets | Scope.Scope>
+export function play(
+  source: Assets.VideoFile | Nest<unknown>,
+  options: PlayOptions | NestPlayOptions = {},
 ): Effect.Effect<Playing, Timeline.InvalidValueError, Timeline.Timeline | Assets.Assets | Scope.Scope> {
   return isNest(source) ? playNest(source, options) : playExcerpt(source, options)
 }
 
-const playNest = Effect.fnUntraced(function* (nest: Nest<unknown>, options: Common & Range) {
+const playNest = Effect.fnUntraced(function* (nest: Nest<unknown>, options: PlayOptions | NestPlayOptions) {
   const recorder = yield* Timeline.Timeline
   const name = `The nest "${nest.name}"`
-  if (recorder.nests.get(nest.name) === undefined) {
+  const laidOut = recorder.nests.get(nest.name)
+  if (laidOut === undefined) {
     return yield* Timeline.refuse(
       "nest",
       `${name} isn't one this film laid out: place a nest the film's own Film.nest returned`,
     )
   }
-  const length = Duration.toSeconds(nest.length)
+  // As long as the film laid it out, whatever the value given says.
+  const length = Moment.toSeconds(laidOut.timing.end)
   const rate = yield* rateOf(name, options.rate)
   const from = yield* inPointOf(name, options.from, length)
   const to =
@@ -297,7 +323,11 @@ const playing = Effect.fnUntraced(function* (
     from: Duration.seconds(from),
     rate,
     stop,
-    at: (time) => Moment.add(start, Duration.seconds(((secondsOf(time) ?? from) - from) / rate)),
+    at: (time) =>
+      Moment.add(
+        start,
+        Duration.seconds(((Moment.isMoment(time) ? Moment.toSeconds(time) : (secondsOf(time) ?? from)) - from) / rate),
+      ),
     ended: Effect.map(Effect.raceFirst(Timeline.until(end), Deferred.await(stopped)), () => endedAt),
   }
   return made

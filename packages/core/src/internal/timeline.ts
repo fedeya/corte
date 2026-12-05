@@ -212,7 +212,10 @@ export const Spoken = Schema.Struct({
   take: Schema.String,
   gain: NonNegative,
   filters: Schema.Array(Filter),
-  /** How far into its take it starts, when not at its start: a nest placed from partway through the line. */
+  /**
+   * How far into its take it starts, when not at its start: a nest placed from partway through the
+   * line. Optional, unlike a sound's, as a line the film says itself always starts at its take's start.
+   */
   from: Schema.optionalKey(Schema.Duration),
   /** How many of its take's seconds it plays a film second, when it isn't 1: a nest played slower or faster. */
   rate: Schema.optionalKey(Positive),
@@ -256,12 +259,7 @@ const Refusable = Schema.Literals([
   "nest",
 ])
 
-/**
- * What a layout reports without failing: likely wrong, still renderable.
- *
- * @category models
- */
-export const Problem = Schema.Union([
+const Problems = [
   Schema.TaggedStruct("SoundBeforeStart", { sound: Schema.String, start: Moment.Moment }),
   Schema.TaggedStruct("SoundPastEnd", { sound: Schema.String, end: Moment.Moment }),
   Schema.TaggedStruct("LinePastEnd", { voice: Schema.String, text: Schema.String, end: Moment.Moment }),
@@ -281,8 +279,11 @@ export const Problem = Schema.Union([
    * before, so it isn't the bars the new tempo has.
    */
   Schema.TaggedStruct("TempoSetInShot", { key: Schema.String, at: Moment.Moment }),
-  /** A nest laid out but placed nowhere: no frame shows it, and nothing of it is heard. */
-  Schema.TaggedStruct("NestNeverPlaced", { nest: Schema.String }),
+  /**
+   * A nest laid out but placed nowhere: no frame shows it, and nothing of it is heard. `at` is where
+   * `Film.nest` laid it out, in the time of the cut that called it.
+   */
+  Schema.TaggedStruct("NestNeverPlaced", { nest: Schema.String, at: Moment.Moment }),
   /** An overlay on for no time, started past the film's end or taken off as it starts: it's never seen. */
   Schema.TaggedStruct("OverlayNeverSeen", { key: Schema.String, start: Moment.Moment }),
   Schema.TaggedStruct("Refused", {
@@ -291,6 +292,17 @@ export const Problem = Schema.Union([
     at: Moment.Moment,
     shot: Schema.optionalKey(Schema.String),
   }),
+] as const
+
+/**
+ * What a layout reports without failing: likely wrong, still renderable. `InNest` is one found in a
+ * nest, at a moment of the nest's own time, named by the nest it's in, however deep.
+ *
+ * @category models
+ */
+export const Problem = Schema.Union([
+  ...Problems,
+  Schema.TaggedStruct("InNest", { nest: Schema.String, problem: Schema.Union(Problems) }),
 ])
 export type Problem = typeof Problem.Type
 
@@ -369,6 +381,8 @@ export type Named = "view" | "key" | "sound" | "voice" | "footage" | "nest"
  */
 export interface NestLayout {
   readonly name: string
+  /** Where `Film.nest` laid it out, in the time of the cut that called it. */
+  readonly at: Moment.Moment
   readonly size: { readonly width: number; readonly height: number }
   readonly timing: Timing
   readonly drawers: ReadonlyMap<string, Drawer>
@@ -470,8 +484,8 @@ export interface Recorder {
   readonly scope: Scope.Scope
   /** The nests laid out so far, by name, at every depth: the film finds each by it, as it finds a video. */
   readonly nests: Map<string, NestLayout>
-  /** The film's size, when the layout knows it: a nest's by default. */
-  readonly size: { readonly width: number; readonly height: number } | undefined
+  /** What the nests laid out in this cut found likely wrong, each named by its nest. */
+  readonly nestProblems: Array<Problem>
   /** Where `Footage.play` placed a nest, whose sounds and lines play there, mapped as its picture is. */
   readonly placements: Array<NestPlacement>
   /** The names of the nests placed anywhere in the film, at every depth. */
@@ -550,11 +564,7 @@ export const placedSounds = (recorder: Recorder) => {
   return { sounds, lines }
 }
 
-export const makeRecorder = (
-  scope: Scope.Scope,
-  takes: ReadonlyMap<string, Take> = new Map(),
-  size?: { readonly width: number; readonly height: number },
-): Recorder => ({
+export const makeRecorder = (scope: Scope.Scope, takes: ReadonlyMap<string, Take> = new Map()): Recorder => ({
   shots: [],
   overlays: [],
   runningAtStop: [],
@@ -580,7 +590,7 @@ export const makeRecorder = (
   refused: [],
   scope,
   nests: new Map(),
-  size,
+  nestProblems: [],
   placements: [],
   placed: new Set(),
   nest: undefined,
@@ -596,7 +606,7 @@ export const makeNestRecorder = (
   scope: Scope.Scope,
   tempo: ReadonlyArray<TempoChange>,
 ): Recorder => ({
-  ...makeRecorder(scope, parent.takes, parent.size),
+  ...makeRecorder(scope, parent.takes),
   tempo: [...tempo],
   requests: parent.requests,
   views: parent.views,

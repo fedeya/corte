@@ -19,7 +19,7 @@ export const rates = { minimum: 0.1, maximum: 10 } as const
  * @category models
  */
 export const Excerpt = Schema.Struct({
-  /** The name of the video, as `Assets.video` made it. */
+  /** The name of the video, as `Assets.video` made it, or of the nest, as `Film.nest` named it. */
   video: Schema.String,
   /** Where it starts in the film. */
   start: Moment.Moment,

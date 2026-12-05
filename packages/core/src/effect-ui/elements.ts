@@ -401,6 +401,9 @@ class VideoClip<Msg, R = never> extends View.ElementBuilder<Msg, R> {
    * video's time then, from the one mapping its sound follows too, so a view does no trim or speed
    * math. It gives both `source` and `time`. Before its start, its first frame; past its end, its
    * last, held, as over a transition.
+   *
+   * An excerpt of a nest draws the nest's frame at that time, clipped to its canvas and fitted into
+   * the box as `.style({ fit, opacity })` say; it's drawn as shapes, so `sampling` doesn't apply.
    */
   excerpt(excerpt: Excerpt, now: Now): this {
     return merge(this, { asset: excerpt.video, time: timeAt(excerpt, now) })
