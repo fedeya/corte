@@ -1596,8 +1596,11 @@ export interface Options<Props, E, R, Sources extends Pixels.Any, C = never> {
    * takes no `--input`.
    */
   readonly props?: Schema.Codec<Props, unknown> | undefined
-  /** What it draws with. A source whose own `prepare` fails puts its errors in `E`. */
-  readonly assets: Assets.Options<Sources>
+  /**
+   * What it draws with: fonts, images, videos, sounds and sources. Left out, it declares none. A
+   * source whose own `prepare` fails puts its errors in `E`.
+   */
+  readonly assets?: Assets.Options<Sources> | undefined
   /** The film's timeline, laid out once a preparation, with the film's props. */
   readonly timeline: (props: Props) => Effect.Effect<void, E, R>
   /**
@@ -1659,7 +1662,6 @@ export type Needs<R> = Exclude<Exclude<Exclude<R, Assets.Assets>, Scope.Scope>, 
  *
  * export default Film.composition({
  *   video: { width: 1920, height: 1080, fps: 30 },
- *   assets: {},
  *   timeline: () =>
  *     Effect.gen(function* () {
  *       yield* Film.shot(Title, Effect.as(Tempo.next("bar"), { text: "Una pelota" }))
@@ -1755,7 +1757,6 @@ export function composition<Props, E, R, Sources extends Pixels.Any, C>(
  *
  * const film = Film.composition({
  *   video: { width: 320, height: 80, fps: 30 },
- *   assets: {},
  *   timeline: () =>
  *     Effect.gen(function* () {
  *       yield* Film.shot(Title, Effect.as(Effect.sleep("1 second"), { text: "Day" }))
@@ -1870,14 +1871,14 @@ const withFootage = Effect.fnUntraced(function* (layout: Layout, footage: Readon
 const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C>(
   options: {
     readonly video: typeof Composition.Format.Encoded
-    readonly assets: Assets.Options<Sources>
+    readonly assets?: Assets.Options<Sources> | undefined
     readonly captions?: Captions.Options<C> | undefined
   },
   timeline: Effect.Effect<void, E, R>,
 ) {
   const format = Object.freeze({ ...(yield* decodeFormat(options.video)) })
   const { fps } = format
-  const assets = yield* Assets.load(options.assets, format)
+  const assets = yield* Assets.load(options.assets ?? {}, format)
   const {
     layout: timed,
     drawers,

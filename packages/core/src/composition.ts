@@ -104,12 +104,17 @@ export interface Definition<Props, E, P, R, Sources extends Pixels.Any> {
    * so a `Schema.Date` takes an ISO string. No input decodes `{}`: give a prop a default with
    * `Schema.withDecodingDefaultKey`.
    */
-  readonly props?: Schema.Codec<Props, unknown>
-  /** What it draws with. A source whose own `prepare` fails puts its errors in `E`. */
-  readonly assets: Assets.Options<Sources> & {
-    /** A composition drawn frame by frame is silent: a film plays sound files, `Sound.play` in `Film.composition`. */
-    readonly sounds?: never
-  }
+  readonly props?: Schema.Codec<Props, unknown> | undefined
+  /**
+   * What it draws with: fonts, images, videos and sources. Left out, it declares none. A source
+   * whose own `prepare` fails puts its errors in `E`.
+   */
+  readonly assets?:
+    | (Omit<Assets.Options<Sources>, "sounds"> & {
+        /** A composition drawn frame by frame is silent: a film plays sound files, `Sound.play` in `Film.composition`. */
+        readonly sounds?: "A composition drawn frame by frame is silent: play sounds in Film.composition" | undefined
+      })
+    | undefined
   /** Its scenes by name, for `--scene` to render one alone: whole frames, checked when it's prepared. */
   readonly scenes?: ReadonlyArray<
     Omit<typeof SceneSpan.Encoded, "transition"> & {
@@ -210,7 +215,6 @@ type WithProps<Props, E, P, R, Sources extends Pixels.Any> = Definition<Props, E
  *   Composition.make({
  *     video,
  *     props: Schema.Struct({ title: Schema.String }),
- *     assets: {},
  *     prepare: ({ title }) =>
  *       Effect.succeed((frame) =>
  *         Effect.succeed(
@@ -286,7 +290,6 @@ export function make<Props, E, P, R, Sources extends Pixels.Any>(
  * export default Composition.entry(
  *   Film.composition({
  *     video: { width: 1920, height: 1080, fps: 30 },
- *     assets: {},
  *     timeline: () => Film.shot(Title, Effect.void, { length: "3 seconds" }),
  *   }),
  * )
@@ -343,7 +346,6 @@ export const isEntry = (value: unknown): value is Entry =>
  *
  * const film = Composition.make({
  *   video,
- *   assets: {},
  *   prepare: () =>
  *     Effect.gen(function* () {
  *       const { ground } = yield* Palette
@@ -701,7 +703,9 @@ const run = Effect.fnUntraced(function* <Props, E, P, R, Sources extends Pixels.
 ) {
   const video = Object.freeze({ ...(yield* decodeSpec(definition.video)) })
   const scenes = yield* decodeScenes(definition.scenes ?? [])
-  const assets = yield* Assets.load(definition.assets, video)
+  // Silent: what `sounds` holds is only the message that says so.
+  const { sounds: _silent, ...declared } = definition.assets ?? {}
+  const assets = yield* Assets.load(declared, video)
   const render = yield* definition.prepare(props).pipe(Effect.provideService(Assets.Assets, assets))
 
   const sceneAt = Effect.fnUntraced(function* (frame: FrameIndex) {
