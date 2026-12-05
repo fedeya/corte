@@ -1538,26 +1538,21 @@ interface Wrapper {
 /** A blur's standard deviation along the frame's axes, as SVG writes it: one number when they match. */
 const deviation = ({ x, y }: { readonly x: number; readonly y: number }) => (x === y ? `${x}` : `${x} ${y}`)
 
-const drawGroup = Effect.fnUntraced(function* (
-  node: Scene.Group,
-  context: Context,
-): Effect.fn.Return<Drawn | undefined, DrawError> {
-  const { translate, transform, opacity, clip, blur, shadow, blend, color, mask, stack, children } = node
-  const { defs, sight, reach } = context
-  // Faded out, or scaled to nothing, a group shows nothing.
-  if (opacity === 0) return undefined
-  const inside = compose(sight.toFrame, affineOf(node))
-  const back = invert(inside)
-  if (back === undefined) return undefined
-
+/**
+ * How a group's blur and shadow spread what it draws, measured on the frame's pixels: `outward`, where
+ * what's drawn in a box can show once filtered, and `inward`, where what's drawn can still show in a
+ * box. `wholeOffsets` rounds a shadow's offset to whole pixels, as a rasterizer that needs them does.
+ */
+const filtersOf = (node: Scene.Group, inside: Affine, wholeOffsets: boolean) => {
   // Filters work on the frame's pixels, so their blurs and shadows are measured there: a length
   // along each of the frame's axes is this many pixels once drawn, and a shadow's offset goes
   // through the map. Exact under any scale and turn that keeps both axes alike; under a skew or an
   // uneven scale that is turned, the blur stays square to the frame.
   const { a, b, c, d } = inside
+  const { blur, shadow } = node
   const along = (length: number) => ({ x: length * Math.hypot(a, c), y: length * Math.hypot(b, d) })
   const blurred = blur !== undefined && blur > 0 ? along(blur) : undefined
-  const offset = (length: number) => (context.wholeOffsets ? Math.round(length) : length)
+  const offset = (length: number) => (wholeOffsets ? Math.round(length) : length)
   const cast =
     shadow === undefined
       ? undefined
@@ -1583,6 +1578,22 @@ const drawGroup = Effect.fnUntraced(function* (
       ? spreadIn
       : hull(spreadIn, grow(shift(box, -cast.x, -cast.y), { x: spread.x + castSpread.x, y: spread.y + castSpread.y }))
   }
+  return { blurred, cast, outward, inward }
+}
+
+const drawGroup = Effect.fnUntraced(function* (
+  node: Scene.Group,
+  context: Context,
+): Effect.fn.Return<Drawn | undefined, DrawError> {
+  const { translate, transform, opacity, clip, shadow, blend, color, mask, stack, children } = node
+  const { defs, sight, reach } = context
+  // Faded out, or scaled to nothing, a group shows nothing.
+  if (opacity === 0) return undefined
+  const inside = compose(sight.toFrame, affineOf(node))
+  const back = invert(inside)
+  if (back === undefined) return undefined
+
+  const { blurred, cast, outward, inward } = filtersOf(node, inside, context.wholeOffsets)
   // The clip cuts what's drawn before the filter spreads it; a group clipped out of view shows nothing.
   const clipBox =
     clip === undefined
@@ -2301,8 +2312,17 @@ const sightOf = (node: Scene.Group, inside: Affine, seen: Bounds | undefined, fo
       : isClipPath(clip)
         ? pathBounds(clip.d)
         : { left: clip.x, top: clip.y, right: clip.x + clip.width, bottom: clip.y + clip.height }
+  // Its blur and shadow bring what it draws past the groups above into view, as a render draws it:
+  // by half a pixel more, a shadow's offset rounded or not.
+  const { blurred, cast, inward } = filtersOf(node, inside, false)
+  const around =
+    seen === undefined || (blurred === undefined && cast === undefined) ? seen : grow(inward(seen), { x: 0.5, y: 0.5 })
   const within = (region: Bounds | undefined) =>
-    region === undefined ? seen : seen === undefined ? through(region, inside) : meet(through(region, inside), seen)
+    region === undefined
+      ? around
+      : around === undefined
+        ? through(region, inside)
+        : meet(through(region, inside), around)
   // Clipped away whole, it shows nothing.
   if (clipped !== undefined && within(clipped) === undefined) return undefined
   // What it shows, in its own coordinates: what its clip and its mask both let through, as a render
