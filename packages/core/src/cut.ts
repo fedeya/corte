@@ -316,8 +316,8 @@ export const nested: {
   }
   const nest = found.value
   const frame = nestFrame(timeAt(excerpt, now), fps, nest.end)
-  // The film's frame rate and nests, the nest's own end, shots and tempo.
-  return Option.some({ cut: { ...cut, ...nest }, at: Moment.fromFrameUnsafe(frame, fps) })
+  // The film's nests, the nest's own end, shots and tempo, on the frames `now` samples, as `at` is.
+  return Option.some({ cut: { ...cut, ...nest, fps }, at: Moment.fromFrameUnsafe(frame, fps) })
 })
 
 /**

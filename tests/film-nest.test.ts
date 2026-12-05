@@ -241,6 +241,31 @@ describe("Film.nest", () => {
     ).toEqual(Option.none())
   })
 
+  it("gives a nest's cut on the frames the time it's read at samples, not the film's", () => {
+    const seconds = (value: number) => Moment.makeUnsafe(Duration.millis(value * 1000))
+    const shot = (key: string, start: number, end: number) => ({
+      _tag: "Props" as const,
+      key,
+      view: "Shot",
+      start: seconds(start),
+      end: seconds(end),
+      props: {},
+    })
+    // A film at 24 fps, read at 30 by a stretch of its own: the nest's second shot starts at 0.06 s,
+    // in frame 1 at 30 fps and still frame 0 at 24.
+    const cut: Cut.Shape = {
+      end: seconds(1),
+      fps: Moment.FrameRate.make(24),
+      shots: [],
+      tempo: [],
+      nests: { inset: { end: seconds(1), shots: [shot("first", 0, 0.06), shot("second", 0.06, 1)], tempo: [] } },
+    }
+    const excerpt = { video: "inset", start: Moment.zero, end: seconds(1), from: Duration.zero, rate: 1 }
+    const nested = Option.getOrThrow(Cut.nested(cut, excerpt, { at: seconds(1 / 30), fps: Moment.FrameRate.make(30) }))
+    expect(nested.cut.fps).toBe(30)
+    expect(Option.map(Cut.at(nested.cut, nested.at), ({ key }) => key)).toEqual(Option.some("second"))
+  })
+
   it.effect("keeps the tempo a film is provided, though nothing in the film asks for it", () =>
     Effect.gen(function* () {
       const layout = yield* Film.layout(
