@@ -2,10 +2,12 @@ import { expect, it } from "@effect/vitest"
 import { Duration, Effect, Layer } from "effect"
 import { assets } from "../examples/hello-video/settings.ts"
 import { Composition, Film, Moment, Movie, Sound, Speech, Video } from "corte"
+import { clearMargin } from "../packages/core/src/internal/movie.ts"
 import { prepare } from "corte/Composition"
 import * as Loudness from "../packages/core/src/internal/loudness.ts"
 import * as Words from "../packages/core/src/internal/words.ts"
 import { services } from "./support.ts"
+import * as SpeechInstall from "../packages/core/src/speech/install.ts"
 
 // Listening to a mix: its loudness as BS.1770 measures it, how far each voice stands over what
 // plays under it, and what a model that hears makes of the lines.
@@ -285,7 +287,7 @@ it.effect("holds lines said back to back, or over a recording, to their text, an
     const transcriber = yield* Speech.Transcriber
     const heard = yield* Movie.listen(prepared, { transcribe: transcriber.transcribe })
     const interview = heard.lines.find((line) => line._tag === "Recording" && line.name === "interview")
-    expect(interview?.margin).toBeLessThan(Movie.clearMargin)
+    expect(interview?.margin).toBeLessThan(clearMargin)
     expect(heard.warnings.map(({ message }) => message)).toEqual(
       expect.arrayContaining([
         expect.stringContaining('The recording "interview" stands only'),
@@ -329,7 +331,7 @@ it.effect("tells a recording's silence from its own samples, whatever its gain o
 // Whisper is 250 MB: this runs where `corte install hearing` put it, with Kokoro to say a line. corte
 // tells where that is from its own config, `CORTE_CACHE` first, as it does when it renders.
 const ready = await Effect.runPromise(
-  Effect.all([Speech.hearingInstalled, Speech.installed("kokoro")]).pipe(
+  Effect.all([SpeechInstall.hearingInstalled, SpeechInstall.installed("kokoro")]).pipe(
     Effect.map(([hearing, kokoro]) => hearing && kokoro),
     Effect.provide(services),
   ),

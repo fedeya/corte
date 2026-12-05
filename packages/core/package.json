@@ -29,9 +29,11 @@
     "./Tempo": "./src/tempo.ts",
     "./Video": "./src/effect-ui/vocabulary.ts",
     "./VideoUI": "./src/effect-ui/renderer.ts",
+    "./internal/movie": "./src/internal/movie.ts",
     "./internal/output": "./src/render/output.ts",
     "./internal/rate": "./src/internal/rate.ts",
     "./internal/scenes": "./src/internal/scenes.ts",
+    "./internal/speech-install": "./src/speech/install.ts",
     "./internal/strip": "./src/render/strip.ts",
     "./internal/svg": "./src/render/svg.ts"
   },
