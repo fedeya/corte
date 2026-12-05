@@ -5,7 +5,7 @@ import * as Moment from "../moment.ts"
 import * as Rate from "./rate.ts"
 import type { Clip } from "../render/soundtrack.ts"
 import type * as Sound from "../sound.ts"
-import type { NestFade, Placed, Role, Spoken } from "./timeline.ts"
+import type { NestFade, Placed, Role, Spoken, Timing } from "./timeline.ts"
 import * as Synth from "./synth.ts"
 import { mono16, pcm16, read } from "./wav.ts"
 
@@ -58,6 +58,21 @@ const withNests = (
   if (nests === undefined || nests.length === 0) return gain
   const envelopes = nests.map(envelope)
   return (flicks) => envelopes.reduce((product, nest) => product * nest(flicks), gain(flicks))
+}
+
+/**
+ * How loud a sound or a line placed in `timing` plays at a moment, in flicks, as the mix plays it:
+ * its gain, times its role's fades in the cut, times those of the nests it plays in.
+ */
+export const gainOf = (
+  timing: Pick<Timing, "fades">,
+  placed: { readonly role?: Role; readonly gain: number; readonly nestFades?: ReadonlyArray<ReadonlyArray<NestFade>> },
+): ((flicks: number) => number) => {
+  const role = withNests(
+    envelope(timing.fades.filter((fade) => fade.role === (placed.role ?? "dialogue"))),
+    placed.nestFades,
+  )
+  return (flicks) => placed.gain * role(flicks)
 }
 
 /**

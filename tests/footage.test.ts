@@ -2,7 +2,7 @@ import { describe, expect, it } from "@effect/vitest"
 import { Duration, Effect, FileSystem, Option, Path, Schema, type Scope, Stream } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { assets } from "../examples/hello-video/settings.ts"
-import { Assets, Composition, Film, Footage, Moment, Movie, Resvg, Sound, Video } from "corte"
+import { Assets, Composition, Film, Footage, Mix, Moment, Movie, Resvg, Sound, Video } from "corte"
 import { soundtrack } from "../packages/core/src/internal/film-sound.ts"
 import { read } from "../packages/core/src/internal/wav.ts"
 import { clipsOf } from "./fixtures/mix.ts"
@@ -525,6 +525,35 @@ describe("Footage", () => {
         )
         expect(nested.footage.map(({ code, nest }) => [code, nest])).toEqual([["footage_unseen", "inset"]])
         expect(nested.footage[0]?.message).toContain(`of the nest "inset", heard, and no frame draws it`)
+        // A nest played and heard, whose own clip is drawn, and the shot that plays it draws something
+        // else: the nest is what's unseen, in the film.
+        const nestUndrawn = yield* Effect.flatMap(
+          Composition.prepare(
+            Film.composition({
+              video,
+              assets: { ...assets, videos: [Demo] },
+              timeline: () =>
+                Effect.gen(function* () {
+                  const inset = yield* Film.nest("inset", shotOf(Footage.play(Demo, { to: "1 second" }), "inside"), {
+                    size: { width: 64, height: 36 },
+                  })
+                  yield* Film.shot(
+                    Black,
+                    Effect.gen(function* () {
+                      const clip = yield* Footage.play(inset)
+                      yield* Film.until(clip.end)
+                    }),
+                    { key: "forgot the nest" },
+                  )
+                }),
+            }),
+            undefined,
+          ),
+          (prepared) => Check.check(prepared),
+        )
+        expect(
+          nestUndrawn.footage.map(({ code, video, nest, shot, frames }) => ({ code, video, nest, shot, frames })),
+        ).toEqual([{ code: "footage_unseen", video: "inset", nest: undefined, shot: "forgot the nest", frames: 30 }])
         // A nest whose clip is stopped half a second in and held, placed from its second second: its
         // sound isn't in the film's span, and its picture moves on without it, in the nest's frames.
         const nestedSilent = yield* Effect.flatMap(
@@ -694,6 +723,19 @@ describe("Footage", () => {
           ),
         )
         expect(pastItsEnd).toEqual([])
+        // Its role faded to nothing before it plays, and not drawn: nothing of it is heard.
+        const roleMuted = yield* footageOf(() =>
+          Film.shot(
+            Black,
+            Effect.gen(function* () {
+              yield* Mix.fade("effects", { to: 0 })
+              const clip = yield* Footage.play(Demo, { to: "1 second" })
+              yield* Film.until(clip.end)
+            }),
+            { key: "role muted" },
+          ),
+        )
+        expect(roleMuted).toEqual([])
       }).pipe(Effect.scoped, Effect.provide(services)),
   )
 })

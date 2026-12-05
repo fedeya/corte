@@ -2379,6 +2379,7 @@ const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C
         placements: laid.placements,
       }),
       [Internal.StillId]: stillOf(nested.picture),
+      [Internal.UnnestedId]: nested.picture.withOverlays,
     })
   }
 
@@ -2392,6 +2393,7 @@ const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C
     warnings,
     [Internal.StillId]: still,
     [Internal.NestsId]: nestCompositions,
+    [Internal.UnnestedId]: film.withOverlays,
   }
   return prepared
 })

@@ -218,6 +218,8 @@ export const Placed = Schema.Struct({
    * its role's in the film.
    */
   nestFades: Schema.optionalKey(Schema.Array(Schema.Array(NestFade))),
+  /** The nest of this cut it's heard through, by name: the one `Footage.play` placed here, however deep it's from. */
+  nest: Schema.optionalKey(Schema.String),
 })
 export type Placed = typeof Placed.Type
 
@@ -254,6 +256,8 @@ export const Spoken = Schema.Struct({
    * the dialogue's in the film.
    */
   nestFades: Schema.optionalKey(Schema.Array(Schema.Array(NestFade))),
+  /** The nest of this cut it's heard through, by name: the one `Footage.play` placed here, however deep it's from. */
+  nest: Schema.optionalKey(Schema.String),
 })
 export type Spoken = typeof Spoken.Type
 
@@ -585,9 +589,10 @@ export const placedSounds = (recorder: Recorder) => {
       const rate = own * placement.rate
       // Its own rate composed with the placement's, which may cancel it. A clip of footage is the
       // nest's, whose frames draw it: in the film, its sound is a sound of the nest.
-      const { rate: _rate, nestFades, footage: _footage, ...placed } = sound
+      const { rate: _rate, nestFades, footage: _footage, nest: _nest, ...placed } = sound
       sounds.push({
         ...placed,
+        nest: placement.nest,
         ...fadesOf(sound.role, nestFades),
         start: inFilm(heard.from),
         end: inFilm(heard.to),
@@ -602,10 +607,11 @@ export const placedSounds = (recorder: Recorder) => {
       if (heard === undefined) continue
       const own = line.rate ?? 1
       const rate = own * placement.rate
-      const { rate: _rate, from: _from, nestFades, ...said } = line
+      const { rate: _rate, from: _from, nestFades, nest: _nest, ...said } = line
       const from = Duration.sum(line.from ?? Duration.zero, Duration.seconds(heard.into * own))
       lines.push({
         ...said,
+        nest: placement.nest,
         ...fadesOf("dialogue", nestFades),
         start: inFilm(heard.from),
         end: inFilm(heard.to),

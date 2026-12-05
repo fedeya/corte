@@ -644,6 +644,11 @@ export interface Prepared<E> {
     | undefined
   /** corte's own, a film's alone: each nest it lays out, as a composition of its own, by name. */
   readonly [Internal.NestsId]?: ReadonlyMap<string, Prepared<E>> | undefined
+  /**
+   * corte's own, a film's alone: its frame before the nests it draws are drawn into it, each a
+   * video node named for its nest, without captions.
+   */
+  readonly [Internal.UnnestedId]?: ((frame: FrameIndex) => Effect.Effect<Scene.Frame, E | FrameError>) | undefined
 }
 
 const decodeSpec = Schema.decodeUnknownEffect(Spec, { onExcessProperty: "error" })
