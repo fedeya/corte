@@ -125,7 +125,7 @@ first thing to read.
 | Instagram feed | 4:5, 1080×1350 | |
 | LinkedIn | 1:2.4 to 2.4:1, 10 to 60 fps, 5 GB | 3 s to 15 min |
 
-corte's MP4 (H.264 High, `yuv420p` marked BT.709, AAC-LC at 48 kHz, `faststart`) uploads everywhere; normalize
+corte's MP4 (H.264 High, `yuv420p` marked BT.709 with sRGB's curve, AAC-LC at 48 kHz, `faststart`) uploads everywhere; normalize
 its loudness first (`sound.md`). A film with heavy grain or noise compresses badly and can pass
 X's 512 MB: re-encode it smaller (`tools.md`, FFmpeg).
 

@@ -54,7 +54,7 @@ The output's extension picks the format:
 
 MOV and WebM keep what the composition leaves transparent, for overlays and lower thirds to place in an editor.
 
-MP4, MOV and WebM are BT.709 in the limited range, and say so in the file, so a player, a browser or an editor shows the colours the composition drew.
+MP4, MOV and WebM take BT.709's matrix and primaries in the limited range, with sRGB's transfer curve, and say so in the file, so a player, a browser or an editor shows the colours the composition drew.
 
 ## Backends
 

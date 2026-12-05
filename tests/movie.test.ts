@@ -56,7 +56,7 @@ const colour = Schema.fromJsonString(
   Schema.Struct({
     streams: Schema.Tuple([
       Schema.Struct({
-        color_range: Schema.String,
+        color_range: Schema.optionalKey(Schema.String),
         color_space: Schema.String,
         color_primaries: Schema.String,
         color_transfer: Schema.String,
@@ -66,17 +66,20 @@ const colour = Schema.fromJsonString(
 )
 
 it.live.each(["mp4", "webm", "mov"])(
-  "converts with BT.709 and marks it in a %s, so players show the colours drawn",
+  "converts with BT.709's matrix and marks a %s as sRGB, so players show the colours drawn",
   (format) =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem
       const path = yield* Path.Path
       const processes = yield* ChildProcessSpawner.ChildProcessSpawner
       const directory = yield* fs.makeTempDirectoryScoped()
-      const output = path.join(directory, `red.${format}`)
-      const red = new Uint8Array(video.width * video.height * 4)
-      for (let i = 0; i < red.length; i += 4) red.set([255, 0, 0, 255], i)
-      yield* Movie.write({ video, output, frames: Stream.make(red, red, red) })
+      const output = path.join(directory, `colours.${format}`)
+      // Red on the left half, mid grey on the right.
+      const frame = new Uint8Array(video.width * video.height * 4)
+      for (let i = 0; i < frame.length; i += 4) {
+        frame.set((i / 4) % video.width < video.width / 2 ? [255, 0, 0, 255] : [128, 128, 128, 255], i)
+      }
+      yield* Movie.write({ video, output, frames: Stream.make(frame, frame, frame) })
 
       const tags = yield* processes.string(
         ChildProcess.make("ffprobe", [
@@ -91,32 +94,37 @@ it.live.each(["mp4", "webm", "mov"])(
           output,
         ]),
       )
-      expect((yield* Schema.decodeEffect(colour)(tags)).streams).toEqual([
-        { color_range: "tv", color_space: "bt709", color_primaries: "bt709", color_transfer: "bt709" },
-      ])
-      // Read as BT.709 whatever the file says: with BT.601's matrix, red came back as (255, 24, 0).
-      const decoded = path.join(directory, "red.rgb")
-      const read = (into: string, filter: string) =>
-        processes.exitCode(
-          ChildProcess.make("ffmpeg", [
-            "-v",
-            "error",
-            "-i",
-            output,
-            "-frames:v",
-            "1",
-            "-vf",
-            filter,
-            "-pix_fmt",
-            "rgb24",
-            "-f",
-            "rawvideo",
-            into,
-          ]),
-        )
-      expect(yield* read(decoded, "scale=in_color_matrix=bt709:in_range=tv")).toBe(0)
-      const [r = 0, g = 0, b = 0] = yield* fs.readFile(decoded)
-      expect(Math.abs(r - 255) + g + b).toBeLessThanOrEqual(4)
+      const [{ color_range, ...marked }] = (yield* Schema.decodeEffect(colour)(tags)).streams
+      // The sRGB curve, not BT.709's: Apple's players lifted a mid grey of 128 to 138 under BT.709's.
+      expect(marked).toEqual({ color_space: "bt709", color_primaries: "bt709", color_transfer: "iec61966-2-1" })
+      // ProRes is always the limited range, and older FFmpeg doesn't report it from a MOV.
+      if (format !== "mov" || color_range !== undefined) expect(color_range).toBe("tv")
+      // Read with BT.709's matrix whatever the file says: with BT.601's, red came back as (255, 24, 0).
+      const decoded = path.join(directory, "colours.rgb")
+      const read = processes.exitCode(
+        ChildProcess.make("ffmpeg", [
+          "-v",
+          "error",
+          "-i",
+          output,
+          "-frames:v",
+          "1",
+          "-vf",
+          "scale=in_color_matrix=bt709:in_range=tv",
+          "-pix_fmt",
+          "rgb24",
+          "-f",
+          "rawvideo",
+          decoded,
+        ]),
+      )
+      expect(yield* read).toBe(0)
+      const rgb = yield* fs.readFile(decoded)
+      const at = (x: number) => [...rgb.subarray((16 * video.width + x) * 3, (16 * video.width + x) * 3 + 3)]
+      const off = (got: ReadonlyArray<number>, want: ReadonlyArray<number>) =>
+        got.reduce((sum, value, i) => sum + Math.abs(value - (want[i] ?? 0)), 0)
+      expect(off(at(8), [255, 0, 0])).toBeLessThanOrEqual(4)
+      expect(off(at(56), [128, 128, 128])).toBeLessThanOrEqual(4)
     }).pipe(Effect.provide(services)),
 )
 
