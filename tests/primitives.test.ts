@@ -330,6 +330,8 @@ it("jumps at its end when a progress has no length, as Moment.progress does", ()
   // Ending before it starts, at frame 7.
   expect([progress(6, 10, -3), progress(7, 10, -3)]).toEqual([0, 1])
   expect(progress(10, 10, 0, "backOut")).toBe(1)
+  // A length that isn't a number gives none.
+  expect(progress(5, 10, Number.NaN)).toBeNaN()
 })
 
 it.effect("measures text from the declared fonts' own tables", () =>

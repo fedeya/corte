@@ -554,7 +554,7 @@ const rangeOf = (filter: Filter): string => {
     case "Eq":
       return "an eq's frequency is from 20 to 20,000 Hz, its gain from -24 to 24 dB and its width from 0.1 to 4 octaves"
     case "Drive":
-      return "a drive's amount, and Futz's grit, which is one, is from 0 to 1"
+      return "a drive's amount is from 0 to 1, as a Futz device's grit is"
     case "Crush":
       return "a crush keeps 1 to 16 bits, a whole number, at 1,000 to 48,000 samples a second"
     case "Compress":

@@ -96,6 +96,13 @@ export const Track = Schema.TupleWithRest(Schema.Tuple([Schema.Tuple([Schema.Fin
 )
 
 /**
+ * A track, as `Track` decodes it: what `interpolate` takes, with each easing by name.
+ *
+ * @category motion
+ */
+export type Track = typeof Track.Type
+
+/**
  * The value at `frame` along a track of points, each `[frame, value]` or `[frame, value, easing]`,
  * in ascending frame order. Between two points it eases with the second point's easing, or with
  * `easing`, linear unless given; the first has nothing before it to ease from, so it takes none.
@@ -158,7 +165,8 @@ export const progress = (
   easing: Easing | EasingName = "linear",
 ): number => {
   const end = start + duration
-  return curveOf(easing)(duration > 0 ? clamp01((frame - start) / duration) : frame < end ? 0 : 1)
+  // A duration that isn't a number isn't 0 or less either: it gives NaN, as a frame that isn't one does.
+  return curveOf(easing)(duration <= 0 ? (frame < end ? 0 : 1) : clamp01((frame - start) / duration))
 }
 
 /**

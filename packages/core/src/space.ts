@@ -613,7 +613,7 @@ export interface MeshFile {
    * Its longest side this many units, centered on the y axis and standing on the ground at y = 0:
    * models come in any size, and this is the one to place them by.
    */
-  readonly size?: number
+  readonly size?: number | undefined
 }
 
 /**
@@ -621,7 +621,7 @@ export interface MeshFile {
  *
  * @category mesh files
  */
-export const file = (path: string | URL, options: { readonly size?: number } = {}): MeshFile => ({
+export const file = (path: string | URL, options: { readonly size?: number | undefined } = {}): MeshFile => ({
   kind: "file",
   path,
   ...options,

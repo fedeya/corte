@@ -133,9 +133,7 @@ it.effect("reads a mesh file into a mesh, sized as its source sizes it", () =>
     // A skinned GLB keeps its skeleton and its clips, sized or not.
     yield* fs.writeFile(path.join(directory, "bending.glb"), bending())
     for (const size of [undefined, 2]) {
-      const bent = yield* Space.read(
-        Space.file(path.join(directory, "bending.glb"), size === undefined ? {} : { size }),
-      )
+      const bent = yield* Space.read(Space.file(path.join(directory, "bending.glb"), { size }))
       expect(bent.skin?.bones.map(({ name }) => name)).toEqual(["node 0", "root", "tip"])
       expect(bent.skin?.clips["bend"]?.duration).toBe(1)
     }

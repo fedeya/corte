@@ -311,7 +311,7 @@ describe("Filters", () => {
         for (const grit of [-0.1, 1.1, Number.NaN]) {
           expect([name, yield* failed(device({ grit }))]).toEqual([
             name,
-            `"Hello." goes through a drive of ${grit}: a drive's amount, and Futz's grit, which is one, is from 0 to 1 (in the shot "Black", at 0 s)`,
+            `"Hello." goes through a drive of ${grit}: a drive's amount is from 0 to 1, as a Futz device's grit is (in the shot "Black", at 0 s)`,
           ])
         }
       }
