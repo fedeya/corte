@@ -115,6 +115,72 @@ it.effect("adjusts saturation, brightness, contrast and hue", () =>
   }).pipe(Effect.provide(BunServices.layer)),
 )
 
+// Effects inside transforms: a shadow turned a quarter with its group, and a blur four times as big.
+const turned = frame(
+  {
+    kind: "group",
+    translate: { x: 100, y: 60 },
+    transform: { rotation: 90 },
+    children: [
+      {
+        kind: "group",
+        shadow: { x: 12, y: 0, blur: 0, color: "#FF0000" },
+        children: [Scene.rect({ x: -10, y: -10, width: 20, height: 20, fill: white })],
+      },
+    ],
+  },
+  {
+    kind: "group",
+    translate: { x: 40, y: 60 },
+    transform: { scale: 4 },
+    children: [
+      { kind: "group", blur: 1, children: [Scene.rect({ x: -2.5, y: -2.5, width: 5, height: 5, fill: white })] },
+    ],
+  },
+)
+
+it.effect("turns and scales shadows and blurs with the transforms around them", () =>
+  Effect.gen(function* () {
+    const { look } = yield* resvg()
+    const { at } = yield* look(turned)
+    // Cast to the right in the group's own units, the shadow falls below once it's turned.
+    expect(at(100, 60)).toEqual([255, 255, 255])
+    expect(at(100, 77)).toEqual([255, 0, 0])
+    expect(at(116, 60)).toEqual([0, 0, 0])
+    // A blur of one unit, drawn four times as big, spreads four pixels' worth past the square's edge.
+    expect(at(40, 60)[0]).toBeGreaterThan(200)
+    expect(at(26, 60)[0]).toBeGreaterThan(20)
+    expect(at(20, 60)[0]).toBeLessThan(at(26, 60)[0] ?? 0)
+  }).pipe(Effect.provide(BunServices.layer)),
+)
+
+// A turned, faded group that clips, masks and blurs: the clip and the mask cut before the blur
+// spreads, all of it drawn on the frame's pixels.
+const cut = frame({
+  kind: "group",
+  translate: { x: 150, y: 60 },
+  transform: { rotation: 30 },
+  opacity: 0.5,
+  blur: 1,
+  clip: { x: -30, y: -30, width: 60, height: 60 },
+  mask: [Scene.ellipse({ cx: 0, cy: 0, rx: 25, ry: 25, fill: white })],
+  children: [Scene.rect({ x: -50, y: -50, width: 100, height: 100, fill: white })],
+})
+
+it.effect("clips and masks a turned group before it blurs it", () =>
+  Effect.gen(function* () {
+    const { look } = yield* resvg()
+    const { at } = yield* look(cut)
+    // The disc the mask lets through, inside the clip, at half its opacity.
+    expect(at(150, 60)[0]).toBeGreaterThan(120)
+    expect(at(150, 60)[0]).toBeLessThan(135)
+    expect(at(170, 60)[0]).toBeGreaterThan(120)
+    // Past the disc's edge by more than the blur spreads, nothing.
+    expect(at(150, 90)).toEqual([0, 0, 0])
+    expect(at(185, 60)).toEqual([0, 0, 0])
+  }).pipe(Effect.provide(BunServices.layer)),
+)
+
 it.effect("fades a label's box and badges along with its text", () =>
   Effect.gen(function* () {
     const { look } = yield* resvg()
@@ -150,7 +216,7 @@ it.effect.skipIf(!skiaBuild)("draws every effect on Skia as resvg does", () =>
     const reference = yield* resvg()
     const skia = yield* Rasterizer.Rasterizer.pipe(Effect.provide(Skia.layer))
     const canvas = yield* skia.prepare(reference.loaded)
-    for (const picture of [effects, colors]) {
+    for (const picture of [effects, colors, turned, cut]) {
       const [expected, actual] = [yield* reference.canvas.rgba(picture), yield* canvas.rgba(picture)]
       let differing = 0
       for (let index = 0; index < expected.length; index += 4) {

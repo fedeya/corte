@@ -635,7 +635,7 @@ Run it as `bunx corte <command>` in a project (`bun run corte <command>` inside 
 | `corte strip Film.ts [--scene Hook] --frames 0,12,1.5s --output out/s.png` | A labeled contact sheet of chosen frames (up to 24, frames or moments), or `--samples 8` evenly spaced: the fastest review of motion |
 | `corte timeline Film.ts [--json]` | Every shot's frame range and transition, every sound and line where it plays, at the length it turned out, and warnings (a voice over its own last line, a sound before or past the film) |
 | `corte inspect Film.ts --at 120 [--json]` | The scene IR of one frame: positions, sizes and text as the renderer sees them |
-| `corte check Film.ts [--json]` | Builds every frame's scene IR, as a render does, without drawing it, and names each font, image, video or source a frame draws that the assets don't declare, with the frames it's on, and each frame that fails to build. Run it before a render: the render stops at the first of them |
+| `corte check Film.ts [--json]` | Builds every frame's scene IR, as a render does, without drawing it, and names each font, image, video or source a frame draws that the assets don't declare, with the frames it's on, each frame that fails to build, and each node resvg couldn't draw. Run it before a render: the render stops at the first of them |
 | `corte render Film.ts --output out/film.mp4 [--scene Hook] [--backend skia-cpu] [--processes 4]` | Export `.mp4` (H.264, no alpha), `.mov` (ProRes 4444, alpha), `.webm` (VP9, alpha) or `.gif` |
 | `corte captions Film.ts --output out/film.srt` | Subtitles as SRT or VTT |
 | `corte install speech [models]` | Download speech models once |
@@ -664,6 +664,7 @@ with `next: "corte doctor"` when something isn't installed.
 | `ShotBetweenFramesError` | A shot so short that no frame starts in it |
 | `FrameError` with `InvalidSceneError` ("Frame N is not a valid scene: …") | A geometry or style field has the wrong shape: a color that isn't `#RRGGBB`, a NaN from a division by zero, path data that doesn't start with a move or leaves a command unfinished. The message names the field |
 | `FrameError` with `FrameOutOfRangeError` or `OutsideSceneError` | A frame past the end of the film or of the `--scene`; frames count from 0 |
+| `OutOfReachError` | resvg, the default backend, would draw a node more than twice the frame's size from the pixels it joins, under a group's opacity, blend, clip, mask, blur or shadow: a shadow cast from far outside the frame, say. Its message names the node's kind, its place in `corte inspect --json`'s tree and the pixels it would cover. Bring what lies far outside the frame nearer it or leave it out, or shorten the shadow's offset or the blur. `corte check` names every one before a render |
 | `MissingAsset` | Text names a font key, or an image or video names an id, that `assets` doesn't declare. `corte check` names every one before a render |
 | `SceneTreeError` with `InvalidTreeError` | A view drew something the scene doesn't take: a `NaN` or `Infinity` in a position or a path, an element where it can't go. The message names the view by its `Video.view` name, the value, `got "M 12 NaN L 40 NaN"`, and where in the scene: fix the arithmetic that made it, often a division by a length that can be 0 |
 | `SceneTreeError` with `ComponentFailedError` | A view threw: which component and what it threw |

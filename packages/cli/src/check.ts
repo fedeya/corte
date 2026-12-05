@@ -4,11 +4,13 @@ import * as Exit from "effect/Exit"
 import * as Schema from "effect/Schema"
 import * as Composition from "@corte/core/Composition"
 import type * as Scene from "@corte/core/Scene"
+import * as Svg from "@corte/core/Svg"
 import { problemOf } from "./report.ts"
 
 // What `corte check` finds without drawing a pixel: it builds every frame's Scene IR, as a render
 // would, and names what a frame draws that the composition never declared, and the frames that
-// don't build. A render would stop at the first of them, at its frame; this lists them all at once.
+// don't build, or that resvg, the default backend, couldn't draw. A render would stop at the first of
+// them, at its frame; this lists them all at once.
 
 /** What a frame draws with, by the name the composition declares it under. */
 export interface Reference {
@@ -71,6 +73,9 @@ const declare = {
   source: (key: string) => `Source of pixels "${key}" isn't declared: add the source it names to assets.sources`,
 } as const
 
+// Every picture as an empty link: writing the SVG needs no decoded frame.
+const placeholders: Svg.Hrefs = { image: () => "", video: () => "" }
+
 /** Builds the Scene IR of each of a prepared composition's frames, and says what isn't declared. */
 export const check = Effect.fnUntraced(function* <E>(prepared: Composition.Prepared<E>) {
   const { assets } = prepared
@@ -90,6 +95,22 @@ export const check = Effect.fnUntraced(function* <E>(prepared: Composition.Prepa
       if (seen === undefined) broken.set(message, { firstFrame: frame, frames: 1, code, message })
       else seen.frames++
       continue
+    }
+    // Written as a render writes it for resvg, without the pictures: a node resvg couldn't reach, once
+    // for each node.
+    const unreached = yield* Svg.reach({ scene: built.value, fonts: assets.fonts, hrefs: placeholders }).pipe(
+      Effect.as(undefined),
+      Effect.catchTag("OutOfReachError", Effect.succeed),
+      // What else stops writing it, a name it doesn't declare, is found below.
+      Effect.orElseSucceed(() => undefined),
+    )
+    if (unreached !== undefined) {
+      const id = `${unreached._tag}:${unreached.node}`
+      const seen = broken.get(id)
+      if (seen === undefined) {
+        const { code, message } = problemOf(unreached.inFrame(Composition.FrameIndex.make(frame)))
+        broken.set(id, { firstFrame: frame, frames: 1, code, message })
+      } else seen.frames++
     }
     // Each name once a frame.
     const named = new Map(

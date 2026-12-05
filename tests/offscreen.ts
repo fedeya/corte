@@ -1,0 +1,149 @@
+import { BunServices } from "@effect/platform-bun"
+import { Effect, Layer } from "effect"
+import { Base64 } from "effect/encoding"
+import { Assets, Rasterizer, Resvg, Scene, Skia } from "corte"
+import { fonts } from "./support.ts"
+
+// Frames resvg used to abort the whole process on, with a node out of the frame. Run as a script,
+// this draws one of them in its own process and prints what came of it, so a test can watch a
+// crash without crashing.
+
+const viewport = { width: 120, height: 80 }
+const white = "#FFFFFF"
+const black = Scene.rect({ x: 0, y: 0, width: 120, height: 80, fill: "#000000" })
+const frame = (...nodes: ReadonlyArray<Scene.Node>) => Scene.frame(viewport, Scene.group([black, ...nodes]))
+const label = (x: number, opacity: number) =>
+  Scene.text({ x, y: 50, fontSize: 24, fill: white, anchor: "middle", opacity }, "SPLASH")
+/** A quarter of a picture, cut by a path and moved away from the others. */
+const piece = (d: string, x: number, y: number): Scene.Node =>
+  Scene.group(
+    [
+      {
+        kind: "group",
+        clip: { d },
+        children: [Scene.image({ asset: Scene.AssetId.make("face"), x: 0, y: 0, width: 32, height: 32 })],
+      },
+    ],
+    { x, y },
+  )
+
+/** The composition's assets: the test fonts, and a picture to cut. */
+export const assets: Assets.Options = {
+  ...fonts,
+  images: [Assets.image("face", new URL("../examples/showcase/assets/wave.png", import.meta.url))],
+}
+
+export const scenes = {
+  // A fading label wholly beside the frame, more than twice its width away on either side.
+  label: frame(label(420, 0.5), label(-300, 0.5), label(60, 1)),
+  // A splash faded out, in a grainy layer, under groups that move, scale and turn it.
+  splash: frame({
+    kind: "group",
+    layer: { filters: [{ kind: "grain", amount: 0.2, seed: 3 }] },
+    children: [
+      Scene.group(
+        [
+          {
+            kind: "group",
+            transform: { scale: 1.7, rotation: 4 },
+            children: [
+              Scene.group(
+                [
+                  Scene.ellipse({ cx: 200, cy: 30, rx: 24, ry: 16, fill: "#FF8800", opacity: 0 }),
+                  Scene.ellipse({ cx: 20, cy: 20, rx: 10, ry: 10, fill: white }),
+                ],
+                { x: 10, y: 0 },
+              ),
+            ],
+          },
+        ],
+        { x: 5, y: 5 },
+      ),
+    ],
+  }),
+  // A picture cut into quarters by path clips, flying apart, zoomed in twelve times: one quarter
+  // fills the frame, the others lie far beside it.
+  pieces: frame({
+    kind: "group",
+    transform: { scale: 12 },
+    translate: { x: -40, y: -40 },
+    children: [
+      piece("M 0 0 L 16 0 L 16 16 L 0 16 Z", 0, 0),
+      piece("M 16 0 L 32 0 L 32 16 L 16 16 Z", 40, 0),
+      piece("M 0 16 L 16 16 L 16 32 L 0 32 Z", 0, 40),
+      piece("M 16 16 L 32 16 L 32 32 L 16 32 Z", -60, -60),
+    ],
+  }),
+  // A pan in a fading scene: a backdrop reaching three frames before this one, under a fading title.
+  pan: frame({
+    kind: "group",
+    opacity: 0.8,
+    children: [Scene.rect({ x: -360, y: 0, width: 480, height: 80, fill: "#224466" }), label(60, 0.5)],
+  }),
+  // The same frame with the backdrop cut where it leaves the frame.
+  panCut: frame({
+    kind: "group",
+    opacity: 0.8,
+    children: [Scene.rect({ x: -1, y: 0, width: 122, height: 80, fill: "#224466" }), label(60, 0.5)],
+  }),
+  // A blurred backdrop reaching far before the frame, under a fading title.
+  blurred: frame({
+    kind: "group",
+    blur: 2,
+    children: [Scene.rect({ x: -200, y: 0, width: 500, height: 80, fill: "#224466" }), label(60, 0.5)],
+  }),
+  // A shadow cast from more than twice the frame's width away: resvg can't reach it.
+  cast: frame({
+    kind: "group",
+    shadow: { x: -228, y: 0, blur: 0, color: white },
+    children: [
+      Scene.rect({ x: 0, y: 70, width: 120, height: 10, fill: "#224466" }),
+      Scene.ellipse({ cx: 305, cy: 40, rx: 5, ry: 5, fill: white, opacity: 0.5 }),
+    ],
+  }),
+  // The same shadow cast from a disc with neither a fill nor a stroke: nothing to cast.
+  castUnpainted: frame({
+    kind: "group",
+    shadow: { x: -228, y: 0, blur: 0, color: white },
+    children: [
+      Scene.rect({ x: 0, y: 70, width: 120, height: 10, fill: "#224466" }),
+      Scene.ellipse({ cx: 305, cy: 40, rx: 5, ry: 5, opacity: 0.5 }),
+    ],
+  }),
+  // The same shadow in a layer, on the layer's own pixels.
+  castInLayer: frame({
+    kind: "group",
+    layer: {},
+    children: [
+      {
+        kind: "group",
+        shadow: { x: -228, y: 0, blur: 0, color: white },
+        children: [
+          Scene.rect({ x: 0, y: 70, width: 120, height: 10, fill: "#224466" }),
+          Scene.ellipse({ cx: 305, cy: 40, rx: 5, ry: 5, fill: white, opacity: 0.5 }),
+        ],
+      },
+    ],
+  }),
+} satisfies Record<string, Scene.Frame>
+
+export type Name = keyof typeof scenes
+
+const isName = (name: string): name is Name => name in scenes
+
+if (import.meta.main) {
+  const [name = "", backend = "resvg"] = process.argv.slice(2)
+  if (!isName(name)) throw new Error(`No scene named ${name}`)
+  const program = Effect.gen(function* () {
+    const loaded = yield* Assets.load(assets, { fps: 30, width: viewport.width })
+    const canvas = yield* (yield* Rasterizer.Rasterizer).prepare(loaded)
+    return yield* canvas.rgba(scenes[name]).pipe(
+      Effect.map((rgba) => ({ drawn: Base64.encode(rgba) })),
+      Effect.catch((error) => Effect.succeed({ failed: error._tag, message: error.message })),
+    )
+  }).pipe(
+    Effect.scoped,
+    Effect.provide((backend === "skia-cpu" ? Skia.layer : Resvg.layer).pipe(Layer.provideMerge(BunServices.layer))),
+  )
+  console.log(JSON.stringify(await Effect.runPromise(program)))
+}

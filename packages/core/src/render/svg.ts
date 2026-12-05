@@ -1,11 +1,13 @@
 import * as Effect from "effect/Effect"
 import * as Schema from "effect/Schema"
 import * as Filters from "../internal/filters.ts"
+import { FrameIndex } from "../internal/frame.ts"
 import * as SvgPath from "../internal/path-data.ts"
 import * as Png from "../internal/png.ts"
 import type * as Pixels from "../pixels.ts"
 import * as Scene from "../scene.ts"
 import * as Metrics from "../text/metrics.ts"
+import type * as Rasterizer from "./rasterizer.ts"
 
 const assetKinds = { font: "Font", image: "Image", video: "Video", source: "Source of pixels" } as const
 
@@ -21,6 +23,52 @@ export class MissingAsset extends Schema.TaggedError<MissingAsset>()("MissingAss
 }) {
   override get message(): string {
     return `${assetKinds[this.kind]} "${this.key}" is not declared in the composition assets`
+  }
+}
+
+/**
+ * A frame resvg would abort the process on, and corte couldn't keep it from. resvg draws a group with
+ * an opacity, a blend, a clip, a mask or a filter on pixels of its own, and panics when that group
+ * lands more than twice the frame's size away from the pixels it joins, such as when a shadow is
+ * cast from more than twice the frame's width. Only SVG written for resvg fails with it; Skia has no
+ * such limit. `Svg.render` fails with it, and a render, a strip or `corte frame` adds the frame.
+ *
+ * @category errors
+ */
+export class OutOfReachError extends Schema.TaggedError<OutOfReachError>("corte/Svg/OutOfReachError")(
+  "OutOfReachError",
+  {
+    /**
+     * Where the node is in the frame, as `corte inspect` prints the frame: `r`, the root, then a
+     * child's index (`.2`), a mask's (`~0`) or, under a pixels node, an input's (`:0`) at every
+     * level down.
+     */
+    node: Schema.String,
+    /** What the node is: its kind in the scene IR, `group`, `text`, `image`, and so on. */
+    kind: Schema.String,
+    /** The pixels resvg would draw it on, in the frame's pixels, or in its input's for a node in one. */
+    box: Schema.Struct({ left: Schema.Finite, top: Schema.Finite, right: Schema.Finite, bottom: Schema.Finite }),
+    /** The frame it happened in, once a render, a strip or `corte frame` knows it. */
+    frame: Schema.optionalKey(FrameIndex),
+  },
+) {
+  override get message(): string {
+    const { left, top, right, bottom } = this.box
+    const round = (value: number) => Math.round(value)
+    // A node in a pixels node's input is drawn on the input's own pixels, and its box is in them.
+    const within = this.node.includes(":") ? "the pixels node's input it's in" : "the frame"
+    return (
+      `${this.frame === undefined ? "A frame" : `Frame ${this.frame}`} can't be drawn with resvg: the ${this.kind} ` +
+      `at ${this.node} (corte inspect --json prints the frame's tree) is drawn on pixels from (${round(left)}, ` +
+      `${round(top)}) to (${round(right)}, ${round(bottom)}), more than twice the size of ${within} from the ` +
+      "pixels it joins, under the opacity, blend, clip, mask, blur or shadow of a group around it. Bring what " +
+      `lies far outside ${within} nearer it or leave it out, or shorten that shadow's offset or that blur.`
+    )
+  }
+
+  /** The same error, naming the frame it happened in. */
+  inFrame(frame: FrameIndex): OutOfReachError {
+    return new OutOfReachError({ node: this.node, kind: this.kind, box: this.box, frame })
   }
 }
 
@@ -65,10 +113,25 @@ export type Layers = ReadonlyMap<string, Layer>
 
 const noLayers: Layers = new Map()
 
-// Where a node is in its frame: the root, then a child's index or a mask's, at every level down.
+// Where a node is in its frame: the root, then a child's index, a mask's or an input's, at every
+// level down.
 const rootPath = "r"
 const childPath = (path: string, index: number) => `${path}.${index}`
 const maskPath = (path: string, index: number) => `${path}~${index}`
+const inputPath = (path: string, index: number) => `${path}:${index}`
+
+/** The kind of the node at `path` under `root`. */
+const kindAt = (root: Scene.Node, path: string): string => {
+  let node: Scene.Node | undefined = root
+  for (const [, step, index] of path.matchAll(/([.~])(\d+)/g)) {
+    if (node?.kind !== "group") return "node"
+    node = step === "." ? node.children[Number(index)] : node.mask?.[Number(index)]
+  }
+  return node?.kind ?? "node"
+}
+
+const outOfReach = (root: Scene.Node, { path, box }: Pixmap) =>
+  new OutOfReachError({ node: path, kind: kindAt(root, path), box })
 
 interface Context {
   readonly fonts: Metrics.Fonts
@@ -77,7 +140,24 @@ interface Context {
   readonly layers: Layers
   /** Where the node being drawn is in the frame. */
   readonly path: string
+  /** Where the node's drawing lands in the frame, and where it can still show. */
+  readonly sight: Sight
+  /**
+   * How far, in the frame's pixels, a group resvg draws on pixels of its own may land from the
+   * pixels it joins; nothing when the frame isn't for resvg.
+   */
+  readonly reach: Reach | undefined
+  /**
+   * Whether shadows move by whole pixels. resvg drops an offset's fraction, toward zero, so for it
+   * an offset measured on the frame is rounded to the nearest pixel instead.
+   */
+  readonly wholeOffsets: boolean
+  /** The frame's root, to say what a node out of reach is. */
+  readonly root: Scene.Node
 }
+
+/** Errors drawing a node can fail with. */
+type DrawError = MissingAsset | OutOfReachError
 
 const escapeXml = (value: string): string =>
   value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;")
@@ -294,12 +374,21 @@ const layoutText = (node: Scene.TextNode, fonts: Metrics.Fonts) => {
       bottom: Math.max(...extents.map(({ bottom }) => bottom)),
     }
   })
-  const left = Math.min(...placed.map((line) => line.left))
-  const right = Math.max(...placed.map((line) => line.left + line.width))
+  // A line in the middle can reach past the first and the last, by a run larger than theirs. A
+  // letter spacing below a glyph's advance runs a line back to the left of where it starts, but each
+  // glyph is still drawn rightward from where it's placed, up to an em of its size.
+  const left = Math.min(...placed.map((line) => Math.min(line.left, line.left + line.width)))
+  const right = Math.max(
+    ...placed.map((line) =>
+      line.width >= 0 ? line.left + line.width : line.left + Math.max(0, ...line.pieces.map(({ size }) => size)),
+    ),
+  )
+  const top = Math.min(...placed.map((line) => line.top))
+  const bottom = Math.max(...placed.map((line) => line.bottom))
   return {
     lines: placed,
     simple: placed.length === 1 && !(placed[0]?.badges ?? false),
-    bounds: { left, top: placed[0]?.top ?? y, width: right - left, bottom: placed.at(-1)?.bottom ?? y },
+    bounds: { left, top, width: right - left, bottom },
   }
 }
 
@@ -315,12 +404,51 @@ const rectAround = (
   )
 }
 
+/** The box a text covers, its own box's padding included, from its layout. */
+const textBounds = (node: Scene.TextNode, { bounds }: ReturnType<typeof layoutText>): Bounds => {
+  const extra = node.paint.box === undefined ? { x: 0, y: 0 } : paddingOf(node.paint.box)
+  return {
+    left: bounds.left - extra.x,
+    top: bounds.top - extra.y,
+    right: bounds.left + bounds.width + extra.x,
+    bottom: bounds.bottom + extra.y,
+  }
+}
+
 const drawText = Effect.fnUntraced(function* (node: Scene.TextNode, context: Context) {
   const { fonts, defs } = context
   const { x, y, fontSize, fill, opacity = 1, anchor, letterSpacing, stroke, box } = node.paint
-  if (fontSize === 0) return ""
+  if (fontSize === 0) return undefined
   const lineFace = yield* faceOf(fonts, node.paint.family ?? fonts.defaultFamily)
+  // Every font the text names must be declared, whether or not it shows in this frame.
+  yield* Effect.forEach(node.runs ?? [], ({ family }) => (family === undefined ? Effect.void : faceOf(fonts, family)), {
+    discard: true,
+  })
   const layout = layoutText(node, fonts)
+  // Glyphs can reach past the metrics a line is measured with, badges past the line, and the
+  // strokes of the text's box and its badges past the boxes.
+  const runs = node.runs ?? []
+  const largest = Math.max(fontSize, ...runs.map((run) => run.fontSize ?? 0))
+  const badgeReach = Math.max(
+    0,
+    ...runs.map(({ box }) =>
+      box === undefined ? 0 : Math.max(paddingOf(box).x, paddingOf(box).y) + strokeReach(box.stroke),
+    ),
+  )
+  const ink = largest / 2 + badgeReach + Math.max(strokeReach(stroke), strokeReach(box?.stroke))
+  // A character the font's table doesn't list is measured at the table's average, which a wide one
+  // (Œ, an ideograph) runs past: to tell whether it shows, each counts as 2 em wide instead.
+  const unlisted = (node.runs ?? [{ text: node.text }]).reduce((reach, run) => {
+    const metrics =
+      fonts.families[("family" in run ? run.family : undefined) ?? node.paint.family ?? fonts.defaultFamily]
+    if (metrics === undefined) return reach
+    const size = ("fontSize" in run ? run.fontSize : undefined) ?? fontSize
+    let unknown = 0
+    for (const character of run.text) if (character !== "\n" && metrics.advances[character] === undefined) unknown++
+    return reach + unknown * Math.max(0, 2 - metrics.fallback) * size
+  }, 0)
+  const seen = visible(context, grow(textBounds(node, layout), { x: ink + unlisted, y: ink }), opacity)
+  if (seen === undefined) return undefined
   const styled = node.runs !== undefined
   const span = Effect.fnUntraced(function* (piece: Placed, position: string) {
     const { run } = piece
@@ -377,21 +505,32 @@ const drawText = Effect.fnUntraced(function* (node: Scene.TextNode, context: Con
     `${faceAttributes(lineFace)}${align}${letterSpacing === undefined ? "" : ` letter-spacing="${letterSpacing}"`}` +
     `${strokeOf(stroke)} xml:space="preserve">${body}</text>`
   // A label fades as one: its text with its box and badges.
-  return boxed ? `<g${opacity === 1 ? "" : ` opacity="${opacity}"`}>${textBox}${badges}${text}</g>` : text
+  return drawnLeaf(
+    boxed ? `<g${opacity === 1 ? "" : ` opacity="${opacity}"`}>${textBox}${badges}${text}</g>` : text,
+    seen,
+    opacity,
+    context.path,
+  )
 })
 
 // Text along a curve: the renderer sets each glyph on the curve, so nothing is measured here.
 const drawTextAlong = Effect.fnUntraced(function* (node: Scene.TextPathNode, context: Context) {
   const { fonts, defs } = context
   const { x, y, fontSize, fill, opacity = 1, anchor, letterSpacing, stroke, path } = node.paint
-  if (fontSize === 0) return ""
+  if (fontSize === 0) return undefined
   const face = yield* faceOf(fonts, node.paint.family ?? fonts.defaultFamily)
+  const bounds = boundsOf(node, fonts)
+  const seen = visible(context, bounds === undefined ? undefined : grow(bounds, strokeReach(stroke)), opacity)
+  if (seen === undefined) return undefined
   const curve = identify(defs, "t", (id) => `<path id="${id}" d="${escapeXml(path.d)}"/>`)
-  return (
+  return drawnLeaf(
     `<text transform="translate(${x} ${y})" font-size="${fontSize}" fill="${paint(fill, defs)}" opacity="${opacity}"` +
-    `${faceAttributes(face)}${anchor === undefined || anchor === "start" ? "" : ` text-anchor="${anchor}"`}` +
-    `${letterSpacing === undefined ? "" : ` letter-spacing="${letterSpacing}"`}${strokeOf(stroke)} xml:space="preserve">` +
-    `<textPath xlink:href="#${curve}" startOffset="${(path.offset ?? 0) * 100}%">${escapeXml(node.text)}</textPath></text>`
+      `${faceAttributes(face)}${anchor === undefined || anchor === "start" ? "" : ` text-anchor="${anchor}"`}` +
+      `${letterSpacing === undefined ? "" : ` letter-spacing="${letterSpacing}"`}${strokeOf(stroke)} xml:space="preserve">` +
+      `<textPath xlink:href="#${curve}" startOffset="${(path.offset ?? 0) * 100}%">${escapeXml(node.text)}</textPath></text>`,
+    seen,
+    opacity,
+    context.path,
   )
 })
 
@@ -416,22 +555,29 @@ const union = (all: ReadonlyArray<Bounds | undefined>): Bounds | undefined => {
       }
 }
 
-// Every point a path's commands visit, control points included: a bounding box that may be a
-// little generous around curves and arcs.
+// Every point a path's commands visit, control points included, the ones `S` and `T` reflect too,
+// and the box of each arc's whole ellipse, with its radii scaled up as SVG scales radii too small
+// to reach its end: a bounding box that may be a little generous around curves and arcs, never short.
 const pathPoints = (d: string): ReadonlyArray<readonly [number, number]> => {
   const points: Array<readonly [number, number]> = []
   let x = 0
   let y = 0
   let start: readonly [number, number] = [0, 0]
+  // The last segment's second control point, for `S` to reflect after a cubic, `T` after a quadratic.
+  let cubic: readonly [number, number] | undefined
+  let quadratic: readonly [number, number] | undefined
+  const reflected = (control: readonly [number, number] | undefined): readonly [number, number] =>
+    control === undefined ? [x, y] : [2 * x - control[0], 2 * y - control[1]]
   const valid = SvgPath.scan(d, (command, values) => {
     const upper = command.toUpperCase()
     const relative = command === command.toLowerCase()
     const base = (dx: number, dy: number): readonly [number, number] => (relative ? [x + dx, y + dy] : [dx, dy])
     const [x1 = 0, y1 = 0, x2 = 0, y2 = 0, x3 = 0, y3 = 0] = values
+    let nextCubic: readonly [number, number] | undefined
+    let nextQuadratic: readonly [number, number] | undefined
     switch (upper) {
       case "M":
-      case "L":
-      case "T": {
+      case "L": {
         const point = base(x1, y1)
         points.push(point)
         ;[x, y] = point
@@ -449,27 +595,42 @@ const pathPoints = (d: string): ReadonlyArray<readonly [number, number]> => {
         break
       }
       case "C": {
-        const one = base(x1, y1)
         const two = base(x2, y2)
         const end = base(x3, y3)
-        points.push(one, two, end)
+        points.push(base(x1, y1), two, end)
+        nextCubic = two
         ;[x, y] = end
         break
       }
-      case "S":
+      case "S": {
+        const one = reflected(cubic)
+        const two = base(x1, y1)
+        const end = base(x2, y2)
+        points.push(one, two, end)
+        nextCubic = two
+        ;[x, y] = end
+        break
+      }
       case "Q": {
         const control = base(x1, y1)
         const end = base(x2, y2)
         points.push(control, end)
+        nextQuadratic = control
+        ;[x, y] = end
+        break
+      }
+      case "T": {
+        const control = reflected(quadratic)
+        const end = base(x1, y1)
+        points.push(control, end)
+        nextQuadratic = control
         ;[x, y] = end
         break
       }
       case "A": {
-        const [radiusX = 0, radiusY = 0, , , , endX = 0, endY = 0] = values
-        const rx = Math.abs(radiusX)
-        const ry = Math.abs(radiusY)
+        const [radiusX = 0, radiusY = 0, rotation = 0, large = 0, sweep = 0, endX = 0, endY = 0] = values
         const end = base(endX, endY)
-        points.push([x - rx, y - ry], [x + rx, y + ry], [end[0] - rx, end[1] - ry], [end[0] + rx, end[1] + ry])
+        points.push(end, ...arcBox([x, y], end, { radiusX, radiusY, rotation, large, sweep }))
         ;[x, y] = end
         break
       }
@@ -477,8 +638,61 @@ const pathPoints = (d: string): ReadonlyArray<readonly [number, number]> => {
         ;[x, y] = start
         break
     }
+    cubic = nextCubic
+    quadratic = nextQuadratic
   })
   return valid ? points : []
+}
+
+// The corners of the box around an arc's whole ellipse, its center found as SVG finds it (SVG 1.1,
+// F.6.5 and F.6.6): none when it's a line, as with a zero radius or the same start and end.
+const arcBox = (
+  [fromX, fromY]: readonly [number, number],
+  [toX, toY]: readonly [number, number],
+  arc: { radiusX: number; radiusY: number; rotation: number; large: number; sweep: number },
+): ReadonlyArray<readonly [number, number]> => {
+  let rx = Math.abs(arc.radiusX)
+  let ry = Math.abs(arc.radiusY)
+  if (rx === 0 || ry === 0 || (fromX === toX && fromY === toY)) return []
+  const angle = (arc.rotation * Math.PI) / 180
+  const cos = Math.cos(angle)
+  const sin = Math.sin(angle)
+  const halfX = (fromX - toX) / 2
+  const halfY = (fromY - toY) / 2
+  const x1 = cos * halfX + sin * halfY
+  const y1 = -sin * halfX + cos * halfY
+  const lambda = (x1 * x1) / (rx * rx) + (y1 * y1) / (ry * ry)
+  if (lambda > 1) {
+    rx *= Math.sqrt(lambda)
+    ry *= Math.sqrt(lambda)
+  }
+  const sign = arc.large === arc.sweep ? -1 : 1
+  const over = rx * rx * y1 * y1 + ry * ry * x1 * x1
+  const coefficient = sign * Math.sqrt(Math.max(0, (rx * rx * ry * ry - over) / over))
+  const centerX1 = (coefficient * rx * y1) / ry
+  const centerY1 = (-coefficient * ry * x1) / rx
+  const centerX = cos * centerX1 - sin * centerY1 + (fromX + toX) / 2
+  const centerY = sin * centerX1 + cos * centerY1 + (fromY + toY) / 2
+  const reachX = Math.hypot(rx * cos, ry * sin)
+  const reachY = Math.hypot(rx * sin, ry * cos)
+  return [
+    [centerX - reachX, centerY - reachY],
+    [centerX + reachX, centerY + reachY],
+  ]
+}
+
+const pathBounds = (d: string): Bounds | undefined => {
+  const points = pathPoints(d)
+  if (points.length === 0) return undefined
+  // In a loop, not spread as arguments: a path can hold more points than a call takes arguments.
+  let [left, top, right, bottom] = [Infinity, Infinity, -Infinity, -Infinity]
+  for (const [x, y] of points) {
+    left = Math.min(left, x)
+    top = Math.min(top, y)
+    right = Math.max(right, x)
+    bottom = Math.max(bottom, y)
+  }
+  return { left, top, right, bottom }
 }
 
 // Transforms: one affine map per group, which the SVG, the bounds and the layers all agree on.
@@ -575,9 +789,187 @@ const stretchOf = ({ a, b, c, d }: Affine) => {
   return Math.sqrt((sum + Math.sqrt(Math.max(0, sum * sum - 4 * determinant * determinant))) / 2)
 }
 
-const transformPoint = (group: Scene.GroupNode) => {
-  const { a, b, c, d, e, f } = affineOf(group)
-  return ([x, y]: readonly [number, number]): readonly [number, number] => [a * x + c * y + e, b * x + d * y + f]
+/**
+ * The map that undoes this one, or nothing for one that flattens the plane to a line or a point. A
+ * map that only shrinks the plane a great deal still has one: a group inside can scale it back up.
+ */
+const invert = ({ a, b, c, d, e, f }: Affine): Affine | undefined => {
+  const determinant = a * d - b * c
+  const back = {
+    a: d / determinant,
+    b: -b / determinant,
+    c: -c / determinant,
+    d: a / determinant,
+    e: (c * f - d * e) / determinant,
+    f: (b * e - a * f) / determinant,
+  }
+  return Object.values(back).every(Number.isFinite) ? back : undefined
+}
+
+const isIdentity = ({ a, b, c, d, e, f }: Affine) => a === 1 && b === 0 && c === 0 && d === 1 && e === 0 && f === 0
+
+const matrix = ({ a, b, c, d, e, f }: Affine) => `matrix(${a} ${b} ${c} ${d} ${e} ${f})`
+
+/** A `transform` attribute for a map, or none for the identity. */
+const transformTo = (map: Affine) => (isIdentity(map) ? "" : ` transform="${matrix(map)}"`)
+
+/** The box a map takes a box to: the one around its four corners. */
+const through = (bounds: Bounds, { a, b, c, d, e, f }: Affine): Bounds => {
+  const xs = [bounds.left, bounds.right].flatMap((x) => [bounds.top, bounds.bottom].map((y) => a * x + c * y + e))
+  const ys = [bounds.left, bounds.right].flatMap((x) => [bounds.top, bounds.bottom].map((y) => b * x + d * y + f))
+  return { left: Math.min(...xs), top: Math.min(...ys), right: Math.max(...xs), bottom: Math.max(...ys) }
+}
+
+/** Along both axes, or each by its own. */
+type Spread = number | { readonly x: number; readonly y: number }
+
+const grow = (bounds: Bounds, by: Spread): Bounds => {
+  const { x, y } = typeof by === "number" ? { x: by, y: by } : by
+  return { left: bounds.left - x, top: bounds.top - y, right: bounds.right + x, bottom: bounds.bottom + y }
+}
+
+const shift = (bounds: Bounds, x: number, y: number): Bounds => ({
+  left: bounds.left + x,
+  top: bounds.top + y,
+  right: bounds.right + x,
+  bottom: bounds.bottom + y,
+})
+
+/** The box around both. */
+const hull = (one: Bounds, other: Bounds): Bounds => ({
+  left: Math.min(one.left, other.left),
+  top: Math.min(one.top, other.top),
+  right: Math.max(one.right, other.right),
+  bottom: Math.max(one.bottom, other.bottom),
+})
+
+/** Where two boxes overlap, or nothing when they only touch or are apart. */
+const meet = (one: Bounds, other: Bounds): Bounds | undefined => {
+  const met = {
+    left: Math.max(one.left, other.left),
+    top: Math.max(one.top, other.top),
+    right: Math.min(one.right, other.right),
+    bottom: Math.min(one.bottom, other.bottom),
+  }
+  return met.left < met.right && met.top < met.bottom ? met : undefined
+}
+
+// Sight: where a node lands in the frame, and whether it can show there. A frame draws only what
+// can change one of its pixels; resvg, the default rasterizer, aborts the whole process on some
+// groups that can't.
+
+/** Where a node's drawing lands in the frame, and where it can still show. */
+interface Sight {
+  /** From the coordinates the node is drawn in to the frame's pixels. */
+  readonly toFrame: Affine
+  /**
+   * The frame's pixels the node's drawing can still change: the frame, grown by the blurs and
+   * shadows around the node, which spread what's beside the frame into it, and cut by its clips.
+   */
+  readonly view: Bounds
+}
+
+/** How far a group resvg draws on pixels of its own may land from their corner, along each axis. */
+interface Reach {
+  readonly x: number
+  readonly y: number
+}
+
+/**
+ * How far a stroke can reach past its path: half its width, out to a miter's tip at its limit (SVG's
+ * default is 4), or a square cap's corner.
+ */
+const strokeReach = (stroke: Scene.Stroke | undefined) => {
+  if (stroke === undefined) return 0
+  const mitered = stroke.join === undefined || stroke.join === "miter"
+  return (stroke.width / 2) * Math.max(Math.SQRT2, mitered ? (stroke.miterLimit ?? 4) : 1)
+}
+
+/**
+ * A node drawn: its markup, where it is in the frame, the box resvg counts it as covering, in the
+ * frame's pixels, and the groups in it resvg draws on pixels of their own, outermost ones only.
+ */
+interface Drawn {
+  readonly svg: string
+  readonly path: string
+  readonly box: Bounds
+  readonly pixmaps: ReadonlyArray<Pixmap>
+}
+
+/**
+ * A group resvg draws on pixels of its own before they join the pixels around it: one with an
+ * opacity, a blend, a clip, a mask or a filter, or a shape with an opacity of its own.
+ */
+interface Pixmap {
+  /** The box resvg gives its pixels, in the frame's pixels. */
+  readonly box: Bounds
+  readonly path: string
+}
+
+/** A shape with neither a fill nor a stroke: it paints nothing, nor casts a shadow. */
+const unpainted = ({ fill, stroke }: Scene.ShapeStyle) => fill === undefined && stroke === undefined
+
+/** Where a leaf lands in the frame, if it can show there: it isn't faded out and its ink meets the view. */
+const visible = ({ sight }: Context, ink: Bounds | undefined, opacity: number | undefined): Bounds | undefined => {
+  if (opacity === 0 || ink === undefined) return undefined
+  const box = through(ink, sight.toFrame)
+  return meet(box, sight.view) === undefined ? undefined : box
+}
+
+const drawnLeaf = (svg: string, box: Bounds, opacity: number | undefined, path: string): Drawn => ({
+  svg,
+  path,
+  box,
+  pixmaps: opacity !== undefined && opacity < 1 ? [{ box, path }] : [],
+})
+
+/**
+ * resvg draws each `Pixmap` on pixels of its own, as big as its box, then draws the groups inside it
+ * on more pixels, placed by where their box is on those. Before it does, it cuts the box to a region
+ * from twice the frame's size before the pixels' corner to twice after: what lies past the region is
+ * cut off, and a box wholly out of it leaves nothing, on which resvg panics (`geom.rs`) instead of
+ * drawing nothing, which aborts the process. Whether the part of a box in `view` lands in the region,
+ * or for a box out of view, that it meets the region at all, with an eighth of the frame to spare for
+ * the boxes corte measures and resvg measures a little differently.
+ */
+const fits = (reach: Reach, box: Bounds, corner: { readonly x: number; readonly y: number }, view: Bounds) => {
+  const region = {
+    left: corner.x - reach.x,
+    top: corner.y - reach.y,
+    right: corner.x + reach.x,
+    bottom: corner.y + reach.y,
+  }
+  const seen = meet(box, view)
+  return seen === undefined
+    ? meet(box, region) !== undefined
+    : seen.left >= region.left && seen.right <= region.right && seen.top >= region.top && seen.bottom <= region.bottom
+}
+
+/** Where resvg puts the corner of a group's pixels: two pixels out, to keep antialiasing, unless filtered. */
+const cornerOf = (box: Bounds, filtered: boolean) => ({
+  x: Math.floor(box.left) - (filtered ? 0 : 2),
+  y: Math.floor(box.top) - (filtered ? 0 : 2),
+})
+
+/** The box a group's children cover in its own coordinates, where its stack puts them, inside its clip. */
+const contentOf = (group: Scene.GroupNode, fonts: Metrics.Fonts): Bounds | undefined => {
+  const inner =
+    group.stack === undefined
+      ? union(group.children.map((child) => boundsOf(child, fonts)))
+      : union(
+          stackPlacement(group, fonts).map(({ bounds, offset }) =>
+            bounds === undefined ? undefined : shift(bounds, offset.x, offset.y),
+          ),
+        )
+  const { clip } = group
+  return inner === undefined || clip === undefined || "d" in clip
+    ? inner
+    : {
+        left: Math.max(inner.left, clip.x),
+        top: Math.max(inner.top, clip.y),
+        right: Math.min(inner.right, clip.x + clip.width),
+        bottom: Math.min(inner.bottom, clip.y + clip.height),
+      }
 }
 
 /**
@@ -598,80 +990,21 @@ export const boundsOf = (node: Scene.Node, fonts: Metrics.Fonts): Bounds | undef
       const { cx, cy, rx, ry } = node.paint
       return { left: cx - rx, top: cy - ry, right: cx + rx, bottom: cy + ry }
     }
-    case "path": {
-      const points = pathPoints(node.paint.d)
-      return points.length === 0
-        ? undefined
-        : {
-            left: Math.min(...points.map(([x]) => x)),
-            top: Math.min(...points.map(([, y]) => y)),
-            right: Math.max(...points.map(([x]) => x)),
-            bottom: Math.max(...points.map(([, y]) => y)),
-          }
-    }
+    case "path":
+      return pathBounds(node.paint.d)
     case "text": {
       if (node.paint.fontSize === 0) return undefined
       if (Scene.isTextPath(node)) {
         const { x, y, fontSize, path } = node.paint
-        const points = pathPoints(path.d)
-        if (points.length === 0) return undefined
+        const curve = pathBounds(path.d)
         // The curve's box, grown by a line on every side: the glyphs stand on it and lean out of it.
-        return {
-          left: x + Math.min(...points.map(([px]) => px)) - fontSize,
-          top: y + Math.min(...points.map(([, py]) => py)) - fontSize,
-          right: x + Math.max(...points.map(([px]) => px)) + fontSize,
-          bottom: y + Math.max(...points.map(([, py]) => py)) + fontSize,
-        }
+        return curve === undefined ? undefined : grow(shift(curve, x, y), fontSize)
       }
-      const { bounds } = layoutText(node, fonts)
-      const pad = paddingOf(node.paint.box)
-      const extra = node.paint.box === undefined ? { x: 0, y: 0 } : pad
-      return {
-        left: bounds.left - extra.x,
-        top: bounds.top - extra.y,
-        right: bounds.left + bounds.width + extra.x,
-        bottom: bounds.bottom + extra.y,
-      }
+      return textBounds(node, layoutText(node, fonts))
     }
     case "group": {
-      const inner =
-        node.stack === undefined
-          ? union(node.children.map((child) => boundsOf(child, fonts)))
-          : union(
-              stackPlacement(node, fonts).map(({ bounds, offset }) =>
-                bounds === undefined
-                  ? undefined
-                  : {
-                      left: bounds.left + offset.x,
-                      top: bounds.top + offset.y,
-                      right: bounds.right + offset.x,
-                      bottom: bounds.bottom + offset.y,
-                    },
-              ),
-            )
-      if (inner === undefined) return undefined
-      const clipped =
-        node.clip === undefined || "d" in node.clip
-          ? inner
-          : {
-              left: Math.max(inner.left, node.clip.x),
-              top: Math.max(inner.top, node.clip.y),
-              right: Math.min(inner.right, node.clip.x + node.clip.width),
-              bottom: Math.min(inner.bottom, node.clip.y + node.clip.height),
-            }
-      const corners = [
-        [clipped.left, clipped.top],
-        [clipped.right, clipped.top],
-        [clipped.left, clipped.bottom],
-        [clipped.right, clipped.bottom],
-      ] as const
-      const moved = corners.map(transformPoint(node))
-      return {
-        left: Math.min(...moved.map(([x]) => x)),
-        top: Math.min(...moved.map(([, y]) => y)),
-        right: Math.max(...moved.map(([x]) => x)),
-        bottom: Math.max(...moved.map(([, y]) => y)),
-      }
+      const content = contentOf(node, fonts)
+      return content === undefined ? undefined : through(content, affineOf(node))
     }
   }
 }
@@ -701,12 +1034,75 @@ const stackPlacement = (group: Scene.GroupNode, fonts: Metrics.Fonts) => {
   })
 }
 
+/** A `<g>` a group writes that resvg draws on pixels of its own. */
+interface Wrapper {
+  readonly box: Bounds
+  /** Whether it's filtered: resvg then puts its pixels' corner on its box's. */
+  readonly filtered: boolean
+  /** What else resvg draws on its pixels: a mask's pixmaps. */
+  readonly holds: ReadonlyArray<Pixmap>
+}
+
+/** A blur's standard deviation along the frame's axes, as SVG writes it: one number when they match. */
+const deviation = ({ x, y }: { readonly x: number; readonly y: number }) => (x === y ? `${x}` : `${x} ${y}`)
+
 const drawGroup = Effect.fnUntraced(function* (
   node: Scene.GroupNode,
   context: Context,
-): Effect.fn.Return<string, MissingAsset> {
+): Effect.fn.Return<Drawn | undefined, DrawError> {
   const { translate, transform, opacity, clip, blur, shadow, blend, color, mask, stack, children } = node
-  const { defs } = context
+  const { defs, sight, reach } = context
+  // Faded out, or scaled to nothing, a group shows nothing.
+  if (opacity === 0) return undefined
+  const inside = compose(sight.toFrame, affineOf(node))
+  const back = invert(inside)
+  if (back === undefined) return undefined
+
+  // Filters work on the frame's pixels, so their blurs and shadows are measured there: a length
+  // along each of the frame's axes is this many pixels once drawn, and a shadow's offset goes
+  // through the map. Exact under any scale and turn that keeps both axes alike; under a skew or an
+  // uneven scale that is turned, the blur stays square to the frame.
+  const { a, b, c, d } = inside
+  const along = (length: number) => ({ x: length * Math.hypot(a, c), y: length * Math.hypot(b, d) })
+  const blurred = blur !== undefined && blur > 0 ? along(blur) : undefined
+  const offset = (length: number) => (context.wholeOffsets ? Math.round(length) : length)
+  const cast =
+    shadow === undefined
+      ? undefined
+      : {
+          x: offset(a * shadow.x + c * shadow.y),
+          y: offset(b * shadow.x + d * shadow.y),
+          deviation: along(shadow.blur),
+        }
+  // A blur spreads what's drawn by three of its deviations, past which it adds less than a level to
+  // any channel, and a shadow casts it by its offset and spreads it by three of its own: the blur
+  // after the colors, and the shadow last.
+  const spread = { x: 3 * (blurred?.x ?? 0), y: 3 * (blurred?.y ?? 0) }
+  const castSpread = { x: 3 * (cast?.deviation.x ?? 0), y: 3 * (cast?.deviation.y ?? 0) }
+  /** Where what's drawn in a box can show once filtered. */
+  const outward = (box: Bounds) => {
+    const spreadOut = grow(box, spread)
+    return cast === undefined ? spreadOut : hull(spreadOut, grow(shift(spreadOut, cast.x, cast.y), castSpread))
+  }
+  /** Where what's drawn can still show in a box once filtered. */
+  const inward = (box: Bounds) => {
+    const spreadIn = grow(box, spread)
+    return cast === undefined
+      ? spreadIn
+      : hull(spreadIn, grow(shift(box, -cast.x, -cast.y), { x: spread.x + castSpread.x, y: spread.y + castSpread.y }))
+  }
+  // The clip cuts what's drawn before the filter spreads it; a group clipped out of view shows nothing.
+  const clipBox =
+    clip === undefined
+      ? undefined
+      : "d" in clip
+        ? pathBounds(clip.d)
+        : { left: clip.x, top: clip.y, right: clip.x + clip.width, bottom: clip.y + clip.height }
+  if (clip !== undefined && clipBox === undefined) return undefined
+  const reached = inward(sight.view)
+  const view = clipBox === undefined ? reached : meet(reached, through(clipBox, inside))
+  if (view === undefined) return undefined
+
   const operations: Array<string> = []
   if (translate !== undefined) operations.push(`translate(${translate.x} ${translate.y})`)
   if (transform !== undefined) operations.push(...transformOf(transform).operations)
@@ -719,18 +1115,47 @@ const drawGroup = Effect.fnUntraced(function* (
       : stack === undefined
         ? children.map((child) => ({ child, offset: undefined }))
         : stackPlacement(node, context.fonts).map(({ child, offset }) => ({ child, offset }))
-  const contents =
+  const drawnChildren =
     layer !== undefined
-      ? [drawLayer(layer)]
+      ? [
+          drawnLeaf(
+            drawLayer(layer),
+            through(
+              { left: layer.x, top: layer.y, right: layer.x + layer.width, bottom: layer.y + layer.height },
+              inside,
+            ),
+            layer.opacity,
+            context.path,
+          ),
+        ]
       : yield* Effect.forEach(
           placed,
           Effect.fnUntraced(function* ({ child, offset }, index) {
-            const drawn = yield* draw(child, { ...context, path: childPath(context.path, index) })
-            return offset === undefined || (offset.x === 0 && offset.y === 0) || drawn === ""
+            const slot = offset !== undefined && (offset.x !== 0 || offset.y !== 0) ? offset : undefined
+            const drawn = yield* draw(child, {
+              ...context,
+              path: childPath(context.path, index),
+              sight: { toFrame: slot === undefined ? inside : compose(inside, moved(slot.x, slot.y)), view },
+            })
+            return drawn === undefined || slot === undefined
               ? drawn
-              : `<g transform="translate(${offset.x} ${offset.y})">${drawn}</g>`
+              : { ...drawn, svg: `<g transform="translate(${slot.x} ${slot.y})">${drawn.svg}</g>` }
           }),
         )
+  const contents = drawnChildren.filter((drawn) => drawn !== undefined)
+  const [first, ...rest] = contents
+  // Nothing left to show: the group draws nothing, and resvg gets no empty group to place.
+  if (first === undefined) return undefined
+  const content = rest.reduce((box, { box: next }) => hull(box, next), first.box)
+  const masks =
+    mask === undefined
+      ? undefined
+      : (yield* Effect.forEach(mask, (child, index) =>
+          draw(child, { ...context, path: maskPath(context.path, index), sight: { toFrame: inside, view } }),
+        )).filter((drawn) => drawn !== undefined)
+  // A mask with nothing in view lets nothing through.
+  if (masks !== undefined && masks.length === 0) return undefined
+
   const effects: Array<string> = []
   // Colors first, as CSS filters do, so the blur and the shadow take the adjusted colors.
   if (color?.saturate !== undefined && color.saturate !== 1) {
@@ -751,54 +1176,148 @@ const drawGroup = Effect.fnUntraced(function* (
         .join("")}</feComponentTransfer>`,
     )
   }
-  if (blur !== undefined && blur > 0) effects.push(`<feGaussianBlur stdDeviation="${blur}"/>`)
-  if (shadow !== undefined) {
+  if (blurred !== undefined) effects.push(`<feGaussianBlur stdDeviation="${deviation(blurred)}"/>`)
+  if (shadow !== undefined && cast !== undefined) {
     effects.push(
-      `<feDropShadow dx="${shadow.x}" dy="${shadow.y}" stdDeviation="${shadow.blur}" ` +
+      `<feDropShadow dx="${cast.x}" dy="${cast.y}" stdDeviation="${deviation(cast.deviation)}" ` +
         `flood-color="${shadow.color}" flood-opacity="${shadow.opacity ?? 1}"/>`,
     )
   }
-  const filter =
-    effects.length === 0
-      ? ""
-      : ` filter="${define(
-          defs,
-          "f",
-          (id) =>
-            `<filter id="${id}" x="-50%" y="-50%" width="200%" height="200%" color-interpolation-filters="sRGB">${effects.join("")}</filter>`,
-        )}"`
-  const masks =
-    mask === undefined
+  // The content in view, and a filter's region: the pixels its content in view spreads to, and what
+  // reaches the frame's from beside it, in the frame's pixels. A filter with an empty region shows nothing.
+  const shown = meet(content, view)
+  if (shown === undefined) return undefined
+  const region = effects.length === 0 ? undefined : meet(outward(shown), reached)
+  if (effects.length > 0 && region === undefined) return undefined
+
+  // A group is written in its own coordinates, as SVG has it, unless it filters or that would leave
+  // what it holds out of resvg's reach. It's then written in the frame's coordinates: it undoes the
+  // transforms around it, and draws its children through all of them, so a filter works on the
+  // frame's pixels and every box resvg draws on pixels of its own is square to the frame.
+  const faded = (opacity !== undefined && opacity < 1) || (blend !== undefined && blend !== "normal")
+  const maskPixmaps = (masks ?? []).flatMap(({ pixmaps }) => pixmaps)
+  const childPixmaps = contents.flatMap(({ pixmaps }) => pixmaps)
+  // In its own coordinates, resvg keeps a group's box square to the group's axes, and turns it with the group.
+  const settled = through(through(content, back), inside)
+  const local: ReadonlyArray<Wrapper> = [
+    ...(faded ? [{ box: settled, filtered: false, holds: [] }] : []),
+    ...(masks === undefined ? [] : [{ box: settled, filtered: false, holds: maskPixmaps }]),
+    ...(clip === undefined ? [] : [{ box: settled, filtered: false, holds: [] }]),
+  ]
+  /** The wrappers resvg draws on pixels of their own in the frame's coordinates, outermost first, the content bounded to `bound` or not. */
+  const framed = (bound: Bounds | undefined): ReadonlyArray<Wrapper> => {
+    const box = bound ?? content
+    return [
+      // A filter takes the group's opacity and blend, and its box is its region.
+      ...(region !== undefined
+        ? [{ box: region, filtered: true, holds: [] }]
+        : faded
+          ? [{ box, filtered: false, holds: [] }]
+          : []),
+      ...(masks === undefined ? [] : [{ box, filtered: false, holds: maskPixmaps }]),
+      ...(clip === undefined ? [] : [{ box, filtered: false, holds: [] }]),
+      ...(bound === undefined ? [] : [{ box: bound, filtered: true, holds: [] }]),
+    ]
+  }
+  /**
+   * Where a pixmap would land out of resvg's reach, if one would. Inside a bound, only what's in the
+   * bound needs to: the bound cuts the rest.
+   */
+  const stranded = (chain: ReadonlyArray<Wrapper>, bound?: Bounds): Pixmap | undefined => {
+    if (reach === undefined) return undefined
+    let corner: { readonly x: number; readonly y: number } | undefined
+    for (const wrapper of chain) {
+      if (corner !== undefined && !fits(reach, wrapper.box, corner, view)) {
+        // Too big for the pixels around it: it's the child that lies too far that's out of reach.
+        const around = corner
+        return (
+          contents.find((child) => !fits(reach, child.box, around, view)) ?? { path: context.path, box: wrapper.box }
+        )
+      }
+      corner = cornerOf(wrapper.box, wrapper.filtered)
+      const at = corner
+      const out = wrapper.holds.find((pixmap) => !fits(reach, pixmap.box, at, view))
+      if (out !== undefined) return out
+    }
+    const innermost = corner
+    return innermost === undefined
       ? undefined
-      : yield* Effect.forEach(mask, (child, index) => draw(child, { ...context, path: maskPath(context.path, index) }))
-  const masked =
-    masks === undefined
-      ? ""
-      : ` mask="${define(
-          defs,
-          "m",
-          (id) =>
-            `<mask id="${id}" mask-type="alpha" ` +
-            `maskUnits="userSpaceOnUse" x="-100000" y="-100000" width="200000" height="200000">${masks.join("")}</mask>`,
-        )}"`
-  const attributes = [
-    operations.length === 0 ? "" : ` transform="${operations.join(" ")}"`,
+      : childPixmaps.find((pixmap) => !fits(reach, pixmap.box, innermost, bound ?? view))
+  }
+  const inFrame = region !== undefined || stranded(local) !== undefined
+  // A group that reaches far before the frame puts its pixels' corner there, which can leave the
+  // groups inside it, in view, out of resvg's reach. It then draws its content through a filter
+  // that does nothing, over the pixels in view, so its pixels start at the view instead.
+  const bound = inFrame && stranded(framed(undefined)) !== undefined ? shown : undefined
+  const chain = inFrame ? framed(bound) : local
+  const out = stranded(chain, bound)
+  if (out !== undefined) return yield* outOfReach(context.root, out)
+
+  const look = [
     opacity === undefined ? "" : ` opacity="${opacity}"`,
     blend === undefined || blend === "normal" ? "" : ` style="mix-blend-mode:${blend}"`,
   ].join("")
-  // The clip, mask and filter live in the group's own coordinates, so they apply inside the transform.
-  let inner = contents.join("")
+  // From the group's own coordinates to the frame's, as the transforms around it and its own write it.
+  const forward = [...(isIdentity(sight.toFrame) ? [] : [matrix(sight.toFrame)]), ...operations].join(" ")
+  const within = (svg: string) => (inFrame && forward !== "" ? `<g transform="${forward}">${svg}</g>` : svg)
+  // The clip and the mask live in the group's own coordinates, so they apply inside its transforms.
+  let inner = within(contents.map(({ svg }) => svg).join(""))
+  if (bound !== undefined) {
+    const id = identify(
+      defs,
+      "b",
+      (id) =>
+        `<filter id="${id}" filterUnits="userSpaceOnUse" x="${bound.left}" y="${bound.top}" ` +
+        `width="${bound.right - bound.left}" height="${bound.bottom - bound.top}" color-interpolation-filters="sRGB"><feOffset/></filter>`,
+    )
+    inner = `<g filter="url(#${id})">${inner}</g>`
+  }
   if (clip !== undefined) {
+    const framing = inFrame && forward !== "" ? ` transform="${forward}"` : ""
     const reference = define(defs, "c", (id) =>
       "d" in clip
-        ? `<clipPath id="${id}"><path d="${escapeXml(clip.d)}"/></clipPath>`
-        : `<clipPath id="${id}"><rect x="${clip.x}" y="${clip.y}" width="${clip.width}" height="${clip.height}" rx="${clip.radius ?? 0}"/></clipPath>`,
+        ? `<clipPath id="${id}"><path d="${escapeXml(clip.d)}"${framing}/></clipPath>`
+        : `<clipPath id="${id}"><rect x="${clip.x}" y="${clip.y}" width="${clip.width}" height="${clip.height}" rx="${clip.radius ?? 0}"${framing}/></clipPath>`,
     )
     inner = `<g clip-path="${reference}">${inner}</g>`
   }
-  if (masked !== "") inner = `<g${masked}>${inner}</g>`
-  if (filter !== "") inner = `<g${filter}>${inner}</g>`
-  return `<g${attributes}>${inner}</g>`
+  if (masks !== undefined) {
+    const reference = define(
+      defs,
+      "m",
+      (id) =>
+        `<mask id="${id}" mask-type="alpha" maskUnits="userSpaceOnUse" ` +
+        `x="-100000" y="-100000" width="200000" height="200000">${within(masks.map(({ svg }) => svg).join(""))}</mask>`,
+    )
+    inner = `<g mask="${reference}">${inner}</g>`
+  }
+  const [outermost] = chain
+  const drawn = (svg: string): Drawn => ({
+    svg,
+    path: context.path,
+    box: outermost?.box ?? (inFrame ? content : settled),
+    pixmaps: outermost === undefined ? childPixmaps : [{ box: outermost.box, path: context.path }],
+  })
+  if (!inFrame) {
+    return drawn(`<g${operations.length === 0 ? "" : ` transform="${operations.join(" ")}"`}${look}>${inner}</g>`)
+  }
+  // A filter's region is a box of the frame. resvg filters on pixels as big as the region and keeps
+  // every group inside within two frames of their corner, so a region in the group's own units,
+  // turned and grown with it, could start far enough off the frame to cut what's inside short, or
+  // make resvg abort.
+  if (region !== undefined) {
+    const reference = define(
+      defs,
+      "f",
+      (id) =>
+        `<filter id="${id}" filterUnits="userSpaceOnUse" x="${region.left}" y="${region.top}" ` +
+        `width="${region.right - region.left}" height="${region.bottom - region.top}" color-interpolation-filters="sRGB">` +
+        `${effects.join("")}</filter>`,
+    )
+    inner = `<g filter="${reference}"${look}>${inner}</g>`
+  } else if (look !== "") inner = `<g${look}>${inner}</g>`
+  // What undoes the transforms around the group: its own, after what undoes them all.
+  return drawn(isIdentity(sight.toFrame) ? inner : `<g${transformTo(compose(affineOf(node), back))}>${inner}</g>`)
 })
 
 // SVG's default, `contain`, letterboxes the picture inside the box; `cover` fills it and crops.
@@ -814,26 +1333,57 @@ const drawLayer = ({ href, x, y, width, height, sampling, opacity }: Layer) =>
   `<image x="${x}" y="${y}" width="${width}" height="${height}"${aspect.fill}${sampled[sampling]}` +
   `${opacity === undefined ? "" : ` opacity="${opacity}"`} xlink:href="${href}"/>`
 
-const draw = Effect.fnUntraced(function* (node: Scene.Node, context: Context): Effect.fn.Return<string, MissingAsset> {
-  const { defs, hrefs } = context
+const draw = Effect.fnUntraced(function* (
+  node: Scene.Node,
+  context: Context,
+): Effect.fn.Return<Drawn | undefined, DrawError> {
+  const { defs, hrefs, path } = context
+  // Each leaf is drawn only where it can show: not faded out, not empty, painted, and with its ink,
+  // stroke included, in view.
   switch (node.kind) {
     case "group":
       return yield* drawGroup(node, context)
     case "rect": {
-      const { x, y, width, height, radius, radiusY } = node.paint
-      if (width === 0 || height === 0) return ""
+      const { x, y, width, height, radius, radiusY, stroke, opacity } = node.paint
+      if (width === 0 || height === 0 || unpainted(node.paint)) return undefined
+      const seen = visible(
+        context,
+        grow({ left: x, top: y, right: x + width, bottom: y + height }, strokeReach(stroke)),
+        opacity,
+      )
+      if (seen === undefined) return undefined
       const corners = ` rx="${radius ?? radiusY ?? 0}"${radiusY === undefined ? "" : ` ry="${radiusY}"`}`
-      return `<rect x="${x}" y="${y}" width="${width}" height="${height}"${corners}${shape(node.paint, defs)}/>`
+      return drawnLeaf(
+        `<rect x="${x}" y="${y}" width="${width}" height="${height}"${corners}${shape(node.paint, defs)}/>`,
+        seen,
+        opacity,
+        path,
+      )
     }
     case "ellipse": {
-      const { cx, cy, rx, ry } = node.paint
-      if (rx === 0 || ry === 0) return ""
-      return `<ellipse cx="${cx}" cy="${cy}" rx="${rx}" ry="${ry}"${shape(node.paint, defs)}/>`
+      const { cx, cy, rx, ry, stroke, opacity } = node.paint
+      if (rx === 0 || ry === 0 || unpainted(node.paint)) return undefined
+      const seen = visible(
+        context,
+        grow({ left: cx - rx, top: cy - ry, right: cx + rx, bottom: cy + ry }, strokeReach(stroke)),
+        opacity,
+      )
+      if (seen === undefined) return undefined
+      return drawnLeaf(
+        `<ellipse cx="${cx}" cy="${cy}" rx="${rx}" ry="${ry}"${shape(node.paint, defs)}/>`,
+        seen,
+        opacity,
+        path,
+      )
     }
     case "path": {
-      const { d, fillRule } = node.paint
+      const { d, fillRule, stroke, opacity } = node.paint
+      if (unpainted(node.paint)) return undefined
+      const bounds = pathBounds(d)
+      const seen = visible(context, bounds === undefined ? undefined : grow(bounds, strokeReach(stroke)), opacity)
+      if (seen === undefined) return undefined
       const rule = fillRule === undefined ? "" : ` fill-rule="${fillRule}"`
-      return `<path d="${escapeXml(d)}"${rule}${shape(node.paint, defs)}/>`
+      return drawnLeaf(`<path d="${escapeXml(d)}"${rule}${shape(node.paint, defs)}/>`, seen, opacity, path)
     }
     case "text":
       return Scene.isTextPath(node) ? yield* drawTextAlong(node, context) : yield* drawText(node, context)
@@ -842,16 +1392,27 @@ const draw = Effect.fnUntraced(function* (node: Scene.Node, context: Context): E
       const { asset, x, y, width, height, opacity, fit, sampling } = node.paint
       const href = node.kind === "image" ? hrefs.image(asset) : hrefs.video(asset, node.paint.time)
       if (href === undefined) return yield* new MissingAsset({ kind: node.kind, key: asset })
-      if (width === 0 || height === 0) return ""
-      return (
+      if (width === 0 || height === 0) return undefined
+      const seen = visible(context, { left: x, top: y, right: x + width, bottom: y + height }, opacity)
+      if (seen === undefined) return undefined
+      return drawnLeaf(
         `<image x="${x}" y="${y}" width="${width}" height="${height}"${aspect[fit ?? "contain"]}` +
-        `${sampled[sampling ?? "smooth"]}${opacity === undefined ? "" : ` opacity="${opacity}"`} xlink:href="${href}"/>`
+          `${sampled[sampling ?? "smooth"]}${opacity === undefined ? "" : ` opacity="${opacity}"`} xlink:href="${href}"/>`,
+        seen,
+        opacity,
+        path,
       )
     }
     case "pixels": {
       // Drawn by its source in `resolveLayers`; a rasterizer that doesn't resolve them shows nothing.
-      const drawn = context.layers.get(context.path)
-      return drawn === undefined ? "" : drawLayer(drawn)
+      const drawn = context.layers.get(path)
+      if (drawn === undefined) return undefined
+      const seen = visible(
+        context,
+        { left: drawn.x, top: drawn.y, right: drawn.x + drawn.width, bottom: drawn.y + drawn.height },
+        drawn.opacity,
+      )
+      return seen === undefined ? undefined : drawnLeaf(drawLayer(drawn), seen, drawn.opacity, path)
     }
   }
 })
@@ -1031,50 +1592,89 @@ const crop = (pixels: Uint8Array, width: number, columns: number, rows: number):
   return cropped
 }
 
+type LayerPlacement = Extract<Placement, { readonly kind: "layer" }>
+type PixelsPlacement = Extract<Placement, { readonly kind: "pixels" }>
+
+/** Where a frame drawn for a layer or an input lies in the frame around it. */
+interface Within {
+  /** Where the node at `path` in it is in the frame around it. */
+  readonly path: (path: string) => string
+  /** From its pixels to the pixels of the frame around it, or nothing for an input's own. */
+  readonly toFrame: Affine | undefined
+}
+
+/** A layer's frame: its root and, for a stack, the group under it are the layer group itself. */
+const layerWithin = ({ node, path, toFrame }: LayerPlacement, frame: Scene.Frame): Within => {
+  const top = node.stack === undefined ? rootPath : childPath(rootPath, 0)
+  const back = invert(affineOf(frame.root))
+  return {
+    path: (inner) => (inner.startsWith(top) ? path + inner.slice(top.length) : path),
+    toFrame: back === undefined ? undefined : compose(toFrame, back),
+  }
+}
+
+/** An input's frame: its root is the input, and its children are the input's. */
+const inputWithin = ({ path }: PixelsPlacement, index: number): Within => ({
+  path: (inner) => inputPath(path, index) + inner.slice(rootPath.length),
+  toFrame: undefined,
+})
+
+/** A node out of reach in a frame drawn for a layer or an input, named where it is in the frame around it. */
+const rebased =
+  ({ path, toFrame }: Within) =>
+  <E>(error: E | OutOfReachError): E | OutOfReachError =>
+    error instanceof OutOfReachError
+      ? new OutOfReachError({
+          node: path(error.node),
+          kind: error.kind,
+          box: toFrame === undefined ? error.box : through(error.box, toFrame),
+          ...(error.frame === undefined ? {} : { frame: error.frame }),
+        })
+      : error
+
 /**
- * Draws a frame's layers and its pixels from sources, innermost first, for `render` to show. A
- * rasterizer passes `draw`, which draws a frame whose own layers are already drawn as straight
- * RGBA over transparency, `register`, which makes a PNG an image it can draw, under the href it
- * returns, and the composition's declared `sources`. A frame without either costs one walk of its tree.
- *
- * @category rendering
+ * How layers are resolved: `frame` draws or writes a frame whose own layers are resolved, and
+ * `layer` and `pixels` make the href of a layer's picture and of a pixels node's from what it gave.
  */
-export const resolveLayers = <E>({
-  scene,
-  fonts,
-  sources,
-  draw: drawFrame,
-  register,
-}: {
-  readonly scene: Scene.Frame
-  readonly fonts: Metrics.Fonts
-  readonly sources: ReadonlyMap<string, Pixels.Drawer>
-  readonly draw: (frame: Scene.Frame, layers: Layers) => Effect.Effect<Uint8Array, E>
-  readonly register: (png: Uint8Array) => Effect.Effect<string, E>
-}): Effect.Effect<Layers, E | MissingAsset | Pixels.SourceError> => {
-  const resolve: (frame: Scene.Frame) => Effect.Effect<Layers, E | MissingAsset | Pixels.SourceError> =
-    Effect.fnUntraced(function* (frame) {
+interface Resolver<A, E> {
+  readonly frame: (frame: Scene.Frame, layers: Layers) => Effect.Effect<A, E>
+  readonly layer: (
+    placement: LayerPlacement,
+    plan: NonNullable<ReturnType<typeof planLayer>>,
+    drawn: A,
+  ) => Effect.Effect<string, E>
+  readonly pixels: (
+    placement: PixelsPlacement,
+    plan: NonNullable<ReturnType<typeof planPixels>>,
+    inputs: ReadonlyArray<{ readonly input: Scene.PixelsInput<Scene.Node>; readonly drawn: A }>,
+  ) => Effect.Effect<string, E>
+}
+
+/** A frame's layers and pixels from sources, innermost first, as a resolver draws or writes them. */
+const resolveWith = <A, E>(scene: Scene.Frame, fonts: Metrics.Fonts, resolver: Resolver<A, E>) => {
+  const resolve: (frame: Scene.Frame) => Effect.Effect<Layers, E | OutOfReachError> = Effect.fnUntraced(
+    function* (frame) {
       const placements = layersIn(frame.root, fonts)
       if (placements.length === 0) return noLayers
+      // A frame drawn for a layer or an input names what's out of reach in it where it is in this one.
+      const inPlace = (inner: Scene.Frame, within: Within) =>
+        resolve(inner).pipe(
+          Effect.flatMap((layers) => resolver.frame(inner, layers)),
+          Effect.mapError(rebased(within)),
+        )
       const drawn = new Map<string, Layer>()
       for (const placement of placements) {
         if (placement.kind === "pixels") {
           const { paint } = placement.node
           const plan = planPixels(placement, frame)
           if (plan === undefined) continue
-          const source = sources.get(paint.source)
-          if (source === undefined) return yield* new MissingAsset({ kind: "source", key: paint.source })
-          const canvas = { width: plan.columns, height: plan.rows, rgba: new Uint8Array(plan.columns * plan.rows * 4) }
-          const inputs = new Map<string, Pixels.Canvas>()
-          for (const input of placement.node.inputs ?? []) {
+          const inputs: Array<{ readonly input: Scene.PixelsInput<Scene.Node>; readonly drawn: A }> = []
+          for (const [index, input] of (placement.node.inputs ?? []).entries()) {
             const scene = Scene.frame({ width: input.width, height: input.height }, Scene.group(input.children))
-            const rgba = yield* drawFrame(scene, yield* resolve(scene))
-            inputs.set(input.name, { width: input.width, height: input.height, rgba })
+            inputs.push({ input, drawn: yield* inPlace(scene, inputWithin(placement, index)) })
           }
-          yield* source.fill(canvas, paint.params ?? {}, inputs)
-          const href = yield* register(Png.encode(canvas))
           drawn.set(placement.path, {
-            href,
+            href: yield* resolver.pixels(placement, plan, inputs),
             x: paint.x,
             y: paint.y,
             width: paint.width,
@@ -1086,29 +1686,104 @@ export const resolveLayers = <E>({
         }
         const plan = planLayer(placement, frame)
         if (plan === undefined) continue
-        const pixels = yield* drawFrame(plan.frame, yield* resolve(plan.frame))
-        if (pixels.length !== frame.width * frame.height * 4) {
-          return yield* Effect.die(
-            new Error(
-              `A layer drew ${pixels.length} bytes; a ${frame.width}×${frame.height} RGBA frame has ${frame.width * frame.height * 4}`,
-            ),
-          )
-        }
-        const rgba = crop(pixels, frame.width, plan.columns, plan.rows)
-        if (placement.layer.filters !== undefined) {
-          Filters.apply({ rgba, width: plan.columns, height: plan.rows, ...plan.corner }, placement.layer.filters)
-        }
-        const href = yield* register(Png.encode({ width: plan.columns, height: plan.rows, rgba }))
-        drawn.set(placement.path, { href, ...plan.place, sampling: placement.layer.sampling ?? "smooth" })
+        const pixels = yield* inPlace(plan.frame, layerWithin(placement, plan.frame))
+        drawn.set(placement.path, {
+          href: yield* resolver.layer(placement, plan, pixels),
+          ...plan.place,
+          sampling: placement.layer.sampling ?? "smooth",
+        })
       }
       return drawn
-    })
+    },
+  )
   return resolve(scene)
 }
 
 /**
+ * Draws a frame's layers and its pixels from sources, innermost first, for `render` to show. A
+ * rasterizer passes `draw`, which draws a frame whose own layers are already drawn as straight
+ * RGBA over transparency, `register`, which makes a PNG an image it can draw, under the href it
+ * returns, and the composition's declared `sources`. A frame without either costs one walk of its
+ * tree. A node out of reach in a layer or an input is named where it is in `scene`.
+ *
+ * @category rendering
+ */
+export const resolveLayers = <E>({
+  scene,
+  fonts,
+  sources,
+  draw,
+  register,
+}: {
+  readonly scene: Scene.Frame
+  readonly fonts: Metrics.Fonts
+  readonly sources: ReadonlyMap<string, Pixels.Drawer>
+  readonly draw: (frame: Scene.Frame, layers: Layers) => Effect.Effect<Uint8Array, E>
+  readonly register: (png: Uint8Array) => Effect.Effect<string, E>
+}): Effect.Effect<Layers, E | MissingAsset | Pixels.SourceError | OutOfReachError> =>
+  resolveWith<Uint8Array, E | MissingAsset | Pixels.SourceError>(scene, fonts, {
+    frame: draw,
+    layer: Effect.fnUntraced(function* ({ layer }, plan, pixels) {
+      const { width, height } = plan.frame
+      if (pixels.length !== width * height * 4) {
+        return yield* Effect.die(
+          new Error(`A layer drew ${pixels.length} bytes; a ${width}×${height} RGBA frame has ${width * height * 4}`),
+        )
+      }
+      const rgba = crop(pixels, width, plan.columns, plan.rows)
+      if (layer.filters !== undefined) {
+        Filters.apply({ rgba, width: plan.columns, height: plan.rows, ...plan.corner }, layer.filters)
+      }
+      return yield* register(Png.encode({ width: plan.columns, height: plan.rows, rgba }))
+    }),
+    pixels: Effect.fnUntraced(function* ({ node: { paint } }, plan, inputs) {
+      const source = sources.get(paint.source)
+      if (source === undefined) return yield* new MissingAsset({ kind: "source", key: paint.source })
+      const canvas = { width: plan.columns, height: plan.rows, rgba: new Uint8Array(plan.columns * plan.rows * 4) }
+      const canvases = new Map(
+        inputs.map(({ input: { name, width, height }, drawn }) => [name, { width, height, rgba: drawn }] as const),
+      )
+      yield* source.fill(canvas, paint.params ?? {}, canvases)
+      return yield* register(Png.encode(canvas))
+    }),
+  })
+
+/**
+ * Whether resvg can draw a frame, without drawing a pixel: it writes the frame as a render for resvg
+ * writes it, each layer's children on the layer's own pixels and each input of a pixels node on its
+ * own, then the frame with a blank picture in each one's place. It fails with `OutOfReachError` for
+ * the first node resvg couldn't reach, named where it is in `scene`, or with what else stops writing
+ * the frame. It doesn't read the pixels sources: one the composition doesn't declare isn't found.
+ *
+ * @category rendering
+ */
+export const reach = Effect.fnUntraced(function* ({
+  scene,
+  fonts,
+  hrefs,
+}: {
+  readonly scene: Scene.Frame
+  /** The declared fonts: the keys text may name, their faces, and the metrics boxes are sized with. */
+  readonly fonts: Metrics.Fonts
+  /** The frame's pictures and pixels; empty links will do, as nothing is drawn. */
+  readonly hrefs: Hrefs
+}) {
+  const write = (frame: Scene.Frame, layers: Layers) => render({ scene: frame, fonts, hrefs, layers, backend: "resvg" })
+  const layers = yield* resolveWith(scene, fonts, {
+    frame: write,
+    layer: () => Effect.succeed(""),
+    pixels: () => Effect.succeed(""),
+  })
+  yield* write(scene, layers)
+})
+
+/**
  * A scene frame as SVG: its text laid out with the declared fonts' metrics, its pictures and pixels
- * referred to as `hrefs` says, and its layers as `resolveLayers` drew them.
+ * referred to as `hrefs` says, and its layers as `resolveLayers` drew them. It writes only what can
+ * change one of the frame's pixels: a node faded out, empty, out of view or clipped away is left out,
+ * and so is a group left with nothing to show. Filters work on the frame's pixels, so a blur or a
+ * shadow under a turn or a zoom covers all it reaches; under a skew, or a turn of an uneven scale, a
+ * blur stays round on the frame, where SVG would stretch it with the group.
  *
  * @category rendering
  */
@@ -1117,6 +1792,7 @@ export const render = Effect.fnUntraced(function* ({
   fonts,
   hrefs,
   layers = noLayers,
+  backend,
 }: {
   readonly scene: Scene.Frame
   /** The declared fonts: the keys text may name, their faces, and the metrics boxes are sized with. */
@@ -1124,14 +1800,36 @@ export const render = Effect.fnUntraced(function* ({
   readonly hrefs: Hrefs
   /** The frame's layers, drawn by `resolveLayers`. Without them, a layer draws as a plain group. */
   readonly layers?: Layers
+  /**
+   * The backend that draws the SVG. resvg aborts the process on a group it draws on pixels of its
+   * own that lands too far from the pixels it joins: for resvg, such a group is drawn so it lands in
+   * reach, or the frame fails with `OutOfReachError` when it can't be, and shadows move by whole
+   * pixels, as resvg moves them. Skia needs neither.
+   */
+  readonly backend: Rasterizer.Backend
 }) {
   const { width, height, root } = scene
   const fallback = yield* faceOf(fonts, fonts.defaultFamily)
   const defs: Definitions = { entries: [] }
-  const contents = yield* draw(root, { fonts, hrefs, defs, layers, path: rootPath })
+  const frame = { left: 0, top: 0, right: width, bottom: height }
+  const reach = backend === "resvg" ? { x: 2 * width - width / 8, y: 2 * height - height / 8 } : undefined
+  const contents = yield* draw(root, {
+    fonts,
+    hrefs,
+    defs,
+    layers,
+    path: rootPath,
+    sight: { toFrame: identity, view: frame },
+    reach,
+    wholeOffsets: backend === "resvg",
+    root,
+  })
+  const out =
+    reach === undefined ? undefined : contents?.pixmaps.find(({ box }) => !fits(reach, box, { x: 0, y: 0 }, frame))
+  if (out !== undefined) return yield* outOfReach(root, out)
   const definitions = defs.entries.length === 0 ? "" : `<defs>${defs.entries.join("")}</defs>`
   return (
     `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="${width}" height="${height}" ` +
-    `viewBox="0 0 ${width} ${height}"${faceAttributes(fallback)}>${definitions}${contents}</svg>\n`
+    `viewBox="0 0 ${width} ${height}"${faceAttributes(fallback)}>${definitions}${contents?.svg ?? ""}</svg>\n`
   )
 })

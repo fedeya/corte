@@ -6,7 +6,7 @@ import type * as Scope from "effect/Scope"
 import type * as Scene from "../scene.ts"
 import type { SourceError } from "../pixels.ts"
 import type { AssetError, Loaded } from "./assets.ts"
-import type { MissingAsset } from "./svg.ts"
+import type { MissingAsset, OutOfReachError } from "./svg.ts"
 
 /**
  * The rasterizers there are: resvg, and Skia on the CPU.
@@ -127,11 +127,11 @@ export class RasterError extends Schema.TaggedError<RasterError>("corte/Rasteriz
 
 /**
  * Why a frame couldn't be drawn: the backend failed, the frame names an asset that isn't there,
- * or a source of pixels couldn't draw.
+ * a source of pixels couldn't draw, or resvg couldn't reach a group in it.
  *
  * @category errors
  */
-export type DrawError = RasterError | MissingAsset | AssetError | SourceError
+export type DrawError = RasterError | MissingAsset | OutOfReachError | AssetError | SourceError
 
 /**
  * A rasterizer ready for the frames of one composition, with its assets loaded.

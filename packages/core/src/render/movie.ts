@@ -725,8 +725,13 @@ export const render = Effect.fn("Movie.render")(function* <E>({
   const stages = yield* Ref.make({ sceneMs: 0, rasterMs: 0 })
   const completed = yield* Ref.make(0)
   const renderFrame = Effect.fnUntraced(function* (index: number) {
-    const [sceneTime, frame] = yield* Effect.timed(sceneAt(Composition.FrameIndex.make(startFrame + index)))
-    const [rasterTime, pixels] = yield* Effect.timed(canvas.rgba(frame, background))
+    const at = Composition.FrameIndex.make(startFrame + index)
+    const [sceneTime, frame] = yield* Effect.timed(sceneAt(at))
+    const [rasterTime, pixels] = yield* Effect.timed(
+      canvas
+        .rgba(frame, background)
+        .pipe(Effect.catchTag("OutOfReachError", (error) => Effect.fail(error.inFrame(at)))),
+    )
     yield* Ref.update(stages, ({ sceneMs, rasterMs }) => ({
       sceneMs: sceneMs + Duration.toMillis(sceneTime),
       rasterMs: rasterMs + Duration.toMillis(rasterTime),
