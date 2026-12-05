@@ -8,7 +8,7 @@ A film's sound is what its timeline plays where it is: sounds, synthesized or fr
 
 ## Sound effects
 
-`Foley` is a catalog of the effects a video cuts on, synthesized in TypeScript, with nothing to find or license, as `GoogleFonts` is of fonts. Each is a function of its options, a whoosh's `length`, a hit's `pitch`, and a film's timeline plays it where it is, `Sound.play(Foley.impact())`. Each is made with `Sound.make` from corte's public API, so any of them can be copied from its source and changed.
+`Foley` is a catalog of the effects a video cuts on, synthesized in TypeScript, with nothing to find or license, as `GoogleFonts` is of fonts. Each is a function of its options, a whoosh's `length`, a hit's `rate`, played faster or slower as a tape, and a film's timeline plays it where it is, `Sound.play(Foley.impact())`. Each is made with `Sound.make` from corte's public API, so any of them can be copied from its source and changed.
 
 ```ts
 import { Effect } from "effect"
@@ -51,7 +51,7 @@ Playing a file needs the loaded assets, which the film provides. Make each file 
 
 ## Filters
 
-A film's sounds and lines go through `filters` before they're mixed, in order, as a channel strip's inserts. `Mix` has the primitives: `highpass(hertz)` and `lowpass(hertz)` cut below or above a frequency, `eq({ frequency, gain, width })` raises or lowers a band, `drive(amount)` breaks it up, `crush({ bits, rate })` makes it grainy, `compress(amount)` evens it out, `echo({ delay, decay })` repeats it, `reverb({ tail, wet })` rings it in a space, `pitch(semitones)` moves it up or down, and `tremolo({ rate, depth })` makes it waver. One out of range, a lowpass past hearing, fails the film and names what goes through it.
+A film's sounds and lines go through `filters` before they're mixed, in order, as a channel strip's inserts. `Mix` has the primitives: `highpass(hertz)` and `lowpass(hertz)` cut below or above a frequency, `eq({ frequency, gain, width })` raises or lowers a band, `drive(amount)` breaks it up, `crush({ bits, sampleRate })` makes it grainy, `compress(amount)` evens it out, `echo({ delay, decay })` repeats it, `reverb({ tail, wet })` rings it in a space, `pitch(semitones)` moves it up or down, and `tremolo({ frequency, depth })` makes it waver. One out of range, a lowpass past hearing, fails the film and names what goes through it.
 
 `Futz` is a catalog of chains of them, as `Foley` is of effects, each a function of its options: `telephone`, `radio`, `megaphone`, `walkieTalkie` and `stadium`; the spaces `room`, `hall`, `cathedral`, `cave`, `nextRoom` and `underwater`; and the characters `monster`, `chipmunk`, `robot` and `ghost`. Two go in a row, `[...Futz.telephone(), ...Futz.hall()]`, and when none fits, copy the closest from its source.
 

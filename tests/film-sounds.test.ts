@@ -63,21 +63,21 @@ describe("A film's sounds", () => {
     }).pipe(Effect.provide(services)),
   )
 
-  it.effect("plays a struck effect at a pitch, as a tape faster or slower, named by what isn't its default", () =>
+  it.effect("plays a struck effect at a rate, as a tape faster or slower, named by what isn't its default", () =>
     Effect.gen(function* () {
-      expect(Foley.impact({ pitch: 1 })).toBe(Foley.impact())
-      expect(Foley.impact({ pitch: 2 }).name).toBe("corte/impact (pitch: 2)")
-      expect(Duration.toMillis(Foley.impact({ pitch: 2 }).length)).toBeCloseTo(300)
-      expect(Duration.toMillis(Foley.impact({ pitch: 0.5 }).length)).toBeCloseTo(1200)
+      expect(Foley.impact({ rate: 1 })).toBe(Foley.impact())
+      expect(Foley.impact({ rate: 2 }).name).toBe("corte/impact (rate: 2)")
+      expect(Duration.toMillis(Foley.impact({ rate: 2 }).length)).toBeCloseTo(300)
+      expect(Duration.toMillis(Foley.impact({ rate: 0.5 }).length)).toBeCloseTo(1200)
       // A register struck once rings out sooner than one struck twice, its default.
       expect(Foley.kaching({ strikes: 2 })).toBe(Foley.kaching())
       expect(Duration.toMillis(Foley.kaching({ strikes: 1 }).length)).toBeCloseTo(880)
       expect(Duration.toMillis(Foley.kaching().length)).toBeCloseTo(1000)
-      // A pitch that isn't one fails the film when it's played, saying why.
+      // A rate that isn't one fails the film when it's played, saying why.
       const film = Film.composition({
         video,
         assets,
-        timeline: () => Film.shot(Black, Effect.andThen(Sound.play(Foley.zap({ pitch: 0 })), Effect.sleep("1 second"))),
+        timeline: () => Film.shot(Black, Effect.andThen(Sound.play(Foley.zap({ rate: 0 })), Effect.sleep("1 second"))),
       })
       const error = yield* Effect.flip(Composition.prepare(film, undefined))
       expect(error.message).toContain(`"corte/zap" can't take its args`)

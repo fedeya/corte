@@ -58,8 +58,8 @@ const effect = (id: string) =>
     Highpass: ({ frequency }) => `highpass=f=${frequency}:poles=2`,
     Lowpass: ({ frequency }) => `lowpass=f=${frequency}:poles=2`,
     Eq: ({ frequency, gain, width }) => `equalizer=f=${frequency}:t=o:w=${width}:g=${gain}`,
-    Crush: ({ bits, rate }) =>
-      `acrusher=bits=${bits}:mode=lin:mix=1:samples=${Math.max(1, Math.min(250, Math.round(sampleRate / rate)))}`,
+    Crush: ({ bits, sampleRate: kept }) =>
+      `acrusher=bits=${bits}:mode=lin:mix=1:samples=${Math.max(1, Math.min(250, Math.round(sampleRate / kept)))}`,
     Compress: ({ amount }) =>
       // From a threshold of -6 dB at a ratio of 1, untouched, to -30 dB at 10, made up by up to 12 dB.
       `acompressor=threshold=${(10 ** (-(6 + 24 * amount) / 20)).toFixed(5)}:ratio=${(1 + 9 * amount).toFixed(3)}:` +
@@ -70,7 +70,7 @@ const effect = (id: string) =>
       const rate = Math.round(sampleRate * 2 ** (semitones / 12))
       return `asetrate=${rate},aresample=${sampleRate},atempo=${(sampleRate / rate).toFixed(6)}`
     },
-    Tremolo: ({ rate, depth }) => `tremolo=f=${rate}:d=${depth}`,
+    Tremolo: ({ frequency, depth }) => `tremolo=f=${frequency}:d=${depth}`,
     Drive: ({ amount }) => {
       // Pushed into a soft clipper, then brought back down near its own level.
       const gain = 1 + 15 * amount

@@ -63,13 +63,13 @@ export const eq = (options: {
   Filter.cases.Eq.make({ frequency: options.frequency, gain: options.gain, width: options.width ?? 1 }, unchecked)
 
 /**
- * Keeps `bits` bits of each sample, from 1 to 16, and `rate` samples a second, from 1,000 to 48,000,
+ * Keeps `bits` bits of each sample, from 1 to 16, and `sampleRate` samples a second, from 1,000 to 48,000,
  * 48,000 by default: the grain of a toy, a game console, a robot.
  *
  * @category filters
  */
-export const crush = (options: { readonly bits: number; readonly rate?: number | undefined }): Filter =>
-  Filter.cases.Crush.make({ bits: options.bits, rate: options.rate ?? 48_000 }, unchecked)
+export const crush = (options: { readonly bits: number; readonly sampleRate?: number | undefined }): Filter =>
+  Filter.cases.Crush.make({ bits: options.bits, sampleRate: options.sampleRate ?? 48_000 }, unchecked)
 
 /**
  * Evens out its loud and quiet parts, `amount` from 0, untouched, to 1, flat and close: a radio
@@ -107,13 +107,13 @@ export const reverb = (options: { readonly tail: Duration.Input; readonly wet?: 
 export const pitch = (semitones: number): Filter => Filter.cases.Pitch.make({ semitones }, unchecked)
 
 /**
- * Swells and dips its loudness `rate` times a second, from 0.1 to 20, `depth` from 0, steady, to 1,
+ * Swells and dips its loudness `frequency` times a second, from 0.1 to 20, `depth` from 0, steady, to 1,
  * to silence: a wobbling signal, a ghost.
  *
  * @category filters
  */
-export const tremolo = (options: { readonly rate: number; readonly depth: number }): Filter =>
-  Filter.cases.Tremolo.make({ rate: options.rate, depth: options.depth }, unchecked)
+export const tremolo = (options: { readonly frequency: number; readonly depth: number }): Filter =>
+  Filter.cases.Tremolo.make({ frequency: options.frequency, depth: options.depth }, unchecked)
 
 /**
  * Fades every sound of `role` to the gain `to`, from now, over `over`: at once without it. A gain

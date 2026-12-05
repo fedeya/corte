@@ -60,7 +60,7 @@ const Tail = Schema.Duration.check(
 )
 const Semitones = Schema.Finite.check(Schema.isBetween({ minimum: -12, maximum: 12 }))
 const Bits = Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 16 }))
-const Rate = Schema.Finite.check(Schema.isBetween({ minimum: 1000, maximum: 48_000 }))
+const SampleRate = Schema.Finite.check(Schema.isBetween({ minimum: 1000, maximum: 48_000 }))
 const Decibels = Schema.Finite.check(Schema.isBetween({ minimum: -24, maximum: 24 }))
 const Octaves = Schema.Finite.check(Schema.isBetween({ minimum: 0.1, maximum: 4 }))
 const Wobble = Schema.Finite.check(Schema.isBetween({ minimum: 0.1, maximum: 20 }))
@@ -74,12 +74,12 @@ const Wobble = Schema.Finite.check(Schema.isBetween({ minimum: 0.1, maximum: 20 
  * - `Lowpass` cuts what is above it: muffled, as through a wall.
  * - `Eq` raises or lowers by `gain` decibels a band `width` octaves wide around `frequency`.
  * - `Drive` overdrives it, from 0, clean, to 1, broken up.
- * - `Crush` keeps `bits` bits of each sample and `rate` samples a second: a toy, a robot.
+ * - `Crush` keeps `bits` bits of each sample and `sampleRate` samples a second: a toy, a robot.
  * - `Compress` evens out its loud and quiet parts, from 0, untouched, to 1, flat and close.
  * - `Echo` repeats it `delay` apart, each repeat `decay` times as loud as the one before.
  * - `Reverb` rings in a space whose sound dies away over `tail`, `wet` from 0, dry, to 1.
  * - `Pitch` moves it `semitones` up or down, at its own speed.
- * - `Tremolo` swells and dips its loudness `rate` times a second, `depth` from 0 to 1.
+ * - `Tremolo` swells and dips its loudness `frequency` times a second, `depth` from 0 to 1.
  *
  * @category models
  */
@@ -88,12 +88,12 @@ export const Filter = Schema.TaggedUnion({
   Lowpass: { frequency: Hertz },
   Eq: { frequency: Hertz, gain: Decibels, width: Octaves },
   Drive: { amount: Unit },
-  Crush: { bits: Bits, rate: Rate },
+  Crush: { bits: Bits, sampleRate: SampleRate },
   Compress: { amount: Unit },
   Echo: { delay: Delay, decay: Unit },
   Reverb: { tail: Tail, wet: Unit },
   Pitch: { semitones: Semitones },
-  Tremolo: { rate: Wobble, depth: Unit },
+  Tremolo: { frequency: Wobble, depth: Unit },
 })
 export type Filter = typeof Filter.Type
 
@@ -566,7 +566,7 @@ const rangeOf = (filter: Filter): string => {
     case "Pitch":
       return "a pitch is from -12 to 12 semitones"
     case "Tremolo":
-      return "a tremolo's rate is from 0.1 to 20 a second and its depth from 0 to 1"
+      return "a tremolo's frequency is from 0.1 to 20 Hz and its depth from 0 to 1"
     default:
       return "make each filter with one of Mix's, such as Mix.lowpass(900)"
   }
@@ -584,7 +584,7 @@ const describe = (filter: Filter): string => {
     case "Eq":
       return `an eq of ${filter.gain} dB at ${filter.frequency} Hz, ${filter.width} octaves wide`
     case "Crush":
-      return `a crush to ${filter.bits} bits at ${filter.rate} samples a second`
+      return `a crush to ${filter.bits} bits at ${filter.sampleRate} samples a second`
     case "Compress":
       return `a compression of ${filter.amount}`
     case "Echo":
@@ -594,7 +594,7 @@ const describe = (filter: Filter): string => {
     case "Pitch":
       return `a pitch of ${filter.semitones} semitones`
     case "Tremolo":
-      return `a tremolo ${filter.rate} times a second, ${filter.depth} deep`
+      return `a tremolo ${filter.frequency} times a second, ${filter.depth} deep`
     default:
       return "a filter corte doesn't know"
   }

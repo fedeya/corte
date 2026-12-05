@@ -11,32 +11,33 @@ const sine = (cycles: number) => Math.sin(2 * Math.PI * cycles)
 const hertz = (note: number) => 440 * 2 ** ((note - 69) / 12)
 const attack = (age: number, rate: number) => Math.min(1, age * rate)
 
-const Pitch = Schema.Finite.check(Schema.isGreaterThan(0))
+const Rate = Schema.Finite.check(Schema.isBetween({ minimum: 0.1, maximum: 10 }))
 const Positive = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))
 
 /**
- * How a struck sound is played: `pitch` 1 as it was made, 2 an octave up and half as long, 0.5 an
- * octave down and twice as long, as a tape played faster or slower.
+ * How fast a struck sound is played, as a tape is and as `Footage`'s `rate` plays a video's sound:
+ * `rate` 1 as it was made, 2 twice as fast, an octave up and half as long, 0.5 an octave down and
+ * twice as long, from 0.1 to 10. To move a sound's pitch and keep its length, use `Mix.pitch`.
  *
  * @category models
  */
 export interface Struck {
-  readonly pitch?: number | undefined
+  readonly rate?: number | undefined
 }
 
 // Options left out, or given as their defaults, are left out of the args, so the sound made as it was
-// is named by its kind alone: `corte/impact`, and `corte/impact (pitch: 2)` an octave up.
+// is named by its kind alone: `corte/impact`, and `corte/impact (rate: 2)` an octave up.
 const given = <A>(value: A | undefined, otherwise: A): A | undefined => (value === otherwise ? undefined : value)
 
-// A struck sound, `seconds` long at pitch 1, that a pitch plays faster or slower.
+// A struck sound, `seconds` long at rate 1, that a rate plays faster or slower.
 const struck = (name: string, seconds: number, render: Sound.Play) => {
-  const kind = Sound.make(`corte/${name}`, { args: { pitch: Schema.optionalKey(Pitch) } }, ({ pitch = 1 }) => ({
-    length: Duration.seconds(seconds / pitch),
-    render: (age, noise) => render(age * pitch, noise),
+  const kind = Sound.make(`corte/${name}`, { args: { rate: Schema.optionalKey(Rate) } }, ({ rate = 1 }) => ({
+    length: Duration.seconds(seconds / rate),
+    render: (age, noise) => render(age * rate, noise),
   }))
   return (options: Struck = {}): Sound.Sound => {
-    const pitch = given(options.pitch, 1)
-    return kind(pitch === undefined ? {} : { pitch })
+    const rate = given(options.rate, 1)
+    return kind(rate === undefined ? {} : { rate })
   }
 }
 
@@ -105,7 +106,7 @@ export const riser = (options: { readonly length?: Duration.Input | undefined } 
  * import { Foley, Sound } from "corte"
  *
  * // A lighter one, a fifth up.
- * export const land = Sound.play(Foley.impact({ pitch: 1.5 }))
+ * export const land = Sound.play(Foley.impact({ rate: 1.5 }))
  * ```
  *
  * @category hits
@@ -199,16 +200,16 @@ export const shing = struck(
 
 const registers = Sound.make(
   "corte/kaching",
-  { args: { pitch: Schema.optionalKey(Pitch), strikes: Schema.optionalKey(Positive) } },
-  ({ pitch = 1, strikes = 2 }) => {
+  { args: { rate: Schema.optionalKey(Rate), strikes: Schema.optionalKey(Positive) } },
+  ({ rate = 1, strikes = 2 }) => {
     const bell = (late: number) =>
       late <= 0
         ? 0
         : (sine(2093 * late) + 0.7 * sine(2637 * late) + 0.5 * sine(3136 * late)) * 0.13 * Math.exp(-5 * late)
     return {
-      length: Duration.seconds((0.76 + 0.12 * strikes) / pitch),
+      length: Duration.seconds((0.76 + 0.12 * strikes) / rate),
       render: (age, noise) => {
-        const at = age * pitch
+        const at = age * rate
         let rung = noise() * 0.4 * Math.exp(-80 * at)
         for (let strike = 0; strike < strikes; strike++) rung += bell(at - 0.02 - 0.12 * strike)
         return rung
@@ -224,15 +225,15 @@ const registers = Sound.make(
  * import { Foley, Sound } from "corte"
  *
  * // Higher, and struck once.
- * export const sold = Sound.play(Foley.kaching({ pitch: 1.5, strikes: 1 }))
+ * export const sold = Sound.play(Foley.kaching({ rate: 1.5, strikes: 1 }))
  * ```
  *
  * @category metal
  */
 export const kaching = (options: Struck & { readonly strikes?: number | undefined } = {}): Sound.Sound => {
-  const pitch = given(options.pitch, 1)
+  const rate = given(options.rate, 1)
   const strikes = given(options.strikes, 2)
-  return registers({ ...(pitch === undefined ? {} : { pitch }), ...(strikes === undefined ? {} : { strikes }) })
+  return registers({ ...(rate === undefined ? {} : { rate }), ...(strikes === undefined ? {} : { strikes }) })
 }
 
 const chimes = Sound.make("corte/chime", { args: { notes: Schema.Array(Schema.Finite) } }, ({ notes }) => ({

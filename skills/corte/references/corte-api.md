@@ -344,8 +344,8 @@ const line = yield* Narrator.say("And the payoff.")         // { start, end }: a
   film's when it starts outside every shot, as a score's bed does.
 - **`Foley`, corte's catalog of sound effects**, synthesized, nothing to license, each a function
   of its options: the hits and clicks `Foley.impact()`, `chop`, `clack`, `click`, `snip`, `pop`,
-  `shing`, `zap`, `powerDown`, each with a `pitch` (2 an octave up and half as long), and
-  `kaching({ pitch, strikes })`, `whoosh({ length })` with its `peak`, `riser({ length })`,
+  `shing`, `zap`, `powerDown`, each with a `rate`, as a tape's (2 an octave up and half as long), and
+  `kaching({ rate, strikes })`, `whoosh({ length })` with its `peak`, `riser({ length })`,
   `chime({ notes })`, `sweep({ from, to, length })`. Each is made with `Sound.make` from the public
   API: when its options aren't enough, copy it from its source and change it.
 - **Sounds of your own:** `Sound.synth(name, { length, points, render: (age, noise) => sample })`
@@ -370,8 +370,8 @@ const line = yield* Narrator.say("And the payoff.")         // { start, end }: a
   down under a line: `yield* Mix.fade("effects", { to: 0.4, over: "0.2 seconds" })`.
 - **Filters** on a sound or a line, in order: the primitives `Mix.highpass(hertz)`,
   `Mix.lowpass(hertz)`, `Mix.eq({ frequency, gain, width })`, `Mix.drive(amount)`,
-  `Mix.crush({ bits, rate })`, `Mix.compress(amount)`, `Mix.echo({ delay, decay })`,
-  `Mix.reverb({ tail, wet })`, `Mix.pitch(semitones)`, `Mix.tremolo({ rate, depth })`; and **`Futz`**,
+  `Mix.crush({ bits, sampleRate })`, `Mix.compress(amount)`, `Mix.echo({ delay, decay })`,
+  `Mix.reverb({ tail, wet })`, `Mix.pitch(semitones)`, `Mix.tremolo({ frequency, depth })`; and **`Futz`**,
   a catalog of chains of them, each a function of its options: devices `telephone`, `radio`,
   `megaphone`, `walkieTalkie`, `stadium` (`{ grit }` or `{ tail, wet }`); spaces `room`, `hall`,
   `cathedral`, `cave`, `nextRoom`, `underwater`; characters `monster({ semitones })`, `chipmunk`,

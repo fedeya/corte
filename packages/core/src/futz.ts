@@ -89,7 +89,7 @@ export const megaphone = ({ grit = 0.6 }: Speaker = {}): ReadonlyArray<Mix.Filte
 export const walkieTalkie = ({ grit = 0.5 }: Speaker = {}): ReadonlyArray<Mix.Filter> => [
   Mix.highpass(500),
   Mix.lowpass(2800),
-  Mix.crush({ bits: 8, rate: 8000 }),
+  Mix.crush({ bits: 8, sampleRate: 8000 }),
   Mix.compress(0.7),
   Mix.drive(grit),
 ]
@@ -162,7 +162,7 @@ export const nextRoom = (): ReadonlyArray<Mix.Filter> => [
  */
 export const underwater = (): ReadonlyArray<Mix.Filter> => [
   Mix.lowpass(500),
-  Mix.tremolo({ rate: 3, depth: 0.25 }),
+  Mix.tremolo({ frequency: 3, depth: 0.25 }),
   Mix.reverb({ tail: "0.5 seconds", wet: 0.35 }),
 ]
 
@@ -206,8 +206,8 @@ export const chipmunk = ({
  * @category characters
  */
 export const robot = ({ bits = 6 }: { readonly bits?: number | undefined } = {}): ReadonlyArray<Mix.Filter> => [
-  Mix.crush({ bits, rate: 12_000 }),
-  Mix.tremolo({ rate: 20, depth: 0.6 }),
+  Mix.crush({ bits, sampleRate: 12_000 }),
+  Mix.tremolo({ frequency: 20, depth: 0.6 }),
   Mix.compress(0.5),
 ]
 
@@ -218,6 +218,6 @@ export const robot = ({ bits = 6 }: { readonly bits?: number | undefined } = {})
  */
 export const ghost = ({ tail = "3 seconds", wet = 0.6 }: Space = {}): ReadonlyArray<Mix.Filter> => [
   Mix.pitch(-2),
-  Mix.tremolo({ rate: 5, depth: 0.4 }),
+  Mix.tremolo({ frequency: 5, depth: 0.4 }),
   Mix.reverb({ tail, wet }),
 ]

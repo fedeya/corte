@@ -268,7 +268,7 @@ it.live("moves a pitch, lifts a band, wavers, and plays every filter in a chain"
           yield* Sound.play(tone("band", 1000, 1), { filters: [Mix.eq({ frequency: 1000, gain: 12 })] })
           yield* at(0.9)
           // Wavering four times a second on the left; the same band, untouched, on the right.
-          yield* Sound.play(tone("steady", 300, 0), { filters: [Mix.tremolo({ rate: 4, depth: 1 })] })
+          yield* Sound.play(tone("steady", 300, 0), { filters: [Mix.tremolo({ frequency: 4, depth: 1 })] })
           yield* Sound.play(tone("plain", 1000, 1))
         }),
       ),
@@ -292,12 +292,12 @@ it.live("moves a pitch, lifts a band, wavers, and plays every filter in a chain"
       Mix.lowpass(8000),
       Mix.eq({ frequency: 800, gain: -6, width: 2 }),
       Mix.drive(0.3),
-      Mix.crush({ bits: 6, rate: 11_025 }),
+      Mix.crush({ bits: 6, sampleRate: 11_025 }),
       Mix.compress(0.8),
       Mix.echo({ delay: "120 millis", decay: 0.3 }),
       Mix.reverb({ tail: "1 second" }),
       Mix.pitch(-5),
-      Mix.tremolo({ rate: 6, depth: 0.5 }),
+      Mix.tremolo({ frequency: 6, depth: 0.5 }),
     ]
     const chains = [
       Futz.telephone({ grit: 0.2 }),
