@@ -52,6 +52,74 @@ it.live("writes a complete H.264 MP4 from a stream of RGBA frames", () =>
   }).pipe(Effect.provide(services)),
 )
 
+const colour = Schema.fromJsonString(
+  Schema.Struct({
+    streams: Schema.Tuple([
+      Schema.Struct({
+        color_range: Schema.String,
+        color_space: Schema.String,
+        color_primaries: Schema.String,
+        color_transfer: Schema.String,
+      }),
+    ]),
+  }),
+)
+
+it.live.each(["mp4", "webm", "mov"])(
+  "converts with BT.709 and marks it in a %s, so players show the colours drawn",
+  (format) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const path = yield* Path.Path
+      const processes = yield* ChildProcessSpawner.ChildProcessSpawner
+      const directory = yield* fs.makeTempDirectoryScoped()
+      const output = path.join(directory, `red.${format}`)
+      const red = new Uint8Array(video.width * video.height * 4)
+      for (let i = 0; i < red.length; i += 4) red.set([255, 0, 0, 255], i)
+      yield* Movie.write({ video, output, frames: Stream.make(red, red, red) })
+
+      const tags = yield* processes.string(
+        ChildProcess.make("ffprobe", [
+          "-v",
+          "error",
+          "-select_streams",
+          "v:0",
+          "-show_entries",
+          "stream=color_range,color_space,color_primaries,color_transfer",
+          "-of",
+          "json",
+          output,
+        ]),
+      )
+      expect((yield* Schema.decodeEffect(colour)(tags)).streams).toEqual([
+        { color_range: "tv", color_space: "bt709", color_primaries: "bt709", color_transfer: "bt709" },
+      ])
+      // Read as BT.709 whatever the file says: with BT.601's matrix, red came back as (255, 24, 0).
+      const decoded = path.join(directory, "red.rgb")
+      const read = (into: string, filter: string) =>
+        processes.exitCode(
+          ChildProcess.make("ffmpeg", [
+            "-v",
+            "error",
+            "-i",
+            output,
+            "-frames:v",
+            "1",
+            "-vf",
+            filter,
+            "-pix_fmt",
+            "rgb24",
+            "-f",
+            "rawvideo",
+            into,
+          ]),
+        )
+      expect(yield* read(decoded, "scale=in_color_matrix=bt709:in_range=tv")).toBe(0)
+      const [r = 0, g = 0, b = 0] = yield* fs.readFile(decoded)
+      expect(Math.abs(r - 255) + g + b).toBeLessThanOrEqual(4)
+    }).pipe(Effect.provide(services)),
+)
+
 it.live("preserves the previous output and removes staging on frame failure", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem
