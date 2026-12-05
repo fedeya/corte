@@ -444,7 +444,7 @@ class Pixels<Msg, R = never> extends Holder<Msg, R> {
  * `width` by `height`, under its name. A 3D source paints a thing with it as with any texture:
  * `h.pixels.source(World.with(world)).geometry(box).children(h.texture.name("screen").geometry({ width: 1080, height: 1920 }).children(...))`.
  */
-class Texture<Msg, R = never> extends Holder<Msg, R> {
+class Texture<Msg, R = never> extends View.ElementBuilder<Msg, R> {
   declare readonly "~With"?: Texture<Msg, R | this["~Add"]>
 
   /** The name the source knows it by. */
@@ -456,16 +456,22 @@ class Texture<Msg, R = never> extends Holder<Msg, R> {
    * How many pixels it has across and down. What it holds is drawn in them, from its top-left
    * corner, and a view inside that reads `Video.Size` gets this size: the texture is its frame.
    */
-  geometry(size: Pick<Scene.PixelsInput<never>, "width" | "height">): this {
+  geometry<This extends Texture<Msg, R>>(
+    this: This & { readonly "~filled"?: undefined },
+    size: Pick<Scene.PixelsInput<never>, "width" | "height">,
+  ): This {
     return merge(this, size)
   }
 
-  /** What it draws, laid out in its own pixels: `Video.Size` inside is the texture's. */
-  override children<This, const C extends ReadonlyArray<DrawnInput<Msg, unknown>>>(
+  /**
+   * What it draws, laid out in its own pixels: `Video.Size` inside is the texture's. Its size is
+   * given first and stays: what it holds is laid out at that size, so `geometry` can't follow.
+   */
+  children<This, const C extends ReadonlyArray<DrawnInput<Msg, unknown>>>(
     this: This,
     ...inputs: C
-  ): View.WithRequirements<This, View.Requirements<C[number]>>
-  override children(...inputs: ReadonlyArray<View.Input<Msg, unknown>>): unknown {
+  ): Filled<View.WithRequirements<This, View.Requirements<C[number]>>>
+  children(...inputs: ReadonlyArray<View.Input<Msg, unknown>>): unknown {
     // `Needs` gives `children` only once `geometry` is given, so the size is here.
     const { width, height } = sizeOf(this.elementProps["paint"])
     // One child goes in as it is, so its path is what it was; several, in a group.
@@ -477,6 +483,12 @@ class Texture<Msg, R = never> extends Holder<Msg, R> {
     return View.withNoTextContent(this, [underSize({ width, height }, held)], { name, textParents })
   }
 }
+
+// A texture with what it holds: its contents were laid out at its size, so its size is settled. A
+// `geometry` after `children` would draw the texture at one size and lay out what it holds at another.
+// The mark a filled texture carries, which its `geometry` refuses: the message is what the type
+// checker prints. Methods that hand the texture back, such as `key` and `name`, keep it.
+type Filled<B> = B & { readonly "~filled": "a texture's size is given before its children, which are laid out at it" }
 
 // An element or a node, as a view returns one: not a list, text or nothing.
 const isContent = <Msg>(input: View.Input<Msg, unknown> | undefined): input is View.Content<Msg, unknown> =>

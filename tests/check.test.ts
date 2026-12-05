@@ -537,6 +537,21 @@ describe("corte check", () => {
           ["text_off_texture", 0, 10],
         ])
         expect(picture[0]?.message).toMatch(/lies wholly outside it, so it doesn't show: .*own 100×40 pixels/)
+
+        // What a texture holds is laid out at its size, so the size can't change after it.
+        const Resized = Video.view({
+          name: "Resized",
+          view: (h) => {
+            const screen = h.texture
+              .name("screen")
+              .geometry({ width: 100, height: 40 })
+              .children(Caption(h, {}))
+              .key("s")
+            // @ts-expect-error a texture's size is given before its children, which are laid out at it
+            return screen.geometry({ width: 320, height: 180 })
+          },
+        })
+        expect(Resized).toBeDefined()
       }).pipe(Effect.provide(services)),
   )
 
