@@ -484,6 +484,25 @@ export class UnknownSceneError extends Schema.TaggedError<UnknownSceneError>("co
 }
 
 /**
+ * A film has no nest named `nest` to draw alone or work on: `nests` are the nests it lays out, by name, none
+ * when the composition isn't a film or places none.
+ *
+ * @category errors
+ */
+export class UnknownNestError extends Schema.TaggedError<UnknownNestError>("corte/Composition/UnknownNestError")(
+  "UnknownNestError",
+  { nest: Schema.String, nests: Schema.Array(Schema.String) },
+) {
+  override get message(): string {
+    return `The film lays out no nest "${this.nest}". ${
+      this.nests.length === 0
+        ? "This composition lays out no nests: Film.nest lays one out."
+        : `Its nests: ${this.nests.map((nest) => `"${nest}"`).join(", ")}`
+    }`
+  }
+}
+
+/**
  * A film has no shot of `view`, keyed `key` when one was asked for, to draw alone: `shots` are the
  * shots it has, each its key and its view's name, none when the composition isn't a film.
  *
@@ -550,6 +569,7 @@ export class FrameError extends Schema.TaggedError<FrameError>("corte/Compositio
     FrameSizeError,
     UnknownSceneError,
     UnknownShotError,
+    UnknownNestError,
     OutsideSceneError,
     InvalidSceneError,
   ]),
@@ -603,6 +623,8 @@ export interface Prepared<E> {
   readonly [Internal.StillId]?:
     | ((view: string, key: string | undefined, at: Duration.Input) => Effect.Effect<Scene.Frame, E | FrameError>)
     | undefined
+  /** corte's own, a film's alone: each nest it lays out, as a composition of its own, by name. */
+  readonly [Internal.NestsId]?: ReadonlyMap<string, Prepared<E>> | undefined
 }
 
 const decodeSpec = Schema.decodeUnknownEffect(Spec, { onExcessProperty: "error" })

@@ -66,6 +66,12 @@ const sourceArgs = {
     Flag.withDescription("JSON for the film's props, which its `props` Schema decodes; without it, {}"),
     Flag.optional,
   ),
+  nest: Flag.String("nest").pipe(
+    Flag.withDescription(
+      "Work on one nest the film lays out, by the name Film.nest gave it: at its size, in its own time, its shots as scenes",
+    ),
+    Flag.optional,
+  ),
 }
 
 const at = Flag.String("at").pipe(
@@ -147,12 +153,16 @@ const load = Effect.fn("CLI.loadComposition")(function* (source: string) {
   })
 })
 
-const prepare = (source: string, input: Option.Option<unknown>) =>
+// The composition, or the nest of it asked for, as a composition of its own.
+const prepare = (source: string, input: Option.Option<unknown>, nest: Option.Option<string>) =>
   load(source).pipe(
     Effect.flatMap((film) =>
       Composition.decodeInput(film, Option.getOrUndefined(input)).pipe(
         Effect.flatMap((props) => Composition.prepare(film, props)),
       ),
+    ),
+    Effect.flatMap((prepared) =>
+      Option.match(nest, { onNone: () => Effect.succeed(prepared), onSome: (name) => Scenes.findNest(prepared, name) }),
     ),
   )
 
@@ -163,8 +173,8 @@ const frame = Command.make(
   "frame",
   { ...sourceArgs, at, scene: namedScene, output: pngPath, backend },
   Effect.fn("CLI.frame")(
-    function* ({ composition, input, at, output, scene }) {
-      const prepared = yield* prepare(composition, input)
+    function* ({ composition, input, nest, at, output, scene }) {
+      const prepared = yield* prepare(composition, input, nest)
       const { fps } = prepared.video
       const selected = Option.isSome(scene) ? yield* Scenes.findScene(prepared.scenes, scene.value) : undefined
       const index = yield* Scenes.globalFrame(selected, yield* Position.toFrame(at, fps))
@@ -199,8 +209,8 @@ const inspect = Command.make(
   "inspect",
   { ...sourceArgs, at, scene: namedScene },
   Effect.fn("CLI.inspect")(
-    function* ({ composition, input, at, scene: selection }) {
-      const prepared = yield* prepare(composition, input)
+    function* ({ composition, input, nest, at, scene: selection }) {
+      const prepared = yield* prepare(composition, input, nest)
       const selected = Option.isSome(selection) ? yield* Scenes.findScene(prepared.scenes, selection.value) : undefined
       const localFrame = yield* Position.toFrame(at, prepared.video.fps)
       const index = yield* Scenes.globalFrame(selected, localFrame)
@@ -321,8 +331,8 @@ const timeline = Command.make(
   "timeline",
   { ...sourceArgs },
   Effect.fn("CLI.timeline")(
-    function* ({ composition, input }) {
-      const prepared = yield* prepare(composition, input)
+    function* ({ composition, input, nest }) {
+      const prepared = yield* prepare(composition, input, nest)
       const { video } = prepared
       const timing = prepared.layout?.timing
       // A film's shots with their seconds, and the length each was given; a composition's scenes as it named them.
@@ -353,6 +363,15 @@ const timeline = Command.make(
       })
       // Every sound and line where it plays, lines at the length they were said: the frames to cut on.
       const sounds = timing === undefined ? [] : filmAudio(timing, video)
+      // The nests it lays out, each a cut of its own that `--nest` works on.
+      const nests = Scenes.nestsOf(prepared).map(([name, nested]) => ({
+        name,
+        width: nested.video.width,
+        height: nested.video.height,
+        durationInFrames: nested.video.durationInFrames,
+        seconds: Number((nested.video.durationInFrames / nested.video.fps).toFixed(3)),
+        scenes: nested.scenes.map((scene) => scene.name),
+      }))
       // What the film likely gets wrong.
       const warnings = prepared.warnings
       const lines = [
@@ -375,6 +394,11 @@ const timeline = Command.make(
             (overlay.shot === undefined ? " · over the film" : ` · in ${overlay.shot}`) +
             (overlay.startFrame === overlay.endFrame ? " · on no frame" : ""),
         ),
+        ...(nests.length > 0 ? ["\nNests (--nest <name> for one's own timeline)"] : []),
+        ...nests.map(
+          (nest) =>
+            `${nest.name} · ${nest.width}×${nest.height} · ${nest.durationInFrames} frames · ${nest.seconds.toFixed(3)} s · ${nest.scenes.join(", ")}`,
+        ),
         ...(sounds.length > 0 ? ["\nSounds and lines"] : []),
         ...[...sounds]
           .sort((a, b) => a.startFrame - b.startFrame)
@@ -386,7 +410,7 @@ const timeline = Command.make(
         ...(warnings.length > 0 ? ["\nWarnings"] : []),
         ...warnings.map(({ frame, message }) => `frame ${String(frame).padEnd(8)} ${message}`),
       ]
-      yield* say({ video: withRatio(video), scenes, overlays, sounds, warnings }, lines)
+      yield* say({ video: withRatio(video), scenes, overlays, nests, sounds, warnings }, lines)
     },
     Effect.scoped,
     answering,
@@ -401,8 +425,8 @@ const strip = Command.make(
   "strip",
   { ...sourceArgs, scene: namedScene, samples, frames: frameList, output: pngPath, backend },
   Effect.fn("CLI.strip")(
-    function* ({ composition, input, scene, samples, frames, output }) {
-      const prepared = yield* prepare(composition, input)
+    function* ({ composition, input, nest, scene, samples, frames, output }) {
+      const prepared = yield* prepare(composition, input, nest)
       const shown = Option.isSome(frames)
         ? yield* Effect.forEach(frames.value, (position) => Position.toFrame(position, prepared.video.fps))
         : undefined
@@ -543,10 +567,21 @@ const render = Command.make(
   "render",
   { ...sourceArgs, scene: namedScene, range, output: moviePath, backend, concurrency, silent, processes },
   Effect.fn("CLI.render")(
-    function* ({ composition, input, output, scene, range, concurrency, silent, processes, backend: backendName }) {
+    function* ({
+      composition,
+      input,
+      nest,
+      output,
+      scene,
+      range,
+      concurrency,
+      silent,
+      processes,
+      backend: backendName,
+    }) {
       const [prepTime, { prepared, selected, span }] = yield* Effect.timed(
         Effect.gen(function* () {
-          const prepared = yield* prepare(composition, input)
+          const prepared = yield* prepare(composition, input, nest)
           const span = Option.isSome(range) ? yield* Position.toSpan(range.value, prepared.video.fps) : undefined
           const selected = yield* MovieInternal.select(prepared, { scene: Option.getOrUndefined(scene), span })
           return { prepared, selected, span }
@@ -650,8 +685,8 @@ const captions = Command.make(
     ),
   },
   Effect.fn("CLI.captions")(
-    function* ({ composition, input, output }) {
-      const prepared = yield* prepare(composition, input)
+    function* ({ composition, input, nest, output }) {
+      const prepared = yield* prepare(composition, input, nest)
       const fs = yield* FileSystem.FileSystem
       // The same cues the film burns in, lingering as long.
       const cues = prepared.captions
@@ -680,7 +715,7 @@ const preview = Command.make(
   "preview",
   { ...sourceArgs, port, backend },
   Effect.fn("CLI.preview")(
-    function* ({ composition, input, port }) {
+    function* ({ composition, input, nest, port }) {
       if (!(yield* Preview.isServer)) {
         const code = yield* Preview.watch({ json: yield* Json })
         if (code !== 0) {
@@ -691,7 +726,12 @@ const preview = Command.make(
         }
         return
       }
-      return yield* Preview.serve({ prepare: prepare(composition, input), file: composition, port, json: yield* Json })
+      return yield* Preview.serve({
+        prepare: prepare(composition, input, nest),
+        file: composition,
+        port,
+        json: yield* Json,
+      })
     },
     (effect, { backend }) => effect.pipe(Effect.provide(rasterizer(backend)), Effect.scoped, answering),
   ),
@@ -816,9 +856,9 @@ const listen = Command.make(
   "listen",
   { ...sourceArgs, scene: namedScene, range },
   Effect.fn("CLI.listen")(
-    function* ({ composition, input, scene, range }) {
+    function* ({ composition, input, nest, scene, range }) {
       const json = yield* Json
-      const prepared = yield* prepare(composition, input)
+      const prepared = yield* prepare(composition, input, nest)
       // The words too, when a model that hears is installed.
       const hearing = yield* SpeechInstall.hearingInstalled
       const transcriber = yield* Effect.serviceOption(Speech.Transcriber)
@@ -884,8 +924,8 @@ const check = Command.make(
   "check",
   { ...sourceArgs, safeArea },
   Effect.fn("CLI.check")(
-    function* ({ composition, input, safeArea: margin }) {
-      const prepared = yield* prepare(composition, input)
+    function* ({ composition, input, nest, safeArea: margin }) {
+      const prepared = yield* prepare(composition, input, nest)
       const { fps } = prepared.video
       const report = yield* Check.check(prepared, Option.isSome(margin) ? { safeArea: margin.value } : {})
       const at = (frame: number) => `frame ${String(frame).padEnd(6)} ${(frame / fps).toFixed(1).padStart(6)}s`

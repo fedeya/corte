@@ -1,9 +1,9 @@
 import { describe, expect, it } from "@effect/vitest"
-import { Duration, Effect, FileSystem, Path, Schema, Scope } from "effect"
+import { Duration, Effect, FileSystem, Option, Path, Schema, Scope } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { stereoPcm16 } from "./fixtures/wav.ts"
 import { assets } from "../examples/hello-video/settings.ts"
-import { Assets, Composition, Film, Footage, Mix, Moment, type Scene, Sound, Speech, Video } from "corte"
+import { Assets, Composition, Cut, Film, Footage, Mix, Moment, type Scene, Sound, Speech, Video } from "corte"
 import { clipsOf } from "./fixtures/mix.ts"
 import { resvgOver, services } from "./support.ts"
 import { makeRecorder, placedSounds } from "../packages/core/src/internal/timeline.ts"
@@ -102,6 +102,69 @@ describe("Film.nest", () => {
         [0, 0, 255],
         [0, 0, 255],
       ])
+    }).pipe(Effect.provide(services)),
+  )
+
+  it.effect("tells a view which of its shots a placement shows, with Cut.nested", () =>
+    Effect.gen(function* () {
+      const Green = Video.view({ name: "Green", view: (h) => h.group() })
+      // Each half red while its placement shows the nest's green shot, yellow otherwise.
+      const Which = Video.view({
+        name: "Which",
+        props: Schema.Struct({ left: Footage.Excerpt, right: Footage.Excerpt }),
+        reads: { time: Video.Time, cut: Cut.Cut },
+        view: (h, { left, right }) => {
+          const color = (excerpt: Footage.Excerpt) =>
+            Option.match(
+              Option.flatMap(Cut.nested(h.reads.cut, excerpt, h.reads.time.at), (nested) =>
+                Option.map(Cut.at(nested.cut, nested.at), ({ key }) => key),
+              ),
+              { onNone: () => "#000000", onSome: (key) => (key === "green" ? "#FF0000" : "#FFFF00") },
+            )
+          return h.group(
+            h.rect.geometry({ x: 0, y: 0, width: 20, height: 20 }).style({ fill: color(left) }),
+            h.rect.geometry({ x: 20, y: 0, width: 20, height: 20 }).style({ fill: color(right) }),
+          )
+        },
+      })
+      const prepared = yield* Composition.prepare(
+        Film.composition({
+          video,
+          assets,
+          timeline: () =>
+            Effect.gen(function* () {
+              const cut = yield* Film.nest(
+                "shots",
+                Effect.gen(function* () {
+                  yield* Film.shot(Green, Effect.sleep("1 second"), { key: "green" })
+                  yield* Film.shot(Black, Effect.sleep("1 second"), { key: "black" })
+                }),
+                { size: { width: 20, height: 20 } },
+              )
+              yield* Film.shot(
+                Which,
+                Effect.gen(function* () {
+                  const left = yield* Footage.play(cut, { rate: 0.5 })
+                  const right = yield* Footage.play(cut, { from: "1 second" })
+                  yield* Film.until(left.end)
+                  return { left, right }
+                }),
+              )
+            }),
+        }),
+        undefined,
+      )
+      const { look } = resvgOver(prepared.assets)
+      const pixelsAt = Effect.fnUntraced(function* (frame: number) {
+        const pixels = yield* look(yield* prepared.sceneAt(Composition.FrameIndex.make(frame)))
+        return [pixels.at(10, 10), pixels.at(30, 10)]
+      })
+      const red = [255, 0, 0]
+      const yellow = [255, 255, 0]
+      // At half speed, the nest's green shot fills the film's first two seconds; the right starts past it.
+      expect(yield* pixelsAt(0)).toEqual([red, yellow])
+      expect(yield* pixelsAt(19)).toEqual([red, yellow])
+      expect(yield* pixelsAt(20)).toEqual([yellow, yellow])
     }).pipe(Effect.provide(services)),
   )
 
@@ -274,7 +337,7 @@ describe("Film.nest", () => {
     }),
   )
 
-  it.effect("is drawn in a still of a shot that places it, as in the film's frames", () =>
+  it.effect("is drawn in a still of a shot that places it, as in the film's frames, and its own shots alone", () =>
     Effect.gen(function* () {
       const prepared = yield* Composition.prepare(
         Film.composition({
@@ -305,6 +368,15 @@ describe("Film.nest", () => {
       expect(videos(still.root)).toBe(0)
       const { look } = resvgOver(prepared.assets)
       expect((yield* look(still)).at(10, 10)).toEqual([0, 255, 0])
+      // One of the nest's own shots, alone, at the nest's size, half a second in.
+      const blue = yield* Film.still(prepared, Fill, { nest: "colors", key: "blue", at: "0.5 seconds" })
+      expect([blue.width, blue.height]).toEqual([20, 20])
+      expect((yield* look(blue)).at(10, 10)).toEqual([0, 0, 255])
+      const unknown = yield* Effect.flip(Film.still(prepared, Fill, { nest: "nope" }))
+      expect(unknown).toMatchObject({ reason: { _tag: "UnknownNestError", nest: "nope", nests: ["colors"] } })
+      // A nest's shots aren't the film's.
+      const notFilms = yield* Effect.flip(Film.still(prepared, Fill, { key: "blue" }))
+      expect(notFilms).toMatchObject({ reason: { _tag: "UnknownShotError" } })
     }).pipe(Effect.provide(services)),
   )
 

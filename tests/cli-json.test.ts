@@ -614,11 +614,42 @@ describe("the CLI answers in JSON", () => {
               endSeconds: 1.35,
             },
           ],
+          nests: [],
           sounds: [
             { startFrame: 10, endFrame: 11, startSeconds: 1.05, endSeconds: 1.1, role: "effects", source: "tick" },
           ],
           warnings: [{ frame: 13, message: expect.stringContaining("isn't heard") }],
         })
+      }).pipe(Effect.scoped, Effect.provide(services)),
+    60_000,
+  )
+
+  it.effect(
+    "timeline: the nests a film lays out, and with --nest, one nest's own",
+    () =>
+      Effect.gen(function* () {
+        const root = fileURLToPath(new URL("..", import.meta.url))
+        const film = yield* corte(root, ["timeline", "tests/fixtures/nest.ts", "--json"])
+        expect(film.code).toBe(0)
+        expect(film.answer).toMatchObject({
+          video: { width: 40, height: 20, fps: 10, durationInFrames: 30 },
+          nests: [
+            { name: "inset", width: 20, height: 20, durationInFrames: 15, seconds: 1.5, scenes: ["Red", "Blue"] },
+          ],
+        })
+        const nest = yield* corte(root, ["timeline", "tests/fixtures/nest.ts", "--nest", "inset", "--json"])
+        expect(nest.code).toBe(0)
+        expect(nest.answer).toMatchObject({
+          video: { width: 20, height: 20, fps: 10, durationInFrames: 15 },
+          scenes: [
+            { name: "Red", startFrame: 0, durationInFrames: 10 },
+            { name: "Blue", startFrame: 10, durationInFrames: 5 },
+          ],
+          nests: [],
+        })
+        const unknown = yield* corte(root, ["timeline", "tests/fixtures/nest.ts", "--nest", "nope", "--json"])
+        expect(unknown.code).not.toBe(0)
+        expect(unknown.answer).toMatchObject({ ok: false, message: expect.stringContaining('Its nests: "inset"') })
       }).pipe(Effect.scoped, Effect.provide(services)),
     60_000,
   )

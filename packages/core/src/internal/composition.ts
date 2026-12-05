@@ -17,6 +17,10 @@ export const EntryId = "~corte/Composition/Entry" as const
 // name, its key when the film has two of it, and how far into the shot.
 export const StillId = "~corte/Film/still" as const
 
+// A film's nests, each as a prepared composition of its own, by name: for `Film.still` and the
+// command to draw a nest alone, in its own time.
+export const NestsId = "~corte/Film/nests" as const
+
 const variance = { _E: Function.identity, _R: Function.identity, _Props: Function.identity }
 
 /** What preparing a composition runs, once its props are decoded. */

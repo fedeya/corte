@@ -677,6 +677,44 @@ A `frame` between two, such as `now.frame / 2`, is slow motion. Something with a
 own, a reel at 24 fps inside the film, takes a `now` of its own from `Video.makeNow`. The
 template's `Landing` calls back to `Hook` like this.
 
+### Nests: a cut of its own, played as footage
+
+A split screen, a grid, a replay or a picture in a picture of an edit cut on its own is a nest.
+`Film.nest(name, program, { size })` lays `program` out once, as a cut of its own: its own shots,
+sounds, lines and fades, from its own zero, at `size`. The film plays it with `Footage.play`, as
+often as it likes, each placement with its own `from`, `to`/`length`, `rate`, `gain` and `filters`,
+and a view draws each placement with `h.video.excerpt`:
+
+```ts
+const replay = yield* Film.nest("replay", Effect.gen(function* () {
+  yield* Mix.fade("music", { to: 0.3, over: "0.5 seconds" })   // the nest's own music, in its time
+  yield* Film.shot(Kick, Effect.sleep("1 second"), { key: "kick" })
+  yield* Film.shot(Goal, Effect.sleep("2 seconds"), { key: "goal" })
+}), { size: { width: 960, height: 540 } })
+
+yield* Film.shot(Split, Effect.gen(function* () {
+  const left = yield* Footage.play(replay)
+  const right = yield* Footage.play(replay, { from: "1 second", rate: 0.5, gain: 0 })   // slow, silent
+  yield* Film.until(left.end)
+  return { left, right }   // Footage.Excerpt props; the view draws each in its own box
+}))
+```
+
+- **The name is required and unique.** It names the nest in `corte timeline`, in warnings
+  (`In the nest "replay", …`), in `--nest` and in `Film.still`. No video the film declares may
+  share it.
+- **Its time is its own.** Its shots aren't the film's: `Cut.find` and `--scene` don't see them.
+  A moment it returns or marks is in its own time: `placed.at(mark)` gives the film's.
+- **Its sound plays in each placement,** each sound in its own role, mapped through the
+  placement's in point and rate, at its gain. Its fades fade only its own sounds. It can't wait
+  on the film's marks or tempo: it fails with `NestError`.
+- **Which of its shots a placement shows:** `Cut.nested(h.reads.cut, excerpt, h.reads.time.at)`
+  is an `Option` of `{ cut, at }`, the nest's cut and its moment on screen, for `Cut.at`,
+  `Cut.time` and `Cut.beat`.
+- **Check it alone:** `Film.still(prepared, Goal, { nest: "replay", key: "goal" })`, or any command
+  with `--nest replay` (`corte frame Film.ts --nest replay --scene goal --at 0.5s`), which works
+  on the nest at its size, in its own time.
+
 ## The CLI
 
 Run it as `bunx corte <command>` in a project (`bun run corte <command>` inside the corte repo).
@@ -686,7 +724,7 @@ Run it as `bunx corte <command>` in a project (`bun run corte <command>` inside 
 | `corte preview Film.ts [--port 3210]` | Serve a live preview that redraws on save. Long-running: start it in the background and give the user the URL |
 | `corte frame Film.ts --at 45 [--scene Hook] --output out/f.png` | Render one frame to PNG, then look at it. `--at` takes a frame, seconds (`1.6s`) or a timecode (`00:00:01:18`), and the answer names the frame and its timecode |
 | `corte strip Film.ts [--scene Hook] --frames 0,12,1.5s --output out/s.png` | A labeled contact sheet of chosen frames (up to 24, frames or moments), or `--samples 8` evenly spaced: the fastest review of motion |
-| `corte timeline Film.ts [--json]` | Every shot's frame range and transition, every sound and line where it plays, at the length it turned out, and warnings (a voice over its own last line, a sound before or past the film) |
+| `corte timeline Film.ts [--json]` | Every shot's frame range and transition, every nest it lays out, every sound and line where it plays, at the length it turned out, and warnings (a voice over its own last line, a sound before or past the film) |
 | `corte inspect Film.ts --at 120 [--json]` | The scene IR of one frame: positions, sizes and text as the renderer sees them |
 | `corte check Film.ts [--safe-area 0.05] [--json]` | Builds and lays out every frame, as a render does, without drawing it, and names each font, image, video or source a frame draws that the assets don't declare, with the frames it's on, each frame that fails to build, and each node resvg couldn't draw. Run it before a render: the render stops at the first of them. Its `picture` findings: `text_overflow` and `stack_overflow` (errors: text or a sized stack's contents that don't fit the box); `text_off_frame`, `text_off_safe_area` and `text_off_texture` (warnings: text whose lines hold still past the frame's edge, the safe area's, or the edge of the `h.texture` a source draws it from; one moving across it, as an entrance, isn't reported); `text_missing_glyphs` (warning: characters the font has no glyph for, which draw as an empty box or nothing); `text_without_font` (error: text that names no font in a film that declares none). Each has its node, text, shot, frames, box and the box it should be within. `--safe-area` takes one share for every edge, or four, top,right,bottom,left: `0.15,0.18,0.35,0.11` is what TikTok, Reels and Shorts leave clear at 9:16 |
 | `corte render Film.ts --output out/film.mp4 [--scene Hook] [--backend skia-cpu] [--processes 4]` | Export `.mp4` (H.264, no alpha), `.mov` (ProRes 4444, alpha), `.webm` (VP9, alpha) or `.gif` |
@@ -697,6 +735,10 @@ Run it as `bunx corte <command>` in a project (`bun run corte <command>` inside 
 | `corte install skill` | Add this skill to a project, for coding agents |
 | `corte doctor [--json]` | What this machine can do: FFmpeg, the GPU (3D and shaders), voices, image generators, Blender, uv, and how to get what's missing |
 | `corte generate image "<prompt>" [--json]` | Make a picture with a generator on this machine (`tools.md`) |
+
+Every command that takes a film also takes `--nest <name>`, to work on one nest the film lays out, at its size and in its
+own time, its shots as scenes: `corte timeline Film.ts --nest replay` lists them, and
+`corte render Film.ts --nest replay --output out/replay.mp4` renders it alone, its sound included.
 
 `--backend skia-cpu` (macOS ARM64) decodes images once and is faster on image-heavy films; it is
 also what the preview and strips use when passed. `--processes 4` renders a film whose frames are

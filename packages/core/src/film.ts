@@ -21,7 +21,7 @@ import * as Internal from "./internal/composition.ts"
 import * as Decoded from "./internal/decoded.ts"
 import { type Nest, NestTypeId } from "./internal/nest.ts"
 import { type Draw, type Drawer, drawerOf } from "./internal/film-render.ts"
-import { overlayFrames } from "./internal/scenes.ts"
+import { findNest, overlayFrames } from "./internal/scenes.ts"
 import { captionsOf } from "./internal/film-sound.ts"
 import * as FilmTime from "./internal/film-time.ts"
 import { framesBefore, onLine } from "./internal/frames.ts"
@@ -1715,9 +1715,10 @@ export function composition<Props, E, R, Sources extends Pixels.Any, C>(
  * start, its first frame by default, as `corte frame Film.ts --scene Night --at 0.5s` does; a number
  * is milliseconds, as for any `Duration`. The shot is the one keyed `key`, by default the view's
  * name, as `Film.shot` keys it and `--scene` finds it, or, with no key asked and none keyed by the
- * view's name, the view's first, as `Cut.find` finds it. When the film has no such shot, or `at` is
- * before the shot or past it, a `Composition.FrameError` says so; a composition that isn't a film has
- * no shots.
+ * view's name, the view's first, as `Cut.find` finds it. With `nest`, the shot is one of the nest
+ * `Film.nest` laid out under that name, drawn at its size, as `corte frame Film.ts --nest replay`
+ * draws it. When the film has no such shot or nest, or `at` is before the shot or past it, a
+ * `Composition.FrameError` says so; a composition that isn't a film has no shots.
  *
  * ```ts
  * import { Composition, Film, Video } from "corte"
@@ -1752,12 +1753,16 @@ export function composition<Props, E, R, Sources extends Pixels.Any, C>(
 export const still = <E>(
   prepared: Composition.Prepared<E>,
   view: { readonly definition: { readonly name: string } },
-  options: { readonly at?: Duration.Input | undefined; readonly key?: string | undefined } = {},
+  options: {
+    readonly at?: Duration.Input | undefined
+    readonly key?: string | undefined
+    readonly nest?: string | undefined
+  } = {},
 ): Effect.Effect<Scene.Frame, E | Composition.FrameError> => {
-  const draw = prepared[Internal.StillId]
   const name = view.definition.name
-  const drawn =
-    draw === undefined
+  const drawIn = (film: Composition.Prepared<E>) => {
+    const draw = film[Internal.StillId]
+    return draw === undefined
       ? Effect.fail(
           new Composition.FrameError({
             reason: new Composition.UnknownShotError({
@@ -1768,6 +1773,8 @@ export const still = <E>(
           }),
         )
       : Effect.suspend(() => draw(name, options.key, options.at ?? Duration.zero))
+  }
+  const drawn = options.nest === undefined ? drawIn(prepared) : Effect.flatMap(findNest(prepared, options.nest), drawIn)
   return drawn.pipe(Effect.withSpan("Film.still"))
 }
 
@@ -1833,6 +1840,13 @@ const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C
   const laidOut = yield* withFootage(timed, footage)
   const { timing } = laidOut
   const video: Composition.Spec = Object.freeze({ ...format, durationInFrames: framesBefore(timing.end, fps) })
+  // Every nest's cut, by name, for `Cut.nested`: in the film's cut and in each nest's.
+  const nestCuts = Object.fromEntries(
+    [...nests].map(([name, { timing: nested }]) => [
+      name,
+      { end: nested.end, shots: nested.shots, tempo: nested.tempo },
+    ]),
+  )
   // A cut's picture, the film's or a nest's: its shots on the frames they're on, through their
   // transitions, and the overlays on at each frame over them, drawn at its size.
   const pictureOf = Effect.fnUntraced(function* (
@@ -1842,7 +1856,7 @@ const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C
     viewport: Scene.Viewport,
     durationInFrames: number,
   ) {
-    const cut = Cut.fromTiming(timing, fps)
+    const cut = Cut.fromTiming(timing, fps, nestCuts)
     const ordered = [...timing.shots].sort((a, b) => Moment.Order(a.start, b.start))
     // A shot is on screen from the frame its start falls in, so a cut shows on the frame it happens in,
     // and what starts with the shot is heard in that frame; the last shot runs to the film's last frame.
@@ -2011,7 +2025,7 @@ const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C
     return { cut, ordered, shots, entrances, overlays, drawShot, withOverlays }
   })
   const film = yield* pictureOf(timing, drawers, overlayDrawers, format, video.durationInFrames)
-  const { cut, ordered, shots, entrances, overlays, drawShot } = film
+  const { cut, overlays } = film
 
   // Each nest's picture, at its own size, from its own zero.
   type Picture = Effect.Success<ReturnType<typeof pictureOf>>
@@ -2078,54 +2092,92 @@ const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C
     })
   }
 
-  // One shot alone, `at` into it, on the frame that shows it there, as that frame draws it.
-  const still = (name: string, key: string | undefined, at: Duration.Input) => {
-    const picked = pickShot(ordered, name, key)
-    const placed = picked === undefined ? undefined : shots[ordered.indexOf(picked)]
-    if (placed === undefined) {
-      return Effect.fail(
-        new Composition.FrameError({
-          reason: new Composition.UnknownShotError({
-            view: name,
-            ...(key === undefined ? {} : { key }),
-            shots: ordered.map((shot) => ({ key: shot.key, view: shot.view })),
+  // One shot of a picture alone, `at` into it, on the frame that shows it there, as that frame draws it.
+  const stillOf =
+    ({ ordered, shots, drawShot }: Picture) =>
+    (name: string, key: string | undefined, at: Duration.Input) => {
+      const picked = pickShot(ordered, name, key)
+      const placed = picked === undefined ? undefined : shots[ordered.indexOf(picked)]
+      if (placed === undefined) {
+        return Effect.fail(
+          new Composition.FrameError({
+            reason: new Composition.UnknownShotError({
+              view: name,
+              ...(key === undefined ? {} : { key }),
+              shots: ordered.map((shot) => ({ key: shot.key, view: shot.view })),
+            }),
           }),
-        }),
-      )
+        )
+      }
+      // A span no moment holds, as an infinite one, is past every frame of the shot.
+      const frame = Option.match(Moment.make(at), {
+        onNone: () => Number.MAX_SAFE_INTEGER,
+        onSome: (moment) => Moment.toFrame(moment, fps),
+      })
+      const durationInFrames = placed.last - placed.first
+      if (frame < 0 || frame >= durationInFrames) {
+        return Effect.fail(
+          new Composition.FrameError({
+            reason: new Composition.OutsideSceneError({ scene: placed.shot.key, frame, durationInFrames }),
+          }),
+        )
+      }
+      return Effect.flatMap(drawShot(placed, placed.first + frame), withNests)
     }
-    // A span no moment holds, as an infinite one, is past every frame of the shot.
-    const frame = Option.match(Moment.make(at), {
-      onNone: () => Number.MAX_SAFE_INTEGER,
-      onSome: (moment) => Moment.toFrame(moment, fps),
+
+  // A picture's shots as named scenes, with the frames each one's entrance blends.
+  const scenesOf = ({ shots, entrances }: Picture): ReadonlyArray<Composition.SceneSpan> =>
+    shots.map(({ shot, first, last }, index) => {
+      const blend = entrances[index]
+      return {
+        name: shot.key,
+        startFrame: Composition.FrameIndex.make(first),
+        durationInFrames: last - first,
+        ...(shot.enter === undefined || blend === undefined || blend.frames === 0
+          ? {}
+          : {
+              transition: {
+                kind: shot.enter.kind,
+                startFrame: Composition.FrameIndex.make(blend.from),
+                durationInFrames: blend.frames,
+              },
+            }),
+      }
     })
-    const durationInFrames = placed.last - placed.first
-    if (frame < 0 || frame >= durationInFrames) {
-      return Effect.fail(
-        new Composition.FrameError({
-          reason: new Composition.OutsideSceneError({ scene: placed.shot.key, frame, durationInFrames }),
-        }),
-      )
-    }
-    return Effect.flatMap(drawShot(placed, placed.first + frame), withNests)
+  const still = stillOf(film)
+  const scenes = scenesOf(film)
+
+  // Each nest as a composition of its own, at its size, in its own time, for `Film.still` and the
+  // command to draw: its picture with the nests it places, its sound in its layout, and no captions.
+  const nestCompositions = new Map<string, Composition.Prepared<SceneTreeError | C>>()
+  for (const [name, laid] of nests) {
+    const nested = nestPictures.get(name)
+    if (nested === undefined) continue
+    const nestVideo: Composition.Spec = Object.freeze({
+      ...format,
+      width: nested.size.width,
+      height: nested.size.height,
+      durationInFrames: nested.frames,
+    })
+    nestCompositions.set(name, {
+      video: nestVideo,
+      assets,
+      sceneAt: (frame) =>
+        frame < 0 || frame >= nested.frames
+          ? Effect.fail(
+              new Composition.FrameError({
+                reason: new Composition.FrameOutOfRangeError({ frame, durationInFrames: nested.frames }),
+              }),
+            )
+          : Effect.flatMap(nested.picture.withOverlays(frame), withNests),
+      scenes: scenesOf(nested.picture),
+      layout: { ...laidOut, timing: laid.timing },
+      captions: [],
+      warnings: [],
+      [Internal.StillId]: stillOf(nested.picture),
+    })
   }
 
-  const scenes: ReadonlyArray<Composition.SceneSpan> = shots.map(({ shot, first, last }, index) => {
-    const blend = entrances[index]
-    return {
-      name: shot.key,
-      startFrame: Composition.FrameIndex.make(first),
-      durationInFrames: last - first,
-      ...(shot.enter === undefined || blend === undefined || blend.frames === 0
-        ? {}
-        : {
-            transition: {
-              kind: shot.enter.kind,
-              startFrame: Composition.FrameIndex.make(blend.from),
-              durationInFrames: blend.frames,
-            },
-          }),
-    }
-  })
   // What the layout found likely wrong, at the frame it's heard: what runs past the end, on the last.
   const last = Composition.FrameIndex.make(Math.max(0, video.durationInFrames - 1))
   const frameOf = (moment: Moment.Moment) =>
@@ -2245,6 +2297,7 @@ const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C
     captions: cues,
     warnings,
     [Internal.StillId]: still,
+    [Internal.NestsId]: nestCompositions,
   }
   return prepared
 })
