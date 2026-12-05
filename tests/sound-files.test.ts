@@ -4,6 +4,7 @@ import { Duration, Effect, FileSystem, Path, type Scope } from "effect"
 import { assets } from "../examples/hello-video/settings.ts"
 import { Assets, Composition, Film, Moment, Sound, Video } from "corte"
 import { stereoPcm16 } from "./fixtures/wav.ts"
+import { clipsOf } from "./fixtures/mix.ts"
 
 // Sound files a film's timeline plays: declared in its assets, decoded when they load, and played
 // as any sound, by their points.
@@ -55,17 +56,15 @@ describe("Sound files", () => {
         ),
       )
       expect(length === undefined ? undefined : Duration.toSeconds(length)).toBe(0.5)
-      const clips = (yield* prepared.audio)?.clips ?? []
-      expect(
-        clips.map(({ source, startFrame }) => [source.kind === "wav" ? source.name : undefined, startFrame]),
-      ).toEqual([
+      const clips = clipsOf(prepared)
+      expect(clips.map(({ name, startFrame }) => [name, startFrame])).toEqual([
         ["hit", 2],
         ["hit", 8],
       ])
       const clip = clips[0]
-      if (clip?.source.kind !== "wav") return yield* Effect.die("not a WAV")
-      expect(header(clip.source.bytes)).toEqual({ channels: 2, rate: 44_100 })
-      const view = new DataView(clip.source.bytes.buffer, clip.source.bytes.byteOffset + 44)
+      if (clip === undefined) return yield* Effect.die("no clip")
+      expect(header(clip.wav)).toEqual({ channels: 2, rate: 44_100 })
+      const view = new DataView(clip.wav.buffer, clip.wav.byteOffset + 44)
       const sample = (index: number, channel: number) => view.getInt16((index * 2 + channel) * 2, true) / 32_767
       expect(sample(0, 0)).toBeCloseTo(0.5, 3)
       expect(sample(0, 1)).toBeCloseTo(-0.25, 3)
@@ -88,9 +87,9 @@ describe("Sound files", () => {
       )
       expect(length === undefined ? undefined : Duration.toSeconds(length)).toBeCloseTo(1.728, 3)
       expect(prepared.video.durationInFrames).toBe(18)
-      const clip = (yield* prepared.audio)?.clips[0]
-      if (clip?.source.kind !== "wav") return yield* Effect.die("not a WAV")
-      expect(header(clip.source.bytes)).toEqual({ channels: 1, rate: 48_000 })
+      const clip = clipsOf(prepared)[0]
+      if (clip === undefined) return yield* Effect.die("no clip")
+      expect(header(clip.wav)).toEqual({ channels: 1, rate: 48_000 })
     }).pipe(Effect.provide(BunServices.layer)),
   )
 
@@ -115,11 +114,11 @@ describe("Sound files", () => {
         ),
       )
       expect(at).toEqual({ start: 0.4, crack: 0.5, end: 0.7 })
-      const clip = (yield* prepared.audio)?.clips[0]
-      if (clip?.source.kind !== "wav") return yield* Effect.die("not a WAV")
+      const clip = clipsOf(prepared)[0]
+      if (clip === undefined) return yield* Effect.die("no clip")
       expect(clip.startFrame).toBe(4)
       // What's heard is what's left of it: 0.3 seconds, two channels of 16 bits after the header.
-      expect(clip.source.bytes.byteLength - 44).toBe(Math.round(0.3 * 44_100) * 4)
+      expect(clip.wav.byteLength - 44).toBe(Math.round(0.3 * 44_100) * 4)
       const trimmed = (trimStart: Duration.Input, sync?: "crack") =>
         Effect.flip(
           prepare([Hit], () =>
@@ -142,10 +141,10 @@ describe("Sound files", () => {
       const prepared = yield* prepare([Hit], () =>
         Film.shot(Black, Effect.andThen(Sound.loop(Hit), Effect.sleep("1.2 seconds"))),
       )
-      const clip = (yield* prepared.audio)?.clips[0]
-      if (clip?.source.kind !== "wav") return yield* Effect.die("not a WAV")
+      const clip = clipsOf(prepared)[0]
+      if (clip === undefined) return yield* Effect.die("no clip")
       // 1.2 seconds of it, two channels of 16 bits after the header.
-      expect(clip.source.bytes.byteLength - 44).toBe(Math.round(1.2 * 44_100) * 4)
+      expect(clip.wav.byteLength - 44).toBe(Math.round(1.2 * 44_100) * 4)
     }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
   )
 

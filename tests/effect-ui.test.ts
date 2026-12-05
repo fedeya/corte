@@ -3,7 +3,7 @@ import { Command, Component, Subscription, UiSchema } from "effect/ui"
 import { expect, it } from "@effect/vitest"
 import { Effect, Queue, Schema, Stream } from "effect"
 import { assets } from "../examples/hello-video/settings.ts"
-import { Captions, Composition, Replay, Scene, Video, VideoUI } from "corte"
+import { Composition, Replay, Scene, Video, VideoUI } from "corte"
 
 const ReadyChildEvents = UiSchema.TaggedEnum({ Ready: {} })
 const ReadyChild = Video.component({
@@ -87,7 +87,7 @@ it.effect("says which component threw, where, and with what", () =>
   }),
 )
 
-it.effect("draws a stateless view as a whole composition, and as burned-in captions", () =>
+it.effect("draws a stateless view as a whole composition", () =>
   Effect.gen(function* () {
     const Bar = Video.view({
       name: "Bar",
@@ -103,38 +103,6 @@ it.effect("draws a stateless view as a whole composition, and as burned-in capti
     const prepared = yield* Composition.prepare(whole, undefined)
     const scene = yield* prepared.sceneAt(Composition.FrameIndex.make(3))
     expect(scene.root.children[0]).toMatchObject({ kind: "rect", paint: { width: 12 } })
-
-    const Caption = Video.view({
-      name: "Caption",
-      props: Schema.Struct({ caption: Captions.Active }),
-      view: (h, { caption }) =>
-        h.label
-          .geometry({ x: 20, y: 22 })
-          .style({ fontSize: 8, fill: "#FFFF00", anchor: "middle" })
-          .children(caption.text),
-    })
-    const captioned = VideoUI.composition({
-      video,
-      assets,
-      component: Bar,
-      props: (frame) => ({ frame, label: `at ${frame}` }),
-      audio: {
-        clips: [
-          {
-            source: { kind: "wav", bytes: new Uint8Array(0) },
-            startFrame: Composition.FrameIndex.make(3),
-            durationInFrames: 3,
-            caption: "hi",
-          },
-        ],
-      },
-      captions: { draw: VideoUI.overlay(Caption, (caption) => ({ caption })) },
-    })
-    const withCaptions = yield* Composition.prepare(captioned, undefined)
-    const texts = (node: Scene.Node): ReadonlyArray<string> =>
-      node.kind === "group" ? node.children.flatMap(texts) : node.kind === "text" ? [node.text] : []
-    expect(texts((yield* withCaptions.sceneAt(Composition.FrameIndex.make(1))).root)).toEqual(["at 1"])
-    expect(texts((yield* withCaptions.sceneAt(Composition.FrameIndex.make(5))).root)).toEqual(["at 5", "hi"])
   }).pipe(Effect.provide(BunServices.layer)),
 )
 

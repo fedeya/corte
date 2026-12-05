@@ -101,9 +101,9 @@ bun add onnxruntime-node phonemizer      # their runtimes, in projects that spea
 
 All three run on the CPU through `onnxruntime-node`, several times faster than real time, and say a line the same way every time. Kokoro and Kitten read English through `phonemizer`, espeak-ng compiled to WebAssembly. `Speech.model` says its lines through the `Speech.Synthesizer` the `corte` command provides. Models and takes live in `~/.cache/corte`, or in `$CORTE_CACHE`.
 
-`corte timeline` lists every sound and line with the frames it spans and, in a film, the seconds it starts and ends on, lines at the length they were said, and warns of what looks wrong: a voice that starts a line before its last one ends, and a line said past the film's end.
+`corte timeline` lists every sound and line with the frames it spans and the seconds it starts and ends on, lines at the length they were said, and warns of what looks wrong: a voice that starts a line before its last one ends, and a line said past the film's end.
 
-Another engine for a voice, a cloud service for one, is a `Speech.Voice.Implementation` of your own, `{ language, speak }`, given to the voice's `toLayer`.
+Another engine for a voice, a cloud service for one, is a `Speech.Voice.Implementation` of your own, `{ language, speak }`, given to the voice's `toLayer`: `speak` gives a WAV for each line, in order. `Speech.wav({ sampleRate, channels })` writes one from samples you computed, from -1 to 1, one channel or a left and a right, as `Sound.fromSamples` takes them for a sound.
 
 Supertonic's license asks you to say that the voice is machine-generated, in the credits for example, and to impersonate no one without consent.
 
@@ -180,20 +180,3 @@ corte install hearing      # Whisper small, 250 MB, MIT
 A line misheard over a buried mix needs the music down or the voice up; a line misheard over a clear one is the voice saying it unclearly, which a different voice, speed or spelling fixes. `listen` compares what was heard with what the voice said, and in the voice's language, when its caption says something else, such as a translation.
 
 `Movie.listen` does the same from a program, and takes any `transcribe` function: `Speech.Transcriber`'s, from `Speech.transcriber`, or your own. It returns the loudness, each line with its margin and what was heard, and the warnings.
-
-## Clips by hand
-
-A composition made with `Composition.make` or `VideoUI.composition` has no timeline: its audio is a list of clips that FFmpeg mixes into the movie's sound track. A clip is a file or generated WAV bytes, placed at a frame, trimmed, and turned up or down.
-
-```ts
-audio: {
-  duckMusic: true,
-  clips: [
-    { source: { kind: "file", path: new URL("./music.wav", import.meta.url) }, role: "music", gain: 0.5 },
-    { source: { kind: "file", path: new URL("./brief.flac", import.meta.url) }, role: "voice", startFrame: 10,
-      caption: "We just need a title card." },
-  ],
-}
-```
-
-With `duckMusic`, the music dips under every `voice` clip and comes back after it. A file clip can be anything FFmpeg reads, the sound of a video clip included. A clip's caption lasts as long as its audio, read from the WAV or FLAC header, plus `captions.lingerFrames`; other formats take their length from the clip's `durationInFrames`. `{ kind: "wav", bytes }` takes a WAV you build in TypeScript: `Audio.wav` writes one from samples from -1 to 1, one channel or a left and a right, at 48 kHz unless `sampleRate` says.

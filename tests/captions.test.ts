@@ -1,50 +1,50 @@
 import { BunServices } from "@effect/platform-bun"
 import { expect, it } from "@effect/vitest"
-import { Effect, FileSystem, Path } from "effect"
-import { stereoPcm16 } from "./fixtures/wav.ts"
-import { Captions } from "corte"
-import { FrameIndex } from "corte/Composition"
+import { Duration, Effect } from "effect"
+import { assets } from "../examples/hello-video/settings.ts"
+import { Captions, Composition, Film, Moment, Speech, Video } from "corte"
 
-const flac = new URL("./fixtures/brief.flac", import.meta.url)
-const halfSecond = stereoPcm16(48_000, 24_000).bytes
+const Black = Video.view({ name: "Black", view: (h) => h.group() })
 
-it.effect("reads how long WAV and FLAC audio lasts from its header", () =>
+/** A voice that says "Second" in 1.728 seconds, and anything else in half of one. */
+class Voice extends Speech.Voice<Voice>()("captions/Voice") {}
+const voice = Voice.toLayer({
+  speak: (lines) =>
+    Effect.succeed(
+      lines.map(({ text }) =>
+        Speech.wav({
+          sampleRate: 48_000,
+          channels: [new Float32Array(Math.round(48_000 * (text === "Second" ? 1.728 : 0.5)))],
+        }),
+      ),
+    ),
+})
+
+/** Waits until `seconds` into the film. */
+const at = (seconds: number) => Film.until(Moment.makeUnsafe(Duration.seconds(seconds)))
+
+it.effect("times a film's captions from its lines, lingers, and never overlaps the next one", () =>
   Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem
-    const path = yield* Path.Path
-    expect(Captions.audioSeconds(halfSecond)).toBeCloseTo(0.5)
-    expect(Captions.audioSeconds(yield* fs.readFile(yield* path.fromFileUrl(flac)))).toBeCloseTo(1.728, 3)
-    expect(Captions.audioSeconds(new Uint8Array(64))).toBeUndefined()
-
-    // A header cut off inside its fmt chunk says nothing about the length: a typed error, not a crash.
-    const truncated = new Uint8Array(28)
-    truncated.set(new TextEncoder().encode("RIFF"), 0)
-    truncated.set(new TextEncoder().encode("WAVEfmt "), 8)
-    expect(Captions.audioSeconds(truncated)).toBeUndefined()
-    const error = yield* Effect.flip(
-      Captions.cues({
-        fps: 30,
-        totalFrames: 30,
-        clips: [{ source: { kind: "wav", bytes: truncated }, caption: "cut" }],
-      }),
-    )
-    expect(error._tag).toBe("CaptionError")
-  }).pipe(Effect.provide(BunServices.layer)),
-)
-
-it.effect("times cues from their audio, lingers, and never overlaps the next one", () =>
-  Effect.gen(function* () {
-    const cues = yield* Captions.cues({
-      fps: 10,
-      totalFrames: 100,
-      lingerFrames: 3,
-      clips: [
-        { source: { kind: "file", path: flac }, startFrame: FrameIndex.make(20), caption: "Second" },
-        { source: { kind: "wav", bytes: halfSecond }, startFrame: FrameIndex.make(0), caption: "First" },
-        { source: { kind: "wav", bytes: halfSecond }, startFrame: FrameIndex.make(6), caption: "Cut short" },
-        { source: { kind: "wav", bytes: halfSecond }, startFrame: FrameIndex.make(50) },
-      ],
-    })
+    const film = Film.composition({
+      video: { width: 32, height: 16, fps: 10 },
+      assets,
+      captions: { linger: "0.3 seconds" },
+      timeline: () =>
+        Film.shot(
+          Black,
+          Effect.gen(function* () {
+            yield* Voice.say("First")
+            yield* at(0.6)
+            yield* Voice.say("Cut short")
+            yield* at(2)
+            yield* Voice.say("Second")
+            yield* at(5)
+            yield* Voice.say("Unseen", { caption: false })
+            yield* at(10)
+          }),
+        ),
+    }).pipe(Composition.provide(voice))
+    const { captions: cues } = yield* Composition.prepare(film, undefined)
     expect(cues).toEqual([
       { text: "First", startFrame: 0, endFrame: 6 },
       { text: "Cut short", startFrame: 6, endFrame: 14 },
@@ -54,15 +54,21 @@ it.effect("times cues from their audio, lingers, and never overlaps the next one
     expect(Captions.at(cues, 15)).toBeUndefined()
     expect(Captions.toSrt(cues.slice(0, 1), 10)).toBe("1\n00:00:00,000 --> 00:00:00,600\nFirst\n")
     expect(Captions.toVtt(cues.slice(2), 10)).toBe("WEBVTT\n\n00:00:02.000 --> 00:00:04.100\nSecond\n")
+  }).pipe(Effect.provide(BunServices.layer)),
+)
 
-    const unknown = yield* Effect.flip(
-      Captions.cues({
-        fps: 10,
-        totalFrames: 10,
-        clips: [{ source: { kind: "wav", bytes: new Uint8Array(64) }, caption: "?" }],
-      }),
-    )
-    expect(unknown._tag).toBe("CaptionError")
+it.effect("refuses captions that linger for less than no time, or forever", () =>
+  Effect.gen(function* () {
+    for (const linger of [-1000, "Infinity"] as const) {
+      const film = Film.composition({
+        video: { width: 32, height: 16, fps: 10 },
+        assets,
+        captions: { linger },
+        timeline: () => Film.shot(Black, Voice.say("First")),
+      }).pipe(Composition.provide(voice))
+      const error = yield* Effect.flip(Composition.prepare(film, undefined))
+      expect(error).toMatchObject({ _tag: "LayoutError", reason: { _tag: "InvalidValueError", what: "caption" } })
+    }
   }).pipe(Effect.provide(BunServices.layer)),
 )
 

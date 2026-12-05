@@ -8,7 +8,6 @@
     ".": "./src/index.ts",
     "./Animation": "./src/animation.ts",
     "./Assets": "./src/render/assets.ts",
-    "./Audio": "./src/audio.ts",
     "./Captions": "./src/captions.ts",
     "./Composition": "./src/composition.ts",
     "./Cut": "./src/cut.ts",

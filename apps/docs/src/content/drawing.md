@@ -191,7 +191,7 @@ A video clip is drawn a frame at a time: `time` is seconds into the clip, so `fr
 h.video.source(Scene.AssetId.make("crowd")).time(frame / 30).geometry({ x: 0, y: 0, width: 1920, height: 1080 }).style({ fit: "cover" })
 ```
 
-corte decodes each clip with FFmpeg the first time a frame of it is drawn. Its sound is an audio clip like any other: `{ source: { kind: "file", path: crowdUrl } }`.
+corte decodes each clip with FFmpeg the first time a frame of it is drawn. Its sound is a sound file like any other, for a film's timeline to play: `Assets.sound("Crowd", crowdUrl)`.
 
 ## The scene IR
 

@@ -1,6 +1,7 @@
 import { BunServices } from "@effect/platform-bun"
 import { expect, it } from "@effect/vitest"
-import { Effect, FileSystem, Layer, Path, Ref, Schema, Stream } from "effect"
+import { Effect, Fiber, FileSystem, Layer, Option, Path, Ref, Schema, Stream } from "effect"
+import { TestClock } from "effect/testing"
 import { assets } from "../examples/hello-video/settings.ts"
 import { keyframes } from "corte/Animation"
 import { FrameIndex, make, prepare } from "corte/Composition"
@@ -90,6 +91,7 @@ it.live("rasterizes frames concurrently and hands them to the encoder in order",
     })
     const received: Array<number> = []
     const encoder = Movie.Encoder.of({
+      mix: () => Effect.succeedNone,
       write: ({ frames }) =>
         Stream.runForEach(frames, (bytes) =>
           Effect.sync(() => {
@@ -102,6 +104,28 @@ it.live("rasterizes frames concurrently and hands them to the encoder in order",
     )
     expect(received).toEqual([0, 1, 2, 3, 4, 5, 6, 7])
     expect(yield* Ref.get(peak)).toBeGreaterThan(1)
+  }).pipe(Effect.provide(BunServices.layer)),
+)
+
+it.effect("counts mixing the sound in the render's wall time, as writing the movie", () =>
+  Effect.gen(function* () {
+    const prepared = yield* prepare(film([["only", 2]]), undefined)
+    const rasterizer = Rasterizer.of({
+      backend: "resvg",
+      prepare: () =>
+        Effect.succeed({ png: () => Effect.succeed(new Uint8Array()), rgba: () => Effect.succeed(new Uint8Array()) }),
+    })
+    // Mixing takes a second of the test's clock, and writing none.
+    const encoder = Movie.Encoder.of({
+      mix: () => Effect.as(Effect.sleep("1 second"), Option.some("soundtrack.wav")),
+      write: ({ frames }) => Stream.runDrain(frames).pipe(Effect.as(undefined)),
+    })
+    const rendering = yield* Movie.render({ prepared, output: "unused.mp4", onProgress: () => Effect.void }).pipe(
+      Effect.provide([Layer.succeed(Rasterizer, rasterizer), Layer.succeed(Movie.Encoder, encoder)]),
+      Effect.forkChild,
+    )
+    yield* TestClock.adjust("1 second")
+    expect((yield* Fiber.join(rendering)).wallMs).toBe(1000)
   }).pipe(Effect.provide(BunServices.layer)),
 )
 

@@ -1,8 +1,8 @@
 import { BunServices } from "@effect/platform-bun"
 import { expect, it } from "@effect/vitest"
-import { Effect, Layer } from "effect"
+import { Duration, Effect, Layer } from "effect"
 import { assets } from "../examples/hello-video/settings.ts"
-import { Audio, Composition, Film, Movie, Scene, Sound, Speech, Video } from "corte"
+import { Composition, Film, Moment, Movie, Sound, Speech, Video } from "corte"
 import { prepare } from "corte/Composition"
 
 // Listening to a mix: its loudness as BS.1770 measures it, how far each voice stands over what
@@ -14,20 +14,32 @@ const tone = (hertz: number, amplitude: number, seconds: number) =>
     { length: Math.round(48_000 * seconds) },
     (_, index) => amplitude * Math.sin((2 * Math.PI * hertz * index) / 48_000),
   )
-const stereo = (samples: Float32Array) => Audio.wav({ channels: [samples, samples] })
 
-const movie = (clips: ReadonlyArray<typeof Audio.Clip.Encoded>, duckMusic = false) =>
-  Composition.make({
-    video: { ...format, durationInFrames: 40 },
+const Black = Video.view({ name: "Black", view: (h) => h.group() })
+
+/** A voice that says anything as these samples, in `language` when it says. */
+const saying = (samples: Float32Array, language?: string) => ({
+  ...(language === undefined ? {} : { language }),
+  speak: (lines: ReadonlyArray<Speech.Voice.Line>) =>
+    Effect.succeed(lines.map(() => Speech.wav({ sampleRate: 48_000, channels: [samples] }))),
+})
+
+/** Four seconds of film, at 10 fps: forty frames, under what `play` plays. */
+const movie = <R>(play: Effect.Effect<void, never, R>) =>
+  Film.composition({
+    video: format,
     assets,
-    audio: { duckMusic, clips },
-    prepare: () => Effect.succeed(() => Effect.succeed(Scene.frame(format, Scene.group([])))),
+    timeline: () => Film.shot(Black, Effect.andThen(play, Film.until(Moment.makeUnsafe("4 seconds")))),
   })
+
+/** Waits until `seconds` into the film. */
+const at = (seconds: number) => Film.until(Moment.makeUnsafe(Duration.seconds(seconds)))
 
 it.effect("measures a mix as BS.1770 does: a 1 kHz sine at -20 dBFS in both channels is -20 LUFS", () =>
   Effect.gen(function* () {
+    const sine = tone(1000, 0.1, 4)
     const prepared = yield* prepare(
-      movie([{ source: { kind: "wav", bytes: stereo(tone(1000, 0.1, 4)) }, role: "music" }]),
+      movie(Sound.play(Sound.fromSamples("sine", { sampleRate: 48_000, channels: [sine, sine], role: "music" }))),
       undefined,
     )
     const heard = yield* Movie.listen({ prepared })
@@ -41,34 +53,35 @@ it.effect("measures a mix as BS.1770 does: a 1 kHz sine at -20 dBFS in both chan
   }).pipe(Effect.provide(BunServices.layer)),
 )
 
-it.effect("says how far each voice stands over the music, and warns when it's buried", () =>
+class Loud extends Speech.Voice<Loud>()("listen/Loud", { speaker: "A" }) {}
+class Soft extends Speech.Voice<Soft>()("listen/Soft") {}
+
+it.effect("says how far each line stands over what's under it, and warns when it's buried", () =>
   Effect.gen(function* () {
-    const music = { source: { kind: "wav" as const, bytes: stereo(tone(1000, 0.1, 4)) }, role: "music" as const }
-    // Twelve decibels over the music, then two under it.
-    const clear = {
-      source: { kind: "wav" as const, bytes: stereo(tone(1000, 0.4, 1)) },
-      role: "voice" as const,
-      startFrame: 5,
-      caption: "Clear.",
-      speaker: "A",
-    }
-    const buried = {
-      source: { kind: "wav" as const, bytes: stereo(tone(1000, 0.08, 1)) },
-      role: "voice" as const,
-      startFrame: 25,
-      caption: "Buried.",
-    }
-    const prepared = yield* prepare(movie([music, clear, buried]), undefined)
+    // A steady tone under them, an effect the voices don't duck, in mono as they are.
+    const hum = tone(1000, 0.1, 4)
+    const film = movie(
+      Effect.gen(function* () {
+        yield* Sound.play(Sound.fromSamples("hum", { sampleRate: 48_000, channels: [hum] }))
+        // Twelve decibels over it, then two under it.
+        yield* at(0.5)
+        yield* Loud.say("Clear.")
+        yield* at(2.5)
+        yield* Soft.say("Buried.")
+      }),
+    ).pipe(Composition.provide([Loud.toLayer(saying(tone(1000, 0.4, 1))), Soft.toLayer(saying(tone(1000, 0.08, 1)))]))
+    const prepared = yield* prepare(film, undefined)
     const heard = yield* Movie.listen({ prepared })
     const [first, second] = heard.lines
     expect(first?.startFrame).toBe(5)
     expect(first?.endFrame).toBe(15)
+    expect(first?.speaker).toBe("A")
     expect(first?.margin).toBeCloseTo(12, 0)
     expect(second?.margin).toBeCloseTo(-1.9, 0)
     expect(heard.warnings.map(({ frame, message }) => `${frame} ${message}`)).toContain(
       '25 ("Buried.") stands only -1.9 dB over what plays under it: it may be hard to make out',
     )
-    // Within a scene, its own frames.
+    // Within a span, its own frames.
     const late = yield* Movie.listen({ prepared, span: { startFrame: 20, durationInFrames: 20 } })
     expect(late.lines.map(({ startFrame, text }) => `${startFrame} ${text}`)).toEqual(["5 Buried."])
   }).pipe(Effect.provide(BunServices.layer)),
@@ -89,28 +102,23 @@ const ears = Layer.succeed(
   }),
 )
 
+class English extends Speech.Voice<English>()("listen/English") {}
+class Spanish extends Speech.Voice<Spanish>()("listen/Spanish") {}
+
 it.effect("hands each line, from the finished mix, to whatever hears, and compares what it wrote down", () =>
   Effect.gen(function* () {
-    const line = (
-      startFrame: number,
-      caption: string,
-      script?: { readonly text: string; readonly language: string },
-    ) => ({
-      source: { kind: "wav" as const, bytes: stereo(tone(300, 0.3, 1)) },
-      role: "voice" as const,
-      startFrame,
-      caption,
-      ...(script === undefined ? {} : { script }),
-    })
-    const prepared = yield* prepare(
-      movie([
-        line(0, "The herd has noticed."),
-        line(12, "The herd has noticed."),
-        // A caption that translates: the script is what was said.
-        line(26, "¿Todo bien, vaca?\nYou good, cow?", { text: "¿Todo bien, vaca?", language: "es" }),
-      ]),
-      undefined,
-    )
+    const line = tone(300, 0.3, 1)
+    const film = movie(
+      Effect.gen(function* () {
+        yield* English.say("The herd has noticed.")
+        yield* at(1.2)
+        yield* English.say("The herd has noticed.")
+        yield* at(2.6)
+        // A caption that translates: what's compared is what the voice said.
+        yield* Spanish.say("¿Todo bien, vaca?", { caption: "¿Todo bien, vaca?\nYou good, cow?" })
+      }),
+    ).pipe(Composition.provide([English.toLayer(saying(line)), Spanish.toLayer(saying(line, "es"))]))
+    const prepared = yield* prepare(film, undefined)
     const transcriber = yield* Speech.Transcriber
     const heard = yield* Movie.listen({ prepared, transcribe: transcriber.transcribe })
     expect(heard.lines.map(({ understood }) => understood)).toEqual([1, 0.5, 1])
@@ -133,7 +141,6 @@ const ready = await Effect.runPromise(
 )
 
 class Narrator extends Speech.Voice<Narrator>()("listen/Narrator") {}
-const Black = Video.view({ name: "Black", view: (h) => h.group() })
 
 it.effect.skipIf(!ready)(
   "hears a line said by Kokoro over quiet music",

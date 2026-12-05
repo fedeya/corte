@@ -7,6 +7,7 @@ import { stereoPcm16 } from "./fixtures/wav.ts"
 import { inter } from "../examples/hello-video/settings.ts"
 import { beats, fps, shots, startOf, total } from "../skills/corte/templates/film/timeline.ts"
 import { mono, resvgOver } from "./support.ts"
+import { clipsOf } from "./fixtures/mix.ts"
 
 // The skill's film template is what agents copy to start a film, so it has to run on the API as it
 // is: every shot drawn, every cut on a bar line, every hit where its script plays it.
@@ -71,11 +72,10 @@ it.effect(
         expect(beats().length).toBe(shots.reduce((sum, shot) => sum + shot.bars * 4, 0))
 
         // The score from the start, and a hit two frames after the title punches in and the payoff starts.
-        const captions = yield* prepared.captions
+        const captions = prepared.captions
         const payoff = captions.find(({ text }) => text === "And the payoff.")
-        const clips = (yield* prepared.audio)?.clips ?? []
-        const placed = (name: string) =>
-          clips.flatMap(({ source, startFrame }) => (source.kind === "wav" && source.name === name ? [startFrame] : []))
+        const clips = clipsOf(prepared)
+        const placed = (name: string) => clips.flatMap((clip) => (clip.name === name ? [clip.startFrame] : []))
         expect(placed("film/score")).toEqual([0])
         expect(placed("corte/impact")).toEqual([2, (payoff?.startFrame ?? 0) + 2])
 

@@ -4,6 +4,7 @@ import { Data, Duration, Effect, Schema } from "effect"
 import { assets } from "../examples/hello-video/settings.ts"
 import { Captions, Composition, Film, Mix, Sound, Speech, Video, VideoUI } from "corte"
 import { stereoPcm16 } from "./fixtures/wav.ts"
+import { clipsOf } from "./fixtures/mix.ts"
 
 // What a film plays besides its own synths: corte's sound effects, sounds from samples in hand,
 // filters on sounds and lines, and captions burned into the picture.
@@ -46,8 +47,8 @@ describe("A film's sounds", () => {
           ),
       })
       const prepared = yield* Composition.prepare(film, undefined)
-      const clips = (yield* prepared.audio)?.clips ?? []
-      expect(clips.map(({ source }) => (source.kind === "wav" ? source.name : undefined))).toEqual([
+      const clips = clipsOf(prepared)
+      expect(clips.map(({ name }) => name)).toEqual([
         "corte/impact",
         'corte/whoosh (length: "800 millis")',
         'corte/whoosh (length: "800 millis")',
@@ -82,8 +83,8 @@ describe("A film's sounds", () => {
             }),
         })
         const prepared = yield* Composition.prepare(film, undefined)
-        const [clip] = (yield* prepared.audio)?.clips ?? []
-        const bytes = clip?.source.kind === "wav" ? clip.source.bytes : new Uint8Array()
+        const [clip] = clipsOf(prepared)
+        const bytes = clip?.wav ?? new Uint8Array()
         const { channels, rate } = header(bytes)
         const pcm = new DataView(bytes.buffer, bytes.byteOffset + 44, bytes.byteLength - 44)
         // The energy of each of the film's frames, from the clip's, which starts on a frame's start.
@@ -204,12 +205,12 @@ describe("A film's sounds", () => {
           ),
       })
       const prepared = yield* Composition.prepare(film, undefined)
-      const clip = (yield* prepared.audio)?.clips[0]
-      if (clip?.source.kind !== "wav") return yield* Effect.die("not a WAV")
+      const clip = clipsOf(prepared)[0]
+      if (clip === undefined) return yield* Effect.die("no clip")
       expect(clip).toMatchObject({ startFrame: 2, role: "music" })
-      expect(header(clip.source.bytes)).toEqual({ channels: 2, rate: 44_100 })
+      expect(header(clip.wav)).toEqual({ channels: 2, rate: 44_100 })
       // Half a frame of silence at 44.1 kHz, 2,205 samples, then left and right as they were.
-      const view = new DataView(clip.source.bytes.buffer, clip.source.bytes.byteOffset + 44)
+      const view = new DataView(clip.wav.buffer, clip.wav.byteOffset + 44)
       const sample = (index: number, channel: number) => view.getInt16((index * 2 + channel) * 2, true) / 32_767
       expect([sample(2204, 0), sample(2204, 1)]).toEqual([0, 0])
       expect(sample(2205, 0)).toBeCloseTo(0.5, 3)
@@ -247,11 +248,8 @@ describe("Filters", () => {
           ),
       }).pipe(Composition.provide(voice))
       const prepared = yield* Composition.prepare(film, undefined)
-      const clips = (yield* prepared.audio)?.clips ?? []
-      expect(clips.map(({ filters }) => filters)).toEqual([
-        [{ kind: "lowpass", frequency: 800 }],
-        [{ kind: "echo", delay: 0.09, decay: 0.4 }],
-      ])
+      const clips = clipsOf(prepared)
+      expect(clips.map(({ filters }) => filters)).toEqual([[Mix.lowpass(800)], Mix.hall])
     }).pipe(Effect.provide(BunServices.layer)),
   )
 
@@ -308,7 +306,7 @@ describe("Burned-in captions", () => {
       expect(drawn.map(([frame]) => frame)).toEqual([2, 3, 4, 5, 6, 7, 8])
       expect(drawn.every(([, text]) => text === "Hola.")).toBe(true)
       // `corte captions` exports the same cue.
-      expect(yield* prepared.captions).toEqual([{ text: "Hola.", startFrame: 2, endFrame: 9 }])
+      expect(prepared.captions).toEqual([{ text: "Hola.", startFrame: 2, endFrame: 9 }])
     }).pipe(Effect.provide(BunServices.layer)),
   )
 

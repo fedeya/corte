@@ -2,7 +2,9 @@ import { BunServices } from "@effect/platform-bun"
 import { expect, it } from "@effect/vitest"
 import { Effect } from "effect"
 import { assets } from "../examples/hello-video/settings.ts"
-import { Audio, Composition, Film, Sound, Video } from "corte"
+import { Composition, Film, Sound, Speech, Video } from "corte"
+import { clipsOf } from "./fixtures/mix.ts"
+import { wavSeconds } from "./fixtures/wav.ts"
 
 const effects = {
   whoosh: Sound.whoosh(),
@@ -47,12 +49,7 @@ const mixOf = Effect.fnUntraced(function* (sounds: ReadonlyArray<Sound.Sound>) {
       ),
   })
   const prepared = yield* Composition.prepare(film, undefined)
-  const clips = (yield* prepared.audio)?.clips ?? []
-  return new Map(
-    clips.flatMap((clip) =>
-      clip.source.kind === "wav" ? [[clip.source.name ?? "", { bytes: clip.source.bytes, role: clip.role }]] : [],
-    ),
-  )
+  return new Map(clipsOf(prepared).map((clip) => [clip.name, { bytes: clip.wav, role: clip.role }]))
 })
 
 it.effect("synthesizes every effect as an audible WAV, the same every time", () =>
@@ -62,7 +59,7 @@ it.effect("synthesizes every effect as an audible WAV, the same every time", () 
     const second = yield* mixOf(sounds)
     for (const sound of sounds) {
       const wav = first.get(sound.name)?.bytes ?? new Uint8Array()
-      expect(Audio.audioSeconds(wav), sound.name).toBeGreaterThan(0.05)
+      expect(wavSeconds(wav), sound.name).toBeGreaterThan(0.05)
       expect(peak(wav), sound.name).toBeGreaterThan(0.05)
       expect(second.get(sound.name)?.bytes, sound.name).toEqual(wav)
     }
@@ -72,34 +69,34 @@ it.effect("synthesizes every effect as an audible WAV, the same every time", () 
       render: (age) => 0.5 * Math.sin(2 * Math.PI * 440 * age),
     })
     const made = yield* mixOf([long, tone])
-    expect(Audio.audioSeconds(made.get(long.name)?.bytes ?? new Uint8Array())).toBeCloseTo(1, 3)
-    expect(Audio.audioSeconds(made.get("tone")?.bytes ?? new Uint8Array())).toBeCloseTo(0.5, 3)
+    expect(wavSeconds(made.get(long.name)?.bytes ?? new Uint8Array())).toBeCloseTo(1, 3)
+    expect(wavSeconds(made.get("tone")?.bytes ?? new Uint8Array())).toBeCloseTo(0.5, 3)
   }).pipe(Effect.provide(BunServices.layer)),
 )
 
-it("writes samples made in TypeScript as a WAV, in mono or stereo, as long as its longest channel", () => {
+it("writes a take made in TypeScript as a WAV, in mono or stereo, as long as its longest channel", () => {
   const left = Float32Array.from({ length: 4800 }, (_, index) => (index === 1 ? 0.5 : 0))
   const right = Float32Array.from({ length: 2400 }, (_, index) => (index === 1 ? -2 : 0))
-  const stereo = Audio.wav({ channels: [left, right] })
+  const stereo = Speech.wav({ sampleRate: 48_000, channels: [left, right] })
   const view = new DataView(stereo.buffer, stereo.byteOffset)
   expect(view.getUint16(22, true)).toBe(2)
   expect(view.getUint32(24, true)).toBe(48_000)
-  expect(Audio.audioSeconds(stereo)).toBeCloseTo(0.1)
+  expect(wavSeconds(stereo)).toBeCloseTo(0.1)
   // The second sample: left, then right, interleaved; past -1 is clipped.
   expect(view.getInt16(44 + 4, true)).toBe(Math.round(0.5 * 32_767))
   expect(view.getInt16(44 + 6, true)).toBe(-32_767)
-  const mono = Audio.wav({ channels: [left], sampleRate: 24_000 })
+  const mono = Speech.wav({ sampleRate: 24_000, channels: [left] })
   expect(new DataView(mono.buffer).getUint16(22, true)).toBe(1)
-  expect(Audio.audioSeconds(mono)).toBeCloseTo(0.2)
+  expect(wavSeconds(mono)).toBeCloseTo(0.2)
 })
 
-it.effect("puts each role on its bus: music and ambience duck under the voices, effects don't", () =>
+it.effect("keeps each sound's role in the mix: effects unless it says", () =>
   Effect.gen(function* () {
     const silence = (name: string, role: "music" | "ambience") =>
       Sound.fromSamples(name, { sampleRate: 48_000, channels: [new Float32Array(480).fill(0.1)], role })
     const mix = yield* mixOf([silence("score", "music"), silence("rain", "ambience"), Sound.impact])
     expect(mix.get("score")?.role).toBe("music")
-    expect(mix.get("rain")?.role).toBe("music")
-    expect(mix.get(Sound.impact.name)?.role).toBeUndefined()
+    expect(mix.get("rain")?.role).toBe("ambience")
+    expect(mix.get(Sound.impact.name)?.role).toBe("effects")
   }).pipe(Effect.provide(BunServices.layer)),
 )

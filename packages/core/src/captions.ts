@@ -1,12 +1,12 @@
+import type * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
 import * as Schema from "effect/Schema"
-import * as Audio from "./audio.ts"
 import type { FrameIndex, Spec } from "./composition.ts"
 import * as Scene from "./scene.ts"
 import type * as Metrics from "./text/metrics.ts"
 
 /**
- * One subtitle: `text` shows on frames `[startFrame, endFrame)`, said by `speaker` when the clip
+ * One subtitle: `text` shows on frames `[startFrame, endFrame)`, said by `speaker` when its voice
  * names one.
  *
  * @category cues
@@ -31,78 +31,6 @@ export const Active = Schema.Struct({
   speaker: Schema.optionalKey(Schema.String),
 })
 export type Active = typeof Active.Type
-
-/**
- * Captions couldn't be timed or drawn: `message` says why, and `cause` holds what failed.
- *
- * @category errors
- */
-export class CaptionError extends Schema.TaggedError<CaptionError>()("CaptionError", {
-  message: Schema.String,
-  cause: Schema.optionalKey(Schema.Defect()),
-}) {}
-
-/**
- * Length in seconds of WAV or FLAC bytes, read from their headers; `undefined` when they don't say.
- *
- * @category cues
- */
-export const audioSeconds = Audio.audioSeconds
-
-const decodeClips = Schema.decodeUnknownEffect(Schema.Array(Audio.Clip))
-
-/**
- * Cues for every clip with a `caption`, as long as its WAV or FLAC audio (cut by the clip's
- * `durationInFrames`, which other formats need). Each cue lingers a little, never into the next.
- *
- * @category cues
- */
-export const cues = Effect.fn("Captions.cues")(function* ({
-  clips,
-  fps,
-  totalFrames,
-  lingerFrames = Math.round(fps / 4),
-}: {
-  readonly clips: ReadonlyArray<typeof Audio.Clip.Encoded>
-  readonly fps: number
-  readonly totalFrames: number
-  readonly lingerFrames?: number
-}) {
-  const captioned = (yield* decodeClips(clips).pipe(
-    Effect.mapError((cause) => new CaptionError({ message: `Invalid captioned clip: ${cause.message}`, cause })),
-  )).filter((clip) => clip.caption !== undefined)
-  const timed = yield* Effect.forEach(
-    captioned,
-    Effect.fnUntraced(function* (clip) {
-      const startFrame = clip.startFrame ?? 0
-      // The voice sets the length; `durationInFrames` only cuts it short, as it cuts the audio.
-      const frames = yield* Audio.playedFrames(clip, fps).pipe(
-        Effect.mapError(
-          (cause) => new CaptionError({ message: `Cannot time "${clip.caption}": ${cause.message}`, cause }),
-        ),
-      )
-      if (frames === undefined) {
-        return yield* new CaptionError({
-          message: `Cannot tell how long "${clip.caption}" lasts: give its clip a durationInFrames, or use WAV or FLAC audio`,
-        })
-      }
-      return { clip, startFrame, frames }
-    }),
-  )
-  const ordered = [...timed].sort((a, b) => a.startFrame - b.startFrame)
-  return ordered
-    .map(({ clip, startFrame, frames }, index): Cue => ({
-      text: clip.caption ?? "",
-      startFrame,
-      endFrame: Math.min(
-        totalFrames,
-        ordered[index + 1]?.startFrame ?? totalFrames,
-        startFrame + frames + lingerFrames,
-      ),
-      ...(clip.speaker === undefined ? {} : { speaker: clip.speaker }),
-    }))
-    .filter((cue) => cue.endFrame > cue.startFrame)
-})
 
 /**
  * The cue showing at `frame`, if any.
@@ -133,16 +61,18 @@ export interface CaptionFrame {
 }
 
 /**
- * Burned-in captions, drawn once over every frame, transitions included: the same cues
- * `corte captions` exports. `draw` returns a frame to lay over the picture, transparent but for
- * the caption, such as `Captions.box()` or `VideoUI.overlay(Caption, …)`.
+ * A film's captions, from the lines said with a caption: how long each stays after its line ends, at
+ * most until the next starts, and, to burn them in, how one is drawn over the picture, once over
+ * every frame, transitions included. `draw` returns a frame transparent but for the caption, such as
+ * `Captions.box()` or `VideoUI.overlay(Caption, …)`. Without it, they're only exported, by
+ * `corte captions`.
  *
  * @category drawing
  */
 export interface Options<E = never> {
-  /** Frames a subtitle stays after its voice ends, at most until the next one starts. A quarter second by default. */
-  readonly lingerFrames?: number
-  readonly draw?: (caption: Active, at: CaptionFrame) => Effect.Effect<Scene.Frame, E>
+  /** How long a caption stays after its line: a quarter of a second by default, none or more. */
+  readonly linger?: Duration.Input | undefined
+  readonly draw?: ((caption: Active, at: CaptionFrame) => Effect.Effect<Scene.Frame, E>) | undefined
 }
 
 /**
@@ -162,7 +92,7 @@ export const box =
   }: {
     readonly fontSize?: number
     readonly fill?: Scene.Fill
-    /** The color of the speaker's name, before the line, when the clip names one. */
+    /** The color of the speaker's name, before the line, when its voice names one. */
     readonly speakerFill?: Scene.Fill
     readonly family?: string
     readonly background?: Scene.Fill

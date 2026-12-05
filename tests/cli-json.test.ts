@@ -585,10 +585,10 @@ describe("the CLI answers in JSON", () => {
               endSeconds: 1.35,
             },
           ],
-          audio: [
+          sounds: [
             { startFrame: 10, endFrame: 11, startSeconds: 1.05, endSeconds: 1.1, role: "effects", source: "tick" },
           ],
-          warnings: [{ frame: 14, message: expect.stringContaining("isn't heard") }],
+          warnings: [{ frame: 13, message: expect.stringContaining("isn't heard") }],
         })
       }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
     60_000,

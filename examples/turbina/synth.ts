@@ -1,4 +1,4 @@
-import { Animation, Audio } from "corte"
+import { Animation, Speech } from "corte"
 
 // Turbina's instruments, synthesized in TypeScript: wind and lapwings over the pampa, a cowbell, a
 // cow, and acid house: a 303 through a ladder filter, 909 drums, an 808 cowbell, a hoover. Each is
@@ -580,5 +580,5 @@ export const voiceWav = (seconds: number, make: () => Voice, gain = 1): Uint8Arr
   const bus = new Bus(Math.round(seconds * rate))
   play(bus, 0, seconds, make, gain)
   const scale = level([bus], 0.85)
-  return Audio.wav({ channels: [bus.left.map((sample) => limit(sample) * scale)], sampleRate: rate })
+  return Speech.wav({ sampleRate: rate, channels: [bus.left.map((sample) => limit(sample) * scale)] })
 }

@@ -11,12 +11,11 @@ import * as Schema from "effect/Schema"
 import type * as Scope from "effect/Scope"
 import type * as Types from "effect/Types"
 import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner"
-import * as Audio from "./audio.ts"
-import * as Captions from "./captions.ts"
+import type * as Captions from "./captions.ts"
+import type * as Film from "./film.ts"
 import * as Internal from "./internal/composition.ts"
 import * as Decoded from "./internal/decoded.ts"
 import type { Gpu } from "./internal/gpu.ts"
-import type { Timing } from "./internal/timeline.ts"
 import * as Assets from "./render/assets.ts"
 import * as Scene from "./scene.ts"
 import type * as Speech from "./speech/speech.ts"
@@ -59,22 +58,23 @@ export const Transition = Schema.Struct({
 })
 export type Transition = typeof Transition.Type
 
+const sceneFields = { name: Schema.NonEmptyString, startFrame: FrameIndex, durationInFrames: PositiveInt }
+
 /**
- * A named scene of a composition: where it starts, how long it lasts, and how it enters.
+ * A named scene of a composition: where it starts, how long it lasts, and, in a film, how it enters.
+ * A film's scenes are its shots; `--scene` renders one alone.
  *
  * @category models
  */
-export interface SceneSpan {
-  readonly name: string
-  readonly startFrame: FrameIndex
-  readonly durationInFrames: number
+export const SceneSpan = Schema.Struct({
+  ...sceneFields,
   /**
-   * How it enters, and the frames it blends with the scene before: in a film made with
-   * `Film.composition`, `durationInFrames` of them from the transition's own `startFrame`, centred
-   * on the scene's, its cut.
+   * How it enters, and the frames it blends with the scene before: `durationInFrames` of them from
+   * the transition's own `startFrame`, centred on the scene's, its cut.
    */
-  readonly transition?: Transition
-}
+  transition: Schema.optionalKey(Transition),
+})
+export type SceneSpan = typeof SceneSpan.Type
 
 /**
  * How a composition draws: the scene frame at each frame number.
@@ -99,11 +99,17 @@ export interface Definition<Props, E, P, R, RA, S> {
    */
   readonly props?: Schema.Codec<Props, unknown>
   /** What it draws with. A source whose own `prepare` fails puts its errors in `E`. */
-  readonly assets: Assets.Options<RA, S>
-  readonly audio?: Audio.Declaration
-  /** Burned-in captions from the audio's captioned clips: how long they linger and how they're drawn. */
-  readonly captions?: Captions.Options<E>
-  readonly scenes?: ReadonlyArray<SceneSpan>
+  readonly assets: Assets.Options<RA, S> & {
+    /** A composition drawn frame by frame is silent: a film plays sound files, `Sound.play` in `Film.composition`. */
+    readonly sounds?: never
+  }
+  /** Its scenes by name, for `--scene` to render one alone: whole frames, checked when it's prepared. */
+  readonly scenes?: ReadonlyArray<
+    Omit<typeof SceneSpan.Encoded, "transition"> & {
+      /** Only a film's shots enter with a transition: its own, `Film.shot`'s `enter`. */
+      readonly transition?: never
+    }
+  >
   /** Runs once per preparation, and returns what draws each frame; it captures what frames need. */
   readonly prepare: (props: Props) => Effect.Effect<SceneAt<E>, P, R>
 }
@@ -176,8 +182,10 @@ type WithProps<Props, E, P, R, RA, S> = Definition<Props, E, P, R, RA, S> & {
 }
 
 /**
- * A composition: its format, props, assets and audio, and how it renders each frame. Its error is
- * whatever `prepare`, the frames it returns, and its sources fail with, each inferred on its own.
+ * A composition drawn frame by frame: its format, props and assets, and how it renders each frame.
+ * It's silent: a film with sound, voices and captions is made from its timeline, with
+ * `Film.composition`. Its error is whatever `prepare`, the frames it returns, and its sources fail
+ * with, each inferred on its own.
  *
  * ```ts
  * import { Composition, Scene } from "corte"
@@ -495,8 +503,18 @@ export class FrameError extends Schema.TaggedError<FrameError>("corte/Compositio
 }
 
 /**
- * A composition ready to render: its format, its assets loaded, its frames by number, its scenes
- * and its audio. `Composition.prepare` makes it, and `Movie.render` and `Strip.write` take it.
+ * Something in a composition, or in its mix, that is likely a mistake, at the frame where it
+ * happens: `corte timeline` prints a composition's, and `corte listen` its mix's.
+ *
+ * @category models
+ */
+export const Warning = Schema.Struct({ frame: FrameIndex, message: Schema.String })
+export type Warning = typeof Warning.Type
+
+/**
+ * A composition ready to render: its format, its assets loaded, its frames by number, its scenes,
+ * and, for a film, its layout, which its sound is mixed from. `Composition.prepare` makes it, and
+ * `Movie.render` and `Strip.write` take it.
  *
  * @category preparing
  */
@@ -506,45 +524,36 @@ export interface Prepared<E> {
   readonly assets: Assets.Loaded
   readonly sceneAt: (frame: FrameIndex) => Effect.Effect<Scene.Frame, E | FrameError>
   readonly scenes: ReadonlyArray<SceneSpan>
-  /** The audio timeline, built the first time it is asked for, with its lines said. */
-  readonly audio: Effect.Effect<Audio.TimelineInput | undefined, Audio.AudioError | Speech.SpeechError>
-  /** The subtitles of the audio's captioned clips, timed as they show on screen. */
-  readonly captions: Effect.Effect<
-    ReadonlyArray<Captions.Cue>,
-    Captions.CaptionError | Audio.AudioError | Speech.SpeechError
-  >
   /**
-   * What it likely gets wrong, at the frame where it happens: voices over each other or cut short,
-   * and, in a film, sounds that start before it or play past its end. `corte timeline` lists them.
+   * A film's sound, laid out: when each shot, sound and line starts and ends, exact to the flick,
+   * and the sounds and takes they play, which `Movie` mixes. A composition drawn frame by frame has
+   * none, and no sound.
    */
-  readonly problems: Effect.Effect<ReadonlyArray<Audio.Problem>, Audio.AudioError | Speech.SpeechError>
+  readonly layout?: Pick<Film.Layout, "timing" | "sounds" | "takes"> | undefined
+  /** A film's subtitles, from its lines with a caption, timed as they show on screen. */
+  readonly captions: ReadonlyArray<Captions.Cue>
   /**
-   * A film's timing, exact to the flick: when each shot, sound and line starts and ends, and how
-   * each shot enters. A composition without a timeline has none.
+   * What it likely gets wrong, at the frame where it happens: in a film, sounds and lines past its
+   * end, and a voice that starts a line before its last one ends. `corte timeline` lists them.
    */
-  readonly timing?: Timing | undefined
+  readonly warnings: ReadonlyArray<Warning>
 }
 
 const decodeSpec = Schema.decodeUnknownEffect(Spec, { onExcessProperty: "error" })
 
 /**
- * Why a composition couldn't be prepared: its props don't decode, a file can't be read, its assets
- * don't load, or its captions, audio or speech fail.
+ * Why a composition couldn't be prepared: its props or scenes don't decode, a file can't be read,
+ * or its assets don't load. A film that can't be laid out, its lines unsaid among them, fails with
+ * its own `Film.LayoutError`.
  *
  * @category preparing
  */
-export type PrepareError =
-  | Schema.SchemaError
-  | PlatformError.PlatformError
-  | Assets.LoadError
-  | Captions.CaptionError
-  | Audio.AudioError
-  | Speech.SpeechError
+export type PrepareError = Schema.SchemaError | PlatformError.PlatformError | Assets.LoadError
 
 /**
  * Prepares a composition with these props, or, without them, the ones `{}` decodes to: loads its
  * assets, runs its `prepare` and checks every frame it renders: in range, the declared size, and a
- * valid scene. Burned-in captions draw on top. It needs a `Scope`: what the composition was
+ * valid scene. A film lays its timeline out here. It needs a `Scope`: what the composition was
  * provided lasts as long as it. Props from JSON go through `Composition.decodeInput` first.
  *
  * The props are checked against the composition's Schema even when they type-check: a
@@ -579,37 +588,24 @@ export const decodeInput = <E, R, Props>(
     onExcessProperty: "error",
   })
 
+const decodeScenes = Schema.decodeUnknownEffect(Schema.Array(Schema.Struct(sceneFields)), { onExcessProperty: "error" })
+
 const run = Effect.fnUntraced(function* <Props, E, P, R, RA, S>(
   definition: Omit<Definition<Props, E, P, R, RA, S>, "props">,
   props: Props,
 ) {
   const video = Object.freeze({ ...(yield* decodeSpec(definition.video)) })
+  const scenes = yield* decodeScenes(definition.scenes ?? [])
   const assets = yield* Assets.load(definition.assets, video)
   const render = yield* definition.prepare(props).pipe(Effect.provideService(Assets.Assets, assets))
 
-  const platform = yield* Effect.context<FileSystem.FileSystem | Path.Path>()
-  const audio = yield* Effect.cached(Audio.resolve(definition.audio))
-  const captions = yield* Effect.cached(
-    audio.pipe(
-      Effect.flatMap((timeline) =>
-        timeline === undefined || !timeline.clips.some((clip) => clip.caption !== undefined)
-          ? Effect.succeed([])
-          : Captions.cues({
-              clips: timeline.clips,
-              fps: video.fps,
-              totalFrames: video.durationInFrames,
-              ...(definition.captions?.lingerFrames === undefined
-                ? {}
-                : { lingerFrames: definition.captions.lingerFrames }),
-            }),
-      ),
-      Effect.provideContext(platform),
-    ),
-  )
-  const draw = definition.captions?.draw
-  const cues = draw === undefined ? [] : yield* captions
-
-  const checked = Effect.fnUntraced(function* (frame: FrameIndex, scene: Scene.Frame) {
+  const sceneAt = Effect.fnUntraced(function* (frame: FrameIndex) {
+    if (frame >= video.durationInFrames) {
+      return yield* new FrameError({
+        reason: new FrameOutOfRangeError({ frame, durationInFrames: video.durationInFrames }),
+      })
+    }
+    const scene = yield* render(frame)
     if (scene.width !== video.width || scene.height !== video.height) {
       return yield* new FrameError({
         reason: new FrameSizeError({ frame, width: scene.width, height: scene.height, expected: video }),
@@ -623,25 +619,7 @@ const run = Effect.fnUntraced(function* <Props, E, P, R, RA, S>(
         )
   })
 
-  const sceneAt = Effect.fnUntraced(function* (frame: FrameIndex) {
-    if (frame >= video.durationInFrames) {
-      return yield* new FrameError({
-        reason: new FrameOutOfRangeError({ frame, durationInFrames: video.durationInFrames }),
-      })
-    }
-    const picture = yield* checked(frame, yield* render(frame))
-    const caption = draw === undefined ? undefined : Captions.at(cues, frame)
-    if (draw === undefined || caption === undefined) return picture
-    const overlay = yield* checked(frame, yield* draw(caption, { frame, video, fonts: assets.fonts }))
-    return Decoded.mark(Scene.frame(video, Scene.group([picture.root, overlay.root])))
-  })
-
-  const { scenes = [] } = definition
-  const problems = audio.pipe(
-    Effect.flatMap((timeline) => Audio.problems(timeline, video.fps)),
-    Effect.provideContext(platform),
-  )
-  const prepared: Prepared<E> = { video, assets, sceneAt, scenes, audio, captions, problems }
+  const prepared: Prepared<E> = { video, assets, sceneAt, scenes, captions: [], warnings: [] }
   return prepared
 })
 
