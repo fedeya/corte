@@ -554,6 +554,43 @@ describe("Footage", () => {
         expect(
           nestUndrawn.footage.map(({ code, video, nest, shot, frames }) => ({ code, video, nest, shot, frames })),
         ).toEqual([{ code: "footage_unseen", video: "inset", nest: undefined, shot: "forgot the nest", frames: 30 }])
+        // The same nest in two shots: drawn in the first, not in the second, which is unseen alone.
+        const nestTwice = yield* Effect.flatMap(
+          Composition.prepare(
+            Film.composition({
+              video,
+              assets: { ...assets, videos: [Demo] },
+              timeline: () =>
+                Effect.gen(function* () {
+                  const inset = yield* Film.nest("inset", shotOf(Footage.play(Demo, { to: "1 second" }), "inside"), {
+                    size: { width: 64, height: 36 },
+                  })
+                  yield* shotOf(Footage.play(inset), "drawn")
+                  yield* Film.shot(
+                    Black,
+                    Effect.gen(function* () {
+                      const clip = yield* Footage.play(inset)
+                      yield* Film.until(clip.end)
+                    }),
+                    { key: "forgot it the second time" },
+                  )
+                }),
+            }),
+            undefined,
+          ),
+          (prepared) => Check.check(prepared),
+        )
+        expect(
+          nestTwice.footage.map(({ code, video, shot, firstFrame, frames }) => ({
+            code,
+            video,
+            shot,
+            firstFrame,
+            frames,
+          })),
+        ).toEqual([
+          { code: "footage_unseen", video: "inset", shot: "forgot it the second time", firstFrame: 30, frames: 30 },
+        ])
         // A nest whose clip is stopped half a second in and held, placed from its second second: its
         // sound isn't in the film's span, and its picture moves on without it, in the nest's frames.
         const nestedSilent = yield* Effect.flatMap(

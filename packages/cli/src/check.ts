@@ -500,25 +500,30 @@ const watchFootage = (prepared: Composition.Prepared<unknown>, nest: string | un
   )
   const playsOn = (clip: { readonly start: number; readonly end: number }, frame: number) =>
     clip.start < (frame + 1) / fps - 1e-9 && clip.end > frame / fps + 1e-9
-  // The nests this cut plays, each by the sounds and lines heard through it: heard on a frame one of
-  // them is loud on, and drawn on a frame whose picture, before nests are drawn into it, names it.
-  const nests = new Map<string, { start: number; end: number; readonly on: Set<number>; drawn: number }>()
+  // The nests this cut plays, each placement by the sounds and lines heard through it: heard on a
+  // frame one of them is loud on, and drawn on a frame whose picture, before nests are drawn into it,
+  // names the nest.
+  const nests = new Map<
+    string,
+    { readonly name: string; start: number; end: number; readonly on: Set<number>; drawn: number }
+  >()
   const throughNests = timing === undefined ? [] : [...timing.sounds, ...timing.lines]
   const heardThrough = throughNests.flatMap((placed) =>
     placed.nest === undefined || timing === undefined
       ? []
       : [
           {
-            nest: placed.nest,
+            nest: placed.nest.name,
+            placement: `${placed.nest.name}@${placed.nest.start.flicks}-${placed.nest.end.flicks}`,
             start: Moment.toSeconds(placed.start),
             end: Moment.toSeconds(placed.end),
             loudness: FilmSound.gainOf(timing, placed),
           },
         ],
   )
-  for (const { nest: name, start, end } of heardThrough) {
-    const known = nests.get(name)
-    if (known === undefined) nests.set(name, { start, end, on: new Set(), drawn: 0 })
+  for (const { nest: name, placement, start, end } of heardThrough) {
+    const known = nests.get(placement)
+    if (known === undefined) nests.set(placement, { name, start, end, on: new Set(), drawn: 0 })
     else {
       known.start = Math.min(known.start, start)
       known.end = Math.max(known.end, end)
@@ -532,7 +537,7 @@ const watchFootage = (prepared: Composition.Prepared<unknown>, nest: string | un
     if (unnested !== undefined) {
       const named = new Set(videosIn(unnested).map(({ asset }) => asset))
       for (const through of heardThrough) {
-        const nest = nests.get(through.nest)
+        const nest = nests.get(through.placement)
         if (nest === undefined || !playsOn(through, frame) || nest.on.has(frame)) continue
         if (through.loudness(Math.max(through.start, frame / fps) * Moment.flicksPerSecond) <= 0) continue
         nest.on.add(frame)
@@ -563,7 +568,7 @@ const watchFootage = (prepared: Composition.Prepared<unknown>, nest: string | un
     }
   }
   const nestFindings = (): ReadonlyArray<FootageFinding> =>
-    [...nests].flatMap(([name, { start, end, on, drawn }]) => {
+    [...nests.values()].flatMap(({ name, start, end, on, drawn }) => {
       const frames = [...on].sort((a, b) => a - b)
       const [first, last] = [frames[0], frames.at(-1)]
       if (drawn > 0 || first === undefined || last === undefined) return []

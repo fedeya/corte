@@ -113,6 +113,9 @@ export type Transition = typeof Transition.Type
 
 const Span = { start: Moment.Moment, end: Moment.Moment }
 
+/** A nest's placement in a cut, as a sound or a line heard through it names it. */
+const NestPlaced = Schema.Struct({ name: Schema.String, ...Span })
+
 /**
  * How long a shot was given to last: exactly some time, or at least some time and longer while its
  * program runs. A shot without one lasts as long as its program.
@@ -218,8 +221,11 @@ export const Placed = Schema.Struct({
    * its role's in the film.
    */
   nestFades: Schema.optionalKey(Schema.Array(Schema.Array(NestFade))),
-  /** The nest of this cut it's heard through, by name: the one `Footage.play` placed here, however deep it's from. */
-  nest: Schema.optionalKey(Schema.String),
+  /**
+   * The placement of a nest of this cut it's heard through: the nest by name, and where
+   * `Footage.play` placed it in this cut's time, however deep in the nest it's from.
+   */
+  nest: Schema.optionalKey(NestPlaced),
 })
 export type Placed = typeof Placed.Type
 
@@ -256,8 +262,11 @@ export const Spoken = Schema.Struct({
    * the dialogue's in the film.
    */
   nestFades: Schema.optionalKey(Schema.Array(Schema.Array(NestFade))),
-  /** The nest of this cut it's heard through, by name: the one `Footage.play` placed here, however deep it's from. */
-  nest: Schema.optionalKey(Schema.String),
+  /**
+   * The placement of a nest of this cut it's heard through: the nest by name, and where
+   * `Footage.play` placed it in this cut's time, however deep in the nest it's from.
+   */
+  nest: Schema.optionalKey(NestPlaced),
 })
 export type Spoken = typeof Spoken.Type
 
@@ -592,7 +601,7 @@ export const placedSounds = (recorder: Recorder) => {
       const { rate: _rate, nestFades, footage: _footage, nest: _nest, ...placed } = sound
       sounds.push({
         ...placed,
-        nest: placement.nest,
+        nest: { name: placement.nest, start: placement.start, end: placement.end },
         ...fadesOf(sound.role, nestFades),
         start: inFilm(heard.from),
         end: inFilm(heard.to),
@@ -611,7 +620,7 @@ export const placedSounds = (recorder: Recorder) => {
       const from = Duration.sum(line.from ?? Duration.zero, Duration.seconds(heard.into * own))
       lines.push({
         ...said,
-        nest: placement.nest,
+        nest: { name: placement.nest, start: placement.start, end: placement.end },
         ...fadesOf("dialogue", nestFades),
         start: inFilm(heard.from),
         end: inFilm(heard.to),
