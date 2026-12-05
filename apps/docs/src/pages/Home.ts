@@ -1,0 +1,281 @@
+import { Mount, UiSchema } from "effect/ui"
+import { Html } from "effect/ui/html"
+import { Effect, Queue, Schema, Stream } from "effect"
+import { CodeSpans } from "../code.ts"
+import { makeProjector, type Showing, stillsPicture, type Track, trackOf } from "../rollo/cinema.ts"
+import { cards, darks, end, silences, slows } from "../rollo/marks.ts"
+import { parts } from "../rollo/reel.ts"
+import { SiteRoute } from "../routes.ts"
+
+// The home as the Clac cartoon. It opens on the stage before the show, Clac waiting in the light
+// and what corte is written on the wall; scrolling on dims the lights, and the reader's scroll turns
+// the whole cartoon, in one go, up to its last card, where the way in is.
+
+/** How far the page scrolls for a second of film here: a part of the cartoon is a few screens. */
+const perSecond = 220
+/** The site's top bar, which stays over the theatre. */
+const topBar = 60
+/** How far the page scrolls from the stage to the cartoon's first frame: the lights going down. */
+const preroll = 900
+const track = trackOf(parts, slows, perSecond)
+
+/** The cartoon, in seconds of the reel: one chapter, the whole of it. */
+const chapters = [{ from: 0, to: 94 }] as const
+
+const pixelOf = (second: number) => track.pixelAt(0, second)
+const lengthOf = (chapter: (typeof chapters)[number]) => pixelOf(chapter.to) - pixelOf(chapter.from)
+const startOf = (part: number) => parts.slice(0, part).reduce((sum, film) => sum + film.seconds, 0)
+
+const HomeMessage = UiSchema.TaggedEnum({
+  Opened: { sound: Schema.Boolean, cut: Schema.Boolean },
+  Showed: { part: Schema.Finite, end: Schema.Boolean, turned: Schema.Boolean, heard: Schema.Boolean },
+  ClickedSound: {},
+})
+
+const remembered = "rollo-sound"
+/** Whether the reader has seen the cartoon to its cut, this visit. */
+const seen = "clac-cut"
+
+/**
+ * What Clac cut, once the reader has seen it all: the site's own mark turns to the other face, in
+ * the top bar and the tab. The page's hero shows Clac scheming (the model's `cut`).
+ */
+const markCut = () => {
+  window.sessionStorage.setItem(seen, "1")
+  document.documentElement.classList.add("clac-cut")
+  document.querySelector<HTMLLinkElement>('link[rel="icon"]')?.setAttribute("href", "/brand/clac-icon-dark.png")
+}
+
+const ReadPage = Mount.make("HomeReadPage", {}, (_node: HTMLElement) =>
+  Effect.sync(() => {
+    const cut = window.sessionStorage.getItem(seen) === "1"
+    if (cut) markCut()
+    return { sound: window.localStorage.getItem(remembered) === "on", cut }
+  }),
+)
+
+/**
+ * The projector for the whole page: the reel turns while a chapter is on the screen and holds
+ * between them, its picture moving to whichever chapter's screen is in view.
+ */
+const Projection = Mount.makeStream(
+  "HomeProjection",
+  { args: { sound: Schema.Boolean } },
+  (node: HTMLElement, args, changes) =>
+    Stream.callback<Showing>((queue) =>
+      Effect.gen(function* () {
+        const screens = [...node.querySelectorAll<HTMLElement>(".reel-chapter")].map((element, index) => ({
+          element,
+          screen: element.querySelector<HTMLElement>(".rollo-screen"),
+          chapter: chapters[index],
+          top: 0,
+        }))
+        const measure = () => {
+          // Where the page is when the chapter's screen sticks under the top bar.
+          for (const entry of screens) entry.top = entry.element.getBoundingClientRect().top + window.scrollY - topBar
+        }
+        measure()
+        /** The chapter the page is in or has last passed, and how far into it. */
+        const at = (scrolled: number) => {
+          let found = screens[0]
+          for (const entry of screens) if (entry.top <= scrolled) found = entry
+          return found
+        }
+        const onPage: Track = {
+          pixels: track.pixels,
+          pixelAt: track.pixelAt,
+          secondAt: (scrolled) => {
+            const entry = at(scrolled)
+            if (entry?.chapter === undefined) return 0
+            const into = Math.min(lengthOf(entry.chapter), Math.max(0, scrolled - entry.top - preroll))
+            // Held on its own last frame at its end, not on the next part's first.
+            return Math.min(entry.chapter.to - 0.5 / 24, track.secondAt(pixelOf(entry.chapter.from) + into))
+          },
+          showing: (scrolled) =>
+            screens.some(
+              (entry) =>
+                entry.chapter !== undefined &&
+                scrolled > entry.top - window.innerHeight &&
+                scrolled < entry.top + preroll + lengthOf(entry.chapter) + window.innerHeight * 0.5,
+            ),
+        }
+        const picture = stillsPicture(document.body, { count: 1128, fps: 12, width: 1440, height: 1050 })
+        const projector = makeProjector(parts, { darks, silences, end, track: onPage, picture })
+        projector.sound(args.sound)
+        let last = performance.now()
+        let scrolled = window.scrollY
+        let speed = 0
+        let frame = 0
+        let told = ""
+        const unlock = () => projector.unlock()
+        const gestures = ["pointerdown", "keydown", "touchend", "wheel"] as const
+        for (const gesture of gestures) window.addEventListener(gesture, unlock, { passive: true })
+        window.addEventListener("resize", measure)
+        const turn = (time: number) => {
+          const delta = Math.min(100, time - last)
+          last = time
+          const moved = Math.abs(window.scrollY - scrolled) / Math.max(1, delta / 1000)
+          scrolled = window.scrollY
+          speed += (moved - speed) * (1 - Math.exp(-delta / 90))
+          // The lights: up on the stage at the top, down by the time the cartoon starts.
+          const first = screens[0]
+          if (first !== undefined) {
+            const lights = Math.min(1, Math.max(0, (scrolled - first.top) / preroll))
+            first.element.style.setProperty("--lights", lights.toFixed(3))
+            first.element.classList.toggle("lit", lights < 0.25)
+          }
+          // The picture goes to the last chapter whose screen has come into view.
+          const near = at(scrolled + window.innerHeight)
+          if (near?.screen !== undefined && near.screen !== null && picture.element.parentElement !== near.screen) {
+            near.screen.prepend(picture.element)
+          }
+          const showing = projector.tick(window.scrollY, speed)
+          if (showing.end && !document.documentElement.classList.contains("clac-cut")) markCut()
+          const said = `${showing.part} ${showing.end} ${showing.turned} ${showing.heard}`
+          if (said !== told) {
+            told = said
+            Queue.offerUnsafe(queue, showing)
+          }
+          frame = requestAnimationFrame(turn)
+        }
+        frame = requestAnimationFrame(turn)
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => {
+            cancelAnimationFrame(frame)
+            for (const gesture of gestures) window.removeEventListener(gesture, unlock)
+            window.removeEventListener("resize", measure)
+            projector.close()
+          }),
+        )
+        yield* Stream.runForEach(changes, (next) =>
+          Effect.sync(() => {
+            window.localStorage.setItem(remembered, next.sound ? "on" : "off")
+            projector.sound(next.sound)
+            if (next.sound) projector.unlock()
+          }),
+        ).pipe(Effect.forkScoped)
+      }),
+    ),
+)
+
+/** The way in, as a picture palace sold it: a ticket, admit one. */
+const Ticket = <M>(h: Html.H<M>, href: string) =>
+  h.a.class("ticket").attr("href", href).children(h.small.children("Admit one"), h.span.children("Get started"))
+
+export const Home = Html.component({
+  name: "Home",
+  model: Schema.Struct({
+    part: Schema.Finite,
+    end: Schema.Boolean,
+    turned: Schema.Boolean,
+    sound: Schema.Boolean,
+    heard: Schema.Boolean,
+    /** Whether the reader has seen the cartoon to its cut: then the hero's Clac drops the sweet face. */
+    cut: Schema.Boolean,
+  }),
+  message: HomeMessage,
+}).make({
+  init: () => ({ part: 0, end: false, turned: false, sound: false, heard: false, cut: false }),
+  update: {
+    Opened: ($, { sound, cut }) => $.evolve({ sound, cut }),
+    Showed: ($, showing) => $.evolve({ ...showing, cut: $.model.cut || showing.end }),
+    ClickedSound: ($) => $.evolve({ sound: !$.model.sound }),
+  },
+  view: (h, { end: atEnd, sound, heard, cut }) => {
+    const start = SiteRoute.print(SiteRoute.Guide({ params: { slug: "getting-started" } }))
+    /** A chapter of the cartoon: a dark theatre the length of its scroll, its screen held in view. */
+    const Chapter = (index: number) => {
+      const chapter = chapters[index] ?? chapters[0]
+      const last = index === chapters.length - 1
+      return (
+        h.div
+          .class("reel-chapter")
+          // The theatre ends as its last card fills the screen: no blank scroll after it.
+          .attr("style", `height:calc(${Math.round(preroll + lengthOf(chapter))}px + 100vh - ${topBar}px)`)
+          .children(
+            h.div.class("rollo-sticky").children(
+              h.div.class("rollo-screen").children(
+                // The stage before the show, and what corte is, on its wall; once the reader has
+                // seen the cut, Clac on it with the mask off: it knows you know.
+                h.video
+                  .class("hero-stage")
+                  .attrs({
+                    src: cut ? "/rollo/hero/known.mp4" : "/rollo/hero/stage.mp4",
+                    poster: cut ? "/rollo/hero/known.jpg" : "/rollo/hero/stage.jpg",
+                    autoplay: "",
+                    loop: "",
+                    muted: "",
+                    playsinline: "",
+                    "aria-hidden": "true",
+                  })
+                  .children(),
+                h.div
+                  .class("hero-copy")
+                  .children(
+                    h.h1.children("Give your agent a film studio."),
+                    h.p
+                      .class("hero-lede")
+                      .children(
+                        "Picture, 3D, voices, music and captions, all in TypeScript, and every step prints what an agent needs to check its own film.",
+                      ),
+                    h.div
+                      .class("hero-actions")
+                      .children(
+                        Ticket(h, start),
+                        h.code
+                          .class("install")
+                          .children(...CodeSpans(h, "bun add corte && bunx corte install skill", "sh")),
+                      ),
+                  ),
+                h.p.class("hero-hint").children("↓ Scroll to roll the cartoon"),
+                last
+                  ? h.div
+                      .class(atEnd ? "rollo-end on" : "rollo-end")
+                      .children(
+                        h.p
+                          .class("rollo-what")
+                          .children(
+                            "corte turns one TypeScript file into a finished film: picture, 3D, voices, music, captions. Your agent writes it, and checks it.",
+                          ),
+                        h.code
+                          .class("install")
+                          .children(...CodeSpans(h, "bun add corte && bunx corte install skill", "sh")),
+                        Ticket(h, start),
+                      )
+                  : null,
+              ),
+              h.div.class("rollo-controls").children(
+                h.button
+                  .class(sound ? "rollo-sound on" : "rollo-sound")
+                  .attr("aria-pressed", sound ? "true" : "false")
+                  .on("click", HomeMessage.ClickedSound())
+                  .children(
+                    h.span.children(sound ? "♪ Sound on" : "It's a talkie!"),
+                    h.small.children(sound ? (heard ? "Click to mute" : "Click to hear it") : "Turn the sound on"),
+                  ),
+              ),
+            ),
+            // The cards to read, where the page settles when the reader stops near one; the last one is
+            // where "Skip to the end" goes.
+            ...cards
+              .map((card) => startOf(card.part) + card.at)
+              .filter((second) => second >= chapter.from && second < chapter.to)
+              .map((second, index, all) =>
+                h.div
+                  .class("rollo-snap")
+                  .attr("id", last && index === all.length - 1 ? "cartoon-end" : "")
+                  .attr("style", `top:${Math.round(preroll + pixelOf(second) - pixelOf(chapter.from))}px`)
+                  .children(),
+              ),
+          )
+      )
+    }
+    return h.div
+      .class("home-rollo")
+      .onMount(Projection({ sound }).pipe(Mount.map((showing) => HomeMessage.Showed(showing))))
+      .children(
+        h.div.onMount(ReadPage().pipe(Mount.map((opened) => HomeMessage.Opened(opened)))).children(),
+        Chapter(0),
+      )
+  },
+})
