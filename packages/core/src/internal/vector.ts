@@ -51,6 +51,35 @@ export const textIn = (text: string): boolean =>
     ),
   )
 
+// A <text>, its tag's prefix and its attributes; and the attributes that place it, which a rect
+// standing in for it would read otherwise.
+const textElement = /<((?:[\w.-]+:)?)text\b((?:[^>"']|"[^"]*"|'[^']*')*?)(?<!\/)>[\s\S]*?<\/\1text\s*>/g
+const placing = /\s(?:x|y|dx|dy|rotate|width|height|textLength|lengthAdjust)\s*=\s*(?:"[^"]*"|'[^']*')/g
+
+/** How many shapes usvg writes back for an SVG, with no fonts; undefined when it can't read it. */
+const shapesIn = (text: string) =>
+  Result.try(
+    () => [...new Resvg(text, { font: { loadSystemFonts: false } }).toString().matchAll(/<path\b/g)].length,
+  ).pipe(Result.getOrUndefined)
+
+/**
+ * Whether usvg draws any of an SVG's text: with no font, the text it draws and the text it leaves out
+ * (in `<defs>` and never used, under `display="none"`, hidden by CSS) both come back as nothing, so
+ * each `<text>` stands in as a square that needs no font, keeping its id, class and style, and the
+ * squares usvg writes back are the text it draws. One it can't read is taken to draw it.
+ */
+const showsText = (text: string): boolean => {
+  const without = shapesIn(text)
+  const standing = shapesIn(
+    text.replaceAll(
+      textElement,
+      (_, prefix: string, attributes: string) =>
+        `<${prefix}rect${attributes.replaceAll(placing, "")} width="1" height="1"/>`,
+    ),
+  )
+  return without === undefined || standing === undefined || standing > without
+}
+
 /** The fonts an SVG's text is drawn with: the film's own, never the machine's. */
 export interface Fonts {
   readonly files: ReadonlyArray<string>
@@ -266,7 +295,9 @@ const readAt = Effect.fnUntraced(function* (
   depth: number,
 ): Effect.fn.Return<Omit<Vector, "pictures" | "missingFonts">, Problem> {
   // Checked here, for an SVG embedded in another too: with no font its text would draw as nothing.
-  if (fonts.family === undefined && textIn(source)) return yield* problem("fontless", "it draws text")
+  if (fonts.family === undefined && textIn(source) && showsText(source)) {
+    return yield* problem("fontless", "it draws text")
+  }
   const named = withFonts(source, fonts)
   for (const family of named.missing) found.missingFonts.add(family)
   const text = named.text
