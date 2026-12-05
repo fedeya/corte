@@ -1307,6 +1307,8 @@ html:has(.home-rollo) {
   .hero-actions {
     display: flex;
     flex-direction: column;
+    /* One column, so each is centered on the stage, not on a line as wide as the widest. */
+    flex-wrap: nowrap;
     align-items: center;
     gap: 4cqw;
   }
@@ -1329,9 +1331,8 @@ html:has(.home-rollo) {
     font-size: 3.6cqw;
   }
   .rollo-end .install {
-    font-size: 2.6cqw;
-    white-space: normal;
-    text-align: center;
+    font-size: 2.5cqw;
+    white-space: nowrap;
   }
 }
 
