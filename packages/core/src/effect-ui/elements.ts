@@ -487,13 +487,20 @@ class Texture<Msg, R = never> extends View.ElementBuilder<Msg, R> {
     // Elements aren't in the path of the components under them, so every texture a view draws keys
     // its provider apart: by the key given, or by its name, which `Needs` gives first, and how many of
     // that name the view drew before it, as a world in a world draws its textures twice.
+    // The provider is placed by the view drawing the texture, with that view's helper, as a call written
+    // in it would be.
+    if (drawing === undefined) {
+      throw new Error(
+        "A texture is drawn by a view, or a part Video.during, Video.at or Video.sized draws: make this one in one",
+      )
+    }
     const named = typeof paint === "object" && paint !== null && "name" in paint ? String(paint.name) : ""
-    const before = drawn?.get(named) ?? 0
-    drawn?.set(named, before + 1)
+    const before = drawing.drawn.get(named) ?? 0
+    drawing.drawn.set(named, before + 1)
     const key = this.elementKey ?? (before === 0 ? `texture ${named}` : `texture ${named} ${before + 1}`)
     return View.withNoTextContent(
       this,
-      [SizeProvider(noHelper<Msg>(), { key, props: { size: { width, height } }, view: () => held })],
+      [SizeProvider(drawing.h, { key, props: { size: { width, height } }, view: () => held })],
       { name, textParents },
     )
   }
@@ -514,17 +521,21 @@ const sizeOf = (paint: unknown): Scene.Viewport =>
     ? { width: Number(paint.width), height: Number(paint.height) }
     : { width: 0, height: 0 }
 
-// The textures of each name a view has drawn so far, while it draws.
-let drawn: Map<string, number> | undefined
+// The view drawing now: its helper, and the textures of each name it has drawn so far.
+interface Drawing {
+  readonly h: View.HelperBase<unknown, unknown>
+  readonly drawn: Map<string, number>
+}
+let drawing: Drawing | undefined
 
-/** @internal Draws with a count of its own of the textures drawn, for a view or a part drawn later. */
-export const countingTextures = <A>(draw: () => A): A => {
-  const outer = drawn
-  drawn = new Map()
+/** @internal Draws with `h` as the helper of what's drawn, and a count of its own of the textures drawn. */
+export const countingTextures = <A>(h: View.HelperBase<unknown, unknown>, draw: () => A): A => {
+  const outer = drawing
+  drawing = { h, drawn: new Map() }
   try {
     return draw()
   } finally {
-    drawn = outer
+    drawing = outer
   }
 }
 
@@ -574,12 +585,36 @@ const vocabulary: View.Vocabulary<Elements> = {
   textParents,
 }
 
+const define = Component.withElements(vocabulary)
+
+// A component's view, as `make` takes it: the helper, then the Model and what else it passes on.
+type ViewOf = (h: View.HelperBase<unknown, unknown>, ...rest: ReadonlyArray<unknown>) => unknown
+
+// What `make` takes, its view drawing with a count of its own of the textures it draws.
+const counted = <Spec extends { readonly view?: ViewOf | undefined }>(spec: Spec): Spec => {
+  const { view } = spec
+  if (view === undefined) return spec
+  return {
+    ...spec,
+    view: (h: View.HelperBase<unknown, unknown>, ...rest: ReadonlyArray<unknown>) =>
+      countingTextures(h, () => view(h, ...rest)),
+  }
+}
+
 /**
  * Defines a video component with a Model and messages, such as one that replays recorded edits.
  *
  * @category views
  */
-export const component = Component.withElements(vocabulary)
+export const component =
+  // Define's overloads each infer from what they're given, so no typed function implements them:
+  // this forwards its arguments untyped, as Effect UI's own `withElements` does, and gives `make` a
+  // view that counts the textures it draws, so a view's textures of one name are told apart.
+  /* oxlint-disable typescript/no-explicit-any, typescript/no-unsafe-argument, typescript/no-unsafe-type-assertion */
+  ((options: any, extra?: any) => ({
+    make: (spec: any) => define(options, extra).make(counted(spec)),
+  })) as Component.Define<Elements>
+/* oxlint-enable typescript/no-explicit-any, typescript/no-unsafe-argument, typescript/no-unsafe-type-assertion */
 
 /**
  * The size of the frame, in pixels: `reads: { size: Video.Size }`, then `h.reads.size`. VideoUI
@@ -616,11 +651,6 @@ export const SizeProvider = component({
   message: Schema.Never,
   shares: { key: Size, schema: Scene.Viewport, value: ({ props }) => props.size },
 }).make({ init: () => ({}), update: {} })
-
-// A component call reads the helper of the view it's in only for its type, `(_h, options) =>
-// make(component, options)` in effect/ui's Component.ts; a texture's builder has no helper, and the
-// provider draws what it's handed.
-const noHelper = <Msg>(): H<Msg> => undefined as never // oxlint-disable-line typescript/no-unsafe-type-assertion
 
 // The prop a view's root element carries its name in, to name the view in an error about what it drew.
 export const viewProp = "corte/view"

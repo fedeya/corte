@@ -356,6 +356,38 @@ it.effect("lays out textures side by side, and one inside another, each at its o
   }).pipe(Effect.provide(services)),
 )
 
+it.effect("tells a stateful component's textures of one name apart, each at its own size", () =>
+  Effect.gen(function* () {
+    const Plain = Pixels.source("Plain", { params: Schema.Struct({}), draw: ({ rgba }) => rgba.fill(255) })
+    const Fill = Video.view({
+      name: "Fill",
+      reads: { size: Video.Size },
+      view: (h) => h.rect.geometry({ x: 0, y: 0, width: h.reads.size.width, height: h.reads.size.height }),
+    })
+    const Screen = (h: Video.H, width: number) =>
+      h.pixels
+        .source(Plain.with({}))
+        .geometry({ x: 0, y: 0, width: 40, height: 24 })
+        .children(h.texture.name("screen").geometry({ width, height: 3 }).children(Fill(h, {})))
+    const Wall = Video.component({
+      name: "Wall",
+      model: Schema.Struct({ wide: Schema.Finite }),
+      message: Schema.Never,
+    }).make({ init: () => ({ wide: 9 }), update: {}, view: (h, model) => h.group(Screen(h, 5), Screen(h, model.wide)) })
+    const { scene } = yield* VideoUI.prerender(
+      Wall,
+      {},
+      { width: 40, height: 24 },
+      { shared: [[Video.Size, { width: 40, height: 24 }]] },
+    )
+    expect(
+      JSON.stringify(scene)
+        .match(/"_tag":"Rect"[^}]*/g)
+        ?.map((rect) => rect.match(/"width":(\d+)/)?.[1]),
+    ).toEqual(["5", "9"])
+  }),
+)
+
 it.effect("replays recorded edits into a Model, and refuses edits that issue Commands", () =>
   Effect.gen(function* () {
     const Edit = UiSchema.TaggedEnum({ Retitle: { title: Schema.String }, Shout: {} })
