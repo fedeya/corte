@@ -25,7 +25,7 @@ One value is one face, so a weight or an italic is a value of its own: `GoogleFo
 
 A Google face downloads the first time a film loads it, into corte's cache (`$CORTE_CACHE`, else `$XDG_CACHE_HOME/corte`, else `~/.cache/corte`), and loads offline from then on; one that can't download fails the load with `FontDownloadError`. Its name is `Inter`, `Inter 700` or `Inter 700 italic`, unless you give it one.
 
-A film that declares no font sets its text in Google's Inter. Offline, with Inter not in the cache yet, a film without text still renders; text fails where it's drawn with `Svg.TextWithoutFontError`, naming the text, its node and the frame, and `corte check` reports it before a render.
+A film that declares no font sets its text in Google's Inter. Offline, with Inter not in the cache yet, a film without text still renders; text fails where it's drawn with `Rasterizer.TextWithoutFontError`, naming the text, its node and the frame, and `corte check` reports it before a render.
 
 ## Lines
 

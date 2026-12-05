@@ -33,7 +33,6 @@
     "./Mix": "./src/Mix.ts",
     "./Moment": "./src/Moment.ts",
     "./Movie": "./src/Movie.ts",
-    "./Output": "./src/Output.ts",
     "./Pixels": "./src/Pixels.ts",
     "./Rasterizer": "./src/Rasterizer.ts",
     "./Resvg": "./src/Resvg.ts",
@@ -42,8 +41,6 @@
     "./Sound": "./src/Sound.ts",
     "./Space": "./src/Space.ts",
     "./Speech": "./src/Speech.ts",
-    "./Strip": "./src/Strip.ts",
-    "./Svg": "./src/Svg.ts",
     "./Tempo": "./src/Tempo.ts",
     "./Video": "./src/Video.ts",
     "./VideoUI": "./src/VideoUI.ts"

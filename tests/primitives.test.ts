@@ -5,7 +5,8 @@ import { Effect, FileSystem, Path, Schema } from "effect"
 import { assets } from "../examples/hello-video/settings.ts"
 import { Easing, interpolate, noise, progress, random, spring, typewriter } from "corte/Animation"
 import { FrameIndex, make, prepare } from "corte/Composition"
-import { Assets, Rasterizer, Resvg, Scene, Skia, Strip, Video, VideoUI } from "corte"
+import { Assets, Rasterizer, Resvg, Scene, Skia, Video, VideoUI } from "corte"
+import * as Strip from "../packages/core/src/render/strip.ts"
 import { fonts as declared, mono, Mono, resvg, services, withCache } from "./support.ts"
 
 const viewport = { width: 200, height: 100 }

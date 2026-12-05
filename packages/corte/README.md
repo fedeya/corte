@@ -31,7 +31,7 @@ import { spring } from "corte/Animation"
   `Composition`, `Film`, `Moment`, `Tempo`, `Cut`, `Mix`, `Animation`, `Sound`, `Speech`,
   `Captions`, and the catalogs `Foley` and `Futz`.
 - Rendering: `Movie.render` and the `Encoder` service, `Resvg` and `Skia` behind the same
-  `Rasterizer` service, `Assets`, `Svg`, `Strip`, `Output`. Skia's native addon comes in an
+  `Rasterizer` service, `Assets`. Skia's native addon comes in an
   optional, per-platform package (macOS ARM64 for now) that your package manager installs only
   where it runs.
 - The `corte` command: `preview`, `render`, `frame`, `strip`, `timeline`, `inspect`, `captions`

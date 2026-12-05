@@ -5,7 +5,7 @@ import * as Schema from "effect/Schema"
 import * as SchemaTransformation from "effect/SchemaTransformation"
 import * as Composition from "@corte/core/Composition"
 import type * as Scene from "@corte/core/Scene"
-import * as Svg from "@corte/core/Svg"
+import * as Svg from "@corte/core/internal/svg"
 import { problemOf } from "./report.ts"
 
 // What `corte check` finds without drawing a pixel: it builds every frame's Scene IR, as a render

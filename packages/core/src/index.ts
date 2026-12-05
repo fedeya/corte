@@ -94,12 +94,6 @@ export * as Moment from "./moment.ts"
  */
 export * as Movie from "./render/movie.ts"
 /**
- * Files written whole or not at all: one appears only once it's complete.
- *
- * @category rendering
- */
-export * as Output from "./render/output.ts"
-/**
  * Pixels drawn by code: `Pixels.source`, a pure function from params to pixels that a frame shows
  * with `h.pixels`, and `Pixels.shader`, one in WGSL on the GPU.
  *
@@ -147,18 +141,6 @@ export * as Sound from "./sound.ts"
  * @category authoring
  */
 export * as Space from "./space.ts"
-/**
- * Contact sheets: chosen frames of a composition, labeled, in one picture.
- *
- * @category rendering
- */
-export * as Strip from "./render/strip.ts"
-/**
- * Scene frames as SVG, the way the rasterizers draw them.
- *
- * @category rendering
- */
-export * as Svg from "./render/svg.ts"
 /**
  * The beat a film keeps, as a service: `Tempo.layer({ bpm })`, `Tempo.set`, the lengths
  * `Tempo.beats` and `Tempo.bars`, and `Tempo.next` and `Tempo.lines`, which follow its grid.

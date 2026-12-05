@@ -8,6 +8,10 @@ import type { SourceError } from "../pixels.ts"
 import type { AssetError, Loaded } from "./assets.ts"
 import type { MissingAsset, OutOfReachError, TextWithoutFontError } from "./svg.ts"
 
+// What drawing a frame fails with before a backend sees it, as SVG is laid out: the errors a
+// canvas's methods name, so a program can match them.
+export { MissingAsset, OutOfReachError, TextWithoutFontError } from "./svg.ts"
+
 /**
  * The rasterizers there are: resvg, and Skia on the CPU.
  *

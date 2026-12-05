@@ -1,6 +1,7 @@
 import { expect, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
-import { Composition, Film, Scene, Svg, Video, VideoUI } from "corte"
+import { Composition, Film, Scene, Video, VideoUI } from "corte"
+import * as Svg from "../packages/core/src/render/svg.ts"
 import { assets } from "../examples/hello-video/settings.ts"
 import { Mono, mono, resvg, services } from "./support.ts"
 
