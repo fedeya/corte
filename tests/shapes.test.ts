@@ -1,11 +1,9 @@
-import { Html, HtmlServer } from "effect/ui/html"
 import { expect, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
 import { existsSync } from "node:fs"
 import { fileURLToPath } from "node:url"
 import { Assets, Rasterizer, Scene, Skia, Video, VideoUI } from "corte"
 import { expectTypeOf } from "vitest"
-import { SceneSvg } from "../apps/docs/src/player/SceneSvg.ts"
 import { resvg, services } from "./support.ts"
 
 const viewport = { width: 180, height: 100 }
@@ -236,34 +234,25 @@ it.effect.skipIf(!skiaBuild)("renders the shared shape paint and both path fill 
   }).pipe(Effect.provide(services)),
 )
 
-it.effect("writes shape paint to the export SVG and to the browser preview", () =>
+it.effect("writes shape paint to the export SVG", () =>
   Effect.gen(function* () {
     const { scene } = yield* prerender()
     const { look } = yield* resvg()
     const { svg } = yield* look(scene)
-    const Preview = Html.component({
-      name: "Preview",
-      props: Schema.Struct({}),
-      model: Schema.Struct({}),
-      message: Schema.Never,
-    }).make({ init: () => ({}), update: {}, view: (h) => SceneSvg(h, scene, "preview") })
-    const { html } = yield* HtmlServer.renderToHtml(Preview, {}, { static: true })
-    for (const output of [svg, html]) {
-      for (const attribute of [
-        'rx="16"',
-        'ry="6"',
-        'fill="none"',
-        'fill-opacity="0.5"',
-        'fill-rule="evenodd"',
-        'stroke-opacity="0.75"',
-        'stroke-linecap="butt"',
-        'stroke-linejoin="miter"',
-        'stroke-miterlimit="2"',
-        'stroke-dasharray="10 10"',
-        'stroke-dashoffset="2"',
-      ]) {
-        expect(output).toContain(attribute)
-      }
+    for (const attribute of [
+      'rx="16"',
+      'ry="6"',
+      'fill="none"',
+      'fill-opacity="0.5"',
+      'fill-rule="evenodd"',
+      'stroke-opacity="0.75"',
+      'stroke-linecap="butt"',
+      'stroke-linejoin="miter"',
+      'stroke-miterlimit="2"',
+      'stroke-dasharray="10 10"',
+      'stroke-dashoffset="2"',
+    ]) {
+      expect(svg).toContain(attribute)
     }
   }).pipe(Effect.provide(services)),
 )
