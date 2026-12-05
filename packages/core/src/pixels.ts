@@ -4,6 +4,7 @@ import type * as Path from "effect/Path"
 import * as Predicate from "effect/Predicate"
 import * as Schema from "effect/Schema"
 import * as SchemaAST from "effect/SchemaAST"
+import type * as Scope from "effect/Scope"
 import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner"
 import * as Css from "./internal/color.ts"
 import { Gpu, GpuError } from "./internal/gpu.ts"
@@ -203,9 +204,10 @@ export interface Drawer {
 /**
  * A source of pixels. Declare it in the composition's `assets.sources`, and show it with
  * `h.pixels.source(Rings.with(params)).geometry({ x, y, width, height })`. `R` is what it needs to
- * get ready beyond the platform, such as `Gpu` for 3D and shaders; a composition that declares it
- * needs it too. `E` is what its own `prepare` fails with, besides `SourceError`; loading the
- * composition's assets fails with it, unchanged.
+ * get ready beyond the platform and its preparation's `Scope`, such as `Gpu` for 3D and shaders or
+ * a service of the film's own; a composition that declares it needs it too, for
+ * `Composition.provide`. `E` is what its own `prepare` fails with, besides `SourceError`; loading
+ * the composition's assets fails with it, unchanged.
  *
  * @category sources
  */
@@ -213,12 +215,42 @@ export interface Source<P, R = never, E = never> {
   readonly name: string
   /** This source drawing `params`, as a `pixels` node holds it: its name, and the params as data. */
   readonly with: (params: P) => Scene.PixelsSource
-  /** Gets the source ready, once a composition, when its assets load: reads what it needs. */
-  readonly prepare: Effect.Effect<Drawer, SourceError | E, Platform | R>
+  /**
+   * Gets the source ready, once a preparation, when its assets load: reads what it needs, and holds
+   * what it opens until the preparation's `Scope` closes.
+   */
+  readonly prepare: Effect.Effect<Drawer, SourceError | E, Platform | Scope.Scope | R>
 }
 
 /**
- * What a source may use to get ready: the file system and paths, and processes such as FFmpeg.
+ * Any source of pixels, whatever it draws and needs, for a type parameter's constraint. A list of
+ * sources is left to be inferred: one annotated `ReadonlyArray<Pixels.Any>` forgets what its sources
+ * need, and the composition then needs `unknown`, which nothing provides. Its params are `never`, as
+ * a source's `with` takes its own params and any source is one whose params can't be named.
+ *
+ * @category sources
+ */
+export type Any = Source<never, unknown, unknown>
+
+/**
+ * What a source needs to get ready beyond the platform and its `Scope`, as `Effect.Services` reads
+ * an Effect's: `Pixels.Services<typeof Hero>`. Of a union of sources, what any of them needs.
+ *
+ * @category type-level
+ */
+export type Services<S extends Any> = S extends Source<never, infer R, infer _E> ? R : never
+
+/**
+ * What getting a source ready fails with of its own, its `E`, besides the `SourceError` any source
+ * may fail with. Of a union of sources, what any of them fails with.
+ *
+ * @category type-level
+ */
+export type Error<S extends Any> = S extends Source<never, infer _R, infer E> ? E : never
+
+/**
+ * What a source has to get ready without asking for it: the file system and paths, and processes
+ * such as FFmpeg.
  *
  * @category sources
  */
@@ -237,9 +269,12 @@ const toJson = Schema.decodeUnknownSync(Schema.Json)
  * A source named `name`, whose params `params` decodes, drawn into a canvas as many pixels across
  * as the frame shows it. Drawing must be a pure function of the canvas and the params, so the same
  * frame draws the same on every render: give it the frame number as a param for pixels that move.
- * A source that needs files, such as models, reads them in `prepare`, once, and returns its `draw`;
- * it may run processes, as FFmpeg decodes images, and fail with errors of its own, which loading
- * the composition's assets fails with unchanged.
+ * A source that needs files, such as models, reads them in `prepare`, once a preparation, and
+ * returns its `draw`; it may run processes, as FFmpeg decodes images, and fail with errors of its
+ * own, which loading the composition's assets fails with unchanged. It may need a service of the
+ * film's own, which the composition then needs, for `Composition.provide`, and hold a resource with
+ * `Effect.acquireRelease` until the preparation closes. It gets ready before the composition's
+ * assets are loaded, so it can't read `Assets.Assets`: declare a file it reads as its own.
  *
  * ```ts
  * import { Composition, Pixels, Video, VideoUI } from "corte"
@@ -274,21 +309,65 @@ const toJson = Schema.decodeUnknownSync(Schema.Json)
  * )
  * ```
  *
+ * A source that needs a service of the film's own reads it in `prepare`, and the composition needs
+ * it until `Composition.provide` gives it:
+ *
+ * ```ts
+ * import { Composition, Pixels, Video, VideoUI } from "corte"
+ * import { Context, Effect, Layer, Schema } from "effect"
+ *
+ * class Palette extends Context.Service<Palette, ReadonlyArray<readonly [number, number, number]>>()("film/Palette") {}
+ *
+ * // Bands of the film's palette, one a color, `shift` bands along.
+ * const Bands = Pixels.source("Bands", {
+ *   params: Schema.Struct({ shift: Schema.Int }),
+ *   prepare: Effect.gen(function* () {
+ *     const colors = yield* Palette
+ *     return ({ width, height, rgba }, { shift }) => {
+ *       for (let x = 0; x < width; x++) {
+ *         const [r, g, b] = colors[(Math.floor((x / width) * colors.length) + shift) % colors.length] ?? [0, 0, 0]
+ *         for (let y = 0; y < height; y++) rgba.set([r, g, b, 255], (y * width + x) * 4)
+ *       }
+ *     }
+ *   }),
+ * })
+ *
+ * const Flag = Video.view({
+ *   name: "Flag",
+ *   reads: { time: Video.Time },
+ *   view: (h) =>
+ *     h.pixels.source(Bands.with({ shift: Math.floor(h.reads.time.frame / 15) })).geometry({ x: 0, y: 0, width: 1920, height: 1080 }),
+ * })
+ *
+ * export default VideoUI.composition({
+ *   video: { width: 1920, height: 1080, fps: 30, durationInFrames: 120 },
+ *   assets: { fonts: { Inter: new URL("./Inter-SemiBold.otf", import.meta.url) }, sources: [Bands] },
+ *   component: Flag,
+ * }).pipe(Composition.provide(Layer.succeed(Palette, [[255, 100, 67], [220, 255, 71], [91, 61, 213]])), Composition.entry)
+ * ```
+ *
  * @category sources
  */
-export const source = <S extends Schema.Codec<unknown, unknown>, E = never>(
+export function source<S extends Schema.Codec<unknown, unknown>, E = never, R = never>(
   name: string,
   options: { readonly params: S } & (
     | { readonly draw: Draw<S["Type"]> }
-    | { readonly prepare: Effect.Effect<Draw<S["Type"]>, E, Platform> }
+    | { readonly prepare: Effect.Effect<Draw<S["Type"]>, E, R> }
   ),
-): Source<S["~type.make.in"], never, E> => {
+): Source<S["~type.make.in"], Exclude<R, Platform | Scope.Scope>, E>
+// The platform and the Scope are what `Source` always has, so the signature above leaves them out
+// of `R`; here `R` keeps them, which TypeScript can't take out of a type parameter itself.
+export function source<S extends Schema.Codec<unknown, unknown>, E, R>(
+  name: string,
+  options: { readonly params: S } & (
+    | { readonly draw: Draw<S["Type"]> }
+    | { readonly prepare: Effect.Effect<Draw<S["Type"]>, E, R> }
+  ),
+): Source<S["~type.make.in"], R, E> {
   const encode = Schema.encodeSync(options.params)
   const decode = Schema.decodeUnknownEffect(options.params)
   const failed = sourceError(name)
-  const ready: Effect.Effect<Draw<S["Type"]>, E, Platform> = "draw" in options
-    ? Effect.succeed(options.draw)
-    : options.prepare
+  const ready: Effect.Effect<Draw<S["Type"]>, E, R> = "draw" in options ? Effect.succeed(options.draw) : options.prepare
   return {
     name,
     with: (value) => ({ source: name, params: toJson(encode(options.params.make(value))) }),

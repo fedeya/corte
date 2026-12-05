@@ -4,6 +4,7 @@ import * as Effect from "effect/Effect"
 import * as FileSystem from "effect/FileSystem"
 import * as Layer from "effect/Layer"
 import * as Path from "effect/Path"
+import type * as PlatformError from "effect/PlatformError"
 import * as Predicate from "effect/Predicate"
 import * as Schema from "effect/Schema"
 import type * as Scope from "effect/Scope"
@@ -473,7 +474,7 @@ const identity = <A>(a: A) => a
  *
  * @category models
  */
-export interface Options<R = never, E = never> {
+export interface Options<Sources extends Pixels.Any = Pixels.Source<never>> {
   /**
    * Font files by key. Text names a key in `family`; text that names none uses `defaultFont`.
    * Each file is one face, so weights are keys of their own: `{ Inter, "Inter Bold": bold }`.
@@ -489,9 +490,12 @@ export interface Options<R = never, E = never> {
   readonly sounds?: ReadonlyArray<SoundFile>
   /**
    * Sources of pixels drawn by code, each under its own name: a `pixels` node names one in `source`.
-   * `R` is what they need beyond the platform to get ready, such as `Pixels.Gpu`.
+   * What any of them needs to get ready, such as `Pixels.Gpu` or a service of the film's own, the
+   * composition needs, `Pixels.Services<Sources>`, `Sources` being the union of the list's
+   * sources, inferred: an annotation `Assets.Options` takes only sources that need nothing. The same
+   * source declared twice gets ready once.
    */
-  readonly sources?: ReadonlyArray<Pixels.Source<never, R, E>>
+  readonly sources?: ReadonlyArray<Sources>
 }
 
 /**
@@ -865,8 +869,26 @@ export interface VideoFormat {
  *
  * @category loading
  */
-export const load = Effect.fn("Assets.load")(function* <R = never, E = never>(
-  options: Options<R, E>,
+export function load<Sources extends Pixels.Any = never>(
+  options: Options<Sources>,
+  format: VideoFormat,
+): Effect.Effect<
+  Loaded,
+  LoadError | PlatformError.PlatformError | Pixels.Error<Sources>,
+  LoadRequirements | Pixels.Services<Sources>
+>
+// What a list of sources needs is the union of what each one does, which the signature above reads
+// from their union; here they're read as one Source, as TypeScript can't read a type parameter's R.
+// tests/source-requirements.test.ts checks the signature above against what loading does.
+export function load<R, E>(
+  options: Options<Pixels.Source<never, R, E>>,
+  format: VideoFormat,
+): Effect.Effect<Loaded, LoadError | PlatformError.PlatformError | E, LoadRequirements | R> {
+  return loadAll(options, format)
+}
+
+const loadAll = Effect.fn("Assets.load")(function* <R, E>(
+  options: Options<Pixels.Source<never, R, E>>,
   format: VideoFormat,
 ) {
   const fs = yield* FileSystem.FileSystem
@@ -926,12 +948,17 @@ export const load = Effect.fn("Assets.load")(function* <R = never, E = never>(
     if (info.type !== "File") return yield* fail(new NotAFileError({ kind: "sound", asset: sound.name, path: file }))
     sounds.set(sound.name, yield* decodeSound(sound, file))
   }
-  // Each source gets ready once: a 3D source reads its models here.
+  // Each source gets ready once: a 3D source reads its models here. The same value declared twice
+  // is one source; another under its name takes it.
   const sources = new Map<string, Pixels.Drawer>()
+  const declared = new Map<string, Pixels.Source<never, R, E>>()
   for (const source of options.sources ?? []) {
-    if (sources.has(source.name)) {
+    const first = declared.get(source.name)
+    if (first === source) continue
+    if (first !== undefined) {
       return yield* fail(new AssetNameTakenError({ key: source.name, first: "source", second: "source" }))
     }
+    declared.set(source.name, source)
     sources.set(source.name, yield* source.prepare)
   }
   const loaded: Loaded = { fonts: measured, files, images, videos, sounds, sources }
@@ -1021,8 +1048,14 @@ export function info(file: ImageFile | VideoFile): Effect.Effect<ImageInfo | Vid
  *
  * @category layers
  */
-export const layer = <R = never, E = never>(options: Options<R, E>, format: VideoFormat) =>
-  Layer.effect(Assets, load(options, format))
+export const layer = <Sources extends Pixels.Any = never>(
+  options: Options<Sources>,
+  format: VideoFormat,
+): Layer.Layer<
+  Assets,
+  LoadError | PlatformError.PlatformError | Pixels.Error<Sources>,
+  Exclude<LoadRequirements, Scope.Scope> | Pixels.Services<Sources>
+> => Layer.effect(Assets, load(options, format))
 
 /**
  * Why assets don't load. A source's own `prepare` may fail with its errors besides.
