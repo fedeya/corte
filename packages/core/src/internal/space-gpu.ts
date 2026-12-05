@@ -397,7 +397,8 @@ const frameOf = (
       visible,
     }
   }
-  const focus = world.camera.focus
+  // A blur of 0 is all sharp, as no focus is.
+  const focus = world.camera.focus?.blur === 0 ? undefined : world.camera.focus
   const blur = focus === undefined ? 0 : focus.blur * height
   const skyDrawn = world.sky
   const sunSize = ((skyDrawn?.sun?.size ?? 1.5) * Math.PI) / 360

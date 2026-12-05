@@ -174,7 +174,25 @@ it.effect.skipIf(!spaceBuild)("keeps what's in focus sharp and blurs what isn't"
     const blurred = yield* drawn({ ...world, camera: { ...camera, focus: { distance: 1.5, blur: 0.05 } } })
     expect(between(sharp)).toBeLessThanOrEqual(between(yield* drawn(world)) + 1)
     expect(between(blurred)).toBeGreaterThan(between(sharp) + 4)
+    // A depth of field eased down to none is all sharp, as no focus is, at its last frame too.
+    const none = yield* drawn({ ...world, camera: { ...camera, focus: { distance: 1.5, blur: 0 } } })
+    expect(between(none)).toBe(between(yield* drawn(world)))
   }).pipe(Effect.provide(withGpu)),
+)
+
+it.effect.skipIf(!spaceBuild)(
+  "tells a world that doesn't decode what's wrong with it as a world, not that it lacks exposures",
+  () =>
+    Effect.gen(function* () {
+      const failed = yield* Effect.flip(
+        drawn({
+          camera: { position: [0, 0, 10], projection: { kind: "perspective", fov: 30 }, focus: { blur: -1 } },
+          things: [],
+        }),
+      )
+      expect(failed.message).toContain('["camera"]["focus"]["blur"]')
+      expect(failed.message).not.toContain("exposures")
+    }).pipe(Effect.provide(withGpu)),
 )
 
 it.effect.skipIf(!spaceBuild)("paints textures by texture coordinates, with holes where they're clear", () =>
