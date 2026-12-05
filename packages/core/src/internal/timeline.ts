@@ -262,6 +262,8 @@ export interface Invalid {
 
 export interface Recorder {
   readonly shots: Array<OpenShot>
+  /** The shots still running when film time stopped a timeline that couldn't finish, before it interrupted them. */
+  runningAtStop: ReadonlyArray<OpenShot>
   readonly sounds: Array<OpenSound>
   readonly lines: Array<OpenLine>
   /** The takes said before this run, by key. */
@@ -291,6 +293,7 @@ export interface Recorder {
 
 export const makeRecorder = (scope: Scope.Scope, takes: ReadonlyMap<string, Take> = new Map()): Recorder => ({
   shots: [],
+  runningAtStop: [],
   sounds: [],
   lines: [],
   takes,

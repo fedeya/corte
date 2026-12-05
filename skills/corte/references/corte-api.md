@@ -23,7 +23,7 @@ repository, `packages/core/src`). Import every module from `"corte"`:
 
 ## The model: a timeline, then frames that are functions
 
-A film is its timeline and its views. The timeline is an Effect in **film time**, laid out once
+A film is its timeline and its views. The timeline is an Effect in **film time**, laid out
 before any frame is drawn: it puts shots on screen, plays sounds and says lines, and what each shot
 returns is what its view is drawn with. Then every frame is a function of where it falls: the shot
 on screen there, drawn at that moment. Frames are drawn in any order, several at once, on many
@@ -120,8 +120,14 @@ export default Film.composition({
 - **The timeline is an ordinary Effect in film time.** `yield*` is "then", `Effect.sleep("0.5 seconds")`
   a pause, `Film.now` the moment it's at, `Film.until(moment)` waits for one, and a `Schedule` is a
   rhythm. Lengths are `Duration` inputs: `"0.8 seconds"`, `"66 millis"`, `Duration.seconds(n / fps)`
-  for `n` frames (the template's `frames(n)`). Nothing in it waits on a file or the network: that
-  fails with `WaitsOutsideError`. Read such things in a Layer the film provides.
+  for `n` frames (the template's `frames(n)`). Nothing in it waits on a file, the network or a
+  promise: that fails with `WaitsOutsideError`, naming the shot. And a layout may run the timeline
+  more than once, up to eight times, while its voices say lines it met without a take, so anything
+  it does besides placing shots, sounds and lines (a counter, a log, a write) happens once a run.
+  Read what the film needs from outside in a Layer it provides, built once before film time:
+  `class Script extends Context.Service<Script, { lines: ReadonlyArray<string> }>()("film/Script") {}`,
+  `Layer.effect(Script, readTheFile)`, `Composition.provide([script, …])`, then `yield* Script` in
+  the timeline.
 - **A shot is a view on screen while its program runs:** `Film.shot(View, program, options)`. It
   starts where the timeline is and ends when its program returns, so shots follow each other and
   nothing is counted by hand: a shot that says a line lasts as long as its take. What the program
@@ -536,7 +542,7 @@ with `next: "corte doctor"` when something isn't installed.
 | `LayoutError` with `NoPictureError`, `ShotsOverlapError`, `EmptyShotError`, `DuplicateShotError`, `TransitionTooLongError`, `NothingToTransitionFromError`, `ShotCutShortError`, … | The timeline can't be laid out; fails in `prepare`, before any frame, and says why: a stretch with nothing on screen, two shots at once, a shot that lasts no time, two shots with one key, a shot too short for its transitions, a first shot that enters with one, a shot raced or timed out before it returned its props |
 | `LayoutError` with `InvalidValueError` | The timeline gave a value a film can't keep: a sound's point it doesn't have, a gain below 0, a transition over no time, a sound file the film doesn't declare. The message says which and what to change |
 | `LayoutError` with `DuplicateNameError` | Two different views, sounds or voices share a name: make each once, as a value |
-| `LayoutError` with `WaitsOutsideError`, `WaitsForeverError`, `StuckError`, `TooLongError` | The timeline waited on a file or a request, forever, or never let time move, or ran past six hours |
+| `LayoutError` with `WaitsOutsideError`, `WaitsForeverError`, `StuckError`, `TooLongError` | The timeline waited on a file, a request or a promise (in the shot it names: load it in a Layer the composition provides), or on something in the film that never happens (a `Deferred` nothing completes, `Effect.never`), forever, or never let time move, or ran past six hours |
 | `LayoutError` with `UnsaidError` | A voice couldn't say its lines: its model isn't installed, or failed. Its `cause` says what to do |
 | `ShotBetweenFramesError` | A shot so short that no frame starts in it |
 | `FrameError` with `InvalidSceneError` ("Frame N is not a valid scene: …") | A geometry or style field has the wrong shape: a color that isn't `#RRGGBB`, a NaN from a division by zero, path data that doesn't start with a move or leaves a command unfinished. The message names the field |

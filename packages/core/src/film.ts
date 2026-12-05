@@ -305,17 +305,24 @@ const encode = (
 // ---------------------------------------------------------------------------
 
 /**
- * The timeline waited on something outside film time, such as a file or a request, and
- * nothing in it was left to move time.
+ * The timeline waited on something film time can't move, and nothing in it was left to move time:
+ * something outside the film, such as a file, a request or a promise, or something in it that never
+ * happens, such as a `Deferred` nothing completes or `Effect.never`. `shot` is the key of the shot
+ * still running it waited in, if any; a shot's own errors call it `key`. Film time doesn't wait on
+ * the real world, and a layout may run the timeline more than once, so what the timeline reads from
+ * outside is prepared before it: in a Layer given with `Composition.provide`, built once, whose
+ * service the timeline reads.
  *
  * @category errors
  */
 export class WaitsOutsideError extends Schema.TaggedError<WaitsOutsideError>("corte/Film/WaitsOutsideError")(
   "WaitsOutsideError",
-  { at: Moment.Moment },
+  { at: Moment.Moment, shot: Schema.optionalKey(Schema.String) },
 ) {
   override get message(): string {
-    return `At ${Moment.toSeconds(this.at)} s the timeline waits on something film time can't move, such as a file or a request: load it before the film, as a service the composition provides`
+    const where = this.shot === undefined ? "" : `In the shot "${this.shot}", `
+    const when = `${where}at ${Moment.toSeconds(this.at)} s`
+    return `${when.charAt(0).toUpperCase()}${when.slice(1)} the timeline waits on something film time can't move: something outside the film, such as a file, a request or a promise, or something in it that never happens, such as a Deferred nothing completes or Effect.never. Prepare what it reads from outside before the film: build it in a Layer given with Composition.provide, which runs once, before film time starts, and read its service in the timeline`
   }
 }
 
@@ -693,6 +700,19 @@ const runs = 8
  * caller's are: a layout depends only on the film, seeded, the same every time. What the timeline
  * needs besides is provided around it, built before film time starts.
  *
+ * What a timeline may do, and what it can't count on:
+ *
+ * - `Effect.sleep` moves film time, not the wall's, and `Clock` reads film time. `Random` is seeded,
+ *   the same on every layout.
+ * - A wait on the real world, a file, a request or a promise, never ends in film time: the layout
+ *   fails with `WaitsOutsideError`, naming the shot it waited in.
+ * - The timeline may run more than once, up to eight times, while its voices say lines it met
+ *   without a take: each run lays out with what the last one learned, and the last is the layout.
+ *   What it places, shots, sounds and lines, is kept from the last run only; anything else it does,
+ *   a counter, a log, a write, happens once a run.
+ * - So what the timeline needs from outside is prepared before it, in a Layer around it (with
+ *   `Composition.provide` in a film), built once, and read in the timeline as a service.
+ *
  * @category laying out
  */
 export const layout = <E, R>(
@@ -740,7 +760,15 @@ const once = Effect.fnUntraced(function* <E, R>(
         inFilmTime,
         Effect.provideContext(context),
       ),
-    { seed: "corte/Film", limit: longest, tasksPerInstant },
+    {
+      seed: "corte/Film",
+      limit: longest,
+      tasksPerInstant,
+      // Which shots were still running when it stopped, before stopping it interrupts them too.
+      onStop: () => {
+        recorder.runningAtStop = recorder.shots.filter(({ outcome }) => outcome === "running")
+      },
+    },
   )
   return { recorder, outcome }
 })
@@ -786,6 +814,11 @@ const sayRequested = Effect.fnUntraced(function* (requests: ReadonlyMap<string, 
   }
 })
 
+// The shot a timeline that stopped waiting was in: the latest started of those still running when
+// film time stopped it, before stopping interrupted them; not one that returned, failed or was cut
+// short before, even at that moment.
+const waitedIn = (recorder: Recorder): string | undefined => recorder.runningAtStop.at(-1)?.key
+
 // A run that met every line's take: how it ended, checked, and what it recorded, settled.
 const finish = Effect.fnUntraced(function* <E, R>(
   recorder: Recorder,
@@ -793,8 +826,10 @@ const finish = Effect.fnUntraced(function* <E, R>(
   context: Context.Context<Exclude<Exclude<R, Scope.Scope>, Timeline>>,
 ) {
   switch (outcome._tag) {
-    case "Waiting":
-      return yield* fail(new WaitsOutsideError({ at: outcome.at }))
+    case "Waiting": {
+      const shot = waitedIn(recorder)
+      return yield* fail(new WaitsOutsideError({ at: outcome.at, ...(shot === undefined ? {} : { shot }) }))
+    }
     case "Forever":
       return yield* fail(new WaitsForeverError({ at: outcome.at }))
     case "TooLong":
@@ -977,7 +1012,9 @@ export type Needs<R> = Exclude<Exclude<Exclude<R, Assets.Assets>, Scope.Scope>, 
  * their cut, and plays what the timeline plays. A shot is on screen from the frame its start falls
  * in, so what starts with it is heard on its first frame. Every shot's view reads the moment, the fonts and
  * the cut (`Cut.Cut`). What the timeline needs, such as a `Tempo`, goes in `R`, for
- * `Composition.provide`.
+ * `Composition.provide`. The timeline runs in film time, and may run more than once while its lines
+ * are said, as `Film.layout` says: what it reads from outside, a file or a request, is prepared in a
+ * Layer the composition provides, built once.
  *
  * ```ts
  * import { Effect, Schema } from "effect"
