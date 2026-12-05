@@ -428,14 +428,21 @@ it.effect("replays recorded edits into a Model, and refuses edits that issue Com
       update: { Retitle: ($, { title }) => $.evolve({ title }), Shout: ($) => $.run(Noisy.make({})) },
       view: (h) => h.group(),
     })
-    const edits: ReadonlyArray<{ readonly frame: number; readonly message: typeof Edit.Type }> = [
-      { frame: 5, message: Edit.Retitle({ title: "Second" }) },
-      { frame: 8, message: Edit.Shout() },
-    ]
-    const modelAt = Replay.prepare({ component: Titled, initialProps: { title: "First" }, events: edits })
-    expect(yield* modelAt(3)).toEqual({ title: "First" })
+    // Written in the call: any frame is asked for, not only the ones recorded.
+    const modelAt = Replay.prepare({
+      component: Titled,
+      initialProps: { title: "First" },
+      events: [
+        { frame: 5, message: Edit.Retitle({ title: "Second" }) },
+        { frame: 8, message: Edit.Shout() },
+      ],
+    })
+    const frame: number = 3
+    expect(yield* modelAt(frame)).toEqual({ title: "First" })
     expect(yield* modelAt(6)).toEqual({ title: "Second" })
     const error = yield* Effect.flip(modelAt(9))
     expect(error).toMatchObject({ _tag: "ReplayError", frame: 9, issued: "Commands" })
+    // Between two frames, as slow motion draws, it fails the same way.
+    expect(yield* Effect.flip(modelAt(8.5))).toMatchObject({ _tag: "ReplayError", frame: 8.5 })
   }),
 )

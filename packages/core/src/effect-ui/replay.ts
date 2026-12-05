@@ -2,8 +2,8 @@ import type * as Component from "effect/ui/Component"
 import * as Effect from "effect/Effect"
 import * as Schema from "effect/Schema"
 
-interface TimedMessage<Frame, Msg> {
-  readonly frame: Frame
+interface TimedMessage<Msg> {
+  readonly frame: number
   readonly message: Msg
 }
 
@@ -23,7 +23,7 @@ interface Outcome<Model> {
  * @category errors
  */
 export class ReplayError extends Schema.TaggedError<ReplayError>()("ReplayError", {
-  frame: Schema.Int,
+  frame: Schema.Finite,
   issued: Schema.Literals(["Commands", "events", "sends", "reads"]),
 }) {
   override get message(): string {
@@ -71,7 +71,7 @@ const check = <Model>(frame: number, outcome: Outcome<Model>) =>
  *
  * @category replay
  */
-export const prepare = <Frame extends number, Props, Model, Msg>({
+export const prepare = <Props, Model, Msg>({
   component,
   initialProps,
   events,
@@ -87,11 +87,11 @@ export const prepare = <Frame extends number, Props, Model, Msg>({
     ) => Outcome<Model>
   }
   readonly initialProps: Props
-  readonly events: ReadonlyArray<TimedMessage<Frame, Msg>>
-}): ((frame: Frame) => Effect.Effect<Model, ReplayError>) => {
+  readonly events: ReadonlyArray<TimedMessage<Msg>>
+}): ((frame: number) => Effect.Effect<Model, ReplayError>) => {
   // Stable sort keeps the input order for messages at the same frame.
   const ordered = [...events].sort((a, b) => a.frame - b.frame)
-  return Effect.fnUntraced(function* (frame: Frame) {
+  return Effect.fnUntraced(function* (frame: number) {
     let model = yield* check(frame, component.init(initialProps))
     for (const event of ordered) {
       if (event.frame > frame) break

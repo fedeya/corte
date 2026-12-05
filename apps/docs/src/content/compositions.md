@@ -45,9 +45,17 @@ Leave the return type out: annotated `Video.Content`, a view function hands back
 
 `Video.component` is still there for components with a Model and messages, such as one a live preview edits with `VideoUI.mount`: the Model holds what the edits change, and the frame, which whoever draws it decides, comes in as a prop. A film that plays recorded edits takes the edits as props. When each only sets a value, the frame reads the last one made by then, as `examples/showcase/Showcase.ts` does with its titles. When they're the messages a live preview sent a component, `Replay.prepare` plays them back through the component's own `init` and `update`, and gives its Model at any frame, so what was edited live and what's rendered can't drift apart. A recorded edit changes the Model and nothing else: one whose update runs a Command, emits an event, sends or reads shared state fails the frame with a `ReplayError` that names it, since a render would drop what it did.
 
+A frame's Model is an Effect, so it's worked out where a frame is prepared, a `Composition.make`'s `prepare`, and drawn with it:
+
 ```ts
-const modelAt = Replay.prepare({ component: Titled, initialProps: { title: "First" }, events: edits })
-const model = yield* modelAt(now.frame)
+const prepare = Effect.fn(function* ({ title, edits }: typeof Input.Type) {
+  const modelAt = Replay.prepare({ component: Titled, initialProps: { title }, events: edits })
+  return (frame: Composition.FrameIndex) =>
+    modelAt(frame).pipe(
+      Effect.flatMap((model) => VideoUI.prerender(Titled, { title, initialModel: model }, video)),
+      Effect.map(({ scene }) => scene),
+    )
+})
 ```
 
 ## The moment and the fonts
