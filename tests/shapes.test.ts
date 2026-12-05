@@ -4,7 +4,7 @@ import { expect, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
 import { existsSync } from "node:fs"
 import { fileURLToPath } from "node:url"
-import { Rasterizer, Scene, Skia, Video, VideoUI } from "corte"
+import { Assets, Rasterizer, Scene, Skia, Video, VideoUI } from "corte"
 import { expectTypeOf } from "vitest"
 import { SceneSvg } from "../apps/docs/src/player/SceneSvg.ts"
 import { resvg } from "./support.ts"
@@ -73,7 +73,8 @@ const checkPixels = (canvas: Rasterizer.Canvas, scene: Scene.Frame) =>
 
 // What a tag can't draw without, the compiler asks for: a view that leaves it out doesn't compile.
 const box = { x: 0, y: 0, width: 10, height: 10 }
-const asset = Scene.AssetId.make("clip")
+const picture = Assets.image("still", "still.png")
+const clip = Assets.video("clip", "clip.mp4")
 
 /** Runs `check` with the `h` a view is given. */
 const withH = (check: (h: Video.H) => void) =>
@@ -97,11 +98,11 @@ it.effect("asks for what each element can't draw without, in any order", () =>
     ).toExtend<Video.Content>()
     expectTypeOf(h.label.geometry({ x: 0, y: 0 }).children("text")).toExtend<Video.Content>()
 
-    expectTypeOf(h.image.source(asset)).not.toExtend<Video.Content>()
+    expectTypeOf(h.image.source(picture)).not.toExtend<Video.Content>()
     expectTypeOf(h.image.geometry(box)).not.toExtend<Video.Content>()
-    expectTypeOf(h.image.geometry(box).source(asset)).toExtend<Video.Content>()
-    expectTypeOf(h.video.source(asset).geometry(box)).not.toExtend<Video.Content>()
-    expectTypeOf(h.video.time(1).geometry(box).source(asset)).toExtend<Video.Content>()
+    expectTypeOf(h.image.geometry(box).source(picture)).toExtend<Video.Content>()
+    expectTypeOf(h.video.source(clip).geometry(box)).not.toExtend<Video.Content>()
+    expectTypeOf(h.video.time(1).geometry(box).source(clip)).toExtend<Video.Content>()
     expectTypeOf(h.pixels.geometry(box)).not.toExtend<Video.Content>()
     expectTypeOf(h.pixels.geometry(box).source({ source: "rings" })).toExtend<Video.Content>()
     expectTypeOf(h.texture.name("screen")).not.toExtend<Video.Content>()

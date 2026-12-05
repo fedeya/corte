@@ -33,7 +33,8 @@
   },
   "dependencies": {
     "@resvg/resvg-js": "2.6.2",
-    "effect": "4.2.0"
+    "effect": "4.2.0",
+    "image-size": "2.3.0"
   },
   "peerDependencies": {
     "onnxruntime-node": ">=1.21.0",

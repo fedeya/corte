@@ -1,5 +1,4 @@
-import { Animation, Composition, Video, VideoUI } from "corte"
-import { AssetId } from "corte/Scene"
+import { Animation, Assets, Composition, Video, VideoUI } from "corte"
 import { inter } from "../hello-video/settings.ts"
 
 // A tour of what corte draws without measuring: wrapped text, stacks, effects, masks, a dashed
@@ -13,6 +12,8 @@ const lilac = "#CCB7FF"
 const orange = "#FF6443"
 const solar = "#FFD048"
 const violet = "#5B3DD5"
+const Wave = Assets.image("Wave", new URL("../showcase/assets/wave.png", import.meta.url))
+const Bars = Assets.video("Bars", new URL("./assets/bars.mp4", import.meta.url))
 
 const Chip = (h: Video.H, word: string, fill: string) =>
   h.label
@@ -86,10 +87,7 @@ const Tour = Video.view({
             },
           }),
         ),
-        h.image
-          .source(AssetId.make("wave"))
-          .geometry({ x: 60, y: 480, width: 380, height: 200 })
-          .style({ fit: "cover" }),
+        h.image.source(Wave).geometry({ x: 60, y: 480, width: 380, height: 200 }).style({ fit: "cover" }),
       ),
       // A line that draws itself, with a dash as long as the curve.
       h.path
@@ -100,7 +98,7 @@ const Tour = Video.view({
       // A video clip, played from its start, inside a rounded clip.
       h.group.clip({ x: 880, y: 460, width: 340, height: 200, radius: 16 }).children(
         h.video
-          .source(AssetId.make("bars"))
+          .source(Bars)
           .time(frame / video.fps)
           .geometry({ x: 880, y: 460, width: 340, height: 200 })
           .style({ fit: "cover" }),
@@ -126,13 +124,5 @@ const Tour = Video.view({
 })
 
 export default Composition.entry(
-  VideoUI.composition({
-    video,
-    assets: {
-      fonts: { Inter: inter },
-      images: { wave: new URL("../showcase/assets/wave.png", import.meta.url) },
-      videos: { bars: new URL("./assets/bars.mp4", import.meta.url) },
-    },
-    component: Tour,
-  }),
+  VideoUI.composition({ video, assets: { fonts: { Inter: inter }, images: [Wave], videos: [Bars] }, component: Tour }),
 )

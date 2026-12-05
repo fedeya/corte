@@ -8,6 +8,7 @@ import { Avance, Turbina } from "./peak.ts"
 import { score } from "./score.ts"
 import * as Script from "./script.ts"
 import { Fractal as Mandelbrot, Viaje } from "./shaders.ts"
+import { SpotTexture } from "./skin.ts"
 import { Tele } from "./tele.ts"
 import { bpm, fps, height, lengthOf, type ShotName, width } from "./timeline.ts"
 import { Bit, Efecto, Manada, Muuu } from "./trip.ts"
@@ -32,7 +33,7 @@ export const assets = {
     CrimsonBold: font("CrimsonText-SemiBold.ttf"),
   },
   defaultFont: "Inter",
-  images: { spot: new URL("./assets/spot/spot_texture.png", import.meta.url) },
+  images: [SpotTexture],
   sources: [Pampa, Viaje, Mandelbrot],
 }
 

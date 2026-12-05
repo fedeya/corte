@@ -1,7 +1,10 @@
-import { Animation, Scene, type Video } from "corte"
+import { Animation, Assets, type Video } from "corte"
 
 // Spot's skin, drawn every frame as a texture of its own: her picture, and what the trip does to
 // it. Her spots turn into the missing texture, her eyes into spirals, her hide into a rainbow.
+
+/** Spot's picture, her hide and face, which the skin draws over. */
+export const SpotTexture = Assets.image("SpotTexture", new URL("./assets/spot/spot_texture.png", import.meta.url))
 
 export type Eyes = "plain" | "closed" | "spiral" | "pinned" | "wide" | "checker"
 
@@ -128,7 +131,7 @@ export const Skin = (
     .name(name)
     .geometry({ width: size, height: size })
     .children(
-      h.image.source(Scene.AssetId.make("spot")).geometry({ x: 0, y: 0, width: size, height: size }),
+      h.image.source(SpotTexture).geometry({ x: 0, y: 0, width: size, height: size }),
       // Crawling spots: dark blobs that wander over her, away from her face.
       crawl <= 0
         ? h.group()

@@ -109,7 +109,7 @@ export const write: <E>(
             `${label}  ·  ${(frame / video.fps).toFixed(2)}s`,
           ),
         ])
-        const image: Image = { id, type: "image/png", bytes: png }
+        const image: Image = { id, type: "image/png", width: video.width, height: video.height, bytes: png }
         return { image, node }
       }),
     )

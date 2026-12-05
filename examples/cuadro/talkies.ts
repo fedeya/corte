@@ -1,12 +1,12 @@
-import { Animation, Scene, Space, type Video } from "corte"
+import { Animation, Space, type Video } from "corte"
 import { clamp01, lineOr, Film, full, lerp, type Part, Stamp, Vignette } from "./look.ts"
+import { Valley } from "./media.ts"
 import { Stage, Snow } from "./sources.ts"
 import { height, width } from "./timeline.ts"
 
 // Pictures learn to talk, dream in color, and come home: the microphone of 1927, the color of
 // 1939, and the Moon on the television of 1969.
 
-const asset = (id: string) => Scene.AssetId.make(id)
 const gold = "#E6C36A"
 
 // 1927 ------------------------------------------------------------------------------------------
@@ -282,7 +282,7 @@ export const Color: Part = (h, now, ctx) => {
   const bloomAt = lineOr(ctx, "color", { start: 2, end: 76 }).end - 4
   const bloom = Animation.progress(frame, bloomAt, 46, "easeInOut")
   const push = { scale: 1 + 0.14 * Animation.progress(frame, 0, 180, "easeInOut"), origin: city }
-  const valley = h.image.source(asset("valley")).geometry(full).style({ fit: "cover" })
+  const valley = h.image.source(Valley).geometry(full).style({ fit: "cover" })
   const radius = 2600 * bloom
   const sparkles =
     frame < bloomAt

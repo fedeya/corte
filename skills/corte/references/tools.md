@@ -188,7 +188,8 @@ generator ignores the take.
 - **yt-dlp** downloads from video sites, which usually breaches their terms and grants no rights.
   Use it only for footage the user owns, public-domain footage, or footage with a license that
   allows it (check `license` in `--write-info-json`).
-- In corte a clip is `assets.videos` and `h.video` with a `time` in seconds; its sound is a
+- In corte a clip is `Assets.video(name, file)`, declared in `assets.videos` and drawn with
+  `h.video.source(Clip)` and a `time` in seconds; its sound is a
   sound file on the same file, `Assets.sound`, played from where the clip starts.
 
 ## Sound effects and music

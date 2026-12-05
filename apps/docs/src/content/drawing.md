@@ -18,8 +18,8 @@ A frame is a tree of a few primitives. You build it with the Effect UI vocabular
 | `h.ellipse.geometry({ cx, cy, rx, ry })` | An ellipse, or a circle when the radii are equal |
 | `h.path.geometry({ d })` | A shape drawn by SVG path data |
 | `h.label.geometry({ x, y })` | Text, its children, with `h.span` for stretches in a style of their own |
-| `h.image.source(asset).geometry(box)` | A PNG, JPEG, WebP or GIF declared in the composition's assets |
-| `h.video.source(asset).time(seconds).geometry(box)` | A frame of a video clip declared in the assets |
+| `h.image.source(Logo).geometry(box)` | A PNG, JPEG, WebP or GIF made with `Assets.image` and declared in the composition's assets |
+| `h.video.source(Clip).time(seconds).geometry(box)` | A frame of a video clip made with `Assets.video` and declared in the assets |
 
 A group sets one property per method. What draws is split as SVG splits it: its geometry says where it is and what shape it has, and its style says how it looks. `.geometry(...)` is required, and so are an image's or a clip's `.source(...)` and a clip's `.time(...)`: an element missing one isn't content yet, so a view that forgets it doesn't compile. `.style(...)` is optional. Every method returns the element, so they go in any order, `.key(...)` included, and a helper can return an element for its caller to style:
 
@@ -133,7 +133,7 @@ h.group.children(
       fill: { kind: "linear", from: { x: 0, y: 0 }, to: { x: 600, y: 0 },
       stops: [{ offset: 0, color: "#FFFFFF" }, { offset: 1, color: "#FFFFFF", opacity: 0 }] },
     })),
-  h.image.source(Scene.AssetId.make("orbit")).geometry({ x: 0, y: 0, width: 600, height: 400 }).style({ fit: "cover" }),
+  h.image.source(Orbit).geometry({ x: 0, y: 0, width: 600, height: 400 }).style({ fit: "cover" }),
 )
 ```
 
@@ -175,20 +175,25 @@ The pattern is on the layer's own grid, so it moves with the layer and holds sti
 
 ## Images and video
 
-Images are declared in the assets by id, and drawn by it. `fit` says how a picture fills its box: whole and centered (`contain`, the default), cropped to cover it (`cover`), or stretched (`fill`). `sampling: "pixelated"` scales a picture's pixels as hard-edged squares, for pixel art, where the default, `smooth`, blends them.
+An image is a value, made once with its name and its file, declared in the assets and drawn by its value, so a misspelled name doesn't compile. A name is one file: another file under a declared name fails to load, and a file the assets don't declare fails at the frame that draws it, with `MissingAsset`. `fit` says how a picture fills its box: whole and centered (`contain`, the default), cropped to cover it (`cover`), or stretched (`fill`). `sampling: "pixelated"` scales a picture's pixels as hard-edged squares, for pixel art, where the default, `smooth`, blends them.
 
 ```ts
+const Orbit = Assets.image("Orbit", new URL("./orbit.jpg", import.meta.url))
+const Footage = Assets.video("Footage", new URL("./crowd.mp4", import.meta.url))
+
 assets: {
   fonts: { Inter: new URL("./Inter-SemiBold.otf", import.meta.url) },
-  images: { orbit: new URL("./orbit.jpg", import.meta.url) },
-  videos: { crowd: new URL("./crowd.mp4", import.meta.url) },
+  images: [Orbit],
+  videos: [Footage],
 }
 ```
+
+What loading read of a file, an image's size and a clip's size as it's drawn and its length, a film's timeline reads with `Assets.info`, to lay out what draws it: `const { width, height } = yield* Assets.info(Orbit)`.
 
 A video clip is drawn a frame at a time: `time` is seconds into the clip, so `frame / fps` plays it from the start, at any speed you like. Past its end, the last frame holds.
 
 ```ts
-h.video.source(Scene.AssetId.make("crowd")).time(frame / 30).geometry({ x: 0, y: 0, width: 1920, height: 1080 }).style({ fit: "cover" })
+h.video.source(Footage).time(frame / 30).geometry({ x: 0, y: 0, width: 1920, height: 1080 }).style({ fit: "cover" })
 ```
 
 corte decodes each clip with FFmpeg the first time a frame of it is drawn. Its sound is a sound file like any other, for a film's timeline to play: `Assets.sound("Crowd", crowdUrl)`.

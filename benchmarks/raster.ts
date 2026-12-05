@@ -106,7 +106,7 @@ const prepareFixture = Effect.fn("RasterBenchmark.prepareFixture")(function* (di
   const absolutePath = (file: string | URL) =>
     typeof file === "string" ? Effect.succeed(path.resolve(file)) : path.fromFileUrl(file)
   const fontPath = yield* absolutePath(font)
-  const imagePaths = yield* Effect.forEach(Object.values(images), (image) => absolutePath(image))
+  const imagePaths = yield* Effect.forEach(images, (image) => absolutePath(image.file))
   const manifest: Manifest = {
     width: video.width,
     height: video.height,
