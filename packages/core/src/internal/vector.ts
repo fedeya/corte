@@ -78,13 +78,15 @@ const styleSheet = /<(?:[\w.-]+:)?style\b(?:[^>"']|"[^"]*"|'[^']*')*>([\s\S]*?)<
  * (in `<defs>` and never used, under `display="none"`, hidden by CSS) both come back as nothing, so
  * each `<text>` stands in as a shape that needs no font, keeping what decides whether it's drawn
  * (its id, its class, its `display` and conditions) and painted whatever paints the text or its
- * spans, and the shapes usvg writes back are the text it draws. The shape is one no style sheet in it names, so a
- * rule for that kind of shape can't hide it where the text shows; text a rule names by `text`
- * stands in unhidden, and so asks for a font. With every shape named, or an SVG usvg can't read, the
- * text is taken to be drawn.
+ * spans, and the shapes usvg writes back are the text it draws. Its style sheets pick the stand-in
+ * as they pick the text, by class, id and place, and the shape is one they don't name, so no rule
+ * for that kind of shape hides it. A sheet that could tell the two apart, by naming text, by an
+ * attribute, by `:not()` or by `*-of-type`, every shape named, or an SVG usvg can't read: the text
+ * is taken to be drawn.
  */
 const showsText = (text: string): boolean => {
   const sheets = [...text.matchAll(styleSheet)].map(([, sheet = ""]) => sheet).join("\n")
+  if (/(?<![\w-])(?:text|tspan|textPath)(?![\w-])|\[|:not\(|-of-type/i.test(sheets)) return true
   const standIn = standIns.find(([name]) => !new RegExp(`(?<![\\w-])${name}(?![\\w-])`, "i").test(sheets))
   if (standIn === undefined) return true
   const [shape, drawn] = standIn
