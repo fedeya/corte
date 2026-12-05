@@ -180,6 +180,8 @@ shares `look.ts`, `timeline.ts` and the motif (`references/project.md`). After e
    the first frame, the anticipation, the hit, the settle and the last frame, and look at it.
 2. Fix what the sheet shows before the next shot (`references/review.md`).
 3. After any script change, `bunx corte timeline` again, and read its warnings.
+4. Before a render, `bunx corte check Film.ts`: it names, in seconds, every font, image, video or
+   source a frame draws that the assets don't declare, which a render would stop at.
 
 Once the film runs, start `bunx corte preview Film.ts` in the background and give the user its
 URL. If they edit a file, keep their change, build on it, and write the preference it shows into

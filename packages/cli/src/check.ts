@@ -1,0 +1,122 @@
+import * as Cause from "effect/Cause"
+import * as Effect from "effect/Effect"
+import * as Exit from "effect/Exit"
+import * as Schema from "effect/Schema"
+import * as Composition from "@corte/core/Composition"
+import type * as Scene from "@corte/core/Scene"
+import { problemOf } from "./report.ts"
+
+// What `corte check` finds without drawing a pixel: it builds every frame's Scene IR, as a render
+// would, and names what a frame draws that the composition never declared, and the frames that
+// don't build. A render would stop at the first of them, at its frame; this lists them all at once.
+
+/** What a frame draws with, by the name the composition declares it under. */
+export interface Reference {
+  readonly kind: "font" | "image" | "video" | "source"
+  readonly key: string
+}
+
+/** A name a frame draws with that the composition doesn't declare, and the frames that do. */
+export interface Undeclared extends Reference {
+  readonly firstFrame: number
+  readonly lastFrame: number
+  readonly frames: number
+  /** What to change. */
+  readonly message: string
+}
+
+/** Frames that fail to build, alike: the first, how many, and what they fail with. */
+export interface Broken {
+  readonly firstFrame: number
+  readonly frames: number
+  readonly code: string
+  readonly message: string
+}
+
+/** What `corte check` found. */
+export interface Report {
+  readonly frames: number
+  readonly undeclared: ReadonlyArray<Undeclared>
+  readonly broken: ReadonlyArray<Broken>
+}
+
+/** Every font, image, video and source a node draws with, inputs to sources and masks included. */
+export const references = (node: Scene.Node): ReadonlyArray<Reference> => {
+  switch (node.kind) {
+    case "group":
+      return [...(node.mask ?? []), ...node.children].flatMap(references)
+    case "text": {
+      const families = [node.paint.family, ...("runs" in node ? (node.runs ?? []).map((run) => run.family) : [])]
+      return families.flatMap((key) => (key === undefined ? [] : [{ kind: "font" as const, key }]))
+    }
+    case "image":
+    case "video":
+      return [{ kind: node.kind, key: node.paint.asset }]
+    case "pixels":
+      return [
+        { kind: "source", key: node.paint.source },
+        ...(node.inputs ?? []).flatMap((input) => input.children.flatMap(references)),
+      ]
+    default:
+      return []
+  }
+}
+
+const declare = {
+  font: (key: string) => `Font "${key}" isn't declared: add a file for it to assets.fonts, under "${key}"`,
+  image: (key: string) =>
+    `Image "${key}" isn't declared: add the value Assets.image("${key}", …) makes to assets.images`,
+  video: (key: string) =>
+    `Video "${key}" isn't declared: add the value Assets.video("${key}", …) makes to assets.videos`,
+  source: (key: string) => `Source of pixels "${key}" isn't declared: add the source it names to assets.sources`,
+} as const
+
+/** Builds the Scene IR of each of a prepared composition's frames, and says what isn't declared. */
+export const check = Effect.fnUntraced(function* <E>(prepared: Composition.Prepared<E>) {
+  const { assets } = prepared
+  const declared = {
+    font: new Set(Object.keys(assets.fonts.families)),
+    image: new Set<string>(assets.images.keys()),
+    video: new Set<string>(assets.videos.keys()),
+    source: new Set(assets.sources.keys()),
+  }
+  const undeclared = new Map<string, { -readonly [K in keyof Undeclared]: Undeclared[K] }>()
+  const broken = new Map<string, { -readonly [K in keyof Broken]: Broken[K] }>()
+  for (let frame = 0; frame < prepared.video.durationInFrames; frame++) {
+    const built = yield* Effect.exit(prepared.sceneAt(Composition.FrameIndex.make(frame)))
+    if (Exit.isFailure(built)) {
+      const { code, message } = problemOf(Cause.squash(built.cause))
+      const seen = broken.get(message)
+      if (seen === undefined) broken.set(message, { firstFrame: frame, frames: 1, code, message })
+      else seen.frames++
+      continue
+    }
+    // Each name once a frame.
+    const named = new Map(
+      references(built.value.root).map((reference) => [`${reference.kind}:${reference.key}`, reference]),
+    )
+    for (const [id, { kind, key }] of named) {
+      if (declared[kind].has(key)) continue
+      const seen = undeclared.get(id)
+      if (seen === undefined) {
+        undeclared.set(id, { kind, key, firstFrame: frame, lastFrame: frame, frames: 1, message: declare[kind](key) })
+      } else {
+        seen.lastFrame = frame
+        seen.frames++
+      }
+    }
+  }
+  const report: Report = {
+    frames: prepared.video.durationInFrames,
+    undeclared: [...undeclared.values()],
+    broken: [...broken.values()],
+  }
+  return report
+})
+
+/** `corte check` found something: its report is out already. */
+export class CheckFailed extends Schema.TaggedError<CheckFailed>()("CheckFailed", {
+  message: Schema.String,
+  /** Its report is out already: say nothing more on stdout. */
+  reported: Schema.Literal(true),
+}) {}
