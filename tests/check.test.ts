@@ -547,6 +547,9 @@ describe("corte check", () => {
               .geometry({ width: 100, height: 40 })
               .children(Caption(h, {}))
               .key("s")
+            // Nor after what hands the texture back: a new name, a prop, more children.
+            // @ts-expect-error a texture's size is given before its children, which are laid out at it
+            void screen.name("other").prop("corte/note", 1).children(h.group()).geometry({ width: 1, height: 1 })
             // @ts-expect-error a texture's size is given before its children, which are laid out at it
             return screen.geometry({ width: 320, height: 180 })
           },
