@@ -4,7 +4,7 @@ import { Atom } from "effect/reactivity"
 import { Component, UiAtom, UiSchema } from "effect/ui"
 import { Duration, Effect, Option, Schema } from "effect"
 import { assets } from "../examples/hello-video/settings.ts"
-import { Assets, Captions, Composition, Cut, Film, Moment, Scene, Speech, Video, VideoUI } from "corte"
+import { Assets, Captions, Composition, Cut, Film, Moment, Replay, Scene, Speech, Video, VideoUI } from "corte"
 import { services } from "./support.ts"
 
 const viewport = { width: 40, height: 24 }
@@ -721,6 +721,23 @@ it.effect("takes slow motion and unkeyed windows", () =>
     const prepared = yield* Composition.prepare(whole, undefined)
     expect(texts((yield* prepared.sceneAt(Composition.FrameIndex.make(5))).root)).toEqual(["slow 2.5", "then"])
   }).pipe(Effect.provide(services)),
+)
+
+it.effect("refuses to replay an edit that reads shared state, typed", () =>
+  Effect.gen(function* () {
+    const Edited = Video.component({
+      name: "Edited",
+      model: Schema.Struct({ at: Schema.Finite }),
+      message: Schema.TaggedStruct("Edited", {}),
+      reads: { time: Video.Time },
+    }).make({ init: () => ({ at: 0 }), update: ($) => ({ at: $.reads.time.frame }), view: (h) => h.group() })
+    const edits: ReadonlyArray<{ readonly frame: number; readonly message: { readonly _tag: "Edited" } }> = [
+      { frame: 2, message: { _tag: "Edited" } },
+    ]
+    const modelAt = Replay.prepare({ component: Edited, initialProps: {}, events: edits })
+    expect(yield* modelAt(1)).toEqual({ at: 0 })
+    expect(yield* Effect.flip(modelAt(3))).toMatchObject({ _tag: "ReplayError", frame: 3, issued: "reads" })
+  }),
 )
 
 it("takes in a view's reads only what a view can use", () => {
