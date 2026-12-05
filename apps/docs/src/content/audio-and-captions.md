@@ -143,10 +143,10 @@ const Caption = Video.view({
     ),
 })
 
-captions: { draw: VideoUI.overlay(Caption) }
+captions: { draw: Captions.view(Caption) }
 ```
 
-A component whose props are `{ caption }` takes the caption as it is; one with props of its own maps the caption to them, `VideoUI.overlay(Caption, (caption) => ({ caption, size: 44 }))`.
+A component whose props are `{ caption }` takes the caption as it is; one with props of its own maps the caption to them, `Captions.view(Caption, (caption) => ({ caption, size: 44 }))`.
 
 A caption reads what a shot's view reads: the film's moment, its fonts and its cut. Its `Video.Time` is the film's, with `frame` counted from the film's start, not the shot's. To style a caption by the shot it's over, read the cut too, find the shot on screen with `Cut.at` and tell it by its view with `Cut.is`, or `Cut.isAnyOf` for a stretch drawn by several:
 

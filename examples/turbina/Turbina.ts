@@ -1,4 +1,4 @@
-import { Composition, Film, Moment, Sound, Tempo, VideoUI } from "corte"
+import { Captions, Composition, Film, Moment, Sound, Tempo } from "corte"
 import { Duration, Effect } from "effect"
 import { Cubo, Pampas, Spot, SpotMesh } from "./act1.ts"
 import { Bajon, Fin } from "./act3.ts"
@@ -66,5 +66,5 @@ export default Film.composition({
   video: { width, height, fps },
   assets,
   timeline,
-  captions: { linger: "333 millis", draw: VideoUI.overlay(Caption) },
+  captions: { linger: "333 millis", draw: Captions.view(Caption) },
 }).pipe(Composition.provide([Tempo.layer({ bpm }), ...Script.cast, SpotMesh.layer]), Composition.entry)

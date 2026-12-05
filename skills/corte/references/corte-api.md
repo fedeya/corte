@@ -413,9 +413,9 @@ const line = yield* Narrator.say("And the payoff.")         // { start, end }: a
   example, and to impersonate no one.
 - **Captions** come from the lines, under each voice's `speaker`. Burn them in with
   `captions: { linger: "0.4 seconds", draw: Captions.box({ fontSize, fill, speakerFill, font, background, opacity, bottom }) }`,
-  or draw your own with `draw: VideoUI.overlay(Caption)`, a view whose props are
+  or draw your own with `draw: Captions.view(Caption)`, a view whose props are
   `{ caption: Captions.Active }`, with `text`, `speaker`, `age` and `remaining` frames; one with
-  props of its own maps the caption to them, `VideoUI.overlay(Caption, (caption) => ({ caption, size }))`.
+  props of its own maps the caption to them, `Captions.view(Caption, (caption) => ({ caption, size }))`.
   A caption reads what a shot's view reads, `Video.Time`, `Video.Fonts`, `Video.Size` and `Cut.Cut`, and nothing
   else. Its `Video.Time` is the film's, `frame` counted from the film's start. To style it by the
   shot it's over: `Option.exists(Cut.at(h.reads.cut, h.reads.time.at), Cut.is(Night))`, or

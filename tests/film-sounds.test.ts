@@ -1,7 +1,7 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Data, Duration, Effect, Schema } from "effect"
 import { assets } from "../examples/hello-video/settings.ts"
-import { Captions, Composition, Film, Foley, Futz, Mix, Sound, Speech, Video, VideoUI } from "corte"
+import { Captions, Composition, Film, Foley, Futz, Mix, Sound, Speech, Video } from "corte"
 import { stereoPcm16 } from "./fixtures/wav.ts"
 import { clipsOf } from "./fixtures/mix.ts"
 import { services } from "./support.ts"
@@ -304,7 +304,7 @@ describe("Burned-in captions", () => {
         props: Schema.Struct({ caption: Captions.Active }),
         view: (h, { caption }) => h.label.geometry({ x: 20, y: 18 }).style({ fontSize: 8 }).children(caption.text),
       })
-      const draw = VideoUI.overlay(Caption)
+      const draw = Captions.view(Caption)
       const film = Film.composition({
         video,
         assets,
@@ -349,7 +349,7 @@ describe("Burned-in captions", () => {
         video,
         assets,
         timeline: () => Film.shot(Black, Effect.fail(new Missing())),
-        captions: { draw: VideoUI.overlay(Caption) },
+        captions: { draw: Captions.view(Caption) },
       })
       const error = yield* Effect.flip(Composition.prepare(film, undefined))
       expect(error._tag).toBe("Missing")

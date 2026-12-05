@@ -28,7 +28,7 @@
     "./Speech": "./src/speech/speech.ts",
     "./Tempo": "./src/tempo.ts",
     "./Video": "./src/effect-ui/vocabulary.ts",
-    "./VideoUI": "./src/effect-ui/renderer.ts",
+    "./VideoUI": "./src/effect-ui/video-ui.ts",
     "./internal/movie": "./src/internal/movie.ts",
     "./internal/output": "./src/render/output.ts",
     "./internal/rate": "./src/internal/rate.ts",

@@ -20,7 +20,7 @@ import * as Moment from "../moment.ts"
 import * as Metrics from "../text/metrics.ts"
 import { component as define, type Drawn, type Elements, name, viewProp } from "./elements.ts"
 import * as Host from "./host.ts"
-import { Fonts, FontsProvider, Now, type Provided, Size, SizeProvider, Time, TimeAt } from "./shared.ts"
+import { Fonts, FontsProvider, Now, Size, SizeProvider, Time, TimeAt } from "./shared.ts"
 
 // Why a component tree didn't become a scene frame.
 
@@ -725,62 +725,9 @@ export function prerender<Name extends string, Props, Model, Msg, Events, R>(
   }).pipe(Effect.mapError(alone(path, component.definition.name)))
 }
 
-// What a caption reads: what a shot's view does, the film's moment, its fonts and its cut, and no key
-// of its own.
-type CaptionReads<S> = ReadsOnly<
-  Exclude<S, Provided | Component.Shared<"CutProvider">>,
-  "a caption reads only Video.Time, Video.Fonts, Video.Size and Cut.Cut",
-  "a caption needs no service and no atom: draw it from the caption and the cut"
->
-
-/**
- * Burned-in captions drawn by a component, for `Film.composition`'s
- * `captions: { draw: VideoUI.overlay(Caption) }`. A component whose props are `{ caption }` takes the
- * caption on screen; one with props of its own maps it to them,
- * `VideoUI.overlay(Caption, (caption) => ({ caption, size: 44 }))`. Draw only the caption; the rest
- * of the frame stays transparent over the picture.
- *
- * A caption reads what a shot's view reads: the film's moment, its fonts and its cut, so one styled
- * by the shot it's over finds that shot with `Cut.at` and tells it with `Cut.is`. Its moment is the
- * film's, with `frame` counted from the film's start: `Video.since(now, shot.start)` counts the
- * frames since the cut. Over a transition, `Cut.at` gives the shot that enters from the frame its
- * cut falls on, halfway through: a caption styled by it changes there, at once.
- *
- * ```ts
- * import { Captions, Cut, Video, VideoUI } from "corte"
- * import { Option, Schema } from "effect"
- *
- * const Night = Video.view({ name: "Night", view: (h) => h.rect.geometry({ x: 0, y: 0, width: 1920, height: 1080 }) })
- *
- * // White, and gold over the night shot.
- * const Caption = Video.view({
- *   name: "Caption",
- *   props: Schema.Struct({ caption: Captions.Active }),
- *   reads: { time: Video.Time, cut: Cut.Cut },
- *   view: (h, { caption }) => {
- *     const night = Option.exists(Cut.at(h.reads.cut, h.reads.time.at), Cut.is(Night))
- *     return h.label
- *       .geometry({ x: 960, y: 1000 })
- *       .style({ fontSize: 44, fill: night ? "#FFD048" : "#FFFFFF", anchor: "middle" })
- *       .children(caption.text)
- *   },
- * })
- *
- * export const draw = VideoUI.overlay(Caption)
- * ```
- *
- * @category rendering
- */
-export function overlay<const Name extends string, Model, Msg, Events, S = never>(
-  component: View<Name, { readonly caption: Captions.Active }, Model, Msg, Events, S> & CaptionReads<S>,
-): (caption: Captions.Active, at: Captions.CaptionFrame) => Effect.Effect<Scene.Frame, SceneTreeError>
-export function overlay<const Name extends string, Props, Model, Msg, Events, S = never>(
-  component: View<Name, Props, Model, Msg, Events, S> & CaptionReads<S>,
-  props: (caption: Captions.Active) => Props,
-): (caption: Captions.Active, at: Captions.CaptionFrame) => Effect.Effect<Scene.Frame, SceneTreeError>
-// The overloads check what a caption reads; past them, it reads what a shot's view does, and a
-// component that takes the caption alone gets it through its own Schema.
-export function overlay<Props>(
+// Burned-in captions drawn by a component, for `Captions.view`, which checks what it reads: the caption
+// on screen, through the component's own Schema or `props`, under the film's moment, fonts and cut.
+export function drawCaption<Props>(
   component: View<string, Props, unknown, unknown, unknown>,
   props?: (caption: Captions.Active) => Props,
 ): (caption: Captions.Active, at: Captions.CaptionFrame) => Effect.Effect<Scene.Frame, SceneTreeError> {

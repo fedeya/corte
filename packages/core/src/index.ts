@@ -13,8 +13,8 @@ export * as Animation from "./animation.ts"
  */
 export * as Assets from "./render/assets.ts"
 /**
- * A film's subtitles, from the lines its voices say: burned into the frames, or exported as SRT and
- * WebVTT.
+ * A film's subtitles, from the lines its voices say: burned into the frames, drawn by `Captions.box()`
+ * or a view of yours, `Captions.view(Caption)`, or exported as SRT and WebVTT.
  *
  * @category authoring
  */
@@ -157,8 +157,8 @@ export * as Tempo from "./tempo.ts"
 export * as Video from "./effect-ui/vocabulary.ts"
 /**
  * Renders `Video` components to the scene IR on their own: `VideoUI.prerender`, under values you give,
- * and a film's burned-in captions, `VideoUI.overlay`. A film draws its shots with `Film.composition`.
+ * and `VideoUI.mount`, kept mounted for a live preview. A film draws its shots with `Film.composition`.
  *
  * @category authoring
  */
-export * as VideoUI from "./effect-ui/renderer.ts"
+export * as VideoUI from "./effect-ui/video-ui.ts"

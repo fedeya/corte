@@ -1327,7 +1327,7 @@ export interface Options<Props, E, R, Sources extends Pixels.Any, C = never> {
   readonly timeline: (props: Props) => Effect.Effect<void, E, R>
   /**
    * Its captions, from the lines said with a caption: how long each stays after its line ends, and
-   * how it's burned in over the picture, such as `VideoUI.overlay(Caption)`. Without `draw`,
+   * how it's burned in over the picture, such as `Captions.view(Caption)`. Without `draw`,
    * captions are only exported, by `corte captions`. What drawing one fails with is in `C`.
    */
   readonly captions?: Captions.Options<C> | undefined

@@ -577,7 +577,7 @@ it.effect("hands burned-in captions the film's moment", () =>
       video: format,
       assets,
       timeline: () => Film.shot(Reel, Effect.andThen(Voice.say("hi", { wait: false }), Effect.sleep("0.6 seconds"))),
-      captions: { draw: VideoUI.overlay(Caption) },
+      captions: { draw: Captions.view(Caption) },
     }).pipe(Composition.provide(hush))
     const prepared = yield* Composition.prepare(whole, undefined)
     expect(texts((yield* prepared.sceneAt(Composition.FrameIndex.make(1))).root)).toContain("hi at 1")
@@ -607,7 +607,7 @@ it.effect("hands burned-in captions the film's cut, to style one by the shot it'
     })
     // What each caption is drawn with, to draw another caption with.
     const frames: Array<Captions.CaptionFrame> = []
-    const draw = VideoUI.overlay(Caption)
+    const draw = Captions.view(Caption)
     const whole = Film.composition({
       video: format,
       assets,
@@ -649,12 +649,12 @@ it.effect("hands burned-in captions the film's cut, to style one by the shot it'
     })
     const misuses = [
       // @ts-expect-error A caption reads only Video.Time, Video.Fonts, Video.Size and Cut.Cut.
-      VideoUI.overlay(Moody),
+      Captions.view(Moody),
       // @ts-expect-error A caption with props of its own needs them mapped from the caption.
-      VideoUI.overlay(Sized),
+      Captions.view(Sized),
     ]
     expect(misuses).toHaveLength(2)
-    const sized = yield* VideoUI.overlay(Sized, (caption) => ({ caption, size: 44 }))(
+    const sized = yield* Captions.view(Sized, (caption) => ({ caption, size: 44 }))(
       { text: "hi", age: 0, remaining: 3 },
       frame,
     )
