@@ -302,6 +302,42 @@ it.effect("lays out textures side by side, and one inside another, each at its o
               ),
           ),
     })
+    // A world in a world, as a TV showing itself: one helper draws its texture at every depth,
+    // and another view draws it again.
+    const World = (h: Video.H, depth: number): Video.Content =>
+      h.group(
+        h.pixels
+          .source(Plain.with({}))
+          .geometry({ x: 0, y: 0, width: 40, height: 24 })
+          .children(
+            h.texture
+              .name("screen")
+              .geometry({ width: 6 + depth, height: 3 })
+              .children(Fill(h, {})),
+          ),
+        depth > 0 ? World(h, depth - 1) : h.group(),
+      )
+    const Small = Video.view({ name: "Small", view: (h) => World(h, 0) })
+    const Tv = Video.view({ name: "Tv", view: (h) => h.group(World(h, 2), Small(h, {})) })
+    // `Video.Content`, which the helper returns, may read any of what a film shares.
+    const { fonts } = yield* Assets.load(assets, { fps: 30, width: 40 })
+    const nested = yield* VideoUI.prerender(
+      Tv,
+      {},
+      { width: 40, height: 24 },
+      {
+        shared: [
+          [Video.Size, { width: 40, height: 24 }],
+          [Video.Fonts, fonts],
+          [Video.Time, Video.makeNow({ frame: 0, fps: 30, durationInFrames: 30 })],
+        ],
+      },
+    )
+    expect(
+      JSON.stringify(nested.scene)
+        .match(/"_tag":"Rect"[^}]*/g)
+        ?.map((rect) => rect.match(/"width":(\d+)/)?.[1]),
+    ).toEqual(["8", "7", "6", "6"])
     const { scene } = yield* VideoUI.prerender(
       Screens,
       {},
@@ -317,5 +353,5 @@ it.effect("lays out textures side by side, and one inside another, each at its o
           .join("×"),
       )
     expect(sizes).toEqual(["8×6", "12×10", "4×2"])
-  }),
+  }).pipe(Effect.provide(services)),
 )

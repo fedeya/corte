@@ -466,8 +466,8 @@ class Texture<Msg, R = never> extends View.ElementBuilder<Msg, R> {
   /**
    * What it draws, laid out in its own pixels: `Video.Size` inside is the texture's. Its size is
    * given first and stays: what it holds is laid out at that size, so `geometry` can't follow.
-   * Textures in one view are told apart by name, so two of one name, in two pixels side by side,
-   * each take a `key` before their children.
+   * Textures of one name in one view are told apart in the order it draws them; one keyed before
+   * its children keeps what it holds when another of its name comes or goes before it.
    */
   children<This, const C extends ReadonlyArray<DrawnInput<Msg, unknown>>>(
     this: This,
@@ -483,10 +483,13 @@ class Texture<Msg, R = never> extends View.ElementBuilder<Msg, R> {
       inputs.length === 1 && isContent(only)
         ? only
         : View.withNoTextContent(new Group<Msg>("group"), inputs, { name, textParents })
-    // Elements aren't in the path of the components under them, so textures side by side, as a world's
-    // often are, each key their provider: by the key given, or by the name `Needs` gives first.
+    // Elements aren't in the path of the components under them, so every texture a view draws keys
+    // its provider apart: by the key given, or by its name, which `Needs` gives first, and how many of
+    // that name the view drew before it, as a world in a world draws its textures twice.
     const named = typeof paint === "object" && paint !== null && "name" in paint ? String(paint.name) : ""
-    const key = this.elementKey ?? `texture ${named}`
+    const before = drawn?.get(named) ?? 0
+    drawn?.set(named, before + 1)
+    const key = this.elementKey ?? (before === 0 ? `texture ${named}` : `texture ${named} ${before + 1}`)
     return View.withNoTextContent(this, [underSize(key, { width, height }, held)], { name, textParents })
   }
 }
@@ -514,6 +517,20 @@ let underSize = <Msg>(
   _size: Scene.Viewport,
   held: View.Content<Msg, unknown>,
 ): View.Content<Msg, unknown> => held
+
+// The textures of each name a view has drawn so far, while it draws.
+let drawn: Map<string, number> | undefined
+
+/** @internal Draws with a count of its own of the textures drawn, for a view or a part drawn later. */
+export const countingTextures = <A>(draw: () => A): A => {
+  const outer = drawn
+  drawn = new Map()
+  try {
+    return draw()
+  } finally {
+    drawn = outer
+  }
+}
 
 /** @internal */
 export const provideTextureSize = (provide: typeof underSize): void => {

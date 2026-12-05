@@ -6,7 +6,7 @@ import * as Rate from "../internal/rate.ts"
 import * as MomentValue from "../moment.ts"
 import * as Metrics from "../text/metrics.ts"
 import * as Scene from "../scene.ts"
-import { component, type Drawn, type H, provideTextureSize } from "./elements.ts"
+import { component, countingTextures, type Drawn, type H, provideTextureSize } from "./elements.ts"
 
 // What every part of a frame's tree shares, as Effect UI shared state: the moment it's at, and the
 // fonts it measures text with. Readers name the keys, `reads: { time: Video.Time }`; the owners
@@ -366,7 +366,7 @@ export const during = <Msg, R = never>(h: H<Msg>, window: Window, draw: (now: No
     props: windowProps(window),
     // Open on the frames before where it ends, exactly: off the grid, a frame can fall past its end
     // and still before the whole frames it rounds up to.
-    view: ({ now, length }) => (now.frame >= 0 && now.frame < length ? draw(now) : h.group()),
+    view: ({ now, length }) => (now.frame >= 0 && now.frame < length ? countingTextures(() => draw(now)) : h.group()),
   })
 
 /**
@@ -407,13 +407,13 @@ export function at<Msg, R = never>(
 ): View.Child<Msg, Exclude<R, Timed> | Timed> {
   if ("now" in options) {
     const now = decodeNow(options.now)
-    return TimeAt(h, { key: options.key ?? "at", props: { now }, view: () => draw(now) })
+    return TimeAt(h, { key: options.key ?? "at", props: { now }, view: () => countingTextures(() => draw(now)) })
   }
   const { frame } = options
   return TimeStretch(h, {
     key: options.key ?? windowKey("at", options),
     props: frame === undefined ? windowProps(options) : { ...windowProps(options), frame },
-    view: ({ now }) => draw(now),
+    view: ({ now }) => countingTextures(() => draw(now)),
   })
 }
 
@@ -462,6 +462,6 @@ export const sized = <Msg, R = never>(
   return SizeProvider(h, {
     key: key ?? `sized ${given.width}×${given.height}`,
     props: { size: given },
-    view: () => draw(given),
+    view: () => countingTextures(() => draw(given)),
   })
 }

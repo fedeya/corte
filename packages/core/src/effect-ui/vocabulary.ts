@@ -3,7 +3,7 @@ import * as View from "effect/ui/View"
 import * as Schema from "effect/Schema"
 import type * as Assets from "../render/assets.ts"
 import * as Metrics from "../text/metrics.ts"
-import { component, type Drawn, type Elements, type H, viewProp } from "./elements.ts"
+import { component, countingTextures, type Drawn, type Elements, type H, viewProp } from "./elements.ts"
 import type { Fonts, Provided } from "./shared.ts"
 
 export { component, type Drawn, type DrawnInput, type Elements, type H, name } from "./elements.ts"
@@ -104,7 +104,7 @@ export const view = <
     // What it draws carries its name, for an error about a value it drew to name it: a view that
     // keeps no state leaves no other trace in what's drawn.
     view: (h: H & Component.SharedHelpers<SR> & { readonly props: Props }) => {
-      const drawn = draw(h, h.props)
+      const drawn = countingTextures(() => draw(h, h.props))
       return View.isElementBuilder(drawn) ? drawn.prop(viewProp, options.name) : drawn
     },
   })
