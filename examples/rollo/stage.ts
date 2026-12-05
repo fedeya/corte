@@ -1,7 +1,7 @@
 import { type Assets, GoogleFonts, Scene, Sound, type Video } from "corte"
 import { Effect } from "effect"
 import { Key, type KeyName } from "./keys.ts"
-import { color, height, width } from "./look.ts"
+import { color, type Format, per } from "./look.ts"
 
 // What every short of the reel shares: the stage, the timing on the band's beat, the intertitles,
 // the iris, and the pieces of business a held drawing is moved with.
@@ -9,8 +9,6 @@ import { color, height, width } from "./look.ts"
 /** The band plays at 120 a minute: a beat is half a second, a bar two. Every gag lands on one. */
 export const beat = 0.5
 export const bar = 2
-
-export const floor = 900
 
 export const cardFont = GoogleFonts.Limelight({ weight: 400 })
 /** What the new director types. */
@@ -28,9 +26,13 @@ export const linear = (t: number, from: number, to: number) => Math.min(1, Math.
 /** Whether `t` is in [`from`, `to`). */
 export const during = (t: number, from: number, to: number) => t >= from && t < to
 
+/** How far below the floor each of the boards' seams runs: more of them on a tall stage. */
+export const seams = (f: Format) => per(f, { wide: [60, 110], tall: [70, 170, 310, 480] })
+
 /** The wall, washed lighter toward the floor, and the boards. */
-export const Stage = (h: Video.H, boards = true) =>
-  h.group(
+export const Stage = (h: Video.H, f: Format, boards = true) => {
+  const { width, height, floor } = f
+  return h.group(
     h.rect.geometry({ x: 0, y: 0, width, height: boards ? floor : height }).style({
       fill: Scene.Gradient.Linear({
         from: { x: 0, y: 0 },
@@ -45,16 +47,17 @@ export const Stage = (h: Video.H, boards = true) =>
       ? [
           h.rect.geometry({ x: 0, y: floor, width, height: height - floor }).style({ fill: color.mid }),
           h.path.geometry({ d: `M 0 ${floor} L ${width} ${floor}` }).style({ stroke: { color: color.ink, width: 4 } }),
-          ...[960, 1010].map((y) =>
+          ...seams(f).map((below) =>
             h.path
-              .geometry({ d: `M 0 ${y} L ${width} ${y}` })
+              .geometry({ d: `M 0 ${floor + below} L ${width} ${floor + below}` })
               .style({ stroke: { color: color.dark, width: 2, opacity: 0.5 } }),
           ),
         ]
       : []),
   )
+}
 
-export const Shadow = (h: Video.H, x: number, rx: number, y = floor + 4) =>
+export const Shadow = (h: Video.H, f: Format, x: number, rx: number, y = f.floor + 4) =>
   h.ellipse.geometry({ cx: x, cy: y, rx, ry: rx * 0.08 + 4 }).style({ fill: color.dark, opacity: 0.6 })
 
 /** Lines bursting out from (`x`, `y`) over `from` to `to` degrees, `hit` from 1 (just struck) to 0. */
@@ -123,12 +126,20 @@ export const Beret = (h: Video.H, x: number, y: number, tilt: number, size: numb
     .transform({ rotation: tilt })
     .children(Key(h, "beret", 0, size * 0.06, size / 1.458))
 
+/** About how wide a line of the cards' letters is, in shares of its size: to keep it inside the rule. */
+const cardWidth = (line: string) => line.length * 0.6
+
 /**
  * An intertitle: the picture gives way to a black card in a double rule with corner leaves, and the
- * line in white, as a silent picture told what it couldn't show. Each line of `lines` is one row.
+ * line in white, as a silent picture told what it couldn't show. Each line of `lines` is one row;
+ * a line too long for the card sets them all smaller.
  */
-export const Card = (h: Video.H, lines: ReadonlyArray<string>, size = 74, dark = false) => {
+export const Card = (h: Video.H, f: Format, lines: ReadonlyArray<string>, asked = 74, dark = false) => {
+  const { width, height } = f
   const inset = 70
+  const room = width - (inset + 60) * 2
+  const longest = Math.max(1, ...lines.map(cardWidth))
+  const size = Math.min(asked, room / longest)
   const leaf = (x: number, y: number, sx: number, sy: number) =>
     h.path
       .geometry({
@@ -168,16 +179,16 @@ export const Card = (h: Video.H, lines: ReadonlyArray<string>, size = 74, dark =
  * The iris: black closing in on a circle of `radius` round (`x`, `y`), as a 1928 short opened and
  * closed. A ring as wide as the frame, so everything outside the circle is black.
  */
-export const Iris = (h: Video.H, x: number, y: number, radius: number) => {
-  const ring = Math.hypot(width, height) * 1.2
+export const Iris = (h: Video.H, f: Format, x: number, y: number, radius: number) => {
+  const ring = Math.hypot(f.width, f.height) * 1.2
   return h.ellipse
     .geometry({ cx: x, cy: y, rx: radius + ring / 2, ry: radius + ring / 2 })
     .style({ stroke: { color: "#050505", width: ring } })
 }
 
 /** The whole frame in one flat color: a white flash, a black cut. */
-export const Flat = (h: Video.H, fill: string) =>
-  h.rect.geometry({ x: -20, y: -20, width: width + 40, height: height + 40 }).style({ fill })
+export const Flat = (h: Video.H, f: Format, fill: string) =>
+  h.rect.geometry({ x: -20, y: -20, width: f.width + 40, height: f.height + 40 }).style({ fill })
 
 /** A shake on twos, `amount` either way: a typewriter's hammering, a scream. */
 export const shakeOf = (frame: number, amount: number) => ((Math.floor(frame / 2) % 2) * 2 - 1) * amount

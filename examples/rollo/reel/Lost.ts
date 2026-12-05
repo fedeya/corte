@@ -1,6 +1,6 @@
 import { Composition, Film, Video } from "corte"
 import { keyAssets } from "../keys.ts"
-import { Dust, font, fps, Print, Printed } from "../look.ts"
+import { Dust, font, fps, Print, Printed, wide } from "../look.ts"
 import { Crowned, cues, Flat, Stage } from "../stage.ts"
 
 // The lost page: Clac in close-up, as sweet as can be, sorry the page isn't there. Once a loop, for
@@ -22,17 +22,18 @@ const Sorry = Video.view({
     const breathe = Math.sin((Math.floor(t * 12) / 12) * Math.PI * 2)
     return Printed(
       h,
+      wide,
       now,
       h.group(
-        Stage(h, false),
+        Stage(h, wide, false),
         h.group
           .translateBy({ x: 720, y: dark ? 1400 : 1240 })
           .transform({ scale: dark ? 1.12 : 1, rotation: dark ? 0 : 1.2 * breathe })
           .children(
             dark ? Crowned(h, "clac-dark", 0, 0, 1091) : Crowned(h, "clac-sweet2", 0, 0, 1000, 1 + 0.008 * breathe),
           ),
-        ...(dark ? [Flat(h, "#000000").style({ opacity: 0.42 })] : []),
-        Dust(h, now.frame),
+        ...(dark ? [Flat(h, wide, "#000000").style({ opacity: 0.42 })] : []),
+        Dust(h, wide, now.frame),
       ),
     )
   },
