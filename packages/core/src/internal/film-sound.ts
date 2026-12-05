@@ -50,6 +50,16 @@ const envelope = (fades: ReadonlyArray<Fade>) => {
   }
 }
 
+/** A role's gain in the film times that of each nest a sound plays in. */
+const withNests = (
+  gain: (flicks: number) => number,
+  nests: ReadonlyArray<ReadonlyArray<Fade>> | undefined,
+): ((flicks: number) => number) => {
+  if (nests === undefined || nests.length === 0) return gain
+  const envelopes = nests.map(envelope)
+  return (flicks) => envelopes.reduce((product, nest) => product * nest(flicks), gain(flicks))
+}
+
 /**
  * Where a clip starts: on the frame its first sample falls in, counted in samples, not flicks, since
  * a sample at a rate that doesn't divide a second's flicks, such as 22,000 Hz, starts between two of
@@ -97,7 +107,7 @@ export const soundtrack = (
     if (clip !== undefined) clips.push(clip)
   }
   for (const line of timing.lines) {
-    const clip = say(line, takes, gainOf("dialogue"), timing.end, fps)
+    const clip = say(line, takes, withNests(gainOf("dialogue"), line.nestFades), timing.end, fps)
     if (clip !== undefined) clips.push(clip)
   }
   return clips
@@ -157,7 +167,7 @@ const place = (
 ): Clip | undefined => {
   const sound = sounds.get(placed.sound)
   if (sound === undefined || placed.gain === 0) return undefined
-  const heard = samplesOf(placed, passFor(sound), gainOf(placed.role), filmEnd, fps)
+  const heard = samplesOf(placed, passFor(sound), withNests(gainOf(placed.role), placed.nestFades), filmEnd, fps)
   if (heard === undefined) return undefined
   // A WAV holds -1 to 1: a fade above full is taken out of the samples and given as the clip's gain.
   const above = fit(heard.out, heard.loudest)

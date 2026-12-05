@@ -171,6 +171,14 @@ export const Overlay = Schema.Struct({
 export type Overlay = typeof Overlay.Type
 
 /**
+ * A fade of a role: from `at`, its gain moves to `to` over `over`.
+ *
+ * @category models
+ */
+export const Fade = Schema.Struct({ role: Role, at: Moment.Moment, to: NonNegative, over: Schema.Duration })
+export type Fade = typeof Fade.Type
+
+/**
  * A sound placed in the film, as the mix plays it.
  *
  * @category models
@@ -189,6 +197,11 @@ export const Placed = Schema.Struct({
    * faster or slower, its pitch following, as a tape's does.
    */
   rate: Schema.optionalKey(Positive),
+  /**
+   * The fades of each nest it plays in, its role's, as the film's time places them, innermost first:
+   * a nest's fades are its own sounds', and its gain is theirs times its role's in the film.
+   */
+  nestFades: Schema.optionalKey(Schema.Array(Schema.Array(Fade))),
 })
 export type Placed = typeof Placed.Type
 
@@ -219,6 +232,11 @@ export const Spoken = Schema.Struct({
   from: Schema.optionalKey(Schema.Duration),
   /** How many of its take's seconds it plays a film second, when it isn't 1: a nest played slower or faster. */
   rate: Schema.optionalKey(Positive),
+  /**
+   * The fades of each nest it plays in, the dialogue's, as the film's time places them, innermost first:
+   * a nest's fades are its own sounds', and its gain is theirs times the dialogue's in the film.
+   */
+  nestFades: Schema.optionalKey(Schema.Array(Schema.Array(Fade))),
 })
 export type Spoken = typeof Spoken.Type
 
@@ -233,14 +251,6 @@ export const TempoChange = Schema.Struct({
   beatsPerBar: Schema.Int.check(Schema.isGreaterThan(0)),
 })
 export type TempoChange = typeof TempoChange.Type
-
-/**
- * A fade of a role: from `at`, its gain moves to `to` over `over`.
- *
- * @category models
- */
-export const Fade = Schema.Struct({ role: Role, at: Moment.Moment, to: NonNegative, over: Schema.Duration })
-export type Fade = typeof Fade.Type
 
 /** What kind of value an operation refused: `InvalidValueError`'s `what`. */
 const Refusable = Schema.Literals([
@@ -528,6 +538,22 @@ export const placedSounds = (recorder: Recorder) => {
     // In the film, the moment the nest's second `time` plays at.
     const inFilm = (time: number) =>
       Moment.add(placement.start, Duration.seconds((time - placement.from) / placement.rate))
+    // A fade the nest recorded, where this placement plays it in the film.
+    const fadeInFilm = (fade: Fade): Fade => ({
+      ...fade,
+      at: Moment.fromFlicksUnsafe(
+        Math.round(
+          placement.start.flicks + ((seconds(fade.at) - placement.from) / placement.rate) * Moment.flicksPerSecond,
+        ),
+      ),
+      over: Duration.seconds(Duration.toSeconds(fade.over) / placement.rate),
+    })
+    // The fades a sound of `role` plays under: those of the nests inside this one, then this one's own.
+    const fadesOf = (role: Role, inner: ReadonlyArray<ReadonlyArray<Fade>> | undefined) => {
+      const own = nest.timing.fades.filter((fade) => fade.role === role)
+      const lists = [...(inner ?? []), ...(own.length === 0 ? [] : [own])].map((list) => list.map(fadeInFilm))
+      return lists.length === 0 ? {} : { nestFades: lists }
+    }
     const window = (start: Moment.Moment, end: Moment.Moment) => {
       const from = Math.max(seconds(start), placement.from)
       const to = Math.min(seconds(end), until)
@@ -539,9 +565,10 @@ export const placedSounds = (recorder: Recorder) => {
       const own = sound.rate ?? 1
       const rate = own * placement.rate
       // Its own rate composed with the placement's, which may cancel it.
-      const { rate: _rate, ...placed } = sound
+      const { rate: _rate, nestFades, ...placed } = sound
       sounds.push({
         ...placed,
+        ...fadesOf(sound.role, nestFades),
         start: inFilm(heard.from),
         end: inFilm(heard.to),
         from: Duration.sum(sound.from, Duration.seconds(heard.into * own)),
@@ -555,10 +582,11 @@ export const placedSounds = (recorder: Recorder) => {
       if (heard === undefined) continue
       const own = line.rate ?? 1
       const rate = own * placement.rate
-      const { rate: _rate, from: _from, ...said } = line
+      const { rate: _rate, from: _from, nestFades, ...said } = line
       const from = Duration.sum(line.from ?? Duration.zero, Duration.seconds(heard.into * own))
       lines.push({
         ...said,
+        ...fadesOf("dialogue", nestFades),
         start: inFilm(heard.from),
         end: inFilm(heard.to),
         gain: line.gain * placement.gain,

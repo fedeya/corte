@@ -116,7 +116,8 @@ export const tremolo = (options: { readonly frequency: number; readonly depth: n
   Filter.cases.Tremolo.make({ frequency: options.frequency, depth: options.depth }, unchecked)
 
 /**
- * Fades every sound of `role` to the gain `to`, from now, over `over`: at once without it. A gain
+ * Fades every sound of `role` to the gain `to`, from now, over `over`: at once without it. Inside
+ * `Film.nest` it fades the nest's own sounds, in the nest's time, wherever the film plays it. A gain
  * below 0 or an `over` that isn't a finite Duration fails it with `Film.InvalidValueError`.
  *
  * @category mixing
@@ -126,12 +127,6 @@ export const fade = Effect.fnUntraced(function* (
   options: { readonly to: number; readonly over?: Duration.Input | undefined },
 ) {
   const recorder = yield* Timeline
-  if (recorder.nest !== undefined) {
-    return yield* refuse(
-      "fade",
-      `A fade of ${role} in the nest "${recorder.nest}": a fade is the film's, all its sounds of a role at once, so fade in the film's timeline, or play the nest at a lower gain`,
-    )
-  }
   const to = yield* gainOf(options.to, `A fade of ${role} to ${options.to}: a gain is a number from 0 up`)
   const over = options.over === undefined ? Option.some(Duration.zero) : Duration.fromInput(options.over)
   if (Option.isNone(over) || !Duration.isFinite(over.value) || Duration.isNegative(over.value)) {

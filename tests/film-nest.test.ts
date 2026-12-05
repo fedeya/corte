@@ -3,7 +3,7 @@ import { Duration, Effect, FileSystem, Path, Schema, Scope } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { stereoPcm16 } from "./fixtures/wav.ts"
 import { assets } from "../examples/hello-video/settings.ts"
-import { Assets, Composition, Film, Footage, Mix, Moment, type Scene, Speech, Video } from "corte"
+import { Assets, Composition, Film, Footage, Mix, Moment, type Scene, Sound, Speech, Video } from "corte"
 import { clipsOf } from "./fixtures/mix.ts"
 import { resvgOver, services } from "./support.ts"
 import { makeRecorder, placedSounds } from "../packages/core/src/internal/timeline.ts"
@@ -197,26 +197,54 @@ describe("Film.nest", () => {
     }),
   )
 
-  it.effect("refuses a fade inside it: a fade is the film's", () =>
+  it.effect("fades its own sounds in its own time, wherever the film plays it", () =>
     Effect.gen(function* () {
-      const error = yield* Film.layout(
-        Effect.gen(function* () {
-          yield* Film.nest(
-            "faded",
-            Film.shot(
-              Black,
-              Effect.gen(function* () {
-                yield* Mix.fade("music", { to: 0 })
-                yield* Effect.sleep("1 second")
-              }),
-            ),
-            { size: { width: 20, height: 20 } },
-          )
-          yield* Film.shot(Black, Effect.sleep("1 second"))
+      const bed = Sound.synth("bed", { length: "2 seconds", role: "music", render: () => 0.1 })
+      const prepared = yield* Composition.prepare(
+        Film.composition({
+          video,
+          assets,
+          timeline: () =>
+            Effect.gen(function* () {
+              const faded = yield* Film.nest(
+                "faded",
+                Film.shot(
+                  Black,
+                  Effect.gen(function* () {
+                    yield* Sound.play(bed)
+                    yield* Effect.sleep("1 second")
+                    yield* Mix.fade("music", { to: 0 })
+                    yield* Effect.sleep("1 second")
+                  }),
+                ),
+                { size: { width: 20, height: 20 } },
+              )
+              yield* Film.shot(
+                Black,
+                Effect.gen(function* () {
+                  const placed = yield* Footage.play(faded, { rate: 0.5 })
+                  yield* Film.until(placed.end)
+                }),
+              )
+            }),
         }),
-      ).pipe(Effect.flip)
-      expect(error.message).toMatch(/^A fade of music in the nest "faded": a fade is the film's/)
-    }),
+        undefined,
+      )
+      const [sound] = prepared.layout?.timing.sounds ?? []
+      // Its second 1, played at half speed: the film's second 2.
+      expect(
+        sound?.nestFades?.map((fades) => fades.map(({ role, at, to, over }) => [role, seconds(at), to, over])),
+      ).toEqual([[["music", 2, 0, Duration.zero]]])
+      // The film's own music isn't faded.
+      expect(prepared.layout?.timing.fades).toEqual([])
+      const [clip] = clipsOf(prepared)
+      if (clip === undefined) return expect.fail("the bed is heard")
+      // Written at 24 kHz, half its own rate: a sample at 1.9 seconds is heard, one at 2.1 isn't.
+      const view = new DataView(clip.wav.buffer, clip.wav.byteOffset)
+      expect(view.getUint32(24, true)).toBe(24_000)
+      expect(view.getInt16(44 + 2 * 45_600, true)).not.toBe(0)
+      expect(view.getInt16(44 + 2 * 50_400, true)).toBe(0)
+    }).pipe(Effect.provide(services)),
   )
 
   it.effect("warns of one laid out and placed nowhere, but not of one placed inside another", () =>
@@ -294,7 +322,7 @@ describe("Film.nest", () => {
                   Black,
                   Effect.gen(function* () {
                     yield* Effect.sleep("1 second")
-                    yield* Effect.ignore(Mix.fade("music", { to: 0 }))
+                    yield* Effect.ignore(Mix.fade("music", { to: -1 }))
                     yield* Effect.sleep("1 second")
                   }),
                 ),
@@ -318,9 +346,7 @@ describe("Film.nest", () => {
       ).toEqual([["InNest", "caught"]])
       // A second into the nest, placed half a second into the film: frame 15.
       expect(prepared.warnings.map(({ frame }) => frame)).toEqual([15])
-      expect(prepared.warnings[0]?.message).toMatch(
-        /^In the nest "caught", in its own time: A fade of music in the nest "caught"/,
-      )
+      expect(prepared.warnings[0]?.message).toMatch(/^In the nest "caught", in its own time: A fade of music to -1/)
     }).pipe(Effect.provide(services)),
   )
 
@@ -458,6 +484,50 @@ describe("Film.nest", () => {
       })
       recorder.placements.push({ nest: "twice", start: at(0), end: at(2), from: 0, rate: 0.5, gain: 1, filters: [] })
       expect(placedSounds(recorder).sounds.map(({ rate }) => rate)).toEqual([undefined])
+    }),
+  )
+
+  it.effect("maps the fades of a nest inside a nest through both placements, innermost first", () =>
+    Effect.gen(function* () {
+      const recorder = makeRecorder(yield* Scope.make())
+      const at = (seconds: number) => Moment.makeUnsafe(Duration.seconds(seconds))
+      const fade = (seconds: number) => ({ role: "music" as const, at: at(seconds), to: 0, over: Duration.seconds(1) })
+      // A sound of the outer nest that came from an inner one, its fade already in the outer nest's time.
+      const sound = {
+        sound: "bed",
+        role: "music" as const,
+        start: at(0),
+        end: at(4),
+        from: Duration.zero,
+        gain: 1,
+        loop: false,
+        filters: [],
+        nestFades: [[fade(1)]],
+      }
+      recorder.nests.set("outer", {
+        name: "outer",
+        at: at(0),
+        size: { width: 20, height: 20 },
+        timing: {
+          end: at(4),
+          shots: [],
+          overlays: [],
+          sounds: [sound],
+          lines: [],
+          tempo: [],
+          fades: [fade(3), { ...fade(2), role: "effects" }],
+          problems: [],
+        },
+        drawers: new Map(),
+        overlayDrawers: new Map(),
+      })
+      // Placed a second into the film, at twice its speed.
+      recorder.placements.push({ nest: "outer", start: at(1), end: at(3), from: 0, rate: 2, gain: 1, filters: [] })
+      expect(
+        placedSounds(recorder).sounds.map(({ nestFades }) =>
+          nestFades?.map((fades) => fades.map(({ at, over }) => [seconds(at), Duration.toSeconds(over)])),
+        ),
+      ).toEqual([[[[1.5, 0.5]], [[2.5, 0.5]]]])
     }),
   )
 
