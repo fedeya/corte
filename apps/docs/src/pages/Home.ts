@@ -257,6 +257,9 @@ export const Home = Html.component({
                         playsinline: "",
                         "aria-hidden": "true",
                       })
+                      // As a property too: a video made after the page loaded is muted only by its
+                      // property, and the browser plays one on its own only when it is muted.
+                      .prop("muted", true)
                       .children(),
                 h.div
                   .class("hero-copy")
