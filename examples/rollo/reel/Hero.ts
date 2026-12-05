@@ -14,7 +14,7 @@ import { Boards, Curtains, Spotlight } from "../typewriter.ts"
 
 /** Where Clac stands, and how tall: the right third of the wide stage, the foot of the tall one. */
 export const heroClac = (f: Format) =>
-  per(f, { wide: { x: 990, tall: 560, ground: f.floor }, tall: { x: 540, tall: 720, ground: f.front } })
+  per(f, { wide: { x: 990, tall: 560, ground: f.floor }, tall: { x: 540, tall: 600, ground: f.front + 40 } })
 
 export const hero = (f: Format) => {
   const clac = heroClac(f)

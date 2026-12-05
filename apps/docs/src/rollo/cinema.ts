@@ -121,6 +121,42 @@ export interface Picture {
 }
 
 /**
+ * A window held upright, a phone's: narrower than seven to eight, the reel staged tall fills more of
+ * it than the wide one does.
+ */
+export const upright = "(max-aspect-ratio: 7/8)"
+
+/**
+ * The picture `make` makes for whether `query` matches, made again on the screen it was on, at the
+ * second it was at, when it stops or starts matching: the tall reel once a phone is turned upright.
+ */
+export const pictureFor = (query: MediaQueryList, make: (matches: boolean) => Picture): Picture => {
+  let current = make(query.matches)
+  let second = 0
+  const changed = () => {
+    const screen = current.element.parentElement
+    current.close()
+    current = make(query.matches)
+    screen?.prepend(current.element)
+    current.show(second)
+  }
+  query.addEventListener("change", changed)
+  return {
+    get element() {
+      return current.element
+    },
+    show: (at) => {
+      second = at
+      current.show(at)
+    },
+    close: () => {
+      query.removeEventListener("change", changed)
+      current.close()
+    },
+  }
+}
+
+/**
  * The page's loops: the band and its other face (examples/rollo/scripts/band.ts) and the projector's
  * clatter (scripts/rollo-audio.ts), each an MP3 with `loopPad` seconds of its
  * own end before them and of their start after: the page loops the `length` seconds between, so
@@ -143,7 +179,14 @@ const loopPad = 0.5
  */
 export const stillsPicture = (
   screen: HTMLElement,
-  stills: { readonly count: number; readonly fps: number; readonly width: number; readonly height: number },
+  stills: {
+    /** Where its stills are, each `0000.avif` on. */
+    readonly folder: string
+    readonly count: number
+    readonly fps: number
+    readonly width: number
+    readonly height: number
+  },
 ): Picture => {
   const canvas = document.createElement("canvas")
   canvas.width = stills.width
@@ -199,7 +242,7 @@ export const stillsPicture = (
       image.decoding = "async"
       images[index] = image
       loading++
-      image.src = `/rollo/frames/${String(index).padStart(4, "0")}.avif`
+      image.src = `${stills.folder}/${String(index).padStart(4, "0")}.avif`
       // Decoded before it is drawn, so drawing it never waits on the decoder.
       void image
         .decode()

@@ -1261,6 +1261,66 @@ html:has(.home-rollo) {
   }
 }
 
+/* Held upright, a phone: the cartoon staged tall, as tall as the window, and the words back on its
+   stage, where the tall staging leaves the wall clear for them: above Clac, and under the last card. */
+@media (max-aspect-ratio: 7/8) {
+  .reel-chapter .rollo-sticky {
+    gap: 0;
+  }
+  .reel-chapter .rollo-screen {
+    aspect-ratio: 1080 / 1920;
+    height: min(calc(100svh - 60px - 20px), calc(96vw * 1920 / 1080));
+    border-radius: 22px / 20px;
+  }
+  .rollo-under {
+    display: none;
+  }
+  .hero-copy {
+    left: 19%;
+    top: 9%;
+    width: 62%;
+    text-align: center;
+  }
+  .hero-copy h1 {
+    font-size: 7.6cqw;
+  }
+  .hero-lede {
+    display: block;
+    max-width: none;
+    margin: 3cqw 0 4.4cqw;
+    font-size: 3.3cqw;
+  }
+  .hero-actions {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4cqw;
+  }
+  .hero-actions .install {
+    padding: 1.8cqw 2.4cqw;
+    font-size: 2.5cqw;
+  }
+  .hero-hint {
+    display: block;
+    font-size: 2.6cqw;
+    white-space: nowrap;
+  }
+  /* Inside the card's rule. */
+  .rollo-end {
+    display: grid;
+    bottom: 10%;
+    width: 72%;
+  }
+  .rollo-end .rollo-what {
+    font-size: 3.6cqw;
+  }
+  .rollo-end .install {
+    font-size: 2.6cqw;
+    white-space: normal;
+    text-align: center;
+  }
+}
+
 /* Clac, the brand: the mark in the top bar, the badge in the footer, the sign on the lost page. */
 .clac-mark {
   height: 40px;
