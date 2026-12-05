@@ -25,7 +25,8 @@ The API reference is built from the TSDoc, as Effect's is: `scripts/api.ts` runs
 Effect names them where they fit (`constructors`, `models`, `errors`, …), and every module a
 summary on its `export * as` in `src/index.ts`, with `@category authoring` or `rendering` for the
 sidebar. Comments are Markdown; each `ts` block in one is an example, type-checked as a module of
-its own that imports `corte`, so write it whole, imports included.
+its own that imports `corte`, so write it whole, imports included. The guides in
+`apps/docs/src/content` are checked the same way.
 
 Before reading or editing TypeScript, apply
 [Type System Discipline](.agents/skills/principle-type-system-discipline/SKILL.md)
