@@ -4,8 +4,10 @@ import * as Context from "effect/Context"
 import * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
 import * as Exit from "effect/Exit"
+import * as Formatter from "effect/Formatter"
 import * as Match from "effect/Match"
 import * as Option from "effect/Option"
+import * as Predicate from "effect/Predicate"
 import * as Result from "effect/Result"
 import * as Schema from "effect/Schema"
 import * as SchemaAST from "effect/SchemaAST"
@@ -464,6 +466,15 @@ const startOverlay = Effect.fnUntraced(function* <Props>(
 const isAtLeast = (length: NonNullable<ShotOptions["length"]>): length is { readonly atLeast: Duration.Input } =>
   typeof length === "object" && "atLeast" in length
 
+// What a span that isn't a Duration should have been. A film rendered without its types checked can
+// give one in frames, which corte doesn't take: a film's timing holds at any frame rate.
+const unreadSpan = (input: unknown) =>
+  `${Formatter.format(input)}, which isn't a span of time: give seconds or milliseconds ("2 seconds", "500 millis"), a Duration, or a span from Tempo, as yield* Tempo.beats(4)${
+    Predicate.isString(input) && /\bframes?\b/.test(input)
+      ? ". Spans are time, not frames, so a film keeps its timing at another frame rate"
+      : ""
+  }`
+
 // A shot's length, some time and finite. Another fails the shot.
 const lengthOf = (
   key: string,
@@ -471,7 +482,8 @@ const lengthOf = (
 ): Effect.Effect<ShotLength, InvalidValueError> => {
   const input = isAtLeast(length) ? length.atLeast : length
   const span = Duration.fromInput(input)
-  if (Option.isSome(span) && Duration.isFinite(span.value) && Duration.toMillis(span.value) > 0) {
+  if (Option.isNone(span)) return refuse("shot", `The shot "${key}" lasts ${unreadSpan(input)}`)
+  if (Duration.isFinite(span.value) && Duration.toMillis(span.value) > 0) {
     return Effect.succeed({ _tag: isAtLeast(length) ? "AtLeast" : "Exactly", duration: span.value })
   }
   return refuse(
@@ -501,7 +513,8 @@ const entrance = (
     )
   }
   const over = Duration.fromInput(enter.over)
-  if (Option.isSome(over) && Duration.isFinite(over.value) && Duration.toMillis(over.value) > 0) {
+  if (Option.isNone(over)) return refuse("transition", `The shot "${key}" enters over ${unreadSpan(enter.over)}`)
+  if (Duration.isFinite(over.value) && Duration.toMillis(over.value) > 0) {
     return Effect.succeed({ kind, over: over.value })
   }
   return refuse(
