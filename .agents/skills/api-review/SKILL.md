@@ -1,6 +1,6 @@
 ---
 name: api-review
-description: Adversarial review of a change to corte's public API by a fresh agent that never saw how it was designed. It asks whether the change is idiomatic Effect and Effect UI, whether it holds under the type checker, whether it helps an agent writing films, or whether it was fitted to the repo's current examples. Use before merging any change that adds or changes an export of corte (a `corte/*` module, `Video.*`, `VideoUI.*`, an option, a signature), when the user asks whether an API is right or idiomatic, or with /api-review.
+description: Adversarial review of a change to corte's public API by a fresh agent that never saw how it was designed. It asks whether the change says what a filmmaker means and keeps saying it when the film is revised, whether it is idiomatic Effect and Effect UI, whether it holds under the type checker, or whether it was fitted to the repo's current examples. Use before merging any change that adds or changes an export of corte (a `corte/*` module, `Video.*`, `VideoUI.*`, an option, a signature), when the user asks whether an API is right or idiomatic, or with /api-review.
 ---
 
 # API review
@@ -8,6 +8,11 @@ description: Adversarial review of a change to corte's public API by a fresh age
 Whoever designed an API is the worst judge of it: they know why each compromise was made, so
 they stop seeing it. This review hands the change to an agent that only gets the code. That agent
 tries to break it, and you check what it finds before anything reaches the user.
+
+Effect informs the implementation and the types; what a film means, and what an agent pays to
+revise one, decide the public API. Parity with an upstream twin is evidence, not the goal: a
+deviation with a stated reason from the film's side is fine, and a twin copied against the film's
+meaning is a finding.
 
 ## 1. Scope the change
 
@@ -41,6 +46,9 @@ Its findings come back as confident as its mistakes. Before reporting one, repro
   it before you call it feasible.
 - **A deviation from an upstream twin:** quote the twin's shape from the installed sources, with
   its file. A twin from memory doesn't count.
+- **A revision that breaks:** a small film under `out/review/`, laid out before and after the
+  revision, with `corte timeline --json` or `Film.layout` showing what moved and what didn't. A
+  fixture the size of the change is enough; no full film per review.
 
 Drop what doesn't reproduce, and say so. Keep what does, with its evidence.
 
@@ -48,9 +56,10 @@ Drop what doesn't reproduce, and say so. Keep what does, with its evidence.
 
 Tell the user, in their language:
 
-- a one-line verdict: sound, sound with fixes, or rethink;
-- findings ranked by severity, each with what it is, the repro, and the fix, verified feasible
-  or not;
+- a one-line verdict: sound, sound with fixes, or rethink, and whether to merge, fix first or
+  defer;
+- verified failures, then design risks, then features the change doesn't need, each ranked by
+  severity with what it is, the repro or the exact place, and the fix, verified feasible or not;
 - every deviation from an upstream twin, in a table of its own (API, twin, difference, stated
   reason, fix), small ones included. Don't rank them with the findings: an API that works always
   ranks last, and it's how one copied from the repository's conventions gets through;
