@@ -1,0 +1,40 @@
+ public/click.wav    | Bin 768044 -> 921644 bytes
+ render.ts           |   4 ++--
+ src/scenes/beat.tsx |   6 +++---
+ 3 files changed, 5 insertions(+), 5 deletions(-)
+diff --git a/render.ts b/render.ts
+index 33617f9..524f51e 100644
+--- a/render.ts
++++ b/render.ts
+@@ -14,8 +14,8 @@ const file = await renderVideo({
+     outFile: 'film.mp4',
+     logProgress: true,
+     // The renderer includes the frame at range[1]; stop at the last of the
+-    // 240 frames (16 beats at 120 bpm, 30 fps) rather than the one after it.
+-    projectSettings: {range: [0, 7.95]},
++    // 288 frames (16 beats at 100 bpm, 30 fps) rather than the one after it.
++    projectSettings: {range: [0, 9.55]},
+   },
+ });
+ console.log(`Rendered video to ${file}`);
+diff --git a/src/scenes/beat.tsx b/src/scenes/beat.tsx
+index 8889330..aaed16e 100644
+--- a/src/scenes/beat.tsx
++++ b/src/scenes/beat.tsx
+@@ -1,13 +1,13 @@
+ import {Audio, Rect, makeScene2D} from '@revideo/2d';
+ import {createRef, usePlayback} from '@revideo/core';
+ 
+-const BPM = 120;
++const BPM = 100;
+ const BEATS = 16;
+ const BEATS_PER_BAR = 4;
+ const FLASH = 0.1; // seconds the square shows, from the beat
+ const HIT_LENGTH = 0.1; // seconds, the length of hit.wav
+-const BARS = ['#FF0000', '#0000FF', '#00FF00', '#FFFF00'];
+-const HIT_BAR = 2; // the green bar
++const BARS = ['#FF0000', '#00FF00', '#0000FF', '#FFFF00'];
++const HIT_BAR = 1; // the green bar
+ 
+ export default makeScene2D('beat', function* (view) {
+   const playback = usePlayback();

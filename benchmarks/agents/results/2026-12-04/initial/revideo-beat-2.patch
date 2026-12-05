@@ -1,0 +1,124 @@
+ .gitignore          |   1 +
+ public/click.wav    | Bin 0 -> 768044 bytes
+ public/hit.wav      | Bin 0 -> 9644 bytes
+ render.ts           |  21 +++++++++++++++++++++
+ src/project.ts      |  11 +++++++++++
+ src/scenes/beat.tsx |  58 ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+ 6 files changed, 91 insertions(+)
+diff --git a/.gitignore b/.gitignore
+index 575f12e..5fa5672 100644
+--- a/.gitignore
++++ b/.gitignore
+@@ -1,3 +1,4 @@
+ node_modules/
+ out/
+ .bench/
++.tmp/
+diff --git a/render.ts b/render.ts
+new file mode 100644
+index 0000000..33617f9
+--- /dev/null
++++ b/render.ts
+@@ -0,0 +1,21 @@
++import {mkdirSync} from 'node:fs';
++import {resolve} from 'node:path';
++import {renderVideo} from '@revideo/renderer';
++
++// Keep Revideo's intermediate audio inside the project so it can be inspected.
++const tmp = resolve('.tmp');
++mkdirSync(tmp, {recursive: true});
++process.env.TMPDIR = tmp;
++
++const file = await renderVideo({
++  projectFile: './src/project.ts',
++  settings: {
++    outDir: './out',
++    outFile: 'film.mp4',
++    logProgress: true,
++    // The renderer includes the frame at range[1]; stop at the last of the
++    // 240 frames (16 beats at 120 bpm, 30 fps) rather than the one after it.
++    projectSettings: {range: [0, 7.95]},
++  },
++});
++console.log(`Rendered video to ${file}`);
+diff --git a/src/project.ts b/src/project.ts
+new file mode 100644
+index 0000000..bce5932
+--- /dev/null
++++ b/src/project.ts
+@@ -0,0 +1,11 @@
++import {makeProject} from '@revideo/core';
++import beat from './scenes/beat?scene';
++
++export default makeProject({
++  name: 'film',
++  scenes: [beat],
++  settings: {
++    shared: {size: {x: 640, y: 360}, background: '#000000'},
++    rendering: {fps: 30},
++  },
++});
+diff --git a/src/scenes/beat.tsx b/src/scenes/beat.tsx
+new file mode 100644
+index 0000000..8889330
+--- /dev/null
++++ b/src/scenes/beat.tsx
+@@ -0,0 +1,58 @@
++import {Audio, Rect, makeScene2D} from '@revideo/2d';
++import {createRef, usePlayback} from '@revideo/core';
++
++const BPM = 120;
++const BEATS = 16;
++const BEATS_PER_BAR = 4;
++const FLASH = 0.1; // seconds the square shows, from the beat
++const HIT_LENGTH = 0.1; // seconds, the length of hit.wav
++const BARS = ['#FF0000', '#0000FF', '#00FF00', '#FFFF00'];
++const HIT_BAR = 2; // the green bar
++
++export default makeScene2D('beat', function* (view) {
++  const playback = usePlayback();
++  // Count whole frames so every cut and flash lands on an exact frame.
++  const beatFrames = playback.secondsToFrames(60 / BPM);
++  const flashFrames = playback.secondsToFrames(FLASH);
++  const hitFrames = playback.secondsToFrames(HIT_LENGTH);
++  const total = beatFrames * BEATS;
++  // The scene's clock moves one frame ahead on the frame a sound starts, so a
++  // sound started at time 0 loses its first frame. Start each one a frame early.
++  const start = -playback.framesToSeconds(1);
++
++  const shot = createRef<Rect>();
++  const square = createRef<Rect>();
++  const hit = createRef<Audio>();
++  let hitFrame = -1;
++
++  yield view.add(
++    <>
++      <Rect ref={shot} width={'100%'} height={'100%'} fill={BARS[0]} />
++      <Rect ref={square} width={120} height={120} fill={'#FFFFFF'} opacity={0} />
++      <Audio src={'/click.wav'} play={true} time={start} />
++    </>,
++  );
++
++  for (let frame = 0; frame < total; frame++) {
++    const beat = Math.floor(frame / beatFrames); // 0-based
++    const bar = Math.floor(beat / BEATS_PER_BAR);
++    const beatInBar = beat % BEATS_PER_BAR; // 0..3
++    const intoBeat = frame - beat * beatFrames;
++
++    shot().fill(BARS[bar]);
++    const flashing = (beatInBar === 1 || beatInBar === 3) && intoBeat < flashFrames;
++    square().opacity(flashing ? 1 : 0);
++
++    if (bar === HIT_BAR && beatInBar === 0 && intoBeat === 0) {
++      hitFrame = frame;
++      yield view.add(<Audio ref={hit} src={'/hit.wav'} play={true} time={start} />);
++    }
++    // Stop the hit once it has played: Revideo pads a sound's track only
++    // for the frames it is not playing, and a track that ends early changes the
++    // mix level of the click.
++    if (hitFrame >= 0 && frame === hitFrame + hitFrames) {
++      hit().pause();
++    }
++    yield;
++  }
++});

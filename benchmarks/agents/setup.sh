@@ -1,0 +1,151 @@
+#!/usr/bin/env bash
+# Makes a fresh project for one run of the pilot: the arm's tool installed at its pinned version, its
+# official docs in docs/, the brief and its sounds, a ./render that logs each render, and a git
+# repository whose first commit is the starting point.
+#
+#   benchmarks/agents/setup.sh corte dialogue /path/to/run
+#
+# Run it from the repository's root. Downloads, and corte's build for each revision, are cached in
+# out/agent-pilot/cache.
+set -euo pipefail
+
+arm=${1:?arm: corte, remotion or revideo}
+brief=${2:?brief: dialogue or beat}
+run=${3:?the directory of the run}
+root=$(pwd)
+here="$root/benchmarks/agents"
+cache="$root/out/agent-pilot/cache"
+mkdir -p "$cache"
+[ -e "$run" ] && { echo "$run already exists: give each run a new directory" >&2; exit 1; }
+mkdir -p "$run/out" "$run/.bench"
+run=$(cd "$run" && pwd)
+
+# The official docs each arm gets, at a pinned commit.
+remotion_skills=10b5cd071dbddba63e0cf14f651a0dea529eae53
+revideo_repo=b5de67a009a55aa2768a1e178b0446b2479a0b4e
+fetch() { # owner/repo sha → cache/repo-sha
+  local target="$cache/${1#*/}-$2"
+  if [ ! -d "$target" ]; then
+    mkdir -p "$target"
+    gh api "repos/$1/tarball/$2" | tar -xz -C "$target" --strip-components 1
+  fi
+  echo "$target"
+}
+
+bun "$here/fixtures.ts" "$brief" initial "$run/assets" >/dev/null
+cp "$here/briefs/$brief.md" "$run/BRIEF.md"
+
+render() { # the command ./render runs, after logging it
+  cat > "$run/render" <<EOF
+#!/usr/bin/env bash
+# Renders the film with $arm. Each call is logged for the benchmark.
+echo "\$(date +%s) \$*" >> "$run/.bench/renders.log"
+$1
+EOF
+  chmod +x "$run/render"
+}
+
+case "$arm" in
+  corte)
+    # The build of the checkout as it is, its docs copied from the same checkout below: keyed by its
+    # commit, and by what's changed since in the sources and docs when it has uncommitted changes.
+    revision=$(git -C "$root" rev-parse --short HEAD)
+    changed=$( (git -C "$root" diff HEAD -- packages apps/docs; git -C "$root" ls-files --others --exclude-standard -- packages apps/docs) | shasum | cut -c1-12)
+    [ -n "$(git -C "$root" status --porcelain -- packages apps/docs)" ] && revision="$revision-$changed"
+    built="$cache/corte-$revision"
+    tarball=$(ls "$built"/corte-*.tgz 2>/dev/null | head -1 || true)
+    if [ -z "$tarball" ]; then
+      mkdir -p "$built"
+      (cd "$root" && bun run build >/dev/null)
+      (cd "$root/packages/corte/dist" && bun pm pack --destination "$built" >/dev/null)
+      tarball=$(ls "$built"/corte-*.tgz | head -1)
+    fi
+    cat > "$run/package.json" <<EOF
+{ "name": "film", "private": true, "type": "module",
+  "dependencies": { "corte": "file:$tarball", "effect": "4.2.0", "@effect/platform-bun": "4.2.0" },
+  "devDependencies": { "typescript": "6.0.3", "@types/bun": "1.4.5" } }
+EOF
+    cat > "$run/tsconfig.json" <<'EOF'
+{ "compilerOptions": { "target": "ES2022", "module": "NodeNext", "lib": ["ES2022"], "types": ["bun"], "strict": true,
+  "exactOptionalPropertyTypes": true, "noUncheckedIndexedAccess": true, "allowImportingTsExtensions": true,
+  "verbatimModuleSyntax": true, "noEmit": true, "skipLibCheck": true } }
+EOF
+    (cd "$run" && bun install >/dev/null 2>&1)
+    mkdir -p "$run/docs"
+    cp "$root"/apps/docs/src/content/*.md "$run/docs/"
+    render 'exec bun node_modules/.bin/corte render "$@"'
+    usage='./render <file> --output out/film.mp4   (runs corte render)'
+    tools='The corte command (bun node_modules/.bin/corte --help) also checks, inspects, lists the timeline of and listens to a film.'
+    site='none: docs/ holds its guides, and node_modules/corte its typed, documented API'
+    ;;
+  remotion)
+    cat > "$run/package.json" <<'EOF'
+{ "name": "film", "private": true, "type": "module",
+  "dependencies": { "remotion": "4.0.548", "@remotion/cli": "4.0.548", "react": "19.3.1", "react-dom": "19.3.1" },
+  "devDependencies": { "typescript": "6.0.3", "@types/react": "19.3.3" } }
+EOF
+    cat > "$run/tsconfig.json" <<'EOF'
+{ "compilerOptions": { "target": "ES2022", "module": "ESNext", "moduleResolution": "bundler", "jsx": "react-jsx",
+  "strict": true, "noEmit": true, "skipLibCheck": true } }
+EOF
+    (cd "$run" && npm install --no-audit --no-fund >/dev/null 2>&1 && npx remotion browser ensure >/dev/null 2>&1)
+    cp -R "$(fetch remotion-dev/skills $remotion_skills)/skills" "$run/docs"
+    render 'exec npx remotion render "$@"'
+    usage='./render <entry point> <composition id> out/film.mp4   (runs npx remotion render)'
+    tools='Remotion'"'"'s own commands are available through npx remotion.'
+    site='https://www.remotion.dev/docs'
+    ;;
+  revideo)
+    cat > "$run/package.json" <<'EOF'
+{ "name": "film", "private": true, "type": "module",
+  "dependencies": { "@revideo/core": "0.11.0", "@revideo/2d": "0.11.0", "@revideo/renderer": "0.11.0",
+    "@revideo/vite-plugin": "0.11.0", "@revideo/ui": "0.11.0" },
+  "devDependencies": { "typescript": "6.0.3", "tsx": "4.23.15" } }
+EOF
+    cat > "$run/tsconfig.json" <<'EOF'
+{ "compilerOptions": { "target": "ES2022", "module": "ESNext", "moduleResolution": "bundler", "jsx": "react-jsx",
+  "jsxImportSource": "@revideo/2d/lib", "strict": true, "noEmit": true, "skipLibCheck": true } }
+EOF
+    (cd "$run" && DISABLE_TELEMETRY=true npm install --no-audit --no-fund >/dev/null 2>&1)
+    # A first render optimizes Vite's dependencies, and fails while it does: done here, it isn't the run's.
+    mkdir -p "$run/warm/scenes"
+    cat > "$run/warm/scenes/main.tsx" <<'EOF'
+import { Rect, makeScene2D } from "@revideo/2d"
+import { waitFor } from "@revideo/core"
+export default makeScene2D("main", function* (view) {
+  view.add(<Rect width={64} height={36} fill="#000000" />)
+  yield* waitFor(0.1)
+})
+EOF
+    cat > "$run/warm/project.ts" <<'EOF'
+import { makeProject } from "@revideo/core"
+import main from "./scenes/main?scene"
+export default makeProject({ scenes: [main] })
+EOF
+    cat > "$run/warm/render.ts" <<'EOF'
+import { renderVideo } from "@revideo/renderer"
+await renderVideo({ projectFile: "./warm/project.ts", settings: { outFile: "warm.mp4", outDir: "warm/output" } })
+EOF
+    (cd "$run" && for _ in 1 2; do DISABLE_TELEMETRY=true npx tsx warm/render.ts >/dev/null 2>&1 && break; done) || true
+    rm -rf "$run/warm"
+    cp -R "$(fetch midrender/revideo $revideo_repo)/packages/docs/src/content" "$run/docs"
+    render 'DISABLE_TELEMETRY=true exec npx tsx "$@"'
+    usage='./render <script>   (runs a script of yours with tsx, such as one that calls renderVideo from @revideo/renderer)'
+    tools='Revideo'"'"'s packages are in node_modules/@revideo.'
+    site='https://docs.re.video'
+    ;;
+  *) echo "Unknown arm $arm: corte, remotion or revideo" >&2; exit 1 ;;
+esac
+
+cat > "$run/README.md" <<EOF
+# The project
+
+- BRIEF.md: what to make. assets/: the sounds it supplies.
+- docs/: the official documentation of the tool you make it with.
+- Render with: $usage
+- $tools ffmpeg and ffprobe are installed.
+- The tool's official website: $site
+EOF
+printf 'node_modules/\nout/\n.bench/\n' > "$run/.gitignore"
+(cd "$run" && git init -q && git add -A && git -c user.name=pilot -c user.email=pilot@localhost commit -qm "start")
+echo "$run"

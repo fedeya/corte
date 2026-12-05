@@ -1,0 +1,133 @@
+ Beat.ts             | 57 +++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+ tools/blank_font.py | 61 +++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+ 2 files changed, 118 insertions(+)
+diff --git a/Beat.ts b/Beat.ts
+new file mode 100644
+index 0000000..a6854ab
+--- /dev/null
++++ b/Beat.ts
+@@ -0,0 +1,57 @@
++import { Effect, Schema } from "effect"
++import { Assets, Composition, Film, Sound, Tempo, Video } from "corte"
++
++const WIDTH = 640
++const HEIGHT = 360
++const SQUARE = 120
++
++const Click = Assets.sound("Click", new URL("./assets/click.wav", import.meta.url))
++const Hit = Assets.sound("Hit", new URL("./assets/hit.wav", import.meta.url), { role: "effects" })
++
++// One bar: a flat colour, with a white square on its second and fourth beats for 0.1 s each.
++const Bar = Video.view({
++  name: "Bar",
++  props: Schema.Struct({ color: Schema.String }),
++  reads: { time: Video.Time },
++  view: (h, { color }) => {
++    const { frame, fps } = h.reads.time
++    const seconds = frame / fps
++    const beatLength = 0.5 // 120 bpm
++    const beat = Math.floor(seconds / beatLength + 1e-9)
++    const into = seconds - beat * beatLength
++    const flash = beat % 2 === 1 && into < 0.1 - 1e-9
++    return h.group(
++      h.rect.geometry({ x: 0, y: 0, width: WIDTH, height: HEIGHT }).style({ fill: color }),
++      ...(flash
++        ? [
++            h.rect
++              .geometry({ x: (WIDTH - SQUARE) / 2, y: (HEIGHT - SQUARE) / 2, width: SQUARE, height: SQUARE })
++              .style({ fill: "#FFFFFF" }),
++          ]
++        : []),
++    )
++  },
++})
++
++// A shot exactly one bar long; `program` runs from its first beat.
++const bar = <E, R>(color: string, program: Effect.Effect<unknown, E, R>) =>
++  Effect.gen(function* () {
++    const length = yield* Tempo.bars(1)
++    yield* Film.shot(Bar, Effect.as(program, { color }), { key: color, length })
++  })
++
++const timeline = Effect.gen(function* () {
++  yield* Sound.play(Click)
++  yield* bar("#FF0000", Effect.void)
++  yield* bar("#0000FF", Effect.void)
++  yield* bar("#00FF00", Sound.play(Hit))
++  yield* bar("#FFFF00", Effect.void)
++})
++
++export default Film.composition({
++  video: { width: WIDTH, height: HEIGHT, fps: 30 },
++  // corte needs one declared font even when nothing draws text; this one's glyphs are all blank
++  // (made by tools/blank_font.py).
++  assets: { fonts: { Blank: new URL("./assets/Blank.ttf", import.meta.url) }, sounds: [Click, Hit] },
++  timeline: () => timeline,
++}).pipe(Composition.provide(Tempo.layer({ bpm: 120 })), Composition.entry)
+diff --git a/tools/blank_font.py b/tools/blank_font.py
+new file mode 100644
+index 0000000..a8c4681
+--- /dev/null
++++ b/tools/blank_font.py
+@@ -0,0 +1,61 @@
++# Writes a minimal, valid TrueType font whose glyphs are all blank. The film draws no text,
++# but corte requires one declared font, and the project ships none.
++import struct, sys
++
++UPM = 1000
++chars = list(range(0x20, 0x7F))  # printable ASCII -> glyphs 1..95, all empty
++nglyphs = 1 + len(chars)
++ADV = 500
++
++def checksum(data):
++    data += b"\0" * (-len(data) % 4)
++    return sum(struct.unpack(">%dI" % (len(data) // 4), data)) & 0xFFFFFFFF
++
++head = struct.pack(">IIIIHHqqhhhhHHhhh", 0x00010000, 0x00010000, 0, 0x5F0F3CF5, 0, UPM,
++                   0, 0, 0, -200, ADV, 800, 0, 8, 2, 0, 0)  # indexToLocFormat 0 (short)
++hhea = struct.pack(">IhhhHhhhhhhhhhhhH", 0x00010000, 800, -200, 0, ADV, 0, 0, ADV, 1, 0, 0,
++                   0, 0, 0, 0, 0, nglyphs)
++maxp = struct.pack(">IHHHHHHHHHHHHHH", 0x00010000, nglyphs, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0)
++os2 = struct.pack(">HhHHHhhhhhhhhhhh", 3, ADV, 400, 5, 0, 650, 700, 0, 140, 650, 700, 0, 480,
++                  50, 250, 0) + bytes(10) + struct.pack(">IIII", 1, 0, 0, 0) + b"NONE" + \
++      struct.pack(">HHHhhhHH", 0x40, 0x20, 0x7E, 800, -200, 0, 800, 200) + \
++      struct.pack(">II", 1, 0) + struct.pack(">hhHHH", 500, 700, 0, 0x20, 0)
++hmtx = struct.pack(">hh", ADV, 0) * nglyphs
++loca = struct.pack(">%dH" % (nglyphs + 1), *([0] * (nglyphs + 1)))
++glyf = b""
++# cmap format 4: one segment 0x20..0x7E with delta mapping to glyph 1.., plus the 0xFFFF end
++segs = [(0x20, 0x7E, (1 - 0x20) & 0xFFFF), (0xFFFF, 0xFFFF, 1)]
++n = len(segs)
++f4 = struct.pack(">HHHHHHH", 4, 0, 0, n * 2, 4, 1, 0)
++f4 += b"".join(struct.pack(">H", e) for _, e, _ in segs) + b"\0\0"
++f4 += b"".join(struct.pack(">H", s) for s, _, _ in segs)
++f4 += b"".join(struct.pack(">H", d) for _, _, d in segs)
++f4 += b"\0\0" * n
++f4 = f4[:2] + struct.pack(">H", len(f4)) + f4[4:]
++cmap = struct.pack(">HHHHI", 0, 1, 3, 1, 12) + f4
++names = {1: "Blank", 2: "Regular", 3: "Blank-Regular", 4: "Blank Regular", 5: "Version 1.0", 6: "Blank-Regular"}
++recs, store = b"", b""
++for nid, s in names.items():
++    b = s.encode("utf-16-be")
++    recs += struct.pack(">HHHHHH", 3, 1, 0x409, nid, len(b), len(store))
++    store += b
++name = struct.pack(">HHH", 0, len(names), 6 + len(recs)) + recs + store
++post = struct.pack(">IIhhIIIII", 0x00030000, 0, -100, 50, 0, 0, 0, 0, 0)
++
++tables = {b"OS/2": os2, b"cmap": cmap, b"glyf": glyf, b"head": head, b"hhea": hhea,
++          b"hmtx": hmtx, b"loca": loca, b"maxp": maxp, b"name": name, b"post": post}
++tags = sorted(tables)
++num = len(tags)
++es = num.bit_length() - 1
++out = struct.pack(">IHHHH", 0x00010000, num, 16 * (1 << es), es, 16 * num - 16 * (1 << es))
++offset = 12 + 16 * num
++dirs, body = b"", b""
++for t in tags:
++    d = tables[t]
++    dirs += struct.pack(">4sIII", t, checksum(d), offset + len(body), len(d))
++    body += d + b"\0" * (-len(d) % 4)
++font = bytearray(out + dirs + body)
++head_off = 12 + 16 * num + sum(len(tables[t]) + (-len(tables[t]) % 4) for t in tags[:tags.index(b"head")])
++adj = (0xB1B0AFBA - checksum(bytes(font))) & 0xFFFFFFFF
++font[head_off + 8:head_off + 12] = struct.pack(">I", adj)
++open(sys.argv[1], "wb").write(font)

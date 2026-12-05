@@ -1,0 +1,22 @@
+ film.ts | 2 ++
+ 1 file changed, 2 insertions(+)
+diff --git a/film.ts b/film.ts
+index 9f5b85d..ff3a6d4 100644
+--- a/film.ts
++++ b/film.ts
+@@ -11,6 +11,7 @@ const Fill = (h: Video.H, fill: string) =>
+   h.rect.geometry({ x: 0, y: 0, width: video.width, height: video.height }).style({ fill })
+ 
+ const Red = Video.view({ name: "Red", view: (h) => Fill(h, "#FF0000") })
++const Yellow = Video.view({ name: "Yellow", view: (h) => Fill(h, "#FFFF00") })
+ const Blue = Video.view({ name: "Blue", view: (h) => Fill(h, "#0000FF") })
+ const Green = Video.view({ name: "Green", view: (h) => Fill(h, "#00FF00") })
+ const Square = Video.view({
+@@ -29,6 +30,7 @@ const timeline = Effect.gen(function* () {
+       yield* Effect.sleep("0.5 seconds")
+     }),
+   )
++  yield* Film.shot(Yellow, Effect.sleep("1 second"))
+   yield* Film.shot(
+     Blue,
+     Effect.gen(function* () {

@@ -1,0 +1,89 @@
+ public/a.wav   | Bin 0 -> 192044 bytes
+ public/b.wav   | Bin 0 -> 115244 bytes
+ public/c.wav   | Bin 0 -> 240044 bytes
+ render.ts      |  16 ++++++++++++++++
+ src/film.tsx   |  37 +++++++++++++++++++++++++++++++++++++
+ src/project.ts |  11 +++++++++++
+ 6 files changed, 64 insertions(+)
+diff --git a/render.ts b/render.ts
+new file mode 100644
+index 0000000..ad0f873
+--- /dev/null
++++ b/render.ts
+@@ -0,0 +1,16 @@
++import {execFileSync} from 'node:child_process';
++import {renameSync} from 'node:fs';
++import {renderVideo} from '@revideo/renderer';
++
++const file = await renderVideo({
++  projectFile: './src/project.ts',
++  settings: {outDir: './out', outFile: 'film.mp4', logProgress: true},
++});
++
++// Revideo's mix stops shortly after the last sound; pad the audio with silence so the
++// audio track lasts as long as the picture (8.5 s).
++const tmp = './out/film.padded.mp4';
++execFileSync('ffmpeg', ['-v', 'error', '-y', '-i', file, '-c:v', 'copy',
++  '-af', 'apad=whole_dur=8.5', '-c:a', 'aac', '-b:a', '192k', '-shortest', tmp]);
++renameSync(tmp, file);
++console.log(`Rendered ${file}`);
+diff --git a/src/film.tsx b/src/film.tsx
+new file mode 100644
+index 0000000..81e9b10
+--- /dev/null
++++ b/src/film.tsx
+@@ -0,0 +1,37 @@
++import {Audio, Rect, makeScene2D} from '@revideo/2d';
++import {createRef, waitFor} from '@revideo/core';
++
++// Timeline (seconds), from the brief and the line lengths: a 2.0 s, b 1.2 s, c 2.5 s.
++// 0.0 red | 0.5 a starts | 2.5 a ends | 3.0 cut to blue, b starts | 4.2 b ends
++// 4.4 square on | 4.8 square off, cut to green | 5.0 c starts | 7.5 c ends | 8.5 end
++const FRAME = 1 / 30;
++
++// The renderer samples a new Audio's position one frame after it starts, so a line would lose
++// its first frame of sound; starting the clip one frame "before" zero puts that frame back.
++// Audio nodes stay in the scene after their line ends (they fall silent on their own):
++// removing one trims its last frame from the mix.
++const line = (src: string) => <Audio src={src} play={true} time={-FRAME} />;
++
++export default makeScene2D('film', function* (view) {
++  const shot = createRef<Rect>();
++  const square = createRef<Rect>();
++  view.add(<Rect ref={shot} width={640} height={360} fill="#FF0000" />);
++
++  yield* waitFor(0.5);
++  yield view.add(line('/a.wav'));
++  yield* waitFor(2.0 + 0.5);
++
++  shot().fill('#0000FF');
++  yield view.add(line('/b.wav'));
++  yield* waitFor(1.2 + 0.2);
++
++  view.add(<Rect ref={square} width={120} height={120} fill="#FFFFFF" />);
++  yield* waitFor(0.4);
++  square().remove();
++
++  shot().fill('#00FF00');
++  yield* waitFor(0.2);
++  yield view.add(line('/c.wav'));
++  // The renderer also draws the scene's end frame, so stop one frame short of 8.5 s.
++  yield* waitFor(2.5 + 1.0 - FRAME);
++});
+diff --git a/src/project.ts b/src/project.ts
+new file mode 100644
+index 0000000..414c8c5
+--- /dev/null
++++ b/src/project.ts
+@@ -0,0 +1,11 @@
++import {makeProject} from '@revideo/core';
++import film from './film?scene';
++
++export default makeProject({
++  scenes: [film],
++  settings: {
++    shared: {size: {x: 640, y: 360}, background: '#FF0000'},
++    rendering: {fps: 30},
++    preview: {fps: 30},
++  },
++});

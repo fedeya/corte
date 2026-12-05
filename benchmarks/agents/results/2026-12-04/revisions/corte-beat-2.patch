@@ -1,0 +1,21 @@
+ film.ts | 4 ++--
+ 1 file changed, 2 insertions(+), 2 deletions(-)
+diff --git a/film.ts b/film.ts
+index 718a17a..4a1ce59 100644
+--- a/film.ts
++++ b/film.ts
+@@ -46,12 +46,12 @@ const bar = <E, R>(color: string, onDownbeat: Effect.Effect<unknown, E, R>) =>
+ const timeline = Effect.gen(function* () {
+   yield* Sound.play(Click)
+   yield* bar("#FF0000", Effect.void)
+-  yield* bar("#0000FF", Effect.void)
+   yield* bar("#00FF00", Sound.play(Hit))
++  yield* bar("#0000FF", Effect.void)
+   yield* bar("#FFFF00", Effect.void)
+ })
+ 
+ export default Film.composition({ video, assets: { fonts: { Blank: new URL("./assets/Blank.ttf", import.meta.url) }, sounds: [Click, Hit] }, timeline: () => timeline }).pipe(
+-  Composition.provide(Tempo.layer({ bpm: 120 })),
++  Composition.provide(Tempo.layer({ bpm: 100 })),
+   Composition.entry,
+ )

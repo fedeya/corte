@@ -1,0 +1,264 @@
+ film.ts            |  58 +++++++++++++++++++++++++++++++++++++++++++++++++++++
+ tools/make-font.ts | 191 +++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+ 2 files changed, 249 insertions(+)
+diff --git a/film.ts b/film.ts
+new file mode 100644
+index 0000000..9f5b85d
+--- /dev/null
++++ b/film.ts
+@@ -0,0 +1,58 @@
++import { Assets, Composition, Film, Sound, Video } from "corte"
++import { Effect } from "effect"
++
++const video = { width: 640, height: 360, fps: 30 }
++
++const A = Assets.sound("a", new URL("./assets/a.wav", import.meta.url), { role: "dialogue" })
++const B = Assets.sound("b", new URL("./assets/b.wav", import.meta.url), { role: "dialogue" })
++const C = Assets.sound("c", new URL("./assets/c.wav", import.meta.url), { role: "dialogue" })
++
++const Fill = (h: Video.H, fill: string) =>
++  h.rect.geometry({ x: 0, y: 0, width: video.width, height: video.height }).style({ fill })
++
++const Red = Video.view({ name: "Red", view: (h) => Fill(h, "#FF0000") })
++const Blue = Video.view({ name: "Blue", view: (h) => Fill(h, "#0000FF") })
++const Green = Video.view({ name: "Green", view: (h) => Fill(h, "#00FF00") })
++const Square = Video.view({
++  name: "Square",
++  view: (h) =>
++    h.rect.geometry({ x: video.width / 2 - 60, y: video.height / 2 - 60, width: 120, height: 120 }).style({ fill: "#FFFFFF" }),
++})
++
++const timeline = Effect.gen(function* () {
++  yield* Film.shot(
++    Red,
++    Effect.gen(function* () {
++      yield* Effect.sleep("0.5 seconds")
++      const a = yield* Sound.play(A)
++      yield* Film.until(a.end)
++      yield* Effect.sleep("0.5 seconds")
++    }),
++  )
++  yield* Film.shot(
++    Blue,
++    Effect.gen(function* () {
++      const b = yield* Sound.play(B)
++      yield* Film.until(b.end)
++      yield* Effect.sleep("0.2 seconds")
++      const square = yield* Film.overlay(Square)
++      yield* Effect.sleep("0.4 seconds")
++      yield* square.stop
++    }),
++  )
++  yield* Film.shot(
++    Green,
++    Effect.gen(function* () {
++      yield* Effect.sleep("0.2 seconds")
++      const c = yield* Sound.play(C)
++      yield* Film.until(c.end)
++      yield* Effect.sleep("1 second")
++    }),
++  )
++})
++
++export default Film.composition({
++  video,
++  assets: { fonts: { Blank: new URL("./assets/Blank.ttf", import.meta.url) }, sounds: [A, B, C] },
++  timeline: () => timeline,
++}).pipe(Composition.entry)
+diff --git a/tools/make-font.ts b/tools/make-font.ts
+new file mode 100644
+index 0000000..4882aa9
+--- /dev/null
++++ b/tools/make-font.ts
+@@ -0,0 +1,191 @@
++// Writes a minimal valid TrueType font with an empty glyph for the space only. The film draws no
++// text, but corte requires one font in assets.fonts, and the project ships none.
++const bytes = (size: number, fill: (view: DataView) => void) => {
++  const buffer = new Uint8Array(size)
++  fill(new DataView(buffer.buffer))
++  return buffer
++}
++
++const head = bytes(54, (v) => {
++  v.setUint32(0, 0x00010000)
++  v.setUint32(4, 0x00010000)
++  v.setUint32(8, 0) // checkSumAdjustment, set below
++  v.setUint32(12, 0x5f0f3cf5)
++  v.setUint16(16, 0x000b)
++  v.setUint16(18, 1000)
++  v.setInt16(36, 0)
++  v.setInt16(38, -200)
++  v.setInt16(40, 500)
++  v.setInt16(42, 800)
++  v.setUint16(44, 0)
++  v.setUint16(46, 8)
++  v.setInt16(48, 2)
++  v.setInt16(50, 0)
++  v.setInt16(52, 0)
++})
++
++const hhea = bytes(36, (v) => {
++  v.setUint32(0, 0x00010000)
++  v.setInt16(4, 800)
++  v.setInt16(6, -200)
++  v.setInt16(8, 0)
++  v.setUint16(10, 500)
++  v.setInt16(22, 1)
++  v.setUint16(34, 2)
++})
++
++const maxp = bytes(32, (v) => {
++  v.setUint32(0, 0x00010000)
++  v.setUint16(4, 2)
++  v.setUint16(14, 2) // maxZones
++})
++
++const hmtx = bytes(8, (v) => {
++  v.setUint16(0, 500)
++  v.setUint16(4, 250)
++})
++
++const cmap = bytes(12 + 32, (v) => {
++  v.setUint16(0, 0)
++  v.setUint16(2, 1)
++  v.setUint16(4, 3)
++  v.setUint16(6, 1)
++  v.setUint32(8, 12)
++  const t = 12
++  v.setUint16(t, 4)
++  v.setUint16(t + 2, 32)
++  v.setUint16(t + 4, 0)
++  v.setUint16(t + 6, 4)
++  v.setUint16(t + 8, 4)
++  v.setUint16(t + 10, 1)
++  v.setUint16(t + 12, 0)
++  v.setUint16(t + 14, 0x20)
++  v.setUint16(t + 16, 0xffff)
++  v.setUint16(t + 18, 0)
++  v.setUint16(t + 20, 0x20)
++  v.setUint16(t + 22, 0xffff)
++  v.setInt16(t + 24, 1 - 0x20)
++  v.setInt16(t + 26, 1)
++  v.setUint16(t + 28, 0)
++  v.setUint16(t + 30, 0)
++})
++
++const names: Array<[number, string]> = [
++  [1, "Blank"],
++  [2, "Regular"],
++  [4, "Blank Regular"],
++  [6, "Blank-Regular"],
++]
++const encoded = names.map(([id, text]) => {
++  const out = new Uint8Array(text.length * 2)
++  const v = new DataView(out.buffer)
++  for (let i = 0; i < text.length; i++) v.setUint16(i * 2, text.charCodeAt(i))
++  return [id, out] as const
++})
++const storageStart = 6 + 12 * names.length
++const storageLength = encoded.reduce((n, [, s]) => n + s.length, 0)
++const name = bytes(storageStart + storageLength, (v) => {
++  v.setUint16(0, 0)
++  v.setUint16(2, names.length)
++  v.setUint16(4, storageStart)
++  let offset = 0
++  encoded.forEach(([id, s], i) => {
++    const at = 6 + i * 12
++    v.setUint16(at, 3)
++    v.setUint16(at + 2, 1)
++    v.setUint16(at + 4, 0x409)
++    v.setUint16(at + 6, id)
++    v.setUint16(at + 8, s.length)
++    v.setUint16(at + 10, offset)
++    s.forEach((b, j) => v.setUint8(storageStart + offset + j, b))
++    offset += s.length
++  })
++})
++
++const os2 = bytes(96, (v) => {
++  v.setUint16(0, 4)
++  v.setInt16(2, 375)
++  v.setUint16(4, 400)
++  v.setUint16(6, 5)
++  v.setUint16(8, 0)
++  v.setInt16(10, 650)
++  v.setInt16(12, 600)
++  v.setInt16(16, 75)
++  v.setInt16(18, 650)
++  v.setInt16(20, 600)
++  v.setInt16(24, 350)
++  v.setInt16(26, 50)
++  v.setInt16(28, 250)
++  v.setUint32(42, 1)
++  for (const [i, c] of [..."NONE"].entries()) v.setUint8(58 + i, c.charCodeAt(0))
++  v.setUint16(62, 0x0040)
++  v.setUint16(64, 0x20)
++  v.setUint16(66, 0x20)
++  v.setInt16(68, 800)
++  v.setInt16(70, -200)
++  v.setInt16(72, 0)
++  v.setUint16(74, 800)
++  v.setUint16(76, 200)
++  v.setUint32(78, 1)
++  v.setInt16(86, 500)
++  v.setInt16(88, 700)
++  v.setUint16(92, 0x20)
++})
++
++const post = bytes(32, (v) => {
++  v.setUint32(0, 0x00030000)
++  v.setInt16(8, -100)
++  v.setInt16(10, 50)
++})
++
++const glyf = new Uint8Array(4)
++const loca = new Uint8Array(6) // short offsets, all 0: both glyphs are empty
++
++const tables: Array<[string, Uint8Array]> = [
++  ["OS/2", os2],
++  ["cmap", cmap],
++  ["glyf", glyf],
++  ["head", head],
++  ["hhea", hhea],
++  ["hmtx", hmtx],
++  ["loca", loca],
++  ["maxp", maxp],
++  ["name", name],
++  ["post", post],
++]
++
++const pad = (n: number) => (n + 3) & ~3
++const checksum = (data: Uint8Array) => {
++  const padded = new Uint8Array(pad(data.length))
++  padded.set(data)
++  const v = new DataView(padded.buffer)
++  let sum = 0
++  for (let i = 0; i < padded.length; i += 4) sum = (sum + v.getUint32(i)) >>> 0
++  return sum
++}
++
++const headerSize = 12 + 16 * tables.length
++const total = headerSize + tables.reduce((n, [, t]) => n + pad(t.length), 0)
++const font = new Uint8Array(total)
++const view = new DataView(font.buffer)
++view.setUint32(0, 0x00010000)
++view.setUint16(4, tables.length)
++view.setUint16(6, 128)
++view.setUint16(8, 3)
++view.setUint16(10, tables.length * 16 - 128)
++let offset = headerSize
++let headOffset = 0
++tables.forEach(([tag, data], i) => {
++  const at = 12 + i * 16
++  for (let j = 0; j < 4; j++) view.setUint8(at + j, tag.charCodeAt(j))
++  view.setUint32(at + 4, checksum(data))
++  view.setUint32(at + 8, offset)
++  view.setUint32(at + 12, data.length)
++  font.set(data, offset)
++  if (tag === "head") headOffset = offset
++  offset += pad(data.length)
++})
++view.setUint32(headOffset + 8, (0xb1b0afba - checksum(font)) >>> 0)
++
++await Bun.write(new URL("../assets/Blank.ttf", import.meta.url), font)
++console.log(`wrote ${font.length} bytes`)
