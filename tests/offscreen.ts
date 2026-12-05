@@ -30,7 +30,11 @@ const piece = (d: string, x: number, y: number): Scene.Node =>
 /** The composition's assets: the test fonts, and a picture to cut. */
 export const assets: Assets.Options = {
   ...fonts,
-  images: [Assets.image("face", new URL("../examples/showcase/assets/wave.png", import.meta.url))],
+  images: [
+    Assets.image("face", new URL("../examples/showcase/assets/wave.png", import.meta.url)),
+    Assets.image("far", new URL("./fixtures/far.svg", import.meta.url)),
+    Assets.image("wide", new URL("./fixtures/wide.svg", import.meta.url)),
+  ],
 }
 
 export const scenes = {
@@ -125,6 +129,10 @@ export const scenes = {
       },
     ],
   }),
+  // An SVG whose fading disc, in view, lies far from the backdrop it's grouped with.
+  far: frame(Scene.image({ asset: Scene.AssetId.make("far"), x: 0, y: 0, width: 120, height: 80 })),
+  // An SVG whose backdrop reaches before it, and whose part in view is all one color.
+  wide: frame(Scene.image({ asset: Scene.AssetId.make("wide"), x: 0, y: 0, width: 120, height: 80 })),
 } satisfies Record<string, Scene.Frame>
 
 export type Name = keyof typeof scenes

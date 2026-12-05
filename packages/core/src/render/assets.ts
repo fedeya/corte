@@ -15,6 +15,7 @@ import * as ChildProcess from "effect/process/ChildProcess"
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner"
 import { imageSize } from "image-size"
 import { FfmpegUnavailableError } from "../internal/ffmpeg.ts"
+import * as Vector from "../internal/vector.ts"
 import type * as Timeline from "../internal/timeline.ts"
 import type * as Pixels from "../pixels.ts"
 import type * as Sound from "../sound.ts"
@@ -118,7 +119,7 @@ export class NotAFontError extends Schema.TaggedError<NotAFontError>("corte/Asse
 }
 
 /**
- * A declared image isn't a PNG, JPEG, WebP or GIF.
+ * A declared image isn't a PNG, JPEG, WebP, GIF or SVG.
  *
  * @category errors
  */
@@ -127,7 +128,30 @@ export class NotAnImageError extends Schema.TaggedError<NotAnImageError>("corte/
   { asset: Schema.String, path: Schema.String },
 ) {
   override get message(): string {
-    return `Image "${this.asset}" must be a PNG, JPEG, WebP or GIF: ${this.path}`
+    return `Image "${this.asset}" must be a PNG, JPEG, WebP, GIF or SVG: ${this.path}`
+  }
+}
+
+/**
+ * A declared SVG a film can't draw. `kind` says what kind of problem: resvg can't read it or a
+ * picture in it (`unreadable`), it links to a picture outside it, which a film doesn't fetch
+ * (`linked`), it has what a film doesn't draw, such as a `<foreignObject>` (`unsupported`), resvg
+ * would draw nothing of what it has (`dropped`), or it has no size (`sizeless`). `detail` says what
+ * it is and what to change.
+ *
+ * @category errors
+ */
+export class UnsupportedSvgError extends Schema.TaggedError<UnsupportedSvgError>("corte/Assets/UnsupportedSvgError")(
+  "UnsupportedSvgError",
+  {
+    asset: Schema.String,
+    path: Schema.String,
+    kind: Schema.Literals(["unreadable", "linked", "unsupported", "dropped", "sizeless"]),
+    detail: Schema.String,
+  },
+) {
+  override get message(): string {
+    return `The SVG "${this.asset}" can't be drawn: ${this.detail}: ${this.path}`
   }
 }
 
@@ -263,6 +287,7 @@ export class AssetError extends Schema.TaggedError<AssetError>("corte/Assets/Ass
     AssetUnreadableError,
     NotAFontError,
     NotAnImageError,
+    UnsupportedSvgError,
     NotAFileError,
     InvalidAssetNameError,
     AssetNameTakenError,
@@ -305,7 +330,9 @@ export interface ImageFile {
 export const isImageFile = (u: unknown): u is ImageFile => Predicate.hasProperty(u, ImageFileTypeId)
 
 /**
- * An image file, a PNG, JPEG, WebP or GIF, for a composition to draw. Make it once, as a value,
+ * An image file, a PNG, JPEG, WebP, GIF or SVG, for a composition to draw. An SVG, a logo or an
+ * icon, is drawn as vectors, sharp at any size, its text with the composition's fonts; one that
+ * links to a picture outside it fails to load with `UnsupportedSvgError`. Make it once, as a value,
  * declare it in the composition's `assets.images`, and draw it, `h.image.source(Logo)`: a view names
  * it by its value, so a misspelled name doesn't compile. Its size is read when the assets load,
  * `yield* Assets.info(Logo)`. Its name is letters, digits, `_` and `-`, its binding's, as a sound's
@@ -518,22 +545,63 @@ export interface FontFile {
  *
  * @category models
  */
-export type ImageType = "image/png" | "image/jpeg" | "image/webp" | "image/gif"
+export type ImageType = RasterType | "image/svg+xml"
 
 /**
- * A declared image, read: its id, the file it was read from, its format, its size in pixels and its
- * bytes.
+ * The formats of an image made of pixels, by MIME type.
  *
  * @category models
  */
-export interface Image {
+export type RasterType = "image/png" | "image/jpeg" | "image/webp" | "image/gif"
+
+/**
+ * An SVG image, read to draw inline in a frame, as vectors at any size: its markup, written plain,
+ * its CSS applied, its shapes and text turned to paths with the film's fonts and its ids its own, and
+ * the pictures it embeds, which its markup names by index for a backend to give each an href,
+ * `Svg.inline`.
+ *
+ * @category models
+ */
+export interface Drawing {
+  readonly content: string
+  readonly pictures: ReadonlyArray<{ readonly type: RasterType; readonly bytes: Uint8Array }>
+}
+
+/**
+ * A declared image, read: its id, the file it was read from, its format, its size and its bytes. A
+ * raster's size is in pixels. An SVG's is its root's `width` and `height`, or its viewBox's, in its
+ * own units: a 24 by 24 icon is drawn as big as the box it's given. An SVG has its drawing too.
+ *
+ * @category models
+ */
+export type Image = RasterImage | VectorImage
+
+interface ImageFields {
   readonly id: AssetId
   /** The file it was read from, as declared: its path or URL. None for a picture made in memory. */
   readonly from?: string
-  readonly type: ImageType
   readonly width: number
   readonly height: number
   readonly bytes: Uint8Array
+}
+
+/**
+ * An image made of pixels: a PNG, JPEG, WebP or GIF.
+ *
+ * @category models
+ */
+export interface RasterImage extends ImageFields {
+  readonly type: RasterType
+}
+
+/**
+ * An SVG image, which a frame draws inline, as vectors.
+ *
+ * @category models
+ */
+export interface VectorImage extends ImageFields {
+  readonly type: "image/svg+xml"
+  readonly drawing: Drawing
 }
 
 /**
@@ -625,7 +693,7 @@ export class Assets extends Context.Service<Assets, Loaded>()("corte/Assets") {}
 
 const decodeAssetId = Schema.decodeUnknownEffect(AssetId)
 
-const imageType = (bytes: Uint8Array): ImageType | undefined => {
+const imageType = (bytes: Uint8Array): RasterType | undefined => {
   const starts = (...signature: ReadonlyArray<number>) => signature.every((byte, index) => bytes[index] === byte)
   const ascii = (at: number, text: string) =>
     new TextEncoder().encode(text).every((byte, index) => bytes[at + index] === byte)
@@ -1063,7 +1131,30 @@ const loadAll = Effect.fn("Assets.load")(function* <R, E>(
     const bytes = yield* fs.readFile(file).pipe(Effect.mapError(unreadable(file)))
     const type = imageType(bytes)
     const notAnImage = new AssetError({ reason: new NotAnImageError({ asset: id, path: file }) })
-    if (type === undefined) return yield* notAnImage
+    if (type === undefined) {
+      const text = Vector.svgText(bytes)
+      if (text === undefined) return yield* notAnImage
+      const { width, height, content, pictures } = yield* Vector.read(text, id, {
+        files: files.map(({ path }) => path),
+        // resvg finds a face by the family its file names, not by the composition's key for it.
+        family: measured.families[measured.defaultFamily]?.face.family ?? measured.defaultFamily,
+      }).pipe(
+        Effect.mapError(
+          ({ kind, detail }) =>
+            new AssetError({ reason: new UnsupportedSvgError({ asset: id, path: file, kind, detail }) }),
+        ),
+      )
+      images.set(id, {
+        id,
+        from: String(handle.file),
+        type: "image/svg+xml",
+        width,
+        height,
+        bytes,
+        drawing: { content, pictures },
+      })
+      continue
+    }
     const { width, height } = yield* Effect.try({ try: () => imageSize(bytes), catch: () => notAnImage })
     images.set(id, { id, from: String(handle.file), type, width, height, bytes })
   }

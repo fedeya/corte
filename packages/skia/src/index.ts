@@ -85,8 +85,23 @@ const prepare = (binding: Binding, assets: Assets.Loaded) =>
       return yield* skiaError(new NoFallbackFontError())
     }
     const fonts = assets.files.map(({ bytes }) => bytes)
-    const images = [...assets.images.values()]
-    const hrefs = images.map(({ id }) => `corte:image:${id}`)
+    // What Skia decodes once: each image of pixels, and each picture an SVG image embeds, which Skia
+    // doesn't draw from data. An SVG image is drawn inline, naming its pictures by those hrefs.
+    const decoded: Array<{ readonly href: string; readonly bytes: Uint8Array }> = []
+    const shownAs = new Map<Scene.AssetId, string | Svg.Inline>()
+    for (const [id, image] of assets.images) {
+      if (image.type !== "image/svg+xml") {
+        decoded.push({ href: `corte:image:${id}`, bytes: image.bytes })
+        shownAs.set(id, `corte:image:${id}`)
+        continue
+      }
+      image.drawing.pictures.forEach(({ bytes }, index) => decoded.push({ href: `corte:image:${id}:${index}`, bytes }))
+      shownAs.set(
+        id,
+        Svg.inline(image, (index) => `corte:image:${id}:${index}`),
+      )
+    }
+    const hrefs = decoded.map(({ href }) => href)
     const renderers = new Map<
       string,
       { readonly native: unknown; readonly videos: Map<string, number>; readonly order: Array<string> }
@@ -115,7 +130,7 @@ const prepare = (binding: Binding, assets: Assets.Loaded) =>
             fonts,
             fallback.face.family,
             hrefs,
-            images.map(({ bytes }) => bytes),
+            decoded.map(({ bytes }) => bytes),
           ])
           const created = { native, videos: new Map<string, number>(), order: [] }
           renderers.set(key, created)
@@ -144,10 +159,7 @@ const prepare = (binding: Binding, assets: Assets.Loaded) =>
         const svg = yield* Svg.render({
           scene,
           fonts: assets.fonts,
-          hrefs: {
-            image: (id) => (assets.images.has(id) ? `corte:image:${id}` : undefined),
-            video: (id, time) => frames.get(`${id}@${time}`)?.href,
-          },
+          hrefs: { image: (id) => shownAs.get(id), video: (id, time) => frames.get(`${id}@${time}`)?.href },
           layers,
           backend: "skia-cpu",
         })

@@ -243,7 +243,10 @@ Blend modes: `multiply`, `screen`, `overlay`, `darken`, `lighten`, `color-dodge`
 - Path data starts with a move (`M` or `m`) and allows only complete SVG path commands.
 - An image or a clip is a value, made once: `const Logo = Assets.image("Logo", new URL("./logo.png", import.meta.url))`.
   Declare it, `assets: { images: [Logo] }`, and draw it, `h.image.source(Logo)`. A film's
-  timeline reads its size, and a clip's length, with `yield* Assets.info(Logo)`.
+  timeline reads its size, and a clip's length, with `yield* Assets.info(Logo)`. A logo or an icon
+  as an SVG file is an image too, `Assets.image("Logo", new URL("./logo.svg", import.meta.url))`,
+  drawn as vectors at any size: don't redraw it with `h.path` or turn it into a PNG. Its text is
+  drawn with the film's fonts; a picture it links to rather than embeds fails the load.
 - Text without a style is 16 pixels and black, as in CSS: give a label its `fontSize` and `fill`.
 - `fit` is `contain` (default), `cover` or `fill`. `sampling: "pixelated"` for pixel art.
 - Text `y` is the **baseline** of the first line, not its top.

@@ -32,9 +32,21 @@ const unpremultiply = (pixels: Uint8Array): Uint8Array => {
 
 /** resvg over these assets: the SVG it draws for a frame, and that SVG rasterized. */
 const make = (assets: Loaded) => {
-  const images = new Map(
-    [...assets.images].map(([id, { type, bytes }]) => [id, `data:${type};base64,${Base64.encode(bytes)}`]),
-  )
+  // A picture as data; an SVG image drawn inline, the pictures it embeds as data too.
+  const dataOf = ({ type, bytes }: { readonly type: string; readonly bytes: Uint8Array }) =>
+    `data:${type};base64,${Base64.encode(bytes)}`
+  const images = new Map<Scene.AssetId, string | Svg.Inline>()
+  for (const [id, image] of assets.images) {
+    images.set(
+      id,
+      image.type === "image/svg+xml"
+        ? Svg.inline(image, (index) => {
+            const picture = image.drawing.pictures[index]
+            return picture === undefined ? "" : dataOf(picture)
+          })
+        : dataOf(image),
+    )
+  }
   const [fallback] = assets.files
   const font = {
     fontFiles: assets.files.map(({ path }) => path),

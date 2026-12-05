@@ -73,8 +73,15 @@ const declare = {
   source: (key: string) => `Source of pixels "${key}" isn't declared: add the source it names to assets.sources`,
 } as const
 
-// Every picture as an empty link: writing the SVG needs no decoded frame.
-const placeholders: Svg.Hrefs = { image: () => "", video: () => "" }
+// Every picture as an empty link: writing the SVG needs no decoded frame. SVG images are drawn, as
+// they would be.
+const placeholders = (assets: Composition.Prepared<unknown>["assets"]): Svg.Hrefs => ({
+  image: (id) => {
+    const image = assets.images.get(id)
+    return image?.type === "image/svg+xml" ? Svg.inline(image, () => "") : ""
+  },
+  video: () => "",
+})
 
 /** Builds the Scene IR of each of a prepared composition's frames, and says what isn't declared. */
 export const check = Effect.fnUntraced(function* <E>(prepared: Composition.Prepared<E>) {
@@ -98,7 +105,7 @@ export const check = Effect.fnUntraced(function* <E>(prepared: Composition.Prepa
     }
     // Written as a render writes it for resvg, without the pictures: a node resvg couldn't reach, once
     // for each node.
-    const unreached = yield* Svg.reach({ scene: built.value, fonts: assets.fonts, hrefs: placeholders }).pipe(
+    const unreached = yield* Svg.reach({ scene: built.value, fonts: assets.fonts, hrefs: placeholders(assets) }).pipe(
       Effect.as(undefined),
       Effect.catchTag("OutOfReachError", Effect.succeed),
       // What else stops writing it, a name it doesn't declare, is found below.
