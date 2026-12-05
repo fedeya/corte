@@ -107,9 +107,7 @@ it.live(
         ),
         undefined,
       )
-      yield* Movie.render({ prepared, output, onProgress: () => Effect.void }).pipe(
-        Effect.provide([Resvg.layer, Movie.Encoder.layer]),
-      )
+      yield* Movie.render(prepared, { output }).pipe(Effect.provide([Resvg.layer, Movie.Encoder.layer]))
       // The soundtrack mixed for it is gone.
       expect(yield* fs.readDirectory(directory)).toEqual(["video.mp4"])
 
@@ -188,9 +186,7 @@ it.live("filters each sound on its own: a megaphone thins a hum, a hall rings af
       ),
       undefined,
     )
-    yield* Movie.render({ prepared, output, onProgress: () => Effect.void }).pipe(
-      Effect.provide([Resvg.layer, Movie.Encoder.layer]),
-    )
+    yield* Movie.render(prepared, { output }).pipe(Effect.provide([Resvg.layer, Movie.Encoder.layer]))
     const rms = yield* decoded(output)
     expect(rms(1, 0.1, 0.5)).toBeGreaterThan(0.1)
     expect(rms(0, 0.1, 0.5)).toBeLessThan(rms(1, 0.1, 0.5) * 0.25)
@@ -227,7 +223,7 @@ it.live("ducks music and ambience under dialogue, and leaves effects as they are
         undefined,
       )
       const output = path.join(directory, `${role}.wav`)
-      expect(yield* Movie.soundtrack({ prepared, output })).toBe(true)
+      expect(yield* Movie.soundtrack(prepared, { output })).toBe(true)
       const rms = yield* decoded(output)
       // How loud the bed is under the line, against before it.
       return rms(0, 0.6, 0.95) / rms(0, 0.1, 0.45)

@@ -3,8 +3,8 @@ import * as FileSystem from "effect/FileSystem"
 import type * as Path from "effect/Path"
 import type * as PlatformError from "effect/PlatformError"
 import * as Schema from "effect/Schema"
-import { FrameError, FrameIndex, FrameOutOfRangeError, type Prepared, type SceneSpan } from "../composition.ts"
-import { globalFrame } from "../internal/scenes.ts"
+import { FrameError, FrameIndex, FrameOutOfRangeError, type Prepared } from "../composition.ts"
+import { findScene, globalFrame } from "../internal/scenes.ts"
 import * as Scene from "../scene.ts"
 import type { Image } from "./assets.ts"
 import * as Output from "./output.ts"
@@ -16,13 +16,12 @@ import { type DrawError, type RasterError, Rasterizer } from "./rasterizer.ts"
  *
  * @category contact sheets
  */
-export interface WriteOptions<E> {
-  readonly prepared: Prepared<E>
+export interface WriteOptions {
   readonly output: string
   /** How many evenly spaced frames to show. Six by default. */
   readonly samples?: number | undefined
-  /** A named scene to sample instead of the whole composition; `frames` are then local to it. */
-  readonly segment?: SceneSpan | undefined
+  /** A scene to sample instead of the whole composition, by name; `frames` are then local to it. */
+  readonly scene?: string | undefined
   /** Frames to show instead of `samples` evenly spaced ones. */
   readonly frames?: ReadonlyArray<FrameIndex> | undefined
 }
@@ -47,12 +46,14 @@ const gutter = 8
  * @category contact sheets
  */
 export const write: <E>(
-  options: WriteOptions<E>,
+  prepared: Prepared<E>,
+  options: WriteOptions,
 ) => Effect.Effect<void, E | WriteError, FileSystem.FileSystem | Path.Path | Rasterizer> = Effect.fn("Strip.write")(
-  function* <E>({ prepared, output, samples = 6, segment, frames }: WriteOptions<E>) {
+  function* <E>(prepared: Prepared<E>, { output, samples = 6, scene, frames }: WriteOptions) {
     const fs = yield* FileSystem.FileSystem
     const rasterizer = yield* Rasterizer
     const { video } = prepared
+    const segment = scene === undefined ? undefined : yield* findScene(prepared.scenes, scene)
     const duration = segment?.durationInFrames ?? video.durationInFrames
     const evenCount = Math.min(yield* decodeSamples(samples), duration)
     const picked =

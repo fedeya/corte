@@ -11,6 +11,7 @@ import * as Layer from "effect/Layer"
 import * as Option from "effect/Option"
 import * as Path from "effect/Path"
 import * as Predicate from "effect/Predicate"
+import * as Ref from "effect/Ref"
 import * as Schema from "effect/Schema"
 import * as Stream from "effect/Stream"
 import * as Argument from "effect/cli/Argument"
@@ -390,11 +391,10 @@ const strip = Command.make(
   Effect.fn("CLI.strip")(
     function* ({ composition, input, scene, samples, frames, output }) {
       const prepared = yield* prepare(composition, input)
-      const segment = Option.isSome(scene) ? yield* Scenes.findScene(prepared.scenes, scene.value) : undefined
       const shown = Option.isSome(frames)
         ? yield* Effect.forEach(frames.value, (position) => Position.toFrame(position, prepared.video.fps))
         : undefined
-      yield* Strip.write({ prepared, output, samples, segment, frames: shown })
+      yield* Strip.write(prepared, { output, samples, scene: Option.getOrUndefined(scene), frames: shown })
       yield* say({ output }, [`Wrote ${output}`])
     },
     (effect, { backend }) => effect.pipe(Effect.provide(rasterizer(backend)), Effect.scoped, answering),
@@ -450,8 +450,7 @@ const inProcesses = Effect.fnUntraced(function* ({
   const sound = path.join(directory, "soundtrack.wav")
   const mixed = silent
     ? false
-    : yield* Movie.soundtrack({
-        prepared,
+    : yield* Movie.soundtrack(prepared, {
         output: sound,
         ...(scene === undefined ? {} : { scene }),
         ...(span === undefined ? {} : { span }),
@@ -521,7 +520,7 @@ const inProcesses = Effect.fnUntraced(function* ({
   )
   const [first, ...rest] = parts.map(({ file }) => file)
   if (first === undefined) return yield* new CliError.UserError({ userMessage: "Nothing to render", cause: count })
-  yield* Movie.join({ parts: [first, ...rest], output, soundtrack: mixed === true ? sound : undefined })
+  yield* Movie.join([first, ...rest], { output, soundtrack: mixed === true ? sound : undefined })
   const finished = yield* Effect.clockWith((clock) => clock.currentTimeMillis)
   yield* say({ output, seconds: (finished - started) / 1000, processes: shares }, [
     `Wrote ${output} · ${seconds(finished - started)} in ${shares} processes`,
@@ -564,18 +563,28 @@ const render = Command.make(
       yield* Console.error(
         `Rendering ${named === undefined ? "" : `${named} · `}${count} frames · ${width}×${height} at ${fps} fps · ${backend} · ${parallel} at once`,
       )
-      const result = yield* Movie.render({
-        prepared,
-        output,
-        concurrency: parallel,
-        audio: !silent,
-        ...(named === undefined ? {} : { scene: named }),
-        ...(span === undefined ? {} : { span }),
-        onProgress: (completed, total) =>
-          completed === total || completed % fps === 0
-            ? Console.error(`Prepared ${completed}/${total} frames for FFmpeg`)
-            : Effect.void,
-      })
+      // Movie.render, with a line a second of film on how far it's got.
+      const selection = { scene: named, span }
+      const stages = yield* Ref.make({ sceneMs: 0, rasterMs: 0 })
+      const [wallTime, encoder] = yield* Effect.timed(
+        Movie.frames(prepared, {
+          ...selection,
+          concurrency: parallel,
+          transparent: Movie.transparent(Movie.formatOf(output) ?? "mp4"),
+        }).pipe(
+          Stream.tap(({ sceneMs, rasterMs, index, count }) =>
+            Ref.update(stages, (sum) => ({ sceneMs: sum.sceneMs + sceneMs, rasterMs: sum.rasterMs + rasterMs })).pipe(
+              Effect.andThen(
+                index + 1 === count || (index + 1) % fps === 0
+                  ? Console.error(`Prepared ${index + 1}/${count} frames for FFmpeg`)
+                  : Effect.void,
+              ),
+            ),
+          ),
+          Stream.run(Movie.sink(prepared, { ...selection, output, audio: !silent })),
+        ),
+      )
+      const result = { ...(yield* Ref.get(stages)), wallMs: Duration.toMillis(wallTime), encoder }
       const prepMs = Duration.toMillis(prepTime)
       const rss = yield* peakRssMiB
       yield* say(
@@ -802,8 +811,7 @@ const listen = Command.make(
       const transcriber = yield* Effect.serviceOption(Speech.Transcriber)
       const transcribe = hearing && Option.isSome(transcriber) ? transcriber.value.transcribe : undefined
       if (transcribe !== undefined && !json) yield* Console.error(`Listening with ${Speech.hearing.title}…`)
-      const heard = yield* Movie.listen({
-        prepared,
+      const heard = yield* Movie.listen(prepared, {
         ...(Option.isSome(scene) ? { scene: scene.value } : {}),
         ...(Option.isSome(range) ? { span: yield* Position.toSpan(range.value, prepared.video.fps) } : {}),
         ...(transcribe === undefined ? {} : { transcribe }),
