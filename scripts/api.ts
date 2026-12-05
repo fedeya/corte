@@ -8,8 +8,9 @@ import { type Entry, Group, type Module, ReferenceJson } from "../apps/docs/src/
 // Reads corte with the TypeScript compiler and writes the docs site's API reference: every module
 // `corte` exports, with the summary its barrel comment gives, and every export of each, with its
 // kind, signature, TSDoc and `@category`. TSDoc is Markdown, and each `ts` code block in it is an
-// example, type-checked as a module of its own that imports `corte`. It fails, listing what's
-// missing, when a module or an export has no TSDoc or category, or an example doesn't compile.
+// example, type-checked as a module of its own that imports `corte`, as is each `ts` block of the
+// docs site's guides. It fails, listing what's missing, when a module or an export has no TSDoc or
+// category, or an example doesn't compile.
 
 /** A line of a source, for messages: `packages/core/src/scene.ts:12`. */
 interface Location {
@@ -203,6 +204,17 @@ const program = Effect.gen(function* () {
     ]
   })
   modules.sort((a, b) => a.name.localeCompare(b.name))
+
+  // The guides' code blocks are examples too: each is whole, imports included, and compiles as one.
+  const guides = path.join(root, "apps/docs/src/content")
+  for (const name of (yield* fs.readDirectory(guides)).filter((name) => name.endsWith(".md")).sort()) {
+    const file = path.join("apps/docs/src/content", name)
+    const text = yield* fs.readFileString(path.join(root, file))
+    for (const match of text.matchAll(exampleBlock)) {
+      const line = text.slice(0, match.index).split("\n").length
+      examples.push({ code: match[1] ?? "", at: { file, line }, owner: `guide ${name}` })
+    }
+  }
 
   // Each example compiles on its own, against corte as a film imports it: from "corte".
   const files = new Map(examples.map((example, index) => [path.join(root, "scripts/examples", `${index}.ts`), example]))
