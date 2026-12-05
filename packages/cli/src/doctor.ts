@@ -6,9 +6,9 @@ import * as Command from "effect/cli/Command"
 import * as ChildProcess from "effect/process/ChildProcess"
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner"
 import * as Pixels from "@corte/core/Pixels"
-import * as Speech from "@corte/core/Speech"
 import * as Generators from "./generators.ts"
 import { answering, say } from "./report.ts"
+import * as SpeechInstall from "@corte/core/internal/speech-install"
 
 // What this machine can do with corte, in one look, before anyone pitches a film it can't make:
 // each tool, what it's for, and the command that brings what's missing.
@@ -115,8 +115,8 @@ export const checks = Effect.gen(function* () {
             `${title}, but ${missing.join(" and ")} ${missing.length === 1 ? "doesn't" : "don't"} resolve where this corte runs: add ${missing.length === 1 ? "it" : "them"} to the film's project`,
           ),
     )
-  const voices = Effect.forEach(Speech.models, (model) =>
-    Speech.installed(model.name).pipe(
+  const voices = Effect.forEach(SpeechInstall.models, (model) =>
+    SpeechInstall.installed(model.name).pipe(
       Effect.orElseSucceed(() => false),
       Effect.flatMap((ok) =>
         ok
@@ -131,11 +131,11 @@ export const checks = Effect.gen(function* () {
       ),
     ),
   )
-  const hearing = Speech.hearingInstalled.pipe(
+  const hearing = SpeechInstall.hearingInstalled.pipe(
     Effect.orElseSucceed(() => false),
     Effect.flatMap((ok) =>
       ok
-        ? runs("hearing", "corte listen's words", Speech.hearing.title, Speech.hearing.packages)
+        ? runs("hearing", "corte listen's words", SpeechInstall.hearing.title, SpeechInstall.hearing.packages)
         : Effect.succeed(check("hearing", "corte listen's words", "corte install hearing")(false, "not installed")),
     ),
   )

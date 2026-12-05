@@ -46,7 +46,7 @@ pampa, a moo through formants. Most are a few lines of `Sound.synth` (`corte-api
 - **Wear**: crackle (rare loud clicks over a faint hiss), tape wow (a slow pitch wobble), a
   bitcrush for an old machine.
 
-corte's built-in effects (`Sound.impact`, `whoosh`, …) are placeholders and glue: fine for a hit,
+corte's built-in effects (`Foley.impact()`, `whoosh`, …) are placeholders and glue: fine for a hit,
 never the film's signature.
 
 ## Music on the grid
@@ -74,8 +74,8 @@ never the film's signature.
 | `kitten-nano` | Small English parts and characters: `Bella`, `Luna`, `Rosie`, `Kiki`, `Jasper`, `Bruno`, `Hugo`, `Leo` |
 
 - **Cast** like a director: one narrator for the whole film; every character a voice of their own
-  that you'd tell apart with your eyes closed; a filter for where they are (`Mix.radio` for a
-  speaker, `Mix.telephone`, `Mix.megaphone`, `Mix.hall`). Each is a `Speech.Voice` class, cast
+  that you'd tell apart with your eyes closed; a filter for where they are (`Futz.radio()` for a
+  speaker, `Futz.telephone()`, `Futz.megaphone()`, `Futz.hall()`, `Futz.cave()`, `Futz.nextRoom()`). Each is a `Speech.Voice` class, cast
   once in `Film.ts`. Starting points:
 
   | Want | Try |
@@ -83,7 +83,8 @@ never the film's signature.
   | A deadpan documentary narrator, British | `kokoro` `bm_george` at 0.9 to 0.95 (Turbina's) or `bm_lewis` |
   | A warm, plain narrator, American | `kokoro` `af_heart`, `am_michael` |
   | A bright or young character | `kitten-nano` `Kiki`, `Bella`, `Jasper` |
-  | An announcer, an arcade, a robot | `kitten-nano` through `Mix.megaphone` |
+  | An announcer, an arcade, a robot | `kitten-nano` through `Futz.megaphone()`, `Futz.stadium()` or `Futz.robot()` |
+  | A monster, a ghost, a chipmunk | any voice through `Futz.monster()`, `Futz.ghost()`, `Futz.chipmunk()` |
   | Spanish, French, German, Portuguese, Japanese… | `supertonic-3` with `language`, `F1`–`F5` or `M1`–`M5` |
 
 - **Audition**: you can't hear the voices, the user can. Before the script gate, say one line of

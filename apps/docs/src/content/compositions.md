@@ -4,7 +4,7 @@ summary: Views, the moment, the fonts and the size, films from a timeline, trans
 order: 2
 ---
 
-A `Composition` is the unit corte renders. It declares its video spec, its assets, and a `prepare` step that returns a function from a frame to a scene. You rarely write that function by hand: `Film.composition` makes a film from its timeline, its shots, sounds and voices, and `VideoUI.composition` draws one component.
+A `Composition` is the unit corte renders. It declares its video spec, its assets, and a `prepare` step that returns a function from a frame to a scene. You rarely write that function by hand: `Film.composition` makes a film from its timeline, its shots, sounds and voices; one view alone is a film of one shot, `Film.shot(Title, Effect.void, { length: "3 seconds" })`.
 
 A film's module exports its composition as default, through `Composition.entry`:
 
@@ -43,7 +43,20 @@ Card(h, "Brief").opacity(0.8).children(h.label.geometry({ x: 24, y: 64 }).childr
 
 Leave the return type out: annotated `Video.Content`, a view function hands back finished content, and its caller can't chain on it. A recursive one needs it written out.
 
-`Video.component` is still there for components with a Model and messages, such as one that replays recorded edits with `Replay`: the Model holds what the edits change, and the frame, which whoever draws it decides, comes in as a prop.
+`Video.component` is still there for components with a Model and messages, such as one a live preview edits with `VideoUI.mount`: the Model holds what the edits change, and the frame, which whoever draws it decides, comes in as a prop. A film that plays recorded edits takes the edits as props. When each only sets a value, the frame reads the last one made by then, as `examples/showcase/Showcase.ts` does with its titles. When they're the messages a live preview sent a component, `Replay.prepare` plays them back through the component's own `init` and `update`, and gives its Model at any frame, so what was edited live and what's rendered can't drift apart. A recorded edit changes the Model and nothing else: one whose update runs a Command, emits an event, sends or reads shared state fails the frame with a `ReplayError` that names it, since a render would drop what it did.
+
+A frame's Model is an Effect, so it's worked out where a frame is prepared, a `Composition.make`'s `prepare`, and drawn with it:
+
+```ts
+const prepare = Effect.fn(function* ({ title, edits }: typeof Input.Type) {
+  const modelAt = Replay.prepare({ component: Titled, initialProps: { title }, events: edits })
+  return (frame: Composition.FrameIndex) =>
+    modelAt(frame).pipe(
+      Effect.flatMap((model) => VideoUI.prerender(Titled, { title, initialModel: model }, video)),
+      Effect.map(({ scene }) => scene),
+    )
+})
+```
 
 ## The moment and the fonts
 
@@ -71,7 +84,7 @@ Read the moment once, as `now`, and call each window's `now` too: inside a windo
 `Video.at` draws at another moment, whatever the moment around it: another shot's first frame for a callback, a film inside the film. Windows and components inside count from that moment. Another stretch of the same film is a window, as `Video.during` takes, where it starts and how long it lasts, in this one's frames or at the film's moments, and, if not the same instant, which of its frames; something with a timeline of its own, or another shot found in the cut, takes its whole `now`, made with `Video.makeNow`:
 
 ```ts
-Video.at(h, { key: "replay", from: -60, durationInFrames: 60, frame: now.frame / 2 }, (now) => Replay(h, now))
+Video.at(h, { key: "replay", from: -60, durationInFrames: 60, frame: now.frame / 2 }, (now) => Flashback(h, now))
 Video.at(h, { key: "reel", now: Video.makeNow({ frame, durationInFrames, fps: 24 }) }, (now) => Reel(h, now))
 ```
 
@@ -172,7 +185,7 @@ const timeline = Effect.gen(function* () {
 
 A count of lines is a count of beats; once the tempo changes mid-bar, bars are counted from `Tempo.lines("bar")`. Changes at one moment are one change, so `Tempo.set({ bpm: 140 })` and then `Tempo.set({ beatsPerBar: 3 })` is a bar of three at 140; when parts of the timeline side by side set it at one moment, the last to run holds, the same every layout.
 
-The sounds a timeline plays are synthesized, `Sound.synth`, corte's own effects, as `Sound.impact` or `Sound.whoosh({ length: "0.8 seconds" })`, samples in hand, `Sound.fromSamples`, as a score computed whole, in mono or stereo, or files, `Assets.sound`, declared in the film's `assets.sounds` and decoded when they load. A film finds each sound by its name, so make each once, as a value; sounds that differ by a value, a tick at each pitch, are a kind made with `Sound.make(name, { args }, (args) => …)`, which gives the same args the same sound, as `Sound.whoosh` does. Each is heard from the sample it starts on, at its own rate, with its gain and the fades `Mix.fade` gives its role; music ducks under dialogue. A sound and a line can go through filters before they're mixed, `filters: Mix.radio`, or your own, `Mix.lowpass(900)`. `corte timeline` lists each sound by its name, and warns of one that starts before the film or plays past its end. A sound that can't be played, as one that lasts forever or a `sync` on a point it doesn't have, fails the film and says why.
+The sounds a timeline plays are synthesized, `Sound.synth`, the effects of corte's `Foley` catalog, as `Foley.impact()` or `Foley.whoosh({ length: "0.8 seconds" })`, samples in hand, `Sound.fromSamples`, as a score computed whole, in mono or stereo, or files, `Assets.sound`, declared in the film's `assets.sounds` and decoded when they load. A film finds each sound by its name, so make each once, as a value; sounds that differ by a value, a tick at each pitch, are a kind made with `Sound.make(name, { args }, (args) => …)`, which gives the same args the same sound, as every `Foley` effect is made. Each is heard from the sample it starts on, at its own rate, with its gain and the fades `Mix.fade` gives its role; music ducks under dialogue. A sound and a line can go through filters before they're mixed, `filters: Futz.radio()`, or your own, `Mix.lowpass(900)`. `corte timeline` lists each sound by its name, and warns of one that starts before the film or plays past its end. A sound that can't be played, as one that lasts forever or a `sync` on a point it doesn't have, fails the film and says why.
 
 ```ts
 const score = Sound.fromSamples("score", { sampleRate: 48_000, channels: [left, right], role: "music" })
@@ -182,9 +195,9 @@ const timeline = Effect.gen(function* () {
   yield* Film.shot(
     Launch,
     Effect.gen(function* () {
-      yield* Sound.play(Sound.whoosh({ length: "2 seconds" }), { sync: "peak" })
+      yield* Sound.play(Foley.whoosh({ length: "2 seconds" }), { sync: "peak" })
       yield* Effect.sleep("1 second")
-      yield* Sound.play(Sound.impact, { filters: [Mix.lowpass(900)] })
+      yield* Sound.play(Foley.impact(), { filters: [Mix.lowpass(900)] })
       yield* Effect.sleep("2 seconds")
     }),
   )
@@ -233,11 +246,11 @@ export default Film.composition({ video, assets, timeline: () => timeline }).pip
 
 A voice that isn't cast stays in the film's `R`, and `Composition.entry` doesn't compile: its error names what to provide. Each voice has a key of its own and is cast once, for the whole film; another actor is another voice. A line's length is known once it's said: laying the film out runs the timeline with a guess for each line it has no take for, asks each voice for its takes, all of them at once, and runs it again with them. A model keeps every take in corte's cache, so a line is said once until its text, voice or pace changes. A timeline whose lines change from run to run, eight in a row, fails with `TakesKeepChangingError`; a voice that can't say its lines, with `UnsaidError`, which names them and says why.
 
-Each line is heard from the sample it starts on, under the dialogue's fades, and captioned with its text, or its `caption`, under its voice's `speaker`: `Prepared.captions`, which `corte captions` exports. `Film.composition`'s `captions` burns them in too, drawn over every frame a line is said on: `captions: { draw: VideoUI.overlay(Caption) }`. A line that's interrupted, by a race or the end of the shot it was forked in, is cut there, as one is by its `stop`, and its caption shows whole until the cut. What `say` and `Sound.play` return is where the line or the sound was placed: `stop` doesn't change its `end`. `yield* line.ended` waits for it to end, at its `end` or where a `stop` from any part of the timeline cuts it, and returns where; `yield* track.heard("drop")` waits for a sound's point to be heard, and returns `Option.none()` as soon as it won't be. `corte timeline` warns of a line said past the film's end, and of a voice that starts a line before its last one ends.
+Each line is heard from the sample it starts on, under the dialogue's fades, and captioned with its text, or its `caption`, under its voice's `speaker`: `Prepared.captions`, which `corte captions` exports. `Film.composition`'s `captions` burns them in too, drawn over every frame a line is said on: `captions: { draw: Captions.view(Caption) }`. A line that's interrupted, by a race or the end of the shot it was forked in, is cut there, as one is by its `stop`, and its caption shows whole until the cut. What `say` and `Sound.play` return is where the line or the sound was placed: `stop` doesn't change its `end`. `yield* line.ended` waits for it to end, at its `end` or where a `stop` from any part of the timeline cuts it, and returns where; `yield* track.heard("drop")` waits for a sound's point to be heard, and returns `Option.none()` as soon as it won't be. `corte timeline` warns of a line said past the film's end, and of a voice that starts a line before its last one ends.
 
 ## Compositions by hand
 
-`Composition.make` takes the spec, the props, the assets and a `prepare` that returns the frame function. It's silent: sound, voices and captions come from a film's timeline. Its error type is whatever `prepare` and the frames fail with, inferred from both.
+`Composition.make` takes the spec, the props, the assets and a `prepare` that returns the frame function, for frames built without Effect UI, from the Scene IR. It's silent: sound, voices and captions come from a film's timeline. Its error type is whatever `prepare` and the frames fail with, inferred from both.
 
 ```ts
 export default Composition.entry(
@@ -245,16 +258,27 @@ export default Composition.entry(
     video: { width: 1080, height: 1080, fps: 30, durationInFrames: 300 },
     props: Schema.Struct({ title: Schema.String }),
     assets,
-    prepare: (props) => VideoUI.frames(Card, () => props, video),
+    prepare: (props) =>
+      Effect.succeed((frame) =>
+        Effect.succeed(
+          Scene.Frame({
+            width: 1080,
+            height: 1080,
+            root: Scene.Group({
+              children: [Scene.Text({ x: 540, y: 540, fontSize: 96, fill: "#FFFFFF", anchor: "middle", text: props.title })],
+            }),
+          }),
+        ),
+      ),
   }),
 )
 ```
 
-`props` is the Schema that `--input` decodes with, so `prepare` gets typed props. `--input` is JSON, decoded with the Schema's JSON form, so a `Schema.Date` takes an ISO string. A key the Schema doesn't name is an error, not something to ignore, and no `--input` decodes `{}`: give a prop a default with `Schema.withDecodingDefaultKey`. A film without `props` takes none, and fails on any input but `{}`. `VideoUI.composition` takes no props yet.
+`props` is the Schema that `--input` decodes with, so `prepare` gets typed props; a film takes them the same way, `Film.composition({ props, timeline: (props) => … })`. `--input` is JSON, decoded with the Schema's JSON form, so a `Schema.Date` takes an ISO string. A key the Schema doesn't name is an error, not something to ignore, and no `--input` decodes `{}`: give a prop a default with `Schema.withDecodingDefaultKey`. A film without `props` takes none, and fails on any input but `{}`.
 
 A program prepares a film with typed props, `Composition.prepare(film, { title: "Hi" })`, or decodes JSON first, as the command does: `Composition.decodeInput(film, json)`.
 
-`VideoUI.frames` draws `Card` at each frame of `video`, under its moment and the fonts it reads from the `Assets` service, which `prepare` has. `prepare` can read the loaded assets there too. Frames built without Effect UI, with `Scene.Frame`, `Scene.Group`, `Scene.Rect` and friends, are checked like any other.
+`prepare` can read the loaded assets from the `Assets` service. Frames built so, with `Scene.Frame`, `Scene.Group`, `Scene.Rect` and friends, are checked like any other.
 
 `Composition.make`'s `prepare` may require any service, and the composition says so in its type, `Composition<E, R>`. `Composition.provide` gives it services as `Effect.provide` gives an Effect them: a Layer, a tuple of them, or a `Context`. What they provide leaves `R`, what they need joins it, and their errors join `E`. As with `Effect.provide`, the Layers of a tuple don't feed each other, so a Layer that needs another comes after it:
 

@@ -19,12 +19,11 @@ brew install ffmpeg   # or apt install ffmpeg: it needs libx264, and libvpx for 
 
 ## A first composition
 
-A composition module exports a `Composition` as its default. `Video.view` defines a component, and `VideoUI.composition` renders it at every frame. The component reads the frame it is at from `Video.Time`:
+A composition module exports a `Composition` as its default. `Video.view` defines a component, and `Film.composition` makes a film from its timeline: here, one shot of it, three seconds long. The component reads the frame it is at from `Video.Time`:
 
 ```ts
-import { Animation, Composition, Video, VideoUI } from "corte"
-
-const video = { width: 1280, height: 720, fps: 30, durationInFrames: 90 }
+import { Effect } from "effect"
+import { Animation, Composition, Film, Video } from "corte"
 
 const Title = Video.view({
   name: "Title",
@@ -41,15 +40,15 @@ const Title = Video.view({
 })
 
 export default Composition.entry(
-  VideoUI.composition({
-    video,
+  Film.composition({
+    video: { width: 1280, height: 720, fps: 30 },
     assets: {},
-    component: Title,
+    timeline: () => Film.shot(Title, Effect.void, { length: "3 seconds" }),
   }),
 )
 ```
 
-`Composition.entry` marks the film's entry, and checks that it needs nothing besides what `corte` provides, so a service it needs and nobody provides is a type error here, not a failure when it renders.
+The timeline is where the film grows: another `Film.shot` after this one, a sound with `Sound.play`, a line with a voice, each placed in film time. `Composition.entry` marks the film's entry, and checks that it needs nothing besides what `corte` provides, so a service it needs and nobody provides is a type error here, not a failure when it renders.
 
 `assets` lists what a composition draws with: fonts, images and videos, each a value with a name you choose. This one declares none, so its text is set in Google's Inter, which corte downloads once into its cache. corte never reads system fonts, so a render looks the same on every machine; to pick a face, declare it, `fonts: [GoogleFonts.Inter({ weight: 600 })]`.
 
@@ -90,6 +89,6 @@ corte install skill
 - Compositions and films: views, the moment, films from a timeline, transitions, voices and typed errors.
 - Drawing: shapes, fills, effects, images and video clips.
 - Text and layout: lines, wrapping, boxes, badges and stacks.
-- Animation: easing, interpolation, springs and keyframes.
+- Animation: easing, interpolation, springs and typing.
 - Audio and captions: voice, music, ducking and burned-in subtitles.
 - Rendering: formats, backends, the preview server and rendering from your own Effect program.

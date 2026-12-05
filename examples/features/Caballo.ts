@@ -1,4 +1,5 @@
-import { Animation, Assets, Composition, Scene, Space, Video, VideoUI } from "corte"
+import { Effect } from "effect"
+import { Animation, Assets, Composition, Film, Scene, Space, Video } from "corte"
 import type { MeshName, Thing, Vec3 } from "corte/Space"
 import { inter } from "../hello-video/settings.ts"
 
@@ -8,7 +9,8 @@ import { inter } from "../hello-video/settings.ts"
 // is drawn in one bit; its tags, trail and lines are projected from it and kept sharp.
 // Credits for the models: assets/MODELS.md.
 
-const video = { width: 1920, height: 1080, fps: 30, durationInFrames: 300 }
+const video = { width: 1920, height: 1080, fps: 30 }
+const frames = 300
 const { width, height } = video
 const ink = "#211915"
 const paper = "#EDE4D3"
@@ -100,7 +102,7 @@ interface Shot {
 const wide = (frame: number): Shot => ({
   target: [-0.3, -0.2, -0.4],
   height: 7.6,
-  turn: 14 + (12 * frame) / video.durationInFrames,
+  turn: 14 + (12 * frame) / frames,
   rise: 38,
 })
 const fork: Shot = { target: [-1.6, 0.4, -3], height: 4.4, turn: 24, rise: 34 }
@@ -265,9 +267,9 @@ const Caballo = Video.view({
 })
 
 export default Composition.entry(
-  VideoUI.composition({
+  Film.composition({
     video,
     assets: { fonts: [Assets.font("Inter", inter)], sources: [ChessSet] },
-    component: Caballo,
+    timeline: () => Film.shot(Caballo, Effect.void, { length: `${frames / video.fps} seconds` }),
   }),
 )

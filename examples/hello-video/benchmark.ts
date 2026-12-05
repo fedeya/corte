@@ -1,6 +1,6 @@
 import { BunRuntime } from "@effect/platform-bun"
 import { Console, Duration, Effect, type Schema } from "effect"
-import { type Replay, Scene, VideoUI } from "corte"
+import { Scene, VideoUI } from "corte"
 import { Intro, IntroFrame, direct, prepareIntro, video } from "./Intro.ts"
 import { title } from "./settings.ts"
 
@@ -14,14 +14,11 @@ const main = Effect.gen(function* () {
   const preview = yield* VideoUI.mount(Intro, intro.initialProps, video)
   const paths: ReadonlyArray<{
     readonly name: string
-    readonly evaluate: (
-      frame: IntroFrame,
-    ) => Effect.Effect<unknown, VideoUI.SceneTreeError | Replay.ReplayError | Schema.SchemaError>
+    readonly evaluate: (frame: IntroFrame) => Effect.Effect<unknown, VideoUI.SceneTreeError | Schema.SchemaError>
   }> = [
     {
       name: "Effect UI prerender",
-      evaluate: (frame: IntroFrame) =>
-        intro.propsAt(frame).pipe(Effect.flatMap((props) => VideoUI.prerender(Intro, props, video))),
+      evaluate: (frame: IntroFrame) => VideoUI.prerender(Intro, intro.propsAt(frame), video),
     },
     {
       name: "Effect UI persistent host",

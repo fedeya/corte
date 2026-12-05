@@ -99,7 +99,7 @@ keep a whole cascade under about 20 frames. Give the hero element its own beat: 
 lands last, on purpose.
 
 ```ts
-const start = Animation.stagger(index, 3, 12)        // item `index` starts at 12 + 3 × index
+const start = 12 + index * 3                         // item `index` starts 3 frames after the one before
 const shown = Animation.progress(frame, start, 10, "easeOut")
 ```
 
@@ -107,7 +107,7 @@ const shown = Animation.progress(frame, start, 10, "easeOut")
 
 | Principle | In motion graphics | In corte |
 |---|---|---|
-| Anticipation | A 2 to 4 frame counter-move before a big move | `Animation.keyframesUnsafe([{ frame: s, value: 0 }, { frame: s + 3, value: -0.08, easing: "easeOut" }, { frame: s + 15, value: 1, easing: "easeOut" }])(frame)` |
+| Anticipation | A 2 to 4 frame counter-move before a big move | `Animation.interpolate(frame, [[s, 0], [s + 3, -0.08, "easeOut"], [s + 15, 1, "easeOut"]])` |
 | Follow-through and overlap | Parts settle 2 to 4 frames after the body | The same spring for the parts, with `delay` 2 to 4 frames later |
 | Squash and stretch | Keep the area: `scaleX × scaleY ≈ 1` | `.transform({ scaleX: 1 + s, scaleY: 1 / (1 + s), origin: { x: 0, y: bottom } })` |
 | Slow in, slow out | Easing, above | `progress(..., "easeInOut")` |

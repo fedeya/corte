@@ -438,10 +438,10 @@ export const Muuu = Video.view({
     const beat = beatNow(h.reads.cut, now)
     const eighth = 1 - ((beat.phase * 2) % 1)
     const kick = pulse(h.reads.cut, now, 6)
-    const moo = Animation.progress(frame, 0, 12) * (0.5 + 0.5 * Math.sin(frame / 3.2))
+    const moo = Animation.progress(frame, 0, 12, "easeOut") * (0.5 + 0.5 * Math.sin(frame / 3.2))
     const camera = orbit(
       [0, 0.95, 0.3],
-      3.6 - 0.5 * Animation.progress(frame, 0, 240),
+      3.6 - 0.5 * Animation.progress(frame, 0, 240, "easeOut"),
       15 * Math.sin(frame / 30),
       0.1,
       34,

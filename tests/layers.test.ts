@@ -2,7 +2,8 @@ import { expect, it } from "@effect/vitest"
 import { existsSync } from "node:fs"
 import { fileURLToPath } from "node:url"
 import { Effect, FileSystem, Path, Schema } from "effect"
-import { Assets, Rasterizer, Resvg, Scene, Skia, Svg, Video, VideoUI } from "corte"
+import { Assets, Rasterizer, Resvg, Scene, Skia, Video, VideoUI } from "corte"
+import * as Svg from "../packages/core/src/render/svg.ts"
 import { fonts, resvg, services } from "./support.ts"
 
 const viewport = { width: 120, height: 80 }

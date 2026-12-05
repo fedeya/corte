@@ -26,7 +26,8 @@ suits agents: what can fail and what a film needs are in the types, so the type 
 mistake before a render does.
 
 ```ts
-import { Animation, Composition, Video, VideoUI } from "corte"
+import { Effect } from "effect"
+import { Animation, Composition, Film, Video } from "corte"
 
 const Title = Video.view({
   name: "Title",
@@ -43,10 +44,10 @@ const Title = Video.view({
 })
 
 export default Composition.entry(
-  VideoUI.composition({
-    video: { width: 1280, height: 720, fps: 30, durationInFrames: 90 },
+  Film.composition({
+    video: { width: 1280, height: 720, fps: 30 },
     assets: {},
-    component: Title,
+    timeline: () => Film.shot(Title, Effect.void, { length: "3 seconds" }),
   }),
 )
 ```
@@ -62,8 +63,8 @@ The [docs site](apps/docs) has the guides and the API reference.
 
 - **Composing.** `Video.view` components on a small vocabulary (`h.group`, `h.stack`, `h.layer`,
   `h.rect`, `h.ellipse`, `h.path`, `h.label`, `h.span`, `h.image`, `h.video`, `h.mask`),
-  `VideoUI.composition` for one component, and `Film.composition` for a film made from its
-  timeline: shots one after another, the sounds and lines they play, and transitions centred on
+  and `Film.composition` for a film made from its timeline, one view alone a film of one shot:
+  shots one after another, the sounds and lines they play, and transitions centred on
   each cut.
 - **Text and layout** from the fonts' own metrics: anchors, lines, wrapping, boxes, badges and
   stacks, with no measuring in the view, and text along any curve. Fonts are faces under keys you
@@ -85,7 +86,7 @@ The [docs site](apps/docs) has the guides and the API reference.
   glass, toon shading and outlines, a sun that casts soft shadows, colored lamps and spots, a
   drawn sky, ambient occlusion, low fog, bloom, rays of light, focus and motion blur, and
   `Space.project` for labels that follow 3D things.
-- **Animation**: easing, interpolation, physical springs, keyframes, staggers, typewriter text,
+- **Animation**: easing, tracks of points each eased its own way, physical springs, typewriter text,
   and random numbers and smooth noise that are the same on every render.
   Values that animation pushes past their range are clamped, not rejected.
 - **Sound**: clips placed by frame, music ducked under voice, a limiter, generated WAVs, and
@@ -178,8 +179,8 @@ bun run corte render examples/showcase/Showcase.ts --input props.json --output o
 - [`examples/features/Caballo.ts`](examples/features/Caballo.ts) plays a chess endgame with models
   read from OBJ files: Spot the cow is the knight, and forks king and rook; the Utah teapot is the
   queen, and pours.
-- [`examples/showcase/Showcase.ts`](examples/showcase/Showcase.ts) replays recorded title edits
-  from its `--input`, with `Replay`.
+- [`examples/showcase/Showcase.ts`](examples/showcase/Showcase.ts) takes recorded title edits
+  from its `--input`, and draws each frame with the title as of that frame.
 - [`examples/hello-video`](examples/hello-video) compares Effect UI's
   prerender, a mounted preview and a direct scene DSL in a benchmark.
 

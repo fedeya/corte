@@ -1,8 +1,14 @@
+import type * as Component from "effect/ui/Component"
 import type * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
 import * as Schema from "effect/Schema"
 import type { FrameIndex, Spec } from "./composition.ts"
 import type * as Cut from "./cut.ts"
+import { drawCaption } from "./effect-ui/renderer.ts"
+import type { Provided } from "./effect-ui/shared.ts"
+import type * as VideoUI from "./effect-ui/video-ui.ts"
+import type { View } from "./film.ts"
+import type { ReadsOnly } from "./internal/reads.ts"
 import * as Rate from "./internal/rate.ts"
 import type { FrameRate } from "./internal/rate.ts"
 import type * as Assets from "./render/assets.ts"
@@ -70,7 +76,7 @@ export interface CaptionFrame {
  * A film's captions, from the lines said with a caption: how long each stays after its line ends, at
  * most until the next starts, and, to burn them in, how one is drawn over the picture, once over
  * every frame, transitions included. `draw` returns a frame transparent but for the caption, such as
- * `Captions.box()` or `VideoUI.overlay(Caption)`. Without it, they're only exported, by
+ * `Captions.box()` or `Captions.view(Caption)`. Without it, they're only exported, by
  * `corte captions`.
  *
  * @category drawing
@@ -185,3 +191,65 @@ export const toVtt = (list: ReadonlyArray<Cue>, fps: FrameRate) =>
         `${cue.speaker === undefined ? "" : `<v ${escape(cue.speaker)}>`}${escape(cue.text)}\n`,
     )
     .join("\n")}`
+
+// What a caption reads: what a shot's view does, the film's moment, its fonts and its cut, and no key
+// of its own.
+type CaptionReads<S> = ReadsOnly<
+  Exclude<S, Provided | Component.Shared<"CutProvider">>,
+  "a caption reads only Video.Time, Video.Fonts, Video.Size and Cut.Cut",
+  "a caption needs no service and no atom: draw it from the caption and the cut"
+>
+
+/**
+ * Burned-in captions drawn by a component, as `box` draws the usual subtitle, for `Film.composition`'s
+ * `captions: { draw: Captions.view(Caption) }`. A component whose props are `{ caption }` takes the
+ * caption on screen; one with props of its own maps it to them,
+ * `Captions.view(Caption, (caption) => ({ caption, size: 44 }))`. Draw only the caption; the rest
+ * of the frame stays transparent over the picture.
+ *
+ * A caption reads what a shot's view reads: the film's moment, its fonts and its cut, so one styled
+ * by the shot it's over finds that shot with `Cut.at` and tells it with `Cut.is`. Its moment is the
+ * film's, with `frame` counted from the film's start: `Video.since(now, shot.start)` counts the
+ * frames since the cut. Over a transition, `Cut.at` gives the shot that enters from the frame its
+ * cut falls on, halfway through: a caption styled by it changes there, at once.
+ *
+ * ```ts
+ * import { Captions, Cut, Video } from "corte"
+ * import { Option, Schema } from "effect"
+ *
+ * const Night = Video.view({ name: "Night", view: (h) => h.rect.geometry({ x: 0, y: 0, width: 1920, height: 1080 }) })
+ *
+ * // White, and gold over the night shot.
+ * const Caption = Video.view({
+ *   name: "Caption",
+ *   props: Schema.Struct({ caption: Captions.Active }),
+ *   reads: { time: Video.Time, cut: Cut.Cut },
+ *   view: (h, { caption }) => {
+ *     const night = Option.exists(Cut.at(h.reads.cut, h.reads.time.at), Cut.is(Night))
+ *     return h.label
+ *       .geometry({ x: 960, y: 1000 })
+ *       .style({ fontSize: 44, fill: night ? "#FFD048" : "#FFFFFF", anchor: "middle" })
+ *       .children(caption.text)
+ *   },
+ * })
+ *
+ * export const draw = Captions.view(Caption)
+ * ```
+ *
+ * @category drawing
+ */
+export function view<const Name extends string, Model, Msg, Events, S = never>(
+  component: View<Name, { readonly caption: Active }, Model, Msg, Events, S> & CaptionReads<S>,
+): (caption: Active, at: CaptionFrame) => Effect.Effect<Scene.Frame, VideoUI.SceneTreeError>
+export function view<const Name extends string, Props, Model, Msg, Events, S = never>(
+  component: View<Name, Props, Model, Msg, Events, S> & CaptionReads<S>,
+  props: (caption: Active) => Props,
+): (caption: Active, at: CaptionFrame) => Effect.Effect<Scene.Frame, VideoUI.SceneTreeError>
+// The overloads check what a caption reads; past them, it reads what a shot's view does, and a
+// component that takes the caption alone gets it through its own Schema.
+export function view<Props>(
+  component: View<string, Props, unknown, unknown, unknown>,
+  props?: (caption: Active) => Props,
+): (caption: Active, at: CaptionFrame) => Effect.Effect<Scene.Frame, VideoUI.SceneTreeError> {
+  return drawCaption(component, props)
+}

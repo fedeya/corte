@@ -9,7 +9,7 @@ import * as SchemaTransformation from "effect/SchemaTransformation"
 import * as Digest from "effect/crypto/Digest"
 import * as ChildProcess from "effect/process/ChildProcess"
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner"
-import * as Output from "@corte/core/Output"
+import * as Output from "@corte/core/internal/output"
 import * as Credits from "./credits.ts"
 
 // Pictures made by a generator from a prompt and reference pictures. A generator is someone else's

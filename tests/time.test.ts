@@ -4,7 +4,7 @@ import { Atom } from "effect/reactivity"
 import { Component, UiAtom, UiSchema } from "effect/ui"
 import { Duration, Effect, Option, Schema } from "effect"
 import { assets } from "../examples/hello-video/settings.ts"
-import { Assets, Captions, Composition, Cut, Film, Moment, Replay, type Scene, Speech, Video, VideoUI } from "corte"
+import { Assets, Captions, Composition, Cut, Film, Moment, Replay, Scene, Speech, Video, VideoUI } from "corte"
 import { services } from "./support.ts"
 
 const viewport = { width: 40, height: 24 }
@@ -207,7 +207,11 @@ it.effect("draws a whole composition from the moment and the fonts, with no prop
       view: (h) =>
         Line(h, `${h.reads.time.frame} ${Video.textWidth(h.reads.fonts, "corte", 10) > 0 ? "measured" : "unmeasured"}`),
     })
-    const whole = VideoUI.composition({ video: { ...format, durationInFrames: 6 }, assets, component: Measured })
+    const whole = Film.composition({
+      video: format,
+      assets,
+      timeline: () => Film.shot(Measured, Effect.void, { length: "0.6 seconds" }),
+    })
     const prepared = yield* Composition.prepare(whole, undefined)
     expect(texts((yield* prepared.sceneAt(Composition.FrameIndex.make(3))).root)).toEqual(["3 measured"])
   }).pipe(Effect.provide(services)),
@@ -232,7 +236,11 @@ it.effect("draws at a moment of its own, whatever the moment around it", () =>
           ),
         ),
     })
-    const whole = VideoUI.composition({ video: { ...format, durationInFrames: 6 }, assets, component: Callback })
+    const whole = Film.composition({
+      video: format,
+      assets,
+      timeline: () => Film.shot(Callback, Effect.void, { length: "0.6 seconds" }),
+    })
     const prepared = yield* Composition.prepare(whole, undefined)
     expect(texts((yield* prepared.sceneAt(Composition.FrameIndex.make(3))).root)).toEqual([
       "here 3",
@@ -492,8 +500,18 @@ it.effect("draws each shot of a film alone as the film draws it, on every frame 
     const never = yield* Effect.flip(Film.still(prepared, C, { at: Duration.infinity }))
     expect(never).toMatchObject({ reason: { _tag: "OutsideSceneError", scene: "C" } })
     const Plain = Video.view({ name: "Plain", view: (h) => Line(h, "plain") })
+    // A composition made by hand, from the Scene IR: it has no shots.
     const other = yield* Composition.prepare(
-      VideoUI.composition({ video: { ...format, durationInFrames: 3 }, assets, component: Plain }),
+      Composition.make({
+        video: { ...format, durationInFrames: 3 },
+        assets,
+        prepare: () =>
+          Effect.succeed(() =>
+            Effect.succeed(
+              Scene.Frame({ width: format.width, height: format.height, root: Scene.Group({ children: [] }) }),
+            ),
+          ),
+      }),
     )
     const notFilm = yield* Effect.flip(Film.still(other, Plain))
     expect(notFilm).toMatchObject({ reason: { _tag: "UnknownShotError", view: "Plain", shots: [] } })
@@ -559,7 +577,7 @@ it.effect("hands burned-in captions the film's moment", () =>
       video: format,
       assets,
       timeline: () => Film.shot(Reel, Effect.andThen(Voice.say("hi", { wait: false }), Effect.sleep("0.6 seconds"))),
-      captions: { draw: VideoUI.overlay(Caption) },
+      captions: { draw: Captions.view(Caption) },
     }).pipe(Composition.provide(hush))
     const prepared = yield* Composition.prepare(whole, undefined)
     expect(texts((yield* prepared.sceneAt(Composition.FrameIndex.make(1))).root)).toContain("hi at 1")
@@ -589,7 +607,7 @@ it.effect("hands burned-in captions the film's cut, to style one by the shot it'
     })
     // What each caption is drawn with, to draw another caption with.
     const frames: Array<Captions.CaptionFrame> = []
-    const draw = VideoUI.overlay(Caption)
+    const draw = Captions.view(Caption)
     const whole = Film.composition({
       video: format,
       assets,
@@ -629,18 +647,14 @@ it.effect("hands burned-in captions the film's cut, to style one by the shot it'
       props: Schema.Struct({ caption: Captions.Active, size: Schema.Finite }),
       view: (h, { caption, size }) => Line(h, `${caption.text} ${size}`),
     })
-    // A composition's component is drawn with no film, so with no cut.
-    const OnCut = Video.view({ name: "OnCut", reads: { cut: Cut.Cut }, view: (h) => Line(h, String(h.reads.cut.fps)) })
     const misuses = [
       // @ts-expect-error A caption reads only Video.Time, Video.Fonts, Video.Size and Cut.Cut.
-      VideoUI.overlay(Moody),
+      Captions.view(Moody),
       // @ts-expect-error A caption with props of its own needs them mapped from the caption.
-      VideoUI.overlay(Sized),
-      // @ts-expect-error A composition's component reads only Video.Time, Video.Fonts and Video.Size.
-      VideoUI.composition({ video: { ...format, durationInFrames: 6 }, assets, component: OnCut }),
+      Captions.view(Sized),
     ]
-    expect(misuses).toHaveLength(3)
-    const sized = yield* VideoUI.overlay(Sized, (caption) => ({ caption, size: 44 }))(
+    expect(misuses).toHaveLength(2)
+    const sized = yield* Captions.view(Sized, (caption) => ({ caption, size: 44 }))(
       { text: "hi", age: 0, remaining: 3 },
       frame,
     )
@@ -699,7 +713,11 @@ it.effect("takes slow motion and unkeyed windows", () =>
         )
       },
     })
-    const whole = VideoUI.composition({ video: { ...format, durationInFrames: 6 }, assets, component: Slow })
+    const whole = Film.composition({
+      video: format,
+      assets,
+      timeline: () => Film.shot(Slow, Effect.void, { length: "0.6 seconds" }),
+    })
     const prepared = yield* Composition.prepare(whole, undefined)
     expect(texts((yield* prepared.sceneAt(Composition.FrameIndex.make(5))).root)).toEqual(["slow 2.5", "then"])
   }).pipe(Effect.provide(services)),

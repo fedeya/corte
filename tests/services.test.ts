@@ -2,7 +2,6 @@ import { expect, it } from "@effect/vitest"
 import { Effect, Fiber, FileSystem, Layer, Option, Path, Ref, Schema, Stream } from "effect"
 import { TestClock } from "effect/testing"
 import { assets } from "../examples/hello-video/settings.ts"
-import { keyframes } from "corte/Animation"
 import { FrameIndex, make, prepare } from "corte/Composition"
 import { Movie, Resvg, Scene } from "corte"
 import { Rasterizer } from "corte/Rasterizer"
@@ -188,16 +187,4 @@ it.effect("writes only the frames a sink is for, drawn for its format, and says 
     const clear = yield* failed({ transparent: true }, { output: "film.mp4" })
     expect(clear).toMatchObject({ _tag: "WrongTransparencyError", frame: 0, transparent: true })
   }).pipe(Effect.provide(services)),
-)
-
-it.effect("rejects keyframes out of order in the error channel", () =>
-  Effect.gen(function* () {
-    const error = yield* Effect.flip(
-      keyframes([
-        { frame: 4, value: 0 },
-        { frame: 2, value: 1 },
-      ]),
-    )
-    expect(error.message).toContain("Keyframe 2 must come after frame 4")
-  }),
 )

@@ -142,7 +142,7 @@ const cameraAt = (frame: number, swallowed: number, kick: number): Space.Camera 
     }
   }
   // Into the core.
-  const t = Animation.Easing.easeIn(Animation.progress(swallowed, 0, 40))
+  const t = Animation.Easing.easeIn(Animation.progress(swallowed, 0, 40, "easeOut"))
   return {
     position: along([hub[0], hub[1] - 0.6 * (1 - t), hub[2]], front, lerp(10.5, 0.6, t)),
     target: hub,

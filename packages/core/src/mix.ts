@@ -4,7 +4,8 @@ import * as Option from "effect/Option"
 import { Filter, gainOf, now, refuse, type Role, Timeline } from "./internal/timeline.ts"
 
 // The mix over time: a role fades to a gain from now, as a DAW's automation lane, and the filters a
-// sound or a line goes through before it's mixed, as a channel strip's inserts.
+// sound or a line goes through before it's mixed, as a channel strip's inserts. Chains of them made
+// for a voice, a radio or a hall, are in `Futz`.
 
 export { Filter, Role } from "./internal/timeline.ts"
 
@@ -23,9 +24,9 @@ export const highpass = (frequency: number): Filter => Filter.cases.Highpass.mak
  * Cuts what is above `frequency`, in hertz, from 20 to 20,000: duller, as through a wall.
  *
  * ```ts
- * import { Mix, Sound } from "corte"
+ * import { Foley, Mix, Sound } from "corte"
  *
- * export const muffled = Sound.play(Sound.impact, { filters: [Mix.lowpass(900)] })
+ * export const muffled = Sound.play(Foley.impact(), { filters: [Mix.lowpass(900)] })
  * ```
  *
  * @category filters
@@ -41,7 +42,7 @@ export const drive = (amount: number): Filter => Filter.cases.Drive.make({ amoun
 
 /**
  * Repeats it `delay` later, from 10 milliseconds to 2 seconds, each repeat `decay` as loud as the
- * one before, from 0 to 1: a room, a canyon.
+ * one before, from 0 to 1: a canyon, a slapback. A room rings with `reverb` instead.
  *
  * @category filters
  */
@@ -49,41 +50,70 @@ export const echo = (options: { readonly delay: Duration.Input; readonly decay: 
   Filter.cases.Echo.make({ delay: Duration.fromInputUnsafe(options.delay), decay: options.decay }, unchecked)
 
 /**
- * A voice through a megaphone: thin, loud and a little broken.
+ * Raises or lowers by `gain` decibels, from -24 to 24, a band around `frequency`, in hertz, `width`
+ * octaves wide, from 0.1 to 4, one by default: a nasal honk at 1,000 Hz, a chest at 150.
+ *
+ * @category filters
+ */
+export const eq = (options: {
+  readonly frequency: number
+  readonly gain: number
+  readonly width?: number | undefined
+}): Filter =>
+  Filter.cases.Eq.make({ frequency: options.frequency, gain: options.gain, width: options.width ?? 1 }, unchecked)
+
+/**
+ * Keeps `bits` bits of each sample, from 1 to 16, and `sampleRate` samples a second, from 1,000 to 48,000,
+ * 48,000 by default: the grain of a toy, a game console, a robot.
+ *
+ * @category filters
+ */
+export const crush = (options: { readonly bits: number; readonly sampleRate?: number | undefined }): Filter =>
+  Filter.cases.Crush.make({ bits: options.bits, sampleRate: options.sampleRate ?? 48_000 }, unchecked)
+
+/**
+ * Evens out its loud and quiet parts, `amount` from 0, untouched, to 1, flat and close: a radio
+ * host, a voice in your ear.
+ *
+ * @category filters
+ */
+export const compress = (amount: number): Filter => Filter.cases.Compress.make({ amount }, unchecked)
+
+/**
+ * Rings in a space whose sound dies away over `tail`, from 100 milliseconds, a small room, to 10
+ * seconds, a cathedral, `wet` from 0, dry, to 1, all space, 0.5 by default. Its tail rings on past
+ * the sound's end.
  *
  * ```ts
  * import { Effect } from "effect"
  * import { Mix, Speech } from "corte"
  *
- * class Arcade extends Speech.Voice<Arcade>()("film/Arcade") {}
+ * class Priest extends Speech.Voice<Priest>()("film/Priest") {}
  *
- * export const ready = Effect.asVoid(Arcade.say("Player one. Ready!", { filters: Mix.megaphone }))
+ * export const sermon = Effect.asVoid(Priest.say("Let us pray.", { filters: [Mix.reverb({ tail: "4 seconds" })] }))
  * ```
  *
  * @category filters
  */
-export const megaphone: ReadonlyArray<Filter> = [highpass(550), lowpass(3400), drive(0.6)]
+export const reverb = (options: { readonly tail: Duration.Input; readonly wet?: number | undefined }): Filter =>
+  Filter.cases.Reverb.make({ tail: Duration.fromInputUnsafe(options.tail), wet: options.wet ?? 0.5 }, unchecked)
 
 /**
- * A voice on the radio.
+ * Moves it `semitones` up or down, from -12 to 12, at its own speed: a monster at -7, a chipmunk at
+ * 9.
  *
  * @category filters
  */
-export const radio: ReadonlyArray<Filter> = [highpass(250), lowpass(5000), drive(0.2)]
+export const pitch = (semitones: number): Filter => Filter.cases.Pitch.make({ semitones }, unchecked)
 
 /**
- * A voice on the phone.
+ * Swells and dips its loudness `frequency` times a second, from 0.1 to 20, `depth` from 0, steady, to 1,
+ * to silence: a wobbling signal, a ghost.
  *
  * @category filters
  */
-export const telephone: ReadonlyArray<Filter> = [highpass(400), lowpass(3200)]
-
-/**
- * A voice in a big empty hall.
- *
- * @category filters
- */
-export const hall: ReadonlyArray<Filter> = [echo({ delay: "90 millis", decay: 0.4 })]
+export const tremolo = (options: { readonly frequency: number; readonly depth: number }): Filter =>
+  Filter.cases.Tremolo.make({ frequency: options.frequency, depth: options.depth }, unchecked)
 
 /**
  * Fades every sound of `role` to the gain `to`, from now, over `over`: at once without it. A gain

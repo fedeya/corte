@@ -2,7 +2,7 @@ import { Command, Component, Subscription, UiSchema } from "effect/ui"
 import { expect, it } from "@effect/vitest"
 import { Effect, Queue, Schema, Stream } from "effect"
 import { assets } from "../examples/hello-video/settings.ts"
-import { Assets, Composition, Pixels, Replay, Video, VideoUI } from "corte"
+import { Assets, Composition, Film, Pixels, Replay, Video, VideoUI } from "corte"
 import { services } from "./support.ts"
 
 const ReadyChildEvents = UiSchema.TaggedEnum({ Ready: {} })
@@ -91,15 +91,20 @@ it.effect("draws a stateless view as a whole composition", () =>
   Effect.gen(function* () {
     const Bar = Video.view({
       name: "Bar",
-      props: Schema.Struct({ frame: Composition.FrameIndex, label: Schema.String }),
-      view: (h, { frame, label }) =>
+      props: Schema.Struct({ label: Schema.String }),
+      reads: { time: Video.Time },
+      view: (h, { label }) =>
         h.group(
-          h.rect.geometry({ x: 0, y: 0, width: frame * 4, height: 4 }).style({ fill: "#FFFFFF" }),
+          h.rect.geometry({ x: 0, y: 0, width: h.reads.time.frame * 4, height: 4 }).style({ fill: "#FFFFFF" }),
           h.label.geometry({ x: 0, y: 20 }).style({ fontSize: 10, fill: "#FFFFFF" }).children(label),
         ),
     })
-    const video = { width: 40, height: 24, fps: 10, durationInFrames: 6 }
-    const whole = VideoUI.composition({ video, assets, component: Bar, props: (frame) => ({ frame, label: "whole" }) })
+    const video = { width: 40, height: 24, fps: 10 }
+    const whole = Film.composition({
+      video,
+      assets,
+      timeline: () => Film.shot(Bar, Effect.succeed({ label: "whole" }), { length: "0.6 seconds" }),
+    })
     const prepared = yield* Composition.prepare(whole, undefined)
     const scene = yield* prepared.sceneAt(Composition.FrameIndex.make(3))
     expect(scene.root.children[0]).toMatchObject({ _tag: "Rect", width: 12 })
@@ -242,6 +247,183 @@ it.effect("names the view that drew a value the scene doesn't take, and the valu
   }),
 )
 
+it.effect("lays a view out at another size, where it's placed", () =>
+  Effect.gen(function* () {
+    const Card = Video.view({
+      name: "Card",
+      reads: { size: Video.Size },
+      view: (h) => h.rect.geometry({ x: 0, y: 0, width: h.reads.size.width, height: h.reads.size.height }),
+    })
+    const Split = Video.view({
+      name: "Split",
+      view: (h) =>
+        h.group(
+          Video.sized(h, { key: "left", width: 20, height: 24 }, () => Card(h, {})),
+          h.group
+            .translateBy({ x: 20, y: 0 })
+            .children(Video.sized(h, { key: "right", width: 20, height: 24 }, () => Card(h, {}))),
+        ),
+    })
+    const { scene } = yield* VideoUI.prerender(Split, {}, { width: 40, height: 24 })
+    expect(
+      JSON.stringify(scene)
+        .match(/"_tag":"Rect"[^}]*/g)
+        ?.map((rect) => rect.includes('"width":20')),
+    ).toEqual([true, true])
+  }),
+)
+
+it.effect("lays out textures side by side, and one inside another, each at its own size", () =>
+  Effect.gen(function* () {
+    const Plain = Pixels.source("Plain", { params: Schema.Struct({}), draw: ({ rgba }) => rgba.fill(255) })
+    const Fill = Video.view({
+      name: "Fill",
+      reads: { size: Video.Size },
+      view: (h) => h.rect.geometry({ x: 0, y: 0, width: h.reads.size.width, height: h.reads.size.height }),
+    })
+    // Two textures of one source, side by side, and a third in a pixels inside the second.
+    const Screens = Video.view({
+      name: "Screens",
+      view: (h) =>
+        h.pixels
+          .source(Plain.with({}))
+          .geometry({ x: 0, y: 0, width: 40, height: 24 })
+          .children(
+            h.texture.name("left").geometry({ width: 8, height: 6 }).children(Fill(h, {})),
+            h.texture
+              .name("right")
+              .geometry({ width: 12, height: 10 })
+              .children(
+                Fill(h, {}),
+                h.pixels
+                  .source(Plain.with({}))
+                  .geometry({ x: 0, y: 0, width: 12, height: 10 })
+                  .children(h.texture.name("inner").geometry({ width: 4, height: 2 }).children(Fill(h, {}))),
+              ),
+          ),
+    })
+    // A world in a world, as a TV showing itself: one helper draws its texture at every depth,
+    // and another view draws it again.
+    const World = (h: Video.H, depth: number): Video.Content =>
+      h.group(
+        h.pixels
+          .source(Plain.with({}))
+          .geometry({ x: 0, y: 0, width: 40, height: 24 })
+          .children(
+            h.texture
+              .name("screen")
+              .geometry({ width: 6 + depth, height: 3 })
+              .children(Fill(h, {})),
+          ),
+        depth > 0 ? World(h, depth - 1) : h.group(),
+      )
+    const Small = Video.view({ name: "Small", view: (h) => World(h, 0) })
+    const Tv = Video.view({ name: "Tv", view: (h) => h.group(World(h, 2), Small(h, {})) })
+    // `Video.Content`, which the helper returns, may read any of what a film shares.
+    const { fonts } = yield* Assets.load(assets, { fps: 30, width: 40 })
+    const nested = yield* VideoUI.prerender(
+      Tv,
+      {},
+      { width: 40, height: 24 },
+      {
+        shared: [
+          [Video.Size, { width: 40, height: 24 }],
+          [Video.Fonts, fonts],
+          [Video.Time, Video.makeNow({ frame: 0, fps: 30, durationInFrames: 30 })],
+        ],
+      },
+    )
+    expect(
+      JSON.stringify(nested.scene)
+        .match(/"_tag":"Rect"[^}]*/g)
+        ?.map((rect) => rect.match(/"width":(\d+)/)?.[1]),
+    ).toEqual(["8", "7", "6", "6"])
+    const { scene } = yield* VideoUI.prerender(
+      Screens,
+      {},
+      { width: 40, height: 24 },
+      { shared: [[Video.Size, { width: 40, height: 24 }]] },
+    )
+    const sizes = JSON.stringify(scene)
+      .match(/"_tag":"Rect"[^}]*/g)
+      ?.map((rect) =>
+        rect
+          .match(/"width":(\d+),"height":(\d+)/)
+          ?.slice(1)
+          .join("×"),
+      )
+    expect(sizes).toEqual(["8×6", "12×10", "4×2"])
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect("gives what a texture holds its size, so a view that reads it only there needs no other", () =>
+  Effect.gen(function* () {
+    const Plain = Pixels.source("Plain", { params: Schema.Struct({}), draw: ({ rgba }) => rgba.fill(255) })
+    const Fill = Video.view({
+      name: "Fill",
+      reads: { size: Video.Size },
+      view: (h) => h.rect.geometry({ x: 0, y: 0, width: h.reads.size.width, height: 1 }),
+    })
+    // Rendered with nothing shared: the texture is the only owner of its size the view needs.
+    const Screen = Video.view({
+      name: "Screen",
+      view: (h) =>
+        h.pixels
+          .source(Plain.with({}))
+          .geometry({ x: 0, y: 0, width: 4, height: 4 })
+          .children(h.texture.name("a").geometry({ width: 2, height: 2 }).children(Fill(h, {}))),
+    })
+    const { scene } = yield* VideoUI.prerender(Screen, {}, { width: 4, height: 4 })
+    expect(
+      JSON.stringify(scene)
+        .match(/"_tag":"Rect"[^}]*/g)
+        ?.map((rect) => rect.match(/"width":(\d+)/)?.[1]),
+    ).toEqual(["2"])
+  }),
+)
+
+it.effect("draws a stateful component's textures through a view, each at its own size", () =>
+  Effect.gen(function* () {
+    const Plain = Pixels.source("Plain", { params: Schema.Struct({}), draw: ({ rgba }) => rgba.fill(255) })
+    const Fill = Video.view({
+      name: "Fill",
+      reads: { size: Video.Size },
+      view: (h) => h.rect.geometry({ x: 0, y: 0, width: h.reads.size.width, height: h.reads.size.height }),
+    })
+    const Screen = (h: Video.H, width: number) =>
+      h.pixels
+        .source(Plain.with({}))
+        .geometry({ x: 0, y: 0, width: 40, height: 24 })
+        .children(h.texture.name("screen").geometry({ width, height: 3 }).children(Fill(h, {})))
+    // Two textures of one name, drawn by a view the component places with its Model.
+    const Screens = Video.view({
+      name: "Screens",
+      props: Schema.Struct({ wide: Schema.Finite }),
+      view: (h, { wide }) => h.group(Screen(h, 5), Screen(h, wide)),
+    })
+    const Wall = Video.component({
+      name: "Wall",
+      model: Schema.Struct({ wide: Schema.Finite }),
+      message: Schema.Never,
+    }).make({ init: () => ({ wide: 9 }), update: {}, view: (h, model) => Screens(h, { props: { wide: model.wide } }) })
+    const shared = { shared: [[Video.Size, { width: 40, height: 24 }]] } as const
+    const { scene } = yield* VideoUI.prerender(Wall, {}, { width: 40, height: 24 }, shared)
+    expect(
+      JSON.stringify(scene)
+        .match(/"_tag":"Rect"[^}]*/g)
+        ?.map((rect) => rect.match(/"width":(\d+)/)?.[1]),
+    ).toEqual(["5", "9"])
+    // Drawn in the component's own view, it says where to draw it instead.
+    const Direct = Video.component({ name: "Direct", model: Schema.Struct({}), message: Schema.Never }).make({
+      init: () => ({}),
+      update: {},
+      view: (h) => Screen(h, 5),
+    })
+    const failed = yield* Effect.flip(VideoUI.prerender(Direct, {}, { width: 40, height: 24 }, shared))
+    expect(failed.message).toContain("draw this one in a Video.view, and place that view where it goes")
+  }),
+)
+
 it.effect("replays recorded edits into a Model, and refuses edits that issue Commands", () =>
   Effect.gen(function* () {
     const Edit = UiSchema.TaggedEnum({ Retitle: { title: Schema.String }, Shout: {} })
@@ -256,14 +438,21 @@ it.effect("replays recorded edits into a Model, and refuses edits that issue Com
       update: { Retitle: ($, { title }) => $.evolve({ title }), Shout: ($) => $.run(Noisy.make({})) },
       view: (h) => h.group(),
     })
-    const edits: ReadonlyArray<{ readonly frame: number; readonly message: typeof Edit.Type }> = [
-      { frame: 5, message: Edit.Retitle({ title: "Second" }) },
-      { frame: 8, message: Edit.Shout() },
-    ]
-    const modelAt = Replay.prepare({ component: Titled, initialProps: { title: "First" }, events: edits })
-    expect(yield* modelAt(3)).toEqual({ title: "First" })
+    // Written in the call: any frame is asked for, not only the ones recorded.
+    const modelAt = Replay.prepare({
+      component: Titled,
+      initialProps: { title: "First" },
+      events: [
+        { frame: 5, message: Edit.Retitle({ title: "Second" }) },
+        { frame: 8, message: Edit.Shout() },
+      ],
+    })
+    const frame: number = 3
+    expect(yield* modelAt(frame)).toEqual({ title: "First" })
     expect(yield* modelAt(6)).toEqual({ title: "Second" })
     const error = yield* Effect.flip(modelAt(9))
     expect(error).toMatchObject({ _tag: "ReplayError", frame: 9, issued: "Commands" })
+    // Between two frames, as slow motion draws, it fails the same way.
+    expect(yield* Effect.flip(modelAt(8.5))).toMatchObject({ _tag: "ReplayError", frame: 8.5 })
   }),
 )

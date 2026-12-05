@@ -5,7 +5,7 @@ import * as Schema from "effect/Schema"
 import * as Stream from "effect/Stream"
 import * as ChildProcess from "effect/process/ChildProcess"
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner"
-import * as Output from "@corte/core/Output"
+import * as Output from "@corte/core/internal/output"
 
 // Contact sheets of pictures, to see many in one look: each under its number and name, and one
 // with transparency shown twice, on light and on dark, where a halo can't hide. Pictures come in

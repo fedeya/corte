@@ -5,8 +5,9 @@ import { framesBefore } from "../internal/frames.ts"
 import * as Rate from "../internal/rate.ts"
 import * as MomentValue from "../moment.ts"
 import * as Metrics from "../text/metrics.ts"
-import * as Scene from "../scene.ts"
-import { component, type Drawn, type H } from "./elements.ts"
+import { component, countingTextures, type Drawn, type H, type Size, SizeProvider } from "./elements.ts"
+
+export { Size, SizeProvider } from "./elements.ts"
 
 // What every part of a frame's tree shares, as Effect UI shared state: the moment it's at, and the
 // fonts it measures text with. Readers name the keys, `reads: { time: Video.Time }`; the owners
@@ -136,33 +137,6 @@ export const Time = Component.sharedKey({ name: "TimeProvider", schema: Now })
  */
 export const Fonts = Component.sharedKey({ name: "FontsProvider", schema: Metrics.Fonts })
 export type Fonts = Metrics.Fonts
-
-/**
- * The size of the frame, in pixels: `reads: { size: Video.Size }`, then `h.reads.size`. VideoUI
- * puts it above everything it draws, so one view lays out a 16:9 and a 9:16 version of a film
- * from its size alone.
- *
- * ```ts
- * import { Video } from "corte"
- *
- * // A title that sits a tenth of the way up from the bottom, in the middle, at any size.
- * export const Lower = Video.view({
- *   name: "Lower",
- *   reads: { size: Video.Size },
- *   view: (h) => {
- *     const { width, height } = h.reads.size
- *     return h.label
- *       .geometry({ x: width / 2, y: height * 0.9 })
- *       .style({ fontSize: Math.min(width, height) / 12, anchor: "middle", maxWidth: width * 0.8 })
- *       .children("corte")
- *   },
- * })
- * ```
- *
- * @category shared state
- */
-export const Size = Component.sharedKey({ name: "SizeProvider", schema: Scene.Viewport })
-export type Size = Scene.Viewport
 
 /**
  * What reading the moment adds to a component's requirements.
@@ -303,15 +277,6 @@ export const FontsProvider = component({
   shares: { key: Fonts, schema: Metrics.Fonts, value: ({ props }) => props.fonts },
 }).make({ init: () => ({}), update: {} })
 
-/** Shares the frame's size with everything below it. */
-export const SizeProvider = component({
-  name: "SizeProvider",
-  props: Schema.Struct({ size: Scene.Viewport }),
-  model: Schema.Struct({}),
-  message: Schema.Never,
-  shares: { key: Size, schema: Scene.Viewport, value: ({ props }) => props.size },
-}).make({ init: () => ({}), update: {} })
-
 /**
  * A window of the stretch it's in, as Remotion's `<Sequence from>`: `draw` runs only from frame
  * `from`, for `durationInFrames` or to the end, and gets the window's moment, whose frames count
@@ -358,7 +323,8 @@ export const during = <Msg, R = never>(h: H<Msg>, window: Window, draw: (now: No
     props: windowProps(window),
     // Open on the frames before where it ends, exactly: off the grid, a frame can fall past its end
     // and still before the whole frames it rounds up to.
-    view: ({ now, length }) => (now.frame >= 0 && now.frame < length ? draw(now) : h.group()),
+    view: ({ now, length }) =>
+      now.frame >= 0 && now.frame < length ? countingTextures(h, () => draw(now)) : h.group(),
   })
 
 /**
@@ -399,50 +365,45 @@ export function at<Msg, R = never>(
 ): View.Child<Msg, Exclude<R, Timed> | Timed> {
   if ("now" in options) {
     const now = decodeNow(options.now)
-    return TimeAt(h, { key: options.key ?? "at", props: { now }, view: () => draw(now) })
+    return TimeAt(h, { key: options.key ?? "at", props: { now }, view: () => countingTextures(h, () => draw(now)) })
   }
   const { frame } = options
   return TimeStretch(h, {
     key: options.key ?? windowKey("at", options),
     props: frame === undefined ? windowProps(options) : { ...windowProps(options), frame },
-    view: ({ now }) => draw(now),
+    view: ({ now }) => countingTextures(h, () => draw(now)),
   })
 }
 
 /**
  * Draws at another size: what reads `Video.Size` inside gets `width` and `height` instead of the
- * frame's, as `Video.at` gives it another moment. An `h.texture` draws its contents to pixels of
- * their own, at its own size, so a view laid out from `Video.Size` goes inside one this way:
+ * frame's, as `Video.at` gives it another moment. It's drawn in the frame's coordinates still,
+ * from its top-left corner: place it with a group, and clip it there if it spills. An `h.texture`
+ * does this for what it holds, at its own size.
  *
  * ```ts
- * import { Pixels, Video } from "corte"
- * import { Schema } from "effect"
+ * import { Video } from "corte"
  *
- * const Phone = Pixels.source("Phone", { params: Schema.Struct({}), draw: ({ rgba }) => rgba.fill(255) })
- *
- * // A caption laid out from the size it's drawn at.
- * const Caption = Video.view({
- *   name: "Caption",
+ * // A card laid out from the size it's drawn at.
+ * const Card = Video.view({
+ *   name: "Card",
  *   reads: { size: Video.Size },
  *   view: (h) => {
  *     const { width, height } = h.reads.size
- *     return h.label.geometry({ x: width / 2, y: height * 0.9 }).style({ fontSize: height / 10, anchor: "middle" }).children("hi")
+ *     return h.label.geometry({ x: width / 2, y: height / 2 }).style({ fontSize: width / 12, anchor: "middle" }).children("hi")
  *   },
  * })
  *
- * // On a 540×960 screen, it's laid out for the screen, not the frame.
- * export const Screen = Video.view({
- *   name: "Screen",
+ * // A split screen: each half lays the card out for 960×1080, not for the whole frame.
+ * export const Split = Video.view({
+ *   name: "Split",
  *   view: (h) =>
- *     h.pixels
- *       .source(Phone.with({}))
- *       .geometry({ x: 0, y: 0, width: 1920, height: 1080 })
- *       .children(
- *         h.texture
- *           .name("screen")
- *           .geometry({ width: 540, height: 960 })
- *           .children(Video.sized(h, { width: 540, height: 960 }, () => Caption(h, {}))),
+ *     h.group(
+ *       Video.sized(h, { key: "left", width: 960, height: 1080 }, () => Card(h, {})),
+ *       h.group.translateBy({ x: 960, y: 0 }).children(
+ *         Video.sized(h, { key: "right", width: 960, height: 1080 }, () => Card(h, {})),
  *       ),
+ *     ),
  * })
  * ```
  *
@@ -459,6 +420,6 @@ export const sized = <Msg, R = never>(
   return SizeProvider(h, {
     key: key ?? `sized ${given.width}×${given.height}`,
     props: { size: given },
-    view: () => draw(given),
+    view: () => countingTextures(h, () => draw(given)),
   })
 }

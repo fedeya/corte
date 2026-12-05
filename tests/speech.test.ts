@@ -5,6 +5,7 @@ import { stereoPcm16, wavSeconds } from "./fixtures/wav.ts"
 import { inter } from "../examples/hello-video/settings.ts"
 import { Assets, Composition, Film, Speech, Video } from "corte"
 import { services } from "./support.ts"
+import * as SpeechInstall from "../packages/core/src/speech/install.ts"
 
 const video = { width: 32, height: 16, fps: 10 }
 
@@ -105,27 +106,27 @@ it.effect("says how to install a model that isn't there", () =>
       expect(error.message).toBe(
         "Kitten TTS Nano is not installed. Run `corte install speech kitten-nano` to download it once (28 MB)",
       )
-      expect(yield* Speech.installed("kitten-nano")).toBe(false)
+      expect(yield* SpeechInstall.installed("kitten-nano")).toBe(false)
     }),
   ).pipe(Effect.provide(services)),
 )
 
 it("lists every model with what it speaks and needs", () => {
-  expect(Speech.models.map((model) => model.name)).toEqual([...Speech.Model.literals])
-  for (const model of Speech.models) {
+  expect(SpeechInstall.models.map((model) => model.name)).toEqual([...Speech.Model.literals])
+  for (const model of SpeechInstall.models) {
     expect(model.voices).toContain(model.voice)
     expect(model.languages).toContain(model.language)
     expect(model.packages).toContain("onnxruntime-node")
     expect(model.revision).toMatch(/^[0-9a-f]{40}$/)
   }
-  expect(Speech.models.find((model) => model.name === "supertonic-3")?.languages).toContain("es")
+  expect(SpeechInstall.models.find((model) => model.name === "supertonic-3")?.languages).toContain("es")
 })
 
 // The models are hundreds of MB: these run where `corte install speech` put them, which corte tells
 // from its own config, and skip elsewhere.
 const installed = await Effect.runPromise(
-  Effect.forEach(Speech.models, ({ name }) =>
-    Effect.map(Speech.installed(name), (present) => (present ? [name] : [])),
+  Effect.forEach(SpeechInstall.models, ({ name }) =>
+    Effect.map(SpeechInstall.installed(name), (present) => (present ? [name] : [])),
   ).pipe(
     Effect.map((names) => new Set(names.flat())),
     Effect.provide(services),

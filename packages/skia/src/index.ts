@@ -15,7 +15,7 @@ import {
   Rasterizer,
 } from "@corte/core/Rasterizer"
 import type * as Scene from "@corte/core/Scene"
-import * as Svg from "@corte/core/Svg"
+import * as Svg from "@corte/core/internal/svg"
 
 const NativeFunction = Schema.declare(Predicate.isFunction)
 const decodeBinding = Schema.decodeUnknownEffect(Schema.Struct({ CpuRasterizer: NativeFunction }))

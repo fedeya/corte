@@ -488,9 +488,10 @@ describe("corte check", () => {
   )
 
   it.effect(
-    "names a text laid out from Video.Size wholly outside its texture, and nothing once Video.sized gives it the texture's",
+    "lays a view out from its texture's size, and names a text placed for the frame wholly outside the texture",
     () =>
       Effect.gen(function* () {
+        // From Video.Size inside the texture, which is the texture's 100×40.
         const Caption = Video.view({
           name: "Caption",
           reads: { size: Video.Size },
@@ -502,38 +503,60 @@ describe("corte check", () => {
               .children("hi")
           },
         })
-        const Screen = (sized: boolean) =>
+        // Placed by hand for the 320×180 frame.
+        const Placed = Video.view({
+          name: "Placed",
+          view: (h) =>
+            h.label
+              .geometry({ x: 160, y: 162 })
+              .style({ fontSize: 18, anchor: "middle", fill: "#FFFFFF" })
+              .children("hi"),
+        })
+        const Screen = (inside: typeof Caption | typeof Placed) =>
           Video.view({
             name: "Screen",
             view: (h) =>
               h.pixels
                 .source(Stripes.with({}))
                 .geometry({ x: 0, y: 0, width: 320, height: 180 })
-                .children(
-                  h.texture
-                    .name("screen")
-                    .geometry({ width: 100, height: 40 })
-                    .children(
-                      sized ? Video.sized(h, { width: 100, height: 40 }, () => Caption(h, {})) : Caption(h, {}),
-                    ),
-                ),
+                .children(h.texture.name("screen").geometry({ width: 100, height: 40 }).children(inside(h, {}))),
           })
-        const checked = (sized: boolean) =>
+        const checked = (inside: typeof Caption | typeof Placed) =>
           Composition.prepare(
             Film.composition({
               video: { width: 320, height: 180, fps: 10 },
               assets: { ...assets, sources: [Stripes] },
-              timeline: () => Film.shot(Screen(sized), Effect.sleep("1 second")),
+              timeline: () => Film.shot(Screen(inside), Effect.sleep("1 second")),
             }),
           ).pipe(Effect.flatMap((prepared) => Check.check(prepared)))
-        // Laid out for the 320×180 frame, it lands at (160, 162), past the 100×40 texture.
-        const { picture } = yield* checked(false)
+        expect((yield* checked(Caption)).picture).toEqual([])
+        // At (160, 162), past the 100×40 texture.
+        const { picture } = yield* checked(Placed)
         // From the first frame, seen to hold still at the second.
         expect(picture.map(({ code, firstFrame, frames }) => [code, firstFrame, frames])).toEqual([
           ["text_off_texture", 0, 10],
         ])
-        expect(picture[0]?.message).toMatch(/lies wholly outside it, so it doesn't show: .*Video\.sized/)
-        expect((yield* checked(true)).picture).toEqual([])
+        expect(picture[0]?.message).toMatch(/lies wholly outside it, so it doesn't show: .*own 100×40 pixels/)
+
+        // What a texture holds is laid out at its size, under its key, so neither can change after it.
+        const Resized = Video.view({
+          name: "Resized",
+          view: (h) => {
+            const screen = h.texture
+              .name("screen")
+              .key("s")
+              .geometry({ width: 100, height: 40 })
+              .children(Caption(h, {}))
+            // @ts-expect-error a texture's size and key are given before its children
+            void screen.key("t")
+            // Nor after what hands the texture back: a new name, a prop, more children.
+            // @ts-expect-error a texture's size and key are given before its children
+            void screen.name("other").prop("corte/note", 1).children(h.group()).geometry({ width: 1, height: 1 })
+            // @ts-expect-error a texture's size and key are given before its children
+            return screen.geometry({ width: 320, height: 180 })
+          },
+        })
+        expect(Resized).toBeDefined()
       }).pipe(Effect.provide(services)),
   )
 

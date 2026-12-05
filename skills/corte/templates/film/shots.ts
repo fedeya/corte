@@ -83,7 +83,7 @@ export const Turn = Video.view({
           fontSize: size.title,
           font: font.display,
           fill: color.ink,
-          opacity: Animation.progress(Video.since(now, from), 0, 6),
+          opacity: Animation.progress(Video.since(now, from), 0, 6, "easeOut"),
         })
         .children(text)
     return h.group(

@@ -8,17 +8,17 @@ A film's sound is what its timeline plays where it is: sounds, synthesized or fr
 
 ## Sound effects
 
-`Sound` makes the effects a video cuts on, synthesized in TypeScript, with nothing to find or license. Each is a sound a film's timeline plays where it is, `Sound.play(Sound.impact)`; those that take options, as a whoosh's length, are one sound for each.
+`Foley` is a catalog of the effects a video cuts on, synthesized in TypeScript, with nothing to find or license, as `GoogleFonts` is of fonts. Each is a function of its options, a whoosh's `length`, a hit's `rate`, played faster or slower as a tape, and a film's timeline plays it where it is, `Sound.play(Foley.impact())`. Each is made with `Sound.make` from corte's public API, so any of them can be copied from its source and changed.
 
 ```ts
 import { Effect } from "effect"
-import { Sound } from "corte"
+import { Foley, Sound } from "corte"
 
 const hit = Effect.gen(function* () {
-  yield* Sound.play(Sound.whoosh({ length: "0.8 seconds" }), { sync: "peak" })   // its peak on the hit
-  yield* Sound.play(Sound.impact, { gain: 0.8 })
+  yield* Sound.play(Foley.whoosh({ length: "0.8 seconds" }), { sync: "peak" })   // its peak on the hit
+  yield* Sound.play(Foley.impact(), { gain: 0.8 })
   yield* Effect.sleep("2 seconds")
-  yield* Sound.play(Sound.chime({ notes: [67, 71, 74, 79] }))
+  yield* Sound.play(Foley.chime({ notes: [67, 71, 74, 79] }))
 })
 ```
 
@@ -51,11 +51,13 @@ Playing a file needs the loaded assets, which the film provides. Make each file 
 
 ## Filters
 
-A film's sounds and lines go through `filters` before they're mixed: `Mix.highpass(hertz)` and `Mix.lowpass(hertz)` to cut below or above a frequency, `Mix.drive(amount)` to break it up, and `Mix.echo({ delay, decay })` to repeat it. `Mix.megaphone`, `radio`, `telephone` and `hall` are chains of them, ready to use. One out of range, a lowpass past hearing, fails the film and names what goes through it.
+A film's sounds and lines go through `filters` before they're mixed, in order, as a channel strip's inserts. `Mix` has the primitives: `highpass(hertz)` and `lowpass(hertz)` cut below or above a frequency, `eq({ frequency, gain, width })` raises or lowers a band, `drive(amount)` breaks it up, `crush({ bits, sampleRate })` makes it grainy, `compress(amount)` evens it out, `echo({ delay, decay })` repeats it, `reverb({ tail, wet })` rings it in a space, `pitch(semitones)` moves it up or down, and `tremolo({ frequency, depth })` makes it waver. One out of range, a lowpass past hearing, fails the film and names what goes through it.
+
+`Futz` is a catalog of chains of them, as `Foley` is of effects, each a function of its options: `telephone`, `radio`, `megaphone`, `walkieTalkie` and `stadium`; the spaces `room`, `hall`, `cathedral`, `cave`, `nextRoom` and `underwater`; and the characters `monster`, `chipmunk`, `robot` and `ghost`. Two go in a row, `[...Futz.telephone(), ...Futz.hall()]`, and when none fits, copy the closest from its source.
 
 ```ts
-yield* Arcade.say("Player one. Ready!", { filters: Mix.megaphone })
-yield* Sound.play(Sound.impact, { filters: [Mix.lowpass(900)] })
+yield* Arcade.say("Player one. Ready!", { filters: Futz.megaphone() })
+yield* Sound.play(Foley.impact(), { filters: [Mix.lowpass(900)] })
 ```
 
 ## Synthesized voices
@@ -141,10 +143,10 @@ const Caption = Video.view({
     ),
 })
 
-captions: { draw: VideoUI.overlay(Caption) }
+captions: { draw: Captions.view(Caption) }
 ```
 
-A component whose props are `{ caption }` takes the caption as it is; one with props of its own maps the caption to them, `VideoUI.overlay(Caption, (caption) => ({ caption, size: 44 }))`.
+A component whose props are `{ caption }` takes the caption as it is; one with props of its own maps the caption to them, `Captions.view(Caption, (caption) => ({ caption, size: 44 }))`.
 
 A caption reads what a shot's view reads: the film's moment, its fonts and its cut. Its `Video.Time` is the film's, with `frame` counted from the film's start, not the shot's. To style a caption by the shot it's over, read the cut too, find the shot on screen with `Cut.at` and tell it by its view with `Cut.is`, or `Cut.isAnyOf` for a stretch drawn by several:
 

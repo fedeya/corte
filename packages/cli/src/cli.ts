@@ -26,17 +26,18 @@ import * as Captions from "@corte/core/Captions"
 import * as Composition from "@corte/core/Composition"
 import type * as Film from "@corte/core/Film"
 import type * as Mix from "@corte/core/Mix"
+import * as MovieInternal from "@corte/core/internal/movie"
 import * as Rate from "@corte/core/internal/rate"
 import * as Scenes from "@corte/core/internal/scenes"
 import * as Moment from "@corte/core/Moment"
 import * as Movie from "@corte/core/Movie"
-import * as Output from "@corte/core/Output"
+import * as Output from "@corte/core/internal/output"
 import * as Pixels from "@corte/core/Pixels"
 import * as Rasterizer from "@corte/core/Rasterizer"
 import * as Resvg from "@corte/core/Resvg"
-import * as Svg from "@corte/core/Svg"
+import * as Svg from "@corte/core/internal/svg"
 import * as Speech from "@corte/core/Speech"
-import * as Strip from "@corte/core/Strip"
+import * as Strip from "@corte/core/internal/strip"
 import * as Check from "./check.ts"
 import { doctor } from "./doctor.ts"
 import { generate } from "./make.ts"
@@ -45,6 +46,7 @@ import * as Position from "./position.ts"
 import * as Preview from "./preview.ts"
 import * as Skill from "./skill.ts"
 import type * as SkiaModule from "@corte/skia"
+import * as SpeechInstall from "@corte/core/internal/speech-install"
 
 // Skia brings a native addon; load it only when asked for.
 const skia = Layer.unwrap(
@@ -474,7 +476,7 @@ const inProcesses = Effect.fnUntraced(function* ({
     const to = offset + Math.floor((count * (index + 1)) / shares)
     return { index, from, to, file: path.join(directory, `part-${String(index).padStart(3, "0")}${extension}`) }
   })
-  const cores = yield* Movie.defaultConcurrency
+  const cores = yield* MovieInternal.defaultConcurrency
   const each = concurrency ?? Math.max(1, Math.round(cores / shares))
   const [runtime, script] = yield* Effect.sync(() => [process.execPath, process.argv[1] ?? ""] as const)
   yield* Console.error(
@@ -546,7 +548,7 @@ const render = Command.make(
         Effect.gen(function* () {
           const prepared = yield* prepare(composition, input)
           const span = Option.isSome(range) ? yield* Position.toSpan(range.value, prepared.video.fps) : undefined
-          const selected = yield* Movie.select(prepared, { scene: Option.getOrUndefined(scene), span })
+          const selected = yield* MovieInternal.select(prepared, { scene: Option.getOrUndefined(scene), span })
           return { prepared, selected, span }
         }),
       )
@@ -568,7 +570,7 @@ const render = Command.make(
           count,
         })
       }
-      const parallel = Option.getOrUndefined(concurrency) ?? (yield* Movie.defaultConcurrency)
+      const parallel = Option.getOrUndefined(concurrency) ?? (yield* MovieInternal.defaultConcurrency)
       const { backend } = yield* Rasterizer.Rasterizer
       yield* Console.error(
         `Rendering ${named === undefined ? "" : `${named} · `}${count} frames · ${width}×${height} at ${Rate.format(fps)} · ${backend} · ${parallel} at once`,
@@ -580,7 +582,7 @@ const render = Command.make(
         Movie.frames(prepared, {
           ...selection,
           concurrency: parallel,
-          transparent: Movie.transparent(Movie.formatOf(output) ?? "mp4"),
+          transparent: MovieInternal.transparent(MovieInternal.formatOf(output) ?? "mp4"),
         }).pipe(
           Stream.tap(({ sceneMs, rasterMs, index, count }) =>
             Ref.update(stages, (sum) => ({ sceneMs: sum.sceneMs + sceneMs, rasterMs: sum.rasterMs + rasterMs })).pipe(
@@ -702,11 +704,11 @@ const askForModels = Effect.gen(function* () {
   const terminal = yield* TerminalCapabilities.TerminalCapabilities
   // Without a terminal to ask in, the default model.
   if (!terminal.canPrompt) return Speech.Model.literals.filter((name) => name === "supertonic-3")
-  const installed = yield* Effect.forEach(Speech.models, (model) => Speech.installed(model.name))
+  const installed = yield* Effect.forEach(SpeechInstall.models, (model) => SpeechInstall.installed(model.name))
   return yield* Prompt.run(
     Prompt.MultiSelect<Speech.Model>({
       message: "Which speech models should corte install?",
-      choices: Speech.models.map((model, index) => ({
+      choices: SpeechInstall.models.map((model, index) => ({
         title: model.name,
         value: model.name,
         description: `${model.description} · ${megabytes(model.size)} · ${model.license}${installed[index] === true ? " · installed" : ""}`,
@@ -744,13 +746,13 @@ const install = Command.make(
   {
     what: Argument.Literals("what", ["speech", "hearing", "skill"]).pipe(
       Argument.withDescription(
-        `speech: the models behind Speech.model's voices; hearing: the ears behind corte listen, ${Speech.hearing.title} (${megabytes(Speech.hearing.size)}); skill: corte's skill for coding agents, in this project`,
+        `speech: the models behind Speech.model's voices; hearing: the ears behind corte listen, ${SpeechInstall.hearing.title} (${megabytes(SpeechInstall.hearing.size)}); skill: corte's skill for coding agents, in this project`,
       ),
     ),
     models: Argument.Literals("model", Speech.Model.literals).pipe(
       Argument.variadic(),
       Argument.withDescription(
-        `Which: ${Speech.models.map((model) => `${model.name} (${megabytes(model.size)})`).join(", ")}. Without one, corte asks`,
+        `Which: ${SpeechInstall.models.map((model) => `${model.name} (${megabytes(model.size)})`).join(", ")}. Without one, corte asks`,
       ),
     ),
   },
@@ -771,22 +773,22 @@ const install = Command.make(
           : json
             ? Speech.Model.literals.filter((name) => name === "supertonic-3")
             : yield* askForModels
-    const speakers = Speech.models.filter((model) => chosen.includes(model.name))
+    const speakers = SpeechInstall.models.filter((model) => chosen.includes(model.name))
     const installed: Array<{ readonly name: string; readonly path: string }> = []
     for (const model of speakers) {
       yield* Console.error(`${model.title}: ${megabytes(model.size)}, ${model.license}`)
-      installed.push({ name: model.name, path: yield* Speech.install(model.name) })
+      installed.push({ name: model.name, path: yield* SpeechInstall.install(model.name) })
     }
     if (what === "hearing") {
-      const ears = Speech.hearing
+      const ears = SpeechInstall.hearing
       yield* Console.error(`${ears.title}: ${megabytes(ears.size)}, ${ears.license}`)
-      installed.push({ name: "hearing", path: yield* Speech.installHearing })
+      installed.push({ name: "hearing", path: yield* SpeechInstall.installHearing })
     }
     // The runtimes are npm packages of their own, which only projects that speak or listen need.
     const packages = [
       ...new Set([
         ...speakers.flatMap((model) => model.packages),
-        ...(what === "hearing" ? Speech.hearing.packages : []),
+        ...(what === "hearing" ? SpeechInstall.hearing.packages : []),
       ]),
     ]
     const missing = yield* Effect.filter(packages, (name) => resolves(name).pipe(Effect.map((found) => !found)))
@@ -818,10 +820,10 @@ const listen = Command.make(
       const json = yield* Json
       const prepared = yield* prepare(composition, input)
       // The words too, when a model that hears is installed.
-      const hearing = yield* Speech.hearingInstalled
+      const hearing = yield* SpeechInstall.hearingInstalled
       const transcriber = yield* Effect.serviceOption(Speech.Transcriber)
       const transcribe = hearing && Option.isSome(transcriber) ? transcriber.value.transcribe : undefined
-      if (transcribe !== undefined && !json) yield* Console.error(`Listening with ${Speech.hearing.title}…`)
+      if (transcribe !== undefined && !json) yield* Console.error(`Listening with ${SpeechInstall.hearing.title}…`)
       const heard = yield* Movie.listen(prepared, {
         ...(Option.isSome(scene) ? { scene: scene.value } : {}),
         ...(Option.isSome(range) ? { span: yield* Position.toSpan(range.value, prepared.video.fps) } : {}),
@@ -829,7 +831,7 @@ const listen = Command.make(
       })
       const { fps } = prepared.video
       yield* say(heard, [
-        `${decibels(heard.loudness)} LUFS · true peak ${decibels(heard.truePeak)} dBTP · platforms play at about ${Movie.platformLoudness}`,
+        `${decibels(heard.loudness)} LUFS · true peak ${decibels(heard.truePeak)} dBTP · platforms play at about ${MovieInternal.platformLoudness}`,
         ...(prepared.layout === undefined
           ? ["It's drawn frame by frame, so it's silent: only a film plays sounds and says lines"]
           : []),
@@ -856,7 +858,7 @@ const listen = Command.make(
         ),
         ...(transcribe === undefined
           ? [
-              `\nTo check the words too, install a model that hears: corte install hearing (${megabytes(Speech.hearing.size)})`,
+              `\nTo check the words too, install a model that hears: corte install hearing (${megabytes(SpeechInstall.hearing.size)})`,
             ]
           : []),
       ])

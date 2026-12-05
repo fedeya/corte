@@ -1,5 +1,5 @@
 import { Duration, Effect } from "effect"
-import { Film, Mix, Moment, Sound, Speech } from "corte"
+import { Film, Foley, Futz, Moment, Sound, Speech } from "corte"
 import { burnAt, hitAt, jamAt, resumeAt } from "./silent.ts"
 import { type Era, frames } from "./timeline.ts"
 
@@ -105,7 +105,7 @@ const span = ({ start, end }: Speech.Voice.Said) => ({ start, end })
 export const script: Readonly<Record<Era, Script>> = {
   horse: Effect.fnUntraced(function* (start) {
     yield* until(start, 9)
-    yield* Sound.play(Sound.clack, { gain: 1.1 })
+    yield* Sound.play(Foley.clack(), { gain: 1.1 })
     yield* until(start, 22)
     yield* Sound.play(reels.horse, { gain: 0.5 })
     yield* until(start, 26)
@@ -113,10 +113,10 @@ export const script: Readonly<Record<Era, Script>> = {
     // Twelve cameras, tripped one after another.
     for (let camera = 0; camera < 12; camera++) {
       yield* until(start, 64 + camera * 3)
-      yield* Sound.play(Sound.click, { gain: 0.7 })
+      yield* Sound.play(Foley.click(), { gain: 0.7 })
     }
     yield* until(start, 100)
-    yield* Sound.play(Sound.whoosh({ length: "0.8 seconds" }), { gain: 0.5 })
+    yield* Sound.play(Foley.whoosh({ length: "0.8 seconds" }), { gain: 0.5 })
     yield* until(start, 168)
     yield* Narrator.say("Today, it takes one function.", { wait: false })
     return {}
@@ -130,37 +130,37 @@ export const script: Readonly<Record<Era, Script>> = {
     yield* until(start, burnAt)
     yield* Sound.play(burn, { gain: 0.8 })
     yield* until(start, 134)
-    yield* Sound.play(Sound.powerDown, { gain: 0.6 })
+    yield* Sound.play(Foley.powerDown(), { gain: 0.6 })
     // The gate clicks shut a frame before the film runs again.
     yield* until(start, resumeAt - 1)
-    yield* Sound.play(Sound.click)
+    yield* Sound.play(Foley.click())
     yield* until(start, resumeAt)
     yield* Sound.play(reels.rerun, { gain: 0.5 })
     yield* until(start, 156)
     yield* Narrator.say("Played back, a bus had turned into a hearse.", { wait: false })
     yield* until(start, 230)
-    yield* Melies.say("Magnifique !", { wait: false, caption: "Magnificent!", filters: Mix.radio })
+    yield* Melies.say("Magnifique !", { wait: false, caption: "Magnificent!", filters: Futz.radio() })
     yield* until(start, 256)
     yield* Narrator.say("He had found the cut.", { wait: false })
     for (const frame of [274, 282, 290]) {
       yield* until(start, frame)
-      yield* Sound.play(Sound.snip)
+      yield* Sound.play(Foley.snip())
     }
     return {}
   }),
   moon: Effect.fnUntraced(function* (start) {
-    yield* Sound.play(Sound.shing, { gain: 0.8 })
+    yield* Sound.play(Foley.shing(), { gain: 0.8 })
     yield* until(start, 6)
     yield* Sound.play(reels.moon, { gain: 0.35 })
     yield* until(start, 8)
     yield* Narrator.say("In 1902, he shot a rocket into the Moon's eye.", { wait: false })
     // The rocket flies until it hits.
     yield* until(start, 20)
-    yield* Sound.play(Sound.whoosh({ length: "2.6 seconds" }), { gain: 0.7 })
+    yield* Sound.play(Foley.whoosh({ length: "2.6 seconds" }), { gain: 0.7 })
     yield* until(start, hitAt)
-    yield* Sound.play(Sound.impact)
+    yield* Sound.play(Foley.impact())
     yield* until(start, 112)
-    yield* Sound.play(Sound.sweep({ from: 1500, to: 300, length: "0.6 seconds" }), { gain: 0.35 })
+    yield* Sound.play(Foley.sweep({ from: 1500, to: 300, length: "0.6 seconds" }), { gain: 0.35 })
     return {}
   }),
   talkie: Effect.fnUntraced(function* (start) {
@@ -168,9 +168,9 @@ export const script: Readonly<Record<Era, Script>> = {
     yield* until(start, 6)
     const talk = yield* Narrator.say("In 1927, pictures learned to talk.", { wait: false })
     yield* until(start, 96)
-    yield* Sound.play(Sound.pop, { gain: 0.5 })
+    yield* Sound.play(Foley.pop(), { gain: 0.5 })
     yield* until(start, 100)
-    const film = yield* TheFilm.say("Is this thing on?", { wait: false, filters: Mix.radio })
+    const film = yield* TheFilm.say("Is this thing on?", { wait: false, filters: Futz.radio() })
     return { talk: span(talk), film: span(film) }
   }),
   color: Effect.fnUntraced(function* (start) {
@@ -178,11 +178,11 @@ export const script: Readonly<Record<Era, Script>> = {
     const color = yield* Narrator.say("In 1939, they dreamed in color.", { wait: false })
     // The chord lands as the line ends, a little before.
     yield* Film.until(Moment.subtract(color.end, frames(4)))
-    yield* Sound.play(Sound.chime({ notes: [67, 72, 76, 79, 84, 88] }), { gain: 0.7 })
+    yield* Sound.play(Foley.chime({ notes: [67, 72, 76, 79, 84, 88] }), { gain: 0.7 })
     return { color: span(color) }
   }),
   tv: Effect.fnUntraced(function* (start) {
-    yield* Sound.play(Sound.zap, { gain: 0.7 })
+    yield* Sound.play(Foley.zap(), { gain: 0.7 })
     yield* until(start, 8)
     yield* Sound.play(hiss)
     yield* until(start, 22)
@@ -199,13 +199,13 @@ export const script: Readonly<Record<Era, Script>> = {
     yield* until(start, 4)
     yield* Narrator.say("Then computers learned to draw. One pixel at a time.", { wait: false })
     yield* until(start, 90)
-    yield* Sound.play(Sound.zap, { gain: 0.4 })
+    yield* Sound.play(Foley.zap(), { gain: 0.4 })
     yield* until(start, 104)
-    yield* Sound.play(Sound.kaching, { gain: 0.6 })
+    yield* Sound.play(Foley.kaching(), { gain: 0.6 })
     yield* until(start, 118)
-    const arcade = yield* Arcade.say("Player one. Ready!", { wait: false, filters: Mix.megaphone })
+    const arcade = yield* Arcade.say("Player one. Ready!", { wait: false, filters: Futz.megaphone() })
     yield* until(start, 135)
-    yield* Sound.play(Sound.zap, { gain: 0.4 })
+    yield* Sound.play(Foley.zap(), { gain: 0.4 })
     return { arcade: span(arcade) }
   }),
   demo: Effect.fnUntraced(function* (start) {
@@ -217,7 +217,7 @@ export const script: Readonly<Record<Era, Script>> = {
     yield* until(start, 8)
     yield* Narrator.say("By 1995, whole films were made of triangles.", { wait: false })
     yield* until(start, 60)
-    yield* Sound.play(Sound.pop, { gain: 0.8 })
+    yield* Sound.play(Foley.pop(), { gain: 0.8 })
     return {}
   }),
   now: Effect.fnUntraced(function* (start) {
@@ -227,32 +227,32 @@ export const script: Readonly<Record<Era, Script>> = {
     yield* Narrator.say("Everything you just saw is TypeScript.", { wait: false })
     // A riser into four slams: no camera, no browser, no GPU, just TypeScript.
     yield* until(start, 180)
-    yield* Sound.play(Sound.riser({ length: "2 seconds" }), { gain: 0.6, sync: "end" })
-    yield* Sound.play(Sound.impact, { gain: 0.9 })
+    yield* Sound.play(Foley.riser({ length: "2 seconds" }), { gain: 0.6, sync: "end" })
+    yield* Sound.play(Foley.impact(), { gain: 0.9 })
     yield* until(start, 195)
-    yield* Sound.play(Sound.chop, { gain: 0.9 })
+    yield* Sound.play(Foley.chop(), { gain: 0.9 })
     yield* until(start, 210)
-    yield* Sound.play(Sound.impact, { gain: 0.9 })
+    yield* Sound.play(Foley.impact(), { gain: 0.9 })
     yield* until(start, 225)
-    yield* Sound.play(Sound.impact, { gain: 1.1 })
+    yield* Sound.play(Foley.impact(), { gain: 1.1 })
     yield* until(start, 243)
     yield* Narrator.say("And in Spanish, a cut is called...", { wait: false })
     return {}
   }),
   corte: Effect.fnUntraced(function* (start) {
-    yield* Director.say("¡Corte!", { wait: false, filters: Mix.hall, gain: 1.3 })
+    yield* Director.say("¡Corte!", { wait: false, filters: Futz.hall(), gain: 1.3 })
     for (const chop of [0, 1, 2, 3]) {
       yield* until(start, 7 + chop * 4)
-      yield* Sound.play(Sound.chop, { gain: 0.6 })
+      yield* Sound.play(Foley.chop(), { gain: 0.6 })
     }
     yield* until(start, 23)
-    yield* Sound.play(Sound.impact, { gain: 1.2 })
+    yield* Sound.play(Foley.impact(), { gain: 1.2 })
     yield* until(start, 168)
-    yield* Sound.play(Sound.click)
+    yield* Sound.play(Foley.click())
     yield* until(start, 240)
     yield* Sound.play(reels.end, { gain: 0.45 })
     yield* until(start, 262)
-    yield* Sound.play(Sound.powerDown, { gain: 0.5 })
+    yield* Sound.play(Foley.powerDown(), { gain: 0.5 })
     return {}
   }),
 }

@@ -1,7 +1,8 @@
 import { expect, it } from "@effect/vitest"
 import { Effect, FileSystem, Path } from "effect"
 import { Assets, Resvg, Scene, Space } from "corte"
-import { fonts, spaceBuild, withGpu } from "./support.ts"
+import { fonts, services, spaceBuild, withGpu } from "./support.ts"
+import * as MeshFiles from "../packages/core/src/internal/mesh-files.ts"
 
 // A square two units across, facing +z, as glTF: four corners, two triangles, a red material,
 // and a node that moves it half a unit along x.
@@ -80,25 +81,63 @@ const bounds = (mesh: Space.Mesh) => {
 
 it.effect("reads OBJ faces of any size, colors and normals, and says what's wrong with a broken one", () =>
   Effect.gen(function* () {
-    const mesh = yield* Space.obj(cube)
+    const mesh = yield* MeshFiles.obj(cube)
     expect(mesh.triangles.length / 3).toBe(12)
     expect(mesh.doubleSided).toBe(true)
     // The vertices' colors: the back face red, the front one blue.
     expect(Array.from((mesh.colors ?? []).slice(0, 3))).toEqual([1, 0, 0])
     expect(bounds(mesh)).toEqual({ low: [-1, -1, -1], high: [1, 1, 1] })
     // Normals it names win over smooth ones.
-    const named = yield* Space.obj("v 0 0 0\nv 1 0 0\nv 0 1 0\nvn 0 0 -1\nf 1//1 2//1 3//1\n")
+    const named = yield* MeshFiles.obj("v 0 0 0\nv 1 0 0\nv 0 1 0\nvn 0 0 -1\nf 1//1 2//1 3//1\n")
     expect(Array.from(named.normals.slice(0, 3))).toEqual([0, 0, -1])
-    const smooth = yield* Space.obj("v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n")
+    const smooth = yield* MeshFiles.obj("v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n")
     expect(Array.from(smooth.normals.slice(0, 3))).toEqual([0, 0, 1])
 
-    const broken = yield* Effect.flip(Space.obj("v 0 0 0\nf 1 2 3\n"))
+    const broken = yield* Effect.flip(MeshFiles.obj("v 0 0 0\nf 1 2 3\n"))
     expect(broken).toMatchObject({
       _tag: "SpaceError",
       reason: { _tag: "InvalidObjError", issue: "A face names vertex 2, and there are 1" },
     })
-    expect((yield* Effect.flip(Space.obj("# nothing\n"))).message).toBe("The OBJ has no faces")
+    expect((yield* Effect.flip(MeshFiles.obj("# nothing\n"))).message).toBe("The OBJ has no faces")
   }),
+)
+
+it.effect("reads a mesh file into a mesh, sized as its source sizes it", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    const path = yield* Path.Path
+    const directory = yield* fs.makeTempDirectoryScoped()
+    yield* fs.writeFileString(path.join(directory, "cube.obj"), cube)
+    const read = yield* Space.read(Space.file(path.join(directory, "cube.obj"), { size: 4 }))
+    expect(bounds(read)).toEqual({ low: [-2, 0, -2], high: [2, 4, 2] })
+    const missing = yield* Effect.flip(Space.read(Space.file(path.join(directory, "gone.obj"))))
+    expect(missing.reason._tag).toBe("MeshUnreadableError")
+
+    // glTF with its buffer beside it, and GLB, read as their parsers read them, colors included.
+    const { binary, document } = quad()
+    yield* fs.writeFileString(path.join(directory, "quad.gltf"), JSON.stringify(document("quad.bin")))
+    yield* fs.writeFile(path.join(directory, "quad.bin"), binary)
+    yield* fs.writeFile(path.join(directory, "quad.glb"), glbOf(JSON.stringify(document()), binary))
+    const parsed = yield* MeshFiles.glb(glbOf(JSON.stringify(document()), binary))
+    for (const name of ["quad.gltf", "quad.glb"]) {
+      const quadRead = yield* Space.read(Space.file(path.join(directory, name)))
+      expect(quadRead.positions).toEqual(parsed.positions)
+      expect(quadRead.colors).toEqual(parsed.colors)
+      // Sized, each format stands on the ground, centered, its longest side `size` across.
+      expect(bounds(yield* Space.read(Space.file(path.join(directory, name), { size: 4 })))).toEqual({
+        low: [-2, 0, 0],
+        high: [2, 4, 0],
+      })
+    }
+
+    // A skinned GLB keeps its skeleton and its clips, sized or not.
+    yield* fs.writeFile(path.join(directory, "bending.glb"), bending())
+    for (const size of [undefined, 2]) {
+      const bent = yield* Space.read(Space.file(path.join(directory, "bending.glb"), { size }))
+      expect(bent.skin?.bones.map(({ name }) => name)).toEqual(["node 0", "root", "tip"])
+      expect(bent.skin?.clips["bend"]?.duration).toBe(1)
+    }
+  }).pipe(Effect.scoped, Effect.provide(services)),
 )
 
 it.effect(
@@ -108,7 +147,7 @@ it.effect(
       const { binary, document } = quad()
       let encoded = ""
       for (const byte of binary) encoded += String.fromCharCode(byte)
-      const embedded = yield* Space.gltf(
+      const embedded = yield* MeshFiles.gltf(
         JSON.stringify(document(`data:application/octet-stream;base64,${btoa(encoded)}`)),
       )
       expect(embedded.triangles.length / 3).toBe(2)
@@ -117,12 +156,12 @@ it.effect(
       // No normals in the file: worked out from the triangles, facing +z.
       expect(Array.from(embedded.normals.slice(0, 3))).toEqual([0, 0, 1])
 
-      const packed = yield* Space.glb(glbOf(JSON.stringify(document()), binary))
+      const packed = yield* MeshFiles.glb(glbOf(JSON.stringify(document()), binary))
       expect(packed.positions).toEqual(embedded.positions)
-      expect((yield* Effect.flip(Space.glb(new Uint8Array(64)))).message).toBe(
+      expect((yield* Effect.flip(MeshFiles.glb(new Uint8Array(64)))).message).toBe(
         "This isn't a GLB: it doesn't start with glTF",
       )
-      expect((yield* Effect.flip(Space.gltf(JSON.stringify(document("quad.bin"))))).message).toBe(
+      expect((yield* Effect.flip(MeshFiles.gltf(JSON.stringify(document("quad.bin"))))).message).toBe(
         "The glTF's buffer \"quad.bin\" isn't embedded",
       )
     }),
@@ -132,7 +171,7 @@ it.effect.skipIf(!spaceBuild)(
   "fits a model to a size, standing on the ground, and draws both sides only of meshes that ask",
   () =>
     Effect.gen(function* () {
-      const fitted = Space.fit(yield* Space.obj(cube), { size: 4 })
+      const fitted = MeshFiles.fit(yield* MeshFiles.obj(cube), { size: 4 })
       expect(bounds(fitted)).toEqual({ low: [-2, 0, -2], high: [2, 4, 2] })
 
       // A square facing away from the camera: hidden one-sided, drawn two-sided.
@@ -275,13 +314,13 @@ const bending = () => {
 
 it.effect("reads a glTF skin: its joints, weights and bones, and its animations as clips", () =>
   Effect.gen(function* () {
-    const mesh = yield* Space.glb(bending())
+    const mesh = yield* MeshFiles.glb(bending())
     expect(mesh.skin?.jointBones).toEqual([1, 2])
     expect(mesh.skin?.bones.map(({ name }) => name)).toEqual(["node 0", "root", "tip"])
     expect(mesh.skin?.clips["bend"]?.duration).toBe(1)
     expect([...(mesh.skin?.joints.subarray(16, 20) ?? [])]).toEqual([1, 0, 0, 0])
     // Fitting a skinned mesh moves it after it's bent, not its vertices.
-    const fitted = Space.fit(mesh, { size: 1 })
+    const fitted = MeshFiles.fit(mesh, { size: 1 })
     expect(fitted.positions).toEqual(mesh.positions)
     expect(fitted.placed?.[0]).toBeCloseTo(0.5)
   }),
@@ -289,7 +328,7 @@ it.effect("reads a glTF skin: its joints, weights and bones, and its animations 
 
 it.effect.skipIf(!spaceBuild)("bends a skinned mesh as its clip says, at the time a thing plays it", () =>
   Effect.gen(function* () {
-    const Bent = Space.source("Bent", { meshes: { strip: yield* Space.glb(bending()) } })
+    const Bent = Space.source("Bent", { meshes: { strip: yield* MeshFiles.glb(bending()) } })
     const drawer = yield* Bent.prepare
     const draw = (time: number) =>
       Effect.gen(function* () {
@@ -348,7 +387,7 @@ it.effect("keeps a glTF's base color texture as it's encoded, for its source to 
       })),
       buffers: [{ byteLength: binary.byteLength }],
     }
-    const mesh = yield* Space.glb(glbOf(JSON.stringify(document), binary))
+    const mesh = yield* MeshFiles.glb(glbOf(JSON.stringify(document), binary))
     expect([...(mesh.image ?? [])]).toEqual([...picture])
     expect([...(mesh.uvs ?? [])]).toEqual([...coordinates])
   }),

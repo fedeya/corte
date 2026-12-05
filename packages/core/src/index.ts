@@ -1,5 +1,5 @@
 /**
- * Easing curves, interpolation, springs, keyframes, noise and typewriter text: plain math on a frame
+ * Easing curves, interpolation, springs, noise and typewriter text: plain math on a frame
  * number.
  *
  * @category authoring
@@ -13,8 +13,8 @@ export * as Animation from "./animation.ts"
  */
 export * as Assets from "./render/assets.ts"
 /**
- * A film's subtitles, from the lines its voices say: burned into the frames, or exported as SRT and
- * WebVTT.
+ * A film's subtitles, from the lines its voices say: burned into the frames, drawn by `Captions.box()`
+ * or a view of yours, `Captions.view(Caption)`, or exported as SRT and WebVTT.
  *
  * @category authoring
  */
@@ -43,12 +43,28 @@ export * as Cut from "./cut.ts"
  */
 export * as Film from "./film.ts"
 /**
+ * A catalog of sound effects, as `GoogleFonts` is of fonts: `Foley.whoosh()`, `Foley.impact()`,
+ * `Foley.kaching({ strikes: 1 })`, …, each made with `Sound.make` from corte's public API, so any of
+ * them can be copied out and changed. Play one with `Sound.play`.
+ *
+ * @category authoring
+ */
+export * as Foley from "./foley.ts"
+/**
  * Footage in a film: an excerpt of a video, its picture and its sound placed together in film time
  * by `Footage.play`, trimmed and sped up from one mapping that a view's `h.video.excerpt` draws.
  *
  * @category authoring
  */
 export * as Footage from "./footage.ts"
+/**
+ * A catalog of what a sound or a line goes through, as `Foley` is of effects: `Futz.telephone()`,
+ * `Futz.hall()`, `Futz.monster({ semitones: -9 })`, …, each a chain of `Mix` filters for `filters`,
+ * so any of them can be copied out and changed, and two put in a row.
+ *
+ * @category authoring
+ */
+export * as Futz from "./futz.ts"
 /**
  * Google Fonts' families, one function each, named as \`next/font/google\` names them: \`Inter()\`,
  * \`Press_Start_2P()\`, \`Lora({ weight: 500, style: "italic" })\`. Each call is one face, an
@@ -59,7 +75,7 @@ export * as Footage from "./footage.ts"
 export * as GoogleFonts from "./google-fonts.ts"
 /**
  * The mix over time and what goes into it: `Mix.fade` a role's gain from the film's moment now,
- * and the filters a sound or a line goes through, `Mix.lowpass(900)` or `Mix.radio`.
+ * and the filters a sound or a line goes through, `Mix.lowpass(900)` or `Mix.reverb({ tail: "2 seconds" })`.
  *
  * @category authoring
  */
@@ -78,12 +94,6 @@ export * as Moment from "./moment.ts"
  */
 export * as Movie from "./render/movie.ts"
 /**
- * Files written whole or not at all: one appears only once it's complete.
- *
- * @category rendering
- */
-export * as Output from "./render/output.ts"
-/**
  * Pixels drawn by code: `Pixels.source`, a pure function from params to pixels that a frame shows
  * with `h.pixels`, and `Pixels.shader`, one in WGSL on the GPU.
  *
@@ -97,7 +107,8 @@ export * as Pixels from "./pixels.ts"
  */
 export * as Rasterizer from "./render/rasterizer.ts"
 /**
- * A component's Model at any frame, rebuilt from timed messages: edits replayed as the frames play.
+ * A component's Model at any frame, rebuilt from timed messages: edits made in a live preview, played
+ * back as the frames play.
  *
  * @category authoring
  */
@@ -124,8 +135,8 @@ export * as Scene from "./scene.ts"
 export * as Speech from "./speech/speech.ts"
 /**
  * Sounds as values a film's timeline plays: synthesized in TypeScript, `Sound.synth` and kinds of
- * them by their args, `Sound.make`, samples in hand, `Sound.fromSamples`, and corte's whooshes,
- * impacts, clicks and chimes; `Sound.play` and `loop` place them.
+ * them by their args, `Sound.make`, and samples in hand, `Sound.fromSamples`; `Sound.play` and
+ * `loop` place them. Ready-made effects are in `Foley`.
  *
  * @category authoring
  */
@@ -137,18 +148,6 @@ export * as Sound from "./sound.ts"
  * @category authoring
  */
 export * as Space from "./space.ts"
-/**
- * Contact sheets: chosen frames of a composition, labeled, in one picture.
- *
- * @category rendering
- */
-export * as Strip from "./render/strip.ts"
-/**
- * Scene frames as SVG, the way the rasterizers draw them.
- *
- * @category rendering
- */
-export * as Svg from "./render/svg.ts"
 /**
  * The beat a film keeps, as a service: `Tempo.layer({ bpm })`, `Tempo.set`, the lengths
  * `Tempo.beats` and `Tempo.bars`, and `Tempo.next` and `Tempo.lines`, which follow its grid.
@@ -164,9 +163,9 @@ export * as Tempo from "./tempo.ts"
  */
 export * as Video from "./effect-ui/vocabulary.ts"
 /**
- * Renders `Video` components to the scene IR: `VideoUI.composition`, `VideoUI.frames`,
- * `VideoUI.prerender`, and a film's burned-in captions, `VideoUI.overlay`.
+ * Renders `Video` components to the scene IR on their own: `VideoUI.prerender`, under values you give,
+ * and `VideoUI.mount`, kept mounted for a live preview. A film draws its shots with `Film.composition`.
  *
  * @category authoring
  */
-export * as VideoUI from "./effect-ui/renderer.ts"
+export * as VideoUI from "./effect-ui/video-ui.ts"

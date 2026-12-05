@@ -250,7 +250,7 @@ const Stage = Space.source("Stage", {
 })
 ```
 
-Models come in any size and stand anywhere, so `size` fits one: its longest side that many units, centered on the y axis, standing on the ground at y = 0. `Space.fit(mesh, { size })` does the same to a mesh in code.
+Models come in any size and stand anywhere, so `size` fits one: its longest side that many units, centered on the y axis, standing on the ground at y = 0. `Space.read` reads a file into a mesh for your own code, sized the same way.
 
 | Format | What's read |
 |---|---|
@@ -266,7 +266,7 @@ const Stage = Space.source("Stage", { meshes: { fox: Space.file(new URL("./Fox.g
 { mesh: "fox", color: "#FFFFFF", position: [x, 0, 0], rotation: [0, 90, 0], animation: { clip: "Walk", time: frame / 30 } }
 ```
 
-The skeleton bends the mesh on the GPU; `Space.fit` sizes a skinned model after it's bent, so its bones still fit it. Imported meshes are drawn on both sides, since models made elsewhere don't always turn their triangles the same way. To read a model's bytes yourself, `Space.obj`, `Space.gltf` and `Space.glb` make a mesh from them; a file they can't read fails with a `SpaceError` whose reason, such as `InvalidObjError` or `InvalidGltfError`, says what's wrong. `Space.gltf`'s `buffer`, which reads the buffers a glTF names, may fail with errors of its own.
+The skeleton bends the mesh on the GPU; `size` fits a skinned model after it's bent, so its bones still fit it. Imported meshes are drawn on both sides, since models made elsewhere don't always turn their triangles the same way. A file that can't be read fails with a `SpaceError` whose reason, such as `InvalidObjError` or `InvalidGltfError`, says what's wrong, whether a source reads it or `Space.read` does.
 
 ## Following a 3D point
 
@@ -279,10 +279,10 @@ if (top !== undefined) h.label.geometry({ x: top.x, y: top.y }).style({ fontSize
 
 A point behind a perspective camera has no place in the picture, so it's `undefined`.
 
-A point of a thing's own mesh gets into the world the way the source puts it there: `Space.placement` takes the groups round the thing and the thing itself, outermost first, and returns a function from the mesh's points to the world's. With `Space.fit`, which sizes a mesh as `Space.file` does, a model's own vertices land exactly on it, to draw its triangles over it, or a label on its nose:
+A point of a thing's own mesh gets into the world the way the source puts it there: `Space.placement` takes the groups round the thing and the thing itself, outermost first, and returns a function from the mesh's points to the world's. With `Space.read`, which reads and sizes a mesh as the source does, a model's own vertices land exactly on it, to draw its triangles over it, or a label on its nose:
 
 ```ts
-const mesh = Space.fit(yield* Space.obj(text), { size: 1.75 })
+const mesh = yield* Space.read(Space.file(new URL("./spot.obj", import.meta.url), { size: 1.75 }))
 const toWorld = Space.placement([herd, cow])
 const nose = Space.project(camera, box, toWorld([0, 1.1, -0.8]))
 ```

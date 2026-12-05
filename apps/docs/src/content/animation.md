@@ -1,6 +1,6 @@
 ---
 title: Animation
-summary: Every frame is a function. Easing, interpolation, springs, keyframes and typewriter text.
+summary: Every frame is a function. Easing, interpolation, springs and typewriter text.
 order: 5
 ---
 
@@ -8,7 +8,7 @@ There is no timeline object to mutate and no playhead to keep in sync. A compone
 
 ## Progress and easing
 
-`progress` turns a stretch of frames into eased progress from 0 to 1. `Easing` has the curves: `linear`, `easeIn`, `easeOut`, `easeInOut`, `backIn`, `backOut` and `elasticOut`.
+`progress` turns a stretch of frames into progress from 0 to 1, linear unless you name an easing, as `Moment.progress` is. `Easing` has the curves: `linear`, `easeIn`, `easeOut`, `easeInOut`, `backIn`, `backOut` and `elasticOut`.
 
 ```ts
 import { Animation } from "corte"
@@ -19,10 +19,25 @@ const x = 120 + 600 * slide
 
 ## Interpolate
 
-`interpolate` reads a value off `[frame, value]` points, holding the first and last values outside them:
+`interpolate` reads a value off `[frame, value]` points, holding the first and last values outside them. The last argument eases every stretch, linear unless given:
 
 ```ts
 const y = Animation.interpolate(frame, [[0, 720], [24, 360], [90, 360], [110, -200]], "easeInOut")
+```
+
+A point can carry its own easing, `[frame, value, easing]`, for the way to it. Changing how one move lands is one word:
+
+```ts
+const lift = Animation.interpolate(frame, [[84, 0], [87, -0.08, "easeOut"], [108, 1, "backOut"]])
+```
+
+Two points on one frame are a step, `[[30, 0], [30, 1]]`: from that frame on, the second holds. A point before the one ahead of it throws and names the two. The first point takes no easing, since nothing comes before it.
+
+A track that comes as data, from a file or a model's answer, is decoded with `Animation.Track` first. It checks each number is finite, each easing a name, and the frames in order, and gives the points `interpolate` takes:
+
+```ts
+const track = Schema.decodeUnknownSync(Animation.Track)(JSON.parse(text))
+const y = Animation.interpolate(frame, track)
 ```
 
 ## Springs
@@ -35,21 +50,11 @@ const scale = Animation.spring({ frame, fps: 30, delay: 12, damping: 9 })
 
 Hand the result to the view as it is. A spring starts at 0 and an overshooting easing passes 1; corte clamps opacities to [0, 1] and sizes to 0 and up when it checks the frame, and a scale may be 0 or even negative, which mirrors.
 
-## Keyframes
+## Typing
 
-`keyframes` checks a track once and returns a sampler. Each point's easing applies on the way to it. It fails with a `SchemaError` if the frames don't move forward; `keyframesUnsafe` is the variant for literal tracks declared at module level.
-
-```ts
-const dodge = Animation.keyframesUnsafe([
-  { frame: 84, value: 0 },
-  { frame: 108, value: 1, easing: "backOut" },
-])
-```
-
-## Staggers and typing
+A row of items that start one after another is plain arithmetic, `20 + index * 4`. Typing is not, because a character can be more than one code point:
 
 ```ts
-const start = Animation.stagger(index, 4, 20)
 const label = Animation.typewriter("HELLO, WORLD.", frame, { start: 12, perFrame: 0.5 })
 ```
 

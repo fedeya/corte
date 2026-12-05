@@ -18,7 +18,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner"
 import { linesHeard, recordingsHeard, soundtrack as clipsOf } from "../internal/film-sound.ts"
 import { FfmpegUnavailableError } from "../internal/ffmpeg.ts"
 import * as Loudness from "../internal/loudness.ts"
-import { findScene } from "../internal/scenes.ts"
+import { clearMargin, defaultConcurrency, formatOf, platformLoudness, select, transparent } from "../internal/movie.ts"
 import * as Rate from "../internal/rate.ts"
 import { read as readWav } from "../internal/wav.ts"
 import * as Words from "../internal/words.ts"
@@ -36,25 +36,6 @@ import * as Soundtrack from "./soundtrack.ts"
  */
 export const Format = Schema.Literals(["mp4", "mov", "webm", "gif"])
 export type Format = typeof Format.Type
-
-/**
- * The format an output path asks for, by its extension; `undefined` for one corte can't write.
- *
- * @category rendering
- */
-export const formatOf = (output: string): Format | undefined => {
-  const extension = /\.([a-z0-9]+)$/i.exec(output)?.[1]?.toLowerCase()
-  return extension === "mp4" || extension === "mov" || extension === "webm" || extension === "gif"
-    ? extension
-    : undefined
-}
-
-/**
- * Formats that carry an alpha channel: their frames are rasterized over transparency, not black.
- *
- * @category rendering
- */
-export const transparent = (format: Format) => format === "mov" || format === "webm"
 
 // Why FFmpeg didn't write the movie.
 
@@ -501,39 +482,6 @@ export interface Span {
 }
 
 /**
- * The frames a render or a soundtrack covers, in the composition's own: a scene's, a span of the
- * composition's or of that scene's, or all of them (`undefined`). A span that runs outside fails
- * with the frame that's out of range.
- *
- * @category rendering
- */
-export const select = Effect.fnUntraced(function* <E>(prepared: Composition.Prepared<E>, { scene, span }: Selection) {
-  const named = scene === undefined ? undefined : yield* findScene(prepared.scenes, scene)
-  if (span === undefined) return named
-  const base = named ?? {
-    startFrame: Composition.FrameIndex.make(0),
-    durationInFrames: prepared.video.durationInFrames,
-  }
-  const outside =
-    span.startFrame < 0 || !Number.isInteger(span.startFrame)
-      ? span.startFrame
-      : span.durationInFrames < 1 || !Number.isInteger(span.durationInFrames)
-        ? span.startFrame
-        : span.startFrame + span.durationInFrames > base.durationInFrames
-          ? span.startFrame + span.durationInFrames - 1
-          : undefined
-  if (outside !== undefined) {
-    return yield* new Composition.FrameError({
-      reason: new Composition.FrameOutOfRangeError({ frame: outside, durationInFrames: base.durationInFrames }),
-    })
-  }
-  return {
-    startFrame: Composition.FrameIndex.make(base.startFrame + span.startFrame),
-    durationInFrames: span.durationInFrames,
-  }
-})
-
-/**
  * Movies rendered from consecutive parts of one composition, joined end to end without encoding
  * the picture again, with `soundtrack`, a WAV such as `soundtrack` writes, laid under them. It's how
  * `corte render --processes` puts together what its processes render. MP4, MOV and WebM; a GIF's
@@ -735,15 +683,6 @@ const mixed = Effect.fnUntraced(function* <E>(prepared: Composition.Prepared<E>,
  */
 export const Concurrency = Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 64 }))
 const decodeConcurrency = Schema.decodeUnknownEffect(Concurrency)
-
-/**
- * One frame in flight per core, up to 16.
- *
- * @category rendering
- */
-export const defaultConcurrency = Effect.sync(() =>
-  Math.max(1, Math.min(16, globalThis.navigator?.hardwareConcurrency ?? 4)),
-)
 
 /**
  * The part of a composition a render covers, in its own frames: a scene's, a span of the
@@ -1062,19 +1001,6 @@ export interface Listening {
   readonly lines: ReadonlyArray<Heard>
   readonly warnings: ReadonlyArray<Composition.Warning>
 }
-
-/**
- * Under this many dB over what plays under it, a line is hard to make out.
- *
- * @category listening
- */
-export const clearMargin = 6
-/**
- * Platforms play videos at about this loudness, in LUFS.
- *
- * @category listening
- */
-export const platformLoudness = -14
 
 /**
  * What `Movie.listen` listens to, a scene's or a span's mix or all of it, and who writes down what

@@ -5,7 +5,7 @@ import * as Schema from "effect/Schema"
 import * as SchemaTransformation from "effect/SchemaTransformation"
 import * as Composition from "@corte/core/Composition"
 import type * as Scene from "@corte/core/Scene"
-import * as Svg from "@corte/core/Svg"
+import * as Svg from "@corte/core/internal/svg"
 import { problemOf } from "./report.ts"
 
 // What `corte check` finds without drawing a pixel: it builds every frame's Scene IR, as a render
@@ -310,7 +310,7 @@ const pictureOf = (
         sinceBefore,
         message: shows
           ? `Text ${quoted} at ${node}, ${where}, runs past its ${off}: move it in, make it smaller, or the texture bigger`
-          : `Text ${quoted} at ${node}, ${where}, lies wholly outside it, so it doesn't show: a view laid out from Video.Size inside a texture needs Video.sized(h, { width, height }, …)`,
+          : `Text ${quoted} at ${node}, ${where}, lies wholly outside it, so it doesn't show: a texture's contents are laid out in its own ${texture.width}×${texture.height} pixels, from its top-left corner, as Video.Size inside it says`,
       })
       return found
     }

@@ -1,8 +1,9 @@
 import * as Component from "effect/ui/Component"
 import * as View from "effect/ui/View"
+import * as Schema from "effect/Schema"
 import { type Excerpt, timeAt } from "../internal/excerpt.ts"
 import type * as Assets from "../render/assets.ts"
-import type * as Scene from "../scene.ts"
+import * as Scene from "../scene.ts"
 import type { Now } from "./shared.ts"
 
 // The builders on `h`. As Effect UI's own, each method returns a copy of the builder, so the methods
@@ -165,11 +166,6 @@ class Group<Msg, R = never> extends Holder<Msg, R> {
   /** More or less color: 0 is black and white, 1 untouched, 2 twice as vivid. */
   saturate(saturate: number): this {
     return this.prop("saturate", saturate)
-  }
-
-  /** Black and white: 1 takes all the color out, 0.5 half of it. */
-  grayscale(amount = 1): this {
-    return this.prop("saturate", 1 - Math.max(0, Math.min(1, amount)))
   }
 
   /** 0 is black, 1 untouched, 2 twice as bright. */
@@ -449,7 +445,7 @@ class Pixels<Msg, R = never> extends Holder<Msg, R> {
  * `width` by `height`, under its name. A 3D source paints a thing with it as with any texture:
  * `h.pixels.source(World.with(world)).geometry(box).children(h.texture.name("screen").geometry({ width: 1080, height: 1920 }).children(...))`.
  */
-class Texture<Msg, R = never> extends Holder<Msg, R> {
+class Texture<Msg, R = never> extends View.ElementBuilder<Msg, R> {
   declare readonly "~With"?: Texture<Msg, R | this["~Add"]>
 
   /** The name the source knows it by. */
@@ -459,11 +455,98 @@ class Texture<Msg, R = never> extends Holder<Msg, R> {
 
   /**
    * How many pixels it has across and down. What it holds is drawn in them, from its top-left
-   * corner; `Video.Size` inside is still the frame's, so wrap a view that reads it in
-   * `Video.sized(h, { width, height }, …)`.
+   * corner, and a view inside that reads `Video.Size` gets this size: the texture is its frame.
    */
-  geometry(size: Pick<Scene.PixelsInput<never>, "width" | "height">): this {
+  geometry<This extends Texture<Msg, R>>(
+    this: This & { readonly "~filled"?: undefined },
+    size: Pick<Scene.PixelsInput<never>, "width" | "height">,
+  ): This {
     return merge(this, size)
+  }
+
+  /**
+   * Its key among its siblings, given before its children: what it holds is placed under it, so it
+   * keeps what it holds when textures of its name come and go before it.
+   */
+  override key<This extends Texture<Msg, R>>(this: This & { readonly "~filled"?: undefined }, key: string): This {
+    return View.withFields(this, { elementKey: key })
+  }
+
+  /**
+   * What it draws, laid out in its own pixels: `Video.Size` inside is the texture's. Its size is
+   * given first and stays: what it holds is laid out at that size, so `geometry` can't follow.
+   * Textures of one name in one view are told apart in the order it draws them; one keyed before
+   * its children keeps what it holds when another of its name comes or goes before it.
+   */
+  children<This, const C extends ReadonlyArray<DrawnInput<Msg, unknown>>>(
+    this: This,
+    ...inputs: C
+  ): Filled<View.WithRequirements<This, Exclude<View.Requirements<C[number]>, Component.Shared<"SizeProvider">>>>
+  children(...inputs: ReadonlyArray<View.Input<Msg, unknown>>): unknown {
+    // `Needs` gives `children` only once `geometry` is given, so the size is here.
+    const paint = this.elementProps["paint"]
+    const { width, height } = sizeOf(paint)
+    // One child goes in as it is, so its path is what it was; several, in a group.
+    const [only] = inputs
+    const held =
+      inputs.length === 1 && isContent(only)
+        ? only
+        : View.withNoTextContent(new Group<Msg>("group"), inputs, { name, textParents })
+    // Elements aren't in the path of the components under them, so every texture a view draws keys
+    // its provider apart: by the key given, or by its name, which `Needs` gives first, and how many of
+    // that name the view drew before it, as a world in a world draws its textures twice.
+    // The provider is placed by the view drawing the texture, with that view's helper, as a call written
+    // in it would be.
+    if (drawing === undefined) {
+      throw new Error(
+        "A texture is drawn by a Video.view, or a part Video.during, Video.at or Video.sized draws: draw this one in a Video.view, and place that view where it goes",
+      )
+    }
+    const named = typeof paint === "object" && paint !== null && "name" in paint ? String(paint.name) : ""
+    const before = drawing.drawn.get(named) ?? 0
+    drawing.drawn.set(named, before + 1)
+    const key = this.elementKey ?? (before === 0 ? `texture ${named}` : `texture ${named} ${before + 1}`)
+    return View.withNoTextContent(
+      this,
+      [SizeProvider(drawing.h, { key, props: { size: { width, height } }, view: () => held })],
+      { name, textParents },
+    )
+  }
+}
+
+// A texture with what it holds: its contents were laid out at its size, under its key, so both are
+// settled. A `geometry` after `children` would draw the texture at one size and lay out what it holds
+// at another, and a `key` after them wouldn't reach what it holds. The mark a filled texture carries,
+// which `geometry` and `key` refuse: the message is what the type checker prints. Methods that hand
+// the texture back, such as `name`, keep it.
+type Filled<B> = B & {
+  readonly "~filled": "a texture's size and key are given before its children, which are laid out at that size under that key"
+}
+
+// An element or a node, as a view returns one: not a list, text or nothing.
+const isContent = <Msg>(input: View.Input<Msg, unknown> | undefined): input is View.Content<Msg, unknown> =>
+  View.isElementBuilder(input) || (typeof input === "object" && input !== null && "_tag" in input)
+
+const sizeOf = (paint: unknown): Scene.Viewport =>
+  typeof paint === "object" && paint !== null && "width" in paint && "height" in paint
+    ? { width: Number(paint.width), height: Number(paint.height) }
+    : { width: 0, height: 0 }
+
+// The view drawing now: its helper, and the textures of each name it has drawn so far.
+interface Drawing {
+  readonly h: View.HelperBase<unknown, unknown>
+  readonly drawn: Map<string, number>
+}
+let drawing: Drawing | undefined
+
+/** @internal Draws with `h` as the helper of what's drawn, and a count of its own of the textures drawn. */
+export const countingTextures = <A>(h: View.HelperBase<unknown, unknown>, draw: () => A): A => {
+  const outer = drawing
+  drawing = { h, drawn: new Map() }
+  try {
+    return draw()
+  } finally {
+    drawing = outer
   }
 }
 
@@ -515,10 +598,48 @@ const vocabulary: View.Vocabulary<Elements> = {
 
 /**
  * Defines a video component with a Model and messages, such as one that replays recorded edits.
+ * Its view draws textures through a `Video.view` it places, which tells a view's textures of one
+ * name apart: drawn in its own view, a texture fails, saying so.
  *
  * @category views
  */
 export const component = Component.withElements(vocabulary)
+
+/**
+ * The size of the frame, in pixels: `reads: { size: Video.Size }`, then `h.reads.size`. VideoUI
+ * puts it above everything it draws, so one view lays out a 16:9 and a 9:16 version of a film
+ * from its size alone.
+ *
+ * ```ts
+ * import { Video } from "corte"
+ *
+ * // A title that sits a tenth of the way up from the bottom, in the middle, at any size.
+ * export const Lower = Video.view({
+ *   name: "Lower",
+ *   reads: { size: Video.Size },
+ *   view: (h) => {
+ *     const { width, height } = h.reads.size
+ *     return h.label
+ *       .geometry({ x: width / 2, y: height * 0.9 })
+ *       .style({ fontSize: Math.min(width, height) / 12, anchor: "middle", maxWidth: width * 0.8 })
+ *       .children("corte")
+ *   },
+ * })
+ * ```
+ *
+ * @category shared state
+ */
+export const Size = Component.sharedKey({ name: "SizeProvider", schema: Scene.Viewport })
+export type Size = Scene.Viewport
+
+/** Shares the frame's size with everything below it, or a texture's with what it holds. */
+export const SizeProvider = component({
+  name: "SizeProvider",
+  props: Schema.Struct({ size: Scene.Viewport }),
+  model: Schema.Struct({}),
+  message: Schema.Never,
+  shares: { key: Size, schema: Scene.Viewport, value: ({ props }) => props.size },
+}).make({ init: () => ({}), update: {} })
 
 // The prop a view's root element carries its name in, to name the view in an error about what it drew.
 export const viewProp = "corte/view"

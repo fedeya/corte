@@ -7,10 +7,11 @@ import * as Path from "effect/Path"
 import * as Schema from "effect/Schema"
 import { pcm16 } from "../internal/wav.ts"
 import * as Cache from "./cache.ts"
-import * as Kitten from "./kitten.ts"
-import * as Kokoro from "./kokoro.ts"
+import type * as Kitten from "./kitten.ts"
+import type * as Kokoro from "./kokoro.ts"
 import * as Models from "./model.ts"
-import * as Supertonic from "./supertonic.ts"
+import { registry } from "./registry.ts"
+import type * as Supertonic from "./supertonic.ts"
 import { type Line, SpeechError, Synthesizer, Transcriber } from "./synthesizer.ts"
 import type { Voice } from "./voice.ts"
 import type * as Sound from "../sound.ts"
@@ -27,10 +28,6 @@ export { Voice } from "./voice.ts"
 export const Model = Schema.Literals(["supertonic-3", "kokoro", "kitten-nano"])
 export type Model = typeof Model.Type
 
-const registry = { "supertonic-3": Supertonic.model, kokoro: Kokoro.model, "kitten-nano": Kitten.model } satisfies {
-  readonly [M in Model]: Models.Model
-}
-
 /**
  * What each model's lines can ask for.
  *
@@ -41,69 +38,6 @@ export interface Cast {
   readonly kokoro: { readonly voice: Kokoro.Voice; readonly language: "en" }
   readonly "kitten-nano": { readonly voice: Kitten.Voice; readonly language: "en" }
 }
-
-/**
- * A speech model, as `corte install speech` lists it.
- *
- * @category speech models
- */
-export interface Info {
-  readonly name: Model
-  readonly title: string
-  readonly description: string
-  /** The license of its weights, and what it asks of the videos made with them. */
-  readonly license: string
-  /** What installing it downloads, in bytes. */
-  readonly size: number
-  readonly voices: ReadonlyArray<string>
-  readonly languages: ReadonlyArray<string>
-  /** The voice and language of a line that names none. */
-  readonly voice: string
-  readonly language: string
-  /** The npm packages it runs on, which a project that speaks installs next to corte. */
-  readonly packages: ReadonlyArray<string>
-  readonly repository: string
-  readonly revision: string
-}
-
-/**
- * Every model corte can install: Supertonic 3, the default, speaks 31 languages; Kokoro and Kitten,
- * English.
- *
- * @category speech models
- */
-export const models: ReadonlyArray<Info> = Model.literals.map((name) => {
-  const model = registry[name]
-  return {
-    name,
-    title: model.title,
-    description: model.description,
-    license: model.license,
-    size: Models.size(model),
-    voices: model.voices,
-    languages: model.languages,
-    voice: model.voice,
-    language: model.language,
-    packages: model.packages,
-    repository: model.repository,
-    revision: model.revision,
-  }
-})
-
-/**
- * Downloads a speech model into corte's cache, checked file by file, as `corte install speech`
- * does.
- *
- * @category speech models
- */
-export const install = (name: Model) => Models.install(registry[name])
-
-/**
- * Whether a speech model is installed.
- *
- * @category speech models
- */
-export const installed = (name: Model) => Models.installed(registry[name])
 
 const megabytes = (model: Models.Download) => `${Math.round(Models.size(model) / 1e6)} MB`
 const failed = (message: string) => new SpeechError({ message })
@@ -197,54 +131,6 @@ export const layer = (
       })
     }),
   )
-
-/**
- * A model that hears, as `corte install hearing` lists it.
- *
- * @category hearing
- */
-export interface Ears {
-  readonly name: string
-  readonly title: string
-  readonly description: string
-  readonly license: string
-  /** What installing it downloads, in bytes. */
-  readonly size: number
-  readonly packages: ReadonlyArray<string>
-  readonly repository: string
-  readonly revision: string
-}
-
-/**
- * The model `corte listen` hears with, and `corte install hearing` downloads: Whisper small.
- *
- * @category hearing
- */
-export const hearing: Ears = {
-  name: Whisper.model.name,
-  title: Whisper.model.title,
-  description: Whisper.model.description,
-  license: Whisper.model.license,
-  size: Models.size(Whisper.model),
-  packages: Whisper.model.packages,
-  repository: Whisper.model.repository,
-  revision: Whisper.model.revision,
-}
-
-/**
- * Downloads the model that hears into corte's cache, checked file by file, as `corte install
- * hearing` does.
- *
- * @category hearing
- */
-export const installHearing = Effect.suspend(() => Models.install(Whisper.model))
-
-/**
- * Whether the model that hears is installed.
- *
- * @category hearing
- */
-export const hearingInstalled = Effect.suspend(() => Models.installed(Whisper.model))
 
 /**
  * Writes down what sounds say with Whisper small, on this machine, from the files `corte install

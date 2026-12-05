@@ -1,6 +1,7 @@
 import { UiSchema } from "effect/ui"
 import { Effect, Schema } from "effect"
-import { Replay, Scene, Video } from "corte"
+import { Scene, Video } from "corte"
+import { titleAt } from "./settings.ts"
 
 export const video = { width: 960, height: 540, fps: 30, durationInFrames: 30 }
 
@@ -17,7 +18,7 @@ type IntroModel = typeof IntroModel.Type
 const IntroProps = Schema.Struct({
   /** The frame to draw, which whoever draws the intro decides. */
   frame: IntroFrame,
-  /** The Model it starts from: the title as of the frame, once the recorded edits are replayed. */
+  /** The Model it starts from: the title as of the frame, the last edit made by then. */
   initialModel: IntroModel,
 })
 type IntroProps = typeof IntroProps.Type
@@ -87,13 +88,8 @@ const decodeInput = Schema.decodeUnknownEffect(IntroInput, { onExcessProperty: "
 export const prepareIntro = Effect.fn("Intro.prepare")(function* (input: unknown) {
   const { title, titleEdits } = yield* decodeInput(input)
   const initialProps = Object.freeze({ frame: IntroFrame.make(0), initialModel: Object.freeze({ title }) })
-  const modelAt = Replay.prepare({
-    component: Intro,
-    initialProps,
-    events: titleEdits.map(({ frame, title }) => ({ frame, message: IntroMessage.UpdatedTitle({ title }) })),
-  })
-  const propsAt = (frame: IntroFrame) =>
-    modelAt(frame).pipe(Effect.map((model): IntroProps => ({ frame, initialModel: model })))
+  const at = titleAt(title, titleEdits)
+  const propsAt = (frame: IntroFrame): IntroProps => ({ frame, initialModel: { title: at(frame) } })
   return { initialProps, propsAt }
 })
 

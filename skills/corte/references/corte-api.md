@@ -4,7 +4,7 @@ What you need to write a film with corte, with the shapes that the Schemas check
 signature, read the module's types in `node_modules/corte/<Module>.d.ts`, which re-exports them
 from a chunk beside it (in the corte repository, `packages/core/src`), or let the type checker
 say: the template's `tsconfig.json` and `bunx tsc` (see the template). Import every module from `"corte"`:
-`import { Animation, Assets, Captions, Composition, Cut, Film, Footage, Mix, Moment, Movie, Pixels, Scene, Sound, Space, Speech, Tempo, Video, VideoUI } from "corte"`.
+`import { Animation, Assets, Captions, Composition, Cut, Film, Foley, Footage, Futz, Mix, Moment, Movie, Pixels, Scene, Sound, Space, Speech, Tempo, Video, VideoUI } from "corte"`.
 
 ## Contents
 
@@ -73,13 +73,14 @@ export const Title = Video.view({
   `Card(h, "Brief").opacity(0.8)`. Only a recursive one writes its return type out.
   That is how films grow: one function per part, called from a few views.
 - A component is drawn inside another as a child: `Title(h, { key: "title", props: {} })`.
-- One view alone is a composition: `VideoUI.composition({ video, assets, component: Title })`,
-  with a `durationInFrames` in `video`. A film with shots, sounds and voices is `Film.composition`.
+- One view alone is a film of one shot:
+  `Film.composition({ video, assets, timeline: () => Film.shot(Title, Effect.void, { length: "3 seconds" }) })`.
+  Every film is `Film.composition`, so adding a sound or a second shot later is a line in its timeline.
 
 ## A film from its timeline
 
 ```ts
-import { Captions, Composition, Film, GoogleFonts, Moment, Sound, Speech, Tempo } from "corte"
+import { Captions, Composition, Film, Foley, GoogleFonts, Moment, Sound, Speech, Tempo } from "corte"
 import { Effect } from "effect"
 
 class Narrator extends Speech.Voice<Narrator>()("film/Narrator", { speaker: "NARRATOR" }) {}
@@ -91,7 +92,7 @@ const timeline = () =>
       Hook,
       Effect.gen(function* () {
         const punch = yield* Film.now                            // a mark: this moment
-        yield* Sound.play(Sound.impact, { offset: "66 millis" }) // two frames after it
+        yield* Sound.play(Foley.impact(), { offset: "66 millis" }) // two frames after it
         yield* Effect.sleep("0.3 seconds")
         yield* Narrator.say("This is the hook.")                 // waits until it's said
         yield* Tempo.next("bar")                                 // then holds to the next bar line
@@ -209,7 +210,7 @@ export default Film.composition({
 
 | Element | Draws |
 |---|---|
-| `h.group(...)` / `h.group.<method>(...).children(...)` | Children, with `.translateBy({x,y})`, `.transform({...})`, `.opacity(n)`, `.clip(rect or {d})`, `.blur(px)`, `.shadow({x,y,blur,color,opacity})`, `.blend(mode)`, `.grayscale(n)`, `.saturate(n)`, `.brightness(n)`, `.contrast(n)`, `.hueRotate(deg)` |
+| `h.group(...)` / `h.group.<method>(...).children(...)` | Children, with `.translateBy({x,y})`, `.transform({...})`, `.opacity(n)`, `.clip(rect or {d})`, `.blur(px)`, `.shadow({x,y,blur,color,opacity})`, `.blend(mode)`, `.saturate(n)` (0 is black and white), `.brightness(n)`, `.contrast(n)`, `.hueRotate(deg)` |
 | `h.stack` | A group that lays children out: `.row()`, `.gap(px)`, `.align("start" \| "center" \| "end" \| "stretch")`, `.justify(... \| "between" \| "around" \| "evenly")`, `.size({ width, height })`, `.padding(...)`, `.grow(n)`, `.box({ fill, radius?, stroke? })` |
 | `h.layer` | A group drawn to its own pixels first: `.resolution(share)`, `.pixelated()`, `.filters(Scene.Filter.Dither({ palette, pattern, bias }), Scene.Filter.Grain({ amount, seed }))` |
 | `h.mask(...)` | Inside a group: shows the group's other children only where the mask draws, by its alpha |
@@ -306,11 +307,11 @@ Blend modes: `multiply`, `screen`, `overlay`, `darken`, `lighten`, `color-dodge`
 ## Animation helpers
 
 ```ts
-Animation.progress(frame, start, duration, "easeOut")   // 0..1, eased; holds outside the span
+Animation.progress(frame, start, duration, "easeOut")   // 0..1, linear unless eased; holds outside the span
 Animation.interpolate(frame, [[0, 720], [24, 360], [90, 360], [110, -200]], "easeInOut")
+Animation.interpolate(frame, [[84, 0], [87, -0.08, "easeOut"], [108, 1, "backOut"]]) // each point eases the way to it
+Schema.decodeUnknownSync(Animation.Track)(data)         // a track from data, checked, for interpolate
 Animation.spring({ frame, fps, delay, stiffness: 170, damping: 26, mass: 1, from: 0, to: 1 })
-Animation.keyframesUnsafe([{ frame: 84, value: 0 }, { frame: 108, value: 1, easing: "backOut" }])(frame)
-Animation.stagger(index, each, start)                     // start frame of item `index`
 Animation.typewriter(text, frame, { start, perFrame })    // the text typed so far
 Animation.random(seed, ...keys)                           // [0, 1), same for the same keys (numbers)
 Animation.noise(t, seed)                                  // smooth [-1, 1), for drift and shake
@@ -318,22 +319,22 @@ Animation.noise(t, seed)                                  // smooth [-1, 1), for
 
 Easings: `linear`, `easeIn`, `easeOut`, `easeInOut`, `backIn`, `backOut`, `elasticOut`, or any
 `(t) => number`. A spring with low damping (8 to 12) overshoots; 20 to 30 settles cleanly. Springs
-are in physical units, so they feel the same at any fps. `keyframes` (not `Unsafe`) is the Effect
-version that fails with a `SchemaError` when frames don't move forward.
+are in physical units, so they feel the same at any fps. A staggered row starts item `index` at
+`start + index * each`. Two points on one frame are a step; a point before the one ahead throws, naming them.
 ## Sounds, voices, captions
 
 ```ts
 const track = yield* Sound.play(Track, { gain: 0.5 })      // starts now, goes on at once
 yield* Film.until(track.at("drop"))                         // waits for one of its points
-yield* Sound.play(Sound.whoosh({ length: "0.8 seconds" }), { sync: "peak" }) // its peak lands now
-yield* Sound.play(Sound.impact, { offset: "-66 millis", filters: [Mix.lowpass(900)] })
+yield* Sound.play(Foley.whoosh({ length: "0.8 seconds" }), { sync: "peak" }) // its peak lands now
+yield* Sound.play(Foley.impact(), { offset: "-66 millis", filters: [Mix.lowpass(900)] })
 yield* Sound.loop(rain, { gain: 0.3 })                      // until its shot ends
 const line = yield* Narrator.say("And the payoff.")         // { start, end }: a mark for the picture
 ```
 
 - **`Sound.play(sound, { sync, offset, trimStart, gain, filters })`** starts a sound where the
   timeline is and goes on at once; it returns `{ start, end, at(point), stop, ended, heard(point) }`. `sync` is the
-  point that plays now: its `start` by default, its `end`, or one it names (`Sound.whoosh`'s
+  point that plays now: its `start` by default, its `end`, or one it names (`Foley.whoosh`'s
   `"peak"`), so a whoosh played at the start of a shot with `sync: "peak"` peaks on the cut: it's
   loudest on the cut's frame.
   `offset` moves it later, or earlier when negative. `trimStart` plays it from partway in, a song
@@ -342,9 +343,12 @@ const line = yield* Narrator.say("And the payoff.")         // { start, end }: a
   next shot need nothing but the moment they start.
 - **`Sound.loop(sound, { gain, filters })`** repeats until its Scope closes: its shot's, or the
   film's when it starts outside every shot, as a score's bed does.
-- **corte's sound effects**, synthesized, nothing to license: `Sound.impact`, `click`, `clack`,
-  `snip`, `shing`, `zap`, `powerDown`, `chop`, `kaching`, `pop`, and `Sound.whoosh({ length })`,
-  `chime({ notes })`, `sweep({ from, to, length })`, `riser({ length })`.
+- **`Foley`, corte's catalog of sound effects**, synthesized, nothing to license, each a function
+  of its options: the hits and clicks `Foley.impact()`, `chop`, `clack`, `click`, `snip`, `pop`,
+  `shing`, `zap`, `powerDown`, each with a `rate`, as a tape's (2 an octave up and half as long), and
+  `kaching({ rate, strikes })`, `whoosh({ length })` with its `peak`, `riser({ length })`,
+  `chime({ notes })`, `sweep({ from, to, length })`. Each is made with `Sound.make` from the public
+  API: when its options aren't enough, copy it from its source and change it.
 - **Sounds of your own:** `Sound.synth(name, { length, points, render: (age, noise) => sample })`
   from a sample at each age in seconds; `Sound.fromSamples(name, { sampleRate, channels: [left, right], role, points })`
   from samples in hand, as a score computed whole; `Sound.make(name, { args }, (args) => …)` for a
@@ -365,9 +369,15 @@ const line = yield* Narrator.say("And the payoff.")         // { start, end }: a
 - **Roles:** `effects` (the default), `music`, `ambience` and `dialogue`. Music and ambience duck
   under dialogue. `Mix.fade(role, { to, over })` fades a role's gain from now, to bring the effects
   down under a line: `yield* Mix.fade("effects", { to: 0.4, over: "0.2 seconds" })`.
-- **Filters** on a sound or a line: `Mix.highpass(hertz)`, `Mix.lowpass(hertz)`, `Mix.drive(amount)`,
-  `Mix.echo({ delay, decay })`, and the chains `Mix.megaphone`, `Mix.radio`, `Mix.telephone`,
-  `Mix.hall`: `filters: Mix.radio`.
+- **Filters** on a sound or a line, in order: the primitives `Mix.highpass(hertz)`,
+  `Mix.lowpass(hertz)`, `Mix.eq({ frequency, gain, width })`, `Mix.drive(amount)`,
+  `Mix.crush({ bits, sampleRate })`, `Mix.compress(amount)`, `Mix.echo({ delay, decay })`,
+  `Mix.reverb({ tail, wet })`, `Mix.pitch(semitones)`, `Mix.tremolo({ frequency, depth })`; and **`Futz`**,
+  a catalog of chains of them, each a function of its options: devices `telephone`, `radio`,
+  `megaphone`, `walkieTalkie`, `stadium` (`{ grit }` or `{ tail, wet }`); spaces `room`, `hall`,
+  `cathedral`, `cave`, `nextRoom`, `underwater`; characters `monster({ semitones })`, `chipmunk`,
+  `robot({ bits })`, `ghost`. `filters: Futz.radio()`, two in a row
+  `[...Futz.telephone(), ...Futz.hall()]`, or a chain of your own when none fits.
 - **Voices** are roles, each a class, as an Effect service is:
   `class Narrator extends Speech.Voice<Narrator>()("film/Narrator", { speaker: "NARRATOR" }) {}`.
   The film casts each once, in `Composition.provide`:
@@ -404,9 +414,9 @@ const line = yield* Narrator.say("And the payoff.")         // { start, end }: a
   example, and to impersonate no one.
 - **Captions** come from the lines, under each voice's `speaker`. Burn them in with
   `captions: { linger: "0.4 seconds", draw: Captions.box({ fontSize, fill, speakerFill, font, background, opacity, bottom }) }`,
-  or draw your own with `draw: VideoUI.overlay(Caption)`, a view whose props are
+  or draw your own with `draw: Captions.view(Caption)`, a view whose props are
   `{ caption: Captions.Active }`, with `text`, `speaker`, `age` and `remaining` frames; one with
-  props of its own maps the caption to them, `VideoUI.overlay(Caption, (caption) => ({ caption, size }))`.
+  props of its own maps the caption to them, `Captions.view(Caption, (caption) => ({ caption, size }))`.
   A caption reads what a shot's view reads, `Video.Time`, `Video.Fonts`, `Video.Size` and `Cut.Cut`, and nothing
   else. Its `Video.Time` is the film's, `frame` counted from the film's start. To style it by the
   shot it's over: `Option.exists(Cut.at(h.reads.cut, h.reads.time.at), Cut.is(Night))`, or
@@ -528,7 +538,8 @@ h.pixels.source(Bend.with({ t: frame / 30, swirl: 1.5 }))
   macOS on Apple silicon today). Meshes: `Space.box({ width, height, depth, radius })`,
   `plane({ width, height, repeat })`, `sphere`, `cylinder`, `lathe({ profile })`,
   `extrude({ shape, depth })`, `combine(parts)`, `text(text, { font, depth })`,
-  `file(url, { size })` for OBJ, glTF and GLB (skins and animation clips included).
+  `file(url, { size })` for OBJ, glTF and GLB (skins and animation clips included);
+  `Space.read(file)` reads one into a `Mesh` for your own code, sized as the source sizes it.
   Textures: RGBA from code, or `Space.image(url, { sampling })`. A thing's `mesh` is one of the
   source's keys, checked by the compiler; a world or a thing built in a helper is typed
   `Space.World<Space.MeshName<typeof Stage>>`, or by only the names it uses,
@@ -625,7 +636,7 @@ export const Reveal = Video.view({
   from 0.6 s. For when something happens, compare moments: a placement's `start` and `end`, a
   line's or a sound's, `Film.now` in the timeline, and `corte timeline`'s seconds are exact.
 - Rendering a view that reads the moment, or opens a window, with no moment above it doesn't
-  type-check. `Film.composition` and `VideoUI.composition` provide one. To check a shot of your
+  type-check. `Film.composition` provides one. To check a shot of your
   film, draw it alone as the film does, `Film.still(yield* Composition.prepare(film), Night, { at:
   "0.5 seconds" })`, half a second into the shot, with nothing rebuilt by hand; `corte frame
   Film.ts --scene Night --at 0.5s` prints the whole frame. `VideoUI.prerender` draws a component on
@@ -718,7 +729,7 @@ with `next: "corte doctor"` when something isn't installed.
 | `SceneTreeError` with `ComponentFailedError` | A view threw: which component and what it threw |
 | `AssetError` with `NoDefaultFontError`, `NoFontsError` (an SVG draws text and the film declares no font), `SameFaceError`, `AssetUnreadableError`, `NotAFontError`, `NotAnImageError`, `NoSoundError`, `SoundDecodeError`, `AssetNameTakenError`, `FfmpegUnavailableError`, … | A declared font, image, video or sound file can't load; fails before the first frame, naming the asset and its file |
 | `SourceError` with `InvalidParamsError`, `DrawFailedError`, `PartUnreadableError`, `GpuFailedError`, … | A pixel source or 3D world failed, named by `source`. `PartUnreadableError` holds the `SpaceError` of the mesh or texture it couldn't read; `GpuFailedError` holds the `GpuError`, whose `GpuNotInstalledError` means the native 3D renderer isn't on this machine |
-| `SpaceError` with `InvalidObjError`, `InvalidGltfError`, `MeshUnreadableError`, `UnknownMeshFormatError`, … | `Space.obj`, `Space.gltf` or `Space.glb` can't read a mesh. In a render it arrives inside a `SourceError`'s `PartUnreadableError` |
+| `SpaceError` with `InvalidObjError`, `InvalidGltfError`, `MeshUnreadableError`, `UnknownMeshFormatError`, … | A `Space.file` can't be read into a mesh, by its source or `Space.read`. In a render it arrives inside a `SourceError`'s `PartUnreadableError` |
 | `RasterError` with `RasterFailedError`, `BackendNotInstalledError`, `BackendLoadError`, … | The rasterizer couldn't draw; `BackendNotInstalledError` means the skia-cpu backend has no build here: use `--backend resvg` |
 | `EncoderError` with `FfmpegFailedError` or `FfmpegUnavailableError` | FFmpeg isn't on `PATH`, or lacks libx264 or libvpx; the end of its log is attached |
 

@@ -1,4 +1,4 @@
-import { type Assets, Captions, Composition, Cut, Film, Moment, Sound, Tempo, Video, VideoUI, type Scene } from "corte"
+import { type Assets, Captions, Composition, Cut, Film, Moment, Sound, Tempo, Video, type Scene } from "corte"
 import { Effect, Option, Schema } from "effect"
 import { Demo, PixelEra, Triangles } from "./digital.ts"
 import { Corte, Now } from "./finale.ts"
@@ -241,5 +241,5 @@ export default Film.composition({
   video: { width, height, fps },
   assets,
   timeline,
-  captions: { linger: "0.2 seconds", draw: VideoUI.overlay(Caption) },
+  captions: { linger: "0.2 seconds", draw: Captions.view(Caption) },
 }).pipe(Composition.provide([Tempo.layer({ bpm }), ...cast]), Composition.entry)

@@ -53,7 +53,8 @@ const stock = [
 ] as const
 
 // A film, start to finish: the file, then the two commands.
-const film = `import { Animation, Composition, Video, VideoUI } from "corte"
+const film = `import { Effect } from "effect"
+import { Animation, Composition, Film, Video } from "corte"
 
 const Title = Video.view({
   name: "Title",
@@ -72,10 +73,10 @@ const Title = Video.view({
 })
 
 export default Composition.entry(
-  VideoUI.composition({
-    video: { width: 1280, height: 720, fps: 30, durationInFrames: 90 },
+  Film.composition({
+    video: { width: 1280, height: 720, fps: 30 },
     assets: {},
-    component: Title,
+    timeline: () => Film.shot(Title, Effect.void, { length: "3 seconds" }),
   }),
 )`
 
@@ -113,7 +114,7 @@ const crew = [
   },
   {
     department: "Animation",
-    does: "Easing, interpolation, physical springs, keyframes, staggers and typewriter text, with random numbers and noise that come out the same on every render.",
+    does: "Easing, interpolation with a curve per point, physical springs and typewriter text, with random numbers and noise that come out the same on every render.",
     guides: ["animation"],
     modules: ["Animation"],
   },
