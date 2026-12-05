@@ -25,7 +25,6 @@ const Logo = Video.view({ name: "Logo", view: (h) => h.label.geometry({ x: 640, 
 export default Composition.entry(
   Film.composition({
     video: { width: 1280, height: 720, fps: 30 },
-    assets: {},
     timeline: () =>
       Effect.gen(function* () {
         yield* Sound.loop(pad, { gain: 0.6 }) // under the whole film
@@ -188,7 +187,6 @@ const Stage = Video.view({ name: "Stage", view: (h) => h.rect.geometry({ x: 0, y
 
 export default Film.composition({
   video: { width: 1280, height: 720, fps: 30 },
-  assets: {},
   timeline: () =>
     Film.shot(
       Stage,
@@ -264,7 +262,6 @@ const Stage = Video.view({ name: "Stage", view: (h) => h.rect.geometry({ x: 0, y
 
 export default Film.composition({
   video: { width: 1280, height: 720, fps: 30 },
-  assets: {},
   timeline: () => Film.shot(Stage, Narrator.say("Every line gets a caption.")),
   captions: { linger: "0.4 seconds", draw: Captions.view(Caption) },
 }).pipe(Composition.provide(Narrator.toLayer(Speech.model("kokoro", { voice: "af_heart" }))), Composition.entry)

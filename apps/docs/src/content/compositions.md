@@ -94,7 +94,6 @@ const Ball = Video.view({
 export default Composition.entry(
   Film.composition({
     video: { width: 1280, height: 720, fps: 30 },
-    assets: {},
     timeline: () =>
       Film.shot(
         Ball,
@@ -234,7 +233,6 @@ const faster = Effect.andThen(Effect.sleep("3 seconds"), Tempo.set({ bpm: 140 })
 
 export default Film.composition({
   video: { width: 1280, height: 720, fps: 30 },
-  assets: {},
   timeline: () => Film.shot(Floor, Effect.all([groove, faster], { concurrency: 2 })),
 }).pipe(Composition.provide(Tempo.layer({ bpm: 96 })), Composition.entry)
 ```
@@ -359,7 +357,6 @@ export default Composition.entry(
   Film.composition({
     video: { width: 1080, height: 1080, fps: 30 },
     props: Schema.Struct({ title: Schema.String }),
-    assets: {},
     timeline: ({ title }) => Film.shot(Title, Effect.succeed({ text: title }), { length: "3 seconds" }),
   }),
 )
@@ -385,7 +382,6 @@ const Count = Video.view({ name: "Count", view: (h) => h.label.geometry({ x: 640
 
 export default Film.composition({
   video: { width: 1280, height: 720, fps: 30 },
-  assets: {},
   timeline: () =>
     Effect.gen(function* () {
       const { visitors } = yield* Stats
@@ -408,7 +404,6 @@ export default Composition.entry(
   Composition.make({
     video: { width: 1080, height: 1080, fps: 30, durationInFrames: 90 },
     props: Schema.Struct({ title: Schema.String }),
-    assets: {},
     prepare: ({ title }) =>
       Effect.succeed((frame: Composition.FrameIndex) =>
         Effect.succeed(
@@ -451,7 +446,6 @@ const Title = Video.view({ name: "Title", view: (h) => h.label.geometry({ x: 640
 
 const film = Film.composition({
   video: { width: 1280, height: 720, fps: 30 },
-  assets: {},
   timeline: () => Effect.andThen(Film.shot(Title, Effect.sleep("1 second")), Film.shot(Title, Effect.sleep("1 second"))),
 })
 

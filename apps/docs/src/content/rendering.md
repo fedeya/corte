@@ -87,7 +87,6 @@ const Title = Video.view({
 
 const film = Film.composition({
   video: { width: 1280, height: 720, fps: 30 },
-  assets: {},
   timeline: () => Film.shot(Title, Effect.void, { length: "2 seconds" }),
 })
 

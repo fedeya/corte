@@ -45,7 +45,6 @@ const Title = Video.view({
 export default Composition.entry(
   Film.composition({
     video: { width: 1280, height: 720, fps: 30 },
-    assets: {},
     timeline: () => Film.shot(Title, Effect.void, { length: "3 seconds" }),
   }),
 )
@@ -57,7 +56,7 @@ Three pieces:
 - `Film.composition` makes a film from a timeline. This one has a single shot, three seconds of `Title`.
 - `Composition.entry` marks the module's default export as the film the `corte` command runs. It also checks, at compile time, that the film doesn't need a service nobody provides.
 
-The film declares no fonts, so its text is set in Inter, which corte downloads once into its cache. corte never reads system fonts, so a render looks the same on every machine.
+The film declares no `assets`, the fonts, images, videos and sounds it uses, so its text is set in Inter, which corte downloads once into its cache. corte never reads system fonts, so a render looks the same on every machine.
 
 The spring overshoots 1 before it settles, and that's fine: corte clamps values like a negative radius or an opacity of 1.04 when it checks the frame.
 
