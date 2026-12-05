@@ -1,4 +1,4 @@
-import { Animation, Cut, Moment, type Space, Video } from "corte"
+import { Animation, Cut, Moment, Scene, type Space, Video } from "corte"
 import { Option, Schema } from "effect"
 import { landscape, mill, missing, spinAt } from "./act1.ts"
 import {
@@ -230,7 +230,7 @@ export const Bit = Video.view({
       h.layer
         .resolution(resolution)
         .pixelated()
-        .filters({ kind: "dither", palette: palette.colors, pattern: "bayer4" })
+        .filters(Scene.Filter.Dither({ palette: palette.colors, pattern: "bayer4" }))
         .children(
           h.group
             .contrast(1.35)
@@ -414,8 +414,7 @@ const Sunburst = (h: Video.H, time: number, colors: readonly [string, string]) =
       }),
     ),
     h.ellipse.geometry({ cx: 0, cy: 0, rx: 1300, ry: 1300 }).style({
-      fill: {
-        kind: "radial",
+      fill: Scene.Gradient.Radial({
         center: { x: 0, y: 0 },
         radius: 1100,
         stops: [
@@ -423,7 +422,7 @@ const Sunburst = (h: Video.H, time: number, colors: readonly [string, string]) =
           { offset: 0.35, color: ink, opacity: 0 },
           { offset: 1, color: ink, opacity: 0.5 },
         ],
-      },
+      }),
     }),
   )
 }

@@ -136,6 +136,24 @@ export default defineConfig({
       rules: { "quality/no-reflect-apply": "off", "quality/no-unknown-returns": "off" },
     },
     {
+      // The Scene IR and the renderers that draw it stay independent of Effect UI, as AGENTS.md says:
+      // only the adapter in effect-ui/ talks to it.
+      files: ["packages/core/src/scene.ts", "packages/core/src/render/**"],
+      rules: {
+        "eslint/no-restricted-imports": [
+          "error",
+          {
+            patterns: [
+              {
+                group: ["effect/ui", "effect/ui/*"],
+                message: "The Scene IR doesn't depend on Effect UI: build it with Effect Schema alone",
+              },
+            ],
+          },
+        ],
+      },
+    },
+    {
       // The Effect UI adapter speaks Effect UI's untyped side: an element's props are a
       // Record<string, unknown>, a builder's `children` implementation returns unknown as Effect UI's
       // own do, and a component's defect is any value. It assembles scene nodes that Scene.decode checks.

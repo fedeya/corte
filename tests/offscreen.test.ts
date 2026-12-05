@@ -75,7 +75,7 @@ it.effect("refuses, as a typed error naming the node, a frame resvg can't reach"
     const error = yield* Effect.flip(svgOf("cast"))
     expect(error).toBeInstanceOf(Svg.OutOfReachError)
     expect(error._tag === "OutOfReachError" ? error.inFrame(Composition.FrameIndex.make(12)).message : "").toContain(
-      "Frame 12 can't be drawn with resvg: the ellipse at r.1.1 (corte inspect --json prints the frame's tree) is drawn on pixels from",
+      "Frame 12 can't be drawn with resvg: the Ellipse at r.1.1 (corte inspect --json prints the frame's tree) is drawn on pixels from",
     )
   }).pipe(Effect.provide(services)),
 )
@@ -98,7 +98,7 @@ it.effect(
       // In a layer, it's named where it is in the frame, not in the layer's own.
       const layered = yield* drawApart("castInLayer")
       expect(Option.isSome(layered) && "failed" in layered.value ? layered.value.message : "").toContain(
-        "the ellipse at r.1.0.1 (corte inspect",
+        "the Ellipse at r.1.0.1 (corte inspect",
       )
     }).pipe(Effect.provide(services)),
   60_000,
@@ -111,7 +111,7 @@ it.effect(
       // Its fading disc lies far from the corner of the group it's in: an error, not an abort.
       const far = yield* drawApart("far")
       expect(Option.isSome(far) && "failed" in far.value ? far.value.message : "").toContain(
-        "the image at r.1, or a group in the SVG it draws,",
+        "the Image at r.1, or a group in the SVG it draws,",
       )
       // A backdrop reaching before the picture is drawn whole where it shows, not cut short.
       const wide = pixelsOf(yield* drawApart("wide"))

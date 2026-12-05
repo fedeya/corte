@@ -10,16 +10,23 @@ import { fonts, google, mono, resvg, services, withCache } from "./support.ts"
 import * as Metrics from "../packages/core/src/text/metrics.ts"
 
 const line = (family?: string) =>
-  Scene.frame(
-    { width: 320, height: 80 },
-    Scene.group([
-      Scene.rect({ x: 0, y: 0, width: 320, height: 80, fill: "#000000" }),
-      Scene.text(
-        { x: 10, y: 55, fontSize: 40, fill: "#FFFFFF", ...(family === undefined ? {} : { family }) },
-        "iiiiiiii",
-      ),
-    ]),
-  )
+  Scene.Frame({
+    width: 320,
+    height: 80,
+    root: Scene.Group({
+      children: [
+        Scene.Rect({ x: 0, y: 0, width: 320, height: 80, fill: "#000000" }),
+        Scene.Text({
+          x: 10,
+          y: 55,
+          fontSize: 40,
+          fill: "#FFFFFF",
+          ...(family === undefined ? {} : { family }),
+          text: "iiiiiiii",
+        }),
+      ],
+    }),
+  })
 
 it.effect("sets text in an extra font and rejects undeclared ones", () =>
   Effect.gen(function* () {
@@ -66,10 +73,11 @@ it.effect("draws a film without text with no font offline, and names the text an
       // Offline, with nothing cached, the default Inter isn't there: the film loads without a font.
       const { look } = yield* resvg({})
       const blank = yield* look(
-        Scene.frame(
-          { width: 40, height: 20 },
-          Scene.group([Scene.rect({ x: 0, y: 0, width: 40, height: 20, fill: "#FF0000" })]),
-        ),
+        Scene.Frame({
+          width: 40,
+          height: 20,
+          root: Scene.Group({ children: [Scene.Rect({ x: 0, y: 0, width: 40, height: 20, fill: "#FF0000" })] }),
+        }),
       )
       expect(blank.at(20, 10)).toEqual([255, 0, 0])
       expect(blank.svg).not.toContain("font-family")
@@ -83,13 +91,16 @@ it.effect("draws a film without text with no font offline, and names the text an
       // Text in a layer is named where it is in the frame, not in the layer's own.
       const layered = yield* Effect.flip(
         look(
-          Scene.frame(
-            { width: 320, height: 80 },
-            Scene.group([
-              Scene.rect({ x: 0, y: 0, width: 320, height: 80, fill: "#000000" }),
-              { kind: "group", layer: {}, children: [line().root.children[1] ?? Scene.group([])] },
-            ]),
-          ),
+          Scene.Frame({
+            width: 320,
+            height: 80,
+            root: Scene.Group({
+              children: [
+                Scene.Rect({ x: 0, y: 0, width: 320, height: 80, fill: "#000000" }),
+                { _tag: "Group", layer: {}, children: [line().root.children[1] ?? Scene.Group({ children: [] })] },
+              ],
+            }),
+          }),
         ),
       )
       expect(layered).toMatchObject({ _tag: "TextWithoutFontError", node: "r.1.0", text: "iiiiiiii" })
@@ -98,40 +109,41 @@ it.effect("draws a film without text with no font offline, and names the text an
       // along a curve: the frame draws as `corte check` reads it.
       const hidden = { x: 0, y: 10, fontSize: 12, fill: "#FFFFFF", opacity: 0 }
       const faded = yield* look(
-        Scene.frame(
-          { width: 40, height: 20 },
-          Scene.group([
-            Scene.rect({ x: 0, y: 0, width: 40, height: 20, fill: "#FF0000" }),
-            Scene.text(hidden, "hidden"),
-            Scene.text({ ...hidden, path: { d: "M0 10 L40 10" } }, "hidden"),
-            // Under a mask that lets nothing through, as one faded out, it shows nothing either.
-            {
-              kind: "group",
-              mask: [Scene.rect({ x: 0, y: 0, width: 40, height: 20, fill: "#FFFFFF", opacity: 0 })],
-              children: [Scene.text({ ...hidden, opacity: 1 }, "masked")],
-            },
-            // A layer is drawn apart before the frame is, so it's passed by there too: faded out, under
-            // a mask that lets nothing through, or clipped away by the groups around it.
-            { kind: "group", layer: {}, opacity: 0, children: [Scene.text({ ...hidden, opacity: 1 }, "layer")] },
-            {
-              kind: "group",
-              mask: [],
-              children: [{ kind: "group", layer: {}, children: [Scene.text({ ...hidden, opacity: 1 }, "layer")] }],
-            },
-            {
-              kind: "group",
-              clip: { x: 0, y: 0, width: 20, height: 20 },
-              children: [
-                {
-                  kind: "group",
-                  layer: {},
-                  clip: { x: 30, y: 0, width: 10, height: 20 },
-                  children: [Scene.text({ ...hidden, opacity: 1 }, "layer")],
-                },
-              ],
-            },
-          ]),
-        ),
+        Scene.Frame({
+          width: 40,
+          height: 20,
+          root: Scene.Group({
+            children: [
+              Scene.Rect({ x: 0, y: 0, width: 40, height: 20, fill: "#FF0000" }),
+              Scene.Text({ ...hidden, text: "hidden" }),
+              Scene.TextPath({ ...hidden, path: { d: "M0 10 L40 10" }, text: "hidden" }),
+              // Under a mask that lets nothing through, as one faded out, it shows nothing either.
+              Scene.Group({
+                mask: [Scene.Rect({ x: 0, y: 0, width: 40, height: 20, fill: "#FFFFFF", opacity: 0 })],
+                children: [Scene.Text({ ...hidden, opacity: 1, text: "masked" })],
+              }),
+              // A layer is drawn apart before the frame is, so it's passed by there too: faded out, under
+              // a mask that lets nothing through, or clipped away by the groups around it.
+              Scene.Group({ layer: {}, opacity: 0, children: [Scene.Text({ ...hidden, opacity: 1, text: "layer" })] }),
+              Scene.Group({
+                mask: [],
+                children: [
+                  Scene.Group({ layer: {}, children: [Scene.Text({ ...hidden, opacity: 1, text: "layer" })] }),
+                ],
+              }),
+              Scene.Group({
+                clip: { x: 0, y: 0, width: 20, height: 20 },
+                children: [
+                  Scene.Group({
+                    layer: {},
+                    clip: { x: 30, y: 0, width: 10, height: 20 },
+                    children: [Scene.Text({ ...hidden, opacity: 1, text: "layer" })],
+                  }),
+                ],
+              }),
+            ],
+          }),
+        }),
       )
       expect(faded.at(20, 10)).toEqual([255, 0, 0])
 
@@ -388,13 +400,14 @@ it.effect.skipIf(!skiaBuild)("draws a film without text with no font on Skia too
       const loaded = yield* Assets.load({}, { fps: 30, width: 40 })
       const skia = yield* Rasterizer.Rasterizer.pipe(Effect.provide(Skia.layer))
       const canvas = yield* skia.prepare(loaded)
-      const frame = Scene.frame(
-        { width: 40, height: 20 },
-        Scene.group([Scene.rect({ x: 0, y: 0, width: 40, height: 20, fill: "#FF0000" })]),
-      )
+      const frame = Scene.Frame({
+        width: 40,
+        height: 20,
+        root: Scene.Group({ children: [Scene.Rect({ x: 0, y: 0, width: 40, height: 20, fill: "#FF0000" })] }),
+      })
       const rgba = yield* canvas.rgba(frame)
       expect([...rgba.subarray((10 * 40 + 20) * 4, (10 * 40 + 20) * 4 + 3)]).toEqual([255, 0, 0])
-      const error = yield* Effect.flip(canvas.rgba(Scene.frame({ width: 40, height: 20 }, line().root)))
+      const error = yield* Effect.flip(canvas.rgba(Scene.Frame({ width: 40, height: 20, root: line().root })))
       expect(error).toMatchObject({ _tag: "TextWithoutFontError", node: "r.1" })
     }),
   ).pipe(Effect.scoped, Effect.provide(services)),

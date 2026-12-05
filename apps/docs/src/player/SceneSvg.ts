@@ -4,13 +4,19 @@ import type { Html } from "effect/ui/html"
 // Draws a corte scene frame with Effect UI's SVG elements: the same IR the MP4 renderer
 // rasterizes, live in the page. Gradients and clips go to <defs> under ids unique to `id`.
 
+// A transform and a clip have no tag: each is one of two shapes, told apart by the key only one of
+// them has, which counts only when it's set.
+const isMatrix = (transform: Scene.Transform): transform is Scene.Matrix =>
+  "matrix" in transform && transform.matrix !== undefined
+const isClipPath = (clip: Scene.Clip): clip is typeof Scene.ClipPath.Type => "d" in clip && clip.d !== undefined
+
 // In corte's order: around the origin, scaled, slanted by skewX then skewY, then turned. SVG
 // applies the list from the right, so the turn is written first.
-const transformOf = (node: Extract<Scene.Node, { readonly kind: "group" }>) => {
+const transformOf = (node: Scene.Group) => {
   const operations: Array<string> = []
   if (node.translate !== undefined) operations.push(`translate(${node.translate.x} ${node.translate.y})`)
   const transform = node.transform
-  if (transform !== undefined && "matrix" in transform) operations.push(`matrix(${transform.matrix.join(" ")})`)
+  if (transform !== undefined && isMatrix(transform)) operations.push(`matrix(${transform.matrix.join(" ")})`)
   else if (transform !== undefined) {
     const { scale, scaleX, scaleY, skewX, skewY, rotation, origin } = transform
     if (origin !== undefined) operations.push(`translate(${origin.x} ${origin.y})`)
@@ -48,7 +54,7 @@ export const SceneSvg = <M>(h: Html.H<M>, scene: Scene.Frame, id: string) => {
       }),
     )
     defs.push(
-      value.kind === "linear"
+      value._tag === "Linear"
         ? h.linearGradient
             .attrs({
               id: gradient,
@@ -91,11 +97,20 @@ export const SceneSvg = <M>(h: Html.H<M>, scene: Scene.Frame, id: string) => {
     opacity: String(opacity ?? 1),
   })
 
+  // How a text's glyphs look, in lines or along a curve.
+  const look = ({ fontSize, fill: interior, opacity, anchor, family }: Scene.GlyphStyle) => ({
+    "font-size": String(fontSize),
+    fill: fill(interior),
+    opacity: String(opacity ?? 1),
+    "text-anchor": anchor ?? "start",
+    "font-family": family ?? "Inter",
+  })
+
   // A concrete group type: ReturnType of the generic `h.g` would infer unknown requirements.
   const blank = () => h.g.attrs({})
   const draw = (node: Scene.Node): ReturnType<typeof blank> => {
-    switch (node.kind) {
-      case "group": {
+    switch (node._tag) {
+      case "Group": {
         const children = node.children.map(draw)
         const group = h.g.attrs({ transform: transformOf(node), opacity: String(node.opacity ?? 1) })
         if (node.clip === undefined) return group.children(...children)
@@ -105,7 +120,7 @@ export const SceneSvg = <M>(h: Html.H<M>, scene: Scene.Frame, id: string) => {
           h.clipPath
             .attr("id", clip)
             .children(
-              "d" in area
+              isClipPath(area)
                 ? h.path.attrs({ d: area.d })
                 : h.rect.attrs({
                     x: String(area.x),
@@ -118,8 +133,8 @@ export const SceneSvg = <M>(h: Html.H<M>, scene: Scene.Frame, id: string) => {
         )
         return group.children(h.g.attr("clip-path", `url(#${clip})`).children(...children))
       }
-      case "rect": {
-        const { x, y, width, height, radius, radiusY } = node.paint
+      case "Rect": {
+        const { x, y, width, height, radius, radiusY } = node
         return h.g.children(
           h.rect.attrs({
             x: String(x),
@@ -128,49 +143,40 @@ export const SceneSvg = <M>(h: Html.H<M>, scene: Scene.Frame, id: string) => {
             height: String(height),
             rx: String(radius ?? radiusY ?? 0),
             ...(radiusY === undefined ? {} : { ry: String(radiusY) }),
-            ...paint(node.paint),
+            ...paint(node),
           }),
         )
       }
-      case "ellipse": {
-        const { cx, cy, rx, ry } = node.paint
+      case "Ellipse": {
+        const { cx, cy, rx, ry } = node
         return h.g.children(
-          h.ellipse.attrs({ cx: String(cx), cy: String(cy), rx: String(rx), ry: String(ry), ...paint(node.paint) }),
+          h.ellipse.attrs({ cx: String(cx), cy: String(cy), rx: String(rx), ry: String(ry), ...paint(node) }),
         )
       }
-      case "path":
-        return h.g.children(
-          h.path.attrs({ d: node.paint.d, "fill-rule": node.paint.fillRule ?? "nonzero", ...paint(node.paint) }),
-        )
-      case "text": {
-        // Boxes, badges, wrapping and stacks are laid out from font metrics the page doesn't load;
-        // the demo uses none of them, and draws one line per text node.
-        const { x, y, fontSize, opacity, anchor, family } = node.paint
-        const look = {
-          "font-size": String(fontSize),
-          fill: fill(node.paint.fill),
-          opacity: String(opacity ?? 1),
-          "text-anchor": anchor ?? "start",
-          "font-family": family ?? "Inter",
-        }
-        const textPaint = node.paint
-        if ("path" in textPaint) {
-          // Text along a curve: the browser sets each glyph on it, as resvg and Skia do.
-          const { d, offset } = textPaint.path
-          const curve = `${id}-t${curves.length}`
-          curves.push(h.path.attrs({ id: curve, d }))
-          return h.g.children(
-            h.svgText
-              .attrs({ ...look, transform: `translate(${x} ${y})` })
-              .children(
-                h.textPath.attrs({ href: `#${curve}`, startOffset: `${(offset ?? 0) * 100}%` }).children(node.text),
-              ),
-          )
-        }
-        const runs = ("runs" in node ? node.runs : undefined) ?? [{ text: node.text }]
+      case "Path":
+        return h.g.children(h.path.attrs({ d: node.d, "fill-rule": node.fillRule ?? "nonzero", ...paint(node) }))
+      case "TextPath": {
+        // Text along a curve: the browser sets each glyph on it, as resvg and Skia do.
+        const { x, y } = node
+        const { d, offset } = node.path
+        const curve = `${id}-t${curves.length}`
+        curves.push(h.path.attrs({ id: curve, d }))
         return h.g.children(
           h.svgText
-            .attrs({ ...look, x: String(x), y: String(y) })
+            .attrs({ ...look(node), transform: `translate(${x} ${y})` })
+            .children(
+              h.textPath.attrs({ href: `#${curve}`, startOffset: `${(offset ?? 0) * 100}%` }).children(node.text),
+            ),
+        )
+      }
+      case "Text": {
+        // Boxes, badges, wrapping and stacks are laid out from font metrics the page doesn't load;
+        // the demo uses none of them, and draws one line per text node.
+        const { x, y } = node
+        const runs = node.runs ?? [{ text: node.text }]
+        return h.g.children(
+          h.svgText
+            .attrs({ ...look(node), x: String(x), y: String(y) })
             .children(
               ...runs.map((run) =>
                 h.tspan
@@ -185,9 +191,9 @@ export const SceneSvg = <M>(h: Html.H<M>, scene: Scene.Frame, id: string) => {
             ),
         )
       }
-      case "image":
-      case "video":
-      case "pixels":
+      case "Image":
+      case "Video":
+      case "Pixels":
         return blank()
     }
   }

@@ -1,4 +1,4 @@
-import { Animation, Assets, Composition, Video, VideoUI } from "corte"
+import { Animation, Assets, Composition, Scene, Video, VideoUI } from "corte"
 import { inter } from "../hello-video/settings.ts"
 
 // A tour of what corte draws without measuring: wrapped text, stacks, effects, masks, a dashed
@@ -76,15 +76,14 @@ const Tour = Video.view({
       h.group.children(
         h.mask(
           h.rect.geometry({ x: 60, y: 480, width: 380, height: 200 }).style({
-            fill: {
-              kind: "linear",
+            fill: Scene.Gradient.Linear({
               from: { x: 60, y: 0 },
               to: { x: 440, y: 0 },
               stops: [
                 { offset: 0.4, color: "#FFFFFF" },
                 { offset: 1, color: "#FFFFFF", opacity: 0 },
               ],
-            },
+            }),
           }),
         ),
         h.image.source(Wave).geometry({ x: 60, y: 480, width: 380, height: 200 }).style({ fit: "cover" }),

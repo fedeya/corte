@@ -1,4 +1,4 @@
-import { Animation, Assets, type Video } from "corte"
+import { Animation, Assets, Scene, type Video } from "corte"
 
 // Spot's skin, drawn every frame as a texture of its own: her picture, and what the trip does to
 // it. Her spots turn into the missing texture, her eyes into spirals, her hide into a rainbow.
@@ -162,15 +162,14 @@ export const Skin = (
               h.rect
                 .geometry({ x: 0, y: 0, width: size, height: size })
                 .style({
-                  fill: {
-                    kind: "linear",
+                  fill: Scene.Gradient.Linear({
                     from: { x: 0, y: 0 },
                     to: { x: size, y: size },
                     stops: Array.from({ length: 7 }, (_, index) => ({
                       offset: index / 6,
                       color: `hsl(${hue + index * 60} 100% 55%)`,
                     })),
-                  },
+                  }),
                 }),
             ),
       DrawEyes(h, eyes, frame),

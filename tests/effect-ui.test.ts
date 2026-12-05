@@ -102,7 +102,7 @@ it.effect("draws a stateless view as a whole composition", () =>
     const whole = VideoUI.composition({ video, assets, component: Bar, props: (frame) => ({ frame, label: "whole" }) })
     const prepared = yield* Composition.prepare(whole, undefined)
     const scene = yield* prepared.sceneAt(Composition.FrameIndex.make(3))
-    expect(scene.root.children[0]).toMatchObject({ kind: "rect", paint: { width: 12 } })
+    expect(scene.root.children[0]).toMatchObject({ _tag: "Rect", width: 12 })
   }).pipe(Effect.provide(services)),
 )
 
@@ -137,15 +137,15 @@ it.effect("compiles stacks, masks and video elements, and refuses attributes it 
     })
     const { scene } = yield* VideoUI.prerender(View, {}, viewport)
     expect(scene.root.children[0]).toMatchObject({
-      kind: "group",
+      _tag: "Group",
       stack: { gap: 4, align: "center" },
       translate: { x: 16, y: 2 },
     })
     expect(scene.root.children[1]).toMatchObject({
       blur: 2,
       blend: "screen",
-      mask: [{ kind: "ellipse" }],
-      children: [{ kind: "video", paint: { time: 0.5, fit: "cover" } }],
+      mask: [{ _tag: "Ellipse" }],
+      children: [{ _tag: "Video", time: 0.5, fit: "cover" }],
     })
 
     const Attributed = Video.view({
@@ -182,7 +182,7 @@ it.effect("names the view that drew a value the scene doesn't take, and the valu
     const error = yield* Effect.flip(VideoUI.prerender(Room, { open: 0 }, viewport))
     expect(error.reason).toMatchObject({ _tag: "InvalidTreeError", view: "Door" })
     expect(error.message).toBe(
-      'The view "Door" drew an invalid scene: Expected SVG path data beginning with a move (M or m), with complete commands and finite coordinates, got "M 12 NaN L 40 NaN"\n  at ["root"]["children"][1]["children"][1]["paint"]["d"]',
+      'The view "Door" drew an invalid scene: Expected SVG path data beginning with a move (M or m), with complete commands and finite coordinates, got "M 12 NaN L 40 NaN"\n  at ["root"]["children"][1]["children"][1]["d"]',
     )
     // A number the scene refuses is shown as it is, and the view that drew it named.
     const Bar = Video.view({

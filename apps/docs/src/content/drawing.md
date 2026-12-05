@@ -26,9 +26,9 @@ A group sets one property per method. What draws is split as SVG splits it: its 
 ```ts
 h.group.opacity(0.8).clip({ x: 0, y: 0, width: 640, height: 360, radius: 16 }).children(
   h.rect.geometry({ x: 0, y: 0, width: 640, height: 360 }).style({
-    fill: { kind: "linear", from: { x: 0, y: 0 }, to: { x: 640, y: 0 }, stops: [
+    fill: Scene.Gradient.Linear({ from: { x: 0, y: 0 }, to: { x: 640, y: 0 }, stops: [
       { offset: 0, color: "#5B3DD5" }, { offset: 1, color: "#FF6443" },
-    ] },
+    ] }),
     stroke: { color: "#FFFAED", width: 2 },
   }),
   h.path.geometry({ d: "M 40 300 C 200 200 440 400 600 300" }).style({ stroke: { color: "#FFFAED", width: 4, cap: "round" } }),
@@ -49,13 +49,13 @@ h.rect.geometry({ x: 0, y: 0, width: 1920, height: 1080 }).style({ fill: `hsl(${
 
 A rect, an ellipse or a path without a `fill` leaves its inside clear, and without a `stroke` its outline: a stamp's frame is a rect with only a stroke. With neither, it draws nothing. A fill is a color or a gradient. A path fills `nonzero` by default; `fillRule: "evenodd"` makes a nested contour a hole whichever way it runs.
 
-A gradient is in the coordinates the painted node's own `x` and `y` are in, not its box: a rect at y 600 that fades from its top starts `from` at y 600. A radial gradient with `radiusY` is elliptical, which makes a vignette on a wide frame:
+A gradient is `Scene.Gradient.Linear({ from, to, stops })` or `Scene.Gradient.Radial({ center, radius, radiusY, stops })`, or the same fields written with their tag, `{ _tag: "Linear", ... }`. It's in the coordinates the painted node's own `x` and `y` are in, not its box: a rect at y 600 that fades from its top starts `from` at y 600. A radial gradient with `radiusY` is elliptical, which makes a vignette on a wide frame:
 
 ```ts
-fill: { kind: "radial", center: { x: 960, y: 540 }, radius: 1200, radiusY: 675, stops: [
+fill: Scene.Gradient.Radial({ center: { x: 960, y: 540 }, radius: 1200, radiusY: 675, stops: [
   { offset: 0.45, color: "#0D0A14", opacity: 0 },
   { offset: 1, color: "#0D0A14", opacity: 0.4 },
-] }
+] })
 ```
 
 Stops are an array, so a loop can make them; a gradient needs one at least. A rainbow is seven:
@@ -132,8 +132,8 @@ A mask is softer than a clip: a group shows its children only where its `h.mask`
 h.group.children(
   h.mask(h.rect.geometry({ x: 0, y: 0, width: 600, height: 400 })
     .style({
-      fill: { kind: "linear", from: { x: 0, y: 0 }, to: { x: 600, y: 0 },
-      stops: [{ offset: 0, color: "#FFFFFF" }, { offset: 1, color: "#FFFFFF", opacity: 0 }] },
+      fill: Scene.Gradient.Linear({ from: { x: 0, y: 0 }, to: { x: 600, y: 0 },
+      stops: [{ offset: 0, color: "#FFFFFF" }, { offset: 1, color: "#FFFFFF", opacity: 0 }] }),
     })),
   h.image.source(Orbit).geometry({ x: 0, y: 0, width: 600, height: 400 }).style({ fit: "cover" }),
 )
@@ -163,15 +163,15 @@ A resolution is a share of the frame's pixels, wherever the layer is: a layer at
 ```ts
 const ink = "#2A1A17"
 const paper = "#E9DEC8"
-h.layer.resolution(1 / 3).pixelated().filters({ kind: "dither", palette: [ink, paper] }).children(scene)
+h.layer.resolution(1 / 3).pixelated().filters(Scene.Filter.Dither({ palette: [ink, paper] })).children(scene)
 // A Game Boy: four greens, 160 pixels across a 1920-wide frame.
-h.layer.resolution(1 / 12).pixelated().filters({ kind: "dither", palette: ["#0F380F", "#306230", "#8BAC0F", "#9BBC0F"] })
+h.layer.resolution(1 / 12).pixelated().filters(Scene.Filter.Dither({ palette: ["#0F380F", "#306230", "#8BAC0F", "#9BBC0F"] }))
 ```
 
 | Filter | Does |
 |---|---|
-| `{ kind: "dither", palette, pattern, bias }` | Only the palette's colors, two or more, as an array. `pattern` is an ordered grid of thresholds `bayer2`, `bayer4` (the default) or `bayer8` pixels across, which holds still from frame to frame, or `none` for the nearest color. `bias`, from -1 to 1, pushes every pixel toward the palette's first color or its last: animated, it fades the picture through the pattern. Half-transparent pixels become opaque or clear |
-| `{ kind: "grain", amount, seed }` | Noise over the colors, from 0 to 1, the same for the same `seed`: pass the frame number for grain that moves |
+| `Scene.Filter.Dither({ palette, pattern, bias })` | Only the palette's colors, two or more, as an array. `pattern` is an ordered grid of thresholds `bayer2`, `bayer4` (the default) or `bayer8` pixels across, which holds still from frame to frame, or `none` for the nearest color. `bias`, from -1 to 1, pushes every pixel toward the palette's first color or its last: animated, it fades the picture through the pattern. Half-transparent pixels become opaque or clear |
+| `Scene.Filter.Grain({ amount, seed })` | Noise over the colors, from 0 to 1, the same for the same `seed`: pass the frame number for grain that moves |
 
 The pattern is on the layer's own grid, so it moves with the layer and holds still under what moves inside it. A filter sees the layer's pixels as they're drawn, so a color adjustment inside the layer, such as `h.group.brightness(1.3).contrast(1.3)` around the scene, decides which shades the dither gets.
 
@@ -246,4 +246,17 @@ A clip's sound alone is a sound file like any other, for a film's timeline to pl
 
 ## The scene IR
 
-`corte inspect` prints a frame as the renderers see it: groups, shapes, text and images with absolute positions, all checked by a Schema. You can build frames from `Scene.group`, `Scene.rect`, `Scene.text` and friends without Effect UI; a composition checks them the same way.
+`corte inspect` prints a frame as the renderers see it: groups, shapes, text and images with absolute positions, all checked by a Schema. Each node is its tag and its fields side by side, geometry and style together: `{ _tag: "Rect", x, y, width, height, fill }`. You can build frames without Effect UI, with `Scene.Frame({ width, height, root })`, `Scene.Group({ children })`, `Scene.Rect`, `Scene.Text` (in lines) and `Scene.TextPath` (along a curve) and the rest, which fill in the tag and check nothing; a composition checks them the same way. Text built so needs its `fontSize` and its `fill`. Code that reads a frame tells nodes apart by their `_tag`, or with `Scene.Node.match`.
+
+```ts
+Scene.Frame({
+  width: 1920,
+  height: 1080,
+  root: Scene.Group({
+    children: [
+      Scene.Rect({ x: 0, y: 0, width: 1920, height: 1080, fill: "#101018" }),
+      Scene.Text({ x: 960, y: 560, fontSize: 96, fill: "#FFFFFF", anchor: "middle", text: "Hola" }),
+    ],
+  }),
+})
+```

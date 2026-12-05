@@ -128,8 +128,8 @@ it.effect("takes geometry and style as the Scene schemas check them", () =>
     expectTypeOf<Parameters<Video.H["path"]["geometry"]>[0]>().toEqualTypeOf<{ readonly d: string }>()
     expectTypeOf<Parameters<Video.H["path"]["style"]>[0]>().toHaveProperty("fillRule")
     expectTypeOf<Parameters<Video.H["rect"]["style"]>[0]>().not.toHaveProperty("fillRule")
-    expectTypeOf<Scene.RectGeometry & Scene.ShapeStyle>().toExtend<Scene.RectPaint>()
-    expectTypeOf<Scene.PathGeometry & Scene.PathStyle>().toExtend<Scene.PathPaint>()
+    expectTypeOf<Scene.RectGeometry & Scene.ShapeStyle>().toExtend<Omit<Scene.Rect, "_tag">>()
+    expectTypeOf<Scene.PathGeometry & Scene.PathStyle>().toExtend<Omit<Scene.Path, "_tag">>()
     expectTypeOf<{ x: number; y: number; height: number }>().not.toExtend<Scene.RectGeometry>()
     // A rect holds no children.
     expectTypeOf(h.rect.geometry(box)).not.toHaveProperty("children")
@@ -170,9 +170,9 @@ it.effect("sets the same paint in any order, and unsets a key with undefined", (
     })
     const { scene } = yield* VideoUI.prerender(Ordered, {}, viewport)
     expect(scene.root.children).toEqual([
-      Scene.rect({ ...box, fill: "#FFFFFF" }),
-      Scene.rect({ ...box, fill: "#FFFFFF" }),
-      Scene.rect({ ...box, stroke: ring }),
+      Scene.Rect({ ...box, fill: "#FFFFFF" }),
+      Scene.Rect({ ...box, fill: "#FFFFFF" }),
+      Scene.Rect({ ...box, stroke: ring }),
     ])
   }),
 )
@@ -185,7 +185,7 @@ it.effect("draws text without a style as CSS does, 16 pixels and black", () =>
       view: (h) => h.label.geometry({ x: 4, y: 20 }).children("Plain"),
     })
     const { scene } = yield* VideoUI.prerender(Plain, {}, viewport)
-    expect(scene.root.children).toEqual([Scene.text({ x: 4, y: 20, fontSize: 16, fill: "#000000" }, "Plain")])
+    expect(scene.root.children).toEqual([Scene.Text({ x: 4, y: 20, fontSize: 16, fill: "#000000", text: "Plain" })])
   }),
 )
 

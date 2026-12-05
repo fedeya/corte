@@ -1,4 +1,4 @@
-import { Animation, Assets, Composition, Space, Video, VideoUI } from "corte"
+import { Animation, Assets, Composition, Scene, Space, Video, VideoUI } from "corte"
 import type { MeshName, Thing, Vec3 } from "corte/Space"
 import { inter } from "../hello-video/settings.ts"
 
@@ -230,7 +230,7 @@ const Caballo = Video.view({
       h.layer
         .resolution(1 / 3)
         .pixelated()
-        .filters({ kind: "dither", palette: [ink, paper] })
+        .filters(Scene.Filter.Dither({ palette: [ink, paper] }))
         .children(
           h.pixels
             .source(

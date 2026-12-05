@@ -7,30 +7,34 @@ import { resvg, services } from "./support.ts"
 
 const viewport = { width: 200, height: 120 }
 const frame = (...nodes: ReadonlyArray<Scene.Node>) =>
-  Scene.frame(viewport, Scene.group([Scene.rect({ x: 0, y: 0, width: 200, height: 120, fill: "#000000" }), ...nodes]))
+  Scene.Frame({
+    width: viewport.width,
+    height: viewport.height,
+    root: Scene.Group({ children: [Scene.Rect({ x: 0, y: 0, width: 200, height: 120, fill: "#000000" }), ...nodes] }),
+  })
 const white = "#FFFFFF"
 
 // Every effect, drawn the same way by both backends.
 const effects = frame(
-  { kind: "group", blur: 4, children: [Scene.rect({ x: 10, y: 10, width: 30, height: 30, fill: white })] },
+  { _tag: "Group", blur: 4, children: [Scene.Rect({ x: 10, y: 10, width: 30, height: 30, fill: white })] },
   {
-    kind: "group",
+    _tag: "Group",
     shadow: { x: 8, y: 8, blur: 0, color: "#FF0000" },
-    children: [Scene.rect({ x: 60, y: 10, width: 20, height: 20, fill: white })],
+    children: [Scene.Rect({ x: 60, y: 10, width: 20, height: 20, fill: white })],
   },
-  Scene.rect({ x: 110, y: 10, width: 30, height: 30, fill: "#0000FF" }),
-  { kind: "group", blend: "screen", children: [Scene.rect({ x: 125, y: 10, width: 30, height: 30, fill: "#FF0000" })] },
+  Scene.Rect({ x: 110, y: 10, width: 30, height: 30, fill: "#0000FF" }),
+  { _tag: "Group", blend: "screen", children: [Scene.Rect({ x: 125, y: 10, width: 30, height: 30, fill: "#FF0000" })] },
   {
-    kind: "group",
-    mask: [Scene.rect({ x: 10, y: 60, width: 25, height: 50, fill: white })],
-    children: [Scene.rect({ x: 10, y: 60, width: 50, height: 50, fill: "#00FF00" })],
+    _tag: "Group",
+    mask: [Scene.Rect({ x: 10, y: 60, width: 25, height: 50, fill: white })],
+    children: [Scene.Rect({ x: 10, y: 60, width: 50, height: 50, fill: "#00FF00" })],
   },
   {
-    kind: "group",
+    _tag: "Group",
     clip: { d: "M 80 60 L 120 60 L 80 110 Z" },
-    children: [Scene.rect({ x: 70, y: 50, width: 60, height: 70, fill: white })],
+    children: [Scene.Rect({ x: 70, y: 50, width: 60, height: 70, fill: white })],
   },
-  Scene.path({ d: "M 140 85 L 190 85", stroke: { color: white, width: 6, dash: [50, 50], dashOffset: 25 } }),
+  Scene.Path({ d: "M 140 85 L 190 85", stroke: { color: white, width: 6, dash: [50, 50], dashOffset: 25 } }),
 )
 
 it.effect("blurs, casts shadows, blends, masks, clips to paths and dashes strokes", () =>
@@ -66,29 +70,29 @@ it.effect("blurs, casts shadows, blends, masks, clips to paths and dashes stroke
 // Colors adjusted as CSS filters do: black and white, darker, flat, and turned around the wheel.
 const colors = frame(
   {
-    kind: "group",
+    _tag: "Group",
     color: { saturate: 0 },
-    children: [Scene.rect({ x: 10, y: 10, width: 30, height: 30, fill: "#FF0000" })],
+    children: [Scene.Rect({ x: 10, y: 10, width: 30, height: 30, fill: "#FF0000" })],
   },
   {
-    kind: "group",
+    _tag: "Group",
     color: { brightness: 0.5 },
-    children: [Scene.rect({ x: 60, y: 10, width: 30, height: 30, fill: white })],
+    children: [Scene.Rect({ x: 60, y: 10, width: 30, height: 30, fill: white })],
   },
   {
-    kind: "group",
+    _tag: "Group",
     color: { contrast: 0 },
-    children: [Scene.rect({ x: 110, y: 10, width: 30, height: 30, fill: "#FF0000" })],
+    children: [Scene.Rect({ x: 110, y: 10, width: 30, height: 30, fill: "#FF0000" })],
   },
   {
-    kind: "group",
+    _tag: "Group",
     color: { hueRotate: 120 },
-    children: [Scene.rect({ x: 10, y: 60, width: 30, height: 30, fill: "#FF0000" })],
+    children: [Scene.Rect({ x: 10, y: 60, width: 30, height: 30, fill: "#FF0000" })],
   },
   {
-    kind: "group",
+    _tag: "Group",
     color: { saturate: 1, brightness: 1 },
-    children: [Scene.rect({ x: 60, y: 60, width: 30, height: 30, fill: "#FF0000" })],
+    children: [Scene.Rect({ x: 60, y: 60, width: 30, height: 30, fill: "#FF0000" })],
   },
 )
 
@@ -117,23 +121,23 @@ it.effect("adjusts saturation, brightness, contrast and hue", () =>
 // Effects inside transforms: a shadow turned a quarter with its group, and a blur four times as big.
 const turned = frame(
   {
-    kind: "group",
+    _tag: "Group",
     translate: { x: 100, y: 60 },
     transform: { rotation: 90 },
     children: [
       {
-        kind: "group",
+        _tag: "Group",
         shadow: { x: 12, y: 0, blur: 0, color: "#FF0000" },
-        children: [Scene.rect({ x: -10, y: -10, width: 20, height: 20, fill: white })],
+        children: [Scene.Rect({ x: -10, y: -10, width: 20, height: 20, fill: white })],
       },
     ],
   },
   {
-    kind: "group",
+    _tag: "Group",
     translate: { x: 40, y: 60 },
     transform: { scale: 4 },
     children: [
-      { kind: "group", blur: 1, children: [Scene.rect({ x: -2.5, y: -2.5, width: 5, height: 5, fill: white })] },
+      { _tag: "Group", blur: 1, children: [Scene.Rect({ x: -2.5, y: -2.5, width: 5, height: 5, fill: white })] },
     ],
   },
 )
@@ -156,14 +160,14 @@ it.effect("turns and scales shadows and blurs with the transforms around them", 
 // A turned, faded group that clips, masks and blurs: the clip and the mask cut before the blur
 // spreads, all of it drawn on the frame's pixels.
 const cut = frame({
-  kind: "group",
+  _tag: "Group",
   translate: { x: 150, y: 60 },
   transform: { rotation: 30 },
   opacity: 0.5,
   blur: 1,
   clip: { x: -30, y: -30, width: 60, height: 60 },
-  mask: [Scene.ellipse({ cx: 0, cy: 0, rx: 25, ry: 25, fill: white })],
-  children: [Scene.rect({ x: -50, y: -50, width: 100, height: 100, fill: white })],
+  mask: [Scene.Ellipse({ cx: 0, cy: 0, rx: 25, ry: 25, fill: white })],
+  children: [Scene.Rect({ x: -50, y: -50, width: 100, height: 100, fill: white })],
 })
 
 it.effect("clips and masks a turned group before it blurs it", () =>
@@ -185,14 +189,23 @@ it.effect("fades a label's box and badges along with its text", () =>
     const { look } = yield* resvg()
     const label = (opacity: number) =>
       frame(
-        Scene.text(
-          { x: 20, y: 70, fontSize: 30, fill: white, opacity, box: { fill: "#FF0000", padding: { x: 12, y: 12 } } },
-          "Hi",
-        ),
+        Scene.Text({
+          x: 20,
+          y: 70,
+          fontSize: 30,
+          fill: white,
+          opacity,
+          box: { fill: "#FF0000", padding: { x: 12, y: 12 } },
+          text: "Hi",
+        }),
         {
-          kind: "text",
+          _tag: "Text",
+          x: 120,
+          y: 70,
+          fontSize: 30,
+          fill: white,
+          opacity,
           text: "Yo",
-          paint: { x: 120, y: 70, fontSize: 30, fill: white, opacity },
           runs: [{ text: "Yo", box: { fill: "#00FF00", padding: { x: 10, y: 6 } } }],
         },
       )

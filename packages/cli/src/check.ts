@@ -347,19 +347,21 @@ const pictureOf = (
 
 /** Every font, image, video and source a node draws with, inputs to sources and masks included. */
 export const references = (node: Scene.Node): ReadonlyArray<Reference> => {
-  switch (node.kind) {
-    case "group":
+  switch (node._tag) {
+    case "Group":
       return [...(node.mask ?? []), ...node.children].flatMap(references)
-    case "text": {
-      const families = [node.paint.family, ...("runs" in node ? (node.runs ?? []).map((run) => run.family) : [])]
+    case "Text":
+    case "TextPath": {
+      const families = [node.family, ...(node._tag === "Text" ? (node.runs ?? []).map((run) => run.family) : [])]
       return families.flatMap((key) => (key === undefined ? [] : [{ kind: "font" as const, key }]))
     }
-    case "image":
-    case "video":
-      return [{ kind: node.kind, key: node.paint.asset }]
-    case "pixels":
+    case "Image":
+      return [{ kind: "image", key: node.asset }]
+    case "Video":
+      return [{ kind: "video", key: node.asset }]
+    case "Pixels":
       return [
-        { kind: "source", key: node.paint.source },
+        { kind: "source", key: node.source },
         ...(node.inputs ?? []).flatMap((input) => input.children.flatMap(references)),
       ]
     default:

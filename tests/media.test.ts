@@ -48,10 +48,13 @@ it.effect("draws a video clip's frame at any time, holding its last one past the
     expect(shown?.frames).toBe(60)
     const at = (time: number) =>
       look(
-        Scene.frame(
-          { width: 64, height: 36 },
-          Scene.group([Scene.video({ asset: Scene.AssetId.make("clip"), x: 0, y: 0, width: 64, height: 36, time })]),
-        ),
+        Scene.Frame({
+          width: 64,
+          height: 36,
+          root: Scene.Group({
+            children: [Scene.Video({ asset: Scene.AssetId.make("clip"), x: 0, y: 0, width: 64, height: 36, time })],
+          }),
+        }),
       )
     const red = (yield* at(0.5)).at(32, 18)
     const blue = (yield* at(1.5)).at(32, 18)
@@ -64,12 +67,13 @@ it.effect("draws a video clip's frame at any time, holding its last one past the
 
     const missing = yield* Effect.flip(
       look(
-        Scene.frame(
-          { width: 64, height: 36 },
-          Scene.group([
-            Scene.video({ asset: Scene.AssetId.make("other"), x: 0, y: 0, width: 64, height: 36, time: 0 }),
-          ]),
-        ),
+        Scene.Frame({
+          width: 64,
+          height: 36,
+          root: Scene.Group({
+            children: [Scene.Video({ asset: Scene.AssetId.make("other"), x: 0, y: 0, width: 64, height: 36, time: 0 })],
+          }),
+        }),
       ),
     )
     expect(missing).toMatchObject({ _tag: "MissingAsset", kind: "video", key: "other" })
@@ -89,10 +93,13 @@ it.effect("reads JPEG images as well as PNG", () =>
     })
     expect(loaded.images.get(Scene.AssetId.make("green"))?.type).toBe("image/jpeg")
     const { svg, at } = yield* look(
-      Scene.frame(
-        { width: 16, height: 16 },
-        Scene.group([Scene.image({ asset: Scene.AssetId.make("green"), x: 0, y: 0, width: 16, height: 16 })]),
-      ),
+      Scene.Frame({
+        width: 16,
+        height: 16,
+        root: Scene.Group({
+          children: [Scene.Image({ asset: Scene.AssetId.make("green"), x: 0, y: 0, width: 16, height: 16 })],
+        }),
+      }),
     )
     expect(svg).toContain("data:image/jpeg;base64,")
     expect(at(8, 8)[1]).toBeGreaterThan(200)
@@ -193,7 +200,10 @@ it.live("mixes the soundtrack on its own, as the movie would carry it", () =>
       Composition.make({
         video: { width: 16, height: 16, fps: 10, durationInFrames: 10 },
         assets: { fonts: [Assets.font("Inter", inter)] },
-        prepare: () => Effect.succeed(() => Effect.succeed(Scene.frame({ width: 16, height: 16 }, Scene.group([])))),
+        prepare: () =>
+          Effect.succeed(() =>
+            Effect.succeed(Scene.Frame({ width: 16, height: 16, root: Scene.Group({ children: [] }) })),
+          ),
       }),
       undefined,
     )
@@ -233,7 +243,7 @@ it.live("lays a soundtrack under the picture as long as it: cut when longer, pad
 )
 
 it("takes no sound files and no transitions in a composition drawn frame by frame", () => {
-  const frame = () => Effect.succeed(Scene.frame({ width: 16, height: 16 }, Scene.group([])))
+  const frame = () => Effect.succeed(Scene.Frame({ width: 16, height: 16, root: Scene.Group({ children: [] }) }))
   const Brief = Assets.sound("Brief", new URL("./fixtures/brief.flac", import.meta.url))
   Composition.make({
     video: { width: 16, height: 16, fps: 10, durationInFrames: 10 },

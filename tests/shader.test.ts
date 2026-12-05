@@ -79,26 +79,33 @@ it.effect.skipIf(!spaceBuild)("reads a frame's input by name, drawn from the sce
     const { look } = yield* resvg({ ...fonts, sources: [Flip] })
     const viewport = { width: 40, height: 40 }
     const shown = yield* look(
-      Scene.frame(
-        viewport,
-        Scene.group([
-          {
-            kind: "pixels",
-            paint: { ...Flip.with({}), x: 0, y: 0, width: 40, height: 40 },
-            inputs: [
-              {
-                name: "picture",
-                width: 40,
-                height: 40,
-                children: [
-                  Scene.rect({ x: 0, y: 0, width: 40, height: 20, fill: "#FF0000" }),
-                  Scene.rect({ x: 0, y: 20, width: 40, height: 20, fill: "#0000FF" }),
-                ],
-              },
-            ],
-          },
-        ]),
-      ),
+      Scene.Frame({
+        width: viewport.width,
+        height: viewport.height,
+        root: Scene.Group({
+          children: [
+            {
+              _tag: "Pixels",
+              ...Flip.with({}),
+              x: 0,
+              y: 0,
+              width: 40,
+              height: 40,
+              inputs: [
+                {
+                  name: "picture",
+                  width: 40,
+                  height: 40,
+                  children: [
+                    Scene.Rect({ x: 0, y: 0, width: 40, height: 20, fill: "#FF0000" }),
+                    Scene.Rect({ x: 0, y: 20, width: 40, height: 20, fill: "#0000FF" }),
+                  ],
+                },
+              ],
+            },
+          ],
+        }),
+      }),
     )
     // Blue comes up top as yellow, red goes down as cyan.
     expect(shown.at(20, 5)).toEqual([255, 255, 0])

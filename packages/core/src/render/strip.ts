@@ -106,28 +106,35 @@ export const write: <E>(
             (scene) => frame >= scene.startFrame && frame < scene.startFrame + scene.durationInFrames,
           )
         const label = active === undefined ? `Frame ${frame}` : `${active.name} / ${frame - active.startFrame}`
-        const node = Scene.group([
-          Scene.rect({ x, y, width: pictureWidth, height: pictureHeight, fill: "#000000" }),
-          Scene.image({ asset: id, x, y, width: pictureWidth, height: pictureHeight }),
-          // Labelled in the film's own default font: a film with no font has frames without labels.
-          ...(prepared.assets.fonts.defaultFamily === undefined
-            ? []
-            : [
-                Scene.text(
-                  { x: x + 8, y: y + pictureHeight + 22, fontSize: 17, fill: "#F4EFFF" },
-                  `${label}  ·  ${(frame / video.fps).toFixed(2)}s`,
-                ),
-              ]),
-        ])
+        const node = Scene.Group({
+          children: [
+            Scene.Rect({ x, y, width: pictureWidth, height: pictureHeight, fill: "#000000" }),
+            Scene.Image({ asset: id, x, y, width: pictureWidth, height: pictureHeight }),
+            // Labelled in the film's own default font: a film with no font has frames without labels.
+            ...(prepared.assets.fonts.defaultFamily === undefined
+              ? []
+              : [
+                  Scene.Text({
+                    x: x + 8,
+                    y: y + pictureHeight + 22,
+                    fontSize: 17,
+                    fill: "#F4EFFF",
+                    text: `${label}  ·  ${(frame / video.fps).toFixed(2)}s`,
+                  }),
+                ]),
+          ],
+        })
         const image: Image = { id, type: "image/png", width: video.width, height: video.height, bytes: png }
         return { image, node }
       }),
     )
 
-    const sheet = Scene.frame(
-      viewport,
-      Scene.group([Scene.rect({ x: 0, y: 0, ...viewport, fill: "#161420" }), ...tiles.map(({ node }) => node)]),
-    )
+    const sheet = Scene.Frame({
+      ...viewport,
+      root: Scene.Group({
+        children: [Scene.Rect({ x: 0, y: 0, ...viewport, fill: "#161420" }), ...tiles.map(({ node }) => node)],
+      }),
+    })
     const montage = yield* rasterizer.prepare({
       ...prepared.assets,
       images: new Map(tiles.map(({ image }) => [image.id, image])),

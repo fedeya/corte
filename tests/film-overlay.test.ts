@@ -10,12 +10,12 @@ import { services } from "./support.ts"
 const video = { width: 80, height: 40, fps: 10 }
 
 const texts = (node: Scene.Node): ReadonlyArray<string> =>
-  node.kind === "group" ? node.children.flatMap(texts) : node.kind === "text" ? [node.text] : []
+  node._tag === "Group" ? node.children.flatMap(texts) : node._tag === "Text" ? [node.text] : []
 // The opacity each text is drawn at, through every group above it.
 const opacities = (node: Scene.Node, above = 1): ReadonlyArray<readonly [string, number]> => {
   const own = above * ("opacity" in node && typeof node.opacity === "number" ? node.opacity : 1)
-  if (node.kind === "group") return node.children.flatMap((child) => opacities(child, own))
-  return node.kind === "text" ? [[node.text, Number(own.toFixed(3))]] : []
+  if (node._tag === "Group") return node.children.flatMap((child) => opacities(child, own))
+  return node._tag === "Text" ? [[node.text, Number(own.toFixed(3))]] : []
 }
 
 const label = (text: string) =>

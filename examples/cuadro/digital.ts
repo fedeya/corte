@@ -1,4 +1,4 @@
-import { Animation, type Scene, Space, type Video } from "corte"
+import { Animation, Scene, Space, type Video } from "corte"
 import { clamp01, lineOr, full, lerp, type Part, Stamp, Vignette } from "./look.ts"
 import { GallopClip } from "./media.ts"
 import { Stage, type StageThing, Tunnel } from "./sources.ts"
@@ -59,7 +59,7 @@ export const PixelEra: Part = (h, now, ctx) => {
       ? h.layer
           .resolution(1 / 4)
           .pixelated()
-          .filters({ kind: "dither", palette: ["#000000", "#FFFFFF"] })
+          .filters(Scene.Filter.Dither({ palette: ["#000000", "#FFFFFF"] }))
           .children(
             h.rect.geometry(full).style({ fill: "#7F7F7F" }),
             h.rect.geometry({ x: 0, y: 0, width, height: 56 }).style({ fill: "#FFFFFF" }),
@@ -109,18 +109,17 @@ export const PixelEra: Part = (h, now, ctx) => {
       : h.layer
           .resolution(game >= 45 ? 1 / 8 : 1 / 12)
           .pixelated()
-          .filters({ kind: "dither", palette, pattern: "bayer4" })
+          .filters(Scene.Filter.Dither({ palette, pattern: "bayer4" }))
           .children(
             h.rect.geometry(full).style({
-              fill: {
-                kind: "linear",
+              fill: Scene.Gradient.Linear({
                 from: { x: 0, y: 0 },
                 to: { x: 0, y: 900 },
                 stops: [
                   { offset: 0, color: "#F2F2F2" },
                   { offset: 1, color: "#BDBDBD" },
                 ],
-              },
+              }),
             }),
             h.ellipse
               .geometry({ cx: 1540, cy: 230, rx: 110, ry: 110 })
@@ -183,8 +182,7 @@ const Copper = (h: Video.H, frame: number): ReadonlyArray<Video.Content> =>
   ["#FF2E63", "#FF9F1C", "#F9F871", "#2EC4B6", "#3A86FF", "#B517FF"].map((color, index) => {
     const y = height / 2 + Math.sin(frame * 0.06 + index * 0.55) * 330
     return h.rect.geometry({ x: 0, y: y - 22, width, height: 44 }).style({
-      fill: {
-        kind: "linear",
+      fill: Scene.Gradient.Linear({
         from: { x: 0, y: y - 22 },
         to: { x: 0, y: y + 22 },
         stops: [
@@ -192,7 +190,7 @@ const Copper = (h: Video.H, frame: number): ReadonlyArray<Video.Content> =>
           { offset: 0.5, color },
           { offset: 1, color: "#000000" },
         ],
-      },
+      }),
     })
   })
 
@@ -205,8 +203,7 @@ const wave = (phase: number) => {
   return `M ${points.join(" L ")}`
 }
 
-const chrome: Scene.Fill = {
-  kind: "linear",
+const chrome: Scene.Fill = Scene.Gradient.Linear({
   from: { x: 0, y: -150 },
   to: { x: 0, y: 20 },
   stops: [
@@ -216,7 +213,7 @@ const chrome: Scene.Fill = {
     { offset: 0.8, color: "#B9F3FF" },
     { offset: 1, color: "#FFFFFF" },
   ],
-}
+})
 
 export const Demo: Part = (h, { frame }, ctx) => {
   const tunnel = frame >= 90
@@ -268,15 +265,14 @@ export const Demo: Part = (h, { frame }, ctx) => {
         .geometry({ x: 0, y: 930, path: { d: wave(frame * 0.25), offset: scroll } })
         .style({
           fontSize: 52,
-          fill: {
-            kind: "linear",
+          fill: Scene.Gradient.Linear({
             from: { x: 0, y: -50 },
             to: { x: 0, y: 10 },
             stops: [
               { offset: 0, color: "#FFE66D" },
               { offset: 1, color: "#FF2E63" },
             ],
-          },
+          }),
           font: Pixel,
         })
         .children(scrollText),
@@ -392,8 +388,7 @@ export const Triangles: Part = (h, { frame }, ctx) => {
         })
   return h.group(
     h.rect.geometry(full).style({
-      fill: {
-        kind: "linear",
+      fill: Scene.Gradient.Linear({
         from: { x: 0, y: 0 },
         to: { x: 0, y: height },
         stops: [
@@ -401,7 +396,7 @@ export const Triangles: Part = (h, { frame }, ctx) => {
           { offset: 0.55, color: "#3A1C71" },
           { offset: 1, color: "#0E3B4A" },
         ],
-      },
+      }),
     }),
     h.pixels
       .source(Stage.with({ camera, light: { direction: [-0.9, 1.4, -0.5], ambient: 0.45 }, samples: 2, things }))

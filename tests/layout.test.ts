@@ -5,13 +5,17 @@ import { mono, resvg, services } from "./support.ts"
 
 const viewport = { width: 400, height: 240 }
 const frame = (...nodes: ReadonlyArray<Scene.Node>) =>
-  Scene.frame(viewport, Scene.group([Scene.rect({ x: 0, y: 0, width: 400, height: 240, fill: "#000000" }), ...nodes]))
+  Scene.Frame({
+    width: viewport.width,
+    height: viewport.height,
+    root: Scene.Group({ children: [Scene.Rect({ x: 0, y: 0, width: 400, height: 240, fill: "#000000" }), ...nodes] }),
+  })
 
 it.effect("breaks text at newlines and wraps it at a width, a line height apart", () =>
   Effect.gen(function* () {
     const { look } = yield* resvg()
     const lines = yield* look(
-      frame(Scene.text({ x: 20, y: 40, fontSize: 20, fill: "#FFFFFF", lineHeight: 1.5 }, "one\ntwo\nthree")),
+      frame(Scene.Text({ x: 20, y: 40, fontSize: 20, fill: "#FFFFFF", lineHeight: 1.5, text: "one\ntwo\nthree" })),
     )
     expect(lines.svg).toContain(
       '<tspan x="20" y="40">one</tspan><tspan x="20" y="70">two</tspan><tspan x="20" y="100">three</tspan>',
@@ -20,10 +24,15 @@ it.effect("breaks text at newlines and wraps it at a width, a line height apart"
     // JetBrains Mono: 0.6 em a character, so "aaaa " fits five to a 70 px line at 20 px.
     const wrapped = yield* look(
       frame(
-        Scene.text(
-          { x: 20, y: 40, fontSize: 20, fill: "#FFFFFF", family: mono.family, maxWidth: 70 },
-          "aaaa bbbb cccc",
-        ),
+        Scene.Text({
+          x: 20,
+          y: 40,
+          fontSize: 20,
+          fill: "#FFFFFF",
+          family: mono.family,
+          maxWidth: 70,
+          text: "aaaa bbbb cccc",
+        }),
       ),
     )
     expect(wrapped.svg).toContain(
@@ -35,10 +44,16 @@ it.effect("breaks text at newlines and wraps it at a width, a line height apart"
     // Growing upward: the last line sits on y.
     const up = yield* look(
       frame(
-        Scene.text(
-          { x: 20, y: 200, fontSize: 20, fill: "#FFFFFF", family: mono.family, maxWidth: 70, baseline: "last" },
-          "aaaa bbbb cccc",
-        ),
+        Scene.Text({
+          x: 20,
+          y: 200,
+          fontSize: 20,
+          fill: "#FFFFFF",
+          family: mono.family,
+          maxWidth: 70,
+          baseline: "last",
+          text: "aaaa bbbb cccc",
+        }),
       ),
     )
     expect(up.svg).toContain('<tspan x="20" y="200">cccc</tspan>')
@@ -52,16 +67,14 @@ it.effect("keeps a badge whole when wrapping, and boxes every line", () =>
     const badge = { fill: "#FF0000", padding: { x: 6, y: 2 } } as const
     const { svg } = yield* look(
       frame({
-        kind: "text",
-        paint: {
-          x: 20,
-          y: 40,
-          fontSize: 20,
-          fill: "#FFFFFF",
-          family: mono.family,
-          maxWidth: 120,
-          box: { fill: "#202020", padding: 10 },
-        },
+        _tag: "Text",
+        x: 20,
+        y: 40,
+        fontSize: 20,
+        fill: "#FFFFFF",
+        family: mono.family,
+        maxWidth: 120,
+        box: { fill: "#202020", padding: 10 },
         text: "NEW some words here",
         runs: [{ text: "NEW", box: badge }, { text: " some words here" }],
       }),
@@ -78,10 +91,10 @@ it.effect("tracks letters out and measures them that wide", () =>
   Effect.gen(function* () {
     const { look } = yield* resvg()
     const tight = (yield* look(
-      frame(Scene.text({ x: 20, y: 60, fontSize: 30, fill: "#FFFFFF" }, "TRACK")),
+      frame(Scene.Text({ x: 20, y: 60, fontSize: 30, fill: "#FFFFFF", text: "TRACK" })),
     )).inkColumns()
     const tracked = yield* look(
-      frame(Scene.text({ x: 20, y: 60, fontSize: 30, fill: "#FFFFFF", letterSpacing: 10 }, "TRACK")),
+      frame(Scene.Text({ x: 20, y: 60, fontSize: 30, fill: "#FFFFFF", letterSpacing: 10, text: "TRACK" })),
     )
     expect(tracked.svg).toContain('letter-spacing="10"')
     // Four gaps between five letters, ten pixels each.
@@ -92,10 +105,10 @@ it.effect("tracks letters out and measures them that wide", () =>
 it.effect("stacks children without measuring: columns aligned on the origin, rows with gaps", () =>
   Effect.gen(function* () {
     const { look } = yield* resvg()
-    const bar = (width: number, fill: string) => Scene.rect({ x: 999, y: 999, width, height: 20, fill })
+    const bar = (width: number, fill: string) => Scene.Rect({ x: 999, y: 999, width, height: 20, fill })
     const column = yield* look(
       frame({
-        kind: "group",
+        _tag: "Group",
         translate: { x: 200, y: 20 },
         stack: { gap: 10, align: "center" },
         children: [bar(100, "#FF0000"), bar(40, "#00FF00")],
@@ -111,12 +124,12 @@ it.effect("stacks children without measuring: columns aligned on the origin, row
 
     const row = yield* look(
       frame({
-        kind: "group",
+        _tag: "Group",
         translate: { x: 20, y: 100 },
         stack: { direction: "row", gap: 8, justify: "start" },
         children: [
           bar(30, "#FF0000"),
-          Scene.text({ x: 0, y: 0, fontSize: 20, fill: "#00FF00", family: mono.family }, "ab"),
+          Scene.Text({ x: 0, y: 0, fontSize: 20, fill: "#00FF00", family: mono.family, text: "ab" }),
           bar(30, "#0000FF"),
         ],
       }),
@@ -130,30 +143,32 @@ it.effect("stacks children without measuring: columns aligned on the origin, row
 it.effect("clamps animation overshoot instead of failing the frame, and defaults what's optional", () =>
   Effect.gen(function* () {
     const decoded = yield* Scene.decode(
-      Scene.frame(
-        { width: 10, height: 10 },
-        {
-          kind: "group",
+      Scene.Frame({
+        width: 10,
+        height: 10,
+        root: {
+          _tag: "Group",
           opacity: 1.04,
           transform: { scale: 0 },
           children: [
-            Scene.rect({ x: 0, y: 0, width: -0.0001, height: 4, fill: "#FFFFFF", opacity: -0.2 }),
-            Scene.text({ x: 0, y: 8, fontSize: 8, fill: "#FFFFFF" }, "ok"),
-            { kind: "group", transform: { scale: -1, origin: { x: 5, y: 5 } }, children: [] },
+            Scene.Rect({ x: 0, y: 0, width: -0.0001, height: 4, fill: "#FFFFFF", opacity: -0.2 }),
+            Scene.Text({ x: 0, y: 8, fontSize: 8, fill: "#FFFFFF", text: "ok" }),
+            { _tag: "Group", transform: { scale: -1, origin: { x: 5, y: 5 } }, children: [] },
           ],
         },
-      ),
+      }),
     )
     expect(decoded.root).toMatchObject({ opacity: 1, transform: { scale: 0 } })
-    expect(decoded.root.children[0]).toMatchObject({ paint: { width: 0, opacity: 0 } })
+    expect(decoded.root.children[0]).toMatchObject({ width: 0, opacity: 0 })
     expect(decoded.root.children[2]).toMatchObject({ transform: { scale: -1 } })
     // Clamping covers animation's edges, not nonsense.
     const nan = yield* Effect.flip(
       Scene.decode(
-        Scene.frame(
-          { width: 10, height: 10 },
-          Scene.group([Scene.rect({ x: Number.NaN, y: 0, width: 4, height: 4, fill: "#FFFFFF" })]),
-        ),
+        Scene.Frame({
+          width: 10,
+          height: 10,
+          root: Scene.Group({ children: [Scene.Rect({ x: Number.NaN, y: 0, width: 4, height: 4, fill: "#FFFFFF" })] }),
+        }),
       ),
     )
     expect(nan._tag).toBe("SchemaError")
@@ -162,9 +177,9 @@ it.effect("clamps animation overshoot instead of failing the frame, and defaults
     const { look } = yield* resvg()
     const { svg, at } = yield* look(
       frame(
-        Scene.rect({ x: 10, y: 10, width: 20, height: 20, fill: "#FFFFFF" }),
-        Scene.rect({ x: 50, y: 10, width: 0, height: 20, fill: "#FFFFFF" }),
-        Scene.text({ x: 100, y: 40, fontSize: 0, fill: "#FFFFFF" }, "hidden"),
+        Scene.Rect({ x: 10, y: 10, width: 20, height: 20, fill: "#FFFFFF" }),
+        Scene.Rect({ x: 50, y: 10, width: 0, height: 20, fill: "#FFFFFF" }),
+        Scene.Text({ x: 100, y: 40, fontSize: 0, fill: "#FFFFFF", text: "hidden" }),
       ),
     )
     expect(svg).toContain('rx="0"')

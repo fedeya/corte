@@ -186,16 +186,19 @@ it.effect.skipIf(!spaceBuild)("draws a world in a frame through a rasterizer, un
       height: 80,
     }
     const { pixels } = yield* look(
-      Scene.frame(
-        { width: 120, height: 80 },
-        Scene.group([
-          {
-            kind: "group",
-            layer: { resolution: 1 / 2, sampling: "pixelated", filters: [{ kind: "dither", palette: [ink, paper] }] },
-            children: [Scene.pixels(world)],
-          },
-        ]),
-      ),
+      Scene.Frame({
+        width: 120,
+        height: 80,
+        root: Scene.Group({
+          children: [
+            {
+              _tag: "Group",
+              layer: { resolution: 1 / 2, sampling: "pixelated", filters: [{ _tag: "Dither", palette: [ink, paper] }] },
+              children: [Scene.Pixels(world)],
+            },
+          ],
+        }),
+      }),
     )
     const colors = new Set<string>()
     for (let index = 0; index < pixels.length; index += 4) {

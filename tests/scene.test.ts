@@ -1,0 +1,179 @@
+import { expect, it } from "@effect/vitest"
+import { Effect, Schema } from "effect"
+import { Scene } from "corte"
+import { resvg, services } from "./support.ts"
+
+const describe = Scene.Node.match({
+  Group: ({ children }) => `a group of ${children.length}`,
+  Rect: ({ width, height }) => `a rect ${width} by ${height}`,
+  Ellipse: ({ rx }) => `an ellipse ${rx} across`,
+  Path: ({ d }) => `a path ${d}`,
+  Text: ({ text }) => `the text ${text}`,
+  TextPath: ({ text, path }) => `the text ${text} along ${path.d}`,
+  Image: ({ asset }) => `the image ${asset}`,
+  Video: ({ asset, time }) => `the video ${asset} at ${time}`,
+  Pixels: ({ source }) => `the source ${source}`,
+})
+
+const root = Scene.Group({
+  translate: { x: 10, y: 0 },
+  children: [
+    Scene.Rect({ x: 0, y: 0, width: 40, height: 20, fill: "#FF0000" }),
+    Scene.Ellipse({ cx: 0, cy: 0, rx: 5, ry: 5 }),
+    Scene.Path({ d: "M 0 0 L 10 10" }),
+    Scene.Text({ x: 0, y: 20, fontSize: 12, fill: "#FFFFFF", text: "Hola" }),
+    Scene.TextPath({ x: 0, y: 0, path: { d: "M 0 0 L 100 0" }, fontSize: 12, fill: "#FFFFFF", text: "along" }),
+    Scene.Image({ asset: Scene.AssetId.make("photo"), x: 0, y: 0, width: 10, height: 10 }),
+    Scene.Video({ asset: Scene.AssetId.make("clip"), x: 0, y: 0, width: 10, height: 10, time: 1.5 }),
+    Scene.Pixels({ source: "noise", x: 0, y: 0, width: 10, height: 10 }),
+  ],
+})
+
+it("builds each node with its tag, its fields side by side", () => {
+  expect(root).toEqual({ _tag: "Group", translate: { x: 10, y: 0 }, children: expect.any(Array) })
+  expect(root.children[0]).toEqual({ _tag: "Rect", x: 0, y: 0, width: 40, height: 20, fill: "#FF0000" })
+  expect(root.children.map((node) => node._tag)).toEqual([
+    "Rect",
+    "Ellipse",
+    "Path",
+    "Text",
+    "TextPath",
+    "Image",
+    "Video",
+    "Pixels",
+  ])
+  expect(Scene.Frame({ width: 320, height: 180, root })).toEqual({ version: 2, width: 320, height: 180, root })
+  // The constructors are the Schemas too.
+  expect(Schema.decodeSync(Scene.Rect)({ _tag: "Rect", x: 0, y: 0, width: -1, height: 2 })).toEqual({
+    _tag: "Rect",
+    x: 0,
+    y: 0,
+    width: 0,
+    height: 2,
+  })
+})
+
+it("tells nodes apart by their tags", () => {
+  expect([root, ...root.children].map(describe)).toEqual([
+    "a group of 8",
+    "a rect 40 by 20",
+    "an ellipse 5 across",
+    "a path M 0 0 L 10 10",
+    "the text Hola",
+    "the text along along M 0 0 L 100 0",
+    "the image photo",
+    "the video clip at 1.5",
+    "the source noise",
+  ])
+  expect(root.children.filter(Scene.Node.isAnyOf(["Text", "TextPath"])).map(({ text }) => text)).toEqual([
+    "Hola",
+    "along",
+  ])
+  // Compared by tag first, then as that node.
+  const same = Schema.toEquivalence(Scene.Node)
+  expect(same(Scene.Rect({ x: 0, y: 0, width: 1, height: 1 }), Scene.Rect({ x: 0, y: 0, width: 1, height: 1 }))).toBe(
+    true,
+  )
+  expect(same(Scene.Rect({ x: 0, y: 0, width: 1, height: 1 }), Scene.Ellipse({ cx: 0, cy: 0, rx: 1, ry: 1 }))).toBe(
+    false,
+  )
+})
+
+it.effect("refuses a frame of another version, and names the tags a node could have", () =>
+  Effect.gen(function* () {
+    const old = yield* Effect.flip(
+      Scene.decode({
+        version: 1,
+        width: 8,
+        height: 8,
+        root: { kind: "group", children: [{ kind: "rect", paint: { x: 0, y: 0, width: 8, height: 8 } }] },
+      }),
+    )
+    expect(old.message).toBe(
+      'This frame is of another version of the Scene IR than corte draws, 2: build it again with this corte\n  at ["version"]',
+    )
+
+    const decode = (node: unknown) =>
+      Effect.flip(Scene.decode({ version: 2, width: 8, height: 8, root: { _tag: "Group", children: [node] } }))
+    expect((yield* decode({ kind: "rect", paint: { x: 0, y: 0, width: 8, height: 8 } })).message).toBe(
+      "Expected a node, whose _tag is Group, Rect, Ellipse, Path, Text, TextPath, Image, Video or Pixels\n" +
+        '  at ["root"]["children"][0]',
+    )
+    // A node with a tag it has says what's wrong in it.
+    expect((yield* decode({ _tag: "Rect", x: 0, y: 0, width: 8, height: 8, fil: "#000000" })).message).toBe(
+      'Expected no excess property\n  at ["root"]["children"][0]["fil"]',
+    )
+    expect(
+      (yield* decode({
+        _tag: "Rect",
+        x: 0,
+        y: 0,
+        width: 8,
+        height: 8,
+        fill: { kind: "linear", from: { x: 0, y: 0 }, to: { x: 8, y: 0 }, stops: [{ offset: 0, color: "#000000" }] },
+      })).message,
+    ).toBe('Expected a gradient, whose _tag is Linear or Radial\n  at ["root"]["children"][0]["fill"]')
+  }),
+)
+
+it("decodes gradients and filters by tag, and clamps them", () => {
+  const gradient = Schema.decodeSync(Scene.Gradient)({
+    _tag: "Radial",
+    center: { x: 0, y: 0 },
+    radius: -4,
+    stops: [{ offset: 1.5, color: "rgb(255 0 0)", opacity: -0.2 }],
+  })
+  expect(gradient).toEqual({
+    _tag: "Radial",
+    center: { x: 0, y: 0 },
+    radius: 0,
+    stops: [{ offset: 1, color: "#FF0000", opacity: 0 }],
+  })
+  expect(Scene.Gradient.is("Radial")(gradient)).toBe(true)
+  expect(
+    Scene.Gradient.Linear({ from: { x: 0, y: 0 }, to: { x: 0, y: 10 }, stops: [{ offset: 0, color: "#000000" }] }),
+  ).toEqual({ _tag: "Linear", from: { x: 0, y: 0 }, to: { x: 0, y: 10 }, stops: [{ offset: 0, color: "#000000" }] })
+
+  const filters = Schema.decodeSync(Schema.Array(Scene.Filter))([
+    { _tag: "Dither", palette: ["#000", "#FFF"], bias: 3 },
+    { _tag: "Grain", amount: 1.4, seed: 7 },
+  ])
+  expect(filters).toEqual([
+    Scene.Filter.Dither({ palette: ["#000000", "#FFFFFF"], bias: 1 }),
+    Scene.Filter.Grain({ amount: 1, seed: 7 }),
+  ])
+  expect(() => Schema.decodeSync(Scene.Filter)({ _tag: "Dither", palette: ["#000000"] })).toThrow(
+    "Expected a value with a length of at least 2",
+  )
+  expect(() => Schema.decodeUnknownSync(Scene.Filter)({ kind: "grain", amount: 0.1 })).toThrow(
+    "Expected a filter, whose _tag is Dither or Grain",
+  )
+})
+
+it("needs a size and a fill for text built by hand", () => {
+  // @ts-expect-error: text built without decoding has no default size or fill
+  const bare: Scene.Text = Scene.Text({ x: 0, y: 0, text: "Hola" })
+  // @ts-expect-error: nor along a curve
+  const along: Scene.TextPath = Scene.TextPath({ x: 0, y: 0, path: { d: "M 0 0 L 10 0" }, text: "Hola" })
+  expect([bare._tag, along._tag]).toEqual(["Text", "TextPath"])
+})
+
+it.effect("draws a shape whose fill is undefined without a fill", () =>
+  Effect.gen(function* () {
+    const { look } = yield* resvg()
+    const selected = false
+    const ring = Scene.Rect({
+      x: 10,
+      y: 10,
+      width: 40,
+      height: 40,
+      fill: selected ? "#FFFFFF" : undefined,
+      stroke: { color: "#FFFFFF", width: 4 },
+    })
+    const backdrop = Scene.Rect({ x: 0, y: 0, width: 60, height: 60, fill: "#000000" })
+    const drawn = yield* look(Scene.Frame({ width: 60, height: 60, root: Scene.Group({ children: [backdrop, ring] }) }))
+    expect(drawn.svg).toContain('fill="none"')
+    expect(drawn.at(10, 30)).toEqual([255, 255, 255])
+    expect(drawn.at(30, 30)).toEqual([0, 0, 0])
+  }).pipe(Effect.provide(services)),
+)

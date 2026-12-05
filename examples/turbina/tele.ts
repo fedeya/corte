@@ -1,4 +1,4 @@
-import { Animation, Cut, Moment, type Space, Video } from "corte"
+import { Animation, Cut, Moment, Scene, type Space, Video } from "corte"
 import { landscape } from "./act1.ts"
 import { type Beat, beatNow, filmTime, frameBox, ink, PampaView, pulse, TripView, Vignette } from "./look.ts"
 import { Skin } from "./skin.ts"
@@ -142,7 +142,7 @@ export const Tele = Video.view({
         ? h.group()
         : h.layer
             .opacity(0.85 * snow)
-            .filters({ kind: "grain", amount: 1, seed: Moment.toFrame(now.at, now.fps) })
+            .filters(Scene.Filter.Grain({ amount: 1, seed: Moment.toFrame(now.at, now.fps) }))
             .children(h.rect.geometry(frameBox).style({ fill: "#808080" })),
       Vignette(h, 0.45),
       h.rect.geometry(frameBox).style({ fill: "#FFFFFF", opacity: 0.12 * kick * Animation.progress(frame, 0, 10) }),

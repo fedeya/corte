@@ -1669,7 +1669,11 @@ const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C
   const over = Effect.fnUntraced(function* (picture: Scene.Frame, on: ReadonlyArray<Over>, frame: number) {
     if (on.length === 0) return picture
     const drawn = yield* Effect.forEach(on, (overlay) => draw(overlay, frame))
-    const group = Scene.frame(video, Scene.group([picture.root, ...drawn.map(({ root }) => root)]))
+    const group = Scene.Frame({
+      width: video.width,
+      height: video.height,
+      root: Scene.Group({ children: [picture.root, ...drawn.map(({ root }) => root)] }),
+    })
     // Built only from checked frames.
     return Decoded.has(picture) && drawn.every(Decoded.has) ? Decoded.mark(group) : group
   })
@@ -1855,7 +1859,13 @@ const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C
             (cause) => new Composition.FrameError({ reason: new Composition.InvalidSceneError({ frame, cause }) }),
           ),
         )
-    return Decoded.mark(Scene.frame(video, Scene.group([picture.root, overlay.root])))
+    return Decoded.mark(
+      Scene.Frame({
+        width: video.width,
+        height: video.height,
+        root: Scene.Group({ children: [picture.root, overlay.root] }),
+      }),
+    )
   })
   const prepared: Composition.Prepared<SceneTreeError | C> = {
     video,

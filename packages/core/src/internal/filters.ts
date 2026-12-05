@@ -47,7 +47,7 @@ const channels = (color: string): readonly [number, number, number] => [
 
 const dither = (
   { rgba, width, height, column, row }: Pixels,
-  { palette, pattern = "bayer4", bias = 0 }: Scene.Dither,
+  { palette, pattern = "bayer4", bias = 0 }: Extract<Scene.Filter, { readonly _tag: "Dither" }>,
 ) => {
   const ramp = palette.map(channels)
   const steps = ramp.length - 1
@@ -72,7 +72,10 @@ const dither = (
 }
 
 // Each grid cell's noise is a hash of the cell and the seed: the same wherever the cell is drawn.
-const grain = ({ rgba, width, height, column, row }: Pixels, { amount, seed = 0 }: Scene.Grain) => {
+const grain = (
+  { rgba, width, height, column, row }: Pixels,
+  { amount, seed = 0 }: Extract<Scene.Filter, { readonly _tag: "Grain" }>,
+) => {
   const strength = amount * 255 * 2
   for (let y = 0; y < height; y++) {
     for (let x = 0; x < width; x++) {
@@ -89,11 +92,11 @@ const grain = ({ rgba, width, height, column, row }: Pixels, { amount, seed = 0 
 /** Runs a layer's filters over its pixels, in order. */
 export const apply = (pixels: Pixels, filters: ReadonlyArray<Scene.Filter>): void => {
   for (const filter of filters) {
-    switch (filter.kind) {
-      case "dither":
+    switch (filter._tag) {
+      case "Dither":
         dither(pixels, filter)
         break
-      case "grain":
+      case "Grain":
         grain(pixels, filter)
         break
       default: {

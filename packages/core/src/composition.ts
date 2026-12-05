@@ -206,16 +206,24 @@ type WithProps<Props, E, P, R, Sources extends Pixels.Any> = Definition<Props, E
  *     prepare: ({ title }) =>
  *       Effect.succeed((frame) =>
  *         Effect.succeed(
- *           Scene.frame(
- *             video,
- *             Scene.group([
- *               Scene.rect({ x: 0, y: 0, width: 1920, height: 1080, fill: "#101018" }),
- *               Scene.text(
- *                 { x: 960, y: 560, fontSize: 96, fill: "#FFFFFF", anchor: "middle", opacity: frame / 89 },
- *                 title,
- *               ),
- *             ]),
- *           ),
+ *           Scene.Frame({
+ *             width: 1920,
+ *             height: 1080,
+ *             root: Scene.Group({
+ *               children: [
+ *                 Scene.Rect({ x: 0, y: 0, width: 1920, height: 1080, fill: "#101018" }),
+ *                 Scene.Text({
+ *                   x: 960,
+ *                   y: 560,
+ *                   fontSize: 96,
+ *                   fill: "#FFFFFF",
+ *                   anchor: "middle",
+ *                   opacity: frame / 89,
+ *                   text: title,
+ *                 }),
+ *               ],
+ *             }),
+ *           }),
  *         ),
  *       ),
  *   }),
@@ -330,7 +338,11 @@ export const isEntry = (value: unknown): value is Entry =>
  *   prepare: () =>
  *     Effect.gen(function* () {
  *       const { ground } = yield* Palette
- *       const scene = Scene.frame(video, Scene.group([Scene.rect({ x: 0, y: 0, width: 1920, height: 1080, fill: ground })]))
+ *       const scene = Scene.Frame({
+ *         width: 1920,
+ *         height: 1080,
+ *         root: Scene.Group({ children: [Scene.Rect({ x: 0, y: 0, width: 1920, height: 1080, fill: ground })] }),
+ *       })
  *       return () => Effect.succeed(scene)
  *     }),
  * })

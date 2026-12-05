@@ -6,12 +6,13 @@ import { Rasterizer, Scene, Skia, Video, VideoUI } from "corte"
 import { resvg, services } from "./support.ts"
 
 const viewport = { width: 400, height: 200 }
-const black = Scene.rect({ x: 0, y: 0, width: 400, height: 200, fill: "#000000" })
-const frame = (...nodes: ReadonlyArray<Scene.Node>) => Scene.frame(viewport, Scene.group([black, ...nodes]))
+const black = Scene.Rect({ x: 0, y: 0, width: 400, height: 200, fill: "#000000" })
+const frame = (...nodes: ReadonlyArray<Scene.Node>) =>
+  Scene.Frame({ width: viewport.width, height: viewport.height, root: Scene.Group({ children: [black, ...nodes] }) })
 // An arch over the frame, its top 75 pixels up from its ends.
 const arch = "M 0 0 Q 200 -150 400 0"
-const along = (path: Scene.TextPath, more: Partial<Scene.TextPathPaint> = {}) =>
-  Scene.text({ x: 0, y: 150, fontSize: 40, fill: "#FFFFFF", ...more, path }, "ARCO")
+const along = (path: Scene.TextCurve, more: Partial<Scene.TextPath> = {}) =>
+  Scene.TextPath({ x: 0, y: 150, fontSize: 40, fill: "#FFFFFF", ...more, path, text: "ARCO" })
 
 it.effect("runs text along a curve, its anchor at an offset along it", () =>
   Effect.gen(function* () {
@@ -47,11 +48,11 @@ it.effect("gives a stack the curve's box, grown by the text's size", () =>
     // A straight curve 100 long at size 20 takes 140 of the row, from -20 to 120.
     const { at } = yield* look(
       frame({
-        kind: "group",
+        _tag: "Group",
         stack: { direction: "row" },
         children: [
-          Scene.text({ x: 0, y: 30, fontSize: 20, fill: "#000000", path: { d: "M 0 0 L 100 0" } }, "line"),
-          Scene.rect({ x: 0, y: 0, width: 10, height: 10, fill: "#FFFFFF" }),
+          Scene.TextPath({ x: 0, y: 30, fontSize: 20, fill: "#000000", path: { d: "M 0 0 L 100 0" }, text: "line" }),
+          Scene.Rect({ x: 0, y: 0, width: 10, height: 10, fill: "#FFFFFF" }),
         ],
       }),
     )
@@ -72,11 +73,7 @@ it.effect("compiles a label with a path, and refuses spans on one, or the fields
           .children("ARCO"),
     })
     const { scene } = yield* VideoUI.prerender(Arched, {}, viewport)
-    expect(scene.root.children[0]).toMatchObject({
-      kind: "text",
-      text: "ARCO",
-      paint: { path: { d: arch, offset: 0.5 } },
-    })
+    expect(scene.root.children[0]).toMatchObject({ _tag: "TextPath", path: { d: arch, offset: 0.5 }, text: "ARCO" })
 
     const Styled = Video.view({
       name: "Styled",
@@ -92,12 +89,15 @@ it.effect("compiles a label with a path, and refuses spans on one, or the fields
 
     const curved = { x: 0, y: 0, fontSize: 20, fill: "#FFFFFF", path: { d: arch } }
     const decode = (node: unknown) =>
-      Scene.decode({ version: 1, width: 8, height: 8, root: { kind: "group", children: [node] } })
-    expect((yield* decode({ kind: "text", text: "a", paint: curved })).root.children[0]).toMatchObject({
-      paint: { path: { d: arch } },
+      Scene.decode({ version: 2, width: 8, height: 8, root: { _tag: "Group", children: [node] } })
+    expect((yield* decode({ _tag: "TextPath", ...curved, text: "a" })).root.children[0]).toMatchObject({
+      _tag: "TextPath",
+      path: { d: arch },
     })
-    yield* Effect.flip(decode({ kind: "text", text: "a", paint: { ...curved, maxWidth: 100 } }))
-    yield* Effect.flip(decode({ kind: "text", text: "a", paint: curved, runs: [{ text: "a" }] }))
+    yield* Effect.flip(decode({ _tag: "TextPath", ...curved, maxWidth: 100, text: "a" }))
+    yield* Effect.flip(decode({ _tag: "TextPath", ...curved, text: "a", runs: [{ text: "a" }] }))
+    // Text in lines has no curve.
+    yield* Effect.flip(decode({ _tag: "Text", ...curved, text: "a" }))
   }).pipe(Effect.provide(services)),
 )
 

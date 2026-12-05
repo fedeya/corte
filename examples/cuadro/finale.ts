@@ -1,4 +1,4 @@
-import { Animation, Space, Video } from "corte"
+import { Animation, Scene, Space, Video } from "corte"
 import { clamp01, Film, full, lerp, type Part, Stamp, type Token, Typed } from "./look.ts"
 import { Stage, type StageThing } from "./sources.ts"
 import { bar, type Era, eras, height, startOf, total, width } from "./timeline.ts"
@@ -131,15 +131,14 @@ export const Now: Part = (h, { frame }, ctx) => {
   const backdrop = h.group(
     h.rect.geometry(full).style({ fill: night }),
     h.rect.geometry(full).style({
-      fill: {
-        kind: "radial",
+      fill: Scene.Gradient.Radial({
         center: { x: 1300, y: 560 },
         radius: 1100,
         stops: [
           { offset: 0, color: violet, opacity: 0.32 },
           { offset: 1, color: violet, opacity: 0 },
         ],
-      },
+      }),
     }),
     ...Array.from({ length: 17 }, (_, index) =>
       h.rect.geometry({ x: index * 120, y: 0, width: 1, height }).style({ fill: "#FFFFFF", opacity: 0.04 }),
@@ -389,15 +388,14 @@ export const Corte: Part = (h, { frame }, ctx) => {
       .transform({ rotation: side * 18 + 7 * Math.sin(frame / 30 + side) })
       .children(
         h.path.geometry({ d: "M -40 0 L 40 0 L 260 1300 L -260 1300 Z" }).style({
-          fill: {
-            kind: "linear",
+          fill: Scene.Gradient.Linear({
             from: { x: 0, y: 0 },
             to: { x: 0, y: 1300 },
             stops: [
               { offset: 0, color: "#FFFFFF", opacity: 0.22 },
               { offset: 1, color: "#FFFFFF", opacity: 0 },
             ],
-          },
+          }),
         }),
       ),
   )
@@ -421,8 +419,7 @@ export const Corte: Part = (h, { frame }, ctx) => {
   const fin = Animation.progress(frame, 274, 8)
   const picture = h.group(
     h.rect.geometry(full).style({
-      fill: {
-        kind: "radial",
+      fill: Scene.Gradient.Radial({
         center: { x: 960, y: 420 },
         radius: 1200,
         stops: [
@@ -430,7 +427,7 @@ export const Corte: Part = (h, { frame }, ctx) => {
           { offset: 0.6, color: "#140E2A" },
           { offset: 1, color: night },
         ],
-      },
+      }),
     }),
     h.group.blend("screen").children(...beams),
     ...motes,

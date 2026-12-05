@@ -9,22 +9,23 @@ import { fonts, services } from "./support.ts"
 
 const viewport = { width: 120, height: 80 }
 const white = "#FFFFFF"
-const black = Scene.rect({ x: 0, y: 0, width: 120, height: 80, fill: "#000000" })
-const frame = (...nodes: ReadonlyArray<Scene.Node>) => Scene.frame(viewport, Scene.group([black, ...nodes]))
+const black = Scene.Rect({ x: 0, y: 0, width: 120, height: 80, fill: "#000000" })
+const frame = (...nodes: ReadonlyArray<Scene.Node>) =>
+  Scene.Frame({ width: viewport.width, height: viewport.height, root: Scene.Group({ children: [black, ...nodes] }) })
 const label = (x: number, opacity: number) =>
-  Scene.text({ x, y: 50, fontSize: 24, fill: white, anchor: "middle", opacity }, "SPLASH")
+  Scene.Text({ x, y: 50, fontSize: 24, fill: white, anchor: "middle", opacity, text: "SPLASH" })
 /** A quarter of a picture, cut by a path and moved away from the others. */
 const piece = (d: string, x: number, y: number): Scene.Node =>
-  Scene.group(
-    [
+  Scene.Group({
+    translate: { x, y },
+    children: [
       {
-        kind: "group",
+        _tag: "Group",
         clip: { d },
-        children: [Scene.image({ asset: Scene.AssetId.make("face"), x: 0, y: 0, width: 32, height: 32 })],
+        children: [Scene.Image({ asset: Scene.AssetId.make("face"), x: 0, y: 0, width: 32, height: 32 })],
       },
     ],
-    { x, y },
-  )
+  })
 
 /** The composition's assets: the test fonts, and a picture to cut. */
 export const assets: Assets.Options = {
@@ -41,33 +42,33 @@ export const scenes = {
   label: frame(label(420, 0.5), label(-300, 0.5), label(60, 1)),
   // A splash faded out, in a grainy layer, under groups that move, scale and turn it.
   splash: frame({
-    kind: "group",
-    layer: { filters: [{ kind: "grain", amount: 0.2, seed: 3 }] },
+    _tag: "Group",
+    layer: { filters: [{ _tag: "Grain", amount: 0.2, seed: 3 }] },
     children: [
-      Scene.group(
-        [
+      Scene.Group({
+        translate: { x: 5, y: 5 },
+        children: [
           {
-            kind: "group",
+            _tag: "Group",
             transform: { scale: 1.7, rotation: 4 },
             children: [
-              Scene.group(
-                [
-                  Scene.ellipse({ cx: 200, cy: 30, rx: 24, ry: 16, fill: "#FF8800", opacity: 0 }),
-                  Scene.ellipse({ cx: 20, cy: 20, rx: 10, ry: 10, fill: white }),
+              Scene.Group({
+                translate: { x: 10, y: 0 },
+                children: [
+                  Scene.Ellipse({ cx: 200, cy: 30, rx: 24, ry: 16, fill: "#FF8800", opacity: 0 }),
+                  Scene.Ellipse({ cx: 20, cy: 20, rx: 10, ry: 10, fill: white }),
                 ],
-                { x: 10, y: 0 },
-              ),
+              }),
             ],
           },
         ],
-        { x: 5, y: 5 },
-      ),
+      }),
     ],
   }),
   // A picture cut into quarters by path clips, flying apart, zoomed in twelve times: one quarter
   // fills the frame, the others lie far beside it.
   pieces: frame({
-    kind: "group",
+    _tag: "Group",
     transform: { scale: 12 },
     translate: { x: -40, y: -40 },
     children: [
@@ -79,59 +80,59 @@ export const scenes = {
   }),
   // A pan in a fading scene: a backdrop reaching three frames before this one, under a fading title.
   pan: frame({
-    kind: "group",
+    _tag: "Group",
     opacity: 0.8,
-    children: [Scene.rect({ x: -360, y: 0, width: 480, height: 80, fill: "#224466" }), label(60, 0.5)],
+    children: [Scene.Rect({ x: -360, y: 0, width: 480, height: 80, fill: "#224466" }), label(60, 0.5)],
   }),
   // The same frame with the backdrop cut where it leaves the frame.
   panCut: frame({
-    kind: "group",
+    _tag: "Group",
     opacity: 0.8,
-    children: [Scene.rect({ x: -1, y: 0, width: 122, height: 80, fill: "#224466" }), label(60, 0.5)],
+    children: [Scene.Rect({ x: -1, y: 0, width: 122, height: 80, fill: "#224466" }), label(60, 0.5)],
   }),
   // A blurred backdrop reaching far before the frame, under a fading title.
   blurred: frame({
-    kind: "group",
+    _tag: "Group",
     blur: 2,
-    children: [Scene.rect({ x: -200, y: 0, width: 500, height: 80, fill: "#224466" }), label(60, 0.5)],
+    children: [Scene.Rect({ x: -200, y: 0, width: 500, height: 80, fill: "#224466" }), label(60, 0.5)],
   }),
   // A shadow cast from more than twice the frame's width away: resvg can't reach it.
   cast: frame({
-    kind: "group",
+    _tag: "Group",
     shadow: { x: -228, y: 0, blur: 0, color: white },
     children: [
-      Scene.rect({ x: 0, y: 70, width: 120, height: 10, fill: "#224466" }),
-      Scene.ellipse({ cx: 305, cy: 40, rx: 5, ry: 5, fill: white, opacity: 0.5 }),
+      Scene.Rect({ x: 0, y: 70, width: 120, height: 10, fill: "#224466" }),
+      Scene.Ellipse({ cx: 305, cy: 40, rx: 5, ry: 5, fill: white, opacity: 0.5 }),
     ],
   }),
   // The same shadow cast from a disc with neither a fill nor a stroke: nothing to cast.
   castUnpainted: frame({
-    kind: "group",
+    _tag: "Group",
     shadow: { x: -228, y: 0, blur: 0, color: white },
     children: [
-      Scene.rect({ x: 0, y: 70, width: 120, height: 10, fill: "#224466" }),
-      Scene.ellipse({ cx: 305, cy: 40, rx: 5, ry: 5, opacity: 0.5 }),
+      Scene.Rect({ x: 0, y: 70, width: 120, height: 10, fill: "#224466" }),
+      Scene.Ellipse({ cx: 305, cy: 40, rx: 5, ry: 5, opacity: 0.5 }),
     ],
   }),
   // The same shadow in a layer, on the layer's own pixels.
   castInLayer: frame({
-    kind: "group",
+    _tag: "Group",
     layer: {},
     children: [
       {
-        kind: "group",
+        _tag: "Group",
         shadow: { x: -228, y: 0, blur: 0, color: white },
         children: [
-          Scene.rect({ x: 0, y: 70, width: 120, height: 10, fill: "#224466" }),
-          Scene.ellipse({ cx: 305, cy: 40, rx: 5, ry: 5, fill: white, opacity: 0.5 }),
+          Scene.Rect({ x: 0, y: 70, width: 120, height: 10, fill: "#224466" }),
+          Scene.Ellipse({ cx: 305, cy: 40, rx: 5, ry: 5, fill: white, opacity: 0.5 }),
         ],
       },
     ],
   }),
   // An SVG whose fading disc, in view, lies far from the backdrop it's grouped with.
-  far: frame(Scene.image({ asset: Scene.AssetId.make("far"), x: 0, y: 0, width: 120, height: 80 })),
+  far: frame(Scene.Image({ asset: Scene.AssetId.make("far"), x: 0, y: 0, width: 120, height: 80 })),
   // An SVG whose backdrop reaches before it, and whose part in view is all one color.
-  wide: frame(Scene.image({ asset: Scene.AssetId.make("wide"), x: 0, y: 0, width: 120, height: 80 })),
+  wide: frame(Scene.Image({ asset: Scene.AssetId.make("wide"), x: 0, y: 0, width: 120, height: 80 })),
 } satisfies Record<string, Scene.Frame>
 
 export type Name = keyof typeof scenes

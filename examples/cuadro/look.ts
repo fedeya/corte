@@ -1,4 +1,4 @@
-import { Animation, type Assets, Video } from "corte"
+import { Animation, type Assets, Scene, Video } from "corte"
 import { height, width } from "./timeline.ts"
 
 // What every era shares: how a part of the film is drawn, old film stock, the year that opens
@@ -32,8 +32,7 @@ export const full = { x: 0, y: 0, width, height }
 /** A dark edge round the frame, as old lenses and tubes give. */
 export const Vignette = (h: Video.H, strength = 0.55, color = "#000000") =>
   h.rect.geometry(full).style({
-    fill: {
-      kind: "radial",
+    fill: Scene.Gradient.Radial({
       center: { x: width / 2, y: height / 2 },
       radius: width * 0.62,
       radiusY: height * 0.66,
@@ -41,7 +40,7 @@ export const Vignette = (h: Video.H, strength = 0.55, color = "#000000") =>
         { offset: 0.55, color, opacity: 0 },
         { offset: 1, color, opacity: strength },
       ],
-    },
+    }),
   })
 
 /** Scratches and dust: a few, different every frame, as a print that has been run many times. */
@@ -92,7 +91,7 @@ export const Film = (h: Video.H, frame: number, stock: Stock, ...children: Reado
   return h.group(
     h.group.translateBy(drift).children(
       h.layer
-        .filters({ kind: "grain", amount: grain, seed: frame })
+        .filters(Scene.Filter.Grain({ amount: grain, seed: frame }))
         .brightness(light)
         .contrast(1.1)
         .children(

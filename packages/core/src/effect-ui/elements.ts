@@ -293,7 +293,7 @@ class Layer<Msg, R = never> extends Group<Msg, R> {
 
   /**
    * What happens to the layer's pixels once they're drawn, in order:
-   * `.filters({ kind: "grain", amount: 0.1, seed: frame }, { kind: "dither", palette: [ink, paper] })`.
+   * `.filters(Scene.Filter.Grain({ amount: 0.1, seed: frame }), Scene.Filter.Dither({ palette: [ink, paper] }))`.
    */
   filters(...filters: ReadonlyArray<Scene.Filter>): this {
     return this.prop("filters", filters)

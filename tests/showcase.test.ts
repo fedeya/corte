@@ -5,10 +5,11 @@ import { Composition, type Scene } from "corte"
 import { provided, resvg, services } from "./support.ts"
 
 const labels = (node: Scene.Node): ReadonlyArray<string> => {
-  switch (node.kind) {
-    case "group":
+  switch (node._tag) {
+    case "Group":
       return node.children.flatMap(labels)
-    case "text":
+    case "Text":
+    case "TextPath":
       return [node.text]
     default:
       return []
