@@ -150,16 +150,12 @@ export const Landing = Video.view({
     const now = h.reads.time
     const settle = Animation.progress(now.frame, 0, 24, "easeOut")
     const scale = lerp(0.62, 0.5, settle)
-    const hook = Option.map(Cut.find(h.reads.cut, Hook), ({ start, end, props }) =>
-      Video.at(
-        h,
-        {
-          key: "hook",
-          now: Video.makeNow({ frame: 0, durationInFrames: frameCount(start, end, now.fps), fps: now.fps, at: start }),
-        },
-        () => Hook(h, { key: "hook", props }),
-      ),
-    )
+    // The opening's first frame, as the film drew it.
+    const hook = Option.gen(function* () {
+      const shot = yield* Cut.find(h.reads.cut, Hook)
+      const now = yield* Cut.time(h.reads.cut, shot.start, { shot })
+      return Video.at(h, { key: "hook", now }, () => Hook(h, { key: "hook", props: shot.props }))
+    })
     return h.group(
       h.rect.geometry(full).style({ fill: color.surface }),
       h.group
@@ -170,7 +166,3 @@ export const Landing = Video.view({
     )
   },
 })
-
-/** The frames from one moment to another. */
-const frameCount = (start: Moment.Moment, end: Moment.Moment, fps: number) =>
-  Moment.toFrame(end, fps) - Moment.toFrame(start, fps)

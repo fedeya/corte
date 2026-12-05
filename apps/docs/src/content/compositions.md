@@ -75,7 +75,7 @@ Video.at(h, { key: "replay", from: -60, durationInFrames: 60, frame: now.frame /
 Video.at(h, { key: "reel", now: Video.makeNow({ frame, durationInFrames, fps: 24 }) }, (now) => Reel(h, now))
 ```
 
-`VideoUI.prerender` and `VideoUI.mount` draw a component that reads them at the moment, and with the fonts, they're given; a mounted one moves to another moment with `capture({ now })`, and only the components that read it draw again.
+`VideoUI.prerender` draws a component on its own terms, under the shared values it's given, each under the key it's read by, as Effect UI's `Steps.given` gives them: `{ shared: [[Video.Time, now], [Video.Fonts, fonts]] }`, written in the call or `as const`. A component that reads a key it isn't given doesn't compile, and a value its key doesn't take, such as a moment at 0 fps, fails with `InvalidSharedValueError` before anything is drawn. `VideoUI.mount` keeps one mounted for a live preview, taking new props and messages, as Effect UI's `Root` does. A mounted component reads only what's above it, so a component that reads the moment is mounted inside a view that takes the moment as a prop and draws it under `Video.at`; each capture with new props moves it.
 
 ## Films from a timeline
 
@@ -120,7 +120,12 @@ It has no `durationInFrames`: a film lasts as long as its picture, until the las
 
 A shot's program returns the moments its picture keys to, so the picture keeps time with the sound with no frame counted: change a line, or its voice, and the motion on it moves with it. A view animates from them with `Moment.progress(now.at, { from: drop, to: land })`, how far between two moments it is, or from the frames since one, `Video.since(now, drop)`, 0 on the frame the moment falls in, as a shot's frames count from the frame its start falls in. `Cut.at` and `Cut.beat` read a moment the same way: a shot or a beat that starts in a frame is the one on it.
 
-What the timeline needs, such as the `Tempo` it waits on, is in the film's `R`, for `Composition.provide`. Every shot's view can read the cut, `reads: { cut: Cut.Cut }`: the film laid out, to show another shot, as a cold open does, or to keep time with the beat, `Cut.beat(h.reads.cut, h.reads.time.at)`, which gives the beat and bar it's on and how far through the beat. A shot that shares a value instead of passing props, `Film.shot(Stage, program, { shares: Key })`, gives it to every component inside it, at any depth, under that Effect UI key.
+What the timeline needs, such as the `Tempo` it waits on, is in the film's `R`, for `Composition.provide`. Every shot's view can read the cut, `reads: { cut: Cut.Cut }`: the film laid out, to show another shot, as a cold open does, or to keep time with the beat, `Cut.beat(h.reads.cut, h.reads.time.at)`, which gives the beat and bar it's on and how far through the beat. A shot that shares a value instead of passing props, `Film.shot(Stage, program, { shares: Key })`, gives it to every component inside it, at any depth, under that Effect UI key. The whole film at a moment of a shot is `corte frame Film.ts --scene Recap --at 0.5s`. One shot alone, as the film draws it there, with no transition or caption over it, is `Film.still`: the film gives it its moment, its fonts, its cut and the value its shot shares, so nothing is rebuilt by hand.
+
+```ts
+const prepared = yield* Composition.prepare(film)
+const recap = yield* Film.still(prepared, Recap, { at: "0.5 seconds" })   // half a second into the shot
+```
 
 The sounds a timeline plays are synthesized, `Sound.synth`, corte's own effects, as `Sound.impact` or `Sound.whoosh({ length: "0.8 seconds" })`, samples in hand, `Sound.fromSamples`, as a score computed whole, in mono or stereo, or files, `Assets.sound`, declared in the film's `assets.sounds` and decoded when they load. A film finds each sound by its name, so make each once, as a value; sounds that differ by a value, a tick at each pitch, are a kind made with `Sound.make(name, { args }, (args) => …)`, which gives the same args the same sound, as `Sound.whoosh` does. Each is heard from the sample it starts on, at its own rate, with its gain and the fades `Mix.fade` gives its role; music ducks under dialogue. A sound and a line can go through filters before they're mixed, `filters: Mix.radio`, or your own, `Mix.lowpass(900)`. `corte timeline` lists each sound by its name, and warns of one that starts before the film or plays past its end. A sound that can't be played, as one that lasts forever or a `sync` on a point it doesn't have, fails the film and says why.
 

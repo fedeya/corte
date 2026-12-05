@@ -1,7 +1,8 @@
 import { BunServices } from "@effect/platform-bun"
 import { expect, it } from "@effect/vitest"
 import { expectTypeOf } from "vitest"
-import { Component } from "effect/ui"
+import { Atom } from "effect/reactivity"
+import { Component, UiAtom, UiSchema } from "effect/ui"
 import { Duration, Effect, Option, Schema } from "effect"
 import { assets } from "../examples/hello-video/settings.ts"
 import { Assets, Captions, Composition, Cut, Film, Moment, Replay, type Scene, Speech, Video, VideoUI } from "corte"
@@ -256,18 +257,15 @@ it.effect("draws at a moment of its own, whatever the moment around it", () =>
   }).pipe(Effect.provide(BunServices.layer)),
 )
 
-it.effect("renders and mounts a component that reads the moment, at the moment it's given", () =>
+it.effect("draws a component under the shared values it's given, by key", () =>
   Effect.gen(function* () {
     const moment = (frame: number) => Video.makeNow({ frame, durationInFrames: 10, fps: 10 })
-    const once = yield* VideoUI.prerender(Clock, { label: "once" }, viewport, { now: moment(4) })
+    const once = yield* VideoUI.prerender(Clock, { label: "once" }, viewport, { shared: [[Video.Time, moment(4)]] })
     expect(texts(once.scene.root)).toEqual(["once 4/10"])
-
-    const live = yield* VideoUI.mount(Clock, { label: "live" }, viewport, { now: moment(0) })
-    expect(texts((yield* live.capture()).scene.root)).toEqual(["live 0/10"])
-    expect(texts((yield* live.capture({ now: moment(7) })).scene.root)).toEqual(["live 7/10"])
-    // The same moment again draws the same frame.
-    expect(texts((yield* live.capture({ now: moment(7) })).scene.root)).toEqual(["live 7/10"])
-    expect(texts((yield* live.capture({ props: { label: "edited" } })).scene.root)).toEqual(["edited 7/10"])
+    // A list built before the call keeps which key is which when it's `as const`.
+    const given = [[Video.Time, moment(5)]] as const
+    const built = yield* VideoUI.prerender(Clock, { label: "built" }, viewport, { shared: given })
+    expect(texts(built.scene.root)).toEqual(["built 5/10"])
 
     const { fonts } = yield* Assets.load(assets, { fps: 10, width: 40 })
     const Measured = Video.view({
@@ -275,8 +273,267 @@ it.effect("renders and mounts a component that reads the moment, at the moment i
       reads: { fonts: Video.Fonts },
       view: (h) => Line(h, `${Math.round(Video.textWidth(h.reads.fonts, "corte", 10))}`),
     })
-    const measured = yield* VideoUI.prerender(Measured, {}, viewport, { now: moment(0), fonts })
+    const measured = yield* VideoUI.prerender(Measured, {}, viewport, { shared: [[Video.Fonts, fonts]] })
     expect(Number(texts(measured.scene.root)[0])).toBeGreaterThan(0)
+
+    // A component's Model comes back from under the owners.
+    const Counter = Video.component({
+      name: "Counter",
+      props: Schema.Struct({ from: Schema.Int }),
+      model: Schema.Struct({ count: Schema.Int }),
+      message: Schema.Never,
+      reads: { time: Video.Time },
+    }).make({
+      init: ({ props }) => ({ count: props.from }),
+      update: {},
+      view: (h, { count }) => Line(h, `${count} at ${h.reads.time.frame}`),
+    })
+    const counted = yield* VideoUI.prerender(Counter, { from: 3 }, viewport, { shared: [[Video.Time, moment(2)]] })
+    expect([texts(counted.scene.root), counted.model]).toEqual([["3 at 2"], { count: 3 }])
+
+    // A failure names the component's own path, as drawn alone, not the owners above it.
+    const Boom = Video.view({
+      name: "Boom",
+      reads: { time: Video.Time },
+      view: (h) => {
+        if (h.reads.time.frame > 2) throw new Error("boom")
+        return Line(h, "fine")
+      },
+    })
+    const failed = yield* Effect.flip(VideoUI.prerender(Boom, {}, viewport, { shared: [[Video.Time, moment(3)]] }))
+    expect(failed.reason).toMatchObject({ _tag: "ComponentFailedError", path: "/Boom" })
+
+    // Each value is decoded with its key's Schema before anything is drawn.
+    const refused = yield* Effect.flip(
+      VideoUI.prerender(Clock, { label: "never" }, viewport, { shared: [[Video.Time, { ...moment(0), fps: 0 }]] }),
+    )
+    expect(refused.reason).toMatchObject({ _tag: "InvalidSharedValueError", key: "Video.Time" })
+    expect(refused.message).toContain("The value given for Video.Time isn't one it takes")
+
+    const count = UiAtom.share(Atom.make(0), { name: "Count", schema: Schema.Int })
+    const Counted = Video.view({ name: "Counted", reads: { count }, view: (h) => Line(h, `${h.reads.count}`) })
+    const PanelMessage = UiSchema.TaggedEnum({ Opened: {} })
+    const Panel = Component.sharedKey({
+      name: "PanelProvider",
+      schema: Schema.Boolean,
+      message: PanelMessage,
+      receives: ["Opened"],
+    })
+    const Paneled = Video.view({ name: "Paneled", reads: { panel: Panel }, view: (h) => Line(h, `${h.reads.panel}`) })
+    const misuses = [
+      // @ts-expect-error It reads the moment, which it isn't given.
+      VideoUI.prerender(Clock, { label: "alone" }, viewport),
+      // @ts-expect-error A moment's key takes a moment.
+      VideoUI.prerender(Clock, { label: "wrong" }, viewport, { shared: [[Video.Time, fonts]] }),
+      // @ts-expect-error An atom's key reads its atom, from a registry: it can't be given a value.
+      VideoUI.prerender(Counted, {}, viewport, { shared: [[count, 5]] }),
+      // @ts-expect-error A key whose owner receives messages needs that owner, which a value isn't.
+      VideoUI.prerender(Paneled, {}, viewport, { shared: [[Panel, true]] }),
+      // @ts-expect-error Mounted, it reads only what it's under, and nothing's above it.
+      VideoUI.mount(Clock, { label: "live" }, viewport),
+    ]
+    expect(misuses).toHaveLength(5)
+  }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
+)
+
+it.effect("gives the moment a film gives a view, the film's or a shot's", () =>
+  Effect.gen(function* () {
+    const Day = Video.view({ name: "Day", view: (h) => h.group() })
+    const Night = Video.view({ name: "Night", view: (h) => h.group() })
+    const Which = Video.view({
+      name: "Which",
+      reads: { time: Video.Time, cut: Cut.Cut },
+      view: (h) => {
+        const night = Option.exists(Cut.at(h.reads.cut, h.reads.time.at), Cut.is(Night))
+        return Line(h, `${h.reads.time.frame}/${h.reads.time.durationInFrames} ${night ? "night" : "day"}`)
+      },
+    })
+    const layout = yield* Film.layout(
+      Effect.gen(function* () {
+        yield* Film.shot(Day, Effect.sleep("0.3 seconds"))
+        yield* Film.shot(Night, Effect.sleep("0.5 seconds"))
+      }),
+    )
+    const cut = Cut.fromTiming(layout.timing, 10)
+    const seconds = (value: number) => Moment.makeUnsafe(`${value} seconds`)
+
+    // The film's moment, as a caption has it.
+    const once = (at: Moment.Moment) =>
+      Effect.map(
+        VideoUI.prerender(Which, {}, viewport, {
+          shared: [
+            [Video.Time, Option.getOrThrow(Cut.time(cut, at))],
+            [Cut.Cut, cut],
+          ],
+        }),
+        ({ scene }) => texts(scene.root),
+      )
+    expect(yield* once(seconds(0.2))).toEqual(["2/8 day"])
+    expect(yield* once(seconds(0.3))).toEqual(["3/8 night"])
+    // The night shot's, counted from its first frame, as its view has it.
+    const night = yield* Effect.fromOption(Cut.find(cut, Night))
+    const shot = Option.getOrThrow(Cut.time(cut, seconds(0.5), { shot: night }))
+    expect(shot).toMatchObject({ frame: 2, durationInFrames: 5, fps: 10 })
+    expect(Cut.time(seconds(0.5), { shot: night })(cut)).toEqual(Option.some(shot))
+    const { fonts } = yield* Assets.load(assets, { fps: 10, width: 40 })
+    const all = yield* VideoUI.prerender(Which, {}, viewport, {
+      shared: [
+        [Video.Time, shot],
+        [Video.Fonts, fonts],
+        [Cut.Cut, cut],
+      ],
+    })
+    expect(texts(all.scene.root)).toEqual(["2/5 night"])
+
+    // None past the film's last frame, as `Cut.at` gives, and for a shot this cut doesn't have.
+    expect(Option.isNone(Cut.time(cut, seconds(0.8)))).toBe(true)
+    expect(Option.isNone(Cut.time(cut, seconds(0.8), { shot: night }))).toBe(true)
+    expect(Option.isNone(Cut.time(cut, seconds(0.5), { shot: { ...night, key: "elsewhere" } }))).toBe(true)
+
+    // A cut at a rate no film has is refused, naming its key.
+    const refused = yield* Effect.flip(
+      VideoUI.prerender(Which, {}, viewport, {
+        shared: [
+          [Video.Time, shot],
+          [Cut.Cut, Cut.fromTiming(layout.timing, 29.97)],
+        ],
+      }),
+    )
+    expect(refused.reason).toMatchObject({ _tag: "InvalidSharedValueError", key: "Cut.Cut" })
+    // @ts-expect-error Without the cut, it doesn't compile: it reads it.
+    expect(VideoUI.prerender(Which, {}, viewport, { shared: [[Video.Time, shot]] })).toBeDefined()
+  }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
+)
+
+it.effect("draws each shot of a film alone as the film draws it, on every frame it's on", () =>
+  Effect.gen(function* () {
+    const fps = 30
+    // A view that says its moment and the shot the cut has on screen.
+    const Probe = <const Name extends string>(name: Name) =>
+      Video.view({
+        name,
+        reads: { time: Video.Time, cut: Cut.Cut },
+        view: (h) => {
+          const now = h.reads.time
+          const on = Option.match(Cut.at(h.reads.cut, now.at), { onNone: () => "none", onSome: ({ view }) => view })
+          return h.group
+            .translateBy({ x: now.frame, y: 0 })
+            .children(Line(h, `${name} ${now.frame}/${now.durationInFrames} ${now.at.flicks} on ${on}`))
+        },
+      })
+    const A = Probe("A")
+    const B = Probe("B")
+    const C = Probe("C")
+    const Stage = Component.sharedKey({ name: "StageProvider", schema: Schema.Struct({ title: Schema.String }) })
+    // Its title comes from inside it, from the value its shot shares.
+    const Title = Video.view({
+      name: "Title",
+      reads: { stage: Stage, time: Video.Time },
+      view: (h) => Line(h, `${h.reads.stage.title} ${h.reads.time.frame}/${h.reads.time.durationInFrames}`),
+    })
+    const Staged = Video.view({ name: "Staged", view: (h) => h.group(Title(h, {})) })
+    // Lengths between frames, a fade and a wipe, a shot that shares, and a last shot.
+    const timeline = () =>
+      Effect.gen(function* () {
+        yield* Film.shot(A, Effect.sleep("0.31 seconds"))
+        yield* Film.shot(B, Effect.sleep("0.47 seconds"), { enter: { kind: "fade", over: "0.2 seconds" } })
+        yield* Film.shot(Staged, Effect.as(Effect.sleep("0.23 seconds"), { title: "Act I" }), { shares: Stage })
+        yield* Film.shot(C, Effect.sleep("0.55 seconds"), { enter: { kind: "wipe", over: "0.1 seconds" } })
+      })
+    const prepared = yield* Composition.prepare(Film.composition({ video: { ...viewport, fps }, assets, timeline }))
+    const views = [A, B, C, Staged]
+    // The frames a transition blends, where the film draws two shots.
+    const blending = new Set(
+      prepared.scenes.flatMap(({ transition }) =>
+        transition === undefined
+          ? []
+          : Array.from({ length: transition.durationInFrames }, (_, index) => transition.startFrame + index),
+      ),
+    )
+    const json = (node: Scene.Node) => JSON.stringify(node)
+    const has = (node: Scene.Node, wanted: string): boolean =>
+      json(node) === wanted || (node.kind === "group" && node.children.some((child) => has(child, wanted)))
+    const differ: Array<string> = []
+    let blended = 0
+    for (const scene of prepared.scenes) {
+      // Each shot's key is its view's name here.
+      const view = views.find(({ definition }) => definition.name === scene.name)
+      if (view === undefined) {
+        differ.push(`${scene.name}: no view`)
+        continue
+      }
+      for (let frame = 0; frame < scene.durationInFrames; frame++) {
+        const at = scene.startFrame + frame
+        const film = yield* prepared.sceneAt(Composition.FrameIndex.make(at))
+        const alone = yield* Film.still(prepared, view, { at: Duration.seconds(frame / fps) })
+        // Elsewhere the shot alone is the frame; over a transition, it's in it, under the blend.
+        const same = blending.has(at) ? has(film.root, json(alone.root)) : json(film.root) === json(alone.root)
+        if (blending.has(at)) blended++
+        if (!same) differ.push(`${scene.name} ${frame}: ${texts(film.root).join()} | ${texts(alone.root).join()}`)
+      }
+    }
+    expect(blended).toBeGreaterThan(0)
+    expect(differ).toEqual([])
+
+    // A shot the film doesn't have, a key of another view's shot, a moment before the shot, past it or
+    // past any end, and a composition that isn't a film: each says what's wrong.
+    const unknown = yield* Effect.flip(Film.still(prepared, Probe("D")))
+    expect(unknown.message).toBe("The film has no shot of D. Its shots: A, B, Staged, C")
+    const elsewhere = yield* Effect.flip(Film.still(prepared, A, { key: "C" }))
+    expect(elsewhere.message).toBe('The shot "C" is a shot of C, not of A')
+    const past = yield* Effect.flip(Film.still(prepared, C, { at: "10 seconds" }))
+    expect(past).toMatchObject({ reason: { _tag: "OutsideSceneError", scene: "C" } })
+    const before = yield* Effect.flip(Film.still(prepared, C, { at: Duration.seconds(-0.1) }))
+    expect(before).toMatchObject({ reason: { _tag: "OutsideSceneError", scene: "C" } })
+    const never = yield* Effect.flip(Film.still(prepared, C, { at: Duration.infinity }))
+    expect(never).toMatchObject({ reason: { _tag: "OutsideSceneError", scene: "C" } })
+    const Plain = Video.view({ name: "Plain", view: (h) => Line(h, "plain") })
+    const other = yield* Composition.prepare(
+      VideoUI.composition({ video: { ...format, durationInFrames: 3 }, assets, component: Plain }),
+    )
+    const notFilm = yield* Effect.flip(Film.still(other, Plain))
+    expect(notFilm).toMatchObject({ reason: { _tag: "UnknownShotError", view: "Plain", shots: [] } })
+    expect(notFilm.message).toContain("this composition isn't a film")
+  }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
+)
+
+it.effect("finds a view's shot as corte frame --scene does: keyed by its name, else its first", () =>
+  Effect.gen(function* () {
+    const Title = Video.view({
+      name: "Title",
+      props: Schema.Struct({ text: Schema.String }),
+      reads: { time: Video.Time },
+      view: (h, { text }) => Line(h, `${text} ${h.reads.time.frame}`),
+    })
+    const Plain = Video.view({ name: "Plain", view: (h) => Line(h, "plain") })
+    // The view's first shot is keyed "night"; the one keyed by its name comes after.
+    const timeline = () =>
+      Effect.gen(function* () {
+        yield* Film.shot(Title, Effect.as(Effect.sleep("0.5 seconds"), { text: "Night" }), { key: "night" })
+        yield* Film.shot(Title, Effect.as(Effect.sleep("0.5 seconds"), { text: "Day" }))
+        yield* Film.shot(Plain, Effect.sleep("0.3 seconds"), { key: "first" })
+        yield* Film.shot(Plain, Effect.sleep("0.3 seconds"), { key: "second" })
+      })
+    const prepared = yield* Composition.prepare(Film.composition({ video: format, assets, timeline }))
+    const title = prepared.scenes.find(({ name }) => name === "Title")
+    expect(title).toBeDefined()
+
+    // With no key, the shot keyed by the view's name, as `--scene Title` finds it.
+    const day = yield* Film.still(prepared, Title, { at: "0.2 seconds" })
+    expect(texts(day.root)).toEqual(["Day 2"])
+    const night = yield* Film.still(prepared, Title, { key: "night" })
+    expect(texts(night.root)).toEqual(["Night 0"])
+    // With none keyed by its name, the view's first.
+    const first = yield* Film.still(prepared, Plain)
+    const film = yield* prepared.sceneAt(Composition.FrameIndex.make(10))
+    expect(JSON.stringify(first.root)).toBe(JSON.stringify(film.root))
+
+    // `Cut.find` picks the same shots.
+    const cut = Cut.fromTiming((yield* Film.layout(timeline())).timing, 10)
+    const found = Cut.find(cut, Title)
+    expect(Option.map(found, ({ key, props }) => [key, props])).toEqual(Option.some(["Title", { text: "Day" }]))
+    expect(Option.map(Cut.find(cut, Title, { key: "night" }), ({ key }) => key)).toEqual(Option.some("night"))
+    expect(Option.map(Cut.find(cut, Plain), ({ key }) => key)).toEqual(Option.some("first"))
   }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
 )
 
@@ -396,17 +653,24 @@ it.effect("reads the moment where there is one, and goes without where there isn
     })
     expect(texts((yield* VideoUI.prerender(Maybe, {}, viewport)).scene.root)).toEqual(["still"])
     const now = Video.makeNow({ frame: 5, durationInFrames: 10, fps: 10 })
-    expect(texts((yield* VideoUI.prerender(Maybe, {}, viewport, { now })).scene.root)).toEqual(["frame 5"])
+    expect(texts((yield* VideoUI.prerender(Maybe, {}, viewport, { shared: [[Video.Time, now]] })).scene.root)).toEqual([
+      "frame 5",
+    ])
   }),
 )
 
 it("needs a moment above every reader and every window, before it runs", () => {
   // A reader has no moment to read without a Video.Time above it, nor has a window, to open.
-  expectTypeOf(VideoUI.prerender(Clock, { label: "orphan" }, viewport)).not.toExtend<Effect.Effect<unknown, unknown>>()
-  expectTypeOf(VideoUI.prerender(Reel, {}, viewport)).not.toExtend<Effect.Effect<unknown, unknown>>()
+  const orphans = [
+    // @ts-expect-error It reads the moment, which it isn't given.
+    VideoUI.prerender(Clock, { label: "orphan" }, viewport),
+    // @ts-expect-error Its windows read the moment, which it isn't given.
+    VideoUI.prerender(Reel, {}, viewport),
+  ]
+  expect(orphans).toHaveLength(2)
   // Given one, neither needs anything.
   const given = VideoUI.prerender(Reel, {}, viewport, {
-    now: Video.makeNow({ frame: 0, durationInFrames: 1, fps: 10 }),
+    shared: [[Video.Time, Video.makeNow({ frame: 0, durationInFrames: 1, fps: 10 })]],
   })
   expectTypeOf(given).toExtend<Effect.Effect<unknown, unknown>>()
   // The key names the moment; only VideoUI, a window or `Video.at` provide one.
