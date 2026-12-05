@@ -6,7 +6,8 @@
   "scripts": {
     "dev": "vite",
     "build": "bun ../../scripts/api.ts && vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "og": "bun og/cards.ts"
   },
   "dependencies": {
     "@corte/core": "workspace:*",

@@ -1,10 +1,12 @@
 import { Head, UiSchema } from "effect/ui"
 import { Html, Markdown } from "effect/ui/html"
 import { Schema } from "effect"
+import { moduleCard } from "../cards.ts"
 import { Code, CodeBlock, CodeSpans } from "../code.ts"
 import api from "../generated/api.json" with { type: "json" }
-import { type Group, type Kind, Reference } from "../reference.ts"
+import { type Group, type Kind, plainText, Reference } from "../reference.ts"
 import { SiteRoute } from "../routes.ts"
+import * as Seo from "../seo.ts"
 
 /** corte's modules, as `scripts/api.ts` read them from its TSDoc. */
 export const referenceModules = Schema.decodeUnknownSync(Reference)(api)
@@ -41,8 +43,18 @@ export const ReferencePage = Html.component({
   update: ($, message) =>
     ReferenceMessage.match(message, { TypedFilter: ({ value }) => ({ ...$.model, filter: value }) }),
   head: ($) => {
-    const name = referenceModules.find((entry) => entry.slug === $.props.module)?.name
-    return [Head.title(name === undefined ? "API reference" : `${name} API`)]
+    const current = referenceModules.find((entry) => entry.slug === $.props.module)
+    if (current === undefined) return [Head.title("API reference")]
+    const description = `corte/${current.name}: ${plainText(current.summary)}`
+    return [
+      Head.title(`${current.name} API`),
+      Seo.description(description),
+      ...Seo.card(
+        moduleCard(current.slug),
+        `Clac, corte's clapperboard, on a stage beside “${current.name}”, a module of corte's API`,
+      ),
+      Seo.reference({ name: current.name, description, path: moduleHref(current.slug) }),
+    ]
   },
   view: (h, model) => {
     const current = referenceModules.find((entry) => entry.slug === model.module)
