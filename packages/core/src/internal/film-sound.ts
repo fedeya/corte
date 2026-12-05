@@ -128,8 +128,8 @@ const samplesOf = (
   if (length === 0) return undefined
   // Played faster or slower, its samples go by as many times faster: they're written at that rate,
   // which the mix resamples, so its pitch follows, as a tape's does. A WAV's rate is a whole number
-  // of samples a second, within one of the excerpt's: which of its samples each one is comes from
-  // the excerpt's own rate, so each is where the picture is, however long it plays.
+  // of samples a second, within one of the clip's: which of its samples each one is comes from
+  // the clip's own rate, so each is where the picture is, however long it plays.
   const speed = own * (placed.rate ?? 1)
   const rate = placed.rate === undefined ? own : Math.max(1, Math.round(speed))
   const perSample = Moment.flicksPerSecond / rate
@@ -192,7 +192,7 @@ const heardOf = (
   fps: Moment.FrameRate,
 ) => {
   // A line a nest plays slower or faster is written at that rate, which the mix resamples, as an
-  // excerpt's sound is; one placed from partway through starts that far into its take.
+  // clip's sound is; one placed from partway through starts that far into its take.
   const own = take.sampleRate
   const speed = line.rate ?? 1
   const rate = line.rate === undefined ? own : Math.max(1, Math.round(own * speed))

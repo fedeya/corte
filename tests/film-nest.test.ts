@@ -29,12 +29,12 @@ const Black = Video.view({ name: "Black", view: (h) => h.group() })
 // Two placements side by side, each in a 20 by 20 box.
 const Split = Video.view({
   name: "Split",
-  props: Schema.Struct({ left: Footage.Excerpt, right: Footage.Excerpt }),
+  props: Schema.Struct({ left: Footage.Clip, right: Footage.Clip }),
   reads: { time: Video.Time },
   view: (h, { left, right }) =>
     h.group(
-      h.video.excerpt(left, h.reads.time).geometry({ x: 0, y: 0, width: 20, height: 20 }),
-      h.video.excerpt(right, h.reads.time).geometry({ x: 20, y: 0, width: 20, height: 20 }),
+      h.video.clip(left, h.reads.time).geometry({ x: 0, y: 0, width: 20, height: 20 }),
+      h.video.clip(right, h.reads.time).geometry({ x: 20, y: 0, width: 20, height: 20 }),
     ),
 })
 
@@ -111,12 +111,12 @@ describe("Film.nest", () => {
       // Each half red while its placement shows the nest's green shot, yellow otherwise.
       const Which = Video.view({
         name: "Which",
-        props: Schema.Struct({ left: Footage.Excerpt, right: Footage.Excerpt }),
+        props: Schema.Struct({ left: Footage.Clip, right: Footage.Clip }),
         reads: { time: Video.Time, cut: Cut.Cut },
         view: (h, { left, right }) => {
-          const color = (excerpt: Footage.Excerpt) =>
+          const color = (clip: Footage.Clip) =>
             Option.match(
-              Option.flatMap(Cut.nested(h.reads.cut, excerpt, h.reads.time), (nested) =>
+              Option.flatMap(Cut.nested(h.reads.cut, clip, h.reads.time), (nested) =>
                 Option.map(Cut.at(nested.cut, nested.at), ({ key }) => key),
               ),
               { onNone: () => "#000000", onSome: (key) => (key === "green" ? "#FF0000" : "#FFFF00") },
@@ -225,19 +225,19 @@ describe("Film.nest", () => {
       },
       Moment.FrameRate.make(10),
     )
-    const excerpt = {
+    const clip = {
       video: "toString",
       start: Moment.zero,
       end: Moment.makeUnsafe("1 second"),
       from: Duration.zero,
       rate: 1,
     }
-    expect(Cut.nested(cut, excerpt, { at: Moment.zero, fps: Moment.FrameRate.make(10) })).toEqual(Option.none())
+    expect(Cut.nested(cut, clip, { at: Moment.zero, fps: Moment.FrameRate.make(10) })).toEqual(Option.none())
     // A cut built by hand leaves its nests out: it has none, and decodes as one.
     const { nests: _, ...without } = cut
     expect(Schema.decodeSync(Cut.Shape)(without)).toEqual(without)
     expect(
-      Cut.nested(without, { ...excerpt, video: "inset" }, { at: Moment.zero, fps: Moment.FrameRate.make(10) }),
+      Cut.nested(without, { ...clip, video: "inset" }, { at: Moment.zero, fps: Moment.FrameRate.make(10) }),
     ).toEqual(Option.none())
   })
 
@@ -260,8 +260,8 @@ describe("Film.nest", () => {
       tempo: [],
       nests: { inset: { end: seconds(1), shots: [shot("first", 0, 0.06), shot("second", 0.06, 1)], tempo: [] } },
     }
-    const excerpt = { video: "inset", start: Moment.zero, end: seconds(1), from: Duration.zero, rate: 1 }
-    const nested = Option.getOrThrow(Cut.nested(cut, excerpt, { at: seconds(1 / 30), fps: Moment.FrameRate.make(30) }))
+    const clip = { video: "inset", start: Moment.zero, end: seconds(1), from: Duration.zero, rate: 1 }
+    const nested = Option.getOrThrow(Cut.nested(cut, clip, { at: seconds(1 / 30), fps: Moment.FrameRate.make(30) }))
     expect(nested.cut.fps).toBe(30)
     expect(Option.map(Cut.at(nested.cut, nested.at), ({ key }) => key)).toEqual(Option.some("second"))
   })

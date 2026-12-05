@@ -3,41 +3,41 @@ import * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
 import * as Option from "effect/Option"
 import type * as Scope from "effect/Scope"
-import * as Excerpts from "./internal/excerpt.ts"
+import * as Clips from "./internal/footage-clip.ts"
 import { isNest, type Nest } from "./internal/nest.ts"
 import * as Timeline from "./internal/timeline.ts"
 import * as Moment from "./moment.ts"
 import * as Assets from "./render/assets.ts"
 
-// Footage in a film: an excerpt of a video, its picture and its sound placed together in film time,
+// Footage in a film: a clip of a video, its picture and its sound placed together in film time,
 // from one mapping. The timeline plays it, `Footage.play`, and the view that shows it draws its
-// picture from the same value, `h.video.excerpt`.
+// picture from the same value, `h.video.clip`.
 
 /**
- * An excerpt of a video in the film, as `Footage.play` placed it: the video, by its name, where it
+ * A clip of a video in the film, as `Footage.play` placed it: the video, by its name, where it
  * starts and is placed to end in the film, the video's time at its start, `from`, and how many of
  * the video's seconds it plays a film second, `rate`. A Schema, for the props of the view that draws
- * it with `h.video.excerpt(excerpt, h.reads.time)`; a shot returns what `play` returned, which is
+ * it with `h.video.clip(clip, h.reads.time)`; a shot returns what `play` returned, which is
  * one.
  *
  * @category models
  */
-export const Excerpt = Excerpts.Excerpt
-export type Excerpt = Excerpts.Excerpt
+export const Clip = Clips.Clip
+export type Clip = Clips.Clip
 
 /**
- * An excerpt playing in the film: where it's placed, as an `Excerpt`, and how to stop it and wait for
+ * A clip playing in the film: where it's placed, as a `Clip`, and how to stop it and wait for
  * its end. As a `Sound.Playing`'s, `start` and `end` are where it was placed, values a shot returns
  * its view: `stop` doesn't move them. `ended` waits for where it ends, stopped or not.
  *
  * @category models
  */
-export interface Playing extends Excerpt {
+export interface Playing extends Clip {
   /**
    * Stops its sound now, and `ended` with it. Stopped again, or once it's over, nothing changes;
    * stopped before it starts, it plays nothing. The picture is what the shot's view draws from the
    * value the shot returned, where it was placed, as a `Sound.Playing`'s `start` and `end` don't
-   * move: hold the shot with `yield* excerpt.ended`, and the shot, and the picture with it, ends at
+   * move: hold the shot with `yield* clip.ended`, and the shot, and the picture with it, ends at
    * the stop.
    */
   readonly stop: Effect.Effect<void, never, Timeline.Timeline>
@@ -47,7 +47,7 @@ export interface Playing extends Excerpt {
    */
   readonly ended: Effect.Effect<Moment.Moment, never, Timeline.Timeline>
   /**
-   * The film's moment the video's time `time` is placed at, shown or not: `excerpt.at("15.2 seconds")`
+   * The film's moment the video's time `time` is placed at, shown or not: `clip.at("15.2 seconds")`
    * for a callout on what happens 15.2 s into the recording, which a changed trim or rate keeps on it.
    * A nest's moment, one its program marked in its own time and returned, is placed the same way:
    * `placed.at(nest.value.mark)`.
@@ -116,7 +116,7 @@ export type NestPlayOptions = {
 } & PlayRange
 
 /**
- * Where an excerpt ends: at its time `to`, or after `length` of the film, one or the other.
+ * Where a clip ends: at its time `to`, or after `length` of the film, one or the other.
  *
  * @category models
  */
@@ -133,16 +133,16 @@ export type PlayRange =
     }
 
 /**
- * Plays an excerpt of a video, its picture and its sound together, from the film's moment now, and
- * goes on at once. It returns where it's placed, an `Excerpt`, which the shot's view draws with
- * `h.video.excerpt(excerpt, h.reads.time)`: the view does no trim or speed math of its own, so a
+ * Plays a clip of a video, its picture and its sound together, from the film's moment now, and
+ * goes on at once. It returns where it's placed, a `Clip`, which the shot's view draws with
+ * `h.video.clip(clip, h.reads.time)`: the view does no trim or speed math of its own, so a
  * changed trim or an earlier shot moves the picture and the sound together. A shot as long as the
- * excerpt waits for its end, `Film.until(excerpt.end)`, or for `ended`, which a `stop` ends.
+ * clip waits for its end, `Film.until(clip.end)`, or for `ended`, which a `stop` ends.
  *
  * It plays until its end or until the Scope it was started in closes, as `Sound.loop` plays: a shot
- * cut before the excerpt ends cuts its sound there too. Its sound is the video's first; a video
+ * cut before the clip ends cuts its sound there too. Its sound is the video's first; a video
  * without one plays silent, as `Assets.info(Video).sound` says. The video is one the film declares in
- * `assets.videos`, and its sound is decoded once the film is laid out, only when an excerpt plays it.
+ * `assets.videos`, and its sound is decoded once the film is laid out, only when a clip plays it.
  *
  * ```ts
  * import { Assets, Composition, Film, Footage, Video } from "corte"
@@ -152,11 +152,11 @@ export type PlayRange =
  *
  * const Screen = Video.view({
  *   name: "Screen",
- *   props: Schema.Struct({ excerpt: Footage.Excerpt, title: Schema.String }),
+ *   props: Schema.Struct({ clip: Footage.Clip, title: Schema.String }),
  *   reads: { time: Video.Time },
- *   view: (h, { excerpt, title }) =>
+ *   view: (h, { clip, title }) =>
  *     h.group(
- *       h.video.excerpt(excerpt, h.reads.time).geometry({ x: 0, y: 0, width: 1920, height: 1080 }),
+ *       h.video.clip(clip, h.reads.time).geometry({ x: 0, y: 0, width: 1920, height: 1080 }),
  *       h.label.geometry({ x: 80, y: 980 }).style({ fontSize: 64 }).children(title),
  *     ),
  * })
@@ -170,18 +170,18 @@ export type PlayRange =
  *       yield* Film.shot(
  *         Screen,
  *         Effect.gen(function* () {
- *           const excerpt = yield* Footage.play(Demo, { from: "2 seconds", to: "5 seconds" })
- *           yield* Film.until(excerpt.end)
- *           return { excerpt, title: "Sign in" }
+ *           const clip = yield* Footage.play(Demo, { from: "2 seconds", to: "5 seconds" })
+ *           yield* Film.until(clip.end)
+ *           return { clip, title: "Sign in" }
  *         }),
  *       )
  *       // Two seconds of the film, four of the video, twice as fast and silent.
  *       yield* Film.shot(
  *         Screen,
  *         Effect.gen(function* () {
- *           const excerpt = yield* Footage.play(Demo, { from: "12 seconds", length: "2 seconds", rate: 2, gain: 0 })
- *           yield* Film.until(excerpt.end)
- *           return { excerpt, title: "Export" }
+ *           const clip = yield* Footage.play(Demo, { from: "12 seconds", length: "2 seconds", rate: 2, gain: 0 })
+ *           yield* Film.until(clip.end)
+ *           return { clip, title: "Export" }
  *         }),
  *         { key: "export" },
  *       )
@@ -200,7 +200,7 @@ export function play(
 ): Effect.Effect<Playing, Timeline.InvalidValueError, Timeline.Timeline | Assets.Assets | Scope.Scope>
 /**
  * Plays a nest, a cut the film edits itself with `Film.nest`, as it plays a video: its picture, drawn
- * with `h.video.excerpt`, and its sounds and lines, each in its own role, mapped as its picture is.
+ * with `h.video.clip`, and its sounds and lines, each in its own role, mapped as its picture is.
  * It needs no `assets.videos` entry.
  */
 export function play(
@@ -216,7 +216,7 @@ export function play(
   source: Assets.VideoFile | Nest<unknown>,
   options: PlayOptions | NestPlayOptions = {},
 ): Effect.Effect<Playing, Timeline.InvalidValueError, Timeline.Timeline | Assets.Assets | Scope.Scope> {
-  return isNest(source) ? playNest(source, options) : playExcerpt(source, options)
+  return isNest(source) ? playNest(source, options) : playVideo(source, options)
 }
 
 const playNest = Effect.fnUntraced(function* (nest: Nest<unknown>, options: PlayOptions | NestPlayOptions) {
@@ -252,11 +252,11 @@ const playNest = Effect.fnUntraced(function* (nest: Nest<unknown>, options: Play
   })
 })
 
-const playExcerpt = Effect.fnUntraced(function* (video: Assets.VideoFile, options: PlayOptions) {
+const playVideo = Effect.fnUntraced(function* (video: Assets.VideoFile, options: PlayOptions) {
   const recorder = yield* Timeline.Timeline
-  const clip = yield* declared(video)
+  const decoded = yield* declared(video)
   const name = `"${video.name}"`
-  const length = clip.seconds
+  const length = decoded.seconds
   const rate = yield* rateOf(name, options.rate)
   const from = yield* inPointOf(name, options.from, length)
   const to =
@@ -272,7 +272,7 @@ const playExcerpt = Effect.fnUntraced(function* (video: Assets.VideoFile, option
   const end = Moment.add(start, Duration.seconds((to - from) / rate))
   // Its sound, when it has one: placed as a sound is, in the video's samples, at its rate.
   const record: Timeline.OpenSound | undefined =
-    clip.sound === undefined
+    decoded.sound === undefined
       ? undefined
       : {
           sound: video.name,
@@ -286,7 +286,7 @@ const playExcerpt = Effect.fnUntraced(function* (video: Assets.VideoFile, option
           ...(rate === 1 ? {} : { rate }),
         }
   if (record !== undefined) {
-    Timeline.registerFootage(recorder, clip)
+    Timeline.registerFootage(recorder, decoded)
     recorder.sounds.push(record)
   }
   return yield* playing(video.name, start, end, from, rate, (at) => {
@@ -294,7 +294,7 @@ const playExcerpt = Effect.fnUntraced(function* (video: Assets.VideoFile, option
   })
 })
 
-// What plays from `start` to `end`, a video's excerpt or a nest's: how to stop it, which `cut` records,
+// What plays from `start` to `end`, a video's clip or a nest's: how to stop it, which `cut` records,
 // and wait for its end. Its Scope closing stops it.
 const playing = Effect.fnUntraced(function* (
   video: string,
@@ -365,12 +365,12 @@ const seconds = (value: number) => Duration.format(Duration.seconds(value))
 
 const rateOf = (name: string, rate: number | undefined): Effect.Effect<number, Timeline.InvalidValueError> => {
   if (rate === undefined) return Effect.succeed(1)
-  if (Number.isFinite(rate) && rate >= Excerpts.rates.minimum && rate <= Excerpts.rates.maximum) {
+  if (Number.isFinite(rate) && rate >= Clips.rates.minimum && rate <= Clips.rates.maximum) {
     return Effect.succeed(rate)
   }
   return Timeline.refuse(
     "footage",
-    `${name} plays at a rate of ${rate}: a rate is from ${Excerpts.rates.minimum} to ${Excerpts.rates.maximum}, 1 as it was shot and 2 twice as fast`,
+    `${name} plays at a rate of ${rate}: a rate is from ${Clips.rates.minimum} to ${Clips.rates.maximum}, 1 as it was shot and 2 twice as fast`,
   )
 }
 
@@ -384,7 +384,7 @@ const inPointOf = (
   if (at !== undefined && at >= 0 && at < length) return Effect.succeed(at)
   return Timeline.refuse(
     "footage",
-    `${name} plays from ${String(from)}: an excerpt starts from 0 up to before its video's end, ${seconds(length)}`,
+    `${name} plays from ${String(from)}: a clip starts from 0 up to before its video's end, ${seconds(length)}`,
   )
 }
 
@@ -399,7 +399,7 @@ const outPointOf = (
   if (at !== undefined && at > from && at <= length + atEnd) return Effect.succeed(Math.min(at, length))
   return Timeline.refuse(
     "footage",
-    `${name} plays to ${String(to)}: an excerpt ends after where it starts, ${seconds(from)}, and by its video's end, ${seconds(length)}`,
+    `${name} plays to ${String(to)}: a clip ends after where it starts, ${seconds(from)}, and by its video's end, ${seconds(length)}`,
   )
 }
 
@@ -414,7 +414,7 @@ const lengthOf = (
   if (film === undefined || film <= 0) {
     return Timeline.refuse(
       "footage",
-      `${name} plays for ${String(span)}: an excerpt's length is some time, finite and more than none`,
+      `${name} plays for ${String(span)}: a clip's length is some time, finite and more than none`,
     )
   }
   const to = from + film * rate

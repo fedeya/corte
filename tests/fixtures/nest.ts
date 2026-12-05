@@ -8,9 +8,9 @@ const Red = Video.view({ name: "Red", view: (h) => h.rect.geometry({ x: 0, y: 0,
 const Blue = Video.view({ name: "Blue", view: (h) => h.rect.geometry({ x: 0, y: 0, width: 20, height: 20 }) })
 const Screen = Video.view({
   name: "Screen",
-  props: Schema.Struct({ playing: Footage.Excerpt }),
+  props: Schema.Struct({ playing: Footage.Clip }),
   reads: { time: Video.Time },
-  view: (h, { playing }) => h.video.excerpt(playing, h.reads.time).geometry({ x: 0, y: 0, width: 40, height: 20 }),
+  view: (h, { playing }) => h.video.clip(playing, h.reads.time).geometry({ x: 0, y: 0, width: 40, height: 20 }),
 })
 
 const film = Film.composition({

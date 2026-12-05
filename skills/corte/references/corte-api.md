@@ -220,13 +220,13 @@ export default Film.composition({
 | `.style({ fill?, fillOpacity?, stroke?, opacity? })` | How a rect, an ellipse or a path is painted; a path also takes `fillRule` |
 | `h.label.geometry({ x, y }).style({...}).children("text", h.span.style({...}).children("styled"))` | Text in lines, or along a curve with `geometry({ x, y, path })` |
 | `h.image.source(Logo).geometry({ x, y, width, height }).style({ fit, sampling, opacity })` | An image made with `Assets.image` and declared in `assets.images` |
-| `h.video.source(Clip).time(seconds).geometry(box).style({ fit })` | A frame of a clip made with `Assets.video` and declared in `assets.videos`, `time` in seconds into it. Decoded two seconds at a time around what's drawn, so a long recording costs only what's shown; a clip with alpha (ProRes 4444, PNG or Animation `.mov`, VP9 `.webm`) keeps it |
-| `h.video.excerpt(excerpt, h.reads.time).geometry(box).style({ fit })` | The picture of an excerpt `Footage.play` placed, at the frame drawn: it gives `source` and `time` from the same value its sound follows, so the view does no trim or speed math. See "Footage" below |
+| `h.video.source(Demo).time(seconds).geometry(box).style({ fit })` | A frame of a video made with `Assets.video` and declared in `assets.videos`, `time` in seconds into it. Decoded two seconds at a time around what's drawn, so a long recording costs only what's shown; a video with alpha (ProRes 4444, PNG or Animation `.mov`, VP9 `.webm`) keeps it |
+| `h.video.clip(clip, h.reads.time).geometry(box).style({ fit })` | The picture of a clip `Footage.play` placed, at the frame drawn: it gives `source` and `time` from the same value its sound follows, so the view does no trim or speed math. See "Footage" below |
 | `h.pixels.source(Source.with(params)).geometry(box).style({ resolution, sampling })` | A pixel source, 3D included |
 | `h.texture.name("screen").geometry({ width, height }).children(...)` | Inside `h.pixels`: a scene drawn as a texture the source can use |
 
-What draws needs its `.geometry(...)` (and an image or clip its `.source(...)`, a clip its
-`.time(...)`, or both from `.excerpt(...)`) before it's content: a view that leaves one out doesn't compile. `.style(...)` is
+What draws needs its `.geometry(...)` (and an image or video its `.source(...)`, a video its
+`.time(...)`, or both from `.clip(...)`) before it's content: a view that leaves one out doesn't compile. `.style(...)` is
 optional, adds to an earlier `.style(...)`, and unsets a key given `undefined`:
 `.style({ stroke: selected ? ring : undefined })`. Every method returns the element, so the order
 is free and a helper can return `h.rect.geometry(box)` for its caller to style. Groups, stacks,
@@ -253,9 +253,9 @@ Blend modes: `multiply`, `screen`, `overlay`, `darken`, `lighten`, `color-dodge`
 - Strokes: `{ color, width, cap, join, miterLimit, dash: [on, off], dashOffset, opacity }`. A line draws on
   with `dash: [length, length]` and `dashOffset: length * (1 - progress)`.
 - Path data starts with a move (`M` or `m`) and allows only complete SVG path commands.
-- An image or a clip is a value, made once: `const Logo = Assets.image("Logo", new URL("./logo.png", import.meta.url))`.
+- An image or a video is a value, made once: `const Logo = Assets.image("Logo", new URL("./logo.png", import.meta.url))`.
   Declare it, `assets: { images: [Logo] }`, and draw it, `h.image.source(Logo)`. A film's
-  timeline reads its size, and a clip's length, with `yield* Assets.info(Logo)`. A logo or an icon
+  timeline reads its size, and a video's length, with `yield* Assets.info(Logo)`. A logo or an icon
   as an SVG file is an image too, `Assets.image("Logo", new URL("./logo.svg", import.meta.url))`,
   drawn as vectors at any size: don't redraw it with `h.path` or turn it into a PNG. Its text is
   drawn with the film's fonts: a family it names (`font-family="Arial"`) is the font of that
@@ -360,12 +360,12 @@ const line = yield* Narrator.say("And the payoff.")         // { start, end }: a
   anything FFmpeg reads. Make each once, as a value, and declare that one. A recording plays as a
   sound, not a line: it isn't captioned.
 - **Footage, a video's picture and its sound together:** `Footage.play(Demo, { from, to, rate, gain })`
-  plays an excerpt of an `Assets.video` declared in `assets.videos`, from now, and returns an
-  `Excerpt` (`{ video, start, end, from, rate }`) with `stop`, `ended` and `at`. The shot returns it as a
-  prop, typed `Footage.Excerpt`, and the view draws it with `h.video.excerpt(excerpt, h.reads.time)`:
+  plays a clip of an `Assets.video` declared in `assets.videos`, from now, and returns a
+  `Footage.Clip` (`{ video, start, end, from, rate }`) with `stop`, `ended` and `at`. The shot returns it as a
+  prop, typed `Footage.Clip`, and the view draws it with `h.video.clip(clip, h.reads.time)`:
   never compute the clip's time in the view, never `Sound.play` the same file for its sound, or a
-  changed trim desyncs them. Hold the shot for it with `yield* Film.until(excerpt.end)`, or with
-  `yield* excerpt.ended` when it may be stopped. See "Footage" below.
+  changed trim desyncs them. Hold the shot for it with `yield* Film.until(clip.end)`, or with
+  `yield* clip.ended` when it may be stopped. See "Footage" below.
 - **Roles:** `effects` (the default), `music`, `ambience` and `dialogue`. Music and ambience duck
   under dialogue. `Mix.fade(role, { to, over })` fades a role's gain from now, to bring the effects
   down under a line: `yield* Mix.fade("effects", { to: 0.4, over: "0.2 seconds" })`.
@@ -435,45 +435,51 @@ const Demo = Assets.video("Demo", new URL("./demo.mp4", import.meta.url))   // i
 
 const Screen = Video.view({
   name: "Screen",
-  props: Schema.Struct({ excerpt: Footage.Excerpt, title: Schema.String }),
+  props: Schema.Struct({ clip: Footage.Clip, title: Schema.String }),
   reads: { time: Video.Time },
-  view: (h, { excerpt, title }) =>
+  view: (h, { clip, title }) =>
     h.group(
-      h.video.excerpt(excerpt, h.reads.time).geometry({ x: 0, y: 0, width: 1920, height: 1080 }),
+      h.video.clip(clip, h.reads.time).geometry({ x: 0, y: 0, width: 1920, height: 1080 }),
       h.label.geometry({ x: 80, y: 980 }).style({ fontSize: 64 }).children(title),
     ),
 })
 
 yield* Film.shot(Screen, Effect.gen(function* () {
-  const excerpt = yield* Footage.play(Demo, { from: "2 seconds", to: "5 seconds" })   // 3 s as shot
-  yield* Film.until(excerpt.end)
-  return { excerpt, title: "Sign in" }
+  const clip = yield* Footage.play(Demo, { from: "2 seconds", to: "5 seconds" })   // 3 s as shot
+  yield* Film.until(clip.end)
+  return { clip, title: "Sign in" }
 }))
 yield* Film.shot(Screen, Effect.gen(function* () {
   // 2 s of film, 4 s of video: twice as fast, and silent.
-  const excerpt = yield* Footage.play(Demo, { from: "12 seconds", length: "2 seconds", rate: 2, gain: 0 })
-  yield* Film.until(excerpt.end)
-  return { excerpt, title: "Export" }
+  const clip = yield* Footage.play(Demo, { from: "12 seconds", length: "2 seconds", rate: 2, gain: 0 })
+  yield* Film.until(clip.end)
+  return { clip, title: "Export" }
 }), { key: "export" })
 ```
 
-- **One mapping.** The excerpt's picture and its sound follow the same values: change a trim or
+- **One mapping.** The clip's picture and its sound follow the same values: change a trim or
   put a shot before it, and both move. A whole frame of the video is seen on the frame its sound
   is heard in.
 - **`from`/`to`** are the video's in and out points; **`length`** is how long it plays in the film
   instead of `to` (both don't compile). Without them, the whole video. Each is a `Footage.Span`, in
   words or a `Duration` (`"2.5 seconds"`): a bare number doesn't compile, since Effect reads it as
   milliseconds.
-- **`excerpt.at("15.2 seconds")`** is the film's moment the video's 15.2 s is placed at: wait for it
-  (`yield* Film.until(excerpt.at(...))`) to time a callout to what happens in the recording, and a
+- **`clip.at("15.2 seconds")`** is the film's moment the video's 15.2 s is placed at: wait for it
+  (`yield* Film.until(clip.at(...))`) to time a callout to what happens in the recording, and a
   changed trim or rate keeps it there.
 - **`rate`** from 0.1 to 10: its sound goes as fast and its **pitch follows** (an octave up at 2),
   as a tape's does; mute it with `gain: 0` if that's not wanted.
 - **`gain`, `role`, `filters`** for its sound, as `Sound.play`'s; effects by default. A video
   without sound plays silent: `(yield* Assets.info(Demo)).sound` says whether it has one.
-- **It lasts for its Scope:** a shot that ends before the excerpt cuts its sound there too. `stop`
+- **It lasts for its Scope:** a shot that ends before the clip cuts its sound there too. `stop`
   cuts its sound and ends `ended`; `start` and `end` stay where it was placed, so a view drawn from
-  them holds the picture to `end`: end the shot at the stop (`yield* excerpt.ended`).
+  them holds the picture to `end`: end the shot at the stop (`yield* clip.ended`). `corte check`
+  warns of a picture played on after its sound was stopped (`footage_silent`), and of a clip heard
+  that no frame draws (`footage_unseen`): a recording's sound alone is `Assets.sound` with
+  `Sound.play`, and a picture without its sound is a clip with `gain: 0`.
+- **After `.clip(...)`, the view gives no `.time(...)` or `.source(...)`:** they don't compile, as
+  the clip's mapping is what its sound follows. A frame of a video the view times itself is
+  `h.video.source(Demo).time(seconds)`, without `clip`, and it plays no sound.
 - **Before its start and past its end** the view holds its first and last frame, as over a
   transition.
 - **Its sound goes by the video's name:** a sound of the film named as the video fails the layout
@@ -699,7 +705,7 @@ picture of an edit cut on its own is a nest.
 `Film.nest(name, program, { size })` lays `program` out once, as a cut of its own: its own shots,
 sounds, lines and fades, from its own zero, at `size`. The film plays it with `Footage.play`, as
 often as it likes, each placement with its own `from`, `to`/`length`, `rate`, `gain` and `filters`,
-and a view draws each placement with `h.video.excerpt`:
+and a view draws each placement with `h.video.clip`:
 
 ```ts
 const replay = yield* Film.nest("replay", Effect.gen(function* () {
@@ -712,7 +718,7 @@ yield* Film.shot(Split, Effect.gen(function* () {
   const left = yield* Footage.play(replay)
   const right = yield* Footage.play(replay, { from: "1 second", rate: 0.5, gain: 0 })   // slow, silent
   yield* Film.until(left.end)
-  return { left, right }   // Footage.Excerpt props; the view draws each in its own box
+  return { left, right }   // Footage.Clip props; the view draws each in its own box
 }))
 ```
 
@@ -724,7 +730,7 @@ yield* Film.shot(Split, Effect.gen(function* () {
 - **Its sound plays in each placement,** each sound in its own role, mapped through the
   placement's in point and rate, at its gain. Its fades fade only its own sounds. It can't wait
   on the film's marks or tempo: it fails with `NestError`.
-- **Which of its shots a placement shows:** `Cut.nested(h.reads.cut, excerpt, h.reads.time)` is
+- **Which of its shots a placement shows:** `Cut.nested(h.reads.cut, clip, h.reads.time)` is
   an `Option` of `{ cut, at }`, the nest's cut and its moment on screen, for `Cut.at`, `Cut.time`
   and `Cut.beat`.
 - **Check it alone:** `Film.nestOf(prepared, "replay")` is the nest as a prepared composition of
@@ -744,7 +750,7 @@ Run it as `bunx corte <command>` in a project (`bun run corte <command>` inside 
 | `corte strip Film.ts [--scene Hook] --frames 0,12,1.5s --output out/s.png` | A labeled contact sheet of chosen frames (up to 24, frames or moments), or `--samples 8` evenly spaced: the fastest review of motion |
 | `corte timeline Film.ts [--json]` | Every shot's frame range and transition, every nest it lays out, every sound and line where it plays, at the length it turned out, and warnings (a voice over its own last line, a sound before or past the film) |
 | `corte inspect Film.ts --at 120 [--json]` | The scene IR of one frame: positions, sizes and text as the renderer sees them |
-| `corte check Film.ts [--safe-area 0.05] [--json]` | Builds and lays out every frame, as a render does, without drawing it, and names each font, image, video or source a frame draws that the assets don't declare, with the frames it's on, each frame that fails to build, and each node resvg couldn't draw. Run it before a render: the render stops at the first of them. Its `picture` findings: `text_overflow` and `stack_overflow` (errors: text or a sized stack's contents that don't fit the box); `text_off_frame`, `text_off_safe_area` and `text_off_texture` (warnings: text whose lines hold still past the frame's edge, the safe area's, or the edge of the `h.texture` a source draws it from; one moving across it, as an entrance, isn't reported); `text_missing_glyphs` (warning: characters the font has no glyph for, which draw as an empty box or nothing); `text_without_font` (error: text that names no font in a film that declares none). Each has its node, text, shot, frames, box and the box it should be within. `--safe-area` takes one share for every edge, or four, top,right,bottom,left: `0.15,0.18,0.35,0.11` is what TikTok, Reels and Shorts leave clear at 9:16 |
+| `corte check Film.ts [--safe-area 0.05] [--json]` | Builds and lays out every frame, as a render does, without drawing it, and names each font, image, video or source a frame draws that the assets don't declare, with the frames it's on, each frame that fails to build, and each node resvg couldn't draw. Run it before a render: the render stops at the first of them. Its `picture` findings: `text_overflow` and `stack_overflow` (errors: text or a sized stack's contents that don't fit the box); `text_off_frame`, `text_off_safe_area` and `text_off_texture` (warnings: text whose lines hold still past the frame's edge, the safe area's, or the edge of the `h.texture` a source draws it from; one moving across it, as an entrance, isn't reported); `text_missing_glyphs` (warning: characters the font has no glyph for, which draw as an empty box or nothing); `text_without_font` (error: text that names no font in a film that declares none). Each has its node, text, shot, frames, box and the box it should be within. Its `footage` findings, warnings: `footage_unseen` (a clip `Footage.play` placed is heard and no frame draws its video while it plays: the view never drew it with `h.video.clip`) and `footage_silent` (a clip's sound was stopped and its picture plays on without it in the same shot), each with its video, where its sound plays, its shot and frames. `--safe-area` takes one share for every edge, or four, top,right,bottom,left: `0.15,0.18,0.35,0.11` is what TikTok, Reels and Shorts leave clear at 9:16 |
 | `corte render Film.ts --output out/film.mp4 [--scene Hook] [--backend skia-cpu] [--processes 4]` | Export `.mp4` (H.264, no alpha), `.mov` (ProRes 4444, alpha), `.webm` (VP9, alpha) or `.gif` |
 | `corte captions Film.ts --output out/film.srt` | Subtitles as SRT or VTT |
 | `corte listen Film.ts [--scene Hook] [--json]` | Measure the mix: its loudness (LUFS) and true peak (dBTP), how far each voice line stands over what plays under it, and, after `corte install hearing`, the words a speech model hears in each line; with warnings for a buried or misheard line, a mix far from −14 LUFS, and a true peak over −1 |
@@ -775,7 +781,7 @@ with `next: "corte doctor"` when something isn't installed.
 | Error | Means |
 |---|---|
 | `LayoutError` with `NoPictureError`, `ShotsOverlapError`, `EmptyShotError`, `DuplicateShotError`, `TransitionTooLongError`, `NothingToTransitionFromError`, `ShotCutShortError`, … | The timeline can't be laid out; fails in `prepare`, before any frame, and says why: a stretch with nothing on screen, two shots at once, a shot that lasts no time, two shots with one key, a shot too short for its transitions, a first shot that enters with one, a shot raced or timed out before it returned its props. `ShotOverrunError`: a shot given an exact `length` whose program ran past it, by how much, and the lines it waited on that ran past; or one still running when the timeline stopped, which never ends |
-| `Film.InvalidValueError`, then `LayoutError` with it | The timeline gave a value a film can't keep: a sound's point it doesn't have, a gain below 0, a trim past the sound, a filter past hearing, a transition over no time, a count of beats below 0, a tempo that isn't one, a sound file the film doesn't declare, an excerpt's range past its video or a rate outside 0.1 to 10. The operation given it (`Sound.play`, `Sound.loop`, `Footage.play`, `say`, `Mix.fade`, `Tempo.set`, `Tempo.beats`, `Tempo.bars`, `Film.shot`'s options) fails with it, and its message ends with where: the shot and the second. Uncaught, it's the layout's reason. Caught inside the shot's program, with `Effect.catchTag("InvalidValueError", …)`, the film plays on without what was refused, and `corte timeline` warns of it; caught around a shot that it leaves with nothing to draw, it's still the layout's reason. `Tempo.layer` fails to build with one; a shot's value its Schema doesn't encode fails the layout, not the shot. The message says which value and what to change |
+| `Film.InvalidValueError`, then `LayoutError` with it | The timeline gave a value a film can't keep: a sound's point it doesn't have, a gain below 0, a trim past the sound, a filter past hearing, a transition over no time, a count of beats below 0, a tempo that isn't one, a sound file the film doesn't declare, a clip's range past its video or a rate outside 0.1 to 10. The operation given it (`Sound.play`, `Sound.loop`, `Footage.play`, `say`, `Mix.fade`, `Tempo.set`, `Tempo.beats`, `Tempo.bars`, `Film.shot`'s options) fails with it, and its message ends with where: the shot and the second. Uncaught, it's the layout's reason. Caught inside the shot's program, with `Effect.catchTag("InvalidValueError", …)`, the film plays on without what was refused, and `corte timeline` warns of it; caught around a shot that it leaves with nothing to draw, it's still the layout's reason. `Tempo.layer` fails to build with one; a shot's value its Schema doesn't encode fails the layout, not the shot. The message says which value and what to change |
 | `LayoutError` with `DuplicateNameError` | Two different views, sounds or voices share a name: make each once, as a value |
 | `LayoutError` with `WaitsOutsideError`, `WaitsForeverError`, `StuckError`, `TooLongError` | The timeline waited on a file, a request or a promise (in the shot it names: load it in a Layer the composition provides), or on something in the film that never happens (a `Deferred` nothing completes, `Effect.never`), forever, or never let time move, or ran past six hours |
 | `LayoutError` with `UnsaidError` | A voice couldn't say its lines: its model isn't installed, or failed. Its `cause` says what to do |

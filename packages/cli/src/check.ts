@@ -1,9 +1,12 @@
 import * as Cause from "effect/Cause"
+import * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
 import * as Exit from "effect/Exit"
 import * as Schema from "effect/Schema"
 import * as SchemaTransformation from "effect/SchemaTransformation"
 import * as Composition from "@corte/core/Composition"
+import * as Moment from "@corte/core/Moment"
+import * as Clips from "@corte/core/internal/footage-clip"
 import type * as Scene from "@corte/core/Scene"
 import * as Svg from "@corte/core/internal/svg"
 import { problemOf } from "./report.ts"
@@ -94,6 +97,35 @@ export interface Finding {
   readonly message: string
 }
 
+/**
+ * A clip `Footage.play` placed whose picture and sound came apart, a warning:
+ *
+ * - `footage_unseen`: its sound is heard, and no frame draws its video while it plays, as when the
+ *   shot's view never draws the clip with `h.video.clip`.
+ * - `footage_silent`: past where its sound ended, a frame draws its picture moving on as it was
+ *   placed, and no clip of the video plays then, as when a shot holds to `clip.end` after
+ *   `clip.stop`. A picture held on its last frame, as past a clip's end, isn't reported.
+ *
+ * A clip is told by its video's name: any frame of the video drawn while it plays counts as drawn.
+ */
+export interface FootageFinding {
+  readonly code: "footage_unseen" | "footage_silent"
+  readonly severity: "warning"
+  /** The video, by its name. */
+  readonly video: string
+  /** Where its sound plays in the film, in seconds. */
+  readonly start: number
+  readonly end: number
+  /** The shot it's in, by the name `--scene` takes. */
+  readonly shot?: string
+  /** For `footage_unseen`, the frames its sound is heard on; for `footage_silent`, those its picture plays on silent. */
+  readonly firstFrame: number
+  readonly lastFrame: number
+  readonly frames: number
+  /** What's wrong, and what to change. */
+  readonly message: string
+}
+
 /** What `corte check` found. */
 export interface Report {
   /** How many frames it checked: all of them. */
@@ -101,6 +133,7 @@ export interface Report {
   readonly undeclared: ReadonlyArray<Undeclared>
   readonly broken: ReadonlyArray<Broken>
   readonly picture: ReadonlyArray<Finding>
+  readonly footage: ReadonlyArray<FootageFinding>
 }
 
 /** The share of the frame's height or width kept clear at each edge, as a platform's interface needs. */
@@ -369,6 +402,40 @@ export const references = (node: Scene.Node): ReadonlyArray<Reference> => {
   }
 }
 
+/** A clip `corte check` watches: where it's placed, and what the frames showed of it. */
+interface Watched {
+  readonly video: string
+  /** Where its sound plays, in seconds: to where it ended, stopped or not. */
+  readonly start: number
+  readonly end: number
+  /** Its mapping, carried on past its end, as a picture drawn from where it was placed shows it. */
+  readonly placed: Clips.Clip
+  /** Whether it's heard: a video with sound, at a gain above 0. */
+  readonly heard: boolean
+  /** The nests that play the video, which draw it in their own shots. */
+  readonly nests: ReadonlyArray<string>
+  /** The frames its sound is heard on. */
+  readonly on: Array<number>
+  /** How many of them draw its video. */
+  drawn: number
+  /** The frames past its end that draw its picture moving on as placed, with no clip of the video on them. */
+  readonly silent: Array<number>
+}
+
+/** The videos a frame draws, by name, and the time into each it shows. */
+const videosIn = (node: Scene.Node): ReadonlyArray<{ readonly asset: string; readonly time: number }> => {
+  switch (node._tag) {
+    case "Group":
+      return [...(node.mask ?? []), ...node.children].flatMap(videosIn)
+    case "Video":
+      return [{ asset: node.asset, time: node.time }]
+    case "Pixels":
+      return (node.inputs ?? []).flatMap((input) => input.children.flatMap(videosIn))
+    default:
+      return []
+  }
+}
+
 const declare = {
   font: (key: string) => `Font "${key}" isn't declared: add a file for it to assets.fonts, under "${key}"`,
   image: (key: string) =>
@@ -430,6 +497,37 @@ export const check = Effect.fnUntraced(function* <E>(prepared: Composition.Prepa
     const image = assets.images.get(asset)
     return image?.type === "image/svg+xml" ? { missingFonts: image.drawing.missingFonts, drawnIn } : undefined
   }
+  // The clips `Footage.play` placed, each a video's sound, as a video's sound goes by its name, and
+  // none other has it.
+  const fps = prepared.video.fps
+  const videos = new Set<string>(assets.videos.keys())
+  const heardVideos = new Set<string>(
+    [...assets.videos.values()].flatMap(({ id, sound }) => (sound === undefined ? [] : [id])),
+  )
+  const nestsOf = (video: string) =>
+    [...(prepared.layout?.nests ?? [])].flatMap(([name, { timing }]) =>
+      timing.sounds.some(({ sound }) => sound === video) ? [name] : [],
+    )
+  const seen = (prepared.layout?.timing.sounds ?? []).flatMap(
+    ({ sound, start, end, from, gain, rate }): ReadonlyArray<Watched> =>
+      videos.has(sound)
+        ? [
+            {
+              video: sound,
+              start: Moment.toSeconds(start),
+              end: Moment.toSeconds(end),
+              placed: { video: sound, start, end: Moment.add(start, Duration.days(1)), from, rate: rate ?? 1 },
+              heard: gain > 0 && heardVideos.has(sound),
+              nests: nestsOf(sound),
+              on: [],
+              drawn: 0,
+              silent: [],
+            },
+          ]
+        : [],
+  )
+  const playsOn = (clip: Watched, frame: number) =>
+    clip.start < (frame + 1) / fps - 1e-9 && clip.end > frame / fps + 1e-9
   // Where the lines of each text were on the frame before, by the place in the tree and by what they
   // say, to tell text that holds still from text that moves.
   let before: Before = { at: new Map(), saying: new Map() }
@@ -523,6 +621,27 @@ export const check = Effect.fnUntraced(function* <E>(prepared: Composition.Prepa
       before.at.set(node, where)
       before.saying.set(text.text, [...(before.saying.get(text.text) ?? []), where])
     }
+    // Footage: what's heard and drawn of each clip, and its picture drawn on as it was placed, past
+    // where its sound ended, with no clip of the video playing then. A picture held on its last
+    // frame, as past a clip's end, isn't: it doesn't move as it was placed.
+    const drawnNow = videosIn(built.value.root)
+    const now = { at: Moment.fromFrameUnsafe(frame, fps), fps }
+    for (const clip of seen) {
+      const times = drawnNow.flatMap(({ asset, time }) => (asset === clip.video ? [time] : []))
+      if (playsOn(clip, frame)) {
+        clip.on.push(frame)
+        if (times.length > 0) clip.drawn++
+        continue
+      }
+      if (frame / fps + 1e-9 < clip.end || times.length === 0) continue
+      const placed = Clips.timeAt(clip.placed, now)
+      if (
+        times.some((time) => Math.abs(time - placed) < 1e-6) &&
+        !seen.some((other) => other.video === clip.video && playsOn(other, frame))
+      ) {
+        clip.silent.push(frame)
+      }
+    }
     // Each name once a frame.
     const named = new Map(
       references(built.value.root).map((reference) => [`${reference.kind}:${reference.key}`, reference]),
@@ -543,6 +662,47 @@ export const check = Effect.fnUntraced(function* <E>(prepared: Composition.Prepa
     undeclared: [...undeclared.values()],
     broken: [...broken.values()],
     picture: [...picture.values()].sort((a, b) => a.firstFrame - b.firstFrame),
+    footage: seen.flatMap(({ video, start, end, heard, nests, on, drawn, silent }) => {
+      const at = `"${video}" plays from ${start.toFixed(3)} s to ${end.toFixed(3)} s`
+      const found: Array<FootageFinding> = []
+      const [first, last] = [on[0], on.at(-1)]
+      if (heard && drawn === 0 && first !== undefined && last !== undefined) {
+        const shot = shotAt(first)
+        const where =
+          nests.length === 0
+            ? "the shot"
+            : `the shot, or, if it plays in the nest ${nests.map((nest) => `"${nest}"`).join(" or ")}, the nest's shot,`
+        found.push({
+          code: "footage_unseen",
+          severity: "warning",
+          video,
+          start,
+          end,
+          ...(shot === undefined ? {} : { shot }),
+          firstFrame: first,
+          lastFrame: last,
+          frames: on.length,
+          message: `${at}, heard, and no frame draws it: return the clip Footage.play gave from ${where} and draw it with h.video.clip(clip, h.reads.time); for its sound alone, declare the file with Assets.sound and play it with Sound.play`,
+        })
+      }
+      const [from, to] = [silent[0], silent.at(-1)]
+      if (from !== undefined && to !== undefined) {
+        const shot = shotAt(from)
+        found.push({
+          code: "footage_silent",
+          severity: "warning",
+          video,
+          start,
+          end,
+          ...(shot === undefined ? {} : { shot }),
+          firstFrame: from,
+          lastFrame: to,
+          frames: silent.length,
+          message: `${at}, where its sound ends, and its picture plays on past it as it was placed, without its sound, as when it's stopped: end the shot where it ends, with yield* clip.ended, or play the rest as another clip, with gain: 0 for no sound`,
+        })
+      }
+      return found
+    }),
   }
   return report
 })

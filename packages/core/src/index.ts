@@ -51,8 +51,8 @@ export * as Film from "./film.ts"
  */
 export * as Foley from "./foley.ts"
 /**
- * Footage in a film: an excerpt of a video, its picture and its sound placed together in film time
- * by `Footage.play`, trimmed and sped up from one mapping that a view's `h.video.excerpt` draws.
+ * Footage in a film: a clip of a video, its picture and its sound placed together in film time
+ * by `Footage.play`, trimmed and sped up from one mapping that a view's `h.video.clip` draws.
  *
  * @category authoring
  */

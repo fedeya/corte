@@ -6,9 +6,10 @@ import { Assets, Composition, Film, Footage, Moment, Movie, Resvg, Sound, Video 
 import { soundtrack } from "../packages/core/src/internal/film-sound.ts"
 import { read } from "../packages/core/src/internal/wav.ts"
 import { clipsOf } from "./fixtures/mix.ts"
+import * as Check from "../packages/cli/src/check.ts"
 import { services } from "./support.ts"
 
-// Footage: an excerpt of a video, its picture and its sound placed in film time from one mapping.
+// Footage: a clip of a video, its picture and its sound placed in film time from one mapping.
 // Each check renders the film and finds, in its frames, when the video's flash is seen, and, in its
 // mixed soundtrack, when the video's click is heard: they agree within a frame, however the film is
 // trimmed, sped up or moved.
@@ -102,27 +103,38 @@ const seenAndHeard = Effect.fnUntraced(function* (prepared: Composition.Prepared
 
 const Screen = Video.view({
   name: "Screen",
-  props: Schema.Struct({ excerpt: Footage.Excerpt, title: Schema.String }),
+  props: Schema.Struct({ clip: Footage.Clip, title: Schema.String }),
   reads: { time: Video.Time },
-  view: (h, { excerpt, title }) =>
+  view: (h, { clip, title }) =>
     h.group(
-      h.video.excerpt(excerpt, h.reads.time).geometry(full),
+      h.video.clip(clip, h.reads.time).geometry(full),
       h.label.geometry({ x: 2, y: 34 }).style({ fontSize: 6, fill: "#FF0000" }).children(title),
     ),
 })
 const Black = Video.view({ name: "Black", view: (h) => h.group() })
+const Split = (mutedFirst: boolean) =>
+  Video.view({
+    name: mutedFirst ? "SplitMutedFirst" : "Split",
+    props: Schema.Struct({ heard: Footage.Clip, muted: Footage.Clip }),
+    reads: { time: Video.Time },
+    view: (h, { heard, muted }) => {
+      const left = h.video.clip(heard, h.reads.time).geometry({ x: 0, y: 0, width: 32, height: 36 }).key("heard")
+      const right = h.video.clip(muted, h.reads.time).geometry({ x: 32, y: 0, width: 32, height: 36 }).key("muted")
+      return mutedFirst ? h.group(right, left) : h.group(left, right)
+    },
+  })
 
-/** A shot of an excerpt, as long as it plays, titled. */
+/** A shot of a clip, as long as it plays, titled. */
 const shotOf = (
-  excerpt: Effect.Effect<Footage.Playing, Film.InvalidValueError, Film.Timeline | Assets.Assets | Scope.Scope>,
+  clip: Effect.Effect<Footage.Playing, Film.InvalidValueError, Film.Timeline | Assets.Assets | Scope.Scope>,
   title: string,
 ) =>
   Film.shot(
     Screen,
     Effect.gen(function* () {
-      const playing = yield* excerpt
+      const playing = yield* clip
       yield* Film.until(playing.end)
-      return { excerpt: playing, title }
+      return { clip: playing, title }
     }),
     { key: title },
   )
@@ -143,7 +155,7 @@ describe("Footage", () => {
         const directory = yield* fs.makeTempDirectoryScoped()
         const { file, flashes } = yield* recording(directory, "demo", { rate: "30" })
         const Demo = Assets.video("Demo", file)
-        // Two excerpts: one around the first flash as it was shot, one around the second twice as fast.
+        // Two clips: one around the first flash as it was shot, one around the second twice as fast.
         const film = (options: { readonly first: Footage.PlayOptions; readonly before?: Duration.Input }) => () =>
           Effect.gen(function* () {
             if (options.before !== undefined) yield* Film.shot(Black, Effect.sleep(options.before))
@@ -151,7 +163,7 @@ describe("Footage", () => {
             yield* shotOf(Footage.play(Demo, { from: "2.2 seconds", to: "3.8 seconds", rate: 2 }), "two")
           })
         // Each film, and the frames its two flashes are heard in: the second at twice the speed is
-        // half as far into its excerpt.
+        // half as far into its clip.
         const cases: ReadonlyArray<{
           readonly first: Footage.PlayOptions
           readonly before?: Duration.Input
@@ -167,11 +179,10 @@ describe("Footage", () => {
         for (const options of cases) {
           const prepared = yield* prepare([Demo], film(options))
           const { timing } = prepared.layout ?? expect.fail("a film has a layout")
-          // Where each excerpt's flash falls in the film: its start, plus the video's time to it at its rate.
+          // Where each clip's flash falls in the film: its start, plus the video's time to it at its rate.
           const flashAt = timing.sounds.map(
-            (excerpt, index) =>
-              Moment.toSeconds(excerpt.start) +
-              ((flashes[index] ?? 0) - Duration.toSeconds(excerpt.from)) / (excerpt.rate ?? 1),
+            (clip, index) =>
+              Moment.toSeconds(clip.start) + ((flashes[index] ?? 0) - Duration.toSeconds(clip.from)) / (clip.rate ?? 1),
           )
           expect(flashAt.map((at) => Math.floor(at * fps + 1e-6))).toEqual(options.heard)
           // A flash on a whole frame of the video is seen on the very frame its click is heard in.
@@ -197,7 +208,7 @@ describe("Footage", () => {
         )
         const { seen, heard } = yield* seenAndHeard(prepared, directory)
         // Its flashes start on its frames 30 and 90, at 1.001 s and 3.003 s: 0.601 s and 2.603 s into
-        // the excerpt, which starts at 0.25 s. A frame of the video falls between two of the film's,
+        // the clip, which starts at 0.25 s. A frame of the video falls between two of the film's,
         // so the flash may be seen a frame after it's heard, never before.
         expect(heard).toEqual([25, 85])
         expect(seen).toHaveLength(2)
@@ -286,19 +297,19 @@ describe("Footage", () => {
           yield* Film.shot(
             Screen,
             Effect.gen(function* () {
-              const excerpt = yield* Footage.play(Demo, { from: "1 second", rate: 1.5 })
-              yield* Effect.forkScoped(Effect.andThen(Effect.sleep("1 second"), excerpt.stop))
+              const clip = yield* Footage.play(Demo, { from: "1 second", rate: 1.5 })
+              yield* Effect.forkScoped(Effect.andThen(Effect.sleep("1 second"), clip.stop))
               // 2.5 s of the video is 1.5 s past its in point, a second of film at 1.5x.
-              const placed = seconds(excerpt.at("2.5 seconds"))
-              ended.push(placed, seconds(yield* excerpt.ended))
-              return { excerpt, title: "stopped" }
+              const placed = seconds(clip.at("2.5 seconds"))
+              ended.push(placed, seconds(yield* clip.ended))
+              return { clip, title: "stopped" }
             }),
             { key: "stopped" },
           )
-          // A shot shorter than its excerpt cuts its sound with its picture.
+          // A shot shorter than its clip cuts its sound with its picture.
           yield* Film.shot(
             Screen,
-            Effect.map(Footage.play(Demo, { gain: 0.5 }), (excerpt) => ({ excerpt, title: "held" })),
+            Effect.map(Footage.play(Demo, { gain: 0.5 }), (clip) => ({ clip, title: "held" })),
             { key: "held", length: "0.5 seconds" },
           )
           // Muted: placed, and not mixed.
@@ -319,7 +330,7 @@ describe("Footage", () => {
         { sound: "Demo", start: 1, end: 1.5, from: 0, gain: 0.5, rate: undefined },
         { sound: "Demo", start: 1.5, end: 1.7, from: 0, gain: 0, rate: undefined },
       ])
-      // Mixed at its rate: the first excerpt's samples at one and a half times the file's.
+      // Mixed at its rate: the first clip's samples at one and a half times the file's.
       expect(clipsOf(prepared).map(({ name, startFrame }) => [name, startFrame])).toEqual([
         ["Demo", 0],
         ["Demo", 30],
@@ -369,7 +380,7 @@ describe("Footage", () => {
         undefined,
       )
       const layout = prepared.layout ?? expect.fail("a film has a layout")
-      // Placed as an excerpt played at that rate, to the film's end.
+      // Placed as a clip played at that rate, to the film's end.
       const rate = 0.1000625
       const sounds = layout.timing.sounds.map((placed) => ({ ...placed, end: layout.timing.end, rate }))
       const [clip] = soundtrack({ ...layout, timing: { ...layout.timing, sounds } }, prepared.video.fps)
@@ -394,10 +405,10 @@ describe("Footage", () => {
           (error) => error.message,
         )
       expect(yield* refused({ from: "4 seconds" })).toBe(
-        `"Demo" plays from 4 seconds: an excerpt starts from 0 up to before its video's end, 4s (in the shot "refused", at 0 s)`,
+        `"Demo" plays from 4 seconds: a clip starts from 0 up to before its video's end, 4s (in the shot "refused", at 0 s)`,
       )
       expect(yield* refused({ from: "2 seconds", to: "1 second" })).toBe(
-        `"Demo" plays to 1 second: an excerpt ends after where it starts, 2s, and by its video's end, 4s (in the shot "refused", at 0 s)`,
+        `"Demo" plays to 1 second: a clip ends after where it starts, 2s, and by its video's end, 4s (in the shot "refused", at 0 s)`,
       )
       expect(yield* refused({ from: "3 seconds", length: "1 second", rate: 2 })).toBe(
         `"Demo" plays for 1 second at a rate of 2 from 3s: that's 2s of it, past its end, 4s. Play it for 500ms at most, or from earlier (in the shot "refused", at 0 s)`,
@@ -410,7 +421,7 @@ describe("Footage", () => {
       expect(yield* refused({}, [])).toBe(
         `The video "Demo" isn't in the film's assets: declare it in assets.videos (in the shot "refused", at 0 s)`,
       )
-      // @ts-expect-error an excerpt ends at its out point or lasts its length, not both
+      // @ts-expect-error a clip ends at its out point or lasts its length, not both
       const both: Footage.PlayOptions = { to: "1 second", length: "1 second" }
       expect(both).toBeDefined()
       // @ts-expect-error a bare number is milliseconds to Effect and seconds to a video: say which
@@ -426,5 +437,165 @@ describe("Footage", () => {
       )
       expect(caught.layout?.timing.problems.map(({ _tag }) => _tag)).toEqual(["Refused"])
     }).pipe(Effect.scoped, Effect.provide(services)),
+  )
+
+  it.effect(
+    "warns in corte check of a clip heard and never drawn, and of a picture played on after its sound stopped",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem
+        const directory = yield* fs.makeTempDirectoryScoped()
+        const { file } = yield* recording(directory, "demo", { rate: "30" })
+        const Demo = Assets.video("Demo", file)
+        const footageOf = (
+          timeline: () => Effect.Effect<void, Film.InvalidValueError, Film.Timeline | Assets.Assets | Scope.Scope>,
+        ) =>
+          Effect.map(
+            Effect.flatMap(prepare([Demo], timeline), (prepared) => Check.check(prepared)),
+            ({ footage }) =>
+              footage.map(({ code, video, shot, firstFrame, frames }) => ({ code, video, shot, firstFrame, frames })),
+          )
+        // Played, and its view draws something else.
+        const unseen = yield* footageOf(() =>
+          Film.shot(
+            Black,
+            Effect.gen(function* () {
+              const clip = yield* Footage.play(Demo, { from: "1 second", to: "2 seconds" })
+              yield* Film.until(clip.end)
+            }),
+            { key: "forgot" },
+          ),
+        )
+        expect(unseen).toEqual([{ code: "footage_unseen", video: "Demo", shot: "forgot", firstFrame: 0, frames: 30 }])
+        // Stopped half a second in, and the shot held to where it was placed to end.
+        const silent = yield* footageOf(() =>
+          Film.shot(
+            Screen,
+            Effect.gen(function* () {
+              const clip = yield* Footage.play(Demo, { to: "2 seconds" })
+              yield* Effect.forkScoped(Effect.andThen(Effect.sleep("0.5 seconds"), clip.stop))
+              yield* Film.until(clip.end)
+              return { clip, title: "held" }
+            }),
+            { key: "held" },
+          ),
+        )
+        expect(silent).toEqual([{ code: "footage_silent", video: "Demo", shot: "held", firstFrame: 15, frames: 45 }])
+        // Stopped the moment it starts: all of its picture plays on without it.
+        const stoppedAtOnce = yield* footageOf(() =>
+          Film.shot(
+            Screen,
+            Effect.gen(function* () {
+              const clip = yield* Footage.play(Demo, { to: "1 second" })
+              yield* clip.stop
+              yield* Film.until(clip.end)
+              return { clip, title: "at once" }
+            }),
+            { key: "at once" },
+          ),
+        )
+        expect(stoppedAtOnce).toEqual([
+          { code: "footage_silent", video: "Demo", shot: "at once", firstFrame: 0, frames: 30 },
+        ])
+        // A nest that plays it heard and draws something else: the nest is named, as the shot to look in.
+        const nested = yield* Effect.flatMap(
+          Composition.prepare(
+            Film.composition({
+              video,
+              assets: { ...assets, videos: [Demo] },
+              timeline: () =>
+                Effect.gen(function* () {
+                  const inset = yield* Film.nest(
+                    "inset",
+                    Film.shot(
+                      Black,
+                      Effect.gen(function* () {
+                        const clip = yield* Footage.play(Demo, { to: "1 second" })
+                        yield* Film.until(clip.end)
+                      }),
+                    ),
+                    { size: { width: 64, height: 36 } },
+                  )
+                  yield* shotOf(Footage.play(inset), "outer")
+                }),
+            }),
+            undefined,
+          ),
+          (prepared) => Check.check(prepared),
+        )
+        expect(nested.footage.map(({ code }) => code)).toEqual(["footage_unseen"])
+        expect(nested.footage[0]?.message).toContain(`if it plays in the nest "inset", the nest's shot,`)
+        // Nothing to say: drawn, ending on its own with the shot held on its last frame, stopped with
+        // the shot ending at the stop, muted and not drawn, and played again in the next shot.
+        const fine = yield* footageOf(() =>
+          Effect.gen(function* () {
+            yield* Film.shot(
+              Screen,
+              Effect.gen(function* () {
+                const clip = yield* Footage.play(Demo, { from: "1 second", to: "2 seconds" })
+                yield* Film.until(Moment.add(clip.end, Duration.seconds(1)))
+                return { clip, title: "held on its last frame" }
+              }),
+              { key: "ends" },
+            )
+            yield* Film.shot(
+              Screen,
+              Effect.gen(function* () {
+                const clip = yield* Footage.play(Demo)
+                yield* Effect.forkScoped(Effect.andThen(Effect.sleep("0.5 seconds"), clip.stop))
+                yield* clip.ended
+                return { clip, title: "stopped" }
+              }),
+              { key: "stopped" },
+            )
+            yield* Film.shot(
+              Black,
+              Effect.gen(function* () {
+                const clip = yield* Footage.play(Demo, { length: "0.5 seconds", gain: 0 })
+                yield* Film.until(clip.end)
+              }),
+              { key: "muted" },
+            )
+            yield* shotOf(Footage.play(Demo, { from: "2 seconds", to: "3 seconds" }), "again")
+            // Heard for half a second, then the rest of the take with no sound, as it was placed to go on.
+            yield* Film.shot(
+              Screen,
+              Effect.gen(function* () {
+                const heard = yield* Footage.play(Demo, { to: "0.5 seconds" })
+                yield* Film.until(heard.end)
+                const muted = yield* Footage.play(Demo, { from: "0.5 seconds", to: "1.5 seconds", gain: 0 })
+                yield* Film.until(muted.end)
+                return { clip: { ...heard, end: muted.end }, title: "muted after" }
+              }),
+              { key: "muted after" },
+            )
+            // At 1.3 times, its end off a frame, held a second on its last frame.
+            yield* Film.shot(
+              Screen,
+              Effect.gen(function* () {
+                const clip = yield* Footage.play(Demo, { to: "1.24 seconds", rate: 1.3 })
+                yield* Film.until(Moment.add(clip.end, Duration.seconds(1)))
+                return { clip, title: "faster" }
+              }),
+              { key: "faster" },
+            )
+            // Split, the same video twice, heard for a second on one side and muted for two on the
+            // other, drawn in both orders.
+            for (const order of ["heard first", "muted first"] as const) {
+              yield* Film.shot(
+                Split(order === "muted first"),
+                Effect.gen(function* () {
+                  const heard = yield* Footage.play(Demo, { to: "1 second" })
+                  const muted = yield* Footage.play(Demo, { to: "2 seconds", gain: 0 })
+                  yield* Film.until(muted.end)
+                  return { heard, muted }
+                }),
+                { key: order },
+              )
+            }
+          }),
+        )
+        expect(fine).toEqual([])
+      }).pipe(Effect.scoped, Effect.provide(services)),
   )
 })
