@@ -33,19 +33,25 @@ const sampleRate = 48_000
 const mix = (labels: ReadonlyArray<string>) => `${labels.join("")}amix=inputs=${labels.length}:normalize=0`
 
 // A space's sound, made by convolving with one: noise in each ear, apart so it's wide, dying away by
-// 60 dB over its tail, scaled so it carries the energy of what goes in. Seeded, so every render of it is
-// the same. `id` keeps its streams apart from another reverb's in the graph.
+// 60 dB over its tail, scaled so it carries the energy of what goes in. The noise is a hash of the
+// sample and the ear, not FFmpeg's random(), whose state starts the same in every channel: the same in
+// both ears, it would be narrow, and the same on every render. `id` keeps its streams apart from
+// another reverb's in the graph.
 const reverb = (tail: Duration.Duration, wet: number, id: string) => {
   const seconds = Duration.toSeconds(tail)
   const decay = Math.log(1000) / seconds
   // Uniform noise has a power of a third, so this makes the response's energy one.
   const scale = 1 / Math.sqrt((sampleRate * seconds) / (3 * 2 * Math.log(1000)))
-  const ear = (seed: number) => `(random(${seed})*2-1)*${scale.toPrecision(6)}*exp(-${decay.toFixed(6)}*t)`
+  // The fraction of a large sine, written without a comma, which would end the filter.
+  const ear = (seed: number) => {
+    const wave = `sin(n*12.9898+${(78.233 * seed).toFixed(3)})*43758.5453`
+    return `((${wave}-floor(${wave}))*2-1)*${scale.toPrecision(6)}*exp(-${decay.toFixed(6)}*t)`
+  }
   // Wet and dry at equal power: half and half at 0.5, the space alone at 1.
   const [dry, space] = [Math.cos((wet * Math.PI) / 2), Math.sin((wet * Math.PI) / 2)]
   return (
     `apad=pad_dur=${seconds.toFixed(3)},asplit=2[dry${id}][send${id}];` +
-    `aevalsrc=exprs='${ear(0)}|${ear(1)}':s=${sampleRate}:d=${seconds.toFixed(3)},` +
+    `aevalsrc=exprs='${ear(1)}|${ear(2)}':s=${sampleRate}:d=${seconds.toFixed(3)},` +
     `aformat=sample_fmts=fltp:channel_layouts=stereo[space${id}];` +
     `[send${id}][space${id}]afir=irnorm=-1[wet${id}];` +
     `[dry${id}][wet${id}]amix=inputs=2:normalize=0:weights=${dry.toFixed(4)} ${space.toFixed(4)}`

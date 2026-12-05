@@ -219,8 +219,8 @@ it.live("rings a space out as one tail that dies away by 60 dB over its length",
     const fs = yield* FileSystem.FileSystem
     const path = yield* Path.Path
     const output = path.join(yield* fs.makeTempDirectoryScoped(), "space.wav")
-    // A 20 ms burst of noise in both ears, through a space and nothing else.
-    const burst = samples(0.02, (i) => Math.sin(i * 12.9898) * 0.8)
+    // A click in both ears, every frequency at once, through a space and nothing else.
+    const burst = samples(0.02, (i) => (i === 0 ? 0.9 : 0))
     const prepared = yield* Composition.prepare(
       film(
         Effect.gen(function* () {
@@ -244,6 +244,22 @@ it.live("rings a space out as one tail that dies away by 60 dB over its length",
     const drop = 20 * Math.log10(rms(0, 1.2, 1.3) / rms(0, 0.2, 0.3))
     expect(drop).toBeLessThan(-34)
     expect(drop).toBeGreaterThan(-46)
+    // The same burst in both ears rings differently in each, so the space is wide.
+    const pcm = yield* pcmOf(output)
+    let [left, right, both] = [0, 0, 0]
+    for (let i = Math.round(0.2 * sampleRate); i < Math.round(0.8 * sampleRate); i++) {
+      const l = pcm.getInt16(i * 4, true)
+      const r = pcm.getInt16(i * 4 + 2, true)
+      left += l * l
+      right += r * r
+      both += l * r
+    }
+    expect(Math.abs(both / Math.sqrt(left * right))).toBeLessThan(0.2)
+    // And it's the same on every render.
+    const again = path.join(path.dirname(output), "again.wav")
+    expect(yield* Movie.soundtrack(prepared, { output: again })).toBe(true)
+    const [first, second] = [yield* fs.readFile(output), yield* fs.readFile(again)]
+    expect(Buffer.compare(first, second)).toBe(0)
   }).pipe(Effect.provide(services)),
 )
 
