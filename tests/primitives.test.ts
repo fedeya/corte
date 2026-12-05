@@ -3,7 +3,7 @@ import { existsSync } from "node:fs"
 import { fileURLToPath } from "node:url"
 import { Effect, FileSystem, Path, Schema } from "effect"
 import { assets } from "../examples/hello-video/settings.ts"
-import { Easing, interpolate, noise, progress, random, spring, typewriter } from "corte/Animation"
+import { Easing, interpolate, noise, progress, random, spring, Track, typewriter } from "corte/Animation"
 import { FrameIndex, make, prepare } from "corte/Composition"
 import { Assets, Rasterizer, Resvg, Scene, Skia, Video, VideoUI } from "corte"
 import * as Strip from "../packages/core/src/render/strip.ts"
@@ -296,6 +296,40 @@ it("eases each point of a track by its own curve, at any frame", () => {
   const eased = [0, 0, "easeIn"] as const
   // @ts-expect-error the first point takes no easing
   expect(interpolate(5, [eased, [10, 1]])).toBe(0.5)
+})
+
+it("decodes a track that comes as data into the points interpolate takes, or says what's wrong", () => {
+  const decode = Schema.decodeUnknownExit(Track)
+  // As it comes from a file.
+  const track = Schema.decodeUnknownSync(Track)(JSON.parse('[[0, 0], [12, 1, "backOut"], [12, 0.5]]'))
+  expect([interpolate(6, track), interpolate(12, track)]).toEqual([Easing.backOut(0.5), 0.5])
+  const failure = (input: unknown) => {
+    const exit = decode(input)
+    return exit._tag === "Failure" ? String(exit.cause) : "decoded"
+  }
+  expect(
+    failure([
+      [4, 0],
+      [2, 1],
+    ]),
+  ).toContain("A point at frame 2 can't come after the one at frame 4")
+  expect(failure([[0, Number.NaN]])).not.toBe("decoded")
+  expect(failure([[0, 0, "easeOut"]])).not.toBe("decoded")
+  expect(
+    failure([
+      [0, 0],
+      [5, 1, "bouncy"],
+    ]),
+  ).not.toBe("decoded")
+  expect(failure([])).not.toBe("decoded")
+  expect(failure([[0, 0], [5]])).not.toBe("decoded")
+})
+
+it("jumps at its end when a progress has no length, as Moment.progress does", () => {
+  expect([progress(9, 10, 0), progress(10, 10, 0), progress(11, 10, 0)]).toEqual([0, 1, 1])
+  // Ending before it starts, at frame 7.
+  expect([progress(6, 10, -3), progress(7, 10, -3)]).toEqual([0, 1])
+  expect(progress(10, 10, 0, "backOut")).toBe(1)
 })
 
 it.effect("measures text from the declared fonts' own tables", () =>

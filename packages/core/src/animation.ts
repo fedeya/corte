@@ -64,13 +64,46 @@ const curveOf = (easing: Easing | EasingName): Easing => (typeof easing === "str
 export type Point = readonly [frame: number, value: number, easing?: Easing | EasingName]
 
 /**
+ * A track for `interpolate`, as data: `[frame, value]` first, then each `[frame, value]` or
+ * `[frame, value, easing]` with the easing by name, in ascending frame order, every number finite.
+ * Decode a track that comes from outside the code, a file or a model's answer, with it, and the
+ * points it gives are what `interpolate` takes.
+ *
+ * ```ts
+ * import { Animation } from "corte"
+ * import { Schema } from "effect"
+ *
+ * const track = Schema.decodeUnknownSync(Animation.Track)([[0, 0], [12, 1, "backOut"], [12, 0.5]])
+ * export const at = (frame: number) => Animation.interpolate(frame, track)
+ * ```
+ *
+ * @category motion
+ */
+export const Track = Schema.TupleWithRest(Schema.Tuple([Schema.Tuple([Schema.Finite, Schema.Finite])]), [
+  Schema.Union([
+    Schema.Tuple([Schema.Finite, Schema.Finite]),
+    Schema.Tuple([Schema.Finite, Schema.Finite, EasingNames]),
+  ]),
+]).check(
+  Schema.makeFilter(([first, ...rest]) => {
+    let before = first[0]
+    for (const [frame] of rest) {
+      if (frame < before) return `A point at frame ${frame} can't come after the one at frame ${before}`
+      before = frame
+    }
+    return true
+  }),
+)
+
+/**
  * The value at `frame` along a track of points, each `[frame, value]` or `[frame, value, easing]`,
  * in ascending frame order. Between two points it eases with the second point's easing, or with
  * `easing`, linear unless given; the first has nothing before it to ease from, so it takes none.
  * Two points on one frame are a step: the value jumps there, and from that frame on it's the
  * second's. Before the first point and after the last, it holds their values. A frame may be
  * negative or between two, as a view's often is. A point before the one ahead of it is a mistake
- * in the code, and throws an `IllegalArgumentError` that names them.
+ * in the code, and throws an `IllegalArgumentError` that names them; a track that comes as data is
+ * decoded with `Track` first, which fails on it instead.
  *
  * ```ts
  * import { Animation } from "corte"
@@ -113,12 +146,20 @@ export const interpolate = (
 
 /**
  * Progress from 0 to 1 over `duration` frames starting at `start`: linear, or eased by `easing`,
- * as `Moment.progress` is. It holds 0 before `start` and 1 after the end.
+ * as `Moment.progress` is. It holds 0 before `start` and 1 after the end. A `duration` of 0 or less
+ * jumps at its end, as `Moment.progress` does: 0 before it, 1 from it.
  *
  * @category motion
  */
-export const progress = (frame: number, start: number, duration: number, easing: Easing | EasingName = "linear") =>
-  curveOf(easing)(clamp01((frame - start) / duration))
+export const progress = (
+  frame: number,
+  start: number,
+  duration: number,
+  easing: Easing | EasingName = "linear",
+): number => {
+  const end = start + duration
+  return curveOf(easing)(duration > 0 ? clamp01((frame - start) / duration) : frame < end ? 0 : 1)
+}
 
 /**
  * A damped spring from `from` to `to`, released at `delay`, in physical units:

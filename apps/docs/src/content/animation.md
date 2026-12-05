@@ -33,6 +33,13 @@ const lift = Animation.interpolate(frame, [[84, 0], [87, -0.08, "easeOut"], [108
 
 Two points on one frame are a step, `[[30, 0], [30, 1]]`: from that frame on, the second holds. A point before the one ahead of it throws and names the two. The first point takes no easing, since nothing comes before it.
 
+A track that comes as data, from a file or a model's answer, is decoded with `Animation.Track` first. It checks each number is finite, each easing a name, and the frames in order, and gives the points `interpolate` takes:
+
+```ts
+const track = Schema.decodeUnknownSync(Animation.Track)(JSON.parse(text))
+const y = Animation.interpolate(frame, track)
+```
+
 ## Springs
 
 `spring` is a damped spring in physical units: the same stiffness and damping feel the same at 24, 30 or 60 fps. Lower damping overshoots more.

@@ -310,6 +310,7 @@ Blend modes: `multiply`, `screen`, `overlay`, `darken`, `lighten`, `color-dodge`
 Animation.progress(frame, start, duration, "easeOut")   // 0..1, linear unless eased; holds outside the span
 Animation.interpolate(frame, [[0, 720], [24, 360], [90, 360], [110, -200]], "easeInOut")
 Animation.interpolate(frame, [[84, 0], [87, -0.08, "easeOut"], [108, 1, "backOut"]]) // each point eases the way to it
+Schema.decodeUnknownSync(Animation.Track)(data)         // a track from data, checked, for interpolate
 Animation.spring({ frame, fps, delay, stiffness: 170, damping: 26, mass: 1, from: 0, to: 1 })
 Animation.typewriter(text, frame, { start, perFrame })    // the text typed so far
 Animation.random(seed, ...keys)                           // [0, 1), same for the same keys (numbers)
