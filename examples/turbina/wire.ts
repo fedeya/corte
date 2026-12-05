@@ -1,5 +1,5 @@
 import { Space } from "corte"
-import { Effect, FileSystem, Path, Schema } from "effect"
+import { Effect, Schema } from "effect"
 import type { Vec3 } from "./world.ts"
 
 // Spot's triangles, as lines: read once from her file, then placed and projected each frame the
@@ -14,13 +14,10 @@ export type Wire = typeof Wire.Type
 
 /** Spot's mesh, fitted as the source fits it. */
 export const load = (url: URL, size: number) =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem
-    const path = yield* Path.Path
-    const text = yield* fs.readFileString(yield* path.fromFileUrl(url))
-    const mesh = Space.fit(yield* Space.obj(text), { size })
-    return { positions: Array.from(mesh.positions), triangles: Array.from(mesh.triangles) } satisfies Wire
-  })
+  Effect.map(Space.read(Space.file(url, { size })), (mesh): Wire => ({
+    positions: Array.from(mesh.positions),
+    triangles: Array.from(mesh.triangles),
+  }))
 
 /** Path data, and how many triangles it draws. */
 export interface Drawing {

@@ -3,6 +3,7 @@ import { Effect, FileSystem, Path } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { Space } from "corte"
 import { spaceBuild, withGpu } from "./support.ts"
+import * as MeshFiles from "../packages/core/src/internal/mesh-files.ts"
 
 // Shadows, sky light, occlusion, fog, focus, textures, groups and exposures: each against a
 // picture drawn with it and without it.
@@ -297,11 +298,11 @@ it.effect.skipIf(!spaceBuild)("averages exposures, so what moves blurs along its
 
 it.effect("reads an OBJ's texture coordinates, counting v down from the top", () =>
   Effect.gen(function* () {
-    const mesh = yield* Space.obj(
+    const mesh = yield* MeshFiles.obj(
       ["v 0 0 0", "v 1 0 0", "v 0 1 0", "vt 0 0", "vt 1 0", "vt 0 1", "f 1/1 2/2 3/3"].join("\n"),
     )
     expect([...(mesh.uvs ?? [])]).toEqual([0, 1, 1, 1, 0, 0])
-    const bare = yield* Space.obj(["v 0 0 0", "v 1 0 0", "v 0 1 0", "f 1 2 3"].join("\n"))
+    const bare = yield* MeshFiles.obj(["v 0 0 0", "v 1 0 0", "v 0 1 0", "f 1 2 3"].join("\n"))
     expect(bare.uvs).toBeUndefined()
   }),
 )

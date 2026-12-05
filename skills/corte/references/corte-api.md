@@ -537,7 +537,8 @@ h.pixels.source(Bend.with({ t: frame / 30, swirl: 1.5 }))
   macOS on Apple silicon today). Meshes: `Space.box({ width, height, depth, radius })`,
   `plane({ width, height, repeat })`, `sphere`, `cylinder`, `lathe({ profile })`,
   `extrude({ shape, depth })`, `combine(parts)`, `text(text, { font, depth })`,
-  `file(url, { size })` for OBJ, glTF and GLB (skins and animation clips included).
+  `file(url, { size })` for OBJ, glTF and GLB (skins and animation clips included);
+  `Space.read(file)` reads one into a `Mesh` for your own code, sized as the source sizes it.
   Textures: RGBA from code, or `Space.image(url, { sampling })`. A thing's `mesh` is one of the
   source's keys, checked by the compiler; a world or a thing built in a helper is typed
   `Space.World<Space.MeshName<typeof Stage>>`, or by only the names it uses,
@@ -727,7 +728,7 @@ with `next: "corte doctor"` when something isn't installed.
 | `SceneTreeError` with `ComponentFailedError` | A view threw: which component and what it threw |
 | `AssetError` with `NoDefaultFontError`, `NoFontsError` (an SVG draws text and the film declares no font), `SameFaceError`, `AssetUnreadableError`, `NotAFontError`, `NotAnImageError`, `NoSoundError`, `SoundDecodeError`, `AssetNameTakenError`, `FfmpegUnavailableError`, … | A declared font, image, video or sound file can't load; fails before the first frame, naming the asset and its file |
 | `SourceError` with `InvalidParamsError`, `DrawFailedError`, `PartUnreadableError`, `GpuFailedError`, … | A pixel source or 3D world failed, named by `source`. `PartUnreadableError` holds the `SpaceError` of the mesh or texture it couldn't read; `GpuFailedError` holds the `GpuError`, whose `GpuNotInstalledError` means the native 3D renderer isn't on this machine |
-| `SpaceError` with `InvalidObjError`, `InvalidGltfError`, `MeshUnreadableError`, `UnknownMeshFormatError`, … | `Space.obj`, `Space.gltf` or `Space.glb` can't read a mesh. In a render it arrives inside a `SourceError`'s `PartUnreadableError` |
+| `SpaceError` with `InvalidObjError`, `InvalidGltfError`, `MeshUnreadableError`, `UnknownMeshFormatError`, … | A `Space.file` can't be read into a mesh, by its source or `Space.read`. In a render it arrives inside a `SourceError`'s `PartUnreadableError` |
 | `RasterError` with `RasterFailedError`, `BackendNotInstalledError`, `BackendLoadError`, … | The rasterizer couldn't draw; `BackendNotInstalledError` means the skia-cpu backend has no build here: use `--backend resvg` |
 | `EncoderError` with `FfmpegFailedError` or `FfmpegUnavailableError` | FFmpeg isn't on `PATH`, or lacks libx264 or libvpx; the end of its log is attached |
 
