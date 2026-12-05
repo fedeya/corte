@@ -4,6 +4,11 @@
  */
 
 @font-face {
+  font-family: "Limelight";
+  src: url("/fonts/Limelight-Regular.ttf") format("truetype");
+  font-display: swap;
+}
+@font-face {
   font-family: "Archivo";
   src: url("/fonts/Archivo-Variable.woff2") format("woff2");
   font-weight: 100 900;
@@ -150,18 +155,17 @@ main {
   backdrop-filter: blur(12px);
   border-bottom: 1px solid var(--rule);
 }
+/* The name in the cartoon's own letters, as its title cards set it. */
 .brand {
   display: inline-flex;
   align-items: center;
   gap: 10px;
-  font-size: 26px;
-  font-weight: 800;
-  font-stretch: 75%;
-  letter-spacing: -0.01em;
+  font-family: "Limelight", serif;
+  font-size: 27px;
+  font-weight: 400;
+  letter-spacing: 0.01em;
   text-decoration: none;
 }
-/* The mark: a slate with its stick up. */
-
 .links {
   display: flex;
   gap: 6px;
@@ -1060,11 +1064,6 @@ html:has(.home-rollo) {
 
 /* The stage before the show: the hero, on the cartoon's own screen. It fades as the lights go
    down (--lights, from 0 to 1), and the cartoon's first frame is under it. */
-@font-face {
-  font-family: "Limelight";
-  src: url("/fonts/Limelight-Regular.ttf") format("truetype");
-  font-display: swap;
-}
 .reel-chapter .rollo-screen {
   container-type: size;
 }
@@ -1297,6 +1296,7 @@ html.clac-cut .clac-mark.dark {
   display: inline-flex;
   align-items: center;
   gap: 10px;
+  font-family: "Limelight", serif;
 }
 .footer-brand img {
   height: 64px;
