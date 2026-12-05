@@ -111,7 +111,7 @@ export type NestPlayOptions = {
   readonly gain?: number | undefined
   /** None: each sound and line in the nest keeps its own role, so its dialogue is still dialogue. */
   readonly role?: undefined
-  /** What its sounds go through before they're mixed, after their own: `Mix.radio`, or filters of your own. */
+  /** What its sounds go through before they're mixed, after their own: `Futz.radio()`, or filters of your own. */
   readonly filters?: ReadonlyArray<Timeline.Filter> | undefined
 } & PlayRange
 

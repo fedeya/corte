@@ -685,7 +685,7 @@ sounds, lines and marks move with it when its length changes:
 
 ```ts
 const sting = (title: string) => Effect.gen(function* () {
-  yield* Sound.play(Sound.whoosh())
+  yield* Sound.play(Foley.whoosh())
   yield* Film.shot(Title, Effect.as(Effect.sleep("1.5 seconds"), { title }), { key: `sting-${title}` })
 })
 yield* sting("Act one")
