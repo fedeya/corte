@@ -156,6 +156,8 @@ const program = Effect.gen(function* () {
   const isReference = (type: ts.Type): type is ts.TypeReference =>
     isObject(type) && (type.objectFlags & ts.ObjectFlags.Reference) !== 0
 
+  const isTuple = (type: ts.GenericType): type is ts.TupleType => "elementFlags" in type
+
   /** A type as TypeScript, its parts that corte names by their names; the outermost spelled out at depth 0. */
   const show = (type: ts.Type, at: ts.Node, depth: number): string => {
     const named = depth === 0 ? undefined : nameOf(type)
@@ -173,10 +175,19 @@ const program = Effect.gen(function* () {
     }
     if (isReference(type) && checker.isArrayType(type)) {
       const [element] = checker.getTypeArguments(type)
-      return element === undefined ? checker.typeToString(type, at, flags) : `ReadonlyArray<${inner(element)}>`
+      const array = type.target.symbol.getName() === "ReadonlyArray" ? "ReadonlyArray" : "Array"
+      return element === undefined ? checker.typeToString(type, at, flags) : `${array}<${inner(element)}>`
     }
-    if (isReference(type) && checker.isTupleType(type)) {
-      return `readonly [${checker.getTypeArguments(type).map(inner).join(", ")}]`
+    if (isReference(type) && checker.isTupleType(type) && isTuple(type.target)) {
+      // Each element as it's marked: optional, `T?`, the rest, `...Array<T>`, or spread, `...T`.
+      const { elementFlags, readonly } = type.target
+      const elements = checker.getTypeArguments(type).map((element, index) => {
+        const flag = elementFlags[index] ?? ts.ElementFlags.Required
+        if (flag & ts.ElementFlags.Rest) return `...Array<${inner(element)}>`
+        if (flag & ts.ElementFlags.Variadic) return `...${inner(element)}`
+        return flag & ts.ElementFlags.Optional ? `${inner(element)}?` : inner(element)
+      })
+      return `${readonly ? "readonly " : ""}[${elements.join(", ")}]`
     }
     const alias = type.aliasSymbol
     if (alias !== undefined && type.aliasTypeArguments !== undefined && type.aliasTypeArguments.length > 0) {
@@ -402,6 +413,43 @@ const program = Effect.gen(function* () {
   // Signatures broken into lines as the repo formats code, narrower than its code is, to fit the
   // page. A function or a const is declared to be formatted, since it has no body; an elided type
   // argument is a name meanwhile.
+  // The formatter puts a list that doesn't fit one line one item a line: a function's type
+  // parameters, or the arguments of a type with many, run to dozens of lines of single names.
+  // Runs of three or more lines that are each a bare name, or each a literal of a union, `| "fade"`,
+  // at one indent, fill lines of 80 columns.
+  const bare = /^(\s*)(\| )?(?:"[^"]*"|[\w.]+),?$/
+  const runOf = (line: string | undefined) => {
+    const match = bare.exec(line ?? "")
+    return match === null ? undefined : `${match[1] ?? ""}${match[2] ?? ""}`
+  }
+  const fill = (code: string): string => {
+    const lines = code.split("\n")
+    const out: Array<string> = []
+    let index = 0
+    while (index < lines.length) {
+      const run = runOf(lines[index])
+      const indent = run?.replace(/\| $/, "")
+      let end = index
+      while (run !== undefined && end < lines.length && runOf(lines[end]) === run) end++
+      if (indent === undefined || end - index < 3) {
+        out.push(lines[index] ?? "")
+        index++
+        continue
+      }
+      let line = ""
+      for (const name of lines.slice(index, end).map((each) => each.trim())) {
+        if (line !== "" && indent.length + line.length + 1 + name.length > 80) {
+          out.push(indent + line)
+          line = name
+        } else {
+          line = line === "" ? name : `${line} ${name}`
+        }
+      }
+      out.push(indent + line)
+      index = end
+    }
+    return out.join("\n")
+  }
   const tidy = Effect.fnUntraced(function* (entry: Entry) {
     if (entry.kind !== "function" && entry.kind !== "const") return entry
     const declared = entry.signature.replaceAll("<…>", "<Elided>").replaceAll(/^(function|const) /gm, "declare $1 ")
@@ -409,10 +457,12 @@ const program = Effect.gen(function* () {
       format("signature.ts", declared, { printWidth: 80, semi: false, objectWrap: "collapse" }),
     )
     if (result.errors.length > 0) return entry
-    const signature = result.code
-      .trimEnd()
-      .replaceAll(/^declare /gm, "")
-      .replaceAll("<Elided>", "<…>")
+    const signature = fill(
+      result.code
+        .trimEnd()
+        .replaceAll(/^declare /gm, "")
+        .replaceAll("<Elided>", "<…>"),
+    )
     return { ...entry, signature }
   })
   const tidied: Array<Module> = yield* Effect.forEach(modules, (module) =>
