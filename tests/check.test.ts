@@ -119,6 +119,28 @@ describe("corte check", () => {
       ])
       const plain = yield* checked(false)
       expect([plain.undeclared, plain.broken, plain.picture]).toEqual([[], [], []])
+      // Text in a mask the clip around it hides shows nothing, but a render still sets it: with no
+      // font, the frame is broken, as rendering it fails.
+      const Hidden = Video.view({
+        name: "Hidden",
+        view: (h) =>
+          h.group
+            .clip({ x: 0, y: 0, width: 40, height: 40 })
+            .children(
+              h.mask(h.label.geometry({ x: 1000, y: 20 }).children("Hi")),
+              h.rect.geometry({ x: 0, y: 0, width: 40, height: 40 }).style({ fill: "#0000FF" }),
+            ),
+      })
+      const hidden = yield* Composition.prepare(
+        Film.composition({
+          video: { width: 80, height: 40, fps: 10 },
+          assets: {},
+          timeline: () => Film.shot(Hidden, Effect.sleep("1 second")),
+        }),
+      ).pipe(Effect.flatMap((prepared) => Check.check(prepared)))
+      expect(hidden.picture).toEqual([])
+      expect(hidden.broken.map(({ firstFrame, frames }) => [firstFrame, frames])).toEqual([[0, 10]])
+      expect(hidden.broken[0]?.message).toMatch(/^Text "Hi" at r~0 in frame 0 has no font: /)
     }).pipe(withCache, Effect.scoped, Effect.provide(services)),
   )
 
