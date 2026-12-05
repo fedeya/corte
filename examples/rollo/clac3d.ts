@@ -44,7 +44,7 @@ const hose = (a: Vec3, b: Vec3): Thing => {
 }
 
 /** Clac's things, its feet on the floor at the origin, the clap stick open `jaw` degrees. */
-export const clacThings = (jaw: number, bob: number): ReadonlyArray<Thing | Space.Group<Thing["mesh"]>> => {
+const clacThings = (jaw: number, bob: number): ReadonlyArray<Thing | Space.Group<Thing["mesh"]>> => {
   const lift = bob * 0.06
   const body: ReadonlyArray<Thing | Space.Group<Thing["mesh"]>> = [
     { mesh: "slate", color: "#2A2824", material: toon, position: [0, 2.95, 0] },

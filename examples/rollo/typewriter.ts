@@ -13,14 +13,14 @@ export interface Line {
 }
 
 /** Keys a second. */
-export const pace = 16
+const pace = 16
 
 /** The seconds each key of `lines` is struck at: for the clicks. */
 export const strokes = (lines: ReadonlyArray<Line>) =>
   lines.flatMap((line) => Array.from({ length: line.text.length }, (_, index) => line.at + index / pace))
 
 /** Whether a key is being struck at `t`. */
-export const typing = (lines: ReadonlyArray<Line>, t: number) =>
+const typing = (lines: ReadonlyArray<Line>, t: number) =>
   lines.some((line) => t >= line.at && t < line.at + line.text.length / pace)
 
 /** The typewriter at (`x`, the floor), `tall` high, hammering while it types. */

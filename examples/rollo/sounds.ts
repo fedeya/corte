@@ -55,29 +55,10 @@ export const slideDown = (() => {
   })
 })()
 
-/** The other face: a low cluster and a hiss, swelling and gone. */
-export const sting = Sound.synth("sting", {
-  length: "1.1 seconds",
-  render: (age, noise) => {
-    const notes = [55, 58.27, 82.41, 87.31, 116.54]
-    const tone = notes.reduce((sum, hz, index) => sum + Math.sin(tau * hz * age + index) * (1 / (index + 1.5)), 0)
-    return (tone * 0.6 + noise() * 0.06) * env(age, 0.01, 0.35, 0.7)
-  },
-})
-
 /** A typewriter's key: a dry click with the slug's knock. */
 export const key = Sound.synth("key", {
   length: "0.07 seconds",
   render: (age, noise) => noise() * 0.7 * Math.exp(-age * 140) + Math.sin(tau * 320 * age) * 0.4 * Math.exp(-age * 70),
-})
-
-/** The carriage's bell at the end of a line. */
-export const ding = Sound.synth("ding", {
-  length: "1.2 seconds",
-  render: (age) =>
-    (Math.sin(tau * 2093 * age) * 0.5 + Math.sin(tau * 5230 * age) * 0.15) *
-    Math.exp(-age * 4) *
-    Math.min(1, age * 2000),
 })
 
 /** A soprano holding "Ah!" with all she has, swelling and trilling: a voice that is not Clac's. */

@@ -1,4 +1,4 @@
-import { Animation, Assets, GoogleFonts, Pixels, type Video } from "corte"
+import { Animation, GoogleFonts, Pixels, type Video } from "corte"
 import { Effect, Schema } from "effect"
 
 // The look of a 1928 sound cartoon: characters inked and painted flat in black, white and two
@@ -26,8 +26,6 @@ export const font = {
   /** Lettering on a hull or a sign, as a 1928 sign painter would. */
   sign: GoogleFonts.Alfa_Slab_One({ weight: 400 }),
 } as const
-
-export const River = Assets.image("River", new URL("./assets/river.png", import.meta.url))
 
 /** Down to the 12 drawings a second the cartoons were drawn on: each held for two frames. */
 export const onTwos = (now: Video.Now) => Math.floor(now.frame / 2) * 2
