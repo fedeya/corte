@@ -1,11 +1,12 @@
 import { describe, expect, it } from "@effect/vitest"
-import { Duration, Effect, FileSystem, Path, Schema } from "effect"
+import { Duration, Effect, FileSystem, Path, Schema, Scope } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { stereoPcm16 } from "./fixtures/wav.ts"
 import { assets } from "../examples/hello-video/settings.ts"
 import { Assets, Composition, Film, Footage, Mix, Moment, type Scene, Speech, Video } from "corte"
 import { clipsOf } from "./fixtures/mix.ts"
 import { resvgOver, services } from "./support.ts"
+import { makeRecorder, placedSounds } from "../packages/core/src/internal/timeline.ts"
 
 // A nest: a cut the film edits itself, laid out once in its own time, and placed as footage, as
 // often as the film likes, each placement with its own in point, rate and gain.
@@ -401,4 +402,86 @@ describe("Film.nest", () => {
     const either = (source: Assets.VideoFile | Film.Nest<unknown>) => Footage.play(source, { gain: 0 })
     expect(typeof either).toBe("function")
   })
+
+  it.effect("plays a line the whole way when a placement speeds it up", () =>
+    Effect.gen(function* () {
+      const film = Film.composition({
+        video,
+        assets,
+        timeline: () =>
+          Effect.gen(function* () {
+            const said = yield* Film.nest("fast", Film.shot(Black, Narrator.say("Hello there.")), {
+              size: { width: 20, height: 20 },
+            })
+            yield* Film.shot(
+              Split,
+              Effect.gen(function* () {
+                const left = yield* Footage.play(said, { rate: 2 })
+                yield* Film.until(left.end)
+                return { left, right: left }
+              }),
+            )
+          }),
+      }).pipe(Composition.provide(Narrator.toLayer(fake([]))))
+      const prepared = yield* Composition.prepare(film, undefined)
+      const clip = clipsOf(prepared)[0]
+      if (clip === undefined) return yield* Effect.die("no clip")
+      // 1.2 s of take at 24 kHz, written at 48 kHz: every sample of it, 0.6 s.
+      const view = new DataView(clip.wav.buffer, clip.wav.byteOffset)
+      expect(view.getUint32(24, true)).toBe(48_000)
+      expect(view.getUint32(40, true) / 2 / 48_000).toBeCloseTo(0.6, 3)
+    }).pipe(Effect.provide(services)),
+  )
+
+  it.effect("plays a sound at its own speed again when a placement's rate cancels its own", () =>
+    Effect.gen(function* () {
+      const recorder = makeRecorder(yield* Scope.make())
+      const at = (seconds: number) => Moment.makeUnsafe(Duration.seconds(seconds))
+      const sound = {
+        sound: "clip",
+        role: "effects" as const,
+        start: at(0),
+        end: at(1),
+        from: Duration.zero,
+        gain: 1,
+        loop: false,
+        filters: [],
+        rate: 2,
+      }
+      recorder.nests.set("twice", {
+        name: "twice",
+        at: at(0),
+        size: { width: 20, height: 20 },
+        timing: { end: at(1), shots: [], overlays: [], sounds: [sound], lines: [], tempo: [], fades: [], problems: [] },
+        drawers: new Map(),
+        overlayDrawers: new Map(),
+      })
+      recorder.placements.push({ nest: "twice", start: at(0), end: at(2), from: 0, rate: 0.5, gain: 1, filters: [] })
+      expect(placedSounds(recorder).sounds.map(({ rate }) => rate)).toEqual([undefined])
+    }),
+  )
+
+  it.effect("asks for a nest's takes before refusing a placement its guessed length can't hold", () =>
+    Effect.gen(function* () {
+      // Any line, two seconds long.
+      const long: Speech.Voice.Implementation = {
+        speak: (lines) => Effect.sync(() => lines.map(() => takeOf("Twenty characters!!!"))),
+      }
+      const { timing } = yield* Film.layout(
+        Effect.gen(function* () {
+          const said = yield* Film.nest("hi", Film.shot(Black, Narrator.say("Hi.")), {
+            size: { width: 20, height: 20 },
+          })
+          yield* Film.shot(
+            Black,
+            Effect.gen(function* () {
+              const placed = yield* Footage.play(said, { from: "1 second" })
+              yield* Film.until(placed.end)
+            }),
+          )
+        }),
+      ).pipe(Effect.provide(Narrator.toLayer(long)))
+      expect(seconds(timing.end)).toBe(1)
+    }),
+  )
 })

@@ -189,17 +189,17 @@ const heardOf = (
   const perSample = Moment.flicksPerSecond / rate
   const into = line.from === undefined ? 0 : Duration.toSeconds(line.from) * own
   const left = Math.max(0, (take.channels[0]?.length ?? 0) - into)
+  // Written at `rate`, each output sample is one of the take's: what's left of it is as many.
+  const available = Math.floor((left * rate) / (own * speed))
   const first = Math.max(0, Math.ceil(line.start.flicks / perSample))
-  const last = Math.min(Math.ceil(Moment.min(line.end, filmEnd).flicks / perSample), first + Math.floor(left / speed))
+  const last = Math.min(Math.ceil(Moment.min(line.end, filmEnd).flicks / perSample), first + available)
   // Which of the take's samples the output's `index` is.
   const sampleAt =
     line.rate === undefined && line.from === undefined
       ? (index: number) => index - first
       : (index: number) =>
           Math.round(((index * perSample - line.start.flicks) / Moment.flicksPerSecond) * own * speed + into)
-  return last <= first
-    ? undefined
-    : { rate, perSample, first, last, available: Math.floor(left / speed), sampleAt, ...startOf(first, rate, fps) }
+  return last <= first ? undefined : { rate, perSample, first, last, available, sampleAt, ...startOf(first, rate, fps) }
 }
 
 /**

@@ -990,6 +990,8 @@ const final = <E>(recorder: Recorder, outcome: FilmTime.Outcome<void, E>) => {
   const refused = Cause.findErrorOption(outcome.exit.cause)
   if (Option.isNone(refused) || !(refused.value instanceof InvalidValueError)) return false
   const at = refused.value.at
+  // A nest timed from a guess may have moved anything after it: a placement's bounds, the film's cuts.
+  if (recorder.guessedInNests) return false
   const guessed = recorder.lines.filter(({ take }) => recorder.requests.has(take))
   return at !== undefined && guessed.every(({ start }) => Moment.isGreaterThan(start, at))
 }
@@ -1479,6 +1481,10 @@ export const nest = <A, E, R>(
         },
       },
     )
+    // A nest timed from a guess makes the cut that laid it out guessed too, whatever it ends in.
+    if (recorder.guessedInNests || recorder.lines.some(({ take }) => recorder.requests.has(take))) {
+      parent.guessedInNests = true
+    }
     const refused = (reason: LayoutError["reason"]) => Effect.fail(new NestError({ nest: name, reason }))
     switch (outcome._tag) {
       case "Waiting": {

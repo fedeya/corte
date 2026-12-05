@@ -490,6 +490,11 @@ export interface Recorder {
   readonly placements: Array<NestPlacement>
   /** The names of the nests placed anywhere in the film, at every depth. */
   readonly placed: Set<string>
+  /**
+   * Whether a nest laid out in this cut, at any depth, timed a line from a guess: what this cut then
+   * refuses may be the guess's, so the layout asks for the takes and runs again.
+   */
+  guessedInNests: boolean
   /** The nest this recording is, by name: none for the film's own. */
   readonly nest: string | undefined
 }
@@ -533,8 +538,10 @@ export const placedSounds = (recorder: Recorder) => {
       if (heard === undefined) continue
       const own = sound.rate ?? 1
       const rate = own * placement.rate
+      // Its own rate composed with the placement's, which may cancel it.
+      const { rate: _rate, ...placed } = sound
       sounds.push({
-        ...sound,
+        ...placed,
         start: inFilm(heard.from),
         end: inFilm(heard.to),
         from: Duration.sum(sound.from, Duration.seconds(heard.into * own)),
@@ -593,6 +600,7 @@ export const makeRecorder = (scope: Scope.Scope, takes: ReadonlyMap<string, Take
   nestProblems: [],
   placements: [],
   placed: new Set(),
+  guessedInNests: false,
   nest: undefined,
 })
 
