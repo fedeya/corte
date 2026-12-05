@@ -22,7 +22,6 @@
     "./Output": "./src/render/output.ts",
     "./Pixels": "./src/pixels.ts",
     "./Rasterizer": "./src/render/rasterizer.ts",
-    "./Replay": "./src/effect-ui/replay.ts",
     "./Resvg": "./src/render/resvg.ts",
     "./Scene": "./src/scene.ts",
     "./Sound": "./src/sound.ts",

@@ -12,7 +12,7 @@ it.effect("preserves child order and object-valued props in the versioned scene"
   Effect.gen(function* () {
     const intro = yield* prepareIntro({ title, titleEdits: [] })
     const frame = IntroFrame.make(15)
-    const { model, scene } = yield* VideoUI.prerender(Intro, yield* intro.propsAt(frame), video)
+    const { model, scene } = yield* VideoUI.prerender(Intro, intro.propsAt(frame), video)
 
     expect(model).toEqual({ title })
     expect(scene).toEqual(direct(frame, model))
@@ -37,7 +37,7 @@ it.effect("renders identical pixels and PNGs across fresh and persistent seeks",
       }
     })
     const prerender = Effect.fnUntraced(function* (number: number) {
-      const { scene } = yield* VideoUI.prerender(Intro, yield* intro.propsAt(IntroFrame.make(number)), video)
+      const { scene } = yield* VideoUI.prerender(Intro, intro.propsAt(IntroFrame.make(number)), video)
       return yield* rasterize(scene)
     })
     const zero = yield* prerender(0)
@@ -107,7 +107,7 @@ it.effect("freezes export inputs and replays title edits in frame order", () =>
       [15, edited],
       [0, title],
     ] as const) {
-      const exported = yield* VideoUI.prerender(Intro, yield* intro.propsAt(IntroFrame.make(number)), video)
+      const exported = yield* VideoUI.prerender(Intro, intro.propsAt(IntroFrame.make(number)), video)
       expect(exported.model).toEqual({ title: expected })
       if (number === 15) expect(exported.scene).toEqual(live.scene)
     }

@@ -43,7 +43,7 @@ Card(h, "Brief").opacity(0.8).children(h.label.geometry({ x: 24, y: 64 }).childr
 
 Leave the return type out: annotated `Video.Content`, a view function hands back finished content, and its caller can't chain on it. A recursive one needs it written out.
 
-`Video.component` is still there for components with a Model and messages, such as one that replays recorded edits with `Replay`: the Model holds what the edits change, and the frame, which whoever draws it decides, comes in as a prop.
+`Video.component` is still there for components with a Model and messages, such as one a live preview edits with `VideoUI.mount`: the Model holds what the edits change, and the frame, which whoever draws it decides, comes in as a prop. A film that plays recorded edits takes them as props instead, and draws each frame from the edits made by then.
 
 ## The moment and the fonts
 
@@ -71,7 +71,7 @@ Read the moment once, as `now`, and call each window's `now` too: inside a windo
 `Video.at` draws at another moment, whatever the moment around it: another shot's first frame for a callback, a film inside the film. Windows and components inside count from that moment. Another stretch of the same film is a window, as `Video.during` takes, where it starts and how long it lasts, in this one's frames or at the film's moments, and, if not the same instant, which of its frames; something with a timeline of its own, or another shot found in the cut, takes its whole `now`, made with `Video.makeNow`:
 
 ```ts
-Video.at(h, { key: "replay", from: -60, durationInFrames: 60, frame: now.frame / 2 }, (now) => Replay(h, now))
+Video.at(h, { key: "replay", from: -60, durationInFrames: 60, frame: now.frame / 2 }, (now) => Flashback(h, now))
 Video.at(h, { key: "reel", now: Video.makeNow({ frame, durationInFrames, fps: 24 }) }, (now) => Reel(h, now))
 ```
 

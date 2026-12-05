@@ -113,12 +113,6 @@ export * as Pixels from "./pixels.ts"
  */
 export * as Rasterizer from "./render/rasterizer.ts"
 /**
- * A component's Model at any frame, rebuilt from timed messages: edits replayed as the frames play.
- *
- * @category authoring
- */
-export * as Replay from "./effect-ui/replay.ts"
-/**
  * resvg as the `Rasterizer`: portable, prebuilt for every platform resvg-js supports.
  *
  * @category rendering

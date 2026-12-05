@@ -2,7 +2,7 @@ import { Command, Component, Subscription, UiSchema } from "effect/ui"
 import { expect, it } from "@effect/vitest"
 import { Effect, Queue, Schema, Stream } from "effect"
 import { assets } from "../examples/hello-video/settings.ts"
-import { Assets, Composition, Film, Pixels, Replay, Video, VideoUI } from "corte"
+import { Assets, Composition, Film, Pixels, Video, VideoUI } from "corte"
 import { services } from "./support.ts"
 
 const ReadyChildEvents = UiSchema.TaggedEnum({ Ready: {} })
@@ -244,31 +244,5 @@ it.effect("names the view that drew a value the scene doesn't take, and the valu
     })
     const textured = yield* Effect.flip(VideoUI.prerender(Wall, { open: 0 }, viewport))
     expect(textured.reason).toMatchObject({ _tag: "InvalidTreeError", view: "Screen" })
-  }),
-)
-
-it.effect("replays recorded edits into a Model, and refuses edits that issue Commands", () =>
-  Effect.gen(function* () {
-    const Edit = UiSchema.TaggedEnum({ Retitle: { title: Schema.String }, Shout: {} })
-    const Noisy = Command.make("Noisy", { args: {} }, () => Effect.succeed(Component.noop))
-    const Titled = Video.component({
-      name: "Titled",
-      props: Schema.Struct({ title: Schema.String }),
-      model: Schema.Struct({ title: Schema.String }),
-      message: Edit,
-    }).make({
-      init: ({ props }) => ({ title: props.title }),
-      update: { Retitle: ($, { title }) => $.evolve({ title }), Shout: ($) => $.run(Noisy.make({})) },
-      view: (h) => h.group(),
-    })
-    const edits: ReadonlyArray<{ readonly frame: number; readonly message: typeof Edit.Type }> = [
-      { frame: 5, message: Edit.Retitle({ title: "Second" }) },
-      { frame: 8, message: Edit.Shout() },
-    ]
-    const modelAt = Replay.prepare({ component: Titled, initialProps: { title: "First" }, events: edits })
-    expect(yield* modelAt(3)).toEqual({ title: "First" })
-    expect(yield* modelAt(6)).toEqual({ title: "Second" })
-    const error = yield* Effect.flip(modelAt(9))
-    expect(error).toMatchObject({ _tag: "ReplayError", frame: 9, issued: "Commands" })
   }),
 )

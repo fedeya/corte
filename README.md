@@ -179,8 +179,8 @@ bun run corte render examples/showcase/Showcase.ts --input props.json --output o
 - [`examples/features/Caballo.ts`](examples/features/Caballo.ts) plays a chess endgame with models
   read from OBJ files: Spot the cow is the knight, and forks king and rook; the Utah teapot is the
   queen, and pours.
-- [`examples/showcase/Showcase.ts`](examples/showcase/Showcase.ts) replays recorded title edits
-  from its `--input`, with `Replay`.
+- [`examples/showcase/Showcase.ts`](examples/showcase/Showcase.ts) takes recorded title edits
+  from its `--input`, and draws each frame with the title as of that frame.
 - [`examples/hello-video`](examples/hello-video) compares Effect UI's
   prerender, a mounted preview and a direct scene DSL in a benchmark.
 

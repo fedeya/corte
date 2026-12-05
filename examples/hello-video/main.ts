@@ -23,7 +23,7 @@ const main = Effect.gen(function* () {
 
   for (const number of [29, 0, 15]) {
     const frame = IntroFrame.make(number)
-    const { scene } = yield* VideoUI.prerender(Intro, yield* propsAt(frame), video)
+    const { scene } = yield* VideoUI.prerender(Intro, propsAt(frame), video)
     yield* write(`frame-${String(frame).padStart(2, "0")}`, scene)
   }
 

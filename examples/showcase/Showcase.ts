@@ -1,8 +1,7 @@
-import { UiSchema } from "effect/ui"
 import { Effect, Schema } from "effect"
 import { FrameIndex, type Spec } from "corte/Composition"
-import { Assets, Composition, Replay, Scene, Video, VideoUI } from "corte"
-import { assets } from "../hello-video/settings.ts"
+import { Assets, Composition, Scene, Video, VideoUI } from "corte"
+import { assets, titleAt } from "../hello-video/settings.ts"
 
 export const video = Object.freeze({
   width: 1920,
@@ -13,21 +12,13 @@ export const video = Object.freeze({
 const Wave = Assets.image("Wave", new URL("./assets/wave.png", import.meta.url))
 
 const Title = Scene.PlainText.check(Schema.isMinLength(1))
-/** What edits change: the title. The frame is the renderer's, so it comes in as a prop. */
-const ShowcaseModel = Schema.Struct({ title: Title })
-const ShowcaseProps = Schema.Struct({ frame: FrameIndex, initialModel: ShowcaseModel })
-const ShowcaseMessage = UiSchema.TaggedEnum({ UpdatedTitle: { title: Title } })
+/** The frame is the renderer's, and the title the one at that frame, so both come in as props. */
+const ShowcaseProps = Schema.Struct({ frame: FrameIndex, title: Title })
 
-const Showcase = Video.component({
+const Showcase = Video.view({
   name: "Showcase",
   props: ShowcaseProps,
-  model: ShowcaseModel,
-  message: ShowcaseMessage,
-}).make({
-  init: ({ props }) => props.initialModel,
-  update: { UpdatedTitle: ($, { title }) => $.evolve({ title }) },
-  view: (h, { title }) => {
-    const { frame } = h.props
+  view: (h, { frame, title }) => {
     const time = frame / video.fps
     const enter = 1 - (1 - Math.min(1, time / 1.2)) ** 3
     const drift = Math.sin((time * Math.PI) / 2) * 12
@@ -77,17 +68,9 @@ const Input = Schema.Struct({
 export const files = { fonts: assets.fonts, images: [Wave] }
 
 export const prepare = Effect.fn("Showcase.prepare")(function* ({ title, titleEdits }: typeof Input.Type) {
-  const initialProps = Object.freeze({ frame: FrameIndex.make(0), initialModel: Object.freeze({ title }) })
-  const modelAt = Replay.prepare({
-    component: Showcase,
-    initialProps,
-    events: titleEdits.map(({ frame, title }) => ({ frame, message: ShowcaseMessage.UpdatedTitle({ title }) })),
-  })
+  const at = titleAt(title, titleEdits)
   return (frame: FrameIndex) =>
-    modelAt(frame).pipe(
-      Effect.flatMap((model) => VideoUI.prerender(Showcase, { frame, initialModel: model }, video)),
-      Effect.map(({ scene }) => scene),
-    )
+    VideoUI.prerender(Showcase, { frame, title: at(frame) }, video).pipe(Effect.map(({ scene }) => scene))
 })
 
 export default Composition.entry(Composition.make({ video, props: Input, assets: files, prepare }))
