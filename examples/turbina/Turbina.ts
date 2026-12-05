@@ -13,6 +13,7 @@ import { Tele } from "./tele.ts"
 import { bpm, fps, height, lengthOf, type ShotName, width } from "./timeline.ts"
 import { Bit, Efecto, Manada, Muuu } from "./trip.ts"
 import { Pampa } from "./world.ts"
+import { fonts } from "./fonts.ts"
 
 // TURBINA. A nature documentary about Spot, the most famous cow in computer graphics, who lives
 // on the Argentine pampa, and the morning she ate a missing texture.
@@ -20,22 +21,7 @@ import { Pampa } from "./world.ts"
 // Its trip is drawn in TypeScript, a pixel at a time, so it renders fastest in several processes:
 //   corte render examples/turbina/Turbina.ts --output turbina.mp4 --backend skia-cpu --processes 4
 
-const font = (file: string) => new URL(`./assets/fonts/${file}`, import.meta.url)
-
-export const assets = {
-  fonts: {
-    Inter: font("Inter-SemiBold.otf"),
-    Bungee: font("Bungee-Regular.ttf"),
-    Monoton: font("Monoton-Regular.ttf"),
-    Shrikhand: font("Shrikhand-Regular.ttf"),
-    Mono: font("SpaceMono-Regular.ttf"),
-    CrimsonItalic: font("CrimsonText-Italic.ttf"),
-    CrimsonBold: font("CrimsonText-SemiBold.ttf"),
-  },
-  defaultFont: "Inter",
-  images: [SpotTexture],
-  sources: [Pampa, Viaje, Mandelbrot],
-}
+export const assets = { fonts, images: [SpotTexture], sources: [Pampa, Viaje, Mandelbrot] }
 
 /**
  * A shot's program: its script from the shot's first frame, held for as long as the timeline says.

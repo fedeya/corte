@@ -1,5 +1,6 @@
 import { Animation, type Video } from "corte"
 import { cream, ink } from "./look.ts"
+import { CrimsonBold, CrimsonItalic, Mono } from "./fonts.ts"
 
 // Type for the documentary: a lower third that names what's on screen, as nature films do.
 
@@ -36,11 +37,11 @@ export const LowerThird = (
       h.group.translateBy({ x: 24 * (1 - enter), y: 0 }).children(
         h.label
           .geometry({ x, y: y - 10 })
-          .style({ fontSize: 52, fill: cream, family: "CrimsonBold", letterSpacing: 9 })
+          .style({ fontSize: 52, fill: cream, font: CrimsonBold, letterSpacing: 9 })
           .children(title),
         h.label
           .geometry({ x, y: y + 42 })
-          .style({ fontSize: 34, fill: "#E9DCC8", family: "CrimsonItalic" })
+          .style({ fontSize: 34, fill: "#E9DCC8", font: CrimsonItalic })
           .children(subtitle),
       ),
     )
@@ -60,6 +61,6 @@ export const Stamp = (
     .opacity(opacity)
     .children(
       h.ellipse.geometry({ cx: 1722, cy: 82, rx: 9, ry: 9 }).style({ fill: frame % 30 < 18 ? "#E5322D" : "#5A1A18" }),
-      h.label.geometry({ x: 1744, y: 92 }).style({ fontSize: 30, fill: cream, family: "Mono" }).children(`REC ${text}`),
+      h.label.geometry({ x: 1744, y: 92 }).style({ fontSize: 30, fill: cream, font: Mono }).children(`REC ${text}`),
     )
 }

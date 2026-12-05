@@ -13,6 +13,7 @@
     "./Cut": "./src/cut.ts",
     "./Film": "./src/film.ts",
     "./Footage": "./src/footage.ts",
+    "./GoogleFonts": "./src/google-fonts.ts",
     "./Mix": "./src/mix.ts",
     "./Moment": "./src/moment.ts",
     "./Movie": "./src/render/movie.ts",

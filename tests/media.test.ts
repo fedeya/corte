@@ -1,10 +1,9 @@
-import { BunServices } from "@effect/platform-bun"
 import { expect, it } from "@effect/vitest"
 import { Effect, FileSystem, Path, Schema, Stream } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { inter } from "../examples/hello-video/settings.ts"
 import { Assets, Composition, Film, Movie, Scene, Sound, Video, VideoUI } from "corte"
-import { resvg } from "./support.ts"
+import { resvg, services } from "./support.ts"
 
 const ffmpeg = Effect.fnUntraced(function* (args: ReadonlyArray<string>) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
@@ -41,7 +40,10 @@ it.effect("draws a video clip's frame at any time, holding its last one past the
     const fs = yield* FileSystem.FileSystem
     const directory = yield* fs.makeTempDirectoryScoped()
     const file = yield* clip(directory)
-    const { look, loaded } = yield* resvg({ fonts: { Inter: inter }, videos: [Assets.video("clip", file)] })
+    const { look, loaded } = yield* resvg({
+      fonts: [Assets.font("Inter", inter)],
+      videos: [Assets.video("clip", file)],
+    })
     const shown = loaded.videos.get(Scene.AssetId.make("clip"))
     expect(shown?.frames).toBe(60)
     const at = (time: number) =>
@@ -71,7 +73,7 @@ it.effect("draws a video clip's frame at any time, holding its last one past the
       ),
     )
     expect(missing).toMatchObject({ _tag: "MissingAsset", kind: "video", key: "other" })
-  }).pipe(Effect.provide(BunServices.layer)),
+  }).pipe(Effect.provide(services)),
 )
 
 it.effect("reads JPEG images as well as PNG", () =>
@@ -81,7 +83,10 @@ it.effect("reads JPEG images as well as PNG", () =>
     const directory = yield* fs.makeTempDirectoryScoped()
     const jpeg = path.join(directory, "green.jpg")
     yield* ffmpeg(["-f", "lavfi", "-i", "color=c=lime:s=16x16:d=0.04", "-frames:v", "1", jpeg])
-    const { look, loaded } = yield* resvg({ fonts: { Inter: inter }, images: [Assets.image("green", jpeg)] })
+    const { look, loaded } = yield* resvg({
+      fonts: [Assets.font("Inter", inter)],
+      images: [Assets.image("green", jpeg)],
+    })
     expect(loaded.images.get(Scene.AssetId.make("green"))?.type).toBe("image/jpeg")
     const { svg, at } = yield* look(
       Scene.frame(
@@ -91,7 +96,7 @@ it.effect("reads JPEG images as well as PNG", () =>
     )
     expect(svg).toContain("data:image/jpeg;base64,")
     expect(at(8, 8)[1]).toBeGreaterThan(200)
-  }).pipe(Effect.provide(BunServices.layer)),
+  }).pipe(Effect.provide(services)),
 )
 
 const Probe = Schema.fromJsonString(
@@ -151,7 +156,7 @@ it.live("writes MOV and WebM that keep transparency, and GIFs, by extension", ()
       Movie.write({ video, output: path.join(directory, "a.avi"), frames: Stream.empty }),
     )
     expect(error).toMatchObject({ _tag: "EncoderError", reason: { _tag: "UnsupportedFormatError" } })
-  }).pipe(Effect.provide(BunServices.layer)),
+  }).pipe(Effect.provide(services)),
 )
 
 it.live("mixes the soundtrack on its own, as the movie would carry it", () =>
@@ -164,7 +169,7 @@ it.live("mixes the soundtrack on its own, as the movie would carry it", () =>
     // A second of film, with half a second of tone from 0.2 s.
     const film = Film.composition({
       video: { width: 16, height: 16, fps: 10 },
-      assets: { fonts: { Inter: inter } },
+      assets: { fonts: [Assets.font("Inter", inter)] },
       timeline: () =>
         Film.shot(
           Blank,
@@ -187,13 +192,13 @@ it.live("mixes the soundtrack on its own, as the movie would carry it", () =>
     const silent = yield* Composition.prepare(
       Composition.make({
         video: { width: 16, height: 16, fps: 10, durationInFrames: 10 },
-        assets: { fonts: { Inter: inter } },
+        assets: { fonts: [Assets.font("Inter", inter)] },
         prepare: () => Effect.succeed(() => Effect.succeed(Scene.frame({ width: 16, height: 16 }, Scene.group([])))),
       }),
       undefined,
     )
     expect(yield* Movie.soundtrack({ prepared: silent, output: path.join(directory, "none.wav") })).toBe(false)
-  }).pipe(Effect.provide(BunServices.layer)),
+  }).pipe(Effect.provide(services)),
 )
 
 it.live("lays a soundtrack under the picture as long as it: cut when longer, padded when shorter", () =>
@@ -224,7 +229,7 @@ it.live("lays a soundtrack under the picture as long as it: cut when longer, pad
       )
       expect(Number(audio.trim()), `${seconds} s under 1 s of picture`).toBeCloseTo(1, 2)
     }
-  }).pipe(Effect.provide(BunServices.layer)),
+  }).pipe(Effect.provide(services)),
 )
 
 it("takes no sound files and no transitions in a composition drawn frame by frame", () => {
@@ -233,12 +238,12 @@ it("takes no sound files and no transitions in a composition drawn frame by fram
   Composition.make({
     video: { width: 16, height: 16, fps: 10, durationInFrames: 10 },
     // @ts-expect-error: a composition drawn frame by frame is silent; a film plays sound files.
-    assets: { fonts: { Inter: inter }, sounds: [Brief] },
+    assets: { fonts: [Assets.font("Inter", inter)], sounds: [Brief] },
     prepare: () => Effect.succeed(frame),
   })
   Composition.make({
     video: { width: 16, height: 16, fps: 10, durationInFrames: 10 },
-    assets: { fonts: { Inter: inter } },
+    assets: { fonts: [Assets.font("Inter", inter)] },
     scenes: [
       {
         name: "In",
@@ -254,7 +259,7 @@ it("takes no sound files and no transitions in a composition drawn frame by fram
   VideoUI.composition({
     video: { width: 16, height: 16, fps: 10, durationInFrames: 10 },
     // @ts-expect-error: a composition drawn frame by frame is silent; a film plays sound files.
-    assets: { fonts: { Inter: inter }, sounds: [Brief] },
+    assets: { fonts: [Assets.font("Inter", inter)], sounds: [Brief] },
     component: Blank,
   })
 })

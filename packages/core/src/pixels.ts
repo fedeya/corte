@@ -303,7 +303,7 @@ const toJson = Schema.decodeUnknownSync(Schema.Json)
  * export default Composition.entry(
  *   VideoUI.composition({
  *     video: { width: 1920, height: 1080, fps: 30, durationInFrames: 120 },
- *     assets: { fonts: { Inter: new URL("./Inter-SemiBold.otf", import.meta.url) }, sources: [Rings] },
+ *     assets: { sources: [Rings] },
  *     component: Ripples,
  *   }),
  * )
@@ -341,7 +341,7 @@ const toJson = Schema.decodeUnknownSync(Schema.Json)
  *
  * export default VideoUI.composition({
  *   video: { width: 1920, height: 1080, fps: 30, durationInFrames: 120 },
- *   assets: { fonts: { Inter: new URL("./Inter-SemiBold.otf", import.meta.url) }, sources: [Bands] },
+ *   assets: { sources: [Bands] },
  *   component: Flag,
  * }).pipe(Composition.provide(Layer.succeed(Palette, [[255, 100, 67], [220, 255, 71], [91, 61, 213]])), Composition.entry)
  * ```

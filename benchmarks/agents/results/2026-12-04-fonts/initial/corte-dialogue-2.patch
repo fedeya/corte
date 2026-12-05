@@ -1,0 +1,75 @@
+ Film.ts | 67 +++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+ 1 file changed, 67 insertions(+)
+diff --git a/Film.ts b/Film.ts
+new file mode 100644
+index 0000000..94b905d
+--- /dev/null
++++ b/Film.ts
+@@ -0,0 +1,67 @@
++import { Effect, Schema } from "effect"
++import { Assets, Composition, Film, Sound, Video } from "corte"
++
++const W = 640
++const H = 360
++const video = { width: W, height: H, fps: 30 }
++
++const A = Assets.sound("a", new URL("./assets/a.wav", import.meta.url))
++const B = Assets.sound("b", new URL("./assets/b.wav", import.meta.url))
++const C = Assets.sound("c", new URL("./assets/c.wav", import.meta.url))
++
++// A shot: the whole frame in one flat colour.
++const Solid = Video.view({
++  name: "Solid",
++  props: Schema.Struct({ color: Schema.String }),
++  view: (h, { color }) => h.rect.geometry({ x: 0, y: 0, width: W, height: H }).style({ fill: color }),
++})
++
++// The white square, 120 by 120, centred.
++const Square = Video.view({
++  name: "Square",
++  view: (h) =>
++    h.rect.geometry({ x: (W - 120) / 2, y: (H - 120) / 2, width: 120, height: 120 }).style({ fill: "#FFFFFF" }),
++})
++
++const timeline = Effect.gen(function* () {
++  yield* Film.shot(
++    Solid,
++    Effect.gen(function* () {
++      yield* Effect.sleep("0.5 seconds")
++      const a = yield* Sound.play(A)
++      yield* Film.until(a.end)
++      yield* Effect.sleep("0.5 seconds")
++      return { color: "#FF0000" }
++    }),
++    { key: "red" },
++  )
++  yield* Film.shot(
++    Solid,
++    Effect.gen(function* () {
++      const b = yield* Sound.play(B)
++      yield* Film.until(b.end)
++      yield* Effect.sleep("0.2 seconds")
++      yield* Film.overlay(Square) // on until this shot's cut
++      yield* Effect.sleep("0.4 seconds")
++      return { color: "#0000FF" }
++    }),
++    { key: "blue" },
++  )
++  yield* Film.shot(
++    Solid,
++    Effect.gen(function* () {
++      yield* Effect.sleep("0.2 seconds")
++      const c = yield* Sound.play(C)
++      yield* Film.until(c.end)
++      yield* Effect.sleep("1 second")
++      return { color: "#00FF00" }
++    }),
++    { key: "green" },
++  )
++})
++
++export default Film.composition({
++  video,
++  assets: { sounds: [A, B, C] },
++  timeline: () => timeline,
++}).pipe(Composition.entry)

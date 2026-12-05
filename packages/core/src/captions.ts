@@ -3,6 +3,7 @@ import * as Effect from "effect/Effect"
 import * as Schema from "effect/Schema"
 import type { FrameIndex, Spec } from "./composition.ts"
 import type * as Cut from "./cut.ts"
+import type * as Assets from "./render/assets.ts"
 import * as Scene from "./scene.ts"
 import type * as Metrics from "./text/metrics.ts"
 
@@ -88,7 +89,7 @@ export const box =
     fontSize = 44,
     fill = "#FFFFFF",
     speakerFill = "#FFD048",
-    family,
+    font,
     background = "#000000",
     opacity = 0.8,
     bottom = 72,
@@ -100,7 +101,8 @@ export const box =
     readonly fill?: Scene.Fill | undefined
     /** The color of the speaker's name, before the line, when its voice names one. */
     readonly speakerFill?: Scene.Fill | undefined
-    readonly family?: string | undefined
+    /** The face to set it in, declared in `assets.fonts`; the first of them by default. */
+    readonly font?: Assets.FontFile | undefined
     readonly background?: Scene.Fill | undefined
     /** The box's opacity. */
     readonly opacity?: number | undefined
@@ -133,7 +135,7 @@ export const box =
         anchor: "middle",
         baseline: "last",
         maxWidth: maxWidth ?? Math.max(fontSize, widest),
-        ...(family === undefined ? {} : { family }),
+        ...(font === undefined ? {} : { family: font.name }),
         box: { fill: background, opacity, padding: { x: fontSize * 0.5, y: fontSize * 0.3 }, radius: fontSize * 0.3 },
       },
       named === undefined ? caption.text : `${named}  ${caption.text}`,

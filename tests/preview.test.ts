@@ -1,9 +1,9 @@
-import { BunServices } from "@effect/platform-bun"
 import { expect, it } from "@effect/vitest"
 import { Console, Effect, Exit, Schedule, Schema, Stream } from "effect"
 import { inter } from "../examples/hello-video/settings.ts"
-import { Composition, Resvg, Video, VideoUI } from "corte"
+import { Assets, Composition, Resvg, Video, VideoUI } from "corte"
 import { answerOnce, serve } from "../packages/cli/src/preview.ts"
+import { services } from "./support.ts"
 
 const Dot = Video.view({
   name: "Dot",
@@ -16,7 +16,7 @@ const Dot = Video.view({
 })
 const composition = VideoUI.composition({
   video: { width: 64, height: 32, fps: 10, durationInFrames: 10 },
-  assets: { fonts: { Inter: inter } },
+  assets: { fonts: [Assets.font("Inter", inter)] },
   component: Dot,
   props: (frame) => ({ frame }),
 })
@@ -60,7 +60,7 @@ it.live("serves the page, the timeline, frames drawn by the export's rasterizer,
     const first = yield* Effect.promise(() => reader?.read() ?? Promise.resolve({ value: undefined, done: true }))
     expect(new TextDecoder().decode(first.value)).toContain("event: hello")
     yield* Effect.promise(() => reader?.cancel() ?? Promise.resolve())
-  }).pipe(Effect.provide([Resvg.layer, BunServices.layer])),
+  }).pipe(Effect.provide([Resvg.layer, services])),
 )
 
 const quiet = () => {}
@@ -106,7 +106,7 @@ it.live("says where to look only once it listens: a port in use answers nothing 
     )
     expect(Exit.isFailure(second)).toBe(true)
     expect(lines).toEqual([])
-  }).pipe(Effect.scoped, Effect.provide([Resvg.layer, BunServices.layer])),
+  }).pipe(Effect.scoped, Effect.provide([Resvg.layer, services])),
 )
 
 it.effect("answers once across the server's restarts: the first line to stdout, the rest to stderr", () =>

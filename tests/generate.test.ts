@@ -10,6 +10,7 @@ import * as Generate from "../packages/cli/src/generate.ts"
 import * as Generators from "../packages/cli/src/generators.ts"
 import * as ImageApis from "../packages/cli/src/image-apis.ts"
 import { encode } from "../packages/core/src/internal/png.ts"
+import { services } from "./support.ts"
 
 /** A red disc of radius 60 centered at (128, 140) on light grey, 256 pixels square. */
 const disc = () => {
@@ -60,7 +61,7 @@ describe("credits", () => {
         directory: "/films/cumple/assets",
       })
       expect((yield* Credits.locate("/tmp/loose/fox.png")).credits).toBe("/tmp/loose/CREDITS.md")
-    }).pipe(Effect.provide(BunServices.layer)),
+    }).pipe(Effect.provide(services)),
   )
 })
 
@@ -370,7 +371,7 @@ describe("generators", () => {
       })
       expect(edit?.endpoint).toBe("edit")
       expect(edit?.payload).toMatchObject({ images: [{ image_url: `data:image/png;base64,${png}` }] })
-    }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
+    }).pipe(Effect.scoped, Effect.provide(services)),
   )
 
   it.effect("says what OpenAI said when it refuses", () =>
@@ -383,7 +384,7 @@ describe("generators", () => {
         }),
       ).pipe(Effect.provide(openaiAnswering(seen, "Your request was rejected by the safety system.")))
       expect(error.message).toBe("OpenAI refused: Your request was rejected by the safety system.")
-    }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
+    }).pipe(Effect.scoped, Effect.provide(services)),
   )
 
   it.effect("asks Gemini through its Interactions endpoint and reads the image out of its steps", () =>
@@ -411,7 +412,7 @@ describe("generators", () => {
         ],
         response_format: { type: "image", aspect_ratio: "16:9", image_size: "2K", mime_type: "image/png" },
       })
-    }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
+    }).pipe(Effect.scoped, Effect.provide(services)),
   )
 
   const codexAnswering = (seen: Ref.Ref<ReadonlyArray<Seen>>) =>
@@ -483,7 +484,7 @@ describe("generators", () => {
         background: "opaque",
         images: [{ image_url: `data:image/png;base64,${png}` }],
       })
-    }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
+    }).pipe(Effect.scoped, Effect.provide(services)),
   )
 
   it.effect("says to sign in when Codex has no ChatGPT account", () =>
@@ -492,7 +493,7 @@ describe("generators", () => {
       const { script } = yield* fakeCodex(directory, false)
       const error = yield* Effect.flip(Generators.codexSignIn(script))
       expect(error).toMatchObject({ message: "Codex isn't signed in to a ChatGPT account", next: "codex login" })
-    }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
+    }).pipe(Effect.scoped, Effect.provide(services)),
   )
 
   it.effect("runs a program of the user's with a JSON request, and credits it as the program says", () =>
@@ -524,6 +525,6 @@ describe("generators", () => {
         references: [reference.path],
         output: `${directory}/e.png`,
       })
-    }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
+    }).pipe(Effect.scoped, Effect.provide(services)),
   )
 })

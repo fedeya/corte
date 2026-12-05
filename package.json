@@ -17,6 +17,7 @@
     "build:skia": "bun run --cwd packages/skia build:native",
     "build:space": "cargo build --release --locked --manifest-path packages/space-native/Cargo.toml && cp packages/space-native/target/release/libcorte_space.dylib packages/space-darwin-arm64/corte_space.node && install_name_tool -id corte_space.node packages/space-darwin-arm64/corte_space.node && codesign --force --sign - packages/space-darwin-arm64/corte_space.node",
     "pack:check": "bun scripts/pack-check.ts",
+    "google-fonts": "bun scripts/google-fonts.ts",
     "corte": "bun packages/cli/src/cli.ts",
     "demo": "bun examples/hello-video/main.ts",
     "benchmark": "bun examples/hello-video/benchmark.ts",

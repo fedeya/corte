@@ -202,7 +202,7 @@ type WithProps<Props, E, P, R, Sources extends Pixels.Any> = Definition<Props, E
  *   Composition.make({
  *     video,
  *     props: Schema.Struct({ title: Schema.String }),
- *     assets: { fonts: { Inter: new URL("./Inter-SemiBold.otf", import.meta.url) } },
+ *     assets: {},
  *     prepare: ({ title }) =>
  *       Effect.succeed((frame) =>
  *         Effect.succeed(
@@ -269,7 +269,7 @@ export function make<Props, E, P, R, Sources extends Pixels.Any>(
  * export default Composition.entry(
  *   VideoUI.composition({
  *     video: { width: 1920, height: 1080, fps: 30, durationInFrames: 90 },
- *     assets: { fonts: { Inter: new URL("./Inter-SemiBold.otf", import.meta.url) } },
+ *     assets: {},
  *     component: Title,
  *   }),
  * )
@@ -326,7 +326,7 @@ export const isEntry = (value: unknown): value is Entry =>
  *
  * const film = Composition.make({
  *   video,
- *   assets: { fonts: { Inter: new URL("./Inter-SemiBold.otf", import.meta.url) } },
+ *   assets: {},
  *   prepare: () =>
  *     Effect.gen(function* () {
  *       const { ground } = yield* Palette

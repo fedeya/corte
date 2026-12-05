@@ -5,6 +5,7 @@ import { beatNow, cream, filmTime, frameBox, ink, magenta, PampaView, pulse, Vig
 import { Said } from "./script.ts"
 import { Skin, type Eyes } from "./skin.ts"
 import { air, cow, dusk, type Entry, heading, type Mesh, type Vec3 } from "./world.ts"
+import { CrimsonItalic, Inter, Mono, Monoton } from "./fonts.ts"
 
 // Act three: the comedown. Dusk, the same spot, the same cow. A fox comes to ask. And then the
 // fox finds something in the grass. Each keys to where its lines are said and its sounds heard.
@@ -192,12 +193,12 @@ const TitleCard = (h: Video.H, now: Video.Now, cut: Cut.Shape, age: number) => {
           .children(
             h.label
               .geometry({ x: 0, y: 70 })
-              .style({ fontSize: 250, fill: glow, anchor: "middle", family: "Monoton" })
+              .style({ fontSize: 250, fill: glow, anchor: "middle", font: Monoton })
               .children("TURBINA"),
           ),
         h.label
           .geometry({ x: 0, y: 70 })
-          .style({ fontSize: 250, fill: cream, anchor: "middle", family: "Monoton" })
+          .style({ fontSize: 250, fill: cream, anchor: "middle", font: Monoton })
           .children(
             ...letters.map((letter, index) =>
               h.span.style({ fill: beat.index % letters.length === index ? magenta : cream }).children(letter),
@@ -209,11 +210,11 @@ const TitleCard = (h: Video.H, now: Video.Now, cut: Cut.Shape, age: number) => {
       .children(
         h.label
           .geometry({ x: 960, y: 700 })
-          .style({ fontSize: 40, fill: "#E9DCC8", anchor: "middle", family: "CrimsonItalic" })
+          .style({ fontSize: 40, fill: "#E9DCC8", anchor: "middle", font: CrimsonItalic })
           .children("a nature documentary"),
         h.label
           .geometry({ x: 960, y: 770 })
-          .style({ fontSize: 30, fill: "#B8AAC8", anchor: "middle", family: "Mono", letterSpacing: 4 })
+          .style({ fontSize: 30, fill: "#B8AAC8", anchor: "middle", font: Mono, letterSpacing: 4 })
           .children("every frame drawn in TypeScript with corte"),
       ),
     h.group
@@ -221,7 +222,7 @@ const TitleCard = (h: Video.H, now: Video.Now, cut: Cut.Shape, age: number) => {
       .children(
         h.label
           .geometry({ x: 960, y: 1004 })
-          .style({ fontSize: 19, fill: "#8C809C", anchor: "middle", family: "Inter", lineHeight: 1.45 })
+          .style({ fontSize: 19, fill: "#8C809C", anchor: "middle", font: Inter, lineHeight: 1.45 })
           .children(
             "Spot by Keenan Crane, public domain · Fox by PixelMannen (CC0), rigged and animated by tomkranis, glTF by AsoboStudio and scurest (CC BY 4.0)\nThe voices are machine-generated · Fonts under the SIL Open Font License",
           ),

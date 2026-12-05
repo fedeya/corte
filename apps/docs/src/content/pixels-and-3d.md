@@ -27,7 +27,7 @@ const Rings = Pixels.source("Rings", {
 h.pixels.source(Rings.with({ phase: frame / 10 })).geometry({ x: 0, y: 0, width: 1920, height: 1080 })
 
 // In the composition.
-assets: { fonts: { Inter }, sources: [Rings] }
+assets: { sources: [Rings] }
 ```
 
 `draw` must be a pure function of the canvas and the params, so a frame draws the same on every render: give it the frame number as a param for pixels that move. Params that don't fit the Schema, or a `draw` that throws, fail the frame with a `SourceError` that names the source, its reason `InvalidParamsError` or `DrawFailedError`; a name no source has fails it with a `MissingAsset`.

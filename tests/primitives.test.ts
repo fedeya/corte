@@ -1,4 +1,3 @@
-import { BunServices } from "@effect/platform-bun"
 import { expect, it } from "@effect/vitest"
 import { existsSync } from "node:fs"
 import { fileURLToPath } from "node:url"
@@ -7,7 +6,7 @@ import { assets } from "../examples/hello-video/settings.ts"
 import { Easing, interpolate, keyframes, noise, progress, random, spring, stagger, typewriter } from "corte/Animation"
 import { FrameIndex, make, prepare } from "corte/Composition"
 import { Assets, Rasterizer, Resvg, Scene, Skia, Strip, Video, VideoUI } from "corte"
-import { fonts as declared, mono, resvg } from "./support.ts"
+import { fonts as declared, mono, Mono, resvg, services, withCache } from "./support.ts"
 
 const viewport = { width: 200, height: 100 }
 const black = Scene.rect({ x: 0, y: 0, width: 200, height: 100, fill: "#000000" })
@@ -28,7 +27,7 @@ it.effect("centers and right-aligns text on its anchor", () =>
     const ended = (yield* raster(line("end"))).inkColumns()
     expect(ended.at(-1)).toBeLessThanOrEqual(100)
     expect(ended.at(-1)).toBeGreaterThan(95)
-  }).pipe(Effect.provide(BunServices.layer)),
+  }).pipe(Effect.provide(services)),
 )
 
 it.effect("styles runs of one line and keeps its spaces", () =>
@@ -42,7 +41,7 @@ it.effect("styles runs of one line and keeps its spaces", () =>
     expect(svg).toContain('<tspan fill="#FF0000">')
     expect(svg).toContain('xml:space="preserve"')
     expect(at(30, 50)).toEqual([255, 0, 0])
-  }).pipe(Effect.provide(BunServices.layer)),
+  }).pipe(Effect.provide(services)),
 )
 
 it.effect("fades groups, clips them, and paints ellipses, strokes and gradients", () =>
@@ -102,7 +101,7 @@ it.effect("fades groups, clips them, and paints ellipses, strokes and gradients"
     const [vertical = 0] = vignette.at(100, 25)
     const [horizontal = 0] = vignette.at(150, 50)
     expect(Math.abs(vertical - horizontal)).toBeLessThan(5)
-  }).pipe(Effect.provide(BunServices.layer)),
+  }).pipe(Effect.provide(services)),
 )
 
 // A rect without a fill draws only its stroke, as an ellipse or a path does: a stamp's frame.
@@ -137,7 +136,7 @@ it.effect("draws a rect without a fill as its outline", () =>
   Effect.gen(function* () {
     const { canvas } = yield* resvg()
     yield* outlines(canvas)
-  }).pipe(Effect.provide(BunServices.layer)),
+  }).pipe(Effect.provide(services)),
 )
 
 // The addon is built only on macOS ARM64 (bun run build:skia); elsewhere this test is skipped.
@@ -151,7 +150,7 @@ it.effect.skipIf(!skiaBuild)("draws a rect without a fill as its outline on Skia
     const { loaded } = yield* resvg()
     const skia = yield* Rasterizer.Rasterizer.pipe(Effect.provide(Skia.layer))
     yield* outlines(yield* skia.prepare(loaded))
-  }).pipe(Effect.provide(BunServices.layer)),
+  }).pipe(Effect.provide(services)),
 )
 
 it.effect("compiles spans, shapes, opacity and clips from an Effect UI view", () =>
@@ -274,15 +273,15 @@ it.effect("measures text from the declared fonts' own tables", () =>
     const { fonts } = yield* Assets.fonts(declared)
     expect(Video.textWidth(fonts, "iiii", 10)).toBeLessThan(Video.textWidth(fonts, "MMMM", 10))
     // JetBrains Mono sets every glyph, arrows included, on a 0.6 em advance.
-    expect(Video.textWidth(fonts, "iM→", 10, mono.family)).toBeCloseTo(18)
+    expect(Video.textWidth(fonts, "iM→", 10, Mono)).toBeCloseTo(18)
     expect(fonts.families.Inter?.ascent).toBeGreaterThan(0.8)
     expect(fonts.families.Inter?.descent).toBeGreaterThan(0.15)
 
     const garbage = path.join(yield* fs.makeTempDirectoryScoped(), "garbage.ttf")
     yield* fs.writeFile(garbage, new Uint8Array(16))
-    const error = yield* Effect.flip(Assets.fonts({ fonts: { Garbage: garbage } }))
+    const error = yield* Effect.flip(Assets.fonts({ fonts: [Assets.font("Garbage", garbage)] }))
     expect(error.message).toContain("is not a font corte can read")
-  }).pipe(Effect.provide(BunServices.layer)),
+  }).pipe(Effect.provide(services)),
 )
 
 it.effect("draws exact frames of a scene in a strip, counted from the scene's start", () =>
@@ -329,7 +328,7 @@ it.effect("draws exact frames of a scene in a strip, counted from the scene's st
       undefined,
     )
     yield* Strip.write({ prepared: fontless, output, frames: [FrameIndex.make(0)] })
-  }).pipe(Effect.provide([Resvg.layer, BunServices.layer])),
+  }).pipe(withCache, Effect.scoped, Effect.provide([Resvg.layer, services])),
 )
 
 it.effect("sizes a text box to its line, around the anchor", () =>
@@ -360,7 +359,7 @@ it.effect("sizes a text box to its line, around the anchor", () =>
     expect(Math.abs(right - left + 1 - expected)).toBeLessThan(3)
     const started = (yield* raster(boxed("start"))).inkColumns()
     expect(started[0]).toBe(88)
-  }).pipe(Effect.provide(BunServices.layer)),
+  }).pipe(Effect.provide(services)),
 )
 
 it.effect("sizes runs on one baseline and makes room for badges", () =>
@@ -390,5 +389,5 @@ it.effect("sizes runs on one baseline and makes room for badges", () =>
     expect(at(Math.floor(badgeEnd) - 1, 50)).toEqual([255, 0, 0])
     expect(at(Math.ceil(badgeEnd) + 1, 50)).not.toEqual([255, 0, 0])
     expect(svg).toContain(`<tspan x="${badgeEnd}"`)
-  }).pipe(Effect.provide(BunServices.layer)),
+  }).pipe(Effect.provide(services)),
 )

@@ -1,5 +1,6 @@
 import { BunRuntime, BunServices } from "@effect/platform-bun"
 import { Console, Effect, FileSystem, Path } from "effect"
+import { FetchHttpClient } from "effect/http"
 import { Assets, Resvg, type Scene, VideoUI } from "corte"
 import { Intro, IntroFrame, IntroMessage, prepareIntro, video } from "./Intro.ts"
 import { assets, title } from "./settings.ts"
@@ -32,6 +33,6 @@ const main = Effect.gen(function* () {
     messages: [IntroMessage.UpdatedTitle({ title: "Live title edit" })],
   })
   yield* write("preview-edited-15", scene)
-}).pipe(Effect.scoped, Effect.provide(BunServices.layer))
+}).pipe(Effect.scoped, Effect.provide([BunServices.layer, FetchHttpClient.layer]))
 
 BunRuntime.runMain(main)

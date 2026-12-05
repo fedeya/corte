@@ -3,6 +3,7 @@ import { clamp01, lineOr, Film, full, lerp, type Part, Stamp, Vignette } from ".
 import { Valley } from "./media.ts"
 import { Snow, Stage, type StageThing } from "./sources.ts"
 import { height, width } from "./timeline.ts"
+import { Deco, Michroma } from "./fonts.ts"
 
 // Pictures learn to talk, dream in color, and come home: the microphone of 1927, the color of
 // 1939, and the Moon on the television of 1969.
@@ -261,7 +262,7 @@ export const Talkie: Part = (h, now, ctx) => {
     h.rect
       .geometry({ x: 248, y: 198, width: 1424, height: 836 })
       .style({ stroke: { color: gold, width: 1.5, opacity: 0.6 }, fill: "#000000", opacity: 0 }),
-    Stamp(h, frame, ctx, { text: "1927", family: "Deco", fill: gold, letterSpacing: 16, start: 2 }),
+    Stamp(h, frame, ctx, { text: "1927", font: Deco, fill: gold, letterSpacing: 16, start: 2 }),
   )
 }
 
@@ -332,7 +333,7 @@ export const Color: Part = (h, now, ctx) => {
     Vignette(h, 0.35),
     Stamp(h, frame, ctx, {
       text: "1939",
-      family: "Deco",
+      font: Deco,
       fill: bloom > 0.5 ? gold : "#D6D6D6",
       letterSpacing: 16,
       start: 2,
@@ -485,7 +486,7 @@ const Broadcast = (h: Video.H, frame: number) => {
       .style({
         fontSize: 15,
         fill: "#FFFFFF",
-        family: "Space",
+        font: Michroma,
         letterSpacing: 2,
         box: { fill: "#000000", padding: { x: 10, y: 6 }, opacity: 0.6 },
       })
@@ -598,7 +599,7 @@ const Room = (h: Video.H, frame: number, glow: number) => {
     ),
     h.label
       .geometry({ x: 880, y: 790 })
-      .style({ fontSize: 22, fill: "#E8D9B5", family: "Space", anchor: "middle", letterSpacing: 6 })
+      .style({ fontSize: 22, fill: "#E8D9B5", font: Michroma, anchor: "middle", letterSpacing: 6 })
       .children("CUADRO"),
     // The family on the sofa, in front of it all.
     person(470, 1.05),
@@ -654,7 +655,7 @@ export const Tv: Part = (h, { frame }, ctx) => {
     Vignette(h, 0.5),
     Stamp(h, frame, ctx, {
       text: "1969",
-      family: "Space",
+      font: Michroma,
       fill: "#FFFFFF",
       size: 190,
       small: 50,

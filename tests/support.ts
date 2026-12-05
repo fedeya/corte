@@ -1,20 +1,76 @@
-import { existsSync } from "node:fs"
+import { existsSync, readFileSync } from "node:fs"
 import { fileURLToPath } from "node:url"
 import { BunServices } from "@effect/platform-bun"
-import { Effect, Layer } from "effect"
+import { ConfigProvider, Effect, FileSystem, Layer } from "effect"
+import { HttpClient, HttpClientError, HttpClientResponse } from "effect/http"
 import { Assets, Pixels, Resvg, type Scene, Speech } from "corte"
 import { inter } from "../examples/hello-video/settings.ts"
 
 export const mono = { path: new URL("./fixtures/JetBrainsMono-Medium.ttf", import.meta.url), family: "JetBrains Mono" }
 
+/** HTTP that never reaches the network: tests run offline, and a Google face not cached fails. */
+export const offline = Layer.succeed(
+  HttpClient.HttpClient,
+  HttpClient.make((request) =>
+    Effect.fail(
+      new HttpClientError.HttpClientError({
+        reason: new HttpClientError.TransportError({ request, description: "tests run offline" }),
+      }),
+    ),
+  ),
+)
+
+/**
+ * Google Fonts as tests see it: each face, `"Inter 700"` or `"Lora 500 italic"`, served from a file
+ * here; any other is a face Google doesn't have.
+ */
+export const google = (faces: Readonly<Record<string, URL>>) =>
+  Layer.succeed(
+    HttpClient.HttpClient,
+    HttpClient.make((request, url) => {
+      const respond = (body: string | Uint8Array | null, status: number) =>
+        Effect.succeed(HttpClientResponse.fromWeb(request, new Response(body, { status })))
+      if (url.hostname === "fonts.gstatic.com") {
+        const file = faces[decodeURIComponent(url.pathname.slice(1))]
+        return file === undefined ? respond(null, 404) : respond(readFileSync(file), 200)
+      }
+      const [family = "", axes = ""] = (url.searchParams.get("family") ?? "").split(":")
+      const italic = axes.startsWith("ital")
+      const face = `${family} ${axes.split(italic ? ",wght@1," : "wght@")[1] ?? ""}${italic ? " italic" : ""}`
+      return faces[face] === undefined
+        ? respond("Bad Request", 400)
+        : respond(
+            `@font-face { src: url(https://fonts.gstatic.com/${encodeURIComponent(face)}) format('truetype'); }`,
+            200,
+          )
+    }),
+  )
+
+/** Runs with an empty cache of its own, as on a machine that has downloaded no font yet. */
+export const withCache = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+  Effect.gen(function* () {
+    const directory = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped()
+    return yield* effect.pipe(
+      Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromUnknown({ CORTE_CACHE: directory })),
+    )
+  })
+
+/** The platform, offline. */
+export const services = Layer.merge(BunServices.layer, offline)
+
 /** The platform and corte's GPU, for tests that draw 3D or shaders. */
-export const withGpu = Pixels.Gpu.layer.pipe(Layer.provideMerge(BunServices.layer))
+export const withGpu = Pixels.Gpu.layer.pipe(Layer.provideMerge(services))
 
 /** What the command provides an entry: the platform, the GPU, and the speech models' synthesizer. */
-export const provided = Layer.mergeAll(Pixels.Gpu.layer, Speech.layer()).pipe(Layer.provideMerge(BunServices.layer))
+export const provided = Layer.mergeAll(Pixels.Gpu.layer, Speech.layer()).pipe(Layer.provideMerge(services))
 
-/** Inter, the default, and JetBrains Mono under its own name. */
-export const fonts: Assets.Options = { fonts: { Inter: inter, [mono.family]: mono.path }, defaultFont: "Inter" }
+/** Inter SemiBold, from a file. */
+export const Inter = Assets.font("Inter", inter)
+/** JetBrains Mono, from a file, under its own family's name. */
+export const Mono = Assets.font(mono.family, mono.path)
+
+/** Inter, the default, and JetBrains Mono. */
+export const fonts: Assets.Options = { fonts: [Inter, Mono] }
 
 /** resvg over these assets, to look at frames: their SVG, their pixels, and where they have ink. */
 export const resvg = Effect.fnUntraced(function* <Sources extends Pixels.Any = never>(

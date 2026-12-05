@@ -1,4 +1,4 @@
-import { Animation, Video } from "corte"
+import { Animation, type Assets, Video } from "corte"
 import { height, width } from "./timeline.ts"
 
 // What every era shares: how a part of the film is drawn, old film stock, the year that opens
@@ -118,7 +118,7 @@ export const Film = (h: Video.H, frame: number, stock: Stock, ...children: Reado
 
 export interface StampProps {
   readonly text: string
-  readonly family: string
+  readonly font: Assets.FontFile
   readonly fill: string
   /** The size in the middle of the frame, and in its corner after. */
   readonly size?: number
@@ -135,14 +135,14 @@ export interface StampProps {
  * corner and stays. Measured from the font, so the corner is the same for every typeface.
  */
 export const Stamp = (h: Video.H, frame: number, ctx: Ctx, options: StampProps) => {
-  const { text, family, fill, size = 230, small = 60, stroke, letterSpacing = 0, start = 0, top = 116 } = options
+  const { text, font, fill, size = 230, small = 60, stroke, letterSpacing = 0, start = 0, top = 116 } = options
   const age = frame - start
   if (age < 0) return h.group()
   const pop = Animation.spring({ frame: age, fps: 30, damping: 13, stiffness: 220 })
   const move = Animation.progress(age, 24, 16, "easeInOut")
   const fontSize = lerp(size, small, move)
   const measured = (at: number) =>
-    Video.textWidth(ctx.fonts, text, at, family) + letterSpacing * (at / size) * text.length
+    Video.textWidth(ctx.fonts, text, at, font) + letterSpacing * (at / size) * text.length
   const x = lerp(width / 2, 64 + measured(small) / 2, move)
   const y = lerp(height / 2 + size * 0.34, top, move)
   const rule = Animation.progress(age, 34, 14, "easeOut")
@@ -157,7 +157,7 @@ export const Stamp = (h: Video.H, frame: number, ctx: Ctx, options: StampProps) 
           .style({
             fontSize,
             fill,
-            family,
+            font,
             anchor: "middle",
             letterSpacing: letterSpacing * (fontSize / size),
             ...(stroke === undefined

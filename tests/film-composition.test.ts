@@ -1,10 +1,9 @@
-import { BunServices } from "@effect/platform-bun"
 import { describe, expect, it } from "@effect/vitest"
 import { Duration, Effect, Option, pipe, Schema } from "effect"
 import { Component } from "effect/ui"
 import { assets } from "../examples/hello-video/settings.ts"
 import { Composition, Cut, Film, Mix, Moment, Sound, Tempo, Video } from "corte"
-import { resvgOver } from "./support.ts"
+import { resvgOver, services } from "./support.ts"
 import { clipsOf } from "./fixtures/mix.ts"
 
 // A film drawn and heard from its timeline: frames from the shot on screen, transitions centred on
@@ -88,7 +87,7 @@ describe("Film.composition", () => {
 
       const past = yield* Effect.flip(prepared.sceneAt(Composition.FrameIndex.make(20)))
       expect(past._tag === "FrameError" && past.reason._tag).toBe("FrameOutOfRangeError")
-    }).pipe(Effect.provide(BunServices.layer)),
+    }).pipe(Effect.provide(services)),
   )
 
   it.effect("cuts at the start of the frame a shot starts in, where what starts with it is heard", () =>
@@ -128,7 +127,7 @@ describe("Film.composition", () => {
       // The tick it plays as it starts is heard in frame 10, 0.05 s in.
       const timing = prepared.layout?.timing
       expect(timing?.sounds.map(({ start }) => Moment.toFrame(start, video.fps))).toEqual([10])
-    }).pipe(Effect.provide(BunServices.layer)),
+    }).pipe(Effect.provide(services)),
   )
 
   it.effect("lasts until its picture's last frame starts, wherever a shot ends between two", () =>
@@ -142,7 +141,7 @@ describe("Film.composition", () => {
       )
       // Frame 10 starts at 1 s, before the shot ends.
       expect(prepared.video.durationInFrames).toBe(11)
-    }).pipe(Effect.provide(BunServices.layer)),
+    }).pipe(Effect.provide(services)),
   )
 
   it.effect("shares a shot's value with every component inside it, and the cut with every shot", () =>
@@ -176,7 +175,7 @@ describe("Film.composition", () => {
       expect(first.at(7, 5)).toEqual([0, 0, 0])
       expect(first.at(1, 15)).toEqual([255, 255, 255])
       expect(first.at(2, 15)).toEqual([0, 0, 0])
-    }).pipe(Effect.provide(BunServices.layer)),
+    }).pipe(Effect.provide(services)),
   )
 
   it.effect("plays its sounds from the sample they start on, with their gain and their role's fades", () =>
@@ -222,7 +221,7 @@ describe("Film.composition", () => {
       expect(bedAt(23_999)).toBeCloseTo(full, 3)
       expect(bedAt(24_000)).toBeCloseTo(full / 2, 3)
       expect(bedAt(47_999)).toBeCloseTo(full / 2, 3)
-    }).pipe(Effect.provide(BunServices.layer)),
+    }).pipe(Effect.provide(services)),
   )
 
   it.effect("reports the sounds the film can't play whole, at the frame where it happens", () =>
@@ -254,7 +253,7 @@ describe("Film.composition", () => {
           message: `"ring" ends 3 seconds past the film's end, and what's past it isn't heard: end it sooner, or let a shot run until it's done`,
         },
       ])
-    }).pipe(Effect.provide(BunServices.layer)),
+    }).pipe(Effect.provide(services)),
   )
 
   it.effect("fails a film whose timeline puts no shot on screen, or a shot no frame shows", () =>
@@ -277,7 +276,7 @@ describe("Film.composition", () => {
         ),
       )
       expect(between).toMatchObject({ _tag: "ShotBetweenFramesError", key: "Blue", fps: 10 })
-    }).pipe(Effect.provide(BunServices.layer)),
+    }).pipe(Effect.provide(services)),
   )
 
   it.effect("takes a video with no length, and gives a timeline without props none", () =>
@@ -290,7 +289,7 @@ describe("Film.composition", () => {
       expect(error.message).toContain("A film's video takes its width, height and fps alone")
       // @ts-expect-error A film without props gives its timeline none to read.
       Film.composition({ video, assets, timeline: ({ title }) => Effect.log(title) })
-    }).pipe(Effect.provide(BunServices.layer)),
+    }).pipe(Effect.provide(services)),
   )
 
   it.effect("takes props for its timeline from the film's input", () =>
@@ -303,7 +302,7 @@ describe("Film.composition", () => {
       })
       const prepared = yield* Composition.prepare(film, { seconds: 0.5 })
       expect(prepared.video.durationInFrames).toBe(5)
-    }).pipe(Effect.provide(BunServices.layer)),
+    }).pipe(Effect.provide(services)),
   )
 })
 
@@ -425,7 +424,7 @@ describe("Film.layout's transitions", () => {
       const [red = 0, , blue = 0] = (yield* middle("zoom")).at(20, 10)
       expect(red).toBeGreaterThan(60)
       expect(blue).toBeGreaterThan(60)
-    }).pipe(Effect.provide(BunServices.layer)),
+    }).pipe(Effect.provide(services)),
   )
 
   it.effect("fails a shot too short for half of the transition into it and half of the one out of it", () =>
@@ -470,7 +469,7 @@ describe("Film.layout's transitions", () => {
       expect(error.message).toBe(
         `The shot "short" lasts 0.2 seconds, and its transitions take 0.28 seconds of it: half of its own entrance, 0.14 seconds, and half of "last"'s, 0.14 seconds. A transition is centred on its cut; make the shot longer, or a transition shorter`,
       )
-    }).pipe(Effect.provide(BunServices.layer)),
+    }).pipe(Effect.provide(services)),
   )
 
   it.effect("fails a transition over no time, and takes an entrance left undefined as a cut", () =>

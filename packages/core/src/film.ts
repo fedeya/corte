@@ -1382,7 +1382,7 @@ export type Needs<R> = Exclude<Exclude<Exclude<R, Assets.Assets>, Scope.Scope>, 
  *
  * export default Film.composition({
  *   video: { width: 1920, height: 1080, fps: 30 },
- *   assets: { fonts: { Inter: new URL("./Inter-SemiBold.otf", import.meta.url) } },
+ *   assets: {},
  *   timeline: () =>
  *     Effect.gen(function* () {
  *       yield* Film.shot(Title, Effect.as(Tempo.next("bar"), { text: "Una pelota" }))
@@ -1478,7 +1478,7 @@ export function composition<Props, E, R, Sources extends Pixels.Any, C>(
  *
  * const film = Film.composition({
  *   video: { width: 320, height: 80, fps: 30 },
- *   assets: { fonts: { Inter: new URL("./Inter-SemiBold.otf", import.meta.url) } },
+ *   assets: {},
  *   timeline: () =>
  *     Effect.gen(function* () {
  *       yield* Film.shot(Title, Effect.as(Effect.sleep("1 second"), { text: "Day" }))

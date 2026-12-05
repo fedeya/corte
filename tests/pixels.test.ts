@@ -1,10 +1,9 @@
-import { BunServices } from "@effect/platform-bun"
 import { expect, it } from "@effect/vitest"
 import { existsSync } from "node:fs"
 import { fileURLToPath } from "node:url"
 import { Effect, Schema } from "effect"
 import { Pixels, Rasterizer, Scene, Skia, Video, VideoUI } from "corte"
-import { fonts, resvg } from "./support.ts"
+import { fonts, resvg, services } from "./support.ts"
 
 const viewport = { width: 120, height: 80 }
 const black = Scene.rect({ x: 0, y: 0, width: 120, height: 80, fill: "#000000" })
@@ -82,7 +81,7 @@ it.effect("fills a box with a declared source's pixels, as many as the frame sho
       frame(Scene.pixels({ ...Stripes.with({ count: 2 }), x: 500, y: 10, width: 80, height: 40 })),
     )
     expect(embedded(away.svg)).toEqual([])
-  }).pipe(Effect.provide(BunServices.layer)),
+  }).pipe(Effect.provide(services)),
 )
 
 it.effect("draws a source inside a layer at the layer's resolution, under its filters", () =>
@@ -104,7 +103,7 @@ it.effect("draws a source inside a layer at the layer's resolution, under its fi
       colors.add([pixels[index], pixels[index + 1], pixels[index + 2]].join())
     }
     expect(colors).toEqual(new Set(["42,26,23", "233,222,200"]))
-  }).pipe(Effect.provide(BunServices.layer)),
+  }).pipe(Effect.provide(services)),
 )
 
 it.effect("draws a source the clips around it hide, where its group's shadow shows it", () =>
@@ -128,7 +127,7 @@ it.effect("draws a source the clips around it hide, where its group's shadow sho
     )
     expect(cast.at(30, 30)).toEqual([0, 255, 0])
     expect(cast.at(10, 30)).toEqual([0, 0, 0])
-  }).pipe(Effect.provide(BunServices.layer)),
+  }).pipe(Effect.provide(services)),
 )
 
 it.effect("fails with the source that's missing, the params that don't fit, or what a drawing threw", () =>
@@ -148,7 +147,7 @@ it.effect("fails with the source that's missing, the params that don't fit, or w
     )
     expect(thrown).toMatchObject({ _tag: "SourceError", source: "Broken", reason: { _tag: "DrawFailedError" } })
     expect(thrown.message).toBe('The source "Broken": The pen ran dry')
-  }).pipe(Effect.provide(BunServices.layer)),
+  }).pipe(Effect.provide(services)),
 )
 
 it.effect("compiles h.pixels to a pixels node whose params are data", () =>
@@ -203,5 +202,5 @@ it.effect.skipIf(!skiaBuild)("draws sources on Skia as on resvg", () =>
       if (delta > 48) differing++
     }
     expect(differing / (expected.length / 4)).toBeLessThan(0.01)
-  }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
+  }).pipe(Effect.scoped, Effect.provide(services)),
 )

@@ -50,6 +50,14 @@ export * as Film from "./film.ts"
  */
 export * as Footage from "./footage.ts"
 /**
+ * Google Fonts' families, one function each, named as \`next/font/google\` names them: \`Inter()\`,
+ * \`Press_Start_2P()\`, \`Lora({ weight: 500, style: "italic" })\`. Each call is one face, an
+ * \`Assets.FontFile\` for \`assets.fonts\`, downloaded once into corte's cache when the assets load.
+ *
+ * @category authoring
+ */
+export * as GoogleFonts from "./google-fonts.ts"
+/**
  * The mix over time and what goes into it: `Mix.fade` a role's gain from the film's moment now,
  * and the filters a sound or a line goes through, `Mix.lowpass(900)` or `Mix.radio`.
  *

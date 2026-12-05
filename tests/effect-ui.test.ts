@@ -1,9 +1,9 @@
-import { BunServices } from "@effect/platform-bun"
 import { Command, Component, Subscription, UiSchema } from "effect/ui"
 import { expect, it } from "@effect/vitest"
 import { Effect, Queue, Schema, Stream } from "effect"
 import { assets } from "../examples/hello-video/settings.ts"
 import { Assets, Composition, Pixels, Replay, Video, VideoUI } from "corte"
+import { services } from "./support.ts"
 
 const ReadyChildEvents = UiSchema.TaggedEnum({ Ready: {} })
 const ReadyChild = Video.component({
@@ -103,7 +103,7 @@ it.effect("draws a stateless view as a whole composition", () =>
     const prepared = yield* Composition.prepare(whole, undefined)
     const scene = yield* prepared.sceneAt(Composition.FrameIndex.make(3))
     expect(scene.root.children[0]).toMatchObject({ kind: "rect", paint: { width: 12 } })
-  }).pipe(Effect.provide(BunServices.layer)),
+  }).pipe(Effect.provide(services)),
 )
 
 it.effect("compiles stacks, masks and video elements, and refuses attributes it would drop", () =>

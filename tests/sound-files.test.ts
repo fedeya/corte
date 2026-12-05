@@ -1,10 +1,10 @@
-import { BunServices } from "@effect/platform-bun"
 import { describe, expect, expectTypeOf, it } from "@effect/vitest"
 import { Duration, Effect, FileSystem, Path, type Scope } from "effect"
 import { assets } from "../examples/hello-video/settings.ts"
 import { Assets, Composition, Film, Moment, Sound, Video } from "corte"
 import { stereoPcm16 } from "./fixtures/wav.ts"
 import { clipsOf } from "./fixtures/mix.ts"
+import { services } from "./support.ts"
 
 // Sound files a film's timeline plays: declared in its assets, decoded when they load, and played
 // as any sound, by their points.
@@ -68,7 +68,7 @@ describe("Sound files", () => {
       const sample = (index: number, channel: number) => view.getInt16((index * 2 + channel) * 2, true) / 32_767
       expect(sample(0, 0)).toBeCloseTo(0.5, 3)
       expect(sample(0, 1)).toBeCloseTo(-0.25, 3)
-    }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
+    }).pipe(Effect.scoped, Effect.provide(services)),
   )
 
   it.effect("decode a compressed file, mono as mono, at its rate and to its length", () =>
@@ -90,7 +90,7 @@ describe("Sound files", () => {
       const clip = clipsOf(prepared)[0]
       if (clip === undefined) return yield* Effect.die("no clip")
       expect(header(clip.wav)).toEqual({ channels: 1, rate: 48_000 })
-    }).pipe(Effect.provide(BunServices.layer)),
+    }).pipe(Effect.provide(services)),
   )
 
   it.effect("play from partway in, their points where they are in them", () =>
@@ -131,7 +131,7 @@ describe("Sound files", () => {
       expect((yield* trimmed("0.4 seconds", "crack")).message).toBe(
         `"hit" plays on "crack", 300ms into it, which its trimStart of 400ms cuts (in the shot "Black", at 0 s)`,
       )
-    }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
+    }).pipe(Effect.scoped, Effect.provide(services)),
   )
 
   it.effect("loop until their shot ends", () =>
@@ -145,7 +145,7 @@ describe("Sound files", () => {
       if (clip === undefined) return yield* Effect.die("no clip")
       // 1.2 seconds of it, two channels of 16 bits after the header.
       expect(clip.wav.byteLength - 44).toBe(Math.round(1.2 * 44_100) * 4)
-    }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
+    }).pipe(Effect.scoped, Effect.provide(services)),
   )
 
   it.effect("fail the film when the one played isn't in its assets, saying what to declare", () =>
@@ -167,7 +167,7 @@ describe("Sound files", () => {
         `"hit" names another sound file in assets.sounds: make each file once, as a value, and declare that one (in the shot "Black", at 0 s)`,
       )
       expect((yield* Effect.flip(prepare([Hit], twice(Assets.sound("hit", file))))).message).toBe(other.message)
-    }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
+    }).pipe(Effect.scoped, Effect.provide(services)),
   )
 
   it.effect("fail to load when one can't be read or decoded, or two share a name", () =>
@@ -190,7 +190,7 @@ describe("Sound files", () => {
       const Hit = Assets.sound("hit", file)
       const loaded = yield* Assets.load({ ...assets, sounds: [Hit, Hit] }, { fps: 10, width: 40 })
       expect([...loaded.sounds.keys()]).toEqual(["hit"])
-    }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
+    }).pipe(Effect.scoped, Effect.provide(services)),
   )
 
   it("name their points, which a placement checks, and need the film's assets to play", () => {

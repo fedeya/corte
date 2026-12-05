@@ -27,6 +27,7 @@
     "./Cut": "./src/Cut.ts",
     "./Film": "./src/Film.ts",
     "./Footage": "./src/Footage.ts",
+    "./GoogleFonts": "./src/GoogleFonts.ts",
     "./Mix": "./src/Mix.ts",
     "./Moment": "./src/Moment.ts",
     "./Movie": "./src/Movie.ts",

@@ -2,6 +2,7 @@ import { Animation, Space, Video } from "corte"
 import { clamp01, Film, full, lerp, type Part, Stamp, type Token, Typed } from "./look.ts"
 import { Stage, type StageThing } from "./sources.ts"
 import { bar, type Era, eras, height, startOf, total, width } from "./timeline.ts"
+import { Black, Bold, Fell, FellItalic, Mono } from "./fonts.ts"
 
 // Today, and the cut: every frame of the film is a function of its number, so this era can play
 // any of them at once; then the name, in three dimensions, and the end.
@@ -158,7 +159,7 @@ export const Now: Part = (h, { frame }, ctx) => {
       left -= count
       return h.label
         .geometry({ x: 146, y: 470 + index * 58 })
-        .style({ fontSize: 31, fill: plain, family: "Mono" })
+        .style({ fontSize: 31, fill: plain, font: Mono })
         .children(...(count === 0 ? [" "] : Typed(h, tokens, count)))
     })
     const cardIn = Animation.spring({ frame, fps: 30, damping: 18 })
@@ -180,30 +181,25 @@ export const Now: Part = (h, { frame }, ctx) => {
           ),
           h.label
             .geometry({ x: 583, y: 386 })
-            .style({ fontSize: 22, fill: muted, family: "Mono", anchor: "middle" })
+            .style({ fontSize: 22, fill: muted, font: Mono, anchor: "middle" })
             .children("history.ts"),
           ...lines,
         ),
       h.group.opacity(Animation.progress(frame, 10, 10)).children(
         h.label
           .geometry({ x: box.x, y: 268 })
-          .style({ fontSize: 26, fill: lilac, family: "Bold", letterSpacing: 8 })
+          .style({ fontSize: 26, fill: lilac, font: Bold, letterSpacing: 8 })
           .children("FRAME"),
         h.label
           .geometry({ x: box.x - 6, y: 392 })
-          .style({ fontSize: 132, fill: cream, family: "Mono" })
+          .style({ fontSize: 132, fill: cream, font: Mono })
           .children(String(at).padStart(4, "0"), h.span.style({ fontSize: 44, fill: muted }).children(` / ${total}`)),
         h.group
           .shadow({ x: 0, y: 20, blur: 36, color: "#000000", opacity: 0.6 })
           .children(Thumbnail(h, ctx.film(h, at), box)),
         h.label
           .geometry({ x: box.x + 18, y: box.y + 44 })
-          .style({
-            fontSize: 22,
-            fill: night,
-            family: "Mono",
-            box: { fill: lime, padding: { x: 10, y: 5 }, radius: 6 },
-          })
+          .style({ fontSize: 22, fill: night, font: Mono, box: { fill: lime, padding: { x: 10, y: 5 }, radius: 6 } })
           .children(String(yearAt(at))),
         h.rect.geometry({ x: box.x, y: 872, width: box.width, height: 4, radius: 2 }).style({ fill: "#2A2638" }),
         ...eras.map(({ name }) =>
@@ -213,7 +209,7 @@ export const Now: Part = (h, { frame }, ctx) => {
         ),
         h.rect.geometry({ x: playhead - 3, y: 850, width: 6, height: 48, radius: 3 }).style({ fill: lime }),
       ),
-      Stamp(h, frame, ctx, { text: "2026", family: "Black", fill: cream, start: 2 }),
+      Stamp(h, frame, ctx, { text: "2026", font: Black, fill: cream, start: 2 }),
     )
   }
   // Every frame you just saw: the wall of eras, all playing.
@@ -230,7 +226,7 @@ export const Now: Part = (h, { frame }, ctx) => {
       Thumbnail(h, ctx.film(h, startOf(era) + local), { x, y, ...tile }, 14),
       h.label
         .geometry({ x: x + 16, y: y + tile.height - 18 })
-        .style({ fontSize: 22, fill: night, family: "Mono", box: { fill: cream, padding: { x: 8, y: 4 }, radius: 5 } })
+        .style({ fontSize: 22, fill: night, font: Mono, box: { fill: cream, padding: { x: 8, y: 4 }, radius: 5 } })
         .children(String(eras.find(({ name }) => name === era)?.year ?? "")),
     )
   })
@@ -267,14 +263,14 @@ export const Now: Part = (h, { frame }, ctx) => {
                         .style({
                           fontSize: 170,
                           fill: "#FFFFFF",
-                          family: "Black",
+                          font: Black,
                           anchor: "middle",
                           box: { fill: "#3178C6", padding: { x: 40, y: 18 }, radius: 18 },
                         })
                         .children(slam[1])
                     : h.label
                         .geometry({ x: 0, y: 0 })
-                        .style({ fontSize: 200, fill: cream, family: "Black", anchor: "middle" })
+                        .style({ fontSize: 200, fill: cream, font: Black, anchor: "middle" })
                         .children(slam[1]),
                 ),
             ]),
@@ -290,7 +286,7 @@ export const Now: Part = (h, { frame }, ctx) => {
             .children(
               h.label
                 .geometry({ x: 0, y: 0 })
-                .style({ fontSize: 280, fill: cream, family: "Black", anchor: "middle" })
+                .style({ fontSize: 280, fill: cream, font: Black, anchor: "middle" })
                 .children("cut"),
               h.path
                 .geometry({ d: "M -290 -90 L 290 -90" })
@@ -301,7 +297,7 @@ export const Now: Part = (h, { frame }, ctx) => {
         ]),
     ...(frame < 120 || frame >= 240
       ? []
-      : [Stamp(h, frame + 60, ctx, { text: "2026", family: "Black", fill: cream, start: 2 })]),
+      : [Stamp(h, frame + 60, ctx, { text: "2026", font: Black, fill: cream, start: 2 })]),
   )
 }
 
@@ -336,7 +332,7 @@ const Iris = (h: Video.H, center: { x: number; y: number }, radius: number) =>
 
 export const Corte: Part = (h, { frame }, ctx) => {
   // Where each letter stands, from the font the model was cut from: the word is centered.
-  const advance = letters.map((letter) => Video.textWidth(ctx.fonts, letter, 1, "Black"))
+  const advance = letters.map((letter) => Video.textWidth(ctx.fonts, letter, 1, Black))
   const word = advance.reduce((sum, value) => sum + value, 0)
   const centers = advance.map(
     (value, index) =>
@@ -455,7 +451,7 @@ export const Corte: Part = (h, { frame }, ctx) => {
       .children(
         h.label
           .geometry({ x: 0, y: 0 })
-          .style({ fontSize: 76, fill: cream, family: "Black", anchor: "middle" })
+          .style({ fontSize: 76, fill: cream, font: Black, anchor: "middle" })
           .children("TypeScript in. ", h.span.style({ fill: lime }).children("MP4"), " out."),
       ),
     h.stack
@@ -476,7 +472,7 @@ export const Corte: Part = (h, { frame }, ctx) => {
                 .style({
                   fontSize: 24,
                   fill: night,
-                  family: "Bold",
+                  font: Bold,
                   letterSpacing: 2,
                   box: { fill: [lime, cream, lilac, coral][index % 4] ?? lime, padding: { x: 14, y: 7 }, radius: 8 },
                 })
@@ -493,7 +489,7 @@ export const Corte: Part = (h, { frame }, ctx) => {
           .style({
             fontSize: 50,
             fill: cream,
-            family: "Mono",
+            font: Mono,
             anchor: "middle",
             box: { fill: "#0E0C16", padding: { x: 30, y: 14 }, radius: 14, stroke: { color: "#3A3550", width: 2 } },
           })
@@ -518,18 +514,18 @@ export const Corte: Part = (h, { frame }, ctx) => {
             .children(
               h.label
                 .geometry({ x: 960, y: 560 })
-                .style({ fontSize: 190, fill: "#F4EAD5", family: "Fell", anchor: "middle", letterSpacing: 30 })
+                .style({ fontSize: 190, fill: "#F4EAD5", font: Fell, anchor: "middle", letterSpacing: 30 })
                 .children("FIN"),
               h.label
                 .geometry({ x: 960, y: 650 })
-                .style({ fontSize: 34, fill: "#BFB3A0", family: "FellItalic", anchor: "middle" })
+                .style({ fontSize: 34, fill: "#BFB3A0", font: FellItalic, anchor: "middle" })
                 .children("every frame of it TypeScript, drawn by corte"),
               h.label
                 .geometry({ x: 960, y: 980 })
                 .style({
                   fontSize: 28,
                   fill: "#8C8172",
-                  family: "FellItalic",
+                  font: FellItalic,
                   anchor: "middle",
                   maxWidth: 1500,
                   lineHeight: 1.4,

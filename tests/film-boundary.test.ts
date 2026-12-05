@@ -1,9 +1,9 @@
-import { BunServices } from "@effect/platform-bun"
 import { describe, expect, it } from "@effect/vitest"
 import { Clock, Context, Effect, Layer, Random, Schema } from "effect"
 import { stereoPcm16 } from "./fixtures/wav.ts"
 import { assets } from "../examples/hello-video/settings.ts"
 import { Composition, Film, Moment, Speech, Video } from "corte"
+import { services } from "./support.ts"
 
 // Where a film's timeline ends and the real world begins: what's prepared once, before film time,
 // and what the timeline does on each run of a layout.
@@ -60,7 +60,7 @@ describe("Film's timeline and the real world", () => {
       // Loaded once; the timeline ran twice, once to meet its lines and once with their takes.
       expect(loads).toBe(1)
       expect(runs).toBe(2)
-    }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
+    }).pipe(Effect.scoped, Effect.provide(services)),
   )
 
   it.effect("sleeps in film time, reads film time's clock and a seeded Random, the same every layout", () =>

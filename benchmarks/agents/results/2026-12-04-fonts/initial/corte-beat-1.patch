@@ -1,0 +1,62 @@
+ Beat.ts | 54 ++++++++++++++++++++++++++++++++++++++++++++++++++++++
+ 1 file changed, 54 insertions(+)
+diff --git a/Beat.ts b/Beat.ts
+new file mode 100644
+index 0000000..057e3de
+--- /dev/null
++++ b/Beat.ts
+@@ -0,0 +1,54 @@
++import { Effect, Schema } from "effect"
++import { Assets, Composition, Film, Sound, Video } from "corte"
++
++const width = 640
++const height = 360
++const fps = 30
++const beat = 0.5 // seconds, at 120 bpm
++const beatFrames = beat * fps // 15
++const flashFrames = 0.1 * fps // 3
++const square = 120
++
++const Click = Assets.sound("Click", new URL("./assets/click.wav", import.meta.url))
++const Hit = Assets.sound("Hit", new URL("./assets/hit.wav", import.meta.url))
++
++const Flash = (h: Video.H) =>
++  h.rect
++    .geometry({ x: (width - square) / 2, y: (height - square) / 2, width: square, height: square })
++    .style({ fill: "#FFFFFF" })
++
++const Bar = Video.view({
++  name: "Bar",
++  props: Schema.Struct({ color: Schema.String }),
++  reads: { time: Video.Time },
++  view: (h, { color }) =>
++    h.group(
++      h.rect.geometry({ x: 0, y: 0, width, height }).style({ fill: color }),
++      // Beats two and four of the bar.
++      Video.during(h, { key: "beat2", from: beatFrames, durationInFrames: flashFrames }, () => Flash(h)),
++      Video.during(h, { key: "beat4", from: 3 * beatFrames, durationInFrames: flashFrames }, () => Flash(h)),
++    ),
++})
++
++const colors = ["#FF0000", "#0000FF", "#00FF00", "#FFFF00"] as const
++
++const timeline = Effect.gen(function* () {
++  yield* Sound.play(Click)
++  for (const color of colors) {
++    yield* Film.shot(
++      Bar,
++      Effect.gen(function* () {
++        if (color === "#00FF00") yield* Sound.play(Hit)
++        yield* Effect.sleep(`${4 * beat} seconds`)
++        return { color }
++      }),
++      { key: color },
++    )
++  }
++})
++
++export default Film.composition({
++  video: { width, height, fps },
++  assets: { sounds: [Click, Hit] },
++  timeline: () => timeline,
++}).pipe(Composition.entry)

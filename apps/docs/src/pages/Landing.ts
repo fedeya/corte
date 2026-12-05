@@ -73,7 +73,7 @@ const Title = Video.view({
 export default Composition.entry(
   VideoUI.composition({
     video: { width: 1280, height: 720, fps: 30, durationInFrames: 90 },
-    assets: { fonts: { Inter: new URL("./Inter-SemiBold.otf", import.meta.url) } },
+    assets: {},
     component: Title,
   }),
 )`

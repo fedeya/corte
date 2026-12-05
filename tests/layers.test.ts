@@ -1,10 +1,9 @@
-import { BunServices } from "@effect/platform-bun"
 import { expect, it } from "@effect/vitest"
 import { existsSync } from "node:fs"
 import { fileURLToPath } from "node:url"
 import { Effect, FileSystem, Path, Schema } from "effect"
 import { Assets, Rasterizer, Resvg, Scene, Skia, Svg, Video, VideoUI } from "corte"
-import { fonts, resvg } from "./support.ts"
+import { fonts, resvg, services } from "./support.ts"
 
 const viewport = { width: 120, height: 80 }
 const white = "#FFFFFF"
@@ -73,7 +72,7 @@ it.effect(
       expect(beside.at(2, 40)).toEqual([255, 255, 255])
       expect(beside.at(1, 40)).toEqual([0, 0, 0])
       expect(beside.at(3, 40)).toEqual([0, 0, 0])
-    }).pipe(Effect.provide(BunServices.layer)),
+    }).pipe(Effect.provide(services)),
 )
 
 it.effect("draws a full-resolution layer as the group would be drawn, transparency included", () =>
@@ -87,7 +86,7 @@ it.effect("draws a full-resolution layer as the group would be drawn, transparen
     const plain = yield* canvas.rgba(Scene.frame(viewport, Scene.group([Scene.group([...content])])))
     const layered = yield* canvas.rgba(Scene.frame(viewport, Scene.group([layer({}, content)])))
     expect(difference(plain, layered)).toBeLessThanOrEqual(2)
-  }).pipe(Effect.provide(BunServices.layer)),
+  }).pipe(Effect.provide(services)),
 )
 
 it.effect(
@@ -134,7 +133,7 @@ it.effect(
       )
       expect(embedded(shrunk.svg)).toEqual([[120, 80]])
       expect(shrunk.at(60, 40)).toEqual([255, 255, 255])
-    }).pipe(Effect.provide(BunServices.layer)),
+    }).pipe(Effect.provide(services)),
 )
 
 it.effect(
@@ -169,7 +168,7 @@ it.effect(
       const plain = yield* canvas.rgba(row(Scene.group([square(white)])))
       const layered = yield* canvas.rgba(row(layer({}, [square(white)])))
       expect(difference(plain, layered)).toBeLessThanOrEqual(2)
-    }).pipe(Effect.provide(BunServices.layer)),
+    }).pipe(Effect.provide(services)),
 )
 
 it.effect("fades, clips and masks a layer's pixels with its group's own effects", () =>
@@ -207,7 +206,7 @@ it.effect("fades, clips and masks a layer's pixels with its group's own effects"
     )
     expect(masked.at(61, 40)).toEqual([255, 255, 255])
     expect(masked.at(62, 40)).toEqual([0, 0, 0])
-  }).pipe(Effect.provide(BunServices.layer)),
+  }).pipe(Effect.provide(services)),
 )
 
 it.effect("scales images smoothly or as hard-edged pixels", () =>
@@ -255,7 +254,7 @@ it.effect("scales images smoothly or as hard-edged pixels", () =>
     const [red = 0, , blue = 0] = soft.at(19, 10)
     expect(red).toBeLessThan(250)
     expect(blue).toBeGreaterThan(5)
-  }).pipe(Effect.provide(BunServices.layer)),
+  }).pipe(Effect.provide(services)),
 )
 
 it.effect("compiles h.layer to a layer group, and clamps its resolution", () =>
@@ -361,7 +360,7 @@ it.effect(
       // The gradient's ends are nearly black and nearly white: a few dots of the next shade show.
       expect(shareAt(handheld, 0, gameBoy[0])).toBeGreaterThan(0.8)
       expect(shareAt(handheld, 119, gameBoy[3])).toBeGreaterThan(0.8)
-    }).pipe(Effect.provide(BunServices.layer)),
+    }).pipe(Effect.provide(services)),
 )
 
 it.effect("dithers half-transparent pixels to opaque or clear, and keeps the pattern on the layer as it moves", () =>
@@ -397,7 +396,7 @@ it.effect("dithers half-transparent pixels to opaque or clear, and keeps the pat
       }
     }
     expect(same).toBe(true)
-  }).pipe(Effect.provide(BunServices.layer)),
+  }).pipe(Effect.provide(services)),
 )
 
 it.effect("adds grain that is the same for the same seed", () =>
@@ -416,7 +415,7 @@ it.effect("adds grain that is the same for the same seed", () =>
     expect(difference(once, yield* grainy({ kind: "grain", amount: 0.2, seed: 7 }))).toBe(0)
     expect(difference(once, yield* grainy({ kind: "grain", amount: 0.2, seed: 8 }))).toBeGreaterThan(20)
     expect(colorsOf(yield* grainy({ kind: "grain", amount: 0 }))).toEqual(new Set(["#808080"]))
-  }).pipe(Effect.provide(BunServices.layer)),
+  }).pipe(Effect.provide(services)),
 )
 
 it.effect("compiles a layer's filters, and refuses a palette of one color", () =>
@@ -497,7 +496,7 @@ it.effect.skipIf(!skiaBuild)("draws layers on Skia as resvg does", () =>
     }
     // Each frame lets go of its layers' pixels once it's drawn; drawing on still works after many.
     for (let round = 0; round < 3; round++) yield* canvas.png(frame(pixelated(1 / 4, disc)))
-  }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
+  }).pipe(Effect.scoped, Effect.provide(services)),
 )
 
 it.effect("writes a layer as a plain group for a rasterizer that doesn't draw layers", () =>
@@ -516,7 +515,7 @@ it.effect("writes a layer as a plain group for a rasterizer that doesn't draw la
     const drawn = yield* Resvg.svg(loaded)(scene)
     expect(drawn).not.toContain("<ellipse")
     expect(drawn).toContain('preserveAspectRatio="none" image-rendering="optimizeSpeed"')
-  }).pipe(Effect.provide(BunServices.layer)),
+  }).pipe(Effect.provide(services)),
 )
 
 // A still filmed as phone footage: zoomed far past the frame, turned, softened by a blur, in a
@@ -633,5 +632,5 @@ it.effect("blurs a zoomed, turned picture in a layer as it draws it sharp, on ev
       // A blur this small only softens the lines' edges.
       expect(differing / (shown.width * shown.height)).toBeLessThan(0.005)
     }
-  }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
+  }).pipe(Effect.scoped, Effect.provide(services)),
 )

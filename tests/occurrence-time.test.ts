@@ -1,10 +1,10 @@
-import { BunServices } from "@effect/platform-bun"
 import { describe, expect, it } from "@effect/vitest"
 import { Effect, Option } from "effect"
 import { assets } from "../examples/hello-video/settings.ts"
 import { Composition, Cut, Film, Moment, Sound, Speech, Tempo, Video } from "corte"
 import { clipsOf } from "./fixtures/mix.ts"
 import { stereoPcm16 } from "./fixtures/wav.ts"
+import { services } from "./support.ts"
 
 // Where a line or a sound is placed, and where it ends once stopped; and a moment's exact time apart
 // from the frame it's shown in.
@@ -87,7 +87,7 @@ describe("A line or a sound stopped early", () => {
       ])
       // The whole caption, until the cut and its linger: the words cut aren't guessed.
       expect(prepared.captions).toEqual([{ text: "A long one", startFrame: 0, endFrame: 13 }])
-    }).pipe(Effect.provide(BunServices.layer)),
+    }).pipe(Effect.provide(services)),
   )
 })
 
@@ -244,7 +244,7 @@ describe("A moment's exact time and the frame it's shown in", () => {
       let first = 0
       while (view.getInt16(44 + first * channels * 2, true) === 0) first++
       expect(first).toBe(0.05 * rate)
-    }).pipe(Effect.provide(BunServices.layer)),
+    }).pipe(Effect.provide(services)),
   )
 
   it.effect("reads a beat off the frame grid by the frame it's heard in, and the grid by the moment", () =>

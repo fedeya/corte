@@ -1,4 +1,4 @@
-import { Captions, Composition, Cut, Film, Moment, type Scene, Sound, Tempo, Video, VideoUI } from "corte"
+import { type Assets, Captions, Composition, Cut, Film, Moment, Sound, Tempo, Video, VideoUI, type Scene } from "corte"
 import { Effect, Option, Schema } from "effect"
 import { Demo, PixelEra, Triangles } from "./digital.ts"
 import { Corte, Now } from "./finale.ts"
@@ -10,30 +10,12 @@ import { score } from "./score.ts"
 import { cast, type Lines, script } from "./script.ts"
 import { Burn, Stage, Snow, Tunnel } from "./sources.ts"
 import { bar, bpm, type Era, eraAt, eras, fps, height, startOf, width } from "./timeline.ts"
+import { Body, Deco, FellItalic, Mono, Pixel, Michroma, Term, fonts } from "./fonts.ts"
 
 // Cuadro: a brief history of the moving picture, from Muybridge's horse to this file. In
 // Spanish a "cuadro" is a frame of film, and a painting.
 
-const font = (file: string) => new URL(`./assets/fonts/${file}`, import.meta.url)
-
-const assets = {
-  fonts: {
-    Body: font("Inter-SemiBold.otf"),
-    Bold: font("Inter-Bold.otf"),
-    Black: font("InterDisplay-Black.otf"),
-    Mono: font("JetBrainsMono-Medium.ttf"),
-    Fell: font("IMFellEnglishSC-Regular.ttf"),
-    FellItalic: font("IMFellEnglish-Italic.ttf"),
-    Deco: font("Limelight-Regular.ttf"),
-    Space: font("Michroma-Regular.ttf"),
-    Pixel: font("PressStart2P-Regular.ttf"),
-    Term: font("VT323-Regular.ttf"),
-  },
-  defaultFont: "Body",
-  images,
-  videos,
-  sources: [Stage, Snow, Tunnel, Burn],
-}
+const assets = { fonts, images, videos, sources: [Stage, Snow, Tunnel, Burn] }
 
 const parts: Readonly<Record<Era, Part>> = {
   horse: Horse,
@@ -131,7 +113,7 @@ const timeline = () =>
 
 /** How each era sets its subtitles: in its own type, on its own kind of card. */
 interface Look {
-  readonly family: string
+  readonly font: Assets.FontFile
   readonly fontSize: number
   readonly fill: string
   readonly speaker: string
@@ -140,7 +122,7 @@ interface Look {
 }
 
 const intertitle: Look = {
-  family: "FellItalic",
+  font: FellItalic,
   fontSize: 48,
   fill: "#F4EAD5",
   speaker: "#E3B95F",
@@ -153,7 +135,7 @@ const intertitle: Look = {
   },
 }
 const deco: Look = {
-  family: "Deco",
+  font: Deco,
   fontSize: 40,
   fill: "#E6C36A",
   speaker: "#FFFFFF",
@@ -167,7 +149,7 @@ const deco: Look = {
   },
 }
 const modern: Look = {
-  family: "Body",
+  font: Body,
   fontSize: 44,
   fill: "#FFFAED",
   speaker: "#DCFF47",
@@ -181,7 +163,7 @@ const looks: Readonly<Record<Era, Look>> = {
   talkie: deco,
   color: deco,
   tv: {
-    family: "Space",
+    font: Michroma,
     fontSize: 34,
     fill: "#FFFFFF",
     speaker: "#9DB8E0",
@@ -189,21 +171,21 @@ const looks: Readonly<Record<Era, Look>> = {
     box: { fill: "#000000", opacity: 0.75, padding: { x: 24, y: 14 } },
   },
   pixels: {
-    family: "Pixel",
+    font: Pixel,
     fontSize: 28,
     fill: "#FFFFFF",
     speaker: "#FFD23F",
     box: { fill: "#000000", padding: { x: 20, y: 16 } },
   },
   demo: {
-    family: "Term",
+    font: Term,
     fontSize: 58,
     fill: "#7CFF6B",
     speaker: "#FFE66D",
     box: { fill: "#000000", opacity: 0.85, padding: { x: 22, y: 6 } },
   },
   triangles: {
-    family: "Mono",
+    font: Mono,
     fontSize: 34,
     fill: "#FFFFFF",
     speaker: "#DCFF47",
@@ -236,7 +218,7 @@ const Caption = Video.view({
           .style({
             fontSize: look.fontSize,
             fill: look.fill,
-            family: look.family,
+            font: look.font,
             anchor: "middle",
             baseline: "last",
             maxWidth: 1500,
