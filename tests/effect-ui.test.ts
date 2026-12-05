@@ -382,7 +382,7 @@ it.effect("gives what a texture holds its size, so a view that reads it only the
   }),
 )
 
-it.effect("tells a stateful component's textures of one name apart, each at its own size", () =>
+it.effect("draws a stateful component's textures through a view, each at its own size", () =>
   Effect.gen(function* () {
     const Plain = Pixels.source("Plain", { params: Schema.Struct({}), draw: ({ rgba }) => rgba.fill(255) })
     const Fill = Video.view({
@@ -395,22 +395,32 @@ it.effect("tells a stateful component's textures of one name apart, each at its 
         .source(Plain.with({}))
         .geometry({ x: 0, y: 0, width: 40, height: 24 })
         .children(h.texture.name("screen").geometry({ width, height: 3 }).children(Fill(h, {})))
+    // Two textures of one name, drawn by a view the component places with its Model.
+    const Screens = Video.view({
+      name: "Screens",
+      props: Schema.Struct({ wide: Schema.Finite }),
+      view: (h, { wide }) => h.group(Screen(h, 5), Screen(h, wide)),
+    })
     const Wall = Video.component({
       name: "Wall",
       model: Schema.Struct({ wide: Schema.Finite }),
       message: Schema.Never,
-    }).make({ init: () => ({ wide: 9 }), update: {}, view: (h, model) => h.group(Screen(h, 5), Screen(h, model.wide)) })
-    const { scene } = yield* VideoUI.prerender(
-      Wall,
-      {},
-      { width: 40, height: 24 },
-      { shared: [[Video.Size, { width: 40, height: 24 }]] },
-    )
+    }).make({ init: () => ({ wide: 9 }), update: {}, view: (h, model) => Screens(h, { props: { wide: model.wide } }) })
+    const shared = { shared: [[Video.Size, { width: 40, height: 24 }]] } as const
+    const { scene } = yield* VideoUI.prerender(Wall, {}, { width: 40, height: 24 }, shared)
     expect(
       JSON.stringify(scene)
         .match(/"_tag":"Rect"[^}]*/g)
         ?.map((rect) => rect.match(/"width":(\d+)/)?.[1]),
     ).toEqual(["5", "9"])
+    // Drawn in the component's own view, it says where to draw it instead.
+    const Direct = Video.component({ name: "Direct", model: Schema.Struct({}), message: Schema.Never }).make({
+      init: () => ({}),
+      update: {},
+      view: (h) => Screen(h, 5),
+    })
+    const failed = yield* Effect.flip(VideoUI.prerender(Direct, {}, { width: 40, height: 24 }, shared))
+    expect(failed.message).toContain("draw this one in a Video.view, and place that view where it goes")
   }),
 )
 

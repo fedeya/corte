@@ -499,7 +499,7 @@ class Texture<Msg, R = never> extends View.ElementBuilder<Msg, R> {
     // in it would be.
     if (drawing === undefined) {
       throw new Error(
-        "A texture is drawn by a view, or a part Video.during, Video.at or Video.sized draws: make this one in one",
+        "A texture is drawn by a Video.view, or a part Video.during, Video.at or Video.sized draws: draw this one in a Video.view, and place that view where it goes",
       )
     }
     const named = typeof paint === "object" && paint !== null && "name" in paint ? String(paint.name) : ""
@@ -596,36 +596,14 @@ const vocabulary: View.Vocabulary<Elements> = {
   textParents,
 }
 
-const define = Component.withElements(vocabulary)
-
-// A component's view, as `make` takes it: the helper, then the Model and what else it passes on.
-type ViewOf = (h: View.HelperBase<unknown, unknown>, ...rest: ReadonlyArray<unknown>) => unknown
-
-// What `make` takes, its view drawing with a count of its own of the textures it draws.
-const counted = <Spec extends { readonly view?: ViewOf | undefined }>(spec: Spec): Spec => {
-  const { view } = spec
-  if (view === undefined) return spec
-  return {
-    ...spec,
-    view: (h: View.HelperBase<unknown, unknown>, ...rest: ReadonlyArray<unknown>) =>
-      countingTextures(h, () => view(h, ...rest)),
-  }
-}
-
 /**
  * Defines a video component with a Model and messages, such as one that replays recorded edits.
+ * Its view draws textures through a `Video.view` it places, which tells a view's textures of one
+ * name apart: drawn in its own view, a texture fails, saying so.
  *
  * @category views
  */
-export const component =
-  // Define's overloads each infer from what they're given, so no typed function implements them:
-  // this forwards its arguments untyped, as Effect UI's own `withElements` does, and gives `make` a
-  // view that counts the textures it draws, so a view's textures of one name are told apart.
-  /* oxlint-disable typescript/no-explicit-any, typescript/no-unsafe-argument, typescript/no-unsafe-type-assertion */
-  ((options: any, extra?: any) => ({
-    make: (spec: any) => define(options, extra).make(counted(spec)),
-  })) as Component.Define<Elements>
-/* oxlint-enable typescript/no-explicit-any, typescript/no-unsafe-argument, typescript/no-unsafe-type-assertion */
+export const component = Component.withElements(vocabulary)
 
 /**
  * The size of the frame, in pixels: `reads: { size: Video.Size }`, then `h.reads.size`. VideoUI
