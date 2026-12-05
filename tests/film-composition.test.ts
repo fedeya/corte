@@ -311,7 +311,6 @@ describe("Cut.beat", () => {
     end: at(10),
     fps: Moment.FrameRate.make(4),
     shots: [],
-    nests: {},
     tempo: [
       { at: Moment.zero, bpm: 120, beatsPerBar: 4 },
       { at: at(3), bpm: 60, beatsPerBar: 3 },
