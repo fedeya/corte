@@ -2,6 +2,7 @@ import { BunRuntime, BunServices } from "@effect/platform-bun"
 import type * as Markdown from "effect/ui/html/Markdown"
 import * as MarkdownParser from "effect/ui/html/MarkdownParser"
 import { Console, Effect, FileSystem, Path, Predicate, Result, Schema } from "effect"
+import { format } from "oxfmt"
 import ts from "typescript"
 import { type Entry, Group, type Module, ReferenceJson } from "../apps/docs/src/reference.ts"
 
@@ -115,17 +116,150 @@ const program = Effect.gen(function* () {
     const type = checker.getTypeOfSymbolAtLocation(target, declaration)
     const calls = type.getCallSignatures()
     // Written as declarations, so the docs highlight them as TypeScript.
-    return calls.length > 0
-      ? {
-          kind: "function",
-          signature: calls
-            .map((call) => `function ${name}${checker.signatureToString(call, declaration, flags)}`)
-            .join("\n"),
-        }
-      : { kind: "const", signature: `const ${name}: ${checker.typeToString(type, declaration, flags)}` }
+    if (calls.length > 0) {
+      return { kind: "function", signature: calls.map((call) => functionSignature(name, call, declaration)).join("\n") }
+    }
+    // A Schema's own type spells out every schema inside it: what a reader needs is the kind of
+    // Schema it is and the values it decodes to, with the types corte names called by their names.
+    const written = checker.typeToString(type, declaration, flags)
+    const values = valuesOf(type)
+    if (values === undefined) return { kind: "const", signature: `const ${name}: ${show(type, declaration, 1)}` }
+    const kind = written.length > 60 ? written.replace(/<[\s\S]*$/, "<…>") : written
+    const shown = show(values, declaration, 0)
+    // Values that are plain strings or numbers need no type of their own to say so.
+    if (["string", "number", "boolean"].includes(shown)) return { kind: "const", signature: `const ${name}: ${kind}` }
+    // A Schema usually has a type of its name for its values; one that hasn't says whose they are.
+    const alias = target.flags & ts.SymbolFlags.Type ? name : `${name}Type`
+    const label = alias === name ? `${name}'s values` : `typeof ${name}.Type`
+    return { kind: "const", signature: `const ${name}: ${kind}\n\n// ${label}\ntype ${alias} = ${shown}` }
+  }
+
+  /** The type of the values a Schema decodes to, or nothing for a value that isn't a Schema. */
+  const valuesOf = (type: ts.Type): ts.Type | undefined => {
+    const decoded = checker.getPropertyOfType(type, "Type")
+    return decoded === undefined || checker.getPropertyOfType(type, "ast") === undefined
+      ? undefined
+      : checker.getTypeOfSymbol(decoded)
+  }
+
+  // The types corte exports, by identity, and the module whose export is being described: a type is
+  // called by its name, qualified when it's another module's, `Scene.Fill`, instead of spelled out.
+  const known = new Map<ts.Type, { readonly module: string; readonly name: string }>()
+  let describing = ""
+  const nameOf = (type: ts.Type) => {
+    const found = known.get(type)
+    return found === undefined ? undefined : found.module === describing ? found.name : `${found.module}.${found.name}`
+  }
+
+  const isObject = (type: ts.Type): type is ts.ObjectType => (type.flags & ts.TypeFlags.Object) !== 0
+  // Arrays, tuples and generic interfaces, `Component.SharedKey<"TimeProvider", Now>`.
+  const isReference = (type: ts.Type): type is ts.TypeReference =>
+    isObject(type) && (type.objectFlags & ts.ObjectFlags.Reference) !== 0
+
+  /** A type as TypeScript, its parts that corte names by their names; the outermost spelled out at depth 0. */
+  const show = (type: ts.Type, at: ts.Node, depth: number): string => {
+    const named = depth === 0 ? undefined : nameOf(type)
+    if (named !== undefined) return named
+    if (depth > 6) return checker.typeToString(type, at, flags)
+    const inner = (part: ts.Type) => show(part, at, depth + 1)
+    if (type.isUnion()) {
+      // A boolean is a union of true and false, as TypeScript keeps it.
+      const parts = type.types.map(inner)
+      const merged =
+        parts.includes("true") && parts.includes("false")
+          ? ["boolean", ...parts.filter((part) => part !== "true" && part !== "false")]
+          : parts
+      return [...new Set(merged)].join(" | ")
+    }
+    if (isReference(type) && checker.isArrayType(type)) {
+      const [element] = checker.getTypeArguments(type)
+      return element === undefined ? checker.typeToString(type, at, flags) : `ReadonlyArray<${inner(element)}>`
+    }
+    if (isReference(type) && checker.isTupleType(type)) {
+      return `readonly [${checker.getTypeArguments(type).map(inner).join(", ")}]`
+    }
+    const alias = type.aliasSymbol
+    if (alias !== undefined && type.aliasTypeArguments !== undefined && type.aliasTypeArguments.length > 0) {
+      const head = checker.typeToString(type, at, flags).replace(/<[\s\S]*$/, "")
+      return `${head}<${type.aliasTypeArguments.map(inner).join(", ")}>`
+    }
+    if (isReference(type)) {
+      const args = checker.getTypeArguments(type)
+      if (args.length > 0) {
+        const head = checker.typeToString(type, at, flags).replace(/<[\s\S]*$/, "")
+        return `${head}<${args.map(inner).join(", ")}>`
+      }
+    }
+    const anonymous =
+      isObject(type) &&
+      (type.objectFlags & (ts.ObjectFlags.Anonymous | ts.ObjectFlags.Mapped)) !== 0 &&
+      type.getCallSignatures().length === 0 &&
+      alias === undefined
+    if (!anonymous) return checker.typeToString(type, at, flags)
+    const fields = checker.getPropertiesOfType(type).map((property) => {
+      const optional = property.flags & ts.SymbolFlags.Optional
+      const value = checker.getNonNullableType(checker.getTypeOfSymbolAtLocation(property, at))
+      const key = /^[A-Za-z_$][\w$]*$/.test(property.name) ? property.name : JSON.stringify(property.name)
+      return `${key}${optional ? "?" : ""}: ${inner(value)}`
+    })
+    return `{ ${fields.join("; ")} }`
+  }
+
+  // A parameter written as a pattern, `{ fontSize, fill }`, is printed as `options`: its type says the rest.
+  const printer = ts.createPrinter({ removeComments: true })
+  const nodeFlags =
+    ts.NodeBuilderFlags.NoTruncation |
+    ts.NodeBuilderFlags.UseAliasDefinedOutsideCurrentScope |
+    ts.NodeBuilderFlags.IgnoreErrors
+  // A long list of type parameters, one a line, buries the parameters: past a line's worth, each is
+  // its name alone, without its bound or default, as a reader calling the function passes none.
+  const briefly = (
+    parameters: ts.NodeArray<ts.TypeParameterDeclaration> | undefined,
+    source: ts.SourceFile,
+  ): ReadonlyArray<ts.TypeParameterDeclaration> | undefined => {
+    if (parameters === undefined) return undefined
+    const written = parameters.map((parameter) => printer.printNode(ts.EmitHint.Unspecified, parameter, source))
+    return written.join(", ").length <= 60
+      ? parameters
+      : parameters.map((parameter) => ts.factory.createTypeParameterDeclaration(undefined, parameter.name))
+  }
+  const functionSignature = (name: string, call: ts.Signature, declaration: ts.Declaration): string => {
+    const node = checker.signatureToSignatureDeclaration(
+      call,
+      ts.SyntaxKind.FunctionDeclaration,
+      declaration,
+      nodeFlags,
+    )
+    if (node === undefined || !ts.isFunctionDeclaration(node)) {
+      return `function ${name}${checker.signatureToString(call, declaration, flags)}`
+    }
+    const named = ts.factory.updateFunctionDeclaration(
+      node,
+      node.modifiers,
+      node.asteriskToken,
+      ts.factory.createIdentifier(name),
+      briefly(node.typeParameters, declaration.getSourceFile()),
+      node.parameters.map((parameter) =>
+        ts.isIdentifier(parameter.name)
+          ? parameter
+          : ts.factory.updateParameterDeclaration(
+              parameter,
+              parameter.modifiers,
+              parameter.dotDotDotToken,
+              "options",
+              parameter.questionToken,
+              parameter.type,
+              undefined,
+            ),
+      ),
+      node.type,
+      undefined,
+    )
+    return printer.printNode(ts.EmitHint.Unspecified, named, declaration.getSourceFile()).replace(/;$/, "")
   }
 
   const describe = (module: string, symbol: ts.Symbol): Described => {
+    describing = module
     const target = symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol
     const name = symbol.getName()
     const owner = `${module}.${name}`
@@ -159,6 +293,24 @@ const program = Effect.gen(function* () {
 
   const source = program.getSourceFile(corte)
   const root_ = source === undefined ? undefined : checker.getSymbolAtLocation(source)
+  // Every type corte names, before any is described: a type and the values of a Schema of one name.
+  for (const symbol of root_ === undefined ? [] : checker.getExportsOfModule(root_)) {
+    if (!(symbol.flags & ts.SymbolFlags.Alias)) continue
+    for (const member of checker.getExportsOfModule(checker.getAliasedSymbol(symbol))) {
+      const target = member.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(member) : member
+      const entry = { module: symbol.getName(), name: member.getName() }
+      // Only shapes are named: a Schema of numbers doesn't make `number` its own.
+      const name = (type: ts.Type | undefined) => {
+        if (type === undefined || known.has(type)) return
+        if (type.flags & (ts.TypeFlags.Object | ts.TypeFlags.Intersection)) known.set(type, entry)
+        else if (type.isUnion() && type.types.some((part) => part.flags & ts.TypeFlags.Object)) known.set(type, entry)
+      }
+      if (target.flags & (ts.SymbolFlags.TypeAlias | ts.SymbolFlags.Interface)) {
+        name(checker.getDeclaredTypeOfSymbol(target))
+      }
+      if (target.flags & ts.SymbolFlags.Variable) name(valuesOf(checker.getTypeOfSymbol(target)))
+    }
+  }
   const modules: Array<Module> = (root_ === undefined ? [] : checker.getExportsOfModule(root_)).flatMap((symbol) => {
     const name = symbol.getName()
     const declaration = symbol.declarations?.[0]
@@ -247,10 +399,35 @@ const program = Effect.gen(function* () {
     }
   }
 
+  // Signatures broken into lines as the repo formats code, narrower than its code is, to fit the
+  // page. A function or a const is declared to be formatted, since it has no body; an elided type
+  // argument is a name meanwhile.
+  const tidy = Effect.fnUntraced(function* (entry: Entry) {
+    if (entry.kind !== "function" && entry.kind !== "const") return entry
+    const declared = entry.signature.replaceAll("<…>", "<Elided>").replaceAll(/^(function|const) /gm, "declare $1 ")
+    const result = yield* Effect.promise(() =>
+      format("signature.ts", declared, { printWidth: 80, semi: false, objectWrap: "collapse" }),
+    )
+    if (result.errors.length > 0) return entry
+    const signature = result.code
+      .trimEnd()
+      .replaceAll(/^declare /gm, "")
+      .replaceAll("<Elided>", "<…>")
+    return { ...entry, signature }
+  })
+  const tidied: Array<Module> = yield* Effect.forEach(modules, (module) =>
+    Effect.map(
+      Effect.forEach(module.categories, (category) =>
+        Effect.map(Effect.forEach(category.entries, tidy), (entries) => ({ ...category, entries })),
+      ),
+      (categories) => ({ ...module, categories }),
+    ),
+  )
+
   // Written even when incomplete, so the docs site still builds what there is.
   const output = path.join(root, "apps/docs/src/generated/api.json")
   yield* fs.makeDirectory(path.dirname(output), { recursive: true })
-  yield* fs.writeFileString(output, `${yield* Schema.encodeEffect(ReferenceJson)(modules)}\n`)
+  yield* fs.writeFileString(output, `${yield* Schema.encodeEffect(ReferenceJson)(tidied)}\n`)
   const count = modules.reduce(
     (total, module) => total + module.categories.reduce((sum, category) => sum + category.entries.length, 0),
     0,
