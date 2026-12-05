@@ -439,14 +439,26 @@ export const check = Effect.fnUntraced(function* <E>(prepared: Composition.Prepa
       else seen.frames++
       continue
     }
-    // Written as a render writes it for resvg, without the pictures: a node resvg couldn't reach, once
-    // for each node.
-    const unreached = yield* Svg.reach({ scene: built.value, fonts: assets.fonts, hrefs: placeholders(assets) }).pipe(
+    // Written as a render writes it for resvg, without the pictures: a node resvg couldn't reach, or
+    // text it couldn't set, once for each node.
+    const stopped = yield* Svg.reach({ scene: built.value, fonts: assets.fonts, hrefs: placeholders(assets) }).pipe(
       Effect.as(undefined),
-      Effect.catchTag("OutOfReachError", Effect.succeed),
+      Effect.catchTags({
+        OutOfReachError: (error) => Effect.succeed(error),
+        TextWithoutFontError: (error) => Effect.succeed(error),
+      }),
       // What else stops writing it, a name it doesn't declare, is found below.
       Effect.orElseSucceed(() => undefined),
     )
+    // The picture, as the renderer lays it out.
+    const laid = Svg.layout(built.value, assets.fonts)
+    // Text with no font is found in the picture, below, where the layout reaches it. Where it doesn't,
+    // as text the layout passes by because it can't show, the render still stops on it: it's broken.
+    const unreached =
+      stopped?._tag === "TextWithoutFontError" &&
+      laid.some(({ node, text }) => node === stopped.node && text?.fontless === true)
+        ? undefined
+        : stopped
     if (unreached !== undefined) {
       const id = `${unreached._tag}:${unreached.node}`
       const seen = broken.get(id)
@@ -455,10 +467,9 @@ export const check = Effect.fnUntraced(function* <E>(prepared: Composition.Prepa
         broken.set(id, { firstFrame: frame, frames: 1, code, message })
       } else seen.frames++
     }
-    // The picture, as the renderer lays it out: each finding once for a node and its shot, missing
-    // characters once for the characters, whatever text they're in, and an SVG's missing fonts once
-    // for the image, wherever it's drawn.
-    const laid = Svg.layout(built.value, assets.fonts)
+    // The picture: each finding once for a node and its shot, missing characters once for the
+    // characters, whatever text they're in, and an SVG's missing fonts once for the image, wherever
+    // it's drawn.
     const shot = shotAt(frame)
     for (const { sinceBefore = false, ...found } of pictureOf(laid, before, whole, safe, svgOf)) {
       const id =
