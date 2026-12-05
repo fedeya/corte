@@ -465,6 +465,14 @@ class Texture<Msg, R = never> extends View.ElementBuilder<Msg, R> {
   }
 
   /**
+   * Its key among its siblings, given before its children: what it holds is placed under it, so it
+   * keeps what it holds when textures of its name come and go before it.
+   */
+  override key<This extends Texture<Msg, R>>(this: This & { readonly "~filled"?: undefined }, key: string): This {
+    return View.withFields(this, { elementKey: key })
+  }
+
+  /**
    * What it draws, laid out in its own pixels: `Video.Size` inside is the texture's. Its size is
    * given first and stays: what it holds is laid out at that size, so `geometry` can't follow.
    * Textures of one name in one view are told apart in the order it draws them; one keyed before
@@ -473,7 +481,7 @@ class Texture<Msg, R = never> extends View.ElementBuilder<Msg, R> {
   children<This, const C extends ReadonlyArray<DrawnInput<Msg, unknown>>>(
     this: This,
     ...inputs: C
-  ): Filled<View.WithRequirements<This, View.Requirements<C[number]>>>
+  ): Filled<View.WithRequirements<This, Exclude<View.Requirements<C[number]>, Component.Shared<"SizeProvider">>>>
   children(...inputs: ReadonlyArray<View.Input<Msg, unknown>>): unknown {
     // `Needs` gives `children` only once `geometry` is given, so the size is here.
     const paint = this.elementProps["paint"]
@@ -506,11 +514,14 @@ class Texture<Msg, R = never> extends View.ElementBuilder<Msg, R> {
   }
 }
 
-// A texture with what it holds: its contents were laid out at its size, so its size is settled. A
-// `geometry` after `children` would draw the texture at one size and lay out what it holds at another.
-// The mark a filled texture carries, which its `geometry` refuses: the message is what the type
-// checker prints. Methods that hand the texture back, such as `key` and `name`, keep it.
-type Filled<B> = B & { readonly "~filled": "a texture's size is given before its children, which are laid out at it" }
+// A texture with what it holds: its contents were laid out at its size, under its key, so both are
+// settled. A `geometry` after `children` would draw the texture at one size and lay out what it holds
+// at another, and a `key` after them wouldn't reach what it holds. The mark a filled texture carries,
+// which `geometry` and `key` refuse: the message is what the type checker prints. Methods that hand
+// the texture back, such as `name`, keep it.
+type Filled<B> = B & {
+  readonly "~filled": "a texture's size and key are given before its children, which are laid out at that size under that key"
+}
 
 // An element or a node, as a view returns one: not a list, text or nothing.
 const isContent = <Msg>(input: View.Input<Msg, unknown> | undefined): input is View.Content<Msg, unknown> =>

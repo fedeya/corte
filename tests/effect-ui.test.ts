@@ -356,6 +356,32 @@ it.effect("lays out textures side by side, and one inside another, each at its o
   }).pipe(Effect.provide(services)),
 )
 
+it.effect("gives what a texture holds its size, so a view that reads it only there needs no other", () =>
+  Effect.gen(function* () {
+    const Plain = Pixels.source("Plain", { params: Schema.Struct({}), draw: ({ rgba }) => rgba.fill(255) })
+    const Fill = Video.view({
+      name: "Fill",
+      reads: { size: Video.Size },
+      view: (h) => h.rect.geometry({ x: 0, y: 0, width: h.reads.size.width, height: 1 }),
+    })
+    // Rendered with nothing shared: the texture is the only owner of its size the view needs.
+    const Screen = Video.view({
+      name: "Screen",
+      view: (h) =>
+        h.pixels
+          .source(Plain.with({}))
+          .geometry({ x: 0, y: 0, width: 4, height: 4 })
+          .children(h.texture.name("a").geometry({ width: 2, height: 2 }).children(Fill(h, {}))),
+    })
+    const { scene } = yield* VideoUI.prerender(Screen, {}, { width: 4, height: 4 })
+    expect(
+      JSON.stringify(scene)
+        .match(/"_tag":"Rect"[^}]*/g)
+        ?.map((rect) => rect.match(/"width":(\d+)/)?.[1]),
+    ).toEqual(["2"])
+  }),
+)
+
 it.effect("tells a stateful component's textures of one name apart, each at its own size", () =>
   Effect.gen(function* () {
     const Plain = Pixels.source("Plain", { params: Schema.Struct({}), draw: ({ rgba }) => rgba.fill(255) })

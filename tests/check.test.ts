@@ -538,19 +538,21 @@ describe("corte check", () => {
         ])
         expect(picture[0]?.message).toMatch(/lies wholly outside it, so it doesn't show: .*own 100×40 pixels/)
 
-        // What a texture holds is laid out at its size, so the size can't change after it.
+        // What a texture holds is laid out at its size, under its key, so neither can change after it.
         const Resized = Video.view({
           name: "Resized",
           view: (h) => {
             const screen = h.texture
               .name("screen")
+              .key("s")
               .geometry({ width: 100, height: 40 })
               .children(Caption(h, {}))
-              .key("s")
+            // @ts-expect-error a texture's size and key are given before its children
+            void screen.key("t")
             // Nor after what hands the texture back: a new name, a prop, more children.
-            // @ts-expect-error a texture's size is given before its children, which are laid out at it
+            // @ts-expect-error a texture's size and key are given before its children
             void screen.name("other").prop("corte/note", 1).children(h.group()).geometry({ width: 1, height: 1 })
-            // @ts-expect-error a texture's size is given before its children, which are laid out at it
+            // @ts-expect-error a texture's size and key are given before its children
             return screen.geometry({ width: 320, height: 180 })
           },
         })
