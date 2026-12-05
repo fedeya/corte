@@ -26,6 +26,8 @@ const stage = { x: 260, y: -40, width: 960, height: 700 }
 const edge = 560
 const fade = 220
 const margin = 64
+// The mark and the domain, centered on this line, near the bottom edge.
+const footer = 556
 
 export const CardProps = Schema.Struct({
   /** Over the title, in small capitals: what kind of page it is. */
@@ -74,7 +76,7 @@ const Card = Video.view({
         .row()
         .gap(16)
         .align("center")
-        .translateBy({ x: margin, y: 512 })
+        .translateBy({ x: margin, y: footer })
         .children(
           h.group
             .clip({ x: 0, y: 0, width: 52, height: 52, radius: 12 })
