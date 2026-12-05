@@ -126,8 +126,8 @@ export const Beret = (h: Video.H, x: number, y: number, tilt: number, size: numb
     .transform({ rotation: tilt })
     .children(Key(h, "beret", 0, size * 0.06, size / 1.458))
 
-/** About how wide a line of the cards' letters is, in shares of its size: to keep it inside the rule. */
-const cardWidth = (line: string) => line.length * 0.6
+/** About how wide a line of the cards' letters is, in shares of its size (Limelight with its spacing measures 0.46): to keep it inside the rule. */
+const cardWidth = (line: string) => line.length * 0.48
 
 /**
  * An intertitle: the picture gives way to a black card in a double rule with corner leaves, and the
