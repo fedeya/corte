@@ -1,4 +1,5 @@
 import * as Cause from "effect/Cause"
+import * as Schema from "effect/Schema"
 import { hash } from "./internal/hash.ts"
 
 /**
@@ -10,6 +11,29 @@ export type Easing = (progress: number) => number
 
 const clamp01 = (value: number) => Math.max(0, Math.min(1, value))
 const backOvershoot = 1.70158
+
+/**
+ * The easings' names, as a Schema: for a view whose props carry an easing, which cross the runtime
+ * as data, `props: Schema.Struct({ easing: Animation.EasingNames })`.
+ *
+ * @category easing
+ */
+export const EasingNames = Schema.Literals([
+  "linear",
+  "easeIn",
+  "easeOut",
+  "easeInOut",
+  "backOut",
+  "backIn",
+  "elasticOut",
+])
+
+/**
+ * The name of an easing: `"linear"`, `"easeOut"`, `"backOut"`, …, as `EasingNames` decodes it.
+ *
+ * @category easing
+ */
+export type EasingName = typeof EasingNames.Type
 
 /**
  * The easings, by name: what `progress`, `interpolate` and `Moment.progress` take as a name, or
@@ -27,14 +51,8 @@ export const Easing = {
   /** Pulls back first, then goes: good for things that leave. */
   backIn: (t) => (backOvershoot + 1) * t ** 3 - backOvershoot * t ** 2,
   elasticOut: (t) => (t === 0 || t === 1 ? t : 2 ** (-10 * t) * Math.sin((t * 10 - 0.75) * ((2 * Math.PI) / 3)) + 1),
-} as const satisfies Record<string, Easing>
+} as const satisfies Record<EasingName, Easing>
 
-/**
- * The name of an easing in `Easing`: `"linear"`, `"easeOut"`, `"backOut"`, ….
- *
- * @category easing
- */
-export type EasingName = keyof typeof Easing
 
 const curveOf = (easing: Easing | EasingName): Easing => (typeof easing === "string" ? Easing[easing] : easing)
 
