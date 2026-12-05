@@ -1,9 +1,10 @@
 import type * as Component from "effect/ui/Component"
 import * as Effect from "effect/Effect"
 import * as Schema from "effect/Schema"
-import { Cut, Shape } from "../cut.ts"
+import { Shape } from "../cut.ts"
 import { component } from "../effect-ui/elements.ts"
 import { prerender, type SceneTreeError } from "../effect-ui/renderer.ts"
+import { CutProvider } from "./cut-provider.ts"
 import type { Fonts, Now } from "../effect-ui/shared.ts"
 import type { View } from "../film.ts"
 import type * as Scene from "../scene.ts"
@@ -26,15 +27,6 @@ export type Draw = (at: ShotAt) => Effect.Effect<Scene.Frame, SceneTreeError>
 export type Drawer = (
   recorded: { readonly props: unknown } | { readonly value: unknown },
 ) => Effect.Effect<Draw, Schema.SchemaError>
-
-/** Shares the film's cut with everything below it. */
-const CutProvider = component({
-  name: "CutProvider",
-  props: Schema.Struct({ cut: Shape }),
-  model: Schema.Struct({}),
-  message: Schema.Never,
-  shares: { key: Cut, schema: Shape, value: ({ props }) => props.cut },
-}).make({ init: () => ({}), update: {} })
 
 /**
  * What draws the shots of `view`, and, with `shares`, under an owner of that key. A layout makes one

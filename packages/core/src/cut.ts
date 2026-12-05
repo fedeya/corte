@@ -113,6 +113,50 @@ export const at = (cut: Shape, moment: Moment.Moment): Option.Option<Placement> 
 }
 
 /**
+ * Whether a placement is a shot of `view`, told by the view itself rather than its name written out,
+ * as a `Schema.TaggedUnion`'s `guards` tell a case: a view renamed or misspelled doesn't compile.
+ * With `Option.exists`, whether the shot on screen is one.
+ *
+ * ```ts
+ * import { Option, Schema } from "effect"
+ * import { Captions, Cut, Video } from "corte"
+ *
+ * const Night = Video.view({ name: "Night", view: (h) => h.rect.geometry({ x: 0, y: 0, width: 1920, height: 1080 }) })
+ *
+ * // A caption that turns gold over the night shot.
+ * export const Caption = Video.view({
+ *   name: "Caption",
+ *   props: Schema.Struct({ caption: Captions.Active }),
+ *   reads: { time: Video.Time, cut: Cut.Cut },
+ *   view: (h, { caption }) => {
+ *     const night = Option.exists(Cut.at(h.reads.cut, h.reads.time.at), Cut.is(Night))
+ *     return h.label
+ *       .geometry({ x: 960, y: 1000 })
+ *       .style({ fontSize: 44, fill: night ? "#FFD048" : "#FFFFFF", anchor: "middle" })
+ *       .children(caption.text)
+ *   },
+ * })
+ * ```
+ *
+ * @category finding
+ */
+export const is =
+  <const Name extends string>(view: { readonly definition: { readonly name: Name } }) =>
+  (placement: Placement): placement is Placement & { readonly view: Name } =>
+    placement.view === view.definition.name
+
+/**
+ * Whether a placement is a shot of any of `views`, as a `Schema.TaggedUnion`'s `isAnyOf` tells a
+ * value of any of its cases: for a stretch of the film drawn by several views.
+ *
+ * @category finding
+ */
+export const isAnyOf =
+  <const Name extends string>(views: ReadonlyArray<{ readonly definition: { readonly name: Name } }>) =>
+  (placement: Placement): placement is Placement & { readonly view: Name } =>
+    views.some((view) => placement.view === view.definition.name)
+
+/**
  * Where a moment falls on the film's beat: its beat and bar since the film began, the beat in its
  * bar, and how far through that beat it is, at the tempo then. `Cut.beat` finds it.
  *

@@ -22,6 +22,7 @@ import { drawerOf } from "./internal/film-render.ts"
 import { captionsOf } from "./internal/film-sound.ts"
 import * as FilmTime from "./internal/film-time.ts"
 import { framesBefore } from "./internal/frames.ts"
+import type { ReadsOnly } from "./internal/reads.ts"
 import { blend } from "./internal/transition.ts"
 import {
   now as filmNow,
@@ -109,14 +110,8 @@ export type WithoutProps<Props> = [keyof Props] extends [never]
   ? unknown
   : { readonly "a shot that shares a value draws a view without props": never }
 
-/**
- * A view that reads no key of its own: one that does needs its shot to share it.
- *
- * @category type-level
- */
-export type ReadsNoKey<S> = [Exclude<S, Provided | Component.Shared<"CutProvider">>] extends [never]
-  ? unknown
-  : { readonly "this view reads a key: share it, Film.shot(view, program, { shares: Key })": S }
+// What every shot's view is given.
+type Given = Provided | Component.Shared<"CutProvider">
 
 /**
  * How a shot is told apart and how it enters: its `key`, and its `enter` transition.
@@ -174,7 +169,11 @@ export function shot<
   R = never,
   S = never,
 >(
-  view: View<Name, Props, Model, Msg, Events, S> & ReadsNoKey<S>,
+  view: View<Name, Props, Model, Msg, Events, S> &
+    ReadsOnly<
+      Exclude<S, Given>,
+      "a shot's view reads only Video.Time, Video.Fonts and Cut.Cut: share the rest, Film.shot(view, program, { shares: Key })"
+    >,
   program: Effect.Effect<A, E, R>,
   options?: ShotOptions,
 ): Effect.Effect<A, E, Exclude<R, Scope.Scope> | Timeline>
@@ -193,8 +192,14 @@ export function shot<
   A,
   E = never,
   R = never,
+  S = never,
 >(
-  view: View<Name, Props, Model, Msg, Events, Component.Shared<NoInfer<Owner>>> & WithoutProps<Props>,
+  view: View<Name, Props, Model, Msg, Events, S> &
+    ReadsOnly<
+      Exclude<S, Given | Component.Shared<NoInfer<Owner>>>,
+      "a shot's view reads only Video.Time, Video.Fonts, Cut.Cut and the key its shot shares"
+    > &
+    WithoutProps<Props>,
   program: Effect.Effect<A, E, R>,
   options: ShotOptions & { readonly shares: Component.SharedKey<Owner, A> },
 ): Effect.Effect<A, E, Exclude<R, Scope.Scope> | Timeline>
@@ -949,7 +954,7 @@ export interface Options<Props, E, R, RA, S, C = never> {
   readonly timeline: (props: Props) => Effect.Effect<void, E, R>
   /**
    * Its captions, from the lines said with a caption: how long each stays after its line ends, and
-   * how it's burned in over the picture, such as `VideoUI.overlay(Caption, …)`. Without `draw`,
+   * how it's burned in over the picture, such as `VideoUI.overlay(Caption)`. Without `draw`,
    * captions are only exported, by `corte captions`. What drawing one fails with is in `C`.
    */
   readonly captions?: Captions.Options<C> | undefined
@@ -1283,7 +1288,7 @@ const prepare = Effect.fnUntraced(function* <E, R, RA, S, C>(
     const picture = yield* pictureAt(frame)
     const caption = drawCaption === undefined ? undefined : Captions.at(cues, frame)
     if (drawCaption === undefined || caption === undefined) return picture
-    const drawn = yield* drawCaption(caption, { frame, video, fonts: assets.fonts })
+    const drawn = yield* drawCaption(caption, { frame, video, fonts: assets.fonts, cut })
     const overlay = Decoded.has(drawn)
       ? drawn
       : yield* Scene.decode(drawn).pipe(

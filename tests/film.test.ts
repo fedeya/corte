@@ -1,6 +1,7 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Duration, Effect, Equal, Exit, Option, Random, Schema } from "effect"
-import { Component } from "effect/ui"
+import { Atom } from "effect/reactivity"
+import { Component, UiAtom } from "effect/ui"
 import { Cut, Film, Mix, Moment, Sound, Tempo, Video } from "corte"
 
 // A film's timeline laid out, without drawing: when every shot and sound starts and ends.
@@ -99,13 +100,22 @@ describe("Film.layout", () => {
       expect(Option.map(Cut.find(Cut.fromTiming(timing, 30), Stage), ({ key, props }) => [key, props])).toEqual(
         Option.some(["Stage", {}]),
       )
+      const Mood = Component.sharedKey({ name: "MoodProvider", schema: Schema.Struct({ hue: Schema.Finite }) })
+      const Moody = Video.view({ name: "Moody", reads: { mood: Mood }, view: (h) => h.group() })
+      // An atom's key is read with no owner above it, from a registry no shot has.
+      const count = UiAtom.share(Atom.make(0), { name: "Count", schema: Schema.Finite })
+      const Counted = Video.view({ name: "Counted", reads: { count }, view: (h) => h.group() })
       const misuses = [
         // @ts-expect-error A shot that shares draws a view without props.
         Film.shot(Title, Effect.succeed({ land: at(0) }), { shares: Fall }),
         // @ts-expect-error A view that reads a key needs a shot that shares it.
         Film.shot(Shadow, Effect.void),
+        // @ts-expect-error A shot's view reads only the key its shot shares.
+        Film.shot(Moody, Effect.succeed({ land: at(0) }), { shares: Fall }),
+        // @ts-expect-error A view that reads an atom needs a registry, which no shot has.
+        Film.shot(Counted, Effect.void),
       ]
-      expect(misuses).toHaveLength(2)
+      expect(misuses).toHaveLength(4)
     }),
   )
 

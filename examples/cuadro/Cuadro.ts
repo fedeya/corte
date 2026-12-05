@@ -263,5 +263,5 @@ export default Film.composition({
   video: { width, height, fps },
   assets,
   timeline,
-  captions: { linger: "0.2 seconds", draw: VideoUI.overlay(Caption, (caption) => ({ caption })) },
+  captions: { linger: "0.2 seconds", draw: VideoUI.overlay(Caption) },
 }).pipe(Composition.provide([Tempo.layer({ bpm }), ...cast]), Composition.entry)

@@ -2,6 +2,7 @@ import type * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
 import * as Schema from "effect/Schema"
 import type { FrameIndex, Spec } from "./composition.ts"
+import type * as Cut from "./cut.ts"
 import * as Scene from "./scene.ts"
 import type * as Metrics from "./text/metrics.ts"
 
@@ -50,7 +51,8 @@ export const at = (list: ReadonlyArray<Cue>, frame: number): Active | undefined 
 }
 
 /**
- * Where a burned-in caption is drawn: the frame, the video's size, and its fonts' metrics.
+ * Where a burned-in caption is drawn: the frame, the video's size, its fonts' metrics, and the film's
+ * cut, for a caption styled by the shot it's over (`Cut.at(at.cut, …)`).
  *
  * @category drawing
  */
@@ -58,13 +60,14 @@ export interface CaptionFrame {
   readonly frame: FrameIndex
   readonly video: Spec
   readonly fonts: Metrics.Fonts
+  readonly cut: Cut.Shape
 }
 
 /**
  * A film's captions, from the lines said with a caption: how long each stays after its line ends, at
  * most until the next starts, and, to burn them in, how one is drawn over the picture, once over
  * every frame, transitions included. `draw` returns a frame transparent but for the caption, such as
- * `Captions.box()` or `VideoUI.overlay(Caption, …)`. Without it, they're only exported, by
+ * `Captions.box()` or `VideoUI.overlay(Caption)`. Without it, they're only exported, by
  * `corte captions`.
  *
  * @category drawing

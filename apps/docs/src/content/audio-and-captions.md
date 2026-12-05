@@ -139,8 +139,34 @@ const Caption = Video.view({
     ),
 })
 
-captions: { draw: VideoUI.overlay(Caption, (caption) => ({ caption })) }
+captions: { draw: VideoUI.overlay(Caption) }
 ```
+
+A component whose props are `{ caption }` takes the caption as it is; one with props of its own maps the caption to them, `VideoUI.overlay(Caption, (caption) => ({ caption, size: 44 }))`.
+
+A caption reads what a shot's view reads: the film's moment, its fonts and its cut. Its `Video.Time` is the film's, with `frame` counted from the film's start, not the shot's. To style a caption by the shot it's over, read the cut too, find the shot on screen with `Cut.at` and tell it by its view with `Cut.is`, or `Cut.isAnyOf` for a stretch drawn by several:
+
+```ts
+const Caption = Video.view({
+  name: "Caption",
+  props: Schema.Struct({ caption: Captions.Active }),
+  reads: { time: Video.Time, cut: Cut.Cut },
+  view: (h, { caption }) => {
+    const shot = Cut.at(h.reads.cut, h.reads.time.at)
+    const night = Option.exists(shot, Cut.is(Night))
+    // Faded in again over each shot's first 6 frames: Video.since counts the frames since the cut.
+    const fade = Option.match(shot, {
+      onNone: () => 1,
+      onSome: ({ start }) => Animation.progress(Video.since(h.reads.time, start), 0, 6),
+    })
+    return h.label.geometry({ x: 960, y: 1006 })
+      .style({ fontSize: 46, fill: night ? "#FFD048" : "#FFFAED", anchor: "middle", opacity: fade })
+      .children(caption.text)
+  },
+})
+```
+
+Over a transition, `Cut.at` gives the shot that enters from the frame its cut falls on, halfway through, so a caption styled by it changes there, at once.
 
 ## Export
 

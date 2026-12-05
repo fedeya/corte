@@ -313,8 +313,14 @@ const line = yield* Narrator.say("And the payoff.")         // { start, end }: a
   example, and to impersonate no one.
 - **Captions** come from the lines, under each voice's `speaker`. Burn them in with
   `captions: { linger: "0.4 seconds", draw: Captions.box({ fontSize, fill, speakerFill, family, background, opacity, bottom }) }`,
-  or draw your own with `draw: VideoUI.overlay(Caption, (caption) => ({ caption }))`, where
-  `caption` is a `Captions.Active` with `text`, `speaker`, `age` and `remaining` frames.
+  or draw your own with `draw: VideoUI.overlay(Caption)`, a view whose props are
+  `{ caption: Captions.Active }`, with `text`, `speaker`, `age` and `remaining` frames; one with
+  props of its own maps the caption to them, `VideoUI.overlay(Caption, (caption) => ({ caption, size }))`.
+  A caption reads what a shot's view reads, `Video.Time`, `Video.Fonts` and `Cut.Cut`, and nothing
+  else. Its `Video.Time` is the film's, `frame` counted from the film's start. To style it by the
+  shot it's over: `Option.exists(Cut.at(h.reads.cut, h.reads.time.at), Cut.is(Night))`, or
+  `Cut.isAnyOf([Efecto, Bit])` for several views; `Video.since(now, shot.start)` counts the frames
+  since the cut. Over a transition the shot changes on the cut's frame, halfway through it.
   `corte captions Film.ts --output film.srt` writes them as SRT or VTT.
 - `Movie.soundtrack({ prepared, output })` writes the mixed sound alone, as a WAV.
 - A script that prepares a composition with `Space` or `Pixels.shader` in it provides
@@ -453,7 +459,7 @@ export const Reveal = Video.view({
   where the moment falls on the beat, a beat whose line falls in the frame counted from that frame, an `Option` of `{ index, bar, beat, phase, bpm }`, `phase`
   from 0 on the beat to 1 before the next, so a pulse on every beat needs no beat table;
   `Cut.find(cut, View)` finds a shot (next section) and `Cut.at(cut, moment)` the shot on screen
-  then.
+  then, which `Cut.is(View)` tells by its view: `Option.exists(Cut.at(cut, now.at), Cut.is(Night))`.
 - Rendering a view that reads the moment, or opens a window, with no moment above it doesn't
   type-check. `Film.composition` and `VideoUI.composition` provide one, and so do
   `VideoUI.prerender` and `VideoUI.mount` given `{ moment }`.
@@ -547,5 +553,8 @@ with `next: "corte doctor"` when something isn't installed.
 | `RasterError` with `RasterFailedError`, `BackendNotInstalledError`, `BackendLoadError`, … | The rasterizer couldn't draw; `BackendNotInstalledError` means the skia-cpu backend has no build here: use `--backend resvg` |
 | `EncoderError` with `FfmpegFailedError` or `FfmpegUnavailableError` | FFmpeg isn't on `PATH`, or lacks libx264 or libvpx; the end of its log is attached |
 
-A view whose type is wrong, such as a style field it doesn't have, can surface at `Film.shot` as
-"this view reads a key: share it". Look for the error inside the view first.
+A view that reads more than where it's drawn gives fails at the call, with a property named for what
+to do: "a shot's view reads only Video.Time, Video.Fonts and Cut.Cut: share the rest, …", "a caption
+reads only …" or "a composition's component reads only …", typed as what it reads, such as
+`Shared<"MoodProvider">`. A view whose type is wrong, such as a style field it doesn't have, can
+surface the same way: look for the error inside the view first.
