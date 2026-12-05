@@ -176,7 +176,7 @@ const frame = Command.make(
     function* ({ composition, input, nest, at, output, scene }) {
       const prepared = yield* prepare(composition, input, nest)
       const { fps } = prepared.video
-      const selected = Option.isSome(scene) ? yield* Scenes.findScene(prepared.scenes, scene.value) : undefined
+      const selected = Option.isSome(scene) ? yield* Scenes.findScene(prepared, scene.value) : undefined
       const index = yield* Scenes.globalFrame(selected, yield* Position.toFrame(at, fps))
       const picture = yield* prepared.sceneAt(index)
       const canvas = yield* (yield* Rasterizer.Rasterizer).prepare(prepared.assets)
@@ -211,7 +211,7 @@ const inspect = Command.make(
   Effect.fn("CLI.inspect")(
     function* ({ composition, input, nest, at, scene: selection }) {
       const prepared = yield* prepare(composition, input, nest)
-      const selected = Option.isSome(selection) ? yield* Scenes.findScene(prepared.scenes, selection.value) : undefined
+      const selected = Option.isSome(selection) ? yield* Scenes.findScene(prepared, selection.value) : undefined
       const localFrame = yield* Position.toFrame(at, prepared.video.fps)
       const index = yield* Scenes.globalFrame(selected, localFrame)
       const scene = yield* prepared.sceneAt(index)
@@ -455,6 +455,7 @@ const inProcesses = Effect.fnUntraced(function* ({
   composition,
   input,
   output,
+  nest,
   scene,
   span,
   silent,
@@ -467,6 +468,7 @@ const inProcesses = Effect.fnUntraced(function* ({
   readonly composition: string
   readonly input: Option.Option<unknown>
   readonly output: string
+  readonly nest: string | undefined
   readonly scene: string | undefined
   readonly span: Movie.Span | undefined
   readonly silent: boolean
@@ -526,6 +528,7 @@ const inProcesses = Effect.fnUntraced(function* ({
             `${from}:${to}`,
             "--concurrency",
             String(each),
+            ...(nest === undefined ? [] : ["--nest", nest]),
             ...(scene === undefined ? [] : ["--scene", scene]),
             ...(inputFile === undefined ? [] : ["--input", inputFile]),
           ],
@@ -595,6 +598,7 @@ const render = Command.make(
           composition,
           input,
           output,
+          nest: Option.getOrUndefined(nest),
           scene: named,
           span,
           silent,

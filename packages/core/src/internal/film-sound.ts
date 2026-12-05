@@ -5,7 +5,7 @@ import * as Moment from "../moment.ts"
 import * as Rate from "./rate.ts"
 import type { Clip } from "../render/soundtrack.ts"
 import type * as Sound from "../sound.ts"
-import type { Fade, Placed, Role, Spoken } from "./timeline.ts"
+import type { NestFade, Placed, Role, Spoken } from "./timeline.ts"
 import * as Synth from "./synth.ts"
 import { mono16, pcm16, read } from "./wav.ts"
 
@@ -28,7 +28,7 @@ const passOf = (sound: Sound.Sound): Pass => {
 }
 
 /** A role's gain at a moment, in flicks: 1 until its first fade, then each fade from where the last left it. */
-const envelope = (fades: ReadonlyArray<Fade>) => {
+const envelope = (fades: ReadonlyArray<NestFade>) => {
   const ramps = fades.map((fade) => ({
     at: fade.at.flicks,
     to: fade.to,
@@ -53,7 +53,7 @@ const envelope = (fades: ReadonlyArray<Fade>) => {
 /** A role's gain in the film times that of each nest a sound plays in. */
 const withNests = (
   gain: (flicks: number) => number,
-  nests: ReadonlyArray<ReadonlyArray<Fade>> | undefined,
+  nests: ReadonlyArray<ReadonlyArray<NestFade>> | undefined,
 ): ((flicks: number) => number) => {
   if (nests === undefined || nests.length === 0) return gain
   const envelopes = nests.map(envelope)

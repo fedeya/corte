@@ -116,7 +116,7 @@ describe("Film.nest", () => {
         view: (h, { left, right }) => {
           const color = (excerpt: Footage.Excerpt) =>
             Option.match(
-              Option.flatMap(Cut.nested(h.reads.cut, excerpt, h.reads.time.at), (nested) =>
+              Option.flatMap(Cut.nested(h.reads.cut, excerpt, h.reads.time), (nested) =>
                 Option.map(Cut.at(nested.cut, nested.at), ({ key }) => key),
               ),
               { onNone: () => "#000000", onSome: (key) => (key === "green" ? "#FF0000" : "#FFFF00") },
@@ -168,6 +168,49 @@ describe("Film.nest", () => {
     }).pipe(Effect.provide(services)),
   )
 
+  it.effect("needs no nest for a segment played once at a time: a function, its sound and line moving with it", () =>
+    Effect.gen(function* () {
+      const asked: Array<ReadonlyArray<string>> = []
+      const tick = Sound.synth("tick", { length: "0.1 seconds", render: () => 0.1 })
+      // A recurring segment: a sound and a line, its length the line's, its props its own each time.
+      const segment = (title: string, color: string) =>
+        Film.shot(
+          Fill,
+          Effect.gen(function* () {
+            yield* Sound.play(tick)
+            yield* Narrator.say(title)
+            return { color }
+          }),
+          { key: `segment-${title}` },
+        )
+      const prepared = yield* Composition.prepare(
+        Film.composition({
+          video,
+          assets,
+          timeline: () =>
+            Effect.gen(function* () {
+              yield* segment("One.", green)
+              yield* Film.shot(Black, Effect.sleep("0.5 seconds"))
+              yield* segment("Two, longer.", blue)
+            }),
+        }).pipe(Composition.provide(Narrator.toLayer(fake(asked)))),
+        undefined,
+      )
+      const timing = prepared.layout?.timing
+      // "One." lasts 0.4 s, so the second instance starts at 0.9 s, its sound and line with it.
+      expect(timing?.shots.map(({ key, start }) => [key, seconds(start)])).toEqual([
+        ["segment-One.", 0],
+        ["Black", 0.4],
+        ["segment-Two, longer.", 0.9],
+      ])
+      expect(timing?.sounds.map(({ start }) => seconds(start))).toEqual([0, 0.9])
+      expect(prepared.captions.map(({ text, startFrame }) => [text, startFrame])).toEqual([
+        ["One.", 0],
+        ["Two, longer.", 9],
+      ])
+    }).pipe(Effect.provide(services)),
+  )
+
   it.effect("plays its lines where a placement plays them, at its rate, and not where it's silent", () =>
     Effect.gen(function* () {
       const asked: Array<ReadonlyArray<string>> = []
@@ -211,6 +254,9 @@ describe("Film.nest", () => {
       expect(view.getUint32(40, true) / 2 / 12_000).toBeCloseTo(2.4, 3)
       // Captioned where it's heard.
       expect(prepared.captions.map(({ text }) => text)).toEqual(["Hello there."])
+      // Alone, the nest captions it in its own time.
+      const alone = yield* Film.nestOf(prepared, "said")
+      expect(alone.captions.map(({ text, startFrame }) => [text, startFrame])).toEqual([["Hello there.", 0]])
     }).pipe(Effect.provide(services)),
   )
 
@@ -295,9 +341,9 @@ describe("Film.nest", () => {
       )
       const [sound] = prepared.layout?.timing.sounds ?? []
       // Its second 1, played at half speed: the film's second 2.
-      expect(
-        sound?.nestFades?.map((fades) => fades.map(({ role, at, to, over }) => [role, seconds(at), to, over])),
-      ).toEqual([[["music", 2, 0, Duration.zero]]])
+      expect(sound?.nestFades?.map((fades) => fades.map(({ at, to, over }) => [seconds(at), to, over]))).toEqual([
+        [[2, 0, Duration.zero]],
+      ])
       // The film's own music isn't faded.
       expect(prepared.layout?.timing.fades).toEqual([])
       const [clip] = clipsOf(prepared)
@@ -369,14 +415,20 @@ describe("Film.nest", () => {
       const { look } = resvgOver(prepared.assets)
       expect((yield* look(still)).at(10, 10)).toEqual([0, 255, 0])
       // One of the nest's own shots, alone, at the nest's size, half a second in.
-      const blue = yield* Film.still(prepared, Fill, { nest: "colors", key: "blue", at: "0.5 seconds" })
+      const nest = yield* Film.nestOf(prepared, "colors")
+      expect(nest.video).toMatchObject({ width: 20, height: 20, durationInFrames: 20 })
+      expect(nest.scenes.map(({ name }) => name)).toEqual(["green", "blue"])
+      const blue = yield* Film.still(nest, Fill, { key: "blue", at: "0.5 seconds" })
       expect([blue.width, blue.height]).toEqual([20, 20])
       expect((yield* look(blue)).at(10, 10)).toEqual([0, 0, 255])
-      const unknown = yield* Effect.flip(Film.still(prepared, Fill, { nest: "nope" }))
-      expect(unknown).toMatchObject({ reason: { _tag: "UnknownNestError", nest: "nope", nests: ["colors"] } })
-      // A nest's shots aren't the film's.
+      const unknown = yield* Effect.flip(Film.nestOf(prepared, "nope"))
+      expect(unknown).toMatchObject({ reason: { _tag: "UnknownNestError", nest: "nope", available: ["colors"] } })
+      // A nest's shots aren't the film's, and the error says where they are.
       const notFilms = yield* Effect.flip(Film.still(prepared, Fill, { key: "blue" }))
-      expect(notFilms).toMatchObject({ reason: { _tag: "UnknownShotError" } })
+      expect(notFilms).toMatchObject({ reason: { _tag: "UnknownShotError", nests: ["colors"] } })
+      expect(notFilms.message).toMatch(
+        /is in the nest "colors": .* Film\.nestOf\(prepared, "colors"\), or pass --nest colors$/,
+      )
     }).pipe(Effect.provide(services)),
   )
 
@@ -419,6 +471,68 @@ describe("Film.nest", () => {
       // A second into the nest, placed half a second into the film: frame 15.
       expect(prepared.warnings.map(({ frame }) => frame)).toEqual([15])
       expect(prepared.warnings[0]?.message).toMatch(/^In the nest "caught", in its own time: A fade of music to -1/)
+      // Alone, on its own frame.
+      const alone = yield* Film.nestOf(prepared, "caught")
+      expect(alone.warnings.map(({ frame }) => frame)).toEqual([10])
+    }).pipe(Effect.provide(services)),
+  )
+
+  it.effect("reports a nest's problem inside another nest on the frame both placements play it", () =>
+    Effect.gen(function* () {
+      const prepared = yield* Composition.prepare(
+        Film.composition({
+          video,
+          assets,
+          timeline: () =>
+            Effect.gen(function* () {
+              const outer = yield* Film.nest(
+                "outer",
+                Effect.gen(function* () {
+                  const inner = yield* Film.nest(
+                    "inner",
+                    Film.shot(
+                      Black,
+                      Effect.gen(function* () {
+                        yield* Effect.sleep("1 second")
+                        yield* Effect.ignore(Mix.fade("music", { to: -1 }))
+                        yield* Effect.sleep("1 second")
+                      }),
+                    ),
+                    { size: { width: 20, height: 20 } },
+                  )
+                  yield* Film.shot(Black, Effect.sleep("0.5 seconds"))
+                  yield* Film.shot(
+                    Split,
+                    Effect.gen(function* () {
+                      const left = yield* Footage.play(inner, { rate: 2 })
+                      yield* Film.until(left.end)
+                      return { left, right: left }
+                    }),
+                  )
+                }),
+                { size: { width: 40, height: 20 } },
+              )
+              yield* Film.shot(
+                Split,
+                Effect.gen(function* () {
+                  const left = yield* Footage.play(outer, { from: "0.2 seconds" })
+                  yield* Film.until(left.end)
+                  return { left, right: left }
+                }),
+              )
+            }),
+        }),
+        undefined,
+      )
+      // The inner's second 1 is the outer's 1 s (0.5 + 1/2), which the film plays at 0.8 s: frame 8.
+      expect(prepared.warnings.map(({ frame }) => frame)).toEqual([8])
+      // In the outer nest alone, its frame 10; in the inner alone, its own frame 10.
+      expect((yield* Film.nestOf(prepared, "outer")).warnings.map(({ frame }) => frame)).toEqual([10])
+      expect((yield* Film.nestOf(prepared, "inner")).warnings.map(({ frame }) => frame)).toEqual([10])
+      // Its cut, from the layout, has the nests too.
+      const layout = prepared.layout
+      if (layout === undefined) return expect.fail("a film has a layout")
+      expect(Object.keys(Cut.fromLayout(layout, Moment.FrameRate.make(10)).nests)).toEqual(["inner", "outer"])
     }).pipe(Effect.provide(services)),
   )
 
@@ -553,6 +667,7 @@ describe("Film.nest", () => {
         timing: { end: at(1), shots: [], overlays: [], sounds: [sound], lines: [], tempo: [], fades: [], problems: [] },
         drawers: new Map(),
         overlayDrawers: new Map(),
+        placements: [],
       })
       recorder.placements.push({ nest: "twice", start: at(0), end: at(2), from: 0, rate: 0.5, gain: 1, filters: [] })
       expect(placedSounds(recorder).sounds.map(({ rate }) => rate)).toEqual([undefined])
@@ -592,6 +707,7 @@ describe("Film.nest", () => {
         },
         drawers: new Map(),
         overlayDrawers: new Map(),
+        placements: [],
       })
       // Placed a second into the film, at twice its speed.
       recorder.placements.push({ nest: "outer", start: at(1), end: at(3), from: 0, rate: 2, gain: 1, filters: [] })

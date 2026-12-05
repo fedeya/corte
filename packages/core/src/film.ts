@@ -21,6 +21,7 @@ import * as Internal from "./internal/composition.ts"
 import * as Decoded from "./internal/decoded.ts"
 import { type Nest, NestTypeId } from "./internal/nest.ts"
 import { type Draw, type Drawer, drawerOf } from "./internal/film-render.ts"
+import { nestFrame } from "./internal/excerpt.ts"
 import { findNest, overlayFrames } from "./internal/scenes.ts"
 import { captionsOf } from "./internal/film-sound.ts"
 import * as FilmTime from "./internal/film-time.ts"
@@ -50,6 +51,7 @@ import {
   Spoken,
   type Take,
   Timeline,
+  type NestPlacement,
   type Problem,
   type Timing,
   type Transition,
@@ -924,6 +926,8 @@ export interface Layout {
   readonly sounds: ReadonlyMap<string, Sound.Sound>
   /** The WAV of each line's take, by the key `Timing`'s lines give. */
   readonly takes: ReadonlyMap<string, Uint8Array>
+  /** The nests it lays out, by the name `Film.nest` gave each: its size and its own `Timing`. */
+  readonly nests: ReadonlyMap<string, { readonly size: Scene.Viewport; readonly timing: Timing }>
 }
 
 /** The longest a film lays out. */
@@ -1130,7 +1134,14 @@ const finish = Effect.fnUntraced(function* <E, R>(
       return said === undefined ? [] : [[take, said.wav] as const]
     }),
   )
-  const laidOut: Layout = { timing, views: recorder.views, keys: recorder.keys, sounds: recorder.soundsByName, takes }
+  const laidOut: Layout = {
+    timing,
+    views: recorder.views,
+    keys: recorder.keys,
+    sounds: recorder.soundsByName,
+    takes,
+    nests: new Map([...recorder.nests].map(([name, { size, timing: nested }]) => [name, { size, timing: nested }])),
+  }
   return {
     layout: laidOut,
     drawers: recorder.drawers,
@@ -1506,7 +1517,15 @@ export const nest = <A, E, R>(
     // What the program failed with is the film's to handle, as a shot's is.
     const value = yield* outcome.exit
     const timing = yield* settle(recorder).pipe(Effect.mapError(({ reason }) => new NestError({ nest: name, reason })))
-    registerNest(parent, { name, at, size, timing, drawers: recorder.drawers, overlayDrawers: recorder.overlayDrawers })
+    registerNest(parent, {
+      name,
+      at,
+      size,
+      timing,
+      drawers: recorder.drawers,
+      overlayDrawers: recorder.overlayDrawers,
+      placements: recorder.placements,
+    })
     // What it found likely wrong is the film's to report, named by the nest, or by a nest inside it.
     for (const problem of timing.problems) {
       parent.nestProblems.push(problem._tag === "InNest" ? problem : { _tag: "InNest", nest: name, problem })
@@ -1715,10 +1734,9 @@ export function composition<Props, E, R, Sources extends Pixels.Any, C>(
  * start, its first frame by default, as `corte frame Film.ts --scene Night --at 0.5s` does; a number
  * is milliseconds, as for any `Duration`. The shot is the one keyed `key`, by default the view's
  * name, as `Film.shot` keys it and `--scene` finds it, or, with no key asked and none keyed by the
- * view's name, the view's first, as `Cut.find` finds it. With `nest`, the shot is one of the nest
- * `Film.nest` laid out under that name, drawn at its size, as `corte frame Film.ts --nest replay`
- * draws it. When the film has no such shot or nest, or `at` is before the shot or past it, a
- * `Composition.FrameError` says so; a composition that isn't a film has no shots.
+ * view's name, the view's first, as `Cut.find` finds it. A nest's shots are its own: draw one from
+ * the nest `Film.nestOf` gives. When the film has no such shot, or `at` is before the shot or past
+ * it, a `Composition.FrameError` says so; a composition that isn't a film has no shots.
  *
  * ```ts
  * import { Composition, Film, Video } from "corte"
@@ -1753,16 +1771,12 @@ export function composition<Props, E, R, Sources extends Pixels.Any, C>(
 export const still = <E>(
   prepared: Composition.Prepared<E>,
   view: { readonly definition: { readonly name: string } },
-  options: {
-    readonly at?: Duration.Input | undefined
-    readonly key?: string | undefined
-    readonly nest?: string | undefined
-  } = {},
+  options: { readonly at?: Duration.Input | undefined; readonly key?: string | undefined } = {},
 ): Effect.Effect<Scene.Frame, E | Composition.FrameError> => {
+  const draw = prepared[Internal.StillId]
   const name = view.definition.name
-  const drawIn = (film: Composition.Prepared<E>) => {
-    const draw = film[Internal.StillId]
-    return draw === undefined
+  const drawn =
+    draw === undefined
       ? Effect.fail(
           new Composition.FrameError({
             reason: new Composition.UnknownShotError({
@@ -1773,10 +1787,40 @@ export const still = <E>(
           }),
         )
       : Effect.suspend(() => draw(name, options.key, options.at ?? Duration.zero))
-  }
-  const drawn = options.nest === undefined ? drawIn(prepared) : Effect.flatMap(findNest(prepared, options.nest), drawIn)
   return drawn.pipe(Effect.withSpan("Film.still"))
 }
+
+/**
+ * A nest the prepared film lays out, by the name `Film.nest` gave it, as a composition of its own:
+ * at its size, in its own time, its shots as its scenes, with its sound, its captions and what its
+ * layout found likely wrong on its own frames. Whatever takes a prepared film takes it: `Film.still`
+ * draws one of its shots, `Movie.render` renders it alone, as `--nest` does for every command. Its
+ * captions aren't drawn on it: the film draws them over its own frames. When the film lays out no
+ * such nest, a `Composition.FrameError` lists the ones it does.
+ *
+ * ```ts
+ * import { Composition, Film, Video } from "corte"
+ * import { Effect } from "effect"
+ *
+ * const Goal = Video.view({ name: "Goal", view: (h) => h.group() })
+ *
+ * declare const film: Composition.Composition<never, never, void>
+ *
+ * // The goal in the replay, half a second in, at the replay's size.
+ * export const check = Effect.gen(function* () {
+ *   const prepared = yield* Composition.prepare(film)
+ *   const replay = yield* Film.nestOf(prepared, "replay")
+ *   return yield* Film.still(replay, Goal, { at: "0.5 seconds" })
+ * })
+ * ```
+ *
+ * @category shots
+ */
+export const nestOf = <E>(
+  prepared: Composition.Prepared<E>,
+  name: string,
+): Effect.Effect<Composition.Prepared<E>, Composition.FrameError> =>
+  findNest(prepared, name).pipe(Effect.withSpan("Film.nestOf"))
 
 /**
  * A shot no frame shows: the next shot starts in the frame it starts in, at the film's frame rate,
@@ -1841,12 +1885,7 @@ const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C
   const { timing } = laidOut
   const video: Composition.Spec = Object.freeze({ ...format, durationInFrames: framesBefore(timing.end, fps) })
   // Every nest's cut, by name, for `Cut.nested`: in the film's cut and in each nest's.
-  const nestCuts = Object.fromEntries(
-    [...nests].map(([name, { timing: nested }]) => [
-      name,
-      { end: nested.end, shots: nested.shots, tempo: nested.tempo },
-    ]),
-  )
+  const nestCuts = Cut.fromLayout(laidOut, fps).nests
   // A cut's picture, the film's or a nest's: its shots on the frames they're on, through their
   // transitions, and the overlays on at each frame over them, drawn at its size.
   const pictureOf = Effect.fnUntraced(function* (
@@ -1856,7 +1895,7 @@ const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C
     viewport: Scene.Viewport,
     durationInFrames: number,
   ) {
-    const cut = Cut.fromTiming(timing, fps, nestCuts)
+    const cut: Cut.Shape = { ...Cut.fromTiming(timing, fps), nests: nestCuts }
     const ordered = [...timing.shots].sort((a, b) => Moment.Order(a.start, b.start))
     // A shot is on screen from the frame its start falls in, so a cut shows on the frame it happens in,
     // and what starts with the shot is heard in that frame; the last shot runs to the film's last frame.
@@ -2032,12 +2071,12 @@ const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C
   type PictureError = Effect.Error<ReturnType<Picture["withOverlays"]>>
   const nestPictures = new Map<
     string,
-    { readonly size: Scene.Viewport; readonly frames: number; readonly picture: Picture }
+    { readonly size: Scene.Viewport; readonly end: Moment.Moment; readonly frames: number; readonly picture: Picture }
   >()
   for (const [name, laid] of nests) {
     const frames = Math.max(1, framesBefore(laid.timing.end, fps))
     const picture = yield* pictureOf(laid.timing, laid.drawers, laid.overlayDrawers, laid.size, frames)
-    nestPictures.set(name, { size: laid.size, frames, picture })
+    nestPictures.set(name, { size: laid.size, end: laid.timing.end, frames, picture })
   }
   // A frame with each placement of a nest drawn in: the nest's frame its time falls in, as a video's
   // is, held before its first and past its last, clipped to its canvas, then fitted into its box and
@@ -2065,7 +2104,7 @@ const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C
           const nested = nestPictures.get(given.asset)
           if (nested === undefined) return Effect.succeed(given)
           if (depth >= maxNesting) return Effect.die(`The nest "${given.asset}" is drawn inside itself`)
-          const index = Math.min(nested.frames - 1, Math.max(0, Math.floor(given.time * fps + 1e-6)))
+          const index = nestFrame(given.time, fps, nested.end)
           return nested.picture.withOverlays(Composition.FrameIndex.make(index)).pipe(
             Effect.flatMap((drawn) => {
               checked &&= Decoded.has(drawn)
@@ -2092,6 +2131,14 @@ const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C
     })
   }
 
+  // The nests that have a shot of the view `name`, keyed `key` when asked: where to look for one a
+  // picture doesn't have.
+  const withShot = (name: string, key: string | undefined) => {
+    const holding = [...nestPictures].flatMap(([nest, { picture }]) =>
+      pickShot(picture.ordered, name, key) === undefined ? [] : [nest],
+    )
+    return holding.length === 0 ? {} : { nests: holding }
+  }
   // One shot of a picture alone, `at` into it, on the frame that shows it there, as that frame draws it.
   const stillOf =
     ({ ordered, shots, drawShot }: Picture) =>
@@ -2105,6 +2152,7 @@ const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C
               view: name,
               ...(key === undefined ? {} : { key }),
               shots: ordered.map((shot) => ({ key: shot.key, view: shot.view })),
+              ...withShot(name, key),
             }),
           }),
         )
@@ -2147,41 +2195,7 @@ const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C
   const still = stillOf(film)
   const scenes = scenesOf(film)
 
-  // Each nest as a composition of its own, at its size, in its own time, for `Film.still` and the
-  // command to draw: its picture with the nests it places, its sound in its layout, and no captions.
-  const nestCompositions = new Map<string, Composition.Prepared<SceneTreeError | C>>()
-  for (const [name, laid] of nests) {
-    const nested = nestPictures.get(name)
-    if (nested === undefined) continue
-    const nestVideo: Composition.Spec = Object.freeze({
-      ...format,
-      width: nested.size.width,
-      height: nested.size.height,
-      durationInFrames: nested.frames,
-    })
-    nestCompositions.set(name, {
-      video: nestVideo,
-      assets,
-      sceneAt: (frame) =>
-        frame < 0 || frame >= nested.frames
-          ? Effect.fail(
-              new Composition.FrameError({
-                reason: new Composition.FrameOutOfRangeError({ frame, durationInFrames: nested.frames }),
-              }),
-            )
-          : Effect.flatMap(nested.picture.withOverlays(frame), withNests),
-      scenes: scenesOf(nested.picture),
-      layout: { ...laidOut, timing: laid.timing },
-      captions: [],
-      warnings: [],
-      [Internal.StillId]: stillOf(nested.picture),
-    })
-  }
-
   // What the layout found likely wrong, at the frame it's heard: what runs past the end, on the last.
-  const last = Composition.FrameIndex.make(Math.max(0, video.durationInFrames - 1))
-  const frameOf = (moment: Moment.Moment) =>
-    Composition.FrameIndex.make(Math.min(last, Math.max(0, Moment.toFrame(moment, fps))))
   // A problem's warning, in a cut that ends at `end`, its moments on the film's frames `frameOf` gives,
   // and what runs past its end on `last`.
   const warningOf = (
@@ -2224,36 +2238,68 @@ const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C
         message: `${new InvalidValueError(refused).message}. The timeline caught it and played on without it: give it a value a film keeps, or catch only what you mean to`,
       }),
     })
-  // A nest's moment on the film's frame its first placement in the film plays it on; its start, when
-  // the film places it only inside another nest.
-  const nestFrameOf = (name: string) => {
-    const placed = placements.find(({ nest }) => nest === name)
-    return (moment: Moment.Moment) =>
-      placed === undefined
-        ? Composition.FrameIndex.make(0)
-        : frameOf(
-            Moment.fromFlicksUnsafe(
-              Math.max(0, placed.start.flicks + (moment.flicks - placed.from * Moment.flicksPerSecond) / placed.rate),
-            ),
-          )
+  // Where a nest's moment plays in a cut whose own placements are `placed`: through its first
+  // placement there, or through one inside a nest the cut plays, nest by nest. None when the cut
+  // doesn't play it.
+  const momentIn = (
+    placed: ReadonlyArray<NestPlacement>,
+    name: string,
+    moment: Moment.Moment,
+    depth = 0,
+  ): Moment.Moment | undefined => {
+    const through = (placement: NestPlacement) =>
+      Moment.fromFlicksUnsafe(
+        Math.round(
+          Math.max(
+            0,
+            placement.start.flicks + (moment.flicks - placement.from * Moment.flicksPerSecond) / placement.rate,
+          ),
+        ),
+      )
+    const own = placed.find(({ nest }) => nest === name)
+    if (own !== undefined) return through(own)
+    if (depth >= maxNesting) return undefined
+    for (const [outer, laid] of nests) {
+      const inner = laid.placements.find(({ nest }) => nest === name)
+      const found = inner === undefined ? undefined : momentIn(placed, outer, through(inner), depth + 1)
+      if (found !== undefined) return found
+    }
+    return undefined
   }
-  const warnings = timing.problems.map((problem) => {
-    if (problem._tag !== "InNest") return warningOf(problem, timing.end, frameOf, last)
-    const nestEnd = nests.get(problem.nest)?.timing.end ?? timing.end
-    const inNest = nestFrameOf(problem.nest)
-    const found = warningOf(problem.problem, nestEnd, inNest, inNest(nestEnd))
-    return { frame: found.frame, message: `In the nest "${problem.nest}", in its own time: ${found.message}` }
-  })
-  // An overlay on for some time, but within a frame: no frame shows it.
-  const withinAFrame = overlays.filter(
-    ({ overlay, first, last }) => first === last && Moment.isLessThan(overlay.start, overlay.end),
-  )
-  warnings.push(
-    ...withinAFrame.map(({ overlay }) => ({
-      frame: frameOf(overlay.start),
-      message: neverSeen(overlay.key, overlay.start),
-    })),
-  )
+  // What a cut's layout found likely wrong, the film's or a nest's, on its own frames: a nest's
+  // problems on the frame the cut plays it on, its first when it doesn't; and its overlays no frame shows.
+  const warningsOf = (cut: {
+    readonly timing: Timing
+    readonly durationInFrames: number
+    readonly overlays: Picture["overlays"]
+    readonly placements: ReadonlyArray<NestPlacement>
+  }) => {
+    const last = Composition.FrameIndex.make(Math.max(0, cut.durationInFrames - 1))
+    const frameOf = (moment: Moment.Moment) =>
+      Composition.FrameIndex.make(Math.min(last, Math.max(0, Moment.toFrame(moment, fps))))
+    const found = cut.timing.problems.map((problem) => {
+      if (problem._tag !== "InNest") return warningOf(problem, cut.timing.end, frameOf, last)
+      const nestEnd = nests.get(problem.nest)?.timing.end ?? cut.timing.end
+      const inNest = (moment: Moment.Moment) => {
+        const at = momentIn(cut.placements, problem.nest, moment)
+        return at === undefined ? Composition.FrameIndex.make(0) : frameOf(at)
+      }
+      const warning = warningOf(problem.problem, nestEnd, inNest, inNest(nestEnd))
+      return { frame: warning.frame, message: `In the nest "${problem.nest}", in its own time: ${warning.message}` }
+    })
+    // An overlay on for some time, but within a frame: no frame shows it.
+    const withinAFrame = cut.overlays.filter(
+      ({ overlay, first, last }) => first === last && Moment.isLessThan(overlay.start, overlay.end),
+    )
+    return [
+      ...found,
+      ...withinAFrame.map(({ overlay }) => ({
+        frame: frameOf(overlay.start),
+        message: neverSeen(overlay.key, overlay.start),
+      })),
+    ]
+  }
+  const warnings = warningsOf({ timing, durationInFrames: video.durationInFrames, overlays, placements })
   // Each line with a caption, from the frame it's heard on, while it's heard and a little after: from
   // the timeline's lines, so neither burning them in nor exporting them waits for the mix.
   const linger = options.captions?.linger
@@ -2266,7 +2312,8 @@ const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C
       }),
     )
   }
-  const cues = captionsOf(laidOut, fps, video.durationInFrames, Math.round(Duration.toSeconds(lingering.value) * fps))
+  const lingerFrames = Math.round(Duration.toSeconds(lingering.value) * fps)
+  const cues = captionsOf(laidOut, fps, video.durationInFrames, lingerFrames)
   const drawCaption = options.captions?.draw
   const sceneAt = Effect.fnUntraced(function* (frame: Composition.FrameIndex) {
     const picture = yield* Effect.flatMap(film.withOverlays(frame), withNests)
@@ -2288,6 +2335,43 @@ const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C
       }),
     )
   })
+  // Each nest as a composition of its own, at its size, in its own time, for `Film.nestOf` and the
+  // command: its picture with the nests it places, its sound in its layout, its captions and what its
+  // layout found likely wrong, on its own frames. Its captions aren't drawn on it: the film's are.
+  const nestCompositions = new Map<string, Composition.Prepared<SceneTreeError | C>>()
+  for (const [name, laid] of nests) {
+    const nested = nestPictures.get(name)
+    if (nested === undefined) continue
+    const nestVideo: Composition.Spec = Object.freeze({
+      ...format,
+      width: nested.size.width,
+      height: nested.size.height,
+      durationInFrames: nested.frames,
+    })
+    nestCompositions.set(name, {
+      video: nestVideo,
+      assets,
+      sceneAt: (frame) =>
+        frame < 0 || frame >= nested.frames
+          ? Effect.fail(
+              new Composition.FrameError({
+                reason: new Composition.FrameOutOfRangeError({ frame, durationInFrames: nested.frames }),
+              }),
+            )
+          : Effect.flatMap(nested.picture.withOverlays(frame), withNests),
+      scenes: scenesOf(nested.picture),
+      layout: { ...laidOut, timing: laid.timing },
+      captions: captionsOf({ ...laidOut, timing: laid.timing }, fps, nested.frames, lingerFrames),
+      warnings: warningsOf({
+        timing: laid.timing,
+        durationInFrames: nested.frames,
+        overlays: nested.picture.overlays,
+        placements: laid.placements,
+      }),
+      [Internal.StillId]: stillOf(nested.picture),
+    })
+  }
+
   const prepared: Composition.Prepared<SceneTreeError | C> = {
     video,
     assets,

@@ -4,9 +4,9 @@ import * as Option from "effect/Option"
 import * as Predicate from "effect/Predicate"
 import * as Schema from "effect/Schema"
 import type { Now } from "./effect-ui/shared.ts"
-import type { View } from "./film.ts"
+import type { Layout, View } from "./film.ts"
 import { frameEnd, framesBefore, onLine } from "./internal/frames.ts"
-import { type Excerpt, timeAt } from "./internal/excerpt.ts"
+import { type Excerpt, nestFrame, timeAt } from "./internal/excerpt.ts"
 import { placeOf } from "./internal/grid.ts"
 import { pickShot, Shot, TempoChange, type Timing } from "./internal/timeline.ts"
 import * as Moment from "./moment.ts"
@@ -16,13 +16,17 @@ import * as Moment from "./moment.ts"
 // root shares it; a view reads it with `reads: { cut: Cut.Cut }`.
 
 /**
- * A nest as a cut has it, as `Film.nest` laid it out, in its own time: its end, its shots and its
- * tempo's changes. `Cut.nested` gives its cut where a placement plays it.
+ * A nest's cut, as `Film.nest` laid it out, in its own time: its end, its shots and its tempo's
+ * changes. `Cut.nested` gives it, with the film's frame rate, where a placement plays it.
  *
  * @category models
  */
-export const Nest = Schema.Struct({ end: Moment.Moment, shots: Schema.Array(Shot), tempo: Schema.Array(TempoChange) })
-export type Nest = typeof Nest.Type
+export const NestCut = Schema.Struct({
+  end: Moment.Moment,
+  shots: Schema.Array(Shot),
+  tempo: Schema.Array(TempoChange),
+})
+export type NestCut = typeof NestCut.Type
 
 /**
  * The cut a view reads: the film's end, its frame rate, its shots laid out, its tempo's changes, for
@@ -37,7 +41,7 @@ export const Shape = Schema.Struct({
   fps: Moment.FrameRate,
   shots: Schema.Array(Shot),
   tempo: Schema.Array(TempoChange),
-  nests: Schema.Record(Schema.String, Nest),
+  nests: Schema.Record(Schema.String, NestCut),
 })
 export type Shape = typeof Shape.Type
 
@@ -49,16 +53,34 @@ export type Shape = typeof Shape.Type
 export const Cut = Component.sharedKey({ name: "CutProvider", schema: Shape })
 
 /**
- * The cut a layout's `Timing` gives, drawn at `fps` frames a second, with the nests it lays out, by
- * name: none without them.
+ * The cut a layout's `Timing` gives, drawn at `fps` frames a second, with no nests: `Cut.fromLayout`
+ * gives a film's with its nests.
  *
  * @category constructors
  */
-export const fromTiming = (
-  timing: Timing,
-  fps: Moment.FrameRate,
-  nests: Readonly<Record<string, Nest>> = {},
-): Shape => ({ end: timing.end, fps, shots: timing.shots, tempo: timing.tempo, nests })
+export const fromTiming = (timing: Timing, fps: Moment.FrameRate): Shape => ({
+  end: timing.end,
+  fps,
+  shots: timing.shots,
+  tempo: timing.tempo,
+  nests: {},
+})
+
+/**
+ * The cut a film's layout gives, drawn at `fps` frames a second, with the nests it lays out, by name,
+ * for `Cut.nested`: the cut its views read, for a Story or a Scene of one.
+ *
+ * @category constructors
+ */
+export const fromLayout = (layout: Pick<Layout, "timing" | "nests">, fps: Moment.FrameRate): Shape => ({
+  ...fromTiming(layout.timing, fps),
+  nests: Object.fromEntries(
+    [...layout.nests].map(([name, { timing }]) => [
+      name,
+      { end: timing.end, shots: timing.shots, tempo: timing.tempo },
+    ]),
+  ),
+})
 
 /**
  * A shot as the cut has it: its key, its view's name and its span. `start` and `end` are exact
@@ -245,10 +267,12 @@ export interface Nested {
 }
 
 /**
- * The nest an excerpt plays, as `Footage.play` placed it, at a moment of this cut: its cut, for
- * `Cut.at`, `Cut.time` and `Cut.beat` to read, and the moment of it on screen, the frame its picture
- * draws then, held before the excerpt's start and past its end as the picture is. `None` before the
- * cut or past its last frame, as `Cut.at` gives, and for an excerpt of a video, not a nest.
+ * The nest an excerpt plays, as `Footage.play` placed it, at a moment of this cut: the nest's cut,
+ * for `Cut.at`, `Cut.time` and `Cut.beat` to read, and the moment of it on screen, the start of the
+ * nest's frame its picture draws then, held before the excerpt's start and past its end as the
+ * picture is. It takes the moment as `h.video.excerpt` does, a `Video.Time`, so it names the frame the
+ * picture draws. `None` before the cut or past its last frame, as `Cut.at` gives, and for an excerpt
+ * of a video, not a nest.
  *
  * ```ts
  * import { Option, Schema } from "effect"
@@ -263,7 +287,7 @@ export interface Nested {
  *   reads: { time: Video.Time, cut: Cut.Cut },
  *   view: (h, { replay }) => {
  *     const goal = Option.exists(
- *       Option.flatMap(Cut.nested(h.reads.cut, replay, h.reads.time.at), ({ cut, at }) => Cut.at(cut, at)),
+ *       Option.flatMap(Cut.nested(h.reads.cut, replay, h.reads.time), ({ cut, at }) => Cut.at(cut, at)),
  *       Cut.is(Goal),
  *     )
  *     return h.group(
@@ -277,18 +301,16 @@ export interface Nested {
  * @category finding
  */
 export const nested: {
-  (excerpt: Excerpt, moment: Moment.Moment): (cut: Shape) => Option.Option<Nested>
-  (cut: Shape, excerpt: Excerpt, moment: Moment.Moment): Option.Option<Nested>
-} = Function.dual(3, (cut: Shape, excerpt: Excerpt, moment: Moment.Moment): Option.Option<Nested> => {
+  (excerpt: Excerpt, now: Pick<Now, "at" | "fps">): (cut: Shape) => Option.Option<Nested>
+  (cut: Shape, excerpt: Excerpt, now: Pick<Now, "at" | "fps">): Option.Option<Nested>
+} = Function.dual(3, (cut: Shape, excerpt: Excerpt, now: Pick<Now, "at" | "fps">): Option.Option<Nested> => {
   const nest = cut.nests[excerpt.video]
-  if (nest === undefined || moment.flicks < 0 || Moment.toFrame(moment, cut.fps) >= framesBefore(cut.end, cut.fps)) {
+  const { at, fps } = now
+  if (nest === undefined || at.flicks < 0 || Moment.toFrame(at, fps) >= framesBefore(cut.end, fps)) {
     return Option.none()
   }
-  // The nest's frame its time falls in, as its picture is drawn, held before its first and past its last.
-  const frames = Math.max(1, framesBefore(nest.end, cut.fps))
-  const time = timeAt(excerpt, { at: moment, fps: cut.fps })
-  const frame = Math.min(frames - 1, Math.max(0, Math.floor(time * cut.fps + 1e-6)))
-  return Option.some({ cut: { ...nest, fps: cut.fps, nests: cut.nests }, at: Moment.fromFrameUnsafe(frame, cut.fps) })
+  const frame = nestFrame(timeAt(excerpt, now), fps, nest.end)
+  return Option.some({ cut: { ...nest, fps, nests: cut.nests }, at: Moment.fromFrameUnsafe(frame, fps) })
 })
 
 /**

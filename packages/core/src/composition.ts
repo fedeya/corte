@@ -467,44 +467,56 @@ export class FrameSizeError extends Schema.TaggedError<FrameSizeError>("corte/Co
   }
 }
 
+// Where a shot the film doesn't have is: in nests it lays out, each a composition of its own.
+const inNests = (what: string, nests: ReadonlyArray<string> | undefined) =>
+  nests === undefined || nests.length === 0
+    ? ""
+    : `. ${what} is in the nest${nests.length === 1 ? "" : "s"} ${nests.map((nest) => `"${nest}"`).join(", ")}: a nest's shots are its own, so take the nest with Film.nestOf(prepared, "${nests[0]}"), or pass --nest ${nests[0]}`
+
 /**
- * A scene name the composition doesn't have: `available` lists the ones it has.
+ * A scene name the composition doesn't have: `available` lists the ones it has, and `nests` the
+ * nests of a film that have a scene of that name.
  *
  * @category errors
  */
 export class UnknownSceneError extends Schema.TaggedError<UnknownSceneError>("corte/Composition/UnknownSceneError")(
   "UnknownSceneError",
-  { scene: Schema.String, available: Schema.Array(Schema.String) },
+  {
+    scene: Schema.String,
+    available: Schema.Array(Schema.String),
+    nests: Schema.optionalKey(Schema.Array(Schema.String)),
+  },
 ) {
   override get message(): string {
     return `Unknown scene "${this.scene}". ${
       this.available.length === 0 ? "This composition has no named scenes." : `Available: ${this.available.join(", ")}`
-    }`
+    }${inNests(`"${this.scene}"`, this.nests)}`
   }
 }
 
 /**
- * A film has no nest named `nest` to draw alone or work on: `nests` are the nests it lays out, by name, none
- * when the composition isn't a film or places none.
+ * A film has no nest named `nest`: `available` are the nests it lays out, by name, none when the
+ * composition isn't a film or lays none out.
  *
  * @category errors
  */
 export class UnknownNestError extends Schema.TaggedError<UnknownNestError>("corte/Composition/UnknownNestError")(
   "UnknownNestError",
-  { nest: Schema.String, nests: Schema.Array(Schema.String) },
+  { nest: Schema.String, available: Schema.Array(Schema.String) },
 ) {
   override get message(): string {
-    return `The film lays out no nest "${this.nest}". ${
-      this.nests.length === 0
+    return `Unknown nest "${this.nest}". ${
+      this.available.length === 0
         ? "This composition lays out no nests: Film.nest lays one out."
-        : `Its nests: ${this.nests.map((nest) => `"${nest}"`).join(", ")}`
+        : `Available: ${this.available.join(", ")}`
     }`
   }
 }
 
 /**
  * A film has no shot of `view`, keyed `key` when one was asked for, to draw alone: `shots` are the
- * shots it has, each its key and its view's name, none when the composition isn't a film.
+ * shots it has, each its key and its view's name, none when the composition isn't a film, and
+ * `nests` the nests it lays out that have one.
  *
  * @category errors
  */
@@ -514,6 +526,8 @@ export class UnknownShotError extends Schema.TaggedError<UnknownShotError>("cort
     view: Schema.String,
     key: Schema.optionalKey(Schema.String),
     shots: Schema.Array(Schema.Struct({ key: Schema.String, view: Schema.String })),
+    /** The nests the film lays out that have such a shot. */
+    nests: Schema.optionalKey(Schema.Array(Schema.String)),
   },
 ) {
   override get message(): string {
@@ -523,9 +537,12 @@ export class UnknownShotError extends Schema.TaggedError<UnknownShotError>("cort
     const listed = this.shots.map((shot) => (shot.key === shot.view ? shot.key : `"${shot.key}" (${shot.view})`))
     const other = this.shots.find((shot) => shot.key === this.key)
     if (other !== undefined) return `The shot "${this.key}" is a shot of ${other.view}, not of ${this.view}`
-    return this.key === undefined
-      ? `The film has no shot of ${this.view}. Its shots: ${listed.join(", ")}`
-      : `The film has no shot "${this.key}". Its shots: ${listed.join(", ")}`
+    const shot = this.key === undefined ? `A shot of ${this.view}` : `The shot "${this.key}"`
+    return (
+      (this.key === undefined
+        ? `The film has no shot of ${this.view}. Its shots: ${listed.join(", ")}`
+        : `The film has no shot "${this.key}". Its shots: ${listed.join(", ")}`) + inNests(shot, this.nests)
+    )
   }
 }
 
@@ -605,10 +622,10 @@ export interface Prepared<E> {
   readonly scenes: ReadonlyArray<SceneSpan>
   /**
    * A film's sound, laid out: when each shot, sound and line starts and ends, exact to the flick,
-   * and the sounds and takes they play, which `Movie` mixes. A composition drawn frame by frame has
-   * none, and no sound.
+   * the sounds and takes they play, which `Movie` mixes, and the nests it lays out, for
+   * `Cut.fromLayout`. A composition drawn frame by frame has none, and no sound.
    */
-  readonly layout?: Pick<Film.Layout, "timing" | "sounds" | "takes"> | undefined
+  readonly layout?: Pick<Film.Layout, "timing" | "sounds" | "takes" | "nests"> | undefined
   /** A film's subtitles, from its lines with a caption, timed as they show on screen. */
   readonly captions: ReadonlyArray<Captions.Cue>
   /**

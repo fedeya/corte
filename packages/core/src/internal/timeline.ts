@@ -179,6 +179,15 @@ export const Fade = Schema.Struct({ role: Role, at: Moment.Moment, to: NonNegati
 export type Fade = typeof Fade.Type
 
 /**
+ * A fade of a nest a sound plays in, as the film's time places it: from `at`, the nest's gain for the
+ * sound's role moves to `to` over `over`.
+ *
+ * @category models
+ */
+export const NestFade = Schema.Struct({ at: Moment.Moment, to: NonNegative, over: Schema.Duration })
+export type NestFade = typeof NestFade.Type
+
+/**
  * A sound placed in the film, as the mix plays it.
  *
  * @category models
@@ -198,10 +207,11 @@ export const Placed = Schema.Struct({
    */
   rate: Schema.optionalKey(Positive),
   /**
-   * The fades of each nest it plays in, its role's, as the film's time places them, innermost first:
-   * a nest's fades are its own sounds', and its gain is theirs times its role's in the film.
+   * The fades of the nests it plays in, its role's, a list for each nest that fades it, as the
+   * film's time places them: a nest's fades are its own sounds', and its gain is each list's times
+   * its role's in the film.
    */
-  nestFades: Schema.optionalKey(Schema.Array(Schema.Array(Fade))),
+  nestFades: Schema.optionalKey(Schema.Array(Schema.Array(NestFade))),
 })
 export type Placed = typeof Placed.Type
 
@@ -233,10 +243,11 @@ export const Spoken = Schema.Struct({
   /** How many of its take's seconds it plays a film second, when it isn't 1: a nest played slower or faster. */
   rate: Schema.optionalKey(Positive),
   /**
-   * The fades of each nest it plays in, the dialogue's, as the film's time places them, innermost first:
-   * a nest's fades are its own sounds', and its gain is theirs times the dialogue's in the film.
+   * The fades of the nests it plays in, the dialogue's, a list for each nest that fades it, as the
+   * film's time places them: a nest's fades are its own sounds', and its gain is each list's times
+   * the dialogue's in the film.
    */
-  nestFades: Schema.optionalKey(Schema.Array(Schema.Array(Fade))),
+  nestFades: Schema.optionalKey(Schema.Array(Schema.Array(NestFade))),
 })
 export type Spoken = typeof Spoken.Type
 
@@ -397,6 +408,8 @@ export interface NestLayout {
   readonly timing: Timing
   readonly drawers: ReadonlyMap<string, Drawer>
   readonly overlayDrawers: ReadonlyMap<string, Drawer>
+  /** Where it plays the nests it places, in its own time. */
+  readonly placements: ReadonlyArray<NestPlacement>
 }
 
 /**
@@ -539,8 +552,8 @@ export const placedSounds = (recorder: Recorder) => {
     const inFilm = (time: number) =>
       Moment.add(placement.start, Duration.seconds((time - placement.from) / placement.rate))
     // A fade the nest recorded, where this placement plays it in the film.
-    const fadeInFilm = (fade: Fade): Fade => ({
-      ...fade,
+    const fadeInFilm = (fade: NestFade): NestFade => ({
+      to: fade.to,
       at: Moment.fromFlicksUnsafe(
         Math.round(
           placement.start.flicks + ((seconds(fade.at) - placement.from) / placement.rate) * Moment.flicksPerSecond,
@@ -549,7 +562,7 @@ export const placedSounds = (recorder: Recorder) => {
       over: Duration.seconds(Duration.toSeconds(fade.over) / placement.rate),
     })
     // The fades a sound of `role` plays under: those of the nests inside this one, then this one's own.
-    const fadesOf = (role: Role, inner: ReadonlyArray<ReadonlyArray<Fade>> | undefined) => {
+    const fadesOf = (role: Role, inner: ReadonlyArray<ReadonlyArray<NestFade>> | undefined) => {
       const own = nest.timing.fades.filter((fade) => fade.role === role)
       const lists = [...(inner ?? []), ...(own.length === 0 ? [] : [own])].map((list) => list.map(fadeInFilm))
       return lists.length === 0 ? {} : { nestFades: lists }

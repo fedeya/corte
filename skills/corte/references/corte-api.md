@@ -679,7 +679,23 @@ template's `Landing` calls back to `Hook` like this.
 
 ### Nests: a cut of its own, played as footage
 
-A split screen, a grid, a replay or a picture in a picture of an edit cut on its own is a nest.
+A segment the film plays once at a time, an intro or a recurring bit with other props each time,
+needs no nest: it's a function that returns its shots' Effect, called where it plays, and its
+sounds, lines and marks move with it when its length changes:
+
+```ts
+const sting = (title: string) => Effect.gen(function* () {
+  yield* Sound.play(Sound.whoosh())
+  yield* Film.shot(Title, Effect.as(Effect.sleep("1.5 seconds"), { title }), { key: `sting-${title}` })
+})
+yield* sting("Act one")
+// …
+yield* sting("Act two")
+```
+
+A nest is for what a function can't do: one edit shown at once in several places, from another in
+point, at another rate or at another size. A split screen, a grid, a replay or a picture in a
+picture of an edit cut on its own is a nest.
 `Film.nest(name, program, { size })` lays `program` out once, as a cut of its own: its own shots,
 sounds, lines and fades, from its own zero, at `size`. The film plays it with `Footage.play`, as
 often as it likes, each placement with its own `from`, `to`/`length`, `rate`, `gain` and `filters`,
@@ -708,12 +724,14 @@ yield* Film.shot(Split, Effect.gen(function* () {
 - **Its sound plays in each placement,** each sound in its own role, mapped through the
   placement's in point and rate, at its gain. Its fades fade only its own sounds. It can't wait
   on the film's marks or tempo: it fails with `NestError`.
-- **Which of its shots a placement shows:** `Cut.nested(h.reads.cut, excerpt, h.reads.time.at)`
-  is an `Option` of `{ cut, at }`, the nest's cut and its moment on screen, for `Cut.at`,
-  `Cut.time` and `Cut.beat`.
-- **Check it alone:** `Film.still(prepared, Goal, { nest: "replay", key: "goal" })`, or any command
-  with `--nest replay` (`corte frame Film.ts --nest replay --scene goal --at 0.5s`), which works
-  on the nest at its size, in its own time.
+- **Which of its shots a placement shows:** `Cut.nested(h.reads.cut, excerpt, h.reads.time)` is
+  an `Option` of `{ cut, at }`, the nest's cut and its moment on screen, for `Cut.at`, `Cut.time`
+  and `Cut.beat`.
+- **Check it alone:** `Film.nestOf(prepared, "replay")` is the nest as a prepared composition of
+  its own, at its size and in its own time, with its warnings and captions: `Film.still(replay,
+  Goal)` draws one of its shots. Every command takes `--nest replay` for the same
+  (`corte frame Film.ts --nest replay --scene goal --at 0.5s`). Asked for a nest's shot on the
+  film, the error names the nest.
 
 ## The CLI
 

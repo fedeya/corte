@@ -647,9 +647,23 @@ describe("the CLI answers in JSON", () => {
           ],
           nests: [],
         })
+        // A nest's scene, asked for on the film, names the nest.
+        const elsewhere = yield* corte(root, [
+          "frame",
+          "tests/fixtures/nest.ts",
+          "--scene",
+          "Blue",
+          "--at",
+          "0",
+          "--output",
+          "out/never.png",
+          "--json",
+        ])
+        expect(elsewhere.code).not.toBe(0)
+        expect(elsewhere.answer).toMatchObject({ ok: false, message: expect.stringContaining("--nest inset") })
         const unknown = yield* corte(root, ["timeline", "tests/fixtures/nest.ts", "--nest", "nope", "--json"])
         expect(unknown.code).not.toBe(0)
-        expect(unknown.answer).toMatchObject({ ok: false, message: expect.stringContaining('Its nests: "inset"') })
+        expect(unknown.answer).toMatchObject({ ok: false, message: expect.stringContaining("Available: inset") })
       }).pipe(Effect.scoped, Effect.provide(services)),
     60_000,
   )
