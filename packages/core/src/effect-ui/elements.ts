@@ -414,6 +414,9 @@ const vocabulary: View.Vocabulary<Elements> = {
  */
 export const component = Component.withElements(vocabulary)
 
+// The prop a view's root element carries its name in, to name the view in an error about what it drew.
+export const viewProp = "corte/view"
+
 /**
  * The view helper `h`, for helpers that build parts of a view outside it:
  * `const Card = (h: Video.H, title: string) => h.group(…)`, named in CapitalCase and returning

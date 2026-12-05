@@ -3,7 +3,7 @@ import { Command, Component, Subscription, UiSchema } from "effect/ui"
 import { expect, it } from "@effect/vitest"
 import { Effect, Queue, Schema, Stream } from "effect"
 import { assets } from "../examples/hello-video/settings.ts"
-import { Assets, Composition, Replay, Video, VideoUI } from "corte"
+import { Assets, Composition, Pixels, Replay, Video, VideoUI } from "corte"
 
 const ReadyChildEvents = UiSchema.TaggedEnum({ Ready: {} })
 const ReadyChild = Video.component({
@@ -155,6 +155,90 @@ it.effect("compiles stacks, masks and video elements, and refuses attributes it 
     })
     const error = yield* Effect.flip(VideoUI.prerender(Attributed, {}, viewport))
     expect(error.message).toBe("A video group takes no attributes (class); use its methods")
+    expect(error.reason).toMatchObject({ _tag: "InvalidTreeError", view: "Attributed" })
+  }),
+)
+
+it.effect("names the view that drew a value the scene doesn't take, and the value", () =>
+  Effect.gen(function* () {
+    const Door = Video.view({
+      name: "Door",
+      props: Schema.Struct({ open: Schema.Finite }),
+      // Half open, over a span that's 0 long: 0 / 0.
+      view: (h, { open }) =>
+        h.group(
+          h.rect.geometry({ x: 0, y: 0, width: 10, height: 10 }),
+          h.path
+            .geometry({ d: `M 12 ${open / open} L 40 ${open / open}` })
+            .style({ stroke: { color: "#FFFFFF", width: 1 } }),
+        ),
+    })
+    const Room = Video.view({
+      name: "Room",
+      props: Schema.Struct({ open: Schema.Finite }),
+      view: (h, { open }) =>
+        h.group(h.group(h.rect.geometry({ x: 0, y: 0, width: 4, height: 4 })), Door(h, { props: { open } })),
+    })
+    const error = yield* Effect.flip(VideoUI.prerender(Room, { open: 0 }, viewport))
+    expect(error.reason).toMatchObject({ _tag: "InvalidTreeError", view: "Door" })
+    expect(error.message).toBe(
+      'The view "Door" drew an invalid scene: Expected SVG path data beginning with a move (M or m), with complete commands and finite coordinates, got "M 12 NaN L 40 NaN"\n  at ["root"]["children"][1]["children"][1]["paint"]["d"]',
+    )
+    // A number the scene refuses is shown as it is, and the view that drew it named.
+    const Bar = Video.view({
+      name: "Bar",
+      props: Schema.Struct({ scale: Schema.Finite }),
+      view: (h, { scale }) => h.group(h.rect.geometry({ x: 0, y: 0, width: 4 / scale, height: 4 })),
+    })
+    const bar = yield* Effect.flip(VideoUI.prerender(Bar, { scale: 0 }, viewport))
+    expect(bar.message).toMatch(/^The view "Bar" drew an invalid scene: .*Infinity/)
+
+    // A view that returns a mask or a span is named for what's wrong inside it, not the view around.
+    const Reveal = Video.view({
+      name: "Reveal",
+      props: Schema.Struct({ open: Schema.Finite }),
+      view: (h, { open }) => h.mask(h.path.geometry({ d: `M 0 0 L ${open / open} 4` }).style({ fill: "#FFFFFF" })),
+    })
+    const Badge = Video.view({
+      name: "Badge",
+      props: Schema.Struct({ open: Schema.Finite }),
+      view: (h, { open }) => h.span.style({ fontSize: open / open }).children("new"),
+    })
+    const Hall = Video.view({
+      name: "Hall",
+      props: Schema.Struct({ open: Schema.Finite, badge: Schema.Boolean }),
+      view: (h, { open, badge }) =>
+        badge
+          ? h.label.geometry({ x: 0, y: 10 }).children("a ", Badge(h, { props: { open } }))
+          : h.group(h.rect.geometry({ x: 0, y: 0, width: 4, height: 4 }), Reveal(h, { props: { open } })),
+    })
+    const masked = yield* Effect.flip(VideoUI.prerender(Hall, { open: 0, badge: false }, viewport))
+    expect(masked.reason).toMatchObject({ _tag: "InvalidTreeError", view: "Reveal" })
+    const spanned = yield* Effect.flip(VideoUI.prerender(Hall, { open: 0, badge: true }, viewport))
+    expect(spanned.reason).toMatchObject({ _tag: "InvalidTreeError", view: "Badge" })
+
+    // A view that returns a texture is named for the texture's own fields, too.
+    const Plain = Pixels.source("Plain", { params: Schema.Struct({}), draw: ({ rgba }) => rgba.fill(255) })
+    const Screen = Video.view({
+      name: "Screen",
+      props: Schema.Struct({ open: Schema.Finite }),
+      view: (h, { open }) =>
+        h.texture
+          .name("screen")
+          .geometry({ width: open / open, height: 4 })
+          .children(h.rect.geometry({ x: 0, y: 0, width: 4, height: 4 })),
+    })
+    const Wall = Video.view({
+      name: "Wall",
+      props: Schema.Struct({ open: Schema.Finite }),
+      view: (h, { open }) =>
+        h.pixels
+          .source(Plain.with({}))
+          .geometry({ x: 0, y: 0, width: 4, height: 4 })
+          .children(Screen(h, { props: { open } })),
+    })
+    const textured = yield* Effect.flip(VideoUI.prerender(Wall, { open: 0 }, viewport))
+    expect(textured.reason).toMatchObject({ _tag: "InvalidTreeError", view: "Screen" })
   }),
 )
 
