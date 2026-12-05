@@ -97,9 +97,12 @@ describe("Film.layout", () => {
       expect(timing.shots[0]).toMatchObject({ _tag: "Shares", view: "Stage", shares: "FallProvider" })
       expect(timing.shots[0]?._tag === "Shares" && timing.shots[0].value).toEqual({ land: at(0.5).flicks })
       // Its view is found as any other, with no props.
-      expect(Option.map(Cut.find(Cut.fromTiming(timing, 30), Stage), ({ key, props }) => [key, props])).toEqual(
-        Option.some(["Stage", {}]),
-      )
+      expect(
+        Option.map(Cut.find(Cut.fromTiming(timing, Moment.FrameRate.make(30)), Stage), ({ key, props }) => [
+          key,
+          props,
+        ]),
+      ).toEqual(Option.some(["Stage", {}]))
       const Mood = Component.sharedKey({ name: "MoodProvider", schema: Schema.Struct({ hue: Schema.Finite }) })
       const Moody = Video.view({ name: "Moody", reads: { mood: Mood }, view: (h) => h.group() })
       // An atom's key is read with no owner above it, from a registry no shot has.
@@ -556,7 +559,7 @@ describe("Film.layout", () => {
       const { timing } = yield* Film.layout(
         Effect.andThen(Film.shot(Title, Effect.as(Effect.sleep("1 second"), { text: "Hola" })), fall),
       )
-      const cut = Cut.fromTiming(timing, 30)
+      const cut = Cut.fromTiming(timing, Moment.FrameRate.make(30))
       const found = Option.getOrThrow(Cut.find(cut, Ball))
       expect(seconds(found.props.land)).toBe(2.6)
       expect(Option.map(Cut.find(cut, Title), (title) => title.props)).toEqual(Option.some({ text: "Hola" }))

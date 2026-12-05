@@ -26,11 +26,11 @@ export type Prepare<E, R, Props> = (
 
 export class CompositionImpl<E, R, Props> extends Pipeable.Class implements Composition<E, R, Props> {
   readonly [TypeId] = variance
-  readonly video: Format
+  readonly video: typeof Format.Encoded
   readonly props: Schema.Codec<Props, unknown>
   readonly [PrepareId]: Prepare<E, R, Props>
 
-  constructor(video: Format, props: Schema.Codec<Props, unknown>, prepare: Prepare<E, R, Props>) {
+  constructor(video: typeof Format.Encoded, props: Schema.Codec<Props, unknown>, prepare: Prepare<E, R, Props>) {
     super()
     this.video = video
     this.props = props

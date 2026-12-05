@@ -54,8 +54,12 @@ it.effect("times a film's captions from its lines, lingers, and never overlaps t
     ])
     expect(Captions.at(cues, 8)).toEqual({ text: "Cut short", age: 2, remaining: 6 })
     expect(Captions.at(cues, 15)).toBeUndefined()
-    expect(Captions.toSrt(cues.slice(0, 1), 10)).toBe("1\n00:00:00,000 --> 00:00:00,600\nFirst\n")
-    expect(Captions.toVtt(cues.slice(2), 10)).toBe("WEBVTT\n\n00:00:02.000 --> 00:00:04.100\nSecond\n")
+    expect(Captions.toSrt(cues.slice(0, 1), Moment.FrameRate.make(10))).toBe(
+      "1\n00:00:00,000 --> 00:00:00,600\nFirst\n",
+    )
+    expect(Captions.toVtt(cues.slice(2), Moment.FrameRate.make(10))).toBe(
+      "WEBVTT\n\n00:00:02.000 --> 00:00:04.100\nSecond\n",
+    )
   }).pipe(Effect.provide(services)),
 )
 
@@ -79,10 +83,10 @@ it("names the speaker in WebVTT voice tags and before SubRip lines", () => {
     { text: "Cut! <now> & again", startFrame: 0, endFrame: 30, speaker: "DIRECTOR" },
     { text: "Fine.", startFrame: 30, endFrame: 45 },
   ]
-  expect(Captions.toVtt(list, 30)).toBe(
+  expect(Captions.toVtt(list, Moment.FrameRate.make(30))).toBe(
     "WEBVTT\n\n00:00:00.000 --> 00:00:01.000\n<v DIRECTOR>Cut! &lt;now&gt; &amp; again\n\n00:00:01.000 --> 00:00:01.500\nFine.\n",
   )
-  expect(Captions.toSrt(list, 30)).toBe(
+  expect(Captions.toSrt(list, Moment.FrameRate.make(30))).toBe(
     "1\n00:00:00,000 --> 00:00:01,000\nDIRECTOR: Cut! <now> & again\n\n2\n00:00:01,000 --> 00:00:01,500\nFine.\n",
   )
 })

@@ -39,10 +39,12 @@ const Props = Schema.Struct({ lines: Schema.Record(Schema.String, Said) })
 
 const lengthOf = (era: Era) => (eras.find(({ name }) => name === era)?.bars ?? 0) * bar
 
+const rate = Moment.FrameRate.make(fps)
+
 /** The first frame that starts at `moment` or after it. */
 const frameFrom = (moment: Moment.Moment) => {
-  const frame = Moment.toFrame(moment, fps)
-  return Moment.Equivalence(Moment.fromFrameUnsafe(frame, fps), moment) ? frame : frame + 1
+  const frame = Moment.toFrame(moment, rate)
+  return Moment.Equivalence(Moment.fromFrameUnsafe(frame, rate), moment) ? frame : frame + 1
 }
 
 /** An era's lines, in its own frames: the frames that start while each is said. */

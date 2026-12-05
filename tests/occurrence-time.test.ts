@@ -213,7 +213,7 @@ describe("A moment's exact time and the frame it's shown in", () => {
   it.effect("reads the cut by the frame a moment falls in, and the timing by the moment itself", () =>
     Effect.gen(function* () {
       const { timing } = yield* Film.layout(timeline)
-      const cut = Cut.fromTiming(timing, 10)
+      const cut = Cut.fromTiming(timing, Moment.FrameRate.make(10))
       const shown = (at: number) => Option.map(Cut.at(cut, Moment.makeUnsafe(`${at} seconds`)), ({ view }) => view)
       // Presented: every moment in frame 10 shows Black, 1.00 s included.
       expect([1, 1.049, 1.05, 1.1].map(shown)).toEqual([
@@ -253,7 +253,7 @@ describe("A moment's exact time and the frame it's shown in", () => {
       const { timing } = yield* Film.layout(
         Film.shot(Black, Effect.andThen(Tempo.next("beat"), Effect.sleep("1 second"))),
       ).pipe(Effect.provide(Tempo.layer({ bpm: 90 })))
-      const cut = Cut.fromTiming(timing, 10)
+      const cut = Cut.fromTiming(timing, Moment.FrameRate.make(10))
       const beat = (at: number) =>
         Option.map(Cut.beat(cut, Moment.makeUnsafe(`${at} seconds`)), ({ index, phase }) => [
           index,

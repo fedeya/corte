@@ -1,0 +1,74 @@
+ film.tsx | 65 ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+ 1 file changed, 65 insertions(+)
+
+diff --git a/film.tsx b/film.tsx
+new file mode 100644
+index 0000000..e05e3e0
+--- /dev/null
++++ b/film.tsx
+@@ -0,0 +1,65 @@
++import {
++  AbsoluteFill,
++  Composition,
++  Html5Audio,
++  registerRoot,
++  Sequence,
++  staticFile,
++} from "remotion";
++
++const fps = 30;
++
++// The supplied WAVs run for 2.0, 1.2, and 2.5 seconds.
++const aStart = 15;
++const aDuration = 60;
++const bStart = aStart + aDuration + 15;
++const bDuration = 36;
++const squareStart = bDuration + 6;
++const squareDuration = 12;
++const greenStart = bStart + squareStart + squareDuration;
++const cStart = 6;
++const cDuration = 75;
++const durationInFrames = greenStart + cStart + cDuration + fps;
++
++const Dialogue = () => (
++  <>
++    <Sequence name="Red shot" from={0} durationInFrames={bStart}>
++      <AbsoluteFill style={{ backgroundColor: "#FF0000" }} />
++      <Sequence name="Line A" from={aStart} durationInFrames={aDuration} layout="none">
++        <Html5Audio src={staticFile("a.wav")} />
++      </Sequence>
++    </Sequence>
++
++    <Sequence name="Blue shot" from={bStart} durationInFrames={greenStart - bStart}>
++      <AbsoluteFill style={{ backgroundColor: "#0000FF" }} />
++      <Sequence name="Line B" from={0} durationInFrames={bDuration} layout="none">
++        <Html5Audio src={staticFile("b.wav")} />
++      </Sequence>
++      <Sequence name="White square" from={squareStart} durationInFrames={squareDuration}>
++        <AbsoluteFill style={{ alignItems: "center", justifyContent: "center" }}>
++          <div style={{ width: 120, height: 120, backgroundColor: "#FFFFFF" }} />
++        </AbsoluteFill>
++      </Sequence>
++    </Sequence>
++
++    <Sequence name="Green shot" from={greenStart} durationInFrames={durationInFrames - greenStart}>
++      <AbsoluteFill style={{ backgroundColor: "#00FF00" }} />
++      <Sequence name="Line C" from={cStart} durationInFrames={cDuration} layout="none">
++        <Html5Audio src={staticFile("c.wav")} />
++      </Sequence>
++    </Sequence>
++  </>
++);
++
++const Root = () => (
++  <Composition
++    id="Dialogue"
++    component={Dialogue}
++    durationInFrames={durationInFrames}
++    fps={fps}
++    width={640}
++    height={360}
++  />
++);
++
++registerRoot(Root);

@@ -31,6 +31,7 @@
     "./Tempo": "./src/tempo.ts",
     "./Video": "./src/effect-ui/vocabulary.ts",
     "./VideoUI": "./src/effect-ui/renderer.ts",
+    "./internal/rate": "./src/internal/rate.ts",
     "./internal/scenes": "./src/internal/scenes.ts"
   },
   "dependencies": {

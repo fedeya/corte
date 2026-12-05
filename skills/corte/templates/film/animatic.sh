@@ -15,10 +15,14 @@ plan=$(bun -e '
 // A film whose timeline.ts lists no shots, as one led by its voice may not, takes each middle frame.
 const shots = await import("./timeline.ts").then((module) => module.shots ?? [], () => [])
 const { video, scenes } = await Bun.file("'"$boards"'/timeline.json").json()
+// Each still held from its shot's start to its end, in seconds rounded where they fall in the film,
+// so the rounding never adds up over the shots, at 30000 / 1001 as at 30.
+const at = (frame) => Number((frame / video.fps).toFixed(4))
 const rows = scenes.map((scene, index) => {
   const shot = shots.find(({ name }) => name === scene.name)
   const board = shot !== undefined && "board" in shot ? shot.board : Math.floor(scene.durationInFrames / 2)
-  return `${String(index).padStart(2, "0")}-${scene.name} ${scene.name} ${board} ${(scene.durationInFrames / video.fps).toFixed(4)}`
+  const seconds = at(scene.startFrame + scene.durationInFrames) - at(scene.startFrame)
+  return `${String(index).padStart(2, "0")}-${scene.name} ${scene.name} ${board} ${seconds.toFixed(4)}`
 })
 console.log(rows.join("\n"))
 ')
@@ -26,6 +30,8 @@ echo "$plan" | while read -r part name at seconds; do
   bunx corte frame Film.ts --scene "$name" --at "$at" --output "$boards/$part.png" < /dev/null > /dev/null
   echo "board $part (frame $at)"
 done
+# The film's own rate, as FFmpeg writes it: 30, or 30000/1001 for NTSC's 29.97.
+rate=$(bun -e 'const { video } = await Bun.file("'"$boards"'/timeline.json").json(); console.log(video.rate ?? video.fps)')
 bun soundtrack.ts "$boards/soundtrack.wav" > /dev/null
 : > "$boards/list.txt"
 last=""
@@ -36,5 +42,5 @@ done <<< "$plan"
 # The concat demuxer needs the last picture listed once more to hold it for its duration.
 printf "file '%s/%s/%s.png'\n" "$PWD" "$boards" "$last" >> "$boards/list.txt"
 ffmpeg -v error -y -f concat -safe 0 -i "$boards/list.txt" -i "$boards/soundtrack.wav" \
-  -vf "fps=30,format=yuv420p" -c:v libx264 -preset veryfast -crf 23 -c:a aac -b:a 192k -shortest -movflags +faststart "$output"
+  -vf "fps=$rate,format=yuv420p" -c:v libx264 -preset veryfast -crf 23 -c:a aac -b:a 192k -shortest -movflags +faststart "$output"
 echo "Wrote $output"

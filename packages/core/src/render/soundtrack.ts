@@ -2,6 +2,7 @@ import * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
 import * as FileSystem from "effect/FileSystem"
 import type { FrameIndex, Spec } from "../composition.ts"
+import * as Rate from "../internal/rate.ts"
 import { Filter, type Role } from "../internal/timeline.ts"
 
 // The FFmpeg graph that mixes a film's sound: each sound and line as a clip, rendered ahead with its
@@ -70,7 +71,8 @@ export const ffmpegArgs = Effect.fn("Soundtrack.ffmpegArgs")(function* ({
   readonly stems?: boolean
 }) {
   const fs = yield* FileSystem.FileSystem
-  const samplesAt = (frame: number) => Math.round((frame * sampleRate) / video.fps)
+  // A frame's sound starts on the sample nearest its start, counted exactly at any rate.
+  const samplesAt = (frame: number) => Rate.firstSample(frame, sampleRate, video.fps)
   const totalFrames = window?.totalFrames ?? video.durationInFrames
   const totalSamples = samplesAt(totalFrames)
   const outputSamples = samplesAt(video.durationInFrames)

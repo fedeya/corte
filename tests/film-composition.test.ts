@@ -126,7 +126,7 @@ describe("Film.composition", () => {
       expect(blue).toBe(128)
       // The tick it plays as it starts is heard in frame 10, 0.05 s in.
       const timing = prepared.layout?.timing
-      expect(timing?.sounds.map(({ start }) => Moment.toFrame(start, video.fps))).toEqual([10])
+      expect(timing?.sounds.map(({ start }) => Moment.toFrame(start, prepared.video.fps))).toEqual([10])
     }).pipe(Effect.provide(services)),
   )
 
@@ -309,7 +309,7 @@ describe("Film.composition", () => {
 describe("Cut.beat", () => {
   const cut: Cut.Shape = {
     end: at(10),
-    fps: 4,
+    fps: Moment.FrameRate.make(4),
     shots: [],
     tempo: [
       { at: Moment.zero, bpm: 120, beatsPerBar: 4 },
@@ -355,8 +355,8 @@ describe("Cut.beat", () => {
           yield* Film.shot(Blue, Effect.sleep("1 second"))
         }),
       ).pipe(Effect.provide(Tempo.layer({ bpm: 96 })))
-      const thirty = Cut.fromTiming(timing, 30)
-      const frame = (index: number) => Moment.fromFrameUnsafe(index, 30)
+      const thirty = Cut.fromTiming(timing, Moment.FrameRate.make(30))
+      const frame = (index: number) => Moment.fromFrameUnsafe(index, thirty.fps)
       expect(Option.map(Cut.at(thirty, frame(17)), ({ view }) => view)).toEqual(Option.some("Red"))
       expect(Option.map(Cut.at(thirty, frame(18)), ({ view }) => view)).toEqual(Option.some("Blue"))
       expect(Option.map(Cut.beat(thirty, frame(17)), ({ index }) => index)).toEqual(Option.some(0))
@@ -368,7 +368,7 @@ describe("Cut.beat", () => {
         const { timing: beaten } = yield* Film.layout(Film.shot(Red, Effect.sleep("4 seconds"))).pipe(
           Effect.provide(Tempo.layer({ bpm })),
         )
-        const grid = Cut.fromTiming(beaten, 30)
+        const grid = Cut.fromTiming(beaten, Moment.FrameRate.make(30))
         const lit = new Map<number, number>()
         for (let index = 0; index < 120; index++) {
           const now = Video.makeNow({ frame: index, durationInFrames: 120, fps: 30 })

@@ -12,7 +12,7 @@ import { Bungee, Inter } from "./fonts.ts"
 export const filmTime = (now: Video.Now): number => Moment.toSeconds(now.at)
 
 /** The moment `seconds` into a shot of the cut, to draw it there with `Video.at`. */
-export const into = (shot: Cut.Placement, fps: number, seconds: number): Video.Now =>
+export const into = (shot: Cut.Placement, fps: Moment.FrameRate, seconds: number): Video.Now =>
   Video.makeNow({
     frame: seconds * fps,
     durationInFrames: Moment.toFrame(shot.end, fps) - Moment.toFrame(shot.start, fps),

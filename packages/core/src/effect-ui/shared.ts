@@ -2,6 +2,7 @@ import * as Component from "effect/ui/Component"
 import type * as View from "effect/ui/View"
 import * as Schema from "effect/Schema"
 import { framesBefore } from "../internal/frames.ts"
+import * as Rate from "../internal/rate.ts"
 import * as MomentValue from "../moment.ts"
 import * as Metrics from "../text/metrics.ts"
 import * as Scene from "../scene.ts"
@@ -25,7 +26,8 @@ export const Now = Schema.Struct({
   frame: Schema.Finite,
   /** How long the stretch lasts, in frames. */
   durationInFrames: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
-  fps: Schema.Int.check(Schema.isGreaterThan(0)),
+  /** Its frame rate: the film's, or the stretch's own, as a reel of 24 fps footage inside a film keeps. */
+  fps: MomentValue.FrameRate,
   /**
    * The same instant in the film, a `Moment` from its start: what keeps time with the whole film,
    * such as the beat or a sound, reads this. `Moment.toFrame(now.at, now.fps)` is the film's frame.
@@ -39,8 +41,9 @@ export type Now = typeof Now.Type
  * Its instant in the film, `at`, follows from its frame and rate unless given, as when a film inside
  * the film keeps its own frames but stays at the outer film's instant.
  *
- * Validated as `Now.make` validates, and throwing as it throws: a rate that isn't a whole number of
- * frames a second, or a length below zero, isn't a moment.
+ * The rate is a plain number, decoded as `Moment.FrameRate` decodes it: `fps: 24`, or
+ * `fps: 30000 / 1001`. Decoded as `Now` decodes, and throwing a `SchemaError` where it fails: a rate
+ * that isn't a frame rate, such as `29.97`, or a length below zero, isn't a moment.
  *
  * ```ts
  * import { Video } from "corte"
@@ -67,13 +70,16 @@ export const makeNow = (options: {
   readonly durationInFrames: number
   readonly fps: number
   readonly at?: MomentValue.Moment
-}): Now =>
-  Now.make({
+}): Now => {
+  const { frame, durationInFrames, fps } = decodeMade({
     frame: options.frame,
     durationInFrames: options.durationInFrames,
     fps: options.fps,
-    at: options.at ?? MomentValue.fromFrameUnsafe(options.frame, options.fps),
   })
+  return Now.make({ frame, durationInFrames, fps, at: options.at ?? MomentValue.fromFrameUnsafe(frame, fps) })
+}
+
+const decodeMade = Schema.decodeUnknownSync(Now.mapFields(({ at: _, ...fields }) => fields))
 
 /**
  * Frames since `mark` at `now`: 0 on the frame the mark falls in, as a shot counts its frames from
@@ -103,9 +109,15 @@ export const makeNow = (options: {
  *
  * @category timing
  */
-export const since = (now: Now, mark: MomentValue.Moment): number =>
-  ((now.at.flicks - MomentValue.fromFrameUnsafe(MomentValue.toFrame(mark, now.fps), now.fps).flicks) * now.fps) /
-  MomentValue.flicksPerSecond
+export const since = (now: Now, mark: MomentValue.Moment): number => {
+  const from = MomentValue.toFrame(mark, now.fps)
+  // On a frame's start, as every frame but one stretched in time is, the count is whole and exact at
+  // any rate; between two, the fraction of a frame past the mark's.
+  const frame = MomentValue.toFrame(now.at, now.fps)
+  return Rate.frameStart(frame, now.fps) === now.at.flicks
+    ? frame - from
+    : ((now.at.flicks - Rate.frameStart(from, now.fps)) * now.fps) / MomentValue.flicksPerSecond
+}
 
 /**
  * The moment of the stretch a component is in: `reads: { time: Video.Time }`, then `h.reads.time`.
@@ -225,9 +237,7 @@ const stretch = (above: Now, { from, opens, durationInFrames, to, closes, frame 
       durationInFrames: Math.ceil(length),
       fps: above.fps,
       // The film's moment moves with the frame: as many frames on, or back, as it's drawn from.
-      at: MomentValue.fromFlicksUnsafe(
-        Math.ceil(above.at.flicks + ((start + at - above.frame) * MomentValue.flicksPerSecond) / above.fps),
-      ),
+      at: MomentValue.fromFlicksUnsafe(Rate.shift(above.at.flicks, start + at - above.frame, above.fps)),
     } satisfies Now,
     length,
   }

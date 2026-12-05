@@ -112,6 +112,11 @@ export default Film.composition({
 )
 ```
 
+- `video.fps` is a whole number of frames a second, or NTSC's written as the division,
+  `fps: 30000 / 1001` (29.97) or `24000 / 1001` (23.976), which corte keeps exactly from the frames
+  to the mix; `29.97` fails, saying what to write. What corte hands back, `now.fps`, is a
+  `Moment.FrameRate`, which `Moment.toFrame`, `fromFrame` and `formatTimecode` take: pass the film's,
+  or `Moment.FrameRate.make(30)`. Timecodes are non-drop-frame.
 - `Composition.provide` takes a Layer or a list of them written in the call, as `Effect.provide`
   does: a list kept in a constant, such as the template's `cast`, is spread into one,
   `Composition.provide([Tempo.layer({ bpm }), ...cast])`. Passed whole, an `as const` list doesn't

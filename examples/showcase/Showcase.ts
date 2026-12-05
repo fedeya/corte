@@ -4,7 +4,12 @@ import { FrameIndex, type Spec } from "corte/Composition"
 import { Assets, Composition, Replay, Scene, Video, VideoUI } from "corte"
 import { assets } from "../hello-video/settings.ts"
 
-export const video = Object.freeze({ width: 1920, height: 1080, fps: 30, durationInFrames: 300 } satisfies Spec)
+export const video = Object.freeze({
+  width: 1920,
+  height: 1080,
+  fps: 30,
+  durationInFrames: 300,
+} satisfies typeof Spec.Encoded)
 const Wave = Assets.image("Wave", new URL("./assets/wave.png", import.meta.url))
 
 const Title = Scene.PlainText.check(Schema.isMinLength(1))

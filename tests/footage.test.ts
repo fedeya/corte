@@ -372,7 +372,7 @@ describe("Footage", () => {
       // Placed as an excerpt played at that rate, to the film's end.
       const rate = 0.1000625
       const sounds = layout.timing.sounds.map((placed) => ({ ...placed, end: layout.timing.end, rate }))
-      const [clip] = soundtrack({ ...layout, timing: { ...layout.timing, sounds } }, fps)
+      const [clip] = soundtrack({ ...layout, timing: { ...layout.timing, sounds } }, prepared.video.fps)
       const wav = read(clip?.wav ?? expect.fail("the sound is mixed")) ?? expect.fail("a clip is a WAV")
       const loud = wav.channels[0]?.findIndex((value) => value > 0.25) ?? -1
       // Its picture shows the video's 30 s at 30 / rate film seconds: its sound is heard there too,

@@ -37,7 +37,7 @@ export const globalFrame = (scene: SceneSpan | undefined, frame: FrameIndex) =>
  */
 export const overlayFrames = (
   overlay: { readonly start: Moment.Moment; readonly end: Moment.Moment },
-  film: { readonly end: Moment.Moment; readonly fps: number; readonly durationInFrames: number },
+  film: { readonly end: Moment.Moment; readonly fps: Moment.FrameRate; readonly durationInFrames: number },
 ) => {
   const first = Moment.toFrame(overlay.start, film.fps)
   if (!Moment.isLessThan(overlay.start, overlay.end) || !Moment.isLessThan(overlay.start, film.end)) {

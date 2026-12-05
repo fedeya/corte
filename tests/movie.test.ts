@@ -52,6 +52,82 @@ it.live("writes a complete H.264 MP4 from a stream of RGBA frames", () =>
   }).pipe(Effect.provide(services)),
 )
 
+const colour = Schema.fromJsonString(
+  Schema.Struct({
+    streams: Schema.Tuple([
+      Schema.Struct({
+        color_range: Schema.optionalKey(Schema.String),
+        color_space: Schema.String,
+        color_primaries: Schema.String,
+        color_transfer: Schema.String,
+      }),
+    ]),
+  }),
+)
+
+it.live.each(["mp4", "webm", "mov"])(
+  "converts with BT.709's matrix and marks a %s as sRGB, so players show the colours drawn",
+  (format) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const path = yield* Path.Path
+      const processes = yield* ChildProcessSpawner.ChildProcessSpawner
+      const directory = yield* fs.makeTempDirectoryScoped()
+      const output = path.join(directory, `colours.${format}`)
+      // Red on the left half, mid grey on the right.
+      const frame = new Uint8Array(video.width * video.height * 4)
+      for (let i = 0; i < frame.length; i += 4) {
+        frame.set((i / 4) % video.width < video.width / 2 ? [255, 0, 0, 255] : [128, 128, 128, 255], i)
+      }
+      yield* Movie.write({ video, output, frames: Stream.make(frame, frame, frame) })
+
+      const tags = yield* processes.string(
+        ChildProcess.make("ffprobe", [
+          "-v",
+          "error",
+          "-select_streams",
+          "v:0",
+          "-show_entries",
+          "stream=color_range,color_space,color_primaries,color_transfer",
+          "-of",
+          "json",
+          output,
+        ]),
+      )
+      const [{ color_range, ...marked }] = (yield* Schema.decodeEffect(colour)(tags)).streams
+      // The sRGB curve, not BT.709's: Apple's players lifted a mid grey of 128 to 138 under BT.709's.
+      expect(marked).toEqual({ color_space: "bt709", color_primaries: "bt709", color_transfer: "iec61966-2-1" })
+      // ProRes is always the limited range, and older FFmpeg doesn't report it from a MOV.
+      if (format !== "mov" || color_range !== undefined) expect(color_range).toBe("tv")
+      // Read with BT.709's matrix whatever the file says: with BT.601's, red came back as (255, 24, 0).
+      const decoded = path.join(directory, "colours.rgb")
+      const read = processes.exitCode(
+        ChildProcess.make("ffmpeg", [
+          "-v",
+          "error",
+          "-i",
+          output,
+          "-frames:v",
+          "1",
+          "-vf",
+          "scale=in_color_matrix=bt709:in_range=tv",
+          "-pix_fmt",
+          "rgb24",
+          "-f",
+          "rawvideo",
+          decoded,
+        ]),
+      )
+      expect(yield* read).toBe(0)
+      const rgb = yield* fs.readFile(decoded)
+      const at = (x: number) => [...rgb.subarray((16 * video.width + x) * 3, (16 * video.width + x) * 3 + 3)]
+      const off = (got: ReadonlyArray<number>, want: ReadonlyArray<number>) =>
+        got.reduce((sum, value, i) => sum + Math.abs(value - (want[i] ?? 0)), 0)
+      expect(off(at(8), [255, 0, 0])).toBeLessThanOrEqual(4)
+      expect(off(at(56), [128, 128, 128])).toBeLessThanOrEqual(4)
+    }).pipe(Effect.provide(services)),
+)
+
 it.live("preserves the previous output and removes staging on frame failure", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem

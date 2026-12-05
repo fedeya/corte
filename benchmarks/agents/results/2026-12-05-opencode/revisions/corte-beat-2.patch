@@ -1,0 +1,25 @@
+ Film.ts | 4 ++--
+ 1 file changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/Film.ts b/Film.ts
+index b212b8a..59240d4 100644
+--- a/Film.ts
++++ b/Film.ts
+@@ -32,8 +32,8 @@ const Bar = Video.view({
+ 
+ const bars = [
+   { key: "red", color: "#FF0000" },
+-  { key: "blue", color: "#0000FF" },
+   { key: "green", color: "#00FF00" },
++  { key: "blue", color: "#0000FF" },
+   { key: "yellow", color: "#FFFF00" },
+ ]
+ 
+@@ -54,6 +54,6 @@ export default Film.composition({
+     }
+   }),
+ }).pipe(
+-  Composition.provide(Tempo.layer({ bpm: 120, beatsPerBar: 4 })),
++  Composition.provide(Tempo.layer({ bpm: 100, beatsPerBar: 4 })),
+   Composition.entry,
+ )
