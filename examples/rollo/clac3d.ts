@@ -100,6 +100,8 @@ export const Clac3DShot = (
   jaw: number,
   bob: number,
   size: { readonly width: number; readonly height: number },
+  /** How much the lens takes in, top to bottom, in degrees: more on a tall frame, to keep Clac's sides. */
+  fov = 24,
 ) => {
   const angle = (turn * Math.PI) / 180
   const radius = 20
@@ -109,7 +111,7 @@ export const Clac3DShot = (
         camera: {
           position: [Math.sin(angle) * radius, 2.7 + rise, Math.cos(angle) * radius],
           target: [0, 2.9, 0],
-          projection: { kind: "perspective", fov: 24 },
+          projection: { kind: "perspective", fov },
         },
         light: { direction: [-0.5, 0.9, 0.8], ambient: 0.45, shadow: { softness: 0.08 } },
         background: color.light,

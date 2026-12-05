@@ -1,7 +1,7 @@
 import { Composition, Film, Video } from "corte"
 import { Clac3D, Clac3DShot } from "../clac3d.ts"
 import { keyAssets } from "../keys.ts"
-import { color, Dust, font, fps, height, onTwos, Print, Printed, width } from "../look.ts"
+import { color, Dust, font, type Format, fps, onTwos, per, Print, Printed, wide } from "../look.ts"
 import { foley, foleyAssets, key } from "../sounds.ts"
 import {
   Beret,
@@ -12,7 +12,6 @@ import {
   type Cue,
   during,
   Flat,
-  floor,
   linear,
   ramp,
   Shadow,
@@ -27,9 +26,29 @@ import { Boards, Curtains, type Line, Sheet, Spotlight, strokes, Typewriter } fr
 // close, laughing, doesn't bother to look sweet any more.
 //
 //   bun run corte render examples/rollo/reel/Cast.ts --output examples/rollo/out/reel/4.mp4
+//   bun run corte render examples/rollo/reel/tall/Cast.ts --output examples/rollo/out/tall/4.mp4
 
-const clacX = 480
-const machineX = 1080
+/**
+ * Where everyone stands, and how big. Wide, Clac and the typewriter side by side; tall, the machine
+ * downstage, in front and bigger, Clac upstage of it, and Clac comes down to the front to sing.
+ */
+const stagingOf = (f: Format) =>
+  per(f, {
+    wide: {
+      clac: { x: 480, ground: f.floor, size: 1 },
+      machine: { x: 1080, ground: f.floor, size: 1 },
+      singer: { x: 720, ground: f.floor, size: 1 },
+      fov: 24,
+    },
+    tall: {
+      clac: { x: 270, ground: f.floor, size: 1 },
+      machine: { x: 770, ground: f.front, size: 1.2 },
+      singer: { x: 540, ground: f.front - 80, size: 1.25 },
+      fov: 34,
+    },
+  })
+type Staging = ReturnType<typeof stagingOf>
+
 const solid = 3
 const back = 7
 const sing = 9.5
@@ -41,44 +60,66 @@ const askVoice: ReadonlyArray<Line> = [
   { text: "// with a voice", at: 8.4 },
 ]
 
-const OnStage = (h: Video.H, t: number, frame: number, lines: ReadonlyArray<Line>, pose: "idle" | "back") => {
+const OnStage = (
+  h: Video.H,
+  f: Format,
+  at: Staging,
+  t: number,
+  frame: number,
+  lines: ReadonlyArray<Line>,
+  pose: "idle" | "back",
+) => {
+  const { clac: c, machine: m } = at
   const bob = Math.abs(Math.sin(Math.PI * t * 2))
-  return h.group(
-    Stage(h, false),
-    Boards(h, 1),
-    Curtains(h, 1, 0),
-    Spotlight(h, clacX, 1),
-    Shadow(h, clacX, 170),
-    Shadow(h, machineX, 190),
-    Typewriter(h, machineX, t, frame, lines, 420),
-    Sheet(h, machineX + 10, floor - 290, t, lines, 460, 46),
+  const clac =
     pose === "back"
-      ? Crowned(h, "clac-back", clacX, floor, 560, 1 + 0.03 * Math.exp(-(t - back) * 8))
-      : Crowned(h, "clac-idle", clacX, floor, 560, 1 - 0.02 * bob),
+      ? Crowned(h, "clac-back", c.x, c.ground, 560 * c.size, 1 + 0.03 * Math.exp(-(t - back) * 8))
+      : Crowned(h, "clac-idle", c.x, c.ground, 560 * c.size, 1 - 0.02 * bob)
+  const machine = [
+    Typewriter(h, m.x, m.ground, t, frame, lines, 420 * m.size),
+    Sheet(h, m.x + 10 * m.size, m.ground - 290 * m.size, t, lines, 460 * m.size, 46 * m.size),
+  ]
+  // Whoever is downstage is drawn last, in front.
+  const inFront = m.ground > c.ground
+  return h.group(
+    Stage(h, f, false),
+    Boards(h, f, 1),
+    Curtains(h, f, 1, 0),
+    Spotlight(h, f, c.x, 1, 230, c.ground),
+    Shadow(h, f, c.x, 170 * c.size, c.ground + 4),
+    Shadow(h, f, m.x, 190 * m.size, m.ground + 4),
+    ...(inFront ? [clac, ...machine] : [...machine, clac]),
   )
 }
 
 /** Clac singing in the spotlight, a caption under it: the soprano that came out of it. */
-const Singing = (h: Video.H, t: number) => {
+const Singing = (h: Video.H, f: Format, at: Staging, t: number) => {
+  const { singer: s } = at
   const swell = ramp(t, sing, sing + 0.4)
   const shake = Math.sin(t * 60) * 3 * swell
   return h.group(
-    Stage(h, false),
-    Boards(h, 1),
-    Curtains(h, 1, 0),
-    Spotlight(h, 720, 1, 300),
-    Shadow(h, 720, 200),
-    h.group.translateBy({ x: shake, y: 0 }).children(Crowned(h, "clac-sing", 720, floor, 640 + 30 * swell)),
-    h.rect.geometry({ x: 300, y: 940, width: 840, height: 76, radius: 6 }).style({ fill: "#050505", opacity: 0.85 }),
+    Stage(h, f, false),
+    Boards(h, f, 1),
+    Curtains(h, f, 1, 0),
+    Spotlight(h, f, s.x, 1, 300, s.ground),
+    Shadow(h, f, s.x, 200 * s.size, s.ground + 4),
+    h.group
+      .translateBy({ x: shake, y: 0 })
+      .children(Crowned(h, "clac-sing", s.x, s.ground, (640 + 30 * swell) * s.size)),
+    h.rect
+      .geometry({ x: s.x - 420, y: s.ground + 40, width: 840, height: 76, radius: 6 })
+      .style({ fill: "#050505", opacity: 0.85 }),
     h.label
-      .geometry({ x: 720, y: 992 })
+      .geometry({ x: s.x, y: s.ground + 92 })
       .style({ font: typeFont, fontSize: 44, fill: color.paper, anchor: "middle" })
       .children(t < sing + 1.2 ? "~ Laaa… ~" : t < sing + 2 ? "~ La-la-laaaAAA! ~" : "~ LAAAAAAAAAAH!!! ~"),
   )
 }
 
 /** "(Mostly.)" and the beret, dropping onto the card from above. */
-const Mostly = (h: Video.H, t: number) => {
+const Mostly = (h: Video.H, f: Format, t: number) => {
+  const { width, height } = f
+  const middle = height / 2
   const fall = Math.min(1, ((t - 16.6) / 0.35) ** 2)
   const bounce = t >= 16.95 ? Math.abs(Math.sin((t - 16.95) * 14)) * Math.exp(-(t - 16.95) * 8) * 30 : 0
   // The one light card of the reel, so the beret shows on it.
@@ -88,60 +129,80 @@ const Mostly = (h: Video.H, t: number) => {
       .geometry({ x: 70, y: 70, width: width - 140, height: height - 140, radius: 6 })
       .style({ stroke: { color: color.ink, width: 5 } }),
     h.label
-      .geometry({ x: 720, y: 520 })
+      .geometry({ x: width / 2, y: middle - 5 })
       .style({ font: cardFont, fontSize: 96, fill: color.ink, anchor: "middle" })
       .children("(Mostly.)"),
-    ...(t >= 16.6 ? [Beret(h, 720, -120 + (820 - -120) * fall - bounce, 0, 230)] : []),
+    ...(t >= 16.6 ? [Beret(h, width / 2, -120 + (middle + 295 + 120) * fall - bounce, 0, 230)] : []),
   )
 }
 
 /** Clac close, the other face, laughing on twos, and the picture creeping in on it. */
-const Laughing = (h: Video.H, t: number) => {
+const Laughing = (h: Video.H, f: Format, t: number) => {
   const chuckle = Math.abs(Math.sin((t - laughAt) * Math.PI * 2.4))
+  const close = per(f, { wide: { x: 720, y: 1380, size: 1 }, tall: { x: 540, y: 2200, size: 1.25 } })
   return h.group(
-    Stage(h, false),
+    Stage(h, f, false),
     h.group
-      .translateBy({ x: 720, y: 1380 - 14 * chuckle })
-      .transform({ scale: 1.08 + 0.06 * linear(t, laughAt, 20) })
+      .translateBy({ x: close.x, y: close.y - 14 * chuckle })
+      .transform({ scale: (1.08 + 0.06 * linear(t, laughAt, 20)) * close.size })
       .children(Crowned(h, "clac-dark", 0, 0, 1091, 1 - 0.012 * chuckle)),
-    Flat(h, "#000000").style({ opacity: 0.4 }),
+    Flat(h, f, "#000000").style({ opacity: 0.4 }),
   )
 }
 
-const Cast = Video.view({
-  name: "Cast",
-  reads: { time: Video.Time },
-  view: (h) => {
-    const now = h.reads.time
-    const t = onTwos(now) / fps
-    // The 3D shot is on ones: a camera move, not a drawing.
-    const smooth = now.frame / fps
-    const scene =
-      t < solid
-        ? OnStage(h, t, now.frame, ask, "idle")
-        : t < back
-          ? Clac3DShot(
-              h,
-              200 * linear(smooth, solid + 0.4, back - 0.5) ** 1.4,
-              1.2 * ramp(smooth, solid + 0.3, back - 0.4),
-              6,
-              Math.abs(Math.sin(Math.PI * smooth * 2)),
-              { width, height },
-            )
-          : t < sing
-            ? OnStage(h, t, now.frame, askVoice, during(t, back, 8.4) ? "back" : "idle")
-            : t < 12.5
-              ? Singing(h, t)
-              : t < 15
-                ? Card(h, ["Picture. 3D. Voices.", "Music. Captions.", "One TypeScript file."], 78)
-                : t < 16.5
-                  ? Card(h, ["No humans were harmed."], 78)
-                  : t < laughAt
-                    ? Mostly(h, t)
-                    : Laughing(h, t)
-    return Printed(h, now, h.group(scene, Dust(h, now.frame)))
-  },
-})
+export const cast = (f: Format) => {
+  const at = stagingOf(f)
+  const all = per(f, {
+    wide: ["Picture. 3D. Voices.", "Music. Captions.", "One TypeScript file."],
+    tall: ["Picture. 3D.", "Voices. Music.", "Captions. One", "TypeScript file."],
+  })
+  const harmed = per(f, { wide: ["No humans were harmed."], tall: ["No humans", "were harmed."] })
+  const Cast = Video.view({
+    name: "Cast",
+    reads: { time: Video.Time },
+    view: (h) => {
+      const now = h.reads.time
+      const t = onTwos(now) / fps
+      // The 3D shot is on ones: a camera move, not a drawing.
+      const smooth = now.frame / fps
+      const scene =
+        t < solid
+          ? OnStage(h, f, at, t, now.frame, ask, "idle")
+          : t < back
+            ? Clac3DShot(
+                h,
+                200 * linear(smooth, solid + 0.4, back - 0.5) ** 1.4,
+                1.2 * ramp(smooth, solid + 0.3, back - 0.4),
+                6,
+                Math.abs(Math.sin(Math.PI * smooth * 2)),
+                { width: f.width, height: f.height },
+                at.fov,
+              )
+            : t < sing
+              ? OnStage(h, f, at, t, now.frame, askVoice, during(t, back, 8.4) ? "back" : "idle")
+              : t < 12.5
+                ? Singing(h, f, at, t)
+                : t < 15
+                  ? Card(h, f, all, 78)
+                  : t < 16.5
+                    ? Card(h, f, harmed, 78)
+                    : t < laughAt
+                      ? Mostly(h, f, t)
+                      : Laughing(h, f, t)
+      return Printed(h, f, now, h.group(scene, Dust(h, f, now.frame)))
+    },
+  })
+  return Film.composition({
+    video: { width: f.width, height: f.height, fps },
+    assets: {
+      fonts: [font.sign, cardFont, typeFont],
+      images: keyAssets,
+      sources: [Print, Clac3D],
+      sounds: foleyAssets,
+    },
+    timeline: () => Film.shot(Cast, cues(sounds), { length: "20 seconds" }),
+  })
+}
 
 /** The film's sounds, each at its second: the page plays each as the scroll passes it. */
 export const sounds: ReadonlyArray<Cue> = [
@@ -158,8 +219,4 @@ export const sounds: ReadonlyArray<Cue> = [
   { at: laughAt + 0.15, sound: foley.chuckle3, gain: 0.9 },
 ]
 
-export default Film.composition({
-  video: { width, height, fps },
-  assets: { fonts: [font.sign, cardFont, typeFont], images: keyAssets, sources: [Print, Clac3D], sounds: foleyAssets },
-  timeline: () => Film.shot(Cast, cues(sounds), { length: "20 seconds" }),
-}).pipe(Composition.entry)
+export default cast(wide).pipe(Composition.entry)

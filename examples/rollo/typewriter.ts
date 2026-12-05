@@ -1,7 +1,7 @@
 import type { Video } from "corte"
 import { Key } from "./keys.ts"
-import { color, width } from "./look.ts"
-import { floor, ramp, shakeOf, typeFont } from "./stage.ts"
+import { color, type Format, per } from "./look.ts"
+import { ramp, seams, shakeOf, typeFont } from "./stage.ts"
 
 // The new director: a typewriter with no face and no eyes, and what it types. Every line of its
 // one TypeScript file comes out on a sheet above it, a key at a time, a cursor waiting at the end.
@@ -23,15 +23,15 @@ export const strokes = (lines: ReadonlyArray<Line>) =>
 const typing = (lines: ReadonlyArray<Line>, t: number) =>
   lines.some((line) => t >= line.at && t < line.at + line.text.length / pace)
 
-/** The typewriter at (`x`, the floor), `tall` high, hammering while it types. */
+/** The typewriter at (`x`, `ground`), `tall` high, hammering while it types. */
 export const Typewriter = (
   h: Video.H,
   x: number,
+  ground: number,
   t: number,
   frame: number,
   lines: ReadonlyArray<Line>,
   tall = 420,
-  ground = floor,
 ) =>
   h.group
     .translateBy({
@@ -77,20 +77,33 @@ export const Sheet = (
   )
 }
 
-/** The theatre's curtains, dropping in from above by `drop` (0 up and out, 1 hanging), and their valance. */
-export const Curtains = (h: Video.H, drop: number, bob: number) => {
-  const y = -1100 * (1 - drop) + bob
+/**
+ * The theatre's curtains, dropping in from above by `drop` (0 up and out, 1 hanging), and their
+ * valance. On a tall stage the drapes hang longer, stretched down their folds, and further off.
+ */
+export const Curtains = (h: Video.H, f: Format, drop: number, bob: number) => {
+  const { width, floor } = f
+  const y = -(f.height + 50) * (1 - drop) + bob
+  const count = per(f, { wide: 12, tall: 8 })
   // The valance's scallops, right to left along its hem.
-  const scallops = Array.from({ length: 12 }, (_, index) => {
-    const x0 = ((12 - index) * width) / 12
-    const x1 = ((11 - index) * width) / 12
+  const scallops = Array.from({ length: count }, (_, index) => {
+    const x0 = ((count - index) * width) / count
+    const x1 = ((count - 1 - index) * width) / count
     return `Q ${(x0 + x1) / 2} 160 ${x1} 96`
   }).join(" ")
+  const hang = (floor + 140) / 1040
+  const off = per(f, { wide: 150, tall: 60 })
+  const narrow = per(f, { wide: 1, tall: 0.72 })
+  const drape = (x: number, flip: boolean) =>
+    h.group
+      .translateBy({ x, y: floor + 40 })
+      .transform({ scaleX: narrow, scaleY: hang })
+      .children(Key(h, "curtain", 0, 0, 1040, flip))
   return h.group
     .translateBy({ x: 0, y })
     .children(
-      Key(h, "curtain", 150, floor + 40, 1040),
-      Key(h, "curtain", width - 150, floor + 40, 1040, true),
+      drape(off, false),
+      drape(width - off, true),
       h.path
         .geometry({ d: `M 0 -10 L ${width} -10 L ${width} 96 ${scallops} Z` })
         .style({ fill: color.dark, stroke: { color: color.ink, width: 5 } }),
@@ -98,25 +111,29 @@ export const Curtains = (h: Video.H, drop: number, bob: number) => {
 }
 
 /** The boards, unrolled from the left by `reveal`. */
-export const Boards = (h: Video.H, reveal: number) =>
-  h.group(
-    h.rect.geometry({ x: 0, y: floor, width: width * reveal, height: 200 }).style({ fill: color.mid }),
+export const Boards = (h: Video.H, f: Format, reveal: number) => {
+  const { width, height, floor } = f
+  return h.group(
+    h.rect.geometry({ x: 0, y: floor, width: width * reveal, height: height - floor + 50 }).style({ fill: color.mid }),
     h.path
       .geometry({ d: `M 0 ${floor} L ${width * reveal} ${floor}` })
       .style({ stroke: { color: color.ink, width: 4 } }),
-    ...[960, 1010].map((y) =>
+    ...seams(f).map((below) =>
       h.path
-        .geometry({ d: `M 0 ${y} L ${width * reveal} ${y}` })
+        .geometry({ d: `M 0 ${floor + below} L ${width * reveal} ${floor + below}` })
         .style({ stroke: { color: color.dark, width: 2, opacity: 0.5 } }),
     ),
   )
+}
 
-/** The spotlight on (`x`, the floor), `on` from 0 to 1: the rest of the stage goes dim. */
-export const Spotlight = (h: Video.H, x: number, on: number, spread = 230) =>
-  h.group(
-    h.rect.geometry({ x: 0, y: 0, width, height: 1100 }).style({ fill: color.ink, opacity: 0.3 * on }),
+/** The spotlight on (`x`, `floor`), `on` from 0 to 1: the rest of the stage goes dim. */
+export const Spotlight = (h: Video.H, f: Format, x: number, on: number, spread = 230, floor = f.floor) => {
+  const { width, height } = f
+  return h.group(
+    h.rect.geometry({ x: 0, y: 0, width, height: height + 50 }).style({ fill: color.ink, opacity: 0.3 * on }),
     h.path
       .geometry({ d: `M ${x - 60} -20 L ${x + 60} -20 L ${x + spread} ${floor + 30} L ${x - spread} ${floor + 30} Z` })
       .style({ fill: color.paper, opacity: 0.32 * on }),
     h.ellipse.geometry({ cx: x, cy: floor + 22, rx: spread, ry: 34 }).style({ fill: color.paper, opacity: 0.35 * on }),
   )
+}

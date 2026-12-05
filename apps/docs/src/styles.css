@@ -4,6 +4,11 @@
  */
 
 @font-face {
+  font-family: "Limelight";
+  src: url("/fonts/Limelight-Regular.ttf") format("truetype");
+  font-display: swap;
+}
+@font-face {
   font-family: "Archivo";
   src: url("/fonts/Archivo-Variable.woff2") format("woff2");
   font-weight: 100 900;
@@ -150,18 +155,17 @@ main {
   backdrop-filter: blur(12px);
   border-bottom: 1px solid var(--rule);
 }
+/* The name in the cartoon's own letters, as its title cards set it. */
 .brand {
   display: inline-flex;
   align-items: center;
   gap: 10px;
-  font-size: 26px;
-  font-weight: 800;
-  font-stretch: 75%;
-  letter-spacing: -0.01em;
+  font-family: "Limelight", serif;
+  font-size: 27px;
+  font-weight: 400;
+  letter-spacing: 0.01em;
   text-decoration: none;
 }
-/* The mark: a slate with its stick up. */
-
 .links {
   display: flex;
   gap: 6px;
@@ -1060,11 +1064,6 @@ html:has(.home-rollo) {
 
 /* The stage before the show: the hero, on the cartoon's own screen. It fades as the lights go
    down (--lights, from 0 to 1), and the cartoon's first frame is under it. */
-@font-face {
-  font-family: "Limelight";
-  src: url("/fonts/Limelight-Regular.ttf") format("truetype");
-  font-display: swap;
-}
 .reel-chapter .rollo-screen {
   container-type: size;
 }
@@ -1262,6 +1261,81 @@ html:has(.home-rollo) {
   }
 }
 
+/* Held upright, a phone: the cartoon staged tall, as tall as the window, and the words back on its
+   stage, where the tall staging leaves the wall clear for them: above Clac, and under the last card. */
+@media (max-aspect-ratio: 7/8) {
+  /* The sound switch under the screen, on one line, off the picture's corner. */
+  .reel-chapter .rollo-sticky {
+    grid-template-rows: auto auto;
+    align-content: center;
+    gap: 12px;
+  }
+  .reel-chapter .rollo-screen {
+    aspect-ratio: 1080 / 1920;
+    height: min(calc(100svh - 60px - 76px), calc(96vw * 1920 / 1080));
+    border-radius: 22px / 20px;
+  }
+  .reel-chapter .rollo-controls {
+    position: static;
+    justify-content: center;
+  }
+  .rollo-sound {
+    grid-auto-flow: column;
+    align-items: baseline;
+    gap: 10px;
+    padding: 9px 18px 9px;
+    font-size: 15px;
+  }
+  .rollo-under {
+    display: none;
+  }
+  .hero-copy {
+    left: 19%;
+    top: 9%;
+    width: 62%;
+    text-align: center;
+  }
+  .hero-copy h1 {
+    font-size: 7.6cqw;
+  }
+  .hero-lede {
+    display: block;
+    max-width: none;
+    margin: 3cqw 0 4.4cqw;
+    font-size: 3.3cqw;
+  }
+  .hero-actions {
+    display: flex;
+    flex-direction: column;
+    /* One column, so each is centered on the stage, not on a line as wide as the widest. */
+    flex-wrap: nowrap;
+    align-items: center;
+    gap: 4cqw;
+  }
+  .hero-actions .install {
+    padding: 1.8cqw 2.4cqw;
+    font-size: 2.5cqw;
+  }
+  .hero-hint {
+    display: block;
+    font-size: 2.6cqw;
+    white-space: nowrap;
+  }
+  /* Inside the card's rule. */
+  .rollo-end {
+    display: grid;
+    bottom: 10%;
+    width: 72%;
+  }
+  .rollo-end .rollo-what {
+    font-size: 3.6cqw;
+  }
+  .rollo-end .install {
+    font-size: 2.5cqw;
+    white-space: nowrap;
+  }
+}
+
 /* Clac, the brand: the mark in the top bar, the badge in the footer, the sign on the lost page. */
 .clac-mark {
   height: 40px;
@@ -1297,6 +1371,7 @@ html.clac-cut .clac-mark.dark {
   display: inline-flex;
   align-items: center;
   gap: 10px;
+  font-family: "Limelight", serif;
 }
 .footer-brand img {
   height: 64px;

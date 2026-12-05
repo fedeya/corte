@@ -1,7 +1,7 @@
 import { Composition, Film, Foley, Video } from "corte"
 import { gloveAssets, Hand } from "../hands.ts"
 import { Hose } from "../ink.ts"
-import { color, Dust, font, fps, height, onTwos, Print, Printed, width } from "../look.ts"
+import { color, Dust, font, type Format, fps, onTwos, per, Print, Printed, wide } from "../look.ts"
 import { foley, foleyAssets } from "../sounds.ts"
 import { beat, Card, cardFont, cues, type Cue, during, Flat, linear, ramp } from "../stage.ts"
 
@@ -9,20 +9,23 @@ import { beat, Card, cardFont, cues, type Cue, during, Flat, linear, ramp } from
 // picture presents itself.
 //
 //   bun run corte render examples/rollo/reel/Leader.ts --output examples/rollo/out/reel/0.mp4
+//   bun run corte render examples/rollo/reel/tall/Leader.ts --output examples/rollo/out/tall/0.mp4
 
 const steal = 5 * beat
-const cx = width / 2
-const cy = height / 2
 
 /** The countdown: rings, a cross, the sweep going round once a number, the number. */
 const Countdown = (
   h: Video.H,
+  f: Format,
   number: string,
   sweep: number,
-  numberAt: readonly [number, number] = [cx, cy],
+  numberAt: readonly [number, number],
   numberTurn = 0,
 ) => {
-  const r = 330
+  const { width, height } = f
+  const cx = width / 2
+  const cy = height / 2
+  const r = per(f, { wide: 330, tall: 400 })
   const a = sweep * Math.PI * 2
   const x = cx + Math.sin(a) * r * 1.6
   const y = cy - Math.cos(a) * r * 1.6
@@ -42,77 +45,98 @@ const Countdown = (
       .transform({ rotation: numberTurn })
       .children(
         h.label
-          .geometry({ x: 0, y: 150 })
-          .style({ font: font.sign, fontSize: 430, fill: color.ink, anchor: "middle" })
+          .geometry({ x: 0, y: (r * 150) / 330 })
+          .style({ font: font.sign, fontSize: (r * 430) / 330, fill: color.ink, anchor: "middle" })
           .children(number),
       ),
   )
 }
 
-const Leader = Video.view({
-  name: "Leader",
-  reads: { time: Video.Time },
-  view: (h) => {
-    const now = h.reads.time
-    const t = onTwos(now) / fps
-    // 8 to 4, a beat each; then the 3, which the glove takes.
-    const counting = t < steal
-    const number = counting ? String(8 - Math.floor(t / beat)) : "3"
-    const sweep = counting ? (t % beat) / beat : Math.min(0.999, (t - steal) / beat)
-    // The arm reaches in from the right, takes the 3 on the beat, and pulls it off.
-    const reach = ramp(t, steal + 0.25 * beat, steal + beat)
-    const pull = ramp(t, steal + 1.25 * beat, steal + 2 * beat)
-    const wrist: readonly [number, number] = [width + 120 - reach * 700 + pull * 900, cy - 40 + pull * -80]
-    const held = t >= steal + beat
-    // Where the wrist is as the hand closes: the 3 goes from there with it, not jumping to the fist.
-    const grabbed: readonly [number, number] = [width + 120 - 700, cy - 40]
-    const numberAt: readonly [number, number] = held
-      ? [cx + wrist[0] - grabbed[0], cy + wrist[1] - grabbed[1]]
-      : [cx, cy]
-    // The fist closes where the palm was, its thumb on top, the arm running into its cuff.
-    const fist: readonly [number, number] = [wrist[0], wrist[1] + 40]
-    const scene = during(t, 0, steal + 2.5 * beat)
-      ? h.group(
-          Countdown(h, number, sweep, numberAt, held ? -14 * pull : 0),
-          ...(t >= steal
-            ? [
-                Hose(h, [width + 300, cy + 200], held ? [fist[0], fist[1] - 28] : wrist, -0.12, 44),
-                held ? Hand(h, "fist", "right", fist, -60 + pull * -20, 190) : Hand(h, "open", "left", wrist, -90, 190),
-              ]
-            : []),
-          Dust(h, now.frame),
-        )
-      : during(t, steal + 2.5 * beat, 4)
-        ? h.group(Flat(h, "#050505"))
-        : during(t, 4, 6)
-          ? h.group(Card(h, ["CORTE PICTURES", "presents"], 80), Dust(h, now.frame))
-          : h.group(Title(h, linear(t, 6, 6.5)), Dust(h, now.frame))
-    return Printed(h, now, scene)
-  },
-})
+export const leader = (f: Format) => {
+  const { width, height } = f
+  const cx = width / 2
+  const cy = height / 2
+  /** Where the glove's wrist comes to, to take the number: a little right of its middle. */
+  const grabX = cx + 140
+  const Leader = Video.view({
+    name: "Leader",
+    reads: { time: Video.Time },
+    view: (h) => {
+      const now = h.reads.time
+      const t = onTwos(now) / fps
+      // 8 to 4, a beat each; then the 3, which the glove takes.
+      const counting = t < steal
+      const number = counting ? String(8 - Math.floor(t / beat)) : "3"
+      const sweep = counting ? (t % beat) / beat : Math.min(0.999, (t - steal) / beat)
+      // The arm reaches in from the right, takes the 3 on the beat, and pulls it off.
+      const reach = ramp(t, steal + 0.25 * beat, steal + beat)
+      const pull = ramp(t, steal + 1.25 * beat, steal + 2 * beat)
+      const wrist: readonly [number, number] = [
+        width + 120 - reach * (width + 120 - grabX) + pull * 900,
+        cy - 40 + pull * -80,
+      ]
+      const held = t >= steal + beat
+      // Where the wrist is as the hand closes: the 3 goes from there with it, not jumping to the fist.
+      const grabbed: readonly [number, number] = [grabX, cy - 40]
+      const numberAt: readonly [number, number] = held
+        ? [cx + wrist[0] - grabbed[0], cy + wrist[1] - grabbed[1]]
+        : [cx, cy]
+      // The fist closes where the palm was, its thumb on top, the arm running into its cuff.
+      const fist: readonly [number, number] = [wrist[0], wrist[1] + 40]
+      const scene = during(t, 0, steal + 2.5 * beat)
+        ? h.group(
+            Countdown(h, f, number, sweep, numberAt, held ? -14 * pull : 0),
+            ...(t >= steal
+              ? [
+                  Hose(h, [width + 300, cy + 200], held ? [fist[0], fist[1] - 28] : wrist, -0.12, 44),
+                  held
+                    ? Hand(h, "fist", "right", fist, -60 + pull * -20, 190)
+                    : Hand(h, "open", "left", wrist, -90, 190),
+                ]
+              : []),
+            Dust(h, f, now.frame),
+          )
+        : during(t, steal + 2.5 * beat, 4)
+          ? h.group(Flat(h, f, "#050505"))
+          : during(t, 4, 6)
+            ? h.group(Card(h, f, ["CORTE PICTURES", "presents"], 80), Dust(h, f, now.frame))
+            : h.group(Title(h, f, linear(t, 6, 6.5)), Dust(h, f, now.frame))
+      return Printed(h, f, now, scene)
+    },
+  })
+  return Film.composition({
+    video: { width, height, fps },
+    assets: { fonts: [font.sign, cardFont], images: gloveAssets, sources: [Print], sounds: foleyAssets },
+    timeline: () => Film.shot(Leader, cues(sounds), { length: "8 seconds" }),
+  })
+}
 
 /** The main title: "a CLAC cartoon", the name in big slab letters. */
-const Title = (h: Video.H, enter: number) =>
-  h.group(
-    Card(h, [], 80),
+const Title = (h: Video.H, f: Format, enter: number) => {
+  const { width } = f
+  const middle = f.height / 2
+  const name = per(f, { wide: 250, tall: 215 })
+  return h.group(
+    Card(h, f, [], 80),
     h.label
-      .geometry({ x: width / 2, y: 330 })
+      .geometry({ x: width / 2, y: middle - 195 })
       .style({ font: cardFont, fontSize: 72, fill: color.paper, anchor: "middle" })
       .children("a"),
     h.group
-      .translateBy({ x: width / 2, y: 610 })
+      .translateBy({ x: width / 2, y: middle + 85 })
       .transform({ scale: 0.6 + 0.4 * enter, rotation: -4 })
       .children(
         h.label
           .geometry({ x: 0, y: 0 })
-          .style({ font: font.sign, fontSize: 250, fill: color.paper, anchor: "middle", letterSpacing: 10 })
+          .style({ font: font.sign, fontSize: name, fill: color.paper, anchor: "middle", letterSpacing: 10 })
           .children("CLAC"),
       ),
     h.label
-      .geometry({ x: width / 2, y: 790 })
+      .geometry({ x: width / 2, y: middle + 265 })
       .style({ font: cardFont, fontSize: 72, fill: color.paper, anchor: "middle", letterSpacing: 6 })
       .children("cartoon"),
   )
+}
 
 /** The film's sounds, each at its second: the page plays each as the scroll passes it. */
 export const sounds: ReadonlyArray<Cue> = [
@@ -125,8 +149,4 @@ export const sounds: ReadonlyArray<Cue> = [
   { at: 6, sound: foley.sparkle, gain: 0.6 },
 ]
 
-export default Film.composition({
-  video: { width, height, fps },
-  assets: { fonts: [font.sign, cardFont], images: gloveAssets, sources: [Print], sounds: foleyAssets },
-  timeline: () => Film.shot(Leader, cues(sounds), { length: "8 seconds" }),
-}).pipe(Composition.entry)
+export default leader(wide).pipe(Composition.entry)

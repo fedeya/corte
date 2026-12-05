@@ -2,7 +2,15 @@ import { Mount, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { Effect, Queue, Schema, Stream } from "effect"
 import { CodeSpans } from "../code.ts"
-import { makeProjector, type Showing, stillsPicture, type Track, trackOf } from "../rollo/cinema.ts"
+import {
+  makeProjector,
+  pictureFor,
+  type Showing,
+  stillsPicture,
+  type Track,
+  trackOf,
+  upright,
+} from "../rollo/cinema.ts"
 import { cards, darks, end, silences, slows } from "../rollo/marks.ts"
 import { parts } from "../rollo/reel.ts"
 import { SiteRoute } from "../routes.ts"
@@ -26,8 +34,22 @@ const pixelOf = (second: number) => track.pixelAt(0, second)
 const lengthOf = (chapter: (typeof chapters)[number]) => pixelOf(chapter.to) - pixelOf(chapter.from)
 const startOf = (part: number) => parts.slice(0, part).reduce((sum, film) => sum + film.seconds, 0)
 
+/** Whether the window is held upright, a phone's, as it turns: the hero is staged for it then. */
+const Turning = Mount.makeStream("HomeTurning", {}, (_node: HTMLElement) =>
+  Stream.callback<boolean>((queue) =>
+    Effect.gen(function* () {
+      const query = window.matchMedia(upright)
+      const changed = () => Queue.offerUnsafe(queue, query.matches)
+      changed()
+      query.addEventListener("change", changed)
+      yield* Effect.addFinalizer(() => Effect.sync(() => query.removeEventListener("change", changed)))
+    }),
+  ),
+)
+
 const HomeMessage = UiSchema.TaggedEnum({
   Opened: { sound: Schema.Boolean, cut: Schema.Boolean },
+  Turned: { upright: Schema.Boolean },
   Showed: { part: Schema.Finite, end: Schema.Boolean, turned: Schema.Boolean, heard: Schema.Boolean },
   ClickedSound: {},
 })
@@ -99,7 +121,15 @@ const Projection = Mount.makeStream(
                 scrolled < entry.top + preroll + lengthOf(entry.chapter) + window.innerHeight * 0.5,
             ),
         }
-        const picture = stillsPicture(document.body, { count: 1128, fps: 12, width: 1440, height: 1050 })
+        // The reel staged wide, or tall on a phone held upright: the same 1128 stills, in the same time.
+        const picture = pictureFor(window.matchMedia(upright), (tall) =>
+          stillsPicture(
+            document.body,
+            tall
+              ? { folder: "/rollo/frames-tall", count: 1128, fps: 12, width: 720, height: 1280 }
+              : { folder: "/rollo/frames", count: 1128, fps: 12, width: 1440, height: 1050 },
+          ),
+        )
         const projector = makeProjector(parts, { darks, silences, end, track: onPage, picture })
         projector.sound(args.sound)
         let last = performance.now()
@@ -182,16 +212,22 @@ export const Home = Html.component({
     heard: Schema.Boolean,
     /** Whether the reader has seen the cartoon to its cut: then the hero's Clac drops the sweet face. */
     cut: Schema.Boolean,
+    /**
+     * Whether the window is held upright: then the hero is the one staged tall. Unknown, `null`,
+     * until the page is open: the hero waits for it, so a phone never loads the wide one first.
+     */
+    upright: Schema.NullOr(Schema.Boolean),
   }),
   message: HomeMessage,
 }).make({
-  init: () => ({ part: 0, end: false, turned: false, sound: false, heard: false, cut: false }),
+  init: () => ({ part: 0, end: false, turned: false, sound: false, heard: false, cut: false, upright: null }),
   update: {
     Opened: ($, { sound, cut }) => $.evolve({ sound, cut }),
+    Turned: ($, { upright }) => $.evolve({ upright }),
     Showed: ($, showing) => $.evolve({ ...showing, cut: $.model.cut || showing.end }),
     ClickedSound: ($) => $.evolve({ sound: !$.model.sound }),
   },
-  view: (h, { end: atEnd, sound, heard, cut }) => {
+  view: (h, { end: atEnd, sound, heard, cut, upright: tall }) => {
     const start = SiteRoute.print(SiteRoute.Guide({ params: { slug: "getting-started" } }))
     /** A chapter of the cartoon: a dark theatre the length of its scroll, its screen held in view. */
     const Chapter = (index: number) => {
@@ -206,19 +242,25 @@ export const Home = Html.component({
             h.div.class("rollo-sticky").children(
               h.div.class("rollo-screen").children(
                 // The stage before the show, and what corte is, on its wall; once the reader has
-                // seen the cut, Clac on it with the mask off: it knows you know.
-                h.video
-                  .class("hero-stage")
-                  .attrs({
-                    src: cut ? "/rollo/hero/known.mp4" : "/rollo/hero/stage.mp4",
-                    poster: cut ? "/rollo/hero/known.jpg" : "/rollo/hero/stage.jpg",
-                    autoplay: "",
-                    loop: "",
-                    muted: "",
-                    playsinline: "",
-                    "aria-hidden": "true",
-                  })
-                  .children(),
+                // seen the cut, Clac on it with the mask off: it knows you know. Staged for how the
+                // window is held, once that is known.
+                tall === null
+                  ? null
+                  : h.video
+                      .class("hero-stage")
+                      .attrs({
+                        src: `/rollo/hero/${cut ? "known" : "stage"}${tall ? "-tall" : ""}.mp4`,
+                        poster: `/rollo/hero/${cut ? "known" : "stage"}${tall ? "-tall" : ""}.jpg`,
+                        autoplay: "",
+                        loop: "",
+                        muted: "",
+                        playsinline: "",
+                        "aria-hidden": "true",
+                      })
+                      // As a property too: a video made after the page loaded is muted only by its
+                      // property, and the browser plays one on its own only when it is muted.
+                      .prop("muted", true)
+                      .children(),
                 h.div
                   .class("hero-copy")
                   .children(
@@ -293,6 +335,7 @@ export const Home = Html.component({
       .onMount(Projection({ sound }).pipe(Mount.map((showing) => HomeMessage.Showed(showing))))
       .children(
         h.div.onMount(ReadPage().pipe(Mount.map((opened) => HomeMessage.Opened(opened)))).children(),
+        h.div.onMount(Turning().pipe(Mount.map((matches) => HomeMessage.Turned({ upright: matches })))).children(),
         Chapter(0),
       )
   },

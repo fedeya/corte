@@ -5,9 +5,31 @@ import { Effect, Schema } from "effect"
 // greys, over backgrounds painted in grey washes, animated on twos, and printed on a silver
 // nitrate print that boils, weaves, flickers, glows at its whites and gathers dust.
 
-export const width = 1440
-export const height = 1050
 export const fps = 24
+
+/**
+ * The frame a film is drawn for: the cinema's, wide, for a desktop; or a phone's, tall, held
+ * upright. Each film is staged for both from the same code, in the same time, so one reel of
+ * sounds plays under either picture.
+ */
+export interface Format {
+  readonly name: "wide" | "tall"
+  readonly width: number
+  readonly height: number
+  /** Where the boards meet the wall: where everyone stands, upstage. */
+  readonly floor: number
+  /**
+   * Where someone stands downstage, nearer the audience: lower on the picture, and drawn bigger. The
+   * tall stage is deep, and two of a scene stand one behind the other there, not side by side; the
+   * wide stage is shallow, and its front is its floor.
+   */
+  readonly front: number
+}
+export const wide: Format = { name: "wide", width: 1440, height: 1050, floor: 900, front: 900 }
+export const tall: Format = { name: "tall", width: 1080, height: 1920, floor: 1400, front: 1720 }
+
+/** The value for `f`'s format: where a film stages a thing one way wide and another tall. */
+export const per = <A>(f: Format, values: { readonly wide: A; readonly tall: A }): A => values[f.name]
 
 export const color = {
   /** The ink and the black masses. */
@@ -92,14 +114,15 @@ fn shade(uv: vec2f) -> vec4f {
 })
 
 /** The film's frame printed: `scene` drawn into the print's texture, through the shader. */
-export const Printed = (h: Video.H, now: Video.Now, scene: Video.Content) =>
+export const Printed = (h: Video.H, f: Format, now: Video.Now, scene: Video.Content) =>
   h.pixels
     .source(Print.with({ frame: now.frame }))
-    .geometry({ x: 0, y: 0, width, height })
-    .children(h.texture.name("in").geometry({ width, height }).children(scene))
+    .geometry({ x: 0, y: 0, width: f.width, height: f.height })
+    .children(h.texture.name("in").geometry({ width: f.width, height: f.height }).children(scene))
 
 /** Dust on the print: a few specks a drawing, dark and light, and now and then a hair. */
-export const Dust = (h: Video.H, frame: number) => {
+export const Dust = (h: Video.H, f: Format, frame: number) => {
+  const { width, height } = f
   const drawing = Math.floor(frame / 2)
   const random = (...keys: ReadonlyArray<number>) => Animation.random(1928, drawing, ...keys)
   const specks = Array.from({ length: 6 }, (_, index) => {
