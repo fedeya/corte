@@ -189,7 +189,12 @@ it.effect("draws a film without text with no font offline, and names the text an
         `${directory}/quoted.svg`,
         svg('<rect width="40" height="20"/><text x="0" y="15" data-note="a>b">Open</text>'),
       )
-      for (const name of ["cdata", "remark", "nested", "quoted"]) {
+      // Text defined once and drawn with a <use>, as an icon set draws its labels.
+      yield* fs.writeFileString(
+        `${directory}/used.svg`,
+        svg('<defs><text id="label" x="0" y="15">Open</text></defs><rect width="40" height="20"/><use href="#label"/>'),
+      )
+      for (const name of ["cdata", "remark", "nested", "quoted", "used"]) {
         const error = yield* Effect.flip(
           Assets.load({ images: [Assets.image(name, `${directory}/${name}.svg`)] }, format),
         )
@@ -203,6 +208,16 @@ it.effect("draws a film without text with no font offline, and names the text an
         ),
       )
       yield* Assets.load({ images: [Assets.image("blank", `${directory}/blank.svg`)] }, format)
+      // Text the SVG never draws, defined and not used, or hidden by an attribute or by CSS, sets nothing.
+      yield* fs.writeFileString(
+        `${directory}/hidden.svg`,
+        svg(
+          '<style>.off { display: none }</style><defs><text id="unused">Unused</text></defs>' +
+            '<text x="0" y="15" display="none">Hidden</text><g display="none"><text y="15">Hidden</text></g>' +
+            '<text class="off" y="15">Hidden</text><rect width="40" height="20"/>',
+        ),
+      )
+      yield* Assets.load({ images: [Assets.image("hidden", `${directory}/hidden.svg`)] }, format)
     }),
   ).pipe(Effect.scoped, Effect.provide(services)),
 )
