@@ -32,56 +32,61 @@ export interface Window {
 const sampleRate = 48_000
 const mix = (labels: ReadonlyArray<string>) => `${labels.join("")}amix=inputs=${labels.length}:normalize=0`
 
-// When a reverb's reflections come back, as shares of its tail.
-const reflections = [
-  0.02, 0.035, 0.042, 0.057, 0.079, 0.098, 0.124, 0.146, 0.179, 0.209, 0.253, 0.29, 0.334, 0.389, 0.445, 0.5,
-]
+// A space's sound, made by convolving with one: noise in each ear, apart so it's wide, dying away by
+// 60 dB over its tail, scaled so it carries the energy of what goes in. Seeded, so every render of it is
+// the same. `id` keeps its streams apart from another reverb's in the graph.
+const reverb = (tail: Duration.Duration, wet: number, id: string) => {
+  const seconds = Duration.toSeconds(tail)
+  const decay = Math.log(1000) / seconds
+  // Uniform noise has a power of a third, so this makes the response's energy one.
+  const scale = 1 / Math.sqrt((sampleRate * seconds) / (3 * 2 * Math.log(1000)))
+  const ear = (seed: number) => `(random(${seed})*2-1)*${scale.toPrecision(6)}*exp(-${decay.toFixed(6)}*t)`
+  // Wet and dry at equal power: half and half at 0.5, the space alone at 1.
+  const [dry, space] = [Math.cos((wet * Math.PI) / 2), Math.sin((wet * Math.PI) / 2)]
+  return (
+    `apad=pad_dur=${seconds.toFixed(3)},asplit=2[dry${id}][send${id}];` +
+    `aevalsrc=exprs='${ear(0)}|${ear(1)}':s=${sampleRate}:d=${seconds.toFixed(3)},` +
+    `aformat=sample_fmts=fltp:channel_layouts=stereo[space${id}];` +
+    `[send${id}][space${id}]afir=irnorm=-1[wet${id}];` +
+    `[dry${id}][wet${id}]amix=inputs=2:normalize=0:weights=${dry.toFixed(4)} ${space.toFixed(4)}`
+  )
+}
 
-const effect = Filter.match({
-  Highpass: ({ frequency }) => `highpass=f=${frequency}:poles=2`,
-  Lowpass: ({ frequency }) => `lowpass=f=${frequency}:poles=2`,
-  Eq: ({ frequency, gain, width }) => `equalizer=f=${frequency}:t=o:w=${width}:g=${gain}`,
-  Crush: ({ bits, rate }) =>
-    `acrusher=bits=${bits}:mode=lin:mix=1:samples=${Math.max(1, Math.min(250, Math.round(sampleRate / rate)))}`,
-  Compress: ({ amount }) =>
-    // From a threshold of -6 dB at a ratio of 1, untouched, to -30 dB at 10, made up by up to 12 dB.
-    `acompressor=threshold=${(10 ** (-(6 + 24 * amount) / 20)).toFixed(5)}:ratio=${(1 + 9 * amount).toFixed(3)}:` +
-    `attack=5:release=80:makeup=${(10 ** ((12 * amount) / 20)).toFixed(4)}`,
-  Reverb: ({ tail, wet }) => {
-    // A space's reflections: sixteen, ever later and fainter, unevenly spaced so they don't ring as
-    // one pitch, the last half the tail in, each down by 60 dB at the tail's end, with room after the
-    // clip for them to die away.
-    const seconds = Duration.toSeconds(tail)
-    const taps = reflections.map((at) => Math.max(1, Math.round(at * seconds * 1000)))
-    const gains = taps.map((millis) => wet * 0.7 * 10 ** ((-3 * millis) / 1000 / seconds))
-    const level = 1 / Math.sqrt(1 + gains.reduce((sum, gain) => sum + gain * gain, 0))
-    return (
-      `apad=pad_dur=${seconds.toFixed(3)},aecho=in_gain=1:out_gain=${level.toFixed(4)}:` +
-      `delays=${taps.join("|")}:decays=${gains.map((gain) => gain.toFixed(4)).join("|")}`
-    )
-  },
-  Pitch: ({ semitones }) => {
-    // Played at another rate, which moves the pitch and the speed, then stretched back to its speed.
-    const rate = Math.round(sampleRate * 2 ** (semitones / 12))
-    return `asetrate=${rate},aresample=${sampleRate},atempo=${(sampleRate / rate).toFixed(6)}`
-  },
-  Tremolo: ({ rate, depth }) => `tremolo=f=${rate}:d=${depth}`,
-  Drive: ({ amount }) => {
-    // Pushed into a soft clipper, then brought back down near its own level.
-    const gain = 1 + 15 * amount
-    return `volume=${gain},asoftclip=type=tanh,volume=${(1 / Math.sqrt(gain)).toFixed(4)}`
-  },
-  Echo: ({ delay, decay }) => {
-    // Four repeats, with room after the clip for them to ring out.
-    const seconds = Duration.toSeconds(delay)
-    const repeats = [1, 2, 3, 4]
-    return (
-      `apad=pad_dur=${(seconds * 5).toFixed(3)},aecho=in_gain=1:out_gain=0.9:` +
-      `delays=${repeats.map((repeat) => Math.round(seconds * 1000 * repeat)).join("|")}:` +
-      `decays=${repeats.map((repeat) => (decay ** repeat).toFixed(4)).join("|")}`
-    )
-  },
-})
+// The ffmpeg filters for one of a clip's filters; `id` names the streams of one that needs its own.
+const effect = (id: string) =>
+  Filter.match({
+    Highpass: ({ frequency }) => `highpass=f=${frequency}:poles=2`,
+    Lowpass: ({ frequency }) => `lowpass=f=${frequency}:poles=2`,
+    Eq: ({ frequency, gain, width }) => `equalizer=f=${frequency}:t=o:w=${width}:g=${gain}`,
+    Crush: ({ bits, rate }) =>
+      `acrusher=bits=${bits}:mode=lin:mix=1:samples=${Math.max(1, Math.min(250, Math.round(sampleRate / rate)))}`,
+    Compress: ({ amount }) =>
+      // From a threshold of -6 dB at a ratio of 1, untouched, to -30 dB at 10, made up by up to 12 dB.
+      `acompressor=threshold=${(10 ** (-(6 + 24 * amount) / 20)).toFixed(5)}:ratio=${(1 + 9 * amount).toFixed(3)}:` +
+      `attack=5:release=80:makeup=${(10 ** ((12 * amount) / 20)).toFixed(4)}`,
+    Reverb: ({ tail, wet }) => reverb(tail, wet, id),
+    Pitch: ({ semitones }) => {
+      // Played at another rate, which moves the pitch and the speed, then stretched back to its speed.
+      const rate = Math.round(sampleRate * 2 ** (semitones / 12))
+      return `asetrate=${rate},aresample=${sampleRate},atempo=${(sampleRate / rate).toFixed(6)}`
+    },
+    Tremolo: ({ rate, depth }) => `tremolo=f=${rate}:d=${depth}`,
+    Drive: ({ amount }) => {
+      // Pushed into a soft clipper, then brought back down near its own level.
+      const gain = 1 + 15 * amount
+      return `volume=${gain},asoftclip=type=tanh,volume=${(1 / Math.sqrt(gain)).toFixed(4)}`
+    },
+    Echo: ({ delay, decay }) => {
+      // Four repeats, with room after the clip for them to ring out.
+      const seconds = Duration.toSeconds(delay)
+      const repeats = [1, 2, 3, 4]
+      return (
+        `apad=pad_dur=${(seconds * 5).toFixed(3)},aecho=in_gain=1:out_gain=0.9:` +
+        `delays=${repeats.map((repeat) => Math.round(seconds * 1000 * repeat)).join("|")}:` +
+        `decays=${repeats.map((repeat) => (decay ** repeat).toFixed(4)).join("|")}`
+      )
+    },
+  })
 
 /**
  * The inputs and the filter graph that mix `clips` into `[audio]` for `video`, or, with `stems`, also
@@ -123,7 +128,7 @@ export const ffmpegArgs = Effect.fn("Soundtrack.ffmpegArgs")(function* ({
     const label = `[clip${input}]`
     filters.push(
       `[${input}:a:0]aformat=sample_fmts=fltp:sample_rates=${sampleRate}:channel_layouts=stereo,` +
-        clip.filters.map((filter) => `${effect(filter)},`).join("") +
+        clip.filters.map((filter, at) => `${effect(`${input}_${at}`)(filter)},`).join("") +
         `volume=${clip.gain},adelay=${samplesAt(clip.startFrame)}S:all=1${label}`,
     )
     const bus = clip.role === "dialogue" ? voices : clip.role === "music" || clip.role === "ambience" ? music : other

@@ -214,6 +214,39 @@ it.live("filters each sound on its own: a megaphone thins a hum, a hall rings af
   }).pipe(Effect.provide(services)),
 )
 
+it.live("rings a space out as one tail that dies away by 60 dB over its length", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    const path = yield* Path.Path
+    const output = path.join(yield* fs.makeTempDirectoryScoped(), "space.wav")
+    // A 20 ms burst of noise in both ears, through a space and nothing else.
+    const burst = samples(0.02, (i) => Math.sin(i * 12.9898) * 0.8)
+    const prepared = yield* Composition.prepare(
+      film(
+        Effect.gen(function* () {
+          yield* at(0.1)
+          yield* Sound.play(Sound.fromSamples("burst", { sampleRate, channels: [burst, burst] }), {
+            filters: [Mix.reverb({ tail: "1.5 seconds", wet: 1 })],
+          })
+        }),
+      ),
+      undefined,
+    )
+    expect(yield* Movie.soundtrack(prepared, { output })).toBe(true)
+    const rms = yield* decoded(output)
+    // Every tenth of a second rings, ever fainter: one tail, not echoes with silence between.
+    const windows = Array.from({ length: 14 }, (_, index) => rms(0, 0.2 + index * 0.1, 0.3 + index * 0.1))
+    for (const [index, level] of windows.entries()) {
+      expect(level, `at ${(0.2 + index * 0.1).toFixed(1)} s`).toBeGreaterThan(0)
+      if (index > 0) expect(level).toBeLessThan((windows[index - 1] ?? 0) * 1.2)
+    }
+    // 60 dB over 1.5 s is 40 dB a second: a second on, a hundredth as loud.
+    const drop = 20 * Math.log10(rms(0, 1.2, 1.3) / rms(0, 0.2, 0.3))
+    expect(drop).toBeLessThan(-34)
+    expect(drop).toBeGreaterThan(-46)
+  }).pipe(Effect.provide(services)),
+)
+
 it.live("moves a pitch, lifts a band, wavers, and plays every filter in a chain", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem
