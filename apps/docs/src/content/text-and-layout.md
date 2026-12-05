@@ -1,6 +1,6 @@
 ---
 title: Text and layout
-summary: Fonts, lines, wrapping, boxes, badges and stacks, laid out from the fonts' own metrics.
+summary: Fonts, lines, wrapping, fitting, boxes, badges, stacks and boxes to lay out in, from the fonts' own metrics.
 order: 4
 ---
 
@@ -40,6 +40,13 @@ h.label.geometry({ x: 960, y: 1000 }).style({ fontSize: 44, fill: "#FFFFFF", anc
 ```
 
 `letterSpacing` tracks letters out by a number of pixels, and `stroke` outlines the glyphs.
+
+`maxHeight` fits the text in a height: while its lines are taller, it shrinks, its spans and spacing with it, down to `minFontSize` (half its size by default). `minFontSize` alone shrinks it until each word fits `maxWidth`. Still too big at its smallest, it overflows, at that size.
+
+```ts
+h.label.geometry({ x: 160, y: 200 }).style({ fontSize: 120, fill: "#FFFAED", maxWidth: 1600, maxHeight: 300, minFontSize: 64 })
+  .children(title)
+```
 
 ## Boxes and badges
 
@@ -83,7 +90,7 @@ The text runs the way the curve is drawn, so reversing the path sets it on the c
 
 ## Stacks
 
-`h.stack` lays its children out one after another, from its origin, with a `gap` between them. A stack is a group, so `translateBy` places it and every group method applies. Children keep their shapes; the stack moves each one's bounds into its slot.
+`h.stack` lays its children out one after another in a box, with a `gap` between them. A stack is a group, so `translateBy` places it and every group method applies. Each child is placed by its own box: a label by its lines, a shape by its geometry, a stack by its box.
 
 ```ts
 h.stack.gap(12).align("center").translateBy({ x: 960, y: 380 }).children(
@@ -95,12 +102,70 @@ h.stack.gap(12).align("center").translateBy({ x: 960, y: 380 }).children(
 )
 ```
 
+Without a size, the box is as big as what it holds. `align` places the children across it and `justify` along it, and each places the box on the stack's origin the same way, as `anchor` places text: with `start`, the default, the origin is the box's top-left corner; with `center`, its middle. So the stack above centers its title, subtitle and tags on 960, 380.
+
 | Method | Does |
 |---|---|
-| `.row()` | Lays children out left to right instead of top to bottom |
+| `.row()`, `.column()` | Lays children out left to right, or top to bottom, the default |
 | `.gap(px)` | Space between children |
-| `.align(start \| center \| end)` | Places children across the stack, the way `anchor` places text: `center` centers them on the origin |
-| `.justify(start \| center \| end)` | Places the whole stack along its direction: `center` centers it on the origin |
+| `.align(start \| center \| end \| stretch)` | Places children across the box, and the box across the origin; `stretch` sizes a child stack, rect, image or video to the box across |
+| `.justify(start \| center \| end \| between \| around \| evenly)` | Places children along the box, and the box along the origin; the last three spread them over the space a size leaves |
+| `.size({ width, height })` | The box's size; along an axis without one, it's as big as what it holds |
+| `.padding(px \| { x, y, top, right, bottom, left })` | Space inside the box, around the children: a side's own over its axis's, the rest 0 |
+| `.grow(n)` | In a box with a size along it, the share of the space the others leave that this stack takes |
+| `.box({ fill, stroke?, radius?, opacity? })` | Draws the box behind the children, as a rect is drawn: a card's background |
+
+`.size()` and `.box()` add to what earlier calls set, as `.style()` does, and `undefined` unsets.
+
+A child group's `translateBy` and `transform` move it from its place without moving the others, as CSS transforms do, so a card can slide or pop in while the grid holds still. A transform turns and scales it about the middle of its place, unless it names an `origin`.
+
+## Boxes to lay out in
+
+Give a stack a size and it lays its children out inside it, less its `padding`. The same view then makes a 16:9 and a 9:16 version from the size alone, and a longer title pushes what's below it down instead of running into it. Giving a centered stack a size keeps its middle where it was.
+
+```ts
+const Card = Video.view({
+  name: "Card",
+  props: Schema.Struct({ width: Schema.Finite, height: Schema.Finite, title: Schema.String }),
+  view: (h, { width, height, title }) =>
+    h.stack.size({ width, height }).translateBy({ x: width / 2, y: height / 2 })
+      .padding(96).gap(32).align("center").justify("center").children(
+        h.label.geometry({ x: 0, y: 0 }).style({ fontSize: 120, fill: "#FFFAED", anchor: "middle", minFontSize: 64 }).children(title),
+        h.label.geometry({ x: 0, y: 0 }).style({ fontSize: 44, fill: "#CCB7FF" }).children("TypeScript in. MP4 out."),
+        h.stack.row().padding({ x: 40, y: 16 }).box({ fill: "#DCFF47", radius: 16 }).children(
+          h.label.geometry({ x: 0, y: 0 }).style({ fontSize: 40, fill: "#141222" }).children("Start")),
+      ),
+})
+```
+
+In a box with a size:
+
+- `between`, `around` and `evenly` spread the children over the space left: with it between them, with half as much at either end, with as much at the ends as between.
+- Text in a column, without a `maxWidth` of its own, wraps at the box's width. That's text that is a child of the column itself: in a group, give it its own `maxWidth`.
+- Text in a column with a `minFontSize`, without a `maxHeight` of its own, shrinks to fit the height the rest of the column leaves it, as the title above does. When the box changes shape, the title fits again.
+- A child stack with `.grow(n)` takes n shares of the space its siblings leave along the direction, whatever it holds, as CSS's `flex: n`: two cells with `grow(1)` are the same width, and what's in them wraps or fits in it.
+- What doesn't fit overflows from where the stack puts it; nothing is cut off. `corte inspect --json` says, in `layout`, where each node lands in the frame, the size each text is drawn at and whether it fits, and which stacks overflow; without `--json` it lists what doesn't fit.
+
+A grid is rows in a column, each cell a stack that grows:
+
+```ts
+const Grid = Video.view({
+  name: "Grid",
+  props: Schema.Struct({ width: Schema.Finite, height: Schema.Finite, features: Schema.Array(Schema.String) }),
+  view: (h, { width, height, features }) => {
+    const cell = (feature: string) =>
+      h.stack.grow(1).padding(32).box({ fill: "#22203A", radius: 24 }).children(
+        h.label.geometry({ x: 0, y: 0 }).style({ fontSize: 48, fill: "#FFFAED", minFontSize: 24 }).children(feature))
+    const row = (pair: ReadonlyArray<string>) => h.stack.row().grow(1).gap(32).align("stretch").children(...pair.map(cell))
+    return h.stack.size({ width, height }).padding(96).gap(32).align("stretch").children(
+      row(features.slice(0, 2)),
+      row(features.slice(2, 4)),
+    )
+  },
+})
+```
+
+Inside a group that moves, scales or turns, a box lays out in the group's own units.
 
 ## Measuring by hand
 

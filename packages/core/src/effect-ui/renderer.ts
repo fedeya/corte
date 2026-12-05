@@ -170,7 +170,7 @@ function* visible(
 
 const groupProps = ["translate", "transform", "opacity", "clip", "blur", "shadow", "blend"] as const
 const colorProps = ["saturate", "brightness", "contrast", "hueRotate"] as const
-const stackProps = ["direction", "gap", "align", "justify"] as const
+const stackProps = ["direction", "gap", "align", "justify", "width", "height", "padding", "grow", "box"] as const
 const layerProps = ["resolution", "sampling", "filters"] as const
 
 /** The props among `keys` that an element set, as fields of its scene node. */

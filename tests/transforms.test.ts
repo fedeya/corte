@@ -68,22 +68,27 @@ it.effect("draws a matrix as the parts it's made of, around the same origin", ()
   }).pipe(Effect.provide(BunServices.layer)),
 )
 
-it.effect("lays out a stack by its children's transformed boxes", () =>
+it.effect("lays out a stack by its children's own boxes, their transforms moving them from there", () =>
   Effect.gen(function* () {
     const { look } = yield* resvg()
-    // A square stretched to 20 wide takes 20 of the row; the next starts after it.
-    const { at, inkColumns } = yield* look(
+    // From 10, in places 10 wide, 4 apart: 0, 14, 28 and 42. A square stretched to 20 wide about its
+    // middle spreads over its place, from 5 to 25, under the next, which starts at 24 as it would
+    // have; a moved one moves alone, 30 on; the last stays at 52.
+    const { inkColumns } = yield* look(
       frame({
         kind: "group",
         stack: { direction: "row", gap: 4 },
-        children: [transformed({ scaleX: 2 }, [square()]), square()],
+        translate: { x: 10, y: 0 },
+        children: [
+          transformed({ scaleX: 2 }, [square()]),
+          square(),
+          { kind: "group", translate: { x: 30, y: 0 }, children: [square()] },
+          square(),
+        ],
       }),
     )
-    expect(inkColumns()).toEqual([
-      ...Array.from({ length: 20 }, (_, x) => x),
-      ...Array.from({ length: 10 }, (_, x) => x + 24),
-    ])
-    expect(at(22, 5)).toEqual([0, 0, 0])
+    const span = (from: number, to: number) => Array.from({ length: to - from }, (_, x) => x + from)
+    expect(inkColumns()).toEqual([...span(5, 34), ...span(52, 62), ...span(68, 78)])
   }).pipe(Effect.provide(BunServices.layer)),
 )
 

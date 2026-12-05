@@ -23,7 +23,7 @@ how to hand the looking to fresh eyes, and how to check the file you deliver.
 | The thumbnail | `corte frame Film.ts --at 0` | Frame 0, and the frame the platform will show as the cover |
 | A line on screen | `corte strip` | The frame the text lands, and the last frame it shows: did it hold long enough to read? |
 | Reading on a phone | `corte frame`, then shrink it: `sips -Z 640 f.png --out small.png` (macOS) or `ffmpeg -i f.png -vf scale=640:-1 small.png` | Read every word at the size a phone shows a 16:9 video in a feed (640 wide), or 360 wide for 9:16 |
-| Positions and sizes | `corte inspect Film.ts --at <frame> --json` | Font sizes, positions against the safe margins, what's off frame |
+| Positions and sizes | `corte inspect Film.ts --at <frame> --json` | Font sizes, positions against the safe margins, what's off frame; its `layout` gives each node's box in the frame, the size text is drawn at, and what doesn't fit its box |
 | Timing of sound | `corte timeline Film.ts` | Every shot, sound and line with its frames, and the warnings |
 | What a render would stop at | `corte check Film.ts` | Every font, image, video and source a frame draws that the assets don't declare, and every frame that fails to build, all at once, before a render finds the first |
 | The whole film at a glance | `ffmpeg -i out/film.mp4 -vf "fps=1/2,scale=320:-2,tile=8x9" -frames:v 1 out/whole.png` | A frame every two seconds: does each section look different from the last? |
