@@ -73,8 +73,9 @@ export const Title = Video.view({
   `Card(h, "Brief").opacity(0.8)`. Only a recursive one writes its return type out.
   That is how films grow: one function per part, called from a few views.
 - A component is drawn inside another as a child: `Title(h, { key: "title", props: {} })`.
-- One view alone is a composition: `VideoUI.composition({ video, assets, component: Title })`,
-  with a `durationInFrames` in `video`. A film with shots, sounds and voices is `Film.composition`.
+- One view alone is a film of one shot:
+  `Film.composition({ video, assets, timeline: () => Film.shot(Title, Effect.void, { length: "3 seconds" }) })`.
+  Every film is `Film.composition`, so adding a sound or a second shot later is a line in its timeline.
 
 ## A film from its timeline
 
@@ -633,7 +634,7 @@ export const Reveal = Video.view({
   from 0.6 s. For when something happens, compare moments: a placement's `start` and `end`, a
   line's or a sound's, `Film.now` in the timeline, and `corte timeline`'s seconds are exact.
 - Rendering a view that reads the moment, or opens a window, with no moment above it doesn't
-  type-check. `Film.composition` and `VideoUI.composition` provide one. To check a shot of your
+  type-check. `Film.composition` provides one. To check a shot of your
   film, draw it alone as the film does, `Film.still(yield* Composition.prepare(film), Night, { at:
   "0.5 seconds" })`, half a second into the shot, with nothing rebuilt by hand; `corte frame
   Film.ts --scene Night --at 0.5s` prints the whole frame. `VideoUI.prerender` draws a component on

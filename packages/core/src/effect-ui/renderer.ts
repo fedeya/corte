@@ -11,13 +11,10 @@ import * as SchemaIssue from "effect/SchemaIssue"
 import type * as Scope from "effect/Scope"
 import * as Semaphore from "effect/Semaphore"
 import type * as Captions from "../captions.ts"
-import { type Composition, type FrameIndex, make as makeComposition, type NoProps, Spec } from "../composition.ts"
 import * as Cut from "../cut.ts"
 import type { View } from "../film.ts"
 import { CutProvider } from "../internal/cut-provider.ts"
 import type { ReadsOnly } from "../internal/reads.ts"
-import type * as Pixels from "../pixels.ts"
-import * as Assets from "../render/assets.ts"
 import * as Scene from "../scene.ts"
 import * as Moment from "../moment.ts"
 import * as Metrics from "../text/metrics.ts"
@@ -453,23 +450,6 @@ const render = Effect.fnUntraced(function* <Name extends string, Props, Model, M
   return { scene, model: result.model, models: trouble.models }
 })
 
-// A component `VideoUI.composition` and `VideoUI.frames` draw, which reads the moment, the fonts, one
-// of them, or neither: what it reads is `Reads`, and it reads nothing else.
-type Framed<Name extends string, Props, Model, Msg, Events, Reads> = Component.Component<
-  Name,
-  Props,
-  Model,
-  Msg,
-  Events,
-  Reads,
-  Elements
-> &
-  ReadsOnly<
-    Exclude<Reads, Provided>,
-    "a composition's component reads only Video.Time, Video.Fonts and Video.Size",
-    "a composition's component needs no service and no atom: draw what it needs from its props"
-  >
-
 type Rooted<Name extends string, Props, Model, Msg, Events, R> = Component.Component<
   Name,
   Props,
@@ -743,134 +723,6 @@ export function prerender<Name extends string, Props, Model, Msg, Events, R>(
     const { scene, models } = yield* render(root, { values, props }, viewport)
     return { scene, model: yield* modelAt(component, models, path) }
   }).pipe(Effect.mapError(alone(path, component.definition.name)))
-}
-
-// The props of a component that takes none, as its own Schema has them.
-const noProps = <Props>(component: { readonly props: Schema.Codec<Props, unknown> }): (() => Props) => {
-  const props = Schema.decodeSync(component.props)({})
-  return () => props
-}
-
-/**
- * Each frame of a component, with the composition's fonts, under a `Video.Time` whose moment is that
- * frame of the whole video: `propsAt` gives its props. For a composition's `prepare`, which has the
- * fonts. `video` is the composition's, as it was written or as it was prepared: a rate that isn't
- * one, which preparing the composition fails on first, is a defect here.
- *
- * @category rendering
- */
-export function frames<Name extends string, Props, Model, Msg, Events, Reads>(
-  component: Framed<Name, Props, Model, Msg, Events, Reads>,
-  propsAt: (frame: FrameIndex) => Props,
-  video: typeof Spec.Encoded,
-): Effect.Effect<(frame: FrameIndex) => Effect.Effect<Scene.Frame, SceneTreeError>, never, Assets.Assets>
-// The overload checks what the component reads; past it, it reads the moment, the fonts and the size.
-export function frames<Props>(
-  component: Rooted<string, Props, unknown, unknown, unknown, Provided>,
-  propsAt: (frame: FrameIndex) => Props,
-  video: typeof Spec.Encoded,
-): Effect.Effect<(frame: FrameIndex) => Effect.Effect<Scene.Frame, SceneTreeError>, never, Assets.Assets> {
-  return framesOf(component, propsAt, video)
-}
-
-const framesOf = Effect.fnUntraced(function* <Props>(
-  component: Rooted<string, Props, unknown, unknown, unknown, Provided>,
-  propsAt: (frame: FrameIndex) => Props,
-  written: typeof Spec.Encoded,
-) {
-  const video = yield* decodeSpec(written).pipe(Effect.orDie)
-  const { fonts } = yield* Assets.Assets
-  const root = provided(component)
-  return (frame: FrameIndex): Effect.Effect<Scene.Frame, SceneTreeError> =>
-    render(
-      root,
-      {
-        now: {
-          frame,
-          durationInFrames: video.durationInFrames,
-          fps: video.fps,
-          at: Moment.fromFrameUnsafe(frame, video.fps),
-        },
-        fonts,
-        size: { width: video.width, height: video.height },
-        props: propsAt(frame),
-      },
-      video,
-    ).pipe(Effect.map(({ scene }) => scene))
-})
-
-const decodeSpec = Schema.decodeUnknownEffect(Spec)
-
-type CompositionOptions<Sources extends Pixels.Any> = {
-  /** Its format and length, as numbers: `{ width: 1920, height: 1080, fps: 30, durationInFrames: 150 }`. */
-  readonly video: typeof Spec.Encoded
-  /** What it draws with; what a source needs to get ready, such as the GPU, the composition needs. */
-  readonly assets: Assets.Options<Sources> & {
-    /** A composition drawn frame by frame is silent: a film plays sound files, `Sound.play` in `Film.composition`. */
-    readonly sounds?: never
-  }
-}
-
-/**
- * A composition that draws one component at every frame, under its moment and the composition's
- * fonts. A component that takes props gets them from `props(frame)`; one that only reads needs none.
- * It's silent: a film with shots, voices, sounds and captions is made from its timeline instead, with
- * `Film.composition`.
- *
- * ```ts
- * import { Animation, Composition, Video, VideoUI } from "corte"
- *
- * const Title = Video.view({
- *   name: "Title",
- *   reads: { time: Video.Time },
- *   view: (h) =>
- *     h.label
- *       .geometry({ x: 960, y: 540 })
- *       .style({ fontSize: 96, fill: "#FFFFFF", anchor: "middle", opacity: Animation.progress(h.reads.time.frame, 0, 30) })
- *       .children("corte"),
- * })
- *
- * export default Composition.entry(
- *   VideoUI.composition({
- *     video: { width: 1920, height: 1080, fps: 30, durationInFrames: 150 },
- *     assets: {},
- *     component: Title,
- *   }),
- * )
- * ```
- *
- * @category rendering
- */
-export function composition<const Name extends string, Model, Msg, Events, Reads, Sources extends Pixels.Any = never>(
-  options: CompositionOptions<Sources> & {
-    readonly component: Framed<Name, Record<never, never>, Model, Msg, Events, Reads>
-  },
-): Composition<SceneTreeError | Pixels.Error<Sources>, Pixels.Services<Sources>, NoProps>
-export function composition<
-  const Name extends string,
-  Props,
-  Model,
-  Msg,
-  Events,
-  Reads,
-  Sources extends Pixels.Any = never,
->(
-  options: CompositionOptions<Sources> & {
-    readonly component: Framed<Name, Props, Model, Msg, Events, Reads>
-    readonly props: (frame: FrameIndex) => Props
-  },
-): Composition<SceneTreeError | Pixels.Error<Sources>, Pixels.Services<Sources>, NoProps>
-// The overloads check what the component reads; past them, it reads the moment, the fonts and the size.
-export function composition<Props, Sources extends Pixels.Any>({
-  video,
-  assets,
-  component,
-  props,
-}: CompositionOptions<Sources> & {
-  readonly component: Rooted<string, Props, unknown, unknown, unknown, Provided>
-  readonly props?: (frame: FrameIndex) => Props
-}): Composition<SceneTreeError | Pixels.Error<Sources>, Pixels.Services<Sources>, NoProps> {
-  return makeComposition({ video, assets, prepare: () => framesOf(component, props ?? noProps(component), video) })
 }
 
 // What a caption reads: what a shot's view does, the film's moment, its fonts and its cut, and no key

@@ -4,7 +4,7 @@ summary: Views, the moment, the fonts and the size, films from a timeline, trans
 order: 2
 ---
 
-A `Composition` is the unit corte renders. It declares its video spec, its assets, and a `prepare` step that returns a function from a frame to a scene. You rarely write that function by hand: `Film.composition` makes a film from its timeline, its shots, sounds and voices, and `VideoUI.composition` draws one component.
+A `Composition` is the unit corte renders. It declares its video spec, its assets, and a `prepare` step that returns a function from a frame to a scene. You rarely write that function by hand: `Film.composition` makes a film from its timeline, its shots, sounds and voices; one view alone is a film of one shot, `Film.shot(Title, Effect.void, { length: "3 seconds" })`.
 
 A film's module exports its composition as default, through `Composition.entry`:
 
@@ -237,7 +237,7 @@ Each line is heard from the sample it starts on, under the dialogue's fades, and
 
 ## Compositions by hand
 
-`Composition.make` takes the spec, the props, the assets and a `prepare` that returns the frame function. It's silent: sound, voices and captions come from a film's timeline. Its error type is whatever `prepare` and the frames fail with, inferred from both.
+`Composition.make` takes the spec, the props, the assets and a `prepare` that returns the frame function, for frames built without Effect UI, from the Scene IR. It's silent: sound, voices and captions come from a film's timeline. Its error type is whatever `prepare` and the frames fail with, inferred from both.
 
 ```ts
 export default Composition.entry(
@@ -245,16 +245,27 @@ export default Composition.entry(
     video: { width: 1080, height: 1080, fps: 30, durationInFrames: 300 },
     props: Schema.Struct({ title: Schema.String }),
     assets,
-    prepare: (props) => VideoUI.frames(Card, () => props, video),
+    prepare: (props) =>
+      Effect.succeed((frame) =>
+        Effect.succeed(
+          Scene.Frame({
+            width: 1080,
+            height: 1080,
+            root: Scene.Group({
+              children: [Scene.Text({ x: 540, y: 540, fontSize: 96, fill: "#FFFFFF", anchor: "middle", text: props.title })],
+            }),
+          }),
+        ),
+      ),
   }),
 )
 ```
 
-`props` is the Schema that `--input` decodes with, so `prepare` gets typed props. `--input` is JSON, decoded with the Schema's JSON form, so a `Schema.Date` takes an ISO string. A key the Schema doesn't name is an error, not something to ignore, and no `--input` decodes `{}`: give a prop a default with `Schema.withDecodingDefaultKey`. A film without `props` takes none, and fails on any input but `{}`. `VideoUI.composition` takes no props yet.
+`props` is the Schema that `--input` decodes with, so `prepare` gets typed props; a film takes them the same way, `Film.composition({ props, timeline: (props) => … })`. `--input` is JSON, decoded with the Schema's JSON form, so a `Schema.Date` takes an ISO string. A key the Schema doesn't name is an error, not something to ignore, and no `--input` decodes `{}`: give a prop a default with `Schema.withDecodingDefaultKey`. A film without `props` takes none, and fails on any input but `{}`.
 
 A program prepares a film with typed props, `Composition.prepare(film, { title: "Hi" })`, or decodes JSON first, as the command does: `Composition.decodeInput(film, json)`.
 
-`VideoUI.frames` draws `Card` at each frame of `video`, under its moment and the fonts it reads from the `Assets` service, which `prepare` has. `prepare` can read the loaded assets there too. Frames built without Effect UI, with `Scene.Frame`, `Scene.Group`, `Scene.Rect` and friends, are checked like any other.
+`prepare` can read the loaded assets from the `Assets` service. Frames built so, with `Scene.Frame`, `Scene.Group`, `Scene.Rect` and friends, are checked like any other.
 
 `Composition.make`'s `prepare` may require any service, and the composition says so in its type, `Composition<E, R>`. `Composition.provide` gives it services as `Effect.provide` gives an Effect them: a Layer, a tuple of them, or a `Context`. What they provide leaves `R`, what they need joins it, and their errors join `E`. As with `Effect.provide`, the Layers of a tuple don't feed each other, so a Layer that needs another comes after it:
 

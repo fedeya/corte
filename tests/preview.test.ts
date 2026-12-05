@@ -1,24 +1,23 @@
 import { expect, it } from "@effect/vitest"
-import { Console, Effect, Exit, Schedule, Schema, Stream } from "effect"
+import { Console, Effect, Exit, Schedule, Stream } from "effect"
 import { inter } from "../examples/hello-video/settings.ts"
-import { Assets, Composition, Resvg, Video, VideoUI } from "corte"
+import { Assets, Composition, Film, Resvg, Video } from "corte"
 import { answerOnce, serve } from "../packages/cli/src/preview.ts"
 import { services } from "./support.ts"
 
 const Dot = Video.view({
   name: "Dot",
-  props: Schema.Struct({ frame: Composition.FrameIndex }),
-  view: (h, { frame }) =>
+  reads: { time: Video.Time },
+  view: (h) =>
     h.group(
       h.rect.geometry({ x: 0, y: 0, width: 64, height: 32 }).style({ fill: "#000000" }),
-      h.rect.geometry({ x: frame * 4, y: 8, width: 16, height: 16 }).style({ fill: "#DCFF47" }),
+      h.rect.geometry({ x: h.reads.time.frame * 4, y: 8, width: 16, height: 16 }).style({ fill: "#DCFF47" }),
     ),
 })
-const composition = VideoUI.composition({
-  video: { width: 64, height: 32, fps: 10, durationInFrames: 10 },
+const composition = Film.composition({
+  video: { width: 64, height: 32, fps: 10 },
   assets: { fonts: [Assets.font("Inter", inter)] },
-  component: Dot,
-  props: (frame) => ({ frame }),
+  timeline: () => Film.shot(Dot, Effect.void, { length: "1 second" }),
 })
 
 it.live("serves the page, the timeline, frames drawn by the export's rasterizer, and live-reload events", () =>

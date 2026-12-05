@@ -2,7 +2,7 @@ import { Command, Component, Subscription, UiSchema } from "effect/ui"
 import { expect, it } from "@effect/vitest"
 import { Effect, Queue, Schema, Stream } from "effect"
 import { assets } from "../examples/hello-video/settings.ts"
-import { Assets, Composition, Pixels, Replay, Video, VideoUI } from "corte"
+import { Assets, Composition, Film, Pixels, Replay, Video, VideoUI } from "corte"
 import { services } from "./support.ts"
 
 const ReadyChildEvents = UiSchema.TaggedEnum({ Ready: {} })
@@ -91,15 +91,20 @@ it.effect("draws a stateless view as a whole composition", () =>
   Effect.gen(function* () {
     const Bar = Video.view({
       name: "Bar",
-      props: Schema.Struct({ frame: Composition.FrameIndex, label: Schema.String }),
-      view: (h, { frame, label }) =>
+      props: Schema.Struct({ label: Schema.String }),
+      reads: { time: Video.Time },
+      view: (h, { label }) =>
         h.group(
-          h.rect.geometry({ x: 0, y: 0, width: frame * 4, height: 4 }).style({ fill: "#FFFFFF" }),
+          h.rect.geometry({ x: 0, y: 0, width: h.reads.time.frame * 4, height: 4 }).style({ fill: "#FFFFFF" }),
           h.label.geometry({ x: 0, y: 20 }).style({ fontSize: 10, fill: "#FFFFFF" }).children(label),
         ),
     })
-    const video = { width: 40, height: 24, fps: 10, durationInFrames: 6 }
-    const whole = VideoUI.composition({ video, assets, component: Bar, props: (frame) => ({ frame, label: "whole" }) })
+    const video = { width: 40, height: 24, fps: 10 }
+    const whole = Film.composition({
+      video,
+      assets,
+      timeline: () => Film.shot(Bar, Effect.succeed({ label: "whole" }), { length: "0.6 seconds" }),
+    })
     const prepared = yield* Composition.prepare(whole, undefined)
     const scene = yield* prepared.sceneAt(Composition.FrameIndex.make(3))
     expect(scene.root.children[0]).toMatchObject({ _tag: "Rect", width: 12 })

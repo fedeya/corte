@@ -2,7 +2,7 @@ import { expect, it } from "@effect/vitest"
 import { Effect, FileSystem, Path, Schema, Stream } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { inter } from "../examples/hello-video/settings.ts"
-import { Assets, Composition, Film, Movie, Scene, Sound, Video, VideoUI } from "corte"
+import { Assets, Composition, Film, Movie, Scene, Sound, Video } from "corte"
 import { resvg, services } from "./support.ts"
 
 const ffmpeg = Effect.fnUntraced(function* (args: ReadonlyArray<string>) {
@@ -264,12 +264,5 @@ it("takes no sound files and no transitions in a composition drawn frame by fram
       },
     ],
     prepare: () => Effect.succeed(frame),
-  })
-  const Blank = Video.view({ name: "Blank", view: (h) => h.group() })
-  VideoUI.composition({
-    video: { width: 16, height: 16, fps: 10, durationInFrames: 10 },
-    // @ts-expect-error: a composition drawn frame by frame is silent; a film plays sound files.
-    assets: { fonts: [Assets.font("Inter", inter)], sounds: [Brief] },
-    component: Blank,
   })
 })

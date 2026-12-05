@@ -180,8 +180,8 @@ export * as Tempo from "./tempo.ts"
  */
 export * as Video from "./effect-ui/vocabulary.ts"
 /**
- * Renders `Video` components to the scene IR: `VideoUI.composition`, `VideoUI.frames`,
- * `VideoUI.prerender`, and a film's burned-in captions, `VideoUI.overlay`.
+ * Renders `Video` components to the scene IR on their own: `VideoUI.prerender`, under values you give,
+ * and a film's burned-in captions, `VideoUI.overlay`. A film draws its shots with `Film.composition`.
  *
  * @category authoring
  */

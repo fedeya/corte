@@ -26,7 +26,8 @@ suits agents: what can fail and what a film needs are in the types, so the type 
 mistake before a render does.
 
 ```ts
-import { Animation, Composition, Video, VideoUI } from "corte"
+import { Effect } from "effect"
+import { Animation, Composition, Film, Video } from "corte"
 
 const Title = Video.view({
   name: "Title",
@@ -43,10 +44,10 @@ const Title = Video.view({
 })
 
 export default Composition.entry(
-  VideoUI.composition({
-    video: { width: 1280, height: 720, fps: 30, durationInFrames: 90 },
+  Film.composition({
+    video: { width: 1280, height: 720, fps: 30 },
     assets: {},
-    component: Title,
+    timeline: () => Film.shot(Title, Effect.void, { length: "3 seconds" }),
   }),
 )
 ```
@@ -62,8 +63,8 @@ The [docs site](apps/docs) has the guides and the API reference.
 
 - **Composing.** `Video.view` components on a small vocabulary (`h.group`, `h.stack`, `h.layer`,
   `h.rect`, `h.ellipse`, `h.path`, `h.label`, `h.span`, `h.image`, `h.video`, `h.mask`),
-  `VideoUI.composition` for one component, and `Film.composition` for a film made from its
-  timeline: shots one after another, the sounds and lines they play, and transitions centred on
+  and `Film.composition` for a film made from its timeline, one view alone a film of one shot:
+  shots one after another, the sounds and lines they play, and transitions centred on
   each cut.
 - **Text and layout** from the fonts' own metrics: anchors, lines, wrapping, boxes, badges and
   stacks, with no measuring in the view, and text along any curve. Fonts are faces under keys you

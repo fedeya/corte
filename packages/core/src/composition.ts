@@ -272,7 +272,8 @@ export function make<Props, E, P, R, Sources extends Pixels.Any>(
  * the check can't be skipped.
  *
  * ```ts
- * import { Composition, Video, VideoUI } from "corte"
+ * import { Effect } from "effect"
+ * import { Composition, Film, Video } from "corte"
  *
  * const Title = Video.view({
  *   name: "Title",
@@ -282,10 +283,10 @@ export function make<Props, E, P, R, Sources extends Pixels.Any>(
  *
  * // What `corte render Film.ts` runs: the module's default export.
  * export default Composition.entry(
- *   VideoUI.composition({
- *     video: { width: 1920, height: 1080, fps: 30, durationInFrames: 90 },
+ *   Film.composition({
+ *     video: { width: 1920, height: 1080, fps: 30 },
  *     assets: {},
- *     component: Title,
+ *     timeline: () => Film.shot(Title, Effect.void, { length: "3 seconds" }),
  *   }),
  * )
  * ```

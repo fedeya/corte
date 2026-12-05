@@ -1,4 +1,5 @@
-import { Animation, Assets, Composition, Scene, Space, Video, VideoUI } from "corte"
+import { Effect } from "effect"
+import { Animation, Assets, Composition, Film, Scene, Space, Video } from "corte"
 import type { MeshName, Thing } from "corte/Space"
 import { inter } from "../hello-video/settings.ts"
 
@@ -6,7 +7,7 @@ import { inter } from "../hello-video/settings.ts"
 // a pawn jumps from e2 to e4, and a label follows it. The board and its pieces are meshes the
 // layer around them dithers; the label and the captions, projected from the world, stay sharp.
 
-const video = { width: 1920, height: 1080, fps: 30, durationInFrames: 210 }
+const video = { width: 1920, height: 1080, fps: 30 }
 const { width, height } = video
 const ink = "#2A1A17"
 const paper = "#E9DEC8"
@@ -180,5 +181,9 @@ const Chess = Video.view({
 })
 
 export default Composition.entry(
-  VideoUI.composition({ video, assets: { fonts: [Assets.font("Inter", inter)], sources: [Board] }, component: Chess }),
+  Film.composition({
+    video,
+    assets: { fonts: [Assets.font("Inter", inter)], sources: [Board] },
+    timeline: () => Film.shot(Chess, Effect.void, { length: "7 seconds" }),
+  }),
 )

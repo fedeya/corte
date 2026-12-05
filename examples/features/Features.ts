@@ -1,10 +1,11 @@
-import { Animation, Assets, Composition, Scene, Video, VideoUI } from "corte"
+import { Effect } from "effect"
+import { Animation, Assets, Composition, Film, Scene, Video } from "corte"
 import { inter } from "../hello-video/settings.ts"
 
 // A tour of what corte draws without measuring: wrapped text, stacks, effects, masks, a dashed
 // line that draws itself, a video clip, and a layer drawn with big pixels, over 120 frames.
 
-const video = { width: 1280, height: 720, fps: 30, durationInFrames: 120 }
+const video = { width: 1280, height: 720, fps: 30 }
 const ink = "#141222"
 const paper = "#FFFAED"
 const lime = "#DCFF47"
@@ -123,9 +124,9 @@ const Tour = Video.view({
 })
 
 export default Composition.entry(
-  VideoUI.composition({
+  Film.composition({
     video,
     assets: { fonts: [Assets.font("Inter", inter)], images: [Wave], videos: [Bars] },
-    component: Tour,
+    timeline: () => Film.shot(Tour, Effect.void, { length: "4 seconds" }),
   }),
 )

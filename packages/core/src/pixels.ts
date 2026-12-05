@@ -277,8 +277,8 @@ const toJson = Schema.decodeUnknownSync(Schema.Json)
  * assets are loaded, so it can't read `Assets.Assets`: declare a file it reads as its own.
  *
  * ```ts
- * import { Composition, Pixels, Video, VideoUI } from "corte"
- * import { Schema } from "effect"
+ * import { Composition, Film, Pixels, Video } from "corte"
+ * import { Effect, Schema } from "effect"
  *
  * // Rings rippling out from the middle, moved along by `phase`.
  * const Rings = Pixels.source("rings", {
@@ -301,10 +301,10 @@ const toJson = Schema.decodeUnknownSync(Schema.Json)
  * })
  *
  * export default Composition.entry(
- *   VideoUI.composition({
- *     video: { width: 1920, height: 1080, fps: 30, durationInFrames: 120 },
+ *   Film.composition({
+ *     video: { width: 1920, height: 1080, fps: 30 },
  *     assets: { sources: [Rings] },
- *     component: Ripples,
+ *     timeline: () => Film.shot(Ripples, Effect.void, { length: "4 seconds" }),
  *   }),
  * )
  * ```
@@ -313,7 +313,7 @@ const toJson = Schema.decodeUnknownSync(Schema.Json)
  * it until `Composition.provide` gives it:
  *
  * ```ts
- * import { Composition, Pixels, Video, VideoUI } from "corte"
+ * import { Composition, Film, Pixels, Video } from "corte"
  * import { Context, Effect, Layer, Schema } from "effect"
  *
  * class Palette extends Context.Service<Palette, ReadonlyArray<readonly [number, number, number]>>()("film/Palette") {}
@@ -339,10 +339,10 @@ const toJson = Schema.decodeUnknownSync(Schema.Json)
  *     h.pixels.source(Bands.with({ shift: Math.floor(h.reads.time.frame / 15) })).geometry({ x: 0, y: 0, width: 1920, height: 1080 }),
  * })
  *
- * export default VideoUI.composition({
- *   video: { width: 1920, height: 1080, fps: 30, durationInFrames: 120 },
+ * export default Film.composition({
+ *   video: { width: 1920, height: 1080, fps: 30 },
  *   assets: { sources: [Bands] },
- *   component: Flag,
+ *   timeline: () => Film.shot(Flag, Effect.void, { length: "4 seconds" }),
  * }).pipe(Composition.provide(Layer.succeed(Palette, [[255, 100, 67], [220, 255, 71], [91, 61, 213]])), Composition.entry)
  * ```
  *
