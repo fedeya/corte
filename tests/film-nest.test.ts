@@ -2,7 +2,7 @@ import { describe, expect, it } from "@effect/vitest"
 import { Duration, Effect, Schema } from "effect"
 import { stereoPcm16 } from "./fixtures/wav.ts"
 import { assets } from "../examples/hello-video/settings.ts"
-import { Composition, Film, Footage, Moment, Speech, Video } from "corte"
+import { Composition, Film, Footage, Mix, Moment, Speech, Video } from "corte"
 import { clipsOf } from "./fixtures/mix.ts"
 import { resvgOver, services } from "./support.ts"
 
@@ -192,6 +192,53 @@ describe("Film.nest", () => {
       expect(timing.shots.map(({ key, start, end }) => [key, seconds(start), seconds(end)])).toEqual([
         ["Black", 0, 0.5],
       ])
+    }),
+  )
+
+  it.effect("refuses a fade inside it: a fade is the film's", () =>
+    Effect.gen(function* () {
+      const error = yield* Film.layout(
+        Effect.gen(function* () {
+          yield* Film.nest(
+            "faded",
+            Film.shot(
+              Black,
+              Effect.gen(function* () {
+                yield* Mix.fade("music", { to: 0 })
+                yield* Effect.sleep("1 second")
+              }),
+            ),
+            { size: { width: 20, height: 20 } },
+          )
+          yield* Film.shot(Black, Effect.sleep("1 second"))
+        }),
+      ).pipe(Effect.flip)
+      expect(error.message).toMatch(/^A fade of music in the nest "faded": a fade is the film's/)
+    }),
+  )
+
+  it.effect("warns of one laid out and placed nowhere, but not of one placed inside another", () =>
+    Effect.gen(function* () {
+      const { timing } = yield* Film.layout(
+        Effect.gen(function* () {
+          const inner = yield* Film.nest("inner", Film.shot(Black, Effect.sleep("1 second")), {
+            size: { width: 20, height: 20 },
+          })
+          yield* Film.nest(
+            "outer",
+            Film.shot(
+              Black,
+              Effect.gen(function* () {
+                const playing = yield* Footage.play(inner)
+                yield* Film.until(playing.end)
+              }),
+            ),
+            { size: { width: 20, height: 20 } },
+          )
+          yield* Film.shot(Black, Effect.sleep("1 second"))
+        }),
+      )
+      expect(timing.problems).toEqual([{ _tag: "NestNeverPlaced", nest: "outer" }])
     }),
   )
 })

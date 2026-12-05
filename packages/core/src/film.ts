@@ -1237,6 +1237,12 @@ const settle = Effect.fnUntraced(function* (recorder: Recorder) {
         ? [{ _tag: "TempoSetInShot" as const, key, at }]
         : [],
     ),
+    // Checked once the film is laid out, as a nest may be placed inside another one laid out after it.
+    ...(recorder.nest === undefined
+      ? [...recorder.nests.keys()].flatMap((nest) =>
+          recorder.placed.has(nest) ? [] : [{ _tag: "NestNeverPlaced" as const, nest }],
+        )
+      : []),
     ...recorder.refused.flatMap(({ what, detail, at, shot }) =>
       at === undefined ? [] : [{ _tag: "Refused" as const, what, detail, at, ...(shot === undefined ? {} : { shot }) }],
     ),
@@ -1444,7 +1450,7 @@ export const nest = <A, E, R>(
         ? Context.add(provided, Tempo, { bpm: current.bpm, beatsPerBar: current.beatsPerBar })
         : provided
     const scope = yield* Scope.make()
-    const recorder = makeNestRecorder(parent, scope, tempo)
+    const recorder = makeNestRecorder(parent, name, scope, tempo)
     const outcome = FilmTime.run(
       (inFilmTime) =>
         program.pipe(
@@ -2130,6 +2136,10 @@ const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C
       TempoSetInShot: (problem) => ({
         frame: frameOf(problem.at),
         message: `The shot "${problem.key}" changes the tempo inside it, at ${secondsAt(problem.at)}, but its length was worked out before, at the tempo then: set the tempo before the shot, then give it { length: yield* Tempo.bars(n) }`,
+      }),
+      NestNeverPlaced: (problem) => ({
+        frame: Composition.FrameIndex.make(0),
+        message: `The nest "${problem.nest}" is laid out but placed nowhere: no frame shows it and nothing of it is heard. Play it with Footage.play, or leave it out`,
       }),
       Refused: ({ _tag, ...refused }) => ({
         frame: frameOf(refused.at),

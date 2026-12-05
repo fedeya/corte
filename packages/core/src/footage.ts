@@ -220,6 +220,7 @@ const playNest = Effect.fnUntraced(function* (nest: Nest<unknown>, options: Comm
   const end = Moment.add(start, Duration.seconds((to - from) / rate))
   const placement: Timeline.NestPlacement = { nest: nest.name, start, end, from, rate, gain, filters }
   recorder.placements.push(placement)
+  recorder.placed.add(nest.name)
   return yield* playing(nest.name, start, end, from, rate, (at) => {
     placement.end = at
   })

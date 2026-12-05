@@ -126,6 +126,12 @@ export const fade = Effect.fnUntraced(function* (
   options: { readonly to: number; readonly over?: Duration.Input | undefined },
 ) {
   const recorder = yield* Timeline
+  if (recorder.nest !== undefined) {
+    return yield* refuse(
+      "fade",
+      `A fade of ${role} in the nest "${recorder.nest}": a fade is the film's, all its sounds of a role at once, so fade in the film's timeline, or play the nest at a lower gain`,
+    )
+  }
   const to = yield* gainOf(options.to, `A fade of ${role} to ${options.to}: a gain is a number from 0 up`)
   const over = options.over === undefined ? Option.some(Duration.zero) : Duration.fromInput(options.over)
   if (Option.isNone(over) || !Duration.isFinite(over.value) || Duration.isNegative(over.value)) {

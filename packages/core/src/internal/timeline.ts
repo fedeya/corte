@@ -281,6 +281,8 @@ export const Problem = Schema.Union([
    * before, so it isn't the bars the new tempo has.
    */
   Schema.TaggedStruct("TempoSetInShot", { key: Schema.String, at: Moment.Moment }),
+  /** A nest laid out but placed nowhere: no frame shows it, and nothing of it is heard. */
+  Schema.TaggedStruct("NestNeverPlaced", { nest: Schema.String }),
   /** An overlay on for no time, started past the film's end or taken off as it starts: it's never seen. */
   Schema.TaggedStruct("OverlayNeverSeen", { key: Schema.String, start: Moment.Moment }),
   Schema.TaggedStruct("Refused", {
@@ -472,6 +474,10 @@ export interface Recorder {
   readonly size: { readonly width: number; readonly height: number } | undefined
   /** Where `Footage.play` placed a nest, whose sounds and lines play there, mapped as its picture is. */
   readonly placements: Array<NestPlacement>
+  /** The names of the nests placed anywhere in the film, at every depth. */
+  readonly placed: Set<string>
+  /** The nest this recording is, by name: none for the film's own. */
+  readonly nest: string | undefined
 }
 
 /** A nest placed in a cut: where, from which of its seconds, how fast and how loud. A stop moves `end`. */
@@ -576,6 +582,8 @@ export const makeRecorder = (
   nests: new Map(),
   size,
   placements: [],
+  placed: new Set(),
+  nest: undefined,
 })
 
 /**
@@ -584,6 +592,7 @@ export const makeRecorder = (
  */
 export const makeNestRecorder = (
   parent: Recorder,
+  name: string,
   scope: Scope.Scope,
   tempo: ReadonlyArray<TempoChange>,
 ): Recorder => ({
@@ -597,6 +606,8 @@ export const makeNestRecorder = (
   voices: parent.voices,
   casts: parent.casts,
   nests: parent.nests,
+  placed: parent.placed,
+  nest: name,
 })
 
 /** Notes a nest under its name, which no other nest, video or sound may have. */
