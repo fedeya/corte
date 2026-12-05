@@ -43,7 +43,23 @@ Card(h, "Brief").opacity(0.8).children(h.label.geometry({ x: 24, y: 64 }).childr
 
 Leave the return type out: annotated `Video.Content`, a view function hands back finished content, and its caller can't chain on it. A recursive one needs it written out.
 
-`Video.component` is still there for components with a Model and messages, such as one a live preview edits with `VideoUI.mount`: the Model holds what the edits change, and the frame, which whoever draws it decides, comes in as a prop. A film that plays recorded edits takes them as props instead, and draws each frame from the edits made by then.
+`Video.component` is still there for components with a Model and messages, such as one a live preview edits with `VideoUI.mount`: the Model holds what the edits change, and the frame, which whoever draws it decides, comes in as a prop. A film that plays recorded edits takes them as props instead, and draws each frame from the edits made by then. When an edit only sets a value, the last one made is the value; when it changes what the edits before it made, fold them with the same pure update the live component runs, and the frame's Model is what they leave:
+
+```ts
+type Edit = { readonly frame: number; readonly title: string }
+
+// Set by each edit: the last one made by `frame`.
+const titleAt = (edits: ReadonlyArray<Edit>, frame: number, first: string) =>
+  edits.filter((edit) => edit.frame <= frame).at(-1)?.title ?? first
+
+// Changed by each edit: every one made by `frame`, in order, through the update.
+const modelAt = <Model, Message>(
+  init: Model,
+  update: (model: Model, message: Message) => Model,
+  edits: ReadonlyArray<{ readonly frame: number; readonly message: Message }>,
+  frame: number,
+) => edits.filter((edit) => edit.frame <= frame).reduce((model, edit) => update(model, edit.message), init)
+```
 
 ## The moment and the fonts
 
