@@ -209,11 +209,21 @@ const program = Effect.gen(function* () {
     if (!anonymous) return checker.typeToString(type, at, flags)
     const fields = checker.getPropertiesOfType(type).map((property) => {
       const optional = property.flags & ts.SymbolFlags.Optional
-      const value = checker.getNonNullableType(checker.getTypeOfSymbolAtLocation(property, at))
+      // An optional field's `| undefined` goes with its `?`; `unknown` without it would read `{}`.
+      const declared = checker.getTypeOfSymbolAtLocation(property, at)
+      const value =
+        optional && (declared.flags & (ts.TypeFlags.Unknown | ts.TypeFlags.Any)) === 0
+          ? checker.getNonNullableType(declared)
+          : declared
       const key = /^[A-Za-z_$][\w$]*$/.test(property.name) ? property.name : JSON.stringify(property.name)
       return `${key}${optional ? "?" : ""}: ${inner(value)}`
     })
-    return `{ ${fields.join("; ")} }`
+    // A record's keys are an index signature, not properties: `{ [key: string]: T }`.
+    const indexes = checker.getIndexInfosOfType(type).map((index) => {
+      const key = checker.typeToString(index.keyType, at, flags)
+      return `${index.isReadonly ? "readonly " : ""}[key: ${key}]: ${inner(index.type)}`
+    })
+    return `{ ${[...indexes, ...fields].join("; ")} }`
   }
 
   // A parameter written as a pattern, `{ fontSize, fill }`, is printed as `options`: its type says the rest.
