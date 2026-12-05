@@ -20,7 +20,7 @@ const pad = Sound.synth("pad", {
   render: (age) => 0.1 * Math.sin((Math.PI * age) / 2.5) ** 2 * Math.sin(2 * Math.PI * 220 * age),
 })
 
-const Logo = Video.view({ name: "Logo", view: (h) => h.label.geometry({ x: 640, y: 380 }).style({ fontSize: 96, anchor: "middle" }).children("corte") })
+const Logo = Video.view({ name: "Logo", view: (h) => h.label.geometry({ x: 640, y: 380 }).style({ fontSize: 96, anchor: "middle", fill: "#FFFFFF" }).children("corte") })
 
 export default Composition.entry(
   Film.composition({
@@ -132,7 +132,7 @@ import { Film, Mix, Speech, Video } from "corte"
 
 class Narrator extends Speech.Voice<Narrator>()("film/Narrator") {}
 
-const Title = Video.view({ name: "Title", view: (h) => h.label.geometry({ x: 640, y: 380 }).children("Una pelota") })
+const Title = Video.view({ name: "Title", view: (h) => h.label.geometry({ x: 640, y: 380 }).style({ fontSize: 72, anchor: "middle", fill: "#FFFFFF" }).children("Una pelota") })
 
 export const timeline = Film.shot(
   Title,

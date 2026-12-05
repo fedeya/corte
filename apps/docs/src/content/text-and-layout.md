@@ -177,8 +177,10 @@ export const Card = Video.view({
   reads: { size: Video.Size },
   view: (h, { title }) => {
     const { width, height } = h.reads.size
+    // Centered, the stack's box sits on its origin by its middle: move the origin to the frame's.
     return h.stack
       .size({ width, height })
+      .translateBy({ x: width / 2, y: height / 2 })
       .padding(96)
       .gap(32)
       .align("center")

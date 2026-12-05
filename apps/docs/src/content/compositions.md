@@ -128,8 +128,8 @@ By default, a shot lasts as long as its program. The `length` option changes tha
 import { Effect } from "effect"
 import { Film, Tempo, Video } from "corte"
 
-const Title = Video.view({ name: "Title", view: (h) => h.label.geometry({ x: 640, y: 360 }).children("Title") })
-const Credits = Video.view({ name: "Credits", view: (h) => h.label.geometry({ x: 640, y: 360 }).children("Fin") })
+const Title = Video.view({ name: "Title", view: (h) => h.label.geometry({ x: 640, y: 360 }).style({ fontSize: 72, anchor: "middle", fill: "#FFFFFF" }).children("Title") })
+const Credits = Video.view({ name: "Credits", view: (h) => h.label.geometry({ x: 640, y: 360 }).style({ fontSize: 72, anchor: "middle", fill: "#FFFFFF" }).children("Fin") })
 
 export const timeline = Effect.gen(function* () {
   yield* Film.shot(Title, Effect.void, { length: "3 seconds" }) // exactly 3 seconds
@@ -341,7 +341,7 @@ A nest takes no time on the film's timeline. Every command takes `--nest <name>`
 
 ## Props
 
-A film can take props, decoded from JSON by `corte render --input`. Give `Film.composition` a Schema, and its timeline gets the decoded props:
+A film can take props, from a JSON file given to `corte render --input`. Give `Film.composition` a Schema, and its timeline gets the decoded props:
 
 ```ts
 import { Effect, Schema } from "effect"
@@ -350,7 +350,7 @@ import { Composition, Film, Video } from "corte"
 const Title = Video.view({
   name: "Title",
   props: Schema.Struct({ text: Schema.String }),
-  view: (h, { text }) => h.label.geometry({ x: 540, y: 540 }).style({ fontSize: 96, anchor: "middle" }).children(text),
+  view: (h, { text }) => h.label.geometry({ x: 540, y: 540 }).style({ fontSize: 96, anchor: "middle", fill: "#FFFFFF" }).children(text),
 })
 
 export default Composition.entry(
@@ -363,7 +363,8 @@ export default Composition.entry(
 ```
 
 ```sh
-corte render Promo.ts --input '{"title":"Hi"}' --output promo.mp4
+echo '{ "title": "Hi" }' > props.json
+corte render Promo.ts --input props.json --output promo.mp4
 ```
 
 An unknown key is an error, not ignored. Give a prop a default with `Schema.withDecodingDefaultKey`. A film without `props` accepts only `{}`.
@@ -378,7 +379,7 @@ import { Composition, Film, Video } from "corte"
 
 class Stats extends Context.Service<Stats, { readonly visitors: number }>()("Stats") {}
 
-const Count = Video.view({ name: "Count", view: (h) => h.label.geometry({ x: 640, y: 360 }).children("…") })
+const Count = Video.view({ name: "Count", view: (h) => h.label.geometry({ x: 640, y: 360 }).style({ fontSize: 72, anchor: "middle", fill: "#FFFFFF" }).children("…") })
 
 export default Film.composition({
   video: { width: 1280, height: 720, fps: 30 },
@@ -442,7 +443,7 @@ A film that can't be laid out fails with a `LayoutError`. Its `reason` says why:
 import { Console, Effect } from "effect"
 import { Composition, Film, Video } from "corte"
 
-const Title = Video.view({ name: "Title", view: (h) => h.label.geometry({ x: 640, y: 360 }).children("Title") })
+const Title = Video.view({ name: "Title", view: (h) => h.label.geometry({ x: 640, y: 360 }).style({ fontSize: 72, anchor: "middle", fill: "#FFFFFF" }).children("Title") })
 
 const film = Film.composition({
   video: { width: 1280, height: 720, fps: 30 },
