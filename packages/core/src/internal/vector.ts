@@ -54,7 +54,8 @@ export const textIn = (text: string): boolean =>
 // A <text>, its tag's prefix and its attributes; and the attributes that place it, which a rect
 // standing in for it would read otherwise.
 const textElement = /<((?:[\w.-]+:)?)text\b((?:[^>"']|"[^"]*"|'[^']*')*?)(?<!\/)>[\s\S]*?<\/\1text\s*>/g
-const placing = /\s(?:x|y|dx|dy|rotate|width|height|textLength|lengthAdjust)\s*=\s*(?:"[^"]*"|'[^']*')/g
+const placing =
+  /\s(?:x|y|dx|dy|rotate|width|height|r|rx|ry|points|d|textLength|lengthAdjust)\s*=\s*(?:"[^"]*"|'[^']*')/g
 
 /** How many shapes usvg writes back for an SVG, with no fonts; undefined when it can't read it. */
 const shapesIn = (text: string) =>
@@ -62,19 +63,35 @@ const shapesIn = (text: string) =>
     () => [...new Resvg(text, { font: { loadSystemFonts: false } }).toString().matchAll(/<path\b/g)].length,
   ).pipe(Result.getOrUndefined)
 
+// Shapes that can stand in for text wherever it can be, a clip path included, with what draws each.
+const standIns = [
+  ["rect", 'width="1" height="1"'],
+  ["circle", 'r="1"'],
+  ["ellipse", 'rx="1" ry="1"'],
+  ["polygon", 'points="0,0 1,0 1,1"'],
+  ["path", 'd="M0 0h1v1z"'],
+] as const
+const styleSheet = /<(?:[\w.-]+:)?style\b(?:[^>"']|"[^"]*"|'[^']*')*>([\s\S]*?)<\/(?:[\w.-]+:)?style\s*>/g
+
 /**
  * Whether usvg draws any of an SVG's text: with no font, the text it draws and the text it leaves out
  * (in `<defs>` and never used, under `display="none"`, hidden by CSS) both come back as nothing, so
- * each `<text>` stands in as a square that needs no font, keeping its id, class and style, and the
- * squares usvg writes back are the text it draws. One it can't read is taken to draw it.
+ * each `<text>` stands in as a shape that needs no font, keeping its id, class and style, and the
+ * shapes usvg writes back are the text it draws. The shape is one no style sheet in it names, so a
+ * rule for that kind of shape can't hide it where the text shows; text a rule names by `text`
+ * stands in unhidden, and so asks for a font. With every shape named, or an SVG usvg can't read, the
+ * text is taken to be drawn.
  */
 const showsText = (text: string): boolean => {
+  const sheets = [...text.matchAll(styleSheet)].map(([, sheet = ""]) => sheet).join("\n")
+  const standIn = standIns.find(([name]) => !new RegExp(`(?<![\\w-])${name}(?![\\w-])`, "i").test(sheets))
+  if (standIn === undefined) return true
+  const [shape, drawn] = standIn
   const without = shapesIn(text)
   const standing = shapesIn(
     text.replaceAll(
       textElement,
-      (_, prefix: string, attributes: string) =>
-        `<${prefix}rect${attributes.replaceAll(placing, "")} width="1" height="1"/>`,
+      (_, prefix: string, attributes: string) => `<${prefix}${shape}${attributes.replaceAll(placing, "")} ${drawn}/>`,
     ),
   )
   return without === undefined || standing === undefined || standing > without
