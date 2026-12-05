@@ -107,16 +107,14 @@ export const App = Html.component({
                       .children(),
                   ),
                 h.p.class("eyebrow").children("404"),
+                // One line or the other shows, and display: none keeps the hidden one from screen readers.
                 h.h1.children(
                   h.span.class("lost-sweet").children("Sorry! This page isn't here."),
-                  h.span.class("lost-truth").attr("aria-hidden", "true").children("It was."),
+                  h.span.class("lost-truth").children("It was."),
                 ),
                 h.p.children(
                   h.span.class("lost-sweet").children("Clac says it was like that when he got here."),
-                  h.span
-                    .class("lost-truth")
-                    .attr("aria-hidden", "true")
-                    .children("Clac cut it. What Clac cuts doesn't come back."),
+                  h.span.class("lost-truth").children("Clac cut it. What Clac cuts doesn't come back."),
                 ),
                 h.button.class("button primary").on("click", AppMessage.ClickedHome()).children("Back to the top"),
               ),

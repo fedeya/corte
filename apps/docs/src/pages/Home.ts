@@ -114,7 +114,8 @@ const Projection = Mount.makeStream(
         const turn = (time: number) => {
           const delta = Math.min(100, time - last)
           last = time
-          const moved = Math.abs(window.scrollY - scrolled) / Math.max(1, delta / 1000)
+          // Pixels a second; a frame that took no time counts as a millisecond.
+          const moved = Math.abs(window.scrollY - scrolled) / (Math.max(1, delta) / 1000)
           scrolled = window.scrollY
           speed += (moved - speed) * (1 - Math.exp(-delta / 90))
           // The lights: up on the stage at the top, down by the time the cartoon starts.
@@ -157,6 +158,13 @@ const Projection = Mount.makeStream(
       }),
     ),
 )
+
+/** What corte is, under the hero's title, and again on the last card. */
+const lede =
+  "Picture, 3D, voices, music and captions, all in TypeScript, and every step prints what an agent needs to check its own film."
+const what =
+  "corte turns one TypeScript file into a finished film: picture, 3D, voices, music, captions. Your agent writes it, and checks it."
+const command = "bun add corte && bunx corte install skill"
 
 /** The way in, as a picture palace sold it: a ticket, admit one. */
 const Ticket = <M>(h: Html.H<M>, href: string) =>
@@ -213,37 +221,45 @@ export const Home = Html.component({
                   .class("hero-copy")
                   .children(
                     h.h1.children("Give your agent a film studio."),
-                    h.p
-                      .class("hero-lede")
-                      .children(
-                        "Picture, 3D, voices, music and captions, all in TypeScript, and every step prints what an agent needs to check its own film.",
-                      ),
+                    h.p.class("hero-lede").children(lede),
                     h.div
                       .class("hero-actions")
-                      .children(
-                        Ticket(h, start),
-                        h.code
-                          .class("install")
-                          .children(...CodeSpans(h, "bun add corte && bunx corte install skill", "sh")),
-                      ),
+                      .children(Ticket(h, start), h.code.class("install").children(...CodeSpans(h, command, "sh"))),
                   ),
                 h.p.class("hero-hint").children("↓ Scroll to roll the cartoon"),
                 last
                   ? h.div
                       .class(atEnd ? "rollo-end on" : "rollo-end")
                       .children(
-                        h.p
-                          .class("rollo-what")
-                          .children(
-                            "corte turns one TypeScript file into a finished film: picture, 3D, voices, music, captions. Your agent writes it, and checks it.",
-                          ),
-                        h.code
-                          .class("install")
-                          .children(...CodeSpans(h, "bun add corte && bunx corte install skill", "sh")),
+                        h.p.class("rollo-what").children(what),
+                        h.code.class("install").children(...CodeSpans(h, command, "sh")),
                         Ticket(h, start),
                       )
                   : null,
               ),
+              // On a phone the screen is too small for the words written on it: they go under it
+              // (beside it, held sideways), and only the title stays on the stage.
+              last
+                ? h.div
+                    .class("rollo-under")
+                    .children(
+                      h.div
+                        .class("under-hero")
+                        .children(
+                          h.p.children(lede),
+                          h.code.class("install").children(...CodeSpans(h, command, "sh")),
+                          Ticket(h, start),
+                          h.p.class("under-hint").children("↓ Scroll to roll the cartoon"),
+                        ),
+                      h.div
+                        .class(atEnd ? "under-end on" : "under-end")
+                        .children(
+                          h.p.children(what),
+                          h.code.class("install").children(...CodeSpans(h, command, "sh")),
+                          Ticket(h, start),
+                        ),
+                    )
+                : null,
               h.div.class("rollo-controls").children(
                 h.button
                   .class(sound ? "rollo-sound on" : "rollo-sound")
