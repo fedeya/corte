@@ -22,7 +22,7 @@ export interface Speaker {
  *
  * @category models
  */
-export interface Space {
+export interface Acoustics {
   readonly tail?: Duration.Input | undefined
   readonly wet?: number | undefined
 }
@@ -99,7 +99,7 @@ export const walkieTalkie = ({ grit = 0.5 }: Speaker = {}): ReadonlyArray<Mix.Fi
  *
  * @category devices
  */
-export const stadium = ({ tail = "2.5 seconds", wet = 0.4 }: Space = {}): ReadonlyArray<Mix.Filter> => [
+export const stadium = ({ tail = "2.5 seconds", wet = 0.4 }: Acoustics = {}): ReadonlyArray<Mix.Filter> => [
   Mix.highpass(200),
   Mix.compress(0.7),
   Mix.reverb({ tail, wet }),
@@ -111,7 +111,7 @@ export const stadium = ({ tail = "2.5 seconds", wet = 0.4 }: Space = {}): Readon
  *
  * @category spaces
  */
-export const room = ({ tail = "0.6 seconds", wet = 0.3 }: Space = {}): ReadonlyArray<Mix.Filter> => [
+export const room = ({ tail = "0.6 seconds", wet = 0.3 }: Acoustics = {}): ReadonlyArray<Mix.Filter> => [
   Mix.reverb({ tail, wet }),
 ]
 
@@ -120,7 +120,7 @@ export const room = ({ tail = "0.6 seconds", wet = 0.3 }: Space = {}): ReadonlyA
  *
  * @category spaces
  */
-export const hall = ({ tail = "2.5 seconds", wet = 0.45 }: Space = {}): ReadonlyArray<Mix.Filter> => [
+export const hall = ({ tail = "2.5 seconds", wet = 0.45 }: Acoustics = {}): ReadonlyArray<Mix.Filter> => [
   Mix.reverb({ tail, wet }),
 ]
 
@@ -129,7 +129,7 @@ export const hall = ({ tail = "2.5 seconds", wet = 0.45 }: Space = {}): Readonly
  *
  * @category spaces
  */
-export const cathedral = ({ tail = "6 seconds", wet = 0.55 }: Space = {}): ReadonlyArray<Mix.Filter> => [
+export const cathedral = ({ tail = "6 seconds", wet = 0.55 }: Acoustics = {}): ReadonlyArray<Mix.Filter> => [
   Mix.lowpass(9000),
   Mix.reverb({ tail, wet }),
 ]
@@ -139,7 +139,7 @@ export const cathedral = ({ tail = "6 seconds", wet = 0.55 }: Space = {}): Reado
  *
  * @category spaces
  */
-export const cave = ({ tail = "3 seconds", wet = 0.5 }: Space = {}): ReadonlyArray<Mix.Filter> => [
+export const cave = ({ tail = "3 seconds", wet = 0.5 }: Acoustics = {}): ReadonlyArray<Mix.Filter> => [
   Mix.lowpass(6000),
   Mix.reverb({ tail, wet }),
   Mix.echo({ delay: "240 millis", decay: 0.35 }),
@@ -167,7 +167,7 @@ export const underwater = (): ReadonlyArray<Mix.Filter> => [
 ]
 
 /**
- * A monster: `semitones` down, 7 by default, with a heavy chest and a growl.
+ * A monster: moved by `semitones`, -7 by default, a fifth down, with a heavy chest and a growl.
  *
  * ```ts
  * import { Effect } from "effect"
@@ -189,7 +189,7 @@ export const monster = ({
 ]
 
 /**
- * A chipmunk: `semitones` up, 9 by default.
+ * A chipmunk: moved by `semitones`, 9 by default, a sixth up.
  *
  * @category characters
  */
@@ -216,7 +216,7 @@ export const robot = ({ bits = 6 }: { readonly bits?: number | undefined } = {})
  *
  * @category characters
  */
-export const ghost = ({ tail = "3 seconds", wet = 0.6 }: Space = {}): ReadonlyArray<Mix.Filter> => [
+export const ghost = ({ tail = "3 seconds", wet = 0.6 }: Acoustics = {}): ReadonlyArray<Mix.Filter> => [
   Mix.pitch(-2),
   Mix.tremolo({ frequency: 5, depth: 0.4 }),
   Mix.reverb({ tail, wet }),
