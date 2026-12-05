@@ -284,6 +284,7 @@ const playVideo = Effect.fnUntraced(function* (video: Assets.VideoFile, options:
           loop: false,
           filters,
           ...(rate === 1 ? {} : { rate }),
+          footage: true,
         }
   if (record !== undefined) {
     Timeline.registerFootage(recorder, decoded)

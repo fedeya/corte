@@ -596,6 +596,41 @@ describe("Footage", () => {
           }),
         )
         expect(fine).toEqual([])
+        // Stopped, and a still of the video in the next shot on the time it would have shown then: it
+        // doesn't move, and a sound named as the video, played as a sound, isn't footage.
+        const still = Video.view({
+          name: "Still",
+          view: (h) => h.video.source(Demo).time(1).geometry({ x: 0, y: 0, width: 64, height: 36 }),
+        })
+        const notMoving = yield* footageOf(() =>
+          Effect.gen(function* () {
+            yield* Film.shot(
+              Screen,
+              Effect.gen(function* () {
+                const clip = yield* Footage.play(Demo, { to: "2 seconds" })
+                yield* Effect.forkScoped(Effect.andThen(Effect.sleep("0.5 seconds"), clip.stop))
+                yield* clip.ended
+                return { clip, title: "stopped" }
+              }),
+              { key: "stopped" },
+            )
+            yield* Film.shot(still, Effect.sleep("1 second"), { key: "still" })
+          }),
+        )
+        expect(notMoving).toEqual([])
+        const named = yield* footageOf(() =>
+          Film.shot(
+            Black,
+            Effect.gen(function* () {
+              yield* Sound.play(
+                Sound.synth("Demo", { length: "1 second", render: (age) => Math.sin(2 * Math.PI * 440 * age) }),
+              )
+              yield* Effect.sleep("1 second")
+            }),
+            { key: "named" },
+          ),
+        )
+        expect(named).toEqual([])
       }).pipe(Effect.scoped, Effect.provide(services)),
   )
 })

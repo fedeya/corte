@@ -207,6 +207,11 @@ export const Placed = Schema.Struct({
    */
   rate: Schema.optionalKey(Positive),
   /**
+   * Played by `Footage.play`: the sound of the video it's named for, whose picture the clip it
+   * returned draws. A sound file or a synth played with the same name isn't.
+   */
+  footage: Schema.optionalKey(Schema.Literal(true)),
+  /**
    * The fades of the nests it plays in, its role's, a list for each nest that fades it, as the
    * film's time places them: a nest's fades are its own sounds', and its gain is each list's times
    * its role's in the film.

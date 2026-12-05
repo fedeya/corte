@@ -104,9 +104,13 @@ export interface Finding {
  *   shot's view never draws the clip with `h.video.clip`.
  * - `footage_silent`: past where its sound ended, a frame draws its picture moving on as it was
  *   placed, and no clip of the video plays then, as when a shot holds to `clip.end` after
- *   `clip.stop`. A picture held on its last frame, as past a clip's end, isn't reported.
+ *   `clip.stop`. It moves: the frame next to it is drawn as placed too, so a still of the video
+ *   that falls on the same time once isn't reported, nor a picture held on its last frame, as
+ *   past a clip's end.
  *
- * A clip is told by its video's name: any frame of the video drawn while it plays counts as drawn.
+ * A clip is a sound the timing marks as `footage`, as `Footage.play` places it; a sound file or a
+ * synth played with a video's name isn't one. It's drawn when any frame of its video is drawn while
+ * it plays.
  */
 export interface FootageFinding {
   readonly code: "footage_unseen" | "footage_silent"
@@ -418,8 +422,10 @@ interface Watched {
   readonly on: Array<number>
   /** How many of them draw its video. */
   drawn: number
-  /** The frames past its end that draw its picture moving on as placed, with no clip of the video on them. */
-  readonly silent: Array<number>
+  /** The frames that draw its video at the time its mapping, carried on, gives. */
+  readonly placedOn: Set<number>
+  /** Those of them past its end, with no clip of the video on them. */
+  readonly past: Array<number>
 }
 
 /** The videos a frame draws, by name, and the time into each it shows. */
@@ -497,10 +503,8 @@ export const check = Effect.fnUntraced(function* <E>(prepared: Composition.Prepa
     const image = assets.images.get(asset)
     return image?.type === "image/svg+xml" ? { missingFonts: image.drawing.missingFonts, drawnIn } : undefined
   }
-  // The clips `Footage.play` placed, each a video's sound, as a video's sound goes by its name, and
-  // none other has it.
+  // The clips `Footage.play` placed, each by its video's sound, which the timing marks as footage.
   const fps = prepared.video.fps
-  const videos = new Set<string>(assets.videos.keys())
   const heardVideos = new Set<string>(
     [...assets.videos.values()].flatMap(({ id, sound }) => (sound === undefined ? [] : [id])),
   )
@@ -509,8 +513,8 @@ export const check = Effect.fnUntraced(function* <E>(prepared: Composition.Prepa
       timing.sounds.some(({ sound }) => sound === video) ? [name] : [],
     )
   const seen = (prepared.layout?.timing.sounds ?? []).flatMap(
-    ({ sound, start, end, from, gain, rate }): ReadonlyArray<Watched> =>
-      videos.has(sound)
+    ({ sound, start, end, from, gain, rate, footage }): ReadonlyArray<Watched> =>
+      footage === true
         ? [
             {
               video: sound,
@@ -521,7 +525,8 @@ export const check = Effect.fnUntraced(function* <E>(prepared: Composition.Prepa
               nests: nestsOf(sound),
               on: [],
               drawn: 0,
-              silent: [],
+              placedOn: new Set(),
+              past: [],
             },
           ]
         : [],
@@ -628,18 +633,22 @@ export const check = Effect.fnUntraced(function* <E>(prepared: Composition.Prepa
     const now = { at: Moment.fromFrameUnsafe(frame, fps), fps }
     for (const clip of seen) {
       const times = drawnNow.flatMap(({ asset, time }) => (asset === clip.video ? [time] : []))
-      if (playsOn(clip, frame)) {
-        clip.on.push(frame)
-        if (times.length > 0) clip.drawn++
+      if (times.length === 0) {
+        if (playsOn(clip, frame)) clip.on.push(frame)
         continue
       }
-      if (frame / fps + 1e-9 < clip.end || times.length === 0) continue
       const placed = Clips.timeAt(clip.placed, now)
-      if (
-        times.some((time) => Math.abs(time - placed) < 1e-6) &&
+      const asPlaced = times.some((time) => Math.abs(time - placed) < 1e-6)
+      if (asPlaced) clip.placedOn.add(frame)
+      if (playsOn(clip, frame)) {
+        clip.on.push(frame)
+        clip.drawn++
+      } else if (
+        asPlaced &&
+        frame / fps + 1e-9 >= clip.end &&
         !seen.some((other) => other.video === clip.video && playsOn(other, frame))
       ) {
-        clip.silent.push(frame)
+        clip.past.push(frame)
       }
     }
     // Each name once a frame.
@@ -662,7 +671,9 @@ export const check = Effect.fnUntraced(function* <E>(prepared: Composition.Prepa
     undeclared: [...undeclared.values()],
     broken: [...broken.values()],
     picture: [...picture.values()].sort((a, b) => a.firstFrame - b.firstFrame),
-    footage: seen.flatMap(({ video, start, end, heard, nests, on, drawn, silent }) => {
+    footage: seen.flatMap(({ video, start, end, heard, nests, on, drawn, placedOn, past }) => {
+      // Moving: a frame drawn as placed next to another, as a still drawn once at the same time isn't.
+      const silent = past.filter((frame) => placedOn.has(frame - 1) || placedOn.has(frame + 1))
       const at = `"${video}" plays from ${start.toFixed(3)} s to ${end.toFixed(3)} s`
       const found: Array<FootageFinding> = []
       const [first, last] = [on[0], on.at(-1)]
