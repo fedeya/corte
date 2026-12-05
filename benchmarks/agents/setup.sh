@@ -10,7 +10,7 @@
 set -euo pipefail
 
 arm=${1:?arm: corte, remotion or revideo}
-brief=${2:?brief: dialogue or beat}
+brief=${2:?brief: dialogue, beat or footage}
 run=${3:?the directory of the run}
 root=$(pwd)
 here="$root/benchmarks/agents"
@@ -140,7 +140,7 @@ esac
 cat > "$run/README.md" <<EOF
 # The project
 
-- BRIEF.md: what to make. assets/: the sounds it supplies.
+- BRIEF.md: what to make. assets/: the files it supplies.
 - docs/: the official documentation of the tool you make it with.
 - Render with: $usage
 - $tools ffmpeg and ffprobe are installed.
