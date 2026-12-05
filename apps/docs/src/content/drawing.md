@@ -196,7 +196,50 @@ A video clip is drawn a frame at a time: `time` is seconds into the clip, so `fr
 h.video.source(Footage).time(frame / 30).geometry({ x: 0, y: 0, width: 1920, height: 1080 }).style({ fit: "cover" })
 ```
 
-corte decodes a clip with FFmpeg a window of two seconds at a time, around the frame drawn, and keeps a few windows: a frame near the end of an hour-long recording decodes only the seconds around it, and the same frame comes out whatever was drawn before it. Frames are at the composition's frame rate, each the one the clip shows then, a variable frame rate included. Anything FFmpeg reads plays. A clip with an alpha channel keeps it, as PNG frames: ProRes 4444, PNG or QuickTime Animation in a `.mov`, and VP9 with alpha in a `.webm` (read with libvpx, which FFmpeg needs to have). Other clips' frames are high-quality JPEGs. Its sound is a sound file like any other, for a film's timeline to play: `Assets.sound("Crowd", crowdUrl)`.
+corte decodes a clip with FFmpeg a window of two seconds at a time, around the frame drawn, and keeps a few windows: a frame near the end of an hour-long recording decodes only the seconds around it, and the same frame comes out whatever was drawn before it. Frames are at the composition's frame rate, each the one the clip shows then, a variable frame rate included. Anything FFmpeg reads plays. A clip with an alpha channel keeps it, as PNG frames: ProRes 4444, PNG or QuickTime Animation in a `.mov`, and VP9 with alpha in a `.webm` (read with libvpx, which FFmpeg needs to have). Other clips' frames are high-quality JPEGs.
+
+### Footage: a clip's picture and its sound together
+
+In a film, an excerpt of a recording, its picture and its sound, is one placement in the timeline: `Footage.play(Demo, { from, to, rate, gain })` plays it from now and returns where it's placed, a `Footage.Excerpt`. The shot gives it to its view as a prop, and the view draws it with `h.video.excerpt(excerpt, h.reads.time)`, which picks the clip and its time from the same value the sound follows. Neither writes the trim or the speed twice, so changing a trim, or putting a shot before it, moves both.
+
+```ts
+const Demo = Assets.video("Demo", new URL("./demo.mp4", import.meta.url))
+
+const Screen = Video.view({
+  name: "Screen",
+  props: Schema.Struct({ excerpt: Footage.Excerpt, title: Schema.String }),
+  reads: { time: Video.Time },
+  view: (h, { excerpt, title }) =>
+    h.group(
+      h.video.excerpt(excerpt, h.reads.time).geometry({ x: 0, y: 0, width: 1920, height: 1080 }),
+      h.label.geometry({ x: 80, y: 980 }).style({ fontSize: 64 }).children(title),
+    ),
+})
+
+const timeline = Effect.gen(function* () {
+  yield* Film.shot(Screen, Effect.gen(function* () {
+    const excerpt = yield* Footage.play(Demo, { from: "2 seconds", to: "5 seconds" })
+    yield* Film.until(excerpt.end)                 // the shot lasts as long as the excerpt
+    return { excerpt, title: "Sign in" }
+  }))
+  yield* Film.shot(Screen, Effect.gen(function* () {
+    // Two seconds of the film, four of the video.
+    const excerpt = yield* Footage.play(Demo, { from: "12 seconds", length: "2 seconds", rate: 2 })
+    yield* Film.until(excerpt.end)
+    return { excerpt, title: "Export" }
+  }), { key: "export" })
+})
+```
+
+- `from` and `to` are the recording's in and out points; `length` is how long the excerpt plays in the film, in place of `to`. Without them, the whole recording plays. Each is a `Footage.Span`, in words or a `Duration`, `"2.5 seconds"`: a bare number doesn't compile, since Effect reads it as milliseconds where a recording's time reads as seconds.
+- `excerpt.at("15.2 seconds")` is the film's moment the recording's 15.2 s is placed at, shown or not. `yield* Film.until(excerpt.at("15.2 seconds"))` waits for it, to time a callout to what happens in the recording; a changed trim or rate keeps the callout on it.
+- `rate`, from 0.1 to 10, plays it faster or slower. Its sound goes as fast and its pitch follows, an octave up at 2, as a tape played fast: that keeps every sound on the frame it's seen in. Mute it with `gain: 0` when that's not wanted.
+- `gain`, `role` and `filters` are its sound's, as `Sound.play` takes them. A recording without sound plays silent; `Assets.info(Demo)` says whether it has any, `sound`.
+- It plays until its end or until the Scope it started in closes: a shot that ends before the excerpt cuts its sound there too. `stop` cuts it sooner and ends `ended`; its `start` and `end` stay where it was placed, so hold the shot with `yield* excerpt.ended` when it may be stopped, and the picture ends with the sound.
+- A frame shows what happens in it: the frame the excerpt starts in shows its in point, and a whole frame of the recording is seen on the frame its sound is heard in, at any of the film's frame rates, 29.97 fps footage in a 30 fps film included. Before its start and past its end, its first and last frames hold, as over a transition.
+- Its sound is decoded once the film is laid out, only for recordings an excerpt plays heard: drawn silent, a long recording's sound is never decoded. A range past the recording, a rate out of range or a recording the film doesn't declare fails the film with `Film.InvalidValueError`, saying what to change.
+
+A clip's sound alone is a sound file like any other, for a film's timeline to play: `Assets.sound("Crowd", crowdUrl)`. An excerpt's sound goes by its recording's name, so a sound of the film named as a recording an excerpt plays fails the film with `Film.DuplicateNameError`.
 
 ## The scene IR
 

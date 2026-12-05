@@ -3,6 +3,7 @@ import * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
 import * as FileSystem from "effect/FileSystem"
 import * as Layer from "effect/Layer"
+import * as Option from "effect/Option"
 import * as Path from "effect/Path"
 import type * as PlatformError from "effect/PlatformError"
 import * as Predicate from "effect/Predicate"
@@ -361,7 +362,8 @@ export const isVideoFile = (u: unknown): u is VideoFile => Predicate.hasProperty
  * A video file, anything FFmpeg reads, for a composition to draw frames of. Make it once, as a
  * value, declare it in the composition's `assets.videos`, and draw a frame of it,
  * `h.video.source(Clip).time(seconds)`. Its size and length are read when the assets load,
- * `yield* Assets.info(Clip)`. Its sound isn't played: play the file as a sound, `Assets.sound`.
+ * `yield* Assets.info(Clip)`. An excerpt of it, its picture and its sound together, is
+ * `Footage.play`'s, which a view draws with `h.video.excerpt`.
  *
  * @category constructors
  */
@@ -552,6 +554,11 @@ export interface Clip {
   /** Whether its frames keep an alpha channel: they're PNGs then, and JPEGs otherwise. */
   readonly alpha: boolean
   /**
+   * Its first sound, decoded the first time it's asked for, as `Footage.play` asks once the film is
+   * laid out, lined up with its picture; `undefined` for a file without sound.
+   */
+  readonly sound: Effect.Effect<Samples, AssetError> | undefined
+  /**
    * The picture for the frame showing `time` seconds in, at the composition's frame rate: a JPEG, or
    * a PNG for a clip with alpha. Decoded a window of frames at a time around it, never the whole file.
    */
@@ -570,15 +577,23 @@ export interface VideoFrame {
 }
 
 /**
+ * Sound decoded: its samples, a channel each, at its own rate.
+ *
+ * @category models
+ */
+export interface Samples {
+  readonly sampleRate: number
+  readonly channels: Sound.Channels
+}
+
+/**
  * A declared sound file, decoded: its samples, a channel each, at the file's own rate.
  *
  * @category models
  */
-export interface DecodedSound {
+export interface DecodedSound extends Samples {
   readonly file: SoundFile
   readonly path: string
-  readonly sampleRate: number
-  readonly channels: Sound.Channels
 }
 
 /**
@@ -680,12 +695,13 @@ export const fonts = Effect.fn("Assets.fonts")(function* ({
 })
 
 const Probe = Schema.Struct({
-  format: Schema.Struct({ duration: Schema.FiniteFromString }),
+  format: Schema.Struct({ duration: Schema.FiniteFromString, start_time: Schema.optionalKey(Schema.String) }),
   streams: Schema.optionalKey(
     Schema.Array(
       Schema.Struct({
         width: Schema.Int,
         height: Schema.Int,
+        start_time: Schema.optionalKey(Schema.String),
         pix_fmt: Schema.optionalKey(Schema.String),
         codec_name: Schema.optionalKey(Schema.String),
         tags: Schema.optionalKey(Schema.Struct({ alpha_mode: Schema.optionalKey(Schema.String) })),
@@ -747,7 +763,7 @@ const clip = Effect.fnUntraced(function* (
         "-select_streams",
         "v:0",
         "-show_entries",
-        "format=duration:stream=codec_name,width,height,pix_fmt,sample_aspect_ratio:stream_tags=alpha_mode:stream_side_data=rotation",
+        "format=duration,start_time:stream=codec_name,width,height,start_time,pix_fmt,sample_aspect_ratio:stream_tags=alpha_mode:stream_side_data=rotation",
         "-of",
         "json",
         file,
@@ -840,27 +856,51 @@ const clip = Effect.fnUntraced(function* (
         return yield* fail(new NoFramesError({ asset: id, path: file }))
       }),
     )
-  const loaded: Clip = { id, from: String(handle.file), ...shown(stream), seconds, frames, alpha, frameAt }
+  // Its sound, when it has one, starts where its stream does in the file: its frames are counted
+  // from the file's start, as seeking counts them, and its picture's stream may start later.
+  // Decoded once, when it's asked for, with what loading had: its files last only as long as reading them.
+  const audio = yield* probeSound(file, unavailable)
+  const services = yield* Effect.context<FileSystem.FileSystem | Path.Path | ChildProcessSpawner.ChildProcessSpawner>()
+  const sound =
+    audio === undefined
+      ? undefined
+      : yield* Effect.cached(
+          decodeSamples(id, file, audio, {
+            kind: "video",
+            lead: startOf(audio.start_time) - startOf(probed.format.start_time),
+          }).pipe(Effect.scoped, Effect.provideContext(services)),
+        )
+  const loaded: Clip = { id, from: String(handle.file), ...shown(stream), seconds, frames, alpha, sound, frameAt }
   return loaded
 })
+
+// Where a stream starts, in seconds, as ffprobe prints it: "N/A" when the container doesn't say, at 0.
+const startOf = (startTime: string | undefined) => {
+  const seconds = Number(startTime)
+  return Number.isFinite(seconds) ? seconds : 0
+}
 
 // ffprobe prints no streams for a file it can't read, as a font or text.
 const SoundProbe = Schema.Struct({
   streams: Schema.optionalKey(
-    Schema.Array(Schema.Struct({ sample_rate: Schema.FiniteFromString, channels: Schema.Int })),
+    Schema.Array(
+      Schema.Struct({
+        sample_rate: Schema.FiniteFromString,
+        channels: Schema.Int,
+        start_time: Schema.optionalKey(Schema.String),
+      }),
+    ),
   ),
 })
 const decodeSoundProbe = Schema.decodeUnknownEffect(Schema.fromJsonString(SoundProbe))
+type SoundStream = NonNullable<(typeof SoundProbe.Type)["streams"]>[number]
 
-// A sound file's first sound, decoded with FFmpeg into 32-bit floats at its own rate: mono stays
-// mono, and more than two channels are mixed down to two.
-const decodeSound = Effect.fnUntraced(function* (sound: SoundFile, file: string) {
-  const fs = yield* FileSystem.FileSystem
-  const path = yield* Path.Path
+// A file's first sound stream, as ffprobe reads it: none for a file without one, or one it can't read.
+const probeSound = Effect.fnUntraced(function* (
+  file: string,
+  unavailable: (tool: FfmpegUnavailableError["tool"]) => (cause: unknown) => AssetError,
+) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
-  const unavailable = (tool: FfmpegUnavailableError["tool"]) => (cause: unknown) =>
-    new AssetError({ reason: new FfmpegUnavailableError({ tool, cause }) })
-  const noSound = () => new AssetError({ reason: new NoSoundError({ asset: sound.name, path: file }) })
   const json = yield* spawner
     .string(
       ChildProcess.make("ffprobe", [
@@ -869,19 +909,40 @@ const decodeSound = Effect.fnUntraced(function* (sound: SoundFile, file: string)
         "-select_streams",
         "a:0",
         "-show_entries",
-        "stream=sample_rate,channels",
+        "stream=sample_rate,channels,start_time",
         "-of",
         "json",
         file,
       ]),
     )
     .pipe(Effect.mapError(unavailable("ffprobe")))
-  const probed = yield* decodeSoundProbe(json).pipe(Effect.mapError(noSound))
-  const stream = probed.streams?.[0]
-  if (stream === undefined) return yield* noSound()
+  const probed = yield* Effect.option(decodeSoundProbe(json))
+  return Option.isSome(probed) ? probed.value.streams?.[0] : undefined
+})
+
+// A file's first sound, decoded with FFmpeg into 32-bit floats at its own rate: mono stays mono, and
+// more than two channels are mixed down to two. `lead` is how many seconds it starts after the
+// file's picture: its samples are moved by as much, so they line up with it.
+const decodeSamples = Effect.fnUntraced(function* (
+  asset: string,
+  file: string,
+  stream: SoundStream,
+  { kind, lead }: { readonly kind: "video" | "sound"; readonly lead: number },
+) {
+  const fs = yield* FileSystem.FileSystem
+  const path = yield* Path.Path
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
+  const unavailable = (tool: FfmpegUnavailableError["tool"]) => (cause: unknown) =>
+    new AssetError({ reason: new FfmpegUnavailableError({ tool, cause }) })
   const sampleRate = Math.round(stream.sample_rate)
   const count = stream.channels === 1 ? 1 : 2
-  const directory = yield* fs.makeTempDirectoryScoped({ prefix: "corte-sound-" })
+  const directory = yield* fs
+    .makeTempDirectoryScoped({ prefix: "corte-sound-" })
+    .pipe(
+      Effect.mapError(
+        (cause) => new AssetError({ reason: new AssetUnreadableError({ kind, asset, path: file, cause }) }),
+      ),
+    )
   const output = path.join(directory, "samples.f32")
   const exitCode = yield* spawner
     .exitCode(
@@ -905,28 +966,41 @@ const decodeSound = Effect.fnUntraced(function* (sound: SoundFile, file: string)
     )
     .pipe(Effect.mapError(unavailable("ffmpeg")))
   if (exitCode !== 0) {
-    return yield* new AssetError({ reason: new SoundDecodeError({ asset: sound.name, path: file, exitCode }) })
+    return yield* new AssetError({ reason: new SoundDecodeError({ asset, path: file, exitCode }) })
   }
   const bytes = yield* fs
     .readFile(output)
     .pipe(
       Effect.mapError(
-        (cause) =>
-          new AssetError({
-            reason: new AssetUnreadableError({ kind: "sound", asset: sound.name, path: output, cause }),
-          }),
+        (cause) => new AssetError({ reason: new AssetUnreadableError({ kind, asset, path: output, cause }) }),
       ),
     )
-  // Interleaved little-endian floats, a frame of `count` samples at a time.
+  // Interleaved little-endian floats, a frame of `count` samples at a time, moved by its lead: a
+  // sound that starts after the picture waits in silence, one that starts before it loses as much.
+  const shift = Math.round(lead * sampleRate)
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
-  const frames = Math.floor(bytes.byteLength / (4 * count))
+  const decoded = Math.floor(bytes.byteLength / (4 * count))
+  const frames = Math.max(0, decoded + shift)
   const left = new Float32Array(frames)
   const right = new Float32Array(count === 2 ? frames : 0)
-  for (let frame = 0; frame < frames; frame++) {
-    left[frame] = view.getFloat32(frame * 4 * count, true)
-    if (count === 2) right[frame] = view.getFloat32(frame * 8 + 4, true)
+  for (let frame = Math.max(0, -shift); frame < decoded; frame++) {
+    left[frame + shift] = view.getFloat32(frame * 4 * count, true)
+    if (count === 2) right[frame + shift] = view.getFloat32(frame * 8 + 4, true)
   }
-  const decoded: DecodedSound = { file: sound, path: file, sampleRate, channels: count === 2 ? [left, right] : [left] }
+  const samples: Samples = { sampleRate, channels: count === 2 ? [left, right] : [left] }
+  return samples
+})
+
+// A sound file's first sound, decoded: a file without one is no sound file.
+const decodeSound = Effect.fnUntraced(function* (sound: SoundFile, file: string) {
+  const unavailable = (tool: FfmpegUnavailableError["tool"]) => (cause: unknown) =>
+    new AssetError({ reason: new FfmpegUnavailableError({ tool, cause }) })
+  const stream = yield* probeSound(file, unavailable)
+  if (stream === undefined) {
+    return yield* new AssetError({ reason: new NoSoundError({ asset: sound.name, path: file }) })
+  }
+  const samples = yield* decodeSamples(sound.name, file, stream, { kind: "sound", lead: 0 })
+  const decoded: DecodedSound = { file: sound, path: file, ...samples }
   return decoded
 })
 
@@ -1076,11 +1150,17 @@ export type ImageInfo = typeof ImageInfo.Type
 
 /**
  * What probing a video file read: its size in pixels as it's drawn, turned and stretched as a player
- * shows it, and its length. A Schema, for the props of a view drawn by it.
+ * shows it, its length, and whether it has sound. A Schema, for the props of a view drawn by it.
  *
  * @category models
  */
-export const VideoInfo = Schema.Struct({ width: Schema.Int, height: Schema.Int, length: Schema.Duration })
+export const VideoInfo = Schema.Struct({
+  width: Schema.Int,
+  height: Schema.Int,
+  length: Schema.Duration,
+  /** Whether it has sound: an excerpt of one without plays silent. */
+  sound: Schema.Boolean,
+})
 export type VideoInfo = typeof VideoInfo.Type
 
 const lookUp = Effect.fnUntraced(function* (file: ImageFile | VideoFile) {
@@ -1114,7 +1194,12 @@ export function info(file: ImageFile | VideoFile): Effect.Effect<ImageInfo | Vid
   return lookUp(file).pipe(
     Effect.map((found): ImageInfo | VideoInfo =>
       "seconds" in found
-        ? { width: found.width, height: found.height, length: Duration.seconds(found.seconds) }
+        ? {
+            width: found.width,
+            height: found.height,
+            length: Duration.seconds(found.seconds),
+            sound: found.sound !== undefined,
+          }
         : { width: found.width, height: found.height },
     ),
     Effect.withSpan("Assets.info"),

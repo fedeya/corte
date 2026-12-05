@@ -1,7 +1,9 @@
 import * as Component from "effect/ui/Component"
 import * as View from "effect/ui/View"
+import { type Excerpt, timeAt } from "../internal/excerpt.ts"
 import type * as Assets from "../render/assets.ts"
 import type * as Scene from "../scene.ts"
+import type { Now } from "./shared.ts"
 
 // The builders on `h`. As Effect UI's own, each method returns a copy of the builder, so the methods
 // go in any order and a helper can return a builder for its caller to go on with. A group sets one
@@ -69,17 +71,29 @@ const merge = <B extends View.ElementBuilder<unknown, unknown, any, any>>(builde
 
 /**
  * A tag that can't draw yet: it still needs what `Missing` names, each given with the method of that
- * name, such as a rect's `geometry`. Until then it takes those, a key and a style, in any order, and
- * isn't content, so a view that leaves one out doesn't compile. With all of them, it's the builder.
+ * name, such as a rect's `geometry`, or with a method `Joint` says gives several at once, such as a
+ * video's `excerpt`, its `source` and its `time`. Until then it takes those, a key and a style, in
+ * any order, and isn't content, so a view that leaves one out doesn't compile. With all of them,
+ * it's the builder.
  */
-type Needs<B, Missing extends keyof B> = { key(key: string): Needs<B, Missing> } & (B extends {
-  style(style: infer Style): unknown
-}
-  ? { style(style: Style): Needs<B, Missing> }
-  : unknown) & { readonly [K in Missing]: (value: Argument<B[K]>) => Given<B, Exclude<Missing, K>> }
+type Needs<B, Missing extends keyof B, Joint extends Joints<B> = Record<never, never>> = {
+  key(key: string): Needs<B, Missing, Joint>
+} & (B extends { style(style: infer Style): unknown } ? { style(style: Style): Needs<B, Missing, Joint> } : unknown) & {
+    readonly [K in Missing]: (value: Argument<B[K]>) => Given<B, Exclude<Missing, K>, Joint>
+  } & {
+    readonly [M in keyof Joint as Joint[M] extends Missing ? M : never]: M extends keyof B
+      ? (...args: Arguments<B[M]>) => Given<B, Exclude<Missing, Joint[M]>, Joint>
+      : never
+  }
+
+/** Methods of a builder that each give several of what it needs, by name, and what each gives. */
+type Joints<B> = { readonly [M in keyof B]?: keyof B }
 
 type Argument<Method> = Method extends (value: infer Value) => unknown ? Value : never
-type Given<B, Missing extends keyof B> = [Missing] extends [never] ? B : Needs<B, Missing>
+type Arguments<Method> = Method extends (...args: infer Values) => unknown ? Values : never
+type Given<B, Missing extends keyof B, Joint extends Joints<B> = Record<never, never>> = [Missing] extends [never]
+  ? B
+  : Needs<B, Missing, Joint>
 
 /** A builder that holds only drawings: text in it is rejected when the view compiles and when it runs. */
 class Holder<Msg, R = never> extends View.ElementBuilder<Msg, R> {
@@ -308,6 +322,16 @@ class VideoClip<Msg, R = never> extends View.ElementBuilder<Msg, R> {
     return merge(this, { time: seconds })
   }
 
+  /**
+   * An excerpt `Footage.play` placed, on the frame `now` is at, `h.reads.time`: its video and the
+   * video's time then, from the one mapping its sound follows too, so a view does no trim or speed
+   * math. It gives both `source` and `time`. Before its start, its first frame; past its end, its
+   * last, held, as over a transition.
+   */
+  excerpt(excerpt: Excerpt, now: Now): this {
+    return merge(this, { asset: excerpt.video, time: timeAt(excerpt, now) })
+  }
+
   /** The box it's drawn in. */
   geometry(box: Input<typeof Scene.Box>): this {
     return merge(this, box)
@@ -372,7 +396,7 @@ interface Tags<Msg> {
   readonly label: Needs<Label<Msg>, "geometry">
   readonly span: Span<Msg>
   readonly image: Needs<Image<Msg>, "source" | "geometry">
-  readonly video: Needs<VideoClip<Msg>, "source" | "time" | "geometry">
+  readonly video: Needs<VideoClip<Msg>, "source" | "time" | "geometry", { readonly excerpt: "source" | "time" }>
   readonly pixels: Needs<Pixels<Msg>, "source" | "geometry">
   readonly texture: Needs<Texture<Msg>, "name" | "geometry">
 }

@@ -15,6 +15,7 @@ repository, `packages/core/src`). Import every module from `"corte"`:
 - Text and layout
 - Animation helpers
 - Sounds, voices, captions
+- Footage
 - Pixels and 3D
 - The moment and marks
 - Frames of the film inside the film
@@ -209,11 +210,12 @@ export default Film.composition({
 | `h.label.geometry({ x, y }).style({...}).children("text", h.span.style({...}).children("styled"))` | Text in lines, or along a curve with `geometry({ x, y, path })` |
 | `h.image.source(Logo).geometry({ x, y, width, height }).style({ fit, sampling, opacity })` | An image made with `Assets.image` and declared in `assets.images` |
 | `h.video.source(Clip).time(seconds).geometry(box).style({ fit })` | A frame of a clip made with `Assets.video` and declared in `assets.videos`, `time` in seconds into it. Decoded two seconds at a time around what's drawn, so a long recording costs only what's shown; a clip with alpha (ProRes 4444, PNG or Animation `.mov`, VP9 `.webm`) keeps it |
+| `h.video.excerpt(excerpt, h.reads.time).geometry(box).style({ fit })` | The picture of an excerpt `Footage.play` placed, at the frame drawn: it gives `source` and `time` from the same value its sound follows, so the view does no trim or speed math. See "Footage" below |
 | `h.pixels.source(Source.with(params)).geometry(box).style({ resolution, sampling })` | A pixel source, 3D included |
 | `h.texture.name("screen").geometry({ width, height }).children(...)` | Inside `h.pixels`: a scene drawn as a texture the source can use |
 
 What draws needs its `.geometry(...)` (and an image or clip its `.source(...)`, a clip its
-`.time(...)`) before it's content: a view that leaves one out doesn't compile. `.style(...)` is
+`.time(...)`, or both from `.excerpt(...)`) before it's content: a view that leaves one out doesn't compile. `.style(...)` is
 optional, adds to an earlier `.style(...)`, and unsets a key given `undefined`:
 `.style({ stroke: selected ? ring : undefined })`. Every method returns the element, so the order
 is free and a helper can return `h.rect.geometry(box)` for its caller to style. Groups, stacks,
@@ -315,6 +317,13 @@ const line = yield* Narrator.say("And the payoff.")         // { start, end }: a
   `assets.sounds` and decoded when the assets load: a track, a recording, an effect from a library,
   anything FFmpeg reads. Make each once, as a value, and declare that one. A recording plays as a
   sound, not a line: it isn't captioned.
+- **Footage, a video's picture and its sound together:** `Footage.play(Demo, { from, to, rate, gain })`
+  plays an excerpt of an `Assets.video` declared in `assets.videos`, from now, and returns an
+  `Excerpt` (`{ video, start, end, from, rate }`) with `stop`, `ended` and `at`. The shot returns it as a
+  prop, typed `Footage.Excerpt`, and the view draws it with `h.video.excerpt(excerpt, h.reads.time)`:
+  never compute the clip's time in the view, never `Sound.play` the same file for its sound, or a
+  changed trim desyncs them. Hold the shot for it with `yield* Film.until(excerpt.end)`, or with
+  `yield* excerpt.ended` when it may be stopped. See "Footage" below.
 - **Roles:** `effects` (the default), `music`, `ambience` and `dialogue`. Music and ambience duck
   under dialogue. `Mix.fade(role, { to, over })` fades a role's gain from now, to bring the effects
   down under a line: `yield* Mix.fade("effects", { to: 0.4, over: "0.2 seconds" })`.
@@ -370,6 +379,59 @@ const line = yield* Narrator.say("And the payoff.")         // { start, end }: a
 - A script that prepares a composition with `Space` or `Pixels.shader` in it provides
   `Pixels.Gpu.layer` beside `BunServices.layer` (the template's `soundtrack.ts` does); the `corte`
   command provides it already.
+
+## Footage
+
+```ts
+const Demo = Assets.video("Demo", new URL("./demo.mp4", import.meta.url))   // in assets.videos
+
+const Screen = Video.view({
+  name: "Screen",
+  props: Schema.Struct({ excerpt: Footage.Excerpt, title: Schema.String }),
+  reads: { time: Video.Time },
+  view: (h, { excerpt, title }) =>
+    h.group(
+      h.video.excerpt(excerpt, h.reads.time).geometry({ x: 0, y: 0, width: 1920, height: 1080 }),
+      h.label.geometry({ x: 80, y: 980 }).style({ fontSize: 64 }).children(title),
+    ),
+})
+
+yield* Film.shot(Screen, Effect.gen(function* () {
+  const excerpt = yield* Footage.play(Demo, { from: "2 seconds", to: "5 seconds" })   // 3 s as shot
+  yield* Film.until(excerpt.end)
+  return { excerpt, title: "Sign in" }
+}))
+yield* Film.shot(Screen, Effect.gen(function* () {
+  // 2 s of film, 4 s of video: twice as fast, and silent.
+  const excerpt = yield* Footage.play(Demo, { from: "12 seconds", length: "2 seconds", rate: 2, gain: 0 })
+  yield* Film.until(excerpt.end)
+  return { excerpt, title: "Export" }
+}), { key: "export" })
+```
+
+- **One mapping.** The excerpt's picture and its sound follow the same values: change a trim or
+  put a shot before it, and both move. A whole frame of the video is seen on the frame its sound
+  is heard in.
+- **`from`/`to`** are the video's in and out points; **`length`** is how long it plays in the film
+  instead of `to` (both don't compile). Without them, the whole video. Each is a `Footage.Span`, in
+  words or a `Duration` (`"2.5 seconds"`): a bare number doesn't compile, since Effect reads it as
+  milliseconds.
+- **`excerpt.at("15.2 seconds")`** is the film's moment the video's 15.2 s is placed at: wait for it
+  (`yield* Film.until(excerpt.at(...))`) to time a callout to what happens in the recording, and a
+  changed trim or rate keeps it there.
+- **`rate`** from 0.1 to 10: its sound goes as fast and its **pitch follows** (an octave up at 2),
+  as a tape's does; mute it with `gain: 0` if that's not wanted.
+- **`gain`, `role`, `filters`** for its sound, as `Sound.play`'s; effects by default. A video
+  without sound plays silent: `(yield* Assets.info(Demo)).sound` says whether it has one.
+- **It lasts for its Scope:** a shot that ends before the excerpt cuts its sound there too. `stop`
+  cuts its sound and ends `ended`; `start` and `end` stay where it was placed, so a view drawn from
+  them holds the picture to `end`: end the shot at the stop (`yield* excerpt.ended`).
+- **Before its start and past its end** the view holds its first and last frame, as over a
+  transition.
+- **Its sound goes by the video's name:** a sound of the film named as the video fails the layout
+  with `DuplicateNameError`; play the video's sound with `Footage.play` alone.
+- Out of scope today: freeze, loop, reverse, speed ramps, keeping the pitch at other rates, and
+  playing its sound apart from its picture.
 
 ## Pixels and 3D
 
@@ -595,7 +657,7 @@ with `next: "corte doctor"` when something isn't installed.
 | Error | Means |
 |---|---|
 | `LayoutError` with `NoPictureError`, `ShotsOverlapError`, `EmptyShotError`, `DuplicateShotError`, `TransitionTooLongError`, `NothingToTransitionFromError`, `ShotCutShortError`, … | The timeline can't be laid out; fails in `prepare`, before any frame, and says why: a stretch with nothing on screen, two shots at once, a shot that lasts no time, two shots with one key, a shot too short for its transitions, a first shot that enters with one, a shot raced or timed out before it returned its props. `ShotOverrunError`: a shot given an exact `length` whose program ran past it, by how much, and the lines it waited on that ran past; or one still running when the timeline stopped, which never ends |
-| `Film.InvalidValueError`, then `LayoutError` with it | The timeline gave a value a film can't keep: a sound's point it doesn't have, a gain below 0, a trim past the sound, a filter past hearing, a transition over no time, a count of beats below 0, a tempo that isn't one, a sound file the film doesn't declare. The operation given it (`Sound.play`, `Sound.loop`, `say`, `Mix.fade`, `Tempo.set`, `Tempo.beats`, `Tempo.bars`, `Film.shot`'s options) fails with it, and its message ends with where: the shot and the second. Uncaught, it's the layout's reason. Caught inside the shot's program, with `Effect.catchTag("InvalidValueError", …)`, the film plays on without what was refused, and `corte timeline` warns of it; caught around a shot that it leaves with nothing to draw, it's still the layout's reason. `Tempo.layer` fails to build with one; a shot's value its Schema doesn't encode fails the layout, not the shot. The message says which value and what to change |
+| `Film.InvalidValueError`, then `LayoutError` with it | The timeline gave a value a film can't keep: a sound's point it doesn't have, a gain below 0, a trim past the sound, a filter past hearing, a transition over no time, a count of beats below 0, a tempo that isn't one, a sound file the film doesn't declare, an excerpt's range past its video or a rate outside 0.1 to 10. The operation given it (`Sound.play`, `Sound.loop`, `Footage.play`, `say`, `Mix.fade`, `Tempo.set`, `Tempo.beats`, `Tempo.bars`, `Film.shot`'s options) fails with it, and its message ends with where: the shot and the second. Uncaught, it's the layout's reason. Caught inside the shot's program, with `Effect.catchTag("InvalidValueError", …)`, the film plays on without what was refused, and `corte timeline` warns of it; caught around a shot that it leaves with nothing to draw, it's still the layout's reason. `Tempo.layer` fails to build with one; a shot's value its Schema doesn't encode fails the layout, not the shot. The message says which value and what to change |
 | `LayoutError` with `DuplicateNameError` | Two different views, sounds or voices share a name: make each once, as a value |
 | `LayoutError` with `WaitsOutsideError`, `WaitsForeverError`, `StuckError`, `TooLongError` | The timeline waited on a file, a request or a promise (in the shot it names: load it in a Layer the composition provides), or on something in the film that never happens (a `Deferred` nothing completes, `Effect.never`), forever, or never let time move, or ran past six hours |
 | `LayoutError` with `UnsaidError` | A voice couldn't say its lines: its model isn't installed, or failed. Its `cause` says what to do |
