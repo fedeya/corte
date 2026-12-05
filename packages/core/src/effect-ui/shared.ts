@@ -5,8 +5,9 @@ import { framesBefore } from "../internal/frames.ts"
 import * as Rate from "../internal/rate.ts"
 import * as MomentValue from "../moment.ts"
 import * as Metrics from "../text/metrics.ts"
-import * as Scene from "../scene.ts"
-import { component, countingTextures, type Drawn, type H, provideTextureSize } from "./elements.ts"
+import { component, countingTextures, type Drawn, type H, type Size, SizeProvider } from "./elements.ts"
+
+export { Size, SizeProvider } from "./elements.ts"
 
 // What every part of a frame's tree shares, as Effect UI shared state: the moment it's at, and the
 // fonts it measures text with. Readers name the keys, `reads: { time: Video.Time }`; the owners
@@ -136,33 +137,6 @@ export const Time = Component.sharedKey({ name: "TimeProvider", schema: Now })
  */
 export const Fonts = Component.sharedKey({ name: "FontsProvider", schema: Metrics.Fonts })
 export type Fonts = Metrics.Fonts
-
-/**
- * The size of the frame, in pixels: `reads: { size: Video.Size }`, then `h.reads.size`. VideoUI
- * puts it above everything it draws, so one view lays out a 16:9 and a 9:16 version of a film
- * from its size alone.
- *
- * ```ts
- * import { Video } from "corte"
- *
- * // A title that sits a tenth of the way up from the bottom, in the middle, at any size.
- * export const Lower = Video.view({
- *   name: "Lower",
- *   reads: { size: Video.Size },
- *   view: (h) => {
- *     const { width, height } = h.reads.size
- *     return h.label
- *       .geometry({ x: width / 2, y: height * 0.9 })
- *       .style({ fontSize: Math.min(width, height) / 12, anchor: "middle", maxWidth: width * 0.8 })
- *       .children("corte")
- *   },
- * })
- * ```
- *
- * @category shared state
- */
-export const Size = Component.sharedKey({ name: "SizeProvider", schema: Scene.Viewport })
-export type Size = Scene.Viewport
 
 /**
  * What reading the moment adds to a component's requirements.
@@ -302,23 +276,6 @@ export const FontsProvider = component({
   message: Schema.Never,
   shares: { key: Fonts, schema: Metrics.Fonts, value: ({ props }) => props.fonts },
 }).make({ init: () => ({}), update: {} })
-
-/** Shares the frame's size with everything below it. */
-export const SizeProvider = component({
-  name: "SizeProvider",
-  props: Schema.Struct({ size: Scene.Viewport }),
-  model: Schema.Struct({}),
-  message: Schema.Never,
-  shares: { key: Size, schema: Scene.Viewport, value: ({ props }) => props.size },
-}).make({ init: () => ({}), update: {} })
-
-// A texture's contents read its size. A component call reads the helper of the view it's in only for
-// its type, `(_h, options) => make(component, options)` in effect/ui's Component.ts; a texture's
-// builder has no helper, and the provider draws what it's handed.
-const noHelper = <Msg>(): H<Msg> => undefined as never // oxlint-disable-line typescript/no-unsafe-type-assertion
-provideTextureSize(<Msg>(key: string, size: Scene.Viewport, held: View.Content<Msg, unknown>) =>
-  SizeProvider(noHelper<Msg>(), { key, props: { size }, view: () => held }),
-)
 
 /**
  * A window of the stretch it's in, as Remotion's `<Sequence from>`: `draw` runs only from frame

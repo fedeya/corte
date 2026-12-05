@@ -1,8 +1,9 @@
 import * as Component from "effect/ui/Component"
 import * as View from "effect/ui/View"
+import * as Schema from "effect/Schema"
 import { type Excerpt, timeAt } from "../internal/excerpt.ts"
 import type * as Assets from "../render/assets.ts"
-import type * as Scene from "../scene.ts"
+import * as Scene from "../scene.ts"
 import type { Now } from "./shared.ts"
 
 // The builders on `h`. As Effect UI's own, each method returns a copy of the builder, so the methods
@@ -490,7 +491,11 @@ class Texture<Msg, R = never> extends View.ElementBuilder<Msg, R> {
     const before = drawn?.get(named) ?? 0
     drawn?.set(named, before + 1)
     const key = this.elementKey ?? (before === 0 ? `texture ${named}` : `texture ${named} ${before + 1}`)
-    return View.withNoTextContent(this, [underSize(key, { width, height }, held)], { name, textParents })
+    return View.withNoTextContent(
+      this,
+      [SizeProvider(noHelper<Msg>(), { key, props: { size: { width, height } }, view: () => held })],
+      { name, textParents },
+    )
   }
 }
 
@@ -509,15 +514,6 @@ const sizeOf = (paint: unknown): Scene.Viewport =>
     ? { width: Number(paint.width), height: Number(paint.height) }
     : { width: 0, height: 0 }
 
-// What a texture holds, under its size as `Video.Size`. The provider is a component made with
-// `component` from this module, in shared.ts, so shared.ts hands it in when it loads, as the
-// renderer always loads it, instead of a cycle of imports.
-let underSize = <Msg>(
-  _key: string,
-  _size: Scene.Viewport,
-  held: View.Content<Msg, unknown>,
-): View.Content<Msg, unknown> => held
-
 // The textures of each name a view has drawn so far, while it draws.
 let drawn: Map<string, number> | undefined
 
@@ -530,11 +526,6 @@ export const countingTextures = <A>(draw: () => A): A => {
   } finally {
     drawn = outer
   }
-}
-
-/** @internal */
-export const provideTextureSize = (provide: typeof underSize): void => {
-  underSize = provide
 }
 
 interface Tags<Msg> {
@@ -589,6 +580,47 @@ const vocabulary: View.Vocabulary<Elements> = {
  * @category views
  */
 export const component = Component.withElements(vocabulary)
+
+/**
+ * The size of the frame, in pixels: `reads: { size: Video.Size }`, then `h.reads.size`. VideoUI
+ * puts it above everything it draws, so one view lays out a 16:9 and a 9:16 version of a film
+ * from its size alone.
+ *
+ * ```ts
+ * import { Video } from "corte"
+ *
+ * // A title that sits a tenth of the way up from the bottom, in the middle, at any size.
+ * export const Lower = Video.view({
+ *   name: "Lower",
+ *   reads: { size: Video.Size },
+ *   view: (h) => {
+ *     const { width, height } = h.reads.size
+ *     return h.label
+ *       .geometry({ x: width / 2, y: height * 0.9 })
+ *       .style({ fontSize: Math.min(width, height) / 12, anchor: "middle", maxWidth: width * 0.8 })
+ *       .children("corte")
+ *   },
+ * })
+ * ```
+ *
+ * @category shared state
+ */
+export const Size = Component.sharedKey({ name: "SizeProvider", schema: Scene.Viewport })
+export type Size = Scene.Viewport
+
+/** Shares the frame's size with everything below it, or a texture's with what it holds. */
+export const SizeProvider = component({
+  name: "SizeProvider",
+  props: Schema.Struct({ size: Scene.Viewport }),
+  model: Schema.Struct({}),
+  message: Schema.Never,
+  shares: { key: Size, schema: Scene.Viewport, value: ({ props }) => props.size },
+}).make({ init: () => ({}), update: {} })
+
+// A component call reads the helper of the view it's in only for its type, `(_h, options) =>
+// make(component, options)` in effect/ui's Component.ts; a texture's builder has no helper, and the
+// provider draws what it's handed.
+const noHelper = <Msg>(): H<Msg> => undefined as never // oxlint-disable-line typescript/no-unsafe-type-assertion
 
 // The prop a view's root element carries its name in, to name the view in an error about what it drew.
 export const viewProp = "corte/view"
