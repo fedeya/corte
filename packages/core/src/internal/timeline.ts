@@ -86,6 +86,18 @@ export type Transition = typeof Transition.Type
 
 const Span = { start: Moment.Moment, end: Moment.Moment }
 
+/**
+ * How long a shot was given to last: exactly some time, or at least some time and longer while its
+ * program runs. A shot without one lasts as long as its program.
+ *
+ * @category models
+ */
+export const ShotLength = Schema.Union([
+  Schema.TaggedStruct("Exactly", { duration: Schema.Duration }),
+  Schema.TaggedStruct("AtLeast", { duration: Schema.Duration }),
+])
+export type ShotLength = typeof ShotLength.Type
+
 /** A shot whose view takes props: what its program returned, encoded with the view's Schema. */
 export const PropsShot = Schema.TaggedStruct("Props", {
   key: Schema.String,
@@ -93,6 +105,7 @@ export const PropsShot = Schema.TaggedStruct("Props", {
   ...Span,
   props: Schema.Unknown,
   enter: Schema.optionalKey(Transition),
+  length: Schema.optionalKey(ShotLength),
 })
 
 /** A shot that shares what its program returned under an Effect UI key, encoded with the key's Schema. */
@@ -103,6 +116,7 @@ export const SharesShot = Schema.TaggedStruct("Shares", {
   shares: Schema.String,
   value: Schema.Unknown,
   enter: Schema.optionalKey(Transition),
+  length: Schema.optionalKey(ShotLength),
 })
 
 /**
@@ -207,6 +221,11 @@ export const Problem = Schema.Union([
    * An operation refused a value no film keeps, and the timeline caught it and played on without
    * what it refused: a sound, a line, a fade or a tempo change.
    */
+  /**
+   * A shot given a `length` changes the tempo inside it: its length was worked out at the tempo
+   * before, so it isn't the bars the new tempo has.
+   */
+  Schema.TaggedStruct("TempoSetInShot", { key: Schema.String, at: Moment.Moment }),
   Schema.TaggedStruct("Refused", {
     what: Refusable,
     detail: Schema.String,
@@ -260,6 +279,7 @@ export interface OpenShot {
   /** What its program was refused, when that's how it failed. */
   refused?: InvalidValueError
   readonly enter?: Transition
+  readonly length?: ShotLength
 }
 
 export type OpenSound = Open<Placed>
@@ -338,11 +358,15 @@ export interface Recorder {
   runningAtStop: ReadonlyArray<OpenShot>
   readonly sounds: Array<OpenSound>
   readonly lines: Array<OpenLine>
+  /** The lines a shot's program waited on, as `say` does, by the shot: the innermost running then. */
+  readonly waited: Map<OpenLine, OpenShot>
   /** The takes said before this run, by key. */
   readonly takes: ReadonlyMap<string, Take>
   /** The lines this run met without a take, by the key their take will have. */
   readonly requests: Map<string, Request>
   readonly tempo: Array<TempoChange>
+  /** Where `Tempo.set` changed the tempo inside a shot, and which: the innermost running then. */
+  readonly tempoInShots: Array<{ readonly key: string; readonly at: Moment.Moment }>
   /** What waits for a beat or bar line, woken when the tempo changes so it finds the line again. */
   readonly tempoWaiters: Set<() => void>
   readonly fades: Array<Fade>
@@ -371,9 +395,11 @@ export const makeRecorder = (scope: Scope.Scope, takes: ReadonlyMap<string, Take
   runningAtStop: [],
   sounds: [],
   lines: [],
+  waited: new Map(),
   takes,
   requests: new Map(),
   tempo: [],
+  tempoInShots: [],
   tempoWaiters: new Set(),
   fades: [],
   views: new Map(),

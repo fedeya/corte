@@ -145,16 +145,33 @@ export default Film.composition({
 - **Parts of the timeline run side by side** as Effects do. `Effect.forkScoped` in a shot runs
   beside its program and stops with the shot:
   `yield* Effect.forkScoped(Effect.forever(Effect.andThen(Sound.play(kick), Tempo.next("beat"))))`.
-  `Effect.race` and `Effect.timeout` cut a program short; a shot whose view takes props then fails.
+  `Effect.race` and `Effect.timeout` cut a program short.
+- **A shot's `length`:** without it, a shot lasts as long as its program. `length: "4 seconds"`
+  makes it exactly that long: a program that returns sooner is held to it, and one that runs past
+  it fails the layout with `ShotOverrunError`, saying by how much and which lines run past, so the
+  cuts after it never move. `length: { atLeast: "4 seconds" }` holds it at least that long, and
+  longer while its program runs: the cuts after it move, and `corte timeline` says by how much it
+  ran over. A length in bars is the tempo's when it's computed: set the tempo first, then
+  `{ length: yield* Tempo.bars(2) }`. While a shot holds, what its program started goes on.
+- **What a cut stops.** A shot's Scope closes at its end: a `Sound.loop` started in it stops
+  there, and so does what `Effect.forkScoped` runs beside its program. A sound played once and a
+  line said with `wait: false` play on past the cut, as long as they are: stop one at the cut with
+  its `stop`. A loop meant to run across cuts starts outside them, in the timeline or in an
+  `Effect.scoped` around the shots it spans. A line the program waits on, cut short by a race, is
+  cut there.
+- **Cutting an action short.** To cut what a shot does at a reaction and keep its props, race
+  inside its program and return them after: `yield* Effect.race(action, reaction)`, then
+  `return props`. A shot raced from outside ends there, and one whose view needs a value it hadn't
+  returned fails with `ShotCutShortError`; one that returned its props and holds to its `length`
+  keeps them.
 - **The tempo is a service:** `Tempo.layer({ bpm, beatsPerBar })` provides the film's (4 to a bar
   by default), and `Tempo.set({ bpm })` changes it from now, with a bar starting there.
   `Tempo.bars(n)` and `Tempo.beats(n)` are how long `n` last at the tempo now, `Tempo.next("bar")`
   waits for the next line, the one after it from a line, `Tempo.next("bar", { orNow: true })` for
   the first line at or after now (a line it's on is the one), and `Tempo.every("beat")` is a `Schedule`:
   `Effect.repeat(Sound.play(kick), { schedule: Tempo.every("beat"), times: 7 })`. A view reads the
-  beat from the cut (below). To hold a shot for its bars:
-  `const start = yield* Film.now`, its script, then `yield* Film.until(Moment.add(start, yield* Tempo.bars(4)))`.
-  A script longer than its bars pushes every cut after it off the grid: `corte timeline` shows it.
+  beat from the cut (below). A shot of exactly its bars is `{ length: yield* Tempo.bars(4) }`; a
+  voice-led one leaves `length` out and ends its script on `Tempo.next("bar", { orNow: true })`.
 - What the timeline needs, `Tempo`, the voices, a service of your own such as data from an API, is
   in the film's type: `Composition.provide` gives it as `Effect.provide` does, a Layer or a tuple
   of them, and a Layer that needs another comes after it:
@@ -539,7 +556,7 @@ with `next: "corte doctor"` when something isn't installed.
 
 | Error | Means |
 |---|---|
-| `LayoutError` with `NoPictureError`, `ShotsOverlapError`, `EmptyShotError`, `DuplicateShotError`, `TransitionTooLongError`, `NothingToTransitionFromError`, `ShotCutShortError`, … | The timeline can't be laid out; fails in `prepare`, before any frame, and says why: a stretch with nothing on screen, two shots at once, a shot that lasts no time, two shots with one key, a shot too short for its transitions, a first shot that enters with one, a shot raced or timed out before it returned its props |
+| `LayoutError` with `NoPictureError`, `ShotsOverlapError`, `EmptyShotError`, `DuplicateShotError`, `TransitionTooLongError`, `NothingToTransitionFromError`, `ShotCutShortError`, … | The timeline can't be laid out; fails in `prepare`, before any frame, and says why: a stretch with nothing on screen, two shots at once, a shot that lasts no time, two shots with one key, a shot too short for its transitions, a first shot that enters with one, a shot raced or timed out before it returned its props. `ShotOverrunError`: a shot given an exact `length` whose program ran past it, by how much, and the lines it waited on that ran past; or one still running when the timeline stopped, which never ends |
 | `Film.InvalidValueError`, then `LayoutError` with it | The timeline gave a value a film can't keep: a sound's point it doesn't have, a gain below 0, a trim past the sound, a filter past hearing, a transition over no time, a count of beats below 0, a tempo that isn't one, a sound file the film doesn't declare. The operation given it (`Sound.play`, `Sound.loop`, `say`, `Mix.fade`, `Tempo.set`, `Tempo.beats`, `Tempo.bars`, `Film.shot`'s options) fails with it, and its message ends with where: the shot and the second. Uncaught, it's the layout's reason. Caught inside the shot's program, with `Effect.catchTag("InvalidValueError", …)`, the film plays on without what was refused, and `corte timeline` warns of it; caught around a shot that it leaves with nothing to draw, it's still the layout's reason. `Tempo.layer` fails to build with one; a shot's value its Schema doesn't encode fails the layout, not the shot. The message says which value and what to change |
 | `LayoutError` with `DuplicateNameError` | Two different views, sounds or voices share a name: make each once, as a value |
 | `LayoutError` with `WaitsOutsideError`, `WaitsForeverError`, `StuckError`, `TooLongError` | The timeline waited on a file, a request or a promise (in the shot it names: load it in a Layer the composition provides), or on something in the film that never happens (a `Deferred` nothing completes, `Effect.never`), forever, or never let time move, or ran past six hours |
