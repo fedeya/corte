@@ -533,11 +533,11 @@ export interface Options<Sources extends Pixels.Any = Pixels.Source<never>> {
    */
   readonly fonts?: ReadonlyArray<FontFile> | undefined
   /** Image files the composition draws, made with `Assets.image`: `h.image.source(Logo)` draws one. */
-  readonly images?: ReadonlyArray<ImageFile>
+  readonly images?: ReadonlyArray<ImageFile> | undefined
   /** Video files the composition draws frames of, made with `Assets.video`, decoded with FFmpeg. */
-  readonly videos?: ReadonlyArray<VideoFile>
+  readonly videos?: ReadonlyArray<VideoFile> | undefined
   /** Sound files a film's timeline plays, made with `Assets.sound`, decoded with FFmpeg. */
-  readonly sounds?: ReadonlyArray<SoundFile>
+  readonly sounds?: ReadonlyArray<SoundFile> | undefined
   /**
    * Sources of pixels drawn by code, each under its own name: a `pixels` node names one in `source`.
    * What any of them needs to get ready, such as `Pixels.Gpu` or a service of the film's own, the
@@ -545,7 +545,7 @@ export interface Options<Sources extends Pixels.Any = Pixels.Source<never>> {
    * sources, inferred: an annotation `Assets.Options` takes only sources that need nothing. The same
    * source declared twice gets ready once.
    */
-  readonly sources?: ReadonlyArray<Sources>
+  readonly sources?: ReadonlyArray<Sources> | undefined
 }
 
 /**
