@@ -100,7 +100,6 @@ describe("corte check", () => {
         Composition.prepare(
           Film.composition({
             video: { width: 80, height: 40, fps: 10 },
-            assets: {},
             timeline: () => Film.shot(Titled(title, clipped), Effect.sleep("1 second")),
           }),
         ).pipe(Effect.flatMap((prepared) => Check.check(prepared)))
@@ -134,7 +133,6 @@ describe("corte check", () => {
       const hidden = yield* Composition.prepare(
         Film.composition({
           video: { width: 80, height: 40, fps: 10 },
-          assets: {},
           timeline: () => Film.shot(Hidden, Effect.sleep("1 second")),
         }),
       ).pipe(Effect.flatMap((prepared) => Check.check(prepared)))

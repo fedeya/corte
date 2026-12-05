@@ -390,7 +390,6 @@ it.effect("draws exact frames of a scene in a strip, counted from the scene's st
     const fontless = yield* prepare(
       make({
         video: { ...format, durationInFrames: 1 },
-        assets: {},
         prepare: () =>
           Effect.succeed(() =>
             Effect.succeed(
