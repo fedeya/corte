@@ -192,7 +192,15 @@ it.effect("draws a film without text with no font, and names the text and the SV
       `${directory}/spanned.svg`,
       svg('<text x="0" y="15" fill="none"><tspan fill="#000000">Open</tspan></text><circle cx="5" cy="5" r="2"/>'),
     )
-    for (const name of ["cdata", "remark", "nested", "quoted", "used", "typed", "spanned"]) {
+    // A rule for text that shows what a rule for its class hides.
+    yield* fs.writeFileString(
+      `${directory}/restored.svg`,
+      svg(
+        "<style>.label { display: none } text.label { display: inline }</style>" +
+          '<text class="label" x="0" y="15">Open</text><circle cx="5" cy="5" r="2"/>',
+      ),
+    )
+    for (const name of ["cdata", "remark", "nested", "quoted", "used", "typed", "spanned", "restored"]) {
       const error = yield* Effect.flip(
         Assets.load({ images: [Assets.image(name, `${directory}/${name}.svg`)] }, format),
       )
