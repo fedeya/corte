@@ -167,11 +167,6 @@ class Group<Msg, R = never> extends Holder<Msg, R> {
     return this.prop("saturate", saturate)
   }
 
-  /** Black and white: 1 takes all the color out, 0.5 half of it. */
-  grayscale(amount = 1): this {
-    return this.prop("saturate", 1 - Math.max(0, Math.min(1, amount)))
-  }
-
   /** 0 is black, 1 untouched, 2 twice as bright. */
   brightness(brightness: number): this {
     return this.prop("brightness", brightness)
@@ -459,12 +454,47 @@ class Texture<Msg, R = never> extends Holder<Msg, R> {
 
   /**
    * How many pixels it has across and down. What it holds is drawn in them, from its top-left
-   * corner; `Video.Size` inside is still the frame's, so wrap a view that reads it in
-   * `Video.sized(h, { width, height }, …)`.
+   * corner, and a view inside that reads `Video.Size` gets this size: the texture is its frame.
    */
   geometry(size: Pick<Scene.PixelsInput<never>, "width" | "height">): this {
     return merge(this, size)
   }
+
+  /** What it draws, laid out in its own pixels: `Video.Size` inside is the texture's. */
+  override children<This, const C extends ReadonlyArray<DrawnInput<Msg, unknown>>>(
+    this: This,
+    ...inputs: C
+  ): View.WithRequirements<This, View.Requirements<C[number]>>
+  override children(...inputs: ReadonlyArray<View.Input<Msg, unknown>>): unknown {
+    // `Needs` gives `children` only once `geometry` is given, so the size is here.
+    const { width, height } = sizeOf(this.elementProps["paint"])
+    // One child goes in as it is, so its path is what it was; several, in a group.
+    const [only] = inputs
+    const held =
+      inputs.length === 1 && isContent(only)
+        ? only
+        : View.withNoTextContent(new Group<Msg>("group"), inputs, { name, textParents })
+    return View.withNoTextContent(this, [underSize({ width, height }, held)], { name, textParents })
+  }
+}
+
+// An element or a node, as a view returns one: not a list, text or nothing.
+const isContent = <Msg>(input: View.Input<Msg, unknown> | undefined): input is View.Content<Msg, unknown> =>
+  View.isElementBuilder(input) || (typeof input === "object" && input !== null && "_tag" in input)
+
+const sizeOf = (paint: unknown): Scene.Viewport =>
+  typeof paint === "object" && paint !== null && "width" in paint && "height" in paint
+    ? { width: Number(paint.width), height: Number(paint.height) }
+    : { width: 0, height: 0 }
+
+// What a texture holds, under its size as `Video.Size`. The provider is a component made with
+// `component` from this module, in shared.ts, so shared.ts hands it in when it loads, as the
+// renderer always loads it, instead of a cycle of imports.
+let underSize = <Msg>(_size: Scene.Viewport, held: View.Content<Msg, unknown>): View.Content<Msg, unknown> => held
+
+/** @internal */
+export const provideTextureSize = (provide: typeof underSize): void => {
+  underSize = provide
 }
 
 interface Tags<Msg> {

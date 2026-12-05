@@ -310,7 +310,7 @@ const pictureOf = (
         sinceBefore,
         message: shows
           ? `Text ${quoted} at ${node}, ${where}, runs past its ${off}: move it in, make it smaller, or the texture bigger`
-          : `Text ${quoted} at ${node}, ${where}, lies wholly outside it, so it doesn't show: a view laid out from Video.Size inside a texture needs Video.sized(h, { width, height }, …)`,
+          : `Text ${quoted} at ${node}, ${where}, lies wholly outside it, so it doesn't show: a texture's contents are laid out in its own ${texture.width}×${texture.height} pixels, from its top-left corner, as Video.Size inside it says`,
       })
       return found
     }

@@ -209,7 +209,7 @@ export default Film.composition({
 
 | Element | Draws |
 |---|---|
-| `h.group(...)` / `h.group.<method>(...).children(...)` | Children, with `.translateBy({x,y})`, `.transform({...})`, `.opacity(n)`, `.clip(rect or {d})`, `.blur(px)`, `.shadow({x,y,blur,color,opacity})`, `.blend(mode)`, `.grayscale(n)`, `.saturate(n)`, `.brightness(n)`, `.contrast(n)`, `.hueRotate(deg)` |
+| `h.group(...)` / `h.group.<method>(...).children(...)` | Children, with `.translateBy({x,y})`, `.transform({...})`, `.opacity(n)`, `.clip(rect or {d})`, `.blur(px)`, `.shadow({x,y,blur,color,opacity})`, `.blend(mode)`, `.saturate(n)` (0 is black and white), `.brightness(n)`, `.contrast(n)`, `.hueRotate(deg)` |
 | `h.stack` | A group that lays children out: `.row()`, `.gap(px)`, `.align("start" \| "center" \| "end" \| "stretch")`, `.justify(... \| "between" \| "around" \| "evenly")`, `.size({ width, height })`, `.padding(...)`, `.grow(n)`, `.box({ fill, radius?, stroke? })` |
 | `h.layer` | A group drawn to its own pixels first: `.resolution(share)`, `.pixelated()`, `.filters(Scene.Filter.Dither({ palette, pattern, bias }), Scene.Filter.Grain({ amount, seed }))` |
 | `h.mask(...)` | Inside a group: shows the group's other children only where the mask draws, by its alpha |

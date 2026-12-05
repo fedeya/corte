@@ -6,7 +6,7 @@ import * as Rate from "../internal/rate.ts"
 import * as MomentValue from "../moment.ts"
 import * as Metrics from "../text/metrics.ts"
 import * as Scene from "../scene.ts"
-import { component, type Drawn, type H } from "./elements.ts"
+import { component, type Drawn, type H, provideTextureSize } from "./elements.ts"
 
 // What every part of a frame's tree shares, as Effect UI shared state: the moment it's at, and the
 // fonts it measures text with. Readers name the keys, `reads: { time: Video.Time }`; the owners
@@ -312,6 +312,14 @@ export const SizeProvider = component({
   shares: { key: Size, schema: Scene.Viewport, value: ({ props }) => props.size },
 }).make({ init: () => ({}), update: {} })
 
+// A texture's contents read its size. A component call reads the helper of the view it's in only for
+// its type, `(_h, options) => make(component, options)` in effect/ui's Component.ts; a texture's
+// builder has no helper, and the provider draws what it's handed.
+const noHelper = <Msg>(): H<Msg> => undefined as never // oxlint-disable-line typescript/no-unsafe-type-assertion
+provideTextureSize(<Msg>(size: Scene.Viewport, held: View.Content<Msg, unknown>) =>
+  SizeProvider(noHelper<Msg>(), { key: "texture", props: { size }, view: () => held }),
+)
+
 /**
  * A window of the stretch it's in, as Remotion's `<Sequence from>`: `draw` runs only from frame
  * `from`, for `durationInFrames` or to the end, and gets the window's moment, whose frames count
@@ -406,59 +414,5 @@ export function at<Msg, R = never>(
     key: options.key ?? windowKey("at", options),
     props: frame === undefined ? windowProps(options) : { ...windowProps(options), frame },
     view: ({ now }) => draw(now),
-  })
-}
-
-/**
- * Draws at another size: what reads `Video.Size` inside gets `width` and `height` instead of the
- * frame's, as `Video.at` gives it another moment. An `h.texture` draws its contents to pixels of
- * their own, at its own size, so a view laid out from `Video.Size` goes inside one this way:
- *
- * ```ts
- * import { Pixels, Video } from "corte"
- * import { Schema } from "effect"
- *
- * const Phone = Pixels.source("Phone", { params: Schema.Struct({}), draw: ({ rgba }) => rgba.fill(255) })
- *
- * // A caption laid out from the size it's drawn at.
- * const Caption = Video.view({
- *   name: "Caption",
- *   reads: { size: Video.Size },
- *   view: (h) => {
- *     const { width, height } = h.reads.size
- *     return h.label.geometry({ x: width / 2, y: height * 0.9 }).style({ fontSize: height / 10, anchor: "middle" }).children("hi")
- *   },
- * })
- *
- * // On a 540×960 screen, it's laid out for the screen, not the frame.
- * export const Screen = Video.view({
- *   name: "Screen",
- *   view: (h) =>
- *     h.pixels
- *       .source(Phone.with({}))
- *       .geometry({ x: 0, y: 0, width: 1920, height: 1080 })
- *       .children(
- *         h.texture
- *           .name("screen")
- *           .geometry({ width: 540, height: 960 })
- *           .children(Video.sized(h, { width: 540, height: 960 }, () => Caption(h, {}))),
- *       ),
- * })
- * ```
- *
- * Its key, among the other children, is its size; two of one size side by side need a `key` each.
- *
- * @category layout
- */
-export const sized = <Msg, R = never>(
-  h: H<Msg>,
-  size: Size & { readonly key?: string | undefined },
-  draw: (size: Size) => Drawn<Msg, R>,
-) => {
-  const { key, ...given } = size
-  return SizeProvider(h, {
-    key: key ?? `sized ${given.width}×${given.height}`,
-    props: { size: given },
-    view: () => draw(given),
   })
 }

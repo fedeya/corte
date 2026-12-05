@@ -71,15 +71,17 @@ export const interpolate = (
   const [first] = points
   let from = first
   for (const to of points.slice(1)) {
-    if (!(to[0] > from[0]))
+    if (!(to[0] > from[0])) {
       throw new Cause.IllegalArgumentError(`A point at frame ${to[0]} must come after the one at frame ${from[0]}`)
+    }
     from = to
   }
   if (frame <= first[0]) return first[1]
   from = first
   for (const to of points.slice(1)) {
-    if (frame <= to[0])
+    if (frame <= to[0]) {
       return from[1] + (to[1] - from[1]) * curveOf(to[2] ?? easing)((frame - from[0]) / (to[0] - from[0]))
+    }
     from = to
   }
   return from[1]
