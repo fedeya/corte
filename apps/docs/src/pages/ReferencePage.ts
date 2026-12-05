@@ -40,7 +40,10 @@ export const ReferencePage = Html.component({
   init: ({ props }) => ({ module: props.module, filter: "" }),
   update: ($, message) =>
     ReferenceMessage.match(message, { TypedFilter: ({ value }) => ({ ...$.model, filter: value }) }),
-  head: ($) => [Head.title(referenceModules.find((entry) => entry.slug === $.props.module)?.name ?? "API reference")],
+  head: ($) => {
+    const name = referenceModules.find((entry) => entry.slug === $.props.module)?.name
+    return [Head.title(name === undefined ? "API reference" : `${name} API`)]
+  },
   view: (h, model) => {
     const current = referenceModules.find((entry) => entry.slug === model.module)
     const query = model.filter.trim().toLowerCase()

@@ -24,6 +24,34 @@
   font-display: swap;
 }
 
+/* The page's scrollbar as a strip of film: the thumb a length of stock, its sprocket holes punched
+   down the middle. Firefox, which draws no such parts, gets the colours. */
+::-webkit-scrollbar {
+  width: 14px;
+  height: 14px;
+  background: var(--bg);
+}
+::-webkit-scrollbar-thumb {
+  min-height: 60px;
+  border: 3px solid var(--bg);
+  border-radius: 3px;
+  background:
+    linear-gradient(to bottom, transparent 0 3px, var(--bg) 3px 9px, transparent 9px) center top / 4px 12px repeat-y,
+    var(--fg);
+  background-clip: padding-box, padding-box;
+}
+::-webkit-scrollbar-thumb:hover {
+  background-color: var(--muted);
+}
+::-webkit-scrollbar-corner {
+  background: var(--bg);
+}
+@supports not selector(::-webkit-scrollbar) {
+  html {
+    scrollbar-color: var(--fg) var(--bg);
+  }
+}
+
 :root {
   --sans: "Archivo", system-ui, sans-serif;
   --mono: "JetBrains Mono", ui-monospace, monospace;
@@ -33,8 +61,7 @@
 }
 
 /* Board: white on black. */
-:root,
-.invert .invert {
+:root {
   --bg: #0b0b0b;
   --fg: #f4f1ea;
   --soft: #cbc7be;
@@ -43,17 +70,9 @@
   --panel: #151514;
 }
 /* Chalk: black on white. A section inverts by taking the other one. */
-.invert {
-  --bg: #f4f1ea;
-  --fg: #0b0b0b;
-  --soft: #33312e;
-  --muted: #6d6a64;
-  --rule: #cfcbc1;
-  --panel: #e8e4da;
-}
+
 @media (prefers-color-scheme: light) {
-  :root,
-  .invert .invert {
+  :root {
     --bg: #f4f1ea;
     --fg: #0b0b0b;
     --soft: #33312e;
@@ -62,18 +81,6 @@
     --panel: #e8e4da;
     color-scheme: light;
   }
-  .invert {
-    --bg: #0b0b0b;
-    --fg: #f4f1ea;
-    --soft: #cbc7be;
-    --muted: #8b8881;
-    --rule: #2b2a28;
-    --panel: #151514;
-  }
-}
-.invert {
-  background: var(--bg);
-  color: var(--fg);
 }
 
 * {
@@ -116,15 +123,6 @@ pre {
   outline-offset: 3px;
 }
 
-/* The sticks' stripes, wherever they show. */
-.stripes {
-  background: repeating-linear-gradient(
-    115deg,
-    var(--fg) 0 var(--stripe, 14px),
-    var(--bg) 0 calc(var(--stripe, 14px) * 2)
-  );
-}
-
 /* Layout */
 .site {
   min-height: 100vh;
@@ -158,38 +156,7 @@ main {
   text-decoration: none;
 }
 /* The mark: a slate with its stick up. */
-.mark {
-  position: relative;
-  width: 24px;
-  height: 22px;
-  display: inline-block;
-}
-.mark::before,
-.mark::after {
-  content: "";
-  position: absolute;
-  left: 0;
-  right: 0;
-}
-.mark::before {
-  top: 2px;
-  height: 6px;
-  --stripe: 3.5px;
-  background: repeating-linear-gradient(115deg, var(--fg) 0 3.5px, var(--bg) 0 7px);
-  box-shadow: inset 0 0 0 1px var(--fg);
-  transform-origin: 0 100%;
-  transform: rotate(-16deg);
-  transition: transform 140ms cubic-bezier(0.6, 0, 1, 1);
-}
-.mark::after {
-  bottom: 0;
-  height: 13px;
-  background: var(--fg);
-  border-radius: 1px;
-}
-.brand:hover .mark::before {
-  transform: rotate(0deg);
-}
+
 .links {
   display: flex;
   gap: 6px;
@@ -227,8 +194,7 @@ main {
 }
 
 /* A slate's field label: small capitals in mono. */
-.eyebrow,
-.label {
+.eyebrow {
   font-family: var(--mono);
   font-size: 12px;
   font-weight: 500;
@@ -311,47 +277,8 @@ main {
   font-style: italic;
 }
 
-/* Landing */
-.landing > section,
-.landing > .cut {
-  width: var(--page);
-  margin: 0 auto;
-}
-
 /* The hero: the pitch, and a live player under the sticks. */
-.hero {
-  display: grid;
-  grid-template-columns: minmax(0, 1.08fr) minmax(0, 1fr);
-  gap: 56px;
-  align-items: center;
-  padding: clamp(56px, 8vw, 104px) 0 40px;
-}
-.hero .label b {
-  color: var(--fg);
-  font-weight: 700;
-}
-.hero h1 {
-  margin: 0 0 24px;
-  font-size: clamp(56px, 7.9vw, 124px);
-  font-weight: 900;
-  font-stretch: 62%;
-  line-height: 1;
-  letter-spacing: -0.02em;
-  text-wrap: balance;
-}
-.lede {
-  color: var(--soft);
-  font-size: 19px;
-  line-height: 1.5;
-  max-width: 34em;
-  margin: 0 0 28px;
-}
-.actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: stretch;
-  gap: 12px;
-}
+
 .install {
   flex-basis: 100%;
   display: flex;
@@ -371,30 +298,7 @@ main {
 .install .tk-f {
   font-weight: inherit;
 }
-.slate {
-  --stick: 22px;
-  --stripe: 16px;
-  margin: 0;
-  min-width: 0;
-}
-.stick {
-  height: var(--stick);
-  border: 2px solid var(--fg);
-  background: repeating-linear-gradient(115deg, var(--fg) 0 var(--stripe), var(--bg) 0 calc(var(--stripe) * 2));
-}
-.stick.lower {
-  margin-top: -2px;
-  background: repeating-linear-gradient(65deg, var(--fg) 0 var(--stripe), var(--bg) 0 calc(var(--stripe) * 2));
-}
-.stick.upper {
-  transform-origin: calc(var(--stick) / 2) 100%;
-  transition: transform 150ms cubic-bezier(0.6, 0, 1, 1);
-  animation: clap 520ms cubic-bezier(0.7, 0, 1, 1) 350ms backwards;
-}
-.slate:hover .stick.upper {
-  transform: rotate(-5deg);
-  transition: transform 260ms cubic-bezier(0.2, 0.8, 0.3, 1);
-}
+
 @keyframes clap {
   from {
     transform: rotate(-11deg);
@@ -403,84 +307,9 @@ main {
     transform: rotate(0deg);
   }
 }
-.slate .player {
-  border-top: 0;
-}
-.slate figcaption {
-  font-family: var(--mono);
-  font-size: 12px;
-  letter-spacing: 0.04em;
-  color: var(--muted);
-  margin-top: 12px;
-}
 
 /* Between scenes, a screenplay's transition. */
-.cut {
-  display: flex;
-  align-items: center;
-  gap: 18px;
-  padding: 44px 0;
-  font-family: var(--mono);
-  font-size: 12px;
-  font-weight: 600;
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
-  color: var(--muted);
-}
-.cut::before {
-  content: "";
-  flex: 1;
-  height: 10px;
-  --stripe: 5px;
-  opacity: 0.55;
-  background: repeating-linear-gradient(115deg, var(--muted) 0 5px, transparent 0 10px);
-}
 
-.section-head {
-  max-width: 50em;
-  margin-bottom: 36px;
-}
-.section-head h2,
-.cta h2 {
-  font-size: clamp(44px, 7vw, 104px);
-  font-weight: 850;
-  font-stretch: 64%;
-  line-height: 1.02;
-  letter-spacing: -0.02em;
-  margin: 0 0 18px;
-  text-wrap: balance;
-}
-.section-head p:not(.label) {
-  color: var(--soft);
-  font-size: 19px;
-  max-width: 38em;
-  margin: 0;
-}
-
-.frame-fn {
-  display: grid;
-  grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr);
-  gap: 24px;
-  padding: 24px 0;
-  grid-template-areas: "head head" "player code";
-}
-.frame-fn .section-head {
-  grid-area: head;
-}
-.player {
-  grid-area: player;
-  border: 2px solid var(--fg);
-}
-.frame-fn .code {
-  grid-area: code;
-  align-self: stretch;
-  white-space: pre-wrap;
-  font-size: 13px;
-}
-.stage {
-  overflow: hidden;
-  background: #0b0b0b;
-}
 .scene {
   display: block;
   width: 100%;
@@ -489,112 +318,9 @@ main {
 .scene text {
   white-space: pre;
 }
-.controls {
-  display: flex;
-  align-items: stretch;
-  border-top: 2px solid var(--fg);
-  font-family: var(--mono);
-}
-.play {
-  width: 54px;
-  border: 0;
-  border-right: 2px solid var(--fg);
-  background: var(--fg);
-  color: var(--bg);
-  font-size: 13px;
-  cursor: pointer;
-}
-.play:hover {
-  background: var(--bg);
-  color: var(--fg);
-}
-/* The scrubber is a strip of film: a tick per frame, filled up to the playhead. */
-.scrubber {
-  flex: 1;
-  min-width: 0;
-  margin: 0;
-  height: 50px;
-  appearance: none;
-  -webkit-appearance: none;
-  cursor: ew-resize;
-  background:
-    linear-gradient(var(--fg), var(--fg)) 0 0 / var(--played, 0%) 100% no-repeat,
-    repeating-linear-gradient(90deg, var(--rule) 0 1px, transparent 0 8px) 0 50% / 100% 40% no-repeat,
-    var(--bg);
-}
-.scrubber::-webkit-slider-thumb {
-  -webkit-appearance: none;
-  width: 3px;
-  height: 50px;
-  background: var(--fg);
-  box-shadow: 0 0 0 3px var(--bg);
-}
-.scrubber::-moz-range-thumb {
-  width: 3px;
-  height: 50px;
-  border: 0;
-  border-radius: 0;
-  background: var(--fg);
-  box-shadow: 0 0 0 3px var(--bg);
-}
-.counter {
-  display: flex;
-  align-items: center;
-  padding: 0 16px;
-  border-left: 2px solid var(--fg);
-  font-size: 14px;
-  font-weight: 500;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
 
-.prompts {
-  padding: 24px 0;
-}
 /* Cells ruled like a slate's: the gaps are the lines. */
-.prompt-wall {
-  list-style: none;
-  padding: 0;
-  margin: 0;
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 1px;
-  background: var(--rule);
-  border: 1px solid var(--rule);
-}
-.prompt {
-  display: flex;
-  flex-direction: column;
-  padding: 22px 22px 24px;
-  background: var(--bg);
-  transition: background 140ms ease;
-}
-.prompt:hover {
-  background: var(--panel);
-}
-.ask {
-  flex: 1;
-  font-size: 24px;
-  font-weight: 600;
-  font-stretch: 82%;
-  line-height: 1.2;
-  margin: 0 0 22px;
-  text-wrap: balance;
-}
-.ask::before {
-  content: "“";
-}
-.ask::after {
-  content: "”";
-}
-.edited {
-  font-family: var(--mono);
-  font-size: 11px;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
-  color: var(--muted);
-  margin: 0 0 8px;
-}
+
 .change {
   display: block;
   padding: 12px 14px;
@@ -605,98 +331,6 @@ main {
   line-height: 1.7;
   white-space: pre-wrap;
   word-break: break-word;
-}
-.prompt:hover .change {
-  background: var(--bg);
-}
-
-/* Four words, cut hard against each other: black, white, black, white. */
-.montage {
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  border: 2px solid var(--fg);
-}
-.feature {
-  display: flex;
-  flex-direction: column;
-  padding: 22px 22px 28px;
-  min-height: 320px;
-  background: var(--bg);
-  color: var(--fg);
-}
-.feature h3 {
-  font-size: clamp(40px, 5.4vw, 76px);
-  font-weight: 850;
-  font-stretch: 62%;
-  line-height: 0.95;
-  letter-spacing: -0.015em;
-  margin: auto 0 12px;
-}
-.feature p {
-  margin: 0;
-  font-size: 15.5px;
-  line-height: 1.45;
-  color: var(--soft);
-}
-.count {
-  font-family: var(--mono);
-  font-size: 12px;
-  letter-spacing: 0.1em;
-  color: var(--muted);
-}
-
-.landing > section.cta {
-  width: auto;
-  margin-top: 72px;
-  padding: 88px 24px 104px;
-  text-align: center;
-}
-.cta h2 {
-  font-size: clamp(88px, 17vw, 260px);
-  line-height: 0.85;
-  margin: 0 0 20px;
-}
-.cta p {
-  color: var(--soft);
-  font-size: 19px;
-  margin: 0 0 28px;
-}
-.clapper {
-  width: 200px;
-  margin: 0 auto 36px;
-}
-.clapper-top {
-  height: 28px;
-  border: 2px solid var(--fg);
-  --stripe: 16px;
-  background: repeating-linear-gradient(115deg, var(--fg) 0 16px, var(--bg) 0 32px);
-  transform-origin: 14px 100%;
-  transform: rotate(-20deg);
-  transition: transform 150ms cubic-bezier(0.6, 0, 1, 1);
-}
-.cta:hover .clapper-top {
-  transform: rotate(0deg);
-}
-.clapper-board {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  background: var(--fg);
-  color: var(--bg);
-  font-family: var(--mono);
-  font-size: 11px;
-  letter-spacing: 0.08em;
-  text-align: left;
-}
-.clapper-board span {
-  padding: 10px 12px;
-}
-.clapper-board span + span {
-  border-left: 1px solid var(--bg);
-}
-.clapper-board b {
-  display: block;
-  font-size: 15px;
-  font-weight: 700;
 }
 
 /* Docs */
@@ -1098,36 +732,6 @@ main {
   }
 }
 @media (max-width: 900px) {
-  .frame-fn {
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-areas: "head" "player" "code";
-  }
-  .hero-foot {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 28px;
-  }
-  .board-row.take,
-  .board-row.credits {
-    grid-template-columns: 1fr 1fr;
-  }
-  .board-row.credits .cell:nth-child(3) {
-    border-left: 0;
-  }
-  .board-row.credits .cell:nth-child(n + 3) {
-    border-top: 2px solid var(--fg);
-  }
-  .pronounce {
-    text-align: left;
-  }
-  .prompt-wall {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .montage {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  .feature {
-    min-height: 220px;
-  }
   .docs,
   .docs.with-rail {
     grid-template-columns: minmax(0, 1fr);
@@ -1154,161 +758,13 @@ main {
     border-left: 0;
   }
 }
-@media (max-width: 520px) {
-  .board-row.take {
-    grid-template-columns: 1fr;
-  }
-  .board-row.take .cell + .cell {
-    border-left: 0;
-    border-top: 2px solid var(--fg);
-  }
-}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
   *::after {
     animation: none !important;
     transition: none !important;
-  }
-}
-
-/* A file and two commands */
-.workflow,
-.crew {
-  padding: 24px 0;
-}
-.workflow-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
-  border: 2px solid var(--fg);
-}
-.workflow-file {
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  border-right: 2px solid var(--fg);
-}
-.workflow-file .label {
-  margin: 0;
-  padding: 12px 20px;
-  border-bottom: 1px solid var(--rule);
-}
-.workflow-file .code {
-  flex: 1;
-  border: 0;
-  font-size: 13px;
-}
-.steps {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-}
-.steps li {
-  flex: 1;
-  padding: 20px 22px 24px;
-}
-.steps li + li {
-  border-top: 2px solid var(--fg);
-}
-.steps h3 {
-  font-size: clamp(36px, 4.4vw, 60px);
-  font-weight: 850;
-  font-stretch: 62%;
-  line-height: 1;
-  margin: 10px 0 10px;
-}
-.steps p {
-  margin: 0;
-  font-size: 15.5px;
-  line-height: 1.5;
-  color: var(--soft);
-}
-.steps .change {
-  margin-top: 14px;
-}
-
-/* The crew: a call sheet, one department a row. */
-.call-sheet {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  border-top: 2px solid var(--fg);
-}
-.call-sheet li {
-  display: grid;
-  grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.6fr) minmax(0, 0.9fr);
-  gap: 32px;
-  align-items: baseline;
-  padding: 22px 0 24px;
-  border-bottom: 1px solid var(--rule);
-}
-.call-sheet li:last-child {
-  border-bottom: 2px solid var(--fg);
-}
-.call-sheet h3 {
-  font-size: clamp(34px, 4.6vw, 64px);
-  font-weight: 850;
-  font-stretch: 62%;
-  line-height: 0.95;
-  letter-spacing: -0.01em;
-  margin: 0;
-}
-.call-sheet p {
-  margin: 0;
-  color: var(--soft);
-  font-size: 16.5px;
-  line-height: 1.5;
-}
-.call-sheet .refs {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  justify-content: flex-end;
-  font-family: var(--mono);
-  font-size: 12px;
-  letter-spacing: 0.04em;
-}
-.refs a {
-  padding: 3px 9px;
-  border: 1px solid var(--rule);
-  color: var(--fg);
-  text-decoration: none;
-}
-.refs a:first-child {
-  border-color: var(--fg);
-  text-transform: uppercase;
-  letter-spacing: 0.1em;
-}
-.refs a:hover {
-  background: var(--fg);
-  border-color: var(--fg);
-  color: var(--bg);
-}
-
-/* The dailies reuse the ruled wall, command first. */
-.prompt .gloss {
-  margin: 14px 0 0;
-  font-size: 16px;
-  line-height: 1.45;
-  color: var(--soft);
-}
-
-@media (max-width: 900px) {
-  .workflow-grid {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .workflow-file {
-    border-right: 0;
-    border-bottom: 2px solid var(--fg);
-  }
-  .call-sheet li {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 10px;
-  }
-  .call-sheet .refs {
-    justify-content: flex-start;
   }
 }
 
@@ -1343,38 +799,555 @@ main {
 }
 
 /* The brief, and what the studio does with it. */
-.brief {
-  margin: 0 0 -1px;
+
+.rollo-sticky {
+  position: sticky;
+  top: 0;
+  height: 100vh;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
 }
-.brief {
-  padding: 16px 20px;
-  border: 1px solid var(--rule);
-  border-left: 2px solid var(--fg);
-  background: var(--panel);
-  font-family: var(--mono);
-  font-size: 14.5px;
+.rollo-screen {
+  position: relative;
+  aspect-ratio: 960 / 700;
+  height: min(92vh, calc(96vw * 700 / 960));
+  border-radius: 28px / 24px;
+  overflow: hidden;
+  background: #141311;
+  box-shadow:
+    0 0 0 1px #1c1b18,
+    0 0 120px 20px rgb(237 231 215 / 0.08);
+  animation: rollo-flicker 0.18s steps(2) infinite;
 }
-.brief span {
-  margin-right: 12px;
-  color: var(--muted);
+.rollo-screen svg.scene {
+  display: block;
+  width: 100%;
+  height: 100%;
+  filter: contrast(1.08) sepia(0.12);
 }
-.studio .prompt h3 {
-  font-size: clamp(34px, 4vw, 54px);
-  font-weight: 850;
-  font-stretch: 62%;
-  line-height: 1;
-  margin: 28px 0 0;
+
+.rollo-screen svg text {
+  font-weight: 800;
+  font-stretch: 72%;
+  letter-spacing: 0.02em;
 }
-.studio .prompt .gloss {
-  margin-top: 10px;
+.rollo-screen svg text[font-family="JetBrains Mono"] {
+  font-weight: 600;
+  font-stretch: 100%;
+  letter-spacing: 0;
 }
-@media (max-width: 900px) {
-  .hero {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 40px;
+@keyframes rollo-flicker {
+  0% {
+    filter: brightness(1);
+  }
+  50% {
+    filter: brightness(0.94);
   }
 }
 
-.studio .prompt h3:first-child {
-  margin-top: 4px;
+.rollo-end {
+  position: absolute;
+  left: 50%;
+  bottom: 12%;
+  translate: -50% 0;
+  display: grid;
+  justify-items: center;
+  gap: 14px;
+  color: #ede7d7;
+  text-align: center;
+}
+.rollo-end p {
+  margin: 0;
+  font-size: 18px;
+}
+.rollo-end .install {
+  padding: 10px 16px;
+  border: 1px solid #45413b;
+  background: #070706;
+  color: #ede7d7;
+  font-family: var(--mono);
+  font-size: 14px;
+}
+/* On the black end card the ticket is printed the other way round. */
+.rollo-end .ticket {
+  background: #ede7d7;
+  color: #141311;
+}
+.rollo-end .ticket::before {
+  border-color: rgb(20 19 17 / 0.5);
+}
+
+.rollo-controls {
+  position: absolute;
+  top: 12px;
+  right: 18px;
+  display: flex;
+  gap: 8px;
+}
+/* The sound switch, as a picture palace's lobby card: a double rule, the line in the cartoon's
+   letters. Off, it shakes on twos, as a drawing does, to be clicked. */
+.rollo-sound {
+  display: grid;
+  justify-items: center;
+  gap: 3px;
+  padding: 9px 18px 10px;
+  border: 0;
+  background: #141311;
+  color: #ede7d7;
+  box-shadow:
+    inset 0 0 0 3px #141311,
+    inset 0 0 0 4.5px #ede7d7,
+    inset 0 0 0 7px #141311,
+    inset 0 0 0 8px #ede7d7;
+  font-family: "Limelight", serif;
+  font-size: 17px;
+  line-height: 1;
+  cursor: pointer;
+}
+.rollo-sound small {
+  font: 600 9px/1 var(--mono);
+  letter-spacing: 0.26em;
+  text-transform: uppercase;
+  opacity: 0.75;
+}
+.rollo-sound:not(.on) {
+  background: #ede7d7;
+  color: #141311;
+  box-shadow:
+    inset 0 0 0 3px #ede7d7,
+    inset 0 0 0 4.5px #141311,
+    inset 0 0 0 7px #ede7d7,
+    inset 0 0 0 8px #141311;
+  animation: rollo-nudge 1.4s steps(1) infinite;
+}
+@keyframes rollo-nudge {
+  0%,
+  50%,
+  100% {
+    transform: rotate(0deg);
+  }
+  8% {
+    transform: rotate(-3deg) scale(1.04);
+  }
+  16% {
+    transform: rotate(3deg) scale(1.04);
+  }
+  24% {
+    transform: rotate(-2deg);
+  }
+}
+
+/* The way in: a ticket, admit one, its ends notched and a dashed line inside, tilted as if just
+   torn off. It hops, on twos, under the pointer. */
+.ticket {
+  --notch: 8px;
+  position: relative;
+  display: inline-grid;
+  justify-items: center;
+  gap: 4px;
+  padding: 9px 30px 11px;
+  background: #141311;
+  color: #ede7d7;
+  text-decoration: none;
+  rotate: -2deg;
+  mask:
+    radial-gradient(circle var(--notch) at 0 50%, #0000 97%, #000) left / 51% 100% no-repeat,
+    radial-gradient(circle var(--notch) at 100% 50%, #0000 97%, #000) right / 51% 100% no-repeat;
+}
+.ticket::before {
+  content: "";
+  position: absolute;
+  inset: 4px calc(var(--notch) + 4px);
+  border: 1.5px dashed rgb(237 231 215 / 0.55);
+  pointer-events: none;
+}
+.ticket small {
+  font: 600 9px/1 var(--mono);
+  letter-spacing: 0.32em;
+  text-transform: uppercase;
+  opacity: 0.8;
+}
+.ticket span {
+  font-family: "Limelight", serif;
+  font-size: 21px;
+  line-height: 1;
+  white-space: nowrap;
+}
+.ticket:hover,
+.ticket:focus-visible {
+  animation: clac-hop 0.42s steps(3) 1;
+}
+
+/* The reel's films: one video each, stacked, the one showing on top; a splice flashes between. */
+.rollo-film {
+  position: absolute;
+  inset: 0;
+}
+.rollo-film {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  opacity: 0;
+}
+.rollo-film.on {
+  opacity: 1;
+}
+
+/* Hidden, a card is out of the tab order as well as out of sight: it goes once it has faded. */
+.rollo-end {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition:
+    opacity 0.6s,
+    visibility 0s 0.6s;
+}
+.rollo-end.on {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  transition: opacity 0.6s;
+}
+/* The command in chalk white, whatever the highlighter colors it, so it reads on the black card. */
+.rollo-end .install,
+.rollo-end .install * {
+  color: #ede7d7 !important;
+}
+.rollo-end .rollo-what {
+  max-width: 34rem;
+  margin: 0 auto 0.75rem;
+  color: #ede7d7;
+  font-size: 0.95rem;
+  line-height: 1.45;
+  text-align: center;
+}
+
+.rollo-snap {
+  position: absolute;
+  left: 0;
+  width: 1px;
+  height: 1px;
+  scroll-snap-align: start;
+  pointer-events: none;
+}
+
+/* The home with the cartoon run through it: each chapter a dark theatre, its screen held in view
+   over the top bar while the reader's scroll turns it. */
+html:has(.home-rollo) {
+  scroll-snap-type: y proximity;
+  /* The top bar stays: the theatre starts under it. */
+  scroll-padding-top: 60px;
+}
+.reel-chapter {
+  position: relative;
+  background: #070706;
+  color: #ede7d7;
+}
+.reel-chapter .rollo-sticky {
+  top: 60px;
+  height: calc(100vh - 60px);
+}
+.reel-chapter .rollo-screen {
+  height: min(calc(92vh - 60px), calc(96vw * 700 / 960));
+}
+
+/* The stage before the show: the hero, on the cartoon's own screen. It fades as the lights go
+   down (--lights, from 0 to 1), and the cartoon's first frame is under it. */
+@font-face {
+  font-family: "Limelight";
+  src: url("/fonts/Limelight-Regular.ttf") format("truetype");
+  font-display: swap;
+}
+.reel-chapter .rollo-screen {
+  container-type: size;
+}
+.hero-stage {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  opacity: calc(1 - clamp(0, (var(--lights, 0) - 0.35) * 1.8, 1));
+  pointer-events: none;
+}
+.hero-copy {
+  position: absolute;
+  left: 23%;
+  top: 18%;
+  width: 34%;
+  color: #141311;
+  opacity: calc(1 - var(--lights, 0) * 3);
+  pointer-events: none;
+}
+.reel-chapter.lit .hero-copy {
+  pointer-events: auto;
+}
+.reel-chapter.dim .hero-copy {
+  visibility: hidden;
+}
+.hero-copy h1 {
+  margin: 0;
+  font-family: "Limelight", serif;
+  font-weight: 400;
+  font-size: 5.5cqw;
+  line-height: 1.02;
+  letter-spacing: 0.01em;
+}
+.hero-lede {
+  margin: 2cqw 0 2.4cqw;
+  font-size: 1.5cqw;
+  line-height: 1.45;
+  max-width: 31cqw;
+}
+.hero-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1cqw;
+  align-items: center;
+}
+/* The command as a chalkboard, as Clac holds it in the cartoon: chalk on black, whatever the
+   highlighter colours it. */
+.hero-actions .install {
+  padding: 0.9cqw 1.3cqw;
+  border: 3px solid #141311;
+  border-radius: 4px;
+  background: #141311;
+  box-shadow: inset 0 0 0 2px #ede7d7;
+  font-size: 1.12cqw;
+  flex-basis: auto;
+  width: max-content;
+  overflow: visible;
+}
+.hero-actions .install,
+.hero-actions .install *,
+.hero-actions .install::before {
+  color: #ede7d7 !important;
+}
+.hero-hint {
+  position: absolute;
+  left: 50%;
+  bottom: 3%;
+  translate: -50% 0;
+  margin: 0;
+  font-family: var(--mono);
+  font-size: 1cqw;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: #ede7d7;
+  opacity: calc(1 - var(--lights, 0) * 4);
+  pointer-events: none;
+}
+
+/* A phone, or a short window: the screen is too small for the words written on it, so they go
+   under it (beside it, held sideways) at a size to read, and only the title stays on the stage. */
+.rollo-under {
+  display: none;
+}
+@media (max-width: 899px), (max-height: 699px) {
+  .reel-chapter .rollo-sticky {
+    align-content: center;
+    gap: 22px;
+  }
+  .hero-lede,
+  .hero-actions,
+  .hero-hint,
+  .rollo-end {
+    display: none;
+  }
+  .rollo-under {
+    display: grid;
+    width: min(92vw, 30rem);
+  }
+  .rollo-under > div {
+    grid-area: 1 / 1;
+    display: grid;
+    justify-items: center;
+    align-content: start;
+    gap: 14px;
+    text-align: center;
+  }
+  .under-hero {
+    opacity: calc(1 - var(--lights, 0) * 3);
+    pointer-events: none;
+  }
+  .reel-chapter.lit .under-hero {
+    pointer-events: auto;
+  }
+  .reel-chapter.dim .under-hero {
+    visibility: hidden;
+  }
+  .under-end {
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+    transition:
+      opacity 0.6s,
+      visibility 0s 0.6s;
+  }
+  .under-end.on {
+    opacity: 1;
+    visibility: visible;
+    pointer-events: auto;
+    transition: opacity 0.6s;
+  }
+  .rollo-under p {
+    margin: 0;
+    color: #ede7d7;
+    font-size: 15px;
+    line-height: 1.45;
+  }
+  .rollo-under .install {
+    max-width: 100%;
+    padding: 10px 14px;
+    border: 1px solid #45413b;
+    background: #141311;
+    font-family: var(--mono);
+    font-size: 12px;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .rollo-under .install,
+  .rollo-under .install * {
+    color: #ede7d7 !important;
+  }
+  .rollo-under .ticket {
+    background: #ede7d7;
+    color: #141311;
+  }
+  .rollo-under .ticket::before {
+    border-color: rgb(20 19 17 / 0.5);
+  }
+  .rollo-under .under-hint {
+    font-family: var(--mono);
+    font-size: 10px;
+    letter-spacing: 0.16em;
+    text-transform: uppercase;
+    opacity: 0.7;
+  }
+}
+@media (max-width: 899px) and (orientation: landscape), (max-height: 699px) and (orientation: landscape) {
+  /* The screen on the left; the sound card and the words in a column beside it. */
+  .reel-chapter .rollo-sticky {
+    grid-template: auto auto / auto auto;
+    justify-content: center;
+    gap: 14px 28px;
+  }
+  .reel-chapter .rollo-screen {
+    grid-area: 1 / 1 / 3 / 2;
+    height: min(calc(92vh - 60px), calc(56vw * 700 / 960));
+  }
+  .reel-chapter .rollo-controls {
+    position: static;
+    grid-area: 1 / 2;
+    align-self: end;
+    justify-self: center;
+  }
+  .rollo-under {
+    grid-area: 2 / 2;
+    align-self: start;
+    width: min(36vw, 26rem);
+  }
+  .rollo-under p {
+    font-size: clamp(13px, 1.2vw, 16px);
+  }
+  .rollo-under .install {
+    font-size: clamp(11px, 0.9vw, 13px);
+  }
+}
+
+/* Clac, the brand: the mark in the top bar, the badge in the footer, the sign on the lost page. */
+.clac-mark {
+  height: 40px;
+  width: auto;
+  transform-origin: 50% 100%;
+}
+.brand:hover .clac-mark {
+  animation: clac-hop 0.42s steps(3) 1;
+}
+@keyframes clac-hop {
+  0% {
+    transform: translateY(0) rotate(0deg);
+  }
+  33% {
+    transform: translateY(-5px) rotate(-6deg);
+  }
+  66% {
+    transform: translateY(-2px) rotate(5deg);
+  }
+  100% {
+    transform: translateY(0) rotate(0deg);
+  }
+}
+/* After the cartoon's cut, the mark wears the other face. */
+.clac-mark.dark,
+html.clac-cut .clac-mark:not(.dark) {
+  display: none;
+}
+html.clac-cut .clac-mark.dark {
+  display: inline-block;
+}
+.footer-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+.footer-brand img {
+  height: 64px;
+  width: auto;
+}
+.footer-author {
+  align-self: center;
+}
+.footer-author a {
+  color: var(--fg);
+  text-decoration: underline;
+  text-decoration-color: var(--rule);
+  text-underline-offset: 3px;
+}
+.footer-author a:hover {
+  text-decoration-color: currentColor;
+}
+/* The lost page: Clac on a little screen, and words that change with his face. */
+.lost-screen {
+  width: min(520px, 86vw);
+  aspect-ratio: 960 / 700;
+  margin: 0 auto 28px;
+  border-radius: 22px / 18px;
+  overflow: hidden;
+  background: #141311;
+  box-shadow:
+    0 0 0 1px #1c1b18,
+    0 0 90px 10px rgb(237 231 215 / 0.08);
+}
+.lost-screen {
+  position: relative;
+}
+.lost-screen video {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.lost-caught {
+  visibility: hidden;
+}
+.lost.dark .lost-caught {
+  visibility: visible;
+}
+.lost h1 {
+  font-family: "Limelight", serif;
+  font-weight: 400;
+  font-stretch: normal;
+  font-size: clamp(40px, 6vw, 76px);
+  line-height: 1.05;
+}
+.lost-truth,
+.lost.dark .lost-sweet {
+  display: none;
+}
+.lost.dark .lost-truth {
+  display: inline;
 }
