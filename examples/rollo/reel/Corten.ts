@@ -175,7 +175,7 @@ export const corten = (f: Format) => {
   const at = stagingOf(f)
   const hi = per(f, {
     wide: ["Hi! I'm Clac,", "corte's friendly mascot!"],
-    tall: ["Hi! I'm Clac,", "corte's", "friendly", "mascot!"],
+    tall: ["Hi! I'm Clac,", "corte's friendly", "mascot!"],
   })
   const was = per(f, { wide: ["That was our director."], tall: ["That was", "our director."] })
   const Corten = Video.view({

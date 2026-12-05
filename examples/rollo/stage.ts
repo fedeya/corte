@@ -132,7 +132,8 @@ const cardWidth = (line: string) => line.length * 0.6
 /**
  * An intertitle: the picture gives way to a black card in a double rule with corner leaves, and the
  * line in white, as a silent picture told what it couldn't show. Each line of `lines` is one row;
- * a line too long for the card sets them all smaller.
+ * a line too long for the card sets them all smaller. The tall card's rows are short and many, so
+ * they stand further apart.
  */
 export const Card = (h: Video.H, f: Format, lines: ReadonlyArray<string>, asked = 74, dark = false) => {
   const { width, height } = f
@@ -146,7 +147,7 @@ export const Card = (h: Video.H, f: Format, lines: ReadonlyArray<string>, asked 
         d: `M ${x} ${y + sy * 70} Q ${x} ${y} ${x + sx * 70} ${y} M ${x + sx * 18} ${y + sy * 50} Q ${x + sx * 18} ${y + sy * 18} ${x + sx * 50} ${y + sy * 18}`,
       })
       .style({ stroke: { color: color.paper, width: 4, cap: "round" } })
-  const rowHeight = size * 1.3
+  const rowHeight = size * per(f, { wide: 1.3, tall: 1.6 })
   const top = height / 2 - ((lines.length - 1) * rowHeight) / 2 + size * 0.35
   return h.group(
     h.rect.geometry({ x: 0, y: 0, width, height }).style({ fill: dark ? "#050505" : color.ink }),

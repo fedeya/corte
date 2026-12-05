@@ -83,10 +83,13 @@ export const cut = (f: Format) => {
     wide: ["And if anything in your film", "isn't needed…"],
     tall: ["And if anything", "in your film", "isn't needed…"],
   })
-  /** The last card's words: one line wide, two tall, as big as they fit. */
+  /**
+   * The last card's words: one line wide, two tall, as big as they fit, round `middle` down the card.
+   * Tall, they stand in its upper part: the page writes the way in under them.
+   */
   const last = per(f, {
-    wide: { lines: ["THAT'S A CUT."], size: 150 },
-    tall: { lines: ["THAT'S", "A CUT."], size: 200 },
+    wide: { lines: ["THAT'S A CUT."], size: 150, middle: f.height / 2 + 35 },
+    tall: { lines: ["THAT'S", "A CUT."], size: 200, middle: f.height * 0.34 },
   })
   const CutView = Video.view({
     name: "Cut",
@@ -144,7 +147,7 @@ export const cut = (f: Format) => {
                           h.group
                             .translateBy({
                               x: f.width / 2,
-                              y: f.height / 2 + 35 - ((last.lines.length - 1) * last.size * 1.05) / 2,
+                              y: last.middle - ((last.lines.length - 1) * last.size * 1.05) / 2,
                             })
                             .transform({ scale: 0.8 + 0.2 * ramp(t, 12, 12.3), rotation: -3 })
                             .children(

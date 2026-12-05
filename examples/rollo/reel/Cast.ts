@@ -154,7 +154,7 @@ export const cast = (f: Format) => {
   const at = stagingOf(f)
   const all = per(f, {
     wide: ["Picture. 3D. Voices.", "Music. Captions.", "One TypeScript file."],
-    tall: ["Picture. 3D.", "Voices. Music.", "Captions.", "One TypeScript", "file."],
+    tall: ["Picture. 3D.", "Voices. Music.", "Captions. One", "TypeScript file."],
   })
   const harmed = per(f, { wide: ["No humans were harmed."], tall: ["No humans", "were harmed."] })
   const Cast = Video.view({

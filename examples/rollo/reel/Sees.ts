@@ -148,7 +148,7 @@ export const sees = (f: Format) => {
   const at = stagingOf(f)
   const tells = per(f, {
     wide: ["corte tells your agent", "what every frame shows", "and how every mix sounds."],
-    tall: ["corte tells", "your agent", "what every", "frame shows", "and how every", "mix sounds."],
+    tall: ["corte tells", "your agent what", "every frame shows", "and how every", "mix sounds."],
   })
   const well = per(f, { wide: ["Sometimes", "a little too well."], tall: ["Sometimes", "a little", "too well."] })
   const Sees = Video.view({
