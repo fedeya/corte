@@ -212,12 +212,15 @@ export const Home = Html.component({
     heard: Schema.Boolean,
     /** Whether the reader has seen the cartoon to its cut: then the hero's Clac drops the sweet face. */
     cut: Schema.Boolean,
-    /** Whether the window is held upright: then the hero is the one staged tall. */
-    upright: Schema.Boolean,
+    /**
+     * Whether the window is held upright: then the hero is the one staged tall. Unknown, `null`,
+     * until the page is open: the hero waits for it, so a phone never loads the wide one first.
+     */
+    upright: Schema.NullOr(Schema.Boolean),
   }),
   message: HomeMessage,
 }).make({
-  init: () => ({ part: 0, end: false, turned: false, sound: false, heard: false, cut: false, upright: false }),
+  init: () => ({ part: 0, end: false, turned: false, sound: false, heard: false, cut: false, upright: null }),
   update: {
     Opened: ($, { sound, cut }) => $.evolve({ sound, cut }),
     Turned: ($, { upright }) => $.evolve({ upright }),
@@ -239,19 +242,22 @@ export const Home = Html.component({
             h.div.class("rollo-sticky").children(
               h.div.class("rollo-screen").children(
                 // The stage before the show, and what corte is, on its wall; once the reader has
-                // seen the cut, Clac on it with the mask off: it knows you know.
-                h.video
-                  .class("hero-stage")
-                  .attrs({
-                    src: `/rollo/hero/${cut ? "known" : "stage"}${tall ? "-tall" : ""}.mp4`,
-                    poster: `/rollo/hero/${cut ? "known" : "stage"}${tall ? "-tall" : ""}.jpg`,
-                    autoplay: "",
-                    loop: "",
-                    muted: "",
-                    playsinline: "",
-                    "aria-hidden": "true",
-                  })
-                  .children(),
+                // seen the cut, Clac on it with the mask off: it knows you know. Staged for how the
+                // window is held, once that is known.
+                tall === null
+                  ? null
+                  : h.video
+                      .class("hero-stage")
+                      .attrs({
+                        src: `/rollo/hero/${cut ? "known" : "stage"}${tall ? "-tall" : ""}.mp4`,
+                        poster: `/rollo/hero/${cut ? "known" : "stage"}${tall ? "-tall" : ""}.jpg`,
+                        autoplay: "",
+                        loop: "",
+                        muted: "",
+                        playsinline: "",
+                        "aria-hidden": "true",
+                      })
+                      .children(),
                 h.div
                   .class("hero-copy")
                   .children(
