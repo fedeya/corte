@@ -201,4 +201,381 @@ describe("corte check", () => {
       expect(report.broken.map(({ firstFrame }) => firstFrame)).toEqual([7])
     }).pipe(Effect.provide(BunServices.layer)),
   )
+
+  it.effect(
+    "names text and stacks that don't fit their boxes, and text cut by the frame's edge, until they're fixed",
+    () =>
+      Effect.gen(function* () {
+        const Poster = (fixed: boolean) =>
+          Video.view({
+            name: "Poster",
+            reads: { time: Video.Time },
+            view: (h) => {
+              const { frame } = h.reads.time
+              // From frame 5 to 14, a title too long for its box, in a scaled group.
+              const title =
+                frame >= 5 && frame < 15 && !fixed
+                  ? "A title much too long for this box, which keeps going and going on"
+                  : "A title"
+              return h.group(
+                h.group
+                  .translateBy({ x: 20, y: 10 })
+                  .transform({ scale: 1.5 })
+                  .children(
+                    h.stack
+                      .size({ width: 120, height: 40 })
+                      .children(
+                        h.label
+                          .geometry({ x: 0, y: 0 })
+                          .style({ fontSize: 16, fill: "#FFFFFF", maxHeight: 40, minFontSize: 12 })
+                          .children(title),
+                      ),
+                  ),
+                // A label wrapped to fit, and one that enters across the left edge: nothing to report.
+                h.label
+                  .geometry({ x: 20, y: 120 })
+                  .style({ fontSize: 14, fill: "#FFFFFF", maxWidth: 120 })
+                  .children("Wrapped, as it should be, inside the frame"),
+                h.label
+                  .geometry({ x: -150 + frame * 12, y: 160 })
+                  .style({ fontSize: 14, fill: "#FFFFFF" })
+                  .children("Coming in"),
+                // One that holds still inside the frame, but nearer its edge than the safe area allows.
+                h.label
+                  .geometry({ x: fixed ? 30 : 4, y: 60 })
+                  .style({ fontSize: 12, fill: "#FFFFFF" })
+                  .children("Near the edge"),
+                // One that holds still past the right edge.
+                h.label
+                  .geometry({ x: fixed ? 200 : 280, y: 100 })
+                  .style({ fontSize: 14, fill: "#FFFFFF" })
+                  .children("Cut off"),
+                // One whose words are inside the safe area, with only its box's padding past it.
+                h.label
+                  .geometry({ x: 20, y: 140 })
+                  .style({ fontSize: 12, fill: "#FFFFFF", box: { fill: "#AA00AA", padding: { x: 8, y: 4 } } })
+                  .children("Tagged"),
+              )
+            },
+          })
+        const checked = (fixed: boolean) =>
+          Composition.prepare(
+            Film.composition({
+              video: { width: 320, height: 180, fps: 10 },
+              assets,
+              timeline: () => Film.shot(Poster(fixed), Effect.sleep("2 seconds")),
+            }),
+          ).pipe(Effect.flatMap((prepared) => Check.check(prepared, { safeArea: 0.05 })))
+
+        const { picture } = yield* checked(false)
+        expect(
+          picture.map(({ code, severity, text, firstFrame, lastFrame, frames }) => [
+            code,
+            severity,
+            text,
+            firstFrame,
+            lastFrame,
+            frames,
+          ]),
+        ).toEqual([
+          ["text_off_safe_area", "warning", "Near the edge", 1, 19, 19],
+          ["text_off_frame", "warning", "Cut off", 1, 19, 19],
+          ["stack_overflow", "error", undefined, 5, 14, 10],
+          ["text_overflow", "error", "A title much too long for this box, which keeps going and going on", 5, 14, 10],
+        ])
+        const overflow = picture.find(({ code }) => code === "text_overflow")
+        expect(overflow?.message).toContain("doesn't fit its maxWidth and maxHeight even at 12.0 px")
+        // Measured where the scaled group draws it: from 20, 10 in the frame, 1.5 times as big.
+        expect(overflow?.box.left).toBeCloseTo(20, 0)
+        expect(overflow?.box.right).toBeLessThanOrEqual(20 + 120 * 1.5 + 1)
+        expect(overflow?.box.bottom).toBeGreaterThan(10 + 40 * 1.5)
+        expect(picture.find(({ code }) => code === "stack_overflow")?.within).toEqual({
+          left: 20,
+          top: 10,
+          right: 200,
+          bottom: 70,
+        })
+        expect(picture.find(({ code }) => code === "text_off_frame")?.message).toMatch(
+          /^Text "Cut off" at r\.[\d.]+ runs past the frame's right by \d+ px/,
+        )
+
+        // Fixed, the same check finds nothing.
+        expect((yield* checked(true)).picture).toEqual([])
+      }).pipe(Effect.provide(BunServices.layer)),
+  )
+
+  it.effect("doesn't report what a stack holds past its box where its clip cuts it off", () =>
+    Effect.gen(function* () {
+      // A 100 by 40 stack, clipped to its box, holding a 100 by 100 rect: what runs past it isn't drawn.
+      const Cropped = Video.view({
+        name: "Cropped",
+        view: (h) =>
+          h.group.translateBy({ x: 10, y: 10 }).children(
+            h.stack
+              .size({ width: 100, height: 40 })
+              .clip({ x: 0, y: 0, width: 100, height: 40 })
+              .children(h.rect.geometry({ x: 0, y: 0, width: 100, height: 100 }).style({ fill: "#FFFFFF" })),
+            // The same, clipped a little lower than its box: what shows past it is still reported.
+            h.group.translateBy({ x: 0, y: 60 }).children(
+              h.stack
+                .size({ width: 100, height: 40 })
+                .clip({ x: 0, y: 0, width: 100, height: 50 })
+                .children(h.rect.geometry({ x: 0, y: 0, width: 100, height: 100 }).style({ fill: "#FFFFFF" })),
+            ),
+          ),
+      })
+      const prepared = yield* Composition.prepare(
+        Film.composition({
+          video: { width: 200, height: 200, fps: 10 },
+          assets,
+          timeline: () => Film.shot(Cropped, Effect.sleep("0.1 seconds")),
+        }),
+      )
+      const { picture } = yield* Check.check(prepared)
+      expect(picture.map(({ code, within }) => [code, within])).toEqual([
+        ["stack_overflow", { left: 10, top: 70, right: 110, bottom: 110 }],
+      ])
+    }).pipe(Effect.provide(BunServices.layer)),
+  )
+
+  it.effect("doesn't report text that doesn't fit inside a group scaled to nothing", () =>
+    Effect.gen(function* () {
+      const Collapsed = Video.view({
+        name: "Collapsed",
+        view: (h) =>
+          h.group
+            .transform({ scale: 0 })
+            .children(
+              h.label
+                .geometry({ x: 10, y: 20 })
+                .style({ fontSize: 20, fill: "#FFFFFF", maxWidth: 1, maxHeight: 1, minFontSize: 20 })
+                .children("Hello"),
+            ),
+      })
+      const prepared = yield* Composition.prepare(
+        Film.composition({
+          video: { width: 200, height: 100, fps: 10 },
+          assets,
+          timeline: () => Film.shot(Collapsed, Effect.sleep("0.1 seconds")),
+        }),
+      )
+      expect((yield* Check.check(prepared)).picture).toEqual([])
+    }).pipe(Effect.provide(BunServices.layer)),
+  )
+
+  it.effect("doesn't report what a mask lets nothing of through", () =>
+    Effect.gen(function* () {
+      // A 100 by 40 stack holding what's 100 high, under a mask faded out.
+      const Masked = Video.view({
+        name: "Masked",
+        view: (h) =>
+          h.group(
+            h.mask(h.rect.geometry({ x: 0, y: 0, width: 200, height: 100 }).style({ fill: "#FFFFFF", opacity: 0 })),
+            h.stack
+              .size({ width: 100, height: 40 })
+              .children(h.rect.geometry({ x: 0, y: 0, width: 100, height: 100 }).style({ fill: "#FFFFFF" })),
+          ),
+      })
+      const prepared = yield* Composition.prepare(
+        Film.composition({
+          video: { width: 200, height: 100, fps: 10 },
+          assets,
+          timeline: () => Film.shot(Masked, Effect.sleep("0.1 seconds")),
+        }),
+      )
+      expect((yield* Check.check(prepared)).picture).toEqual([])
+    }).pipe(Effect.provide(BunServices.layer)),
+  )
+
+  it.effect("doesn't report what a stack holds past its box where nothing is drawn, as when it's faded out", () =>
+    Effect.gen(function* () {
+      // 100 by 40 stacks, each holding what's 100 high but faded out where it runs past the box.
+      const Faded = Video.view({
+        name: "Faded",
+        view: (h) =>
+          h.group(
+            // A shape faded out.
+            h.stack
+              .size({ width: 100, height: 40 })
+              .children(
+                h.rect.geometry({ x: 0, y: 0, width: 100, height: 100 }).style({ fill: "#FFFFFF", opacity: 0 }),
+              ),
+            // A group faded out.
+            h.group
+              .translateBy({ x: 0, y: 50 })
+              .children(
+                h.stack
+                  .size({ width: 100, height: 40 })
+                  .children(
+                    h.group
+                      .opacity(0)
+                      .children(h.rect.geometry({ x: 0, y: 0, width: 100, height: 100 }).style({ fill: "#FFFFFF" })),
+                  ),
+              ),
+            // A group whose big shape is faded out, and its small one fits.
+            h.group
+              .translateBy({ x: 0, y: 100 })
+              .children(
+                h.stack
+                  .size({ width: 100, height: 40 })
+                  .children(
+                    h.group(
+                      h.rect.geometry({ x: 0, y: 0, width: 100, height: 100 }).style({ fill: "#FFFFFF", opacity: 0 }),
+                      h.rect.geometry({ x: 0, y: 0, width: 20, height: 20 }).style({ fill: "#FFFFFF" }),
+                    ),
+                  ),
+              ),
+            // Drawn, the same shape is reported.
+            h.group
+              .translateBy({ x: 0, y: 150 })
+              .children(
+                h.stack
+                  .size({ width: 100, height: 40 })
+                  .children(h.rect.geometry({ x: 0, y: 0, width: 100, height: 100 }).style({ fill: "#FFFFFF" })),
+              ),
+          ),
+      })
+      const prepared = yield* Composition.prepare(
+        Film.composition({
+          video: { width: 200, height: 300, fps: 10 },
+          assets,
+          timeline: () => Film.shot(Faded, Effect.sleep("0.1 seconds")),
+        }),
+      )
+      const { picture } = yield* Check.check(prepared)
+      expect(picture.map(({ code, within }) => [code, within])).toEqual([
+        ["stack_overflow", { left: 0, top: 150, right: 100, bottom: 190 }],
+      ])
+    }).pipe(Effect.provide(BunServices.layer)),
+  )
+
+  it.effect("reports text that holds still past the frame's edge while what it says changes", () =>
+    Effect.gen(function* () {
+      // A counter at the right edge, a timecode as wide on every frame, and a counter that grows.
+      const Counter = Video.view({
+        name: "Counter",
+        reads: { time: Video.Time },
+        view: (h) => {
+          const { frame } = h.reads.time
+          return h.group(
+            h.label
+              .geometry({ x: 190, y: 20 })
+              .style({ fontSize: 14, fill: "#FFFFFF" })
+              .children(`${100 + frame}`),
+            h.label
+              .geometry({ x: 10, y: 50 })
+              .style({ fontSize: 14, fill: "#FFFFFF", anchor: "end" })
+              .children(`00:0${frame}`),
+            h.label
+              .geometry({ x: 190, y: 80 })
+              .style({ fontSize: 14, fill: "#FFFFFF" })
+              .children("9".repeat(frame + 1)),
+          )
+        },
+      })
+      const prepared = yield* Composition.prepare(
+        Film.composition({
+          video: { width: 200, height: 100, fps: 10 },
+          assets,
+          timeline: () => Film.shot(Counter, Effect.sleep("0.5 seconds")),
+        }),
+      )
+      const { picture } = yield* Check.check(prepared)
+      // Each from the second frame: the first has no frame before it to hold still on.
+      expect(picture.map(({ code, text, firstFrame }) => [code, text, firstFrame])).toEqual([
+        ["text_off_frame", "101", 1],
+        ["text_off_frame", "00:01", 1],
+        ["text_off_frame", "99", 1],
+        ["text_off_frame", "102", 2],
+        ["text_off_frame", "00:02", 2],
+        ["text_off_frame", "999", 2],
+        ["text_off_frame", "103", 3],
+        ["text_off_frame", "00:03", 3],
+        ["text_off_frame", "9999", 3],
+        ["text_off_frame", "104", 4],
+        ["text_off_frame", "00:04", 4],
+        ["text_off_frame", "99999", 4],
+      ])
+    }).pipe(Effect.provide(BunServices.layer)),
+  )
+
+  it.effect("tells text that moves slowly across the frame's edge from text that holds still past it", () =>
+    Effect.gen(function* () {
+      // A quarter of a pixel a frame, over 160 frames: it comes in all along.
+      const Slow = Video.view({
+        name: "Slow",
+        reads: { time: Video.Time },
+        view: (h) =>
+          h.label
+            .geometry({ x: -20 + h.reads.time.frame * 0.25, y: 40 })
+            .style({ fontSize: 20, fill: "#FFFFFF" })
+            .children("Slowly"),
+      })
+      const prepared = yield* Composition.prepare(
+        Film.composition({
+          video: { width: 200, height: 80, fps: 10 },
+          assets,
+          timeline: () => Film.shot(Slow, Effect.sleep("16 seconds")),
+        }),
+      )
+      expect((yield* Check.check(prepared)).picture).toEqual([])
+    }).pipe(Effect.provide(BunServices.layer)),
+  )
+
+  it.effect("tells text moving under a clip that holds one of its edges still from text that holds still", () =>
+    Effect.gen(function* () {
+      // Moving right 5 px a frame from 40 px before the frame, inside a clip from 10 px before it:
+      // what shows of it starts at the clip on every frame, but the text moves.
+      const Clipped = Video.view({
+        name: "Clipped",
+        reads: { time: Video.Time },
+        view: (h) =>
+          h.group.clip({ x: -10, y: 0, width: 400, height: 80 }).children(
+            h.label
+              .geometry({ x: -40 + h.reads.time.frame * 5, y: 40 })
+              .style({ fontSize: 20, fill: "#FFFFFF" })
+              .children("Sliding in"),
+          ),
+      })
+      const prepared = yield* Composition.prepare(
+        Film.composition({
+          video: { width: 200, height: 80, fps: 10 },
+          assets,
+          timeline: () => Film.shot(Clipped, Effect.sleep("0.5 seconds")),
+        }),
+      )
+      expect((yield* Check.check(prepared)).picture).toEqual([])
+    }).pipe(Effect.provide(BunServices.layer)),
+  )
+
+  it.effect("names no shot for what's found while a transition draws two of them", () =>
+    Effect.gen(function* () {
+      const Long = Video.view({
+        name: "Long",
+        view: (h) =>
+          h.label
+            .geometry({ x: 0, y: 20 })
+            .style({ fontSize: 16, fill: "#FFFFFF", maxWidth: 30, maxHeight: 20, minFontSize: 14 })
+            .children("Much too long to fit"),
+      })
+      const Empty = Video.view({ name: "Empty", view: (h) => h.group })
+      const prepared = yield* Composition.prepare(
+        Film.composition({
+          video: { width: 200, height: 200, fps: 10 },
+          assets,
+          timeline: () =>
+            Effect.gen(function* () {
+              yield* Film.shot(Long, Effect.sleep("1 second"))
+              yield* Film.shot(Empty, Effect.sleep("1 second"), { enter: { kind: "fade", over: "0.4 seconds" } })
+            }),
+        }),
+      )
+      // The fade blends frames 8 to 11: the long text there is in neither shot alone.
+      const { picture } = yield* Check.check(prepared)
+      expect(picture.map(({ code, shot, firstFrame, frames }) => [code, shot, firstFrame, frames])).toEqual([
+        ["text_overflow", "Long", 0, 8],
+        ["text_overflow", undefined, 8, 4],
+      ])
+    }).pipe(Effect.provide(BunServices.layer)),
+  )
 })

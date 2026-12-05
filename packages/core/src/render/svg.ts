@@ -514,17 +514,13 @@ const fitText = measuredOnce((node: Scene.TextNode, fonts: Metrics.Fonts): Scene
   return scaled(low)
 })
 
-const drawText = Effect.fnUntraced(function* (given: Scene.TextNode, context: Context) {
-  const { fonts, defs } = context
-  const node = fitText(given, fonts)
-  const { x, y, fontSize, fill, opacity = 1, anchor, letterSpacing, stroke, box } = node.paint
-  if (fontSize === 0) return undefined
-  const lineFace = yield* faceOf(fonts, node.paint.family ?? fonts.defaultFamily)
-  // Every font the text names must be declared, whether or not it shows in this frame.
-  yield* Effect.forEach(node.runs ?? [], ({ family }) => (family === undefined ? Effect.void : faceOf(fonts, family)), {
-    discard: true,
-  })
-  const layout = layoutText(node, fonts)
+/**
+ * How far fitted text may paint past the box its lines are measured to cover: glyphs past the
+ * metrics, badges past the line, the strokes of the text, its box and its badges, and characters its
+ * font's table doesn't list.
+ */
+const textReach = (node: Scene.TextNode, fonts: Metrics.Fonts): Spread => {
+  const { fontSize, stroke, box } = node.paint
   // Glyphs can reach past the metrics a line is measured with, badges past the line, and the
   // strokes of the text's box and its badges past the boxes.
   const runs = node.runs ?? []
@@ -547,7 +543,21 @@ const drawText = Effect.fnUntraced(function* (given: Scene.TextNode, context: Co
     for (const character of run.text) if (character !== "\n" && metrics.advances[character] === undefined) unknown++
     return reach + unknown * Math.max(0, 2 - metrics.fallback) * size
   }, 0)
-  const seen = visible(context, grow(textBounds(node, layout), { x: ink + unlisted, y: ink }), opacity)
+  return { x: ink + unlisted, y: ink }
+}
+
+const drawText = Effect.fnUntraced(function* (given: Scene.TextNode, context: Context) {
+  const { fonts, defs } = context
+  const node = fitText(given, fonts)
+  const { x, y, fontSize, fill, opacity = 1, anchor, letterSpacing, stroke, box } = node.paint
+  if (fontSize === 0) return undefined
+  const lineFace = yield* faceOf(fonts, node.paint.family ?? fonts.defaultFamily)
+  // Every font the text names must be declared, whether or not it shows in this frame.
+  yield* Effect.forEach(node.runs ?? [], ({ family }) => (family === undefined ? Effect.void : faceOf(fonts, family)), {
+    discard: true,
+  })
+  const layout = layoutText(node, fonts)
+  const seen = visible(context, grow(textBounds(node, layout), textReach(node, fonts)), opacity)
   if (seen === undefined) return undefined
   const styled = node.runs !== undefined
   const span = Effect.fnUntraced(function* (piece: Placed, position: string) {
@@ -1056,16 +1066,23 @@ const cornerOf = (box: Bounds, filtered: boolean) => ({
   y: Math.floor(box.top) - (filtered ? 0 : 2),
 })
 
-/** The box a group's children cover in its own coordinates, where its stack puts them, inside its clip. */
-const contentOf = (group: Scene.GroupNode, fonts: Metrics.Fonts): Bounds | undefined => {
+/**
+ * The box a group's children cover in its own coordinates, where its stack puts them, inside its
+ * clip: each child's box as `measure` takes it, `boundsOf` unless said otherwise.
+ */
+const contentOf = (
+  group: Scene.GroupNode,
+  fonts: Metrics.Fonts,
+  measure: (node: Scene.Node, fonts: Metrics.Fonts) => Bounds | undefined = boundsOf,
+): Bounds | undefined => {
   const backdrop = backdropOf(group, fonts)
   const inner =
     group.stack === undefined
-      ? union(group.children.map((child) => boundsOf(child, fonts)))
+      ? union(group.children.map((child) => measure(child, fonts)))
       : union([
-          backdrop === undefined ? undefined : boundsOf(backdrop, fonts),
+          backdrop === undefined ? undefined : measure(backdrop, fonts),
           ...stackPlacement(group, fonts).placed.map(({ child, offset }) => {
-            const ink = boundsOf(child, fonts)
+            const ink = measure(child, fonts)
             return ink === undefined ? undefined : shift(ink, offset.x, offset.y)
           }),
         ])
@@ -1115,6 +1132,100 @@ export const boundsOf = (node: Scene.Node, fonts: Metrics.Fonts): Bounds | undef
       const content = contentOf(node, fonts)
       return content === undefined ? undefined : through(content, affineOf(node))
     }
+  }
+}
+
+/** Whether a node is faded out: it shows nothing, nor does anything it holds. */
+const fadedOut = (node: Scene.Node) =>
+  node.kind === "group" ? node.opacity === 0 : "opacity" in node.paint && node.paint.opacity === 0
+
+/**
+ * The box of what a node draws in its parent's coordinates, as `boundsOf` measures it, a line's
+ * with no area, but without what shows nothing: what's faded out, a shape with neither fill nor
+ * stroke, what its group's mask lets nothing of through. That still takes its place in a stack.
+ */
+const shownOf = (node: Scene.Node, fonts: Metrics.Fonts): Bounds | undefined => {
+  if (fadedOut(node)) return undefined
+  if (node.kind === "group") {
+    // Scaled to nothing, as a render leaves it out, it shows nothing.
+    if (invert(affineOf(node)) === undefined) return undefined
+    const content = throughMask(node, contentOf(node, fonts, shownOf), fonts)
+    return content === undefined ? undefined : through(content, affineOf(node))
+  }
+  return (node.kind === "rect" || node.kind === "ellipse" || node.kind === "path") && unpainted(node.paint)
+    ? undefined
+    : boundsOf(node, fonts)
+}
+
+/** Where two boxes meet, an edge or a corner included: a line's box has no area. */
+const touch = (one: Bounds, other: Bounds): Bounds | undefined => {
+  const met = {
+    left: Math.max(one.left, other.left),
+    top: Math.max(one.top, other.top),
+    right: Math.min(one.right, other.right),
+    bottom: Math.min(one.bottom, other.bottom),
+  }
+  return met.left <= met.right && met.top <= met.bottom ? met : undefined
+}
+
+/**
+ * What a group's children cover that its clip and its mask let through, in the group's coordinates,
+ * where both are drawn: `contentOf` cuts it by a rectangle's clip already, this by a path's box, and
+ * by what its mask paints, nothing through a mask that paints nothing.
+ */
+const throughMask = (group: Scene.GroupNode, content: Bounds | undefined, fonts: Metrics.Fonts) => {
+  const { clip } = group
+  const path = clip !== undefined && "d" in clip ? pathBounds(clip.d) : undefined
+  const clipped =
+    content === undefined || clip === undefined || !("d" in clip)
+      ? content
+      : path === undefined
+        ? undefined
+        : touch(content, path)
+  if (clipped === undefined || group.mask === undefined) return clipped
+  const mask = union(group.mask.map((node) => paintedOf(node, fonts)))
+  return mask === undefined ? undefined : touch(clipped, mask)
+}
+
+/**
+ * The box of what a node may paint in its parent's coordinates, as a render culls it: what `shownOf`
+ * measures, grown by its strokes, by what its glyphs and badges reach past their metrics, and by a
+ * group's blur and shadow, and nothing for a shape with neither fill nor stroke.
+ */
+const paintedOf = (node: Scene.Node, fonts: Metrics.Fonts): Bounds | undefined => {
+  if (fadedOut(node)) return undefined
+  switch (node.kind) {
+    case "group": {
+      if (invert(affineOf(node)) === undefined) return undefined
+      const content = throughMask(node, contentOf(node, fonts, paintedOf), fonts)
+      if (content === undefined) return undefined
+      // Its blur spreads it by three deviations, and its shadow casts it by its offset and spreads
+      // that by three of its own, as `drawGroup` measures them, here in its own coordinates.
+      const { blur = 0, shadow } = node
+      const blurred = grow(content, 3 * Math.max(0, blur))
+      const filtered =
+        shadow === undefined
+          ? blurred
+          : hull(blurred, grow(shift(blurred, shadow.x, shadow.y), 3 * Math.max(0, shadow.blur)))
+      return through(filtered, affineOf(node))
+    }
+    case "rect":
+    case "ellipse":
+    case "path": {
+      const bounds = unpainted(node.paint) ? undefined : boundsOf(node, fonts)
+      return bounds === undefined ? undefined : grow(bounds, strokeReach(node.paint.stroke))
+    }
+    case "text": {
+      if (node.paint.fontSize === 0) return undefined
+      if (Scene.isTextPath(node)) {
+        const bounds = boundsOf(node, fonts)
+        return bounds === undefined ? undefined : grow(bounds, strokeReach(node.paint.stroke))
+      }
+      const fitted = fitText(node, fonts)
+      return grow(textBounds(fitted, layoutText(fitted, fonts)), textReach(fitted, fonts))
+    }
+    default:
+      return boundsOf(node, fonts)
   }
 }
 
@@ -2065,7 +2176,7 @@ const draw = Effect.fnUntraced(function* (
  * A node as a frame lays it out, for an agent to check what it can't see: where it lands, in the
  * frame's pixels; for text in lines, the size it's drawn at once fitted, and whether it fits its
  * `maxWidth` and `maxHeight` there; for a stack with a size, its box and whether what it holds
- * overflows it.
+ * draws past it, where the clips around it let that show: what's faded out doesn't.
  *
  * @category rendering
  */
@@ -2076,27 +2187,53 @@ export interface Laid {
    */
   readonly node: string
   readonly kind: Scene.Node["kind"]
-  /** What it covers, in the frame's pixels; nothing for what draws nothing. */
+  /** What it covers, in the frame's pixels, inside the clips around it; nothing for what draws nothing. */
   readonly box: Bounds | undefined
-  readonly text?: { readonly text: string; readonly fontSize: number; readonly fits: boolean }
+  /**
+   * For text: what it says, the size it's drawn at once fitted, whether it fits its `maxWidth` and
+   * `maxHeight`, and the box its lines cover without its own box's padding, cut by the same clips,
+   * and whole, where they are whatever cuts them.
+   */
+  readonly text?: {
+    readonly text: string
+    readonly fontSize: number
+    readonly fits: boolean
+    readonly lines: Bounds | undefined
+    readonly whole: Bounds
+  }
   readonly stack?: { readonly box: Bounds; readonly overflows: boolean }
 }
 
 /**
  * Where each node of a frame lands once its stacks are laid out and its text is fitted, in the
- * frame's pixels, root first and a group's mask after what it holds: what `corte inspect --json`
- * prints as `layout`.
+ * frame's pixels, root first and a group's mask after what it holds, cut by the clips around it:
+ * what `corte inspect --json` prints as `layout`. What a fade or a clip hides whole is left out.
  *
  * @category rendering
  */
 export const layout = (scene: Scene.Frame, fonts: Metrics.Fonts): ReadonlyArray<Laid> => {
   const found: Array<Laid> = []
-  const visit = (node: Scene.Node, path: string, outside: Affine): void => {
+  // `seen`: where the groups above clip what they hold to, in the frame's pixels.
+  const visit = (node: Scene.Node, path: string, outside: Affine, seen: Bounds | undefined): void => {
+    if (fadedOut(node)) return
     const ink = boundsOf(node, fonts)
-    const box = ink === undefined ? undefined : through(ink, outside)
+    const drawn = ink === undefined ? undefined : through(ink, outside)
+    const box = drawn === undefined || seen === undefined ? drawn : meet(drawn, seen)
     if (node.kind === "text" && !Scene.isTextPath(node)) {
       const fitted = fitText(node, fonts)
-      const text = { text: node.text, fontSize: fitted.paint.fontSize, fits: textFits(fitted, fonts) }
+      const { bounds } = layoutText(fitted, fonts)
+      const own = through(
+        { left: bounds.left, top: bounds.top, right: bounds.left + bounds.width, bottom: bounds.bottom },
+        outside,
+      )
+      const lines = seen === undefined ? own : meet(own, seen)
+      const text = {
+        text: node.text,
+        fontSize: fitted.paint.fontSize,
+        fits: textFits(fitted, fonts),
+        lines,
+        whole: own,
+      }
       found.push({ node: path, kind: node.kind, box, text })
       return
     }
@@ -2105,18 +2242,43 @@ export const layout = (scene: Scene.Frame, fonts: Metrics.Fonts): ReadonlyArray<
       return
     }
     const inside = compose(outside, affineOf(node))
-    // A mask is drawn in the group's coordinates, stack or not.
-    const visitMask = () => node.mask?.forEach((child, index) => visit(child, maskPath(path, index), inside))
+    // Scaled to nothing, as a render leaves it out, it shows nothing, nor does anything it holds.
+    const back = invert(inside)
+    if (back === undefined) return
+    const { clip } = node
+    const clipped =
+      clip === undefined
+        ? undefined
+        : "d" in clip
+          ? pathBounds(clip.d)
+          : { left: clip.x, top: clip.y, right: clip.x + clip.width, bottom: clip.y + clip.height }
+    const within = (region: Bounds | undefined) =>
+      region === undefined ? seen : seen === undefined ? through(region, inside) : meet(through(region, inside), seen)
+    // Clipped away whole, it shows nothing.
+    if (clipped !== undefined && within(clipped) === undefined) return
+    // What it shows, in its own coordinates: what its clip and its mask both let through, as a render
+    // draws it. A mask that paints nothing there, empty or faded out, lets nothing through; its
+    // strokes paint too, past its shapes.
+    const painted = node.mask === undefined ? undefined : union(node.mask.map((child) => paintedOf(child, fonts)))
+    if (node.mask !== undefined && painted === undefined) return
+    const region = clipped === undefined ? painted : painted === undefined ? clipped : meet(clipped, painted)
+    if ((clipped !== undefined || painted !== undefined) && region === undefined) return
+    const shownWithin = within(region)
+    if (region !== undefined && shownWithin === undefined) return
+    // A mask is drawn in the group's coordinates, stack or not, cut by the clip, not by itself.
+    const visitMask = () =>
+      node.mask?.forEach((child, index) => visit(child, maskPath(path, index), inside, within(clipped)))
     if (node.stack === undefined) {
       found.push({ node: path, kind: node.kind, box })
-      node.children.forEach((child, index) => visit(child, childPath(path, index), inside))
+      node.children.forEach((child, index) => visit(child, childPath(path, index), inside, shownWithin))
       visitMask()
       return
     }
     const laid = stackPlacement(node, fonts)
     const { width, height, padding } = node.stack
     if (laid.box !== undefined && (width !== undefined || height !== undefined)) {
-      // What it holds overflows it past its padding, along a side it has a size on.
+      // What it holds overflows it past its padding, along a side it has a size on, where the clips
+      // around it, its own included, let what's past it show.
       const inset = insetOf(padding)
       const inner = {
         left: laid.box.left + inset.left,
@@ -2124,28 +2286,53 @@ export const layout = (scene: Scene.Frame, fonts: Metrics.Fonts): ReadonlyArray<
         right: laid.box.right - inset.right,
         bottom: laid.box.bottom - inset.bottom,
       }
+      // What's past it shows more than half a pixel of the frame along the side it runs past, and
+      // across it as much, or as little as a line drawn along that way has. It's measured in the
+      // stack's own coordinates, where its clip and its mask cut it, and the clips around it are
+      // brought back into them: a box around each, turned, can meet where they don't.
+      const pixels = { x: Math.hypot(inside.a, inside.b), y: Math.hypot(inside.c, inside.d) }
+      const around = seen === undefined ? undefined : through(seen, back)
+      const shows = (past: Bounds, along: "x" | "y") => {
+        const cut = region === undefined ? past : touch(past, region)
+        const shown = cut === undefined || around === undefined ? cut : touch(cut, around)
+        if (shown === undefined) return false
+        const width = (shown.right - shown.left) * pixels.x
+        const height = (shown.bottom - shown.top) * pixels.y
+        return along === "x"
+          ? width > 0.5 && (height > 0.5 || past.bottom === past.top)
+          : height > 0.5 && (width > 0.5 || past.right === past.left)
+      }
       const overflows = laid.placed.some(({ child, bounds, offset }) => {
-        if (bounds === undefined) return false
-        // Where it draws: its place, moved by its own `translate` and `transform`. A group without a
-        // size of its own reaches as far as what it holds, moved by theirs: past its own box, it's
-        // this stack that it overflows. One with a size overflows that itself.
-        const own = child.kind === "group" ? through(bounds, affineOf(child)) : bounds
+        // Where it draws: its place, moved by its own `translate` and `transform`, where it shows
+        // something. What shows nothing takes its place, but doesn't run past the box. A group
+        // without a size of its own reaches as far as what it shows, moved by their own: past its
+        // own box, it's this stack that it overflows. One with a size overflows that itself. Strokes
+        // are left out, as the stack leaves them out placing what it holds.
+        const shown = shownOf(child, fonts)
+        if (bounds === undefined || shown === undefined) return false
         const sized = child.kind === "group" && (child.stack?.width !== undefined || child.stack?.height !== undefined)
-        const reach = child.kind === "group" && !sized ? union([own, boundsOf(child, fonts)]) : own
-        if (reach === undefined) return false
-        const placed = shift(reach, offset.x, offset.y)
-        const across = width !== undefined && (placed.left < inner.left - 0.5 || placed.right > inner.right + 0.5)
-        const down = height !== undefined && (placed.top < inner.top - 0.5 || placed.bottom > inner.bottom + 0.5)
+        const own =
+          child.kind !== "group" ? touch(bounds, shown) : sized ? touch(through(bounds, affineOf(child)), shown) : shown
+        if (own === undefined) return false
+        const placed = shift(own, offset.x, offset.y)
+        const across =
+          width !== undefined &&
+          ((placed.left < inner.left - 0.5 && shows({ ...placed, right: Math.min(placed.right, inner.left) }, "x")) ||
+            (placed.right > inner.right + 0.5 && shows({ ...placed, left: Math.max(placed.left, inner.right) }, "x")))
+        const down =
+          height !== undefined &&
+          ((placed.top < inner.top - 0.5 && shows({ ...placed, bottom: Math.min(placed.bottom, inner.top) }, "y")) ||
+            (placed.bottom > inner.bottom + 0.5 && shows({ ...placed, top: Math.max(placed.top, inner.bottom) }, "y")))
         return across || down
       })
       found.push({ node: path, kind: node.kind, box, stack: { box: through(laid.box, inside), overflows } })
     } else found.push({ node: path, kind: node.kind, box })
     laid.placed.forEach(({ child, offset }, index) =>
-      visit(child, childPath(path, index), compose(inside, moved(offset.x, offset.y))),
+      visit(child, childPath(path, index), compose(inside, moved(offset.x, offset.y)), shownWithin),
     )
     visitMask()
   }
-  visit(scene.root, rootPath, identity)
+  visit(scene.root, rootPath, identity, undefined)
   return found
 }
 

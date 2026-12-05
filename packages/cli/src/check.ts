@@ -10,7 +10,8 @@ import { problemOf } from "./report.ts"
 // What `corte check` finds without drawing a pixel: it builds every frame's Scene IR, as a render
 // would, and names what a frame draws that the composition never declared, and the frames that
 // don't build, or that resvg, the default backend, couldn't draw. A render would stop at the first of
-// them, at its frame; this lists them all at once.
+// them, at its frame; this lists them all at once. It also lays each frame out as the renderer
+// does, and names text and stacks that don't fit their boxes, and text cut by the frame's edge.
 
 /** What a frame draws with, by the name the composition declares it under. */
 export interface Reference {
@@ -35,12 +36,159 @@ export interface Broken {
   readonly message: string
 }
 
+/** A box in the frame's pixels. */
+export interface Box {
+  readonly left: number
+  readonly top: number
+  readonly right: number
+  readonly bottom: number
+}
+
+/**
+ * Something wrong with the picture a frame draws, found in the renderer's own layout:
+ *
+ * - `text_overflow` (error): text with a `maxWidth` or `maxHeight` that doesn't fit them at its
+ *   smallest size.
+ * - `stack_overflow` (error): what a stack with a size holds runs past its box.
+ * - `text_off_frame` (warning): text whose lines hold still partly past the frame's edge; the
+ *   padding of a box around them doesn't count. Text that moves across it, as an entrance does,
+ *   and text wholly off the frame aren't reported.
+ * - `text_off_safe_area` (warning, with `--safe-area`): the same, past the safe area's edge.
+ */
+export interface Finding {
+  readonly code: "text_overflow" | "stack_overflow" | "text_off_frame" | "text_off_safe_area"
+  readonly severity: "error" | "warning"
+  /** Where it is in the frame's tree, as `corte inspect --json` prints it. */
+  readonly node: string
+  readonly text?: string
+  /** The shot it's in, by the name `--scene` takes; none while a transition blends two. */
+  readonly shot?: string
+  readonly firstFrame: number
+  readonly lastFrame: number
+  readonly frames: number
+  /** What it covers on its first frame, in the frame's pixels. */
+  readonly box: Box
+  /** Where it should be: the frame, the safe area, or the stack's box. */
+  readonly within?: Box
+  /** What's wrong, and what to change. */
+  readonly message: string
+}
+
 /** What `corte check` found. */
 export interface Report {
+  /** How many frames it checked: all of them. */
   readonly frames: number
   readonly undeclared: ReadonlyArray<Undeclared>
   readonly broken: ReadonlyArray<Broken>
+  readonly picture: ReadonlyArray<Finding>
 }
+
+/** How `corte check` looks at the picture. */
+export interface Options {
+  /** The share of the frame's width and height kept clear at each edge, as a platform's interface needs. */
+  readonly safeArea?: number
+}
+
+// How far, and past which edges, a box runs out of another.
+const past = (box: Box, within: Box) =>
+  (
+    [
+      ["left", within.left - box.left],
+      ["top", within.top - box.top],
+      ["right", box.right - within.right],
+      ["bottom", box.bottom - within.bottom],
+    ] as const
+  )
+    .flatMap(([edge, by]) => (by > 0.5 ? [`${edge} by ${Math.round(by)} px`] : []))
+    .join(", ")
+
+// Whether text's lines hold still from one frame to the next: the same top and bottom, and the same
+// left, right or middle, whichever its anchor holds while what it says changes, as a counter's does.
+// Text that moves, or scales, moves them all. The same but for the rounding of the numbers that place
+// it: text that moves a fraction of a pixel a frame is still moving.
+const holds = (before: Box, now: Box) => {
+  const same = (one: number, other: number) => Math.abs(one - other) < 1e-3
+  return (
+    same(before.top, now.top) &&
+    same(before.bottom, now.bottom) &&
+    (same(before.left, now.left) ||
+      same(before.right, now.right) ||
+      same(before.left + before.right, now.left + now.right))
+  )
+}
+
+/** What's wrong with one frame's picture, before it's gathered over frames. */
+const pictureOf = (
+  laid: ReadonlyArray<Svg.Laid>,
+  before: ReadonlyMap<string, Box>,
+  frame: Box,
+  safe: Box | undefined,
+) =>
+  laid.flatMap(
+    ({ node, text, stack, box }): ReadonlyArray<Omit<Finding, "firstFrame" | "lastFrame" | "frames" | "shot">> => {
+      if (box === undefined) return []
+      if (stack?.overflows === true) {
+        return [
+          {
+            code: "stack_overflow",
+            severity: "error",
+            node,
+            box,
+            within: stack.box,
+            message: `What the stack at ${node} holds runs past its box: give it more room, less in it, or text that fits (minFontSize)`,
+          },
+        ]
+      }
+      if (text === undefined) return []
+      const quoted = JSON.stringify(text.text.length > 40 ? `${text.text.slice(0, 39)}…` : text.text)
+      const found: Array<Omit<Finding, "firstFrame" | "lastFrame" | "frames" | "shot">> = []
+      if (!text.fits) {
+        found.push({
+          code: "text_overflow",
+          severity: "error",
+          node,
+          text: text.text,
+          box,
+          message: `Text ${quoted} at ${node} doesn't fit its maxWidth and maxHeight even at ${text.fontSize.toFixed(1)} px: shorten it, give it more room, or a smaller minFontSize`,
+        })
+      }
+      // The edges are about its lines, not the padding of a box around them. Only text that holds
+      // still: one moving across the edge is on its way in or out. Whether it moves is told from
+      // its lines whole: a clip can hold one edge of what shows still while the text moves.
+      const { lines, whole } = text
+      // By where it is in the tree, whatever it says: a counter that ticks holds still.
+      const still = before.get(node)
+      if (lines === undefined || still === undefined || !holds(still, whole)) return found
+      const onFrame = past(lines, frame)
+      const onScreen =
+        lines.right > frame.left && lines.left < frame.right && lines.bottom > frame.top && lines.top < frame.bottom
+      if (onFrame !== "" && onScreen) {
+        found.push({
+          code: "text_off_frame",
+          severity: "warning",
+          node,
+          text: text.text,
+          box: lines,
+          within: frame,
+          message: `Text ${quoted} at ${node} runs past the frame's ${onFrame}: move it in, or wrap it with maxWidth`,
+        })
+      } else if (safe !== undefined && onScreen) {
+        const offSafe = past(lines, safe)
+        if (offSafe !== "") {
+          found.push({
+            code: "text_off_safe_area",
+            severity: "warning",
+            node,
+            text: text.text,
+            box: lines,
+            within: safe,
+            message: `Text ${quoted} at ${node} runs past the safe area's ${offSafe}: move it in, or wrap it with maxWidth`,
+          })
+        }
+      }
+      return found
+    },
+  )
 
 /** Every font, image, video and source a node draws with, inputs to sources and masks included. */
 export const references = (node: Scene.Node): ReadonlyArray<Reference> => {
@@ -83,8 +231,8 @@ const placeholders = (assets: Composition.Prepared<unknown>["assets"]): Svg.Href
   video: () => "",
 })
 
-/** Builds the Scene IR of each of a prepared composition's frames, and says what isn't declared. */
-export const check = Effect.fnUntraced(function* <E>(prepared: Composition.Prepared<E>) {
+/** Builds the Scene IR of each of a prepared composition's frames, and says what isn't declared and what doesn't fit. */
+export const check = Effect.fnUntraced(function* <E>(prepared: Composition.Prepared<E>, options: Options = {}) {
   const { assets } = prepared
   const declared = {
     font: new Set(Object.keys(assets.fonts.families)),
@@ -94,6 +242,24 @@ export const check = Effect.fnUntraced(function* <E>(prepared: Composition.Prepa
   }
   const undeclared = new Map<string, { -readonly [K in keyof Undeclared]: Undeclared[K] }>()
   const broken = new Map<string, { -readonly [K in keyof Broken]: Broken[K] }>()
+  const picture = new Map<string, { -readonly [K in keyof Finding]: Finding[K] }>()
+  const { width, height } = prepared.video
+  const whole: Box = { left: 0, top: 0, right: width, bottom: height }
+  const margin = options.safeArea
+  const safe: Box | undefined =
+    margin === undefined
+      ? undefined
+      : { left: width * margin, top: height * margin, right: width * (1 - margin), bottom: height * (1 - margin) }
+  // The shot a frame shows, but none while a transition blends two: what's found then may be in either.
+  const within = (frame: number, span: { readonly startFrame: number; readonly durationInFrames: number }) =>
+    frame >= span.startFrame && frame < span.startFrame + span.durationInFrames
+  const shotAt = (frame: number) =>
+    prepared.scenes.some(({ transition }) => transition !== undefined && within(frame, transition))
+      ? undefined
+      : prepared.scenes.find((scene) => within(frame, scene))?.name
+  // Where the lines of the text at each node were on the frame before, to tell text that holds still
+  // from text that moves.
+  let before = new Map<string, Box>()
   for (let frame = 0; frame < prepared.video.durationInFrames; frame++) {
     const built = yield* Effect.exit(prepared.sceneAt(Composition.FrameIndex.make(frame)))
     if (Exit.isFailure(built)) {
@@ -119,6 +285,26 @@ export const check = Effect.fnUntraced(function* <E>(prepared: Composition.Prepa
         broken.set(id, { firstFrame: frame, frames: 1, code, message })
       } else seen.frames++
     }
+    // The picture, as the renderer lays it out: each finding once for a node, its text and its shot.
+    const laid = Svg.layout(built.value, assets.fonts)
+    const shot = shotAt(frame)
+    for (const found of pictureOf(laid, before, whole, safe)) {
+      const id = `${found.code}|${found.node}|${found.text ?? ""}|${shot ?? ""}`
+      const seen = picture.get(id)
+      if (seen === undefined) {
+        picture.set(id, {
+          ...found,
+          ...(shot === undefined ? {} : { shot }),
+          firstFrame: frame,
+          lastFrame: frame,
+          frames: 1,
+        })
+      } else {
+        seen.lastFrame = frame
+        seen.frames++
+      }
+    }
+    before = new Map(laid.flatMap(({ node, text }) => (text?.lines === undefined ? [] : [[node, text.whole]])))
     // Each name once a frame.
     const named = new Map(
       references(built.value.root).map((reference) => [`${reference.kind}:${reference.key}`, reference]),
@@ -138,6 +324,7 @@ export const check = Effect.fnUntraced(function* <E>(prepared: Composition.Prepa
     frames: prepared.video.durationInFrames,
     undeclared: [...undeclared.values()],
     broken: [...broken.values()],
+    picture: [...picture.values()],
   }
   return report
 })
