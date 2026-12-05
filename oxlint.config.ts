@@ -154,6 +154,25 @@ export default defineConfig({
       },
     },
     {
+      // The docs site's build and scripts use Effect's platform services, as AGENTS.md asks: files,
+      // paths and processes through FileSystem, Path and ChildProcessSpawner, with the Bun layers.
+      files: ["apps/docs/**"],
+      rules: {
+        "eslint/no-restricted-imports": [
+          "error",
+          {
+            patterns: [
+              {
+                group: ["node:*", "fs", "fs/*", "path", "os", "child_process", "util"],
+                message:
+                  "Use Effect's platform services: FileSystem, Path and ChildProcessSpawner, provided by @effect/platform-bun's layers",
+              },
+            ],
+          },
+        ],
+      },
+    },
+    {
       // The Effect UI adapter speaks Effect UI's untyped side: an element's props are a
       // Record<string, unknown>, a builder's `children` implementation returns unknown as Effect UI's
       // own do, and a component's defect is any value. It assembles scene nodes that Scene.decode checks.

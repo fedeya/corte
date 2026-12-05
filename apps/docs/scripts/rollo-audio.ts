@@ -6,11 +6,10 @@
 // second of its own end before it and of its start after it, and the page loops the middle
 // (src/rollo/cinema.ts, `loops`): wherever the decoder puts the seam, the sound either side of it
 // is the loop's own.
-import { spawnSync } from "node:child_process"
-import { mkdtempSync, writeFileSync } from "node:fs"
-import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { BunRuntime, BunServices } from "@effect/platform-bun"
+import { Console, Effect, FileSystem, Path } from "effect"
 import { clatterLoop, rate } from "../src/rollo/clatter.ts"
+import { run } from "./command.ts"
 
 const wav = (samples: Float32Array): Uint8Array => {
   const data = new DataView(new ArrayBuffer(44 + samples.length * 2))
@@ -38,24 +37,23 @@ const wav = (samples: Float32Array): Uint8Array => {
 /** Seconds of the loop's own sound on either side of it. */
 const pad = 0.5
 
-const directory = mkdtempSync(join(tmpdir(), "rollo-"))
-const out = join(import.meta.dirname, "../public/rollo")
-const loops: ReadonlyArray<readonly [string, Float32Array]> = [["clatter", clatterLoop()]]
-for (const [name, samples] of loops) {
-  const edge = Math.min(samples.length, Math.round(pad * rate))
-  const padded = new Float32Array(samples.length + edge * 2)
-  padded.set(samples.subarray(samples.length - edge), 0)
-  padded.set(samples, edge)
-  padded.set(samples.subarray(0, edge), edge + samples.length)
-  const source = join(directory, `${name}.wav`)
-  writeFileSync(source, wav(padded))
-  const encode = spawnSync(
-    "ffmpeg",
-    ["-loglevel", "error", "-y", "-i", source, "-b:a", "96k", join(out, `${name}.mp3`)],
-    { encoding: "utf8" },
-  )
-  if (encode.status !== 0) {
-    throw new Error(`ffmpeg failed on ${name}: ${encode.stderr}`)
+const program = Effect.gen(function* () {
+  const fs = yield* FileSystem.FileSystem
+  const path = yield* Path.Path
+  const directory = yield* fs.makeTempDirectoryScoped({ prefix: "rollo-" })
+  const out = yield* path.fromFileUrl(new URL("../public/rollo", import.meta.url))
+  const loops: ReadonlyArray<readonly [string, Float32Array]> = [["clatter", clatterLoop()]]
+  for (const [name, samples] of loops) {
+    const edge = Math.min(samples.length, Math.round(pad * rate))
+    const padded = new Float32Array(samples.length + edge * 2)
+    padded.set(samples.subarray(samples.length - edge), 0)
+    padded.set(samples, edge)
+    padded.set(samples.subarray(0, edge), edge + samples.length)
+    const source = path.join(directory, `${name}.wav`)
+    yield* fs.writeFile(source, wav(padded))
+    yield* run("ffmpeg", ["-loglevel", "error", "-y", "-i", source, "-b:a", "96k", path.join(out, `${name}.mp3`)])
+    yield* Console.log(`${name}: ${(samples.length / rate).toFixed(3)} s loop → public/rollo/${name}.mp3`)
   }
-  process.stdout.write(`${name}: ${(samples.length / rate).toFixed(3)} s loop → public/rollo/${name}.mp3\n`)
-}
+})
+
+BunRuntime.runMain(program.pipe(Effect.scoped, Effect.provide(BunServices.layer)))

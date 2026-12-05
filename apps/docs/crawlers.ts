@@ -1,10 +1,9 @@
-import * as fs from "node:fs/promises"
-import * as path from "node:path"
-import { Option, Schema } from "effect"
+import { BunFileSystem, BunPath } from "@effect/platform-bun"
+import { Array, Data, Effect, FileSystem, Layer, Option, Order, Path, Schema } from "effect"
 import { MarkdownParser } from "effect/ui/html"
 import type { Plugin } from "vite"
 import { GuideFrontmatter, GuideIslands } from "./src/markdown.ts"
-import { inlineMarkdown, Reference } from "./src/reference.ts"
+import { inlineMarkdown, ReferenceJson } from "./src/reference.ts"
 import { SiteRoute } from "./src/routes.ts"
 
 // The files a crawler or an agent asks a site for, written once its pages are prerendered:
@@ -15,15 +14,39 @@ import { SiteRoute } from "./src/routes.ts"
 // - `llms.txt` (https://llmstxt.org), what corte is and where each guide and module is, for an
 //   agent; each guide as Markdown at its own path plus `.md`, and every guide in one
 //   `llms-full.txt`.
+//
+// It also fails the build while a page points at a card that og/cards.ts hasn't rendered.
+
+/** A page points at a card that isn't in the build. */
+export class MissingCardsError extends Data.TaggedError("MissingCardsError")<{
+  readonly cards: ReadonlyArray<string>
+  readonly message: string
+}> {}
+
+const missingCards = (cards: ReadonlyArray<string>) =>
+  new MissingCardsError({
+    cards,
+    message: `No card for ${cards.join(", ")}: a page points at it. Render the cards with \`bun run --cwd apps/docs og\`.`,
+  })
+
+/** A guide's Markdown that the site's parser refuses. */
+export class GuideError extends Data.TaggedError("GuideError")<{
+  readonly file: string
+  readonly message: string
+  readonly cause: unknown
+}> {}
 
 interface Options {
   /** Where the site is served, such as `https://corte.example`. */
   readonly origin: string
-  /** The guides' Markdown. */
+  /** The guides' Markdown, from the project's root. */
   readonly content: string
-  /** The API reference `scripts/api.ts` writes. */
+  /** The API reference `scripts/api.ts` writes, from the project's root. */
   readonly reference: string
 }
+
+/** The platform the build runs on: Vite runs in Node, and these Bun layers are Node's. */
+const platform = Layer.mergeAll(BunFileSystem.layer, BunPath.layer)
 
 export const crawlers = (options: Options): Plugin => ({
   name: "corte-docs:crawlers",
@@ -31,107 +54,111 @@ export const crawlers = (options: Options): Plugin => ({
   // After the build, so the pages it reads are the prerendered ones.
   buildApp: {
     order: "post",
-    async handler(builder) {
+    handler: (builder) => {
       const client = builder.environments["client"]
-      if (client === undefined) throw new Error("crawlers: the build has no client environment to write into")
-      const outDir = path.resolve(client.config.root, client.config.build.outDir)
-      const absolute = (pathname: string) => new URL(pathname, options.origin).href
-      // A guide's Markdown is at its page's path plus `.md`.
-      const guideMarkdown = (slug: string) => absolute(`${SiteRoute.print(SiteRoute.Guide({ params: { slug } }))}.md`)
-      const modulePage = (module: string) => absolute(SiteRoute.print(SiteRoute.Reference({ params: { module } })))
-
-      await cardsExist(outDir)
-      const pages = await prerendered(outDir)
-      const guides = await readGuides(options.content)
-      const modules = Schema.decodeUnknownSync(Reference)(JSON.parse(await fs.readFile(options.reference, "utf8")))
-
-      const intro = [
-        "# corte",
-        "",
-        "> A video library made for coding agents: a film is one TypeScript file, and corte gives an agent everything a film needs (picture, 3D, voices, music, captions) and a way to check each of them without eyes or ears, in commands that print what a frame shows and how a mix sounds.",
-        "",
-        "corte is built on Effect and Effect UI: a view is a pure function of its inputs, and what can fail and what a film needs are in the types. It runs on Bun and encodes with FFmpeg. Install it with `bun add corte effect @effect/platform-bun`, and give a coding agent its skill with `bunx corte install skill`.",
-      ]
-      const llms = [
-        ...intro,
-        "",
-        "## Guides",
-        "",
-        ...guides.map((guide) => `- [${guide.title}](${guideMarkdown(guide.slug)}): ${guide.summary}`),
-        "",
-        ...(["authoring", "rendering"] as const).flatMap((group) => [
-          `## API reference: ${group}`,
-          "",
-          ...modules
-            .filter((module) => module.group === group)
-            .map((module) => `- [corte/${module.name}](${modulePage(module.slug)}): ${inlineMarkdown(module.summary)}`),
-          "",
-        ]),
-        "## Optional",
-        "",
-        `- [Every guide in one file](${absolute("/llms-full.txt")}): the guides above, in order, as Markdown`,
-        "",
-      ]
-
-      await Promise.all([
-        write(outDir, "sitemap.xml", sitemap(pages)),
-        write(
-          outDir,
-          "robots.txt",
-          ["User-agent: *", "Allow: /", "", `Sitemap: ${absolute("/sitemap.xml")}`, ""].join("\n"),
-        ),
-        write(outDir, "llms.txt", llms.join("\n")),
-        write(outDir, "llms-full.txt", [...intro, "", ...guides.map((guide) => guide.markdown)].join("\n")),
-        ...guides.map((guide) => write(outDir, `docs/${guide.slug}.md`, guide.markdown)),
-      ])
+      if (client === undefined) return Promise.reject(new Error("crawlers: the build has no client environment"))
+      const { root, build } = client.config
+      return Effect.runPromise(write({ ...options, root, outDir: build.outDir }).pipe(Effect.provide(platform)))
     },
   },
 })
 
-const write = (outDir: string, file: string, text: string) =>
-  fs
-    .mkdir(path.dirname(path.join(outDir, file)), { recursive: true })
-    .then(() => fs.writeFile(path.join(outDir, file), text))
+const write = Effect.fnUntraced(function* (options: Options & { readonly root: string; readonly outDir: string }) {
+  const fs = yield* FileSystem.FileSystem
+  const path = yield* Path.Path
+  const outDir = path.resolve(options.root, options.outDir)
+  const absolute = (pathname: string) => new URL(pathname, options.origin).href
+  // A guide's Markdown is at its page's path plus `.md`.
+  const guideMarkdown = (slug: string) => absolute(`${SiteRoute.print(SiteRoute.Guide({ params: { slug } }))}.md`)
+  const modulePage = (module: string) => absolute(SiteRoute.print(SiteRoute.Reference({ params: { module } })))
 
-/** The canonical URL of every page built, but those kept out of search. */
-const prerendered = async (outDir: string): Promise<ReadonlyArray<string>> => {
-  const files = await fs.readdir(outDir, { recursive: true })
-  const urls = await Promise.all(
-    files
-      .filter((file) => file.endsWith(".html") && file !== "404.html")
-      .map(async (file) => {
-        const html = await fs.readFile(path.join(outDir, file), "utf8")
+  const pages = yield* builtPages(outDir)
+  const missing = yield* Effect.filter(Array.dedupe(pages.flatMap((page) => page.cards)), (card) =>
+    Effect.map(fs.exists(path.join(outDir, card)), (found) => !found),
+  )
+  if (missing.length > 0) return yield* missingCards(missing)
+
+  const guides = yield* readGuides(path.resolve(options.root, options.content))
+  const modules = yield* Schema.decodeEffect(ReferenceJson)(
+    yield* fs.readFileString(path.resolve(options.root, options.reference)),
+  )
+
+  const intro = [
+    "# corte",
+    "",
+    "> A video library made for coding agents: a film is one TypeScript file, and corte gives an agent everything a film needs (picture, 3D, voices, music, captions) and a way to check each of them without eyes or ears, in commands that print what a frame shows and how a mix sounds.",
+    "",
+    "corte is built on Effect and Effect UI: a view is a pure function of its inputs, and what can fail and what a film needs are in the types. It runs on Bun and encodes with FFmpeg. Install it with `bun add corte effect @effect/platform-bun`, and give a coding agent its skill with `bunx corte install skill`.",
+  ]
+  const llms = [
+    ...intro,
+    "",
+    "## Guides",
+    "",
+    ...guides.map((guide) => `- [${guide.title}](${guideMarkdown(guide.slug)}): ${guide.summary}`),
+    "",
+    ...(["authoring", "rendering"] as const).flatMap((group) => [
+      `## API reference: ${group}`,
+      "",
+      ...modules
+        .filter((module) => module.group === group)
+        .map((module) => `- [corte/${module.name}](${modulePage(module.slug)}): ${inlineMarkdown(module.summary)}`),
+      "",
+    ]),
+    "## Optional",
+    "",
+    `- [Every guide in one file](${absolute("/llms-full.txt")}): the guides above, in order, as Markdown`,
+    "",
+  ]
+  // By URL: a prefix sorts before what extends it, so the home comes first.
+  const listed = Array.sort(
+    pages.flatMap((page) => (page.canonical === undefined ? [] : [page.canonical])),
+    Order.String,
+  )
+
+  const files = [
+    { file: "sitemap.xml", text: sitemap(listed) },
+    {
+      file: "robots.txt",
+      text: ["User-agent: *", "Allow: /", "", `Sitemap: ${absolute("/sitemap.xml")}`, ""].join("\n"),
+    },
+    { file: "llms.txt", text: llms.join("\n") },
+    { file: "llms-full.txt", text: [...intro, "", ...guides.map((guide) => guide.markdown)].join("\n") },
+    ...guides.map((guide) => ({ file: `docs/${guide.slug}.md`, text: guide.markdown })),
+  ]
+  yield* Effect.forEach(
+    files,
+    ({ file, text }) =>
+      fs
+        .makeDirectory(path.dirname(path.join(outDir, file)), { recursive: true })
+        .pipe(Effect.andThen(fs.writeFileString(path.join(outDir, file), text))),
+    { concurrency: "unbounded", discard: true },
+  )
+})
+
+/**
+ * What each built page says about itself: its canonical URL, unless it keeps out of search
+ * (`noindex`), and the cards it points at, as paths.
+ */
+const builtPages = Effect.fnUntraced(function* (outDir: string) {
+  const fs = yield* FileSystem.FileSystem
+  const path = yield* Path.Path
+  const files = (yield* fs.readDirectory(outDir, { recursive: true })).filter((file) => file.endsWith(".html"))
+  return yield* Effect.forEach(
+    files,
+    (file) =>
+      Effect.map(fs.readFileString(path.join(outDir, file)), (html) => {
         const noindex = /<meta\b[^>]*\bname="robots"[^>]*\bcontent="[^"]*noindex/.test(html)
         const link = /<link\b[^>]*\brel="canonical"[^>]*>/.exec(html)?.[0]
         const href = link === undefined ? undefined : /\bhref="([^"]+)"/.exec(link)?.[1]
-        return noindex || href === undefined ? [] : [href]
+        const cards = [...html.matchAll(/<meta\b[^>]*\bproperty="og:image"[^>]*\bcontent="([^"]+)"/g)].map(
+          ([, url]) => new URL(url ?? "").pathname,
+        )
+        return { canonical: noindex || file === "404.html" ? undefined : href, cards }
       }),
+    { concurrency: "unbounded" },
   )
-  // By URL: a prefix sorts before what extends it, so the home comes first.
-  return urls.flat().sort()
-}
-
-/** Fails the build while a page points at a card og/cards.ts hasn't rendered. */
-const cardsExist = async (outDir: string) => {
-  const files = (await fs.readdir(outDir, { recursive: true })).filter((file) => file.endsWith(".html"))
-  const missing = new Set<string>()
-  for (const file of files) {
-    const html = await fs.readFile(path.join(outDir, file), "utf8")
-    for (const [, url] of html.matchAll(/<meta\b[^>]*\bproperty="og:image"[^>]*\bcontent="([^"]+)"/g)) {
-      const card = new URL(url ?? "").pathname
-      const found = await fs.stat(path.join(outDir, card)).then(
-        () => true,
-        () => false,
-      )
-      if (!found) missing.add(card)
-    }
-  }
-  if (missing.size > 0) {
-    throw new Error(
-      `No card for ${[...missing].join(", ")}: a page points at it. Render the cards with \`bun run --cwd apps/docs og\`.`,
-    )
-  }
-}
+})
 
 const escapeXml = (text: string) =>
   text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;")
@@ -146,22 +173,28 @@ const sitemap = (urls: ReadonlyArray<string>) =>
   ].join("\n")
 
 /** The guides, in the site's order, each as Markdown that stands alone: its title and summary first. */
-export const readGuides = async (content: string) => {
-  const files = (await fs.readdir(content)).filter((file) => file.endsWith(".md"))
-  const guides = await Promise.all(
-    files.map(async (file) => {
-      const source = await fs.readFile(path.join(content, file), "utf8")
-      const { frontmatter } = MarkdownParser.parseMarkdownWithFrontmatter(source, {
-        islands: GuideIslands,
-        frontmatter: GuideFrontmatter,
+export const readGuides = Effect.fnUntraced(function* (content: string) {
+  const fs = yield* FileSystem.FileSystem
+  const path = yield* Path.Path
+  const files = (yield* fs.readDirectory(content)).filter((file) => file.endsWith(".md"))
+  const guides = yield* Effect.forEach(files, (file) =>
+    Effect.gen(function* () {
+      const source = yield* fs.readFileString(path.join(content, file))
+      const { frontmatter } = yield* Effect.try({
+        try: () =>
+          MarkdownParser.parseMarkdownWithFrontmatter(source, { islands: GuideIslands, frontmatter: GuideFrontmatter }),
+        catch: (cause) => new GuideError({ file, message: `${file}: ${String(cause)}`, cause }),
       })
-      const meta = Schema.decodeUnknownSync(GuideFrontmatter)(Option.getOrElse(frontmatter, () => ({})))
+      const meta = yield* Schema.decodeUnknownEffect(GuideFrontmatter)(Option.getOrElse(frontmatter, () => ({})))
       const body = callouts(source.replace(/^---\n[\s\S]*?\n---\n/, "").trim())
       return { slug: file.replace(/\.md$/, ""), ...meta, markdown: `# ${meta.title}\n\n> ${meta.summary}\n\n${body}\n` }
     }),
   )
-  return guides.sort((a, b) => a.order - b.order)
-}
+  return Array.sort(
+    guides,
+    Order.mapInput(Order.Number, (guide: (typeof guides)[number]) => guide.order),
+  )
+})
 
 /** The site's `:::Callout{tone="tip"}` islands as the blockquotes any Markdown reader knows. */
 const callouts = (markdown: string) =>
