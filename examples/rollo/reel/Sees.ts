@@ -1,5 +1,6 @@
 import { Composition, Film, Foley, Video } from "corte"
 import { keyAssets } from "../keys.ts"
+import { opening, openingBox, showSize } from "./held.ts"
 import { color, Dust, font, type Format, fps, onTwos, per, Print, Printed, wide } from "../look.ts"
 import { foley, foleyAssets, key } from "../sounds.ts"
 import {
@@ -56,21 +57,41 @@ const snapAt = 7.5
 /** When Clac has landed from the snap, and schemes. */
 const schemeAt = snapAt + 0.6
 
-/** The frame Clac holds up: the stage after the cut, an empty floor and a beret on it. */
-const Evidence = (h: Video.H, x: number, y: number, size: number) =>
-  h.group
-    .translateBy({ x, y })
-    .transform({ scale: size })
+/**
+ * What Clac shows the machine, in the frame it holds: the stage after the cut, an empty floor and a
+ * beret on it. Drawn with Clac's drawing, at its feet (`x`, `ground`), `tall` high and squashed as
+ * it is, in the trace's own pixels, and clipped to the frame's inside: so it fills the frame to its
+ * edge and goes under the thumb.
+ */
+const Evidence = (h: Video.H, x: number, ground: number, tall: number, squash: number) => {
+  const scale = tall / showSize.height
+  const box = openingBox
+  const floorAt = box.y + box.height * 0.69
+  return h.group
+    .translateBy({ x, y: ground })
+    .transform({ scaleY: squash, scaleX: 2 - squash })
     .children(
-      h.rect.geometry({ x: -64, y: -80, width: 128, height: 160 }).style({ fill: color.light }),
-      h.rect.geometry({ x: -64, y: 31, width: 128, height: 49 }).style({ fill: color.mid }),
-      h.path.geometry({ d: "M -64 31 L 64 31" }).style({ stroke: { color: color.ink, width: 3 } }),
-      Beret(h, 18, 32, 0, 46),
+      h.group
+        .translateBy({ x: (-showSize.width / 2) * scale, y: -showSize.height * scale })
+        .transform({ scale })
+        .children(
+          h.group
+            .clip({ d: opening })
+            .children(
+              h.rect
+                .geometry({ x: box.x, y: box.y, width: box.width, height: box.height })
+                .style({ fill: color.light }),
+              h.rect
+                .geometry({ x: box.x, y: floorAt, width: box.width, height: box.y + box.height - floorAt })
+                .style({ fill: color.mid }),
+              h.path
+                .geometry({ d: `M ${box.x} ${floorAt} L ${box.x + box.width} ${floorAt}` })
+                .style({ stroke: { color: color.ink, width: 16 } }),
+              Beret(h, box.x + box.width * 0.62, floorAt, 0, box.width * 0.36),
+            ),
+        ),
     )
-
-/** A circle as a path, for a clip. */
-const circle = (x: number, y: number, r: number) =>
-  `M ${x - r} ${y} a ${r} ${r} 0 1 0 ${2 * r} 0 a ${r} ${r} 0 1 0 ${-2 * r} 0 Z`
+}
 
 const Stage3 = (h: Video.H, f: Format, at: Staging, t: number, frame: number) => {
   const { clac: c, machine: m } = at
@@ -113,16 +134,7 @@ const Stage3 = (h: Video.H, f: Format, at: Staging, t: number, frame: number) =>
       : showing
         ? Crowned(h, "clac-show", c.x, c.ground, 560 * c.size, 1 - 0.012 * bob)
         : Crowned(h, "clac-scheme", c.x, c.ground, 560 * c.size, 1 - 0.015 * Math.abs(Math.sin(Math.PI * t * 4)))
-  const showingFrame =
-    showing && !leaping
-      ? [
-          Evidence(h, c.x + 0.262 * 560 * c.size, c.ground - 0.59 * 560 * c.size * (1 - 0.012 * bob), c.size),
-          // The thumb holds the frame over the picture's corner: Clac drawn again, only round it.
-          h.group
-            .clip({ d: circle(c.x + 87 * c.size, c.ground - 236 * c.size * (1 - 0.012 * bob), 20 * c.size) })
-            .children(Crowned(h, "clac-show", c.x, c.ground, 560 * c.size, 1 - 0.012 * bob)),
-        ]
-      : []
+  const showingFrame = showing && !leaping ? [Evidence(h, c.x, c.ground, 560 * c.size, 1 - 0.012 * bob)] : []
   const machine = [
     Typewriter(h, m.x, m.ground, t, frame, lines, 420 * m.size),
     ...(t < snapAt ? [Sheet(h, m.x + 10 * m.size, m.ground - 290 * m.size, t, lines, 440 * m.size, 46 * m.size)] : []),
