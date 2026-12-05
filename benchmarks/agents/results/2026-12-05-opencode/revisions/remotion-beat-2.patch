@@ -1,0 +1,32 @@
+ index.tsx | 7 ++++---
+ 1 file changed, 4 insertions(+), 3 deletions(-)
+
+diff --git a/index.tsx b/index.tsx
+index 67de4c8..9297cc4 100644
+--- a/index.tsx
++++ b/index.tsx
+@@ -9,12 +9,13 @@ import {
+ } from "remotion";
+ 
+ const FPS = 30;
+-const BPM = 120;
++const BPM = 100;
+ const BEATS_PER_BAR = 4;
+ const FRAMES_PER_BEAT = (FPS * 60) / BPM;
+ const FRAMES_PER_BAR = FRAMES_PER_BEAT * BEATS_PER_BAR;
+ const FLASH_FRAMES = FPS / 10;
+-const BAR_COLORS = ["#FF0000", "#0000FF", "#00FF00", "#FFFF00"];
++const GREEN = "#00FF00";
++const BAR_COLORS = ["#FF0000", GREEN, "#0000FF", "#FFFF00"];
+ 
+ function Beat() {
+   const frame = useCurrentFrame();
+@@ -37,7 +38,7 @@ function Beat() {
+         <div style={{ width: 120, height: 120, backgroundColor: "#FFFFFF" }} />
+       )}
+       <Html5Audio src={staticFile("click.wav")} />
+-      <Sequence from={2 * FRAMES_PER_BAR} layout="none">
++      <Sequence from={BAR_COLORS.indexOf(GREEN) * FRAMES_PER_BAR} layout="none">
+         <Html5Audio src={staticFile("hit.wav")} />
+       </Sequence>
+     </AbsoluteFill>
