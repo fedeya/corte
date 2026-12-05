@@ -994,14 +994,20 @@ main {
   opacity: 1;
 }
 
+/* Hidden, a card is out of the tab order as well as out of sight: it goes once it has faded. */
 .rollo-end {
   opacity: 0;
+  visibility: hidden;
   pointer-events: none;
-  transition: opacity 0.6s;
+  transition:
+    opacity 0.6s,
+    visibility 0s 0.6s;
 }
 .rollo-end.on {
   opacity: 1;
+  visibility: visible;
   pointer-events: auto;
+  transition: opacity 0.6s;
 }
 /* The command in chalk white, whatever the highlighter colors it, so it reads on the black card. */
 .rollo-end .install,
@@ -1076,6 +1082,9 @@ html:has(.home-rollo) {
 }
 .reel-chapter.lit .hero-copy {
   pointer-events: auto;
+}
+.reel-chapter.dim .hero-copy {
+  visibility: hidden;
 }
 .hero-copy h1 {
   margin: 0;
@@ -1165,14 +1174,22 @@ html:has(.home-rollo) {
   .reel-chapter.lit .under-hero {
     pointer-events: auto;
   }
+  .reel-chapter.dim .under-hero {
+    visibility: hidden;
+  }
   .under-end {
     opacity: 0;
+    visibility: hidden;
     pointer-events: none;
-    transition: opacity 0.6s;
+    transition:
+      opacity 0.6s,
+      visibility 0s 0.6s;
   }
   .under-end.on {
     opacity: 1;
+    visibility: visible;
     pointer-events: auto;
+    transition: opacity 0.6s;
   }
   .rollo-under p {
     margin: 0;

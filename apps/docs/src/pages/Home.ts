@@ -124,6 +124,8 @@ const Projection = Mount.makeStream(
             const lights = Math.min(1, Math.max(0, (scrolled - first.top) / preroll))
             first.element.style.setProperty("--lights", lights.toFixed(3))
             first.element.classList.toggle("lit", lights < 0.25)
+            // Gone once the lights are a third down: then its links are out of the tab order too.
+            first.element.classList.toggle("dim", lights >= 1 / 3)
           }
           // The picture goes to the last chapter whose screen has come into view.
           const near = at(scrolled + window.innerHeight)

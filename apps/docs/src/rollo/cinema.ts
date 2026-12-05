@@ -136,8 +136,10 @@ const loopPad = 0.5
 
 /**
  * The reel as stills, drawn on a canvas: heavier to load, but any frame is on the screen the moment
- * it is asked for. The stills load nearest first, ahead of the reel more than behind it; until a
- * frame has come, the nearest that has stands in.
+ * it is asked for. The stills load nearest first, ahead of the reel more than behind it, and only
+ * so far: twenty seconds on and five back, so a reader at the stage downloads the cartoon's start
+ * and not all of it. Frames that fall well out of reach are let go. Until a frame has come, the
+ * nearest that has stands in.
  */
 export const stillsPicture = (
   screen: HTMLElement,
@@ -156,6 +158,18 @@ export const stillsPicture = (
   let want = 0
   let drawn = -1
   let closed = false
+  /** How many frames on and back load ahead of the reader. */
+  const ahead = stills.fps * 20
+  const behind = stills.fps * 5
+  /** Past twice that, a loaded frame is let go: the browser's cache still has it if the reader comes back. */
+  const release = () => {
+    for (let index = 0; index < stills.count; index++) {
+      if (images[index] !== undefined && (index > want + ahead * 2 || index < want - behind * 2)) {
+        images[index] = undefined
+        loaded[index] = false
+      }
+    }
+  }
 
   const draw = () => {
     let index = -1
@@ -169,10 +183,11 @@ export const stillsPicture = (
     context.drawImage(image, 0, 0, stills.width, stills.height)
   }
   const next = () => {
-    for (let reach = 0; reach < stills.count * 2; reach++) {
+    for (let reach = 0; reach < (ahead + behind) * 2; reach++) {
       // Two ahead for each one behind: the reader is more likely going on than back.
       const index = reach % 3 === 2 ? want - Math.ceil(reach / 3) : want + reach - Math.floor(reach / 3)
-      if (index >= 0 && index < stills.count && images[index] === undefined) return index
+      const inReach = index >= want - behind && index <= want + ahead
+      if (inReach && index >= 0 && index < stills.count && images[index] === undefined) return index
     }
     return undefined
   }
@@ -189,6 +204,8 @@ export const stillsPicture = (
       void image
         .decode()
         .then(() => {
+          // Unless it was let go while it loaded.
+          if (images[index] !== image) return
           loaded[index] = true
           draw()
         })
@@ -202,7 +219,11 @@ export const stillsPicture = (
   return {
     element: canvas,
     show: (second) => {
-      want = Math.max(0, Math.min(stills.count - 1, Math.floor(second * stills.fps)))
+      const at = Math.max(0, Math.min(stills.count - 1, Math.floor(second * stills.fps)))
+      if (at !== want) {
+        want = at
+        release()
+      }
       pump()
       draw()
     },
