@@ -953,6 +953,11 @@ const check = Command.make(
           ({ firstFrame, lastFrame, frames, severity, code, shot, message }) =>
             `${at(firstFrame)}  ${severity} ${code}${shot === undefined ? "" : ` in ${shot}`}: ${message} (on ${frames} ${frames === 1 ? "frame" : `frames, to frame ${lastFrame}`})`,
         ),
+        ...(report.footage.length > 0 ? ["\nFootage"] : []),
+        ...report.footage.map(
+          ({ firstFrame, lastFrame, frames, severity, code, nest, shot, message }) =>
+            `${nest === undefined ? at(firstFrame) : `nest ${nest}, ${at(firstFrame)}`}  ${severity} ${code}${shot === undefined ? "" : ` in ${shot}`}: ${message} (on ${frames} ${frames === 1 ? "frame" : `frames, to frame ${lastFrame}`})`,
+        ),
       ]
       if (found === 0) return yield* say(report, lines)
       const message = `${found} ${found === 1 ? "thing" : "things"} to fix: declare what's named, fix the frames that fail, and make what overflows fit`
@@ -965,7 +970,7 @@ const check = Command.make(
   ),
 ).pipe(
   Command.withDescription(
-    "Build and lay out every frame, as a render does without drawing it, and name the fonts, images, videos and sources a frame draws that the composition doesn't declare, the frames that fail, the nodes resvg couldn't draw, text and stacks that overflow their boxes, text cut by the frame's edge, its texture's or, with --safe-area, the safe area's, and characters a font lacks",
+    "Build and lay out every frame, as a render does without drawing it, and name the fonts, images, videos and sources a frame draws that the composition doesn't declare, the frames that fail, the nodes resvg couldn't draw, text and stacks that overflow their boxes, text cut by the frame's edge, its texture's or, with --safe-area, the safe area's, characters a font lacks, and footage heard but never drawn or drawn on after its sound was stopped",
   ),
 )
 

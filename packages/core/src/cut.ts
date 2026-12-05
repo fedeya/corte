@@ -7,7 +7,7 @@ import * as Schema from "effect/Schema"
 import type { Now } from "./effect-ui/shared.ts"
 import type { Layout, View } from "./film.ts"
 import { frameEnd, framesBefore, onLine } from "./internal/frames.ts"
-import { type Excerpt, nestFrame, timeAt } from "./internal/excerpt.ts"
+import { type Clip, nestFrame, timeAt } from "./internal/footage-clip.ts"
 import { placeOf } from "./internal/grid.ts"
 import { pickShot, Shot, TempoChange, type Timing } from "./internal/timeline.ts"
 import * as Moment from "./moment.ts"
@@ -271,11 +271,11 @@ export interface Nested {
 }
 
 /**
- * The nest an excerpt plays, as `Footage.play` placed it, at a moment of this cut: the nest's cut,
+ * The nest a clip plays, as `Footage.play` placed it, at a moment of this cut: the nest's cut,
  * for `Cut.at`, `Cut.time` and `Cut.beat` to read, and the moment of it on screen, the start of the
- * nest's frame its picture draws then, held before the excerpt's start and past its end as the
- * picture is. It takes the moment as `h.video.excerpt` does, a `Video.Time`, so it names the frame the
- * picture draws. `None` before the cut or past its last frame, as `Cut.at` gives, and for an excerpt
+ * nest's frame its picture draws then, held before the clip's start and past its end as the
+ * picture is. It takes the moment as `h.video.clip` does, a `Video.Time`, so it names the frame the
+ * picture draws. `None` before the cut or past its last frame, as `Cut.at` gives, and for a clip
  * of a video, not a nest.
  *
  * ```ts
@@ -287,7 +287,7 @@ export interface Nested {
  * // A replay that's labelled while the nest it plays shows the goal.
  * export const Replay = Video.view({
  *   name: "Replay",
- *   props: Schema.Struct({ replay: Footage.Excerpt }),
+ *   props: Schema.Struct({ replay: Footage.Clip }),
  *   reads: { time: Video.Time, cut: Cut.Cut },
  *   view: (h, { replay }) => {
  *     const goal = Option.exists(
@@ -295,7 +295,7 @@ export interface Nested {
  *       Cut.is(Goal),
  *     )
  *     return h.group(
- *       h.video.excerpt(replay, h.reads.time).geometry({ x: 0, y: 0, width: 1920, height: 1080 }),
+ *       h.video.clip(replay, h.reads.time).geometry({ x: 0, y: 0, width: 1920, height: 1080 }),
  *       goal && h.label.geometry({ x: 960, y: 1000 }).style({ fontSize: 44, anchor: "middle" }).children("GOAL"),
  *     )
  *   },
@@ -305,17 +305,17 @@ export interface Nested {
  * @category finding
  */
 export const nested: {
-  (excerpt: Excerpt, now: Pick<Now, "at" | "fps">): (cut: Shape) => Option.Option<Nested>
-  (cut: Shape, excerpt: Excerpt, now: Pick<Now, "at" | "fps">): Option.Option<Nested>
-} = Function.dual(3, (cut: Shape, excerpt: Excerpt, now: Pick<Now, "at" | "fps">): Option.Option<Nested> => {
+  (clip: Clip, now: Pick<Now, "at" | "fps">): (cut: Shape) => Option.Option<Nested>
+  (cut: Shape, clip: Clip, now: Pick<Now, "at" | "fps">): Option.Option<Nested>
+} = Function.dual(3, (cut: Shape, clip: Clip, now: Pick<Now, "at" | "fps">): Option.Option<Nested> => {
   // Its own nests only: a video named like a property every object has, `toString`, isn't one.
-  const found = cut.nests === undefined ? Option.none() : Record.get(cut.nests, excerpt.video)
+  const found = cut.nests === undefined ? Option.none() : Record.get(cut.nests, clip.video)
   const { at, fps } = now
   if (Option.isNone(found) || at.flicks < 0 || Moment.toFrame(at, fps) >= framesBefore(cut.end, fps)) {
     return Option.none()
   }
   const nest = found.value
-  const frame = nestFrame(timeAt(excerpt, now), fps, nest.end)
+  const frame = nestFrame(timeAt(clip, now), fps, nest.end)
   // The film's nests, the nest's own end, shots and tempo, on the frames `now` samples, as `at` is.
   return Option.some({ cut: { ...cut, ...nest, fps }, at: Moment.fromFrameUnsafe(frame, fps) })
 })

@@ -867,7 +867,7 @@ export type Image = (typeof ImageSchema)["Type"]
 const VideoSchema = Schema.TaggedStruct("Video", {
   asset: AssetId,
   ...Box.fields,
-  /** Seconds into the clip: `frame / fps` plays it from the start. Past its end, the last frame holds. */
+  /** Seconds into the video: `frame / fps` plays it from the start. Past its end, the last frame holds. */
   time: Length,
   ...PictureStyle.fields,
 })

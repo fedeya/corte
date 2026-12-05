@@ -33,7 +33,7 @@ Positions take a frame (`--at 45`), seconds (`--at 1.5s`) or a timecode (`--at 0
 - a frame that fails;
 - text or a sized stack that doesn't fit its box.
 
-It also warns of text that sits past the frame's edge, characters the font has no glyph for, and SVG text in a font the film doesn't declare. `--safe-area` checks margins too: `0.05` on every side, or `0.15,0.18,0.35,0.11` (top, right, bottom, left) for what TikTok, Reels and Shorts cover at 9:16. Each finding has a stable `code`, its node, its frames and its box.
+It also warns of footage that's heard and never drawn, or drawn on after its sound was stopped, of text that sits past the frame's edge, characters the font has no glyph for, and SVG text in a font the film doesn't declare. `--safe-area` checks margins too: `0.05` on every side, or `0.15,0.18,0.35,0.11` (top, right, bottom, left) for what TikTok, Reels and Shorts cover at 9:16. Each finding has a stable `code`, its node, its frames and its box.
 
 ### Faster renders
 

@@ -5,7 +5,7 @@ import * as Moment from "../moment.ts"
 import * as Rate from "./rate.ts"
 import type { Clip } from "../render/soundtrack.ts"
 import type * as Sound from "../sound.ts"
-import type { NestFade, Placed, Role, Spoken } from "./timeline.ts"
+import type { NestFade, Placed, Role, Spoken, Timing } from "./timeline.ts"
 import * as Synth from "./synth.ts"
 import { mono16, pcm16, read } from "./wav.ts"
 
@@ -58,6 +58,21 @@ const withNests = (
   if (nests === undefined || nests.length === 0) return gain
   const envelopes = nests.map(envelope)
   return (flicks) => envelopes.reduce((product, nest) => product * nest(flicks), gain(flicks))
+}
+
+/**
+ * How loud a sound or a line placed in `timing` plays at a moment, in flicks, as the mix plays it:
+ * its gain, times its role's fades in the cut, times those of the nests it plays in.
+ */
+export const gainOf = (
+  timing: Pick<Timing, "fades">,
+  placed: { readonly role?: Role; readonly gain: number; readonly nestFades?: ReadonlyArray<ReadonlyArray<NestFade>> },
+): ((flicks: number) => number) => {
+  const role = withNests(
+    envelope(timing.fades.filter((fade) => fade.role === (placed.role ?? "dialogue"))),
+    placed.nestFades,
+  )
+  return (flicks) => placed.gain * role(flicks)
 }
 
 /**
@@ -128,8 +143,8 @@ const samplesOf = (
   if (length === 0) return undefined
   // Played faster or slower, its samples go by as many times faster: they're written at that rate,
   // which the mix resamples, so its pitch follows, as a tape's does. A WAV's rate is a whole number
-  // of samples a second, within one of the excerpt's: which of its samples each one is comes from
-  // the excerpt's own rate, so each is where the picture is, however long it plays.
+  // of samples a second, within one of the clip's: which of its samples each one is comes from
+  // the clip's own rate, so each is where the picture is, however long it plays.
   const speed = own * (placed.rate ?? 1)
   const rate = placed.rate === undefined ? own : Math.max(1, Math.round(speed))
   const perSample = Moment.flicksPerSecond / rate
@@ -192,7 +207,7 @@ const heardOf = (
   fps: Moment.FrameRate,
 ) => {
   // A line a nest plays slower or faster is written at that rate, which the mix resamples, as an
-  // excerpt's sound is; one placed from partway through starts that far into its take.
+  // clip's sound is; one placed from partway through starts that far into its take.
   const own = take.sampleRate
   const speed = line.rate ?? 1
   const rate = line.rate === undefined ? own : Math.max(1, Math.round(own * speed))

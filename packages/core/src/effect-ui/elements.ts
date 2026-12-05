@@ -1,7 +1,7 @@
 import * as Component from "effect/ui/Component"
 import * as View from "effect/ui/View"
 import * as Schema from "effect/Schema"
-import { type Excerpt, timeAt } from "../internal/excerpt.ts"
+import { type Clip, timeAt } from "../internal/footage-clip.ts"
 import type * as Assets from "../render/assets.ts"
 import * as Scene from "../scene.ts"
 import type { Now } from "./shared.ts"
@@ -90,17 +90,23 @@ const merge = <B extends View.ElementBuilder<unknown, unknown, any, any>>(builde
 /**
  * A tag that can't draw yet: it still needs what `Missing` names, each given with the method of that
  * name, such as a rect's `geometry`, or with a method `Joint` says gives several at once, such as a
- * video's `excerpt`, its `source` and its `time`. Until then it takes those, a key and a style, in
+ * video's `clip`, its `source` and its `time`. Until then it takes those, a key and a style, in
  * any order, and isn't content, so a view that leaves one out doesn't compile. With all of them,
- * it's the builder.
+ * it's the builder, without the methods of what a joint method gave, `Closed`: a video drawn from
+ * a clip can't be given another time or video after it.
  */
-type Needs<B, Missing extends keyof B, Joint extends Joints<B> = Record<never, never>> = {
-  key(key: string): Needs<B, Missing, Joint>
-} & (B extends { style(style: infer Style): unknown } ? { style(style: Style): Needs<B, Missing, Joint> } : unknown) & {
-    readonly [K in Missing]: (value: Argument<B[K]>) => Given<B, Exclude<Missing, K>, Joint>
+type Needs<
+  B,
+  Missing extends keyof B,
+  Joint extends Joints<B> = Record<never, never>,
+  Closed extends keyof B = never,
+> = { key(key: string): Needs<B, Missing, Joint, Closed> } & (B extends { style(style: infer Style): unknown }
+  ? { style(style: Style): Needs<B, Missing, Joint, Closed> }
+  : unknown) & {
+    readonly [K in Missing]: (value: Argument<B[K]>) => Given<B, Exclude<Missing, K>, Joint, Closed>
   } & {
     readonly [M in keyof Joint as Joint[M] extends Missing ? M : never]: M extends keyof B
-      ? (...args: Arguments<B[M]>) => Given<B, Exclude<Missing, Joint[M]>, Joint>
+      ? (...args: Arguments<B[M]>) => Given<B, Exclude<Missing, Joint[M]>, Joint, Closed | (Joint[M] & keyof B)>
       : never
   }
 
@@ -109,9 +115,26 @@ type Joints<B> = { readonly [M in keyof B]?: keyof B }
 
 type Argument<Method> = Method extends (value: infer Value) => unknown ? Value : never
 type Arguments<Method> = Method extends (...args: infer Values) => unknown ? Values : never
-type Given<B, Missing extends keyof B, Joint extends Joints<B> = Record<never, never>> = [Missing] extends [never]
-  ? B
-  : Needs<B, Missing, Joint>
+type Given<
+  B,
+  Missing extends keyof B,
+  Joint extends Joints<B> = Record<never, never>,
+  Closed extends keyof B = never,
+> = [Missing] extends [never] ? Done<B, Closed> : Needs<B, Missing, Joint, Closed>
+
+/**
+ * A builder with all it needs, less what a joint method gave: its methods return the builder as it's
+ * called on, so they stay closed after `geometry` or `style`.
+ */
+type Done<B, Closed extends keyof B> = [Closed] extends [never] ? B : B & Pick<GivenByClip, Closed & keyof GivenByClip>
+
+/** What `h.video.clip` gives, which can't be given again after it. */
+interface GivenByClip {
+  /** `clip` gave its video: draw another one with `h.video.source(Video).time(seconds)`, without `clip`. */
+  readonly source: never
+  /** `clip` gave its time, from the clip's mapping, which its sound follows too: change the clip, not the time. */
+  readonly time: never
+}
 
 /** A builder that holds only drawings: text in it is rejected when the view compiles and when it runs. */
 class Holder<Msg, R = never> extends View.ElementBuilder<Msg, R> {
@@ -382,31 +405,31 @@ class Image<Msg, R = never> extends View.ElementBuilder<Msg, R> {
   }
 }
 
-/** A frame of a video clip the composition declares in its assets, in a box. */
+/** A frame of a video the composition declares in its assets, in a box. */
 class VideoClip<Msg, R = never> extends View.ElementBuilder<Msg, R> {
   declare readonly "~With"?: VideoClip<Msg, R | this["~Add"]>
 
-  /** The clip: a video file made with `Assets.video`, declared in the composition's `assets.videos`. */
+  /** The video: a file made with `Assets.video`, declared in the composition's `assets.videos`. */
   source(file: Assets.VideoFile): this {
     return merge(this, { asset: file.name })
   }
 
-  /** Seconds into the clip: `frame / fps` plays it from the start. Past its end, the last frame holds. */
+  /** Seconds into the video: `frame / fps` plays it from the start. Past its end, the last frame holds. */
   time(seconds: number): this {
     return merge(this, { time: seconds })
   }
 
   /**
-   * An excerpt `Footage.play` placed, on the frame `now` is at, `h.reads.time`: its video and the
+   * A clip `Footage.play` placed, on the frame `now` is at, `h.reads.time`: its video and the
    * video's time then, from the one mapping its sound follows too, so a view does no trim or speed
    * math. It gives both `source` and `time`. Before its start, its first frame; past its end, its
    * last, held, as over a transition.
    *
-   * An excerpt of a nest draws the nest's frame at that time, clipped to its canvas and fitted into
+   * A clip of a nest draws the nest's frame at that time, clipped to its canvas and fitted into
    * the box as `.style({ fit, opacity })` say; it's drawn as shapes, so `sampling` doesn't apply.
    */
-  excerpt(excerpt: Excerpt, now: Now): this {
-    return merge(this, { asset: excerpt.video, time: timeAt(excerpt, now) })
+  clip(clip: Clip, now: Now): this {
+    return merge(this, { asset: clip.video, time: timeAt(clip, now) })
   }
 
   /** The box it's drawn in. */
@@ -564,7 +587,7 @@ interface Tags<Msg> {
   readonly label: Needs<Label<Msg>, "geometry">
   readonly span: Span<Msg>
   readonly image: Needs<Image<Msg>, "source" | "geometry">
-  readonly video: Needs<VideoClip<Msg>, "source" | "time" | "geometry", { readonly excerpt: "source" | "time" }>
+  readonly video: Needs<VideoClip<Msg>, "source" | "time" | "geometry", { readonly clip: "source" | "time" }>
   readonly pixels: Needs<Pixels<Msg>, "source" | "geometry">
   readonly texture: Needs<Texture<Msg>, "name" | "geometry">
 }

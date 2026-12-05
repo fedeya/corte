@@ -21,6 +21,10 @@ export const StillId = "~corte/Film/still" as const
 // command to draw a nest alone, in its own time.
 export const NestsId = "~corte/Film/nests" as const
 
+// A film's frame before the nests it draws are drawn into it: each still a video node named for its
+// nest, for `corte check` to tell whether a nest it plays is drawn.
+export const UnnestedId = "~corte/Film/unnested" as const
+
 const variance = { _E: Function.identity, _R: Function.identity, _Props: Function.identity }
 
 /** What preparing a composition runs, once its props are decoded. */

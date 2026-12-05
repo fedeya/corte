@@ -113,6 +113,9 @@ export type Transition = typeof Transition.Type
 
 const Span = { start: Moment.Moment, end: Moment.Moment }
 
+/** A nest's placement in a cut, as a sound or a line heard through it names it. */
+const NestPlaced = Schema.Struct({ name: Schema.String, ...Span })
+
 /**
  * How long a shot was given to last: exactly some time, or at least some time and longer while its
  * program runs. A shot without one lasts as long as its program.
@@ -202,16 +205,27 @@ export const Placed = Schema.Struct({
   loop: Schema.Boolean,
   filters: Schema.Array(Filter),
   /**
-   * How many of its seconds it plays a film second, when it isn't 1: an excerpt of footage played
+   * How many of its seconds it plays a film second, when it isn't 1: a clip of footage played
    * faster or slower, its pitch following, as a tape's does.
    */
   rate: Schema.optionalKey(Positive),
+  /**
+   * Played by `Footage.play` in this cut: the sound of the video it's named for, whose picture the
+   * clip it returned draws. A sound file or a synth played with the same name isn't, nor a nest's
+   * clip heard through the nest, which is in the nest's own timing.
+   */
+  footage: Schema.optionalKey(Schema.Literal(true)),
   /**
    * The fades of the nests it plays in, its role's, a list for each nest that fades it, as the
    * film's time places them: a nest's fades are its own sounds', and its gain is each list's times
    * its role's in the film.
    */
   nestFades: Schema.optionalKey(Schema.Array(Schema.Array(NestFade))),
+  /**
+   * The placement of a nest of this cut it's heard through: the nest by name, and where
+   * `Footage.play` placed it in this cut's time, however deep in the nest it's from.
+   */
+  nest: Schema.optionalKey(NestPlaced),
 })
 export type Placed = typeof Placed.Type
 
@@ -248,6 +262,11 @@ export const Spoken = Schema.Struct({
    * the dialogue's in the film.
    */
   nestFades: Schema.optionalKey(Schema.Array(Schema.Array(NestFade))),
+  /**
+   * The placement of a nest of this cut it's heard through: the nest by name, and where
+   * `Footage.play` placed it in this cut's time, however deep in the nest it's from.
+   */
+  nest: Schema.optionalKey(NestPlaced),
 })
 export type Spoken = typeof Spoken.Type
 
@@ -398,7 +417,7 @@ export type Named = "view" | "key" | "sound" | "voice" | "footage" | "nest"
 
 /**
  * A nest laid out: its name, the size its shots are drawn at, its own timing from its own zero, and
- * what draws its shots and overlays. A placement of it draws and plays it through an excerpt.
+ * what draws its shots and overlays. A placement of it draws and plays it through a clip.
  */
 export interface NestLayout {
   readonly name: string
@@ -416,7 +435,7 @@ export interface NestLayout {
  * The timeline gave a value a film can't keep: a gain, a speed or a fade that isn't one, a point a
  * sound doesn't have, a trim past its length, a filter past hearing, a transition over no time, a
  * length or a count of beats that isn't one, a tempo that isn't one, a sound file or a video the
- * film doesn't declare, an excerpt of a video past its ends or at a rate it can't play, or captions
+ * film doesn't declare, a clip of a video past its ends or at a rate it can't play, or captions
  * that linger for less than no time. The operation that was given it fails
  * with it, where the timeline can catch it; one it doesn't catch fails the layout, as its
  * `LayoutError`'s reason, and one it catches is in the layout's problems, as `Refused`. A voice cast
@@ -487,8 +506,8 @@ export interface Recorder {
   readonly views: Map<string, Component.Any>
   readonly keys: Map<string, Component.SharedKey.Any>
   readonly soundsByName: Map<string, Sound.Sound>
-  /** The videos whose sound an excerpt plays, by name: their sound is decoded once the film is laid out. */
-  readonly footage: Map<string, Assets.Clip>
+  /** The videos whose sound a clip plays, by name: their sound is decoded once the film is laid out. */
+  readonly footage: Map<string, Assets.DecodedVideo>
   /** Each voice's class, by its key. */
   readonly voices: Map<string, unknown>
   /** Who plays each voice, by its key: one for each, all film long. */
@@ -577,10 +596,12 @@ export const placedSounds = (recorder: Recorder) => {
       if (heard === undefined) continue
       const own = sound.rate ?? 1
       const rate = own * placement.rate
-      // Its own rate composed with the placement's, which may cancel it.
-      const { rate: _rate, nestFades, ...placed } = sound
+      // Its own rate composed with the placement's, which may cancel it. A clip of footage is the
+      // nest's, whose frames draw it: in the film, its sound is a sound of the nest.
+      const { rate: _rate, nestFades, footage: _footage, nest: _nest, ...placed } = sound
       sounds.push({
         ...placed,
+        nest: { name: placement.nest, start: placement.start, end: placement.end },
         ...fadesOf(sound.role, nestFades),
         start: inFilm(heard.from),
         end: inFilm(heard.to),
@@ -595,10 +616,11 @@ export const placedSounds = (recorder: Recorder) => {
       if (heard === undefined) continue
       const own = line.rate ?? 1
       const rate = own * placement.rate
-      const { rate: _rate, from: _from, nestFades, ...said } = line
+      const { rate: _rate, from: _from, nestFades, nest: _nest, ...said } = line
       const from = Duration.sum(line.from ?? Duration.zero, Duration.seconds(heard.into * own))
       lines.push({
         ...said,
+        nest: { name: placement.nest, start: placement.start, end: placement.end },
         ...fadesOf("dialogue", nestFades),
         start: inFilm(heard.from),
         end: inFilm(heard.to),
@@ -691,7 +713,7 @@ export const registerView = (recorder: Recorder, name: string, view: Component.A
   remember(recorder, "view", recorder.views, name, view)
 export const registerKey = (recorder: Recorder, key: Component.SharedKey.Any) =>
   remember(recorder, "key", recorder.keys, key.name, key)
-// A sound's name is one sound's: a video whose sound an excerpt plays has its name among them.
+// A sound's name is one sound's: a video whose sound a clip plays has its name among them.
 const clashes = (recorder: Recorder, taken: ReadonlyMap<string, unknown>, name: string) => {
   if (recorder.clash !== undefined) return
   if (taken.has(name)) recorder.clash = { kind: "footage", name }
@@ -701,10 +723,10 @@ export const registerSound = (recorder: Recorder, sound: Sound.Sound) => {
   clashes(recorder, recorder.footage, sound.name)
   remember(recorder, "sound", recorder.soundsByName, sound.name, sound)
 }
-/** Notes a video whose sound an excerpt plays, under its name, which no other sound may have. */
-export const registerFootage = (recorder: Recorder, clip: Assets.Clip) => {
-  clashes(recorder, recorder.soundsByName, clip.id)
-  remember(recorder, "sound", recorder.footage, clip.id, clip)
+/** Notes a video whose sound a clip plays, under its name, which no other sound may have. */
+export const registerFootage = (recorder: Recorder, decoded: Assets.DecodedVideo) => {
+  clashes(recorder, recorder.soundsByName, decoded.id)
+  remember(recorder, "sound", recorder.footage, decoded.id, decoded)
 }
 export const registerVoice = (recorder: Recorder, key: string, voice: unknown) =>
   remember(recorder, "voice", recorder.voices, key, voice)

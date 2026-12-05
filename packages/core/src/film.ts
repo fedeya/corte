@@ -21,7 +21,7 @@ import * as Internal from "./internal/composition.ts"
 import * as Decoded from "./internal/decoded.ts"
 import { type Nest, NestTypeId } from "./internal/nest.ts"
 import { type Draw, type Drawer, drawerOf } from "./internal/film-render.ts"
-import { nestFrame } from "./internal/excerpt.ts"
+import { nestFrame } from "./internal/footage-clip.ts"
 import { findNest, overlayFrames } from "./internal/scenes.ts"
 import { captionsOf } from "./internal/film-sound.ts"
 import * as FilmTime from "./internal/film-time.ts"
@@ -1400,7 +1400,7 @@ const isNestName = Schema.is(Scene.AssetId)
 
 /**
  * Lays `program` out as a cut of its own, and returns it as footage the film plays with
- * `Footage.play` and draws with `h.video.excerpt`, as often as it likes: a split screen, a grid, a
+ * `Footage.play` and draws with `h.video.clip`, as often as it likes: a split screen, a grid, a
  * replay, a picture in a picture, a screen in a 3D scene.
  *
  * It takes no film time: the film's timeline goes on at the moment it called `Film.nest`. The
@@ -1430,12 +1430,12 @@ const isNestName = Schema.is(Scene.AssetId)
  * // One edit in two halves of the frame, the right one at half speed and silent.
  * const Split = Video.view({
  *   name: "Split",
- *   props: Schema.Struct({ left: Footage.Excerpt, right: Footage.Excerpt }),
+ *   props: Schema.Struct({ left: Footage.Clip, right: Footage.Clip }),
  *   reads: { time: Video.Time },
  *   view: (h, { left, right }) =>
  *     h.group(
- *       h.video.excerpt(left, h.reads.time).geometry({ x: 0, y: 0, width: 960, height: 1080 }),
- *       h.video.excerpt(right, h.reads.time).geometry({ x: 960, y: 0, width: 960, height: 1080 }),
+ *       h.video.clip(left, h.reads.time).geometry({ x: 0, y: 0, width: 960, height: 1080 }),
+ *       h.video.clip(right, h.reads.time).geometry({ x: 960, y: 0, width: 960, height: 1080 }),
  *     ),
  * })
  *
@@ -1865,8 +1865,8 @@ const decodeFormat = Schema.decodeUnknownEffect(
 )
 
 // The layout with the sound of the footage it plays: decoded once laid out, as film time can't wait on
-// FFmpeg, and only for the videos an excerpt plays heard, so a recording drawn silent is never decoded.
-const withFootage = Effect.fnUntraced(function* (layout: Layout, footage: ReadonlyMap<string, Assets.Clip>) {
+// FFmpeg, and only for the videos a clip plays heard, so a recording drawn silent is never decoded.
+const withFootage = Effect.fnUntraced(function* (layout: Layout, footage: ReadonlyMap<string, Assets.DecodedVideo>) {
   // What the film hears, and what each nest does alone.
   const heard = new Set(
     [layout.timing, ...[...layout.nests.values()].map(({ timing }) => timing)].flatMap(({ sounds }) =>
@@ -1874,9 +1874,9 @@ const withFootage = Effect.fnUntraced(function* (layout: Layout, footage: Readon
     ),
   )
   const sounds = new Map(layout.sounds)
-  for (const [name, clip] of footage) {
-    if (!heard.has(name) || clip.sound === undefined) continue
-    const { sampleRate, channels } = yield* clip.sound
+  for (const [name, decoded] of footage) {
+    if (!heard.has(name) || decoded.sound === undefined) continue
+    const { sampleRate, channels } = yield* decoded.sound
     sounds.set(name, Sound.fromSamples(name, { sampleRate, channels }))
   }
   const withSound: Layout = { ...layout, sounds }
@@ -2394,6 +2394,7 @@ const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C
         placements: laid.placements,
       }),
       [Internal.StillId]: stillOf(nested.picture),
+      [Internal.UnnestedId]: nested.picture.withOverlays,
     })
   }
 
@@ -2407,6 +2408,7 @@ const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C
     warnings,
     [Internal.StillId]: still,
     [Internal.NestsId]: nestCompositions,
+    [Internal.UnnestedId]: film.withOverlays,
   }
   return prepared
 })

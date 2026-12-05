@@ -389,7 +389,7 @@ const VideoFileTypeId = "~corte/Assets/VideoFile"
 /**
  * A video file a composition draws frames of: its name, which its frames name it by, and its file.
  * It's declared in `assets.videos`, probed when the assets load, and drawn with
- * `h.video.source(Clip).time(seconds)`.
+ * `h.video.source(Demo).time(seconds)`.
  *
  * @category models
  */
@@ -409,9 +409,9 @@ export const isVideoFile = (u: unknown): u is VideoFile => Predicate.hasProperty
 /**
  * A video file, anything FFmpeg reads, for a composition to draw frames of. Make it once, as a
  * value, declare it in the composition's `assets.videos`, and draw a frame of it,
- * `h.video.source(Clip).time(seconds)`. Its size and length are read when the assets load,
- * `yield* Assets.info(Clip)`. An excerpt of it, its picture and its sound together, is
- * `Footage.play`'s, which a view draws with `h.video.excerpt`.
+ * `h.video.source(Demo).time(seconds)`. Its size and length are read when the assets load,
+ * `yield* Assets.info(Demo)`. A clip of it, its picture and its sound together, is
+ * `Footage.play`'s, which a view draws with `h.video.clip`.
  *
  * @category constructors
  */
@@ -637,7 +637,7 @@ export interface VectorImage extends ImageFields {
  *
  * @category models
  */
-export interface Clip {
+export interface DecodedVideo {
   readonly id: AssetId
   /** The file it was read from, as declared: its path or URL. */
   readonly from: string
@@ -655,13 +655,13 @@ export interface Clip {
   readonly sound: Effect.Effect<Samples, AssetError> | undefined
   /**
    * The picture for the frame showing `time` seconds in, at the composition's frame rate: a JPEG, or
-   * a PNG for a clip with alpha. Decoded a window of frames at a time around it, never the whole file.
+   * a PNG for a video with alpha. Decoded a window of frames at a time around it, never the whole file.
    */
   readonly frameAt: (time: number) => Effect.Effect<VideoFrame, AssetError>
 }
 
 /**
- * A frame of a clip: its index at the composition's frame rate, its picture and the picture's type.
+ * A frame of a video: its index at the composition's frame rate, its picture and the picture's type.
  *
  * @category models
  */
@@ -703,7 +703,7 @@ export interface Loaded {
   /** The fonts, in fallback order, the default first. */
   readonly files: ReadonlyArray<Font>
   readonly images: ReadonlyMap<AssetId, Image>
-  readonly videos: ReadonlyMap<AssetId, Clip>
+  readonly videos: ReadonlyMap<AssetId, DecodedVideo>
   /** The declared sound files, decoded, by name. */
   readonly sounds: ReadonlyMap<string, DecodedSound>
   /** The declared sources of pixels, prepared, by name. */
@@ -862,7 +862,7 @@ const alphaDecoder = (stream: NonNullable<(typeof Probe.Type)["streams"]>[number
 const windowSeconds = 2
 const keptWindows = 3
 
-const clip = Effect.fnUntraced(function* (
+const decodeVideo = Effect.fnUntraced(function* (
   handle: VideoFile,
   id: AssetId,
   file: string,
@@ -992,7 +992,16 @@ const clip = Effect.fnUntraced(function* (
             lead: startOf(audio.start_time) - startOf(probed.format.start_time),
           }).pipe(Effect.scoped, Effect.provideContext(services)),
         )
-  const loaded: Clip = { id, from: String(handle.file), ...shown(stream), seconds, frames, alpha, sound, frameAt }
+  const loaded: DecodedVideo = {
+    id,
+    from: String(handle.file),
+    ...shown(stream),
+    seconds,
+    frames,
+    alpha,
+    sound,
+    frameAt,
+  }
   return loaded
 })
 
@@ -1220,7 +1229,7 @@ const loadAll = Effect.fn("Assets.load")(function* <R, E>(
     const { width, height } = yield* Effect.try({ try: () => imageSize(bytes), catch: () => notAnImage })
     images.set(id, { id, from: String(handle.file), type, width, height, bytes })
   }
-  const videos = new Map<AssetId, Clip>()
+  const videos = new Map<AssetId, DecodedVideo>()
   for (const handle of options.videos ?? []) {
     const id = yield* decodeAssetId(handle.name).pipe(
       Effect.mapError(() => new AssetError({ reason: new InvalidAssetNameError({ kind: "video", key: handle.name }) })),
@@ -1236,7 +1245,7 @@ const loadAll = Effect.fn("Assets.load")(function* <R, E>(
     const file = yield* pathOf(handle.file).pipe(Effect.mapError(unreadable(String(handle.file))))
     const info = yield* fs.stat(file).pipe(Effect.mapError(unreadable(file)))
     if (info.type !== "File") return yield* fail(new NotAFileError({ kind: "video", asset: id, path: file }))
-    videos.set(id, yield* clip(handle, id, file, format))
+    videos.set(id, yield* decodeVideo(handle, id, file, format))
   }
   const sounds = new Map<string, DecodedSound>()
   for (const sound of options.sounds ?? []) {
@@ -1311,7 +1320,7 @@ export const VideoInfo = Schema.Struct({
   width: Schema.Int,
   height: Schema.Int,
   length: Schema.Duration,
-  /** Whether it has sound: an excerpt of one without plays silent. */
+  /** Whether it has sound: a clip of one without plays silent. */
   sound: Schema.Boolean,
 })
 export type VideoInfo = typeof VideoInfo.Type

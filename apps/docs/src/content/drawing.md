@@ -244,7 +244,7 @@ SVG files are drawn as vectors, sharp at any size. Their text is set in the film
 
 ## Video
 
-`Assets.video` declares a video file. `h.video.source(Clip).time(seconds)` draws the frame at that time. Past the end, the last frame holds.
+`Assets.video` declares a video file. `h.video.source(Demo).time(seconds)` draws the frame at that time. Past the end, the last frame holds.
 
 ```ts
 import { Assets, Video } from "corte"
@@ -261,11 +261,11 @@ export const Background = Video.view({
 })
 ```
 
-corte decodes only the seconds around each frame it draws, so a frame an hour into a recording is as quick as the first one. Clips with an alpha channel keep it: ProRes 4444, PNG or QuickTime Animation in a `.mov`, and VP9 in a `.webm`.
+corte decodes only the seconds around each frame it draws, so a frame an hour into a recording is as quick as the first one. Videos with an alpha channel keep it: ProRes 4444, PNG or QuickTime Animation in a `.mov`, and VP9 in a `.webm`.
 
 ### Footage: picture and sound together
 
-`h.video.source` draws a picture without sound. To play a clip's picture **and** its sound, place it on the timeline with `Footage.play`. It returns a `Footage.Excerpt`; pass that to the view as a prop and draw it with `h.video.excerpt`. The trim and the speed are written once, so the picture and the sound can't drift apart.
+`h.video.source` draws a picture without sound. To play a recording's picture **and** its sound, place it on the timeline with `Footage.play`. It returns a `Footage.Clip`, a piece of the recording placed in the film; pass that to the view as a prop and draw it with `h.video.clip`. The trim and the speed are written once, so the picture and the sound can't drift apart. After `.clip(...)`, a `.time(...)` or a `.source(...)` doesn't compile.
 
 ```ts
 import { Effect, Schema } from "effect"
@@ -275,11 +275,11 @@ const Demo = Assets.video("Demo", new URL("./demo.mp4", import.meta.url))
 
 const Screen = Video.view({
   name: "Screen",
-  props: Schema.Struct({ excerpt: Footage.Excerpt, title: Schema.String }),
+  props: Schema.Struct({ clip: Footage.Clip, title: Schema.String }),
   reads: { time: Video.Time },
-  view: (h, { excerpt, title }) =>
+  view: (h, { clip, title }) =>
     h.group(
-      h.video.excerpt(excerpt, h.reads.time).geometry({ x: 0, y: 0, width: 1920, height: 1080 }),
+      h.video.clip(clip, h.reads.time).geometry({ x: 0, y: 0, width: 1920, height: 1080 }),
       h.label.geometry({ x: 80, y: 980 }).style({ fontSize: 64, fill: "#FFFFFF" }).children(title),
     ),
 })
@@ -288,18 +288,18 @@ export const timeline = Effect.gen(function* () {
   yield* Film.shot(
     Screen,
     Effect.gen(function* () {
-      const excerpt = yield* Footage.play(Demo, { from: "2 seconds", to: "5 seconds" })
-      yield* Film.until(excerpt.end)
-      return { excerpt, title: "Sign in" }
+      const clip = yield* Footage.play(Demo, { from: "2 seconds", to: "5 seconds" })
+      yield* Film.until(clip.end)
+      return { clip, title: "Sign in" }
     }),
   )
   yield* Film.shot(
     Screen,
     Effect.gen(function* () {
       // Two seconds of the film, four of the recording.
-      const excerpt = yield* Footage.play(Demo, { from: "12 seconds", length: "2 seconds", rate: 2 })
-      yield* Film.until(excerpt.end)
-      return { excerpt, title: "Export" }
+      const clip = yield* Footage.play(Demo, { from: "12 seconds", length: "2 seconds", rate: 2 })
+      yield* Film.until(clip.end)
+      return { clip, title: "Export" }
     }),
     { key: "export" },
   )
@@ -308,8 +308,10 @@ export const timeline = Effect.gen(function* () {
 
 - `from` and `to` trim the recording. `length` says how long it plays in the film, instead of `to`.
 - `rate` speeds it up or slows it down, from 0.1 to 10. The sound's pitch follows, as on tape; pass `gain: 0` to mute it.
-- `excerpt.at("15.2 seconds")` is the film moment where the recording's 15.2 s plays. `yield* Film.until(excerpt.at("15.2 seconds"))` times a callout to something that happens in the recording, and stays right if you change the trim.
+- `clip.at("15.2 seconds")` is the film moment where the recording's 15.2 s plays. `yield* Film.until(clip.at("15.2 seconds"))` times a callout to something that happens in the recording, and stays right if you change the trim.
 - `gain`, `role` and `filters` work as they do in `Sound.play`.
+- `clip.stop` cuts the sound; the picture is drawn from where the clip was placed, so end the shot there with `yield* clip.ended`.
+- `corte check` warns of a clip that's heard and that no frame draws (`footage_unseen`), and of a picture that plays on after its sound was stopped (`footage_silent`).
 
 ## The scene IR
 

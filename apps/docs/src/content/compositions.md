@@ -300,7 +300,7 @@ export const Reveal = Video.view({
 
 ## Nests
 
-`Film.nest` lays out a timeline of its own and hands it back as footage. Play it with `Footage.play` and draw it with `h.video.excerpt`, as many times as you like: a split screen, a replay, a picture in a picture, a screen inside a 3D scene.
+`Film.nest` lays out a timeline of its own and hands it back as footage. Play it with `Footage.play` and draw it with `h.video.clip`, as many times as you like: a split screen, a replay, a picture in a picture, a screen inside a 3D scene.
 
 ```ts
 import { Effect, Schema } from "effect"
@@ -314,12 +314,12 @@ const Card = Video.view({
 
 const Split = Video.view({
   name: "Split",
-  props: Schema.Struct({ left: Footage.Excerpt, right: Footage.Excerpt }),
+  props: Schema.Struct({ left: Footage.Clip, right: Footage.Clip }),
   reads: { time: Video.Time },
   view: (h, { left, right }) =>
     h.group(
-      h.video.excerpt(left, h.reads.time).geometry({ x: 0, y: 0, width: 960, height: 1080 }),
-      h.video.excerpt(right, h.reads.time).geometry({ x: 960, y: 0, width: 960, height: 1080 }),
+      h.video.clip(left, h.reads.time).geometry({ x: 0, y: 0, width: 960, height: 1080 }),
+      h.video.clip(right, h.reads.time).geometry({ x: 960, y: 0, width: 960, height: 1080 }),
     ),
 })
 
