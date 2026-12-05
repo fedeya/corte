@@ -280,7 +280,7 @@ const line = yield* Narrator.say("And the payoff.")         // { start, end }: a
 ```
 
 - **`Sound.play(sound, { sync, offset, trimStart, gain, filters })`** starts a sound where the
-  timeline is and goes on at once; it returns `{ start, end, at(point), stop }`. `sync` is the
+  timeline is and goes on at once; it returns `{ start, end, at(point), stop, ended, heard(point) }`. `sync` is the
   point that plays now: its `start` by default, its `end`, or one it names (`Sound.whoosh`'s
   `"peak"`), so a whoosh played at the start of a shot with `sync: "peak"` peaks on the cut: it's
   loudest on the cut's frame.
@@ -315,8 +315,17 @@ const line = yield* Narrator.say("And the payoff.")         // { start, end }: a
   `Narrator.toLayer(Speech.model("kokoro", { voice: "bm_george", speed: 0.95 }))`. A voice that
   isn't cast stays in the film's type, and `Composition.entry` doesn't compile.
   `Narrator.say(text, { wait, speed, gain, caption, filters })` waits until the line is said and
-  returns `{ start, end, stop }`; with `wait: false` it goes on at once. Keep `{ start, end }` for
-  a view's props (a Schema of two `Moment.Moment`s): `stop` isn't data. Each take is said on this
+  returns `{ start, end, stop, ended }`; with `wait: false` it goes on at once. Keep `{ start, end }` for
+  a view's props (a Schema of two `Moment.Moment`s): `stop` isn't data.
+- **Placed, and where it ended.** A line's or a sound's `start`, `end` and points are where it was
+  placed, and `stop` doesn't change them: a line stopped at 1 s still has the `end` its take gave
+  it, and a view drawn from them doesn't follow a `stop` made later. `yield* line.ended` waits for
+  the line to end, at its `end` or where `stop` cuts it from any part of the timeline, and returns
+  where, as `Fiber.await` waits for a fiber: wait on a line that a forked cue may stop with it.
+  `yield* track.heard("drop")` waits for a sound's point to be heard and returns its moment, or
+  `Option.none()` as soon as it won't be, trimmed off or stopped before it. Stopping one again
+  changes nothing; stopping a sound before it starts plays none of it. A cut line's caption shows whole until the cut: give it a `caption` of the words
+  heard if they matter. Each take is said on this
   machine, cached by its text and settings, trimmed of silence, and captioned with its text unless
   `caption` says otherwise (`false` for none). A line's length is known once it's said, so the
   layout runs the timeline again with its takes.
@@ -483,6 +492,12 @@ export const Reveal = Video.view({
   from 0 on the beat to 1 before the next, so a pulse on every beat needs no beat table;
   `Cut.find(cut, View)` finds a shot (next section) and `Cut.at(cut, moment)` the shot on screen
   then, which `Cut.is(View)` tells by its view: `Option.exists(Cut.at(cut, now.at), Cut.is(Night))`.
+- **Exact time and the frame it's shown in.** The timeline places everything at exact moments,
+  and the mix plays a sound from its exact sample. A picture shows what happens in its frame, so
+  `Cut.at`, `Cut.beat`, `Cut.time` and `Film.still`'s `at` read a moment by the frame it falls in:
+  at 10 fps a shot that starts at 1.05 s is on screen at 1.00 s, and a beat at 0.667 s has phase 0
+  from 0.6 s. For when something happens, compare moments: a placement's `start` and `end`, a
+  line's or a sound's, `Film.now` in the timeline, and `corte timeline`'s seconds are exact.
 - Rendering a view that reads the moment, or opens a window, with no moment above it doesn't
   type-check. `Film.composition` and `VideoUI.composition` provide one. To check a shot of your
   film, draw it alone as the film does, `Film.still(yield* Composition.prepare(film), Night, { at:

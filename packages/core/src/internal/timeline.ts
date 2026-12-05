@@ -509,3 +509,9 @@ export class Timeline extends Context.Service<Timeline, Recorder>()("corte/Film/
 export const now: Effect.Effect<Moment.Moment> = Effect.map(Clock.currentTimeNanos, (nanos) =>
   Moment.fromFlicksUnsafe(Number((nanos * 7056n + (nanos < 0n ? -5000n : 5000n)) / 10_000n)),
 )
+
+/** Waits until `moment` on the film's clock; at or past it, it doesn't wait. */
+export const until = (moment: Moment.Moment): Effect.Effect<void> =>
+  Effect.flatMap(now, (here) =>
+    Moment.isLessThan(here, moment) ? Effect.sleep(Moment.distance(here, moment)) : Effect.void,
+  )

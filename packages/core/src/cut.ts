@@ -48,7 +48,10 @@ export const fromTiming = (timing: Timing, fps: number): Shape => ({
 })
 
 /**
- * A shot as the cut has it: its key, its view's name and its span.
+ * A shot as the cut has it: its key, its view's name and its span. `start` and `end` are exact
+ * moments, as the timeline placed them, not the frames they fall in: compare a moment with them,
+ * `Moment.isLessThan(moment, placement.start)`, for whether it's before the shot, and read the
+ * frames with `Moment.toFrame`.
  *
  * @category models
  */
@@ -96,7 +99,10 @@ export const find = <const Name extends string, Props, Model, Msg, Events, S>(
 
 /**
  * The shot on screen at a moment of the film: the one drawn on the frame the moment falls in, which
- * is the last shot to start in it or before it. `None` past the film's end.
+ * is the last shot to start in it or before it. `None` past the film's end. It's what a picture
+ * shows, not when the shot starts: at 10 fps, a shot that starts at 1.05 s is on screen at 1.00 s,
+ * as the frame [1.00, 1.10) shows it. Whether a moment is past a shot's exact start is
+ * `Moment.isLessThan` on its `start`.
  *
  * @category finding
  */

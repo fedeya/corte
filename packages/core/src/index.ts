@@ -29,7 +29,8 @@ export * as Captions from "./captions.ts"
 export * as Composition from "./composition.ts"
 /**
  * The laid-out film as Effect UI shared state, for the views that read across time, such as a cold
- * open that shows a later shot: `Cut.find` and `Cut.at`.
+ * open that shows a later shot: `Cut.find` and `Cut.at`. It reads a moment as a picture shows it, by
+ * the frame it falls in; a shot's `start` and `end` are exact, as the film's `Timing` is.
  *
  * @category authoring
  */
