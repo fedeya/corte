@@ -180,14 +180,14 @@ corte captions Trailer.ts --output trailer.srt
 
 ## Listening
 
-Whether a line can be made out over the music is something you hear, not something a frame shows. `corte listen` measures it from the mix itself: corte mixes the voices apart from everything under them, the music ducked as it is in the movie, and says how many decibels each line stands over the rest while it speaks, how loud the whole mix is as platforms measure it, in LUFS, and its loudest sample.
+Whether a line can be made out over the music is something you hear, not something a frame shows. `corte listen` measures it from the mix itself: corte mixes the voices apart from everything under them, the music ducked as it is in the movie, and says how many decibels each line stands over the rest while it speaks, how loud the whole mix is as platforms measure it, in LUFS, and its true peak, between samples too, in dBTP. A recording played as dialogue, footage's own sound or a sound with the `dialogue` role, is measured as a line is, where it says something.
 
 ```sh
 corte listen Trailer.ts
 ```
 
 ```
--16.4 LUFS · peak -1.0 dBFS · platforms play at about -14
+-16.4 LUFS · true peak -1.6 dBTP · platforms play at about -14
 
 Voices, in dB over what plays under them, and what was heard
 [67, 144)       +20.3 dB  ✓  NARRATOR: The pampas of Argentina.
@@ -197,7 +197,7 @@ Warnings
 frame 1579       52.6s  NARRATOR ("Spot is now seeing in one bit.") stands only -4.0 dB over what plays under it: it may be hard to make out
 ```
 
-A line less than 6 dB over what's under it may be hard to make out; narration usually sits 10 or more over its music. A mix more than 4 LU from the -14 LUFS most platforms play at gets a note too.
+A line less than 6 dB over what's under it may be hard to make out; narration usually sits 10 or more over its music. A mix more than 4 LU from the -14 LUFS most platforms play at gets a note too, as does a true peak over −1 dBTP and a limiter that pulls the peaks down more than 3 dB.
 
 With a model that hears installed, `listen` also writes down every line from the finished mix and compares the words with what the line says. It's Whisper small, which runs on this machine through `onnxruntime-node`, as the voices do:
 
@@ -205,6 +205,6 @@ With a model that hears installed, `listen` also writes down every line from the
 corte install hearing      # Whisper small, 250 MB, MIT
 ```
 
-A line misheard over a buried mix needs the music down or the voice up; a line misheard over a clear one is the voice saying it unclearly, which a different voice, speed or spelling fixes. `listen` compares what was heard with what the voice said, and in the voice's language, when its caption says something else, such as a translation.
+A line misheard over a buried mix needs the music down or the voice up; a line misheard over a clear one is the voice saying it unclearly, which a different voice, speed or spelling fixes. `listen` compares what was heard with what the voice said, and in the voice's language, when its caption says something else, such as a translation, and reads numbers as that language says them, so "quinientos" is "500". Numbers in a language corte doesn't spell stand for a word or more. A line stopped before its end, or said over another line, isn't held to its text; a line said over a recording is, since that's how the mix carries it. A recording's words aren't known, so what was heard of it is only written down: `Movie.listen` gives it as a `HeardRecording`, apart from a line's `HeardLine`, by `_tag`. Voices are measured together, so a line over another voice stands over the music and sounds alone, and only what the model hears shows the clash.
 
 `Movie.listen` does the same from a program, and takes any `transcribe` function: `Speech.Transcriber`'s, from `Speech.transcriber`, or your own. It returns the loudness, each line with its margin and what was heard, and the warnings.

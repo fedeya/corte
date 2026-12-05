@@ -4,6 +4,7 @@ import * as Schema from "effect/Schema"
 import { framesBefore } from "../internal/frames.ts"
 import * as MomentValue from "../moment.ts"
 import * as Metrics from "../text/metrics.ts"
+import * as Scene from "../scene.ts"
 import { component, type Drawn, type H } from "./elements.ts"
 
 // What every part of a frame's tree shares, as Effect UI shared state: the moment it's at, and the
@@ -125,6 +126,33 @@ export const Fonts = Component.sharedKey({ name: "FontsProvider", schema: Metric
 export type Fonts = Metrics.Fonts
 
 /**
+ * The size of the frame, in pixels: `reads: { size: Video.Size }`, then `h.reads.size`. VideoUI
+ * puts it above everything it draws, so one view lays out a 16:9 and a 9:16 version of a film
+ * from its size alone.
+ *
+ * ```ts
+ * import { Video } from "corte"
+ *
+ * // A title that sits a tenth of the way up from the bottom, in the middle, at any size.
+ * export const Lower = Video.view({
+ *   name: "Lower",
+ *   reads: { size: Video.Size },
+ *   view: (h) => {
+ *     const { width, height } = h.reads.size
+ *     return h.label
+ *       .geometry({ x: width / 2, y: height * 0.9 })
+ *       .style({ fontSize: Math.min(width, height) / 12, anchor: "middle", maxWidth: width * 0.8 })
+ *       .children("corte")
+ *   },
+ * })
+ * ```
+ *
+ * @category shared state
+ */
+export const Size = Component.sharedKey({ name: "SizeProvider", schema: Scene.Viewport })
+export type Size = Scene.Viewport
+
+/**
  * What reading the moment adds to a component's requirements.
  *
  * @category shared state
@@ -132,11 +160,12 @@ export type Fonts = Metrics.Fonts
 export type Timed = Component.Shared<"TimeProvider">
 
 /**
- * What VideoUI puts above everything it draws, the moment and the fonts, as requirements.
+ * What VideoUI puts above everything it draws, the moment, the fonts and the frame's size, as
+ * requirements.
  *
  * @category shared state
  */
-export type Provided = Timed | Component.Shared<"FontsProvider">
+export type Provided = Timed | Component.Shared<"FontsProvider"> | Component.Shared<"SizeProvider">
 
 // The owners, each named for the key it adopts, so a reader finds the nearest one, whichever.
 
@@ -264,6 +293,15 @@ export const FontsProvider = component({
   shares: { key: Fonts, schema: Metrics.Fonts, value: ({ props }) => props.fonts },
 }).make({ init: () => ({}), update: {} })
 
+/** Shares the frame's size with everything below it. */
+export const SizeProvider = component({
+  name: "SizeProvider",
+  props: Schema.Struct({ size: Scene.Viewport }),
+  model: Schema.Struct({}),
+  message: Schema.Never,
+  shares: { key: Size, schema: Scene.Viewport, value: ({ props }) => props.size },
+}).make({ init: () => ({}), update: {} })
+
 /**
  * A window of the stretch it's in, as Remotion's `<Sequence from>`: `draw` runs only from frame
  * `from`, for `durationInFrames` or to the end, and gets the window's moment, whose frames count
@@ -358,5 +396,59 @@ export function at<Msg, R = never>(
     key: options.key ?? windowKey("at", options),
     props: frame === undefined ? windowProps(options) : { ...windowProps(options), frame },
     view: ({ now }) => draw(now),
+  })
+}
+
+/**
+ * Draws at another size: what reads `Video.Size` inside gets `width` and `height` instead of the
+ * frame's, as `Video.at` gives it another moment. An `h.texture` draws its contents to pixels of
+ * their own, at its own size, so a view laid out from `Video.Size` goes inside one this way:
+ *
+ * ```ts
+ * import { Pixels, Video } from "corte"
+ * import { Schema } from "effect"
+ *
+ * const Phone = Pixels.source("Phone", { params: Schema.Struct({}), draw: ({ rgba }) => rgba.fill(255) })
+ *
+ * // A caption laid out from the size it's drawn at.
+ * const Caption = Video.view({
+ *   name: "Caption",
+ *   reads: { size: Video.Size },
+ *   view: (h) => {
+ *     const { width, height } = h.reads.size
+ *     return h.label.geometry({ x: width / 2, y: height * 0.9 }).style({ fontSize: height / 10, anchor: "middle" }).children("hi")
+ *   },
+ * })
+ *
+ * // On a 540×960 screen, it's laid out for the screen, not the frame.
+ * export const Screen = Video.view({
+ *   name: "Screen",
+ *   view: (h) =>
+ *     h.pixels
+ *       .source(Phone.with({}))
+ *       .geometry({ x: 0, y: 0, width: 1920, height: 1080 })
+ *       .children(
+ *         h.texture
+ *           .name("screen")
+ *           .geometry({ width: 540, height: 960 })
+ *           .children(Video.sized(h, { width: 540, height: 960 }, () => Caption(h, {}))),
+ *       ),
+ * })
+ * ```
+ *
+ * Its key, among the other children, is its size; two of one size side by side need a `key` each.
+ *
+ * @category layout
+ */
+export const sized = <Msg, R = never>(
+  h: H<Msg>,
+  size: Size & { readonly key?: string | undefined },
+  draw: (size: Size) => Drawn<Msg, R>,
+) => {
+  const { key, ...given } = size
+  return SizeProvider(h, {
+    key: key ?? `sized ${given.width}×${given.height}`,
+    props: { size: given },
+    view: () => draw(given),
   })
 }

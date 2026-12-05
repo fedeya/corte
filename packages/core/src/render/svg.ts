@@ -2183,43 +2183,82 @@ const draw = Effect.fnUntraced(function* (
 export interface Laid {
   /**
    * Where it is in the frame's tree, as errors name it: `r.0.2` is the third child of the root's
-   * first, and `r.0~1` the second node of its mask.
+   * first, `r.0~1` the second node of its mask, and `r.3:0.1` the second thing the first texture
+   * of the pixels node `r.3` draws.
    */
   readonly node: string
   readonly kind: Scene.Node["kind"]
-  /** What it covers, in the frame's pixels, inside the clips around it; nothing for what draws nothing. */
+  /**
+   * What it covers, in the frame's pixels, inside the clips around it; nothing for what draws
+   * nothing. In a texture, in the texture's pixels.
+   */
   readonly box: Bounds | undefined
   /**
    * For text: what it says, the size it's drawn at once fitted, whether it fits its `maxWidth` and
-   * `maxHeight`, and the box its lines cover without its own box's padding, cut by the same clips,
-   * and whole, where they are whatever cuts them.
+   * `maxHeight`, the box its lines cover without its own box's padding, cut by the same clips and
+   * whole, where they are whatever cuts them, and the characters its fonts lack, when it has any.
+   * Text along a curve has no lines to fit: only what it says, its size and the characters its font
+   * lacks.
    */
   readonly text?: {
     readonly text: string
     readonly fontSize: number
     readonly fits: boolean
     readonly lines: Bounds | undefined
-    readonly whole: Bounds
+    readonly whole: Bounds | undefined
+    readonly missing?: ReadonlyArray<string>
   }
   readonly stack?: { readonly box: Bounds; readonly overflows: boolean }
+  /** For an image or a video, the asset it draws. */
+  readonly asset?: Scene.AssetId
+  /**
+   * For what a texture draws, the pixels node it's an input of, the texture's name and its size: a
+   * source draws it on the frame as it likes, so its boxes are in the texture's pixels.
+   */
+  readonly texture?: { readonly node: string; readonly name: string; readonly width: number; readonly height: number }
 }
 
 /**
  * Where each node of a frame lands once its stacks are laid out and its text is fitted, in the
  * frame's pixels, root first and a group's mask after what it holds, cut by the clips around it:
  * what `corte inspect --json` prints as `layout`. What a fade or a clip hides whole is left out.
+ * What a pixels node's textures draw follows the node, in each texture's pixels.
  *
  * @category rendering
  */
 export const layout = (scene: Scene.Frame, fonts: Metrics.Fonts): ReadonlyArray<Laid> => {
   const found: Array<Laid> = []
   // `seen`: where the groups above clip what they hold to, in the frame's pixels.
-  const visit = (node: Scene.Node, path: string, outside: Affine, seen: Bounds | undefined): void => {
+  const visit = (
+    node: Scene.Node,
+    path: string,
+    outside: Affine,
+    seen: Bounds | undefined,
+    texture: Laid["texture"],
+  ): void => {
+    const add = (entry: Laid) => {
+      found.push(texture === undefined ? entry : { ...entry, texture })
+    }
     if (fadedOut(node)) return
     const ink = boundsOf(node, fonts)
     const drawn = ink === undefined ? undefined : through(ink, outside)
     const box = drawn === undefined || seen === undefined ? drawn : meet(drawn, seen)
-    if (node.kind === "text" && !Scene.isTextPath(node)) {
+    // Along a curve, its characters are checked as any text's; it has no lines to fit or keep in.
+    if (node.kind === "text" && Scene.isTextPath(node)) {
+      const metrics = fonts.families[node.paint.family ?? fonts.defaultFamily]
+      const missing = metrics === undefined ? [] : Metrics.missing(metrics, node.text)
+      const text = {
+        text: node.text,
+        fontSize: node.paint.fontSize,
+        fits: true,
+        lines: undefined,
+        whole: undefined,
+        ...(missing.length === 0 ? {} : { missing }),
+      }
+      add({ node: path, kind: node.kind, box, text })
+      return
+    }
+    if (node.kind === "text") {
       const fitted = fitText(node, fonts)
       const { bounds } = layoutText(fitted, fonts)
       const own = through(
@@ -2227,18 +2266,44 @@ export const layout = (scene: Scene.Frame, fonts: Metrics.Fonts): ReadonlyArray<
         outside,
       )
       const lines = seen === undefined ? own : meet(own, seen)
+      // Each run in its own font, or the text's.
+      const missing = [
+        ...new Set(
+          (node.runs ?? [{ text: node.text }]).flatMap((run) => {
+            const metrics = fonts.families[run.family ?? node.paint.family ?? fonts.defaultFamily]
+            return metrics === undefined ? [] : Metrics.missing(metrics, run.text)
+          }),
+        ),
+      ]
       const text = {
         text: node.text,
         fontSize: fitted.paint.fontSize,
         fits: textFits(fitted, fonts),
         lines,
         whole: own,
+        ...(missing.length === 0 ? {} : { missing }),
       }
-      found.push({ node: path, kind: node.kind, box, text })
+      add({ node: path, kind: node.kind, box, text })
       return
     }
     if (node.kind !== "group") {
-      found.push({ node: path, kind: node.kind, box })
+      add({
+        node: path,
+        kind: node.kind,
+        box,
+        ...(node.kind === "image" || node.kind === "video" ? { asset: node.paint.asset } : {}),
+      })
+      // A texture draws what it holds to pixels of its own, cut at its edges; what the clips around
+      // the node hide whole shows none of them.
+      if (node.kind === "pixels" && box !== undefined) {
+        node.inputs?.forEach(({ name, width, height, children }, input) => {
+          // As the frame's own, its boxes aren't cut at its edges, so what runs past them shows.
+          const into = { node: path, name, width, height }
+          children.forEach((child, index) =>
+            visit(child, childPath(inputPath(path, input), index), identity, undefined, into),
+          )
+        })
+      }
       return
     }
     const inside = compose(outside, affineOf(node))
@@ -2267,10 +2332,10 @@ export const layout = (scene: Scene.Frame, fonts: Metrics.Fonts): ReadonlyArray<
     if (region !== undefined && shownWithin === undefined) return
     // A mask is drawn in the group's coordinates, stack or not, cut by the clip, not by itself.
     const visitMask = () =>
-      node.mask?.forEach((child, index) => visit(child, maskPath(path, index), inside, within(clipped)))
+      node.mask?.forEach((child, index) => visit(child, maskPath(path, index), inside, within(clipped), texture))
     if (node.stack === undefined) {
-      found.push({ node: path, kind: node.kind, box })
-      node.children.forEach((child, index) => visit(child, childPath(path, index), inside, shownWithin))
+      add({ node: path, kind: node.kind, box })
+      node.children.forEach((child, index) => visit(child, childPath(path, index), inside, shownWithin, texture))
       visitMask()
       return
     }
@@ -2325,14 +2390,14 @@ export const layout = (scene: Scene.Frame, fonts: Metrics.Fonts): ReadonlyArray<
             (placed.bottom > inner.bottom + 0.5 && shows({ ...placed, top: Math.max(placed.top, inner.bottom) }, "y")))
         return across || down
       })
-      found.push({ node: path, kind: node.kind, box, stack: { box: through(laid.box, inside), overflows } })
-    } else found.push({ node: path, kind: node.kind, box })
+      add({ node: path, kind: node.kind, box, stack: { box: through(laid.box, inside), overflows } })
+    } else add({ node: path, kind: node.kind, box })
     laid.placed.forEach(({ child, offset }, index) =>
-      visit(child, childPath(path, index), compose(inside, moved(offset.x, offset.y)), shownWithin),
+      visit(child, childPath(path, index), compose(inside, moved(offset.x, offset.y)), shownWithin, texture),
     )
     visitMask()
   }
-  visit(scene.root, rootPath, identity, undefined)
+  visit(scene.root, rootPath, identity, undefined, undefined)
   return found
 }
 

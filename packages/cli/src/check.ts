@@ -2,6 +2,7 @@ import * as Cause from "effect/Cause"
 import * as Effect from "effect/Effect"
 import * as Exit from "effect/Exit"
 import * as Schema from "effect/Schema"
+import * as SchemaTransformation from "effect/SchemaTransformation"
 import * as Composition from "@corte/core/Composition"
 import type * as Scene from "@corte/core/Scene"
 import * as Svg from "@corte/core/Svg"
@@ -54,21 +55,38 @@ export interface Box {
  *   padding of a box around them doesn't count. Text that moves across it, as an entrance does,
  *   and text wholly off the frame aren't reported.
  * - `text_off_safe_area` (warning, with `--safe-area`): the same, past the safe area's edge.
+ * - `text_off_texture` (warning): the same, past the edge of the `h.texture` it's drawn in, which
+ *   cuts it before a source draws the texture on the frame.
+ * - `text_missing_glyphs` (warning): text with characters its font has no glyph for, which draw as
+ *   an empty box or nothing.
+ * - `svg_font_missing` (warning): an SVG image whose text asks for a font family that is neither a
+ *   key of the composition's fonts nor a face of one, so it's drawn in the default font instead.
  */
 export interface Finding {
-  readonly code: "text_overflow" | "stack_overflow" | "text_off_frame" | "text_off_safe_area"
+  readonly code:
+    | "text_overflow"
+    | "stack_overflow"
+    | "text_off_frame"
+    | "text_off_safe_area"
+    | "text_off_texture"
+    | "text_missing_glyphs"
+    | "svg_font_missing"
   readonly severity: "error" | "warning"
   /** Where it is in the frame's tree, as `corte inspect --json` prints it. */
   readonly node: string
   readonly text?: string
+  /** For `text_missing_glyphs`, the characters its font lacks; for `svg_font_missing`, the families. */
+  readonly missing?: ReadonlyArray<string>
+  /** For `svg_font_missing`, the image asset whose text asks for them. */
+  readonly asset?: string
   /** The shot it's in, by the name `--scene` takes; none while a transition blends two. */
   readonly shot?: string
   readonly firstFrame: number
   readonly lastFrame: number
   readonly frames: number
-  /** What it covers on its first frame, in the frame's pixels. */
+  /** What it covers on its first frame, in the frame's pixels, or in a texture's for what one draws. */
   readonly box: Box
-  /** Where it should be: the frame, the safe area, or the stack's box. */
+  /** Where it should be: the frame, the safe area, the stack's box, or the texture. */
   readonly within?: Box
   /** What's wrong, and what to change. */
   readonly message: string
@@ -83,10 +101,52 @@ export interface Report {
   readonly picture: ReadonlyArray<Finding>
 }
 
+/** The share of the frame's height or width kept clear at each edge, as a platform's interface needs. */
+export interface Margins {
+  readonly top: number
+  readonly right: number
+  readonly bottom: number
+  readonly left: number
+}
+
+const Share = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 0.45 }))
+
+/**
+ * `--safe-area` as it's typed: one share for every edge, `0.05`, or four, in CSS's order, top,
+ * right, bottom and left: `0.15,0.18,0.35,0.11` is what TikTok, Reels and Shorts all leave clear
+ * at 9:16.
+ */
+export const SafeAreaText = Schema.String.check(
+  Schema.makeFilter((text) => {
+    const shares = text.split(",").map((part) => Number(part.trim()))
+    if (shares.length !== 1 && shares.length !== 4) {
+      return `Expected one share for every edge (0.05) or four, top,right,bottom,left (0.15,0.18,0.35,0.11), not "${text}"`
+    }
+    return shares.every((share) => Number.isFinite(share) && share >= 0 && share <= 0.45)
+      ? true
+      : `Each share of "${text}" is a number from 0 to 0.45, a share of the frame's height or width`
+  }),
+).pipe(
+  Schema.decodeTo(
+    Schema.Struct({ top: Share, right: Share, bottom: Share, left: Share }),
+    SchemaTransformation.transform({
+      decode: (text: string): Margins => {
+        const [top = 0, right = top, bottom = top, left = right] = text.split(",").map((part) => Number(part.trim()))
+        return { top, right, bottom, left }
+      },
+      encode: ({ top, right, bottom, left }: Margins) =>
+        top === right && right === bottom && bottom === left ? `${top}` : `${top},${right},${bottom},${left}`,
+    }),
+  ),
+)
+
 /** How `corte check` looks at the picture. */
 export interface Options {
-  /** The share of the frame's width and height kept clear at each edge, as a platform's interface needs. */
-  readonly safeArea?: number
+  /**
+   * What's kept clear at the edges, as a platform's interface needs: one share of the frame's width
+   * and height for every edge, or a share for each.
+   */
+  readonly safeArea?: number | Margins
 }
 
 // How far, and past which edges, a box runs out of another.
@@ -101,6 +161,12 @@ const past = (box: Box, within: Box) =>
   )
     .flatMap(([edge, by]) => (by > 0.5 ? [`${edge} by ${Math.round(by)} px`] : []))
     .join(", ")
+
+// What brings text back in: wrapping narrows a line, but makes the text taller.
+const remedy = (off: string) =>
+  /left|right/.test(off) && !/top|bottom/.test(off)
+    ? "move it in, or wrap it with maxWidth"
+    : "move it in, or make it smaller"
 
 // Whether text's lines hold still from one frame to the next: the same top and bottom, and the same
 // left, right or middle, whichever its anchor holds while what it says changes, as a counter's does.
@@ -117,78 +183,150 @@ const holds = (before: Box, now: Box) => {
   )
 }
 
+/** A finding of one frame, and whether the text it's about was found so on the frame before as well. */
+type Found = Omit<Finding, "firstFrame" | "lastFrame" | "frames" | "shot"> & { readonly sinceBefore?: boolean }
+
+/** Where text's lines are: what shows of them, inside the clips around them, and whole. */
+interface Placed {
+  readonly lines: Box
+  readonly whole: Box
+}
+
+/** Where the lines of text were on the frame before: by the place in the tree, and by what they say. */
+interface Before {
+  readonly at: Map<string, Placed>
+  readonly saying: Map<string, ReadonlyArray<Placed>>
+}
+
 /** What's wrong with one frame's picture, before it's gathered over frames. */
 const pictureOf = (
   laid: ReadonlyArray<Svg.Laid>,
-  before: ReadonlyMap<string, Box>,
+  before: Before,
   frame: Box,
   safe: Box | undefined,
+  svg: (asset: Scene.AssetId) => { readonly missingFonts: ReadonlyArray<string>; readonly drawnIn: string } | undefined,
 ) =>
-  laid.flatMap(
-    ({ node, text, stack, box }): ReadonlyArray<Omit<Finding, "firstFrame" | "lastFrame" | "frames" | "shot">> => {
-      if (box === undefined) return []
-      if (stack?.overflows === true) {
-        return [
-          {
-            code: "stack_overflow",
-            severity: "error",
-            node,
-            box,
-            within: stack.box,
-            message: `What the stack at ${node} holds runs past its box: give it more room, less in it, or text that fits (minFontSize)`,
-          },
-        ]
-      }
-      if (text === undefined) return []
-      const quoted = JSON.stringify(text.text.length > 40 ? `${text.text.slice(0, 39)}…` : text.text)
-      const found: Array<Omit<Finding, "firstFrame" | "lastFrame" | "frames" | "shot">> = []
-      if (!text.fits) {
-        found.push({
-          code: "text_overflow",
+  laid.flatMap(({ node, text, stack, box, texture, asset }): ReadonlyArray<Found> => {
+    if (box === undefined) return []
+    const drawing = asset === undefined ? undefined : svg(asset)
+    if (asset !== undefined && drawing !== undefined && drawing.missingFonts.length > 0) {
+      const named = drawing.missingFonts.map((family) => `"${family}"`).join(", ")
+      return [
+        {
+          code: "svg_font_missing",
+          severity: "warning",
+          node,
+          box,
+          missing: drawing.missingFonts,
+          asset,
+          message: `Image "${asset}" at ${node} sets text in ${named}, which none of assets.fonts is, so it's drawn in "${drawing.drawnIn}" instead: declare a font under that name in assets.fonts, its own file or one with its metrics, or export the SVG's text as paths`,
+        },
+      ]
+    }
+    if (stack?.overflows === true) {
+      return [
+        {
+          code: "stack_overflow",
           severity: "error",
           node,
-          text: text.text,
           box,
-          message: `Text ${quoted} at ${node} doesn't fit its maxWidth and maxHeight even at ${text.fontSize.toFixed(1)} px: shorten it, give it more room, or a smaller minFontSize`,
-        })
-      }
-      // The edges are about its lines, not the padding of a box around them. Only text that holds
-      // still: one moving across the edge is on its way in or out. Whether it moves is told from
-      // its lines whole: a clip can hold one edge of what shows still while the text moves.
-      const { lines, whole } = text
-      // By where it is in the tree, whatever it says: a counter that ticks holds still.
-      const still = before.get(node)
-      if (lines === undefined || still === undefined || !holds(still, whole)) return found
-      const onFrame = past(lines, frame)
-      const onScreen =
-        lines.right > frame.left && lines.left < frame.right && lines.bottom > frame.top && lines.top < frame.bottom
-      if (onFrame !== "" && onScreen) {
+          within: stack.box,
+          message: `What the stack at ${node} holds runs past its box: give it more room, less in it, or text that fits (minFontSize)`,
+        },
+      ]
+    }
+    if (text === undefined) return []
+    const quoted = JSON.stringify(text.text.length > 40 ? `${text.text.slice(0, 39)}…` : text.text)
+    const found: Array<Found> = []
+    if (!text.fits) {
+      found.push({
+        code: "text_overflow",
+        severity: "error",
+        node,
+        text: text.text,
+        box,
+        message: `Text ${quoted} at ${node} doesn't fit its maxWidth and maxHeight even at ${text.fontSize.toFixed(1)} px: shorten it, give it more room, or a smaller minFontSize`,
+      })
+    }
+    if (text.missing !== undefined) {
+      const characters = text.missing.map((character) => JSON.stringify(character)).join(", ")
+      found.push({
+        code: "text_missing_glyphs",
+        severity: "warning",
+        node,
+        text: text.text,
+        missing: text.missing,
+        box,
+        message: `Text ${quoted} at ${node} has ${characters}, which its font lacks: they draw as an empty box or nothing. Use other characters, or a font that has them`,
+      })
+    }
+    // The edges are about its lines, not the padding of a box around them. Only text that holds
+    // still: one moving across the edge is on its way in or out. Whether it moves is told from its
+    // lines whole: a clip can hold one edge of what shows still while the text moves.
+    const { lines, whole } = text
+    // Where it was the frame before: at the same place in the tree, as a counter that ticks is,
+    // or saying the same in the same place, wherever the tree, which moves as what's around it comes
+    // and goes, puts it now.
+    if (lines === undefined || whole === undefined) return found
+    const still = (placed: Placed) => holds(placed.whole, whole)
+    const at = before.at.get(node)
+    const previous = (at !== undefined && still(at) ? at : (before.saying.get(text.text) ?? []).find(still))?.lines
+    if (previous === undefined) return found
+    const shown = (box: Box, within: Box) =>
+      box.right > within.left && box.left < within.right && box.bottom > within.top && box.top < within.bottom
+    if (texture !== undefined) {
+      // A texture cuts what it draws at its edges, wherever a source puts it on the frame.
+      const edges = { left: 0, top: 0, right: texture.width, bottom: texture.height }
+      const off = past(lines, edges)
+      if (off === "") return found
+      const sinceBefore = past(previous, edges) !== ""
+      // Wholly outside, it was most likely laid out for another size: the frame's.
+      const shows = lines.right > 0 && lines.left < texture.width && lines.bottom > 0 && lines.top < texture.height
+      const where = `in texture "${texture.name}" (${texture.width}×${texture.height}) of the pixels at ${texture.node}`
+      found.push({
+        code: "text_off_texture",
+        severity: "warning",
+        node,
+        text: text.text,
+        box: lines,
+        within: edges,
+        sinceBefore,
+        message: shows
+          ? `Text ${quoted} at ${node}, ${where}, runs past its ${off}: move it in, make it smaller, or the texture bigger`
+          : `Text ${quoted} at ${node}, ${where}, lies wholly outside it, so it doesn't show: a view laid out from Video.Size inside a texture needs Video.sized(h, { width, height }, …)`,
+      })
+      return found
+    }
+    const onFrame = past(lines, frame)
+    const onScreen = shown(lines, frame)
+    if (onFrame !== "" && onScreen) {
+      found.push({
+        code: "text_off_frame",
+        severity: "warning",
+        node,
+        text: text.text,
+        box: lines,
+        within: frame,
+        sinceBefore: past(previous, frame) !== "" && shown(previous, frame),
+        message: `Text ${quoted} at ${node} runs past the frame's ${onFrame}: ${remedy(onFrame)}`,
+      })
+    } else if (safe !== undefined && onScreen) {
+      const offSafe = past(lines, safe)
+      if (offSafe !== "") {
         found.push({
-          code: "text_off_frame",
+          code: "text_off_safe_area",
           severity: "warning",
           node,
           text: text.text,
           box: lines,
-          within: frame,
-          message: `Text ${quoted} at ${node} runs past the frame's ${onFrame}: move it in, or wrap it with maxWidth`,
+          within: safe,
+          sinceBefore: past(previous, safe) !== "" && shown(previous, frame),
+          message: `Text ${quoted} at ${node} runs past the safe area's ${offSafe}: ${remedy(offSafe)}`,
         })
-      } else if (safe !== undefined && onScreen) {
-        const offSafe = past(lines, safe)
-        if (offSafe !== "") {
-          found.push({
-            code: "text_off_safe_area",
-            severity: "warning",
-            node,
-            text: text.text,
-            box: lines,
-            within: safe,
-            message: `Text ${quoted} at ${node} runs past the safe area's ${offSafe}: move it in, or wrap it with maxWidth`,
-          })
-        }
       }
-      return found
-    },
-  )
+    }
+    return found
+  })
 
 /** Every font, image, video and source a node draws with, inputs to sources and masks included. */
 export const references = (node: Scene.Node): ReadonlyArray<Reference> => {
@@ -245,11 +383,19 @@ export const check = Effect.fnUntraced(function* <E>(prepared: Composition.Prepa
   const picture = new Map<string, { -readonly [K in keyof Finding]: Finding[K] }>()
   const { width, height } = prepared.video
   const whole: Box = { left: 0, top: 0, right: width, bottom: height }
-  const margin = options.safeArea
+  const margins =
+    typeof options.safeArea === "number"
+      ? { top: options.safeArea, right: options.safeArea, bottom: options.safeArea, left: options.safeArea }
+      : options.safeArea
   const safe: Box | undefined =
-    margin === undefined
+    margins === undefined
       ? undefined
-      : { left: width * margin, top: height * margin, right: width * (1 - margin), bottom: height * (1 - margin) }
+      : {
+          left: width * margins.left,
+          top: height * margins.top,
+          right: width * (1 - margins.right),
+          bottom: height * (1 - margins.bottom),
+        }
   // The shot a frame shows, but none while a transition blends two: what's found then may be in either.
   const within = (frame: number, span: { readonly startFrame: number; readonly durationInFrames: number }) =>
     frame >= span.startFrame && frame < span.startFrame + span.durationInFrames
@@ -257,9 +403,15 @@ export const check = Effect.fnUntraced(function* <E>(prepared: Composition.Prepa
     prepared.scenes.some(({ transition }) => transition !== undefined && within(frame, transition))
       ? undefined
       : prepared.scenes.find((scene) => within(frame, scene))?.name
-  // Where the lines of the text at each node were on the frame before, to tell text that holds still
-  // from text that moves.
-  let before = new Map<string, Box>()
+  // An SVG's text is set when it loads: in the default font where it asks for one there isn't.
+  const drawnIn = assets.fonts.families[assets.fonts.defaultFamily]?.face.family ?? assets.fonts.defaultFamily
+  const svgOf = (asset: Scene.AssetId) => {
+    const image = assets.images.get(asset)
+    return image?.type === "image/svg+xml" ? { missingFonts: image.drawing.missingFonts, drawnIn } : undefined
+  }
+  // Where the lines of each text were on the frame before, by the place in the tree and by what they
+  // say, to tell text that holds still from text that moves.
+  let before: Before = { at: new Map(), saying: new Map() }
   for (let frame = 0; frame < prepared.video.durationInFrames; frame++) {
     const built = yield* Effect.exit(prepared.sceneAt(Composition.FrameIndex.make(frame)))
     if (Exit.isFailure(built)) {
@@ -285,26 +437,60 @@ export const check = Effect.fnUntraced(function* <E>(prepared: Composition.Prepa
         broken.set(id, { firstFrame: frame, frames: 1, code, message })
       } else seen.frames++
     }
-    // The picture, as the renderer lays it out: each finding once for a node, its text and its shot.
+    // The picture, as the renderer lays it out: each finding once for a node and its shot, missing
+    // characters once for the characters, whatever text they're in, and an SVG's missing fonts once
+    // for the image, wherever it's drawn.
     const laid = Svg.layout(built.value, assets.fonts)
     const shot = shotAt(frame)
-    for (const found of pictureOf(laid, before, whole, safe)) {
-      const id = `${found.code}|${found.node}|${found.text ?? ""}|${shot ?? ""}`
-      const seen = picture.get(id)
+    for (const { sinceBefore = false, ...found } of pictureOf(laid, before, whole, safe, svgOf)) {
+      const id =
+        found.missing === undefined
+          ? `${found.code}|${found.node}|${shot ?? ""}`
+          : `${found.code}|${found.asset ?? ""}|${found.missing.join("\n")}|${shot ?? ""}`
+      let seen = picture.get(id)
+      // The same text the frame before at another place in the tree, which moves as what's around it
+      // comes and goes: the same finding.
+      // Missing characters are told apart by the characters, not the text: never moved.
+      const moved =
+        seen === undefined && found.text !== undefined && found.missing === undefined
+          ? [...picture].find(
+              ([, earlier]) =>
+                earlier.code === found.code &&
+                earlier.text === found.text &&
+                earlier.shot === shot &&
+                earlier.lastFrame === frame - 1,
+            )
+          : undefined
+      if (moved !== undefined) {
+        picture.delete(moved[0])
+        picture.set(id, moved[1])
+        seen = moved[1]
+      }
       if (seen === undefined) {
+        // Text that held still from the frame before, and was found so there too, in the same shot.
+        const since = sinceBefore && frame > 0 && shotAt(frame - 1) === shot ? frame - 1 : frame
         picture.set(id, {
           ...found,
           ...(shot === undefined ? {} : { shot }),
-          firstFrame: frame,
+          firstFrame: since,
           lastFrame: frame,
-          frames: 1,
+          frames: frame - since + 1,
         })
-      } else {
+      } else if (seen.lastFrame !== frame) {
+        // Found twice in a frame, as two labels missing the same characters are, it's one frame.
+        // Back after a gap, held still from the frame before in the same shot, it was there too.
+        const back = sinceBefore && seen.lastFrame < frame - 1 && shotAt(frame - 1) === shot
         seen.lastFrame = frame
-        seen.frames++
+        seen.frames += back ? 2 : 1
       }
     }
-    before = new Map(laid.flatMap(({ node, text }) => (text?.lines === undefined ? [] : [[node, text.whole]])))
+    before = { at: new Map(), saying: new Map() }
+    for (const { node, text } of laid) {
+      if (text?.lines === undefined || text.whole === undefined) continue
+      const where = { lines: text.lines, whole: text.whole }
+      before.at.set(node, where)
+      before.saying.set(text.text, [...(before.saying.get(text.text) ?? []), where])
+    }
     // Each name once a frame.
     const named = new Map(
       references(built.value.root).map((reference) => [`${reference.kind}:${reference.key}`, reference]),
@@ -324,7 +510,7 @@ export const check = Effect.fnUntraced(function* <E>(prepared: Composition.Prepa
     frames: prepared.video.durationInFrames,
     undeclared: [...undeclared.values()],
     broken: [...broken.values()],
-    picture: [...picture.values()],
+    picture: [...picture.values()].sort((a, b) => a.firstFrame - b.firstFrame),
   }
   return report
 })

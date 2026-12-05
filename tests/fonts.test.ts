@@ -1,9 +1,11 @@
 import { BunServices } from "@effect/platform-bun"
 import { expect, it } from "@effect/vitest"
-import { Effect } from "effect"
+import { Effect, FileSystem } from "effect"
+import { fileURLToPath } from "node:url"
 import { inter } from "../examples/hello-video/settings.ts"
 import { Assets, Scene } from "corte"
 import { fonts, mono, resvg } from "./support.ts"
+import * as Metrics from "../packages/core/src/text/metrics.ts"
 
 const line = (family?: string) =>
   Scene.frame(
@@ -70,5 +72,17 @@ it.effect("needs a default among several fonts and checks image ids and formats"
     const notAnImage = yield* load({ fonts: { Inter: inter }, images: [Assets.image("wave", inter)] })
     expect(notAnImage.reason).toMatchObject({ _tag: "NotAnImageError", asset: "wave" })
     expect(notAnImage.message).toContain("must be a PNG, JPEG, WebP, GIF or SVG")
+  }).pipe(Effect.provide(BunServices.layer)),
+)
+
+it.effect("tells a font's missing characters from its character map, past those corte measures", () =>
+  Effect.gen(function* () {
+    const bytes = yield* (yield* FileSystem.FileSystem).readFile(fileURLToPath(inter))
+    const metrics = yield* Metrics.parse(bytes, "Inter")
+    // Cyrillic, which corte doesn't measure, is in Inter; Japanese and emoji aren't. Spaces and an
+    // emoji's joiner draw nothing either way.
+    expect(Metrics.missing(metrics, "Жук 映画 🎬‍✓")).toEqual(["映", "画", "🎬"])
+    // A variation selector picks how the character before it is drawn: it needs no glyph of its own.
+    expect(Metrics.missing(metrics, "✓\uFE0F ✓\uFE0E")).toEqual([])
   }).pipe(Effect.provide(BunServices.layer)),
 )

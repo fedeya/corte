@@ -1,7 +1,7 @@
 import { BunServices } from "@effect/platform-bun"
 import { describe, expect, it } from "@effect/vitest"
-import { Effect, Schema } from "effect"
-import { Assets, Composition, Film, Pixels, type Scene, Video } from "corte"
+import { Effect, FileSystem, Schema } from "effect"
+import { Assets, Composition, Film, Pixels, Scene, Video } from "corte"
 import { assets } from "../examples/hello-video/settings.ts"
 import * as Check from "../packages/cli/src/check.ts"
 import { resvgOver } from "./support.ts"
@@ -278,8 +278,8 @@ describe("corte check", () => {
             frames,
           ]),
         ).toEqual([
-          ["text_off_safe_area", "warning", "Near the edge", 1, 19, 19],
-          ["text_off_frame", "warning", "Cut off", 1, 19, 19],
+          ["text_off_safe_area", "warning", "Near the edge", 0, 19, 20],
+          ["text_off_frame", "warning", "Cut off", 0, 19, 20],
           ["stack_overflow", "error", undefined, 5, 14, 10],
           ["text_overflow", "error", "A title much too long for this box, which keeps going and going on", 5, 14, 10],
         ])
@@ -302,6 +302,373 @@ describe("corte check", () => {
         // Fixed, the same check finds nothing.
         expect((yield* checked(true)).picture).toEqual([])
       }).pipe(Effect.provide(BunServices.layer)),
+  )
+
+  it.effect("names each font's missing characters apart when a text changes font", () =>
+    Effect.gen(function* () {
+      // Bungee has "→" and not "№", VT323 the other way round.
+      const bungee = new URL("../examples/turbina/assets/fonts/Bungee-Regular.ttf", import.meta.url)
+      const vt = new URL("../examples/cuadro/assets/fonts/VT323-Regular.ttf", import.meta.url)
+      const Switch = Video.view({
+        name: "Switch",
+        reads: { time: Video.Time },
+        view: (h) =>
+          h.label
+            .geometry({ x: 20, y: 60 })
+            .style({ fontSize: 20, fill: "#FFFFFF", family: h.reads.time.frame < 2 ? "Bungee" : "VT" })
+            .children("→№"),
+      })
+      const prepared = yield* Composition.prepare(
+        Film.composition({
+          video: { width: 320, height: 180, fps: 10 },
+          assets: { fonts: { ...assets.fonts, Bungee: bungee, VT: vt }, defaultFont: "Inter" },
+          timeline: () => Film.shot(Switch, Effect.sleep("0.4 seconds")),
+        }),
+      )
+      const { picture } = yield* Check.check(prepared)
+      expect(picture.map(({ code, missing, firstFrame, frames }) => [code, missing, firstFrame, frames])).toEqual([
+        ["text_missing_glyphs", ["№"], 0, 2],
+        ["text_missing_glyphs", ["→"], 2, 2],
+      ])
+    }).pipe(Effect.provide(BunServices.layer)),
+  )
+
+  it("reads --safe-area as one share for every edge, or four in CSS's order", () => {
+    const decode = Schema.decodeUnknownSync(Check.SafeAreaText)
+    expect(decode("0.05")).toEqual({ top: 0.05, right: 0.05, bottom: 0.05, left: 0.05 })
+    expect(decode("0.15,0.18,0.35,0.11")).toEqual({ top: 0.15, right: 0.18, bottom: 0.35, left: 0.11 })
+    expect(() => decode("0.5")).toThrow(/from 0 to 0\.45/)
+    expect(() => decode("0.1,0.2")).toThrow(/one share for every edge/)
+  })
+
+  it.effect("names characters a text's font has no glyph for, once for the text wherever it moves in the tree", () =>
+    Effect.gen(function* () {
+      const bungee = new URL("../examples/turbina/assets/fonts/Bungee-Regular.ttf", import.meta.url)
+      const Tick = (fixed: boolean, curved = false) =>
+        Video.view({
+          name: "Tick",
+          reads: { time: Video.Time },
+          view: (h) =>
+            h.group(
+              // Something before it from frame 5 moves it from r.0 to r.1 in the tree.
+              h.reads.time.frame >= 5 ? h.rect.geometry({ x: 0, y: 0, width: 4, height: 4 }) : null,
+              h.label
+                .geometry(curved ? { x: 20, y: 60, path: { d: "M 0 0 Q 100 -40 200 0" } } : { x: 20, y: 60 })
+                .style({ fontSize: 20, fill: "#FFFFFF", family: "Bungee" })
+                .children(fixed ? "Done!" : "Done ✓"),
+            ),
+        })
+      const checked = (fixed: boolean, curved = false) =>
+        Composition.prepare(
+          Film.composition({
+            video: { width: 320, height: 180, fps: 10 },
+            assets: { fonts: { ...assets.fonts, Bungee: bungee }, defaultFont: "Inter" },
+            timeline: () => Film.shot(Tick(fixed, curved), Effect.sleep("1 second")),
+          }),
+        ).pipe(Effect.flatMap((prepared) => Check.check(prepared)))
+      const { picture } = yield* checked(false)
+      expect(picture.map(({ code, firstFrame, lastFrame, frames }) => [code, firstFrame, lastFrame, frames])).toEqual([
+        ["text_missing_glyphs", 0, 9, 10],
+      ])
+      expect(picture[0]?.message).toMatch(/^Text "Done ✓" at r\.\d has "✓", which its font lacks/)
+      expect((yield* checked(true)).picture).toEqual([])
+      // Along a curve, the same.
+      expect((yield* checked(false, true)).picture.map(({ code }) => code)).toEqual(["text_missing_glyphs"])
+      expect((yield* checked(true, true)).picture).toEqual([])
+    }).pipe(Effect.provide(BunServices.layer)),
+  )
+
+  it.effect("names text cut by the edge of the texture a source draws it from", () =>
+    Effect.gen(function* () {
+      // A title drawn to a 100×40 texture, which a source then puts on the frame as it likes.
+      const Screen = (fixed: boolean, hidden = false) =>
+        Video.view({
+          name: "Screen",
+          view: (h) =>
+            h.group
+              .clip(hidden ? { x: 0, y: 0, width: 10, height: 10 } : { x: 0, y: 0, width: 320, height: 180 })
+              .children(
+                h.pixels
+                  .source(Stripes.with({}))
+                  .geometry(
+                    hidden ? { x: 100, y: 100, width: 100, height: 50 } : { x: 0, y: 0, width: 320, height: 180 },
+                  )
+                  .children(
+                    h.texture
+                      .name("title")
+                      .geometry({ width: 100, height: 40 })
+                      .children(
+                        h.label
+                          .geometry({ x: 4, y: 24 })
+                          .style({ fontSize: fixed ? 7 : 24, fill: "#FFFFFF" })
+                          .children("THE LAST LIGHTHOUSE"),
+                      ),
+                  ),
+              ),
+        })
+      const checked = (fixed: boolean, hidden = false) =>
+        Composition.prepare(
+          Film.composition({
+            video: { width: 320, height: 180, fps: 10 },
+            assets: { ...assets, sources: [Stripes] },
+            timeline: () => Film.shot(Screen(fixed, hidden), Effect.sleep("1 second")),
+          }),
+        ).pipe(Effect.flatMap((prepared) => Check.check(prepared, { safeArea: 0.05 })))
+
+      const { picture } = yield* checked(false)
+      expect(picture.map(({ code, node, within }) => [code, node, within])).toEqual([
+        ["text_off_texture", "r.0:0.0", { left: 0, top: 0, right: 100, bottom: 40 }],
+      ])
+      expect(picture[0]?.message).toMatch(
+        /^Text "THE LAST LIGHTHOUSE" at r\.0:0\.0, in texture "title" \(100×40\) of the pixels at r\.0, runs past its right by \d+ px/,
+      )
+      expect((yield* checked(true)).picture).toEqual([])
+      // Its pixels hidden whole by a clip around them: nothing of the texture shows.
+      expect((yield* checked(false, true)).picture).toEqual([])
+    }).pipe(Effect.provide(BunServices.layer)),
+  )
+
+  it.effect(
+    "names a text laid out from Video.Size wholly outside its texture, and nothing once Video.sized gives it the texture's",
+    () =>
+      Effect.gen(function* () {
+        const Caption = Video.view({
+          name: "Caption",
+          reads: { size: Video.Size },
+          view: (h) => {
+            const { width, height } = h.reads.size
+            return h.label
+              .geometry({ x: width / 2, y: height * 0.9 })
+              .style({ fontSize: height / 10, anchor: "middle", fill: "#FFFFFF" })
+              .children("hi")
+          },
+        })
+        const Screen = (sized: boolean) =>
+          Video.view({
+            name: "Screen",
+            view: (h) =>
+              h.pixels
+                .source(Stripes.with({}))
+                .geometry({ x: 0, y: 0, width: 320, height: 180 })
+                .children(
+                  h.texture
+                    .name("screen")
+                    .geometry({ width: 100, height: 40 })
+                    .children(
+                      sized ? Video.sized(h, { width: 100, height: 40 }, () => Caption(h, {})) : Caption(h, {}),
+                    ),
+                ),
+          })
+        const checked = (sized: boolean) =>
+          Composition.prepare(
+            Film.composition({
+              video: { width: 320, height: 180, fps: 10 },
+              assets: { ...assets, sources: [Stripes] },
+              timeline: () => Film.shot(Screen(sized), Effect.sleep("1 second")),
+            }),
+          ).pipe(Effect.flatMap((prepared) => Check.check(prepared)))
+        // Laid out for the 320×180 frame, it lands at (160, 162), past the 100×40 texture.
+        const { picture } = yield* checked(false)
+        // From the first frame, seen to hold still at the second.
+        expect(picture.map(({ code, firstFrame, frames }) => [code, firstFrame, frames])).toEqual([
+          ["text_off_texture", 0, 10],
+        ])
+        expect(picture[0]?.message).toMatch(/lies wholly outside it, so it doesn't show: .*Video\.sized/)
+        expect((yield* checked(true)).picture).toEqual([])
+      }).pipe(Effect.provide(BunServices.layer)),
+  )
+
+  it.effect(
+    "names missing characters once for a counter whose text changes each frame, and two texts that say the same apart",
+    () =>
+      Effect.gen(function* () {
+        const bungee = new URL("../examples/turbina/assets/fonts/Bungee-Regular.ttf", import.meta.url)
+        const Counter = Video.view({
+          name: "Counter",
+          reads: { time: Video.Time },
+          view: (h) =>
+            h.group(
+              h.label
+                .geometry({ x: 20, y: 60 })
+                .style({ fontSize: 20, fill: "#FFFFFF", family: "Bungee" })
+                .children(`${h.reads.time.frame} ✓`),
+              // Two of the same text, both past the frame's right.
+              h.label.geometry({ x: 300, y: 100 }).style({ fontSize: 30, fill: "#FFFFFF" }).children("GO GO"),
+              h.label.geometry({ x: 300, y: 150 }).style({ fontSize: 30, fill: "#FFFFFF" }).children("GO GO"),
+              // And one past the bottom, which wrapping wouldn't bring in.
+              h.label.geometry({ x: 20, y: 190 }).style({ fontSize: 30, fill: "#FFFFFF" }).children("low"),
+            ),
+        })
+        const { picture } = yield* Composition.prepare(
+          Film.composition({
+            video: { width: 320, height: 180, fps: 10 },
+            assets: { fonts: { ...assets.fonts, Bungee: bungee }, defaultFont: "Inter" },
+            timeline: () => Film.shot(Counter, Effect.sleep("1 second")),
+          }),
+        ).pipe(Effect.flatMap((prepared) => Check.check(prepared)))
+        expect(picture.map(({ code, node, frames }) => [code, node, frames])).toEqual([
+          ["text_missing_glyphs", "r.0", 10],
+          ["text_off_frame", "r.1", 10],
+          ["text_off_frame", "r.2", 10],
+          ["text_off_frame", "r.3", 10],
+        ])
+        expect(picture[0]?.missing).toEqual(["✓"])
+        expect(picture[1]?.message).toMatch(
+          /runs past the frame's right by \d+ px: move it in, or wrap it with maxWidth$/,
+        )
+        expect(picture[3]?.message).toMatch(/runs past the frame's bottom by \d+ px: move it in, or make it smaller$/)
+      }).pipe(Effect.provide(BunServices.layer)),
+  )
+
+  it.effect("names an SVG whose text asks for a font the composition doesn't have", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const directory = yield* fs.makeTempDirectoryScoped()
+      const bungee = new URL("../examples/turbina/assets/fonts/Bungee-Regular.ttf", import.meta.url)
+      let files = 0
+      // `font` is how the text names its family: an attribute, a `style`, or a `<style>` sheet.
+      const checked = Effect.fnUntraced(function* (
+        font: string,
+        fonts: Assets.Options["fonts"] = {},
+        copies = 1,
+        shown = "onda",
+        // A namespace's prefix for its elements, `ns0` for `<ns0:svg>`.
+        namespace?: string,
+      ) {
+        const prefix = namespace === undefined ? "" : `${namespace}:`
+        const declared = namespace === undefined ? "xmlns" : `xmlns:${namespace}`
+        const file = `${directory}/${files++}.svg`
+        const [sheet, attributes] = font.startsWith("text{")
+          ? [`<style>${font}</style>`, ""]
+          : font.startsWith("<")
+            ? [font, 'font-family="Inter"']
+            : ["", font]
+        yield* fs.writeFileString(
+          file,
+          `<${prefix}svg ${declared}="http://www.w3.org/2000/svg" width="200" height="60">${sheet}` +
+            `<${prefix}text x="10" y="40" ${attributes} font-size="30">${shown}</${prefix}text></${prefix}svg>`,
+        )
+        const Logo = Assets.image("Logo", file)
+        const Card = Video.view({
+          name: "Card",
+          view: (h) =>
+            h.group(
+              ...Array.from({ length: copies }, (_, copy) =>
+                h.image.source(Logo).geometry({ x: 20, y: 20 + copy * 70, width: 200, height: 60 }),
+              ),
+            ),
+        })
+        // Under a key that isn't the face's own name: the SVG falls back to the face, Inter.
+        const prepared = yield* Composition.prepare(
+          Film.composition({
+            video: { width: 320, height: 180, fps: 10 },
+            assets: { fonts: { Body: assets.fonts.Inter, ...fonts }, defaultFont: "Body", images: [Logo] },
+            timeline: () => Film.shot(Card, Effect.sleep("1 second")),
+          }),
+        )
+        const drawing = prepared.assets.images.get(Scene.AssetId.make("Logo"))
+        return {
+          picture: (yield* Check.check(prepared)).picture,
+          content: drawing?.type === "image/svg+xml" ? drawing.drawing.content : "",
+        }
+      })
+      const { picture, content: inInter } = yield* checked('font-family="Arial, sans-serif"')
+      expect(picture.map(({ code, node, frames, asset, missing }) => [code, node, frames, asset, missing])).toEqual([
+        ["svg_font_missing", "r.0", 10, "Logo", ["Arial"]],
+      ])
+      expect(picture[0]?.message).toBe(
+        'Image "Logo" at r.0 sets text in "Arial", which none of assets.fonts is, so it\'s drawn in "Inter" instead: declare a font under that name in assets.fonts, its own file or one with its metrics, or export the SVG\'s text as paths',
+      )
+      // Drawn twice, it's one finding: the fault is the image's.
+      expect((yield* checked('font-family="Arial"', {}, 2)).picture.map(({ frames }) => frames)).toEqual([10])
+      // A face it has, by the name its file gives it, or only a generic family: nothing to say.
+      expect((yield* checked('font-family="Inter"')).picture).toEqual([])
+      expect((yield* checked('font-family="sans-serif"')).picture).toEqual([])
+      // Text in an element with a namespace's prefix, as Python's ElementTree writes it, asks too.
+      expect(
+        (yield* checked('font-family="Arial"', {}, 1, "onda", "ns0")).picture.map(({ missing }) => missing),
+      ).toEqual([["Arial"]])
+      // A keyword that says where the family comes from names no font.
+      for (const keyword of ['font-family="inherit"', `style="font-family: initial"`, "text{font-family:unset}"]) {
+        expect((yield* checked(keyword)).picture).toEqual([])
+      }
+      // Quoted in CSS, as editors write it, and in the `font` shorthand.
+      for (const font of [
+        `style="font-family:'Arial'"`,
+        `style="font-family:&quot;Arial&quot;;fill:#000"`,
+        'text{font-family:"Arial", sans-serif}',
+        `style="font:italic 30px/1.2 'Arial', sans-serif"`,
+        // A weight is a bare number, the size a length or a keyword.
+        `style="font:italic 400 30px Arial"`,
+        `style="font:small-caps bold large Arial"`,
+      ]) {
+        expect((yield* checked(font)).picture.map(({ missing }) => missing)).toEqual([["Arial"]])
+      }
+      // A font declared under the name it asks for draws it, here in another face.
+      const stood = yield* checked('font-family="Arial, sans-serif"', { Arial: bungee })
+      expect(stood.picture).toEqual([])
+      expect(stood.content).not.toBe(inInter)
+      // So in the shorthand, past its style and weight: Bungee has neither, so it draws the same.
+      const shorthand = yield* checked(`style="font:italic 400 30px Arial"`, { Arial: bungee })
+      expect(shorthand.picture).toEqual([])
+      expect(shorthand.content).toBe(stood.content)
+      // resvg doesn't read the shorthand: it's written out, its size and family drawn as longhands are.
+      const large = yield* checked(`style="font:50px/1.2 Arial"`, { Arial: bungee })
+      expect(large.content).not.toBe(stood.content)
+      expect(large.content).toBe(
+        (yield* checked(`style="font-size:50px;line-height:1.2;font-family:Arial"`, { Arial: bungee })).content,
+      )
+      // Each shorthand sets what it doesn't say back to normal, as CSS does: a bold one before it is undone.
+      const weights = { Bold: new URL("../examples/cuadro/assets/fonts/Inter-Bold.otf", import.meta.url) }
+      const regular = (yield* checked(`style="font:30px Inter"`, weights)).content
+      expect((yield* checked(`style="font:bold 30px Inter"`, weights)).content).not.toBe(regular)
+      expect((yield* checked(`style="font:bold 30px Inter;font:30px Inter"`, weights)).content).toBe(regular)
+      // Its priority kept, and a name that needs quotes in an attribute in single ones.
+      const important = yield* checked('style="font-family: Arial !important"', { Arial: bungee })
+      expect(important.picture).toEqual([])
+      expect(important.content).toBe(stood.content)
+      expect((yield* checked("font-family='Logo Sans'", { "Logo Sans": bungee })).picture).toEqual([])
+      // A family only what draws no text asks for: a rule that matches nothing, a rectangle's, and a
+      // font's own declaration.
+      for (const unused of [
+        "<style>.unused { font-family: Arial }</style>",
+        '<rect width="10" height="10" font-family="Arial"/>',
+        "<style>@font-face { font-family: Arial; src: local(Arial) }</style>",
+      ]) {
+        expect((yield* checked(unused)).picture).toEqual([])
+      }
+      // Text it shows that reads as CSS isn't its styling.
+      expect((yield* checked('font-family="Inter"', {}, 1, "font-family: Arial;")).picture).toEqual([])
+      // And so in CSS, in quotes.
+      const quoted = yield* checked('text{font-family:"Arial"}', { Arial: bungee })
+      expect(quoted.picture).toEqual([])
+      expect(quoted.content).not.toBe((yield* checked('text{font-family:"Inter"}')).content)
+    }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
+  )
+
+  it.effect("keeps one finding for text that holds still while a sibling moves it in the tree", () =>
+    Effect.gen(function* () {
+      const Shifted = Video.view({
+        name: "Shifted",
+        reads: { time: Video.Time },
+        view: (h) =>
+          h.group(
+            // From frame 5, something before it moves it from r.0 to r.1.
+            h.reads.time.frame >= 5 ? h.rect.geometry({ x: 0, y: 0, width: 4, height: 4 }) : null,
+            h.label.geometry({ x: 280, y: 100 }).style({ fontSize: 30, fill: "#FFFFFF" }).children("EDGE"),
+          ),
+      })
+      const { picture } = yield* Composition.prepare(
+        Film.composition({
+          video: { width: 320, height: 180, fps: 10 },
+          assets,
+          timeline: () => Film.shot(Shifted, Effect.sleep("1 second")),
+        }),
+      ).pipe(Effect.flatMap((prepared) => Check.check(prepared)))
+      expect(picture.map(({ code, node, firstFrame, frames }) => [code, node, firstFrame, frames])).toEqual([
+        ["text_off_frame", "r.0", 0, 10],
+      ])
+    }).pipe(Effect.provide(BunServices.layer)),
   )
 
   it.effect("doesn't report what a stack holds past its box where its clip cuts it off", () =>
@@ -481,20 +848,43 @@ describe("corte check", () => {
         }),
       )
       const { picture } = yield* Check.check(prepared)
-      // Each from the second frame: the first has no frame before it to hold still on.
-      expect(picture.map(({ code, text, firstFrame }) => [code, text, firstFrame])).toEqual([
-        ["text_off_frame", "101", 1],
-        ["text_off_frame", "00:01", 1],
-        ["text_off_frame", "99", 1],
-        ["text_off_frame", "102", 2],
-        ["text_off_frame", "00:02", 2],
-        ["text_off_frame", "999", 2],
-        ["text_off_frame", "103", 3],
-        ["text_off_frame", "00:03", 3],
-        ["text_off_frame", "9999", 3],
-        ["text_off_frame", "104", 4],
-        ["text_off_frame", "00:04", 4],
-        ["text_off_frame", "99999", 4],
+      // One for each label, whatever it says, from the first frame it runs past the edge on: the
+      // counter that grows fits on the first, "9", and runs past from the second, "99".
+      expect(picture.map(({ code, node, text, firstFrame, frames }) => [code, node, text, firstFrame, frames])).toEqual(
+        [
+          ["text_off_frame", "r.0", "101", 0, 5],
+          ["text_off_frame", "r.1", "00:01", 0, 5],
+          ["text_off_frame", "r.2", "99", 1, 4],
+        ],
+      )
+    }).pipe(Effect.provide(BunServices.layer)),
+  )
+
+  it.effect("counts every frame text past the edge shows on, when it comes back after a gap", () =>
+    Effect.gen(function* () {
+      // Past the right edge on frames 0–1 and 4–5, gone between.
+      const Blink = Video.view({
+        name: "Blink",
+        reads: { time: Video.Time },
+        view: (h) => {
+          const { frame } = h.reads.time
+          return h.group(
+            frame === 2 || frame === 3
+              ? null
+              : h.label.geometry({ x: 190, y: 20 }).style({ fontSize: 14, fill: "#FFFFFF" }).children("Back"),
+          )
+        },
+      })
+      const prepared = yield* Composition.prepare(
+        Film.composition({
+          video: { width: 200, height: 100, fps: 10 },
+          assets,
+          timeline: () => Film.shot(Blink, Effect.sleep("0.6 seconds")),
+        }),
+      )
+      const { picture } = yield* Check.check(prepared)
+      expect(picture.map(({ code, firstFrame, lastFrame, frames }) => [code, firstFrame, lastFrame, frames])).toEqual([
+        ["text_off_frame", 0, 5, 4],
       ])
     }).pipe(Effect.provide(BunServices.layer)),
   )

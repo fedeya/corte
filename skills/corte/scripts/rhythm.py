@@ -189,9 +189,12 @@ def main():
     if shots_named:
         planned = [start for start, _ in shots_named[1:]]
         rep["planned_cuts"] = [round(x, 3) for x in planned]
+        # A cut the timeline plans is there; one the picture hardly changes at is a soft one, as
+        # between two framings of one set. A transition blends it on purpose.
+        blended = {sc["name"] for sc in tl.get("scenes", []) if "transition" in sc}
         for start, name in shots_named[1:]:
-            if not any(abs(c - start) <= 2 / fps for c in cuts):
-                flags.append((start, f"PLANNED CUT NOT SEEN into {name} at {start:.2f}: a transition, or two shots that look alike"))
+            if name not in blended and not any(abs(c - start) <= 2 / fps for c in cuts):
+                flags.append((start, f"SOFT CUT into {name} at {start:.2f}: the frames either side differ little, as two framings of one set do. Look at them if it should hit harder"))
     if A is not None:
         loud = per(A["lt"], A["M"], np.mean)
         ons = np.array([np.sum((A["onsets"] >= s) & (A["onsets"] < s + 1)) for s in secs])

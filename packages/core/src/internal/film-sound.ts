@@ -102,17 +102,17 @@ export const soundtrack = (
   return clips
 }
 
-const place = (
+/**
+ * A placement's samples as the mix hears them, its role's fades in them but not its gain, from the
+ * frame it starts on; and the loudest of them. Nothing when nothing of it is heard.
+ */
+const samplesOf = (
   placed: Placed,
-  sounds: ReadonlyMap<string, Sound.Sound>,
-  passFor: (sound: Sound.Sound) => Pass,
-  gainOf: (role: Role) => (flicks: number) => number,
+  { rate: own, channels }: Pass,
+  fade: (flicks: number) => number,
   filmEnd: Moment.Moment,
   fps: number,
-): Clip | undefined => {
-  const sound = sounds.get(placed.sound)
-  if (sound === undefined || placed.gain === 0) return undefined
-  const { rate: own, channels } = passFor(sound)
+) => {
   const length = channels.reduce((longest, channel) => Math.max(longest, channel.length), 0)
   if (length === 0) return undefined
   // Played faster or slower, its samples go by as many times faster: they're written at that rate,
@@ -130,7 +130,6 @@ const place = (
   const { startFrame, lead } = startOf(first, rate, fps)
   // How far into its samples it starts, at their own rate.
   const into = Duration.toSeconds(placed.from) * own
-  const fade = gainOf(placed.role)
   const out = channels.map(() => new Float32Array(lead + last - first))
   let loudest = 0
   for (let index = first; index < last; index++) {
@@ -144,12 +143,27 @@ const place = (
       loudest = Math.max(loudest, Math.abs(value))
     }
   }
+  return { out, rate, startFrame, lead, first, last, loudest }
+}
+
+const place = (
+  placed: Placed,
+  sounds: ReadonlyMap<string, Sound.Sound>,
+  passFor: (sound: Sound.Sound) => Pass,
+  gainOf: (role: Role) => (flicks: number) => number,
+  filmEnd: Moment.Moment,
+  fps: number,
+): Clip | undefined => {
+  const sound = sounds.get(placed.sound)
+  if (sound === undefined || placed.gain === 0) return undefined
+  const heard = samplesOf(placed, passFor(sound), gainOf(placed.role), filmEnd, fps)
+  if (heard === undefined) return undefined
   // A WAV holds -1 to 1: a fade above full is taken out of the samples and given as the clip's gain.
-  const above = fit(out, loudest)
+  const above = fit(heard.out, heard.loudest)
   return {
-    wav: pcm16(out, rate),
+    wav: pcm16(heard.out, heard.rate),
     name: placed.sound,
-    startFrame,
+    startFrame: heard.startFrame,
     gain: placed.gain * above,
     role: placed.role,
     filters: placed.filters,
@@ -183,18 +197,104 @@ const heardOf = (
 export const linesHeard = (
   { timing, takes }: Pick<Film.Layout, "timing" | "takes">,
   fps: number,
-): ReadonlyArray<{ readonly line: Spoken; readonly startFrame: number; readonly frames: number }> => {
-  const heard: Array<{ readonly line: Spoken; readonly startFrame: number; readonly frames: number }> = []
+): ReadonlyArray<{
+  readonly line: Spoken
+  readonly startFrame: number
+  readonly frames: number
+  readonly cut: boolean
+  /** When it's heard, in seconds of the film, exactly: two lines said back to back share a frame. */
+  readonly from: number
+  readonly to: number
+}> => {
+  const heard: Array<{
+    readonly line: Spoken
+    readonly startFrame: number
+    readonly frames: number
+    readonly cut: boolean
+    readonly from: number
+    readonly to: number
+  }> = []
   for (const line of timing.lines) {
     const wav = line.gain === 0 ? undefined : takes.get(line.take)
     const take = wav === undefined ? undefined : read(wav)
     const at = take === undefined ? undefined : heardOf(line, take, timing.end, fps)
     if (at === undefined) continue
     const seconds = (at.lead + at.last - at.first) / at.rate
-    heard.push({ line, startFrame: at.startFrame, frames: Math.max(1, Math.ceil(seconds * fps)) })
+    // Stopped before its take ends, or by the film's end.
+    const cut = at.last - at.first < (take?.channels[0]?.length ?? 0) - 1
+    heard.push({
+      line,
+      startFrame: at.startFrame,
+      frames: Math.max(1, Math.ceil(seconds * fps)),
+      cut,
+      from: at.first / at.rate,
+      to: at.last / at.rate,
+    })
   }
   return heard.sort((a, b) => a.startFrame - b.startFrame)
 }
+
+// Quieter than this at its loudest, before its gain, a recording says nothing there: -60 dBFS.
+const silent = 0.001
+
+/** The loudest sample of any channel from `start` to `end`. */
+const loudestIn = (channels: ReadonlyArray<Float32Array>, start: number, end: number) => {
+  let loudest = 0
+  for (const channel of channels) {
+    for (let index = Math.max(0, start); index < Math.min(channel.length, end); index++) {
+      loudest = Math.max(loudest, Math.abs(channel[index] ?? 0))
+    }
+  }
+  return loudest
+}
+
+/**
+ * Each recording the mix plays as dialogue, a clip of footage or a sound with the dialogue role,
+ * where it's heard: from the frame it starts on, for the frames it plays, in the order they start.
+ * One that's silent where it plays, a pause or a tail, is left out: that's told from its own
+ * samples, whatever its gain and whatever else the dialogue plays over it, within `frames` of the
+ * film when it's given, the frames listened to.
+ */
+export const recordingsHeard = (
+  { timing, sounds }: Pick<Film.Layout, "timing" | "sounds">,
+  fps: number,
+  frames?: { readonly start: number; readonly end: number },
+): ReadonlyArray<{
+  readonly name: string
+  readonly startFrame: number
+  readonly frames: number
+  /** When it's heard, in seconds of the film, exactly. */
+  readonly from: number
+  readonly to: number
+}> =>
+  timing.sounds
+    .flatMap((placed) => {
+      const sound = sounds.get(placed.sound)
+      if (sound === undefined || placed.role !== "dialogue" || placed.gain === 0) return []
+      const heard = samplesOf(placed, passOf(sound), () => 1, timing.end, fps)
+      if (heard === undefined) return []
+      const { out, startFrame, lead, first, last, rate } = heard
+      // The film's sample `index` is at `lead + index - first` in its clip.
+      const loudest =
+        frames === undefined
+          ? heard.loudest
+          : loudestIn(
+              out,
+              lead - first + Math.max(first, Math.ceil((frames.start / fps) * rate)),
+              lead - first + Math.min(last, Math.ceil((frames.end / fps) * rate)),
+            )
+      if (loudest < silent) return []
+      return [
+        {
+          name: placed.sound,
+          startFrame,
+          frames: Math.max(1, Math.ceil(((lead + last - first) / rate) * fps)),
+          from: first / rate,
+          to: last / rate,
+        },
+      ]
+    })
+    .sort((a, b) => a.startFrame - b.startFrame)
 
 /**
  * The captions of a film's lines, as `corte captions` exports them and a film burns them in: each

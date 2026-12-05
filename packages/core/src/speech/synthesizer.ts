@@ -61,7 +61,7 @@ export interface Sound {
 
 /**
  * Hears speech and writes it down: a local model, a cloud service, or a fake in a test.
- * `Speech.hearing` runs the model `corte install hearing` downloads, on this machine.
+ * `Speech.transcriber` runs the model `corte install hearing` downloads, on this machine.
  *
  * @category services
  */

@@ -26,6 +26,15 @@ const check =
   (id: string, use: string, next: string | undefined) =>
   (ok: boolean, detail: string): Check => ({ id, ok, detail, for: use, ...(ok || next === undefined ? {} : { next }) })
 
+/** The packages of `names` that don't resolve from corte, as the speech models import them. */
+const unresolved = (names: ReadonlyArray<string>) =>
+  Effect.forEach(names, (name) =>
+    Effect.try(() => import.meta.resolve(name)).pipe(
+      Effect.as([]),
+      Effect.orElseSucceed(() => [name]),
+    ),
+  ).pipe(Effect.map((missing) => missing.flat()))
+
 /** The first line a program prints about itself, or none when it isn't there. */
 const versionOf = (command: string, args: ReadonlyArray<string>) =>
   Effect.gen(function* () {
@@ -91,26 +100,43 @@ export const checks = Effect.gen(function* () {
       Effect.scoped,
     )
   })
+  // A model on the machine speaks only in a project that has the packages it runs on.
+  const runs = (id: string, use: string, title: string, packages: ReadonlyArray<string>) =>
+    Effect.map(unresolved(packages), (missing) =>
+      missing.length === 0
+        ? check(id, use, undefined)(true, title)
+        : check(
+            id,
+            use,
+            `bun add ${missing.join(" ")}`,
+          )(
+            false,
+            // Resolved from this corte: a film run by its project's own corte resolves from there.
+            `${title}, but ${missing.join(" and ")} ${missing.length === 1 ? "doesn't" : "don't"} resolve where this corte runs: add ${missing.length === 1 ? "it" : "them"} to the film's project`,
+          ),
+    )
   const voices = Effect.forEach(Speech.models, (model) =>
     Speech.installed(model.name).pipe(
       Effect.orElseSucceed(() => false),
-      Effect.map((ok) =>
-        check(
-          `voice:${model.name}`,
-          "Speech.model",
-          `corte install speech ${model.name}`,
-        )(ok, ok ? model.title : `not installed (${Math.round(model.size / 1e6)} MB)`),
+      Effect.flatMap((ok) =>
+        ok
+          ? runs(`voice:${model.name}`, "Speech.model", model.title, model.packages)
+          : Effect.succeed(
+              check(
+                `voice:${model.name}`,
+                "Speech.model",
+                `corte install speech ${model.name}`,
+              )(false, `not installed (${Math.round(model.size / 1e6)} MB)`),
+            ),
       ),
     ),
   )
   const hearing = Speech.hearingInstalled.pipe(
     Effect.orElseSucceed(() => false),
-    Effect.map((ok) =>
-      check(
-        "hearing",
-        "corte listen's words",
-        "corte install hearing",
-      )(ok, ok ? Speech.hearing.title : "not installed"),
+    Effect.flatMap((ok) =>
+      ok
+        ? runs("hearing", "corte listen's words", Speech.hearing.title, Speech.hearing.packages)
+        : Effect.succeed(check("hearing", "corte listen's words", "corte install hearing")(false, "not installed")),
     ),
   )
   const openai = has("OPENAI_API_KEY").pipe(

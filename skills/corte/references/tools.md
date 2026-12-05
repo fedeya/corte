@@ -234,8 +234,12 @@ rest (the music's license doesn't change).
   one WAV for each line, in order, calling the service with `HttpClient`. Their lines are still
   lines: timed, captioned, in the dialogue's mix. Their terms require saying the voice is AI and,
   for commercial use, a paid plan. Piper is local but GPL, with per-voice rights.
-- **A voice the user recorded**: convert it (`ffmpeg -i take.m4a -ar 16000 -ac 1 -c:a pcm_s16le
-  take.wav`), transcribe it with word timestamps, and turn the words the picture must hit into
+- **A voice the user recorded**: played in the film as dialogue (footage's own sound, or
+  `role: "dialogue"`), `corte listen` measures it against what plays under it and, with
+  `corte install hearing`, writes down what it hears of it, without word times. Its captions are
+  yours to write: `captions:` and `corte captions` cover lines said with `say`. For the picture to
+  hit its words, convert it (`ffmpeg -i take.m4a -ar 16000 -ac 1 -c:a pcm_s16le take.wav`),
+  transcribe it with word timestamps, and turn the words the picture must hit into
   marks: the moment it started playing plus each word's seconds,
   `Moment.add(playing.start, Duration.seconds(word.start))`:
   - `whisper-cli -m ggml-large-v3-turbo.bin -f take.wav -ml 1 -sow -oj` (whisper.cpp,
@@ -245,6 +249,32 @@ rest (the music's license doesn't change).
   - `uvx whisperx take.wav --compute_type int8 --output_format json` for the tightest alignment.
   Put the recording itself in the film at its full quality (`Assets.sound`, `role: "dialogue"`),
   not the 16 kHz copy.
+- **Words in a clip's sound** (archival radio, an interview, a video's own sound), to find where
+  they fall without those tools: `Speech.transcriber`, the Whisper model `corte install hearing`
+  fetched, writes down what each sound says, without word times. Hand it overlapping pieces at
+  once, so the model loads once, and read where each word first appears:
+
+  ```ts
+  // ffmpeg -i clip.mp4 -vn -ac 1 -ar 16000 -f f32le clip.f32 && bun find-words.ts clip.f32
+  import { BunRuntime, BunServices } from "@effect/platform-bun"
+  import { Speech } from "corte"
+  import { Console, Effect, FileSystem, Layer } from "effect"
+
+  const rate = 16_000
+  BunRuntime.runMain(
+    Effect.gen(function* () {
+      const bytes = yield* (yield* FileSystem.FileSystem).readFile(process.argv[2] ?? "clip.f32")
+      const samples = new Float32Array(bytes.buffer, bytes.byteOffset, bytes.byteLength / 4)
+      const starts = Array.from({ length: Math.ceil(samples.length / rate / 4) }, (_, piece) => piece * 4)
+      const sounds = starts.map((at) => ({ samples: samples.slice(at * rate, (at + 8) * rate), sampleRate: rate, language: "en" }))
+      const texts = yield* (yield* Speech.Transcriber).transcribe(sounds)
+      for (const [index, text] of texts.entries()) yield* Console.log(`${starts[index]}s\t${text}`)
+    }).pipe(Effect.provide(Speech.transcriber.pipe(Layer.provideMerge(BunServices.layer)))),
+  )
+  ```
+
+  Eight-second pieces every four seconds place a word within a few seconds; narrow the pieces
+  around it to place it closer.
 
 ## Fonts
 

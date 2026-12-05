@@ -74,15 +74,15 @@
         "corte": "./src/cli.ts",
       },
       "dependencies": {
-        "@effect/platform-bun": "4.2.0",
         "@resvg/resvg-js": "2.6.2",
-        "effect": "4.2.0",
         "image-size": "2.3.0",
       },
       "devDependencies": {
         "@corte/cli": "workspace:*",
         "@corte/core": "workspace:*",
         "@corte/skia": "workspace:*",
+        "@effect/platform-bun": "4.2.0",
+        "effect": "4.2.0",
         "tsdown": "0.23.7",
       },
       "optionalDependencies": {
@@ -90,6 +90,8 @@
         "corte-space-darwin-arm64": "workspace:*",
       },
       "peerDependencies": {
+        "@effect/platform-bun": "^4.2.0",
+        "effect": "^4.2.0",
         "onnxruntime-node": ">=1.21.0",
         "phonemizer": ">=1.2.1",
       },

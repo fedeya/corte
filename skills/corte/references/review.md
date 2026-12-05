@@ -25,7 +25,7 @@ how to hand the looking to fresh eyes, and how to check the file you deliver.
 | Reading on a phone | `corte frame`, then shrink it: `sips -Z 640 f.png --out small.png` (macOS) or `ffmpeg -i f.png -vf scale=640:-1 small.png` | Read every word at the size a phone shows a 16:9 video in a feed (640 wide), or 360 wide for 9:16 |
 | Positions and sizes | `corte inspect Film.ts --at <frame> --json` | Font sizes, positions against the safe margins, what's off frame; its `layout` gives each node's box in the frame, the size text is drawn at, and what doesn't fit its box |
 | Timing of sound | `corte timeline Film.ts` | Every shot, sound and line with its frames, and the warnings |
-| What a render would stop at, and what doesn't fit | `corte check Film.ts --safe-area 0.05` | Every font, image, video and source a frame draws that the assets don't declare, every frame that fails to build, text and boxes that overflow, and text cut by the edge or the safe area, all at once. Run it before any look by eye, fix what it names, and run it again until it's clean |
+| What a render would stop at, and what doesn't fit | `corte check Film.ts --safe-area 0.05` (`0.15,0.18,0.35,0.11` at 9:16) | Every font, image, video and source a frame draws that the assets don't declare, every frame that fails to build, text and boxes that overflow, text cut by the edge, the safe area or its texture's edge, characters a font lacks, and an SVG's text in a font the film doesn't have, all at once. Run it before any look by eye, fix what it names, and run it again until it's clean |
 | The whole film at a glance | `ffmpeg -i out/film.mp4 -vf "fps=1/2,scale=320:-2,tile=8x9" -frames:v 1 out/whole.png` | A frame every two seconds: does each section look different from the last? |
 | Frame by frame, past 24 | `ffmpeg -i out/film.mp4 -vf "select='between(n,120,151)',scale=320:-2,tile=8x4" -frames:v 1 out/dense.png` | 32 frames in a row, for motion that pops or a cut that jumps |
 
@@ -159,9 +159,13 @@ sheets cold against the checklists, writing notes before fixing anything.
 
 ## Verifying audio you can't hear
 
+- `corte listen Film.ts` measures the mix: its loudness and true peak, and how far each line
+  stands over what plays under it, with warnings.
 - `corte timeline Film.ts` lists every sound with the frames it plays, lines at the length they
   were said, and warnings: a voice that starts a line before its last one ends, a sound that
-  starts before the film or plays past its end.
+  starts before the film or plays past its end. Music and ambience are left out of that last one,
+  since a bed is cut by the end on purpose: a button or a sting with the `music` role that rings
+  past the end is yours to see in the list.
 - Write the mix alone and measure it: `bun soundtrack.ts out/mix.wav`, then
   `ffmpeg -hide_banner -i out/mix.wav -af ebur128=peak=true -f null - 2>&1 | tail -12` for its
   integrated loudness (LUFS) and true peak. See `sound.md` for the targets.

@@ -90,6 +90,11 @@ never the film's signature.
   the script with two or three candidate voices (a scratch film whose timeline says it once in
   each, then `bun soundtrack.ts out/audition.wav`) and let the user pick.
 - `speed` from 0.9 to 1.1. Past that, cut words instead.
+- The local voices read a line as written: no emotion, emphasis or pitch to ask for. What directs
+  a reading is the text and the time around it: punctuation (a full stop lands, a question
+  rises, an ellipsis trails), short lines split where a breath goes, a faster `speed` for panic and
+  a slower one for a punchline, and the silence before a reaction. A performance that needs more,
+  shouting, crying, a sung line, is a cloud voice's (`tools.md`) or a recording's.
 - Spell numbers and acronyms as they're said, and give the caption the written form.
 - Lines follow each other, since `say` waits until a line is said: pause between them with
   `Effect.sleep`, 4 to 8 frames between lines of one speaker, 8 to 15 between speakers, 15 or more
@@ -127,11 +132,14 @@ end card's sting, let the last chord ring out rather than cutting it.
 ## The mix
 
 - **Speech at least 10 LU above music**, and 15 above ambience. A film's mix dips every `music`
-  and `ambience` sound under every line with a compressor (about 10 dB under a normal voice), but
-  start from a music `gain` of 0.3 to 0.5 under narration and 0.6 to 0.9 where nothing is said,
-  and bring a role down around a line with `Mix.fade(role, { to, over })`.
+  and `ambience` sound under every line with a compressor: about 10 dB under a normal voice, less
+  under a quiet one, such as a recording played as dialogue. Start from a music `gain` of 0.3 to
+  0.5 under narration and 0.6 to 0.9 where nothing is said, bring a role down around a line with
+  `Mix.fade(role, { to, over })`, and measure with `corte listen`, which gives every line's margin,
+  a recording's too. Dense synthesized loops are louder than they look: they often end near 0.1.
 - Effects sit under the voice too; an impact louder than the line it lands on hides the line.
-- corte's mix ends in a limiter at about −1 dBFS, so nothing clips, but a mix pushed into the
+- corte's mix ends in a limiter that holds its true peak, between samples too, under −1.5 dBTP,
+  so an encoder doesn't clip it; `corte listen` prints the true peak. A mix pushed into the
   limiter sounds squashed: raise the quiet parts rather than everything.
 
 ## Loudness and delivery

@@ -3,13 +3,14 @@ import { expect, it } from "@effect/vitest"
 import { Duration, Effect } from "effect"
 import { assets } from "../examples/hello-video/settings.ts"
 import { Captions, Composition, Film, Moment, Speech, Video } from "corte"
+import type { Scene } from "corte"
 
 const Black = Video.view({ name: "Black", view: (h) => h.group() })
 
 /** A voice that says "Second" in 1.728 seconds, and anything else in half of one. */
 class Voice extends Speech.Voice<Voice>()("captions/Voice") {}
-const voice = Voice.toLayer({
-  speak: (lines) =>
+const speak = {
+  speak: (lines: ReadonlyArray<Speech.Voice.Line>) =>
     Effect.succeed(
       lines.map(({ text }) =>
         Speech.wav({
@@ -18,7 +19,8 @@ const voice = Voice.toLayer({
         }),
       ),
     ),
-})
+}
+const voice = Voice.toLayer(speak)
 
 /** Waits until `seconds` into the film. */
 const at = (seconds: number) => Film.until(Moment.makeUnsafe(Duration.seconds(seconds)))
@@ -84,3 +86,33 @@ it("names the speaker in WebVTT voice tags and before SubRip lines", () => {
     "1\n00:00:00,000 --> 00:00:01,000\nDIRECTOR: Cut! <now> & again\n\n2\n00:00:01,000 --> 00:00:01,500\nFine.\n",
   )
 })
+
+class Narrator extends Speech.Voice<Narrator>()("captions/Narrator", { speaker: "NARRATOR" }) {}
+
+it.effect("draws a caption where it's told, as wide as it's told, and without the speaker's name", () =>
+  Effect.gen(function* () {
+    const drawn = Effect.fnUntraced(function* (draw: ReturnType<typeof Captions.box>) {
+      const film = Film.composition({
+        video: { width: 108, height: 192, fps: 10 },
+        assets,
+        captions: { draw },
+        timeline: () => Film.shot(Black, Narrator.say("Three hearts")),
+      }).pipe(Composition.provide(Narrator.toLayer(speak)))
+      const prepared = yield* Composition.prepare(film)
+      const scene = yield* prepared.sceneAt(Composition.FrameIndex.make(1))
+      const texts: Array<Scene.Node> = []
+      const visit = (node: Scene.Node): void => {
+        if (node.kind === "text") texts.push(node)
+        if (node.kind === "group") node.children.forEach(visit)
+      }
+      visit(scene.root)
+      return texts
+    })
+    // Vertical: centered in the safe area, clear of the buttons down the right.
+    expect(yield* drawn(Captions.box({ fontSize: 8, bottom: 72, x: 50, maxWidth: 74, speaker: false }))).toMatchObject([
+      { text: "Three hearts", paint: { x: 50, maxWidth: 74 } },
+    ])
+    // Off the middle without a width, it wraps narrower, so its box stays in the frame.
+    expect(yield* drawn(Captions.box({ fontSize: 8, x: 30 }))).toMatchObject([{ paint: { x: 30, maxWidth: 52 } }])
+  }).pipe(Effect.provide(BunServices.layer)),
+)

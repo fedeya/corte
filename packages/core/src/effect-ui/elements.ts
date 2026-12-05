@@ -440,7 +440,11 @@ class Texture<Msg, R = never> extends Holder<Msg, R> {
     return merge(this, { name })
   }
 
-  /** How many pixels it has across and down. */
+  /**
+   * How many pixels it has across and down. What it holds is drawn in them, from its top-left
+   * corner; `Video.Size` inside is still the frame's, so wrap a view that reads it in
+   * `Video.sized(h, { width, height }, …)`.
+   */
   geometry(size: Pick<Scene.PixelsInput<never>, "width" | "height">): this {
     return merge(this, size)
   }

@@ -122,7 +122,12 @@ export const ffmpegArgs = Effect.fn("Soundtrack.ffmpegArgs")(function* ({
       ? `atrim=end_sample=${totalSamples}`
       : `atrim=start_sample=${samplesAt(startFrame)}:end_sample=${samplesAt(startFrame + video.durationInFrames)},` +
         `asetpts=N/SR/TB,apad=whole_len=${outputSamples},atrim=end_sample=${outputSamples}`
-  const limiter = "alimiter=limit=0.89:attack=4:release=65:level=false:latency=true"
+  // The limiter looks at four times as many points as samples, so what it holds under -1.5 dB is
+  // the true peak, which an encoder reaches, and not only the samples.
+  const limiter =
+    `aresample=${sampleRate * 4},` +
+    "alimiter=limit=0.84:attack=4:release=65:level=false:latency=true," +
+    `aresample=${sampleRate}`
   if (stems) {
     const bus = (labels: ReadonlyArray<string>) =>
       labels.length === 0

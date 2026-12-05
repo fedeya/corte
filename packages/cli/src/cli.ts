@@ -68,7 +68,7 @@ const at = Flag.String("at").pipe(
   Flag.withDescription("Where: a zero-based frame (48), seconds (1.6s) or a timecode (00:00:01:18)"),
 )
 const namedScene = Flag.String("scene").pipe(
-  Flag.withDescription("Select a named scene; frames are relative to it"),
+  Flag.withDescription("Select one named scene; frames are relative to it"),
   Flag.optional,
 )
 const samples = Flag.Int("samples").pipe(
@@ -807,7 +807,7 @@ const listen = Command.make(
       })
       const { fps } = prepared.video
       yield* say(heard, [
-        `${decibels(heard.loudness)} LUFS · peak ${decibels(heard.peak)} dBFS · platforms play at about ${Movie.platformLoudness}`,
+        `${decibels(heard.loudness)} LUFS · true peak ${decibels(heard.truePeak)} dBTP · platforms play at about ${Movie.platformLoudness}`,
         ...(prepared.layout === undefined
           ? ["It's drawn frame by frame, so it's silent: only a film plays sounds and says lines"]
           : []),
@@ -817,11 +817,15 @@ const listen = Command.make(
         ...heard.lines.map((line) => {
           const range = `[${line.startFrame}, ${line.endFrame})`.padEnd(14)
           const margin = `${decibels(line.margin)} dB`.padStart(9)
+          if (line._tag === "Recording") {
+            // Its words aren't known: what was heard is all there is to read.
+            const heardAs = line.transcript === undefined ? "" : `  → "${line.transcript}"`
+            return `${range} ${margin}  (recording ${line.name})${heardAs}`
+          }
           const mark = line.understood === undefined ? "" : line.understood >= 0.75 ? "  ✓" : "  ✗"
           const who = line.speaker === undefined ? "" : `${line.speaker}: `
-          const text = line.text.replaceAll("\n", " / ")
-          const misheard = line.understood !== undefined && line.understood < 1 ? `  → "${line.transcript ?? ""}"` : ""
-          return `${range} ${margin}${mark}  ${who}${text}${misheard}`
+          const misheard = line.transcript !== undefined && (line.understood ?? 1) < 1 ? `  → "${line.transcript}"` : ""
+          return `${range} ${margin}${mark}  ${who}${line.text.replaceAll("\n", " / ")}${misheard}`
         }),
         ...(heard.warnings.length > 0 ? ["\nWarnings"] : []),
         ...heard.warnings.map(
@@ -844,10 +848,10 @@ const listen = Command.make(
   ),
 )
 
-const safeArea = Flag.Finite("safe-area").pipe(
-  Flag.withSchema(Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 0.45 }))),
+const safeArea = Flag.String("safe-area").pipe(
+  Flag.withSchema(Check.SafeAreaText),
   Flag.withDescription(
-    "Also warn of text past a margin this share of the frame's width and height at each edge, as a platform's interface covers (0.05)",
+    "Also warn of text past margins at the edges, as a platform's interface covers: one share of the frame's width and height for every edge (0.05), or four, top,right,bottom,left (0.15,0.18,0.35,0.11 for 9:16)",
   ),
   Flag.optional,
 )
@@ -893,7 +897,7 @@ const check = Command.make(
   ),
 ).pipe(
   Command.withDescription(
-    "Build and lay out every frame, as a render does without drawing it, and name the fonts, images, videos and sources a frame draws that the composition doesn't declare, the frames that fail, the nodes resvg couldn't draw, text and stacks that overflow their boxes, and text cut by the frame's edge or, with --safe-area, the safe area's",
+    "Build and lay out every frame, as a render does without drawing it, and name the fonts, images, videos and sources a frame draws that the composition doesn't declare, the frames that fail, the nodes resvg couldn't draw, text and stacks that overflow their boxes, text cut by the frame's edge, its texture's or, with --safe-area, the safe area's, and characters a font lacks",
   ),
 )
 

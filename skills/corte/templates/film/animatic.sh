@@ -4,7 +4,7 @@
 # film: one frame per shot is drawn, not every frame.
 #   ./animatic.sh [output]
 # The shots and their lengths come from the film laid out (`corte timeline --json`). Each shot's
-# still is its middle frame, unless timeline.ts gives the shot a `board` frame.
+# still is its middle frame, unless timeline.ts lists the shot in `shots` with a `board` frame.
 set -euo pipefail
 cd "$(dirname "$0")"
 output=${1:-out/animatic.mp4}
@@ -12,7 +12,8 @@ boards=out/boards
 mkdir -p "$boards"
 bunx corte timeline Film.ts --json > "$boards/timeline.json"
 plan=$(bun -e '
-import { shots } from "./timeline.ts"
+// A film whose timeline.ts lists no shots, as one led by its voice may not, takes each middle frame.
+const shots = await import("./timeline.ts").then((module) => module.shots ?? [], () => [])
 const { video, scenes } = await Bun.file("'"$boards"'/timeline.json").json()
 const rows = scenes.map((scene, index) => {
   const shot = shots.find(({ name }) => name === scene.name)

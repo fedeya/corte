@@ -25,6 +25,8 @@ export const Metrics = Schema.Struct({
   /** How far the glyphs reach above and below the baseline. */
   ascent: Schema.Finite,
   descent: Schema.Finite,
+  /** The characters it has a glyph for, as ranges of code points, first and last, in order. */
+  covers: Schema.optionalKey(Schema.Array(Schema.Tuple([Schema.Int, Schema.Int]))),
 })
 export type Metrics = typeof Metrics.Type
 
@@ -66,6 +68,42 @@ export const defaultCharacters = [
   ...Array.from({ length: 96 }, (_, index) => String.fromCharCode(0xa0 + index)),
   // Code points, as a font's character map keys them.
   ...Array.from("…–—‘’“”•·→←↑↓✓✗×€™"),
+]
+
+const measured = new Set(defaultCharacters)
+
+// Whether `code` is in one of `ranges`, which are in order.
+const within = (ranges: ReadonlyArray<readonly [number, number]>, code: number) => {
+  let [low, high] = [0, ranges.length - 1]
+  while (low <= high) {
+    const middle = (low + high) >> 1
+    const [start, end] = ranges[middle] ?? [0, -1]
+    if (code < start) high = middle - 1
+    else if (code > end) low = middle + 1
+    else return true
+  }
+  return false
+}
+
+// Variation selectors choose how the character before them is drawn, as text or as an emoji: a font
+// draws that character without a glyph of their own.
+const selectors = /^[\u{FE00}-\u{FE0F}\u{E0100}-\u{E01EF}]$/u
+
+/**
+ * The characters of `text` its font lacks, each once, which draw as an empty box or nothing, since
+ * corte never falls back to another font. Spaces, line breaks and invisible format characters,
+ * such as a soft hyphen or an emoji's joiner, and variation selectors don't count. Metrics made without the font's
+ * character map can only tell for the characters corte measures.
+ */
+export const missing = (metrics: Metrics, text: string): ReadonlyArray<string> => [
+  ...new Set(
+    Array.from(text).filter((character) => {
+      if (/^[\p{Z}\p{Cc}\p{Cf}]$/u.test(character) || selectors.test(character)) return false
+      const { covers } = metrics
+      if (covers !== undefined) return !within(covers, character.codePointAt(0) ?? 0)
+      return measured.has(character) && metrics.advances[character] === undefined
+    }),
+  ),
 ]
 
 /** Width of `text` set at `fontSize`, in pixels, with `letterSpacing` after every character. */
@@ -145,6 +183,50 @@ const glyphLookup = (view: DataView, cmap: number): ((code: number) => number) |
     }
     return 0
   }
+}
+
+/** The code points a font's character map gives a glyph, as ranges merged in order. */
+const coverage = (glyphOf: (code: number) => number, view: DataView, cmap: number): Array<[number, number]> => {
+  // The segments or groups the table maps, then each code in them that maps to a glyph.
+  const spans: Array<[number, number]> = []
+  for (let index = 0; index < view.getUint16(cmap + 2); index++) {
+    const platform = view.getUint16(cmap + 4 + index * 8)
+    const encoding = view.getUint16(cmap + 6 + index * 8)
+    if (!(platform === 0 || (platform === 3 && (encoding === 1 || encoding === 10)))) continue
+    const offset = cmap + view.getUint32(cmap + 8 + index * 8)
+    const format = view.getUint16(offset)
+    if (format === 12) {
+      for (let group = 0; group < view.getUint32(offset + 12); group++) {
+        const at = offset + 16 + group * 12
+        spans.push([view.getUint32(at), view.getUint32(at + 4)])
+      }
+    } else if (format === 4) {
+      const segments = view.getUint16(offset + 6) / 2
+      const ends = offset + 14
+      const starts = ends + segments * 2 + 2
+      for (let segment = 0; segment < segments; segment++) {
+        const start = view.getUint16(starts + segment * 2)
+        const end = view.getUint16(ends + segment * 2)
+        if (start !== 0xff_ff) spans.push([start, end])
+      }
+    }
+  }
+  spans.sort(([a], [b]) => a - b)
+  const ranges: Array<[number, number]> = []
+  for (const [start, end] of spans) {
+    // At most the Basic Multilingual Plane and the planes after it a font can map.
+    for (let code = start; code <= Math.min(end, 0x10_ff_ff); code++) {
+      const last = ranges.at(-1)
+      if (last !== undefined && code <= last[1]) {
+        code = last[1]
+        continue
+      }
+      if (glyphOf(code) === 0) continue
+      if (last !== undefined && last[1] === code - 1) last[1] = code
+      else ranges.push([code, code])
+    }
+  }
+  return ranges
 }
 
 const utf16 = (view: DataView, at: number, length: number) => {
@@ -237,7 +319,15 @@ export const parse = (bytes: Uint8Array, family: string, characters: ReadonlyArr
         weight: weight === 0 ? 400 : weight,
         style: italic ? "italic" : "normal",
       }
-      return Result.succeed({ family, face, advances, fallback, ascent: em(ascender), descent: em(-descender) })
+      return Result.succeed({
+        family,
+        face,
+        advances,
+        fallback,
+        ascent: em(ascender),
+        descent: em(-descender),
+        covers: coverage(glyphOf, view, cmap),
+      })
     },
     catch: (cause) => new FontMetricsError({ problem: "Malformed", cause }),
   }).pipe(Effect.flatMap(Effect.fromResult))

@@ -105,9 +105,13 @@ first thing to read.
 | **One master for all three** | **Text and faces inside x 120 to 888, y 288 to 1248** |
 
 - Instagram's profile grid crops a Reel to its middle 3:4; keep the cover's subject there.
-- Burned-in captions in vertical video sit above the interface: `Captions.box({ bottom: 700 })`
-  at 1080×1920, since its default (72) lands under the buttons.
-- Check with `corte frame` and a rectangle drawn at the safe box while you build, then remove it.
+- Burned-in captions in vertical video sit above the interface and clear of the buttons down the
+  right: `Captions.box({ bottom: 720, x: 500, maxWidth: 740 })` at 1080×1920 centers them in the
+  master box, since its defaults (72 from the bottom, 80 percent wide) land under the buttons. A
+  narrator needs no name before each line: `speaker: false`.
+- Check with `corte frame` and a rectangle drawn at the safe box while you build, then remove it,
+  and with `corte check Film-vertical.ts --safe-area 0.15,0.18,0.35,0.11`: the master box above,
+  as shares of the frame's top, right, bottom and left.
 
 ## Formats and variants
 
@@ -127,9 +131,9 @@ X's 512 MB: re-encode it smaller (`tools.md`, FFmpeg).
 
 **Variants.** A composition has one size, so each format is a composition of its own:
 
-- **Re-laid out** (best): shots that place things from `width` and `height` in `timeline.ts`
-  rather than from literal pixels, and a second `Film-vertical.ts` that sets 1080×1920 and moves
-  what doesn't fit. Design for the main format first.
+- **Re-laid out** (best): shots that read the frame's size, `reads: { size: Video.Size }`, and lay
+  out from it in sized stacks rather than from literal pixels, and a second `Film-vertical.ts`
+  that sets 1080×1920 and moves what doesn't fit. Design for the main format first.
 - **Framed** (fast): the 16:9 picture in the middle of a 9:16 frame over a blurred, darkened copy
   of itself, with the shot's title above it and big captions below, all in the safe box.
 

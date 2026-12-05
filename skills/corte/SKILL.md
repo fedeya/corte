@@ -56,7 +56,8 @@ repository.
   on its first moment is heard on its first frame.
 - A film finds each view, sound and voice by its name: make each once, as a value.
 - Voices cast with `Speech.model` need the model on the machine (`bunx corte install speech kokoro`)
-  and its runtime in the project (`bun add onnxruntime-node phonemizer`). A film says every line
+  and its runtime in the project (`bun add onnxruntime-node phonemizer`; Bun blocks
+  onnxruntime-node's postinstall, which corte doesn't need). A film says every line
   when it's laid out, before its first frame, so the first `strip` is slow; later ones read the
   cache.
 - A shot's view gets what its program returns as props, encoded with its Schema: return moments
@@ -176,14 +177,19 @@ Build the peak, or the riskiest shot, first, as a proof; then the rest in story 
 minute, split the shots by act and, if you can start subagents, give each act to a builder that
 shares `look.ts`, `timeline.ts` and the motif (`references/project.md`). After each shot:
 
-1. `bunx corte strip Film.ts --scene <shot> --frames <key poses> --output out/<shot>.png`, with
+1. `bunx tsc` after each edit, with the template's `tsconfig.json` (once per project,
+   `bun add -d typescript @types/node`): the types say what's wrong before a render does.
+2. `bunx corte strip Film.ts --scene <shot> --frames <key poses> --output out/<shot>.png`, with
    the first frame, the anticipation, the hit, the settle and the last frame, and look at it.
-2. Fix what the sheet shows before the next shot (`references/review.md`).
-3. After any script change, `bunx corte timeline` again, and read its warnings.
-4. Before a render, and before looking at frames, `bunx corte check Film.ts --safe-area 0.05`: it
-   names, in seconds, every font, image, video or source a frame draws that the assets don't
-   declare, which a render would stop at, and text that doesn't fit its box or holds still past
-   the frame's edge or the safe area. Fix what it names, run it again, then review by eye.
+3. Fix what the sheet shows before the next shot (`references/review.md`).
+4. After any script change, `bunx corte timeline` again, and read its warnings.
+5. Before a render, and before looking at frames, `bunx corte check Film.ts --safe-area 0.05`
+   (`0.15,0.18,0.35,0.11` at 9:16, for the platforms' interface): it names, in seconds, every
+   font, image, video or source a frame draws that the assets don't declare, which a render would
+   stop at, text that doesn't fit its box or holds still past the frame's edge, the safe area or
+   its texture's edge, characters its font lacks, and an SVG's text in a font the film doesn't
+   have. Fix what it names, run it again, then review
+   by eye.
 
 Once the film runs, start `bunx corte preview Film.ts` in the background and give the user its
 URL. If they edit a file, keep their change, build on it, and write the preference it shows into

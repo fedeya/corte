@@ -26,6 +26,8 @@ export interface Vector {
   readonly content: string
   /** The pictures it embeds, by the index its placeholders name. */
   readonly pictures: ReadonlyArray<Picture>
+  /** The font families its text asks for that none of the film's fonts is: drawn in the default. */
+  readonly missingFonts: ReadonlyArray<string>
 }
 
 const placeholder = (index: number) => `corte:picture:${index}`
@@ -38,7 +40,161 @@ export const withHrefs = (content: string, href: (index: number) => string): str
 /** The fonts an SVG's text is drawn with: the film's own, never the machine's. */
 export interface Fonts {
   readonly files: ReadonlyArray<string>
+  /** The family of the default font's face, as its file names it: what any other family falls back to. */
   readonly family: string
+  /** Each font's face family by the composition's key for it: a family an SVG names is either. */
+  readonly keys: ReadonlyMap<string, string>
+}
+
+// Families CSS names by what they look like, which fall back to the default font as they should.
+const generic = /^(?:serif|sans-serif|monospace|cursive|fantasy|system-ui|ui-[a-z-]+|emoji|math|fangsong)$/i
+// What CSS lets any property take, a family's included: it says where the value comes from, not a font.
+const cssWide = /^(?:inherit|initial|unset|revert|revert-layer)$/i
+
+// A CSS family list: names bare or quoted, in a `style` attribute (`&quot;`) or a `<style>`, up to the
+// end of its declaration.
+const cssList = String.raw`((?:&quot;[^&;]*&quot;|'[^']*'|"[^"]*"|[^;"'}<])+)`
+// A font size in the `font` shorthand: a length, a percentage or a keyword, never a bare number,
+// which is a weight there.
+const cssSize = String.raw`(?:[\d.]+(?:[a-z]+|%)|0|(?:xx?-|xxx-)?(?:small|large)|medium|larger|smaller)(?![\w-])`
+// In CSS: a `font-family` declaration, or the `font` shorthand: its style, variant, weight and
+// stretch, its size, its line height and its family list.
+const cssFamilies = new RegExp(
+  [
+    String.raw`(font-family\s*:\s*)${cssList}`,
+    String.raw`(?<![\w-])font\s*:\s*((?:[^;"'}<]*?\s)?)(${cssSize})(?:\s*\/\s*([\d.]+[a-z%]*))?\s+${cssList}`,
+  ].join("|"),
+  "gi",
+)
+// What the words before the shorthand's size set; `normal` leaves its longhand at its initial value.
+const shorthandWord = (word: string) =>
+  /^(?:italic|oblique)$/i.test(word)
+    ? (["font-style", word] as const)
+    : /^small-caps$/i.test(word)
+      ? (["font-variant", word] as const)
+      : /^(?:bold|bolder|lighter|\d+)$/i.test(word)
+        ? (["font-weight", word] as const)
+        : /condensed|expanded/i.test(word)
+          ? (["font-stretch", word] as const)
+          : undefined
+// What the shorthand sets that it doesn't say, as CSS does: each back to its initial value.
+const shorthandInitial = ["font-style", "font-variant", "font-weight", "font-stretch", "line-height"] as const
+// In a tag: a `font-family` attribute, in either quotes, and a `style` attribute.
+const familyAttributes = /((?<![\w-])font-family\s*=\s*)(?:"([^"]*)"|'([^']*)')/gi
+const styleAttributes = /((?<![\w-])style\s*=\s*)(?:"([^"]*)"|'([^']*)')/gi
+// What's styled: a `<style>` sheet's contents, and each tag; never the text an SVG shows.
+const sheets = /(<(?:[\w.-]+:)?style\b[^>]*>)([\s\S]*?)(<\/(?:[\w.-]+:)?style>)/gi
+const tags = /<[A-Za-z][^<>]*>/g
+// A sheet's rules, outside any block they're nested in: what they select, and their declarations.
+const rules = /([^{}]*)\{([^{}]*)\}/g
+// The elements whose font draws text: the text itself, and what holds it and passes its font down.
+const textual = new Set(["text", "tspan", "textpath", "svg", "g", "a", "switch", "symbol", "use"])
+// Its local name: an element may carry a namespace's prefix (`<ns0:text>`), as Python's ElementTree writes it.
+const nameOf = (tag: string) => /^<(?:[\w.-]+:)?([A-Za-z][\w.-]*)/.exec(tag)?.[1]?.toLowerCase() ?? ""
+
+/**
+ * An SVG's text with each font family it names by a composition's key renamed to that font's face,
+ * and the families it asks for that are neither a key nor a face: the first named in each list
+ * that has none, generic families aside. Only its styling is read, in its tags' attributes and its
+ * style sheets, so text it shows that looks like CSS stays as it is.
+ */
+const withFonts = (text: string, fonts: Fonts) => {
+  const keys = new Map([...fonts.keys].map(([key, face]) => [key.toLowerCase(), face]))
+  const faces = new Set([...fonts.keys.values()].map((face) => face.toLowerCase()))
+  const missing = new Set<string>()
+  const drawsText = /<(?:[\w.-]+:)?text\b/.test(text)
+  // The classes and ids its elements carry, for a rule to apply to.
+  const classes = new Set(
+    [...text.matchAll(/(?<![\w-])class\s*=\s*(?:"([^"]*)"|'([^']*)')/gi)].flatMap(([, double, single]) =>
+      (double ?? single ?? "").split(/\s+/),
+    ),
+  )
+  const ids = new Set(
+    [...text.matchAll(/(?<![\w-])id\s*=\s*(?:"([^"]*)"|'([^']*)')/gi)].map(
+      ([, double, single]) => double ?? single ?? "",
+    ),
+  )
+  // Whether a rule can style text: one of its selectors ends on an element that draws or holds text,
+  // or any element, with classes and an id the SVG uses. `@font-face` names a family; it asks for none.
+  const stylesText = (selector: string) =>
+    !/^\s*@font-face/i.test(selector) &&
+    selector.split(",").some((part) => {
+      const last =
+        part
+          .trim()
+          .split(/[\s>+~]+/)
+          .at(-1) ?? ""
+      const element = /^[A-Za-z][\w-]*/.exec(last)?.[0]?.toLowerCase()
+      return (
+        (element === undefined || textual.has(element)) &&
+        [...last.matchAll(/\.([\w-]+)/g)].every(([, name = ""]) => classes.has(name)) &&
+        [...last.matchAll(/#([\w-]+)/g)].every(([, name = ""]) => ids.has(name))
+      )
+    })
+  // A family list renamed, its `!important` kept after it; names that need quotes take `quote`, the
+  // one the attribute around them doesn't. Only a list that styles text asks for a font.
+  const rewrite = (list: string, quote = "'", styles = true) => {
+    const [, families = "", priority = ""] = /^([\s\S]*?)(\s*!\s*important\s*)?$/i.exec(list) ?? []
+    const names = families.split(",").map((name) => name.trim().replaceAll(/^["']|["']$|&quot;/g, ""))
+    const named = names.map((name) => keys.get(name.toLowerCase()) ?? name)
+    const asked = names.filter((name) => name !== "" && !generic.test(name) && !cssWide.test(name))
+    if (asked.length > 0 && !named.some((name) => faces.has(name.toLowerCase())) && drawsText && styles) {
+      missing.add(asked[0] ?? "")
+    }
+    const listed = named.map((name) => (/^[\p{L}_][\p{L}\p{N}_ -]*$/u.test(name) ? name : `${quote}${name}${quote}`))
+    return `${listed.join(", ")}${priority}`
+  }
+  // The `font` shorthand, which resvg doesn't read, is written out as the longhands it stands for,
+  // those it doesn't say back to `normal`, so it overrides a shorthand or a font before it.
+  const css = (declarations: string, quote = "'", styles = true) =>
+    declarations.replaceAll(cssFamilies, (_whole: string, ...groups: Array<string | undefined>) => {
+      const [lead, list, words, size, lineHeight, families] = groups
+      if (lead !== undefined) return `${lead}${rewrite(list ?? "", quote, styles)}`
+      // Its priority, if it has one, is each longhand's.
+      const [, named = "", priority = ""] = /^([\s\S]*?)(\s*!\s*important\s*)?$/i.exec(families ?? "") ?? []
+      const said = new Map<string, string>(shorthandInitial.map((property) => [property, "normal"]))
+      for (const word of (words ?? "").split(/\s+/)) {
+        const [property, value] = shorthandWord(word) ?? []
+        if (property !== undefined && value !== undefined) said.set(property, value)
+      }
+      if (lineHeight !== undefined) said.set("line-height", lineHeight)
+      return [
+        ...[...said].map(([property, value]) => `${property}:${value}`),
+        `font-size:${size ?? ""}`,
+        `font-family:${rewrite(named, quote, styles)}`,
+      ]
+        .map((declaration) => `${declaration}${priority}`)
+        .join(";")
+    })
+  const sheet = (rulesOf: string) =>
+    rulesOf.replaceAll(
+      rules,
+      (_whole: string, selector: string, declarations: string) =>
+        `${selector}{${css(declarations, "'", stylesText(selector))}}`,
+    )
+  const quoted = (
+    before: string,
+    double: string | undefined,
+    single: string | undefined,
+    as: (value: string, quote: string) => string,
+  ) => (double === undefined ? `${before}'${as(single ?? "", '"')}'` : `${before}"${as(double, "'")}"`)
+  const written = text
+    .replaceAll(
+      sheets,
+      (_whole: string, open: string, rulesOf: string, close: string) => `${open}${sheet(rulesOf)}${close}`,
+    )
+    .replaceAll(tags, (tag) => {
+      // A rectangle's font draws nothing, nor does anything else's that holds no text.
+      const styles = textual.has(nameOf(tag))
+      return tag
+        .replaceAll(familyAttributes, (_whole: string, before: string, double?: string, single?: string) =>
+          quoted(before, double, single, (list, quote) => rewrite(list, quote, styles)),
+        )
+        .replaceAll(styleAttributes, (_whole: string, before: string, double?: string, single?: string) =>
+          quoted(before, double, single, (declarations, quote) => css(declarations, quote, styles)),
+        )
+    })
+  return { text: written, missing }
 }
 
 /** Why an SVG can't be drawn: what kind of problem, and what it is, in words that say what to change. */
@@ -70,6 +226,7 @@ const count = (text: string, pattern: RegExp) => [...text.matchAll(pattern)].len
 interface Found {
   readonly pictures: Array<Picture>
   ids: number
+  readonly missingFonts: Set<string>
 }
 
 /**
@@ -77,19 +234,22 @@ interface Found {
  * and the frame's own ids none either, so they can't meet another SVG's or the frame's.
  */
 export const read = Effect.fnUntraced(function* (text: string, name: string, fonts: Fonts) {
-  const found: Found = { pictures: [], ids: 0 }
+  const found: Found = { pictures: [], ids: 0, missingFonts: new Set() }
   const vector = yield* readAt(text, name, fonts, found, 0)
-  const read: Vector = { ...vector, pictures: found.pictures }
+  const read: Vector = { ...vector, pictures: found.pictures, missingFonts: [...found.missingFonts] }
   return read
 })
 
 const readAt = Effect.fnUntraced(function* (
-  text: string,
+  source: string,
   name: string,
   fonts: Fonts,
   found: Found,
   depth: number,
-): Effect.fn.Return<Omit<Vector, "pictures">, Problem> {
+): Effect.fn.Return<Omit<Vector, "pictures" | "missingFonts">, Problem> {
+  const named = withFonts(source, fonts)
+  for (const family of named.missing) found.missingFonts.add(family)
+  const text = named.text
   // Its markup, without what is only text in it: comments and CDATA sections hold no element.
   const markup = text.replaceAll(/<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>/g, "")
   if (/<(?:[\w.-]+:)?foreignObject\b/.test(markup)) {

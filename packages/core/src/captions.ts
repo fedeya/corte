@@ -92,39 +92,57 @@ export const box =
     background = "#000000",
     opacity = 0.8,
     bottom = 72,
+    x,
+    maxWidth,
+    speaker = true,
   }: {
-    readonly fontSize?: number
-    readonly fill?: Scene.Fill
+    readonly fontSize?: number | undefined
+    readonly fill?: Scene.Fill | undefined
     /** The color of the speaker's name, before the line, when its voice names one. */
-    readonly speakerFill?: Scene.Fill
-    readonly family?: string
-    readonly background?: Scene.Fill
+    readonly speakerFill?: Scene.Fill | undefined
+    readonly family?: string | undefined
+    readonly background?: Scene.Fill | undefined
     /** The box's opacity. */
-    readonly opacity?: number
+    readonly opacity?: number | undefined
     /** Distance from the frame's bottom edge to the last line's baseline. */
-    readonly bottom?: number
+    readonly bottom?: number | undefined
+    /**
+     * Where the caption is centered across: the frame's middle by default. In vertical video, the
+     * middle of the safe area, clear of the buttons down the right.
+     */
+    readonly x?: number | undefined
+    /**
+     * How wide its lines wrap: 80 percent of the frame by default, and narrower round an `x` off the
+     * middle, so its box stays in the frame.
+     */
+    readonly maxWidth?: number | undefined
+    /** Whether to name the speaker before the line, when its voice names one: yes by default. */
+    readonly speaker?: boolean | undefined
   } = {}) =>
   (caption: Active, at: CaptionFrame): Effect.Effect<Scene.Frame> => {
     const { width, height } = at.video
+    const named = speaker ? caption.speaker : undefined
+    const center = x ?? width / 2
+    const widest = Math.min(width * 0.8, 2 * Math.min(center, width - center) - fontSize)
     const line = Scene.text(
       {
-        x: width / 2,
+        x: center,
         y: height - bottom,
         fontSize,
         fill,
         anchor: "middle",
         baseline: "last",
-        maxWidth: width * 0.8,
+        maxWidth: maxWidth ?? Math.max(fontSize, widest),
         ...(family === undefined ? {} : { family }),
         box: { fill: background, opacity, padding: { x: fontSize * 0.5, y: fontSize * 0.3 }, radius: fontSize * 0.3 },
       },
-      caption.speaker === undefined ? caption.text : `${caption.speaker}  ${caption.text}`,
+      named === undefined ? caption.text : `${named}  ${caption.text}`,
     )
-    const named =
-      caption.speaker === undefined
+    const drawn =
+      named === undefined
         ? line
-        : { ...line, runs: [{ text: `${caption.speaker}  `, fill: speakerFill }, { text: caption.text }] as const }
-    return Effect.succeed(Scene.frame(at.video, Scene.group([named])))
+        : { ...line, runs: [{ text: `${named}  `, fill: speakerFill }, { text: caption.text }] as const }
+    return Effect.succeed(Scene.frame(at.video, Scene.group([drawn])))
   }
 
 const clock = (frame: number, fps: number, separator: "," | ".") => {

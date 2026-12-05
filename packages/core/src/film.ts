@@ -218,7 +218,7 @@ export function shot<
   view: View<Name, Props, Model, Msg, Events, S> &
     ReadsOnly<
       Exclude<S, Given>,
-      "a shot's view reads only Video.Time, Video.Fonts and Cut.Cut: share the rest, Film.shot(view, program, { shares: Key })",
+      "a shot's view reads only Video.Time, Video.Fonts, Video.Size and Cut.Cut: share the rest, Film.shot(view, program, { shares: Key })",
       "a shot's view needs no service and no atom: give it what it needs as props, or share it"
     >,
   program: Effect.Effect<A, E, R>,
@@ -244,7 +244,7 @@ export function shot<
   view: View<Name, Props, Model, Msg, Events, S> &
     ReadsOnly<
       Exclude<S, Given | Component.Shared<NoInfer<Owner>>>,
-      "a shot's view reads only Video.Time, Video.Fonts, Cut.Cut and the key its shot shares",
+      "a shot's view reads only Video.Time, Video.Fonts, Video.Size, Cut.Cut and the key its shot shares",
       "a shot's view needs no service and no atom: give it what it needs in the value its shot shares"
     > &
     WithoutProps<Props>,
@@ -399,7 +399,7 @@ export function overlay<const Name extends string, Props, Model, Msg, Events, S 
   view: View<Name, Props, Model, Msg, Events, S> &
     ReadsOnly<
       Exclude<S, Given>,
-      "an overlay's view reads only Video.Time, Video.Fonts and Cut.Cut",
+      "an overlay's view reads only Video.Time, Video.Fonts, Video.Size and Cut.Cut",
       "an overlay's view needs no service and no atom: give it what it needs as props"
     >,
   ...options: Record<never, never> extends Props

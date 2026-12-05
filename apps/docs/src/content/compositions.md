@@ -1,6 +1,6 @@
 ---
 title: Compositions and films
-summary: Views, the moment and the fonts, films from a timeline, transitions, voices and typed errors.
+summary: Views, the moment, the fonts and the size, films from a timeline, transitions, voices and typed errors.
 order: 2
 ---
 
@@ -16,7 +16,7 @@ export default Composition.entry(Film.composition({ … }))
 
 ## Views
 
-Most video components keep nothing between frames: they draw their props, at the moment they're at. `Video.view` defines one. What every part of a frame needs, the moment and the fonts, isn't passed down as props: it lives in owners above the tree, as Effect UI shared state, and a view lists the ones it reads.
+Most video components keep nothing between frames: they draw their props, at the moment they're at. `Video.view` defines one. What every part of a frame needs, the moment, the fonts and the frame's size, isn't passed down as props: it lives in owners above the tree, as Effect UI shared state, and a view lists the ones it reads.
 
 ```ts
 const LowerThird = Video.view({

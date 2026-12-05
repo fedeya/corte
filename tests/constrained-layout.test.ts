@@ -1,7 +1,8 @@
 import { BunServices } from "@effect/platform-bun"
 import { expect, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
-import { Scene, Svg, Video, VideoUI } from "corte"
+import { Composition, Film, Scene, Svg, Video, VideoUI } from "corte"
+import { assets } from "../examples/hello-video/settings.ts"
 import { mono, resvg } from "./support.ts"
 
 const Size = Schema.Struct({ width: Schema.Finite, height: Schema.Finite })
@@ -100,6 +101,39 @@ const Card = Video.view({
           .children(h.label.geometry({ x: 0, y: 0 }).style({ fontSize: 14, fill: "#000000" }).children("Start")),
       ),
 })
+
+it.effect("lays the same view out at 16:9 and at 9:16, from the frame's size it reads", () =>
+  Effect.gen(function* () {
+    // The grid above, sized by the frame it's drawn in instead of by its props.
+    const Framed = Video.view({
+      name: "Framed",
+      reads: { size: Video.Size },
+      view: (h) => Grid(h, { props: h.reads.size }),
+    })
+    const still = (width: number, height: number) =>
+      Composition.prepare(
+        Film.composition({
+          video: { width, height, fps: 10 },
+          assets,
+          timeline: () => Film.shot(Framed, Effect.sleep("1 second")),
+        }),
+      ).pipe(Effect.flatMap((prepared) => Film.still(prepared, Framed)))
+    for (const [width, height] of [
+      [320, 180],
+      [180, 320],
+    ] as const) {
+      const framed = yield* drawn(yield* still(width, height))
+      // Where each cell lands is where it does in the grid given that size as props.
+      const given = yield* VideoUI.prerender(Grid, { width, height }, { width, height }).pipe(
+        Effect.flatMap(({ scene }) => drawn(scene)),
+      )
+      for (const color of ["#FF0000", "#00FF00", "#0000FF", "#FFFF00"]) {
+        expect(framed.boxOf(color)).toEqual(given.boxOf(color))
+      }
+      expect(framed.boxOf("#00FF00")?.right).toBe(width - 8)
+    }
+  }).pipe(Effect.provide(BunServices.layer)),
+)
 
 it.effect("centers a title, a subtitle and a button in a box, wrapping the title at its width", () =>
   Effect.gen(function* () {
