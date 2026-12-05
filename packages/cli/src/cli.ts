@@ -41,7 +41,7 @@ import * as Strip from "@corte/core/internal/strip"
 import * as Check from "./check.ts"
 import { doctor } from "./doctor.ts"
 import { generate } from "./make.ts"
-import { answering, Json, say } from "./report.ts"
+import { again, answering, Hinted, Json, say } from "./report.ts"
 import * as Position from "./position.ts"
 import * as Preview from "./preview.ts"
 import * as Skill from "./skill.ts"
@@ -169,6 +169,16 @@ const prepare = (source: string, input: Option.Option<unknown>, nest: Option.Opt
 const seconds = (milliseconds: number) => `${(milliseconds / 1000).toFixed(3)}s`
 const peakRssMiB = Effect.sync(() => process.resourceUsage().maxRSS / 1024)
 
+// A frame counted from a scene's start that falls past it, when the number, counted from the
+// film's start, is in the film: the command again without --scene, which counts it so.
+const isFrameError = Schema.is(Composition.FrameError)
+const filmFrameNext = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+  Effect.catchIf(
+    effect,
+    (error) => isFrameError(error) && error.reason._tag === "OutsideSceneError" && error.reason.film !== undefined,
+    (error) => Effect.flatMap(again(["--scene"]), (next) => Effect.fail(new Hinted({ error, next }))),
+  )
+
 const frame = Command.make(
   "frame",
   { ...sourceArgs, at, scene: namedScene, output: pngPath, backend },
@@ -177,7 +187,7 @@ const frame = Command.make(
       const prepared = yield* prepare(composition, input, nest)
       const { fps } = prepared.video
       const selected = Option.isSome(scene) ? yield* Scenes.findScene(prepared, scene.value) : undefined
-      const index = yield* Scenes.globalFrame(selected, yield* Position.toFrame(at, fps))
+      const index = yield* Scenes.globalFrame(selected, yield* Position.toFrame(at, fps), prepared.scenes)
       const picture = yield* prepared.sceneAt(index)
       const canvas = yield* (yield* Rasterizer.Rasterizer).prepare(prepared.assets)
       const png = yield* canvas
@@ -191,7 +201,7 @@ const frame = Command.make(
         `${output} · ${Position.describe(index, fps)} · ${picture.width}×${picture.height}`,
       ])
     },
-    (effect, { backend }) => effect.pipe(Effect.provide(rasterizer(backend)), Effect.scoped, answering),
+    (effect, { backend }) => effect.pipe(Effect.provide(rasterizer(backend)), Effect.scoped, filmFrameNext, answering),
   ),
 ).pipe(
   Command.withDescription("Render a single frame to PNG"),
@@ -213,7 +223,7 @@ const inspect = Command.make(
       const prepared = yield* prepare(composition, input, nest)
       const selected = Option.isSome(selection) ? yield* Scenes.findScene(prepared, selection.value) : undefined
       const localFrame = yield* Position.toFrame(at, prepared.video.fps)
-      const index = yield* Scenes.globalFrame(selected, localFrame)
+      const index = yield* Scenes.globalFrame(selected, localFrame, prepared.scenes)
       const scene = yield* prepared.sceneAt(index)
       // Where each node lands once laid out, and what doesn't fit its box.
       const layout = Svg.layout(scene, prepared.assets.fonts)
@@ -238,6 +248,7 @@ const inspect = Command.make(
       ])
     },
     Effect.scoped,
+    filmFrameNext,
     answering,
   ),
 ).pipe(
@@ -433,7 +444,7 @@ const strip = Command.make(
       yield* Strip.write(prepared, { output, samples, scene: Option.getOrUndefined(scene), frames: shown })
       yield* say({ output }, [`Wrote ${output}`])
     },
-    (effect, { backend }) => effect.pipe(Effect.provide(rasterizer(backend)), Effect.scoped, answering),
+    (effect, { backend }) => effect.pipe(Effect.provide(rasterizer(backend)), Effect.scoped, filmFrameNext, answering),
   ),
 ).pipe(
   Command.withDescription("Render a labeled PNG contact sheet"),

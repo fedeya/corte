@@ -714,6 +714,25 @@ describe("the CLI answers in JSON", () => {
           message: expect.stringContaining("withDecodingDefaultKey"),
           next: "bunx tsc --noEmit",
         })
+
+    "a frame past its scene says where the number falls in the film, and the command that counts it so",
+    () =>
+      Effect.gen(function* () {
+        const root = fileURLToPath(new URL("..", import.meta.url))
+        const args = ["tests/fixtures/film.ts", "--scene", "Red", "--at", "12", "--output", "out/never.png", "--json"]
+        const outside = yield* corte(root, ["frame", ...args])
+        expect(outside.code).not.toBe(0)
+        expect(outside.answer).toEqual({
+          ok: false,
+          code: "frame_error",
+          reason: "outside_scene_error",
+          message:
+            'Frame 12 is outside scene "Red" [0, 10). A scene\'s frames count from its start: frame 12 of the film is frame 2 of "Blue"',
+          next: "corte frame tests/fixtures/film.ts --at 12 --output out/never.png --json",
+        })
+        // Past the film's end too: nothing to suggest.
+        const past = yield* corte(root, ["frame", ...args.map((word) => (word === "12" ? "40" : word))])
+        expect(past.answer).not.toHaveProperty("next")
       }).pipe(Effect.scoped, Effect.provide(services)),
     60_000,
   )

@@ -549,16 +549,26 @@ export class UnknownShotError extends Schema.TaggedError<UnknownShotError>("cort
 }
 
 /**
- * A frame number past the end of the scene it's counted in.
+ * A frame number past the end of the scene it's counted in. A frame of a scene counts from the
+ * scene's start; when the number, counted from the film's start instead, falls in a scene, `film`
+ * says which one and which of its frames.
  *
  * @category errors
  */
 export class OutsideSceneError extends Schema.TaggedError<OutsideSceneError>("corte/Composition/OutsideSceneError")(
   "OutsideSceneError",
-  { scene: Schema.String, frame: Schema.Int, durationInFrames: Schema.Int },
+  {
+    scene: Schema.String,
+    frame: Schema.Int,
+    durationInFrames: Schema.Int,
+    film: Schema.optionalKey(Schema.Struct({ scene: Schema.String, frame: Schema.Int })),
+  },
 ) {
   override get message(): string {
-    return `Frame ${this.frame} is outside scene "${this.scene}" [0, ${this.durationInFrames})`
+    const outside = `Frame ${this.frame} is outside scene "${this.scene}" [0, ${this.durationInFrames})`
+    return this.film === undefined
+      ? outside
+      : `${outside}. A scene's frames count from its start: frame ${this.frame} of the film is frame ${this.film.frame} of "${this.film.scene}"`
   }
 }
 

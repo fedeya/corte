@@ -32,6 +32,36 @@ export const say = Effect.fnUntraced(function* <Answer extends object>(result: A
   for (const line of lines) yield* Console.log(line)
 })
 
+/** A word of a command as a shell reads it back: quoted when it needs to be. */
+export const quoted = (word: string) => (/^[\w./:=@,+-]+$/.test(word) ? word : `'${word.replaceAll("'", `'\\''`)}'`)
+
+/** This command again, as it was typed, without the flags named and their values. */
+export const again = (drop: ReadonlyArray<string>) =>
+  Effect.sync(() => {
+    const words = process.argv.slice(2)
+    const kept: Array<string> = []
+    for (let index = 0; index < words.length; index++) {
+      const word = words[index] ?? ""
+      if (drop.includes(word)) index++
+      else if (!drop.some((flag) => word.startsWith(`${flag}=`))) kept.push(word)
+    }
+    return `corte ${kept.map(quoted).join(" ")}`
+  })
+
+/**
+ * An error with a command that fixes it, where the error itself can't know the command: the CLI's
+ * own words, such as the command again with a flag left out. Answered as the error, with `next`.
+ */
+export class Hinted extends Schema.TaggedError<Hinted>("corte/cli/Hinted")("Hinted", {
+  error: Schema.Defect(),
+  next: Schema.String,
+}) {
+  override get message(): string {
+    return problemOf(this.error).message
+  }
+}
+const isHinted = Schema.is(Hinted)
+
 /** What went wrong: a code that stays the same, the message, and when there is one, what to do next. */
 export interface Problem {
   readonly code: string
@@ -68,6 +98,7 @@ const needsInstall = (error: unknown) =>
 
 /** The problem an error describes: its tag as the code, and its `next`, `ask` and `retry` when it carries them. */
 export const problemOf = (error: unknown): Problem => {
+  if (isHinted(error)) return { ...problemOf(error.error), next: error.next }
   if (isUserError(error)) {
     const inner = error.cause
     if (Predicate.hasProperty(inner, "_tag") && !isUserError(inner)) return problemOf(inner)

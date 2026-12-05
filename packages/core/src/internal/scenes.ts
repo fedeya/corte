@@ -51,17 +51,25 @@ export const findNest = <E>(prepared: Prepared<E>, name: string): Effect.Effect<
     : Effect.succeed(nest)
 }
 
-/** A frame of `scene`, counted from its start, as a frame of the whole composition. */
-export const globalFrame = (scene: SceneSpan | undefined, frame: FrameIndex) =>
-  scene === undefined
-    ? Effect.succeed(frame)
-    : frame >= scene.durationInFrames
-      ? Effect.fail(
-          new FrameError({
-            reason: new OutsideSceneError({ scene: scene.name, frame, durationInFrames: scene.durationInFrames }),
-          }),
-        )
-      : Effect.succeed(FrameIndex.make(scene.startFrame + frame))
+/**
+ * A frame of `scene`, counted from its start, as a frame of the whole composition. One past the
+ * scene's end fails, saying where the number falls counted from the film's start, among `scenes`.
+ */
+export const globalFrame = (scene: SceneSpan | undefined, frame: FrameIndex, scenes: ReadonlyArray<SceneSpan>) => {
+  if (scene === undefined) return Effect.succeed(frame)
+  if (frame < scene.durationInFrames) return Effect.succeed(FrameIndex.make(scene.startFrame + frame))
+  const there = scenes.find((other) => frame >= other.startFrame && frame < other.startFrame + other.durationInFrames)
+  return Effect.fail(
+    new FrameError({
+      reason: new OutsideSceneError({
+        scene: scene.name,
+        frame,
+        durationInFrames: scene.durationInFrames,
+        ...(there === undefined ? {} : { film: { scene: there.name, frame: frame - there.startFrame } }),
+      }),
+    }),
+  )
+}
 
 /**
  * The frames an overlay is on, from `first` to the one past its last: from the frame its start falls

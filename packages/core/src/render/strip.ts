@@ -66,7 +66,7 @@ export const write: <E>(
     const chosen = yield* Effect.forEach(
       picked,
       Effect.fnUntraced(function* (local) {
-        const frame = yield* globalFrame(segment, local)
+        const frame = yield* globalFrame(segment, local, prepared.scenes)
         if (frame >= video.durationInFrames) {
           return yield* new FrameError({
             reason: new FrameOutOfRangeError({ frame, durationInFrames: video.durationInFrames }),
