@@ -3,11 +3,12 @@ import { Composition, Film, Sound, Speech, Video } from "corte"
 import { assets } from "../../examples/hello-video/settings.ts"
 import { stereoPcm16 } from "./wav.ts"
 
-// A film for the CLI's tests: a cut between two frames, a fade centred on it, a sound on it, and
-// the length each shot was given.
+// A film for the CLI's tests: a cut between two frames, a fade centred on it, a sound on it, the
+// length each shot was given, and a badge over the second shot.
 
 const Red = Video.view({ name: "Red", view: (h) => h.rect.geometry({ x: 0, y: 0, width: 40, height: 20 }) })
 const Blue = Video.view({ name: "Blue", view: (h) => h.rect.geometry({ x: 0, y: 0, width: 40, height: 20 }) })
+const Badge = Video.view({ name: "Badge", view: (h) => h.rect.geometry({ x: 0, y: 0, width: 4, height: 4 }) })
 const tick = Sound.synth("tick", { length: "50 millis", render: () => 0.5 })
 
 // A voice whose every take is a tenth of a second at 24 kHz.
@@ -24,6 +25,8 @@ const film = Film.composition({
       yield* Film.shot(
         Blue,
         Effect.gen(function* () {
+          // Over the shot, until its cut: its Scope's.
+          yield* Film.overlay(Badge, { key: "badge" })
           yield* Sound.play(tick)
           // Stopped as it starts, between two frames: it plays nothing, so it isn't heard.
           const silenced = yield* Sound.play(tick)

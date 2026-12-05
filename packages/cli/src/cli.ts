@@ -303,6 +303,20 @@ const timeline = Command.make(
               ...(shot.length === undefined ? {} : { length: lengthOf(shot.length, shot.start, shot.end) }),
             }
       })
+      // Every overlay, in the order they started, with the frames it's on, as the film draws it, and the
+      // shot it's part of.
+      const overlays = (timing?.overlays ?? []).map(({ key, view, start, end, shot }) => {
+        const { first, last } = Scenes.overlayFrames({ start, end }, { end: timing?.end ?? end, ...video })
+        return {
+          key,
+          view,
+          ...(shot === undefined ? {} : { shot }),
+          startFrame: first,
+          endFrame: last,
+          startSeconds: secondsOf(start),
+          endSeconds: secondsOf(end),
+        }
+      })
       // Every sound and line where it plays, lines at the length they were said: the frames to cut on.
       const sounds = timing === undefined ? [] : filmAudio(timing, video)
       // What the film likely gets wrong.
@@ -319,6 +333,14 @@ const timeline = Command.make(
               ? ""
               : ` · ${scene.transition.kind} over [${scene.transition.startFrame}, ${scene.transition.startFrame + scene.transition.durationInFrames})`),
         ),
+        ...(overlays.length > 0 ? ["\nOverlays"] : []),
+        ...overlays.map(
+          (overlay) =>
+            `${`[${overlay.startFrame}, ${overlay.endFrame})`.padEnd(12)} ${interval(overlay.startSeconds, overlay.endSeconds)}  ${overlay.key}` +
+            (overlay.key === overlay.view ? "" : ` (${overlay.view})`) +
+            (overlay.shot === undefined ? " · over the film" : ` · in ${overlay.shot}`) +
+            (overlay.startFrame === overlay.endFrame ? " · on no frame" : ""),
+        ),
         ...(sounds.length > 0 ? ["\nSounds and lines"] : []),
         ...[...sounds]
           .sort((a, b) => a.startFrame - b.startFrame)
@@ -330,14 +352,14 @@ const timeline = Command.make(
         ...(warnings.length > 0 ? ["\nWarnings"] : []),
         ...warnings.map(({ frame, message }) => `frame ${String(frame).padEnd(8)} ${message}`),
       ]
-      yield* say({ video, scenes, sounds, warnings }, lines)
+      yield* say({ video, scenes, overlays, sounds, warnings }, lines)
     },
     Effect.scoped,
     answering,
   ),
 ).pipe(
   Command.withDescription(
-    "List a composition's scenes, and a film's sounds and lines, with the frames and seconds each spans, and what looks wrong",
+    "List a composition's scenes, and a film's overlays, sounds and lines, with the frames and seconds each spans, and what looks wrong",
   ),
 )
 

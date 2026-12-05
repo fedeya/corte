@@ -164,6 +164,16 @@ export default Film.composition({
   `return props`. A shot raced from outside ends there, and one whose view needs a value it hadn't
   returned fails with `ShotCutShortError`; one that returned its props and holds to its `length`
   keeps them.
+- **Overlays: a view over the picture.** `yield* Film.overlay(view, { props })` draws a view from
+  now until the Scope it starts in closes, and goes on at once, as `Sound.loop` plays; `.stop`
+  takes it off sooner. Started in a shot's program, it's part of that shot: on until its cut, over
+  its picture, fading with it through its transitions, and in its `Film.still`, as a name over an
+  interview. Started outside every shot, it's over the film: above every shot and drawn once over a
+  transition, whole, as a logo all film long; `.stop` it before a full-screen shot and start it
+  again after. Of each kind a later one is drawn over an earlier one, and captions over them all.
+  Its `Video.Time` counts from its own start, over its own span. A view with only optional props
+  needs none. `corte timeline` lists them, with the shot each is part of, and warns of one no frame
+  shows.
 - **The tempo is a service:** `Tempo.layer({ bpm, beatsPerBar })` provides the film's (4 to a bar
   by default), and `Tempo.set({ bpm })` changes it from now, with a bar starting there.
   `Tempo.bars(n)` and `Tempo.beats(n)` are how long `n` last at the tempo now, `Tempo.next("bar")`
