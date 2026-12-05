@@ -58,6 +58,13 @@ const glide = 0.14
 const leap = 3
 /** The longest a sound plays once passed, in seconds. */
 const longest = 4
+/**
+ * The mix. The effects come off the reel as corte mixed them, under where a band would be, so the
+ * page lifts them (`lift`, 6 dB), and the band steps back while one plays (`duck`, 12 dB), as a
+ * mixer rides a music bed under a line: each gag lands over the band, not in it. A limiter on the
+ * whole keeps the lift from clipping.
+ */
+const mix = { lift: 2, duck: 0.25, attack: 0.015, release: 0.25 } as const
 
 /** The reel's length in seconds. */
 export const lengthOf = (parts: ReadonlyArray<Part>) => parts.reduce((sum, part) => sum + part.seconds, 0)
@@ -307,6 +314,8 @@ export const makeProjector = (
   let master: GainNode | undefined
   let band: GainNode | undefined
   let darkBand: GainNode | undefined
+  /** Both faces of the band, ducked together under the effects. */
+  let bed: GainNode | undefined
   let effects: GainNode | undefined
   let clatter: GainNode | undefined
   let clatterSource: AudioBufferSourceNode | undefined
@@ -333,10 +342,18 @@ export const makeProjector = (
       node.connect(to)
       return node
     }
-    master = gain(audio.destination, 0)
-    band = gain(master, 0.8)
-    darkBand = gain(master, 0)
-    effects = gain(master, 1)
+    const limiter = audio.createDynamicsCompressor()
+    limiter.threshold.value = -6
+    limiter.knee.value = 4
+    limiter.ratio.value = 12
+    limiter.attack.value = 0.003
+    limiter.release.value = 0.15
+    limiter.connect(audio.destination)
+    master = gain(limiter, 0)
+    bed = gain(master, 1)
+    band = gain(bed, 0.8)
+    darkBand = gain(bed, 0)
+    effects = gain(master, mix.lift)
     clatter = gain(master, 0)
     context = audio
     void Promise.all([
@@ -387,6 +404,23 @@ export const makeProjector = (
     darkBand.gain.setTargetAtTime(next === "dark" ? 0.9 : 0, now, time)
   }
 
+  /**
+   * How long `sound` is heard, in seconds: up to its last moment above -40 dB, not to the next
+   * sound, so the band comes back as a short gag ends.
+   */
+  const hearing = new Map<number, number>()
+  const heard = (reel: AudioBuffer, sound: { readonly at: number; readonly until: number }) => {
+    const known = hearing.get(sound.at)
+    if (known !== undefined) return known
+    const samples = reel.getChannelData(0)
+    const from = Math.floor(sound.at * reel.sampleRate)
+    let last = Math.min(samples.length, Math.floor(sound.until * reel.sampleRate)) - 1
+    while (last > from && Math.abs(samples[last] ?? 0) < 0.01) last--
+    const seconds = (last - from) / reel.sampleRate
+    hearing.set(sound.at, seconds)
+    return seconds
+  }
+
   /** The sound the reel has just passed, going forward: the last of them, if it passed several. */
   const play = (audio: AudioContext, from: number, to: number) => {
     const reel = buffers.get("reel")
@@ -400,6 +434,12 @@ export const makeProjector = (
     source.connect(effects)
     source.start(0, sound.at, sound.until - sound.at)
     playing = source
+    if (bed !== undefined) {
+      const now = audio.currentTime
+      bed.gain.cancelScheduledValues(now)
+      bed.gain.setTargetAtTime(mix.duck, now, mix.attack)
+      bed.gain.setTargetAtTime(1, now + heard(reel, sound), mix.release)
+    }
   }
 
   let at = 0
