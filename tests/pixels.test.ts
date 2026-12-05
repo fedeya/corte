@@ -106,6 +106,30 @@ it.effect("draws a source inside a layer at the layer's resolution, under its fi
   }).pipe(Effect.provide(services)),
 )
 
+it.effect("draws a source the clips around it hide, where its group's shadow shows it", () =>
+  Effect.gen(function* () {
+    const { look } = yield* resvg(declared)
+    // The source is at x 50 to 70, past the clip around it at 40; its group casts a green shadow 30
+    // to the left, from 20 to 40, which shows.
+    const cast = yield* look(
+      frame({
+        kind: "group",
+        clip: { x: 0, y: 0, width: 40, height: 80 },
+        children: [
+          {
+            kind: "group",
+            clip: { x: 50, y: 0, width: 20, height: 80 },
+            shadow: { x: -30, y: 0, blur: 0, color: "#00FF00" },
+            children: [Scene.pixels({ ...Stripes.with({ count: 1 }), x: 50, y: 10, width: 20, height: 40 })],
+          },
+        ],
+      }),
+    )
+    expect(cast.at(30, 30)).toEqual([0, 255, 0])
+    expect(cast.at(10, 30)).toEqual([0, 0, 0])
+  }).pipe(Effect.provide(services)),
+)
+
 it.effect("fails with the source that's missing, the params that don't fit, or what a drawing threw", () =>
   Effect.gen(function* () {
     const { canvas } = yield* resvg(declared)
