@@ -40,3 +40,36 @@ export const Reference = Schema.Array(Module)
 
 /** The file `scripts/api.ts` writes. */
 export const ReferenceJson = Schema.fromJsonString(Reference)
+
+const inlineText =
+  (code: (value: string) => string) =>
+  (inline: Markdown.Inline): string => {
+    switch (inline._tag) {
+      case "Text":
+        return inline.value
+      case "InlineCode":
+        return code(inline.value)
+      case "HardBreak":
+        return " "
+      case "Image":
+        return inline.alt
+      case "Emphasis":
+      case "Strong":
+      case "Strikethrough":
+      case "Link":
+        return inline.content.map(inlineText(code)).join("")
+    }
+  }
+
+const paragraphs = (document: Markdown.Document, code: (value: string) => string): string =>
+  document.blocks
+    .flatMap((block) => (block._tag === "Paragraph" ? [block.content.map(inlineText(code)).join("")] : []))
+    .join(" ")
+    .replaceAll(/\s+/g, " ")
+    .trim()
+
+/** A Markdown document's paragraphs as one line of plain text: a page's description, from TSDoc. */
+export const plainText = (document: Markdown.Document): string => paragraphs(document, (value) => value)
+
+/** A Markdown document's paragraphs as one line of Markdown that keeps its code spans: for `llms.txt`. */
+export const inlineMarkdown = (document: Markdown.Document): string => paragraphs(document, (value) => `\`${value}\``)

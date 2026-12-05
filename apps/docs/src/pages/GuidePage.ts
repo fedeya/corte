@@ -1,10 +1,12 @@
 import { Head } from "effect/ui"
 import { Html, Markdown } from "effect/ui/html"
 import { Schema } from "effect"
+import { guideCard } from "../cards.ts"
 import { CodeBlock } from "../code.ts"
 import { findGuide, guides } from "../guides.ts"
 import { GuideIslands } from "../markdown.ts"
 import { SiteRoute } from "../routes.ts"
+import * as Seo from "../seo.ts"
 
 const guideHref = (slug: string) => SiteRoute.print(SiteRoute.Guide({ params: { slug } }))
 
@@ -17,7 +19,20 @@ export const GuidePage = Html.component({
 }).make({
   init: ({ props }) => props,
   update: ($) => $.model,
-  head: ($) => [Head.title(findGuide($.props.slug)?.title ?? "Guide")],
+  head: ($) => {
+    const guide = findGuide($.props.slug)
+    return guide === undefined
+      ? [Head.title("Guide")]
+      : [
+          Head.title(guide.title),
+          Seo.description(guide.summary),
+          ...Seo.card(
+            guideCard(guide.slug),
+            `Clac, corte's clapperboard, on a stage beside “${guide.title}”, a guide to corte`,
+          ),
+          Seo.article({ title: guide.title, description: guide.summary, path: guideHref(guide.slug) }),
+        ]
+  },
   view: (h, props) => {
     const index = guides.findIndex((guide) => guide.slug === props.slug)
     const guide = guides[index]

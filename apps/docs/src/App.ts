@@ -6,6 +6,7 @@ import { Home } from "./pages/Home.ts"
 import { LostFace } from "./pages/Lost.ts"
 import { ReferencePage } from "./pages/ReferencePage.ts"
 import { SiteRoute } from "./routes.ts"
+import * as Seo from "./seo.ts"
 
 export const AppMessage = UiSchema.TaggedEnum({ ChangedRoute: { route: SiteRoute }, ClickedHome: {} })
 
@@ -29,16 +30,18 @@ export const App = Html.component({
     Router.subscription(SiteRoute, model.route, (route) => AppMessage.ChangedRoute({ route })),
   ],
   // The home's title is the site's: "corte" and what it is. A page under it says what it is first,
-  // the site after; the lost page says so.
+  // the site after; the lost page says so. Every page is known by its route's path, but the lost
+  // one, which no search should list. A page gives its own title and description, and `Seo.mirror`
+  // writes them into the card a link unfurls as.
   head: ($) => [
     Head.title($.model.route._tag === "NotFound" ? "Page not found · corte" : "corte — Give your agent a film studio"),
     Head.titleTemplate((title) => `${title} · corte`),
     HtmlHead.lang("en"),
-    HtmlHead.meta({
-      name: "description",
-      content:
-        "corte: a video library made for coding agents. Picture, 3D, voices, music and captions in TypeScript, checked frame by frame and rendered natively.",
-    }),
+    Seo.description(Seo.siteDescription),
+    $.model.route._tag === "NotFound" ? Seo.noindex : Seo.canonical(SiteRoute.print($.model.route)),
+    HtmlHead.meta({ property: "og:type", content: $.model.route._tag === "Home" ? "website" : "article" }),
+    ...Seo.site,
+    Seo.mirror,
   ],
   view: (h, { route }) => {
     const section = route._tag

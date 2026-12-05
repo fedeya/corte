@@ -6,7 +6,8 @@
   "scripts": {
     "dev": "vite",
     "build": "bun ../../scripts/api.ts && vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "og": "bun og/cards.ts"
   },
   "dependencies": {
     "@corte/core": "workspace:*",
@@ -14,6 +15,7 @@
     "shiki": "4.6.0"
   },
   "devDependencies": {
+    "@effect/platform-bun": "4.2.0",
     "vite": "8.3.8"
   }
 }

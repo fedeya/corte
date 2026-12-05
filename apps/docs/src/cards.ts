@@ -1,0 +1,11 @@
+// Where each page's card is served, the picture a link to it unfurls as: og/cards.ts renders them
+// into public/, and the pages point at them.
+
+/** The home's card. */
+export const homeCard = "/og/home.jpg"
+
+/** A guide's card, by the guide's slug. */
+export const guideCard = (slug: string) => `/og/docs/${slug}.jpg`
+
+/** A module's card, by its slug in the API reference. */
+export const moduleCard = (slug: string) => `/og/api/${slug}.jpg`
