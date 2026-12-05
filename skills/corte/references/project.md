@@ -81,7 +81,8 @@ of which bar a moment is on.
 
 - Frames a beat: `fps * 60 / bpm`. At 30 fps: 100 BPM is 18, 120 is 15, 90 is 20. A tempo that
   doesn't divide evenly (128 BPM is 14.06 frames) keeps its moments exact, in flicks, and each cut
-  is on the frame its moment falls in, where what starts with the shot is heard too.
+  is on the frame its moment falls in, where what starts with the shot is heard too. That's for
+  planning: a view counts from the beat's line, `Video.since(now, beat.from)`, never from the bpm.
 - **A script longer than its shot's bars fails the layout** with `ShotOverrunError`, which says by
   how much and which lines run past: give the shot another bar or the script fewer words. A shot of
   exactly its bars never moves the cuts after it; one of `length: { atLeast }` does, and

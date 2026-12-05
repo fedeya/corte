@@ -319,13 +319,31 @@ describe("Cut.beat", () => {
   const beat = (seconds: number) => Option.getOrUndefined(pipe(cut, Cut.beat(at(seconds))))
 
   it("counts beats and bars from the film's start, at the tempo then", () => {
-    expect(beat(0)).toEqual({ index: 0, bar: 0, beat: 0, phase: 0, bpm: 120, beatsPerBar: 4 })
-    expect(beat(1.25)).toEqual({ index: 2, bar: 0, beat: 2, phase: 0.5, bpm: 120, beatsPerBar: 4 })
-    expect(beat(2)).toEqual({ index: 4, bar: 1, beat: 0, phase: 0, bpm: 120, beatsPerBar: 4 })
+    const line = (from: number, to: number) => ({ from: at(from), to: at(to) })
+    expect(beat(0)).toEqual({ index: 0, bar: 0, beat: 0, phase: 0, ...line(0, 0.5), bpm: 120, beatsPerBar: 4 })
+    expect(beat(1.25)).toEqual({ index: 2, bar: 0, beat: 2, phase: 0.5, ...line(1, 1.5), bpm: 120, beatsPerBar: 4 })
+    expect(beat(2)).toEqual({ index: 4, bar: 1, beat: 0, phase: 0, ...line(2, 2.5), bpm: 120, beatsPerBar: 4 })
+    // The beat before a change ends at it: the change is a downbeat.
+    expect(beat(2.75)).toMatchObject({ index: 5, ...line(2.5, 3) })
+    expect(pipe(cut, Cut.beat(at(2.9)))).toEqual(Option.some(expect.objectContaining(line(2.5, 3))))
     // A change starts a bar: six beats and two bars (the second cut short) came before it.
-    expect(beat(3.5)).toEqual({ index: 6, bar: 2, beat: 0, phase: 0.5, bpm: 60, beatsPerBar: 3 })
-    expect(beat(7)).toEqual({ index: 10, bar: 3, beat: 1, phase: 0, bpm: 60, beatsPerBar: 3 })
+    expect(beat(3.5)).toEqual({ index: 6, bar: 2, beat: 0, phase: 0.5, ...line(3, 4), bpm: 60, beatsPerBar: 3 })
+    expect(beat(7)).toEqual({ index: 10, bar: 3, beat: 1, phase: 0, ...line(7, 8), bpm: 60, beatsPerBar: 3 })
+    // A beat is a motion: its progress is its phase.
+    const on = beat(3.5)
+    if (on !== undefined) expect(Moment.progress(at(3.5), on)).toBe(on.phase)
     expect(Cut.beat({ ...cut, tempo: [] }, at(1))).toEqual(Option.none())
+    // A change between two lines cuts the beat before it short: its phase runs to the change.
+    const between: Cut.Shape = {
+      ...cut,
+      tempo: [
+        { at: Moment.zero, bpm: 120, beatsPerBar: 4 },
+        { at: at(0.75), bpm: 60, beatsPerBar: 4 },
+      ],
+    }
+    const short = Option.getOrThrow(Cut.beat(between, at(0.625)))
+    expect(short).toMatchObject({ index: 1, phase: 0.5, ...line(0.5, 0.75) })
+    expect(Moment.progress(at(0.625), short)).toBe(short.phase)
   })
 
   it.effect("reads a moment by the frame it falls in, as the picture does: a beat and a cut between frames", () =>
@@ -344,6 +362,22 @@ describe("Cut.beat", () => {
       expect(Option.map(Cut.beat(thirty, frame(17)), ({ index }) => index)).toEqual(Option.some(0))
       expect(Option.map(Cut.beat(thirty, frame(18)), ({ index, phase }) => [index, phase])).toEqual(Option.some([1, 0]))
       expect(Option.map(Cut.beat(thirty, frame(19)), ({ index }) => index)).toEqual(Option.some(1))
+      // A flash of three frames from each beat lasts three frames at any tempo, its line on a frame
+      // or between two: counted from the frame its line falls in, as the picture shows it.
+      for (const bpm of [96, 100, 128, 140]) {
+        const { timing: beaten } = yield* Film.layout(Film.shot(Red, Effect.sleep("4 seconds"))).pipe(
+          Effect.provide(Tempo.layer({ bpm })),
+        )
+        const grid = Cut.fromTiming(beaten, 30)
+        const lit = new Map<number, number>()
+        for (let index = 0; index < 120; index++) {
+          const now = Video.makeNow({ frame: index, durationInFrames: 120, fps: 30 })
+          Option.map(Cut.beat(grid, now.at), (on) => {
+            if (Video.since(now, on.from) < 3) lit.set(on.index, (lit.get(on.index) ?? 0) + 1)
+          })
+        }
+        expect([...new Set(lit.values())]).toEqual([3])
+      }
       // The film's last frame shows its last shot; past it, none.
       expect(Option.map(Cut.at(thirty, frame(48)), ({ view }) => view)).toEqual(Option.some("Blue"))
       expect(Cut.at(thirty, frame(49))).toEqual(Option.none())

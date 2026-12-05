@@ -1,4 +1,4 @@
-import { Cut, GoogleFonts, type Video } from "corte"
+import { Cut, GoogleFonts, Video } from "corte"
 import { Option } from "effect"
 import { height, width } from "./timeline.ts"
 
@@ -39,5 +39,5 @@ export const lerp = (from: number, to: number, share: number) => from + (to - fr
 export const pulse = (cut: Cut.Shape, now: Video.Now, frames = 6) =>
   Option.match(Cut.beat(cut, now.at), {
     onNone: () => 0,
-    onSome: ({ phase, bpm }) => Math.max(0, 1 - (phase * 60 * now.fps) / bpm / frames),
+    onSome: ({ from }) => Math.max(0, 1 - Video.since(now, from) / frames),
   })
