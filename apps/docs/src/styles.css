@@ -1264,13 +1264,27 @@ html:has(.home-rollo) {
 /* Held upright, a phone: the cartoon staged tall, as tall as the window, and the words back on its
    stage, where the tall staging leaves the wall clear for them: above Clac, and under the last card. */
 @media (max-aspect-ratio: 7/8) {
+  /* The sound switch under the screen, on one line, off the picture's corner. */
   .reel-chapter .rollo-sticky {
-    gap: 0;
+    grid-template-rows: auto auto;
+    align-content: center;
+    gap: 12px;
   }
   .reel-chapter .rollo-screen {
     aspect-ratio: 1080 / 1920;
-    height: min(calc(100svh - 60px - 20px), calc(96vw * 1920 / 1080));
+    height: min(calc(100svh - 60px - 76px), calc(96vw * 1920 / 1080));
     border-radius: 22px / 20px;
+  }
+  .reel-chapter .rollo-controls {
+    position: static;
+    justify-content: center;
+  }
+  .rollo-sound {
+    grid-auto-flow: column;
+    align-items: baseline;
+    gap: 10px;
+    padding: 9px 18px 9px;
+    font-size: 15px;
   }
   .rollo-under {
     display: none;
