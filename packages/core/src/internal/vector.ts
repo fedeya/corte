@@ -51,11 +51,11 @@ export const textIn = (text: string): boolean =>
     ),
   )
 
-// A <text>, its tag's prefix and its attributes; and the attributes that place it, which a rect
-// standing in for it would read otherwise.
+// A <text>, its tag's prefix and its attributes; and of those, the ones that decide whether it's
+// drawn at all, whatever paints it: what refers to it, what a style sheet picks it by, and `display`.
 const textElement = /<((?:[\w.-]+:)?)text\b((?:[^>"']|"[^"]*"|'[^']*')*?)(?<!\/)>[\s\S]*?<\/\1text\s*>/g
-const placing =
-  /\s(?:x|y|dx|dy|rotate|width|height|r|rx|ry|points|d|textLength|lengthAdjust)\s*=\s*(?:"[^"]*"|'[^']*')/g
+const deciding = /\s(?:id|class|display|systemLanguage|requiredFeatures|requiredExtensions)\s*=\s*(?:"[^"]*"|'[^']*')/g
+const inlineDisplay = /(?:^|;)\s*(display\s*:[^;]*)/i
 
 /** How many shapes usvg writes back for an SVG, with no fonts; undefined when it can't read it. */
 const shapesIn = (text: string) =>
@@ -76,8 +76,9 @@ const styleSheet = /<(?:[\w.-]+:)?style\b(?:[^>"']|"[^"]*"|'[^']*')*>([\s\S]*?)<
 /**
  * Whether usvg draws any of an SVG's text: with no font, the text it draws and the text it leaves out
  * (in `<defs>` and never used, under `display="none"`, hidden by CSS) both come back as nothing, so
- * each `<text>` stands in as a shape that needs no font, keeping its id, class and style, and the
- * shapes usvg writes back are the text it draws. The shape is one no style sheet in it names, so a
+ * each `<text>` stands in as a shape that needs no font, keeping what decides whether it's drawn
+ * (its id, its class, its `display` and conditions) and painted whatever paints the text or its
+ * spans, and the shapes usvg writes back are the text it draws. The shape is one no style sheet in it names, so a
  * rule for that kind of shape can't hide it where the text shows; text a rule names by `text`
  * stands in unhidden, and so asks for a font. With every shape named, or an SVG usvg can't read, the
  * text is taken to be drawn.
@@ -89,10 +90,13 @@ const showsText = (text: string): boolean => {
   const [shape, drawn] = standIn
   const without = shapesIn(text)
   const standing = shapesIn(
-    text.replaceAll(
-      textElement,
-      (_, prefix: string, attributes: string) => `<${prefix}${shape}${attributes.replaceAll(placing, "")} ${drawn}/>`,
-    ),
+    text.replaceAll(textElement, (_, prefix: string, attributes: string) => {
+      const kept = [...attributes.matchAll(deciding)].map(([attribute]) => attribute).join("")
+      const style = /\sstyle\s*=\s*(?:"([^"]*)"|'([^']*)')/.exec(attributes)
+      const display = inlineDisplay.exec(style?.[1] ?? style?.[2] ?? "")?.[1]
+      const painted = `${display === undefined ? "" : `${display};`}fill:#000;stroke:none;visibility:visible;opacity:1`
+      return `<${prefix}${shape}${kept} style="${painted.replaceAll('"', "'")}" ${drawn}/>`
+    }),
   )
   return without === undefined || standing === undefined || standing > without
 }

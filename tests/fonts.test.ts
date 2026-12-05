@@ -199,7 +199,12 @@ it.effect("draws a film without text with no font offline, and names the text an
         `${directory}/typed.svg`,
         svg('<style>rect { display: none }</style><text x="0" y="15">Open</text><circle cx="5" cy="5" r="2"/>'),
       )
-      for (const name of ["cdata", "remark", "nested", "quoted", "used", "typed"]) {
+      // A span painted where the text around it isn't.
+      yield* fs.writeFileString(
+        `${directory}/spanned.svg`,
+        svg('<text x="0" y="15" fill="none"><tspan fill="#000000">Open</tspan></text><circle cx="5" cy="5" r="2"/>'),
+      )
+      for (const name of ["cdata", "remark", "nested", "quoted", "used", "typed", "spanned"]) {
         const error = yield* Effect.flip(
           Assets.load({ images: [Assets.image(name, `${directory}/${name}.svg`)] }, format),
         )
@@ -219,7 +224,8 @@ it.effect("draws a film without text with no font offline, and names the text an
         svg(
           '<style>.off { display: none }</style><defs><text id="unused">Unused</text></defs>' +
             '<text x="0" y="15" display="none">Hidden</text><g display="none"><text y="15">Hidden</text></g>' +
-            '<text class="off" y="15">Hidden</text><rect width="40" height="20"/>',
+            '<text class="off" y="15">Hidden</text><text y="15" style="fill: red; display: none">Hidden</text>' +
+            '<rect width="40" height="20"/>',
         ),
       )
       yield* Assets.load({ images: [Assets.image("hidden", `${directory}/hidden.svg`)] }, format)
