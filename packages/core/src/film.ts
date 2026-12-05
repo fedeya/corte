@@ -1128,8 +1128,9 @@ const finish = Effect.fnUntraced(function* <E, R>(
     }
   }
   const timing = yield* settle(recorder)
+  // The takes its lines play, and its nests' own, which a nest alone plays though the film may not.
   const takes = new Map(
-    timing.lines.flatMap(({ take }) => {
+    [...timing.lines, ...[...recorder.nests.values()].flatMap((nest) => nest.timing.lines)].flatMap(({ take }) => {
       const said = recorder.takes.get(take)
       return said === undefined ? [] : [[take, said.wav] as const]
     }),
@@ -1462,10 +1463,13 @@ export const nest = <A, E, R>(
       )
     }
     const at = yield* filmNow
-    // The tempo in effect here is the nest's from its zero; a film provided one has it either way.
-    const current = parent.tempo.filter((change) => Moment.isLessThanOrEqualTo(change.at, at)).at(-1)
-    const tempo = current === undefined ? [] : [{ at: Moment.zero, bpm: current.bpm, beatsPerBar: current.beatsPerBar }]
+    // The tempo in effect here is the nest's from its zero: the film's, or the one it was provided,
+    // which the film records only once it's laid out.
     const provided = yield* Effect.context<Exclude<Exclude<R, Scope.Scope>, Timeline>>()
+    const given = Option.filter(Context.getOption(provided, Tempo), isTempo)
+    const current =
+      parent.tempo.filter((change) => Moment.isLessThanOrEqualTo(change.at, at)).at(-1) ?? Option.getOrUndefined(given)
+    const tempo = current === undefined ? [] : [{ at: Moment.zero, bpm: current.bpm, beatsPerBar: current.beatsPerBar }]
     const context =
       current !== undefined && Option.isSome(Context.getOption(provided, Tempo))
         ? Context.add(provided, Tempo, { bpm: current.bpm, beatsPerBar: current.beatsPerBar })
@@ -1847,7 +1851,12 @@ const decodeFormat = Schema.decodeUnknownEffect(
 // The layout with the sound of the footage it plays: decoded once laid out, as film time can't wait on
 // FFmpeg, and only for the videos an excerpt plays heard, so a recording drawn silent is never decoded.
 const withFootage = Effect.fnUntraced(function* (layout: Layout, footage: ReadonlyMap<string, Assets.Clip>) {
-  const heard = new Set(layout.timing.sounds.filter(({ gain }) => gain > 0).map(({ sound }) => sound))
+  // What the film hears, and what each nest does alone.
+  const heard = new Set(
+    [layout.timing, ...[...layout.nests.values()].map(({ timing }) => timing)].flatMap(({ sounds }) =>
+      sounds.filter(({ gain }) => gain > 0).map(({ sound }) => sound),
+    ),
+  )
   const sounds = new Map(layout.sounds)
   for (const [name, clip] of footage) {
     if (!heard.has(name) || clip.sound === undefined) continue

@@ -2,6 +2,7 @@ import * as Component from "effect/ui/Component"
 import * as Function from "effect/Function"
 import * as Option from "effect/Option"
 import * as Predicate from "effect/Predicate"
+import * as Record from "effect/Record"
 import * as Schema from "effect/Schema"
 import type { Now } from "./effect-ui/shared.ts"
 import type { Layout, View } from "./film.ts"
@@ -304,11 +305,13 @@ export const nested: {
   (excerpt: Excerpt, now: Pick<Now, "at" | "fps">): (cut: Shape) => Option.Option<Nested>
   (cut: Shape, excerpt: Excerpt, now: Pick<Now, "at" | "fps">): Option.Option<Nested>
 } = Function.dual(3, (cut: Shape, excerpt: Excerpt, now: Pick<Now, "at" | "fps">): Option.Option<Nested> => {
-  const nest = cut.nests[excerpt.video]
+  // Its own nests only: a video named like a property every object has, `toString`, isn't one.
+  const found = Record.get(cut.nests, excerpt.video)
   const { at, fps } = now
-  if (nest === undefined || at.flicks < 0 || Moment.toFrame(at, fps) >= framesBefore(cut.end, fps)) {
+  if (Option.isNone(found) || at.flicks < 0 || Moment.toFrame(at, fps) >= framesBefore(cut.end, fps)) {
     return Option.none()
   }
+  const nest = found.value
   const frame = nestFrame(timeAt(excerpt, now), fps, nest.end)
   return Option.some({ cut: { ...nest, fps, nests: cut.nests }, at: Moment.fromFrameUnsafe(frame, fps) })
 })

@@ -3,7 +3,7 @@ import { Duration, Effect, FileSystem, Option, Path, Schema, Scope } from "effec
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { stereoPcm16 } from "./fixtures/wav.ts"
 import { assets } from "../examples/hello-video/settings.ts"
-import { Assets, Composition, Cut, Film, Footage, Mix, Moment, type Scene, Sound, Speech, Video } from "corte"
+import { Assets, Composition, Cut, Film, Footage, Mix, Moment, type Scene, Sound, Speech, Tempo, Video } from "corte"
 import { clipsOf } from "./fixtures/mix.ts"
 import { resvgOver, services } from "./support.ts"
 import { makeRecorder, placedSounds } from "../packages/core/src/internal/timeline.ts"
@@ -208,6 +208,79 @@ describe("Film.nest", () => {
         ["One.", 0],
         ["Two, longer.", 9],
       ])
+    }).pipe(Effect.provide(services)),
+  )
+
+  it("isn't found for a video named like an object's own property", () => {
+    const cut = Cut.fromTiming(
+      {
+        end: Moment.makeUnsafe("1 second"),
+        shots: [],
+        overlays: [],
+        sounds: [],
+        lines: [],
+        tempo: [],
+        fades: [],
+        problems: [],
+      },
+      Moment.FrameRate.make(10),
+    )
+    const excerpt = {
+      video: "toString",
+      start: Moment.zero,
+      end: Moment.makeUnsafe("1 second"),
+      from: Duration.zero,
+      rate: 1,
+    }
+    expect(Cut.nested(cut, excerpt, { at: Moment.zero, fps: Moment.FrameRate.make(10) })).toEqual(Option.none())
+  })
+
+  it.effect("keeps the tempo a film is provided, though nothing in the film asks for it", () =>
+    Effect.gen(function* () {
+      const layout = yield* Film.layout(
+        Effect.gen(function* () {
+          const beat = yield* Film.nest("beat", Film.shot(Black, Effect.sleep("1 second")), {
+            size: { width: 20, height: 20 },
+          })
+          yield* Film.shot(
+            Black,
+            Effect.gen(function* () {
+              const placed = yield* Footage.play(beat)
+              yield* Film.until(placed.end)
+            }),
+          )
+        }),
+      ).pipe(Effect.provide(Tempo.layer({ bpm: 96 })))
+      expect(layout.nests.get("beat")?.timing.tempo.map(({ at, bpm }) => [seconds(at), bpm])).toEqual([[0, 96]])
+    }),
+  )
+
+  it.effect("keeps a nest's takes for it alone, though the film doesn't hear them", () =>
+    Effect.gen(function* () {
+      const asked: Array<ReadonlyArray<string>> = []
+      const prepared = yield* Composition.prepare(
+        Film.composition({
+          video,
+          assets,
+          timeline: () =>
+            Effect.gen(function* () {
+              const said = yield* Film.nest("muted", Film.shot(Black, Narrator.say("Hello.")), {
+                size: { width: 20, height: 20 },
+              })
+              yield* Film.shot(
+                Black,
+                Effect.gen(function* () {
+                  const placed = yield* Footage.play(said, { gain: 0 })
+                  yield* Film.until(placed.end)
+                }),
+              )
+            }),
+        }).pipe(Composition.provide(Narrator.toLayer(fake(asked)))),
+        undefined,
+      )
+      expect(clipsOf(prepared)).toEqual([])
+      const alone = yield* Film.nestOf(prepared, "muted")
+      expect(clipsOf(alone).map(({ name, startFrame }) => [name, startFrame])).toEqual([["film/Narrator", 0]])
     }).pipe(Effect.provide(services)),
   )
 
@@ -474,6 +547,41 @@ describe("Film.nest", () => {
       // Alone, on its own frame.
       const alone = yield* Film.nestOf(prepared, "caught")
       expect(alone.warnings.map(({ frame }) => frame)).toEqual([10])
+    }).pipe(Effect.provide(services)),
+  )
+
+  it.effect("reports a problem of a nest played at a rate whose moments fall between flicks", () =>
+    Effect.gen(function* () {
+      const prepared = yield* Composition.prepare(
+        Film.composition({
+          video,
+          assets,
+          timeline: () =>
+            Effect.gen(function* () {
+              const caught = yield* Film.nest(
+                "caught",
+                Film.shot(
+                  Black,
+                  Effect.gen(function* () {
+                    yield* Effect.ignore(Mix.fade("music", { to: -1 }))
+                    yield* Effect.sleep("1 second")
+                  }),
+                ),
+                { size: { width: 20, height: 20 } },
+              )
+              yield* Film.shot(
+                Split,
+                Effect.gen(function* () {
+                  const left = yield* Footage.play(caught, { rate: 1.1 })
+                  yield* Film.until(left.end)
+                  return { left, right: left }
+                }),
+              )
+            }),
+        }),
+        undefined,
+      )
+      expect(prepared.warnings.map(({ frame }) => frame)).toEqual([0])
     }).pipe(Effect.provide(services)),
   )
 
