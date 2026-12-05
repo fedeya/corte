@@ -8,6 +8,7 @@ import type * as PlatformError from "effect/PlatformError"
 import * as Predicate from "effect/Predicate"
 import * as Schema from "effect/Schema"
 import type * as Scope from "effect/Scope"
+import * as Semaphore from "effect/Semaphore"
 import type * as Types from "effect/Types"
 import * as ChildProcess from "effect/process/ChildProcess"
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner"
@@ -548,8 +549,24 @@ export interface Clip {
   readonly height: number
   readonly seconds: number
   readonly frames: number
-  /** The JPEG for the frame showing `time` seconds in. */
-  readonly frameAt: (time: number) => Effect.Effect<{ readonly index: number; readonly bytes: Uint8Array }, AssetError>
+  /** Whether its frames keep an alpha channel: they're PNGs then, and JPEGs otherwise. */
+  readonly alpha: boolean
+  /**
+   * The picture for the frame showing `time` seconds in, at the composition's frame rate: a JPEG, or
+   * a PNG for a clip with alpha. Decoded a window of frames at a time around it, never the whole file.
+   */
+  readonly frameAt: (time: number) => Effect.Effect<VideoFrame, AssetError>
+}
+
+/**
+ * A frame of a clip: its index at the composition's frame rate, its picture and the picture's type.
+ *
+ * @category models
+ */
+export interface VideoFrame {
+  readonly index: number
+  readonly bytes: Uint8Array
+  readonly type: "image/jpeg" | "image/png"
 }
 
 /**
@@ -669,6 +686,9 @@ const Probe = Schema.Struct({
       Schema.Struct({
         width: Schema.Int,
         height: Schema.Int,
+        pix_fmt: Schema.optionalKey(Schema.String),
+        codec_name: Schema.optionalKey(Schema.String),
+        tags: Schema.optionalKey(Schema.Struct({ alpha_mode: Schema.optionalKey(Schema.String) })),
         sample_aspect_ratio: Schema.optionalKey(Schema.String),
         side_data_list: Schema.optionalKey(
           Schema.Array(Schema.Struct({ rotation: Schema.optionalKey(Schema.Finite) })),
@@ -690,6 +710,24 @@ const shown = (stream: NonNullable<(typeof Probe.Type)["streams"]>[number]) => {
 }
 const decodeProbe = Schema.decodeUnknownEffect(Schema.fromJsonString(Probe))
 
+// A pixel format with an alpha channel, as FFmpeg names them.
+const alphaFormat = /^(yuva|rgba|bgra|argb|abgr|ya[0-9]|gbrap|rgba64|bgra64)/
+// VP8 and VP9 in WebM keep alpha in a side stream only libvpx decodes, which FFmpeg's own decoders
+// drop: the libvpx decoder for the stream's codec, when it has alpha.
+const alphaDecoder = (stream: NonNullable<(typeof Probe.Type)["streams"]>[number]) =>
+  stream.tags?.alpha_mode !== "1"
+    ? undefined
+    : stream.codec_name === "vp9"
+      ? "libvpx-vp9"
+      : stream.codec_name === "vp8"
+        ? "libvpx"
+        : undefined
+
+// Frames are decoded this many seconds' worth at a time, and this many windows are kept on disk: a
+// frame near the end of a long recording decodes a window there, not everything before it.
+const windowSeconds = 2
+const keptWindows = 3
+
 const clip = Effect.fnUntraced(function* (
   handle: VideoFile,
   id: AssetId,
@@ -709,7 +747,7 @@ const clip = Effect.fnUntraced(function* (
         "-select_streams",
         "v:0",
         "-show_entries",
-        "format=duration:stream=width,height,sample_aspect_ratio:stream_side_data=rotation",
+        "format=duration:stream=codec_name,width,height,pix_fmt,sample_aspect_ratio:stream_tags=alpha_mode:stream_side_data=rotation",
         "-of",
         "json",
         file,
@@ -725,24 +763,41 @@ const clip = Effect.fnUntraced(function* (
   const seconds = probed.format.duration
   const frames = Math.max(1, Math.round(seconds * fps))
   const directory = yield* fs.makeTempDirectoryScoped({ prefix: `corte-video-${id}-` })
-  // Decoded once, on first use, into the scope's directory; frames outside a render's range are free.
-  const extract = yield* Effect.cached(
-    spawner
+  const libvpx = alphaDecoder(stream)
+  const alpha = libvpx !== undefined || alphaFormat.test(stream.pix_fmt ?? "")
+  const extension = alpha ? "png" : "jpg"
+  const type = alpha ? "image/png" : "image/jpeg"
+  // Windows of frames, aligned to the composition's frames, so a frame comes from the same window
+  // whatever was asked for before it: the same picture in any order.
+  const size = Math.max(1, Math.round(windowSeconds * fps))
+  const nameOf = (index: number) => path.join(directory, `${String(index).padStart(8, "0")}.${extension}`)
+  const decode = (window: number) => {
+    const first = window * size
+    const count = Math.min(size, frames - first)
+    return spawner
       .exitCode(
         ChildProcess.make("ffmpeg", [
           "-v",
           "error",
           "-nostdin",
           "-y",
+          ...(libvpx === undefined ? [] : ["-c:v", libvpx]),
+          // Seeking on the input decodes from the keyframe before the window and keeps what's before
+          // it, which `fps` then drops but for the picture still showing as the window starts: with
+          // a variable frame rate, one from before it.
+          "-noaccurate_seek",
+          "-ss",
+          (first / fps).toFixed(6),
           "-i",
           file,
+          "-frames:v",
+          String(count),
           "-vf",
-          `fps=${fps},scale='min(${maxWidth},iw)':-2`,
-          "-q:v",
-          "3",
+          `fps=${fps}:start_time=0,scale='min(${maxWidth},iw)':-2`,
+          ...(alpha ? ["-pix_fmt", "rgba"] : ["-q:v", "2"]),
           "-start_number",
-          "0",
-          path.join(directory, "%06d.jpg"),
+          String(first),
+          path.join(directory, `%08d.${extension}`),
         ]),
       )
       .pipe(
@@ -750,19 +805,42 @@ const clip = Effect.fnUntraced(function* (
         Effect.flatMap((exitCode) =>
           exitCode === 0 ? Effect.void : fail(new VideoDecodeError({ asset: id, path: file, exitCode })),
         ),
-      ),
-  )
-  const read = (index: number) => fs.readFile(path.join(directory, `${String(index).padStart(6, "0")}.jpg`))
-  const frameAt = Effect.fnUntraced(function* (time: number) {
-    yield* extract
-    // FFmpeg may give a frame or two fewer than the length suggests: hold the last one it wrote.
-    for (let index = Math.min(frames - 1, Math.floor(time * fps + 1e-6)); index >= 0; index--) {
-      const bytes = yield* read(index).pipe(Effect.option)
-      if (bytes._tag === "Some") return { index, bytes: bytes.value }
+      )
+  }
+  // The windows on disk, the latest used last. One frame at a time reads them, so a window isn't
+  // let go of while a frame of it is read.
+  const decoded: Array<number> = []
+  const lock = yield* Semaphore.make(1)
+  const ensure = Effect.fnUntraced(function* (window: number) {
+    const at = decoded.indexOf(window)
+    if (at >= 0) {
+      decoded.splice(at, 1)
+      decoded.push(window)
+      return
     }
-    return yield* fail(new NoFramesError({ asset: id, path: file }))
+    yield* decode(window)
+    decoded.push(window)
+    while (decoded.length > keptWindows) {
+      const old = decoded.shift() ?? window
+      const from = old * size
+      for (let index = from; index < Math.min(from + size, frames); index++) {
+        yield* fs.remove(nameOf(index)).pipe(Effect.ignore)
+      }
+    }
   })
-  const loaded: Clip = { id, from: String(handle.file), ...shown(stream), seconds, frames, frameAt }
+  const frameAt = (time: number) =>
+    lock.withPermits(1)(
+      Effect.gen(function* () {
+        // FFmpeg may give a frame or two fewer than the length suggests: hold the last one it wrote.
+        for (let index = Math.min(frames - 1, Math.floor(time * fps + 1e-6)); index >= 0; index--) {
+          yield* ensure(Math.floor(index / size))
+          const bytes = yield* fs.readFile(nameOf(index)).pipe(Effect.option)
+          if (bytes._tag === "Some") return { index, bytes: bytes.value, type } satisfies VideoFrame
+        }
+        return yield* fail(new NoFramesError({ asset: id, path: file }))
+      }),
+    )
+  const loaded: Clip = { id, from: String(handle.file), ...shown(stream), seconds, frames, alpha, frameAt }
   return loaded
 })
 

@@ -208,7 +208,7 @@ export default Film.composition({
 | `.style({ fill?, fillOpacity?, stroke?, opacity? })` | How a rect, an ellipse or a path is painted; a path also takes `fillRule` |
 | `h.label.geometry({ x, y }).style({...}).children("text", h.span.style({...}).children("styled"))` | Text in lines, or along a curve with `geometry({ x, y, path })` |
 | `h.image.source(Logo).geometry({ x, y, width, height }).style({ fit, sampling, opacity })` | An image made with `Assets.image` and declared in `assets.images` |
-| `h.video.source(Clip).time(seconds).geometry(box).style({ fit })` | A frame of a clip made with `Assets.video` and declared in `assets.videos`, `time` in seconds into it |
+| `h.video.source(Clip).time(seconds).geometry(box).style({ fit })` | A frame of a clip made with `Assets.video` and declared in `assets.videos`, `time` in seconds into it. Decoded two seconds at a time around what's drawn, so a long recording costs only what's shown; a clip with alpha (ProRes 4444, PNG or Animation `.mov`, VP9 `.webm`) keeps it |
 | `h.pixels.source(Source.with(params)).geometry(box).style({ resolution, sampling })` | A pixel source, 3D included |
 | `h.texture.name("screen").geometry({ width, height }).children(...)` | Inside `h.pixels`: a scene drawn as a texture the source can use |
 
