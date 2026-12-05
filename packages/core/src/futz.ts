@@ -8,7 +8,8 @@ import * as Mix from "./mix.ts"
 // making a clean recording sound like it came through something.
 
 /**
- * How broken a speaker is, `grit` from 0, clean, to 1, broken up, as `Mix.drive` takes it.
+ * How broken a speaker is, `grit` from 0, clean, to 1, broken up: the amount of its `Mix.drive`,
+ * checked as that is, with the film.
  *
  * @category models
  */
@@ -45,7 +46,8 @@ export const telephone = ({ grit = 0 }: Speaker = {}): ReadonlyArray<Mix.Filter>
   Mix.highpass(400),
   Mix.lowpass(3200),
   Mix.compress(0.5),
-  ...(grit > 0 ? [Mix.drive(grit)] : []),
+  // A clean line has no drive at all; any other grit goes in, to be checked with the film.
+  ...(grit === 0 ? [] : [Mix.drive(grit)]),
 ]
 
 /**

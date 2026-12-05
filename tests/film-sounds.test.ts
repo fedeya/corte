@@ -293,6 +293,37 @@ describe("Filters", () => {
       )
     }),
   )
+  it.effect("check a speaker's grit as the drive it is, in every Futz device, the default as given", () =>
+    Effect.gen(function* () {
+      const devices = {
+        telephone: Futz.telephone,
+        radio: Futz.radio,
+        megaphone: Futz.megaphone,
+        walkieTalkie: Futz.walkieTalkie,
+      }
+      const failed = (filters: ReadonlyArray<Mix.Filter>) =>
+        Film.layout(Film.shot(Black, Narrator.say("Hello.", { filters }))).pipe(
+          Effect.provide(voice),
+          Effect.match({ onFailure: (error) => error.message, onSuccess: () => "laid out" }),
+        )
+      for (const [name, device] of Object.entries(devices)) {
+        for (const grit of [0, 1]) expect([name, yield* failed(device({ grit }))]).toEqual([name, "laid out"])
+        for (const grit of [-0.1, 1.1, Number.NaN]) {
+          expect([name, yield* failed(device({ grit }))]).toEqual([
+            name,
+            `"Hello." goes through a drive of ${grit}: a drive's amount, and Futz's grit, which is one, is from 0 to 1 (in the shot "Black", at 0 s)`,
+          ])
+        }
+      }
+      // Left out or given as it is by default, the same chain.
+      expect(Futz.telephone()).toEqual(Futz.telephone({ grit: 0 }))
+      expect(Futz.radio()).toEqual(Futz.radio({ grit: 0.2 }))
+      expect(Futz.megaphone()).toEqual(Futz.megaphone({ grit: 0.6 }))
+      expect(Futz.walkieTalkie()).toEqual(Futz.walkieTalkie({ grit: 0.5 }))
+      expect(Futz.hall()).toEqual(Futz.hall({ tail: "2.5 seconds", wet: 0.45 }))
+      expect(Futz.monster()).toEqual(Futz.monster({ semitones: -7 }))
+    }),
+  )
 })
 
 describe("Burned-in captions", () => {
