@@ -152,6 +152,25 @@ describe("Film.InvalidValueError", () => {
           what: "transition",
         })
         expect(ran).toBe(false)
+        // A kind corte doesn't draw, which only the type checker refuses, and `corte render` doesn't
+        // run it: refused, saying which kinds there are, before the program runs.
+        const crossfaded = Effect.gen(function* () {
+          yield* Film.shot(Black, Effect.sleep("1 second"), { key: "a" })
+          yield* Film.shot(
+            Black,
+            Effect.sync(() => {
+              ran = true
+            }),
+            // @ts-expect-error "crossfade" isn't a kind of transition: a fade is
+            { key: "b", enter: { kind: "crossfade", over: "0.5 seconds" } },
+          )
+        })
+        const refused = yield* Effect.flip(Film.layout(crossfaded))
+        expect(refused.reason).toMatchObject({ _tag: "InvalidValueError", what: "transition" })
+        expect(refused.message).toBe(
+          `The shot "b" enters with "crossfade": a transition is "fade", "wipe", "slide", "iris", "slice" or "zoom". Leave enter out for a cut (at 1 s)`,
+        )
+        expect(ran).toBe(false)
       }),
   )
 

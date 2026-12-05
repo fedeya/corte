@@ -54,7 +54,7 @@ import {
   type NestPlacement,
   type Problem,
   type Timing,
-  type Transition,
+  Transition,
 } from "./internal/timeline.ts"
 import * as Wav from "./internal/wav.ts"
 import * as Moment from "./moment.ts"
@@ -480,14 +480,29 @@ const lengthOf = (
   )
 }
 
-// A shot's entrance, over a span a transition can take: some time, finite. Another fails the shot.
+const transitionKind = Transition.fields.kind
+const isTransitionKind = Schema.is(transitionKind)
+
+// A shot's entrance: a kind of transition corte draws, over a span a transition can take, some time,
+// finite. Another fails the shot. A film rendered without its types checked can give any kind.
 const entrance = (
   key: string,
   enter: NonNullable<ShotOptions["enter"]>,
 ): Effect.Effect<Transition, InvalidValueError> => {
+  const kind: unknown = enter.kind
+  if (!isTransitionKind(kind)) {
+    const kinds = transitionKind.literals
+    return refuse(
+      "transition",
+      `The shot "${key}" enters with ${JSON.stringify(kind)}: a transition is ${kinds
+        .slice(0, -1)
+        .map((name) => `"${name}"`)
+        .join(", ")} or "${kinds.at(-1)}". Leave enter out for a cut`,
+    )
+  }
   const over = Duration.fromInput(enter.over)
   if (Option.isSome(over) && Duration.isFinite(over.value) && Duration.toMillis(over.value) > 0) {
-    return Effect.succeed({ kind: enter.kind, over: over.value })
+    return Effect.succeed({ kind, over: over.value })
   }
   return refuse(
     "transition",
