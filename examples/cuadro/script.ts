@@ -95,7 +95,7 @@ export type Lines = Readonly<Record<string, { readonly start: Moment.Moment; rea
 /** What an era plays from `start`, its first frame, and the lines its picture follows. */
 type Script = (
   start: Moment.Moment,
-) => Effect.Effect<Lines, never, Film.Timeline | Narrator | Melies | TheFilm | Arcade | Director>
+) => Effect.Effect<Lines, Film.InvalidValueError, Film.Timeline | Narrator | Melies | TheFilm | Arcade | Director>
 
 /** Waits until `frame` of the era that started at `start`. */
 const until = (start: Moment.Moment, frame: number) => Film.until(Moment.add(start, frames(frame)))

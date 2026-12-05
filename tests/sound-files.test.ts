@@ -34,7 +34,7 @@ const writeWav = Effect.gen(function* () {
 
 const prepare = (
   sounds: ReadonlyArray<Assets.SoundFile>,
-  timeline: () => Effect.Effect<void, never, Film.Timeline | Assets.Assets>,
+  timeline: () => Effect.Effect<void, Film.InvalidValueError, Film.Timeline | Assets.Assets>,
 ) => Composition.prepare(Film.composition({ video, assets: { ...assets, sounds }, timeline }), undefined)
 
 describe("Sound files", () => {
@@ -126,10 +126,10 @@ describe("Sound files", () => {
           ),
         )
       expect((yield* trimmed("1 second")).message).toBe(
-        `"hit" is played with a trimStart of 1 second: a trim is from none up to less than its length, 500ms`,
+        `"hit" is played with a trimStart of 1 second: a trim is from none up to less than its length, 500ms (in the shot "Black", at 0 s)`,
       )
       expect((yield* trimmed("0.4 seconds", "crack")).message).toBe(
-        `"hit" plays on "crack", 300ms into it, which its trimStart of 400ms cuts`,
+        `"hit" plays on "crack", 300ms into it, which its trimStart of 400ms cuts (in the shot "Black", at 0 s)`,
       )
     }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
   )
@@ -157,12 +157,14 @@ describe("Sound files", () => {
       const twice = (sound: Assets.SoundFile) => () =>
         Film.shot(Black, Effect.all([Sound.play(Hit), Sound.play(sound), Effect.sleep("1 second")]))
       const missing = yield* Effect.flip(prepare([], play(Hit)))
-      expect(missing.message).toBe(`The sound file "hit" isn't in the film's assets: declare it in assets.sounds`)
+      expect(missing.message).toBe(
+        `The sound file "hit" isn't in the film's assets: declare it in assets.sounds (in the shot "Black", at 0 s)`,
+      )
       // Played again, it's still the file to declare, not two sounds of one name.
       expect((yield* Effect.flip(prepare([], twice(Hit)))).message).toBe(missing.message)
       const other = yield* Effect.flip(prepare([Hit], play(Assets.sound("hit", file))))
       expect(other.message).toBe(
-        `"hit" names another sound file in assets.sounds: make each file once, as a value, and declare that one`,
+        `"hit" names another sound file in assets.sounds: make each file once, as a value, and declare that one (in the shot "Black", at 0 s)`,
       )
       expect((yield* Effect.flip(prepare([Hit], twice(Assets.sound("hit", file))))).message).toBe(other.message)
     }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
@@ -194,19 +196,21 @@ describe("Sound files", () => {
   it("name their points, which a placement checks, and need the film's assets to play", () => {
     const Track = Assets.sound("track", "track.wav", { role: "music", points: { drop: "12 seconds" } })
     expectTypeOf(Sound.play(Track, { sync: "drop" })).toEqualTypeOf<
-      Effect.Effect<Sound.Playing<"drop">, never, Film.Timeline | Assets.Assets>
+      Effect.Effect<Sound.Playing<"drop">, Film.InvalidValueError, Film.Timeline | Assets.Assets>
     >()
     // @ts-expect-error the track has no point "peek"
     const peek = Sound.play(Track, { sync: "peek" })
     expect(Effect.isEffect(peek)).toBe(true)
-    expectTypeOf(Sound.play(Sound.impact)).toEqualTypeOf<Effect.Effect<Sound.Playing<never>, never, Film.Timeline>>()
+    expectTypeOf(Sound.play(Sound.impact)).toEqualTypeOf<
+      Effect.Effect<Sound.Playing<never>, Film.InvalidValueError, Film.Timeline>
+    >()
     // Either kind plays, and a file in it needs the film's assets.
     const either = (sound: Sound.Sound | Assets.SoundFile) => Sound.play(sound)
     expectTypeOf(either).returns.toEqualTypeOf<
-      Effect.Effect<Sound.Playing<never>, never, Film.Timeline | Assets.Assets>
+      Effect.Effect<Sound.Playing<never>, Film.InvalidValueError, Film.Timeline | Assets.Assets>
     >()
     expectTypeOf(Sound.loop(Track)).toEqualTypeOf<
-      Effect.Effect<Sound.Looping, never, Film.Timeline | Scope.Scope | Assets.Assets>
+      Effect.Effect<Sound.Looping, Film.InvalidValueError, Film.Timeline | Scope.Scope | Assets.Assets>
     >()
     expect(() =>
       // @ts-expect-error only a video or a sound is a path that isn't a file

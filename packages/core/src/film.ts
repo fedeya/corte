@@ -6,6 +6,7 @@ import * as Effect from "effect/Effect"
 import * as Exit from "effect/Exit"
 import * as Match from "effect/Match"
 import * as Option from "effect/Option"
+import * as Result from "effect/Result"
 import * as Schema from "effect/Schema"
 import * as SchemaAST from "effect/SchemaAST"
 import * as Scope from "effect/Scope"
@@ -28,12 +29,14 @@ import {
   now as filmNow,
   describeTempo,
   invalid,
+  InvalidValueError,
   isTempo,
   makeRecorder,
   type OpenShot,
   pickShot,
   type Recorder,
   registerKey,
+  refuse,
   registerView,
   type Request,
   type Spoken,
@@ -55,7 +58,17 @@ import { Tempo } from "./tempo.ts"
 // `Effect.race` cuts on whichever comes first, and a shot is a Scope. Laying it out runs it,
 // synchronously, on a clock only waiting moves, and records what plays when.
 
-export { Timing, Transition, Shot, Placed, Spoken, TempoChange, Fade, Problem } from "./internal/timeline.ts"
+export {
+  Timing,
+  Transition,
+  Shot,
+  Placed,
+  Spoken,
+  TempoChange,
+  Fade,
+  Problem,
+  InvalidValueError,
+} from "./internal/timeline.ts"
 // Only `Film.layout` provides the timeline's service, so only its type is public: it's what `R` names.
 export type { Timeline } from "./internal/timeline.ts"
 
@@ -178,7 +191,7 @@ export function shot<
     >,
   program: Effect.Effect<A, E, R>,
   options?: ShotOptions,
-): Effect.Effect<A, E, Exclude<R, Scope.Scope> | Timeline>
+): Effect.Effect<A, E | InvalidValueError, Exclude<R, Scope.Scope> | Timeline>
 /**
  * A shot that shares what its program returns with every component inside it, at any depth, under
  * the Effect UI key `shares`: they read it with `reads`, as they read `Video.Time`. Its view takes
@@ -205,14 +218,14 @@ export function shot<
     WithoutProps<Props>,
   program: Effect.Effect<A, E, R>,
   options: ShotOptions & { readonly shares: Component.SharedKey<Owner, A> },
-): Effect.Effect<A, E, Exclude<R, Scope.Scope> | Timeline>
+): Effect.Effect<A, E | InvalidValueError, Exclude<R, Scope.Scope> | Timeline>
 // The overloads check what a view reads and what a shot shares; past them, a view reads what every
 // shot has, and a key's value is decoded with its own Schema.
 export function shot<Props, A, E, R>(
   view: View<string, Props, unknown, unknown, unknown>,
   program: Effect.Effect<A, E, R>,
   options: ShotOptions & { readonly shares?: Component.SharedKey<string, unknown> | undefined } = {},
-): Effect.Effect<A, E, Exclude<R, Scope.Scope> | Timeline> {
+): Effect.Effect<A, E | InvalidValueError, Exclude<R, Scope.Scope> | Timeline> {
   return Effect.gen(function* () {
     const recorder = yield* Timeline
     const name = view.definition.name
@@ -220,7 +233,7 @@ export function shot<Props, A, E, R>(
     const shares = options.shares
     if (shares !== undefined) registerKey(recorder, shares)
     const key = options.key ?? name
-    const enter = options.enter === undefined ? undefined : entrance(recorder, key, options.enter)
+    const enter = options.enter === undefined ? undefined : yield* entrance(key, options.enter)
     const record: OpenShot = {
       key,
       view: name,
@@ -241,35 +254,36 @@ export function shot<Props, A, E, R>(
         Effect.map(filmNow, (end) => {
           record.end = end
           record.outcome = Exit.isSuccess(exit) ? "returned" : Exit.hasInterrupts(exit) ? "interrupted" : "failed"
+          const refused = Exit.isFailure(exit) ? Cause.findErrorOption(exit.cause) : Option.none()
+          if (Option.isSome(refused) && refused.value instanceof InvalidValueError) record.refused = refused.value
         }),
       ),
     )
-    // Recorded encoded, with the view's or the key's own Schema, and decoded where it's drawn.
-    record.value =
-      shares !== undefined
-        ? { _tag: "Shares", shares: shares.name, value: encode(recorder, record.key, shares.sharesSchema, value) }
-        : { _tag: "Props", props: record.needsValue ? encode(recorder, record.key, view.props, value) : {} }
+    // Recorded encoded, with the view's or the key's own Schema, and decoded where it's drawn. A value
+    // that doesn't encode leaves the shot nothing to draw: the shot returned, and the layout fails.
+    const encoded = record.needsValue
+      ? encode(record.key, shares !== undefined ? shares.sharesSchema : view.props, value)
+      : Result.succeed({})
+    if (Result.isFailure(encoded)) yield* invalid("shot", encoded.failure)
+    else if (shares !== undefined) record.value = { _tag: "Shares", shares: shares.name, value: encoded.success }
+    else record.value = { _tag: "Props", props: encoded.success }
     return value
   })
 }
 
-// A shot's entrance, over a span a transition can take: some time, finite. Another is noted, and
-// fails the layout; the shot cuts in meanwhile.
+// A shot's entrance, over a span a transition can take: some time, finite. Another fails the shot.
 const entrance = (
-  recorder: Recorder,
   key: string,
   enter: NonNullable<ShotOptions["enter"]>,
-): Transition | undefined => {
+): Effect.Effect<Transition, InvalidValueError> => {
   const over = Duration.fromInput(enter.over)
   if (Option.isSome(over) && Duration.isFinite(over.value) && Duration.toMillis(over.value) > 0) {
-    return { kind: enter.kind, over: over.value }
+    return Effect.succeed({ kind: enter.kind, over: over.value })
   }
-  invalid(
-    recorder,
+  return refuse(
     "transition",
     `The shot "${key}" enters over ${String(enter.over)}: a transition takes some time, finite and more than none. Leave enter out for a cut`,
   )
-  return undefined
 }
 
 // A view takes props only when its Schema has fields: one without ignores what its program returns.
@@ -278,26 +292,19 @@ const hasFields = (schema: Schema.Top) => {
   return !SchemaAST.isObjects(ast) || ast.propertySignatures.length > 0 || ast.indexSignatures.length > 0
 }
 
-// Encodes what a shot returned, as JSON; what doesn't encode is noted, and fails the layout.
+// Encodes what a shot returned, as JSON; what doesn't encode says why, and the layout fails with it.
 const encode = (
-  recorder: Recorder,
   key: string,
   schema: Schema.Codec<unknown, unknown> | undefined,
   value: unknown,
-) => {
+): Result.Result<unknown, string> => {
   // Effect UI's keys made with `Component.sharedKey` always have one; a film records what's shared, so it needs it.
   if (schema === undefined) {
-    invalid(recorder, "shot", `The shot "${key}" shares under a key without a Schema: a film records what it shares`)
-    return {}
+    return Result.fail(`The shot "${key}" shares under a key without a Schema: a film records what it shares`)
   }
   const encoded = Schema.encodeUnknownExit(Schema.toCodecJson(schema))(value)
-  if (Exit.isSuccess(encoded)) return encoded.value
-  invalid(
-    recorder,
-    "shot",
-    `What the shot "${key}" returned doesn't encode with its Schema: ${Cause.pretty(encoded.cause)}`,
-  )
-  return {}
+  if (Exit.isSuccess(encoded)) return Result.succeed(encoded.value)
+  return Result.fail(`What the shot "${key}" returned doesn't encode with its Schema: ${Cause.pretty(encoded.cause)}`)
 }
 
 // ---------------------------------------------------------------------------
@@ -499,36 +506,6 @@ export class ShotUnfinishedError extends Schema.TaggedError<ShotUnfinishedError>
 }
 
 /**
- * The timeline gave a value a film can't keep: a shot's value its Schema doesn't encode, a
- * transition over no time, a gain or a fade that isn't a number from 0 up, a tempo that isn't
- * one, read or only provided, or captions that linger for less than no time.
- *
- * @category errors
- */
-export class InvalidValueError extends Schema.TaggedError<InvalidValueError>("corte/Film/InvalidValueError")(
-  "InvalidValueError",
-  {
-    what: Schema.Literals([
-      "shot",
-      "transition",
-      "gain",
-      "fade",
-      "tempo",
-      "line",
-      "voice",
-      "sound",
-      "filter",
-      "caption",
-    ]),
-    detail: Schema.String,
-  },
-) {
-  override get message(): string {
-    return this.detail
-  }
-}
-
-/**
  * The first shot entered with a transition, with no shot before it to enter over.
  *
  * @category errors
@@ -717,7 +694,7 @@ const runs = 8
  */
 export const layout = <E, R>(
   timeline: Effect.Effect<void, E, R>,
-): Effect.Effect<Layout, LayoutError | E, Exclude<Exclude<R, Scope.Scope>, Timeline>> =>
+): Effect.Effect<Layout, LayoutError | Exclude<E, InvalidValueError>, Exclude<Exclude<R, Scope.Scope>, Timeline>> =>
   Effect.map(run(timeline), ({ layout }) => layout)
 
 // Lays a film out, and keeps what draws each of its shots, for `Film.composition`. A line lasts as
@@ -728,9 +705,10 @@ const run = Effect.fnUntraced(function* <E, R>(timeline: Effect.Effect<void, E, 
   const takes = new Map<string, Take>()
   for (let round = 1; ; round++) {
     const { recorder, outcome } = yield* once(timeline, context, takes)
-    // A run that met every take is the layout; one that met a value no film can have fails without asking for more.
-    const failed = recorder.invalid !== undefined || recorder.clash !== undefined
-    if (recorder.requests.size === 0 || failed) return yield* finish(recorder, outcome, context)
+    // A run that met every take is the layout; so is one that can't be a film whatever its takes, so
+    // a voice isn't asked for takes for nothing. What a run refused after a line it met without its
+    // take may be the guess's, timed from it: say the takes and run again.
+    if (recorder.requests.size === 0 || final(recorder, outcome)) return yield* finish(recorder, outcome, context)
     if (round === runs) {
       return yield* fail(
         new TakesKeepChangingError({ runs, lines: [...recorder.requests.values()].map(({ line }) => line.text) }),
@@ -739,6 +717,18 @@ const run = Effect.fnUntraced(function* <E, R>(timeline: Effect.Effect<void, E, 
     yield* sayRequested(recorder.requests, takes)
   }
 })
+
+// Whether what a run found wrong is wrong whatever its takes: a clash or a value found across the film,
+// or one refused before any line met without its take started, so not timed from a guess.
+const final = <E>(recorder: Recorder, outcome: FilmTime.Outcome<void, E>) => {
+  if (recorder.clash !== undefined || recorder.invalid !== undefined) return true
+  if (outcome._tag !== "Done" || Exit.isSuccess(outcome.exit)) return false
+  const refused = Cause.findErrorOption(outcome.exit.cause)
+  if (Option.isNone(refused) || !(refused.value instanceof InvalidValueError)) return false
+  const at = refused.value.at
+  const guessed = recorder.lines.filter(({ take }) => recorder.requests.has(take))
+  return at !== undefined && guessed.every(({ start }) => Moment.isGreaterThan(start, at))
+}
 
 // One run of the timeline in film time, with the takes said so far.
 const once = Effect.fnUntraced(function* <E, R>(
@@ -814,6 +804,17 @@ const sayRequested = Effect.fnUntraced(function* (requests: ReadonlyMap<string, 
   }
 })
 
+// How a timeline that ran to its end ended: an operation given a value no film can keep, which the
+// timeline didn't catch, fails the layout with it as the reason.
+function surface<A, E>(exit: Exit.Exit<A, E>): Effect.Effect<A, LayoutError | Exclude<E, InvalidValueError>>
+function surface<A>(exit: Exit.Exit<A, unknown>): Effect.Effect<A, unknown> {
+  return Effect.catchIf(
+    exit,
+    (error): error is InvalidValueError => error instanceof InvalidValueError,
+    (error) => fail(error),
+  )
+}
+
 // The shot a timeline that stopped waiting was in: the latest started of those still running when
 // film time stopped it, before stopping interrupted them; not one that returned, failed or was cut
 // short before, even at that moment.
@@ -843,13 +844,18 @@ const finish = Effect.fnUntraced(function* <E, R>(
   if (Exit.isFailure(outcome.exit) && Cause.hasInterruptsOnly(outcome.exit.cause)) {
     return yield* fail(new InterruptedError())
   }
-  yield* outcome.exit
+  yield* surface(outcome.exit)
   // A film provided a tempo has it from the start, whether or not its timeline asked for it.
   const tempo = Context.getOption(context, Tempo)
   if (recorder.tempo.length === 0 && Option.isSome(tempo)) {
     const { bpm, beatsPerBar } = tempo.value
     if (isTempo(tempo.value)) recorder.tempo.push({ at: Moment.zero, bpm, beatsPerBar })
-    else invalid(recorder, "tempo", `A tempo of ${describeTempo(tempo.value)} isn't one a film can keep`)
+    else if (recorder.invalid === undefined) {
+      recorder.invalid = new InvalidValueError({
+        what: "tempo",
+        detail: `A tempo of ${describeTempo(tempo.value)} isn't one a film can keep`,
+      })
+    }
   }
   const timing = yield* settle(recorder)
   const takes = new Map(
@@ -873,6 +879,13 @@ const settle = Effect.fnUntraced(function* (recorder: Recorder) {
     if (keys.has(shot.key)) return yield* fail(new DuplicateShotError({ key: shot.key }))
     keys.add(shot.key)
     if (shot.outcome === "running") return yield* fail(new ShotUnfinishedError({ key: shot.key }))
+    // A shot whose program was refused, caught outside it, fails with what was refused, not with what it left.
+    if (
+      shot.refused !== undefined &&
+      (shot.needsValue || shot.end === undefined || !Moment.isGreaterThan(shot.end, shot.start))
+    ) {
+      return yield* fail(shot.refused)
+    }
     if (shot.needsValue && shot.value === undefined) {
       return yield* fail(
         shot.outcome === "failed" ? new ShotFailedError({ key: shot.key }) : new ShotCutShortError({ key: shot.key }),
@@ -933,6 +946,9 @@ const settle = Effect.fnUntraced(function* (recorder: Recorder) {
       .filter((line) => Moment.isGreaterThan(line.end, end))
       .map((line) => ({ _tag: "LinePastEnd" as const, voice: line.voice, text: line.text, end: line.end })),
     ...overlaps(lines),
+    ...recorder.refused.flatMap(({ what, detail, at, shot }) =>
+      at === undefined ? [] : [{ _tag: "Refused" as const, what, detail, at, ...(shot === undefined ? {} : { shot }) }],
+    ),
   ]
   const timing: Timing = {
     end,
@@ -1074,7 +1090,7 @@ export type Needs<R> = Exclude<Exclude<Exclude<R, Assets.Assets>, Scope.Scope>, 
 export function composition<E = never, R = never, RA = never, S = never, C = never>(
   options: Options<Record<never, never>, E, R, RA, S, C> & { readonly props?: undefined },
 ): Composition.Composition<
-  E | C | LayoutError | ShotBetweenFramesError | SceneTreeError | S,
+  Exclude<E, InvalidValueError> | C | LayoutError | ShotBetweenFramesError | SceneTreeError | S,
   Needs<R> | RA,
   Composition.NoProps
 >
@@ -1085,29 +1101,37 @@ export function composition<E = never, R = never, RA = never, S = never, C = nev
  */
 export function composition<Props, E = never, R = never, RA = never, S = never, C = never>(
   options: Options<Props, E, R, RA, S, C> & { readonly props: Schema.Codec<Props, unknown> },
-): Composition.Composition<E | C | LayoutError | ShotBetweenFramesError | SceneTreeError | S, Needs<R> | RA, Props>
+): Composition.Composition<
+  Exclude<E, InvalidValueError> | C | LayoutError | ShotBetweenFramesError | SceneTreeError | S,
+  Needs<R> | RA,
+  Props
+>
 export function composition<Props, E, R, RA, S, C>(
   options:
     | (Options<Record<never, never>, E, R, RA, S, C> & { readonly props?: undefined })
     | (Options<Props, E, R, RA, S, C> & { readonly props: Schema.Codec<Props, unknown> }),
 ):
   | Composition.Composition<
-      E | C | LayoutError | ShotBetweenFramesError | SceneTreeError | S,
+      Exclude<E, InvalidValueError> | C | LayoutError | ShotBetweenFramesError | SceneTreeError | S,
       Needs<R> | RA,
       Composition.NoProps
     >
-  | Composition.Composition<E | C | LayoutError | ShotBetweenFramesError | SceneTreeError | S, Needs<R> | RA, Props> {
+  | Composition.Composition<
+      Exclude<E, InvalidValueError> | C | LayoutError | ShotBetweenFramesError | SceneTreeError | S,
+      Needs<R> | RA,
+      Props
+    > {
   if (options.props === undefined) {
     const { timeline } = options
     return new Internal.CompositionImpl<
-      E | C | LayoutError | ShotBetweenFramesError | SceneTreeError | S,
+      Exclude<E, InvalidValueError> | C | LayoutError | ShotBetweenFramesError | SceneTreeError | S,
       Needs<R> | RA,
       Composition.NoProps
     >(options.video, Composition.NoProps, (props) => prepare(options, timeline(props)))
   }
   const { timeline } = options
   return new Internal.CompositionImpl<
-    E | C | LayoutError | ShotBetweenFramesError | SceneTreeError | S,
+    Exclude<E, InvalidValueError> | C | LayoutError | ShotBetweenFramesError | SceneTreeError | S,
     Needs<R> | RA,
     Props
   >(options.video, options.props, (props) => prepare(options, timeline(props)))
@@ -1401,6 +1425,10 @@ const prepare = Effect.fnUntraced(function* <E, R, RA, S, C>(
       LinesOverlap: (problem) => ({
         frame: frameOf(problem.at),
         message: `"${problem.voice}" starts "${problem.second}" while still saying "${problem.first}": one voice says one line at a time, so wait for the first, or give the second another voice`,
+      }),
+      Refused: ({ _tag, ...refused }) => ({
+        frame: frameOf(refused.at),
+        message: `${new InvalidValueError(refused).message}. The timeline caught it and played on without it: give it a value a film keeps, or catch only what you mean to`,
       }),
     }),
   )

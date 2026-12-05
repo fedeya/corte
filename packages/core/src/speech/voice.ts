@@ -6,11 +6,12 @@ import type * as Scope from "effect/Scope"
 import {
   type Filter,
   filtersOf,
-  invalid,
-  isGain,
+  gainOf,
+  type InvalidValueError,
   now,
   type OpenLine,
   registerCast,
+  refuse,
   registerVoice,
   Timeline,
 } from "../internal/timeline.ts"
@@ -38,8 +39,10 @@ export interface Voice<in out Self, in out Key extends string> extends Context.S
    * Says a line now, in film time, and waits until it's said, so a shot that says it lasts as long
    * as its take. With `wait: false` it goes on at once, and the line plays until it ends or its
    * `stop`. A line that's interrupted, by a race or the end of the shot it was forked in, is cut there.
+   * An empty line, or a speed, a gain or a filter a film can't keep, fails it with
+   * `Film.InvalidValueError`, and nothing is said.
    */
-  say(text: string, options?: Voice.SayOptions): Effect.Effect<Voice.Said, never, Self | Timeline>
+  say(text: string, options?: Voice.SayOptions): Effect.Effect<Voice.Said, InvalidValueError, Self | Timeline>
   /**
    * Casts the voice: a Layer of what says its lines, `Speech.model("kokoro")` or one of your own,
    * built once, before film time starts.
@@ -154,24 +157,23 @@ export const Voice =
       const implementation = yield* Base
       const recorder = yield* Timeline
       registerVoice(recorder, key, Base)
-      registerCast(recorder, key, implementation)
-      const start = yield* now
-      const gain = line.gain ?? 1
+      yield* registerCast(recorder, key, implementation)
       const speed = line.speed
-      const spoken = text.trim().length > 0
-      const paced = speed === undefined || (Number.isFinite(speed) && speed > 0)
-      if (!spoken) invalid(recorder, "line", `"${key}" says an empty line: a line has words`)
-      if (!paced) {
-        invalid(recorder, "line", `"${key}" says "${text}" at a speed of ${speed}: a speed is a number above 0`)
+      if (text.trim().length === 0) return yield* refuse("line", `"${key}" says an empty line: a line has words`)
+      if (speed !== undefined && !(Number.isFinite(speed) && speed > 0)) {
+        return yield* refuse("line", `"${key}" says "${text}" at a speed of ${speed}: a speed is a number above 0`)
       }
-      if (!isGain(gain)) {
-        invalid(recorder, "gain", `"${key}" says "${text}" at a gain of ${gain}: a gain is a number from 0 up`)
-      }
+      const gain = yield* gainOf(
+        line.gain ?? 1,
+        `"${key}" says "${text}" at a gain of ${line.gain}: a gain is a number from 0 up`,
+      )
+      const filters = yield* filtersOf(`"${text}"`, line.filters)
+      const start = yield* now
       // A take is the voice, the line and its pace: a voice is cast once, so that's who says it.
       const take = JSON.stringify([key, text, speed ?? null])
       const known = recorder.takes.get(take)
       // A line this run has no take for yet lasts a guess; the layout asks for its take, and runs again.
-      if (known === undefined && spoken && paced) {
+      if (known === undefined) {
         recorder.requests.set(take, {
           voice: key,
           implementation,
@@ -189,8 +191,8 @@ export const Voice =
         start,
         end,
         take,
-        gain: isGain(gain) ? gain : 0,
-        filters: filtersOf(recorder, `"${text}"`, line.filters),
+        gain,
+        filters,
       }
       recorder.lines.push(record)
       // Cut now, if it's still being said.

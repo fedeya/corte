@@ -492,14 +492,11 @@ export const pop: Sound = effect(
 
 /**
  * How long a sound plays: its length, when it's one. One that can't be played, as samples at a rate
- * that isn't one, a length past forever or a point outside it, makes the film invalid and plays for
- * no time.
+ * that isn't one, a length past forever or a point outside it, fails.
  */
-const lengthOf = (recorder: Timeline.Recorder, sound: Sound): Duration.Duration => {
+const lengthOf = (sound: Sound): Effect.Effect<Duration.Duration, Timeline.InvalidValueError> => {
   const problem = problemOf(sound)
-  if (problem === undefined) return sound.length
-  Timeline.invalid(recorder, "sound", problem)
-  return Duration.zero
+  return problem === undefined ? Effect.succeed(sound.length) : Timeline.refuse("sound", problem)
 }
 
 const problemOf = (sound: Sound): string | undefined => {
@@ -523,44 +520,62 @@ const problemOf = (sound: Sound): string | undefined => {
   return undefined
 }
 
-/** Where a point is inside a sound, from its start; one it doesn't have makes the film invalid. */
+/** Where a point is inside a sound, from its start, when it has it. */
 const offsetOf = (
-  recorder: Timeline.Recorder,
   sound: Sound,
   length: Duration.Duration,
   point: string | undefined,
-): Duration.Duration => {
+): Duration.Duration | undefined => {
   if (point === undefined || point === "start") return Duration.zero
   if (point === "end") return length
   const at = sound.points.get(point)
-  if (at !== undefined) return Duration.min(at, length)
+  return at === undefined ? undefined : Duration.min(at, length)
+}
+
+// A point the sound has, or the operation fails, naming the ones it has.
+const pointOf = (
+  sound: Sound,
+  length: Duration.Duration,
+  point: string | undefined,
+): Effect.Effect<Duration.Duration, Timeline.InvalidValueError> => {
+  const at = offsetOf(sound, length, point)
+  return at === undefined ? Timeline.refuse("sound", noPoint(sound, point)) : Effect.succeed(at)
+}
+
+const noPoint = (sound: Sound, point: string | undefined) => {
   const named = [...sound.points.keys()].map((name) => `"${name}"`)
-  Timeline.invalid(
-    recorder,
-    "sound",
-    `"${sound.name}" has no point "${point}": play it on its "start" or "end"${named.length === 0 ? "" : `, or on ${named.join(", ")}`}`,
-  )
-  return Duration.zero
+  return `"${sound.name}" has no point "${point}": play it on its "start" or "end"${named.length === 0 ? "" : `, or on ${named.join(", ")}`}`
 }
 
 // How much of a sound's start a play cuts: from none up to its length, not all of it.
 const trimOf = (
-  recorder: Timeline.Recorder,
   sound: Sound,
   length: Duration.Duration,
   trimStart: Duration.Input | undefined,
-): Duration.Duration => {
-  if (trimStart === undefined) return Duration.zero
+): Effect.Effect<Duration.Duration, Timeline.InvalidValueError> => {
+  if (trimStart === undefined) return Effect.succeed(Duration.zero)
   const trim = Duration.fromInput(trimStart)
   if (Option.isSome(trim) && Duration.isGreaterThanOrEqualTo(trim.value, Duration.zero)) {
-    if (Duration.isLessThan(trim.value, length) || Duration.isZero(length)) return trim.value
+    if (Duration.isLessThan(trim.value, length)) return Effect.succeed(trim.value)
   }
-  Timeline.invalid(
-    recorder,
+  return Timeline.refuse(
     "sound",
     `"${sound.name}" is played with a trimStart of ${String(trimStart)}: a trim is from none up to less than its length, ${Duration.format(length)}`,
   )
-  return Duration.zero
+}
+
+// A span from now, when it's one: an offset past forever, or not a Duration at all, fails.
+const offsetFrom = (
+  sound: Sound,
+  offset: Duration.Input,
+): Effect.Effect<Duration.Duration, Timeline.InvalidValueError> => {
+  const span = Duration.fromInput(offset)
+  return Option.isSome(span) && Duration.isFinite(span.value)
+    ? Effect.succeed(span.value)
+    : Timeline.refuse(
+        "sound",
+        `"${sound.name}" is played at an offset of ${String(offset)}: an offset is a finite Duration`,
+      )
 }
 
 /**
@@ -602,41 +617,23 @@ export interface PlayOptions<P extends string> {
 // played. Kept as naming any point, so it's the sound of whichever points its file names.
 const fromFiles = new WeakMap<Assets.DecodedSound, Sound<string>>()
 
-// What plays when a file isn't in the film's assets: nothing, under its name, one for each file, so
-// playing it again isn't another sound of that name.
-const unplayed = new WeakMap<Assets.SoundFile, Sound<string>>()
-const silent = (file: Assets.SoundFile): Sound<string> => {
-  const known = unplayed.get(file)
-  if (known !== undefined) return known
-  const made: Sound<string> = {
-    [TypeId]: { _Point: identity },
-    name: file.name,
-    length: Duration.zero,
-    role: file.role,
-    points: file.points,
-    source: { _tag: "Samples", sampleRate: 1, channels: [new Float32Array(0)] },
-  }
-  unplayed.set(file, made)
-  return made
-}
-
-/**
- * The sound a file holds, as the film's assets decoded it. One the assets don't hold, or hold another
- * file under its name, makes the film invalid: meanwhile it plays nothing, or the file they hold.
- */
+/** The sound a file holds, as the film's assets decoded it. One the assets don't hold, or hold another file under its name, fails. */
 const fileSound = Effect.fnUntraced(function* <P extends string>(file: Assets.SoundFile<P>) {
   const loaded = yield* Assets.Assets
   const decoded = loaded.sounds.get(file.name)
-  if (decoded === undefined || decoded.file !== file) {
-    Timeline.invalid(
-      yield* Timeline.Timeline,
+  if (decoded === undefined) {
+    return yield* Timeline.refuse(
       "sound",
-      decoded === undefined
-        ? `The sound file "${file.name}" isn't in the film's assets: declare it in assets.sounds`
-        : `"${file.name}" names another sound file in assets.sounds: make each file once, as a value, and declare that one`,
+      `The sound file "${file.name}" isn't in the film's assets: declare it in assets.sounds`,
     )
   }
-  const sound: Sound<P> = decoded === undefined ? silent(file) : decodedSound(decoded)
+  if (decoded.file !== file) {
+    return yield* Timeline.refuse(
+      "sound",
+      `"${file.name}" names another sound file in assets.sounds: make each file once, as a value, and declare that one`,
+    )
+  }
+  const sound: Sound<P> = decodedSound(decoded)
   return sound
 })
 
@@ -667,16 +664,23 @@ const decodedSound = (decoded: Assets.DecodedSound): Sound<string> => {
  * A sound file, `Assets.sound`, plays as the film's assets decoded it: it needs them, and the film
  * provides them.
  *
+ * A gain, a point, a trim or a filter a film can't keep, or a sound file the film doesn't declare,
+ * fails it with `Film.InvalidValueError`, and nothing plays.
+ *
  * @category playing
  */
 export function play<P extends string, S extends Sound<P> | Assets.SoundFile<P>>(
   sound: S & (Sound<P> | Assets.SoundFile<P>),
   options?: PlayOptions<NoInfer<P>>,
-): Effect.Effect<Playing<P>, never, Timeline.Timeline | (S extends Assets.SoundFile<never> ? Assets.Assets : never)>
+): Effect.Effect<
+  Playing<P>,
+  Timeline.InvalidValueError,
+  Timeline.Timeline | (S extends Assets.SoundFile<never> ? Assets.Assets : never)
+>
 export function play<P extends string>(
   sound: Sound<P> | Assets.SoundFile<P>,
   options: PlayOptions<P> = {},
-): Effect.Effect<Playing<P>, never, Timeline.Timeline | Assets.Assets> {
+): Effect.Effect<Playing<P>, Timeline.InvalidValueError, Timeline.Timeline | Assets.Assets> {
   // A sound file has its file where a sound has its source.
   return "source" in sound
     ? playSound(sound, options)
@@ -685,40 +689,51 @@ export function play<P extends string>(
 
 const playSound = Effect.fnUntraced(function* <P extends string>(sound: Sound<P>, options: PlayOptions<P>) {
   const recorder = yield* Timeline.Timeline
-  Timeline.registerSound(recorder, sound)
-  const length = lengthOf(recorder, sound)
-  const trim = trimOf(recorder, sound, length, options.trimStart)
-  // Where each point of it is: its start is where it's heard from.
-  const into = (point: string | undefined) =>
-    point === undefined || point === "start" ? trim : offsetOf(recorder, sound, length, point)
-  const synced = into(options.sync)
+  const length = yield* lengthOf(sound)
+  const trim = yield* trimOf(sound, length, options.trimStart)
+  // Where its synced point is: its start is where it's heard from.
+  const synced =
+    options.sync === undefined || options.sync === "start" ? trim : yield* pointOf(sound, length, options.sync)
   if (Duration.isLessThan(synced, trim)) {
-    Timeline.invalid(
-      recorder,
+    return yield* Timeline.refuse(
       "sound",
       `"${sound.name}" plays on "${options.sync}", ${Duration.format(synced)} into it, which its trimStart of ${Duration.format(trim)} cuts`,
     )
   }
+  const offset = options.offset === undefined ? Duration.zero : yield* offsetFrom(sound, options.offset)
+  const gain = yield* Timeline.gainOf(
+    options.gain ?? 1,
+    `"${sound.name}" plays at a gain of ${options.gain}: a gain is a number from 0 up`,
+  )
+  const filters = yield* Timeline.filtersOf(`"${sound.name}"`, options.filters)
+  Timeline.registerSound(recorder, sound)
   const here = yield* Timeline.now
   // Where the sound's own start falls, heard or not.
-  const zero = Moment.subtract(options.offset === undefined ? here : Moment.add(here, options.offset), synced)
+  const zero = Moment.subtract(Moment.add(here, offset), synced)
   const start = Moment.add(zero, trim)
   const end = Moment.add(zero, length)
-  const gain = options.gain ?? 1
-  if (!Timeline.isGain(gain)) {
-    Timeline.invalid(recorder, "gain", `"${sound.name}" plays at a gain of ${gain}: a gain is a number from 0 up`)
-  }
   const record: Timeline.OpenSound = {
     sound: sound.name,
     role: sound.role,
     start,
     end,
     from: trim,
-    gain: Timeline.isGain(gain) ? gain : 0,
+    gain,
     loop: false,
-    filters: Timeline.filtersOf(recorder, `"${sound.name}"`, options.filters),
+    filters,
   }
   recorder.sounds.push(record)
+  // A point's start is where it's heard from. A point its type names that the sound lacks, as a
+  // sound whose points came from a record can, makes the film invalid: the layout fails with it.
+  const where = yield* Timeline.here
+  const into = (point: string) => {
+    if (point === "start") return trim
+    const found = offsetOf(sound, length, point)
+    if (found === undefined && recorder.invalid === undefined) {
+      recorder.invalid = new Timeline.InvalidValueError({ what: "sound", detail: noPoint(sound, point), ...where })
+    }
+    return found ?? Duration.zero
+  }
   const playing: Playing<P> = {
     start,
     end,
@@ -754,7 +769,7 @@ export interface LoopOptions {
 /**
  * Starts a sound that repeats, and goes on at once. It plays until the Scope it was started in
  * closes: a shot's, or the film's when it starts outside every shot, as a score does. A sound file
- * loops as `play` plays one.
+ * loops as `play` plays one, and fails as it does, with `Film.InvalidValueError`.
  *
  * @category playing
  */
@@ -763,13 +778,13 @@ export function loop<S extends Sound | Assets.SoundFile>(
   options?: LoopOptions,
 ): Effect.Effect<
   Looping,
-  never,
+  Timeline.InvalidValueError,
   Timeline.Timeline | Scope.Scope | (S extends Assets.SoundFile<never> ? Assets.Assets : never)
 >
 export function loop(
   sound: Sound | Assets.SoundFile,
   options: LoopOptions = {},
-): Effect.Effect<Looping, never, Timeline.Timeline | Scope.Scope | Assets.Assets> {
+): Effect.Effect<Looping, Timeline.InvalidValueError, Timeline.Timeline | Scope.Scope | Assets.Assets> {
   return "source" in sound
     ? loopSound(sound, options)
     : Effect.flatMap(fileSound(sound), (made) => loopSound(made, options))
@@ -777,22 +792,23 @@ export function loop(
 
 const loopSound = Effect.fnUntraced(function* (sound: Sound, options: LoopOptions) {
   const recorder = yield* Timeline.Timeline
+  yield* lengthOf(sound)
+  const gain = yield* Timeline.gainOf(
+    options.gain ?? 1,
+    `"${sound.name}" loops at a gain of ${options.gain}: a gain is a number from 0 up`,
+  )
+  const filters = yield* Timeline.filtersOf(`"${sound.name}"`, options.filters)
   Timeline.registerSound(recorder, sound)
-  lengthOf(recorder, sound)
   const start = yield* Timeline.now
-  const gain = options.gain ?? 1
-  if (!Timeline.isGain(gain)) {
-    Timeline.invalid(recorder, "gain", `"${sound.name}" loops at a gain of ${gain}: a gain is a number from 0 up`)
-  }
   const record: Timeline.OpenSound = {
     sound: sound.name,
     role: sound.role,
     start,
     end: undefined,
     from: Duration.zero,
-    gain: Timeline.isGain(gain) ? gain : 0,
+    gain,
     loop: true,
-    filters: Timeline.filtersOf(recorder, `"${sound.name}"`, options.filters),
+    filters,
   }
   recorder.sounds.push(record)
   const stop = Effect.map(Timeline.now, (stopped) => {

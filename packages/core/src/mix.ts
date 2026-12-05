@@ -1,6 +1,7 @@
 import * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
-import { Filter, invalid, isGain, now, type Role, Timeline } from "./internal/timeline.ts"
+import * as Option from "effect/Option"
+import { Filter, gainOf, now, refuse, type Role, Timeline } from "./internal/timeline.ts"
 
 // The mix over time: a role fades to a gain from now, as a DAW's automation lane, and the filters a
 // sound or a line goes through before it's mixed, as a channel strip's inserts.
@@ -85,7 +86,8 @@ export const telephone: ReadonlyArray<Filter> = [highpass(400), lowpass(3200)]
 export const hall: ReadonlyArray<Filter> = [echo({ delay: "90 millis", decay: 0.4 })]
 
 /**
- * Fades every sound of `role` to the gain `to`, from now, over `over`: at once without it.
+ * Fades every sound of `role` to the gain `to`, from now, over `over`: at once without it. A gain
+ * below 0 or an `over` that isn't a finite Duration fails it with `Film.InvalidValueError`.
  *
  * @category mixing
  */
@@ -94,11 +96,13 @@ export const fade = Effect.fnUntraced(function* (
   options: { readonly to: number; readonly over?: Duration.Input | undefined },
 ) {
   const recorder = yield* Timeline
-  if (!isGain(options.to)) invalid(recorder, "fade", `A fade of ${role} to ${options.to}: a gain is a number from 0 up`)
-  recorder.fades.push({
-    role,
-    at: yield* now,
-    to: isGain(options.to) ? options.to : 0,
-    over: options.over === undefined ? Duration.zero : Duration.fromInputUnsafe(options.over),
-  })
+  const to = yield* gainOf(options.to, `A fade of ${role} to ${options.to}: a gain is a number from 0 up`)
+  const over = options.over === undefined ? Option.some(Duration.zero) : Duration.fromInput(options.over)
+  if (Option.isNone(over) || !Duration.isFinite(over.value) || Duration.isNegative(over.value)) {
+    return yield* refuse(
+      "fade",
+      `A fade of ${role} over ${String(options.over)}: a fade takes a finite Duration, or none`,
+    )
+  }
+  recorder.fades.push({ role, at: yield* now, to, over: over.value })
 })
