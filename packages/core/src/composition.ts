@@ -49,19 +49,20 @@ export { FrameIndex } from "./internal/frame.ts"
 import { FrameIndex } from "./internal/frame.ts"
 
 /**
- * How a scene enters over the end of the one before it: a `fade`, a `wipe` from the left, a `slide`
- * that pushes the last one out, an `iris` that opens from the middle, a `slice` that cuts the last
- * one in two and parts the halves, or a `zoom` that fades in as it settles.
+ * How a scene enters over the end of the one before it, in frames, as a film's shot enters by its
+ * `Film.Transition`: a `fade`, a `wipe` from the left, a `slide` that pushes the last one out, an
+ * `iris` that opens from the middle, a `slice` that cuts the last one in two and parts the halves, or
+ * a `zoom` that fades in as it settles.
  *
  * @category models
  */
-export const Transition = Schema.Struct({
+export const SceneTransition = Schema.Struct({
   kind: Schema.Literals(["fade", "wipe", "slide", "iris", "slice", "zoom"]),
   /** The first frame that blends: a film's transition is centred on the cut, so it starts before the scene does. */
   startFrame: FrameIndex,
   durationInFrames: PositiveInt,
 })
-export type Transition = typeof Transition.Type
+export type SceneTransition = typeof SceneTransition.Type
 
 const sceneFields = { name: Schema.NonEmptyString, startFrame: FrameIndex, durationInFrames: PositiveInt }
 
@@ -77,7 +78,7 @@ export const SceneSpan = Schema.Struct({
    * How it enters, and the frames it blends with the scene before: `durationInFrames` of them from
    * the transition's own `startFrame`, centred on the scene's, its cut.
    */
-  transition: Schema.optionalKey(Transition),
+  transition: Schema.optionalKey(SceneTransition),
 })
 export type SceneSpan = typeof SceneSpan.Type
 
