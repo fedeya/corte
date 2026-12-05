@@ -159,7 +159,9 @@ export const Spot = Video.view({
     const now = h.reads.time
     const { frame } = now
     const counting = Video.since(now, counted.start)
-    const lines = Animation.progress(counting, 2, 8) * (1 - Animation.progress(Video.since(now, know.start), 18, 30))
+    const lines =
+      Animation.progress(counting, 2, 8, "easeOut") *
+      (1 - Animation.progress(Video.since(now, know.start), 18, 30, "easeOut"))
     const { d: wire, count: triangles } = lines > 0 ? wireAt(mesh, frame, counting) : { d: "", count: 0 }
     const hero = cow({ position: [0, 0, 0], heading: spotHeading, graze: grazeAt(frame), texture: "skin" })
     const world = air(morning, spotCamera(frame), landscape([hero], { spin: spinAt(filmTime(now)) }))
@@ -259,7 +261,7 @@ const spotWalk = (frame: number, noticed: number, told: number) => {
       noticed < 0
         ? grazeAt(frame)
         : told < 8
-          ? lerp(grazeAt(frame - noticed), 0, Animation.progress(noticed, 0, 12))
+          ? lerp(grazeAt(frame - noticed), 0, Animation.progress(noticed, 0, 12, "easeOut"))
           : lerp(0, 22, Animation.progress(told, 8, 18, "easeIn")),
     roll: moving ? 2 * step : 0,
   }

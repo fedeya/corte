@@ -401,12 +401,12 @@ export const Triangles: Part = (h, { frame }, ctx) => {
     h.pixels
       .source(Stage.with({ camera, light: { direction: [-0.9, 1.4, -0.5], ambient: 0.45 }, samples: 2, things }))
       .geometry(box),
-    ...label([0, 1.45, 0], "UTAH TEAPOT · 1975", 1, Animation.progress(frame, 72, 14)),
+    ...label([0, 1.45, 0], "UTAH TEAPOT · 1975", 1, Animation.progress(frame, 72, 14, "easeOut")),
     ...label(
       [sphere[0], 2.2, sphere[2]],
       smooth ? "SPHERE · 1,024 TRIANGLES" : "SPHERE · 56 TRIANGLES",
       -1,
-      Animation.progress(frame, 24, 14),
+      Animation.progress(frame, 24, 14, "easeOut"),
     ),
     ...gizmo,
     h.label

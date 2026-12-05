@@ -184,7 +184,7 @@ export const Now: Part = (h, { frame }, ctx) => {
             .children("history.ts"),
           ...lines,
         ),
-      h.group.opacity(Animation.progress(frame, 10, 10)).children(
+      h.group.opacity(Animation.progress(frame, 10, 10, "easeOut")).children(
         h.label
           .geometry({ x: box.x, y: 268 })
           .style({ fontSize: 26, fill: lilac, font: Bold, letterSpacing: 8 })
@@ -229,8 +229,8 @@ export const Now: Part = (h, { frame }, ctx) => {
         .children(String(eras.find(({ name }) => name === era)?.year ?? "")),
     )
   })
-  const dim = Animation.progress(frame, 176, 6)
-  const dark = Animation.progress(frame, 238, 10)
+  const dim = Animation.progress(frame, 176, 6, "easeOut")
+  const dark = Animation.progress(frame, 238, 10, "easeOut")
   const slam = [...slams].reverse().find(([at]) => frame >= at)
   const age = slam === undefined ? 0 : frame - slam[0]
   const punch = Animation.spring({ frame: age, fps: 30, damping: 12, stiffness: 320 })
@@ -416,7 +416,7 @@ export const Corte: Part = (h, { frame }, ctx) => {
   const install = Animation.spring({ frame: frame - 168, fps: 30, damping: 15 })
   const ending = Animation.progress(frame, 240, 18, "easeInOut")
   const closing = Animation.progress(frame, 244, 26, (t) => t * t)
-  const fin = Animation.progress(frame, 274, 8)
+  const fin = Animation.progress(frame, 274, 8, "easeOut")
   const picture = h.group(
     h.rect.geometry(full).style({
       fill: Scene.Gradient.Radial({

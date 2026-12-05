@@ -206,7 +206,7 @@ const TitleCard = (h: Video.H, now: Video.Now, cut: Cut.Shape, age: number) => {
           ),
       ),
     h.group
-      .opacity(Animation.progress(age, 14, 18))
+      .opacity(Animation.progress(age, 14, 18, "easeOut"))
       .children(
         h.label
           .geometry({ x: 960, y: 700 })
@@ -218,7 +218,7 @@ const TitleCard = (h: Video.H, now: Video.Now, cut: Cut.Shape, age: number) => {
           .children("every frame drawn in TypeScript with corte"),
       ),
     h.group
-      .opacity(0.75 * Animation.progress(age, 30, 18))
+      .opacity(0.75 * Animation.progress(age, 30, 18, "easeOut"))
       .children(
         h.label
           .geometry({ x: 960, y: 1004 })

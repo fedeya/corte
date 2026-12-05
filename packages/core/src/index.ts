@@ -1,5 +1,5 @@
 /**
- * Easing curves, interpolation, springs, keyframes, noise and typewriter text: plain math on a frame
+ * Easing curves, interpolation, springs, noise and typewriter text: plain math on a frame
  * number.
  *
  * @category authoring

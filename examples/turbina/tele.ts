@@ -145,7 +145,9 @@ export const Tele = Video.view({
             .filters(Scene.Filter.Grain({ amount: 1, seed: Moment.toFrame(now.at, now.fps) }))
             .children(h.rect.geometry(frameBox).style({ fill: "#808080" })),
       Vignette(h, 0.45),
-      h.rect.geometry(frameBox).style({ fill: "#FFFFFF", opacity: 0.12 * kick * Animation.progress(frame, 0, 10) }),
+      h.rect
+        .geometry(frameBox)
+        .style({ fill: "#FFFFFF", opacity: 0.12 * kick * Animation.progress(frame, 0, 10, "easeOut") }),
     )
   },
 })

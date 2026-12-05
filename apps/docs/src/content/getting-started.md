@@ -90,6 +90,6 @@ corte install skill
 - Compositions and films: views, the moment, films from a timeline, transitions, voices and typed errors.
 - Drawing: shapes, fills, effects, images and video clips.
 - Text and layout: lines, wrapping, boxes, badges and stacks.
-- Animation: easing, interpolation, springs and keyframes.
+- Animation: easing, interpolation, springs and typing.
 - Audio and captions: voice, music, ducking and burned-in subtitles.
 - Rendering: formats, backends, the preview server and rendering from your own Effect program.

@@ -306,11 +306,10 @@ Blend modes: `multiply`, `screen`, `overlay`, `darken`, `lighten`, `color-dodge`
 ## Animation helpers
 
 ```ts
-Animation.progress(frame, start, duration, "easeOut")   // 0..1, eased; holds outside the span
+Animation.progress(frame, start, duration, "easeOut")   // 0..1, linear unless eased; holds outside the span
 Animation.interpolate(frame, [[0, 720], [24, 360], [90, 360], [110, -200]], "easeInOut")
+Animation.interpolate(frame, [[84, 0], [87, -0.08, "easeOut"], [108, 1, "backOut"]]) // each point eases the way to it
 Animation.spring({ frame, fps, delay, stiffness: 170, damping: 26, mass: 1, from: 0, to: 1 })
-Animation.keyframesUnsafe([{ frame: 84, value: 0 }, { frame: 108, value: 1, easing: "backOut" }])(frame)
-Animation.stagger(index, each, start)                     // start frame of item `index`
 Animation.typewriter(text, frame, { start, perFrame })    // the text typed so far
 Animation.random(seed, ...keys)                           // [0, 1), same for the same keys (numbers)
 Animation.noise(t, seed)                                  // smooth [-1, 1), for drift and shake
@@ -318,8 +317,8 @@ Animation.noise(t, seed)                                  // smooth [-1, 1), for
 
 Easings: `linear`, `easeIn`, `easeOut`, `easeInOut`, `backIn`, `backOut`, `elasticOut`, or any
 `(t) => number`. A spring with low damping (8 to 12) overshoots; 20 to 30 settles cleanly. Springs
-are in physical units, so they feel the same at any fps. `keyframes` (not `Unsafe`) is the Effect
-version that fails with a `SchemaError` when frames don't move forward.
+are in physical units, so they feel the same at any fps. A staggered row starts item `index` at
+`start + index * each`. Points out of order throw, naming them.
 ## Sounds, voices, captions
 
 ```ts

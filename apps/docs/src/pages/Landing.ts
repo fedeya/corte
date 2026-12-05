@@ -113,7 +113,7 @@ const crew = [
   },
   {
     department: "Animation",
-    does: "Easing, interpolation, physical springs, keyframes, staggers and typewriter text, with random numbers and noise that come out the same on every render.",
+    does: "Easing, interpolation with a curve per point, physical springs and typewriter text, with random numbers and noise that come out the same on every render.",
     guides: ["animation"],
     modules: ["Animation"],
   },

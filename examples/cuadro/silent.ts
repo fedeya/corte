@@ -317,7 +317,12 @@ export const Jam: Part = (h, { frame }, ctx) => {
       : [
           h.label
             .geometry({ x: 64, y: 196 })
-            .style({ fontSize: 34, fill: cream, font: FellItalic, opacity: Animation.progress(frame, 40, 10) })
+            .style({
+              fontSize: 34,
+              fill: cream,
+              font: FellItalic,
+              opacity: Animation.progress(frame, 40, 10, "easeOut"),
+            })
             .children("Georges Méliès, Paris"),
         ]),
     // Over the print, in today's red marker: what changed in the cut.

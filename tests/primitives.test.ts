@@ -3,7 +3,7 @@ import { existsSync } from "node:fs"
 import { fileURLToPath } from "node:url"
 import { Effect, FileSystem, Path, Schema } from "effect"
 import { assets } from "../examples/hello-video/settings.ts"
-import { Easing, interpolate, keyframes, noise, progress, random, spring, stagger, typewriter } from "corte/Animation"
+import { Easing, interpolate, noise, progress, random, spring, typewriter } from "corte/Animation"
 import { FrameIndex, make, prepare } from "corte/Composition"
 import { Assets, Rasterizer, Resvg, Scene, Skia, Strip, Video, VideoUI } from "corte"
 import { fonts as declared, mono, Mono, resvg, services, withCache } from "./support.ts"
@@ -188,7 +188,7 @@ it.effect("compiles spans, shapes, opacity and clips from an Effect UI view", ()
   }),
 )
 
-it("eases, springs, staggers and types", () => {
+it("eases, springs and types", () => {
   expect(
     interpolate(5, [
       [0, 0],
@@ -219,6 +219,9 @@ it("eases, springs, staggers and types", () => {
     ),
   ).toBeCloseTo(Easing.easeOut(0.5))
   expect(progress(20, 10, 10)).toBe(1)
+  // Linear unless eased, as Moment.progress is.
+  expect(progress(15, 10, 10)).toBe(0.5)
+  expect(progress(15, 10, 10, "easeOut")).toBeCloseTo(Easing.easeOut(0.5))
   expect(Math.max(...Array.from({ length: 30 }, (_, frame) => Easing.backOut(frame / 29)))).toBeGreaterThan(1)
 
   const bouncy = Array.from({ length: 90 }, (_, frame) => spring({ frame, fps: 30, damping: 8 }))
@@ -230,7 +233,6 @@ it("eases, springs, staggers and types", () => {
   // Physical units: twice the frame rate, the same curve in seconds.
   expect(spring({ frame: 20, fps: 60 })).toBeCloseTo(spring({ frame: 10, fps: 30 }), 10)
 
-  expect(stagger(3, 4, 10)).toBe(22)
   expect(typewriter("HELLO", 3, { start: 1, perFrame: 2 })).toBe("HELL")
 })
 
@@ -262,15 +264,26 @@ it("draws the same random numbers and noise for the same seed and keys, in any o
   expect(noise(4.5, 3)).not.toBe(noise(4.5, 4))
 })
 
-it.effect("eases keyframes by name", () =>
-  Effect.gen(function* () {
-    const track = yield* keyframes([
-      { frame: 0, value: 0 },
-      { frame: 10, value: 1, easing: "backOut" },
+it("eases each point of a track by its own curve, at any frame", () => {
+  const lift = (frame: number) =>
+    interpolate(frame, [
+      [0, 0],
+      [10, 1, "backOut"],
+      [20, 0],
     ])
-    expect(Math.max(...Array.from({ length: 11 }, (_, frame) => track(FrameIndex.make(frame))))).toBeGreaterThan(1)
-  }),
-)
+  expect(Math.max(...Array.from({ length: 11 }, (_, frame) => lift(frame)))).toBeGreaterThan(1)
+  // The segment after it eases with the default, linear.
+  expect(lift(15)).toBeCloseTo(0.5)
+  // A view's frames can be negative or between two.
+  expect(lift(-2)).toBe(0)
+  expect(lift(2.5)).toBeCloseTo(Easing.backOut(0.25))
+  expect(() =>
+    interpolate(0, [
+      [4, 0],
+      [2, 1],
+    ]),
+  ).toThrow("A point at frame 2 must come after the one at frame 4")
+})
 
 it.effect("measures text from the declared fonts' own tables", () =>
   Effect.gen(function* () {

@@ -1,6 +1,4 @@
-import * as Effect from "effect/Effect"
-import * as Schema from "effect/Schema"
-import { FrameIndex } from "./internal/frame.ts"
+import * as Cause from "effect/Cause"
 import { hash } from "./internal/hash.ts"
 
 /**
@@ -14,27 +12,11 @@ const clamp01 = (value: number) => Math.max(0, Math.min(1, value))
 const backOvershoot = 1.70158
 
 /**
- * The easings by name, for keyframes written as data.
+ * The easings, by name: what `progress`, `interpolate` and `Moment.progress` take as a name, or
+ * call yourself, `Animation.Easing.backOut(t)`.
  *
  * @category easing
  */
-export const EasingNames = Schema.Literals([
-  "linear",
-  "easeIn",
-  "easeOut",
-  "easeInOut",
-  "backOut",
-  "backIn",
-  "elasticOut",
-])
-/**
- * The name of an easing in `EasingNames`, as keyframes written as data give it.
- *
- * @category easing
- */
-export type EasingName = typeof EasingNames.Type
-
-// `satisfies` on the literal checks it has exactly these names.
 export const Easing = {
   linear: (t) => t,
   easeIn: (t) => t ** 3,
@@ -45,37 +27,72 @@ export const Easing = {
   /** Pulls back first, then goes: good for things that leave. */
   backIn: (t) => (backOvershoot + 1) * t ** 3 - backOvershoot * t ** 2,
   elasticOut: (t) => (t === 0 || t === 1 ? t : 2 ** (-10 * t) * Math.sin((t * 10 - 0.75) * ((2 * Math.PI) / 3)) + 1),
-} as const satisfies Record<EasingName, Easing>
+} as const satisfies Record<string, Easing>
 
 /**
- * The value at `frame` along `[frame, value]` points in ascending frame order.
- * Before the first point and after the last, it holds their values.
+ * The name of an easing in `Easing`: `"linear"`, `"easeOut"`, `"backOut"`, ….
+ *
+ * @category easing
+ */
+export type EasingName = keyof typeof Easing
+
+const curveOf = (easing: Easing | EasingName): Easing => (typeof easing === "string" ? Easing[easing] : easing)
+
+/**
+ * A point of a track for `interpolate`: `[frame, value]`, or `[frame, value, easing]` to ease the way
+ * to it with its own curve.
+ *
+ * @category motion
+ */
+export type Point = readonly [frame: number, value: number, easing?: Easing | EasingName]
+
+/**
+ * The value at `frame` along a track of points, each `[frame, value]` or `[frame, value, easing]`,
+ * in ascending frame order. Between two points it eases with the second point's easing, or with
+ * `easing`, linear unless given. Before the first point and after the last, it holds their values.
+ * A frame may be negative or between two, as a view's often is. Points out of order are a mistake
+ * in the code, and throw an `IllegalArgumentError` that names them.
+ *
+ * ```ts
+ * import { Animation } from "corte"
+ *
+ * // Anticipation: a small counter-move, then the jump, landing with an overshoot.
+ * export const lift = (frame: number) =>
+ *   Animation.interpolate(frame, [[84, 0], [87, -0.08, "easeOut"], [108, 1, "backOut"]])
+ * ```
  *
  * @category motion
  */
 export const interpolate = (
   frame: number,
-  points: readonly [readonly [number, number], ...Array<readonly [number, number]>],
+  points: readonly [Point, ...Array<Point>],
   easing: Easing | EasingName = "linear",
 ): number => {
-  const curve = typeof easing === "string" ? Easing[easing] : easing
   const [first] = points
-  if (frame <= first[0]) return first[1]
   let from = first
   for (const to of points.slice(1)) {
-    if (frame <= to[0]) return from[1] + (to[1] - from[1]) * curve((frame - from[0]) / (to[0] - from[0]))
+    if (!(to[0] > from[0]))
+      throw new Cause.IllegalArgumentError(`A point at frame ${to[0]} must come after the one at frame ${from[0]}`)
+    from = to
+  }
+  if (frame <= first[0]) return first[1]
+  from = first
+  for (const to of points.slice(1)) {
+    if (frame <= to[0])
+      return from[1] + (to[1] - from[1]) * curveOf(to[2] ?? easing)((frame - from[0]) / (to[0] - from[0]))
     from = to
   }
   return from[1]
 }
 
 /**
- * Eased progress from 0 to 1 over `duration` frames starting at `start`.
+ * Progress from 0 to 1 over `duration` frames starting at `start`: linear, or eased by `easing`,
+ * as `Moment.progress` is. It holds 0 before `start` and 1 after the end.
  *
  * @category motion
  */
-export const progress = (frame: number, start: number, duration: number, easing: Easing | EasingName = "easeOut") =>
-  (typeof easing === "string" ? Easing[easing] : easing)(clamp01((frame - start) / duration))
+export const progress = (frame: number, start: number, duration: number, easing: Easing | EasingName = "linear") =>
+  curveOf(easing)(clamp01((frame - start) / duration))
 
 /**
  * A damped spring from `from` to `to`, released at `delay`, in physical units:
@@ -128,13 +145,6 @@ export const spring = ({
 }
 
 /**
- * The start frame of the `index`th item when each one starts `each` frames after the previous.
- *
- * @category motion
- */
-export const stagger = (index: number, each: number, start = 0) => start + index * each
-
-/**
  * A number in [0, 1) that is the same for the same seed and keys, on every render: the x of star
  * 7 is `random(seed, 7, 0)`, its y `random(seed, 7, 1)`. Frames are drawn in any order, so
  * randomness here is a function of what it's for, not the next number from a stream.
@@ -183,43 +193,3 @@ export const typewriter = (
   graphemes(text)
     .slice(0, Math.max(0, Math.floor((frame - start) * perFrame)))
     .join("")
-
-const Point = Schema.Struct({ frame: FrameIndex, value: Schema.Finite, easing: Schema.optionalKey(EasingNames) })
-
-const Track = Schema.NonEmptyArray(Point).check(
-  Schema.makeFilter((points) => {
-    const late = points.findIndex((point, index) => index > 0 && point.frame <= (points[index - 1]?.frame ?? -1))
-    return late === -1 || `Keyframe ${points[late]?.frame} must come after frame ${points[late - 1]?.frame}`
-  }),
-)
-type Points = readonly [typeof Point.Encoded, ...Array<typeof Point.Encoded>]
-
-const sampler =
-  ([first, ...rest]: typeof Track.Type) =>
-  (frame: FrameIndex): number => {
-    if (frame <= first.frame) return first.value
-    let from = first
-    for (const to of rest) {
-      if (frame <= to.frame) {
-        const time = (frame - from.frame) / (to.frame - from.frame)
-        return from.value + (to.value - from.value) * Easing[to.easing ?? "linear"](time)
-      }
-      from = to
-    }
-    return from.value
-  }
-
-/**
- * Sample a track at any frame. Easing belongs to the keyframe being approached. Fails with a
- * `SchemaError`.
- *
- * @category motion
- */
-export const keyframes = (points: Points) => Schema.decodeEffect(Track)(points).pipe(Effect.map(sampler))
-
-/**
- * `keyframes` for literal tracks declared at module level; throws on an invalid track.
- *
- * @category motion
- */
-export const keyframesUnsafe = (points: Points) => sampler(Schema.decodeSync(Track)(points))
