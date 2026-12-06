@@ -36,6 +36,7 @@
     "./internal/movie": "./src/internal/movie.ts",
     "./internal/native": "./src/internal/native.ts",
     "./internal/output": "./src/render/output.ts",
+    "./internal/reading": "./src/speech/reading.ts",
     "./internal/rate": "./src/internal/rate.ts",
     "./internal/scenes": "./src/internal/scenes.ts",
     "./internal/speech-install": "./src/speech/install.ts",
