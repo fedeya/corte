@@ -339,6 +339,18 @@ it("closes a loop, its last ring on its first, however the loop twists", () => {
   // Its first point repeated at its end changes nothing.
   const repeated = Space.tube({ points: [...knot, knot[0] ?? [0, 0, 0]], radius: 0.3, segments, closed: true })
   expect(repeated.positions).toEqual(mesh.positions)
+  // A loop of two points has no way round, so it's a straight piece, shut at both ends.
+  expect(
+    watertight(
+      Space.tube({
+        points: [
+          [0, 0, 0],
+          [1, 0, 0],
+        ],
+        closed: true,
+      }),
+    ),
+  ).toBe(true)
 })
 
 it("sweeps any shape, sharp where it turns more than 30° or a point repeats, smooth elsewhere", () => {

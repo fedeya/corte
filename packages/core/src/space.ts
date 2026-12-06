@@ -604,8 +604,9 @@ const sweepAlong = (
   if (loop && path.length > 1 && first !== undefined && last !== undefined && !apart(first, last)) {
     path.pop()
   }
+  // A loop of two points has no way round: it's a straight piece, capped.
   const closed = loop && path.length > 2
-  const capped = options.ends.closed === true ? false : (options.ends.caps ?? true)
+  const capped = loop ? !closed : (options.ends.caps ?? true)
   const count = path.length
   const sides = profile.length
   if (count < 2 || sides < 3) return mesh.build()
@@ -674,10 +675,7 @@ const sweepAlong = (
     const [nx = x, ny = y] = profile[(index + 1) % sides] ?? []
     return Math.hypot(nx - x, ny - y)
   })
-  const perimeter = Math.max(
-    1e-9,
-    lengths.reduce((sum, length) => sum + length, 0),
-  )
+  const perimeter = lengths.reduce((sum, length) => sum + length, 0) || 1
   const round = [0]
   for (let index = 0; index < sides; index++) round.push((round[index] ?? 0) + (lengths[index] ?? 0))
   const [across, down] = options.repeat
@@ -757,10 +755,6 @@ const sweepAlong = (
     const [px, py] = profile[(index + sides - 1) % sides] ?? []
     return px === x && py === y ? [] : [index]
   })
-  const xs = profile.map(([x]) => x)
-  const ys = profile.map(([, y]) => y)
-  const [left, right, bottom, top] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)]
-  const [wide, tall] = [Math.max(1e-9, right - left), Math.max(1e-9, top - bottom)]
   // Counterclockwise, as triangulate takes a polygon.
   const outline = [...corners].reverse()
   // Only an end that's capped and has some width: a loop, an open end or a point needs none.
@@ -769,6 +763,11 @@ const sweepAlong = (
     { ring: count - 1, outward: tangentAt(count - 1), mirrored: false },
   ].filter(({ ring }) => capped && corners.length >= 3 && (widths[ring] ?? 0) > 0)
   const pieces = caps.length > 0 ? triangulate(outline.map((side) => profile[side] ?? [0, 0])) : []
+  const [left, right, bottom, top] = profile.reduce(
+    ([l, r, b, t], [x, y]) => [Math.min(l, x), Math.max(r, x), Math.min(b, y), Math.max(t, y)] as const,
+    [Infinity, -Infinity, Infinity, -Infinity] as const,
+  )
+  const [wide, tall] = [right - left || 1, top - bottom || 1]
   for (const { ring, outward, mirrored } of caps) {
     const cap = outline.map((side) => {
       const [x = 0, y = 0] = profile[side] ?? []
