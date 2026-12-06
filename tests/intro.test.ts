@@ -16,10 +16,12 @@ it.effect("preserves child order and object-valued props in the versioned scene"
 
     expect(model).toEqual({ title })
     expect(scene).toEqual(direct(frame, model))
-    expect(scene.root.children.map((node) => node._tag)).toEqual(["Rect", "Group"])
-    expect(scene.root.children[1]).toMatchObject({
-      at: { x: 72, y: 0 },
-      children: [{ _tag: "Rect" }, { _tag: "Text", text: title }],
+    expect(scene.root).toMatchObject({ fill: "#111525" })
+    expect(scene.root.children.map((node) => node._tag)).toEqual(["Group"])
+    expect(scene.root.children[0]).toMatchObject({
+      layout: { direction: "column", gap: 18, padding: { left: 72 } },
+      align: { x: "start", y: "center" },
+      children: [{ _tag: "Text", text: title, translate: { x: 0 } }, { _tag: "Rect" }],
     })
   }),
 )

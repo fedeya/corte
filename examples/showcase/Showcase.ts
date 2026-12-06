@@ -25,38 +25,56 @@ const Showcase = Video.view({
     const progress = (frame + 1) / video.durationInFrames
     const counter = String(frame + 1).padStart(3, "0")
 
-    return h.group(
-      h.rect
-        .geometry({ at: { x: 0, y: 0 }, width: video.width, height: video.height })
-        .style({ fill: "#0B121D", radius: 0 }),
-      h.label
-        .geometry({ at: { x: 144, y: 219 }, anchor: { y: "baseline" } })
-        .style({ fontSize: 28, fill: "#89EAC6", opacity: 1 })
-        .children("01  /  CORTE"),
-      h.image.source(Wave).geometry({ at: { x: 1094, y: 193 + drift }, width: 682, height: 682 }),
-      h.group.geometry({ at: { x: 144, y: (1 - enter) * 38 } }).children(
-        h.label
-          .geometry({ at: { x: 0, y: 515 }, anchor: { y: "baseline" } })
-          .style({ fontSize: 88, fill: "#ECF7F4", opacity: 0.3 + enter * 0.7 })
-          .children(title),
-        h.label
-          .geometry({ at: { x: 0, y: 587 }, anchor: { y: "baseline" } })
-          .style({ fontSize: 34, fill: "#A6BAC3", opacity: enter })
-          .children("Programmatic video in TypeScript."),
-      ),
-      h.rect.geometry({ at: { x: 144, y: 911 }, width: 1632, height: 4 }).style({ fill: "#263743", radius: 2 }),
-      h.rect
-        .geometry({ at: { x: 144, y: 911 }, width: 1632 * progress, height: 4 })
-        .style({ fill: "#89EAC6", radius: 2 }),
-      h.label
-        .geometry({ at: { x: 144, y: 976 }, anchor: { y: "baseline" } })
-        .style({ fontSize: 24, fill: "#A6BAC3", opacity: 1 })
-        .children("NATIVE RENDER PIPELINE"),
-      h.label
-        .geometry({ at: { x: 1570, y: 976 }, anchor: { y: "baseline" } })
-        .style({ fontSize: 24, fill: "#A6BAC3", opacity: 1 })
-        .children(`FRAME ${counter} / ${video.durationInFrames}`),
-    )
+    // One padded frame in two bands: the words and the picture side by side, and the progress
+    // under them. The words keep the kicker at their top and the title in their middle.
+    return h.group
+      .column({ gap: 36, padding: { x: 144, top: 160, bottom: 100 } })
+      .style({ fill: "#0B121D" })
+      .children(
+        h.group
+          .row({ align: "center" })
+          .geometry({ width: "fill", height: "fill" })
+          .children(
+            h.group.geometry({ width: "fill", height: "fill" }).children(
+              h.label.style({ fontSize: 28, fill: "#89EAC6" }).children("01  /  CORTE"),
+              h.group
+                .column({ gap: 20 })
+                .geometry({ align: { x: "start", y: "center" } })
+                .style({ translate: { x: 0, y: (1 - enter) * 38 } })
+                .children(
+                  h.label.style({ fontSize: 88, fill: "#ECF7F4", opacity: 0.3 + enter * 0.7 }).children(title),
+                  h.label
+                    .style({ fontSize: 34, fill: "#A6BAC3", opacity: enter })
+                    .children("Programmatic video in TypeScript."),
+                ),
+            ),
+            h.image
+              .source(Wave)
+              .geometry({ width: 682, height: 682 })
+              .style({ translate: { x: 0, y: drift } }),
+          ),
+        h.group
+          .column({ gap: 40 })
+          .geometry({ width: "fill" })
+          .children(
+            // The track, and how far along the film is, as a share of it.
+            h.group
+              .geometry({ width: "fill", height: 4 })
+              .style({ fill: "#263743", radius: 2 })
+              .children(
+                h.rect.geometry({ width: `${progress * 100}%`, height: "fill" }).style({ fill: "#89EAC6", radius: 2 }),
+              ),
+            h.group
+              .row({ justify: "between" })
+              .geometry({ width: "fill" })
+              .children(
+                h.label.style({ fontSize: 24, fill: "#A6BAC3" }).children("NATIVE RENDER PIPELINE"),
+                h.label
+                  .style({ fontSize: 24, fill: "#A6BAC3" })
+                  .children(`FRAME ${counter} / ${video.durationInFrames}`),
+              ),
+          ),
+      )
   },
 })
 
