@@ -106,6 +106,7 @@ export const scanOf = (region: Find.Box): Find.Scan => {
 }
 
 const showinfo = /\bn:\s*(\d+)\s+pts:\s*\S+\s+pts_time:\s*(-?[\d.e+-]+)/
+const shownFor = /\bduration_time:\s*([\d.e+-]+)/
 
 /**
  * A region of the picture, cut as FFmpeg's filter says it: exactly, though a video's color is
@@ -114,10 +115,15 @@ const showinfo = /\bn:\s*(\d+)\s+pts:\s*\S+\s+pts_time:\s*(-?[\d.e+-]+)/
 const cut = (region: Find.Box) =>
   `crop=${Math.round(region.right - region.left)}:${Math.round(region.bottom - region.top)}:${Math.round(region.left)}:${Math.round(region.top)}:exact=1`
 
-/** What a scan found: each frame's time, and how it differs from the last that changed. */
+/**
+ * What a scan found: each frame's time, and how it differs from the last that changed; and when the
+ * picture ends, the time its last frame is shown until, which the file's length isn't when its sound
+ * plays on after its picture.
+ */
 export interface Scanned {
   readonly times: ReadonlyArray<number>
   readonly steps: ReadonlyArray<Find.Step>
+  readonly end: number | undefined
 }
 
 /**
@@ -197,10 +203,13 @@ export const scan = Effect.fn("Media.scan")(function* (media: Media, region: Fin
     return yield* new MediaError({ file: media.file, reason: log.trim().split("\n").at(-1) ?? `ffmpeg exited ${code}` })
   }
   const times: Array<number> = []
+  const durations: Array<number> = []
   for (const line of log.split("\n")) {
     const found = showinfo.exec(line)
     // FFmpeg counts them from the file's start already: it takes the start off as it reads.
-    if (found !== null) times[Number(found[1])] = Number(found[2])
+    if (found === null) continue
+    times[Number(found[1])] = Number(found[2])
+    durations[Number(found[1])] = Number(shownFor.exec(line)?.[1])
   }
   if (times.length !== steps.length || times.some((time) => !Number.isFinite(time))) {
     return yield* new MediaError({
@@ -208,7 +217,16 @@ export const scan = Effect.fn("Media.scan")(function* (media: Media, region: Fin
       reason: `ffmpeg gave ${steps.length} frames and ${times.length} times for them`,
     })
   }
-  const scanned: Scanned = { times, steps }
+  // The last frame shows for as long as it says, or as long as the one before it did.
+  const last = times.at(-1)
+  const lasts = durations.at(-1)
+  const before = times.length < 2 ? undefined : (last ?? 0) - (times.at(-2) ?? 0)
+  const lasting = lasts !== undefined && Number.isFinite(lasts) && lasts > 0 ? lasts : before
+  const scanned: Scanned = {
+    times,
+    steps,
+    end: last === undefined || lasting === undefined ? undefined : last + lasting,
+  }
   return scanned
 }, Effect.scoped)
 

@@ -47,7 +47,7 @@ const look = Effect.fnUntraced(function* (
   const scan = Media.scanOf(region)
   const scanned =
     media.kind === "image"
-      ? { times: [0], steps: [{ changed: 0, box: undefined, brightness: 0 }] }
+      ? { times: [0], steps: [{ changed: 0, box: undefined, brightness: 0 }], end: undefined }
       : yield* Monitor.spinning(`scanning ${media.file}`, Media.scan(media, region))
   const changes = media.kind === "image" ? [] : Find.changesOf(scanned.steps, scanned.times, scan)
   if (options.text === undefined || reader === undefined) return { scanned, changes, text: undefined }
@@ -59,12 +59,7 @@ const look = Effect.fnUntraced(function* (
     Ocr.read(media, region, { indices: runs.map(({ first }) => first), times: scanned.times }, wanted, reader),
   )
   const reads = runs.map((run, index) => ({ ...run, lines: read[index] ?? [] }))
-  const occurrences = Find.occurrencesOf(
-    reads,
-    wanted,
-    media.kind === "image" ? undefined : scanned.times,
-    media.seconds,
-  )
+  const occurrences = Find.occurrencesOf(reads, wanted, media.kind === "image" ? undefined : scanned.times, scanned.end)
   return { scanned, changes, text: { wanted, reader, read: runs.length, occurrences } }
 })
 

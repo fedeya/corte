@@ -292,7 +292,7 @@ export interface Read {
 /**
  * Where `wanted` shows over the runs read, in order: one occurrence for each place it stays at over
  * runs that follow one another, ending where a run doesn't have it there. `times` are the frames'
- * times, none for an image; `end` the video's length.
+ * times, none for an image; `end` when its picture ends, the time its last frame shows until.
  */
 export const occurrencesOf = (
   reads: ReadonlyArray<Read>,

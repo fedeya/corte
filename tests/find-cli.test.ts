@@ -146,6 +146,28 @@ describe("corte find", () => {
       const box = { left: 40, top: 40, right: 100, bottom: 70 }
       expect(yield* Media.pictures(media, box, { indices: [25], times }, dark)).toEqual([false])
       expect(yield* Media.pictures(media, box, { indices: [26, 49], times }, dark)).toEqual([true, true])
+      // The picture ends where its last frame stops showing, at 2 s, though its sound plays to 6 s.
+      yield* ffmpeg(folder, [
+        "-f",
+        "lavfi",
+        "-i",
+        "color=c=white:s=64x36:r=25:d=2",
+        "-f",
+        "lavfi",
+        "-i",
+        "sine=d=6",
+        "-c:v",
+        "libx264",
+        "-pix_fmt",
+        "yuv420p",
+        "-c:a",
+        "aac",
+        "sounding.mp4",
+      ])
+      const sounding = yield* Media.probe(`${folder}/sounding.mp4`)
+      expect(sounding.seconds).toBeCloseTo(6, 1)
+      const heard = yield* Media.scan(sounding, { left: 0, top: 0, right: 64, bottom: 36 })
+      expect(heard.end).toBeCloseTo(2, 2)
       const many = Array.from({ length: 250 }, (_, at) => at % 50)
       const all = yield* Media.pictures(media, box, { indices: many, times }, dark)
       expect(all).toEqual(many.map((index) => index >= 26))
@@ -279,6 +301,34 @@ describe("corte find", () => {
             text: { occurrences: [{ line: "¿Querés guardar el pingüino?" }] },
           })
         }
+        // A recording of it whose sound plays on after its picture: the words end with the picture.
+        yield* ffmpeg(folder, [
+          "-loop",
+          "1",
+          "-r",
+          "25",
+          "-t",
+          "2",
+          "-i",
+          "prompt.png",
+          "-f",
+          "lavfi",
+          "-i",
+          "sine=d=6",
+          "-c:v",
+          "libx264",
+          "-pix_fmt",
+          "yuv420p",
+          "-c:a",
+          "aac",
+          "sounding.mp4",
+        ])
+        const sounding = yield* corte(folder, ["find", "sounding.mp4", "--text", "allow once"])
+        expect(sounding.answer).toMatchObject({
+          ok: true,
+          seconds: expect.closeTo(6, 1),
+          text: { occurrences: [{ start: 0, end: 2, frames: [0, 49] }] },
+        })
         // An image doesn't change.
         const still = yield* corte(folder, ["find", "prompt.png", "--changes"])
         expect(still.answer).toMatchObject({ ok: false, code: "still_has_no_changes_error" })
