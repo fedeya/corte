@@ -22,6 +22,8 @@ struct Light {
 
 @group(1) @binding(0) var albedo_map: texture_2d<f32>;
 @group(1) @binding(1) var albedo_sampler: sampler;
+@group(2) @binding(0) var finish_map: texture_2d<f32>;
+@group(2) @binding(1) var finish_sampler: sampler;
 
 struct Lit {
   @builtin(position) clip: vec4<f32>,
@@ -35,6 +37,8 @@ struct Lit {
   @location(7) unlit: f32,
   // How much clear coat, and its roughness.
   @location(8) coat: vec2<f32>,
+  // Which of roughness (1) and metalness (2) its mesh's finish scales.
+  @location(9) finish: f32,
 }
 
 @vertex
@@ -51,6 +55,7 @@ fn vs_scene(vertex: Vertex, instance: Instance) -> Lit {
   out.shiny = instance.extra.z;
   out.unlit = instance.extra.w;
   out.coat = vec2<f32>(instance.n0.w, instance.n1.w);
+  out.finish = instance.n2.w;
   return out;
 }
 
@@ -173,8 +178,12 @@ fn shade(in: Lit, front: bool) -> Shaded {
     flat.color = albedo * (1.0 + in.material.z);
     return flat;
   }
-  let roughness = clamp(in.material.x, 0.02, 1.0);
-  let metalness = in.material.y;
+  // A finish read pixel by pixel scales what the material says, as a glTF's metallic-roughness
+  // texture does: green the roughness, blue the metalness, each where its flag says it's read.
+  let finish = textureSample(finish_map, finish_sampler, in.uv);
+  let reads = u32(in.finish + 0.5);
+  let roughness = clamp(in.material.x * select(1.0, finish.g, (reads & 1u) != 0u), 0.02, 1.0);
+  let metalness = in.material.y * select(1.0, finish.b, (reads & 2u) != 0u);
   let bands = in.material.w;
   let toward_eye = select(-frame.forward.xyz, normalize(frame.eye.xyz - in.world), frame.eye.w > 0.5);
   let diffuse = albedo * (1.0 - metalness);

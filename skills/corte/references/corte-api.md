@@ -670,8 +670,13 @@ h.pixels
   macOS on Apple silicon today). Meshes: `Space.box({ width, height, depth, radius })`,
   `plane({ width, height, repeat })`, `sphere`, `cylinder`, `lathe({ profile })`,
   `extrude({ shape, depth })`, `tube({ points, radius, segments, up, closed, caps, repeat })`,
-  `sweep({ points, shape, scale, ... })`, `combine(parts)`, `text(text, { font, depth })`,
-  `file(url, { size })` for OBJ, glTF and GLB (skins and animation clips included);
+  `sweep({ points, shape, scale, ... })`, `combine(parts)` (each part may have its own
+  `material`, and a `name` that a thing's `materials` reach it by), `text(text, { font, depth })`,
+  `file(url, { size })` for OBJ, glTF and GLB (skins, animation clips and each part's material
+  included, metal and roughness textures read pixel by pixel; a thing's `material` goes over the
+  file's, field by field, and its `materials` over the parts of one name, as the file names its
+  materials: `materials: { Tires: { roughness: 1 } }`; a name the model lacks fails, listing the
+  names it has);
   `Space.read(file)` reads one into a `Mesh` for your own code, sized as the source sizes it.
 - `Space.tube` is one mesh along any path of 3D points, with no joints: rails, cables, rope, a
   horn (`radius: (along) => 0.3 * (1 - along)` tapers it, `along` 0 to 1 by length, so the taper
@@ -694,7 +699,7 @@ h.pixels
 - Each frame passes a `World`: `camera` (`position`, `target`, `up`, `projection`:
   `{ kind: "perspective", fov }` or `{ kind: "orthographic", height }`, `focus: { blur }`),
   `light` (`direction`, `color`, `ambient`, `sky`, `ground`, `shadow: { softness }`), `things`
-  (each `{ mesh, position, rotation, scale, color, texture, material, animation: { clip, time }, shadow }`,
+  (each `{ mesh, position, rotation, scale, color, texture, material, materials, animation: { clip, time }, shadow }`,
   or a group with `things`), `lights` (`point`, `spot`), `sky`, `background`, `antialias`, `fog`,
   `occlusion`, `bloom`, `outline`, `rays`.
 - Turning: a thing is scaled, then turned, then moved. `rotation` is degrees round x first, then

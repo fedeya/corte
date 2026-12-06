@@ -169,11 +169,16 @@ export interface WorldFrame {
  * @category services
  */
 export interface Stage {
-  /** A mesh, twenty floats a vertex and three indices a triangle; its number is the order it was added in. */
+  /**
+   * A mesh, twenty floats a vertex and three indices a triangle, and the texture added before it
+   * that its roughness (green) and metalness (blue) are read from, or -1; its number is the order
+   * it was added in.
+   */
   readonly addMesh: (
     vertices: Float32Array,
     indices: Uint32Array,
     doubleSided: boolean,
+    finish: number,
   ) => Effect.Effect<number, GpuError>
   /** A texture of straight RGBA, numbered like meshes. */
   readonly addTexture: (texture: Canvas, pixelated: boolean) => Effect.Effect<number, GpuError>
@@ -362,9 +367,9 @@ const renderer = Effect.fnUntraced(function* (addon: Effect.Effect<unknown, GpuE
       catch: callFailed("start", false),
     })
     return {
-      addMesh: (vertices: Float32Array, indices: Uint32Array, doubleSided: boolean) =>
+      addMesh: (vertices: Float32Array, indices: Uint32Array, doubleSided: boolean, finish: number) =>
         call("addMesh", decodeIndex, (): unknown =>
-          Reflect.apply(methods.addMesh, made, [vertices, indices, doubleSided]),
+          Reflect.apply(methods.addMesh, made, [vertices, indices, doubleSided, finish]),
         ),
       addTexture: ({ width, height, rgba }: Canvas, pixelated: boolean) =>
         call("addTexture", decodeIndex, (): unknown =>

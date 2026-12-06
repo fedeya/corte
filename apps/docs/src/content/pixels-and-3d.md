@@ -340,7 +340,7 @@ export const rod = (a: Space.Vec3, b: Space.Vec3): Space.Thing<"rod"> => ({
 
 ### Materials
 
-Without a `material`, a thing is matte, like clay. Given `roughness` or `metalness`, or glass's `opacity`, it reflects the sky and the lights; a `coat` reflects them over whatever is under it, matte included:
+Without a `material`, a thing is matte, like clay, unless it's a model whose file says what it's made of (see [Models from files](#models-from-files)). Given `roughness` or `metalness`, or glass's `opacity`, it reflects the sky and the lights; a `coat` reflects them over whatever is under it, matte included:
 
 ```ts
 import { Space } from "corte"
@@ -470,6 +470,25 @@ export const Spin = Video.view({
 ### Models from files
 
 `Space.file` loads an `.obj`, `.gltf` or `.glb` file when the assets load. `size` scales the model so its longest side is that many units, centered and standing on y = 0.
+
+A glTF model is drawn as its materials say, each part of it apart: how metal and how rough it is, its clear coat, or unlit. Where its file keeps metal and roughness in a texture, they're read from it pixel by pixel, so rust on a bumper stays rough and the chrome around it shines. A thing's own `material` goes over the model's, field by field, so `{ metalness: 1 }` makes all of it metal and keeps each part's roughness. Its `materials` go over the parts of one name, as the file names its materials, and a name the model doesn't have fails, saying which it has:
+
+```ts
+import { Space } from "corte"
+
+export const Garage = Space.source("Garage", {
+  meshes: { car: Space.file(new URL("./car.glb", import.meta.url), { size: 4 }) },
+})
+
+export const car: Space.Thing<"car"> = {
+  mesh: "car",
+  color: "#FFFFFF",
+  material: { coat: { strength: 1 } },
+  materials: { Tires: { roughness: 1, metalness: 0, coat: { strength: 0 } } },
+}
+```
+
+The car is lacquered and its tires are rubber: what `material` says reaches every part, so the tires take the coat off again. A mesh you build yourself names its parts with `combine`, each part's `name` naming its surfaces. OBJ files bring no materials.
 
 A glTF model with a skeleton brings its animations. A thing plays one with `animation: { clip, time }`, in seconds; it loops.
 
