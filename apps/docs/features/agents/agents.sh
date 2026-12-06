@@ -15,6 +15,16 @@ agents="$root/apps/docs/features/agents"
 examples="$root/apps/docs/features/examples"
 out="$root/apps/docs/public/features/agents"
 corte() { bun "$root/packages/cli/src/cli.ts" "$@"; }
+
+# corte writes these next to the films, where the page's outputs name them, and this removes them
+# when it ends: it stops before it starts if one is there already, so it only removes its own.
+for made in snapshots out editing.mp4 sound.srt; do
+  if [ -e "$examples/$made" ]; then
+    echo "agents.sh writes and then removes $examples/$made, which is there already: move it away first" >&2
+    exit 1
+  fi
+done
+
 work=$(mktemp -d)
 # The films this changes on the way, put back however it ends, and what corte writes next to them.
 cp "$agents/Marquee.ts" "$examples/Editing.ts" "$work/"
