@@ -8,7 +8,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner"
 import * as Pixels from "@corte/core/Pixels"
 import * as Generators from "./generators.ts"
 import { answer } from "./answer.ts"
-import * as Cards from "./cards.ts"
+import type * as Cards from "./cards.ts"
 import * as Monitor from "./monitor.ts"
 import { answering } from "./report.ts"
 import * as SpeechInstall from "@corte/core/internal/speech-install"
@@ -242,7 +242,7 @@ export const doctor = Command.make(
         ),
         summary,
       ],
-      (ink, { columns }) => Effect.succeed(Cards.doctor(ink, columns, { platform, checks: list, summary })),
+      Effect.succeed<Cards.Shown>({ _tag: "Doctor", platform, checks: list, summary }),
     )
   }, answering),
 ).pipe(

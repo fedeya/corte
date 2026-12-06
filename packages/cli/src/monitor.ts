@@ -5,16 +5,14 @@ import * as Effect from "effect/Effect"
 import * as Option from "effect/Option"
 import * as Schedule from "effect/Schedule"
 import * as Schema from "effect/Schema"
-import type * as Scope from "effect/Scope"
 import * as Stdio from "effect/Stdio"
-import * as Painter from "./painter.ts"
+import type * as Footer from "./footer.ts"
 import * as Screen from "./screen.ts"
-import * as Terminal from "./terminal.ts"
+import { Terminal } from "./terminal.ts"
 
-// The render monitor on the screen. At a terminal, a live region on stderr that redraws itself a
-// dozen times a second, with anything else written to the console printed above it so it never
-// tears; for a program or an agent, a line at each tenth of the way; and between `corte render
-// --processes` and its parts, a line for each frame that the parent reads.
+// How a command reports while it works. At a terminal, a footer the terminal's own thread draws
+// (see `terminal.ts`); for a program or an agent, a line at each tenth of the way; and between
+// `corte render --processes` and its parts, a line for each frame that the parent reads.
 
 /** How a render reports: live on a terminal, in lines to a program, or to its parent process. */
 export type Mode = "live" | "lines" | "part"
@@ -28,132 +26,43 @@ const present = (name: string) =>
     Effect.orElseSucceed(() => false),
   )
 
-const variable = (name: string) =>
-  Config.option(Config.String(name)).pipe(
-    Effect.map(Option.getOrUndefined),
-    Effect.orElseSucceed(() => undefined),
-  )
-
-/** How this process can report, whether in colour and in how many, and how its terminal draws a picture. */
+/** How this process reports, and whether it answers a person with a card. */
 export const detect = Effect.gen(function* () {
   const stdio = yield* Stdio.Stdio
-  const environment: Terminal.Environment = Object.fromEntries(
-    yield* Effect.forEach(Terminal.variables, (name) => Effect.map(variable(name), (value) => [name, value] as const)),
-  )
-  const dumb = environment.TERM === "dumb"
+  const term = yield* Config.option(Config.String("TERM")).pipe(Effect.orElseSucceed(() => Option.none<string>()))
+  const dumb = Option.exists(term, (each) => each === "dumb")
   const part = yield* present(partVariable)
-  const color = !(yield* present("NO_COLOR")) && !dumb
   const stderr = yield* stdio.stderrIsTerminal
   const stdout = yield* stdio.stdoutIsTerminal
   const ci = yield* present("CI")
   const mode: Mode = part ? "part" : stderr && !dumb && !ci ? "live" : "lines"
-  const depth = Terminal.depthOf(environment)
-  const inked = (on: boolean): Screen.Ink => (on ? { color: true, depth } : { color: false })
   return {
     mode,
-    ink: inked(color && stderr),
-    /** Colour for the answer on stdout, when it's a terminal too. */
-    answer: inked(color && stdout && mode === "live"),
-    /** How stdout's terminal draws a picture in an answer. */
-    pictures: Terminal.picturesOf(environment),
+    /** Whether the answer on stdout is a card: when it's a terminal too. */
+    cards: mode === "live" && stdout,
   }
 })
 
-/** The terminal's size: stderr's, where the monitor draws, which Effect's Terminal doesn't give. */
-export const size = Effect.sync(() => ({ columns: process.stderr.columns || 100, rows: process.stderr.rows || 40 }))
 const memory = Effect.sync(() => process.memoryUsage().rss / 1024 / 1024)
 
-/** How wide stdout is, for the card a render leaves there. */
-export const answerColumns = Effect.sync(() => process.stdout.columns || 100)
+/** Shows `shows` at the foot of the terminal while `body` runs. */
+const showing = <A, E, R>(shows: Footer.Shows, body: Effect.Effect<A, E, R>) =>
+  Effect.gen(function* () {
+    const terminal = yield* Terminal
+    yield* terminal.show(shows)
+    return yield* body.pipe(Effect.ensuring(terminal.show(undefined)))
+  })
 
-/** How big stdout's terminal is, for what a command draws there. */
-export const answerSize = Effect.sync(() => ({
-  columns: process.stdout.columns || 100,
-  rows: process.stdout.rows || 40,
-}))
-
-/**
- * Runs `body` under a live region on stderr that shows `draw`'s lines, drawn again a dozen times a
- * second until it ends, then erased. Whatever `body` writes to the console goes above the region.
- * The `Painter` writes it, from a worker thread unless something provides another.
- */
-export const region = <A, E, R>(
-  draw: (now: number, columns: number, rows: number) => ReadonlyArray<string>,
-  body: Effect.Effect<A, E, R>,
-  tick: Effect.Effect<void> = Effect.void,
-): Effect.Effect<A, E, Exclude<R, Scope.Scope> | Stdio.Stdio> => redrawn(draw, () => body, tick)
-
-/**
- * A region as `region` draws it, with `body` given the region's redraw: for work that keeps its
- * thread from the region's timer, so it hands the painter new lines itself as it goes.
- */
-const redrawn = <A, E, R>(
-  draw: (now: number, columns: number, rows: number) => ReadonlyArray<string>,
-  body: (redraw: Effect.Effect<void>) => Effect.Effect<A, E, R>,
-  tick: Effect.Effect<void> = Effect.void,
-): Effect.Effect<A, E, Exclude<R, Scope.Scope> | Stdio.Stdio> =>
-  Effect.scoped(
-    Effect.gen(function* () {
-      const painter = yield* Painter.Painter
-      const canvas = yield* painter.open
-      const frame = Effect.gen(function* () {
-        yield* tick
-        const now = yield* Clock.currentTimeMillis
-        const { columns, rows } = yield* size
-        yield* canvas.show(draw(now, columns, rows), columns)
-      })
-      yield* frame
-      yield* Effect.forkScoped(Effect.repeat(frame, Schedule.spaced("80 millis")))
-      const base = yield* Console.Console
-      const above = (...args: ReadonlyArray<unknown>) => canvas.say(args.map(text).join(" "))
-      const routed: Console.Console = {
-        assert: (condition: boolean, ...args: ReadonlyArray<unknown>) => base.assert(condition, ...args),
-        clear: () => base.clear(),
-        count: (label) => base.count(label),
-        countReset: (label) => base.countReset(label),
-        debug: above,
-        dir: (item: unknown, options?: unknown) => base.dir(item, options),
-        dirxml: (...args: ReadonlyArray<unknown>) => base.dirxml(...args),
-        error: above,
-        group: (...args: ReadonlyArray<unknown>) => base.group(...args),
-        groupCollapsed: (...args: ReadonlyArray<unknown>) => base.groupCollapsed(...args),
-        groupEnd: () => base.groupEnd(),
-        info: above,
-        log: above,
-        table: (data: unknown, properties?: ReadonlyArray<string>) => base.table(data, properties),
-        time: (label) => base.time(label),
-        timeEnd: (label) => base.timeEnd(label),
-        timeLog: (label?: string, ...args: ReadonlyArray<unknown>) => base.timeLog(label, ...args),
-        trace: (...args: ReadonlyArray<unknown>) => base.trace(...args),
-        warn: above,
-      }
-      return yield* Effect.provideService(body(frame), Console.Console, routed)
-    }),
-  )
-
-const text = (value: unknown) =>
-  typeof value === "string" ? value : value instanceof Error ? (value.stack ?? value.message) : JSON.stringify(value)
-
-/** A spinner on one line while `body` runs, at a terminal; nothing more without one. */
+/** A spinner while `body` runs, at a terminal; nothing more without one. */
 export const spinning = <A, E, R>(label: string, body: Effect.Effect<A, E, R>) =>
   Effect.gen(function* () {
-    const { mode, ink } = yield* detect
-    if (mode !== "live") return yield* body
-    const started = yield* Clock.currentTimeMillis
-    return yield* region(
-      (now, columns) => [
-        Screen.clip(
-          ` ${Screen.fg(ink, Screen.palette.cyan, Screen.ticking.spin(now))} ${Screen.badge(ink)} ${Screen.fg(ink, Screen.palette.white, label)} ${Screen.fg(ink, Screen.palette.faint, Screen.ticking.since(started, now))}`,
-          columns - 1,
-        ),
-      ],
-      body,
-    )
+    if ((yield* detect).mode !== "live") return yield* body
+    return yield* showing({ _tag: "Spinning", label, startedAt: yield* Clock.currentTimeMillis }, body)
   })
 
 /**
- * A bar on one line while `body` works through `total` steps, at a terminal; nothing more without
- * one. `body` is given what to call as it finishes each.
+ * A bar while `body` works through `total` steps, at a terminal; nothing more without one. `body`
+ * is given what to call as it finishes each.
  */
 export const progress = <A, E, R>(
   label: string,
@@ -161,31 +70,19 @@ export const progress = <A, E, R>(
   body: (step: (done: number) => Effect.Effect<void>) => Effect.Effect<A, E, R>,
 ) =>
   Effect.gen(function* () {
-    const { mode, ink } = yield* detect
-    if (mode !== "live") return yield* body(() => Effect.void)
-    const started = yield* Clock.currentTimeMillis
-    let reached = 0
-    let drawn = started
-    return yield* redrawn(
-      (now, columns) => {
-        const share = total === 0 ? 1 : Math.min(1, reached / total)
-        const left = ` ${Screen.fg(ink, Screen.palette.cyan, Screen.ticking.spin(now))} ${Screen.badge(ink)} ${Screen.fg(ink, Screen.palette.white, label)} `
-        const right = ` ${Screen.fg(ink, Screen.palette.white, `${reached}/${total}`)} ${Screen.fg(ink, Screen.palette.faint, Screen.ticking.since(started, now))}`
-        const room = Math.max(8, Math.min(48, columns - Screen.width(left) - Screen.width(right) - 2))
-        return [Screen.clip(`${left}${Screen.bar(ink, share, room)}${right}`, columns - 1)]
-      },
-      // Work that holds its thread draws as it goes, a dozen times a second at most.
-      (redraw) =>
-        body((done) =>
-          Effect.gen(function* () {
-            reached = done
-            const now = yield* Clock.currentTimeMillis
-            if (now - drawn < 80) return
-            drawn = now
-            yield* redraw
-          }),
-        ),
-    )
+    if ((yield* detect).mode !== "live") return yield* body(() => Effect.void)
+    const terminal = yield* Terminal
+    const startedAt = yield* Clock.currentTimeMillis
+    let shownAt = 0
+    // A dozen times a second at most: the terminal's thread draws in between.
+    const step = (done: number) =>
+      Effect.gen(function* () {
+        const now = yield* Clock.currentTimeMillis
+        if (now - shownAt < 80 && done < total) return
+        shownAt = now
+        yield* terminal.show({ _tag: "Progress", label, startedAt, done, total })
+      })
+    return yield* showing({ _tag: "Progress", label, startedAt, done: 0, total }, body(step))
   })
 
 /** What a render is, before it starts. */
@@ -206,8 +103,6 @@ export interface Plan {
 /** What the render tells the monitor as it goes. */
 export interface Monitor {
   readonly mode: Mode
-  readonly ink: Screen.Ink
-  readonly answer: Screen.Ink
   readonly render: Screen.Render
   /** A frame drawn: by which process, which among those drawn, and its picture or colour. */
   readonly drawn: (frame: {
@@ -227,13 +122,49 @@ export interface Monitor {
 // How small a picture a part sends its parent, and how often.
 const thumbnail = { width: 96, height: 54, every: 100 } as const
 
+// How big a picture the footer gets: about what its viewfinder shows, two pixels to a cell.
+const shownWidth = 192
+
+/** The render as it stands at `now`, for the footer: its pictures shrunk to what it shows. */
+const snapshot = (render: Screen.Render, now: number, shrunk: (picture: Screen.Picture) => Screen.Picture) => {
+  const rendering: Footer.Rendering = {
+    _tag: "Rendering",
+    file: render.file,
+    ...(render.scene === undefined ? {} : { scene: render.scene }),
+    width: render.width,
+    height: render.height,
+    fps: render.fps,
+    how: render.how,
+    offset: render.offset,
+    count: render.count,
+    shots: render.shots,
+    lanes: render.lanes.map((lane) => ({
+      from: lane.from,
+      to: lane.to,
+      done: lane.done,
+      head: lane.head,
+      ...(lane.picture === undefined ? {} : { picture: shrunk(lane.picture) }),
+    })),
+    colors: Array.from(render.colors),
+    startedAt: render.startedAt,
+    at: now,
+    speed: Screen.speed(render, now),
+    speeds: [...render.speeds],
+    sceneMs: render.sceneMs,
+    rasterMs: render.rasterMs,
+    ...(render.phase === undefined ? {} : { phase: render.phase }),
+    memory: render.memory,
+  }
+  return rendering
+}
+
 /**
  * Runs a render under its monitor: `body` gets the monitor to tell how far it's got, and the
  * monitor shows it, live, in lines, or to the parent process, as `detect` finds.
  */
 export const watch = <A, E, R>(plan: Plan, body: (monitor: Monitor) => Effect.Effect<A, E, R>) =>
   Effect.gen(function* () {
-    const { mode, ink, answer } = yield* detect
+    const { mode } = yield* detect
     const startedAt = yield* Clock.currentTimeMillis
     const render: Screen.Render = {
       ...plan,
@@ -247,6 +178,27 @@ export const watch = <A, E, R>(plan: Plan, body: (monitor: Monitor) => Effect.Ef
       phase: undefined,
       memory: 0,
     }
+    // At a terminal: what the footer shows, a dozen times a second at most, and whenever the
+    // render's thread is free.
+    const terminal = mode === "live" ? yield* Terminal : undefined
+    const shrunk = new WeakMap<Screen.Picture, Screen.Picture>()
+    const shrink = (picture: Screen.Picture) => {
+      const known = shrunk.get(picture)
+      if (known !== undefined) return known
+      const height = Math.max(1, Math.round((shownWidth * picture.height) / Math.max(1, picture.width)))
+      const made = Screen.shrink(picture, shownWidth, height)
+      shrunk.set(picture, made)
+      return made
+    }
+    let shownAt = 0
+    const show = (force: boolean) =>
+      Effect.gen(function* () {
+        if (terminal === undefined) return
+        const now = yield* Clock.currentTimeMillis
+        if (!force && now - shownAt < 80) return
+        shownAt = now
+        yield* terminal.show(snapshot(render, now, shrink))
+      })
     let decile = 0
     let sentAt = 0
     const drawn: Monitor["drawn"] = (frame) =>
@@ -286,7 +238,7 @@ export const watch = <A, E, R>(plan: Plan, body: (monitor: Monitor) => Effect.Ef
             decile = reached
             yield* Console.error(`Drew ${finished}/${render.count} frames · ${reached * 10}%`)
           }
-        }
+        } else yield* show(false)
       })
     const picture: Monitor["picture"] = (index, shown) =>
       Effect.sync(() => {
@@ -297,35 +249,38 @@ export const watch = <A, E, R>(plan: Plan, body: (monitor: Monitor) => Effect.Ef
       Effect.gen(function* () {
         render.phase = text
         if (mode === "lines" && text !== undefined) yield* Console.error(text.charAt(0).toUpperCase() + text.slice(1))
+        else yield* show(true)
       })
-    const monitor: Monitor = { mode, ink, answer, render, drawn, picture, phase }
-    if (mode !== "live") return { result: yield* body(monitor), render, answer }
-    let sampledAt = 0
-    const tick = Effect.gen(function* () {
+    const monitor: Monitor = { mode, render, drawn, picture, phase }
+    if (terminal === undefined) return { result: yield* body(monitor), render }
+    // Now and then, the speed and the memory, for the sparkline and the numbers.
+    const sample = Effect.gen(function* () {
       const now = yield* Clock.currentTimeMillis
-      if (now - sampledAt < 250) return
-      sampledAt = now
       render.speeds.push(Screen.speed(render, now))
       if (render.speeds.length > 64) render.speeds.shift()
       render.memory = yield* memory
+      yield* show(true)
     })
-    const result = yield* region(
-      (now, columns, rows) => Screen.monitor(ink, render, now, columns, rows),
-      body(monitor),
-      tick,
+    const result = yield* Effect.scoped(
+      Effect.gen(function* () {
+        yield* sample
+        yield* Effect.forkScoped(Effect.repeat(sample, Schedule.spaced("250 millis")))
+        return yield* body(monitor)
+      }),
     ).pipe(
-      // Stopped: where it got to, once the region's gone.
+      Effect.ensuring(terminal.show(undefined)),
+      // Stopped: where it got to.
       Effect.onInterrupt(() =>
         Clock.currentTimeMillis.pipe(
           Effect.flatMap((now) =>
             Console.error(
-              ` ${Screen.fg(ink, Screen.palette.rec, "■")} ${Screen.fg(ink, Screen.palette.white, `stopped at ${Screen.done(render)}/${render.count} frames`)}${Screen.fg(ink, Screen.palette.label, ` after ${Screen.clock(now - render.startedAt)}`)}`,
+              `■ stopped at ${Screen.done(render)}/${render.count} frames after ${Screen.clock(now - render.startedAt)}`,
             ),
           ),
         ),
       ),
     )
-    return { result, render, answer }
+    return { result, render }
   })
 
 // What starts a part's line to its parent: a record separator no frame of text holds.

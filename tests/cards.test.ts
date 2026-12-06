@@ -1,18 +1,25 @@
 import { Resvg } from "@resvg/resvg-js"
+import { OpenTuiTest } from "@effect/ui-opentui/testing"
 import { describe, expect, it } from "@effect/vitest"
-import { ConfigProvider, Console, Effect, Option, Sink, Stdio } from "effect"
+import { ConfigProvider, Console, Effect, Option, Schema, Sink, Stdio } from "effect"
 import * as Answer from "../packages/cli/src/answer.ts"
 import * as Cards from "../packages/cli/src/cards.ts"
 import { Json } from "../packages/cli/src/report.ts"
-import * as Screen from "../packages/cli/src/screen.ts"
 import * as Terminal from "../packages/cli/src/terminal.ts"
-import * as Thumbnail from "../packages/cli/src/thumbnail.ts"
+import * as Tui from "../packages/cli/src/tui.ts"
 
-const ink: Screen.Ink = { color: true, depth: "truecolor" }
-const plain: Screen.Ink = { color: false }
-const widths = [40, 80, 160]
+const png = Uint8Array.from(
+  new Resvg(
+    '<svg xmlns="http://www.w3.org/2000/svg" width="64" height="36"><rect width="64" height="36" fill="#ff0000"/></svg>',
+  )
+    .render()
+    .asPng(),
+)
+
+const written = { shown: "out/frame.png", url: "file:///tmp/out/frame.png", size: 8000 }
 
 const timeline: Cards.Timeline = {
+  _tag: "Timeline",
   file: "examples/pelota/Pelota.ts",
   frames: 236,
   fps: 30,
@@ -36,22 +43,23 @@ const timeline: Cards.Timeline = {
   warnings: [{ frame: 12, message: "Two sounds start on the same frame" }],
 }
 
-const listened: Cards.Listened = {
+const listened: Cards.Listen = {
+  _tag: "Listen",
   file: "Film.ts",
   loudness: -18,
   truePeak: -0.4,
   platform: -14,
   clear: 6,
   fps: 30,
-  hint: undefined,
   warnings: [{ frame: 0, message: "The mix is quiet" }],
   lines: [
-    { startFrame: 0, margin: 8.3, who: "", text: "A ball, on the beat.", understood: 1, heard: undefined },
+    { startFrame: 0, margin: 8.3, who: "", text: "A ball, on the beat.", understood: 1 },
     { startFrame: 192, margin: 3.1, who: "BALL: ", text: "Made it!", understood: 0.5, heard: "Make it" },
   ],
 }
 
-const checked: Cards.Checked = {
+const checked: Cards.Check = {
+  _tag: "Check",
   file: "Film.ts",
   frames: 236,
   fps: 30,
@@ -61,24 +69,25 @@ const checked: Cards.Checked = {
   ],
 }
 
-const picture: Screen.Picture = { width: 16, height: 9, rgba: new Uint8Array(16 * 9 * 4).fill(200), transparent: false }
-
-// Every card a command can leave, at a width.
-const cards = (shown: Screen.Ink, columns: number) => [
-  Cards.timeline(shown, columns, timeline),
-  Cards.listen(shown, columns, listened),
-  Cards.check(shown, columns, checked),
-  Cards.frame(shown, columns, {
+// Every card a command can leave.
+const cards: ReadonlyArray<Cards.Shown> = [
+  timeline,
+  listened,
+  checked,
+  {
+    _tag: "Frame",
     file: "Film.ts",
-    shown: { _tag: "Blocks", picture, ...Cards.fitting(16, 9, columns - 8, 12) },
+    picture: { png, width: 64, height: 36 },
     frame: 48,
     fps: 24,
     width: 1920,
     height: 1080,
     shot: "Title",
-    written: { shown: "out/frame.png", url: "file:///tmp/out/frame.png", size: 8000 },
-  }),
-  Cards.inspect(shown, columns, {
+    written,
+  },
+  { _tag: "Strip", file: "Film.ts", picture: { png, width: 64, height: 36 }, written },
+  {
+    _tag: "Inspect",
     file: "Film.ts",
     frame: 0,
     fps: 30,
@@ -92,107 +101,144 @@ const cards = (shown: Screen.Ink, columns: number) => [
       ],
     },
     unfit: [],
-  }),
-  Cards.doctor(shown, columns, {
+  },
+  {
+    _tag: "Captions",
+    file: "Film.ts",
+    fps: 30,
+    cues: [{ startFrame: 0, endFrame: 45, text: "A ball, on the beat." }],
+    written: { ...written, shown: "out/film.srt" },
+  },
+  {
+    _tag: "Doctor",
     platform: "darwin-arm64",
     summary: "corte generate --with auto uses chatgpt.",
     checks: [
       { id: "ffmpeg", ok: true, detail: "9.0.2", for: "rendering movies" },
       { id: "skia", ok: false, detail: "no Skia build", for: "--backend skia-cpu", next: "bun add corte" },
     ],
-  }),
-  Cards.problem(shown, columns, { message: "Frame 99999 is outside [0, 236)", next: "corte timeline Film.ts" }),
+  },
+  { _tag: "Problem", message: "Frame 99999 is outside [0, 236)", next: "corte timeline Film.ts" },
+  {
+    _tag: "Rendered",
+    count: 240,
+    fps: 30,
+    width: 1920,
+    height: 1080,
+    shots: [
+      { name: "Title", from: 0, to: 100 },
+      { name: "Falling", from: 100, to: 240 },
+    ],
+    colors: Array.from({ length: 240 }, (_, index) => (index < 100 ? 0x33_66_99 : 0x99_33_66)),
+    written: { ...written, shown: "out/film.mp4", size: 11_500_000 },
+    milliseconds: 26_900,
+    prepareMs: 2740,
+    sceneMs: 2320,
+    rasterMs: 21_000,
+    ffmpeg: { cpuSeconds: 11.4, wallSeconds: 24 },
+    processes: 1,
+    memory: 3037,
+  },
 ]
 
-describe("a command's card", () => {
-  it("is never wider than the terminal", () => {
-    for (const columns of widths) {
-      for (const shown of [ink, plain]) {
-        for (const card of cards(shown, columns)) {
-          for (const line of card) expect(Screen.width(line)).toBeLessThan(columns)
-        }
-      }
-    }
-  })
-
-  it("lays a timeline out as tracks, a clip's name where it plays", () => {
-    const text = Cards.timeline(plain, 200, timeline).join("\n")
-    for (const word of ["Title", "Falling", "pad", "kick", "thud", "music", "effects", "phone"]) {
-      expect(text).toContain(word)
-    }
-    // Clips that overlap go on rows of their own.
-    const effects = Cards.timeline(plain, 200, timeline).filter(
-      (line) => line.includes("kick") || line.includes("snare"),
-    )
-    expect(effects).toHaveLength(2)
-    expect(text).toContain("frame 12 Two sounds start on the same frame")
-  })
-
-  it("marks a voice the mix buries, and what the model heard instead", () => {
-    const text = Cards.listen(plain, 120, listened).join("\n")
-    expect(text).toContain("-18.0 LUFS")
-    expect(text).toMatch(/\+3\.1 ✗ BALL: Made it! {2}heard “Make it”/)
-    expect(text).toContain("The mix is quiet")
-  })
-
-  it("says how many things there are to fix, each at its frame", () => {
-    const text = Cards.check(plain, 120, checked).join("\n")
-    expect(text).toContain("✗ 1 thing to fix")
-    expect(text).toContain("▲ 1 to look at")
-    expect(text).toContain("00:00:00:03  font Inter isn't declared")
-  })
-
-  it("draws a scene as a tree of its nodes", () => {
-    const [, , , , inspect = []] = cards(plain, 120)
-    expect(inspect.join("\n")).toContain(
-      '└─ Text x 640  y 390  fontSize 96.3  fill #F4F1EA  anchor middle  "Una pelota"',
-    )
-  })
-})
-
-describe("an error", () => {
-  it("is read back into the problem, what to do next and what to ask first", () => {
-    expect(Answer.parseProblem("Frame 9 is out\nNext: corte timeline Film.ts\nAsk first: which shot?")).toEqual({
-      message: "Frame 9 is out",
-      next: "corte timeline Film.ts",
-      ask: "which shot?",
-    })
-    // A terminal would act on a control character in it.
-    expect(Answer.parseProblem("bad \u001b[2Jname").message).toBe("bad [2Jname")
-  })
-})
-
-describe("a picture in the terminal", () => {
-  it.effect("is the PNG a command wrote, scaled down and decoded by resvg", () =>
+// A card as a terminal `width` wide shows it, drawn in one `columns` wide: its text, row by row.
+const drawn = (shown: Cards.Shown, columns = 120, width = columns) =>
+  Effect.scoped(
     Effect.gen(function* () {
-      const png = new Resvg(
-        '<svg xmlns="http://www.w3.org/2000/svg" width="64" height="36"><rect width="64" height="36" fill="#ff0000"/></svg>',
+      const app = yield* OpenTuiTest.mount(
+        Cards.Card,
+        { shown, columns, rows: 40 },
+        { width, height: 60, renderables: Tui.renderables },
       )
-        .render()
-        .asPng()
-      expect(Thumbnail.sizeOf(png)).toEqual(Option.some({ width: 64, height: 36 }))
-      const shown = yield* Thumbnail.fromPng(png, 16)
-      expect(Option.isSome(shown)).toBe(true)
-      if (Option.isSome(shown)) {
-        expect([shown.value.width, shown.value.height]).toEqual([16, 9])
-        expect(Array.from(shown.value.rgba.subarray(0, 3))).toEqual([255, 0, 0])
-      }
-      expect(Option.isNone(yield* Thumbnail.fromPng(new Uint8Array([1, 2, 3]), 16))).toBe(true)
+      yield* app.settle
+      return app.captureFrame().split("\n")
     }),
   )
+
+describe("a command's card", () => {
+  it.effect("is never wider than the terminal", () =>
+    Effect.gen(function* () {
+      for (const columns of [40, 80, 160]) {
+        for (const card of cards) {
+          // Drawn in a wider terminal, nothing it shows passes the width it was given.
+          for (const line of yield* drawn(card, columns, columns + 40)) {
+            expect(line.slice(columns).trim(), `${card._tag} at ${columns}`).toBe("")
+          }
+        }
+      }
+    }),
+  )
+
+  it.effect("lays a timeline out as tracks, a clip's name where it plays", () =>
+    Effect.gen(function* () {
+      const lines = yield* drawn(timeline, 200)
+      const text = lines.join("\n")
+      for (const word of ["Title", "Falling", "pad", "kick", "thud", "music", "effects", "phone"]) {
+        expect(text).toContain(word)
+      }
+      // Clips that overlap go on rows of their own.
+      expect(lines.filter((line) => line.includes("kick") || line.includes("snare"))).toHaveLength(2)
+      expect(text).toContain("Two sounds start on the same frame")
+    }),
+  )
+
+  it.effect("marks a voice the mix buries, and what the model heard instead", () =>
+    Effect.gen(function* () {
+      const text = (yield* drawn(listened)).join("\n")
+      expect(text).toContain("-18.0 LUFS")
+      expect(text).toMatch(/\+3\.1 ✗ BALL: Made it! {2}heard “Make it”/)
+      expect(text).toContain("The mix is quiet")
+    }),
+  )
+
+  it.effect("says how many things there are to fix, each at its frame", () =>
+    Effect.gen(function* () {
+      const text = (yield* drawn(checked)).join("\n")
+      expect(text).toContain("✗ 1 thing to fix")
+      expect(text).toContain("▲ 1 to look at")
+      expect(text).toContain("00:00:00:03  font Inter isn't declared")
+    }),
+  )
+
+  it.effect("draws a scene as a tree of its nodes", () =>
+    Effect.gen(function* () {
+      const inspect = cards.find((card) => card._tag === "Inspect")
+      if (inspect === undefined) return expect.unreachable()
+      expect((yield* drawn(inspect)).join("\n")).toContain(
+        '└─ Text  x 640  y 390  fontSize 96.3  fill ■#F4F1EA  anchor middle  "Una pelota"',
+      )
+    }),
+  )
+
+  it("crosses to the terminal's thread as it is", () => {
+    const encode = Schema.encodeSync(Terminal.Request)
+    const decode = Schema.decodeUnknownSync(Terminal.Request)
+    for (const shown of cards) {
+      // A worker gets a structured clone of what it's sent.
+      expect(decode(structuredClone(encode({ _tag: "Leave", shown })))).toEqual({ _tag: "Leave", shown })
+    }
+  })
+})
+
+describe("a picture in a card", () => {
+  it("is the PNG a command wrote, with its size from its header", () => {
+    expect(Answer.pngSize(png)).toEqual(Option.some({ width: 64, height: 36 }))
+    expect(Answer.picture(png)).toEqual(Option.some({ png, width: 64, height: 36 }))
+    expect(Option.isNone(Answer.pngSize(new Uint8Array([1, 2, 3])))).toBe(true)
+  })
 })
 
 // How a command answers, as a program sees it and as a person at a terminal does.
 const answered = (terminal: boolean) =>
   Effect.gen(function* () {
     const said: Array<string> = []
+    const left: Array<Cards.Shown> = []
     const say = (...args: ReadonlyArray<unknown>) => {
       said.push(args.map(String).join(" "))
     }
     const console: Console.Console = { ...globalThis.console, error: say, log: say }
-    yield* Answer.answer({ output: "out.srt" }, ["Wrote out.srt · 2 captions"], () =>
-      Effect.succeed(["the card"]),
-    ).pipe(
+    const problem: Cards.Shown = { _tag: "Problem", message: "the card" }
+    yield* Answer.answer({ output: "out.srt" }, ["Wrote out.srt · 2 captions"], Effect.succeed(problem)).pipe(
       Effect.provide(
         Stdio.layerTest({
           stderrIsTerminal: Effect.succeed(terminal),
@@ -200,63 +246,25 @@ const answered = (terminal: boolean) =>
           stderr: () => Sink.drain,
         }),
       ),
+      Effect.provideService(
+        Terminal.Terminal,
+        Terminal.Terminal.of({
+          show: () => Effect.void,
+          leave: (shown) => Effect.sync(() => left.push(shown)).pipe(Effect.as(true)),
+        }),
+      ),
       Effect.provideService(Console.Console, console),
       Effect.provideService(Json, false),
       Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromEnv({ env: { TERM: "xterm-256color" } })),
     )
-    return said
+    return { said, left: left.map((shown) => shown._tag) }
   })
 
 describe("a command's answer", () => {
   it.effect("is its lines for a program, and its card for a person at a terminal", () =>
     Effect.gen(function* () {
-      expect(yield* answered(false)).toEqual(["Wrote out.srt · 2 captions"])
-      expect(yield* answered(true)).toEqual(["the card"])
+      expect(yield* answered(false)).toEqual({ said: ["Wrote out.srt · 2 captions"], left: [] })
+      expect(yield* answered(true)).toEqual({ said: [], left: ["Problem"] })
     }),
   )
-})
-
-describe("the terminal", () => {
-  it("shows 24-bit colour where it says so or is known to, and xterm's 256 elsewhere", () => {
-    expect(Terminal.depthOf({ COLORTERM: "truecolor", TERM: "xterm-256color" })).toBe("truecolor")
-    expect(Terminal.depthOf({ TERM_PROGRAM: "iTerm.app" })).toBe("truecolor")
-    expect(Terminal.depthOf({ TERM: "xterm-kitty" })).toBe("truecolor")
-    expect(Terminal.depthOf({ TERM: "xterm-256color", TERM_PROGRAM: "Apple_Terminal" })).toBe("256")
-    expect(Terminal.depthOf({})).toBe("256")
-  })
-
-  it("draws a picture itself in kitty, Ghostty, iTerm2 and WezTerm, but not through tmux", () => {
-    expect(Terminal.picturesOf({ TERM: "xterm-kitty" })).toBe("kitty")
-    expect(Terminal.picturesOf({ TERM: "xterm-ghostty", TERM_PROGRAM: "ghostty" })).toBe("kitty")
-    expect(Terminal.picturesOf({ TERM_PROGRAM: "iTerm.app" })).toBe("iterm")
-    expect(Terminal.picturesOf({ TERM_PROGRAM: "WezTerm" })).toBe("iterm")
-    expect(Terminal.picturesOf({ TERM_PROGRAM: "ghostty", TMUX: "/tmp/tmux-501/default,1,0" })).toBe("blocks")
-    expect(Terminal.picturesOf({ TERM: "xterm-256color", TERM_PROGRAM: "Apple_Terminal" })).toBe("blocks")
-  })
-
-  it("sends kitty a PNG in chunks of 4096, the first saying where and how big", () => {
-    const png = new Uint8Array(10_000).fill(7)
-    const sent = Terminal.kitty(png, 40, 12)
-    const chunks = sent.split("\u001b\\").filter((chunk) => chunk !== "")
-    expect(chunks).toHaveLength(4)
-    expect(chunks[0]?.startsWith("\u001b_Ga=T,f=100,t=d,c=40,r=12,C=1,q=2,m=1;")).toBe(true)
-    expect(chunks.at(-1)?.startsWith("\u001b_Gm=0;")).toBe(true)
-    // A line holding it is as wide as the text around it.
-    expect(Screen.width(`   ${sent}`)).toBe(3)
-  })
-
-  it("sends iTerm2 a PNG inline, in the cells it fills", () => {
-    const sent = Terminal.iterm(new Uint8Array([1, 2, 3]), 40, 12)
-    expect(sent).toBe("\u001b]1337;File=inline=1;size=3;width=40;height=12;preserveAspectRatio=0:AQID\u001b\\")
-    expect(Screen.width(sent)).toBe(0)
-  })
-
-  it("finds the nearest of xterm's 256 colours, in its cube or among its greys", () => {
-    expect(Screen.xterm256(0x00_00_00)).toBe(16)
-    expect(Screen.xterm256(0xff_ff_ff)).toBe(231)
-    expect(Screen.xterm256(0xff_00_00)).toBe(196)
-    expect(Screen.xterm256(0x80_80_80)).toBe(244)
-    const ink: Screen.Ink = { color: true, depth: "256" }
-    expect(Screen.fg(ink, 0xff_00_00, "x")).toBe("\u001b[38;5;196mx\u001b[39m")
-  })
 })

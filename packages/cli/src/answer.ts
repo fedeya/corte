@@ -1,58 +1,39 @@
-import * as Console from "effect/Console"
+import * as Config from "effect/Config"
 import * as Effect from "effect/Effect"
 import * as FileSystem from "effect/FileSystem"
 import * as Option from "effect/Option"
 import * as Path from "effect/Path"
 import * as CliOutput from "effect/cli/CliOutput"
-import * as Cards from "./cards.ts"
+import type * as Cards from "./cards.ts"
 import * as Monitor from "./monitor.ts"
-import { Json, say } from "./report.ts"
-import type * as Screen from "./screen.ts"
-import type * as Terminal from "./terminal.ts"
-import * as Thumbnail from "./thumbnail.ts"
+import { Json, say, shownErrors } from "./report.ts"
+import { Terminal } from "./terminal.ts"
 
-// How a command answers a person at a terminal: what it drew, a card in colour, in place of the
-// lines a program reads. With --json, or without a terminal, the answer is as it always was.
+// How a command answers a person at a terminal: a card in the scrollback, in place of the lines a
+// program reads. With --json, or without a terminal, the answer is as it always was.
 
-/**
- * Answers with `result` under --json; at a terminal, with the lines `card` draws for its width and
- * height; else with `lines`.
- */
+/** Answers with `result` under --json; at a terminal, with the card `card` makes; else with `lines`. */
 export const answer = Effect.fnUntraced(function* <Answer extends object, R>(
   result: Answer,
   lines: ReadonlyArray<string>,
-  card: (ink: Screen.Ink, terminal: Shows) => Effect.Effect<ReadonlyArray<string>, never, R>,
+  card: Effect.Effect<Cards.Shown, never, R>,
 ) {
   if (yield* Json) return yield* say(result, lines)
-  const { answer: ink, pictures } = yield* Monitor.detect
-  if (!ink.color) return yield* say(result, lines)
-  for (const line of yield* card(ink, { ...(yield* Monitor.answerSize), pictures })) yield* Console.log(line)
+  if (!(yield* Monitor.detect).cards) return yield* say(result, lines)
+  const terminal = yield* Terminal
+  if (!(yield* terminal.leave(yield* card))) yield* say(result, lines)
 })
 
-/** What the terminal an answer goes to shows: its size in cells, and how it draws a picture. */
-export interface Shows {
-  readonly columns: number
-  readonly rows: number
-  readonly pictures: Terminal.Pictures
+/** A PNG's size, from its header; nothing if it isn't one. */
+export const pngSize = (png: Uint8Array) => {
+  const signature = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]
+  if (png.length < 24 || signature.some((byte, index) => png[index] !== byte)) return Option.none()
+  const view = new DataView(png.buffer, png.byteOffset, png.byteLength)
+  return Option.some({ width: view.getUint32(16), height: view.getUint32(20) })
 }
 
-/**
- * A PNG in `columns × rows` cells, as this terminal draws it best: itself, at its resolution, or
- * in half blocks. Nothing if it can't be read.
- */
-export const shown = Effect.fnUntraced(function* (
-  png: Uint8Array,
-  fits: { readonly columns: number; readonly rows: number },
-  pictures: Terminal.Pictures,
-) {
-  if (pictures === "blocks") {
-    const picture = yield* Thumbnail.fromPng(png, fits.columns * 4)
-    return Option.map(picture, (each): Cards.Shown => ({ _tag: "Blocks", picture: each, ...fits }))
-  }
-  // Pixels enough for a dense screen, about 20 to a cell across.
-  const image = yield* Thumbnail.atMost(png, fits.columns * 20)
-  return Option.map(image, (each): Cards.Shown => ({ _tag: "Image", protocol: pictures, png: each, ...fits }))
-})
+/** A PNG for a card, with its size; nothing if it isn't one. */
+export const picture = (png: Uint8Array) => Option.map(pngSize(png), (size) => ({ png, ...size }))
 
 /** A path as a person reads it: from the working folder, when it's in it. */
 export const near = Effect.fnUntraced(function* (file: string) {
@@ -72,36 +53,23 @@ export const written = Effect.fnUntraced(function* (output: string) {
   return { shown: yield* near(output), url: `file://${path.resolve(output)}`, ...(size === undefined ? {} : { size }) }
 })
 
-// A message as text and nothing else: a terminal would act on a control character in it.
-const printable = (text: string) =>
-  Array.from(text)
-    .filter((character) => character === "\n" || (character >= " " && character !== "\u007f"))
-    .join("")
-
-/** What went wrong, read back from the message `answering` writes: the problem, what to do next, what to ask first. */
-export const parseProblem = (message: string) => {
-  const lines = printable(message).split("\n")
-  const after = (prefix: string) => lines.find((line) => line.startsWith(prefix))?.slice(prefix.length)
-  return {
-    message: lines.filter((line) => !line.startsWith("Next: ") && !line.startsWith("Ask first: ")).join("\n"),
-    next: after("Next: "),
-    ask: after("Ask first: "),
-  }
-}
-
-/** How the CLI writes an error: as a card at a terminal, as Effect's CLI writes it elsewhere. */
+/**
+ * How the CLI writes an error: as Effect's CLI writes it, in colour at a terminal, and not again
+ * when the command already left it as a card.
+ */
 export const formatter = Effect.gen(function* () {
-  const { ink } = yield* Monitor.detect
-  const base = CliOutput.defaultFormatter({ colors: ink.color })
-  if (!ink.color) return base
-  const { columns } = yield* Monitor.size
+  const { mode } = yield* Monitor.detect
+  const plain = yield* Config.option(Config.String("NO_COLOR")).pipe(
+    Effect.map(Option.exists((value) => value !== "")),
+    Effect.orElseSucceed(() => false),
+  )
+  const base = CliOutput.defaultFormatter({ colors: mode === "live" && !plain })
   const formatted: CliOutput.Formatter = {
     formatHelpDoc: base.formatHelpDoc,
     formatCliError: base.formatCliError,
     formatVersion: base.formatVersion,
-    formatError: (error) => Cards.problem(ink, columns, parseProblem(error.message)).join("\n"),
-    formatErrors: (errors) =>
-      errors.flatMap((error) => Cards.problem(ink, columns, parseProblem(error.message))).join("\n"),
+    formatError: (error) => (shownErrors.has(error) ? "" : base.formatError(error)),
+    formatErrors: base.formatErrors,
   }
   return formatted
 })

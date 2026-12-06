@@ -8,6 +8,8 @@ import * as Stdio from "effect/Stdio"
 import * as CliError from "effect/cli/CliError"
 import * as Flag from "effect/cli/Flag"
 import * as GlobalFlag from "effect/cli/GlobalFlag"
+import * as Monitor from "./monitor.ts"
+import * as Terminal from "./terminal.ts"
 
 // How every command answers: lines for a person, or with --json one object on stdout for a
 // program or an agent, `ok` and what was made, or `ok: false`, a stable code, and what to do next.
@@ -156,26 +158,55 @@ const problemOfCause = (error: unknown): Problem => {
   return problemOf(error)
 }
 
+/** Errors a command already left as a card, which the CLI doesn't write again. */
+export const shownErrors = new WeakSet<CliError.CliError>()
+
 /**
- * A command's errors, answered: under --json, the problem as one object on stdout; either way, a
- * CLI error for the exit code that says the message and what to do next to a person.
+ * A command, at the terminal it runs at, with its errors answered: under --json, the problem as
+ * one object on stdout; at a terminal, as a card; either way, a CLI error for the exit code that
+ * says the message and what to do next to a person.
  *
  * The command's work runs on a fiber of its own and is joined, so a defect that empties that
  * fiber's stack (a non-Effect where an Effect goes) still reaches this handler as a value.
  */
 export const answering = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-  Effect.catchCause(Effect.flatMap(Effect.forkChild(effect), Fiber.join), (cause) =>
-    Effect.gen(function* () {
-      if (Cause.hasInterruptsOnly(cause)) return yield* Effect.interrupt
-      const error = Cause.squash(cause)
-      const problem = problemOfCause(error)
-      // An error whose report is out already adds nothing to stdout.
-      const reported = Predicate.hasProperty(error, "reported") && error.reported === true
-      if ((yield* Json) && !reported) yield* Console.log(JSON.stringify({ ok: false, ...problem }, replacer))
-      const hints = [
-        problem.next === undefined ? "" : `\nNext: ${problem.next}`,
-        problem.ask === undefined ? "" : `\nAsk first: ${problem.ask}`,
-      ]
-      return yield* new CliError.UserError({ userMessage: `${problem.message}${hints.join("")}`, cause: error })
-    }),
+  Terminal.session(
+    Effect.catchCause(Effect.flatMap(Effect.forkChild(effect), joined), (cause) =>
+      Effect.gen(function* () {
+        if (Cause.hasInterruptsOnly(cause)) return yield* Effect.interrupt
+        const error = Cause.squash(cause)
+        const problem = problemOfCause(error)
+        const json = yield* Json
+        // An error whose report is out already adds nothing to stdout.
+        const reported = Predicate.hasProperty(error, "reported") && error.reported === true
+        if (json && !reported) yield* Console.log(JSON.stringify({ ok: false, ...problem }, replacer))
+        const hints = [
+          problem.next === undefined ? "" : `\nNext: ${problem.next}`,
+          problem.ask === undefined ? "" : `\nAsk first: ${problem.ask}`,
+        ]
+        const failed = new CliError.UserError({ userMessage: `${problem.message}${hints.join("")}`, cause: error })
+        if (!json && (yield* Monitor.detect).mode === "live") {
+          const terminal = yield* Terminal.Terminal
+          const left = yield* terminal.leave({
+            _tag: "Problem",
+            message: printable(problem.message),
+            ...(problem.next === undefined ? {} : { next: printable(problem.next) }),
+            ...(problem.ask === undefined ? {} : { ask: printable(problem.ask) }),
+          })
+          if (left) shownErrors.add(failed)
+        }
+        return yield* failed
+      }),
+    ),
   )
+
+// The command's fiber, joined; stopped, it's stopped and waited for, so what it does as it stops is
+// done while the terminal is still there.
+const joined = <A, E>(fiber: Fiber.Fiber<A, E>) =>
+  Fiber.join(fiber).pipe(Effect.onInterrupt(() => Fiber.interrupt(fiber)))
+
+// A message as text and nothing else: a terminal would act on a control character in it.
+const printable = (text: string) =>
+  Array.from(text)
+    .filter((character) => character === "\n" || (character >= " " && character !== "\u007f"))
+    .join("")

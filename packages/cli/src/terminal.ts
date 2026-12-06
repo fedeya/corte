@@ -1,92 +1,209 @@
-import * as Base64 from "effect/encoding/Base64"
-import type * as Screen from "./screen.ts"
+import { Worker } from "node:worker_threads"
+import * as Console from "effect/Console"
+import * as Context from "effect/Context"
+import * as Effect from "effect/Effect"
+import * as Option from "effect/Option"
+import * as Queue from "effect/Queue"
+import * as Schema from "effect/Schema"
+import * as Scope from "effect/Scope"
+import * as Cards from "./cards.ts"
+import * as Footer from "./footer.ts"
 
-// What the terminal a person runs corte in can show, from the variables it sets: how many colours,
-// and whether it draws a picture itself, at its own resolution, or only text, where a picture is
-// drawn in half blocks. Pure, so each terminal's answer can be tested.
+// The terminal a person runs a command at, while the command runs: a footer that shows what it's
+// doing, lines printed above it, and the card it leaves in the scrollback. OpenTUI draws them all,
+// on a worker thread of its own: a render keeps its thread busy for a moment at a time, and a
+// footer drawn there would freeze with it.
 
-/** The variables a terminal sets that say what it is. */
-export interface Environment {
-  readonly TERM?: string | undefined
-  readonly TERM_PROGRAM?: string | undefined
-  readonly COLORTERM?: string | undefined
-  readonly LC_TERMINAL?: string | undefined
-  readonly KITTY_WINDOW_ID?: string | undefined
-  readonly WT_SESSION?: string | undefined
-  readonly TMUX?: string | undefined
-  readonly STY?: string | undefined
-}
+/** What the command's thread tells the terminal's. */
+export const Request = Schema.Union([
+  /** Shows this at the foot of the terminal, or nothing. */
+  Schema.TaggedStruct("Show", { shows: Schema.NullOr(Footer.Shows) }),
+  /** Prints a line above the footer, as the console would. */
+  Schema.TaggedStruct("Say", { text: Schema.String }),
+  /** What the person typed, and what the terminal answered to a question about itself. */
+  Schema.TaggedStruct("Keys", { bytes: Schema.Uint8Array }),
+  /** Leaves this card in the scrollback, above the footer. */
+  Schema.TaggedStruct("Leave", { shown: Cards.Shown }),
+  /** Takes the footer away and gives the terminal back as it was. */
+  Schema.TaggedStruct("Close", {}),
+])
+export type Request = typeof Request.Type
 
-/** The variables `Environment` reads, by name. */
-export const variables = [
-  "TERM",
-  "TERM_PROGRAM",
-  "COLORTERM",
-  "LC_TERMINAL",
-  "KITTY_WINDOW_ID",
-  "WT_SESSION",
-  "TMUX",
-  "STY",
-] as const
+/** What the terminal's thread tells the command's. */
+export const Reply = Schema.Union([
+  Schema.TaggedStruct("Ready", {}),
+  /** A card is in the scrollback, or couldn't be drawn. */
+  Schema.TaggedStruct("Left", { drawn: Schema.Boolean }),
+  /** The person pressed ctrl-c: the terminal reads keys itself, so no signal comes. */
+  Schema.TaggedStruct("Interrupted", {}),
+  Schema.TaggedStruct("Closed", {}),
+])
+export type Reply = typeof Reply.Type
 
-// Terminals that show 24-bit colour without saying so in COLORTERM.
-const truecolorPrograms = new Set(["iTerm.app", "WezTerm", "ghostty", "vscode", "Hyper", "Tabby"])
+const encodeRequest = Schema.encodeSync(Request)
+const decodeReply = Schema.decodeUnknownOption(Reply)
 
-/** How many colours the terminal shows: 24-bit where it says so or is known to, else xterm's 256. */
-export const depthOf = (environment: Environment): Screen.Depth => {
-  const colorterm = environment.COLORTERM?.toLowerCase()
-  if (colorterm === "truecolor" || colorterm === "24bit") return "truecolor"
-  if (truecolorPrograms.has(environment.TERM_PROGRAM ?? "")) return "truecolor"
-  if (environment.WT_SESSION !== undefined && environment.WT_SESSION !== "") return "truecolor"
-  const term = environment.TERM ?? ""
-  return /kitty|ghostty|alacritty|wezterm|-direct$/.test(term) ? "truecolor" : "256"
-}
-
-/**
- * How a terminal draws a picture: kitty's graphics protocol (kitty, Ghostty), iTerm2's inline
- * images (iTerm2, WezTerm), or half blocks of text, which every colour terminal shows.
- */
-export type Pictures = "kitty" | "iterm" | "blocks"
-
-/**
- * How this terminal draws a picture. Inside tmux or screen, half blocks: they pass a picture's
- * escapes on only when set up to, and corte can't tell.
- */
-export const picturesOf = (environment: Environment): Pictures => {
-  const set = (value: string | undefined) => value !== undefined && value !== ""
-  const term = environment.TERM ?? ""
-  if (set(environment.TMUX) || set(environment.STY) || /^(tmux|screen)/.test(term)) return "blocks"
-  const program = environment.TERM_PROGRAM ?? ""
-  if (term === "xterm-kitty" || set(environment.KITTY_WINDOW_ID) || program === "ghostty" || term === "xterm-ghostty") {
-    return "kitty"
+/** The terminal, for as long as a command runs at one. */
+export class Terminal extends Context.Service<
+  Terminal,
+  {
+    /** Shows `shows` at the foot of the terminal, or nothing. */
+    readonly show: (shows: Footer.Shows | undefined) => Effect.Effect<void>
+    /** Leaves a card in the scrollback; `false` if the terminal couldn't draw it. */
+    readonly leave: (shown: Cards.Shown) => Effect.Effect<boolean>
   }
-  if (program === "iTerm.app" || program === "WezTerm" || environment.LC_TERMINAL === "iTerm2") return "iterm"
-  return "blocks"
+>()("corte/cli/Terminal") {}
+
+// The worker, from its source: a sibling of this module, built or not.
+const workerUrl = new URL(`./terminal-worker.${import.meta.url.endsWith(".ts") ? "ts" : "js"}`, import.meta.url)
+
+/** A worker drawing the terminal, and its replies. */
+interface Link {
+  readonly send: (request: Request) => void
+  readonly replies: Queue.Queue<Reply>
 }
 
-// A string terminator, which ends both protocols' escapes, so a line's width skips them whole.
-const ST = "\u001b\\"
+// The terminal's keys are read here, on the main thread, and handed to the worker: a worker that
+// reads a terminal in raw mode keeps the process alive after it lets go of it, in Bun.
+const keys = (send: (request: Request) => void) =>
+  Effect.acquireRelease(
+    Effect.sync(() => {
+      const forward = (bytes: Uint8Array) => send({ _tag: "Keys", bytes: new Uint8Array(bytes) })
+      if (process.stdin.isTTY) process.stdin.setRawMode(true)
+      process.stdin.on("data", forward)
+      process.stdin.resume()
+      return forward
+    }),
+    (forward) =>
+      Effect.sync(() => {
+        process.stdin.off("data", forward)
+        if (process.stdin.isTTY) process.stdin.setRawMode(false)
+        process.stdin.pause()
+      }),
+  )
+
+// Starts the worker and waits until it has the terminal: nothing if it can't, in a few seconds.
+const open = Effect.gen(function* () {
+  const replies = yield* Queue.unbounded<Reply>()
+  const worker = yield* Effect.acquireRelease(
+    Effect.sync(() => {
+      const started = new Worker(workerUrl)
+      started.on("message", (message: unknown) => {
+        const reply = decodeReply(message)
+        if (Option.isNone(reply)) return
+        // ctrl-c, as the shell would have sent it, for the runtime to interrupt the command.
+        if (reply.value._tag === "Interrupted") process.kill(process.pid, "SIGINT")
+        else Queue.offerUnsafe(replies, reply.value)
+      })
+      started.on("error", () => Queue.offerUnsafe(replies, { _tag: "Closed" }))
+      return started
+    }),
+    (started) =>
+      Effect.sync(() => started.postMessage(encodeRequest({ _tag: "Close" }))).pipe(
+        Effect.andThen(until(replies, "Closed")),
+        Effect.timeout("2 seconds"),
+        Effect.ignore,
+        // It has given the terminal back by now; whatever it still holds ends with it.
+        Effect.andThen(
+          Effect.sync(() => {
+            started.unref()
+            void started.terminate()
+          }),
+        ),
+      ),
+  )
+  const send = (request: Request) => worker.postMessage(encodeRequest(request))
+  yield* keys(send)
+  const ready = yield* until(replies, "Ready").pipe(Effect.timeoutOption("3 seconds"))
+  if (Option.isNone(ready) || ready.value._tag !== "Ready") return Option.none<Link>()
+  const link: Link = { send, replies }
+  return Option.some(link)
+})
+
+type Of<Tag extends Reply["_tag"]> = Extract<Reply, { readonly _tag: Tag }>
+
+const isOf = <Tag extends Reply["_tag"]>(reply: Reply, tag: Tag): reply is Of<Tag> => reply._tag === tag
+
+// The next reply of a kind, or that the worker closed.
+const until = <Tag extends Reply["_tag"]>(
+  replies: Queue.Queue<Reply>,
+  tag: Tag,
+): Effect.Effect<Of<Tag> | Of<"Closed">> =>
+  Queue.take(replies).pipe(
+    Effect.flatMap((reply) =>
+      isOf(reply, tag) ? Effect.succeed(reply) : isOf(reply, "Closed") ? Effect.succeed(reply) : until(replies, tag),
+    ),
+  )
 
 /**
- * A PNG drawn by kitty's graphics protocol in `columns × rows` cells from the cursor, which stays
- * where it is: the lines after it make room for it. Sent in chunks of 4096, as the protocol asks.
+ * Runs `effect` with the terminal: the worker starts the first time something is shown, and gives
+ * the terminal back when `effect` ends. Meanwhile what `effect` writes to the console is printed
+ * above the footer, so the two never tear.
  */
-export const kitty = (png: Uint8Array, columns: number, rows: number) => {
-  const data = Base64.encode(png)
-  const chunks: Array<string> = []
-  for (let at = 0; at < data.length; at += 4096) chunks.push(data.slice(at, at + 4096))
-  return chunks
-    .map((chunk, index) => {
-      const more = index < chunks.length - 1 ? 1 : 0
-      const keys = index === 0 ? `a=T,f=100,t=d,c=${columns},r=${rows},C=1,q=2,m=${more}` : `m=${more}`
-      return `\u001b_G${keys};${chunk}${ST}`
-    })
-    .join("")
-}
+export const session = <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, Exclude<R, Terminal>> =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const scope = yield* Effect.scope
+      let opened: Link | undefined
+      const link = yield* Effect.cached(
+        Scope.provide(
+          open.pipe(
+            Effect.tap((each) => Effect.sync(() => (opened = Option.getOrUndefined(each)))),
+            // Before the worker closes, the console writes to the terminal itself again.
+            Effect.tap(() => Effect.addFinalizer(() => Effect.sync(() => (opened = undefined)))),
+          ),
+          scope,
+        ),
+      )
+      const terminal = Terminal.of({
+        show: (shows) =>
+          Effect.gen(function* () {
+            const each = shows === undefined && opened === undefined ? Option.none() : yield* link
+            if (Option.isSome(each)) each.value.send({ _tag: "Show", shows: shows ?? null })
+          }),
+        leave: (shown) =>
+          Effect.gen(function* () {
+            const each = yield* link
+            if (Option.isNone(each)) return false
+            each.value.send({ _tag: "Leave", shown })
+            const reply = yield* until(each.value.replies, "Left")
+            return reply._tag === "Left" && reply.drawn
+          }),
+      })
+      const base = yield* Console.Console
+      const above =
+        (write: (...args: ReadonlyArray<unknown>) => void) =>
+        (...args: ReadonlyArray<unknown>) => {
+          if (opened === undefined) write(...args)
+          else opened.send({ _tag: "Say", text: args.map(text).join(" ") })
+        }
+      const routed: Console.Console = {
+        assert: (condition: boolean, ...args: ReadonlyArray<unknown>) => base.assert(condition, ...args),
+        clear: () => base.clear(),
+        count: (label) => base.count(label),
+        countReset: (label) => base.countReset(label),
+        debug: above((...args) => base.debug(...args)),
+        dir: (item: unknown, options?: unknown) => base.dir(item, options),
+        dirxml: (...args: ReadonlyArray<unknown>) => base.dirxml(...args),
+        error: above((...args) => base.error(...args)),
+        group: (...args: ReadonlyArray<unknown>) => base.group(...args),
+        groupCollapsed: (...args: ReadonlyArray<unknown>) => base.groupCollapsed(...args),
+        groupEnd: () => base.groupEnd(),
+        info: above((...args) => base.info(...args)),
+        log: above((...args) => base.log(...args)),
+        table: (data: unknown, properties?: ReadonlyArray<string>) => base.table(data, properties),
+        time: (label) => base.time(label),
+        timeEnd: (label) => base.timeEnd(label),
+        timeLog: (label?: string, ...args: ReadonlyArray<unknown>) => base.timeLog(label, ...args),
+        trace: (...args: ReadonlyArray<unknown>) => base.trace(...args),
+        warn: above((...args) => base.warn(...args)),
+      }
+      return yield* effect.pipe(
+        Effect.provideService(Terminal, terminal),
+        Effect.provideService(Console.Console, routed),
+      )
+    }),
+  )
 
-/**
- * A PNG drawn by iTerm2's inline images in `columns × rows` cells from the cursor, which ends on
- * its last row: the line after it is the one below the picture.
- */
-export const iterm = (png: Uint8Array, columns: number, rows: number) =>
-  `\u001b]1337;File=inline=1;size=${png.length};width=${columns};height=${rows};preserveAspectRatio=0:${Base64.encode(png)}${ST}`
+const text = (value: unknown) =>
+  typeof value === "string" ? value : value instanceof Error ? (value.stack ?? value.message) : JSON.stringify(value)

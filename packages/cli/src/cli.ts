@@ -45,13 +45,12 @@ import { doctor } from "./doctor.ts"
 import { generate } from "./make.ts"
 import * as Answer from "./answer.ts"
 import { answer, formatter, near, written } from "./answer.ts"
-import * as Cards from "./cards.ts"
+import type * as Cards from "./cards.ts"
 import { again, answering, flagValue, Hinted, Json, say } from "./report.ts"
 import * as Monitor from "./monitor.ts"
 import * as Position from "./position.ts"
-import * as Screen from "./screen.ts"
+import type * as Screen from "./screen.ts"
 import * as Preview from "./preview.ts"
-import * as Thumbnail from "./thumbnail.ts"
 import * as Skill from "./skill.ts"
 import type * as SkiaModule from "@corte/skia"
 import * as SpeechInstall from "@corte/core/internal/speech-install"
@@ -254,24 +253,23 @@ const frame = Command.make(
                 `${names.join(", ")}: [${crop.left}, ${crop.top}]–[${crop.right}, ${crop.bottom}] of the frame, ${scale}×`,
               ]),
         ],
-        (ink, size) =>
-          Effect.gen(function* () {
-            const fits = Cards.fitting(width, height, Math.min(size.columns - 8, 120), Math.max(6, size.rows - 9))
-            const shown = yield* Answer.shown(png, fits, size.pictures)
-            const shot = prepared.scenes.find(
-              ({ startFrame, durationInFrames }) => index >= startFrame && index < startFrame + durationInFrames,
-            )
-            return Cards.frame(ink, size.columns, {
-              file,
-              shown: Option.getOrUndefined(shown),
-              frame: index,
-              fps,
-              width,
-              height,
-              shot: shot?.name,
-              written: yield* written(output),
-            })
-          }),
+        Effect.gen(function* () {
+          const shot = prepared.scenes.find(
+            ({ startFrame, durationInFrames }) => index >= startFrame && index < startFrame + durationInFrames,
+          )
+          const card: Cards.Shown = {
+            _tag: "Frame",
+            file,
+            ...(shot === undefined ? {} : { shot: shot.name }),
+            picture: { png, width, height },
+            frame: index,
+            fps,
+            width,
+            height,
+            written: yield* written(output),
+          }
+          return card
+        }),
       )
     },
     (effect, { backend }) => effect.pipe(Effect.provide(rasterizer(backend)), Effect.scoped, meantAt, answering),
@@ -327,19 +325,17 @@ const inspect = Command.make(
           JSON.stringify(scene.root, null, 2),
           ...unfit,
         ],
-        (ink, { columns }) =>
-          Effect.succeed(
-            Cards.inspect(ink, columns, {
-              file,
-              frame: index,
-              fps: prepared.video.fps,
-              width: scene.width,
-              height: scene.height,
-              version: scene.version,
-              root: scene.root,
-              unfit,
-            }),
-          ),
+        Effect.succeed<Cards.Shown>({
+          _tag: "Inspect",
+          file,
+          frame: index,
+          fps: prepared.video.fps,
+          width: scene.width,
+          height: scene.height,
+          version: scene.version,
+          root: scene.root,
+          unfit,
+        }),
       )
     },
     Effect.scoped,
@@ -529,27 +525,28 @@ const timeline = Command.make(
               label: clip.caption ?? clip.source,
             })),
         }))
-      yield* answer({ video: withRatio(video), scenes, overlays, nests, sounds, warnings }, lines, (ink, { columns }) =>
-        Effect.succeed(
-          Cards.timeline(ink, columns, {
-            file,
-            frames: video.durationInFrames,
-            fps: video.fps,
-            shots: scenes.map((scene) => ({
-              startFrame: scene.startFrame,
-              endFrame: scene.startFrame + scene.durationInFrames,
-              label: scene.name,
-            })),
-            overlays: overlays.map((overlay) => ({
-              startFrame: overlay.startFrame,
-              endFrame: overlay.endFrame,
-              label: overlay.key,
-            })),
-            tracks,
-            nests: nests.map((nested) => nested.name),
-            warnings,
-          }),
-        ),
+      yield* answer(
+        { video: withRatio(video), scenes, overlays, nests, sounds, warnings },
+        lines,
+        Effect.succeed<Cards.Shown>({
+          _tag: "Timeline",
+          file,
+          frames: video.durationInFrames,
+          fps: video.fps,
+          shots: scenes.map((scene) => ({
+            startFrame: scene.startFrame,
+            endFrame: scene.startFrame + scene.durationInFrames,
+            label: scene.name,
+          })),
+          overlays: overlays.map((overlay) => ({
+            startFrame: overlay.startFrame,
+            endFrame: overlay.endFrame,
+            label: overlay.key,
+          })),
+          tracks,
+          nests: nests.map((nested) => nested.name),
+          warnings,
+        }),
       )
     },
     Effect.scoped,
@@ -586,21 +583,20 @@ const strip = Command.make(
           meantInList,
         ),
       )
-      yield* answer({ output }, [`Wrote ${output}`], (ink, size) =>
+      yield* answer(
+        { output },
+        [`Wrote ${output}`],
         Effect.gen(function* () {
           const fs = yield* FileSystem.FileSystem
           const png = yield* fs.readFile(output).pipe(Effect.orElseSucceed(() => new Uint8Array()))
-          const sheet = Option.getOrUndefined(Thumbnail.sizeOf(png))
-          const fits =
-            sheet === undefined
-              ? undefined
-              : Cards.fitting(sheet.width, sheet.height, Math.min(size.columns - 8, 160), Math.max(6, size.rows - 8))
-          const shown = fits === undefined ? Option.none() : yield* Answer.shown(png, fits, size.pictures)
-          return Cards.strip(ink, size.columns, {
+          const sheet = Option.getOrUndefined(Answer.picture(png))
+          const card: Cards.Shown = {
+            _tag: "Strip",
             file,
-            shown: Option.getOrUndefined(shown),
+            ...(sheet === undefined ? {} : { picture: sheet }),
             written: yield* written(output),
-          })
+          }
+          return card
         }),
       )
     },
@@ -680,7 +676,7 @@ const inProcesses = Effect.fnUntraced(function* ({
     how: `${backend} · ${shares} processes × ${each}`,
     shares: parts,
   })
-  const { render, answer } = yield* Monitor.watch(
+  const { render } = yield* Monitor.watch(
     plan,
     Effect.fnUntraced(function* (monitor) {
       if (monitor.mode === "lines") {
@@ -765,20 +761,19 @@ const inProcesses = Effect.fnUntraced(function* ({
   )
   const finished = yield* Effect.clockWith((clock) => clock.currentTimeMillis)
   const milliseconds = finished - started + prepareMs
-  yield* say(
+  yield* answer(
     { output, seconds: milliseconds / 1000, processes: shares },
-    answer.color
-      ? yield* cardOf(answer, render, {
-          output,
-          milliseconds,
-          prepareMs,
-          sceneMs: render.sceneMs,
-          rasterMs: render.rasterMs,
-          ffmpeg: undefined,
-          processes: shares,
-          memory: undefined,
-        })
-      : [`Wrote ${output} · ${seconds(finished - started)} in ${shares} processes`],
+    [`Wrote ${output} · ${seconds(finished - started)} in ${shares} processes`],
+    renderedOf(render, {
+      output,
+      milliseconds,
+      prepareMs,
+      sceneMs: render.sceneMs,
+      rasterMs: render.rasterMs,
+      ffmpeg: undefined,
+      processes: shares,
+      memory: undefined,
+    }),
   )
 })
 
@@ -823,22 +818,41 @@ const planOf = Effect.fnUntraced(function* ({
   return plan
 })
 
-/** The card a render leaves on a terminal, with the file's size and a link to it. */
-const cardOf = Effect.fnUntraced(function* (
-  ink: Screen.Ink,
+// A level as a card gets it: `null` where silence makes it infinite.
+const measured = (level: number) => (Number.isFinite(level) ? level : null)
+
+/** The card a render leaves on a terminal: its barcode, the file, and where the time went. */
+const renderedOf = Effect.fnUntraced(function* (
   render: Screen.Render,
-  written: Omit<Screen.Written, "url" | "size" | "shown">,
+  facts: {
+    readonly output: string
+    readonly milliseconds: number
+    readonly prepareMs: number
+    readonly sceneMs: number
+    readonly rasterMs: number
+    readonly ffmpeg: { readonly cpuSeconds: number; readonly wallSeconds: number } | undefined
+    readonly processes: number
+    readonly memory: number | undefined
+  },
 ) {
-  const fs = yield* FileSystem.FileSystem
-  const path = yield* Path.Path
-  const size = yield* fs.stat(written.output).pipe(
-    Effect.map((info) => Number(info.size)),
-    Effect.orElseSucceed(() => undefined),
-  )
-  const columns = yield* Monitor.answerColumns
-  const near = path.relative(path.resolve("."), written.output)
-  const shown = near.startsWith("..") ? written.output : near
-  return Screen.card(ink, render, { ...written, size, shown, url: `file://${path.resolve(written.output)}` }, columns)
+  const card: Cards.Shown = {
+    _tag: "Rendered",
+    count: render.count,
+    fps: render.fps,
+    width: render.width,
+    height: render.height,
+    shots: render.shots,
+    colors: Array.from(render.colors),
+    written: yield* written(facts.output),
+    milliseconds: facts.milliseconds,
+    prepareMs: facts.prepareMs,
+    sceneMs: facts.sceneMs,
+    rasterMs: facts.rasterMs,
+    ...(facts.ffmpeg === undefined ? {} : { ffmpeg: facts.ffmpeg }),
+    processes: facts.processes,
+    ...(facts.memory === undefined ? {} : { memory: facts.memory }),
+  }
+  return card
 })
 
 const render = Command.make(
@@ -908,7 +922,6 @@ const render = Command.make(
       const {
         result: [wallTime, encoder],
         render,
-        answer,
       } = yield* Monitor.watch(plan, (monitor) =>
         Effect.gen(function* () {
           if (monitor.mode === "lines") {
@@ -940,7 +953,7 @@ const render = Command.make(
       )
       const wallMs = Duration.toMillis(wallTime)
       const rss = yield* peakRssMiB
-      yield* say(
+      yield* answer(
         {
           output,
           seconds: (prepMs + wallMs) / 1000,
@@ -950,27 +963,26 @@ const render = Command.make(
           ...(encoder === undefined ? {} : { ffmpeg: encoder }),
           peakRssMiB: rss,
         },
-        answer.color
-          ? yield* cardOf(answer, render, {
-              output,
-              milliseconds: prepMs + wallMs,
-              prepareMs: prepMs,
-              sceneMs: render.sceneMs,
-              rasterMs: render.rasterMs,
-              ffmpeg: encoder,
-              processes: 1,
-              memory: rss,
-            })
-          : [
-              `Wrote ${output} · ${seconds(prepMs + wallMs)} total`,
-              `Prepare ${seconds(prepMs)} · scene ${seconds(render.sceneMs)} · raster ${seconds(render.rasterMs)}`,
-              ...(encoder === undefined
-                ? []
-                : [
-                    `FFmpeg ${encoder.cpuSeconds.toFixed(3)}s CPU · ${encoder.wallSeconds.toFixed(3)}s wall (includes input wait)`,
-                  ]),
-              `Bun peak RSS: ${rss.toFixed(1)} MiB`,
-            ],
+        [
+          `Wrote ${output} · ${seconds(prepMs + wallMs)} total`,
+          `Prepare ${seconds(prepMs)} · scene ${seconds(render.sceneMs)} · raster ${seconds(render.rasterMs)}`,
+          ...(encoder === undefined
+            ? []
+            : [
+                `FFmpeg ${encoder.cpuSeconds.toFixed(3)}s CPU · ${encoder.wallSeconds.toFixed(3)}s wall (includes input wait)`,
+              ]),
+          `Bun peak RSS: ${rss.toFixed(1)} MiB`,
+        ],
+        renderedOf(render, {
+          output,
+          milliseconds: prepMs + wallMs,
+          prepareMs: prepMs,
+          sceneMs: render.sceneMs,
+          rasterMs: render.rasterMs,
+          ffmpeg: encoder,
+          processes: 1,
+          memory: rss,
+        }),
       )
     },
     (effect, { backend }) =>
@@ -1017,10 +1029,17 @@ const captions = Command.make(
       yield* answer(
         { output, captions: cues.length },
         [`Wrote ${output} · ${cues.length} captions`, ...(note === undefined ? [] : [note])],
-        (ink, { columns }) =>
-          Effect.gen(function* () {
-            return Cards.captions(ink, columns, { file, fps, cues, note, written: yield* written(output) })
-          }),
+        Effect.gen(function* () {
+          const card: Cards.Shown = {
+            _tag: "Captions",
+            file,
+            fps,
+            cues,
+            ...(note === undefined ? {} : { note }),
+            written: yield* written(output),
+          }
+          return card
+        }),
       )
     },
     Effect.scoped,
@@ -1205,38 +1224,35 @@ const listen = Command.make(
         transcribe === undefined
           ? `To check the words too, install a model that hears: corte install hearing (${megabytes(SpeechInstall.hearing.size)})`
           : undefined
-      const card = (ink: Screen.Ink, { columns }: { readonly columns: number }) =>
-        Effect.succeed(
-          Cards.listen(ink, columns, {
-            file,
-            loudness: heard.loudness,
-            truePeak: heard.truePeak,
-            platform: MovieInternal.platformLoudness,
-            clear: MovieInternal.clearMargin,
-            fps,
-            hint,
-            warnings: heard.warnings,
-            lines: heard.lines.map((line) =>
-              line._tag === "Recording"
-                ? {
-                    startFrame: line.startFrame,
-                    margin: line.margin,
-                    who: "",
-                    text: `(recording ${line.name})`,
-                    understood: undefined,
-                    heard: line.transcript,
-                  }
-                : {
-                    startFrame: line.startFrame,
-                    margin: line.margin,
-                    who: line.speaker === undefined ? "" : `${line.speaker}: `,
-                    text: line.text,
-                    understood: line.understood,
-                    heard: line.transcript !== undefined && (line.understood ?? 1) < 1 ? line.transcript : undefined,
-                  },
-            ),
-          }),
-        )
+      const card = Effect.succeed<Cards.Shown>({
+        _tag: "Listen",
+        file,
+        loudness: measured(heard.loudness),
+        truePeak: measured(heard.truePeak),
+        platform: MovieInternal.platformLoudness,
+        clear: MovieInternal.clearMargin,
+        fps,
+        ...(hint === undefined ? {} : { hint }),
+        warnings: heard.warnings,
+        lines: heard.lines.map((line) =>
+          line._tag === "Recording"
+            ? {
+                startFrame: line.startFrame,
+                margin: measured(line.margin),
+                who: "",
+                text: `(recording ${line.name})`,
+                ...(line.transcript === undefined ? {} : { heard: line.transcript }),
+              }
+            : {
+                startFrame: line.startFrame,
+                margin: measured(line.margin),
+                who: line.speaker === undefined ? "" : `${line.speaker}: `,
+                text: line.text,
+                ...(line.understood === undefined ? {} : { understood: line.understood }),
+                ...(line.transcript !== undefined && (line.understood ?? 1) < 1 ? { heard: line.transcript } : {}),
+              },
+        ),
+      })
       yield* answer(
         heard,
         [
@@ -1326,40 +1342,38 @@ const check = Command.make(
             `${nest === undefined ? at(firstFrame) : `nest ${nest}, ${at(firstFrame)}`}  ${severity} ${code}${shot === undefined ? "" : ` in ${shot}`}: ${message} (on ${frames} ${frames === 1 ? "frame" : `frames, to frame ${lastFrame}`})`,
         ),
       ]
-      const card = (ink: Screen.Ink, { columns }: { readonly columns: number }) =>
-        Effect.succeed(
-          Cards.check(ink, columns, {
-            file,
-            frames: report.frames,
-            fps,
-            sections: [
-              {
-                title: "Not declared",
-                findings: report.undeclared.map(({ firstFrame, lastFrame, frames, message }) => ({
-                  frame: firstFrame,
-                  severity: "error" as const,
-                  text: `${message} (on ${frames} ${frames === 1 ? "frame" : `frames, to frame ${lastFrame}`})`,
-                })),
-              },
-              {
-                title: "Frames that don't build or draw",
-                findings: report.broken.map(({ firstFrame, frames, message }) => ({
-                  frame: firstFrame,
-                  severity: "error" as const,
-                  text: `${message}${frames === 1 ? "" : ` (and ${frames - 1} more ${frames === 2 ? "frame" : "frames"})`}`,
-                })),
-              },
-              {
-                title: "The picture",
-                findings: report.picture.map(({ firstFrame, lastFrame, frames, severity, code, shot, message }) => ({
-                  frame: firstFrame,
-                  severity,
-                  text: `${code}${shot === undefined ? "" : ` in ${shot}`}: ${message} (on ${frames} ${frames === 1 ? "frame" : `frames, to frame ${lastFrame}`})`,
-                })),
-              },
-            ],
-          }),
-        )
+      const card = Effect.succeed<Cards.Shown>({
+        _tag: "Check",
+        file,
+        frames: report.frames,
+        fps,
+        sections: [
+          {
+            title: "Not declared",
+            findings: report.undeclared.map(({ firstFrame, lastFrame, frames, message }) => ({
+              frame: firstFrame,
+              severity: "error" as const,
+              text: `${message} (on ${frames} ${frames === 1 ? "frame" : `frames, to frame ${lastFrame}`})`,
+            })),
+          },
+          {
+            title: "Frames that don't build or draw",
+            findings: report.broken.map(({ firstFrame, frames, message }) => ({
+              frame: firstFrame,
+              severity: "error" as const,
+              text: `${message}${frames === 1 ? "" : ` (and ${frames - 1} more ${frames === 2 ? "frame" : "frames"})`}`,
+            })),
+          },
+          {
+            title: "The picture",
+            findings: report.picture.map(({ firstFrame, lastFrame, frames, severity, code, shot, message }) => ({
+              frame: firstFrame,
+              severity,
+              text: `${code}${shot === undefined ? "" : ` in ${shot}`}: ${message} (on ${frames} ${frames === 1 ? "frame" : `frames, to frame ${lastFrame}`})`,
+            })),
+          },
+        ],
+      })
       if (found === 0) return yield* answer(report, lines, card)
       const message = `${found} ${found === 1 ? "thing" : "things"} to fix: declare what's named, fix the frames that fail, and make what overflows fit`
       if (yield* Json) yield* Console.log(JSON.stringify({ ok: false, code: "check_failed", message, ...report }))

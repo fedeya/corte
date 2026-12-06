@@ -35,6 +35,7 @@
           "effect/ui",
           "effect/reactivity"
         ],
+        "allowedExperimentalApis": ["@effect/ui-opentui"],
         "brandedSchemaClasses": ["Class", "TaggedClass", "Opaque"],
         "overrides": [
           { "include": ["packages/*/src/**/*.ts"], "options": { "namespaceImportPackages": ["effect", "@effect/*"] } }

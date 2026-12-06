@@ -4,13 +4,15 @@
   "private": true,
   "type": "module",
   "exports": {
-    ".": "./src/cli.ts"
+    ".": "./src/cli.ts",
+    "./terminal-worker": "./src/terminal-worker.ts"
   },
   "dependencies": {
     "@corte/core": "workspace:*",
     "@corte/skia": "workspace:*",
     "@effect/platform-bun": "4.2.0",
-    "@resvg/resvg-js": "2.6.2",
+    "@effect/ui-opentui": "4.2.0",
+    "@opentui/core": "0.9.13",
     "effect": "4.2.0"
   }
 }

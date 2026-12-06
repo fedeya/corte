@@ -1,12 +1,11 @@
-import { Worker } from "node:worker_threads"
+import { OpenTuiTest } from "@effect/ui-opentui/testing"
 import { describe, expect, it } from "@effect/vitest"
 import { ConfigProvider, Console, Effect, Sink, Stdio, Stream } from "effect"
+import * as Footer from "../packages/cli/src/footer.ts"
 import * as Monitor from "../packages/cli/src/monitor.ts"
-import * as Painter from "../packages/cli/src/painter.ts"
 import * as Screen from "../packages/cli/src/screen.ts"
-
-const ink: Screen.Ink = { color: true, depth: "truecolor" }
-const plain: Screen.Ink = { color: false }
+import * as Terminal from "../packages/cli/src/terminal.ts"
+import * as Tui from "../packages/cli/src/tui.ts"
 
 // A 16×9 picture, a gradient from red to blue.
 const picture = (width = 16, height = 9): Screen.Picture => {
@@ -20,99 +19,102 @@ const picture = (width = 16, height = 9): Screen.Picture => {
   return { width, height, rgba, transparent: false }
 }
 
-const renderOf = (lanes: number, count = 240): Screen.Render => {
-  const shares = Array.from({ length: lanes }, (_, index) => ({
-    from: Math.floor((count * index) / lanes),
-    to: Math.floor((count * (index + 1)) / lanes),
-  }))
-  const render: Screen.Render = {
-    file: "examples/turbina/Turbina.ts",
-    scene: undefined,
-    width: 1920,
-    height: 1080,
-    fps: 30,
-    how: "resvg · 16 at once",
-    offset: 0,
-    count,
-    shots: [
-      { name: "Avance", from: 0, to: 20 },
-      { name: "Pampas con un nombre muy largo que no entra", from: 20, to: 150 },
-      { name: "Spot", from: 150, to: count },
-    ],
-    lanes: shares.map((share) => ({ ...share, done: 30, head: share.from + 29, picture: picture() })),
-    colors: new Int32Array(count).fill(-1).map((_, index) => (index % 7 === 0 ? -1 : 0x33_66_99)),
-    startedAt: 0,
-    stamps: [900, 950, 1000],
-    speeds: [10, 20, 15, 30],
-    sceneMs: 120,
-    rasterMs: 2400,
-    phase: undefined,
-    memory: 812,
-  }
-  return render
-}
+// A render as the footer is shown it: `lanes` processes, thirty frames into their shares each.
+const renderingOf = (lanes: number, count = 240): Footer.Rendering => ({
+  _tag: "Rendering",
+  file: "examples/turbina/Turbina.ts",
+  width: 1920,
+  height: 1080,
+  fps: 30,
+  how: "resvg · 16 at once",
+  offset: 0,
+  count,
+  shots: [
+    { name: "Avance", from: 0, to: 20 },
+    { name: "Pampas con un nombre muy largo que no entra", from: 20, to: 150 },
+    { name: "Spot", from: 150, to: count },
+  ],
+  lanes: Array.from({ length: lanes }, (_, index) => {
+    const from = Math.floor((count * index) / lanes)
+    return { from, to: Math.floor((count * (index + 1)) / lanes), done: 30, head: from + 29, picture: picture() }
+  }),
+  colors: Array.from({ length: count }, (_, index) => (index % 7 === 0 ? -1 : 0x33_66_99)),
+  startedAt: 0,
+  at: 1000,
+  speed: 30,
+  speeds: [10, 20, 15, 30],
+  sceneMs: 120,
+  rasterMs: 2400,
+  memory: 812,
+})
+
+// The footer in a terminal `width` wide, told it's `columns × rows`: its text, row by row, and its
+// colours.
+const drawn = (shows: Footer.Shows, columns: number, rows: number, width = columns) =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const props = { shows, columns, rows }
+      const app = yield* OpenTuiTest.mount(Footer.Footer, props, {
+        width,
+        height: Footer.height(props),
+        renderables: Tui.renderables,
+      })
+      yield* app.settle
+      return { lines: app.captureFrame().split("\n"), spans: app.setup.captureSpans(), height: Footer.height(props) }
+    }),
+  )
 
 describe("the render monitor", () => {
-  it("never draws a line wider than the terminal, nor more lines than it has", () => {
-    for (const lanes of [1, 2, 4, 8]) {
-      for (const [columns, rows] of [
-        [40, 12],
-        [80, 24],
-        [120, 40],
-        [200, 60],
-        [300, 90],
-      ] as const) {
-        for (const shown of [ink, plain]) {
-          const lines = Screen.monitor(shown, renderOf(lanes), 1000, columns, rows)
-          expect(lines.length).toBeLessThan(rows)
-          for (const line of lines) expect(Screen.width(line)).toBeLessThan(columns)
+  it.effect("never draws past the terminal's edge, nor takes all its rows", () =>
+    Effect.gen(function* () {
+      for (const lanes of [1, 2, 4, 8]) {
+        for (const [columns, rows] of [
+          [40, 12],
+          [80, 24],
+          [120, 40],
+          [200, 60],
+        ] as const) {
+          const { lines, height } = yield* drawn(renderingOf(lanes), columns, rows, columns + 40)
+          expect(height, `${lanes} lanes at ${columns}×${rows}`).toBeLessThan(rows)
+          for (const line of lines) expect(line.slice(columns).trim(), `${lanes} lanes at ${columns}`).toBe("")
         }
       }
-    }
-  })
+    }),
+  )
 
-  it("shows the frame, the shot it's in and the timecode, in words a person reads", () => {
-    const text = Screen.monitor(plain, renderOf(1), 1000, 140, 50).join("\n")
-    expect(text).toContain("30/240")
-    expect(text).toContain("00:00:00:29")
-    expect(text).toContain("Pampas")
-    expect(text).toContain("Turbina.ts")
-  })
+  it.effect("shows how far it's got, the shot and the file, in words a person reads", () =>
+    Effect.gen(function* () {
+      const text = (yield* drawn(renderingOf(1), 140, 50)).lines.join("\n")
+      expect(text).toContain("30/240")
+      expect(text).toContain("Pampas")
+      expect(text).toContain("Turbina.ts")
+    }),
+  )
 
-  it("leaves a card no wider than the terminal, with the file and where the time went", () => {
-    const written: Screen.Written = {
-      output: "/tmp/out/film.mp4",
-      shown: "out/film.mp4",
-      url: "file:///tmp/out/film.mp4",
-      size: 11_500_000,
-      milliseconds: 26_900,
-      prepareMs: 2740,
-      sceneMs: 2320,
-      rasterMs: 326_000,
-      ffmpeg: { cpuSeconds: 11.4, wallSeconds: 24 },
-      processes: 1,
-      memory: 3037,
-    }
-    for (const columns of [40, 100, 200]) {
-      const lines = Screen.card(ink, renderOf(1), written, columns)
-      for (const line of lines) expect(Screen.width(line)).toBeLessThan(columns)
-    }
-    const text = Screen.card(plain, renderOf(1), written, 120).join("\n")
-    expect(text).toContain("wrote out/film.mp4")
-    expect(text).toContain("11.5 MB")
-    expect(text).toContain("prepare 2.74s")
-  })
+  it.effect("draws a picture in half blocks, its colours from the pixels under each cell", () =>
+    Effect.gen(function* () {
+      const { spans } = yield* drawn(renderingOf(1), 140, 50)
+      const blocks = spans.lines.flatMap((line) => line.spans).filter((span) => span.text.includes("▀"))
+      expect(blocks.length).toBeGreaterThan(0)
+      // Its left is red, its right blue.
+      const [first] = blocks
+      const last = blocks.at(-1)
+      expect(first?.fg.r).toBeGreaterThan(first?.fg.b ?? 1)
+      expect(last?.fg.b).toBeGreaterThan(last?.fg.r ?? 1)
+    }),
+  )
+
+  it.effect("spins while a command prepares, on one row", () =>
+    Effect.gen(function* () {
+      const { lines, height } = yield* drawn({ _tag: "Spinning", label: "preparing Film.ts", startedAt: 0 }, 80, 24)
+      expect(height).toBe(1)
+      expect(lines.join("\n")).toContain("preparing Film.ts")
+    }),
+  )
 
   it("tiles four 16:9 pictures two by two where that makes them largest", () => {
     expect(Screen.grid(4, 78, 22, 9 / 16)).toEqual({ perRow: 2, width: 36, height: 10 })
     expect(Screen.grid(2, 120, 20, 9 / 16).perRow).toBe(2)
-  })
-
-  it("draws a picture in half blocks, its colours from the pixels under each cell", () => {
-    const [line] = Screen.viewport(ink, picture(), 4, 1)
-    expect(Screen.width(line ?? "")).toBe(4)
-    // Its left is red, its right blue.
-    expect(line?.startsWith("\u001b[38;2;2")).toBe(true)
   })
 
   it("writes timecodes at the film's rate", () => {
@@ -135,58 +137,11 @@ describe("a render's parts", () => {
   })
 })
 
-describe("the painter", () => {
-  it("fills in what moves with time as it writes, so it moves while the render's thread is busy", () => {
-    const written: Array<string> = []
-    let now = 10_000
-    const painter = Painter.core(
-      (text) => written.push(text),
-      () => now,
-    )
-    const line = `${Screen.ticking.spin(0)} ${Screen.ticking.since(0, 10_000)}|${Screen.ticking.until(20_000, 10_000)}|${Screen.ticking.blink("●", 0)}|`
-    // As drawn, the line is as wide as what it shows.
-    expect(Screen.width(line)).toBe(1 + 1 + 7 + 1 + 7 + 1 + 1 + 1)
-    painter.show([line], 80)
-    painter.paint()
-    now = 72_000
-    painter.paint()
-    const screens = written.map(Screen.strip)
-    expect(screens[0]).toContain("10.0s  |10.0s  |●|")
-    expect(screens[1]).toContain("1m 12s |0.00s  | |")
-    painter.close()
-    expect(written.at(-1)?.endsWith("\u001b[?25h\u001b[?7h")).toBe(true)
-  })
-
-  it.effect(
-    "is one function that refers to nothing outside it, for a worker to run from its source",
-    () =>
-      Effect.gen(function* () {
-        const source = `
-        const { parentPort } = require("node:worker_threads")
-        const written = []
-        const painter = (${Painter.core.toString()})((text) => written.push(text), () => 0)
-        painter.show(["drawn"], 80)
-        painter.paint()
-        parentPort.postMessage(written.join(""))
-      `
-        const worker = new Worker(source, { eval: true })
-        const said = yield* Effect.callback<unknown>((resume) => {
-          worker.once("message", (message: unknown) => resume(Effect.succeed(message)))
-          worker.once("error", (error: unknown) => resume(Effect.succeed(error)))
-        })
-        yield* Effect.promise(() => worker.terminate())
-        expect(String(said)).toContain("drawn")
-      }),
-    // A thread can take a while to start while the rest of the suite runs.
-    20_000,
-  )
-})
-
-// The monitor as a program sees it, and as a terminal does.
-const run = <A, E>(effect: Effect.Effect<A, E, Stdio.Stdio>, terminal: boolean) =>
+// The monitor as a program sees it, and as a terminal does: what it said, and what it showed.
+const run = <A, E>(effect: Effect.Effect<A, E, Stdio.Stdio | Terminal.Terminal>, terminal: boolean) =>
   Effect.gen(function* () {
     const said: Array<string> = []
-    const written: Array<string> = []
+    const shown: Array<Footer.Shows | undefined> = []
     const say = (...args: ReadonlyArray<unknown>) => {
       said.push(args.map(String).join(" "))
     }
@@ -194,22 +149,28 @@ const run = <A, E>(effect: Effect.Effect<A, E, Stdio.Stdio>, terminal: boolean) 
     const stdio = Stdio.layerTest({
       stderrIsTerminal: Effect.succeed(terminal),
       stdoutIsTerminal: Effect.succeed(terminal),
-      stderr: () => Sink.forEach((chunk: string | Uint8Array) => Effect.sync(() => written.push(String(chunk)))),
+      stderr: () => Sink.drain,
     })
     const result = yield* effect.pipe(
       Effect.provide(stdio),
+      Effect.provideService(
+        Terminal.Terminal,
+        Terminal.Terminal.of({
+          show: (shows) => Effect.sync(() => shown.push(shows)),
+          leave: () => Effect.succeed(true),
+        }),
+      ),
       Effect.provideService(Console.Console, console),
-      Effect.provideService(Painter.Painter, Painter.inline),
       Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromEnv({ env: { TERM: "xterm-256color" } })),
     )
-    return { result, said, written: written.join("") }
+    return { result, said, shown }
   })
 
 const plan: Monitor.Plan = {
   file: "Film.ts",
   scene: undefined,
-  width: 16,
-  height: 9,
+  width: 1920,
+  height: 1080,
   fps: 30,
   how: "resvg · 4 at once",
   offset: 0,
@@ -220,30 +181,34 @@ const plan: Monitor.Plan = {
 
 const drawAll = (monitor: Monitor.Monitor) =>
   Stream.range(0, plan.count - 1).pipe(
-    Stream.runForEach((index) => monitor.drawn({ lane: 0, index, picture: picture(), sceneMs: 1, rasterMs: 2 })),
+    Stream.runForEach((index) =>
+      monitor.drawn({ lane: 0, index, picture: picture(480, 270), sceneMs: 1, rasterMs: 2 }),
+    ),
   )
 
 describe("watching a render", () => {
   it.effect("tells a program how far it's got at each tenth, not each frame", () =>
     Effect.gen(function* () {
-      const { said } = yield* run(Monitor.watch(plan, drawAll), false)
+      const { said, shown } = yield* run(Monitor.watch(plan, drawAll), false)
       expect(said).toHaveLength(10)
       expect(said[0]).toBe("Drew 10/95 frames · 10%")
       expect(said.at(-1)).toBe("Drew 95/95 frames · 100%")
+      expect(shown).toEqual([])
     }),
   )
 
-  it.effect("at a terminal, draws above nothing it doesn't own and leaves the cursor as it found it", () =>
+  it.effect("at a terminal, shows the render in the footer, its pictures shrunk, and takes it away", () =>
     Effect.gen(function* () {
-      const { said, written } = yield* run(
-        Monitor.watch(plan, (monitor) => drawAll(monitor).pipe(Effect.andThen(Console.error("a warning")))),
-        true,
-      )
-      // What the render said while the monitor was up comes out above it, on stderr.
+      const { said, shown } = yield* run(Monitor.watch(plan, drawAll), true)
       expect(said).toEqual([])
-      expect(written).toContain("a warning\u001b[0m\r\n")
-      expect(written.startsWith("\u001b[?25l\u001b[?7l")).toBe(true)
-      expect(written.endsWith("\u001b[?25h\u001b[?7h")).toBe(true)
+      const renders = shown.filter((shows) => shows?._tag === "Rendering")
+      expect(renders.length).toBeGreaterThan(0)
+      // Not every frame: a dozen times a second at most, and the clock stands still here.
+      expect(renders.length).toBeLessThan(plan.count)
+      for (const shows of renders) {
+        for (const lane of shows.lanes) expect(lane.picture?.width ?? 0).toBeLessThanOrEqual(192)
+      }
+      expect(shown.at(-1)).toBeUndefined()
     }),
   )
 })

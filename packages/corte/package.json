@@ -50,6 +50,8 @@
     "build": "tsdown && bun ../../scripts/manifest.ts"
   },
   "dependencies": {
+    "@effect/ui-opentui": "4.2.0",
+    "@opentui/core": "0.9.13",
     "@resvg/resvg-js": "2.6.2",
     "image-size": "2.3.0",
     "wawoff2": "2.0.1"
