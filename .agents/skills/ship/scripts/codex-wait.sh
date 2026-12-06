@@ -89,4 +89,18 @@ if [ -n "$threads" ]; then
   exit 1
 fi
 [ "$status" = completed ] || exit 1
-echo "No open Codex threads."
+
+# A push while this waited leaves a verdict on a head that is no longer the pull request's.
+now=$(gh pr view "$pr" --json headRefOid -q .headRefOid)
+if [ "$now" != "$head" ]; then
+  echo "The head moved to ${now:0:8} while Codex reviewed ${head:0:8}: wait again with --ask."
+  exit 2
+fi
+
+# Findings on this head with no thread open were each answered and resolved: a finding that
+# wasn't a bug keeps the head it was found on.
+if [ "$unresolved" = true ]; then
+  echo "Every thread Codex opened on this head is resolved."
+else
+  echo "No open Codex threads."
+fi

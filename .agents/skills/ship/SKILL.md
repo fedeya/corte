@@ -114,10 +114,13 @@ gh pr merge <pr> --squash --delete-branch --match-head-commit <sha>
 ```
 
 If `main` moved and the branch conflicts, rebase it on `origin/main`, run the checks again and
-push with `--force-with-lease`. A rebase that changes code takes another Codex review, which
-counts as a round. For a stack, `gh stack merge <pr> --squash --yes` merges every pull request
-up to `<pr>` in one all-or-nothing step, so each of them must be ready first; `gh stack rebase`
-and `gh stack push` keep the branches above it on their new base.
+push with `--force-with-lease`. The rebased branch has a new head, so it takes a new review
+(`codex-wait.sh <pr> --ask`) before the merge; that review counts as a round.
+
+For a stack, `gh stack merge <pr> --squash --yes` merges every pull request up to `<pr>` in one
+all-or-nothing step, and it has no `--match-head-commit`. So run `codex-wait.sh` on each pull
+request in it right before, and merge only if each one exits 0 on its current head. `gh stack
+rebase` and `gh stack push` keep the branches above on their new base.
 
 ## 8. Report
 
