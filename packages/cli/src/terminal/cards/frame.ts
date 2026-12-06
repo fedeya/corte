@@ -26,7 +26,33 @@ export const frame = <M>(h: Tui.H<M>, facts: Frame, width: number, rows: number)
     facts.picture === undefined ? null : framed(h, facts.picture, Math.min(width - 8, 120), Math.max(6, rows - 9)),
     facts.picture === undefined ? null : Tui.blank(h),
     ...wrote(h, facts.written, width),
+    ...measured(h, facts.measure, width),
     ...losses(h, facts.warnings, width),
+  ]
+}
+
+/** What building and drawing the frame took, warm, and what drawing it was made of, as many as fit. */
+const measured = <M>(h: Tui.H<M>, measure: Frame["measure"], width: number) => {
+  if (measure === undefined) return []
+  const parts = measure.parts
+    .filter((part) => part.ms >= 0.1)
+    .map((part) => `${part.kind}${part.name === undefined ? "" : ` ${part.name}`} ${Screen.perFrame(part.ms, 1)}`)
+  return [
+    Tui.blank(h),
+    Tui.line(h).children(
+      Tui.dim(h, "took    "),
+      Tui.fg(h, palette.magenta, "scene"),
+      " ",
+      Tui.value(h, Screen.perFrame(measure.sceneMs, 1)),
+      Tui.dim(h, " · "),
+      Tui.fg(h, palette.cyan, "raster"),
+      " ",
+      Tui.value(h, Screen.perFrame(measure.rasterMs, 1)),
+      Tui.dim(h, ` · warm, the middle of ${measure.runs}`),
+    ),
+    ...(parts.length === 0
+      ? []
+      : Tui.wrapped(h, width, [Tui.dim(h, "parts   ")], 8, parts.join(" · "), (row) => Tui.value(h, row))),
   ]
 }
 

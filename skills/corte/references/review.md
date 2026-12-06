@@ -194,6 +194,21 @@ second render to find its slow part:
   drawn in TypeScript holds the main thread, the other frames in flight wait, and their wait shows
   as scene or raster time they didn't spend: trust a shot's `fps` and its `parts` over one frame's
   split.
+- `slowestFrameAlone`: once the render is done, the slowest shot's slowest frame drawn again alone,
+  warm, three times: its building, its drawing and its `parts`, the middle run's, without the wait
+  of a render, its sources drawn on the main thread as `corte frame --measure` draws them. This is
+  what the frame costs.
+- `findings`: what the measures show, each with a `code`, a `message` and, when there's one, the
+  command to run `next`. `one_thread`: a shot that took a fifth of the drawing or more kept under
+  1.5 cores busy, so it waits on one thread or on the GPU; `next` renders again in processes, which
+  helps views and sources given `prepare`, drawn on one thread a process (run it, and compare). `slow_frame`: what `slowestFrameAlone`
+  found, and the `corte frame … --measure` that measures it again. `memory_grows`: memory that
+  kept growing over the second half of a process's frames, likely a cache in a source that keeps
+  every frame. `preparing`: preparing took much of the render, and what most of it was.
+
+To make a slow frame cheaper, measure it alone before and after each change:
+`corte frame Film.ts --at <frame> --output out/slow.png --measure --json` gives its `measure`, with
+`sceneMs`, `rasterMs` and `parts`, in a few seconds instead of a render.
 
 At a terminal the card shows the same: a row per shot with its rate, a bar of a frame's cost,
 building in magenta and raster in cyan, and the cores it kept busy, then the slowest frames, the

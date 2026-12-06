@@ -98,6 +98,15 @@ export const Frame = Schema.TaggedStruct("Frame", {
   shot: Schema.optional(Schema.String),
   written: Written,
   warnings: Schema.Array(Schema.String),
+  /** With `--measure`: what building and drawing it took, warm, and what drawing it was made of. */
+  measure: Schema.optional(
+    Schema.Struct({
+      sceneMs: Schema.Finite,
+      rasterMs: Schema.Finite,
+      parts: Schema.Array(Measure.Part),
+      runs: Schema.Int,
+    }),
+  ),
 })
 export type Frame = typeof Frame.Type
 
@@ -281,6 +290,10 @@ export const Rendered = Schema.TaggedStruct("Rendered", {
   /** What drawing the frames was made of, and preparing, added up, the longest first. */
   parts: Schema.Array(Measure.Part),
   prepareParts: Schema.Array(Measure.Part),
+  /** What the measures show, with the command to run next when there's one. */
+  findings: Schema.Array(
+    Schema.Struct({ code: Schema.String, message: Schema.String, next: Schema.optional(Schema.String) }),
+  ),
 })
 
 export type Rendered = typeof Rendered.Type

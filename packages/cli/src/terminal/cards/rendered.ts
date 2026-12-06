@@ -100,6 +100,7 @@ export const rendered = <M>(h: Tui.H<M>, facts: Rendered, width: number) => {
           Tui.value(h, Screen.mebibytes(facts.memory)),
           Tui.dim(h, facts.processes > 1 ? " peak, the processes' added" : " peak"),
         ),
+    ...findingRows(h, facts, width),
   ]
 }
 
@@ -206,3 +207,19 @@ const partsRow = <M>(
   if (shown.length === 0) return null
   return Tui.line(h).children(Tui.dim(h, label), Tui.value(h, shown.join(" · ")), Tui.dim(h, each))
 }
+
+/** What the measures show, read whole, each with the command to run next under it. */
+const findingRows = <M>(h: Tui.H<M>, facts: Rendered, width: number) =>
+  facts.findings.length === 0
+    ? []
+    : [
+        Tui.blank(h),
+        ...facts.findings.flatMap((finding) => [
+          ...Tui.wrapped(h, width, [Tui.marks.warn(h), " "], 2, finding.message, (row) => Tui.value(h, row)),
+          ...(finding.next === undefined
+            ? []
+            : Tui.wrapped(h, width, ["  ", Tui.fg(h, palette.cyan, "→"), " "], 4, finding.next, (row) =>
+                Tui.fg(h, palette.cyan, row),
+              )),
+        ]),
+      ]
