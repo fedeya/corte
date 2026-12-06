@@ -5,6 +5,8 @@
 // Every picture is corte's own output, which features/stills.sh renders into public/features: the
 // films in features/, each of which compiles with the site, and frames of the example films.
 
+import { featuresTitle } from "./pageTitles.ts"
+
 /** A picture corte made, in public/, and what it shows. */
 export interface Picture {
   readonly _tag: "Picture"
@@ -41,7 +43,7 @@ export const picture = (still: string, alt: string): Picture => ({ _tag: "Pictur
 export const terminal = (...lines: ReadonlyArray<string>): Terminal => ({ _tag: "Terminal", text: lines.join("\n") })
 
 export const page = {
-  title: "Features",
+  title: featuresTitle,
   headline: "Everything a film needs, in one TypeScript file.",
   summary:
     "Picture, 3D, voices, music and captions, edited as an Effect program, and commands that tell you, or your agent, what every frame shows and how the mix sounds. Every picture on this page is corte's own output.",

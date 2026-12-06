@@ -1,4 +1,3 @@
-import { Head } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { Schema } from "effect"
 import { type Beat, type Change, type Film, loop, page, type Section, sections, type Still } from "../agents.ts"
@@ -212,7 +211,6 @@ export const agentsPage = (data: unknown) => {
     init: () => ({}),
     update: ($) => $.model,
     head: () => [
-      Head.title(page.title),
       Seo.description(page.summary),
       ...Seo.card(agentsCard, `Clac, corte's clapperboard, on a stage beside “${page.headline}”`),
       Seo.article({ title: page.title, description: page.summary, path }),

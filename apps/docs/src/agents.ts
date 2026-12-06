@@ -9,9 +9,10 @@
 // made once (agents.sh runs the dry run).
 
 import { type Cameo, type Picture, picture, type Terminal, terminal } from "./features.ts"
+import { agentsTitle } from "./pageTitles.ts"
 
 export const page = {
-  title: "For agents",
+  title: agentsTitle,
   headline: "Eyes and ears, in text.",
   summary:
     "An agent can't watch a render or listen to a mix. corte tells it what's on screen and in the mix, and what to change when something's off.",

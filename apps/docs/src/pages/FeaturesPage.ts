@@ -1,4 +1,4 @@
-import { Head, UiSchema } from "effect/ui"
+import { UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { Schema } from "effect"
 import { featuresCard } from "../cards.ts"
@@ -230,7 +230,6 @@ export const featuresPage = (data: unknown) => {
     init: () => ({ tab: 0 }),
     update: ($, message) => FeaturesMessage.match(message, { Selected: ({ tab }) => ({ ...$.model, tab }) }),
     head: () => [
-      Head.title(page.title),
       Seo.description(page.summary),
       ...Seo.card(featuresCard, `Clac, corte's clapperboard, on a stage beside “${page.headline}”`),
       Seo.article({ title: page.title, description: page.summary, path }),

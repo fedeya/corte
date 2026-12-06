@@ -2,11 +2,13 @@ import "./global.css"
 import { Command, Head, Router, UiSchema } from "effect/ui"
 import { Html, HtmlHead } from "effect/ui/html"
 import { Schema } from "effect"
-import { guides as guideIndex } from "./guides.ts"
+import { findGuide, guides as guideIndex } from "./guides.ts"
+import { modules } from "./modules.ts"
 import { Home } from "./pages/Home.ts"
 import { agentsPage, featuresPage, guidePages, referencePages } from "./pages/lazy.ts"
 import docs from "./pages/docs.module.css"
 import { Lost } from "./pages/Lost.ts"
+import { agentsTitle, featuresTitle, referenceTitle } from "./pageTitles.ts"
 import { SiteRoute } from "./routes.ts"
 import * as Seo from "./seo.ts"
 import styles from "./App.module.css"
@@ -78,20 +80,29 @@ export const App = Html.component({
       NotFound: () => [],
     }),
   ],
-  // The home's title is the site's: "corte" and what it is. A page under it says what it is first,
-  // the site after; the lost page says so. Every page is known by its route's path, but the lost
-  // one, which no search should list. A page gives its own title and description, and `Seo.mirror`
-  // writes them into the card a link unfurls as.
-  head: ($) => [
-    Head.title($.model.route._tag === "NotFound" ? "Page not found · corte" : "corte — Give your agent a film studio"),
-    Head.titleTemplate((title) => `${title} · corte`),
-    HtmlHead.lang("en"),
-    Seo.description(Seo.siteDescription),
-    $.model.route._tag === "NotFound" ? Seo.noindex : Seo.canonical(SiteRoute.print($.model.route)),
-    HtmlHead.meta({ property: "og:type", content: $.model.route._tag === "Home" ? "website" : "article" }),
-    ...Seo.site,
-    Seo.mirror,
-  ],
+  head: ({ model: { route } }) => {
+    // The route already has enough information to title the page while its chunk loads.
+    const title = SiteRoute.match(route, {
+      Home: () => "TypeScript video library for coding agents",
+      Features: () => featuresTitle,
+      Agents: () => agentsTitle,
+      Guide: ({ params }) => findGuide(params.slug)?.title,
+      Reference: ({ params }) => {
+        const module = modules.find(({ slug }) => slug === params.module)
+        return module === undefined ? undefined : referenceTitle(module.name)
+      },
+      NotFound: () => undefined,
+    })
+    return [
+      Head.title(`${title ?? "Page not found"} · ${Seo.siteName}`),
+      HtmlHead.lang("en"),
+      Seo.description(Seo.siteDescription),
+      title === undefined ? Seo.noindex : Seo.canonical(SiteRoute.print(route)),
+      HtmlHead.meta({ property: "og:type", content: route._tag === "Home" ? "website" : "article" }),
+      ...Seo.site,
+      Seo.mirror,
+    ]
+  },
   view: (h, { route }) => {
     const section = route._tag
 
