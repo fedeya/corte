@@ -16,9 +16,19 @@ resolver = "3"
 [dependencies]
 anyhow = "1"
 base64 = "0.22"
-fframes_skia_renderer = { version = "=1.4.2-rc.11", features = ["metal"] }
+fframes_skia_renderer = "=1.4.2-rc.11"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 skia-safe = { version = "=0.153.3", features = ["no-compile"] }
 usvgr = "=0.50.3"
+
+# The GPU backend each platform has. Only the benchmark draws on the GPU (Metal); the addon draws on
+# the CPU everywhere. Elsewhere it asks for Vulkan because Skia's prebuilt binaries for Linux and
+# Windows come with it: without it, skia-bindings would build Skia from source, which no-compile
+# refuses.
+[target.'cfg(target_os = "macos")'.dependencies]
+fframes_skia_renderer = { version = "=1.4.2-rc.11", features = ["metal"] }
+
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+fframes_skia_renderer = { version = "=1.4.2-rc.11", features = ["vulkan"] }

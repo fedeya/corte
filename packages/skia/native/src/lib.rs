@@ -3,9 +3,10 @@ use std::io::Cursor;
 use std::sync::Arc;
 
 use anyhow::{Context, Result, ensure};
+#[cfg(target_os = "macos")]
+use fframes_skia_renderer::metal::SkiaMetalCtx;
 use fframes_skia_renderer::{
     SkiaBackend, SkiaCpuCtx,
-    metal::SkiaMetalCtx,
     render::{RenderCache, render_tree},
 };
 use image::{ExtendedColorType, ImageEncoder, codecs::png::PngEncoder};
@@ -105,6 +106,7 @@ impl Rasterizer {
         Self::new(SkiaCpuCtx::new(width as usize, height as usize))
     }
 
+    #[cfg(target_os = "macos")]
     pub fn metal(width: i32, height: i32) -> Result<Self> {
         ensure!(width > 0 && height > 0, "empty surface");
         Self::new(SkiaMetalCtx::new(width as usize, height as usize)?)

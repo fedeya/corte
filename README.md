@@ -96,8 +96,8 @@ The [docs site](apps/docs) has the guides and the API reference.
   their speaker, and can follow one another with no frames counted.
 - **Sound effects and filters**: whooshes, impacts, clicks and chimes synthesized in TypeScript,
   and per-clip filters such as a megaphone, a radio, a telephone or a hall.
-- **Rendering**: resvg everywhere, or Skia (macOS ARM64), which decodes images once and draws
-  several frames at once. Frames reach FFmpeg in order through stdin, with no files in between.
+- **Rendering**: resvg, or Skia, which decodes images once and draws several frames at once.
+  Both run on macOS, Linux and Windows, on x64 and ARM64. Frames reach FFmpeg in order through stdin, with no files in between.
 - **Effect all the way**: services and layers for the rasterizer, the encoder and the assets,
   Schema at every boundary, scopes for every process and temporary file, and errors whose
   `reason` you match with `Effect.catchReason`.
@@ -115,9 +115,8 @@ bundles into the one published package, `corte`. As in Effect, every module is a
 | [`packages/cli`](packages/cli) (`@corte/cli`) | The `corte` command, the preview server included. Runs on Bun. | Inside `corte` |
 | [`packages/skia`](packages/skia) (`@corte/skia`) | The Skia rasterizer and its Rust addon. | Inside `corte` |
 | [`packages/corte`](packages/corte) (`corte`) | The published facade: re-exports the internal packages, bundled with their types. | Yes |
-| [`packages/skia-darwin-arm64`](packages/skia-darwin-arm64) | The Skia addon built for macOS ARM64, an optional dependency installed only where it runs. | Yes, with `corte` |
-| [`packages/space-native`](packages/space-native) | The 3D renderer behind `Space`: Rust, wgpu and WGSL shaders, built as a Node addon. | Inside its platform package |
-| [`packages/space-darwin-arm64`](packages/space-darwin-arm64) | The 3D renderer built for macOS ARM64, drawing through Metal; an optional dependency like Skia's. | Yes, with `corte` |
+| [`packages/space-native`](packages/space-native) | The 3D renderer behind `Space`: Rust, wgpu and WGSL shaders, built as a Node addon. | Inside its platform packages |
+| [`packages/natives`](packages/natives) | The two addons built for each platform, `corte-skia-<platform>` and `corte-space-<platform>`: optional dependencies, installed only where they run. Written by `bun scripts/natives.ts sync` from the table in [`scripts/packages.ts`](scripts/packages.ts). | Yes, with `corte` |
 | [`apps/docs`](apps/docs) | The docs site, an Effect UI app prerendered to static HTML and deployed to Vercel. | No |
 
 `examples/`, `tests/` and `benchmarks/` import `corte` like any user would; in the repo it
@@ -129,8 +128,8 @@ bun run check          # types, the API reference, and the docs site's types
 bun run test           # vitest, with FFmpeg and ffprobe on PATH
 bun run build          # packages/corte/dist and its package.json
 bun run pack:check     # every entry point ships, and nothing imports @corte/*
-bun run build:skia     # the Skia addon, with Rust and the Xcode command line tools
-bun run build:space    # the 3D renderer, with Rust
+bun run build:skia     # the Skia addon for this machine, with Rust (and libclang and fontconfig on Linux)
+bun run build:space    # the 3D renderer for this machine, with Rust
 bun run docs           # the docs site, in development
 bun run docs:build     # the API reference and the prerendered site in apps/docs/dist
 ```
@@ -140,8 +139,9 @@ A change that users will notice gets a changeset (`bunx changeset`). On main, th
 while changesets are pending; merging it stages the packages on npm through trusted publishing
 and tags the release on GitHub. Nothing is public until a maintainer approves each staged package
 with 2FA (each package's Staged Packages tab on npmjs.com, or `npm stage approve`), the platform
-packages before `corte-video`. From a Mac, `bun run release` publishes whatever npm doesn't have
-yet, asking for npm's second factor in the browser.
+packages before `corte-video`. By hand, `bun run release` publishes whatever npm doesn't have yet,
+asking for npm's second factor in the browser, once every platform's addon is in its package
+(a run of the [Natives](.github/workflows/natives.yml) workflow keeps them as artifacts).
 
 ## Examples
 

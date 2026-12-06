@@ -88,7 +88,7 @@ export const Melting = Video.view({
 
 A shader that doesn't compile fails before the first frame, with the compiler's message pointing at the line. A 1080p frame takes about 3 ms.
 
-Shaders and 3D run on corte's GPU renderer, which today is built for macOS on Apple silicon. A film that uses one needs `Pixels.Gpu`, and says so in its type. The `corte` command provides it; your own program provides `Pixels.Gpu.layer`.
+Shaders and 3D run on corte's GPU renderer, built for macOS, Linux and Windows: Metal, Vulkan, and Direct3D 12 or Vulkan. A film that uses one needs `Pixels.Gpu`, and says so in its type. The `corte` command provides it; your own program provides `Pixels.Gpu.layer`.
 
 ## 3D
 

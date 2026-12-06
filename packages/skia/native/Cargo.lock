@@ -94,6 +94,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "ash"
+version = "0.38.0+1.3.281"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0bb44936d800fea8f016d7f2311c6a4f97aebd5dc86f09906139ec848cf3a46f"
+dependencies = [
+ "libloading 0.8.9",
+]
+
+[[package]]
 name = "autocfg"
 version = "1.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -610,6 +619,7 @@ version = "1.4.2-rc.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3728dd8cee67c89ca668aa14f1b83de7e840fdf6ac68bea8b0e00b9dc55c63fe"
 dependencies = [
+ "ash",
  "core-foundation",
  "fframes",
  "foreign-types-shared",

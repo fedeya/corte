@@ -538,12 +538,12 @@ h.pixels.source(Bend.with({ t: frame / 30, swirl: 1.5 }))
   `bilinear` and `nearest` are samplers. `with` takes the params as the Schema's `make` does: a
   field with a constructor default may be left out, an optional one is 0 in the shader. A compile
   error fails the source with the line in `wgsl`. It's still pure: pass the time as a param, no
-  state carries between frames. It runs where `Space` does (macOS on Apple silicon today) and
+  state carries between frames. It runs where `Space` does (macOS, Linux, Windows) and
   costs about 3 ms a 1080p frame; the input's own drawing usually costs more. Keep a
   `Pixels.source` on the CPU for what isn't a pixel at a time (sorting a column) or needs doubles
   (a deep fractal zoom).
 - `Space.source(name, { meshes, textures })` is a 3D world drawn on the GPU (native addon,
-  macOS on Apple silicon today). Meshes: `Space.box({ width, height, depth, radius })`,
+  macOS, Linux and Windows). Meshes: `Space.box({ width, height, depth, radius })`,
   `plane({ width, height, repeat })`, `sphere`, `cylinder`, `lathe({ profile })`,
   `extrude({ shape, depth })`, `combine(parts)`, `text(text, { font, depth })`,
   `file(url, { size })` for OBJ, glTF and GLB (skins and animation clips included);
@@ -772,7 +772,7 @@ Every command that takes a film also takes `--nest <name>`, to work on one nest 
 own time, its shots as scenes: `corte timeline Film.ts --nest replay` lists them, and
 `corte render Film.ts --nest replay --output out/replay.mp4` renders it alone, its sound included.
 
-`--backend skia-cpu` (macOS ARM64) decodes images once and is faster on image-heavy films; it is
+`--backend skia-cpu` decodes images once and is faster on image-heavy films; it is
 also what the preview and strips use when passed. `--processes 4` renders a film whose frames are
 costly to build (sources of pixels, 3D) in four processes, each its share of the frames, joined
 without encoding again. `--scene` renders one shot, its transition included, so scene renders

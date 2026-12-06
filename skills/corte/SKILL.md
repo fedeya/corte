@@ -2,7 +2,7 @@
 name: corte
 description: Makes finished videos with corte, the TypeScript-to-MP4 library, from a one-line idea to a reviewed MP4. Use whenever the user wants a video, film, animation, motion graphic, sketch or skit, explainer, trailer, teaser, launch or product video, ad, music video, trip, data story, short, reel or story made with corte, or asks to write, storyboard, animate, voice, score, edit, review or render one, even if they don't name corte. Learns the person's taste, runs a writers' room that pitches and judges ideas on the rules of that kind of video, picks a look from style frames, writes a timed script and a score, builds every shot, checks it from its frames and a rhythm report, and delivers for each platform. Also use for any work on a corte composition (Video.view, Film.composition, corte preview or corte render).
 license: MIT
-compatibility: Requires Bun, FFmpeg and the corte package. 3D (Space) draws on macOS with Apple silicon. Spoken lines need `corte install speech`.
+compatibility: Requires Bun, FFmpeg and the corte package. 3D (Space) draws on macOS, Linux (Vulkan) and Windows. Spoken lines need `corte install speech`.
 metadata:
   version: "0.1.0"
 ---
@@ -71,8 +71,9 @@ repository.
 - An animation longer than its shot is cut off mid-move at the cut. Check the last frames of
   every shot.
 - MP4 has no alpha; MOV and WebM keep it. GIF has no sound.
-- Space (3D) needs the native renderer that ships for macOS on Apple silicon; elsewhere it fails
-  with a `SourceError` whose reason is `GpuFailedError`, before the first frame; `corte doctor` says what to install.
+- Space (3D) needs the native renderer, which ships for macOS, Linux and Windows; on Linux it needs
+  a Vulkan driver (`mesa-vulkan-drivers` draws without a GPU). Where it can't open it fails with a
+  `SourceError` whose reason is `GpuFailedError`, before the first frame; `corte doctor` says what to install.
 - `corte strip --frames` takes at most 24 frames, local to `--scene` when one is given. Positions
   (`--at`, `--frames`, `--range`) are frames or moments: `1.6s`, `00:00:01:18`.
 

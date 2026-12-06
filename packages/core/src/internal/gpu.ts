@@ -6,10 +6,11 @@ import * as Predicate from "effect/Predicate"
 import * as Schema from "effect/Schema"
 import * as Semaphore from "effect/Semaphore"
 import type { Canvas } from "../pixels.ts"
+import { nativePlatform } from "./native.ts"
 
 // The GPU that 3D and shaders draw on, as a service: what Space and shaders use of it, typed. Its
 // layer is corte's native renderer, a module that draws with wgpu and ships in a package of its own
-// a platform, such as corte-space-darwin-arm64, which corte lists as an optional dependency. The
+// a platform, such as corte-space-linux-x64-gnu, which corte lists as an optional dependency. The
 // layer decodes the module's exports here, at its boundary, and nowhere else.
 
 // Why the GPU failed: it isn't installed, isn't the one corte expects, or refused what it was asked.
@@ -245,7 +246,7 @@ interface NativeModule {
 }
 
 const open = Effect.gen(function* () {
-  const platform = `${process.platform}-${process.arch}`
+  const platform = yield* nativePlatform
   const href = yield* Effect.try({
     try: () => import.meta.resolve(`corte-space-${platform}/corte_space.node`),
     catch: (cause) => fail(new GpuNotInstalledError({ platform, cause })),

@@ -1,9 +1,7 @@
 import { expect, it } from "@effect/vitest"
-import { existsSync } from "node:fs"
-import { fileURLToPath } from "node:url"
 import { Effect } from "effect"
 import { Rasterizer, Scene, Skia } from "corte"
-import { resvg, services } from "./support.ts"
+import { resvg, services, skiaBuild } from "./support.ts"
 
 const viewport = { width: 200, height: 120 }
 const frame = (...nodes: ReadonlyArray<Scene.Node>) =>
@@ -66,7 +64,7 @@ it.effect("blurs, casts shadows, blends, masks, clips to paths and dashes stroke
   }).pipe(Effect.provide(services)),
 )
 
-// The addon is built only on macOS ARM64 (bun run build:skia); elsewhere this comparison is skipped.
+// Where the addon isn't built (bun run build:skia), this comparison is skipped.
 // Colors adjusted as CSS filters do: black and white, darker, flat, and turned around the wheel.
 const colors = frame(
   {
@@ -217,11 +215,6 @@ it.effect("fades a label's box and badges along with its text", () =>
     expect(shown.at(140, 50)).toEqual([0, 255, 0])
   }).pipe(Effect.provide(services)),
 )
-
-const skiaBuild =
-  process.platform === "darwin" &&
-  process.arch === "arm64" &&
-  existsSync(fileURLToPath(new URL("../packages/skia-darwin-arm64/corte_skia.node", import.meta.url)))
 
 it.effect.skipIf(!skiaBuild)("draws every effect on Skia as resvg does", () =>
   Effect.gen(function* () {

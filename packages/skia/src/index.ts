@@ -16,6 +16,7 @@ import {
 } from "@corte/core/Rasterizer"
 import type * as Pixels from "@corte/core/Pixels"
 import type * as Scene from "@corte/core/Scene"
+import { nativePlatform } from "@corte/core/internal/native"
 import * as Svg from "@corte/core/internal/svg"
 
 const NativeFunction = Schema.declare(Predicate.isFunction)
@@ -39,10 +40,10 @@ interface NativeModule {
   exports: unknown
 }
 
-// The addon ships in a per-platform package, such as corte-skia-darwin-arm64, which corte lists as
+// The addon ships in a per-platform package, such as corte-skia-linux-x64-gnu, which corte lists as
 // an optional dependency: package managers install only the one that fits the machine.
 const load = Effect.fn("Skia.load")(function* () {
-  const platform = yield* Effect.sync(() => `${process.platform}-${process.arch}`)
+  const platform = yield* nativePlatform
   const href = yield* Effect.try({
     try: () => import.meta.resolve(`corte-skia-${platform}/corte_skia.node`),
     catch: (cause) => skiaError(new BackendNotInstalledError({ platform, cause })),

@@ -1,20 +1,15 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Resvg } from "@resvg/resvg-js"
-import { existsSync, readFileSync } from "node:fs"
+import { readFileSync } from "node:fs"
 import { gzipSync } from "node:zlib"
 import { fileURLToPath } from "node:url"
 import { Effect, FileSystem, Path } from "effect"
 import { Assets, Rasterizer, Scene, Skia } from "corte"
 import { inter } from "../examples/hello-video/settings.ts"
-import { mono, resvg, services } from "./support.ts"
+import { mono, resvg, services, skiaBuild } from "./support.ts"
 
 // An SVG file is an image like any other: declared with Assets.image and drawn with h.image, inline,
 // as vectors at any size, on resvg and Skia, as resvg draws the file itself.
-
-const skiaBuild =
-  process.platform === "darwin" &&
-  process.arch === "arm64" &&
-  existsSync(fileURLToPath(new URL("../packages/skia-darwin-arm64/corte_skia.node", import.meta.url)))
 
 const logoFile = new URL("./fixtures/logo.svg", import.meta.url)
 const Logo = Assets.image("Logo", logoFile)

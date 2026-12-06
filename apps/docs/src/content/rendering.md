@@ -70,7 +70,7 @@ Use MOV or WebM for overlays and lower thirds you'll place in an editor. MP4, MO
 
 ## Backends
 
-**resvg** is the default and runs wherever resvg-js does. **Skia** (`--backend skia-cpu`, macOS ARM64 for now) decodes images and video frames once instead of every frame, and draws several frames at once on worker threads; on image-heavy films it's noticeably faster. Both draw the same scene IR.
+**resvg** is the default and runs wherever resvg-js does. **Skia** (`--backend skia-cpu`) decodes images and video frames once instead of every frame, and draws several frames at once on worker threads; on image-heavy films it's noticeably faster. Both draw the same scene IR.
 
 ## From your own program
 

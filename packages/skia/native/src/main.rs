@@ -78,6 +78,7 @@ fn main() -> Result<()> {
     }
     let mut renderer = match backend.as_str() {
         "skia-cpu" => Rasterizer::cpu(manifest.width, manifest.height)?,
+        #[cfg(target_os = "macos")]
         "skia-metal" => Rasterizer::metal(manifest.width, manifest.height)?,
         _ => bail!("unknown backend {backend}"),
     };

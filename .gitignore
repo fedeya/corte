@@ -3,7 +3,7 @@ out/
 benchmarks/skia/target/
 packages/skia/native/target/
 packages/*/dist/
-packages/skia-darwin-arm64/corte_skia.node
+packages/natives/*/corte_*.node
 coverage/
 *.tsbuildinfo
 .DS_Store
@@ -13,7 +13,6 @@ apps/docs/src/generated/
 apps/docs/public/og/
 apps/docs/src/**/*.module.css.d.ts
 .claude/worktrees/
-packages/space-darwin-arm64/corte_space.node
 packages/space-native/target/
 # Your taste, which corte's skill writes for you: yours, not the repo's.
 /examples/taste.md

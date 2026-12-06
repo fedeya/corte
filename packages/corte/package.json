@@ -87,7 +87,17 @@
   },
   "optionalDependencies": {
     "corte-skia-darwin-arm64": "workspace:*",
-    "corte-space-darwin-arm64": "workspace:*"
+    "corte-skia-darwin-x64": "workspace:*",
+    "corte-skia-linux-arm64-gnu": "workspace:*",
+    "corte-skia-linux-x64-gnu": "workspace:*",
+    "corte-skia-win32-arm64-msvc": "workspace:*",
+    "corte-skia-win32-x64-msvc": "workspace:*",
+    "corte-space-darwin-arm64": "workspace:*",
+    "corte-space-darwin-x64": "workspace:*",
+    "corte-space-linux-arm64-gnu": "workspace:*",
+    "corte-space-linux-x64-gnu": "workspace:*",
+    "corte-space-win32-arm64-msvc": "workspace:*",
+    "corte-space-win32-x64-msvc": "workspace:*"
   },
   "engines": {
     "node": ">=20.6"

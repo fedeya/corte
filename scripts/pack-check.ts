@@ -1,10 +1,13 @@
 import { BunRuntime, BunServices } from "@effect/platform-bun"
-import { Console, Effect, FileSystem, Path, Schema } from "effect"
+import { Console, Effect, FileSystem, Path, Schema, Stdio } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
+import { corte, natives } from "./packages.ts"
 
 // After `bun run build`: every published entry point exists, `bun pm pack` ships it, and the
 // bundle no longer imports the internal @corte/* packages, which never reach npm.
-const publishable = ["packages/corte/dist", "packages/skia-darwin-arm64", "packages/space-darwin-arm64"]
+//   bun scripts/pack-check.ts             skips the native packages not built on this machine
+//   bun scripts/pack-check.ts --natives   requires every platform's, as a release does
+const publishable = [`${corte}/dist`, ...natives.map(({ directory }) => directory)]
 
 const Target = Schema.Union([Schema.String, Schema.Record(Schema.String, Schema.String)])
 const Manifest = Schema.fromJsonString(
@@ -20,7 +23,7 @@ class PackError extends Schema.TaggedError<PackError>()("PackError", { message: 
 // Files a package ships besides its entry points.
 const assets = new Map<string, ReadonlyArray<string>>([
   [
-    "packages/corte/dist",
+    `${corte}/dist`,
     // The CLI starts the thread that draws the terminal from this file, next to its own.
     ["./skills/corte/SKILL.md", "./skills/corte/templates/film/Film.ts", "./terminal-worker.js"],
   ],
@@ -32,19 +35,24 @@ interface NativeBuild {
   readonly build: string
 }
 
-// The addons only build on their own platform; elsewhere, such as Linux CI, skip their packages.
-const nativeBuilds = new Map<string, NativeBuild>([
-  ["packages/skia-darwin-arm64", { file: "corte_skia.node", build: "bun run build:skia" }],
-  ["packages/space-darwin-arm64", { file: "corte_space.node", build: "bun run build:space" }],
-])
+// An addon builds on its own platform (or, for macOS, on either Mac), so a machine has a few.
+const nativeBuilds = new Map<string, NativeBuild>(
+  natives.map(({ addon, platform, directory }) => [
+    directory,
+    { file: addon.file, build: `bun scripts/natives.ts build ${addon.name} --platform ${platform.key}` },
+  ]),
+)
 
-const check = Effect.fn("PackCheck.package")(function* (directory: string) {
+const check = Effect.fn("PackCheck.package")(function* (directory: string, allNatives: boolean) {
   const fs = yield* FileSystem.FileSystem
   const path = yield* Path.Path
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
   const manifest = yield* Schema.decodeEffect(Manifest)(yield* fs.readFileString(path.join(directory, "package.json")))
   const native = nativeBuilds.get(directory)
   if (native !== undefined && !(yield* fs.exists(path.join(directory, native.file)))) {
+    if (allNatives) {
+      return yield* new PackError({ message: `${manifest.name}: ${native.file} isn't built (${native.build})` })
+    }
     return yield* Console.log(
       `${manifest.name}: skipped, ${native.file} is not built on this machine (${native.build})`,
     )
@@ -83,6 +91,9 @@ const check = Effect.fn("PackCheck.package")(function* (directory: string) {
   yield* Console.log(`${manifest.name}: ${targets.length} entry points and files, all shipped`)
 })
 
-BunRuntime.runMain(
-  Effect.forEach(publishable, check, { discard: true }).pipe(Effect.scoped, Effect.provide(BunServices.layer)),
-)
+const program = Effect.gen(function* () {
+  const allNatives = (yield* (yield* Stdio.Stdio).args).includes("--natives")
+  yield* Effect.forEach(publishable, (directory) => check(directory, allNatives), { discard: true })
+})
+
+BunRuntime.runMain(program.pipe(Effect.scoped, Effect.provide(BunServices.layer)))

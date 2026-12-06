@@ -1,21 +1,37 @@
 import { BunRuntime, BunServices } from "@effect/platform-bun"
 import { Console, Effect, FileSystem, Path, Schema, Stdio } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
-import { corte, platforms } from "./packages.ts"
+import { corte, natives } from "./packages.ts"
 
 // Publishes what npm doesn't have yet: the platform packages first, so corte never points at a
-// native build npm doesn't have; corte from dist/, where `bun run build` writes its manifest. npm
+// native build npm doesn't have; corte from dist/, where `bun run build` writes its manifest. It
+// publishes nothing unless every platform's addon is in its package (a Mac builds only the macOS
+// ones: the Natives workflow builds them all, and keeps them as artifacts). npm
 // publishes rather than Bun: in the release workflow it signs in with the workflow's own identity
 // (trusted publishing), and here with npm's login, asking for the second factor in the browser.
 //   bun scripts/publish.ts            publishes
 //   bun scripts/publish.ts --stage    stages instead, as the release workflow does: nothing is
 //                                     public until a maintainer approves each package with 2FA,
 //                                     the platform packages before corte
-const order = [...platforms, `${corte}/dist`]
-
-const Manifest = Schema.fromJsonString(Schema.Struct({ name: Schema.String, version: Schema.String }))
+const order = [...natives.map(({ directory }) => directory), `${corte}/dist`]
 
 class PublishError extends Schema.TaggedError<PublishError>()("PublishError", { message: Schema.String }) {}
+
+/** Fails, naming them, if any native package lacks its addon: npm would take it empty. */
+const everyAddon = Effect.gen(function* () {
+  const fs = yield* FileSystem.FileSystem
+  const path = yield* Path.Path
+  const missing = yield* Effect.filter(natives, ({ addon, directory }) =>
+    Effect.map(fs.exists(path.join(directory, addon.file)), (exists) => !exists),
+  )
+  if (missing.length > 0) {
+    return yield* new PublishError({
+      message: `no addon in ${missing.map(({ name }) => name).join(", ")}: a release ships every platform's, as the Release workflow builds them`,
+    })
+  }
+})
+
+const Manifest = Schema.fromJsonString(Schema.Struct({ name: Schema.String, version: Schema.String }))
 
 const publish = Effect.fn("Publish.package")(function* (directory: string, stage: boolean) {
   const fs = yield* FileSystem.FileSystem
@@ -38,6 +54,7 @@ const publish = Effect.fn("Publish.package")(function* (directory: string, stage
 
 const program = Effect.gen(function* () {
   const stage = (yield* (yield* Stdio.Stdio).args).includes("--stage")
+  yield* everyAddon
   yield* Effect.forEach(order, (directory) => publish(directory, stage), { discard: true })
 })
 

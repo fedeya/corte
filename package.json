@@ -4,18 +4,19 @@
   "private": true,
   "workspaces": [
     "packages/*",
+    "packages/natives/*",
     "apps/*"
   ],
   "type": "module",
   "scripts": {
-    "check": "bun --bun tsc --noEmit && bun scripts/api.ts && bun run --cwd apps/docs styles && bun --bun tsc --noEmit -p apps/docs",
+    "check": "bun --bun tsc --noEmit && bun scripts/natives.ts sync --check && bun scripts/api.ts && bun run --cwd apps/docs styles && bun --bun tsc --noEmit -p apps/docs",
     "lint": "bun scripts/api.ts && bun run --cwd apps/docs styles && effect-tsgo oxlint --type-aware --deny-warnings",
     "format": "oxfmt",
     "format:check": "oxfmt --check",
     "test": "bun --bun vitest run",
     "build": "bun run --cwd packages/corte build",
-    "build:skia": "bun run --cwd packages/skia build:native",
-    "build:space": "cargo build --release --locked --manifest-path packages/space-native/Cargo.toml && cp packages/space-native/target/release/libcorte_space.dylib packages/space-darwin-arm64/corte_space.node && install_name_tool -id corte_space.node packages/space-darwin-arm64/corte_space.node && codesign --force --sign - packages/space-darwin-arm64/corte_space.node",
+    "build:skia": "bun scripts/natives.ts build skia",
+    "build:space": "bun scripts/natives.ts build space",
     "pack:check": "bun scripts/pack-check.ts",
     "google-fonts": "bun scripts/google-fonts.ts",
     "corte": "bun packages/cli/src/cli.ts",
@@ -23,7 +24,7 @@
     "benchmark": "bun examples/hello-video/benchmark.ts",
     "benchmark:raster": "bun benchmarks/raster.ts",
     "version": "changeset version && bun install",
-    "release": "bun run build && bun run pack:check && bun scripts/publish.ts",
+    "release": "bun run build && bun scripts/pack-check.ts --natives && bun scripts/publish.ts",
     "docs": "bun run --cwd apps/docs dev",
     "docs:build": "bun run --cwd apps/docs build"
   },

@@ -1,7 +1,6 @@
-# corte-skia-darwin-arm64
+# corte-skia-win32-x64-msvc
 
-The native Skia addon behind `corte`'s Skia rasterizer on macOS ARM64. You don't install it
-yourself: `corte` lists it as an optional dependency.
+The native Skia addon behind `corte`'s Skia rasterizer on Windows on x64: it draws on the CPU. You don't install it yourself: `corte` lists it as an optional dependency, and your package manager installs the one that fits the machine.
 
 ## Third-party code
 
