@@ -199,9 +199,45 @@ Things name their mesh by the source's keys, so a typo in `mesh` doesn't compile
 | `Space.cylinder({ radius, height })` | A cylinder |
 | `Space.lathe({ profile })` | `[radius, height]` points turned around the y axis: chess pieces, vases |
 | `Space.extrude({ shape, depth })` | A flat polygon of `[x, y]` points made solid: arrows, logos |
+| `Space.tube({ points, radius, segments, up, closed, caps, repeat })` | A circle swept through 3D `points`, smooth, its `radius` one for all or a function of how far along it is, 0 to 1, so it tapers: cables, rope, rails, a horn. `closed` makes a loop; otherwise its ends are capped unless `caps` is false |
+| `Space.sweep({ points, shape, scale, up, closed, caps, repeat })` | Any `[x, y]` polygon swept along `points` as a tube sweeps a circle, sharp where it turns more than 30° and smooth elsewhere: rails with an I-section, beams, mouldings |
 | `Space.text(text, { font, depth })` | Solid text from a font file's outlines |
 | `Space.combine(parts)` | Several meshes merged into one, so a crowd of a thousand characters is a thousand things, not a thousand times their parts |
 | `Space.file(path, { size })` | An OBJ, glTF or GLB file (see below) |
+
+A tube is one mesh, however long, with no joints: a helix of track, a cable hung between two towers. It sits where its points are, and a smooth curve takes many of them: three points make an elbow.
+
+```ts
+import { Space } from "corte"
+
+// Three turns of a spring, 60 points a turn.
+export const spring = Space.tube({
+  points: Array.from({ length: 181 }, (_, i) => {
+    const angle = (i / 60) * Math.PI * 2
+    return [Math.cos(angle), i / 120, Math.sin(angle)] as const
+  }),
+  radius: 0.05,
+})
+
+// A cable hung between two towers 4 apart, sagging 0.6 in the middle.
+export const cable = Space.tube({
+  points: Array.from({ length: 41 }, (_, i) => {
+    const x = i / 10 - 2
+    return [x, 3 - 0.6 * (Math.cosh(1) - Math.cosh(x / 2)) / (Math.cosh(1) - 1), 0] as const
+  }),
+  radius: 0.02,
+})
+
+// A party horn, wide at its mouth and to a point at its end, however many points it has.
+export const horn = Space.tube({
+  points: Array.from({ length: 41 }, (_, i) => [i / 20, Math.sin(i / 8) * 0.3, 0] as const),
+  radius: (along) => 0.3 * (1 - along),
+})
+```
+
+It's carried from point to point by parallel transport, the least turn that keeps it square to the path, so it doesn't twist or flip on a curve, and it keeps its width round a corner of up to 120°; sharper, it narrows, and turned straight back it folds. `up` is the way its top faces where it starts. `radius` is one number, or a function of how far along the tube a point is, 0 at the start to 1 at the end by length, so a taper stays put when the path gets more points. A texture wraps round it once, its middle along the top and its seam beneath, and runs its length once from the start, or `repeat: [round, along]` times: stripes on a scarf, ties under a rail.
+
+`Space.sweep` carries any polygon the same way. A corner of the polygon that turns more than 30° stays sharp, as `Space.extrude`'s do, and gentler ones shade smooth, so a square makes a beam and a 16-sided polygon a round rod; repeat a point to make any corner sharp.
 
 ### The world
 

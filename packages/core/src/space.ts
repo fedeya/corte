@@ -123,7 +123,9 @@ export interface Skin {
   readonly clips: Readonly<Record<string, Clip>>
 }
 
+const plus = (a: Vec3, b: Vec3): Vec3 => [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
 const subtract = (a: Vec3, b: Vec3): Vec3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+const times = (a: Vec3, factor: number): Vec3 => [a[0] * factor, a[1] * factor, a[2] * factor]
 const cross = (a: Vec3, b: Vec3): Vec3 => [
   a[1] * b[2] - a[2] * b[1],
   a[2] * b[0] - a[0] * b[2],
@@ -505,6 +507,388 @@ export const extrude = ({
   })
   return mesh.build()
 }
+
+// Meshes swept along a path: a shape carried through points in 3D, turned from each point to the
+// next by parallel transport, the least turn that keeps it square to the path, so it neither
+// twists nor flips where the path bends.
+
+/**
+ * How a swept mesh's path ends. `closed` joins its last point to its first, a loop with no ends:
+ * a ring, a track that comes round. Otherwise each end is capped flat, unless `caps` is false and
+ * it's left open to see into; an end made 0 wide comes to a point instead.
+ *
+ * @category models
+ */
+export type Ends =
+  | { readonly closed: true; readonly caps?: never }
+  | { readonly closed?: false; readonly caps?: boolean }
+
+/** `vector`, square to the unit `axis`, turned `angle` radians round it. */
+const turn = (vector: Vec3, axis: Vec3, angle: number): Vec3 =>
+  plus(times(vector, Math.cos(angle)), times(cross(axis, vector), Math.sin(angle)))
+
+/** A width along a path: one for all of it, or one for each fraction of its length, 0 to 1. */
+const widthsOf =
+  (width: number | ((along: number) => number)) =>
+  (along: number): number =>
+    typeof width === "number" ? width : width(along)
+
+/**
+ * `profile` with each corner that turns more than 30° repeated, so it stays sharp; a corner already
+ * repeated stays as it is.
+ */
+const creased = (profile: ReadonlyArray<readonly [number, number]>) => {
+  const sides = profile.length
+  const same = (a: readonly [number, number], b: readonly [number, number]) => a[0] === b[0] && a[1] === b[1]
+  const at = (index: number) => profile[((index % sides) + sides) % sides] ?? [0, 0]
+  // The nearest point that isn't `index`'s own, looking one way round.
+  const apart = (index: number, step: 1 | -1) => {
+    for (let offset = 1; offset < sides; offset++) {
+      const other = at(index + step * offset)
+      if (!same(other, at(index))) return other
+    }
+    return at(index)
+  }
+  return profile.flatMap((point, index) => {
+    if (same(at(index - 1), point) || same(at(index + 1), point)) return [point]
+    const [before, after] = [apart(index, -1), apart(index, 1)]
+    const into = [point[0] - before[0], point[1] - before[1]] as const
+    const out = [after[0] - point[0], after[1] - point[1]] as const
+    const cosine = (into[0] * out[0] + into[1] * out[1]) / (Math.hypot(...into) * Math.hypot(...out))
+    return cosine < Math.cos(Math.PI / 6) ? [point, point] : [point]
+  })
+}
+
+const still: Vec3 = [0, 0, 0]
+const ahead: Vec3 = [0, 0, 1]
+
+/** A unit direction square to the unit `direction`: the world's up made square to it, or +z. */
+const squareTo = (direction: Vec3): Vec3 => {
+  const [square = ahead] = ([[0, 1, 0], ahead] as const).flatMap((hint) => {
+    const rest = subtract(hint, times(direction, dot(hint, direction)))
+    return Math.hypot(...rest) > 1e-6 ? [rest] : []
+  })
+  return normalize(square)
+}
+
+/** `vector` reflected in the plane square to `across`. */
+const reflect = (vector: Vec3, across: Vec3) =>
+  subtract(vector, times(across, (2 * dot(across, vector)) / dot(across, across)))
+
+/**
+ * `profile` swept along `points`, sized by `widths`. The profile runs clockwise seen with the path
+ * coming toward you, x to its right and y up: the way a texture's u runs round it seen from
+ * outside, so the texture shows the right way round, with v along the path from its start.
+ */
+const sweepAlong = (
+  profile: ReadonlyArray<readonly [number, number]>,
+  options: {
+    readonly points: ReadonlyArray<Vec3>
+    readonly widths: (along: number) => number
+    readonly up: Vec3 | undefined
+    readonly repeat: readonly [number, number]
+    readonly ends: Ends
+  },
+): Mesh => {
+  const mesh = builder()
+  const loop = options.ends.closed === true
+  // The path, less any point that repeats the one before; a loop's last point needn't repeat its
+  // first.
+  const path: Array<Vec3> = []
+  const apart = (a: Vec3, b: Vec3) => Math.hypot(...subtract(a, b)) > 1e-9
+  for (const point of options.points) {
+    const previous = path.at(-1)
+    if (previous === undefined || apart(point, previous)) path.push(point)
+  }
+  const [first, last] = [path[0], path.at(-1)]
+  if (loop && path.length > 1 && first !== undefined && last !== undefined && !apart(first, last)) {
+    path.pop()
+  }
+  const closed = loop && path.length > 2
+  const capped = options.ends.closed === true ? false : (options.ends.caps ?? true)
+  const count = path.length
+  const sides = profile.length
+  if (count < 2 || sides < 3) return mesh.build()
+  const pointAt = (index: number): Vec3 => path[index % count] ?? still
+
+  // Where the path goes from each point to the next, and how far it has come at each point.
+  const spans = closed ? count : count - 1
+  const directions = Array.from({ length: spans }, (_, index) =>
+    normalize(subtract(pointAt(index + 1), pointAt(index))),
+  )
+  const along = [0]
+  for (let index = 0; index < spans; index++) {
+    along.push((along[index] ?? 0) + Math.hypot(...subtract(pointAt(index + 1), pointAt(index))))
+  }
+  const total = along[spans] ?? 1
+  // Each point's width, from how far along the path it is.
+  const widthAt = (index: number) => Math.max(0, options.widths((along[index % count] ?? 0) / total))
+  const widths = path.map((_, index) => widthAt(index))
+
+  // At each point the way on, halfway between the way in and the way out. Where the path bends
+  // the ring there is stretched across the bend, as a miter is, so the tube keeps its width round
+  // a corner: up to twice, a turn of 120°. Where it turns straight back, the way on is square to
+  // it, as it is a hair short of that, so the ring folds the tube back rather than turning it
+  // inside out.
+  const joints = path.map((_, index) => {
+    const before = closed || index > 0 ? directions[(index + spans - 1) % spans] : undefined
+    const after = closed || index < count - 1 ? directions[index % spans] : undefined
+    const into = before ?? after ?? ahead
+    const out = after ?? into
+    const sum = plus(into, out)
+    const tangent = Math.hypot(...sum) > 1e-6 ? normalize(sum) : squareTo(into)
+    return { tangent, bend: normalize(subtract(out, into)), stretch: 1 / Math.max(0.5, dot(tangent, out)) }
+  })
+  const tangentAt = (index: number): Vec3 => joints[index % count]?.tangent ?? ahead
+
+  // The frame's top at the start: `up`, or +y, or +z where the path starts along it, made square
+  // to the path; then carried point to point by two reflections (Wang, Jüttler, Zheng and Liu's
+  // rotation-minimizing frames), which turn it no more than the path turns.
+  const start = tangentAt(0)
+  const hints: ReadonlyArray<Vec3> = [...(options.up === undefined ? [] : [normalize(options.up)]), [0, 1, 0], ahead]
+  const square = hints
+    .map((hint) => subtract(hint, times(start, dot(hint, start))))
+    .find((hint) => Math.hypot(...hint) > 1e-6)
+  const carried: Array<Vec3> = [normalize(square ?? [0, 1, 0])]
+  for (let index = 0; index < spans; index++) {
+    const [up = start, tangent, next] = [carried[index], tangentAt(index), tangentAt(index + 1)]
+    const step = subtract(pointAt(index + 1), pointAt(index))
+    const rest = subtract(next, reflect(tangent, step))
+    const moved = dot(rest, rest) > 1e-12 ? reflect(reflect(up, step), rest) : reflect(up, step)
+    carried.push(normalize(subtract(moved, times(next, dot(moved, next)))))
+  }
+  // Round a loop the frame comes back turned by however much the path twists; that turn is undone
+  // a little at a time along the way, so the ends meet.
+  const [home = start, back = home] = [carried[0], carried[count]]
+  const twist = closed ? Math.atan2(dot(cross(home, back), start), dot(home, back)) : 0
+  const ups = carried.map((up, index) => turn(up, tangentAt(index), (-twist * (along[index] ?? 0)) / total))
+
+  // Each ring's frame: its top, its right, square to the top and the way on, and its joint.
+  const frameAt = (ring: number) => {
+    const up = ups[ring % count] ?? start
+    return { up, right: cross(up, tangentAt(ring)), joint: joints[ring % count] }
+  }
+
+  // u round the profile by its length, v along the path by its length.
+  const lengths = profile.map(([x, y], index) => {
+    const [nx = x, ny = y] = profile[(index + 1) % sides] ?? []
+    return Math.hypot(nx - x, ny - y)
+  })
+  const perimeter = Math.max(
+    1e-9,
+    lengths.reduce((sum, length) => sum + length, 0),
+  )
+  const round = [0]
+  for (let index = 0; index < sides; index++) round.push((round[index] ?? 0) + (lengths[index] ?? 0))
+  const [across, down] = options.repeat
+
+  // A ring of the profile at each point, and one more to close a loop, each with a copy of its
+  // first vertex at its end: the seam, where the texture's edges meet.
+  const rings = closed ? count + 1 : count
+  const grid = Array.from({ length: rings }, (_, ring) => {
+    const { up, right, joint } = frameAt(ring)
+    const [bend, stretch] = [joint?.bend ?? still, joint?.stretch ?? 1]
+    const width = widths[ring % count] ?? 0
+    return Array.from({ length: sides + 1 }, (_, side) => {
+      const [x = 0, y = 0] = profile[side % sides] ?? []
+      const offset = plus(times(right, x), times(up, y))
+      const mitered = plus(offset, times(bend, (stretch - 1) * dot(offset, bend)))
+      const uv = [((round[side] ?? 0) / perimeter) * across, ((along[ring] ?? 0) / total) * down] as const
+      return mesh.vertex(plus(pointAt(ring), times(mitered, width)), still, uv)
+    })
+  })
+
+  // Each quad adds the cross of its diagonals to its four corners, so a vertex weighs the quads
+  // round it alike and a straight tube's normals point straight out. A quad of no size, where a
+  // profile point repeats, adds nothing and draws nothing: that's a sharp edge.
+  const normals = mesh.normals
+  const normalAt = (index: number): Vec3 => [
+    normals[index * 3] ?? 0,
+    normals[index * 3 + 1] ?? 0,
+    normals[index * 3 + 2] ?? 0,
+  ]
+  const setNormal = (index: number, normal: Vec3) => normals.splice(index * 3, 3, ...normal)
+  const face = (a: number, b: number, c: number) => {
+    const [ab, ac] = [subtract(mesh.point(b), mesh.point(a)), subtract(mesh.point(c), mesh.point(a))]
+    if (Math.hypot(...cross(ab, ac)) > 1e-9 * Math.hypot(...ab) * Math.hypot(...ac)) mesh.triangle(a, b, c)
+  }
+  for (let ring = 0; ring + 1 < rings; ring++) {
+    for (let side = 0; side < sides; side++) {
+      const [a = 0, b = 0, c = 0, d = 0] = [
+        grid[ring]?.[side],
+        grid[ring]?.[side + 1],
+        grid[ring + 1]?.[side + 1],
+        grid[ring + 1]?.[side],
+      ]
+      const normal = cross(subtract(mesh.point(d), mesh.point(b)), subtract(mesh.point(c), mesh.point(a)))
+      for (const corner of [a, b, c, d]) setNormal(corner, plus(normalAt(corner), normal))
+      face(a, d, c)
+      face(a, c, b)
+    }
+  }
+  // Copies on a seam share their sums, so it doesn't show.
+  const share = (one: number, other: number) => {
+    const sum = plus(normalAt(one), normalAt(other))
+    setNormal(one, sum)
+    setNormal(other, sum)
+  }
+  for (const ring of grid) share(ring[0] ?? 0, ring[sides] ?? 0)
+  if (closed) for (let side = 0; side <= sides; side++) share(grid[0]?.[side] ?? 0, grid[count]?.[side] ?? 0)
+  // A vertex no quad of any size touches, as where the path is 0 wide twice running, faces the
+  // way its profile does there.
+  const facing = profile.map(([x, y], index) => {
+    const [px = x, py = y] = profile[(index + sides - 1) % sides] ?? []
+    const [nx = x, ny = y] = profile[(index + 1) % sides] ?? []
+    const length = Math.hypot(nx - px, ny - py)
+    return length > 0 ? ([(py - ny) / length, (nx - px) / length] as const) : ([0, 1] as const)
+  })
+  grid.forEach((vertices, ring) => {
+    const { up, right } = frameAt(ring)
+    vertices.forEach((vertex, side) => {
+      const [x = 0, y = 1] = facing[side % sides] ?? []
+      const normal = normalize(normalAt(vertex))
+      setNormal(vertex, dot(normal, normal) > 0.5 ? normal : plus(times(right, x), times(up, y)))
+    })
+  })
+
+  // Caps: the profile at each end, less its repeats, filled flat and facing on along the path,
+  // each showing the texture once, upright and the right way round seen from outside.
+  const corners = profile.flatMap(([x, y], index) => {
+    const [px, py] = profile[(index + sides - 1) % sides] ?? []
+    return px === x && py === y ? [] : [index]
+  })
+  const xs = profile.map(([x]) => x)
+  const ys = profile.map(([, y]) => y)
+  const [left, right, bottom, top] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)]
+  const [wide, tall] = [Math.max(1e-9, right - left), Math.max(1e-9, top - bottom)]
+  // Counterclockwise, as triangulate takes a polygon.
+  const outline = [...corners].reverse()
+  const pieces = triangulate(outline.map((side) => profile[side] ?? [0, 0]))
+  const caps = [
+    { ring: 0, outward: times(start, -1), mirrored: true },
+    { ring: count - 1, outward: tangentAt(count - 1), mirrored: false },
+  ]
+  for (const { ring, outward, mirrored } of capped && corners.length >= 3 ? caps : []) {
+    if ((widths[ring] ?? 0) === 0) continue
+    const cap = outline.map((side) => {
+      const [x = 0, y = 0] = profile[side] ?? []
+      const u = mirrored ? (right - x) / wide : (x - left) / wide
+      return mesh.vertex(mesh.point(grid[ring]?.[side] ?? 0), outward, [u, (top - y) / tall])
+    })
+    for (const [a, b, c] of pieces) mesh.triangle(cap[a] ?? 0, cap[b] ?? 0, cap[c] ?? 0, outward)
+  }
+  // An open end shows the inside, so both sides of its walls are drawn.
+  return { ...mesh.build(), ...(!closed && !capped ? { doubleSided: true } : {}) }
+}
+
+/** The polygon `shape`, clockwise as `sweepAlong` takes it, from the same first point. */
+const clockwise = (shape: ReadonlyArray<readonly [number, number]>) => {
+  const signed = shape.reduce((sum, [x, y], index) => {
+    const [nx = x, ny = y] = shape[(index + 1) % shape.length] ?? []
+    return sum + x * ny - nx * y
+  }, 0)
+  return signed > 0 ? [...shape.slice(0, 1), ...shape.slice(1).reverse()] : shape
+}
+
+/**
+ * A tube through `points`: a circle of `radius` swept along them in `segments` steps round,
+ * smooth all along. It sits where its points are, not centered on its origin. It's carried from
+ * point to point by parallel transport, so it neither twists nor flips where the path bends, and
+ * keeps its width round a corner of up to 120°; sharper, it narrows, and turned straight back it
+ * folds. `radius` is one for all of it, or a function of how far along it is, 0 at its first
+ * point to 1 at its last by length, so a taper holds however many points the path has. `up` is
+ * where its top faces at the start, +y by default. Cables, rope, rails, a party horn, a long
+ * neck; `closed`, a ring or a loop of track. A texture wraps round it once, its middle along the
+ * top and its seam beneath, and runs its length once from its top at the start, or `repeat`
+ * times round and along: stripes on a scarf, ties under a rail. A smooth curve takes many points:
+ * three make an elbow.
+ *
+ * ```ts
+ * import { Space } from "corte"
+ *
+ * // Three turns of a spring, 60 points a turn.
+ * export const spring = Space.tube({
+ *   points: Array.from({ length: 181 }, (_, i) => {
+ *     const angle = (i / 60) * Math.PI * 2
+ *     return [Math.cos(angle), i / 120, Math.sin(angle)] as const
+ *   }),
+ *   radius: 0.05,
+ * })
+ *
+ * // A party horn: wide at its mouth, to a point at its end.
+ * export const horn = Space.tube({
+ *   points: Array.from({ length: 41 }, (_, i) => [i / 20, Math.sin(i / 8) * 0.3, 0] as const),
+ *   radius: (along) => 0.3 * (1 - along),
+ * })
+ * ```
+ *
+ * @category meshes
+ */
+export const tube = ({
+  points,
+  radius = 0.1,
+  segments = 32,
+  up,
+  repeat = [1, 1],
+  ...ends
+}: {
+  readonly points: ReadonlyArray<Vec3>
+  /** One radius for all of it, or one for how far along it is, 0 to 1 by length: 0.1 by default. */
+  readonly radius?: number | ((along: number) => number)
+  /** How many steps round: 32 by default. */
+  readonly segments?: number
+  /** Where its top faces where it starts: +y, or +z where it starts upright. */
+  readonly up?: Vec3
+  /** How many times its texture shows round it and along it. */
+  readonly repeat?: readonly [number, number]
+} & Ends): Mesh => {
+  const sides = Math.max(3, Math.round(segments))
+  // Clockwise from the bottom, so the texture's middle runs along the top.
+  const circle = Array.from({ length: sides }, (_, side) => {
+    const angle = -Math.PI / 2 - (side / sides) * Math.PI * 2
+    return [Math.cos(angle), Math.sin(angle)] as const
+  })
+  return sweepAlong(circle, { points, widths: widthsOf(radius), up, repeat, ends })
+}
+
+/**
+ * A shape swept along `points`, as a tube sweeps a circle: `shape` is a simple polygon of `[x, y]`
+ * points, x to the right of the path and y up, seen with the path coming toward you, made
+ * `scale` times its size, or a function of how far along it is, 0 to 1 by length. A corner of the
+ * shape that turns more than 30° stays sharp, as `extrude`'s do, and gentler ones shade smooth, so
+ * an I-section has crisp edges and a many-sided round shape stays round; repeat a point to make
+ * any corner sharp. Rails with an I-section, a beam, a moulding, a ribbon of candy. Carried and
+ * capped as a tube is; a texture runs round it from its first point.
+ *
+ * ```ts
+ * import { Space } from "corte"
+ *
+ * // A rail with an I-section along a gentle curve.
+ * export const rail = Space.sweep({
+ *   points: Array.from({ length: 41 }, (_, i) => [i / 4, 0, Math.sin(i / 10)] as const),
+ *   shape: [[-0.1, -0.1], [0.1, -0.1], [0.1, -0.07], [0.02, -0.07], [0.02, 0.07], [0.1, 0.07], [0.1, 0.1], [-0.1, 0.1], [-0.1, 0.07], [-0.02, 0.07], [-0.02, -0.07], [-0.1, -0.07]],
+ * })
+ * ```
+ *
+ * @category meshes
+ */
+export const sweep = ({
+  points,
+  shape,
+  scale = 1,
+  up,
+  repeat = [1, 1],
+  ...ends
+}: {
+  readonly points: ReadonlyArray<Vec3>
+  readonly shape: ReadonlyArray<readonly [number, number]>
+  /** One scale for all of it, or one for how far along it is, 0 to 1 by length: 1 by default. */
+  readonly scale?: number | ((along: number) => number)
+  /** Where the shape's +y faces where it starts: +y, or +z where it starts upright. */
+  readonly up?: Vec3
+  /** How many times its texture shows round it and along it. */
+  readonly repeat?: readonly [number, number]
+} & Ends): Mesh => sweepAlong(creased(clockwise(shape)), { points, widths: widthsOf(scale), up, repeat, ends })
 
 /**
  * A part of a combined mesh: a mesh placed, turned, sized and colored as a thing is.
