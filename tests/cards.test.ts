@@ -139,6 +139,21 @@ const cards: ReadonlyArray<Cards.Shown> = [
   checked,
   framedAsJpeg,
   moved,
+  {
+    _tag: "Snapshot",
+    file: "Film.ts",
+    command: "snapshot check",
+    rows: [
+      { mark: "done", text: "Roll@2: unchanged, at frame 7 of the film" },
+      {
+        mark: "wrong",
+        text: "Red@2: changed, 2.50% of its pixels in [60, 4]–[70, 12], 2.9 of 255 off on average, at frame 17: diffs/Red@2.diff.png",
+      },
+      { mark: "warn", text: "Red@8: missing, Red is 5 frames now, and this was its frame 8" },
+    ],
+    summary: "2 of 3 approved frames not as approved: 1 changed, 1 missing, 0 not comparable",
+    picture: { png, width: 64, height: 36 },
+  },
   { _tag: "Strip", file: "Film.ts", picture: { png, width: 64, height: 36 }, written, warnings: [] },
   {
     _tag: "Inspect",
@@ -364,6 +379,10 @@ describe("a command's card", () => {
         [listened, ["The mix is quiet", "Too quiet to hear."]],
         [timeline, ["Two sounds start on the same frame"]],
         [framedAsJpeg, ["which a JPEG can't be: it shows black there, as an MP4 does"]],
+        [
+          cards.find((card) => card._tag === "Snapshot") ?? moved,
+          ["Red is 5 frames now, and this was its frame 8", "diffs/Red@2.diff.png"],
+        ],
         [
           moved,
           ["where the steps around it go 10 px a frame, somewhere in frames 9–12", "outweighs the steps around it"],

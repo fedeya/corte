@@ -67,6 +67,19 @@ and let them pick. The pick goes in the taste file's verdict log.
 
 - Write the notes as P0 (broken), P1 (weak) and P2 (polish), each with its frame, layer and fix.
 - One consolidated round per gate, two at most, then deliver.
+- Before the round, approve frames of what works, in each shot a note leaves alone and in the ones
+  it touches: `corte snapshot save Film.ts --scene ending --frames 0,2s,4s`. Each is kept by its
+  shot and its frame there, so a shot added or cut before it doesn't lose it.
+- After the edit, `corte snapshot check Film.ts --json` draws only those frames: `unchanged`,
+  `changed` (with `difference.box`, where, and a `diff` picture: approved, now, and the change in
+  red), `missing` (the shot is gone, or shorter than the frame) or `incomparable` (another size,
+  rate, backend or input). It never approves. Look at every diff: a change the note asked for is
+  approved again with `corte snapshot save` for those frames, a cut shot's frames with
+  `corte snapshot forget Film.ts --scene <shot>`; anything else is a regression to fix. A change
+  over the whole frame, each pixel a little off (`pixels` near 1, `mean` low), is often grain or
+  noise keyed to the film's frame, which moves when a shot before it does: key it to the shot's
+  frame if it should hold still, or approve it again. Equal frames say those frames survived, not
+  the whole shot, its transitions or its sound.
 - Re-render only the shots that changed (`render.sh` with their names), and compare their sheets
   before and after, so a fix doesn't break what worked.
 - Number the versions (`out/film-v2.mp4`) and keep a changelog at the end of `plan/review.md`.

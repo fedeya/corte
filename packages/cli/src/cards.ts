@@ -96,6 +96,16 @@ export const Motion = Schema.TaggedStruct("Motion", {
 })
 export type Motion = typeof Motion.Type
 
+/** `corte snapshot`: each approved frame saved, checked or forgotten, marked, and what it adds up to. */
+export const Snapshot = Schema.TaggedStruct("Snapshot", {
+  file: Schema.String,
+  command: Schema.String,
+  rows: Schema.Array(Schema.Struct({ mark: Schema.Literals(["done", "wrong", "warn"]), text: Schema.String })),
+  summary: Schema.String,
+  picture: Schema.optional(Png),
+  written: Schema.optional(Written),
+})
+
 /** `corte listen`: the mix's loudness, each voice's margin over what plays under it, what was heard. */
 export const Listen = Schema.TaggedStruct("Listen", {
   file: Schema.String,
@@ -192,6 +202,7 @@ export const Shown = Schema.Union([
   Timeline,
   Inspect,
   Motion,
+  Snapshot,
   Listen,
   Check,
   Captions,
@@ -225,6 +236,8 @@ export const Card = Tui.component({ name: "Card", props: Props, model: Schema.St
             return inspect(h, shown, width)
           case "Motion":
             return motion(h, shown, width, rows)
+          case "Snapshot":
+            return snapshot(h, shown, width, rows)
           case "Listen":
             return listen(h, shown, width)
           case "Check":
@@ -600,6 +613,27 @@ const motion = <M>(h: Tui.H<M>, facts: Motion, width: number, rows: number) => {
       : [Tui.blank(h), framed(h, facts.picture, Math.min(width - 8, 120), Math.max(6, Math.floor(rows / 2)))]),
     ...(facts.written === undefined ? [] : [Tui.blank(h), ...wrote(h, facts.written, width)]),
     ...losses(h, facts.warnings, width),
+  ]
+}
+
+// --- Snapshots ---------------------------------------------------------------------------------
+
+/** Each approved frame a line under its mark, the first change side by side, and the sum. */
+const snapshot = <M>(h: Tui.H<M>, facts: typeof Snapshot.Type, width: number, rows: number) => {
+  const marks = { done, wrong, warn }
+  const colors = { done: palette.white, wrong: palette.rec, warn: palette.amber }
+  return [
+    header(h, width, facts.command, facts.file),
+    Tui.blank(h),
+    ...facts.rows.flatMap((row) =>
+      Tui.wrapped(h, width, [marks[row.mark](h), " "], 2, row.text, (text) => Tui.fg(h, colors[row.mark], text)),
+    ),
+    ...(facts.picture === undefined
+      ? []
+      : [Tui.blank(h), framed(h, facts.picture, Math.min(width - 8, 150), Math.max(6, Math.floor(rows / 2)))]),
+    Tui.blank(h),
+    Tui.line(h).children(Tui.strong(h, palette.white, facts.summary)),
+    ...(facts.written === undefined ? [] : [...wrote(h, facts.written, width)]),
   ]
 }
 

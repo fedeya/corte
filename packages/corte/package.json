@@ -52,6 +52,7 @@
   "dependencies": {
     "@effect/ui-opentui": "4.2.0",
     "@jsquash/jpeg": "1.6.0",
+    "@jsquash/png": "3.1.1",
     "@jsquash/webp": "1.5.0",
     "@opentui/core": "0.9.13",
     "@resvg/resvg-js": "2.6.2",
