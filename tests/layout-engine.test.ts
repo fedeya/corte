@@ -561,3 +561,24 @@ it.effect("makes a row by baseline as high as what it places, what has no baseli
     expect(box(row)?.height).toBe(20)
   }).pipe(Effect.provide(services)),
 )
+
+it.effect("fills across the inside its least gives a row, and stretches a grid's rows to it", () =>
+  Effect.gen(function* () {
+    const tall = rect({ width: 10, height: "fill" })
+    const row = Scene.Group({
+      minHeight: 100,
+      layout: { direction: "row" },
+      children: [rect({ width: 10, height: 10 }), tall],
+    })
+    const cell = rect({ height: "fill" })
+    const grid = Scene.Group({
+      width: 100,
+      minHeight: 100,
+      layout: { direction: "grid", columns: 1 },
+      children: [cell, rect({ height: 10 })],
+    })
+    const { box } = yield* laidWith([row, grid])
+    expect(box(tall)?.height).toBe(100)
+    expect(box(cell)?.height).toBe(45)
+  }).pipe(Effect.provide(services)),
+)

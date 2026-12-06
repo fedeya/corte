@@ -1294,6 +1294,12 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
             ),
           ),
       )
+      // Its least may make it taller than its rows: they share the rest, as CSS's auto rows stretch.
+      if (innerH === undefined && rows.length > 0) {
+        const content = sum(heights) + gap * (rows.length - 1)
+        const extra = settle("height", undefined, content, padY) - content
+        if (extra > 1e-6) heights.forEach((size, r) => (heights[r] = size + extra / rows.length))
+      }
       let top = pad.top
       for (const [r, row] of rows.entries()) {
         const rowHeight = heights[r] ?? 0
@@ -1547,6 +1553,13 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
           ? (innerCross ?? 0)
           : Math.max(0, byBaseline(line), ...line.map(({ index }) => sizeCross(laid.get(index) ?? nothing))),
       )
+      // Its least, or its own size where its lines wrap, may make it bigger across than its lines:
+      // they share the rest, as CSS's lines stretch, before what fills across takes theirs.
+      if (!crossKnown && lines.length > 0) {
+        const content = sum(lineCross) + gap * (lines.length - 1)
+        const extra = settle(cross, innerCross, content, row ? padY : padX) - content
+        if (extra > 1e-6) lineCross.forEach((size, n) => (lineCross[n] = size + extra / lines.length))
+      }
       for (const { child, index } of all.filter(({ child }) => fillsAcross(child) && !crossKnown)) {
         laid.set(index, layAt(index, child, lineCross[lineOf.get(index) ?? 0] ?? 0, true))
       }
