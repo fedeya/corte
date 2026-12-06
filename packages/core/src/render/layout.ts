@@ -1704,7 +1704,7 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
         return Drawn.Group({
           ...effectsOf(node, { width, height }, x, y),
           ...(mask === undefined ? {} : { mask }),
-          ...(node.layer === undefined ? {} : { layer: node.layer }),
+          ...(node.layer === undefined ? {} : { layer: node.layer, size: { width, height } }),
           ...(fill === undefined && stroke === undefined
             ? {}
             : {

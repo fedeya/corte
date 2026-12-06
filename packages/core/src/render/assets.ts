@@ -24,7 +24,8 @@ import { FontDownloadError, isFontFile, type FontFile } from "../internal/fonts.
 import * as Vector from "../internal/vector.ts"
 import * as FontFiles from "../internal/font-files.ts"
 import type * as Timeline from "../internal/timeline.ts"
-import type * as Pixels from "../pixels.ts"
+import * as Filters from "../internal/filters.ts"
+import * as Pixels from "../pixels.ts"
 import type * as Sound from "../sound.ts"
 import { AssetId } from "../scene.ts"
 import * as Metrics from "../text/metrics.ts"
@@ -40,7 +41,7 @@ export type { FontFile }
  *
  * @category models
  */
-export const AssetKind = Schema.Literals(["font", "image", "video", "sound", "source"])
+export const AssetKind = Schema.Literals(["font", "image", "video", "sound", "source", "filter"])
 export type AssetKind = typeof AssetKind.Type
 
 /**
@@ -619,11 +620,13 @@ export interface Options<Sources extends Pixels.Any = Pixels.Source<never>> {
   /** Sound files a film's timeline plays, made with `Assets.sound`, decoded with FFmpeg. */
   readonly sounds?: ReadonlyArray<SoundFile> | undefined
   /**
-   * Sources of pixels drawn by code, each under its own name: a `pixels` node names one in `source`.
-   * What any of them needs to get ready, such as `Pixels.Gpu` or a service of the film's own, the
-   * composition needs, `Pixels.Services<Sources>`, `Sources` being the union of the list's
-   * sources, inferred: an annotation `Assets.Options` takes only sources that need nothing. The same
-   * source declared twice gets ready once.
+   * Sources of pixels drawn by code, and filters of a layer's pixels, each under its own name: a
+   * `pixels` node names a `Pixels.source` and a layer's `filters` a `Pixels.filter`. What any of them
+   * needs to get ready, such as `Pixels.Gpu` or a service of the film's own, the composition needs,
+   * `Pixels.Services<Sources>`, `Sources` being the union of the list's sources, inferred: an
+   * annotation `Assets.Options` takes only sources that need nothing. The same one declared twice
+   * gets ready once. corte's own filters need no declaring, and their names, `corte/Dither` and the
+   * others, are taken.
    */
   readonly sources?: ReadonlyArray<Sources> | undefined
 }
@@ -773,8 +776,8 @@ export interface DecodedSound extends Samples {
 }
 
 /**
- * A composition's assets, loaded: the fonts' metrics and files, the images, the videos, the sounds
- * and the sources of pixels, ready. `Assets.load` reads them, and the `Assets` service holds them.
+ * A composition's assets, loaded: the fonts' metrics and files, the images, the videos, the sounds,
+ * the sources of pixels and the filters, ready. `Assets.load` reads them, and the `Assets` service holds them.
  *
  * @category models
  */
@@ -789,6 +792,8 @@ export interface Loaded {
   readonly sounds: ReadonlyMap<string, DecodedSound>
   /** The declared sources of pixels, prepared, by name. */
   readonly sources: ReadonlyMap<string, Pixels.Drawer>
+  /** The filters a layer can name, prepared, by name: corte's own, and the declared ones. */
+  readonly filters: ReadonlyMap<string, Pixels.FilterDrawer>
 }
 
 /**
@@ -1317,14 +1322,14 @@ export function load<Sources extends Pixels.Any = never>(
 // from their union; here they're read as one Source, as TypeScript can't read a type parameter's R.
 // tests/source-requirements.test.ts checks the signature above against what loading does.
 export function load<R, E>(
-  options: Options<Pixels.Source<never, R, E>>,
+  options: Options<Pixels.Source<never, R, E> | Pixels.Filter<never, R, E>>,
   format: VideoFormat,
 ): Effect.Effect<Loaded, LoadError | PlatformError.PlatformError | E, LoadRequirements | R> {
   return loadAll(options, format)
 }
 
 const loadAll = Effect.fn("Assets.load")(function* <R, E>(
-  options: Options<Pixels.Source<never, R, E>>,
+  options: Options<Pixels.Source<never, R, E> | Pixels.Filter<never, R, E>>,
   format: VideoFormat,
 ) {
   const fs = yield* FileSystem.FileSystem
@@ -1424,25 +1429,24 @@ const loadAll = Effect.fn("Assets.load")(function* <R, E>(
       ),
     )
   }
-  // Each source gets ready once: a 3D source reads its models here. The same value declared twice
-  // is one source; another under its name takes it.
+  // Each source and filter gets ready once: a 3D source reads its models here. The same value
+  // declared twice is one; another under its name takes it, and corte's own filters take theirs.
   const sources = new Map<string, Pixels.Drawer>()
-  const declared = new Map<string, Pixels.Source<never, R, E>>()
-  for (const source of options.sources ?? []) {
-    const first = declared.get(source.name)
-    if (first === source) continue
+  const filters = new Map<string, Pixels.FilterDrawer>()
+  const declared = new Map<string, Pixels.Source<never, R, E> | Pixels.Filter<never, R, E>>()
+  const kindOf = (made: Pixels.Any) => (Pixels.isFilter(made) ? "filter" : "source")
+  for (const made of [...Filters.builtIn, ...(options.sources ?? [])]) {
+    const first = declared.get(made.name)
+    if (first === made) continue
     if (first !== undefined) {
-      return yield* fail(new AssetNameTakenError({ key: source.name, first: "source", second: "source" }))
+      return yield* fail(new AssetNameTakenError({ key: made.name, first: kindOf(first), second: kindOf(made) }))
     }
-    declared.set(source.name, source)
-    sources.set(
-      source.name,
-      yield* source.prepare.pipe(
-        Effect.withSpan(Measure.preparing.source, { attributes: { [Measure.name]: source.name } }),
-      ),
-    )
+    declared.set(made.name, made)
+    const preparing = Effect.withSpan(Measure.preparing.source, { attributes: { [Measure.name]: made.name } })
+    if (Pixels.isFilter(made)) filters.set(made.name, yield* made.prepare.pipe(preparing))
+    else sources.set(made.name, yield* made.prepare.pipe(preparing))
   }
-  const loaded: Loaded = { fonts: measured, files, images, videos, sounds, sources }
+  const loaded: Loaded = { fonts: measured, files, images, videos, sounds, sources, filters }
   return loaded
 })
 

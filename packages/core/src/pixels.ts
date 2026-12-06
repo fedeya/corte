@@ -156,12 +156,15 @@ export class MissingInputError extends Schema.TaggedError<MissingInputError>("co
 }
 
 /**
- * A source drew nothing. `source` names it, and `reason` says why.
+ * A source or a filter drew nothing. `source` names it, `layer` the layer it filtered, and `reason`
+ * says why.
  *
  * @category errors
  */
 export class SourceError extends Schema.TaggedError<SourceError>("corte/Pixels/SourceError")("SourceError", {
   source: Schema.String,
+  /** Where the layer is, when it drew as one of a layer's filters: as `corte frame --json` names nodes. */
+  layer: Schema.optional(Schema.String),
   reason: Schema.Union([
     InvalidParamsError,
     DrawFailedError,
@@ -176,7 +179,9 @@ export class SourceError extends Schema.TaggedError<SourceError>("corte/Pixels/S
   override readonly cause = this.reason
 
   override get message(): string {
-    return `The source "${this.source}": ${this.reason.message}`
+    return this.layer === undefined
+      ? `The source "${this.source}": ${this.reason.message}`
+      : `The filter "${this.source}" on the layer at ${this.layer}: ${this.reason.message}`
   }
 }
 
@@ -194,12 +199,63 @@ const sourceError =
 export type Inputs = ReadonlyMap<string, Canvas>
 
 /**
+ * A rectangle in a canvas's pixels, from its top-left pixel: it can start before the canvas and
+ * reach past it.
+ *
+ * @category filters
+ */
+export interface Box {
+  readonly left: number
+  readonly top: number
+  readonly width: number
+  readonly height: number
+}
+
+/**
+ * Where a layer's box is in the pixels a filter gets: `box`, in those pixels, and `scale`, how many
+ * of them a unit of the layer's own coordinates is.
+ *
+ * @category filters
+ */
+export interface Placement {
+  readonly box: Box
+  readonly scale: number
+}
+
+/**
+ * The pixels a filter writes, and where the layer's box is in them. They hold what the frame shows
+ * of the layer, plus what its filters read around it, so the box can start left of them when the
+ * layer runs off the frame's left edge, or reach past them; the pattern a filter draws stays on
+ * the layer as it moves when it's measured from `box`, in units of `scale`.
+ *
+ * @category filters
+ */
+export interface Placed extends Canvas, Placement {}
+
+/**
  * A source, ready to draw: decodes params as a frame holds them and fills a canvas with them.
  *
  * @category sources
  */
 export interface Drawer {
   readonly fill: (canvas: Canvas, params: unknown, inputs?: Inputs) => Effect.Effect<void, SourceError>
+}
+
+/**
+ * A filter, ready to draw: decodes params as a frame holds them and fills a canvas with the layer
+ * filtered, `layer` as it drew and `placement` where its box is. `reach` is how far, in the layer's
+ * units, it reads around a pixel for these params.
+ *
+ * @category filters
+ */
+export interface FilterDrawer {
+  readonly fill: (
+    canvas: Canvas,
+    params: unknown,
+    layer: Canvas,
+    placement: Placement,
+  ) => Effect.Effect<void, SourceError>
+  readonly reach: (params: unknown) => Effect.Effect<number, SourceError>
 }
 
 /**
@@ -224,14 +280,38 @@ export interface Source<P, R = never, E = never> {
 }
 
 /**
- * Any source of pixels, whatever it draws and needs, for a type parameter's constraint. A list of
- * sources is left to be inferred: one annotated `ReadonlyArray<Pixels.Any>` forgets what its sources
- * need, and the composition then needs `unknown`, which nothing provides. Its params are `never`, as
- * a source's `with` takes its own params and any source is one whose params can't be named.
+ * What marks a `Pixels.filter`, which a composition's `assets.sources` holds beside its sources.
+ *
+ * @category symbols
+ */
+export const FilterTypeId = "~corte/Pixels/Filter" as const
+
+/**
+ * A filter of a layer's pixels, the film's own. Declare it in the composition's `assets.sources`,
+ * beside its sources, and run it over a layer with
+ * `h.layer.style({ filters: [Rings.with(params)] })`. `R` and `E` are what its `prepare` needs and
+ * fails with, as a source's are.
+ *
+ * @category filters
+ */
+export interface Filter<P, R = never, E = never> {
+  readonly [FilterTypeId]: typeof FilterTypeId
+  readonly name: string
+  /** This filter with `params`, as a layer's `filters` hold it: its name, and the params as data. */
+  readonly with: (params: P) => Scene.Filter
+  /** Gets the filter ready, once a preparation, as a source's `prepare` does. */
+  readonly prepare: Effect.Effect<FilterDrawer, SourceError | E, Platform | Scope.Scope | R>
+}
+
+/**
+ * Any source or filter, whatever it draws and needs, for a type parameter's constraint. A list of
+ * them is left to be inferred: one annotated `ReadonlyArray<Pixels.Any>` forgets what they need,
+ * and the composition then needs `unknown`, which nothing provides. Its params are `never`, as a
+ * `with` takes its own params and any source is one whose params can't be named.
  *
  * @category sources
  */
-export type Any = Source<never, unknown, unknown>
+export type Any = Source<never, unknown, unknown> | Filter<never, unknown, unknown>
 
 /**
  * What a source needs to get ready beyond the platform and its `Scope`, as `Effect.Services` reads
@@ -239,7 +319,8 @@ export type Any = Source<never, unknown, unknown>
  *
  * @category type-level
  */
-export type Services<S extends Any> = S extends Source<never, infer R, infer _E> ? R : never
+export type Services<S extends Any> =
+  S extends Source<never, infer R, infer _E> ? R : S extends Filter<never, infer R, infer _E> ? R : never
 
 /**
  * What getting a source ready fails with of its own, its `E`, besides the `SourceError` any source
@@ -247,7 +328,8 @@ export type Services<S extends Any> = S extends Source<never, infer R, infer _E>
  *
  * @category type-level
  */
-export type Error<S extends Any> = S extends Source<never, infer _R, infer E> ? E : never
+export type Error<S extends Any> =
+  S extends Source<never, infer _R, infer E> ? E : S extends Filter<never, infer _R, infer E> ? E : never
 
 /**
  * What a source has to get ready without asking for it: the file system and paths, and processes
@@ -269,6 +351,11 @@ export type Platform = FileSystem.FileSystem | Path.Path | ChildProcessSpawner.C
 export type Draw<P> = (canvas: Canvas, params: P, inputs: Inputs) => void
 
 const toJson = Schema.decodeUnknownSync(Schema.Json)
+
+// `with` keeps params as given, unchecked, and the frame decodes them when it draws: a value its
+// schema clamps or rejects fails, or is clamped, then, with the source's name and the layer's path,
+// rather than throwing where the film is written.
+const unchecked = { disableChecks: true }
 
 /**
  * A source named `name`, whose params `params` decodes, drawn into a canvas as many pixels across
@@ -406,6 +493,10 @@ export function source<S extends Schema.Codec<unknown, unknown>, E, R>(
     const fill = filling(draw)
     return { fill: (canvas, input, inputs = new Map()) => fill(canvas, input, inputs) }
   }
+  const listing =
+    (draw: Draw<S["Type"]>): SourceThreads.Fill =>
+    (canvas, input, inputs) =>
+      filling(draw)(canvas, input, inputs)
   const prepare: Source<S["~type.make.in"], R, E>["prepare"] =
     "draw" in options
       ? Effect.gen(function* () {
@@ -416,12 +507,172 @@ export function source<S extends Schema.Codec<unknown, unknown>, E, R>(
           if (threads === undefined || SourceThreads.find(name) !== listed) {
             return here
           }
-          return SourceThreads.spread(threads, name, here)
+          const spread = SourceThreads.spread(threads, name, listing(options.draw))
+          return {
+            fill: (canvas, input, inputs = new Map()) => spread(canvas, input, inputs, undefined),
+          } satisfies Drawer
         })
       : options.prepare.pipe(Effect.map(drawer))
-  const listed = "draw" in options ? SourceThreads.list(name, { draw: filling(options.draw) }) : undefined
-  return { name, with: (value) => ({ source: name, params: toJson(encode(options.params.make(value))) }), prepare }
+  const listed = "draw" in options ? SourceThreads.list(name, { draw: listing(options.draw) }) : undefined
+  return {
+    name,
+    with: (value) => ({ source: name, params: toJson(encode(options.params.make(value, unchecked), unchecked)) }),
+    prepare,
+  }
 }
+
+/**
+ * How a filter draws a frame of a layer: a pure function of the layer's pixels and its params, as
+ * a source's `draw` is. `canvas` starts as a copy of `layer`, on the same grid: write what changes,
+ * and read neighbours from `layer`, which stays as the layer drew. Measure what the filter draws
+ * from `canvas.box`, in units of `canvas.scale`, and it stays on the layer as the layer moves and
+ * scales, and as more or less of it shows.
+ *
+ * @category filters
+ */
+export type FilterDraw<P> = (canvas: Placed, params: P, layer: Canvas) => void
+
+/** How far a filter reads for params, as `reach` gives it: a length in the layer's units, 0 or more. */
+const lengthOf = (reach: number): number => (Number.isNaN(reach) ? 0 : Math.max(0, reach))
+
+/**
+ * A filter named `name`, whose params `params` decodes, that draws a layer's pixels anew: a layer
+ * runs it with `h.layer.style({ filters: [Rings.with(params)] })`, after the filters before it and
+ * before the next. It's declared in `assets.sources` and drawn as a source is: `draw` a pure
+ * function of the pixels and the params, moved to the render's threads when it takes a while, or
+ * `prepare`, which reads what it needs once and returns `draw`, on the render's own thread.
+ *
+ * A filter that reads pixels around the one it writes says how far, in the layer's units, with
+ * `reach`: the layer is drawn that much past what the frame shows, so what it reads at the frame's
+ * edge is the layer and not the edge. The reaches of a layer's filters add up.
+ *
+ * ```ts
+ * import { Composition, Film, Pixels, Video } from "corte"
+ * import { Effect, Schema } from "effect"
+ *
+ * // Darker rings round the middle of the layer, `spacing` units apart, wherever the layer is.
+ * const Rings = Pixels.filter("Rings", {
+ *   params: Schema.Struct({ spacing: Schema.Finite }),
+ *   draw: ({ width, height, rgba, box, scale }, { spacing }) => {
+ *     const middle = { x: box.left + box.width / 2, y: box.top + box.height / 2 }
+ *     for (let y = 0; y < height; y++) {
+ *       for (let x = 0; x < width; x++) {
+ *         if (Math.floor(Math.hypot(x - middle.x, y - middle.y) / scale / spacing) % 2 === 0) continue
+ *         const at = (y * width + x) * 4
+ *         for (let channel = at; channel < at + 3; channel++) rgba[channel] = (rgba[channel] ?? 0) * 0.6
+ *       }
+ *     }
+ *   },
+ * })
+ *
+ * const Card = Video.view({
+ *   name: "Card",
+ *   reads: { time: Video.Time },
+ *   view: (h) =>
+ *     h.layer
+ *       .geometry({ at: { x: 200 + h.reads.time.frame * 8, y: 300 }, width: 600, height: 400 })
+ *       .style({ fill: "#E8E2D0", filters: [Rings.with({ spacing: 40 })] })
+ *       .children(h.label.geometry({ align: "center" }).style({ fontSize: 80, fill: "#202020" }).children("card")),
+ * })
+ *
+ * export default Composition.entry(
+ *   Film.composition({
+ *     video: { width: 1920, height: 1080, fps: 30 },
+ *     assets: { sources: [Rings] },
+ *     timeline: () => Film.shot(Card, Effect.void, { length: "4 seconds" }),
+ *   }),
+ * )
+ * ```
+ *
+ * @category filters
+ */
+export function filter<S extends Schema.Codec<unknown, unknown>, E = never, R = never>(
+  name: string,
+  options: { readonly params: S; readonly reach?: ((params: S["Type"]) => number) | undefined } & (
+    | { readonly draw: FilterDraw<S["Type"]> }
+    | { readonly prepare: Effect.Effect<FilterDraw<S["Type"]>, E, R> }
+  ),
+): Filter<S["~type.make.in"], Exclude<R, Platform | Scope.Scope>, E>
+// As `source`'s: `R` keeps the platform and the Scope here.
+export function filter<S extends Schema.Codec<unknown, unknown>, E, R>(
+  name: string,
+  options: { readonly params: S; readonly reach?: ((params: S["Type"]) => number) | undefined } & (
+    | { readonly draw: FilterDraw<S["Type"]> }
+    | { readonly prepare: Effect.Effect<FilterDraw<S["Type"]>, E, R> }
+  ),
+): Filter<S["~type.make.in"], R, E> {
+  const encode = Schema.encodeSync(options.params)
+  const decode = Schema.decodeUnknownEffect(options.params)
+  const failed = sourceError(name)
+  const decoded = (input: unknown) =>
+    decode(input).pipe(Effect.mapError(({ message }) => failed(new InvalidParamsError({ issue: message }))))
+  const filling =
+    (draw: FilterDraw<S["Type"]>) => (canvas: Canvas, input: unknown, layer: Canvas, placement: Placement) =>
+      Effect.gen(function* () {
+        const value = yield* decoded(input)
+        canvas.rgba.set(layer.rgba)
+        yield* Effect.try({
+          try: () =>
+            draw({ width: canvas.width, height: canvas.height, rgba: canvas.rgba, ...placement }, value, layer),
+          catch: (cause) => failed(new DrawFailedError({ cause })),
+        })
+      })
+  const { reach } = options
+  const reachOf: FilterDrawer["reach"] =
+    reach === undefined
+      ? () => Effect.succeed(0)
+      : (input) =>
+          decoded(input).pipe(
+            Effect.flatMap((value) =>
+              Effect.try({
+                try: () => lengthOf(reach(value)),
+                catch: (cause) => failed(new DrawFailedError({ cause })),
+              }),
+            ),
+          )
+  const drawer = (draw: FilterDraw<S["Type"]>): FilterDrawer => ({ fill: filling(draw), reach: reachOf })
+  // On a thread, the layer travels as the input `layer` and the placement beside it.
+  const listing =
+    (draw: FilterDraw<S["Type"]>): SourceThreads.Fill =>
+    (canvas, input, inputs, placement) => {
+      const layer = inputs.get("layer")
+      if (layer === undefined) return Effect.fail(failed(new MissingInputError({ input: "layer" })))
+      if (placement === undefined) {
+        return Effect.die(new Error(`The filter "${name}" was drawn on a thread without where the layer is`))
+      }
+      return filling(draw)(canvas, input, layer, placement)
+    }
+  const prepare: Filter<S["~type.make.in"], R, E>["prepare"] =
+    "draw" in options
+      ? Effect.gen(function* () {
+          // As a source's: a render's threads draw it when this is the only filter of its name.
+          const here = drawer(options.draw)
+          const threads = yield* SourceThreads.Threads
+          if (threads === undefined || SourceThreads.find(name) !== listed) {
+            return here
+          }
+          const spread = SourceThreads.spread(threads, name, listing(options.draw))
+          return {
+            fill: (canvas, input, layer, placement) => spread(canvas, input, new Map([["layer", layer]]), placement),
+            reach: reachOf,
+          } satisfies FilterDrawer
+        })
+      : options.prepare.pipe(Effect.map(drawer))
+  const listed = "draw" in options ? SourceThreads.list(name, { draw: listing(options.draw) }) : undefined
+  return {
+    [FilterTypeId]: FilterTypeId,
+    name,
+    with: (value) => ({ filter: name, params: toJson(encode(options.params.make(value, unchecked), unchecked)) }),
+    prepare,
+  }
+}
+
+/**
+ * Whether a declared source of pixels is a filter, made with `Pixels.filter`.
+ *
+ * @category guards
+ */
+export const isFilter = (u: unknown): u is Filter<never, unknown, unknown> => Predicate.hasProperty(u, FilterTypeId)
 
 // Shaders: sources whose drawing is a fragment shader in WGSL, run on the GPU. Their params are a
 // struct of numbers, colors and vectors, which become the shader's own uniform struct.
@@ -623,7 +874,7 @@ export const shader = <
   const failed = sourceError(name)
   return {
     name,
-    with: (value) => ({ source: name, params: toJson(encode(options.params.make(value))) }),
+    with: (value) => ({ source: name, params: toJson(encode(options.params.make(value, unchecked), unchecked)) }),
     prepare: Effect.gen(function* () {
       yield* decodeParamNames(Object.keys(options.params.fields)).pipe(
         Effect.mapError(({ message }) => failed(new InvalidShaderNameError({ of: "param", issue: message }))),

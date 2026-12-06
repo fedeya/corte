@@ -182,8 +182,8 @@ second render to find its slow part:
   At the top, `cpuSeconds`, `coresBusy` of `cores` and `peakRssMiB` say the same of the whole
   render; with `--processes`, the parts' added up.
 - In each shot, `parts`: what drawing a frame was made of, in milliseconds a frame, the longest
-  first: each `source` by `name` (`Pixels.source`, 3D and shaders included), `filters` (a layer's,
-  run in TypeScript), `footage` by asset (frames of video decoded), `svg` (the frame written for the
+  first: each `source` by `name` (`Pixels.source`, 3D and shaders included), `filters` by `name`
+  (a layer's, corte's own and the film's, in TypeScript), `footage` by asset (frames of video decoded), `svg` (the frame written for the
   rasterizer: text and paths laid out, in TypeScript) and `raster` (the rasterizer drawing it, off
   the main thread). The longest part is what to make cheaper: a source drawn at a lower resolution
   or cached, a filter on a smaller layer, footage scaled down before it's declared. At the top,

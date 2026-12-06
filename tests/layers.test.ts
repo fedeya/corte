@@ -432,7 +432,7 @@ it.effect(
 it.effect("dithers half-transparent pixels to opaque or clear, and keeps the pattern on the layer as it moves", () =>
   Effect.gen(function* () {
     const { canvas } = yield* resvg()
-    const filters: ReadonlyArray<Scene.Filter> = [{ _tag: "Dither", palette: [ink, paper] }]
+    const filters: ReadonlyArray<Scene.Filter> = [Scene.Filter.Dither({ palette: [ink, paper] })]
     const veiled = yield* canvas.rgba(
       Scene.Frame({
         width: viewport.width,
@@ -498,30 +498,44 @@ it.effect("adds grain that is the same for the same seed", () =>
   }).pipe(Effect.provide(services)),
 )
 
-it.effect("compiles a layer's filters, and refuses a palette of one color", () =>
-  Effect.gen(function* () {
-    const Dithered = Video.view({
-      name: "Dithered",
-      props: Schema.Struct({}),
-      view: (h) =>
-        h.layer
-          .style({ resolution: 1 / 3, filters: [{ _tag: "Dither", palette: [ink, paper], bias: -2 }] })
-          .children(h.group()),
-    })
-    const { scene } = yield* VideoUI.prerender(Dithered, {}, { width: 32, height: 32 })
-    // The bias, like other animated values, is clamped to its range.
-    expect(scene.root.layer?.filters).toEqual([{ _tag: "Dither", palette: [ink, paper], bias: -1 }])
+it.effect(
+  "keeps a layer's filters as data, clamps their params as they draw, and names the filter and the layer that fails",
+  () =>
+    Effect.gen(function* () {
+      const Dithered = Video.view({
+        name: "Dithered",
+        props: Schema.Struct({}),
+        view: (h) =>
+          h.layer
+            .style({ resolution: 1 / 3, filters: [Scene.Filter.Dither({ palette: [ink, paper], bias: -2 })] })
+            .children(h.group()),
+      })
+      const { scene } = yield* VideoUI.prerender(Dithered, {}, { width: 32, height: 32 })
+      expect(scene.root.layer?.filters).toEqual([
+        { filter: "corte/Dither", params: { palette: [ink, paper], bias: -2 } },
+      ])
 
-    const lonely = yield* Effect.flip(
-      Scene.decode({
-        version: 3,
-        width: 32,
-        height: 32,
-        root: { _tag: "Group", layer: { filters: [{ _tag: "Dither", palette: [ink] }] }, children: [] },
-      }),
-    )
-    expect(lonely.message).toContain("palette")
-  }),
+      const { canvas } = yield* resvg()
+      const dithered = (filter: Scene.Filter) =>
+        canvas.rgba(
+          Scene.Frame({
+            width: viewport.width,
+            height: viewport.height,
+            root: Scene.Group({ children: [layer({ filters: [filter] }, [gradient()])] }),
+          }),
+        )
+      // The bias, like other animated values, is clamped to its range.
+      expect(
+        difference(
+          yield* dithered(Scene.Filter.Dither({ palette: [ink, paper], bias: -2 })),
+          yield* dithered(Scene.Filter.Dither({ palette: [ink, paper], bias: -1 })),
+        ),
+      ).toBe(0)
+
+      const lonely = yield* Effect.flip(dithered(Scene.Filter.Dither({ palette: [ink] })))
+      expect(lonely.message).toMatch(/^The filter "corte\/Dither" on the layer at .+: Its params don't fit/)
+      expect(lonely.message).toContain("palette")
+    }).pipe(Effect.provide(services)),
 )
 
 // The addon is built only on macOS ARM64 (bun run build:skia); elsewhere this comparison is skipped.
@@ -550,10 +564,7 @@ it.effect.skipIf(!skiaBuild)("draws layers on Skia as resvg does", () =>
           {
             resolution: 1 / 3,
             sampling: "pixelated",
-            filters: [
-              { _tag: "Grain", amount: 0.1, seed: 3 },
-              { _tag: "Dither", palette: [ink, paper] },
-            ],
+            filters: [Scene.Filter.Grain({ amount: 0.1, seed: 3 }), Scene.Filter.Dither({ palette: [ink, paper] })],
           },
           [gradient(), disc],
         ),
@@ -690,7 +701,7 @@ it.effect("blurs a zoomed, turned picture in a layer as it draws it sharp, on ev
         root: Scene.Group({
           children: [
             Scene.Rect({ at: { x: 0, y: 0 }, width: 270, height: 480, fill: "#000000" }),
-            layer({ filters: [{ _tag: "Grain", amount: 0.07, seed: 3 }] }, [shot]),
+            layer({ filters: [Scene.Filter.Grain({ amount: 0.07, seed: 3 })] }, [shot]),
           ],
         }),
       })

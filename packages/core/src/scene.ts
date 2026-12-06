@@ -5,6 +5,7 @@ import * as SchemaTransformation from "effect/SchemaTransformation"
 import * as Css from "./internal/color.ts"
 import * as Decoded from "./internal/decoded.ts"
 import * as SvgPath from "./internal/path-data.ts"
+import type * as Filters from "./internal/filters.ts"
 import { taggedEnum } from "./internal/tagged-enum.ts"
 
 // Animation lands on the edges of these ranges all the time: a spring starts at scale 0, an
@@ -791,52 +792,84 @@ export const PixelsStyle = Schema.Struct({
 })
 export type PixelsStyle = typeof PixelsStyle.Type
 
-/** A share from -1 to 1, clamped like the others. */
-const Signed = Schema.Finite.pipe(
-  Schema.decodeTo(Schema.Finite.check(Schema.isBetween({ minimum: -1, maximum: 1 })), clampTo(-1, 1)),
-)
+const FilterSchema = Schema.Struct({
+  /** The name of one of corte's own filters, or of a `Pixels.filter` the composition declares. */
+  filter: Schema.NonEmptyString,
+  /** Its params, as data its own Schema decodes when it draws. */
+  params: Schema.optional(Schema.Json),
+})
+
+/** Options as params a filter holds: data, without the ones left out. */
+const paramsOf = (options: { readonly [key: string]: Schema.Json | undefined }): Schema.Json =>
+  Object.fromEntries(Object.entries(options).filter((entry): entry is [string, Schema.Json] => entry[1] !== undefined))
+
+// corte's own filters, by the names every render knows them by. Each builds the data and checks
+// nothing, as a node's constructor does: the filter's Schema decodes it when it draws, clamping a
+// value animation took past its range, and a layer's filter that doesn't fit fails the frame with
+// `Pixels.SourceError`, naming the filter and the layer.
+const corteFilters = {
+  /**
+   * Draws the layer with only a palette's colors, as a ramp from the one its darkest pixels take to
+   * the one its lightest take: two for one-bit art, four greens for a Game Boy. A shade in between
+   * becomes a pattern of the two colors around it, on a grid of the layer's pixels, and a
+   * half-transparent pixel becomes opaque or clear. `pattern` is `bayer2`, `bayer4` (the default)
+   * or `bayer8`, ordered grids that hold still from frame to frame, or `none`, the nearest color;
+   * `bias`, from -1 to 1, pushes every pixel toward the first color or the last.
+   */
+  Dither: (params: typeof Filters.DitherParams.Encoded): Filter => ({
+    filter: "corte/Dither",
+    params: paramsOf(params),
+  }),
+  /**
+   * Adds noise over the layer's colors, `amount` from 0 to 1, a value for each of the layer's
+   * pixels, the same for the same `seed`: give it the frame number for grain that moves.
+   */
+  Grain: (params: typeof Filters.GrainParams.Encoded): Filter => ({ filter: "corte/Grain", params: paramsOf(params) }),
+  /** Keeps `levels` even steps of each of red, green and blue, from 2 to 256: banded, poster colors. */
+  Posterize: (params: typeof Filters.PosterizeParams.Encoded): Filter => ({
+    filter: "corte/Posterize",
+    params: paramsOf(params),
+  }),
+  /**
+   * Colors each pixel by how light it is, along `colors`, the darkest pixels taking the first and
+   * the lightest the last: two for a duotone, a brown to a cream for sepia, a ramp of heat for a
+   * thermal camera.
+   */
+  GradientMap: (params: typeof Filters.GradientMapParams.Encoded): Filter => ({
+    filter: "corte/GradientMap",
+    params: paramsOf(params),
+  }),
+}
+
+/** A Schema whose own members are `members`, and whose others are its: `Scene.Filter.Dither` and `Scene.Filter.ast`. */
+const withMembers = <S extends Schema.Top, M extends object>(schema: S, members: M): S & M => {
+  Reflect.setPrototypeOf(members, schema)
+  const extended = (value: M): value is M & S => Reflect.getPrototypeOf(value) === schema
+  if (extended(members)) return members
+  throw new TypeError("A Schema's members can't take it as their prototype")
+}
 
 /**
- * What a layer does to its pixels once they're drawn, each built with its constructor or written
- * with its `_tag`. `Dither` draws the layer with only a palette's colors, as a ramp from the one its
- * darkest pixels take to the one its lightest take: two for one-bit art, four greens for a Game Boy.
- * A shade in between becomes a pattern of the two colors around it, and a half-transparent pixel
- * becomes opaque or clear. `Grain` adds noise over the layer's colors, the same for the same `seed`:
- * give it the frame number for grain that moves.
+ * What a layer does to its pixels once they're drawn: a filter, by name, and its params as data.
+ * corte's own are made with `Scene.Filter.Dither`, `Grain`, `Posterize` and `GradientMap`; a film's
+ * own is a `Pixels.filter`, which makes one with its `with`. A layer's `filters` run in order, each
+ * on what the one before drew. Lengths are in the layer's pixels for `Dither` and `Grain`, whose
+ * cells are its pixels, and in the layer's own units for a filter that says so.
  *
  * ```ts
  * import { Scene } from "corte"
  *
  * const filters: ReadonlyArray<Scene.Filter> = [
  *   Scene.Filter.Grain({ amount: 0.1, seed: 12 }),
+ *   Scene.Filter.GradientMap({ colors: ["#2B1B12", "#C9A27A", "#F4E9D8"] }),
  *   Scene.Filter.Dither({ palette: ["#0F380F", "#306230", "#8BAC0F", "#9BBC0F"], pattern: "bayer4" }),
  * ]
  * ```
  *
  * @category groups
  */
-export const Filter = taggedEnum(
-  {
-    Dither: {
-      /** Two colors or more: an array, so a palette worked out in code needs no tuple. */
-      palette: Schema.Array(Color).check(Schema.isMinLength(2)),
-      /**
-       * What the shades in between become: an ordered grid of thresholds 2, 4 or 8 pixels across,
-       * which holds still from frame to frame (`bayer4` by default), or `none`, the nearest color.
-       */
-      pattern: Schema.optional(Schema.Literals(["none", "bayer2", "bayer4", "bayer8"])),
-      /** Pushes every pixel toward the palette's first color (-1) or its last (1): animated, it fades through the pattern. */
-      bias: Schema.optional(Signed),
-    },
-    Grain: {
-      /** How strong, from 0 to 1. */
-      amount: Unit,
-      seed: Schema.optional(Schema.Int),
-    },
-  },
-  "a filter, whose _tag is Dither or Grain",
-)
-export type Filter = typeof Filter.Type
+export const Filter: typeof FilterSchema & typeof corteFilters = withMembers(FilterSchema, corteFilters)
+export type Filter = typeof FilterSchema.Type
 
 /**
  * Draws a group to pixels of its own before it joins the frame, as a precomposition does: a layer

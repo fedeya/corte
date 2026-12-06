@@ -5,7 +5,7 @@ import { BunServices } from "@effect/platform-bun"
 import type { Pixels } from "corte"
 import * as CoreThreads from "../packages/core/src/internal/source-threads.ts"
 import * as SourceThreads from "../packages/cli/src/sources/threads.ts"
-import { Ready, Twin, Where } from "./fixtures/threads.ts"
+import { Placing, Ready, Twin, Where } from "./fixtures/threads.ts"
 
 // A render draws a source that only needs its params on threads of its own, each of which loads the
 // film's module, once three draws in a row, or one very slow one, show it's worth one. These sources
@@ -39,6 +39,21 @@ it.layer(threads, { excludeTestServices: true })("source threads", (it) => {
       expect(there).toEqual(shades.map((shade) => [0, 255, shade, 255]))
       // Once there, it stays there, however fast.
       expect(yield* draw({ shade: 9, wait: 0 })).toEqual([0, 255, 9, 255])
+    }),
+  )
+
+  it.effect("draw a slow filter on threads, told where the layer is, on a copy of the layer", () =>
+    Effect.gen(function* () {
+      const drawer = yield* Placing.prepare
+      const placement = { box: { left: -3, top: 5, width: 10, height: 6 }, scale: 0.5 }
+      const draw = (wait: number) => {
+        const layer = { width: 4, height: 2, rgba: new Uint8Array(4 * 2 * 4).fill(7) }
+        const canvas = { width: 4, height: 2, rgba: new Uint8Array(4 * 2 * 4) }
+        return Effect.map(drawer.fill(canvas, { wait }, layer, placement), () => [...canvas.rgba.subarray(0, 8)])
+      }
+      const here = [255, 97, 50, 255, 7, 7, 7, 7]
+      expect(yield* Effect.forEach([slow, slow, slow], draw)).toEqual([here, here, here])
+      expect(yield* draw(0)).toEqual([0, 97, 50, 255, 7, 7, 7, 7])
     }),
   )
 

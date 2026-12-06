@@ -184,6 +184,8 @@ export interface Group {
   readonly color?: Scene.ColorAdjust | undefined
   readonly mask?: ReadonlyArray<Node> | undefined
   readonly layer?: Scene.Layer | undefined
+  /** A layer's laid size, its box from its origin, which its filters are measured on. */
+  readonly size?: { readonly width: number; readonly height: number } | undefined
   /** Its box, painted behind its children, at its own path. */
   readonly backdrop?: Rect | undefined
   /** It's its only child's effects: the child is drawn at the group's path. */

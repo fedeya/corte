@@ -1,18 +1,65 @@
-import type * as Scene from "../scene.ts"
+import * as Schema from "effect/Schema"
+import * as SchemaTransformation from "effect/SchemaTransformation"
+import * as Pixels from "../pixels.ts"
+import * as Scene from "../scene.ts"
 import { hash } from "./hash.ts"
 
-// Filters on a layer's pixels: pure functions of the pixels, their place on the layer's grid and
-// the filter's settings, so a frame draws the same every time and on every rasterizer.
+// corte's own filters of a layer's pixels. Each is a `Pixels.filter`, as a film's own is: a pure
+// function of the pixels, their place on the layer's grid and its params, so a frame draws the same
+// every time, on every rasterizer and on any thread. Every render knows them by name, and a layer
+// names one with `Scene.Filter.Dither({ ... })` and the others.
 
-/** A layer's straight RGBA, changed in place, and where its top-left pixel is on the layer's grid. */
-export interface Pixels {
-  readonly rgba: Uint8Array
-  readonly width: number
-  readonly height: number
-  /** The grid cell of the top-left pixel, counted from the layer's origin, so patterns hold still as the view moves. */
-  readonly column: number
-  readonly row: number
-}
+// Animation lands on the edges of these ranges, as on a scene's: decoding clamps the params.
+const clampTo = (minimum: number, maximum: number) =>
+  SchemaTransformation.transform({
+    decode: (value: number) => Math.min(maximum, Math.max(minimum, value)),
+    encode: (value: number) => value,
+  })
+const between = (minimum: number, maximum: number) =>
+  Schema.Finite.pipe(
+    Schema.decodeTo(Schema.Finite.check(Schema.isBetween({ minimum, maximum })), clampTo(minimum, maximum)),
+  )
+
+/** The names a layer's `filters` give corte's own. */
+export const names = {
+  Dither: "corte/Dither",
+  Grain: "corte/Grain",
+  Posterize: "corte/Posterize",
+  GradientMap: "corte/GradientMap",
+} as const
+
+const Colors = Schema.Array(Scene.Color).check(Schema.isMinLength(2))
+
+export const DitherParams = Schema.Struct({
+  /** Two colors or more, darkest to lightest: an array, so a palette worked out in code needs no tuple. */
+  palette: Colors,
+  /**
+   * What the shades in between become: an ordered grid of thresholds 2, 4 or 8 of the layer's pixels
+   * across, which holds still from frame to frame (`bayer4` by default), or `none`, the nearest color.
+   */
+  pattern: Schema.optional(Schema.Literals(["none", "bayer2", "bayer4", "bayer8"])),
+  /** Pushes every pixel toward the palette's first color (-1) or its last (1): animated, it fades through the pattern. */
+  bias: Schema.optional(between(-1, 1)),
+})
+
+export const GrainParams = Schema.Struct({
+  /** How strong, from 0 to 1. */
+  amount: between(0, 1),
+  /** The noise, the same for the same seed: give it the frame number for grain that moves. */
+  seed: Schema.optional(Schema.Int),
+})
+
+export const PosterizeParams = Schema.Struct({
+  /** How many even steps each of red, green and blue keeps, from 2 to 256. */
+  levels: Schema.Int.pipe(
+    Schema.decodeTo(Schema.Int.check(Schema.isBetween({ minimum: 2, maximum: 256 })), clampTo(2, 256)),
+  ),
+})
+
+export const GradientMapParams = Schema.Struct({
+  /** Two colors or more, for the darkest pixels to the lightest, evenly spaced. */
+  colors: Colors,
+})
 
 const wrap = (value: number, size: number) => ((value % size) + size) % size
 
@@ -45,10 +92,17 @@ const channels = (color: string): readonly [number, number, number] => [
   Number.parseInt(color.slice(5, 7), 16),
 ]
 
-const dither = (
-  { rgba, width, height, column, row }: Pixels,
-  { palette, pattern = "bayer4", bias = 0 }: Extract<Scene.Filter, { readonly _tag: "Dither" }>,
-) => {
+// Rec. 709 luma of the stored values: how light a pixel looks, from 0 to 1.
+const lightAt = (rgba: Uint8Array, at: number) =>
+  ((rgba[at] ?? 0) * 0.2126 + (rgba[at + 1] ?? 0) * 0.7152 + (rgba[at + 2] ?? 0) * 0.0722) / 255
+
+// The grid cells of a canvas's top-left pixel, counted from the layer's origin: patterns hold
+// still as the view moves.
+const cornerOf = ({ box }: Pixels.Placed) => ({ column: -box.left, row: -box.top })
+
+const dither: Pixels.FilterDraw<typeof DitherParams.Type> = (canvas, { palette, pattern = "bayer4", bias = 0 }) => {
+  const { rgba, width, height } = canvas
+  const { column, row } = cornerOf(canvas)
   const ramp = palette.map(channels)
   const steps = ramp.length - 1
   const { size, thresholds } = patterns[pattern]
@@ -59,9 +113,7 @@ const dither = (
       const alpha = rgba[at + 3] ?? 0
       if (alpha === 0) continue
       const threshold = thresholds[across + wrap(column + x, size)] ?? 0.5
-      // Rec. 709 luma of the stored values: how light the pixel looks, from 0 to 1.
-      const light = ((rgba[at] ?? 0) * 0.2126 + (rgba[at + 1] ?? 0) * 0.7152 + (rgba[at + 2] ?? 0) * 0.0722) / 255
-      const shade = Math.min(1, Math.max(0, light + bias))
+      const shade = Math.min(1, Math.max(0, lightAt(rgba, at) + bias))
       const [r, g, b] = ramp[Math.min(steps, Math.floor(shade * steps + threshold))] ?? ramp[steps] ?? [0, 0, 0]
       rgba[at] = r
       rgba[at + 1] = g
@@ -72,10 +124,9 @@ const dither = (
 }
 
 // Each grid cell's noise is a hash of the cell and the seed: the same wherever the cell is drawn.
-const grain = (
-  { rgba, width, height, column, row }: Pixels,
-  { amount, seed = 0 }: Extract<Scene.Filter, { readonly _tag: "Grain" }>,
-) => {
+const grain: Pixels.FilterDraw<typeof GrainParams.Type> = (canvas, { amount, seed = 0 }) => {
+  const { rgba, width, height } = canvas
+  const { column, row } = cornerOf(canvas)
   const strength = amount * 255 * 2
   for (let y = 0; y < height; y++) {
     for (let x = 0; x < width; x++) {
@@ -89,20 +140,38 @@ const grain = (
   }
 }
 
-/** Runs a layer's filters over its pixels, in order. */
-export const apply = (pixels: Pixels, filters: ReadonlyArray<Scene.Filter>): void => {
-  for (const filter of filters) {
-    switch (filter._tag) {
-      case "Dither":
-        dither(pixels, filter)
-        break
-      case "Grain":
-        grain(pixels, filter)
-        break
-      default: {
-        const _exhaustive: never = filter
-        return _exhaustive
-      }
-    }
+const posterize: Pixels.FilterDraw<typeof PosterizeParams.Type> = ({ rgba }, { levels }) => {
+  const steps = levels - 1
+  // Each stored value's step, worked out once.
+  const stepped = Uint8Array.from({ length: 256 }, (_, value) =>
+    Math.round((Math.round((value / 255) * steps) / steps) * 255),
+  )
+  for (let at = 0; at < rgba.length; at += 4) {
+    if ((rgba[at + 3] ?? 0) === 0) continue
+    for (let channel = at; channel < at + 3; channel++) rgba[channel] = stepped[rgba[channel] ?? 0] ?? 0
   }
 }
+
+const gradientMap: Pixels.FilterDraw<typeof GradientMapParams.Type> = ({ rgba }, { colors }) => {
+  const ramp = colors.map(channels)
+  const steps = ramp.length - 1
+  for (let at = 0; at < rgba.length; at += 4) {
+    if ((rgba[at + 3] ?? 0) === 0) continue
+    const along = lightAt(rgba, at) * steps
+    const step = Math.min(steps - 1, Math.floor(along))
+    const share = along - step
+    const [r0, g0, b0] = ramp[step] ?? [0, 0, 0]
+    const [r1, g1, b1] = ramp[step + 1] ?? [r0, g0, b0]
+    rgba[at] = Math.round(r0 + (r1 - r0) * share)
+    rgba[at + 1] = Math.round(g0 + (g1 - g0) * share)
+    rgba[at + 2] = Math.round(b0 + (b1 - b0) * share)
+  }
+}
+
+/** corte's own filters, which every render knows without their being declared. */
+export const builtIn: ReadonlyArray<Pixels.Filter<never>> = [
+  Pixels.filter(names.Dither, { params: DitherParams, draw: dither }),
+  Pixels.filter(names.Grain, { params: GrainParams, draw: grain }),
+  Pixels.filter(names.Posterize, { params: PosterizeParams, draw: posterize }),
+  Pixels.filter(names.GradientMap, { params: GradientMapParams, draw: gradientMap }),
+]

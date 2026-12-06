@@ -213,7 +213,7 @@ export default Film.composition({
 | Element | Draws |
 |---|---|
 | `h.group(...)` / `h.group.<layout>(...).children(...)` | Children over each other (the default, `.overlap({ align, padding, fit })`), or `.row({ gap, align, justify, padding, wrap })`, `.column({ gap, align, justify, padding })`, `.grid({ columns, gap, align, padding })`. Its style paints its box behind them: `fill`, `stroke`, `radius` |
-| `h.layer` | A group drawn to its own pixels first: `.style({ resolution: share, sampling: "pixelated", filters: [Scene.Filter.Dither({ palette, pattern, bias }), Scene.Filter.Grain({ amount, seed })] })` |
+| `h.layer` | A group drawn to its own pixels first: `.style({ resolution: share, sampling: "pixelated", filters: [Scene.Filter.Dither({ palette, pattern, bias }), Scene.Filter.Grain({ amount, seed }), Scene.Filter.Posterize({ levels }), Scene.Filter.GradientMap({ colors }), Own.with(params)] })`, in order |
 | `h.mask(...)` | Inside a group: shows the group's other children only where the mask draws, by its alpha |
 | `h.rect.geometry({ width, height })` | Rectangle; its style takes `radius` |
 | `h.ellipse.geometry({ width, height })` | Ellipse, or a circle |
@@ -617,6 +617,14 @@ yield* Film.shot(Screen, Effect.gen(function* () {
   composition then needs it, for `Composition.provide`) or hold a resource with
   `Effect.acquireRelease` until the preparation closes. `resolution` (a share of the pixels, such as 0.5) makes a costly
   source affordable while you iterate, and `sampling: "pixelated"` keeps its pixels square.
+- **A filter of your own: `Pixels.filter`.** Written like a source, declared in `assets.sources`,
+  run in a layer's `filters` with `Own.with(params)` among corte's own. `draw: (canvas, params,
+  layer) => void`: `canvas` starts as a copy of the layer; write what changes and read neighbours
+  from `layer`. The canvas is what the frame shows of the layer, so measure from `canvas.box`
+  (the layer's box in these pixels, which can start before the canvas) in units of `canvas.scale`,
+  never from `width / 2`, and the effect stays on the layer as it moves. A filter that reads around
+  a pixel says how far with `reach: (params) => units`. A source isn't a filter: its `with` doesn't
+  fit a layer's `filters`.
 - **A shader over any scene: `Pixels.shader`.** A fragment shader in WGSL on the GPU, declared
   and shown like any source. A source's `inputs` are the `h.texture` children of its `h.pixels`,
   each drawn to RGBA first, so a shader can bend whatever a shot draws: fold it into a

@@ -87,6 +87,7 @@ const make = (assets: Loaded) => {
       scene: laid,
       fonts: assets.fonts,
       sources: assets.sources,
+      filters: assets.filters,
       draw: (frame, layers) =>
         write(frame, layers).pipe(
           Effect.flatMap((markup) => raster(markup)),

@@ -138,19 +138,18 @@ it("decodes gradients and filters by tag, and clamps them", () => {
     Scene.Gradient.Linear({ from: { x: 0, y: 0 }, to: { x: 0, y: 10 }, stops: [{ offset: 0, color: "#000000" }] }),
   ).toEqual({ _tag: "Linear", from: { x: 0, y: 0 }, to: { x: 0, y: 10 }, stops: [{ offset: 0, color: "#000000" }] })
 
-  const filters = Schema.decodeSync(Schema.Array(Scene.Filter))([
-    { _tag: "Dither", palette: ["#000", "#FFF"], bias: 3 },
-    { _tag: "Grain", amount: 1.4, seed: 7 },
-  ])
-  expect(filters).toEqual([
-    Scene.Filter.Dither({ palette: ["#000000", "#FFFFFF"], bias: 1 }),
-    Scene.Filter.Grain({ amount: 1, seed: 7 }),
-  ])
-  expect(() => Schema.decodeSync(Scene.Filter)({ _tag: "Dither", palette: ["#000000"] })).toThrow(
-    "Expected a value with a length of at least 2",
-  )
+  // A filter is its name and its params as data: they're decoded as it draws.
+  expect(Scene.Filter.Dither({ palette: ["#000", "#FFF"], bias: 3 })).toEqual({
+    filter: "corte/Dither",
+    params: { palette: ["#000", "#FFF"], bias: 3 },
+  })
+  expect(Scene.Filter.Grain({ amount: 0.1 })).toEqual({ filter: "corte/Grain", params: { amount: 0.1 } })
+  expect(Schema.decodeSync(Scene.Filter)(Scene.Filter.Posterize({ levels: 4 }))).toEqual({
+    filter: "corte/Posterize",
+    params: { levels: 4 },
+  })
   expect(() => Schema.decodeUnknownSync(Scene.Filter)({ kind: "grain", amount: 0.1 })).toThrow(
-    "Expected a filter, whose _tag is Dither or Grain",
+    'Missing key\n  at ["filter"]',
   )
 })
 

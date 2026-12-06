@@ -72,7 +72,7 @@ describe("what a frame draws", () => {
             Scene.Group({
               blur: 40,
               shadow: { x: 0, y: 4, blur: 8, color: "#000000" },
-              layer: { filters: [{ _tag: "Grain", amount: 0.2 }] },
+              layer: { filters: [Scene.Filter.Grain({ amount: 0.2 })] },
               children: [
                 Scene.Text({ text: "Hola", fontSize: 20, fill: "#ffffff" }),
                 Scene.Group({ blur: 4, children: [] }),
@@ -91,7 +91,7 @@ describe("what a frame draws", () => {
         widestBlur: 40,
         shadows: 1,
         layers: 1,
-        filters: ["Grain"],
+        filters: ["corte/Grain"],
       })
     }).pipe(Effect.provide(services)),
   )

@@ -3,19 +3,27 @@ import * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
 import type * as Pixels from "../pixels.ts"
 
-// Sources drawn on other threads. A `Pixels.source` given `draw` is pure, so a thread that loads
+// Sources drawn on other threads, and filters, which draw as sources do. A `Pixels.source` or a
+// `Pixels.filter` given `draw` is pure, so a thread that loads
 // the same film has it too, by its name: each one is listed here as it's made, and another thread
 // that imports the film's module lists the same ones, made by the same code. A name made once is
 // the same source on every thread; one made twice, or only after the module loaded, isn't, and
 // is drawn where it's prepared.
 
-/** A source as a thread finds it: what draws into a canvas from params as a frame holds them. */
+/**
+ * How a source or a filter fills a canvas from params as a frame holds them: a filter is given the
+ * layer as the input `layer`, and its placement.
+ */
+export type Fill = (
+  canvas: Pixels.Canvas,
+  params: unknown,
+  inputs: Pixels.Inputs,
+  placement: Pixels.Placement | undefined,
+) => Effect.Effect<void, Pixels.SourceError>
+
+/** A source or a filter as a thread finds it: what fills a canvas. */
 export interface Listed {
-  readonly draw: (
-    canvas: Pixels.Canvas,
-    params: unknown,
-    inputs: Pixels.Inputs,
-  ) => Effect.Effect<void, Pixels.SourceError>
+  readonly draw: Fill
 }
 
 const listed = new Map<string, Array<Listed>>()
@@ -47,6 +55,7 @@ export interface Threads {
     canvas: Pixels.Canvas,
     params: unknown,
     inputs: Pixels.Inputs,
+    placement: Pixels.Placement | undefined,
   ) => Effect.Effect<boolean, Pixels.SourceError>
 }
 
@@ -73,13 +82,13 @@ const atOnce = Duration.millis(100)
  * `threads`: one that is quick at first, while it's small, goes there once it grows. Where it draws changes nothing in
  * what it draws.
  */
-export const spread = (threads: Threads, name: string, here: Pixels.Drawer): Pixels.Drawer => {
+export const spread = (threads: Threads, name: string, here: Fill): Fill => {
   let slow = 0
   // A thread that has no source by its name never will: the source stays here.
   let place: "here" | "there" | "only here" = "here"
-  const drawHere = (canvas: Pixels.Canvas, params: unknown, inputs: Pixels.Inputs) =>
+  const drawHere: Fill = (canvas, params, inputs, placement) =>
     place === "here"
-      ? Effect.timed(here.fill(canvas, params, inputs)).pipe(
+      ? Effect.timed(here(canvas, params, inputs, placement)).pipe(
           Effect.tap(([took]) =>
             Effect.sync(() => {
               slow = Duration.isLessThan(took, threads.worth) ? 0 : slow + 1
@@ -89,21 +98,21 @@ export const spread = (threads: Threads, name: string, here: Pixels.Drawer): Pix
           ),
           Effect.asVoid,
         )
-      : here.fill(canvas, params, inputs)
-  const drawn = (canvas: Pixels.Canvas, params: unknown, inputs: Pixels.Inputs) =>
+      : here(canvas, params, inputs, placement)
+  const drawn: Fill = (canvas, params, inputs, placement) =>
     place === "there"
-      ? threads.fill(name, canvas, params, inputs).pipe(
+      ? threads.fill(name, canvas, params, inputs, placement).pipe(
           Effect.flatMap((drawn) => {
             if (drawn) return Effect.void
             place = "only here"
-            return drawHere(canvas, params, inputs)
+            return drawHere(canvas, params, inputs, placement)
           }),
         )
-      : drawHere(canvas, params, inputs)
-  return {
-    fill: (canvas, params, inputs = new Map()) =>
-      Effect.gen(function* () {
-        return (yield* Here) ? yield* here.fill(canvas, params, inputs) : yield* drawn(canvas, params, inputs)
-      }),
-  }
+      : drawHere(canvas, params, inputs, placement)
+  return (canvas, params, inputs, placement) =>
+    Effect.gen(function* () {
+      return (yield* Here)
+        ? yield* here(canvas, params, inputs, placement)
+        : yield* drawn(canvas, params, inputs, placement)
+    })
 }
