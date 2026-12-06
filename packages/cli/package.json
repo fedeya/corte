@@ -5,7 +5,7 @@
   "type": "module",
   "exports": {
     ".": "./src/cli.ts",
-    "./terminal-worker": "./src/terminal-worker.ts"
+    "./terminal-worker": "./src/terminal/terminal-worker.ts"
   },
   "dependencies": {
     "@corte/core": "workspace:*",

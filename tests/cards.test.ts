@@ -2,11 +2,11 @@ import { Resvg } from "@resvg/resvg-js"
 import { OpenTuiTest } from "@effect/ui-opentui/testing"
 import { describe, expect, it } from "@effect/vitest"
 import { ConfigProvider, Console, Effect, Option, Schema, Sink, Stdio } from "effect"
-import * as Answer from "../packages/cli/src/answer.ts"
-import * as Cards from "../packages/cli/src/cards.ts"
-import { Json } from "../packages/cli/src/report.ts"
-import * as Terminal from "../packages/cli/src/terminal.ts"
-import * as Tui from "../packages/cli/src/tui.ts"
+import * as Answer from "../packages/cli/src/terminal/answer.ts"
+import * as Cards from "../packages/cli/src/terminal/cards/index.ts"
+import { Json } from "../packages/cli/src/terminal/report.ts"
+import * as Terminal from "../packages/cli/src/terminal/terminal.ts"
+import * as Tui from "../packages/cli/src/terminal/tui.ts"
 
 const png = Uint8Array.from(
   new Resvg(

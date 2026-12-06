@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import * as Motion from "../packages/cli/src/motion.ts"
+import * as Motion from "../packages/cli/src/reading/motion.ts"
 
 // How a view's motion is read from where frames place it, without a film: frames made by hand.
 

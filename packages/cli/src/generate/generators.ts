@@ -16,7 +16,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner"
 import * as HttpClient from "effect/http/HttpClient"
 import * as HttpClientRequest from "effect/http/HttpClientRequest"
 import * as HttpApiClient from "effect/http-api/HttpApiClient"
-import { type Aspect, type Credit, GenerateError, Generator, type Request } from "./generate.ts"
+import { type Aspect, type Credit, GenerateError, Generator, type Request } from "./pictures.ts"
 import * as ImageApis from "./image-apis.ts"
 import * as Machine from "./machine.ts"
 
