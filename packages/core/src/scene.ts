@@ -331,7 +331,10 @@ export type Extent = typeof Extent.Type
 export const Geometry = Schema.Struct({
   /** A point of its group's inside, from its top-left corner, that its `anchor` sits on. */
   at: Schema.optional(Position),
-  /** Where its group places it, over the group's own `align`, axis by axis. */
+  /**
+   * Where its group places it, over the group's own `align`, axis by axis. A group's layout has an
+   * `align` of its own, for its children.
+   */
   align: Schema.optional(Align),
   /** Which point of it sits at `at`, or at its `align` point when it's pinned there. */
   anchor: Schema.optional(Anchor),
@@ -379,6 +382,7 @@ const Justify = Schema.Literals(["start", "center", "end", "between", "around", 
 export const Row = Schema.Struct({
   direction: Schema.Literal("row"),
   gap: Schema.optional(Length),
+  /** Where it places its children across; where the row itself goes is its geometry's `align`. */
   align: Schema.optional(Schema.Literals(["start", "center", "end", "baseline"])),
   justify: Schema.optional(Justify),
   padding: Schema.optional(Padding),
@@ -394,6 +398,7 @@ export type Row = typeof Row.Type
 export const Column = Schema.Struct({
   direction: Schema.Literal("column"),
   gap: Schema.optional(Length),
+  /** Where it places its children across; where the column itself goes is its geometry's `align`. */
   align: Schema.optional(Point),
   justify: Schema.optional(Justify),
   padding: Schema.optional(Padding),
@@ -409,6 +414,7 @@ export type Column = typeof Column.Type
  */
 export const Overlap = Schema.Struct({
   direction: Schema.Literal("overlap"),
+  /** Where it places its children; where the group itself goes is its geometry's `align`. */
   align: Schema.optional(Align),
   padding: Schema.optional(Padding),
   fit: Schema.optional(Schema.Literal("expand")),
@@ -438,6 +444,7 @@ export const Grid = Schema.Struct({
   direction: Schema.Literal("grid"),
   columns: Columns,
   gap: Schema.optional(Length),
+  /** Where it places each child in its cell; where the grid itself goes is its geometry's `align`. */
   align: Schema.optional(Align),
   padding: Schema.optional(Padding),
 })
@@ -644,7 +651,10 @@ export const GlyphStyle = Schema.Struct({
   family: Schema.optional(Schema.NonEmptyString),
   /**
    * Where its lines sit in its box, or, along a curve, which point of it sits at its offset.
-   * Defaults to `start`.
+   * Without one, its lines follow where its group places it across: centered in its group, in a
+   * centered column or pinned by its middle, they're centered; otherwise they start at its start.
+   * Text as wide as its lines, pinned `at` a point with no `anchor` across, is pinned by its
+   * `textAlign` point, as SVG's `text-anchor` pins it: `textAlign: "center"` centers it there.
    */
   textAlign: Schema.optional(Point),
   /** Extra space after every character, in pixels: tracked-out titles and labels. */

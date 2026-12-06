@@ -302,7 +302,10 @@ big it is, and the group places it. Nothing is measured in the view.
   and `h.rect.geometry({ width: "fill", height: "fill" })` fills the frame.
 - A label wraps at its box's width: its room, or its own `width` or `maxWidth`. `textAlign:
   "start" | "center" | "end"` places its lines in its box, `lineHeight` (1.2) spaces them, `\n`
-  breaks; pinned by `"lastBaseline"`, wrapped text grows upward (subtitles).
+  breaks; pinned by `"lastBaseline"`, wrapped text grows upward (subtitles). Without `textAlign`,
+  lines follow where the label is placed: centered by `align`, a centered column or an anchor's
+  `x: "center"`, they're centered. A label without a width, pinned `at` a point with no anchor
+  across, is pinned by its `textAlign` point: either one centers it there.
 - `minFontSize` lets text shrink to fit its box: no word wider than it, no lines taller. `maxLines`
   keeps at most that many, the last ending in "…". `letterSpacing` in pixels, `stroke` outlines
   the glyphs.
@@ -325,8 +328,9 @@ big it is, and the group places it. Nothing is measured in the view.
   `grow: 1` split the space whatever they hold.
 - A child's `translate` and `transform` move it from its place without moving the others, as in
   CSS: animate a card in a grid with them. They turn and scale about its middle.
-- A row, a column or a grid places its children, so `at` on one of them is a `FrameLayoutError` that
-  says to remove it; a `"fill"` or a share where nothing bounds the room is one too.
+- A row, a column or a grid places its children, so `at` or `anchor` on one of them has no say:
+  it's placed anyway, and `corte check` warns `layout_ignored`. A `"fill"` or a share where nothing
+  bounds the room is a `FrameLayoutError` that says what to change.
 - `corte check` reports what doesn't fit, frame by frame: `layout_overflow` (a child its group
   placed past the group's box, or a group holding more than its room; what you pin with `at` or
   move with `translate` isn't reported), `text_overflow` (text past its box even at its

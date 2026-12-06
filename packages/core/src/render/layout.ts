@@ -20,7 +20,6 @@ import { layoutText } from "./text-lines.ts"
 /**
  * What can't be laid out: a node asks for what its group can't give it.
  *
- * - `PinnedInFlow`: an `at` or an `anchor` in a row, a column or a grid, which place their children.
  * - `GrowWithoutRoom`: a `grow`, or a fill along a row's or a column's own axis, where it has no size
  *   to share.
  * - `FillWithoutRoom`: a fill, or a shape without a size, where nothing gives one.
@@ -31,7 +30,6 @@ import { layoutText } from "./text-lines.ts"
  * @category errors
  */
 export const LayoutProblem = Schema.Literals([
-  "PinnedInFlow",
   "GrowWithoutRoom",
   "FillWithoutRoom",
   "ShareWithoutRoom",
@@ -75,17 +73,24 @@ export class FrameLayoutError extends Schema.TaggedError<FrameLayoutError>("cort
 
 /**
  * What lays out but likely isn't meant, which `corte check` warns about: a child the layout placed
- * past a group with a size of its own, or one its room holds it to (`overflow`), text `maxLines` cut (`cut`), a value its group
- * has no use for (`ignored`), and an `aspect` its room or its sizes overrule (`aspectLost`).
+ * past a group with a size of its own, or one its room holds it to (`overflow`), text `maxLines`
+ * cut (`cut`), a value its group has no use for (`ignored`), and an `aspect` its room or its sizes
+ * overrule (`aspectLost`).
+ *
+ * @category models
  */
-export interface Finding {
-  readonly kind: "overflow" | "cut" | "ignored" | "aspectLost"
-  readonly at: string
-  readonly node: string
-  readonly detail: string
+export const Finding = Schema.Struct({
+  kind: Schema.Literals(["overflow", "cut", "ignored", "aspectLost"]),
+  /** The node, from its view down, as a `FrameLayoutError` names it. */
+  at: Schema.String,
+  /** Where it is in the frame's tree, as `corte inspect --json` prints it: `r.0.2`. */
+  node: Schema.String,
+  /** What's likely not meant, and what to change. */
+  detail: Schema.String,
   /** For a child that runs past its group, the group's node: what it runs past. */
-  readonly group?: string
-}
+  group: Schema.optionalKey(Schema.String),
+})
+export type Finding = typeof Finding.Type
 
 // --- The laid frame ----------------------------------------------------------------------------------
 
@@ -155,6 +160,14 @@ const alongY = (align: Scene.Align | undefined) => (typeof align === "object" ? 
 /** Which point of it is pinned along an axis: the anchor's, or else `fallback`'s, or its start. */
 const anchorOf = (anchor: Scene.Anchor | undefined, axis: "x" | "y", fallback?: Point) =>
   (anchor === undefined ? undefined : typeof anchor === "string" ? anchor : anchor[axis]) ?? fallback ?? "start"
+/** The anchor's point across, if it says one. */
+const anchorAlong = (anchor: Scene.Anchor | undefined): Point | undefined =>
+  anchor === undefined ? undefined : typeof anchor === "string" ? anchor : anchor.x
+/**
+ * Text as wide as its lines, whose `textAlign` says which point of them is pinned, as SVG's
+ * `text-anchor` does: its box has no room for them to move in.
+ */
+const hugsLines = (node: Scene.Node): node is Scene.Text => node._tag === "Text" && node.width === undefined
 /** Whether it's pinned to a point (`at`, or an `anchor` on its `align`). */
 const positioned = (node: Scene.Node) => node.at !== undefined || node.anchor !== undefined
 /** A child's own alignment over its group's, axis by axis. */
@@ -662,14 +675,19 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
     ...(node.opacity === undefined ? {} : { opacity: node.opacity }),
   })
 
-  const glyphsOf = (node: Scene.Text | Scene.TextPath, x: number, y: number, width: number, height: number) => ({
+  const glyphsOf = (
+    node: Scene.Text | Scene.TextPath,
+    x: number,
+    y: number,
+    width: number,
+    height: number,
+    align: Point = node.textAlign ?? "start",
+  ) => ({
     fontSize: node.fontSize,
     fill: gradientIn(node.fill, x, y, width, height),
     ...(node.opacity === undefined ? {} : { opacity: node.opacity }),
     ...(node.family === undefined ? {} : { family: node.family }),
-    ...(node.textAlign === undefined || node.textAlign === "start"
-      ? {}
-      : { anchor: node.textAlign === "center" ? ("middle" as const) : ("end" as const) }),
+    ...(align === "start" ? {} : { anchor: align === "center" ? ("middle" as const) : ("end" as const) }),
     ...(node.letterSpacing === undefined ? {} : { letterSpacing: node.letterSpacing }),
     ...(node.stroke === undefined ? {} : { stroke: node.stroke }),
   })
@@ -856,7 +874,9 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
     const boxHeight = node.height !== undefined ? (givenH ?? 0) : bound(node, "height", measured)
     const firstBaseline = (lines[0]?.baseline ?? 0) - top
     const lastBaseline = (lines.at(-1)?.baseline ?? 0) - top
-    const align = node.textAlign ?? "start"
+    // A line alone in a box as wide as it has nowhere to move, and keeps its ink on its box.
+    const follows = lines.length > 1 || node.width !== undefined
+    const align = node.textAlign ?? (follows ? placedAlong.get(node) : undefined) ?? "start"
     return {
       width,
       height: boxHeight,
@@ -869,7 +889,7 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
           ...text,
           x: align === "start" ? x - bounds.left : x + share(align) * width,
           y: y - top,
-          ...glyphsOf(node, x, y, width, boxHeight),
+          ...glyphsOf(node, x, y, width, boxHeight, align),
           fontSize: node.fontSize * scale,
           ...(node.letterSpacing === undefined ? {} : { letterSpacing: node.letterSpacing * scale }),
         }
@@ -891,6 +911,13 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
     basisHeight: height,
   })
 
+  // Where its group places each text across, which its lines follow unless it says `textAlign`: a
+  // title centered in its group, or pinned by its middle, has its lines centered too.
+  const placedAlong = new WeakMap<Scene.Node, Point>()
+  const placeAlong = (child: Scene.Node, point: Point | undefined) => {
+    if (child._tag === "Text" && point !== undefined) placedAlong.set(child, point)
+  }
+
   // A child measured by its content along the axes it would fill, as CSS's stretch measures it.
   const contentOnly = new WeakMap<Scene.Node, Map<string, Scene.Node>>()
   const byContent = (child: Scene.Node, axes: ReadonlyArray<Axis>): Scene.Node => {
@@ -909,6 +936,8 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
       ...(along.includes("height") ? { height: unsized } : {}),
     }
     held.set(key, made)
+    const placed = placedAlong.get(child)
+    if (placed !== undefined) placedAlong.set(made, placed)
     return made
   }
 
@@ -974,6 +1003,10 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
 
     if (layout.direction === "overlap") {
       node.children.forEach(ignoreGrow)
+      for (const child of node.children) {
+        const explicit = anchorAlong(child.anchor)
+        placeAlong(child, child.at === undefined ? (explicit ?? alignOf(child.align, layout.align).x) : explicit)
+      }
       const flowing = node.children.flatMap((child, index) => (positioned(child) ? [] : [{ child, index }]))
       const atPinned = node.children.flatMap((child, index) => (child.at !== undefined ? [{ child, index }] : []))
       const alignPinned = node.children.flatMap((child, index) =>
@@ -1012,7 +1045,7 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
         const align = alignOf(child.align, layout.align)
         const x = pad.left + (at === undefined ? share(align.x) * width : resolve(at.x, width))
         const y = pad.top + (at === undefined ? share(align.y) * height : resolve(at.y, height))
-        const ax = anchorOf(anchor, "x", at === undefined ? align.x : undefined)
+        const ax = anchorOf(anchor, "x", at === undefined ? align.x : hugsLines(child) ? child.textAlign : undefined)
         const ay = anchorOf(anchor, "y", at === undefined ? align.y : undefined)
         const top =
           y -
@@ -1107,11 +1140,12 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
       const spec: ReadonlyArray<number | "auto" | "fill"> =
         typeof columns === "number" || "min" in columns ? Array.from({ length: count }, () => "fill" as const) : columns
       const cells = node.children.map((child, index) => ({ child, index }))
+      for (const { child } of cells) placeAlong(child, alignOf(child.align, layout.align).x)
       for (const { child, index } of cells.filter(({ child }) => positioned(child))) {
-        fail(
+        warn(
           childAt(child, index),
-          "PinnedInFlow",
-          "a grid places its cells, so this one's at and anchor have no say: remove them",
+          "ignored",
+          "a grid places its cells, so this one's at and anchor have no say: remove them, or put it in a group whose children overlap, the default",
         )
       }
       // Columns: pixels; "auto", its widest cell's content; "fill", a share of what's left. Columns
@@ -1224,11 +1258,12 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
       ) => (row ? roomOf(along, tightMain, acrossRoom, tightCross) : roomOf(acrossRoom, tightCross, along, tightMain))
 
       const all = node.children.map((child, index) => ({ child, index }))
+      if (!row) for (const { child } of all) placeAlong(child, alignOf(child.align, layout.align).x)
       for (const { child, index } of all) {
         if (positioned(child)) {
-          fail(
+          warn(
             childAt(child, index),
-            "PinnedInFlow",
+            "ignored",
             `a ${layout.direction} places its children, so this one's at and anchor have no say: remove them, or put it in a group whose children overlap, the default`,
           )
         }

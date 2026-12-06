@@ -132,6 +132,43 @@ it.effect("sizes a group by how far what's pinned in it reaches, and places a pi
   }).pipe(Effect.provide(services)),
 )
 
+it.effect("centers a text's lines where it's centered, and pins text as wide as its lines by its textAlign", () =>
+  Effect.gen(function* () {
+    const text = (more: Partial<Scene.Text>) =>
+      Scene.Text({ fontSize: 20, fill: "#FFFFFF", text: "one\ntwo three", ...more })
+    // Pinned by its textAlign alone: its lines' middle is on the point, as SVG's text-anchor.
+    const byLines = text({ at: { x: 200, y: 100 }, textAlign: "center" })
+    // Pinned by its middle alone, or centered in its group, or in a centered column: lines centered.
+    const byAnchor = text({ at: { x: 200, y: 100 }, anchor: { x: "center" } })
+    const aligned = text({ align: "center" })
+    const inColumn = text({})
+    // Its own textAlign wins over where it's placed.
+    const kept = text({ align: "center", textAlign: "start" })
+    const { laid, box } = yield* laidOut(
+      byLines,
+      byAnchor,
+      aligned,
+      Scene.Group({ layout: { direction: "column", align: "center" }, width: 400, children: [inColumn] }),
+      kept,
+    )
+    const middle = (node: Scene.Node) => {
+      const at = box(node)
+      return at === undefined ? undefined : at.x + at.width / 2
+    }
+    expect([middle(byLines), middle(byAnchor), middle(aligned), middle(inColumn)]).toEqual([200, 200, 200, 200])
+    const drawn = laid.frame.root.children
+    const group = drawn[3]
+    const column = group?._tag === "Group" ? group.children[0] : undefined
+    expect([drawn[0], drawn[1], drawn[2], column].map((node) => node?._tag === "Text" && node.anchor)).toEqual([
+      "middle",
+      "middle",
+      "middle",
+      "middle",
+    ])
+    expect(drawn[4]?._tag === "Text" && drawn[4].anchor).toBeUndefined()
+  }).pipe(Effect.provide(services)),
+)
+
 it.effect("draws by zIndex, then in the view's order", () =>
   Effect.gen(function* () {
     const { look } = yield* resvg()
@@ -182,6 +219,14 @@ it.effect("says what has no say where it is, and an aspect its room couldn't kee
       }),
     )
     expect(lost.found).toEqual([["aspectLost", "r.0.0"]])
+    // A row places its children, so a pin in one is placed by the row, and said.
+    const pinnedRect = rect({ at: { x: 5, y: 5 }, width: 10, height: 10 })
+    const pinned = yield* laidOut(
+      Scene.Group({ layout: { direction: "row" }, children: [rect({ width: 10, height: 10 }), pinnedRect] }),
+    )
+    expect(pinned.found).toEqual([["ignored", "r.0.1"]])
+    expect(pinned.problems).toEqual([])
+    expect(pinned.box(pinnedRect)).toMatchObject({ x: 10, y: 0 })
     const curve = Scene.TextPath({
       maxWidth: 50,
       fontSize: 20,
@@ -198,9 +243,6 @@ it.effect("says what has no say where it is, and an aspect its room couldn't kee
 it.effect("fails what contradicts itself, naming the node and what to change", () =>
   Effect.gen(function* () {
     const row = (...children: ReadonlyArray<Scene.Node>) => Scene.Group({ layout: { direction: "row" }, children })
-    const pinned = yield* laidOut(row(rect({ at: { x: 5, y: 5 }, width: 10, height: 10 })))
-    expect(pinned.problems).toEqual([["PinnedInFlow", "r.0.0"]])
-    expect(pinned.laid.errors[0]?.message).toContain("remove them")
     expect((yield* laidOut(row(rect({ width: "fill", height: 10 })))).problems).toEqual([["GrowWithoutRoom", "r.0.0"]])
     expect((yield* laidOut(row(rect({ width: "50%", height: 10 })))).problems).toEqual([["ShareWithoutRoom", "r.0.0"]])
     expect((yield* laidOut(row(Scene.Group({ children: [rect({ width: "fill", height: 10 })] })))).problems).toEqual([

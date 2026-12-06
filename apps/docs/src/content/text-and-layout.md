@@ -24,7 +24,7 @@ const Title = Video.view({
   view: (h) =>
     h.label
       .geometry({ at: { x: 960, y: 540 }, anchor: { x: "center", y: "baseline" } })
-      .style({ fontSize: 64, fill: "#FFFAED", font: Bold, textAlign: "center" })
+      .style({ fontSize: 64, fill: "#FFFAED", font: Bold })
       .children("const ", h.span.style({ fill: "#DCFF47", font: Code }).children("space")),
 })
 
@@ -54,7 +54,7 @@ Every node has a box. A group lays its children out in its own, the way Flutter 
 ## Lines
 
 - A label wraps at its box's width: the room its group gives it, or its own `width` or `maxWidth`. A label with nothing to bound it doesn't wrap.
-- `textAlign` places its lines in its box: `start`, `center` or `end`.
+- `textAlign` places its lines in its box: `start`, `center` or `end`. Without it, the lines follow where the label is placed: a label centered in its group, in a centered column or pinned by its middle has its lines centered too. A label as wide as its lines, pinned `at` a point with no `anchor` across, is pinned by its `textAlign` point, so `textAlign: "center"` alone centers it on the point.
 - `h.span` gives part of the text its own fill, font, size or opacity.
 - `\n` starts a new line, and `lineHeight` (1.2 by default) sets the spacing.
 - `anchor: { y: "baseline" }` pins a label by its first line's baseline, and `"lastBaseline"` by its last's, so wrapped text grows upward, as a subtitle does.
@@ -172,7 +172,7 @@ export const Hero = Video.view({
 | `.column({ gap, align, justify, padding })` | Top to bottom |
 | `.grid({ columns, gap, align, padding })` | In cells, left to right and then down: `columns` is a count, `{ min: 560 }` for as many as fit, or each column's width (`"auto"`, `"fill"` or pixels) |
 
-In a row, a child with `grow` takes its share of the width left over, like CSS `flex: n`; `width: "fill"` grows as `grow: 1` does, and `height: "fill"` takes the row's whole height. A column does the same the other way. A child's `translate` and `transform` move it after layout, without moving its siblings, as CSS transforms do, so a card can pop in while the rest of the row holds still. A row or a column places its children, so `at` on one of them is an error that says to remove it.
+In a row, a child with `grow` takes its share of the width left over, like CSS `flex: n`; `width: "fill"` grows as `grow: 1` does, and `height: "fill"` takes the row's whole height. A column does the same the other way. A child's `translate` and `transform` move it after layout, without moving its siblings, as CSS transforms do, so a card can pop in while the rest of the row holds still. A row or a column places its children, so an `at` or an `anchor` on one of them has no say: the row places it anyway, and `corte check` says to remove it, as it does any setting with no say where it is.
 
 ## Layouts that fit their box
 
@@ -234,7 +234,7 @@ Nothing is clipped unless you clip it: what doesn't fit is drawn where it lands,
 - `layout_overflow`: a child its group placed runs past the group's box, or a group holds more than its room gives it. What you pin with `at` or move with `translate` is yours, so it isn't reported.
 - `text_overflow`: text that doesn't fit its box even at its `minFontSize`.
 - `text_cut`: text `maxLines` cut short.
-- `layout_ignored`: a setting that has no say where it is, such as `grow` in a group whose children overlap.
+- `layout_ignored`: a setting that has no say where it is, such as `grow` in a group whose children overlap, or `at` in a row.
 - `aspect_lost`: a node with an `aspect` that its room couldn't keep.
 
 A layout that contradicts itself, such as a size of `"fill"` where nothing bounds the room, fails as a `FrameLayoutError` that names the node and says what to change. `corte inspect --json` says where every node lands, at what size each text was drawn, and what it found.
