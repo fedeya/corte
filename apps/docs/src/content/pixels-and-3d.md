@@ -264,7 +264,7 @@ export const Living = Video.view({
 
 ### Focus and motion blur
 
-A camera's `focus` keeps what's at `distance` sharp (the target's distance by default) and blurs the rest. `blur` is how blurry something infinitely far away gets, as a share of the picture's height: 0.01 is soft, 0.03 a portrait, and 0 all sharp, so a depth of field can ease down to none.
+A camera's `focus` keeps what's at `distance` sharp (the target's distance by default) and blurs the rest. `blur` is how blurry something infinitely far away gets, as a share of the picture's height: 0.01 is soft, 0.03 a portrait, and 0 all sharp, so a depth of field can ease down to none. An easing that overshoots, as `"backOut"` or a spring, takes it below 0 on the way, which fails: hold it with `Math.max(0, blur)`.
 
 Motion blur averages several moments around the frame. Write the world as a function of time and pass it to `Space.shutter`:
 
