@@ -930,9 +930,13 @@ const delivered = (options: MixOptions, apart: boolean): Stems => {
   // The gain the last mix was turned by, in dB, how loud it came out, and how far its loudness moves
   // for a decibel of gain.
   let [gain, measured, slope] = [0, loudnessOf(mixed), 1]
+  const tried = [{ gain, measured, mixed }]
   for (let pass = 1; pass < passes; pass++) {
     if (!Number.isFinite(measured)) break
-    const next = Math.min(most, gain + (loudness - measured) / slope)
+    // Turned down, a mix gets quieter by as much as it's turned at most, and by less while the limiter
+    // was holding it: turned down by how far it's over, it lands on its loudness or still over it, so
+    // it never falls past it into silence. Turned up, by how far it moved for the last turn.
+    const next = Math.min(most, gain + (loudness - measured) / (measured > loudness ? 1 : slope))
     if (Math.abs(loudness - measured) < tolerance && gain <= most) break
     if (Math.abs(next - gain) < 0.01) break
     mixed = at(next)
@@ -940,13 +944,20 @@ const delivered = (options: MixOptions, apart: boolean): Stems => {
     slope = Math.min(1, Math.max(0.25, (heard - measured) / (next - gain)))
     most = Math.min(most, Math.max(0, mostFor(next, mixed)))
     ;[gain, measured] = [next, heard]
+    tried.push({ gain, measured, mixed })
   }
-  // Found too loud for its peaks on the last mix: turned down to where they let it be.
-  if (gain > most + 0.01) {
-    gain = most
-    mixed = at(gain)
-  }
-  return window === undefined && !apart ? mixed : run(options, apart, 10 ** (gain / 20))
+  // The mix nearest its loudness among those its peaks let be, or, if a later mix found them louder
+  // than any of those let them be, one turned to where they do.
+  const fits = tried.filter((each) => each.gain <= most + 0.01 && Number.isFinite(each.measured))
+  const best = fits.reduce<(typeof fits)[number] | undefined>(
+    (nearest, each) =>
+      nearest === undefined || Math.abs(loudness - each.measured) < Math.abs(loudness - nearest.measured)
+        ? each
+        : nearest,
+    undefined,
+  )
+  const chosen = best ?? { gain: most, mixed: at(most) }
+  return window === undefined && !apart ? chosen.mixed : run(options, apart, 10 ** (chosen.gain / 20))
 }
 
 /**

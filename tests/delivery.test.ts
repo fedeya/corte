@@ -150,6 +150,16 @@ it.effect("says how far the limiter pulls a span down as it comes back from a hi
   }).pipe(Effect.provide(services)),
 )
 
+it.effect("turns a mix held hard by the limiter down to its loudness, and not past it into silence", () =>
+  Effect.gen(function* () {
+    // A sine at +20 dBFS, which the limiter holds at its ceiling: brought to -23, it's turned down
+    // about 43 dB, where the limiter no longer touches it.
+    const prepared = yield* prepare(movie(Sound.play(sine("hot", 10))), undefined)
+    const heard = yield* Movie.listen(prepared, { loudness: -23 })
+    expect(heard.loudness).toBeCloseTo(-23, 1)
+  }).pipe(Effect.provide(services)),
+)
+
 it.effect("measures the whole film: a span gets the film's gain, and sounds as it does in the film", () =>
   Effect.gen(function* () {
     // Quiet for two seconds, then 20 dB louder for two: the quiet half is gated out of the whole.
