@@ -62,8 +62,10 @@ export interface Strip {
  * panned, after the nest's own changes, which its sound goes out through inside the nest.
  */
 export interface Stage {
-  /** The nest's changes to the sound's role, then to its master: none on the clip's own way. */
-  readonly strips?: ReadonlyArray<Strip> | undefined
+  /** The nest's changes to the sound's role: none on the clip's own way. */
+  readonly roleStrip?: Strip | undefined
+  /** The nest's changes to its master, which take in every role of the nest heard through the clip. */
+  readonly masterStrip?: Strip | undefined
   /** What its fades leave of the sound, at each second of the film, before its filters. */
   readonly fade?: Curve | undefined
   /**
@@ -207,11 +209,14 @@ const stripped = (channels: Channels, { inserts, gain, pan }: Strip, at: number)
 // its gain and its pan.
 const stage = (
   channels: Channels,
-  { strips, fade, origin, filters, gain, pan }: Stage,
+  { roleStrip, masterStrip, fade, origin, filters, gain, pan }: Stage,
   at: number,
   start: number,
 ): Channels => {
-  const changed = (strips ?? []).reduce((sound, strip) => stripped(sound, strip, at), channels)
+  const changed = [roleStrip, masterStrip].reduce<Channels>(
+    (sound, strip) => (strip === undefined ? sound : stripped(sound, strip, at)),
+    channels,
+  )
   const faded = fade === undefined ? changed : turned(changed, fade, at)
   const from = origin ?? start / sampleRate
   const filtered = filters.reduce((sound, filter) => through(sound, filter, at, from), faded)
@@ -394,41 +399,128 @@ interface Going extends Placed {
 }
 
 /**
- * Sounds through the nests' clips they're heard through, innermost first: those of a role heard
- * through the same clip of a nest summed, then through it as one, as the nest's own mix gives them
- * out; one sound alone as it is. Stereo if any of them is.
+ * Inserts on what several roles give out together, as a nest's master takes them in: their sum goes
+ * through each insert, and each role gets back what of it the insert left by, and a share of what
+ * its filters give back as large as its share of the loudness there, over the last twentieth of a
+ * second. Two channels each.
+ */
+const insertedTogether = (parts: ReadonlyArray<Channels>, inserts: ReadonlyArray<Insert>, at: number) => {
+  const smoothing = Math.exp(-1 / (0.05 * sampleRate))
+  return inserts.reduce<ReadonlyArray<Channels>>((current, insert) => {
+    const sum = [new Float32Array(current.reduce((length, part) => Math.max(length, longest(part)), 0))]
+    sum.push(new Float32Array(sum[0]?.length ?? 0))
+    for (const part of current) addInto(sum, part, at, 1, at, sum[0]?.length ?? 0)
+    const wet = wetOf(sum, insert, at)
+    if (wet === undefined) return current
+    const wetted = stereo(wet.channels)
+    const { share } = windowOf(insert)
+    const length = Math.max(longest(sum), wet.at - at + longest(wetted))
+    const energies = current.map(() => 0)
+    let shares = current.map(() => 1 / current.length)
+    const outs = current.map(() => [new Float32Array(length), new Float32Array(length)])
+    for (let index = 0; index < length; index++) {
+      for (const [which, part] of current.entries()) {
+        const [left, right] = [part[0]?.[index] ?? 0, part[1]?.[index] ?? 0]
+        energies[which] = smoothing * (energies[which] ?? 0) + (1 - smoothing) * (left * left + right * right)
+      }
+      const total = energies.reduce((all, energy) => all + energy, 0)
+      // In silence, the shares stay as they were last heard.
+      if (total > 1e-12) shares = energies.map((energy) => energy / total)
+      const dry = 1 - share(at + index)
+      const into = index - (wet.at - at)
+      for (const [which, part] of current.entries()) {
+        for (const channel of [0, 1]) {
+          const out = outs[which]?.[channel]
+          if (out === undefined) continue
+          const added = into >= 0 ? (wetted[channel]?.[into] ?? 0) : 0
+          out[index] = (part[channel]?.[index] ?? 0) * dry + added * (shares[which] ?? 0)
+        }
+      }
+    }
+    return outs
+  }, parts)
+}
+
+/**
+ * Sounds through the nests' clips they're heard through, innermost first, as the nest's own mix
+ * gives them out: those of a role heard through the same clip of a nest summed, then through its
+ * changes to the role; every role of the clip through its master's inserts together, then each
+ * through the rest of the clip on its own, so the roles stay apart for the film. One sound alone of
+ * its role, with no insert on the master, as it is.
  */
 const throughNests = (sounds: ReadonlyArray<Going>): ReadonlyArray<Placed & { readonly role: Role }> => {
   let going = sounds
   for (let depth = going.reduce((deepest, { rest }) => Math.max(deepest, rest.length), 0); depth > 0; depth--) {
     const next: Array<Going> = []
-    const clips = new Map<string, Array<Going>>()
+    const clips = new Map<string, Map<Role, Array<Going>>>()
     for (const sound of going) {
       if (sound.rest.length < depth) {
         next.push(sound)
         continue
       }
-      const key = `${sound.role} ${sound.rest.map(({ placement }) => placement).join(" ")}`
-      clips.set(key, [...(clips.get(key) ?? []), sound])
+      const key = sound.rest.map(({ placement }) => placement).join(" ")
+      const byRole = clips.get(key) ?? new Map<Role, Array<Going>>()
+      byRole.set(sound.role, [...(byRole.get(sound.role) ?? []), sound])
+      clips.set(key, byRole)
     }
-    for (const heard of clips.values()) {
-      const [first] = heard
-      const [clip, ...rest] = first?.rest ?? []
-      if (first === undefined || clip === undefined) continue
+    for (const byRole of clips.values()) {
+      const heard = [...byRole.values()].flat()
       const at = heard.reduce((first, sound) => Math.min(first, sound.at), Number.POSITIVE_INFINITY)
       const end = heard.reduce((last, sound) => Math.max(last, sound.at + longest(sound.channels)), 0)
-      const one = heard.length === 1 && first.gain === 1
-      const sum: Channels = one
-        ? first.channels
-        : heard.every((sound) => sound.channels.length === 1)
-          ? [new Float32Array(end - at)]
-          : [new Float32Array(end - at), new Float32Array(end - at)]
-      if (!one) {
-        for (const sound of heard) {
-          addInto(sum, sum.length === 1 ? sound.channels : stereo(sound.channels), sound.at, sound.gain, at, end - at)
+      // Each role's sounds summed, then through the nest's changes to it.
+      const summed = [...byRole.values()].flatMap((ofRole) => {
+        const [first] = ofRole
+        const clip = first?.rest[0]
+        if (first === undefined || clip === undefined) return []
+        const one = ofRole.length === 1 && first.gain === 1
+        const sum: Channels = one
+          ? first.channels
+          : ofRole.every((sound) => sound.channels.length === 1)
+            ? [new Float32Array(end - at)]
+            : [new Float32Array(end - at), new Float32Array(end - at)]
+        if (!one) {
+          for (const sound of ofRole) {
+            addInto(sum, sum.length === 1 ? sound.channels : stereo(sound.channels), sound.at, sound.gain, at, end - at)
+          }
         }
+        const from = one ? first.at : at
+        return [
+          {
+            role: first.role,
+            clip,
+            rest: first.rest.slice(1),
+            at: from,
+            channels: clip.roleStrip === undefined ? sum : stripped(sum, clip.roleStrip, from),
+          },
+        ]
+      })
+      // The master's inserts take in every role together; its gain and pan, and the clip, each.
+      const inserts = summed[0]?.clip.masterStrip?.inserts ?? []
+      const together =
+        inserts.length === 0
+          ? summed
+          : insertedTogether(
+              summed.map(({ channels, at: from }) => {
+                const placed = [new Float32Array(end - at), new Float32Array(end - at)]
+                addInto(placed, stereo(channels), from, 1, at, end - at)
+                return placed
+              }),
+              inserts,
+              at,
+            ).flatMap((channels, index) => {
+              const part = summed[index]
+              return part === undefined ? [] : [{ ...part, at, channels }]
+            })
+      for (const { role, clip, rest, at: from, channels } of together) {
+        const masterStrip = clip.masterStrip === undefined ? undefined : { ...clip.masterStrip, inserts: [] }
+        next.push({
+          at: from,
+          channels: stage(channels, { ...clip, roleStrip: undefined, masterStrip }, from, from),
+          gain: 1,
+          role,
+          rest,
+        })
       }
-      next.push({ at, channels: stage(sum, clip, at, at), gain: 1, role: first.role, rest })
     }
     going = next
   }

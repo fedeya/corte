@@ -471,7 +471,7 @@ describe("Film.nest", () => {
       // of the nest, after its filters, as a fader's automation is.
       const view = new DataView(clip.wav.buffer, clip.wav.byteOffset)
       expect(view.getUint32(24, true)).toBe(24_000)
-      const gain = clip.through?.[0]?.strips?.[0]?.gain
+      const gain = clip.through?.[0]?.roleStrip?.gain
       if (gain === undefined) return expect.fail("the nest's fade moves its music")
       expect([gain(1.9), gain(2.1)]).toEqual([1, 0])
     }).pipe(Effect.provide(services)),

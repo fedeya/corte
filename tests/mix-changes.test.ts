@@ -475,3 +475,48 @@ describe("what the mix makes of a nest, the master and a release", () => {
     }),
   )
 })
+
+describe("a change that sets what's in force", () => {
+  it("changes something when it outlasts what's under it", () => {
+    const ramp = (start: number, end: number) => ({ start, end, to: 0.5, over: 0, release: 0 })
+    const { curve, idle } = curveOf([ramp(0, 3), ramp(1, 5)], gainScale)
+    expect([...idle]).toEqual([])
+    expect(curve?.(4)).toBe(0.5)
+    // Inside it, it does nothing.
+    expect([...curveOf([ramp(0, 5), ramp(1, 3)], gainScale).idle]).toEqual([1])
+  })
+})
+
+describe("a nest's master", () => {
+  it.effect("puts its inserts on every role of the nest together, as the film's master does", () =>
+    Effect.gen(function* () {
+      const roles = Effect.all([Sound.play(tone("a", 440)), Sound.play(tone("m", 550, "music"))])
+      const loud = Effect.andThen(roles, Mix.insertScoped("master", Mix.loudness(-30)))
+      const prepared = yield* Composition.prepare(
+        Film.composition({
+          video,
+          timeline: () =>
+            Effect.gen(function* () {
+              const inner = yield* Film.nest(
+                "inner",
+                Film.shot(Black, Effect.andThen(loud, Effect.sleep("4 seconds"))),
+                { size: { width: 20, height: 20 } },
+              )
+              yield* Film.shot(
+                Black,
+                Effect.gen(function* () {
+                  const clip = yield* Footage.play(inner)
+                  yield* Film.until(clip.end)
+                }),
+              )
+            }),
+        }),
+        undefined,
+      ).pipe(Effect.provide(services))
+      const layout = prepared.layout ?? (yield* Effect.die("no layout"))
+      const audio = mix({ ...soundtrack(layout, prepared.video.fps), video: prepared.video })
+      const inside = audio.map((samples) => samples.slice(Math.round(0.5 * sampleRate), Math.round(3.5 * sampleRate)))
+      expect(integrated(inside.map(kWeighted))).toBeCloseTo(-30, 1)
+    }),
+  )
+})

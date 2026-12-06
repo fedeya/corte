@@ -61,6 +61,33 @@ export interface Changed {
  * when none changes anything, so the value stays its own.
  */
 export const curveOf = (ramps: ReadonlyArray<Ramp>, scale: Scale): Changed => {
+  const { value, idle, back } = followed(ramps, scale)
+  // One that sets what's in force where it starts may still hold it once what's under it ends: it
+  // changes nothing only if the value is the same without it, at every moment the changes move.
+  const moments = [
+    ...new Set(ramps.flatMap(({ start, end, over, release }) => [start, start + over, end, end + release])),
+  ].sort((x, y) => x - y)
+  const checked = moments.flatMap((moment, index) => {
+    const after = moments[index + 1]
+    return after === undefined ? [moment, moment + 1] : [moment, (moment + after) / 2]
+  })
+  for (const index of idle) {
+    const ramp = ramps[index]
+    if (ramp === undefined || !(ramp.end > ramp.start)) continue
+    const without = followed(
+      ramps.filter((_, other) => other !== index),
+      scale,
+    ).value
+    if (checked.some((moment) => moment >= ramp.start && Math.abs(value(moment) - without(moment)) > 1e-9)) {
+      idle.delete(index)
+    }
+  }
+  if (idle.size === ramps.length || ramps.length === 0) return { curve: undefined, idle }
+  return { curve: (seconds) => back(value(seconds)), idle }
+}
+
+/** The value `ramps` leave at each second, on `scale`'s own terms, and those that set what's in force where they start. */
+const followed = (ramps: ReadonlyArray<Ramp>, scale: Scale) => {
   const into = (value: number) => (scale.decibels ? decibels(value) : value)
   const back = (value: number) =>
     Math.min(scale.maximum, Math.max(scale.minimum, scale.decibels ? fromDecibels(value) : value))
@@ -134,8 +161,7 @@ export const curveOf = (ramps: ReadonlyArray<Ramp>, scale: Scale): Changed => {
       ease: Animation.Easing[ramp.releaseEasing ?? "linear"],
     })
   }
-  if (segments.length === 0 || idle.size === ramps.length) return { curve: undefined, idle }
-  return { curve: (seconds) => back(value(seconds)), idle }
+  return { value, idle, back }
 }
 
 const secondsOf = (moment: Moment.Moment) => moment.flicks / Moment.flicksPerSecond

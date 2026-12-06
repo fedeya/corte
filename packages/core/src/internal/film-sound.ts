@@ -3,7 +3,7 @@ import type * as Captions from "../captions.ts"
 import type * as Film from "../film.ts"
 import * as Moment from "../moment.ts"
 import * as Rate from "./rate.ts"
-import type { Clip, Curve, Mixing, NestClip, Strip, Strips } from "../render/soundtrack.ts"
+import type { Clip, Curve, Mixing, NestClip, Stage, Strip, Strips } from "../render/soundtrack.ts"
 import type * as Sound from "../sound.ts"
 import { changesTo, curveOf, gainScale, panScale, rampOf } from "./changes.ts"
 import { fadeAt, gainRange, isSilent, panRange, type Resolved, type ResolvedFade, valueAt } from "./level.ts"
@@ -52,14 +52,12 @@ export const stripsOf = (timing: Pick<Timing, "changes">): Strips =>
     }),
   )
 
-/** A nest's changes a sound goes out through inside it, as the mix makes them: its role's, then its master's. */
-const nestStrips = (changes: ReadonlyArray<Change> | undefined): ReadonlyArray<Strip> | undefined => {
-  if (changes === undefined || changes.length === 0) return undefined
+/** A nest's changes a sound goes out through inside it, as the mix makes them: its role's, and its master's. */
+const nestStrips = (changes: ReadonlyArray<Change> | undefined): Pick<Stage, "roleStrip" | "masterStrip"> => {
+  if (changes === undefined || changes.length === 0) return {}
   const role = changes.find((change) => change.target !== "master")?.target
-  const strips = [role === undefined ? undefined : stripOf(changes, role), stripOf(changes, "master")].filter(
-    (strip): strip is Strip => strip !== undefined,
-  )
-  return strips.length === 0 ? undefined : strips
+  const [own, master] = [role === undefined ? undefined : stripOf(changes, role), stripOf(changes, "master")]
+  return { ...(own === undefined ? {} : { roleStrip: own }), ...(master === undefined ? {} : { masterStrip: master }) }
 }
 
 const seconds = (moment: Moment.Moment) => moment.flicks / Moment.flicksPerSecond
@@ -94,10 +92,9 @@ const fadesOf = (
 const stageOf = (outer: Through, filmEnd: Moment.Moment): NestClip => {
   const origin = outer.origin ?? outer.start
   const out = fadesBy(outer, filmEnd)
-  const strips = nestStrips(outer.changes)
   return {
     placement: outer.placement,
-    ...(strips === undefined ? {} : { strips }),
+    ...nestStrips(outer.changes),
     fade: fadesOf(outer.fadeIn, outer.fadeOut, origin, out),
     origin: seconds(origin),
     filters: outer.filters,
@@ -139,7 +136,7 @@ export const gainOf = (
   const own = levelOf(placed.gain, placed.origin ?? placed.start, true)
   const outer = (placed.through ?? []).flatMap((through) => [
     levelOf(through.gain, through.origin ?? through.start, true),
-    ...(nestStrips(through.changes) ?? []).flatMap((strip) => (strip.gain === undefined ? [] : [strip.gain])),
+    ...Object.values(nestStrips(through.changes)).flatMap((strip) => (strip?.gain === undefined ? [] : [strip.gain])),
   ])
   return (flicks) => {
     const second = flicks / Moment.flicksPerSecond
