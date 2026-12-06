@@ -1,6 +1,10 @@
 {
   "extends": "../../tsconfig.json",
   "compilerOptions": {
+    // Resolved as Vite resolves it: an import of `X.module.css` is typed by the `X.module.css.d.ts`
+    // that `bun run styles` writes beside it.
+    "module": "Preserve",
+    "moduleResolution": "Bundler",
     "lib": ["ES2022", "DOM", "DOM.Iterable"],
     "types": ["vite/client", "effect/ui/html/HtmlServerViteDocument"],
     "resolveJsonModule": true

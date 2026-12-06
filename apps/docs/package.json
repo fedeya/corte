@@ -7,6 +7,7 @@
     "dev": "vite",
     "build": "bun ../../scripts/api.ts && vite build",
     "preview": "vite preview",
+    "styles": "vite-css-modules --silent",
     "og": "bun og/cards.ts"
   },
   "dependencies": {
@@ -16,6 +17,7 @@
   },
   "devDependencies": {
     "@effect/platform-bun": "4.2.0",
-    "vite": "8.3.8"
+    "vite": "8.3.8",
+    "vite-css-modules": "1.16.1"
   }
 }

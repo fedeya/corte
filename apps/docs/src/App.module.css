@@ -1,0 +1,111 @@
+/* The site around every page: the top bar, with the brand and the two sections, and the footer. */
+
+.site {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+}
+.site > main {
+  flex: 1;
+}
+.topbar {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 60px;
+  padding: 0 var(--gutter);
+  background: color-mix(in srgb, var(--bg) 86%, transparent);
+  backdrop-filter: blur(12px);
+  border-bottom: 1px solid var(--rule);
+}
+/* The name in the cartoon's own letters, as its title cards set it. */
+.brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-family: "Limelight", serif;
+  font-size: 27px;
+  font-weight: 400;
+  letter-spacing: 0.01em;
+  text-decoration: none;
+}
+.links {
+  display: flex;
+  gap: 6px;
+  font-family: var(--mono);
+  font-size: 13px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.links a {
+  padding: 6px 12px;
+  color: var(--muted);
+  text-decoration: none;
+}
+.links a:hover {
+  color: var(--fg);
+}
+.links a.active {
+  background: var(--fg);
+  color: var(--bg);
+}
+
+/* Clac, the brand: the mark in the top bar, the badge in the footer. */
+.clacMark {
+  height: 40px;
+  width: auto;
+  transform-origin: 50% 100%;
+}
+.brand:hover .clacMark {
+  /* The hop is global.css's, shared with the home's ticket. */
+  animation: global(clac-hop) 0.42s steps(3) 1;
+}
+/* After the cartoon's cut (pages/Home.ts marks the page `clac-cut`), the mark wears the other face. */
+.clacMark.dark,
+:global(html.clac-cut) .clacMark:not(.dark) {
+  display: none;
+}
+:global(html.clac-cut) .clacMark.dark {
+  display: inline-block;
+}
+
+.footer {
+  display: flex;
+  justify-content: space-between;
+  gap: 24px;
+  flex-wrap: wrap;
+  padding: 28px var(--gutter);
+  border-top: 1px solid var(--rule);
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 12px;
+  letter-spacing: 0.04em;
+}
+.footer p {
+  margin: 0;
+}
+.footerBrand {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-family: "Limelight", serif;
+}
+.footerBrand img {
+  height: 64px;
+  width: auto;
+}
+.footerAuthor {
+  align-self: center;
+}
+.footerAuthor a {
+  color: var(--fg);
+  text-decoration: underline;
+  text-decoration-color: var(--rule);
+  text-underline-offset: 3px;
+}
+.footerAuthor a:hover {
+  text-decoration-color: currentColor;
+}

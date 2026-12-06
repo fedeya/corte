@@ -2,11 +2,17 @@ import { Head } from "effect/ui"
 import { Html, Markdown } from "effect/ui/html"
 import { Schema } from "effect"
 import { guideCard } from "../cards.ts"
-import { codeBlock, Highlights } from "../code.ts"
+import { codeBlock } from "../code.ts"
 import { type Guide, guides } from "../guides.ts"
+import { Highlights } from "../highlights.ts"
 import { GuideIslands } from "../markdown.ts"
 import { SiteRoute } from "../routes.ts"
 import * as Seo from "../seo.ts"
+import docs from "./docs.module.css"
+import styles from "./GuidePage.module.css"
+
+// A callout's tone: a tip is plain, a warning is striped.
+const tones = { tip: "", warning: styles.warning } satisfies Record<typeof GuideIslands.Callout.Type.tone, string>
 
 const guideHref = (slug: string) => SiteRoute.print(SiteRoute.Guide({ params: { slug } }))
 
@@ -37,17 +43,17 @@ export const guidePage = (guide: Guide, data: unknown) => {
       Seo.article({ title: guide.title, description: guide.summary, path: guideHref(guide.slug) }),
     ],
     view: (h) =>
-      h.div.class("docs").children(
+      h.div.class(docs.docs).children(
         h.nav
-          .class("sidebar guides")
+          .class(`${docs.sidebar} ${docs.numbered}`)
           .attr("aria-label", "Guides")
           .children(
-            h.p.class("sidebar-title").children("Guides"),
+            h.p.class(docs.sidebarTitle).children("Guides"),
             h.ol.children(
               ...guides.map((entry) =>
                 h.li.children(
                   h.a
-                    .class(entry.slug === guide.slug ? "active" : "")
+                    .class(entry.slug === guide.slug ? docs.active : "")
                     .attr("href", guideHref(entry.slug))
                     .children(entry.title),
                 ),
@@ -55,19 +61,19 @@ export const guidePage = (guide: Guide, data: unknown) => {
             ),
           ),
         h.article
-          .class("prose")
+          .class(docs.prose)
           .children(
-            h.p.class("eyebrow").children(`Guide ${index + 1} of ${guides.length}`),
+            h.p.class(docs.eyebrow).children(`Guide ${index + 1} of ${guides.length}`),
             h.h1.children(guide.title),
-            h.p.class("summary").children(guide.summary),
+            h.p.class(docs.summary).children(guide.summary),
             Markdown.view(h, document, {
               views: { CodeBlock },
               islands: Markdown.islandsFor(GuideIslands, {
-                Callout: (h, { tone }, content) => h.aside.class(`callout ${tone}`).children(content),
+                Callout: (h, { tone }, content) => h.aside.class(`${styles.callout} ${tones[tone]}`).children(content),
               }),
             }),
             h.nav
-              .class("pager")
+              .class(styles.pager)
               .children(
                 previous === undefined
                   ? null
@@ -75,7 +81,7 @@ export const guidePage = (guide: Guide, data: unknown) => {
                 next === undefined
                   ? null
                   : h.a
-                      .class("next")
+                      .class(styles.next)
                       .attr("href", guideHref(next.slug))
                       .children(h.small.children("Next →"), next.title),
               ),

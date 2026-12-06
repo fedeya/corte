@@ -6,6 +6,8 @@
 // second it starts at, going forward, so a gag is heard when it is seen. Turning the reel is heard
 // as the projector's clatter, as fast as the reader turns it.
 
+import styles from "./cinema.module.css"
+
 /** One film of the reel, as `examples/rollo/scripts/cues.ts` lists it: its length, and the seconds its sounds start at. */
 export interface Part {
   readonly name: string
@@ -198,7 +200,7 @@ export const stillsPicture = (
   const canvas = document.createElement("canvas")
   canvas.width = stills.width
   canvas.height = stills.height
-  canvas.className = "rollo-film on"
+  canvas.className = styles.film
   canvas.setAttribute("aria-hidden", "true")
   screen.prepend(canvas)
   const context = canvas.getContext("2d")

@@ -7,7 +7,7 @@ import json from "shiki/langs/json.mjs"
 import shellscript from "shiki/langs/shellscript.mjs"
 import typescript from "shiki/langs/typescript.mjs"
 import type { Plugin } from "vite"
-import { type Highlights, highlightKey, languageOf, tokenClasses } from "./src/code.ts"
+import { type Highlights, highlightKey, languageOf, type TokenKind, tokenKinds } from "./src/highlights.ts"
 import { GuideFrontmatter, GuideIslands } from "./src/markdown.ts"
 import { type FontCatalog, FontFamily, importsOf, Module, plainText, ReferenceJson } from "./src/reference.ts"
 import { snippets } from "./src/snippets.ts"
@@ -52,7 +52,7 @@ interface Options {
 const prefix = "virtual:corte-docs/"
 
 // Shiki with only the grammars the docs use and the JavaScript regex engine (no WASM). Its theme
-// names each kind of token with a colour that stands for its class in `tokenClasses`.
+// names each kind of token with a colour that stands for its kind in `tokenKinds`.
 const palette = {
   text: "#000001",
   muted: "#000002",
@@ -64,22 +64,22 @@ const palette = {
   paper: "#000008",
 }
 
-const classes = new Map<string, string>([
-  [palette.muted, "tk-u"],
-  [palette.orange, "tk-k"],
-  [palette.lime, "tk-s"],
-  [palette.solar, "tk-n"],
-  [palette.lilac, "tk-f"],
-  [palette.sky, "tk-t"],
-  [palette.paper, "tk-p"],
+const kinds = new Map<string, TokenKind>([
+  [palette.muted, "punctuation"],
+  [palette.orange, "keyword"],
+  [palette.lime, "string"],
+  [palette.solar, "number"],
+  [palette.lilac, "function"],
+  [palette.sky, "type"],
+  [palette.paper, "property"],
 ])
 
-const classOf = (token: { readonly color?: string; readonly fontStyle?: number }) =>
+const kindOf = (token: { readonly color?: string; readonly fontStyle?: number }): TokenKind =>
   token.fontStyle === 1 && token.color === palette.muted
-    ? "tk-c"
+    ? "comment"
     : token.fontStyle === 1
-      ? "tk-a"
-      : (classes.get(token.color ?? palette.text) ?? "")
+      ? "parameter"
+      : (kinds.get(token.color ?? palette.text) ?? "text")
 
 const corteTheme = {
   name: "corte",
@@ -139,7 +139,7 @@ const highlighter = createHighlighterCoreSync({
 
 const grammars = { ts: "typescript", sh: "shellscript", json: "json" } as const
 
-const classIndex = new Map<string, number>(tokenClasses.map((name, index) => [name, index]))
+const kindIndex = new Map<TokenKind, number>(tokenKinds.map((kind, index) => [kind, index]))
 
 /** Some code's lines as `Highlights` keeps them, or nothing for a language the site draws plain. */
 const tokenize = (code: string, language: string) => {
@@ -148,7 +148,7 @@ const tokenize = (code: string, language: string) => {
   const texts = code.split("\n")
   const lines = highlighter
     .codeToTokensBase(code, { lang: grammars[lang], theme: "corte" })
-    .map((line) => line.flatMap((token) => [classIndex.get(classOf(token)) ?? 0, token.content.length]))
+    .map((line) => line.flatMap((token) => [kindIndex.get(kindOf(token)) ?? 0, token.content.length]))
   const spelled =
     lines.length === texts.length &&
     lines.every(

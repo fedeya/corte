@@ -2,7 +2,8 @@ import { Head, UiSchema } from "effect/ui"
 import { Html, Markdown } from "effect/ui/html"
 import { Schema } from "effect"
 import { moduleCard } from "../cards.ts"
-import { Code, codeBlock, CodeSpans, Highlights } from "../code.ts"
+import { Code, codeBlock, CodeSpans } from "../code.ts"
+import { Highlights } from "../highlights.ts"
 import { modules } from "../modules.ts"
 import {
   type Entry,
@@ -16,6 +17,8 @@ import {
 } from "../reference.ts"
 import { SiteRoute } from "../routes.ts"
 import * as Seo from "../seo.ts"
+import docs from "./docs.module.css"
+import styles from "./ReferencePage.module.css"
 
 const moduleHref = (slug: string) => SiteRoute.print(SiteRoute.Reference({ params: { module: slug } }))
 
@@ -26,6 +29,16 @@ const groups = [
 
 // Categories are written as Effect writes them, `motion blur`; a heading starts with a capital.
 const heading = (category: string) => `${category.charAt(0).toUpperCase()}${category.slice(1)}`
+
+// How each kind of export's label is drawn: functions filled, types dashed, values bare.
+const kindStyles = {
+  function: styles.filled,
+  class: "",
+  interface: styles.dashed,
+  type: styles.dashed,
+  const: styles.bare,
+  namespace: styles.bare,
+} satisfies Record<Kind, string>
 
 // The right rail's one-letter key for each kind of export.
 const glyphs = { function: "ƒ", class: "C", interface: "I", type: "T", const: "K", namespace: "N" } satisfies Record<
@@ -63,10 +76,10 @@ const familyRow = <M>(h: Html.H<M>, family: FontFamily) =>
       h.th
         .attr("scope", "row")
         .children(h.a.attr("href", `#${family.name}`).children(h.code.children(...breakable(h, family.name)))),
-      h.td.class("style").children(family.style),
-      h.td.class("designers").children(family.designers.join(", ")),
-      h.td.class("weights").children(weightsText(family.weights)),
-      h.td.class("weights").children(weightsText(family.italic)),
+      h.td.class(styles.style).children(family.style),
+      h.td.class(styles.designers).children(family.designers.join(", ")),
+      h.td.class(styles.weights).children(weightsText(family.weights)),
+      h.td.class(styles.weights).children(weightsText(family.italic)),
     )
 
 /** A family stays under the filter by its name, its style or a designer's name, or as a function. */
@@ -104,18 +117,19 @@ export const referencePage = (data: unknown) => {
   /** TSDoc, which is Markdown, with its examples highlighted. */
   const prose = <M>(h: Html.H<M>, document: Markdown.Document) =>
     Markdown.view(h, document, { views: { CodeBlock: codeBlock(highlights) } })
+  const signature = <M>(h: Html.H<M>, code: string) => Code(h, highlights, code, "ts", styles.signature)
   // An entry is drawn again only when the filter brings it back: the same entry, the same nodes.
   const entryView = <M>(h: Html.H<M>, entry: Entry) =>
     h.section
-      .class("entry")
+      .class(styles.entry)
       .attr("id", entry.name)
       .children(
         h.h3.children(
           h.a.attr("href", `#${entry.name}`).children(entry.name),
-          h.span.class(`kind ${entry.kind}`).children(entry.kind),
+          h.span.class(`${styles.kind} ${kindStyles[entry.kind]}`).children(entry.kind),
         ),
         prose(h, entry.doc),
-        Code(h, highlights, entry.signature, "ts", "code signature"),
+        signature(h, entry.signature),
       )
 
   return Html.component({
@@ -147,21 +161,21 @@ export const referencePage = (data: unknown) => {
         }))
         .filter(({ entries }) => entries.length > 0)
       const families = catalog?.families.filter((family) => familyMatches(family, query)) ?? []
-      return h.div.class("docs with-rail").children(
+      return h.div.class(`${docs.docs} ${docs.withRail}`).children(
         h.nav
-          .class("sidebar")
+          .class(docs.sidebar)
           .attr("aria-label", "API reference")
           .children(
             ...groups.map(({ title, group }) =>
               h.div.children(
-                h.p.class("sidebar-title").children(title),
+                h.p.class(docs.sidebarTitle).children(title),
                 h.ol.children(
                   ...modules
                     .filter((entry) => entry.group === group)
                     .map((entry) =>
                       h.li.children(
                         h.a
-                          .class(entry.slug === current.slug ? "active" : "")
+                          .class(entry.slug === current.slug ? docs.active : "")
                           .attr("href", moduleHref(entry.slug))
                           .children(entry.name, h.small.children(String(entry.count))),
                       ),
@@ -170,19 +184,19 @@ export const referencePage = (data: unknown) => {
               ),
             ),
           ),
-        h.article.class("prose reference").children(
-          h.p.class("eyebrow").children("API reference"),
+        h.article.class(`${docs.prose} ${styles.reference}`).children(
+          h.p.class(docs.eyebrow).children("API reference"),
           h.h1.children(h.code.children(current.name)),
-          h.div.class("summary").children(prose(h, current.summary)),
+          h.div.class(docs.summary).children(prose(h, current.summary)),
           h.dl
-            .class("module-slate")
+            .class(styles.moduleSlate)
             .children(
               h.div.children(h.dt.children("Import"), h.dd.children(...CodeSpans(h, highlights, imports.named, "ts"))),
               h.div.children(h.dt.children("Or"), h.dd.children(...CodeSpans(h, highlights, imports.path, "ts"))),
-              h.div.children(h.dt.children("Exports"), h.dd.class("number").children(String(total))),
+              h.div.children(h.dt.children("Exports"), h.dd.class(styles.number).children(String(total))),
             ),
           h.input
-            .class("filter")
+            .class(styles.filter)
             .attrs({
               type: "search",
               placeholder: `Filter ${current.name}'s exports by name or kind`,
@@ -190,9 +204,9 @@ export const referencePage = (data: unknown) => {
             })
             .value(model.filter)
             .on("input", ({ value }) => ReferenceMessage.TypedFilter({ value })),
-          h.div.class("entries").children(
+          h.div.class(styles.entries).children(
             shown.length === 0 && families.length === 0
-              ? h.p.class("empty").children(`Nothing in ${current.name} matches “${model.filter}”.`)
+              ? h.p.class(styles.empty).children(`Nothing in ${current.name} matches “${model.filter}”.`)
               : null,
             // GoogleFonts' families: one table, one family's signature for them all.
             ...(catalog === undefined || families.length === 0
@@ -200,22 +214,22 @@ export const referencePage = (data: unknown) => {
               : [
                   headed ? h.h2.attr("id", catalog.category).children(heading(catalog.category)) : null,
                   h.p
-                    .class("catalog-lead")
+                    .class(styles.catalogLead)
                     .children(
                       `A function for each of its ${catalog.families.length.toLocaleString("en")} families, typed with the weights the family has. ${catalog.example.name}'s:`,
                     ),
-                  Code(h, highlights, catalog.example.signature, "ts", "code signature"),
+                  signature(h, catalog.example.signature),
                   h.div
-                    .class("catalog")
+                    .class(styles.catalog)
                     .children(
                       h.table.children(
                         h.thead.children(
                           h.tr.children(
                             h.th.attr("scope", "col").children("Family"),
                             h.th.attr("scope", "col").children("Style"),
-                            h.th.attr("scope", "col").class("designers").children("Designers"),
-                            h.th.attr("scope", "col").class("weights").children("Weights"),
-                            h.th.attr("scope", "col").class("weights").children("Italic"),
+                            h.th.attr("scope", "col").class(styles.designers).children("Designers"),
+                            h.th.attr("scope", "col").class(styles.weights).children("Weights"),
+                            h.th.attr("scope", "col").class(styles.weights).children("Italic"),
                           ),
                         ),
                         h.tbody.children(...families.map((family) => h.lazy(familyRow, family))),
@@ -229,14 +243,14 @@ export const referencePage = (data: unknown) => {
           ),
         ),
         h.nav
-          .class("rail")
+          .class(docs.rail)
           .attr("aria-label", "On this page")
           .children(
             catalog === undefined || families.length === 0
               ? null
               : h.div.children(
-                  h.p.class("sidebar-title").children(heading(catalog.category)),
-                  h.ol.class("letters").children(
+                  h.p.class(docs.sidebarTitle).children(heading(catalog.category)),
+                  h.ol.class(styles.letters).children(
                     ...lettersOf(families).map(({ letter, name, count }) =>
                       h.li.children(
                         h.a
@@ -249,7 +263,7 @@ export const referencePage = (data: unknown) => {
                 ),
             ...shown.map(({ name, entries }) =>
               h.div.children(
-                h.p.class("sidebar-title").children(headed ? heading(name) : "On this page"),
+                h.p.class(docs.sidebarTitle).children(headed ? heading(name) : "On this page"),
                 h.ol.children(
                   ...entries.map((entry) =>
                     h.li.children(

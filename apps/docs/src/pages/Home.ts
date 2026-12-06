@@ -2,7 +2,8 @@ import { Mount, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { Effect, Queue, Schema, Stream } from "effect"
 import snippetHighlights from "virtual:corte-docs/snippets"
-import { CodeSpans, Highlights } from "../code.ts"
+import { CodeSpans } from "../code.ts"
+import { Highlights } from "../highlights.ts"
 import {
   makeProjector,
   pictureFor,
@@ -17,6 +18,7 @@ import { parts } from "../rollo/reel.ts"
 import { told } from "../rollo/told.ts"
 import { SiteRoute } from "../routes.ts"
 import { install } from "../snippets.ts"
+import styles from "./Home.module.css"
 
 // The home as the Clac cartoon. It opens on the stage before the show, Clac waiting in the light
 // and what corte is written on the wall; scrolling on dims the lights, and the reader's scroll turns
@@ -120,9 +122,9 @@ const Projection = Mount.makeStream(
   (node: HTMLElement, args, changes) =>
     Stream.callback<Showing>((queue) =>
       Effect.gen(function* () {
-        const screens = [...node.querySelectorAll<HTMLElement>(".reel-chapter")].map((element, index) => ({
+        const screens = [...node.querySelectorAll<HTMLElement>(`.${styles.chapter}`)].map((element, index) => ({
           element,
-          screen: element.querySelector<HTMLElement>(".rollo-screen"),
+          screen: element.querySelector<HTMLElement>(`.${styles.screen}`),
           chapter: chapters[index],
           top: 0,
         }))
@@ -187,9 +189,9 @@ const Projection = Mount.makeStream(
           if (first !== undefined) {
             const lights = Math.min(1, Math.max(0, (scrolled - first.top) / preroll))
             first.element.style.setProperty("--lights", lights.toFixed(3))
-            first.element.classList.toggle("lit", lights < 0.25)
+            first.element.classList.toggle(styles.lit, lights < 0.25)
             // Gone once the lights are a third down: then its links are out of the tab order too.
-            first.element.classList.toggle("dim", lights >= 1 / 3)
+            first.element.classList.toggle(styles.dim, lights >= 1 / 3)
           }
           // The picture goes to the last chapter whose screen has come into view.
           const near = at(scrolled + window.innerHeight)
@@ -236,7 +238,7 @@ const installSpans = <M>(h: Html.H<M>) => CodeSpans(h, highlights, install.code,
 
 /** The way in, as a picture palace sold it: a ticket, admit one. */
 const Ticket = <M>(h: Html.H<M>, href: string) =>
-  h.a.class("ticket").attr("href", href).children(h.small.children("Admit one"), h.span.children("Get started"))
+  h.a.class(styles.ticket).attr("href", href).children(h.small.children("Admit one"), h.span.children("Get started"))
 
 export const Home = Html.component({
   name: "Home",
@@ -290,12 +292,12 @@ export const Home = Html.component({
       const last = index === chapters.length - 1
       return (
         h.div
-          .class("reel-chapter")
+          .class(styles.chapter)
           // The theatre ends as its last card fills the screen: no blank scroll after it.
           .attr("style", `height:calc(${Math.round(preroll + lengthOf(chapter))}px + 100vh - ${topBar}px)`)
           .children(
-            h.div.class("rollo-sticky").children(
-              h.div.class("rollo-screen").children(
+            h.div.class(styles.sticky).children(
+              h.div.class(styles.screen).children(
                 // The stage before the show, and what corte is, on its wall; once the reader has
                 // seen the cut, Clac on it with the mask off: it knows you know. The still it opens
                 // on, and over it the video, both in the prerendered page and both staged by the
@@ -304,7 +306,7 @@ export const Home = Html.component({
                 // the reader hasn't asked for less motion. The video has no poster: until its first
                 // frame it is clear and the still shows through.
                 h.picture
-                  .class("hero-stage")
+                  .class(styles.heroStage)
                   .attr("aria-hidden", "true")
                   .children(
                     // AVIF, a third of the JPEG's bytes, where the browser reads it.
@@ -321,7 +323,7 @@ export const Home = Html.component({
                 // when the reader has seen the cut, it picks again.
                 h.video
                   .key(`${cut ? "known" : "stage"} ${turns}`)
-                  .class("hero-stage")
+                  .class(styles.heroStage)
                   .attrs({ preload: "auto", loop: "", muted: "", playsinline: "", "aria-hidden": "true" })
                   // As a property too: a video made after the page loaded is muted only by its
                   // property, and the browser plays one without a click only when it is muted.
@@ -336,21 +338,21 @@ export const Home = Html.component({
                     h.source.attrs({ src: `/rollo/hero/${cut ? "known" : "stage"}.mp4`, type: "video/mp4" }),
                   ),
                 h.div
-                  .class("hero-copy")
+                  .class(styles.heroCopy)
                   .children(
                     h.h1.children("Give your agent a film studio."),
-                    h.p.class("hero-lede").children(lede),
+                    h.p.class(styles.heroLede).children(lede),
                     h.div
-                      .class("hero-actions")
-                      .children(Ticket(h, start), h.code.class("install").children(...installSpans(h))),
+                      .class(styles.heroActions)
+                      .children(Ticket(h, start), h.code.class(styles.install).children(...installSpans(h))),
                   ),
-                h.p.class("hero-hint").children("↓ Scroll to roll the cartoon"),
+                h.p.class(styles.heroHint).children("↓ Scroll to roll the cartoon"),
                 last
                   ? h.div
-                      .class(atEnd ? "rollo-end on" : "rollo-end")
+                      .class(atEnd ? `${styles.end} ${styles.on}` : styles.end)
                       .children(
-                        h.p.class("rollo-what").children(what),
-                        h.code.class("install").children(...installSpans(h)),
+                        h.p.class(styles.what).children(what),
+                        h.code.class(styles.install).children(...installSpans(h)),
                         Ticket(h, start),
                       )
                   : null,
@@ -359,28 +361,28 @@ export const Home = Html.component({
               // (beside it, held sideways), and only the title stays on the stage.
               last
                 ? h.div
-                    .class("rollo-under")
+                    .class(styles.under)
                     .children(
                       h.div
-                        .class("under-hero")
+                        .class(styles.underHero)
                         .children(
                           h.p.children(lede),
-                          h.code.class("install").children(...installSpans(h)),
+                          h.code.class(styles.install).children(...installSpans(h)),
                           Ticket(h, start),
-                          h.p.class("under-hint").children("↓ Scroll to roll the cartoon"),
+                          h.p.class(styles.underHint).children("↓ Scroll to roll the cartoon"),
                         ),
                       h.div
-                        .class(atEnd ? "under-end on" : "under-end")
+                        .class(atEnd ? `${styles.underEnd} ${styles.on}` : styles.underEnd)
                         .children(
                           h.p.children(what),
-                          h.code.class("install").children(...installSpans(h)),
+                          h.code.class(styles.install).children(...installSpans(h)),
                           Ticket(h, start),
                         ),
                     )
                 : null,
-              h.div.class("rollo-controls").children(
+              h.div.class(styles.controls).children(
                 h.button
-                  .class(sound ? "rollo-sound on" : "rollo-sound")
+                  .class(sound ? `${styles.sound} ${styles.on}` : styles.sound)
                   .attr("aria-pressed", sound ? "true" : "false")
                   .on("click", HomeMessage.ClickedSound())
                   .children(
@@ -396,7 +398,7 @@ export const Home = Html.component({
               .filter((second) => second >= chapter.from && second < chapter.to)
               .map((second, index, all) =>
                 h.div
-                  .class("rollo-snap")
+                  .class(styles.snap)
                   .attr("id", last && index === all.length - 1 ? "cartoon-end" : "")
                   .attr("style", `top:${Math.round(preroll + pixelOf(second) - pixelOf(chapter.from))}px`)
                   .children(),
@@ -405,7 +407,7 @@ export const Home = Html.component({
       )
     }
     return h.div
-      .class("home-rollo")
+      .class(styles.home)
       .onMount(Projection({ sound }).pipe(Mount.map((showing) => HomeMessage.Showed(showing))))
       .children(
         h.div.onMount(ReadPage().pipe(Mount.map((opened) => HomeMessage.Opened(opened)))).children(),
@@ -413,7 +415,7 @@ export const Home = Html.component({
         Chapter(0),
         // The cartoon in words, for a screen reader: the canvas says nothing.
         h.section
-          .class("visually-hidden")
+          .class(styles.visuallyHidden)
           .children(
             h.h2.children("The cartoon, told"),
             h.ol.children(

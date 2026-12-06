@@ -1,0 +1,225 @@
+/* What a guide and a module's page share: the columns, the sidebar and the rail, and the prose. */
+
+.docs {
+  width: var(--page);
+  margin: 0 auto;
+  padding: 48px 0 96px;
+  display: grid;
+  grid-template-columns: 210px minmax(0, 1fr);
+  gap: 56px;
+}
+.docs.withRail {
+  grid-template-columns: 210px minmax(0, 1fr) 190px;
+  gap: 48px;
+}
+.sidebar,
+.rail {
+  position: sticky;
+  top: 92px;
+  align-self: start;
+  max-height: calc(100vh - 116px);
+  overflow-y: auto;
+}
+.sidebarTitle {
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--muted);
+  margin: 0 0 10px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--rule);
+}
+.sidebar ol,
+.rail ol {
+  list-style: none;
+  margin: 0 0 28px;
+  padding: 0;
+}
+.sidebar li a {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+  padding: 5px 10px;
+  font-size: 15.5px;
+  color: var(--soft);
+  text-decoration: none;
+}
+.sidebar li a small {
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--muted);
+}
+.sidebar li a:hover {
+  color: var(--fg);
+  background: var(--panel);
+}
+.sidebar li a.active {
+  background: var(--fg);
+  color: var(--bg);
+  font-weight: 600;
+}
+.sidebar li a.active small {
+  color: inherit;
+}
+/* The guides, read in order, are numbered. */
+.sidebar.numbered ol {
+  counter-reset: guide;
+}
+.sidebar.numbered li a {
+  justify-content: flex-start;
+  gap: 12px;
+}
+.sidebar.numbered li a::before {
+  counter-increment: guide;
+  content: counter(guide, decimal-leading-zero);
+  font-family: var(--mono);
+  font-size: 11px;
+  opacity: 0.6;
+}
+.rail li a {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 3px 0;
+  font-family: var(--mono);
+  font-size: 12.5px;
+  color: var(--muted);
+  text-decoration: none;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rail li a:hover {
+  color: var(--fg);
+}
+.rail li a i {
+  flex: none;
+  width: 1.2em;
+  font-style: normal;
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--fg);
+  opacity: 0.55;
+}
+
+/* A slate's field label: small capitals in mono. */
+.eyebrow {
+  font-family: var(--mono);
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--muted);
+  margin: 0 0 10px;
+}
+
+/* The page's text, and the Markdown in it. */
+.prose {
+  max-width: 780px;
+  min-width: 0;
+}
+.prose h1 {
+  font-size: clamp(48px, 6.4vw, 84px);
+  font-weight: 850;
+  font-stretch: 64%;
+  line-height: 1;
+  letter-spacing: -0.015em;
+  margin: 0 0 16px;
+  text-wrap: balance;
+}
+.prose h2 {
+  font-size: 34px;
+  font-weight: 800;
+  font-stretch: 70%;
+  line-height: 1.05;
+  margin: 56px 0 14px;
+  padding-top: 20px;
+  border-top: 2px solid var(--fg);
+}
+.prose h3 {
+  font-size: 21px;
+  font-weight: 700;
+  font-stretch: 85%;
+  margin: 36px 0 8px;
+}
+.prose .summary {
+  font-size: 21px;
+  line-height: 1.45;
+  color: var(--soft);
+  margin: 0 0 32px;
+}
+/* A module's summary is TSDoc, as Markdown: paragraphs. */
+.prose .summary p {
+  margin: 0 0 12px;
+  color: inherit;
+}
+.prose p,
+.prose li {
+  color: var(--soft);
+}
+.prose strong {
+  color: var(--fg);
+  font-weight: 700;
+}
+.prose pre {
+  margin: 20px 0;
+}
+.prose :not(pre) > code {
+  overflow-wrap: anywhere;
+  font-size: 0.85em;
+  padding: 1px 5px;
+  background: var(--panel);
+  border: 1px solid var(--rule);
+  color: var(--fg);
+}
+.prose table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 24px 0;
+  font-size: 15px;
+}
+.prose th,
+.prose td {
+  text-align: left;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--rule);
+  vertical-align: top;
+}
+.prose th {
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--muted);
+  border-bottom: 2px solid var(--fg);
+}
+
+@media (max-width: 1100px) {
+  .docs.withRail {
+    grid-template-columns: 210px minmax(0, 1fr);
+  }
+  .rail {
+    display: none;
+  }
+}
+@media (max-width: 900px) {
+  .docs,
+  .docs.withRail {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 24px;
+  }
+  .sidebar {
+    position: static;
+    max-height: none;
+  }
+  .sidebar ol {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 2px;
+    margin-bottom: 16px;
+  }
+}

@@ -1,0 +1,527 @@
+/*
+ * The home with the cartoon run through it: each chapter a dark theatre, its screen held in view
+ * over the top bar while the reader's scroll turns it. The projector (Home.ts) sets `--lights` on
+ * the first chapter, from 0 to 1 as the lights go down, and marks it `lit` while they are up and
+ * `dim` once they are a third down.
+ */
+
+:global(html):has(.home) {
+  scroll-snap-type: y proximity;
+  /* The top bar stays: the theatre starts under it. */
+  scroll-padding-top: 60px;
+}
+.chapter {
+  position: relative;
+  background: #070706;
+  color: #ede7d7;
+}
+.sticky {
+  position: sticky;
+  top: 60px;
+  height: calc(100vh - 60px);
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+}
+.screen {
+  position: relative;
+  aspect-ratio: 960 / 700;
+  height: min(calc(92vh - 60px), calc(96vw * 700 / 960));
+  border-radius: 28px / 24px;
+  overflow: hidden;
+  background: #141311;
+  box-shadow:
+    0 0 0 1px #1c1b18,
+    0 0 120px 20px rgb(237 231 215 / 0.08);
+  animation: flicker 0.18s steps(2) infinite;
+  container-type: size;
+}
+@keyframes flicker {
+  0% {
+    filter: brightness(1);
+  }
+  50% {
+    filter: brightness(0.94);
+  }
+}
+.snap {
+  position: absolute;
+  left: 0;
+  width: 1px;
+  height: 1px;
+  scroll-snap-align: start;
+  pointer-events: none;
+}
+
+/* The command, as a shell prints it. */
+.install {
+  flex-basis: 100%;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 13px 18px;
+  border: 1.5px dashed var(--muted);
+  font-size: 14px;
+  color: var(--fg);
+  white-space: nowrap;
+  overflow-x: auto;
+}
+.install::before {
+  content: "$";
+  color: var(--muted);
+}
+.install span {
+  font-weight: inherit;
+}
+
+/* The way in: a ticket, admit one, its ends notched and a dashed line inside, tilted as if just
+   torn off. It hops, on twos, under the pointer. */
+.ticket {
+  --notch: 8px;
+  position: relative;
+  display: inline-grid;
+  justify-items: center;
+  gap: 4px;
+  padding: 9px 30px 11px;
+  background: #141311;
+  color: #ede7d7;
+  text-decoration: none;
+  rotate: -2deg;
+  mask:
+    radial-gradient(circle var(--notch) at 0 50%, #0000 97%, #000) left / 51% 100% no-repeat,
+    radial-gradient(circle var(--notch) at 100% 50%, #0000 97%, #000) right / 51% 100% no-repeat;
+}
+.ticket::before {
+  content: "";
+  position: absolute;
+  inset: 4px calc(var(--notch) + 4px);
+  border: 1.5px dashed rgb(237 231 215 / 0.55);
+  pointer-events: none;
+}
+.ticket small {
+  font: 600 9px/1 var(--mono);
+  letter-spacing: 0.32em;
+  text-transform: uppercase;
+  opacity: 0.8;
+}
+.ticket span {
+  font-family: "Limelight", serif;
+  font-size: 21px;
+  line-height: 1;
+  white-space: nowrap;
+}
+.ticket:hover,
+.ticket:focus-visible {
+  /* The hop is global.css's, shared with the top bar's mark. */
+  animation: global(clac-hop) 0.42s steps(3) 1;
+}
+
+/* The stage before the show: the hero, on the cartoon's own screen. It fades as the lights go
+   down, and the cartoon's first frame is under it. */
+.heroStage {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  opacity: calc(1 - clamp(0, (var(--lights, 0) - 0.35) * 1.8, 1));
+  pointer-events: none;
+}
+/* The hero's opening still, before the page knows how the window is held. */
+picture.heroStage img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.heroCopy {
+  position: absolute;
+  left: 23%;
+  top: 18%;
+  width: 34%;
+  color: #141311;
+  opacity: calc(1 - var(--lights, 0) * 3);
+  pointer-events: none;
+}
+.chapter.lit .heroCopy {
+  pointer-events: auto;
+}
+.chapter.dim .heroCopy {
+  visibility: hidden;
+}
+.heroCopy h1 {
+  margin: 0;
+  font-family: "Limelight", serif;
+  font-weight: 400;
+  font-size: 5.5cqw;
+  line-height: 1.02;
+  letter-spacing: 0.01em;
+}
+.heroLede {
+  margin: 2cqw 0 2.4cqw;
+  font-size: 1.5cqw;
+  line-height: 1.45;
+  max-width: 31cqw;
+}
+.heroActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1cqw;
+  align-items: center;
+}
+/* The command as a chalkboard, as Clac holds it in the cartoon: chalk on black, whatever the
+   highlighter colours it. */
+.heroActions .install {
+  padding: 0.9cqw 1.3cqw;
+  border: 3px solid #141311;
+  border-radius: 4px;
+  background: #141311;
+  box-shadow: inset 0 0 0 2px #ede7d7;
+  font-size: 1.12cqw;
+  flex-basis: auto;
+  width: max-content;
+  overflow: visible;
+}
+.heroActions .install,
+.heroActions .install *,
+.heroActions .install::before {
+  color: #ede7d7 !important;
+}
+.heroHint {
+  position: absolute;
+  left: 50%;
+  bottom: 3%;
+  translate: -50% 0;
+  margin: 0;
+  font-family: var(--mono);
+  font-size: 1cqw;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: #ede7d7;
+  opacity: calc(1 - var(--lights, 0) * 4);
+  pointer-events: none;
+}
+
+/* The last card: what corte is, the command and the way in. Hidden, it is out of the tab order as
+   well as out of sight: it goes once it has faded. */
+.end {
+  position: absolute;
+  left: 50%;
+  bottom: 12%;
+  translate: -50% 0;
+  display: grid;
+  justify-items: center;
+  gap: 14px;
+  color: #ede7d7;
+  text-align: center;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition:
+    opacity 0.6s,
+    visibility 0s 0.6s;
+}
+.end.on {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  transition: opacity 0.6s;
+}
+.end p {
+  margin: 0;
+  font-size: 18px;
+}
+.end .install {
+  padding: 10px 16px;
+  border: 1px solid #45413b;
+  background: #070706;
+  color: #ede7d7;
+  font-family: var(--mono);
+  font-size: 14px;
+}
+/* The command in chalk white, whatever the highlighter colors it, so it reads on the black card. */
+.end .install,
+.end .install * {
+  color: #ede7d7 !important;
+}
+/* On the black end card the ticket is printed the other way round. */
+.end .ticket {
+  background: #ede7d7;
+  color: #141311;
+}
+.end .ticket::before {
+  border-color: rgb(20 19 17 / 0.5);
+}
+.end .what {
+  max-width: 34rem;
+  margin: 0 auto 0.75rem;
+  color: #ede7d7;
+  font-size: 0.95rem;
+  line-height: 1.45;
+  text-align: center;
+}
+
+.controls {
+  position: absolute;
+  top: 12px;
+  right: 18px;
+  display: flex;
+  gap: 8px;
+}
+/* The sound switch, as a picture palace's lobby card: a double rule, the line in the cartoon's
+   letters. Off, it shakes on twos, as a drawing does, to be clicked. */
+.sound {
+  display: grid;
+  justify-items: center;
+  gap: 3px;
+  padding: 9px 18px 10px;
+  border: 0;
+  background: #141311;
+  color: #ede7d7;
+  box-shadow:
+    inset 0 0 0 3px #141311,
+    inset 0 0 0 4.5px #ede7d7,
+    inset 0 0 0 7px #141311,
+    inset 0 0 0 8px #ede7d7;
+  font-family: "Limelight", serif;
+  font-size: 17px;
+  line-height: 1;
+  cursor: pointer;
+}
+.sound small {
+  font: 600 9px/1 var(--mono);
+  letter-spacing: 0.26em;
+  text-transform: uppercase;
+  opacity: 0.75;
+}
+.sound:not(.on) {
+  background: #ede7d7;
+  color: #141311;
+  box-shadow:
+    inset 0 0 0 3px #ede7d7,
+    inset 0 0 0 4.5px #141311,
+    inset 0 0 0 7px #ede7d7,
+    inset 0 0 0 8px #141311;
+  animation: nudge 1.4s steps(1) infinite;
+}
+@keyframes nudge {
+  0%,
+  50%,
+  100% {
+    transform: rotate(0deg);
+  }
+  8% {
+    transform: rotate(-3deg) scale(1.04);
+  }
+  16% {
+    transform: rotate(3deg) scale(1.04);
+  }
+  24% {
+    transform: rotate(-2deg);
+  }
+}
+
+/* There for a screen reader, not on the page. */
+.visuallyHidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* A phone, or a short window: the screen is too small for the words written on it, so they go
+   under it (beside it, held sideways) at a size to read, and only the title stays on the stage. */
+.under {
+  display: none;
+}
+@media (max-width: 899px), (max-height: 699px) {
+  .sticky {
+    align-content: center;
+    gap: 22px;
+  }
+  .heroLede,
+  .heroActions,
+  .heroHint,
+  .end {
+    display: none;
+  }
+  .under {
+    display: grid;
+    width: min(92vw, 30rem);
+  }
+  .under > div {
+    grid-area: 1 / 1;
+    display: grid;
+    justify-items: center;
+    align-content: start;
+    gap: 14px;
+    text-align: center;
+  }
+  .underHero {
+    opacity: calc(1 - var(--lights, 0) * 3);
+    pointer-events: none;
+  }
+  .chapter.lit .underHero {
+    pointer-events: auto;
+  }
+  .chapter.dim .underHero {
+    visibility: hidden;
+  }
+  .underEnd {
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+    transition:
+      opacity 0.6s,
+      visibility 0s 0.6s;
+  }
+  .underEnd.on {
+    opacity: 1;
+    visibility: visible;
+    pointer-events: auto;
+    transition: opacity 0.6s;
+  }
+  .under p {
+    margin: 0;
+    color: #ede7d7;
+    font-size: 15px;
+    line-height: 1.45;
+  }
+  .under .install {
+    max-width: 100%;
+    padding: 10px 14px;
+    border: 1px solid #45413b;
+    background: #141311;
+    font-family: var(--mono);
+    font-size: 12px;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .under .install,
+  .under .install * {
+    color: #ede7d7 !important;
+  }
+  .under .ticket {
+    background: #ede7d7;
+    color: #141311;
+  }
+  .under .ticket::before {
+    border-color: rgb(20 19 17 / 0.5);
+  }
+  .under .underHint {
+    font-family: var(--mono);
+    font-size: 10px;
+    letter-spacing: 0.16em;
+    text-transform: uppercase;
+    opacity: 0.7;
+  }
+}
+@media (max-width: 899px) and (orientation: landscape), (max-height: 699px) and (orientation: landscape) {
+  /* The screen on the left; the sound card and the words in a column beside it. */
+  .sticky {
+    grid-template: auto auto / auto auto;
+    justify-content: center;
+    gap: 14px 28px;
+  }
+  .screen {
+    grid-area: 1 / 1 / 3 / 2;
+    height: min(calc(92vh - 60px), calc(56vw * 700 / 960));
+  }
+  .controls {
+    position: static;
+    grid-area: 1 / 2;
+    align-self: end;
+    justify-self: center;
+  }
+  .under {
+    grid-area: 2 / 2;
+    align-self: start;
+    width: min(36vw, 26rem);
+  }
+  .under p {
+    font-size: clamp(13px, 1.2vw, 16px);
+  }
+  .under .install {
+    font-size: clamp(11px, 0.9vw, 13px);
+  }
+}
+
+/* Held upright, a phone: the cartoon staged tall, as tall as the window, and the words back on its
+   stage, where the tall staging leaves the wall clear for them: above Clac, and under the last card. */
+@media (max-aspect-ratio: 7/8) {
+  /* The sound switch under the screen, on one line, off the picture's corner. */
+  .sticky {
+    grid-template-rows: auto auto;
+    align-content: center;
+    gap: 12px;
+  }
+  .screen {
+    aspect-ratio: 1080 / 1920;
+    height: min(calc(100svh - 60px - 76px), calc(96vw * 1920 / 1080));
+    border-radius: 22px / 20px;
+  }
+  .controls {
+    position: static;
+    justify-content: center;
+  }
+  .sound {
+    grid-auto-flow: column;
+    align-items: baseline;
+    gap: 10px;
+    padding: 9px 18px 9px;
+    font-size: 15px;
+  }
+  .under {
+    display: none;
+  }
+  .heroCopy {
+    left: 19%;
+    top: 9%;
+    width: 62%;
+    text-align: center;
+  }
+  .heroCopy h1 {
+    font-size: 7.6cqw;
+  }
+  .heroLede {
+    display: block;
+    max-width: none;
+    margin: 3cqw 0 4.4cqw;
+    font-size: 3.3cqw;
+  }
+  .heroActions {
+    display: flex;
+    flex-direction: column;
+    /* One column, so each is centered on the stage, not on a line as wide as the widest. */
+    flex-wrap: nowrap;
+    align-items: center;
+    gap: 4cqw;
+  }
+  .heroActions .install {
+    padding: 1.8cqw 2.4cqw;
+    font-size: 2.5cqw;
+  }
+  .heroHint {
+    display: block;
+    font-size: 2.6cqw;
+    white-space: nowrap;
+  }
+  /* Inside the card's rule. */
+  .end {
+    display: grid;
+    bottom: 10%;
+    width: 72%;
+  }
+  .end .what {
+    font-size: 3.6cqw;
+  }
+  .end .install {
+    font-size: 2.5cqw;
+    white-space: nowrap;
+  }
+}

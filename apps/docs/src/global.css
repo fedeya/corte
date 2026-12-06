@@ -1,0 +1,169 @@
+/*
+ * corte's look is the slate: black board, white chalk, and the striped sticks that clap before a
+ * take. Nothing on the site has a colour of its own; the only colour is in the films.
+ *
+ * What every page shares: the faces, the colours, the bare elements. Each view's own look is in the
+ * CSS Module beside it (App.module.css, pages/Home.module.css, …).
+ */
+
+/*
+ * Limelight in two files, as Google Fonts serves it: its Latin, which every page draws, and the rest
+ * of its letters, which the browser fetches only for a page that sets one of them in it.
+ */
+@font-face {
+  font-family: "Limelight";
+  src: url("/fonts/Limelight-Regular.latin.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02C6, U+02DA, U+02DC, U+2000-206F, U+20AC, U+2122, U+2212;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Limelight";
+  src: url("/fonts/Limelight-Regular.rest.woff2") format("woff2");
+  unicode-range:
+    U+0100-0130, U+0132-017E, U+0192, U+01FC-01FD, U+0218-0219, U+0237, U+02C7, U+02D8-02DD, U+0394, U+03A9, U+03BC,
+    U+03C0, U+1E00-1EFF, U+2126, U+2200-22FF, U+25CA, U+FB00-FB04;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Archivo";
+  src: url("/fonts/Archivo-Variable.woff2") format("woff2");
+  font-weight: 100 900;
+  font-stretch: 62% 125%;
+  font-display: swap;
+}
+@font-face {
+  font-family: "JetBrains Mono";
+  src: url("/fonts/JetBrainsMono-Variable.woff2") format("woff2");
+  font-weight: 100 800;
+  font-display: swap;
+}
+
+/* The page's scrollbar as a strip of film: the thumb a length of stock, its sprocket holes punched
+   down the middle. Firefox, which draws no such parts, gets the colours. Only the page's: a box that
+   scrolls inside it, a code block or a sidebar, keeps a thin, quiet bar. */
+html::-webkit-scrollbar {
+  width: 14px;
+  height: 14px;
+  background: var(--bg);
+}
+html::-webkit-scrollbar-thumb {
+  min-height: 60px;
+  border: 3px solid var(--bg);
+  border-radius: 3px;
+  background:
+    linear-gradient(to bottom, transparent 0 3px, var(--bg) 3px 9px, transparent 9px) center top / 4px 12px repeat-y,
+    var(--fg);
+  background-clip: padding-box, padding-box;
+}
+html::-webkit-scrollbar-thumb:hover {
+  background-color: var(--muted);
+}
+html::-webkit-scrollbar-corner {
+  background: var(--bg);
+}
+@supports not selector(::-webkit-scrollbar) {
+  html {
+    scrollbar-color: var(--fg) var(--bg);
+  }
+}
+:where(body *) {
+  scrollbar-width: thin;
+  scrollbar-color: var(--rule) transparent;
+}
+
+:root {
+  --sans: "Archivo", system-ui, sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, monospace;
+  --page: min(1240px, calc(100vw - 48px));
+  --gutter: max(24px, calc((100vw - 1240px) / 2));
+  color-scheme: dark;
+}
+
+/* Board: white on black. */
+:root {
+  --bg: #0b0b0b;
+  --fg: #f4f1ea;
+  --soft: #cbc7be;
+  --muted: #8b8881;
+  --rule: #2b2a28;
+  --panel: #151514;
+}
+/* Chalk: black on white. A section inverts by taking the other one. */
+
+@media (prefers-color-scheme: light) {
+  :root {
+    --bg: #f4f1ea;
+    --fg: #0b0b0b;
+    --soft: #33312e;
+    --muted: #6d6a64;
+    --rule: #cfcbc1;
+    --panel: #e8e4da;
+    color-scheme: light;
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+html {
+  scroll-behavior: smooth;
+  scroll-padding-top: 84px;
+}
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--fg);
+  font:
+    400 17px/1.6 var(--sans),
+    sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+a {
+  color: inherit;
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 4px;
+}
+a:hover {
+  text-decoration-thickness: 2px;
+}
+code,
+pre {
+  font-family: var(--mono);
+  /* Code reads literally in docs: `=>` stays `=>`. */
+  font-variant-ligatures: none;
+}
+::selection {
+  background: var(--fg);
+  color: var(--bg);
+}
+:focus-visible {
+  outline: 2px solid var(--fg);
+  outline-offset: 3px;
+}
+
+/* Motion only for a reader who hasn't asked for less of it. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
+/* Clac hops, on twos: the mark in the top bar and the ticket on the home, under the pointer. */
+@keyframes clac-hop {
+  0% {
+    transform: translateY(0) rotate(0deg);
+  }
+  33% {
+    transform: translateY(-5px) rotate(-6deg);
+  }
+  66% {
+    transform: translateY(-2px) rotate(5deg);
+  }
+  100% {
+    transform: translateY(0) rotate(0deg);
+  }
+}
