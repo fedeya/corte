@@ -17,7 +17,7 @@ import { problemOf } from "../terminal/report.ts"
 
 // What `corte check` finds without drawing a pixel: it builds every frame's Scene IR, as a render
 // would, and names what a frame draws that the composition never declared, and the frames that
-// don't build, or that resvg, the default backend, couldn't draw. A render would stop at the first of
+// don't build, or that resvg, the rasterizer every platform has, couldn't draw. A render would stop at the first of
 // them, at its frame; this lists them all at once. It also lays each frame out as the renderer
 // does, and names what can't be laid out, what lays out but likely isn't meant, such as a node past
 // its group's box, and text cut by the frame's edge.

@@ -1,3 +1,4 @@
+import { createRequire } from "node:module"
 import { fileURLToPath } from "node:url"
 import { describe, expect, it } from "@effect/vitest"
 import { Cause, Effect, Exit, FileSystem, Path, Schema, Stream, Terminal } from "effect"
@@ -10,6 +11,18 @@ import * as Motion from "../packages/cli/src/reading/motion.ts"
 import { answering, Json, problemOf } from "../packages/cli/src/terminal/report.ts"
 import * as Sheet from "../packages/cli/src/generate/sheet.ts"
 import { services } from "./support.ts"
+
+// Whether this machine has Skia's addon, as corte looks for it: then it's what commands draw with.
+const skiaHere = (() => {
+  try {
+    createRequire(new URL("../packages/core/package.json", import.meta.url)).resolve(
+      `corte-skia-${process.platform}-${process.arch}/corte_skia.node`,
+    )
+    return true
+  } catch {
+    return false
+  }
+})()
 
 const cli = fileURLToPath(new URL("../packages/cli/src/cli.ts", import.meta.url))
 const png = fileURLToPath(new URL("../packages/core/src/internal/png.ts", import.meta.url))
@@ -1280,7 +1293,8 @@ describe("the CLI answers in JSON", () => {
               frame: 2,
               filmFrame: 12,
               file: expect.stringMatching(/^Red@2\.[0-9a-f]{8}\.png$/),
-              backend: "resvg",
+              // Drawn with Skia where it's installed, as every command draws unless asked otherwise.
+              backend: skiaHere ? "skia-cpu" : "resvg",
             },
             { shot: "Red", frame: 8, filmFrame: 18 },
           ],

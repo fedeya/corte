@@ -8,7 +8,7 @@ import * as SourceThreads from "../packages/cli/src/sources/threads.ts"
 import { Ready, Twin, Where } from "./fixtures/threads.ts"
 
 // A render draws a source that only needs its params on threads of its own, each of which loads the
-// film's module, once its first three draws show it's slow enough to be worth one. These sources
+// film's module, once three draws in a row, or one very slow one, show it's worth one. These sources
 // paint green there and red on the main thread.
 
 const film = fileURLToPath(new URL("./fixtures/threads.ts", import.meta.url))
@@ -50,6 +50,14 @@ it.layer(threads, { excludeTestServices: true })("source threads", (it) => {
       expect(quick).toEqual(waits.map(() => red))
       // It grew.
       expect(yield* tried(draw)).toEqual([red, red, red])
+      expect(yield* draw({ shade: 1, wait: 0 })).toEqual([0, 255, 1, 255])
+    }),
+  )
+
+  it.effect("draw a source on threads at once after one draw too long to be a pause", () =>
+    Effect.gen(function* () {
+      const draw = yield* prepared(Where)
+      expect(yield* draw({ shade: 0, wait: 150 })).toEqual(red)
       expect(yield* draw({ shade: 1, wait: 0 })).toEqual([0, 255, 1, 255])
     }),
   )

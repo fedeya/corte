@@ -64,10 +64,13 @@ export const Here = Context.Reference<boolean>("corte/internal/SourceThreads/Her
 // How many slow draws in a row here make a source worth a thread: one can be slow only because it
 // ran before the code was compiled, or the garbage collector ran in the middle of it.
 const inARow = 3
+// A draw this long is the source's own work, not a pause: it goes to threads at once, rather than
+// hold every frame in flight on this thread for two more.
+const atOnce = Duration.millis(100)
 
 /**
- * A source drawn here until it has drawn slowly a few times in a row, then on `threads`: one that
- * is quick at first, while it's small, goes there once it grows. Where it draws changes nothing in
+ * A source drawn here until it has drawn slowly a few times in a row, or once very slowly, then on
+ * `threads`: one that is quick at first, while it's small, goes there once it grows. Where it draws changes nothing in
  * what it draws.
  */
 export const spread = (threads: Threads, name: string, here: Pixels.Drawer): Pixels.Drawer => {
@@ -80,7 +83,8 @@ export const spread = (threads: Threads, name: string, here: Pixels.Drawer): Pix
           Effect.tap(([took]) =>
             Effect.sync(() => {
               slow = Duration.isLessThan(took, threads.worth) ? 0 : slow + 1
-              if (slow >= inARow && place === "here") place = "there"
+              const worth = slow >= inARow || Duration.isGreaterThanOrEqualTo(took, atOnce)
+              if (worth && place === "here") place = "there"
             }),
           ),
           Effect.asVoid,

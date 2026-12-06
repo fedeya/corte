@@ -132,7 +132,7 @@ that says its lines lasts as long as they do. Then:
   `landing.ts`), and, if you can start subagents, give each act to a builder that shares
   `look.ts`, `timeline.ts` and the motif, and works only in its act's files. You review every
   act's sheets and keep the joins.
-- **Iterate cheap**: `strip` with `--backend skia-cpu`, `resolution` below 1 on heavy pixel
+- **Iterate cheap**: `strip`, `resolution` below 1 on heavy pixel
   sources and 3D while you work, the animatic for timing, full renders only at the gates.
 - **Snapshot at each gate**: commit, or copy the film's folder, so a rejected change can be undone.
 

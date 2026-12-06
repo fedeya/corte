@@ -93,7 +93,7 @@ export const checks = Effect.gen(function* () {
   const skia = Effect.gen(function* () {
     const ready = check(
       "skia",
-      "--backend skia-cpu, faster with many images",
+      "the rasterizer renders use unless --backend resvg, several times faster; resvg draws without it",
       `bun add corte with its optional dependencies (in corte's own checkout: bun run build:skia)`,
     )
     return yield* Effect.tryPromise(() => import("@corte/skia")).pipe(

@@ -691,7 +691,6 @@ export const render = Command.make(
       loudness,
       processes,
       incremental,
-      backend: backendName,
     }) {
       // The CPU loading corte took, which the render's isn't.
       const cpuBefore = yield* Monitor.cpuTime
@@ -724,7 +723,8 @@ export const render = Command.make(
           silent,
           loudness: Option.getOrUndefined(loudness),
           processes,
-          backend: backendName,
+          // Each part draws with the rasterizer this one chose, so a film is drawn one way.
+          backend: (yield* Rasterizer.Rasterizer).backend,
           concurrency: Option.getOrUndefined(concurrency),
           incremental,
           prepared,
