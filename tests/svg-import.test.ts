@@ -282,6 +282,81 @@ describe("SVG images", () => {
     }).pipe(Effect.scoped, Effect.provide(services)),
   )
 
+  it.effect.skipIf(!skiaBuild)("places an SVG's feImage in its subregion on Skia as on resvg", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const path = yield* Path.Path
+      const directory = yield* fs.makeTempDirectoryScoped()
+      const square = new Resvg(
+        `<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="10" height="10" fill="#00FF00"/></svg>`,
+      )
+        .render()
+        .asPng()
+      const href = `data:image/png;base64,${Buffer.from(square).toString("base64")}`
+      const filtered = (defs: string, feImage: string) =>
+        `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="40" height="40">${defs}` +
+        `<filter id="i" filterUnits="userSpaceOnUse" x="0" y="0" width="40" height="40">${feImage}</filter>` +
+        `<rect width="40" height="40" fill="#FF0000" filter="url(#i)"/></svg>`
+      // Where green shows, by 5-pixel cell: a picture lands in its subregion; an element named by id
+      // stays where it stands, cut to the subregion.
+      const files = {
+        Picture: [
+          filtered("", `<feImage href="${href}" x="20" y="20" width="10" height="10"/>`),
+          ["4,4", "4,5", "5,4", "5,5"],
+        ],
+        Sliced: [
+          filtered(
+            "",
+            `<feImage href="${href}" x="20" y="20" width="10" height="5" preserveAspectRatio="xMidYMid slice"/>`,
+          ),
+          ["4,4", "5,4"],
+        ],
+        Element: [
+          filtered(
+            `<defs><rect id="g" x="30" width="10" height="10" fill="#00FF00"/></defs>`,
+            `<feImage xlink:href="#g" x="20" y="0" width="20" height="20"/>`,
+          ),
+          ["6,0", "6,1", "7,0", "7,1"],
+        ],
+        Outside: [
+          filtered(
+            `<defs><rect id="g" width="10" height="10" fill="#00FF00"/></defs>`,
+            `<feImage xlink:href="#g" x="20" y="20" width="10" height="10"/>`,
+          ),
+          [],
+        ],
+      } as const
+      const images = []
+      for (const [name, [svg]] of Object.entries(files)) {
+        const file = path.join(directory, `${name}.svg`)
+        yield* fs.writeFileString(file, svg)
+        images.push(Assets.image(name, file))
+      }
+      const { canvas: resvgCanvas, loaded } = yield* resvg({ fonts: [Assets.font("Inter", inter)], images })
+      const skia = yield* (yield* Rasterizer.Rasterizer.pipe(Effect.provide(Skia.layer))).prepare(loaded)
+      for (const [name, [, cells]] of Object.entries(files)) {
+        const frame = Scene.Frame({
+          width: 40,
+          height: 40,
+          root: Scene.Group({
+            children: [
+              Scene.Rect({ x: 0, y: 0, width: 40, height: 40, fill: "#000000" }),
+              Scene.Image({ asset: Scene.AssetId.make(name), x: 0, y: 0, width: 40, height: 40 }),
+            ],
+          }),
+        })
+        // The cells whose centre is green, of the 8 by 8, as "x,y".
+        const green = (pixels: Uint8Array) =>
+          Array.from({ length: 64 }, (_, cell) => [cell % 8, Math.floor(cell / 8)] as const)
+            .filter(([x, y]) => (pixels[((y * 5 + 2) * 40 + x * 5 + 2) * 4 + 1] ?? 0) > 128)
+            .map(([x, y]) => `${x},${y}`)
+            .sort()
+        expect(green(yield* resvgCanvas.rgba(frame)), `${name} on resvg`).toEqual(cells)
+        expect(green(yield* skia.rgba(frame)), `${name} on Skia`).toEqual(cells)
+      }
+    }).pipe(Effect.scoped, Effect.provide(services)),
+  )
+
   it.effect("reads a gzipped SVG, and fits its viewBox in its size as the file does", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem

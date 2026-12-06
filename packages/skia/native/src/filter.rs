@@ -183,11 +183,13 @@ fn one(filter: &fe::Filter, source: Option<ImageFilter>, context: &Context) -> I
             }
             Kind::Image(image) => {
                 let mut recorder = PictureRecorder::new();
-                render::nodes(
-                    image.root(),
-                    recorder.begin_recording(subregion, false),
-                    context,
-                );
+                let canvas = recorder.begin_recording(subregion, false);
+                // usvg puts a picture the primitive names by file or data at the origin, and it
+                // shows at its subregion's; an element it names by id draws where it stands.
+                if is_picture(image.root()) {
+                    canvas.translate((subregion.left, subregion.top));
+                }
+                render::nodes(image.root(), canvas, context);
                 recorder
                     .finish_recording_as_picture(Some(&subregion))
                     .and_then(|picture| image_filters::picture(picture, &subregion))
@@ -326,6 +328,23 @@ fn alpha_only(source: Option<ImageFilter>) -> Option<ImageFilter> {
     );
     image_filters::color_filter(color_filters::matrix(&matrix, None), source, None)
         .or_else(|| Some(transparent()))
+}
+
+// Whether an feImage's content is a picture rather than an element of the document. usvg wraps a
+// picture in a group whose id it makes up, `image` and a number no element of the document has,
+// holding the image itself, or, when it's sliced, a group that does. An element named by id comes
+// with its own id, or none, and never holds an image straight away.
+fn is_picture(root: &usvg::Group) -> bool {
+    let [usvg::Node::Group(group)] = root.children() else {
+        return false;
+    };
+    let made_up = group.id().strip_prefix("image").is_some_and(|number| {
+        !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit())
+    });
+    let holds_image = |group: &usvg::Group| matches!(group.children(), [usvg::Node::Image(_)]);
+    made_up
+        && (holds_image(group)
+            || matches!(group.children(), [usvg::Node::Group(sliced)] if group.clip_path().is_some() && holds_image(sliced)))
 }
 
 // An sRGB color in `space`, as Skia's sRGB-to-linear filter would make it.
