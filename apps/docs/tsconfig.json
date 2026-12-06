@@ -12,6 +12,7 @@
   "include": [
     "src/**/*.ts",
     "og/**/*.ts",
+    "features/**/*.ts",
     "scripts/**/*.ts",
     "content.ts",
     "crawlers.ts",
