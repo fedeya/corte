@@ -85,6 +85,14 @@ it.effect.skipIf(!spaceBuild)(
       const [red = 0, , blue = 0] = coated.at(50, 30)
       expect(red).toBeGreaterThan(blue + 100)
       expect(none.canvas.rgba).toEqual(rough.canvas.rgba)
+      // Its own glow is under the coat too: lit from behind, the rim's red is dimmer coated.
+      const glowing = (material: Space.Material): Space.World => ({
+        ...world(material),
+        light: { direction: [0, 0, -1], ambient: 0 },
+      })
+      const [glowRed = 0] = (yield* drawn(glowing({ emission: 1 }))).at(50, 14)
+      const [coatedGlowRed = 0] = (yield* drawn(glowing({ emission: 1, coat: {} }))).at(50, 14)
+      expect(coatedGlowRed).toBeLessThan(glowRed - 20)
     }).pipe(Effect.provide(withGpu)),
 )
 

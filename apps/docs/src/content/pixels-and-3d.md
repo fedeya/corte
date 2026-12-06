@@ -195,7 +195,7 @@ A thing or group built outside of `with` names its meshes in its type, as `Space
 
 ### Materials
 
-Without a `material`, a thing is matte, like clay. With one, it reflects the sky and the lights:
+Without a `material`, a thing is matte, like clay. Given `roughness` or `metalness`, or glass's `opacity`, it reflects the sky and the lights; a `coat` reflects them over whatever is under it, matte included:
 
 ```ts
 import { Space } from "corte"
@@ -213,7 +213,7 @@ export const things: ReadonlyArray<Space.Thing<"ball" | "box">> = [
 
 | Field | Says |
 |---|---|
-| `roughness` | From 0, a mirror, to 1, chalk. 0.5 by default |
+| `roughness` | From 0, a mirror, to 1, chalk. 0.5 by default once it shines |
 | `metalness` | From 0 to 1. Metal reflects in its own color |
 | `emission` | Glows in its own color. Above 1 it blooms, with `bloom` on |
 | `opacity` | Below 1 it's glass |

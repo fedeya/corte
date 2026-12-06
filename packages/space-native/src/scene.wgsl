@@ -251,7 +251,8 @@ fn shade(in: Lit, front: bool) -> Shaded {
     out.reflected += coat_around * coat_fresnel * mix(1.0, 0.5, coat_roughness);
     out.fresnel = max(out.fresnel, coat * glancing_eye * (1.0 - coat_roughness));
   }
-  out.color = (diffuse * light + glint) * under + coat_glint + out.reflected + albedo * in.material.z;
+  // Its own glow is under the coat too, as glTF's clearcoat dims emission.
+  out.color = (diffuse * light + glint + albedo * in.material.z) * under + coat_glint + out.reflected;
   return out;
 }
 
