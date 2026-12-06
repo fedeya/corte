@@ -170,7 +170,11 @@ export const App = Html.component({
           Agents: () => agentsPage(h, { key: agents, fallback: () => Loading(h) }),
           Comparison: () => comparisonPage(h, { key: comparison, fallback: () => Loading(h) }),
           ComparisonRender: (route) =>
-            comparisonRenderPage(h, { key: SiteRoute.printPath(route), fallback: () => Loading(h) }),
+            comparisonRenderPage(h, {
+              key: SiteRoute.printPath(route),
+              props: route.search,
+              fallback: () => Loading(h),
+            }),
           ComparisonAgents: (route) =>
             comparisonAgentsPage(h, { key: SiteRoute.printPath(route), fallback: () => Loading(h) }),
           ComparisonMethod: (route) =>

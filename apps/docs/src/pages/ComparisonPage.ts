@@ -28,7 +28,7 @@ import {
   variantPreparation,
 } from "../comparison.ts"
 import { comparisonAgentsTitle, comparisonMethodTitle, comparisonRenderTitle, comparisonTitle } from "../pageTitles.ts"
-import { SiteRoute } from "../routes.ts"
+import { RenderTest, renderTestHref, SiteRoute } from "../routes.ts"
 import * as Seo from "../seo.ts"
 import styles from "./ComparisonPage.module.css"
 
@@ -92,10 +92,17 @@ const sampleTools = [
   { id: "remotion", label: "Remotion" },
 ]
 
-const Frames = <M>(h: Html.H<M>, file: string, frame: number, description: string, run: string) =>
+type FrameSample = {
+  readonly file: "graphics" | "footage" | "orbit" | "hybrid"
+  readonly frame: number
+  readonly description: string
+  readonly run: string
+}
+
+const Frames = <M>(h: Html.H<M>, { file, frame, description, run }: FrameSample) =>
   h.div.class(styles.samples).children(
+    h.p.class(styles.label).children("From the timed MP4s"),
     h.h3.children(`Same shot, four exports · frame ${frame}`),
-    h.p.children(`${description} Each image comes from that tool’s own timed MP4. Select one to open the full PNG.`),
     h.div.class(styles.sampleGrid).children(
       ...sampleTools.map(({ id, label }) => {
         const src = `${shotRoot}/${file}-${id}.png`
@@ -115,6 +122,7 @@ const Frames = <M>(h: Html.H<M>, file: string, frame: number, description: strin
         )
       }),
     ),
+    h.p.class(styles.sampleCaption).children(`${description} Open any frame for the full PNG.`),
   )
 
 const Overview = <M>(h: Html.H<M>) =>
@@ -202,7 +210,11 @@ const TimingPlot = <M>(h: Html.H<M>, title: string, groups: ReadonlyArray<Timing
   return h.figure
     .class(styles.chart, groups.every(({ lanes }) => lanes.length === 1) ? styles.singlePlot : undefined)
     .children(
-      h.figcaption.children(title),
+      h.figcaption.children(
+        h.p.class(styles.label).children("Wall-clock time"),
+        h.strong.children(title),
+        h.span.class(styles.plotLegend).children("● Median   ━ Passing range   ·   Further left is faster"),
+      ),
       h.div
         .class(styles.plotRow, styles.axis)
         .attr("aria-hidden", "true")
@@ -265,21 +277,17 @@ const TimingPlot = <M>(h: Html.H<M>, title: string, groups: ReadonlyArray<Timing
     )
 }
 
-const ByTool = <M>(h: Html.H<M>, title: string, first: ChartData, afterEdit?: ChartData) =>
-  TimingPlot(
-    h,
-    title,
-    first.rows.map((row) => {
-      const edited = afterEdit?.rows.find((next) => next.tool === row.tool)
-      return {
-        label: row.tool,
-        lanes: [
-          { condition: afterEdit === undefined ? "" : first.label, row },
-          ...(edited === undefined || afterEdit === undefined ? [] : [{ condition: afterEdit.label, row: edited }]),
-        ],
-      }
-    }),
-  )
+const toolTimings = (first: ChartData, afterEdit?: ChartData): ReadonlyArray<TimingGroup> =>
+  first.rows.map((row) => {
+    const edited = afterEdit?.rows.find((next) => next.tool === row.tool)
+    return {
+      label: row.tool,
+      lanes: [
+        { condition: afterEdit === undefined ? "" : first.label, row },
+        ...(edited === undefined || afterEdit === undefined ? [] : [{ condition: afterEdit.label, row: edited }]),
+      ],
+    }
+  })
 
 const Download = <M>(h: Html.H<M>, name: keyof typeof trialFiles, label = "Download raw trials (JSONL)") =>
   h.a
@@ -287,206 +295,221 @@ const Download = <M>(h: Html.H<M>, name: keyof typeof trialFiles, label = "Downl
     .attrs({ href: trialFiles[name], download: `${name}.jsonl` })
     .children(`${label} ↓`)
 
-const RenderResults = <M>(h: Html.H<M>) =>
+type RenderCase = {
+  readonly id: RenderTest
+  readonly title: string
+  readonly subtitle: string
+  readonly spec: string
+  readonly clock: string
+  readonly setup: string
+  readonly checks: string
+  readonly timings: ReadonlyArray<TimingGroup>
+  readonly log: keyof typeof trialFiles
+  readonly sample?: FrameSample
+  readonly result?: string
+}
+
+const renderCases: ReadonlyArray<RenderCase> = [
+  {
+    id: "graphics",
+    title: "2D motion graphics",
+    subtitle: "Export the spot, then change its accent color and export again.",
+    spec: "MP4 · 1080p · 30 fps · 12 s",
+    clock: "Repeat export vs. export after a color edit",
+    setup:
+      "The repeat command can use a prepared project. The edit clock includes writing the source change and any recompilation it triggers.",
+    checks: "360 frames and the expected colors in the chart, cuts, wipe and end card.",
+    timings: toolTimings(...graphicsCharts),
+    log: "graphics-exports",
+    sample: {
+      file: "graphics",
+      frame: 180,
+      run: "Edit run 6",
+      description: "The blue accent is the source edit, shown here in the middle shot.",
+    },
+    result: "fframes had the lowest repeat-export median; corte had the lowest after the color edit.",
+  },
+  {
+    id: "footage",
+    title: "Footage + audio",
+    subtitle: "Trim four seconds from the source clip and keep its original audio in sync.",
+    spec: "MP4 · 640×360 · 30 fps · 6 s",
+    clock: "Export the trimmed clip and its audio",
+    setup: "A prepared project starts a new export. The four-second trim sits between two one-second color plates.",
+    checks: "Embedded source frame numbers and the timing of the source audio tones.",
+    timings: toolTimings(footageChart),
+    log: "footage-exports",
+    sample: {
+      file: "footage",
+      frame: 80,
+      run: "Repeat run 1",
+      description: "The magenta is the test clip itself. The black-and-white cells encode its source frame number.",
+    },
+  },
+  {
+    id: "orbit",
+    title: "Editable 3D orbit",
+    subtitle: "Draw two boxes from editable geometry as a camera moves around them.",
+    spec: "MP4 · 720p · 30 fps · 5 s",
+    clock: "Render and encode the 3D scene",
+    setup: "A new export draws the scene from the tool’s editable 3D source.",
+    checks: "The foreground piece crosses and covers the other box at the expected poses.",
+    timings: toolTimings(orbitChart),
+    log: "orbit-exports",
+    sample: {
+      file: "orbit",
+      frame: 74,
+      run: "Repeat run 1",
+      description: "The amber piece is halfway across the teal box. Shading can differ by renderer.",
+    },
+  },
+  {
+    id: "hybrid",
+    title: "Footage, 3D + captions",
+    subtitle: "Put an editable 3D orbit and two captions over the same footage and audio trim.",
+    spec: "MP4 · 640×360 · 30 fps · 6 s",
+    clock: "Composite and encode all layers",
+    setup: "A new export layers a transparent 3D scene and timed text over a prepared footage edit.",
+    checks: "Audio sync, source frame number, foreground movement, transparency and caption changes.",
+    timings: toolTimings(hybridChart),
+    log: "hybrid-exports",
+    sample: {
+      file: "hybrid",
+      frame: 95,
+      run: "Repeat run 1",
+      description:
+        "The magenta is the source clip, the boxes are editable 3D, and the white text is the active caption.",
+    },
+  },
+  {
+    id: "stills",
+    title: "Terminal still",
+    subtitle: "Get one correct frame from the command line, before and after the color edit.",
+    spec: "PNG · 1080p · Frame 180",
+    clock: "PNG from the same source vs. after a color edit",
+    setup: "The CLI writes a PNG and exits. After an edit, writing the source change is on the clock too.",
+    checks: "The PNG must show the expected design and accent at frame 180.",
+    timings: toolTimings(...stillCharts),
+    log: "graphics-stills",
+  },
+  {
+    id: "live-preview",
+    title: "Live preview",
+    subtitle: "Wait for the correct frame on open, then change the accent with the tab still open.",
+    spec: "Live browser · Chrome already open",
+    clock: "Time to the first correct frame",
+    setup:
+      "Open includes starting the server. Save starts just before the file change. The native fframes window is outside this browser test.",
+    checks: "A screenshot must show the expected colors. Server readiness alone does not count.",
+    timings: toolTimings(...previewCharts),
+    log: "graphics-preview",
+    result:
+      "Two Remotion post-edit captures timed out. Four passed; the two timeouts don’t establish an editor failure.",
+  },
+  {
+    id: "incremental",
+    title: "Incremental export",
+    subtitle: "Edit only the end card, then compare a full export with one that reuses cached frames.",
+    spec: "corte only · Two MP4 export modes",
+    clock: "Same end-card edit, two export modes",
+    setup:
+      "Both paths time the save and a new MP4. The incremental path starts from a seeded cache; seeding is timed separately in the raw trials.",
+    checks: "Only the closing accent changes. All earlier cues must stay the same.",
+    timings: incrementalCharts.map(({ label, rows }) => ({
+      label,
+      lanes: rows.map((row) => ({ condition: "", row })),
+    })),
+    log: "graphics-incremental",
+    result: "The cache avoided drawing 339 of 360 frames in every run. The export times still overlap.",
+  },
+  {
+    id: "variants",
+    title: "Five variants",
+    subtitle: "Make five MP4s from runtime color inputs without editing the source.",
+    spec: "Five MP4s per batch · Three batches per tool",
+    clock: "Total render time for five MP4s",
+    setup: `The clock sums five commands. fframes reused its binary (built in ${formatSeconds(variantPreparation.fframes)}); Remotion reused its bundle (built in ${formatSeconds(variantPreparation.remotion)}) and started Chrome for each export.`,
+    checks: "Each MP4 must pass the 2D checks with its own distinct accent.",
+    timings: toolTimings(variantChart),
+    log: "graphics-variants",
+  },
+]
+
+const RenderCaseView = <M>(h: Html.H<M>, test: RenderCase, index: number) =>
+  h.section
+    .key(test.id)
+    .attrs({ id: test.id, tabindex: "-1", "aria-labelledby": `${test.id}-title` })
+    .children(
+      h.header
+        .class(styles.caseHeading)
+        .children(
+          h.p.class(styles.label).children(`${String(index + 1).padStart(2, "0")} / ${test.spec}`),
+          h.h2.attr("id", `${test.id}-title`).children(test.title),
+          h.p.children(test.subtitle),
+        ),
+      test.result === undefined ? null : h.p.class(styles.caseResult).children(test.result),
+      h.div
+        .class(styles.caseEvidence)
+        .children(
+          TimingPlot(h, test.clock, test.timings),
+          h.div
+            .class(styles.caseContext)
+            .children(
+              test.sample === undefined ? null : Frames(h, test.sample),
+              h.dl
+                .class(styles.caseNotes)
+                .children(
+                  h.div.children(h.dt.children("What’s on the clock"), h.dd.children(test.setup)),
+                  h.div.children(h.dt.children("What counts as a pass"), h.dd.children(test.checks)),
+                ),
+            ),
+        ),
+      h.footer
+        .class(styles.caseFooter)
+        .children(Download(h, test.log), h.a.attr("href", method.path).children("How timings are measured →")),
+    )
+
+const RenderResults = <M>(h: Html.H<M>, active: RenderTest) =>
   h.div.children(
-    Heading(
-      h,
-      "01 / Render speed",
-      "Time the render. Then time the edit.",
-      "Compare full MP4 exports, terminal PNGs and live preview separately. Each test uses the same task across the tools it measures.",
-    ),
-    h.p
-      .class(styles.runline)
+    h.div
+      .class(styles.renderHero)
       .children(
-        "Apple M5 Max · ",
-        h.strong.children("Dot"),
-        " = median · ",
-        h.strong.children("Line"),
-        " = fastest to slowest passing run · Further left is faster",
+        Heading(
+          h,
+          "corte / Benchmarks",
+          "Render benchmarks",
+          "Compare eight video workflows on one Mac. Pick a test to see its timings and what counted as a correct result.",
+        ),
+        h.div
+          .class(styles.heroMeta)
+          .children(
+            h.p.class(styles.label).children("Local calibration"),
+            h.strong.children("Apple M5 Max"),
+            h.p.children("18 CPU cores · 36 GB RAM"),
+          ),
       ),
-    h.nav
-      .class(styles.contents)
-      .attr("aria-label", "Render tests")
+    h.div
+      .class(styles.renderExplorer)
+      .attr("id", "render-tests")
       .children(
+        h.nav
+          .class(styles.caseNav)
+          .attr("aria-label", "Render tests")
+          .children(
+            h.p.class(styles.label).children("Pick a test"),
+            h.ol.children(
+              ...renderCases.map(({ id, title }, index) =>
+                h.li.children(
+                  h.a
+                    .attrs({ href: renderTestHref(id), "aria-current": id === active ? "true" : undefined })
+                    .children(h.span.attr("aria-hidden", "true").children(String(index + 1).padStart(2, "0")), title),
+                ),
+              ),
+            ),
+          ),
         h.div.children(
-          h.strong.children("Export the whole film"),
-          h.a.attr("href", "#graphics").children("2D graphics"),
-          h.a.attr("href", "#footage").children("Footage + audio"),
-          h.a.attr("href", "#orbit").children("3D"),
-          h.a.attr("href", "#hybrid").children("Footage + 3D + captions"),
+          ...renderCases.map((test, index) => (test.id === active ? RenderCaseView(h, test, index) : null)),
         ),
-        h.div.children(
-          h.strong.children("Iterate on a project"),
-          h.a.attr("href", "#live-preview").children("Live preview"),
-          h.a.attr("href", "#stills").children("Terminal PNG"),
-          h.a.attr("href", "#incremental").children("Incremental export"),
-          h.a.attr("href", "#variants").children("Batch variants"),
-        ),
-      ),
-    h.section
-      .class(styles.section)
-      .attr("id", "graphics")
-      .children(
-        h.p.class(styles.label).children("Test A / MP4 export"),
-        h.h2.children("2D motion graphics"),
-        h.p
-          .class(styles.intro)
-          .children(
-            "A 12-second silent spot at 1080p, 30 fps. The edit changes the accent color everywhere it appears.",
-          ),
-        h.p
-          .class(styles.insight)
-          .children(
-            "fframes had the lowest median for a repeat export; corte had the lowest after the edit. fframes had to rebuild its Rust binary after the change. Both exported the whole film.",
-          ),
-        ByTool(h, "Repeat export vs. export after a color edit", ...graphicsCharts),
-        Frames(h, "graphics", 180, "The middle shot is a bar chart with the revised blue accent.", "Edit run 6"),
-        Download(h, "graphics-exports"),
-      ),
-    h.section
-      .class(styles.section)
-      .attr("id", "footage")
-      .children(
-        h.p.class(styles.label).children("Test B / MP4 export"),
-        h.h2.children("Trim footage with its audio"),
-        h.p
-          .class(styles.intro)
-          .children(
-            "Six seconds at 640×360, 30 fps. Two solid plates surround a four-second source trim. The checker reads embedded frame numbers and listens for the original tones in sync.",
-          ),
-        ByTool(h, "Export the trimmed clip and its audio", footageChart),
-        Frames(
-          h,
-          "footage",
-          80,
-          "The black and white cells on the magenta source give the checker the precise frame number.",
-          "Repeat run 1",
-        ),
-        Download(h, "footage-exports"),
-      ),
-    h.section
-      .class(styles.section)
-      .attr("id", "orbit")
-      .children(
-        h.p.class(styles.label).children("Test C / MP4 export"),
-        h.h2.children("Orbit an editable 3D scene"),
-        h.p
-          .class(styles.intro)
-          .children(
-            "Five seconds at 720p, 30 fps. Every tool draws two boxes as the camera orbits. The checker verifies where the foreground object crosses and covers the other one.",
-          ),
-        ByTool(h, "Render and encode the 3D scene", orbitChart),
-        Frames(
-          h,
-          "orbit",
-          74,
-          "The amber piece is halfway across the teal box; compare shading and edges.",
-          "Repeat run 1",
-        ),
-        Download(h, "orbit-exports"),
-      ),
-    h.section
-      .class(styles.section)
-      .attr("id", "hybrid")
-      .children(
-        h.p.class(styles.label).children("Test D / MP4 export"),
-        h.h2.children("Combine footage, 3D and captions"),
-        h.p
-          .class(styles.intro)
-          .children(
-            "The same six-second footage edit, now with a transparent 3D orbit in front of the clip and two timed captions. We check the original audio and frame code, plus 3D movement, caption changes and transparency.",
-          ),
-        ByTool(h, "Composite and encode all layers", hybridChart),
-        Frames(
-          h,
-          "hybrid",
-          95,
-          "The magenta plate is the diagnostic footage. The boxes are rendered from editable 3D; the white text is the active cue.",
-          "Repeat run 1",
-        ),
-        Download(h, "hybrid-exports"),
-      ),
-    h.section
-      .class(styles.section)
-      .attr("id", "stills")
-      .children(
-        h.p.class(styles.label).children("Test E / PNG inspection"),
-        h.h2.children("Get one correct frame"),
-        h.p
-          .class(styles.intro)
-          .children(
-            "Each tool’s terminal command writes frame 180 of the 2D spot. The edit clock includes saving the color change. A live editor left open is a separate test.",
-          ),
-        ByTool(h, "PNG from the same source vs. after a color edit", ...stillCharts),
-        Download(h, "graphics-stills"),
-      ),
-    h.section
-      .class(styles.section)
-      .attr("id", "incremental")
-      .children(
-        h.p.class(styles.label).children("Test F / One tool, two modes"),
-        h.h2.children("Change only the end card"),
-        h.p
-          .class(styles.intro)
-          .children(
-            "In corte, the same edit changes the closing accent and leaves the first two scenes intact. Both paths make a new MP4. The incremental path starts with a cache seeded by an earlier export.",
-          ),
-        TimingPlot(
-          h,
-          "Same end-card edit, two export modes",
-          incrementalCharts.map(({ label, rows }) => ({ label, lanes: rows.map((row) => ({ condition: "", row })) })),
-        ),
-        h.p
-          .class(styles.insight)
-          .children(
-            "The cache avoided drawing 339 of 360 frames in every run. Wall-clock times still overlap on this very light scene. Seeding the cache is timed separately in the raw trials.",
-          ),
-        Download(h, "graphics-incremental"),
-      ),
-    h.section
-      .class(styles.section)
-      .attr("id", "variants")
-      .children(
-        h.p.class(styles.label).children("Test G / Reuse the project"),
-        h.h2.children("Export five versions without editing any code"),
-        h.p
-          .class(styles.intro)
-          .children(
-            "Each batch makes the same five MP4s, each with its own accent color passed as a runtime input. Three batches per tool. The chart sums the five export commands; one-time preparation is separate.",
-          ),
-        ByTool(h, "Total render time for five MP4s", variantChart),
-        h.p
-          .class(styles.insight)
-          .children(
-            `fframes reused the compiled binary (build: ${formatSeconds(variantPreparation.fframes)}). Remotion reused the prepared bundle (bundle: ${formatSeconds(variantPreparation.remotion)}) but started Chrome for each export. corte passed JSON props; HyperFrames supplied composition variables.`,
-          ),
-        Download(h, "graphics-variants"),
-      ),
-    h.section
-      .class(styles.section)
-      .attr("id", "live-preview")
-      .children(
-        h.p.class(styles.label).children("Test H / Live browser editors"),
-        h.h2.children("Wait for the correct frame in preview"),
-        h.p
-          .class(styles.intro)
-          .children(
-            "Open starts the editor server and visits it from an already-running Chrome. Save changes the accent while the tab stays open. A screenshot must contain the expected rendered colors; server readiness alone does not count.",
-          ),
-        ByTool(h, "Time to the first correct frame", ...previewCharts),
-        h.p
-          .class(styles.insight)
-          .children(
-            "Two Remotion edit trials timed out in the screenshot sampler. The chart retains 4 of 6 observed values; those timeouts do not establish an editor failure. The native fframes window is outside this browser test.",
-          ),
-        Download(h, "graphics-preview"),
-      ),
-    h.p
-      .class(styles.references)
-      .children(
-        h.a
-          .attrs({ href: `${method.path}#clocks`, rel: "external" })
-          .children("See exactly where the clocks start and stop →"),
       ),
   )
 
@@ -717,7 +740,7 @@ const AgentResults = <M>(h: Html.H<M>) =>
       ),
   )
 
-const clocks = [
+const clocks: ReadonlyArray<{ title: string; anchor: RenderTest; start: string; stop: string }> = [
   {
     title: "Repeat MP4 export",
     anchor: "graphics",
@@ -790,7 +813,7 @@ const Method = <M>(h: Html.H<M>) =>
           .children(
             ...clocks.map(({ title, anchor, start, stop }) =>
               h.article.children(
-                h.h3.children(h.a.attrs({ href: `${render.path}#${anchor}`, rel: "external" }).children(title)),
+                h.h3.children(h.a.attr("href", renderTestHref(anchor)).children(title)),
                 h.dl.children(h.dt.children("Start"), h.dd.children(start), h.dt.children("Stop"), h.dd.children(stop)),
               ),
             ),
@@ -914,6 +937,17 @@ const benchmarkPage = (
   })
 
 export const ComparisonPage = benchmarkPage("ComparisonPage", overview, Overview)
-export const ComparisonRenderPage = benchmarkPage("ComparisonRenderPage", render, RenderResults)
+export const ComparisonRenderPage = Html.component({
+  name: "ComparisonRenderPage",
+  props: Schema.Struct({ test: Schema.optional(RenderTest) }),
+  model: Schema.Struct({}),
+  message: Schema.Never,
+}).make({
+  init: () => ({}),
+  update: ($) => $.model,
+  head: () => [Seo.description(render.description), Seo.article(render)],
+  view: (h) =>
+    h.div.class(styles.page).children(Navigation(h, render.path), RenderResults(h, h.props.test ?? "graphics")),
+})
 export const ComparisonAgentsPage = benchmarkPage("ComparisonAgentsPage", agents, AgentResults)
 export const ComparisonMethodPage = benchmarkPage("ComparisonMethodPage", method, Method)
