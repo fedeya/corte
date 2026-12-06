@@ -189,6 +189,26 @@ it.effect("keeps a filter's params as given, and fails the frame that draws ones
   }).pipe(Effect.provide(services)),
 )
 
+it.effect("gives a filter and a source params of null as null, not as an empty object", () =>
+  Effect.gen(function* () {
+    const Bare = Pixels.filter("Bare", { params: Schema.Null, draw: () => {} })
+    const Blank = Pixels.source("Blank", { params: Schema.Null, draw: ({ rgba }) => rgba.fill(255) })
+    const { canvas } = yield* resvg({ ...fonts, sources: [Bare, Blank] })
+    const pixels = yield* canvas.rgba(
+      Scene.Frame({
+        ...viewport,
+        root: Scene.Group({
+          width: 120,
+          height: 80,
+          layer: { filters: [Bare.with(null)] },
+          children: [Scene.Pixels({ at: { x: 0, y: 0 }, width: 120, height: 80, ...Blank.with(null) })],
+        }),
+      }),
+    )
+    expect(hexAt(pixels, 60, 40)).toBe("#FFFFFF")
+  }).pipe(Effect.provide(services)),
+)
+
 // A source isn't a filter: its `with` makes what a pixels node shows.
 const Sky = Pixels.source("Sky", { params: Schema.Struct({}), draw: () => {} })
 // @ts-expect-error a source's with makes a PixelsSource, which has no `filter`

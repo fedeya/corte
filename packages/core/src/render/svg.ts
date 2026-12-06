@@ -2340,6 +2340,9 @@ const onLayer =
   ({ source, reason }: Pixels.SourceError): Pixels.SourceError =>
     new Pixels.SourceError({ source, reason, layer: path })
 
+// Params a frame leaves out are an empty struct; any it gives, `null` included, are given as they are.
+const given = (params: Schema.Json | undefined): Schema.Json => (params === undefined ? {} : params)
+
 /**
  * Draws a frame's layers and its pixels from sources, innermost first, for `render` to show. A
  * rasterizer passes `draw`, which draws a frame whose own layers are already drawn as straight
@@ -2372,7 +2375,7 @@ export const resolveLayers = <E>({
       for (const { filter, params } of layer.filters ?? []) {
         const drawer = filters.get(filter)
         if (drawer === undefined) return yield* new MissingAsset({ kind: "filter", key: filter })
-        reach += yield* drawer.reach(params ?? {}).pipe(Effect.mapError(onLayer(path)))
+        reach += yield* drawer.reach(given(params)).pipe(Effect.mapError(onLayer(path)))
       }
       return reach
     }),
@@ -2390,7 +2393,7 @@ export const resolveLayers = <E>({
         if (drawer === undefined) return yield* new MissingAsset({ kind: "filter", key: filter })
         const canvas = { width: drawn.width, height: drawn.height, rgba: new Uint8Array(drawn.rgba.length) }
         yield* drawer
-          .fill(canvas, params ?? {}, drawn, plan.placement)
+          .fill(canvas, given(params), drawn, plan.placement)
           .pipe(
             Effect.mapError(onLayer(path)),
             Effect.withSpan(Measure.drawing.filters, { attributes: { [Measure.name]: filter } }),
@@ -2407,7 +2410,7 @@ export const resolveLayers = <E>({
         inputs.map(({ input: { name, width, height }, drawn }) => [name, { width, height, rgba: drawn }] as const),
       )
       yield* source
-        .fill(canvas, node.params ?? {}, canvases)
+        .fill(canvas, given(node.params), canvases)
         .pipe(Effect.withSpan(Measure.drawing.source, { attributes: { [Measure.name]: node.source } }))
       return yield* register(canvas)
     }),
