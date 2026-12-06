@@ -32,7 +32,7 @@ const Hypnosis = Video.view({
   view: (h) =>
     h.pixels
       .source(Rings.with({ phase: h.reads.time.frame / 10 }))
-      .geometry({ at: { x: 0, y: 0 }, width: 1280, height: 720 }),
+      .geometry({ width: "fill", height: "fill" }),
 })
 
 export default Composition.entry(
@@ -76,16 +76,13 @@ export const Melting = Video.view({
   view: (h) =>
     h.pixels
       .source(Melt.with({ t: h.reads.time.frame / 30, drip: 0.2, tint: "#FFD0F0" }))
-      .geometry({ at: { x: 0, y: 0 }, width: 1920, height: 1080 })
+      .geometry({ width: "fill", height: "fill" })
       .children(
         h.texture
           .name("picture")
           .geometry({ width: 1920, height: 1080 })
           .children(
-            h.label
-              .geometry({ at: { x: 960, y: 560 }, anchor: { x: "center", y: "baseline" } })
-              .style({ fontSize: 200, fill: "#FFFFFF", textAlign: "center" })
-              .children("MELT"),
+            h.label.geometry({ align: "center" }).style({ fontSize: 200, fill: "#FFFFFF" }).children("MELT"),
           ),
       ),
 })
@@ -139,7 +136,7 @@ export const Chess = Video.view({
           ],
         }),
       )
-      .geometry({ at: { x: 0, y: 0 }, width: 1920, height: 1080 })
+      .geometry({ width: "fill", height: "fill" })
   },
 })
 ```
@@ -272,16 +269,16 @@ export const Living = Video.view({
           ],
         }),
       )
-      .geometry({ at: { x: 0, y: 0 }, width: 1920, height: 1080 })
+      .geometry({ width: "fill", height: "fill" })
       .children(
         h.texture
           .name("screen")
           .geometry({ width: 960, height: 540 })
           .children(
-            h.rect.geometry({ at: { x: 0, y: 0 }, width: 960, height: 540 }).style({ fill: "#151020" }),
+            h.rect.geometry({ width: "fill", height: "fill" }).style({ fill: "#151020" }),
             h.label
-              .geometry({ at: { x: 480, y: 300 }, anchor: { x: "center", y: "baseline" } })
-              .style({ fontSize: 120, fill: "#DCFF47", textAlign: "center" })
+              .geometry({ align: "center" })
+              .style({ fontSize: 120, fill: "#DCFF47" })
               .children(`frame ${h.reads.time.frame}`),
           ),
       ),
@@ -316,7 +313,7 @@ export const Spin = Video.view({
   view: (h) =>
     h.pixels
       .source(Stage.with(Space.shutter({ samples: 8, open: 0.5 }, (offset) => worldAt(h.reads.time.frame + offset))))
-      .geometry({ at: { x: 0, y: 0 }, width: 1920, height: 1080 }),
+      .geometry({ width: "fill", height: "fill" }),
 })
 ```
 
@@ -360,7 +357,7 @@ export const Walk = Video.view({
           ],
         }),
       )
-      .geometry({ at: { x: 0, y: 0 }, width: 1920, height: 1080 })
+      .geometry({ width: "fill", height: "fill" })
   },
 })
 ```

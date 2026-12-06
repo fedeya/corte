@@ -23,7 +23,7 @@ const Title = Video.view({
   name: "Title",
   view: (h) =>
     h.label
-      .geometry({ at: { x: 960, y: 540 }, anchor: { x: "center", y: "baseline" } })
+      .geometry({ align: "center" })
       .style({ fontSize: 64, fill: "#FFFAED", font: Bold })
       .children("const ", h.span.style({ fill: "#DCFF47", font: Code }).children("space")),
 })
@@ -49,7 +49,7 @@ Every node has a box. A group lays its children out in its own, the way Flutter 
 
 - A **size** is pixels, a share of the group's inside (`"50%"`), or `"fill"`: all the room the group gives. Without one, a node is as big as what it holds: a label its lines, a group its children. `minWidth`, `maxWidth`, `minHeight` and `maxHeight` bound it, and `aspect` keeps width over height.
 - A **place** is up to its group. In a row or a column, the group places it. Anywhere, `align` places it in the group's inside (`"center"`, `{ x: "end", y: "start" }`), and in a group whose children overlap, `at` pins it at a point. `anchor` says which point of the node sits there: its `"center"`, `{ x: "end" }`, or `{ y: "baseline" }` for text.
-- The frame's root has the frame's size, so `h.label.geometry({ align: "center" })` is a title in the middle of the frame.
+- The frame's root has the frame's size, unless it has an `align` of its own: then it's as big as it is, placed in the frame. So `h.label.geometry({ align: "center" })` is a title in the middle of the frame, and so is a column with `align: "center"`. A shot's view and an overlay are laid out as the root is.
 
 ## Lines
 
@@ -57,7 +57,7 @@ Every node has a box. A group lays its children out in its own, the way Flutter 
 - `textAlign` places its lines in its box: `start`, `center` or `end`. Without it, the lines follow where the label is placed: a label centered in its group, in a centered column or pinned by its middle has its lines centered too. A label as wide as its lines, pinned `at` a point with no `anchor` across, is pinned by its `textAlign` point, so `textAlign: "center"` alone centers it on the point.
 - `h.span` gives part of the text its own fill, font, size or opacity.
 - `\n` starts a new line, and `lineHeight` (1.2 by default) sets the spacing.
-- `anchor: { y: "baseline" }` pins a label by its first line's baseline, and `"lastBaseline"` by its last's, so wrapped text grows upward, as a subtitle does.
+- A label aligned to the bottom of its group grows upward as it wraps, as a subtitle does. Pinned `at` a point, `anchor: { y: "baseline" }` pins it by its first line's baseline, and `"lastBaseline"` by its last's.
 - `letterSpacing` adds space between letters, in pixels, and `stroke` outlines them.
 - `minFontSize` lets it shrink to fit: until no word is wider than its box and its lines are no taller than it. `maxLines` keeps at most that many lines, the last ending in "…".
 
@@ -67,15 +67,15 @@ import { Video } from "corte"
 export const Headline = Video.view({
   name: "Headline",
   view: (h) =>
-    h.group(
+    h.group.overlap({ padding: { x: 160, top: 120, bottom: 64 } }).children(
       h.label
-        .geometry({ at: { x: 160, y: 120 }, maxWidth: 1600, maxHeight: 300 })
+        .geometry({ width: "fill", maxHeight: 300 })
         .style({ fontSize: 120, fill: "#FFFAED", minFontSize: 64 })
         .children("A headline long enough that it has to wrap, and then shrink to fit"),
       h.label
-        .geometry({ at: { x: 960, y: 1000 }, anchor: { x: "center", y: "lastBaseline" }, maxWidth: 1400 })
-        .style({ fontSize: 44, fill: "#FFFFFF", textAlign: "center" })
-        .children("A subtitle that wraps grows up from the bottom of the frame, not down past it."),
+        .geometry({ align: { x: "center", y: "end" }, maxWidth: 1400 })
+        .style({ fontSize: 44, fill: "#FFFFFF" })
+        .children("A subtitle at the bottom of the frame grows up as it wraps, not down past it."),
     ),
 })
 ```
@@ -90,24 +90,26 @@ import { Video } from "corte"
 export const Subtitle = Video.view({
   name: "Subtitle",
   view: (h) =>
-    h.group
-      .geometry({ at: { x: 960, y: 1006 }, anchor: { x: "center", y: "baseline" } })
-      .overlap({ padding: { x: 20, y: 14 } })
-      .style({ fill: "#0E0C18", radius: 14 })
-      .children(
-        h.label
-          .style({ fontSize: 46, fill: "#FFFAED", textAlign: "center" })
-          .children(
-            h.span
-              .style({ fontSize: 24, fill: "#141222", box: { fill: "#DCFF47", padding: { x: 16, y: 8 }, radius: 8 } })
-              .children("CLIENT"),
-            "  We just need a title card.",
-          ),
-      ),
+    h.group.overlap({ padding: { bottom: 56 } }).children(
+      h.group
+        .geometry({ align: { x: "center", y: "end" } })
+        .overlap({ padding: { x: 20, y: 14 } })
+        .style({ fill: "#0E0C18", radius: 14 })
+        .children(
+          h.label
+            .style({ fontSize: 46, fill: "#FFFAED" })
+            .children(
+              h.span
+                .style({ fontSize: 24, fill: "#141222", box: { fill: "#DCFF47", padding: { x: 16, y: 8 }, radius: 8 } })
+                .children("CLIENT"),
+              "  We just need a title card.",
+            ),
+        ),
+    ),
 })
 ```
 
-A group's baseline is its highest text's, so the caption above, anchored by its `baseline`, sits on y = 1006 whatever its padding.
+The frame's root holds the caption 56 pixels over the frame's bottom, in its middle. A group's baseline is its highest text's, so a caption box in a row with `align: "baseline"`, or pinned by `anchor: { y: "baseline" }`, lines its text up whatever its padding.
 
 ## Text on a curve
 
@@ -148,7 +150,7 @@ export const Hero = Video.view({
   view: (h) =>
     h.group
       .column({ gap: 12, align: "center" })
-      .geometry({ at: { x: 960, y: 380 }, anchor: { x: "center", y: "start" } })
+      .geometry({ align: "center" })
       .children(
         h.label.style({ fontSize: 96, fill: "#FFFAED" }).children("corte"),
         h.label.style({ fontSize: 36, fill: "#CCB7FF" }).children("TypeScript in. MP4 out."),
@@ -167,7 +169,7 @@ export const Hero = Video.view({
 
 | Layout | Takes |
 |---|---|
-| `.overlap({ align, padding, fit })` | Children over each other, each placed by `align`, top-left by default. `fit: "expand"` gives each the whole inside |
+| `.overlap({ align, padding, fit })` | Children over each other, each placed by `align`, top-left by default. `fit: "expand"` gives each the whole inside, but one with an `align` of its own |
 | `.row({ gap, align, justify, padding, wrap })` | Left to right. `align` places them across (`"baseline"` lines up their text), `justify` along (`start`, `center`, `end`, `between`, `around`, `evenly`); `wrap` starts a new line when one doesn't fit |
 | `.column({ gap, align, justify, padding })` | Top to bottom |
 | `.grid({ columns, gap, align, padding })` | In cells, left to right and then down: `columns` is a count, `{ min: 560 }` for as many as fit, or each column's width (`"auto"`, `"fill"` or pixels) |
@@ -241,7 +243,7 @@ A layout that contradicts itself, such as a size of `"fill"` where nothing bound
 
 ## Measuring by hand
 
-For the rare layout groups don't cover, such as a shape that starts where a word ends, read `Video.Fonts` and measure with `Video.textWidth`:
+For the rare layout groups don't cover, such as a shape that starts where a word inside a line ends, read `Video.Fonts` and measure with `Video.textWidth`:
 
 ```ts
 import { Schema } from "effect"
@@ -252,14 +254,16 @@ export const Underlined = Video.view({
   props: Schema.Struct({ name: Schema.String }),
   reads: { fonts: Video.Fonts },
   view: (h, { name }) => {
+    const lead = "Made by "
+    // The line under the name starts where the words before it end, at the bottom of the label.
+    const start = Video.textWidth(h.reads.fonts, lead, 96)
     const width = Video.textWidth(h.reads.fonts, name, 96)
-    return h.group(
-      h.label
-        .geometry({ at: { x: 96, y: 900 }, anchor: { y: "baseline" } })
-        .style({ fontSize: 96, fill: "#FFFAED" })
-        .children(name),
-      h.rect.geometry({ at: { x: 96, y: 924 }, width, height: 8 }).style({ fill: "#DCFF47" }),
-    )
+    return h.group
+      .geometry({ align: "center" })
+      .children(
+        h.label.style({ fontSize: 96, fill: "#FFFAED" }).children(lead, name),
+        h.rect.geometry({ at: { x: start, y: "100%" }, width, height: 8 }).style({ fill: "#DCFF47" }),
+      )
   },
 })
 ```

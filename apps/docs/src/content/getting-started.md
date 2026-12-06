@@ -31,16 +31,13 @@ const Title = Video.view({
   view: (h) => {
     const { frame, fps } = h.reads.time
     const pop = Animation.spring({ frame, fps, damping: 10 })
-    return h.group(
-      h.rect.geometry({ at: { x: 0, y: 0 }, width: 1280, height: 720 }).style({ fill: "#141222" }),
-      h.ellipse
-        .geometry({ at: { x: 640, y: 360 }, anchor: "center", width: 2 * (220 * pop), height: 2 * (220 * pop) })
-        .style({ fill: "#5B3DD5" }),
-      h.label
-        .geometry({ at: { x: 640, y: 384 }, anchor: { x: "center", y: "baseline" } })
-        .style({ fontSize: 72, fill: "#FFFAED", textAlign: "center" })
-        .children("HELLO, WORLD."),
-    )
+    return h.group
+      .overlap({ align: "center" })
+      .style({ fill: "#141222" })
+      .children(
+        h.ellipse.geometry({ width: 440 * pop, height: 440 * pop }).style({ fill: "#5B3DD5" }),
+        h.label.style({ fontSize: 72, fill: "#FFFAED" }).children("HELLO, WORLD."),
+      )
   },
 })
 
@@ -54,7 +51,7 @@ export default Composition.entry(
 
 Three pieces:
 
-- `Video.view` defines a view. It reads the current frame from `Video.Time` and returns the shapes to draw.
+- `Video.view` defines a view. It reads the current frame from `Video.Time` and returns what to draw: a group that fills the frame, paints it, and puts each of its children in its middle.
 - `Film.composition` makes a film from a timeline. This one has a single shot, three seconds of `Title`.
 - `Composition.entry` marks the module's default export as the film the `corte` command runs. It also checks, at compile time, that the film doesn't need a service nobody provides.
 

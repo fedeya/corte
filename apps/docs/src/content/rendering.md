@@ -85,10 +85,7 @@ import { Composition, Film, Movie, Resvg, Video } from "corte"
 const Title = Video.view({
   name: "Title",
   view: (h) =>
-    h.label
-      .geometry({ at: { x: 640, y: 380 }, anchor: { x: "center", y: "baseline" } })
-      .style({ fontSize: 96, fill: "#FFFFFF", textAlign: "center" })
-      .children("Hola"),
+    h.label.geometry({ align: "center" }).style({ fontSize: 96, fill: "#FFFFFF" }).children("Hola"),
 })
 
 const film = Film.composition({

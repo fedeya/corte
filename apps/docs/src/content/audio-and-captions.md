@@ -24,8 +24,8 @@ const Logo = Video.view({
   name: "Logo",
   view: (h) =>
     h.label
-      .geometry({ at: { x: 640, y: 380 }, anchor: { x: "center", y: "baseline" } })
-      .style({ fontSize: 96, fill: "#FFFFFF", textAlign: "center" })
+      .geometry({ align: "center" })
+      .style({ fontSize: 96, fill: "#FFFFFF" })
       .children("corte"),
 })
 
@@ -112,14 +112,14 @@ const Track = Assets.sound("Track", new URL("./track.mp3", import.meta.url), {
 
 const Intro = Video.view({
   name: "Intro",
-  view: (h) => h.rect.geometry({ at: { x: 0, y: 0 }, width: 1280, height: 720 }).style({ fill: "#141222" }),
+  view: (h) => h.group.style({ fill: "#141222" }),
 })
 const Title = Video.view({
   name: "Title",
   view: (h) =>
     h.label
-      .geometry({ at: { x: 640, y: 380 }, anchor: { x: "center", y: "baseline" } })
-      .style({ fontSize: 96, fill: "#FFFFFF", textAlign: "center" })
+      .geometry({ align: "center" })
+      .style({ fontSize: 96, fill: "#FFFFFF" })
       .children("DROP"),
 })
 
@@ -153,8 +153,8 @@ const Title = Video.view({
   name: "Title",
   view: (h) =>
     h.label
-      .geometry({ at: { x: 640, y: 380 }, anchor: { x: "center", y: "baseline" } })
-      .style({ fontSize: 72, fill: "#FFFFFF", textAlign: "center" })
+      .geometry({ align: "center" })
+      .style({ fontSize: 72, fill: "#FFFFFF" })
       .children("Una pelota"),
 })
 
@@ -209,7 +209,7 @@ class Narrator extends Speech.Voice<Narrator>()("film/Narrator") {}
 
 const Stage = Video.view({
   name: "Stage",
-  view: (h) => h.rect.geometry({ at: { x: 0, y: 0 }, width: 1280, height: 720 }).style({ fill: "#22203A" }),
+  view: (h) => h.group.style({ fill: "#22203A" }),
 })
 
 export default Film.composition({
@@ -277,18 +277,20 @@ const Caption = Video.view({
   name: "Caption",
   props: Schema.Struct({ caption: Captions.Active }),
   view: (h, { caption }) =>
-    h.group.style({ opacity: Animation.progress(caption.age, 0, 6) }).children(
-      h.group
-        .geometry({ at: { x: 640, y: 660 }, anchor: { x: "center", y: "baseline" } })
-        .overlap({ padding: { x: 20, y: 14 } })
-        .style({ fill: "#0E0C18", radius: 14 })
-        .children(h.label.style({ fontSize: 36, fill: "#FFFAED", textAlign: "center" }).children(caption.text)),
-    ),
+    h.group
+      .overlap({ padding: 40, align: { x: "center", y: "end" } })
+      .style({ opacity: Animation.progress(caption.age, 0, 6) })
+      .children(
+        h.group
+          .overlap({ padding: { x: 20, y: 14 } })
+          .style({ fill: "#0E0C18", radius: 14 })
+          .children(h.label.style({ fontSize: 36, fill: "#FFFAED" }).children(caption.text)),
+      ),
 })
 
 const Stage = Video.view({
   name: "Stage",
-  view: (h) => h.rect.geometry({ at: { x: 0, y: 0 }, width: 1280, height: 720 }).style({ fill: "#22203A" }),
+  view: (h) => h.group.style({ fill: "#22203A" }),
 })
 
 export default Film.composition({

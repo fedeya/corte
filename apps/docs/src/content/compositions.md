@@ -19,10 +19,13 @@ export const LowerThird = Video.view({
   props: Schema.Struct({ name: Schema.String }),
   reads: { time: Video.Time },
   view: (h, { name }) =>
-    h.label
-      .geometry({ at: { x: 96, y: 960 }, anchor: { y: "baseline" } })
-      .style({ fontSize: 56, fill: "#FFFAED", opacity: Animation.progress(h.reads.time.frame, 0, 12) })
-      .children(name),
+    h.group
+      .overlap({ padding: 96, align: { x: "start", y: "end" } })
+      .children(
+        h.label
+          .style({ fontSize: 56, fill: "#FFFAED", opacity: Animation.progress(h.reads.time.frame, 0, 12) })
+          .children(name),
+      ),
 })
 ```
 
@@ -43,24 +46,19 @@ To split a view up, write plain functions that take `h` and return an element. N
 import { Video } from "corte"
 
 const Card = (h: Video.H, title: string) =>
-  h.group(
-    h.rect.geometry({ at: { x: 0, y: 0 }, width: 400, height: 200 }).style({ fill: "#FFFAED", radius: 12 }),
-    h.label
-      .geometry({ at: { x: 24, y: 48 }, anchor: { y: "baseline" } })
-      .style({ fontSize: 32, fill: "#141222" })
-      .children(title),
-  )
+  h.group
+    .geometry({ width: 400, height: 200 })
+    .overlap({ padding: 24 })
+    .style({ fill: "#FFFAED", radius: 12 })
+    .children(h.label.style({ fontSize: 32, fill: "#141222" }).children(title))
 
 export const Board = Video.view({
   name: "Board",
   view: (h) =>
-    h.group(
-      Card(h, "Brief"),
-      h.group
-        .geometry({ at: { x: 440, y: 0 } })
-        .style({ opacity: 0.8 })
-        .children(Card(h, "Due Friday")),
-    ),
+    h.group
+      .row({ gap: 40 })
+      .geometry({ align: "center" })
+      .children(Card(h, "Brief"), Card(h, "Due Friday").style({ opacity: 0.8 })),
 })
 ```
 
@@ -94,12 +92,13 @@ const Ball = Video.view({
   reads: { time: Video.Time },
   view: (h, { drop, land }) => {
     const fall = Moment.progress(h.reads.time.at, { from: drop, to: land, easing: "easeIn" })
-    return h.group(
-      h.rect.geometry({ at: { x: 0, y: 0 }, width: 1280, height: 720 }).style({ fill: "#101018" }),
-      h.ellipse
-        .geometry({ at: { x: 640, y: 80 + 460 * fall }, anchor: "center", width: 120, height: 120 })
-        .style({ fill: "#E8543A" }),
-    )
+    return h.group
+      .style({ fill: "#101018" })
+      .children(
+        h.ellipse
+          .geometry({ at: { x: "50%", y: 80 + 460 * fall }, anchor: "center", width: 120, height: 120 })
+          .style({ fill: "#E8543A" }),
+      )
   },
 })
 
@@ -144,16 +143,16 @@ const Title = Video.view({
   name: "Title",
   view: (h) =>
     h.label
-      .geometry({ at: { x: 640, y: 360 }, anchor: { x: "center", y: "baseline" } })
-      .style({ fontSize: 72, fill: "#FFFFFF", textAlign: "center" })
+      .geometry({ align: "center" })
+      .style({ fontSize: 72, fill: "#FFFFFF" })
       .children("Title"),
 })
 const Credits = Video.view({
   name: "Credits",
   view: (h) =>
     h.label
-      .geometry({ at: { x: 640, y: 360 }, anchor: { x: "center", y: "baseline" } })
-      .style({ fontSize: 72, fill: "#FFFFFF", textAlign: "center" })
+      .geometry({ align: "center" })
+      .style({ fontSize: 72, fill: "#FFFFFF" })
       .children("Fin"),
 })
 
@@ -180,11 +179,11 @@ import { Film, Video } from "corte"
 
 const Day = Video.view({
   name: "Day",
-  view: (h) => h.rect.geometry({ at: { x: 0, y: 0 }, width: 1280, height: 720 }).style({ fill: "#FFD048" }),
+  view: (h) => h.group.style({ fill: "#FFD048" }),
 })
 const Night = Video.view({
   name: "Night",
-  view: (h) => h.rect.geometry({ at: { x: 0, y: 0 }, width: 1280, height: 720 }).style({ fill: "#141222" }),
+  view: (h) => h.group.style({ fill: "#141222" }),
 })
 
 export const timeline = Effect.gen(function* () {
@@ -216,24 +215,22 @@ import { Film, Video } from "corte"
 
 const Interview = Video.view({
   name: "Interview",
-  view: (h) => h.rect.geometry({ at: { x: 0, y: 0 }, width: 1920, height: 1080 }).style({ fill: "#22203A" }),
+  view: (h) => h.group.style({ fill: "#22203A" }),
 })
 const Logo = Video.view({
   name: "Logo",
   view: (h) =>
-    h.label
-      .geometry({ at: { x: 1840, y: 80 }, anchor: { x: "end", y: "baseline" } })
-      .style({ fontSize: 28, fill: "#FFFFFF", textAlign: "end" })
-      .children("corte"),
+    h.group
+      .overlap({ padding: { x: 80, y: 56 }, align: { x: "end", y: "start" } })
+      .children(h.label.style({ fontSize: 28, fill: "#FFFFFF" }).children("corte")),
 })
 const Name = Video.view({
   name: "Name",
   props: Schema.Struct({ name: Schema.String }),
   view: (h, { name }) =>
-    h.label
-      .geometry({ at: { x: 96, y: 960 }, anchor: { y: "baseline" } })
-      .style({ fontSize: 56, fill: "#FFFFFF" })
-      .children(name),
+    h.group
+      .overlap({ padding: 96, align: { x: "start", y: "end" } })
+      .children(h.label.style({ fontSize: 56, fill: "#FFFFFF" }).children(name)),
 })
 
 export const timeline = Effect.gen(function* () {
@@ -267,7 +264,7 @@ import { Composition, Film, Foley, Sound, Tempo, Video } from "corte"
 
 const Floor = Video.view({
   name: "Floor",
-  view: (h) => h.rect.geometry({ at: { x: 0, y: 0 }, width: 1280, height: 720 }).style({ fill: "#141222" }),
+  view: (h) => h.group.style({ fill: "#141222" }),
 })
 
 // Sixteen beats, at whatever the tempo is when each comes, then hold to the next beat.
@@ -301,12 +298,7 @@ export const Pulse = Video.view({
       onSome: ({ beat, phase }) => (beat === 0 ? 1 : 0.5) * (1 - phase) ** 4,
     })
     return h.ellipse
-      .geometry({
-        at: { x: 640, y: 360 },
-        anchor: "center",
-        width: 2 * (120 + 40 * swell),
-        height: 2 * (120 + 40 * swell),
-      })
+      .geometry({ align: "center", width: 240 + 80 * swell, height: 240 + 80 * swell })
       .style({ fill: "#5B3DD5" })
   },
 })
@@ -333,25 +325,29 @@ const Credits = Video.view({
   name: "Credits",
   reads: { time: Video.Time },
   view: (h) =>
-    h.label
-      .geometry({ at: { x: 640, y: 680 }, anchor: { x: "center", y: "baseline" } })
-      .style({ fontSize: 24, fill: "#FFFFFF", opacity: Math.min(1, h.reads.time.frame / 15), textAlign: "center" })
-      .children("A film by Ada"),
+    h.group
+      .overlap({ padding: 32, align: { x: "center", y: "end" } })
+      .children(
+        h.label
+          .style({ fontSize: 24, fill: "#FFFFFF", opacity: Math.min(1, h.reads.time.frame / 15) })
+          .children("A film by Ada"),
+      ),
 })
 
 export const Reveal = Video.view({
   name: "Reveal",
   view: (h) =>
-    h.group(
-      h.rect.geometry({ at: { x: 0, y: 0 }, width: 1280, height: 720 }).style({ fill: "#141222" }),
-      Video.during(h, { from: 30, durationInFrames: 45 }, (now) =>
-        h.label
-          .geometry({ at: { x: 640, y: 360 }, anchor: { x: "center", y: "baseline" } })
-          .style({ fontSize: 96, fill: "#FFFAED", opacity: now.frame / 45, textAlign: "center" })
-          .children("Una pelota"),
+    h.group
+      .style({ fill: "#141222" })
+      .children(
+        Video.during(h, { from: 30, durationInFrames: 45 }, (now) =>
+          h.label
+            .geometry({ align: "center" })
+            .style({ fontSize: 96, fill: "#FFFAED", opacity: now.frame / 45 })
+            .children("Una pelota"),
+        ),
+        Video.during(h, { from: 90 }, () => Credits(h, {})),
       ),
-      Video.during(h, { from: 90 }, () => Credits(h, {})),
-    ),
 })
 ```
 
@@ -371,11 +367,7 @@ import { Film, Footage, Video } from "corte"
 
 const Card = Video.view({
   name: "Card",
-  reads: { size: Video.Size },
-  view: (h) =>
-    h.rect
-      .geometry({ at: { x: 0, y: 0 }, width: h.reads.size.width, height: h.reads.size.height })
-      .style({ fill: "#22203A" }),
+  view: (h) => h.group.style({ fill: "#22203A" }),
 })
 
 const Split = Video.view({
@@ -383,10 +375,12 @@ const Split = Video.view({
   props: Schema.Struct({ left: Footage.Clip, right: Footage.Clip }),
   reads: { time: Video.Time },
   view: (h, { left, right }) =>
-    h.group(
-      h.video.clip(left, h.reads.time).geometry({ at: { x: 0, y: 0 }, width: 960, height: 1080 }),
-      h.video.clip(right, h.reads.time).geometry({ at: { x: 960, y: 0 }, width: 960, height: 1080 }),
-    ),
+    h.group
+      .row()
+      .children(
+        h.video.clip(left, h.reads.time).geometry({ width: "fill", height: "fill" }),
+        h.video.clip(right, h.reads.time).geometry({ width: "fill", height: "fill" }),
+      ),
 })
 
 export const timeline = Effect.gen(function* () {
@@ -420,8 +414,8 @@ const Title = Video.view({
   props: Schema.Struct({ text: Schema.String }),
   view: (h, { text }) =>
     h.label
-      .geometry({ at: { x: 540, y: 540 }, anchor: { x: "center", y: "baseline" } })
-      .style({ fontSize: 96, fill: "#FFFFFF", textAlign: "center" })
+      .geometry({ align: "center" })
+      .style({ fontSize: 96, fill: "#FFFFFF" })
       .children(text),
 })
 
@@ -455,8 +449,8 @@ const Count = Video.view({
   name: "Count",
   view: (h) =>
     h.label
-      .geometry({ at: { x: 640, y: 360 }, anchor: { x: "center", y: "baseline" } })
-      .style({ fontSize: 72, fill: "#FFFFFF", textAlign: "center" })
+      .geometry({ align: "center" })
+      .style({ fontSize: 72, fill: "#FFFFFF" })
       .children("…"),
 })
 
@@ -491,17 +485,8 @@ export default Composition.entry(
             width: 1080,
             height: 1080,
             root: Scene.Group({
-              children: [
-                Scene.Rect({ at: { x: 0, y: 0 }, width: 1080, height: 1080, fill: `hsl(${frame * 4} 60% 20%)` }),
-                Scene.Text({
-                  at: { x: 540, y: 540 },
-                  anchor: { x: "center", y: "baseline" },
-                  fontSize: 96,
-                  fill: "#FFFFFF",
-                  text: title,
-                  textAlign: "center",
-                }),
-              ],
+              fill: `hsl(${frame * 4} 60% 20%)`,
+              children: [Scene.Text({ align: "center", fontSize: 96, fill: "#FFFFFF", text: title })],
             }),
           }),
         ),
@@ -533,8 +518,8 @@ const Title = Video.view({
   name: "Title",
   view: (h) =>
     h.label
-      .geometry({ at: { x: 640, y: 360 }, anchor: { x: "center", y: "baseline" } })
-      .style({ fontSize: 72, fill: "#FFFFFF", textAlign: "center" })
+      .geometry({ align: "center" })
+      .style({ fontSize: 72, fill: "#FFFFFF" })
       .children("Title"),
 })
 

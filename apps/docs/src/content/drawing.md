@@ -50,7 +50,7 @@ export const Card = Video.view({
 
 Calling `.style()` twice merges the two. Setting a key to `undefined` removes it, so a condition reads naturally: `.style({ stroke: selected ? ring : undefined })`.
 
-Text without a style is 16 pixels and black, as in CSS. A rect behind the whole frame is `h.rect.geometry({ width: "fill", height: "fill" })`. Geometry must be finite numbers. Values that animation pushes slightly out of range, such as an opacity of 1.04 or a width of -0.0001, are clamped instead of rejected.
+Text without a style is 16 pixels and black, as in CSS. The frame's ground is its root group's box: `h.group.style({ fill })` paints the whole frame behind what the group holds. Geometry must be finite numbers. Values that animation pushes slightly out of range, such as an opacity of 1.04 or a width of -0.0001, are clamped instead of rejected.
 
 ## Fills and strokes
 
@@ -133,7 +133,7 @@ export const Floor = Video.view({
     return h.group
       .geometry({ align: "center" })
       .style({ transform: { scaleY: 0.5 } })
-      .children(h.group.grid({ columns: 4, gap: 4 }).style({ transform: { rotation: 45 } }).children(...tiles))
+      .children(h.group.grid({ columns: ["auto", "auto", "auto", "auto"], gap: 4 }).style({ transform: { rotation: 45 } }).children(...tiles))
   },
 })
 ```
@@ -162,24 +162,23 @@ export const Orbit = Assets.image("Orbit", new URL("./orbit.jpg", import.meta.ur
 export const Faded = Video.view({
   name: "Faded",
   view: (h) =>
-    h.group(
-      h.mask(
-        h.rect.geometry({ at: { x: 0, y: 0 }, width: 600, height: 400 }).style({
-          fill: Scene.Gradient.Linear({
-            from: { x: 0, y: 0 },
-            to: { x: 600, y: 0 },
-            stops: [
-              { offset: 0, color: "#FFFFFF" },
-              { offset: 1, color: "#FFFFFF", opacity: 0 },
-            ],
+    h.group
+      .geometry({ align: "center", width: 600, height: 400 })
+      .children(
+        h.mask(
+          h.rect.geometry({ width: "fill", height: "fill" }).style({
+            fill: Scene.Gradient.Linear({
+              from: { x: 0, y: 0 },
+              to: { x: "100%", y: 0 },
+              stops: [
+                { offset: 0, color: "#FFFFFF" },
+                { offset: 1, color: "#FFFFFF", opacity: 0 },
+              ],
+            }),
           }),
-        }),
+        ),
+        h.image.source(Orbit).geometry({ width: "fill", height: "fill" }).style({ fit: "cover" }),
       ),
-      h.image
-        .source(Orbit)
-        .geometry({ at: { x: 0, y: 0 }, width: 600, height: 400 })
-        .style({ fit: "cover" }),
-    ),
 })
 ```
 
@@ -187,8 +186,8 @@ export const Faded = Video.view({
 
 Most of a frame is drawn once, as shapes, at the frame's full resolution. A layer is drawn to its own pixels first, then placed in the frame like an image. That lets you:
 
-- draw it at a lower `.resolution()`, a share of the frame's pixels across, and scale it back up as hard squares with `.pixelated()`;
-- run `.filters()` over its pixels.
+- draw it at a lower `resolution`, a share of the frame's pixels across, and scale it back up as hard squares with `sampling: "pixelated"`;
+- run `filters` over its pixels.
 
 ```ts
 import { Scene, Video } from "corte"
@@ -199,22 +198,24 @@ export const Retro = Video.view({
   view: (h) =>
     h.group(
       h.layer
+        .geometry({ width: "fill", height: "fill" })
         .style({
+          fill: "#5B3DD5",
           resolution: 1 / 8,
           sampling: "pixelated",
           filters: [Scene.Filter.Dither({ palette: ["#0F380F", "#306230", "#8BAC0F", "#9BBC0F"] })],
         })
         .children(
-          h.rect.geometry({ at: { x: 0, y: 0 }, width: 1920, height: 1080 }).style({ fill: "#5B3DD5" }),
+          // The sun rolls across, from a point that moves each frame.
           h.ellipse
-            .geometry({ at: { x: 400 + h.reads.time.frame * 8, y: 540 }, anchor: "center", width: 400, height: 400 })
+            .geometry({ at: { x: 400 + h.reads.time.frame * 8, y: "50%" }, anchor: "center", width: 400, height: 400 })
             .style({ fill: "#FFD048" }),
         ),
-      // Outside the layer, the caption stays sharp.
-      h.label
-        .geometry({ at: { x: 960, y: 1000 }, anchor: { x: "center", y: "baseline" } })
-        .style({ fontSize: 48, fill: "#FFFFFF", textAlign: "center" })
-        .children("Okay. Pawn to e3."),
+      // Outside the layer, the caption stays sharp, at the bottom middle of the frame.
+      h.group
+        .geometry({ width: "fill", height: "fill" })
+        .overlap({ padding: 56, align: { x: "center", y: "end" } })
+        .children(h.label.style({ fontSize: 48, fill: "#FFFFFF" }).children("Okay. Pawn to e3.")),
     ),
 })
 ```
@@ -241,7 +242,7 @@ const Title = Video.view({
   view: (h) =>
     h.image
       .source(Logo)
-      .geometry({ at: { x: 760, y: 340 }, width: 400, height: 400 })
+      .geometry({ align: "center", width: 400, height: 400 })
       .style({ fit: "contain" }),
 })
 
@@ -277,7 +278,7 @@ export const Background = Video.view({
     return h.video
       .source(Crowd)
       .time(frame / fps)
-      .geometry({ at: { x: 0, y: 0 }, width: 1920, height: 1080 })
+      .geometry({ width: "fill", height: "fill" })
       .style({ fit: "cover" })
   },
 })
@@ -301,11 +302,11 @@ const Screen = Video.view({
   reads: { time: Video.Time },
   view: (h, { clip, title }) =>
     h.group(
-      h.video.clip(clip, h.reads.time).geometry({ at: { x: 0, y: 0 }, width: 1920, height: 1080 }),
-      h.label
-        .geometry({ at: { x: 80, y: 980 }, anchor: { y: "baseline" } })
-        .style({ fontSize: 64, fill: "#FFFFFF" })
-        .children(title),
+      h.video.clip(clip, h.reads.time).geometry({ width: "fill", height: "fill" }),
+      h.group
+        .geometry({ width: "fill", height: "fill" })
+        .overlap({ padding: 80, align: { x: "start", y: "end" } })
+        .children(h.label.style({ fontSize: 64, fill: "#FFFFFF" }).children(title)),
     ),
 })
 
@@ -349,17 +350,8 @@ export const frame = Scene.Frame({
   width: 1920,
   height: 1080,
   root: Scene.Group({
-    children: [
-      Scene.Rect({ at: { x: 0, y: 0 }, width: 1920, height: 1080, fill: "#101018" }),
-      Scene.Text({
-        at: { x: 960, y: 560 },
-        anchor: { x: "center", y: "baseline" },
-        fontSize: 96,
-        fill: "#FFFFFF",
-        text: "Hola",
-        textAlign: "center",
-      }),
-    ],
+    fill: "#101018",
+    children: [Scene.Text({ align: "center", fontSize: 96, fill: "#FFFFFF", text: "Hola" })],
   }),
 })
 ```
