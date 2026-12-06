@@ -38,6 +38,7 @@ import * as Rasterizer from "@corte/core/Rasterizer"
 import * as Resvg from "@corte/core/Resvg"
 import * as Svg from "@corte/core/internal/svg"
 import * as Speech from "@corte/core/Speech"
+import * as Still from "@corte/core/internal/still"
 import * as Strip from "@corte/core/internal/strip"
 import * as Check from "./check.ts"
 import * as Focus from "./focus.ts"
@@ -94,10 +95,55 @@ const samples = Flag.Int("samples").pipe(
   Flag.withDescription("Number of frames in the contact sheet"),
   Flag.withDefault(6),
 )
-const pngPath = Flag.File("output").pipe(
-  Flag.withSchema(Schema.String.check(Schema.isPattern(/\.png$/i))),
-  Flag.withDescription("Path for the PNG"),
+const stillPath = Flag.File("output").pipe(
+  Flag.withSchema(
+    Schema.String.check(
+      Schema.isPattern(Still.pattern, { message: "The picture's name must end in .png, .jpg, .jpeg or .webp" }),
+    ),
+  ),
+  Flag.withDescription(
+    "Path for the picture: .png (keeps transparency), .jpg or .jpeg (smallest; transparency shows black, as in an MP4), or .webp (small, keeps transparency)",
+  ),
 )
+const quality = Flag.Int("quality").pipe(
+  Flag.withSchema(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 100 }))),
+  Flag.withDescription(
+    `How a .jpg or .webp trades size for detail, from 1 to 100 (default ${Still.defaultQuality}); a PNG is lossless`,
+  ),
+  Flag.optional,
+)
+
+/** `--quality` given for a PNG, which loses nothing and so has none. */
+class LosslessError extends Schema.TaggedError<LosslessError>("corte/cli/LosslessError")("LosslessError", {
+  output: Schema.String,
+}) {
+  override get message(): string {
+    return `${this.output} is a PNG, which is lossless: --quality is for .jpg and .webp`
+  }
+}
+
+/** The format the output's name asks for, and the quality a lossy one is written at. */
+const stillOf = Effect.fnUntraced(function* (output: string, chosen: Option.Option<number>) {
+  const format = Still.formatOf(output) ?? "png"
+  if (format === "png" && Option.isSome(chosen)) {
+    const typed = (yield* flagValue("--output")) ?? output
+    const next = yield* again({ "--output": typed.replace(/\.png$/i, ".jpg") })
+    return yield* new Hinted({ cause: new LosslessError({ output: typed }), next })
+  }
+  return { format, quality: Option.getOrElse(chosen, () => Still.defaultQuality) }
+})
+
+/** What the answer says of a still it wrote: its format, its size in bytes, and what it couldn't keep. */
+const stillFacts = (format: Still.Format, drawn: Still.Drawn) => ({
+  format,
+  bytes: drawn.bytes.length,
+  warnings:
+    drawn.flattened === 0
+      ? []
+      : [
+          `${(drawn.flattened * 100).toFixed(1)}% of the picture is transparent, which a JPEG can't be: it shows black there, as an MP4 does. Write .png or .webp to keep it`,
+        ],
+})
 const moviePath = Flag.File("output").pipe(
   Flag.withSchema(Schema.String.check(Schema.isPattern(/\.(mp4|mov|webm|gif)$/i))),
   Flag.withDescription(
@@ -208,9 +254,10 @@ const focusViews = Flag.String("focus").pipe(
 
 const frame = Command.make(
   "frame",
-  { ...sourceArgs, at, scene: namedScene, focus: focusViews, output: pngPath, backend },
+  { ...sourceArgs, at, scene: namedScene, focus: focusViews, output: stillPath, quality, backend },
   Effect.fn("CLI.frame")(
-    function* ({ composition, input, nest, at, output, scene, focus }) {
+    function* ({ composition, input, nest, at, output, scene, focus, quality }) {
+      const still = yield* stillOf(output, quality)
       const file = yield* near(composition)
       const prepared = yield* Monitor.spinning(`preparing ${file}`, prepare(composition, input, nest))
       const { fps } = prepared.video
@@ -223,21 +270,21 @@ const frame = Command.make(
       const focused = names.length === 0 ? undefined : yield* Focus.focus(whole, views, names, index)
       const picture = focused?.picture ?? whole
       const canvas = yield* (yield* Rasterizer.Rasterizer).prepare(prepared.assets)
-      const png = yield* Monitor.spinning(
+      const drawn = yield* Monitor.spinning(
         `drawing frame ${index}`,
-        canvas
-          .png(picture)
-          .pipe(
-            Effect.catchTag(["OutOfReachError", "TextWithoutFontError"], (error) => Effect.fail(error.inFrame(index))),
-          ),
+        Still.draw(canvas, picture, still.format, still.quality).pipe(
+          Effect.catchTag(["OutOfReachError", "TextWithoutFontError"], (error) => Effect.fail(error.inFrame(index))),
+        ),
       )
       const fs = yield* FileSystem.FileSystem
-      yield* Output.publish(output, (path) => fs.writeFile(path, png))
+      yield* Output.publish(output, (path) => fs.writeFile(path, drawn.bytes))
       const { crop, scale } = focused ?? {}
       const { width, height } = picture
+      const facts = stillFacts(still.format, drawn)
       yield* answer(
         {
           output,
+          ...facts,
           frame: index,
           time: index / fps,
           width,
@@ -252,21 +299,25 @@ const frame = Command.make(
             : [
                 `${names.join(", ")}: [${crop.left}, ${crop.top}]–[${crop.right}, ${crop.bottom}] of the frame, ${scale}×`,
               ]),
+          ...facts.warnings.map((warning) => `Warning: ${warning}`),
         ],
         Effect.gen(function* () {
           const shot = prepared.scenes.find(
             ({ startFrame, durationInFrames }) => index >= startFrame && index < startFrame + durationInFrames,
           )
+          // The file as written, decoded: a card without it if it can't be.
+          const shown = yield* Effect.option(drawn.preview)
           const card: Cards.Shown = {
             _tag: "Frame",
             file,
             ...(shot === undefined ? {} : { shot: shot.name }),
-            picture: { png, width, height },
+            ...(Option.isSome(shown) ? { picture: { png: shown.value, width, height } } : {}),
             frame: index,
             fps,
             width,
             height,
             written: yield* written(output),
+            warnings: facts.warnings,
           }
           return card
         }),
@@ -275,7 +326,7 @@ const frame = Command.make(
     (effect, { backend }) => effect.pipe(Effect.provide(rasterizer(backend)), Effect.scoped, meantAt, answering),
   ),
 ).pipe(
-  Command.withDescription("Render a single frame to PNG"),
+  Command.withDescription("Render a single frame to a picture: PNG, JPEG or WebP, by the output's extension"),
   Command.withExamples([
     { command: "corte frame Film.ts --at 90 --output out/frame.png", description: "Frame 90 of the film" },
     { command: "corte frame Film.ts --at 1.6s --output out/thud.png", description: "The frame 1.6 seconds in" },
@@ -286,6 +337,10 @@ const frame = Command.make(
     {
       command: "corte frame Film.ts --at 3.05s --focus Hand,Hose --output out/hand.png",
       description: "Where the arm meets its glove, up close",
+    },
+    {
+      command: "corte frame Card.ts --at 0 --output public/og.jpg --quality 80",
+      description: "A still for a page, as a JPEG a fraction of the PNG's size",
     },
   ]),
 )
@@ -642,9 +697,10 @@ const timeline = Command.make(
 
 const strip = Command.make(
   "strip",
-  { ...sourceArgs, scene: namedScene, samples, frames: frameList, output: pngPath, backend },
+  { ...sourceArgs, scene: namedScene, samples, frames: frameList, output: stillPath, quality, backend },
   Effect.fn("CLI.strip")(
-    function* ({ composition, input, nest, scene, samples, frames, output }) {
+    function* ({ composition, input, nest, scene, samples, frames, output, quality }) {
+      const still = yield* stillOf(output, quality)
       const file = yield* near(composition)
       const prepared = yield* Monitor.spinning(`preparing ${file}`, prepare(composition, input, nest))
       const shown = Option.isSome(frames)
@@ -659,24 +715,29 @@ const strip = Command.make(
             .join(","),
         })),
       )
-      yield* Monitor.spinning(
+      const drawn = yield* Monitor.spinning(
         "drawing the contact sheet",
-        Strip.write(prepared, { output, samples, scene: Option.getOrUndefined(scene), frames: shown }).pipe(
-          meantInList,
-        ),
+        Strip.write(prepared, {
+          output,
+          samples,
+          scene: Option.getOrUndefined(scene),
+          frames: shown,
+          quality: still.quality,
+        }).pipe(meantInList),
       )
+      const facts = stillFacts(still.format, drawn)
       yield* answer(
-        { output },
-        [`Wrote ${output}`],
+        { output, ...facts },
+        [`Wrote ${output}`, ...facts.warnings.map((warning) => `Warning: ${warning}`)],
         Effect.gen(function* () {
-          const fs = yield* FileSystem.FileSystem
-          const png = yield* fs.readFile(output).pipe(Effect.orElseSucceed(() => new Uint8Array()))
-          const sheet = Option.getOrUndefined(Answer.picture(png))
+          const shown = yield* Effect.option(drawn.preview)
+          const sheet = Option.getOrUndefined(Option.flatMap(shown, Answer.picture))
           const card: Cards.Shown = {
             _tag: "Strip",
             file,
             ...(sheet === undefined ? {} : { picture: sheet }),
             written: yield* written(output),
+            warnings: facts.warnings,
           }
           return card
         }),
@@ -685,7 +746,7 @@ const strip = Command.make(
     (effect, { backend }) => effect.pipe(Effect.provide(rasterizer(backend)), Effect.scoped, answering),
   ),
 ).pipe(
-  Command.withDescription("Render a labeled PNG contact sheet"),
+  Command.withDescription("Render a labeled contact sheet: PNG, JPEG or WebP, by the output's extension"),
   Command.withExamples([
     { command: "corte strip Film.ts --output out/sheet.png", description: "Six frames across the film" },
     {

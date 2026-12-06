@@ -73,23 +73,27 @@ const checked: Cards.Check = {
   ],
 }
 
+// A frame written as a JPEG, which showed its transparency black.
+const framedAsJpeg: Cards.Frame = {
+  _tag: "Frame",
+  file: "Film.ts",
+  picture: { png, width: 64, height: 36 },
+  frame: 48,
+  fps: 24,
+  width: 1920,
+  height: 1080,
+  shot: "Title",
+  written,
+  warnings: ["50.0% of the picture is transparent, which a JPEG can't be: it shows black there, as an MP4 does"],
+}
+
 // Every card a command can leave.
 const cards: ReadonlyArray<Cards.Shown> = [
   timeline,
   listened,
   checked,
-  {
-    _tag: "Frame",
-    file: "Film.ts",
-    picture: { png, width: 64, height: 36 },
-    frame: 48,
-    fps: 24,
-    width: 1920,
-    height: 1080,
-    shot: "Title",
-    written,
-  },
-  { _tag: "Strip", file: "Film.ts", picture: { png, width: 64, height: 36 }, written },
+  framedAsJpeg,
+  { _tag: "Strip", file: "Film.ts", picture: { png, width: 64, height: 36 }, written, warnings: [] },
   {
     _tag: "Inspect",
     file: "Film.ts",
@@ -298,6 +302,7 @@ describe("a command's card", () => {
         [checked, ["font Inter isn't declared", "footage_unseen: heard, never drawn"]],
         [listened, ["The mix is quiet", "Too quiet to hear."]],
         [timeline, ["Two sounds start on the same frame"]],
+        [framedAsJpeg, ["which a JPEG can't be: it shows black there, as an MP4 does"]],
         [
           {
             _tag: "Captions",

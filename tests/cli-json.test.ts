@@ -809,6 +809,89 @@ describe("the CLI answers in JSON", () => {
   )
 
   it.effect(
+    "frame and strip write the format the output's name asks for, and say what a JPEG couldn't keep",
+    () =>
+      Effect.gen(function* () {
+        const root = fileURLToPath(new URL("..", import.meta.url))
+        const fs = yield* FileSystem.FileSystem
+        const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
+        yield* fs.makeDirectory(`${root}/out`, { recursive: true })
+        const folder = yield* fs.makeTempDirectoryScoped({ directory: `${root}/out` })
+        // Red on the right half, nothing on the left: half the frame is transparent.
+        yield* fs.writeFileString(
+          `${folder}/Film.ts`,
+          [
+            'import { Effect } from "effect"',
+            'import { Composition, Film, Video } from "corte"',
+            "const Half = Video.view({",
+            '  name: "Half",',
+            '  view: (h) => h.rect.geometry({ x: 20, y: 0, width: 20, height: 20 }).style({ fill: "#E05050" }),',
+            "})",
+            "export default Composition.entry(",
+            "  Film.composition({",
+            "    video: { width: 40, height: 20, fps: 10 },",
+            '    timeline: () => Film.shot(Half, Effect.void, { length: "1 second" }),',
+            "  }),",
+            ")",
+          ].join("\n"),
+        )
+        const frame = (output: string, ...more: ReadonlyArray<string>) =>
+          corte(folder, ["frame", "Film.ts", "--at", "0", "--output", output, ...more, "--json"])
+
+        const jpeg = yield* frame("half.jpg", "--quality", "90")
+        expect(jpeg).toMatchObject({
+          code: 0,
+          answer: { ok: true, format: "jpeg", width: 40, height: 20, warnings: [expect.stringContaining("50.0%")] },
+        })
+        const jpegBytes = yield* fs.readFile(`${folder}/half.jpg`)
+        expect([...jpegBytes.subarray(0, 3)]).toEqual([0xff, 0xd8, 0xff])
+        expect(jpeg.answer).toMatchObject({ bytes: jpegBytes.length })
+        // The transparent half shows black, as an MP4 shows it; the red half stays red.
+        const decoded = yield* spawner
+          .spawn(
+            ChildProcess.make("ffmpeg", [
+              "-v",
+              "error",
+              "-i",
+              `${folder}/half.jpg`,
+              "-f",
+              "rawvideo",
+              "-pix_fmt",
+              "rgb24",
+              "-",
+            ]),
+          )
+          .pipe(Effect.flatMap((child) => Stream.runCollect(child.stdout)))
+        const rgb = new Uint8Array([...decoded].flatMap((chunk) => [...chunk]))
+        const pixel = (x: number, y: number) => [...rgb.subarray((y * 40 + x) * 3, (y * 40 + x) * 3 + 3)]
+        expect(Math.max(...pixel(5, 10))).toBeLessThan(16)
+        const [red = 0, green = 0, blue = 0] = pixel(35, 10)
+        expect(red).toBeGreaterThan(200)
+        expect(Math.max(green, blue)).toBeLessThan(110)
+
+        // A WebP keeps the transparency, so there's nothing to say.
+        const webp = yield* frame("half.webp")
+        expect(webp.answer).toMatchObject({ ok: true, format: "webp", warnings: [] })
+        const webpBytes = yield* fs.readFile(`${folder}/half.webp`)
+        expect(new TextDecoder().decode(webpBytes.subarray(8, 12))).toBe("WEBP")
+
+        // A PNG has no quality to give: the command again, as a JPEG.
+        const lossless = yield* frame("half.png", "--quality", "50")
+        expect(lossless.code).not.toBe(0)
+        expect(lossless.answer).toMatchObject({
+          ok: false,
+          code: "lossless_error",
+          next: "corte frame Film.ts --at 0 --output half.jpg --quality 50 --json",
+        })
+
+        const sheet = yield* corte(folder, ["strip", "Film.ts", "--samples", "2", "--output", "sheet.jpg", "--json"])
+        expect(sheet.answer).toMatchObject({ ok: true, format: "jpeg", warnings: [] })
+        expect([...(yield* fs.readFile(`${folder}/sheet.jpg`)).subarray(0, 2)]).toEqual([0xff, 0xd8])
+      }).pipe(Effect.scoped, Effect.provide(services)),
+    120_000,
+  )
+
+  it.effect(
     "a frame past its scene that counts from the film's start asks if the scene's own was meant, and gives it",
     () =>
       Effect.gen(function* () {
