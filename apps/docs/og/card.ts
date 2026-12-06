@@ -14,7 +14,7 @@ const Mono = GoogleFonts.JetBrains_Mono({ weight: 500 })
 
 const width = 1200
 const height = 630
-// The site's board and chalk (styles.css).
+// The site's board and chalk (src/global.css).
 const board = "#0b0b0b"
 const chalk = "#f4f1ea"
 const soft = "#cbc7be"

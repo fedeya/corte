@@ -1,18 +1,27 @@
-import { Command, Head, Mount, Router, UiSchema } from "effect/ui"
+import "./global.css"
+import { Command, Head, Router, UiSchema } from "effect/ui"
 import { Html, HtmlHead } from "effect/ui/html"
 import { Schema } from "effect"
-import { GuidePage } from "./pages/GuidePage.ts"
 import { Home } from "./pages/Home.ts"
-import { LostFace } from "./pages/Lost.ts"
-import { ReferencePage } from "./pages/ReferencePage.ts"
+import { guidePages, referencePages } from "./pages/lazy.ts"
+import docs from "./pages/docs.module.css"
+import { Lost } from "./pages/Lost.ts"
 import { SiteRoute } from "./routes.ts"
 import * as Seo from "./seo.ts"
+import styles from "./App.module.css"
 
 export const AppMessage = UiSchema.TaggedEnum({ ChangedRoute: { route: SiteRoute }, ClickedHome: {} })
 
 const home = SiteRoute.print(SiteRoute.Home())
-const docs = SiteRoute.print(SiteRoute.Guide({ params: { slug: "getting-started" } }))
+const guides = SiteRoute.print(SiteRoute.Guide({ params: { slug: "getting-started" } }))
 const api = SiteRoute.print(SiteRoute.Reference({ params: { module: "composition" } }))
+
+/** A guide or a module the build doesn't have. */
+const Missing = <M>(h: Html.H<M>, title: string) =>
+  h.div.class(docs.docs).children(h.article.class(docs.prose).children(h.h1.children(title)))
+
+/** Where a page is while its chunk loads, on a client navigation: a prerendered page stays as it is. */
+const Loading = <M>(h: Html.H<M>) => h.div.class(docs.docs).attr("aria-busy", "true").children()
 
 export const App = Html.component({
   name: "App",
@@ -28,6 +37,19 @@ export const App = Html.component({
     }),
   subscriptions: ({ model }) => [
     Router.subscription(SiteRoute, model.route, (route) => AppMessage.ChangedRoute({ route })),
+    // A link to a guide or a module loads its page's chunk as the reader points at it.
+    Router.prefetch(SiteRoute, {
+      Home: () => [],
+      Guide: ({ params }) => {
+        const page = guidePages.get(params.slug)
+        return page === undefined ? [] : [Router.page(page)]
+      },
+      Reference: ({ params }) => {
+        const page = referencePages.get(params.module)
+        return page === undefined ? [] : [Router.page(page)]
+      },
+      NotFound: () => [],
+    }),
   ],
   // The home's title is the site's: "corte" and what it is. A page under it says what it is first,
   // the site after; the lost page says so. Every page is known by its route's path, but the lost
@@ -46,26 +68,26 @@ export const App = Html.component({
   view: (h, { route }) => {
     const section = route._tag
 
-    return h.div.class("site").children(
-      h.header.class("topbar").children(
+    return h.div.class(styles.site).children(
+      h.header.class(styles.topbar).children(
         h.a
-          .class("brand")
+          .class(styles.brand)
           .attr("href", home)
           .children(
-            h.img.class("clac-mark").attrs({ src: "/brand/clac-icon.png", alt: "", width: "40", height: "40" }),
+            h.img.class(styles.clacMark).attrs({ src: "/brand/clac-icon.png", alt: "", width: "40", height: "40" }),
             // The other face, for after the cartoon's cut (pages/Home.ts).
             h.img
-              .class("clac-mark dark")
+              .class(`${styles.clacMark} ${styles.dark}`)
               .attrs({ src: "/brand/clac-icon-dark.png", alt: "", width: "40", height: "40" }),
             "corte",
           ),
-        h.nav.class("links").children(
+        h.nav.class(styles.links).children(
           h.a
-            .class(section === "Guide" ? "active" : "")
-            .attr("href", docs)
+            .class(section === "Guide" ? styles.active : "")
+            .attr("href", guides)
             .children("Docs"),
           h.a
-            .class(section === "Reference" ? "active" : "")
+            .class(section === "Reference" ? styles.active : "")
             .attr("href", api)
             .children("API"),
         ),
@@ -73,67 +95,32 @@ export const App = Html.component({
       h.main.children(
         SiteRoute.match(route, {
           Home: () => Home(h, { key: "home" }),
-          Guide: (route) => GuidePage(h, { key: SiteRoute.printPath(route), props: { slug: route.params.slug } }),
-          Reference: (route) =>
-            ReferencePage(h, { key: SiteRoute.printPath(route), props: { module: route.params.module } }),
-          NotFound: () =>
-            h.section
-              .class("lost")
-              .onMount(LostFace().pipe(Mount.map(() => AppMessage.ClickedHome())))
-              .children(
-                // Clac, sorry the page isn't there, until he's caught: then the other face, chuckling.
-                h.div
-                  .class("lost-screen")
-                  .children(
-                    h.video
-                      .class("lost-sorry")
-                      .attrs({
-                        src: "/rollo/lost/sorry.mp4",
-                        poster: "/rollo/lost/sorry.jpg",
-                        autoplay: "",
-                        loop: "",
-                        muted: "",
-                        playsinline: "",
-                        "aria-hidden": "true",
-                      })
-                      .children(),
-                    h.video
-                      .class("lost-caught")
-                      .attrs({
-                        src: "/rollo/lost/caught.mp4",
-                        preload: "auto",
-                        loop: "",
-                        muted: "",
-                        playsinline: "",
-                        "aria-hidden": "true",
-                      })
-                      .children(),
-                  ),
-                h.p.class("eyebrow").children("404"),
-                // One line or the other shows, and display: none keeps the hidden one from screen readers.
-                h.h1.children(
-                  h.span.class("lost-sweet").children("Sorry! This page isn't here."),
-                  h.span.class("lost-truth").children("It was."),
-                ),
-                h.p.children(
-                  h.span.class("lost-sweet").children("Clac says it was like that when he got here."),
-                  h.span.class("lost-truth").children("Clac cut it. What Clac cuts doesn't come back."),
-                ),
-                h.button.class("button primary").on("click", AppMessage.ClickedHome()).children("Back to the top"),
-              ),
+          Guide: (route) => {
+            const page = guidePages.get(route.params.slug)
+            return page === undefined
+              ? Missing(h, "No such guide")
+              : page(h, { key: SiteRoute.printPath(route), fallback: () => Loading(h) })
+          },
+          Reference: (route) => {
+            const page = referencePages.get(route.params.module)
+            return page === undefined
+              ? Missing(h, "No such module")
+              : page(h, { key: SiteRoute.printPath(route), fallback: () => Loading(h) })
+          },
+          NotFound: () => Lost(h, AppMessage.ClickedHome()),
         }),
       ),
       h.footer
-        .class("footer")
+        .class(styles.footer)
         .children(
           h.p
-            .class("footer-brand")
+            .class(styles.footerBrand)
             .children(
               h.img.attrs({ src: "/brand/clac-seal.svg", alt: "Corte Pictures, est. 2026", width: "64", height: "64" }),
               "corte",
             ),
           h.p
-            .class("footer-author")
+            .class(styles.footerAuthor)
             .children(
               "Made by ",
               h.a.attrs({ href: "https://fedeminaya.com", rel: "author" }).children("Federico Minaya"),

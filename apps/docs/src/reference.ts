@@ -41,6 +41,41 @@ export const Reference = Schema.Array(Module)
 /** The file `scripts/api.ts` writes. */
 export const ReferenceJson = Schema.fromJsonString(Reference)
 
+/** A Google Fonts family, as `corte/GoogleFonts` documents its function. */
+export const FontFamily = Schema.Struct({
+  /** The function's name: `Press_Start_2P`. */
+  name: Schema.String,
+  /** Google Fonts' kind of face, lower case: `sans serif`, `display`. */
+  style: Schema.String,
+  designers: Schema.Array(Schema.String),
+  weights: Schema.Array(Schema.Int),
+  italic: Schema.Array(Schema.Int),
+})
+export type FontFamily = typeof FontFamily.Type
+
+/**
+ * A category of a module shown as one table, not an entry each: GoogleFonts' two thousand
+ * families, which differ only in their weights. One family's signature stands for them all.
+ */
+export const FontCatalog = Schema.Struct({
+  category: Schema.String,
+  example: Schema.Struct({ name: Schema.String, signature: Schema.String }),
+  families: Schema.Array(FontFamily),
+})
+export type FontCatalog = typeof FontCatalog.Type
+
+/** How a module's page says to import it: from `corte`, or from its own entry point. */
+export const importsOf = (name: string) => ({ named: `import { ${name} } from "corte"`, path: `"corte/${name}"` })
+
+/** A module as the site lists it: in the sidebar, the prerender and its page's route. */
+export const ModuleSummary = Schema.Struct({
+  slug: Schema.String,
+  name: Schema.String,
+  group: Group,
+  count: Schema.Int,
+})
+export type ModuleSummary = typeof ModuleSummary.Type
+
 const inlineText =
   (code: (value: string) => string) =>
   (inline: Markdown.Inline): string => {

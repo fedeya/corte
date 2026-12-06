@@ -1,0 +1,9 @@
+/* The reel, drawn on a canvas that fills its screen, under the hero's stage. */
+
+.film {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}

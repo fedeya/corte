@@ -1,0 +1,284 @@
+/*
+ * A module's page: its slate, the filter, and its exports, each a signature under its TSDoc.
+ * `.reference` is the page's article, beside the shared `.prose` (docs.module.css): a rule here
+ * that has to win over one of prose's starts from it.
+ */
+
+article.reference {
+  max-width: none;
+}
+article.reference h1 code {
+  font-family: inherit;
+  font-size: 1em;
+  padding: 0;
+  border: 0;
+  background: none;
+}
+
+.moduleSlate {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  margin: 0 0 20px;
+  border: 2px solid var(--fg);
+}
+.moduleSlate > div {
+  padding: 12px 16px 14px;
+  min-width: 0;
+}
+.moduleSlate > div + div {
+  border-left: 2px solid var(--fg);
+}
+.moduleSlate dt {
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--muted);
+  margin-bottom: 4px;
+}
+.moduleSlate dd {
+  margin: 0;
+  font-family: var(--mono);
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.moduleSlate dd.number {
+  font-family: var(--sans);
+  font-size: 30px;
+  font-weight: 800;
+  font-stretch: 68%;
+  line-height: 1;
+}
+
+.filter {
+  display: block;
+  width: 100%;
+  padding: 13px 16px;
+  border: 1px solid var(--rule);
+  border-radius: 0;
+  background: var(--panel);
+  color: var(--fg);
+  font: 500 14px var(--mono);
+}
+.filter::placeholder {
+  color: var(--muted);
+}
+.filter:focus {
+  outline: none;
+  border-color: var(--fg);
+}
+
+.entries {
+  margin-top: 36px;
+}
+.empty {
+  padding: 32px 0;
+  font-family: var(--mono);
+  font-size: 14px;
+  color: var(--muted);
+}
+.reference .entries h2 {
+  font-family: var(--mono);
+  font-size: 12px;
+  font-weight: 600;
+  font-stretch: 100%;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  margin: 48px 0 0;
+  padding: 10px 0;
+  border-top: 2px solid var(--fg);
+}
+.reference .entries h2:first-child {
+  margin-top: 0;
+}
+.reference .entries h2 + .entry {
+  border-top: 0;
+  padding-top: 14px;
+}
+.entry {
+  padding: 26px 0 30px;
+  border-top: 1px solid var(--rule);
+  /* An entry out of view isn't laid out or painted: a module of two thousand (GoogleFonts) opens
+     as fast as one of ten. Until it has been seen, it takes the space of a typical one. */
+  content-visibility: auto;
+  contain-intrinsic-size: auto 260px;
+}
+.entry:target {
+  border-top: 2px solid var(--fg);
+}
+.reference .entry h3 {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  margin: 0 0 8px;
+  font-family: var(--mono);
+  font-size: 19px;
+  font-weight: 700;
+  font-stretch: 100%;
+}
+.entry h3 a {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  text-decoration: none;
+}
+.entry h3 a:hover::before {
+  content: "#";
+  position: absolute;
+  margin-left: -1em;
+  color: var(--muted);
+}
+.reference .entry p {
+  margin: 0 0 14px;
+  max-width: 46em;
+}
+/* The examples among an entry's docs, and its signature last. */
+.reference .entry pre {
+  margin: 0 0 14px;
+}
+.reference .entry pre:last-child {
+  margin-bottom: 0;
+}
+pre.signature {
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-size: 13px;
+}
+
+/* The kinds in one ink: filled, outlined, dashed, bare. */
+.kind {
+  font-family: var(--mono);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  padding: 2px 7px;
+  border: 1px solid var(--fg);
+  color: var(--fg);
+}
+.kind.filled {
+  background: var(--fg);
+  color: var(--bg);
+}
+.kind.dashed {
+  border-style: dashed;
+}
+.kind.bare {
+  border-color: var(--rule);
+  color: var(--muted);
+}
+
+/* GoogleFonts' families: a slate of rows, ruled like the entries, the weights in figures. */
+.reference .catalogLead {
+  margin: 26px 0 14px;
+  max-width: 46em;
+}
+.catalog {
+  margin-top: 24px;
+  overflow-x: auto;
+}
+.reference .catalog table {
+  margin: 0;
+  font-size: 14.5px;
+}
+.reference .catalog thead th {
+  padding: 10px 16px 8px 0;
+}
+.reference .catalog tbody th,
+.reference .catalog td {
+  padding: 7px 16px 7px 0;
+  vertical-align: baseline;
+}
+/* A family's name is a function's, as it is written: not a column heading's capitals. */
+.reference .catalog tbody th {
+  font: 400 13.5px var(--mono);
+  letter-spacing: normal;
+  text-transform: none;
+  color: var(--fg);
+  white-space: nowrap;
+  border-bottom: 1px solid var(--rule);
+}
+.catalog tbody th a {
+  text-decoration: none;
+}
+.reference .catalog tbody th code {
+  word-break: normal;
+  overflow-wrap: normal;
+  font-size: 13.5px;
+  padding: 0;
+  border: 0;
+  background: none;
+}
+.reference .catalog td {
+  color: var(--soft);
+}
+.reference .catalog td.weights {
+  font-family: var(--mono);
+  font-size: 12.5px;
+  min-width: 7.5em;
+}
+.catalog .style {
+  white-space: nowrap;
+}
+.reference .catalog tr > :last-child {
+  padding-right: 0;
+}
+.catalog tr:target {
+  background: var(--panel);
+}
+.reference .catalog tr:target th {
+  box-shadow: inset 3px 0 var(--fg);
+  padding-left: 9px;
+}
+
+/* The rail's letters, for GoogleFonts: a grid of keys, each to the first family under it. */
+ol.letters {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 2px;
+}
+ol.letters li a {
+  justify-content: center;
+  padding: 4px 0;
+  border: 1px solid var(--rule);
+}
+ol.letters li a:hover {
+  border-color: var(--fg);
+}
+
+@media (max-width: 900px) {
+  .moduleSlate {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .moduleSlate > div:first-child {
+    grid-column: 1 / -1;
+    border-bottom: 2px solid var(--fg);
+  }
+  .moduleSlate > div:nth-child(2) {
+    border-left: 0;
+  }
+}
+/* On a phone the designers give way, and a long name breaks after its underscores, so the weights fit. */
+@media (max-width: 640px) {
+  .catalog .designers {
+    display: none;
+  }
+  .reference .catalog tbody th,
+  .catalog .style {
+    white-space: normal;
+  }
+  .reference .catalog thead th,
+  .reference .catalog tbody th,
+  .reference .catalog td {
+    padding-right: 10px;
+  }
+  .reference .catalog td.weights {
+    min-width: 0;
+  }
+  .reference .catalog table,
+  .reference .catalog tbody th,
+  .reference .catalog tbody th code {
+    font-size: 12.5px;
+  }
+}

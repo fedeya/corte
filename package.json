@@ -8,8 +8,8 @@
   ],
   "type": "module",
   "scripts": {
-    "check": "bun --bun tsc --noEmit && bun scripts/api.ts && bun --bun tsc --noEmit -p apps/docs",
-    "lint": "bun scripts/api.ts && effect-tsgo oxlint --type-aware --deny-warnings",
+    "check": "bun --bun tsc --noEmit && bun scripts/api.ts && bun run --cwd apps/docs styles && bun --bun tsc --noEmit -p apps/docs",
+    "lint": "bun scripts/api.ts && bun run --cwd apps/docs styles && effect-tsgo oxlint --type-aware --deny-warnings",
     "format": "oxfmt",
     "format:check": "oxfmt --check",
     "test": "bun --bun vitest run",

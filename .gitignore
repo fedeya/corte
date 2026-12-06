@@ -9,6 +9,7 @@ coverage/
 .DS_Store
 apps/docs/dist/
 apps/docs/src/generated/
+apps/docs/src/**/*.module.css.d.ts
 .claude/worktrees/
 packages/space-darwin-arm64/corte_space.node
 packages/space-native/target/
