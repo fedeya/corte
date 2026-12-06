@@ -3,6 +3,7 @@ import { Config, Effect } from "effect"
 import { defineConfig } from "vite"
 import { content } from "./content.ts"
 import { crawlers } from "./crawlers.ts"
+import { inlineStyles } from "./inline-styles.ts"
 
 // Where the site is served, for canonical URLs, the sitemap and link cards: `SITE_URL` to build it
 // for another origin.
@@ -19,5 +20,6 @@ export default defineConfig({
     serverRender({ entry: "/src/entry.server.ts" }),
     content({ content: "src/content", reference: "src/generated/api.json" }),
     crawlers({ origin, content: "src/content", reference: "src/generated/api.json" }),
+    inlineStyles(),
   ],
 })

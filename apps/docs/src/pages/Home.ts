@@ -39,19 +39,19 @@ const startOf = (part: number) => parts.slice(0, part).reduce((sum, film) => sum
 
 /**
  * Plays the hero's loop, or holds it on its first frame while the reader asks for less motion: as
- * the preference changes too, not only when the page loads.
+ * the preference changes too, not only when the page loads. Until the page knows, it holds.
  */
 const HoldStill = Mount.makeStream(
   "HomeHoldStill",
-  { args: { still: Schema.Boolean } },
+  { args: { still: Schema.NullOr(Schema.Boolean) } },
   (video: HTMLVideoElement, _args, changes) =>
     changes.pipe(
       Stream.mapEffect(({ still }) =>
         Effect.sync(() => {
-          if (still) {
+          if (still === true) {
             video.pause()
             video.currentTime = 0
-          } else void video.play().catch(() => {})
+          } else if (still === false) void video.play().catch(() => {})
         }),
       ),
       Stream.drain,
@@ -249,12 +249,14 @@ export const Home = Html.component({
     /** Whether the reader has seen the cartoon to its cut: then the hero's Clac drops the sweet face. */
     cut: Schema.Boolean,
     /**
-     * Whether the window is held upright: then the hero is the one staged tall. Unknown, `null`,
-     * until the page is open: the hero waits for it, so a phone never loads the wide one first.
+     * Whether the window is held upright, as last seen: `null` until the page is open. The hero's
+     * video picks its source as it loads; turning the phone makes it again.
      */
     upright: Schema.NullOr(Schema.Boolean),
-    /** Whether the reader asked for less motion: then the hero's loop doesn't play. */
-    still: Schema.Boolean,
+    /** How many times the phone has been turned since the page opened: the hero's video is made again each time. */
+    turns: Schema.Int,
+    /** Whether the reader asked for less motion: then the hero's loop doesn't play. `null` until the page knows. */
+    still: Schema.NullOr(Schema.Boolean),
   }),
   message: HomeMessage,
 }).make({
@@ -266,15 +268,21 @@ export const Home = Html.component({
     heard: false,
     cut: false,
     upright: null,
-    still: false,
+    turns: 0,
+    still: null,
   }),
   update: {
     Opened: ($, { sound, cut }) => $.evolve({ sound, cut }),
-    Watched: ($, { upright, still }) => $.evolve({ upright, still }),
+    Watched: ($, { upright, still }) =>
+      $.evolve({
+        upright,
+        still,
+        turns: $.model.upright !== null && $.model.upright !== upright ? $.model.turns + 1 : $.model.turns,
+      }),
     Showed: ($, showing) => $.evolve({ ...showing, cut: $.model.cut || showing.end }),
     ClickedSound: ($) => $.evolve({ sound: !$.model.sound }),
   },
-  view: (h, { end: atEnd, sound, heard, cut, upright: tall, still }) => {
+  view: (h, { end: atEnd, sound, heard, cut, turns, still }) => {
     const start = SiteRoute.print(SiteRoute.Guide({ params: { slug: "getting-started" } }))
     /** A chapter of the cartoon: a dark theatre the length of its scroll, its screen held in view. */
     const Chapter = (index: number) => {
@@ -289,37 +297,44 @@ export const Home = Html.component({
             h.div.class("rollo-sticky").children(
               h.div.class("rollo-screen").children(
                 // The stage before the show, and what corte is, on its wall; once the reader has
-                // seen the cut, Clac on it with the mask off: it knows you know. Staged for how the
-                // window is held, once that is known. Until then, the still it opens on, staged by
-                // the browser for the window, so the prerendered page shows the stage at once.
-                tall === null
-                  ? h.picture
-                      .class("hero-stage")
-                      .attr("aria-hidden", "true")
-                      .children(
-                        h.source.attrs({ media: upright, srcset: `/rollo/hero/${cut ? "known" : "stage"}-tall.jpg` }),
-                        h.img.attrs({
-                          src: `/rollo/hero/${cut ? "known" : "stage"}.jpg`,
-                          alt: "",
-                          fetchpriority: "high",
-                        }),
-                      )
-                  : h.video
-                      .class("hero-stage")
-                      .attrs({
-                        src: `/rollo/hero/${cut ? "known" : "stage"}${tall ? "-tall" : ""}.mp4`,
-                        poster: `/rollo/hero/${cut ? "known" : "stage"}${tall ? "-tall" : ""}.jpg`,
-                        ...(still ? {} : { autoplay: "" }),
-                        loop: "",
-                        muted: "",
-                        playsinline: "",
-                        "aria-hidden": "true",
-                      })
-                      // As a property too: a video made after the page loaded is muted only by its
-                      // property, and the browser plays one on its own only when it is muted.
-                      .prop("muted", true)
-                      .onMount(HoldStill({ still }))
-                      .children(),
+                // seen the cut, Clac on it with the mask off: it knows you know. The still it opens
+                // on, and over it the video, both in the prerendered page and both staged by the
+                // browser for how the window is held, wide or tall, so the video loads, and shows
+                // its first frame, before the page's script has run. It plays once the page knows
+                // the reader hasn't asked for less motion. The video has no poster: until its first
+                // frame it is clear and the still shows through.
+                h.picture
+                  .class("hero-stage")
+                  .attr("aria-hidden", "true")
+                  .children(
+                    // AVIF, a third of the JPEG's bytes, where the browser reads it.
+                    h.source.attrs({
+                      media: upright,
+                      type: "image/avif",
+                      srcset: `/rollo/hero/${cut ? "known" : "stage"}-tall.avif`,
+                    }),
+                    h.source.attrs({ type: "image/avif", srcset: `/rollo/hero/${cut ? "known" : "stage"}.avif` }),
+                    h.source.attrs({ media: upright, srcset: `/rollo/hero/${cut ? "known" : "stage"}-tall.jpg` }),
+                    h.img.attrs({ src: `/rollo/hero/${cut ? "known" : "stage"}.jpg`, alt: "", fetchpriority: "high" }),
+                  ),
+                // A video picks its source once, as it loads: made again when the phone turns, or
+                // when the reader has seen the cut, it picks again.
+                h.video
+                  .key(`${cut ? "known" : "stage"} ${turns}`)
+                  .class("hero-stage")
+                  .attrs({ preload: "auto", loop: "", muted: "", playsinline: "", "aria-hidden": "true" })
+                  // As a property too: a video made after the page loaded is muted only by its
+                  // property, and the browser plays one without a click only when it is muted.
+                  .prop("muted", true)
+                  .onMount(HoldStill({ still }))
+                  .children(
+                    h.source.attrs({
+                      media: upright,
+                      src: `/rollo/hero/${cut ? "known" : "stage"}-tall.mp4`,
+                      type: "video/mp4",
+                    }),
+                    h.source.attrs({ src: `/rollo/hero/${cut ? "known" : "stage"}.mp4`, type: "video/mp4" }),
+                  ),
                 h.div
                   .class("hero-copy")
                   .children(

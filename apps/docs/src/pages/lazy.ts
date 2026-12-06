@@ -1,6 +1,7 @@
 import { Component } from "effect/ui"
 import { guides, loadGuide } from "../guides.ts"
 import { loadModule, modules } from "../modules.ts"
+import { SiteRoute } from "../routes.ts"
 
 // Each guide's page and each module's in a chunk of its own, with the page's code: a page loads
 // what it shows and nothing of the rest. The prerendered page stays on the screen while its chunk
@@ -32,3 +33,12 @@ export const referencePages = new Map(
     ),
   ]),
 )
+
+/** The page a route opens, if it has one of its own chunk: a guide's or a module's. */
+export const pageOf = (route: SiteRoute) =>
+  SiteRoute.match(route, {
+    Home: () => undefined,
+    Guide: ({ params }) => guidePages.get(params.slug),
+    Reference: ({ params }) => referencePages.get(params.module),
+    NotFound: () => undefined,
+  })

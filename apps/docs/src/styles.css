@@ -3,9 +3,22 @@
  * take. Nothing on the site has a colour of its own; the only colour is in the films.
  */
 
+/*
+ * Limelight in two files, as Google Fonts serves it: its Latin, which every page draws, and the rest
+ * of its letters, which the browser fetches only for a page that sets one of them in it.
+ */
 @font-face {
   font-family: "Limelight";
-  src: url("/fonts/Limelight-Regular.woff2") format("woff2");
+  src: url("/fonts/Limelight-Regular.latin.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02C6, U+02DA, U+02DC, U+2000-206F, U+20AC, U+2122, U+2212;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Limelight";
+  src: url("/fonts/Limelight-Regular.rest.woff2") format("woff2");
+  unicode-range:
+    U+0100-0130, U+0132-017E, U+0192, U+01FC-01FD, U+0218-0219, U+0237, U+02C7, U+02D8-02DD, U+0394, U+03A9, U+03BC,
+    U+03C0, U+1E00-1EFF, U+2126, U+2200-22FF, U+25CA, U+FB00-FB04;
   font-display: swap;
 }
 @font-face {
