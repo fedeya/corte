@@ -212,3 +212,50 @@ const interpolated = (
   }
   return out
 }
+
+/**
+ * `channels` read at `positions`, each an output sample's instant in input samples, as a clip played
+ * at a speed that moves is, `ratios` the speed at each: how many input samples one output sample
+ * moves on. Each is cut off at the Nyquist of the speed it's played at, a whole number of semitones
+ * up from the one under it, so nothing folds back; its weights are drawn between the fine rows, as
+ * `interpolated` draws them.
+ */
+export const resampleAlong = (channels: Channels, positions: Float64Array, ratios: Float64Array): Channels => {
+  // Semitones up from 1 each sample is played at, rounded up: the band its cutoff is taken from.
+  const bands = Uint8Array.from(ratios, (ratio) => Math.max(0, Math.min(12, Math.ceil(12 * Math.log2(ratio) - 1e-9))))
+  const tables = new Map<number, { readonly taps: number; readonly weights: Float64Array }>()
+  const tableOf = (band: number) => {
+    const found = tables.get(band)
+    if (found !== undefined) return found
+    const cutoff = 2 ** (-band / 12)
+    const taps = 2 * 4 * Math.ceil(crossings / cutoff / 4)
+    const made = { taps, weights: fineTable(taps, cutoff) }
+    tables.set(band, made)
+    return made
+  }
+  const widest = tableOf(bands.reduce((most, band) => Math.max(most, band), 0)).taps
+  return channels.map((samples) => {
+    const input = padded(samples, widest)
+    const out = new Float32Array(positions.length)
+    for (let index = 0; index < positions.length; index++) {
+      const { taps, weights } = tableOf(bands[index] ?? 0)
+      const instant = positions[index] ?? 0
+      const base = Math.floor(instant)
+      const position = (instant - base) * finePhases
+      const phase = Math.min(finePhases - 1, Math.floor(position))
+      const between = position - phase
+      const at = phase * taps
+      const next = at + taps
+      const start = base + 1 + (widest - taps) / 2
+      let a = 0
+      let b = 0
+      for (let tap = 0; tap < taps; tap++) {
+        const sample = input[start + tap] ?? 0
+        a += (weights[at + tap] ?? 0) * sample
+        b += (weights[next + tap] ?? 0) * sample
+      }
+      out[index] = a + between * (b - a)
+    }
+    return out
+  })
+}

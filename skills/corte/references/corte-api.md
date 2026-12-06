@@ -386,9 +386,18 @@ const line = yield* Narrator.say("And the payoff.")         // { start, end }: a
   under dialogue. `Mix.fade(role, { to, over })` fades a role's gain from now, to bring the effects
   down under a line: `yield* Mix.fade("effects", { to: 0.4, over: "0.2 seconds" })`.
 - **Filters** on a sound or a line, in order: the primitives `Mix.highpass(hertz)`,
-  `Mix.lowpass(hertz)`, `Mix.eq({ frequency, gain, width })`, `Mix.drive(amount)`,
-  `Mix.crush({ bits, sampleRate })`, `Mix.compress(amount)`, `Mix.echo({ delay, decay })`,
-  `Mix.reverb({ tail, wet })`, `Mix.pitch(semitones)`, `Mix.tremolo({ frequency, depth })`; and **`Futz`**,
+  `Mix.lowpass(hertz)`, `Mix.eq({ frequency, gain, width })`, `Mix.lowShelf({ frequency, gain })`,
+  `Mix.highShelf({ frequency, gain })`, `Mix.drive(amount)`, `Mix.crush({ bits, sampleRate })`,
+  `Mix.compress(amount)`, `Mix.gate({ threshold, release })` (dB), `Mix.limit(ceiling)` (dB),
+  `Mix.loudness(lufs)`, `Mix.chorus({ depth, frequency, wet })`, `Mix.phaser({ depth, frequency })`,
+  `Mix.width(amount)` (0 one channel, 1 as is, 2 wider; one channel stays one),
+  `Mix.echo({ delay, decay, spread })`,
+  `Mix.reverb({ tail, wet })`, `Mix.pitch(semitones)`, `Mix.tremolo({ frequency, depth })`. Every
+  number but a loudness may be an envelope, as a gain is, its points at the sound's own by name:
+  `Mix.lowpass([["start", 400], ["peak", 12_000, "easeIn"]])` opens up to the hit; frequencies
+  move by octaves. Lengths of time (`delay`, `tail`, `release`) are words. `wet` is the effect's
+  share at equal power. A sound's own fades come before its filters (a `loudness` measures them);
+  `Mix.fade` and `gain` after, as a fader. And **`Futz`**,
   a catalog of chains of them, each a function of its options: devices `telephone`, `radio`,
   `megaphone`, `walkieTalkie`, `stadium` (`{ grit }` or `{ tail, wet }`); spaces `room`, `hall`,
   `cathedral`, `cave`, `nextRoom`, `underwater`; characters `monster({ semitones })`, `chipmunk`,
