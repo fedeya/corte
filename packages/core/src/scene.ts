@@ -408,7 +408,8 @@ export type Column = typeof Column.Type
 /**
  * Children over each other, the first at the back, each placed by `align`, top-left by default.
  * With `fit: "expand"`, each placed child takes the whole inside, tight, along each axis the group
- * knows: how a parent makes a component fill.
+ * knows: how a parent makes a component fill. A child with an `align` of its own is placed there
+ * at its own size, as the frame places an aligned root.
  *
  * @category layout
  */

@@ -248,7 +248,8 @@ export class Group<Msg, R = never> extends Holder<Msg, R> {
   /**
    * Its children over each other, the first at the back, each placed by `align`, top-left by
    * default: the layout a group has until another is set. `fit: "expand"` hands each placed child
-   * the whole inside, which is how a parent makes a component fill.
+   * the whole inside, which is how a parent makes a component fill; one with an `align` of its own
+   * is placed there at its own size.
    */
   overlap(options: LayoutInput<Layouts["overlap"]> = {}): this {
     return laidOut(this, "overlap", options)

@@ -32,6 +32,33 @@ it.effect("places a child by align and anchor, or pins it at a point by its anch
   }).pipe(Effect.provide(services)),
 )
 
+it.effect("expands what it places to its whole inside, but places an aligned child at its own size", () =>
+  Effect.gen(function* () {
+    const { loaded } = yield* resvg()
+    const held = () => rect({ width: 100, height: 50 })
+    const [first, second, third] = [held(), held(), held()]
+    const stretched = Scene.Group({ children: [first] })
+    const aligned = Scene.Group({ align: "center", children: [second] })
+    const frame = Scene.Frame({
+      width: 400,
+      height: 200,
+      root: Scene.Group({
+        width: 400,
+        height: 200,
+        layout: { direction: "overlap", fit: "expand" },
+        children: [stretched, aligned],
+      }),
+    })
+    const laid = Layout.lay(frame, loaded.fonts, new Map())
+    expect(laid.boxes.get(stretched)).toEqual({ x: 0, y: 0, width: 400, height: 200 })
+    expect(laid.boxes.get(aligned)).toEqual({ x: 150, y: 75, width: 100, height: 50 })
+    // The frame places an aligned root the same way.
+    const root = Scene.Group({ align: { x: "end", y: "center" }, children: [third] })
+    const alone = Layout.lay(Scene.Frame({ width: 400, height: 200, root }), loaded.fonts, new Map())
+    expect(alone.boxes.get(root)).toEqual({ x: 300, y: 75, width: 100, height: 50 })
+  }).pipe(Effect.provide(services)),
+)
+
 it.effect("sizes in pixels, shares of the inside and fill, bounded by its least and most, or by its aspect", () =>
   Effect.gen(function* () {
     const half = rect({ width: "50%", height: "fill" })

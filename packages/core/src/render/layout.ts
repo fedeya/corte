@@ -1016,11 +1016,13 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
       const waits = (child: Scene.Node) =>
         (fills(child, "width") && innerW === undefined) || (fills(child, "height") && innerH === undefined)
       // With `fit: "expand"`, what it places takes its whole inside along each axis it knows, as
-      // Flutter's `StackFit.expand`: how a parent makes a component fill.
-      const expand = layout.fit === "expand"
+      // Flutter's `StackFit.expand`: how a parent makes a component fill. A child with an `align`
+      // of its own is placed there at its own size, as Flutter's `Align` takes the room and not
+      // what it holds, and as the frame places an aligned root.
+      const expands = (child: Scene.Node) => layout.fit === "expand" && child.align === undefined
       const flowRoom = (child: Scene.Node, width: number | undefined, height: number | undefined) => {
-        const tightW = fills(child, "width") || (expand && width !== undefined)
-        const tightH = fills(child, "height") || (expand && height !== undefined)
+        const tightW = fills(child, "width") || (expands(child) && width !== undefined)
+        const tightH = fills(child, "height") || (expands(child) && height !== undefined)
         return roomOf(tightW ? width : maxW, tightW, tightH ? height : maxH, tightH)
       }
       // Pinned at a point, it gets no room but what it fills, as Flutter's positioned children.
