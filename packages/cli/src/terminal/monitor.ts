@@ -132,6 +132,11 @@ export interface Monitor {
   readonly picture: (lane: number, picture: Screen.Picture) => Effect.Effect<void>
   /** What it's doing besides drawing frames, or `undefined` once it's drawing them again. */
   readonly phase: (text: string | undefined) => Effect.Effect<void>
+  /**
+   * Frames start coming now: what came before, such as mixing the soundtrack, isn't a frame's
+   * wait or CPU.
+   */
+  readonly begin: Effect.Effect<void>
 }
 
 // How small a picture a part sends its parent, and how often.
@@ -293,7 +298,15 @@ export const watch = <A, E, R>(plan: Plan, body: (monitor: Monitor) => Effect.Ef
         if (mode === "lines" && text !== undefined) yield* Console.error(text.charAt(0).toUpperCase() + text.slice(1))
         else yield* show(true)
       })
-    const monitor: Monitor = { mode, render, drawn, picture, phase }
+    const begin = Effect.gen(function* () {
+      const now = yield* Clock.currentTimeMillis
+      const cpuNow = yield* cpuTime
+      for (const lane of render.lanes) {
+        lane.lastAt = now
+        lane.lastCpuMs = cpuNow
+      }
+    })
+    const monitor: Monitor = { mode, render, drawn, picture, phase, begin }
     if (terminal === undefined) return { result: yield* body(monitor), render }
     // Now and then, the speed and the memory, for the sparkline and the numbers.
     const sample = Effect.gen(function* () {

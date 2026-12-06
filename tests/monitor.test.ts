@@ -2,6 +2,7 @@ import { stripVTControlCharacters } from "node:util"
 import { OpenTuiTest } from "@effect/ui-opentui/testing"
 import { describe, expect, it } from "@effect/vitest"
 import { ConfigProvider, Console, Effect, Sink, Stdio, Stream } from "effect"
+import { TestClock } from "effect/testing"
 import * as Footer from "../packages/cli/src/terminal/footer.ts"
 import type * as Shown from "../packages/cli/src/terminal/shown.ts"
 import * as Monitor from "../packages/cli/src/terminal/monitor.ts"
@@ -293,6 +294,26 @@ describe("where a render's time went", () => {
     expect(shots.map((shot) => shot.frames)).toEqual([2, 0, 0])
     expect(slowest.map((frame) => frame.frame)).toEqual([3, 2])
   })
+
+  it.effect("counts a frame's wait from when frames begin, not what came before, such as mixing the sound", () =>
+    Effect.gen(function* () {
+      const {
+        result: { render },
+      } = yield* run(
+        Monitor.watch(plan, (monitor) =>
+          Effect.gen(function* () {
+            // Five seconds of mixing, then the first frame 20 ms after frames begin.
+            yield* TestClock.adjust("5 seconds")
+            yield* monitor.begin
+            yield* TestClock.adjust("20 millis")
+            yield* monitor.drawn({ lane: 0, index: 0, sceneMs: 2, rasterMs: 18 })
+          }),
+        ),
+        false,
+      )
+      expect(render.spent.waitMs[0]).toBe(20)
+    }),
+  )
 
   it.effect("is kept for every frame the monitor is told of, and a part's own wait is kept as it measured it", () =>
     Effect.gen(function* () {

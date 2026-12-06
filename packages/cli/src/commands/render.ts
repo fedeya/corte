@@ -122,6 +122,7 @@ const inProcesses = Effect.fnUntraced(function* ({
   count,
   offset,
   prepareMs,
+  cpuBefore,
 }: {
   readonly composition: string
   readonly input: Option.Option<unknown>
@@ -137,6 +138,8 @@ const inProcesses = Effect.fnUntraced(function* ({
   readonly count: number
   readonly offset: number
   readonly prepareMs: number
+  /** The CPU the process had used before preparing: loading corte isn't the render's. */
+  readonly cpuBefore: number
 }) {
   const fs = yield* FileSystem.FileSystem
   const path = yield* Path.Path
@@ -259,7 +262,8 @@ const inProcesses = Effect.fnUntraced(function* ({
   const spent = spentOf(render)
   // This process's CPU and memory, and its parts': the CPU each used drawing, and the most memory
   // each held, added up as if they peaked at once.
-  const cpuMs = (yield* Monitor.cpuTime) + render.spent.cpuMs.reduce((sum, each) => sum + Math.max(0, each), 0)
+  const cpuMs =
+    (yield* Monitor.cpuTime) - cpuBefore + render.spent.cpuMs.reduce((sum, each) => sum + Math.max(0, each), 0)
   const partsMiB = render.lanes.reduce((sum, lane) => {
     let most = 0
     for (let index = lane.from; index < lane.to; index++) most = Math.max(most, render.spent.rssMiB[index] ?? 0)
@@ -407,6 +411,8 @@ export const render = Command.make(
       processes,
       backend: backendName,
     }) {
+      // The CPU loading corte took, which the render's isn't.
+      const cpuBefore = yield* Monitor.cpuTime
       const [prepTime, { prepared, selected, span }] = yield* Effect.timed(
         Monitor.spinning(
           `preparing ${composition}`,
@@ -439,6 +445,7 @@ export const render = Command.make(
           count,
           offset,
           prepareMs: prepMs,
+          cpuBefore,
         })
       }
       const parallel = Option.getOrUndefined(concurrency) ?? (yield* MovieInternal.defaultConcurrency)
@@ -467,6 +474,8 @@ export const render = Command.make(
           }
           return yield* Effect.timed(
             Movie.frames(prepared, { ...selection, concurrency: parallel, transparent }).pipe(
+              // A frame's wait starts once the encoder takes frames, after it has mixed the sound.
+              Stream.onStart(monitor.begin),
               Stream.tap((frame) =>
                 monitor
                   .drawn({
@@ -494,7 +503,7 @@ export const render = Command.make(
       // Sources slow enough to draw on threads, and how many of their frames did.
       const onThreads = yield* SourceThreads.Drawn
       const spent = spentOf(render)
-      const cpu = { ms: yield* Monitor.cpuTime, cores: yield* coresHere }
+      const cpu = { ms: (yield* Monitor.cpuTime) - cpuBefore, cores: yield* coresHere }
       yield* answer(
         {
           output,
