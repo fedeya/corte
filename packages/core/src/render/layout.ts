@@ -1655,8 +1655,10 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
         parent === here.node ? undefined : { at: here.at, node: parent },
       )
     }
-    // A group with a size of its own says what it places runs past it.
-    if (!heldW && !heldH && (ownW !== undefined || ownH !== undefined)) {
+    // A group with a size of its own, or held to its most, says what it places runs past it.
+    const sizedOwn =
+      ownW !== undefined || ownH !== undefined || node.maxWidth !== undefined || node.maxHeight !== undefined
+    if (!heldW && !heldH && sizedOwn) {
       for (const { index, sized: child, x, y } of placed) {
         const past = [
           x < -0.5 ? "left" : undefined,

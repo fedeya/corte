@@ -153,8 +153,11 @@ it.effect("shares what a row leaves by grow, and fixes first what can't take its
     const wide = Scene.Group({ children: [rect({ width: 400, height: 10 })] })
     const sharing = yield* laidOut(Scene.Group({ layout: { direction: "row" }, width: 300, children: [held, wide] }))
     expect([sharing.box(held)?.width, sharing.box(wide)?.width]).toEqual([50, 250])
-    // What it holds is wider than the 250 it gets, so it says so.
-    expect(sharing.found).toEqual([["overflow", "r.0.1"]])
+    // Each holds more than it gets, its most's 50 and the 250 left, so each says so.
+    expect(sharing.found).toEqual([
+      ["overflow", "r.0.0.0"],
+      ["overflow", "r.0.1"],
+    ])
   }).pipe(Effect.provide(services)),
 )
 
@@ -620,5 +623,15 @@ it.effect("sizes a group by what fills it along one axis, along the other", () =
     expect(laid.errors).toEqual([])
     expect(box(card)).toEqual({ x: 0, y: 0, width: 100, height: 50 })
     expect(box(band)).toEqual({ x: 0, y: 0, width: 100, height: 50 })
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect("says what runs past a group its most holds smaller than what it places", () =>
+  Effect.gen(function* () {
+    const wide = rect({ width: 200, height: 50 })
+    const card = Scene.Group({ maxWidth: 100, children: [wide] })
+    const { box, found } = yield* laidWith([card])
+    expect(box(card)?.width).toBe(100)
+    expect(found).toContain("overflow")
   }).pipe(Effect.provide(services)),
 )
