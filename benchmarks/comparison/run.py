@@ -33,16 +33,20 @@ def still_command(tool, output):
 
 
 def render_command(tool, output, case):
-    if case == "orbit":
+    if case in ("orbit", "hybrid"):
         if tool == "corte":
-            return ["./render", "OrbitFilm.ts", "--silent", "--output", output, "--json"]
+            entry = "HybridFilm.ts" if case == "hybrid" else "OrbitFilm.ts"
+            audio = [] if case == "hybrid" else ["--silent"]
+            return ["./render", entry, *audio, "--output", output, "--json"]
         if tool == "fframes":
             return ["./render", "-o", output]
         if tool == "hyperframes":
             # The strict source lint scans dependencies and rejects Three.js's internal UUID generator.
             return ["./render", "--fps", "30", "--browser-gpu", "--crf", "18", "--output", output]
+        composition = "Hybrid" if case == "hybrid" else "Orbit"
+        media = ["--public-dir=assets"] if case == "hybrid" else ["--muted"]
         return [
-            "./render", "remotion-orbit.mjs", "Orbit", output, "--muted", "--gl", "angle",
+            "./render", "remotion-orbit.mjs", composition, output, *media, "--gl", "angle",
             "--color-space", "bt709", "--crf", "18", "--x264-preset", "veryfast",
             "--hardware-acceleration", "disable", "--log", "verbose",
         ]
@@ -128,10 +132,11 @@ def validate_still(output, accent):
     return {"maxSampleColorError": max(errors), "bytes": output.stat().st_size}
 
 
-def validate(output, accent):
+def validate(output, accent, end_accent=None):
     """Probe the whole output and independently sample color/geometry at motion cues."""
     stream = video_only(output, 1920, 1080, 360)
     ink, slate, paper, mint = "#10242B", "#203944", "#F2E5CB", "#4CE0B3"
+    closing = accent if end_accent is None else end_accent
     marks = {
         0: [(160, 268, paper), (205, 428, ink), (1464, 250, accent)],
         30: [(160, 268, ink), (360, 268, paper), (205, 428, mint)],
@@ -141,8 +146,8 @@ def validate(output, accent):
         239: [(1304, 776, accent)],
         240: [(64, 64, ink)],
         250: [(64, 64, paper), (1840, 64, ink)],
-        270: [(64, 64, paper), (480, 480, ink), (480, 590, accent)],
-        359: [(64, 64, paper), (480, 590, accent)],
+        270: [(64, 64, paper), (480, 480, ink), (480, 590, closing)],
+        359: [(64, 64, paper), (480, 590, closing)],
     }
     width = 480
     max_error = 0
@@ -179,7 +184,7 @@ def validate_orbit(output):
         raise ValueError(f"Occluder did not cross center: {centers}")
     return {"stream": stream, "sampledFrames": len(marks), "occluderCentroids": centers}
 
-def validate_footage(output):
+def validate_footage(output, layered=False):
     checker = Path(__file__).resolve().parent.parent / "agents" / "check.ts"
     result = subprocess.run(
         ["bun", str(checker), "footage", "initial", output],
@@ -188,9 +193,54 @@ def validate_footage(output):
     if not result.stdout:
         raise ValueError(result.stderr.decode(errors="replace"))
     report = json.loads(result.stdout)
-    if not report["passed"]:
-        raise ValueError("; ".join(check["name"] for check in report["assertions"] if not check["pass"]))
-    return {"passedChecks": len(report["assertions"])}
+    replaced_checks = {"shots fill the frame", "square's size"} if layered else set()
+    checks = [check for check in report["assertions"] if check["name"] not in replaced_checks]
+    failures = [check["name"] for check in checks if not check["pass"]]
+    if failures:
+        raise ValueError("; ".join(failures))
+    return {"passedChecks": len(checks)}
+
+
+def validate_hybrid(output):
+    report = validate_footage(output, layered=True)
+    width, height = 320, 180
+    frames = (10, 35, 60, 89, 95, 142, 160)
+    amber_centers = []
+    caption_pixels = []
+    for frame, image in zip(frames, sample_frames(output, frames, width, height)):
+        def pixel(x, y):
+            offset = (y * width + x) * 3
+            return image[offset:offset + 3]
+
+        if 30 <= frame < 150:
+            r, g, b = pixel(87, 20)
+            if r < 205 or g > 40 or b < 205:
+                raise ValueError(f"Frame {frame}: footage is hidden behind the 3D canvas")
+            amber = []
+            teal = 0
+            for y in range(15, 105):
+                for x in range(80, 240):
+                    r, g, b = pixel(x, y)
+                    if r > 150 and r > g + 35 and g > b + 35:
+                        amber.append(x)
+                    if g > r + 19 and b > r + 12 and g > 48:
+                        teal += 1
+            if len(amber) < 35 or teal < 150:
+                raise ValueError(f"Frame {frame}: missing 3D geometry ({len(amber)} amber, {teal} teal)")
+            amber_centers.append(round(sum(amber) / len(amber), 2))
+        text = bytes(
+            min(pixel(x, y)) > 155 for y in range(161, 175) for x in range(80, 240)
+        )
+        caption_on = 45 <= frame < 135
+        if (sum(text) >= 25) != caption_on:
+            raise ValueError(f"Frame {frame}: expected caption {caption_on}, {sum(text)} bright glyph pixels")
+        if caption_on:
+            caption_pixels.append(text)
+    if not amber_centers[0] < amber_centers[2] < amber_centers[-1]:
+        raise ValueError(f"3D foreground does not cross the screen: {amber_centers}")
+    if caption_pixels[0] == caption_pixels[-1]:
+        raise ValueError("Both cue windows show the same caption")
+    return {**report, "sampledFrames": len(frames), "occluderCentroids": amber_centers}
 
 
 def measure(workspace, evidence, tool, case, phase, iteration):
@@ -242,6 +292,8 @@ def measure(workspace, evidence, tool, case, phase, iteration):
                 row.update(validate(str(output), variant))
             elif case == "orbit":
                 row.update(validate_orbit(str(output)))
+            elif case == "hybrid":
+                row.update(validate_hybrid(str(output)))
             else:
                 row.update(validate_footage(str(output)))
         except (OSError, ValueError, subprocess.SubprocessError) as error:
@@ -258,7 +310,7 @@ def main():
     parser.add_argument("workspace", type=Path)
     parser.add_argument("evidence", type=Path)
     parser.add_argument("--blocks", type=int, default=6)
-    parser.add_argument("--case", choices=("graphics", "footage", "orbit"), default="graphics")
+    parser.add_argument("--case", choices=("graphics", "footage", "orbit", "hybrid"), default="graphics")
     parser.add_argument("--tools", nargs="+", choices=TOOLS, default=TOOLS)
     parser.add_argument("--phases", nargs="+", choices=("prepared", "source-edit", *STILL_PHASES))
     args = parser.parse_args()

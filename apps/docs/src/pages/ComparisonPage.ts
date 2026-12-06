@@ -1,12 +1,13 @@
 import { Schema } from "effect"
 import { Html } from "effect/ui/html"
 import {
+  agentFollowups,
   authoring,
   benchmarkIssue,
+  benchmarkPullRequest,
   benchmarkSources,
   cuts,
   dialogue,
-  downloadOf,
   exportCount,
   externalMeasurements,
   footageChart,
@@ -14,11 +15,17 @@ import {
   historicalFootage,
   historicalPilot,
   historicalRhythm,
+  hybridChart,
+  incrementalCharts,
   nextMeasurements,
   orbitChart,
+  previewCharts,
   revisionPilot,
   stillCharts,
   stillCount,
+  trialFiles,
+  variantChart,
+  variantPreparation,
 } from "../comparison.ts"
 import { comparisonAgentsTitle, comparisonMethodTitle, comparisonRenderTitle, comparisonTitle } from "../pageTitles.ts"
 import { SiteRoute } from "../routes.ts"
@@ -109,7 +116,7 @@ const Overview = <M>(h: Html.H<M>) =>
       h,
       "corte / Benchmarks",
       "How do video tools compare?",
-      "The same footage, graphics and 3D rendered four ways. The same editing brief given to five agent workflows.",
+      "The same footage, graphics and 3D rendered four ways. The same editing tasks given to five agent workflows.",
     ),
     h.div.class(styles.featured).children(
       h.a
@@ -152,8 +159,8 @@ const Overview = <M>(h: Html.H<M>) =>
     h.dl
       .class(styles.counts)
       .children(
-        h.div.children(h.dt.children("Validated MP4 exports"), h.dd.children(String(exportCount))),
-        h.div.children(h.dt.children("Validated stills"), h.dd.children(String(stillCount))),
+        h.div.children(h.dt.children("Core MP4 exports passed"), h.dd.children(String(exportCount))),
+        h.div.children(h.dt.children("PNG stills passed"), h.dd.children(String(stillCount))),
         h.div.children(
           h.dt.children("Dialogue deliveries rebuilt"),
           h.dd.children(
@@ -178,7 +185,10 @@ type ChartData = (typeof graphicsCharts)[number]
 
 const Chart = <M>(h: Html.H<M>, chart: ChartData, limit: number) =>
   h.figure.class(styles.chart).children(
-    h.figcaption.children(chart.label),
+    h.figcaption.children(
+      chart.label,
+      h.small.children(`${chart.rows[0]?.attempted ?? 0} attempts per tool · median and range`),
+    ),
     h.div
       .class(styles.axis)
       .attr("aria-hidden", "true")
@@ -196,7 +206,9 @@ const Chart = <M>(h: Html.H<M>, chart: ChartData, limit: number) =>
             .attr("aria-hidden", "true")
             .children(
               median === undefined ? null : h.span.class(styles.bar).style({ width: `${(100 * median) / limit}%` }),
-              ...values.map((value) => h.span.class(styles.dot).style({ left: `${(100 * value) / limit}%` })),
+              ...values.map((value, index) =>
+                h.span.class(styles.dot).style({ left: `${(100 * value) / limit}%`, top: `${1 + (index % 3) * 3}px` }),
+              ),
             ),
           h.span
             .class(styles.reading)
@@ -220,8 +232,11 @@ const Charts = <M>(h: Html.H<M>, charts: ReadonlyArray<ChartData>) => {
   return h.div.class(styles.charts).children(...charts.map((chart) => Chart(h, chart, limit)))
 }
 
-const Download = <M>(h: Html.H<M>, name: string, label = "Raw trials (JSONL)") =>
-  h.a.class(styles.dataLink).attr("href", downloadOf(name)).children(`${label} ↗`)
+const Download = <M>(h: Html.H<M>, name: keyof typeof trialFiles, label = "Download raw trials (JSONL)") =>
+  h.a
+    .class(styles.dataLink)
+    .attrs({ href: trialFiles[name], download: `${name}.jsonl` })
+    .children(`${label} ↓`)
 
 const RenderResults = <M>(h: Html.H<M>) =>
   h.div.children(
@@ -231,7 +246,7 @@ const RenderResults = <M>(h: Html.H<M>) =>
       "Time the render. Then time the edit.",
       "Every tool starts from editable source and makes a new output. A bar shows the median; dots are individual valid runs. Shorter is faster.",
     ),
-    h.div.class(styles.runline).children("Apple M5 Max · macOS 27.0.1 · Six runs per tool in each test"),
+    h.div.class(styles.runline).children("Apple M5 Max · macOS 27.0.1 · Each test has its own clock"),
     h.nav
       .class(styles.contents)
       .attr("aria-label", "Render tests")
@@ -239,7 +254,11 @@ const RenderResults = <M>(h: Html.H<M>) =>
         h.a.attr("href", "#graphics").children("2D graphics"),
         h.a.attr("href", "#footage").children("Footage + audio"),
         h.a.attr("href", "#orbit").children("3D"),
+        h.a.attr("href", "#hybrid").children("Hybrid"),
         h.a.attr("href", "#stills").children("Single frame"),
+        h.a.attr("href", "#incremental").children("Incremental export"),
+        h.a.attr("href", "#variants").children("Batch variants"),
+        h.a.attr("href", "#live-preview").children("Live preview"),
       ),
     h.section
       .class(styles.section)
@@ -311,9 +330,30 @@ const RenderResults = <M>(h: Html.H<M>) =>
       ),
     h.section
       .class(styles.section)
+      .attr("id", "hybrid")
+      .children(
+        h.p.class(styles.label).children("Test D / MP4 export"),
+        h.h2.children("Combine footage, 3D and captions"),
+        h.p
+          .class(styles.intro)
+          .children(
+            "The same six-second footage edit, now with a transparent 3D orbit in front of the clip and two timed captions. We check the original audio and frame code, plus 3D movement, caption changes and transparency.",
+          ),
+        Charts(h, [hybridChart]),
+        Frames(
+          h,
+          "hybrid",
+          95,
+          "The magenta plate is the diagnostic footage. The boxes are rendered from editable 3D; the white text is the active cue.",
+          "Each frame comes from that tool’s timed MP4, repeat run 1.",
+        ),
+        Download(h, "hybrid-exports"),
+      ),
+    h.section
+      .class(styles.section)
       .attr("id", "stills")
       .children(
-        h.p.class(styles.label).children("Test D / PNG inspection"),
+        h.p.class(styles.label).children("Test E / PNG inspection"),
         h.h2.children("Get one correct frame"),
         h.p
           .class(styles.intro)
@@ -322,6 +362,63 @@ const RenderResults = <M>(h: Html.H<M>) =>
           ),
         Charts(h, stillCharts),
         Download(h, "graphics-stills"),
+      ),
+    h.section
+      .class(styles.section)
+      .attr("id", "incremental")
+      .children(
+        h.p.class(styles.label).children("Test F / One tool, two modes"),
+        h.h2.children("Change only the end card"),
+        h.p
+          .class(styles.intro)
+          .children(
+            "In corte, the same edit changes the closing accent and leaves the first two scenes intact. Both paths make a new MP4. The incremental path starts with a cache seeded by an earlier export.",
+          ),
+        Charts(h, incrementalCharts),
+        h.p
+          .class(styles.insight)
+          .children(
+            "The cache avoided drawing 339 of 360 frames in every run. Wall-clock times still overlap on this very light scene. Seeding the cache is timed separately in the raw trials.",
+          ),
+        Download(h, "graphics-incremental"),
+      ),
+    h.section
+      .class(styles.section)
+      .attr("id", "variants")
+      .children(
+        h.p.class(styles.label).children("Test G / Reuse the project"),
+        h.h2.children("Export five versions without editing any code"),
+        h.p
+          .class(styles.intro)
+          .children(
+            "Each batch makes the same five MP4s, each with its own accent color passed as a runtime input. Three batches per tool. The chart sums the five export commands; one-time preparation is separate.",
+          ),
+        Charts(h, [variantChart]),
+        h.p
+          .class(styles.insight)
+          .children(
+            `fframes reused the compiled binary (build: ${formatSeconds(variantPreparation.fframes)}). Remotion reused the prepared bundle (bundle: ${formatSeconds(variantPreparation.remotion)}) but started Chrome for each export. corte passed JSON props; HyperFrames supplied composition variables.`,
+          ),
+        Download(h, "graphics-variants"),
+      ),
+    h.section
+      .class(styles.section)
+      .attr("id", "live-preview")
+      .children(
+        h.p.class(styles.label).children("Test H / Live browser editors"),
+        h.h2.children("Wait for the correct frame in preview"),
+        h.p
+          .class(styles.intro)
+          .children(
+            "Open starts the editor server and visits it from an already-running Chrome. Save changes the accent while the tab stays open. A screenshot must contain the expected rendered colors; server readiness alone does not count.",
+          ),
+        Charts(h, previewCharts),
+        h.p
+          .class(styles.insight)
+          .children(
+            "Two Remotion edit trials timed out in the screenshot sampler. The chart retains 4 of 6 observed values; those timeouts do not establish an editor failure. The native fframes window is outside this browser test.",
+          ),
+        Download(h, "graphics-preview"),
       ),
     h.p
       .class(styles.references)
@@ -352,6 +449,54 @@ const CueMap = <M>(h: Html.H<M>) =>
       ),
     ),
   )
+
+const FollowupCase = <M>(h: Html.H<M>, test: (typeof agentFollowups)[number]) =>
+  h.details
+    .class(styles.disclosure)
+    .attr("id", test.id)
+    .children(
+      h.summary.children(
+        h.strong.children(test.title),
+        h.span.children(
+          `${test.runs.reduce((sum, run) => sum + run.pairs, 0)}/${test.runs.reduce((sum, run) => sum + run.initial.length, 0)} attempts rebuilt both phases`,
+        ),
+      ),
+      h.p.children(test.brief),
+      h.div.class(styles.agentRows).children(
+        ...test.runs.map(({ tool, initial, revision }) =>
+          h.article.class(styles.agentRow).children(
+            h.h3.children(tool),
+            h.dl.children(
+              ...[
+                { label: "Initial", trials: initial },
+                { label: "Revision", trials: revision },
+              ].map(({ label, trials }) =>
+                h.div.children(
+                  h.dt.children(label),
+                  h.dd
+                    .class(styles.outcome)
+                    .children(`${trials.filter((trial) => trial.replayPassed).length}/${trials.length} rebuilt`),
+                  h.small.children(
+                    trials
+                      .map((trial) => {
+                        if (trial.status === "skipped_after_invalid_initial") return "Skipped"
+                        if (trial.ms === undefined) return "Missing"
+                        return `${formatSeconds(trial.ms, 1)}${trial.replayPassed ? "" : " · failed"}`
+                      })
+                      .join(" / "),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+      test.id === "footage"
+        ? h.p.children(
+            "In Bash / FFmpeg's first attempt, the audio was one second ahead of the picture. That delivery failed the initial checks and its revision was skipped.",
+          )
+        : null,
+    )
 
 const AgentResults = <M>(h: Html.H<M>) =>
   h.div.children(
@@ -407,6 +552,20 @@ const AgentResults = <M>(h: Html.H<M>) =>
       .children(
         "Session time includes reading, editing, rendering and checking. ",
         Download(h, "dialogue-agents", "Session logs and check outcomes"),
+      ),
+    h.section
+      .class(styles.section)
+      .attr("id", "follow-ups")
+      .children(
+        h.p.class(styles.label).children("Two separate follow-up cohorts"),
+        h.h2.children("Rhythm and footage"),
+        h.p
+          .class(styles.intro)
+          .children(
+            "Each brief starts with fresh projects. A revision starts only after the first film passes. Results count full attempts, including invalid and skipped phases; session durations appear in attempt order.",
+          ),
+        ...agentFollowups.map((test) => FollowupCase(h, test)),
+        Download(h, "beat-footage-agents", "Download rhythm and footage sessions (JSONL)"),
       ),
     h.section
       .class(styles.section)
@@ -496,7 +655,7 @@ const Method = <M>(h: Html.H<M>) =>
             ),
             h.dt.children("Run order"),
             h.dd.children(
-              "Six serial blocks per test, in seeded shuffled order. We publish the median and observed range; the range is not a confidence interval.",
+              "Six serial blocks per core test, three for the five-variant batch. Tools rotate within each test. The observed range spans the successful trials; failed counts remain visible.",
             ),
             h.dt.children("Output equivalence"),
             h.dd.children(
@@ -505,7 +664,11 @@ const Method = <M>(h: Html.H<M>) =>
           ),
         h.p
           .class(styles.references)
-          .children(h.a.attr("href", benchmarkSources).children("Fixture source, commands and all conditions ↗")),
+          .children(
+            h.a.attr("href", benchmarkSources).children("Fixture source, commands and all conditions ↗"),
+            " · ",
+            h.a.attr("href", benchmarkPullRequest).children("Benchmark changes on GitHub ↗"),
+          ),
       ),
     h.section
       .class(styles.section)
@@ -516,12 +679,14 @@ const Method = <M>(h: Html.H<M>) =>
           .children(
             "Each workflow gets the same objective brief, assets, session limit and model. Tools and documentation are installed first. The revision runs in a fresh session against the original source with a new WAV. A clean replay uses the saved source and installed dependencies, with no earlier outputs.",
           ),
-        h.p
-          .class(styles.intro)
-          .children(
-            "The agent prompt disallowed internet access, but the sandbox did not enforce it. fframes used the CPU backend in that sandbox. Bash / FFmpeg was the general-purpose arm, with no video framework. One session per phase is a calibration, not a typical success rate.",
-          ),
-        Download(h, "dialogue-agents", "Download dialogue results"),
+          h.p
+            .class(styles.intro)
+            .children(
+              "The agent prompt disallowed internet access, but the sandbox did not enforce it. fframes used the CPU backend in that sandbox. Bash / FFmpeg was the general-purpose arm, with no video framework. One session per phase is a calibration, not a typical success rate.",
+            ),
+          Download(h, "dialogue-agents", "Download dialogue results"),
+          " · ",
+          Download(h, "beat-footage-agents", "Download rhythm and footage results"),
       ),
     h.section
       .class(styles.section)

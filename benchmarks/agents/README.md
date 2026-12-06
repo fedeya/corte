@@ -14,6 +14,7 @@ sounds the brief supplies, which an agent has to read rather than be told.
 | [`setup.sh`](setup.sh) | Makes a fresh project for one run of one arm: the tool, its official docs, the brief, `./render` |
 | [`revise.sh`](revise.sh) | Turns a delivered film into the start of its revision: new takes, `REVISION.md` |
 | [`replay.sh`](replay.sh) | Rebuilds an audited delivery in a new directory and checks it; for dialogue, `retake` swaps only the WAV |
+| [`calibrate.py`](calibrate.py) | Runs the common Codex cohorts in preinstalled projects and checks the first delivery before permitting a revision |
 | [`prompt.md`](prompt.md) | The task text every session gets, the same for every arm |
 | [`score.ts`](score.ts) | Scores a directory of runs: the checker, renders, usage, what the revision changed |
 | [`bench` branch](https://github.com/fedeya/corte/tree/bench) | Each run's data and what it found, one folder a run, kept apart from the code |
@@ -62,6 +63,13 @@ own skills by walking up from its project, as opencode found `.claude/skills/cor
 open a pull request against the [`bench` branch](https://github.com/fedeya/corte/tree/bench) with a
 folder named for its day and what it measured: its `README.md`, `results.json`, usage, and what each
 session wrote as patches, as the runs there do.
+
+For the common Codex calibration, install the five projects named `<arm>-<brief>-<session>` inside
+`$RUNS/projects` first. Then run `python3 benchmarks/agents/calibrate.py "$RUNS" beat --iteration 1`.
+Once the delivery scripts are reviewed, replay valid sessions into
+`$RUNS/replay/<arm>-<brief>-<session>-<phase>` with `replay.sh`.
+`python3 benchmarks/agents/calibrate.py "$RUNS" beat --collect --iteration 1` prints the planned
+phases with delivery, checker and replay statuses, diagnostic failures, and usage when reported.
 
 What's held fixed: the model, the prompt, the brief and its sounds, and each framework at a pinned
 version with its supplied docs (see `setup.sh`). What's measured: whether the film passes, renders,

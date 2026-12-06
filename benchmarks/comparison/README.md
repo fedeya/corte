@@ -9,10 +9,11 @@ are separate experiments.
 | `graphics` | 360 frames, 1920×1080, 30 fps, silent H.264 | Frame count and color at ten cues: the entrance, chart, hard cuts, wipe, end card and changed accent |
 | `footage` | 180 frames, 640×360, 30 fps, H.264/AAC | Second 2 through second 6 of the same synthetic clip, surrounded by one-second plates; reads frame numbers encoded in the footage and independently times the audio |
 | `orbit` | 150 frames, 1280×720, 30 fps, silent H.264 | Two editable cuboids, one light and a camera orbit; verifies the foreground piece crosses and covers the body in three sampled poses |
+| `hybrid` | 180 frames, 640×360, 30 fps, H.264/AAC | Same trim and source audio, plus transparent 3D compositing and two timed captions; checks the embedded source frame, audio, captions and moving foreground |
 
-The footage clip is intentionally diagnostic, not a realistic promo. It has no captions.
-The orbit allows differences in shading, antialiasing and codec output. It excludes transparency,
-complex glTF materials, HDR environments, instancing, and shadows on composited footage.
+The footage clip's magenta field and black-and-white cells make it a machine-readable frame ruler.
+The orbit and hybrid allow differences in shading, antialiasing and encoding. Neither exercises
+complex glTF, HDR, instancing or shadows cast onto footage.
 
 ## Reproduce
 
@@ -22,7 +23,7 @@ The 3D setup links the workspace's native renderer into the locally packed corte
 
 ```sh
 WORK=$(mktemp -d)
-for case in graphics footage orbit; do
+for case in graphics footage orbit hybrid; do
   bash benchmarks/comparison/setup.sh "$WORK/$case" "$case"
   python3 benchmarks/comparison/run.py "$WORK/$case" "$WORK/$case-exports" --case "$case"
 done
@@ -59,6 +60,34 @@ encode path; no common FFmpeg binary was substituted.
 
 `trials.jsonl` is written beside the movies and logs. The included [results](results) retain
 the measured wall times, observed checks, and commands with machine-local paths removed.
+The docs’ labeled thumbnails are decoded from measured MP4s. Graphics uses frame 180, source-edit
+block 6; footage frame 80 and orbit frame 74, both from prepared block 1; hybrid uses frame 95
+from prepared block 1. Each tool's thumbnail is decoded from its own output and resized to 480×270.
+
+## Iterating
+
+Use a disposable graphics workspace for these tests:
+
+```sh
+python3 benchmarks/comparison/workflows.py "$WORK/graphics" "$WORK/incremental" incremental
+python3 benchmarks/comparison/workflows.py "$WORK/graphics" "$WORK/variants" variants --blocks 3
+```
+
+The incremental test changes only the last accent while validating that earlier accents stay
+original. Seed a fresh cache per block, then compare a normal export with a second incremental
+export in randomized order. Cache creation is timed separately.
+
+Variants export five accent values with no source changes. fframes keeps its release binary
+and passes the color as a runtime argument. Remotion reuses a bundle and launches a new browser
+per CLI render. corte takes JSON props; HyperFrames takes `--variables-file`. Preparation and
+each variant's validation are outside the export sum.
+
+For interactive preview, run `preview.mjs` beside an install of `playwright-core`, with a graphics
+workspace, a new evidence path and the Chrome executable. If copied outside this directory, set
+`BENCHMARK_FIXTURES` to its path. The script clocks launch to the first visibly correct frame in
+an already running browser, then save to a new correct frame with the tab open. For corte it runs
+the same Bun watcher that the CLI starts, directly, to keep shutdown inside the process group.
+It tests three browser editors; fframes's native preview needs different instrumentation.
 
 ## Agent dialogue calibration
 
@@ -79,3 +108,8 @@ installed dependencies but no preceding MP4. It then repeated the revised build 
 WAV in place of the 1.8-second WAV and no other source changes. Agent session durations include
 thinking, editing, checking, and setup work inside the session. They do not estimate repeatable
 success rates, isolated render speed, or creative preference.
+
+The rhythm and footage runs used [`calibrate.py`](../agents/calibrate.py) with the same model and
+limit. An invalid initial delivery blocks its revision. The
+[`results/beat-footage-agents.jsonl`](results/beat-footage-agents.jsonl) file retains both phases of
+all planned attempts. [Blind creative judging](../agents/creative) is a separate study.

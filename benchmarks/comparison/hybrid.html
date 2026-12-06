@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Footage and orbit</title>
+  <style>
+    @font-face { font-family: BenchMono; src: url("assets/JetBrainsMono-Medium.ttf"); }
+    body { margin: 0; }
+    #hybrid { position: relative; width: 640px; height: 360px; }
+    .clip { position: absolute; inset: 0; }
+    video { width: 100%; height: 100%; object-fit: cover; }
+    #picture, #caption { position: absolute; }
+    #caption { background: #151922; color: #fff; text-align: center; font: 20px/32px BenchMono; }
+  </style>
+</head>
+<body>
+  <div id="hybrid" data-composition-id="hybrid" data-no-timeline
+       data-start="0" data-duration="6" data-width="640" data-height="360">
+    <div id="red" class="clip" data-start="0" data-duration="1" style="background: #f00"></div>
+    <video id="demo" class="clip" data-start="1" data-duration="4" data-playback-start="2"
+           src="assets/demo.mp4" data-has-audio="true" playsinline></video>
+    <div id="blue" class="clip" data-start="5" data-duration="1" style="background: #00f"></div>
+    <canvas id="picture" hidden></canvas>
+    <div id="caption" hidden></div>
+  </div>
+  <script type="module" src="./orbit-browser.js"></script>
+</body>
+</html>

@@ -1,9 +1,25 @@
 import { Schema } from "effect"
 import graphicsLog from "../../../benchmarks/comparison/results/graphics-exports.jsonl?raw"
+import graphicsDownload from "../../../benchmarks/comparison/results/graphics-exports.jsonl?url"
 import stillsLog from "../../../benchmarks/comparison/results/graphics-stills.jsonl?raw"
+import stillsDownload from "../../../benchmarks/comparison/results/graphics-stills.jsonl?url"
 import footageLog from "../../../benchmarks/comparison/results/footage-exports.jsonl?raw"
+import footageDownload from "../../../benchmarks/comparison/results/footage-exports.jsonl?url"
 import orbitLog from "../../../benchmarks/comparison/results/orbit-exports.jsonl?raw"
+import orbitDownload from "../../../benchmarks/comparison/results/orbit-exports.jsonl?url"
+import hybridLog from "../../../benchmarks/comparison/results/hybrid-exports.jsonl?raw"
+import hybridDownload from "../../../benchmarks/comparison/results/hybrid-exports.jsonl?url"
+import incrementalLog from "../../../benchmarks/comparison/results/graphics-incremental.jsonl?raw"
+import incrementalDownload from "../../../benchmarks/comparison/results/graphics-incremental.jsonl?url"
+import variantsLog from "../../../benchmarks/comparison/results/graphics-variants.jsonl?raw"
+import variantsDownload from "../../../benchmarks/comparison/results/graphics-variants.jsonl?url"
+import variantPrep from "../../../benchmarks/comparison/results/graphics-variants-preparation.json?raw"
+import previewLog from "../../../benchmarks/comparison/results/graphics-preview.jsonl?raw"
+import previewDownload from "../../../benchmarks/comparison/results/graphics-preview.jsonl?url"
 import dialogueLog from "../../../benchmarks/comparison/results/dialogue-agents.jsonl?raw"
+import dialogueDownload from "../../../benchmarks/comparison/results/dialogue-agents.jsonl?url"
+import moreAgentLog from "../../../benchmarks/comparison/results/beat-footage-agents.jsonl?raw"
+import moreAgentDownload from "../../../benchmarks/comparison/results/beat-footage-agents.jsonl?url"
 
 // The charts and tables read the same trial records that a reader can download.
 export const benchmarkIssue = "https://github.com/fedeya/corte/issues/61"
@@ -42,6 +58,21 @@ const AgentTrial = Schema.fromJsonString(
   }),
 )
 
+const FollowupTrial = Schema.fromJsonString(
+  Schema.Struct({
+    tool: Schema.Literals([...renderTools, "general"]),
+    brief: Schema.Literals(["beat", "footage"]),
+    phase: Schema.Literals(["initial", "revision"]),
+    attempt: Schema.Int,
+    status: Schema.String,
+    ms: Schema.optional(Schema.Finite),
+    delivered: Schema.Boolean,
+    passed: Schema.Boolean,
+    replayPassed: Schema.Boolean,
+    failed: Schema.Array(Schema.String),
+  }),
+)
+
 const renderTrials = (log: string) =>
   log
     .trim()
@@ -49,9 +80,14 @@ const renderTrials = (log: string) =>
     .map((line) => Schema.decodeSync(RenderTrial)(line))
     .filter((trial) => trial.block > 0)
 
-const chart = (label: string, trials: ReadonlyArray<typeof RenderTrial.Type>, phase: string) => ({
+const chart = (
+  label: string,
+  trials: ReadonlyArray<typeof RenderTrial.Type>,
+  phase: string,
+  tools: ReadonlyArray<(typeof renderTools)[number]> = renderTools,
+) => ({
   label,
-  rows: renderTools.map((tool) => {
+  rows: tools.map((tool) => {
     const rows = trials.filter((trial) => trial.phase === phase && trial.tool === tool)
     const values = rows.flatMap((trial) => (trial.passed ? [trial.renderMs] : [])).sort((a, b) => a - b)
     const lower = values[Math.floor((values.length - 1) / 2)]
@@ -69,6 +105,11 @@ const graphics = renderTrials(graphicsLog)
 const stills = renderTrials(stillsLog)
 const footage = renderTrials(footageLog)
 const orbit = renderTrials(orbitLog)
+const hybrid = renderTrials(hybridLog)
+const incremental = renderTrials(incrementalLog)
+const variants = renderTrials(variantsLog)
+const previews = renderTrials(previewLog)
+const browserTools = ["corte", "hyperframes", "remotion"] as const
 export const graphicsCharts = [
   chart("Export again", graphics, "prepared"),
   chart("Save a color change and export", graphics, "source-edit"),
@@ -79,10 +120,33 @@ export const stillCharts = [
 ]
 export const footageChart = chart("Export picture and sound", footage, "prepared")
 export const orbitChart = chart("Draw the scene and export", orbit, "prepared")
-export const exportCount = [...graphics, ...footage, ...orbit].filter((trial) => trial.passed).length
+export const hybridChart = chart("Composite the layers and export", hybrid, "prepared")
+export const incrementalCharts = [
+  chart("Full export after the edit", incremental, "full-edit", ["corte"]),
+  chart("Incremental export after the edit", incremental, "incremental-edit", ["corte"]),
+]
+export const variantChart = chart("Five MP4s with five different accents", variants, "variants")
+export const previewCharts = [
+  chart("Open on a correct frame", previews, "preview-open", browserTools),
+  chart("Save with the editor already open", previews, "preview-edit", browserTools),
+]
+export const variantPreparation = Schema.decodeSync(
+  Schema.fromJsonString(Schema.Struct({ fframes: Schema.Finite, remotion: Schema.Finite })),
+)(variantPrep)
+export const exportCount = [...graphics, ...footage, ...orbit, ...hybrid].filter((trial) => trial.passed).length
 export const stillCount = stills.filter((trial) => trial.passed).length
-export const downloadOf = (name: string) =>
-  `https://raw.githubusercontent.com/fedeya/corte/7c20c52814898936666fa4c8381e7ad08a4f60f7/benchmarks/comparison/results/${name}.jsonl`
+export const trialFiles = {
+  "graphics-exports": graphicsDownload,
+  "graphics-stills": stillsDownload,
+  "graphics-incremental": incrementalDownload,
+  "graphics-variants": variantsDownload,
+  "graphics-preview": previewDownload,
+  "footage-exports": footageDownload,
+  "orbit-exports": orbitDownload,
+  "hybrid-exports": hybridDownload,
+  "dialogue-agents": dialogueDownload,
+  "beat-footage-agents": moreAgentDownload,
+}
 
 const dialogueTrials = dialogueLog
   .trim()
@@ -97,6 +161,40 @@ export const dialogue = [...renderTools, "general" as const].map((tool) => {
     retake: trials.find((trial) => trial.phase === "retake"),
   }
 })
+
+const followups = moreAgentLog
+  .trim()
+  .split("\n")
+  .map((line) => Schema.decodeSync(FollowupTrial)(line))
+export const agentFollowups = [
+  {
+    id: "beat",
+    title: "Cut on the beat",
+    brief: "Change the click from 120 to 100 BPM, swap two bars and preserve the timed flashes and hit.",
+  },
+  {
+    id: "footage",
+    title: "Retime a clip and its audio",
+    brief: "Change the trim and speed, keep original audio in sync, and preserve the opening and closing plates.",
+  },
+].map(({ id, title, brief }) => ({
+  id,
+  title,
+  brief,
+  runs: [...renderTools, "general" as const].map((tool) => {
+    const trials = followups.filter((trial) => trial.brief === id && trial.tool === tool)
+    const initial = trials.filter((trial) => trial.phase === "initial")
+    const revision = trials.filter((trial) => trial.phase === "revision")
+    return {
+      tool: toolNames[tool],
+      initial,
+      revision,
+      pairs: initial.filter(
+        (run) => run.replayPassed && revision.some((next) => next.attempt === run.attempt && next.replayPassed),
+      ).length,
+    }
+  }),
+}))
 
 export const revisionPilot = {
   date: "December 6, 2026",
@@ -253,14 +351,14 @@ export const nextMeasurements = [
     output: "Success rates · cost · variation across briefs",
   },
   {
-    title: "Keep the preview open",
-    note: "Measure first interactive preview and save-to-correct-frame with each tool’s live editor. Measure parameter-only variant batches and track memory across child processes.",
-    output: "Live preview · retained processes · memory",
+    title: "Measure the native fframes preview",
+    note: "Measure first frame and save-to-correct-frame in its native window. Test retained browser processes and memory alongside the measured prebuilt bundle and binary.",
+    output: "Native preview · retained processes · memory",
   },
   {
-    title: "Combine footage, captions and 3D",
-    note: "Put a live 3D scene over footage, add captions and check picture and sound against the same edit. Test HDR and shadow catching separately.",
-    output: "Hybrid composition · advanced 3D coverage",
+    title: "Stress more demanding 3D scenes",
+    note: "Try complex assets, HDR, and shadows cast onto footage. The hybrid test uses simple boxes, clean transparency and two fixed caption cues.",
+    output: "Advanced 3D coverage",
   },
   {
     title: "Judge the finished video blind",
