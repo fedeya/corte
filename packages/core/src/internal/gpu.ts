@@ -152,6 +152,17 @@ export interface Shader {
 }
 
 /**
+ * A texture of one frame, drawn for it: a picture of colors, or, not `color`, of numbers read as
+ * they are, as a normal map's.
+ *
+ * @category services
+ */
+export interface FrameTexture {
+  readonly canvas: Canvas
+  readonly color: boolean
+}
+
+/**
  * A world's frame as the renderer reads it: its settings as JSON, a row of floats a thing, and its
  * skins' joints.
  *
@@ -189,12 +200,13 @@ export interface Stage {
   readonly addTexture: (texture: Canvas, pixelated: boolean, color: boolean) => Effect.Effect<number, GpuError>
   /**
    * Draws `frames`, averaged as exposures, into `canvas`, straight RGBA at its size, off the main
-   * thread; `textures` are this frame's own, numbered after the stage's.
+   * thread; `textures` are this frame's own, numbered after the stage's, each holding colors or,
+   * not `color`, numbers read as they are, as a normal map's.
    */
   readonly render: (
     canvas: Canvas,
     frames: ReadonlyArray<WorldFrame>,
-    textures: ReadonlyArray<Canvas>,
+    textures: ReadonlyArray<FrameTexture>,
   ) => Effect.Effect<void, GpuError>
 }
 
@@ -386,7 +398,7 @@ const renderer = Effect.fnUntraced(function* (addon: Effect.Effect<unknown, GpuE
         call("addTexture", decodeIndex, (): unknown =>
           Reflect.apply(methods.addTexture, made, [width, height, rgba, pixelated, color]),
         ),
-      render: (canvas: Canvas, frames: ReadonlyArray<WorldFrame>, textures: ReadonlyArray<Canvas>) =>
+      render: (canvas: Canvas, frames: ReadonlyArray<WorldFrame>, textures: ReadonlyArray<FrameTexture>) =>
         drawn(permits, "space", (): unknown =>
           Reflect.apply(methods.render, made, [
             canvas.width,
@@ -394,7 +406,13 @@ const renderer = Effect.fnUntraced(function* (addon: Effect.Effect<unknown, GpuE
             frames.map(({ json }) => json),
             frames.map(({ rows }) => rows),
             frames.map(({ palette }) => palette),
-            textures.map(({ width, height, rgba }) => ({ width, height, rgba, pixelated: false })),
+            textures.map(({ canvas: { width, height, rgba }, color }) => ({
+              width,
+              height,
+              rgba,
+              pixelated: false,
+              color,
+            })),
             canvas.rgba,
           ]),
         ),

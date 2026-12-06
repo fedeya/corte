@@ -10,6 +10,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner"
 import { FfmpegUnavailableError } from "./internal/ffmpeg.ts"
 import {
   InvalidSurfacesError,
+  InvalidTangentsError,
   MeshUnreadableError,
   SpaceError,
   TextureDecodeError,
@@ -1071,6 +1072,7 @@ export {
   InvalidGltfError,
   InvalidObjError,
   InvalidSurfacesError,
+  InvalidTangentsError,
   MeshUnreadableError,
   SpaceError,
   TextureDecodeError,
@@ -1090,6 +1092,25 @@ const surfacesIssue = (mesh: Mesh): string | undefined => {
     if (material === undefined) continue
     const decoded = Schema.decodeResult(Material)(material)
     if (Result.isFailure(decoded)) return `Surface ${index}'s material is wrong: ${decoded.failure.message}`
+  }
+  return undefined
+}
+
+/**
+ * What's wrong with a mesh's tangents, if anything: four numbers a vertex, a direction and a side
+ * of 1 or -1.
+ */
+const tangentsIssue = ({ tangents, positions }: Mesh): string | undefined => {
+  if (tangents === undefined) return undefined
+  const vertices = positions.length / 3
+  if (tangents.length !== vertices * 4) {
+    return `Its tangents are ${tangents.length} numbers; its ${vertices} vertices need four each, x, y, z and a side of 1 or -1`
+  }
+  for (let vertex = 0; vertex < vertices; vertex++) {
+    const t = (k: number) => tangents[vertex * 4 + k] ?? 0
+    if (!(Math.hypot(t(0), t(1), t(2)) > 1e-6) || Math.abs(t(3)) !== 1) {
+      return `Vertex ${vertex}'s tangent is [${[0, 1, 2, 3].map(t).join(", ")}]: it needs a direction, the way its texture's u grows along the surface, and a side of 1 or -1. Leave tangents out to have them made`
+    }
   }
   return undefined
 }
@@ -1449,7 +1470,8 @@ export const Material = Schema.Struct({
    * How much its normal map tilts its light, as a glTF normal map's `scale` and Blender's Normal
    * Map strength say: 1 by default, as the map was made; 0 flat, as if it had none; 2 twice as
    * deep. Below 0 it turns ridges into grooves. A glTF model's surfaces say their own, which this
-   * goes over: `materials: { Visor: { normalScale: 0 } }` smooths a helmet's scratched visor.
+   * goes over: `materials: { Visor: { normalScale: 0 } }` smooths a helmet's scratched visor. A
+   * thing's own `normalMap` is as deep as the thing says, not as the file said for its own maps.
    */
   normalScale: Schema.optionalKey(Schema.Finite),
 })
@@ -1504,13 +1526,15 @@ export const Thing = Schema.Struct({
    */
   texture: Schema.optionalKey(Schema.NonEmptyString),
   /**
-   * A normal map by name, one the source holds in its `normalMaps`, laid over the mesh by its
-   * texture coordinates as `texture` is: the fine relief of a surface, its weave, grain,
-   * scratches or brushing, as light falls on it, without the triangles to make it. Each pixel is
-   * a direction, red across the picture, green up it and blue out of the surface, as glTF, three.js
-   * and Blender's maps hold them: the flat blue of `#8080FF` leaves the surface as it is. It shades
-   * the surface and its reflections, not its outline or its shadows; `material.normalScale` says
-   * how much. It goes over the normal maps its mesh's surfaces hold, as a glTF model's do.
+   * A normal map by name, laid over the mesh by its texture coordinates as `texture` is: one the
+   * source holds in its `normalMaps`, or one of the frame's own, an `h.texture` inside the
+   * `h.pixels`, for relief that moves, as ripples on water. It's the fine relief of a surface, its
+   * weave, grain, scratches or brushing, as light falls on it, without the triangles to make it.
+   * Each pixel is a direction, red across the picture, green up it and blue out of the surface, as
+   * glTF, three.js and Blender's maps hold them: the flat blue of `#8080FF` leaves the surface as
+   * it is. It shades the surface and its reflections, not its outline, its shadows or a clear coat
+   * over it; `material.normalScale` says how much. It goes over the normal maps its mesh's surfaces
+   * hold, as a glTF model's do, on every surface.
    */
   normalMap: Schema.optionalKey(Schema.NonEmptyString),
   /** Whether it casts a shadow when the lights cast them: true by default. A floor needn't. */
@@ -1971,7 +1995,8 @@ export const source = <const Names extends string>(
     readonly textures?: Readonly<Record<string, Texture | ImageFile>>
     /**
      * Normal maps, by the name a thing's `normalMap` gives: pictures whose pixels are read as
-     * directions, as they are, where a texture's are colors.
+     * directions, as they are, where a texture's are colors. Their alpha goes unread: a normal map
+     * makes no holes. Take a map made green up, OpenGL's way, as `_NormalGL` files are.
      */
     readonly normalMaps?: Readonly<Record<string, Texture | ImageFile>>
   },
@@ -2046,14 +2071,18 @@ export const source = <const Names extends string>(
       const own: Record<string, Texture> = {}
       const held = new Map<Uint8Array, Texture>()
       for (const [key, mesh] of Object.entries(loaded)) {
-        const issue = surfacesIssue(mesh)
-        if (issue !== undefined) {
+        const surfaces = surfacesIssue(mesh)
+        const tangents = tangentsIssue(mesh)
+        const wrong =
+          surfaces !== undefined
+            ? new InvalidSurfacesError({ issue: surfaces })
+            : tangents !== undefined
+              ? new InvalidTangentsError({ issue: tangents })
+              : undefined
+        if (wrong !== undefined) {
           return yield* new Pixels.SourceError({
             source: name,
-            reason: new Pixels.PartUnreadableError({
-              part: key,
-              cause: spaceError(new InvalidSurfacesError({ issue })),
-            }),
+            reason: new Pixels.PartUnreadableError({ part: key, cause: spaceError(wrong) }),
           })
         }
         if (mesh.image !== undefined) own[key] = yield* decodeHeld(`${key}'s texture`, mesh.image)

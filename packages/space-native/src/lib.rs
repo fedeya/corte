@@ -1266,7 +1266,8 @@ impl Stage {
         let frame_materials: Vec<wgpu::BindGroup> = frame_textures
             .iter()
             .map(|texture| {
-                let view = upload_texture(device, &gpu.queue, texture.width, texture.height, &texture.rgba, Holds::Color);
+                let holds = if texture.color { Holds::Color } else { Holds::Data };
+                let view = upload_texture(device, &gpu.queue, texture.width, texture.height, &texture.rgba, holds);
                 material(device, &gpu.material_layout, &view, if texture.pixelated { &gpu.pixelated_sampler } else { &gpu.smooth_sampler })
             })
             .collect();
@@ -1372,13 +1373,15 @@ impl Task for Render {
     }
 }
 
-/// A texture of this frame: its size, its straight RGBA, and whether it keeps its texels square.
+/// A texture of this frame: its size, its straight RGBA, whether it keeps its texels square, and
+/// whether it holds colors, encoded as sRGB, or numbers read as they are, as a normal map's.
 #[napi(object)]
 pub struct FrameTexture {
     pub width: u32,
     pub height: u32,
     pub rgba: Uint8Array,
     pub pixelated: bool,
+    pub color: bool,
 }
 
 /// The meshes and textures one source of 3D draws with, on the process's GPU.

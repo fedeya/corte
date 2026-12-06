@@ -692,10 +692,11 @@ h.pixels
   Textures: RGBA from code, or `Space.image(url, { sampling })`. Normal maps go apart, in
   `normalMaps` (their pixels are directions, read as numbers, not colors): a thing's
   `normalMap: "grain"` lays one by its texture coordinates, as `texture` does, for leather, weave,
-  scratches or brushed metal without the triangles; red tilts toward the picture's right, green
-  toward its top (glTF's and three.js's way; flip a DirectX map's green with
+  scratches or brushed metal without the triangles, or names an `h.texture` drawn every frame for
+  moving relief (ripples); red tilts toward the picture's right, green toward its top (take
+  `_NormalGL` maps; a DirectX one silently shows dents for bumps: flip its green with
   `-vf lutrgb=g=negval`), `#8080FF` is flat, and `material.normalScale` (1 by default, 0 flat)
-  says how much. It shades, it doesn't move outlines or shadows. Tangents are made as MikkTSpace
+  says how much. It shades, it doesn't move outlines, shadows or a clear coat. Tangents are made as MikkTSpace
   does unless the mesh holds its own `tangents`. A thing's `mesh` is one of the
   source's keys, checked by the compiler; a world or a thing built in a helper is typed
   `Space.World<Space.MeshName<typeof Stage>>`, or by only the names it uses,

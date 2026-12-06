@@ -525,6 +525,12 @@ const fromGltf = (
             0
           for (let item = 0; item < position.count; item++) {
             const [x, y, z, w] = [0, 1, 2, 3].map((k) => along.value(item, k))
+            // A file's tangent that's no direction, as on a degenerate triangle, can't be laid by:
+            // its mesh's tangents are made instead, as MikkTSpace makes them for every vertex.
+            if (!(Math.hypot(x ?? 0, y ?? 0, z ?? 0) > 1e-6)) {
+              everyTangent = false
+              break
+            }
             tangents.push(
               ...normalize([
                 m(0) * (x ?? 0) + m(4) * (y ?? 0) + m(8) * (z ?? 0),

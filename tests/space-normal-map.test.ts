@@ -1,6 +1,7 @@
 import { expect, it } from "@effect/vitest"
 import { Effect } from "effect"
 import { Space } from "corte"
+import type { Pixels } from "corte"
 import { spaceBuild, withGpu } from "./support.ts"
 import * as MeshFiles from "../packages/core/src/internal/mesh-files.ts"
 
@@ -27,12 +28,13 @@ const glbOf = (json: string, binary: Uint8Array) => {
 // The picture a normal map's bumps are in, as a file holds it.
 const bumps = new Uint8Array([137, 80, 78, 71, 5, 6, 7, 8])
 
-// A square facing +z with texture coordinates, its tangents along +x when `tangents`, under a node
-// that `turns` it a quarter round z or `mirrors` it across x, made of a material whose normal map
-// is `bumps`, read by `texCoord` and scaled by `scale`, or unlit.
+// A square facing +z with texture coordinates, its tangents along +x when `tangents`, the first
+// none when `degenerate`, under a node that `turns` it a quarter round z or `mirrors` it across x,
+// made of a material whose normal map is `bumps`, read by `texCoord` and scaled by `scale`, or unlit.
 const relieved = (
   options: {
     readonly tangents?: boolean
+    readonly degenerate?: boolean
     readonly node?: "turns" | "mirrors"
     readonly texCoord?: number
     readonly scale?: number
@@ -43,6 +45,7 @@ const relieved = (
   const indices = new Uint16Array([0, 1, 2, 0, 2, 3])
   const coordinates = new Float32Array([0, 1, 1, 1, 1, 0, 0, 0])
   const tangents = new Float32Array([1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1])
+  if (options.degenerate === true) tangents.fill(0, 0, 3)
   const parts = [positions, indices, coordinates, tangents, bumps]
   const offsets = [0]
   for (const [index, part] of parts.entries()) offsets.push((offsets[index] ?? 0) + Math.ceil(part.byteLength / 4) * 4)
@@ -115,8 +118,10 @@ it.effect("reads a glTF material's normal map, its scale, and the tangents its m
     expect(rounded(mesh.tangents)).toEqual([1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1])
     // glTF's scale of 1, said or not, is the map as it was made: nothing to say.
     expect((yield* MeshFiles.glb(relieved())).surfaces?.[0]?.material).toEqual({ roughness: 0.6, metalness: 0 })
-    // Without tangents of its own, it holds none, and they're made when it's drawn.
+    // Without tangents of its own, it holds none, and they're made when it's drawn; so too when
+    // one of the file's is no direction, as on a degenerate triangle.
     expect((yield* MeshFiles.glb(relieved())).tangents).toBeUndefined()
+    expect((yield* MeshFiles.glb(relieved({ tangents: true, degenerate: true }))).tangents).toBeUndefined()
     // A node turns its tangents as it turns its points, and mirrored, `v` goes the other way.
     const turned = yield* MeshFiles.glb(relieved({ tangents: true, node: "turns" }))
     expect(rounded(turned.tangents).slice(0, 4)).toEqual([0, 1, 0, 1])
@@ -159,22 +164,29 @@ it.effect.skipIf(!spaceBuild)(
   () =>
     Effect.gen(function* () {
       const { uvs: _, ...bare } = Space.plane()
+      const card = Space.plane({ width: 2, height: 2 })
       const World = Space.source("Relief", {
-        meshes: { card: Space.plane({ width: 2, height: 2 }), bare },
+        // A card whose own surface says to lay its map at no depth.
+        meshes: { card, bare, shallow: { ...card, surfaces: [{ triangles: 2, material: { normalScale: 0 } }] } },
         textures: { paper: flat(255, 255, 255) },
         // Tilted halfway toward where the picture's `u` grows, and halfway up the picture.
         normalMaps: { right: flat(218, 128, 218), up: flat(128, 218, 218), level: flat(128, 128, 255) },
       })
       const drawer = yield* World.prepare
-      // The card ten pixels a unit, lit by a sun from `toward`, read at its middle.
-      const lit = (toward: Space.Vec3, thing: Omit<Space.Thing, "mesh" | "color"> = {}) =>
+      // The card ten pixels a unit, lit by a sun from `toward`, read at its middle, with the
+      // frame's own pictures, `inputs`.
+      const lit = (toward: Space.Vec3, thing: Partial<Space.Thing> = {}, inputs: Pixels.Inputs = new Map()) =>
         Effect.gen(function* () {
           const canvas = { width: 40, height: 40, rgba: new Uint8Array(40 * 40 * 4) }
-          yield* drawer.fill(canvas, {
-            camera: { position: [0, 0, 6], projection: { kind: "orthographic", height: 4 } },
-            light: { direction: toward, ambient: 0 },
-            things: [{ mesh: "card", color: "#FFFFFF", ...thing }],
-          })
+          yield* drawer.fill(
+            canvas,
+            {
+              camera: { position: [0, 0, 6], projection: { kind: "orthographic", height: 4 } },
+              light: { direction: toward, ambient: 0 },
+              things: [{ mesh: "card", color: "#FFFFFF", ...thing }],
+            },
+            inputs,
+          )
           return canvas.rgba[(20 * 40 + 20) * 4] ?? 0
         })
       const left: Space.Vec3 = [-1, 0, 1]
@@ -209,6 +221,35 @@ it.effect.skipIf(!spaceBuild)(
       expect(yield* lit(right, { normalMap: "right", texture: "paper" })).toBe(
         yield* lit(right, { normalMap: "right" }),
       )
+      // A thing's own map is as deep as the thing says, whatever depth the surface gave its own.
+      expect(yield* lit(right, { mesh: "shallow", normalMap: "right" })).toBe(yield* lit(right, { normalMap: "right" }))
+      // A clear coat lies smooth over the relief: with nothing under it, a black card, the coat
+      // alone shows, and shows alike with the map or without it.
+      const coated = { color: "#000000", material: { coat: { roughness: 0.3 } } }
+      expect(yield* lit(right, { ...coated, normalMap: "right" })).toBe(yield* lit(right, coated))
+      expect(yield* lit(right, coated)).toBeGreaterThan(0)
+
+      // A picture drawn for the frame, as an h.texture, is a normal map when a thing lays it as
+      // one, read as directions, as the source's are: ripples on water move.
+      const ripples = new Map([["ripples", flat(218, 128, 218)]])
+      expect(yield* lit(right, { normalMap: "ripples" }, ripples)).toBe(yield* lit(right, { normalMap: "right" }))
+      expect(yield* lit(right, { texture: "ripples" }, ripples)).toBeGreaterThan(0)
+      const both = yield* Effect.flip(
+        drawer.fill(
+          { width: 4, height: 4, rgba: new Uint8Array(64) },
+          {
+            camera: { position: [0, 0, 6], projection: { kind: "orthographic", height: 4 } },
+            things: [
+              { mesh: "card", color: "#FFFFFF", normalMap: "ripples" },
+              { mesh: "card", color: "#FFFFFF", texture: "ripples" },
+            ],
+          },
+          ripples,
+        ),
+      )
+      expect(both.message).toContain(
+        `"ripples" is drawn once a frame, and things use it both as a texture and as a normal map`,
+      )
 
       // What a thing names that isn't there says what to change.
       const failed = (thing: Omit<Space.Thing, "color">) =>
@@ -222,7 +263,7 @@ it.effect.skipIf(!spaceBuild)(
           ),
         )
       expect((yield* failed({ mesh: "card", normalMap: "rigth" })).message).toContain(
-        `No normal map is named "rigth"; there are right, up, level`,
+        `No normal map is named "rigth"; there are right, up, level, and the frame draws none of its own of that name`,
       )
       expect((yield* failed({ mesh: "card", normalMap: "paper" })).message).toContain(
         `"paper" is a texture of colors; a normal map goes in the source's normalMaps`,
@@ -234,4 +275,19 @@ it.effect.skipIf(!spaceBuild)(
         `The mesh "bare" has no texture coordinates to lay "right" by`,
       )
     }).pipe(Effect.provide(withGpu)),
+)
+
+it.effect.skipIf(!spaceBuild)("refuses tangents that aren't four numbers a vertex, a direction and a side", () =>
+  Effect.gen(function* () {
+    const card = Space.plane()
+    const wrong = (tangents: Float32Array) =>
+      Effect.flip(Space.source("Tangents", { meshes: { card: { ...card, tangents } } }).prepare)
+    const three = yield* wrong(new Float32Array(12).fill(1))
+    expect(three.message).toContain("Its tangents are 12 numbers; its 4 vertices need four each")
+    const none = yield* wrong(new Float32Array(16))
+    expect(none.message).toContain("Vertex 0's tangent is [0, 0, 0, 0]: it needs a direction")
+    // Four a vertex, each a direction and a side, draw.
+    const given = Float32Array.from({ length: 16 }, (_, index) => (index % 4 === 1 ? 0 : 1))
+    yield* Space.source("Tangents", { meshes: { card: { ...card, tangents: given } } }).prepare
+  }).pipe(Effect.provide(withGpu)),
 )

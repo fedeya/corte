@@ -133,10 +133,30 @@ interface Frame {
   readonly palette: Array<number>
 }
 
-/** The source's textures, colors and the frame's own, and its normal maps, numbered by name. */
+/**
+ * The pictures a frame's things name, numbered: the source's textures and the frame's own, the
+ * source's normal maps, and which of the frame's own it draws, `inputs`. A picture drawn for the
+ * frame is a texture or a normal map as its things use it, and `uses` keeps which.
+ */
 interface Pictures {
   readonly textures: ReadonlyMap<string, number>
   readonly normalMaps: ReadonlyMap<string, number>
+  readonly inputs: ReadonlyMap<string, number>
+  readonly uses: Map<string, "texture" | "normalMap">
+}
+
+/** A picture of the frame's own, used as `use`: the same one can't be both a texture and a normal map. */
+const usedAs = (pictures: Pictures, name: string, use: "texture" | "normalMap") => {
+  const index = pictures.inputs.get(name)
+  if (index === undefined) return undefined
+  const before = pictures.uses.get(name)
+  if (before !== undefined && before !== use) {
+    throw new Error(
+      `"${name}" is drawn once a frame, and things use it both as a texture and as a normal map, which read its pixels differently: draw each in an h.texture of its own`,
+    )
+  }
+  pictures.uses.set(name, use)
+  return index
 }
 
 /** What a source holds by these names, for an error that names what's there: "there are wood, tiles". */
@@ -164,7 +184,10 @@ const flatten = (
       throw new Error(`No mesh is named "${thing.mesh}"; there are ${[...meshes.keys()].join(", ")}`)
     }
     const { mesh } = staged
-    const texture = thing.texture === undefined ? staged.texture : textures.get(thing.texture)
+    const texture =
+      thing.texture === undefined
+        ? staged.texture
+        : (usedAs(pictures, thing.texture, "texture") ?? textures.get(thing.texture))
     if (texture === undefined) {
       throw new Error(
         thing.texture !== undefined && normalMaps.has(thing.texture)
@@ -175,12 +198,16 @@ const flatten = (
     if (texture >= 0 && mesh.uvs === undefined) {
       throw new Error(`The mesh "${thing.mesh}" has no texture coordinates to paint "${thing.texture}" by`)
     }
-    const normalMap = thing.normalMap === undefined ? undefined : normalMaps.get(thing.normalMap)
+    // A normal map the source holds, or one drawn for the frame in an `h.texture`.
+    const normalMap =
+      thing.normalMap === undefined
+        ? undefined
+        : (normalMaps.get(thing.normalMap) ?? usedAs(pictures, thing.normalMap, "normalMap"))
     if (thing.normalMap !== undefined && normalMap === undefined) {
       throw new Error(
         textures.has(thing.normalMap)
           ? `"${thing.normalMap}" is a texture of colors; a normal map goes in the source's normalMaps, which read its pixels as directions`
-          : `No normal map is named "${thing.normalMap}"; ${holding(normalMaps.keys(), "normal maps")}`,
+          : `No normal map is named "${thing.normalMap}"; ${holding(normalMaps.keys(), "normal maps")}, and the frame draws none of its own of that name`,
       )
     }
     if (normalMap !== undefined && mesh.uvs === undefined) {
@@ -241,9 +268,11 @@ const flatten = (
       const metalness = reads & FINISH_METALNESS ? (material?.metalness ?? 1) : (material?.metalness ?? 0)
       const casts = thing.shadow ?? opacity >= 0.5
       // The thing's normal map over the surface's own, tilting its normals as much as its
-      // material says; nothing tilts an unlit thing, which no light shades.
+      // material says: the surface's depth was its own map's, so the thing's map takes only what
+      // the thing says. Nothing tilts an unlit thing, which no light shades.
       const relief = normalMap ?? piece.normalMap
-      const tilt = relief < 0 || material?.unlit === true ? 0 : (material?.normalScale ?? 1)
+      const depth = normalMap === undefined ? material?.normalScale : outer?.normalScale
+      const tilt = relief < 0 || material?.unlit === true ? 0 : (depth ?? 1)
       frame.placed.push({
         row: [
           piece.index,
@@ -655,17 +684,21 @@ export const stage = Effect.fnUntraced(function* (
     const worlds = "exposures" in shot ? shot.exposures : [shot]
     // The frame's own textures come after the source's, numbered on from them.
     const named = new Map(pictures)
-    const frameTextures = [...inputs.entries()].map(([name, input], index) => {
+    const drawn = new Map<string, number>()
+    for (const [index, name] of [...inputs.keys()].entries()) {
       named.set(name, statics + index)
-      return input
-    })
+      drawn.set(name, statics + index)
+    }
+    const used: Pictures = { textures: named, normalMaps: reliefs, inputs: drawn, uses: new Map() }
     const frames = yield* Effect.try({
-      try: () =>
-        worlds.map((world) =>
-          frameOf(world, canvas.width, canvas.height, staged, { textures: named, normalMaps: reliefs }),
-        ),
+      try: () => worlds.map((world) => frameOf(world, canvas.width, canvas.height, staged, used)),
       catch: (cause) => new Pixels.SourceError({ source, reason: new Pixels.DrawFailedError({ cause }) }),
     })
+    // Each of the frame's own pictures holds colors, unless its things lay it as a normal map.
+    const frameTextures = [...inputs.entries()].map(([name, input]) => ({
+      canvas: input,
+      color: used.uses.get(name) !== "normalMap",
+    }))
     yield* staging.render(canvas, frames, frameTextures).pipe(Effect.mapError(failed))
   })
 })
