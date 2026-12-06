@@ -1171,6 +1171,182 @@ describe("the CLI answers in JSON", () => {
   )
 
   it.effect(
+    "snapshot: approved frames survive a shot added before them, and a change is found where it is",
+    () =>
+      Effect.gen(function* () {
+        const root = fileURLToPath(new URL("..", import.meta.url))
+        const fs = yield* FileSystem.FileSystem
+        yield* fs.makeDirectory(`${root}/out`, { recursive: true })
+        const folder = yield* fs.makeTempDirectoryScoped({ directory: `${root}/out` })
+        // Two shots at 10 fps, a second each: a ball rolling, and a ball on red. Revisions add a
+        // shot before them, a square in the second, shorten it, rename it, or change the rate.
+        const film = (
+          revision: {
+            readonly opening?: boolean
+            readonly square?: boolean
+            readonly second?: string
+            readonly length?: string
+            readonly fps?: number
+          } = {},
+        ) =>
+          fs.writeFileString(
+            `${folder}/Film.ts`,
+            [
+              'import { Effect } from "effect"',
+              'import { Composition, Film, Video } from "corte"',
+              "const Black = Video.view({",
+              '  name: "Black",',
+              '  view: (h) => h.rect.geometry({ x: 0, y: 0, width: 80, height: 40 }).style({ fill: "#000000" }),',
+              "})",
+              "const Roll = Video.view({",
+              '  name: "Roll",',
+              "  reads: { time: Video.Time },",
+              "  view: (h) =>",
+              "    h.group(",
+              '      h.rect.geometry({ x: 0, y: 0, width: 80, height: 40 }).style({ fill: "#202040" }),',
+              '      h.ellipse.geometry({ cx: 5 + 7 * h.reads.time.frame, cy: 20, rx: 4, ry: 4 }).style({ fill: "#F0F0F0" }),',
+              "    ),",
+              "})",
+              "const Red = Video.view({",
+              `  name: ${JSON.stringify(revision.second ?? "Red")},`,
+              "  view: (h) =>",
+              "    h.group(",
+              '      h.rect.geometry({ x: 0, y: 0, width: 80, height: 40 }).style({ fill: "#A02020" }),',
+              revision.square === true
+                ? '      h.rect.geometry({ x: 60, y: 4, width: 10, height: 8 }).style({ fill: "#20E060" }),'
+                : "",
+              "    ),",
+              "})",
+              "export default Composition.entry(",
+              "  Film.composition({",
+              `    video: { width: 80, height: 40, fps: ${revision.fps ?? 10} },`,
+              "    timeline: () =>",
+              "      Effect.gen(function* () {",
+              revision.opening === true ? '        yield* Film.shot(Black, Effect.sleep("0.5 seconds"))' : "",
+              '        yield* Film.shot(Roll, Effect.sleep("1 second"))',
+              `        yield* Film.shot(Red, Effect.sleep(${JSON.stringify(revision.length ?? "1 second")}))`,
+              "      }),",
+              "  }),",
+              ")",
+            ].join("\n"),
+          )
+        const snapshot = (...args: ReadonlyArray<string>) =>
+          corte(folder, ["snapshot", ...args.slice(0, 1), "Film.ts", ...args.slice(1), "--json"])
+        const check = () => snapshot("check", "--diffs", "diffs")
+
+        // Approve two frames of each shot, by where they are in the film.
+        yield* film()
+        const saved = yield* snapshot("save", "--frames", "2,8,12,18")
+        expect(saved.code).toBe(0)
+        expect(saved.answer).toMatchObject({
+          ok: true,
+          folder: "snapshots/Film",
+          approved: 4,
+          saved: [
+            {
+              shot: "Roll",
+              frame: 2,
+              filmFrame: 2,
+              file: expect.stringMatching(/^Roll@2\.[0-9a-f]{8}\.png$/),
+              width: 80,
+              height: 40,
+              fps: 10,
+            },
+            { shot: "Roll", frame: 8, filmFrame: 8 },
+            {
+              shot: "Red",
+              frame: 2,
+              filmFrame: 12,
+              file: expect.stringMatching(/^Red@2\.[0-9a-f]{8}\.png$/),
+              backend: "resvg",
+            },
+            { shot: "Red", frame: 8, filmFrame: 18 },
+          ],
+        })
+        expect(yield* check()).toMatchObject({
+          code: 0,
+          answer: { ok: true, counts: { unchanged: 4, changed: 0, missing: 0, incomparable: 0 } },
+        })
+
+        // A shot before them moves every frame 5 later; a square in the second shot changes it there only.
+        yield* film({ opening: true, square: true })
+        const edited = yield* check()
+        expect(edited.code).not.toBe(0)
+        expect(edited.answer).toMatchObject({
+          ok: false,
+          code: "snapshot_mismatch",
+          counts: { unchanged: 2, changed: 2, missing: 0, incomparable: 0 },
+          samples: [
+            { status: "unchanged", filmFrame: 7, sample: { shot: "Roll", frame: 2 } },
+            { status: "unchanged", filmFrame: 13, sample: { shot: "Roll", frame: 8 } },
+            {
+              status: "changed",
+              filmFrame: 17,
+              sample: { shot: "Red", frame: 2 },
+              difference: { pixels: 0.025, box: { left: 60, top: 4, right: 70, bottom: 12 } },
+              diff: expect.stringMatching(/^diffs\/Red@2\.[0-9a-f]{8}\.diff\.png$/),
+            },
+            { status: "changed", filmFrame: 23, sample: { shot: "Red", frame: 8 } },
+          ],
+        })
+        const picture = (name: string) => `${folder}/snapshots/Film/${name}`
+        const files = yield* fs.readDirectory(`${folder}/snapshots/Film`)
+        const red2 = files.find((name) => name.startsWith("Red@2.")) ?? "Red@2"
+        const diff = yield* fs.readFile(`${folder}/diffs/${red2.replace(/\.png$/, ".diff.png")}`)
+        const size = new DataView(diff.buffer, diff.byteOffset)
+        expect(size.getUint32(16)).toBeGreaterThan(80 * 3)
+        // The approved frames weren't touched: a check never approves.
+        expect((yield* check()).answer).toMatchObject({ counts: { changed: 2 } })
+        // Nor does a save that fails on a frame: frame 99 isn't in the shot, so nothing is written.
+        const approved = yield* fs.readFile(picture(red2))
+        const failed = yield* snapshot("save", "--scene", "Red", "--frames", "2,99")
+        expect(failed.code).not.toBe(0)
+        expect(yield* fs.readFile(picture(red2))).toEqual(approved)
+        expect((yield* fs.readDirectory(`${folder}/snapshots/Film`)).filter((name) => name.endsWith(".new"))).toEqual(
+          [],
+        )
+        expect((yield* check()).answer).toMatchObject({ counts: { changed: 2 } })
+
+        // Approve the square, as meant: saved again, by where the frames are now. A frame asked for
+        // twice is approved once.
+        const again = yield* snapshot("save", "--scene", "Red", "--frames", "2,8,2")
+        expect(again.code).toBe(0)
+        expect(again.answer).toMatchObject({ approved: 4, saved: [{ frame: 2 }, { frame: 8 }] })
+        expect(again.answer).toHaveProperty("saved.length", 2)
+        expect((yield* check()).answer).toMatchObject({ ok: true, counts: { unchanged: 4 } })
+
+        // The second shot shortened: its frame 8 is past its end. Renamed: both are missing.
+        yield* film({ opening: true, square: true, length: "0.5 seconds" })
+        expect((yield* check()).answer).toMatchObject({
+          counts: { unchanged: 3, missing: 1 },
+          samples: [{}, {}, {}, { status: "missing", reason: "past_shot_end" }],
+        })
+        yield* film({ opening: true, square: true, second: "Crimson" })
+        expect((yield* check()).answer).toMatchObject({
+          counts: { unchanged: 2, missing: 2 },
+          samples: [{}, {}, { status: "missing", reason: "shot_gone" }, { status: "missing", reason: "shot_gone" }],
+        })
+        // Cut on purpose: forget its frames, and the rest pass.
+        const forgot = yield* snapshot("forget", "--scene", "Red")
+        expect(forgot.answer).toMatchObject({ forgotten: ["Red@2", "Red@8"], approved: 2 })
+        expect(yield* fs.exists(picture(red2))).toBe(false)
+        expect((yield* check()).answer).toMatchObject({ ok: true, counts: { unchanged: 2 } })
+
+        // Another rate is another film: not compared, and said why.
+        yield* film({ opening: true, square: true, second: "Crimson", fps: 20 })
+        expect((yield* check()).answer).toMatchObject({
+          counts: { incomparable: 2 },
+          samples: [{ status: "incomparable", differs: ["fps: 10 approved, 20 now"] }, {}],
+        })
+
+        // Nothing approved where a check looks.
+        const none = yield* snapshot("check", "--snapshots", "elsewhere")
+        expect(none.answer).toMatchObject({ ok: false, code: "no_snapshots_error" })
+      }).pipe(Effect.scoped, Effect.provide(services)),
+    120_000,
+  )
+
+  it.effect(
     "doctor: what this machine has, and how to get what's missing",
     () =>
       Effect.gen(function* () {

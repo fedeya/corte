@@ -92,19 +92,36 @@ const isDecoded = Schema.is(
   Schema.Struct({ width: Schema.Int, height: Schema.Int, data: Schema.instanceOf(Uint8ClampedArray) }),
 )
 
-/** A lossy still's bytes decoded, as a PNG of what they show. */
-const decode = (format: "jpeg" | "webp", bytes: Uint8Array) =>
+/** A still's pixels: straight RGBA, 8 bits a channel, and their size. */
+export interface Pixels {
+  readonly width: number
+  readonly height: number
+  readonly rgba: Uint8Array
+}
+
+/** A still's bytes decoded, in the format they're in: what the file shows, pixel for pixel. */
+export const decode = (format: Format, bytes: Uint8Array): Effect.Effect<Pixels, StillError> =>
   Effect.tryPromise({
     try: async () => {
       const { default: decoder } =
-        format === "jpeg" ? await import("@jsquash/jpeg/decode.js") : await import("@jsquash/webp/decode.js")
+        format === "png"
+          ? await import("@jsquash/png/decode.js")
+          : format === "jpeg"
+            ? await import("@jsquash/jpeg/decode.js")
+            : await import("@jsquash/webp/decode.js")
       const image: unknown = await decoder(bytes.slice().buffer)
       if (!isDecoded(image)) throw new Error("The decoder handed back no pixels")
       const { width, height, data } = image
-      return Png.encode({ width, height, rgba: new Uint8Array(data.buffer, data.byteOffset, data.byteLength) })
+      return { width, height, rgba: new Uint8Array(data.buffer, data.byteOffset, data.byteLength) }
     },
     catch: (cause) => new StillError({ format, cause }),
   })
+
+/** Pixels as a PNG, which keeps every one as it is. */
+export const toPng = (pixels: Pixels): Uint8Array => Png.encode(pixels)
+
+/** A lossy still's bytes decoded, as a PNG of what they show. */
+const previewOf = (format: "jpeg" | "webp", bytes: Uint8Array) => Effect.map(decode(format, bytes), Png.encode)
 
 /**
  * Draws a frame as a still in a format: PNG as the rasterizer writes it, transparent where nothing
@@ -125,9 +142,9 @@ export const draw = Effect.fnUntraced(function* (
   const rgba = yield* canvas.rgba(frame)
   if (format === "webp") {
     const bytes = yield* encode("webp", width, height, rgba, quality)
-    return { bytes, preview: decode("webp", bytes), flattened: 0 }
+    return { bytes, preview: previewOf("webp", bytes), flattened: 0 }
   }
   const { flat, share } = overBlack(rgba)
   const bytes = yield* encode("jpeg", width, height, flat, quality)
-  return { bytes, preview: decode("jpeg", bytes), flattened: share }
+  return { bytes, preview: previewOf("jpeg", bytes), flattened: share }
 })
