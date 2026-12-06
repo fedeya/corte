@@ -89,6 +89,11 @@ Read these against the sheets. Each failure becomes a note with its frame.
 - Every color is one of `look.ts`'s. Every face and size is one of its type sizes.
 - Text contrasts with what's behind it, at every frame the text shows, not only where it lands.
 - Shots look like one film: the same palette, faces, line weights and motion.
+- A drawn character holds together at every pose. Crop each part with `corte frame --focus` at
+  the poses its shot holds and between them, and compare each crop with the character's model
+  sheet or reference: which side of a hand the thumb and palm show, joints, where a limb meets a
+  shoe or a body, a held thing inside the hand, and what is in front of what where parts overlap.
+  A full frame hides all of these.
 
 **Motion**
 - Entrances are staggered with a reason, not all at once and not in a metronome row.
