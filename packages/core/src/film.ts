@@ -39,7 +39,9 @@ import { whole } from "./internal/whole.ts"
 import {
   type Change,
   now as filmNow,
+  describeTarget,
   describeTempo,
+  groupTarget,
   invalid,
   InvalidValueError,
   isTempo,
@@ -49,6 +51,8 @@ import {
   type OpenShot,
   type ShotLength,
   pickShot,
+  type Filter,
+  type Placed,
   placedSounds,
   type Recorder,
   registerKey,
@@ -57,8 +61,12 @@ import {
   registerView,
   type Request,
   Spoken,
+  type Strip,
   type Take,
+  type Target,
+  targetKey,
   Timeline,
+  voiceTarget,
   type NestPlacement,
   type Problem,
   type Timing,
@@ -90,6 +98,7 @@ export {
   TempoChange,
   Change,
   Target,
+  Strip,
   Problem,
   InvalidValueError,
 } from "./internal/timeline.ts"
@@ -700,7 +709,7 @@ export class DuplicateShotError extends Schema.TaggedError<DuplicateShotError>("
  */
 export class DuplicateNameError extends Schema.TaggedError<DuplicateNameError>("corte/Film/DuplicateNameError")(
   "DuplicateNameError",
-  { kind: Schema.Literals(["view", "key", "sound", "voice", "footage", "nest"]), named: Schema.String },
+  { kind: Schema.Literals(["view", "key", "sound", "voice", "group", "footage", "nest"]), named: Schema.String },
 ) {
   override get message(): string {
     if (this.kind === "nest") {
@@ -1311,7 +1320,7 @@ const settle = Effect.fnUntraced(function* (recorder: Recorder) {
           recorder.placed.has(name) ? [] : [{ _tag: "NestNeverPlaced" as const, nest: name, at }],
         )
       : []),
-    ...idleChanges(changes).map((change) => ({
+    ...idleChanges(changes, (target) => recorder.strips.get(targetKey(target))).map((change) => ({
       _tag: "ChangeChangesNothing" as const,
       target: change.target,
       change: change._tag,
@@ -1322,11 +1331,29 @@ const settle = Effect.fnUntraced(function* (recorder: Recorder) {
           ? ("noFilter" as const)
           : ("setsWhatIsInForce" as const),
     })),
+    ...unheardChanges(changes, sounds, lines, (target) => recorder.strips.get(targetKey(target))).map((change) => ({
+      _tag: "ChangeChangesNothing" as const,
+      target: change.target,
+      change: change._tag,
+      at: change.start,
+      because: "nothingGoesThrough" as const,
+    })),
     ...recorder.nestProblems,
     ...recorder.refused.flatMap(({ what, detail, at, shot }) =>
       at === undefined ? [] : [{ _tag: "Refused" as const, what, detail, at, ...(shot === undefined ? {} : { shot }) }],
     ),
   ]
+  // The strips its sounds and lines go through and its changes act on, here or in its nests.
+  const used = new Set<string>()
+  for (const placed of [...sounds, ...lines, ...nested.fed.sounds, ...nested.fed.lines]) {
+    if ("voice" in placed) used.add(targetKey(voiceTarget(placed.voice)))
+    if (placed.group !== undefined) used.add(targetKey(groupTarget(placed.group)))
+    for (const change of (placed.through ?? []).flatMap((through) => through.changes ?? [])) {
+      used.add(targetKey(change.target))
+    }
+  }
+  for (const change of changes) used.add(targetKey(change.target))
+  const strips = [...recorder.strips].flatMap(([key, strip]) => (used.has(key) ? [strip] : []))
   const timing: Timing = {
     end,
     shots: shots.map(({ key, view, start, end, value, enter, length }) => {
@@ -1349,9 +1376,56 @@ const settle = Effect.fnUntraced(function* (recorder: Recorder) {
     changes,
     problems,
     ...fed,
+    ...(strips.length === 0 ? {} : { strips }),
   }
   return timing
 })
+
+/**
+ * The changes to a group or a voice that nothing of their own timing goes through while they last,
+ * their release included: a sound or a line said in a nest goes through the nest's strips, not the
+ * film's. A change that already lasts no time is left to that warning. What rings on, through a
+ * reverb or an echo of its own, of its voice's, of its group's or inserted on either, may still be
+ * heard after it ends, so it goes through every change from its start on.
+ */
+const unheardChanges = (
+  changes: ReadonlyArray<Change>,
+  sounds: ReadonlyArray<Placed>,
+  lines: ReadonlyArray<Spoken>,
+  stripOf: (target: Target) => Strip | undefined,
+): ReadonlyArray<Change> => {
+  const rings = (filters: ReadonlyArray<Filter>) =>
+    filters.some((filter) => filter._tag === "Reverb" || filter._tag === "Echo")
+  const ringsOn = (target: Target) =>
+    rings(stripOf(target)?.filters ?? []) ||
+    changes.some(
+      (change) => change._tag === "Insert" && targetKey(change.target) === targetKey(target) && rings(change.filters),
+    )
+  const own = [...sounds, ...lines].flatMap((placed) => {
+    if (placed.through !== undefined && placed.through.length > 0) return []
+    const path = [
+      ...("voice" in placed ? [voiceTarget(placed.voice)] : []),
+      ...(placed.group === undefined ? [] : [groupTarget(placed.group)]),
+    ]
+    return [
+      { placed, heardTo: rings(placed.filters) || path.some(ringsOn) ? undefined : (placed.ringsTo ?? placed.end) },
+    ]
+  })
+  return changes.filter((change) => {
+    const { target } = change
+    if (typeof target === "string" || !Moment.isGreaterThan(change.end, change.start)) return false
+    const until = change._tag === "Insert" ? change.end : Moment.add(change.end, change.release.over)
+    return !own.some(({ placed, heardTo }) => {
+      const through =
+        target._tag === "Group" ? placed.group === target.name : "voice" in placed && placed.voice === target.voice
+      return (
+        through &&
+        Moment.isLessThan(placed.start, until) &&
+        (heardTo === undefined || Moment.isGreaterThan(heardTo, change.start))
+      )
+    })
+  })
+}
 
 // Past a moment by more than a microsecond: a beat or bar line is at its nearest flick, and a length
 // in bars lands within a flick of it, so a program that ends on the line is on time.
@@ -2338,12 +2412,14 @@ const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C
       }),
       ChangeChangesNothing: (problem) => ({
         frame: frameOf(problem.at),
-        message: `${problem.change === "Fade" ? "Mix.fade" : problem.change === "Pan" ? "Mix.pan" : "Mix.insert"} on ${problem.target === "master" ? "the master" : `the ${problem.target}`} at ${secondsAt(problem.at)} changes nothing: ${
+        message: `${problem.change === "Fade" ? "Mix.fade" : problem.change === "Pan" ? "Mix.pan" : "Mix.insert"} on ${describeTarget(problem.target)} at ${secondsAt(problem.at)} changes nothing: ${
           problem.because === "lastsNoTime"
             ? "it lasts no time, as around an effect that takes none. Wrap it around the effect it's for, or end its Scope later"
             : problem.because === "noFilter"
               ? "it puts no filter. Give it the filters it's for, or leave it out"
-              : "it sets the value already in force. Give it another, or leave it out"
+              : problem.because === "nothingGoesThrough"
+                ? "nothing goes through it while it lasts. Play what it's for through it while it lasts; a line or a sound in a Film.nest goes through the nest's own, so change it inside the nest"
+                : "it sets the value already in force. Give it another, or leave it out"
         }`,
       }),
       NestNeverPlaced: (problem) => ({

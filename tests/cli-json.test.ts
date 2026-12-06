@@ -677,6 +677,7 @@ describe("the CLI answers in JSON", () => {
             { startFrame: 10, endFrame: 11, startSeconds: 1.05, endSeconds: 1.1, role: "effects", source: "tick" },
           ],
           silences: [],
+          strips: [{ kind: "voice", name: "fixture/Narrator", gain: 1, pan: 0, filters: [] }],
           changes: [
             {
               target: "music",
