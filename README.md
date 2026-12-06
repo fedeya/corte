@@ -99,7 +99,7 @@ No browser, no Chromium: frames are drawn with resvg or Skia and streamed to FFm
 - [`examples/rollo`](examples/rollo): the cartoon on the website, starring Clac.
 
 ```sh
-bun run corte render examples/cuadro/Cuadro.ts --backend skia-cpu --output out/cuadro.mp4
+bun run corte render examples/cuadro/Cuadro.ts --output out/cuadro.mp4
 ```
 
 ## Developing

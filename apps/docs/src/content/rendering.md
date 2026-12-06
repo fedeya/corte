@@ -68,7 +68,7 @@ A frame's costs are how long each part took it, waiting included while other fra
 A pixel source given `draw` that takes a while is drawn on threads of its own, one for each frame drawn at once; `--json` counts its frames there in `sourcesOnThreads`. Views, and sources given `prepare`, run on one thread per process. When they're the bottleneck, `--processes 4` splits the frames among four processes and joins the parts without re-encoding. A GIF always renders in one process, since its palette comes from every frame.
 
 ```sh
-corte render Film.ts --output film.mp4 --backend skia-cpu --processes 4
+corte render Film.ts --output film.mp4 --processes 4
 ```
 
 ### Rendering a revision
@@ -110,7 +110,7 @@ Use MOV or WebM for overlays and lower thirds you'll place in an editor. MP4, MO
 
 ## Backends
 
-**resvg** is the default and runs wherever resvg-js does. **Skia** (`--backend skia-cpu`, macOS ARM64 for now) decodes images and video frames once instead of every frame, and draws several frames at once on worker threads; on image-heavy films it's noticeably faster. Both draw the same scene IR.
+**Skia** (`skia-cpu`, macOS ARM64 for now) is what the CLI draws with where it's installed: it decodes images and video frames once instead of every frame, and draws several frames at once on worker threads, several times faster than resvg (Turbina renders in about half the time). **resvg** runs wherever resvg-js does, and the CLI draws with it where Skia has no build, or when asked with `--backend resvg`. Both draw the same scene IR, though not to the same pixel: a snapshot approved with one is checked with the same one. The backend a command chose is in its output.
 
 ## From your own program
 

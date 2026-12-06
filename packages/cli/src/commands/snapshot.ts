@@ -84,7 +84,7 @@ const snapshotSave = Command.make(
     backend,
   },
   Effect.fn("CLI.snapshotSave")(
-    function* ({ composition, input, nest, scene, frames, snapshots, backend }) {
+    function* ({ composition, input, nest, scene, frames, snapshots }) {
       const file = yield* near(composition)
       const prepared = yield* Monitor.spinning(`preparing ${file}`, prepare(composition, input, nest))
       const { fps, width, height } = prepared.video
@@ -94,7 +94,8 @@ const snapshotSave = Command.make(
       const fs = yield* FileSystem.FileSystem
       const path = yield* Path.Path
       yield* fs.makeDirectory(where.folder, { recursive: true })
-      const canvas = yield* (yield* Rasterizer.Rasterizer).prepare(prepared.assets)
+      const drawer = yield* Rasterizer.Rasterizer
+      const canvas = yield* drawer.prepare(prepared.assets)
       const drawn = yield* Monitor.spinning(
         `approving ${frames.length} ${frames.length === 1 ? "frame" : "frames"}`,
         Effect.forEach(frames, (position) =>
@@ -123,7 +124,7 @@ const snapshotSave = Command.make(
               width,
               height,
               fps,
-              backend,
+              backend: drawer.backend,
               input: digest,
             }
             return { sample, png }
@@ -207,7 +208,7 @@ const snapshotCheck = Command.make(
     backend,
   },
   Effect.fn("CLI.snapshotCheck")(
-    function* ({ composition, input, nest, snapshots, diffs, tolerance, backend }) {
+    function* ({ composition, input, nest, snapshots, diffs, tolerance }) {
       const json = yield* Json
       const file = yield* near(composition)
       const where = yield* snapshotsOf(composition, snapshots)
@@ -215,11 +216,13 @@ const snapshotCheck = Command.make(
       if (Option.isNone(manifest)) return yield* new NoSnapshotsError({ folder: yield* near(where.folder) })
       const prepared = yield* Monitor.spinning(`preparing ${file}`, prepare(composition, input, nest))
       const { fps, width, height, durationInFrames } = prepared.video
-      const now = { width, height, fps, backend, input: yield* inputDigest(input, nest) }
+      const drawer = yield* Rasterizer.Rasterizer
+      // The rasterizer that draws now, as chosen: asked for, or the one this machine has.
+      const now = { width, height, fps, backend: drawer.backend, input: yield* inputDigest(input, nest) }
       const fs = yield* FileSystem.FileSystem
       const path = yield* Path.Path
       const out = Option.isSome(diffs) ? path.resolve(diffs.value) : path.resolve("out", "snapshots", where.stem)
-      const canvas = yield* (yield* Rasterizer.Rasterizer).prepare(prepared.assets)
+      const canvas = yield* drawer.prepare(prepared.assets)
       const results = yield* Monitor.spinning(
         `checking ${manifest.value.samples.length} approved frames`,
         Effect.forEach(manifest.value.samples, (sample) =>

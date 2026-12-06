@@ -19,7 +19,7 @@ import { fonts } from "./fonts.ts"
 // on the Argentine pampa, and the morning she ate a missing texture.
 //
 // Its trip is drawn in TypeScript, a pixel at a time, so it renders fastest in several processes:
-//   corte render examples/turbina/Turbina.ts --output turbina.mp4 --backend skia-cpu --processes 4
+//   corte render examples/turbina/Turbina.ts --output turbina.mp4 --processes 4
 
 export const assets = { fonts, images: [SpotTexture], sources: [Pampa, Viaje, Mandelbrot] }
 
