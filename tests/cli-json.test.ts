@@ -1307,8 +1307,12 @@ describe("the CLI answers in JSON", () => {
         )
         expect((yield* check()).answer).toMatchObject({ counts: { changed: 2 } })
 
-        // Approve the square, as meant: saved again, by where the frames are now.
-        yield* snapshot("save", "--scene", "Red", "--frames", "2,8")
+        // Approve the square, as meant: saved again, by where the frames are now. A frame asked for
+        // twice is approved once.
+        const again = yield* snapshot("save", "--scene", "Red", "--frames", "2,8,2")
+        expect(again.code).toBe(0)
+        expect(again.answer).toMatchObject({ approved: 4, saved: [{ frame: 2 }, { frame: 8 }] })
+        expect(again.answer).toHaveProperty("saved.length", 2)
         expect((yield* check()).answer).toMatchObject({ ok: true, counts: { unchanged: 4 } })
 
         // The second shot shortened: its frame 8 is past its end. Renamed: both are missing.

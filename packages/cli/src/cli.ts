@@ -1799,14 +1799,16 @@ const snapshotSave = Command.make(
       )
       // Nothing is written until every frame is drawn: a frame that fails leaves the approvals as
       // they were. Each picture goes in under a name of its own, then takes the approved one's place.
+      // A frame asked for twice, as `0,0` or `0,0.01s` at 10 fps, is approved once.
+      const unique = [...new Map(drawn.map((each) => [each.sample.file, each])).values()]
       const before = yield* readManifest(where.manifest)
-      yield* Effect.forEach(drawn, ({ sample, png }) =>
+      yield* Effect.forEach(unique, ({ sample, png }) =>
         fs.writeFile(path.join(where.folder, `${sample.file}.new`), png),
       )
-      yield* Effect.forEach(drawn, ({ sample }) =>
+      yield* Effect.forEach(unique, ({ sample }) =>
         fs.rename(path.join(where.folder, `${sample.file}.new`), path.join(where.folder, sample.file)),
       )
-      const saved = drawn.map(({ sample }) => sample)
+      const saved = unique.map(({ sample }) => sample)
       const samples = Snapshot.merge(Option.match(before, { onNone: () => [], onSome: (kept) => kept.samples }), saved)
       yield* writeManifest(where.manifest, { version: 1, film: where.film, samples })
       const folder = yield* near(where.folder)
