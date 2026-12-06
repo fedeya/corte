@@ -22,7 +22,7 @@ export interface GoogleFace {
 
 /** Where a face's file comes from: a path or URL, or Google Fonts. */
 export type FontOrigin =
-  | { readonly _tag: "File"; readonly file: string | URL }
+  | { readonly _tag: "File"; readonly file: string | URL; readonly face?: string }
   | ({ readonly _tag: "Google" } & GoogleFace)
 
 /**

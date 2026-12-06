@@ -255,7 +255,10 @@ const latin = (view: DataView, at: number, length: number) => {
 
 // The family renderers match: the typographic family (name 16) when the font has one, as in
 // "Inter" for Inter SemiBold, else the legacy family (name 1). English Windows names come first.
-const familyName = (view: DataView, table: number): string | undefined => {
+const familyName = (view: DataView, table: number): string | undefined => nameOf(view, table, [16, 1])
+
+// The first of the name records `ids` that a font has, in English or Unicode, trimmed.
+const nameOf = (view: DataView, table: number, ids: ReadonlyArray<number>): string | undefined => {
   const count = view.getUint16(table + 2)
   const storage = table + view.getUint16(table + 4)
   const records = Array.from({ length: count }, (_, index) => {
@@ -269,7 +272,7 @@ const familyName = (view: DataView, table: number): string | undefined => {
       offset: storage + view.getUint16(at + 10),
     }
   })
-  for (const id of [16, 1]) {
+  for (const id of ids) {
     const named = records.filter((record) => record.id === id)
     const record =
       named.find(({ platform, language }) => platform === 3 && language === 0x4_09) ??
@@ -281,6 +284,30 @@ const familyName = (view: DataView, table: number): string | undefined => {
     if (name.trim() !== "") return name.trim()
   }
   return undefined
+}
+
+/**
+ * What a face is called: its family, its full name ("Helvetica Bold") and its PostScript name
+ * ("Helvetica-Bold"), as its `name` table has them. Nothing for bytes that aren't a font.
+ */
+export const namesOf = (
+  bytes: Uint8Array,
+): { readonly family?: string; readonly full?: string; readonly postscript?: string } | undefined => {
+  try {
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+    const name = tables(view).get("name")
+    if (name === undefined) return undefined
+    const family = nameOf(view, name, [16, 1])
+    const full = nameOf(view, name, [4])
+    const postscript = nameOf(view, name, [6])
+    return {
+      ...(family === undefined ? {} : { family }),
+      ...(full === undefined ? {} : { full }),
+      ...(postscript === undefined ? {} : { postscript }),
+    }
+  } catch {
+    return undefined
+  }
 }
 
 /** A font that reads, but lacks what text is measured with. */

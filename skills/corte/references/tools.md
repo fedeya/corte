@@ -280,7 +280,7 @@ rest (the music's license doesn't change).
 
 A Google Fonts family needs no file: `GoogleFonts.Inter({ weight: 700 })` downloads a static
 instance of that face once, into corte's cache, and the Open Font License travels with Google's
-own copy. A face that isn't on Google Fonts is a file, `Assets.font(name, url)`: a TTF or OTF,
+own copy. A face that isn't on Google Fonts is a file, `Assets.font(name, url)`: a TTF, OTF, WOFF or WOFF2,
 a **static** one, since a variable font draws differently in resvg and in Skia, and its
 measurements don't match what's drawn.
 
@@ -295,8 +295,10 @@ measurements don't match what's drawn.
 3. Keep the `OFL.txt` beside the files. The Open Font License allows any use in a video and asks
    no credit on screen; its obligations travel with the font files.
 
-Fontsource's npm packages ship only WOFF and WOFF2; convert with
-`uvx --from "fonttools[woff]" fonttools ttLib.woff2 decompress font.woff2`. For pairing, Google
+Fontsource's npm packages ship WOFF and WOFF2, which corte reads as they are. A collection of
+faces (`.ttc`, `.otc`, as Noto's CJK fonts ship) takes the face you want by its full or PostScript
+name: `Assets.font("Kanji", url, { face: "Noto Sans CJK JP Bold" })`; a wrong or missing `face`
+fails listing the faces the file holds. For pairing, Google
 Fonts' guide (fonts.google.com/knowledge, "pairing typefaces") is a good start; for a film,
 one family is often enough.
 
