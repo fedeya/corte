@@ -502,7 +502,7 @@ export const air = (
   extra: Partial<Space.World<Mesh>> = {},
 ): Space.World<Mesh> => ({
   camera,
-  light: { direction: sky.sun, color: sky.sunColor, ambient: 0.5, shadow: { softness: 0.06 } },
+  light: { direction: sky.sun, color: sky.sunColor, ambient: 0.21, shadow: { softness: 0.06 } },
   sky: { zenith: sky.zenith, horizon: sky.horizon, ground: sky.ground, sun: { size: 2.2, glow: sky.glow } },
   fog: { color: sky.fog, near: 25, far: 260, height: { base: 0.3, falloff: 0.35 } },
   occlusion: { radius: 0.4, strength: 0.7 },

@@ -92,7 +92,8 @@ it.effect.skipIf(!spaceBuild)(
       })
       const [glowRed = 0] = (yield* drawn(glowing({ emission: 1 }))).at(50, 14)
       const [coatedGlowRed = 0] = (yield* drawn(glowing({ emission: 1, coat: {} }))).at(50, 14)
-      expect(coatedGlowRed).toBeLessThan(glowRed - 20)
+      // A sixth less light at the rim; sRGB spaces bright values closely, so 17 levels of 255.
+      expect(coatedGlowRed).toBeLessThan(glowRed - 12)
       // Lit from exactly behind, seen head on, there's no glint, coat or not, and the glow shows.
       const behind = (material: Space.Material): Space.World => ({
         ...glowing(material),
@@ -194,11 +195,15 @@ it.effect.skipIf(!spaceBuild)("lights a toon material in bands, and outlines wha
       things: [{ mesh: "ball", color: "#FFFFFF", scale: 2, ...(toon ? { material: { toon: 2 } } : {}) }],
       ...(toon ? { outline: { color: "#000000", width: 2 } } : {}),
     })
-    const shades = (picture: { readonly brightness: (x: number, y: number) => number }) =>
-      new Set(Array.from({ length: 50 }, (_, k) => Math.round(picture.brightness(25 + k, 50) / 24))).size
+    // How often the light changes across the ball: from pixel to pixel when smooth, only between
+    // bands when toon.
+    const steps = (picture: { readonly brightness: (x: number, y: number) => number }) =>
+      Array.from({ length: 49 }, (_, k) => picture.brightness(25 + k, 50) !== picture.brightness(26 + k, 50)).filter(
+        Boolean,
+      ).length
     const smooth = yield* drawn(world(false))
     const toon = yield* drawn(world(true))
-    expect(shades(toon)).toBeLessThan(shades(smooth))
+    expect(steps(toon)).toBeLessThan(steps(smooth) / 2)
     // The rim of the ball, dark.
     const rim = Array.from({ length: 30 }, (_, k) => toon.brightness(k + 5, 50))
     expect(Math.min(...rim)).toBeLessThan(80)
@@ -380,8 +385,9 @@ it.effect.skipIf(!spaceBuild)(
       expect(crowded.at(30, 50).slice(0, 3)).toEqual([255, 128, 64])
       // Right beside the cube, where occlusion would darken a lit card.
       expect(crowded.at(64, 50).slice(0, 3)).toEqual([255, 128, 64])
+      // Glowing as much again: twice the light of 128 and 64, which, encoded as sRGB, is 176 and 90.
       const [, green = 0, blue = 0] = glowing.at(30, 50)
-      expect([green, blue]).toEqual([255, 128])
+      expect([green, blue]).toEqual([176, 90])
     }).pipe(Effect.provide(withGpu)),
 )
 

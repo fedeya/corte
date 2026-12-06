@@ -180,8 +180,11 @@ export interface Stage {
     doubleSided: boolean,
     finish: number,
   ) => Effect.Effect<number, GpuError>
-  /** A texture of straight RGBA, numbered like meshes. */
-  readonly addTexture: (texture: Canvas, pixelated: boolean) => Effect.Effect<number, GpuError>
+  /**
+   * A texture of straight RGBA, numbered like meshes: colors encoded as sRGB, decoded as it's
+   * sampled, or, not `color`, numbers read as they are, as a finish's.
+   */
+  readonly addTexture: (texture: Canvas, pixelated: boolean, color: boolean) => Effect.Effect<number, GpuError>
   /**
    * Draws `frames`, averaged as exposures, into `canvas`, straight RGBA at its size, off the main
    * thread; `textures` are this frame's own, numbered after the stage's.
@@ -371,9 +374,9 @@ const renderer = Effect.fnUntraced(function* (addon: Effect.Effect<unknown, GpuE
         call("addMesh", decodeIndex, (): unknown =>
           Reflect.apply(methods.addMesh, made, [vertices, indices, doubleSided, finish]),
         ),
-      addTexture: ({ width, height, rgba }: Canvas, pixelated: boolean) =>
+      addTexture: ({ width, height, rgba }: Canvas, pixelated: boolean, color: boolean) =>
         call("addTexture", decodeIndex, (): unknown =>
-          Reflect.apply(methods.addTexture, made, [width, height, rgba, pixelated]),
+          Reflect.apply(methods.addTexture, made, [width, height, rgba, pixelated, color]),
         ),
       render: (canvas: Canvas, frames: ReadonlyArray<WorldFrame>, textures: ReadonlyArray<Canvas>) =>
         drawn(permits, "space", (): unknown =>

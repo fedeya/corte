@@ -618,9 +618,9 @@ it.effect.skipIf(!spaceBuild)(
       const own = yield* lit()
       expect(own(30)).toBe(255)
       expect(own(50)).toBe(0)
+      // Half the light of full red: 0.5, encoded as sRGB, 188.
       const over = yield* lit({ emission: 0.5 })
-      expect(over(30)).toBeGreaterThan(100)
-      expect(over(30)).toBeLessThan(160)
+      expect(over(30)).toBe(188)
       expect(over(50)).toBe(over(30))
 
       // Two panes of glass in one mesh, blended back to front by where each is, from either side.
@@ -745,8 +745,7 @@ it.effect.skipIf(!spaceBuild)(
       const tires = yield* dark({ materials: { Tires: { emission: 1 } } })
       expect([tires(30), tires(50)]).toEqual([0, 255])
       const both = yield* dark({ material: { emission: 0.5 }, materials: { Tires: { emission: 1 } } })
-      expect(both(30)).toBeGreaterThan(100)
-      expect(both(30)).toBeLessThan(160)
+      expect(both(30)).toBe(188)
       expect(both(50)).toBe(255)
       const unknown = yield* Effect.flip(dark({ materials: { Tyres: { emission: 1 } } }))
       expect(unknown.message).toContain(

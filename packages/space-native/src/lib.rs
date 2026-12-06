@@ -70,6 +70,10 @@ struct World {
     bloom: Option<Bloom>,
     outline: Option<Outline>,
     rays: Option<Rays>,
+    /// The curve light goes through on its way to the picture: 0 none, 1 AgX, 2 Khronos PBR Neutral.
+    tone: f32,
+    /// Stops the light is brightened by before the curve: 1 doubles it.
+    exposure: f32,
 }
 
 #[derive(Deserialize)]
@@ -194,6 +198,7 @@ struct FrameUniform {
     outline_edges: [f32; 4],
     rays: [f32; 4],
     rays_on: [f32; 4],
+    look: [f32; 4],
 }
 
 #[repr(C)]
@@ -606,7 +611,7 @@ impl Gpu {
             compare: Some(wgpu::CompareFunction::LessEqual),
             ..Default::default()
         });
-        let white_view = upload_texture(&device, &queue, 1, 1, &[255, 255, 255, 255]);
+        let white_view = upload_texture(&device, &queue, 1, 1, &[255, 255, 255, 255], Holds::Data);
         let white = material(&device, &material_layout, &white_view, &smooth_sampler);
         Ok(Self {
             adapter: format!("{} ({:?})", info.name, info.backend),
@@ -632,8 +637,30 @@ impl Gpu {
     }
 }
 
-/// A texture with its mipmaps, each level the box-filtered half of the one before.
-fn upload_texture(device: &wgpu::Device, queue: &wgpu::Queue, width: u32, height: u32, rgba: &[u8]) -> wgpu::TextureView {
+/// What a texture holds: colors, encoded as sRGB and decoded when sampled, or numbers, as a
+/// finish's roughness and metalness, read as they are.
+#[derive(Clone, Copy, PartialEq)]
+enum Holds {
+    Color,
+    Data,
+}
+
+/// An sRGB-encoded byte as linear light.
+fn decode_srgb(byte: u8) -> f32 {
+    let c = f32::from(byte) / 255.0;
+    if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+}
+
+/// Linear light as an sRGB-encoded byte.
+fn encode_srgb(linear: f32) -> u8 {
+    let c = linear.clamp(0.0, 1.0);
+    let encoded = if c <= 0.003_130_8 { c * 12.92 } else { 1.055 * c.powf(1.0 / 2.4) - 0.055 };
+    (encoded * 255.0).round() as u8
+}
+
+/// A texture with its mipmaps, each level the box-filtered half of the one before: colors averaged
+/// as light, in linear, and their alpha and numbers as they are.
+fn upload_texture(device: &wgpu::Device, queue: &wgpu::Queue, width: u32, height: u32, rgba: &[u8], holds: Holds) -> wgpu::TextureView {
     let levels = 32 - width.max(height).leading_zeros();
     let texture = device.create_texture(&wgpu::TextureDescriptor {
         label: Some("texture"),
@@ -641,10 +668,11 @@ fn upload_texture(device: &wgpu::Device, queue: &wgpu::Queue, width: u32, height
         mip_level_count: levels,
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
-        format: wgpu::TextureFormat::Rgba8Unorm,
+        format: if holds == Holds::Color { wgpu::TextureFormat::Rgba8UnormSrgb } else { wgpu::TextureFormat::Rgba8Unorm },
         usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
         view_formats: &[],
     });
+    let decoded: [f32; 256] = std::array::from_fn(|byte| decode_srgb(byte as u8));
     let (mut w, mut h) = (width, height);
     let mut level = rgba.to_vec();
     for mip in 0..levels {
@@ -662,12 +690,15 @@ fn upload_texture(device: &wgpu::Device, queue: &wgpu::Queue, width: u32, height
         for y in 0..nh {
             for x in 0..nw {
                 for channel in 0..4 {
-                    let mut sum = 0u32;
-                    for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+                    let texels = [(0, 0), (1, 0), (0, 1), (1, 1)].map(|(dx, dy)| {
                         let (sx, sy) = ((x * 2 + dx).min(w - 1), (y * 2 + dy).min(h - 1));
-                        sum += u32::from(level[((sy * w + sx) * 4 + channel) as usize]);
-                    }
-                    next[((y * nw + x) * 4 + channel) as usize] = (sum / 4) as u8;
+                        level[((sy * w + sx) * 4 + channel) as usize]
+                    });
+                    next[((y * nw + x) * 4 + channel) as usize] = if holds == Holds::Color && channel < 3 {
+                        encode_srgb(texels.iter().map(|&byte| decoded[usize::from(byte)]).sum::<f32>() / 4.0)
+                    } else {
+                        (texels.iter().map(|&byte| u32::from(byte)).sum::<u32>() / 4) as u8
+                    };
                 }
             }
         }
@@ -973,6 +1004,7 @@ impl Stage {
             outline_edges: world.outline.as_ref().map_or([0.0; 4], |outline| [outline.depth, outline.normal, 0.0, 0.0]),
             rays: world.rays.as_ref().map_or([0.0; 4], |rays| [rays.strength, rays.decay, rays.sun[0], rays.sun[1]]),
             rays_on: world.rays.as_ref().map_or([0.0; 4], |rays| [1.0, 0.0, if rays.visible { 1.0 } else { 0.0 }, 0.0]),
+            look: [world.tone, world.exposure, 0.0, 0.0],
         };
         let frame_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("frame"),
@@ -1228,7 +1260,7 @@ impl Stage {
         let frame_materials: Vec<wgpu::BindGroup> = frame_textures
             .iter()
             .map(|texture| {
-                let view = upload_texture(device, &gpu.queue, texture.width, texture.height, &texture.rgba);
+                let view = upload_texture(device, &gpu.queue, texture.width, texture.height, &texture.rgba, Holds::Color);
                 material(device, &gpu.material_layout, &view, if texture.pixelated { &gpu.pixelated_sampler } else { &gpu.smooth_sampler })
             })
             .collect();
@@ -1240,7 +1272,12 @@ impl Stage {
         {
             let uniform = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some("straight"),
-                contents: bytemuck::bytes_of(&FrameUniform { size: [width as f32, height as f32, 1.0, 1.0], ..bytemuck::Zeroable::zeroed() }),
+                contents: bytemuck::bytes_of(&FrameUniform {
+                    size: [width as f32, height as f32, 1.0, 1.0],
+                    // The curve and exposure the worlds ask for: a shutter's all ask for the same.
+                    look: exposures.first().map_or([0.0; 4], |exposure| [exposure.world.tone, exposure.world.exposure, 0.0, 0.0]),
+                    ..bytemuck::Zeroable::zeroed()
+                }),
                 usage: wgpu::BufferUsages::UNIFORM,
             });
             let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -1388,14 +1425,15 @@ impl Renderer {
         Ok(meshes.len() as u32 - 1)
     }
 
-    /// A texture of straight RGBA, `pixelated` to keep its texels square up close.
+    /// A texture of straight RGBA, `pixelated` to keep its texels square up close: colors encoded
+    /// as sRGB, or, not `color`, numbers read as they are, as a finish's.
     #[napi]
-    pub fn add_texture(&self, width: u32, height: u32, rgba: Uint8Array, pixelated: bool) -> Result<u32> {
+    pub fn add_texture(&self, width: u32, height: u32, rgba: Uint8Array, pixelated: bool, color: bool) -> Result<u32> {
         let gpu = gpu()?;
         if width == 0 || height == 0 || rgba.len() != (width * height * 4) as usize {
             return Err(failure(format!("a {width}×{height} texture needs {} bytes; it has {}", width * height * 4, rgba.len())));
         }
-        let view = upload_texture(&gpu.device, &gpu.queue, width, height, &rgba);
+        let view = upload_texture(&gpu.device, &gpu.queue, width, height, &rgba, if color { Holds::Color } else { Holds::Data });
         let sampler = if pixelated { &gpu.pixelated_sampler } else { &gpu.smooth_sampler };
         let group = material(&gpu.device, &gpu.material_layout, &view, sampler);
         let mut materials = self.stage.materials.write().map_err(|_| failure("the textures are unusable after a panic"))?;

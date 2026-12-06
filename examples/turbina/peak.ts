@@ -102,7 +102,7 @@ const peakWorld = (
       ...turbineThings(f, drop, kick, time),
     ],
     {
-      bloom: { strength: 1.2, threshold: 0.9, radius: 40 },
+      bloom: { strength: 1.2, threshold: 0.79, radius: 40 },
       lights: Array.from({ length: 4 }, (_, index) => ({
         kind: "point" as const,
         position: along(along(hub, front, 3), side, (index - 1.5) * 4),

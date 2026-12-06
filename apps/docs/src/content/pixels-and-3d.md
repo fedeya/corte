@@ -177,7 +177,7 @@ export const Chess = Video.view({
             position: [12 * Math.cos(angle), 10, 12 * Math.sin(angle)],
             projection: { kind: "orthographic", height: 9 },
           },
-          light: { direction: [-0.6, 1.4, 0.8], ambient: 0.35, shadow: { softness: 0.05 } },
+          light: { direction: [-0.6, 1.4, 0.8], ambient: 0.1, shadow: { softness: 0.05 } },
           things: [
             { mesh: "square", position: [0, -0.1, 0], scale: [8, 0.2, 8], color: "#CBBFA9" },
             { mesh: "pawn", position: [0.5, 0, 2.5], color: "#FFFFFF" },
@@ -254,6 +254,8 @@ It's carried from point to point by parallel transport, the least turn that keep
 | `bloom` | What's brighter than a `threshold` glows |
 | `outline` | Lines where things end and surfaces turn, for a drawn look |
 | `rays` | Sunbeams through the gaps between things |
+| `tone` | A curve light goes through on its way to the picture, `"agx"` or `"neutral"`; none by default (see Light and color) |
+| `exposure` | How much brighter the light is before the curve, in stops: 1 doubles it |
 | `antialias` | Smooth edges, on by default; `false` for hard, stepped ones |
 
 A group moves, turns and scales its things together. Groups nest, so an arm can swing from a shoulder that turns with a body:
@@ -385,6 +387,26 @@ export const dusk: Pick<Space.World, "lights" | "sky" | "fog" | "bloom" | "rays"
 
 The sun sits in the sky where the `light` comes from.
 
+### Light and color
+
+Space lights in linear light, as Blender, three.js and glTF do: every color it's given, `#E8574A` or a texture's, is sRGB, decoded to light, lit, and encoded back as sRGB. So a color shows exactly as it's named wherever nothing changes its light, as the `background` and an `unlit` thing do, and light adds up as light does: with no `ambient`, a white surface the sun strikes at 60°, half the light it gets facing it, shows as `#BCBCBC`, not `#808080`. Shadows lit by `ambient` alone show brighter for it than the share's number suggests: the default 0.07 shows as about `#4B4B4B` on white, 0.1 as `#595959`, 0.2 as `#7C7C7C`. A bloom's `threshold` is light too: 1 is white, and `#808080` is 0.22.
+
+Light brighter than white clips to white. A `tone` curve rolls it off instead, as a camera's film does:
+
+```ts
+import { Space } from "corte"
+
+export const sunset: Pick<Space.World, "light" | "tone" | "exposure"> = {
+  light: { direction: [1, 0.3, 0.5], color: "#FFB070", ambient: 0.1 },
+  tone: "agx",
+  exposure: 0.7,
+}
+```
+
+`"agx"`, Blender's, desaturates the brightest light toward white and softens every color on the way, for a cinematic look: white shows as `#CACACA` under it and `#E8574A` as `#CD7465`, so raise the world's `exposure`, in stops as a camera's, to bring the picture back up: `exposure: 1` doubles the light before the curve, and white shows as `#E0E0E0`. `"neutral"`, Khronos's, keeps hues, for products and brands, rolls white off only a little, to `#F0F0F0`, and deepens the darks as print does: `#808080` shows as `#747474` and `#202020` as `#040404`. A curve shapes the whole picture, the background and `unlit` things too. To keep a background exact, draw the world clear over a layer that paints it.
+
+A mesh's own `colors` and a glTF's colors are linear light already, as glTF says; an OBJ file's vertex colors are sRGB, as three.js reads them.
+
 ### Textures and screens
 
 A thing's `texture` names a picture the source holds: straight RGBA made in code, or an image file through `Space.image`. White things show a texture as it is; a `color` tints it. Clear parts of a texture are holes, so a sprite on a card is a cutout that casts its own shadow.
@@ -410,7 +432,7 @@ export const Living = Video.view({
       .source(
         Room.with({
           camera: { position: [0, 1.6, 5], target: [0, 1, 0], projection: { kind: "perspective", fov: 40 } },
-          light: { direction: [0.4, 1, 0.6], ambient: 0.4 },
+          light: { direction: [0.4, 1, 0.6], ambient: 0.13 },
           things: [
             { mesh: "floor", rotation: [-90, 0, 0], color: "#FFFFFF", texture: "tiles" },
             { mesh: "screen", position: [0, 1.2, 0], color: "#FFFFFF", texture: "screen", material: { unlit: true } },

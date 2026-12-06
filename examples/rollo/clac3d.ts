@@ -112,7 +112,7 @@ export const Clac3DShot = (
           target: [0, 2.9, 0],
           projection: { kind: "perspective", fov },
         },
-        light: { direction: [-0.5, 0.9, 0.8], ambient: 0.45, shadow: { softness: 0.08 } },
+        light: { direction: [-0.5, 0.9, 0.8], ambient: 0.17, shadow: { softness: 0.08 } },
         background: color.light,
         outline: { color: ink, width: 3.2, depth: 0.02, normal: 0.5 },
         things: [

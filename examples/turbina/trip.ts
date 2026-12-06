@@ -112,7 +112,7 @@ export const Efecto = Video.view({
       ],
       { ground, spin: spinAt(time) + 800 * level * level * (frame / 400) },
     )
-    const world = air(acidSky(level), camera, things, { bloom: { strength: 0.4 + level, threshold: 0.9, radius: 30 } })
+    const world = air(acidSky(level), camera, things, { bloom: { strength: 0.4 + level, threshold: 0.79, radius: 30 } })
     const eyes =
       frame < 40
         ? "pinned"
@@ -303,8 +303,8 @@ const mandala = (beat: Beat, time: number, chrome = 1): Array<Entry> => {
 
 const night: Partial<Space.World<Mesh>> = {
   sky: { zenith: "#06020F", horizon: "#3A0B5A", ground: "#0A0410", sun: { size: 1.2, glow: 0.3 } },
-  light: { direction: [0.3, 1, 0.4], color: "#F5E9FF", ambient: 0.35, shadow: { softness: 0.04 } },
-  bloom: { strength: 1.1, threshold: 0.85, radius: 36 },
+  light: { direction: [0.3, 1, 0.4], color: "#F5E9FF", ambient: 0.1, shadow: { softness: 0.04 } },
+  bloom: { strength: 1.1, threshold: 0.69, radius: 36 },
 }
 
 type Lamp = NonNullable<Space.World["lights"]>[number]
@@ -455,7 +455,7 @@ export const Muuu = Video.view({
     )
     const world: Space.World<Mesh> = {
       camera,
-      light: { direction: [-0.4, 0.8, 1], color: "#FFFFFF", ambient: 0.55 },
+      light: { direction: [-0.4, 0.8, 1], color: "#FFFFFF", ambient: 0.26 },
       outline: { color: "#140A1E", width: 3 },
       things: [
         cow({

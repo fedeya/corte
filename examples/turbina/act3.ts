@@ -167,7 +167,7 @@ const FinOutro = (h: Video.H, frame: number, lunged: number) => {
       ],
     }),
     {
-      bloom: { strength: 0.6, threshold: 0.95, radius: 24 },
+      bloom: { strength: 0.6, threshold: 0.89, radius: 24 },
       lights: [{ kind: "point", position: [3.4, 1.6, 0.2], color: "#FFB88A", intensity: 1.6, range: 8 }],
     },
   )
