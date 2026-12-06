@@ -36,8 +36,9 @@ palette, faces and textures from them.
    boldness in one place (a sketch, an ad: one bold move, the rest quiet) or everywhere,
    escalating (a trip, a history told era by era, a spectacle: each section bolder than the last).
 3. Render one board with `corte frame` and look at it before drawing the rest. For anything
-   longer than a title card, run the look room (`look-room.md`): two or three directions, each
-   proven with two style frames, and the user picks.
+   longer than a title card, run the look room (the corte-director skill's
+   `references/look-room.md`): two or three directions, each proven with two style frames, and
+   the user picks.
 
 **A look per section.** When the story travels (eras, states of mind, worlds within worlds),
 design tokens per section, each its own palette, faces and texture, and keep one invariant

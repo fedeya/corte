@@ -142,6 +142,262 @@ describe("SVG images", () => {
     }).pipe(Effect.scoped, Effect.provide(services)),
   )
 
+  it.effect.skipIf(!skiaBuild)("blends an SVG's shapes within the group that isolates them on Skia, as on resvg", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const path = yield* Path.Path
+      const directory = yield* fs.makeTempDirectoryScoped()
+      const multiply = `<rect width="10" height="10" fill="#FF0000" style="mix-blend-mode:multiply"/>`
+      // Red multiplied over the transparency it's isolated on stays red; over blue it would be black.
+      // The SVG's own viewport isolates the first; a filter that does nothing isolates the second
+      // from the blue the SVG draws under it.
+      const files = {
+        Viewport: `<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10">${multiply}</svg>`,
+        Filtered:
+          `<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10">` +
+          `<filter id="f" filterUnits="userSpaceOnUse" x="0" y="0" width="10" height="10"><feOffset/></filter>` +
+          `<rect width="10" height="10" fill="#0000FF"/><g filter="url(#f)">${multiply}</g></svg>`,
+      }
+      const images = []
+      for (const [name, svg] of Object.entries(files)) {
+        const file = path.join(directory, `${name}.svg`)
+        yield* fs.writeFileString(file, svg)
+        images.push(Assets.image(name, file))
+      }
+      const { canvas: resvgCanvas, loaded } = yield* resvg({ fonts: [Assets.font("Inter", inter)], images })
+      const skia = yield* (yield* Rasterizer.Rasterizer.pipe(Effect.provide(Skia.layer))).prepare(loaded)
+      for (const name of Object.keys(files)) {
+        const frame = Scene.Frame({
+          width: 20,
+          height: 20,
+          root: Scene.Group({
+            children: [
+              Scene.Rect({ x: 0, y: 0, width: 20, height: 20, fill: "#0000FF" }),
+              Scene.Image({ asset: Scene.AssetId.make(name), x: 0, y: 0, width: 20, height: 20 }),
+            ],
+          }),
+        })
+        for (const [backend, drawn] of [
+          ["resvg", yield* resvgCanvas.rgba(frame)],
+          ["Skia", yield* skia.rgba(frame)],
+        ] as const) {
+          expect([...drawn.subarray((10 * 20 + 10) * 4, (10 * 20 + 10) * 4 + 3)], `${name} on ${backend}`).toEqual([
+            255, 0, 0,
+          ])
+        }
+      }
+    }).pipe(Effect.scoped, Effect.provide(services)),
+  )
+
+  it.effect.skipIf(!skiaBuild)("clips overlapping shapes and casts a shadow in an SVG on Skia as on resvg", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const path = yield* Path.Path
+      const directory = yield* fs.makeTempDirectoryScoped()
+      const circled = (squares: number) =>
+        `<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><clipPath id="c"><circle cx="5" cy="5" r="4.3"/></clipPath>` +
+        `<g clip-path="url(#c)">${`<rect width="10" height="10" fill="#FFFFFF"/>`.repeat(squares)}</g></svg>`
+      const files = {
+        One: circled(1),
+        Two: circled(2),
+        // A grey shadow in the filter's default linearRGB: still the grey it names.
+        Shadowed:
+          `<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><filter id="s" x="-1" y="-1" width="3" height="3">` +
+          `<feDropShadow dx="2" dy="2" stdDeviation="0" flood-color="#808080"/></filter>` +
+          `<rect x="2" y="2" width="4" height="4" fill="#FF0000" filter="url(#s)"/></svg>`,
+      }
+      const images = []
+      for (const [name, svg] of Object.entries(files)) {
+        const file = path.join(directory, `${name}.svg`)
+        yield* fs.writeFileString(file, svg)
+        images.push(Assets.image(name, file))
+      }
+      const { canvas: resvgCanvas, loaded } = yield* resvg({ fonts: [Assets.font("Inter", inter)], images })
+      const skia = yield* (yield* Rasterizer.Rasterizer.pipe(Effect.provide(Skia.layer))).prepare(loaded)
+      const frame = (name: string) =>
+        Scene.Frame({
+          width: 40,
+          height: 40,
+          root: Scene.Group({
+            children: [
+              Scene.Rect({ x: 0, y: 0, width: 40, height: 40, fill: "#000000" }),
+              Scene.Image({ asset: Scene.AssetId.make(name), x: 0, y: 0, width: 40, height: 40 }),
+            ],
+          }),
+        })
+      // Clipped as one, as resvg clips a group: two squares under the circle's soft edge are no
+      // whiter there than one. (Skia's and resvg's soft edges differ by their antialiasing.)
+      for (const canvas of [resvgCanvas, skia]) {
+        expect([...(yield* canvas.rgba(frame("Two")))]).toEqual([...(yield* canvas.rgba(frame("One")))])
+      }
+      const [expected, drawn] = [yield* resvgCanvas.rgba(frame("Shadowed")), yield* skia.rgba(frame("Shadowed"))]
+      const at = (pixels: Uint8Array, x: number, y: number) => [
+        ...pixels.subarray((y * 40 + x) * 4, (y * 40 + x) * 4 + 3),
+      ]
+      // Where only the shadow shows.
+      expect(at(expected, 30, 30)).toEqual([128, 128, 128])
+      expect(at(drawn, 30, 30)).toEqual([128, 128, 128])
+      expect(meanDifference(drawn, expected)).toBeLessThan(1)
+    }).pipe(Effect.scoped, Effect.provide(services)),
+  )
+
+  it.effect.skipIf(!skiaBuild)("convolves an SVG on Skia as on resvg, with a bias and an off-centre target", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const path = yield* Path.Path
+      const directory = yield* fs.makeTempDirectoryScoped()
+      const convolved = (attributes: string) =>
+        `<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><filter id="k" x="0" y="0" width="1" height="1">` +
+        `<feConvolveMatrix ${attributes}/></filter>` +
+        `<g filter="url(#k)"><rect width="10" height="10" fill="#000000"/><rect x="4" width="1" height="10" fill="#FFFFFF"/></g></svg>`
+      const files = {
+        // A bias of half a channel: half grey in linearRGB. (Without preserveAlpha resvg adds it
+        // times the alpha before that's clamped, 1.5 here, where Skia and the spec use 1.)
+        Biased: convolved(`order="3" kernelMatrix="0 0 0 0 1 0 0 0 0" bias="0.5" preserveAlpha="true"`),
+        // The kernel's first entry weighs the pixel two to the right of its target, as SVG reads it.
+        Offset: convolved(`order="3" kernelMatrix="1 0 0 0 0 0 0 0 0" targetX="0" targetY="0"`),
+      }
+      const images = []
+      for (const [name, svg] of Object.entries(files)) {
+        const file = path.join(directory, `${name}.svg`)
+        yield* fs.writeFileString(file, svg)
+        images.push(Assets.image(name, file))
+      }
+      const { canvas: resvgCanvas, loaded } = yield* resvg({ fonts: [Assets.font("Inter", inter)], images })
+      const skia = yield* (yield* Rasterizer.Rasterizer.pipe(Effect.provide(Skia.layer))).prepare(loaded)
+      for (const name of Object.keys(files)) {
+        const frame = Scene.Frame({
+          width: 10,
+          height: 10,
+          root: Scene.Group({
+            children: [
+              Scene.Rect({ x: 0, y: 0, width: 10, height: 10, fill: "#000000" }),
+              Scene.Image({ asset: Scene.AssetId.make(name), x: 0, y: 0, width: 10, height: 10 }),
+            ],
+          }),
+        })
+        const row = (pixels: Uint8Array) => Array.from({ length: 10 }, (_, x) => pixels[(5 * 10 + x) * 4] ?? 0)
+        expect(row(yield* skia.rgba(frame)), name).toEqual(row(yield* resvgCanvas.rgba(frame)))
+      }
+    }).pipe(Effect.scoped, Effect.provide(services)),
+  )
+
+  it.effect.skipIf(!skiaBuild)("places an SVG's feImage in its subregion on Skia as on resvg", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const path = yield* Path.Path
+      const directory = yield* fs.makeTempDirectoryScoped()
+      const square = new Resvg(
+        `<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="10" height="10" fill="#00FF00"/></svg>`,
+      )
+        .render()
+        .asPng()
+      const href = `data:image/png;base64,${Buffer.from(square).toString("base64")}`
+      const filtered = (defs: string, feImage: string) =>
+        `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="40" height="40">${defs}` +
+        `<filter id="i" filterUnits="userSpaceOnUse" x="0" y="0" width="40" height="40">${feImage}</filter>` +
+        `<rect width="40" height="40" fill="#FF0000" filter="url(#i)"/></svg>`
+      // Where green shows, by 5-pixel cell: a picture lands in its subregion; an element named by id
+      // stays where it stands, cut to the subregion.
+      const files = {
+        Picture: [
+          filtered("", `<feImage href="${href}" x="20" y="20" width="10" height="10"/>`),
+          ["4,4", "4,5", "5,4", "5,5"],
+        ],
+        Sliced: [
+          filtered(
+            "",
+            `<feImage href="${href}" x="20" y="20" width="10" height="5" preserveAspectRatio="xMidYMid slice"/>`,
+          ),
+          ["4,4", "5,4"],
+        ],
+        Element: [
+          filtered(
+            `<defs><rect id="g" x="30" width="10" height="10" fill="#00FF00"/></defs>`,
+            `<feImage xlink:href="#g" x="20" y="0" width="20" height="20"/>`,
+          ),
+          ["6,0", "6,1", "7,0", "7,1"],
+        ],
+        Outside: [
+          filtered(
+            `<defs><rect id="g" width="10" height="10" fill="#00FF00"/></defs>`,
+            `<feImage xlink:href="#g" x="20" y="20" width="10" height="10"/>`,
+          ),
+          [],
+        ],
+      } as const
+      const images = []
+      for (const [name, [svg]] of Object.entries(files)) {
+        const file = path.join(directory, `${name}.svg`)
+        yield* fs.writeFileString(file, svg)
+        images.push(Assets.image(name, file))
+      }
+      const { canvas: resvgCanvas, loaded } = yield* resvg({ fonts: [Assets.font("Inter", inter)], images })
+      const skia = yield* (yield* Rasterizer.Rasterizer.pipe(Effect.provide(Skia.layer))).prepare(loaded)
+      for (const [name, [, cells]] of Object.entries(files)) {
+        const frame = Scene.Frame({
+          width: 40,
+          height: 40,
+          root: Scene.Group({
+            children: [
+              Scene.Rect({ x: 0, y: 0, width: 40, height: 40, fill: "#000000" }),
+              Scene.Image({ asset: Scene.AssetId.make(name), x: 0, y: 0, width: 40, height: 40 }),
+            ],
+          }),
+        })
+        // The cells whose centre is green, of the 8 by 8, as "x,y".
+        const green = (pixels: Uint8Array) =>
+          Array.from({ length: 64 }, (_, cell) => [cell % 8, Math.floor(cell / 8)] as const)
+            .filter(([x, y]) => (pixels[((y * 5 + 2) * 40 + x * 5 + 2) * 4 + 1] ?? 0) > 128)
+            .map(([x, y]) => `${x},${y}`)
+            .sort()
+        expect(green(yield* resvgCanvas.rgba(frame)), `${name} on resvg`).toEqual(cells)
+        expect(green(yield* skia.rgba(frame)), `${name} on Skia`).toEqual(cells)
+      }
+    }).pipe(Effect.scoped, Effect.provide(services)),
+  )
+
+  it.effect.skipIf(!skiaBuild)("bounds an SVG's group by a filter in whole pixels on Skia, as resvg does", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const path = yield* Path.Path
+      const directory = yield* fs.makeTempDirectoryScoped()
+      // A filter that only bounds its group, as corte writes for resvg: a region with fractional
+      // edges over two white squares, and one turned with its group.
+      const bounded = (region: string, group: string, squares: number) =>
+        `<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40">` +
+        `<filter id="b" filterUnits="userSpaceOnUse" ${region} color-interpolation-filters="sRGB"><feOffset/></filter>` +
+        `<g ${group} filter="url(#b)">${`<rect x="-40" y="-40" width="120" height="120" fill="#FFFFFF"/>`.repeat(squares)}</g></svg>`
+      const files = {
+        One: bounded(`x="10.3" y="10.6" width="17.2" height="12.5"`, "", 1),
+        Two: bounded(`x="10.3" y="10.6" width="17.2" height="12.5"`, "", 2),
+        Turned: bounded(`x="10" y="10" width="20" height="20"`, `transform="rotate(30 20 20)"`, 1),
+      }
+      const images = []
+      for (const [name, svg] of Object.entries(files)) {
+        const file = path.join(directory, `${name}.svg`)
+        yield* fs.writeFileString(file, svg)
+        images.push(Assets.image(name, file))
+      }
+      const { canvas: resvgCanvas, loaded } = yield* resvg({ fonts: [Assets.font("Inter", inter)], images })
+      const skia = yield* (yield* Rasterizer.Rasterizer.pipe(Effect.provide(Skia.layer))).prepare(loaded)
+      for (const name of Object.keys(files)) {
+        const frame = Scene.Frame({
+          width: 40,
+          height: 40,
+          root: Scene.Group({
+            children: [
+              Scene.Rect({ x: 0, y: 0, width: 40, height: 40, fill: "#000000" }),
+              Scene.Image({ asset: Scene.AssetId.make(name), x: 0, y: 0, width: 40, height: 40 }),
+            ],
+          }),
+        })
+        // Every pixel the same: the edges are hard, so there's no antialiasing to tell them apart.
+        expect([...(yield* skia.rgba(frame))], name).toEqual([...(yield* resvgCanvas.rgba(frame))])
+      }
+    }).pipe(Effect.scoped, Effect.provide(services)),
+  )
+
   it.effect("reads a gzipped SVG, and fits its viewBox in its size as the file does", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem

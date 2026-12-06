@@ -2,7 +2,7 @@ import { describe, expect, it } from "@effect/vitest"
 import { Effect, FileSystem, Schema } from "effect"
 import { Assets, Composition, Film, Pixels, Scene, Video } from "corte"
 import { assets, inter } from "../examples/hello-video/settings.ts"
-import * as Check from "../packages/cli/src/check.ts"
+import * as Check from "../packages/cli/src/reading/check.ts"
 import { resvgOver, services, withCache } from "./support.ts"
 
 // `corte check` builds every frame's Scene IR, draws nothing, and names everything a render would

@@ -88,7 +88,7 @@ const program = Effect.gen(function* () {
   yield* fs.writeFileString(path.join(dist, "package.json"), `${JSON.stringify(published, null, 2)}\n`)
   yield* fs.copyFile(path.join(corte, "README.md"), path.join(dist, "README.md"))
   yield* fs.copyFile(path.join(root, "LICENSE"), path.join(dist, "LICENSE"))
-  // corte's skill for coding agents, which `corte install skill` copies into a project from here.
+  // corte's skills for coding agents, which `corte install skill` installs from here.
   yield* fs.copy(path.join(root, "skills"), path.join(dist, "skills"), { overwrite: true })
   for (const file of Object.values(bin)) yield* fs.chmod(path.join(dist, file), 0o755)
   yield* Console.log(`Wrote dist/package.json for ${source.name}@${source.version}`)

@@ -2,11 +2,11 @@ import { Resvg } from "@resvg/resvg-js"
 import { OpenTuiTest } from "@effect/ui-opentui/testing"
 import { describe, expect, it } from "@effect/vitest"
 import { ConfigProvider, Console, Effect, Option, Schema, Sink, Stdio } from "effect"
-import * as Answer from "../packages/cli/src/answer.ts"
-import * as Cards from "../packages/cli/src/cards.ts"
-import { Json } from "../packages/cli/src/report.ts"
-import * as Terminal from "../packages/cli/src/terminal.ts"
-import * as Tui from "../packages/cli/src/tui.ts"
+import * as Answer from "../packages/cli/src/terminal/answer.ts"
+import * as Cards from "../packages/cli/src/terminal/cards/index.ts"
+import { Json } from "../packages/cli/src/terminal/report.ts"
+import * as Terminal from "../packages/cli/src/terminal/terminal.ts"
+import * as Tui from "../packages/cli/src/terminal/tui.ts"
 
 const png = Uint8Array.from(
   new Resvg(
@@ -39,6 +39,7 @@ const timeline: Cards.Timeline = {
       ],
     },
   ],
+  silences: [{ startFrame: 120, endFrame: 150, label: "1.00s" }],
   nests: ["phone"],
   warnings: [{ frame: 12, message: "Two sounds start on the same frame" }],
 }
@@ -72,23 +73,88 @@ const checked: Cards.Check = {
   ],
 }
 
+// A frame written as a JPEG, which showed its transparency black.
+const framedAsJpeg: Cards.Frame = {
+  _tag: "Frame",
+  file: "Film.ts",
+  picture: { png, width: 64, height: 36 },
+  frame: 48,
+  fps: 24,
+  width: 1920,
+  height: 1080,
+  shot: "Title",
+  written,
+  warnings: ["50.0% of the picture is transparent, which a JPEG can't be: it shows black there, as an MP4 does"],
+}
+
+const box = (x: number) => ({ left: x - 10, top: 130, right: x + 10, bottom: 150 })
+const moved: Cards.Motion = {
+  _tag: "Motion",
+  file: "Film.ts",
+  fps: 10,
+  frames: { startFrame: 0, endFrame: 30, every: 4, sampled: 8 },
+  cuts: [{ frame: 20, from: "Field", to: "Again" }],
+  views: [
+    {
+      view: "Ball",
+      drawn: 8,
+      instances: 1,
+      paths: [
+        {
+          shot: "Field",
+          startFrame: 0,
+          endFrame: 16,
+          travelled: 240,
+          topSpeed: 300,
+          samples: [
+            { frame: 0, seconds: 0, box: box(20), center: { x: 20, y: 140 }, onFrame: true },
+            { frame: 16, seconds: 1.6, box: box(260), center: { x: 260, y: 140 }, onFrame: true, speed: 300 },
+          ],
+        },
+      ],
+      events: [
+        {
+          kind: "jump",
+          frame: 12,
+          path: 0,
+          from: { x: 100, y: 140 },
+          to: { x: 220, y: 140 },
+          pixels: 120,
+          around: 10,
+          within: [9, 12],
+        },
+        { kind: "exits", frame: 16, path: 0, to: "offFrame", within: [13, 16] },
+      ],
+    },
+  ],
+  picture: { png, width: 64, height: 36 },
+  written: { ...written, shown: "out/paths.png" },
+  warnings: ["Looked at every 4 frames: a jump between two samples shows only when it outweighs the steps around it"],
+}
+
 // Every card a command can leave.
 const cards: ReadonlyArray<Cards.Shown> = [
   timeline,
   listened,
   checked,
+  framedAsJpeg,
+  moved,
   {
-    _tag: "Frame",
+    _tag: "Snapshot",
     file: "Film.ts",
+    command: "snapshot check",
+    rows: [
+      { mark: "done", text: "Roll@2: unchanged, at frame 7 of the film" },
+      {
+        mark: "wrong",
+        text: "Red@2: changed, 2.50% of its pixels in [60, 4]–[70, 12], 2.9 of 255 off on average, at frame 17: diffs/Red@2.diff.png",
+      },
+      { mark: "warn", text: "Red@8: missing, Red is 5 frames now, and this was its frame 8" },
+    ],
+    summary: "2 of 3 approved frames not as approved: 1 changed, 1 missing, 0 not comparable",
     picture: { png, width: 64, height: 36 },
-    frame: 48,
-    fps: 24,
-    width: 1920,
-    height: 1080,
-    shot: "Title",
-    written,
   },
-  { _tag: "Strip", file: "Film.ts", picture: { png, width: 64, height: 36 }, written },
+  { _tag: "Strip", file: "Film.ts", picture: { png, width: 64, height: 36 }, written, warnings: [] },
   {
     _tag: "Inspect",
     file: "Film.ts",
@@ -176,7 +242,18 @@ describe("a command's card", () => {
     Effect.gen(function* () {
       const lines = yield* drawn(timeline, 200)
       const text = lines.join("\n")
-      for (const word of ["Title", "Falling", "pad", "kick", "thud", "music", "effects", "phone"]) {
+      for (const word of [
+        "Title",
+        "Falling",
+        "pad",
+        "kick",
+        "thud",
+        "music",
+        "effects",
+        "phone",
+        "silences",
+        "1.00s",
+      ]) {
         expect(text).toContain(word)
       }
       // Clips that overlap go on rows of their own.
@@ -204,6 +281,21 @@ describe("a command's card", () => {
       expect(text).toContain("▲ 2 to look at")
       expect(text).toContain("footage_unseen: heard, never drawn")
       expect(text).toContain("00:00:00:03  font Inter isn't declared")
+    }),
+  )
+
+  it.effect("follows a view: its cut, its path, and its jump marked, within the frames it's known to", () =>
+    Effect.gen(function* () {
+      const text = (yield* drawn(moved)).join("\n")
+      expect(text).toContain("frames 0–29 · every 4 · 8 looked at")
+      expect(text).toContain("cut Field → Again")
+      expect(text).toContain("path 0 in Field: frames 0–16, from (20, 140) to (260, 140), 240 px")
+      // Wrapped where a row ends: read as one line.
+      expect(text.replaceAll(/\s+/g, " ")).toMatch(
+        /▲ frame 12: path 0 jumps 120 px, \(100, 140\) to \(220, 140\).*somewhere in frames 9–12/,
+      )
+      expect(text).toContain("path 0 leaves the frame, somewhere in frames 13–16")
+      expect(text).toContain("out/paths.png")
     }),
   )
 
@@ -286,6 +378,15 @@ describe("a command's card", () => {
         [checked, ["font Inter isn't declared", "footage_unseen: heard, never drawn"]],
         [listened, ["The mix is quiet", "Too quiet to hear."]],
         [timeline, ["Two sounds start on the same frame"]],
+        [framedAsJpeg, ["which a JPEG can't be: it shows black there, as an MP4 does"]],
+        [
+          cards.find((card) => card._tag === "Snapshot") ?? moved,
+          ["Red is 5 frames now, and this was its frame 8", "diffs/Red@2.diff.png"],
+        ],
+        [
+          moved,
+          ["where the steps around it go 10 px a frame, somewhere in frames 9–12", "outweighs the steps around it"],
+        ],
         [
           {
             _tag: "Captions",
