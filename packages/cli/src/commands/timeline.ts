@@ -80,7 +80,7 @@ const filmAudio = (layout: Pick<Film.Layout, "timing" | "nests">, video: Composi
     layout.nests,
     own,
     (placed) => !FilmSound.unheard(placed),
-  ).map(({ start, end, cut: _, ...clip }) => ({
+  ).map(({ start, end, cut: _, through: __, ...clip }) => ({
     ...clip,
     startFrame: Math.max(0, Moment.toFrame(start, video.fps)),
     endFrame: Math.min(video.durationInFrames, framesBefore(end, video.fps)),

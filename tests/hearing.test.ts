@@ -2,6 +2,7 @@ import { describe, expect, it } from "@effect/vitest"
 import { type Duration, Effect, Exit, Option, Schema, type Scope } from "effect"
 import { assets } from "../examples/hello-video/settings.ts"
 import { Composition, Cut, Film, Footage, Mix, Moment, Movie, type Scene, Sound, Speech, Video } from "corte"
+import { recordingsHeard } from "../packages/core/src/internal/film-sound.ts"
 import { services } from "./support.ts"
 
 // What a film's pictures read of its sound: `Mix.listen` in the timeline, `Cut.level`, `spectrum`,
@@ -732,6 +733,49 @@ describe("Movie.listen of a nest", () => {
         const { listened } = yield* Movie.listen(alone, options)
         expect(listened.map(({ id, nest, onsets }) => [id, nest, onsets])).toEqual([["one: tone #0", undefined, [2]]])
       }
+    }).pipe(Effect.provide(services)),
+  )
+})
+
+describe("a nest's dialogue recording", () => {
+  it.effect("is told silent from what its placement plays, within what's listened to", () =>
+    Effect.gen(function* () {
+      // Speech for a second, then a second of silence.
+      const spoken = Sound.synth("spoken", {
+        length: "2 seconds",
+        role: "dialogue",
+        render: (t) => (t < 1 ? 0.3 * Math.sin(2 * Math.PI * 220 * t) : 0),
+      })
+      const film = (from: "0 seconds" | "1 second") =>
+        Composition.prepare(
+          Film.composition({
+            video: { width: 40, height: 20, fps: 10 },
+            assets,
+            timeline: () =>
+              Effect.gen(function* () {
+                const said = yield* Film.nest(
+                  "said",
+                  Film.shot(Floor, Effect.andThen(Sound.play(spoken), Effect.sleep("2 seconds"))),
+                  { size: { width: 20, height: 20 } },
+                )
+                yield* Film.shot(
+                  Floor,
+                  Effect.gen(function* () {
+                    const clip = yield* Footage.play(said, { from })
+                    yield* Film.until(clip.end)
+                  }),
+                )
+              }),
+          }),
+        )
+      const whole = yield* film("0 seconds")
+      const layout = whole.layout ?? (yield* Effect.die("no layout"))
+      expect(recordingsHeard(layout, whole.video.fps).map(({ name }) => name)).toEqual(["spoken"])
+      // Its silent second alone, listened to.
+      expect(recordingsHeard(layout, whole.video.fps, { start: 10, end: 20 })).toEqual([])
+      // Placed from its silent second.
+      const late = yield* film("1 second")
+      expect(recordingsHeard(late.layout ?? (yield* Effect.die("no layout")), late.video.fps)).toEqual([])
     }).pipe(Effect.provide(services)),
   )
 })

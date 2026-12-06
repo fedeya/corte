@@ -2486,19 +2486,23 @@ const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C
   ]
   // What a cut, the film's or a nest's, found likely wrong, on its own frames, and what each nest it
   // places at any depth found, in the nest's own time, on the frame its first placement plays it on.
-  const warningsOf = (cut: {
-    readonly timing: Timing
-    readonly durationInFrames: number
-    readonly overlays: Picture["overlays"]
-  }) => {
+  // The film's also tells what a nest it never plays found, on its first frame.
+  const warningsOf = (
+    cut: { readonly timing: Timing; readonly durationInFrames: number; readonly overlays: Picture["overlays"] },
+    unplayed: boolean,
+  ) => {
     const last = Composition.FrameIndex.make(Math.max(0, cut.durationInFrames - 1))
     const frameOf = (moment: Moment.Moment) =>
       Composition.FrameIndex.make(Math.min(last, Math.max(0, Moment.toFrame(moment, fps))))
-    const inNests = [...Nests.firstPlayed(cut.timing, nests)].flatMap(([name, played]) => {
+    const played = Nests.firstPlayed(cut.timing, nests)
+    const first = Composition.FrameIndex.make(0)
+    const named = unplayed ? [...nests.keys()] : [...played.keys()]
+    const inNests = named.flatMap((name) => {
       const laid = nests.get(name)
       const picture = nestPictures.get(name)
       if (laid === undefined || picture === undefined) return []
-      const inNest = (moment: Moment.Moment) => frameOf(played(moment))
+      const toFilm = played.get(name)
+      const inNest = (moment: Moment.Moment) => (toFilm === undefined ? first : frameOf(toFilm(moment)))
       return ownWarnings(laid.timing, picture.picture.overlays, inNest, inNest(laid.timing.end)).map((warning) => ({
         frame: warning.frame,
         message: `In the nest "${name}", in its own time: ${warning.message}`,
@@ -2506,7 +2510,7 @@ const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C
     })
     return [...ownWarnings(cut.timing, cut.overlays, frameOf, last), ...inNests]
   }
-  const warnings = warningsOf({ timing, durationInFrames: video.durationInFrames, overlays })
+  const warnings = warningsOf({ timing, durationInFrames: video.durationInFrames, overlays }, true)
   // Each line with a caption, from the frame it's heard on, while it's heard and a little after: from
   // the timeline's lines, so neither burning them in nor exporting them waits for the mix.
   const linger = options.captions?.linger
@@ -2580,7 +2584,10 @@ const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C
       scenes: scenesOf(nested.picture),
       layout: nestLayout,
       captions: captionsOf(nestLayout, fps, nested.frames, lingerFrames),
-      warnings: warningsOf({ timing: laid.timing, durationInFrames: nested.frames, overlays: nested.picture.overlays }),
+      warnings: warningsOf(
+        { timing: laid.timing, durationInFrames: nested.frames, overlays: nested.picture.overlays },
+        false,
+      ),
       [Internal.StillId]: stillOf(nested.picture),
       [Internal.UnnestedId]: nested.picture.withOverlays,
     })

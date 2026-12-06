@@ -634,6 +634,40 @@ describe("Film.nest", () => {
     }).pipe(Effect.provide(services)),
   )
 
+  it.effect("reports what a nest placed nowhere found, on the film's first frame", () =>
+    Effect.gen(function* () {
+      const prepared = yield* Composition.prepare(
+        Film.composition({
+          video,
+          assets,
+          timeline: () =>
+            Effect.gen(function* () {
+              yield* Film.nest(
+                "caught",
+                Film.shot(
+                  Black,
+                  Effect.gen(function* () {
+                    yield* Effect.sleep("1 second")
+                    yield* Effect.ignore(Mix.fadeScoped("music", { to: -1 }))
+                    yield* Effect.sleep("1 second")
+                  }),
+                ),
+                { size: { width: 20, height: 20 } },
+              )
+              yield* Film.shot(Black, Effect.sleep("1 second"))
+            }),
+        }),
+        undefined,
+      )
+      const messages = prepared.warnings.map(({ frame, message }) => [frame, message.slice(0, 60)])
+      expect(messages).toContainEqual([0, expect.stringMatching(/^The nest "caught" is laid out but placed nowhere/)])
+      expect(messages).toContainEqual([
+        0,
+        expect.stringMatching(/^In the nest "caught", in its own time: A fade of the music/),
+      ])
+    }).pipe(Effect.provide(services)),
+  )
+
   it.effect("reports a problem of a nest played at a rate whose moments fall between flicks", () =>
     Effect.gen(function* () {
       const prepared = yield* Composition.prepare(

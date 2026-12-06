@@ -602,6 +602,38 @@ describe("Footage", () => {
         expect(
           nestUndrawn.footage.map(({ code, video, nest, shot, frames }) => ({ code, video, nest, shot, frames })),
         ).toEqual([{ code: "footage_unseen", video: "inset", nest: undefined, shot: "forgot the nest", frames: 30 }])
+        // The same, its master turned all the way down inside it: nothing of it is heard, so its
+        // picture isn't missed.
+        const nestMuted = yield* Effect.flatMap(
+          Composition.prepare(
+            Film.composition({
+              video,
+              assets: { ...assets, videos: [Demo] },
+              timeline: () =>
+                Effect.gen(function* () {
+                  const inset = yield* Film.nest(
+                    "inset",
+                    Effect.gen(function* () {
+                      yield* Mix.fadeScoped("master", { to: 0, over: "0 seconds" })
+                      yield* shotOf(Footage.play(Demo, { to: "1 second" }), "inside")
+                    }),
+                    { size: { width: 64, height: 36 } },
+                  )
+                  yield* Film.shot(
+                    Black,
+                    Effect.gen(function* () {
+                      const clip = yield* Footage.play(inset)
+                      yield* Film.until(clip.end)
+                    }),
+                    { key: "forgot the nest" },
+                  )
+                }),
+            }),
+            undefined,
+          ),
+          (prepared) => Check.check(prepared),
+        )
+        expect(nestMuted.footage).toEqual([])
         // The same nest in two shots: drawn in the first, not in the second, which is unseen alone.
         const nestTwice = yield* Effect.flatMap(
           Composition.prepare(

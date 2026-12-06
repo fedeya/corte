@@ -393,28 +393,43 @@ const heardThrough = (placed: PlacedNest, heard: Heard, cutEnd: Moment.Moment) =
   return at === undefined ? undefined : { from: seconds(at.start), to: seconds(at.end), cut: heard.cut || at.cut }
 }
 
+/** A span of a cut's own time, in flicks, unbounded either way when infinite. */
+interface Window {
+  readonly from: number
+  readonly to: number
+}
+
+const always: Window = { from: Number.NEGATIVE_INFINITY, to: Number.POSITIVE_INFINITY }
+
 /**
  * What a cut hears, `own`, of itself and of each nest it places, at any depth, where each placement
- * plays it, in the order they start: none through a placement heard at no gain.
+ * plays it, in the order they start: none through a placement heard at no gain. `own` is given the
+ * span of the cut's own time that's heard, `window` at the top, and in a nest what its placement
+ * plays of the span around it.
  */
 const withNests = <H extends Heard>(
   played: Played,
   fps: Moment.FrameRate,
-  own: (cut: Played) => ReadonlyArray<H>,
+  own: (cut: Played, window: Window) => ReadonlyArray<H>,
+  window: Window = always,
   depth = 0,
 ): ReadonlyArray<H> => {
   const cutEnd = played.timing.end
   const nested = played.timing.nests.flatMap((placed) => {
     const nest = played.nests.get(placed.nest)
     if (nest === undefined || unheard(placed) || depth >= Nests.maxNesting) return []
-    return withNests({ ...played, timing: nest.timing }, fps, own, depth + 1).flatMap((heard): ReadonlyArray<H> => {
-      const at = heardThrough(placed, heard, cutEnd)
-      if (at === undefined) return []
-      const startFrame = Math.floor(at.from * fps + 1e-6)
-      return [{ ...heard, ...at, startFrame, frames: Math.max(1, Math.ceil(at.to * fps - 1e-6) - startFrame) }]
-    })
+    const within = Nests.heardWindow(placed, window.from, window.to, cutEnd)
+    if (within === undefined) return []
+    return withNests({ ...played, timing: nest.timing }, fps, own, within, depth + 1).flatMap(
+      (heard): ReadonlyArray<H> => {
+        const at = heardThrough(placed, heard, cutEnd)
+        if (at === undefined) return []
+        const startFrame = Math.floor(at.from * fps + 1e-6)
+        return [{ ...heard, ...at, startFrame, frames: Math.max(1, Math.ceil(at.to * fps - 1e-6) - startFrame) }]
+      },
+    )
   })
-  return [...own(played), ...nested].sort((a, b) => a.startFrame - b.startFrame)
+  return [...own(played, window), ...nested].sort((a, b) => a.startFrame - b.startFrame)
 }
 
 /**
@@ -475,15 +490,21 @@ export const recordingsHeard = (
   fps: Moment.FrameRate,
   frames?: { readonly start: number; readonly end: number },
 ): ReadonlyArray<Heard & { readonly name: string }> =>
-  withNests({ ...played, takes: new Map() }, fps, (cut) =>
-    ownRecordings(cut.timing, cut.sounds, fps, cut.timing === played.timing ? frames : undefined),
+  withNests(
+    { ...played, takes: new Map() },
+    fps,
+    (cut, window) => ownRecordings(cut.timing, cut.sounds, fps, window),
+    frames === undefined
+      ? always
+      : { from: Moment.fromFrameUnsafe(frames.start, fps).flicks, to: Moment.fromFrameUnsafe(frames.end, fps).flicks },
   )
 
+// A cut's own dialogue recordings, each told silent from its samples within `window` of the cut.
 const ownRecordings = (
   timing: Timing,
   sounds: ReadonlyMap<string, Sound.Sound>,
   fps: Moment.FrameRate,
-  frames: { readonly start: number; readonly end: number } | undefined,
+  window: Window,
 ): ReadonlyArray<Heard & { readonly name: string }> =>
   timing.sounds.flatMap((placed) => {
     const sound = sounds.get(placed.sound)
@@ -491,14 +512,16 @@ const ownRecordings = (
     const heard = samplesOf(placed, passOf(sound), timing.end, fps)
     if (heard === undefined) return []
     const { out, startFrame, lead, first, last, rate } = heard
-    // The film's sample `index` is at `lead + index - first` in its clip.
+    // The cut's sample `index` is at `lead + index - first` in its clip; the first sample at or
+    // after each edge of the window.
+    const sampleAt = (flicks: number) => Math.ceil((flicks * rate) / Moment.flicksPerSecond - 1e-9)
     const loudest =
-      frames === undefined
+      window === always
         ? heard.loudest
         : loudestIn(
             out,
-            lead - first + Math.max(first, Rate.sampleAtOrAfter(frames.start, rate, fps)),
-            lead - first + Math.min(last, Rate.sampleAtOrAfter(frames.end, rate, fps)),
+            lead - first + Math.max(first, sampleAt(window.from)),
+            lead - first + Math.min(last, sampleAt(window.to)),
           )
     if (loudest < silent) return []
     return [

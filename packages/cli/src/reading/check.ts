@@ -583,9 +583,20 @@ const watchFootage = (prepared: Composition.Prepared<unknown>, nest: string | un
     { readonly name: string; start: number; end: number; readonly on: Set<number>; drawn: number }
   >()
   const layout = prepared.layout
+  // Each sound and line of a cut, as loud as the cut plays it at a moment of its own time: its gain,
+  // its voice's, its group's, its role's and the cut's master's.
   const heardIn = (cut: Film.Timing) =>
     [...cut.sounds, ...cut.lines.map((line) => ({ ...line, role: "dialogue" as const }))].flatMap((placed) =>
-      FilmSound.unheard(placed) ? [] : [{ start: placed.start, end: placed.ringsTo ?? placed.end, role: placed.role }],
+      FilmSound.unheard(placed)
+        ? []
+        : [
+            {
+              start: placed.start,
+              end: placed.ringsTo ?? placed.end,
+              role: placed.role,
+              own: FilmSound.gainOf(cut, placed),
+            },
+          ],
     )
   const heardThrough =
     timing === undefined || layout === undefined
@@ -594,19 +605,33 @@ const watchFootage = (prepared: Composition.Prepared<unknown>, nest: string | un
           const inner = layout.nests.get(placed.nest)
           if (inner === undefined || FilmSound.unheard(placed)) return []
           return Nests.heardIn(inner.timing, layout.nests, heardIn, (within) => !FilmSound.unheard(within)).flatMap(
-            ({ start, end, role }) => {
+            ({ start, end, role, own, through = [] }) => {
               const at = Nests.playedThrough(placed, start, end, timing.end)
-              return at === undefined
-                ? []
-                : [
-                    {
-                      nest: placed.nest,
-                      placement: String(index),
-                      start: Moment.toSeconds(at.start),
-                      end: Moment.toSeconds(at.end),
-                      loudness: FilmSound.gainOf(timing, { start: placed.start, gain: placed.gain, role }),
-                    },
-                  ]
+              if (at === undefined) return []
+              // Through each placement down to the sound, outermost first: each as loud as the cut
+              // that places it plays it, then the sound as its own cut plays it.
+              const chain = [{ placed, cut: timing }, ...through].map((step) => ({
+                ...step,
+                gain: FilmSound.gainOf(step.cut, { start: step.placed.start, gain: step.placed.gain, role }),
+              }))
+              const loudness = (flicks: number) => {
+                let moment = Moment.fromFlicksUnsafe(Math.round(flicks))
+                let gain = 1
+                for (const step of chain) {
+                  gain *= step.gain(moment.flicks)
+                  moment = Nests.toNest(step.placed, moment)
+                }
+                return gain * own(moment.flicks)
+              }
+              return [
+                {
+                  nest: placed.nest,
+                  placement: String(index),
+                  start: Moment.toSeconds(at.start),
+                  end: Moment.toSeconds(at.end),
+                  loudness,
+                },
+              ]
             },
           )
         })

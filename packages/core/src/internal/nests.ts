@@ -24,6 +24,35 @@ export const toPlacing = (placed: PlacedNest, moment: Moment.Moment): Moment.Mom
     ),
   )
 
+/** The moment of a nest's own time a placement plays at `moment` of the cut that places it. */
+export const toNest = (placed: PlacedNest, moment: Moment.Moment): Moment.Moment =>
+  Moment.fromFlicksUnsafe(
+    Math.round(
+      Duration.toSeconds(placed.from) * Moment.flicksPerSecond +
+        (moment.flicks - placed.start.flicks) * (placed.rate ?? 1),
+    ),
+  )
+
+/**
+ * What of a span of the cut that places a nest, `from` to `to` flicks, unbounded either way when
+ * infinite, the placement plays of the nest, in flicks of the nest's own time: from where it starts,
+ * and the cut's, to where it's heard, past a stop as far as it rings, and the cut's end. None when it
+ * plays none of it.
+ */
+export const heardWindow = (
+  placed: PlacedNest,
+  from: number,
+  to: number,
+  cutEnd: Moment.Moment,
+): { readonly from: number; readonly to: number } | undefined => {
+  const rate = placed.rate ?? 1
+  const inPoint = Duration.toSeconds(placed.from) * Moment.flicksPerSecond
+  const start = Math.max(from, placed.start.flicks, 0)
+  const end = Math.min(to, (placed.ringsTo ?? placed.end).flicks, cutEnd.flicks)
+  if (end <= start) return undefined
+  return { from: inPoint + (start - placed.start.flicks) * rate, to: inPoint + (end - placed.start.flicks) * rate }
+}
+
 /**
  * Each nest placed under `timing`, at any depth, by name, through the first placement a walk meets,
  * depth first: the moment of the walked-from cut a moment of the nest's own time plays at first.
@@ -72,19 +101,28 @@ export const playedThrough = (
   }
 }
 
+/** A placement of a nest, and the cut that places it. */
+export interface Through {
+  readonly placed: PlacedNest
+  readonly cut: Timing
+}
+
+/** What `heardIn` finds, where it's heard, and the placements it's heard through, outermost first. */
+export type Found<A> = A & { readonly nest?: string; readonly cut?: boolean; readonly through?: ReadonlyArray<Through> }
+
 /**
  * What `own` finds in a cut and in every nest placed under it, at any depth, each in the time of the
  * cut walked from, where its placements play it, `nest` naming the placements it's heard through, as
- * `intro #0 / phone #1`: a nest placed twice gives what it holds twice. None through a placement
- * that `plays` says isn't heard.
+ * `intro #0 / phone #1`, and `through` giving them, outermost first: a nest placed twice gives what
+ * it holds twice. None through a placement that `plays` says isn't heard.
  */
 export const heardIn = <A extends { readonly start: Moment.Moment; readonly end: Moment.Moment }>(
   timing: Timing,
   nests: NestTimings,
   own: (timing: Timing) => ReadonlyArray<A>,
   plays: (placed: PlacedNest) => boolean = () => true,
-): ReadonlyArray<A & { readonly nest?: string; readonly cut?: boolean }> => {
-  const walk = (cut: Timing, depth: number): ReadonlyArray<A & { readonly nest?: string; readonly cut?: boolean }> => [
+): ReadonlyArray<Found<A>> => {
+  const walk = (cut: Timing, depth: number): ReadonlyArray<Found<A>> => [
     ...own(cut),
     ...(depth >= maxNesting
       ? []
@@ -95,7 +133,16 @@ export const heardIn = <A extends { readonly start: Moment.Moment; readonly end:
             const at = playedThrough(placed, found.start, found.end, cut.end)
             if (at === undefined) return []
             const label = `${placed.nest} #${index}${found.nest === undefined ? "" : ` / ${found.nest}`}`
-            return [{ ...found, start: at.start, end: at.end, nest: label, cut: at.cut || found.cut === true }]
+            return [
+              {
+                ...found,
+                start: at.start,
+                end: at.end,
+                nest: label,
+                cut: at.cut || found.cut === true,
+                through: [{ placed, cut }, ...(found.through ?? [])],
+              },
+            ]
           })
         })),
   ]
