@@ -11,6 +11,10 @@ import { corte, platforms } from "./packages.ts"
 //   bun scripts/publish.ts --stage    stages instead, as the release workflow does: nothing is
 //                                     public until a maintainer approves each package with 2FA,
 //                                     the platform packages before corte
+// A staged version isn't on npm, and staging it again fails, as npm counts it taken; the workflow's
+// token can't list what's staged either. So each package is tagged `<name>@<version>` on GitHub as
+// it's staged, and a run that failed partway, run again, skips what it tagged. Rejecting a staged
+// version on npm means deleting its tag to stage it again.
 const order = [...platforms, `${corte}/dist`]
 
 const Manifest = Schema.fromJsonString(Schema.Struct({ name: Schema.String, version: Schema.String }))
@@ -28,12 +32,30 @@ const publish = Effect.fn("Publish.package")(function* (directory: string, stage
     ChildProcess.make("npm", ["view", `${name}@${version}`, "version"], { stdout: "ignore", stderr: "ignore" }),
   )
   if (listed === 0) return yield* Console.log(`${name}@${version} is already on npm`)
+  const tag = `${name}@${version}`
+  const git = (args: ReadonlyArray<string>, options: { readonly quiet?: boolean } = {}) =>
+    spawner.exitCode(
+      ChildProcess.make("git", args, options.quiet === true ? { stdout: "ignore", stderr: "ignore" } : {}),
+    )
+  if (
+    stage &&
+    (yield* git(["ls-remote", "--exit-code", "--tags", "origin", `refs/tags/${tag}`], { quiet: true })) === 0
+  ) {
+    return yield* Console.log(`${tag} is tagged: it is staged, waiting for a maintainer to approve it on npm`)
+  }
   const command = stage ? ["stage", "publish", "--access", "public"] : ["publish", "--access", "public"]
   const status = yield* spawner.exitCode(ChildProcess.make("npm", command, { cwd: directory }))
   if (status !== 0) {
     return yield* new PublishError({ message: `npm ${command.join(" ")} failed for ${name}@${version}` })
   }
   yield* Console.log(`${stage ? "Staged" : "Published"} ${name}@${version}`)
+  if (!stage) return
+  const tagged = (yield* git(["tag", tag])) === 0 && (yield* git(["push", "origin", `refs/tags/${tag}`])) === 0
+  if (!tagged) {
+    return yield* new PublishError({
+      message: `${tag} is staged but couldn't be tagged: tag it on GitHub before running the release again, or it stages again and fails`,
+    })
+  }
 })
 
 const program = Effect.gen(function* () {
