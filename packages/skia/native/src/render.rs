@@ -77,9 +77,10 @@ fn blend_mode(mode: usvg::BlendMode) -> BlendMode {
 // A group draws on a layer of its own when it must, as resvg's does: its filters, then its clip,
 // then its mask apply to that layer, which then lands with the group's opacity and blend. Two cases
 // need no layer of their own, as they cut what's drawn rather than change it: a filter that only
-// bounds its group, which corte writes to keep resvg's layers small, and a clip by one path, such as
-// a nested `<svg>`'s viewport. Either keeps its layer when something inside blends, since that layer
-// is the backdrop it blends with: an imported SVG's `mix-blend-mode` blends within the SVG.
+// bounds its group, which corte writes to keep resvg's layers small and which cuts in whole
+// pixels, and a clip by one path, such as a nested `<svg>`'s viewport. Either keeps its layer when
+// something inside blends, since that layer is the backdrop it blends with: an imported SVG's
+// `mix-blend-mode` blends within the SVG.
 fn group(group: &usvg::Group, canvas: &sk::Canvas, context: &Context) {
     canvas.save();
     canvas.concat(&matrix(group.transform()));
@@ -99,7 +100,20 @@ fn group(group: &usvg::Group, canvas: &sk::Canvas, context: &Context) {
         filter::build(group.filters(), context)
     };
     if let Some(region) = bound {
-        canvas.clip_rect(region, ClipOp::Intersect, true);
+        // resvg keeps the box the region covers on the canvas, out to whole pixels, so its edges
+        // are hard, and a turned region keeps the upright box around it.
+        let at = canvas.local_to_device();
+        let (covered, _) = canvas.local_to_device_as_3x3().map_rect(region);
+        let (left, top) = (covered.left.floor(), covered.top.floor());
+        let pixels = Rect::from_xywh(
+            left,
+            top,
+            covered.width().ceil().max(1.0),
+            covered.height().ceil().max(1.0),
+        );
+        canvas.reset_matrix();
+        canvas.clip_rect(pixels, ClipOp::Intersect, false);
+        canvas.set_matrix(&at);
     }
     let clip = group.clip_path().filter(|_| filter.is_none());
     // Skia clips each shape on its own, so shapes overlapping a soft edge would add up their

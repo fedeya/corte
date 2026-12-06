@@ -357,6 +357,47 @@ describe("SVG images", () => {
     }).pipe(Effect.scoped, Effect.provide(services)),
   )
 
+  it.effect.skipIf(!skiaBuild)("bounds an SVG's group by a filter in whole pixels on Skia, as resvg does", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const path = yield* Path.Path
+      const directory = yield* fs.makeTempDirectoryScoped()
+      // A filter that only bounds its group, as corte writes for resvg: a region with fractional
+      // edges over two white squares, and one turned with its group.
+      const bounded = (region: string, group: string, squares: number) =>
+        `<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40">` +
+        `<filter id="b" filterUnits="userSpaceOnUse" ${region} color-interpolation-filters="sRGB"><feOffset/></filter>` +
+        `<g ${group} filter="url(#b)">${`<rect x="-40" y="-40" width="120" height="120" fill="#FFFFFF"/>`.repeat(squares)}</g></svg>`
+      const files = {
+        One: bounded(`x="10.3" y="10.6" width="17.2" height="12.5"`, "", 1),
+        Two: bounded(`x="10.3" y="10.6" width="17.2" height="12.5"`, "", 2),
+        Turned: bounded(`x="10" y="10" width="20" height="20"`, `transform="rotate(30 20 20)"`, 1),
+      }
+      const images = []
+      for (const [name, svg] of Object.entries(files)) {
+        const file = path.join(directory, `${name}.svg`)
+        yield* fs.writeFileString(file, svg)
+        images.push(Assets.image(name, file))
+      }
+      const { canvas: resvgCanvas, loaded } = yield* resvg({ fonts: [Assets.font("Inter", inter)], images })
+      const skia = yield* (yield* Rasterizer.Rasterizer.pipe(Effect.provide(Skia.layer))).prepare(loaded)
+      for (const name of Object.keys(files)) {
+        const frame = Scene.Frame({
+          width: 40,
+          height: 40,
+          root: Scene.Group({
+            children: [
+              Scene.Rect({ x: 0, y: 0, width: 40, height: 40, fill: "#000000" }),
+              Scene.Image({ asset: Scene.AssetId.make(name), x: 0, y: 0, width: 40, height: 40 }),
+            ],
+          }),
+        })
+        // Every pixel the same: the edges are hard, so there's no antialiasing to tell them apart.
+        expect([...(yield* skia.rgba(frame))], name).toEqual([...(yield* resvgCanvas.rgba(frame))])
+      }
+    }).pipe(Effect.scoped, Effect.provide(services)),
+  )
+
   it.effect("reads a gzipped SVG, and fits its viewBox in its size as the file does", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem

@@ -14,7 +14,8 @@ use usvg::filter::{self as fe, ColorInterpolation, Input, Kind};
 use crate::render::{self, Context, rect};
 
 /// The region a filter keeps when all it does is bound its group: one offset by nothing of the
-/// group itself. corte writes these so resvg's layers stay small; on Skia they are a clip.
+/// group itself. corte writes these so resvg's layers stay small; on Skia they are a clip. resvg
+/// doesn't cut an offset to its own subregion, so only the filter's region counts.
 pub(crate) fn bound(filters: &[Arc<fe::Filter>]) -> Option<Rect> {
     let [filter] = filters else { return None };
     let [primitive] = filter.primitives() else {
@@ -26,10 +27,7 @@ pub(crate) fn bound(filters: &[Arc<fe::Filter>]) -> Option<Rect> {
     if offset.dx() != 0.0 || offset.dy() != 0.0 || *offset.input() != Input::SourceGraphic {
         return None;
     }
-    let mut region = rect(filter.rect().to_rect());
-    region
-        .intersect(rect(primitive.rect().to_rect()))
-        .then_some(region)
+    Some(rect(filter.rect().to_rect()))
 }
 
 /// The group's filters, one after another, as one image filter.
