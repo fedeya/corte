@@ -51,7 +51,7 @@ export const scenes = {
   // A splash faded out, in a grainy layer, under groups that move, scale and turn it.
   splash: frame({
     _tag: "Group",
-    layer: { filters: [{ _tag: "Grain", amount: 0.2, seed: 3 }] },
+    layer: { filters: [Scene.Filter.Grain({ amount: 0.2, seed: 3 })] },
     children: [
       Scene.Group({
         at: { x: 5, y: 5 },

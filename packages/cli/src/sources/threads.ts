@@ -29,7 +29,7 @@ export const Drawn = Context.Reference<ReadonlyMap<string, number>>("corte/cli/s
 const threads = (drawn: Map<string, number>) =>
   Effect.gen(function* () {
     const client = yield* RpcClient.make(Drawing)
-    const fill: SourceThreads.Threads["fill"] = (source, canvas, params, inputs) =>
+    const fill: SourceThreads.Threads["fill"] = (source, canvas, params, inputs, placement) =>
       client
         .Draw({
           source,
@@ -37,6 +37,7 @@ const threads = (drawn: Map<string, number>) =>
           width: canvas.width,
           height: canvas.height,
           inputs: Array.from(inputs, ([name, input]) => ({ name, ...input })),
+          ...(placement === undefined ? {} : { placement }),
         })
         .pipe(
           Effect.map((rgba) => {

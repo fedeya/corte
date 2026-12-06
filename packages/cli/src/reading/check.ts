@@ -24,7 +24,7 @@ import { problemOf } from "../terminal/report.ts"
 
 /** What a frame draws with, by the name the composition declares it under. */
 export interface Reference {
-  readonly kind: "font" | "image" | "video" | "source"
+  readonly kind: "font" | "image" | "video" | "source" | "filter"
   readonly key: string
 }
 
@@ -456,11 +456,17 @@ const drawingOf = (
     return found
   })
 
-/** Every font, image, video and source a node draws with, inputs to sources and masks included. */
+/**
+ * Every font, image, video, source and filter a node draws with, inputs to sources and masks
+ * included.
+ */
 export const references = (node: Scene.Node): ReadonlyArray<Reference> => {
   switch (node._tag) {
     case "Group":
-      return [...(node.mask ?? []), ...node.children].flatMap(references)
+      return [
+        ...(node.layer?.filters ?? []).map(({ filter }) => ({ kind: "filter" as const, key: filter })),
+        ...[...(node.mask ?? []), ...node.children].flatMap(references),
+      ]
     case "Text":
     case "TextPath": {
       const families = [node.family, ...(node._tag === "Text" ? (node.runs ?? []).map((run) => run.family) : [])]
@@ -739,6 +745,7 @@ const declare = {
   video: (key: string) =>
     `Video "${key}" isn't declared: add the value Assets.video("${key}", …) makes to assets.videos`,
   source: (key: string) => `Source of pixels "${key}" isn't declared: add the source it names to assets.sources`,
+  filter: (key: string) => `Filter "${key}" isn't declared: add the filter it names to assets.sources`,
 } as const
 
 // Every picture as an empty link: writing the SVG needs no decoded frame. SVG images are drawn, as
@@ -759,6 +766,7 @@ export const check = Effect.fnUntraced(function* <E>(prepared: Composition.Prepa
     image: new Set<string>(assets.images.keys()),
     video: new Set<string>(assets.videos.keys()),
     source: new Set(assets.sources.keys()),
+    filter: new Set(assets.filters.keys()),
   }
   const undeclared = new Map<string, { -readonly [K in keyof Undeclared]: Undeclared[K] }>()
   const broken = new Map<string, { -readonly [K in keyof Broken]: Broken[K] }>()
@@ -817,7 +825,12 @@ export const check = Effect.fnUntraced(function* <E>(prepared: Composition.Prepa
     const stopped =
       layout.errors.length > 0
         ? undefined
-        : yield* Svg.reach({ scene: layout.frame, fonts: assets.fonts, hrefs: placeholders(assets) }).pipe(
+        : yield* Svg.reach({
+            scene: layout.frame,
+            fonts: assets.fonts,
+            hrefs: placeholders(assets),
+            filters: assets.filters,
+          }).pipe(
             Effect.as(undefined),
             Effect.catchTags({
               OutOfReachError: (error) => Effect.succeed(error),

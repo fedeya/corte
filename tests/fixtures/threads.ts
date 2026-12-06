@@ -28,3 +28,13 @@ export const OtherTwin = Pixels.source("Twin", { params: Params, draw: () => {} 
 
 // Prepared: what `prepare` reads may be only here.
 export const Ready = Pixels.source("Ready", { params: Params, prepare: Effect.succeed(paint) })
+
+// A filter: it paints its first pixel with where it was drawn, the layer's box's left edge plus 100
+// and its scale times 100, and leaves the rest as the layer drew it.
+export const Placing = Pixels.filter("Placing", {
+  params: Schema.Struct({ wait: Schema.Int }),
+  draw: ({ rgba, box, scale }, { wait }) => {
+    Atomics.wait(clock, 0, 0, wait)
+    rgba.set([isMainThread ? 255 : 0, box.left + 100, scale * 100, 255], 0)
+  },
+})

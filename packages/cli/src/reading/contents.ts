@@ -75,7 +75,7 @@ export const contents = (scene: Drawn.Frame): Contents => {
         }
         if (node.layer !== undefined) {
           layers++
-          for (const filter of node.layer.filters ?? []) filters.add(filter._tag)
+          for (const { filter } of node.layer.filters ?? []) filters.add(filter)
         }
         node.children.forEach(visit)
     }

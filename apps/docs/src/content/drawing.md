@@ -224,6 +224,10 @@ export const Retro = Video.view({
 |---|---|
 | `Scene.Filter.Dither({ palette, pattern, bias })` | Draws with only the palette's colors, mixing the two closest in an ordered pattern (`bayer2`, `bayer4`, `bayer8`, or `none`). `bias` pushes every pixel toward the first or the last color |
 | `Scene.Filter.Grain({ amount, seed })` | Noise from 0 to 1. Pass the frame as `seed` for grain that moves |
+| `Scene.Filter.Posterize({ levels })` | Keeps `levels` even steps of each of red, green and blue: banded poster colors |
+| `Scene.Filter.GradientMap({ colors })` | Colors each pixel by how light it is, along `colors`, darkest first: a duotone, sepia, a thermal camera |
+
+Filters run in order, each on what the one before drew. A filter of your own is a `Pixels.filter`, in the same list: see [Pixels and 3D](/docs/pixels-and-3d).
 
 The pixel grid belongs to the layer, so it moves with the layer and holds still while things move inside it. `resolution` can animate: from 1/40 to 1, the picture comes into focus out of a mosaic.
 

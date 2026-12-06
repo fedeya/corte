@@ -9,7 +9,7 @@ export const frame = "Movie.frame"
 export const drawing = {
   /** A `Pixels.source` filling its pixels, named by the source. */
   source: "Pixels.draw",
-  /** A layer's filters, applied to its pixels in TypeScript. */
+  /** A layer's filter, by name, run on its pixels in TypeScript. */
   filters: "Layer.filters",
   /** A frame of footage, decoded, named by the asset. */
   footage: "Footage.frame",

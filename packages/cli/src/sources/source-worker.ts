@@ -18,12 +18,12 @@ const Handlers = Drawing.toLayer(
       Effect.isSuccess,
     )
     return Drawing.of({
-      Draw: ({ source, params, width, height, inputs }) => {
+      Draw: ({ source, params, width, height, inputs, placement }) => {
         const found = loaded ? SourceThreads.find(source) : undefined
         if (found === undefined) return Effect.fail(new NotHere({ source }))
         const canvas = { width, height, rgba: new Uint8Array(width * height * 4) }
         return found
-          .draw(canvas, params, new Map(inputs.map((input) => [input.name, input])))
+          .draw(canvas, params, new Map(inputs.map((input) => [input.name, input])), placement)
           .pipe(Effect.as(canvas.rgba))
       },
     })

@@ -50,6 +50,54 @@ A source that needs to load something first, such as a model or a table of data,
 
 A source draws only as many pixels as its box covers in the frame. `.style({ resolution, sampling: "pixelated" })` draws fewer and scales them up as squares. Inside a layer, a source draws at the layer's resolution, and the layer's filters apply to it: a 3D world in one bit is a source inside a dithered layer, its world with `antialias: false` so its edges step like the layer's pixels.
 
+## Filters of your own
+
+A layer's `filters` take corte's own, such as `Scene.Filter.Dither`, and yours. `Pixels.filter` is written like a source, but it draws a layer anew: its canvas starts as a copy of the layer's pixels, and it gets the layer as it drew too, to read from. The canvas holds what the frame shows of the layer, so `canvas.box` says where the layer's box is in it, and `canvas.scale` how many pixels a unit of the layer is. Measure from them and what the filter draws stays on the layer as it moves, scales and runs off the frame:
+
+```ts
+import { Effect, Schema } from "effect"
+import { Composition, Film, Pixels, Scene, Video } from "corte"
+
+// A vignette: the layer darker toward the edges of its box, wherever it is.
+const Vignette = Pixels.filter("Vignette", {
+  params: Schema.Struct({ amount: Schema.Finite }),
+  draw: ({ width, height, rgba, box }, { amount }) => {
+    const middle = { x: box.left + box.width / 2, y: box.top + box.height / 2 }
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
+        const far = Math.hypot((x - middle.x) / box.width, (y - middle.y) / box.height) * 2
+        const shade = 1 - amount * Math.min(1, far * far)
+        const at = (y * width + x) * 4
+        for (let channel = at; channel < at + 3; channel++) rgba[channel] = (rgba[channel] ?? 0) * shade
+      }
+    }
+  },
+})
+
+const Postcard = Video.view({
+  name: "Postcard",
+  reads: { time: Video.Time },
+  view: (h) =>
+    h.layer
+      .geometry({ at: { x: 160 + h.reads.time.frame * 4, y: 160 }, width: 640, height: 400 })
+      .style({
+        fill: "#E8D5B0",
+        filters: [Scene.Filter.Grain({ amount: 0.08, seed: h.reads.time.frame }), Vignette.with({ amount: 0.6 })],
+      })
+      .children(h.label.geometry({ align: "center" }).style({ fontSize: 72, fill: "#3A2A1A" }).children("Greetings")),
+})
+
+export default Composition.entry(
+  Film.composition({
+    video: { width: 1280, height: 720, fps: 30 },
+    assets: { sources: [Vignette] },
+    timeline: () => Film.shot(Postcard, Effect.void, { length: "4 seconds" }),
+  }),
+)
+```
+
+Declare it in `assets.sources`, beside your sources. It draws where a source draws, on threads when it's slow, with the same rules for `draw` and `prepare`. A filter that reads pixels around the one it writes, such as a blur or a smear, says how far with `reach: (params) => units`: the layer is then drawn that much past what the frame shows, so what it reads at the frame's edge is the layer. The reaches of a layer's filters add up.
+
 ## Shaders
 
 `Pixels.shader` is a source written as a WGSL fragment shader that runs on the GPU. Your code defines `fn shade(uv: vec2f) -> vec4f`. `uv` runs from 0 to 1 across the canvas from its top left; return straight RGBA from 0 to 1.

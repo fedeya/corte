@@ -1,12 +1,11 @@
 import * as Effect from "effect/Effect"
 import * as Schema from "effect/Schema"
 import * as DrawnBy from "../internal/drawn-by.ts"
-import * as Filters from "../internal/filters.ts"
 import * as Measure from "../internal/measure.ts"
 import * as Vector from "../internal/vector.ts"
 import { FrameIndex } from "../internal/frame.ts"
 import * as SvgPath from "../internal/path-data.ts"
-import type * as Pixels from "../pixels.ts"
+import * as Pixels from "../pixels.ts"
 import type * as Scene from "../scene.ts"
 import * as Metrics from "../text/metrics.ts"
 import type * as Assets from "./assets.ts"
@@ -15,20 +14,28 @@ import * as Layout from "./layout.ts"
 import type * as Rasterizer from "./rasterizer.ts"
 import { layoutText, paddingOf, type Placed, textBounds } from "./text-lines.ts"
 
-const assetKinds = { font: "Font", image: "Image", video: "Video", source: "Source of pixels" } as const
+const assetKinds = {
+  font: "Font",
+  image: "Image",
+  video: "Video",
+  source: "Source of pixels",
+  filter: "Filter",
+} as const
 
 /**
- * A frame names a font, image, video or source of pixels its composition never declared.
+ * A frame names a font, image, video, source of pixels or filter its composition never declared.
  *
  * @category errors
  */
 export class MissingAsset extends Schema.TaggedError<MissingAsset>()("MissingAsset", {
-  kind: Schema.Literals(["font", "image", "video", "source"]),
+  kind: Schema.Literals(["font", "image", "video", "source", "filter"]),
   /** The key it was asked for by, which the composition's assets don't declare. */
   key: Schema.String,
 }) {
   override get message(): string {
-    return `${assetKinds[this.kind]} "${this.key}" is not declared in the composition assets`
+    const declared = `${assetKinds[this.kind]} "${this.key}" is not declared in the composition assets`
+    // A film's own filter is declared beside its sources; corte's own are always there.
+    return this.kind === "filter" ? `${declared}: declare it in assets.sources` : declared
   }
 }
 
@@ -2073,13 +2080,15 @@ const layersIn = (root: Drawn.Group, fonts: Metrics.Fonts): ReadonlyArray<Placem
 const tolerance = 1e-6
 
 /**
- * Where a layer's pixels go: a frame as big as the one the layer is in, so a rasterizer draws it on
- * the surface it already has, with the layer's children on a grid of `resolution` pixels a unit.
- * The grid covers what the frame can show of the layer, from the layer's own origin.
+ * Where a layer's pixels go: a frame at least as big as the one the layer is in, so a rasterizer
+ * draws it on the surface it already has, with the layer's children on a grid of `resolution`
+ * pixels a unit. The grid covers what the frame can show of the layer, from the layer's own
+ * origin, and `reach` units more on every side, which its filters read.
  */
 const planLayer = (
   { node, layer, toFrame }: Extract<Placement, { readonly kind: "layer" }>,
   { width, height }: Drawn.Viewport,
+  reach: number,
 ) => {
   const { a, b, c, d, e, f } = toFrame
   const determinant = a * d - b * c
@@ -2094,15 +2103,25 @@ const planLayer = (
   ].map(
     ([x = 0, y = 0]) => [(d * (x - e) - c * (y - f)) / determinant, (a * (y - f) - b * (x - e)) / determinant] as const,
   )
-  const left = Math.min(...corners.map(([x]) => x))
-  const right = Math.max(...corners.map(([x]) => x))
-  const top = Math.min(...corners.map(([, y]) => y))
-  const bottom = Math.max(...corners.map(([, y]) => y))
+  const shown = {
+    left: Math.min(...corners.map(([x]) => x)),
+    right: Math.max(...corners.map(([x]) => x)),
+    top: Math.min(...corners.map(([, y]) => y)),
+    bottom: Math.max(...corners.map(([, y]) => y)),
+  }
   // Never finer than the frame shows the layer in any direction, and at least one pixel across.
-  let resolution = Math.max(
-    Math.min(layer.resolution ?? 1, stretchOf(toFrame)),
-    1 / Math.max(right - left, bottom - top),
-  )
+  const finest = Math.min(layer.resolution ?? 1, stretchOf(toFrame))
+  // What its filters read past the frame, as many pixels as the frame has across at most.
+  const margin = Math.min(reach, Math.max(width, height) / finest)
+  const left = shown.left - margin
+  const right = shown.right + margin
+  const top = shown.top - margin
+  const bottom = shown.bottom + margin
+  let resolution = Math.max(finest, 1 / Math.max(right - left, bottom - top))
+  const surface = {
+    width: width + 2 * Math.ceil(margin * resolution),
+    height: height + 2 * Math.ceil(margin * resolution),
+  }
   const grid = (share: number) => ({
     x: Math.floor(left * share + tolerance),
     y: Math.floor(top * share + tolerance),
@@ -2111,18 +2130,22 @@ const planLayer = (
   })
   let cells = grid(resolution)
   // A turned layer can need more pixels than the frame has: it gets as many as fit.
-  if (cells.columns > width || cells.rows > height) {
-    resolution = Math.min(resolution, Math.max(1, width - 1) / (right - left), Math.max(1, height - 1) / (bottom - top))
+  if (cells.columns > surface.width || cells.rows > surface.height) {
+    resolution = Math.min(
+      resolution,
+      Math.max(1, surface.width - 1) / (right - left),
+      Math.max(1, surface.height - 1) / (bottom - top),
+    )
     cells = grid(resolution)
   }
-  const columns = Math.min(width, cells.columns)
-  const rows = Math.min(height, cells.rows)
+  const columns = Math.min(surface.width, cells.columns)
+  const rows = Math.min(surface.height, cells.rows)
   // Its pixels hold what the group draws: its box behind its children, in their zIndex order.
   const { backdrop, children, order } = node
   return {
     frame: Drawn.Frame({
-      width,
-      height,
+      width: surface.width,
+      height: surface.height,
       root: Drawn.Group({
         translate: { x: -cells.x, y: -cells.y },
         transform: { scale: resolution },
@@ -2133,8 +2156,16 @@ const planLayer = (
     }),
     columns,
     rows,
-    /** The grid cell of the top-left pixel, from the layer's origin. */
-    corner: { column: cells.x, row: cells.y },
+    /** Where the layer's box is in its pixels, which its filters are measured on. */
+    placement: {
+      box: {
+        left: -cells.x,
+        top: -cells.y,
+        width: (node.size?.width ?? 0) * resolution,
+        height: (node.size?.height ?? 0) * resolution,
+      },
+      scale: resolution,
+    },
     place: { x: cells.x / resolution, y: cells.y / resolution, width: columns / resolution, height: rows / resolution },
   }
 }
@@ -2234,6 +2265,8 @@ const rebased =
  */
 interface Resolver<A, E> {
   readonly frame: (frame: Drawn.Frame, layers: Layers) => Effect.Effect<A, E>
+  /** How far, in the layer's units, its filters read past what the frame shows of it. */
+  readonly reach: (placement: LayerPlacement) => Effect.Effect<number, E>
   readonly layer: (
     placement: LayerPlacement,
     plan: NonNullable<ReturnType<typeof planLayer>>,
@@ -2287,7 +2320,7 @@ const resolveWith = <A, E>(scene: Drawn.Frame, fonts: Metrics.Fonts, resolver: R
           })
           continue
         }
-        const plan = planLayer(placement, frame)
+        const plan = planLayer(placement, frame, yield* resolver.reach(placement))
         if (plan === undefined) continue
         const pixels = yield* inPlace(plan.frame, layerWithin(placement, plan.frame))
         drawn.set(placement.path, {
@@ -2301,12 +2334,33 @@ const resolveWith = <A, E>(scene: Drawn.Frame, fonts: Metrics.Fonts, resolver: R
   return resolve(scene)
 }
 
+/** A filter's failure, saying which layer it filtered. */
+const onLayer =
+  (path: string) =>
+  ({ source, reason }: Pixels.SourceError): Pixels.SourceError =>
+    new Pixels.SourceError({ source, reason, layer: path })
+
+// Params a frame leaves out are an empty struct; any it gives, `null` included, are given as they are.
+const given = (params: Schema.Json | undefined): Schema.Json => (params === undefined ? {} : params)
+
+// How far a layer's filters read past it, in its units: the sum of their reaches.
+const reachOf = (filters: ReadonlyMap<string, Pixels.FilterDrawer>) =>
+  Effect.fnUntraced(function* ({ layer, path }: LayerPlacement) {
+    let reach = 0
+    for (const { filter, params } of layer.filters ?? []) {
+      const drawer = filters.get(filter)
+      if (drawer === undefined) return yield* new MissingAsset({ kind: "filter", key: filter })
+      reach += yield* drawer.reach(given(params)).pipe(Effect.mapError(onLayer(path)))
+    }
+    return reach
+  })
+
 /**
  * Draws a frame's layers and its pixels from sources, innermost first, for `render` to show. A
  * rasterizer passes `draw`, which draws a frame whose own layers are already drawn as straight
  * RGBA over transparency, `register`, which makes straight RGBA an image it can draw, under the
- * href it returns, and the composition's declared `sources`. A frame without either costs one walk of its
- * tree. A node out of reach, or text without a font, in a layer or an input is named where it is in
+ * href it returns, and the composition's declared `sources` and its `filters`, corte's own
+ * included. A frame without layers or sources costs one walk of its tree. A node out of reach, or text without a font, in a layer or an input is named where it is in
  * `scene`.
  *
  * @category rendering
@@ -2315,32 +2369,42 @@ export const resolveLayers = <E>({
   scene,
   fonts,
   sources,
+  filters,
   draw,
   register,
 }: {
   readonly scene: Drawn.Frame
   readonly fonts: Metrics.Fonts
   readonly sources: ReadonlyMap<string, Pixels.Drawer>
+  readonly filters: ReadonlyMap<string, Pixels.FilterDrawer>
   readonly draw: (frame: Drawn.Frame, layers: Layers) => Effect.Effect<Uint8Array, E>
   readonly register: (pixels: Pixels.Canvas) => Effect.Effect<string, E>
 }): Effect.Effect<Layers, E | MissingAsset | Pixels.SourceError | OutOfReachError | TextWithoutFontError> =>
   resolveWith<Uint8Array, E | MissingAsset | Pixels.SourceError>(scene, fonts, {
     frame: draw,
-    layer: Effect.fnUntraced(function* ({ layer }, plan, pixels) {
+    reach: reachOf(filters),
+    layer: Effect.fnUntraced(function* ({ layer, path }, plan, pixels) {
       const { width, height } = plan.frame
       if (pixels.length !== width * height * 4) {
         return yield* Effect.die(
           new Error(`A layer drew ${pixels.length} bytes; a ${width}×${height} RGBA frame has ${width * height * 4}`),
         )
       }
-      const rgba = crop(pixels, width, plan.columns, plan.rows)
-      const { filters } = layer
-      if (filters !== undefined) {
-        yield* Effect.sync(() =>
-          Filters.apply({ rgba, width: plan.columns, height: plan.rows, ...plan.corner }, filters),
-        ).pipe(Effect.withSpan(Measure.drawing.filters))
+      // Each filter draws anew what the one before drew, on the same grid.
+      let drawn = { width: plan.columns, height: plan.rows, rgba: crop(pixels, width, plan.columns, plan.rows) }
+      for (const { filter, params } of layer.filters ?? []) {
+        const drawer = filters.get(filter)
+        if (drawer === undefined) return yield* new MissingAsset({ kind: "filter", key: filter })
+        const canvas = { width: drawn.width, height: drawn.height, rgba: new Uint8Array(drawn.rgba.length) }
+        yield* drawer
+          .fill(canvas, given(params), drawn, plan.placement)
+          .pipe(
+            Effect.mapError(onLayer(path)),
+            Effect.withSpan(Measure.drawing.filters, { attributes: { [Measure.name]: filter } }),
+          )
+        drawn = canvas
       }
-      return yield* register({ width: plan.columns, height: plan.rows, rgba })
+      return yield* register(drawn)
     }),
     pixels: Effect.fnUntraced(function* ({ node }, plan, inputs) {
       const source = sources.get(node.source)
@@ -2350,7 +2414,7 @@ export const resolveLayers = <E>({
         inputs.map(({ input: { name, width, height }, drawn }) => [name, { width, height, rgba: drawn }] as const),
       )
       yield* source
-        .fill(canvas, node.params ?? {}, canvases)
+        .fill(canvas, given(node.params), canvases)
         .pipe(Effect.withSpan(Measure.drawing.source, { attributes: { [Measure.name]: node.source } }))
       return yield* register(canvas)
     }),
@@ -2369,16 +2433,20 @@ export const reach = Effect.fnUntraced(function* ({
   scene,
   fonts,
   hrefs,
+  filters,
 }: {
   readonly scene: Drawn.Frame
   /** The declared fonts: the keys text may name, their faces, and the metrics boxes are sized with. */
   readonly fonts: Metrics.Fonts
   /** The frame's pictures and pixels; empty links will do, as nothing is drawn. */
   readonly hrefs: Hrefs
+  /** The declared filters, corte's own included: a layer's is drawn as far past the frame as they read. */
+  readonly filters: ReadonlyMap<string, Pixels.FilterDrawer>
 }) {
   const write = (frame: Drawn.Frame, layers: Layers) => render({ scene: frame, fonts, hrefs, layers, backend: "resvg" })
-  const layers = yield* resolveWith(scene, fonts, {
+  const layers = yield* resolveWith<string, DrawError | Pixels.SourceError>(scene, fonts, {
     frame: write,
+    reach: reachOf(filters),
     layer: () => Effect.succeed(""),
     pixels: () => Effect.succeed(""),
   })

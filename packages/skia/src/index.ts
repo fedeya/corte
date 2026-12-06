@@ -227,6 +227,7 @@ const prepare = (binding: Binding, assets: Assets.Loaded) =>
           scene,
           fonts: assets.fonts,
           sources: assets.sources,
+          filters: assets.filters,
           draw: (frame, layers) =>
             drawWith(frame, layers, (native, svg) =>
               Reflect.apply(methods.rgba, native, [svg, false, registered.slice()]),

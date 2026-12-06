@@ -92,7 +92,7 @@ it.effect("draws a source inside a layer at the layer's resolution, under its fi
     const { svg, pixels } = yield* look(
       frame({
         _tag: "Group",
-        layer: { resolution: 1 / 4, sampling: "pixelated", filters: [{ _tag: "Dither", palette: [ink, paper] }] },
+        layer: { resolution: 1 / 4, sampling: "pixelated", filters: [Scene.Filter.Dither({ palette: [ink, paper] })] },
         children: [Scene.Pixels({ at: { x: 0, y: 0 }, ...Stripes.with({ count: 3 }), width: 120, height: 80 })],
       }),
     )

@@ -4,8 +4,8 @@ import * as RpcGroup from "effect/rpc/RpcGroup"
 import * as Transferable from "effect/workers/Transferable"
 import * as Pixels from "@corte/core/Pixels"
 
-// What a render asks the threads that draw its sources: a source by name, with the params a frame
-// gives it and its inputs, and the pixels back.
+// What a render asks the threads that draw its sources and filters: one by name, with the params a
+// frame gives it, its inputs and, for a filter, where the layer is, and the pixels back.
 
 /** The film each thread loads to find its sources, as a file URL. */
 export const Film = Schema.Struct({ film: Schema.String })
@@ -15,6 +15,12 @@ export class NotHere extends Schema.TaggedError<NotHere>("corte/cli/NotHere")("N
 
 const Picture = Schema.Struct({ name: Schema.String, width: Schema.Int, height: Schema.Int, rgba: Schema.Uint8Array })
 
+/** Where a layer's box is in the pixels a filter draws. */
+const Placement = Schema.Struct({
+  box: Schema.Struct({ left: Schema.Finite, top: Schema.Finite, width: Schema.Finite, height: Schema.Finite }),
+  scale: Schema.Finite,
+})
+
 export class Drawing extends RpcGroup.make(
   Rpc.make("Draw", {
     payload: {
@@ -23,6 +29,7 @@ export class Drawing extends RpcGroup.make(
       width: Schema.Int,
       height: Schema.Int,
       inputs: Schema.Array(Picture),
+      placement: Schema.optional(Placement),
     },
     success: Transferable.Uint8Array,
     error: Schema.Union([Pixels.SourceError, NotHere]),
