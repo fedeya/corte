@@ -17,6 +17,7 @@ import {
 import type * as Pixels from "@corte/core/Pixels"
 import type * as Scene from "@corte/core/Scene"
 import * as Native from "@corte/core/internal/native"
+import * as Measure from "@corte/core/internal/measure"
 import * as Svg from "@corte/core/internal/svg"
 
 const NativeFunction = Schema.declare(Predicate.isFunction)
@@ -134,7 +135,9 @@ const prepare = (binding: Binding, assets: Assets.Loaded) =>
         for (const { asset, time } of Svg.videoFrames(scene, layers)) {
           const clip = assets.videos.get(asset)
           if (clip === undefined || frames.has(`${asset}@${time}`)) continue
-          const { index, bytes } = yield* clip.frameAt(time)
+          const { index, bytes } = yield* clip
+            .frameAt(time)
+            .pipe(Effect.withSpan(Measure.drawing.footage, { attributes: { [Measure.name]: asset } }))
           frames.set(`${asset}@${time}`, { href: `corte:video:${asset}:${index}`, bytes })
         }
         const svg = yield* Svg.render({
@@ -143,7 +146,7 @@ const prepare = (binding: Binding, assets: Assets.Loaded) =>
           hrefs: { image: (id) => shownAs.get(id), video: (id, time) => frames.get(`${id}@${time}`)?.href },
           layers,
           backend: "skia-cpu",
-        })
+        }).pipe(Effect.withSpan(Measure.drawing.svg))
         const shown = [...new Set([...frames.values()].map(({ href }) => href))]
         // Register what this frame shows and count it in use until the frame is drawn.
         yield* Effect.try({
@@ -174,7 +177,7 @@ const prepare = (binding: Binding, assets: Assets.Loaded) =>
         const bytes = yield* Effect.tryPromise({
           try: (): Promise<unknown> => Promise.resolve(call(target.native, svg)),
           catch: failed("draw"),
-        }).pipe(Effect.ensuring(release))
+        }).pipe(Effect.withSpan(Measure.drawing.raster), Effect.ensuring(release))
         return yield* decodeBytes(bytes).pipe(Effect.mapError(failed("readPixels")))
       })
 

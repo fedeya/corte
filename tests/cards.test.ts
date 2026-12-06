@@ -233,6 +233,7 @@ const cards: ReadonlyArray<Cards.Shown> = [
         rasterMs: 1500,
         cpuMs: 4400,
         rssMiB: 900,
+        parts: [],
       },
       {
         name: "Falling with a name too long for a narrow card",
@@ -243,11 +244,21 @@ const cards: ReadonlyArray<Cards.Shown> = [
         rasterMs: 19_500,
         cpuMs: 20_000,
         rssMiB: 3037,
+        parts: [{ kind: "source", name: "Rain", ms: 14_000 }],
       },
     ],
     slowest: [
-      { frame: 233, shot: "Falling with a name too long for a narrow card", sceneMs: 14.2, rasterMs: 312 },
-      { frame: 101, shot: "Falling with a name too long for a narrow card", sceneMs: 9, rasterMs: 290 },
+      { frame: 233, shot: "Falling with a name too long for a narrow card", sceneMs: 14.2, rasterMs: 312, parts: [] },
+      { frame: 101, shot: "Falling with a name too long for a narrow card", sceneMs: 9, rasterMs: 290, parts: [] },
+    ],
+    parts: [
+      { kind: "source", name: "Rain", ms: 14_000 },
+      { kind: "raster", ms: 6000 },
+      { kind: "svg", ms: 480 },
+    ],
+    prepareParts: [
+      { kind: "voices", name: "kokoro", ms: 1900 },
+      { kind: "timeline", ms: 600 },
     ],
   },
 ]
@@ -351,6 +362,9 @@ describe("a command's card", () => {
       expect(text).toMatch(/Falling.* +7\.0 fps +152ms a frame +1\.0 cores/)
       // The CPU all of it took: 107.6 s in 26.9 s keeps four cores busy.
       expect(text).toMatch(/cpu +1m 47s · 4\.0 of 16 cores busy/)
+      // What a frame was made of, over 240 frames, and what preparing was.
+      expect(text).toMatch(/parts +source Rain 58ms · raster 25ms · svg 2\.0ms a frame/)
+      expect(text).toMatch(/prepare +voices kokoro 1\.90s · timeline 600ms/)
       expect(text).toMatch(/slowest +233 +Falling.*14ms scene \+ 312ms raster/)
       expect(text).toMatch(/ +101 +Falling.*9\.0ms scene \+ 290ms raster/)
     }),

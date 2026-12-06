@@ -17,6 +17,7 @@ import type * as HttpClient from "effect/http/HttpClient"
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner"
 import { imageSize } from "image-size"
 import { FfmpegUnavailableError } from "../internal/ffmpeg.ts"
+import * as Measure from "../internal/measure.ts"
 import * as Rate from "../internal/rate.ts"
 import * as Fonts from "../internal/fonts.ts"
 import { FontDownloadError, isFontFile, type FontFile } from "../internal/fonts.ts"
@@ -1388,7 +1389,12 @@ const loadAll = Effect.fn("Assets.load")(function* <R, E>(
     const file = yield* pathOf(handle.file).pipe(Effect.mapError(unreadable(String(handle.file))))
     const info = yield* fs.stat(file).pipe(Effect.mapError(unreadable(file)))
     if (info.type !== "File") return yield* fail(new NotAFileError({ kind: "video", asset: id, path: file }))
-    videos.set(id, yield* decodeVideo(handle, id, file, format))
+    videos.set(
+      id,
+      yield* decodeVideo(handle, id, file, format).pipe(
+        Effect.withSpan(Measure.preparing.video, { attributes: { [Measure.name]: id } }),
+      ),
+    )
   }
   const sounds = new Map<string, DecodedSound>()
   for (const sound of options.sounds ?? []) {
@@ -1403,7 +1409,12 @@ const loadAll = Effect.fn("Assets.load")(function* <R, E>(
     const file = yield* pathOf(sound.file).pipe(Effect.mapError(unreadable(String(sound.file))))
     const info = yield* fs.stat(file).pipe(Effect.mapError(unreadable(file)))
     if (info.type !== "File") return yield* fail(new NotAFileError({ kind: "sound", asset: sound.name, path: file }))
-    sounds.set(sound.name, yield* decodeSound(sound, file))
+    sounds.set(
+      sound.name,
+      yield* decodeSound(sound, file).pipe(
+        Effect.withSpan(Measure.preparing.sound, { attributes: { [Measure.name]: sound.name } }),
+      ),
+    )
   }
   // Each source gets ready once: a 3D source reads its models here. The same value declared twice
   // is one source; another under its name takes it.
@@ -1416,7 +1427,12 @@ const loadAll = Effect.fn("Assets.load")(function* <R, E>(
       return yield* fail(new AssetNameTakenError({ key: source.name, first: "source", second: "source" }))
     }
     declared.set(source.name, source)
-    sources.set(source.name, yield* source.prepare)
+    sources.set(
+      source.name,
+      yield* source.prepare.pipe(
+        Effect.withSpan(Measure.preparing.source, { attributes: { [Measure.name]: source.name } }),
+      ),
+    )
   }
   const loaded: Loaded = { fonts: measured, files, images, videos, sounds, sources }
   return loaded

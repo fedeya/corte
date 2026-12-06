@@ -8,6 +8,7 @@ import * as Schedule from "effect/Schedule"
 import * as Schema from "effect/Schema"
 import * as Scope from "effect/Scope"
 import * as Stdio from "effect/Stdio"
+import * as Measure from "../measure.ts"
 import type * as Shown from "./shown.ts"
 import * as Screen from "./screen.ts"
 import { Terminal } from "./terminal.ts"
@@ -127,6 +128,8 @@ export interface Monitor {
     readonly waitMs?: number | undefined
     readonly cpuMs?: number | undefined
     readonly rssMiB?: number | undefined
+    /** What drawing it was made of, as the spans round its parts measured it. */
+    readonly parts?: ReadonlyArray<Measure.Part> | undefined
   }) => Effect.Effect<void>
   /** A picture of a frame a process drew, without counting it: what a part sends now and then. */
   readonly picture: (lane: number, picture: Screen.Picture) => Effect.Effect<void>
@@ -256,6 +259,7 @@ export const watch = <A, E, R>(plan: Plan, body: (monitor: Monitor) => Effect.Ef
           render.spent.waitMs[frame.index] = waitMs
           render.spent.cpuMs[frame.index] = cpuMs
           render.spent.rssMiB[frame.index] = rssMiB
+          render.spent.parts[frame.index] = frame.parts
         }
         render.stamps.push(now)
         if (render.stamps.length > 240) render.stamps.splice(0, render.stamps.length - 240)
@@ -276,6 +280,7 @@ export const watch = <A, E, R>(plan: Plan, body: (monitor: Monitor) => Effect.Ef
               waitMs,
               cpuMs,
               rssMiB,
+              parts: frame.parts ?? [],
             }),
           )
         } else if (mode === "lines") {
@@ -351,6 +356,8 @@ const PartFrame = Schema.TaggedStruct("Frame", {
   /** The CPU the part used in that wait, every thread's, and the memory it held when it came. */
   cpuMs: Schema.Finite,
   rssMiB: Schema.Finite,
+  /** What drawing it was made of. */
+  parts: Schema.Array(Measure.Part),
 })
 
 /** A small picture of a frame a part drew, opaque RGBA, in Base64 on the wire. */

@@ -33,6 +33,7 @@
     "./internal/composition": "./src/internal/composition.ts",
     "./internal/film-sound": "./src/internal/film-sound.ts",
     "./internal/footage-clip": "./src/internal/footage-clip.ts",
+    "./internal/measure": "./src/internal/measure.ts",
     "./internal/movie": "./src/internal/movie.ts",
     "./internal/native": "./src/internal/native.ts",
     "./internal/output": "./src/render/output.ts",

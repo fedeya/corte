@@ -176,10 +176,24 @@ second render to find its slow part:
   is using the machine already. One with few busy and a large raster cost is waiting on the GPU.
   At the top, `cpuSeconds`, `coresBusy` of `cores` and `peakRssMiB` say the same of the whole
   render; with `--processes`, the parts' added up.
+- In each shot, `parts`: what drawing a frame was made of, in milliseconds a frame, the longest
+  first: each `source` by `name` (`Pixels.source`, 3D and shaders included), `filters` (a layer's,
+  run in TypeScript), `footage` by asset (frames of video decoded), `svg` (the frame written for the
+  rasterizer: text and paths laid out, in TypeScript) and `raster` (the rasterizer drawing it, off
+  the main thread). The longest part is what to make cheaper: a source drawn at a lower resolution
+  or cached, a filter on a smaller layer, footage scaled down before it's declared. At the top,
+  `parts` adds them up for the whole render, and `prepareParts` says the same of preparing:
+  `modules`, `fonts`, `video`, `sound`, `source` (a source made ready), `timeline` (a film's
+  timeline run), `voices` (its lines spoken) and `footage`.
 - `slowestFrames`: the frames that took the most work, each with its `frame` in the film, its
-  `scene` and the two costs. Look at one with `corte frame Film.ts --at <frame>`. Compare it with
-  its shot's per-frame costs first: the first frames a process or a shot draws pay for warming up,
-  so on a light film they top the list without being the problem.
+  `scene`, the two costs, its `parts` and its `contents`: what it draws, counted (nodes, shapes,
+  texts, images, videos, each source with the pixels it fills, blurs and the widest, shadows,
+  masks, layers and their filters, blends). Look at one with `corte frame Film.ts --at <frame>`.
+  Compare it with its shot's per-frame costs first: the first frames a process or a shot draws pay
+  for warming up, so on a light film they top the list without being the problem. While a source
+  drawn in TypeScript holds the main thread, the other frames in flight wait, and their wait shows
+  as scene or raster time they didn't spend: trust a shot's `fps` and its `parts` over one frame's
+  split.
 
 At a terminal the card shows the same: a row per shot with its rate, a bar of a frame's cost,
 building in magenta and raster in cyan, and the cores it kept busy, then the slowest frames, the
