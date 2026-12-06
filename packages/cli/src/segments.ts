@@ -33,6 +33,13 @@ export interface Segmented {
   readonly planMs: number
 }
 
+/**
+ * The most segments encoded in one run: their keyframes go to FFmpeg as one expression, about 14
+ * bytes each, and one argument holds 128 KiB on Linux. A film of thousands of one-frame shots
+ * encodes in several runs.
+ */
+export const segmentsPerRun = 1000
+
 /** The first line FFmpeg's `-version` gives and the rest of what it says, as one string. */
 const ffmpegVersion = Effect.gen(function* () {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
@@ -210,12 +217,14 @@ export const render = Effect.fnUntraced(function* <E>({
   yield* monitor.phase(undefined)
 
   // The others, in runs of consecutive ones, each drawn and encoded at once.
+  // At most `segmentsPerRun` a run, so the keyframes FFmpeg is asked for fit in one argument.
   const runs: Array<Array<(typeof segments)[number]>> = []
   for (const [index, segment] of segments.entries()) {
     if (found[index]?._tag === "Reused") continue
     const last = runs.at(-1)
     const previous = last?.at(-1)
-    if (last !== undefined && previous !== undefined && previous.to === segment.from) last.push(segment)
+    const joins = last !== undefined && previous !== undefined && previous.to === segment.from
+    if (joins && last.length < segmentsPerRun) last.push(segment)
     else runs.push([segment])
   }
   const pieces = new Map<number, ReadonlyArray<string>>()

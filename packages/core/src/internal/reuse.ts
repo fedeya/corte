@@ -163,14 +163,17 @@ const needsOf = (frame: Scene.Frame): Needs => {
 
 // --- Traces ---------------------------------------------------------------------------------------
 
+/** A source canvas's side, as a frame can have it: what a damaged entry can't make a canvas of isn't one. */
+const Side = Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 16_384 }))
+
 /** What a frame asked for, as it was drawn, that its key can't see: a source's pixels, a video's frame. */
 const Call = Schema.Union([
   Schema.TaggedStruct("Source", {
     name: Schema.String,
     /** Its params, as JSON. */
     params: Schema.String,
-    width: Schema.Int,
-    height: Schema.Int,
+    width: Side,
+    height: Side,
     digest: Schema.String,
   }),
   Schema.TaggedStruct("Video", { asset: Schema.String, time: Schema.Finite, digest: Schema.String }),

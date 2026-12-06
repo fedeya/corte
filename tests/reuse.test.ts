@@ -258,7 +258,7 @@ it.live("draws again a frame whose entry is corrupt, cut short or gone, and neve
   }).pipe(Effect.scoped, Effect.provide(services)),
 )
 
-it.live("draws again a frame whose entry keeps its source's params damaged", () =>
+it.live("draws again a frame whose entry keeps its source's params or canvas damaged", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem
     const path = yield* Path.Path
@@ -283,6 +283,21 @@ it.live("draws again a frame whose entry keeps its source's params damaged", () 
     yield* again.canvas.rgba(frame)
     expect(yield* again.cache.stats).toMatchObject({ hits: 0, misses: 1, changed: 1 })
     expect(drawn.count).toBe(2)
+
+    // A canvas no frame has, `-8` wide: the entry isn't trusted, and the frame is drawn again.
+    const kept = Buffer.from(yield* fs.readFile(file))
+    const traceLength = kept.readUInt32BE(16)
+    const trace = kept
+      .subarray(20, 20 + traceLength)
+      .toString()
+      .replace('"width":8', '"width":-8')
+    const header = Buffer.from(kept.subarray(0, 20))
+    header.writeUInt32BE(Buffer.byteLength(trace), 16)
+    yield* fs.writeFile(file, Buffer.concat([header, Buffer.from(trace), kept.subarray(20 + traceLength)]))
+    const wide = yield* through(directory, rasterizer, loaded)
+    yield* wide.canvas.rgba(frame)
+    expect(yield* wide.cache.stats).toMatchObject({ hits: 0, misses: 1, rejected: 1 })
+    expect(drawn.count).toBe(3)
   }).pipe(Effect.scoped, Effect.provide(services)),
 )
 
