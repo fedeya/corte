@@ -562,7 +562,7 @@ const AgentResults = <M>(h: Html.H<M>) =>
         h.p
           .class(styles.intro)
           .children(
-            "Each brief starts with fresh projects. A revision starts only after the first film passes. Results count full attempts, including invalid and skipped phases; session durations appear in attempt order.",
+            "Each workflow gets two fresh starts per brief. A revision starts only after the first film passes. Results count full attempts, including invalid and skipped phases; session durations appear in attempt order.",
           ),
         ...agentFollowups.map((test) => FollowupCase(h, test)),
         Download(h, "beat-footage-agents", "Download rhythm and footage sessions (JSONL)"),
@@ -682,7 +682,7 @@ const Method = <M>(h: Html.H<M>) =>
           h.p
             .class(styles.intro)
             .children(
-              "The agent prompt disallowed internet access, but the sandbox did not enforce it. fframes used the CPU backend in that sandbox. Bash / FFmpeg was the general-purpose arm, with no video framework. One session per phase is a calibration, not a typical success rate.",
+              "The agent prompt disallowed internet access, but the sandbox did not enforce it. fframes used the CPU backend in that sandbox. Bash / FFmpeg was the general-purpose arm, with no video framework. The study has one start per workflow for dialogue and two each for rhythm and footage.",
             ),
           Download(h, "dialogue-agents", "Download dialogue results"),
           " · ",

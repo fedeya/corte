@@ -110,6 +110,6 @@ thinking, editing, checking, and setup work inside the session. They do not esti
 success rates, isolated render speed, or creative preference.
 
 The rhythm and footage runs used [`calibrate.py`](../agents/calibrate.py) with the same model and
-limit. An invalid initial delivery blocks its revision. The
+limit, with two fresh starts per workflow and brief. An invalid initial delivery blocks its revision. The
 [`results/beat-footage-agents.jsonl`](results/beat-footage-agents.jsonl) file retains both phases of
 all planned attempts. [Blind creative judging](../agents/creative) is a separate study.

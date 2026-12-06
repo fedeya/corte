@@ -31,8 +31,9 @@ def main():
     if key.is_relative_to(packet) or key.exists():
         parser.error("The ID key must be a new file outside the packet")
     deliveries = json.loads(args.deliveries.read_text())
+    packet.mkdir(parents=True, exist_ok=False)
     clips = packet / "clips"
-    clips.mkdir(parents=True, exist_ok=False)
+    clips.mkdir()
     ids = []
     private = {}
     for delivery in deliveries:
@@ -47,7 +48,8 @@ def main():
                 events.append(relative)
             else:
                 events.append("")
-        ids.append(events)
+        if any(events[2:]):
+            ids.append(events)
         private[code] = delivery
     random.SystemRandom().shuffle(ids)
     with (packet / "clips.csv").open("x", newline="") as index:
@@ -56,8 +58,12 @@ def main():
         writer.writerows(ids)
     with (packet / "ratings.csv").open("x", newline="") as ratings:
         csv.writer(ratings).writerow([
-            "anonymous_rater", "brief", "phase", "clip_a", "clip_b", "preference_or_tie",
+            "anonymous_rater", "brief", "phase", "clip_id",
             "publishable", "brief_adherence", "legibility", "motion_and_pacing", "audio", "finish",
+        ])
+    with (packet / "preferences.csv").open("x", newline="") as preferences:
+        csv.writer(preferences).writerow([
+            "anonymous_rater", "brief", "phase", "clip_a", "clip_b", "preference_or_tie",
         ])
     with key.open("x") as file:
         json.dump(private, file, indent=2)
