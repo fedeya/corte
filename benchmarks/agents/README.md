@@ -15,7 +15,7 @@ sounds the brief supplies, which an agent has to read rather than be told.
 | [`revise.sh`](revise.sh) | Turns a delivered film into the start of its revision: new takes, `REVISION.md` |
 | [`prompt.md`](prompt.md) | The task text every session gets, the same for every arm |
 | [`score.ts`](score.ts) | Scores a directory of runs: the checker, renders, usage, what the revision changed |
-| [`results/`](results) | Each pilot's data and what it found |
+| [`bench` branch](https://github.com/fedeya/corte/tree/bench) | Each run's data and what it found, one folder a run, kept apart from the code |
 
 `tests/agent-pilot.test.ts` holds the checker to the reference films: it passes them, and fails
 ones with a cut three frames late, a square too big, shots coloured only round the edge, a hum
@@ -23,20 +23,28 @@ under the lines, a hit that rings on or is cut short, or shots darker than the b
 
 ## Running a pilot
 
-From the repository's root, for each arm, brief and session:
+From the repository's root, for each arm, brief and session, with `RUNS` a directory outside the
+repository:
 
 ```sh
-benchmarks/agents/setup.sh corte dialogue out/agent-pilot/runs/corte-dialogue-1
+RUNS=$(mktemp -d)/pilot-runs
+benchmarks/agents/setup.sh corte dialogue "$RUNS/corte-dialogue-1"
 # a fresh agent session, given the initial prompt in prompt.md
-benchmarks/agents/revise.sh dialogue out/agent-pilot/runs/corte-dialogue-1
+benchmarks/agents/revise.sh dialogue "$RUNS/corte-dialogue-1"
 # another fresh session, given the revision prompt
-bun benchmarks/agents/score.ts out/agent-pilot/runs usage.json > results.json
+bun benchmarks/agents/score.ts "$RUNS" usage.json > results.json
 ```
 
 The arms are `corte`, `remotion` and `revideo`. Name runs `<arm>-<brief>-<session>`: `score.ts`
 reads the arm and the brief from the name. Usage is what the harness that ran the sessions
 reports, as JSON keyed by `<run>:initial` and `<run>:revision`, each with `tokens`, `toolUses` and
 `ms`.
+
+Runs sit outside the repository, a worktree's included: inside it, an agent finds the repository's
+own skills by walking up from its project, as opencode found `.claude/skills/corte`. To keep a run,
+open a pull request against the [`bench` branch](https://github.com/fedeya/corte/tree/bench) with a
+folder named for its day and what it measured: its `README.md`, `results.json`, usage, and what each
+session wrote as patches, as the runs there do.
 
 What's held fixed: the model, the prompt, the brief and its sounds, and each tool at a pinned
 version with its docs at a pinned commit (see `setup.sh`). What's measured: whether the film passes,
