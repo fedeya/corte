@@ -11,8 +11,8 @@ step prints something it can read: one frame, a contact sheet, the timeline, how
 over the music.
 
 ```sh
-bun add corte
-corte install skill    # corte's skill, for the coding agent in this project
+bun add corte@npm:corte-video
+bunx corte install skill    # corte's skill, for the coding agent in this project
 ```
 
 Then ask for a film ("use the corte skill to make a 30-second sketch about our launch"). The skill

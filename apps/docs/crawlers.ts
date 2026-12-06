@@ -88,7 +88,7 @@ const write = Effect.fnUntraced(function* (options: Options & { readonly root: s
     "",
     "> A video library made for coding agents: a film is one TypeScript file, and corte gives an agent everything a film needs (picture, 3D, voices, music, captions) and a way to check each of them without eyes or ears, in commands that print what a frame shows and how a mix sounds.",
     "",
-    "corte is built on Effect and Effect UI: a view is a pure function of its inputs, and what can fail and what a film needs are in the types. It runs on Bun and encodes with FFmpeg. Install it with `bun add corte effect @effect/platform-bun`, and give a coding agent its skill with `bunx corte install skill`.",
+    "corte is built on Effect and Effect UI: a view is a pure function of its inputs, and what can fail and what a film needs are in the types. It runs on Bun and encodes with FFmpeg. Install it with `bun add corte@npm:corte-video effect @effect/platform-bun` (it is on npm as corte-video for now), and give a coding agent its skill with `bunx corte install skill`.",
   ]
   const llms = [
     ...intro,

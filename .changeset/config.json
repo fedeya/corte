@@ -7,5 +7,5 @@
   "access": "public",
   "baseBranch": "main",
   "updateInternalDependencies": "patch",
-  "ignore": ["@corte/core", "@corte/cli", "@corte/skia"]
+  "ignore": ["@corte/core", "@corte/cli", "@corte/skia", "@corte/docs"]
 }

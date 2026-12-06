@@ -2,7 +2,7 @@
 // (`content.ts`), and `virtual:corte-docs/snippets` has their tokens.
 
 /** How to start: corte, and its skill for the reader's agent. */
-export const install = { code: "bun add corte && bunx corte install skill", language: "sh" } as const
+export const install = { code: "bun add corte@npm:corte-video && bunx corte install skill", language: "sh" } as const
 
 /** Every snippet the build highlights. */
 export const snippets = [install]

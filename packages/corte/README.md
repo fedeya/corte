@@ -8,8 +8,8 @@ its own frames and its own mix before you watch. Rendered natively to MP4, MOV, 
 browser, no Chromium.
 
 ```sh
-bun add corte
-corte install skill    # corte's skill, for the coding agent in this project
+bun add corte@npm:corte-video
+bunx corte install skill    # corte's skill, for the coding agent in this project
 ```
 
 Ask the agent for a video and it runs a writers' room on the idea, writes a timed script, designs

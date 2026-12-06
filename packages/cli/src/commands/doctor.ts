@@ -83,7 +83,7 @@ export const checks = Effect.gen(function* () {
     const ready = check(
       "gpu",
       "3D (Space) and shaders",
-      `bun add corte with its optional dependencies (in corte's own checkout: bun run build:space)`,
+      `bun add corte@npm:corte-video with its optional dependencies (in corte's own checkout: bun run build:space)`,
     )
     return yield* (yield* Pixels.Gpu).stage.pipe(
       Effect.as(ready(true, `corte-space-${platform}`)),
@@ -94,7 +94,7 @@ export const checks = Effect.gen(function* () {
     const ready = check(
       "skia",
       "--backend skia-cpu, faster with many images",
-      `bun add corte with its optional dependencies (in corte's own checkout: bun run build:skia)`,
+      `bun add corte@npm:corte-video with its optional dependencies (in corte's own checkout: bun run build:skia)`,
     )
     return yield* Effect.tryPromise(() => import("@corte/skia")).pipe(
       Effect.flatMap((module) => Layer.build(module.layer)),

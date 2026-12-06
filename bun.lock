@@ -82,7 +82,7 @@
     },
     "packages/corte": {
       "name": "corte",
-      "version": "0.0.0",
+      "version": "0.1.0",
       "bin": {
         "corte": "./src/cli.ts",
       },
@@ -130,11 +130,11 @@
     },
     "packages/skia-darwin-arm64": {
       "name": "corte-skia-darwin-arm64",
-      "version": "0.0.0",
+      "version": "0.1.0",
     },
     "packages/space-darwin-arm64": {
       "name": "corte-space-darwin-arm64",
-      "version": "0.0.0",
+      "version": "0.1.0",
     },
   },
   "packages": {
