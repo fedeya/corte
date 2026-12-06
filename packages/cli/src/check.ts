@@ -193,6 +193,8 @@ export interface Options {
    * and height for every edge, or a share for each.
    */
   readonly safeArea?: number | Margins
+  /** Told how many frames are checked, as each is. */
+  readonly checked?: (frames: number) => Effect.Effect<void>
 }
 
 // How far, and past which edges, a box runs out of another.
@@ -730,7 +732,9 @@ export const check = Effect.fnUntraced(function* <E>(prepared: Composition.Prepa
   // Where the lines of each text were on the frame before, by the place in the tree and by what they
   // say, to tell text that holds still from text that moves.
   let before: Before = { at: new Map(), saying: new Map() }
+  const checked = options.checked ?? (() => Effect.void)
   for (let frame = 0; frame < prepared.video.durationInFrames; frame++) {
+    yield* checked(frame)
     const built = yield* Effect.exit(prepared.sceneAt(Composition.FrameIndex.make(frame)))
     if (Exit.isFailure(built)) {
       const { code, message } = problemOf(Cause.squash(built.cause))
@@ -836,6 +840,7 @@ export const check = Effect.fnUntraced(function* <E>(prepared: Composition.Prepa
       }
     }
   }
+  yield* checked(prepared.video.durationInFrames)
   const report: Report = {
     frames: prepared.video.durationInFrames,
     undeclared: [...undeclared.values()],
