@@ -24,6 +24,10 @@ export const agentsPage = Component.lazy("AgentsPage", () =>
   ),
 )
 
+export const comparisonPage = Component.lazy("ComparisonPage", () =>
+  import("./ComparisonPage.ts").then((page) => page.ComparisonPage),
+)
+
 /** A guide's page, by its slug. */
 export const guidePages = new Map(
   guides.map((guide) => [
@@ -54,6 +58,7 @@ export const pageOf = (route: SiteRoute) =>
     Home: () => undefined,
     Features: () => featuresPage,
     Agents: () => agentsPage,
+    Comparison: () => comparisonPage,
     Guide: ({ params }) => guidePages.get(params.slug),
     Reference: ({ params }) => referencePages.get(params.module),
     NotFound: () => undefined,

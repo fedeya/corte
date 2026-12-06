@@ -50,6 +50,7 @@ export const featuresPage = (data: unknown) => {
             .class(styles.button)
             .attr("href", SiteRoute.print(SiteRoute.Reference({ params: { module: "film" } })))
             .children("API reference"),
+          h.a.class(styles.button).attr("href", SiteRoute.print(SiteRoute.Comparison())).children("Benchmarks"),
           h.code.class(styles.install).children(...CodeSpans(h, highlights, install, "sh")),
         ),
       ),
