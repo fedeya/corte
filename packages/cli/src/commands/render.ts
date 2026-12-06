@@ -175,22 +175,24 @@ const aloneOf = <E>(prepared: Composition.Prepared<E>, breakdown: Screen.Breakdo
     Effect.orElseSucceed(() => undefined),
   )
 
+// The flags a render and `corte frame` share that make one film drawn one way.
+const sharedWithFrame = ["--input", "--nest", "--backend"] as const
+
 /**
  * What a command needs to look again at the film a render drew: the render again, as typed, in the
  * processes suggested for this machine, and `corte frame` for the same film.
  */
 const commandsOf = Effect.fnUntraced(function* (composition: string, cores: number) {
-  const input = yield* flagValue("--input")
-  const nest = yield* flagValue("--nest")
+  // The flags `corte frame` shares with the render that make it the same film drawn the same way;
+  // not `--scene`, since the frame told is counted in the whole film.
+  const shared: Array<string> = []
+  for (const flag of sharedWithFrame) {
+    const value = yield* flagValue(flag)
+    if (value !== undefined) shared.push(flag, value)
+  }
   return {
     again: yield* again({ "--processes": String(Findings.processesFor(cores)) }),
-    frame: [
-      "corte",
-      "frame",
-      yield* near(composition),
-      ...(input === undefined ? [] : ["--input", input]),
-      ...(nest === undefined ? [] : ["--nest", nest]),
-    ],
+    frame: ["corte", "frame", yield* near(composition), ...shared],
   }
 })
 
