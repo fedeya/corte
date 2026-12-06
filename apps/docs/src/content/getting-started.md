@@ -90,7 +90,12 @@ Run `strip` after every change. A sheet of eight frames shows timing problems fa
 corte install skill
 ```
 
-This adds corte's skill to your project, in `.agents/skills/corte`, and links it from `.claude/skills/corte` for Claude Code. Then ask your agent for a video, for example "use the corte skill to make a 30-second sketch about our launch". The skill pitches ideas, writes a script, builds each shot, checks its own frames with `strip`, and renders. It stops to ask you three times: to pick an idea, to approve the animatic, and to listen to the result.
+This adds corte's two skills to your project, in `.agents/skills`, and links them from `.claude/skills` for Claude Code:
+
+- `corte` knows the library. It starts a film from a template, builds each shot, checks its own frames with `strip` and `check`, measures the mix, and renders.
+- `corte-director` is experimental. It takes an idea to a film: it pitches ideas, writes a script, picks a look with you from style frames, and hands the build to `corte`. It stops to ask you to pick an idea, a look, the animatic, and to listen to the result.
+
+Then ask your agent for a video, for example "use the corte skill to make a 30-second sketch about our launch", or "use corte-director to pitch me three films about our launch".
 
 ## Where next
 

@@ -40,19 +40,25 @@ const resolves = (name: string) =>
     Effect.orElseSucceed(() => false),
   )
 
-// The skill teaches a coding agent to make a film with this version of corte, brief to render.
+// The skills teach a coding agent to make a film with this version of corte, and, experimentally, to
+// take an idea to one.
 const installSkill = Effect.gen(function* () {
   const path = yield* Path.Path
-  const { shared, claude, linked, replaced } = yield* Skill.install(yield* Skill.source, path.resolve("."))
   const root = path.resolve(".")
-  yield* say(
-    { installed: "skill", path: path.relative(root, shared), claude: path.relative(root, claude), linked, replaced },
-    [
-      `${replaced ? "Replaced" : "Installed"} corte's skill in ${path.relative(root, shared)}`,
-      `${linked ? "Linked" : "Copied"} it to ${path.relative(root, claude)} for Claude Code`,
-      `Ask your agent to "use the corte skill to make a video about …", or type /corte in Claude Code`,
-    ],
-  )
+  const skills = (yield* Skill.install(yield* Skill.source, root)).map((skill) => ({
+    name: skill.name,
+    path: path.relative(root, skill.shared),
+    claude: path.relative(root, skill.claude),
+    linked: skill.linked,
+    replaced: skill.replaced,
+  }))
+  yield* say({ installed: "skill", skills }, [
+    ...skills.map(
+      (skill) =>
+        `${skill.replaced ? "Replaced" : "Installed"} ${skill.name} in ${skill.path}, ${skill.linked ? "linked" : "copied"} to ${skill.claude} for Claude Code`,
+    ),
+    `Ask your agent to "use the corte skill to make a video about …", or type /corte in Claude Code; corte-director, experimental, takes an idea from pitches to a film`,
+  ])
 })
 
 export const install = Command.make(
@@ -60,7 +66,7 @@ export const install = Command.make(
   {
     what: Argument.Literals("what", ["speech", "hearing", "skill"]).pipe(
       Argument.withDescription(
-        `speech: the models behind Speech.model's voices; hearing: the ears behind corte listen, ${SpeechInstall.hearing.title} (${megabytes(SpeechInstall.hearing.size)}); skill: corte's skill for coding agents, in this project`,
+        `speech: the models behind Speech.model's voices; hearing: the ears behind corte listen, ${SpeechInstall.hearing.title} (${megabytes(SpeechInstall.hearing.size)}); skill: corte's skills for coding agents, in this project`,
       ),
     ),
     models: Argument.Literals("model", Speech.Model.literals).pipe(
@@ -115,10 +121,10 @@ export const install = Command.make(
   }, answering),
 ).pipe(
   Command.withDescription(
-    "Download optional models once, or add corte's skill for coding agents: corte install speech [models], corte install hearing, corte install skill",
+    "Download optional models once, or add corte's skills for coding agents: corte install speech [models], corte install hearing, corte install skill",
   ),
   Command.withExamples([
     { command: "corte install speech kokoro", description: "The Kokoro voices" },
-    { command: "corte install skill", description: "corte's skill, for the coding agent in this project" },
+    { command: "corte install skill", description: "corte's skills, for the coding agent in this project" },
   ]),
 )

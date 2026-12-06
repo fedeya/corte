@@ -9,11 +9,12 @@ browser, no Chromium.
 
 ```sh
 bun add corte
-corte install skill    # corte's skill, for the coding agent in this project
+corte install skill    # corte's skills, for the coding agent in this project
 ```
 
-Ask the agent for a video and it runs a writers' room on the idea, writes a timed script, designs
-the look and sound, builds every shot, checks its own frames and renders. Or drive it yourself:
+Ask the agent for a video and it builds every shot, checks its own frames and renders; with the
+experimental `corte-director` skill it first runs a writers' room on the idea, writes a timed
+script and designs the look and sound with you. Or drive it yourself:
 
 ```sh
 corte preview ./Film.ts
