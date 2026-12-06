@@ -109,7 +109,7 @@ const shown = Animation.progress(frame, start, 10, "easeOut")
 |---|---|---|
 | Anticipation | A 2 to 4 frame counter-move before a big move | `Animation.interpolate(frame, [[s, 0], [s + 3, -0.08, "easeOut"], [s + 15, 1, "easeOut"]])` |
 | Follow-through and overlap | Parts settle 2 to 4 frames after the body | The same spring for the parts, with `delay` 2 to 4 frames later |
-| Squash and stretch | Keep the area: `scaleX × scaleY ≈ 1` | `.transform({ scaleX: 1 + s, scaleY: 1 / (1 + s), origin: { x: 0, y: bottom } })` |
+| Squash and stretch | Keep the area: `scaleX × scaleY ≈ 1` | `.style({ transform: { scaleX: 1 + s, scaleY: 1 / (1 + s), origin: { x: "center", y: "end" } } })` |
 | Slow in, slow out | Easing, above | `progress(..., "easeInOut")` |
 | Arcs | Organic things travel on curves; interface-like graphics move straight, never diagonally | `x` linear in progress and `y` on a parabola, or a group turned around an `origin` |
 | Staging | One focal point at a time | Dim, blur or shrink what isn't the focus while the hero moves |
@@ -118,8 +118,8 @@ const shown = Animation.progress(frame, start, 10, "easeOut")
 | Exaggeration | Push it so it reads on a phone | Bigger moves, longer holds, bolder hits |
 | Appeal | Shapes and motion with a clear personality | The film's motion vocabulary, kept |
 
-Camera moves are a group transform around the whole shot: `h.group.transform({ scale, origin })`
-for a push in, `translateBy` for a pan, `Animation.noise` for a handheld drift and a decaying noise
+Camera moves are a group transform around the whole shot: `h.group.style({ transform: { scale, origin } })`
+for a push in, `translate` for a pan, `Animation.noise` for a handheld drift and a decaying noise
 for a shake. Motion blur in 3D is `Space.shutter`; in 2D, draw two or three fading copies along
 the path for the fastest frames (a smear), or nothing: at 30 fps short moves read without it.
 

@@ -16,6 +16,8 @@ import {
 } from "@corte/core/Rasterizer"
 import type * as Pixels from "@corte/core/Pixels"
 import type * as Scene from "@corte/core/Scene"
+import type * as Drawn from "@corte/core/internal/drawn"
+import * as Layout from "@corte/core/internal/layout"
 import * as Native from "@corte/core/internal/native"
 import * as Measure from "@corte/core/internal/measure"
 import * as Svg from "@corte/core/internal/svg"
@@ -143,7 +145,7 @@ const prepare = (binding: Binding, assets: Assets.Loaded) =>
       })
 
     // A frame whose layers are drawn.
-    const drawWith = (scene: Scene.Frame, layers: Svg.Layers, call: (native: unknown, svg: string) => unknown) =>
+    const drawWith = (scene: Drawn.Frame, layers: Svg.Layers, call: (native: unknown, svg: string) => unknown) =>
       Effect.acquireUseRelease(
         // Counted as drawing while it does, so it's never let go of then.
         Effect.tap(renderer(scene.width, scene.height), (target) => Effect.sync(() => (target.drawing += 1))),
@@ -153,7 +155,7 @@ const prepare = (binding: Binding, assets: Assets.Loaded) =>
 
     const drawOn = (
       target: { readonly native: unknown; readonly videos: Map<string, number>; readonly order: Array<string> },
-      scene: Scene.Frame,
+      scene: Drawn.Frame,
       layers: Svg.Layers,
       call: (native: unknown, svg: string) => unknown,
     ) =>
@@ -216,8 +218,10 @@ const prepare = (binding: Binding, assets: Assets.Loaded) =>
       svg: string,
       pixels: ReadonlyArray<Pixels.Canvas & { readonly href: string }>,
     ) => unknown
-    const draw = (scene: Scene.Frame, call: Call) =>
+    const sizes = Layout.sizesOf(assets)
+    const draw = (frame: Scene.Frame, call: Call) =>
       Effect.gen(function* () {
+        const scene = yield* Layout.laidOut(frame, assets.fonts, sizes)
         const registered: Array<Pixels.Canvas & { readonly href: string }> = []
         return yield* Svg.resolveLayers({
           scene,

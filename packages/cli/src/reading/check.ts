@@ -11,6 +11,7 @@ import * as FilmSound from "@corte/core/internal/film-sound"
 import * as Clips from "@corte/core/internal/footage-clip"
 import type * as Scene from "@corte/core/Scene"
 import * as Scenes from "@corte/core/internal/scenes"
+import * as Layout from "@corte/core/internal/layout"
 import * as Svg from "@corte/core/internal/svg"
 import { problemOf } from "../terminal/report.ts"
 
@@ -18,7 +19,8 @@ import { problemOf } from "../terminal/report.ts"
 // would, and names what a frame draws that the composition never declared, and the frames that
 // don't build, or that resvg, the default backend, couldn't draw. A render would stop at the first of
 // them, at its frame; this lists them all at once. It also lays each frame out as the renderer
-// does, and names text and stacks that don't fit their boxes, and text cut by the frame's edge.
+// does, and names what can't be laid out, what lays out but likely isn't meant, such as a node past
+// its group's box, and text cut by the frame's edge.
 
 /** What a frame draws with, by the name the composition declares it under. */
 export interface Reference {
@@ -54,9 +56,16 @@ export interface Box {
 /**
  * Something wrong with the picture a frame draws, found in the renderer's own layout:
  *
- * - `text_overflow` (error): text with a `maxWidth` or `maxHeight` that doesn't fit them at its
- *   smallest size.
- * - `stack_overflow` (error): what a stack with a size holds runs past its box.
+ * - `layout_error` (error): a node that can't be laid out, as a fill in a group that has no size;
+ *   a render stops at it.
+ * - `layout_overflow` (warning): a node whose laid box runs past its group's, when the group has a
+ *   size of its own, or past the frame, before its `translate` and `transform`.
+ * - `text_cut` (warning): text its `maxLines` cut, ending in "…", with the words it lost.
+ * - `layout_ignored` (warning): a value its group has no use for, such as `grow` outside a row or a
+ *   column, or an `align` axis a row or a column places by its `justify`.
+ * - `aspect_lost` (warning): an `aspect` its room or its sizes overrule.
+ * - `text_overflow` (error): text that doesn't fit its box even at its smallest size: a word wider
+ *   than it, or lines taller.
  * - `text_off_frame` (warning): text whose lines hold still partly past the frame's edge; the
  *   padding of a box around them doesn't count. Text that moves across it, as an entrance does,
  *   and text wholly off the frame aren't reported.
@@ -71,8 +80,12 @@ export interface Box {
  */
 export interface Finding {
   readonly code:
+    | "layout_error"
+    | "layout_overflow"
+    | "text_cut"
+    | "layout_ignored"
+    | "aspect_lost"
     | "text_overflow"
-    | "stack_overflow"
     | "text_off_frame"
     | "text_off_safe_area"
     | "text_off_texture"
@@ -94,7 +107,7 @@ export interface Finding {
   readonly frames: number
   /** What it covers on its first frame, in the frame's pixels, or in a texture's for what one draws. */
   readonly box: Box
-  /** Where it should be: the frame, the safe area, the stack's box, or the texture. */
+  /** Where it should be: the frame, the safe area, or the texture. */
   readonly within?: Box
   /** What's wrong, and what to change. */
   readonly message: string
@@ -249,12 +262,76 @@ interface Before {
 /** What's wrong with one frame's picture, before it's gathered over frames. */
 const pictureOf = (
   laid: ReadonlyArray<Svg.Laid>,
+  layout: Layout.Laid,
+  before: Before,
+  frame: Box,
+  safe: Box | undefined,
+  svg: (asset: Scene.AssetId) => { readonly missingFonts: ReadonlyArray<string>; readonly drawnIn: string } | undefined,
+): ReadonlyArray<Found> => [...layoutOf(laid, layout), ...drawingOf(laid, before, frame, safe, svg)]
+
+const layoutCodes = {
+  overflow: "layout_overflow",
+  cut: "text_cut",
+  ignored: "layout_ignored",
+  aspectLost: "aspect_lost",
+} as const
+
+/**
+ * What layout found, where it put each node it names. A child that runs past its group is reported
+ * by what of it shows there: nothing when a clip, a mask or a fade hides what runs past.
+ */
+const layoutOf = (laid: ReadonlyArray<Svg.Laid>, { errors, findings }: Layout.Laid): ReadonlyArray<Found> => {
+  if (errors.length === 0 && findings.length === 0) return []
+  const byNode = new Map(laid.map((entry) => [entry.node, entry]))
+  const nowhere = { left: 0, top: 0, right: 0, bottom: 0 }
+  const at = (node: string): Box => {
+    const entry = byNode.get(node)
+    return entry?.place ?? entry?.box ?? nowhere
+  }
+  return [
+    ...errors.map((error): Found => ({
+      code: "layout_error",
+      severity: "error",
+      node: error.node,
+      box: at(error.node),
+      message: error.message,
+    })),
+    ...findings.flatMap((finding): ReadonlyArray<Found> => {
+      const found = {
+        code: layoutCodes[finding.kind],
+        severity: "warning",
+        node: finding.node,
+        message: `${finding.at}: ${finding.detail}`,
+      } as const
+      const entry = byNode.get(finding.node)
+      // What runs past its box and shows nothing, scaled to nothing or faded out, isn't seen to.
+      if (finding.kind === "overflow" && entry?.box === undefined) return []
+      if (finding.group !== undefined) {
+        return entry?.box === undefined || entry.overflows === undefined
+          ? []
+          : [{ ...found, box: entry.box, within: entry.overflows }]
+      }
+      const text = entry?.text
+      // Text whose lines run past its box, even at its smallest size: drawn where its lines reach.
+      if (finding.kind === "overflow" && finding.group === undefined && text !== undefined) {
+        return [
+          { ...found, code: "text_overflow", severity: "error", text: text.text, box: text.whole ?? at(finding.node) },
+        ]
+      }
+      return [{ ...found, box: at(finding.node) }]
+    }),
+  ]
+}
+
+/** What's wrong with what a frame draws, node by node. */
+const drawingOf = (
+  laid: ReadonlyArray<Svg.Laid>,
   before: Before,
   frame: Box,
   safe: Box | undefined,
   svg: (asset: Scene.AssetId) => { readonly missingFonts: ReadonlyArray<string>; readonly drawnIn: string } | undefined,
 ) =>
-  laid.flatMap(({ node, text, stack, box, texture, asset }): ReadonlyArray<Found> => {
+  laid.flatMap(({ node, text, box, texture, asset }): ReadonlyArray<Found> => {
     // Text with no font measures nothing, so a clip around it leaves it no box: it's reported where
     // it would be, and fails the render all the same.
     if (text?.fontless === true) {
@@ -286,18 +363,6 @@ const pictureOf = (
         },
       ]
     }
-    if (stack?.overflows === true) {
-      return [
-        {
-          code: "stack_overflow",
-          severity: "error",
-          node,
-          box,
-          within: stack.box,
-          message: `What the stack at ${node} holds runs past its box: give it more room, less in it, or text that fits (minFontSize)`,
-        },
-      ]
-    }
     if (text === undefined) return []
     const quoted = JSON.stringify(text.text.length > 40 ? `${text.text.slice(0, 39)}…` : text.text)
     const found: Array<Found> = []
@@ -308,7 +373,7 @@ const pictureOf = (
         node,
         text: text.text,
         box,
-        message: `Text ${quoted} at ${node} doesn't fit its maxWidth and maxHeight even at ${text.fontSize.toFixed(1)} px: shorten it, give it more room, or a smaller minFontSize`,
+        message: `Text ${quoted} at ${node} has a word wider than its box even at ${text.fontSize.toFixed(1)} px: shorten it, give it more room, or a smaller minFontSize`,
       })
     }
     if (text.missing !== undefined) {
@@ -729,6 +794,8 @@ export const check = Effect.fnUntraced(function* <E>(prepared: Composition.Prepa
     return image?.type === "image/svg+xml" ? { missingFonts: image.drawing.missingFonts, drawnIn } : undefined
   }
   const footage = watchFootage(prepared, undefined)
+  // The pictures' natural sizes, which layout sizes them by.
+  const sizes = Layout.sizesOf(assets)
   // Where the lines of each text were on the frame before, by the place in the tree and by what they
   // say, to tell text that holds still from text that moves.
   let before: Before = { at: new Map(), saying: new Map() }
@@ -743,19 +810,23 @@ export const check = Effect.fnUntraced(function* <E>(prepared: Composition.Prepa
       else seen.frames++
       continue
     }
+    // The picture, as the renderer lays it out: what can't be laid out is found below, node by node.
+    const layout = Layout.lay(built.value, assets.fonts, sizes)
     // Written as a render writes it for resvg, without the pictures: a node resvg couldn't reach, or
     // text it couldn't set, once for each node.
-    const stopped = yield* Svg.reach({ scene: built.value, fonts: assets.fonts, hrefs: placeholders(assets) }).pipe(
-      Effect.as(undefined),
-      Effect.catchTags({
-        OutOfReachError: (error) => Effect.succeed(error),
-        TextWithoutFontError: (error) => Effect.succeed(error),
-      }),
-      // What else stops writing it, a name it doesn't declare, is found below.
-      Effect.orElseSucceed(() => undefined),
-    )
-    // The picture, as the renderer lays it out.
-    const laid = Svg.layout(built.value, assets.fonts)
+    const stopped =
+      layout.errors.length > 0
+        ? undefined
+        : yield* Svg.reach({ scene: layout.frame, fonts: assets.fonts, hrefs: placeholders(assets) }).pipe(
+            Effect.as(undefined),
+            Effect.catchTags({
+              OutOfReachError: (error) => Effect.succeed(error),
+              TextWithoutFontError: (error) => Effect.succeed(error),
+            }),
+            // What else stops writing it, a name it doesn't declare, is found below.
+            Effect.orElseSucceed(() => undefined),
+          )
+    const laid = Svg.layout(built.value, assets.fonts, sizes)
     // Text with no font is found in the picture, below, where the layout reaches it. Where it doesn't,
     // as text the layout passes by because it can't show, the render still stops on it: it's broken.
     const unreached =
@@ -775,7 +846,7 @@ export const check = Effect.fnUntraced(function* <E>(prepared: Composition.Prepa
     // characters, whatever text they're in, and an SVG's missing fonts once for the image, wherever
     // it's drawn.
     const shot = shotAt(frame)
-    for (const { sinceBefore = false, ...found } of pictureOf(laid, before, whole, safe, svgOf)) {
+    for (const { sinceBefore = false, ...found } of pictureOf(laid, layout, before, whole, safe, svgOf)) {
       const id =
         found.missing === undefined
           ? `${found.code}|${found.node}|${shot ?? ""}`

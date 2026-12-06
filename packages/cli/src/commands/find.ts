@@ -8,6 +8,7 @@ import * as Flag from "effect/cli/Flag"
 import * as Composition from "@corte/core/Composition"
 import * as Rasterizer from "@corte/core/Rasterizer"
 import * as Scene from "@corte/core/Scene"
+import * as Layout from "@corte/core/internal/layout"
 import * as MovieInternal from "@corte/core/internal/movie"
 import * as Svg from "@corte/core/internal/svg"
 import * as Find from "../reading/find.ts"
@@ -252,13 +253,14 @@ export const find = Command.make(
       // For changes, from the film's start: a change shows against what its playing showed before,
       // though that's before the frames asked for.
       const fromFrame = wantChanges ? 0 : startFrame
+      const sizes = Layout.sizesOf(prepared.assets)
       const drawn = yield* Monitor.spinning(
         `finding ${name} over ${endFrame - fromFrame} frames`,
         Effect.forEach(
           Array.from({ length: endFrame - fromFrame }, (_, at) => fromFrame + at),
           (index) =>
             Effect.map(prepared.sceneAt(Composition.FrameIndex.make(index)), (picture) =>
-              Svg.layout(picture, prepared.assets.fonts)
+              Svg.layout(picture, prepared.assets.fonts, sizes)
                 .filter(
                   (laid) =>
                     laid.kind === "Video" &&

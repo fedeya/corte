@@ -7,9 +7,10 @@ import * as Scene from "../scene.ts"
 import type { Now } from "./shared.ts"
 
 // The builders on `h`. As Effect UI's own, each method returns a copy of the builder, so the methods
-// go in any order and a helper can return a builder for its caller to go on with. A group sets one
-// property per method. What draws takes its geometry and its style apart, as SVG splits geometry
-// properties from presentation ones: `h.rect.geometry(box).style({ fill })`.
+// go in any order and a helper can return a builder for its caller to go on with. Every node takes
+// its geometry and its style apart, where it goes and how it looks, as SVG splits geometry
+// properties from presentation ones: `h.rect.geometry({ height: 3 }).style({ fill })`. A group
+// takes how it places its children too: `h.group.row({ gap: 24 })`.
 
 /**
  * The vocabulary's name, as Effect UI knows it: `video`.
@@ -22,7 +23,7 @@ export const name = "video"
 const textParents = ["text", "tspan"]
 
 /**
- * What a group, a stack, a layer, a mask, a pixels element or a texture holds: anything that draws,
+ * What a group, a layer, a mask, a pixels element or a texture holds: anything that draws,
  * and child components. Text goes inside a label, so a bare string doesn't compile here.
  *
  * @category views
@@ -88,10 +89,38 @@ const merge = <B extends View.ElementBuilder<unknown, unknown, any, any>>(builde
 }
 
 /**
+ * Where a node goes and how big it is, in its group: pinned at a point (`at`) or aligned
+ * (`align`), each with an `anchor`; its size in pixels, a percentage of its group's inside, or
+ * `"fill"`; its least and most; its `grow` in a row or a column; its `aspect`. A node is pinned at
+ * a point or aligned, not both. A box such as `{ x, y, width, height }` isn't one: its corner goes
+ * in `at`, so one held in a variable is refused as a literal would be.
+ */
+type GeometryInput = Settable<Omit<typeof Scene.Geometry.Encoded, "at" | "align">> &
+  (
+    | { readonly at?: typeof Scene.Position.Encoded | undefined; readonly align?: undefined }
+    | { readonly align?: typeof Scene.Align.Encoded | undefined; readonly at?: undefined }
+  ) & { readonly x?: AtCorner; readonly y?: AtCorner }
+
+// What the type checker prints for a box given as `{ x, y }`: the message is the type.
+type AtCorner = "a node's corner goes in at: .geometry({ at: { x, y }, width, height })"
+
+/** The builder with its geometry set: `at` given unsets `align`, and `align` given unsets `at`. */
+// oxlint-disable-next-line typescript/no-explicit-any
+const place = <B extends View.ElementBuilder<unknown, unknown, any, any>>(builder: B, geometry: GeometryInput): B =>
+  merge(builder, {
+    ...geometry,
+    ...(geometry.at !== undefined && !Object.hasOwn(geometry, "align") ? { align: undefined } : {}),
+    ...(geometry.align !== undefined && !Object.hasOwn(geometry, "at") ? { at: undefined } : {}),
+  })
+
+/** What every node's style takes: how it fades, moves, turns, clips, blurs, casts, blends and stacks up. */
+type EffectsInput = Input<typeof Scene.Effects>
+
+/**
  * A tag that can't draw yet: it still needs what `Missing` names, each given with the method of that
- * name, such as a rect's `geometry`, or with a method `Joint` says gives several at once, such as a
- * video's `clip`, its `source` and its `time`. Until then it takes those, a key and a style, in
- * any order, and isn't content, so a view that leaves one out doesn't compile. With all of them,
+ * name, such as a path's `d`, or with a method `Joint` says gives several at once, such as a
+ * video's `clip`, its `source` and its `time`. Until then it takes those, a key, a geometry and a
+ * style, in any order, and isn't content, so a view that leaves one out doesn't compile. With all of them,
  * it's the builder, without the methods of what a joint method gave, `Closed`: a video drawn from
  * a clip can't be given another time or video after it.
  */
@@ -102,7 +131,12 @@ type Needs<
   Closed extends keyof B = never,
 > = { key(key: string): Needs<B, Missing, Joint, Closed> } & (B extends { style(style: infer Style): unknown }
   ? { style(style: Style): Needs<B, Missing, Joint, Closed> }
-  : unknown) & {
+  : unknown) &
+  ("geometry" extends Missing
+    ? unknown
+    : B extends { geometry(geometry: infer Geometry): unknown }
+      ? { geometry(geometry: Geometry): Needs<B, Missing, Joint, Closed> }
+      : unknown) & {
     readonly [K in Missing]: (value: Argument<B[K]>) => Given<B, Exclude<Missing, K>, Joint, Closed>
   } & {
     readonly [M in keyof Joint as Joint[M] extends Missing ? M : never]: M extends keyof B
@@ -150,172 +184,125 @@ class Holder<Msg, R = never> extends View.ElementBuilder<Msg, R> {
   }
 }
 
-class Group<Msg, R = never> extends Holder<Msg, R> {
+/** What each layout takes, besides its direction. */
+type LayoutInput<L extends { readonly direction: string }> = Settable<Omit<L, "direction">>
+interface Layouts {
+  readonly overlap: typeof Scene.Overlap.Encoded
+  readonly row: typeof Scene.Row.Encoded
+  readonly column: typeof Scene.Column.Encoded
+  readonly grid: typeof Scene.Grid.Encoded
+}
+
+/** Each layout's Schema, which says what a switch to it keeps. */
+const layouts = { overlap: Scene.Overlap, row: Scene.Row, column: Scene.Column, grid: Scene.Grid }
+
+/**
+ * The builder laid out as `direction` says, over what earlier calls set: the same layout merges,
+ * another switches and keeps what it takes too, so a row flipped to a column keeps its `gap`, and
+ * drops what it doesn't take, a row's `align: "baseline"` in a column.
+ */
+// oxlint-disable-next-line typescript/no-explicit-any
+const laidOut = <B extends View.ElementBuilder<unknown, unknown, any, any>>(
+  builder: B,
+  direction: keyof Layouts,
+  options: object,
+): B => {
+  const paint = builder.elementProps["paint"]
+  const held: unknown = typeof paint === "object" && paint !== null && "layout" in paint ? paint.layout : undefined
+  const before: ReadonlyArray<readonly [string, unknown]> =
+    typeof held === "object" && held !== null ? Object.entries(held) : []
+  const given: ReadonlyArray<readonly [string, unknown]> = Object.entries(options)
+  const fields: Readonly<Record<string, Schema.Top>> = layouts[direction].fields
+  // What earlier calls set is as given, not yet decoded: a negative padding a spring overshoots
+  // to is still one, which decoding clamps.
+  const takes = (key: string, value: unknown) => {
+    const field = key === "direction" ? undefined : fields[key]
+    return field !== undefined && Schema.is(Schema.toEncoded(field))(value)
+  }
+  const isGiven = (key: string) => given.some(([name]) => name === key)
+  // What the new layout takes too, unless given again, then what's given, but for what it unsets.
+  const layout = Object.fromEntries([
+    ["direction", direction],
+    ...before.filter(([key, value]) => value !== undefined && takes(key, value) && !isGiven(key)),
+    ...given.filter(([, value]) => value !== undefined),
+  ])
+  return merge(builder, { layout })
+}
+
+type GroupStyle = EffectsInput &
+  Input<typeof Scene.ShapeStyle> & { readonly radius?: typeof Scene.Radius.Encoded | undefined }
+
+/**
+ * Nodes drawn together, placed as its layout says: over each other, the default, in a row, in a
+ * column, or in a grid. Its box can be painted behind them, as a card's.
+ */
+export class Group<Msg, R = never> extends Holder<Msg, R> {
   declare readonly "~With"?: Group<Msg, R | this["~Add"]>
 
-  translateBy(translate: Scene.Translation): this {
-    return this.prop("translate", translate)
+  /**
+   * Keeps its node when its siblings move, unique among them. The frame keeps it too, so a layout
+   * error and `corte inspect` name the node by it: `Card › group[1] "row" › rect[0]`.
+   */
+  override key(key: string): this {
+    return merge(super.key(key), { key })
   }
 
-  transform(transform: Scene.Transform): this {
-    return this.prop("transform", transform)
+  /**
+   * Its children over each other, the first at the back, each placed by `align`, top-left by
+   * default: the layout a group has until another is set. `fit: "expand"` hands each placed child
+   * the whole inside, which is how a parent makes a component fill; one with an `align` of its own
+   * is placed there at its own size.
+   */
+  overlap(options: LayoutInput<Layouts["overlap"]> = {}): this {
+    return laidOut(this, "overlap", options)
   }
 
-  /** Fades the whole group, children included, as one layer. */
-  opacity(opacity: number): this {
-    return this.prop("opacity", opacity)
+  /** Its children side by side, `gap` apart, placed along by `justify` and across by `align`. */
+  row(options: LayoutInput<Layouts["row"]> = {}): this {
+    return laidOut(this, "row", options)
   }
 
-  /** Draws only the part of the children inside this box or path, in the group's own coordinates. */
-  clip(clip: Scene.Clip): this {
-    return this.prop("clip", clip)
+  /** Its children one under another, `gap` apart, placed along by `justify` and across by `align`. */
+  column(options: LayoutInput<Layouts["column"]> = {}): this {
+    return laidOut(this, "column", options)
   }
 
-  /** A Gaussian blur over everything the group draws, in pixels. */
-  blur(blur: number): this {
-    return this.prop("blur", blur)
+  /** Its children in cells, left to right and then down, in `columns`. */
+  grid(options: LayoutInput<Layouts["grid"]>): this {
+    return laidOut(this, "grid", options)
   }
 
-  /** A drop shadow cast by everything the group draws. */
-  shadow(shadow: Scene.Shadow): this {
-    return this.prop("shadow", shadow)
+  /** Where it goes in its group, and how big it is. Without a size, it's as big as what it holds. */
+  geometry(geometry: GeometryInput): this {
+    return place(this, geometry)
   }
 
-  /** How the group mixes with what is drawn under it: `multiply`, `screen`, `overlay`, … */
-  blend(blend: Scene.BlendMode): this {
-    return this.prop("blend", blend)
-  }
-
-  /** More or less color: 0 is black and white, 1 untouched, 2 twice as vivid. */
-  saturate(saturate: number): this {
-    return this.prop("saturate", saturate)
-  }
-
-  /** 0 is black, 1 untouched, 2 twice as bright. */
-  brightness(brightness: number): this {
-    return this.prop("brightness", brightness)
-  }
-
-  /** 0 is flat gray, 1 untouched, 2 twice the contrast. */
-  contrast(contrast: number): this {
-    return this.prop("contrast", contrast)
-  }
-
-  /** Turns every hue around the color wheel, in degrees. */
-  hueRotate(degrees: number): this {
-    return this.prop("hueRotate", degrees)
+  /**
+   * How its box is painted behind its children (`fill`, `stroke`, `radius`), and how it fades,
+   * moves, turns, clips, blurs, casts a shadow and blends, children and all, as one. Later calls
+   * add to earlier ones.
+   */
+  style(style: GroupStyle): this {
+    return merge(this, style)
   }
 }
 
 /**
- * A group that lays its children out one after another in a box, so nothing needs measuring. Its
- * layout is set with methods, as a group's other parts are: OpenTUI's `box` takes the same in one
- * `.style({ flexDirection, width, padding, flexGrow, … })`, where corte's stack already had
- * `.row()`, `.gap()`, `.align()` and `.justify()`.
- */
-class Stack<Msg, R = never> extends Group<Msg, R> {
-  declare readonly "~With"?: Stack<Msg, R | this["~Add"]>
-
-  /** Lays the children out side by side instead of top to bottom. */
-  row(): this {
-    return this.prop("direction", "row")
-  }
-
-  /** Lays the children out top to bottom, as a stack does unless `row` says otherwise. */
-  column(): this {
-    return this.prop("direction", "column")
-  }
-
-  gap(gap: number): this {
-    return this.prop("gap", gap)
-  }
-
-  /**
-   * Places the children across the box, and the box across the origin: `center` centers them in
-   * the box and the box on the origin. `stretch` sizes a child stack, rect, image or video to the
-   * box across: its width in a column, its height in a row.
-   */
-  align(align: NonNullable<Scene.Stack["align"]>): this {
-    return this.prop("align", align)
-  }
-
-  /**
-   * Places the children along the box, and the box along the origin: `center` centers them in the
-   * box and the box on the origin. `between`, `around` and `evenly` spread them over the space a
-   * size along leaves, and place the box as `start` does.
-   */
-  justify(justify: NonNullable<Scene.Stack["justify"]>): this {
-    return this.prop("justify", justify)
-  }
-
-  /**
-   * The size of the stack's box, over what earlier calls set: `undefined` unsets one. Along an axis
-   * without one, the box is as big as what it holds.
-   */
-  size(size: { readonly width?: number | undefined; readonly height?: number | undefined }): this {
-    let sized = this
-    if (Object.hasOwn(size, "width")) sized = sized.prop("width", size.width)
-    if (Object.hasOwn(size, "height")) sized = sized.prop("height", size.height)
-    return sized
-  }
-
-  /**
-   * Space inside the stack's box, around its children: the same on every side, or by axis and by
-   * side, `{ x, y }`, `{ top, left }`, a side's own over its axis's, the rest 0.
-   */
-  padding(padding: Scene.Padding): this {
-    return this.prop("padding", padding)
-  }
-
-  /**
-   * Inside a stack with a size along its direction, the share of the space its siblings leave that
-   * this stack takes along it, whatever it holds, as CSS's `flex: n`: two with `grow(1)` are the
-   * same size.
-   */
-  grow(share: number): this {
-    return this.prop("grow", share)
-  }
-
-  /**
-   * Draws the stack's box behind its children, as a rect is drawn, over what earlier calls set:
-   * `undefined` unsets a field.
-   */
-  box(box: Input<typeof Scene.StackBox>): this {
-    const held = this.elementProps["box"]
-    const merged: Record<string, unknown> = typeof held === "object" && held !== null ? { ...held } : {}
-    const entries: ReadonlyArray<readonly [string, unknown]> = Object.entries(box)
-    for (const [key, value] of entries) {
-      if (value === undefined) delete merged[key]
-      else merged[key] = value
-    }
-    return this.prop("box", merged)
-  }
-}
-
-/**
- * A group drawn to pixels of its own before it joins the frame: `h.layer.resolution(1 / 3).pixelated()`
- * draws its children with a third of the frame's pixels across, as big squares. Transforms on the
- * layer move and scale its pixels; transforms inside it move what is drawn on them.
+ * A group drawn to pixels of its own before it joins the frame:
+ * `h.layer.style({ resolution: 1 / 3, sampling: "pixelated" })` draws its children with a third of
+ * the frame's pixels across, as big squares. Its `translate` and `transform` move and scale its
+ * pixels; those inside it move what is drawn on them.
  */
 class Layer<Msg, R = never> extends Group<Msg, R> {
   declare readonly "~With"?: Layer<Msg, R | this["~Add"]>
 
-  /** How finely the layer is drawn, as a share of the frame's pixels: 1, the default, is as sharp as the frame. */
-  resolution(share: number): this {
-    return this.prop("resolution", share)
-  }
-
-  /** Scales the layer's pixels back up as hard-edged squares instead of blending them. */
-  pixelated(): this {
-    return this.prop("sampling", "pixelated")
-  }
-
   /**
-   * What happens to the layer's pixels once they're drawn, in order:
-   * `.filters(Scene.Filter.Grain({ amount: 0.1, seed: frame }), Scene.Filter.Dither({ palette: [ink, paper] }))`.
+   * A group's style, and how its pixels are drawn: `resolution`, a share of the frame's pixels;
+   * `sampling`, `"pixelated"` for hard-edged squares; `filters`, what happens to them once drawn, in
+   * order.
    */
-  filters(...filters: ReadonlyArray<Scene.Filter>): this {
-    return this.prop("filters", filters)
+  override style(style: GroupStyle & Input<typeof Scene.Layer>): this {
+    return merge(this, style)
   }
 }
 
@@ -324,53 +311,89 @@ class Mask<Msg, R = never> extends Holder<Msg, R> {
   declare readonly "~With"?: Mask<Msg, R | this["~Add"]>
 }
 
-/** A rect, an ellipse or a path: its geometry, which it can't draw without, and its style. */
-class Shape<Msg, R, Geometry extends object, Style extends object> extends View.ElementBuilder<Msg, R> {
-  /** Where it is and what shape it has. Its coordinates are its group's. */
-  geometry(geometry: Geometry): this {
-    return merge(this, geometry)
+/** What draws in a box of its own: its geometry, and its style. */
+class Leaf<Msg, R, Style extends object> extends View.ElementBuilder<Msg, R> {
+  /**
+   * Keeps its node when its siblings move, unique among them. The frame keeps it too, so a layout
+   * error and `corte inspect` name the node by it: `Card › group[1] "row" › rect[0]`.
+   */
+  override key(key: string): this {
+    return merge(super.key(key), { key })
+  }
+  /**
+   * Where it goes in its group, and how big it is. Its coordinates, such as a path's, are its
+   * own box's.
+   */
+  geometry(geometry: GeometryInput): this {
+    return place(this, geometry)
   }
 
-  /**
-   * How it's painted: its fill, its stroke, their opacities and the figure's. Without a fill the
-   * inside stays clear, and without a stroke so does the outline. Later calls add to earlier ones.
-   */
+  /** How it's painted, and how it fades, moves and turns. Later calls add to earlier ones. */
   style(style: Style): this {
     return merge(this, style)
   }
 }
 
-class Rect<Msg, R = never> extends Shape<Msg, R, Input<typeof Scene.RectGeometry>, Input<typeof Scene.ShapeStyle>> {
+type ShapeStyleInput = EffectsInput & Input<typeof Scene.ShapeStyle>
+
+/** A rect: without a width or a height it fills its group that way, as a shape has no content to size it. */
+class Rect<Msg, R = never> extends Leaf<
+  Msg,
+  R,
+  ShapeStyleInput & { readonly radius?: typeof Scene.Radius.Encoded | undefined }
+> {
   declare readonly "~With"?: Rect<Msg, R | this["~Add"]>
 }
 
-class Ellipse<Msg, R = never> extends Shape<
-  Msg,
-  R,
-  Input<typeof Scene.EllipseGeometry>,
-  Input<typeof Scene.ShapeStyle>
-> {
+/** An ellipse filling its box, a circle in a square one. Without a size it fills its group, as a rect. */
+class Ellipse<Msg, R = never> extends Leaf<Msg, R, ShapeStyleInput> {
   declare readonly "~With"?: Ellipse<Msg, R | this["~Add"]>
 }
 
-class Path<Msg, R = never> extends Shape<Msg, R, Input<typeof Scene.PathGeometry>, Input<typeof Scene.PathStyle>> {
+/**
+ * A path: its outline as SVG path data in its own box. Without a `viewBox` its box spans from
+ * (0, 0) to its outline's far edges; with one, it's stretched to its box.
+ */
+class Path<Msg, R = never> extends Leaf<Msg, R, EffectsInput & Input<typeof Scene.PathStyle>> {
   declare readonly "~With"?: Path<Msg, R | this["~Add"]>
+
+  /** Its outline, as SVG path data, in its own box's coordinates. */
+  d(d: string): this {
+    return merge(this, { d })
+  }
+
+  /** The part of its coordinates its box shows, stretched to the box: `undefined` unsets it. */
+  viewBox(viewBox: typeof Scene.ViewBox.Encoded | undefined): this {
+    return merge(this, { viewBox })
+  }
 }
 
 /** Text, as its children: strings, and `h.span`s for stretches in a style of their own. */
 class Label<Msg, R = never> extends View.ContainerBuilder<Msg, R> {
   declare readonly "~With"?: Label<Msg, R | this["~Add"]>
 
-  /** Where the text runs: in lines from `x` and `y`, or along a curve when it has a `path`. */
-  geometry(geometry: Input<typeof Scene.TextGeometry> | Input<typeof Scene.TextPathGeometry>): this {
-    return merge(this, geometry)
+  /**
+   * Keeps its node when its siblings move, unique among them. The frame keeps it too, so a layout
+   * error and `corte inspect` name the node by it: `Card › group[1] "row" › rect[0]`.
+   */
+  override key(key: string): this {
+    return merge(super.key(key), { key })
   }
 
   /**
-   * How the text looks: size, font, fill, outline, spacing. `lineHeight`, `maxWidth`, `baseline` and
-   * `box` lay out lines, so text along a curve takes none of them. Later calls add to earlier ones.
+   * Where it goes in its group, and how big it is: it wraps at its width, or its room's. With a
+   * `path`, it runs along that curve, in its own box, and doesn't wrap.
    */
-  style(style: WithFont<Input<typeof Scene.TextStyle>>): this {
+  geometry(geometry: GeometryInput & { readonly path?: typeof Scene.TextCurve.Encoded | undefined }): this {
+    return place(this, geometry)
+  }
+
+  /**
+   * How the text looks: size, font, fill, outline, spacing, and where its lines sit in its box
+   * (`textAlign`). `lineHeight`, `maxLines` and `minFontSize` lay out lines, so text along a curve
+   * takes none of them. Later calls add to earlier ones.
+   */
+  style(style: EffectsInput & WithFont<Input<typeof Scene.TextStyle>>): this {
     return merge(this, "font" in style ? withFamily(style) : style)
   }
 }
@@ -385,29 +408,45 @@ class Span<Msg, R = never> extends View.ContainerBuilder<Msg, R> {
   }
 }
 
-/** A picture the composition declares in its assets, in a box. */
+/** A picture the composition declares in its assets. */
 class Image<Msg, R = never> extends View.ElementBuilder<Msg, R> {
   declare readonly "~With"?: Image<Msg, R | this["~Add"]>
+
+  /**
+   * Keeps its node when its siblings move, unique among them. The frame keeps it too, so a layout
+   * error and `corte inspect` name the node by it: `Card › group[1] "row" › rect[0]`.
+   */
+  override key(key: string): this {
+    return merge(super.key(key), { key })
+  }
 
   /** The picture: an image file made with `Assets.image`, declared in the composition's `assets.images`. */
   source(file: Assets.ImageFile): this {
     return merge(this, { asset: file.name })
   }
 
-  /** The box it's drawn in. */
-  geometry(box: Input<typeof Scene.Box>): this {
-    return merge(this, box)
+  /** Where it goes and how big it is: without a size, its natural size, scaled down into its room. */
+  geometry(geometry: GeometryInput): this {
+    return place(this, geometry)
   }
 
-  /** How it fills its box (`fit`), how its pixels scale (`sampling`), and how much of it shows. */
-  style(style: Input<typeof Scene.PictureStyle>): this {
+  /** How it fills its box (`fit`), how its pixels scale (`sampling`), and how it fades and moves. */
+  style(style: EffectsInput & Input<typeof Scene.PictureStyle>): this {
     return merge(this, style)
   }
 }
 
-/** A frame of a video the composition declares in its assets, in a box. */
+/** A frame of a video the composition declares in its assets. */
 class VideoClip<Msg, R = never> extends View.ElementBuilder<Msg, R> {
   declare readonly "~With"?: VideoClip<Msg, R | this["~Add"]>
+
+  /**
+   * Keeps its node when its siblings move, unique among them. The frame keeps it too, so a layout
+   * error and `corte inspect` name the node by it: `Card › group[1] "row" › rect[0]`.
+   */
+  override key(key: string): this {
+    return merge(super.key(key), { key })
+  }
 
   /** The video: a file made with `Assets.video`, declared in the composition's `assets.videos`. */
   source(file: Assets.VideoFile): this {
@@ -432,36 +471,44 @@ class VideoClip<Msg, R = never> extends View.ElementBuilder<Msg, R> {
     return merge(this, { asset: clip.video, time: timeAt(clip, now) })
   }
 
-  /** The box it's drawn in. */
-  geometry(box: Input<typeof Scene.Box>): this {
-    return merge(this, box)
+  /** Where it goes and how big it is: without a size, its natural size, scaled down into its room. */
+  geometry(geometry: GeometryInput): this {
+    return place(this, geometry)
   }
 
-  /** How it fills its box (`fit`), how its pixels scale (`sampling`), and how much of it shows. */
-  style(style: Input<typeof Scene.PictureStyle>): this {
+  /** How it fills its box (`fit`), how its pixels scale (`sampling`), and how it fades and moves. */
+  style(style: EffectsInput & Input<typeof Scene.PictureStyle>): this {
     return merge(this, style)
   }
 }
 
 /**
- * Pixels drawn by a declared source: `h.pixels.source(Rings.with({ phase })).geometry(box)`.
+ * Pixels drawn by a declared source, filling its box: `h.pixels.source(Rings.with({ phase }))`.
  * Its children are `h.texture`s, drawn first and handed to the source by name.
  */
 class Pixels<Msg, R = never> extends Holder<Msg, R> {
   declare readonly "~With"?: Pixels<Msg, R | this["~Add"]>
+
+  /**
+   * Keeps its node when its siblings move, unique among them. The frame keeps it too, so a layout
+   * error and `corte inspect` name the node by it: `Card › group[1] "row" › rect[0]`.
+   */
+  override key(key: string): this {
+    return merge(super.key(key), { key })
+  }
 
   /** What draws them: a source the composition declares, with its params, as `Rings.with({ phase })` gives it. */
   source(source: Scene.PixelsSource): this {
     return merge(this, source)
   }
 
-  /** The box the source fills. */
-  geometry(box: Input<typeof Scene.Box>): this {
-    return merge(this, box)
+  /** Where its box goes and how big it is: without a size, it fills its group, as a shape. */
+  geometry(geometry: GeometryInput): this {
+    return place(this, geometry)
   }
 
-  /** How finely the source draws (`resolution`), how its pixels scale (`sampling`), and how much of them shows. */
-  style(style: Input<typeof Scene.PixelsStyle>): this {
+  /** How finely the source draws (`resolution`), how its pixels scale (`sampling`), and how they fade and move. */
+  style(style: EffectsInput & Input<typeof Scene.PixelsStyle>): this {
     return merge(this, style)
   }
 }
@@ -469,7 +516,7 @@ class Pixels<Msg, R = never> extends Holder<Msg, R> {
 /**
  * A texture for the source of the `h.pixels` it's in: its children drawn to pixels of their own,
  * `width` by `height`, under its name. A 3D source paints a thing with it as with any texture:
- * `h.pixels.source(World.with(world)).geometry(box).children(h.texture.name("screen").geometry({ width: 1080, height: 1920 }).children(...))`.
+ * `h.pixels.source(World.with(world)).children(h.texture.name("screen").geometry({ width: 1080, height: 1920 }).children(...))`.
  */
 class Texture<Msg, R = never> extends View.ElementBuilder<Msg, R> {
   declare readonly "~With"?: Texture<Msg, R | this["~Add"]>
@@ -512,12 +559,13 @@ class Texture<Msg, R = never> extends View.ElementBuilder<Msg, R> {
     // `Needs` gives `children` only once `geometry` is given, so the size is here.
     const paint = this.elementProps["paint"]
     const { width, height } = sizeOf(paint)
-    // One child goes in as it is, so its path is what it was; several, in a group.
+    // One child goes in as it is, so its path is what it was; several, in a group that lays them out
+    // as the texture lays one: each but an aligned one takes the whole of it.
     const [only] = inputs
     const held =
       inputs.length === 1 && isContent(only)
         ? only
-        : View.withNoTextContent(new Group<Msg>("group"), inputs, { name, textParents })
+        : View.withNoTextContent(new Group<Msg>("group").overlap({ fit: "expand" }), inputs, { name, textParents })
     // Elements aren't in the path of the components under them, so every texture a view draws keys
     // its provider apart: by the key given, or by its name, which `Needs` gives first, and how many of
     // that name the view drew before it, as a world in a world draws its textures twice.
@@ -578,17 +626,16 @@ export const countingTextures = <A>(h: View.HelperBase<unknown, unknown>, draw: 
 
 interface Tags<Msg> {
   readonly group: View.Shorthand<Group<Msg>>
-  readonly stack: View.Shorthand<Stack<Msg>>
   readonly layer: View.Shorthand<Layer<Msg>>
   readonly mask: View.Shorthand<Mask<Msg>>
-  readonly rect: Needs<Rect<Msg>, "geometry">
-  readonly ellipse: Needs<Ellipse<Msg>, "geometry">
-  readonly path: Needs<Path<Msg>, "geometry">
-  readonly label: Needs<Label<Msg>, "geometry">
+  readonly rect: Rect<Msg>
+  readonly ellipse: Ellipse<Msg>
+  readonly path: Needs<Path<Msg>, "d">
+  readonly label: Label<Msg>
   readonly span: Span<Msg>
-  readonly image: Needs<Image<Msg>, "source" | "geometry">
-  readonly video: Needs<VideoClip<Msg>, "source" | "time" | "geometry", { readonly clip: "source" | "time" }>
-  readonly pixels: Needs<Pixels<Msg>, "source" | "geometry">
+  readonly image: Needs<Image<Msg>, "source">
+  readonly video: Needs<VideoClip<Msg>, "source" | "time", { readonly clip: "source" | "time" }>
+  readonly pixels: Needs<Pixels<Msg>, "source">
   readonly texture: Needs<Texture<Msg>, "name" | "geometry">
 }
 
@@ -606,7 +653,6 @@ const vocabulary: View.Vocabulary<Elements> = {
   name,
   tags: {
     group: View.shorthand(new Group("group")),
-    stack: View.shorthand(new Stack("stack")),
     layer: View.shorthand(new Layer("layer")),
     mask: View.shorthand(new Mask("mask")),
     rect: new Rect("rect"),
@@ -633,22 +679,26 @@ export const component = Component.withElements(vocabulary)
 
 /**
  * The size of the frame, in pixels: `reads: { size: Video.Size }`, then `h.reads.size`. VideoUI
- * puts it above everything it draws, so one view lays out a 16:9 and a 9:16 version of a film
- * from its size alone.
+ * puts it above everything it draws. Groups lay a view out at any size without it; read it for
+ * what layout doesn't decide, such as a type size that follows the frame's.
  *
  * ```ts
  * import { Video } from "corte"
  *
- * // A title that sits a tenth of the way up from the bottom, in the middle, at any size.
+ * // A title in the bottom middle, a tenth of the frame's height up, set to the frame's size.
  * export const Lower = Video.view({
  *   name: "Lower",
  *   reads: { size: Video.Size },
  *   view: (h) => {
  *     const { width, height } = h.reads.size
- *     return h.label
- *       .geometry({ x: width / 2, y: height * 0.9 })
- *       .style({ fontSize: Math.min(width, height) / 12, anchor: "middle", maxWidth: width * 0.8 })
- *       .children("corte")
+ *     return h.group
+ *       .overlap({ padding: { bottom: height / 10 }, align: { x: "center", y: "end" } })
+ *       .children(
+ *         h.label
+ *           .geometry({ maxWidth: width * 0.8 })
+ *           .style({ fontSize: Math.min(width, height) / 12 })
+ *           .children("corte"),
+ *       )
  *   },
  * })
  * ```

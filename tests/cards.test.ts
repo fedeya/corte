@@ -186,11 +186,19 @@ const cards: ReadonlyArray<Cards.Shown> = [
     fps: 30,
     width: 1280,
     height: 720,
-    version: 2,
+    version: 3,
     root: {
       _tag: "Group",
       children: [
-        { _tag: "Text", x: 640, y: 390, fontSize: 96.3, fill: "#F4F1EA", anchor: "middle", text: "Una pelota" },
+        {
+          _tag: "Text",
+          at: { x: 640, y: 390 },
+          anchor: { x: "center", y: "baseline" },
+          fontSize: 96.3,
+          fill: "#F4F1EA",
+          text: "Una pelota",
+          textAlign: "center",
+        },
       ],
     },
     unfit: [],
@@ -406,7 +414,7 @@ describe("a command's card", () => {
       const inspect = cards.find((card) => card._tag === "Inspect")
       if (inspect === undefined) return expect.unreachable()
       expect((yield* drawn(inspect)).join("\n")).toContain(
-        '└─ Text  x 640  y 390  fontSize 96.3  fill ■#F4F1EA  anchor middle  "Una pelota"',
+        '└─ Text  at 640, 390  anchor center, baseline  fontSize 96.3  fill ■#F4F1EA  "Una pelota"  textAlign center',
       )
     }),
   )
@@ -432,15 +440,14 @@ describe("a command's card", () => {
         fps: 30,
         width: 40,
         height: 40,
-        version: 2,
+        version: 3,
         root: {
           _tag: "Group",
           children: [
             {
               _tag: "Pixels",
+              at: { x: 0, y: 0 },
               source: "Flip",
-              x: 0,
-              y: 0,
               width: 40,
               height: 40,
               inputs: [
@@ -448,7 +455,7 @@ describe("a command's card", () => {
                   name: "picture",
                   width: 40,
                   height: 40,
-                  children: [{ _tag: "Rect", x: 0, y: 0, width: 40, height: 20, fill: "#FF0000" }],
+                  children: [{ _tag: "Rect", at: { x: 0, y: 0 }, width: 40, height: 20, fill: "#FF0000" }],
                 },
               ],
             },
@@ -456,9 +463,9 @@ describe("a command's card", () => {
         },
         unfit: [],
       })).join("\n")
-      expect(text).toContain("└─ Pixels  source Flip")
+      expect(text).toContain("└─ Pixels  at 0, 0  source Flip")
       expect(text).toContain("└─ input picture  40×40")
-      expect(text).toMatch(/└─ Rect {2}x 0 {2}y 0 {2}width 40 {2}height 20/)
+      expect(text).toMatch(/└─ Rect {2}at 0, 0 {2}width 40 {2}height 20/)
     }),
   )
 

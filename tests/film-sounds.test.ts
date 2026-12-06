@@ -333,7 +333,11 @@ describe("Burned-in captions", () => {
       const Caption = Video.view({
         name: "Caption",
         props: Schema.Struct({ caption: Captions.Active }),
-        view: (h, { caption }) => h.label.geometry({ x: 20, y: 18 }).style({ fontSize: 8 }).children(caption.text),
+        view: (h, { caption }) =>
+          h.label
+            .geometry({ at: { x: 20, y: 18 }, anchor: { y: "baseline" } })
+            .style({ fontSize: 8 })
+            .children(caption.text),
       })
       const draw = Captions.view(Caption)
       const film = Film.composition({
@@ -374,7 +378,8 @@ describe("Burned-in captions", () => {
       const Caption = Video.view({
         name: "Caption",
         props: Schema.Struct({ caption: Captions.Active }),
-        view: (h, { caption }) => h.label.geometry({ x: 20, y: 18 }).children(caption.text),
+        view: (h, { caption }) =>
+          h.label.geometry({ at: { x: 20, y: 18 }, anchor: { y: "baseline" } }).children(caption.text),
       })
       const film = Film.composition({
         video,

@@ -1,4 +1,4 @@
-import type * as Scene from "@corte/core/Scene"
+import type * as Drawn from "@corte/core/internal/drawn"
 
 // What a frame draws, counted: the kinds of node, and the things that cost a rasterizer most, such
 // as blurs, shadows, masks, layers and sources of pixels. Said next to a slow frame, it names what
@@ -25,8 +25,8 @@ export interface Contents {
   readonly blends?: number
 }
 
-/** What `scene` draws, counted. */
-export const contents = (scene: Scene.Frame): Contents => {
+/** What `scene` draws, counted, laid out: a source fills the pixels its box does. */
+export const contents = (scene: Drawn.Frame): Contents => {
   let nodes = 0
   let shapes = 0
   let texts = 0
@@ -40,7 +40,7 @@ export const contents = (scene: Scene.Frame): Contents => {
   let blends = 0
   const sources = new Map<string, number>()
   const filters = new Set<string>()
-  const visit = (node: Scene.Node) => {
+  const visit = (node: Drawn.Node) => {
     nodes++
     switch (node._tag) {
       case "Rect":

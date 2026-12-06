@@ -6,6 +6,8 @@ import * as Measure from "../internal/measure.ts"
 import * as Png from "../internal/png.ts"
 import type * as Scene from "../scene.ts"
 import type { Loaded } from "./assets.ts"
+import type * as Drawn from "./drawn.ts"
+import * as Layout from "./layout.ts"
 import {
   type Canvas,
   type DrawError,
@@ -56,7 +58,7 @@ const make = (assets: Loaded) => {
     ...(fallback === undefined ? {} : { defaultFontFamily: fallback.face.family }),
   }
   // A frame whose layers are drawn, with the video frames it shows embedded too.
-  const write = Effect.fnUntraced(function* (scene: Scene.Frame, layers: Svg.Layers) {
+  const write = Effect.fnUntraced(function* (scene: Drawn.Frame, layers: Svg.Layers) {
     const frames = new Map<string, string>()
     for (const { asset, time } of Svg.videoFrames(scene, layers)) {
       const clip = assets.videos.get(asset)
@@ -79,9 +81,10 @@ const make = (assets: Loaded) => {
       try: (signal) => renderAsync(markup, background === undefined ? { font } : { font, background }, signal),
       catch: failed("rasterize"),
     }).pipe(Effect.withSpan(Measure.drawing.raster))
-  const svg = (scene: Scene.Frame) =>
+  const sizes = Layout.sizesOf(assets)
+  const drawn = (laid: Drawn.Frame) =>
     Svg.resolveLayers({
-      scene,
+      scene: laid,
       fonts: assets.fonts,
       sources: assets.sources,
       draw: (frame, layers) =>
@@ -93,7 +96,8 @@ const make = (assets: Loaded) => {
         ),
       // resvg reads pictures only from the SVG: the pixels go in as a PNG, written as data.
       register: (pixels) => Effect.sync(() => `data:image/png;base64,${Base64.encode(Png.encode(pixels))}`),
-    }).pipe(Effect.flatMap((layers) => write(scene, layers)))
+    }).pipe(Effect.flatMap((layers) => write(laid, layers)))
+  const svg = (scene: Scene.Frame) => Layout.laidOut(scene, assets.fonts, sizes).pipe(Effect.flatMap(drawn))
   return { svg, raster }
 }
 

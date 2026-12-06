@@ -203,6 +203,13 @@ const looks: Readonly<Record<Era, Look>> = {
   corte: modern,
 }
 
+/** A caption's box as its group paints it: faded as a whole, its stroke too. */
+const boxPaint = ({ padding: _, opacity = 1, stroke, ...paint }: Scene.TextBox) => ({
+  ...paint,
+  fillOpacity: opacity,
+  ...(stroke === undefined ? {} : { stroke: { ...stroke, opacity: (stroke.opacity ?? 1) * opacity } }),
+})
+
 /** A subtitle, in the look of the era it's said in: it rises in, and fades out. */
 const Caption = Video.view({
   name: "Caption",
@@ -211,27 +218,30 @@ const Caption = Video.view({
   view: (h, { caption }) => {
     const look = looks[eraAt(h.reads.time.frame).era]
     const rise = Math.min(1, caption.age / 6)
+    // At the foot of the frame, in the middle.
     return h.group
-      .translateBy({ x: 0, y: 14 * (1 - rise) })
-      .opacity(Math.min(rise, caption.remaining / 4))
+      .overlap({ padding: { bottom: 42 }, align: { x: "center", y: "end" } })
+      .style({ opacity: Math.min(rise, caption.remaining / 4), translate: { x: 0, y: 14 * (1 - rise) } })
       .children(
-        h.label
-          .geometry({ x: width / 2, y: 1014 })
-          .style({
-            fontSize: look.fontSize,
-            fill: look.fill,
-            font: look.font,
-            anchor: "middle",
-            baseline: "last",
-            maxWidth: 1500,
-            box: look.box,
-            ...(look.letterSpacing === undefined ? {} : { letterSpacing: look.letterSpacing }),
-          })
+        h.group
+          .overlap({ padding: look.box.padding ?? 0 })
+          .style(boxPaint(look.box))
           .children(
-            ...(caption.speaker === undefined
-              ? []
-              : [h.span.style({ fill: look.speaker }).children(`${caption.speaker}  `)]),
-            caption.text,
+            h.label
+              .geometry({ maxWidth: 1500 })
+              .style({
+                fontSize: look.fontSize,
+                fill: look.fill,
+                font: look.font,
+                ...(look.letterSpacing === undefined ? {} : { letterSpacing: look.letterSpacing }),
+                textAlign: "center",
+              })
+              .children(
+                ...(caption.speaker === undefined
+                  ? []
+                  : [h.span.style({ fill: look.speaker }).children(`${caption.speaker}  `)]),
+                caption.text,
+              ),
           ),
       )
   },

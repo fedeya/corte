@@ -104,12 +104,13 @@ it.effect("draws a caption where it's told, as wide as it's told, and without th
       }).pipe(Composition.provide(Narrator.toLayer(speak)))
       const prepared = yield* Composition.prepare(film)
       const scene = yield* prepared.sceneAt(Composition.FrameIndex.make(1))
-      const texts: Array<Scene.Node> = []
-      const visit = (node: Scene.Node): void => {
-        if (node._tag === "Text") texts.push(node)
-        if (node._tag === "Group") node.children.forEach(visit)
+      // Each text, with where the box around it is pinned.
+      const texts: Array<Scene.Text & { readonly x: unknown }> = []
+      const visit = (node: Scene.Node, x: unknown): void => {
+        if (node._tag === "Text") texts.push({ ...node, x })
+        if (node._tag === "Group") node.children.forEach((child) => visit(child, node.at?.x))
       }
-      visit(scene.root)
+      visit(scene.root, undefined)
       return texts
     })
     // Vertical: centered in the safe area, clear of the buttons down the right.

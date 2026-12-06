@@ -12,6 +12,7 @@ import * as Flag from "effect/cli/Flag"
 import * as ChildProcess from "effect/process/ChildProcess"
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner"
 import * as Composition from "@corte/core/Composition"
+import * as Layout from "@corte/core/internal/layout"
 import * as MovieInternal from "@corte/core/internal/movie"
 import * as Rate from "@corte/core/internal/rate"
 import * as Movie from "@corte/core/Movie"
@@ -228,13 +229,17 @@ const aloneJson = (alone: Findings.Facts["alone"]) =>
       }
 
 /** What the slowest frames draw, built again: a frame that fails to build again is left out. */
-const contentsOf = <E>(prepared: Composition.Prepared<E>, breakdown: Screen.Breakdown) =>
-  Effect.forEach(breakdown.slowest, ({ frame }) =>
+const contentsOf = <E>(prepared: Composition.Prepared<E>, breakdown: Screen.Breakdown) => {
+  const sizes = Layout.sizesOf(prepared.assets)
+  return Effect.forEach(breakdown.slowest, ({ frame }) =>
     prepared.sceneAt(Composition.FrameIndex.make(frame)).pipe(
-      Effect.map((scene) => [[frame, Contents.contents(scene)] as const]),
+      Effect.map((scene) => [
+        [frame, Contents.contents(Layout.lay(scene, prepared.assets.fonts, sizes).frame)] as const,
+      ]),
       Effect.orElseSucceed(() => []),
     ),
   ).pipe(Effect.map((each) => new Map(each.flat())))
+}
 
 const peakRssMiB = Effect.sync(() => process.resourceUsage().maxRSS / 1024)
 /** The machine's cores, for how many of them a render kept busy. */

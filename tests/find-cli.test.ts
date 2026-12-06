@@ -75,8 +75,8 @@ const film = [
   "  reads: { time: Video.Time },",
   "  view: (h, { clip }) =>",
   "    h.group(",
-  '      h.rect.geometry({ x: 0, y: 0, width: 480, height: 270 }).style({ fill: "#303030" }),',
-  "      h.video.clip(clip, h.reads.time).geometry({ x: 100, y: 50, width: 160, height: 90 }),",
+  '      h.rect.geometry({ at: { x: 0, y: 0 }, width: 480, height: 270 }).style({ fill: "#303030" }),',
+  "      h.video.clip(clip, h.reads.time).geometry({ at: { x: 100, y: 50 }, width: 160, height: 90 }),",
   "    ),",
   "})",
   "export default Film.composition({",
@@ -181,10 +181,10 @@ describe("corte find", () => {
         yield* fs.writeFileString(
           `${folder}/Film.ts`,
           film.replace(
-            "      h.video.clip(clip, h.reads.time).geometry({ x: 100, y: 50, width: 160, height: 90 }),",
+            "      h.video.clip(clip, h.reads.time).geometry({ at: { x: 100, y: 50 }, width: 160, height: 90 }),",
             [
-              "      h.video.clip(clip, h.reads.time).geometry({ x: 100, y: 50, width: 160, height: 90 }),",
-              '      h.rect.geometry({ x: 190, y: 90, width: 50, height: 50 }).style({ fill: "#808080" }),',
+              "      h.video.clip(clip, h.reads.time).geometry({ at: { x: 100, y: 50 }, width: 160, height: 90 }),",
+              '      h.rect.geometry({ at: { x: 190, y: 90 }, width: 50, height: 50 }).style({ fill: "#808080" }),',
             ].join("\n"),
           ),
         )
@@ -446,9 +446,9 @@ describe("corte find", () => {
             '  name: "Prompt",',
             "  view: (h) =>",
             "    h.group(",
-            '      h.rect.geometry({ x: 0, y: 0, width: 640, height: 360 }).style({ fill: "#101820" }),',
-            '      h.label.geometry({ x: 60, y: 280 }).style({ fontSize: 28, fill: "#FFFFFF" }).children("Allow once or deny"),',
-            '      h.label.geometry({ x: 60, y: 120 }).style({ fontSize: 24, fill: "#C0C0C0" }).children("¿Querés guardar el pingüino?"),',
+            '      h.rect.geometry({ at: { x: 0, y: 0 }, width: 640, height: 360 }).style({ fill: "#101820" }),',
+            '      h.label.geometry({ at: { x: 60, y: 280 }, anchor: { y: "baseline" } }).style({ fontSize: 28, fill: "#FFFFFF" }).children("Allow once or deny"),',
+            '      h.label.geometry({ at: { x: 60, y: 120 }, anchor: { y: "baseline" } }).style({ fontSize: 24, fill: "#C0C0C0" }).children("¿Querés guardar el pingüino?"),',
             "    ),",
             "})",
             "export default Film.composition({",
@@ -546,9 +546,9 @@ describe("corte find", () => {
             "  reads: { time: Video.Time },",
             "  view: (h, { clip }) =>",
             "    h.group(",
-            "      h.video.clip(clip, h.reads.time).geometry({ x: 0, y: 0, width: 640, height: 360 }),",
+            "      h.video.clip(clip, h.reads.time).geometry({ at: { x: 0, y: 0 }, width: 640, height: 360 }),",
             ...(cover
-              ? ['      h.rect.geometry({ x: 40, y: 255, width: 260, height: 60 }).style({ fill: "#E0E0E0" }),']
+              ? ['      h.rect.geometry({ at: { x: 40, y: 255 }, width: 260, height: 60 }).style({ fill: "#E0E0E0" }),']
               : []),
             "    ),",
             "})",

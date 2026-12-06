@@ -228,13 +228,12 @@ it.effect.skipIf(!spaceBuild)("loads models from files with the composition's as
           root: Scene.Group({
             children: [
               Scene.Pixels({
+                at: { x: 0, y: 0 },
                 ...Models.with({
                   camera,
                   light: { direction: [0, 0, 1], ambient: 1 },
                   things: [{ mesh, color: "#FFFFFF" }],
                 }),
-                x: 0,
-                y: 0,
                 width: 120,
                 height: 120,
               }),

@@ -111,7 +111,7 @@ const snapshotSave = Command.make(
             const png = yield* canvas
               .png(picture)
               .pipe(
-                Effect.catchTag(["OutOfReachError", "TextWithoutFontError"], (error) =>
+                Effect.catchTag(["OutOfReachError", "TextWithoutFontError", "FrameLayoutError"], (error) =>
                   Effect.fail(error.inFrame(index)),
                 ),
               )
@@ -257,7 +257,7 @@ const snapshotCheck = Command.make(
             const actual = yield* canvas
               .rgba(yield* prepared.sceneAt(index))
               .pipe(
-                Effect.catchTag(["OutOfReachError", "TextWithoutFontError"], (error) =>
+                Effect.catchTag(["OutOfReachError", "TextWithoutFontError", "FrameLayoutError"], (error) =>
                   Effect.fail(error.inFrame(index)),
                 ),
               )

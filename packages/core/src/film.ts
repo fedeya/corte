@@ -12,6 +12,7 @@ import * as Result from "effect/Result"
 import * as Schema from "effect/Schema"
 import * as SchemaAST from "effect/SchemaAST"
 import * as Scope from "effect/Scope"
+import * as Struct from "effect/Struct"
 import { Easing } from "./animation.ts"
 import * as Captions from "./captions.ts"
 import * as Composition from "./composition.ts"
@@ -33,6 +34,7 @@ import { framesBefore, onLine } from "./internal/frames.ts"
 import * as Rate from "./internal/rate.ts"
 import type { ReadsOnly } from "./internal/reads.ts"
 import { blend } from "./internal/transition.ts"
+import { whole } from "./internal/whole.ts"
 import {
   now as filmNow,
   describeTempo,
@@ -64,6 +66,7 @@ import * as Wav from "./internal/wav.ts"
 import * as Moment from "./moment.ts"
 import type * as Pixels from "./pixels.ts"
 import * as Assets from "./render/assets.ts"
+import * as Laying from "./render/layout.ts"
 import * as Scene from "./scene.ts"
 import * as Sound from "./sound.ts"
 import * as Speech from "./speech/speech.ts"
@@ -380,11 +383,15 @@ const InShot = Context.Reference<string | undefined>("corte/Film/InShot", { defa
  * import { Effect, Schema } from "effect"
  * import { Film, Video } from "corte"
  *
- * const Logo = Video.view({ name: "Logo", view: (h) => h.label.geometry({ x: 1180, y: 60 }).children("corte") })
+ * const Logo = Video.view({
+ *   name: "Logo",
+ *   view: (h) => h.group.overlap({ padding: 40, align: { x: "end", y: "start" } }).children(h.label.children("corte")),
+ * })
  * const Title = Video.view({
  *   name: "Title",
  *   props: Schema.Struct({ name: Schema.String }),
- *   view: (h, { name }) => h.label.geometry({ x: 120, y: 620 }).children(name),
+ *   view: (h, { name }) =>
+ *     h.group.overlap({ padding: { x: 120, y: 80 }, align: { x: "start", y: "end" } }).children(h.label.children(name)),
  * })
  * const Black = Video.view({ name: "Black", view: (h) => h.group() })
  *
@@ -1437,9 +1444,7 @@ const isNestName = Schema.is(Scene.AssetId)
  *
  * const Card = Video.view({
  *   name: "Card",
- *   reads: { size: Video.Size },
- *   view: (h) =>
- *     h.rect.geometry({ x: 0, y: 0, width: h.reads.size.width, height: h.reads.size.height }).style({ fill: "#222" }),
+ *   view: (h) => h.group.style({ fill: "#222" }),
  * })
  *
  * // One edit in two halves of the frame, the right one at half speed and silent.
@@ -1448,10 +1453,12 @@ const isNestName = Schema.is(Scene.AssetId)
  *   props: Schema.Struct({ left: Footage.Clip, right: Footage.Clip }),
  *   reads: { time: Video.Time },
  *   view: (h, { left, right }) =>
- *     h.group(
- *       h.video.clip(left, h.reads.time).geometry({ x: 0, y: 0, width: 960, height: 1080 }),
- *       h.video.clip(right, h.reads.time).geometry({ x: 960, y: 0, width: 960, height: 1080 }),
- *     ),
+ *     h.group
+ *       .row()
+ *       .children(
+ *         h.video.clip(left, h.reads.time).geometry({ width: "fill", height: "fill" }),
+ *         h.video.clip(right, h.reads.time).geometry({ width: "fill", height: "fill" }),
+ *       ),
  * })
  *
  * export const timeline = Effect.gen(function* () {
@@ -1579,28 +1586,37 @@ const isSide = (side: number) => Number.isSafeInteger(side) && side > 0
 // How deep nests are drawn inside each other: one past it can only be drawn inside itself.
 const maxNesting = 32
 
-// A nest's frame in the box a placement gives it: clipped to its canvas, scaled as the placement's
-// fit says, `contain` when it says none, as a video's is, and clipped to the box.
-const placement = (video: Scene.Video, size: Scene.Viewport, root: Scene.Group): Scene.Group => {
-  const across = video.width / size.width
-  const down = video.height / size.height
+// What a node of a frame says about where it goes and what it does, kept when a nest's video is
+// drawn as the nest's frame in its place.
+const placedKeys = ["key", ...Struct.keys(Scene.Geometry.fields), ...Struct.keys(Scene.Effects.fields)] as const
+
+// A nest's frame in the box layout gave its video: a group that goes where the video went, as big
+// along each axis it gave no size as layout made it, holding the nest's frame clipped to its canvas,
+// scaled as the video's fit says, `contain` when it says none, and clipped to the box.
+const placement = (video: Scene.Video, box: Laying.Box, size: Scene.Viewport, root: Scene.Group): Scene.Group => {
+  const kept = Struct.pick(video, placedKeys)
+  const across = box.width / size.width
+  const down = box.height / size.height
   const fit = video.fit ?? "contain"
   const scale = fit === "cover" ? Math.max(across, down) : Math.min(across, down)
   const scaleX = fit === "fill" ? across : scale
   const scaleY = fit === "fill" ? down : scale
-  const left = video.x + (video.width - size.width * scaleX) / 2
-  const top = video.y + (video.height - size.height * scaleY) / 2
+  // The nested picture, cut to its own frame and fitted into the box: a matrix moves what's drawn,
+  // and its clip is in the picture's own pixels.
+  const canvas = whole(size, {
+    at: { x: 0, y: 0 },
+    transform: {
+      matrix: [scaleX, 0, 0, scaleY, (box.width - size.width * scaleX) / 2, (box.height - size.height * scaleY) / 2],
+    },
+    clip: "box",
+    children: [root],
+  })
   return {
+    ...kept,
     _tag: "Group",
-    clip: { x: video.x, y: video.y, width: video.width, height: video.height },
-    ...(video.opacity === undefined ? {} : { opacity: video.opacity }),
-    children: [
-      {
-        _tag: "Group",
-        transform: { matrix: [scaleX, 0, 0, scaleY, left, top] },
-        children: [{ _tag: "Group", clip: { x: 0, y: 0, width: size.width, height: size.height }, children: [root] }],
-      },
-    ],
+    width: video.width ?? box.width,
+    height: video.height ?? box.height,
+    children: [{ _tag: "Group", clip: "box", width: "fill", height: "fill", children: [canvas] }],
   }
 }
 
@@ -1669,8 +1685,8 @@ export type Needs<R> = Exclude<Exclude<Exclude<R, Assets.Assets>, Scope.Scope>, 
  *   reads: { time: Video.Time },
  *   view: (h, { text }) =>
  *     h.label
- *       .geometry({ x: 960, y: 540 })
- *       .style({ fontSize: 96, fill: "#FFFFFF", anchor: "middle", opacity: Animation.progress(h.reads.time.frame, 0, 12) })
+ *       .geometry({ align: "center" })
+ *       .style({ fontSize: 96, fill: "#FFFFFF", opacity: Animation.progress(h.reads.time.frame, 0, 12) })
  *       .children(text),
  * })
  *
@@ -1680,7 +1696,9 @@ export type Needs<R> = Exclude<Exclude<Exclude<R, Assets.Assets>, Scope.Scope>, 
  *   reads: { time: Video.Time },
  *   view: (h, { drop, land }) => {
  *     const fall = Moment.progress(h.reads.time.at, { from: drop, to: land })
- *     return h.ellipse.geometry({ cx: 960, cy: 100 + 800 * fall * fall, rx: 60, ry: 60 }).style({ fill: "#FFFFFF" })
+ *     return h.ellipse
+ *       .geometry({ at: { x: "50%", y: 100 + 800 * fall * fall }, anchor: "center", width: 120, height: 120 })
+ *       .style({ fill: "#FFFFFF" })
  *   },
  * })
  *
@@ -1782,7 +1800,8 @@ export function composition<Props, E, R, Sources extends Pixels.Any, C>(
  *   name: "Title",
  *   props: Schema.Struct({ text: Schema.String }),
  *   reads: { time: Video.Time },
- *   view: (h, { text }) => h.label.geometry({ x: 0, y: 40 }).children(`${text} ${h.reads.time.frame}`),
+ *   view: (h, { text }) =>
+ *     h.label.children(`${text} ${h.reads.time.frame}`),
  * })
  *
  * const film = Film.composition({
@@ -2036,7 +2055,7 @@ const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C
       const group = Scene.Frame({
         width: viewport.width,
         height: viewport.height,
-        root: Scene.Group({ children: [picture.root, ...drawn.map(({ root }) => root)] }),
+        root: whole(viewport, { children: [picture.root, ...drawn.map(({ root }) => root)] }),
       })
       // Built only from checked frames.
       return Decoded.has(picture) && drawn.every(Decoded.has) ? Decoded.mark(group) : group
@@ -2123,20 +2142,32 @@ const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C
   // A frame with each placement of a nest drawn in: the nest's frame its time falls in, as a video's
   // is, held before its first and past its last, clipped to its canvas, then fitted into its box and
   // clipped to it. A nest's frame may place nests of its own, drawn in the same way.
+  // The natural sizes layout sizes pictures by: the declared images' and videos', and each nest's.
+  const sizes: Laying.Sizes = new Map([
+    ...Laying.sizesOf(assets),
+    ...[...nests].map(([name, laid]) => [name, laid.size] as const),
+  ])
   const withNests = (picture: Scene.Frame): Effect.Effect<Scene.Frame, PictureError> => {
     if (nestPictures.size === 0) return Effect.succeed(picture)
     let checked = Decoded.has(picture)
-    const node = (given: Scene.Node, depth: number): Effect.Effect<Scene.Node, PictureError> => {
+    // Where each video goes is layout's to say: each frame laid out once, a placement's box in it is
+    // the nest's, and a nest's own frame says where the nests it places go.
+    const boxesOf = (frame: Scene.Frame) => Laying.lay(frame, assets.fonts, sizes).boxes
+    const node = (
+      given: Scene.Node,
+      depth: number,
+      boxes: Laying.Laid["boxes"],
+    ): Effect.Effect<Scene.Node, PictureError> => {
       switch (given._tag) {
         case "Group":
-          return group(given, depth)
+          return group(given, depth, boxes)
         case "Pixels":
           return given.inputs === undefined
             ? Effect.succeed(given)
             : Effect.map(
                 Effect.forEach(given.inputs, (input) =>
                   Effect.map(
-                    Effect.forEach(input.children, (child) => node(child, depth)),
+                    Effect.forEach(input.children, (child) => node(child, depth, boxes)),
                     (children) => ({ ...input, children }),
                   ),
                 ),
@@ -2150,25 +2181,37 @@ const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C
           return nested.picture.withOverlays(Composition.FrameIndex.make(index)).pipe(
             Effect.flatMap((drawn) => {
               checked &&= Decoded.has(drawn)
-              return group(drawn.root, depth + 1)
+              return group(drawn.root, depth + 1, boxesOf(drawn))
             }),
             // The view that drew the video draws the nest in its place.
-            Effect.map((root) => DrawnBy.carry(given, placement(given, nested.size, root))),
+            Effect.map((root) =>
+              DrawnBy.carry(
+                given,
+                placement(given, boxes.get(given) ?? { x: 0, y: 0, ...nested.size }, nested.size, root),
+              ),
+            ),
           )
         }
         default:
           return Effect.succeed(given)
       }
     }
-    const group = (given: Scene.Group, depth: number): Effect.Effect<Scene.Group, PictureError> =>
+    const group = (
+      given: Scene.Group,
+      depth: number,
+      boxes: Laying.Laid["boxes"],
+    ): Effect.Effect<Scene.Group, PictureError> =>
       Effect.map(
         Effect.all({
-          children: Effect.forEach(given.children, (child) => node(child, depth)),
-          mask: given.mask === undefined ? Effect.undefined : Effect.forEach(given.mask, (child) => node(child, depth)),
+          children: Effect.forEach(given.children, (child) => node(child, depth, boxes)),
+          mask:
+            given.mask === undefined
+              ? Effect.undefined
+              : Effect.forEach(given.mask, (child) => node(child, depth, boxes)),
         }),
         ({ children, mask }) => DrawnBy.carry(given, { ...given, children, ...(mask === undefined ? {} : { mask }) }),
       )
-    return Effect.map(group(picture.root, 0), (root) => {
+    return Effect.map(group(picture.root, 0, boxesOf(picture)), (root) => {
       const drawn = Scene.Frame({ width: picture.width, height: picture.height, root })
       return checked ? Decoded.mark(drawn) : drawn
     })
@@ -2374,7 +2417,7 @@ const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C
       Scene.Frame({
         width: video.width,
         height: video.height,
-        root: Scene.Group({ children: [picture.root, overlay.root] }),
+        root: whole(video, { children: [picture.root, overlay.root] }),
       }),
     )
   })
