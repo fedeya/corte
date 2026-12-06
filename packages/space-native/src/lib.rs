@@ -16,6 +16,7 @@ use serde::Deserialize;
 use wgpu::util::DeviceExt;
 
 mod shader;
+mod tangents;
 mod text;
 
 const COLOR: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
@@ -29,9 +30,10 @@ const SPOT_SIZE: u32 = 2048;
 /// covered by four samples, as wgpu draws on every GPU.
 const MSAA: u32 = 4;
 
-/// Floats a vertex: position, normal, texture coordinates, color, a pad, joints and weights.
-const VERTEX_FLOATS: usize = 20;
-/// Floats an instance row: mesh, texture, flags, a pad, then what the GPU reads.
+/// Floats a vertex: position, normal, texture coordinates, color, a pad, joints, weights, and its
+/// tangent: the way its texture's `u` grows, and in `w` which side its `v` goes.
+const VERTEX_FLOATS: usize = 24;
+/// Floats an instance row: mesh, texture, flags, normal map, then what the GPU reads.
 const INSTANCE_FLOATS: usize = 40;
 const INSTANCE_HEADER: usize = 4;
 const CASTS_SHADOW: u32 = 1;
@@ -427,6 +429,7 @@ impl Gpu {
             wgpu::VertexAttribute { format: wgpu::VertexFormat::Float32x3, offset: 32, shader_location: 3 },
             wgpu::VertexAttribute { format: wgpu::VertexFormat::Float32x4, offset: 48, shader_location: 4 },
             wgpu::VertexAttribute { format: wgpu::VertexFormat::Float32x4, offset: 64, shader_location: 5 },
+            wgpu::VertexAttribute { format: wgpu::VertexFormat::Float32x4, offset: 80, shader_location: 15 },
         ];
         let instance_attributes = wgpu::vertex_attr_array![
             6 => Float32x4, 7 => Float32x4, 8 => Float32x4, 9 => Float32x4, 10 => Float32x4,
@@ -446,8 +449,9 @@ impl Gpu {
         ];
         let scene_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("scene"),
-            // The thing's picture, then its mesh's finish: roughness and metalness pixel by pixel.
-            bind_group_layouts: &[Some(&frame_layout), Some(&material_layout), Some(&material_layout)],
+            // The thing's picture, its mesh's finish (roughness and metalness pixel by pixel), and
+            // the normal map that tilts its normals pixel by pixel.
+            bind_group_layouts: &[Some(&frame_layout), Some(&material_layout), Some(&material_layout), Some(&material_layout)],
             immediate_size: 0,
         });
         let premultiplied = wgpu::BlendState {
@@ -503,8 +507,8 @@ impl Gpu {
         let clear = set(true);
         let shadow_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("shadow"),
-            // The finish goes unread, but is bound all the same, as the scene binds it.
-            bind_group_layouts: &[Some(&cast_layout), Some(&material_layout), Some(&material_layout)],
+            // The finish and the normal map go unread, but are bound all the same, as the scene binds them.
+            bind_group_layouts: &[Some(&cast_layout), Some(&material_layout), Some(&material_layout), Some(&material_layout)],
             immediate_size: 0,
         });
         let shadow = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -864,10 +868,11 @@ struct Stage {
     materials: RwLock<Vec<wgpu::BindGroup>>,
 }
 
-/// One run of things that share a mesh, a texture and a way of being drawn.
+/// One run of things that share a mesh, a texture, a normal map and a way of being drawn.
 struct Batch {
     mesh: usize,
     texture: i32,
+    normal_map: i32,
     mirrored: bool,
     first: u32,
     count: u32,
@@ -878,17 +883,17 @@ fn batches(instances: &[f32], keep: impl Fn(u32) -> bool, ordered: bool) -> (Vec
     let mut rows: Vec<&[f32]> = instances.chunks_exact(INSTANCE_FLOATS).filter(|row| keep(row[2] as u32)).collect();
     if !ordered {
         rows.sort_by(|a, b| {
-            (a[0], a[1], a[2] as u32 & MIRRORED).partial_cmp(&(b[0], b[1], b[2] as u32 & MIRRORED)).unwrap_or(std::cmp::Ordering::Equal)
+            (a[0], a[1], a[3], a[2] as u32 & MIRRORED).partial_cmp(&(b[0], b[1], b[3], b[2] as u32 & MIRRORED)).unwrap_or(std::cmp::Ordering::Equal)
         });
     }
     let mut batches: Vec<Batch> = Vec::new();
     let mut data = Vec::with_capacity(rows.len() * (INSTANCE_FLOATS - INSTANCE_HEADER));
     for (index, row) in rows.iter().enumerate() {
-        let (mesh, texture, mirrored) = (row[0] as usize, row[1] as i32, row[2] as u32 & MIRRORED != 0);
+        let (mesh, texture, normal_map, mirrored) = (row[0] as usize, row[1] as i32, row[3] as i32, row[2] as u32 & MIRRORED != 0);
         data.extend_from_slice(&row[INSTANCE_HEADER..]);
         match batches.last_mut() {
-            Some(last) if last.mesh == mesh && last.texture == texture && last.mirrored == mirrored => last.count += 1,
-            _ => batches.push(Batch { mesh, texture, mirrored, first: index as u32, count: 1 }),
+            Some(last) if last.mesh == mesh && last.texture == texture && last.normal_map == normal_map && last.mirrored == mirrored => last.count += 1,
+            _ => batches.push(Batch { mesh, texture, normal_map, mirrored, first: index as u32, count: 1 }),
         }
     }
     (batches, data)
@@ -1042,6 +1047,7 @@ impl Stage {
                 }
                 pass.set_bind_group(1, material_of(batch.texture)?, &[]);
                 pass.set_bind_group(2, material_of(mesh.finish)?, &[]);
+                pass.set_bind_group(3, material_of(batch.normal_map)?, &[]);
                 pass.set_vertex_buffer(0, mesh.vertices.slice(..));
                 pass.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
                 pass.draw_indexed(0..mesh.count, 0, batch.first..batch.first + batch.count);
@@ -1395,23 +1401,28 @@ impl Renderer {
         Ok(gpu()?.adapter.clone())
     }
 
-    /// A mesh: twenty floats a vertex (position, normal, texture coordinates, color, a pad, four
-    /// joints and four weights) and three indices a triangle, and the texture added before it that
-    /// its roughness (green) and metalness (blue) are read from, or -1. Its number is the order it
-    /// was added in.
+    /// A mesh: twenty-four floats a vertex (position, normal, texture coordinates, color, a pad,
+    /// four joints, four weights and a tangent) and three indices a triangle, and the texture added
+    /// before it that its roughness (green) and metalness (blue) are read from, or -1. With
+    /// `make_tangents`, its tangents are made as MikkTSpace makes them, as normal maps are baked
+    /// against, whatever the vertices say. Its number is the order it was added in.
     #[napi]
-    pub fn add_mesh(&self, vertices: Float32Array, indices: Uint32Array, double_sided: bool, finish: i32) -> Result<u32> {
+    pub fn add_mesh(&self, vertices: Float32Array, indices: Uint32Array, double_sided: bool, finish: i32, make_tangents: bool) -> Result<u32> {
         let gpu = gpu()?;
         if vertices.len() % VERTEX_FLOATS != 0 || indices.len() % 3 != 0 {
-            return Err(failure("a mesh needs twenty floats a vertex and three indices a triangle"));
+            return Err(failure("a mesh needs twenty-four floats a vertex and three indices a triangle"));
         }
+        if let Some(corner) = indices.iter().find(|&&corner| corner as usize >= vertices.len() / VERTEX_FLOATS) {
+            return Err(failure(format!("a triangle names vertex {corner}, and there are {}", vertices.len() / VERTEX_FLOATS)));
+        }
+        let (vertices, indices) = if make_tangents { tangents::made(&vertices, &indices) } else { (vertices.to_vec(), indices.to_vec()) };
         let textures = self.stage.materials.read().map_err(|_| failure("the textures are unusable after a panic"))?.len();
         if finish < -1 || finish >= textures as i32 {
             return Err(failure(format!("no texture {finish} to read a mesh's finish from; there are {textures}")));
         }
         let vertices = gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("vertices"),
-            contents: if vertices.is_empty() { &[0; 80] } else { bytemuck::cast_slice(&vertices) },
+            contents: if vertices.is_empty() { &[0; VERTEX_FLOATS * 4] } else { bytemuck::cast_slice(&vertices) },
             usage: wgpu::BufferUsages::VERTEX,
         });
         let count = indices.len() as u32;

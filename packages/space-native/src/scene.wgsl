@@ -24,6 +24,8 @@ struct Light {
 @group(1) @binding(1) var albedo_sampler: sampler;
 @group(2) @binding(0) var finish_map: texture_2d<f32>;
 @group(2) @binding(1) var finish_sampler: sampler;
+@group(3) @binding(0) var normal_map: texture_2d<f32>;
+@group(3) @binding(1) var normal_sampler: sampler;
 
 struct Lit {
   @builtin(position) clip: vec4<f32>,
@@ -39,6 +41,10 @@ struct Lit {
   @location(8) coat: vec2<f32>,
   // Which of roughness (1) and metalness (2) its mesh's finish scales.
   @location(9) finish: f32,
+  // The way its texture's `u` grows in the world, w the side its `v` goes.
+  @location(10) tangent: vec4<f32>,
+  // How much its normal map tilts its normals: 0 without one.
+  @location(11) relief: f32,
 }
 
 @vertex
@@ -56,6 +62,8 @@ fn vs_scene(vertex: Vertex, instance: Instance) -> Lit {
   out.unlit = instance.extra.w;
   out.coat = vec2<f32>(instance.n0.w, instance.n1.w);
   out.finish = instance.n2.w;
+  out.tangent = placed.tangent;
+  out.relief = instance.extra.y;
   return out;
 }
 
@@ -161,18 +169,39 @@ struct Shaded {
   normal: vec3<f32>,
 }
 
+// The normal a normal map gives a point: its red tilts the surface's normal along the tangent,
+// toward where the texture's `u` grows, its green toward the top of the picture, each by
+// `relief`, as glTF's `normalTexture` and its `scale` say. Unchanged without a map or a tangent.
+fn relieved(in: Lit, normal: vec3<f32>) -> vec3<f32> {
+  let read = textureSample(normal_map, normal_sampler, in.uv).xyz * 2.0 - 1.0;
+  let along = in.tangent.xyz - normal * dot(normal, in.tangent.xyz);
+  if (in.relief == 0.0 || dot(along, along) < 1e-12) {
+    return normal;
+  }
+  let tangent = normalize(along);
+  let bitangent = cross(normal, tangent) * select(1.0, -1.0, in.tangent.w < 0.0);
+  let tilted = tangent * read.x * in.relief + bitangent * read.y * in.relief + normal * read.z;
+  if (dot(tilted, tilted) < 1e-12) {
+    return normal;
+  }
+  return normalize(tilted);
+}
+
 fn shade(in: Lit, front: bool) -> Shaded {
   let texel = textureSample(albedo_map, albedo_sampler, in.uv);
-  var normal = normalize(in.normal);
-  // A face seen from behind, drawn on both sides, is lit by its other side.
+  var surface = normalize(in.normal);
+  // The normal map tilts the normal it was made against, the front's; a face seen from behind,
+  // drawn on both sides, is lit by its other side, tilted alike.
+  var normal = relieved(in, surface);
   if (!front) {
+    surface = -surface;
     normal = -normal;
   }
   let albedo = texel.rgb * in.color.rgb;
   if (in.unlit > 0.5) {
     // As it is, whatever the light, and glowing on top if it glows.
     var flat: Shaded;
-    flat.normal = normal;
+    flat.normal = surface;
     flat.fresnel = 0.0;
     flat.reflected = vec3<f32>(0.0);
     flat.color = albedo * (1.0 + in.material.z);
@@ -200,7 +229,8 @@ fn shade(in: Lit, front: bool) -> Shaded {
   let lambert = dot(normal, frame.toward.xyz);
   var sunshine = max(lambert, 0.0);
   if (sunshine > 0.0 && frame.sun.w > 0.5) {
-    sunshine *= sunlit(in.world, normal, lambert, in.clip.xy);
+    // Shadows fall on the surface as it is: a map's tilt shades it, but doesn't move its shadows.
+    sunshine *= sunlit(in.world, surface, dot(surface, frame.toward.xyz), in.clip.xy);
   }
   sunshine = banded(sunshine, bands);
   var light = ambient * surround(normal) + (1.0 - ambient) * frame.sun.rgb * sunshine;
@@ -236,7 +266,7 @@ fn shade(in: Lit, front: bool) -> Shaded {
       continue;
     }
     if (lamp.extra.y >= 0.0) {
-      strength *= spotlit(i32(lamp.extra.y), in.world, normal, in.clip.xy);
+      strength *= spotlit(i32(lamp.extra.y), in.world, surface, in.clip.xy);
     }
     light += lamp.color.rgb * banded(facing * strength, bands);
     let lit = facing * strength * lamp.color.rgb * 3.14159265;
@@ -248,7 +278,8 @@ fn shade(in: Lit, front: bool) -> Shaded {
     }
   }
   var out: Shaded;
-  out.normal = normal;
+  // Darker corners and outlines follow the surface's shape, not every bump its map draws.
+  out.normal = surface;
   out.fresnel = 0.0;
   out.reflected = vec3<f32>(0.0);
   // What's around, reflected: sharp off something smooth, the sky's average off something rough;

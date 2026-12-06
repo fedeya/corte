@@ -170,15 +170,17 @@ export interface WorldFrame {
  */
 export interface Stage {
   /**
-   * A mesh, twenty floats a vertex and three indices a triangle, and the texture added before it
-   * that its roughness (green) and metalness (blue) are read from, or -1; its number is the order
-   * it was added in.
+   * A mesh, twenty-four floats a vertex and three indices a triangle, and the texture added
+   * before it that its roughness (green) and metalness (blue) are read from, or -1; with
+   * `makeTangents`, its tangents made by MikkTSpace, whatever its vertices say. Its number is the
+   * order it was added in.
    */
   readonly addMesh: (
     vertices: Float32Array,
     indices: Uint32Array,
     doubleSided: boolean,
     finish: number,
+    makeTangents: boolean,
   ) => Effect.Effect<number, GpuError>
   /**
    * A texture of straight RGBA, numbered like meshes: colors encoded as sRGB, decoded as it's
@@ -370,9 +372,15 @@ const renderer = Effect.fnUntraced(function* (addon: Effect.Effect<unknown, GpuE
       catch: callFailed("start", false),
     })
     return {
-      addMesh: (vertices: Float32Array, indices: Uint32Array, doubleSided: boolean, finish: number) =>
+      addMesh: (
+        vertices: Float32Array,
+        indices: Uint32Array,
+        doubleSided: boolean,
+        finish: number,
+        makeTangents: boolean,
+      ) =>
         call("addMesh", decodeIndex, (): unknown =>
-          Reflect.apply(methods.addMesh, made, [vertices, indices, doubleSided, finish]),
+          Reflect.apply(methods.addMesh, made, [vertices, indices, doubleSided, finish, makeTangents]),
         ),
       addTexture: ({ width, height, rgba }: Canvas, pixelated: boolean, color: boolean) =>
         call("addTexture", decodeIndex, (): unknown =>

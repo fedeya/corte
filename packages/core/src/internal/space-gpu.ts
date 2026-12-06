@@ -33,13 +33,19 @@ export const textMesh = Effect.fnUntraced(function* (
   return mesh
 })
 
-/** A mesh as the GPU reads it: twenty floats a vertex, interleaved, with its joints and weights. */
+/** Floats a vertex, as the GPU reads it. */
+const VERTEX_FLOATS = 24
+
+/**
+ * A mesh as the GPU reads it: twenty-four floats a vertex, interleaved, with its joints, weights
+ * and tangents, zero where it has none.
+ */
 const interleave = (mesh: Mesh): Float32Array => {
   const count = mesh.positions.length / 3
-  const out = new Float32Array(count * 20)
+  const out = new Float32Array(count * VERTEX_FLOATS)
   const skin = mesh.skin
   for (let index = 0; index < count; index++) {
-    const at = index * 20
+    const at = index * VERTEX_FLOATS
     out[at] = mesh.positions[index * 3] ?? 0
     out[at + 1] = mesh.positions[index * 3 + 1] ?? 0
     out[at + 2] = mesh.positions[index * 3 + 2] ?? 0
@@ -54,6 +60,7 @@ const interleave = (mesh: Mesh): Float32Array => {
     for (let k = 0; k < 4; k++) {
       out[at + 12 + k] = skin?.joints[index * 4 + k] ?? 0
       out[at + 16 + k] = skin?.weights[index * 4 + k] ?? 0
+      out[at + 20 + k] = mesh.tangents?.[index * 4 + k] ?? 0
     }
   }
   return out
@@ -83,13 +90,14 @@ const boundsOf = (mesh: Mesh) => {
 
 /**
  * A surface of a mesh, staged as a mesh of its own: its name, what it's made of, whether a finish
- * is read for it pixel by pixel, and its box's corners.
+ * is read for it pixel by pixel, its own normal map's texture or -1, and its box's corners.
  */
 interface Piece {
   readonly index: number
   readonly name?: string
   readonly material?: Material
   readonly finished: boolean
+  readonly normalMap: number
   readonly corners: ReadonlyArray<M.Vec>
 }
 
@@ -125,17 +133,30 @@ interface Frame {
   readonly palette: Array<number>
 }
 
+/** The source's textures, colors and the frame's own, and its normal maps, numbered by name. */
+interface Pictures {
+  readonly textures: ReadonlyMap<string, number>
+  readonly normalMaps: ReadonlyMap<string, number>
+}
+
+/** What a source holds by these names, for an error that names what's there: "there are wood, tiles". */
+const holding = (names: Iterable<string>, kind: string) => {
+  const all = [...names]
+  return all.length === 0 ? `the source has no ${kind}` : `there are ${all.join(", ")}`
+}
+
 const flatten = (
   things: ReadonlyArray<Thing | Group>,
   parent: M.Affine,
   meshes: ReadonlyMap<string, Staged>,
-  textures: ReadonlyMap<string, number>,
+  pictures: Pictures,
   frame: Frame,
 ) => {
+  const { textures, normalMaps } = pictures
   for (const thing of things) {
     const placement = M.placeIn(parent, thing)
     if ("things" in thing) {
-      flatten(thing.things, placement, meshes, textures, frame)
+      flatten(thing.things, placement, meshes, pictures, frame)
       continue
     }
     const staged = meshes.get(thing.mesh)
@@ -145,13 +166,25 @@ const flatten = (
     const { mesh } = staged
     const texture = thing.texture === undefined ? staged.texture : textures.get(thing.texture)
     if (texture === undefined) {
-      const names = [...textures.keys()]
       throw new Error(
-        `No texture is named "${thing.texture}"; ${names.length === 0 ? "the source has none" : `there are ${names.join(", ")}`}`,
+        thing.texture !== undefined && normalMaps.has(thing.texture)
+          ? `"${thing.texture}" is a normal map, which tilts a surface's light, not a texture of colors: give it as the thing's normalMap`
+          : `No texture is named "${thing.texture}"; ${holding(textures.keys(), "textures")}`,
       )
     }
     if (texture >= 0 && mesh.uvs === undefined) {
       throw new Error(`The mesh "${thing.mesh}" has no texture coordinates to paint "${thing.texture}" by`)
+    }
+    const normalMap = thing.normalMap === undefined ? undefined : normalMaps.get(thing.normalMap)
+    if (thing.normalMap !== undefined && normalMap === undefined) {
+      throw new Error(
+        textures.has(thing.normalMap)
+          ? `"${thing.normalMap}" is a texture of colors; a normal map goes in the source's normalMaps, which read its pixels as directions`
+          : `No normal map is named "${thing.normalMap}"; ${holding(normalMaps.keys(), "normal maps")}`,
+      )
+    }
+    if (normalMap !== undefined && mesh.uvs === undefined) {
+      throw new Error(`The mesh "${thing.mesh}" has no texture coordinates to lay "${thing.normalMap}" by`)
     }
     // A skinned mesh is bent by its joints first, then placed where `fit` put it, then where the thing is.
     const matrix = mesh.placed === undefined ? placement : M.compose(placement, mesh.placed)
@@ -207,12 +240,16 @@ const flatten = (
       const roughness = reads & FINISH_ROUGHNESS ? (material?.roughness ?? 1) : shiny ? (material?.roughness ?? 0.5) : 1
       const metalness = reads & FINISH_METALNESS ? (material?.metalness ?? 1) : (material?.metalness ?? 0)
       const casts = thing.shadow ?? opacity >= 0.5
+      // The thing's normal map over the surface's own, tilting its normals as much as its
+      // material says; nothing tilts an unlit thing, which no light shades.
+      const relief = normalMap ?? piece.normalMap
+      const tilt = relief < 0 || material?.unlit === true ? 0 : (material?.normalScale ?? 1)
       frame.placed.push({
         row: [
           piece.index,
           texture,
           (casts ? CASTS_SHADOW : 0) | (mirrored ? MIRRORED : 0) | (clear ? CLEAR : 0),
-          0,
+          tilt === 0 ? -1 : relief,
           m(0),
           m(1),
           m(2),
@@ -246,8 +283,8 @@ const flatten = (
           metalness,
           material?.emission ?? 0,
           material?.toon ?? 0,
-          skinBase,
-          mesh.skin === undefined ? 0 : 1,
+          mesh.skin === undefined ? -1 : skinBase,
+          tilt,
           shiny ? 1 : 0,
           material?.unlit === true ? 1 : 0,
         ],
@@ -290,10 +327,10 @@ const frameOf = (
   width: number,
   height: number,
   meshes: ReadonlyMap<string, Staged>,
-  textures: ReadonlyMap<string, number>,
+  pictures: Pictures,
 ) => {
   const frame: Frame = { placed: [], palette: [] }
-  flatten(world.things, M.identity, meshes, textures, frame)
+  flatten(world.things, M.identity, meshes, pictures, frame)
   const { placed } = frame
   const view = M.viewOf(world.camera)
   const { eye, right, up, forward } = view
@@ -533,20 +570,22 @@ const frameOf = (
 /**
  * Gets a source's meshes and textures onto the GPU, and returns how it draws a world, or the
  * average of its exposures, into a canvas, with the frame's own textures, its inputs, by name.
- * `own` are the pictures meshes hold, by mesh, and `finishes` their surfaces' finishes, decoded.
+ * `own` are the pictures meshes hold, by mesh, and `held` the finishes and normal maps their
+ * surfaces hold, decoded.
  */
 export const stage = Effect.fnUntraced(function* (
   source: string,
   meshes: Readonly<Record<string, Mesh>>,
   textures: Readonly<Record<string, Texture>>,
+  normalMaps: Readonly<Record<string, Texture>>,
   own: Readonly<Record<string, Texture>>,
-  finishes: ReadonlyMap<Uint8Array, Texture>,
+  held: ReadonlyMap<Uint8Array, Texture>,
 ) {
   const failed = failedSource(source)
   const gpu = yield* Gpu
   const staging = yield* gpu.stage.pipe(Effect.mapError(failed))
   let statics = 0
-  // Pictures hold colors; a finish holds numbers.
+  // Pictures hold colors; a finish and a normal map hold numbers.
   const add = (texture: Texture, color = true) =>
     staging.addTexture(texture, texture.sampling === "pixelated", color).pipe(
       Effect.tap((index) =>
@@ -558,8 +597,17 @@ export const stage = Effect.fnUntraced(function* (
     )
   const pictures = new Map<string, number>()
   for (const [name, texture] of Object.entries(textures)) pictures.set(name, yield* add(texture))
-  // Each finish once, however many surfaces read it.
-  const finished = new Map<Uint8Array, number>()
+  const reliefs = new Map<string, number>()
+  for (const [name, texture] of Object.entries(normalMaps)) reliefs.set(name, yield* add(texture, false))
+  // Each picture a surface holds once, however many surfaces read it.
+  const uploaded = new Map<Uint8Array, number>()
+  const data = Effect.fnUntraced(function* (bytes: Uint8Array | undefined) {
+    const decoded = bytes === undefined ? undefined : held.get(bytes)
+    if (bytes === undefined || decoded === undefined) return -1
+    const index = uploaded.get(bytes) ?? (yield* add(decoded, false))
+    uploaded.set(bytes, index)
+    return index
+  })
   const staged = new Map<string, Staged>()
   for (const [name, mesh] of Object.entries(meshes)) {
     const runs = runsOf(mesh)
@@ -581,16 +629,13 @@ export const stage = Effect.fnUntraced(function* (
     const names = new Set<string>()
     for (const run of runs.success) {
       const piece = pieceOf(mesh, run)
-      // A finish needs texture coordinates to be painted by; without them it goes unread.
-      let finish = -1
-      const bytes = mesh.uvs === undefined ? undefined : run.finish
-      const decoded = bytes === undefined ? undefined : finishes.get(bytes)
-      if (bytes !== undefined && decoded !== undefined) {
-        finish = finished.get(bytes) ?? (yield* add(decoded, false))
-        finished.set(bytes, finish)
-      }
+      // A finish and a normal map need texture coordinates to be laid by; without them they go unread.
+      const finish = mesh.uvs === undefined ? -1 : yield* data(run.finish)
+      const normalMap = mesh.uvs === undefined ? -1 : yield* data(run.normalMap)
+      // Tangents are made where a normal map may tilt the surface and its mesh holds none of its own.
+      const makeTangents = mesh.uvs !== undefined && mesh.tangents === undefined && (normalMap >= 0 || reliefs.size > 0)
       const index = yield* staging
-        .addMesh(interleave(piece), piece.triangles, mesh.doubleSided === true, finish)
+        .addMesh(interleave(piece), piece.triangles, mesh.doubleSided === true, finish, makeTangents)
         .pipe(Effect.mapError(failed))
       const corners = mesh.skin === undefined ? cornersOf(piece) : whole
       if (run.name !== undefined) names.add(run.name)
@@ -598,6 +643,7 @@ export const stage = Effect.fnUntraced(function* (
         index,
         corners,
         finished: finish >= 0,
+        normalMap,
         ...(run.name === undefined ? {} : { name: run.name }),
         ...(run.material === undefined ? {} : { material: run.material }),
       })
@@ -614,7 +660,10 @@ export const stage = Effect.fnUntraced(function* (
       return input
     })
     const frames = yield* Effect.try({
-      try: () => worlds.map((world) => frameOf(world, canvas.width, canvas.height, staged, named)),
+      try: () =>
+        worlds.map((world) =>
+          frameOf(world, canvas.width, canvas.height, staged, { textures: named, normalMaps: reliefs }),
+        ),
       catch: (cause) => new Pixels.SourceError({ source, reason: new Pixels.DrawFailedError({ cause }) }),
     })
     yield* staging.render(canvas, frames, frameTextures).pipe(Effect.mapError(failed))

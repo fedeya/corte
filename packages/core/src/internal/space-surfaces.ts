@@ -79,6 +79,7 @@ export const pieceOf = (mesh: Mesh, { from, to }: Run): Mesh => {
     triangles,
     ...(mesh.colors === undefined ? {} : { colors: take(mesh.colors, 3) }),
     ...(mesh.uvs === undefined ? {} : { uvs: take(mesh.uvs, 2) }),
+    ...(mesh.tangents === undefined ? {} : { tangents: take(mesh.tangents, 4) }),
     ...(mesh.skin === undefined
       ? {}
       : { skin: { ...mesh.skin, joints: take(mesh.skin.joints, 4), weights: take(mesh.skin.weights, 4) } }),

@@ -247,6 +247,13 @@ const GltfDocument = Schema.Struct({
             ),
           }),
         ),
+        normalTexture: Schema.optionalKey(
+          Schema.Struct({
+            index: Schema.Int,
+            texCoord: Schema.optionalKey(Schema.Int),
+            scale: Schema.optionalKey(Schema.Finite),
+          }),
+        ),
         extensions: Schema.optionalKey(
           Schema.Struct({
             KHR_materials_clearcoat: Schema.optionalKey(
@@ -415,6 +422,9 @@ const fromGltf = (
   const colors: Array<number> = []
   const uvs: Array<number> = []
   let textured = false
+  // Tangents, kept when every primitive holds its own; otherwise they're made for the whole mesh.
+  const tangents: Array<number> = []
+  let everyTangent = true
   const triangles: Array<number> = []
   // Each primitive's triangles, in order, and the material it names.
   const drawn: Array<{
@@ -503,6 +513,28 @@ const fromGltf = (
             ]),
           )
         }
+        const along =
+          primitive.attributes["TANGENT"] === undefined ? undefined : yield* read(primitive.attributes["TANGENT"])
+        everyTangent &&= along !== undefined && along.size >= 4
+        if (everyTangent && along !== undefined) {
+          // A tangent lies along the surface, so it turns as its points do; mirrored, `v` goes the other way.
+          const mirror =
+            m(0) * (m(5) * m(10) - m(6) * m(9)) -
+              m(4) * (m(1) * m(10) - m(2) * m(9)) +
+              m(8) * (m(1) * m(6) - m(2) * m(5)) <
+            0
+          for (let item = 0; item < position.count; item++) {
+            const [x, y, z, w] = [0, 1, 2, 3].map((k) => along.value(item, k))
+            tangents.push(
+              ...normalize([
+                m(0) * (x ?? 0) + m(4) * (y ?? 0) + m(8) * (z ?? 0),
+                m(1) * (x ?? 0) + m(5) * (y ?? 0) + m(9) * (z ?? 0),
+                m(2) * (x ?? 0) + m(6) * (y ?? 0) + m(10) * (z ?? 0),
+              ]),
+              (w ?? 1) < 0 !== mirror ? -1 : 1,
+            )
+          }
+        }
         const material = primitive.material === undefined ? undefined : document.materials?.[primitive.material]
         const [r = 1, g = 1, b = 1] = material?.pbrMetallicRoughness?.baseColorFactor ?? []
         const shade =
@@ -568,12 +600,17 @@ const fromGltf = (
       const texture = material?.pbrMetallicRoughness?.metallicRoughnessTexture
       const finish =
         coordinates && texture !== undefined && (texture.texCoord ?? 0) === 0 ? pictureAt(texture.index) : undefined
-      const made = materialOf(material, finish !== undefined)
+      const relief = material?.normalTexture
+      const normalMap =
+        coordinates && relief !== undefined && (relief.texCoord ?? 0) === 0 ? pictureAt(relief.index) : undefined
+      const made = materialOf(material, finish !== undefined, normalMap !== undefined)
+      const lit = made?.unlit !== true
       return {
         triangles: count,
         ...(material?.name === undefined ? {} : { name: material.name }),
         ...(made === undefined ? {} : { material: made }),
-        ...(finish === undefined || made?.unlit === true ? {} : { finish }),
+        ...(finish === undefined || !lit ? {} : { finish }),
+        ...(normalMap === undefined || !lit ? {} : { normalMap }),
       }
     })
     const mesh: Mesh = {
@@ -583,6 +620,7 @@ const fromGltf = (
       triangles: Uint32Array.from(triangles),
       doubleSided: true,
       ...(textured ? { uvs: Float32Array.from(uvs) } : {}),
+      ...(textured && everyTangent && tangents.length > 0 ? { tangents: Float32Array.from(tangents) } : {}),
       ...(image === undefined ? {} : { image }),
       ...(skin === undefined ? {} : { skin }),
       ...(surfaces.some((surface) => Object.keys(surface).length > 1) ? { surfaces } : {}),
@@ -602,14 +640,17 @@ const share = (value: number) => Math.min(1, Math.max(0, value))
  * that can't be read, from other texture coordinates or another file, leaves the surface matte
  * unless a thing says, as its factors alone would make it a dull metal. A coat from a texture,
  * which a surface can't hold, leaves it uncoated, and a coat's roughness from one Space's default.
+ * Its normal map's `scale` is its `normalScale` when the map is read, `relieved`.
  */
-const materialOf = (material: GltfMaterial | undefined, finished: boolean): Material | undefined => {
+const materialOf = (material: GltfMaterial | undefined, finished: boolean, relieved: boolean): Material | undefined => {
   if (material === undefined) return undefined
   if (material.extensions?.KHR_materials_unlit !== undefined) return { unlit: true }
   const pbr = material.pbrMetallicRoughness
   const coat = material.extensions?.KHR_materials_clearcoat
   const strength = coat?.clearcoatTexture === undefined ? share(coat?.clearcoatFactor ?? 0) : 0
+  const scale = material.normalTexture?.scale
   const made: Material = {
+    ...(relieved && scale !== undefined && scale !== 1 ? { normalScale: scale } : {}),
     ...(pbr?.metallicRoughnessTexture === undefined || finished
       ? { roughness: share(pbr?.roughnessFactor ?? 1), metalness: share(pbr?.metallicFactor ?? 1) }
       : {}),
