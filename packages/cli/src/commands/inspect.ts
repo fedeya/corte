@@ -1,0 +1,71 @@
+import * as Effect from "effect/Effect"
+import * as Option from "effect/Option"
+import * as Command from "effect/cli/Command"
+import * as Scenes from "@corte/core/internal/scenes"
+import * as Svg from "@corte/core/internal/svg"
+import * as Focus from "../reading/focus.ts"
+import { answer, near } from "../terminal/answer.ts"
+import type * as Cards from "../terminal/cards/index.ts"
+import { answering } from "../terminal/report.ts"
+import * as Monitor from "../terminal/monitor.ts"
+import * as Position from "../reading/position.ts"
+import { at, namedScene, sourceArgs } from "../flags.ts"
+import { meantAt, prepare, withRatio } from "../film.ts"
+
+export const inspect = Command.make(
+  "inspect",
+  { ...sourceArgs, at, scene: namedScene },
+  Effect.fn("CLI.inspect")(
+    function* ({ composition, input, nest, at, scene: selection }) {
+      const file = yield* near(composition)
+      const prepared = yield* Monitor.spinning(`preparing ${file}`, prepare(composition, input, nest))
+      const selected = Option.isSome(selection) ? yield* Scenes.findScene(prepared, selection.value) : undefined
+      const localFrame = yield* Position.toFrame(at, prepared.video.fps)
+      const index = yield* Scenes.globalFrame(selected, localFrame)
+      const scene = yield* prepared.sceneAt(index)
+      // Where each node lands once laid out, and what doesn't fit its box.
+      const layout = Svg.layout(scene, prepared.assets.fonts)
+      const result = {
+        frame: index,
+        time: index / prepared.video.fps,
+        video: withRatio(prepared.video),
+        scene,
+        layout,
+        views: Focus.placed(layout),
+        ...(selected === undefined ? {} : { segment: selected, localFrame }),
+      }
+      const unfit = layout.flatMap(({ node, text, stack }) => [
+        ...(text !== undefined && !text.fits
+          ? [`${node}: text ${JSON.stringify(text.text)} doesn't fit its box at ${text.fontSize.toFixed(1)} px`]
+          : []),
+        ...(stack?.overflows === true ? [`${node}: what this stack holds overflows its box`] : []),
+      ])
+      yield* answer(
+        result,
+        [
+          `${Position.describe(index, prepared.video.fps)} · ${result.time.toFixed(3)}s · ${scene.width}×${scene.height} · scene IR v${scene.version}`,
+          JSON.stringify(scene.root, null, 2),
+          ...unfit,
+        ],
+        Effect.succeed<Cards.Shown>({
+          _tag: "Inspect",
+          file,
+          frame: index,
+          fps: prepared.video.fps,
+          width: scene.width,
+          height: scene.height,
+          version: scene.version,
+          root: scene.root,
+          unfit,
+        }),
+      )
+    },
+    Effect.scoped,
+    meantAt,
+    answering,
+  ),
+).pipe(
+  Command.withDescription(
+    "Inspect a frame: its scene IR, where each node lands once laid out, and what doesn't fit its box",
+  ),
+)

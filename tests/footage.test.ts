@@ -5,7 +5,7 @@ import { assets } from "../examples/hello-video/settings.ts"
 import { Assets, Composition, Film, Footage, Mix, Moment, Movie, Resvg, Sound, Video } from "corte"
 import { soundtrack } from "../packages/core/src/internal/film-sound.ts"
 import { clipsOf } from "./fixtures/mix.ts"
-import * as Check from "../packages/cli/src/check.ts"
+import * as Check from "../packages/cli/src/reading/check.ts"
 import { services } from "./support.ts"
 
 // Footage: a clip of a video, its picture and its sound placed in film time from one mapping.
