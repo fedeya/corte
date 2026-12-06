@@ -7,7 +7,7 @@ import type { Clip } from "../render/soundtrack.ts"
 import type * as Sound from "../sound.ts"
 import type { NestFade, Placed, Role, Spoken, Timing } from "./timeline.ts"
 import * as Synth from "./synth.ts"
-import { mono16, pcm16, read } from "./wav.ts"
+import { read } from "./wav.ts"
 
 // What a film's timeline plays, as the mix takes it: every placement of a sound rendered on its own,
 // from the sample it starts on, with its gain and its role's fades in it. The mix sums them as clips,
@@ -83,16 +83,6 @@ export const gainOf = (
 const startOf = (first: number, rate: number, fps: Moment.FrameRate) => {
   const startFrame = Rate.frameOfSample(first, rate, fps)
   return { startFrame, lead: Math.max(0, first - Rate.firstSample(startFrame, rate, fps)) }
-}
-
-/** Samples scaled into -1 to 1, a WAV's range: what's above full is given back as the clip's gain. */
-const fit = (channels: ReadonlyArray<Float32Array>, loudest: number) => {
-  const above = Math.max(1, loudest)
-  if (above === 1) return above
-  for (const channel of channels) {
-    for (let index = 0; index < channel.length; index++) channel[index] = (channel[index] ?? 0) / above
-  }
-  return above
 }
 
 /** The film's sounds and lines as clips for the mix, at `fps` frames a second: none when nothing plays. */
@@ -184,13 +174,12 @@ const place = (
   if (sound === undefined || placed.gain === 0) return undefined
   const heard = samplesOf(placed, passFor(sound), withNests(gainOf(placed.role), placed.nestFades), filmEnd, fps)
   if (heard === undefined) return undefined
-  // A WAV holds -1 to 1: a fade above full is taken out of the samples and given as the clip's gain.
-  const above = fit(heard.out, heard.loudest)
   return {
-    wav: pcm16(heard.out, heard.rate),
+    channels: heard.out,
+    sampleRate: heard.rate,
     name: placed.sound,
     startFrame: heard.startFrame,
-    gain: placed.gain * above,
+    gain: placed.gain,
     role: placed.role,
     filters: placed.filters,
   }
@@ -375,21 +364,18 @@ const say = (
   const { rate, perSample, first, last, lead, sampleAt } = heard
   const channels = take.channels
   const samples = new Float32Array(lead + last - first)
-  let loudest = 0
   for (let index = first; index < last; index++) {
     // A take of several channels is heard as one, the mean of them.
     let sum = 0
     for (const channel of channels) sum += channel[sampleAt(index)] ?? 0
-    const value = (sum / channels.length) * fade(index * perSample)
-    samples[lead + index - first] = value
-    loudest = Math.max(loudest, Math.abs(value))
+    samples[lead + index - first] = (sum / channels.length) * fade(index * perSample)
   }
-  const above = fit([samples], loudest)
   return {
-    wav: mono16(samples, rate),
+    channels: [samples],
+    sampleRate: rate,
     name: line.voice,
     startFrame: heard.startFrame,
-    gain: line.gain * above,
+    gain: line.gain,
     role: "dialogue",
     filters: line.filters,
   }

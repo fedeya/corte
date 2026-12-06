@@ -28,7 +28,7 @@ import {
   transparent,
 } from "../internal/movie.ts"
 import * as Rate from "../internal/rate.ts"
-import { read as readWav } from "../internal/wav.ts"
+import { pcm16 } from "../internal/wav.ts"
 import * as Words from "../internal/words.ts"
 import * as Yuv from "../internal/yuv.ts"
 import type { Sound, SpeechError } from "../speech/synthesizer.ts"
@@ -465,9 +465,9 @@ type Written = ReturnType<typeof write<never>>
 type Mixed = ReturnType<typeof mixed<never>>
 
 /**
- * What a movie goes through FFmpeg for: `mix` mixes a film's sound into a WAV, which lasts as long
- * as the Scope, or gives none when it plays nothing, and `write` encodes an RGBA frame stream with
- * that soundtrack under it.
+ * How a movie is made from its frames and its sound: `mix` mixes a film's sound into a WAV, which
+ * lasts as long as the Scope, or gives none when it plays nothing, and `write` encodes an RGBA frame
+ * stream with that soundtrack under it, through FFmpeg.
  *
  * `write` fails as its frame stream does, cause and all. In `Movie.sink`, that stream's failure
  * arrives as a defect that `Stream.run` turns back into the failure it was, so an `Encoder` of your
@@ -605,7 +605,7 @@ export const join = Effect.fn("Movie.join")(function* (
   )
 })
 
-const sampleRate = 48_000
+const { sampleRate } = Soundtrack
 // What a prepared film plays, as clips for the mix: nothing for a composition drawn frame by frame.
 const clipsOfPrepared = <E>(prepared: Composition.Prepared<E>): ReadonlyArray<Soundtrack.Clip> =>
   prepared.layout === undefined ? [] : clipsOf(prepared.layout, prepared.video.fps)
@@ -626,45 +626,9 @@ const mixInto = Effect.fnUntraced(function* <E>(
   clips: ReadonlyArray<Soundtrack.Clip>,
   segment: Span | undefined,
 ) {
-  const path = yield* Path.Path
-  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
-  const { inputs, filters } = yield* Soundtrack.ffmpegArgs({
-    clips,
-    directory: path.dirname(file),
-    ...windowOf(prepared, segment),
-  })
-  // The mix numbers its clips from input 1, after the picture; a silent source stands in for it.
-  const command = ChildProcess.make(
-    "ffmpeg",
-    [
-      "-hide_banner",
-      "-loglevel",
-      "error",
-      "-nostdin",
-      "-y",
-      "-f",
-      "lavfi",
-      "-i",
-      `anullsrc=r=${sampleRate}:cl=stereo`,
-      ...inputs,
-      ...filters,
-      "-map",
-      "[audio]",
-      "-c:a",
-      "pcm_s16le",
-      "-f",
-      "wav",
-      file,
-    ],
-    { stdout: "ignore", stderr: "ignore" },
-  )
-  const code = yield* spawner
-    .exitCode(command)
-    .pipe(Effect.mapError((cause) => encoderError(new FfmpegUnavailableError({ tool: "ffmpeg", cause }))))
-  if (code !== 0) {
-    return yield* encoderError(new FfmpegFailedError({ exitCode: code, log: "while mixing the soundtrack" }))
-  }
-}, Effect.scoped)
+  const audio = Soundtrack.mix({ clips, ...windowOf(prepared, segment) })
+  yield* (yield* FileSystem.FileSystem).writeFile(file, pcm16(audio, Soundtrack.sampleRate))
+})
 
 /**
  * Where `Movie.soundtrack` writes the WAV, and which part of the film's sound: a scene's or a span's
@@ -1075,54 +1039,7 @@ export const listen = Effect.fn("Movie.listen")(function* <E>(
   const { fps } = prepared.video
   const { video, window } = windowOf(prepared, segment)
   const offset = segment?.startFrame ?? 0
-  const fs = yield* FileSystem.FileSystem
-  const path = yield* Path.Path
-  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
-  const directory = yield* fs.makeTempDirectoryScoped({ prefix: "corte-listen-" })
-  const { inputs, filters } = yield* Soundtrack.ffmpegArgs({ clips, video, window, directory, stems: true })
-  const stems = ["audio", "voice", "under"] as const
-  const files = {
-    audio: path.join(directory, "audio.wav"),
-    voice: path.join(directory, "voice.wav"),
-    under: path.join(directory, "under.wav"),
-  }
-  const command = ChildProcess.make(
-    "ffmpeg",
-    [
-      "-hide_banner",
-      "-loglevel",
-      "error",
-      "-nostdin",
-      "-y",
-      "-f",
-      "lavfi",
-      "-i",
-      `anullsrc=r=${sampleRate}:cl=stereo`,
-      ...inputs,
-      ...filters,
-      ...stems.flatMap((stem) => ["-map", `[${stem}]`, "-c:a", "pcm_f32le", "-f", "wav", files[stem]]),
-    ],
-    { stdout: "ignore", stderr: "ignore" },
-  )
-  const code = yield* spawner
-    .exitCode(command)
-    .pipe(Effect.mapError((cause) => encoderError(new FfmpegUnavailableError({ tool: "ffmpeg", cause }))))
-  if (code !== 0) {
-    return yield* encoderError(
-      new FfmpegFailedError({ exitCode: code, log: "while mixing the voices and the rest apart" }),
-    )
-  }
-  const [mix, voice, under] = yield* Effect.forEach(stems, (stem) =>
-    fs.readFile(files[stem]).pipe(
-      Effect.flatMap((bytes) => {
-        const wav = readWav(bytes)
-        return wav === undefined
-          ? Effect.fail(encoderError(new FfmpegFailedError({ log: `FFmpeg wrote a ${stem} track corte can't read` })))
-          : Effect.succeed(wav.channels)
-      }),
-    ),
-  )
-  if (mix === undefined || voice === undefined || under === undefined) return silent
+  const { audio: mix, voice, under } = Soundtrack.mixApart({ clips, video, window })
   const weighted = {
     mix: mix.map(Loudness.kWeighted),
     voice: voice.map(Loudness.kWeighted),
