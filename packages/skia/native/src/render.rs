@@ -102,7 +102,12 @@ fn group(group: &usvg::Group, canvas: &sk::Canvas, context: &Context) {
         canvas.clip_rect(region, ClipOp::Intersect, true);
     }
     let clip = group.clip_path().filter(|_| filter.is_none());
-    let clipped = clip.and_then(single_path);
+    // Skia clips each shape on its own, so shapes overlapping a soft edge would add up their
+    // coverage there; resvg clips the group as one. A soft edge is clipped directly only when one
+    // shape meets it, or when it falls on whole pixels and so isn't soft at all.
+    let clipped = clip.and_then(single_path).filter(|(path, anti_alias)| {
+        !*anti_alias || on_whole_pixels(path, canvas) || shapes(group, 2) < 2
+    });
     if let Some((path, anti_alias)) = &clipped {
         canvas.clip_path(path, ClipOp::Intersect, *anti_alias);
     }
@@ -166,6 +171,48 @@ fn blends(parent: &usvg::Group) -> bool {
         usvg::Node::Group(group) => group.blend_mode() != usvg::BlendMode::Normal || blends(group),
         _ => false,
     })
+}
+
+// Whether `path` is a rectangle whose every edge falls between two pixels of the canvas.
+fn on_whole_pixels(path: &sk::Path, canvas: &sk::Canvas) -> bool {
+    let Some((rect, _, _)) = path.is_rect() else {
+        return false;
+    };
+    let matrix = canvas.local_to_device_as_3x3();
+    if !matrix.rect_stays_rect() {
+        return false;
+    }
+    let (on_canvas, _) = matrix.map_rect(rect);
+    [
+        on_canvas.left,
+        on_canvas.top,
+        on_canvas.right,
+        on_canvas.bottom,
+    ]
+    .iter()
+    .all(|edge| (edge - edge.round()).abs() < 1.0 / 256.0)
+}
+
+// How many shapes `parent` draws, counted up to `most`: a fill and a stroke count as two.
+fn shapes(parent: &usvg::Group, most: usize) -> usize {
+    let mut count = 0;
+    for node in parent.children() {
+        count += match node {
+            usvg::Node::Group(group) => shapes(group, most - count),
+            usvg::Node::Path(path) => {
+                usize::from(path.fill().is_some()) + usize::from(path.stroke().is_some())
+            }
+            usvg::Node::Image(image) => match image.kind() {
+                usvg::ImageKind::SVG(tree) => shapes(tree.root(), most - count),
+                _ => 1,
+            },
+            usvg::Node::Text(text) => shapes(text.flattened(), most - count),
+        };
+        if count >= most {
+            return count;
+        }
+    }
+    count
 }
 
 // A clip made of one visible path, which Skia clips to directly: the path in the clip's units.

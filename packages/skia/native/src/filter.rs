@@ -154,7 +154,8 @@ fn one(filter: &fe::Filter, source: Option<ImageFilter>, context: &Context) -> I
             Kind::DropShadow(shadow) => image_filters::drop_shadow(
                 (shadow.dx(), shadow.dy()),
                 (shadow.std_dev_x().get(), shadow.std_dev_y().get()),
-                color4f(shadow.color(), shadow.opacity().to_u8()),
+                // Its color is sRGB's, as a flood's; the shadow joins its input in the filter's space.
+                in_space(color4f(shadow.color(), shadow.opacity().to_u8()), space),
                 None,
                 input(shadow.input(), space),
                 None,
@@ -324,6 +325,21 @@ fn alpha_only(source: Option<ImageFilter>) -> Option<ImageFilter> {
     );
     image_filters::color_filter(color_filters::matrix(&matrix, None), source, None)
         .or_else(|| Some(transparent()))
+}
+
+// An sRGB color in `space`, as Skia's sRGB-to-linear filter would make it.
+fn in_space(color: Color4f, space: ColorInterpolation) -> Color4f {
+    if space == ColorInterpolation::SRGB {
+        return color;
+    }
+    let linear = |c: f32| {
+        if c <= 0.04045 {
+            c / 12.92
+        } else {
+            ((c + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    Color4f::new(linear(color.r), linear(color.g), linear(color.b), color.a)
 }
 
 fn color4f(color: usvg::Color, alpha: u8) -> Color4f {

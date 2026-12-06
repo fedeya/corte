@@ -189,6 +189,58 @@ describe("SVG images", () => {
     }).pipe(Effect.scoped, Effect.provide(services)),
   )
 
+  it.effect.skipIf(!skiaBuild)("clips overlapping shapes and casts a shadow in an SVG on Skia as on resvg", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const path = yield* Path.Path
+      const directory = yield* fs.makeTempDirectoryScoped()
+      const circled = (squares: number) =>
+        `<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><clipPath id="c"><circle cx="5" cy="5" r="4.3"/></clipPath>` +
+        `<g clip-path="url(#c)">${`<rect width="10" height="10" fill="#FFFFFF"/>`.repeat(squares)}</g></svg>`
+      const files = {
+        One: circled(1),
+        Two: circled(2),
+        // A grey shadow in the filter's default linearRGB: still the grey it names.
+        Shadowed:
+          `<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><filter id="s" x="-1" y="-1" width="3" height="3">` +
+          `<feDropShadow dx="2" dy="2" stdDeviation="0" flood-color="#808080"/></filter>` +
+          `<rect x="2" y="2" width="4" height="4" fill="#FF0000" filter="url(#s)"/></svg>`,
+      }
+      const images = []
+      for (const [name, svg] of Object.entries(files)) {
+        const file = path.join(directory, `${name}.svg`)
+        yield* fs.writeFileString(file, svg)
+        images.push(Assets.image(name, file))
+      }
+      const { canvas: resvgCanvas, loaded } = yield* resvg({ fonts: [Assets.font("Inter", inter)], images })
+      const skia = yield* (yield* Rasterizer.Rasterizer.pipe(Effect.provide(Skia.layer))).prepare(loaded)
+      const frame = (name: string) =>
+        Scene.Frame({
+          width: 40,
+          height: 40,
+          root: Scene.Group({
+            children: [
+              Scene.Rect({ x: 0, y: 0, width: 40, height: 40, fill: "#000000" }),
+              Scene.Image({ asset: Scene.AssetId.make(name), x: 0, y: 0, width: 40, height: 40 }),
+            ],
+          }),
+        })
+      // Clipped as one, as resvg clips a group: two squares under the circle's soft edge are no
+      // whiter there than one. (Skia's and resvg's soft edges differ by their antialiasing.)
+      for (const canvas of [resvgCanvas, skia]) {
+        expect([...(yield* canvas.rgba(frame("Two")))]).toEqual([...(yield* canvas.rgba(frame("One")))])
+      }
+      const [expected, drawn] = [yield* resvgCanvas.rgba(frame("Shadowed")), yield* skia.rgba(frame("Shadowed"))]
+      const at = (pixels: Uint8Array, x: number, y: number) => [
+        ...pixels.subarray((y * 40 + x) * 4, (y * 40 + x) * 4 + 3),
+      ]
+      // Where only the shadow shows.
+      expect(at(expected, 30, 30)).toEqual([128, 128, 128])
+      expect(at(drawn, 30, 30)).toEqual([128, 128, 128])
+      expect(meanDifference(drawn, expected)).toBeLessThan(1)
+    }).pipe(Effect.scoped, Effect.provide(services)),
+  )
+
   it.effect("reads a gzipped SVG, and fits its viewBox in its size as the file does", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem
