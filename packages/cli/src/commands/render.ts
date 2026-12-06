@@ -324,12 +324,13 @@ const inProcesses = Effect.fnUntraced(function* ({
   )
   const finished = yield* Effect.clockWith((clock) => clock.currentTimeMillis)
   const milliseconds = finished - started + prepareMs
-  const breakdown = Screen.breakdown(render)
-  const spent = spentOf(breakdown, prepareParts, yield* contentsOf(prepared, breakdown))
-  // This process's CPU and memory, and its parts': the CPU each used drawing, and the most memory
-  // each held, added up as if they peaked at once.
+  // This process's CPU and its parts', taken with the render's end: what's done after to report on
+  // it isn't the render's.
   const cpuMs =
     (yield* Monitor.cpuTime) - cpuBefore + render.spent.cpuMs.reduce((sum, each) => sum + Math.max(0, each), 0)
+  const breakdown = Screen.breakdown(render)
+  const spent = spentOf(breakdown, prepareParts, yield* contentsOf(prepared, breakdown))
+  // This process's memory and its parts', the most each held, added up as if they peaked at once.
   const partsMiB = render.lanes.reduce((sum, lane) => {
     let most = 0
     for (let index = lane.from; index < lane.to; index++) most = Math.max(most, render.spent.rssMiB[index] ?? 0)
@@ -570,12 +571,13 @@ export const render = Command.make(
         }),
       )
       const wallMs = Duration.toMillis(wallTime)
+      // The render's CPU, taken with its end: what's done after to report on it isn't the render's.
+      const cpu = { ms: (yield* Monitor.cpuTime) - cpuBefore, cores: yield* coresHere }
       const rss = yield* peakRssMiB
       // Sources slow enough to draw on threads, and how many of their frames did.
       const onThreads = yield* SourceThreads.Drawn
       const breakdown = Screen.breakdown(render)
       const spent = spentOf(breakdown, measured.prepared(), yield* contentsOf(prepared, breakdown))
-      const cpu = { ms: (yield* Monitor.cpuTime) - cpuBefore, cores: yield* coresHere }
       yield* answer(
         {
           output,
