@@ -1,35 +1,71 @@
 name: Release
 
-# Run by hand. Changesets opens a "Version packages" pull request while changesets are pending,
-# and publishes corte, corte-skia-darwin-arm64 and corte-space-darwin-arm64 to npm once that pull
-# request is merged. It runs on macOS ARM64 because that is the one platform the addons are built for.
+# On every push to main. While changesets are pending, Changesets opens or updates a "Version
+# packages" pull request. Once that is merged the repo's versions aren't on npm yet, so the publish
+# job builds the addons on macOS ARM64, the one platform they are built for, publishes the three
+# packages through npm's trusted publishing (no token: npm trusts this workflow, release.yml, of
+# fedeya/corte), and tags the release on GitHub with corte's changelog. A push that leaves npm up
+# to date never starts the macOS runner.
 on:
+  push:
+    branches: [main]
   workflow_dispatch:
 
 concurrency: release
 
 jobs:
-  release:
-    runs-on: macos-14
+  version:
+    runs-on: ubuntu-latest
     permissions:
       contents: write
       pull-requests: write
+    outputs:
+      publish: ${{ steps.unreleased.outputs.publish }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup
+      - id: changesets
+        uses: changesets/action@v1
+        with:
+          version: bun run version
+          title: "chore: version packages"
+          commit: "chore: version packages"
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - id: unreleased
+        if: steps.changesets.outputs.hasChangesets == 'false'
+        run: bun scripts/unreleased.ts >> "$GITHUB_OUTPUT"
+
+  publish:
+    needs: version
+    if: needs.version.outputs.publish == 'true'
+    runs-on: macos-14
+    permissions:
+      contents: write
       id-token: write
     steps:
       - uses: actions/checkout@v4
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: 1.4.3
+      - uses: ./.github/actions/setup
       - uses: dtolnay/rust-toolchain@stable
-      - run: bun install --frozen-lockfile
+      # No registry-url: setup-node would set a token, and a token keeps npm from trusting the workflow.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      # Trusted publishing needs npm 11.5.1 or later.
+      - run: npm install --global npm@^11.5.1
       - name: Build the Skia addon
         run: bun run build:skia
       - name: Build the 3D renderer
         run: bun run build:space
-      - uses: changesets/action@v1
-        with:
-          version: bun run version
-          publish: bun run release
+      # Builds corte, checks what each package ships, and publishes what npm doesn't have yet.
+      - run: bun run release
+      - name: Tag the release on GitHub
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          NPM_CONFIG_TOKEN: ${{ secrets.NPM_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(jq -r .version packages/corte/package.json)
+          if gh release view "v$version" > /dev/null 2>&1; then exit 0; fi
+          awk -v heading="## $version" '$0 == heading { on = 1; next } on && /^## / { exit } on' \
+            packages/corte/CHANGELOG.md > "$RUNNER_TEMP/notes.md"
+          gh release create "v$version" --target "$GITHUB_SHA" --title "corte $version" \
+            --notes-file "$RUNNER_TEMP/notes.md"

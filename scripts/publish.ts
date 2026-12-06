@@ -1,10 +1,13 @@
 import { BunRuntime, BunServices } from "@effect/platform-bun"
 import { Console, Effect, FileSystem, Path, Schema } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
+import { corte, platforms } from "./packages.ts"
 
 // The platform packages first, so corte never points at a native build npm doesn't have yet.
-// corte publishes from dist/, where `bun run build` writes its manifest.
-const order = ["packages/skia-darwin-arm64", "packages/space-darwin-arm64", "packages/corte/dist"]
+// corte publishes from dist/, where `bun run build` writes its manifest. npm publishes rather than
+// Bun: in the release workflow it signs in with the workflow's own identity (trusted publishing),
+// and here with npm's login, asking for the second factor in the browser.
+const order = [...platforms, `${corte}/dist`]
 
 const Manifest = Schema.fromJsonString(Schema.Struct({ name: Schema.String, version: Schema.String }))
 
@@ -22,9 +25,9 @@ const publish = Effect.fn("Publish.package")(function* (directory: string) {
   )
   if (listed === 0) return yield* Console.log(`${name}@${version} is already on npm`)
   const status = yield* spawner.exitCode(
-    ChildProcess.make("bun", ["publish", "--access", "public"], { cwd: directory }),
+    ChildProcess.make("npm", ["publish", "--access", "public"], { cwd: directory }),
   )
-  if (status !== 0) return yield* new PublishError({ message: `bun publish failed for ${name}@${version}` })
+  if (status !== 0) return yield* new PublishError({ message: `npm publish failed for ${name}@${version}` })
   yield* Console.log(`Published ${name}@${version}`)
 })
 

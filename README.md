@@ -135,8 +135,11 @@ bun run docs           # the docs site, in development
 bun run docs:build     # the API reference and the prerendered site in apps/docs/dist
 ```
 
-Versions are managed with Changesets (`bunx changeset`, `bun run version`); `bun run release`
-publishes, from the [Release](.github/workflows/release.yml) workflow on macOS ARM64.
+A change that users will notice gets a changeset (`bunx changeset`). On main, the
+[Release](.github/workflows/release.yml) workflow keeps a "Version packages" pull request open
+while changesets are pending; merging it publishes the three packages through npm's trusted
+publishing, from macOS ARM64, and tags the release on GitHub. From a Mac, `bun run release`
+publishes whatever npm doesn't have yet, asking for npm's second factor in the browser.
 
 ## Examples
 
