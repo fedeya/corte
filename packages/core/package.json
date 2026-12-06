@@ -34,14 +34,19 @@
     "./internal/film-sound": "./src/internal/film-sound.ts",
     "./internal/footage-clip": "./src/internal/footage-clip.ts",
     "./internal/movie": "./src/internal/movie.ts",
+    "./internal/native": "./src/internal/native.ts",
     "./internal/output": "./src/render/output.ts",
     "./internal/rate": "./src/internal/rate.ts",
     "./internal/scenes": "./src/internal/scenes.ts",
     "./internal/speech-install": "./src/speech/install.ts",
+    "./internal/still": "./src/render/still.ts",
     "./internal/strip": "./src/render/strip.ts",
     "./internal/svg": "./src/render/svg.ts"
   },
   "dependencies": {
+    "@jsquash/jpeg": "1.6.0",
+    "@jsquash/png": "3.1.1",
+    "@jsquash/webp": "1.5.0",
     "@resvg/resvg-js": "2.6.2",
     "effect": "4.2.0",
     "fft.js": "4.0.4",
@@ -64,6 +69,7 @@
     }
   },
   "optionalDependencies": {
+    "corte-skia-darwin-arm64": "workspace:*",
     "corte-space-darwin-arm64": "workspace:*"
   }
 }

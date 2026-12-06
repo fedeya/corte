@@ -16,9 +16,9 @@ resolver = "3"
 [dependencies]
 anyhow = "1"
 base64 = "0.22"
-fframes_skia_renderer = { version = "=1.4.2-rc.11", features = ["metal"] }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-skia-safe = { version = "=0.153.3", features = ["no-compile"] }
-usvgr = "=0.50.3"
+# gl, metal and svg only pick the prebuilt Skia binaries this crate has always used.
+skia-safe = { version = "=0.153.3", features = ["no-compile", "gl", "metal", "svg"] }
+usvg = "=0.50.0"

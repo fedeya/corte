@@ -1,13 +1,14 @@
 import { fileURLToPath } from "node:url"
 import { describe, expect, it } from "@effect/vitest"
-import { Effect, FileSystem, Path, Schema, Stream } from "effect"
+import { Cause, Effect, Exit, FileSystem, Path, Schema, Stream, Terminal } from "effect"
 import { CliError } from "effect/cli"
 import { Assets, Pixels } from "corte"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
-import * as Generate from "../packages/cli/src/generate.ts"
-import * as Make from "../packages/cli/src/make.ts"
-import { problemOf } from "../packages/cli/src/report.ts"
-import * as Sheet from "../packages/cli/src/sheet.ts"
+import * as Generate from "../packages/cli/src/generate/pictures.ts"
+import * as Make from "../packages/cli/src/commands/generate.ts"
+import * as Motion from "../packages/cli/src/reading/motion.ts"
+import { answering, Json, problemOf } from "../packages/cli/src/terminal/report.ts"
+import * as Sheet from "../packages/cli/src/generate/sheet.ts"
 import { services } from "./support.ts"
 
 const cli = fileURLToPath(new URL("../packages/cli/src/cli.ts", import.meta.url))
@@ -72,6 +73,13 @@ describe("answers", () => {
       problemOf(new Assets.AssetError({ reason: new Assets.NoFontsError({ asset: "Logo", path: "logo.svg" }) })),
     ).not.toHaveProperty("next")
   })
+
+  it.effect("stops a prompt left with Escape as Ctrl-C stops a command, with no problem to answer", () =>
+    Effect.gen(function* () {
+      const exit = yield* Effect.exit(answering(Effect.fail(new Terminal.QuitError({}))))
+      expect(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)).toBe(true)
+    }).pipe(Effect.provideService(Json, false), Effect.provide(services)),
+  )
 })
 
 describe("sheets", () => {
@@ -215,7 +223,7 @@ describe("the CLI answers in JSON", () => {
             generated: true,
             take: 1,
             credits: "assets/CREDITS.md",
-            sheet: "out/sheets/a-red-kite.png",
+            sheet: expect.stringMatching(/^out\/sheets\/a-red-kite-[\da-f]{8}\.png$/),
           },
         })
         expect(Generate.pngSize(yield* fs.readFile(path.join(film, "assets/img/a-red-kite.png")))).toEqual({
@@ -256,7 +264,7 @@ describe("the CLI answers in JSON", () => {
         expect(takes.answer).toMatchObject({
           ok: true,
           takes: [
-            { take: 1, generated: true, file: "out/takes/lantern-1.png" },
+            { take: 1, generated: true, file: expect.stringMatching(/^out\/takes\/lantern-[\da-f]{8}-1\.png$/) },
             { take: 2, generated: true },
           ],
           next: `corte generate image 'a lantern' --size 200x200 --transparent --output assets/lantern.png --with ${program} --json --take <n>`,
@@ -496,29 +504,75 @@ describe("the CLI answers in JSON", () => {
         const film = yield* fs.makeTempDirectoryScoped()
         yield* fs.makeDirectory(path.join(film, "assets"))
         const program = yield* painter(film)
-        const made = yield* corte(film, [
-          "generate",
-          "image",
-          "a kite",
-          "--size",
-          "100x100",
-          "--output",
-          "out/sheets/hero.png",
-          "--with",
-          program,
-          "--json",
-        ])
-        expect(made.answer).toMatchObject({
-          ok: true,
-          output: "out/sheets/hero.png",
-          sheet: "out/sheets/hero-sheet.png",
-        })
+        // A plan's sheet is named after the plan: here, the file its one picture goes to.
+        yield* fs.writeFileString(
+          path.join(film, "assets/hero.json"),
+          JSON.stringify({
+            with: program,
+            size: "100x100",
+            images: [{ prompt: "a kite", output: "out/sheets/hero.png" }],
+          }),
+        )
+        const made = yield* corte(film, ["generate", "images", "assets/hero.json", "--json"])
+        expect(made.answer).toMatchObject({ ok: true, sheet: "out/sheets/hero-sheet.png" })
         expect(Generate.pngSize(yield* fs.readFile(path.join(film, "out/sheets/hero.png")))).toEqual({
           width: 100,
           height: 100,
         })
       }).pipe(Effect.scoped, Effect.provide(services)),
     120_000,
+  )
+
+  it.effect(
+    "never hands back another prompt's takes, when two prompts start alike",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem
+        const path = yield* Path.Path
+        const film = yield* fs.makeTempDirectoryScoped()
+        yield* fs.makeDirectory(path.join(film, "assets"))
+        const program = yield* painter(film)
+        const Answer = Schema.Struct({
+          sheet: Schema.String,
+          takes: Schema.Array(Schema.Struct({ file: Schema.String })),
+        })
+        const run = (prompt: string) =>
+          corte(film, [
+            "generate",
+            "image",
+            prompt,
+            "--size",
+            "100x100",
+            "--with",
+            program,
+            "--takes",
+            "2",
+            "--json",
+          ]).pipe(Effect.flatMap(({ answer }) => Schema.decodeUnknownEffect(Answer)(answer)))
+        const files = (answer: typeof Answer.Type) => [answer.sheet, ...answer.takes.map((take) => take.file)]
+        // The same six first words, so the same slug; at once and one after the other.
+        const prompts = [
+          "Image 1 is the model sheet of Clac waving",
+          "Image 1 is the model sheet of Clac running",
+          "Image 1 is the model sheet of Clac sleeping",
+        ]
+        const [waving, running] = yield* Effect.forEach(prompts.slice(0, 2), run, { concurrency: 2 })
+        const sleeping = yield* run(prompts[2] ?? "")
+        const answers = [waving, running, sleeping].filter((answer) => answer !== undefined)
+        expect(answers).toHaveLength(3)
+        const all = answers.flatMap(files)
+        expect(new Set(all).size).toBe(all.length)
+        for (const file of all) expect(yield* fs.exists(path.join(film, file))).toBe(true)
+        // The takes of one request share its name with their sheet.
+        for (const answer of answers) {
+          const id = /-([\da-f]{8})-takes\.png$/.exec(answer.sheet)?.[1]
+          expect(id).toBeDefined()
+          for (const take of answer.takes) expect(take.file).toContain(`-${id}-`)
+        }
+        // The same request again names the same files.
+        expect(files(yield* run(prompts[2] ?? ""))).toEqual(files(sleeping))
+      }).pipe(Effect.scoped, Effect.provide(services)),
+    180_000,
   )
 
   it.effect(
@@ -544,7 +598,10 @@ describe("the CLI answers in JSON", () => {
         const takes = yield* corte(outside, [...ask, "--takes", "2", "--json"])
         expect(takes.answer).toMatchObject({
           ok: true,
-          takes: [{ file: "film/out/takes/lantern-1.png" }, { file: "film/out/takes/lantern-2.png" }],
+          takes: [
+            { file: expect.stringMatching(/^film\/out\/takes\/lantern-[\da-f]{8}-1\.png$/) },
+            { file: expect.stringMatching(/^film\/out\/takes\/lantern-[\da-f]{8}-2\.png$/) },
+          ],
         })
         const pick = yield* corte(outside, [...ask, "--take", "2", "--json"])
         expect(pick.answer).toMatchObject({ ok: true, output: "film/assets/lantern.png", generated: false, take: 2 })
@@ -619,7 +676,47 @@ describe("the CLI answers in JSON", () => {
           sounds: [
             { startFrame: 10, endFrame: 11, startSeconds: 1.05, endSeconds: 1.1, role: "effects", source: "tick" },
           ],
+          silences: [],
           warnings: [{ frame: 13, message: expect.stringContaining("isn't heard") }],
+        })
+      }).pipe(Effect.scoped, Effect.provide(services)),
+    60_000,
+  )
+
+  it.effect(
+    "timeline: the silences between lines, to the frame and to the second, and what plays under each",
+    () =>
+      Effect.gen(function* () {
+        const root = fileURLToPath(new URL("..", import.meta.url))
+        const { answer, code } = yield* corte(root, ["timeline", "tests/fixtures/beats.ts", "--json"])
+        expect(code).toBe(0)
+        // Two lines said over each other are one stretch of talk; a pause that holds no frame isn't a
+        // silence; nothing before the first line or after the last is between lines.
+        expect(answer).toMatchObject({
+          silences: [
+            {
+              startFrame: 1,
+              endFrame: 6,
+              startSeconds: 0.1,
+              endSeconds: 0.6,
+              frames: 5,
+              seconds: 0.5,
+              after: { speaker: "ANA", caption: "One." },
+              before: { speaker: "ANA", caption: "Two." },
+              under: [],
+            },
+            {
+              startFrame: 8,
+              endFrame: 12,
+              startSeconds: 0.75,
+              endSeconds: 1.2,
+              frames: 4,
+              seconds: 0.45,
+              after: { speaker: "BETO", caption: "Over." },
+              before: { speaker: "ANA", caption: "Three." },
+              under: [{ role: "music", source: "bed" }],
+            },
+          ],
         })
       }).pipe(Effect.scoped, Effect.provide(services)),
     60_000,
@@ -717,6 +814,89 @@ describe("the CLI answers in JSON", () => {
         })
       }).pipe(Effect.scoped, Effect.provide(services)),
     60_000,
+  )
+
+  it.effect(
+    "frame and strip write the format the output's name asks for, and say what a JPEG couldn't keep",
+    () =>
+      Effect.gen(function* () {
+        const root = fileURLToPath(new URL("..", import.meta.url))
+        const fs = yield* FileSystem.FileSystem
+        const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
+        yield* fs.makeDirectory(`${root}/out`, { recursive: true })
+        const folder = yield* fs.makeTempDirectoryScoped({ directory: `${root}/out` })
+        // Red on the right half, nothing on the left: half the frame is transparent.
+        yield* fs.writeFileString(
+          `${folder}/Film.ts`,
+          [
+            'import { Effect } from "effect"',
+            'import { Composition, Film, Video } from "corte"',
+            "const Half = Video.view({",
+            '  name: "Half",',
+            '  view: (h) => h.rect.geometry({ x: 20, y: 0, width: 20, height: 20 }).style({ fill: "#E05050" }),',
+            "})",
+            "export default Composition.entry(",
+            "  Film.composition({",
+            "    video: { width: 40, height: 20, fps: 10 },",
+            '    timeline: () => Film.shot(Half, Effect.void, { length: "1 second" }),',
+            "  }),",
+            ")",
+          ].join("\n"),
+        )
+        const frame = (output: string, ...more: ReadonlyArray<string>) =>
+          corte(folder, ["frame", "Film.ts", "--at", "0", "--output", output, ...more, "--json"])
+
+        const jpeg = yield* frame("half.jpg", "--quality", "90")
+        expect(jpeg).toMatchObject({
+          code: 0,
+          answer: { ok: true, format: "jpeg", width: 40, height: 20, warnings: [expect.stringContaining("50.0%")] },
+        })
+        const jpegBytes = yield* fs.readFile(`${folder}/half.jpg`)
+        expect([...jpegBytes.subarray(0, 3)]).toEqual([0xff, 0xd8, 0xff])
+        expect(jpeg.answer).toMatchObject({ bytes: jpegBytes.length })
+        // The transparent half shows black, as an MP4 shows it; the red half stays red.
+        const decoded = yield* spawner
+          .spawn(
+            ChildProcess.make("ffmpeg", [
+              "-v",
+              "error",
+              "-i",
+              `${folder}/half.jpg`,
+              "-f",
+              "rawvideo",
+              "-pix_fmt",
+              "rgb24",
+              "-",
+            ]),
+          )
+          .pipe(Effect.flatMap((child) => Stream.runCollect(child.stdout)))
+        const rgb = new Uint8Array([...decoded].flatMap((chunk) => [...chunk]))
+        const pixel = (x: number, y: number) => [...rgb.subarray((y * 40 + x) * 3, (y * 40 + x) * 3 + 3)]
+        expect(Math.max(...pixel(5, 10))).toBeLessThan(16)
+        const [red = 0, green = 0, blue = 0] = pixel(35, 10)
+        expect(red).toBeGreaterThan(200)
+        expect(Math.max(green, blue)).toBeLessThan(110)
+
+        // A WebP keeps the transparency, so there's nothing to say.
+        const webp = yield* frame("half.webp")
+        expect(webp.answer).toMatchObject({ ok: true, format: "webp", warnings: [] })
+        const webpBytes = yield* fs.readFile(`${folder}/half.webp`)
+        expect(new TextDecoder().decode(webpBytes.subarray(8, 12))).toBe("WEBP")
+
+        // A PNG has no quality to give: the command again, as a JPEG.
+        const lossless = yield* frame("half.png", "--quality", "50")
+        expect(lossless.code).not.toBe(0)
+        expect(lossless.answer).toMatchObject({
+          ok: false,
+          code: "lossless_error",
+          next: "corte frame Film.ts --at 0 --output half.jpg --quality 50 --json",
+        })
+
+        const sheet = yield* corte(folder, ["strip", "Film.ts", "--samples", "2", "--output", "sheet.jpg", "--json"])
+        expect(sheet.answer).toMatchObject({ ok: true, format: "jpeg", warnings: [] })
+        expect([...(yield* fs.readFile(`${folder}/sheet.jpg`)).subarray(0, 2)]).toEqual([0xff, 0xd8])
+      }).pipe(Effect.scoped, Effect.provide(services)),
+    120_000,
   )
 
   it.effect(
@@ -893,6 +1073,284 @@ describe("the CLI answers in JSON", () => {
         })
       }).pipe(Effect.scoped, Effect.provide(services)),
     60_000,
+  )
+
+  it.effect(
+    "motion: where a view went, a jump told from a cut, and what a sparse look can't be sure of",
+    () =>
+      Effect.gen(function* () {
+        const root = fileURLToPath(new URL("..", import.meta.url))
+        const fs = yield* FileSystem.FileSystem
+        yield* fs.makeDirectory(`${root}/out`, { recursive: true })
+        const folder = yield* fs.makeTempDirectoryScoped({ directory: `${root}/out` })
+        const motion = (...more: ReadonlyArray<string>) =>
+          corte(root, ["motion", "tests/fixtures/motion.ts", ...more, "--json"])
+
+        const all = yield* motion("--view", "Ball,Post,Bird,Kite,Moon", "--output", `${folder}/paths.webp`)
+        expect(all.code).toBe(0)
+        expect(all.answer).toMatchObject({
+          ok: true,
+          fps: 10,
+          frames: { startFrame: 0, endFrame: 30, every: 1, sampled: 30 },
+          cuts: [{ frame: 20, from: "Field", to: "Again" }],
+          trail: { output: `${folder}/paths.webp`, format: "webp" },
+          warnings: [],
+        })
+        const { views } = yield* Schema.decodeUnknownEffect(Schema.Struct({ views: Schema.Array(Motion.Motion) }))(
+          all.answer,
+        )
+        const [ball, post, bird, kite, moon] = views
+        // The ball's skip at frame 12 is a jump; the cut at 20 ends its path, and starts another.
+        expect(ball?.paths.map(({ shot, startFrame, endFrame }) => [shot, startFrame, endFrame])).toEqual([
+          ["Field", 0, 19],
+          ["Again", 20, 29],
+        ])
+        expect(ball?.events).toEqual([
+          {
+            kind: "jump",
+            frame: 12,
+            path: 0,
+            from: { x: 130, y: 140 },
+            to: { x: 220, y: 140 },
+            pixels: 90,
+            around: 10,
+          },
+        ])
+        expect(ball?.paths[0]?.samples[1]).toEqual({
+          frame: 1,
+          seconds: 0.1,
+          box: { left: 20, top: 130, right: 40, bottom: 150 },
+          center: { x: 30, y: 140 },
+          onFrame: true,
+          speed: 100,
+        })
+        // The post stands still, through the first shot only.
+        expect(post).toMatchObject({ drawn: 20, paths: [{ travelled: 0, topSpeed: 0 }], events: [] })
+        // The bird is drawn from frame 5 to 14; the kite flies off the frame's right edge at 7.
+        expect(bird?.events).toEqual([
+          { kind: "enters", frame: 5, path: 0, from: "nowhere" },
+          { kind: "exits", frame: 15, path: 0, to: "nowhere" },
+        ])
+        expect(kite?.events).toEqual([{ kind: "exits", frame: 7, path: 0, to: "offFrame" }])
+        // Inside a group scaled twice: in the frame's pixels, twice where its view put it.
+        expect(moon?.paths[0]?.samples[0]?.center).toEqual({ x: 40, y: 40 })
+        expect(moon?.paths[0]?.travelled).toBe(38)
+        const written = yield* fs.readFile(`${folder}/paths.webp`)
+        expect(new TextDecoder().decode(written.subarray(8, 12))).toBe("WEBP")
+
+        // Every 4 frames: the bird's coming and going known to within 4 frames, and said so.
+        const sparse = yield* motion("--view", "Bird", "--every", "4")
+        expect(sparse.answer).toMatchObject({
+          frames: { every: 4, sampled: 8 },
+          views: [
+            {
+              events: [
+                { kind: "enters", frame: 8, within: [5, 8] },
+                { kind: "exits", frame: 16, within: [13, 16] },
+              ],
+            },
+          ],
+          warnings: [expect.stringContaining("every 4 frames")],
+        })
+
+        // Every 6 frames: the cut is still at frame 20, where the shot starts, not at the sample after.
+        const sixth = yield* motion("--view", "Ball", "--every", "6")
+        expect(sixth.answer).toMatchObject({ cuts: [{ frame: 20, from: "Field", to: "Again" }] })
+
+        // One shot, and part of it.
+        const part = yield* motion("--view", "Ball", "--scene", "Field", "--range", "10:15")
+        expect(part.answer).toMatchObject({
+          frames: { startFrame: 10, endFrame: 15, sampled: 5 },
+          cuts: [],
+          views: [{ paths: [{ startFrame: 10, endFrame: 14 }], events: [{ kind: "jump", frame: 12 }] }],
+        })
+
+        // A name no frame draws: the views the run does draw.
+        const missing = yield* motion("--view", "Bal")
+        expect(missing.code).not.toBe(0)
+        expect(missing.answer).toMatchObject({
+          ok: false,
+          code: "motion_error",
+          message: expect.stringContaining("Field, Post, Ball, Kite, Moon, Bird, Again"),
+        })
+      }).pipe(Effect.scoped, Effect.provide(services)),
+    120_000,
+  )
+
+  it.effect(
+    "snapshot: approved frames survive a shot added before them, and a change is found where it is",
+    () =>
+      Effect.gen(function* () {
+        const root = fileURLToPath(new URL("..", import.meta.url))
+        const fs = yield* FileSystem.FileSystem
+        yield* fs.makeDirectory(`${root}/out`, { recursive: true })
+        const folder = yield* fs.makeTempDirectoryScoped({ directory: `${root}/out` })
+        // Two shots at 10 fps, a second each: a ball rolling, and a ball on red. Revisions add a
+        // shot before them, a square in the second, shorten it, rename it, or change the rate.
+        const film = (
+          revision: {
+            readonly opening?: boolean
+            readonly square?: boolean
+            readonly second?: string
+            readonly length?: string
+            readonly fps?: number
+          } = {},
+        ) =>
+          fs.writeFileString(
+            `${folder}/Film.ts`,
+            [
+              'import { Effect } from "effect"',
+              'import { Composition, Film, Video } from "corte"',
+              "const Black = Video.view({",
+              '  name: "Black",',
+              '  view: (h) => h.rect.geometry({ x: 0, y: 0, width: 80, height: 40 }).style({ fill: "#000000" }),',
+              "})",
+              "const Roll = Video.view({",
+              '  name: "Roll",',
+              "  reads: { time: Video.Time },",
+              "  view: (h) =>",
+              "    h.group(",
+              '      h.rect.geometry({ x: 0, y: 0, width: 80, height: 40 }).style({ fill: "#202040" }),',
+              '      h.ellipse.geometry({ cx: 5 + 7 * h.reads.time.frame, cy: 20, rx: 4, ry: 4 }).style({ fill: "#F0F0F0" }),',
+              "    ),",
+              "})",
+              "const Red = Video.view({",
+              `  name: ${JSON.stringify(revision.second ?? "Red")},`,
+              "  view: (h) =>",
+              "    h.group(",
+              '      h.rect.geometry({ x: 0, y: 0, width: 80, height: 40 }).style({ fill: "#A02020" }),',
+              revision.square === true
+                ? '      h.rect.geometry({ x: 60, y: 4, width: 10, height: 8 }).style({ fill: "#20E060" }),'
+                : "",
+              "    ),",
+              "})",
+              "export default Composition.entry(",
+              "  Film.composition({",
+              `    video: { width: 80, height: 40, fps: ${revision.fps ?? 10} },`,
+              "    timeline: () =>",
+              "      Effect.gen(function* () {",
+              revision.opening === true ? '        yield* Film.shot(Black, Effect.sleep("0.5 seconds"))' : "",
+              '        yield* Film.shot(Roll, Effect.sleep("1 second"))',
+              `        yield* Film.shot(Red, Effect.sleep(${JSON.stringify(revision.length ?? "1 second")}))`,
+              "      }),",
+              "  }),",
+              ")",
+            ].join("\n"),
+          )
+        const snapshot = (...args: ReadonlyArray<string>) =>
+          corte(folder, ["snapshot", ...args.slice(0, 1), "Film.ts", ...args.slice(1), "--json"])
+        const check = () => snapshot("check", "--diffs", "diffs")
+
+        // Approve two frames of each shot, by where they are in the film.
+        yield* film()
+        const saved = yield* snapshot("save", "--frames", "2,8,12,18")
+        expect(saved.code).toBe(0)
+        expect(saved.answer).toMatchObject({
+          ok: true,
+          folder: "snapshots/Film",
+          approved: 4,
+          saved: [
+            {
+              shot: "Roll",
+              frame: 2,
+              filmFrame: 2,
+              file: expect.stringMatching(/^Roll@2\.[0-9a-f]{8}\.png$/),
+              width: 80,
+              height: 40,
+              fps: 10,
+            },
+            { shot: "Roll", frame: 8, filmFrame: 8 },
+            {
+              shot: "Red",
+              frame: 2,
+              filmFrame: 12,
+              file: expect.stringMatching(/^Red@2\.[0-9a-f]{8}\.png$/),
+              backend: "resvg",
+            },
+            { shot: "Red", frame: 8, filmFrame: 18 },
+          ],
+        })
+        expect(yield* check()).toMatchObject({
+          code: 0,
+          answer: { ok: true, counts: { unchanged: 4, changed: 0, missing: 0, incomparable: 0 } },
+        })
+
+        // A shot before them moves every frame 5 later; a square in the second shot changes it there only.
+        yield* film({ opening: true, square: true })
+        const edited = yield* check()
+        expect(edited.code).not.toBe(0)
+        expect(edited.answer).toMatchObject({
+          ok: false,
+          code: "snapshot_mismatch",
+          counts: { unchanged: 2, changed: 2, missing: 0, incomparable: 0 },
+          samples: [
+            { status: "unchanged", filmFrame: 7, sample: { shot: "Roll", frame: 2 } },
+            { status: "unchanged", filmFrame: 13, sample: { shot: "Roll", frame: 8 } },
+            {
+              status: "changed",
+              filmFrame: 17,
+              sample: { shot: "Red", frame: 2 },
+              difference: { pixels: 0.025, box: { left: 60, top: 4, right: 70, bottom: 12 } },
+              diff: expect.stringMatching(/^diffs\/Red@2\.[0-9a-f]{8}\.diff\.png$/),
+            },
+            { status: "changed", filmFrame: 23, sample: { shot: "Red", frame: 8 } },
+          ],
+        })
+        const picture = (name: string) => `${folder}/snapshots/Film/${name}`
+        const files = yield* fs.readDirectory(`${folder}/snapshots/Film`)
+        const red2 = files.find((name) => name.startsWith("Red@2.")) ?? "Red@2"
+        const diff = yield* fs.readFile(`${folder}/diffs/${red2.replace(/\.png$/, ".diff.png")}`)
+        const size = new DataView(diff.buffer, diff.byteOffset)
+        expect(size.getUint32(16)).toBeGreaterThan(80 * 3)
+        // The approved frames weren't touched: a check never approves.
+        expect((yield* check()).answer).toMatchObject({ counts: { changed: 2 } })
+        // Nor does a save that fails on a frame: frame 99 isn't in the shot, so nothing is written.
+        const approved = yield* fs.readFile(picture(red2))
+        const failed = yield* snapshot("save", "--scene", "Red", "--frames", "2,99")
+        expect(failed.code).not.toBe(0)
+        expect(yield* fs.readFile(picture(red2))).toEqual(approved)
+        expect((yield* fs.readDirectory(`${folder}/snapshots/Film`)).filter((name) => name.endsWith(".new"))).toEqual(
+          [],
+        )
+        expect((yield* check()).answer).toMatchObject({ counts: { changed: 2 } })
+
+        // Approve the square, as meant: saved again, by where the frames are now. A frame asked for
+        // twice is approved once.
+        const again = yield* snapshot("save", "--scene", "Red", "--frames", "2,8,2")
+        expect(again.code).toBe(0)
+        expect(again.answer).toMatchObject({ approved: 4, saved: [{ frame: 2 }, { frame: 8 }] })
+        expect(again.answer).toHaveProperty("saved.length", 2)
+        expect((yield* check()).answer).toMatchObject({ ok: true, counts: { unchanged: 4 } })
+
+        // The second shot shortened: its frame 8 is past its end. Renamed: both are missing.
+        yield* film({ opening: true, square: true, length: "0.5 seconds" })
+        expect((yield* check()).answer).toMatchObject({
+          counts: { unchanged: 3, missing: 1 },
+          samples: [{}, {}, {}, { status: "missing", reason: "past_shot_end" }],
+        })
+        yield* film({ opening: true, square: true, second: "Crimson" })
+        expect((yield* check()).answer).toMatchObject({
+          counts: { unchanged: 2, missing: 2 },
+          samples: [{}, {}, { status: "missing", reason: "shot_gone" }, { status: "missing", reason: "shot_gone" }],
+        })
+        // Cut on purpose: forget its frames, and the rest pass.
+        const forgot = yield* snapshot("forget", "--scene", "Red")
+        expect(forgot.answer).toMatchObject({ forgotten: ["Red@2", "Red@8"], approved: 2 })
+        expect(yield* fs.exists(picture(red2))).toBe(false)
+        expect((yield* check()).answer).toMatchObject({ ok: true, counts: { unchanged: 2 } })
+
+        // Another rate is another film: not compared, and said why.
+        yield* film({ opening: true, square: true, second: "Crimson", fps: 20 })
+        expect((yield* check()).answer).toMatchObject({
+          counts: { incomparable: 2 },
+          samples: [{ status: "incomparable", differs: ["fps: 10 approved, 20 now"] }, {}],
+        })
+
+        // Nothing approved where a check looks.
+        const none = yield* snapshot("check", "--snapshots", "elsewhere")
+        expect(none.answer).toMatchObject({ ok: false, code: "no_snapshots_error" })
+      }).pipe(Effect.scoped, Effect.provide(services)),
+    120_000,
   )
 
   it.effect(

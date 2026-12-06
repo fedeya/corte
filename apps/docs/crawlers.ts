@@ -26,7 +26,7 @@ export class MissingCardsError extends Data.TaggedError("MissingCardsError")<{
 const missingCards = (cards: ReadonlyArray<string>) =>
   new MissingCardsError({
     cards,
-    message: `No card for ${cards.join(", ")}: a page points at it. Render the cards with \`bun run --cwd apps/docs og\`.`,
+    message: `No card for ${cards.join(", ")}: a page points at it, and og/cards.ts, which the build runs first, didn't render it: give it a card in og/cards.ts.`,
   })
 
 /** A guide's Markdown that the site's parser refuses. */
@@ -88,7 +88,7 @@ const write = Effect.fnUntraced(function* (options: Options & { readonly root: s
     "",
     "> A video library made for coding agents: a film is one TypeScript file, and corte gives an agent everything a film needs (picture, 3D, voices, music, captions) and a way to check each of them without eyes or ears, in commands that print what a frame shows and how a mix sounds.",
     "",
-    "corte is built on Effect and Effect UI: a view is a pure function of its inputs, and what can fail and what a film needs are in the types. It runs on Bun and encodes with FFmpeg. Install it with `bun add corte effect @effect/platform-bun`, and give a coding agent its skill with `bunx corte install skill`.",
+    "corte is built on Effect and Effect UI: a view is a pure function of its inputs, and what can fail and what a film needs are in the types. It runs on Bun and encodes with FFmpeg. Install it with `bun add corte effect @effect/platform-bun`, and give a coding agent its skills with `bunx corte install skill`.",
   ]
   const llms = [
     ...intro,

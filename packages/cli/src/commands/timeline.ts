@@ -1,0 +1,305 @@
+import * as Duration from "effect/Duration"
+import * as Effect from "effect/Effect"
+import * as Command from "effect/cli/Command"
+import type * as Composition from "@corte/core/Composition"
+import type * as Film from "@corte/core/Film"
+import type * as Mix from "@corte/core/Mix"
+import * as FilmSound from "@corte/core/internal/film-sound"
+import * as Rate from "@corte/core/internal/rate"
+import * as Scenes from "@corte/core/internal/scenes"
+import * as Moment from "@corte/core/Moment"
+import { answer, near } from "../terminal/answer.ts"
+import type * as Cards from "../terminal/cards/index.ts"
+import { answering } from "../terminal/report.ts"
+import * as Monitor from "../terminal/monitor.ts"
+import { sourceArgs } from "../flags.ts"
+import { prepare, withRatio } from "../film.ts"
+
+// A sound or line in the timeline: the frames it spans, and its seconds.
+interface Heard {
+  readonly startFrame: number
+  readonly endFrame: number
+  readonly startSeconds: number
+  readonly endSeconds: number
+  readonly role: Mix.Role
+  readonly speaker?: string
+  readonly caption?: string
+  readonly source: string
+}
+
+// Seconds to the microsecond, as a timeline gives them, and a span of them as text.
+const interval = (start: number, end: number) => `${start.toFixed(3)}–${end.toFixed(3)} s`
+const secondsOf = (moment: Moment.Moment) => Number(Moment.toSeconds(moment).toFixed(6))
+// The frames that start before a moment: the first frame at or after it is where something past it is gone.
+const framesBefore = (moment: Moment.Moment, fps: Moment.FrameRate) =>
+  moment.flicks <= 0 ? 0 : Moment.toFrame(Moment.fromFlicksUnsafe(moment.flicks - 1), fps) + 1
+
+// A film's sounds and lines, exactly: from the frame each starts in to the first frame it's over by,
+// and the seconds between. One the film doesn't play any of, wholly before or after it, stopped as it
+// starts, or muted, isn't heard, as the soundtrack leaves it out; the warnings say so.
+const filmAudio = (timing: Film.Timing, video: Composition.Spec): ReadonlyArray<Heard> => {
+  const span = (start: Moment.Moment, end: Moment.Moment) => ({
+    startFrame: Math.max(0, Moment.toFrame(start, video.fps)),
+    endFrame: Math.min(video.durationInFrames, framesBefore(end, video.fps)),
+    startSeconds: secondsOf(start),
+    endSeconds: secondsOf(end),
+  })
+  // Between two frames, one that ends as it starts would still span the frame it's in; one at no gain
+  // is placed, and plays nothing.
+  // Heard to its end, or past a stop as far as its fade out rings.
+  const heardTo = (placed: Pick<Film.Timing["sounds"][number], "end" | "ringsTo">) => placed.ringsTo ?? placed.end
+  const heardAt = (placed: Pick<Film.Timing["sounds"][number], "start" | "end" | "ringsTo" | "gain" | "through">) =>
+    !FilmSound.unheard(placed) && Moment.isGreaterThan(heardTo(placed), placed.start)
+  const heard: ReadonlyArray<Heard> = [
+    ...timing.sounds
+      .filter(heardAt)
+      .map((sound) => ({ ...span(sound.start, heardTo(sound)), role: sound.role, source: sound.sound })),
+    ...timing.lines
+      .filter(heardAt)
+      .map((line) => ({
+        ...span(line.start, heardTo(line)),
+        role: "dialogue" as const,
+        ...(line.speaker === undefined ? {} : { speaker: line.speaker }),
+        caption: line.caption ?? line.text,
+        source: line.voice,
+      })),
+  ]
+  return heard.filter(({ startFrame, endFrame }) => startFrame < endFrame)
+}
+
+// A line as a silence names it: what's said, and who says it.
+interface Said {
+  readonly speaker?: string
+  readonly caption: string
+}
+
+// A silence between two lines: the frames no line plays on, the seconds between the one before
+// ending and the next starting, and what plays under it, if anything.
+interface Silence {
+  readonly startFrame: number
+  readonly endFrame: number
+  readonly startSeconds: number
+  readonly endSeconds: number
+  readonly frames: number
+  readonly seconds: number
+  readonly after: Said
+  readonly before: Said
+  readonly under: ReadonlyArray<{ readonly role: Mix.Role; readonly source: string }>
+}
+
+const said = (line: Heard): Said => ({
+  ...(line.speaker === undefined ? {} : { speaker: line.speaker }),
+  caption: line.caption ?? line.source,
+})
+
+// The silences between a film's lines, held on at least one frame: lines that overlap are one stretch
+// of talk, and what's before the first line or after the last isn't between lines.
+const silencesOf = (heard: ReadonlyArray<Heard>): ReadonlyArray<Silence> => {
+  const lines = heard
+    .filter(({ role }) => role === "dialogue")
+    .sort((a, b) => a.startSeconds - b.startSeconds || a.endSeconds - b.endSeconds)
+  const others = heard.filter(({ role }) => role !== "dialogue")
+  const silences: Array<Silence> = []
+  let [talking] = lines
+  for (const line of lines.slice(1)) {
+    if (talking === undefined) break
+    if (line.startFrame > talking.endFrame) {
+      const start = talking.endSeconds
+      const end = line.startSeconds
+      silences.push({
+        startFrame: talking.endFrame,
+        endFrame: line.startFrame,
+        startSeconds: start,
+        endSeconds: end,
+        frames: line.startFrame - talking.endFrame,
+        seconds: Number((end - start).toFixed(6)),
+        after: said(talking),
+        before: said(line),
+        under: [
+          ...new Map(
+            others.flatMap(({ role, source, startSeconds, endSeconds }) =>
+              startSeconds < end && endSeconds > start ? [[`${role} ${source}`, { role, source }] as const] : [],
+            ),
+          ).values(),
+        ],
+      })
+    }
+    // The line that ends last is the one the next silence starts after.
+    if (line.endSeconds >= talking.endSeconds) talking = line
+  }
+  return silences
+}
+
+const describeSilence = (silence: Silence) =>
+  `${silence.frames} ${silence.frames === 1 ? "frame" : "frames"} without a line` +
+  (silence.under.length === 0
+    ? ", nothing plays"
+    : `, under ${silence.under.map(({ role, source }) => `${role} ${source}`).join(", ")}`)
+
+// The length a shot was given, in seconds; how far past it a shot of at least that length ran; and
+// how much short of it a shot was cut, by a race or a timeout.
+interface GivenLength {
+  readonly holds: "exactly" | "atLeast"
+  readonly seconds: number
+  readonly overSeconds?: number
+  readonly shortSeconds?: number
+}
+
+const lengthOf = (length: Film.ShotLength, start: Moment.Moment, end: Moment.Moment): GivenLength => {
+  const seconds = Number(Duration.toSeconds(length.duration).toFixed(6))
+  const ran = Number((Duration.toSeconds(Moment.distance(start, end)) - seconds).toFixed(6))
+  const holds = length._tag === "Exactly" ? "exactly" : "atLeast"
+  if (ran < 0) return { holds, seconds, shortSeconds: -ran }
+  return holds === "atLeast" && ran > 0 ? { holds, seconds, overSeconds: ran } : { holds, seconds }
+}
+
+const describeLength = ({ holds, seconds, overSeconds, shortSeconds }: GivenLength) =>
+  (holds === "exactly" ? `exactly ${seconds.toFixed(3)} s` : `at least ${seconds.toFixed(3)} s`) +
+  (overSeconds === undefined ? "" : `, ran ${overSeconds.toFixed(3)} s over`) +
+  (shortSeconds === undefined ? "" : `, cut ${shortSeconds.toFixed(3)} s short`)
+
+export const timeline = Command.make(
+  "timeline",
+  { ...sourceArgs },
+  Effect.fn("CLI.timeline")(
+    function* ({ composition, input, nest }) {
+      const file = yield* near(composition)
+      const prepared = yield* Monitor.spinning(`preparing ${file}`, prepare(composition, input, nest))
+      const { video } = prepared
+      const timing = prepared.layout?.timing
+      // A film's shots with their seconds, and the length each was given; a composition's scenes as it named them.
+      const scenes = prepared.scenes.map((scene) => {
+        const shot = timing?.shots.find(({ key }) => key === scene.name)
+        return shot === undefined
+          ? scene
+          : {
+              ...scene,
+              startSeconds: secondsOf(shot.start),
+              endSeconds: secondsOf(shot.end),
+              ...(shot.length === undefined ? {} : { length: lengthOf(shot.length, shot.start, shot.end) }),
+            }
+      })
+      // Every overlay, in the order they started, with the frames it's on, as the film draws it, and the
+      // shot it's part of.
+      const overlays = (timing?.overlays ?? []).map(({ key, view, start, end, shot }) => {
+        const { first, last } = Scenes.overlayFrames({ start, end }, { end: timing?.end ?? end, ...video })
+        return {
+          key,
+          view,
+          ...(shot === undefined ? {} : { shot }),
+          startFrame: first,
+          endFrame: last,
+          startSeconds: secondsOf(start),
+          endSeconds: secondsOf(end),
+        }
+      })
+      // Every sound and line where it plays, lines at the length they were said: the frames to cut on.
+      const sounds = timing === undefined ? [] : filmAudio(timing, video)
+      // The silences between lines, the beats a scene holds, and what plays under each.
+      const silences = silencesOf(sounds)
+      // The nests it lays out, each a cut of its own that `--nest` works on.
+      const nests = Scenes.nestsOf(prepared).map(([name, nested]) => ({
+        name,
+        width: nested.video.width,
+        height: nested.video.height,
+        durationInFrames: nested.video.durationInFrames,
+        seconds: Number((nested.video.durationInFrames / nested.video.fps).toFixed(3)),
+        scenes: nested.scenes.map((scene) => scene.name),
+      }))
+      // What the film likely gets wrong.
+      const warnings = prepared.warnings
+      const lines = [
+        `${video.durationInFrames} frames · ${Rate.format(video.fps)}`,
+        ...(scenes.length === 0 ? ["No named scenes"] : []),
+        ...scenes.map(
+          (scene) =>
+            `${scene.name} · [${scene.startFrame}, ${scene.startFrame + scene.durationInFrames}) · ${scene.durationInFrames} frames` +
+            ("startSeconds" in scene ? ` · ${interval(scene.startSeconds, scene.endSeconds)}` : "") +
+            ("length" in scene && scene.length !== undefined ? ` · ${describeLength(scene.length)}` : "") +
+            (scene.transition === undefined
+              ? ""
+              : ` · ${scene.transition.kind} over [${scene.transition.startFrame}, ${scene.transition.startFrame + scene.transition.durationInFrames})`),
+        ),
+        ...(overlays.length > 0 ? ["\nOverlays"] : []),
+        ...overlays.map(
+          (overlay) =>
+            `${`[${overlay.startFrame}, ${overlay.endFrame})`.padEnd(12)} ${interval(overlay.startSeconds, overlay.endSeconds)}  ${overlay.key}` +
+            (overlay.key === overlay.view ? "" : ` (${overlay.view})`) +
+            (overlay.shot === undefined ? " · over the film" : ` · in ${overlay.shot}`) +
+            (overlay.startFrame === overlay.endFrame ? " · on no frame" : ""),
+        ),
+        ...(nests.length > 0 ? ["\nNests (--nest <name> for one's own timeline)"] : []),
+        ...nests.map(
+          (nest) =>
+            `${nest.name} · ${nest.width}×${nest.height} · ${nest.durationInFrames} frames · ${nest.seconds.toFixed(3)} s · ${nest.scenes.join(", ")}`,
+        ),
+        ...(sounds.length > 0 ? ["\nSounds and lines"] : []),
+        // A silence after the clips that start on its frame: it starts as the line before it ends.
+        ...[
+          ...sounds.map((clip) => {
+            const who = clip.speaker === undefined ? "" : `${clip.speaker}: `
+            return { ...clip, kind: clip.role, text: `${who}${clip.caption ?? clip.source}` }
+          }),
+          ...silences.map((silence) => ({ ...silence, kind: "silence", text: describeSilence(silence) })),
+        ]
+          .sort((a, b) => a.startFrame - b.startFrame)
+          .map(
+            (row) =>
+              `${`[${row.startFrame}, ${row.endFrame})`.padEnd(12)} ${interval(row.startSeconds, row.endSeconds)}  ${row.kind.padEnd(8)}  ${row.text}`,
+          ),
+        ...(warnings.length > 0 ? ["\nWarnings"] : []),
+        ...warnings.map(({ frame, message }) => `frame ${String(frame).padEnd(8)} ${message}`),
+      ]
+      // Sounds and lines by the role they're mixed in, music first, as an editor stacks its tracks.
+      const roles = ["music", "dialogue", "effects", "ambience"]
+      const rank = (role: string) => (roles.includes(role) ? roles.indexOf(role) : roles.length)
+      const tracks = [...new Set(sounds.map(({ role }) => role))]
+        .sort((a, b) => rank(a) - rank(b))
+        .map((role) => ({
+          role,
+          clips: sounds
+            .filter((clip) => clip.role === role)
+            .map((clip) => ({
+              startFrame: clip.startFrame,
+              endFrame: clip.endFrame,
+              // What's said, which a short clip has room for, not who says it.
+              label: clip.caption ?? clip.source,
+            })),
+        }))
+      yield* answer(
+        { video: withRatio(video), scenes, overlays, nests, sounds, silences, warnings },
+        lines,
+        Effect.succeed<Cards.Shown>({
+          _tag: "Timeline",
+          file,
+          frames: video.durationInFrames,
+          fps: video.fps,
+          shots: scenes.map((scene) => ({
+            startFrame: scene.startFrame,
+            endFrame: scene.startFrame + scene.durationInFrames,
+            label: scene.name,
+          })),
+          overlays: overlays.map((overlay) => ({
+            startFrame: overlay.startFrame,
+            endFrame: overlay.endFrame,
+            label: overlay.key,
+          })),
+          tracks,
+          silences: silences.map((silence) => ({
+            startFrame: silence.startFrame,
+            endFrame: silence.endFrame,
+            label: `${silence.seconds.toFixed(2)}s`,
+          })),
+          nests: nests.map((nested) => nested.name),
+          warnings,
+        }),
+      )
+    },
+    Effect.scoped,
+    answering,
+  ),
+).pipe(
+  Command.withDescription(
+    "List a composition's scenes, and a film's overlays, sounds and lines, with the frames and seconds each spans, the silences between lines, and what looks wrong",
+  ),
+)

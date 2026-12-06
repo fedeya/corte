@@ -160,6 +160,39 @@ it.effect.skipIf(!skiaBuild)("draws a rect without a fill as its outline on Skia
   }).pipe(Effect.provide(services)),
 )
 
+// White at half opacity: a canvas's pixels are straight, as a PNG's are, so the colour stays white
+// and only the alpha halves, whichever backend draws it.
+const halfWhite = (canvas: Rasterizer.Canvas) =>
+  Effect.gen(function* () {
+    const frame = Scene.Frame({
+      width: 4,
+      height: 4,
+      root: Scene.Group({ opacity: 0.5, children: [Scene.Rect({ x: 0, y: 0, width: 4, height: 4, fill: "#FFFFFF" })] }),
+    })
+    const [red = 0, green = 0, blue = 0, alpha = 0] = (yield* canvas.rgba(frame)).subarray(20, 24)
+    expect(Math.min(red, green, blue)).toBeGreaterThanOrEqual(254)
+    expect(Math.abs(alpha - 128)).toBeLessThanOrEqual(1)
+    // Over a background, it's the colour seen: half white over black.
+    const [over = 0, , , opaque = 0] = (yield* canvas.rgba(frame, { background: "#000000" })).subarray(20, 24)
+    expect(Math.abs(over - 128)).toBeLessThanOrEqual(1)
+    expect(opaque).toBe(255)
+  })
+
+it.effect("gives a frame's pixels straight, not multiplied by their alpha, on resvg", () =>
+  Effect.gen(function* () {
+    const { loaded } = yield* resvg()
+    yield* halfWhite(Resvg.prepare(loaded))
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect.skipIf(!skiaBuild)("gives a frame's pixels straight, not multiplied by their alpha, on Skia", () =>
+  Effect.gen(function* () {
+    const { loaded } = yield* resvg()
+    const skia = yield* Rasterizer.Rasterizer.pipe(Effect.provide(Skia.layer))
+    yield* halfWhite(yield* skia.prepare(loaded))
+  }).pipe(Effect.provide(services)),
+)
+
 it.effect("compiles spans, shapes, opacity and clips from an Effect UI view", () =>
   Effect.gen(function* () {
     const Props = Schema.Struct({ frame: FrameIndex })

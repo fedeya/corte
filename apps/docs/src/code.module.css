@@ -8,35 +8,36 @@
   overflow-x: auto;
   font-size: 13.5px;
   line-height: 1.7;
-  color: var(--soft);
+  color: var(--tok-text);
 }
 
-/* Syntax in one ink: weight, slant and a wash of grey tell the tokens apart (highlights.ts). */
+/* Syntax: each kind of token takes its colour from global.css, a set per scheme. */
 .comment {
-  color: var(--muted);
+  color: var(--tok-comment);
   font-style: italic;
 }
-.keyword,
 .punctuation {
-  color: var(--muted);
+  color: var(--tok-punctuation);
+}
+.keyword {
+  color: var(--tok-keyword);
 }
 .function {
-  color: var(--fg);
-  font-weight: 700;
+  color: var(--tok-function);
 }
 .type {
-  color: var(--fg);
+  color: var(--tok-type);
 }
-.string,
+.string {
+  color: var(--tok-string);
+}
 .number {
-  color: var(--fg);
-  background: color-mix(in srgb, var(--fg) 11%, transparent);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--fg) 11%, transparent);
+  color: var(--tok-number);
 }
 .property {
-  color: var(--soft);
+  color: var(--tok-property);
 }
 .parameter {
-  color: var(--soft);
+  color: var(--tok-parameter);
   font-style: italic;
 }

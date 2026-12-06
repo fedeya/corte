@@ -87,6 +87,17 @@ html::-webkit-scrollbar-corner {
   --muted: #8b8881;
   --rule: #2b2a28;
   --panel: #151514;
+  /* Code (code.module.css): GitHub's syntax colours, the light ones darkened to read on the panel. */
+  --tok-text: #e6edf3;
+  --tok-punctuation: #9aa3ad;
+  --tok-keyword: #ff7b72;
+  --tok-comment: #8b949e;
+  --tok-function: #d2a8ff;
+  --tok-type: #ffa657;
+  --tok-string: #a5d6ff;
+  --tok-number: #79c0ff;
+  --tok-property: #79c0ff;
+  --tok-parameter: #e6edf3;
 }
 /* Chalk: black on white. A section inverts by taking the other one. */
 
@@ -98,6 +109,16 @@ html::-webkit-scrollbar-corner {
     --muted: #6d6a64;
     --rule: #cfcbc1;
     --panel: #e8e4da;
+    --tok-text: #1f2328;
+    --tok-punctuation: #57606a;
+    --tok-keyword: #b31d28;
+    --tok-comment: #5c636c;
+    --tok-function: #6f3cc9;
+    --tok-type: #953800;
+    --tok-string: #0a3069;
+    --tok-number: #0550ae;
+    --tok-property: #0550ae;
+    --tok-parameter: #1f2328;
     color-scheme: light;
   }
 }

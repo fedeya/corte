@@ -3,8 +3,8 @@ import { Assets, Composition, Film, GoogleFonts, Scene, Video } from "corte"
 
 // The picture a link to the site unfurls as: what the page is, large, on the site's board (white on
 // black), and beside it the home's stage with Clac in the light. Made with corte:
-// `bun run --cwd apps/docs og` renders the home's card and one for each guide and each module of the
-// API (og/cards.ts). 1200 × 630 is the size Open Graph and X's large card ask for.
+// og/cards.ts, at build, renders the home's card and one for each guide and each module of the
+// API. 1200 × 630 is the size Open Graph and X's large card ask for.
 
 const Stage = Assets.image("Stage", new URL("../public/rollo/hero/stage.jpg", import.meta.url))
 const Mark = Assets.image("Mark", new URL("../public/brand/clac-icon.png", import.meta.url))

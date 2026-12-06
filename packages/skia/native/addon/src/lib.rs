@@ -36,9 +36,20 @@ enum Output {
     Png,
 }
 
+/// Pixels a frame shows by `href`, straight RGBA, such as a layer drawn for this frame. They are
+/// made into a picture on the thread that draws the frame, and only if the frame shows them.
+#[napi(object)]
+pub struct Pixels {
+    pub href: String,
+    pub width: u32,
+    pub height: u32,
+    pub rgba: Uint8Array,
+}
+
 pub struct Render {
     shared: Arc<Shared>,
     svg: String,
+    pixels: Vec<Pixels>,
     output: Output,
 }
 
@@ -56,7 +67,15 @@ impl Task for Render {
                 .assets
                 .read()
                 .map_err(|_| Error::from_reason("the Skia assets are unusable after a panic"))?;
-            assets.parse(&self.svg).map_err(failure)?
+            let pixels = &self.pixels;
+            assets
+                .parse_with(&self.svg, |href| {
+                    pixels
+                        .iter()
+                        .find(|own| own.href == href)
+                        .map(|own| Picture::pixels(&own.href, own.width, own.height, &own.rgba))
+                })
+                .map_err(failure)?
         };
         SURFACES.with(|cell| {
             let mut surfaces = cell.borrow_mut();
@@ -147,29 +166,22 @@ impl CpuRasterizer {
         Ok(())
     }
 
-    /// Straight RGBA frames can show by `href`, such as a layer drawn this frame.
-    #[napi]
-    pub fn add_pixels(&self, href: String, width: u32, height: u32, rgba: Uint8Array) -> Result<()> {
-        let picture = Picture::pixels(&href, width, height, &rgba).map_err(failure)?;
-        self.assets()?.insert(href, picture);
-        Ok(())
-    }
-
     #[napi]
     pub fn remove_image(&self, href: String) -> Result<()> {
         self.assets()?.remove_image(&href);
         Ok(())
     }
 
-    /// The frame's RGBA pixels, over black when `opaque`, over transparency otherwise.
+    /// The frame's RGBA pixels, over black when `opaque`, over transparency otherwise. `pixels` are
+    /// what it shows of its own, besides the images registered.
     #[napi]
-    pub fn rgba(&self, svg: String, opaque: bool) -> AsyncTask<Render> {
-        AsyncTask::new(Render { shared: Arc::clone(&self.shared), svg, output: Output::Rgba { opaque } })
+    pub fn rgba(&self, svg: String, opaque: bool, pixels: Vec<Pixels>) -> AsyncTask<Render> {
+        AsyncTask::new(Render { shared: Arc::clone(&self.shared), svg, pixels, output: Output::Rgba { opaque } })
     }
 
     #[napi]
-    pub fn png(&self, svg: String) -> AsyncTask<Render> {
-        AsyncTask::new(Render { shared: Arc::clone(&self.shared), svg, output: Output::Png })
+    pub fn png(&self, svg: String, pixels: Vec<Pixels>) -> AsyncTask<Render> {
+        AsyncTask::new(Render { shared: Arc::clone(&self.shared), svg, pixels, output: Output::Png })
     }
 
     #[napi]
@@ -179,4 +191,69 @@ impl CpuRasterizer {
             closed.push(self.shared.id);
         }
     }
+}
+
+// A frame of straight RGBA as planar YUV 4:2:0 for the encoder: BT.709's matrix in the limited
+// range, each chroma sample the mean of its 2×2 block, alpha ignored. The Y plane, then U, then V,
+// in one buffer, as FFmpeg's yuv420p reads them. It runs on the libuv pool, so frames convert in
+// parallel while the main thread builds others.
+pub struct ToYuv420 {
+    rgba: Uint8Array,
+    width: u32,
+    height: u32,
+}
+
+impl Task for ToYuv420 {
+    type Output = Vec<u8>;
+    type JsValue = Buffer;
+
+    fn compute(&mut self) -> Result<Vec<u8>> {
+        use yuvutils_rs::{
+            BufferStoreMut, YuvConversionMode, YuvPlanarImageMut, YuvRange, YuvStandardMatrix, rgba_to_yuv420,
+        };
+        let (width, height) = (self.width, self.height);
+        let expected = width as usize * height as usize * 4;
+        if self.rgba.len() != expected {
+            return Err(Error::from_reason(format!(
+                "a {width}×{height} frame is {expected} bytes of RGBA, not {}",
+                self.rgba.len()
+            )));
+        }
+        let luma = width as usize * height as usize;
+        let (chroma_width, chroma_height) = (width.div_ceil(2), height.div_ceil(2));
+        let chroma = chroma_width as usize * chroma_height as usize;
+        let mut planes = vec![0u8; luma + 2 * chroma];
+        let (y, uv) = planes.split_at_mut(luma);
+        let (u, v) = uv.split_at_mut(chroma);
+        let mut image = YuvPlanarImageMut {
+            y_plane: BufferStoreMut::Borrowed(y),
+            y_stride: width,
+            u_plane: BufferStoreMut::Borrowed(u),
+            u_stride: chroma_width,
+            v_plane: BufferStoreMut::Borrowed(v),
+            v_stride: chroma_width,
+            width,
+            height,
+        };
+        // Professional rounds to nearest, as the formula does; Balanced rounds luma down.
+        rgba_to_yuv420(
+            &mut image,
+            &self.rgba,
+            width * 4,
+            YuvRange::Limited,
+            YuvStandardMatrix::Bt709,
+            YuvConversionMode::Professional,
+        )
+        .map_err(|error| Error::from_reason(format!("{error}")))?;
+        Ok(planes)
+    }
+
+    fn resolve(&mut self, _env: Env, output: Vec<u8>) -> Result<Buffer> {
+        Ok(output.into())
+    }
+}
+
+#[napi]
+pub fn rgba_to_yuv420(rgba: Uint8Array, width: u32, height: u32) -> AsyncTask<ToYuv420> {
+    AsyncTask::new(ToYuv420 { rgba, width, height })
 }

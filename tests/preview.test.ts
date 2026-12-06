@@ -2,7 +2,7 @@ import { expect, it } from "@effect/vitest"
 import { Console, Effect, Exit, Schedule, Stream } from "effect"
 import { inter } from "../examples/hello-video/settings.ts"
 import { Assets, Composition, Film, Resvg, Video } from "corte"
-import { answerOnce, serve } from "../packages/cli/src/preview.ts"
+import { answerOnce, serve } from "../packages/cli/src/preview/server.ts"
 import { services } from "./support.ts"
 
 const Dot = Video.view({

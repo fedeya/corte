@@ -130,7 +130,10 @@ export type DrawError = RasterError | MissingAsset | OutOfReachError | TextWitho
  * @category models
  */
 export interface Canvas {
-  /** The frame's RGBA pixels, over `background` when given and transparent otherwise. */
+  /**
+   * The frame's RGBA pixels, over `background` when given and transparent otherwise. Straight, as
+   * a PNG's are: a colour isn't multiplied by its alpha.
+   */
   readonly rgba: (
     frame: Scene.Frame,
     options?: { readonly background?: string },
