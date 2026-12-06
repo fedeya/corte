@@ -10,8 +10,8 @@ struct Vertex {
   @location(5) weights: vec4<f32>,
 }
 
-// A thing: three rows of its matrix, three of the one that turns its normals, its color and
-// opacity, its material, and its skin.
+// A thing: three rows of its matrix, three of the one that turns its normals (n0.w how much
+// clear coat it has, n1.w the coat's roughness), its color and opacity, its material, and its skin.
 struct Instance {
   @location(6) m0: vec4<f32>,
   @location(7) m1: vec4<f32>,

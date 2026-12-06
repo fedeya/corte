@@ -887,16 +887,30 @@ const placed = {
 }
 
 /**
- * What a thing is made of. Without a material it's matte, as chalk or clay; with one it shines,
- * and reflects the sky around it, sharp when smooth and soft when rough.
+ * What a thing is made of. Without a material it's matte, as chalk or clay. Given `roughness` or
+ * `metalness`, or below full `opacity`, it shines, and reflects the sky around it, sharp when
+ * smooth and soft when rough; without them it stays matte under its glow, toon bands or coat.
  *
  * @category worlds
  */
 export const Material = Schema.Struct({
-  /** How rough its surface is, from 0, a mirror, to 1, chalk: 0.5 by default. */
+  /**
+   * How rough its surface is, from 0, a mirror, to 1, chalk. Once it shines, 0.5 by default.
+   */
   roughness: Schema.optionalKey(Share),
   /** How much of a metal it is, from 0 to 1: metal reflects in its own color. 0 by default. */
   metalness: Schema.optionalKey(Share),
+  /**
+   * A clear coat over it, as lacquer on a car's paint, varnish on wood or the gloss on a phone:
+   * a smooth glint and a sharp reflection of the sky on top of whatever is under it, stronger at
+   * a glancing angle, where it hides more of what's under it, its glow included. `roughness` is
+   * the coat's own, 0.03 by default as in Blender; `strength`, from 0 to 1, how much coat there
+   * is, 1 by default, and 0 as if there were none. Under a coat, a rough or matte surface still
+   * looks rough or matte. An `unlit` thing has no coat.
+   */
+  coat: Schema.optionalKey(
+    Schema.Struct({ roughness: Schema.optionalKey(Share), strength: Schema.optionalKey(Share) }),
+  ),
   /** How much it glows in its own color, lit or not: 0 by default. Above 1 it blooms, with `bloom`. */
   emission: Schema.optionalKey(NonNegative),
   /**
@@ -1136,7 +1150,7 @@ export type MeshName<S> =
  *   view: (h) =>
  *     h.pixels
  *       .source(Fan.with(Space.shutter({ samples: 8 }, (offset) => worldAt(h.reads.time.frame + offset))))
- *       .geometry({ x: 0, y: 0, width: 1920, height: 1080 }),
+ *       .geometry({ width: "fill", height: "fill" }),
  * })
  * ```
  *
@@ -1246,7 +1260,7 @@ export const project = (
  *           ],
  *         }),
  *       )
- *       .geometry({ x: 0, y: 0, width: 1920, height: 1080 }),
+ *       .geometry({ width: "fill", height: "fill" }),
  * })
  * ```
  *

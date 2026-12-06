@@ -1,6 +1,6 @@
 import { Composition, Film, Video } from "corte"
 import { keyAssets } from "../keys.ts"
-import { Dust, font, type Format, fps, onTwos, per, Print, Printed, wide } from "../look.ts"
+import { Dust, font, type Format, fps, onTwos, per, Print, Printed, Picture, wide } from "../look.ts"
 import { Crowned, cues, Shadow, Stage } from "../stage.ts"
 import { Boards, Curtains, Spotlight } from "../typewriter.ts"
 
@@ -30,7 +30,7 @@ export const hero = (f: Format) => {
         h,
         f,
         now,
-        h.group(
+        Picture(h).children(
           Stage(h, f, false),
           Boards(h, f, 1),
           Curtains(h, f, 1, 0),

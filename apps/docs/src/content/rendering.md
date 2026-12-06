@@ -10,13 +10,13 @@ order: 7
 |---|---|
 | `corte preview` | Serves a live preview that redraws when you save |
 | `corte render` | Renders the film, or one `--scene`, to MP4, MOV, WebM or GIF |
-| `corte frame` | Renders one frame to PNG, or with `--focus Hand` the part round a view, wherever it moved, scaled up; `--json` says where each view landed. The output's extension picks the format: `.png`, `.jpg` or `.webp`, with `--quality` for the last two |
+| `corte frame` | Renders one frame to PNG, or with `--focus Hand` the part round a view, wherever it moved, scaled up; `--json` says where each view landed, and `--measure` what the frame takes to build and draw alone, and its parts. The output's extension picks the format: `.png`, `.jpg` or `.webp`, with `--quality` for the last two |
 | `corte strip` | Lays chosen `--frames` out as one contact sheet, a PNG, JPEG or WebP by its extension |
 | `corte timeline` | Lists shots, sounds and lines with their frames, and warns of likely mistakes |
 | `corte inspect` | Prints the scene IR of one frame |
 | `corte snapshot` | `save` approves frames, kept by their shot and their frame in it; `check` draws only those and says which changed, with a picture of each change, and which are missing; `forget` drops a cut shot's |
 | `corte motion` | Follows `--view Ball` over a run of frames: its path, speed, entrances, exits and jumps, a cut told apart from a jump; `--output` draws the paths over a frame |
-| `corte find` | Finds what is where, and when, in a video or a picture: where `--text` shows and when a `--region` changes, at the frames' own times |
+| `corte find` | Finds what is where, and when, in a video or a picture: where `--text` shows and when a `--region` changes, at the frames' own times; through a film, `--footage Screen`, on the frames that show it, checked as they're drawn, so what the film draws over it hides it |
 | `corte check` | Builds every frame without drawing it, and reports what's wrong (see below) |
 | `corte captions` | Writes the captions as SRT or VTT |
 | `corte listen` | Measures the mix: loudness, how far each voice stands over the music, and what a speech recognizer hears |
@@ -34,19 +34,58 @@ Positions take a frame (`--at 45`), seconds (`--at 1.5s`) or a timecode (`--at 0
 
 - a font, image, video or source a frame uses that the assets don't declare;
 - a frame that fails;
-- text or a sized stack that doesn't fit its box.
+- text that doesn't fit its box, even at its smallest size.
 
-It also warns of footage that's heard and never drawn, or drawn on after its sound was stopped, of text that sits past the frame's edge, characters the font has no glyph for, and SVG text in a font the film doesn't declare. `--safe-area` checks margins too: `0.05` on every side, or `0.15,0.18,0.35,0.11` (top, right, bottom, left) for what TikTok, Reels and Shorts cover at 9:16. Each finding has a stable `code`, its node, its frames and its box.
+It also warns of what a group places past its box or holds past its room, of text that `maxLines` cut, of settings that have no say where they are, of footage that's heard and never drawn, or drawn on after its sound was stopped, of text that sits past the frame's edge, characters the font has no glyph for, and SVG text in a font the film doesn't declare. `--safe-area` checks margins too: `0.05` on every side, or `0.15,0.18,0.35,0.11` (top, right, bottom, left) for what TikTok, Reels and Shorts cover at 9:16. Each finding has a stable `code`, its node, its frames and its box.
 
 ### Faster renders
 
 `render` draws one frame per core at a time; `--concurrency` changes that. The output is the same either way.
+
+Each render says where its time went. At a terminal, its card has a row for each shot, with how fast its frames came, a bar of what one cost to build (magenta) and to rasterize (cyan) and how many cores it kept busy, then the slowest frames, the CPU and the memory. Under `--json`, `scenes` gives each shot's `frames`, `fps`, `sceneMsPerFrame` and `rasterMsPerFrame`, `coresBusy` and `rssMiB`, and `slowestFrames` the costliest frames, each with its `frame` and `scene`, for `corte frame --at` to look at; `cpuSeconds`, `coresBusy` of `cores` and `peakRssMiB` describe the whole render:
+
+```json
+{
+  "cpuSeconds": 73.398,
+  "cores": 18,
+  "coresBusy": 1.1,
+  "peakRssMiB": 1797.5,
+  "scenes": [
+    { "name": "Fractal", "startFrame": 2733, "frames": 90, "seconds": 61.419, "fps": 1.47, "sceneSeconds": 0.116, "rasterSeconds": 188.084, "sceneMsPerFrame": 1.3, "rasterMsPerFrame": 2089.8, "cpuSeconds": 67.389, "coresBusy": 1.1, "rssMiB": 1765 }
+  ],
+  "slowestFrames": [{ "frame": 2812, "scene": "Fractal", "sceneMs": 1.2, "rasterMs": 3894.1 }]
+}
+```
+
+Each shot's `parts` say what drawing a frame was made of, in milliseconds a frame: each `source` by name (3D and shaders included), a layer's `filters`, `footage` decoded, the `svg` written for the rasterizer and the `raster` itself. `parts` and `prepareParts` at the top add up the render's and what preparing was made of (modules, fonts, videos, sounds, sources made ready, the timeline, voices). Each of the slowest frames has its `parts` too, and its `contents`: what it draws, counted, from nodes to blurs, masks, layers and sources.
+
+Each scene also says what its frames weigh in the written file, `bitrateKbps` and `bytes`, read back with ffprobe (not for a WebM, whose alpha ffprobe can't weigh): grain, noise and fast detail take many more bits than a still title, so when the file is too big, or a platform's bitrate cap would blur it, it names the shot to calm.
+
+Once the frames are drawn, the slowest shot's slowest frame is drawn again alone, warm, and `slowestFrameAlone` says what it takes without the wait of a render. `findings` says what the measures show, each with a `code`, a `message` and the command to run `next`: a shot that waits on one thread (`one_thread`, with the command that renders it in processes), the slowest frame alone (`slow_frame`), memory that keeps growing (`memory_grows`) and a long prepare (`preparing`). `corte frame --at 2811 --measure` measures one frame the same way, to compare it before and after a change.
+
+A frame's costs are how long each part took it, waiting included while other frames are in flight, so they add up to more than the render took; compare them with each other. A slow shot with about one core busy waits on one thread, such as a pixel source drawn in TypeScript, which `--processes` speeds up. With `--processes`, a shot's `fps` and `coresBusy` are one process's, and the totals are the processes' added up.
 
 A pixel source given `draw` that takes a while is drawn on threads of its own, one for each frame drawn at once; `--json` counts its frames there in `sourcesOnThreads`. Views, and sources given `prepare`, run on one thread per process. When they're the bottleneck, `--processes 4` splits the frames among four processes and joins the parts without re-encoding. A GIF always renders in one process, since its palette comes from every frame.
 
 ```sh
 corte render Film.ts --output film.mp4 --backend skia-cpu --processes 4
 ```
+
+### Rendering a revision
+
+A film is revised more often than it's written: the music lowered, a title changed, a shot cut shorter. `--incremental` keeps in corte's cache the frames a render draws and the stretches of movie it encodes. The next `--incremental` render joins every stretch whose frames are all the same as a kept one's as it was encoded, reads back the other frames it has, and draws and encodes only the rest.
+
+```sh
+corte render Film.ts --output film-v2.mp4 --incremental --json
+```
+
+A frame is the same when what it's drawn from is: its Scene IR, the bytes of the images it shows and of the fonts its text is set in, its size, its background, the backend and the version of corte that draws it. Not its frame number, so the frames of a shot moved later by an edit before it are reused too, nor an asset's path, so a font or a picture replaced under the same name draws its frames again. A transition's frames hold both shots, and draw again when either changes. The sound is mixed again every time, so a change to the mix alone reuses every frame.
+
+What a frame draws from code, a source of pixels or 3D, and the video frames it shows, aren't in its key. As a frame is drawn, each source's pixels and each video frame are kept with it, as digests; before it's reused, they're asked for again, a fraction of drawing the frame, and it's reused only if each gives the same. A source whose code changed under the same name and params draws its frames again, and so does a video file replaced under its name. A source must be a pure function of its params, as `Pixels.source` asks; one that draws from inputs, such as a scene on a screen in 3D, draws its frames every time.
+
+The movie is cut into stretches of one to six seconds, at each shot's start and where its frames' keys say, so that frames an edit moves keep their stretches; each stretch starts on a keyframe of its own, and is joined to the others without encoding it again, as `--processes` joins its parts. The frames are the ones a clean render draws, encoded the same way, though the file isn't a plain render's byte for byte. A GIF, whose palette comes from all its frames, and each part of a render in `--processes` reuse frames only.
+
+`incremental` in `--json` counts the frames reused (`rasterizationsAvoided`), in stretches joined as kept (`segments.framesReused`) or read back (`hits`), and those drawn (`misses`), of them the ones whose sources or videos gave otherwise (`changed`) and the ones not kept because a source drew from inputs (`unkept`); and says how big the cache is. It keeps 8 GiB of frames and 2 GiB of stretches, dropping those read longest ago; `CORTE_CACHE` moves it. An entry that can't be read, or doesn't check out, is made again. A first `--incremental` render costs about a tenth more than a plain one, writing what the next reuses: the 86 seconds of the Cuadro example, 3D, video and grain, render in 124 s, again unchanged in 9 s, and with one subtitle changed in 10 s.
 
 ## Preview
 
@@ -85,7 +124,8 @@ import { Composition, Film, Movie, Resvg, Video } from "corte"
 
 const Title = Video.view({
   name: "Title",
-  view: (h) => h.label.geometry({ x: 640, y: 380 }).style({ fontSize: 96, fill: "#FFFFFF", anchor: "middle" }).children("Hola"),
+  view: (h) =>
+    h.label.geometry({ align: "center" }).style({ fontSize: 96, fill: "#FFFFFF" }).children("Hola"),
 })
 
 const film = Film.composition({

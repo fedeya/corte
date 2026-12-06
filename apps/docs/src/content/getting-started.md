@@ -4,7 +4,7 @@ summary: Install corte, write a film, preview it live and render your first MP4.
 order: 1
 ---
 
-corte turns a TypeScript file into a video. You draw each frame with Effect UI views, and you edit the film as an Effect program: shots one after another, sounds and voices placed in time. Every frame is a pure function of its moment, so any frame can be rendered on its own, in any order.
+corte turns a TypeScript file into a video. You draw each frame with Effect UI views, and you edit the film as an Effect program: shots one after another, sounds and voices placed in time. Every frame is a pure function of its moment, so any frame can be rendered on its own, in any order. [Features](/features) shows everything it does.
 
 ## Install
 
@@ -31,14 +31,13 @@ const Title = Video.view({
   view: (h) => {
     const { frame, fps } = h.reads.time
     const pop = Animation.spring({ frame, fps, damping: 10 })
-    return h.group(
-      h.rect.geometry({ x: 0, y: 0, width: 1280, height: 720 }).style({ fill: "#141222" }),
-      h.ellipse.geometry({ cx: 640, cy: 360, rx: 220 * pop, ry: 220 * pop }).style({ fill: "#5B3DD5" }),
-      h.label
-        .geometry({ x: 640, y: 384 })
-        .style({ fontSize: 72, fill: "#FFFAED", anchor: "middle" })
-        .children("HELLO, WORLD."),
-    )
+    return h.group
+      .overlap({ align: "center" })
+      .style({ fill: "#141222" })
+      .children(
+        h.ellipse.geometry({ width: 440 * pop, height: 440 * pop }).style({ fill: "#5B3DD5" }),
+        h.label.style({ fontSize: 72, fill: "#FFFAED" }).children("HELLO, WORLD."),
+      )
   },
 })
 
@@ -52,7 +51,7 @@ export default Composition.entry(
 
 Three pieces:
 
-- `Video.view` defines a view. It reads the current frame from `Video.Time` and returns the shapes to draw.
+- `Video.view` defines a view. It reads the current frame from `Video.Time` and returns what to draw: a group that fills the frame, paints it, and puts each of its children in its middle.
 - `Film.composition` makes a film from a timeline. This one has a single shot, three seconds of `Title`.
 - `Composition.entry` marks the module's default export as the film the `corte` command runs. It also checks, at compile time, that the film doesn't need a service nobody provides.
 
@@ -99,10 +98,11 @@ Then ask your agent for a video, for example "use the corte skill to make a 30-s
 
 ## Where next
 
+- [Features](/features): everything corte does, by department, and the commands that check it.
 - [Films](/docs/compositions): views, the moment, the timeline, shots, transitions and the beat.
 - [Drawing](/docs/drawing): shapes, fills, effects, layers, images and video.
 - [Pixels and 3D](/docs/pixels-and-3d): pixels from code, shaders and 3D worlds.
-- [Text and layout](/docs/text-and-layout): fonts, wrapping, badges and stacks.
+- [Text and layout](/docs/text-and-layout): fonts, wrapping, badges, rows, columns and grids.
 - [Animation](/docs/animation): easing, interpolation, springs and randomness.
 - [Audio and captions](/docs/audio-and-captions): sounds, voices, mixing and subtitles.
 - [Rendering](/docs/rendering): the CLI, formats, backends and rendering from your own program.

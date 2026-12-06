@@ -15,7 +15,7 @@ import { services } from "./support.ts"
 
 const fps = 30
 const video = { width: 64, height: 36, fps }
-const full = { x: 0, y: 0, width: 64, height: 36 }
+const full = { width: 64, height: 36 }
 
 const ffmpeg = Effect.fnUntraced(function* (args: ReadonlyArray<string>) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
@@ -107,7 +107,10 @@ const Screen = Video.view({
   view: (h, { clip, title }) =>
     h.group(
       h.video.clip(clip, h.reads.time).geometry(full),
-      h.label.geometry({ x: 2, y: 34 }).style({ fontSize: 6, fill: "#FF0000" }).children(title),
+      h.label
+        .geometry({ at: { x: 2, y: 34 }, anchor: { y: "baseline" } })
+        .style({ fontSize: 6, fill: "#FF0000" })
+        .children(title),
     ),
 })
 const Black = Video.view({ name: "Black", view: (h) => h.group() })
@@ -117,8 +120,14 @@ const Split = (mutedFirst: boolean) =>
     props: Schema.Struct({ heard: Footage.Clip, muted: Footage.Clip }),
     reads: { time: Video.Time },
     view: (h, { heard, muted }) => {
-      const left = h.video.clip(heard, h.reads.time).geometry({ x: 0, y: 0, width: 32, height: 36 }).key("heard")
-      const right = h.video.clip(muted, h.reads.time).geometry({ x: 32, y: 0, width: 32, height: 36 }).key("muted")
+      const left = h.video
+        .clip(heard, h.reads.time)
+        .key("heard")
+        .geometry({ at: { x: 0, y: 0 }, width: 32, height: 36 })
+      const right = h.video
+        .clip(muted, h.reads.time)
+        .key("muted")
+        .geometry({ at: { x: 32, y: 0 }, width: 32, height: 36 })
       return mutedFirst ? h.group(right, left) : h.group(left, right)
     },
   })
@@ -744,7 +753,11 @@ describe("Footage", () => {
         // doesn't move, and a sound named as the video, played as a sound, isn't footage.
         const still = Video.view({
           name: "Still",
-          view: (h) => h.video.source(Demo).time(1).geometry({ x: 0, y: 0, width: 64, height: 36 }),
+          view: (h) =>
+            h.video
+              .source(Demo)
+              .time(1)
+              .geometry({ at: { x: 0, y: 0 }, width: 64, height: 36 }),
         })
         const notMoving = yield* footageOf(() =>
           Effect.gen(function* () {
@@ -785,7 +798,7 @@ describe("Footage", () => {
             return h.video
               .source(Demo)
               .time(frame / fps)
-              .geometry({ x: 0, y: 0, width: 64, height: 36 })
+              .geometry({ at: { x: 0, y: 0 }, width: 64, height: 36 })
           },
         })
         const pastItsEnd = yield* footageOf(() =>

@@ -49,7 +49,7 @@ const hexColor = /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i
 
 // A value of a node, short: a number to a tenth, a colour with a swatch, text quoted.
 const shortly = <M>(h: Tui.H<M>, key: string, item: unknown) => {
-  if (typeof item === "number") return [Tui.dim(h, `${key} `), Tui.value(h, String(Math.round(item * 10) / 10))]
+  if (typeof item === "number") return [Tui.dim(h, `${key} `), Tui.value(h, tenth(item))]
   if (typeof item === "string" && hexColor.test(item)) {
     const full = item.length === 4 ? item.replaceAll(/[0-9a-f]/gi, "$&$&") : item
     return [Tui.dim(h, `${key} `), h.span.style({ fg: full }).children("■"), Tui.value(h, item)]
@@ -60,7 +60,26 @@ const shortly = <M>(h: Tui.H<M>, key: string, item: unknown) => {
       : [Tui.dim(h, `${key} `), Tui.value(h, Screen.fit(item, 30))]
   }
   if (typeof item === "boolean") return [Tui.dim(h, `${key} `), Tui.value(h, String(item))]
+  const flat = flatly(item)
+  if (flat !== undefined) return [Tui.dim(h, `${key} `), Tui.value(h, flat)]
   return [Tui.dim(h, `${key} `), Tui.fg(h, palette.faint, "…")]
+}
+
+const tenth = (value: number) => String(Math.round(value * 10) / 10)
+
+// A small record of plain values, on one line: a point as `640, 390`, the rest as `gap 8, align center`.
+const flatly = (item: unknown): string | undefined => {
+  if (typeof item !== "object" || item === null || Array.isArray(item)) return undefined
+  const entries = Object.entries(item)
+  if (entries.length === 0 || entries.length > 4) return undefined
+  const plain = entries.map(([key, value]) =>
+    typeof value === "number" ? [key, tenth(value)] : typeof value === "string" ? [key, value] : undefined,
+  )
+  if (plain.some((entry) => entry === undefined)) return undefined
+  const pairs = plain.filter((entry) => entry !== undefined)
+  const keys = pairs.map(([key]) => key).join(",")
+  if (keys === "x,y") return pairs.map(([, value]) => value).join(", ")
+  return pairs.map(([key, value]) => `${key} ${value}`).join(", ")
 }
 
 /** A scene as a tree, each node with its own values, as `corte inspect` shows it. */

@@ -37,7 +37,7 @@ export default defineConfig(({ command }) => ({
     // `styles.heroStage` is checked; `bun run styles` writes them without a build.
     patchCssModules({ exportMode: "default", generateSourceTypes: true }),
     serverRender({ entry: "/src/entry.server.ts" }),
-    content({ content: "src/content", reference: "src/generated/api.json" }),
+    content({ content: "src/content", reference: "src/generated/api.json", features: "features" }),
     crawlers({ origin, content: "src/content", reference: "src/generated/api.json" }),
     inlineStyles(),
     analytics({ enabled: production }),

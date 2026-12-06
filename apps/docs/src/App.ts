@@ -3,7 +3,7 @@ import { Command, Head, Router, UiSchema } from "effect/ui"
 import { Html, HtmlHead } from "effect/ui/html"
 import { Schema } from "effect"
 import { Home } from "./pages/Home.ts"
-import { guidePages, referencePages } from "./pages/lazy.ts"
+import { featuresPage, guidePages, referencePages } from "./pages/lazy.ts"
 import docs from "./pages/docs.module.css"
 import { Lost } from "./pages/Lost.ts"
 import { SiteRoute } from "./routes.ts"
@@ -13,6 +13,7 @@ import styles from "./App.module.css"
 export const AppMessage = UiSchema.TaggedEnum({ ChangedRoute: { route: SiteRoute }, ClickedHome: {} })
 
 const home = SiteRoute.print(SiteRoute.Home())
+const features = SiteRoute.print(SiteRoute.Features())
 const guides = SiteRoute.print(SiteRoute.Guide({ params: { slug: "getting-started" } }))
 const api = SiteRoute.print(SiteRoute.Reference({ params: { module: "composition" } }))
 
@@ -37,9 +38,10 @@ export const App = Html.component({
     }),
   subscriptions: ({ model }) => [
     Router.subscription(SiteRoute, model.route, (route) => AppMessage.ChangedRoute({ route })),
-    // A link to a guide or a module loads its page's chunk as the reader points at it.
+    // A link to the Features page, a guide or a module loads its page's chunk as the reader points at it.
     Router.prefetch(SiteRoute, {
       Home: () => [],
+      Features: () => [Router.page(featuresPage)],
       Guide: ({ params }) => {
         const page = guidePages.get(params.slug)
         return page === undefined ? [] : [Router.page(page)]
@@ -83,6 +85,10 @@ export const App = Html.component({
           ),
         h.nav.class(styles.links).children(
           h.a
+            .class(section === "Features" ? styles.active : "")
+            .attr("href", features)
+            .children("Features"),
+          h.a
             .class(section === "Guide" ? styles.active : "")
             .attr("href", guides)
             .children("Docs"),
@@ -95,6 +101,7 @@ export const App = Html.component({
       h.main.children(
         SiteRoute.match(route, {
           Home: () => Home(h, { key: "home" }),
+          Features: () => featuresPage(h, { key: features, fallback: () => Loading(h) }),
           Guide: (route) => {
             const page = guidePages.get(route.params.slug)
             return page === undefined

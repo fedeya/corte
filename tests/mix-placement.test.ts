@@ -19,7 +19,7 @@ const Show = Video.view({
   name: "Show",
   props: Schema.Struct({ clip: Footage.Clip }),
   reads: { time: Video.Time },
-  view: (h, { clip }) => h.video.clip(clip, h.reads.time).geometry({ x: 0, y: 0, width: 20, height: 20 }),
+  view: (h, { clip }) => h.video.clip(clip, h.reads.time).geometry({ width: 20, height: 20 }),
 })
 
 // A steady sound, so what's heard at a moment is what the mix did to it there: a synth's samples go

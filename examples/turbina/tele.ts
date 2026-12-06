@@ -1,6 +1,6 @@
 import { Animation, Cut, Moment, Scene, type Space, Video } from "corte"
 import { landscape } from "./act1.ts"
-import { type Beat, beatNow, filmTime, frameBox, ink, PampaView, pulse, TripView, Vignette } from "./look.ts"
+import { type Beat, beatNow, filmTime, frameBox, full, ink, PampaView, pulse, TripView, Vignette } from "./look.ts"
 import { Skin } from "./skin.ts"
 import { acidSky } from "./trip.ts"
 import { air, cow, type Entry, heading, type Vec3 } from "./world.ts"
@@ -88,17 +88,16 @@ const TeleScreen = (
     ),
     depth <= 0 || glass.height < 2
       ? h.group()
-      : h.group.clip({ ...glass, radius: glass.height * 0.04 }).children(
+      : h.group.style({ clip: { ...glass, radius: glass.height * 0.04 } }).children(
           TeleScreen(h, frame, time, beat, far, glass, depth - 1),
           // Scanlines, fading out as the screen becomes the frame, so the loop closes on the same picture.
           h.group
-            .opacity(0.22 * (1 - share ** 2) * (level % 2 === 0 ? 1 : 0.8))
+            .style({ opacity: 0.22 * (1 - share ** 2) * (level % 2 === 0 ? 1 : 0.8) })
             .children(
               ...Array.from({ length: Math.min(270, Math.ceil(glass.height / 4)) }, (_, line) =>
                 h.rect
                   .geometry({
-                    x: glass.x,
-                    y: glass.y + line * (glass.height / Math.min(270, Math.ceil(glass.height / 4))),
+                    at: { x: glass.x, y: glass.y + line * (glass.height / Math.min(270, Math.ceil(glass.height / 4))) },
                     width: glass.width,
                     height: Math.max(0.5, glass.height / 540),
                   })
@@ -141,13 +140,16 @@ export const Tele = Video.view({
       snow <= 0
         ? h.group()
         : h.layer
-            .opacity(0.85 * snow)
-            .filters(Scene.Filter.Grain({ amount: 1, seed: Moment.toFrame(now.at, now.fps) }))
-            .children(h.rect.geometry(frameBox).style({ fill: "#808080" })),
+            .geometry(full)
+            .style({
+              opacity: 0.85 * snow,
+              filters: [Scene.Filter.Grain({ amount: 1, seed: Moment.toFrame(now.at, now.fps) })],
+            })
+            .children(h.rect.style({ fill: "#808080" }).geometry(full)),
       Vignette(h, 0.45),
       h.rect
-        .geometry(frameBox)
-        .style({ fill: "#FFFFFF", opacity: 0.12 * kick * Animation.progress(frame, 0, 10, "easeOut") }),
+        .style({ fill: "#FFFFFF", opacity: 0.12 * kick * Animation.progress(frame, 0, 10, "easeOut") })
+        .geometry(full),
     )
   },
 })
