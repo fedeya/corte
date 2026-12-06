@@ -520,3 +520,53 @@ describe("a nest's master", () => {
     }),
   )
 })
+
+describe("a return under way, and a nest's pan", () => {
+  it("goes on returning when what's under a return ends before it's back", () => {
+    const { curve } = curveOf(
+      [
+        { start: 0, end: 3, to: -0.5, over: 0, release: 0 },
+        { start: 1, end: 2, to: -1, over: 0, release: 4 },
+      ],
+      panScale,
+    )
+    // Past the outer's end it still returns, now to the middle, until second 6.
+    expect(curve?.(3.5)).toBeLessThan(-0.1)
+    expect(curve?.(6)).toBeCloseTo(0, 10)
+  })
+
+  it.effect("pans a nest's role of one channel by the film's law", () =>
+    Effect.gen(function* () {
+      const program = Effect.andThen(Sound.play(tone("a", 440)), Mix.panScoped("effects", { to: 1 }))
+      const film = yield* mixed(program)
+      const prepared = yield* Composition.prepare(
+        Film.composition({
+          video,
+          timeline: () =>
+            Effect.gen(function* () {
+              const inner = yield* Film.nest(
+                "inner",
+                Film.shot(Black, Effect.andThen(program, Effect.sleep("4 seconds"))),
+                { size: { width: 20, height: 20 } },
+              )
+              yield* Film.shot(
+                Black,
+                Effect.gen(function* () {
+                  const clip = yield* Footage.play(inner)
+                  yield* Film.until(clip.end)
+                }),
+              )
+            }),
+        }),
+        undefined,
+      ).pipe(Effect.provide(services))
+      const layout = prepared.layout ?? (yield* Effect.die("no layout"))
+      const audio = mix({ ...soundtrack(layout, prepared.video.fps), video: prepared.video })
+      const rms = (samples: Float32Array | undefined) => {
+        const part = (samples ?? new Float32Array(0)).slice(sampleRate, 3 * sampleRate)
+        return Math.sqrt(part.reduce((sum, sample) => sum + sample * sample, 0) / part.length)
+      }
+      expect(rms(audio[1])).toBeCloseTo(film.level(1, 3, 1), 4)
+    }),
+  )
+})

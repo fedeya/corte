@@ -490,7 +490,13 @@ const throughNests = (sounds: ReadonlyArray<Going>): ReadonlyArray<Placed & { re
             clip,
             rest: first.rest.slice(1),
             at: from,
-            channels: clip.roleStrip === undefined ? sum : stripped(sum, clip.roleStrip, from),
+            channels:
+              clip.roleStrip === undefined && clip.masterStrip === undefined
+                ? sum
+                : // A role's sum is two channels, as the film's are, so its changes pan it by the same law.
+                  clip.roleStrip === undefined
+                  ? stereo(sum)
+                  : stripped(stereo(sum), clip.roleStrip, from),
           },
         ]
       })

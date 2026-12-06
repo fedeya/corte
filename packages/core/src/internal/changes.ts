@@ -123,6 +123,9 @@ const followed = (ramps: ReadonlyArray<Ramp>, scale: Scale) => {
   // another ends takes over from what was heard, without the return between.
   let moment = Number.NaN
   let before = base
+  // A return under way, and when it gets there: one that ends under it, with a shorter release, goes
+  // on returning, now to what's in force under that one, until then.
+  let returning: { readonly until: number; readonly ease: (progress: number) => number } | undefined
   for (const { at, starts, index } of events) {
     const ramp = ramps[index]
     if (ramp === undefined) continue
@@ -146,6 +149,7 @@ const followed = (ramps: ReadonlyArray<Ramp>, scale: Scale) => {
       ways.set(index, way)
       lasting.push(index)
       segments.push(way)
+      returning = undefined
       continue
     }
     const wasTop = lasting.at(-1) === index
@@ -153,12 +157,14 @@ const followed = (ramps: ReadonlyArray<Ramp>, scale: Scale) => {
     if (!wasTop) continue
     const under = lasting.at(-1)
     const beneath = under === undefined ? undefined : ways.get(under)
+    const own = { until: at + ramp.release, ease: Animation.Easing[ramp.releaseEasing ?? "linear"] }
+    returning = returning !== undefined && returning.until > own.until ? returning : own
     segments.push({
       at,
       from: before,
       target: beneath === undefined ? () => base : (seconds) => valueOn(beneath, seconds),
-      over: ramp.release,
-      ease: Animation.Easing[ramp.releaseEasing ?? "linear"],
+      over: returning.until - at,
+      ease: returning.ease,
     })
   }
   return { value, idle, back }
