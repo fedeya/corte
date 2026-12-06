@@ -50,6 +50,21 @@ export class InvalidSurfacesError extends Schema.TaggedError<InvalidSurfacesErro
 }
 
 /**
+ * A mesh's `tangents` are wrong: not four numbers a vertex, or one that isn't a direction along the
+ * surface with a side of 1 or -1.
+ *
+ * @category errors
+ */
+export class InvalidTangentsError extends Schema.TaggedError<InvalidTangentsError>("corte/Space/InvalidTangentsError")(
+  "InvalidTangentsError",
+  { issue: Schema.String },
+) {
+  override get message(): string {
+    return this.issue
+  }
+}
+
+/**
  * A file couldn't be read: a mesh, the buffer a glTF names, or a font for text.
  *
  * @category errors
@@ -127,6 +142,7 @@ export class SpaceError extends Schema.TaggedError<SpaceError>("corte/Space/Spac
     InvalidObjError,
     InvalidGltfError,
     InvalidSurfacesError,
+    InvalidTangentsError,
     MeshUnreadableError,
     UnknownMeshFormatError,
     FfmpegUnavailableError,

@@ -10,6 +10,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner"
 import { FfmpegUnavailableError } from "./internal/ffmpeg.ts"
 import {
   InvalidSurfacesError,
+  InvalidTangentsError,
   MeshUnreadableError,
   SpaceError,
   TextureDecodeError,
@@ -50,6 +51,15 @@ export interface Mesh {
    * is painted by them. Every mesh Space makes has them; files have them when they say.
    */
   readonly uvs?: Float32Array
+  /**
+   * Tangents, four numbers a vertex, as glTF's `TANGENT` holds them: the direction its texture's
+   * `u` grows along the surface, and 1 or -1, the side `v` grows to, crossed from the normal to
+   * the tangent. A normal map tilts the surface's light by them. Read from glTF files that hold
+   * them; without them, Space makes them from the texture coordinates as MikkTSpace does, the
+   * tangents Blender and other bakers make normal maps against, so a mesh needs them only when
+   * its normal map was baked against others.
+   */
+  readonly tangents?: Float32Array
   /**
    * Draws both sides of every triangle: for meshes made elsewhere, whose triangles may face
    * either way or leave holes to look through. Imported meshes are, and so are planes.
@@ -97,6 +107,13 @@ export interface Surface {
    * a metalness sets that one all over, and the picture's goes unread.
    */
   readonly finish?: Uint8Array
+  /**
+   * Its normal map, as a glTF material's `normalTexture` holds it: a picture encoded as a PNG or a
+   * JPEG, laid by the mesh's texture coordinates, whose every pixel is a direction that tilts the
+   * surface's light there, as `Thing.normalMap` says. Its material's `normalScale` says how much;
+   * a thing with a `normalMap` of its own lays that one instead.
+   */
+  readonly normalMap?: Uint8Array
 }
 
 /**
@@ -952,7 +969,8 @@ export interface Part {
  * character built from boxes, a tree from a trunk and a crown, a car's lacquered body on rubber
  * wheels. One mesh draws as one thing, so a crowd of a thousand built from one costs a thousand
  * things, not a thousand times its parts, though a part of its own material is drawn apart.
- * Texture coordinates and its meshes' surfaces come along.
+ * Texture coordinates and its meshes' surfaces come along, normal maps included, and tangents
+ * when every part has its own.
  *
  * @category meshes
  */
@@ -961,9 +979,12 @@ export const combine = (parts: ReadonlyArray<Part>): Mesh => {
   const normals: Array<number> = []
   const colors: Array<number> = []
   const uvs: Array<number> = []
+  const tangents: Array<number> = []
   const triangles: Array<number> = []
   const surfaces: Array<Surface> = []
   let doubleSided = false
+  // Tangents come along when every part has its own; otherwise they're made for the whole.
+  const ownTangents = parts.length > 0 && parts.every(({ mesh }) => mesh.tangents !== undefined)
   for (const part of parts) {
     // Its mesh's surfaces, each under the part's own material; surfaces that don't fit their mesh,
     // which drawing it would refuse, count as none, so nothing moves onto another part.
@@ -1008,6 +1029,18 @@ export const combine = (parts: ReadonlyArray<Part>): Mesh => {
       }
       const vertex = index / 3
       uvs.push(mesh.uvs?.[vertex * 2] ?? 0, mesh.uvs?.[vertex * 2 + 1] ?? 0)
+      if (ownTangents) {
+        // A tangent lies along the surface, so it turns as its points do; mirrored, `v` goes the other way.
+        const t = (k: number) => mesh.tangents?.[vertex * 4 + k] ?? 0
+        tangents.push(
+          ...normalize([
+            m(0) * t(0) + m(1) * t(1) + m(2) * t(2),
+            m(4) * t(0) + m(5) * t(1) + m(6) * t(2),
+            m(8) * t(0) + m(9) * t(1) + m(10) * t(2),
+          ]),
+          mirrored ? -t(3) : t(3),
+        )
+      }
     }
     for (let index = 0; index + 2 < mesh.triangles.length; index += 3) {
       const [a, b, c] = [
@@ -1026,6 +1059,7 @@ export const combine = (parts: ReadonlyArray<Part>): Mesh => {
     normals: Float32Array.from(normals),
     colors: Float32Array.from(colors),
     uvs: Float32Array.from(uvs),
+    ...(ownTangents ? { tangents: Float32Array.from(tangents) } : {}),
     triangles: Uint32Array.from(triangles),
     ...(doubleSided ? { doubleSided } : {}),
     ...(surfaces.some((surface) => Object.keys(surface).length > 1) ? { surfaces } : {}),
@@ -1038,6 +1072,7 @@ export {
   InvalidGltfError,
   InvalidObjError,
   InvalidSurfacesError,
+  InvalidTangentsError,
   MeshUnreadableError,
   SpaceError,
   TextureDecodeError,
@@ -1057,6 +1092,26 @@ const surfacesIssue = (mesh: Mesh): string | undefined => {
     if (material === undefined) continue
     const decoded = Schema.decodeResult(Material)(material)
     if (Result.isFailure(decoded)) return `Surface ${index}'s material is wrong: ${decoded.failure.message}`
+  }
+  return undefined
+}
+
+/**
+ * What's wrong with a mesh's tangents, if anything: four numbers a vertex, a direction and a side
+ * of 1 or -1.
+ */
+const tangentsIssue = ({ tangents, positions, normals }: Mesh): string | undefined => {
+  if (tangents === undefined) return undefined
+  const vertices = positions.length / 3
+  if (tangents.length !== vertices * 4) {
+    return `Its tangents are ${tangents.length} numbers; its ${vertices} vertices need four each, x, y, z and a side of 1 or -1`
+  }
+  for (let vertex = 0; vertex < vertices; vertex++) {
+    const t = (k: number) => tangents[vertex * 4 + k] ?? 0
+    const n = (k: number) => normals[vertex * 3 + k] ?? 0
+    if (!M.laysBy([t(0), t(1), t(2), t(3)], [n(0), n(1), n(2)])) {
+      return `Vertex ${vertex}'s tangent is [${[0, 1, 2, 3].map(t).join(", ")}]: it needs a direction along the surface, the way its texture's u grows, not along its normal, and a side of 1 or -1. Leave tangents out to have them made`
+    }
   }
   return undefined
 }
@@ -1412,6 +1467,14 @@ export const Material = Schema.Struct({
    * scene, a sign, a sprite, a backdrop. `emission` still makes it glow on top.
    */
   unlit: Schema.optionalKey(Schema.Boolean),
+  /**
+   * How much its normal map tilts its light, as a glTF normal map's `scale` and Blender's Normal
+   * Map strength say: 1 by default, as the map was made; 0 flat, as if it had none; 2 twice as
+   * deep. Below 0 it turns ridges into grooves. A glTF model's surfaces say their own, which this
+   * goes over: `materials: { Visor: { normalScale: 0 } }` smooths a helmet's scratched visor. A
+   * thing's own `normalMap` is as deep as the thing says, not as the file said for its own maps.
+   */
+  normalScale: Schema.optionalKey(Schema.Finite),
 })
 export type Material = typeof Material.Type
 
@@ -1463,6 +1526,18 @@ export const Thing = Schema.Struct({
    * one the source holds, or one of the frame's own, an `h.texture` inside the `h.pixels`.
    */
   texture: Schema.optionalKey(Schema.NonEmptyString),
+  /**
+   * A normal map by name, laid over the mesh by its texture coordinates as `texture` is: one the
+   * source holds in its `normalMaps`, or one of the frame's own, an `h.texture` inside the
+   * `h.pixels`, for relief that moves, as ripples on water. It's the fine relief of a surface, its
+   * weave, grain, scratches or brushing, as light falls on it, without the triangles to make it.
+   * Each pixel is a direction, red across the picture, green up it and blue out of the surface, as
+   * glTF, three.js and Blender's maps hold them: the flat blue of `#8080FF` leaves the surface as
+   * it is. It shades the surface and its reflections, not its outline, its shadows or a clear coat
+   * over it; `material.normalScale` says how much. It goes over the normal maps its mesh's surfaces
+   * hold, as a glTF model's do, on every surface.
+   */
+  normalMap: Schema.optionalKey(Schema.NonEmptyString),
   /** Whether it casts a shadow when the lights cast them: true by default. A floor needn't. */
   shadow: Schema.optionalKey(Schema.Boolean),
   /**
@@ -1915,9 +1990,16 @@ export const source = <const Names extends string>(
   {
     meshes,
     textures = {},
+    normalMaps = {},
   }: {
     readonly meshes: Readonly<Record<Names, Mesh | MeshFile | TextShape>>
     readonly textures?: Readonly<Record<string, Texture | ImageFile>>
+    /**
+     * Normal maps, by the name a thing's `normalMap` gives: pictures whose pixels are read as
+     * directions, as they are, where a texture's are colors. Their alpha goes unread: a normal map
+     * makes no holes. Take a map made green up, OpenGL's way, as `_NormalGL` files are.
+     */
+    readonly normalMaps?: Readonly<Record<string, Texture | ImageFile>>
   },
 ): Pixels.Source<World<Names> | Exposures<Names>, Pixels.Gpu> => {
   // Encoded and decoded by shape, so a world that doesn't encode or decode is told what's wrong with
@@ -1948,21 +2030,26 @@ export const source = <const Names extends string>(
             ? yield* load(mesh).pipe(Effect.mapError(failed))
             : yield* shapeText(name, mesh).pipe(Effect.mapError(failed))
       }
-      const pictures: Record<string, Texture> = {}
-      for (const [key, texture] of Object.entries(textures)) {
-        pictures[key] =
-          "kind" in texture
-            ? yield* decodeImage(texture).pipe(
-                Effect.mapError(
-                  (cause) =>
-                    new Pixels.SourceError({
-                      source: name,
-                      reason: new Pixels.PartUnreadableError({ part: key, cause }),
-                    }),
-                ),
-              )
-            : texture
-      }
+      const decodeAll = Effect.fnUntraced(function* (given: Readonly<Record<string, Texture | ImageFile>>) {
+        const decoded: Record<string, Texture> = {}
+        for (const [key, texture] of Object.entries(given)) {
+          decoded[key] =
+            "kind" in texture
+              ? yield* decodeImage(texture).pipe(
+                  Effect.mapError(
+                    (cause) =>
+                      new Pixels.SourceError({
+                        source: name,
+                        reason: new Pixels.PartUnreadableError({ part: key, cause }),
+                      }),
+                  ),
+                )
+              : texture
+        }
+        return decoded
+      })
+      const pictures = yield* decodeAll(textures)
+      const reliefs = yield* decodeAll(normalMaps)
       // A picture a mesh holds, encoded as its file held it, decoded as images are.
       const decodeHeld = (part: string, bytes: Uint8Array) =>
         Effect.scoped(
@@ -1983,26 +2070,33 @@ export const source = <const Names extends string>(
           ),
         )
       const own: Record<string, Texture> = {}
-      const finishes = new Map<Uint8Array, Texture>()
+      const held = new Map<Uint8Array, Texture>()
       for (const [key, mesh] of Object.entries(loaded)) {
-        const issue = surfacesIssue(mesh)
-        if (issue !== undefined) {
+        const surfaces = surfacesIssue(mesh)
+        const tangents = tangentsIssue(mesh)
+        const wrong =
+          surfaces !== undefined
+            ? new InvalidSurfacesError({ issue: surfaces })
+            : tangents !== undefined
+              ? new InvalidTangentsError({ issue: tangents })
+              : undefined
+        if (wrong !== undefined) {
           return yield* new Pixels.SourceError({
             source: name,
-            reason: new Pixels.PartUnreadableError({
-              part: key,
-              cause: spaceError(new InvalidSurfacesError({ issue })),
-            }),
+            reason: new Pixels.PartUnreadableError({ part: key, cause: spaceError(wrong) }),
           })
         }
         if (mesh.image !== undefined) own[key] = yield* decodeHeld(`${key}'s texture`, mesh.image)
-        for (const { finish } of mesh.surfaces ?? []) {
-          if (finish !== undefined && !finishes.has(finish)) {
-            finishes.set(finish, yield* decodeHeld(`${key}'s finish`, finish))
+        for (const { finish, normalMap } of mesh.surfaces ?? []) {
+          if (finish !== undefined && !held.has(finish)) {
+            held.set(finish, yield* decodeHeld(`${key}'s finish`, finish))
+          }
+          if (normalMap !== undefined && !held.has(normalMap)) {
+            held.set(normalMap, yield* decodeHeld(`${key}'s normal map`, normalMap))
           }
         }
       }
-      const draw = yield* Gpu.stage(name, loaded, pictures, own, finishes)
+      const draw = yield* Gpu.stage(name, loaded, pictures, reliefs, own, held)
       return {
         fill: (canvas, input, inputs = new Map()) =>
           decode(input).pipe(

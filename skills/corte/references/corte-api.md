@@ -667,14 +667,15 @@ h.pixels
   costs about 3 ms a 1080p frame; the input's own drawing usually costs more. Keep a
   `Pixels.source` on the CPU for what isn't a pixel at a time (sorting a column) or needs doubles
   (a deep fractal zoom).
-- `Space.source(name, { meshes, textures })` is a 3D world drawn on the GPU (native addon,
+- `Space.source(name, { meshes, textures, normalMaps })` is a 3D world drawn on the GPU (native addon,
   macOS on Apple silicon today). Meshes: `Space.box({ width, height, depth, radius })`,
   `plane({ width, height, repeat })`, `sphere`, `cylinder`, `lathe({ profile })`,
   `extrude({ shape, depth })`, `tube({ points, radius, segments, up, closed, caps, repeat })`,
   `sweep({ points, shape, scale, ... })`, `combine(parts)` (each part may have its own
   `material`, and a `name` that a thing's `materials` reach it by), `text(text, { font, depth })`,
   `file(url, { size })` for OBJ, glTF and GLB (skins, animation clips and each part's material
-  included, metal and roughness textures read pixel by pixel; a thing's `material` goes over the
+  included, metal and roughness textures read pixel by pixel, normal maps and their `scale` too;
+  a thing's `material` goes over the
   file's, field by field, and its `materials` over the parts of one name, as the file names its
   materials: `materials: { Tires: { roughness: 1 } }`; a name the model lacks fails, listing the
   names it has);
@@ -688,7 +689,15 @@ h.pixels
   is three turns of a spring. `Space.sweep` carries any polygon the same way, sharp where it
   turns more than 30°, as `extrude` is, and smooth elsewhere (repeat a point to make any corner
   sharp): an I-section rail, a beam.
-  Textures: RGBA from code, or `Space.image(url, { sampling })`. A thing's `mesh` is one of the
+  Textures: RGBA from code, or `Space.image(url, { sampling })`. Normal maps go apart, in
+  `normalMaps` (their pixels are directions, read as numbers, not colors): a thing's
+  `normalMap: "grain"` lays one by its texture coordinates, as `texture` does, for leather, weave,
+  scratches or brushed metal without the triangles, or names an `h.texture` drawn every frame for
+  moving relief (ripples); red tilts toward the picture's right, green toward its top (take
+  `_NormalGL` maps; a DirectX one silently shows dents for bumps: flip its green with
+  `-vf lutrgb=g=negval`), `#8080FF` is flat, and `material.normalScale` (1 by default, 0 flat)
+  says how much. It shades, it doesn't move outlines, shadows or a clear coat. Tangents are made as MikkTSpace
+  does unless the mesh holds its own `tangents`. A thing's `mesh` is one of the
   source's keys, checked by the compiler; a world or a thing built in a helper is typed
   `Space.World<Space.MeshName<typeof Stage>>`, or by only the names it uses,
   `Space.Thing<"cow">`, which fits every source with a `cow`. A plain `Space.World`, or a helper
@@ -696,11 +705,11 @@ h.pixels
   source is generic: `<N extends string>(source: Pixels.Source<Space.World<N> | Space.Exposures<N>, Pixels.Gpu>)`.
   Meshes made in a loop go in a record typed by its keys, `Record<"c" | "o", Space.Mesh>`: one
   typed `Record<string, Space.Mesh>` loses its names when it's spread into `meshes`, and no
-  thing can name them. Textures and animation clips stay strings, checked when a frame draws.
+  thing can name them. Textures, normal maps and animation clips stay strings, checked when a frame draws.
 - Each frame passes a `World`: `camera` (`position`, `target`, `up`, `projection`:
   `{ kind: "perspective", fov }` or `{ kind: "orthographic", height }`, `focus: { blur }`),
   `light` (`direction`, `color`, `ambient`, `sky`, `ground`, `shadow: { softness }`), `things`
-  (each `{ mesh, position, rotation, scale, color, texture, material, materials, animation: { clip, time }, shadow }`,
+  (each `{ mesh, position, rotation, scale, color, texture, normalMap, material, materials, animation: { clip, time }, shadow }`,
   or a group with `things`), `lights` (`point`, `spot`), `sky`, `background`, `antialias`, `fog`,
   `occlusion`, `bloom`, `outline`, `rays`, `tone`, `exposure`.
 - Color: Space lights in linear light, as Blender and three.js do. Every color and texture is

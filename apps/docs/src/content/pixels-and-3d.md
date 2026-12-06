@@ -245,7 +245,7 @@ It's carried from point to point by parallel transport, the least turn that keep
 |---|---|
 | `camera` | `position`, the `target` it looks at, `up`, and a `projection`: `orthographic` with the `height` it shows, or `perspective` with a `fov`. Optional `focus` for depth of field |
 | `light` | The sun: its `direction`, `color`, `ambient` share, the `sky` and `ground` colors that tint ambient light, and `shadow` |
-| `things` | Each a `mesh` with `position`, `rotation` (degrees, see Turning and aiming), `scale`, `color`, and optionally a `target` to face with its `up`, `texture`, `material`, `animation`, `shadow`. A thing with `things` instead of a `mesh` is a group |
+| `things` | Each a `mesh` with `position`, `rotation` (degrees, see Turning and aiming), `scale`, `color`, and optionally a `target` to face with its `up`, `texture`, `normalMap`, `material`, `animation`, `shadow`. A thing with `things` instead of a `mesh` is a group |
 | `lights` | Lamps besides the sun: `point` and `spot` lights |
 | `sky` | A sky drawn behind everything, which also lights the world and shows in reflections |
 | `background` | The color behind everything; clear without it |
@@ -367,6 +367,7 @@ export const things: ReadonlyArray<Space.Thing<"ball" | "box">> = [
 | `coat` | A clear coat on top, as lacquer or varnish: a sharp glint and the sky reflected over whatever is under it, more at a glancing angle. `roughness` is the coat's own, 0.03 by default; `strength`, from 0 to 1, how much coat, 1 by default |
 | `toon` | Light in this many hard bands |
 | `unlit` | Shows its color and texture exactly, ignoring every light: a screen, a sign, a sprite |
+| `normalScale` | How much the thing's normal map tilts its light (see Normal maps): 1 by default, 0 flat, 2 twice as deep, below 0 ridges turned into grooves |
 
 ### Lamps and the sky
 
@@ -455,6 +456,32 @@ export const Living = Video.view({
 })
 ```
 
+### Normal maps
+
+A normal map gives a surface the fine relief its triangles don't have: the weave of a fabric, the grain of leather, scratches, brushed metal, letters pressed into a plate. Light falls on it as if the relief were there, and moves over it as the thing turns or the light does, but its outline and its shadows stay those of its triangles, so keep real shapes, a lid or a handle, in the mesh. Give the source the pictures in `normalMaps`, beside its `textures`, and a thing names one as its `normalMap`; it's laid by the mesh's texture coordinates, as a `texture` is, and tiled the same way by a plane's `repeat`:
+
+```ts
+import { Space } from "corte"
+
+export const Shop = Space.source("Shop", {
+  meshes: { bag: Space.box({ width: 1.2, height: 0.8, depth: 0.4, radius: 0.05 }) },
+  textures: { leather: Space.image(new URL("./leather.jpg", import.meta.url)) },
+  normalMaps: { grain: Space.image(new URL("./leather-normal.png", import.meta.url)) },
+})
+
+export const bag: Space.Thing<"bag"> = {
+  mesh: "bag",
+  color: "#FFFFFF",
+  texture: "leather",
+  normalMap: "grain",
+  material: { roughness: 0.6, normalScale: 1.5 },
+}
+```
+
+Each pixel of a normal map is a direction, as glTF, three.js and Blender keep them: red tilts the surface toward the right of the picture, green toward its top, and blue is how much it still faces out, so the flat lilac-blue `#8080FF` leaves it as it is. Its numbers are read as they are, not as colors, which is why normal maps go apart from textures; a name in the wrong one fails, saying where it goes. A map made the other way up, green toward the bottom as DirectX's are, shows its relief upside down along one direction, and nothing fails to say so: libraries such as Poly Haven and ambientCG offer both, so take the OpenGL one (`_NormalGL`), or flip a DirectX map's green with FFmpeg's `-vf lutrgb=g=negval`. `material.normalScale` says how much it tilts the light, 1 as the map was made. A clear coat lies smooth over the relief, as varnish over wood grain.
+
+A normal map can also be made in code, as any texture: a `Space.Texture` whose pixels are the directions. Or it can be drawn every frame, for relief that moves, ripples on water or a flag's folds: a thing's `normalMap` names an `h.texture` inside the `h.pixels`, as `texture` names a screen, and its pixels are read as directions. One `h.texture` is either a picture or a normal map in a frame; to use one drawing as both, draw it twice.
+
 ### Focus and motion blur
 
 A camera's `focus` keeps what's at `distance` sharp (the target's distance by default) and blurs the rest. `blur` is how blurry something infinitely far away gets, as a share of the picture's height: 0.01 is soft, 0.03 a portrait, and 0 all sharp, so a depth of field can ease down to none. An easing that overshoots, as `"backOut"` or a spring, takes it below 0 on the way, which fails: hold it with `Math.max(0, blur)`.
@@ -493,7 +520,7 @@ export const Spin = Video.view({
 
 `Space.file` loads an `.obj`, `.gltf` or `.glb` file when the assets load. `size` scales the model so its longest side is that many units, centered and standing on y = 0.
 
-A glTF model is drawn as its materials say, each part of it apart: how metal and how rough it is, its clear coat, or unlit. Where its file keeps metal and roughness in a texture, they're read from it pixel by pixel, so rust on a bumper stays rough and the chrome around it shines. A thing's own `material` goes over the model's, field by field, so `{ metalness: 1 }` makes all of it metal and keeps each part's roughness. Its `materials` go over the parts of one name, as the file names its materials, and a name the model doesn't have fails, saying which it has:
+A glTF model is drawn as its materials say, each part of it apart: how metal and how rough it is, its clear coat, or unlit. Where its file keeps metal and roughness in a texture, they're read from it pixel by pixel, so rust on a bumper stays rough and the chrome around it shines, and its normal maps lay its seams, rivets and vents on its parts, as deep as the file's `scale` says; a thing's `normalMap` lays its own instead. A thing's own `material` goes over the model's, field by field, so `{ metalness: 1 }` makes all of it metal and keeps each part's roughness. Its `materials` go over the parts of one name, as the file names its materials, and a name the model doesn't have fails, saying which it has:
 
 ```ts
 import { Space } from "corte"
@@ -551,7 +578,7 @@ export const Walk = Video.view({
 })
 ```
 
-Base color textures come with the model. Morph targets and compressed meshes aren't supported. A file that can't be read fails with a `SpaceError` that says what's wrong.
+Base color textures and normal maps come with the model, and its tangents when the file has them; without them, Space makes them as MikkTSpace does, as Blender bakes its maps. A normal map or a metal and roughness texture laid by a second set of texture coordinates (`texCoord` above 0) isn't read. Morph targets and compressed meshes aren't supported. A file that can't be read fails with a `SpaceError` that says what's wrong.
 
 ## Following a 3D point
 

@@ -8,6 +8,8 @@ struct Vertex {
   @location(3) color: vec3<f32>,
   @location(4) joints: vec4<f32>,
   @location(5) weights: vec4<f32>,
+  // The way its texture's `u` grows, and in w which side its `v` goes: what a normal map tilts by.
+  @location(15) tangent: vec4<f32>,
 }
 
 // A thing: three rows of its matrix, three of the one that turns its normals (n0.w how much
@@ -22,38 +24,50 @@ struct Instance {
   @location(12) tint: vec4<f32>,
   // Roughness, metalness, emission, toon bands.
   @location(13) material: vec4<f32>,
-  // x where its skin's joints start in the palette, y 1 when skinned, z 1 when shiny at all.
+  // x where its skin's joints start in the palette, or -1 without a skin; y how much its normal
+  // map tilts its normals, 0 without one; z 1 when shiny at all; w 1 when unlit.
   @location(14) extra: vec4<f32>,
 }
 
 struct Placed {
   position: vec3<f32>,
   normal: vec3<f32>,
+  // Its tangent in the world, w flipped where the thing is mirrored.
+  tangent: vec4<f32>,
 }
 
 // A vertex in the world: bent by its joints when the thing has a skin, then placed.
 fn place(vertex: Vertex, instance: Instance) -> Placed {
   var p = vec4<f32>(vertex.position, 1.0);
   var n = vertex.normal;
+  var t = vertex.tangent.xyz;
   // A vertex its skin doesn't weigh, such as a part of the model no bone moves, stays put.
   let weighed = vertex.weights.x + vertex.weights.y + vertex.weights.z + vertex.weights.w;
-  if (instance.extra.y > 0.5 && weighed > 1e-4) {
+  if (instance.extra.x >= 0.0 && weighed > 1e-4) {
     let base = u32(instance.extra.x);
     var skinned = vec4<f32>(0.0);
     var turned = vec3<f32>(0.0);
+    var along = vec3<f32>(0.0);
     for (var k = 0u; k < 4u; k++) {
       let weight = vertex.weights[k];
       if (weight > 0.0) {
         let joint = palette[base + u32(vertex.joints[k])];
+        let linear = mat3x3<f32>(joint[0].xyz, joint[1].xyz, joint[2].xyz);
         skinned += weight * (joint * p);
-        turned += weight * (mat3x3<f32>(joint[0].xyz, joint[1].xyz, joint[2].xyz) * n);
+        turned += weight * (linear * n);
+        along += weight * (linear * t);
       }
     }
     p = vec4<f32>(skinned.xyz / weighed, 1.0);
     n = turned;
+    t = along;
   }
   var out: Placed;
   out.position = vec3<f32>(dot(instance.m0, p), dot(instance.m1, p), dot(instance.m2, p));
   out.normal = vec3<f32>(dot(instance.n0.xyz, n), dot(instance.n1.xyz, n), dot(instance.n2.xyz, n));
+  // A tangent lies along the surface: it turns as the surface's points do, not as its normals.
+  // Mirrored, the side the picture's `v` goes is the other one.
+  let mirror = sign(determinant(mat3x3<f32>(instance.m0.xyz, instance.m1.xyz, instance.m2.xyz)));
+  out.tangent = vec4<f32>(dot(instance.m0.xyz, t), dot(instance.m1.xyz, t), dot(instance.m2.xyz, t), vertex.tangent.w * mirror);
   return out;
 }
