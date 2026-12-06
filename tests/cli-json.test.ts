@@ -1,13 +1,13 @@
 import { fileURLToPath } from "node:url"
 import { describe, expect, it } from "@effect/vitest"
-import { Effect, FileSystem, Path, Schema, Stream } from "effect"
+import { Cause, Effect, Exit, FileSystem, Path, Schema, Stream, Terminal } from "effect"
 import { CliError } from "effect/cli"
 import { Assets, Pixels } from "corte"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import * as Generate from "../packages/cli/src/generate/pictures.ts"
 import * as Make from "../packages/cli/src/commands/generate.ts"
 import * as Motion from "../packages/cli/src/reading/motion.ts"
-import { problemOf } from "../packages/cli/src/terminal/report.ts"
+import { answering, Json, problemOf } from "../packages/cli/src/terminal/report.ts"
 import * as Sheet from "../packages/cli/src/generate/sheet.ts"
 import { services } from "./support.ts"
 
@@ -73,6 +73,13 @@ describe("answers", () => {
       problemOf(new Assets.AssetError({ reason: new Assets.NoFontsError({ asset: "Logo", path: "logo.svg" }) })),
     ).not.toHaveProperty("next")
   })
+
+  it.effect("stops a prompt left with Escape as Ctrl-C stops a command, with no problem to answer", () =>
+    Effect.gen(function* () {
+      const exit = yield* Effect.exit(answering(Effect.fail(new Terminal.QuitError({}))))
+      expect(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)).toBe(true)
+    }).pipe(Effect.provideService(Json, false), Effect.provide(services)),
+  )
 })
 
 describe("sheets", () => {

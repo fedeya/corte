@@ -3,21 +3,10 @@ import * as Scene from "@corte/core/Scene"
 import * as Screen from "../screen.ts"
 import * as Tui from "../tui.ts"
 import { header } from "./parts.ts"
+import type { Inspect } from "../shown.ts"
 
 const { palette } = Screen
 const { warn } = Tui.marks
-
-/** `corte inspect`: a frame's scene, and what doesn't fit. */
-export const Inspect = Schema.TaggedStruct("Inspect", {
-  file: Schema.String,
-  frame: Schema.Int,
-  fps: Schema.Finite,
-  width: Schema.Int,
-  height: Schema.Int,
-  version: Schema.Int,
-  root: Scene.Node,
-  unfit: Schema.Array(Schema.String),
-})
 
 const isNode = Schema.is(Scene.Node)
 const isList = Schema.is(Schema.Array(Schema.Unknown))

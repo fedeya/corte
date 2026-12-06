@@ -1,3 +1,4 @@
+import * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
 import * as Composition from "../composition.ts"
 import type { Format, Selection } from "../render/movie.ts"
@@ -51,6 +52,14 @@ export const select = Effect.fnUntraced(function* <E>(prepared: Composition.Prep
 export const defaultConcurrency = Effect.sync(() =>
   Math.max(1, Math.min(16, globalThis.navigator?.hardwareConcurrency ?? 4)),
 )
+
+// How many frames a process renders at once, which `Movie.render` and `corte render` set from the
+// frames' concurrency; unset, one per core. FFmpeg takes as many threads, so each process of a
+// render split in several takes only its share of the cores: left to choose, FFmpeg takes every
+// core in each, and twice the memory, for nothing.
+export const FramesInFlight = Context.Reference<number | undefined>("corte/internal/FramesInFlight", {
+  defaultValue: () => undefined,
+})
 
 // Under this many dB over what plays under it, a line is hard to make out.
 export const clearMargin = 6

@@ -17,7 +17,7 @@ Frames are at 30 fps. The API is in `corte-api.md`; files and licenses in `tools
 
 ## The sound plan
 
-Write it in `plan/script.md` before building, as part of the design:
+Write it down before building, beside the script, as part of the design:
 
 - **Music**: which (a track the user may use, one from a library with its license, or a score
   synthesized on the grid), its BPM and first downbeat, and how it changes with the story: where
@@ -27,8 +27,8 @@ Write it in `plan/script.md` before building, as part of the design:
 - **Effects**: one for every visible hit, and the bed under each place (a room tone, a crowd, a
   machine).
 
-The film should work muted (`writing.md`), and sound should reward whoever unmutes it: music that
-turns with the story, hits you feel, voices with character.
+Most feed video autoplays muted, so the film should work muted, and sound should reward whoever
+unmutes it: music that turns with the story, hits you feel, voices with character.
 
 ## Where a sound comes from
 
@@ -154,8 +154,8 @@ end card's sting, let the last chord ring out rather than cutting it.
 YouTube turns louder uploads down to −14 but never turns quieter ones up, so a quiet film plays
 quiet. corte's own mix often comes out around −20 LUFS: normalize the finished file with this
 skill's `scripts/loudness.sh`, which copies the picture and fixes only the sound. The skill's
-folder is `.agents/skills/corte` in a project that ran `corte install skill` (`skills/corte` in
-the corte repository):
+folder is the one its SKILL.md was loaded from: `.agents/skills/corte` when it's installed in the
+project (`skills/corte` in the corte repository):
 
 ```sh
 .agents/skills/corte/scripts/loudness.sh out/film.mp4                     # measure

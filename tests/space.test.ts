@@ -142,7 +142,7 @@ it.effect.skipIf(!spaceBuild)("projects a point where the picture draws it", () 
 )
 
 it.effect.skipIf(!spaceBuild)(
-  "smooths edges with more samples, draws the same twice, and names a mesh it doesn't have",
+  "smooths edges unless told not to, draws the same twice, and names a mesh it doesn't have",
   () =>
     Effect.gen(function* () {
       const world: Space.World = {
@@ -156,14 +156,52 @@ it.effect.skipIf(!spaceBuild)(
       const again = yield* drawn(world)
       expect(again.canvas.rgba).toEqual(once.canvas.rgba)
       const alphas = (rgba: Uint8Array) => new Set(rgba.filter((_, index) => index % 4 === 3))
-      expect(alphas(once.canvas.rgba)).toEqual(new Set([0, 255]))
-      const smooth = yield* drawn({ ...world, samples: 3 })
-      expect(alphas(smooth.canvas.rgba).size).toBeGreaterThan(2)
+      expect(alphas(once.canvas.rgba).size).toBeGreaterThan(2)
+      const hard = yield* drawn({ ...world, antialias: false })
+      expect(alphas(hard.canvas.rgba)).toEqual(new Set([0, 255]))
+      // A shutter's moments are averaged into one picture, so they draw their edges alike.
+      const canvas = { width: 10, height: 10, rgba: new Uint8Array(400) }
+      const mixed = Space.shutter({ samples: 2 }, (offset) => ({ ...world, antialias: offset > 0 }))
+      const disagree = yield* Effect.flip((yield* World.prepare).fill(canvas, mixed))
+      expect(disagree).toMatchObject({ _tag: "SourceError", reason: { _tag: "InvalidParamsError" } })
+      expect(disagree.message).toContain("same antialias")
 
       const missing = yield* Effect.flip(drawn({ camera: front, things: [{ mesh: "teapot", color: "#FFFFFF" }] }))
       expect(missing).toMatchObject({ _tag: "SourceError", source: "World", reason: { _tag: "DrawFailedError" } })
       expect(missing.message).toContain('No mesh is named "teapot"')
     }).pipe(Effect.provide(withGpu)),
+)
+
+it.effect.skipIf(!spaceBuild)("veils only what's behind a smooth edge with a clear thing behind it", () =>
+  Effect.gen(function* () {
+    // A ball before a black glass plane on nothing: the plane hides nothing of the ball, so the
+    // ball's edge keeps its color, outlined or not; only the uncovered part of each edge pixel shows
+    // the plane.
+    const ball: Space.Thing = { mesh: "ball", color: "#FFFFFF", position: [0, 0, 1] }
+    const glass: Space.Thing = {
+      mesh: "cube",
+      color: "#000000",
+      scale: [4, 4, 0.1],
+      material: { opacity: 0.5, roughness: 1 },
+    }
+    // A pixel's color premultiplied, as the edge's share of it.
+    const premultiplied = (rgba: Uint8Array, index: number) => ((rgba[index] ?? 0) * (rgba[index + 3] ?? 0)) / 255
+    for (const outline of [undefined, { color: "#FF0000", width: 1 }] as const) {
+      const looks = outline === undefined ? {} : { outline }
+      const bare = yield* drawn({ camera: front, things: [ball], ...looks })
+      const veiled = yield* drawn({ camera: front, things: [ball, glass], ...looks })
+      let edges = 0
+      let darkest = 0
+      for (let index = 0; index < bare.canvas.rgba.length; index += 4) {
+        const alpha = bare.canvas.rgba[index + 3] ?? 0
+        if (alpha === 0 || alpha === 255) continue
+        edges++
+        darkest = Math.max(darkest, premultiplied(bare.canvas.rgba, index) - premultiplied(veiled.canvas.rgba, index))
+      }
+      expect(edges).toBeGreaterThan(20)
+      expect(darkest).toBeLessThan(3)
+    }
+  }).pipe(Effect.provide(withGpu)),
 )
 
 it.effect.skipIf(!spaceBuild)("draws a world in a frame through a rasterizer, under a layer's dither", () =>

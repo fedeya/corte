@@ -33,8 +33,8 @@ class BenchmarkError extends Schema.TaggedError<BenchmarkError>()("BenchmarkErro
   cause: Schema.optionalKey(Schema.Defect()),
 }) {}
 
-type Backend = "resvg" | "skia-cpu" | "skia-metal"
-const backends: ReadonlyArray<Backend> = ["resvg", "skia-cpu", "skia-metal"]
+type Backend = "resvg" | "skia-cpu"
+const backends: ReadonlyArray<Backend> = ["resvg", "skia-cpu"]
 const frameName = (index: number) => `frame-${String(index).padStart(3, "0")}`
 
 const runProcess = Effect.fn("RasterBenchmark.runProcess")(function* (program: string, args: ReadonlyArray<string>) {
@@ -225,10 +225,13 @@ const summarize = (first: number, second: number, third: number) => {
 const benchmark = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem
   const path = yield* Path.Path
-  const binary = yield* path.fromFileUrl(new URL("../native/skia/target/release/video-skia-benchmark", import.meta.url))
+  const binary = yield* path.fromFileUrl(
+    new URL("../packages/skia/native/target/release/video-skia-benchmark", import.meta.url),
+  )
   if (!(yield* fs.exists(binary))) {
     return yield* new BenchmarkError({
-      message: "Build the benchmark first: cargo build --release --locked --manifest-path native/skia/Cargo.toml",
+      message:
+        "Build the benchmark first: cargo build --release --locked --manifest-path packages/skia/native/Cargo.toml",
     })
   }
   const script = yield* path.fromFileUrl(new URL(import.meta.url))
