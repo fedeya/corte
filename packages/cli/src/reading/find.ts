@@ -438,11 +438,12 @@ export const within = (box: Box, { width, height }: { readonly width: number; re
  * it: the time falls to the film's frame at or before it, and FFmpeg's `fps` filter gives that
  * frame the last of the video's whose own time, rounded to the nearest of the film's frames, isn't
  * past it. So a frame of the video may show a little before its time, never a whole frame. `times`
- * in order.
+ * in order. A time halfway between two film frames goes to the later, as FFmpeg rounds it, though
+ * the times, in floating point, fall a hair short of the half.
  */
 export const shownAt = (times: ReadonlyArray<number>, time: number, fps: number): number => {
   const slot = Math.floor(time * fps + 1e-6)
-  const slotOf = (index: number) => Math.round((times[index] ?? 0) * fps)
+  const slotOf = (index: number) => Math.floor((times[index] ?? 0) * fps + 0.5 + 1e-6)
   let low = 0
   let high = times.length - 1
   if (high < 0 || slotOf(0) > slot) return 0

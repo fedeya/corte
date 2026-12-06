@@ -174,6 +174,10 @@ describe("corte find", () => {
     ])
     // At the video's own rate, each frame at its time.
     expect([0, 0.039, 0.04].map((time) => Find.shownAt(times, time, 25))).toEqual([0, 0, 1])
+    // 60 fps in a film at 30: frame 131, at 2.18333… s, falls halfway between the film's 65 and 66,
+    // and FFmpeg rounds it to 66, so 65 shows 130; and frame 71 to 36, so 35 shows 70.
+    const sixty = Array.from({ length: 180 }, (_, frame) => (frame * 256) / 15_360)
+    expect([35, 65, 66].map((frame) => Find.shownAt(sixty, frame / 30, 30))).toEqual([70, 130, 132])
   })
 
   it("maps occurrences and changes to the film frames that show them, and where", () => {

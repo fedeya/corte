@@ -245,6 +245,16 @@ describe("corte find", () => {
       const box = { left: 40, top: 40, right: 100, bottom: 70 }
       expect(yield* Media.pictures(media, box, { indices: [25], times }, dark)).toEqual([false])
       expect(yield* Media.pictures(media, box, { indices: [26, 49], times }, dark)).toEqual([true, true])
+      // Each frame's time exact, as FFmpeg counts it, not as it prints it, six decimals: at 60 fps,
+      // frame 131 is 131 / 60 s, halfway between a film at 30's frames 65 and 66.
+      yield* ffmpeg(folder, ["-f", "lavfi", "-i", "color=c=white:s=64x36:r=60:d=3", "-c:v", "libx264", "sixty.mp4"])
+      const sixty = yield* Media.scan(yield* Media.probe(`${folder}/sixty.mp4`), {
+        left: 0,
+        top: 0,
+        right: 64,
+        bottom: 36,
+      })
+      expect(Math.abs((sixty.times[131] ?? 0) * 60 - 131)).toBeLessThan(1e-9)
       // The picture ends where its last frame stops showing, at 2 s, though its sound plays to 6 s.
       yield* ffmpeg(folder, [
         "-f",
