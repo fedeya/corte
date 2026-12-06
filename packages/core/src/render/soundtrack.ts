@@ -1,11 +1,28 @@
 import * as Duration from "effect/Duration"
 import type { FrameIndex, Spec } from "../composition.ts"
 import { compress, ducker } from "../internal/dsp/compressor.ts"
-import { type Channels, crush, drive, echo, equalizer, highpass, lowpass, tremolo } from "../internal/dsp/filters.ts"
-import { limiting } from "../internal/dsp/limiter.ts"
+import { gate, loudness } from "../internal/dsp/dynamics.ts"
+import {
+  type Channels,
+  crush,
+  drive,
+  echo,
+  equalizer,
+  highpass,
+  lowpass,
+  type Param,
+  shelf,
+  tremolo,
+  width,
+} from "../internal/dsp/filters.ts"
+import { limiter, limiting } from "../internal/dsp/limiter.ts"
+import { chorus, phaser } from "../internal/dsp/modulation.ts"
+import { panned } from "../internal/dsp/pan.ts"
 import { pitch } from "../internal/dsp/pitch.ts"
 import { resample } from "../internal/dsp/resample.ts"
 import { reverb } from "../internal/dsp/reverb.ts"
+import { type Resolved, valueAt } from "../internal/level.ts"
+import { type Knob, keptRange, knobs } from "../internal/mix-filter.ts"
 import * as Rate from "../internal/rate.ts"
 import { Filter, type Role } from "../internal/timeline.ts"
 
@@ -23,6 +40,11 @@ export type Curve = (seconds: number) => number
 export interface Stage {
   /** What its fades leave of the sound, at each second of the film, before its filters. */
   readonly fade?: Curve | undefined
+  /**
+   * The second of the film its filters' points count from, where it starts unless it says: the
+   * clip's own start, for a clip.
+   */
+  readonly origin?: number | undefined
   readonly filters: ReadonlyArray<Filter>
   readonly gain: number | Curve
   readonly pan?: number | Curve | undefined
@@ -69,91 +91,154 @@ const sourceOf = (channels: Channels): Channels => {
 }
 
 // A clip set left to right at `pan`, from -1 to 1, at each of its samples, the first of which is
-// sample `at` of the film. One channel, 3 dB down, goes by the constant-power pan law: all of it in
-// one ear at a side, as much in each in the middle. Two go by the W3C's StereoPannerNode: in the
-// middle as they are, toward a side the other ear's channel folded into that one's, by the same law.
-const panned = (channels: Channels, pan: number | Curve | undefined, at: number): Channels => {
-  const [left, right] = channels
-  if (left === undefined) return []
-  // Unpanned, one channel stays one, so a pan further on, a nest's, still pans it by its own law.
-  if (pan === undefined || pan === 0) return channels
-  const panAt = typeof pan === "number" ? () => pan : (index: number) => pan((at + index) / sampleRate)
-  const length = Math.max(left.length, right?.length ?? 0)
-  const [toLeft, toRight] = [new Float32Array(length), new Float32Array(length)]
-  for (let index = 0; index < length; index++) {
-    const p = Math.min(1, Math.max(-1, panAt(index)))
-    if (right === undefined) {
-      const angle = ((p + 1) * Math.PI) / 4
-      const sample = (left[index] ?? 0) * Math.SQRT2
-      toLeft[index] = sample * Math.cos(angle)
-      toRight[index] = sample * Math.sin(angle)
-      continue
-    }
-    const angle = ((p <= 0 ? p + 1 : p) * Math.PI) / 2
-    const [l, r] = [left[index] ?? 0, right[index] ?? 0]
-    if (p <= 0) {
-      toLeft[index] = l + r * Math.cos(angle)
-      toRight[index] = r * Math.sin(angle)
-    } else {
-      toLeft[index] = l * Math.cos(angle)
-      toRight[index] = r + l * Math.sin(angle)
-    }
-  }
-  return [toLeft, toRight]
-}
+// sample `at` of the film, by the pan laws `panned` follows.
+const pannedAt = (channels: Channels, pan: number | Curve | undefined, at: number): Channels =>
+  panned(channels, typeof pan === "function" ? (index) => pan((at + index) / sampleRate) : pan)
 
 // A clip turned by `curve` at each of its samples, the first of which is sample `at` of the film.
-const turned = (channels: Channels, curve: Curve, at: number): Channels =>
-  channels.map((samples) => samples.map((sample, index) => sample * curve((at + index) / sampleRate)))
+// The curve is worked out once a sample, for every channel.
+const turned = (channels: Channels, curve: Curve, at: number): Channels => {
+  const length = channels.reduce((longest, samples) => Math.max(longest, samples.length), 0)
+  const gains = new Float64Array(length)
+  for (let index = 0; index < length; index++) gains[index] = curve((at + index) / sampleRate)
+  return channels.map((samples) => samples.map((sample, index) => sample * (gains[index] ?? 0)))
+}
 
 // A clip through one stage of the way into the mix: its fades, its filters, its gain and its pan.
-const stage = (channels: Channels, { fade, filters, gain, pan }: Stage, at: number): Channels => {
+const stage = (
+  channels: Channels,
+  { fade, origin, filters, gain, pan }: Stage,
+  at: number,
+  start: number,
+): Channels => {
   const faded = fade === undefined ? channels : turned(channels, fade, at)
-  const filtered = filters.reduce(through, faded)
+  const from = origin ?? start / sampleRate
+  const filtered = filters.reduce((sound, filter) => through(sound, filter, at, from), faded)
   const louder =
     typeof gain === "number" ? (gain === 1 ? filtered : turned(filtered, () => gain, at)) : turned(filtered, gain, at)
-  return panned(louder, pan, at)
+  return pannedAt(louder, pan, at)
 }
 
 // The ceiling the mix is held under, -1.5 dB, with room left for an encoder; its look-ahead and
 // release, quick enough not to be heard pumping.
 const ceiling = { ceiling: 0.84, attack: 4, release: 65 }
 
-// A clip through one of its filters, at the mix's rate.
-const through = (channels: Channels, filter: Filter): Channels =>
-  Filter.match(filter, {
-    Highpass: ({ frequency }) => highpass(channels, sampleRate, frequency),
-    Lowpass: ({ frequency }) => lowpass(channels, sampleRate, frequency),
-    Eq: ({ frequency, gain, width }) => equalizer(channels, sampleRate, { frequency, gain, octaves: width }),
+// A knob at each sample of a clip whose first is sample `at` of the film: a number as it is, points
+// counted from `origin`, a second of the film, moving as the knob does.
+const knobAt = (level: Resolved, knob: Knob, at: number, origin: number): Param => {
+  if (typeof level === "number") return level
+  const value = valueAt(level, keptRange(knob), knob.scale)
+  return (index) => value((at + index) / sampleRate - origin)
+}
+
+// A knob that's a number, or one worked out from one at each sample.
+const mapped = (param: Param, map: (value: number) => number): Param =>
+  typeof param === "number" ? map(param) : (index) => map(param(index))
+
+// A clip through one of its filters, at the mix's rate, its first sample sample `at` of the film and
+// its knobs' points counted from `origin`, a second of the film.
+const through = (channels: Channels, filter: Filter, at: number, origin: number): Channels => {
+  const knob = (level: Resolved, which: Knob) => knobAt(level, which, at, origin)
+  return Filter.match(filter, {
+    Highpass: ({ frequency }) => highpass(channels, sampleRate, knob(frequency, knobs.Highpass.frequency)),
+    Lowpass: ({ frequency }) => lowpass(channels, sampleRate, knob(frequency, knobs.Lowpass.frequency)),
+    Eq: ({ frequency, gain, width: octaves }) =>
+      equalizer(channels, sampleRate, {
+        frequency: knob(frequency, knobs.Eq.frequency),
+        gain: knob(gain, knobs.Eq.gain),
+        octaves: knob(octaves, knobs.Eq.width),
+      }),
+    LowShelf: ({ frequency, gain }) =>
+      shelf(channels, sampleRate, {
+        frequency: knob(frequency, knobs.LowShelf.frequency),
+        gain: knob(gain, knobs.LowShelf.gain),
+        high: false,
+      }),
+    HighShelf: ({ frequency, gain }) =>
+      shelf(channels, sampleRate, {
+        frequency: knob(frequency, knobs.HighShelf.frequency),
+        gain: knob(gain, knobs.HighShelf.gain),
+        high: true,
+      }),
     // Held for as many of the mix's samples as one of the kept rate's lasts.
     Crush: ({ bits, sampleRate: kept }) =>
-      crush(channels, { bits, hold: Math.max(1, Math.min(250, sampleRate / kept)) }),
-    // From a threshold of -6 dB at a ratio of 1, untouched, to -30 dB at 10, made up by up to 12 dB.
-    Compress: ({ amount }) =>
-      compress(channels, {
-        sampleRate,
-        threshold: -(6 + 24 * amount),
-        ratio: 1 + 9 * amount,
-        knee: 9,
-        attack: 5,
-        release: 80,
-        makeup: 12 * amount,
+      crush(channels, {
+        bits: knob(bits, knobs.Crush.bits),
+        hold: mapped(knob(kept, knobs.Crush.sampleRate), (rate) => Math.max(1, Math.min(250, sampleRate / rate))),
       }),
+    // From a threshold of -6 dB at a ratio of 1, untouched, to -30 dB at 10, made up by up to 12 dB.
+    Compress: ({ amount }) => {
+      const settings = (value: number) => ({ threshold: -(6 + 24 * value), ratio: 1 + 9 * value, makeup: 12 * value })
+      const steady = typeof amount === "number" ? amount : 0
+      const moving = knob(amount, knobs.Compress.amount)
+      return compress(
+        channels,
+        { sampleRate, knee: 9, attack: 5, release: 80, ...settings(steady) },
+        typeof moving === "number" ? undefined : (index) => settings(moving(index)),
+      )
+    },
+    // A gate opens and closes on the clip's own level, not after any gain.
+    Gate: ({ threshold, release }) =>
+      gate(channels, sampleRate, {
+        threshold: knob(threshold, knobs.Gate.threshold),
+        release: Duration.toSeconds(release),
+      }),
+    // A sound's own peaks held as the mix holds its sum: a ceiling that moves is followed by holding
+    // the sound over it under 1, then turning it back.
+    Limit: ({ ceiling }) => {
+      const limit = { attack: 4, release: 65 }
+      const under = knob(ceiling, knobs.Limit.ceiling)
+      if (typeof under === "number") return limiter(channels, sampleRate, { ceiling: 10 ** (under / 20), ...limit })
+      const linear = (index: number) => 10 ** (under(index) / 20)
+      const held = limiter(
+        channels.map((samples) => samples.map((sample, index) => sample / linear(index))),
+        sampleRate,
+        { ceiling: 1, ...limit },
+      )
+      return held.map((samples) => samples.map((sample, index) => sample * linear(index)))
+    },
+    Loudness: ({ lufs }) => loudness(channels, lufs),
+    Chorus: ({ depth, frequency, wet }) =>
+      chorus(channels, sampleRate, {
+        depth: knob(depth, knobs.Chorus.depth),
+        frequency: knob(frequency, knobs.Chorus.frequency),
+        wet: knob(wet, knobs.Chorus.wet),
+      }),
+    Phaser: ({ depth, frequency }) =>
+      phaser(channels, sampleRate, {
+        depth: knob(depth, knobs.Phaser.depth),
+        frequency: knob(frequency, knobs.Phaser.frequency),
+      }),
+    Width: ({ amount }) => width(channels, knob(amount, knobs.Width.amount)),
     // A room is heard in both ears, each its own: one channel rings in both.
     Reverb: ({ tail, wet }) =>
       reverb(
         channels.length === 1 ? [channels[0] ?? new Float32Array(0), channels[0] ?? new Float32Array(0)] : channels,
         sampleRate,
-        { tail: Duration.toSeconds(tail), wet },
+        { tail: Duration.toSeconds(tail), wet: knob(wet, knobs.Reverb.wet) },
       ),
-    Pitch: ({ semitones }) => pitch(channels, semitones, sampleRate),
-    Tremolo: ({ frequency, depth }) => tremolo(channels, sampleRate, { frequency, depth }),
+    Pitch: ({ semitones }) => pitch(channels, knob(semitones, knobs.Pitch.semitones), sampleRate),
+    Tremolo: ({ frequency, depth }) =>
+      tremolo(channels, sampleRate, {
+        frequency: knob(frequency, knobs.Tremolo.frequency),
+        depth: knob(depth, knobs.Tremolo.depth),
+      }),
     // Pushed into a soft clipper, then brought back down near its own level.
-    Drive: ({ amount }) => drive(channels, { gain: 1 + 15 * amount, makeup: 1 / Math.sqrt(1 + 15 * amount) }),
+    Drive: ({ amount }) => {
+      const gain = mapped(knob(amount, knobs.Drive.amount), (value) => 1 + 15 * value)
+      return drive(channels, { gain, makeup: mapped(gain, (value) => 1 / Math.sqrt(value)) })
+    },
     // Four repeats, with room after the clip for them to ring out.
-    Echo: ({ delay, decay }) =>
-      echo(channels, sampleRate, { delay: Duration.toSeconds(delay), decay, repeats: 4, level: 0.9 }),
+    Echo: ({ delay, decay, spread }) =>
+      echo(channels, sampleRate, {
+        delay: Duration.toSeconds(delay),
+        decay: knob(decay, knobs.Echo.decay),
+        repeats: 4,
+        level: 0.9,
+        spread: knob(spread, knobs.Echo.spread),
+      }),
   })
+}
 
 /**
  * Where the mix puts things for `video`, or the film `window` is part of: the sample a frame's sound
@@ -221,10 +306,11 @@ const run = (
     const steady = typeof clip.gain === "number" && (clip.through ?? []).length === 0 ? clip.gain : 1
     const own = stage(
       sourceOf(atRate),
-      { filters: clip.filters, gain: steady === 1 ? clip.gain : 1, pan: clip.pan },
+      { origin: clip.origin, filters: clip.filters, gain: steady === 1 ? clip.gain : 1, pan: clip.pan },
+      at,
       at,
     )
-    const [left, right] = (clip.through ?? []).reduce((channels, outer) => stage(channels, outer, at), own)
+    const [left, right] = (clip.through ?? []).reduce((channels, outer) => stage(channels, outer, at, at), own)
     // Never panned, one channel is heard as much in each ear, as the middle of the pan law has it.
     const channels = left === undefined ? [] : [left, right ?? left]
     return { at, channels, gain: steady, bus: busOf(clip.role) }

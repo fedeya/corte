@@ -69,7 +69,8 @@ export const reduction = (level: number, { threshold, ratio, knee }: Pick<Duckin
  * turned by, in linear terms, with `makeup` dB on top. It keeps its state from one block to the next,
  * so a whole film can be followed a block at a time.
  */
-const follower = (settings: Ducking, makeup: number, channels: number) => {
+const follower = (settings: Ducking, makeup: number, channels: number, moving?: Moving) => {
+  if (moving !== undefined) return movingFollower(settings, channels, moving)
   const { sampleRate, threshold, knee } = settings
   const mean = 1 - coefficient(averaging, sampleRate)
   const attack = coefficient(settings.attack / 1000, sampleRate)
@@ -97,6 +98,32 @@ const follower = (settings: Ducking, makeup: number, channels: number) => {
   }
 }
 
+/** A compressor's threshold, ratio and makeup at each sample, from the first it follows. */
+export type Moving = (index: number) => Pick<Compression, "threshold" | "ratio" | "makeup">
+
+/** The follower with a threshold, a ratio and a makeup that move, each at the sample it turns. */
+const movingFollower = (settings: Ducking, channels: number, moving: Moving) => {
+  const { sampleRate, knee } = settings
+  const mean = 1 - coefficient(averaging, sampleRate)
+  const attack = coefficient(settings.attack / 1000, sampleRate)
+  const release = coefficient(settings.release / 1000, sampleRate)
+  const doubled = 2 / Math.max(1, channels)
+  let smooth = 0
+  let power = 0
+  let held = 0
+  let followed = 0
+  return (sums: Float64Array, count: number, out: Float32Array) => {
+    for (let index = 0; index < count; index++, followed++) {
+      const { threshold, ratio, makeup } = moving(followed)
+      smooth += mean * ((sums[index] ?? 0) * doubled - smooth)
+      power += mean * (smooth - power)
+      const target = power > 0 ? curve((decibelsPerNeper / 2) * Math.log(power) - threshold, 1 - 1 / ratio, knee) : 0
+      held = target > held ? attack * held + (1 - attack) * target : release * held + (1 - release) * target
+      out[index] = Math.exp((makeup - held) / decibelsPerNeper)
+    }
+  }
+}
+
 // Each sample's power from `start` to `end` of `key`, summed over its channels, into `sums`: a channel
 // at a time, each only as far as it runs, since reading past a typed array's end would leave the
 // engine's fast path.
@@ -115,9 +142,9 @@ const power = (key: Channels, start: number, end: number, sums: Float64Array) =>
  * The gain each sample of `main` is turned by, in linear terms, from the level of `key`, with
  * `makeup` dB on top. Where `key` runs out it counts as silence.
  */
-const gains = (key: Channels, length: number, settings: Ducking, makeup: number): Float32Array => {
+const gains = (key: Channels, length: number, settings: Ducking, makeup: number, moving?: Moving): Float32Array => {
   const out = new Float32Array(length)
-  const follow = follower(settings, makeup, key.length)
+  const follow = follower(settings, makeup, key.length, moving)
   const sums = new Float64Array(Math.min(block, length))
   for (let start = 0; start < length; start += block) {
     const end = Math.min(length, start + block)
@@ -158,9 +185,12 @@ const apply = (channels: Channels, gain: Float32Array): Channels =>
 
 const longest = (channels: Channels) => channels.reduce((length, samples) => Math.max(length, samples.length), 0)
 
-/** `channels` compressed together, by their own combined level, then made up by `makeup` dB. */
-export const compress = (channels: Channels, settings: Compression): Channels =>
-  apply(channels, gains(channels, longest(channels), settings, settings.makeup))
+/**
+ * `channels` compressed together, by their own combined level, then made up by `makeup` dB; with
+ * `moving`, by the threshold, ratio and makeup it gives at each sample instead.
+ */
+export const compress = (channels: Channels, settings: Compression, moving?: Moving): Channels =>
+  apply(channels, gains(channels, longest(channels), settings, settings.makeup, moving))
 
 /**
  * `main` turned down by how loud `key` is, as a sidechain: the music under the voices. `main` comes

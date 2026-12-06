@@ -1,5 +1,5 @@
 import FFT from "fft.js"
-import type { Channels } from "./filters.ts"
+import type { Channels, Param } from "./filters.ts"
 
 // `Mix.reverb`: a space's sound, made by convolving with one, as the FFmpeg graph corte mixed with
 // before made it: noise in each ear, apart so it's wide, dying away by 60 dB over its tail, scaled
@@ -72,16 +72,28 @@ const convolve = (samples: Float32Array, response: Float64Array): Float32Array =
 export const reverb = (
   channels: Channels,
   sampleRate: number,
-  { tail, wet }: { readonly tail: number; readonly wet: number },
+  { tail, wet }: { readonly tail: number; readonly wet: Param },
 ): Channels => {
   // The graph wrote the tail's length to the millisecond, and its decay and scale from the tail.
   const pad = Math.round(Number(tail.toFixed(3)) * sampleRate)
-  const dry = Number(Math.cos((wet * Math.PI) / 2).toFixed(4))
-  const space = Number(Math.sin((wet * Math.PI) / 2).toFixed(4))
+  if (typeof wet === "number") {
+    const dry = Number(Math.cos((wet * Math.PI) / 2).toFixed(4))
+    const space = Number(Math.sin((wet * Math.PI) / 2).toFixed(4))
+    return channels.map((samples, channel) => {
+      const padded = new Float32Array(samples.length + pad)
+      padded.set(samples)
+      const wetted = convolve(padded, ear(channel + 1, tail, pad, sampleRate))
+      return padded.map((sample, index) => sample * dry + (wetted[index] ?? 0) * space)
+    })
+  }
+  // A wet that moves crossfades the dry sound and the space as they're heard, at the same power.
   return channels.map((samples, channel) => {
     const padded = new Float32Array(samples.length + pad)
     padded.set(samples)
     const wetted = convolve(padded, ear(channel + 1, tail, pad, sampleRate))
-    return padded.map((sample, index) => sample * dry + (wetted[index] ?? 0) * space)
+    return padded.map((sample, index) => {
+      const turn = (wet(index) * Math.PI) / 2
+      return sample * Math.cos(turn) + (wetted[index] ?? 0) * Math.sin(turn)
+    })
   })
 }

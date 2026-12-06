@@ -11,7 +11,7 @@ import * as Animation from "../animation.ts"
 // to the value's range: a gain never below silence, a pan never past a side.
 
 /** A length of time, as `"1 second"`: a bare number isn't one, since a Duration reads it as milliseconds. */
-type Time = Exclude<Duration.Input, number | bigint>
+export type Time = Exclude<Duration.Input, number | bigint>
 
 /**
  * A point of an envelope: `[at, value]`, or `[at, value, easing]` to ease the way to it. `at` is a
@@ -49,19 +49,30 @@ export type Level<At extends string = never> = number | Envelope<At>
  */
 export type Fade = Time | { readonly over: Time; readonly easing?: Animation.EasingName | undefined }
 
-/** The values a level may take, a gain's from 0 up and a pan's from -1 to 1, and how to say so. */
+/**
+ * The values a level may take, a gain's from 0 up and a pan's from -1 to 1, whole numbers only when
+ * `whole`, and how to say so.
+ */
 export interface Range {
   readonly minimum: number
   readonly maximum: number
   readonly says: string
+  readonly whole?: boolean
 }
+
+/**
+ * How a level moves between its points: a gain in decibels, so a fade sounds even; a frequency or a
+ * rate by its logarithm, so a sweep climbs as many octaves a second all the way; anything else, a
+ * pan, an amount or a value already in decibels, in a straight line.
+ */
+export type Scale = "decibels" | "logarithm" | "linear"
 
 export const gainRange: Range = { minimum: 0, maximum: Number.POSITIVE_INFINITY, says: "a gain is a number from 0 up" }
 export const panRange: Range = { minimum: -1, maximum: 1, says: "a pan is from -1, left, to 1, right" }
 
 /** A level as the timing keeps it: a value in `range`, or points from a Duration of 0 up, in order. */
-const levelSchema = (range: Range) => {
-  const from = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(range.minimum))
+export const levelSchema = (range: Range) => {
+  const from = (range.whole === true ? Schema.Int : Schema.Finite).check(Schema.isGreaterThanOrEqualTo(range.minimum))
   const Value = Number.isFinite(range.maximum) ? from.check(Schema.isLessThanOrEqualTo(range.maximum)) : from
   const Moving = Schema.TupleWithRest(Schema.Tuple([Schema.Tuple([Schema.Duration, Value])]), [
     Schema.Union([
@@ -101,13 +112,17 @@ export type ResolvedFade = typeof FadeSchema.Type
  */
 export type PointTimes = ReadonlyMap<string, Duration.Duration | string>
 
-const inRange = (value: number, { minimum, maximum }: Range) =>
-  Number.isFinite(value) && value >= minimum && value <= maximum
+export const inRange = (value: number, { minimum, maximum, whole }: Range) =>
+  Number.isFinite(value) && value >= minimum && value <= maximum && (whole !== true || Number.isInteger(value))
 
 const isEasing = Schema.is(Animation.EasingNames)
 
 // A Duration said in words, as `"1 second"`, when it's one.
 const fromWords = Schema.decodeUnknownOption(Schema.DurationFromString)
+
+/** A time as a Duration, in words or as one, when it's one. */
+export const timeOf = (time: Time): Option.Option<Duration.Duration> =>
+  typeof time === "string" ? fromWords(time) : Duration.fromInput(time)
 
 const say = (value: unknown) =>
   Duration.isDuration(value) ? Duration.format(value) : typeof value === "string" ? `"${value}"` : String(value)
@@ -218,12 +233,15 @@ export const isSilent = (level: Resolved) =>
 export const isSteady = (level: Resolved): level is number => typeof level === "number"
 
 /**
- * A level's value `seconds` after what it moves starts: a gain moving in decibels, anything else as
- * it is, held to `range` whatever its easings do.
+ * A level's value `seconds` after what it moves starts, moving by its `scale`, held to `range`
+ * whatever its easings do.
  */
-export const valueAt = (level: Resolved, range: Range, gain: boolean): ((seconds: number) => number) => {
+export const valueAt = (level: Resolved, range: Range, scale: Scale): ((seconds: number) => number) => {
   if (typeof level === "number") return () => level
-  const heard = (value: number) => (gain ? decibels(value) : value)
+  const heard = (value: number) =>
+    scale === "decibels" ? decibels(value) : scale === "logarithm" ? Math.log(value) : value
+  const back = (value: number) =>
+    scale === "decibels" ? linear(value) : scale === "logarithm" ? Math.exp(value) : value
   const [first, ...rest] = level
   const points: readonly [readonly [number, number], ...Array<Animation.Point>] = [
     [Duration.toSeconds(first[0]), heard(first[1])],
@@ -233,7 +251,7 @@ export const valueAt = (level: Resolved, range: Range, gain: boolean): ((seconds
   ]
   return (seconds) => {
     const value = Animation.interpolate(seconds, points)
-    return Math.min(range.maximum, Math.max(range.minimum, gain ? linear(value) : value))
+    return Math.min(range.maximum, Math.max(range.minimum, back(value)))
   }
 }
 
