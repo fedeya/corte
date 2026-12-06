@@ -604,7 +604,7 @@ const identity = <A>(a: A) => a
  *
  * @category models
  */
-export interface Options<Sources extends Pixels.Any = Pixels.Source<never>> {
+export interface Options<Sources extends Pixels.Any = Pixels.Source<never> | Pixels.Filter<never>> {
   /**
    * The faces text is set in, made with `Assets.font` or `GoogleFonts`: `.style({ font: Bold })`
    * sets text in one. Text that names none is set in the first, and a face that lacks a character
@@ -624,7 +624,7 @@ export interface Options<Sources extends Pixels.Any = Pixels.Source<never>> {
    * `pixels` node names a `Pixels.source` and a layer's `filters` a `Pixels.filter`. What any of them
    * needs to get ready, such as `Pixels.Gpu` or a service of the film's own, the composition needs,
    * `Pixels.Services<Sources>`, `Sources` being the union of the list's sources, inferred: an
-   * annotation `Assets.Options` takes only sources that need nothing. The same one declared twice
+   * annotation `Assets.Options` takes only sources and filters that need nothing. The same one declared twice
    * gets ready once. corte's own filters need no declaring, and their names, `corte/Dither` and the
    * others, are taken.
    */

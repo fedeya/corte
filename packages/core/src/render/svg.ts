@@ -2343,6 +2343,18 @@ const onLayer =
 // Params a frame leaves out are an empty struct; any it gives, `null` included, are given as they are.
 const given = (params: Schema.Json | undefined): Schema.Json => (params === undefined ? {} : params)
 
+// How far a layer's filters read past it, in its units: the sum of their reaches.
+const reachOf = (filters: ReadonlyMap<string, Pixels.FilterDrawer>) =>
+  Effect.fnUntraced(function* ({ layer, path }: LayerPlacement) {
+    let reach = 0
+    for (const { filter, params } of layer.filters ?? []) {
+      const drawer = filters.get(filter)
+      if (drawer === undefined) return yield* new MissingAsset({ kind: "filter", key: filter })
+      reach += yield* drawer.reach(given(params)).pipe(Effect.mapError(onLayer(path)))
+    }
+    return reach
+  })
+
 /**
  * Draws a frame's layers and its pixels from sources, innermost first, for `render` to show. A
  * rasterizer passes `draw`, which draws a frame whose own layers are already drawn as straight
@@ -2370,15 +2382,7 @@ export const resolveLayers = <E>({
 }): Effect.Effect<Layers, E | MissingAsset | Pixels.SourceError | OutOfReachError | TextWithoutFontError> =>
   resolveWith<Uint8Array, E | MissingAsset | Pixels.SourceError>(scene, fonts, {
     frame: draw,
-    reach: Effect.fnUntraced(function* ({ layer, path }) {
-      let reach = 0
-      for (const { filter, params } of layer.filters ?? []) {
-        const drawer = filters.get(filter)
-        if (drawer === undefined) return yield* new MissingAsset({ kind: "filter", key: filter })
-        reach += yield* drawer.reach(given(params)).pipe(Effect.mapError(onLayer(path)))
-      }
-      return reach
-    }),
+    reach: reachOf(filters),
     layer: Effect.fnUntraced(function* ({ layer, path }, plan, pixels) {
       const { width, height } = plan.frame
       if (pixels.length !== width * height * 4) {
@@ -2429,17 +2433,20 @@ export const reach = Effect.fnUntraced(function* ({
   scene,
   fonts,
   hrefs,
+  filters,
 }: {
   readonly scene: Drawn.Frame
   /** The declared fonts: the keys text may name, their faces, and the metrics boxes are sized with. */
   readonly fonts: Metrics.Fonts
   /** The frame's pictures and pixels; empty links will do, as nothing is drawn. */
   readonly hrefs: Hrefs
+  /** The declared filters, corte's own included: a layer's is drawn as far past the frame as they read. */
+  readonly filters: ReadonlyMap<string, Pixels.FilterDrawer>
 }) {
   const write = (frame: Drawn.Frame, layers: Layers) => render({ scene: frame, fonts, hrefs, layers, backend: "resvg" })
-  const layers = yield* resolveWith(scene, fonts, {
+  const layers = yield* resolveWith<string, DrawError | Pixels.SourceError>(scene, fonts, {
     frame: write,
-    reach: () => Effect.succeed(0),
+    reach: reachOf(filters),
     layer: () => Effect.succeed(""),
     pixels: () => Effect.succeed(""),
   })

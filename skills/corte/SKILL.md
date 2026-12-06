@@ -108,7 +108,7 @@ After every edit:
    and line where it plays, at its real length, and warnings. Check structure and pacing here
    before looking at pixels.
 3. `bunx corte check Film.ts --safe-area 0.05` (`0.15,0.18,0.35,0.11` at 9:16): every font,
-   image, video or source a frame draws that the assets don't declare, which a render would stop
+   image, video, source or filter a frame draws that the assets don't declare, which a render would stop
    at, text that doesn't fit its box or holds still past the frame, the safe area or its texture's
    edge, characters its font lacks. Fix what it names and run it again until it's clean.
 4. `bunx corte strip Film.ts --scene <shot> --frames <key poses> --output out/<shot>.png`, with

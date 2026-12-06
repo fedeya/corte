@@ -13,6 +13,7 @@ const Mono = Assets.font("Mono", new URL("./fixtures/JetBrainsMono-Medium.ttf", 
 const Bungee = Assets.font("Bungee", new URL("../examples/turbina/assets/fonts/Bungee-Regular.ttf", import.meta.url))
 const VT = Assets.font("VT", new URL("../examples/cuadro/assets/fonts/VT323-Regular.ttf", import.meta.url))
 const Stripes = Pixels.source("Stripes", { params: Schema.Struct({}), draw: ({ rgba }) => rgba.fill(255) })
+const Glow = Pixels.filter("Glow", { params: Schema.Struct({}), draw: () => {} })
 
 const Busy = Video.view({
   name: "Busy",
@@ -26,7 +27,11 @@ const Busy = Video.view({
         .style({ font: Mono })
         .children("code"),
       frame < 5 ? h.image.source(Wave).geometry({ at: { x: 0, y: 0 }, width: 10, height: 10 }) : null,
-      h.pixels.source(Stripes.with({})).geometry({ at: { x: 0, y: 0 }, width: 10, height: 10 }),
+      // corte's own filters are always declared; a film's own is declared in assets.sources.
+      h.layer
+        .geometry({ at: { x: 0, y: 0 }, width: 10, height: 10 })
+        .style({ filters: [Scene.Filter.Grain({ amount: 0.1 }), Glow.with({})] })
+        .children(h.pixels.source(Stripes.with({})).geometry({ at: { x: 0, y: 0 }, width: 10, height: 10 })),
     )
   },
 })
@@ -56,7 +61,7 @@ const prepare = (declared: Assets.Options) =>
   )
 
 describe("corte check", () => {
-  it.effect("names each undeclared font, image and source once, with its frames, and each frame that fails", () =>
+  it.effect("names each undeclared font, image, filter and source once, and each frame that fails", () =>
     Effect.gen(function* () {
       const report = yield* Check.check(yield* prepare(assets))
       expect(report.frames).toBe(10)
@@ -71,8 +76,12 @@ describe("corte check", () => {
       ).toEqual([
         ["font", "Mono", 0, 9, 9],
         ["image", "Wave", 0, 4, 5],
+        ["filter", "Glow", 0, 9, 9],
         ["source", "Stripes", 0, 9, 9],
       ])
+      expect(report.undeclared[2]?.message).toBe(
+        'Filter "Glow" isn\'t declared: add the filter it names to assets.sources',
+      )
       expect(report.undeclared[1]?.message).toBe(
         'Image "Wave" isn\'t declared: add the value Assets.image("Wave", …) makes to assets.images',
       )
@@ -264,7 +273,7 @@ describe("corte check", () => {
 
   it.effect("finds nothing once all of it is declared", () =>
     Effect.gen(function* () {
-      const declared = { fonts: [...(assets.fonts ?? []), Mono], images: [Wave], sources: [Stripes] }
+      const declared = { fonts: [...(assets.fonts ?? []), Mono], images: [Wave], sources: [Stripes, Glow] }
       const report = yield* Check.check(yield* prepare(declared))
       expect(report.undeclared).toEqual([])
       expect(report.broken.map(({ firstFrame }) => firstFrame)).toEqual([7])
