@@ -1,5 +1,5 @@
 // What the terminal shows, as values: colours, a frame's pixels sampled for a cell, the render as
-// it stands and the measures written about it. Pure, for the views in `footer.ts` and `cards.ts`
+// it stands and the measures written about it. Pure, for the views in `footer.ts` and `cards/`
 // to lay out.
 
 /** A colour as `0xRRGGBB`. */

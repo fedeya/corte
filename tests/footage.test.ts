@@ -6,7 +6,7 @@ import { Assets, Composition, Film, Footage, Mix, Moment, Movie, Resvg, Sound, V
 import { soundtrack } from "../packages/core/src/internal/film-sound.ts"
 import { read } from "../packages/core/src/internal/wav.ts"
 import { clipsOf } from "./fixtures/mix.ts"
-import * as Check from "../packages/cli/src/check.ts"
+import * as Check from "../packages/cli/src/reading/check.ts"
 import { services } from "./support.ts"
 
 // Footage: a clip of a video, its picture and its sound placed in film time from one mapping.

@@ -9,7 +9,7 @@ import * as Queue from "effect/Queue"
 import * as Schema from "effect/Schema"
 import * as Scope from "effect/Scope"
 import * as Stdio from "effect/Stdio"
-import * as Cards from "./cards.ts"
+import * as Cards from "./cards/index.ts"
 import * as Footer from "./footer.ts"
 
 // The terminal a person runs a command at, while the command runs: a footer that shows what it's

@@ -12,7 +12,7 @@ import * as Clips from "@corte/core/internal/footage-clip"
 import type * as Scene from "@corte/core/Scene"
 import * as Scenes from "@corte/core/internal/scenes"
 import * as Svg from "@corte/core/internal/svg"
-import { problemOf } from "./report.ts"
+import { problemOf } from "../terminal/report.ts"
 
 // What `corte check` finds without drawing a pixel: it builds every frame's Scene IR, as a render
 // would, and names what a frame draws that the composition never declared, and the frames that

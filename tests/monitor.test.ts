@@ -2,11 +2,11 @@ import { stripVTControlCharacters } from "node:util"
 import { OpenTuiTest } from "@effect/ui-opentui/testing"
 import { describe, expect, it } from "@effect/vitest"
 import { ConfigProvider, Console, Effect, Sink, Stdio, Stream } from "effect"
-import * as Footer from "../packages/cli/src/footer.ts"
-import * as Monitor from "../packages/cli/src/monitor.ts"
-import * as Screen from "../packages/cli/src/screen.ts"
-import * as Terminal from "../packages/cli/src/terminal.ts"
-import * as Tui from "../packages/cli/src/tui.ts"
+import * as Footer from "../packages/cli/src/terminal/footer.ts"
+import * as Monitor from "../packages/cli/src/terminal/monitor.ts"
+import * as Screen from "../packages/cli/src/terminal/screen.ts"
+import * as Terminal from "../packages/cli/src/terminal/terminal.ts"
+import * as Tui from "../packages/cli/src/terminal/tui.ts"
 
 // A 16×9 picture, a gradient from red to blue.
 const picture = (width = 16, height = 9): Screen.Picture => {

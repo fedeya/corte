@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import * as Snapshot from "../packages/cli/src/snapshot.ts"
+import * as Snapshot from "../packages/cli/src/reading/snapshot.ts"
 
 // Approved frames compared with frames drawn now, pixel by pixel, without a film.
 

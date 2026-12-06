@@ -14,11 +14,11 @@ import * as Flag from "effect/cli/Flag"
 import * as Prompt from "effect/cli/Prompt"
 import * as TerminalCapabilities from "effect/cli/TerminalCapabilities"
 import * as FetchHttpClient from "effect/http/FetchHttpClient"
-import * as Credits from "./credits.ts"
-import * as Generate from "./generate.ts"
-import * as Generators from "./generators.ts"
-import { answering, Json, quoted, say } from "./report.ts"
-import * as Sheet from "./sheet.ts"
+import * as Credits from "../generate/credits.ts"
+import * as Generate from "../generate/pictures.ts"
+import * as Generators from "../generate/generators.ts"
+import { answering, Json, quoted, say } from "../terminal/report.ts"
+import * as Sheet from "../generate/sheet.ts"
 
 // The commands that make a film's pictures: cut a subject out, or ask a generator for one. Each
 // takes the fewest decisions it can (a size in pixels, a prompt), answers in one JSON object with
