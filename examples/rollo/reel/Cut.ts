@@ -54,21 +54,24 @@ const Sign = (h: Video.H, f: Format, at: CloseUps, t: number) => {
   // The chalkboard in its hands: its middle as shares of the drawing, from its feet.
   const bx = at.x + 0.006 * tall
   const by = ground - 0.435 * tall * squash
-  const written = Math.floor(linear(t, 4.3, 5.3) * 13)
-  const first = "bun add".slice(0, written)
-  const second = "corte".slice(0, Math.max(0, written - 8))
+  // corte is on npm as corte-video for now: the alias installs it under its own name.
+  const lines = ["bun add", "corte@npm:", "corte-video"]
+  const letters = lines.join("").length
+  const written = Math.floor(linear(t, 4.3, 5.8) * letters)
   const chalk = (text: string, y: number) =>
     h.label
       .geometry({ x: bx, y })
-      .style({ font: typeFont, fontSize: 44 * at.sign.size, fill: color.paper, anchor: "middle" })
+      .style({ font: typeFont, fontSize: 34 * at.sign.size, fill: color.paper, anchor: "middle" })
       .children(text)
   return h.group(
     Stage(h, f, false),
     Curtains(h, f, 1, 0),
     Spotlight(h, f, at.x, 1, 420 * at.sign.size),
     Crowned(h, "clac-sign", at.x, ground, tall, squash),
-    chalk(first, by - 10 * at.sign.size),
-    chalk(second, by + 42 * at.sign.size),
+    ...lines.map((line, index) => {
+      const before = lines.slice(0, index).join("").length
+      return chalk(line.slice(0, Math.max(0, written - before)), by + (index * 38 - 22) * at.sign.size)
+    }),
   )
 }
 

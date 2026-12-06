@@ -40,7 +40,7 @@ export const told: ReadonlyArray<Beat> = [
   { card: "(Mostly.)" },
   { happens: "Clac, close, laughing, doesn't bother to look sweet any more." },
   { card: "Your turn! Hand it to your agent." },
-  { happens: "Clac holds up a chalkboard: “bun add corte”." },
+  { happens: "Clac holds up a chalkboard: “bun add corte@npm:corte-video”." },
   { card: "And if anything in your film isn't needed…" },
   { happens: "The iris closes on Clac's other face, and it lunges at the camera. Snap." },
   { card: "THAT'S A CUT." },

@@ -490,7 +490,7 @@ export const Corte: Part = (h, { frame }, ctx) => {
             anchor: "middle",
             box: { fill: "#0E0C16", padding: { x: 30, y: 14 }, radius: 14, stroke: { color: "#3A3550", width: 2 } },
           })
-          .children(h.span.style({ fill: lime }).children("$ "), "bun add corte"),
+          .children(h.span.style({ fill: lime }).children("$ "), "bun add corte@npm:corte-video"),
       ),
   )
   return h.group(

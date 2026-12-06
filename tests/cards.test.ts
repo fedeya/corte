@@ -184,7 +184,13 @@ const cards: ReadonlyArray<Cards.Shown> = [
     summary: "corte generate --with auto uses chatgpt.",
     checks: [
       { id: "ffmpeg", ok: true, detail: "9.0.2", for: "rendering movies" },
-      { id: "skia", ok: false, detail: "no Skia build", for: "--backend skia-cpu", next: "bun add corte" },
+      {
+        id: "skia",
+        ok: false,
+        detail: "no Skia build",
+        for: "--backend skia-cpu",
+        next: "bun add corte@npm:corte-video",
+      },
     ],
   },
   { _tag: "Problem", message: "Frame 99999 is outside [0, 236)", next: "corte timeline Film.ts" },
