@@ -114,9 +114,7 @@ const DrawEyes = (h: Video.H, eyes: Eyes, frame: number) => {
 /** A checkerboard of magenta and black squares over the whole skin, `cell` pixels each. */
 const Checkerboard = (h: Video.H, cell: number, offset: number) => {
   const cells = Math.ceil(size / cell)
-  const squares: Array<Video.Content> = [
-    h.rect.geometry({ at: { x: 0, y: 0 }, width: size, height: size }).style({ fill: "#000000" }),
-  ]
+  const squares: Array<Video.Content> = [h.rect.geometry({ width: "fill", height: "fill" }).style({ fill: "#000000" })]
   for (let row = 0; row <= cells; row++) {
     for (let col = 0; col <= cells; col++) {
       if ((row + col) % 2 === 0) {
@@ -141,7 +139,7 @@ export const Skin = (
     .name(name)
     .geometry({ width: size, height: size })
     .children(
-      h.image.source(SpotTexture).geometry({ at: { x: 0, y: 0 }, width: size, height: size }),
+      h.image.source(SpotTexture).geometry({ width: "fill", height: "fill" }),
       // Crawling spots: dark blobs that wander over her, away from her face.
       crawl <= 0
         ? h.group()
@@ -173,11 +171,11 @@ export const Skin = (
             .style({ blend: "color", opacity: Math.min(1, rainbow) })
             .children(
               h.rect
-                .geometry({ at: { x: 0, y: 0 }, width: size, height: size })
+                .geometry({ width: "fill", height: "fill" })
                 .style({
                   fill: Scene.Gradient.Linear({
                     from: { x: 0, y: 0 },
-                    to: { x: size, y: size },
+                    to: { x: "100%", y: "100%" },
                     stops: Array.from({ length: 7 }, (_, index) => ({
                       offset: index / 6,
                       color: `hsl(${hue + index * 60} 100% 55%)`,

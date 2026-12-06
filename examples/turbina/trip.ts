@@ -7,6 +7,7 @@ import {
   beatNow,
   cream,
   filmTime,
+  full,
   ink,
   magenta,
   mix,
@@ -123,6 +124,7 @@ export const Efecto = Video.view({
     const open = Animation.progress(frame, 0, 26, "easeOut")
     return h.group(
       h.group
+        .geometry(full)
         .style({ color: { saturate: 1 + 0.8 * level, contrast: 1 + 0.35 * level } })
         .children(
           TripView(
@@ -154,9 +156,9 @@ export const Efecto = Video.view({
           ),
         ),
       Vignette(h, 0.5),
-      h.rect.geometry({ at: { x: 0, y: 0 }, width: 1920, height: 1080 }).style({ fill: "#000000", opacity: 1 - open }),
+      h.rect.geometry(full).style({ fill: "#000000", opacity: 1 - open }),
       h.rect
-        .geometry({ at: { x: 0, y: 0 }, width: 1920, height: 1080 })
+        .geometry(full)
         .style({ fill: "#FFFFFF", opacity: 0.25 * kick + Animation.progress(frame, 400, 20, "easeIn") }),
     )
   },
@@ -227,6 +229,7 @@ export const Bit = Video.view({
     )
     return h.group(
       h.layer
+        .geometry(full)
         .style({
           resolution: resolution,
           sampling: "pixelated",
@@ -234,20 +237,22 @@ export const Bit = Video.view({
         })
         .children(
           h.group
+            .geometry(full)
             .style({ color: { contrast: 1.35, brightness: 1.1 } })
             .children(PampaView(h, world, [Skin(h, { frame, missing: 1, eyes: "wide" })])),
         ),
-      h.group
-        .geometry({ at: { x: 82, y: 96 }, anchor: { y: "baseline" } })
-        .overlap({ padding: { x: 14, y: 8 } })
-        .style({ fill: palette.colors[0] })
-        .children(
-          h.label
-            .style({ fontSize: 34, fill: palette.colors.at(-1) ?? cream, font: Mono, letterSpacing: 6 })
-            .children(
-              `PALETTE: ${palette.name} · ${palette.colors.length} COLORS · ${Math.round(1920 * resolution)}×${Math.round(1080 * resolution)}`,
-            ),
-        ),
+      h.group.overlap({ padding: { left: 82, top: 50 } }).children(
+        h.group
+          .overlap({ padding: { x: 14, y: 8 } })
+          .style({ fill: palette.colors[0] })
+          .children(
+            h.label
+              .style({ fontSize: 34, fill: palette.colors.at(-1) ?? cream, font: Mono, letterSpacing: 6 })
+              .children(
+                `PALETTE: ${palette.name} · ${palette.colors.length} COLORS · ${Math.round(1920 * resolution)}×${Math.round(1080 * resolution)}`,
+              ),
+          ),
+      ),
     )
   },
 })
@@ -399,29 +404,34 @@ const spiralPath = (turns: number, reach: number, arm: number) => {
 const Sunburst = (h: Video.H, time: number, colors: readonly [string, string]) => {
   const rays = 24
   const turn = time * 27
-  return h.group.geometry({ at: { x: 960, y: 540 } }).children(
-    h.rect.geometry({ at: { x: -1200, y: -800 }, width: 2400, height: 1600 }).style({ fill: colors[0] }),
-    h.group.style({ transform: { origin: { x: 0, y: 0 }, rotation: turn } }).children(
-      ...Array.from({ length: rays / 2 }, (_, index) => {
-        const a = (index * 2 * Math.PI * 2) / rays
-        const b = a + (Math.PI * 2) / rays
-        return h.path
-          .d(`M 0 0 L ${Math.cos(a) * 1800} ${Math.sin(a) * 1800} L ${Math.cos(b) * 1800} ${Math.sin(b) * 1800} Z`)
-          .style({ fill: colors[1] })
+  return h.group
+    .geometry(full)
+    .style({ fill: colors[0], clip: "box" })
+    .children(
+      h.group
+        .geometry({ at: { x: "50%", y: "50%" } })
+        .style({ transform: { origin: { x: 0, y: 0 }, rotation: turn } })
+        .children(
+          ...Array.from({ length: rays / 2 }, (_, index) => {
+            const a = (index * 2 * Math.PI * 2) / rays
+            const b = a + (Math.PI * 2) / rays
+            return h.path
+              .d(`M 0 0 L ${Math.cos(a) * 1800} ${Math.sin(a) * 1800} L ${Math.cos(b) * 1800} ${Math.sin(b) * 1800} Z`)
+              .style({ fill: colors[1] })
+          }),
+        ),
+      h.ellipse.geometry({ align: "center", width: 2600, height: 2600 }).style({
+        fill: Scene.Gradient.Radial({
+          center: { x: "50%", y: "50%" },
+          radius: 1100,
+          stops: [
+            { offset: 0, color: ink, opacity: 0.6 },
+            { offset: 0.35, color: ink, opacity: 0 },
+            { offset: 1, color: ink, opacity: 0.5 },
+          ],
+        }),
       }),
-    ),
-    h.ellipse.geometry({ at: { x: 0, y: 0 }, anchor: "center", width: 2600, height: 2600 }).style({
-      fill: Scene.Gradient.Radial({
-        center: { x: 1300, y: 1300 },
-        radius: 1100,
-        stops: [
-          { offset: 0, color: ink, opacity: 0.6 },
-          { offset: 0.35, color: ink, opacity: 0 },
-          { offset: 1, color: ink, opacity: 0.5 },
-        ],
-      }),
-    }),
-  )
+    )
 }
 
 /** MUUU: the moo, on a sunburst that turns with the film. */
@@ -467,7 +477,7 @@ export const Muuu = Video.view({
         [
           Sunburst(h, time, colors),
           h.group
-            .geometry({ at: { x: 960, y: 540 } })
+            .geometry({ at: { x: "50%", y: "50%" } })
             .style({ transform: { origin: { x: 0, y: 0 }, rotation: -time * 66 } })
             .children(
               ...Array.from({ length: 4 }, (_, arm) =>

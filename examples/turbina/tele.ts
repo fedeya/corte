@@ -1,6 +1,6 @@
 import { Animation, Cut, Moment, Scene, type Space, Video } from "corte"
 import { landscape } from "./act1.ts"
-import { type Beat, beatNow, filmTime, frameBox, frameSize, ink, PampaView, pulse, TripView, Vignette } from "./look.ts"
+import { type Beat, beatNow, filmTime, frameBox, full, ink, PampaView, pulse, TripView, Vignette } from "./look.ts"
 import { Skin } from "./skin.ts"
 import { acidSky } from "./trip.ts"
 import { air, cow, type Entry, heading, type Vec3 } from "./world.ts"
@@ -140,15 +140,16 @@ export const Tele = Video.view({
       snow <= 0
         ? h.group()
         : h.layer
+            .geometry(full)
             .style({
               opacity: 0.85 * snow,
               filters: [Scene.Filter.Grain({ amount: 1, seed: Moment.toFrame(now.at, now.fps) })],
             })
-            .children(h.rect.style({ fill: "#808080" }).geometry(frameSize)),
+            .children(h.rect.style({ fill: "#808080" }).geometry(full)),
       Vignette(h, 0.45),
       h.rect
         .style({ fill: "#FFFFFF", opacity: 0.12 * kick * Animation.progress(frame, 0, 10, "easeOut") })
-        .geometry(frameSize),
+        .geometry(full),
     )
   },
 })

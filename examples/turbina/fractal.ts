@@ -1,5 +1,5 @@
 import { Animation, Cut, Video } from "corte"
-import { beatNow, filmTime, frameSize, pulse, Vignette } from "./look.ts"
+import { beatNow, filmTime, full, pulse, Vignette } from "./look.ts"
 import { Fractal as Mandelbrot } from "./shaders.ts"
 
 // Inside her own spots: the Mandelbrot set, from all of it down into the seahorse valley, a
@@ -27,8 +27,8 @@ export const Fractal = Video.view({
     const iterations = 90 + 75 * Math.log10(start.height / height)
     const phase = filmTime(now) * 1.25 + 0.25 * beat.index
     return h.group(
-      h.pixels.source(Mandelbrot.with({ x, y, height, phase, iterations, angle: frame / 90 })).geometry(frameSize),
-      h.rect.style({ fill: "#FFFFFF", opacity: 0.18 * kick }).geometry(frameSize),
+      h.pixels.source(Mandelbrot.with({ x, y, height, phase, iterations, angle: frame / 90 })).geometry(full),
+      h.rect.style({ fill: "#FFFFFF", opacity: 0.18 * kick }).geometry(full),
       Vignette(h, 0.55),
     )
   },
