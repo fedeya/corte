@@ -117,6 +117,12 @@ describe("the render monitor", () => {
     expect(Screen.grid(2, 120, 20, 9 / 16).perRow).toBe(2)
   })
 
+  it("wraps text between words, and breaks a word only when it's longer than a row", () => {
+    expect(Screen.wrap("corte frame Film.ts --at 0", 11)).toEqual(["corte frame", "Film.ts", "--at 0"])
+    expect(Screen.wrap("abcdefghij xy", 4)).toEqual(["abcd", "efgh", "ij", "xy"])
+    expect(Screen.wrap("", 10)).toEqual([""])
+  })
+
   it("writes timecodes at the film's rate", () => {
     expect(Screen.timecode(0, 30)).toBe("00:00:00:00")
     expect(Screen.timecode(3 * 3600 * 30 + 61 * 30 + 29, 30)).toBe("03:01:01:29")

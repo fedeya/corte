@@ -202,7 +202,7 @@ export const Card = Tui.component({ name: "Card", props: Props, model: Schema.St
           case "Doctor":
             return doctor(h, shown, width)
           case "Problem":
-            return problem(h, shown)
+            return problem(h, shown, width)
           case "Rendered":
             return rendered(h, shown, width)
         }
@@ -633,17 +633,26 @@ const doctor = <M>(h: Tui.H<M>, facts: typeof Doctor.Type, width: number) => {
   ]
 }
 
-const problem = <M>(h: Tui.H<M>, facts: typeof Problem.Type) => {
+const problem = <M>(h: Tui.H<M>, facts: typeof Problem.Type, width: number) => {
   const [first = "", ...rest] = facts.message.split("\n")
+  // What went wrong and what to do next are read whole: they wrap between words, under an indent.
+  const rows = (text: string, indent: number) => Screen.wrap(text, width - indent)
+  const [head = "", ...tail] = rows(first, 10)
+  const under = (text: string) => Tui.line(h).children(" ".repeat(10), Tui.strong(h, palette.white, text))
+  const hint = (mark: string, color: Screen.Rgb, text: string) =>
+    rows(text, 4).map((each, index) =>
+      Tui.line(h).children(index === 0 ? `  ${mark} ` : "    ", Tui.fg(h, color, each)),
+    )
   return [
     Tui.line(h).children(
       h.b.style({ fg: Screen.hex(0x0b_0c_0f), bg: Screen.hex(palette.rec) }).children(" ✗ error "),
       " ",
-      Tui.strong(h, palette.white, first),
+      Tui.strong(h, palette.white, head),
     ),
-    ...rest.map((each) => Tui.line(h).children("  ", Tui.dim(h, each))),
-    facts.next === undefined ? null : Tui.line(h).children("  ", Tui.fg(h, palette.cyan, `→ ${facts.next}`)),
-    facts.ask === undefined ? null : Tui.line(h).children("  ", Tui.fg(h, palette.amber, `? ${facts.ask}`)),
+    ...tail.map(under),
+    ...rest.flatMap((each) => rows(each, 2).map((row) => Tui.line(h).children("  ", Tui.dim(h, row)))),
+    ...(facts.next === undefined ? [] : hint("→", palette.cyan, facts.next)),
+    ...(facts.ask === undefined ? [] : hint("?", palette.amber, facts.ask)),
   ]
 }
 

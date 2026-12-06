@@ -217,6 +217,18 @@ describe("a command's card", () => {
     }),
   )
 
+  it.effect("wraps an error and what to do next, so a narrow terminal shows them whole", () =>
+    Effect.gen(function* () {
+      const message = "Film.ts exports no composition: end it with export default Composition.entry(film)"
+      const next = "corte frame Film.ts --scene title --at 0 --output out/title.png --json"
+      const lines = yield* drawn({ _tag: "Problem", message, next }, 40)
+      // Every word is shown, and none is broken across rows.
+      const shown = lines.join(" ").split(/\s+/)
+      for (const word of [...message.split(" "), ...next.split(" ")]) expect(shown).toContain(word)
+      expect(lines.some((line) => line.includes("→"))).toBe(true)
+    }),
+  )
+
   it("crosses to the terminal's thread as it is", () => {
     const encode = Schema.encodeSync(Terminal.Request)
     const decode = Schema.decodeUnknownSync(Terminal.Request)

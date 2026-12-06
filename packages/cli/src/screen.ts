@@ -51,6 +51,34 @@ export const fit = (text: string, columns: number) => {
   return columns <= 0 ? "" : `${letters.slice(0, columns - 1).join("")}…`
 }
 
+/**
+ * `text` in rows of at most `columns`, broken only between words, so a command in it can be copied
+ * as it is; a word longer than a row is broken where the row ends.
+ */
+export const wrap = (text: string, columns: number): ReadonlyArray<string> => {
+  const width = Math.max(1, columns)
+  const rows: Array<string> = []
+  let row: Array<string> = []
+  for (const word of text.split(" ").filter((each) => each !== "")) {
+    const letters = characters(word)
+    const used = row.length === 0 ? 0 : row.length + 1
+    if (row.length > 0 && used + letters.length > width) {
+      rows.push(row.join(""))
+      row = []
+    }
+    for (let at = 0; at < letters.length; at += width) {
+      const piece = letters.slice(at, at + width)
+      if (row.length > 0 && row.length + 1 + piece.length > width) {
+        rows.push(row.join(""))
+        row = []
+      }
+      row = row.length === 0 ? piece : [...row, " ", ...piece]
+    }
+  }
+  if (row.length > 0 || rows.length === 0) rows.push(row.join(""))
+  return rows
+}
+
 const glyphs = String.raw`▓▒░<>/\|=+*#%01`
 /**
  * Text as it decodes on a hacker's screen: each character is noise until its moment comes,
