@@ -305,11 +305,13 @@ const frame = Command.make(
           const shot = prepared.scenes.find(
             ({ startFrame, durationInFrames }) => index >= startFrame && index < startFrame + durationInFrames,
           )
+          // The file as written, decoded: a card without it if it can't be.
+          const shown = yield* Effect.option(drawn.preview)
           const card: Cards.Shown = {
             _tag: "Frame",
             file,
             ...(shot === undefined ? {} : { shot: shot.name }),
-            picture: { png: drawn.png(), width, height },
+            ...(Option.isSome(shown) ? { picture: { png: shown.value, width, height } } : {}),
             frame: index,
             fps,
             width,
@@ -728,7 +730,8 @@ const strip = Command.make(
         { output, ...facts },
         [`Wrote ${output}`, ...facts.warnings.map((warning) => `Warning: ${warning}`)],
         Effect.gen(function* () {
-          const sheet = Option.getOrUndefined(Answer.picture(drawn.png()))
+          const shown = yield* Effect.option(drawn.preview)
+          const sheet = Option.getOrUndefined(Option.flatMap(shown, Answer.picture))
           const card: Cards.Shown = {
             _tag: "Strip",
             file,
