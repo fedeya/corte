@@ -134,24 +134,31 @@ export const pngSize = (bytes: Uint8Array): Size | undefined => {
   return { width: view.getUint32(16), height: view.getUint32(20) }
 }
 
-/** The cache key of a take: everything that decides the picture, references by content. */
-export const key = Effect.fnUntraced(function* (generator: string, request: Request, take: number) {
-  const digest = yield* Digest.Digest
-  return yield* digest.digestHex(
-    Digest.sha256,
-    new TextEncoder().encode(
-      JSON.stringify({
-        version: 1,
-        generator,
-        prompt: request.prompt,
-        aspect: request.aspect,
-        background: request.background,
-        references: request.references.map((reference) => reference.sha256),
-        take,
-      }),
-    ),
-  )
+/** Everything that decides a picture but its take, references by content. */
+const asked = (generator: string, request: Request) => ({
+  version: 1,
+  generator,
+  prompt: request.prompt,
+  aspect: request.aspect,
+  background: request.background,
+  references: request.references.map((reference) => reference.sha256),
 })
+
+const hash = Effect.fnUntraced(function* (value: unknown) {
+  const digest = yield* Digest.Digest
+  return yield* digest.digestHex(Digest.sha256, new TextEncoder().encode(JSON.stringify(value)))
+})
+
+/** The cache key of a take: everything that decides the picture, references by content. */
+export const key = (generator: string, request: Request, take: number) => hash({ ...asked(generator, request), take })
+
+/**
+ * A short name for what a request asks, whatever the take: the takes of one request and their
+ * sheet share it, and a request that differs in anything, its prompt past the first words
+ * included, gets another.
+ */
+export const requestId = (generator: string, request: Request) =>
+  Effect.map(hash(asked(generator, request)), (hex) => hex.slice(0, 8))
 
 /** The film a file belongs to: the folder that holds its `assets` folder, else the working one. */
 export const filmOf = Effect.fn("Generate.filmOf")(function* (file: string) {
