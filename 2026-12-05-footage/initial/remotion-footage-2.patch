@@ -1,0 +1,51 @@
+diff --git a/film.tsx b/film.tsx
+new file mode 100644
+index 0000000..0e26e75
+--- /dev/null
++++ b/film.tsx
+@@ -0,0 +1,45 @@
++import {
++  AbsoluteFill,
++  Composition,
++  OffthreadVideo,
++  registerRoot,
++  Sequence,
++  staticFile,
++} from "remotion";
++
++const fps = 30;
++const cardFrames = fps;
++const sourceStart = 2 * fps;
++const sourceEnd = 6 * fps;
++const footageFrames = sourceEnd - sourceStart;
++
++const Film = () => (
++  <>
++    <Sequence name="Red" durationInFrames={cardFrames}>
++      <AbsoluteFill style={{ backgroundColor: "#FF0000" }} />
++    </Sequence>
++    <Sequence name="Screen recording" from={cardFrames} durationInFrames={footageFrames}>
++      <OffthreadVideo
++        src={staticFile("demo.mp4")}
++        trimBefore={sourceStart}
++        style={{ width: "100%", height: "100%", objectFit: "cover" }}
++      />
++    </Sequence>
++    <Sequence name="Blue" from={cardFrames + footageFrames} durationInFrames={cardFrames}>
++      <AbsoluteFill style={{ backgroundColor: "#0000FF" }} />
++    </Sequence>
++  </>
++);
++
++const Root = () => (
++  <Composition
++    id="Film"
++    component={Film}
++    width={640}
++    height={360}
++    fps={fps}
++    durationInFrames={2 * cardFrames + footageFrames}
++  />
++);
++
++registerRoot(Root);

@@ -1,0 +1,178 @@
+ audiocheck.py         |  41 +++++++++++++++++++++++++++++++++++++++++
+ check.py              |  22 ++++++++++++++++++++++
+ public/click.wav      | Bin 0 -> 768044 bytes
+ public/hit-padded.wav | Bin 0 -> 384078 bytes
+ render.ts             |   7 +++++++
+ src/project.ts        |  11 +++++++++++
+ src/scene.d.ts        |   5 +++++
+ src/scenes/film.tsx   |  47 +++++++++++++++++++++++++++++++++++++++++++++++
+ 8 files changed, 133 insertions(+)
+diff --git a/audiocheck.py b/audiocheck.py
+new file mode 100644
+index 0000000..f3e6633
+--- /dev/null
++++ b/audiocheck.py
+@@ -0,0 +1,41 @@
++import subprocess, sys, array
++def pcm(args):
++    raw=subprocess.run(["ffmpeg","-v","error",*args,"-ac","1","-ar","48000","-f","f32le","-"],capture_output=True).stdout
++    return array.array('f',raw)
++film=pcm(["-i",sys.argv[1]])
++click=pcm(["-i","assets/click.wav"]); hit=pcm(["-i","assets/hit.wav"])
++print("film samples",len(film),len(film)/48000)
++def onsets(x,thr=0.05):
++    out=[];last=-10**9
++    for i,v in enumerate(x):
++        if abs(v)>thr and i-last>4800: out.append(i/48000); 
++        if abs(v)>thr: last=i
++    return out
++print("click onsets",[round(t,4) for t in onsets(click)])
++print("film onsets ",[round(t,4) for t in onsets(film)])
++# residual vs expected mix
++exp=array.array('f',[0.0])*len(film)
++for i in range(min(len(click),len(film))): exp[i]+=click[i]
++for i,v in enumerate(hit):
++    j=4*48000+i
++    if j<len(exp): exp[j]+=v
++def rms(a): return (sum(v*v for v in a)/len(a))**.5
++best=None
++for lag in range(-480,481,1):
++    s=0.0;n=0
++    for i in range(0,len(film),7):
++        j=i+lag
++        if 0<=j<len(exp): d=film[i]-exp[j]; s+=d*d; n+=1
++    r=(s/n)**.5
++    if best is None or r<best[1]: best=(lag,r)
++print("best lag samples",best[0],"residual rms",best[1],"exp rms",rms(exp))
++# energy around 4.0s with and without hit
++seg=lambda a,t0,t1: rms(a[int(t0*48000):int(t1*48000)])
++print("film 4.0-4.1",seg(film,4.0,4.1),"click 4.0-4.1",seg(click,4.0,4.1),"film 3.5-3.6",seg(film,3.5,3.6))
++print("tail after 7.9", seg(film,7.9,8.0))
++# per-click peak ratio film/click
++for k in range(16):
++    a=int(k*0.5*48000); b=a+2400
++    pf=max(abs(v) for v in film[a:b]) if b<=len(film) else -1
++    pc=max(abs(v) for v in click[a:b])
++    print(k, round(pf,3), round(pc,3), round(pf/pc,3) if pc else None)
+diff --git a/check.py b/check.py
+new file mode 100644
+index 0000000..344f7fc
+--- /dev/null
++++ b/check.py
+@@ -0,0 +1,22 @@
++import subprocess, sys, struct
++f = sys.argv[1]
++W,H=640,360
++raw = subprocess.run(["ffmpeg","-v","error","-i",f,"-f","rawvideo","-pix_fmt","rgb24","-"],capture_output=True).stdout
++n = len(raw)//(W*H*3)
++def px(i,x,y):
++    o=i*W*H*3+(y*W+x)*3; return tuple(raw[o:o+3])
++out=[]
++for i in range(n):
++    c=px(i,320,180); bg=px(i,20,20); edge=px(i,320-58,180-58); outside=px(i,320-64,180)
++    out.append((i,bg,c,edge,outside))
++prev=None
++for r in out:
++    key=(tuple(v//40 for v in r[1]),tuple(v//40 for v in r[2]))
++    if key!=prev: print(r)
++    prev=key
++print("frames",n)
++# square bounds on frame 15
++i=15
++xs=[x for x in range(W) if px(i,x,180)[0]>200 and px(i,x,180)[2]>200 and px(i,x,180)[1]>200]
++ys=[y for y in range(H) if min(px(i,320,y))>200]
++print("square x",min(xs),max(xs),"y",min(ys),max(ys))
+diff --git a/render.ts b/render.ts
+new file mode 100644
+index 0000000..7d09ea3
+--- /dev/null
++++ b/render.ts
+@@ -0,0 +1,7 @@
++import {renderVideo} from '@revideo/renderer';
++
++const file = await renderVideo({
++  projectFile: './src/project.ts',
++  settings: {outDir: './out', outFile: 'film.mp4', logProgress: true},
++});
++console.log(`Rendered ${file}`);
+diff --git a/src/project.ts b/src/project.ts
+new file mode 100644
+index 0000000..9af9229
+--- /dev/null
++++ b/src/project.ts
+@@ -0,0 +1,11 @@
++import {makeProject} from '@revideo/core';
++import film from './scenes/film?scene';
++
++export default makeProject({
++  scenes: [film],
++  settings: {
++    shared: {size: {x: 640, y: 360}, background: '#000000', range: [0, 7.96]},
++    rendering: {fps: 30},
++    preview: {fps: 30},
++  },
++});
+diff --git a/src/scene.d.ts b/src/scene.d.ts
+new file mode 100644
+index 0000000..9ae12f2
+--- /dev/null
++++ b/src/scene.d.ts
+@@ -0,0 +1,5 @@
++declare module '*?scene' {
++  import type {FullSceneDescription} from '@revideo/core';
++  const scene: FullSceneDescription;
++  export default scene;
++}
+diff --git a/src/scenes/film.tsx b/src/scenes/film.tsx
+new file mode 100644
+index 0000000..8008ee6
+--- /dev/null
++++ b/src/scenes/film.tsx
+@@ -0,0 +1,47 @@
++import {Audio, Rect, makeScene2D} from '@revideo/2d';
++import {createRef, usePlayback} from '@revideo/core';
++
++// Revideo samples a media node's clock after the frame's time step, so audio started
++// on a frame would be trimmed by one frame. Starting each clip at -1 frame cancels it.
++const LEAD = -1 / 30;
++const BEAT = 15; // frames per beat at 120 BPM, 30 fps
++// hit-padded.wav is assets/hit.wav followed by silence to 4 s, so it lasts to the film's end:
++// Revideo mixes tracks with ffmpeg's amix, which turns the remaining tracks up when one ends.
++const FLASH = 3; // 0.1 s
++const COLORS = ['#FF0000', '#0000FF', '#00FF00', '#FFFF00'];
++
++// Waits until the given absolute frame, so cuts never drift with float time.
++function* untilFrame(frame: number) {
++  while (usePlayback().frame < frame) yield;
++}
++
++export default makeScene2D('film', function* (view) {
++  const shot = createRef<Rect>();
++  const square = createRef<Rect>();
++  const hit = createRef<Audio>();
++
++  yield view.add(
++    <>
++      <Audio src={'/click.wav'} time={LEAD} play={true} />
++      <Rect ref={shot} width={640} height={360} fill={COLORS[0]} />
++      <Rect ref={square} width={120} height={120} fill={'#FFFFFF'} opacity={0} />
++    </>,
++  );
++
++  for (let bar = 0; bar < 4; bar++) {
++    for (let beat = 0; beat < 4; beat++) {
++      const start = (bar * 4 + beat) * BEAT;
++      yield* untilFrame(start);
++      if (beat === 0) shot().fill(COLORS[bar]);
++      if (bar === 2 && beat === 0) {
++        yield view.add(<Audio ref={hit} src={'/hit-padded.wav'} time={LEAD} play={true} />);
++      }
++      if (beat % 2 === 1) {
++        square().opacity(1);
++        yield* untilFrame(start + FLASH);
++        square().opacity(0);
++      }
++    }
++  }
++  yield* untilFrame(16 * BEAT);
++});

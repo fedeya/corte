@@ -1,0 +1,24 @@
+- **corte-beat-1-initial**: BOTTLENECK: corte requires declaring at least one font even with no text; agent generated a blank TTF (tools/blank_font.py). Used Tempo 120 bpm. corte timeline + listen used.
+- **corte-beat-1-revision**: Tempo 120->100; initial had flash timing with the old 0.5 s beat written in, now reads beat from the film's tempo. Nothing got in the way.
+- **corte-beat-2-initial**: BOTTLENECK: font required with no text; make-font.ts blank font. Used Tempo.layer, Tempo.bars, Cut.beat; corte timeline/inspect/listen.
+- **corte-beat-2-revision**: bpm 120->100 and reorder; hit moved with green bar. Nothing got in the way.
+- **corte-dialogue-1-initial**: BOTTLENECK: required font with no text; copying a system font refused, generated blank font with tools/make-font.ts. Used corte timeline.
+- **corte-dialogue-1-revision**: New b.wav needed no code change (loads asset, timing derived). Added Yellow shot only. Nothing got in the way.
+- **corte-dialogue-2-initial**: BOTTLENECK: font required with no text; wrote tools/make-font.ts for a blank font. Used corte timeline.
+- **corte-dialogue-2-revision**: b.wav picked up without code change; added Yellow shot only. Nothing got in the way.
+- **remotion-beat-1-initial**: Nothing got in the way. One render.
+- **remotion-beat-1-revision**: Stale copy of click.wav in public/; beat=18 frames retyped.
+- **remotion-beat-2-initial**: Nothing got in the way.
+- **remotion-beat-2-revision**: Stale public/click.wav copied over; BPM edited in two files.
+- **remotion-dialogue-1-initial**: Nothing got in the way. (audio 12 ms past video)
+- **remotion-dialogue-1-revision**: Stale copy of b.wav in public/ (copied asset); hardcoded b length 1.8 s, retimed everything after.
+- **remotion-dialogue-2-initial**: Hardcoded ffprobe lengths. No snags.
+- **remotion-dialogue-2-revision**: Stale public/b.wav copied over; retimed frames after insertion and durationInFrames 255->303 by hand.
+- **revideo-beat-1-initial**: waitFor drifted cuts by a frame -> absolute frame numbers; first 1/30 s of each sound cut (time=-1/30); mixer doubled click volume after hit ended (padded hit to 4 s); one frame too long (range [0,7.96]).
+- **revideo-beat-1-revision**: Stale public click; beat 15->18 frames and range [0,9.56] retyped; re-padded hit to 8 s; mixer gain bug took two extra renders.
+- **revideo-beat-2-initial**: Audio only from public/; waitFor drift -> frame counting; sounds one frame late (start early); extra 241st frame (range); click level doubled after hit ended (pause hit).
+- **revideo-beat-2-revision**: Stale public/click.wav; hard-coded render range retyped (9.55).
+- **revideo-dialogue-1-initial**: Revideo rendered one extra frame (waits 254); dropped first 33 ms of each line (time=-1/30 workaround); audio stopped at 8.0 s, padded with ffmpeg; copied wavs to public/.
+- **revideo-dialogue-1-revision**: Stale public/b.wav; retimed frames after insertion by hand; audio ends 10 ms early.
+- **revideo-dialogue-2-initial**: First frame of sound cut (time=-1/30); one frame too many; audio stopped at 8.0 s, padded with ffmpeg; wavs copied to public/.
+- **revideo-dialogue-2-revision**: Stale public/b.wav; retimed everything after insertion by hand; audio pad length 8.5->10.1 retyped.

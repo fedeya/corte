@@ -1,0 +1,33 @@
+diff --git a/Film.ts b/Film.ts
+index 9ab0bbb..e0e2d30 100644
+--- a/Film.ts
++++ b/Film.ts
+@@ -10,6 +10,11 @@ const Red = Video.view({
+   view: (h) => h.rect.geometry(frame).style({ fill: "#FF0000" }),
+ })
+ 
++const Yellow = Video.view({
++  name: "Yellow",
++  view: (h) => h.rect.geometry(frame).style({ fill: "#FFFF00" }),
++})
++
+ const Recording = Video.view({
+   name: "Recording",
+   props: Schema.Struct({ clip: Footage.Clip }),
+@@ -30,10 +35,15 @@ export default Composition.entry(
+     timeline: () =>
+       Effect.gen(function* () {
+         yield* Film.shot(Red, Effect.void, { length: "1 second" })
++        yield* Film.shot(Yellow, Effect.void, { length: "1 second" })
+         yield* Film.shot(
+           Recording,
+           Effect.gen(function* () {
+-            const clip = yield* Footage.play(demo, { from: "2 seconds", to: "6 seconds" })
++            const clip = yield* Footage.play(demo, {
++              from: "1.25 seconds",
++              to: "5.75 seconds",
++              rate: 1.5,
++            })
+             yield* Film.until(clip.end)
+             return { clip }
+           }),

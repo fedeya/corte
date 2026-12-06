@@ -1,0 +1,34 @@
+ public/click.wav | Bin 768044 -> 921644 bytes
+ src/Beat.tsx     |  11 +++++++----
+ 2 files changed, 7 insertions(+), 4 deletions(-)
+diff --git a/src/Beat.tsx b/src/Beat.tsx
+index 4853cf2..25c983a 100644
+--- a/src/Beat.tsx
++++ b/src/Beat.tsx
+@@ -2,12 +2,13 @@ import {AbsoluteFill, Sequence, staticFile} from 'remotion';
+ import {Audio} from '@remotion/media';
+ 
+ export const FPS = 30;
+-// 120 BPM: one beat is 0.5 s = 15 frames, one bar of four beats is 60 frames.
+-export const BEAT_FRAMES = FPS / 2;
++// 100 BPM: one beat is 0.6 s = 18 frames, one bar of four beats is 72 frames.
++export const BEAT_FRAMES = (FPS * 60) / 100;
+ const BAR_FRAMES = 4 * BEAT_FRAMES;
+ const FLASH_FRAMES = Math.round(0.1 * FPS); // 3 frames
+ 
+-const BARS = ['#FF0000', '#0000FF', '#00FF00', '#FFFF00'];
++const BARS = ['#FF0000', '#00FF00', '#0000FF', '#FFFF00'];
++const GREEN_BAR = BARS.indexOf('#00FF00');
+ 
+ const Square = () => (
+   <AbsoluteFill style={{justifyContent: 'center', alignItems: 'center'}}>
+@@ -28,6 +29,8 @@ export const Beat = () => (
+       </Sequence>
+     ))}
+     <Audio src={staticFile('click.wav')} />
+-    <Audio from={2 * BAR_FRAMES} src={staticFile('hit.wav')} />
++    <Sequence from={GREEN_BAR * BAR_FRAMES} layout="none">
++      <Audio src={staticFile('hit.wav')} />
++    </Sequence>
+   </AbsoluteFill>
+ );

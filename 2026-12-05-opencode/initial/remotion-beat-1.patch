@@ -1,0 +1,73 @@
+ index.tsx | 64 +++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+ 1 file changed, 64 insertions(+)
+
+diff --git a/index.tsx b/index.tsx
+new file mode 100644
+index 0000000..ee5798f
+--- /dev/null
++++ b/index.tsx
+@@ -0,0 +1,64 @@
++import {
++  AbsoluteFill,
++  Composition,
++  Html5Audio,
++  Sequence,
++  registerRoot,
++  staticFile,
++} from "remotion";
++
++const fps = 30;
++const framesPerBeat = (fps * 60) / 120;
++const framesPerBar = 4 * framesPerBeat;
++const flashFrames = fps * 0.1;
++const bars = [
++  { name: "Red", color: "#FF0000" },
++  { name: "Blue", color: "#0000FF" },
++  { name: "Green", color: "#00FF00" },
++  { name: "Yellow", color: "#FFFF00" },
++];
++
++function Beat() {
++  return (
++    <>
++      {bars.map(({ name, color }, index) => (
++        <Sequence
++          key={name}
++          name={name}
++          from={index * framesPerBar}
++          durationInFrames={framesPerBar}
++        >
++          <AbsoluteFill style={{ backgroundColor: color }}>
++            {[2, 4].map((beat) => (
++              <Sequence
++                key={beat}
++                name={`Flash on beat ${beat}`}
++                from={(beat - 1) * framesPerBeat}
++                durationInFrames={flashFrames}
++              >
++                <AbsoluteFill style={{ alignItems: "center", justifyContent: "center" }}>
++                  <div style={{ width: 120, height: 120, backgroundColor: "#FFFFFF" }} />
++                </AbsoluteFill>
++              </Sequence>
++            ))}
++          </AbsoluteFill>
++        </Sequence>
++      ))}
++      <Html5Audio name="Click track" src={staticFile("click.wav")} />
++      <Sequence name="Hit on green" from={2 * framesPerBar} layout="none">
++        <Html5Audio src={staticFile("hit.wav")} />
++      </Sequence>
++    </>
++  );
++}
++
++registerRoot(() => (
++  <Composition
++    id="Beat"
++    component={Beat}
++    durationInFrames={bars.length * framesPerBar}
++    fps={fps}
++    width={640}
++    height={360}
++  />
++));

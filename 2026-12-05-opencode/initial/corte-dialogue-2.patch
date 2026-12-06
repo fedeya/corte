@@ -1,0 +1,70 @@
+ Film.ts | 61 +++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+ 1 file changed, 61 insertions(+)
+
+diff --git a/Film.ts b/Film.ts
+new file mode 100644
+index 0000000..a0d37d3
+--- /dev/null
++++ b/Film.ts
+@@ -0,0 +1,61 @@
++import { Assets, Composition, Film, Sound, Video } from "corte"
++import { Effect, Schema } from "effect"
++
++const video = { width: 640, height: 360, fps: 30 }
++const squareSize = 120
++
++const SolidColour = Video.view({
++  name: "SolidColour",
++  props: Schema.Struct({ fill: Schema.String }),
++  view: (h, { fill }) =>
++    h.rect.geometry({ x: 0, y: 0, width: video.width, height: video.height }).style({ fill }),
++})
++
++const WhiteSquare = Video.view({
++  name: "WhiteSquare",
++  view: (h) =>
++    h.rect.geometry({
++      x: (video.width - squareSize) / 2,
++      y: (video.height - squareSize) / 2,
++      width: squareSize,
++      height: squareSize,
++    }).style({ fill: "#FFFFFF" }),
++})
++
++const lineA = Assets.sound("a", new URL("./assets/a.wav", import.meta.url), { role: "dialogue" })
++const lineB = Assets.sound("b", new URL("./assets/b.wav", import.meta.url), { role: "dialogue" })
++const lineC = Assets.sound("c", new URL("./assets/c.wav", import.meta.url), { role: "dialogue" })
++
++export default Composition.entry(
++  Film.composition({
++    video,
++    assets: { sounds: [lineA, lineB, lineC] },
++    timeline: () =>
++      Effect.gen(function* () {
++        yield* Film.shot(SolidColour, Effect.gen(function* () {
++          yield* Effect.sleep("500 millis")
++          const line = yield* Sound.play(lineA)
++          yield* line.ended
++          yield* Effect.sleep("500 millis")
++          return { fill: "#FF0000" }
++        }), { key: "red" })
++
++        yield* Film.shot(SolidColour, Effect.gen(function* () {
++          const line = yield* Sound.play(lineB)
++          yield* line.ended
++          yield* Effect.sleep("200 millis")
++          yield* Film.overlay(WhiteSquare)
++          yield* Effect.sleep("400 millis")
++          return { fill: "#0000FF" }
++        }), { key: "blue" })
++
++        yield* Film.shot(SolidColour, Effect.gen(function* () {
++          yield* Effect.sleep("200 millis")
++          const line = yield* Sound.play(lineC)
++          yield* line.ended
++          yield* Effect.sleep("1 second")
++          return { fill: "#00FF00" }
++        }), { key: "green" })
++      }),
++  }),
++)

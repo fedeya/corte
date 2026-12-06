@@ -1,0 +1,6 @@
+{
+  "corte-dialogue-1:initial": { "tokens": 85476, "toolUses": 14, "ms": 55747 },
+  "corte-dialogue-2:initial": { "tokens": 104241, "toolUses": 13, "ms": 67311 },
+  "corte-beat-2:initial": { "tokens": 91957, "toolUses": 15, "ms": 72622 },
+  "corte-beat-1:initial": { "tokens": 87189, "toolUses": 18, "ms": 75262 }
+}

@@ -1,0 +1,10 @@
+{
+  "corte-dialogue-1:initial": { "tokens": 104976, "toolUses": 15, "ms": 70696 },
+  "corte-dialogue-2:initial": { "tokens": 77031, "toolUses": 13, "ms": 58719 },
+  "corte-beat-1:initial": { "tokens": 77042, "toolUses": 15, "ms": 62588 },
+  "corte-beat-2:initial": { "tokens": 76325, "toolUses": 13, "ms": 63659 },
+  "corte-dialogue-1:revision": { "tokens": 62370, "toolUses": 7, "ms": 34883 },
+  "corte-dialogue-2:revision": { "tokens": 56269, "toolUses": 7, "ms": 25860 },
+  "corte-beat-1:revision": { "tokens": 57563, "toolUses": 7, "ms": 38674 },
+  "corte-beat-2:revision": { "tokens": 60923, "toolUses": 8, "ms": 36885 }
+}

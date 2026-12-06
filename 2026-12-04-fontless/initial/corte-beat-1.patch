@@ -1,0 +1,61 @@
+ film.ts | 53 +++++++++++++++++++++++++++++++++++++++++++++++++++++
+ 1 file changed, 53 insertions(+)
+diff --git a/film.ts b/film.ts
+new file mode 100644
+index 0000000..4ef7163
+--- /dev/null
++++ b/film.ts
+@@ -0,0 +1,53 @@
++import { Effect, Schema } from "effect"
++import { Assets, Composition, Film, Sound, Tempo, Video } from "corte"
++
++const width = 640
++const height = 360
++const fps = 30
++const square = 120
++
++const Click = Assets.sound("Click", new URL("./assets/click.wav", import.meta.url))
++const Hit = Assets.sound("Hit", new URL("./assets/hit.wav", import.meta.url))
++
++// A bar: a flat colour, with a white square flashing for 0.1 s on its second and fourth beats.
++const Bar = Video.view({
++  name: "Bar",
++  props: Schema.Struct({ color: Schema.String }),
++  reads: { time: Video.Time },
++  view: (h, { color }) => {
++    const now = h.reads.time
++    const beat = now.fps / 2 // 120 bpm: a beat is half a second
++    const flash = Math.round(now.fps * 0.1)
++    const Flash = () =>
++      h.rect
++        .geometry({ x: (width - square) / 2, y: (height - square) / 2, width: square, height: square })
++        .style({ fill: "#FFFFFF" })
++    return h.group(
++      h.rect.geometry({ x: 0, y: 0, width, height }).style({ fill: color }),
++      Video.during(h, { key: "beat2", from: beat, durationInFrames: flash }, Flash),
++      Video.during(h, { key: "beat4", from: 3 * beat, durationInFrames: flash }, Flash),
++    )
++  },
++})
++
++const colors = ["#FF0000", "#0000FF", "#00FF00", "#FFFF00"] as const
++
++const timeline = Effect.gen(function* () {
++  yield* Sound.play(Click)
++  for (const [index, color] of colors.entries()) {
++    yield* Film.shot(
++      Bar,
++      Effect.gen(function* () {
++        if (color === "#00FF00") yield* Sound.play(Hit)
++        return { color }
++      }),
++      { key: `bar${index + 1}`, length: yield* Tempo.bars(1) },
++    )
++  }
++})
++
++export default Film.composition({
++  video: { width, height, fps },
++  assets: { sounds: [Click, Hit] },
++  timeline: () => timeline,
++}).pipe(Composition.provide(Tempo.layer({ bpm: 120 })), Composition.entry)
