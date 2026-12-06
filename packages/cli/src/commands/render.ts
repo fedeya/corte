@@ -508,19 +508,19 @@ const cpuLine = (cpu: { readonly ms: number; readonly cores: number }, milliseco
 /** What reusing frames did, as `--json` gives it and as a line: the frames looked up and the cache kept. */
 const reusedOf = (stats: Reuse.Stats, kept: Reuse.Kept | undefined, count: number) => {
   const mib = (bytes: number) => rounded(bytes / 1024 ** 2, 1)
-  const bypassed = stats.bypassed.pixels + stats.bypassed.video
-  const drawn = stats.misses + bypassed
   const json = {
     frames: count,
     hits: stats.hits,
     misses: stats.misses,
+    changed: stats.changed,
     rejected: stats.rejected,
-    bypassed: stats.bypassed,
+    unkept: stats.unkept,
     rasterizationsAvoided: stats.hits,
     stored: stats.stored,
     ...(stats.unstored === 0 ? {} : { unstored: stats.unstored }),
     keySeconds: rounded(stats.keyMs / 1000, 3),
     readSeconds: rounded(stats.readMs / 1000, 3),
+    verifySeconds: rounded(stats.verifyMs / 1000, 3),
     storeSeconds: rounded(stats.storeMs / 1000, 3),
     ...(kept === undefined
       ? {}
@@ -535,15 +535,9 @@ const reusedOf = (stats: Reuse.Stats, kept: Reuse.Kept | undefined, count: numbe
         }),
   }
   const line = [
-    `Reused ${stats.hits} of ${count} frames · drew ${drawn}`,
-    ...(bypassed === 0
-      ? []
-      : [
-          `bypassed ${[
-            ...(stats.bypassed.pixels === 0 ? [] : [`${stats.bypassed.pixels} with sources of pixels`]),
-            ...(stats.bypassed.video === 0 ? [] : [`${stats.bypassed.video} with video`]),
-          ].join(", ")}`,
-        ]),
+    `Reused ${stats.hits} of ${count} frames · drew ${stats.misses}`,
+    ...(stats.changed === 0 ? [] : [`${stats.changed} whose sources or videos drew otherwise`]),
+    ...(stats.unkept === 0 ? [] : [`${stats.unkept} not kept, their sources drawing from inputs`]),
     ...(stats.rejected === 0 ? [] : [`${stats.rejected} unreadable entries drawn again`]),
     ...(kept === undefined ? [] : [`cache ${mib(kept.bytes)} MiB of ${mib(kept.limit)} MiB`]),
   ].join(" · ")

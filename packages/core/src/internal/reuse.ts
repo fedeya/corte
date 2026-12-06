@@ -1,5 +1,6 @@
 import { constants, zstdCompress, zstdDecompress } from "node:zlib"
 import * as Clock from "effect/Clock"
+import * as Context from "effect/Context"
 import * as Deferred from "effect/Deferred"
 import * as Effect from "effect/Effect"
 import * as Exit from "effect/Exit"
@@ -10,7 +11,7 @@ import * as Path from "effect/Path"
 import * as Ref from "effect/Ref"
 import * as Schema from "effect/Schema"
 import * as Digest from "effect/crypto/Digest"
-import type * as Scene from "../scene.ts"
+import * as Scene from "../scene.ts"
 import type { Loaded } from "../render/assets.ts"
 import { type Canvas, type DrawError, Rasterizer } from "../render/rasterizer.ts"
 import * as Cache from "./cache.ts"
@@ -18,12 +19,17 @@ import * as Cache from "./cache.ts"
 // Frames rasterized once and reused across renders: a render that asks for it looks each frame up by
 // a key made of everything its pixels depend on, after its Scene IR is built and before it's drawn.
 // The key is the frame as data, the bytes of the images it draws and of the fonts its text is set
-// in, the backend, the background, and the code that draws: the same key, the same pixels. A frame
-// whose pixels depend on what the key can't see, a source of pixels or a video's frame, is drawn
-// every time. An entry that can't be read, or reads wrong, is drawn again: never a stale frame.
+// in, the backend, the background, and the code that draws: the same key, the same pixels, but for
+// what the frame draws from code a key can't see. Its sources of pixels and its video frames are
+// traced as it's drawn, each with a digest of what it gave, and kept with it: before an entry is
+// read, those are asked for again, a cheap part of drawing it, and it's read only if each gives the
+// same. An entry that can't be read, or reads wrong, is drawn again: never a stale frame.
 
 /** Bumped when an entry, or what a key is made of, changes: older entries are then never read. */
-const format = 1
+const format = 2
+
+/** A canvas `width` by `height`, clear, for a source to draw on again. */
+const clear = (width: number, height: number) => ({ width, height, rgba: new Uint8Array(width * height * 4) })
 
 /**
  * What's kept on disk by default, the least recently used dropped first: 8 GiB, room for the frames
@@ -31,25 +37,25 @@ const format = 1
  */
 export const defaultLimit = 8 * 1024 ** 3
 
-/** Why a frame wasn't looked up: what it draws depends on more than its Scene IR says. */
-export type Bypass = "pixels" | "video"
-
 /** What reusing frames did in a render, or in a part of one, which tells its parent. */
 export const Stats = Schema.Struct({
   /** Frames read from the cache, or shared with a frame like them drawn at the same time. */
   hits: Schema.Int,
   /** Frames drawn because no entry had them that could be read. */
   misses: Schema.Int,
+  /** Of the misses, those whose entry was there and a source or a video gave other pixels this time. */
+  changed: Schema.Int,
   /** Of the misses, those whose entry was there and couldn't be read or read wrong: dropped, and drawn again. */
   rejected: Schema.Int,
-  /** Frames drawn without looking, by what they draw. */
-  bypassed: Schema.Struct({ pixels: Schema.Int, video: Schema.Int }),
+  /** Frames drawn and not kept: a source of theirs drew from inputs, which only drawing the frame gives. */
+  unkept: Schema.Int,
   /** Frames written to the cache, and those that couldn't be. */
   stored: Schema.Int,
   unstored: Schema.Int,
-  /** Time spent making keys, reading entries and writing them, added across frames. */
+  /** Time spent making keys, reading entries, asking their sources and videos again, and writing. */
   keyMs: Schema.Finite,
   readMs: Schema.Finite,
+  verifyMs: Schema.Finite,
   storeMs: Schema.Finite,
 })
 export type Stats = typeof Stats.Type
@@ -58,12 +64,14 @@ export type Stats = typeof Stats.Type
 export const add = (a: Stats, b: Stats): Stats => ({
   hits: a.hits + b.hits,
   misses: a.misses + b.misses,
+  changed: a.changed + b.changed,
   rejected: a.rejected + b.rejected,
-  bypassed: { pixels: a.bypassed.pixels + b.bypassed.pixels, video: a.bypassed.video + b.bypassed.video },
+  unkept: a.unkept + b.unkept,
   stored: a.stored + b.stored,
   unstored: a.unstored + b.unstored,
   keyMs: a.keyMs + b.keyMs,
   readMs: a.readMs + b.readMs,
+  verifyMs: a.verifyMs + b.verifyMs,
   storeMs: a.storeMs + b.storeMs,
 })
 
@@ -80,12 +88,14 @@ export interface Kept {
 export const empty: Stats = {
   hits: 0,
   misses: 0,
+  changed: 0,
   rejected: 0,
-  bypassed: { pixels: 0, video: 0 },
+  unkept: 0,
   stored: 0,
   unstored: 0,
   keyMs: 0,
   readMs: 0,
+  verifyMs: 0,
   storeMs: 0,
 }
 
@@ -94,9 +104,9 @@ export const empty: Stats = {
 interface Needs {
   readonly images: Set<string>
   text: boolean
-  bypass: Bypass | undefined
 }
 
+// Sources of pixels and videos aren't in the key: what they give is traced as the frame is drawn.
 const walk = (node: Scene.Node, needs: Needs): void => {
   switch (node._tag) {
     case "Group":
@@ -104,10 +114,7 @@ const walk = (node: Scene.Node, needs: Needs): void => {
       for (const child of node.mask ?? []) walk(child, needs)
       return
     case "Pixels":
-      needs.bypass ??= "pixels"
-      return
-    case "Video":
-      needs.bypass ??= "video"
+      for (const input of node.inputs ?? []) for (const child of input.children) walk(child, needs)
       return
     case "Image":
       needs.images.add(node.asset)
@@ -119,15 +126,46 @@ const walk = (node: Scene.Node, needs: Needs): void => {
     case "Rect":
     case "Ellipse":
     case "Path":
+    case "Video":
       return
   }
 }
 
 const needsOf = (frame: Scene.Frame): Needs => {
-  const needs: Needs = { images: new Set(), text: false, bypass: undefined }
+  const needs: Needs = { images: new Set(), text: false }
   walk(frame.root, needs)
   return needs
 }
+
+// --- Traces ---------------------------------------------------------------------------------------
+
+/** What a frame asked for, as it was drawn, that its key can't see: a source's pixels, a video's frame. */
+const Call = Schema.Union([
+  Schema.TaggedStruct("Source", {
+    name: Schema.String,
+    /** Its params, as JSON. */
+    params: Schema.String,
+    width: Schema.Int,
+    height: Schema.Int,
+    digest: Schema.String,
+  }),
+  Schema.TaggedStruct("Video", { asset: Schema.String, time: Schema.Finite, digest: Schema.String }),
+])
+type Call = typeof Call.Type
+
+const Trace = Schema.fromJsonString(Schema.Array(Call))
+const encodeTrace = Schema.encodeSync(Trace)
+const decodeTrace = Schema.decodeUnknownOption(Trace)
+
+/** Where a frame being drawn records what it asks for: none for a frame drawn without a lookup. */
+class Recording extends Context.Service<
+  Recording,
+  {
+    readonly calls: Array<Call>
+    /** A source drew from inputs, which only drawing the frame gives: it can't be asked again alone. */
+    fromInputs: boolean
+  }
+>()("corte/Reuse/Recording") {}
 
 // --- Digests --------------------------------------------------------------------------------------
 
@@ -224,14 +262,14 @@ const assetDigests = Effect.fnUntraced(function* (assets: Loaded) {
 
 // --- Entries --------------------------------------------------------------------------------------
 
-// An entry: "CRTF", the format, the width and the height, then the RGBA compressed with Zstandard
-// with its checksum, which reading checks.
+// An entry: "CRTF", the format, the width, the height and the trace's length; the trace, as JSON;
+// then the RGBA compressed with Zstandard with its checksum, which reading checks.
 const magic = [0x43, 0x52, 0x54, 0x46]
-const headerLength = 16
+const headerLength = 20
 
 /** Zstandard couldn't pack a frame, or an entry can't be trusted: drawn again either way. */
 class EntryError extends Schema.TaggedError<EntryError>()("EntryError", {
-  reason: Schema.Literals(["compress", "decompress", "header", "size"]),
+  reason: Schema.Literals(["compress", "decompress", "header", "trace", "size"]),
   cause: Schema.optional(Schema.Defect()),
 }) {}
 
@@ -257,19 +295,22 @@ const decompress = (bytes: Uint8Array) =>
     )
   })
 
-const entryOf = (width: number, height: number, packed: Uint8Array) => {
-  const entry = new Uint8Array(headerLength + packed.length)
+const entryOf = (width: number, height: number, calls: ReadonlyArray<Call>, packed: Uint8Array) => {
+  const trace = encoder.encode(encodeTrace(calls))
+  const entry = new Uint8Array(headerLength + trace.length + packed.length)
   const view = new DataView(entry.buffer)
   entry.set(magic)
   view.setUint32(4, format)
   view.setUint32(8, width)
   view.setUint32(12, height)
-  entry.set(packed, headerLength)
+  view.setUint32(16, trace.length)
+  entry.set(trace, headerLength)
+  entry.set(packed, headerLength + trace.length)
   return entry
 }
 
-/** The frame's RGBA from an entry, or why it can't be trusted. */
-const pixelsOf = (entry: Uint8Array, width: number, height: number) =>
+/** An entry's trace and its packed pixels, or why it can't be trusted. */
+const partsOf = (entry: Uint8Array, width: number, height: number) =>
   Effect.gen(function* () {
     const view = new DataView(entry.buffer, entry.byteOffset, entry.byteLength)
     if (
@@ -277,11 +318,21 @@ const pixelsOf = (entry: Uint8Array, width: number, height: number) =>
       magic.some((byte, index) => entry[index] !== byte) ||
       view.getUint32(4) !== format ||
       view.getUint32(8) !== width ||
-      view.getUint32(12) !== height
+      view.getUint32(12) !== height ||
+      headerLength + view.getUint32(16) > entry.length
     ) {
       return yield* new EntryError({ reason: "header" })
     }
-    const rgba = yield* decompress(entry.subarray(headerLength))
+    const end = headerLength + view.getUint32(16)
+    const calls = decodeTrace(new TextDecoder().decode(entry.subarray(headerLength, end)))
+    if (Option.isNone(calls)) return yield* new EntryError({ reason: "trace" })
+    return { calls: calls.value, packed: entry.subarray(end) }
+  })
+
+/** The frame's RGBA from an entry's packed pixels, or why they can't be trusted. */
+const pixelsOf = (packed: Uint8Array, width: number, height: number) =>
+  Effect.gen(function* () {
+    const rgba = yield* decompress(packed)
     if (rgba.length !== width * height * 4) return yield* new EntryError({ reason: "size" })
     // A plain Uint8Array, as a backend gives one.
     return new Uint8Array(rgba.buffer, rgba.byteOffset, rgba.byteLength)
@@ -378,26 +429,116 @@ export const make = Effect.fnUntraced(function* (options: Options = {}) {
 
   const fileOf = (key: string) => path.join(directory, key.slice(0, 2), key)
 
+  const hash = (bytes: Uint8Array) => sha256(bytes).pipe(Effect.provideService(Digest.Digest, digest))
+
+  /**
+   * The assets a backend draws from, its sources of pixels and its videos recording what each gave
+   * into the frame's recording, when it has one.
+   */
+  const traced = (assets: Loaded): Loaded => ({
+    ...assets,
+    sources: new Map(
+      Array.from(assets.sources, ([name, drawer]) => [
+        name,
+        {
+          fill: (canvas, params, inputs) =>
+            Effect.gen(function* () {
+              yield* drawer.fill(canvas, params, inputs)
+              const recording = yield* Effect.serviceOption(Recording)
+              if (Option.isNone(recording)) return
+              if (inputs !== undefined && inputs.size > 0) {
+                recording.value.fromInputs = true
+                return
+              }
+              recording.value.calls.push({
+                _tag: "Source",
+                name,
+                params: JSON.stringify(params) ?? "null",
+                width: canvas.width,
+                height: canvas.height,
+                digest: yield* hash(canvas.rgba),
+              })
+            }),
+        },
+      ]),
+    ),
+    videos: new Map(
+      Array.from(assets.videos, ([id, video]) => [
+        id,
+        {
+          ...video,
+          frameAt: (time: number) =>
+            Effect.tap(video.frameAt(time), (shown) =>
+              Effect.gen(function* () {
+                const recording = yield* Effect.serviceOption(Recording)
+                if (Option.isNone(recording)) return
+                recording.value.calls.push({ _tag: "Video", asset: id, time, digest: yield* hash(shown.bytes) })
+              }),
+            ),
+        },
+      ]),
+    ),
+  })
+
+  /** Whether each source and video a frame asked for gives what it gave when the frame was kept. */
+  const same = (assets: Loaded, calls: ReadonlyArray<Call>) =>
+    Effect.forEach(
+      calls,
+      (call) =>
+        Effect.gen(function* () {
+          if (call._tag === "Video") {
+            const video = assets.videos.get(Scene.AssetId.make(call.asset))
+            if (video === undefined) return false
+            return (yield* hash((yield* video.frameAt(call.time)).bytes)) === call.digest
+          }
+          const source = assets.sources.get(call.name)
+          if (source === undefined) return false
+          const canvas = clear(call.width, call.height)
+          const params: unknown = JSON.parse(call.params)
+          // Only frames whose sources drew from no inputs are kept, so none are given again.
+          yield* source.fill(canvas, params, new Map())
+          return (yield* hash(canvas.rgba)) === call.digest
+        }),
+      { concurrency: "unbounded" },
+    ).pipe(
+      Effect.map((each) => each.every(Boolean)),
+      // One that can't draw now draws the frame, which says why.
+      Effect.orElseSucceed(() => false),
+    )
+
   // Entries read in this render, touched when it's pruned: the last to be dropped.
   const read: Set<string> = new Set()
-  const lookUp = (key: string, frame: Scene.Frame) =>
+  const lookUp = (key: string, frame: Scene.Frame, assets: Loaded) =>
     Effect.gen(function* () {
       const file = fileOf(key)
       const bytes = yield* fs.readFile(file).pipe(Effect.option)
       if (Option.isNone(bytes)) return Option.none<Uint8Array>()
-      const pixels = yield* pixelsOf(bytes.value, frame.width, frame.height).pipe(Effect.option)
-      if (Option.isNone(pixels)) {
+      const rejected = Effect.gen(function* () {
         yield* count((s) => ({ ...s, rejected: s.rejected + 1 }))
         yield* fs.remove(file).pipe(Effect.ignore)
-        return pixels
+        return Option.none<Uint8Array>()
+      })
+      const parts = yield* partsOf(bytes.value, frame.width, frame.height).pipe(Effect.option)
+      if (Option.isNone(parts)) return yield* rejected
+      if (parts.value.calls.length > 0) {
+        const asking = yield* Clock.currentTimeMillis
+        const unchanged = yield* same(assets, parts.value.calls)
+        const verifyMs = yield* since(asking)
+        yield* count((s) => ({ ...s, verifyMs: s.verifyMs + verifyMs }))
+        if (!unchanged) {
+          yield* count((s) => ({ ...s, changed: s.changed + 1 }))
+          return Option.none<Uint8Array>()
+        }
       }
+      const pixels = yield* pixelsOf(parts.value.packed, frame.width, frame.height).pipe(Effect.option)
+      if (Option.isNone(pixels)) return yield* rejected
       read.add(file)
       return pixels
     })
 
-  const store = (key: string, frame: Scene.Frame, rgba: Uint8Array) =>
+  const store = (key: string, frame: Scene.Frame, calls: ReadonlyArray<Call>, rgba: Uint8Array) =>
     Effect.gen(function* () {
-      const entry = entryOf(frame.width, frame.height, yield* compress(rgba))
+      const entry = entryOf(frame.width, frame.height, calls, yield* compress(rgba))
       const file = fileOf(key)
       const temporary = path.join(scratch, String(yield* Ref.getAndUpdate(written, (n) => n + 1)))
       yield* fs.makeDirectory(path.dirname(file), { recursive: true })
@@ -416,24 +557,18 @@ export const make = Effect.fnUntraced(function* (options: Options = {}) {
       backend: rasterizer.backend,
       prepare: (assets: Loaded) =>
         Effect.gen(function* () {
-          const canvas = yield* rasterizer.prepare(assets)
+          const canvas = yield* rasterizer.prepare(traced(assets))
           const digests = yield* assetDigests(assets).pipe(Effect.provideService(Digest.Digest, digest))
           const drawn: Canvas = {
             png: canvas.png,
             rgba: (frame, drawOptions) =>
               Effect.gen(function* () {
-                const draw = canvas.rgba(frame, drawOptions)
                 const started = yield* Clock.currentTimeMillis
                 const needs = needsOf(frame)
-                if (needs.bypass !== undefined) {
-                  const bypass = needs.bypass
-                  yield* count((s) => ({ ...s, bypassed: { ...s.bypassed, [bypass]: s.bypassed[bypass] + 1 } }))
-                  return yield* draw
-                }
                 const ids = Array.from(needs.images).sort()
                 const images = ids.map((id) => [id, digests.images.get(id) ?? "missing"] as const)
                 const text = needs.text || ids.some((id) => digests.vectors.has(id))
-                const key = yield* sha256(
+                const key = yield* hash(
                   encoder.encode(
                     JSON.stringify([
                       format,
@@ -445,7 +580,7 @@ export const make = Effect.fnUntraced(function* (options: Options = {}) {
                       frame,
                     ]),
                   ),
-                ).pipe(Effect.provideService(Digest.Digest, digest))
+                )
                 const keyed = yield* Clock.currentTimeMillis
                 yield* count((s) => ({ ...s, keyMs: s.keyMs + (keyed - started) }))
                 // A frame like one being read or drawn now waits for it, rather than drawing too.
@@ -459,19 +594,21 @@ export const make = Effect.fnUntraced(function* (options: Options = {}) {
                 const deferred = yield* Deferred.make<Uint8Array, DrawError>()
                 inFlight.set(key, deferred)
                 const resolved = Effect.gen(function* () {
-                  const found = yield* lookUp(key, frame)
+                  const found = yield* lookUp(key, frame, assets)
                   const readMs = yield* since(keyed)
                   yield* count((s) => ({ ...s, readMs: s.readMs + readMs }))
                   if (Option.isSome(found)) {
                     yield* count((s) => ({ ...s, hits: s.hits + 1 }))
-                    return { rgba: found.value, drawn: false }
+                    return { rgba: found.value, recording: undefined }
                   }
-                  const rgba = yield* draw
+                  // Drawn, with what its sources and videos give recorded as they're asked for.
+                  const recording: Recording["Service"] = { calls: [], fromInputs: false }
+                  const rgba = yield* canvas.rgba(frame, drawOptions).pipe(Effect.provideService(Recording, recording))
                   yield* count((s) => ({ ...s, misses: s.misses + 1 }))
-                  return { rgba, drawn: true }
+                  return { rgba, recording }
                 })
                 // Whatever comes of it, interrupted too, whoever waits on it is told.
-                const { rgba, drawn } = yield* resolved.pipe(
+                const { rgba, recording } = yield* resolved.pipe(
                   Effect.onExit((done) =>
                     Deferred.done(
                       deferred,
@@ -480,7 +617,8 @@ export const make = Effect.fnUntraced(function* (options: Options = {}) {
                   ),
                   Effect.onError(() => Effect.sync(() => inFlight.delete(key))),
                 )
-                if (!drawn) {
+                if (recording === undefined || recording.fromInputs) {
+                  if (recording !== undefined) yield* count((s) => ({ ...s, unkept: s.unkept + 1 }))
                   inFlight.delete(key)
                   return rgba
                 }
@@ -491,7 +629,7 @@ export const make = Effect.fnUntraced(function* (options: Options = {}) {
                   storing,
                   Effect.gen(function* () {
                     const started = yield* Clock.currentTimeMillis
-                    yield* store(key, frame, kept)
+                    yield* store(key, frame, recording.calls, kept)
                     const storeMs = yield* since(started)
                     yield* count((s) => ({ ...s, storeMs: s.storeMs + storeMs }))
                   }).pipe(Effect.ensuring(Effect.sync(() => inFlight.delete(key)))),

@@ -1,6 +1,7 @@
 import { expect, it } from "@effect/vitest"
 import { Duration, Effect, FileSystem, Path, Schema, Stream } from "effect"
 import { Assets, Composition, Film, Movie, Resvg, Scene, Video } from "corte"
+import type { Pixels } from "corte"
 import { Rasterizer } from "corte/Rasterizer"
 import * as Reuse from "../packages/core/src/internal/reuse.ts"
 import { assets } from "../examples/hello-video/settings.ts"
@@ -18,28 +19,67 @@ const logo = Scene.Image({ asset: Scene.AssetId.make("logo"), width: 8, height: 
 
 /**
  * A rasterizer that counts what it draws and draws each frame a colour of its own, so a frame read
- * from the cache is told from one drawn again.
+ * from the cache is told from one drawn again. It asks for the sources and the videos the frame's
+ * top nodes show, as a backend does.
  */
 const counting = (backend: Rasterizer["Service"]["backend"] = "resvg") => {
   const drawn = { count: 0 }
   const rasterizer = Rasterizer.of({
     backend,
-    prepare: () =>
+    prepare: (loaded) =>
       Effect.succeed({
         png: () => Effect.succeed(new Uint8Array()),
         rgba: (frame) =>
-          Effect.sync(() => {
+          Effect.gen(function* () {
+            for (const node of frame.root.children) {
+              if (node._tag === "Pixels") {
+                const canvas = { width: 8, height: 8, rgba: new Uint8Array(8 * 8 * 4) }
+                const inputs = new Map(
+                  (node.inputs ?? []).map(({ name, width, height }) => [
+                    name,
+                    { width, height, rgba: new Uint8Array(width * height * 4) },
+                  ]),
+                )
+                yield* loaded.sources.get(node.source)!.fill(canvas, node.params ?? {}, inputs)
+              }
+              if (node._tag === "Video") yield* loaded.videos.get(node.asset)!.frameAt(node.time)
+            }
             drawn.count++
             return new Uint8Array(frame.width * frame.height * 4).fill(drawn.count % 256)
-          }),
+          }).pipe(Effect.orDie),
       }),
   })
   return { drawn, rasterizer }
 }
 
-const loadedWith = (images: ReadonlyArray<Assets.Image> = []) =>
+/** A source of pixels that fills its canvas with `shade`, and a video whose every frame is `shown`. */
+const drawers = (shade: number, shown: number) => ({
+  sources: new Map<string, Pixels.Drawer>([
+    ["fill", { fill: (canvas) => Effect.sync(() => void canvas.rgba.fill(shade)) }],
+  ]),
+  videos: new Map<Scene.AssetId, Assets.DecodedVideo>([
+    [
+      Scene.AssetId.make("clip"),
+      {
+        id: Scene.AssetId.make("clip"),
+        from: "clip.mp4",
+        width: 8,
+        height: 8,
+        seconds: 1,
+        frames: 30,
+        alpha: false,
+        sound: undefined,
+        frameAt: (time) =>
+          Effect.succeed({ index: Math.round(time * 30), bytes: new Uint8Array([shown]), type: "image/jpeg" }),
+      },
+    ],
+  ]),
+})
+
+const loadedWith = (images: ReadonlyArray<Assets.Image> = [], drawn = drawers(1, 1)) =>
   Effect.map(Assets.load(assets, { fps: 30, width: size.width }), (loaded) => ({
     ...loaded,
+    ...drawn,
     images: new Map(images.map((image) => [image.id, image])),
   }))
 
@@ -138,20 +178,49 @@ it.live("draws again the frames with text when a font's bytes change, under the 
   }).pipe(Effect.scoped, Effect.provide(services)),
 )
 
-it.live("draws a frame with a source of pixels or a video every time, and says so", () =>
+it.live(
+  "reads a frame with a source of pixels or a video when they give what they gave, and draws it again when not",
+  () =>
+    Effect.gen(function* () {
+      const directory = yield* temporary
+      const { drawn, rasterizer } = counting()
+      const pixels = frameOf(Scene.Pixels({ source: "fill", params: { phase: 1 }, width: 8, height: 8 }))
+      const video = frameOf(Scene.Video({ asset: Scene.AssetId.make("clip"), time: 0.5, width: 8, height: 8 }))
+      const render = Effect.fnUntraced(function* (shade: number, shown: number) {
+        const { cache, canvas } = yield* through(directory, rasterizer, yield* loadedWith([], drawers(shade, shown)))
+        const before = drawn.count
+        yield* canvas.rgba(pixels)
+        yield* canvas.rgba(video)
+        return { stats: yield* cache.stats, drawn: drawn.count - before }
+      })
+      expect(yield* render(1, 1)).toMatchObject({ drawn: 2, stats: { misses: 2, stored: 2 } })
+      // The same source and video, giving the same: both read back, the source asked for again.
+      expect(yield* render(1, 1)).toMatchObject({ drawn: 0, stats: { hits: 2, misses: 0 } })
+      // The source, under the same name and params, now fills another shade: its frame draws again.
+      expect(yield* render(2, 1)).toMatchObject({ drawn: 1, stats: { hits: 1, misses: 1, changed: 1 } })
+      // The video's file changed under its name: its frame draws again.
+      expect(yield* render(2, 9)).toMatchObject({ drawn: 1, stats: { hits: 1, misses: 1, changed: 1 } })
+    }).pipe(Effect.scoped, Effect.provide(services)),
+)
+
+it.live("draws every time, and keeps not, a frame whose source draws from inputs", () =>
   Effect.gen(function* () {
     const directory = yield* temporary
     const { drawn, rasterizer } = counting()
-    const loaded = yield* loadedWith()
-    const pixels = frameOf(Scene.Pixels({ source: "noise", width: 8, height: 8 }))
-    const video = frameOf(Scene.Video({ asset: Scene.AssetId.make("clip"), time: 0, width: 8, height: 8 }))
+    const screen = frameOf(
+      Scene.Pixels({
+        source: "fill",
+        width: 8,
+        height: 8,
+        inputs: [{ name: "screen", width: 4, height: 4, children: [rect("#FF0000")] }],
+      }),
+    )
     for (const _ of [1, 2]) {
-      const { cache, canvas } = yield* through(directory, rasterizer, loaded)
-      yield* canvas.rgba(pixels)
-      yield* canvas.rgba(video)
-      expect(yield* cache.stats).toMatchObject({ hits: 0, misses: 0, stored: 0, bypassed: { pixels: 1, video: 1 } })
+      const { cache, canvas } = yield* through(directory, rasterizer, yield* loadedWith())
+      yield* canvas.rgba(screen)
+      expect(yield* cache.stats).toMatchObject({ hits: 0, misses: 1, unkept: 1, stored: 0 })
     }
-    expect(drawn.count).toBe(4)
+    expect(drawn.count).toBe(2)
   }).pipe(Effect.scoped, Effect.provide(services)),
 )
 
