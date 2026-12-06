@@ -152,7 +152,8 @@ const flatten = (
     const opacity = material?.opacity ?? 1
     const clear = opacity < 1
     const shiny =
-      material !== undefined && (material.roughness !== undefined || material.metalness !== undefined || clear)
+      material !== undefined &&
+      (material.roughness !== undefined || material.metalness !== undefined || material.coat !== undefined || clear)
     const casts = thing.shadow ?? opacity >= 0.5
     const m = (index: number) => matrix[index] ?? 0
     const n = (index: number) => normal[index] ?? 0
@@ -184,14 +185,15 @@ const flatten = (
         m(9),
         m(10),
         m(11),
+        // The normal matrix's rows, their fourth floats free for the clear coat.
         n(0),
         n(1),
         n(2),
-        0,
+        material?.coat === undefined ? 0 : (material.coat.strength ?? 1),
         n(3),
         n(4),
         n(5),
-        0,
+        material?.coat?.roughness ?? 0.03,
         n(6),
         n(7),
         n(8),

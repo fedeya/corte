@@ -53,6 +53,35 @@ it.effect.skipIf(!spaceBuild)(
     }).pipe(Effect.provide(withGpu)),
 )
 
+it.effect.skipIf(!spaceBuild)(
+  "lacquers: a clear coat glints and reflects the sky over a rough color, more at its rim; none without strength",
+  () =>
+    Effect.gen(function* () {
+      const world = (material: Space.Material): Space.World => ({
+        camera: front,
+        light: { direction: [0, 0, 1], ambient: 0.3 },
+        sky: { zenith: "#0000FF", horizon: "#0000FF", ground: "#0000FF" },
+        things: [{ mesh: "ball", color: "#FF0000", scale: 2, material }],
+      })
+      const rough = yield* drawn(world({ roughness: 1 }))
+      const coated = yield* drawn(world({ roughness: 1, coat: {} }))
+      const none = yield* drawn(world({ roughness: 1, coat: { strength: 0 } }))
+      // At its middle, facing the sun, the coat's sharp glint is white over the red.
+      const [, roughGreen = 0] = rough.at(50, 50)
+      const [, coatedGreen = 0] = coated.at(50, 50)
+      expect(coatedGreen).toBeGreaterThan(roughGreen + 60)
+      // At its rim it reflects the blue sky, and hides more of the red under it.
+      const [roughRed = 0, , roughBlue = 0] = rough.at(50, 14)
+      const [coatedRed = 0, , coatedBlue = 0] = coated.at(50, 14)
+      expect(coatedBlue).toBeGreaterThan(roughBlue + 25)
+      expect(coatedRed).toBeLessThan(roughRed - 8)
+      // Away from both, the red shows through almost as it was.
+      const [red = 0, , blue = 0] = coated.at(50, 30)
+      expect(red).toBeGreaterThan(blue + 100)
+      expect(none.canvas.rgba).toEqual(rough.canvas.rgba)
+    }).pipe(Effect.provide(withGpu)),
+)
+
 it.effect.skipIf(!spaceBuild)("glows in its own color, lit or not, and blooms past the threshold", () =>
   Effect.gen(function* () {
     const world = (bloom: boolean): Space.World => ({

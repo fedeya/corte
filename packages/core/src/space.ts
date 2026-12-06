@@ -897,6 +897,16 @@ export const Material = Schema.Struct({
   roughness: Schema.optionalKey(Share),
   /** How much of a metal it is, from 0 to 1: metal reflects in its own color. 0 by default. */
   metalness: Schema.optionalKey(Share),
+  /**
+   * A clear coat over it, as lacquer on a car's paint, varnish on wood or the gloss on a phone:
+   * a smooth glint and a sharp reflection of the sky on top of whatever is under it, stronger at
+   * a glancing angle, where it hides more of what's under it. `roughness` is the coat's own, 0.03
+   * by default; `strength`, from 0 to 1, how much coat there is, 1 by default. Under a coat, a
+   * rough or matte surface still looks rough or matte. Without it, none.
+   */
+  coat: Schema.optionalKey(
+    Schema.Struct({ roughness: Schema.optionalKey(Share), strength: Schema.optionalKey(Share) }),
+  ),
   /** How much it glows in its own color, lit or not: 0 by default. Above 1 it blooms, with `bloom`. */
   emission: Schema.optionalKey(NonNegative),
   /**

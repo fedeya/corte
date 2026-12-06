@@ -33,6 +33,8 @@ struct Lit {
   @location(5) material: vec4<f32>,
   @location(6) shiny: f32,
   @location(7) unlit: f32,
+  // How much clear coat, and its roughness.
+  @location(8) coat: vec2<f32>,
 }
 
 @vertex
@@ -48,6 +50,7 @@ fn vs_scene(vertex: Vertex, instance: Instance) -> Lit {
   out.material = instance.material;
   out.shiny = instance.extra.z;
   out.unlit = instance.extra.w;
+  out.coat = vec2<f32>(instance.n0.w, instance.n1.w);
   return out;
 }
 
@@ -165,6 +168,13 @@ fn shade(in: Lit, front: bool) -> Shaded {
   let toward_eye = select(-frame.forward.xyz, normalize(frame.eye.xyz - in.world), frame.eye.w > 0.5);
   let diffuse = albedo * (1.0 - metalness);
   let f0 = mix(vec3<f32>(0.04), albedo, metalness);
+  // A clear coat on top, as lacquer: a dielectric layer with its own roughness, which reflects
+  // more at a glancing angle and lets through to what's under it what it doesn't reflect.
+  let coat = in.coat.x;
+  let coat_roughness = clamp(in.coat.y, 0.02, 1.0);
+  let nv = max(dot(normal, toward_eye), 0.0);
+  let coat_fresnel = coat * (0.04 + 0.96 * pow(1.0 - nv, 5.0));
+  let under = 1.0 - coat_fresnel;
   let ambient = frame.toward.w;
   let lambert = dot(normal, frame.toward.xyz);
   var sunshine = max(lambert, 0.0);
@@ -174,12 +184,16 @@ fn shade(in: Lit, front: bool) -> Shaded {
   sunshine = banded(sunshine, bands);
   var light = ambient * surround(normal) + (1.0 - ambient) * frame.sun.rgb * sunshine;
   var glint = vec3<f32>(0.0);
+  var coat_glint = vec3<f32>(0.0);
   if (in.shiny > 0.5) {
     var sun_glint = specular(normal, toward_eye, frame.toward.xyz, roughness, f0) * sunshine;
+    var sun_coat = specular(normal, toward_eye, frame.toward.xyz, coat_roughness, vec3<f32>(0.04)) * coat * sunshine;
     if (bands >= 1.0) {
       sun_glint = vec3<f32>(step(0.5, max(sun_glint.r, max(sun_glint.g, sun_glint.b))));
+      sun_coat = vec3<f32>(step(0.5, sun_coat.r) * coat);
     }
     glint += sun_glint * frame.sun.rgb * (1.0 - ambient) * 3.14159265;
+    coat_glint += sun_coat * frame.sun.rgb * (1.0 - ambient) * 3.14159265;
   }
   for (var index = 0u; index < u32(frame.counts.x); index++) {
     let lamp = lights[index];
@@ -200,7 +214,9 @@ fn shade(in: Lit, front: bool) -> Shaded {
     }
     light += lamp.color.rgb * banded(facing * strength, bands);
     if (in.shiny > 0.5) {
-      glint += specular(normal, toward_eye, l, roughness, f0) * facing * strength * lamp.color.rgb * 3.14159265;
+      let lit = facing * strength * lamp.color.rgb * 3.14159265;
+      glint += specular(normal, toward_eye, l, roughness, f0) * lit;
+      coat_glint += specular(normal, toward_eye, l, coat_roughness, vec3<f32>(0.04)) * coat * lit;
     }
   }
   var out: Shaded;
@@ -208,15 +224,17 @@ fn shade(in: Lit, front: bool) -> Shaded {
   out.fresnel = 0.0;
   out.reflected = vec3<f32>(0.0);
   if (in.shiny > 0.5) {
-    // What's around, reflected: sharp off something smooth, the sky's average off something rough.
+    // What's around, reflected: sharp off something smooth, the sky's average off something rough;
+    // off the coat as smooth as the coat is, and what's under it seen through the rest.
     let reflection = reflect(-toward_eye, normal);
     let around = mix(surround(reflection), surround(normal), roughness * roughness);
-    let nv = max(dot(normal, toward_eye), 0.0);
     let fresnel = f0 + (max(vec3<f32>(1.0 - roughness), f0) - f0) * pow(1.0 - nv, 5.0);
-    out.reflected = around * fresnel * mix(1.0, 0.5, roughness);
-    out.fresnel = pow(1.0 - nv, 5.0) * (1.0 - roughness);
+    let coat_around = mix(surround(reflection), surround(normal), coat_roughness * coat_roughness);
+    out.reflected =
+      around * fresnel * mix(1.0, 0.5, roughness) * under + coat_around * coat_fresnel * mix(1.0, 0.5, coat_roughness);
+    out.fresnel = max(pow(1.0 - nv, 5.0) * (1.0 - roughness), coat * pow(1.0 - nv, 5.0) * (1.0 - coat_roughness));
   }
-  out.color = diffuse * light + glint + out.reflected + albedo * in.material.z;
+  out.color = (diffuse * light + glint) * under + coat_glint + out.reflected + albedo * in.material.z;
   return out;
 }
 

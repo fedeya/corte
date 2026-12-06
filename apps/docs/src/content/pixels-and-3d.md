@@ -206,6 +206,8 @@ export const things: ReadonlyArray<Space.Thing<"ball" | "box">> = [
   { mesh: "ball", position: [1, 1, 0], color: "#BFE6FF", material: { roughness: 0.05, opacity: 0.2 } }, // glass
   { mesh: "box", position: [3, 0.5, 0], color: "#4AF2FF", material: { emission: 4 } }, // neon, with bloom
   { mesh: "ball", position: [5, 1, 0], color: "#FFFFFF", material: { toon: 3 } }, // cel shading
+  { mesh: "ball", position: [7, 1, 0], color: "#B0102A", material: { roughness: 0.5, metalness: 0.8, coat: {} } }, // car paint
+  { mesh: "box", position: [9, 0.5, 0], color: "#7A4A22", material: { roughness: 0.9, coat: { roughness: 0.15 } } }, // varnished wood
 ]
 ```
 
@@ -215,6 +217,7 @@ export const things: ReadonlyArray<Space.Thing<"ball" | "box">> = [
 | `metalness` | From 0 to 1. Metal reflects in its own color |
 | `emission` | Glows in its own color. Above 1 it blooms, with `bloom` on |
 | `opacity` | Below 1 it's glass |
+| `coat` | A clear coat on top, as lacquer or varnish: a sharp glint and the sky reflected over whatever is under it, more at a glancing angle. `roughness` is the coat's own, 0.03 by default; `strength`, from 0 to 1, how much coat, 1 by default |
 | `toon` | Light in this many hard bands |
 | `unlit` | Shows its color and texture exactly, ignoring every light: a screen, a sign, a sprite |
 

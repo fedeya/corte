@@ -627,9 +627,11 @@ h.pixels
   (each `{ mesh, position, rotation, scale, color, texture, material, animation: { clip, time }, shadow }`,
   or a group with `things`), `lights` (`point`, `spot`), `sky`, `background`, `antialias`, `fog`,
   `occlusion`, `bloom`, `outline`, `rays`.
-- Materials: `{ roughness, metalness, emission, opacity, toon }`: chrome is
-  `{ roughness: 0.15, metalness: 1 }`, glass `{ roughness: 0.05, opacity: 0.2 }`, neon
-  `{ emission: 4 }` with `bloom`, cel shading `{ toon: 3 }` with `outline`.
+- Materials: `{ roughness, metalness, coat, emission, opacity, toon }`: chrome is
+  `{ roughness: 0.15, metalness: 1 }`, glass `{ roughness: 0.05, opacity: 0.2 }`, car paint
+  `{ roughness: 0.5, metalness: 0.8, coat: {} }` (a clear coat over the base, with its own
+  `roughness` and `strength`), neon `{ emission: 4 }` with `bloom`, cel shading `{ toon: 3 }`
+  with `outline`.
 - `Space.shutter({ samples, open }, (offset) => worldAt(frame + offset))` is motion blur.
 - `Space.project(camera, box, point)` gives where a 3D point lands in the picture, to pin sharp
   labels and captions to 3D things. It is `undefined` behind a perspective camera.
