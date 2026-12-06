@@ -226,7 +226,7 @@ export const sounds: ReadonlyArray<Cue> = [
   { at: 10.5, sound: foley.stab, gain: 0.55 },
   // "Was.": a snicker, close this time.
   { at: 10.7, sound: foley.chuckle1, gain: 0.7 },
-  { at: crowned, sound: foley.tock, gain: 0.7 },
+  { at: crowned, sound: foley.tock, gain: 1.4 },
 ]
 
 export default corten(wide).pipe(Composition.entry)
