@@ -146,7 +146,10 @@ export interface Stems {
   readonly audio: Channels
   readonly voice: Channels
   readonly under: Channels
-  /** The loudest sample the limiter is given in what's given back, before it holds it under its ceiling. */
+  /**
+   * The loudest the limiter hears what's given back, between samples too, before it holds it under
+   * its ceiling: over the ceiling, how far it pulls it down.
+   */
   readonly peak: number
 }
 
@@ -266,6 +269,9 @@ const stage = (
 // The ceiling the mix is held under, -1.5 dB, with room left for an encoder; its look-ahead and
 // release, quick enough not to be heard pumping.
 const ceiling = { ceiling: 0.84, attack: 4, release: 65 }
+
+/** The ceiling the limiter holds the mix under, linear, between samples too. */
+export const limitCeiling = ceiling.ceiling
 
 // A knob at each sample of a clip whose first is sample `at` of the film: a number as it is, points
 // counted from `origin`, a second of the film, moving as the knob does.
@@ -852,9 +858,11 @@ const run = (
       each(other, start, count)
     }
   }
-  let peak = 0
-  const limit = limiting(sampleRate, ceiling, { channels: 2, length: totalSamples }, (out, at, count) =>
-    keep(audio, out, at, count),
+  const limit = limiting(
+    sampleRate,
+    ceiling,
+    { channels: 2, length: totalSamples, watch: { from, to: from + length } },
+    (out, at, count) => keep(audio, out, at, count),
   )
   // The master's inserts take in the mix before them over the time each lasts: that's gone through
   // once and kept, then the mix is gone through again, through them.
@@ -877,15 +885,10 @@ const run = (
   beforeMaster((sum, start, count) => {
     throughStrip(sum, start, count, master, masterWets)
     scaled(sum, count, delivery)
-    // What's given back of this block.
-    const [first, last] = [Math.max(start, from), Math.min(start + count, from + length)]
-    for (const samples of sum) {
-      for (let index = first; index < last; index++) peak = Math.max(peak, Math.abs(samples[index - start] ?? 0))
-    }
     limit.push(sum, count)
   }, apart)
   limit.finish()
-  return { audio, voice, under, peak }
+  return { audio, voice, under, peak: limit.loudest() }
 }
 
 /** What's mixed, for how long, and how loud it's delivered. */
@@ -903,36 +906,46 @@ export interface MixOptions {
 // Before the limiter, a mix's loudness follows its gain decibel for decibel; the limiter takes back
 // some of what reaches its ceiling, so each mix after the first is turned by how far the last two
 // fell short, as far as their loudness moved for their gain: three mixes for most films. It's turned
-// up no further than where the limiter would pull its peaks down `squashing` dB more than its ceiling
-// lets them through, and stays short of its loudness there.
+// up no further than where the limiter would pull its peaks down `squashing` dB, and stays short of its
+// loudness there. The limiter hears a peak between samples only once it's over the ceiling, so each
+// mix may find one the last didn't: the most it may be turned up is the least any mix has found.
 const tolerance = 0.05
-const passes = 5
+const passes = 6
 const ceilingDb = 20 * Math.log10(ceiling.ceiling)
 
 const delivered = (options: MixOptions, apart: boolean): Stems => {
-  const { loudness } = options
+  const { loudness, window, video } = options
   if (loudness === undefined) return run(options, apart, 1)
-  const { window, video } = options
   const whole =
     window === undefined
       ? options
       : { ...options, video: { ...video, durationInFrames: window.totalFrames }, window: undefined }
   const at = (gain: number) => run(whole, false, 10 ** (gain / 20))
   const loudnessOf = (stems: Stems) => Meter.integrated(stems.audio.map(Meter.kWeighted))
+  // The most a mix turned by `gain` dB may be turned, by the peak the limiter heard in it: none further
+  // up when it's squashed already.
+  const mostFor = (gain: number, stems: Stems) =>
+    stems.peak > 0 ? gain + ceilingDb + Meter.squashing - 20 * Math.log10(stems.peak) : Number.POSITIVE_INFINITY
   let mixed = at(0)
-  // As loud as it may be turned, in dB: none further up when it's squashed already.
-  const most = Math.max(0, ceilingDb + Meter.squashing - 20 * Math.log10(mixed.peak))
+  let most = Math.max(0, mostFor(0, mixed))
   // The gain the last mix was turned by, in dB, how loud it came out, and how far its loudness moves
   // for a decibel of gain.
   let [gain, measured, slope] = [0, loudnessOf(mixed), 1]
   for (let pass = 1; pass < passes; pass++) {
-    if (!Number.isFinite(measured) || Math.abs(loudness - measured) < tolerance) break
+    if (!Number.isFinite(measured)) break
     const next = Math.min(most, gain + (loudness - measured) / slope)
-    if (Math.abs(next - gain) < 1e-6) break
+    if (Math.abs(loudness - measured) < tolerance && gain <= most) break
+    if (Math.abs(next - gain) < 0.01) break
     mixed = at(next)
     const heard = loudnessOf(mixed)
     slope = Math.min(1, Math.max(0.25, (heard - measured) / (next - gain)))
+    most = Math.min(most, Math.max(0, mostFor(next, mixed)))
     ;[gain, measured] = [next, heard]
+  }
+  // Found too loud for its peaks on the last mix: turned down to where they let it be.
+  if (gain > most + 0.01) {
+    gain = most
+    mixed = at(gain)
   }
   return window === undefined && !apart ? mixed : run(options, apart, 10 ** (gain / 20))
 }

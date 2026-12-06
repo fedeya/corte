@@ -98,6 +98,36 @@ it.effect("turns a mix up no further than 3 dB of limiting, and says how far sho
   }).pipe(Effect.provide(services)),
 )
 
+it.effect("counts a peak between samples in the 3 dB of limiting, as the limiter hears it", () =>
+  Effect.gen(function* () {
+    // A 5 ms burst of +0.5, +0.5, -0.5, -0.5: its samples peak at -6 dBFS, the wave between them at
+    // -3 dBTP. Turned up 7.5 dB, as its samples alone would let it be, the limiter would take 6 dB off it.
+    const burst = Float32Array.from({ length: 240 }, (_, index) => (index % 4 < 2 ? 0.5 : -0.5))
+    const prepared = yield* prepare(
+      movie(
+        Effect.gen(function* () {
+          yield* Sound.play(sine("hum", 0.03))
+          yield* at(2)
+          yield* Sound.play(Sound.fromSamples("burst", { sampleRate: 48_000, channels: [burst, burst] }))
+        }),
+      ),
+      undefined,
+    )
+    const mixed = yield* Movie.listen(prepared)
+    expect(mixed.truePeak).toBeCloseTo(-3, 0)
+    const heard = yield* Movie.listen(prepared, { loudness: -14 })
+    // The gain, read off the hum before the burst: up to where the limiter takes 3 dB off the burst's
+    // true peak, with the hum under it, from about -2.7 to 1.5 dBTP.
+    const hum = { span: { startFrame: 0, durationInFrames: 15 } }
+    const gain =
+      (yield* Movie.listen(prepared, { ...hum, loudness: -14 })).loudness -
+      (yield* Movie.listen(prepared, hum)).loudness
+    expect(gain).toBeGreaterThan(3.5)
+    expect(gain).toBeLessThan(4.6)
+    expect(heard.warnings.map(({ message }) => message).filter((message) => message.includes("squashed"))).toEqual([])
+  }).pipe(Effect.provide(services)),
+)
+
 it.effect("measures the whole film: a span gets the film's gain, and sounds as it does in the film", () =>
   Effect.gen(function* () {
     // Quiet for two seconds, then 20 dB louder for two: the quiet half is gated out of the whole.

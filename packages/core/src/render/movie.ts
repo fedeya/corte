@@ -1225,13 +1225,9 @@ export const listen = Effect.fn("Movie.listen")(function* <E>(
     })
   }
   const truePeak = Meter.truePeak(mix)
-  // How far the limiter pulls the loudest sample it's given down, to the 0.1 dB it's said in: as far
-  // as a delivery turns a mix up, and no further, isn't worth a word.
-  const loudest = mix.reduce(
-    (most, channel) => channel.reduce((top, sample) => Math.max(top, Math.abs(sample)), most),
-    0,
-  )
-  const pulled = loudest > 0 ? Math.round(200 * Math.log10(peak / loudest)) / 10 : 0
+  // How far the limiter pulls the loudest it hears, between samples too, down to its ceiling, to the
+  // 0.1 dB it's said in: as far as a delivery turns a mix up, and no further, isn't worth a word.
+  const pulled = Math.max(0, Math.round(200 * Math.log10(peak / Soundtrack.limitCeiling)) / 10)
   if (pulled > Meter.squashing) {
     warnings.push({
       frame: Composition.FrameIndex.make(0),
