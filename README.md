@@ -199,8 +199,10 @@ bun run corte render examples/showcase/Showcase.ts --input props.json --output o
    or [Skia](packages/skia/src/index.ts), whose addon keeps decoded images and a surface per
    worker thread.
 4. **Encode.** [`Movie.render`](packages/core/src/render/movie.ts) builds frames with ordered
-   concurrency and streams the RGBA to FFmpeg's stdin, which mixes the audio in the same run. The
-   output appears only when FFmpeg succeeds; interrupting keeps the previous file.
+   concurrency and streams the RGBA to FFmpeg's stdin, which encodes it with the soundtrack. corte
+   mixes the soundtrack itself first, in [TypeScript](packages/core/src/render/soundtrack.ts): each
+   clip through its filters, the music ducked under the voices, the sum under a true-peak limiter.
+   The output appears only when FFmpeg succeeds; interrupting keeps the previous file.
 5. **Preview.** [`corte preview`](packages/cli/src/preview.ts) serves a page, the timeline, the
    mixed sound and every frame through the same rasterizer, under `bun --watch`.
 

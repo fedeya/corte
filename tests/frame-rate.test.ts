@@ -4,8 +4,7 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { assets } from "../examples/hello-video/settings.ts"
 import { Composition, Film, Moment, Movie, Resvg, Sound, Video } from "corte"
 import * as Position from "../packages/cli/src/position.ts"
-import { read } from "../packages/core/src/internal/wav.ts"
-import { ffmpegArgs } from "../packages/core/src/render/soundtrack.ts"
+import { extent } from "../packages/core/src/render/soundtrack.ts"
 import { clipsOf } from "./fixtures/mix.ts"
 import { services } from "./support.ts"
 
@@ -184,17 +183,14 @@ describe("frame rates", () => {
         // sample nearest the film's last frame's end.
         const [clip] = clipsOf(prepared)
         if (clip === undefined) return expect.fail("the beep is mixed")
-        const channel = read(clip.wav)?.channels[0] ?? expect.fail("a clip is a WAV")
+        const channel = clip.channels[0] ?? expect.fail("a clip has a channel")
         const lead = channel.findIndex((value) => value !== 0)
-        const directory = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped()
-        const { filters } = yield* ffmpegArgs({ clips: [clip], video: prepared.video, directory })
-        const graph = filters.join(" ")
-        const delay = Number(/adelay=(\d+)S/.exec(graph)?.[1])
+        const { samplesAt, totalSamples } = extent(prepared.video)
+        const delay = samplesAt(clip.startFrame)
         expect(delay).toBe(Number(sampleOf(BigInt(clip.startFrame), frames)))
         expect(delay + lead).toBe(Number((beepAt * BigInt(sampleRate)) / flicksPerSecond))
-        const last = Number(/atrim=end_sample=(\d+)/.exec(graph)?.[1])
-        expect(last).toBe(Number(sampleOf(BigInt(prepared.video.durationInFrames), frames)))
-        expect(last).toBe(172_801_429)
+        expect(totalSamples).toBe(Number(sampleOf(BigInt(prepared.video.durationInFrames), frames)))
+        expect(totalSamples).toBe(172_801_429)
       }).pipe(Effect.scoped, Effect.provide(services)),
     60_000,
   )
