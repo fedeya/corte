@@ -404,7 +404,7 @@ frame 1579       52.6s  NARRATOR ("Spot is now seeing in one bit.") stands only 
 It reports:
 
 - how many dB each line stands over what plays under it. Under 6 dB may be hard to follow; narration usually sits 10 or more over music;
-- the mix's loudness in LUFS, which most platforms normalize to -14;
+- the mix's loudness in LUFS, which most platforms normalize to -14. With `--loudness -14`, as `corte render` takes it, it listens to the mix as that delivers it, and warns if the limiter keeps it short;
 - its true peak, which should stay under -1 dBTP.
 
 With a speech recognizer installed, it also transcribes each line from the finished mix and compares it with what the voice was asked to say:

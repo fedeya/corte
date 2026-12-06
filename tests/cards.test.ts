@@ -289,6 +289,22 @@ describe("a command's card", () => {
     }),
   )
 
+  it.effect("holds the loudness to the one it's delivered at, when one was asked for", () =>
+    Effect.gen(function* () {
+      // -18 is near enough what platforms play at; delivered at -14, -15.2 isn't.
+      const asIs = (yield* drawn(listened)).find((line) => line.includes("LUFS")) ?? ""
+      expect(asIs).toMatch(/✓ platforms play at -14\s*$/)
+      const delivered = (yield* drawn({ ...listened, loudness: -14, delivery: -14 })).find((line) =>
+        line.includes("LUFS"),
+      )
+      expect(delivered).toMatch(/-14\.0 LUFS {2}✓ delivered at -14\s*$/)
+      const short = (yield* drawn({ ...listened, loudness: -15.2, delivery: -14 })).find((line) =>
+        line.includes("LUFS"),
+      )
+      expect(short).toMatch(/-15\.2 LUFS {2}▲ delivered at -14\s*$/)
+    }),
+  )
+
   it.effect("says how many things there are to fix, each at its frame", () =>
     Effect.gen(function* () {
       const text = (yield* drawn(checked)).join("\n")

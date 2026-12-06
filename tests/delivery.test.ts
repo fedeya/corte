@@ -1,0 +1,158 @@
+import { expect, it } from "@effect/vitest"
+import { Duration, Effect, FileSystem, Layer, Path, Stream } from "effect"
+import { assets } from "../examples/hello-video/settings.ts"
+import { Composition, Film, Moment, Movie, Resvg, Sound, Speech, Video } from "corte"
+import { prepare } from "corte/Composition"
+import * as Loudness from "../packages/core/src/internal/loudness.ts"
+import { services } from "./support.ts"
+
+// Delivery loudness: a film's mix brought to the loudness it's delivered at, as BS.1770 measures
+// it, before the limiter, so no peak passes its ceiling.
+
+const format = { width: 32, height: 16, fps: 10 }
+const tone = (hertz: number, amplitude: number, seconds: number) =>
+  Float32Array.from(
+    { length: Math.round(48_000 * seconds) },
+    (_, index) => amplitude * Math.sin((2 * Math.PI * hertz * index) / 48_000),
+  )
+
+const Black = Video.view({ name: "Black", view: (h) => h.group() })
+
+/** Four seconds of film, at 10 fps: forty frames, under what `play` plays. */
+const movie = <R>(play: Effect.Effect<void, Film.InvalidValueError, R>) =>
+  Film.composition({
+    video: format,
+    assets,
+    timeline: () => Film.shot(Black, Effect.andThen(play, Film.until(Moment.makeUnsafe("4 seconds")))),
+  })
+
+const at = (seconds: number) => Film.until(Moment.makeUnsafe(Duration.seconds(seconds)))
+
+/** A 1 kHz sine in both channels, at `amplitude`, for `seconds`, as music. */
+const sine = (name: string, amplitude: number, seconds = 4) => {
+  const samples = tone(1000, amplitude, seconds)
+  return Sound.fromSamples(name, { sampleRate: 48_000, channels: [samples, samples], role: "music" })
+}
+
+it.effect("brings the mix to the loudness it's delivered at, and listens to it there", () =>
+  Effect.gen(function* () {
+    // -20 LUFS as it's mixed.
+    const prepared = yield* prepare(movie(Sound.play(sine("sine", 0.1))), undefined)
+    for (const loudness of [-14, -23]) {
+      const heard = yield* Movie.listen(prepared, { loudness })
+      expect(heard.loudness).toBeCloseTo(loudness, 1)
+      // A sine's true peak is its loudness, as the limiter never touches it.
+      expect(heard.truePeak).toBeCloseTo(loudness, 0)
+      // It was asked for: what platforms play at isn't held against it.
+      expect(heard.warnings).toEqual([])
+    }
+  }).pipe(Effect.provide(services)),
+)
+
+it.live("writes the soundtrack at the loudness it's delivered at", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    const path = yield* Path.Path
+    const output = path.join(yield* fs.makeTempDirectoryScoped(), "soundtrack.wav")
+    const prepared = yield* prepare(movie(Sound.play(sine("sine", 0.1))), undefined)
+    expect(yield* Movie.soundtrack(prepared, { output, loudness: -16 })).toBe(true)
+    const bytes = yield* fs.readFile(output)
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+    const frames = (bytes.byteLength - 44) / 4
+    const channels = [0, 1].map((channel) =>
+      Float32Array.from({ length: frames }, (_, index) => view.getInt16(44 + index * 4 + channel * 2, true) / 32_767),
+    )
+    expect(Loudness.integrated(channels.map(Loudness.kWeighted))).toBeCloseTo(-16, 1)
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect("holds the peaks under the ceiling, and says when the mix can't get as loud as it's delivered", () =>
+  Effect.gen(function* () {
+    // Brought to -1 LUFS, a sine would peak at -1 dBFS, over the limiter's ceiling: it's held under it.
+    const prepared = yield* prepare(movie(Sound.play(sine("sine", 0.1))), undefined)
+    const heard = yield* Movie.listen(prepared, { loudness: -1 })
+    expect(heard.truePeak).toBeLessThan(-1)
+    expect(heard.loudness).toBeLessThan(-1.5)
+    expect(heard.warnings.map(({ message }) => message)).toContainEqual(
+      expect.stringMatching(
+        /^Delivered at -1 LUFS, the mix reaches only -\d+\.\d: the limiter holds its peaks down\. Turn the loudest sounds down, or deliver it quieter$/,
+      ),
+    )
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect("measures what's rendered: a span is brought to the loudness on its own", () =>
+  Effect.gen(function* () {
+    // Quiet for two seconds, ten times louder for two.
+    const prepared = yield* prepare(
+      movie(
+        Effect.gen(function* () {
+          yield* Sound.play(sine("quiet", 0.01, 2))
+          yield* at(2)
+          yield* Sound.play(sine("loud", 0.1, 2))
+        }),
+      ),
+      undefined,
+    )
+    const quiet = yield* Movie.listen(prepared, { span: { startFrame: 0, durationInFrames: 18 }, loudness: -14 })
+    const loud = yield* Movie.listen(prepared, { span: { startFrame: 22, durationInFrames: 18 }, loudness: -14 })
+    expect(quiet.loudness).toBeCloseTo(-14, 1)
+    expect(loud.loudness).toBeCloseTo(-14, 1)
+  }).pipe(Effect.provide(services)),
+)
+
+class Loud extends Speech.Voice<Loud>()("delivery/Loud") {}
+
+it.effect("turns the voices and what's under them alike: a line stands as far over the music", () =>
+  Effect.gen(function* () {
+    const film = movie(
+      Effect.gen(function* () {
+        yield* Sound.play(sine("hum", 0.05))
+        yield* at(1)
+        yield* Loud.say("Clear.")
+      }),
+    ).pipe(
+      Composition.provide(
+        Loud.toLayer({
+          speak: (lines) =>
+            Effect.succeed(lines.map(() => Speech.wav({ sampleRate: 48_000, channels: [tone(300, 0.3, 1)] }))),
+        }),
+      ),
+    )
+    const prepared = yield* prepare(film, undefined)
+    const mixed = yield* Movie.listen(prepared)
+    const delivered = yield* Movie.listen(prepared, { loudness: mixed.loudness + 6 })
+    const [line] = mixed.lines
+    const [same] = delivered.lines
+    expect(same?.margin).toBeCloseTo(line?.margin ?? Number.NaN, 1)
+    expect((same?.voice ?? 0) - (line?.voice ?? 0)).toBeCloseTo(6, 1)
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect("refuses a loudness no mix is delivered at", () =>
+  Effect.gen(function* () {
+    const prepared = yield* prepare(movie(Sound.play(sine("sine", 0.1))), undefined)
+    for (const loudness of [3, -80, Number.NaN]) {
+      const error = yield* Effect.flip(Movie.listen(prepared, { loudness }))
+      expect(error._tag).toBe("SchemaError")
+    }
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect("hands the loudness to the Encoder's mix", () =>
+  Effect.gen(function* () {
+    const prepared = yield* prepare(movie(Sound.play(sine("sine", 0.1))), undefined)
+    const asked: Array<Movie.MixOptions | undefined> = []
+    const encoder = Movie.Encoder.of({
+      mix: (_, options) =>
+        Effect.sync(() => {
+          asked.push(options)
+        }).pipe(Effect.as(Effect.succeedNone), Effect.flatten),
+      write: ({ frames }) => Stream.runDrain(frames).pipe(Effect.as(undefined)),
+    })
+    yield* Movie.render(prepared, { output: "unused.mp4", loudness: -14 }).pipe(
+      Effect.provide([Resvg.layer, Layer.succeed(Movie.Encoder, encoder)]),
+    )
+    expect(asked).toEqual([{ segment: undefined, loudness: -14 }])
+  }).pipe(Effect.provide(services)),
+)

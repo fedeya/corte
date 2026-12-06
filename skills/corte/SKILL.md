@@ -215,8 +215,9 @@ line clear over the music, does the hit at 0:12 land, is anything too loud?
   makes are a few lines of `Sound.synth` (`references/sound.md`).
 - Music changes where the story changes and steps under the voices; a synthesized score starts
   from a motif and a tempo map shared with the picture (`references/score.md`).
-- corte's mix lands near −20 LUFS; `scripts/loudness.sh` brings a render to −14 LUFS with a true
-  peak under −1.5 dBTP, without touching the picture.
+- corte's mix lands near −20 LUFS; `--loudness -14` on `corte render` delivers it at −14 LUFS, as
+  platforms play it, turned before the limiter so the true peak stays under −1.5 dBTP, and the same
+  flag on `corte listen` measures what that delivers.
 
 ## Finish
 
@@ -225,11 +226,12 @@ line clear over the music, does the hit at 0:12 land, is anything too loud?
    time, the part stills can't show), and the checklists. Notes are P0 (broken, wrong, illegible),
    P1 (weak) or P2 (polish), each with its frame; fix every P0 and P1. Nothing from "Defaults that
    make a film look generated" is left on any sheet.
-2. **Render** to a new file name: `bunx corte render Film.ts --output out/film.mp4`; a heavy film
-   renders faster with `--processes 4` or the template's `render.sh`.
+2. **Render** to a new file name at the loudness it's delivered at:
+   `bunx corte render Film.ts --output out/film.mp4 --loudness -14`; a heavy film renders faster
+   with `--processes 4` or the template's `render.sh`.
 3. **Verify the file**: duration, codec, sound present, the first frame (it is the thumbnail):
    `ffprobe -v error -show_entries format=duration:stream=codec_name,width,height -of compact out/film.mp4`.
-4. **Deliver**: `scripts/loudness.sh` to −14 LUFS, captions with `corte captions` (burned in for
+4. **Deliver**: captions with `corte captions` (burned in for
    feeds that autoplay muted), the platforms' variants (`references/design.md`), and every file
    the film didn't make in `assets/CREDITS.md`. Give the user the path and the command to watch it.
 
@@ -254,4 +256,4 @@ render does.
 | `references/review.md` | Which frames to look at, the rhythm report, the checklists, verifying sound and the file |
 | `templates/film/` | A four-shot film from its timeline: tempo map, scripts that return marks, a motif-first score, animatic and render scripts |
 | `scripts/rhythm.py` | A rendered film's rhythm: motion, cuts, loudness, beats and intensity over time, and flags |
-| `scripts/loudness.sh` | Measures a film's loudness, and normalizes it to −14 LUFS without touching the picture |
+| `scripts/loudness.sh` | Measures a file's loudness, and normalizes one corte didn't make to −14 LUFS without touching the picture |

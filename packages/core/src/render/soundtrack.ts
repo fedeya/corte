@@ -16,6 +16,7 @@ import {
   width,
 } from "../internal/dsp/filters.ts"
 import { limiter, limiting } from "../internal/dsp/limiter.ts"
+import * as Meter from "../internal/loudness.ts"
 import { chorus, phaser } from "../internal/dsp/modulation.ts"
 import { panned, panSample } from "../internal/dsp/pan.ts"
 import { pitch } from "../internal/dsp/pitch.ts"
@@ -705,6 +706,14 @@ const wetsOf = (strip: Strip | undefined, summed: (start: number, count: number)
   return wets
 }
 
+// Turns `count` samples of each channel by `gain`.
+const scaled = (channels: Channels, count: number, gain: number) => {
+  if (gain === 1) return
+  for (const samples of channels) {
+    for (let index = 0; index < count; index++) samples[index] = (samples[index] ?? 0) * gain
+  }
+}
+
 const run = (
   {
     clips,
@@ -718,6 +727,7 @@ const run = (
     readonly strips?: Strips | undefined
   },
   apart: boolean,
+  delivery: number,
 ): Stems => {
   const { samplesAt, totalSamples } = extent(video, window)
   // What's given back: the part of the film the window is, or all of it.
@@ -829,6 +839,7 @@ const run = (
         ] as const) {
           const copy = sum.map((samples) => samples.slice(0, count))
           throughStrip(copy, start, count, bare, [])
+          scaled(copy, count, delivery)
           keep(stem, copy, start, count)
         }
       }
@@ -862,31 +873,59 @@ const run = (
   })
   beforeMaster((sum, start, count) => {
     throughStrip(sum, start, count, master, masterWets)
+    scaled(sum, count, delivery)
     limit.push(sum, count)
   }, apart)
   limit.finish()
   return { audio, voice, under }
 }
 
+/** What's mixed, for how long, and how loud it's delivered. */
+export interface MixOptions {
+  readonly clips: ReadonlyArray<Clip>
+  readonly video: Spec
+  readonly window?: Window | undefined
+  readonly strips?: Strips | undefined
+  /** The integrated loudness, in LUFS, what's given back is brought to; none leaves it as mixed. */
+  readonly loudness?: number | undefined
+}
+
+// How close to its loudness a delivered mix is brought, and in how many mixes at most. Before the
+// limiter, a mix's loudness follows its gain decibel for decibel; the limiter takes back some of what
+// reaches its ceiling, so each mix after the first is turned by how far the last two fell short, as
+// far as their loudness moved for their gain: three mixes for most films. A mix that can't get there
+// without the limiter holding its peaks down for good stays as near as it got.
+const tolerance = 0.05
+const passes = 5
+
+const delivered = (options: MixOptions, apart: boolean): Stems => {
+  const { loudness } = options
+  let stems = run(options, apart, 1)
+  if (loudness === undefined) return stems
+  // The gain the last mix was turned by, in dB, how loud it came out, and how far its loudness moves
+  // for a decibel of gain.
+  let [gain, measured, slope] = [0, Meter.integrated(stems.audio.map(Meter.kWeighted)), 1]
+  for (let pass = 1; pass < passes; pass++) {
+    if (!Number.isFinite(measured) || Math.abs(loudness - measured) < tolerance) break
+    const next = gain + (loudness - measured) / slope
+    stems = run(options, apart, 10 ** (next / 20))
+    const heard = Meter.integrated(stems.audio.map(Meter.kWeighted))
+    slope = Math.min(1, Math.max(0.25, (heard - measured) / (next - gain)))
+    ;[gain, measured] = [next, heard]
+  }
+  return stems
+}
+
 /**
  * `clips` mixed for `video`, or for the part of the film `window` says, each role and the master
  * through the changes made to them, `strips`. The whole film is mixed either way, so the ducking and
- * the limiter keep their history at a cut.
+ * the limiter keep their history at a cut. With `loudness`, what's given back is turned before the
+ * limiter until it measures that.
  */
-export const mix = (options: {
-  readonly clips: ReadonlyArray<Clip>
-  readonly video: Spec
-  readonly window?: Window | undefined
-  readonly strips?: Strips | undefined
-}): Channels => run(options, false).audio
+export const mix = (options: MixOptions): Channels => delivered(options, false).audio
 
 /**
  * `clips` mixed as `mix` mixes them, and apart, the dialogue and everything under it, as the master's
- * gain and pan turn them, before its inserts and the limiter.
+ * gain and pan turn them and as loud as it's delivered, before its inserts and the limiter.
  */
-export const mixApart = (options: {
-  readonly clips: ReadonlyArray<Clip>
-  readonly video: Spec
-  readonly window?: Window | undefined
-  readonly strips?: Strips | undefined
-}): Stems => run(options, true)
+export const mixApart = (options: MixOptions): Stems => delivered(options, true)

@@ -123,8 +123,8 @@ Read these against the sheets. Each failure becomes a note with its frame.
 
 ## Verifying audio you can't hear
 
-- `corte listen Film.ts` measures the mix: its loudness and true peak, and how far each line
-  stands over what plays under it, with warnings.
+- `corte listen Film.ts --loudness -14` measures the mix as it's delivered: its loudness and true
+  peak, and how far each line stands over what plays under it, with warnings.
 - `corte timeline Film.ts` lists every sound with the frames it plays, lines at the length they
   were said, and warnings: a voice that starts a line before its last one ends, a sound that
   starts before the film or plays past its end. Music and ambience are left out of that last one,
