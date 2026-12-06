@@ -2,6 +2,7 @@ import { renderAsync } from "@resvg/resvg-js"
 import * as Effect from "effect/Effect"
 import * as Layer from "effect/Layer"
 import * as Base64 from "effect/encoding/Base64"
+import * as Png from "../internal/png.ts"
 import type * as Scene from "../scene.ts"
 import type { Loaded } from "./assets.ts"
 import {
@@ -17,8 +18,8 @@ import * as Svg from "./svg.ts"
 const failed = (operation: RasterOperation) => (cause: unknown) =>
   new RasterError({ backend: "resvg", reason: new RasterFailedError({ operation, cause }) })
 
-// resvg's pixels are premultiplied by their alpha. A layer goes back into its frame as a PNG,
-// whose pixels aren't, so its partly transparent edges are divided back out.
+// resvg's pixels are premultiplied by their alpha. A layer's pixels are straight, as a PNG's are,
+// so its partly transparent edges are divided back out.
 const unpremultiply = (pixels: Uint8Array): Uint8Array => {
   for (let index = 0; index < pixels.length; index += 4) {
     const alpha = pixels[index + 3] ?? 0
@@ -87,7 +88,8 @@ const make = (assets: Loaded) => {
             Effect.try({ try: (): Uint8Array => unpremultiply(image.pixels), catch: failed("readPixels") }),
           ),
         ),
-      register: (png) => Effect.succeed(`data:image/png;base64,${Base64.encode(png)}`),
+      // resvg reads pictures only from the SVG: the pixels go in as a PNG, written as data.
+      register: (pixels) => Effect.sync(() => `data:image/png;base64,${Base64.encode(Png.encode(pixels))}`),
     }).pipe(Effect.flatMap((layers) => write(scene, layers)))
   return { svg, raster }
 }

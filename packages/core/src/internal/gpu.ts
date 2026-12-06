@@ -4,6 +4,7 @@ import * as Layer from "effect/Layer"
 import * as Path from "effect/Path"
 import * as Predicate from "effect/Predicate"
 import * as Schema from "effect/Schema"
+import * as Semaphore from "effect/Semaphore"
 import type { Canvas } from "../pixels.ts"
 
 // The GPU that 3D and shaders draw on, as a service: what Space and shaders use of it, typed. Its
@@ -295,14 +296,24 @@ const call = <A>(
     Effect.flatMap((made) => decode(made).pipe(Effect.mapError(callFailed(operation, true)))),
   )
 
-/** A native call that draws off the main thread, its pixels decoded. */
-const drawn = (run: () => unknown) =>
-  Effect.tryPromise({ try: (): Promise<unknown> => Promise.resolve(run()), catch: callFailed("draw", false) }).pipe(
-    Effect.flatMap((pixels) => decodeBytes(pixels).pipe(Effect.mapError(callFailed("draw", true)))),
-  )
+/**
+ * Frames drawing on the GPU at once, as many as the renderer keeps targets for. A draw runs on a
+ * thread of the pool native work shares, and one past these would hold its thread waiting for
+ * the GPU while a rasterizer's frames queue behind it: here it waits as a fiber, holding nothing.
+ */
+const framesInFlight = 3
+
+/** A native call that draws off the main thread, its pixels decoded, once the GPU has room for it. */
+const drawn = (permits: Semaphore.Semaphore, run: () => unknown) =>
+  permits
+    .withPermits(1)(
+      Effect.tryPromise({ try: (): Promise<unknown> => Promise.resolve(run()), catch: callFailed("draw", false) }),
+    )
+    .pipe(Effect.flatMap((pixels) => decodeBytes(pixels).pipe(Effect.mapError(callFailed("draw", true)))))
 
 /** The renderer's exports as the service: each part decoded once, the first time it's used. */
 const renderer = Effect.fnUntraced(function* (addon: Effect.Effect<unknown, GpuError>) {
+  const permits = yield* Semaphore.make(framesInFlight)
   const space = yield* Effect.cached(
     addon.pipe(
       Effect.flatMap((exports) =>
@@ -335,7 +346,7 @@ const renderer = Effect.fnUntraced(function* (addon: Effect.Effect<unknown, GpuE
       catch: (cause) => fail(new ShaderCompileError({ shader: label, report: report(label, cause), cause })),
     })
     const draw = (width: number, height: number, params: Float32Array, frameInputs: ReadonlyArray<Canvas>) =>
-      drawn((): unknown =>
+      drawn(permits, (): unknown =>
         Reflect.apply(methods.render, compiled, [
           width,
           height,
@@ -362,7 +373,7 @@ const renderer = Effect.fnUntraced(function* (addon: Effect.Effect<unknown, GpuE
           Reflect.apply(methods.addTexture, made, [width, height, rgba, pixelated]),
         ),
       render: (width: number, height: number, frames: ReadonlyArray<WorldFrame>, textures: ReadonlyArray<Canvas>) =>
-        drawn((): unknown =>
+        drawn(permits, (): unknown =>
           Reflect.apply(methods.render, made, [
             width,
             height,

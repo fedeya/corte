@@ -41,14 +41,16 @@ impl Assets {
     }
 
     // usvgr resolves raster images only through its preloaded image map, by href. Images are
-    // decoded here once, so frames that show them only look them up.
+    // decoded once, so frames that show them only look them up.
     pub fn add_image(&mut self, href: String, bytes: &[u8]) -> Result<()> {
-        let pixels = image::load_from_memory(bytes)
-            .with_context(|| format!("could not decode the image {href}"))?
-            .into_rgba8();
-        let data = PreloadedImageData::new(href.clone(), pixels.width(), pixels.height(), &pixels);
-        self.images.insert(href, Arc::new(data));
+        let picture = Picture::decode(&href, bytes)?;
+        self.insert(href, picture);
         Ok(())
+    }
+
+    /// Shows `picture` by `href`. Making a picture takes the time; this takes none.
+    pub fn insert(&mut self, href: String, picture: Picture) {
+        self.images.insert(href, picture.0);
     }
 
     pub fn remove_image(&mut self, href: &str) {
@@ -62,6 +64,30 @@ impl Assets {
             ..Options::default()
         };
         Tree::from_str(svg, &options, &self.fonts).context("could not parse the SVG")
+    }
+}
+
+/// An image ready to show, made away from the assets so frames drawing meanwhile don't wait on it.
+pub struct Picture(Arc<PreloadedImageData>);
+
+impl Picture {
+    /// An encoded image: PNG, JPEG, WebP or GIF.
+    pub fn decode(href: &str, bytes: &[u8]) -> Result<Self> {
+        let pixels = image::load_from_memory(bytes)
+            .with_context(|| format!("could not decode the image {href}"))?
+            .into_rgba8();
+        Ok(Self(Arc::new(PreloadedImageData::new(href.to_owned(), pixels.width(), pixels.height(), &pixels))))
+    }
+
+    /// Straight RGBA drawn this frame, such as a layer's: nothing to decode.
+    pub fn pixels(href: &str, width: u32, height: u32, rgba: &[u8]) -> Result<Self> {
+        ensure!(
+            width > 0 && height > 0 && rgba.len() == (width as usize) * (height as usize) * 4,
+            "a {width}×{height} picture needs {} bytes; it has {}",
+            (width as usize) * (height as usize) * 4,
+            rgba.len()
+        );
+        Ok(Self(Arc::new(PreloadedImageData::new(href.to_owned(), width, height, rgba))))
     }
 }
 

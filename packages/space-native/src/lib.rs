@@ -7,7 +7,7 @@
 //! back as straight RGBA. Several worlds in one call are exposures, averaged. Textures that change
 //! every frame, such as a screen showing a scene, come with the call.
 
-use std::sync::{Arc, Mutex, OnceLock, RwLock};
+use std::sync::{Arc, Condvar, Mutex, OnceLock, RwLock};
 
 use napi::bindgen_prelude::{AsyncTask, Buffer, Error, Float32Array, Result, Uint32Array, Uint8Array};
 use napi::{Env, Task};
@@ -242,8 +242,59 @@ pub(crate) struct Gpu {
     pixelated_sampler: wgpu::Sampler,
     shadow_sampler: wgpu::Sampler,
     white: wgpu::BindGroup,
-    /// One frame on the GPU at a time: the targets are shared.
-    targets: Mutex<Option<Targets>>,
+    /// The sets of targets frames draw on, each frame on one of its own, so one frame's textures go
+    /// up and another's pixels come back while the GPU draws a third.
+    targets: Pool,
+}
+
+/// Frames on the GPU at once. More only queue there: each waits longer, and a set of targets is
+/// hundreds of megabytes at 1080p drawn twice a side.
+const FRAMES_IN_FLIGHT: usize = 3;
+
+/// The sets of targets: those no frame is drawing on, and how many there are in all.
+struct Pool {
+    state: Mutex<(Vec<Targets>, usize)>,
+    freed: Condvar,
+}
+
+impl Pool {
+    fn new() -> Self {
+        Self { state: Mutex::new((Vec::new(), 0)), freed: Condvar::new() }
+    }
+
+    /// A set of this size: a free one, a new one while there are fewer than `FRAMES_IN_FLIGHT`, or
+    /// the next one freed. A free set of another size makes room for one of this size.
+    fn take(&self, device: &wgpu::Device, size: Size) -> Result<Targets> {
+        let unusable = || failure("the GPU's targets are unusable after a panic");
+        let mut state = self.state.lock().map_err(|_| unusable())?;
+        loop {
+            let (free, count) = &mut *state;
+            if let Some(index) = free.iter().position(|targets| targets.size == size) {
+                return Ok(free.swap_remove(index));
+            }
+            if *count < FRAMES_IN_FLIGHT || !free.is_empty() {
+                if *count >= FRAMES_IN_FLIGHT {
+                    free.remove(0);
+                } else {
+                    *count += 1;
+                }
+                drop(state);
+                return Ok(Targets::new(device, size));
+            }
+            state = self.freed.wait(state).map_err(|_| unusable())?;
+        }
+    }
+
+    /// Gives a set back for the next frame; a set that held a frame that failed is let go.
+    fn give(&self, targets: Option<Targets>) {
+        if let Ok(mut state) = self.state.lock() {
+            match targets {
+                Some(targets) => state.0.push(targets),
+                None => state.1 -= 1,
+            }
+        }
+        self.freed.notify_one();
+    }
 }
 
 static GPU: OnceLock<std::result::Result<Gpu, String>> = OnceLock::new();
@@ -520,7 +571,7 @@ impl Gpu {
             pixelated_sampler,
             shadow_sampler,
             white,
-            targets: Mutex::new(None),
+            targets: Pool::new(),
         })
     }
 }
@@ -1032,11 +1083,14 @@ impl Stage {
         if width * samples > 8192 || height * samples > 8192 {
             return Err(failure(format!("{width}×{height} at {samples} samples a side is wider than the GPU draws")));
         }
-        let mut held = gpu.targets.lock().map_err(|_| failure("the GPU's targets are unusable after a panic"))?;
-        if held.as_ref().is_none_or(|targets| targets.size != size) {
-            *held = Some(Targets::new(device, size));
-        }
-        let targets = held.as_ref().ok_or_else(|| failure("no targets"))?;
+        let targets = gpu.targets.take(device, size)?;
+        let drawn = self.draw(gpu, &targets, width, height, exposures, frame_textures);
+        gpu.targets.give(drawn.is_ok().then_some(targets));
+        drawn
+    }
+
+    fn draw(&self, gpu: &'static Gpu, targets: &Targets, width: u32, height: u32, exposures: &[Exposure], frame_textures: &[(u32, u32, Vec<u8>, bool)]) -> Result<Vec<u8>> {
+        let device = &gpu.device;
         let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
         // Textures of this frame, such as screens showing scenes: uploaded for this call only.
         let frame_materials: Vec<wgpu::BindGroup> = frame_textures
@@ -1078,7 +1132,7 @@ impl Stage {
             },
             wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
         );
-        gpu.queue.submit([encoder.finish()]);
+        let submitted = gpu.queue.submit([encoder.finish()]);
         if let Some(error) = pollster::block_on(scope.pop()) {
             return Err(failure(format!("The GPU refused a frame: {error}")));
         }
@@ -1087,7 +1141,8 @@ impl Stage {
         slice.map_async(wgpu::MapMode::Read, move |result| {
             let _ = sender.send(result);
         });
-        device.poll(wgpu::PollType::wait_indefinitely()).map_err(failure)?;
+        // Waits for this frame only: others may be drawing behind it.
+        device.poll(wgpu::PollType::Wait { submission_index: Some(submitted), timeout: None }).map_err(failure)?;
         receiver.recv().map_err(failure)?.map_err(failure)?;
         let mut pixels = vec![0u8; (width * height * 4) as usize];
         {
