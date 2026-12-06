@@ -1,28 +1,10 @@
-import * as Schema from "effect/Schema"
 import * as Footer from "../footer.ts"
 import * as Screen from "../screen.ts"
 import * as Tui from "../tui.ts"
-import { Written, wrote } from "./parts.ts"
+import { wrote } from "./parts.ts"
+import type { Rendered } from "../shown.ts"
 
 const { palette } = Screen
-
-/** `corte render`: the film's barcode, what was written, and where the time went. */
-export const Rendered = Schema.TaggedStruct("Rendered", {
-  count: Schema.Int,
-  fps: Schema.Finite,
-  width: Schema.Int,
-  height: Schema.Int,
-  shots: Footer.Rendering.fields.shots,
-  colors: Footer.Rendering.fields.colors,
-  written: Written,
-  milliseconds: Schema.Finite,
-  prepareMs: Schema.Finite,
-  sceneMs: Schema.Finite,
-  rasterMs: Schema.Finite,
-  ffmpeg: Schema.optional(Schema.Struct({ cpuSeconds: Schema.Finite, wallSeconds: Schema.Finite })),
-  processes: Schema.Int,
-  memory: Schema.optional(Schema.Finite),
-})
 
 export const rendered = <M>(h: Tui.H<M>, facts: typeof Rendered.Type, width: number) => {
   const across = width - 2

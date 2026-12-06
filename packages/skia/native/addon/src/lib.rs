@@ -36,9 +36,20 @@ enum Output {
     Png,
 }
 
+/// Pixels a frame shows by `href`, straight RGBA, such as a layer drawn for this frame. They are
+/// made into a picture on the thread that draws the frame, and only if the frame shows them.
+#[napi(object)]
+pub struct Pixels {
+    pub href: String,
+    pub width: u32,
+    pub height: u32,
+    pub rgba: Uint8Array,
+}
+
 pub struct Render {
     shared: Arc<Shared>,
     svg: String,
+    pixels: Vec<Pixels>,
     output: Output,
 }
 
@@ -56,7 +67,15 @@ impl Task for Render {
                 .assets
                 .read()
                 .map_err(|_| Error::from_reason("the Skia assets are unusable after a panic"))?;
-            assets.parse(&self.svg).map_err(failure)?
+            let pixels = &self.pixels;
+            assets
+                .parse_with(&self.svg, |href| {
+                    pixels
+                        .iter()
+                        .find(|own| own.href == href)
+                        .map(|own| Picture::pixels(&own.href, own.width, own.height, &own.rgba))
+                })
+                .map_err(failure)?
         };
         SURFACES.with(|cell| {
             let mut surfaces = cell.borrow_mut();
@@ -147,29 +166,22 @@ impl CpuRasterizer {
         Ok(())
     }
 
-    /// Straight RGBA frames can show by `href`, such as a layer drawn this frame.
-    #[napi]
-    pub fn add_pixels(&self, href: String, width: u32, height: u32, rgba: Uint8Array) -> Result<()> {
-        let picture = Picture::pixels(&href, width, height, &rgba).map_err(failure)?;
-        self.assets()?.insert(href, picture);
-        Ok(())
-    }
-
     #[napi]
     pub fn remove_image(&self, href: String) -> Result<()> {
         self.assets()?.remove_image(&href);
         Ok(())
     }
 
-    /// The frame's RGBA pixels, over black when `opaque`, over transparency otherwise.
+    /// The frame's RGBA pixels, over black when `opaque`, over transparency otherwise. `pixels` are
+    /// what it shows of its own, besides the images registered.
     #[napi]
-    pub fn rgba(&self, svg: String, opaque: bool) -> AsyncTask<Render> {
-        AsyncTask::new(Render { shared: Arc::clone(&self.shared), svg, output: Output::Rgba { opaque } })
+    pub fn rgba(&self, svg: String, opaque: bool, pixels: Vec<Pixels>) -> AsyncTask<Render> {
+        AsyncTask::new(Render { shared: Arc::clone(&self.shared), svg, pixels, output: Output::Rgba { opaque } })
     }
 
     #[napi]
-    pub fn png(&self, svg: String) -> AsyncTask<Render> {
-        AsyncTask::new(Render { shared: Arc::clone(&self.shared), svg, output: Output::Png })
+    pub fn png(&self, svg: String, pixels: Vec<Pixels>) -> AsyncTask<Render> {
+        AsyncTask::new(Render { shared: Arc::clone(&self.shared), svg, pixels, output: Output::Png })
     }
 
     #[napi]

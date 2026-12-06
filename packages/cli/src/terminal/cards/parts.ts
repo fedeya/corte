@@ -1,30 +1,11 @@
-import * as Schema from "effect/Schema"
 import * as Screen from "../screen.ts"
 import * as Tui from "../tui.ts"
+import type { Png, Written } from "../shown.ts"
 
 // What cards are made of: the header, a file written, a picture in its viewfinder, a level.
 
 const { palette } = Screen
 const { done } = Tui.marks
-
-/** A file a command wrote: as a person reads it, as a link a terminal opens, and how big it is. */
-export const Written = Schema.Struct({ shown: Schema.String, url: Schema.String, size: Schema.optional(Schema.Finite) })
-
-/** A PNG and its size in pixels. */
-export const Png = Schema.Struct({ png: Schema.Uint8Array, width: Schema.Int, height: Schema.Int })
-
-/** Something that spans frames: a shot, an overlay, a sound or a line. */
-export const Span = Schema.Struct({ startFrame: Schema.Int, endFrame: Schema.Int, label: Schema.String })
-export type Span = typeof Span.Type
-
-export const Warning = Schema.Struct({ frame: Schema.Int, message: Schema.String })
-
-/**
- * A level in decibels, infinite where silence makes it so: a silent mix is `"-Infinity"`, a voice too
- * quiet to measure stands `"-Infinity"` over what's under it, and one with nothing under it `"Infinity"`.
- */
-export const Decibels = Schema.Union([Schema.Finite, Schema.Literals(["-Infinity", "Infinity"])])
-export type Decibels = typeof Decibels.Type
 
 /** corte's badge, the command and what it works on, and on the right what it is. */
 export const header = <M>(h: Tui.H<M>, width: number, command: string, subject: string, meta = "") =>

@@ -1,19 +1,10 @@
-import * as Schema from "effect/Schema"
 import * as Screen from "../screen.ts"
 import * as Tui from "../tui.ts"
-import { Written, header, wrote } from "./parts.ts"
+import { header, wrote } from "./parts.ts"
+import type { Captions } from "../shown.ts"
 
 const { palette } = Screen
 const { warn } = Tui.marks
-
-/** `corte captions`: each caption at its time, and the file. */
-export const Captions = Schema.TaggedStruct("Captions", {
-  file: Schema.String,
-  fps: Schema.Finite,
-  cues: Schema.Array(Schema.Struct({ startFrame: Schema.Int, endFrame: Schema.Int, text: Schema.String })),
-  written: Written,
-  note: Schema.optional(Schema.String),
-})
 
 export const captions = <M>(h: Tui.H<M>, facts: typeof Captions.Type, width: number) => [
   header(h, width, "captions", facts.file, `${facts.cues.length} captions`),

@@ -27,7 +27,7 @@ pub(crate) struct Shared(skia_safe::Image);
 unsafe impl Send for Shared {}
 unsafe impl Sync for Shared {}
 
-fn raster(width: u32, height: u32, rgba: Vec<u8>) -> Result<Shared> {
+fn raster(width: u32, height: u32, rgba: &[u8]) -> Result<Shared> {
     let info = ImageInfo::new(
         (width as i32, height as i32),
         ColorType::RGBA8888,
@@ -35,7 +35,7 @@ fn raster(width: u32, height: u32, rgba: Vec<u8>) -> Result<Shared> {
         None,
     );
     let row = info.min_row_bytes();
-    let straight = images::raster_from_data(&info, Data::new_copy(&rgba), row)
+    let straight = images::raster_from_data(&info, Data::new_copy(rgba), row)
         .context("Skia could not make an image of the pixels")?;
     // Skia draws premultiplied pixels in its own order fastest: converted once here, not per draw.
     let native = ImageInfo::new_n32_premul((width as i32, height as i32), None);
@@ -60,7 +60,7 @@ pub(crate) fn decode(bytes: &[u8]) -> Result<Shared> {
         .context("could not decode the image")?
         .into_rgba8();
     let (width, height) = pixels.dimensions();
-    raster(width, height, pixels.into_raw())
+    raster(width, height, pixels.as_raw())
 }
 
 // What usvg reads in place of an image: a PNG's signature and header, which tell it the size to lay
@@ -102,7 +102,7 @@ impl Picture {
             (width as usize) * (height as usize) * 4,
             rgba.len()
         );
-        Ok(Self::new(href, raster(width, height, rgba.to_vec())?, None))
+        Ok(Self::new(href, raster(width, height, rgba)?, None))
     }
 
     fn new(href: &str, image: Shared, bytes: Option<&[u8]>) -> Self {
@@ -179,6 +179,15 @@ impl Assets {
     }
 
     pub fn parse(&self, svg: &str) -> Result<Frame> {
+        self.parse_with(svg, |_| None)
+    }
+
+    /// As `parse`, with pictures of this frame's own besides the registered ones: `own` makes the
+    /// picture an href names, or `None` for an href that isn't one of them. It's asked only for
+    /// what the frame shows, on the thread that parses, so a frame's pixels are made into pictures
+    /// there and only when shown.
+    pub fn parse_with(&self, svg: &str, own: impl Fn(&str) -> Option<Result<Picture>> + Sync) -> Result<Frame> {
+        let failed: Mutex<Option<anyhow::Error>> = Mutex::new(None);
         let shown: Mutex<HashMap<usize, Shared>> = Mutex::new(HashMap::new());
         let show = |picture: &Picture| {
             if let Ok(mut shown) = shown.lock() {
@@ -204,12 +213,24 @@ impl Assets {
                     }
                 }),
                 // Only images registered by href are shown: a frame never reads files.
-                resolve_string: Box::new(|href, _| self.images.get(href).and_then(show)),
+                resolve_string: Box::new(|href, _| match own(href) {
+                    Some(Ok(picture)) => show(&picture),
+                    Some(Err(error)) => {
+                        if let Ok(mut failed) = failed.lock() {
+                            failed.get_or_insert(error);
+                        }
+                        None
+                    }
+                    None => self.images.get(href).and_then(show),
+                }),
             },
             ..Options::default()
         };
         let tree = Tree::from_str(svg, &options).context("could not parse the SVG")?;
         drop(options);
+        if let Some(error) = failed.into_inner().ok().flatten() {
+            return Err(error);
+        }
         let images = shown.into_inner().unwrap_or_default();
         Ok(Frame { tree, images })
     }
