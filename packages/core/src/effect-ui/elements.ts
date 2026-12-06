@@ -676,26 +676,26 @@ export const component = Component.withElements(vocabulary)
 
 /**
  * The size of the frame, in pixels: `reads: { size: Video.Size }`, then `h.reads.size`. VideoUI
- * puts it above everything it draws, so one view lays out a 16:9 and a 9:16 version of a film
- * from its size alone.
+ * puts it above everything it draws. Groups lay a view out at any size without it; read it for
+ * what layout doesn't decide, such as a type size that follows the frame's.
  *
  * ```ts
  * import { Video } from "corte"
  *
- * // A title that sits a tenth of the way up from the bottom, in the middle, at any size.
+ * // A title in the bottom middle, a tenth of the frame's height up, set to the frame's size.
  * export const Lower = Video.view({
  *   name: "Lower",
  *   reads: { size: Video.Size },
  *   view: (h) => {
  *     const { width, height } = h.reads.size
- *     return h.label
- *       .geometry({
- *         at: { x: width / 2, y: height * 0.9 },
- *         anchor: { x: "center", y: "baseline" },
- *         maxWidth: width * 0.8,
- *       })
- *       .style({ fontSize: Math.min(width, height) / 12, textAlign: "center" })
- *       .children("corte")
+ *     return h.group
+ *       .overlap({ padding: { bottom: height / 10 }, align: { x: "center", y: "end" } })
+ *       .children(
+ *         h.label
+ *           .geometry({ maxWidth: width * 0.8 })
+ *           .style({ fontSize: Math.min(width, height) / 12 })
+ *           .children("corte"),
+ *       )
  *   },
  * })
  * ```

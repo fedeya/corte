@@ -123,7 +123,7 @@ export const Arch = Video.view({
   reads: { time: Video.Time },
   view: (h) =>
     h.label
-      .geometry({ at: { x: 960, y: 560 }, path: { d: "M -620 0 Q 0 -260 620 0", offset: 0.5 } })
+      .geometry({ at: { x: "50%", y: 560 }, path: { d: "M -620 0 Q 0 -260 620 0", offset: 0.5 } })
       .style({
         fontSize: 170,
         fill: "#FFFAED",

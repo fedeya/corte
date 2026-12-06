@@ -215,7 +215,7 @@ const untilNextLine = (of: "beat" | "bar", orNow: boolean): Effect.Effect<void, 
  *
  * const Card = Video.view({
  *   name: "Card",
- *   view: (h) => h.label.geometry({ at: { x: 640, y: 360 }, anchor: { y: "baseline" } }).children("Tres"),
+ *   view: (h) => h.label.geometry({ align: "center" }).children("Tres"),
  * })
  * class Narrator extends Speech.Voice<Narrator>()("film/Narrator") {}
  *

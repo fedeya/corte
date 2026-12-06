@@ -203,7 +203,7 @@ export interface Drawer {
 
 /**
  * A source of pixels. Declare it in the composition's `assets.sources`, and show it with
- * `h.pixels.source(Rings.with(params)).geometry({ at: { x, y }, width, height })`. `R` is what it needs to
+ * `h.pixels.source(Rings.with(params)).geometry({ width: "fill", height: "fill" })`. `R` is what it needs to
  * get ready beyond the platform and its preparation's `Scope`, such as `Gpu` for 3D and shaders or
  * a service of the film's own; a composition that declares it needs it too, for
  * `Composition.provide`. `E` is what its own `prepare` fails with, besides `SourceError`; loading
@@ -299,7 +299,7 @@ const toJson = Schema.decodeUnknownSync(Schema.Json)
  *   view: (h) =>
  *     h.pixels
  *       .source(Rings.with({ phase: h.reads.time.frame / 4 }))
- *       .geometry({ at: { x: 0, y: 0 }, width: 1920, height: 1080 }),
+ *       .geometry({ width: "fill", height: "fill" }),
  * })
  *
  * export default Composition.entry(
@@ -340,7 +340,7 @@ const toJson = Schema.decodeUnknownSync(Schema.Json)
  *   view: (h) =>
  *     h.pixels
  *       .source(Bands.with({ shift: Math.floor(h.reads.time.frame / 15) }))
- *       .geometry({ at: { x: 0, y: 0 }, width: 1920, height: 1080 }),
+ *       .geometry({ width: "fill", height: "fill" }),
  * })
  *
  * export default Film.composition({
@@ -572,17 +572,14 @@ const pack = (fields: ReadonlyArray<Field>, floats: number, params: Readonly<Rec
  *   view: (h) =>
  *     h.pixels
  *       .source(Tint.with({ color: "#FF00AA", amount: 0.5 }))
- *       .geometry({ at: { x: 0, y: 0 }, width: 1920, height: 1080 })
+ *       .geometry({ width: "fill", height: "fill" })
  *       .children(
  *         h.texture
  *           .name("picture")
  *           .geometry({ width: 1920, height: 1080 })
  *           .children(
- *             h.rect.geometry({ at: { x: 0, y: 0 }, width: 1920, height: 1080 }).style({ fill: "#F0E7D5" }),
- *             h.label
- *               .geometry({ at: { x: 960, y: 560 }, anchor: { x: "center", y: "baseline" } })
- *               .style({ fontSize: 160, fill: "#101018", textAlign: "center" })
- *               .children("corte"),
+ *             h.rect.geometry({ width: "fill", height: "fill" }).style({ fill: "#F0E7D5" }),
+ *             h.label.geometry({ align: "center" }).style({ fontSize: 160, fill: "#101018" }).children("corte"),
  *           ),
  *       ),
  * })

@@ -1126,7 +1126,7 @@ export type MeshName<S> =
  *   view: (h) =>
  *     h.pixels
  *       .source(Fan.with(Space.shutter({ samples: 8 }, (offset) => worldAt(h.reads.time.frame + offset))))
- *       .geometry({ at: { x: 0, y: 0 }, width: 1920, height: 1080 }),
+ *       .geometry({ width: "fill", height: "fill" }),
  * })
  * ```
  *
@@ -1236,7 +1236,7 @@ export const project = (
  *           ],
  *         }),
  *       )
- *       .geometry({ at: { x: 0, y: 0 }, width: 1920, height: 1080 }),
+ *       .geometry({ width: "fill", height: "fill" }),
  * })
  * ```
  *

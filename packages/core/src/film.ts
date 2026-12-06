@@ -384,12 +384,13 @@ const InShot = Context.Reference<string | undefined>("corte/Film/InShot", { defa
  *
  * const Logo = Video.view({
  *   name: "Logo",
- *   view: (h) => h.label.geometry({ at: { x: 1180, y: 60 }, anchor: { y: "baseline" } }).children("corte"),
+ *   view: (h) => h.group.overlap({ padding: 40, align: { x: "end", y: "start" } }).children(h.label.children("corte")),
  * })
  * const Title = Video.view({
  *   name: "Title",
  *   props: Schema.Struct({ name: Schema.String }),
- *   view: (h, { name }) => h.label.geometry({ at: { x: 120, y: 620 }, anchor: { y: "baseline" } }).children(name),
+ *   view: (h, { name }) =>
+ *     h.group.overlap({ padding: { x: 120, y: 80 }, align: { x: "start", y: "end" } }).children(h.label.children(name)),
  * })
  * const Black = Video.view({ name: "Black", view: (h) => h.group() })
  *
@@ -1442,11 +1443,7 @@ const isNestName = Schema.is(Scene.AssetId)
  *
  * const Card = Video.view({
  *   name: "Card",
- *   reads: { size: Video.Size },
- *   view: (h) =>
- *     h.rect
- *       .geometry({ at: { x: 0, y: 0 }, width: h.reads.size.width, height: h.reads.size.height })
- *       .style({ fill: "#222" }),
+ *   view: (h) => h.group.style({ fill: "#222" }),
  * })
  *
  * // One edit in two halves of the frame, the right one at half speed and silent.
@@ -1455,10 +1452,12 @@ const isNestName = Schema.is(Scene.AssetId)
  *   props: Schema.Struct({ left: Footage.Clip, right: Footage.Clip }),
  *   reads: { time: Video.Time },
  *   view: (h, { left, right }) =>
- *     h.group(
- *       h.video.clip(left, h.reads.time).geometry({ at: { x: 0, y: 0 }, width: 960, height: 1080 }),
- *       h.video.clip(right, h.reads.time).geometry({ at: { x: 960, y: 0 }, width: 960, height: 1080 }),
- *     ),
+ *     h.group
+ *       .row()
+ *       .children(
+ *         h.video.clip(left, h.reads.time).geometry({ width: "fill", height: "fill" }),
+ *         h.video.clip(right, h.reads.time).geometry({ width: "fill", height: "fill" }),
+ *       ),
  * })
  *
  * export const timeline = Effect.gen(function* () {
@@ -1685,13 +1684,8 @@ export type Needs<R> = Exclude<Exclude<Exclude<R, Assets.Assets>, Scope.Scope>, 
  *   reads: { time: Video.Time },
  *   view: (h, { text }) =>
  *     h.label
- *       .geometry({ at: { x: 960, y: 540 }, anchor: { x: "center", y: "baseline" } })
- *       .style({
- *         fontSize: 96,
- *         fill: "#FFFFFF",
- *         opacity: Animation.progress(h.reads.time.frame, 0, 12),
- *         textAlign: "center",
- *       })
+ *       .geometry({ align: "center" })
+ *       .style({ fontSize: 96, fill: "#FFFFFF", opacity: Animation.progress(h.reads.time.frame, 0, 12) })
  *       .children(text),
  * })
  *
@@ -1702,7 +1696,7 @@ export type Needs<R> = Exclude<Exclude<Exclude<R, Assets.Assets>, Scope.Scope>, 
  *   view: (h, { drop, land }) => {
  *     const fall = Moment.progress(h.reads.time.at, { from: drop, to: land })
  *     return h.ellipse
- *       .geometry({ at: { x: 960, y: 100 + 800 * fall * fall }, anchor: "center", width: 120, height: 120 })
+ *       .geometry({ at: { x: "50%", y: 100 + 800 * fall * fall }, anchor: "center", width: 120, height: 120 })
  *       .style({ fill: "#FFFFFF" })
  *   },
  * })
@@ -1806,7 +1800,7 @@ export function composition<Props, E, R, Sources extends Pixels.Any, C>(
  *   props: Schema.Struct({ text: Schema.String }),
  *   reads: { time: Video.Time },
  *   view: (h, { text }) =>
- *     h.label.geometry({ at: { x: 0, y: 40 }, anchor: { y: "baseline" } }).children(`${text} ${h.reads.time.frame}`),
+ *     h.label.children(`${text} ${h.reads.time.frame}`),
  * })
  *
  * const film = Film.composition({

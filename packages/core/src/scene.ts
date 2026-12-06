@@ -917,7 +917,7 @@ const RectSchema = Schema.TaggedStruct("Rect", {
  * ```ts
  * import { Scene } from "corte"
  *
- * const card = Scene.Rect({ at: { x: 40, y: 40 }, width: 400, height: 240, radius: 24, fill: "#FFF1E8" })
+ * const card = Scene.Rect({ align: "center", width: 400, height: 240, radius: 24, fill: "#FFF1E8" })
  * ```
  *
  * @category nodes

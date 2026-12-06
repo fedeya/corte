@@ -51,7 +51,7 @@ export type Now = typeof Now.Type
  *
  * // A reel of 24 fps footage inside a film, at its own frame: half the film's, in slow motion.
  * const Reel = (h: Video.H, now: Video.Now) =>
- *   h.label.geometry({ at: { x: 960, y: 540 }, anchor: { y: "baseline" } }).children(`reel ${now.frame}`)
+ *   h.label.geometry({ align: "center" }).children(`reel ${now.frame}`)
  *
  * export const Screen = Video.view({
  *   name: "Screen",
@@ -101,15 +101,7 @@ const decodeMade = Schema.decodeUnknownSync(Now.mapFields(({ at: _, ...fields })
  *   view: (h, { hit }) => {
  *     const now = h.reads.time
  *     const scale = Animation.spring({ frame: Video.since(now, hit), fps: now.fps, from: 2, to: 1 })
- *     return h.group
- *       .geometry({ at: { x: 960, y: 540 } })
- *       .style({ transform: { origin: { x: 0, y: 0 }, scale } })
- *       .children(
- *         h.label
- *           .geometry({ at: { x: 0, y: 0 }, anchor: { x: "center", y: "baseline" } })
- *           .style({ fontSize: 120, textAlign: "center" })
- *           .children("30 fps"),
- *       )
+ *     return h.label.geometry({ align: "center" }).style({ fontSize: 120, transform: { scale } }).children("30 fps")
  *   },
  * })
  * ```
@@ -304,14 +296,11 @@ export const FontsProvider = component({
  * // Parts of a view, drawn at the moment they're given.
  * const Title = (h: Video.H, now: Video.Now) =>
  *   h.label
- *     .geometry({ at: { x: 960, y: 540 }, anchor: { x: "center", y: "baseline" } })
- *     .style({ fontSize: 96, fill: "#FFFFFF", opacity: Animation.progress(now.frame, 0, 15), textAlign: "center" })
+ *     .geometry({ align: "center" })
+ *     .style({ fontSize: 96, fill: "#FFFFFF", opacity: Animation.progress(now.frame, 0, 15) })
  *     .children("corte")
  * const Credits = (h: Video.H) =>
- *   h.label
- *     .geometry({ at: { x: 960, y: 540 }, anchor: { x: "center", y: "baseline" } })
- *     .style({ fontSize: 48, fill: "#FFFFFF", textAlign: "center" })
- *     .children("fin")
+ *   h.label.geometry({ align: "center" }).style({ fontSize: 48, fill: "#FFFFFF" }).children("fin")
  *
  * // The title for the first two seconds, from its own frame 0; the credits from then on.
  * const Film = Video.view({

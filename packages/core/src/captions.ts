@@ -226,7 +226,7 @@ type CaptionReads<S> = ReadsOnly<
  *
  * const Night = Video.view({
  *   name: "Night",
- *   view: (h) => h.rect.geometry({ at: { x: 0, y: 0 }, width: 1920, height: 1080 }),
+ *   view: (h) => h.group.style({ fill: "#0B0B1E" }),
  * })
  *
  * // White, and gold over the night shot.
@@ -236,10 +236,9 @@ type CaptionReads<S> = ReadsOnly<
  *   reads: { time: Video.Time, cut: Cut.Cut },
  *   view: (h, { caption }) => {
  *     const night = Option.exists(Cut.at(h.reads.cut, h.reads.time.at), Cut.is(Night))
- *     return h.label
- *       .geometry({ at: { x: 960, y: 1000 }, anchor: { x: "center", y: "baseline" } })
- *       .style({ fontSize: 44, fill: night ? "#FFD048" : "#FFFFFF", textAlign: "center" })
- *       .children(caption.text)
+ *     return h.group
+ *       .overlap({ padding: 64, align: { x: "center", y: "end" } })
+ *       .children(h.label.style({ fontSize: 44, fill: night ? "#FFD048" : "#FFFFFF" }).children(caption.text))
  *   },
  * })
  *

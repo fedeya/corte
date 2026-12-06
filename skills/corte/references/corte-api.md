@@ -51,13 +51,14 @@ export const Title = Video.view({
   view: (h) => {
     const now = h.reads.time
     const pop = Animation.spring({ frame: now.frame, fps: now.fps, delay: 6, damping: 12 })
-    return h.group(
-      h.rect.geometry({ at: { x: 0, y: 0 }, width: 1920, height: 1080 }).style({ fill: "#141222" }),
-      h.label
-        .geometry({ align: "center" })
-        .style({ fontSize: 120, fill: "#FFFAED", transform: { scale: pop } })
-        .children("Hello."),
-    )
+    return h.group
+      .style({ fill: "#141222" })
+      .children(
+        h.label
+          .geometry({ align: "center" })
+          .style({ fontSize: 120, fill: "#FFFAED", transform: { scale: pop } })
+          .children("Hello."),
+      )
   },
 })
 ```
@@ -297,15 +298,21 @@ big it is, and the group places it. Nothing is measured in the view.
   what a row or a column leaves. A node is placed by its row, column or grid; or by `align`
   (`"center"`, `{ x: "end", y: "start" }`) in its group's inside; or, in a group whose children
   overlap, pinned at a point, `at: { x, y }`. `anchor` says which of its points sits there:
-  `"center"`, `{ x: "end" }`, `{ y: "baseline" }` or `"lastBaseline"` for text.
-- The frame's root has the frame's size: `h.label.geometry({ align: "center" })` centers a title,
-  and `h.rect.geometry({ width: "fill", height: "fill" })` fills the frame.
+  `"center"`, `{ x: "end" }`, `{ y: "baseline" }` or `"lastBaseline"` for text. Lay a frame out
+  with groups and `align`, and keep `at` for what moves along a path of its own or follows a
+  point (a ball in flight, a tag on a 3D point): a title, a caption or a card placed by pixels
+  breaks at another aspect.
+- The frame's root has the frame's size, unless it has an `align` of its own: then it's placed in
+  the frame at its size. `h.label.geometry({ align: "center" })` centers a title,
+  `h.group.style({ fill })` paints the frame, and
+  `h.group.overlap({ padding: 64, align: { x: "center", y: "end" } })` holds a caption at the
+  bottom middle, 64 pixels in. A shot's view and an overlay are laid out as the root is.
 - A label wraps at its box's width: its room, or its own `width` or `maxWidth`. `textAlign:
   "start" | "center" | "end"` places its lines in its box, `lineHeight` (1.2) spaces them, `\n`
-  breaks; pinned by `"lastBaseline"`, wrapped text grows upward (subtitles). Without `textAlign`,
-  lines follow where the label is placed: centered by `align`, a centered column or an anchor's
-  `x: "center"`, they're centered. A label without a width, pinned `at` a point with no anchor
-  across, is pinned by its `textAlign` point: either one centers it there.
+  breaks; aligned to the bottom (`align: { y: "end" }`), wrapped text grows upward (subtitles).
+  Without `textAlign`, lines follow where the label is placed: centered by `align`, a centered
+  column or an anchor's `x: "center"`, they're centered. A label without a width, pinned `at` a
+  point with no anchor across, is pinned by its `textAlign` point: either one centers it there.
 - `minFontSize` lets text shrink to fit its box: no word wider than it, no lines taller. `maxLines`
   keeps at most that many, the last ending in "…". `letterSpacing` in pixels, `stroke` outlines
   the glyphs.
@@ -476,11 +483,11 @@ const Screen = Video.view({
   reads: { time: Video.Time },
   view: (h, { clip, title }) =>
     h.group(
-      h.video.clip(clip, h.reads.time).geometry({ at: { x: 0, y: 0 }, width: 1920, height: 1080 }),
-      h.label
-        .geometry({ at: { x: 80, y: 980 }, anchor: { y: "baseline" } })
-        .style({ fontSize: 64 })
-        .children(title),
+      h.video.clip(clip, h.reads.time).geometry({ width: "fill", height: "fill" }),
+      h.group
+        .geometry({ width: "fill", height: "fill" })
+        .overlap({ padding: 80, align: { x: "start", y: "end" } })
+        .children(h.label.style({ fontSize: 64 }).children(title)),
     ),
 })
 
@@ -534,7 +541,7 @@ yield* Film.shot(Screen, Effect.gen(function* () {
   `const Bend = Pixels.source("Bend", …)`. Names are unique in a composition, so a source that
   leaves its film takes the film as a prefix, as Effect UI's `"notes/SaveNote"` does:
   `Space.source("cubo/World", …)`. Declare it in `assets.sources`, show it with
-  `h.pixels.source(Source.with(params)).geometry({ at: { x, y }, width, height }).style({ resolution, sampling })`. `draw`
+  `h.pixels.source(Source.with(params)).geometry({ width: "fill", height: "fill" }).style({ resolution, sampling })`. `draw`
   must be pure; pass the frame (or seconds) as a param for pixels that move. `prepare` instead of
   `draw` reads files once a preparation, and may read a service of the film's own (the
   composition then needs it, for `Composition.provide`) or hold a resource with
@@ -567,7 +574,7 @@ const Bend = Pixels.shader("Bend", {
 // In a shot: draw the scene into the texture "in", and the shader bends it.
 h.pixels
   .source(Bend.with({ t: frame / 30, swirl: 1.5 }))
-  .geometry({ at: { x: 0, y: 0 }, width: 1920, height: 1080 })
+  .geometry({ width: "fill", height: "fill" })
   .children(h.texture.name("in").geometry({ width: 1920, height: 1080 }).children(scene))
 ```
 
@@ -649,7 +656,8 @@ export const Reveal = Video.view({
         .geometry({ align: "center" })
         .style({ fontSize: 120, fill: "#FFFAED", transform: { scale: pop } })
         .children("THERE"),
-      h.rect.geometry({ at: { x: 0, y: 1060 }, width: 1920 * read, height: 20 }).style({ fill: "#FFFAED" }),
+      // Along the bottom, as far as the line has been said.
+      h.rect.geometry({ align: { x: "start", y: "end" }, width: `${100 * read}%`, height: 20 }).style({ fill: "#FFFAED" }),
     )
   },
 })

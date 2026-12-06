@@ -65,8 +65,8 @@ export type ViewReads = {
  *   view: (h, { text }) => {
  *     const now = h.reads.time
  *     return h.label
- *       .geometry({ at: { x: 960, y: 540 }, anchor: { x: "center", y: "baseline" } })
- *       .style({ fontSize: 96, fill: "#FFFFFF", opacity: Animation.progress(now.frame, 0, 20), textAlign: "center" })
+ *       .geometry({ align: "center" })
+ *       .style({ fontSize: 96, fill: "#FFFFFF", opacity: Animation.progress(now.frame, 0, 20) })
  *       .children(text)
  *   },
  * })

@@ -697,9 +697,7 @@ const modelAt = <Model>(
  *   name: "Sky",
  *   reads: { time: Video.Time, mood: Mood },
  *   view: (h) =>
- *     h.label
- *       .geometry({ at: { x: 0, y: 40 }, anchor: { y: "baseline" } })
- *       .children(`${h.reads.mood.hue}° at ${h.reads.time.frame}`),
+ *     h.label.children(`${h.reads.mood.hue}° at ${h.reads.time.frame}`),
  * })
  *
  * // "30° at 12": the sky at its twelfth frame of sixty, under a warm mood.
@@ -887,7 +885,7 @@ export interface Mounted<Model, Msg, Props> {
  *   name: "Clock",
  *   reads: { time: Video.Time },
  *   view: (h) =>
- *     h.label.geometry({ at: { x: 0, y: 40 }, anchor: { y: "baseline" } }).children(`frame ${h.reads.time.frame}`),
+ *     h.label.children(`frame ${h.reads.time.frame}`),
  * })
  *
  * // Takes the moment as a prop and draws the clock under it.

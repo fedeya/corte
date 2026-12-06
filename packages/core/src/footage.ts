@@ -155,13 +155,12 @@ export type PlayRange =
  *   props: Schema.Struct({ clip: Footage.Clip, title: Schema.String }),
  *   reads: { time: Video.Time },
  *   view: (h, { clip, title }) =>
- *     h.group(
- *       h.video.clip(clip, h.reads.time).geometry({ at: { x: 0, y: 0 }, width: 1920, height: 1080 }),
- *       h.label
- *         .geometry({ at: { x: 80, y: 980 }, anchor: { y: "baseline" } })
- *         .style({ fontSize: 64 })
- *         .children(title),
- *     ),
+ *     h.group
+ *       .overlap({ padding: 80, align: { x: "start", y: "end" } })
+ *       .children(
+ *         h.video.clip(clip, h.reads.time).geometry({ width: "fill", height: "fill" }),
+ *         h.label.style({ fontSize: 64 }).children(title),
+ *       ),
  * })
  *
  * export default Film.composition({
