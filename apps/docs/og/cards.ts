@@ -2,7 +2,8 @@ import { BunRuntime, BunServices } from "@effect/platform-bun"
 import { Console, Effect, FileSystem, Path, Schema } from "effect"
 import { readGuides } from "../crawlers.ts"
 import { run } from "../scripts/command.ts"
-import { guideCard, homeCard, moduleCard } from "../src/cards.ts"
+import { featuresCard, guideCard, homeCard, moduleCard } from "../src/cards.ts"
+import { page as features } from "../src/features.ts"
 import { plainText, ReferenceJson } from "../src/reference.ts"
 
 // Renders every page's card with og/card.ts: the home's, one per guide and one per module of the API,
@@ -45,6 +46,7 @@ const program = Effect.gen(function* () {
         summary: "Picture, 3D, voices, music and captions in TypeScript, checked frame by frame.",
       },
     },
+    { path: featuresCard, props: { eyebrow: "FEATURES", title: features.headline, summary: brief(features.summary) } },
     ...guides.map((guide) => ({
       path: guideCard(guide.slug),
       props: { eyebrow: "GUIDE", title: guide.title, summary: brief(guide.summary) },

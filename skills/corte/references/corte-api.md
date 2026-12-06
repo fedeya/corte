@@ -51,12 +51,14 @@ export const Title = Video.view({
   view: (h) => {
     const now = h.reads.time
     const pop = Animation.spring({ frame: now.frame, fps: now.fps, delay: 6, damping: 12 })
-    return h.group(
-      h.rect.geometry({ x: 0, y: 0, width: 1920, height: 1080 }).style({ fill: "#141222" }),
-      h.group.translateBy({ x: 960, y: 560 }).transform({ scale: pop }).children(
-        h.label.geometry({ x: 0, y: 0 }).style({ fontSize: 120, fill: "#FFFAED", anchor: "middle" }).children("Hello."),
-      ),
-    )
+    return h.group
+      .style({ fill: "#141222" })
+      .children(
+        h.label
+          .geometry({ align: "center" })
+          .style({ fontSize: 120, fill: "#FFFAED", transform: { scale: pop } })
+          .children("Hello."),
+      )
   },
 })
 ```
@@ -70,7 +72,7 @@ export const Title = Video.view({
 - Parts of a view live outside it as view functions, as in Effect UI: named in CapitalCase like
   components, `h` first, and returning the builder, with no `: Video.Content` on them, so a caller
   can chain on it: `const Card = (h: Video.H, title: string) => h.group(…)`, then
-  `Card(h, "Brief").opacity(0.8)`. Only a recursive one writes its return type out.
+  `Card(h, "Brief").style({ opacity: 0.8 })`. Only a recursive one writes its return type out.
   That is how films grow: one function per part, called from a few views.
 - A component is drawn inside another as a child: `Title(h, { key: "title", props: {} })`.
 - One view alone is a film of one shot:
@@ -210,32 +212,38 @@ export default Film.composition({
 
 | Element | Draws |
 |---|---|
-| `h.group(...)` / `h.group.<method>(...).children(...)` | Children, with `.translateBy({x,y})`, `.transform({...})`, `.opacity(n)`, `.clip(rect or {d})`, `.blur(px)`, `.shadow({x,y,blur,color,opacity})`, `.blend(mode)`, `.saturate(n)` (0 is black and white), `.brightness(n)`, `.contrast(n)`, `.hueRotate(deg)` |
-| `h.stack` | A group that lays children out: `.row()`, `.gap(px)`, `.align("start" \| "center" \| "end" \| "stretch")`, `.justify(... \| "between" \| "around" \| "evenly")`, `.size({ width, height })`, `.padding(...)`, `.grow(n)`, `.box({ fill, radius?, stroke? })` |
-| `h.layer` | A group drawn to its own pixels first: `.resolution(share)`, `.pixelated()`, `.filters(Scene.Filter.Dither({ palette, pattern, bias }), Scene.Filter.Grain({ amount, seed }))` |
+| `h.group(...)` / `h.group.<layout>(...).children(...)` | Children over each other (the default, `.overlap({ align, padding, fit })`), or `.row({ gap, align, justify, padding, wrap })`, `.column({ gap, align, justify, padding })`, `.grid({ columns, gap, align, padding })`. Its style paints its box behind them: `fill`, `stroke`, `radius` |
+| `h.layer` | A group drawn to its own pixels first: `.style({ resolution: share, sampling: "pixelated", filters: [Scene.Filter.Dither({ palette, pattern, bias }), Scene.Filter.Grain({ amount, seed })] })` |
 | `h.mask(...)` | Inside a group: shows the group's other children only where the mask draws, by its alpha |
-| `h.rect.geometry({ x, y, width, height, radius?, radiusY? })` | Rectangle |
-| `h.ellipse.geometry({ cx, cy, rx, ry })` | Ellipse, or a circle |
-| `h.path.geometry({ d })` | SVG path data |
-| `.style({ fill?, fillOpacity?, stroke?, opacity? })` | How a rect, an ellipse or a path is painted; a path also takes `fillRule` |
-| `h.label.geometry({ x, y }).style({...}).children("text", h.span.style({...}).children("styled"))` | Text in lines, or along a curve with `geometry({ x, y, path })` |
-| `h.image.source(Logo).geometry({ x, y, width, height }).style({ fit, sampling, opacity })` | An image made with `Assets.image` and declared in `assets.images` |
+| `h.rect.geometry({ width, height })` | Rectangle; its style takes `radius` |
+| `h.ellipse.geometry({ width, height })` | Ellipse, or a circle |
+| `h.path.d("M 0 0 L 100 0")` | SVG path data, in its own box from (0, 0) |
+| `h.label.style({...}).children("text", h.span.style({...}).children("styled"))` | Text in lines, or along a curve with `geometry({ path: { d, offset } })` |
+| `h.image.source(Logo).geometry({ width, height }).style({ fit, sampling, opacity })` | An image made with `Assets.image` and declared in `assets.images` |
 | `h.video.source(Demo).time(seconds).geometry(box).style({ fit })` | A frame of a video made with `Assets.video` and declared in `assets.videos`, `time` in seconds into it. Decoded two seconds at a time around what's drawn, so a long recording costs only what's shown; a video with alpha (ProRes 4444, PNG or Animation `.mov`, VP9 `.webm`) keeps it |
 | `h.video.clip(clip, h.reads.time).geometry(box).style({ fit })` | The picture of a clip `Footage.play` placed, at the frame drawn: it gives `source` and `time` from the same value its sound follows, so the view does no trim or speed math. See "Footage" below |
 | `h.pixels.source(Source.with(params)).geometry(box).style({ resolution, sampling })` | A pixel source, 3D included |
 | `h.texture.name("screen").geometry({ width, height }).children(...)` | Inside `h.pixels`: a scene drawn as a texture the source can use |
 
-What draws needs its `.geometry(...)` (and an image or video its `.source(...)`, a video its
-`.time(...)`, or both from `.clip(...)`) before it's content: a view that leaves one out doesn't compile. `.style(...)` is
-optional, adds to an earlier `.style(...)`, and unsets a key given `undefined`:
+Every node takes a `.geometry(...)`, where it goes in its group and how big it is, and a
+`.style(...)`, how it looks. A path needs its `.d(...)`, an image or a video its `.source(...)`, a
+video its `.time(...)`, or both from `.clip(...)`, before it's content: a view that leaves one out
+doesn't compile. A rect or an ellipse without a size is as big as nothing, unless its group
+stretches it. `.style(...)` adds to an earlier `.style(...)` and unsets a key given `undefined`:
 `.style({ stroke: selected ? ring : undefined })`. Every method returns the element, so the order
-is free and a helper can return `h.rect.geometry(box)` for its caller to style. Groups, stacks,
-layers and masks hold no bare text: it goes in an `h.label`.
+is free and a helper can return `h.rect.geometry(box)` for its caller to style. Groups, layers and
+masks hold no bare text: it goes in an `h.label`.
+
+Every node's style also takes its effects, applied to all of it, children and all, after layout:
+`opacity`, `translate: { x, y }`, `transform`, `clip` (`"box"`, its own box with its radius; a
+rectangle in it, `{ x, y, width, height, radius }`, in pixels or shares; or a path, `{ d }`),
+`blur` (px), `shadow: { x, y, blur, color, opacity }`, `blend`, `color: { saturate, brightness,
+contrast, hueRotate }` (saturate 0 is black and white) and `zIndex`.
 
 Transforms: `{ scale, scaleX, scaleY, skewX, skewY, rotation, origin }` (degrees, clockwise,
-around `origin`, the group's (0, 0) by default), or `{ matrix: [a, b, c, d, e, f] }`, not both.
-For another order, nest groups. `translateBy` moves children; put the transform on an inner
-group to scale around a point you moved to.
+around `origin`, the center of the node's box by default: `"center"`, `{ x: "center", y: "end" }`,
+or pixels or shares of the box), or `{ matrix: [a, b, c, d, e, f] }`, not both. For another order,
+nest groups.
 
 Blend modes: `multiply`, `screen`, `overlay`, `darken`, `lighten`, `color-dodge`, `color-burn`,
 `hard-light`, `soft-light`, `difference`, `exclusion`, `hue`, `saturation`, `color`, `luminosity`.
@@ -245,11 +253,12 @@ Blend modes: `multiply`, `screen`, `overlay`, `darken`, `lighten`, `color-dodge`
 - **Colors are opaque CSS colors:** `#RRGGBB`, `#RGB`, `rgb(...)` or `hsl(...)`; no names, no
   alpha. Transparency is `opacity`, on the node, the group, a gradient stop or a stroke, and
   `fillOpacity` for a shape's inside alone.
-- A rect, an ellipse or a path without `fill` leaves its inside clear; with only a `stroke` it is
-  an outline.
+- A rect, an ellipse, a path or a group's box without `fill` leaves its inside clear; with only a
+  `stroke` it is an outline.
 - Gradients: `Scene.Gradient.Linear({ from: {x,y}, to: {x,y}, stops: [{ offset, color, opacity? }] })`
-  and `Scene.Gradient.Radial({ center, radius, radiusY?, stops })`, in the coordinates the node's `x`
-  and `y` are in, not its box: a rect at y 600 that fades from its top starts `from` at y 600.
+  and `Scene.Gradient.Radial({ center, radius, radiusY?, stops })`, in the painted node's own box:
+  (0, 0) is its top-left corner, and a coordinate is pixels or a share of it, so
+  `to: { x: 0, y: "100%" }` fades a card from its top to its bottom at any size.
 - Strokes: `{ color, width, cap, join, miterLimit, dash: [on, off], dashOffset, opacity }`. A line draws on
   with `dash: [length, length]` and `dashOffset: length * (1 - progress)`.
 - Path data starts with a move (`M` or `m`) and allows only complete SVG path commands.
@@ -265,9 +274,13 @@ Blend modes: `multiply`, `screen`, `overlay`, `darken`, `lighten`, `color-dodge`
   embeds fails the load.
 - Text without a style is 16 pixels and black, as in CSS: give a label its `fontSize` and `fill`.
 - `fit` is `contain` (default), `cover` or `fill`. `sampling: "pixelated"` for pixel art.
-- Text `y` is the **baseline** of the first line, not its top.
+- A label pinned with `at` sits there by its box's top-left. To put its **baseline** on a point,
+  give it `anchor: { y: "baseline" }`.
 
 ## Text and layout
+
+Layout works as Flutter's does: a group tells each child how much room it has, the child says how
+big it is, and the group places it. Nothing is measured in the view.
 
 - A font face is a value, declared in `assets.fonts: [Body, Bold]` and set by value,
   `.style({ font: Bold })` on a label or a span. `GoogleFonts` has a function per Google Fonts
@@ -279,30 +292,59 @@ Blend modes: `multiply`, `screen`, `overlay`, `darken`, `lighten`, `color-dodge`
   Bold" })`. The name is yours, whatever the file calls its face. One value is one face, so bold is a value of its
   own, and a span's face replaces its label's. The first declared face is the default; a film
   that declares none is set in Google's Inter. corte never reads system fonts.
-- `anchor: "start" | "middle" | "end"` aligns each line to `x`; centering needs no measuring.
-- `maxWidth` wraps at spaces, `lineHeight` (1.2) spaces lines, `\n` breaks, `baseline: "last"`
-  makes `y` the last line's baseline, so text grows upward (subtitles).
-- `letterSpacing` in pixels, `stroke` outlines the glyphs.
-- `box: { fill, padding: { x, y }, radius, stroke, opacity }` puts a measured background behind
-  the label. A boxed `h.span` is a badge that never wraps.
-- `path: { d, offset }` sets one line of text along a curve; animate `offset` to slide it.
-- `h.stack` lays out children by their bounds, so a title, a subtitle and a row of tags line up
-  without measuring.
-- A stack is a box: `.size({ width, height })`, or as big as what it holds along an axis without
-  one. `align` and `justify` place the children in it and place it on the stack's origin the same
-  way: `start` puts its top-left on the origin, `center` its middle. Use a sized stack whenever a
-  layout has to fit a frame: the same view makes 16:9 and 9:16 by its size alone, the frame's,
-  `.size(h.reads.size)` with `reads: { size: Video.Size }`, and a longer title pushes the rest
-  down instead of overlapping it. In one: `padding`, `justify` spreads
-  (`between`, `around`, `evenly`), `align("stretch")` (stacks, rects, pictures), cells with
-  `.grow(1)` that split the space whatever they hold, text in the column wrapping at its width,
-  and `.box({ fill, radius })` for a card's background.
-- A child group's `translateBy` and `transform` move it from its place without moving the others,
-  as in CSS: animate a card in a grid with them. They turn and scale about its middle.
-- `maxHeight` on text shrinks it to fit, down to `minFontSize` (half its size by default); past
-  that it overflows. Text with a `minFontSize` in a sized column fits the height the rest leaves.
+- **Geometry.** A size is pixels, a share of the group's inside (`"50%"`) or `"fill"`, all the room
+  the group gives; without one, a node is as big as what it holds. `minWidth`, `maxWidth`,
+  `minHeight`, `maxHeight` bound it; `aspect` keeps width over height; `grow` takes a share of
+  what a row or a column leaves. A node is placed by its row, column or grid; or by `align`
+  (`"center"`, `{ x: "end", y: "start" }`) in its group's inside; or, in a group whose children
+  overlap, pinned at a point, `at: { x, y }`. `anchor` says which of its points sits there:
+  `"center"`, `{ x: "end" }`, `{ y: "baseline" }` or `"lastBaseline"` for text. Lay a frame out
+  with groups and `align`, and keep `at` for what moves along a path of its own or follows a
+  point (a ball in flight, a tag on a 3D point): a title, a caption or a card placed by pixels
+  breaks at another aspect.
+- The frame's root has the frame's size, unless it has an `align` of its own: then it's placed in
+  the frame at its size. `h.label.geometry({ align: "center" })` centers a title,
+  `h.group.style({ fill })` paints the frame, and
+  `h.group.overlap({ padding: 64, align: { x: "center", y: "end" } })` holds a caption at the
+  bottom middle, 64 pixels in. A shot's view, an overlay and what a texture holds are laid out as the root is.
+- A label wraps at its box's width: its room, or its own `width` or `maxWidth`. `textAlign:
+  "start" | "center" | "end"` places its lines in its box, `lineHeight` (1.2) spaces them, `\n`
+  breaks; aligned to the bottom (`align: { y: "end" }`), wrapped text grows upward (subtitles).
+  Without `textAlign`, lines follow where the label is placed: centered by `align`, a centered
+  column or an anchor's `x: "center"`, they're centered. A label without a width, pinned `at` a
+  point with no anchor across, is pinned by its `textAlign` point: either one centers it there.
+- `minFontSize` lets text shrink to fit its box: no word wider than it, no lines taller. `maxLines`
+  keeps at most that many, the last ending in "…". `letterSpacing` in pixels, `stroke` outlines
+  the glyphs.
+- A caption box is a padded group around a label:
+  `h.group.overlap({ padding: { x: 20, y: 14 } }).style({ fill, radius }).children(h.label...)`.
+  A group's baseline is its highest text's, so `anchor: { y: "baseline" }` sits the box's text on
+  the point. A `h.span` with a `box: { fill, padding, radius }` of its own is a badge that never
+  wraps.
+- `path: { d, offset }` in a label's geometry sets one line of text along a curve, its
+  `textAlign` point at `offset`; animate `offset` to slide it.
+- Rows, columns and grids lay out what they hold, so a title, a subtitle and a row of tags line up
+  without measuring. A row's `align: "baseline"` lines up its children's text; `justify` spreads
+  them (`between`, `around`, `evenly`); `wrap: true` starts a new line when one doesn't fit. A
+  grid's `columns` is a count, `{ min: 560 }` for as many as fit, or each column's width; a cell's
+  content fills its cell, so cards in a grid line up.
+- Use groups that fill the frame whenever a layout has to fit it: the same view makes 16:9 and
+  9:16 by the frame's size alone, `.column({ padding: 96, gap: 32 }).geometry({ width: "fill",
+  height: "fill" })`, and a longer title pushes the rest down instead of overlapping it. Text in it
+  wraps at its width, text with a `minFontSize` fits the height the rest leaves, and children with
+  `grow: 1` split the space whatever they hold.
+- A child's `translate` and `transform` move it from its place without moving the others, as in
+  CSS: animate a card in a grid with them. They turn and scale about its middle.
+- A row, a column or a grid places its children, so `at` or `anchor` on one of them has no say:
+  it's placed anyway, and `corte check` warns `layout_ignored`. A `"fill"` or a share where nothing
+  bounds the room is a `FrameLayoutError` that says what to change.
+- `corte check` reports what doesn't fit, frame by frame: `layout_overflow` (a child its group
+  placed past the group's box, or a group holding more than its room; what you pin with `at` or
+  move with `translate` isn't reported), `text_overflow` (text past its box even at its
+  `minFontSize`), `text_cut` (what `maxLines` cut), `layout_ignored` (a setting with no say where
+  it is) and `aspect_lost`.
 - `corte inspect Film.ts --at <frame> --json` prints `layout`: each node's box in the frame, the
-  size each text is drawn at and whether it fits, and the stacks whose contents overflow them.
+  size each text is drawn at and whether it fits, and what layout found.
 - When nothing else fits, measure: read the fonts, `reads: { fonts: Video.Fonts }`, and call
   `Video.textWidth(h.reads.fonts, text, fontSize, Bold)`. Kerning isn't applied.
 
@@ -466,7 +508,7 @@ const line = yield* Narrator.say("And the payoff.")         // { start, end }: a
 ## Footage
 
 ```ts
-const Demo = Assets.video("Demo", new URL("./demo.mp4", import.meta.url))   // in assets.videos
+const Demo = Assets.video("Demo", new URL("./demo.mp4", import.meta.url)) // in assets.videos
 
 const Screen = Video.view({
   name: "Screen",
@@ -474,13 +516,16 @@ const Screen = Video.view({
   reads: { time: Video.Time },
   view: (h, { clip, title }) =>
     h.group(
-      h.video.clip(clip, h.reads.time).geometry({ x: 0, y: 0, width: 1920, height: 1080 }),
-      h.label.geometry({ x: 80, y: 980 }).style({ fontSize: 64 }).children(title),
+      h.video.clip(clip, h.reads.time).geometry({ width: "fill", height: "fill" }),
+      h.group
+        .geometry({ width: "fill", height: "fill" })
+        .overlap({ padding: 80, align: { x: "start", y: "end" } })
+        .children(h.label.style({ fontSize: 64 }).children(title)),
     ),
 })
 
 yield* Film.shot(Screen, Effect.gen(function* () {
-  const clip = yield* Footage.play(Demo, { from: "2 seconds", to: "5 seconds" })   // 3 s as shot
+  const clip = yield* Footage.play(Demo, { from: "2 seconds", to: "5 seconds" }) // 3 s as shot
   yield* Film.until(clip.end)
   return { clip, title: "Sign in" }
 }))
@@ -530,7 +575,7 @@ yield* Film.shot(Screen, Effect.gen(function* () {
   `const Bend = Pixels.source("Bend", …)`. Names are unique in a composition, so a source that
   leaves its film takes the film as a prefix, as Effect UI's `"notes/SaveNote"` does:
   `Space.source("cubo/World", …)`. Declare it in `assets.sources`, show it with
-  `h.pixels.source(Source.with(params)).geometry({ x, y, width, height }).style({ resolution, sampling })`. `draw`
+  `h.pixels.source(Source.with(params)).geometry({ width: "fill", height: "fill" }).style({ resolution, sampling })`. `draw`
   must be pure; pass the frame (or seconds) as a param for pixels that move. A slow `draw` runs on
   `corte render`'s threads, each loading the film's file again, so it reads only its canvas, params
   and inputs (a seed picked at load with `Math.random()` differs per thread: use
@@ -564,8 +609,9 @@ const Bend = Pixels.shader("Bend", {
 })
 
 // In a shot: draw the scene into the texture "in", and the shader bends it.
-h.pixels.source(Bend.with({ t: frame / 30, swirl: 1.5 }))
-  .geometry({ x: 0, y: 0, width: 1920, height: 1080 })
+h.pixels
+  .source(Bend.with({ t: frame / 30, swirl: 1.5 }))
+  .geometry({ width: "fill", height: "fill" })
   .children(h.texture.name("in").geometry({ width: 1920, height: 1080 }).children(scene))
 ```
 
@@ -600,9 +646,11 @@ h.pixels.source(Bend.with({ t: frame / 30, swirl: 1.5 }))
   (each `{ mesh, position, rotation, scale, color, texture, material, animation: { clip, time }, shadow }`,
   or a group with `things`), `lights` (`point`, `spot`), `sky`, `background`, `antialias`, `fog`,
   `occlusion`, `bloom`, `outline`, `rays`.
-- Materials: `{ roughness, metalness, emission, opacity, toon }`: chrome is
-  `{ roughness: 0.15, metalness: 1 }`, glass `{ roughness: 0.05, opacity: 0.2 }`, neon
-  `{ emission: 4 }` with `bloom`, cel shading `{ toon: 3 }` with `outline`.
+- Materials: `{ roughness, metalness, coat, emission, opacity, toon }`: chrome is
+  `{ roughness: 0.15, metalness: 1 }`, glass `{ roughness: 0.05, opacity: 0.2 }`, car paint
+  `{ roughness: 0.5, metalness: 0.8, coat: {} }` (a clear coat over the base, with its own
+  `roughness` and `strength`), neon `{ emission: 4 }` with `bloom`, cel shading `{ toon: 3 }`
+  with `outline`.
 - `Space.shutter({ samples, open }, (offset) => worldAt(frame + offset))` is motion blur.
 - `Space.project(camera, box, point)` gives where a 3D point lands in the picture, to pin sharp
   labels and captions to 3D things. It is `undefined` behind a perspective camera.
@@ -642,12 +690,14 @@ export const Reveal = Video.view({
   view: (h, { slam, line }) => {
     const now = h.reads.time
     const pop = Animation.spring({ frame: Video.since(now, slam), fps: now.fps, damping: 12 }) // from the hit on
-    const read = Moment.progress(now.at, { from: line.start, to: line.end })            // through the line
+    const read = Moment.progress(now.at, { from: line.start, to: line.end }) // through the line
     return h.group(
-      h.group.translateBy({ x: 960, y: 540 }).transform({ scale: pop }).children(
-        h.label.geometry({ x: 0, y: 0 }).style({ fontSize: 120, fill: "#FFFAED", anchor: "middle" }).children("THERE"),
-      ),
-      h.rect.geometry({ x: 0, y: 1060, width: 1920 * read, height: 20 }).style({ fill: "#FFFAED" }),
+      h.label
+        .geometry({ align: "center" })
+        .style({ fontSize: 120, fill: "#FFFAED", transform: { scale: pop } })
+        .children("THERE"),
+      // Along the bottom, as far as the line has been said.
+      h.rect.geometry({ align: { x: "start", y: "end" }, width: `${100 * read}%`, height: 20 }).style({ fill: "#FFFAED" }),
     )
   },
 })
@@ -797,7 +847,8 @@ Run it as `bunx corte <command>` in a project (`bun run corte <command>` inside 
 | `corte snapshot forget Film.ts [--scene Hook] [--frames 0,30]` | Forget a shot's approved frames, all or those frames of it, or without `--scene` those of a film without named shots: for what was cut or shortened on purpose. A save that fails on any frame writes nothing |
 | `corte motion Film.ts --view Ball,Kite [--scene Hook] [--range 1s:3s] [--every 1] [--output out/paths.png] [--json]` | How views move over a run of frames, from where each frame places them, transforms included, and no pixels: per view its `paths`, one an instance seen sample after sample within a shot, each sample's `box`, `center`, `onFrame` and `speed` (px/s), and `events`: `enters` and `exits` (`nowhere`, drawn or not, or `offFrame`) and `jump`, a step, or two in a row, at least six times the longer of the steps either side, so a thing gone for one frame and back is two and an ease, however fast, is none, with `from`, `to`, `pixels` and `around`, that longer step. `cuts` lists where each shot starts, exact however sparse the samples; a cut ends every path rather than jump. With `--every n` an event's `within` gives the frames it happened in and `warnings` says what sparse samples can't see; a path of one step claims no jump. `--output` draws the paths over the run's first frame, jumps in red. A name no frame draws fails with `motion_error` and the views it does draw |
 | `corte find screen.mp4 [--text "Allow once"] [--reader pp-ocrv6-tiny] [--changes] [--region 0,0,470,1040] [--json]` | What a video or a picture shows, and when, in its own time and pixels: `frames`, `rate` (`header`, what its header says; `frames`, the rate its frames came at; `steady`), `changes`, each run of changed frames with `start` and `end` (seconds, each frame's own time from the file's start, what `clip.at` and `from` take), `frames`, `share` of the region, `box` and `brightness` before and after; and `text.occurrences`, each place the words show, case, accents and spacing aside, with `line`, all that was read on it, `start`, `end`, `frames`, `box` (the words', not the line's) and `confidence`. Text is read by a PP-OCRv6 reader, in 50 languages, the same on every machine, after `corte install reading`: `pp-ocrv6-medium`, the recommended and most accurate, about 1 s a 1280×720 frame, or `pp-ocrv6-tiny`, three times as fast and misses more of small or compressed text. It reads with the recommended one when it's installed, or `--reader`'s; `text.reader` says which. Without one, `--text` fails with `reader_missing_error` and the command to install it. `warnings` when its header's rate isn't its frames', or its frames came unevenly: then a frame's time is its own, never its number over a rate |
-| `corte check Film.ts [--safe-area 0.05] [--json]` | Builds and lays out every frame, as a render does, without drawing it, and names each font, image, video or source a frame draws that the assets don't declare, with the frames it's on, each frame that fails to build, and each node resvg couldn't draw. Run it before a render: the render stops at the first of them. Its `picture` findings: `text_overflow` and `stack_overflow` (errors: text or a sized stack's contents that don't fit the box); `text_off_frame`, `text_off_safe_area` and `text_off_texture` (warnings: text whose lines hold still past the frame's edge, the safe area's, or the edge of the `h.texture` a source draws it from; one moving across it, as an entrance, isn't reported); `text_missing_glyphs` (warning: characters the font has no glyph for, which draw as an empty box or nothing); `text_without_font` (error: text that names no font in a film that declares none). Each has its node, text, shot, frames, box and the box it should be within. Its `footage` findings, warnings: `footage_unseen` (a clip `Footage.play` placed is heard and no frame draws its video while it plays: the view never drew it with `h.video.clip`) and `footage_silent` (a clip's sound was stopped and its picture plays on without it in the same shot), each with its video, where its sound plays, its shot and frames. `--safe-area` takes one share for every edge, or four, top,right,bottom,left: `0.15,0.18,0.35,0.11` is what TikTok, Reels and Shorts leave clear at 9:16 |
+| `corte find Film.ts --footage Screen [--text ...] [--changes] [--region ...] [--scene Hook] [--range 1s:3s] [--backend skia-cpu] [--json]` | The same, on the film's frames that draw the video `Screen`: each occurrence's film `frames` and `box` on the frame, as the film fits, moves and clips it, and each change's first film `frame` showing it and its `box`, with the video's own under `video`. Each is checked on the frames as the film draws them, a text read there and a change in their pixels, so what the film draws over the footage hides it; `frames.drawn` counts the frames drawn to check. Inside a texture a source draws, `texture` instead of a box. A video the film doesn't declare or never draws fails with `footage_not_shown_error` |
+| `corte check Film.ts [--safe-area 0.05] [--json]` | Builds and lays out every frame, as a render does, without drawing it, and names each font, image, video or source a frame draws that the assets don't declare, with the frames it's on, each frame that fails to build, and each node resvg couldn't draw. Run it before a render: the render stops at the first of them. Its `picture` findings: `layout_error` and `text_overflow` (errors: a layout that contradicts itself, and text that doesn't fit its box even at its `minFontSize`); `layout_overflow`, `text_cut`, `layout_ignored` and `aspect_lost` (warnings: what a group places past its box or holds past its room, text `maxLines` cut, a setting with no say where it is, an aspect its room couldn't keep); `text_off_frame`, `text_off_safe_area` and `text_off_texture` (warnings: text whose lines hold still past the frame's edge, the safe area's, or the edge of the `h.texture` a source draws it from; one moving across it, as an entrance, isn't reported); `text_missing_glyphs` (warning: characters the font has no glyph for, which draw as an empty box or nothing); `text_without_font` (error: text that names no font in a film that declares none). Each has its node, text, shot, frames, box and the box it should be within. Its `footage` findings, warnings: `footage_unseen` (a clip `Footage.play` placed is heard and no frame draws its video while it plays: the view never drew it with `h.video.clip`) and `footage_silent` (a clip's sound was stopped and its picture plays on without it in the same shot), each with its video, where its sound plays, its shot and frames. `--safe-area` takes one share for every edge, or four, top,right,bottom,left: `0.15,0.18,0.35,0.11` is what TikTok, Reels and Shorts leave clear at 9:16 |
 | `corte render Film.ts --output out/film.mp4 [--scene Hook] [--backend skia-cpu] [--processes 4]` | Export `.mp4` (H.264, no alpha), `.mov` (ProRes 4444, alpha), `.webm` (VP9, alpha) or `.gif` |
 | `corte captions Film.ts --output out/film.srt` | Subtitles as SRT or VTT |
 | `corte listen Film.ts [--scene Hook] [--json]` | Measure the mix: its loudness (LUFS) and true peak (dBTP), how far each voice line stands over what plays under it, and, after `corte install hearing`, the words a speech model hears in each line; with warnings for a buried or misheard line, a mix far from −14 LUFS, and a true peak over −1 |

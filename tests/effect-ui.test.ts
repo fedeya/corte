@@ -1,9 +1,19 @@
 import { Command, Component, Subscription, UiSchema } from "effect/ui"
 import { expect, it } from "@effect/vitest"
-import { Effect, Queue, Schema, Stream } from "effect"
+import { Effect, Predicate, Queue, Schema, Stream } from "effect"
 import { assets } from "../examples/hello-video/settings.ts"
 import { Assets, Composition, Film, Pixels, Replay, Video, VideoUI } from "corte"
 import { services } from "./support.ts"
+
+/** Every rect a value holds, in the order its JSON lists them: a scene's, its textures' included. */
+const rectsOf = (value: unknown): ReadonlyArray<{ readonly width: unknown; readonly height: unknown }> => {
+  if (Array.isArray(value)) return value.flatMap(rectsOf)
+  if (!Predicate.isObject(value)) return []
+  const own = Predicate.isTagged(value, "Rect")
+    ? [{ width: "width" in value ? value.width : undefined, height: "height" in value ? value.height : undefined }]
+    : []
+  return [...own, ...Object.values(value).flatMap(rectsOf)]
+}
 
 const ReadyChildEvents = UiSchema.TaggedEnum({ Ready: {} })
 const ReadyChild = Video.component({
@@ -95,8 +105,11 @@ it.effect("draws a stateless view as a whole composition", () =>
       reads: { time: Video.Time },
       view: (h, { label }) =>
         h.group(
-          h.rect.geometry({ x: 0, y: 0, width: h.reads.time.frame * 4, height: 4 }).style({ fill: "#FFFFFF" }),
-          h.label.geometry({ x: 0, y: 20 }).style({ fontSize: 10, fill: "#FFFFFF" }).children(label),
+          h.rect.geometry({ at: { x: 0, y: 0 }, width: h.reads.time.frame * 4, height: 4 }).style({ fill: "#FFFFFF" }),
+          h.label
+            .geometry({ at: { x: 0, y: 20 }, anchor: { y: "baseline" } })
+            .style({ fontSize: 10, fill: "#FFFFFF" })
+            .children(label),
         ),
     })
     const video = { width: 40, height: 24, fps: 10 }
@@ -111,40 +124,42 @@ it.effect("draws a stateless view as a whole composition", () =>
   }).pipe(Effect.provide(services)),
 )
 
-it.effect("compiles stacks, masks and video elements, and refuses attributes it would drop", () =>
+it.effect("compiles groups, masks and video elements, and refuses attributes it would drop", () =>
   Effect.gen(function* () {
     const View = Video.view({
       name: "Layout",
       props: Schema.Struct({}),
       view: (h) =>
         h.group(
-          h.stack
-            .gap(4)
-            .align("center")
-            .translateBy({ x: 16, y: 2 })
-            .children(
-              h.rect.geometry({ x: 0, y: 0, width: 10, height: 6 }).style({ fill: "#FFFFFF" }),
-              h.rect.geometry({ x: 0, y: 0, width: 4, height: 6 }).style({ fill: "#FFFFFF" }),
-            ),
           h.group
-            .blur(2)
-            .shadow({ x: 1, y: 1, blur: 2, color: "#000000" })
-            .blend("screen")
+            .key("card")
+            .column({ gap: 4, align: "center" })
+            .geometry({ at: { x: 16, y: 2 }, anchor: { x: "center", y: "start" } })
             .children(
-              h.mask(h.ellipse.geometry({ cx: 8, cy: 8, rx: 8, ry: 8 }).style({ fill: "#FFFFFF" })),
-              h.video
-                .source(Assets.video("clip", "clip.mp4"))
-                .time(0.5)
-                .geometry({ x: 0, y: 0, width: 16, height: 16 })
-                .style({ fit: "cover" }),
+              h.rect.geometry({ width: 10, height: 6 }).style({ fill: "#FFFFFF" }),
+              h.rect.geometry({ width: 4, height: 6 }).style({ fill: "#FFFFFF" }),
             ),
+          h.group.style({ blur: 2, shadow: { x: 1, y: 1, blur: 2, color: "#000000" }, blend: "screen" }).children(
+            h.mask(
+              h.ellipse
+                .geometry({ at: { x: 8, y: 8 }, anchor: "center", width: 16, height: 16 })
+                .style({ fill: "#FFFFFF" }),
+            ),
+            h.video
+              .source(Assets.video("clip", "clip.mp4"))
+              .time(0.5)
+              .geometry({ at: { x: 0, y: 0 }, width: 16, height: 16 })
+              .style({ fit: "cover" }),
+          ),
         ),
     })
     const { scene } = yield* VideoUI.prerender(View, {}, viewport)
     expect(scene.root.children[0]).toMatchObject({
       _tag: "Group",
-      stack: { gap: 4, align: "center" },
-      translate: { x: 16, y: 2 },
+      key: "card",
+      at: { x: 16, y: 2 },
+      anchor: { x: "center", y: "start" },
+      layout: { direction: "column", gap: 4, align: "center" },
     })
     expect(scene.root.children[1]).toMatchObject({
       blur: 2,
@@ -164,6 +179,50 @@ it.effect("compiles stacks, masks and video elements, and refuses attributes it 
   }),
 )
 
+it.effect("switches a group's layout, keeping what the new one takes, and refuses lines on a curve", () =>
+  Effect.gen(function* () {
+    const Baseline = (h: Video.H) => h.group.row({ gap: 8, align: "baseline", wrap: true })
+    const Flipped = Video.view({
+      name: "Flipped",
+      view: (h) =>
+        Baseline(h)
+          .column()
+          .children(h.rect.geometry({ width: 10, height: 10 }).style({ fill: "#FFFFFF" })),
+    })
+    const { scene } = yield* VideoUI.prerender(Flipped, {}, viewport)
+    expect(scene.root.layout).toEqual({ direction: "column", gap: 8 })
+
+    const Curved = Video.view({
+      name: "Curved",
+      view: (h) =>
+        h.label
+          .geometry({ path: { d: "M 0 0 L 300 0" } })
+          .style({ fontSize: 20, fill: "#FFFFFF", maxLines: 1 })
+          .children("along"),
+    })
+    const error = yield* Effect.flip(VideoUI.prerender(Curved, {}, viewport))
+    expect(error.message).toContain("one line along its curve, so maxLines has no say on it: remove it")
+  }),
+)
+
+it.effect("takes a point past its box's edges, and clamps a size's share as it clamps pixels", () =>
+  Effect.gen(function* () {
+    const Edges = Video.view({
+      name: "Edges",
+      view: (h) =>
+        h.group(
+          h.rect.geometry({ at: { x: "110%", y: "-20%" }, width: `${1e-9 * 100}%`, height: "-0.4%" }),
+          h.rect.geometry({ width: "100.5%", height: 4 }),
+        ),
+    })
+    const { scene } = yield* VideoUI.prerender(Edges, {}, viewport)
+    expect(scene.root.children).toMatchObject([
+      { at: { x: "110%", y: "-20%" }, width: `${1e-9 * 100}%`, height: "0%" },
+      { width: "100%" },
+    ])
+  }),
+)
+
 it.effect("names the view that drew a value the scene doesn't take, and the value", () =>
   Effect.gen(function* () {
     const Door = Video.view({
@@ -172,17 +231,15 @@ it.effect("names the view that drew a value the scene doesn't take, and the valu
       // Half open, over a span that's 0 long: 0 / 0.
       view: (h, { open }) =>
         h.group(
-          h.rect.geometry({ x: 0, y: 0, width: 10, height: 10 }),
-          h.path
-            .geometry({ d: `M 12 ${open / open} L 40 ${open / open}` })
-            .style({ stroke: { color: "#FFFFFF", width: 1 } }),
+          h.rect.geometry({ at: { x: 0, y: 0 }, width: 10, height: 10 }),
+          h.path.d(`M 12 ${open / open} L 40 ${open / open}`).style({ stroke: { color: "#FFFFFF", width: 1 } }),
         ),
     })
     const Room = Video.view({
       name: "Room",
       props: Schema.Struct({ open: Schema.Finite }),
       view: (h, { open }) =>
-        h.group(h.group(h.rect.geometry({ x: 0, y: 0, width: 4, height: 4 })), Door(h, { props: { open } })),
+        h.group(h.group(h.rect.geometry({ at: { x: 0, y: 0 }, width: 4, height: 4 })), Door(h, { props: { open } })),
     })
     const error = yield* Effect.flip(VideoUI.prerender(Room, { open: 0 }, viewport))
     expect(error.reason).toMatchObject({ _tag: "InvalidTreeError", view: "Door" })
@@ -193,7 +250,7 @@ it.effect("names the view that drew a value the scene doesn't take, and the valu
     const Bar = Video.view({
       name: "Bar",
       props: Schema.Struct({ scale: Schema.Finite }),
-      view: (h, { scale }) => h.group(h.rect.geometry({ x: 0, y: 0, width: 4 / scale, height: 4 })),
+      view: (h, { scale }) => h.group(h.rect.geometry({ at: { x: 0, y: 0 }, width: 4 / scale, height: 4 })),
     })
     const bar = yield* Effect.flip(VideoUI.prerender(Bar, { scale: 0 }, viewport))
     expect(bar.message).toMatch(/^The view "Bar" drew an invalid scene: .*Infinity/)
@@ -202,7 +259,7 @@ it.effect("names the view that drew a value the scene doesn't take, and the valu
     const Reveal = Video.view({
       name: "Reveal",
       props: Schema.Struct({ open: Schema.Finite }),
-      view: (h, { open }) => h.mask(h.path.geometry({ d: `M 0 0 L ${open / open} 4` }).style({ fill: "#FFFFFF" })),
+      view: (h, { open }) => h.mask(h.path.d(`M 0 0 L ${open / open} 4`).style({ fill: "#FFFFFF" })),
     })
     const Badge = Video.view({
       name: "Badge",
@@ -214,8 +271,10 @@ it.effect("names the view that drew a value the scene doesn't take, and the valu
       props: Schema.Struct({ open: Schema.Finite, badge: Schema.Boolean }),
       view: (h, { open, badge }) =>
         badge
-          ? h.label.geometry({ x: 0, y: 10 }).children("a ", Badge(h, { props: { open } }))
-          : h.group(h.rect.geometry({ x: 0, y: 0, width: 4, height: 4 }), Reveal(h, { props: { open } })),
+          ? h.label
+              .geometry({ at: { x: 0, y: 10 }, anchor: { y: "baseline" } })
+              .children("a ", Badge(h, { props: { open } }))
+          : h.group(h.rect.geometry({ at: { x: 0, y: 0 }, width: 4, height: 4 }), Reveal(h, { props: { open } })),
     })
     const masked = yield* Effect.flip(VideoUI.prerender(Hall, { open: 0, badge: false }, viewport))
     expect(masked.reason).toMatchObject({ _tag: "InvalidTreeError", view: "Reveal" })
@@ -231,7 +290,7 @@ it.effect("names the view that drew a value the scene doesn't take, and the valu
         h.texture
           .name("screen")
           .geometry({ width: open / open, height: 4 })
-          .children(h.rect.geometry({ x: 0, y: 0, width: 4, height: 4 })),
+          .children(h.rect.geometry({ at: { x: 0, y: 0 }, width: 4, height: 4 })),
     })
     const Wall = Video.view({
       name: "Wall",
@@ -239,7 +298,7 @@ it.effect("names the view that drew a value the scene doesn't take, and the valu
       view: (h, { open }) =>
         h.pixels
           .source(Plain.with({}))
-          .geometry({ x: 0, y: 0, width: 4, height: 4 })
+          .geometry({ at: { x: 0, y: 0 }, width: 4, height: 4 })
           .children(Screen(h, { props: { open } })),
     })
     const textured = yield* Effect.flip(VideoUI.prerender(Wall, { open: 0 }, viewport))
@@ -252,24 +311,28 @@ it.effect("lays a view out at another size, where it's placed", () =>
     const Card = Video.view({
       name: "Card",
       reads: { size: Video.Size },
-      view: (h) => h.rect.geometry({ x: 0, y: 0, width: h.reads.size.width, height: h.reads.size.height }),
+      view: (h) => h.rect.geometry({ at: { x: 0, y: 0 }, width: h.reads.size.width, height: h.reads.size.height }),
     })
     const Split = Video.view({
       name: "Split",
       view: (h) =>
         h.group(
           Video.sized(h, { key: "left", width: 20, height: 24 }, () => Card(h, {})),
-          h.group
-            .translateBy({ x: 20, y: 0 })
-            .children(Video.sized(h, { key: "right", width: 20, height: 24 }, () => Card(h, {}))),
+          // Sized wider after, its box is wider, and what it draws is still laid out at 20 by 24.
+          Video.sized(h, { key: "right", width: 20, height: 24 }, () => Card(h, {})).geometry({
+            at: { x: 20, y: 0 },
+            width: 30,
+          }),
         ),
     })
-    const { scene } = yield* VideoUI.prerender(Split, {}, { width: 40, height: 24 })
-    expect(
-      JSON.stringify(scene)
-        .match(/"_tag":"Rect"[^}]*/g)
-        ?.map((rect) => rect.includes('"width":20')),
-    ).toEqual([true, true])
+    const { scene } = yield* VideoUI.prerender(Split, {}, { width: 50, height: 24 })
+    expect(rectsOf(scene).map((rect) => rect.width === 20)).toEqual([true, true])
+    expect(scene.root.children[1]).toMatchObject({
+      key: "right",
+      at: { x: 20, y: 0 },
+      width: 30,
+      children: [{ width: 20, height: 24 }],
+    })
   }),
 )
 
@@ -279,7 +342,7 @@ it.effect("lays out textures side by side, and one inside another, each at its o
     const Fill = Video.view({
       name: "Fill",
       reads: { size: Video.Size },
-      view: (h) => h.rect.geometry({ x: 0, y: 0, width: h.reads.size.width, height: h.reads.size.height }),
+      view: (h) => h.rect.geometry({ at: { x: 0, y: 0 }, width: h.reads.size.width, height: h.reads.size.height }),
     })
     // Two textures of one source, side by side, and a third in a pixels inside the second.
     const Screens = Video.view({
@@ -287,7 +350,7 @@ it.effect("lays out textures side by side, and one inside another, each at its o
       view: (h) =>
         h.pixels
           .source(Plain.with({}))
-          .geometry({ x: 0, y: 0, width: 40, height: 24 })
+          .geometry({ at: { x: 0, y: 0 }, width: 40, height: 24 })
           .children(
             h.texture.name("left").geometry({ width: 8, height: 6 }).children(Fill(h, {})),
             h.texture
@@ -297,7 +360,7 @@ it.effect("lays out textures side by side, and one inside another, each at its o
                 Fill(h, {}),
                 h.pixels
                   .source(Plain.with({}))
-                  .geometry({ x: 0, y: 0, width: 12, height: 10 })
+                  .geometry({ at: { x: 0, y: 0 }, width: 12, height: 10 })
                   .children(h.texture.name("inner").geometry({ width: 4, height: 2 }).children(Fill(h, {}))),
               ),
           ),
@@ -308,7 +371,7 @@ it.effect("lays out textures side by side, and one inside another, each at its o
       h.group(
         h.pixels
           .source(Plain.with({}))
-          .geometry({ x: 0, y: 0, width: 40, height: 24 })
+          .geometry({ at: { x: 0, y: 0 }, width: 40, height: 24 })
           .children(
             h.texture
               .name("screen")
@@ -333,25 +396,14 @@ it.effect("lays out textures side by side, and one inside another, each at its o
         ],
       },
     )
-    expect(
-      JSON.stringify(nested.scene)
-        .match(/"_tag":"Rect"[^}]*/g)
-        ?.map((rect) => rect.match(/"width":(\d+)/)?.[1]),
-    ).toEqual(["8", "7", "6", "6"])
+    expect(rectsOf(nested.scene).map((rect) => String(rect.width))).toEqual(["8", "7", "6", "6"])
     const { scene } = yield* VideoUI.prerender(
       Screens,
       {},
       { width: 40, height: 24 },
       { shared: [[Video.Size, { width: 40, height: 24 }]] },
     )
-    const sizes = JSON.stringify(scene)
-      .match(/"_tag":"Rect"[^}]*/g)
-      ?.map((rect) =>
-        rect
-          .match(/"width":(\d+),"height":(\d+)/)
-          ?.slice(1)
-          .join("×"),
-      )
+    const sizes = rectsOf(scene).map((rect) => `${String(rect.width)}×${String(rect.height)}`)
     expect(sizes).toEqual(["8×6", "12×10", "4×2"])
   }).pipe(Effect.provide(services)),
 )
@@ -362,7 +414,7 @@ it.effect("gives what a texture holds its size, so a view that reads it only the
     const Fill = Video.view({
       name: "Fill",
       reads: { size: Video.Size },
-      view: (h) => h.rect.geometry({ x: 0, y: 0, width: h.reads.size.width, height: 1 }),
+      view: (h) => h.rect.geometry({ at: { x: 0, y: 0 }, width: h.reads.size.width, height: 1 }),
     })
     // Rendered with nothing shared: the texture is the only owner of its size the view needs.
     const Screen = Video.view({
@@ -370,15 +422,11 @@ it.effect("gives what a texture holds its size, so a view that reads it only the
       view: (h) =>
         h.pixels
           .source(Plain.with({}))
-          .geometry({ x: 0, y: 0, width: 4, height: 4 })
+          .geometry({ at: { x: 0, y: 0 }, width: 4, height: 4 })
           .children(h.texture.name("a").geometry({ width: 2, height: 2 }).children(Fill(h, {}))),
     })
     const { scene } = yield* VideoUI.prerender(Screen, {}, { width: 4, height: 4 })
-    expect(
-      JSON.stringify(scene)
-        .match(/"_tag":"Rect"[^}]*/g)
-        ?.map((rect) => rect.match(/"width":(\d+)/)?.[1]),
-    ).toEqual(["2"])
+    expect(rectsOf(scene).map((rect) => String(rect.width))).toEqual(["2"])
   }),
 )
 
@@ -388,12 +436,12 @@ it.effect("draws a stateful component's textures through a view, each at its own
     const Fill = Video.view({
       name: "Fill",
       reads: { size: Video.Size },
-      view: (h) => h.rect.geometry({ x: 0, y: 0, width: h.reads.size.width, height: h.reads.size.height }),
+      view: (h) => h.rect.geometry({ at: { x: 0, y: 0 }, width: h.reads.size.width, height: h.reads.size.height }),
     })
     const Screen = (h: Video.H, width: number) =>
       h.pixels
         .source(Plain.with({}))
-        .geometry({ x: 0, y: 0, width: 40, height: 24 })
+        .geometry({ at: { x: 0, y: 0 }, width: 40, height: 24 })
         .children(h.texture.name("screen").geometry({ width, height: 3 }).children(Fill(h, {})))
     // Two textures of one name, drawn by a view the component places with its Model.
     const Screens = Video.view({
@@ -408,11 +456,7 @@ it.effect("draws a stateful component's textures through a view, each at its own
     }).make({ init: () => ({ wide: 9 }), update: {}, view: (h, model) => Screens(h, { props: { wide: model.wide } }) })
     const shared = { shared: [[Video.Size, { width: 40, height: 24 }]] } as const
     const { scene } = yield* VideoUI.prerender(Wall, {}, { width: 40, height: 24 }, shared)
-    expect(
-      JSON.stringify(scene)
-        .match(/"_tag":"Rect"[^}]*/g)
-        ?.map((rect) => rect.match(/"width":(\d+)/)?.[1]),
-    ).toEqual(["5", "9"])
+    expect(rectsOf(scene).map((rect) => String(rect.width))).toEqual(["5", "9"])
     // Drawn in the component's own view, it says where to draw it instead.
     const Direct = Video.component({ name: "Direct", model: Schema.Struct({}), message: Schema.Never }).make({
       init: () => ({}),

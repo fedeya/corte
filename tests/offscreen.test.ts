@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url"
 import { Effect, Option, Schema } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { Assets, Composition } from "corte"
+import * as Layout from "../packages/core/src/render/layout.ts"
 import * as Svg from "../packages/core/src/render/svg.ts"
 import { assets, type Name, scenes } from "./offscreen.ts"
 import { services } from "./support.ts"
@@ -36,7 +37,8 @@ const pixelsOf = (outcome: Option.Option<typeof Outcome.Type>) =>
 const svgOf = Effect.fnUntraced(function* (name: Name) {
   const loaded = yield* Assets.load(assets, { fps: 30, width: 120 })
   const hrefs = { image: () => "data:image/png;base64,", video: () => undefined }
-  return yield* Svg.render({ scene: scenes[name], fonts: loaded.fonts, hrefs, backend: "resvg" })
+  const scene = yield* Layout.laidOut(scenes[name], loaded.fonts, Layout.sizesOf(loaded))
+  return yield* Svg.render({ scene, fonts: loaded.fonts, hrefs, backend: "resvg" })
 })
 
 it.effect("leaves out what can't show: a label beside the frame, a splash faded out, a piece clipped far away", () =>

@@ -99,6 +99,42 @@ export const lineOf = (
 }
 
 /**
+ * The lines read, one for each row of words: the detector may cut a line in two, at a wide space or
+ * where something covers part of its letters, and words looked for across the cut are on neither
+ * piece. Pieces side by side, overlapping by half their height, with no more than a letter's height
+ * between them, are one line, in reading order; words further apart, as columns are, stay apart.
+ */
+export const rowsOf = (lines: ReadonlyArray<Reading.Line>): ReadonlyArray<Reading.Line> => {
+  const rows: Array<Reading.Line> = []
+  for (const piece of [...lines].sort((one, other) => one.box.left - other.box.left)) {
+    const height = piece.box.bottom - piece.box.top
+    const at = rows.findIndex((row) => {
+      const tall = Math.max(height, row.box.bottom - row.box.top)
+      const overlap = Math.min(row.box.bottom, piece.box.bottom) - Math.max(row.box.top, piece.box.top)
+      const gap = piece.box.left - row.box.right
+      return overlap >= Math.min(height, row.box.bottom - row.box.top) / 2 && gap >= -tall / 4 && gap <= tall
+    })
+    const row = rows[at]
+    if (row === undefined) {
+      rows.push(piece)
+      continue
+    }
+    rows[at] = {
+      text: `${row.text} ${piece.text}`,
+      confidence: Math.min(row.confidence, piece.confidence),
+      box: {
+        left: Math.min(row.box.left, piece.box.left),
+        top: Math.min(row.box.top, piece.box.top),
+        right: Math.max(row.box.right, piece.box.right),
+        bottom: Math.max(row.box.bottom, piece.box.bottom),
+      },
+      characters: [...row.characters, ...piece.characters],
+    }
+  }
+  return rows
+}
+
+/**
  * A reader of the lines on a picture, with the box of `wanted` on a line that holds it, read by
  * `reader`, installed: `offset` is where the picture was cut from a bigger one.
  */
@@ -109,7 +145,7 @@ export const reading = Effect.fn("Ocr.reading")(function* (reader: Reading.Name,
   )
   return (picture: Media.Picture, offset: { readonly left: number; readonly top: number }) =>
     lines(picture).pipe(
-      Effect.map((read) => read.map((line) => lineOf(line, wanted, offset))),
+      Effect.map((read) => rowsOf(read).map((line) => lineOf(line, wanted, offset))),
       Effect.mapError((error) => new ReadingError({ reader, reason: error.message })),
     )
 })

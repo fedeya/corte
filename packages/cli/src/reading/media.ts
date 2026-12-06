@@ -105,8 +105,11 @@ export const scanOf = (region: Find.Box): Find.Scan => {
   return { region, width: Math.max(1, Math.round(width * scale)), height: Math.max(1, Math.round(height * scale)) }
 }
 
-const showinfo = /\bn:\s*(\d+)\s+pts:\s*\S+\s+pts_time:\s*(-?[\d.e+-]+)/
-const shownFor = /\bduration_time:\s*([\d.e+-]+)/
+// Each frame's time as FFmpeg keeps it, a whole count of its time base: the time it prints is
+// cut to six decimals, enough to land a frame on the wrong side of a film frame's edge.
+const showinfo = /\bn:\s*(\d+)\s+pts:\s*(-?\d+)\s+pts_time:\s*(-?[\d.e+-]+)/
+const shownFor = /\bduration:\s*(\d+)\s+duration_time:\s*([\d.e+-]+)/
+const timeBase = /\bconfig in time_base:\s*(\d+)\/(\d+)/
 
 /**
  * A region of the picture, cut as FFmpeg's filter says it: exactly, though a video's color is
@@ -204,12 +207,15 @@ export const scan = Effect.fn("Media.scan")(function* (media: Media, region: Fin
   }
   const times: Array<number> = []
   const durations: Array<number> = []
+  const [, over, under] = timeBase.exec(log) ?? []
+  const base = over === undefined || under === undefined ? undefined : Number(over) / Number(under)
   for (const line of log.split("\n")) {
     const found = showinfo.exec(line)
     // FFmpeg counts them from the file's start already: it takes the start off as it reads.
     if (found === null) continue
-    times[Number(found[1])] = Number(found[2])
-    durations[Number(found[1])] = Number(shownFor.exec(line)?.[1])
+    const lasting = shownFor.exec(line)
+    times[Number(found[1])] = base === undefined ? Number(found[3]) : Number(found[2]) * base
+    durations[Number(found[1])] = base === undefined ? Number(lasting?.[2]) : Number(lasting?.[1]) * base
   }
   if (times.length !== steps.length || times.some((time) => !Number.isFinite(time))) {
     return yield* new MediaError({

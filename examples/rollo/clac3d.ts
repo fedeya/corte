@@ -99,7 +99,6 @@ export const Clac3DShot = (
   rise: number,
   jaw: number,
   bob: number,
-  size: { readonly width: number; readonly height: number },
   /** How much the lens takes in, top to bottom, in degrees: more on a tall frame, to keep Clac's sides. */
   fov = 24,
 ) => {
@@ -122,5 +121,5 @@ export const Clac3DShot = (
         ],
       }),
     )
-    .geometry({ x: 0, y: 0, width: size.width, height: size.height })
+    .geometry({ width: "fill", height: "fill" })
 }

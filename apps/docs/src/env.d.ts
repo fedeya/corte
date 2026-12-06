@@ -15,6 +15,11 @@ declare module "virtual:corte-docs/reference" {
   export const load: Readonly<Record<string, () => Promise<{ readonly default: unknown }>>>
 }
 
+declare module "virtual:corte-docs/features" {
+  const features: unknown
+  export default features
+}
+
 declare module "virtual:corte-docs/snippets" {
   const highlights: unknown
   export default highlights

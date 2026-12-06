@@ -63,7 +63,7 @@ describe("Asset handles", () => {
         name: "Picture",
         props: Assets.ImageInfo,
         view: (h, { width, height }) =>
-          h.image.source(Wave).geometry({ x: 0, y: 0, width: width / 8, height: height / 8 }),
+          h.image.source(Wave).geometry({ at: { x: 0, y: 0 }, width: width / 8, height: height / 8 }),
       })
       const film = Film.composition({
         video: { width: 80, height: 80, fps: 10 },

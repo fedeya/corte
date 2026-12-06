@@ -2,6 +2,7 @@ import { BunFileSystem, BunPath } from "@effect/platform-bun"
 import { Array, Data, Effect, FileSystem, Layer, Option, Order, Path, Schema } from "effect"
 import { MarkdownParser } from "effect/ui/html"
 import type { Plugin } from "vite"
+import { departments, page as featuresPage, tabs } from "./src/features.ts"
 import { GuideFrontmatter, GuideIslands } from "./src/markdown.ts"
 import { inlineMarkdown, ReferenceJson } from "./src/reference.ts"
 import { SiteRoute } from "./src/routes.ts"
@@ -11,9 +12,9 @@ import { SiteRoute } from "./src/routes.ts"
 // - `sitemap.xml`, every prerendered page by its canonical URL, read from the page itself, so it
 //   lists exactly what was built and nothing a page keeps out of search (`noindex`);
 // - `robots.txt`, which lets everything in and points at the sitemap;
-// - `llms.txt` (https://llmstxt.org), what corte is and where each guide and module is, for an
-//   agent; each guide as Markdown at its own path plus `.md`, and every guide in one
-//   `llms-full.txt`.
+// - `llms.txt` (https://llmstxt.org), what corte is and where the Features page, each guide and
+//   each module are, for an agent; the Features page and each guide as Markdown at its own path
+//   plus `.md`, and all of them in one `llms-full.txt`.
 //
 // It also fails the build while a page points at a card that og/cards.ts hasn't rendered.
 
@@ -79,6 +80,8 @@ const write = Effect.fnUntraced(function* (options: Options & { readonly root: s
   if (missing.length > 0) return yield* missingCards(missing)
 
   const guides = yield* readGuides(path.resolve(options.root, options.content))
+  const features = { ...featuresPage, markdown: featuresAsMarkdown(guideMarkdown) }
+  const featuresLink = absolute(`${SiteRoute.print(SiteRoute.Features())}.md`)
   const modules = yield* Schema.decodeEffect(ReferenceJson)(
     yield* fs.readFileString(path.resolve(options.root, options.reference)),
   )
@@ -92,6 +95,10 @@ const write = Effect.fnUntraced(function* (options: Options & { readonly root: s
   ]
   const llms = [
     ...intro,
+    "",
+    "## Features",
+    "",
+    `- [${features.title}](${featuresLink}): ${features.summary}`,
     "",
     "## Guides",
     "",
@@ -107,7 +114,7 @@ const write = Effect.fnUntraced(function* (options: Options & { readonly root: s
     ]),
     "## Optional",
     "",
-    `- [Every guide in one file](${absolute("/llms-full.txt")}): the guides above, in order, as Markdown`,
+    `- [Every page in one file](${absolute("/llms-full.txt")}): the Features page and the guides above, in order, as Markdown`,
     "",
   ]
   // By URL: a prefix sorts before what extends it, so the home comes first.
@@ -123,7 +130,11 @@ const write = Effect.fnUntraced(function* (options: Options & { readonly root: s
       text: ["User-agent: *", "Allow: /", "", `Sitemap: ${absolute("/sitemap.xml")}`, ""].join("\n"),
     },
     { file: "llms.txt", text: llms.join("\n") },
-    { file: "llms-full.txt", text: [...intro, "", ...guides.map((guide) => guide.markdown)].join("\n") },
+    {
+      file: "llms-full.txt",
+      text: [...intro, "", features.markdown, ...guides.map((guide) => guide.markdown)].join("\n"),
+    },
+    { file: "features.md", text: features.markdown },
     ...guides.map((guide) => ({ file: `docs/${guide.slug}.md`, text: guide.markdown })),
   ]
   yield* Effect.forEach(
@@ -195,6 +206,34 @@ export const readGuides = Effect.fnUntraced(function* (content: string) {
     Order.mapInput(Order.Number, (guide: (typeof guides)[number]) => guide.order),
   )
 })
+
+/**
+ * The Features page as Markdown that stands alone: its title and summary, then each department,
+ * with its guide at `guideMarkdown`.
+ */
+const featuresAsMarkdown = (guideMarkdown: (slug: string) => string) =>
+  [
+    `# ${featuresPage.title}`,
+    "",
+    `> ${featuresPage.summary}`,
+    "",
+    ...tabs.flatMap((tab) => [`## ${tab.name}`, "", tab.lede, "", `Guide: ${guideMarkdown(tab.guide)}.`, ""]),
+    "## Everything, by department",
+    "",
+    ...departments.flatMap((department) => [
+      `### ${department.name}`,
+      "",
+      ...department.features.map((feature) => `- **${feature.title}.** ${feature.text}`),
+      "",
+      [
+        `Guide: ${guideMarkdown(department.guide)}`,
+        ...(department.modules.length === 0
+          ? []
+          : [`Modules: ${department.modules.map((name) => `\`corte/${name}\``).join(", ")}`]),
+      ].join(". ") + ".",
+      "",
+    ]),
+  ].join("\n")
 
 /** The site's `:::Callout{tone="tip"}` islands as the blockquotes any Markdown reader knows. */
 const callouts = (markdown: string) =>
