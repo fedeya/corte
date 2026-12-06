@@ -5,6 +5,7 @@ import type * as Composition from "@corte/core/Composition"
 import type * as Film from "@corte/core/Film"
 import type * as Mix from "@corte/core/Mix"
 import * as FilmSound from "@corte/core/internal/film-sound"
+import * as Nests from "@corte/core/internal/nests"
 import * as Rate from "@corte/core/internal/rate"
 import * as Scenes from "@corte/core/internal/scenes"
 import * as Moment from "@corte/core/Moment"
@@ -27,6 +28,8 @@ interface Heard {
   readonly speaker?: string
   readonly caption?: string
   readonly source: string
+  /** The placements of nests it's heard through, as `intro #0 / phone #1`, when it's a nest's. */
+  readonly nest?: string
 }
 
 // What a change acts on, as `corte timeline` lists it: a role, the master, a group or a voice.
@@ -40,27 +43,22 @@ const secondsOf = (moment: Moment.Moment) => Number(Moment.toSeconds(moment).toF
 const framesBefore = (moment: Moment.Moment, fps: Moment.FrameRate) =>
   moment.flicks <= 0 ? 0 : Moment.toFrame(Moment.fromFlicksUnsafe(moment.flicks - 1), fps) + 1
 
-// A film's sounds and lines, exactly: from the frame each starts in to the first frame it's over by,
-// and the seconds between. One the film doesn't play any of, wholly before or after it, stopped as it
-// starts, or muted, isn't heard, as the soundtrack leaves it out; the warnings say so.
-const filmAudio = (timing: Film.Timing, video: Composition.Spec): ReadonlyArray<Heard> => {
-  const span = (start: Moment.Moment, end: Moment.Moment) => ({
-    startFrame: Math.max(0, Moment.toFrame(start, video.fps)),
-    endFrame: Math.min(video.durationInFrames, framesBefore(end, video.fps)),
-    startSeconds: secondsOf(start),
-    endSeconds: secondsOf(end),
-  })
-  // Between two frames, one that ends as it starts would still span the frame it's in; one at no gain
-  // is placed, and plays nothing.
-  // Heard to its end, or past a stop as far as its fade out rings.
+// A film's sounds and lines, its nests' included where each placement plays them, exactly: from the
+// frame each starts in to the first frame it's over by, and the seconds between. One the film doesn't
+// play any of, wholly before or after it, stopped as it starts, or muted, isn't heard, as the
+// soundtrack leaves it out; the warnings say so.
+const filmAudio = (layout: Pick<Film.Layout, "timing" | "nests">, video: Composition.Spec): ReadonlyArray<Heard> => {
+  // Heard to its end, or past a stop as far as its fade out rings; one at no gain is placed, and
+  // plays nothing.
   const heardTo = (placed: Pick<Film.Timing["sounds"][number], "end" | "ringsTo">) => placed.ringsTo ?? placed.end
-  const heardAt = (placed: Pick<Film.Timing["sounds"][number], "start" | "end" | "ringsTo" | "gain" | "through">) =>
+  const heardAt = (placed: Pick<Film.Timing["sounds"][number], "start" | "end" | "ringsTo" | "gain">) =>
     !FilmSound.unheard(placed) && Moment.isGreaterThan(heardTo(placed), placed.start)
-  const heard: ReadonlyArray<Heard> = [
+  const own = (timing: Film.Timing) => [
     ...timing.sounds
       .filter(heardAt)
       .map((sound) => ({
-        ...span(sound.start, heardTo(sound)),
+        start: sound.start,
+        end: heardTo(sound),
         role: sound.role,
         ...(sound.group === undefined ? {} : { group: sound.group }),
         source: sound.sound,
@@ -68,7 +66,8 @@ const filmAudio = (timing: Film.Timing, video: Composition.Spec): ReadonlyArray<
     ...timing.lines
       .filter(heardAt)
       .map((line) => ({
-        ...span(line.start, heardTo(line)),
+        start: line.start,
+        end: heardTo(line),
         role: "dialogue" as const,
         ...(line.group === undefined ? {} : { group: line.group }),
         ...(line.speaker === undefined ? {} : { speaker: line.speaker }),
@@ -76,6 +75,18 @@ const filmAudio = (timing: Film.Timing, video: Composition.Spec): ReadonlyArray<
         source: line.voice,
       })),
   ]
+  const heard: ReadonlyArray<Heard> = Nests.heardIn(
+    layout.timing,
+    layout.nests,
+    own,
+    (placed) => !FilmSound.unheard(placed),
+  ).map(({ start, end, cut: _, through: __, ...clip }) => ({
+    ...clip,
+    startFrame: Math.max(0, Moment.toFrame(start, video.fps)),
+    endFrame: Math.min(video.durationInFrames, framesBefore(end, video.fps)),
+    startSeconds: secondsOf(start),
+    endSeconds: secondsOf(end),
+  }))
   return heard.filter(({ startFrame, endFrame }) => startFrame < endFrame)
 }
 
@@ -236,7 +247,7 @@ export const timeline = Command.make(
         }
       })
       // Every sound and line where it plays, lines at the length they were said: the frames to cut on.
-      const sounds = timing === undefined ? [] : filmAudio(timing, video)
+      const sounds = prepared.layout === undefined ? [] : filmAudio(prepared.layout, video)
       // The silences between lines, the beats a scene holds, and what plays under each.
       const silences = silencesOf(sounds)
       // The changes made to the mix, by where they start, with the frames each lasts and what it sets.
@@ -305,7 +316,8 @@ export const timeline = Command.make(
           ...sounds.map((clip) => {
             const who = clip.speaker === undefined ? "" : `${clip.speaker}: `
             const through = clip.group === undefined ? "" : ` · through ${clip.group}`
-            return { ...clip, kind: clip.role, text: `${who}${clip.caption ?? clip.source}${through}` }
+            const nested = clip.nest === undefined ? "" : ` · in ${clip.nest}`
+            return { ...clip, kind: clip.role, text: `${who}${clip.caption ?? clip.source}${through}${nested}` }
           }),
           ...silences.map((silence) => ({ ...silence, kind: "silence", text: describeSilence(silence) })),
         ]

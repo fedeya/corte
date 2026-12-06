@@ -87,13 +87,13 @@ export const fromLayout = (
   layout: Pick<Layout, "timing" | "nests" | "sounds" | "takes">,
   fps: Moment.FrameRate,
 ): Shape & { readonly nests: { readonly [name: string]: NestCut } } => {
-  const { sounds, takes } = layout
-  const heard = heardOf({ timing: layout.timing, sounds, takes }, fps)
+  const { sounds, takes, nests } = layout
+  const heard = heardOf({ timing: layout.timing, sounds, takes, nests }, fps)
   return {
     ...fromTiming(layout.timing, fps),
     nests: Object.fromEntries(
       [...layout.nests].map(([name, { timing }]) => {
-        const own = heardOf({ timing, sounds, takes }, fps)
+        const own = heardOf({ timing, sounds, takes, nests }, fps)
         const nest: NestCut = { end: timing.end, shots: timing.shots, tempo: timing.tempo, heard: own }
         return [name, nest]
       }),

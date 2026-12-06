@@ -8,6 +8,8 @@ import * as Composition from "@corte/core/Composition"
 import * as CompositionInternal from "@corte/core/internal/composition"
 import * as Moment from "@corte/core/Moment"
 import * as FilmSound from "@corte/core/internal/film-sound"
+import * as Nests from "@corte/core/internal/nests"
+import type * as Film from "@corte/core/Film"
 import * as Clips from "@corte/core/internal/footage-clip"
 import type * as Scene from "@corte/core/Scene"
 import * as Scenes from "@corte/core/internal/scenes"
@@ -573,27 +575,66 @@ const watchFootage = (prepared: Composition.Prepared<unknown>, nest: string | un
   )
   const playsOn = (clip: { readonly start: number; readonly end: number }, frame: number) =>
     clip.start < (frame + 1) / fps - 1e-9 && clip.end > frame / fps + 1e-9
-  // The nests this cut plays, each placement by the sounds and lines heard through it: heard on a
-  // frame one of them is loud on, and drawn on a frame whose picture, before nests are drawn into it,
-  // names the nest.
+  // The nests this cut plays, each placement by the sounds and lines heard through it, its nests'
+  // included: heard on a frame one of them plays on and the cut turns its role up on, and drawn on a
+  // frame whose picture, before nests are drawn into it, names the nest.
   const nests = new Map<
     string,
     { readonly name: string; start: number; end: number; readonly on: Set<number>; drawn: number }
   >()
-  const throughNests = timing === undefined ? [] : [...timing.sounds, ...timing.lines]
-  const heardThrough = throughNests.flatMap((placed) =>
-    placed.nest === undefined || timing === undefined
+  const layout = prepared.layout
+  // Each sound and line of a cut, as loud as the cut plays it at a moment of its own time: its gain,
+  // its voice's, its group's, its role's and the cut's master's.
+  const heardIn = (cut: Film.Timing) =>
+    [...cut.sounds, ...cut.lines.map((line) => ({ ...line, role: "dialogue" as const }))].flatMap((placed) =>
+      FilmSound.unheard(placed)
+        ? []
+        : [
+            {
+              start: placed.start,
+              end: placed.ringsTo ?? placed.end,
+              role: placed.role,
+              own: FilmSound.gainOf(cut, placed),
+            },
+          ],
+    )
+  const heardThrough =
+    timing === undefined || layout === undefined
       ? []
-      : [
-          {
-            nest: placed.nest.name,
-            placement: `${placed.nest.name}@${placed.nest.start.flicks}-${placed.nest.end.flicks}`,
-            start: Moment.toSeconds(placed.start),
-            end: Moment.toSeconds(placed.end),
-            loudness: FilmSound.gainOf(timing, placed),
-          },
-        ],
-  )
+      : timing.nests.flatMap((placed, index) => {
+          const inner = layout.nests.get(placed.nest)
+          if (inner === undefined || FilmSound.unheard(placed)) return []
+          return Nests.heardIn(inner.timing, layout.nests, heardIn, (within) => !FilmSound.unheard(within)).flatMap(
+            ({ start, end, role, own, through = [] }) => {
+              const at = Nests.playedThrough(placed, start, end, timing.end)
+              if (at === undefined) return []
+              // Through each placement down to the sound, outermost first: each as loud as the cut
+              // that places it plays it, then the sound as its own cut plays it.
+              const chain = [{ placed, cut: timing }, ...through].map((step) => ({
+                ...step,
+                gain: FilmSound.gainOf(step.cut, { start: step.placed.start, gain: step.placed.gain, role }),
+              }))
+              const loudness = (flicks: number) => {
+                let moment = Moment.fromFlicksUnsafe(Math.round(flicks))
+                let gain = 1
+                for (const step of chain) {
+                  gain *= step.gain(moment.flicks)
+                  moment = Nests.toNest(step.placed, moment)
+                }
+                return gain * own(moment.flicks)
+              }
+              return [
+                {
+                  nest: placed.nest,
+                  placement: String(index),
+                  start: Moment.toSeconds(at.start),
+                  end: Moment.toSeconds(at.end),
+                  loudness,
+                },
+              ]
+            },
+          )
+        })
   for (const { nest: name, placement, start, end } of heardThrough) {
     const known = nests.get(placement)
     if (known === undefined) nests.set(placement, { name, start, end, on: new Set(), drawn: 0 })

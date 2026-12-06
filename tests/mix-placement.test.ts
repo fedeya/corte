@@ -435,13 +435,15 @@ describe("a nest's clip in the mix", () => {
       if (layout === undefined) return yield* Effect.die("no layout")
       const audio = mix({ ...soundtrack(layout, prepared.video.fps), video: prepared.video })
       const at = (second: number) => [audio[0]?.[second * sampleRate] ?? 0, audio[1]?.[second * sampleRate] ?? 0]
-      // Its own half, one channel, then the clip's pan all the way left, by the same law, and the
+      // Its own half, one channel in the middle of the nest's mix, which is two, as a film's is; then
+      // the clip's pan all the way left, by the law for two, the right folded into the left; and the
       // clip's gain falling 20 dB over its first second.
       for (const second of [0.1, 0.5]) {
-        expect(at(second)[0]).toBeCloseTo(level * 0.5 * 10 ** ((-20 * second) / 20), 6)
+        expect(at(second)[0]).toBeCloseTo(level * Math.SQRT2 * 0.5 * 10 ** ((-20 * second) / 20), 6)
         expect(at(second)[1]).toBeCloseTo(0, 6)
       }
-      expect(layout.timing.sounds[0]?.through).toHaveLength(1)
+      expect(layout.timing.nests).toHaveLength(1)
+      expect(layout.timing.sounds).toHaveLength(0)
     }),
   )
 
@@ -565,12 +567,14 @@ describe("a nest's clip in the mix", () => {
     }),
   )
 
-  it.effect("pans one channel the same through a nest's clip whether its pan is a number or still points", () =>
+  it.effect("pans the nest's mix the same through its clip whether a sound's pan is a number or still points", () =>
     Effect.gen(function* () {
       const still = yield* nested(Sound.play(steady("hum"), { pan: [["0 seconds", 0]] }), { pan: -1 })
       const number = yield* nested(Sound.play(steady("hum"), { pan: 0 }), { pan: -1 })
       expect(still(0.5)[0]).toBeCloseTo(number(0.5)[0] ?? 0, 9)
-      expect(number(0.5)[0]).toBeCloseTo(level, 6)
+      // The nest's mix is two channels, the sound in the middle of it: all the way left, the right
+      // folded into the left.
+      expect(number(0.5)[0]).toBeCloseTo(level * Math.SQRT2, 6)
     }),
   )
 })

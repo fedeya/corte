@@ -38,6 +38,7 @@
     "./internal/measure": "./src/internal/measure.ts",
     "./internal/movie": "./src/internal/movie.ts",
     "./internal/native": "./src/internal/native.ts",
+    "./internal/nests": "./src/internal/nests.ts",
     "./internal/output": "./src/render/output.ts",
     "./internal/reading": "./src/speech/reading.ts",
     "./internal/reuse": "./src/internal/reuse.ts",

@@ -11,7 +11,6 @@ import {
   type Resolved,
   resolve,
   type Scale,
-  scaled,
   type Time,
   timeOf,
 } from "./level.ts"
@@ -460,46 +459,6 @@ export const resolveFilter = (filter: Filter<string>, who: string, named: PointT
   )
   if (typeof resolved === "string") return resolved
   return isKept(resolved) ? resolved : whole
-}
-
-/**
- * A filter in a nest played `rate` times as fast, in the film's time: its points and its lengths
- * `1 / rate` times as long, and what counts times a second, an LFO's frequency, `rate` times as many.
- * Nests in nests whose rates take it past what the timing keeps hold it there.
- */
-export const scaledFilter = (filter: Kept, rate: number): Kept => {
-  if (rate === 1) return filter
-  const by = 1 / rate
-  const done = knobwise(
-    filter,
-    (level, knob, field) => {
-      // Each level is one the timing kept, so it resolves as it is.
-      const kept = resolve(level, keptRange(knob), `its ${field}`)
-      if (typeof kept === "string") return kept
-      const faster = knob.perSecond === true ? valuesTimes(kept, rate, keptRange(knob)) : kept
-      return scaled(faster, by)
-    },
-    (input, length) => {
-      const parsed = timeOf(input)
-      if (Option.isNone(parsed)) return "not a Duration"
-      const { shortest, longest } = keptLength(length)
-      return Duration.seconds(Math.min(longest, Math.max(shortest, Duration.toSeconds(parsed.value) * by)))
-    },
-  )
-  return typeof done === "string" ? filter : done
-}
-
-/** A level whose values are `times` as much, at the same points, held to `range`. */
-const valuesTimes = (level: Resolved, times: number, { minimum, maximum }: Range): Resolved => {
-  const of = (value: number) => Math.min(maximum, Math.max(minimum, value * times))
-  if (typeof level === "number") return of(level)
-  const [first, ...rest] = level
-  return [
-    [first[0], of(first[1])],
-    ...rest.map(([at, value, easing]): Exclude<Resolved, number>[number] =>
-      easing === undefined ? [at, of(value)] : [at, of(value), easing],
-    ),
-  ]
 }
 
 /** Every knob's level of the filters a film wrote, for what checks where a point may be before it's known. */

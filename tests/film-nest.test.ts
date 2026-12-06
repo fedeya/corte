@@ -1,12 +1,11 @@
 import { describe, expect, it } from "@effect/vitest"
-import { Duration, Effect, FileSystem, Option, Path, Schema, Scope } from "effect"
+import { Duration, Effect, FileSystem, Option, Path, Schema } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { stereoPcm16 } from "./fixtures/wav.ts"
 import { assets } from "../examples/hello-video/settings.ts"
 import { Assets, Composition, Cut, Film, Footage, Mix, Moment, type Scene, Sound, Speech, Tempo, Video } from "corte"
 import { clipsOf } from "./fixtures/mix.ts"
 import { resvgOver, services } from "./support.ts"
-import { makeRecorder, type NestPlacement, placedSounds } from "../packages/core/src/internal/timeline.ts"
 
 // A nest: a cut the film edits itself, laid out once in its own time, and placed as footage, as
 // often as the film likes, each placement with its own in point, rate and gain.
@@ -65,18 +64,6 @@ const fake = (asked: Array<ReadonlyArray<string>>): Speech.Voice.Implementation 
       asked.push(lines.map(({ text }) => text))
       return lines.map(({ text }) => takeOf(text))
     }),
-})
-
-// A nest placed at full gain in the middle, with no filters or fades: what a test sets, the rest as `Footage.play` leaves it.
-const placement = (placed: Pick<NestPlacement, "nest" | "start" | "end" | "from" | "rate">): NestPlacement => ({
-  ...placed,
-  ends: placed.end,
-  stopped: undefined,
-  gain: 1,
-  pan: undefined,
-  filters: [],
-  fadeIn: undefined,
-  fadeOut: undefined,
 })
 
 describe("Film.nest", () => {
@@ -237,6 +224,7 @@ describe("Film.nest", () => {
         changes: [],
         problems: [],
         listenings: [],
+        nests: [],
       },
       Moment.FrameRate.make(10),
     )
@@ -357,25 +345,72 @@ describe("Film.nest", () => {
       // Asked for once, and the film is the slowed placement's 2.4 s.
       expect(asked).toEqual([["Hello there."]])
       expect(prepared.video.durationInFrames).toBe(24)
-      const lines = prepared.layout?.timing.lines ?? []
+      // The line is the nest's, in its own time; the film places the nest twice.
+      const layout = prepared.layout
       expect(
-        lines.map(({ text, start, end, rate }) => ({ text, start: seconds(start), end: seconds(end), rate })),
-      ).toEqual([{ text: "Hello there.", start: 0, end: 2.4, rate: 0.5 }])
+        layout?.nests.get("said")?.timing.lines.map(({ text, start, end }) => [text, seconds(start), seconds(end)]),
+      ).toEqual([["Hello there.", 0, 1.2]])
+      expect(layout?.timing.lines).toEqual([])
+      expect(
+        layout?.timing.nests.map(({ nest, start, end, rate }) => ({
+          nest,
+          start: seconds(start),
+          end: seconds(end),
+          rate,
+        })),
+      ).toEqual([
+        { nest: "said", start: 0, end: 2.4, rate: 0.5 },
+        { nest: "said", start: 0, end: 1.2, rate: undefined },
+      ])
+      // The nest's dialogue, mixed once, played by the placement that's heard: the silent one isn't.
       const clips = clipsOf(prepared)
       expect(clips.map(({ name, role, startFrame }) => ({ name, role, startFrame }))).toEqual([
-        { name: "film/Narrator", role: "dialogue", startFrame: 0 },
+        { name: "said", role: "dialogue", startFrame: 0 },
       ])
-      // Written at half its rate, which the mix resamples: as long as the placement, an octave down.
+      // Written at half the mix's rate, which the mix resamples: as long as the placement, an octave down.
       const clip = clips[0]
       if (clip === undefined) return yield* Effect.die("no clip")
       const view = new DataView(clip.wav.buffer, clip.wav.byteOffset)
-      expect(view.getUint32(24, true)).toBe(12_000)
-      expect(view.getUint32(40, true) / 2 / 12_000).toBeCloseTo(2.4, 3)
+      expect(view.getUint32(24, true)).toBe(24_000)
+      // Two channels, two bytes each.
+      expect(view.getUint32(40, true) / 4 / 24_000).toBeCloseTo(2.4, 3)
       // Captioned where it's heard.
       expect(prepared.captions.map(({ text }) => text)).toEqual(["Hello there."])
       // Alone, the nest captions it in its own time.
       const alone = yield* Film.nestOf(prepared, "said")
       expect(alone.captions.map(({ text, startFrame }) => [text, startFrame])).toEqual([["Hello there.", 0]])
+    }).pipe(Effect.provide(services)),
+  )
+
+  it.effect("warns of a voice the film listens to whose lines only a nest says", () =>
+    Effect.gen(function* () {
+      const film = Film.composition({
+        video,
+        assets,
+        timeline: () =>
+          Effect.gen(function* () {
+            const said = yield* Film.nest("said", Film.shot(Black, Narrator.say("Hello there.")), {
+              size: { width: 20, height: 20 },
+            })
+            yield* Film.shot(
+              Split,
+              Effect.gen(function* () {
+                yield* Mix.listen(Narrator)
+                const left = yield* Footage.play(said)
+                yield* Film.until(left.end)
+                return { left, right: left }
+              }),
+            )
+          }),
+      }).pipe(Composition.provide(Narrator.toLayer(fake([]))))
+      const prepared = yield* Composition.prepare(film, undefined)
+      expect(prepared.layout?.timing.problems).toContainEqual(
+        expect.objectContaining({ _tag: "ListensToNoLine", inNest: true }),
+      )
+      expect(prepared.warnings.map(({ message }) => message).join("\n")).toContain("its lines are said in a Film.nest")
+      // Inside the nest, the voice is heard, and nothing is warned of.
+      const alone = yield* Film.nestOf(prepared, "said")
+      expect(alone.layout?.timing.problems).toEqual([])
     }).pipe(Effect.provide(services)),
   )
 
@@ -458,25 +493,23 @@ describe("Film.nest", () => {
         }),
         undefined,
       )
-      const [sound] = prepared.layout?.timing.sounds ?? []
-      // From its second 1 to its end, played at half speed: the film's seconds 2 to 4, on the clip
-      // its bed goes out through.
+      // From its second 1 to its end, in its own time.
       expect(
-        sound?.through?.map(({ changes }) =>
-          changes?.map((change) => [change._tag, change.target, seconds(change.start), seconds(change.end)]),
-        ),
-      ).toEqual([[["Fade", "music", 2, 4]]])
+        prepared.layout?.nests
+          .get("faded")
+          ?.timing.changes.map((change) => [change._tag, change.target, seconds(change.start), seconds(change.end)]),
+      ).toEqual([["Fade", "music", 1, 2]])
       // The film's own music isn't faded.
       expect(prepared.layout?.timing.changes).toEqual([])
       const [clip] = clipsOf(prepared)
       if (clip === undefined) return expect.fail("the bed is heard")
-      // Written at 24 kHz, half its own rate, and heard at 1.9 seconds but not at 2.1: on its way out
-      // of the nest, after its filters, as a fader's automation is.
+      // The nest's music, mixed in its own time with its fade, written at 24 kHz, half the mix's
+      // rate: heard at the film's 1.9 seconds, its own 0.95, but not at 2.1, its own 1.05.
       const view = new DataView(clip.wav.buffer, clip.wav.byteOffset)
       expect(view.getUint32(24, true)).toBe(24_000)
-      const gain = clip.through?.[0]?.roleStrip?.gain
-      if (gain === undefined) return expect.fail("the nest's fade moves its music")
-      expect([gain(1.9), gain(2.1)]).toEqual([1, 0])
+      const at = (second: number) => Math.abs(clip.channels[0]?.[Math.round(second * 24_000)] ?? 0)
+      expect(at(1.9)).toBeGreaterThan(0.01)
+      expect(at(2.1)).toBeCloseTo(0, 6)
     }).pipe(Effect.provide(services)),
   )
 
@@ -589,15 +622,49 @@ describe("Film.nest", () => {
         }),
         undefined,
       )
-      expect(
-        prepared.layout?.timing.problems.map((problem) => [problem._tag, "nest" in problem && problem.nest]),
-      ).toEqual([["InNest", "caught"]])
+      // The problem is the nest's, in its own time; the film has none of its own.
+      expect(prepared.layout?.nests.get("caught")?.timing.problems).toHaveLength(1)
+      expect(prepared.layout?.timing.problems).toEqual([])
       // A second into the nest, placed half a second into the film: frame 15.
       expect(prepared.warnings.map(({ frame }) => frame)).toEqual([15])
       expect(prepared.warnings[0]?.message).toMatch(/^In the nest "caught", in its own time: A fade of the music to -1/)
       // Alone, on its own frame.
       const alone = yield* Film.nestOf(prepared, "caught")
       expect(alone.warnings.map(({ frame }) => frame)).toEqual([10])
+    }).pipe(Effect.provide(services)),
+  )
+
+  it.effect("reports what a nest placed nowhere found, on the film's first frame", () =>
+    Effect.gen(function* () {
+      const prepared = yield* Composition.prepare(
+        Film.composition({
+          video,
+          assets,
+          timeline: () =>
+            Effect.gen(function* () {
+              yield* Film.nest(
+                "caught",
+                Film.shot(
+                  Black,
+                  Effect.gen(function* () {
+                    yield* Effect.sleep("1 second")
+                    yield* Effect.ignore(Mix.fadeScoped("music", { to: -1 }))
+                    yield* Effect.sleep("1 second")
+                  }),
+                ),
+                { size: { width: 20, height: 20 } },
+              )
+              yield* Film.shot(Black, Effect.sleep("1 second"))
+            }),
+        }),
+        undefined,
+      )
+      const messages = prepared.warnings.map(({ frame, message }) => [frame, message.slice(0, 60)])
+      expect(messages).toContainEqual([0, expect.stringMatching(/^The nest "caught" is laid out but placed nowhere/)])
+      expect(messages).toContainEqual([
+        0,
+        expect.stringMatching(/^In the nest "caught", in its own time: A fade of the music/),
+      ])
     }).pipe(Effect.provide(services)),
   )
 
@@ -797,121 +864,11 @@ describe("Film.nest", () => {
       const prepared = yield* Composition.prepare(film, undefined)
       const clip = clipsOf(prepared)[0]
       if (clip === undefined) return yield* Effect.die("no clip")
-      // 1.2 s of take at 24 kHz, written at 48 kHz: every sample of it, 0.6 s.
+      // The nest's 1.2 s, mixed at 48 kHz, written at 96 kHz: every sample of it, 0.6 s.
       const view = new DataView(clip.wav.buffer, clip.wav.byteOffset)
-      expect(view.getUint32(24, true)).toBe(48_000)
-      expect(view.getUint32(40, true) / 2 / 48_000).toBeCloseTo(0.6, 3)
+      expect(view.getUint32(24, true)).toBe(96_000)
+      expect(view.getUint32(40, true) / 4 / 96_000).toBeCloseTo(0.6, 3)
     }).pipe(Effect.provide(services)),
-  )
-
-  it.effect("plays a sound at its own speed again when a placement's rate cancels its own", () =>
-    Effect.gen(function* () {
-      const recorder = makeRecorder(yield* Scope.make())
-      const at = (seconds: number) => Moment.makeUnsafe(Duration.seconds(seconds))
-      const sound = {
-        sound: "clip",
-        role: "effects" as const,
-        start: at(0),
-        end: at(1),
-        from: Duration.zero,
-        gain: 1,
-        loop: false,
-        filters: [],
-        rate: 2,
-      }
-      recorder.nests.set("twice", {
-        name: "twice",
-        at: at(0),
-        size: { width: 20, height: 20 },
-        timing: {
-          end: at(1),
-          shots: [],
-          overlays: [],
-          sounds: [sound],
-          lines: [],
-          tempo: [],
-          changes: [],
-          problems: [],
-          listenings: [],
-        },
-        drawers: new Map(),
-        overlayDrawers: new Map(),
-        placements: [],
-      })
-      recorder.placements.push(placement({ nest: "twice", start: at(0), end: at(2), from: 0, rate: 0.5 }))
-      expect(placedSounds(recorder).sounds.map(({ rate }) => rate)).toEqual([undefined])
-    }),
-  )
-
-  it.effect("maps the changes of a nest inside a nest through both placements, innermost first", () =>
-    Effect.gen(function* () {
-      const recorder = makeRecorder(yield* Scope.make())
-      const at = (seconds: number) => Moment.makeUnsafe(Duration.seconds(seconds))
-      const fade = (seconds: number, target: "music" | "effects" | "master" = "music") => ({
-        _tag: "Fade" as const,
-        target,
-        start: at(seconds),
-        end: at(seconds + 1),
-        to: 0,
-        over: Duration.seconds(1),
-        release: { over: Duration.zero },
-      })
-      // A sound of the outer nest that came from an inner one, heard through its clip, the inner
-      // nest's fade on it already in the outer nest's time.
-      const sound = {
-        sound: "bed",
-        role: "music" as const,
-        start: at(0),
-        end: at(4),
-        from: Duration.zero,
-        gain: 1,
-        loop: false,
-        filters: [],
-        through: [{ placement: 0, start: at(0), end: at(4), gain: 1, filters: [], changes: [fade(1)] }],
-      }
-      recorder.nests.set("outer", {
-        name: "outer",
-        at: at(0),
-        size: { width: 20, height: 20 },
-        timing: {
-          end: at(4),
-          shots: [],
-          overlays: [],
-          sounds: [sound],
-          lines: [],
-          tempo: [],
-          changes: [fade(3, "master"), fade(3), fade(2, "effects")],
-          problems: [],
-          listenings: [],
-        },
-        drawers: new Map(),
-        overlayDrawers: new Map(),
-        placements: [],
-      })
-      // Placed a second into the film, at twice its speed.
-      recorder.placements.push(placement({ nest: "outer", start: at(1), end: at(3), from: 0, rate: 2 }))
-      // Each clip with its nest's changes: the inner's, then the outer's to the music and its master,
-      // not its effects.
-      expect(
-        placedSounds(recorder).sounds.map(({ through }) =>
-          through?.map(({ changes }) =>
-            changes?.map((change) => [
-              change.target,
-              seconds(change.start),
-              change._tag === "Fade" ? Duration.toSeconds(change.over) : undefined,
-            ]),
-          ),
-        ),
-      ).toEqual([
-        [
-          [["music", 1.5, 0.5]],
-          [
-            ["music", 2.5, 0.5],
-            ["master", 2.5, 0.5],
-          ],
-        ],
-      ])
-    }),
   )
 
   it.effect("asks for a nest's takes before refusing a placement its guessed length can't hold", () =>

@@ -316,11 +316,10 @@ describe("a strip in a nest", () => {
         undefined,
       ).pipe(Effect.provide(services))
       const layout = prepared.layout ?? (yield* Effect.die("no layout"))
-      expect(layout.timing.sounds[0]?.group).toBe("Half")
-      expect(layout.timing.sounds[0]?.through?.[0]?.rate).toBe(2)
-      expect(layout.timing.strips).toEqual([
-        { _tag: "Group", name: "Half", role: "effects", gain: 0.5, pan: 0, filters: [] },
-      ])
+      const inner = layout.nests.get("inner")?.timing
+      expect(inner?.sounds[0]?.group).toBe("Half")
+      expect(layout.timing.nests[0]?.rate).toBe(2)
+      expect(inner?.strips).toEqual([{ _tag: "Group", name: "Half", role: "effects", gain: 0.5, pan: 0, filters: [] }])
       const audio = mix({ ...soundtrack(layout, prepared.video.fps), video: prepared.video })
       expect(rms(audio[0], 0.1, 0.9)).toBeCloseTo(0, 6)
       expect(rms(audio[0], 1.1, 1.9)).toBeGreaterThan(0.01)

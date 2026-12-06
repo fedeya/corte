@@ -214,7 +214,7 @@ export const Voice =
       }
       // A take is the voice, the line and its pace: a voice is cast once, so that's who says it.
       const take = JSON.stringify([key, text, speed ?? null])
-      const known = recorder.takes.get(take)
+      const known = recorder.film.takes.get(take)
       // A line this run has no take for yet lasts a guess; the layout asks for its take, and runs again.
       const length = known?.length ?? guess(text, speed)
       // Its envelopes may name its start and its end, which follows its take: without one yet, its
@@ -229,7 +229,7 @@ export const Voice =
         new Map([...opens, ["end", ends]]),
       )
       if (known === undefined) {
-        recorder.requests.set(take, {
+        recorder.film.requests.set(take, {
           voice: key,
           implementation,
           line: { text, ...(speed === undefined ? {} : { speed }) },
