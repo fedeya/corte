@@ -60,8 +60,12 @@ const interleave = (mesh: Mesh): Float32Array => {
     for (let k = 0; k < 4; k++) {
       out[at + 12 + k] = skin?.joints[index * 4 + k] ?? 0
       out[at + 16 + k] = skin?.weights[index * 4 + k] ?? 0
-      out[at + 20 + k] = mesh.tangents?.[index * 4 + k] ?? 0
     }
+    // A tangent goes as a direction of length 1, however long it was given: only its way counts.
+    const t = (k: number) => mesh.tangents?.[index * 4 + k] ?? 0
+    const length = Math.hypot(t(0), t(1), t(2)) || 1
+    for (let k = 0; k < 3; k++) out[at + 20 + k] = t(k) / length
+    out[at + 23] = t(3)
   }
   return out
 }
@@ -269,10 +273,12 @@ const flatten = (
       const casts = thing.shadow ?? opacity >= 0.5
       // The thing's normal map over the surface's own, tilting its normals as much as its
       // material says: the surface's depth was its own map's, so the thing's map takes only what
-      // the thing says. Nothing tilts an unlit thing, which no light shades.
+      // the thing says. Nothing tilts an unlit thing, which no light shades. Past a thousand the
+      // normals lie flat along the surface already: the depth stops there, where the GPU's numbers
+      // still hold it.
       const relief = normalMap ?? piece.normalMap
       const depth = normalMap === undefined ? material?.normalScale : outer?.normalScale
-      const tilt = relief < 0 || material?.unlit === true ? 0 : (depth ?? 1)
+      const tilt = relief < 0 || material?.unlit === true ? 0 : Math.max(-1000, Math.min(1000, depth ?? 1))
       frame.placed.push({
         row: [
           piece.index,

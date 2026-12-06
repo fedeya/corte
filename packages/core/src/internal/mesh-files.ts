@@ -532,14 +532,14 @@ const fromGltf = (
             ]
             const at = (base + item) * 3
             const normal: Vec3 = [normals[at] ?? 0, normals[at + 1] ?? 0, normals[at + 2] ?? 0]
-            const side = w < 0 !== mirror ? -1 : 1
-            // A file's tangent that can't lay a map, no direction as on a degenerate triangle, or
-            // one along the normal, makes its mesh's tangents be made instead, as MikkTSpace makes them.
-            if (!laysBy([...turned, side], normal)) {
+            // A file's tangent that can't lay a map, no direction as on a degenerate triangle, one
+            // along the normal, or a side that's neither 1 nor -1, makes its mesh's tangents be made
+            // instead, as MikkTSpace makes them.
+            if (!laysBy([...turned, w], normal)) {
               everyTangent = false
               break
             }
-            tangents.push(...normalize(turned), side)
+            tangents.push(...normalize(turned), w < 0 !== mirror ? -1 : 1)
           }
         }
         const material = primitive.material === undefined ? undefined : document.materials?.[primitive.material]

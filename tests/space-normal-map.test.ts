@@ -29,13 +29,15 @@ const glbOf = (json: string, binary: Uint8Array) => {
 const bumps = new Uint8Array([137, 80, 78, 71, 5, 6, 7, 8])
 
 // A square facing +z with texture coordinates, its tangents along +x when `tangents`, the first
-// none when `degenerate` or along the normal when `upright`, under a node that `turns` it a quarter round z or `mirrors` it across x,
+// none when `degenerate`, along the normal when `upright` or with no side when `sideless`, under a
+// node that `turns` it a quarter round z or `mirrors` it across x,
 // made of a material whose normal map is `bumps`, read by `texCoord` and scaled by `scale`, or unlit.
 const relieved = (
   options: {
     readonly tangents?: boolean
     readonly degenerate?: boolean
     readonly upright?: boolean
+    readonly sideless?: boolean
     readonly node?: "turns" | "mirrors"
     readonly texCoord?: number
     readonly scale?: number
@@ -48,6 +50,7 @@ const relieved = (
   const tangents = new Float32Array([1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1])
   if (options.degenerate === true) tangents.fill(0, 0, 3)
   if (options.upright === true) tangents.set([0, 0, 1], 0)
+  if (options.sideless === true) tangents.set([0], 3)
   const parts = [positions, indices, coordinates, tangents, bumps]
   const offsets = [0]
   for (const [index, part] of parts.entries()) offsets.push((offsets[index] ?? 0) + Math.ceil(part.byteLength / 4) * 4)
@@ -121,10 +124,12 @@ it.effect("reads a glTF material's normal map, its scale, and the tangents its m
     // glTF's scale of 1, said or not, is the map as it was made: nothing to say.
     expect((yield* MeshFiles.glb(relieved())).surfaces?.[0]?.material).toEqual({ roughness: 0.6, metalness: 0 })
     // Without tangents of its own, it holds none, and they're made when it's drawn; so too when
-    // one of the file's is no direction, as on a degenerate triangle, or points along the normal.
+    // one of the file's is no direction, as on a degenerate triangle, points along the normal, or
+    // has no side.
     expect((yield* MeshFiles.glb(relieved())).tangents).toBeUndefined()
     expect((yield* MeshFiles.glb(relieved({ tangents: true, degenerate: true }))).tangents).toBeUndefined()
     expect((yield* MeshFiles.glb(relieved({ tangents: true, upright: true }))).tangents).toBeUndefined()
+    expect((yield* MeshFiles.glb(relieved({ tangents: true, sideless: true }))).tangents).toBeUndefined()
     // A node turns its tangents as it turns its points, and mirrored, `v` goes the other way.
     const turned = yield* MeshFiles.glb(relieved({ tangents: true, node: "turns" }))
     expect(rounded(turned.tangents).slice(0, 4)).toEqual([0, 1, 0, 1])
@@ -168,9 +173,24 @@ it.effect.skipIf(!spaceBuild)(
     Effect.gen(function* () {
       const { uvs: _, ...bare } = Space.plane()
       const card = Space.plane({ width: 2, height: 2 })
+      // A glTF square, with the tangents its file holds and with them made, its own map left out.
+      const { surfaces: _filed, ...filed } = yield* MeshFiles.glb(relieved({ tangents: true }))
+      const { surfaces: _made, ...made } = yield* MeshFiles.glb(relieved())
+      const vertices = card.positions.length / 3
       const World = Space.source("Relief", {
         // A card whose own surface says to lay its map at no depth.
-        meshes: { card, bare, shallow: { ...card, surfaces: [{ triangles: 2, material: { normalScale: 0 } }] } },
+        meshes: {
+          card,
+          bare,
+          shallow: { ...card, surfaces: [{ triangles: 2, material: { normalScale: 0 } }] },
+          filed,
+          made,
+          // Tangents given as short as can be, along +x.
+          tiny: {
+            ...card,
+            tangents: Float32Array.from({ length: vertices * 4 }, (_, index) => [1e-8, 0, 0, 1][index % 4] ?? 0),
+          },
+        },
         textures: { paper: flat(255, 255, 255) },
         // Tilted halfway toward where the picture's `u` grows, and halfway up the picture.
         normalMaps: { right: flat(218, 128, 218), up: flat(128, 218, 218), level: flat(128, 128, 255) },
@@ -206,6 +226,22 @@ it.effect.skipIf(!spaceBuild)(
       expect(yield* lit(left, { normalMap: "right", scale: [-1, 1, 1] })).toBeGreaterThan(
         yield* lit(left, { scale: [-1, 1, 1] }),
       )
+      // A glTF's tangents, from its file or made as MikkTSpace makes them, lay its map alike.
+      for (const [toward, map] of [
+        [right, "right"],
+        [above, "up"],
+      ] as const) {
+        expect(yield* lit(toward, { mesh: "made", normalMap: map })).toBe(
+          yield* lit(toward, { mesh: "filed", normalMap: map }),
+        )
+        expect(yield* lit(toward, { mesh: "made", normalMap: map })).toBeGreaterThan(
+          yield* lit(toward, { mesh: "made" }),
+        )
+      }
+      // A tangent's length doesn't count, only its way.
+      expect(yield* lit(right, { mesh: "tiny", normalMap: "right" })).toBeGreaterThan(
+        yield* lit(right, { mesh: "tiny" }),
+      )
       // Turned a quarter round z, `u` grows up the world, and the tilt turns with it.
       expect(yield* lit(above, { normalMap: "right", rotation: [0, 0, 90] })).toBeGreaterThan(
         yield* lit(above, { rotation: [0, 0, 90] }),
@@ -220,6 +256,10 @@ it.effect.skipIf(!spaceBuild)(
       expect(yield* lit(right, { normalMap: "right", material: { normalScale: 0 } })).toBe(level)
       expect(Math.abs((yield* lit(right, { normalMap: "level" })) - level)).toBeLessThanOrEqual(1)
       expect(yield* lit(left, { normalMap: "right", material: { normalScale: -1 } })).toBeGreaterThan(yield* lit(left))
+      // However deep, past where the normals lie flat along the surface, it draws as that.
+      expect(yield* lit(right, { normalMap: "right", material: { normalScale: 1e40 } })).toBe(
+        yield* lit(right, { normalMap: "right", material: { normalScale: 1e6 } }),
+      )
       // Painted over, the map still tilts the paint.
       expect(yield* lit(right, { normalMap: "right", texture: "paper" })).toBe(
         yield* lit(right, { normalMap: "right" }),
