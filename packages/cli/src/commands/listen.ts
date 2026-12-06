@@ -22,6 +22,9 @@ const measured = (level: number): Cards.Decibels =>
 const decibels = (value: number) =>
   Number.isFinite(value) ? `${value > 0 ? "+" : ""}${value.toFixed(1)}` : value > 0 ? "clear" : "silent"
 
+// The onsets a line of text lists before it counts the rest; --json has them all.
+const onsetsShown = 16
+
 export const listen = Command.make(
   "listen",
   { ...sourceArgs, scene: namedScene, range, loudness },
@@ -64,6 +67,13 @@ export const listen = Command.make(
         fps,
         ...(hint === undefined ? {} : { hint }),
         warnings: heard.warnings,
+        listened: heard.listened.map((each) => ({
+          id: each.id,
+          ...(each.nest === undefined ? {} : { nest: each.nest }),
+          quiet: measured(each.quiet),
+          loud: measured(each.loud),
+          onsets: each.onsets,
+        })),
         lines: heard.lines.map((line) =>
           line._tag === "Recording"
             ? {
@@ -107,6 +117,19 @@ export const listen = Command.make(
               line.transcript !== undefined && (line.understood ?? 1) < 1 ? `  → "${line.transcript}"` : ""
             return `${range} ${margin}${mark}  ${who}${line.text.replaceAll("\n", " / ")}${misheard}`
           }),
+          ...(heard.listened.length > 0
+            ? [
+                "\nWhat the film listens to, in dBFS (its quiet and loud where it's heard: 10th and 90th percentile), and its onsets' frames",
+              ]
+            : []),
+          ...heard.listened.map((each) => {
+            const id = each.id.padEnd(24)
+            const range = `${decibels(each.quiet)} to ${decibels(each.loud)} dB`.padEnd(18)
+            const shown = each.onsets.slice(0, onsetsShown).join(" ")
+            const more = each.onsets.length > onsetsShown ? ` … (${each.onsets.length})` : ""
+            const onsets = each.onsets.length === 0 ? "no onsets" : `onsets ${shown}${more}`
+            return `${id} ${range} ${onsets}`
+          }),
           ...(heard.warnings.length > 0 ? ["\nWarnings"] : []),
           ...heard.warnings.map(
             (warning) =>
@@ -122,6 +145,6 @@ export const listen = Command.make(
   ),
 ).pipe(
   Command.withDescription(
-    "Listen to the mix: its loudness, how far each voice stands over the music, and, with a model that hears, the words",
+    "Listen to the mix: its loudness, how far each voice stands over the music, what the film listens to with Mix.listen, and, with a model that hears, the words",
   ),
 )

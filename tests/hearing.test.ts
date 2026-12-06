@@ -1,7 +1,7 @@
 import { describe, expect, it } from "@effect/vitest"
 import { type Duration, Effect, Exit, Option, Schema, type Scope } from "effect"
 import { assets } from "../examples/hello-video/settings.ts"
-import { Composition, Cut, Film, Footage, Mix, Moment, type Scene, Sound, Speech, Video } from "corte"
+import { Composition, Cut, Film, Footage, Mix, Moment, Movie, type Scene, Sound, Speech, Video } from "corte"
 import { services } from "./support.ts"
 
 // What a film's pictures read of its sound: `Mix.listen` in the timeline, `Cut.level`, `spectrum`,
@@ -674,6 +674,14 @@ describe("Mix.listen and the cut's readers", () => {
       expect(text).toContain('"text":"-6"')
       const early = yield* Film.still(prepared, Meter, { at: "0.2 seconds" })
       expect(JSON.stringify(early.root)).toContain('"text":"-120"')
+      // `corte listen` says how loud it runs and where it starts, for a view's mapping to be chosen.
+      const { listened } = yield* Movie.listen(prepared)
+      expect(listened.map(({ id, onsets }) => ({ id, onsets }))).toEqual([{ id: "tone #0", onsets: [5] }])
+      expect(listened[0]?.quiet).toBeCloseTo(-6, 0)
+      expect(listened[0]?.loud).toBeCloseTo(-6, 0)
+      // A span lists its own onsets, and the range a view reads, which no span changes.
+      const before = yield* Movie.listen(prepared, { span: { startFrame: 0, durationInFrames: 3 } })
+      expect(before.listened).toEqual([{ ...listened[0], onsets: [] }])
     }).pipe(Effect.provide(services)),
   )
 })

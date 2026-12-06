@@ -194,6 +194,16 @@ export const Listen = Schema.TaggedStruct("Listen", {
       heard: Schema.optional(Schema.String),
     }),
   ),
+  /** What the film listens to with `Mix.listen`: how loud each runs, in dBFS, and its onsets' frames. */
+  listened: Schema.Array(
+    Schema.Struct({
+      id: Schema.String,
+      nest: Schema.optional(Schema.String),
+      quiet: Decibels,
+      loud: Decibels,
+      onsets: Schema.Array(Schema.Int),
+    }),
+  ),
   warnings: Schema.Array(Warning),
   fps: Schema.Finite,
   hint: Schema.optional(Schema.String),

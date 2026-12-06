@@ -445,6 +445,27 @@ const line = yield* Narrator.say("And the payoff.")         // { start, end }: a
   ring on past their end. A nest's groups and voices are its own: change a voice's lines in a nest
   inside the nest. A change that changes nothing (nothing going through its group or voice, too) is a warning;
   `corte timeline` lists every change with its frames.
+- **A picture that follows the sound**: `Mix.listen(of, { hz })` in the timeline listens to
+  `"mix"` (the soundtrack, ducked and limited), a role (`"music"`), a voice's class (`Narrator`),
+  what `Sound.play` or `Sound.loop` returned (that placement) or what `Footage.play` returned
+  (that clip's sound, a nest's sounds and lines), each as it goes into the mix; `hz: { from: 30, to: 150 }` hears only
+  the kick. It returns a `Mix.Listening`: return it in the shot's props, typed `Mix.Listening`, and
+  read it in the view with the cut, `reads: { cut: Cut.Cut }`:
+  `Cut.level(cut, music, now.at, { relative: true })` (0 at the listening's quiet, 1 at its loud,
+  whatever its gain; without `relative`, dBFS: a full-scale sine 0, silence −120),
+  `Cut.spectrum(cut, music, now.at, { bands: 32, relative: true })` (per band, low first, 1 to 64),
+  `Cut.waveform(cut, sound, now.at, { over: "2 seconds", points: 200 })` (`{ min, max }` slices,
+  −1 to 1, oldest first) and `Cut.onset(cut, bass, now.at)` (`{ from, to }`, the last hit and the
+  next, `to` left out after the last: a flash for three frames from each kick is
+  `Option.exists(Cut.onset(cut, bass, now.at), (on) => Video.since(now, on.from) < 3)`). Each
+  is an `Option`, none for a listening the cut doesn't have. **Read `relative` by default**: the
+  picture then survives the mix being turned up or down. Read dBFS only for a picture that should
+  follow the level as heard (a meter), mapped with `Animation.interpolate(db, [[-40, 0], [-10, 1]])`
+  from the range `corte listen` gives, never guessed. Never compute a level from samples in a view,
+  or hard-code a beat the music already has. In the timeline, `yield* track.onsets({ hz })` gives
+  where a placement's own hits fall in the film, `hz` as the film plays it, to cut on them:
+  `Film.until(kick)`. The film analyses only what it listens to, once, when
+  it's prepared.
 - **Filters** on a sound or a line, in order: the primitives `Mix.highpass(hertz)`,
   `Mix.lowpass(hertz)`, `Mix.eq({ frequency, gain, width })`, `Mix.lowShelf({ frequency, gain })`,
   `Mix.highShelf({ frequency, gain })`, `Mix.drive(amount)`, `Mix.crush({ bits, sampleRate })`,
@@ -865,6 +886,7 @@ Run it as `bunx corte <command>` in a project (`bun run corte <command>` inside 
 | `corte captions Film.ts --output out/film.srt` | Subtitles as SRT or VTT |
 | `corte listen Film.ts [--scene Hook] [--loudness -14] [--json]` | Measure the mix, as delivered at `--loudness`: its loudness (LUFS) and true peak (dBTP), how far each voice line stands over what plays under it, and, after `corte install hearing`, the words a speech model hears in each line; with warnings for a buried or misheard line, a mix far from −14 LUFS or short of the loudness it's delivered at, and a true peak over −1 |
 | `corte install speech [models]` | Download speech models once |
+| `corte listen Film.ts` (a film with `Mix.listen`) | Also lists each listening: how loud it runs where it's heard, its quiet and loud in dBFS (10th and 90th percentile, what `relative` reads as 0 and 1), and the frames of its onsets |
 | `corte install hearing` | Download the model `corte listen` hears the words of each line with |
 | `corte install reading [readers]` | Download the readers `corte find --text` reads the words on a recording with: asks which, or takes `pp-ocrv6-medium` (78 MB, recommended) or `pp-ocrv6-tiny` (6 MB); without a terminal, the recommended one |
 | `corte install skill [-s corte] [-a claude-code] [--global] [-y]` | Install corte's skills for coding agents: asks which skills, in this project or for every project, and for which agents (`npx skills`' names); without a terminal or with `-y`, both skills in the project for the agents found here |

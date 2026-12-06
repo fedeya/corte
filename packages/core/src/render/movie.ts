@@ -16,6 +16,8 @@ import * as Stream from "effect/Stream"
 import * as ChildProcess from "effect/process/ChildProcess"
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner"
 import { linesHeard, recordingsHeard, soundtrack as clipsOf } from "../internal/film-sound.ts"
+import { heardOf } from "../internal/heard.ts"
+import type { Timing } from "../internal/timeline.ts"
 import { FfmpegUnavailableError } from "../internal/ffmpeg.ts"
 import * as Meter from "../internal/loudness.ts"
 import * as Measure from "../internal/measure.ts"
@@ -35,6 +37,7 @@ import * as Words from "../internal/words.ts"
 import * as Yuv from "../internal/yuv.ts"
 import type { Sound, SpeechError } from "../speech/synthesizer.ts"
 import * as Composition from "../composition.ts"
+import * as Moment from "../moment.ts"
 import * as Output from "./output.ts"
 import { type DrawError, Rasterizer } from "./rasterizer.ts"
 import * as Soundtrack from "./soundtrack.ts"
@@ -1060,7 +1063,37 @@ export interface Listening {
    */
   readonly truePeak: number
   readonly lines: ReadonlyArray<Heard>
+  /** What the film, and each nest, listens to with `Mix.listen`, as their views read it. */
+  readonly listened: ReadonlyArray<Listened>
   readonly warnings: ReadonlyArray<Composition.Warning>
+}
+
+/**
+ * Something a film listens to with `Mix.listen`, as its views read it with `Cut.level` and
+ * `Cut.onset`: how loud it runs, for a view to map with `Animation.interpolate`, and the frames its
+ * onsets fall in.
+ *
+ * @category listening
+ */
+export interface Listened {
+  /**
+   * The listening's id: `"mix"`, a role, `"voice <key>"`, `"<sound> #<placement>"` or
+   * `"<nest> #<placement>"`, then its range, `" 30–150 Hz"`, when it hears one, all led by the
+   * nest's name, `"intro: "`, when a nest listens to it.
+   */
+  readonly id: string
+  /** The nest that listens to it, whose own frames `onsets` counts; none for the film. */
+  readonly nest?: string
+  /**
+   * How loud it runs, in dBFS as `Cut.level` reads it: the 10th and the 90th percentile of the
+   * levels of all the frames it's heard in, its quiet and its loud, whatever span is listened to:
+   * what `Cut.level`'s `relative` reads as 0 and 1, and a range for a view that maps dBFS with
+   * `Animation.interpolate`. Silence reads −120, so a view gets that between them too.
+   */
+  readonly quiet: number
+  readonly loud: number
+  /** The frames its onsets fall in, as `Cut.onset` finds them, in the frames of what was listened to. */
+  readonly onsets: ReadonlyArray<number>
 }
 
 /**
@@ -1075,6 +1108,35 @@ export interface ListenOptions extends Selection, Delivery {
     | undefined
 }
 
+// What the film and its nests listen to: the film's over the frames listened to, a nest's over its own.
+const listenedOf = (
+  layout: NonNullable<Composition.Prepared<unknown>["layout"]>,
+  fps: Moment.FrameRate,
+  segment: Span | undefined,
+): ReadonlyArray<Listened> => {
+  const { sounds, takes } = layout
+  const of = (timing: Timing, window: { readonly start: number; readonly end: number }, nest?: string) => {
+    const heard = heardOf({ timing, sounds, takes }, fps)
+    return timing.listenings.flatMap(({ id }): ReadonlyArray<Listened> => {
+      const own = heard[id]
+      if (own === undefined) return []
+      // The range a view's `relative` reads, over all it hears, whatever span is listened to.
+      const { quiet, loud } = own.level
+      const onsets = own.onsets.flatMap((onset) => {
+        const frame = Moment.toFrame(onset, fps)
+        return frame >= window.start && frame < window.end ? [frame - window.start] : []
+      })
+      return [{ id, ...(nest === undefined ? {} : { nest }), quiet, loud, onsets }]
+    })
+  }
+  const start = segment?.startFrame ?? 0
+  const end = segment === undefined ? Number.POSITIVE_INFINITY : start + segment.durationInFrames
+  return [
+    ...of(layout.timing, { start, end }),
+    ...[...layout.nests].flatMap(([name, { timing }]) => of(timing, { start: 0, end: Number.POSITIVE_INFINITY }, name)),
+  ]
+}
+
 /**
  * Listens to a film's mix, or a scene's, or a span's, as a movie of it would carry it. Measures its
  * loudness, and how far every line stands over the music and sounds under it, from the voices and
@@ -1084,7 +1146,8 @@ export interface ListenOptions extends Selection, Delivery {
  * heard too, as a `HeardRecording`, unless it says nothing there. Voices are measured together, so a
  * line said over another voice stands over the music and sounds alone: what the model hears of it
  * is what shows the clash. The warnings say which lines are buried or misheard, and when the mix is
- * far from what platforms play at.
+ * far from what platforms play at. What the film listens to with `Mix.listen` is in `listened`: how
+ * loud each runs, in dBFS, and where its onsets fall, for a view that reads them to be checked.
  *
  * @category listening
  */
@@ -1096,10 +1159,12 @@ export const listen = Effect.fn("Movie.listen")(function* <E>(
   const segment = yield* select(prepared, { scene, span })
   const { layout } = prepared
   const { clips, strips } = clipsOfPrepared(prepared)
+  const listened = layout === undefined ? [] : listenedOf(layout, prepared.video.fps, segment)
   const silent: Listening = {
     loudness: Number.NEGATIVE_INFINITY,
     truePeak: Number.NEGATIVE_INFINITY,
     lines: [],
+    listened,
     warnings: [],
   }
   if (layout === undefined || clips.length === 0) return silent
@@ -1262,5 +1327,11 @@ export const listen = Effect.fn("Movie.listen")(function* <E>(
       message: `The mix's true peak is ${truePeak.toFixed(1)} dBTP, over −1: an encoder may clip it. Turn the loudest sounds down`,
     })
   }
-  return { loudness, truePeak, lines, warnings: warnings.sort((a, b) => a.frame - b.frame) } satisfies Listening
+  return {
+    loudness,
+    truePeak,
+    lines,
+    listened,
+    warnings: warnings.sort((a, b) => a.frame - b.frame),
+  } satisfies Listening
 }, Effect.scoped)

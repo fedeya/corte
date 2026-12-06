@@ -13,6 +13,7 @@ Frames are at 30 fps. The API is in `corte-api.md`; files and licenses in `tools
 - Silence
 - The mix
 - Loudness and delivery
+- A picture that follows the sound
 - Checking what you can't hear
 
 ## The sound plan
@@ -184,6 +185,30 @@ copying the picture. The skill's folder is the one its SKILL.md was loaded from:
 
 The delivered audio is AAC-LC stereo at 48 kHz, which is what corte writes.
 
+## A picture that follows the sound
+
+A visualizer, a mouth that opens with a voice, a ring that swells with the bass, a cut on every
+kick: read the sound the film plays rather than animate a guess of it. `Mix.listen` in the
+timeline, a `Mix.Listening` in the shot's props, `Cut.level`, `Cut.spectrum`, `Cut.waveform` and
+`Cut.onset` in the view (`corte-api.md`, Sounds).
+
+- **Listen to the narrowest thing that moves the picture.** A mouth listens to its voice, not to
+  the mix, or the music opens it. A pulse on the kick listens to the music's lows,
+  `{ hz: { from: 30, to: 150 } }`, not the whole track, or every hat flashes it. A meter of what
+  the audience hears listens to `"mix"`, ducked under the voices as they hear it.
+- **Read it relative.** `{ relative: true }` reads 0 at the listening's quiet and 1 at its loud,
+  so turning the music down for a line doesn't shrink what swells with it, and no range has to be
+  guessed. Read dBFS only when the picture should follow the level as heard, a meter: then map the
+  quiet and loud `corte listen` lists with `Animation.interpolate`, and run it again after the mix
+  changes.
+- **Hits are onsets, not thresholds.** `Cut.onset` is the last hit and the next, as `Cut.beat` is a
+  beat: a flash is a few frames from `on.from`, a decay a few frames from it too
+  (`Video.since(now, on.from)`), so it doesn't stretch to the next hit or the film's end. After the
+  last hit there's no `to`. A level over a threshold flickers on a sustained note and misses a quiet
+  hit.
+- **Check it on frames.** `corte frame` at an onset's frame from `corte listen` and at a frame
+  between two: the picture should differ. `corte strip` over a bar shows the motion.
+
 ## Checking what you can't hear
 
 - `bunx corte timeline Film.ts` gives every sound's and line's frames, and warnings about a voice
@@ -192,6 +217,8 @@ The delivered audio is AAC-LC stereo at 48 kHz, which is what corte writes.
   no line plays, the lines on either side, and what plays `under` it. Check each held beat there,
   not by subtracting frame ranges; an empty `under` is dead air, nothing at all plays.
 - Measure the mix second by second and as a whole (`review.md`, Verifying audio).
+- A view that reads the sound: `corte listen` lists what the film listens to, its range in dBFS
+  and its onsets' frames; draw a frame on an onset and one between.
 - Check voice against music by measuring them apart: write the soundtrack once with the music's
   gain at 0 and once with every voice's gain at 0 (`bun soundtrack.ts out/voice.wav`), measure
   both with `scripts/loudness.sh`, and compare: the voice should be 10 LU or more above the music.

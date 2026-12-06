@@ -1,6 +1,6 @@
 ---
 title: Audio and captions
-summary: Sound effects, synthesized and recorded sounds, voices from local speech models, the mix, filters, captions and checking a mix by ear without ears.
+summary: Sound effects, synthesized and recorded sounds, voices from local speech models, the mix, filters, a picture that reads the sound, captions and checking a mix by ear without ears.
 order: 6
 ---
 
@@ -366,6 +366,106 @@ All three run on the CPU, faster than real time, and say a line the same way eve
 
 For another engine, such as a cloud service, pass `toLayer` your own `{ language, speak }`: `speak` returns one WAV per line. `Speech.wav({ sampleRate, channels })` encodes samples as a WAV.
 
+## A picture that follows the sound
+
+A visualizer, a ring that swells with the bass, a mouth that opens with a voice: the picture can read the sound the film plays. `Mix.listen` in the timeline says what to listen to, and returns a `Mix.Listening` for the shot's props. The view reads it from the cut:
+
+```ts
+import { Effect, Option, Schema } from "effect"
+import { Composition, Cut, Film, Mix, Sound, Video } from "corte"
+
+const kick = Sound.synth("kick", {
+  length: "0.3 seconds",
+  role: "music",
+  render: (age) =>
+    0.9 * Math.sin(2 * Math.PI * (50 * age + (4 * (1 - Math.exp(-age * 30))))) * Math.exp(-age * 14),
+})
+const hat = Sound.synth("hat", {
+  length: "0.05 seconds",
+  role: "music",
+  render: (age, noise) => 0.3 * noise() * Math.exp(-age * 80),
+})
+
+const Pulse = Video.view({
+  name: "Pulse",
+  props: Schema.Struct({ bass: Mix.Listening, music: Mix.Listening }),
+  reads: { time: Video.Time, cut: Cut.Cut },
+  view: (h, { bass, music }) => {
+    const now = h.reads.time
+    // How loud the lows are in this frame, from 0 at their quiet to 1 at their loud, as a radius.
+    const swell = Option.getOrElse(Cut.level(h.reads.cut, bass, now.at, { relative: true }), () => 0)
+    const r = 80 + 160 * swell
+    // White for three frames from each kick.
+    const flash = Option.exists(Cut.onset(h.reads.cut, bass, now.at), (on) => Video.since(now, on.from) < 3)
+    // The music's spectrum in 16 bars, low first, each from 0 to 1.
+    const bands = Option.getOrElse(
+      Cut.spectrum(h.reads.cut, music, now.at, { bands: 16, relative: true }),
+      () => [],
+    )
+    return h.group
+      .overlap({ align: "center" })
+      .geometry({ width: "fill", height: "fill" })
+      .style({ fill: "#111111" })
+      .children(
+        h.ellipse
+          .geometry({ width: 2 * r, height: 2 * r })
+          .style(flash ? { fill: "#FFFFFF" } : { stroke: { width: 8, color: "#FFFFFF" } }),
+        h.group
+          .row({ gap: 6, align: "end" })
+          .geometry({ height: 200, align: { x: "center", y: "end" } })
+          .children(
+            ...bands.map((band) =>
+              h.rect
+                .geometry({ width: 20, height: 2 + 198 * band })
+                .style({ fill: "#99EEFF" }),
+            ),
+          ),
+      )
+  },
+})
+
+export default Composition.entry(
+  Film.composition({
+    video: { width: 1280, height: 720, fps: 30 },
+    timeline: () =>
+      Film.shot(
+        Pulse,
+        Effect.gen(function* () {
+          const bass = yield* Mix.listen("music", { hz: { from: 30, to: 150 } }) // the kick, not the hats
+          const music = yield* Mix.listen("music")
+          for (let beat = 0; beat < 8; beat++) {
+            if (beat % 2 === 0) yield* Sound.play(kick)
+            yield* Effect.sleep("0.25 seconds")
+            yield* Sound.play(hat)
+            yield* Effect.sleep("0.25 seconds")
+          }
+          return { bass, music }
+        }),
+      ),
+  }),
+)
+```
+
+What it listens to:
+
+- `"mix"`: the soundtrack as it's heard, the music ducked under the voices.
+- A role, `"music"`: every sound of that role.
+- A voice's class, `Narrator`: every line it says.
+- What `Sound.play` or `Sound.loop` returned: that placement. What `Footage.play` returned: that clip's sound, or a nest's sounds and lines.
+
+Each of the last three is heard as it goes into the mix, through its gain, fades, filters and pan, before the mix ducks it. `hz` hears only a range of frequencies, four poles at each edge.
+
+What a view reads, each an `Option`, none for a listening the cut doesn't have:
+
+- `Cut.level(cut, listening, at, { relative })`: how loud it is in the moment's frame. With `relative: true`, from 0 at its quiet to 1 at its loud, the 10th and 90th percentile of the frames it's heard in: the picture doesn't change when the mix is turned up or down. Without it, in dBFS: a full-scale sine reads 0 and silence -120.
+- `Cut.spectrum(cut, listening, at, { bands, relative })`: 1 to 64 bands spaced evenly in pitch, low first, each in dBFS, their power adding up to the level, or from 0 to 1 on the level's range with `relative`.
+- `Cut.waveform(cut, listening, at, { over, points })`: the `over` that ends with the moment's frame, in `points` slices of `{ min, max }` from -1 to 1, oldest first.
+- `Cut.onset(cut, listening, at)`: the last hit and the next, `{ from, to }`, as `Cut.beat` reads a beat. After the last hit there is no `to`.
+
+In the timeline, `yield* track.onsets({ hz })` gives where a placement's own hits fall, `hz` as the film plays it, to cut on them with `Film.until`.
+
+The film analyses only what it listens to, once, when it's prepared. A frame drawn alone reads the same numbers as the render. `corte listen` gives each listening's quiet and loud, what `relative` reads as 0 and 1, so a view that reads dBFS can choose its `Animation.interpolate` from numbers.
+
 ## Captions
 
 Every line is captioned with its text, its `caption` if it has one, or nothing with `caption: false`. A caption shows while its line is heard, plus a `linger` (a quarter second by default), and never overlaps the next. `\n` in a caption starts a new line, so a line can carry its translation under it.
@@ -444,6 +544,14 @@ With a speech recognizer installed, it also transcribes each line from the finis
 
 ```sh
 corte install hearing      # Whisper small, 250 MB, MIT
+```
+
+For a film that listens with `Mix.listen`, it lists each listening too: how loud it runs where it's heard, from its quiet to its loud (the 10th and 90th percentile, in dBFS), and the frames of its onsets:
+
+```
+What the film listens to, in dBFS (its quiet and loud where it's heard: 10th and 90th percentile), and its onsets' frames
+music 30–150 Hz          -97.8 to -8.4 dB   onsets 0 30 60 90
+music                    -29.4 to -7.2 dB   onsets 0 7 22 30 37 52 60 67 82 90 97 112
 ```
 
 A line misheard over a loud mix needs the music down or the voice up. A line misheard over a clear mix is pronounced badly: try another voice, speed or spelling. `Movie.listen` does the same from a program.

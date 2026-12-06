@@ -59,6 +59,10 @@ const listened: Cards.Listen = {
     { startFrame: 200, margin: "Infinity", who: "", text: "Alone at last." },
     { startFrame: 220, margin: "-Infinity", who: "", text: "Too quiet to hear." },
   ],
+  listened: [
+    { id: "music", quiet: -31.5, loud: -14, onsets: [0, 15, 30] },
+    { id: "phone: Track #0 30–150 Hz", nest: "phone", quiet: "-Infinity", loud: -20, onsets: [] },
+  ],
 }
 
 const checked: Cards.Check = {
@@ -367,6 +371,17 @@ describe("a command's card", () => {
         line.includes("LUFS"),
       )
       expect(short).toMatch(/-15\.2 LUFS {2}▲ delivered at -14\s*$/)
+    }),
+  )
+
+  it.effect("says how loud what the film listens to runs, and its onsets", () =>
+    Effect.gen(function* () {
+      const text = (yield* drawn(listened)).join("\n")
+      // The frames of each onset, to draw with `corte frame --at`.
+      expect(text).toContain("-31.5 to -14.0")
+      expect(text).toContain("onsets at frames 0 15 30")
+      expect(text).toContain("phone: Track #0 30–150 Hz")
+      expect(text).toContain("no onsets")
     }),
   )
 
