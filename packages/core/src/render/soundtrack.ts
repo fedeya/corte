@@ -166,14 +166,16 @@ const stereo = (channels: Channels): Channels =>
 
 /**
  * What of `channels`, whose first sample is sample `at` of the film, an insert takes in, through its
- * filters, from where it starts: `undefined` when it takes none of them.
+ * filters, from where it starts to where it ends: `undefined` when it takes none of them.
  */
 const wetOf = (channels: Channels, insert: Insert, at: number) => {
   const { from, to, share } = windowOf(insert)
-  // From the insert's own start, silence before what it takes in included, so what moves in time,
-  // a tremolo's swing or a phaser's sweep, is where it would be had it heard everything since.
-  const [first, last] = [from, Math.min(at + longest(channels), to)]
-  if (last <= Math.max(at, from)) return undefined
+  // Over the insert's whole window, silence before and after what it takes in included, as the
+  // film's own strips feed theirs: what moves in time, a tremolo's swing or a phaser's sweep, is
+  // where it would be had it heard everything since, and a filter that holds what it heard, a
+  // low-pass or a phaser, rings out to the insert's end, wherever the sound plays.
+  const [first, last] = [from, to]
+  if (Math.min(at + longest(channels), to) <= Math.max(at, from)) return undefined
   const taken = channels.map((samples) => {
     const part = new Float32Array(last - first)
     for (let index = first; index < last; index++) part[index - first] = (samples[index - at] ?? 0) * share(index)
