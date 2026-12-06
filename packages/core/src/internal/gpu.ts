@@ -6,6 +6,7 @@ import * as Predicate from "effect/Predicate"
 import * as Schema from "effect/Schema"
 import * as Semaphore from "effect/Semaphore"
 import type { Canvas } from "../pixels.ts"
+import * as Native from "./native.ts"
 
 // The GPU that 3D and shaders draw on, as a service: what Space and shaders use of it, typed. Its
 // layer is corte's native renderer, a module that draws with wgpu and ships in a package of its own
@@ -239,34 +240,17 @@ const fail = (reason: GpuError["reason"]) => new GpuError({ reason })
 const callFailed = (operation: GpuOperation, answered: boolean) => (cause: unknown) =>
   fail(new GpuCallError({ operation, answered, cause }))
 
-/** What a native addon fills in as it loads. */
-interface NativeModule {
-  exports: unknown
-}
-
-const open = Effect.gen(function* () {
-  const platform = `${process.platform}-${process.arch}`
-  const href = yield* Effect.try({
-    try: () => import.meta.resolve(`corte-space-${platform}/corte_space.node`),
-    catch: (cause) => fail(new GpuNotInstalledError({ platform, cause })),
-  })
-  const path = yield* Path.Path
-  const binary = yield* path
-    .fromFileUrl(new URL(href))
-    .pipe(Effect.mapError((cause) => fail(new GpuLoadError({ platform, path: href, cause }))))
-  return yield* Effect.try({
-    try: (): unknown => {
-      const module: NativeModule = { exports: {} }
-      process.dlopen(module, binary)
-      return module.exports
-    },
-    catch: (cause) => fail(new GpuLoadError({ platform, path: binary, cause })),
-  })
-})
-
-// A native module registers itself once a process: opened again, it gives empty exports. So the
-// first open is kept for the process, whichever layer asks; making the cache opens nothing.
-const opened = Effect.runSync(Effect.cached(open))
+// A native module opens once a process, whichever layer asks first.
+const opened = Native.open("corte-space").pipe(
+  Effect.mapError((cause) =>
+    fail(
+      cause._tag === "NativeNotInstalledError"
+        ? new GpuNotInstalledError({ platform: cause.platform, cause: cause.cause })
+        : new GpuLoadError({ platform: cause.platform, path: cause.path, cause: cause.cause }),
+    ),
+  ),
+  Effect.map(({ exports }) => exports),
+)
 
 const NativeFunction = Schema.declare(Predicate.isFunction)
 const decodeSpace = Schema.decodeUnknownEffect(Schema.Struct({ Renderer: NativeFunction, textMesh: NativeFunction }))
