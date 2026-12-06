@@ -30,7 +30,7 @@ import * as Findings from "../reading/findings.ts"
 import * as Position from "../reading/position.ts"
 import * as CliMeasure from "../measure.ts"
 import * as Screen from "../terminal/screen.ts"
-import { backend, namedScene, range, sourceArgs } from "../flags.ts"
+import { backend, loudness, namedScene, range, sourceArgs } from "../flags.ts"
 import { prepare, rasterizer } from "../film.ts"
 import * as SourceThreads from "../sources/threads.ts"
 import * as Segments from "../segments.ts"
@@ -271,6 +271,7 @@ const inProcesses = Effect.fnUntraced(function* ({
   scene,
   span,
   silent,
+  loudness,
   processes,
   backend,
   concurrency,
@@ -289,6 +290,7 @@ const inProcesses = Effect.fnUntraced(function* ({
   readonly scene: string | undefined
   readonly span: Movie.Span | undefined
   readonly silent: boolean
+  readonly loudness: number | undefined
   readonly processes: number
   readonly backend: Rasterizer.Backend
   readonly concurrency: number | undefined
@@ -349,6 +351,7 @@ const inProcesses = Effect.fnUntraced(function* ({
             output: sound,
             ...(scene === undefined ? {} : { scene }),
             ...(span === undefined ? {} : { span }),
+            loudness,
           })
       yield* monitor.phase(undefined)
       yield* Effect.forEach(
@@ -663,7 +666,18 @@ const renderedOf = Effect.fnUntraced(function* (
 
 export const render = Command.make(
   "render",
-  { ...sourceArgs, scene: namedScene, range, output: moviePath, backend, concurrency, silent, processes, incremental },
+  {
+    ...sourceArgs,
+    scene: namedScene,
+    range,
+    output: moviePath,
+    backend,
+    concurrency,
+    silent,
+    loudness,
+    processes,
+    incremental,
+  },
   Effect.fn("CLI.render")(
     function* ({
       composition,
@@ -674,6 +688,7 @@ export const render = Command.make(
       range,
       concurrency,
       silent,
+      loudness,
       processes,
       incremental,
       backend: backendName,
@@ -707,6 +722,7 @@ export const render = Command.make(
           scene: named,
           span,
           silent,
+          loudness: Option.getOrUndefined(loudness),
           processes,
           backend: backendName,
           concurrency: Option.getOrUndefined(concurrency),
@@ -790,7 +806,14 @@ export const render = Command.make(
                     ),
                   ),
               ),
-              Stream.run(Movie.sink(prepared, { ...selection, output, audio: !silent })),
+              Stream.run(
+                Movie.sink(prepared, {
+                  ...selection,
+                  output,
+                  audio: !silent,
+                  loudness: Option.getOrUndefined(loudness),
+                }),
+              ),
               // The encoder takes as many threads as frames are in flight: this process's share of the cores.
               Effect.provideService(MovieInternal.FramesInFlight, parallel),
               Effect.provideService(Rasterizer.Rasterizer, drawing),

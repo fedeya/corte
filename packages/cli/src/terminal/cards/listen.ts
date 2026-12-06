@@ -17,20 +17,25 @@ export const listen = <M>(h: Tui.H<M>, facts: Listen, width: number) => {
   const span = Math.max(16, Math.min(48, width - 40))
   const loudness = level(facts.loudness)
   const truePeak = level(facts.truePeak)
-  const close = Math.abs(loudness - facts.platform) <= 4
+  // Delivered at a loudness, it's held to it; otherwise to what platforms play at, give or take.
+  const target = facts.delivery ?? facts.platform
+  const close = Math.abs(loudness - target) <= (facts.delivery === undefined ? 4 : 0.5)
   const voice = Math.max(8, Math.min(20, Math.floor(span / 2)))
   return [
     header(h, width, "listen", facts.file),
     Tui.blank(h),
     Tui.line(h).children(
       Tui.dim(h, "loudness  "),
-      ...Tui.meter(h, loudness, -36, -6, facts.platform, span),
+      ...Tui.meter(h, loudness, -36, -6, target, span),
       "  ",
       Tui.strong(h, palette.white, `${decibels(loudness)} LUFS`),
       "  ",
       close ? done(h) : warn(h),
       " ",
-      Tui.dim(h, `platforms play at ${facts.platform}`),
+      Tui.dim(
+        h,
+        facts.delivery === undefined ? `platforms play at ${facts.platform}` : `delivered at ${facts.delivery}`,
+      ),
     ),
     Tui.line(h).children(
       Tui.dim(h, "true peak "),

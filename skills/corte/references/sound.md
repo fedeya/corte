@@ -155,14 +155,31 @@ end card's sting, let the last chord ring out rather than cutting it.
 | Broadcast (EBU R 128) | −23 LUFS, −1 dBTP |
 
 YouTube turns louder uploads down to −14 but never turns quieter ones up, so a quiet film plays
-quiet. corte's own mix often comes out around −20 LUFS: normalize the finished file with this
-skill's `scripts/loudness.sh`, which copies the picture and fixes only the sound. The skill's
-folder is the one its SKILL.md was loaded from: `.agents/skills/corte` when it's installed in the
-project (`skills/corte` in the corte repository):
+quiet. corte's own mix often comes out around −20 LUFS: deliver it at the destination's loudness
+with `--loudness`, and listen to it the same way, since `corte listen` without it measures the mix
+as it's mixed:
 
 ```sh
-.agents/skills/corte/scripts/loudness.sh out/film.mp4                     # measure
-.agents/skills/corte/scripts/loudness.sh out/film.mp4 out/film-final.mp4  # -14 LUFS, -1.5 dBTP
+bunx corte render Film.ts --output out/film.mp4 --loudness -14
+bunx corte listen Film.ts --loudness -14   # what that delivers: -14.0 LUFS, its true peak, the lines
+```
+
+In code it's `loudness` on `Movie.render`, `Movie.soundtrack` and `Movie.listen`. The whole mix is
+turned by one gain before its limiter, so the voices stand as far over the music as before and no
+peak passes −1.5 dBTP. It's measured over the whole film: `--scene Hook` gets the film's gain and
+sounds as it does in the film. It's turned up no further than where the limiter would pull the
+peaks down more than 3 dB, so a mix with loud hits over quiet parts stays short, and `corte listen`
+says by how much: turn the loudest sounds down rather than everything up. Where it's delivered
+belongs on the command line, since one film goes out at −14 for the web and −23 for broadcast; a
+`Mix.loudness` on the master is the film's own level, which every delivery starts from.
+
+For a file corte didn't make, this skill's `scripts/loudness.sh` measures it and normalizes it,
+copying the picture. The skill's folder is the one its SKILL.md was loaded from:
+`.agents/skills/corte` when it's installed in the project (`skills/corte` in the corte repository):
+
+```sh
+.agents/skills/corte/scripts/loudness.sh in.mp4                # measure
+.agents/skills/corte/scripts/loudness.sh in.mp4 in-final.mp4   # -14 LUFS, -1.5 dBTP
 ```
 
 The delivered audio is AAC-LC stereo at 48 kHz, which is what corte writes.

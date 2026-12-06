@@ -180,6 +180,8 @@ export const Listen = Schema.TaggedStruct("Listen", {
   loudness: Decibels,
   truePeak: Decibels,
   platform: Schema.Finite,
+  /** The loudness it's delivered at, when one was asked for: the mark its loudness is held against. */
+  delivery: Schema.optional(Schema.Finite),
   /** How far a voice must stand over what's under it to be made out, in dB. */
   clear: Schema.Finite,
   lines: Schema.Array(

@@ -52,7 +52,7 @@ it.effect("measures a mix as BS.1770 does: a 1 kHz sine at -20 dBFS in both chan
     expect(heard.lines).toEqual([])
     // Far from what platforms play at.
     expect(heard.warnings.map(({ message }) => message)).toEqual([
-      "The mix is -20.0 LUFS; platforms play videos at about -14, so it will sound quiet next to others",
+      "The mix is -20.0 LUFS; platforms play videos at about -14, so it will sound quiet next to others: deliver it with loudness -14 (corte render --loudness -14), and listen with it too",
     ])
   }).pipe(Effect.provide(services)),
 )

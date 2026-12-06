@@ -11,7 +11,7 @@ import { answering, Json } from "../terminal/report.ts"
 import * as Monitor from "../terminal/monitor.ts"
 import * as Position from "../reading/position.ts"
 import * as SpeechInstall from "@corte/core/internal/speech-install"
-import { namedScene, range, sourceArgs } from "../flags.ts"
+import { loudness, namedScene, range, sourceArgs } from "../flags.ts"
 import { prepare } from "../film.ts"
 import { megabytes } from "./install.ts"
 
@@ -24,9 +24,9 @@ const decibels = (value: number) =>
 
 export const listen = Command.make(
   "listen",
-  { ...sourceArgs, scene: namedScene, range },
+  { ...sourceArgs, scene: namedScene, range, loudness },
   Effect.fn("CLI.listen")(
-    function* ({ composition, input, nest, scene, range }) {
+    function* ({ composition, input, nest, scene, range, loudness }) {
       const json = yield* Json
       const file = yield* near(composition)
       const prepared = yield* Monitor.spinning(`preparing ${file}`, prepare(composition, input, nest))
@@ -45,6 +45,7 @@ export const listen = Command.make(
           ...(Option.isSome(scene) ? { scene: scene.value } : {}),
           ...(span === undefined ? {} : { span }),
           ...(transcribe === undefined ? {} : { transcribe }),
+          loudness: Option.getOrUndefined(loudness),
         }),
       )
       const { fps } = prepared.video
@@ -58,6 +59,7 @@ export const listen = Command.make(
         loudness: measured(heard.loudness),
         truePeak: measured(heard.truePeak),
         platform: MovieInternal.platformLoudness,
+        ...(Option.isSome(loudness) ? { delivery: loudness.value } : {}),
         clear: MovieInternal.clearMargin,
         fps,
         ...(hint === undefined ? {} : { hint }),
@@ -84,7 +86,7 @@ export const listen = Command.make(
       yield* answer(
         heard,
         [
-          `${decibels(heard.loudness)} LUFS · true peak ${decibels(heard.truePeak)} dBTP · platforms play at about ${MovieInternal.platformLoudness}`,
+          `${decibels(heard.loudness)} LUFS · true peak ${decibels(heard.truePeak)} dBTP · ${Option.isSome(loudness) ? `delivered at ${loudness.value}` : `platforms play at about ${MovieInternal.platformLoudness}`}`,
           ...(prepared.layout === undefined
             ? ["It's drawn frame by frame, so it's silent: only a film plays sounds and says lines"]
             : []),
