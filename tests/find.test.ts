@@ -249,6 +249,24 @@ describe("corte find", () => {
     ]
     expect(Find.filmChanges([black], replayed, size, [])).toEqual([{ frame: 2, box: box(5, 5, 6, 6), video: black }])
     expect(Find.filmChanges([black], replayed.slice(3), size, [])).toEqual([])
+    // Black on 1, white on 3, black again on 5, at one place, in a playing that shows 0 and then 6:
+    // one change shows, black from 5; at another place, its own.
+    const at = (frame: number, where = box(5, 5, 6, 6)): Find.Change => ({
+      ...change,
+      frames: [frame, frame],
+      box: where,
+    })
+    const skipping: ReadonlyArray<Find.Shown> = [0, 6].map((source, frame) => ({
+      frame,
+      source,
+      time: source / 10,
+      placement,
+    }))
+    const elsewhere = at(3, box(40, 40, 50, 50))
+    expect(Find.filmChanges([at(1), at(3), elsewhere, at(5)], skipping, size, [])).toEqual([
+      { frame: 1, box: box(40, 40, 50, 50), video: elsewhere },
+      { frame: 1, box: box(5, 5, 6, 6), video: at(5) },
+    ])
     // Drawn twice at once, at two places: an occurrence each, over every frame, not one a frame.
     const beside = { ...placement, box: box(100, 0, 200, 100), shows: box(100, 0, 200, 100) }
     const twice: ReadonlyArray<Find.Shown> = [0, 1, 2].flatMap((frame) => [

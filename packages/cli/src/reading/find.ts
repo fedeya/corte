@@ -465,7 +465,11 @@ export const FilmOccurrence = Schema.Struct({
 })
 export type FilmOccurrence = typeof FilmOccurrence.Type
 
-/** Where a change in the video shows in a film: the film frame it first shows on, and where. */
+/**
+ * Where a change in the video shows in a film: the film frame it first shows on, and where. A change
+ * is the video's, a run of its changed frames as `corte find` gives it on the file, said once: a run
+ * the film plays slowly over several frames, a flash that comes and goes, is said where it starts.
+ */
 export const FilmChange = Schema.Struct({
   /** The film's frame it first shows on. */
   frame: Schema.Int,
@@ -515,6 +519,11 @@ export const filmOccurrences = (
       video: occurrence,
     }))
   })
+
+/** Whether two boxes share any of their area. */
+const overlap = (one: Box, other: Box) =>
+  Math.min(one.right, other.right) > Math.max(one.left, other.left) &&
+  Math.min(one.bottom, other.bottom) > Math.max(one.top, other.top)
 
 /** The drawings of the video by the film frame they're on. */
 export const byFrame = (shown: ReadonlyArray<Shown>): ReadonlyMap<number, ReadonlyArray<Shown>> => {
@@ -593,6 +602,12 @@ export const changeCandidates = (
     return inOrder.flatMap((at) => {
       if (at.source < first || at.source > (reach.get(playing.get(at) ?? 0) ?? last)) return []
       if (before(first, at, frames) === undefined) return []
+      // A later change at its place, before the frame this shows, is what the film shows there: the
+      // film skips from before both to after, and this one, a flash or one undone, it never shows.
+      const superseded = changes.some(
+        (other) => other.frames[0] > first && other.frames[0] <= at.source && overlap(other.box, change.box),
+      )
+      if (superseded) return []
       const changed = sofar[Math.min(at.source, last) - first] ?? change.box
       const box = at.placement === undefined ? undefined : onFrame(changed, size, at.placement)
       if (at.placement !== undefined && box === undefined) return []
