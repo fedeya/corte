@@ -5,7 +5,7 @@
 }
 
 .nav,
-.contents {
+.contents > div {
   display: flex;
   flex-wrap: wrap;
   gap: 4px 18px;
@@ -36,8 +36,7 @@
   border-color: var(--fg);
 }
 
-.nav a:hover,
-.poster:hover .action {
+.nav a:hover {
   text-decoration: underline;
 }
 
@@ -75,16 +74,21 @@
 }
 
 .featured,
-.charts,
+.clocks,
 .sources {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 14px;
 }
 
-.charts:has(> :only-child) {
-  grid-template-columns: minmax(0, 1fr);
-  max-width: 840px;
+.clocks {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.clocks > article {
+  padding: clamp(14px, 2vw, 24px);
+  border: 1px solid var(--rule);
+  background: var(--panel);
 }
 
 .poster {
@@ -98,6 +102,10 @@
 
 .poster:hover {
   border-color: var(--muted);
+}
+
+.poster:hover .action {
+  text-decoration: underline;
 }
 
 .cover {
@@ -120,15 +128,20 @@
   font: 500 11px / 1.4 var(--mono);
 }
 
+.poster > div {
+  border-top: 1px solid var(--rule);
+}
+
+.agentPoster > figure {
+  margin: 0;
+  padding: 12px clamp(16px, 2.4vw, 28px);
+}
+
 .poster > div,
 .callout,
 .agentBrief,
 .sources article {
   padding: clamp(16px, 2.4vw, 28px);
-}
-
-.poster > div {
-  border-top: 1px solid var(--rule);
 }
 
 .poster h2,
@@ -144,11 +157,6 @@
 .sources p {
   color: var(--soft);
   margin: 8px 0 14px;
-}
-
-.agentPoster > figure {
-  margin: 0;
-  padding: 12px clamp(16px, 2.4vw, 28px);
 }
 
 .counts {
@@ -199,7 +207,13 @@
 }
 
 .contents {
+  display: grid;
+  gap: 8px;
   margin-top: 14px;
+}
+
+.contents strong {
+  font-size: 13px;
 }
 
 .section {
@@ -217,39 +231,33 @@
 }
 
 .chart {
-  --tool-column: minmax(7ch, 1.02fr);
-  --time-column: minmax(8ch, 0.95fr);
-  --bar-column: minmax(0, 2.3fr);
+  --plot-columns: clamp(80px, 19vw, 160px) minmax(0, 1fr) clamp(68px, 11vw, 120px);
+  --edited-mark: light-dark(#116b69, #62d4c7);
   margin: 0;
-  padding: clamp(10px, 1.6vw, 18px);
+  padding: clamp(10px, 2.2vw, 24px);
   background: var(--panel);
   border: 1px solid var(--rule);
+  max-width: 880px;
 }
 
 .chart figcaption {
   font-weight: 700;
-  font-size: 17px;
-  margin: 0 0 12px;
+  font-size: clamp(16px, 2vw, 21px);
+  margin: 0 0 16px;
 }
 
-.chart figcaption small {
-  display: block;
-  color: var(--soft);
-  font: 500 11px / 1.5 var(--mono);
-}
-
-.axis,
-.bars li {
+.plotRow,
+.singlePlot .plotGroups > li {
   display: grid;
-  grid-template-columns: var(--tool-column) var(--bar-column) var(--time-column);
-  gap: 10px;
+  grid-template-columns: var(--plot-columns);
+  gap: clamp(6px, 2vw, 20px);
   align-items: center;
 }
 
 .axis {
-  margin: 0 0 8px;
-  color: var(--muted);
-  font: 500 10px var(--mono);
+  margin: 0 0 6px;
+  color: var(--soft);
+  font: 500 11px var(--mono);
 }
 
 .axis > div {
@@ -258,46 +266,68 @@
   justify-content: space-between;
 }
 
-.bars {
+.plotGroups {
   list-style: none;
   margin: 0;
   padding: 0;
 }
 
-.bars li {
+.plotGroups > li {
   border-top: 1px solid var(--rule);
-  min-height: 51px;
+  padding: 8px 0;
+}
+
+.singlePlot .plotRow:not(.axis) {
+  display: contents;
+}
+
+.singlePlot .condition {
+  display: none;
 }
 
 .toolName {
-  font-size: clamp(12px, 1.15vw, 16px);
-  font-weight: 650;
+  display: block;
+  font-size: clamp(13px, 1.5vw, 17px);
+  font-weight: 700;
+}
+
+.condition {
+  font-size: clamp(11px, 1.2vw, 14px);
+  color: var(--soft);
 }
 
 .track {
   position: relative;
   display: block;
-  height: 14px;
-  border-left: 1px solid var(--muted);
+  height: 18px;
+  border-inline: 1px solid var(--rule);
   background: linear-gradient(to right, transparent calc(50% - 0.5px), var(--rule) 50%, transparent calc(50% + 0.5px));
 }
 
-.bar,
-.dot {
+.range,
+.marker {
   position: absolute;
+  top: 50%;
 }
 
-.bar {
-  inset: 2px auto 2px 0;
-  background: var(--muted);
+.range {
+  height: 2px;
+  transform: translateY(-50%);
+  background: currentColor;
 }
 
-.dot {
-  width: 6px;
-  height: 6px;
+.marker {
+  width: 11px;
+  height: 11px;
   border-radius: 50%;
-  background: var(--fg);
-  transform: translateX(-50%);
+  border: 2px solid var(--panel);
+  background: currentColor;
+  transform: translate(-50%, -50%);
+}
+
+.plotRow + .plotRow .track,
+.plotRow + .plotRow .reading strong {
+  color: var(--edited-mark);
 }
 
 .reading,
@@ -308,7 +338,10 @@
 
 .reading {
   text-align: right;
-  padding: 6px 0;
+  padding: 4px 0;
+  line-height: 1.22;
+  font-size: clamp(14px, 1.5vw, 17px);
+  white-space: nowrap;
 }
 
 .reading strong,
@@ -318,7 +351,34 @@
 
 .reading small {
   color: var(--soft);
-  font-size: 10px;
+  font-size: 11px;
+}
+
+.runDetails {
+  font-size: 13px;
+  border-top: 1px solid var(--rule);
+  padding-top: 10px;
+}
+
+.runDetails summary {
+  cursor: pointer;
+  font-weight: 650;
+}
+
+.runDetails p,
+.runDetails dd {
+  color: var(--soft);
+}
+
+.runDetails dl {
+  display: grid;
+  gap: 10px;
+  margin-bottom: 4px;
+}
+
+.runDetails dd {
+  margin: 0;
+  font: 500 12px / 1.55 var(--mono);
 }
 
 .samples {
@@ -356,6 +416,16 @@
   background: var(--bg);
 }
 
+.sampleGrid figcaption small {
+  display: block;
+  font-size: 10px;
+  color: var(--soft);
+}
+
+.sampleGrid a {
+  display: block;
+}
+
 .sampleGrid img {
   display: block;
   width: 100%;
@@ -385,7 +455,7 @@
   gap: clamp(12px, 3vw, 32px);
   border: 1px solid var(--rule);
   background: var(--panel);
-  margin-bottom: 14px;
+  margin: 20px 0 14px;
 }
 
 .slate {
@@ -479,6 +549,14 @@
   font-family: var(--sans);
 }
 
+.attempts {
+  margin: 3px 0 0;
+  padding: 0;
+  list-style: none;
+  color: var(--soft);
+  font-size: 12px;
+}
+
 .disclosure {
   padding: 11px 14px;
   margin: 10px 0;
@@ -526,6 +604,36 @@
   margin: 0;
   color: var(--soft);
 }
+
+.clocks h3 {
+  margin: 0 0 10px;
+  font: 700 17px / 1.2 var(--sans);
+}
+
+.clocks dl {
+  margin: 0;
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 5px 10px;
+  font-size: 14px;
+}
+
+.clocks dt {
+  font-weight: 700;
+}
+
+.clocks dd {
+  margin: 0;
+  color: var(--soft);
+}
+
+.downloads {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px 14px;
+  padding-left: 22px;
+}
+
 .sources {
   margin-top: 14px;
 }
@@ -554,10 +662,13 @@
 
 @media (max-width: 820px) {
   .featured,
-  .charts,
   .sources,
   .agentBrief {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .clocks {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
   .agentRow {
@@ -571,6 +682,10 @@
   }
   .nav a {
     font-size: 11px;
+  }
+  .clocks,
+  .downloads {
+    grid-template-columns: minmax(0, 1fr);
   }
   .sampleGrid {
     grid-template-columns: repeat(2, minmax(0, 1fr));

@@ -112,24 +112,24 @@ const previews = renderTrials(previewLog)
 const browserTools = ["corte", "hyperframes", "remotion"] as const
 export const graphicsCharts = [
   chart("Export again", graphics, "prepared"),
-  chart("Save a color change and export", graphics, "source-edit"),
-]
+  chart("After color edit", graphics, "source-edit"),
+] as const
 export const stillCharts = [
-  chart("Draw one frame", stills, "still"),
-  chart("Save a color change and draw one frame", stills, "still-edit"),
-]
+  chart("Draw again", stills, "still"),
+  chart("After color edit", stills, "still-edit"),
+] as const
 export const footageChart = chart("Export picture and sound", footage, "prepared")
 export const orbitChart = chart("Draw the scene and export", orbit, "prepared")
 export const hybridChart = chart("Composite the layers and export", hybrid, "prepared")
 export const incrementalCharts = [
-  chart("Full export after the edit", incremental, "full-edit", ["corte"]),
-  chart("Incremental export after the edit", incremental, "incremental-edit", ["corte"]),
+  chart("Full export", incremental, "full-edit", ["corte"]),
+  chart("Incremental export", incremental, "incremental-edit", ["corte"]),
 ]
 export const variantChart = chart("Five MP4s with five different accents", variants, "variants")
 export const previewCharts = [
-  chart("Open on a correct frame", previews, "preview-open", browserTools),
-  chart("Save with the editor already open", previews, "preview-edit", browserTools),
-]
+  chart("Open editor", previews, "preview-open", browserTools),
+  chart("Save with tab open", previews, "preview-edit", browserTools),
+] as const
 export const variantPreparation = Schema.decodeSync(
   Schema.fromJsonString(Schema.Struct({ fframes: Schema.Finite, remotion: Schema.Finite })),
 )(variantPrep)

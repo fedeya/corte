@@ -78,6 +78,12 @@ const Heading = <M>(h: Html.H<M>, eyebrow: string, title: string, subtitle: stri
 
 const formatSeconds = (ms: number, precision = 2) => `${(ms / 1000).toFixed(precision)} s`
 const shotRoot = "/features/comparison"
+type ChartData = (typeof graphicsCharts)[number]
+type TimingRow = ChartData["rows"][number]
+type TimingGroup = {
+  readonly label: string
+  readonly lanes: ReadonlyArray<{ readonly condition: string; readonly row: TimingRow }>
+}
 
 const sampleTools = [
   { id: "corte", label: "corte" },
@@ -86,29 +92,30 @@ const sampleTools = [
   { id: "remotion", label: "Remotion" },
 ]
 
-const Frames = <M>(h: Html.H<M>, file: string, frame: number, description: string, provenance: string) =>
-  h.div
-    .class(styles.samples)
-    .children(
-      h.h3.children(`Same shot, four exports · frame ${frame}`),
-      h.p.children(`${description} ${provenance}`),
-      h.div
-        .class(styles.sampleGrid)
-        .children(
-          ...sampleTools.map(({ id, label }) =>
-            h.figure.children(
-              h.figcaption.children(label),
+const Frames = <M>(h: Html.H<M>, file: string, frame: number, description: string, run: string) =>
+  h.div.class(styles.samples).children(
+    h.h3.children(`Same shot, four exports · frame ${frame}`),
+    h.p.children(`${description} Each image comes from that tool’s own timed MP4. Select one to open the full PNG.`),
+    h.div.class(styles.sampleGrid).children(
+      ...sampleTools.map(({ id, label }) => {
+        const src = `${shotRoot}/${file}-${id}.png`
+        return h.figure.children(
+          h.figcaption.children(label, h.small.children(`Frame ${frame} · ${run}`)),
+          h.a
+            .attr("href", src)
+            .children(
               h.img.attrs({
-                src: `${shotRoot}/${file}-${id}.png`,
-                alt: `${description} Frame ${frame} from ${label}'s measured MP4.`,
+                src,
+                alt: `Open frame ${frame} from ${label}’s measured MP4 (${run}). ${description}`,
                 width: "480",
                 height: "270",
                 loading: "lazy",
               }),
             ),
-          ),
-        ),
-    )
+        )
+      }),
+    ),
+  )
 
 const Overview = <M>(h: Html.H<M>) =>
   h.div.children(
@@ -137,7 +144,9 @@ const Overview = <M>(h: Html.H<M>) =>
           h.div.children(
             h.p.class(styles.label).children("01 / Performance"),
             h.h2.children("How long does a render take?"),
-            h.p.children("Compare full exports and the wait for a correct frame after an edit."),
+            h.p.children(
+              "Compare full exports, what changes after an edit, and the wait for a correct frame in preview.",
+            ),
             h.span.class(styles.action).children("Explore render speed →"),
           ),
         ),
@@ -172,65 +181,105 @@ const Overview = <M>(h: Html.H<M>) =>
       .class(styles.callout)
       .children(
         h.div.children(
-          h.h2.children("Read the experiment"),
+          h.h2.children("How to read the results"),
           h.p.children(
-            "One Mac for the render timings. One session per workflow and phase in the dialogue study. Each result has its own test and raw records.",
+            "Every test has its own clock and pass criteria. ",
+            h.a
+              .attrs({ href: `${method.path}#limits`, rel: "external" })
+              .children("Creative quality hasn’t been rated."),
           ),
         ),
         h.a.class(styles.action).attr("href", method.path).children("Methodology & downloads →"),
       ),
   )
 
-type ChartData = (typeof graphicsCharts)[number]
-
-const Chart = <M>(h: Html.H<M>, chart: ChartData, limit: number) =>
-  h.figure.class(styles.chart).children(
-    h.figcaption.children(
-      chart.label,
-      h.small.children(`${chart.rows[0]?.attempted ?? 0} attempts per tool · median and range`),
-    ),
-    h.div
-      .class(styles.axis)
-      .attr("aria-hidden", "true")
-      .children(
-        h.div.children(h.span.children("0"), h.span.children(`${limit / 2000}`), h.span.children(`${limit / 1000} s`)),
-      ),
-    h.ul.class(styles.bars).children(
-      ...chart.rows.map(({ tool, median, values, attempted }) => {
-        const low = values.at(0)
-        const high = values.at(-1)
-        return h.li.children(
-          h.span.class(styles.toolName).children(tool),
-          h.span
-            .class(styles.track)
-            .attr("aria-hidden", "true")
-            .children(
-              median === undefined ? null : h.span.class(styles.bar).style({ width: `${(100 * median) / limit}%` }),
-              ...values.map((value, index) =>
-                h.span.class(styles.dot).style({ left: `${(100 * value) / limit}%`, top: `${1 + (index % 3) * 3}px` }),
-              ),
-            ),
-          h.span
-            .class(styles.reading)
-            .children(
-              h.strong.children(median === undefined ? "—" : formatSeconds(median)),
-              h.small.children(
-                low === undefined || high === undefined
-                  ? `0/${attempted} valid`
-                  : `${formatSeconds(low)} – ${formatSeconds(high)}${values.length === attempted ? "" : ` · ${values.length}/${attempted} valid`}`,
-              ),
-            ),
-        )
-      }),
-    ),
-  )
-
-const Charts = <M>(h: Html.H<M>, charts: ReadonlyArray<ChartData>) => {
-  const largest = Math.max(100, ...charts.flatMap((chart) => chart.rows.flatMap((row) => row.values)))
+const TimingPlot = <M>(h: Html.H<M>, title: string, groups: ReadonlyArray<TimingGroup>) => {
+  const largest = Math.max(100, ...groups.flatMap(({ lanes }) => lanes.flatMap(({ row }) => row.values)))
   const step = largest > 10_000 ? 5000 : largest > 2000 ? 1000 : 500
   const limit = Math.ceil(largest / step) * step
-  return h.div.class(styles.charts).children(...charts.map((chart) => Chart(h, chart, limit)))
+  const position = (ms: number) => `${(100 * ms) / limit}%`
+
+  return h.figure
+    .class(styles.chart, groups.every(({ lanes }) => lanes.length === 1) ? styles.singlePlot : undefined)
+    .children(
+      h.figcaption.children(title),
+      h.div
+        .class(styles.plotRow, styles.axis)
+        .attr("aria-hidden", "true")
+        .children(
+          h.div.children(
+            h.span.children("0"),
+            h.span.children(`${limit / 2000}`),
+            h.span.children(`${limit / 1000} s`),
+          ),
+        ),
+      h.ul.class(styles.plotGroups).children(
+        ...groups.map(({ label, lanes }) =>
+          h.li.children(
+            h.strong.class(styles.toolName).children(label),
+            ...lanes.map(({ condition, row: { median, values, attempted } }) => {
+              const low = values.at(0)
+              const high = values.at(-1)
+              return h.div.class(styles.plotRow).children(
+                h.span.class(styles.condition).children(condition),
+                h.span
+                  .class(styles.track)
+                  .attr("aria-hidden", "true")
+                  .children(
+                    low === undefined || high === undefined
+                      ? null
+                      : h.span.class(styles.range).style({ left: position(low), width: position(high - low) }),
+                    median === undefined ? null : h.span.class(styles.marker).style({ left: position(median) }),
+                  ),
+                h.span
+                  .class(styles.reading)
+                  .children(
+                    h.strong.children(median === undefined ? "—" : formatSeconds(median)),
+                    h.small.children(`${values.length}/${attempted} valid`),
+                  ),
+              )
+            }),
+          ),
+        ),
+      ),
+      h.details
+        .class(styles.runDetails)
+        .children(
+          h.summary.children("Times for individual runs"),
+          h.p.children("Passing times in ascending order. The counts above include failed attempts."),
+          h.dl.children(
+            ...groups.flatMap(({ label, lanes }) =>
+              lanes.map(({ condition, row }) =>
+                h.div.children(
+                  h.dt.children(condition === "" ? label : `${label} · ${condition}`),
+                  h.dd.children(
+                    row.values.length === 0
+                      ? "No passing runs"
+                      : row.values.map((ms) => formatSeconds(ms, 3)).join(" · "),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+    )
 }
+
+const ByTool = <M>(h: Html.H<M>, title: string, first: ChartData, afterEdit?: ChartData) =>
+  TimingPlot(
+    h,
+    title,
+    first.rows.map((row) => {
+      const edited = afterEdit?.rows.find((next) => next.tool === row.tool)
+      return {
+        label: row.tool,
+        lanes: [
+          { condition: afterEdit === undefined ? "" : first.label, row },
+          ...(edited === undefined || afterEdit === undefined ? [] : [{ condition: afterEdit.label, row: edited }]),
+        ],
+      }
+    }),
+  )
 
 const Download = <M>(h: Html.H<M>, name: keyof typeof trialFiles, label = "Download raw trials (JSONL)") =>
   h.a
@@ -244,21 +293,35 @@ const RenderResults = <M>(h: Html.H<M>) =>
       h,
       "01 / Render speed",
       "Time the render. Then time the edit.",
-      "Every tool starts from editable source and makes a new output. A bar shows the median; dots are individual valid runs. Shorter is faster.",
+      "Compare full MP4 exports, terminal PNGs and live preview separately. Each test uses the same task across the tools it measures.",
     ),
-    h.div.class(styles.runline).children("Apple M5 Max · macOS 27.0.1 · Each test has its own clock"),
+    h.p
+      .class(styles.runline)
+      .children(
+        "Apple M5 Max · ",
+        h.strong.children("Dot"),
+        " = median · ",
+        h.strong.children("Line"),
+        " = fastest to slowest passing run · Further left is faster",
+      ),
     h.nav
       .class(styles.contents)
       .attr("aria-label", "Render tests")
       .children(
-        h.a.attr("href", "#graphics").children("2D graphics"),
-        h.a.attr("href", "#footage").children("Footage + audio"),
-        h.a.attr("href", "#orbit").children("3D"),
-        h.a.attr("href", "#hybrid").children("Hybrid"),
-        h.a.attr("href", "#stills").children("Single frame"),
-        h.a.attr("href", "#incremental").children("Incremental export"),
-        h.a.attr("href", "#variants").children("Batch variants"),
-        h.a.attr("href", "#live-preview").children("Live preview"),
+        h.div.children(
+          h.strong.children("Export the whole film"),
+          h.a.attr("href", "#graphics").children("2D graphics"),
+          h.a.attr("href", "#footage").children("Footage + audio"),
+          h.a.attr("href", "#orbit").children("3D"),
+          h.a.attr("href", "#hybrid").children("Footage + 3D + captions"),
+        ),
+        h.div.children(
+          h.strong.children("Iterate on a project"),
+          h.a.attr("href", "#live-preview").children("Live preview"),
+          h.a.attr("href", "#stills").children("Terminal PNG"),
+          h.a.attr("href", "#incremental").children("Incremental export"),
+          h.a.attr("href", "#variants").children("Batch variants"),
+        ),
       ),
     h.section
       .class(styles.section)
@@ -271,19 +334,13 @@ const RenderResults = <M>(h: Html.H<M>) =>
           .children(
             "A 12-second silent spot at 1080p, 30 fps. The edit changes the accent color everywhere it appears.",
           ),
-        Charts(h, graphicsCharts),
         h.p
           .class(styles.insight)
           .children(
-            "fframes reused its Rust binary for a repeat export. After the same color edit it rebuilt that binary; corte reloaded the TypeScript source. Both exported the whole film again.",
+            "fframes had the lowest median for a repeat export; corte had the lowest after the edit. fframes had to rebuild its Rust binary after the change. Both exported the whole film.",
           ),
-        Frames(
-          h,
-          "graphics",
-          180,
-          "The middle shot is a bar chart with the revised blue accent.",
-          "Each thumbnail is extracted from that tool’s timed MP4, edit run 6.",
-        ),
+        ByTool(h, "Repeat export vs. export after a color edit", ...graphicsCharts),
+        Frames(h, "graphics", 180, "The middle shot is a bar chart with the revised blue accent.", "Edit run 6"),
         Download(h, "graphics-exports"),
       ),
     h.section
@@ -297,13 +354,13 @@ const RenderResults = <M>(h: Html.H<M>) =>
           .children(
             "Six seconds at 640×360, 30 fps. Two solid plates surround a four-second source trim. The checker reads embedded frame numbers and listens for the original tones in sync.",
           ),
-        Charts(h, [footageChart]),
+        ByTool(h, "Export the trimmed clip and its audio", footageChart),
         Frames(
           h,
           "footage",
           80,
           "The black and white cells on the magenta source give the checker the precise frame number.",
-          "Each thumbnail comes from that tool’s timed MP4, repeat run 1.",
+          "Repeat run 1",
         ),
         Download(h, "footage-exports"),
       ),
@@ -318,13 +375,13 @@ const RenderResults = <M>(h: Html.H<M>) =>
           .children(
             "Five seconds at 720p, 30 fps. Every tool draws two boxes as the camera orbits. The checker verifies where the foreground object crosses and covers the other one.",
           ),
-        Charts(h, [orbitChart]),
+        ByTool(h, "Render and encode the 3D scene", orbitChart),
         Frames(
           h,
           "orbit",
           74,
           "The amber piece is halfway across the teal box; compare shading and edges.",
-          "Each thumbnail comes from that tool’s timed MP4, repeat run 1.",
+          "Repeat run 1",
         ),
         Download(h, "orbit-exports"),
       ),
@@ -339,13 +396,13 @@ const RenderResults = <M>(h: Html.H<M>) =>
           .children(
             "The same six-second footage edit, now with a transparent 3D orbit in front of the clip and two timed captions. We check the original audio and frame code, plus 3D movement, caption changes and transparency.",
           ),
-        Charts(h, [hybridChart]),
+        ByTool(h, "Composite and encode all layers", hybridChart),
         Frames(
           h,
           "hybrid",
           95,
           "The magenta plate is the diagnostic footage. The boxes are rendered from editable 3D; the white text is the active cue.",
-          "Each frame comes from that tool’s timed MP4, repeat run 1.",
+          "Repeat run 1",
         ),
         Download(h, "hybrid-exports"),
       ),
@@ -358,9 +415,9 @@ const RenderResults = <M>(h: Html.H<M>) =>
         h.p
           .class(styles.intro)
           .children(
-            "Each tool's terminal command writes frame 180 of the 2D spot. The edit clock starts when the accent change is saved. A live editor left open is a separate test.",
+            "Each tool’s terminal command writes frame 180 of the 2D spot. The edit clock includes saving the color change. A live editor left open is a separate test.",
           ),
-        Charts(h, stillCharts),
+        ByTool(h, "PNG from the same source vs. after a color edit", ...stillCharts),
         Download(h, "graphics-stills"),
       ),
     h.section
@@ -374,7 +431,11 @@ const RenderResults = <M>(h: Html.H<M>) =>
           .children(
             "In corte, the same edit changes the closing accent and leaves the first two scenes intact. Both paths make a new MP4. The incremental path starts with a cache seeded by an earlier export.",
           ),
-        Charts(h, incrementalCharts),
+        TimingPlot(
+          h,
+          "Same end-card edit, two export modes",
+          incrementalCharts.map(({ label, rows }) => ({ label, lanes: rows.map((row) => ({ condition: "", row })) })),
+        ),
         h.p
           .class(styles.insight)
           .children(
@@ -393,7 +454,7 @@ const RenderResults = <M>(h: Html.H<M>) =>
           .children(
             "Each batch makes the same five MP4s, each with its own accent color passed as a runtime input. Three batches per tool. The chart sums the five export commands; one-time preparation is separate.",
           ),
-        Charts(h, [variantChart]),
+        ByTool(h, "Total render time for five MP4s", variantChart),
         h.p
           .class(styles.insight)
           .children(
@@ -412,7 +473,7 @@ const RenderResults = <M>(h: Html.H<M>) =>
           .children(
             "Open starts the editor server and visits it from an already-running Chrome. Save changes the accent while the tab stays open. A screenshot must contain the expected rendered colors; server readiness alone does not count.",
           ),
-        Charts(h, previewCharts),
+        ByTool(h, "Time to the first correct frame", ...previewCharts),
         h.p
           .class(styles.insight)
           .children(
@@ -422,7 +483,11 @@ const RenderResults = <M>(h: Html.H<M>) =>
       ),
     h.p
       .class(styles.references)
-      .children(h.a.attr("href", method.path).children("See exactly where the clocks start and stop →")),
+      .children(
+        h.a
+          .attrs({ href: `${method.path}#clocks`, rel: "external" })
+          .children("See exactly where the clocks start and stop →"),
+      ),
   )
 
 const CueMap = <M>(h: Html.H<M>) =>
@@ -463,27 +528,38 @@ const FollowupCase = <M>(h: Html.H<M>, test: (typeof agentFollowups)[number]) =>
       ),
       h.p.children(test.brief),
       h.div.class(styles.agentRows).children(
-        ...test.runs.map(({ tool, initial, revision }) =>
+        ...test.runs.map(({ tool, initial, revision, pairs }) =>
           h.article.class(styles.agentRow).children(
             h.h3.children(tool),
             h.dl.children(
+              h.div.children(
+                h.dt.children("Both phases"),
+                h.dd.class(styles.outcome).children(`${pairs}/${initial.length} rebuilt`),
+              ),
               ...[
-                { label: "Initial", trials: initial },
-                { label: "Revision", trials: revision },
+                { label: "Make the film", trials: initial },
+                { label: "Revise the film", trials: revision },
               ].map(({ label, trials }) =>
                 h.div.children(
                   h.dt.children(label),
                   h.dd
                     .class(styles.outcome)
                     .children(`${trials.filter((trial) => trial.replayPassed).length}/${trials.length} rebuilt`),
-                  h.small.children(
-                    trials
-                      .map((trial) => {
-                        if (trial.status === "skipped_after_invalid_initial") return "Skipped"
-                        if (trial.ms === undefined) return "Missing"
-                        return `${formatSeconds(trial.ms, 1)}${trial.replayPassed ? "" : " · failed"}`
-                      })
-                      .join(" / "),
+                  h.ul.class(styles.attempts).children(
+                    ...trials.map((trial) => {
+                      const result =
+                        trial.status === "skipped_after_invalid_initial"
+                          ? "Skipped"
+                          : trial.replayPassed
+                            ? "Passed"
+                            : trial.passed
+                              ? "Rebuild failed"
+                              : "Did not pass"
+                      return h.li.children(
+                        `#${trial.attempt} ${result}`,
+                        trial.ms === undefined ? "" : ` · ${formatSeconds(trial.ms, 1)}`,
+                      )
+                    }),
                   ),
                 ),
               ),
@@ -504,23 +580,35 @@ const AgentResults = <M>(h: Html.H<M>) =>
       h,
       "02 / Agent workflows",
       "Make a film. Revise it. Rebuild it.",
-      "Five workflows started with the same dialogue brief and three WAVs. Each fresh revision session had to replace the second take and insert a silent yellow shot.",
+      "Five workflows used the same model and task brief. A clean rebuild checks whether each delivery still works from the saved source, with no prior output.",
     ),
-    h.div
-      .class(styles.agentBrief)
+    h.nav
+      .class(styles.contents)
+      .attr("aria-label", "Agent studies")
       .children(
         h.div.children(
-          h.p.class(styles.label).children("Dialogue / One session per phase"),
+          h.a.attr("href", "#dialogue").children("Dialogue and WAV swap"),
+          h.a.attr("href", "#follow-ups").children("Rhythm and footage"),
+          h.a.attr("href", "#source-edits").children("Source edits"),
+          h.a.attrs({ href: `${method.path}#limits`, rel: "external" }).children("What we haven’t tested"),
+        ),
+      ),
+    h.div
+      .class(styles.agentBrief)
+      .attr("id", "dialogue")
+      .children(
+        h.div.children(
+          h.p.class(styles.label).children("Dialogue / One attempt per workflow"),
           h.h2.children("All five finished. Two handled another take automatically."),
           h.p.children(
-            "The third take replaced only the WAV. corte and Bash / FFmpeg read the length from the file; the other three submissions had fixed timings.",
+            "The agent replaced the second take and inserted a silent yellow shot. Then we swapped only the WAV for a longer take. corte and Bash / FFmpeg read its new length; the other three submissions kept their fixed timings.",
           ),
         ),
         CueMap(h),
       ),
     h.div
       .class(styles.runline)
-      .children("GPT‑6.2 Sol · Medium effort · 8 minutes per phase · Sessions ran concurrently"),
+      .children("GPT‑6.2 Sol · Medium effort · 8-minute limit per phase · Sessions ran concurrently"),
     h.div.class(styles.agentRows).children(
       ...dialogue.map(({ tool, initial, revision, retake }) =>
         h.article.class(styles.agentRow).children(
@@ -534,8 +622,10 @@ const AgentResults = <M>(h: Html.H<M>) =>
                 ? null
                 : h.div.children(
                     h.dt.children(label),
-                    h.dd.children(run.session === undefined ? "—" : formatSeconds(run.session.ms, 1)),
-                    h.small.children(run.replayPassed ? "Rebuilt and passed" : "Did not pass rebuild"),
+                    h.dd.class(styles.outcome).children(run.replayPassed ? "Rebuilt" : "Did not pass"),
+                    h.small.children(
+                      run.session === undefined ? "No session time" : `${formatSeconds(run.session.ms, 1)} in session`,
+                    ),
                   ),
             ),
             h.div.children(
@@ -550,25 +640,26 @@ const AgentResults = <M>(h: Html.H<M>) =>
     h.p
       .class(styles.references)
       .children(
-        "Session time includes reading, editing, rendering and checking. ",
-        Download(h, "dialogue-agents", "Session logs and check outcomes"),
+        "Session time includes reading, editing, rendering and checking. The rebuild and WAV swap are separate checks. ",
+        Download(h, "dialogue-agents", "Download dialogue trials"),
       ),
     h.section
       .class(styles.section)
       .attr("id", "follow-ups")
       .children(
-        h.p.class(styles.label).children("Two separate follow-up cohorts"),
+        h.p.class(styles.label).children("Two attempts per workflow on each brief"),
         h.h2.children("Rhythm and footage"),
         h.p
           .class(styles.intro)
           .children(
-            "Each workflow gets two fresh starts per brief. A revision starts only after the first film passes. Results count full attempts, including invalid and skipped phases; session durations appear in attempt order.",
+            "We counted an attempt only if both films passed and rebuilt. A revision starts only after the first film passes. Open a brief for the time and outcome of each session.",
           ),
         ...agentFollowups.map((test) => FollowupCase(h, test)),
         Download(h, "beat-footage-agents", "Download rhythm and footage sessions (JSONL)"),
       ),
     h.section
       .class(styles.section)
+      .attr("id", "source-edits")
       .children(
         h.p.class(styles.label).children("What the agent wrote"),
         h.h2.children("The same change in five sources"),
@@ -626,6 +717,45 @@ const AgentResults = <M>(h: Html.H<M>) =>
       ),
   )
 
+const clocks = [
+  {
+    title: "Repeat MP4 export",
+    anchor: "graphics",
+    start: "Launch a new command after a warm-up.",
+    stop: "Export command exits.",
+  },
+  {
+    title: "Full MP4 after a source edit",
+    anchor: "graphics",
+    start: "Just before writing the new color to source.",
+    stop: "Export command exits; any recompilation is included.",
+  },
+  {
+    title: "One terminal PNG",
+    anchor: "stills",
+    start: "Launch the still command, or start saving the edit.",
+    stop: "Still command exits.",
+  },
+  {
+    title: "Live browser preview",
+    anchor: "live-preview",
+    start: "Launch the server with Chrome running, or save with the tab open.",
+    stop: "Capture the first screenshot with the expected pixels.",
+  },
+  {
+    title: "Incremental MP4",
+    anchor: "incremental",
+    start: "Start saving the end-card change after the cache is seeded.",
+    stop: "Export command exits. Seeding is timed separately.",
+  },
+  {
+    title: "Five-variant batch",
+    anchor: "variants",
+    start: "Launch each of five commands after project preparation.",
+    stop: "Each command exits; add the five command times.",
+  },
+]
+
 const Method = <M>(h: Html.H<M>) =>
   h.div.children(
     Heading(
@@ -634,10 +764,37 @@ const Method = <M>(h: Html.H<M>) =>
       "What counts as a result?",
       "The local renderer tests and the agent study have different clocks. This page records what starts the clock, what passes, and what still needs testing.",
     ),
+    h.nav
+      .class(styles.contents)
+      .attr("aria-label", "Benchmark method")
+      .children(
+        h.div.children(
+          h.a.attr("href", "#clocks").children("Timing rules"),
+          h.a.attr("href", "#agent-method").children("Agent study"),
+          h.a.attr("href", "#downloads").children("Trial downloads"),
+          h.a.attr("href", "#limits").children("Still to measure"),
+        ),
+      ),
     h.section
       .class(styles.section)
+      .attr("id", "clocks")
       .children(
-        h.h2.children("Render tests"),
+        h.h2.children("Where each clock starts and stops"),
+        h.p
+          .class(styles.intro)
+          .children(
+            "We validate MP4s and PNGs after stopping the export clock. For live preview, seeing the correct frame is what stops the clock.",
+          ),
+        h.div
+          .class(styles.clocks)
+          .children(
+            ...clocks.map(({ title, anchor, start, stop }) =>
+              h.article.children(
+                h.h3.children(h.a.attrs({ href: `${render.path}#${anchor}`, rel: "external" }).children(title)),
+                h.dl.children(h.dt.children("Start"), h.dd.children(start), h.dt.children("Stop"), h.dd.children(stop)),
+              ),
+            ),
+          ),
         h.dl
           .class(styles.facts)
           .children(
@@ -645,13 +802,9 @@ const Method = <M>(h: Html.H<M>) =>
             h.dd.children("Apple M5 Max, 18 CPU cores, 36 GB memory, macOS 27.0.1. FFmpeg 9.0.2 checks the files."),
             h.dt.children("Versions"),
             h.dd.children("corte at 2bc5f84d; fframes 1.4.2; HyperFrames 0.10.15; Remotion 4.0.548."),
-            h.dt.children("Repeat export"),
+            h.dt.children("Prepared projects"),
             h.dd.children(
-              "The export command starts a new process after a warm-up. It can reuse disk caches or a compiled binary. The clock stops when the command returns.",
-            ),
-            h.dt.children("After an edit"),
-            h.dd.children(
-              "The clock also includes saving the same accent-color change. Timing stops at the new MP4 or PNG; the checker runs afterwards.",
+              "Repeat exports may reuse disk caches or a compiled binary. See each test for its exact conditions.",
             ),
             h.dt.children("Run order"),
             h.dd.children(
@@ -672,21 +825,47 @@ const Method = <M>(h: Html.H<M>) =>
       ),
     h.section
       .class(styles.section)
+      .attr("id", "agent-method")
       .children(
         h.h2.children("Agent study"),
         h.p
           .class(styles.intro)
           .children(
-            "Each workflow gets the same objective brief, assets, session limit and model. Tools and documentation are installed first. The revision runs in a fresh session against the original source with a new WAV. A clean replay uses the saved source and installed dependencies, with no earlier outputs.",
+            "Each workflow gets the same objective brief, assets, session limit and model. Tools and documentation are installed first. A fresh revision session starts from that workflow’s first delivery. A clean rebuild uses the saved source and installed dependencies with no earlier outputs.",
           ),
-          h.p
-            .class(styles.intro)
-            .children(
-              "The agent prompt disallowed internet access, but the sandbox did not enforce it. fframes used the CPU backend in that sandbox. Bash / FFmpeg was the general-purpose arm, with no video framework. The study has one start per workflow for dialogue and two each for rhythm and footage.",
-            ),
-          Download(h, "dialogue-agents", "Download dialogue results"),
-          " · ",
-          Download(h, "beat-footage-agents", "Download rhythm and footage results"),
+        h.p
+          .class(styles.intro)
+          .children(
+            "The agent prompt disallowed internet access, but the sandbox did not enforce it. fframes used the CPU backend in that sandbox. Bash / FFmpeg was the general-purpose arm, with no video framework. The study has one start per workflow for dialogue and two each for rhythm and footage.",
+          ),
+        h.p
+          .class(styles.intro)
+          .children(
+            "Session time runs from agent launch to exit. It includes reading, editing, rendering and any checks the agent runs. The benchmark’s own validation and clean rebuilds happen separately.",
+          ),
+      ),
+    h.section
+      .class(styles.section)
+      .attr("id", "downloads")
+      .children(
+        h.h2.children("Download the trials"),
+        h.p
+          .class(styles.intro)
+          .children("One JSON object per line. Includes failed trials and preflights where recorded."),
+        h.ul
+          .class(styles.downloads)
+          .children(
+            h.li.children(Download(h, "graphics-exports", "2D motion graphics")),
+            h.li.children(Download(h, "footage-exports", "Footage and audio")),
+            h.li.children(Download(h, "orbit-exports", "Editable 3D orbit")),
+            h.li.children(Download(h, "hybrid-exports", "Footage, 3D and captions")),
+            h.li.children(Download(h, "graphics-stills", "Terminal PNGs")),
+            h.li.children(Download(h, "graphics-preview", "Live browser preview")),
+            h.li.children(Download(h, "graphics-incremental", "Incremental MP4")),
+            h.li.children(Download(h, "graphics-variants", "Five-variant batches")),
+            h.li.children(Download(h, "dialogue-agents", "Dialogue agents")),
+            h.li.children(Download(h, "beat-footage-agents", "Rhythm and footage agents")),
+          ),
       ),
     h.section
       .class(styles.section)
@@ -705,8 +884,14 @@ const Method = <M>(h: Html.H<M>) =>
       ),
     h.section
       .class(styles.section)
+      .attr("id", "limits")
       .children(
         h.h2.children("Still to measure"),
+        h.p
+          .class(styles.intro)
+          .children(
+            "The checks tell us whether a film meets the fixture requirements. There are no blind human ratings yet, so these results don’t tell us which tool makes better-looking or better-sounding videos.",
+          ),
         h.ul
           .class(styles.roadmap)
           .children(
