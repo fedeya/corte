@@ -658,6 +658,9 @@ const inProcesses = Effect.fnUntraced(function* ({
   const sound = path.join(directory, "soundtrack.wav")
   const inputFile = Option.isSome(input) ? path.join(directory, "input.json") : undefined
   if (Option.isSome(input) && inputFile !== undefined) yield* fs.writeFileString(inputFile, JSON.stringify(input.value))
+  // A part is told its frames as `--range` reads them: from the scene's start when it's given
+  // `--scene`, from the film's otherwise; `offset` is where they are in the film.
+  const asked = span?.startFrame ?? 0
   const shares = Math.min(processes, count)
   const parts = Array.from({ length: shares }, (_, index) => {
     const from = Math.floor((count * index) / shares)
@@ -711,7 +714,7 @@ const inProcesses = Effect.fnUntraced(function* ({
                 backend,
                 "--silent",
                 "--range",
-                `${offset + from}:${offset + to}`,
+                `${asked + from}:${asked + to}`,
                 "--concurrency",
                 String(each),
                 ...(nest === undefined ? [] : ["--nest", nest]),
@@ -818,8 +821,9 @@ const planOf = Effect.fnUntraced(function* ({
   return plan
 })
 
-// A level as a card gets it: `null` where silence makes it infinite.
-const measured = (level: number) => (Number.isFinite(level) ? level : null)
+// A level as a card gets it: an infinity, which a Schema number doesn't carry, by name.
+const measured = (level: number): Cards.Decibels =>
+  Number.isFinite(level) ? level : level > 0 ? "Infinity" : "-Infinity"
 
 /** The card a render leaves on a terminal: its barcode, the file, and where the time went. */
 const renderedOf = Effect.fnUntraced(function* (
@@ -1370,6 +1374,14 @@ const check = Command.make(
               frame: firstFrame,
               severity,
               text: `${code}${shot === undefined ? "" : ` in ${shot}`}: ${message} (on ${frames} ${frames === 1 ? "frame" : `frames, to frame ${lastFrame}`})`,
+            })),
+          },
+          {
+            title: "Footage",
+            findings: report.footage.map(({ firstFrame, lastFrame, frames, severity, code, nest, shot, message }) => ({
+              frame: firstFrame,
+              severity,
+              text: `${nest === undefined ? "" : `nest ${nest}: `}${code}${shot === undefined ? "" : ` in ${shot}`}: ${message} (on ${frames} ${frames === 1 ? "frame" : `frames, to frame ${lastFrame}`})`,
             })),
           },
         ],

@@ -2,9 +2,11 @@ import * as Clock from "effect/Clock"
 import * as Config from "effect/Config"
 import * as Console from "effect/Console"
 import * as Effect from "effect/Effect"
+import * as Exit from "effect/Exit"
 import * as Option from "effect/Option"
 import * as Schedule from "effect/Schedule"
 import * as Schema from "effect/Schema"
+import * as Scope from "effect/Scope"
 import * as Stdio from "effect/Stdio"
 import type * as Footer from "./footer.ts"
 import * as Screen from "./screen.ts"
@@ -261,13 +263,12 @@ export const watch = <A, E, R>(plan: Plan, body: (monitor: Monitor) => Effect.Ef
       render.memory = yield* memory
       yield* show(true)
     })
-    const result = yield* Effect.scoped(
-      Effect.gen(function* () {
-        yield* sample
-        yield* Effect.forkScoped(Effect.repeat(sample, Schedule.spaced("250 millis")))
-        return yield* body(monitor)
-      }),
-    ).pipe(
+    // In a scope of its own: what `body` opens in its caller's scope stays open as long as that.
+    const sampling = yield* Scope.make()
+    yield* sample
+    yield* Effect.forkIn(Effect.repeat(sample, Schedule.spaced("250 millis")), sampling)
+    const result = yield* body(monitor).pipe(
+      Effect.ensuring(Scope.close(sampling, Exit.void)),
       Effect.ensuring(terminal.show(undefined)),
       // Stopped: where it got to.
       Effect.onInterrupt(() =>

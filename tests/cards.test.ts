@@ -55,6 +55,8 @@ const listened: Cards.Listen = {
   lines: [
     { startFrame: 0, margin: 8.3, who: "", text: "A ball, on the beat.", understood: 1 },
     { startFrame: 192, margin: 3.1, who: "BALL: ", text: "Made it!", understood: 0.5, heard: "Make it" },
+    { startFrame: 200, margin: "Infinity", who: "", text: "Alone at last." },
+    { startFrame: 220, margin: "-Infinity", who: "", text: "Too quiet to hear." },
   ],
 }
 
@@ -66,6 +68,7 @@ const checked: Cards.Check = {
   sections: [
     { title: "Not declared", findings: [{ frame: 3, severity: "error", text: "font Inter isn't declared" }] },
     { title: "The picture", findings: [{ frame: 90, severity: "warning", text: "text cut by the frame's edge" }] },
+    { title: "Footage", findings: [{ frame: 120, severity: "warning", text: "footage_unseen: heard, never drawn" }] },
   ],
 }
 
@@ -188,6 +191,9 @@ describe("a command's card", () => {
       expect(text).toContain("-18.0 LUFS")
       expect(text).toMatch(/\+3\.1 ✗ BALL: Made it! {2}heard “Make it”/)
       expect(text).toContain("The mix is quiet")
+      // A voice with nothing under it is clear; one too quiet to measure isn't.
+      expect(text).toMatch(/\+∞ ✓ Alone at last\./)
+      expect(text).toMatch(/−∞ ▲ Too quiet to hear\./)
     }),
   )
 
@@ -195,7 +201,8 @@ describe("a command's card", () => {
     Effect.gen(function* () {
       const text = (yield* drawn(checked)).join("\n")
       expect(text).toContain("✗ 1 thing to fix")
-      expect(text).toContain("▲ 1 to look at")
+      expect(text).toContain("▲ 2 to look at")
+      expect(text).toContain("footage_unseen: heard, never drawn")
       expect(text).toContain("00:00:00:03  font Inter isn't declared")
     }),
   )

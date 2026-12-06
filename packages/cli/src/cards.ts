@@ -23,8 +23,16 @@ export type Span = typeof Span.Type
 
 const Warning = Schema.Struct({ frame: Schema.Int, message: Schema.String })
 
-/** A level in decibels; `null` where there's none to measure: a silent mix, or nothing under a voice. */
-const Decibels = Schema.NullOr(Schema.Finite)
+/**
+ * A level in decibels, infinite where silence makes it so: a silent mix is `"-Infinity"`, a voice too
+ * quiet to measure stands `"-Infinity"` over what's under it, and one with nothing under it `"Infinity"`.
+ */
+export const Decibels = Schema.Union([Schema.Finite, Schema.Literals(["-Infinity", "Infinity"])])
+export type Decibels = typeof Decibels.Type
+
+/** A level as a number, infinities included. */
+export const level = (decibels: Decibels) =>
+  typeof decibels === "number" ? decibels : decibels === "Infinity" ? Infinity : -Infinity
 
 /** `corte frame`: the frame, where it is, and the file. */
 export const Frame = Schema.TaggedStruct("Frame", {
@@ -468,9 +476,8 @@ const decibels = (level: number) =>
 
 const listen = <M>(h: Tui.H<M>, facts: Listen, width: number) => {
   const span = Math.max(16, Math.min(48, width - 40))
-  // Silence is as quiet as it gets, and a voice with nothing under it stands clear of it.
-  const loudness = facts.loudness ?? -Infinity
-  const truePeak = facts.truePeak ?? -Infinity
+  const loudness = level(facts.loudness)
+  const truePeak = level(facts.truePeak)
   const close = Math.abs(loudness - facts.platform) <= 4
   const voice = Math.max(8, Math.min(20, Math.floor(span / 2)))
   return [
@@ -502,7 +509,7 @@ const listen = <M>(h: Tui.H<M>, facts: Listen, width: number) => {
           Tui.blank(h),
           Tui.line(h).children(Tui.dim(h, "voices, in dB over what plays under them")),
           ...facts.lines.map((each) => {
-            const margin = each.margin ?? Infinity
+            const margin = level(each.margin)
             const clear = margin >= facts.clear
             const mark =
               each.understood === undefined

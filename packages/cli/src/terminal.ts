@@ -6,6 +6,7 @@ import * as Option from "effect/Option"
 import * as Queue from "effect/Queue"
 import * as Schema from "effect/Schema"
 import * as Scope from "effect/Scope"
+import * as Stdio from "effect/Stdio"
 import * as Cards from "./cards.ts"
 import * as Footer from "./footer.ts"
 
@@ -140,7 +141,9 @@ const until = <Tag extends Reply["_tag"]>(
  * the terminal back when `effect` ends. Meanwhile what `effect` writes to the console is printed
  * above the footer, so the two never tear.
  */
-export const session = <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, Exclude<R, Terminal>> =>
+export const session = <A, E, R>(
+  effect: Effect.Effect<A, E, R>,
+): Effect.Effect<A, E, Exclude<R, Terminal> | Stdio.Stdio> =>
   Effect.scoped(
     Effect.gen(function* () {
       const scope = yield* Effect.scope
@@ -171,10 +174,13 @@ export const session = <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<
           }),
       })
       const base = yield* Console.Console
+      // The footer is on stderr: what goes there is printed above it, and what goes to stdout too
+      // when stdout is the same terminal; redirected, stdout keeps what's written to it.
+      const stdoutIsTerminal = yield* (yield* Stdio.Stdio).stdoutIsTerminal
       const above =
-        (write: (...args: ReadonlyArray<unknown>) => void) =>
+        (write: (...args: ReadonlyArray<unknown>) => void, stdout = false) =>
         (...args: ReadonlyArray<unknown>) => {
-          if (opened === undefined) write(...args)
+          if (opened === undefined || (stdout && !stdoutIsTerminal)) write(...args)
           else opened.send({ _tag: "Say", text: args.map(text).join(" ") })
         }
       const routed: Console.Console = {
@@ -182,15 +188,15 @@ export const session = <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<
         clear: () => base.clear(),
         count: (label) => base.count(label),
         countReset: (label) => base.countReset(label),
-        debug: above((...args) => base.debug(...args)),
+        debug: above((...args) => base.debug(...args), true),
         dir: (item: unknown, options?: unknown) => base.dir(item, options),
         dirxml: (...args: ReadonlyArray<unknown>) => base.dirxml(...args),
         error: above((...args) => base.error(...args)),
         group: (...args: ReadonlyArray<unknown>) => base.group(...args),
         groupCollapsed: (...args: ReadonlyArray<unknown>) => base.groupCollapsed(...args),
         groupEnd: () => base.groupEnd(),
-        info: above((...args) => base.info(...args)),
-        log: above((...args) => base.log(...args)),
+        info: above((...args) => base.info(...args), true),
+        log: above((...args) => base.log(...args), true),
         table: (data: unknown, properties?: ReadonlyArray<string>) => base.table(data, properties),
         time: (label) => base.time(label),
         timeEnd: (label) => base.timeEnd(label),
