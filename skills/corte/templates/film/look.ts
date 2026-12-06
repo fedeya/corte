@@ -1,6 +1,5 @@
 import { Cut, GoogleFonts, Video } from "corte"
 import { Option } from "effect"
-import { height, width } from "./timeline.ts"
 
 // The film's look in one place: its colors, its type, and what every shot shares. Until the look
 // is designed these are the grays of an animatic, on purpose: the palette, the faces and the
@@ -29,9 +28,15 @@ export const size = { hero: 168, title: 104, body: 60, small: 42 } as const
 /** How far from every edge anything that matters stays: 5 percent of a 1920×1080 frame. */
 export const safe = { x: 96, y: 54 } as const
 
-/** The whole frame, as a node's geometry: a node with no `at` starts at the top-left corner. */
-export const full = { width, height }
-export const center = { x: width / 2, y: height / 2 }
+/**
+ * A shot's frame: its ground painted edge to edge, and what it holds laid out over it. A shot
+ * lays its parts out by where they go in the frame, `align: "center"`, `{ x: "start", y: "end" }`,
+ * not by pixels, so it holds at 16:9 and at 9:16 alike.
+ */
+export const Frame = (h: Video.H, ground: string = color.ground) => h.group.style({ fill: ground })
+
+/** The safe area: the whole frame less the safe margins, for anything that must be read. */
+export const Safe = (h: Video.H) => h.group.geometry({ width: "fill", height: "fill" }).overlap({ padding: safe })
 
 export const clamp01 = (value: number) => Math.max(0, Math.min(1, value))
 export const lerp = (from: number, to: number, share: number) => from + (to - from) * share
