@@ -22,13 +22,13 @@ import {
 } from "../stage.ts"
 import { Roll } from "../strip.ts"
 
-// Part 1: ¡Corten! The director shouts, Clac claps, and the film is cut: the picture
+// Reel A, part 1: ¡Corten! The director shouts, Clac claps, and the film is cut: the picture
 // slips in the gate, a splice goes by, and the director is gone, all but his beret. Clac smiles;
 // for four frames, it doesn't. The card says who Clac is, and Clac's glove edits the card until
-// it says what Clac means. Then it takes the beret.
+// it says what Clac means. Then it takes the beret, and rubs its gloves.
 //
-//   bun run corte render examples/rollo/reel/Corten.ts --output examples/rollo/out/reel/1-corten.mp4
-//   bun run corte render examples/rollo/reel/tall/Corten.ts --output examples/rollo/out/tall/1-corten.mp4
+//   bun run corte render examples/rollo/reel/Corten.ts --output examples/rollo/out/reel/1.mp4
+//   bun run corte render examples/rollo/reel/tall/Corten.ts --output examples/rollo/out/tall/1.mp4
 
 const shoutAt = 1.5
 const clapAt = 2.5
@@ -43,8 +43,10 @@ const pull = 0.5
 /** When the card is left saying it, and goes dark. */
 const saidAt = grabs[1] + pull
 const darkCard = saidAt + 0.25
-const crowned = 11.75
-export const length = 12.5
+/** When the beret is on, and when Clac, wearing it, starts rubbing its gloves. */
+const crowned = 12
+const scheming = 13.1
+export const length = 14.5
 
 /**
  * Where everyone stands, and how big. Wide, Clac and the director face each other across the stage;
@@ -165,22 +167,45 @@ const Smile = (h: Video.H, f: Format, t: number, frame: number) => {
   )
 }
 
-/** Clac on the stage beside the beret, bending for it, and wearing it. */
+/**
+ * Clac on the stage beside the beret, bending for it, and wearing it; then, the beret on, rubbing
+ * its gloves, as the picture moves in on it.
+ */
 const Takes = (h: Video.H, f: Format, at: Staging, t: number) => {
   const { beretX, taker } = at
   const bob = Math.abs(Math.sin(Math.PI * t * 2))
   const bending = during(t, 11, crowned)
   const worn = t >= crowned
   const pop = worn ? Math.exp(-(t - crowned) * 10) : 0
+  // The beret on: a hop for joy, then the gloves.
+  const hop = during(t, crowned, crowned + 0.4) ? Math.sin(((t - crowned) / 0.4) * Math.PI) * 50 : 0
+  const rub = Math.sin(t * Math.PI * 6)
+  const closer = 1 + 0.3 * ramp(t, crowned + 0.4, length)
+  const clac = worn
+    ? t >= scheming
+      ? Crowned(h, "clac-scheme", taker.x + 4 * rub, taker.ground, 560 * taker.size, 1 - 0.012 * Math.abs(rub))
+      : Crowned(h, "clac-idle", taker.x, taker.ground - hop, 560 * taker.size, 1 - 0.02 * bob + 0.1 * pop)
+    : bending
+      ? Pose(h, "clac-bend", taker.x, taker.ground, 560 * taker.size)
+      : Pose(h, "clac-idle", taker.x, taker.ground, 560 * taker.size, 1 - 0.02 * bob)
+  // Into the picture, round a point on Clac's middle.
+  const focus = { x: taker.x, y: taker.ground - 280 * taker.size }
   return h.group(
     Stage(h, f),
-    Shadow(h, f, taker.x, 180 * taker.size, taker.ground + 4),
-    ...(worn ? [] : [Shadow(h, f, beretX, 60, taker.ground + 4), Beret(h, beretX, taker.ground, 0, 130 * taker.size)]),
-    worn
-      ? Crowned(h, "clac-idle", taker.x, taker.ground, 560 * taker.size, 1 - 0.02 * bob + 0.1 * pop)
-      : bending
-        ? Pose(h, "clac-bend", taker.x, taker.ground, 560 * taker.size)
-        : Pose(h, "clac-idle", taker.x, taker.ground, 560 * taker.size, 1 - 0.02 * bob),
+    h.group
+      .translateBy({ x: focus.x, y: focus.y })
+      .transform({ scale: closer })
+      .children(
+        h.group
+          .translateBy({ x: -focus.x, y: -focus.y })
+          .children(
+            Shadow(h, f, taker.x, (180 - hop * 0.6) * taker.size, taker.ground + 4),
+            ...(worn
+              ? []
+              : [Shadow(h, f, beretX, 60, taker.ground + 4), Beret(h, beretX, taker.ground, 0, 130 * taker.size)]),
+            clac,
+          ),
+      ),
   )
 }
 
@@ -402,6 +427,8 @@ export const sounds: ReadonlyArray<Cue> = [
   { at: darkCard, sound: foley.stab, gain: 0.6 },
   { at: darkCard + 0.2, sound: foley.chuckle1, gain: 0.8 },
   { at: crowned, sound: foley.tock, gain: 1.4 },
+  { at: crowned + 0.02, sound: foley.slideUp, gain: 0.4 },
+  { at: scheming + 0.15, sound: foley.chuckle2, gain: 0.8 },
 ]
 
 export default corten(wide).pipe(Composition.entry)

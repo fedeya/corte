@@ -1,5 +1,5 @@
 #!/bin/bash
-# Renders the reel's three films, then makes from them what the page scrubs through (scrub.sh).
+# Renders the reel's six films, then makes from them what the page scrubs through (scrub.sh).
 # FORMAT=tall renders the films staged for a phone held upright (reel/tall) instead, silent: the
 # page plays the same sounds under either picture.
 #   bash examples/rollo/scripts/reel.sh <the docs app> [part ...]
@@ -16,7 +16,7 @@ case "$format" in
   *) echo "FORMAT is wide or tall, not $format" >&2; exit 1 ;;
 esac
 mkdir -p "$out"
-parts=("0-leader:Leader" "1-corten:Corten" "2-cut:Cut")
+parts=("0-leader:Leader" "1-corten:Corten" "2-director:Director" "3-sees:Sees" "4-cast:Cast" "5-cut:Cut")
 for part in "${parts[@]}"; do
   name=${part%%:*}
   file=${part#*:}
