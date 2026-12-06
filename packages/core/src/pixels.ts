@@ -200,7 +200,7 @@ export type Inputs = ReadonlyMap<string, Canvas>
 
 /**
  * A rectangle in a canvas's pixels, from its top-left pixel: it can start before the canvas and
- * reach past it.
+ * reach past it, and between two of its pixels.
  *
  * @category filters
  */
@@ -226,7 +226,10 @@ export interface Placement {
  * The pixels a filter writes, and where the layer's box is in them. They hold what the frame shows
  * of the layer, plus what its filters read around it, so the box can start left of them when the
  * layer runs off the frame's left edge, or reach past them; the pattern a filter draws stays on
- * the layer as it moves when it's measured from `box`, in units of `scale`.
+ * the layer as it moves when it's measured from `box`, in units of `scale`. A layer whose pixels
+ * are the frame's, moved but not turned or scaled, lands on them as they are: its box starts
+ * between two pixels as it does on the frame, and a pattern of single pixels, measured from the
+ * pixel `box` starts nearest, moves with it in whole pixels and stays sharp.
  *
  * @category filters
  */

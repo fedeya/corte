@@ -743,3 +743,31 @@ it.effect("blurs a zoomed, turned picture in a layer as it draws it sharp, on ev
     }
   }).pipe(Effect.scoped, Effect.provide(services)),
 )
+
+it.effect("draws a layer at a fraction of a pixel as its children would draw without it, on resvg and Skia", () =>
+  Effect.gen(function* () {
+    // Its pixels are the frame's: they land on them as drawn, and its children keep their place to
+    // a fraction of a pixel, as they would without the layer.
+    const reference = yield* resvg()
+    const canvases = [reference.canvas]
+    if (skiaBuild) {
+      const skia = yield* Rasterizer.Rasterizer.pipe(Effect.provide(Skia.layer))
+      canvases.push(yield* skia.prepare(reference.loaded))
+    }
+    const shape = Scene.Ellipse({ at: { x: 60, y: 40 }, anchor: "center", width: 37, height: 23, fill: "#E04020" })
+    const at = (x: number, layered: boolean) =>
+      frame({
+        _tag: "Group",
+        at: { x, y: x / 3 },
+        width: 120,
+        height: 80,
+        ...(layered ? { layer: {} } : {}),
+        children: [shape],
+      })
+    for (const canvas of canvases) {
+      for (const x of [0.25, 0.5, 2.7, -3.3]) {
+        expect(difference(yield* canvas.rgba(at(x, true)), yield* canvas.rgba(at(x, false))), `at ${x}`).toBe(0)
+      }
+    }
+  }).pipe(Effect.provide(services)),
+)

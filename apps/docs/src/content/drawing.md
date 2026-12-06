@@ -189,6 +189,8 @@ Most of a frame is drawn once, as shapes, at the frame's full resolution. A laye
 - draw it at a lower `resolution`, a share of the frame's pixels across, and scale it back up as hard squares with `sampling: "pixelated"`;
 - run `filters` over its pixels.
 
+A layer at its full resolution, moved but not turned or scaled, has the frame's pixels: they land on the frame's as drawn, at any fraction of a pixel it moves by, so a dither or a grain stays as sharp on every frame. A layer that's turned or scaled, or drawn at a lower `resolution`, is resampled into the frame, smoothly unless `sampling: "pixelated"`.
+
 ```ts
 import { Scene, Video } from "corte"
 
