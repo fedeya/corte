@@ -40,6 +40,7 @@
     "./internal/native": "./src/internal/native.ts",
     "./internal/output": "./src/render/output.ts",
     "./internal/reading": "./src/speech/reading.ts",
+    "./internal/reuse": "./src/internal/reuse.ts",
     "./internal/rate": "./src/internal/rate.ts",
     "./internal/scenes": "./src/internal/scenes.ts",
     "./internal/source-threads": "./src/internal/source-threads.ts",

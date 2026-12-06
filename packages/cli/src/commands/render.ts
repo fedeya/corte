@@ -4,6 +4,7 @@ import * as Effect from "effect/Effect"
 import * as FileSystem from "effect/FileSystem"
 import * as Option from "effect/Option"
 import * as Path from "effect/Path"
+import * as Ref from "effect/Ref"
 import * as Schema from "effect/Schema"
 import * as Stream from "effect/Stream"
 import * as CliError from "effect/cli/CliError"
@@ -15,6 +16,7 @@ import * as Composition from "@corte/core/Composition"
 import * as Layout from "@corte/core/internal/layout"
 import * as MovieInternal from "@corte/core/internal/movie"
 import * as Rate from "@corte/core/internal/rate"
+import * as Reuse from "@corte/core/internal/reuse"
 import * as Movie from "@corte/core/Movie"
 import * as Rasterizer from "@corte/core/Rasterizer"
 import { answer, near, written } from "../terminal/answer.ts"
@@ -31,6 +33,7 @@ import * as Screen from "../terminal/screen.ts"
 import { backend, namedScene, range, sourceArgs } from "../flags.ts"
 import { prepare, rasterizer } from "../film.ts"
 import * as SourceThreads from "../sources/threads.ts"
+import * as Segments from "../segments.ts"
 
 const moviePath = Flag.File("output").pipe(
   Flag.withSchema(Schema.String.check(Schema.isPattern(/\.(mp4|mov|webm|gif)$/i))),
@@ -51,6 +54,16 @@ const processes = Flag.Int("processes").pipe(
       "for frames built in TypeScript, such as sources of pixels, which one process builds one at a time",
   ),
   Flag.withDefault(1),
+)
+
+const incremental = Flag.Boolean("incremental").pipe(
+  Flag.withDescription(
+    "For a revision of a film rendered before: join the stretches of movie earlier --incremental renders encoded " +
+      "whose frames are the same, read back the frames they drew the same, and draw and encode only the rest. " +
+      "A frame is the same when its Scene IR, images, fonts, size and renderer are, and its sources of pixels " +
+      "and videos give what they gave. The sound is mixed again every time",
+  ),
+  Flag.withDefault(false),
 )
 
 const seconds = (milliseconds: number) => `${(milliseconds / 1000).toFixed(3)}s`
@@ -261,6 +274,7 @@ const inProcesses = Effect.fnUntraced(function* ({
   processes,
   backend,
   concurrency,
+  incremental,
   prepared,
   count,
   offset,
@@ -278,6 +292,7 @@ const inProcesses = Effect.fnUntraced(function* ({
   readonly processes: number
   readonly backend: Rasterizer.Backend
   readonly concurrency: number | undefined
+  readonly incremental: boolean
   readonly prepared: Composition.Prepared<unknown>
   readonly count: number
   readonly offset: number
@@ -316,6 +331,8 @@ const inProcesses = Effect.fnUntraced(function* ({
     how: `${backend} · ${shares} processes × ${each}`,
     shares: parts,
   })
+  // What reusing frames did in each part, added up as they tell it.
+  const reused = yield* Ref.make(Reuse.empty)
   const { render } = yield* Monitor.watch(
     plan,
     Effect.fnUntraced(function* (monitor) {
@@ -357,6 +374,7 @@ const inProcesses = Effect.fnUntraced(function* ({
                 ...(nest === undefined ? [] : ["--nest", nest]),
                 ...(scene === undefined ? [] : ["--scene", scene]),
                 ...(inputFile === undefined ? [] : ["--input", inputFile]),
+                ...(incremental ? ["--incremental"] : []),
               ],
               { stdout: "ignore", env: { [Monitor.partVariable]: "1" }, extendEnv: true },
             ),
@@ -382,6 +400,7 @@ const inProcesses = Effect.fnUntraced(function* ({
                 })
               }
               if (read._tag === "Picture") return monitor.picture(index, read.picture)
+              if (read._tag === "Reused") return Ref.update(reused, (sum) => Reuse.add(sum, read.stats))
               tail.push(read.line)
               if (tail.length > 12) tail.shift()
               return Console.error(`${label} ${read.line}`)
@@ -438,6 +457,8 @@ const inProcesses = Effect.fnUntraced(function* ({
     yield* weightsOf(output, render),
   )
   const cpu = { ms: cpuMs, cores: yield* coresHere }
+  // The parts kept what they drew; the cache is pruned once, after all of them.
+  const reusing = incremental ? reusedOf(yield* Ref.get(reused), yield* Reuse.prune(), count, undefined) : undefined
   yield* answer(
     {
       output,
@@ -448,12 +469,14 @@ const inProcesses = Effect.fnUntraced(function* ({
       ...cpuJson(cpu, milliseconds),
       peakRssMiB: memory,
       processes: shares,
+      ...(reusing === undefined ? {} : { incremental: reusing.json }),
       ...spent.json,
       ...aloneJson(alone),
     },
     [
       `Wrote ${output} · ${seconds(finished - started)} in ${shares} processes`,
       `Prepare ${seconds(prepareMs)} · scene ${seconds(render.sceneMs)} · raster ${seconds(render.rasterMs)}`,
+      ...(reusing === undefined ? [] : [reusing.line]),
       cpuLine(cpu, milliseconds),
       `Peak RSS, the parts' added: ${memory.toFixed(1)} MiB`,
       ...spent.lines,
@@ -482,6 +505,81 @@ const cpuJson = (cpu: { readonly ms: number; readonly cores: number }, milliseco
 const cpuLine = (cpu: { readonly ms: number; readonly cores: number }, milliseconds: number) => {
   const { cpuSeconds, coresBusy } = cpuJson(cpu, milliseconds)
   return `Bun CPU ${cpuSeconds}s · ${coresBusy} of ${cpu.cores} cores busy`
+}
+
+/** Frames' or segments' entries after a render, as `--json` gives them. */
+const keptJson = (kept: Reuse.Kept) => ({
+  directory: kept.directory,
+  entries: kept.entries,
+  MiB: rounded(kept.bytes / 1024 ** 2, 1),
+  limitMiB: rounded(kept.limit / 1024 ** 2, 1),
+  evicted: kept.evicted,
+})
+
+/**
+ * What reusing frames did, as `--json` gives it and as a line: the segments joined as they were kept,
+ * the frames looked up, and what the cache keeps.
+ */
+const reusedOf = (
+  stats: Reuse.Stats,
+  kept: { readonly frames: Reuse.Kept; readonly segments: Reuse.Kept } | undefined,
+  count: number,
+  segmented: Segments.Segmented | undefined,
+) => {
+  const framesReused = segmented?.framesReused ?? 0
+  const json = {
+    frames: count,
+    hits: stats.hits,
+    misses: stats.misses,
+    changed: stats.changed,
+    rejected: stats.rejected,
+    unkept: stats.unkept,
+    rasterizationsAvoided: stats.hits + framesReused,
+    stored: stats.stored,
+    ...(stats.unstored === 0 ? {} : { unstored: stats.unstored }),
+    ...(segmented === undefined
+      ? {}
+      : {
+          segments: {
+            count: segmented.segments,
+            reused: segmented.reused,
+            framesReused,
+            encoded: segmented.segments - segmented.reused,
+            changed: stats.segments.changed,
+            rejected: stats.segments.rejected,
+            stored: stats.segments.stored,
+            unkept: stats.segments.unkept,
+            ...(stats.segments.unstored === 0 ? {} : { unstored: stats.segments.unstored }),
+          },
+          planSeconds: rounded(segmented.planMs / 1000, 3),
+        }),
+    keySeconds: rounded(stats.keyMs / 1000, 3),
+    readSeconds: rounded(stats.readMs / 1000, 3),
+    verifySeconds: rounded(stats.verifyMs / 1000, 3),
+    storeSeconds: rounded(stats.storeMs / 1000, 3),
+    ...(kept === undefined ? {} : { cache: { frames: keptJson(kept.frames), segments: keptJson(kept.segments) } }),
+  }
+  const mib = (bytes: number) => rounded(bytes / 1024 ** 2, 1)
+  const line = [
+    `Reused ${stats.hits + framesReused} of ${count} frames`,
+    ...(segmented === undefined
+      ? []
+      : [`${segmented.reused} of ${segmented.segments} segments joined as kept, ${framesReused} frames`]),
+    `read ${stats.hits} · drew ${stats.misses}`,
+    ...(stats.changed + stats.segments.changed === 0
+      ? []
+      : [`${stats.changed + stats.segments.changed} whose sources or videos drew otherwise`]),
+    ...(stats.unkept === 0 ? [] : [`${stats.unkept} not kept, their sources drawing from inputs`]),
+    ...(stats.rejected + stats.segments.rejected === 0
+      ? []
+      : [`${stats.rejected + stats.segments.rejected} unreadable entries made again`]),
+    ...(kept === undefined
+      ? []
+      : [
+          `cache ${mib(kept.frames.bytes + kept.segments.bytes)} MiB of ${mib(kept.frames.limit + kept.segments.limit)} MiB`,
+        ]),
+  ].join(" · ")
+  return { json, line }
 }
 
 /** What the monitor needs to know of a render before it starts. */
@@ -565,7 +663,7 @@ const renderedOf = Effect.fnUntraced(function* (
 
 export const render = Command.make(
   "render",
-  { ...sourceArgs, scene: namedScene, range, output: moviePath, backend, concurrency, silent, processes },
+  { ...sourceArgs, scene: namedScene, range, output: moviePath, backend, concurrency, silent, processes, incremental },
   Effect.fn("CLI.render")(
     function* ({
       composition,
@@ -577,6 +675,7 @@ export const render = Command.make(
       concurrency,
       silent,
       processes,
+      incremental,
       backend: backendName,
     }) {
       // The CPU loading corte took, which the render's isn't.
@@ -611,6 +710,7 @@ export const render = Command.make(
           processes,
           backend: backendName,
           concurrency: Option.getOrUndefined(concurrency),
+          incremental,
           prepared,
           count,
           offset,
@@ -620,7 +720,10 @@ export const render = Command.make(
         })
       }
       const parallel = Option.getOrUndefined(concurrency) ?? (yield* MovieInternal.defaultConcurrency)
-      const { backend } = yield* Rasterizer.Rasterizer
+      const rasterizing = yield* Rasterizer.Rasterizer
+      const { backend } = rasterizing
+      // With --incremental, frames are drawn through the cache: those it has are read, the rest drawn and kept.
+      const cache = incremental ? Option.some(yield* Reuse.make()) : Option.none<Reuse.Reuse>()
       const plan = yield* planOf({
         composition,
         prepared,
@@ -632,15 +735,39 @@ export const render = Command.make(
       })
       const selection = { scene: named, span }
       const transparent = MovieInternal.transparent(MovieInternal.formatOf(output) ?? "mp4")
+      const drawing = Option.match(cache, { onNone: () => rasterizing, onSome: ({ through }) => through(rasterizing) })
       // Movie.render, with the monitor watching each frame on its way to FFmpeg.
       const {
-        result: [wallTime, encoder],
+        result: [wallTime, { encoder, segmented }],
         render,
       } = yield* Monitor.watch(plan, (monitor) =>
         Effect.gen(function* () {
           if (monitor.mode === "lines") {
             yield* Console.error(
               `Rendering ${named === undefined ? "" : `${named} · `}${count} frames · ${width}×${height} at ${Rate.format(fps)} · ${backend} · ${parallel} at once`,
+            )
+          }
+          // Reusing, a movie that can be joined from pieces is rendered in segments, kept encoded;
+          // a part of a render in processes leaves that to the render that joins the parts.
+          if (Option.isSome(cache) && MovieInternal.formatOf(output) !== "gif" && monitor.mode !== "part") {
+            return yield* Effect.timed(
+              Effect.gen(function* () {
+                yield* monitor.begin
+                const segmented = yield* Segments.render({
+                  prepared,
+                  cache: cache.value,
+                  rasterizer: drawing,
+                  span: { startFrame: offset, durationInFrames: count },
+                  scene: named,
+                  selection: span,
+                  output,
+                  silent,
+                  parallel,
+                  monitor,
+                  measured,
+                })
+                return { encoder: segmented.encoder, segmented }
+              }).pipe(Effect.withTracer(measured.tracer)),
             )
           }
           return yield* Effect.timed(
@@ -666,6 +793,8 @@ export const render = Command.make(
               Stream.run(Movie.sink(prepared, { ...selection, output, audio: !silent })),
               // The encoder takes as many threads as frames are in flight: this process's share of the cores.
               Effect.provideService(MovieInternal.FramesInFlight, parallel),
+              Effect.provideService(Rasterizer.Rasterizer, drawing),
+              Effect.map((encoder) => ({ encoder, segmented: undefined })),
               Effect.withTracer(measured.tracer),
             ),
           )
@@ -682,6 +811,17 @@ export const render = Command.make(
       // A part of a render in processes leaves measuring a frame alone and weighing the file to the
       // render that joins the parts.
       const part = (yield* Monitor.detect).mode === "part"
+      // A part marks what it read as just used, so the parent's pruning drops it last, tells its
+      // parent what it reused, and leaves pruning the cache to it.
+      const reusing = Option.isNone(cache)
+        ? undefined
+        : part
+          ? yield* cache.value.touch.pipe(
+              Effect.andThen(cache.value.stats),
+              Effect.flatMap((stats) => Console.error(Monitor.reusedPart(stats))),
+              Effect.as(undefined),
+            )
+          : reusedOf(yield* cache.value.stats, yield* cache.value.prune, count, segmented)
       const alone = part
         ? undefined
         : yield* Monitor.spinning("measuring the slowest frame alone", aloneOf(prepared, breakdown))
@@ -715,12 +855,14 @@ export const render = Command.make(
           ...(encoder === undefined ? {} : { ffmpeg: encoder }),
           ...(onThreads.size === 0 ? {} : { sourcesOnThreads: Object.fromEntries(onThreads) }),
           peakRssMiB: rss,
+          ...(reusing === undefined ? {} : { incremental: reusing.json }),
           ...spent.json,
           ...aloneJson(alone),
         },
         [
           `Wrote ${output} · ${seconds(prepMs + wallMs)} total`,
           `Prepare ${seconds(prepMs)} · scene ${seconds(render.sceneMs)} · raster ${seconds(render.rasterMs)}`,
+          ...(reusing === undefined ? [] : [reusing.line]),
           ...(encoder === undefined
             ? []
             : [
@@ -766,6 +908,10 @@ export const render = Command.make(
     {
       command: "corte render Film.ts --scene title --silent --output out/title.mp4",
       description: "One shot, without sound",
+    },
+    {
+      command: "corte render Film.ts --output out/film.mp4 --incremental --json",
+      description: "A revision, reusing the frames earlier renders drew that are the same",
     },
     {
       command: "corte render Film.ts --output out/film.mp4 --processes 4 --json",
