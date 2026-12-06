@@ -47,6 +47,9 @@
     "image-size": "2.3.0",
     "wawoff2": "2.0.1"
   },
+  "devDependencies": {
+    "@types/wawoff2": "1.0.2"
+  },
   "peerDependencies": {
     "onnxruntime-node": ">=1.21.0",
     "phonemizer": ">=1.2.1"
@@ -61,8 +64,5 @@
   },
   "optionalDependencies": {
     "corte-space-darwin-arm64": "workspace:*"
-  },
-  "devDependencies": {
-    "@types/wawoff2": "1.0.2"
   }
 }

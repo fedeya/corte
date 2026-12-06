@@ -40,7 +40,7 @@ repository.
 
 - Colors are `#RRGGBB` only. Transparency is `opacity`, on the node, group, stop or stroke.
 - Fonts are values declared in `assets.fonts`, one face each: `GoogleFonts.Inter({ weight: 700 })`
-  downloads once into corte's cache; `Assets.font("Brand", url)` is a **static** TTF or OTF file
+  downloads once into corte's cache; `Assets.font("Brand", url)` is a **static** TTF, OTF, WOFF or WOFF2 file
   of your own (a variable font draws differently in resvg and Skia: `references/tools.md`). Set
   one with `.style({ font: Bold })`; the first declared is the default, and a film that declares
   none is set in Google's Inter. corte never reads system fonts. Text `y` is the baseline, not

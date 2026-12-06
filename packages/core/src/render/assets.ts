@@ -21,7 +21,7 @@ import * as Rate from "../internal/rate.ts"
 import * as Fonts from "../internal/fonts.ts"
 import { FontDownloadError, isFontFile, type FontFile } from "../internal/fonts.ts"
 import * as Vector from "../internal/vector.ts"
-import * as Woff from "../internal/woff.ts"
+import * as FontFiles from "../internal/font-files.ts"
 import type * as Timeline from "../internal/timeline.ts"
 import type * as Pixels from "../pixels.ts"
 import type * as Sound from "../sound.ts"
@@ -71,7 +71,7 @@ export class SameFaceError extends Schema.TaggedError<SameFaceError>("corte/Asse
 }) {
   override get message(): string {
     const { family, weight, style } = this.face
-    return `"${this.first}" and "${this.second}" are the same face (${family} ${weight} ${style}); declare it once`
+    return `"${this.first}" and "${this.second}" are the same face to the renderers (${family} ${weight} ${style}), which tell faces apart only by family, weight and style: declare one of them`
   }
 }
 
@@ -101,6 +101,33 @@ export class NotAFontError extends Schema.TaggedError<NotAFontError>("corte/Asse
 }) {
   override get message(): string {
     return `"${this.asset}" is not a font corte can read (${Metrics.describeProblem(this.problem)}): ${this.path}`
+  }
+}
+
+/**
+ * A declared font file doesn't hold the face asked for: a collection of faces (TTC, OTC) declared
+ * without `face`, which says which of them to use, or a `face` the file holds no face by. `faces`
+ * lists the faces it holds, by their full and PostScript names.
+ *
+ * @category errors
+ */
+export class FaceNotFoundError extends Schema.TaggedError<FaceNotFoundError>("corte/Assets/FaceNotFoundError")(
+  "FaceNotFoundError",
+  {
+    asset: Schema.String,
+    path: Schema.String,
+    face: Schema.optionalKey(Schema.String),
+    faces: Schema.Array(Schema.Struct({ full: Schema.String, postscript: Schema.optionalKey(Schema.String) })),
+  },
+) {
+  override get message(): string {
+    const faces = this.faces
+      .map(({ full, postscript }) => (postscript === undefined ? `"${full}"` : `"${full}" (${postscript})`))
+      .join(", ")
+    const first = this.faces[0]?.full ?? "…"
+    return this.face === undefined
+      ? `"${this.asset}" is a collection of ${this.faces.length} faces, ${this.path}: say which with Assets.font("${this.asset}", file, { face: "${first}" }), by its full or PostScript name. Its faces: ${faces}`
+      : `"${this.asset}" asks for the face "${this.face}", which ${this.path} doesn't hold. Its faces, by full and PostScript name: ${faces}`
   }
 }
 
@@ -287,6 +314,7 @@ export class AssetError extends Schema.TaggedError<AssetError>("corte/Assets/Ass
     SameFaceError,
     AssetUnreadableError,
     NotAFontError,
+    FaceNotFoundError,
     NotAnImageError,
     UnsupportedSvgError,
     NotAFileError,
@@ -311,18 +339,26 @@ export class AssetError extends Schema.TaggedError<AssetError>("corte/Assets/Ass
 type Source = string | URL
 
 /**
- * A font file, TTF, OTF or WOFF2, for a composition to set text in: one face, under a name. Make it once,
- * as a value, declare it in the composition's `assets.fonts`, and set text in it with
- * `.style({ font: Brand })`. The name is what an imported SVG's text names it by: an SVG asking for
- * `font-family="Arial"` is set in the face named `Arial`. Google Fonts' faces come from `GoogleFonts`.
- * A WOFF2, a web page's own font, is unwrapped into corte's cache when the assets load; a WOFF of the
- * first version fails with `NotAFontError`, saying to use the TTF or OTF it was made from.
+ * A font file, TTF, OTF, WOFF or WOFF2, for a composition to set text in: one face, under a name.
+ * Make it once, as a value, declare it in the composition's `assets.fonts`, and set text in it with
+ * `.style({ font: Brand })`. The name is yours: it's what an imported SVG's text names it by, so an
+ * SVG asking for `font-family="Arial"` is set in the face named `Arial`, whatever the file holds.
+ * Google Fonts' faces come from `GoogleFonts`. A web page's own font, WOFF or WOFF2, is unwrapped
+ * into corte's cache when the assets load.
+ *
+ * A collection of faces (TTC, OTC), as Noto's CJK fonts are, needs `face`: which of them, by its
+ * full or PostScript name ("Noto Sans CJK JP Bold", "NotoSansCJKjp-Bold"), as CSS's `local()`
+ * names one. Without it, or with a name the file holds no face by, loading fails with
+ * `FaceNotFoundError`, which lists the faces. On a file of one face, `face` checks it's the one.
  *
  * ```ts
  * import { Assets, GoogleFonts } from "corte"
  *
  * export const Brand = Assets.font("Brand", new URL("./Brand-Bold.otf", import.meta.url))
  * export const Body = GoogleFonts.Inter()
+ * export const Kanji = Assets.font("Kanji", new URL("./NotoSansCJK.ttc", import.meta.url), {
+ *   face: "Noto Sans CJK JP Bold",
+ * })
  *
  * // Text that names no font is set in the first.
  * export const assets: Assets.Options = { fonts: [Body, Brand] }
@@ -330,7 +366,21 @@ type Source = string | URL
  *
  * @category constructors
  */
-export const font = (name: string, file: Source): FontFile => Fonts.make(name, { _tag: "File", file })
+export const font = (name: string, file: Source, options?: FontOptions): FontFile =>
+  Fonts.make(name, { _tag: "File", file, ...(options?.face === undefined ? {} : { face: options.face }) })
+
+/**
+ * How `Assets.font` reads its file.
+ *
+ * @category models
+ */
+export interface FontOptions {
+  /**
+   * Which face of the file, by its full or PostScript name ("Helvetica Bold", "Helvetica-Bold"):
+   * needed for a collection of faces (TTC, OTC); on a file of one face, checked against it.
+   */
+  readonly face?: string
+}
 
 const ImageFileTypeId = "~corte/Assets/ImageFile"
 
@@ -552,8 +602,8 @@ export interface Options<Sources extends Pixels.Any = Pixels.Source<never>> {
 }
 
 /**
- * A declared font, loaded: its name, the face renderers know it by, and its file, which for a WOFF2
- * is the TrueType or OpenType file unwrapped from it in corte's cache.
+ * A declared font, loaded: its name, the face renderers know it by, and its file, which for a WOFF,
+ * a WOFF2 or a collection is the file of one face made from it in corte's cache.
  *
  * @category models
  */
@@ -743,6 +793,41 @@ const pathOf = (source: Source) =>
     return typeof source === "string" ? path.resolve(source) : yield* path.fromFileUrl(source)
   })
 
+// Whether a failure is one of a font file's, unwrapped or cut out, rather than an AssetError.
+const isUnwrapFailure = (failure: unknown): failure is FontFiles.UnwrapFailure =>
+  Predicate.isTagged(failure, "Malformed") || Predicate.isTagged(failure, "Unwritable")
+
+// The face `face` names, by its full or PostScript name, of the faces a file holds: the only one
+// of a file of one face when `face` is left out.
+const faceOf = Effect.fnUntraced(function* (
+  asset: string,
+  path: string,
+  face: string | undefined,
+  faces: ReadonlyArray<Uint8Array>,
+) {
+  const named = faces.map((bytes, index) => ({ index, bytes, names: Metrics.namesOf(bytes) }))
+  const wanted = face?.toLowerCase()
+  const found =
+    wanted === undefined
+      ? named.length === 1
+        ? named[0]
+        : undefined
+      : named.find(({ names }) => names?.full?.toLowerCase() === wanted || names?.postscript?.toLowerCase() === wanted)
+  if (found !== undefined) return found
+  return yield* new AssetError({
+    reason: new FaceNotFoundError({
+      asset,
+      path,
+      ...(face === undefined ? {} : { face }),
+      faces: named.flatMap(({ names }) =>
+        names?.full === undefined
+          ? []
+          : [{ full: names.full, ...(names.postscript === undefined ? {} : { postscript: names.postscript }) }],
+      ),
+    }),
+  })
+})
+
 /**
  * Reads the declared fonts, in fallback order (the default first): their files, downloading Google
  * faces into corte's cache, their faces and their metrics. One name is one face: the same font
@@ -789,17 +874,30 @@ export const fonts = Effect.fn("Assets.fonts")(function* (options: Pick<Options,
       const read = yield* fs.readFile(file).pipe(Effect.mapError(unreadable(file)))
       const notAFont = (problem: Metrics.Problem) =>
         new AssetError({ reason: new NotAFontError({ asset: name, path: file, problem }) })
-      // A web font's tables, unwrapped: renderers read a WOFF2 from the TrueType file it holds.
-      const kind = Woff.container(read)
-      if (kind === "woff") return yield* notAFont("Woff")
-      const { path, bytes } =
-        kind === "woff2"
-          ? yield* Woff.unwrapWoff2(read).pipe(
-              Effect.mapError((failure) =>
-                failure._tag === "Malformed" ? notAFont("Malformed") : unreadable(failure.path)(failure.cause),
-              ),
-            )
-          : { path: file, bytes: read }
+      const failed = (failure: FontFiles.UnwrapFailure) =>
+        failure._tag === "Malformed" ? notAFont("Malformed") : unreadable(failure.path)(failure.cause)
+      // A web font unwrapped, and a collection's face cut out, into a file of one face in corte's
+      // cache: renderers read that.
+      const face = origin._tag === "File" ? origin.face : undefined
+      const { path, bytes } = yield* Effect.gen(function* () {
+        const kind = FontFiles.container(read)
+        const unwrapped =
+          kind === "woff" || kind === "woff2"
+            ? yield* FontFiles.kept(
+                kind,
+                yield* FontFiles.hashOf(read),
+                kind === "woff" ? FontFiles.unwrapWoff(read) : FontFiles.unwrapWoff2(read),
+              )
+            : { path: file, bytes: read }
+        // A WOFF2 may hold a collection too.
+        if (FontFiles.container(unwrapped.bytes) !== "collection") {
+          if (face !== undefined) yield* faceOf(name, file, face, [unwrapped.bytes])
+          return unwrapped
+        }
+        const chosen = yield* faceOf(name, file, face, yield* FontFiles.faces(unwrapped.bytes))
+        const hash = yield* FontFiles.hashOf(unwrapped.bytes)
+        return yield* FontFiles.kept("collection", `${hash}-${chosen.index}`, Effect.succeed(chosen.bytes))
+      }).pipe(Effect.catchIf(isUnwrapFailure, (failure) => Effect.fail(failed(failure))))
       const metrics = yield* Metrics.parse(bytes, name).pipe(Effect.mapError(({ problem }) => notAFont(problem)))
       return { name, face: metrics.face, path, bytes, metrics }
     }),
@@ -820,7 +918,7 @@ export const fonts = Effect.fn("Assets.fonts")(function* (options: Pick<Options,
 
 const sameOrigin = (a: Fonts.FontOrigin, b: Fonts.FontOrigin) =>
   a._tag === "File" && b._tag === "File"
-    ? String(a.file) === String(b.file)
+    ? String(a.file) === String(b.file) && a.face === b.face
     : a._tag === "Google" && b._tag === "Google"
       ? a.family === b.family && a.weight === b.weight && a.style === b.style
       : false

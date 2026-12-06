@@ -54,7 +54,8 @@ describe("answers", () => {
     ).toEqual({
       code: "asset_error",
       reason: "same_face_error",
-      message: '"Inter" and "Body" are the same face (Inter 600 normal); declare it once',
+      message:
+        '"Inter" and "Body" are the same face to the renderers (Inter 600 normal), which tell faces apart only by family, weight and style: declare one of them',
     })
     const noGpu = new Pixels.GpuError({
       reason: new Pixels.GpuNotInstalledError({ platform: "linux-x64", cause: new Error("not found") }),

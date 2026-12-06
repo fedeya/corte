@@ -63,7 +63,9 @@ it.effect("names fonts by any key: the SVG names the face the file holds", () =>
     ])
     const twice = yield* Effect.flip(Assets.fonts({ fonts: [Assets.font("A", inter), Assets.font("B", inter)] }))
     expect(twice.reason).toMatchObject({ _tag: "SameFaceError", first: "A", second: "B" })
-    expect(twice.message).toBe('"A" and "B" are the same face (Inter 600 normal); declare it once')
+    expect(twice.message).toBe(
+      '"A" and "B" are the same face to the renderers (Inter 600 normal), which tell faces apart only by family, weight and style: declare one of them',
+    )
   }).pipe(Effect.provide(services)),
 )
 
@@ -241,35 +243,199 @@ it.effect("draws a film without text with no font offline, and names the text an
   ).pipe(Effect.scoped, Effect.provide(services)),
 )
 
-it.effect(
-  "unwraps a WOFF2 into corte's cache once, and sets it as the font it holds; refuses a WOFF, saying what to use",
-  () =>
-    withCache(
-      Effect.gen(function* () {
-        const woff2 = new URL("./fixtures/JetBrainsMono-Medium.woff2", import.meta.url)
-        const options = { fonts: [Assets.font("Inter", inter), Assets.font("Web", woff2)] }
-        const first = yield* Assets.fonts(options)
-        expect(first.files[1]?.face).toEqual({ family: "JetBrains Mono", weight: 500, style: "normal" })
-        expect(first.files[1]?.path).toMatch(/fonts\/woff2\/[0-9a-f]{64}\.ttf$/)
-        // Read from the cache the second time: the same file.
-        const again = yield* Assets.fonts(options)
-        expect(again.files[1]?.path).toBe(first.files[1]?.path)
-        // Set as the TrueType it was made from is.
-        const web = yield* resvg(options)
-        const ttf = yield* resvg({ fonts: [Assets.font("Inter", inter), Assets.font("Web", mono.path)] })
-        expect((yield* web.look(line("Web"))).inkColumns()).toEqual((yield* ttf.look(line("Web"))).inkColumns())
+// A font's tables, by the directory of its sfnt at `at`: tag, checksum and bytes.
+const tablesOf = (bytes: Uint8Array, at = 0) => {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+  return {
+    flavor: view.getUint32(at),
+    tables: Array.from({ length: view.getUint16(at + 4) }, (_, index) => {
+      const record = at + 12 + index * 16
+      const offset = view.getUint32(record + 8)
+      return {
+        tag: view.getUint32(record),
+        checksum: view.getUint32(record + 4),
+        data: bytes.slice(offset, offset + view.getUint32(record + 12)),
+      }
+    }),
+  }
+}
 
-        const fs = yield* FileSystem.FileSystem
-        const folder = yield* fs.makeTempDirectoryScoped()
-        yield* fs.writeFile(`${folder}/Old.woff`, new TextEncoder().encode("wOFF\u0000\u0001\u0000\u0000"))
-        const old = yield* Effect.flip(Assets.fonts({ fonts: [Assets.font("Old", `${folder}/Old.woff`)] }))
-        expect(old.reason).toMatchObject({ _tag: "NotAFontError", problem: "Woff" })
-        expect(old.message).toContain("it's WOFF, which corte doesn't unwrap: use the TTF or OTF it was made from")
-        yield* fs.writeFile(`${folder}/Broken.woff2`, new TextEncoder().encode("wOF2 and nothing a font holds"))
-        const broken = yield* Effect.flip(Assets.fonts({ fonts: [Assets.font("Broken", `${folder}/Broken.woff2`)] }))
-        expect(broken.reason).toMatchObject({ _tag: "NotAFontError", problem: "Malformed" })
-      }),
-    ).pipe(Effect.scoped, Effect.provide(services)),
+const padded = (length: number) => (length + 3) & ~3
+
+const deflate = (data: Uint8Array) =>
+  Effect.promise(
+    async () =>
+      new Uint8Array(
+        await new Response(
+          new Blob([Uint8Array.from(data)]).stream().pipeThrough(new CompressionStream("deflate")),
+        ).arrayBuffer(),
+      ),
+  )
+
+// A WOFF of a TrueType file, as the WOFF 1.0 specification lays one out: each table compressed
+// where that makes it smaller, stored as it is where not.
+const woffOf = Effect.fnUntraced(function* (ttf: Uint8Array) {
+  const { flavor, tables } = tablesOf(ttf)
+  const stored = yield* Effect.forEach(tables, (table) =>
+    Effect.map(deflate(table.data), (packed) => ({
+      ...table,
+      stored: packed.length < table.data.length ? packed : table.data,
+    })),
+  )
+  const header = 44 + 20 * stored.length
+  const out = new Uint8Array(header + stored.reduce((total, { stored }) => total + padded(stored.length), 0))
+  const view = new DataView(out.buffer)
+  view.setUint32(0, 0x77_4f_46_46)
+  view.setUint32(4, flavor)
+  view.setUint32(8, out.length)
+  view.setUint16(12, stored.length)
+  view.setUint32(16, 12 + 16 * tables.length + tables.reduce((total, { data }) => total + padded(data.length), 0))
+  let at = header
+  stored.forEach(({ tag, checksum, data, stored }, index) => {
+    const record = 44 + index * 20
+    view.setUint32(record, tag)
+    view.setUint32(record + 4, at)
+    view.setUint32(record + 8, stored.length)
+    view.setUint32(record + 12, data.length)
+    view.setUint32(record + 16, checksum)
+    out.set(stored, at)
+    at += padded(stored.length)
+  })
+  return out
+})
+
+// A collection of fonts, as a TTC lays one out: a header, then each face's table directory
+// pointing into the tables that follow.
+const collectionOf = (fonts: ReadonlyArray<Uint8Array>) => {
+  const read = fonts.map((bytes) => tablesOf(bytes))
+  const directories = read.map(({ tables }) => 12 + 16 * tables.length)
+  const header = 12 + 4 * fonts.length
+  let at = header + directories.reduce((total, size) => total + size, 0)
+  const placed = read.map(({ tables }) =>
+    tables.map((table) => {
+      const offset = at
+      at += padded(table.data.length)
+      return { ...table, offset }
+    }),
+  )
+  const out = new Uint8Array(at)
+  const view = new DataView(out.buffer)
+  view.setUint32(0, 0x74_74_63_66)
+  view.setUint32(4, 0x00_01_00_00)
+  view.setUint32(8, fonts.length)
+  let directory = header
+  read.forEach(({ flavor }, face) => {
+    view.setUint32(12 + face * 4, directory)
+    view.setUint32(directory, flavor)
+    view.setUint16(directory + 4, placed[face]?.length ?? 0)
+    placed[face]?.forEach(({ tag, checksum, data, offset }, index) => {
+      const record = directory + 12 + index * 16
+      view.setUint32(record, tag)
+      view.setUint32(record + 4, checksum)
+      view.setUint32(record + 8, offset)
+      view.setUint32(record + 12, data.length)
+      out.set(data, offset)
+    })
+    directory += directories[face] ?? 0
+  })
+  return out
+}
+
+it.effect("unwraps a WOFF2 and a WOFF into corte's cache once, and sets each as the font it holds", () =>
+  withCache(
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const folder = yield* fs.makeTempDirectoryScoped()
+      const ttf = yield* fs.readFile(fileURLToPath(mono.path))
+      yield* fs.writeFile(`${folder}/Mono.woff`, yield* woffOf(ttf))
+      const woff2 = new URL("./fixtures/JetBrainsMono-Medium.woff2", import.meta.url)
+      const options = { fonts: [Assets.font("Inter", inter), Assets.font("Web", woff2)] }
+      const old = { fonts: [Assets.font("Inter", inter), Assets.font("Web", `${folder}/Mono.woff`)] }
+      const first = yield* Assets.fonts(options)
+      expect(first.files[1]?.face).toEqual({ family: "JetBrains Mono", weight: 500, style: "normal" })
+      expect(first.files[1]?.path).toMatch(/fonts\/woff2\/[0-9a-f]{64}\.ttf$/)
+      const woff = yield* Assets.fonts(old)
+      expect(woff.files[1]?.face).toEqual({ family: "JetBrains Mono", weight: 500, style: "normal" })
+      expect(woff.files[1]?.path).toMatch(/fonts\/woff\/[0-9a-f]{64}\.ttf$/)
+      // A WOFF holds the tables of the file it was made from, byte for byte.
+      const unwrapped = tablesOf(woff.files[1]?.bytes ?? new Uint8Array()).tables
+      const made = [...tablesOf(ttf).tables].sort((a, b) => a.tag - b.tag)
+      const same = (a: Uint8Array, b: Uint8Array | undefined) =>
+        a.length === b?.length && a.every((byte, index) => byte === b[index])
+      expect(unwrapped.length).toBe(made.length)
+      expect(unwrapped.every(({ data }, index) => same(data, made[index]?.data))).toBe(true)
+      // Read from the cache the second time: the same files.
+      expect((yield* Assets.fonts(options)).files[1]?.path).toBe(first.files[1]?.path)
+      expect((yield* Assets.fonts(old)).files[1]?.path).toBe(woff.files[1]?.path)
+      // Nothing left beside them but the files themselves.
+      const name = (path: string | undefined) => path?.split("/").at(-1)
+      const kept = (path: string | undefined) => fs.readDirectory(path?.replace(/\/[^/]+$/, "") ?? "")
+      expect(yield* kept(woff.files[1]?.path)).toEqual([name(woff.files[1]?.path)])
+      expect(yield* kept(first.files[1]?.path)).toEqual([name(first.files[1]?.path)])
+      // Set as the TrueType they were made from is.
+      const ttfLine = yield* (yield* resvg({
+        fonts: [Assets.font("Inter", inter), Assets.font("Web", mono.path)],
+      })).look(line("Web"))
+      expect((yield* (yield* resvg(options)).look(line("Web"))).inkColumns()).toEqual(ttfLine.inkColumns())
+      expect((yield* (yield* resvg(old)).look(line("Web"))).inkColumns()).toEqual(ttfLine.inkColumns())
+
+      yield* fs.writeFile(`${folder}/Broken.woff2`, new TextEncoder().encode("wOF2 and nothing a font holds"))
+      const broken = yield* Effect.flip(Assets.fonts({ fonts: [Assets.font("Broken", `${folder}/Broken.woff2`)] }))
+      expect(broken.reason).toMatchObject({ _tag: "NotAFontError", problem: "Malformed" })
+      yield* fs.writeFile(`${folder}/Broken.woff`, new TextEncoder().encode("wOFF\u0000\u0001\u0000\u0000"))
+      const short = yield* Effect.flip(Assets.fonts({ fonts: [Assets.font("Short", `${folder}/Broken.woff`)] }))
+      expect(short.reason).toMatchObject({ _tag: "NotAFontError", problem: "Malformed" })
+    }),
+  ).pipe(Effect.scoped, Effect.provide(services)),
+)
+
+it.effect("cuts the face `face` names out of a collection, under any name, and lists the faces when it's missing", () =>
+  withCache(
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const folder = yield* fs.makeTempDirectoryScoped()
+      const ttc = `${folder}/Both.ttc`
+      yield* fs.writeFile(
+        ttc,
+        collectionOf([yield* fs.readFile(fileURLToPath(inter)), yield* fs.readFile(fileURLToPath(mono.path))]),
+      )
+      // By its full name or its PostScript name, under a name of the film's own.
+      const loaded = yield* Assets.fonts({
+        fonts: [
+          Assets.font("Code", ttc, { face: "JetBrains Mono Medium" }),
+          Assets.font("Title", ttc, { face: "Inter-SemiBold" }),
+        ],
+      })
+      expect(loaded.files.map(({ name, face }) => [name, face.family])).toEqual([
+        ["Code", "JetBrains Mono"],
+        ["Title", "Inter"],
+      ])
+      expect(loaded.files[0]?.path).toMatch(/fonts\/collection\/[0-9a-f]{64}-1\.ttf$/)
+      expect(loaded.files[1]?.path).toMatch(/fonts\/collection\/[0-9a-f]{64}-0\.ttf$/)
+      // Set as the file the face came from is.
+      const cut = yield* resvg({ fonts: [Assets.font("Code", ttc, { face: "JetBrains Mono Medium" })] })
+      const whole = yield* resvg({ fonts: [Assets.font("Code", mono.path)] })
+      expect((yield* cut.look(line("Code"))).inkColumns()).toEqual((yield* whole.look(line("Code"))).inkColumns())
+
+      const faces = '"Inter SemiBold" (Inter-SemiBold), "JetBrains Mono Medium" (JetBrainsMono-Medium)'
+      const missing = yield* Effect.flip(Assets.fonts({ fonts: [Assets.font("Code", ttc)] }))
+      expect(missing.reason).toMatchObject({ _tag: "FaceNotFoundError", asset: "Code" })
+      expect(missing.message).toBe(
+        `"Code" is a collection of 2 faces, ${ttc}: say which with Assets.font("Code", file, { face: "Inter SemiBold" }), by its full or PostScript name. Its faces: ${faces}`,
+      )
+      const wrong = yield* Effect.flip(Assets.fonts({ fonts: [Assets.font("Code", ttc, { face: "Helvetica" })] }))
+      expect(wrong.message).toBe(
+        `"Code" asks for the face "Helvetica", which ${ttc} doesn't hold. Its faces, by full and PostScript name: ${faces}`,
+      )
+      // On a file of one face, `face` checks it.
+      const single = yield* Effect.flip(
+        Assets.fonts({ fonts: [Assets.font("Code", mono.path, { face: "JetBrains Mono Bold" })] }),
+      )
+      expect(single.reason).toMatchObject({ _tag: "FaceNotFoundError", face: "JetBrains Mono Bold" })
+      const right = yield* Assets.fonts({ fonts: [Assets.font("Code", mono.path, { face: "JetBrainsMono-Medium" })] })
+      expect(right.files[0]?.path).toBe(fileURLToPath(mono.path))
+    }),
+  ).pipe(Effect.scoped, Effect.provide(services)),
 )
 
 it.effect("sets text in Google's Inter when a film declares no font, downloaded once into corte's cache", () =>
