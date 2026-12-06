@@ -41,7 +41,7 @@ It also warns of footage that's heard and never drawn, or drawn on after its sou
 
 `render` draws one frame per core at a time; `--concurrency` changes that. The output is the same either way.
 
-Views and pixel sources written in TypeScript run on one thread per process. When they're the bottleneck, `--processes 4` splits the frames among four processes and joins the parts without re-encoding. A GIF always renders in one process, since its palette comes from every frame.
+A pixel source given `draw` that takes a while is drawn on threads of its own, one for each frame drawn at once; `--json` counts its frames there in `sourcesOnThreads`. Views, and sources given `prepare`, run on one thread per process. When they're the bottleneck, `--processes 4` splits the frames among four processes and joins the parts without re-encoding. A GIF always renders in one process, since its palette comes from every frame.
 
 ```sh
 corte render Film.ts --output film.mp4 --backend skia-cpu --processes 4
