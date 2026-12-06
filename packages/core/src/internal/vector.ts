@@ -117,6 +117,14 @@ export interface Fonts {
 
 // Families CSS names by what they look like, which fall back to the default font as they should.
 const generic = /^(?:serif|sans-serif|monospace|cursive|fantasy|system-ui|ui-[a-z-]+|emoji|math|fangsong)$/i
+/**
+ * A font family as CSS reads it: bare when each of its words is a CSS identifier, quoted otherwise.
+ * A word such as the `2P` of "Press Start 2P" can't stand bare, and a renderer that reads CSS by the
+ * letter, as usvg does, drops the whole family for its fallback.
+ */
+export const cssFamily = (name: string, quote = "'"): string =>
+  name.split(" ").every((word) => /^-?[\p{L}_][\p{L}\p{N}_-]*$/u.test(word)) ? name : `${quote}${name}${quote}`
+
 // What CSS lets any property take, a family's included: it says where the value comes from, not a font.
 const cssWide = /^(?:inherit|initial|unset|revert|revert-layer)$/i
 
@@ -210,7 +218,7 @@ const withFonts = (text: string, fonts: Fonts) => {
     if (asked.length > 0 && !named.some((name) => faces.has(name.toLowerCase())) && drawsText && styles) {
       missing.add(asked[0] ?? "")
     }
-    const listed = named.map((name) => (/^[\p{L}_][\p{L}\p{N}_ -]*$/u.test(name) ? name : `${quote}${name}${quote}`))
+    const listed = named.map((name) => cssFamily(name, quote))
     return `${listed.join(", ")}${priority}`
   }
   // The `font` shorthand, which resvg doesn't read, is written out as the longhands it stands for,

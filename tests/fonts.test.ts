@@ -6,7 +6,7 @@ import { inter } from "../examples/hello-video/settings.ts"
 import { HttpClient } from "effect/http"
 import { TestClock } from "effect/testing"
 import { Assets, GoogleFonts, Rasterizer, Scene, Skia, Video } from "corte"
-import { fonts, google, mono, resvg, services, withCache } from "./support.ts"
+import { fonts, google, Inter, mono, resvg, services, withCache } from "./support.ts"
 import * as Metrics from "../packages/core/src/text/metrics.ts"
 
 const line = (family?: string) =>
@@ -634,4 +634,27 @@ it.effect.skipIf(!skiaBuild)("draws a film without text with no font on Skia too
       expect(error).toMatchObject({ _tag: "TextWithoutFontError", node: "r.1" })
     }),
   ).pipe(Effect.scoped, Effect.provide(services)),
+)
+
+it.effect.skipIf(!skiaBuild)("sets a family CSS reads only quoted, such as Press Start 2P, on both backends", () =>
+  Effect.gen(function* () {
+    // `2P` isn't a CSS identifier, so the family is quoted: read bare, usvg falls back to Inter.
+    const pixel = new URL("../examples/cuadro/assets/fonts/PressStart2P-Regular.ttf", import.meta.url)
+    const options = { fonts: [Inter, Assets.font("Pixel", pixel)] }
+    const { look, loaded } = yield* resvg(options)
+    const frame = line("Pixel")
+    const drawn = yield* look(frame)
+    expect(drawn.svg).toContain(`font-family="'Press Start 2P'"`)
+    const skia = yield* (yield* Rasterizer.Rasterizer.pipe(Effect.provide(Skia.layer))).prepare(loaded)
+    const rgba = yield* skia.rgba(frame)
+    const lastInk = (pixels: Uint8Array) => {
+      for (let x = frame.width - 1; x >= 0; x--) {
+        for (let y = 0; y < frame.height; y++) if ((pixels[(y * frame.width + x) * 4] ?? 0) > 128) return x
+      }
+      return -1
+    }
+    // Eight glyphs of a wide pixel face run far past where Inter's would end, on both backends alike.
+    expect(lastInk(drawn.pixels)).toBeGreaterThan(250)
+    expect(Math.abs(lastInk(rgba) - lastInk(drawn.pixels))).toBeLessThanOrEqual(1)
+  }).pipe(Effect.scoped, Effect.provide(services)),
 )
