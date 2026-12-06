@@ -289,4 +289,70 @@ describe("a nest's clip in the mix", () => {
       expect(layout.timing.sounds[0]?.through).toHaveLength(1)
     }),
   )
+
+  // A nest of one two-second shot, played by `clip` in the film: its sounds and lines mixed.
+  const nested = <E>(inside: Effect.Effect<unknown, E, Film.Timeline>, clip: Footage.NestPlayOptions) =>
+    Effect.gen(function* () {
+      const prepared = yield* Composition.prepare(
+        Film.composition({
+          video,
+          timeline: () =>
+            Effect.gen(function* () {
+              const bed = yield* Film.nest("bed", Film.shot(Black, Effect.andThen(inside, Effect.sleep("2 seconds"))), {
+                size: { width: 20, height: 20 },
+              })
+              yield* Film.shot(
+                Show,
+                Effect.gen(function* () {
+                  const played = yield* Footage.play(bed, clip)
+                  yield* Film.until(played.end)
+                  return { clip: played }
+                }),
+              )
+            }),
+        }),
+        undefined,
+      ).pipe(Effect.provide(services))
+      const layout = prepared.layout
+      if (layout === undefined) return yield* Effect.die("no layout")
+      const audio = mix({ clips: soundtrack(layout, prepared.video.fps), video: prepared.video })
+      return (second: number) => [
+        audio[0]?.[Math.round(second * sampleRate)] ?? 0,
+        audio[1]?.[Math.round(second * sampleRate)] ?? 0,
+      ]
+    })
+
+  it.effect("keeps a sound's fade out where the nest has it when its clip cuts the nest sooner", () =>
+    Effect.gen(function* () {
+      // A two-second sound fading out over its last half second, of which the clip plays the first.
+      const at = yield* nested(Sound.play(steady("hum"), { fadeOut: "0.5 seconds" }), { to: "1 second" })
+      for (const second of [0.6, 0.9]) expect(at(second)[0]).toBeCloseTo(middle, 6)
+    }),
+  )
+
+  it.effect("plays a sound's ring past a stop when its clip starts in it", () =>
+    Effect.gen(function* () {
+      // Stopped half a second in, ringing to a second; the clip plays from 0.75 s.
+      const at = yield* nested(
+        Effect.gen(function* () {
+          const track = yield* Sound.play(steady("hum"), { fadeOut: "0.5 seconds" })
+          yield* Effect.sleep("0.5 seconds")
+          yield* track.stop
+        }),
+        { from: "0.75 seconds" },
+      )
+      // Halfway through its fade, 30 dB down, and silent past it.
+      expect(at(0.0)[0]).toBeCloseTo(middle * 10 ** (-30 / 20), 4)
+      expect(at(0.3)[0]).toBe(0)
+    }),
+  )
+
+  it.effect("pans one channel the same through a nest's clip whether its pan is a number or still points", () =>
+    Effect.gen(function* () {
+      const still = yield* nested(Sound.play(steady("hum"), { pan: [["0 seconds", 0]] }), { pan: -1 })
+      const number = yield* nested(Sound.play(steady("hum"), { pan: 0 }), { pan: -1 })
+      expect(still(0.5)[0]).toBeCloseTo(number(0.5)[0] ?? 0, 9)
+      expect(number(0.5)[0]).toBeCloseTo(level, 6)
+    }),
+  )
 })

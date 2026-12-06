@@ -92,7 +92,7 @@ const fadesOf = (
 /** A nest's clip a sound or a line is heard through, as a stage of its way into the mix. */
 const stageOf = (outer: Through): Stage => {
   const origin = outer.origin ?? outer.start
-  const out = seconds(outer.ringsTo ?? outer.end)
+  const out = seconds(outer.fadesBy ?? outer.ringsTo ?? outer.end)
   return {
     fade: fadesOf(outer.fadeIn, outer.fadeOut, origin, out),
     filters: outer.filters,
@@ -195,9 +195,15 @@ const samplesOf = (
   const perSample = Moment.flicksPerSecond / rate
   // How far into its samples it starts, at their own rate.
   const into = Duration.toSeconds(placed.from) * own
-  // Where its fade out ends: its end, or past a stop as far as it rings.
+  // Where it's heard to: its end, or past a stop as far as it rings; and where its fade out ends,
+  // there unless a nest's clip cut it before.
   const out = seconds(placed.ringsTo ?? placed.end)
-  const edges = fadesOf(placed.fadeIn, placed.fadeOut, placed.origin ?? placed.start, out)
+  const edges = fadesOf(
+    placed.fadeIn,
+    placed.fadeOut,
+    placed.origin ?? placed.start,
+    seconds(placed.fadesBy ?? placed.ringsTo ?? placed.end),
+  )
   // What's heard of it: from the film's start, or its own, to the film's end, or its own.
   const first = Math.max(0, Math.ceil(placed.start.flicks / perSample))
   const last = Math.min(Moment.toSample(filmEnd, rate), Math.ceil((out * Moment.flicksPerSecond) / perSample))
@@ -443,7 +449,12 @@ const say = (
   const heard = heardOf(line, take, filmEnd, fps, true)
   if (heard === undefined) return undefined
   const { rate, perSample, first, last, lead, sampleAt, out } = heard
-  const edges = fadesOf(line.fadeIn, line.fadeOut, line.origin ?? line.start, out)
+  const edges = fadesOf(
+    line.fadeIn,
+    line.fadeOut,
+    line.origin ?? line.start,
+    line.fadesBy === undefined ? out : seconds(line.fadesBy),
+  )
   const channels = take.channels
   const samples = new Float32Array(lead + last - first)
   for (let index = first; index < last; index++) {

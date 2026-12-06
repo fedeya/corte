@@ -105,7 +105,9 @@ export const resolve = (level: Level, range: Range, what: string): Resolved | st
     points.push(step(time.value, value, easing))
   }
   const [first, ...rest] = points
-  return first === undefined ? `${what} of no points` : [first, ...rest]
+  if (first === undefined) return `${what} of no points`
+  // Points that all hold one value are that value: however they're eased, it doesn't move.
+  return rest.every(([, value]) => value === first[1]) ? first[1] : [first, ...rest]
 }
 
 /** A fade as the timing keeps it, or why it can't be: a length that isn't a finite Duration from 0 up. */
