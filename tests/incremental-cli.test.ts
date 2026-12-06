@@ -4,7 +4,7 @@ import { Effect, FileSystem, Schema, Stream } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { services } from "./support.ts"
 
-// `corte render --reuse` in segments: a second render joins what the first kept, and a revision
+// `corte render --incremental` in segments: a second render joins what the first kept, and a revision
 // encodes again only the segments whose frames it changed.
 
 const cli = fileURLToPath(new URL("../packages/cli/src/cli.ts", import.meta.url))
@@ -31,7 +31,9 @@ const corte = Effect.fnUntraced(function* (cwd: string, cache: string, args: Rea
 /** The segments a render's `--json` says it made, joined and encoded. */
 const segmentsOf = Schema.decodeUnknownSync(
   Schema.Struct({
-    reuse: Schema.Struct({ segments: Schema.Struct({ count: Schema.Int, reused: Schema.Int, encoded: Schema.Int }) }),
+    incremental: Schema.Struct({
+      segments: Schema.Struct({ count: Schema.Int, reused: Schema.Int, encoded: Schema.Int }),
+    }),
   }),
 )
 
@@ -117,7 +119,7 @@ const film = (card: string) =>
     "}).pipe(Composition.entry)",
   ].join("\n")
 
-describe("corte render --reuse", () => {
+describe("corte render --incremental", () => {
   it.live(
     "joins the segments an earlier render kept, and encodes again only those a revision changed",
     () =>
@@ -127,21 +129,22 @@ describe("corte render --reuse", () => {
         const folder = yield* fs.makeTempDirectoryScoped({ directory: `${root}/out` })
         const cache = `${folder}/cache`
         yield* fs.writeFileString(`${folder}/Film.ts`, film("#2060C0"))
-        const render = (output: string) => corte(folder, cache, ["render", "Film.ts", "--output", output, "--reuse"])
+        const render = (output: string) =>
+          corte(folder, cache, ["render", "Film.ts", "--output", output, "--incremental"])
 
         // The first render draws every frame, the card once, and keeps every segment it encodes.
         const first = yield* render("first.mp4")
         expect(first.code).toBe(0)
-        const made = segmentsOf(first.answer).reuse.segments.count
+        const made = segmentsOf(first.answer).incremental.segments.count
         expect(made).toBeGreaterThanOrEqual(2)
         expect(first.answer).toMatchObject({
-          reuse: { hits: 47, misses: 1 + 48, segments: { count: made, reused: 0, encoded: made, stored: made } },
+          incremental: { hits: 47, misses: 1 + 48, segments: { count: made, reused: 0, encoded: made, stored: made } },
         })
 
         // The same film again: every segment joined as it was kept, nothing drawn or encoded.
         const second = yield* render("second.mp4")
         expect(second.answer).toMatchObject({
-          reuse: {
+          incremental: {
             hits: 0,
             misses: 0,
             rasterizationsAvoided: 96,
@@ -150,7 +153,7 @@ describe("corte render --reuse", () => {
         })
         expect(second.answer).not.toHaveProperty("ffmpeg")
         expect(yield* streamsOf(`${folder}/second.mp4`)).toEqual(yield* streamsOf(`${folder}/first.mp4`))
-        // As long, picture and sound, as a render without --reuse.
+        // As long, picture and sound, as a render without --incremental.
         expect((yield* corte(folder, cache, ["render", "Film.ts", "--output", "plain.mp4"])).code).toBe(0)
         expect(yield* streamsOf(`${folder}/second.mp4`)).toEqual(yield* streamsOf(`${folder}/plain.mp4`))
 
@@ -158,11 +161,11 @@ describe("corte render --reuse", () => {
         yield* fs.writeFileString(`${folder}/Film.ts`, film("#C03020"))
         const revised = yield* render("revised.mp4")
         expect(revised.code).toBe(0)
-        const { segments } = segmentsOf(revised.answer).reuse
+        const { segments } = segmentsOf(revised.answer).incremental
         expect(segments.reused).toBeGreaterThanOrEqual(1)
         expect(segments.encoded).toBeGreaterThanOrEqual(1)
         // Drawn: the card in its new colour, once.
-        expect(revised.answer).toMatchObject({ reuse: { hits: 47, misses: 1 } })
+        expect(revised.answer).toMatchObject({ incremental: { hits: 47, misses: 1 } })
         const [red = 0, , blue = 0] = yield* colorAt(`${folder}/revised.mp4`, 10)
         expect(red).toBeGreaterThan(150)
         expect(blue).toBeLessThan(80)

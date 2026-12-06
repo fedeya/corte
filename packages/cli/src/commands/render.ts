@@ -56,9 +56,9 @@ const processes = Flag.Int("processes").pipe(
   Flag.withDefault(1),
 )
 
-const reuse = Flag.Boolean("reuse").pipe(
+const incremental = Flag.Boolean("incremental").pipe(
   Flag.withDescription(
-    "For a revision of a film rendered before: join the stretches of movie earlier --reuse renders encoded " +
+    "For a revision of a film rendered before: join the stretches of movie earlier --incremental renders encoded " +
       "whose frames are the same, read back the frames they drew the same, and draw and encode only the rest. " +
       "A frame is the same when its Scene IR, images, fonts, size and renderer are, and its sources of pixels " +
       "and videos give what they gave. The sound is mixed again every time",
@@ -274,7 +274,7 @@ const inProcesses = Effect.fnUntraced(function* ({
   processes,
   backend,
   concurrency,
-  reuse,
+  incremental,
   prepared,
   count,
   offset,
@@ -292,7 +292,7 @@ const inProcesses = Effect.fnUntraced(function* ({
   readonly processes: number
   readonly backend: Rasterizer.Backend
   readonly concurrency: number | undefined
-  readonly reuse: boolean
+  readonly incremental: boolean
   readonly prepared: Composition.Prepared<unknown>
   readonly count: number
   readonly offset: number
@@ -374,7 +374,7 @@ const inProcesses = Effect.fnUntraced(function* ({
                 ...(nest === undefined ? [] : ["--nest", nest]),
                 ...(scene === undefined ? [] : ["--scene", scene]),
                 ...(inputFile === undefined ? [] : ["--input", inputFile]),
-                ...(reuse ? ["--reuse"] : []),
+                ...(incremental ? ["--incremental"] : []),
               ],
               { stdout: "ignore", env: { [Monitor.partVariable]: "1" }, extendEnv: true },
             ),
@@ -458,7 +458,7 @@ const inProcesses = Effect.fnUntraced(function* ({
   )
   const cpu = { ms: cpuMs, cores: yield* coresHere }
   // The parts kept what they drew; the cache is pruned once, after all of them.
-  const reusing = reuse ? reusedOf(yield* Ref.get(reused), yield* Reuse.prune(), count, undefined) : undefined
+  const reusing = incremental ? reusedOf(yield* Ref.get(reused), yield* Reuse.prune(), count, undefined) : undefined
   yield* answer(
     {
       output,
@@ -469,7 +469,7 @@ const inProcesses = Effect.fnUntraced(function* ({
       ...cpuJson(cpu, milliseconds),
       peakRssMiB: memory,
       processes: shares,
-      ...(reusing === undefined ? {} : { reuse: reusing.json }),
+      ...(reusing === undefined ? {} : { incremental: reusing.json }),
       ...spent.json,
       ...aloneJson(alone),
     },
@@ -663,7 +663,7 @@ const renderedOf = Effect.fnUntraced(function* (
 
 export const render = Command.make(
   "render",
-  { ...sourceArgs, scene: namedScene, range, output: moviePath, backend, concurrency, silent, processes, reuse },
+  { ...sourceArgs, scene: namedScene, range, output: moviePath, backend, concurrency, silent, processes, incremental },
   Effect.fn("CLI.render")(
     function* ({
       composition,
@@ -675,7 +675,7 @@ export const render = Command.make(
       concurrency,
       silent,
       processes,
-      reuse,
+      incremental,
       backend: backendName,
     }) {
       // The CPU loading corte took, which the render's isn't.
@@ -710,7 +710,7 @@ export const render = Command.make(
           processes,
           backend: backendName,
           concurrency: Option.getOrUndefined(concurrency),
-          reuse,
+          incremental,
           prepared,
           count,
           offset,
@@ -722,8 +722,8 @@ export const render = Command.make(
       const parallel = Option.getOrUndefined(concurrency) ?? (yield* MovieInternal.defaultConcurrency)
       const rasterizing = yield* Rasterizer.Rasterizer
       const { backend } = rasterizing
-      // With --reuse, frames are drawn through the cache: those it has are read, the rest drawn and kept.
-      const cache = reuse ? Option.some(yield* Reuse.make()) : Option.none<Reuse.Reuse>()
+      // With --incremental, frames are drawn through the cache: those it has are read, the rest drawn and kept.
+      const cache = incremental ? Option.some(yield* Reuse.make()) : Option.none<Reuse.Reuse>()
       const plan = yield* planOf({
         composition,
         prepared,
@@ -850,7 +850,7 @@ export const render = Command.make(
           ...(encoder === undefined ? {} : { ffmpeg: encoder }),
           ...(onThreads.size === 0 ? {} : { sourcesOnThreads: Object.fromEntries(onThreads) }),
           peakRssMiB: rss,
-          ...(reusing === undefined ? {} : { reuse: reusing.json }),
+          ...(reusing === undefined ? {} : { incremental: reusing.json }),
           ...spent.json,
           ...aloneJson(alone),
         },
@@ -905,7 +905,7 @@ export const render = Command.make(
       description: "One shot, without sound",
     },
     {
-      command: "corte render Film.ts --output out/film.mp4 --reuse --json",
+      command: "corte render Film.ts --output out/film.mp4 --incremental --json",
       description: "A revision, reusing the frames earlier renders drew that are the same",
     },
     {

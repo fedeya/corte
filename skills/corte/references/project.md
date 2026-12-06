@@ -174,8 +174,8 @@ renders don't all synthesize the same lines.
 
 ## Rendering a revision
 
-After a note, `bunx corte render Film.ts --output out/film-v2.mp4 --reuse` draws and encodes only
-what the note changed. A `--reuse` render keeps in corte's cache the frames it draws and the
+After a note, `bunx corte render Film.ts --output out/film-v2.mp4 --incremental` draws and encodes only
+what the note changed. An `--incremental` render keeps in corte's cache the frames it draws and the
 stretches of movie it encodes. The next one keys every frame first. It joins each stretch whose
 frames are all the same as a kept one's, as it was encoded, and reads back the other frames it has.
 Only the rest is drawn and encoded. A frame is the same when what it's drawn from is: its scene as the
@@ -194,15 +194,15 @@ say, so a stretch an edit moves is found again; each starts on a keyframe of its
 the ones a clean render draws, encoded the same way, but the file isn't a plain render's byte for
 byte. A GIF, and each part of a render in `--processes`, reuse frames only.
 
-`reuse` in `--json` says how many frames were reused (`rasterizationsAvoided`): in stretches joined
+`incremental` in `--json` says how many frames were reused (`rasterizationsAvoided`): in stretches joined
 as they were kept (`segments.framesReused`) or read back (`hits`). It also says how many were drawn
 (`misses`), how many had a source or video that gave otherwise (`changed`), and how big the cache is.
 The cache keeps 8 GiB of frames and 2 GiB of stretches, those read longest ago dropped first. A first
-`--reuse` render costs about a tenth more than a plain one, writing for the next; so render with
-`--reuse` from the first render of a film you expect to revise. Cuadro, 86 seconds of 3D, video and
+`--incremental` render costs about a tenth more than a plain one, writing for the next; so render with
+`--incremental` from the first render of a film you expect to revise. Cuadro, 86 seconds of 3D, video and
 grain, renders in 124 s, again unchanged in 9 s, and with one subtitle changed in 10 s. An unreadable
 entry is made again, never shown. When the result matters, render the final cut once without
-`--reuse`, or check approved frames with `corte snapshot check`.
+`--incremental`, or check approved frames with `corte snapshot check`.
 
 ## Credits
 

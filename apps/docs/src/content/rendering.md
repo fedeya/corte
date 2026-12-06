@@ -73,10 +73,10 @@ corte render Film.ts --output film.mp4 --backend skia-cpu --processes 4
 
 ### Rendering a revision
 
-A film is revised more often than it's written: the music lowered, a title changed, a shot cut shorter. `--reuse` keeps in corte's cache the frames a render draws and the stretches of movie it encodes. The next `--reuse` render joins every stretch whose frames are all the same as a kept one's as it was encoded, reads back the other frames it has, and draws and encodes only the rest.
+A film is revised more often than it's written: the music lowered, a title changed, a shot cut shorter. `--incremental` keeps in corte's cache the frames a render draws and the stretches of movie it encodes. The next `--incremental` render joins every stretch whose frames are all the same as a kept one's as it was encoded, reads back the other frames it has, and draws and encodes only the rest.
 
 ```sh
-corte render Film.ts --output film-v2.mp4 --reuse --json
+corte render Film.ts --output film-v2.mp4 --incremental --json
 ```
 
 A frame is the same when what it's drawn from is: its Scene IR, the bytes of the images it shows and of the fonts its text is set in, its size, its background, the backend and the version of corte that draws it. Not its frame number, so the frames of a shot moved later by an edit before it are reused too, nor an asset's path, so a font or a picture replaced under the same name draws its frames again. A transition's frames hold both shots, and draw again when either changes. The sound is mixed again every time, so a change to the mix alone reuses every frame.
@@ -85,7 +85,7 @@ What a frame draws from code, a source of pixels or 3D, and the video frames it 
 
 The movie is cut into stretches of one to six seconds, at each shot's start and where its frames' keys say, so that frames an edit moves keep their stretches; each stretch starts on a keyframe of its own, and is joined to the others without encoding it again, as `--processes` joins its parts. The frames are the ones a clean render draws, encoded the same way, though the file isn't a plain render's byte for byte. A GIF, whose palette comes from all its frames, and each part of a render in `--processes` reuse frames only.
 
-`reuse` in `--json` counts the frames reused (`rasterizationsAvoided`), in stretches joined as kept (`segments.framesReused`) or read back (`hits`), and those drawn (`misses`), of them the ones whose sources or videos gave otherwise (`changed`) and the ones not kept because a source drew from inputs (`unkept`); and says how big the cache is. It keeps 8 GiB of frames and 2 GiB of stretches, dropping those read longest ago; `CORTE_CACHE` moves it. An entry that can't be read, or doesn't check out, is made again. A first `--reuse` render costs about a tenth more than a plain one, writing what the next reuses: the 86 seconds of the Cuadro example, 3D, video and grain, render in 124 s, again unchanged in 9 s, and with one subtitle changed in 10 s.
+`incremental` in `--json` counts the frames reused (`rasterizationsAvoided`), in stretches joined as kept (`segments.framesReused`) or read back (`hits`), and those drawn (`misses`), of them the ones whose sources or videos gave otherwise (`changed`) and the ones not kept because a source drew from inputs (`unkept`); and says how big the cache is. It keeps 8 GiB of frames and 2 GiB of stretches, dropping those read longest ago; `CORTE_CACHE` moves it. An entry that can't be read, or doesn't check out, is made again. A first `--incremental` render costs about a tenth more than a plain one, writing what the next reuses: the 86 seconds of the Cuadro example, 3D, video and grain, render in 124 s, again unchanged in 9 s, and with one subtitle changed in 10 s.
 
 ## Preview
 

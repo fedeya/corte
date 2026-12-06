@@ -63,7 +63,7 @@ export const FramesInFlight = Context.Reference<number | undefined>("corte/inter
 
 // Frames of a movie being written that start a closed group of pictures, one an encoder's frames
 // don't refer across, so the movie can be cut there and its pieces joined to others without encoding
-// again: how `corte render --reuse` keeps a movie's encoded pieces. Unset, the encoder places them.
+// again: how `corte render --incremental` keeps a movie's encoded pieces. Unset, the encoder places them.
 export const KeyframesAt = Context.Reference<ReadonlyArray<number> | undefined>("corte/internal/KeyframesAt", {
   defaultValue: () => undefined,
 })

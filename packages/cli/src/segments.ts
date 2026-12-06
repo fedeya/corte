@@ -15,7 +15,7 @@ import * as Rasterizer from "@corte/core/Rasterizer"
 import type * as Monitor from "./terminal/monitor.ts"
 import type * as CliMeasure from "./measure.ts"
 
-// A render with --reuse, in segments: the movie is cut where its frames' keys say, and each
+// A render with --incremental, in segments: the movie is cut where its frames' keys say, and each
 // segment kept encoded. A segment whose frames are those of a kept one, sources and videos giving
 // what they gave, is joined into the movie as it was kept; the others are drawn, through the cache
 // of frames, and encoded in runs, each with a keyframe where a segment starts, then cut into their
