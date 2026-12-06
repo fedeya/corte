@@ -625,8 +625,11 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
             width = bound(node, "width", natural.width)
             height = bound(node, "height", natural.height)
           } else {
-            // Its viewBox's size, scaled into the room and its bounds, keeping its aspect.
-            ;({ width, height } = naturally(node, natural, room))
+            // Its viewBox's width, at the aspect it's given or its own, scaled into the room and its
+            // bounds, keeping that aspect.
+            const base =
+              node.aspect === undefined ? natural : { width: natural.width, height: natural.width / node.aspect }
+            ;({ width, height } = naturally(node, base, room))
           }
         } else {
           const kept = aspect === undefined ? undefined : aspectKept(node, aspect, givenW, givenH, room, where)
@@ -933,8 +936,9 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
     const boxHeight = givenH ?? bound(node, "height", measured)
     const firstBaseline = (lines[0]?.baseline ?? 0) - top
     const lastBaseline = (lines.at(-1)?.baseline ?? 0) - top
-    // A line alone in a box as wide as it has nowhere to move, and keeps its ink on its box.
-    const follows = lines.length > 1 || node.width !== undefined
+    // A line alone in a box as wide as it has nowhere to move, and keeps its ink on its box; in a
+    // wider one, its own width, a tight room's or its least, it follows where it's placed.
+    const follows = lines.length > 1 || node.width !== undefined || width > bounds.width + 1e-6
     const align = node.textAlign ?? (follows ? placedAlong.get(node) : undefined) ?? "start"
     return {
       width,

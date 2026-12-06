@@ -512,3 +512,41 @@ it.effect("breaks a wrapping row as it places it: what's empty takes no gap", ()
     expect(box(last)).toEqual({ x: 50, y: 0, width: 40, height: 10 })
   }).pipe(Effect.provide(services)),
 )
+
+it.effect("sizes a path in a viewBox at its natural width by the aspect it's given", () =>
+  Effect.gen(function* () {
+    const art = Scene.Path({
+      d: "M0 0 L100 100",
+      viewBox: { x: 0, y: 0, width: 100, height: 100 },
+      aspect: 2,
+      stroke: { color: "#FFFFFF", width: 1 },
+    })
+    const { box } = yield* laidWith([art])
+    expect(box(art)).toEqual({ x: 0, y: 0, width: 100, height: 50 })
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect("centers a line its room or its least makes wider than it, as its group aligns it", () =>
+  Effect.gen(function* () {
+    const roomy = Scene.Text({ text: "Hi", fontSize: 10, fill: "#FFFFFF" })
+    const least = Scene.Text({ text: "Hi", fontSize: 10, fill: "#FFFFFF", minWidth: 400 })
+    const drawnOf = (label: Scene.Text, fit: "expand" | undefined) =>
+      Effect.map(
+        laidWith([
+          Scene.Group({
+            width: 400,
+            height: 100,
+            layout: { direction: "overlap", align: "center", ...(fit === undefined ? {} : { fit }) },
+            children: [label],
+          }),
+        ]),
+        ({ laid }) => {
+          const [group] = laid.frame.root.children
+          const [text] = group?._tag === "Group" ? group.children : []
+          return text?._tag === "Text" ? { x: text.x, anchor: text.anchor } : undefined
+        },
+      )
+    expect(yield* drawnOf(roomy, "expand")).toEqual({ x: 200, anchor: "middle" })
+    expect(yield* drawnOf(least, undefined)).toEqual({ x: 200, anchor: "middle" })
+  }).pipe(Effect.provide(services)),
+)
