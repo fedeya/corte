@@ -36,6 +36,27 @@ const lengthOf = (chapter: (typeof chapters)[number]) => pixelOf(chapter.to) - p
 const startOf = (part: number) => parts.slice(0, part).reduce((sum, film) => sum + film.seconds, 0)
 
 /**
+ * Plays the hero's loop, or holds it on its first frame while the reader asks for less motion: as
+ * the preference changes too, not only when the page loads.
+ */
+const HoldStill = Mount.makeStream(
+  "HomeHoldStill",
+  { args: { still: Schema.Boolean } },
+  (video: HTMLVideoElement, _args, changes) =>
+    changes.pipe(
+      Stream.mapEffect(({ still }) =>
+        Effect.sync(() => {
+          if (still) {
+            video.pause()
+            video.currentTime = 0
+          } else void video.play().catch(() => {})
+        }),
+      ),
+      Stream.drain,
+    ),
+)
+
+/**
  * How the window is, as it changes: held upright, a phone's, when the hero is staged for it; and
  * whether the reader asked for less motion, when the hero's loop holds still on its first frame.
  */
@@ -282,6 +303,7 @@ export const Home = Html.component({
                       // As a property too: a video made after the page loaded is muted only by its
                       // property, and the browser plays one on its own only when it is muted.
                       .prop("muted", true)
+                      .onMount(HoldStill({ still }))
                       .children(),
                 h.div
                   .class("hero-copy")
