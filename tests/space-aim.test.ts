@@ -131,6 +131,15 @@ it("faces its target wherever its group moves, turns and sizes it, its own turn 
       expectNear(cone.top, scale(unit(subtract(target, placed.origin)), size), 1e-8)
     }
   }
+  // A group sized unevenly sizes what faces a target inside it the same along its own axes, and a
+  // group of no depth still flattens it, as it does what doesn't face one.
+  expectNear(Space.placement([{ scale: [2, 1, 1] }, { target: [0, 0, 10] }])([1, 0, 0]), [2, 0, 0])
+  expectNear(Space.placement([{ scale: [2, 3, 0.5] }, { target: [10, 0, 0] }])([0, 1, 1]), [0.5, 3, 0])
+  expectNear(Space.placement([{ scale: [2, 1, 0] }, { target: [0, 0, 10] }])([1, 1, 1]), [2, 1, 0])
+  // A mirrored group mirrors it too, and it still faces the target.
+  const mirrored = axes(Space.placement([{ scale: [-1, 1, 1] }, { target: [0, 0, 10] }]))
+  expectNear(mirrored.front, [0, 0, 1])
+  expectNear(mirrored.side, [-1, 0, 0])
   // A group faces a target as a thing does, and carries what's in it along.
   const face = { position: [0, 0, 1] as Vec3 }
   const head: Space.Group = { position: [2, 0, 0], target: [2, 0, -10], things: [] }
