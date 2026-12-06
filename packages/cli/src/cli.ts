@@ -315,6 +315,7 @@ const frame = Command.make(
             width,
             height,
             written: yield* written(output),
+            warnings: facts.warnings,
           }
           return card
         }),
@@ -733,6 +734,7 @@ const strip = Command.make(
             file,
             ...(sheet === undefined ? {} : { picture: sheet }),
             written: yield* written(output),
+            warnings: facts.warnings,
           }
           return card
         }),
