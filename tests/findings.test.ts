@@ -29,6 +29,7 @@ const factsOf = (render: ReturnType<typeof renderOf>, more: Partial<Findings.Fac
   again: "corte render Film.ts --range 0:100 --output out/film.mp4 --processes 8",
   frame: ["corte", "frame", "Film.ts"],
   processes: 1,
+  splits: true,
   cores: 16,
   milliseconds: 60_000,
   prepareMs: 500,
@@ -51,11 +52,13 @@ describe("what a render's measures show", () => {
     expect(found?.next).toBe("corte render Film.ts --range 0:100 --output out/film.mp4 --processes 8")
   })
 
-  it("says nothing of one thread for a render already in processes, or on a machine of few cores", () => {
+  it("says nothing of one thread for a render already in processes, a GIF, or on a machine of few cores", () => {
     const codes = (more: Partial<Findings.Facts>) =>
       Findings.findings(factsOf(oneThread, more)).map((each) => each.code)
     expect(codes({ processes: 4 })).not.toContain("one_thread")
     expect(codes({ cores: 2 })).not.toContain("one_thread")
+    // A GIF renders in one process whatever it's given.
+    expect(codes({ splits: false })).not.toContain("one_thread")
   })
 
   it("tells what the slowest shot's slowest frame took alone, and how to measure it again", () => {

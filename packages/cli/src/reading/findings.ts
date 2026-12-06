@@ -23,6 +23,8 @@ export interface Facts {
    */
   readonly frame: ReadonlyArray<string>
   readonly processes: number
+  /** Whether the render could go in processes: a GIF can't, its palette coming from every frame. */
+  readonly splits: boolean
   readonly cores: number
   readonly milliseconds: number
   readonly prepareMs: number
@@ -94,7 +96,7 @@ export const findings = (facts: Facts): ReadonlyArray<Finding> => {
   const processes = processesFor(facts.cores)
 
   // A shot whose frames keep about one core busy waits on one thread, or on the GPU.
-  if (facts.processes === 1 && facts.cores >= 4 && drawing > 0) {
+  if (facts.processes === 1 && facts.splits && facts.cores >= 4 && drawing > 0) {
     for (const shot of shots) {
       const busy = shot.waitMs > 0 ? shot.cpuMs / shot.waitMs : 0
       if (shot.frames === 0 || shot.waitMs / drawing < minor || busy >= 1.5) continue

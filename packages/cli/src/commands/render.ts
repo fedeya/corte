@@ -391,6 +391,7 @@ const inProcesses = Effect.fnUntraced(function* ({
   const found = Findings.findings({
     ...(yield* commandsOf(composition, yield* coresHere)),
     processes: shares,
+    splits: true,
     cores: yield* coresHere,
     milliseconds,
     prepareMs,
@@ -656,6 +657,7 @@ export const render = Command.make(
       const found = Findings.findings({
         ...(yield* commandsOf(composition, yield* coresHere)),
         processes: 1,
+        splits: MovieInternal.formatOf(output) !== "gif",
         cores: yield* coresHere,
         milliseconds: prepMs + wallMs,
         prepareMs: prepMs,
