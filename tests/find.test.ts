@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest"
-import { Schema } from "effect"
+import { Effect, Schema } from "effect"
 import * as Find from "../packages/cli/src/reading/find.ts"
 import * as Ocr from "../packages/cli/src/reading/ocr.ts"
+import * as Seen from "../packages/cli/src/reading/seen.ts"
 import * as Reading from "../packages/core/src/speech/reading.ts"
 
 // A gray frame `width` by `height`, all `level`, with boxes painted on it.
@@ -124,6 +125,145 @@ describe("corte find", () => {
     // Spacing aside, as a reader joins words at punctuation or splits them.
     expect(Find.matches({ ...line(at(0)), text: "v2.4.1— 98% listo" }, "2.4.1 — 98%")).toEqual([at(0)])
     expect(Find.matches({ ...line(at(0)), text: "Allow on ce" }, "allowonce")).toEqual([at(0)])
+  })
+
+  it("places a box of a picture on the frame as the film fits, moves and clips it", () => {
+    const size = { width: 640, height: 360 }
+    const identity = { a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 }
+    const words = box(60, 260, 210, 284)
+    // Half size at (100, 50).
+    const half = {
+      box: box(100, 50, 420, 230),
+      fit: "contain" as const,
+      transform: identity,
+      shows: box(100, 50, 420, 230),
+    }
+    expect(Find.onFrame(words, size, half)).toEqual(box(130, 180, 205, 192))
+    // Contained in a square box: letterboxed, centered.
+    const square = { ...half, box: box(0, 0, 320, 320), shows: box(0, 0, 320, 320) }
+    expect(Find.onFrame(box(0, 0, 640, 360), size, square)).toEqual(box(0, 70, 320, 250))
+    // Covering it: cropped at the sides, so what's past the box doesn't show.
+    const covered = { ...square, fit: "cover" as const }
+    expect(Find.onFrame(box(0, 0, 100, 100), size, covered)).toBeUndefined()
+    expect(Find.onFrame(box(320, 0, 330, 10), size, covered)).toEqual(box(160, 0, 168.9, 8.9))
+    // Covering, then turned 45° about the box's center: a strip the crop leaves out doesn't show,
+    // though where it would be turned lies inside what shows.
+    const turn = Math.SQRT1_2
+    const turned = {
+      box: box(0, 0, 100, 100),
+      fit: "cover" as const,
+      transform: { a: turn, b: turn, c: -turn, d: turn, e: 50, f: 50 - 100 * turn },
+      shows: box(-21, -21, 121, 121),
+    }
+    const wide = { width: 200, height: 100 }
+    expect(Find.onFrame(box(0, 0, 25, 100), wide, turned)).toBeUndefined()
+    expect(Find.onFrame(box(90, 40, 110, 60), wide, turned)).toBeDefined()
+    // Stretched, then moved and doubled by the groups around it, and clipped by them.
+    const moved = { ...half, fit: "fill" as const, transform: { a: 2, b: 0, c: 0, d: 2, e: 10, f: 0 } }
+    expect(Find.onFrame(box(0, 0, 640, 360), size, { ...moved, shows: box(0, 0, 500, 1000) })).toEqual(
+      box(210, 100, 500, 460),
+    )
+  })
+
+  it("shows the frame of a video a film's decoder picks: its time to the film's frame, the nearest frame of the video", () => {
+    // 25 fps in a film at 30: the video's frame 1, at 0.04 s, is nearest the film's frame 1, at
+    // 0.033 s, so it shows from there, before its own time; a frame lost leaves the one before.
+    const times = [0, 0.04, 0.08, 0.4, 0.44]
+    expect([0, 0.032, 0.034, 0.2, 0.39, 0.4, 9].map((time) => Find.shownAt(times, time, 30))).toEqual([
+      0, 0, 1, 2, 2, 3, 4,
+    ])
+    // At the video's own rate, each frame at its time.
+    expect([0, 0.039, 0.04].map((time) => Find.shownAt(times, time, 25))).toEqual([0, 0, 1])
+  })
+
+  it("maps occurrences and changes to the film frames that show them, and where", () => {
+    const size = { width: 100, height: 100 }
+    const identity = { a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 }
+    const placement = {
+      box: box(0, 0, 100, 100),
+      fit: "fill" as const,
+      transform: identity,
+      shows: box(0, 0, 100, 100),
+    }
+    // Film frames 0–5 show video frames 0, 0, 1, 2, 2, 3; frame 6 draws it into a texture.
+    const shown: ReadonlyArray<Find.Shown> = [
+      ...[0, 0, 1, 2, 2, 3].map((source, frame) => ({ frame, source, time: source / 10, placement })),
+      { frame: 6, source: 3, time: 0.3, placement: undefined, texture: "screen" },
+    ]
+    const occurrence: Find.Occurrence = {
+      line: "Hi",
+      start: 0.1,
+      end: 1,
+      frames: [1, 3],
+      box: box(10, 10, 20, 20),
+      confidence: 1,
+    }
+    expect(Find.filmOccurrences([occurrence], shown, size)).toEqual([
+      { line: "Hi", frames: [2, 5], box: box(10, 10, 20, 20), video: occurrence },
+      { line: "Hi", frames: [6, 6], texture: "screen", video: occurrence },
+    ])
+    const change: Find.Change = {
+      start: 0.1,
+      end: 0.1,
+      frames: [2, 2],
+      share: 0.01,
+      box: box(5, 5, 6, 6),
+      brightness: { before: 1, after: 1 },
+    }
+    // First shown on film frame 3; a change the film skips over isn't shown.
+    const areas = [undefined, undefined, box(5, 5, 6, 6)]
+    expect(Find.filmChanges([change, { ...change, frames: [9, 9] }], shown, size, areas)).toEqual([
+      { frame: 3, box: box(5, 5, 6, 6), video: change },
+    ])
+    // Clipped away on the first frame that plays it, shown on the next, which holds the same frame.
+    const clipped = { ...placement, shows: box(50, 50, 100, 100) }
+    const held: ReadonlyArray<Find.Shown> = [
+      { frame: 0, source: 1, time: 0.1, placement },
+      { frame: 1, source: 2, time: 0.2, placement: clipped },
+      { frame: 2, source: 2, time: 0.2, placement },
+    ]
+    expect(Find.filmChanges([change], held, size, areas)).toEqual([{ frame: 2, box: box(5, 5, 6, 6), video: change }])
+    // Changing at the left on frame 1 and the right on frame 2, in a film that shows only the right:
+    // it shows on the film's frame 2, where the right changes, not on 1.
+    const moving: Find.Change = { ...change, frames: [1, 2], box: box(0, 0, 100, 100) }
+    const sides = [undefined, box(0, 0, 20, 100), box(80, 0, 100, 100)]
+    const right: ReadonlyArray<Find.Shown> = [0, 1, 2].map((source) => ({
+      frame: source,
+      source,
+      time: source / 10,
+      placement: { ...placement, shows: box(80, 0, 100, 100) },
+    }))
+    expect(Find.filmChanges([moving], right, size, sides)).toEqual([
+      { frame: 2, box: box(80, 0, 100, 100), video: moving },
+    ])
+    // Drawn twice at once, at two places: an occurrence each, over every frame, not one a frame.
+    const beside = { ...placement, box: box(100, 0, 200, 100), shows: box(100, 0, 200, 100) }
+    const twice: ReadonlyArray<Find.Shown> = [0, 1, 2].flatMap((frame) => [
+      { frame, source: 1, time: 0.1, placement },
+      { frame, source: 1, time: 0.1, placement: beside },
+    ])
+    expect(Find.filmOccurrences([occurrence], twice, size).map(({ frames, box }) => ({ frames, box }))).toEqual([
+      { frames: [0, 2], box: box(10, 10, 20, 20) },
+      { frames: [0, 2], box: box(110, 10, 120, 20) },
+    ])
+    // A wide line the film moves 40 pixels over a frame: its box there, though most of it overlaps.
+    const wide: Find.Occurrence = { ...occurrence, box: box(0, 10, 1000, 30) }
+    const slid = (e: number) => ({
+      ...placement,
+      box: box(0, 0, 1000, 100),
+      transform: { ...identity, e },
+      shows: box(0, 0, 2000, 100),
+    })
+    const sliding: ReadonlyArray<Find.Shown> = [
+      { frame: 0, source: 1, time: 0.1, placement: slid(0) },
+      { frame: 1, source: 1, time: 0.1, placement: slid(40) },
+      { frame: 2, source: 1, time: 0.1, placement: slid(40) },
+    ]
+    const big = { width: 1000, height: 100 }
+    expect(Find.filmOccurrences([wide], sliding, big).map(({ frames, box }) => ({ frames, box }))).toEqual([
+      { frames: [0, 0], box: box(0, 10, 1000, 30) },
+      { frames: [1, 2], box: box(40, 10, 1040, 30) },
+    ])
   })
 
   it("says the rate the frames came at, and warns of a header that says another or of gaps", () => {
@@ -275,5 +415,110 @@ describe("corte find", () => {
     expect(decode("0, 0,470,1040")).toEqual(box(0, 0, 470, 1040))
     expect(() => decode("0,0,470")).toThrow(/left,top,right,bottom/)
     expect(() => decode("10,0,5,20")).toThrow(/is empty/)
+  })
+
+  it("keeps what the film's frames as drawn show: a change or a text the film draws over isn't", () => {
+    // A 100×100 film at 10 fps playing a video frame for frame. A card covers its left half on frames
+    // 5–12, gray, darker from frame 7, and flashes over it on frame 15 alone.
+    const width = 100
+    const height = 100
+    let drawn = 0
+    const frames: Seen.Drawn<never> = {
+      width,
+      height,
+      rgba: (frame, at, back) =>
+        Effect.sync(() => {
+          drawn += 1
+          // The video's frame drawn: at its own time, or the one it's taken back to.
+          const video = back === undefined ? frame : Math.round(back.then * 10)
+          const across = at.right - at.left
+          const rgba = new Uint8Array(across * (at.bottom - at.top) * 4).fill(255)
+          for (let y = at.top; y < at.bottom; y++) {
+            for (let x = at.left; x < at.right; x++) {
+              const to = ((y - at.top) * across + x - at.left) * 4
+              const card = x < 50 && ((frame >= 5 && frame <= 12) || frame === 15)
+              // The video: dark words at 10–40 × 40–50; a change at 60–70 × 60–70 from its frame 3,
+              // and one at 20–30 × 20–30 from its frame 7, under the card, which darkens then too.
+              const words = x >= 10 && x < 40 && y >= 40 && y < 50
+              const changed =
+                (video >= 3 && x >= 60 && x < 70 && y >= 60 && y < 70) ||
+                (video >= 7 && x >= 20 && x < 30 && y >= 20 && y < 30)
+              const level = card ? (frame >= 7 && frame <= 12 ? 100 : 128) : words || changed ? 0 : 255
+              rgba[to] = level
+              rgba[to + 1] = level
+              rgba[to + 2] = level
+            }
+          }
+          return rgba
+        }),
+    }
+    const words = box(10, 40, 40, 50)
+    // A reader that reads the words where they're dark.
+    let reads = 0
+    const read = (
+      picture: { readonly width: number; readonly bgr: Uint8Array },
+      offset: { readonly left: number; readonly top: number },
+    ) =>
+      Effect.sync(() => {
+        reads += 1
+        const x = 10 - offset.left + 5
+        const y = 40 - offset.top + 5
+        const dark = (picture.bgr[(y * picture.width + x) * 3] ?? 255) < 64
+        return dark ? [{ text: "OK", box: words, confidence: 1 }] : []
+      })
+    const occurrence: Find.FilmOccurrence = {
+      line: "OK",
+      frames: [0, 19],
+      box: words,
+      video: { line: "OK", frames: [0, 19], box: words, confidence: 1 },
+    }
+    const seen = Effect.runSync(Seen.seenOccurrences([occurrence], "ok", frames, read))
+    // Split on the exact frames the card covers it, the one-frame flash too.
+    expect(seen.occurrences.map(({ frames }) => frames)).toEqual([
+      [0, 4],
+      [13, 14],
+      [16, 19],
+    ])
+    // Read once a picture: as it is, under the gray card, and under the darker one.
+    expect(reads).toBe(3)
+    expect(seen.drawn).toBe(20)
+    // The change at 3 shows; the one at 7 is under the card, which changes there too, and doesn't.
+    const identity = { a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 }
+    const placement = {
+      box: box(0, 0, 100, 100),
+      fit: "fill" as const,
+      transform: identity,
+      shows: box(0, 0, 100, 100),
+    }
+    const shown = Array.from({ length: 20 }, (_, frame) => ({ frame, source: frame, time: frame / 10, placement }))
+    const change = (frames: readonly [number, number], at: Find.Box): Find.Change => ({
+      start: 0,
+      end: 0,
+      frames,
+      share: 0.01,
+      box: at,
+      brightness: { before: 1, after: 1 },
+    })
+    const open = change([3, 3], box(60, 60, 70, 70))
+    const under = change([7, 7], box(20, 20, 30, 30))
+    const candidates = Find.changeCandidates([open, under], shown, { width, height }, [])
+    const changes = Effect.runSync(Seen.seenChanges(candidates, shown, frames)).changes
+    expect(changes).toEqual([{ frame: 3, box: box(60, 60, 70, 70), video: open }])
+    // Followed back along its own playing, as the film drew it: at twice the rate, 30 fps footage
+    // shows 0, 2, 4 on the film's frames, and the change on 2 is seen against 0, not 1; with another
+    // playing a second behind, still its own.
+    const twice = [0, 1, 2].map((frame) => ({ frame, source: 2 * frame, time: (2 * frame) / 30, placement }))
+    const doubled = twice.find(({ frame }) => frame === 1)
+    expect(doubled && Seen.before(2, doubled, Seen.byFrame(twice))).toBe(0)
+    const two = Array.from({ length: 21 }, (_, frame) => [
+      { frame, source: frame, time: frame / 10, placement },
+      { frame, source: Math.max(0, frame - 10), time: Math.max(0, frame - 10) / 10, placement },
+    ]).flat()
+    const late = two.find(({ frame, source }) => frame === 20 && source === 20)
+    expect(late && Seen.before(20, late, Seen.byFrame(two))).toBeCloseTo(1.9)
+    // A playing the film doesn't draw before the change: none.
+    const start = twice.find(({ frame }) => frame === 0)
+    expect(start && Seen.before(0, start, Seen.byFrame(twice))).toBeUndefined()
+    expect(drawn).toBeGreaterThan(20)
   })
 })
