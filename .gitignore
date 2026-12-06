@@ -9,6 +9,8 @@ coverage/
 .DS_Store
 apps/docs/dist/
 apps/docs/src/generated/
+# Rendered at build by apps/docs/og/cards.ts.
+apps/docs/public/og/
 apps/docs/src/**/*.module.css.d.ts
 .claude/worktrees/
 packages/space-darwin-arm64/corte_space.node

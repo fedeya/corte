@@ -6,9 +6,9 @@ import { guideCard, homeCard, moduleCard } from "../src/cards.ts"
 import { plainText, ReferenceJson } from "../src/reference.ts"
 
 // Renders every page's card with og/card.ts: the home's, one per guide and one per module of the API,
-// as JPEGs in public/ at the paths src/cards.ts gives. Run it after adding or retitling a guide or a
-// module: `bun run --cwd apps/docs og`. The build fails while a page points at a card that isn't
-// there.
+// as JPEGs in public/og at the paths src/cards.ts gives. The build runs it before Vite copies public/,
+// so the cards always match the pages and none is kept in git; `bun run --cwd apps/docs og` makes
+// them for `vite dev`. The build fails while a page points at a card that isn't there.
 
 /** A summary short enough for the card: its first sentences up to `limit`, else the first cut at a word. */
 const brief = (text: string, limit = 170) => {

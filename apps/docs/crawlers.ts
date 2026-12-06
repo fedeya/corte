@@ -26,7 +26,7 @@ export class MissingCardsError extends Data.TaggedError("MissingCardsError")<{
 const missingCards = (cards: ReadonlyArray<string>) =>
   new MissingCardsError({
     cards,
-    message: `No card for ${cards.join(", ")}: a page points at it. Render the cards with \`bun run --cwd apps/docs og\`.`,
+    message: `No card for ${cards.join(", ")}: a page points at it, and og/cards.ts, which the build runs first, didn't render it: give it a card in og/cards.ts.`,
   })
 
 /** A guide's Markdown that the site's parser refuses. */
