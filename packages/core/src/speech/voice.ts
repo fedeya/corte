@@ -18,6 +18,7 @@ import {
   until,
 } from "../internal/timeline.ts"
 import { placeable } from "../internal/level.ts"
+import { levelsOf } from "../internal/mix-filter.ts"
 import * as Moment from "../moment.ts"
 import type { Line as SpeechLine, SpeechError } from "./synthesizer.ts"
 
@@ -198,7 +199,8 @@ export const Voice =
       // Its envelopes may name its start and its end, which follows its take: without one yet, its
       // end is where its points let it be nearest the guess, and they're checked again with the take.
       const opens = new Map([["start", Duration.zero]])
-      const ends = known === undefined ? placeable([line.gain, line.pan], "end", opens, length) : length
+      const ends =
+        known === undefined ? placeable([line.gain, line.pan, ...levelsOf(line.filters)], "end", opens, length) : length
       const placement = yield* placementOf(
         `"${key}" says "${text}"`,
         `"${text}"`,

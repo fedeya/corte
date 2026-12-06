@@ -27,6 +27,7 @@ import {
   resolveFade,
   scaled,
 } from "./level.ts"
+import { Kept as Filter, resolveFilter, scaledFilter, type Filter as WrittenFilter } from "./mix-filter.ts"
 
 // What `Film`, `Sound`, `Tempo` and `Mix` share: the laid-out film as data, and the recording a layout
 // makes while its timeline runs in film time. Every placement is written when it starts and closed
@@ -56,64 +57,7 @@ export type Role = typeof Role.Type
 const Positive = Schema.Finite.check(Schema.isGreaterThan(0))
 const NonNegative = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0))
 
-const Hertz = Schema.Finite.check(Schema.isBetween({ minimum: 20, maximum: 20_000 }))
-const Unit = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }))
-const Delay = Schema.Duration.check(
-  Schema.makeFilter(
-    (delay) =>
-      (Duration.isGreaterThanOrEqualTo(delay, Duration.millis(10)) &&
-        Duration.isLessThanOrEqualTo(delay, Duration.seconds(2))) ||
-      "an echo's delay is from 10 milliseconds to 2 seconds",
-  ),
-)
-const Tail = Schema.Duration.check(
-  Schema.makeFilter(
-    (tail) =>
-      (Duration.isGreaterThanOrEqualTo(tail, Duration.millis(100)) &&
-        Duration.isLessThanOrEqualTo(tail, Duration.seconds(10))) ||
-      "a reverb's tail is from 100 milliseconds to 10 seconds",
-  ),
-)
-const Semitones = Schema.Finite.check(Schema.isBetween({ minimum: -12, maximum: 12 }))
-const Bits = Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 16 }))
-const SampleRate = Schema.Finite.check(Schema.isBetween({ minimum: 1000, maximum: 48_000 }))
-const Decibels = Schema.Finite.check(Schema.isBetween({ minimum: -24, maximum: 24 }))
-const Octaves = Schema.Finite.check(Schema.isBetween({ minimum: 0.1, maximum: 4 }))
-const Wobble = Schema.Finite.check(Schema.isBetween({ minimum: 0.1, maximum: 20 }))
-
-/**
- * What a sound or a line goes through before it's mixed, in order, as a channel strip's inserts.
- * Make one with `Mix.highpass`, `lowpass`, `eq`, `drive`, `crush`, `compress`, `echo`, `reverb`,
- * `pitch` or `tremolo`, which the film checks when it's played; `Futz` has chains of them.
- *
- * - `Highpass` cuts what is below `frequency`, in hertz: thinner, as through a small speaker.
- * - `Lowpass` cuts what is above it: muffled, as through a wall.
- * - `Eq` raises or lowers by `gain` decibels a band `width` octaves wide around `frequency`.
- * - `Drive` overdrives it, from 0, clean, to 1, broken up.
- * - `Crush` keeps `bits` bits of each sample and `sampleRate` samples a second: a toy, a robot.
- * - `Compress` evens out its loud and quiet parts, from 0, untouched, to 1, flat and close.
- * - `Echo` repeats it `delay` apart, each repeat `decay` times as loud as the one before.
- * - `Reverb` rings in a space whose sound dies away over `tail`, `wet` from 0, dry, to 1.
- * - `Pitch` moves it `semitones` up or down, at its own speed.
- * - `Tremolo` swells and dips its loudness `frequency` times a second, `depth` from 0 to 1.
- *
- * @category models
- */
-export const Filter = Schema.TaggedUnion({
-  Highpass: { frequency: Hertz },
-  Lowpass: { frequency: Hertz },
-  Eq: { frequency: Hertz, gain: Decibels, width: Octaves },
-  Drive: { amount: Unit },
-  Crush: { bits: Bits, sampleRate: SampleRate },
-  Compress: { amount: Unit },
-  Echo: { delay: Delay, decay: Unit },
-  Reverb: { tail: Tail, wet: Unit },
-  Pitch: { semitones: Semitones },
-  Tremolo: { frequency: Wobble, depth: Unit },
-})
-export type Filter = typeof Filter.Type
-
-const isFilter = Schema.is(Filter)
+export { Kept as Filter, type Filter as WrittenFilter } from "./mix-filter.ts"
 
 /**
  * How a shot enters over the end of the one before it, centred on the cut, as in OpenTimelineIO:
@@ -697,6 +641,7 @@ export const placedSounds = (recorder: Recorder) => {
       readonly fadeIn?: ResolvedFade
       readonly fadeOut?: ResolvedFade
       readonly origin?: Moment.Moment
+      readonly filters: ReadonlyArray<Filter>
       readonly through?: ReadonlyArray<Through>
     }) => {
       const by = 1 / placement.rate
@@ -706,6 +651,7 @@ export const placedSounds = (recorder: Recorder) => {
         end: mapped(outer.end),
         gain: scaled(outer.gain, by),
         ...(outer.pan === undefined ? {} : { pan: scaled(outer.pan, by) }),
+        filters: outer.filters.map((filter) => scaledFilter(filter, placement.rate)),
         ...(outer.fadeIn === undefined ? {} : { fadeIn: shorter(outer.fadeIn) }),
         ...(outer.fadeOut === undefined ? {} : { fadeOut: shorter(outer.fadeOut) }),
         ...(outer.origin === undefined ? {} : { origin: mapped(outer.origin) }),
@@ -718,6 +664,7 @@ export const placedSounds = (recorder: Recorder) => {
       return {
         gain: scaled(heard.gain, by),
         ...(heard.pan === undefined ? {} : { pan: scaled(heard.pan, by) }),
+        filters: heard.filters.map((filter) => scaledFilter(filter, placement.rate)),
         ...(heard.fadeIn === undefined ? {} : { fadeIn: shorter(heard.fadeIn) }),
         ...(heard.fadeOut === undefined ? {} : { fadeOut: shorter(heard.fadeOut) }),
         origin: mapped(heard.origin ?? heard.start),
@@ -937,15 +884,23 @@ export const invalid = (what: InvalidValueError["what"], detail: string): Effect
     if (recorder.invalid === undefined) recorder.invalid = new InvalidValueError({ what, detail, ...(yield* here) })
   })
 
-/** The filters a sound or a line goes through, when each is one; one that isn't, as a frequency past hearing, fails. */
+/**
+ * The filters a sound or a line goes through, as the timing keeps them, their knobs' points at the
+ * times of `named` where they name one; one that isn't a filter, as a frequency past hearing, fails.
+ */
 export const filtersOf = (
   who: string,
-  filters: ReadonlyArray<Filter> | undefined,
+  filters: ReadonlyArray<WrittenFilter<string>> | undefined,
+  named: PointTimes = new Map(),
 ): Effect.Effect<ReadonlyArray<Filter>, InvalidValueError> => {
   if (filters === undefined) return Effect.succeed([])
-  const wrong = filters.find((filter) => !isFilter(filter))
-  if (wrong === undefined) return Effect.succeed(filters)
-  return refuse("filter", `${who} goes through ${describe(wrong)}: ${rangeOf(wrong)}`)
+  const resolved: Array<Filter> = []
+  for (const filter of filters) {
+    const done = resolveFilter(filter, who, named)
+    if (typeof done === "string") return refuse("filter", done)
+    resolved.push(done)
+  }
+  return Effect.succeed(resolved)
 }
 
 /**
@@ -983,8 +938,11 @@ export interface PlacementOptions<At extends string = never> {
    * the film's end at the latest.
    */
   readonly fadeOut?: FadeInput | undefined
-  /** What it goes through before it's mixed, in order: `Futz.radio()`, or filters of your own. */
-  readonly filters?: ReadonlyArray<Filter> | undefined
+  /**
+   * What it goes through before it's mixed, in order: `Futz.radio()`, or filters of your own, whose
+   * knobs may move as its gain does, their points at the same names.
+   */
+  readonly filters?: ReadonlyArray<WrittenFilter<At>> | undefined
 }
 
 /** A placement's place in the mix, as the timing keeps it. */
@@ -1015,7 +973,7 @@ export const placementOf = Effect.fnUntraced(function* (
   if (typeof fadeIn === "string") return yield* refuse("fade", `${says} with ${fadeIn}`)
   const fadeOut = options.fadeOut === undefined ? undefined : resolveFade(options.fadeOut, "a fade out")
   if (typeof fadeOut === "string") return yield* refuse("fade", `${says} with ${fadeOut}`)
-  const filters = yield* filtersOf(who, options.filters)
+  const filters = yield* filtersOf(who, options.filters, named)
   const placement: Placement = {
     gain,
     ...(pan === undefined || pan === 0 ? {} : { pan }),
@@ -1029,63 +987,6 @@ export const placementOf = Effect.fnUntraced(function* (
 /** A gain, when it's one: a number from 0 up. */
 export const gainOf = (gain: number, detail: string): Effect.Effect<number, InvalidValueError> =>
   isGain(gain) ? Effect.succeed(gain) : refuse("gain", detail)
-
-const durationOf = (value: unknown) => (Duration.isDuration(value) ? Duration.format(value) : String(value))
-
-// The values a filter of its kind takes, to say what to change in one that isn't a filter.
-const rangeOf = (filter: Filter): string => {
-  switch (filter._tag) {
-    case "Highpass":
-    case "Lowpass":
-      return `a ${filter._tag.toLowerCase()}'s frequency is from 20 to 20,000 Hz`
-    case "Eq":
-      return "an eq's frequency is from 20 to 20,000 Hz, its gain from -24 to 24 dB and its width from 0.1 to 4 octaves"
-    case "Drive":
-      return "a drive's amount is from 0 to 1, as a Futz device's grit is"
-    case "Crush":
-      return "a crush keeps 1 to 16 bits, a whole number, at 1,000 to 48,000 samples a second"
-    case "Compress":
-      return "a compression's amount is from 0 to 1"
-    case "Echo":
-      return "an echo's delay is from 10 milliseconds to 2 seconds and its decay from 0 to 1"
-    case "Reverb":
-      return "a reverb's tail is from 100 milliseconds to 10 seconds and its wet from 0 to 1"
-    case "Pitch":
-      return "a pitch is from -12 to 12 semitones"
-    case "Tremolo":
-      return "a tremolo's frequency is from 0.1 to 20 Hz and its depth from 0 to 1"
-    default:
-      return "make each filter with one of Mix's, such as Mix.lowpass(900)"
-  }
-}
-
-// What isn't a filter may not even have a known tag, or a Duration for a delay.
-const describe = (filter: Filter): string => {
-  switch (filter._tag) {
-    case "Highpass":
-      return `a highpass at ${filter.frequency} Hz`
-    case "Lowpass":
-      return `a lowpass at ${filter.frequency} Hz`
-    case "Drive":
-      return `a drive of ${filter.amount}`
-    case "Eq":
-      return `an eq of ${filter.gain} dB at ${filter.frequency} Hz, ${filter.width} octaves wide`
-    case "Crush":
-      return `a crush to ${filter.bits} bits at ${filter.sampleRate} samples a second`
-    case "Compress":
-      return `a compression of ${filter.amount}`
-    case "Echo":
-      return `an echo ${durationOf(filter.delay)} apart, decaying by ${filter.decay}`
-    case "Reverb":
-      return `a reverb with a ${durationOf(filter.tail)} tail, ${filter.wet} wet`
-    case "Pitch":
-      return `a pitch of ${filter.semitones} semitones`
-    case "Tremolo":
-      return `a tremolo ${filter.frequency} times a second, ${filter.depth} deep`
-    default:
-      return "a filter corte doesn't know"
-  }
-}
 
 /** A gain the mix can play: finite and not negative. */
 export const isGain = (gain: number) => Number.isFinite(gain) && gain >= 0

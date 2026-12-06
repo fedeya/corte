@@ -466,11 +466,13 @@ describe("Film.nest", () => {
       expect(prepared.layout?.timing.fades).toEqual([])
       const [clip] = clipsOf(prepared)
       if (clip === undefined) return expect.fail("the bed is heard")
-      // Written at 24 kHz, half its own rate: a sample at 1.9 seconds is heard, one at 2.1 isn't.
+      // Written at 24 kHz, half its own rate, and heard at 1.9 seconds but not at 2.1: its gain, after
+      // its filters, as a fader's automation is.
       const view = new DataView(clip.wav.buffer, clip.wav.byteOffset)
       expect(view.getUint32(24, true)).toBe(24_000)
-      expect(view.getInt16(44 + 2 * 45_600, true)).not.toBe(0)
-      expect(view.getInt16(44 + 2 * 50_400, true)).toBe(0)
+      const gain = clip.gain
+      if (typeof gain !== "function") return expect.fail("the nest's fade moves its gain")
+      expect([gain(1.9), gain(2.1)]).toEqual([1, 0])
     }).pipe(Effect.provide(services)),
   )
 

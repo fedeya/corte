@@ -217,12 +217,15 @@ describe("Film.composition", () => {
       expect(tickAt(1439)).toBe(0)
       expect(tickAt(1440)).toBeCloseTo(full, 3)
       expect(tickAt(1440 + 2399)).toBeCloseTo(full, 3)
-      // The bed loops to the film's end, as music, and halves where the music fades.
-      expect(loop).toMatchObject({ startFrame: 0, gain: 0.8, role: "music", name: "bed" })
+      // The bed loops to the film's end, as music, and halves where the music fades: in its gain,
+      // after its filters, as a fader's automation is.
+      expect(loop).toMatchObject({ startFrame: 0, role: "music", name: "bed" })
       const bedAt = samples(loop)
       expect(bedAt(23_999)).toBeCloseTo(full, 3)
-      expect(bedAt(24_000)).toBeCloseTo(full / 2, 3)
-      expect(bedAt(47_999)).toBeCloseTo(full / 2, 3)
+      expect(bedAt(47_999)).toBeCloseTo(full, 3)
+      const gain = loop?.gain
+      if (typeof gain !== "function") return expect.fail("the music's fade moves its gain")
+      expect([gain(0.49), gain(0.5), gain(0.99)]).toEqual([0.8, 0.4, 0.4])
     }).pipe(Effect.provide(services)),
   )
 

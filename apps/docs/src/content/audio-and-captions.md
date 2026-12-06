@@ -143,7 +143,7 @@ For a video's own sound, use `Footage.play` instead, which keeps the picture and
 
 ## The mix
 
-Every sound has a **role**: `dialogue`, `music`, `effects` (the default) or `ambience`. Music and ambience dip under dialogue on their own. `Mix.fade(role, { to, over })` changes a role's level from now on:
+Every sound has a **role**: `dialogue`, `music`, `effects` (the default) or `ambience`. Music and ambience dip under dialogue on their own. `Mix.fade(role, { to, over })` changes a role's level from now on, after each sound's filters, as a fader does:
 
 ```ts
 import { Effect } from "effect"
@@ -212,10 +212,16 @@ A sound or a line can go through `filters` before it's mixed, in order, like ins
 |---|---|
 | `Mix.highpass(hz)`, `Mix.lowpass(hz)` | Cut below or above a frequency |
 | `Mix.eq({ frequency, gain, width })` | Raise or lower a band |
-| `Mix.compress(amount)` | Even out the level |
-| `Mix.drive(amount)`, `Mix.crush({ bits })` | Distort, or make it grainy |
-| `Mix.echo({ delay, decay })`, `Mix.reverb({ tail, wet })` | Repeat it, or ring it in a space |
+| `Mix.lowShelf({ frequency, gain })`, `Mix.highShelf({ frequency, gain })` | Raise or lower everything below or above a frequency |
+| `Mix.compress(amount)`, `Mix.limit(ceiling)`, `Mix.loudness(lufs)` | Even out the level, hold its peaks under a ceiling in dB, or bring it to a loudness |
+| `Mix.gate({ threshold, release })` | Silence it while it's quieter than a level in dB |
+| `Mix.drive(amount)`, `Mix.crush({ bits, sampleRate })` | Distort, or make it grainy |
+| `Mix.echo({ delay, decay, spread })`, `Mix.reverb({ tail, wet })` | Repeat it, left and right in turn with `spread`, or ring it in a space |
+| `Mix.chorus({ depth, frequency, wet })`, `Mix.phaser({ depth, frequency })` | Double it with swaying copies, or sweep notches through it |
+| `Mix.width(amount)` | Narrow two channels, 0 to one, or widen them, up to 2 |
 | `Mix.pitch(semitones)`, `Mix.tremolo({ frequency, depth })` | Shift it, or make it waver |
+
+Every number a filter takes, besides a length of time and a loudness, can move as a gain does: an envelope of points from where the sound starts, at its own points by name. A frequency moves by octaves, so a sweep climbs evenly; a value in decibels, an amount or a depth in a straight line. Lengths of time are words, as `"2 seconds"`. A `wet` is how much of what's heard is the effect, at equal power. A sound's own `fadeIn` and `fadeOut` come before its filters, so a `loudness` measures them and a reverb rings past them; `Mix.fade` and the placement's `gain` come after. A nest played faster plays its sounds' filters faster too: their points, lengths and frequencies of times a second.
 
 `Futz` is a catalog of ready-made chains: devices (`telephone`, `radio`, `megaphone`, `walkieTalkie`, `stadium`), spaces (`room`, `hall`, `cathedral`, `cave`, `nextRoom`, `underwater`) and characters (`monster`, `chipmunk`, `robot`, `ghost`). Chains combine: `[...Futz.telephone(), ...Futz.hall()]`.
 
@@ -228,6 +234,15 @@ class Arcade extends Speech.Voice<Arcade>()("film/Arcade", { speaker: "ARCADE" }
 export const cue = Effect.gen(function* () {
   yield* Arcade.say("Player one. Ready!", { filters: Futz.megaphone() })
   yield* Sound.play(Foley.impact(), { filters: [Mix.lowpass(900)] })
+  // Muffled behind a door that opens at the whoosh's peak.
+  yield* Sound.play(Foley.whoosh({ length: "2 seconds" }), {
+    filters: [
+      Mix.lowpass([
+        ["start", 400],
+        ["peak", 12_000, "easeIn"],
+      ]),
+    ],
+  })
 })
 ```
 

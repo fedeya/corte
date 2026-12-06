@@ -276,7 +276,11 @@ describe("Filters", () => {
       }).pipe(Composition.provide(voice))
       const prepared = yield* Composition.prepare(film, undefined)
       const clips = clipsOf(prepared)
-      expect(clips.map(({ filters }) => filters)).toEqual([[Mix.lowpass(800)], Futz.hall()])
+      // As the timing keeps them: the hall's tail as a Duration.
+      expect(clips.map(({ filters }) => filters)).toEqual([
+        [{ _tag: "Lowpass", frequency: 800 }],
+        [{ _tag: "Reverb", tail: Duration.seconds(2.5), wet: 0.45 }],
+      ])
     }).pipe(Effect.provide(services)),
   )
 

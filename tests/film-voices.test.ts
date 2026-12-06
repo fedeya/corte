@@ -335,13 +335,16 @@ describe("A film's voices in the mix", () => {
           { text: "Hola, vaca.", language: "es", speaker: "FOX", caption: "Hi, cow." },
         ])
         // The narrator starts half a frame into its frame, 1,200 samples of silence at 24 kHz; the fox
-        // starts half a frame in too, at half the gain from the fade.
+        // starts half a frame in too, at half the gain from the fade, in its gain after its filters.
         const [first, second] = clips
         if (first === undefined || second === undefined) return yield* Effect.die("no clips")
         const level = (bytes: Uint8Array, sample: number) =>
           new DataView(bytes.buffer, bytes.byteOffset).getInt16(44 + sample * 2, true)
         expect([level(first.wav, 1199), level(first.wav, 1200)]).toEqual([0, 8000])
-        expect(level(second.wav, 1200 + 10)).toBe(4000)
+        expect(level(second.wav, 1200 + 10)).toBe(8000)
+        const gain = second.gain
+        if (typeof gain !== "function") return expect.fail("the dialogue's fade moves its gain")
+        expect(gain(Moment.toSeconds(prepared.layout?.timing.lines[1]?.start ?? Moment.zero))).toBe(0.5)
         expect(prepared.captions).toEqual([{ text: "Hi, cow.", speaker: "FOX", startFrame: 8, endFrame: 23 }])
         expect(prepared.warnings).toEqual([])
       }).pipe(Effect.provide(services)),

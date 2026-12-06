@@ -632,7 +632,8 @@ export interface Looping {
 /**
  * A loop's place in the mix: `gain`, `pan`, `fadeIn`, `fadeOut`, which starts where its Scope closes
  * or it's stopped and rings past it, by the film's end at the latest, and `filters`; the role it goes
- * out as, `role`; and how fast it plays, `rate`. Its envelopes' points are Durations from its start.
+ * out as, `role`; and how fast it plays, `rate`. Its envelopes' points are Durations from its start,
+ * or its `"start"`: its own points repeat, and its end comes when its Scope closes.
  *
  * ```ts
  * import { Effect } from "effect"
@@ -652,7 +653,7 @@ export interface Looping {
  *
  * @category models
  */
-export interface LoopOptions extends Timeline.PlacementOptions {
+export interface LoopOptions extends Timeline.PlacementOptions<"start"> {
   /** How many of its seconds it plays a film second, from 0.1 to 10, as `play`'s `rate`. */
   readonly rate?: number | undefined
   /** The role it goes out as, instead of its own. */
@@ -687,7 +688,13 @@ const loopSound = Effect.fnUntraced(function* (sound: Sound, options: LoopOption
   const recorder = yield* Timeline.Timeline
   yield* lengthOf(sound)
   const rate = yield* rateOf(sound, options.rate)
-  const placement = yield* Timeline.placementOf(`"${sound.name}" loops`, `"${sound.name}"`, options)
+  // Its points may name its start; it has no end until its Scope closes, and its own points repeat.
+  const placement = yield* Timeline.placementOf(
+    `"${sound.name}" loops`,
+    `"${sound.name}"`,
+    options,
+    new Map([["start", Duration.zero]]),
+  )
   Timeline.registerSound(recorder, sound)
   const start = yield* Timeline.now
   const record: Timeline.OpenSound = {
