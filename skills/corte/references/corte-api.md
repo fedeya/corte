@@ -697,6 +697,18 @@ h.pixels
   (each `{ mesh, position, rotation, scale, color, texture, material, animation: { clip, time }, shadow }`,
   or a group with `things`), `lights` (`point`, `spot`), `sky`, `background`, `antialias`, `fog`,
   `occlusion`, `bloom`, `outline`, `rays`.
+- Turning: a thing is scaled, then turned, then moved. `rotation` is degrees round x first, then
+  y, then z, each round the world's (or its group's) axes, counterclockwise seen from the axis's
+  positive end: round x carries +y toward +z (the front nods down), round y +z toward +x, round z
+  +x toward +y (counterclockwise in the picture). +y is up and a mesh's front is +z (planes, text,
+  glTF models), so a camera on +z sees an unturned thing face it with +x to the right, and
+  `[0, 90, 0]` turns it to face +x. Don't guess degrees: `Space.aim(forward, up?)` points the
+  front (+z) along `forward` with the top (+y) as near `up` as it goes, +y by default (roll it by
+  turning `up`; aimed straight up it lies on its back, straight down on its face);
+  `Space.along(direction)` stands +y along a direction, the axis cylinders and lathes are made
+  round, without spinning it; `Space.between(a, b)` gives `{ position, rotation, length }` for a
+  rod from `a` to `b`: `{ mesh: "rod", position, rotation, scale: [0.1, length, 0.1] }` on
+  `Space.cylinder()`. Check a placement with `Space.placement([group, thing])(point)`.
 - Materials: `{ roughness, metalness, coat, emission, opacity, toon }`: chrome is
   `{ roughness: 0.15, metalness: 1 }`, glass `{ roughness: 0.05, opacity: 0.2 }`, car paint
   `{ roughness: 0.5, metalness: 0.8, coat: {} }` (a clear coat over the base, with its own

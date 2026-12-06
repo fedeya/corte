@@ -245,7 +245,7 @@ It's carried from point to point by parallel transport, the least turn that keep
 |---|---|
 | `camera` | `position`, the `target` it looks at, `up`, and a `projection`: `orthographic` with the `height` it shows, or `perspective` with a `fov`. Optional `focus` for depth of field |
 | `light` | The sun: its `direction`, `color`, `ambient` share, the `sky` and `ground` colors that tint ambient light, and `shadow` |
-| `things` | Each a `mesh` with `position`, `rotation` (degrees), `scale`, `color`, and optionally `texture`, `material`, `animation`, `shadow`. A thing with `things` instead of a `mesh` is a group |
+| `things` | Each a `mesh` with `position`, `rotation` (degrees, see Turning and aiming), `scale`, `color`, and optionally `texture`, `material`, `animation`, `shadow`. A thing with `things` instead of a `mesh` is a group |
 | `lights` | Lamps besides the sun: `point` and `spot` lights |
 | `sky` | A sky drawn behind everything, which also lights the world and shows in reflections |
 | `background` | The color behind everything; clear without it |
@@ -276,6 +276,64 @@ export const walker = (x: number, heading: number, swing: number): Space.Group<"
 ```
 
 A thing or group built outside of `with` names its meshes in its type, as `Space.Group<"body" | "arm">` does here, so the source can check them.
+
+### Turning and aiming
+
+The world is right-handed, with +y up, and a mesh's front is its +z: a plane faces +z, text reads from +z, and glTF models face +z by their format's rule. A camera on +z looking at the origin sees an unturned thing face it, +x to the right of the picture.
+
+A thing is sized by its `scale`, then turned by its `rotation`, then moved to its `position`. The `rotation` is three turns in degrees: round x first, then round y, then round z, each round the axes of the world, or of the group it's in, not the thing's own turned ones. Each turn is counterclockwise seen from the positive end of its axis, by the right hand:
+
+| `rotation` | Turns | A thing facing a camera on +z |
+|---|---|---|
+| `[90, 0, 0]` | round x, +y toward +z | nods its front down to the floor, its top toward the camera |
+| `[0, 90, 0]` | round y, +z toward +x | turns to face the right of the picture |
+| `[0, 0, 90]` | round z, +x toward +y | spins counterclockwise in the picture |
+
+Degrees worked out by hand are guesswork once things follow a track or look at each other. Three helpers give the `rotation` from directions and points instead:
+
+```ts
+import { Space } from "corte"
+
+type Vec3 = readonly [number, number, number]
+
+// A car on a track: its front along the track, its top along the track's up.
+export const car = (here: Vec3, tangent: Vec3, normal: Vec3): Space.Thing<"car"> => ({
+  mesh: "car",
+  position: here,
+  rotation: Space.aim(tangent, normal),
+  color: "#C8312B",
+})
+
+// A head that turns to look at a point: its top as near +y as it goes.
+export const head = (neck: Vec3, [x, y, z]: Vec3): Space.Thing<"head"> => ({
+  mesh: "head",
+  position: neck,
+  rotation: Space.aim([x - neck[0], y - neck[1], z - neck[2]]),
+  color: "#F2C9A0",
+})
+
+// A cone pointing along a line: cylinders and lathes stand along +y.
+export const cone = (base: Vec3): Space.Thing<"cone"> => ({
+  mesh: "cone",
+  position: base,
+  rotation: Space.along([1, 1, 0]),
+  color: "#E8574A",
+})
+
+// A rod from one point to another: a cylinder one unit tall, its length scaled to the gap.
+export const rod = (a: Vec3, b: Vec3): Space.Thing<"rod"> => {
+  const { position, rotation, length } = Space.between(a, b)
+  return { mesh: "rod", position, rotation, scale: [0.1, length, 0.1], color: "#D9DDE3" }
+}
+```
+
+| Helper | Gives |
+|---|---|
+| `Space.aim(forward, up)` | The turns that point the thing's front, +z, along `forward`, and its top, +y, as near `up` as it can go while square to it: +y by default. Its +x points along up × forward, the thing's own left. Roll it round `forward` by turning `up`. Aimed along `up` itself, straight up or down with the default, it turns the least it can from facing +z: on its back facing up, on its face facing down |
+| `Space.along(direction)` | The turns that stand the thing's +y along `direction`, tipping it over round a level line without spinning it round its length; straight down, half a turn round x. To spin it too, put it in a group that `along` turns and turn it round y inside |
+| `Space.between(a, b)` | The `position` halfway from `a` to `b`, the `rotation` that stands +y along from `a` to `b`, and the `length` between: a mesh centered on its origin and one unit along y, scaled `length` in y, spans the two |
+
+They give the plainer of the two sets of degrees every turn has, the way a person writes them: `Space.aim([1, 0, 0])` is `[0, 90, 0]`, and `Space.aim([0, 0, -1])` is `[0, 180, 0]`. They work with the same turns the renderer and `Space.placement` use, so `Space.placement([{ rotation: Space.aim(forward) }])` carries a thing's `[0, 0, 1]` onto `forward`.
 
 ### Materials
 
