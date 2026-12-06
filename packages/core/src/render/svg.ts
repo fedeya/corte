@@ -313,7 +313,7 @@ const textFaceOf = (fonts: Metrics.Fonts, family: string | undefined, node: stri
 }
 
 const faceAttributes = ({ face }: Metrics.Metrics) =>
-  ` font-family="${escapeXml(face.family)}" font-weight="${face.weight}"${face.style === "normal" ? "" : ` font-style="${face.style}"`}`
+  ` font-family="${escapeXml(Vector.cssFamily(face.family))}" font-weight="${face.weight}"${face.style === "normal" ? "" : ` font-style="${face.style}"`}`
 
 // Text layout: lines, wrapping and boxes, from the declared fonts' metrics (kerning aside).
 
