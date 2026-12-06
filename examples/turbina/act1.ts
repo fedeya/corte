@@ -325,7 +325,7 @@ export const Cubo = Video.view({
       }
     }
     const world = air(morning, camera, landscape([hero, missing(cube)], { spin: spinAt(filmTime(now)) }), {
-      bloom: { strength: 0.7, threshold: 0.95, radius: 24 },
+      bloom: { strength: 0.7, threshold: 0.89, radius: 24 },
     })
     return h.group(PampaView(h, world, [Skin(h, { frame, eyes })]), Vignette(h, looking >= 0 ? 0.6 : 0.4))
   },

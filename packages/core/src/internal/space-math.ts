@@ -18,8 +18,17 @@ export const unit = (a: Vec): Vec => {
   return length === 0 ? [0, 0, 0] : [a[0] / length, a[1] / length, a[2] / length]
 }
 
-/** A color as three numbers from 0 to 1: `#rrggbb`, or anything else the IR reads, such as `hsl(…)`. */
-export const channels = (color: string): Vec => Color.channels(color)
+/** An sRGB-encoded share, 0 to 1, as linear light. */
+export const decoded = (channel: number) => (channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4)
+
+/**
+ * A color as linear light, three numbers from 0 to 1, as Space lights it and the renderer encodes
+ * back as sRGB: `#rrggbb`, or anything else the IR reads, such as `hsl(…)`, each sRGB.
+ */
+export const linear = (color: string): Vec => {
+  const [r, g, b] = Color.channels(color)
+  return [decoded(r), decoded(g), decoded(b)]
+}
 
 // The camera's view: where it is, which way is right, up and forward, and how it projects.
 

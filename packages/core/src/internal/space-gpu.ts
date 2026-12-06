@@ -171,7 +171,7 @@ const flatten = (
     const { normal, mirrored } = M.normalsOf(matrix)
     const m = (index: number) => matrix[index] ?? 0
     const n = (index: number) => normal[index] ?? 0
-    const [r, g, b] = M.channels(thing.color)
+    const [r, g, b] = M.linear(thing.color)
     const named = thing.materials ?? {}
     for (const key of Object.keys(named)) {
       if (staged.names.has(key)) continue
@@ -383,7 +383,7 @@ const frameOf = (
   }
   // Lamps: a spot's shadow map looks from it along its cone, a square as wide as the cone.
   const lights = (world.lights ?? []).map((lamp) => {
-    const color = M.channels(lamp.color).map((channel) => channel * (lamp.intensity ?? 1))
+    const color = M.linear(lamp.color).map((channel) => channel * (lamp.intensity ?? 1))
     if (lamp.kind === "point") {
       return {
         spot: false,
@@ -456,10 +456,10 @@ const frameOf = (
     projection: [sx, sy, view.perspective ? 1 : 0],
     light: {
       toward,
-      ambient: light?.ambient ?? 0.3,
-      sun: M.channels(light?.color ?? "#FFFFFF"),
-      sky: M.channels(sky),
-      ground: M.channels(light?.ground ?? sky),
+      ambient: light?.ambient ?? 0.07,
+      sun: M.linear(light?.color ?? "#FFFFFF"),
+      sky: M.linear(sky),
+      ground: M.linear(light?.ground ?? sky),
     },
     shadow,
     lights,
@@ -467,9 +467,9 @@ const frameOf = (
       skyDrawn === undefined
         ? null
         : {
-            zenith: M.channels(skyDrawn.zenith ?? "#5B8FE6"),
-            horizon: M.channels(skyDrawn.horizon ?? "#D6E6FF"),
-            below: M.channels(skyDrawn.ground ?? "#9AA3AD"),
+            zenith: M.linear(skyDrawn.zenith ?? "#5B8FE6"),
+            horizon: M.linear(skyDrawn.horizon ?? "#D6E6FF"),
+            below: M.linear(skyDrawn.ground ?? "#9AA3AD"),
             sunRadius: Math.cos(sunSize),
             glow: skyDrawn.sun?.glow ?? 1,
           },
@@ -477,7 +477,7 @@ const frameOf = (
       world.fog === undefined
         ? null
         : {
-            color: M.channels(world.fog.color),
+            color: M.linear(world.fog.color),
             near: world.fog.near,
             far: world.fog.far,
             base: world.fog.height?.base ?? 0,
@@ -496,7 +496,7 @@ const frameOf = (
             blur,
             widest: Math.min(blur * 3, height * 0.08),
           },
-    background: world.background === undefined ? null : M.channels(world.background),
+    background: world.background === undefined ? null : M.linear(world.background),
     bloom:
       world.bloom === undefined
         ? null
@@ -509,12 +509,14 @@ const frameOf = (
       world.outline === undefined
         ? null
         : {
-            color: M.channels(world.outline.color ?? "#000000"),
+            color: M.linear(world.outline.color ?? "#000000"),
             width: world.outline.width ?? 2,
             depth: world.outline.depth ?? 0.05,
             normal: world.outline.normal ?? 0.4,
           },
     rays,
+    tone: world.tone === undefined ? 0 : world.tone === "agx" ? 1 : 2,
+    exposure: world.exposure ?? 0,
   }
   // What lets light through goes after the rest, farthest first.
   const solid = placed.filter(({ clear }) => !clear)
@@ -544,8 +546,9 @@ export const stage = Effect.fnUntraced(function* (
   const gpu = yield* Gpu
   const staging = yield* gpu.stage.pipe(Effect.mapError(failed))
   let statics = 0
-  const add = (texture: Texture) =>
-    staging.addTexture(texture, texture.sampling === "pixelated").pipe(
+  // Pictures hold colors; a finish holds numbers.
+  const add = (texture: Texture, color = true) =>
+    staging.addTexture(texture, texture.sampling === "pixelated", color).pipe(
       Effect.tap((index) =>
         Effect.sync(() => {
           statics = index + 1
@@ -583,7 +586,7 @@ export const stage = Effect.fnUntraced(function* (
       const bytes = mesh.uvs === undefined ? undefined : run.finish
       const decoded = bytes === undefined ? undefined : finishes.get(bytes)
       if (bytes !== undefined && decoded !== undefined) {
-        finish = finished.get(bytes) ?? (yield* add(decoded))
+        finish = finished.get(bytes) ?? (yield* add(decoded, false))
         finished.set(bytes, finish)
       }
       const index = yield* staging

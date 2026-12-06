@@ -6,6 +6,7 @@ import * as Result from "effect/Result"
 import * as Schema from "effect/Schema"
 import * as Base64 from "effect/encoding/Base64"
 import type { Bone, Clip, Material, Mesh, MeshFile, Skin, Surface, Track, Vec3 } from "../space.ts"
+import { decoded as linearOf } from "./space-math.ts"
 import {
   InvalidGltfError,
   InvalidObjError,
@@ -160,7 +161,8 @@ const fromObj = (text: string): Result.Result<Mesh, InvalidObjError> =>
       if (uv !== undefined) uvs.set([coordinates[uv * 2] ?? 0, coordinates[uv * 2 + 1] ?? 0], index * 2)
       for (let axis = 0; axis < 3; axis++) {
         positions[index * 3 + axis] = points[point * 3 + axis] ?? 0
-        colors[index * 3 + axis] = shades[point * 3 + axis] ?? 1
+        // Written as sRGB, as three.js reads them; a mesh's colors are linear light.
+        colors[index * 3 + axis] = linearOf(shades[point * 3 + axis] ?? 1)
       }
       const [x, y, z] =
         normal === undefined

@@ -198,7 +198,7 @@ export const Talkie: Part = (h, now, ctx) => {
         .source(
           Stage.with({
             camera,
-            light: { direction: [-0.8, 1.2, 1], ambient: 0.25 },
+            light: { direction: [-0.8, 1.2, 1], ambient: 0.05 },
             things: [
               { mesh: "stand", position: [0, 0, 0], color: "#6E6E6E" },
               {
@@ -438,7 +438,7 @@ const Broadcast = (h: Video.H, frame: number) => {
   ])
   const world = Stage.with({
     camera,
-    light: { direction: [-1, 0.55, 0.5], ambient: 0.12 },
+    light: { direction: [-1, 0.55, 0.5], ambient: 0.013 },
     background: "#000000",
     things: [
       { mesh: "box", position: [0, -0.05, -6], scale: [80, 0.1, 60], color: "#8E8E8E" },

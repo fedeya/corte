@@ -435,7 +435,7 @@ export const Triangles: Part = (h, { frame }, ctx) => {
       })
       .geometry(full),
     h.pixels
-      .source(Stage.with({ camera, light: { direction: [-0.9, 1.4, -0.5], ambient: 0.45 }, things }))
+      .source(Stage.with({ camera, light: { direction: [-0.9, 1.4, -0.5], ambient: 0.17 }, things }))
       .geometry(full),
     ...label([0, 1.45, 0], "UTAH TEAPOT · 1975", 1, Animation.progress(frame, 72, 14, "easeOut")),
     ...label(

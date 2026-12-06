@@ -702,7 +702,14 @@ h.pixels
   `light` (`direction`, `color`, `ambient`, `sky`, `ground`, `shadow: { softness }`), `things`
   (each `{ mesh, position, rotation, scale, color, texture, material, materials, animation: { clip, time }, shadow }`,
   or a group with `things`), `lights` (`point`, `spot`), `sky`, `background`, `antialias`, `fog`,
-  `occlusion`, `bloom`, `outline`, `rays`.
+  `occlusion`, `bloom`, `outline`, `rays`, `tone`, `exposure`.
+- Color: Space lights in linear light, as Blender and three.js do. Every color and texture is
+  sRGB, decoded, lit, and encoded back, so `background` and `unlit` things show exactly as named.
+  Half the light shows as `#BCBCBC`, not `#808080`, so `ambient` (0.07 by default, `#4B4B4B` on
+  white) and bloom's `threshold` are light: 0.2 already shows as `#7C7C7C`.
+  Light past white clips; `tone: "agx"` (cinematic, Blender's; white shows as `#CACACA`, so pair it
+  with `exposure`, in stops: 1 doubles the light) or `"neutral"` (keeps hues, white shows as
+  `#F0F0F0`, deepens the darks, Khronos's) rolls it off, the background and unlit things included.
 - Turning: a thing is scaled, then turned, then moved. `rotation` is degrees round x first, then
   y, then z, each round the world's (or its group's) axes, counterclockwise seen from the axis's
   positive end: round x carries +y toward +z (the front nods down), round y +z toward +x, round z

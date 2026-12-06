@@ -39,7 +39,10 @@ export interface Mesh {
   readonly positions: Float32Array
   readonly normals: Float32Array
   readonly triangles: Uint32Array
-  /** Colors of its own, three numbers from 0 to 1 a vertex, which a thing's `color` tints. */
+  /**
+   * Colors of its own, three numbers from 0 to 1 a vertex, which a thing's `color` tints: linear
+   * light, as glTF's are, so 0.5 is half the light, not a color named `#808080`, which is 0.22.
+   */
   readonly colors?: Float32Array
   /**
    * Texture coordinates, two numbers a vertex: `u` across a texture from its left edge, `v` down
@@ -982,7 +985,7 @@ export const combine = (parts: ReadonlyArray<Part>): Mesh => {
     const { normal, mirrored } = M.normalsOf(matrix)
     const m = (index: number) => matrix[index] ?? 0
     const k = (index: number) => normal[index] ?? 0
-    const tint = M.channels(part.color ?? "#FFFFFF")
+    const tint = M.linear(part.color ?? "#FFFFFF")
     const { mesh } = part
     const base = positions.length / 3
     for (let index = 0; index < mesh.positions.length; index += 3) {
@@ -1318,7 +1321,10 @@ export type Camera = typeof Camera.Type
 export const Light = Schema.Struct({
   /** Where the light comes from, as a direction from the world toward it. */
   direction: Vector,
-  /** The share of light every surface gets whichever way it faces: 0.3 by default. */
+  /**
+   * The share of light every surface gets whichever way it faces: 0.07 by default. It's light, so
+   * a shadow on white shows brighter than its number: 0.07 as `#4B4B4B`, 0.2 as `#7C7C7C`.
+   */
   ambient: Schema.optionalKey(Share),
   /** The sunlight's color: white by default. */
   color: Schema.optionalKey(Color),
@@ -1597,7 +1603,10 @@ export const World = Schema.Struct({
       ),
     }),
   ),
-  /** What's brighter than `threshold` glows, `radius` pixels round, by `strength`. */
+  /**
+   * What's brighter than `threshold` glows, `radius` pixels round, by `strength`. The threshold is
+   * light, as `ambient` is: 1 is white, and `#808080` is 0.22.
+   */
   bloom: Schema.optionalKey(
     Schema.Struct({
       strength: Schema.optionalKey(NonNegative),
@@ -1621,6 +1630,25 @@ export const World = Schema.Struct({
   rays: Schema.optionalKey(
     Schema.Struct({ strength: Schema.optionalKey(NonNegative), decay: Schema.optionalKey(Share) }),
   ),
+  /**
+   * A curve light goes through on its way to the picture, so light brighter than white rolls off
+   * instead of clipping, as a camera's film does. Without one, every color the world names shows
+   * as it's named, and light past white clips.
+   * - `"agx"`, Blender's: desaturates the brightest light toward white and softens every color on
+   *   the way, for a cinematic look. White shows as `#CACACA` under it, so raise `exposure` to
+   *   bring the picture back up: at 1, white shows as `#E0E0E0`.
+   * - `"neutral"`, Khronos's: keeps hues, for products and brands, rolls white off only a little,
+   *   to `#F0F0F0`, and deepens the darks: `#808080` shows as `#747474`.
+   *
+   * Everything goes through it, the background and `unlit` things too. Draw the world clear over a
+   * layer to keep a background exact under a curve.
+   */
+  tone: Schema.optionalKey(Schema.Literals(["agx", "neutral"])),
+  /**
+   * How much brighter the picture's light is before its `tone`, in stops, as a camera's
+   * exposure: 1 doubles it, -1 halves it, 0 by default. Bloom sees the light before it.
+   */
+  exposure: Schema.optionalKey(Schema.Finite),
 })
 /**
  * A world for a source whose meshes are `Names`, as its `with` takes it: `Space.World<"cow">`.
@@ -1632,7 +1660,8 @@ export type World<Names extends string = string> = Omit<typeof World.Type, "thin
 
 /**
  * A world seen at several moments, averaged into one picture: what moves blurs along its path.
- * Its moments draw their edges alike: smooth in all of them, or hard in all.
+ * Its moments draw their edges alike, smooth in all of them or hard in all, and share one `tone`
+ * and `exposure`.
  *
  * @category motion blur
  */
@@ -1641,6 +1670,11 @@ export const Exposures = Schema.Struct({ exposures: Schema.NonEmptyArray(World) 
     ({ exposures }) =>
       new Set(exposures.map((world) => world.antialias ?? true)).size === 1 ||
       "A shutter's worlds must all have the same antialias: its moments are averaged into one picture",
+  ),
+  Schema.makeFilter(
+    ({ exposures }) =>
+      new Set(exposures.map((world) => `${world.tone} ${world.exposure ?? 0}`)).size === 1 ||
+      "A shutter's worlds must all have the same tone and exposure: its moments are averaged into one picture, shown through one curve",
   ),
 )
 /** A world for a source whose meshes are `Names`, seen at several moments. */

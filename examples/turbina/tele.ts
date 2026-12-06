@@ -66,7 +66,7 @@ const TeleScreen = (
   depth: number,
 ): Video.Content => {
   const world = air(acidSky(0.85), cameraAt(distance), set(frame, beat), {
-    bloom: { strength: 0.6, threshold: 0.9, radius: 20 },
+    bloom: { strength: 0.6, threshold: 0.79, radius: 20 },
   })
   const share = near / distance
   const glass = inner(box, share)
