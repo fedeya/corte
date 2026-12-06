@@ -5,12 +5,11 @@ import * as Effect from "effect/Effect"
 import * as Layer from "effect/Layer"
 import type * as Scope from "effect/Scope"
 import {
-  type Filter,
-  filtersOf,
-  gainOf,
   type InvalidValueError,
   now,
   type OpenLine,
+  placementOf,
+  type PlacementOptions,
   registerCast,
   refuse,
   registerVoice,
@@ -80,21 +79,27 @@ export declare namespace Voice {
   }
 
   /**
-   * How a line is said: whether `say` waits for it, its pace, how loud, its caption, and what it
-   * goes through before it's mixed, as a voice on the radio.
+   * How a line is said: whether `say` waits for it, its pace, its caption, and its place in the mix:
+   * `gain`, `pan`, `fadeIn`, `fadeOut` and `filters`, as a voice on the radio, a call from the left.
+   *
+   * ```ts
+   * import { Effect } from "effect"
+   * import { Futz, Speech } from "corte"
+   *
+   * class Caller extends Speech.Voice<Caller>()("film/Caller") {}
+   *
+   * export const call = Effect.asVoid(Caller.say("Are you there?", { pan: -0.6, filters: Futz.radio() }))
+   * ```
    *
    * @category voices
    */
-  export interface SayOptions {
+  export interface SayOptions extends PlacementOptions {
     /** Whether `say` waits until the line is said: it does unless this is `false`. */
     readonly wait?: boolean | undefined
     /** 1 is the voice's own pace; above is faster. */
     readonly speed?: number | undefined
-    readonly gain?: number | undefined
     /** What captions show while it's said, such as a translation: its text unless set, none with `false`. */
     readonly caption?: string | false | undefined
-    /** What the line goes through before it's mixed, in order: `Futz.radio()`, `Futz.hall()`, or filters of your own. */
-    readonly filters?: ReadonlyArray<Filter> | undefined
   }
 
   /**
@@ -181,11 +186,7 @@ export const Voice =
       if (speed !== undefined && !(Number.isFinite(speed) && speed > 0)) {
         return yield* refuse("line", `"${key}" says "${text}" at a speed of ${speed}: a speed is a number above 0`)
       }
-      const gain = yield* gainOf(
-        line.gain ?? 1,
-        `"${key}" says "${text}" at a gain of ${line.gain}: a gain is a number from 0 up`,
-      )
-      const filters = yield* filtersOf(`"${text}"`, line.filters)
+      const placement = yield* placementOf(`"${key}" says "${text}"`, `"${text}"`, line)
       const start = yield* now
       // A take is the voice, the line and its pace: a voice is cast once, so that's who says it.
       const take = JSON.stringify([key, text, speed ?? null])
@@ -209,8 +210,7 @@ export const Voice =
         start,
         end,
         take,
-        gain,
-        filters,
+        ...placement,
       }
       recorder.lines.push(record)
       // Cut now, if it's still being said, waking what waits for its end.

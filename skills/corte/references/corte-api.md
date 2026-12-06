@@ -334,7 +334,7 @@ yield* Sound.loop(rain, { gain: 0.3 })                      // until its shot en
 const line = yield* Narrator.say("And the payoff.")         // { start, end }: a mark for the picture
 ```
 
-- **`Sound.play(sound, { sync, offset, trimStart, gain, filters })`** starts a sound where the
+- **`Sound.play(sound, { sync, offset, trimStart, rate, role, gain, pan, fadeIn, fadeOut, filters })`** starts a sound where the
   timeline is and goes on at once; it returns `{ start, end, at(point), stop, ended, heard(point) }`. `sync` is the
   point that plays now: its `start` by default, its `end`, or one it names (`Foley.whoosh`'s
   `"peak"`), so a whoosh played at the start of a shot with `sync: "peak"` peaks on the cut: it's
@@ -343,8 +343,17 @@ const line = yield* Narrator.say("And the payoff.")         // { start, end }: a
   from its chorus. **A sound isn't cut at its shot's end**: a whoosh across a cut, a sound that
   leads the next shot in (a J-cut) or trails one out (an L-cut), a reverb tail, a riser into the
   next shot need nothing but the moment they start.
-- **`Sound.loop(sound, { gain, filters })`** repeats until its Scope closes: its shot's, or the
-  film's when it starts outside every shot, as a score's bed does.
+- **`Sound.loop(sound, { role, gain, pan, fadeIn, fadeOut, filters })`** repeats until its Scope
+  closes: its shot's, or the film's when it starts outside every shot, as a score's bed does.
+- **A placement's place in the mix**, the same on `Sound.play`, `Sound.loop`, `Footage.play` and
+  `say`: `gain` (1 as it is, 0 none), `pan` (-1 left, 1 right, 0 the middle), `fadeIn` and
+  `fadeOut` (`"0.5 seconds"` or `{ over, easing }`, before its filters, so a tail rings out), and
+  `filters`. `gain` and `pan` may be **envelopes**, points counted from where it starts, held
+  before the first and after the last, a gain moving in decibels: a car going by is
+  `pan: [["0 seconds", -1], ["2 seconds", 1, "easeInOut"]]`. A sound stopped early, or a loop
+  whose Scope closes, fades out from the stop over `fadeOut`, ringing past it. `rate` plays a
+  sound faster or slower, pitch following; `trimStart` and its points count in its own time.
+  `role` sends it out as another role than its own.
 - **`Foley`, corte's catalog of sound effects**, synthesized, nothing to license, each a function
   of its options: the hits and clicks `Foley.impact()`, `chop`, `clack`, `click`, `snip`, `pop`,
   `shing`, `zap`, `powerDown`, each with a `rate`, as a tape's (2 an octave up and half as long), and
@@ -385,7 +394,7 @@ const line = yield* Narrator.say("And the payoff.")         // { start, end }: a
   The film casts each once, in `Composition.provide`:
   `Narrator.toLayer(Speech.model("kokoro", { voice: "bm_george", speed: 0.95 }))`. A voice that
   isn't cast stays in the film's type, and `Composition.entry` doesn't compile.
-  `Narrator.say(text, { wait, speed, gain, caption, filters })` waits until the line is said and
+  `Narrator.say(text, { wait, speed, caption, gain, pan, fadeIn, fadeOut, filters })` waits until the line is said and
   returns `{ start, end, stop, ended }`; with `wait: false` it goes on at once. Keep `{ start, end }` for
   a view's props (a Schema of two `Moment.Moment`s): `stop` isn't data.
 - **Placed, and where it ended.** A line's or a sound's `start`, `end` and points are where it was
@@ -471,7 +480,8 @@ yield* Film.shot(Screen, Effect.gen(function* () {
   changed trim or rate keeps it there.
 - **`rate`** from 0.1 to 10: its sound goes as fast and its **pitch follows** (an octave up at 2),
   as a tape's does; mute it with `gain: 0` if that's not wanted.
-- **`gain`, `role`, `filters`** for its sound, as `Sound.play`'s; effects by default. A video
+- **`role`, `gain`, `pan`, `fadeIn`, `fadeOut`, `filters`** for its sound, as `Sound.play`'s;
+  effects by default. A nest's clip plays its sounds and lines through its own, after theirs. A video
   without sound plays silent: `(yield* Assets.info(Demo)).sound` says whether it has one.
 - **It lasts for its Scope:** a shot that ends before the clip cuts its sound there too. `stop`
   cuts its sound and ends `ended`; `start` and `end` stay where it was placed, so a view drawn from

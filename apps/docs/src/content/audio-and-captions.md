@@ -45,7 +45,9 @@ export default Composition.entry(
 - `sync` picks which point of the sound lands on the current moment: its start (the default), its `"end"`, or a point it names, such as a whoosh's `peak`.
 - `offset` shifts it, negative for a sound that leads into a cut.
 - `trimStart` starts it partway in: a song from its chorus.
-- `gain` and `filters` set its level and what it goes through.
+- `rate` plays it faster or slower, its pitch following, as a tape's: 2 is twice as fast and an octave up.
+- `role` sends it out as another role than its own: a chime that is music in this scene.
+- `gain`, `pan`, `fadeIn`, `fadeOut` and `filters` place it in the mix: see [Placing a sound in the mix](#placing-a-sound-in-the-mix).
 
 `Sound.play` returns where the sound was placed: its `start` and `end`, `at(point)` for any named point, and `stop`. Use them to time the picture to the sound: `yield* Film.until(track.at("drop"))` cuts on the drop.
 
@@ -145,6 +147,37 @@ export const timeline = Film.shot(
 )
 ```
 
+### Placing a sound in the mix
+
+Where a sound, a clip of footage or a line sits in the mix is said where it's placed, with the same options on `Sound.play`, `Sound.loop`, `Footage.play` and `say`:
+
+- `gain`: how loud, 1 as it is and 0 for none.
+- `pan`: from -1, the left, to 1, the right; the middle by default.
+- `fadeIn` and `fadeOut`: how long it takes to come in from silence and go back to it, `"0.5 seconds"`, or `{ over: "2 seconds", easing: "easeOut" }`. A sound stopped before its end, or a loop whose Scope closes, fades out from there, ringing past the stop.
+
+`gain` and `pan` can move: give points `[at, value]` or `[at, value, easing]` instead of a number, counted from where the sound starts, as an animation's keyframes are. Before the first point the value is the first's, and after the last it stays at the last's. A gain moves in decibels, so a fade sounds even.
+
+```ts
+import { Effect } from "effect"
+import { Film, Foley, Sound, Video } from "corte"
+
+const Road = Video.view({ name: "Road", view: (h) => h.group() })
+
+export const timeline = Film.shot(
+  Road,
+  Effect.gen(function* () {
+    // A car going by: in from the left, loudest in the middle, out to the right.
+    yield* Sound.play(Foley.whoosh({ length: "2 seconds" }), {
+      pan: [["0 seconds", -1], ["2 seconds", 1, "easeInOut"]],
+      gain: [["0 seconds", 0.3], ["1 second", 1], ["2 seconds", 0.3]],
+    })
+    yield* Effect.sleep("2 seconds")
+  }),
+)
+```
+
+A clip of a nest plays the nest's sounds and lines through its own `gain`, `pan`, fades and `filters`, after theirs: a whole scene turned down, or moved to one side.
+
 ### Filters
 
 A sound or a line can go through `filters` before it's mixed, in order, like inserts on a channel strip. `Mix` has the building blocks:
@@ -207,7 +240,7 @@ export default Film.composition({
 
 - `say` waits until the line is said, so the shot lasts as long as the take, however long it turns out. With `wait: false` it goes on at once.
 - `say` returns the line's `start` and `end`, which a shot can pass to its view, `stop` to cut it short, and `ended` to wait for wherever it actually ends.
-- `speed`, `gain`, `caption` and `filters` change how a line is said.
+- `speed` and `caption` change how a line is said, and `gain`, `pan`, `fadeIn`, `fadeOut` and `filters` where it sits in the mix, as a sound's do.
 - A voice that isn't cast is a compile error at `Composition.entry`, naming the voice.
 
 Each take is cached by its text, voice and speed, so a line is synthesized once until you change it.

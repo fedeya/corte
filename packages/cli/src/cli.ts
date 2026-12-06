@@ -27,6 +27,7 @@ import * as Captions from "@corte/core/Captions"
 import * as Composition from "@corte/core/Composition"
 import type * as Film from "@corte/core/Film"
 import type * as Mix from "@corte/core/Mix"
+import * as FilmSound from "@corte/core/internal/film-sound"
 import * as MovieInternal from "@corte/core/internal/movie"
 import * as Rate from "@corte/core/internal/rate"
 import * as Scenes from "@corte/core/internal/scenes"
@@ -384,8 +385,8 @@ const filmAudio = (timing: Film.Timing, video: Composition.Spec): ReadonlyArray<
   })
   // Between two frames, one that ends as it starts would still span the frame it's in; one at no gain
   // is placed, and plays nothing.
-  const heardAt = ({ start, end, gain }: Pick<Film.Timing["sounds"][number], "start" | "end" | "gain">) =>
-    gain > 0 && Moment.isGreaterThan(end, start)
+  const heardAt = (placed: Pick<Film.Timing["sounds"][number], "start" | "end" | "gain" | "through">) =>
+    !FilmSound.unheard(placed) && Moment.isGreaterThan(placed.end, placed.start)
   const heard: ReadonlyArray<Heard> = [
     ...timing.sounds
       .filter(heardAt)

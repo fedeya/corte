@@ -26,7 +26,7 @@ import { type Nest, NestTypeId } from "./internal/nest.ts"
 import { type Draw, type Drawer, drawerOf } from "./internal/film-render.ts"
 import { nestFrame } from "./internal/footage-clip.ts"
 import { findNest, outsideScene, overlayFrames } from "./internal/scenes.ts"
-import { captionsOf } from "./internal/film-sound.ts"
+import { captionsOf, unheard } from "./internal/film-sound.ts"
 import * as FilmTime from "./internal/film-time.ts"
 import { framesBefore, onLine } from "./internal/frames.ts"
 import * as Rate from "./internal/rate.ts"
@@ -1884,7 +1884,7 @@ const withFootage = Effect.fnUntraced(function* (layout: Layout, footage: Readon
   // What the film hears, and what each nest does alone.
   const heard = new Set(
     [layout.timing, ...[...layout.nests.values()].map(({ timing }) => timing)].flatMap(({ sounds }) =>
-      sounds.filter(({ gain }) => gain > 0).map(({ sound }) => sound),
+      sounds.filter((placed) => !unheard(placed)).map(({ sound }) => sound),
     ),
   )
   const sounds = new Map(layout.sounds)
