@@ -2,6 +2,7 @@ import { Worker } from "node:worker_threads"
 import * as Console from "effect/Console"
 import * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
+import * as Exit from "effect/Exit"
 import * as Option from "effect/Option"
 import * as Queue from "effect/Queue"
 import * as Schema from "effect/Schema"
@@ -85,6 +86,15 @@ const keys = (send: (request: Request) => void) =>
 
 // Starts the worker and waits until it has the terminal: nothing if it can't, in a few seconds.
 const open = Effect.gen(function* () {
+  // In a scope of its own: if the worker never gets the terminal, the keys and the worker are
+  // given back at once, and ctrl-c is a signal again for the rest of the command.
+  const own = yield* Scope.fork(yield* Effect.scope)
+  const link = yield* starting.pipe(Scope.provide(own))
+  if (Option.isNone(link)) yield* Scope.close(own, Exit.void)
+  return link
+})
+
+const starting = Effect.gen(function* () {
   const replies = yield* Queue.unbounded<Reply>()
   const worker = yield* Effect.acquireRelease(
     Effect.sync(() => {
