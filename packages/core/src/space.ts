@@ -763,13 +763,13 @@ const sweepAlong = (
   const [wide, tall] = [Math.max(1e-9, right - left), Math.max(1e-9, top - bottom)]
   // Counterclockwise, as triangulate takes a polygon.
   const outline = [...corners].reverse()
-  const pieces = triangulate(outline.map((side) => profile[side] ?? [0, 0]))
+  // Only an end that's capped and has some width: a loop, an open end or a point needs none.
   const caps = [
     { ring: 0, outward: times(start, -1), mirrored: true },
     { ring: count - 1, outward: tangentAt(count - 1), mirrored: false },
-  ]
-  for (const { ring, outward, mirrored } of capped && corners.length >= 3 ? caps : []) {
-    if ((widths[ring] ?? 0) === 0) continue
+  ].filter(({ ring }) => capped && corners.length >= 3 && (widths[ring] ?? 0) > 0)
+  const pieces = caps.length > 0 ? triangulate(outline.map((side) => profile[side] ?? [0, 0])) : []
+  for (const { ring, outward, mirrored } of caps) {
     const cap = outline.map((side) => {
       const [x = 0, y = 0] = profile[side] ?? []
       const u = mirrored ? (right - x) / wide : (x - left) / wide
