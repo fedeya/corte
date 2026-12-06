@@ -249,32 +249,6 @@ describe("corte find", () => {
     ]
     expect(Find.filmChanges([black], replayed, size, [])).toEqual([{ frame: 2, box: box(5, 5, 6, 6), video: black }])
     expect(Find.filmChanges([black], replayed.slice(3), size, [])).toEqual([])
-    // Black on 1, white on 3, black again on 5, at one place, in a playing that shows 0 and then 6:
-    // one change shows, black from 5; at another place, its own.
-    const at = (frame: number, where = box(5, 5, 6, 6)): Find.Change => ({
-      ...change,
-      frames: [frame, frame],
-      box: where,
-    })
-    const skipping: ReadonlyArray<Find.Shown> = [0, 6].map((source, frame) => ({
-      frame,
-      source,
-      time: source / 10,
-      placement,
-    }))
-    const elsewhere = at(3, box(40, 40, 50, 50))
-    expect(Find.filmChanges([at(1), at(3), elsewhere, at(5)], skipping, size, [])).toEqual([
-      { frame: 1, box: box(40, 40, 50, 50), video: elsewhere },
-      { frame: 1, box: box(5, 5, 6, 6), video: at(5) },
-    ])
-    // Black over all on 1, white again on 3 at its right edge only, in a film that shows its left:
-    // the first is still a candidate, for the frames as drawn to say what of it shows.
-    const all = at(1, box(0, 0, 100, 100))
-    const left = { ...placement, shows: box(0, 0, 80, 100) }
-    const leftOnly = skipping.map((drawn) => ({ ...drawn, placement: left }))
-    expect(Find.filmChanges([all, at(3, box(90, 0, 100, 100))], leftOnly, size, [])).toEqual([
-      { frame: 1, box: box(0, 0, 80, 100), video: all },
-    ])
     // Drawn twice at once, at two places: an occurrence each, over every frame, not one a frame.
     const beside = { ...placement, box: box(100, 0, 200, 100), shows: box(100, 0, 200, 100) }
     const twice: ReadonlyArray<Find.Shown> = [0, 1, 2].flatMap((frame) => [
@@ -541,23 +515,108 @@ describe("corte find", () => {
     const open = change([3, 3], box(60, 60, 70, 70))
     const under = change([7, 7], box(20, 20, 30, 30))
     const candidates = Find.changeCandidates([open, under], shown, { width, height }, [])
-    const changes = Effect.runSync(Seen.seenChanges(candidates, shown, frames)).changes
+    const changes = Effect.runSync(Seen.seenChanges(candidates, frames)).changes
     expect(changes).toEqual([{ frame: 3, box: box(60, 60, 70, 70), video: open }])
-    // Followed back along its own playing, as the film drew it: at twice the rate, 30 fps footage
-    // shows 0, 2, 4 on the film's frames, and the change on 2 is seen against 0, not 1; with another
-    // playing a second behind, still its own.
+    // Taken back along its own playing, as the film drew it: at twice the rate, 30 fps footage shows
+    // 0, 2, 4 on the film's frames, and the change on 2 is seen against 0, not 1; with another playing
+    // a second behind, still its own. A playing first drawn already past the change shows none.
     const twice = [0, 1, 2].map((frame) => ({ frame, source: 2 * frame, time: (2 * frame) / 30, placement }))
-    const doubled = twice.find(({ frame }) => frame === 1)
-    expect(doubled && Find.before(2, doubled, Find.byFrame(twice))).toBe(0)
+    const thenOf = (on: ReadonlyArray<Find.Shown>, at: readonly [number, number]) =>
+      Find.changeCandidates([change(at, box(0, 0, 10, 10))], on, { width, height }, [])
+        .flat()
+        .map(({ found, then }) => [found.frame, then])
+    expect(thenOf(twice, [2, 2])).toEqual([[1, 0]])
     const two = Array.from({ length: 21 }, (_, frame) => [
       { frame, source: frame, time: frame / 10, placement },
       { frame, source: Math.max(0, frame - 10), time: Math.max(0, frame - 10) / 10, placement },
     ]).flat()
-    const late = two.find(({ frame, source }) => frame === 20 && source === 20)
-    expect(late && Find.before(20, late, Find.byFrame(two))).toBeCloseTo(1.9)
-    // A playing the film doesn't draw before the change: none.
-    const start = twice.find(({ frame }) => frame === 0)
-    expect(start && Find.before(0, start, Find.byFrame(twice))).toBeUndefined()
+    expect(thenOf(two, [20, 20])).toEqual([[20, expect.closeTo(1.9)]])
+    expect(thenOf(twice.slice(1), [2, 2])).toEqual([])
     expect(drawn).toBeGreaterThan(20)
+  })
+
+  it("says what a film shows of changes it skips over: the pixels decide, not the changes' boxes", () => {
+    // A 100×100 video, frame for frame on the film's frames but for a playing that shows 0 and then
+    // 6: each frame's pixels by `paint`, and the frames as drawn crop them where the film shows them.
+    const identity = { a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 }
+    const size = { width: 100, height: 100 }
+    const film = (paint: (source: number, x: number, y: number) => number, shows = box(0, 0, 100, 100)) => {
+      const placement = { box: box(0, 0, 100, 100), fit: "fill" as const, transform: identity, shows }
+      const shown: ReadonlyArray<Find.Shown> = [0, 6].map((source, frame) => ({
+        frame,
+        source,
+        time: source / 10,
+        placement,
+      }))
+      const frames: Seen.Drawn<never> = {
+        ...size,
+        rgba: (frame, at, back) =>
+          Effect.sync(() => {
+            const source = back === undefined ? (shown[frame]?.source ?? 0) : Math.round(back.then * 10)
+            const rgba = new Uint8Array((at.right - at.left) * (at.bottom - at.top) * 4)
+            for (let y = at.top; y < at.bottom; y++) {
+              for (let x = at.left; x < at.right; x++) {
+                const inside = x >= shows.left && x < shows.right && y >= shows.top && y < shows.bottom
+                const level = inside ? paint(source, x, y) : 48
+                rgba.set([level, level, level, 255], ((y - at.top) * (at.right - at.left) + (x - at.left)) * 4)
+              }
+            }
+            return rgba
+          }),
+      }
+      return (changes: ReadonlyArray<Find.Change>, areas: ReadonlyArray<Find.Box | undefined> = []) =>
+        Effect.runSync(Seen.seenChanges(Find.changeCandidates(changes, shown, size, areas), frames)).changes
+    }
+    const change = (frames: readonly [number, number], at: Find.Box): Find.Change => ({
+      start: 0,
+      end: 0,
+      frames,
+      share: 0.01,
+      box: at,
+      brightness: { before: 1, after: 1 },
+    })
+    const inside = (x: number, y: number, at: Find.Box) => x >= at.left && x < at.right && y >= at.top && y < at.bottom
+    // Black on 1, white on 3, black again on 5, at one place; black from 3 at another: what the film
+    // shows, 0 then 6, is each place black once, said as the latest change there.
+    const place = box(10, 10, 20, 20)
+    const other = box(40, 40, 50, 50)
+    const flicker = film((source, x, y) =>
+      (inside(x, y, place) && (source === 1 || source === 2 || source >= 5)) || (inside(x, y, other) && source >= 3)
+        ? 0
+        : 255,
+    )
+    expect(
+      flicker([change([1, 1], place), change([3, 3], place), change([3, 3], other), change([5, 5], place)]),
+    ).toEqual([
+      { frame: 1, box: place, video: change([5, 5], place) },
+      { frame: 1, box: other, video: change([3, 3], other) },
+    ])
+    // A flash undone before the frame the film shows: none.
+    const flash = film((source, x, y) => (inside(x, y, place) && source >= 1 && source <= 2 ? 0 : 255))
+    expect(flash([change([1, 1], place), change([3, 3], place)])).toEqual([])
+    // Black over all on 1, white again on 3 at the right edge only, the film showing the left: black.
+    const left = film((source, x) => (source >= 1 && !(source >= 3 && x >= 90) ? 0 : 255), box(0, 0, 80, 100))
+    expect(left([change([1, 1], box(0, 0, 100, 100)), change([3, 3], box(90, 0, 100, 100))])).toEqual([
+      { frame: 1, box: box(0, 0, 80, 100), video: change([1, 1], box(0, 0, 100, 100)) },
+    ])
+    // The center black on 1; from 3 to 10 the top-left corner, then the bottom-right, which a box of
+    // the whole run holds the center in; the film showing the center: the center's change.
+    const center = box(40, 40, 60, 60)
+    const corners = film(
+      (source, x, y) =>
+        (inside(x, y, center) && source >= 1) ||
+        (inside(x, y, box(0, 0, 10, 10)) && source >= 3) ||
+        (inside(x, y, box(90, 90, 100, 100)) && source >= 8)
+          ? 0
+          : 255,
+      center,
+    )
+    const run = change([3, 10], box(0, 0, 100, 100))
+    const areas = Array.from({ length: 11 }, (_, source) =>
+      source < 3 ? undefined : source < 8 ? box(0, 0, 10, 10) : box(90, 90, 100, 100),
+    )
+    expect(corners([change([1, 1], center), run], areas)).toEqual([
+      { frame: 1, box: center, video: change([1, 1], center) },
+    ])
   })
 })

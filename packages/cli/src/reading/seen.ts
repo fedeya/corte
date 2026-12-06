@@ -117,14 +117,14 @@ export const readAt = (found: Find.Box, box: Find.Box) => {
  * may show each, in order, the first whose box differs from itself drawn with that playing of the
  * video taken back to before the change, with the box of what differs. All else drawn the same, only
  * the video's change can differ there: one the film draws something over isn't seen, though what's
- * over it changes too. A change on a texture is taken as the model says.
+ * over it changes too. Changes the film skips over at once, a flash undone or one changed again, that
+ * differ alike on the same frame, are what it shows once, said as the latest of them. A change on a
+ * texture is taken as the model says.
  */
 export const seenChanges = Effect.fnUntraced(function* <E>(
   candidates: ReadonlyArray<ReadonlyArray<Find.ChangeCandidate>>,
-  shown: ReadonlyArray<Find.Shown>,
   drawn: Drawn<E>,
 ) {
-  const frames = Find.byFrame(shown)
   const seen: Array<Find.FilmChange> = []
   let count = 0
   const crop = (frame: number, box: Find.Box, back?: { readonly time: number; readonly then: number }) =>
@@ -133,20 +133,27 @@ export const seenChanges = Effect.fnUntraced(function* <E>(
       return cropOf(rgba, box)
     })
   for (const each of candidates) {
-    for (const { found, at } of each) {
+    for (const { found, at, then } of each) {
       if (found.box === undefined) {
         seen.push(found)
         break
       }
       const box = pixelBox(found.box, drawn.width, drawn.height)
-      // Its playing as it was before the change: a candidate always has one, else it shows none.
-      const then = Find.before(found.video.frames[0], at, frames)
-      if (box === undefined || then === undefined) continue
+      if (box === undefined) continue
       const earlier = yield* crop(found.frame, box, { time: at.time, then })
       const now = yield* crop(found.frame, box)
       const changed = changedIn(earlier, now)
       if (changed !== undefined) {
-        seen.push({ ...found, box: changed })
+        const same = seen.findIndex(
+          (other) =>
+            other.frame === found.frame &&
+            other.box?.left === changed.left &&
+            other.box.top === changed.top &&
+            other.box.right === changed.right &&
+            other.box.bottom === changed.bottom,
+        )
+        if (same < 0) seen.push({ ...found, box: changed })
+        else seen[same] = { ...found, box: changed }
         break
       }
     }

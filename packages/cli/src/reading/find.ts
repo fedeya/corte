@@ -520,10 +520,6 @@ export const filmOccurrences = (
     }))
   })
 
-/** Whether `outer` holds all of `inner`. */
-const holds = (outer: Box, inner: Box) =>
-  outer.left <= inner.left && outer.top <= inner.top && outer.right >= inner.right && outer.bottom >= inner.bottom
-
 /** The drawings of the video by the film frame they're on. */
 export const byFrame = (shown: ReadonlyArray<Shown>): ReadonlyMap<number, ReadonlyArray<Shown>> => {
   const frames = new Map<number, Array<Shown>>()
@@ -545,29 +541,14 @@ export const previousOf = (at: Shown, byFrame: ReadonlyMap<number, ReadonlyArray
     )
 
 /**
- * When the playing of the video drawn at `at` last showed a frame from before `first`: followed back
- * a film frame at a time, as the film drew it, at whatever rate it plays; none when the film doesn't
- * draw it that far back, as when it first shows the video already past `first`.
- */
-export const before = (
-  first: number,
-  at: Shown,
-  byFrame: ReadonlyMap<number, ReadonlyArray<Shown>>,
-): number | undefined => {
-  for (let previous = previousOf(at, byFrame); previous !== undefined; previous = previousOf(previous, byFrame)) {
-    if (previous.source < first) return previous.time
-  }
-  return undefined
-}
-
-/**
  * The film frames that may show each of the video's changes, in order, by the model: for each
  * playing of the video that showed it before the change, the frames it shows the change on, from the
  * first, which may be past it, where the film skips the frames it's on, to the change's last frame or
  * that first one, if later; with where on the frame. A playing the film first shows already past the
- * change shows none. `areas` are where each of the video's frames changed. Whether it shows, a flash
- * between two frames the film shows or something the film draws over, the frames as drawn say: see
- * `Seen.seenChanges`.
+ * change shows none. `areas` are where each of the video's frames changed. Each comes with when its
+ * playing last showed a frame from before the change, to draw it as it was. Whether it shows, a flash
+ * between two frames the film shows, one undone by a later change or something the film draws over,
+ * the frames as drawn say: see `Seen.seenChanges`.
  */
 export const changeCandidates = (
   changes: ReadonlyArray<Change>,
@@ -578,10 +559,12 @@ export const changeCandidates = (
   const frames = byFrame(shown)
   const inOrder = [...shown].sort((one, other) => one.frame - other.frame)
   // Each drawing's playing: the one on the frame before, followed, or a new one.
+  const previous = new Map<Shown, Shown | undefined>()
   const playing = new Map<Shown, number>()
   for (const at of inOrder) {
-    const previous = previousOf(at, frames)
-    playing.set(at, (previous === undefined ? undefined : playing.get(previous)) ?? playing.size)
+    const before = previousOf(at, frames)
+    previous.set(at, before)
+    playing.set(at, (before === undefined ? undefined : playing.get(before)) ?? playing.size)
   }
   return changes.map((change) => {
     const [first, last] = change.frames
@@ -593,21 +576,19 @@ export const changeCandidates = (
       sofar.push(area === undefined ? (earlier ?? change.box) : earlier === undefined ? area : union(earlier, area))
     }
     // How far each playing's frames may show it from: the change's last frame, or the first it shows.
+    // And when each drawing's playing last showed a frame from before it, in one pass, frame by frame.
     const reach = new Map<number, number>()
+    const then = new Map<Shown, number | undefined>()
     for (const at of inOrder) {
       const which = playing.get(at) ?? 0
       if (at.source >= first && !reach.has(which)) reach.set(which, Math.max(last, at.source))
+      const before = previous.get(at)
+      then.set(at, before === undefined ? undefined : before.source < first ? before.time : then.get(before))
     }
     return inOrder.flatMap((at) => {
       if (at.source < first || at.source > (reach.get(playing.get(at) ?? 0) ?? last)) return []
-      if (before(first, at, frames) === undefined) return []
-      // A later change over all its place, before the frame this shows, is what the film shows there:
-      // the film skips from before both to after, and this one, a flash or one undone, it never shows
-      // apart. One over part of it leaves it its own, and the frames as drawn say what of each shows.
-      const superseded = changes.some(
-        (other) => other.frames[0] > first && other.frames[0] <= at.source && holds(other.box, change.box),
-      )
-      if (superseded) return []
+      const reference = then.get(at)
+      if (reference === undefined) return []
       const changed = sofar[Math.min(at.source, last) - first] ?? change.box
       const box = at.placement === undefined ? undefined : onFrame(changed, size, at.placement)
       if (at.placement !== undefined && box === undefined) return []
@@ -617,15 +598,19 @@ export const changeCandidates = (
         ...(at.texture === undefined ? {} : { texture: at.texture }),
         video: change,
       }
-      return [{ found, at }]
+      return [{ found, at, then: reference }]
     })
   })
 }
 
-/** A film frame that may show a change, by the model: where, and the drawing of the video it's on. */
+/**
+ * A film frame that may show a change, by the model: where, the drawing of the video it's on, and
+ * when its playing last showed a frame from before the change, in the video's seconds.
+ */
 export interface ChangeCandidate {
   readonly found: FilmChange
   readonly at: Shown
+  readonly then: number
 }
 
 /** Where the video's changes first show in the film, by the model alone: each one's first candidate. */

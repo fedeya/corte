@@ -334,7 +334,6 @@ export const find = Command.make(
                 size,
                 Find.areasOf(found.scanned.steps, Media.scanOf(looked)),
               ).map((candidates) => candidates.filter(({ found }) => found.frame >= startFrame)),
-              shown,
               drawnFrames,
             ),
           )
