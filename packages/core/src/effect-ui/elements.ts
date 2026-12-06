@@ -557,12 +557,13 @@ class Texture<Msg, R = never> extends View.ElementBuilder<Msg, R> {
     // `Needs` gives `children` only once `geometry` is given, so the size is here.
     const paint = this.elementProps["paint"]
     const { width, height } = sizeOf(paint)
-    // One child goes in as it is, so its path is what it was; several, in a group.
+    // One child goes in as it is, so its path is what it was; several, in a group that lays them out
+    // as the texture lays one: each but an aligned one takes the whole of it.
     const [only] = inputs
     const held =
       inputs.length === 1 && isContent(only)
         ? only
-        : View.withNoTextContent(new Group<Msg>("group"), inputs, { name, textParents })
+        : View.withNoTextContent(new Group<Msg>("group").overlap({ fit: "expand" }), inputs, { name, textParents })
     // Elements aren't in the path of the components under them, so every texture a view draws keys
     // its provider apart: by the key given, or by its name, which `Needs` gives first, and how many of
     // that name the view drew before it, as a world in a world draws its textures twice.

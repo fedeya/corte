@@ -1,6 +1,6 @@
 import { expect, it } from "@effect/vitest"
-import { Effect } from "effect"
-import { Scene } from "corte"
+import { Effect, Schema } from "effect"
+import { Pixels, Scene, Video, VideoUI } from "corte"
 import * as Layout from "../packages/core/src/render/layout.ts"
 import { resvg, services } from "./support.ts"
 
@@ -77,6 +77,39 @@ it.effect("lays a texture's contents out as the frame lays its root", () =>
     const frame = Scene.Frame({ width: 400, height: 200, root: Scene.Group({ children: [pixels] }) })
     const laid = Layout.lay(frame, loaded.fonts, new Map())
     expect(laid.boxes.get(held)).toEqual({ x: 0, y: 0, width: 300, height: 150 })
+    expect(laid.boxes.get(title)).toEqual({ x: 130, y: 65, width: 40, height: 20 })
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect("lays several children of an h.texture out as it lays one", () =>
+  Effect.gen(function* () {
+    const { loaded } = yield* resvg()
+    const Plain = Pixels.source("Plain", { params: Schema.Struct({}), draw: ({ rgba }) => rgba.fill(255) })
+    // A ground in a group of its own, and a title in the middle: the group takes the whole texture,
+    // and the title its own size.
+    const Wall = Video.view({
+      name: "Wall",
+      view: (h) =>
+        h.pixels
+          .source(Plain.with({}))
+          .geometry({ width: "fill", height: "fill" })
+          .children(
+            h.texture
+              .name("in")
+              .geometry({ width: 300, height: 150 })
+              .children(
+                h.group(h.rect.geometry({ width: "fill", height: "fill" }).style({ fill: "#202020" })),
+                h.rect.geometry({ align: "center", width: 40, height: 20 }).style({ fill: "#FFFFFF" }),
+              ),
+          ),
+    })
+    const { scene } = yield* VideoUI.prerender(Wall, {}, { width: 400, height: 200 })
+    const [pixels] = scene.root._tag === "Group" ? scene.root.children : []
+    const held = pixels?._tag === "Pixels" ? pixels.inputs?.[0]?.children[0] : undefined
+    const [ground, title] = held?._tag === "Group" ? held.children : []
+    if (ground === undefined || title === undefined) return yield* Effect.die("the texture's children aren't there")
+    const laid = Layout.lay(scene, loaded.fonts, new Map())
+    expect(laid.boxes.get(ground)).toEqual({ x: 0, y: 0, width: 300, height: 150 })
     expect(laid.boxes.get(title)).toEqual({ x: 130, y: 65, width: 40, height: 20 })
   }).pipe(Effect.provide(services)),
 )
