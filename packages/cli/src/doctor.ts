@@ -7,7 +7,10 @@ import * as ChildProcess from "effect/process/ChildProcess"
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner"
 import * as Pixels from "@corte/core/Pixels"
 import * as Generators from "./generators.ts"
-import { answering, say } from "./report.ts"
+import { answer } from "./answer.ts"
+import type * as Cards from "./cards.ts"
+import * as Monitor from "./monitor.ts"
+import { answering } from "./report.ts"
 import * as SpeechInstall from "@corte/core/internal/speech-install"
 
 // What this machine can do with corte, in one look, before anyone pitches a film it can't make:
@@ -208,7 +211,7 @@ export const doctor = Command.make(
   "doctor",
   {},
   Effect.fn("CLI.doctor")(function* () {
-    const { platform, checks: list } = yield* checks
+    const { platform, checks: list } = yield* Monitor.spinning("looking at this machine", checks)
     const generators = list
       .filter((item) => item.ok && item.id.startsWith("generate:"))
       .map((item) => item.id.slice("generate:".length))
@@ -225,16 +228,22 @@ export const doctor = Command.make(
       blender: ready("blender"),
     }
     const width = Math.max(...list.map((item) => item.id.length))
-    yield* say({ platform, can, generators, checks: list }, [
-      `corte doctor · ${platform}`,
-      ...list.map(
-        (item) =>
-          `${item.ok ? "✓" : "✗"} ${item.id.padEnd(width)}  ${item.detail} · ${item.for}${item.next === undefined ? "" : `\n  ${" ".repeat(width)}  → ${item.next}`}`,
-      ),
+    const summary =
       generators.length === 0
         ? "No image generator is ready: the pictures you bring still work."
-        : `corte generate --with auto uses ${generators[0]}.`,
-    ])
+        : `corte generate --with auto uses ${generators[0]}.`
+    yield* answer(
+      { platform, can, generators, checks: list },
+      [
+        `corte doctor · ${platform}`,
+        ...list.map(
+          (item) =>
+            `${item.ok ? "✓" : "✗"} ${item.id.padEnd(width)}  ${item.detail} · ${item.for}${item.next === undefined ? "" : `\n  ${" ".repeat(width)}  → ${item.next}`}`,
+        ),
+        summary,
+      ],
+      Effect.succeed<Cards.Shown>({ _tag: "Doctor", platform, checks: list, summary }),
+    )
   }, answering),
 ).pipe(
   Command.withDescription(

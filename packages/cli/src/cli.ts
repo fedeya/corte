@@ -11,12 +11,12 @@ import * as Layer from "effect/Layer"
 import * as Option from "effect/Option"
 import * as Path from "effect/Path"
 import * as Predicate from "effect/Predicate"
-import * as Ref from "effect/Ref"
 import * as Schema from "effect/Schema"
 import type * as Stdio from "effect/Stdio"
 import * as Stream from "effect/Stream"
 import * as Argument from "effect/cli/Argument"
 import * as CliError from "effect/cli/CliError"
+import * as CliOutput from "effect/cli/CliOutput"
 import * as Command from "effect/cli/Command"
 import * as Flag from "effect/cli/Flag"
 import * as Prompt from "effect/cli/Prompt"
@@ -43,8 +43,13 @@ import * as Check from "./check.ts"
 import * as Focus from "./focus.ts"
 import { doctor } from "./doctor.ts"
 import { generate } from "./make.ts"
+import * as Answer from "./answer.ts"
+import { answer, formatter, near, written } from "./answer.ts"
+import type * as Cards from "./cards.ts"
 import { again, answering, flagValue, Hinted, Json, say } from "./report.ts"
+import * as Monitor from "./monitor.ts"
 import * as Position from "./position.ts"
+import type * as Screen from "./screen.ts"
 import * as Preview from "./preview.ts"
 import * as Skill from "./skill.ts"
 import type * as SkiaModule from "@corte/skia"
@@ -206,7 +211,8 @@ const frame = Command.make(
   { ...sourceArgs, at, scene: namedScene, focus: focusViews, output: pngPath, backend },
   Effect.fn("CLI.frame")(
     function* ({ composition, input, nest, at, output, scene, focus }) {
-      const prepared = yield* prepare(composition, input, nest)
+      const file = yield* near(composition)
+      const prepared = yield* Monitor.spinning(`preparing ${file}`, prepare(composition, input, nest))
       const { fps } = prepared.video
       const selected = Option.isSome(scene) ? yield* Scenes.findScene(prepared, scene.value) : undefined
       const index = yield* Scenes.globalFrame(selected, yield* Position.toFrame(at, fps))
@@ -217,32 +223,53 @@ const frame = Command.make(
       const focused = names.length === 0 ? undefined : yield* Focus.focus(whole, views, names, index)
       const picture = focused?.picture ?? whole
       const canvas = yield* (yield* Rasterizer.Rasterizer).prepare(prepared.assets)
-      const png = yield* canvas
-        .png(picture)
-        .pipe(
-          Effect.catchTag(["OutOfReachError", "TextWithoutFontError"], (error) => Effect.fail(error.inFrame(index))),
-        )
+      const png = yield* Monitor.spinning(
+        `drawing frame ${index}`,
+        canvas
+          .png(picture)
+          .pipe(
+            Effect.catchTag(["OutOfReachError", "TextWithoutFontError"], (error) => Effect.fail(error.inFrame(index))),
+          ),
+      )
       const fs = yield* FileSystem.FileSystem
       yield* Output.publish(output, (path) => fs.writeFile(path, png))
       const { crop, scale } = focused ?? {}
-      yield* say(
+      const { width, height } = picture
+      yield* answer(
         {
           output,
           frame: index,
           time: index / fps,
-          width: picture.width,
-          height: picture.height,
+          width,
+          height,
           views,
           ...(crop === undefined ? {} : { focus: { views: names, crop, scale } }),
         },
         [
-          `${output} · ${Position.describe(index, fps)} · ${picture.width}×${picture.height}`,
+          `${output} · ${Position.describe(index, fps)} · ${width}×${height}`,
           ...(crop === undefined
             ? []
             : [
                 `${names.join(", ")}: [${crop.left}, ${crop.top}]–[${crop.right}, ${crop.bottom}] of the frame, ${scale}×`,
               ]),
         ],
+        Effect.gen(function* () {
+          const shot = prepared.scenes.find(
+            ({ startFrame, durationInFrames }) => index >= startFrame && index < startFrame + durationInFrames,
+          )
+          const card: Cards.Shown = {
+            _tag: "Frame",
+            file,
+            ...(shot === undefined ? {} : { shot: shot.name }),
+            picture: { png, width, height },
+            frame: index,
+            fps,
+            width,
+            height,
+            written: yield* written(output),
+          }
+          return card
+        }),
       )
     },
     (effect, { backend }) => effect.pipe(Effect.provide(rasterizer(backend)), Effect.scoped, meantAt, answering),
@@ -268,7 +295,8 @@ const inspect = Command.make(
   { ...sourceArgs, at, scene: namedScene },
   Effect.fn("CLI.inspect")(
     function* ({ composition, input, nest, at, scene: selection }) {
-      const prepared = yield* prepare(composition, input, nest)
+      const file = yield* near(composition)
+      const prepared = yield* Monitor.spinning(`preparing ${file}`, prepare(composition, input, nest))
       const selected = Option.isSome(selection) ? yield* Scenes.findScene(prepared, selection.value) : undefined
       const localFrame = yield* Position.toFrame(at, prepared.video.fps)
       const index = yield* Scenes.globalFrame(selected, localFrame)
@@ -290,11 +318,25 @@ const inspect = Command.make(
           : []),
         ...(stack?.overflows === true ? [`${node}: what this stack holds overflows its box`] : []),
       ])
-      yield* say(result, [
-        `${Position.describe(index, prepared.video.fps)} · ${result.time.toFixed(3)}s · ${scene.width}×${scene.height} · scene IR v${scene.version}`,
-        JSON.stringify(scene.root, null, 2),
-        ...unfit,
-      ])
+      yield* answer(
+        result,
+        [
+          `${Position.describe(index, prepared.video.fps)} · ${result.time.toFixed(3)}s · ${scene.width}×${scene.height} · scene IR v${scene.version}`,
+          JSON.stringify(scene.root, null, 2),
+          ...unfit,
+        ],
+        Effect.succeed<Cards.Shown>({
+          _tag: "Inspect",
+          file,
+          frame: index,
+          fps: prepared.video.fps,
+          width: scene.width,
+          height: scene.height,
+          version: scene.version,
+          root: scene.root,
+          unfit,
+        }),
+      )
     },
     Effect.scoped,
     meantAt,
@@ -322,10 +364,6 @@ interface Heard {
 // `rate: "30000/1001"`, since its `fps` is a double.
 const withRatio = (video: Composition.Spec) =>
   Number.isInteger(video.fps) ? video : { ...video, rate: Rate.ratio(video.fps) }
-
-// The whole second of film a frame starts in.
-const secondOf = (frame: number, fps: Moment.FrameRate) =>
-  Math.floor(Rate.frameStart(frame, fps) / Rate.flicksPerSecond)
 
 // Seconds to the microsecond, as a timeline gives them, and a span of them as text.
 const interval = (start: number, end: number) => `${start.toFixed(3)}–${end.toFixed(3)} s`
@@ -392,7 +430,8 @@ const timeline = Command.make(
   { ...sourceArgs },
   Effect.fn("CLI.timeline")(
     function* ({ composition, input, nest }) {
-      const prepared = yield* prepare(composition, input, nest)
+      const file = yield* near(composition)
+      const prepared = yield* Monitor.spinning(`preparing ${file}`, prepare(composition, input, nest))
       const { video } = prepared
       const timing = prepared.layout?.timing
       // A film's shots with their seconds, and the length each was given; a composition's scenes as it named them.
@@ -470,7 +509,45 @@ const timeline = Command.make(
         ...(warnings.length > 0 ? ["\nWarnings"] : []),
         ...warnings.map(({ frame, message }) => `frame ${String(frame).padEnd(8)} ${message}`),
       ]
-      yield* say({ video: withRatio(video), scenes, overlays, nests, sounds, warnings }, lines)
+      // Sounds and lines by the role they're mixed in, music first, as an editor stacks its tracks.
+      const roles = ["music", "dialogue", "effects", "ambience"]
+      const rank = (role: string) => (roles.includes(role) ? roles.indexOf(role) : roles.length)
+      const tracks = [...new Set(sounds.map(({ role }) => role))]
+        .sort((a, b) => rank(a) - rank(b))
+        .map((role) => ({
+          role,
+          clips: sounds
+            .filter((clip) => clip.role === role)
+            .map((clip) => ({
+              startFrame: clip.startFrame,
+              endFrame: clip.endFrame,
+              // What's said, which a short clip has room for, not who says it.
+              label: clip.caption ?? clip.source,
+            })),
+        }))
+      yield* answer(
+        { video: withRatio(video), scenes, overlays, nests, sounds, warnings },
+        lines,
+        Effect.succeed<Cards.Shown>({
+          _tag: "Timeline",
+          file,
+          frames: video.durationInFrames,
+          fps: video.fps,
+          shots: scenes.map((scene) => ({
+            startFrame: scene.startFrame,
+            endFrame: scene.startFrame + scene.durationInFrames,
+            label: scene.name,
+          })),
+          overlays: overlays.map((overlay) => ({
+            startFrame: overlay.startFrame,
+            endFrame: overlay.endFrame,
+            label: overlay.key,
+          })),
+          tracks,
+          nests: nests.map((nested) => nested.name),
+          warnings,
+        }),
+      )
     },
     Effect.scoped,
     answering,
@@ -486,7 +563,8 @@ const strip = Command.make(
   { ...sourceArgs, scene: namedScene, samples, frames: frameList, output: pngPath, backend },
   Effect.fn("CLI.strip")(
     function* ({ composition, input, nest, scene, samples, frames, output }) {
-      const prepared = yield* prepare(composition, input, nest)
+      const file = yield* near(composition)
+      const prepared = yield* Monitor.spinning(`preparing ${file}`, prepare(composition, input, nest))
       const shown = Option.isSome(frames)
         ? yield* Effect.forEach(frames.value, (position) => Position.toFrame(position, prepared.video.fps))
         : undefined
@@ -499,10 +577,28 @@ const strip = Command.make(
             .join(","),
         })),
       )
-      yield* Strip.write(prepared, { output, samples, scene: Option.getOrUndefined(scene), frames: shown }).pipe(
-        meantInList,
+      yield* Monitor.spinning(
+        "drawing the contact sheet",
+        Strip.write(prepared, { output, samples, scene: Option.getOrUndefined(scene), frames: shown }).pipe(
+          meantInList,
+        ),
       )
-      yield* say({ output }, [`Wrote ${output}`])
+      yield* answer(
+        { output },
+        [`Wrote ${output}`],
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem
+          const png = yield* fs.readFile(output).pipe(Effect.orElseSucceed(() => new Uint8Array()))
+          const sheet = Option.getOrUndefined(Answer.picture(png))
+          const card: Cards.Shown = {
+            _tag: "Strip",
+            file,
+            ...(sheet === undefined ? {} : { picture: sheet }),
+            written: yield* written(output),
+          }
+          return card
+        }),
+      )
     },
     (effect, { backend }) => effect.pipe(Effect.provide(rasterizer(backend)), Effect.scoped, answering),
   ),
@@ -535,6 +631,8 @@ const inProcesses = Effect.fnUntraced(function* ({
   concurrency,
   prepared,
   count,
+  offset,
+  prepareMs,
 }: {
   readonly composition: string
   readonly input: Option.Option<unknown>
@@ -548,6 +646,8 @@ const inProcesses = Effect.fnUntraced(function* ({
   readonly concurrency: number | undefined
   readonly prepared: Composition.Prepared<unknown>
   readonly count: number
+  readonly offset: number
+  readonly prepareMs: number
 }) {
   const fs = yield* FileSystem.FileSystem
   const path = yield* Path.Path
@@ -555,86 +655,208 @@ const inProcesses = Effect.fnUntraced(function* ({
   const started = yield* Effect.clockWith((clock) => clock.currentTimeMillis)
   const directory = yield* fs.makeTempDirectoryScoped({ prefix: "corte-render-" })
   const extension = path.extname(output)
-  // The sound first, mixed once for every part, then laid under them when they're joined.
   const sound = path.join(directory, "soundtrack.wav")
-  const mixed = silent
-    ? false
-    : yield* Movie.soundtrack(prepared, {
-        output: sound,
-        ...(scene === undefined ? {} : { scene }),
-        ...(span === undefined ? {} : { span }),
-      })
   const inputFile = Option.isSome(input) ? path.join(directory, "input.json") : undefined
   if (Option.isSome(input) && inputFile !== undefined) yield* fs.writeFileString(inputFile, JSON.stringify(input.value))
-  const offset = span?.startFrame ?? 0
+  // A part is told its frames as `--range` reads them: from the scene's start when it's given
+  // `--scene`, from the film's otherwise; `offset` is where they are in the film.
+  const asked = span?.startFrame ?? 0
   const shares = Math.min(processes, count)
   const parts = Array.from({ length: shares }, (_, index) => {
-    const from = offset + Math.floor((count * index) / shares)
-    const to = offset + Math.floor((count * (index + 1)) / shares)
+    const from = Math.floor((count * index) / shares)
+    const to = Math.floor((count * (index + 1)) / shares)
     return { index, from, to, file: path.join(directory, `part-${String(index).padStart(3, "0")}${extension}`) }
   })
   const cores = yield* MovieInternal.defaultConcurrency
   const each = concurrency ?? Math.max(1, Math.round(cores / shares))
   const [runtime, script] = yield* Effect.sync(() => [process.execPath, process.argv[1] ?? ""] as const)
-  yield* Console.error(
-    `Rendering ${scene === undefined ? "" : `${scene} · `}${count} frames in ${shares} processes · ${each} at once each`,
-  )
-  yield* Effect.forEach(
-    parts,
-    Effect.fnUntraced(function* ({ index, from, to, file }) {
-      const label = `[${index + 1}/${shares}]`
-      const child = yield* spawner.spawn(
-        ChildProcess.make(
-          runtime,
-          [
-            script,
-            "render",
-            composition,
-            "--output",
-            file,
-            "--backend",
-            backend,
-            "--silent",
-            "--range",
-            `${from}:${to}`,
-            "--concurrency",
-            String(each),
-            ...(nest === undefined ? [] : ["--nest", nest]),
-            ...(scene === undefined ? [] : ["--scene", scene]),
-            ...(inputFile === undefined ? [] : ["--input", inputFile]),
-          ],
-          { stdout: "ignore" },
-        ),
-      )
-      const tail: Array<string> = []
-      yield* child.stderr.pipe(
-        Stream.decodeText(),
-        Stream.splitLines,
-        Stream.runForEach((line) =>
-          Effect.gen(function* () {
-            tail.push(line)
-            if (tail.length > 12) tail.shift()
-            yield* Console.error(`${label} ${line}`)
-          }),
-        ),
-      )
-      const code = yield* child.exitCode
-      if (code !== 0) {
-        return yield* new CliError.UserError({
-          userMessage: `Part ${index + 1} of ${shares}, frames ${from} to ${to}, failed:\n${tail.join("\n")}`,
-          cause: code,
-        })
+  const plan = yield* planOf({
+    composition,
+    prepared,
+    scene,
+    offset,
+    count,
+    how: `${backend} · ${shares} processes × ${each}`,
+    shares: parts,
+  })
+  const { render } = yield* Monitor.watch(
+    plan,
+    Effect.fnUntraced(function* (monitor) {
+      if (monitor.mode === "lines") {
+        yield* Console.error(
+          `Rendering ${scene === undefined ? "" : `${scene} · `}${count} frames in ${shares} processes · ${each} at once each`,
+        )
       }
-    }, Effect.scoped),
-    { concurrency: shares, discard: true },
+      // The sound first, mixed once for every part, then laid under them when they're joined.
+      yield* monitor.phase("mixing the sound")
+      const mixed = silent
+        ? false
+        : yield* Movie.soundtrack(prepared, {
+            output: sound,
+            ...(scene === undefined ? {} : { scene }),
+            ...(span === undefined ? {} : { span }),
+          })
+      yield* monitor.phase(undefined)
+      yield* Effect.forEach(
+        parts,
+        Effect.fnUntraced(function* ({ index, from, to, file }) {
+          const label = `[${index + 1}/${shares}]`
+          const child = yield* spawner.spawn(
+            ChildProcess.make(
+              runtime,
+              [
+                script,
+                "render",
+                composition,
+                "--output",
+                file,
+                "--backend",
+                backend,
+                "--silent",
+                "--range",
+                `${asked + from}:${asked + to}`,
+                "--concurrency",
+                String(each),
+                ...(nest === undefined ? [] : ["--nest", nest]),
+                ...(scene === undefined ? [] : ["--scene", scene]),
+                ...(inputFile === undefined ? [] : ["--input", inputFile]),
+              ],
+              { stdout: "ignore", env: { [Monitor.partVariable]: "1" }, extendEnv: true },
+            ),
+          )
+          // The part's frames, as it reports them; anything else it says, passed on.
+          const tail: Array<string> = []
+          yield* child.stderr.pipe(
+            Stream.decodeText(),
+            Stream.splitLines,
+            Stream.runForEach((line) => {
+              const read = Monitor.readPart(line)
+              if (read._tag === "Frame") {
+                return monitor.drawn({
+                  lane: index,
+                  index: from + read.index,
+                  color: read.color < 0 ? undefined : read.color,
+                  sceneMs: read.sceneMs,
+                  rasterMs: read.rasterMs,
+                })
+              }
+              if (read._tag === "Picture") return monitor.picture(index, read.picture)
+              tail.push(read.line)
+              if (tail.length > 12) tail.shift()
+              return Console.error(`${label} ${read.line}`)
+            }),
+          )
+          const code = yield* child.exitCode
+          if (code !== 0) {
+            return yield* new CliError.UserError({
+              userMessage: `Part ${index + 1} of ${shares}, frames ${offset + from} to ${offset + to}, failed:\n${tail.join("\n")}`,
+              cause: code,
+            })
+          }
+        }, Effect.scoped),
+        { concurrency: shares, discard: true },
+      )
+      const [first, ...rest] = parts.map(({ file }) => file)
+      if (first === undefined) return yield* new CliError.UserError({ userMessage: "Nothing to render", cause: count })
+      yield* monitor.phase(`joining ${shares} parts${mixed === true ? " over the sound" : ""}`)
+      yield* Movie.join([first, ...rest], { output, soundtrack: mixed === true ? sound : undefined })
+    }),
   )
-  const [first, ...rest] = parts.map(({ file }) => file)
-  if (first === undefined) return yield* new CliError.UserError({ userMessage: "Nothing to render", cause: count })
-  yield* Movie.join([first, ...rest], { output, soundtrack: mixed === true ? sound : undefined })
   const finished = yield* Effect.clockWith((clock) => clock.currentTimeMillis)
-  yield* say({ output, seconds: (finished - started) / 1000, processes: shares }, [
-    `Wrote ${output} · ${seconds(finished - started)} in ${shares} processes`,
-  ])
+  const milliseconds = finished - started + prepareMs
+  yield* answer(
+    { output, seconds: milliseconds / 1000, processes: shares },
+    [`Wrote ${output} · ${seconds(finished - started)} in ${shares} processes`],
+    renderedOf(render, {
+      output,
+      milliseconds,
+      prepareMs,
+      sceneMs: render.sceneMs,
+      rasterMs: render.rasterMs,
+      ffmpeg: undefined,
+      processes: shares,
+      memory: undefined,
+    }),
+  )
+})
+
+/** What the monitor needs to know of a render before it starts. */
+const planOf = Effect.fnUntraced(function* ({
+  composition,
+  prepared,
+  scene,
+  offset,
+  count,
+  how,
+  shares,
+}: {
+  readonly composition: string
+  readonly prepared: Composition.Prepared<unknown>
+  readonly scene: string | undefined
+  readonly offset: number
+  readonly count: number
+  readonly how: string
+  readonly shares: ReadonlyArray<{ readonly from: number; readonly to: number }>
+}) {
+  const path = yield* Path.Path
+  const near = path.relative(path.resolve("."), composition)
+  const plan: Monitor.Plan = {
+    file: near.startsWith("..") ? composition : near,
+    scene,
+    width: prepared.video.width,
+    height: prepared.video.height,
+    fps: prepared.video.fps,
+    how,
+    offset,
+    count,
+    shots: prepared.scenes
+      .map((shot) => ({
+        name: shot.name,
+        from: Math.max(0, shot.startFrame - offset),
+        to: Math.min(count, shot.startFrame + shot.durationInFrames - offset),
+      }))
+      .filter((shot) => shot.to > shot.from),
+    shares: shares.map(({ from, to }) => ({ from, to })),
+  }
+  return plan
+})
+
+// A level as a card gets it: an infinity, which a Schema number doesn't carry, by name.
+const measured = (level: number): Cards.Decibels =>
+  Number.isFinite(level) ? level : level > 0 ? "Infinity" : "-Infinity"
+
+/** The card a render leaves on a terminal: its barcode, the file, and where the time went. */
+const renderedOf = Effect.fnUntraced(function* (
+  render: Screen.Render,
+  facts: {
+    readonly output: string
+    readonly milliseconds: number
+    readonly prepareMs: number
+    readonly sceneMs: number
+    readonly rasterMs: number
+    readonly ffmpeg: { readonly cpuSeconds: number; readonly wallSeconds: number } | undefined
+    readonly processes: number
+    readonly memory: number | undefined
+  },
+) {
+  const card: Cards.Shown = {
+    _tag: "Rendered",
+    count: render.count,
+    fps: render.fps,
+    width: render.width,
+    height: render.height,
+    shots: render.shots,
+    colors: Array.from(render.colors),
+    written: yield* written(facts.output),
+    milliseconds: facts.milliseconds,
+    prepareMs: facts.prepareMs,
+    sceneMs: facts.sceneMs,
+    rasterMs: facts.rasterMs,
+    ...(facts.ffmpeg === undefined ? {} : { ffmpeg: facts.ffmpeg }),
+    processes: facts.processes,
+    ...(facts.memory === undefined ? {} : { memory: facts.memory }),
+  }
+  return card
 })
 
 const render = Command.make(
@@ -654,16 +876,21 @@ const render = Command.make(
       backend: backendName,
     }) {
       const [prepTime, { prepared, selected, span }] = yield* Effect.timed(
-        Effect.gen(function* () {
-          const prepared = yield* prepare(composition, input, nest)
-          const span = Option.isSome(range) ? yield* Position.toSpan(range.value, prepared.video.fps) : undefined
-          const selected = yield* MovieInternal.select(prepared, { scene: Option.getOrUndefined(scene), span })
-          return { prepared, selected, span }
-        }),
+        Monitor.spinning(
+          `preparing ${composition}`,
+          Effect.gen(function* () {
+            const prepared = yield* prepare(composition, input, nest)
+            const span = Option.isSome(range) ? yield* Position.toSpan(range.value, prepared.video.fps) : undefined
+            const selected = yield* MovieInternal.select(prepared, { scene: Option.getOrUndefined(scene), span })
+            return { prepared, selected, span }
+          }),
+        ),
       )
       const { width, height, fps, durationInFrames } = prepared.video
       const count = selected?.durationInFrames ?? durationInFrames
+      const offset = selected?.startFrame ?? 0
       const named = Option.getOrUndefined(scene)
+      const prepMs = Duration.toMillis(prepTime)
       if (processes > 1 && !output.toLowerCase().endsWith(".gif")) {
         return yield* inProcesses({
           composition,
@@ -678,58 +905,88 @@ const render = Command.make(
           concurrency: Option.getOrUndefined(concurrency),
           prepared,
           count,
+          offset,
+          prepareMs: prepMs,
         })
       }
       const parallel = Option.getOrUndefined(concurrency) ?? (yield* MovieInternal.defaultConcurrency)
       const { backend } = yield* Rasterizer.Rasterizer
-      yield* Console.error(
-        `Rendering ${named === undefined ? "" : `${named} · `}${count} frames · ${width}×${height} at ${Rate.format(fps)} · ${backend} · ${parallel} at once`,
-      )
-      // Movie.render, with a line a second of film on how far it's got.
+      const plan = yield* planOf({
+        composition,
+        prepared,
+        scene: named,
+        offset,
+        count,
+        how: `${backend} · ${parallel} at once`,
+        shares: [{ from: 0, to: count }],
+      })
       const selection = { scene: named, span }
-      const stages = yield* Ref.make({ sceneMs: 0, rasterMs: 0 })
-      const [wallTime, encoder] = yield* Effect.timed(
-        Movie.frames(prepared, {
-          ...selection,
-          concurrency: parallel,
-          transparent: MovieInternal.transparent(MovieInternal.formatOf(output) ?? "mp4"),
-        }).pipe(
-          Stream.tap(({ sceneMs, rasterMs, index, count }) =>
-            Ref.update(stages, (sum) => ({ sceneMs: sum.sceneMs + sceneMs, rasterMs: sum.rasterMs + rasterMs })).pipe(
-              Effect.andThen(
-                // A line a second of film: on the last frame that starts in it, at 30000/1001 too.
-                index + 1 === count || secondOf(index + 1, fps) > secondOf(index, fps)
-                  ? Console.error(`Prepared ${index + 1}/${count} frames for FFmpeg`)
-                  : Effect.void,
+      const transparent = MovieInternal.transparent(MovieInternal.formatOf(output) ?? "mp4")
+      // Movie.render, with the monitor watching each frame on its way to FFmpeg.
+      const {
+        result: [wallTime, encoder],
+        render,
+      } = yield* Monitor.watch(plan, (monitor) =>
+        Effect.gen(function* () {
+          if (monitor.mode === "lines") {
+            yield* Console.error(
+              `Rendering ${named === undefined ? "" : `${named} · `}${count} frames · ${width}×${height} at ${Rate.format(fps)} · ${backend} · ${parallel} at once`,
+            )
+          }
+          return yield* Effect.timed(
+            Movie.frames(prepared, { ...selection, concurrency: parallel, transparent }).pipe(
+              Stream.tap((frame) =>
+                monitor
+                  .drawn({
+                    lane: 0,
+                    index: frame.index,
+                    picture: { width, height, rgba: frame.rgba, transparent: frame.transparent },
+                    sceneMs: frame.sceneMs,
+                    rasterMs: frame.rasterMs,
+                  })
+                  .pipe(
+                    Effect.andThen(
+                      frame.index + 1 === frame.count ? monitor.phase("FFmpeg is finishing the file") : Effect.void,
+                    ),
+                  ),
               ),
+              Stream.run(Movie.sink(prepared, { ...selection, output, audio: !silent })),
             ),
-          ),
-          Stream.run(Movie.sink(prepared, { ...selection, output, audio: !silent })),
-        ),
+          )
+        }),
       )
-      const result = { ...(yield* Ref.get(stages)), wallMs: Duration.toMillis(wallTime), encoder }
-      const prepMs = Duration.toMillis(prepTime)
+      const wallMs = Duration.toMillis(wallTime)
       const rss = yield* peakRssMiB
-      yield* say(
+      yield* answer(
         {
           output,
-          seconds: (prepMs + result.wallMs) / 1000,
+          seconds: (prepMs + wallMs) / 1000,
           prepareSeconds: prepMs / 1000,
-          sceneSeconds: result.sceneMs / 1000,
-          rasterSeconds: result.rasterMs / 1000,
-          ...(result.encoder === undefined ? {} : { ffmpeg: result.encoder }),
+          sceneSeconds: render.sceneMs / 1000,
+          rasterSeconds: render.rasterMs / 1000,
+          ...(encoder === undefined ? {} : { ffmpeg: encoder }),
           peakRssMiB: rss,
         },
         [
-          `Wrote ${output} · ${seconds(prepMs + result.wallMs)} total`,
-          `Prepare ${seconds(prepMs)} · scene ${seconds(result.sceneMs)} · raster ${seconds(result.rasterMs)}`,
-          ...(result.encoder === undefined
+          `Wrote ${output} · ${seconds(prepMs + wallMs)} total`,
+          `Prepare ${seconds(prepMs)} · scene ${seconds(render.sceneMs)} · raster ${seconds(render.rasterMs)}`,
+          ...(encoder === undefined
             ? []
             : [
-                `FFmpeg ${result.encoder.cpuSeconds.toFixed(3)}s CPU · ${result.encoder.wallSeconds.toFixed(3)}s wall (includes input wait)`,
+                `FFmpeg ${encoder.cpuSeconds.toFixed(3)}s CPU · ${encoder.wallSeconds.toFixed(3)}s wall (includes input wait)`,
               ]),
           `Bun peak RSS: ${rss.toFixed(1)} MiB`,
         ],
+        renderedOf(render, {
+          output,
+          milliseconds: prepMs + wallMs,
+          prepareMs: prepMs,
+          sceneMs: render.sceneMs,
+          rasterMs: render.rasterMs,
+          ffmpeg: encoder,
+          processes: 1,
+          memory: rss,
+        }),
       )
     },
     (effect, { backend }) =>
@@ -761,19 +1018,33 @@ const captions = Command.make(
   },
   Effect.fn("CLI.captions")(
     function* ({ composition, input, nest, output }) {
-      const prepared = yield* prepare(composition, input, nest)
+      const file = yield* near(composition)
+      const prepared = yield* Monitor.spinning(`preparing ${file}`, prepare(composition, input, nest))
       const fs = yield* FileSystem.FileSystem
       // The same cues the film burns in, lingering as long.
       const cues = prepared.captions
       const { fps } = prepared.video
       const text = /\.vtt$/i.test(output) ? Captions.toVtt(cues, fps) : Captions.toSrt(cues, fps)
       yield* Output.publish(output, (temporary) => fs.writeFileString(temporary, text))
-      yield* say({ output, captions: cues.length }, [
-        `Wrote ${output} · ${cues.length} captions`,
-        ...(prepared.layout === undefined
-          ? ["It's drawn frame by frame, so it has none: captions come from the lines a film's voices say"]
-          : []),
-      ])
+      const note =
+        prepared.layout === undefined
+          ? "It's drawn frame by frame, so it has none: captions come from the lines a film's voices say"
+          : undefined
+      yield* answer(
+        { output, captions: cues.length },
+        [`Wrote ${output} · ${cues.length} captions`, ...(note === undefined ? [] : [note])],
+        Effect.gen(function* () {
+          const card: Cards.Shown = {
+            _tag: "Captions",
+            file,
+            fps,
+            cues,
+            ...(note === undefined ? {} : { note }),
+            written: yield* written(output),
+          }
+          return card
+        }),
+      )
     },
     Effect.scoped,
     answering,
@@ -933,50 +1204,92 @@ const listen = Command.make(
   Effect.fn("CLI.listen")(
     function* ({ composition, input, nest, scene, range }) {
       const json = yield* Json
-      const prepared = yield* prepare(composition, input, nest)
+      const file = yield* near(composition)
+      const prepared = yield* Monitor.spinning(`preparing ${file}`, prepare(composition, input, nest))
       // The words too, when a model that hears is installed.
       const hearing = yield* SpeechInstall.hearingInstalled
       const transcriber = yield* Effect.serviceOption(Speech.Transcriber)
       const transcribe = hearing && Option.isSome(transcriber) ? transcriber.value.transcribe : undefined
-      if (transcribe !== undefined && !json) yield* Console.error(`Listening with ${SpeechInstall.hearing.title}…`)
-      const heard = yield* Movie.listen(prepared, {
-        ...(Option.isSome(scene) ? { scene: scene.value } : {}),
-        ...(Option.isSome(range) ? { span: yield* Position.toSpan(range.value, prepared.video.fps) } : {}),
-        ...(transcribe === undefined ? {} : { transcribe }),
-      })
-      const { fps } = prepared.video
-      yield* say(heard, [
-        `${decibels(heard.loudness)} LUFS · true peak ${decibels(heard.truePeak)} dBTP · platforms play at about ${MovieInternal.platformLoudness}`,
-        ...(prepared.layout === undefined
-          ? ["It's drawn frame by frame, so it's silent: only a film plays sounds and says lines"]
-          : []),
-        ...(heard.lines.length > 0
-          ? [`\nVoices, in dB over what plays under them${transcribe === undefined ? "" : ", and what was heard"}`]
-          : []),
-        ...heard.lines.map((line) => {
-          const range = `[${line.startFrame}, ${line.endFrame})`.padEnd(14)
-          const margin = `${decibels(line.margin)} dB`.padStart(9)
-          if (line._tag === "Recording") {
-            // Its words aren't known: what was heard is all there is to read.
-            const heardAs = line.transcript === undefined ? "" : `  → "${line.transcript}"`
-            return `${range} ${margin}  (recording ${line.name})${heardAs}`
-          }
-          const mark = line.understood === undefined ? "" : line.understood >= 0.75 ? "  ✓" : "  ✗"
-          const who = line.speaker === undefined ? "" : `${line.speaker}: `
-          const misheard = line.transcript !== undefined && (line.understood ?? 1) < 1 ? `  → "${line.transcript}"` : ""
-          return `${range} ${margin}${mark}  ${who}${line.text.replaceAll("\n", " / ")}${misheard}`
+      const live = (yield* Monitor.detect).mode === "live"
+      if (transcribe !== undefined && !json && !live) {
+        yield* Console.error(`Listening with ${SpeechInstall.hearing.title}…`)
+      }
+      const span = Option.isSome(range) ? yield* Position.toSpan(range.value, prepared.video.fps) : undefined
+      const heard = yield* Monitor.spinning(
+        transcribe === undefined ? "listening to the mix" : `listening with ${SpeechInstall.hearing.title}`,
+        Movie.listen(prepared, {
+          ...(Option.isSome(scene) ? { scene: scene.value } : {}),
+          ...(span === undefined ? {} : { span }),
+          ...(transcribe === undefined ? {} : { transcribe }),
         }),
-        ...(heard.warnings.length > 0 ? ["\nWarnings"] : []),
-        ...heard.warnings.map(
-          (warning) =>
-            `${`frame ${warning.frame}`.padEnd(14)} ${(warning.frame / fps).toFixed(1).padStart(6)}s  ${warning.message}`,
+      )
+      const { fps } = prepared.video
+      const hint =
+        transcribe === undefined
+          ? `To check the words too, install a model that hears: corte install hearing (${megabytes(SpeechInstall.hearing.size)})`
+          : undefined
+      const card = Effect.succeed<Cards.Shown>({
+        _tag: "Listen",
+        file,
+        loudness: measured(heard.loudness),
+        truePeak: measured(heard.truePeak),
+        platform: MovieInternal.platformLoudness,
+        clear: MovieInternal.clearMargin,
+        fps,
+        ...(hint === undefined ? {} : { hint }),
+        warnings: heard.warnings,
+        lines: heard.lines.map((line) =>
+          line._tag === "Recording"
+            ? {
+                startFrame: line.startFrame,
+                margin: measured(line.margin),
+                who: "",
+                text: `(recording ${line.name})`,
+                ...(line.transcript === undefined ? {} : { heard: line.transcript }),
+              }
+            : {
+                startFrame: line.startFrame,
+                margin: measured(line.margin),
+                who: line.speaker === undefined ? "" : `${line.speaker}: `,
+                text: line.text,
+                ...(line.understood === undefined ? {} : { understood: line.understood }),
+                ...(line.transcript !== undefined && (line.understood ?? 1) < 1 ? { heard: line.transcript } : {}),
+              },
         ),
-        ...(transcribe === undefined
-          ? [
-              `\nTo check the words too, install a model that hears: corte install hearing (${megabytes(SpeechInstall.hearing.size)})`,
-            ]
-          : []),
-      ])
+      })
+      yield* answer(
+        heard,
+        [
+          `${decibels(heard.loudness)} LUFS · true peak ${decibels(heard.truePeak)} dBTP · platforms play at about ${MovieInternal.platformLoudness}`,
+          ...(prepared.layout === undefined
+            ? ["It's drawn frame by frame, so it's silent: only a film plays sounds and says lines"]
+            : []),
+          ...(heard.lines.length > 0
+            ? [`\nVoices, in dB over what plays under them${transcribe === undefined ? "" : ", and what was heard"}`]
+            : []),
+          ...heard.lines.map((line) => {
+            const range = `[${line.startFrame}, ${line.endFrame})`.padEnd(14)
+            const margin = `${decibels(line.margin)} dB`.padStart(9)
+            if (line._tag === "Recording") {
+              // Its words aren't known: what was heard is all there is to read.
+              const heardAs = line.transcript === undefined ? "" : `  → "${line.transcript}"`
+              return `${range} ${margin}  (recording ${line.name})${heardAs}`
+            }
+            const mark = line.understood === undefined ? "" : line.understood >= 0.75 ? "  ✓" : "  ✗"
+            const who = line.speaker === undefined ? "" : `${line.speaker}: `
+            const misheard =
+              line.transcript !== undefined && (line.understood ?? 1) < 1 ? `  → "${line.transcript}"` : ""
+            return `${range} ${margin}${mark}  ${who}${line.text.replaceAll("\n", " / ")}${misheard}`
+          }),
+          ...(heard.warnings.length > 0 ? ["\nWarnings"] : []),
+          ...heard.warnings.map(
+            (warning) =>
+              `${`frame ${warning.frame}`.padEnd(14)} ${(warning.frame / fps).toFixed(1).padStart(6)}s  ${warning.message}`,
+          ),
+          ...(hint === undefined ? [] : [`\n${hint}`]),
+        ],
+        card,
+      )
     },
     Effect.scoped,
     answering,
@@ -1000,9 +1313,12 @@ const check = Command.make(
   { ...sourceArgs, safeArea },
   Effect.fn("CLI.check")(
     function* ({ composition, input, nest, safeArea: margin }) {
-      const prepared = yield* prepare(composition, input, nest)
-      const { fps } = prepared.video
-      const report = yield* Check.check(prepared, Option.isSome(margin) ? { safeArea: margin.value } : {})
+      const file = yield* near(composition)
+      const prepared = yield* Monitor.spinning(`preparing ${file}`, prepare(composition, input, nest))
+      const { fps, durationInFrames } = prepared.video
+      const report = yield* Monitor.progress(`checking ${durationInFrames} frames`, durationInFrames, (checked) =>
+        Check.check(prepared, { ...(Option.isSome(margin) ? { safeArea: margin.value } : {}), checked }),
+      )
       const at = (frame: number) => `frame ${String(frame).padEnd(6)} ${(frame / fps).toFixed(1).padStart(6)}s`
       const errors = report.picture.filter(({ severity }) => severity === "error").length
       const found = report.undeclared.length + report.broken.length + errors
@@ -1030,10 +1346,50 @@ const check = Command.make(
             `${nest === undefined ? at(firstFrame) : `nest ${nest}, ${at(firstFrame)}`}  ${severity} ${code}${shot === undefined ? "" : ` in ${shot}`}: ${message} (on ${frames} ${frames === 1 ? "frame" : `frames, to frame ${lastFrame}`})`,
         ),
       ]
-      if (found === 0) return yield* say(report, lines)
+      const card = Effect.succeed<Cards.Shown>({
+        _tag: "Check",
+        file,
+        frames: report.frames,
+        fps,
+        sections: [
+          {
+            title: "Not declared",
+            findings: report.undeclared.map(({ firstFrame, lastFrame, frames, message }) => ({
+              frame: firstFrame,
+              severity: "error" as const,
+              text: `${message} (on ${frames} ${frames === 1 ? "frame" : `frames, to frame ${lastFrame}`})`,
+            })),
+          },
+          {
+            title: "Frames that don't build or draw",
+            findings: report.broken.map(({ firstFrame, frames, message }) => ({
+              frame: firstFrame,
+              severity: "error" as const,
+              text: `${message}${frames === 1 ? "" : ` (and ${frames - 1} more ${frames === 2 ? "frame" : "frames"})`}`,
+            })),
+          },
+          {
+            title: "The picture",
+            findings: report.picture.map(({ firstFrame, lastFrame, frames, severity, code, shot, message }) => ({
+              frame: firstFrame,
+              severity,
+              text: `${code}${shot === undefined ? "" : ` in ${shot}`}: ${message} (on ${frames} ${frames === 1 ? "frame" : `frames, to frame ${lastFrame}`})`,
+            })),
+          },
+          {
+            title: "Footage",
+            findings: report.footage.map(({ firstFrame, lastFrame, frames, severity, code, nest, shot, message }) => ({
+              frame: firstFrame,
+              severity,
+              text: `${nest === undefined ? "" : `nest ${nest}: `}${code}${shot === undefined ? "" : ` in ${shot}`}: ${message} (on ${frames} ${frames === 1 ? "frame" : `frames, to frame ${lastFrame}`})`,
+            })),
+          },
+        ],
+      })
+      if (found === 0) return yield* answer(report, lines, card)
       const message = `${found} ${found === 1 ? "thing" : "things"} to fix: declare what's named, fix the frames that fail, and make what overflows fit`
       if (yield* Json) yield* Console.log(JSON.stringify({ ok: false, code: "check_failed", message, ...report }))
-      else for (const line of lines) yield* Console.log(line)
+      else yield* answer(report, lines, card)
       return yield* new Check.CheckFailed({ message, reported: true })
     },
     Effect.scoped,
@@ -1063,6 +1419,8 @@ const cli = Command.make("corte").pipe(
   ]),
   Command.withGlobalFlags([Json]),
   Command.run({ version: "0.0.0" }),
+  // Errors as a card at a terminal.
+  Effect.provideServiceEffect(CliOutput.Formatter, formatter),
   // A film's voices say their lines on this machine, and heard by corte listen; nothing
   // loads until a line is said or heard. The GPU opens when a source first draws on it.
   Effect.provide([Speech.layer(), Speech.transcriber, Pixels.Gpu.layer]),
