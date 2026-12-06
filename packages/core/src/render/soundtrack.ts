@@ -721,12 +721,31 @@ export const joined = (spans: Iterable<Span>): ReadonlyArray<Span> => {
   return out
 }
 
-/** What of `spans` falls from `start` to `end`. */
-export const within = (spans: ReadonlyArray<Span>, start: number, end: number): ReadonlyArray<Span> =>
-  spans.flatMap((span) => {
+/**
+ * What of `spans`, in order and apart as `joined` gives them, falls from `start` to `end`: found by
+ * halving, so asking it of each of many clips doesn't go through every span each time.
+ */
+export const within = (spans: ReadonlyArray<Span>, start: number, end: number): ReadonlyArray<Span> => {
+  const out: Array<Span> = []
+  for (let index = firstEndingAfter(spans, start); index < spans.length; index++) {
+    const span = spans[index]
+    if (span === undefined || span.start >= end) break
     const [from, to] = [Math.max(span.start, start), Math.min(span.end, end)]
-    return to > from ? [{ start: from, end: to }] : []
-  })
+    if (to > from) out.push({ start: from, end: to })
+  }
+  return out
+}
+
+/** The first of `spans`, in order and apart, that ends after `at`; their count when none does. */
+const firstEndingAfter = (spans: ReadonlyArray<Span>, at: number): number => {
+  let [low, high] = [0, spans.length]
+  while (low < high) {
+    const middle = (low + high) >>> 1
+    if ((spans[middle]?.end ?? Number.POSITIVE_INFINITY) <= at) low = middle + 1
+    else high = middle
+  }
+  return low
+}
 
 const everything: ReadonlyArray<Span> = [{ start: Number.NEGATIVE_INFINITY, end: Number.POSITIVE_INFINITY }]
 
@@ -952,14 +971,25 @@ const sharedThrough = (
   }
 }
 
-// What of `pieces` each of `spans` holds: each span inside one piece.
-const cut = (pieces: ReadonlyArray<Piece>, spans: ReadonlyArray<Span>): ReadonlyArray<Piece> =>
-  spans.flatMap(({ start, end }) => {
-    const piece = pieces.find(({ at, channels }) => at <= start && end <= at + longest(channels))
-    if (piece === undefined) return []
-    if (piece.at === start && longest(piece.channels) === end - start) return [piece]
-    return [{ at: start, channels: piece.channels.map((samples) => samples.slice(start - piece.at, end - piece.at)) }]
-  })
+// What of `pieces` each of `spans` holds: each span inside one piece, both in order, walked together.
+const cut = (pieces: ReadonlyArray<Piece>, spans: ReadonlyArray<Span>): ReadonlyArray<Piece> => {
+  const out: Array<Piece> = []
+  let index = 0
+  for (const { start, end } of spans) {
+    while (index < pieces.length && (pieces[index]?.at ?? 0) + longest(pieces[index]?.channels ?? []) < end) index++
+    const piece = pieces[index]
+    if (piece === undefined || piece.at > start) continue
+    if (piece.at === start && longest(piece.channels) === end - start) {
+      out.push(piece)
+    } else {
+      out.push({
+        at: start,
+        channels: piece.channels.map((samples) => samples.slice(start - piece.at, end - piece.at)),
+      })
+    }
+  }
+  return out
+}
 
 const run = (
   {

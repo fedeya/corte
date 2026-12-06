@@ -436,6 +436,8 @@ const stemsOf = (
 ): ReadonlyArray<readonly [Role, ReadonlyArray<Soundtrack.Piece>]> => {
   const { totalSamples } = Soundtrack.extent(video)
   const spans = Soundtrack.within(Soundtrack.joined(read), 0, totalSamples)
+  // Nothing of it played: nothing of it, its takes and its nests, is read.
+  if (spans.length === 0) return []
   const known = mixedNests.get(played.timing)
   const same =
     known !== undefined &&
