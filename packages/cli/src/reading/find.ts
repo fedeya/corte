@@ -147,6 +147,10 @@ const union = (one: Box, other: Box): Box => ({
   bottom: Math.max(one.bottom, other.bottom),
 })
 
+/** Where each frame changed, in the picture's pixels, from how it differs: none where it didn't. */
+export const areasOf = (steps: ReadonlyArray<Step>, scan: Scan): ReadonlyArray<Box | undefined> =>
+  steps.map((step) => (step.box === undefined ? undefined : unscaled(step.box, scan)))
+
 /**
  * The runs of frames in which the region changed: `steps[i]` is how frame `i` differs from frame
  * `i - 1` (the first frame's is nothing changed), `times[i]` its time.
@@ -334,6 +338,292 @@ export const occurrencesOf = (
   return done.sort((one, other) => one.frames[0] - other.frames[0] || one.box.top - other.box.top)
 }
 
+// --- Through a film -----------------------------------------------------------------------------
+
+/** Where a film draws a picture: as `Svg.Laid` says it, for an image or a video. */
+export interface Placement {
+  /** The box it fills in its own coordinates, and how it fills it. */
+  readonly box: Box
+  readonly fit: "contain" | "cover" | "fill"
+  /** From its coordinates to the frame's pixels, as SVG writes a map. */
+  readonly transform: {
+    readonly a: number
+    readonly b: number
+    readonly c: number
+    readonly d: number
+    readonly e: number
+    readonly f: number
+  }
+  /** What of it shows, in the frame's pixels: inside the clips around it. */
+  readonly shows: Box | undefined
+}
+
+/**
+ * A box of a picture `width` by `height` pixels where a frame draws it: the picture fitted in its
+ * box, carried to the frame, its bounds there cut to what shows. Nothing when none of it shows.
+ */
+export const onFrame = (
+  box: Box,
+  { width, height }: { readonly width: number; readonly height: number },
+  placement: Placement,
+): Box | undefined => {
+  const { box: into, fit, transform, shows } = placement
+  const across = into.right - into.left
+  const down = into.bottom - into.top
+  const contain = Math.min(across / width, down / height)
+  const cover = Math.max(across / width, down / height)
+  const [scaleX, scaleY] =
+    fit === "fill" ? [across / width, down / height] : fit === "cover" ? [cover, cover] : [contain, contain]
+  const left = into.left + (across - width * scaleX) / 2
+  const top = into.top + (down - height * scaleY) / 2
+  // Cut first where it's drawn, before the groups around it move or turn it: `cover` crops the
+  // video to the box it fills.
+  const local = {
+    left: Math.max(left + box.left * scaleX, into.left),
+    top: Math.max(top + box.top * scaleY, into.top),
+    right: Math.min(left + box.right * scaleX, into.right),
+    bottom: Math.min(top + box.bottom * scaleY, into.bottom),
+  }
+  if (local.right <= local.left || local.bottom <= local.top || shows === undefined) return undefined
+  const { a, b, c, d, e, f } = transform
+  const corners = [
+    [local.left, local.top],
+    [local.right, local.top],
+    [local.left, local.bottom],
+    [local.right, local.bottom],
+  ].map(([x = 0, y = 0]) => [a * x + c * y + e, b * x + d * y + f] as const)
+  const xs = corners.map(([x]) => x)
+  const ys = corners.map(([, y]) => y)
+  // Then by what shows on the frame: the clips around it.
+  const cut = {
+    left: Math.max(Math.min(...xs), shows.left),
+    top: Math.max(Math.min(...ys), shows.top),
+    right: Math.min(Math.max(...xs), shows.right),
+    bottom: Math.min(Math.max(...ys), shows.bottom),
+  }
+  return cut.right > cut.left && cut.bottom > cut.top ? rounded(cut) : undefined
+}
+
+/** What of `box` a frame of `size` holds: none when it lies past the frame's edges. */
+export const within = (box: Box, { width, height }: { readonly width: number; readonly height: number }) => {
+  const cut = {
+    left: Math.max(box.left, 0),
+    top: Math.max(box.top, 0),
+    right: Math.min(box.right, width),
+    bottom: Math.min(box.bottom, height),
+  }
+  return cut.right > cut.left && cut.bottom > cut.top ? cut : undefined
+}
+
+/**
+ * The frame of the video a film at `fps` shows at the video's time `time`, as its decoder picks
+ * it: the time falls to the film's frame at or before it, and FFmpeg's `fps` filter gives that
+ * frame the last of the video's whose own time, rounded to the nearest of the film's frames, isn't
+ * past it. So a frame of the video may show a little before its time, never a whole frame. `times`
+ * in order. A time halfway between two film frames goes to the later, as FFmpeg rounds it, though
+ * the times, in floating point, fall a hair short of the half.
+ */
+export const shownAt = (times: ReadonlyArray<number>, time: number, fps: number): number => {
+  const slot = Math.floor(time * fps + 1e-6)
+  const slotOf = (index: number) => Math.floor((times[index] ?? 0) * fps + 0.5 + 1e-6)
+  let low = 0
+  let high = times.length - 1
+  if (high < 0 || slotOf(0) > slot) return 0
+  while (low < high) {
+    const middle = Math.ceil((low + high) / 2)
+    if (slotOf(middle) <= slot) low = middle
+    else high = middle - 1
+  }
+  return low
+}
+
+/** A film frame that shows the footage: where it draws it, and the video's frame it shows. */
+export interface Shown {
+  readonly frame: number
+  /** The video's frame it shows, counted from 0 in the file's order. */
+  readonly source: number
+  /** The video's time the film draws, in seconds: what picks `source`. */
+  readonly time: number
+  /** Where it draws it on the frame; nothing when a texture draws it, which a source then places. */
+  readonly placement: Placement | undefined
+  /** The texture it's drawn into, when it is: a pixels source then draws it as it likes. */
+  readonly texture?: string | undefined
+}
+
+/** Where a text shows in a film: its frames, and where on them. */
+export const FilmOccurrence = Schema.Struct({
+  /** What the reader read on the line it's on. */
+  line: Schema.String,
+  /** The film's frames it shows on, first and last. */
+  frames: Schema.Tuple([Schema.Int, Schema.Int]),
+  /** Where it is on the frame, in its pixels; none when a texture draws it. */
+  box: Schema.optional(Box),
+  /** The texture that draws it, when one does: where it lands is the source's to say. */
+  texture: Schema.optional(Schema.String),
+  /** Where and when it is in the video. */
+  video: Occurrence,
+})
+export type FilmOccurrence = typeof FilmOccurrence.Type
+
+/**
+ * Where a change in the video shows in a film: the film frame it first shows on, and where. A change
+ * is the video's, a run of its changed frames as `corte find` gives it on the file, said once: a run
+ * the film plays slowly over several frames, a flash that comes and goes, is said where it starts.
+ */
+export const FilmChange = Schema.Struct({
+  /** The film's frame it first shows on. */
+  frame: Schema.Int,
+  /** Where it is on that frame, in its pixels; none when a texture draws it. */
+  box: Schema.optional(Box),
+  texture: Schema.optional(Schema.String),
+  /** The change, in the video's time and pixels. */
+  video: Change,
+})
+export type FilmChange = typeof FilmChange.Type
+
+// The same place on the frame, as a text read twice is: a film that moves or scales the footage
+// moves the words, and each place is an occurrence of its own, its box where they are.
+const sameBox = (one: Box | undefined, other: Box | undefined) =>
+  one === undefined || other === undefined ? one === other : inPlace(one, other)
+
+/**
+ * Where the video's occurrences show in the film: each one's runs of film frames that show a frame
+ * of it, split where it moves on the frame. `size` is the video's.
+ */
+export const filmOccurrences = (
+  occurrences: ReadonlyArray<Occurrence>,
+  shown: ReadonlyArray<Shown>,
+  size: { readonly width: number; readonly height: number },
+): ReadonlyArray<FilmOccurrence> =>
+  occurrences.flatMap((occurrence) => {
+    const runs: Array<{ first: number; last: number; box: Box | undefined; texture: string | undefined }> = []
+    for (const at of shown) {
+      if (at.source < occurrence.frames[0] || at.source > occurrence.frames[1]) continue
+      const box = at.placement === undefined ? undefined : onFrame(occurrence.box, size, at.placement)
+      // Cropped or clipped away on this frame: it doesn't show.
+      if (at.placement !== undefined && box === undefined) continue
+      // The run it goes on from: the same place on the frame before, though the video is drawn
+      // elsewhere too, on the same frames.
+      const last = runs.find((run) => run.last === at.frame - 1 && run.texture === at.texture && sameBox(run.box, box))
+      if (last !== undefined) {
+        last.last = at.frame
+      } else {
+        runs.push({ first: at.frame, last: at.frame, box, texture: at.texture })
+      }
+    }
+    return runs.map(({ first, last, box, texture }) => ({
+      line: occurrence.line,
+      frames: [first, last] as const,
+      ...(box === undefined ? {} : { box }),
+      ...(texture === undefined ? {} : { texture }),
+      video: occurrence,
+    }))
+  })
+
+/** The drawings of the video by the film frame they're on. */
+export const byFrame = (shown: ReadonlyArray<Shown>): ReadonlyMap<number, ReadonlyArray<Shown>> => {
+  const frames = new Map<number, Array<Shown>>()
+  for (const drawn of shown) frames.set(drawn.frame, [...(frames.get(drawn.frame) ?? []), drawn])
+  return frames
+}
+
+/**
+ * The same playing of the video on the film's frame before `at`'s: the drawing there, in the same
+ * texture or none, at the nearest time not past `at`'s; another playing is further back, or ahead.
+ * None when that frame doesn't draw it.
+ */
+export const previousOf = (at: Shown, byFrame: ReadonlyMap<number, ReadonlyArray<Shown>>): Shown | undefined =>
+  (byFrame.get(at.frame - 1) ?? [])
+    .filter((drawn) => drawn.texture === at.texture && drawn.time <= at.time + 1e-9)
+    .reduce<Shown | undefined>(
+      (best, drawn) => (best === undefined || drawn.time > best.time ? drawn : best),
+      undefined,
+    )
+
+/**
+ * The film frames that may show each of the video's changes, in order, by the model: for each
+ * playing of the video that showed it before the change, the frames it shows the change on, from the
+ * first, which may be past it, where the film skips the frames it's on, to the change's last frame or
+ * that first one, if later; with where on the frame. A playing the film first shows already past the
+ * change shows none. `areas` are where each of the video's frames changed. Each comes with when its
+ * playing last showed a frame from before the change, to draw it as it was. Whether it shows, a flash
+ * between two frames the film shows, one undone by a later change or something the film draws over,
+ * the frames as drawn say: see `Seen.seenChanges`.
+ */
+export const changeCandidates = (
+  changes: ReadonlyArray<Change>,
+  shown: ReadonlyArray<Shown>,
+  size: { readonly width: number; readonly height: number },
+  areas: ReadonlyArray<Box | undefined>,
+): ReadonlyArray<ReadonlyArray<ChangeCandidate>> => {
+  const frames = byFrame(shown)
+  const inOrder = [...shown].sort((one, other) => one.frame - other.frame)
+  // Each drawing's playing: the one on the frame before, followed, or a new one.
+  const previous = new Map<Shown, Shown | undefined>()
+  const playing = new Map<Shown, number>()
+  for (const at of inOrder) {
+    const before = previousOf(at, frames)
+    previous.set(at, before)
+    playing.set(at, (before === undefined ? undefined : playing.get(before)) ?? playing.size)
+  }
+  return changes.map((change) => {
+    const [first, last] = change.frames
+    // What changed by each of its frames: a change that moves shows where its part so far is seen.
+    const sofar: Array<Box> = []
+    for (let frame = first; frame <= last; frame++) {
+      const area = areas[frame]
+      const earlier = sofar.at(-1)
+      sofar.push(area === undefined ? (earlier ?? change.box) : earlier === undefined ? area : union(earlier, area))
+    }
+    // How far each playing's frames may show it from: the change's last frame, or the first it shows.
+    // And when each drawing's playing last showed a frame from before it, in one pass, frame by frame.
+    const reach = new Map<number, number>()
+    const then = new Map<Shown, number | undefined>()
+    for (const at of inOrder) {
+      const which = playing.get(at) ?? 0
+      if (at.source >= first && !reach.has(which)) reach.set(which, Math.max(last, at.source))
+      const before = previous.get(at)
+      then.set(at, before === undefined ? undefined : before.source < first ? before.time : then.get(before))
+    }
+    return inOrder.flatMap((at) => {
+      if (at.source < first || at.source > (reach.get(playing.get(at) ?? 0) ?? last)) return []
+      const reference = then.get(at)
+      if (reference === undefined) return []
+      const changed = sofar[Math.min(at.source, last) - first] ?? change.box
+      const box = at.placement === undefined ? undefined : onFrame(changed, size, at.placement)
+      if (at.placement !== undefined && box === undefined) return []
+      const found: FilmChange = {
+        frame: at.frame,
+        ...(box === undefined ? {} : { box }),
+        ...(at.texture === undefined ? {} : { texture: at.texture }),
+        video: change,
+      }
+      return [{ found, at, then: reference }]
+    })
+  })
+}
+
+/**
+ * A film frame that may show a change, by the model: where, the drawing of the video it's on, and
+ * when its playing last showed a frame from before the change, in the video's seconds.
+ */
+export interface ChangeCandidate {
+  readonly found: FilmChange
+  readonly at: Shown
+  readonly then: number
+}
+
+/** Where the video's changes first show in the film, by the model alone: each one's first candidate. */
+export const filmChanges = (
+  changes: ReadonlyArray<Change>,
+  shown: ReadonlyArray<Shown>,
+  size: { readonly width: number; readonly height: number },
+  areas: ReadonlyArray<Box | undefined>,
+): ReadonlyArray<FilmChange> =>
+  changeCandidates(changes, shown, size, areas).flatMap((candidates) =>
+    candidates.slice(0, 1).map(({ found }) => found),
+  )
+
 // --- What the file is ---------------------------------------------------------------------------
 
 /** How a video's frames come: the rate its header gives, the rate they came at, and whether it held. */
@@ -399,3 +689,15 @@ export const describeOccurrence = (occurrence: Occurrence) =>
       ? ""
       : `from ${seconds(occurrence.start)}${occurrence.end === undefined ? "" : ` to ${seconds(occurrence.end)}`} `
   }(frames ${occurrence.frames[0]}–${occurrence.frames[1]}) at ${boxText(occurrence.box)}, ${Math.round(occurrence.confidence * 100)}% sure`
+
+/** An occurrence in a film, said. */
+export const describeFilmOccurrence = (occurrence: FilmOccurrence) =>
+  `"${occurrence.line}" on film frames ${occurrence.frames[0]}–${occurrence.frames[1]}${
+    occurrence.box === undefined ? ` inside the texture ${occurrence.texture ?? ""}` : ` at ${boxText(occurrence.box)}`
+  }: the video's ${seconds(occurrence.video.start)}, at ${boxText(occurrence.video.box)} in it`
+
+/** A change in a film, said. */
+export const describeFilmChange = (change: FilmChange) =>
+  `film frame ${change.frame}${
+    change.box === undefined ? ` inside the texture ${change.texture ?? ""}` : ` at ${boxText(change.box)}`
+  }: the video ${describeChange(change.video)}`

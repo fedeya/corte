@@ -64,9 +64,39 @@ const recording = (cwd: string) =>
     "screen.mp4",
   ])
 
+// A film at 30 fps that shows the recording, from its start, at half its size at (100, 50).
+const film = [
+  'import { Effect, Schema } from "effect"',
+  'import { Assets, Composition, Film, Footage, Video } from "corte"',
+  'const Recording = Assets.video("Recording", new URL("./screen.mp4", import.meta.url))',
+  "const Monitor = Video.view({",
+  '  name: "Monitor",',
+  "  props: Schema.Struct({ clip: Footage.Clip }),",
+  "  reads: { time: Video.Time },",
+  "  view: (h, { clip }) =>",
+  "    h.group(",
+  '      h.rect.geometry({ x: 0, y: 0, width: 480, height: 270 }).style({ fill: "#303030" }),',
+  "      h.video.clip(clip, h.reads.time).geometry({ x: 100, y: 50, width: 160, height: 90 }),",
+  "    ),",
+  "})",
+  "export default Film.composition({",
+  "  video: { width: 480, height: 270, fps: 30 },",
+  "  assets: { videos: [Recording] },",
+  "  timeline: () =>",
+  "    Film.shot(",
+  "      Monitor,",
+  "      Effect.gen(function* () {",
+  "        const clip = yield* Footage.play(Recording, { gain: 0 })",
+  "        yield* Film.until(clip.end)",
+  "        return { clip }",
+  "      }),",
+  "    ),",
+  "}).pipe(Composition.entry)",
+].join("\n")
+
 describe("corte find", () => {
   it.live(
-    "finds when a recording changes at its frames' own times, and only in the region asked",
+    "finds when a recording changes at its frames' own times, and where a film draws the change",
     () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem
@@ -99,6 +129,106 @@ describe("corte find", () => {
         const past = yield* corte(folder, ["find", "screen.mp4", "--changes", "--region", "0,0,400,180"])
         expect(past.code).not.toBe(0)
         expect(past.answer).toMatchObject({ ok: false, code: "region_outside_error" })
+
+        // Through the film, at half size: 1.04 s falls between the film's frames 31 and 32, and FFmpeg
+        // shows it from 31, the nearest; 2.32 s, between 69 and 70, from 70.
+        yield* fs.writeFileString(`${folder}/Film.ts`, film)
+        const through = yield* corte(folder, ["find", "Film.ts", "--footage", "Recording", "--changes"])
+        expect(through.code).toBe(0)
+        const halved = { left: 120, top: 70, right: 150, bottom: 85 }
+        const halvedSecond = { left: 200, top: 100, right: 220, bottom: 120 }
+        expect(through.answer).toMatchObject({
+          ok: true,
+          footage: { name: "Recording", width: 320, height: 180 },
+          changes: [
+            { frame: 31, box: halved, video: { frames: [26, 26] } },
+            { frame: 70, box: halvedSecond, video: { frames: [50, 50] } },
+          ],
+        })
+        // The film as it renders shows them there: the frames its decoder picks are the ones said.
+        const rendered = yield* corte(folder, ["render", "Film.ts", "--output", "film.mp4", "--silent"])
+        expect(rendered.code).toBe(0)
+        const seen = yield* corte(folder, ["find", "film.mp4", "--changes", "--region", "100,50,260,140"])
+        expect(seen.answer).toMatchObject({
+          changes: [
+            { frames: [31, 31], box: halved },
+            { frames: [70, 70], box: halvedSecond },
+          ],
+        })
+        // A shot range that ends before them: nothing to show them on.
+        const before = yield* corte(folder, [
+          "find",
+          "Film.ts",
+          "--footage",
+          "Recording",
+          "--changes",
+          "--range",
+          "0:30",
+        ])
+        expect(before.answer).toMatchObject({ ok: true, changes: [] })
+        // One that starts on the second: shown there, against the frame before, out of the range.
+        const onIt = yield* corte(folder, [
+          "find",
+          "Film.ts",
+          "--footage",
+          "Recording",
+          "--changes",
+          "--range",
+          "70:80",
+        ])
+        expect(onIt.answer).toMatchObject({ ok: true, changes: [{ frame: 70, box: halvedSecond }] })
+        // A card the film draws over where the second change shows hides it: the frames as drawn say so.
+        yield* fs.writeFileString(
+          `${folder}/Film.ts`,
+          film.replace(
+            "      h.video.clip(clip, h.reads.time).geometry({ x: 100, y: 50, width: 160, height: 90 }),",
+            [
+              "      h.video.clip(clip, h.reads.time).geometry({ x: 100, y: 50, width: 160, height: 90 }),",
+              '      h.rect.geometry({ x: 190, y: 90, width: 50, height: 50 }).style({ fill: "#808080" }),',
+            ].join("\n"),
+          ),
+        )
+        const covered = yield* corte(folder, ["find", "Film.ts", "--footage", "Recording", "--changes"])
+        expect(covered.answer).toMatchObject({ ok: true, changes: [{ frame: 31, box: halved }] })
+        expect(covered.answer).toHaveProperty("changes.length", 1)
+        // Looked for from the frame it's on, it's still checked against the frame before: hidden.
+        const fromIt = yield* corte(folder, [
+          "find",
+          "Film.ts",
+          "--footage",
+          "Recording",
+          "--changes",
+          "--range",
+          "70:80",
+        ])
+        expect(fromIt.answer).toMatchObject({ ok: true, changes: [] })
+        // Drawn past the frame's right edge, from x = 400: the first change shows, at its place moved
+        // by 300; the second, at 500, would be past the edge, and doesn't.
+        yield* fs.writeFileString(`${folder}/Film.ts`, film.replace("x: 100, y: 50", "x: 400, y: 50"))
+        const beyond = yield* corte(folder, ["find", "Film.ts", "--footage", "Recording", "--changes"])
+        expect(beyond.answer).toMatchObject({
+          ok: true,
+          changes: [{ frame: 31, box: { ...halved, left: 420, right: 450 }, video: { frames: [26, 26] } }],
+        })
+        expect(beyond.answer).toHaveProperty("changes.length", 1)
+        yield* fs.writeFileString(`${folder}/Film.ts`, film)
+        // A recording in a transport stream, `.mts` as a TypeScript file can be named, is a recording:
+        // only --footage makes a file a film. A film without it, or a recording with it, says so.
+        yield* ffmpeg(folder, ["-i", "screen.mp4", "-c", "copy", "-f", "mpegts", "screen.mts"])
+        const stream = yield* corte(folder, ["find", "screen.mts", "--changes"])
+        expect(stream.answer).toMatchObject({ ok: true, changes: [{ box: first }, { box: second }] })
+        const unsaid = yield* corte(folder, ["find", "Film.ts", "--changes"])
+        expect(unsaid.answer).toMatchObject({ ok: false, message: expect.stringContaining("--footage Screen") })
+        const notFilm = yield* corte(folder, ["find", "screen.mp4", "--footage", "Recording", "--changes"])
+        expect(notFilm.answer).toMatchObject({ ok: false, message: expect.stringContaining("give the film") })
+        // A video the film doesn't declare, by the names it does.
+        const unknown = yield* corte(folder, ["find", "Film.ts", "--footage", "Screen", "--changes"])
+        expect(unknown.code).not.toBe(0)
+        expect(unknown.answer).toMatchObject({
+          ok: false,
+          code: "footage_not_shown_error",
+          message: expect.stringContaining('it declares "Recording"'),
+        })
       }).pipe(Effect.scoped, Effect.provide(services)),
     120_000,
   )
@@ -146,6 +276,16 @@ describe("corte find", () => {
       const box = { left: 40, top: 40, right: 100, bottom: 70 }
       expect(yield* Media.pictures(media, box, { indices: [25], times }, dark)).toEqual([false])
       expect(yield* Media.pictures(media, box, { indices: [26, 49], times }, dark)).toEqual([true, true])
+      // Each frame's time exact, as FFmpeg counts it, not as it prints it, six decimals: at 60 fps,
+      // frame 131 is 131 / 60 s, halfway between a film at 30's frames 65 and 66.
+      yield* ffmpeg(folder, ["-f", "lavfi", "-i", "color=c=white:s=64x36:r=60:d=3", "-c:v", "libx264", "sixty.mp4"])
+      const sixty = yield* Media.scan(yield* Media.probe(`${folder}/sixty.mp4`), {
+        left: 0,
+        top: 0,
+        right: 64,
+        bottom: 36,
+      })
+      expect(Math.abs((sixty.times[131] ?? 0) * 60 - 131)).toBeLessThan(1e-9)
       // The picture ends where its last frame stops showing, at 2 s, though its sound plays to 6 s.
       yield* ffmpeg(folder, [
         "-f",
@@ -199,6 +339,68 @@ describe("corte find", () => {
       // Each over the whole picture, the first soon after it starts, the last near black.
       expect(changes[0]?.start).toBeLessThan(0.65)
       expect(changes.at(-1)?.brightness.after).toBeLessThan(0.12)
+    }).pipe(Effect.scoped, Effect.provide(services)),
+  )
+
+  it.live(
+    "finds a change on a frame the film skips, and not one that comes and goes between two it shows",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem
+        yield* fs.makeDirectory(`${root}/out`, { recursive: true })
+        const folder = yield* fs.makeTempDirectoryScoped({ directory: `${root}/out` })
+        // At 60 fps: black from frame 7 on, and a flash on frame 4 only; the film, at 10 fps, shows
+        // neither frame.
+        yield* ffmpeg(folder, [
+          "-f",
+          "lavfi",
+          "-i",
+          "color=c=white:s=320x180:r=60:d=1,drawbox=x=40:y=40:w=60:h=30:color=black:t=fill:enable='gte(n,7)',drawbox=x=200:y=100:w=40:h=40:color=black:t=fill:enable='eq(n,4)'",
+          "-c:v",
+          "libx264",
+          "-pix_fmt",
+          "yuv420p",
+          "screen.mp4",
+        ])
+        yield* fs.writeFileString(`${folder}/Film.ts`, film.replace("fps: 30", "fps: 10"))
+        const through = yield* corte(folder, ["find", "Film.ts", "--footage", "Recording", "--changes"])
+        const halved = { left: 120, top: 70, right: 150, bottom: 85 }
+        expect(through.answer).toMatchObject({ ok: true, changes: [{ frame: 1, box: halved }] })
+        expect(through.answer).toHaveProperty("changes.length", 1)
+        // The film as it renders shows it there, and no flash.
+        const rendered = yield* corte(folder, ["render", "Film.ts", "--output", "film.mp4", "--silent"])
+        expect(rendered.code).toBe(0)
+        const seen = yield* corte(folder, ["find", "film.mp4", "--changes", "--region", "100,50,260,140"])
+        expect(seen.answer).toMatchObject({ changes: [{ frames: [1, 1], box: halved }] })
+        expect(seen.answer).toHaveProperty("changes.length", 1)
+      }).pipe(Effect.scoped, Effect.provide(services)),
+    120_000,
+  )
+
+  it.live("finds a change in footage the film plays at twice its rate", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      yield* fs.makeDirectory(`${root}/out`, { recursive: true })
+      const folder = yield* fs.makeTempDirectoryScoped({ directory: `${root}/out` })
+      // 30 fps, black from its frame 1; at twice the rate the film shows its frames 0, 2, 4, …
+      yield* ffmpeg(folder, [
+        "-f",
+        "lavfi",
+        "-i",
+        "color=c=white:s=320x180:r=30:d=1,drawbox=x=40:y=40:w=60:h=30:color=black:t=fill:enable='gte(n,1)'",
+        "-c:v",
+        "libx264",
+        "-pix_fmt",
+        "yuv420p",
+        "screen.mp4",
+      ])
+      yield* fs.writeFileString(`${folder}/Film.ts`, film.replace("{ gain: 0 }", "{ gain: 0, rate: 2 }"))
+      const through = yield* corte(folder, ["find", "Film.ts", "--footage", "Recording", "--changes"])
+      expect(through.answer).toMatchObject({
+        ok: true,
+        // On the film's frame 1, which shows the video's 2; the change is the video's frame 1.
+        changes: [{ frame: 1, box: { left: 120, top: 70, right: 150, bottom: 85 }, video: { frames: [1, 1] } }],
+      })
     }).pipe(Effect.scoped, Effect.provide(services)),
   )
 
@@ -329,6 +531,52 @@ describe("corte find", () => {
           seconds: expect.closeTo(6, 1),
           text: { occurrences: [{ start: 0, end: 2, frames: [0, 49] }] },
         })
+        // Through a film that plays it, recorded: found on its frames; under a card the film draws over
+        // the words, on none, though the line above still shows.
+        const recorded = yield* corte(folder, ["render", "Prompt.ts", "--output", "prompt.mp4", "--silent"])
+        expect(recorded.code).toBe(0)
+        const playing = (cover: boolean) =>
+          [
+            'import { Effect, Schema } from "effect"',
+            'import { Assets, Composition, Film, Footage, Video } from "corte"',
+            'const Recording = Assets.video("Recording", new URL("./prompt.mp4", import.meta.url))',
+            "const Monitor = Video.view({",
+            '  name: "Monitor",',
+            "  props: Schema.Struct({ clip: Footage.Clip }),",
+            "  reads: { time: Video.Time },",
+            "  view: (h, { clip }) =>",
+            "    h.group(",
+            "      h.video.clip(clip, h.reads.time).geometry({ x: 0, y: 0, width: 640, height: 360 }),",
+            ...(cover
+              ? ['      h.rect.geometry({ x: 40, y: 255, width: 260, height: 60 }).style({ fill: "#E0E0E0" }),']
+              : []),
+            "    ),",
+            "})",
+            "export default Film.composition({",
+            "  video: { width: 640, height: 360, fps: 10 },",
+            "  assets: { videos: [Recording] },",
+            "  timeline: () =>",
+            "    Film.shot(",
+            "      Monitor,",
+            "      Effect.gen(function* () {",
+            "        const clip = yield* Footage.play(Recording, { gain: 0 })",
+            "        yield* Film.until(clip.end)",
+            "        return { clip }",
+            "      }),",
+            "    ),",
+            "}).pipe(Composition.entry)",
+          ].join("\n")
+        const [reader] = readers
+        if (reader !== undefined) {
+          yield* fs.writeFileString(`${folder}/Film.ts`, playing(false))
+          const shows = yield* corte(folder, ["find", "Film.ts", "--footage", "Recording", "--text", "allow once"])
+          expect(shows.answer).toMatchObject({ ok: true, text: { occurrences: [{ frames: [0, 9] }] } })
+          yield* fs.writeFileString(`${folder}/Film.ts`, playing(true))
+          const hidden = yield* corte(folder, ["find", "Film.ts", "--footage", "Recording", "--text", "allow once"])
+          expect(hidden.answer).toMatchObject({ ok: true, text: { occurrences: [] } })
+          const above = yield* corte(folder, ["find", "Film.ts", "--footage", "Recording", "--text", "querés guardar"])
+          expect(above.answer).toMatchObject({ ok: true, text: { occurrences: [{ frames: [0, 9] }] } })
+        }
         // An image doesn't change.
         const still = yield* corte(folder, ["find", "prompt.png", "--changes"])
         expect(still.answer).toMatchObject({ ok: false, code: "still_has_no_changes_error" })

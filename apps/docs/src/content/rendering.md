@@ -16,7 +16,7 @@ order: 7
 | `corte inspect` | Prints the scene IR of one frame |
 | `corte snapshot` | `save` approves frames, kept by their shot and their frame in it; `check` draws only those and says which changed, with a picture of each change, and which are missing; `forget` drops a cut shot's |
 | `corte motion` | Follows `--view Ball` over a run of frames: its path, speed, entrances, exits and jumps, a cut told apart from a jump; `--output` draws the paths over a frame |
-| `corte find` | Finds what is where, and when, in a video or a picture: where `--text` shows and when a `--region` changes, at the frames' own times |
+| `corte find` | Finds what is where, and when, in a video or a picture: where `--text` shows and when a `--region` changes, at the frames' own times; through a film, `--footage Screen`, on the frames that show it, checked as they're drawn, so what the film draws over it hides it |
 | `corte check` | Builds every frame without drawing it, and reports what's wrong (see below) |
 | `corte captions` | Writes the captions as SRT or VTT |
 | `corte listen` | Measures the mix: loudness, how far each voice stands over the music, and what a speech recognizer hears |

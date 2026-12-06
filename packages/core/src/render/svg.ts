@@ -867,8 +867,12 @@ const pathBounds = (d: string): Bounds | undefined => {
 
 // Transforms: one affine map per group, which the SVG, the bounds and the layers all agree on.
 
-/** An affine map as SVG writes one: x' = a x + c y + e, y' = b x + d y + f. */
-interface Affine {
+/**
+ * An affine map as SVG writes one: x' = a x + c y + e, y' = b x + d y + f.
+ *
+ * @category models
+ */
+export interface Affine {
   readonly a: number
   readonly b: number
   readonly c: number
@@ -2295,6 +2299,19 @@ export interface Laid {
   /** For an image or a video, the asset it draws. */
   readonly asset?: Scene.AssetId
   /**
+   * For an image or a video, where its picture lands, so a point of it can be found on the frame:
+   * the box it fills in its own coordinates, how it fills it, `contain` (centered whole), `cover`
+   * (centered, cropped to the box) or `fill` (stretched), and the map from those coordinates to the
+   * frame's pixels, as SVG writes one, `x' = a x + c y + e`, `y' = b x + d y + f`; for a video, the
+   * time it shows, in seconds into the video. In a texture, to the texture's pixels.
+   */
+  readonly picture?: {
+    readonly box: Bounds
+    readonly fit: Scene.Fit
+    readonly transform: Affine
+    readonly time?: number
+  }
+  /**
    * For what a texture draws, the pixels node it's an input of, the texture's name and its size: a
    * source draws it on the frame as it likes, so its boxes are in the texture's pixels.
    */
@@ -2480,7 +2497,17 @@ export const layout = (scene: Scene.Frame, fonts: Metrics.Fonts): ReadonlyArray<
         node: path,
         kind: node._tag,
         box,
-        ...(node._tag === "Image" || node._tag === "Video" ? { asset: node.asset } : {}),
+        ...(node._tag === "Image" || node._tag === "Video"
+          ? {
+              asset: node.asset,
+              picture: {
+                box: { left: node.x, top: node.y, right: node.x + node.width, bottom: node.y + node.height },
+                fit: node.fit ?? "contain",
+                transform: outside,
+                ...(node._tag === "Video" ? { time: node.time } : {}),
+              },
+            }
+          : {}),
       })
       // A texture draws what it holds to pixels of its own, cut at its edges; what the clips around
       // the node hide whole shows none of them.
