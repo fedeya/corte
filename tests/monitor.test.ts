@@ -324,6 +324,22 @@ describe("where a render's time went", () => {
     ])
   })
 
+  it("adds up what drawing was made of once a frame, a transition's included, and with no shots", () => {
+    const spent = Screen.unspent(3)
+    for (let index = 0; index < 3; index++) {
+      spent.waitMs[index] = 10
+      spent.parts[index] = [{ kind: "raster", ms: 10 }]
+    }
+    const overlapping = [
+      { name: "A", from: 0, to: 2 },
+      { name: "B", from: 1, to: 3 },
+    ]
+    expect(Screen.breakdown({ offset: 0, count: 3, shots: overlapping, spent }).parts).toEqual([
+      { kind: "raster", ms: 30 },
+    ])
+    expect(Screen.breakdown({ offset: 0, count: 3, shots: [], spent }).parts).toEqual([{ kind: "raster", ms: 30 }])
+  })
+
   it("leaves out the frames not drawn", () => {
     const spent = spentOf([
       [1, 1, 1],

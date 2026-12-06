@@ -89,7 +89,7 @@ const contentsLine = (contents: Contents.Contents) =>
  * made of; and the frames that cost the most, with what they draw, for `corte frame --at` to look at.
  */
 const spentOf = (
-  { shots, slowest }: Screen.Breakdown,
+  { shots, slowest, parts }: Screen.Breakdown,
   prepared: ReadonlyArray<CliMeasure.Part>,
   drawn: ReadonlyMap<number, Contents.Contents>,
 ) => {
@@ -121,7 +121,7 @@ const spentOf = (
       ...(contents === undefined ? {} : { contents }),
     }
   })
-  const parts = CliMeasure.added(shots.flatMap((shot) => shot.parts))
+
   const width = Math.max(0, ...scenes.map((scene) => scene.name.length))
   const lines = [
     ...(prepared.length === 0 ? [] : [`Preparing: ${partsLine(prepared, 1, 6)}`]),

@@ -320,12 +320,14 @@ export interface SlowFrame {
 export interface Breakdown {
   readonly shots: ReadonlyArray<ShotSpent>
   readonly slowest: ReadonlyArray<SlowFrame>
+  /** What drawing every frame was made of, each frame counted once, in a shot or not. */
+  readonly parts: ReadonlyArray<Measure.Part>
 }
 
 /**
  * Where a render's time went: each shot's frames, in the order they play, and the `slowest` frames
  * by the work they took, the costliest first. A frame two shots share, in a transition, counts in
- * both.
+ * both shots, and once in the render's `parts`.
  */
 export const breakdown = (render: Pick<Render, "offset" | "count" | "shots" | "spent">, slowest = 5): Breakdown => {
   const { sceneMs, rasterMs, waitMs, cpuMs, rssMiB, parts } = render.spent
@@ -365,8 +367,10 @@ export const breakdown = (render: Pick<Render, "offset" | "count" | "shots" | "s
   })
   const work = (index: number) => (sceneMs[index] ?? 0) + (rasterMs[index] ?? 0)
   const costliest: Array<number> = []
+  const made: Array<Measure.Part> = []
   for (let index = 0; index < render.count; index++) {
     if (!drawn(index)) continue
+    made.push(...(parts[index] ?? []))
     // The few costliest so far, kept in order: a long film's frames aren't all sorted for five.
     let at = costliest.length
     while (at > 0 && work(costliest[at - 1] ?? 0) < work(index)) at--
@@ -377,6 +381,7 @@ export const breakdown = (render: Pick<Render, "offset" | "count" | "shots" | "s
   }
   return {
     shots,
+    parts: Measure.added(made),
     slowest: costliest.map((index) => {
       // In a transition, the shot coming in.
       const shot = render.shots.filter((each) => each.from <= index && index < each.to).at(-1)
