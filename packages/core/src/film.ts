@@ -48,6 +48,7 @@ import {
   type OpenShot,
   type ShotLength,
   pickShot,
+  type Filter,
   type Placed,
   placedSounds,
   type Recorder,
@@ -57,7 +58,9 @@ import {
   registerView,
   type Request,
   Spoken,
+  type Strip,
   type Take,
+  type Target,
   targetKey,
   Timeline,
   voiceTarget,
@@ -1320,7 +1323,7 @@ const settle = Effect.fnUntraced(function* (recorder: Recorder) {
           ? ("noFilter" as const)
           : ("setsWhatIsInForce" as const),
     })),
-    ...unheardChanges(changes, sounds, lines).map((change) => ({
+    ...unheardChanges(changes, sounds, lines, (target) => recorder.strips.get(targetKey(target))).map((change) => ({
       _tag: "ChangeChangesNothing" as const,
       target: change.target,
       change: change._tag,
@@ -1373,25 +1376,44 @@ const settle = Effect.fnUntraced(function* (recorder: Recorder) {
 /**
  * The changes to a group or a voice that nothing of their own timing goes through while they last,
  * their release included: a sound or a line said in a nest goes through the nest's strips, not the
- * film's. A change that already lasts no time is left to that warning.
+ * film's. A change that already lasts no time is left to that warning. What rings on, through a
+ * reverb or an echo of its own, of its voice's, of its group's or inserted on either, may still be
+ * heard after it ends, so it goes through every change from its start on.
  */
 const unheardChanges = (
   changes: ReadonlyArray<Change>,
   sounds: ReadonlyArray<Placed>,
   lines: ReadonlyArray<Spoken>,
+  stripOf: (target: Target) => Strip | undefined,
 ): ReadonlyArray<Change> => {
-  const own = [...sounds, ...lines].filter((placed) => placed.through === undefined || placed.through.length === 0)
+  const rings = (filters: ReadonlyArray<Filter>) =>
+    filters.some((filter) => filter._tag === "Reverb" || filter._tag === "Echo")
+  const ringsOn = (target: Target) =>
+    rings(stripOf(target)?.filters ?? []) ||
+    changes.some(
+      (change) => change._tag === "Insert" && targetKey(change.target) === targetKey(target) && rings(change.filters),
+    )
+  const own = [...sounds, ...lines].flatMap((placed) => {
+    if (placed.through !== undefined && placed.through.length > 0) return []
+    const path = [
+      ...("voice" in placed ? [voiceTarget(placed.voice)] : []),
+      ...(placed.group === undefined ? [] : [groupTarget(placed.group)]),
+    ]
+    return [
+      { placed, heardTo: rings(placed.filters) || path.some(ringsOn) ? undefined : (placed.ringsTo ?? placed.end) },
+    ]
+  })
   return changes.filter((change) => {
     const { target } = change
     if (typeof target === "string" || !Moment.isGreaterThan(change.end, change.start)) return false
     const until = change._tag === "Insert" ? change.end : Moment.add(change.end, change.release.over)
-    return !own.some((placed) => {
+    return !own.some(({ placed, heardTo }) => {
       const through =
         target._tag === "Group" ? placed.group === target.name : "voice" in placed && placed.voice === target.voice
       return (
         through &&
         Moment.isLessThan(placed.start, until) &&
-        Moment.isGreaterThan(placed.ringsTo ?? placed.end, change.start)
+        (heardTo === undefined || Moment.isGreaterThan(heardTo, change.start))
       )
     })
   })

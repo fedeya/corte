@@ -374,6 +374,25 @@ describe("a change nothing goes through", () => {
     }),
   )
 
+  it.effect("isn't warned of while what went through it rings on, in its echo or reverb", () =>
+    Effect.gen(function* () {
+      const Hall = Mix.group("Hall", { role: "effects", filters: [Mix.echo({ delay: "0.3 seconds", decay: 0.5 })] })
+      const Dry = Mix.group("Dry", { role: "effects" })
+      const blip = Sound.synth("blip", { length: "0.1 seconds", render: (t) => 0.1 * Math.sin(2 * Math.PI * 440 * t) })
+      const { timing } = yield* mixed(
+        Effect.gen(function* () {
+          yield* Sound.play(blip, { through: Hall })
+          yield* Sound.play(blip, { through: Dry })
+          yield* Effect.sleep("0.4 seconds")
+          yield* Effect.sleep("0.3 seconds").pipe(Mix.fade(Hall, { to: 0 }), Mix.fade(Dry, { to: 0 }))
+        }),
+      )
+      expect(
+        timing.problems.flatMap((problem) => (problem._tag === "ChangeChangesNothing" ? [problem.target] : [])),
+      ).toEqual([{ _tag: "Group", name: "Dry" }])
+    }),
+  )
+
   it.effect("isn't warned of while what goes through it plays", () =>
     Effect.gen(function* () {
       const Hall = Mix.group("Hall", { role: "effects" })
