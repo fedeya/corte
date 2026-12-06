@@ -495,6 +495,11 @@ it.effect("draws each shot of a film alone as the film draws it, on every frame 
     expect(elsewhere.message).toBe('The shot "C" is a shot of C, not of A')
     const past = yield* Effect.flip(Film.still(prepared, C, { at: "10 seconds" }))
     expect(past).toMatchObject({ reason: { _tag: "OutsideSceneError", scene: "C" } })
+    expect(past).not.toHaveProperty(["reason", "meant"])
+    // C starts 1.01 s in: 1.2 s, counted from the film's start, is C's, and the error asks if that was meant.
+    const counted = yield* Effect.flip(Film.still(prepared, C, { at: "1.2 seconds" }))
+    expect(counted).toMatchObject({ reason: { _tag: "OutsideSceneError", scene: "C", meant: expect.any(Number) } })
+    expect(counted.message).toContain("did you mean its frame")
     const before = yield* Effect.flip(Film.still(prepared, C, { at: Duration.seconds(-0.1) }))
     expect(before).toMatchObject({ reason: { _tag: "OutsideSceneError", scene: "C" } })
     const never = yield* Effect.flip(Film.still(prepared, C, { at: Duration.infinity }))

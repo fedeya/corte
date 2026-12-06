@@ -17,7 +17,7 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient"
 import * as Credits from "./credits.ts"
 import * as Generate from "./generate.ts"
 import * as Generators from "./generators.ts"
-import { answering, Json, say } from "./report.ts"
+import { answering, Json, quoted, say } from "./report.ts"
 import * as Sheet from "./sheet.ts"
 
 // The commands that make a film's pictures: cut a subject out, or ask a generator for one. Each
@@ -62,8 +62,6 @@ const asker = Effect.fnUntraced(function* (shareReferences: boolean) {
             Effect.provide(services),
           )
 })
-
-const quoted = (word: string) => (/^[\w./:=@,+-]+$/.test(word) ? word : `'${word.replaceAll("'", `'\\''`)}'`)
 
 /** This command again, with `--share-references`: what to run once the user agrees. */
 const withConsent = Effect.sync(

@@ -4,6 +4,7 @@ import * as Effect from "effect/Effect"
 import * as Fiber from "effect/Fiber"
 import * as Predicate from "effect/Predicate"
 import * as Schema from "effect/Schema"
+import * as Stdio from "effect/Stdio"
 import * as CliError from "effect/cli/CliError"
 import * as Flag from "effect/cli/Flag"
 import * as GlobalFlag from "effect/cli/GlobalFlag"
@@ -31,6 +32,52 @@ export const say = Effect.fnUntraced(function* <Answer extends object>(result: A
   if (yield* Json) return yield* Console.log(JSON.stringify({ ok: true, ...result }, replacer))
   for (const line of lines) yield* Console.log(line)
 })
+
+/** A word of a command as a shell reads it back: quoted when it needs to be. */
+export const quoted = (word: string) => (/^[\w./:=@,+-]+$/.test(word) ? word : `'${word.replaceAll("'", `'\\''`)}'`)
+
+/** The value a flag was given in this command, `--flag value` or `--flag=value`. */
+export const flagValue = (flag: string) =>
+  Stdio.Stdio.use(({ args }) => args).pipe(
+    Effect.map((words) => {
+      const at = words.findIndex((word) => word === flag || word.startsWith(`${flag}=`))
+      const word = words[at]
+      return word === undefined ? undefined : word === flag ? words[at + 1] : word.slice(flag.length + 1)
+    }),
+  )
+
+/** This command again, as it was typed, with the flags named given these values instead. */
+export const again = (values: Readonly<Record<string, string>>) =>
+  Stdio.Stdio.use(({ args }) => args).pipe(
+    Effect.map((words) => {
+      const out: Array<string> = []
+      for (let index = 0; index < words.length; index++) {
+        const word = words[index] ?? ""
+        const flag = Object.keys(values).find((name) => word === name || word.startsWith(`${name}=`))
+        if (flag === undefined) out.push(word)
+        else {
+          out.push(flag, values[flag] ?? "")
+          if (word === flag) index++
+        }
+      }
+      return `corte ${out.map(quoted).join(" ")}`
+    }),
+  )
+
+/**
+ * An error with a command that fixes it, where the error itself can't know the command: the CLI's
+ * own words, such as the command again with a flag given another value. Answered as its cause,
+ * with `next`.
+ */
+export class Hinted extends Schema.TaggedError<Hinted>("corte/cli/Hinted")("Hinted", {
+  cause: Schema.Defect(),
+  next: Schema.String,
+}) {
+  override get message(): string {
+    return problemOf(this.cause).message
+  }
+}
+const isHinted = Schema.is(Hinted)
 
 /** What went wrong: a code that stays the same, the message, and when there is one, what to do next. */
 export interface Problem {
@@ -68,6 +115,7 @@ const needsInstall = (error: unknown) =>
 
 /** The problem an error describes: its tag as the code, and its `next`, `ask` and `retry` when it carries them. */
 export const problemOf = (error: unknown): Problem => {
+  if (isHinted(error)) return { ...problemOf(error.cause), next: error.next }
   if (isUserError(error)) {
     const inner = error.cause
     if (Predicate.hasProperty(inner, "_tag") && !isUserError(inner)) return problemOf(inner)

@@ -13,6 +13,7 @@ import * as Path from "effect/Path"
 import * as Predicate from "effect/Predicate"
 import * as Ref from "effect/Ref"
 import * as Schema from "effect/Schema"
+import type * as Stdio from "effect/Stdio"
 import * as Stream from "effect/Stream"
 import * as Argument from "effect/cli/Argument"
 import * as CliError from "effect/cli/CliError"
@@ -41,7 +42,7 @@ import * as Strip from "@corte/core/internal/strip"
 import * as Check from "./check.ts"
 import { doctor } from "./doctor.ts"
 import { generate } from "./make.ts"
-import { answering, Json, say } from "./report.ts"
+import { again, answering, flagValue, Hinted, Json, say } from "./report.ts"
 import * as Position from "./position.ts"
 import * as Preview from "./preview.ts"
 import * as Skill from "./skill.ts"
@@ -169,6 +170,29 @@ const prepare = (source: string, input: Option.Option<unknown>, nest: Option.Opt
 const seconds = (milliseconds: number) => `${(milliseconds / 1000).toFixed(3)}s`
 const peakRssMiB = Effect.sync(() => process.resourceUsage().maxRSS / 1024)
 
+// A frame given with --scene past the scene's end, when the number, counted from the start of the
+// whole, is in that scene: the command again, giving the scene's own frame it likely meant.
+const isFrameError = Schema.is(Composition.FrameError)
+const meantFrame = (error: unknown) =>
+  isFrameError(error) && error.reason._tag === "OutsideSceneError" ? error.reason : undefined
+const withMeant =
+  (
+    rewrite: (outside: {
+      readonly frame: number
+      readonly meant: number
+    }) => Effect.Effect<Readonly<Record<string, string>>, never, Stdio.Stdio>,
+  ) =>
+  <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, E | Hinted, R | Stdio.Stdio> =>
+    Effect.catch(effect, (error): Effect.Effect<never, E | Hinted, Stdio.Stdio> => {
+      const outside = meantFrame(error)
+      if (outside?.meant === undefined) return Effect.fail(error)
+      return rewrite({ frame: outside.frame, meant: outside.meant }).pipe(
+        Effect.flatMap(again),
+        Effect.flatMap((next) => Effect.fail(new Hinted({ cause: error, next }))),
+      )
+    })
+const meantAt = withMeant(({ meant }) => Effect.succeed({ "--at": String(meant) }))
+
 const frame = Command.make(
   "frame",
   { ...sourceArgs, at, scene: namedScene, output: pngPath, backend },
@@ -191,7 +215,7 @@ const frame = Command.make(
         `${output} · ${Position.describe(index, fps)} · ${picture.width}×${picture.height}`,
       ])
     },
-    (effect, { backend }) => effect.pipe(Effect.provide(rasterizer(backend)), Effect.scoped, answering),
+    (effect, { backend }) => effect.pipe(Effect.provide(rasterizer(backend)), Effect.scoped, meantAt, answering),
   ),
 ).pipe(
   Command.withDescription("Render a single frame to PNG"),
@@ -238,6 +262,7 @@ const inspect = Command.make(
       ])
     },
     Effect.scoped,
+    meantAt,
     answering,
   ),
 ).pipe(
@@ -430,7 +455,18 @@ const strip = Command.make(
       const shown = Option.isSome(frames)
         ? yield* Effect.forEach(frames.value, (position) => Position.toFrame(position, prepared.video.fps))
         : undefined
-      yield* Strip.write(prepared, { output, samples, scene: Option.getOrUndefined(scene), frames: shown })
+      // The frame past its scene, given as the one it likely meant; the others as they were.
+      const meantInList = withMeant(({ frame, meant }) =>
+        Effect.map(flagValue("--frames"), (list = "") => ({
+          "--frames": list
+            .split(",")
+            .map((position, index) => (shown?.[index] === frame ? String(meant) : position))
+            .join(","),
+        })),
+      )
+      yield* Strip.write(prepared, { output, samples, scene: Option.getOrUndefined(scene), frames: shown }).pipe(
+        meantInList,
+      )
       yield* say({ output }, [`Wrote ${output}`])
     },
     (effect, { backend }) => effect.pipe(Effect.provide(rasterizer(backend)), Effect.scoped, answering),

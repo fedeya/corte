@@ -719,6 +719,45 @@ describe("the CLI answers in JSON", () => {
   )
 
   it.effect(
+    "a frame past its scene that counts from the film's start asks if the scene's own was meant, and gives it",
+    () =>
+      Effect.gen(function* () {
+        const root = fileURLToPath(new URL("..", import.meta.url))
+        // Frame 12 counted from the film's start is Blue's frame 2.
+        const at = ["tests/fixtures/film.ts", "--scene", "Blue", "--at", "12", "--output", "out/never.png", "--json"]
+        const outside = yield* corte(root, ["frame", ...at])
+        expect(outside.code).not.toBe(0)
+        expect(outside.answer).toEqual({
+          ok: false,
+          code: "frame_error",
+          reason: "outside_scene_error",
+          message:
+            'Frame 12 is outside scene "Blue" [0, 4). A scene\'s frames count from its start: did you mean its frame 2, which is frame 12 counted from the start of the whole?',
+          next: "corte frame tests/fixtures/film.ts --scene Blue --at 2 --output out/never.png --json",
+        })
+        // In a strip, only that frame changes; the others keep counting from the scene's start.
+        const strip = yield* corte(root, [
+          "strip",
+          "tests/fixtures/film.ts",
+          "--scene=Blue",
+          "--frames",
+          "1,12",
+          "--output",
+          "out/never.png",
+          "--json",
+        ])
+        expect(strip.answer).toMatchObject({
+          next: "corte strip tests/fixtures/film.ts --scene=Blue --frames 1,2 --output out/never.png --json",
+        })
+        // Red starts the film: counted from either start, 12 is past it, and nothing is guessed.
+        const past = yield* corte(root, ["frame", ...at.map((word) => (word === "Blue" ? "Red" : word))])
+        expect(past.answer).toMatchObject({ ok: false, message: 'Frame 12 is outside scene "Red" [0, 10)' })
+        expect(past.answer).not.toHaveProperty("next")
+      }).pipe(Effect.scoped, Effect.provide(services)),
+    60_000,
+  )
+
+  it.effect(
     "doctor: what this machine has, and how to get what's missing",
     () =>
       Effect.gen(function* () {

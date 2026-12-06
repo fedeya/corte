@@ -24,7 +24,7 @@ import * as Decoded from "./internal/decoded.ts"
 import { type Nest, NestTypeId } from "./internal/nest.ts"
 import { type Draw, type Drawer, drawerOf } from "./internal/film-render.ts"
 import { nestFrame } from "./internal/footage-clip.ts"
-import { findNest, overlayFrames } from "./internal/scenes.ts"
+import { findNest, outsideScene, overlayFrames } from "./internal/scenes.ts"
 import { captionsOf } from "./internal/film-sound.ts"
 import * as FilmTime from "./internal/film-time.ts"
 import { framesBefore, onLine } from "./internal/frames.ts"
@@ -2204,7 +2204,7 @@ const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C
       if (frame < 0 || frame >= durationInFrames) {
         return Effect.fail(
           new Composition.FrameError({
-            reason: new Composition.OutsideSceneError({ scene: placed.shot.key, frame, durationInFrames }),
+            reason: outsideScene({ name: placed.shot.key, startFrame: placed.first, durationInFrames }, frame),
           }),
         )
       }
