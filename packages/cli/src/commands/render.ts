@@ -384,10 +384,17 @@ const inProcesses = Effect.fnUntraced(function* ({
   )
   const finished = yield* Effect.clockWith((clock) => clock.currentTimeMillis)
   const milliseconds = finished - started + prepareMs
-  // This process's CPU and its parts', taken with the render's end: what's done after to report on
-  // it isn't the render's.
+  // This process's CPU and memory and its parts', taken with the render's end: what's done after to
+  // report on it, such as drawing a frame again, isn't the render's. The memory is the most each
+  // held, added up as if they peaked at once.
   const cpuMs =
     (yield* Monitor.cpuTime) - cpuBefore + render.spent.cpuMs.reduce((sum, each) => sum + Math.max(0, each), 0)
+  const partsMiB = render.lanes.reduce((sum, lane) => {
+    let most = 0
+    for (let index = lane.from; index < lane.to; index++) most = Math.max(most, render.spent.rssMiB[index] ?? 0)
+    return sum + most
+  }, 0)
+  const memory = (yield* peakRssMiB) + partsMiB
   const breakdown = Screen.breakdown(render)
   const alone = yield* aloneOf(prepared, breakdown)
   const found = Findings.findings({
@@ -403,13 +410,6 @@ const inProcesses = Effect.fnUntraced(function* ({
     alone,
   })
   const spent = spentOf(breakdown, prepareParts, yield* contentsOf(prepared, breakdown), found)
-  // This process's memory and its parts', the most each held, added up as if they peaked at once.
-  const partsMiB = render.lanes.reduce((sum, lane) => {
-    let most = 0
-    for (let index = lane.from; index < lane.to; index++) most = Math.max(most, render.spent.rssMiB[index] ?? 0)
-    return sum + most
-  }, 0)
-  const memory = (yield* peakRssMiB) + partsMiB
   const cpu = { ms: cpuMs, cores: yield* coresHere }
   yield* answer(
     {
