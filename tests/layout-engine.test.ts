@@ -1,6 +1,7 @@
 import { expect, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
 import { Pixels, Scene, Video, VideoUI } from "corte"
+import * as SvgPath from "../packages/core/src/internal/path-data.ts"
 import * as Layout from "../packages/core/src/render/layout.ts"
 import * as Svg from "../packages/core/src/render/svg.ts"
 import { resvg, services } from "./support.ts"
@@ -463,5 +464,51 @@ it.effect("clips to a box with corners of two radii", () =>
     })
     const seen = yield* look(Scene.Frame({ width: 100, height: 100, root: Scene.Group({ children: [card] }) }))
     expect(seen.at(5, 10)).toEqual([255, 255, 255])
+  }).pipe(Effect.provide(services)),
+)
+
+it("stretches a turned arc into the ellipse its viewBox's stretch makes of it", () => {
+  // A circle turned 45 degrees, stretched twice as wide: an ellipse along the axes, 200 by 100.
+  const stretched = SvgPath.mapped("M100 0 A100 100 45 0 1 0 100", { scaleX: 2, scaleY: 1, moveX: 0, moveY: 0 })
+  const [rx, ry, rotation] = (stretched.split("A")[1] ?? "").split(" ").map(Number)
+  expect(rx).toBeCloseTo(200)
+  expect(ry).toBeCloseTo(100)
+  expect(Math.abs(Math.sin(((rotation ?? 0) * Math.PI) / 90))).toBeCloseTo(0)
+})
+
+it.effect("gives one that grows its share along its row, whatever width it says, and warns of the width", () =>
+  Effect.gen(function* () {
+    const [one, two] = [rect({ grow: 1, width: 20 }), rect({ grow: 1 })]
+    const row = Scene.Group({ width: 300, height: 50, layout: { direction: "row" }, children: [one, two] })
+    const { box, found } = yield* laidWith([row])
+    expect(box(one)?.width).toBe(150)
+    expect(box(two)?.width).toBe(150)
+    expect(found).toContain("ignored")
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect("grows a path in a viewBox to its least, keeping its aspect", () =>
+  Effect.gen(function* () {
+    const art = Scene.Path({
+      d: "M0 0 L100 100",
+      viewBox: { x: 0, y: 0, width: 100, height: 100 },
+      minWidth: 150,
+      stroke: { color: "#FFFFFF", width: 1 },
+    })
+    const { box } = yield* laidWith([art])
+    expect(box(art)).toEqual({ x: 0, y: 0, width: 150, height: 150 })
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect("breaks a wrapping row as it places it: what's empty takes no gap", () =>
+  Effect.gen(function* () {
+    const [first, last] = [rect({ width: 40, height: 10 }), rect({ width: 40, height: 10 })]
+    const row = Scene.Group({
+      width: 90,
+      layout: { direction: "row", wrap: true, gap: 10 },
+      children: [first, Scene.Group({ children: [] }), last],
+    })
+    const { box } = yield* laidWith([row])
+    expect(box(last)).toEqual({ x: 50, y: 0, width: 40, height: 10 })
   }).pipe(Effect.provide(services)),
 )

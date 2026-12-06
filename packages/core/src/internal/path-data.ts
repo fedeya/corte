@@ -123,9 +123,8 @@ export const mapped = (
         current = at(v(5), v(6))
         // A mirror along one axis runs the arc the other way round.
         const sweep = scaleX * scaleY < 0 ? 1 - v(4) : v(4)
-        parts.push(
-          `A${Math.abs(v(0) * scaleX)} ${Math.abs(v(1) * scaleY)} ${v(2)} ${v(3)} ${sweep} ${x(current.x)} ${y(current.y)}`,
-        )
+        const arc = stretchedArc(v(0), v(1), v(2), scaleX, scaleY)
+        parts.push(`A${arc.rx} ${arc.ry} ${arc.rotation} ${v(3)} ${sweep} ${x(current.x)} ${y(current.y)}`)
         break
       }
       case "Z": {
@@ -136,6 +135,34 @@ export const mapped = (
     }
   })
   return parts.join(" ")
+}
+
+/**
+ * An arc's ellipse stretched `scaleX` by `scaleY`: its radii and its turn, in degrees. Turned, a
+ * stretch along the frame's axes isn't one along the ellipse's, so its axes are the stretched
+ * ellipse's own, from the eigenvalues of M·Mᵀ, M the stretched ellipse's matrix.
+ */
+const stretchedArc = (rx: number, ry: number, rotation: number, scaleX: number, scaleY: number) => {
+  const turn = (rotation * Math.PI) / 180
+  const [cos, sin] = [Math.cos(turn), Math.sin(turn)]
+  if (Math.abs(sin) < 1e-12 || Math.abs(cos) < 1e-12 || Math.abs(Math.abs(scaleX) - Math.abs(scaleY)) < 1e-12) {
+    // Along the axes, or stretched evenly: each radius scales by its own axis's stretch.
+    const along = Math.abs(sin) < 1e-12 || Math.abs(Math.abs(scaleX) - Math.abs(scaleY)) < 1e-12
+    return {
+      rx: Math.abs(rx * (along ? scaleX : scaleY)),
+      ry: Math.abs(ry * (along ? scaleY : scaleX)),
+      rotation: scaleX * scaleY < 0 ? -rotation : rotation,
+    }
+  }
+  const [a, b, c, d] = [scaleX * rx * cos, -scaleX * ry * sin, scaleY * rx * sin, scaleY * ry * cos]
+  const [p, q, r] = [a * a + b * b, a * c + b * d, c * c + d * d]
+  const middle = (p + r) / 2
+  const spread = Math.hypot((p - r) / 2, q)
+  return {
+    rx: Math.sqrt(middle + spread),
+    ry: Math.sqrt(Math.max(0, middle - spread)),
+    rotation: (Math.atan2(2 * q, p - r) * 90) / Math.PI,
+  }
 }
 
 // Every point a path's commands visit, control points included, the ones `S` and `T` reflect too,

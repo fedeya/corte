@@ -130,6 +130,8 @@ interface Room {
   readonly tightHeight: boolean
   readonly basisWidth: number | undefined
   readonly basisHeight: number | undefined
+  /** The axis a row or a column shares out, when it offers the room to one that grows: its share is its size there. */
+  readonly shared?: Axis | undefined
 }
 
 /** A node laid out in a room: its size, its baselines, and how to emit it once placed. */
@@ -356,6 +358,7 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
     const extent = node[axis]
     const offer = room[axis]
     const tight = axis === "width" ? room.tightWidth : room.tightHeight
+    if (room.shared === axis && offer !== undefined) return bound(node, axis, offer)
     if (typeof extent === "number") return bound(node, axis, extent)
     const fraction = percent(extent)
     if (fraction !== undefined) {
@@ -425,6 +428,20 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
       )
     }
     return held
+  }
+
+  /**
+   * A picture's or a path's natural size, `natural`, scaled down into its room and its most, or up to
+   * its least, keeping its aspect; its least wins, as CSS's min wins over its max.
+   */
+  const naturally = (node: Scene.Node, natural: { readonly width: number; readonly height: number }, room: Room) => {
+    const down = Math.min(
+      1,
+      (least(room.width, node.maxWidth) ?? Number.POSITIVE_INFINITY) / natural.width,
+      (least(room.height, node.maxHeight) ?? Number.POSITIVE_INFINITY) / natural.height,
+    )
+    const scale = Math.max(down, (node.minWidth ?? 0) / natural.width, (node.minHeight ?? 0) / natural.height)
+    return { width: natural.width * scale, height: natural.height * scale }
   }
 
   /** Its `aspect` kept or lost: lost to a tight room on both axes, or to sizes given both ways. */
@@ -536,6 +553,7 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
       room.tightHeight,
       room.basisWidth,
       room.basisHeight,
+      room.shared,
       where.node,
       where.at,
     ].join("|")
@@ -607,14 +625,8 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
             width = bound(node, "width", natural.width)
             height = bound(node, "height", natural.height)
           } else {
-            // Its viewBox's size, scaled down into the room, keeping its aspect.
-            const scale = Math.min(
-              1,
-              (least(room.width, node.maxWidth) ?? Number.POSITIVE_INFINITY) / natural.width,
-              (least(room.height, node.maxHeight) ?? Number.POSITIVE_INFINITY) / natural.height,
-            )
-            width = natural.width * scale
-            height = natural.height * scale
+            // Its viewBox's size, scaled into the room and its bounds, keeping its aspect.
+            ;({ width, height } = naturally(node, natural, room))
           }
         } else {
           const kept = aspect === undefined ? undefined : aspectKept(node, aspect, givenW, givenH, room, where)
@@ -684,13 +696,7 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
           // most, keeping that aspect.
           const base =
             node.aspect === undefined ? natural : { width: natural.width, height: natural.width / node.aspect }
-          const scale = Math.min(
-            1,
-            (least(room.width, node.maxWidth) ?? Number.POSITIVE_INFINITY) / base.width,
-            (least(room.height, node.maxHeight) ?? Number.POSITIVE_INFINITY) / base.height,
-          )
-          width = Math.max(node.minWidth ?? 0, base.width * scale)
-          height = Math.max(node.minHeight ?? 0, base.height * scale)
+          ;({ width, height } = naturally(node, base, room))
         } else {
           const aspect = node.aspect ?? (natural.height > 0 ? natural.width / natural.height : 1)
           const kept = aspectKept(node, aspect, givenW, givenH, room, where)
@@ -1336,6 +1342,13 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
             `a ${layout.direction} places its children, so this one's at and anchor have no say: remove them, or put it in a group whose children overlap, the default`,
           )
         }
+        if (child.grow !== undefined && child[main] !== undefined && child[main] !== "fill") {
+          warn(
+            childAt(child, index),
+            "ignored",
+            `it grows along its ${layout.direction}, which gives it its share as its ${main}, so its own ${main} has no say: remove it, or grow`,
+          )
+        }
         // In a row only a child's own `y` counts, in a column its `x`.
         const ignored = row ? alongX(child.align) : alongY(child.align)
         if (ignored !== undefined) {
@@ -1388,16 +1401,21 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
         gap * Math.max(0, line.filter(({ index }) => !empty.has(index)).length - 1)
       const lines: Array<Array<{ child: Scene.Node; index: number }>> = []
       if (wrapping) {
+        // What's empty takes no gap here either, so it moves no break.
         let used = 0
+        let shown = 0
         for (const entry of all) {
           const along = sizeMain(natural.get(entry.index) ?? nothing)
+          const blank = empty.has(entry.index)
           const line = lines.at(-1)
-          if (line === undefined || (maxMain !== undefined && line.length > 0 && used + gap + along > maxMain)) {
+          if (line === undefined || (maxMain !== undefined && !blank && shown > 0 && used + gap + along > maxMain)) {
             lines.push([entry])
             used = along
+            shown = blank ? 0 : 1
           } else {
             line.push(entry)
-            used += gap + along
+            used += blank || shown === 0 ? along : gap + along
+            if (!blank) shown++
           }
         }
       } else lines.push(all)
@@ -1494,11 +1512,9 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
       //    their content, as CSS's stretch is. Then what fills across takes the line's.
       const layAt = (index: number, child: Scene.Node, acrossRoom: number | undefined, tightCross: boolean) => {
         const { size, tight, capped } = along.get(index) ?? { size: 0, tight: true, capped: false }
-        return lay(
-          child,
-          flowRoom(tight || capped ? size : undefined, tight, acrossRoom, tightCross),
-          childAt(child, index),
-        )
+        const room = flowRoom(tight || capped ? size : undefined, tight, acrossRoom, tightCross)
+        // What grows takes its share, whatever size it says along, as Flutter's `Expanded` does.
+        return lay(child, flexes(child) ? { ...room, shared: main } : room, childAt(child, index))
       }
       const crossKnown = innerCross !== undefined && !wrapping
       const laid = new Map<number, Sized>()
