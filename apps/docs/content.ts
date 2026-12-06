@@ -1,0 +1,356 @@
+import { BunFileSystem, BunPath } from "@effect/platform-bun"
+import { Array, Data, Effect, FileSystem, Layer, Option, Order, Path, Predicate, Schema } from "effect"
+import { Markdown, MarkdownParser } from "effect/ui/html"
+import { createHighlighterCoreSync } from "shiki/core"
+import { createJavaScriptRegexEngine } from "shiki/engine/javascript"
+import json from "shiki/langs/json.mjs"
+import shellscript from "shiki/langs/shellscript.mjs"
+import typescript from "shiki/langs/typescript.mjs"
+import type { Plugin } from "vite"
+import { type Highlights, highlightKey, languageOf, tokenClasses } from "./src/code.ts"
+import { GuideFrontmatter, GuideIslands } from "./src/markdown.ts"
+import { type FontCatalog, FontFamily, importsOf, Module, plainText, ReferenceJson } from "./src/reference.ts"
+import { snippets } from "./src/snippets.ts"
+
+// The guides and the API reference as modules the pages load one at a time, each with its code
+// highlighted here, at build, so neither Shiki nor any page's data ships to a page that doesn't
+// show it:
+//
+// - `virtual:corte-docs/guides`: each guide's slug, title, summary and order, and a loader per slug;
+// - `virtual:corte-docs/guide/<slug>`: a guide's document and the tokens of its code;
+// - `virtual:corte-docs/reference`: each module's slug, name, group and count, and a loader per slug;
+// - `virtual:corte-docs/reference/<slug>`: a module, as `scripts/api.ts` wrote it, and its tokens;
+//   GoogleFonts' families as a table (`FontCatalog`), not as an entry each;
+// - `virtual:corte-docs/snippets`: the tokens of `src/snippets.ts`.
+
+/** Shiki tokenized some code into lines that don't spell it. */
+export class HighlightError extends Data.TaggedError("HighlightError")<{
+  readonly code: string
+  readonly message: string
+}> {}
+
+/** A GoogleFonts family whose TSDoc isn't in the shape `scripts/google-fonts.ts` writes. */
+export class FontFamilyError extends Data.TaggedError("FontFamilyError")<{
+  readonly family: string
+  readonly message: string
+}> {}
+
+/** A guide's Markdown that the site's parser refuses. */
+export class GuideError extends Data.TaggedError("GuideError")<{
+  readonly file: string
+  readonly message: string
+  readonly cause: unknown
+}> {}
+
+interface Options {
+  /** The guides' Markdown, from the project's root. */
+  readonly content: string
+  /** The API reference `scripts/api.ts` writes, from the project's root. */
+  readonly reference: string
+}
+
+const prefix = "virtual:corte-docs/"
+
+// Shiki with only the grammars the docs use and the JavaScript regex engine (no WASM). Its theme
+// names each kind of token with a colour that stands for its class in `tokenClasses`.
+const palette = {
+  text: "#000001",
+  muted: "#000002",
+  orange: "#000003",
+  lime: "#000004",
+  solar: "#000005",
+  lilac: "#000006",
+  sky: "#000007",
+  paper: "#000008",
+}
+
+const classes = new Map<string, string>([
+  [palette.muted, "tk-u"],
+  [palette.orange, "tk-k"],
+  [palette.lime, "tk-s"],
+  [palette.solar, "tk-n"],
+  [palette.lilac, "tk-f"],
+  [palette.sky, "tk-t"],
+  [palette.paper, "tk-p"],
+])
+
+const classOf = (token: { readonly color?: string; readonly fontStyle?: number }) =>
+  token.fontStyle === 1 && token.color === palette.muted
+    ? "tk-c"
+    : token.fontStyle === 1
+      ? "tk-a"
+      : (classes.get(token.color ?? palette.text) ?? "")
+
+const corteTheme = {
+  name: "corte",
+  type: "dark" as const,
+  colors: { "editor.background": "#000000", "editor.foreground": palette.text },
+  tokenColors: [
+    {
+      scope: ["comment", "punctuation.definition.comment"],
+      settings: { foreground: palette.muted, fontStyle: "italic" },
+    },
+    {
+      scope: [
+        "keyword",
+        "storage.type",
+        "storage.modifier",
+        "keyword.control",
+        "keyword.operator.new",
+        "keyword.operator.expression",
+        "variable.language.this",
+      ],
+      settings: { foreground: palette.orange },
+    },
+    { scope: ["string", "string.template", "punctuation.definition.string"], settings: { foreground: palette.lime } },
+    { scope: ["constant.numeric", "constant.language", "support.constant"], settings: { foreground: palette.solar } },
+    {
+      scope: ["entity.name.function", "support.function", "meta.function-call entity.name.function"],
+      settings: { foreground: palette.lilac },
+    },
+    {
+      scope: [
+        "entity.name.type",
+        "support.type",
+        "entity.name.class",
+        "entity.other.inherited-class",
+        "support.class",
+        "entity.name.namespace",
+      ],
+      settings: { foreground: palette.sky },
+    },
+    {
+      scope: ["meta.object-literal.key", "variable.other.property", "support.variable.property"],
+      settings: { foreground: palette.paper },
+    },
+    { scope: ["variable.parameter"], settings: { foreground: palette.text, fontStyle: "italic" } },
+    { scope: ["punctuation", "meta.brace", "keyword.operator"], settings: { foreground: palette.muted } },
+    // Shell: the command, its flags and its arguments.
+    { scope: ["entity.name.command", "support.function.builtin"], settings: { foreground: palette.lilac } },
+    { scope: ["constant.other.option", "string.unquoted.argument"], settings: { foreground: palette.paper } },
+  ],
+}
+
+const highlighter = createHighlighterCoreSync({
+  themes: [corteTheme],
+  langs: [typescript, shellscript, json],
+  engine: createJavaScriptRegexEngine(),
+})
+
+const grammars = { ts: "typescript", sh: "shellscript", json: "json" } as const
+
+const classIndex = new Map<string, number>(tokenClasses.map((name, index) => [name, index]))
+
+/** Some code's lines as `Highlights` keeps them, or nothing for a language the site draws plain. */
+const tokenize = (code: string, language: string) => {
+  const lang = languageOf(language)
+  if (lang === "text") return Effect.succeedNone
+  const texts = code.split("\n")
+  const lines = highlighter
+    .codeToTokensBase(code, { lang: grammars[lang], theme: "corte" })
+    .map((line) => line.flatMap((token) => [classIndex.get(classOf(token)) ?? 0, token.content.length]))
+  const spelled =
+    lines.length === texts.length &&
+    lines.every(
+      (line, index) => line.reduce((sum, value, at) => (at % 2 === 1 ? sum + value : sum), 0) === texts[index]?.length,
+    )
+  return spelled
+    ? Effect.succeedSome(lines)
+    : Effect.fail(new HighlightError({ code, message: `Shiki's tokens don't spell this ${lang} code:\n${code}` }))
+}
+
+/** Every code block in an encoded document, or anything holding some, by language and code. */
+const codeBlocks = (value: unknown): ReadonlyArray<{ readonly code: string; readonly language: string }> => {
+  if (globalThis.Array.isArray(value)) return value.flatMap(codeBlocks)
+  if (!Predicate.isObject(value)) return []
+  if (value["_tag"] === "CodeBlock" && Predicate.isString(value["value"])) {
+    return [{ code: value["value"], language: Predicate.isString(value["language"]) ? value["language"] : "text" }]
+  }
+  return Object.values(value).flatMap(codeBlocks)
+}
+
+/** The tokens of each piece of code, by `highlightKey`. */
+const highlight = (code: ReadonlyArray<{ readonly code: string; readonly language: string }>) =>
+  Effect.map(
+    Effect.forEach(
+      Array.dedupeWith(code, (a, b) => a.code === b.code && a.language === b.language),
+      (piece) =>
+        Effect.map(tokenize(piece.code, piece.language), (lines) =>
+          Option.map(lines, (tokens) => [highlightKey(piece.code, piece.language), tokens] as const),
+        ),
+    ),
+    (entries): Highlights => Object.fromEntries(Array.getSomes(entries)),
+  )
+
+const platform = Layer.mergeAll(BunFileSystem.layer, BunPath.layer)
+
+const readGuides = Effect.fnUntraced(function* (content: string) {
+  const fs = yield* FileSystem.FileSystem
+  const path = yield* Path.Path
+  const files = (yield* fs.readDirectory(content)).filter((file) => file.endsWith(".md"))
+  const guides = yield* Effect.forEach(files, (file) =>
+    Effect.gen(function* () {
+      const source = yield* fs.readFileString(path.join(content, file))
+      const { document, frontmatter } = yield* Effect.try({
+        try: () =>
+          MarkdownParser.parseMarkdownWithFrontmatter(source, { islands: GuideIslands, frontmatter: GuideFrontmatter }),
+        catch: (cause) => new GuideError({ file, message: `${file}: ${String(cause)}`, cause }),
+      })
+      const meta = yield* Schema.decodeUnknownEffect(GuideFrontmatter)(Option.getOrElse(frontmatter, () => ({})))
+      return { slug: file.replace(/\.md$/, ""), ...meta, file: path.join(content, file), document }
+    }),
+  )
+  return Array.sort(
+    guides,
+    Order.mapInput(Order.Number, (guide: (typeof guides)[number]) => guide.order),
+  )
+})
+
+const readReference = Effect.fnUntraced(function* (file: string) {
+  const fs = yield* FileSystem.FileSystem
+  return yield* Schema.decodeEffect(ReferenceJson)(yield* fs.readFileString(file))
+})
+
+const encodeModule = Schema.encodeSync(Module)
+
+/** A module's source that exports `value` as its default. */
+const exportDefault = (value: unknown) => `export default ${JSON.stringify(value)}\n`
+
+/** A module's source that exports `value` as `name`. */
+const exportConst = (name: string, value: unknown) => `export const ${name} = ${JSON.stringify(value)}\n`
+
+/**
+ * A family's TSDoc as `scripts/google-fonts.ts` writes it: `Lora, serif, by Cyreal: weights 400,
+ * 500; italic 400, 500.`
+ */
+const familyDoc = /^(.+?), ([a-z ]+?)(?:, by (.+))?: weights ([0-9, ]*)(?:; italic ([0-9, ]+))?\.$/
+
+const weightsIn = (list: string | undefined) =>
+  (list ?? "")
+    .split(",")
+    .map((weight) => weight.trim())
+    .filter((weight) => weight !== "")
+    .map(Number)
+
+/**
+ * A module as its page shows it: GoogleFonts with its families out of its categories, in the table
+ * they make, and any other module as it is.
+ */
+const catalogued = Effect.fnUntraced(function* (module: Module) {
+  const category =
+    module.slug === "googlefonts" ? module.categories.find(({ name }) => name === "constructors") : undefined
+  if (category === undefined) return { module, catalog: undefined }
+  const families = yield* Effect.forEach(category.entries, (entry) =>
+    Effect.gen(function* () {
+      const doc = plainText(entry.doc)
+      const match = familyDoc.exec(doc)
+      if (match === null) {
+        return yield* new FontFamilyError({
+          family: entry.name,
+          message: `GoogleFonts.${entry.name}'s TSDoc isn't "Family, style, by designers: weights …; italic …." but "${doc}": change the table in content.ts with scripts/google-fonts.ts.`,
+        })
+      }
+      return yield* Schema.decodeUnknownEffect(FontFamily)({
+        name: entry.name,
+        style: match[2],
+        designers: match[3]?.split(", ") ?? [],
+        weights: weightsIn(match[4]),
+        italic: weightsIn(match[5]),
+      })
+    }),
+  )
+  const { name, signature } = category.entries.find((entry) => entry.name === "Inter") ??
+    category.entries[0] ?? { name: "", signature: "" }
+  const catalog: FontCatalog = { category: category.name, example: { name, signature }, families }
+  return { module: { ...module, categories: module.categories.filter((entry) => entry !== category) }, catalog }
+})
+
+/** A module's source that exports `load`: a loader for each slug's module of `kind`. */
+const loaders = (kind: string, slugs: ReadonlyArray<string>) =>
+  `export const load = {\n${slugs
+    .map((slug) => `  ${JSON.stringify(slug)}: () => import(${JSON.stringify(`${prefix}${kind}/${slug}`)}),`)
+    .join("\n")}\n}\n`
+
+export const content = (options: Options): Plugin => {
+  // Vite's root, once its config is resolved: the options' paths are from it.
+  let root = ""
+  const run = <A, E>(effect: Effect.Effect<A, E, FileSystem.FileSystem | Path.Path>) =>
+    Effect.runPromise(effect.pipe(Effect.provide(platform)))
+
+  const source = Effect.fnUntraced(function* (id: string, watch: (file: string) => void) {
+    const path = yield* Path.Path
+    const content = path.resolve(root, options.content)
+    const reference = path.resolve(root, options.reference)
+    const name = id.slice(prefix.length)
+    if (name === "snippets") return exportDefault(yield* highlight(snippets))
+    if (name === "guides" || name.startsWith("guide/")) {
+      const guides = yield* readGuides(content)
+      for (const guide of guides) watch(guide.file)
+      if (name === "guides") {
+        const index = guides.map(({ slug, title, summary, order }) => ({ slug, title, summary, order }))
+        return (
+          exportConst("guides", index) +
+          loaders(
+            "guide",
+            index.map(({ slug }) => slug),
+          )
+        )
+      }
+      const guide = guides.find(({ slug }) => slug === name.slice("guide/".length))
+      if (guide === undefined) return undefined
+      const document = Markdown.encodeDocument(guide.document)
+      return exportDefault({ document, highlights: yield* highlight(codeBlocks(document)) })
+    }
+    if (name === "reference" || name.startsWith("reference/")) {
+      watch(reference)
+      const modules = yield* readReference(reference)
+      if (name === "reference") {
+        const index = modules.map(({ slug, name, group, categories }) => ({
+          slug,
+          name,
+          group,
+          count: categories.reduce((sum, { entries }) => sum + entries.length, 0),
+        }))
+        return (
+          exportConst("modules", index) +
+          loaders(
+            "reference",
+            index.map(({ slug }) => slug),
+          )
+        )
+      }
+      const found = modules.find((entry) => entry.slug === name.slice("reference/".length))
+      if (found === undefined) return undefined
+      const { module, catalog } = yield* catalogued(found)
+      const encoded = encodeModule(module)
+      const imports = importsOf(module.name)
+      const code = [
+        ...codeBlocks(encoded),
+        { code: imports.named, language: "ts" },
+        { code: imports.path, language: "ts" },
+        ...module.categories.flatMap(({ entries }) =>
+          entries.map(({ signature }) => ({ code: signature, language: "ts" })),
+        ),
+        ...(catalog === undefined ? [] : [{ code: catalog.example.signature, language: "ts" }]),
+      ]
+      return exportDefault({
+        module: encoded,
+        highlights: yield* highlight(code),
+        ...(catalog === undefined ? {} : { catalog }),
+      })
+    }
+    return undefined
+  })
+
+  return {
+    name: "corte-docs:content",
+    configResolved: (config) => {
+      root = config.root
+    },
+    resolveId: (id) => (id.startsWith(prefix) ? `\0${id}` : undefined),
+    load(id) {
+      if (!id.startsWith(`\0${prefix}`)) return undefined
+      return run(source(id.slice(1), (file) => this.addWatchFile(file)))
+    },
+  }
+}

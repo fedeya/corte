@@ -4,6 +4,9 @@ import { Effect, Layer } from "effect"
 import { App } from "./App.ts"
 import { SiteRoute } from "./routes.ts"
 
+// A page's chunk from an older build is gone once a new one deploys: load the new build instead.
+window.addEventListener("vite:preloadError", () => window.location.reload())
+
 const container = document.getElementById("app")
 // The server embeds the state it rendered with; the client adopts it as is, as Effect UI's own
 // hydration example does: Effect UI has no Schema for it.

@@ -1,0 +1,8 @@
+// Code the site's own pages show, outside the guides and the reference: the build highlights each
+// (`content.ts`), and `virtual:corte-docs/snippets` has their tokens.
+
+/** How to start: corte, and its skill for the reader's agent. */
+export const install = { code: "bun add corte && bunx corte install skill", language: "sh" } as const
+
+/** Every snippet the build highlights. */
+export const snippets = [install]

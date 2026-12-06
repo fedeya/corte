@@ -1,35 +1,21 @@
-/// <reference types="effect/ui/html/MarkdownContent" />
-import animation, { frontmatter as animationMeta } from "./content/animation.md"
-import audio, { frontmatter as audioMeta } from "./content/audio-and-captions.md"
-import compositions, { frontmatter as compositionsMeta } from "./content/compositions.md"
-import drawing, { frontmatter as drawingMeta } from "./content/drawing.md"
-import gettingStarted, { frontmatter as gettingStartedMeta } from "./content/getting-started.md"
-import pixels, { frontmatter as pixelsMeta } from "./content/pixels-and-3d.md"
-import rendering, { frontmatter as renderingMeta } from "./content/rendering.md"
-import text, { frontmatter as textMeta } from "./content/text-and-layout.md"
+import { Schema } from "effect"
+import { guides as index, load } from "virtual:corte-docs/guides"
 
-// Explicit imports keep the guides in the client bundle the pages hydrate against.
-const entries = [
-  { slug: "getting-started", document: gettingStarted, meta: gettingStartedMeta },
-  { slug: "compositions", document: compositions, meta: compositionsMeta },
-  { slug: "drawing", document: drawing, meta: drawingMeta },
-  { slug: "pixels-and-3d", document: pixels, meta: pixelsMeta },
-  { slug: "text-and-layout", document: text, meta: textMeta },
-  { slug: "animation", document: animation, meta: animationMeta },
-  { slug: "audio-and-captions", document: audio, meta: audioMeta },
-  { slug: "rendering", document: rendering, meta: renderingMeta },
-]
+// The guides as the site lists them, in order. Each guide's document is in a module of its own
+// (`content.ts`), which only its page loads.
 
-export const guides = entries
-  .map(({ slug, document, meta }) => ({
-    slug,
-    document,
-    title: String(meta?.title ?? slug),
-    summary: String(meta?.summary ?? ""),
-    order: Number(meta?.order ?? 99),
-  }))
-  .sort((a, b) => a.order - b.order)
+/** A guide as the site lists it: in the sidebar, the pager and the prerender. */
+export const GuideSummary = Schema.Struct({
+  slug: Schema.String,
+  title: Schema.String,
+  summary: Schema.String,
+  order: Schema.Finite,
+})
+export type Guide = typeof GuideSummary.Type
 
-export type Guide = (typeof guides)[number]
+export const guides = Schema.decodeUnknownSync(Schema.Array(GuideSummary))(index)
 
 export const findGuide = (slug: string) => guides.find((guide) => guide.slug === slug)
+
+/** Loads a guide's module: its document and its code's tokens. */
+export const loadGuide = (slug: string) => load[slug]?.()

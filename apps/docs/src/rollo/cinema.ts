@@ -208,9 +208,22 @@ export const stillsPicture = (
   let want = 0
   let drawn = -1
   let closed = false
-  /** How many frames on and back load ahead of the reader. */
-  const ahead = stills.fps * 20
+  /**
+   * How many frames on and back load ahead of the reader. At first only the reel's first seconds,
+   * so the stage (the hero's still and its loop) loads before the cartoon does; all twenty once the
+   * reader scrolls, or the page has been open a moment.
+   */
+  const reach = stills.fps * 20
+  let ahead = stills.fps * 2
   const behind = stills.fps * 5
+  const widen = () => {
+    window.removeEventListener("scroll", widen)
+    window.clearTimeout(waiting)
+    ahead = reach
+    pump()
+  }
+  window.addEventListener("scroll", widen, { passive: true })
+  const waiting = window.setTimeout(widen, 3000)
   /** Past twice that, a loaded frame is let go: the browser's cache still has it if the reader comes back. */
   const release = () => {
     for (let index = 0; index < stills.count; index++) {
@@ -279,6 +292,8 @@ export const stillsPicture = (
     },
     close: () => {
       closed = true
+      window.removeEventListener("scroll", widen)
+      window.clearTimeout(waiting)
       canvas.remove()
     },
   }

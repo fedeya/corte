@@ -1,10 +1,9 @@
 import { Command, Head, Mount, Router, UiSchema } from "effect/ui"
 import { Html, HtmlHead } from "effect/ui/html"
 import { Schema } from "effect"
-import { GuidePage } from "./pages/GuidePage.ts"
 import { Home } from "./pages/Home.ts"
+import { guidePages, referencePages } from "./pages/lazy.ts"
 import { LostFace } from "./pages/Lost.ts"
-import { ReferencePage } from "./pages/ReferencePage.ts"
 import { SiteRoute } from "./routes.ts"
 import * as Seo from "./seo.ts"
 
@@ -13,6 +12,13 @@ export const AppMessage = UiSchema.TaggedEnum({ ChangedRoute: { route: SiteRoute
 const home = SiteRoute.print(SiteRoute.Home())
 const docs = SiteRoute.print(SiteRoute.Guide({ params: { slug: "getting-started" } }))
 const api = SiteRoute.print(SiteRoute.Reference({ params: { module: "composition" } }))
+
+/** A guide or a module the build doesn't have. */
+const Missing = <M>(h: Html.H<M>, title: string) =>
+  h.div.class("docs").children(h.article.class("prose").children(h.h1.children(title)))
+
+/** Where a page is while its chunk loads, on a client navigation: a prerendered page stays as it is. */
+const Loading = <M>(h: Html.H<M>) => h.div.class("docs loading").attr("aria-busy", "true").children()
 
 export const App = Html.component({
   name: "App",
@@ -28,6 +34,19 @@ export const App = Html.component({
     }),
   subscriptions: ({ model }) => [
     Router.subscription(SiteRoute, model.route, (route) => AppMessage.ChangedRoute({ route })),
+    // A link to a guide or a module loads its page's chunk as the reader points at it.
+    Router.prefetch(SiteRoute, {
+      Home: () => [],
+      Guide: ({ params }) => {
+        const page = guidePages.get(params.slug)
+        return page === undefined ? [] : [Router.page(page)]
+      },
+      Reference: ({ params }) => {
+        const page = referencePages.get(params.module)
+        return page === undefined ? [] : [Router.page(page)]
+      },
+      NotFound: () => [],
+    }),
   ],
   // The home's title is the site's: "corte" and what it is. A page under it says what it is first,
   // the site after; the lost page says so. Every page is known by its route's path, but the lost
@@ -73,9 +92,18 @@ export const App = Html.component({
       h.main.children(
         SiteRoute.match(route, {
           Home: () => Home(h, { key: "home" }),
-          Guide: (route) => GuidePage(h, { key: SiteRoute.printPath(route), props: { slug: route.params.slug } }),
-          Reference: (route) =>
-            ReferencePage(h, { key: SiteRoute.printPath(route), props: { module: route.params.module } }),
+          Guide: (route) => {
+            const page = guidePages.get(route.params.slug)
+            return page === undefined
+              ? Missing(h, "No such guide")
+              : page(h, { key: SiteRoute.printPath(route), fallback: () => Loading(h) })
+          },
+          Reference: (route) => {
+            const page = referencePages.get(route.params.module)
+            return page === undefined
+              ? Missing(h, "No such module")
+              : page(h, { key: SiteRoute.printPath(route), fallback: () => Loading(h) })
+          },
           NotFound: () =>
             h.section
               .class("lost")

@@ -1,7 +1,8 @@
 import { Mount, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { Effect, Queue, Schema, Stream } from "effect"
-import { CodeSpans } from "../code.ts"
+import snippetHighlights from "virtual:corte-docs/snippets"
+import { CodeSpans, Highlights } from "../code.ts"
 import {
   makeProjector,
   pictureFor,
@@ -15,6 +16,7 @@ import { cards, darks, end, silences, slows } from "../rollo/marks.ts"
 import { parts } from "../rollo/reel.ts"
 import { told } from "../rollo/told.ts"
 import { SiteRoute } from "../routes.ts"
+import { install } from "../snippets.ts"
 
 // The home as the Clac cartoon. It opens on the stage before the show, Clac waiting in the light
 // and what corte is written on the wall; scrolling on dims the lights, and the reader's scroll turns
@@ -228,7 +230,9 @@ const lede =
   "Picture, 3D, voices, music and captions, all in TypeScript, and every step prints what an agent needs to check its own film."
 const what =
   "corte turns one TypeScript file into a finished film: picture, 3D, voices, music, captions. Your agent writes it, and checks it."
-const command = "bun add corte && bunx corte install skill"
+const highlights = Schema.decodeUnknownSync(Highlights)(snippetHighlights)
+/** The command that starts it all, highlighted at build. */
+const installSpans = <M>(h: Html.H<M>) => CodeSpans(h, highlights, install.code, install.language)
 
 /** The way in, as a picture palace sold it: a ticket, admit one. */
 const Ticket = <M>(h: Html.H<M>, href: string) =>
@@ -286,9 +290,20 @@ export const Home = Html.component({
               h.div.class("rollo-screen").children(
                 // The stage before the show, and what corte is, on its wall; once the reader has
                 // seen the cut, Clac on it with the mask off: it knows you know. Staged for how the
-                // window is held, once that is known.
+                // window is held, once that is known. Until then, the still it opens on, staged by
+                // the browser for the window, so the prerendered page shows the stage at once.
                 tall === null
-                  ? null
+                  ? h.picture
+                      .class("hero-stage")
+                      .attr("aria-hidden", "true")
+                      .children(
+                        h.source.attrs({ media: upright, srcset: `/rollo/hero/${cut ? "known" : "stage"}-tall.jpg` }),
+                        h.img.attrs({
+                          src: `/rollo/hero/${cut ? "known" : "stage"}.jpg`,
+                          alt: "",
+                          fetchpriority: "high",
+                        }),
+                      )
                   : h.video
                       .class("hero-stage")
                       .attrs({
@@ -312,7 +327,7 @@ export const Home = Html.component({
                     h.p.class("hero-lede").children(lede),
                     h.div
                       .class("hero-actions")
-                      .children(Ticket(h, start), h.code.class("install").children(...CodeSpans(h, command, "sh"))),
+                      .children(Ticket(h, start), h.code.class("install").children(...installSpans(h))),
                   ),
                 h.p.class("hero-hint").children("↓ Scroll to roll the cartoon"),
                 last
@@ -320,7 +335,7 @@ export const Home = Html.component({
                       .class(atEnd ? "rollo-end on" : "rollo-end")
                       .children(
                         h.p.class("rollo-what").children(what),
-                        h.code.class("install").children(...CodeSpans(h, command, "sh")),
+                        h.code.class("install").children(...installSpans(h)),
                         Ticket(h, start),
                       )
                   : null,
@@ -335,7 +350,7 @@ export const Home = Html.component({
                         .class("under-hero")
                         .children(
                           h.p.children(lede),
-                          h.code.class("install").children(...CodeSpans(h, command, "sh")),
+                          h.code.class("install").children(...installSpans(h)),
                           Ticket(h, start),
                           h.p.class("under-hint").children("↓ Scroll to roll the cartoon"),
                         ),
@@ -343,7 +358,7 @@ export const Home = Html.component({
                         .class(atEnd ? "under-end on" : "under-end")
                         .children(
                           h.p.children(what),
-                          h.code.class("install").children(...CodeSpans(h, command, "sh")),
+                          h.code.class("install").children(...installSpans(h)),
                           Ticket(h, start),
                         ),
                     )

@@ -2,14 +2,20 @@ import { Head, UiSchema } from "effect/ui"
 import { Html, Markdown } from "effect/ui/html"
 import { Schema } from "effect"
 import { moduleCard } from "../cards.ts"
-import { Code, CodeBlock, CodeSpans } from "../code.ts"
-import api from "../generated/api.json" with { type: "json" }
-import { type Group, type Kind, plainText, Reference } from "../reference.ts"
+import { Code, codeBlock, CodeSpans, Highlights } from "../code.ts"
+import { modules } from "../modules.ts"
+import {
+  type Entry,
+  FontCatalog,
+  type FontFamily,
+  type Group,
+  importsOf,
+  type Kind,
+  Module,
+  plainText,
+} from "../reference.ts"
 import { SiteRoute } from "../routes.ts"
 import * as Seo from "../seo.ts"
-
-/** corte's modules, as `scripts/api.ts` read them from its TSDoc. */
-export const referenceModules = Schema.decodeUnknownSync(Reference)(api)
 
 const moduleHref = (slug: string) => SiteRoute.print(SiteRoute.Reference({ params: { module: slug } }))
 
@@ -21,32 +27,106 @@ const groups = [
 // Categories are written as Effect writes them, `motion blur`; a heading starts with a capital.
 const heading = (category: string) => `${category.charAt(0).toUpperCase()}${category.slice(1)}`
 
-/** TSDoc, which is Markdown, with its examples highlighted. */
-const prose = <M>(h: Html.H<M>, document: Markdown.Document) => Markdown.view(h, document, { views: { CodeBlock } })
-
 // The right rail's one-letter key for each kind of export.
 const glyphs = { function: "ƒ", class: "C", interface: "I", type: "T", const: "K", namespace: "N" } satisfies Record<
   Kind,
   string
 >
 
+/**
+ * What `virtual:corte-docs/reference/<slug>` holds: the module and its code's tokens, and for
+ * GoogleFonts its families, out of the module's categories.
+ */
+const ModuleData = Schema.Struct({ module: Module, highlights: Highlights, catalog: Schema.optionalKey(FontCatalog) })
+
+/** A family's weights, short: a run of hundreds as its ends, `100–900`; none as a dash. */
+const weightsText = (weights: ReadonlyArray<number>) => {
+  const first = weights[0]
+  const last = weights.at(-1)
+  if (first === undefined || last === undefined) return "—"
+  const run = weights.length > 2 && weights.every((weight, index) => weight === first + index * 100)
+  return run ? `${first}–${last}` : weights.join(" ")
+}
+
+/**
+ * A function's name that may break after each underscore, on a narrow screen, and nowhere else:
+ * `Abhaya_` over `Libre`. Copied, it is the name.
+ */
+const breakable = <M>(h: Html.H<M>, name: string) =>
+  name.split(/(?<=_)/).flatMap((part, index) => (index === 0 ? [part] : [h.wbr, part]))
+
+/** A family's row: drawn again only when the filter brings it back. */
+const familyRow = <M>(h: Html.H<M>, family: FontFamily) =>
+  h.tr
+    .attr("id", family.name)
+    .children(
+      h.th
+        .attr("scope", "row")
+        .children(h.a.attr("href", `#${family.name}`).children(h.code.children(...breakable(h, family.name)))),
+      h.td.class("style").children(family.style),
+      h.td.class("designers").children(family.designers.join(", ")),
+      h.td.class("weights").children(weightsText(family.weights)),
+      h.td.class("weights").children(weightsText(family.italic)),
+    )
+
+/** A family stays under the filter by its name, its style or a designer's name, or as a function. */
+const familyMatches = (family: FontFamily, query: string) =>
+  query === "" ||
+  query === "function" ||
+  family.name.toLowerCase().includes(query) ||
+  family.style.includes(query) ||
+  family.designers.some((designer) => designer.toLowerCase().includes(query))
+
+/** The first family under each letter, for the rail. */
+const lettersOf = (families: ReadonlyArray<FontFamily>) =>
+  families.reduce<Array<{ readonly letter: string; readonly name: string; count: number }>>((letters, family) => {
+    const letter = family.name.charAt(0).toUpperCase()
+    const last = letters.at(-1)
+    if (last?.letter === letter) last.count++
+    else letters.push({ letter, name: family.name, count: 1 })
+    return letters
+  }, [])
+
 const ReferenceMessage = UiSchema.TaggedEnum({ TypedFilter: { value: Schema.String } })
 
-export const ReferencePage = Html.component({
-  name: "ReferencePage",
-  props: Schema.Struct({ module: Schema.String }),
-  // Each page mounts fresh per path (the App keys it), so the props seed the model once.
-  model: Schema.Struct({ module: Schema.String, filter: Schema.String }),
-  message: ReferenceMessage,
-}).make({
-  init: ({ props }) => ({ module: props.module, filter: "" }),
-  update: ($, message) =>
-    ReferenceMessage.match(message, { TypedFilter: ({ value }) => ({ ...$.model, filter: value }) }),
-  head: ($) => {
-    const current = referenceModules.find((entry) => entry.slug === $.props.module)
-    if (current === undefined) return [Head.title("API reference")]
-    const description = `corte/${current.name}: ${plainText(current.summary)}`
-    return [
+/**
+ * The page of a module, from its module's data: the App loads it, with this module, when the page
+ * is first shown.
+ */
+export const referencePage = (data: unknown) => {
+  const { module: current, highlights, catalog } = Schema.decodeUnknownSync(ModuleData)(data)
+  const description = `corte/${current.name}: ${plainText(current.summary)}`
+  const imports = importsOf(current.name)
+  const total =
+    current.categories.reduce((sum, { entries }) => sum + entries.length, 0) + (catalog?.families.length ?? 0)
+  // One category needs no heading: Skia's `layer` is all there is.
+  const headed = current.categories.length + (catalog === undefined ? 0 : 1) > 1
+  /** TSDoc, which is Markdown, with its examples highlighted. */
+  const prose = <M>(h: Html.H<M>, document: Markdown.Document) =>
+    Markdown.view(h, document, { views: { CodeBlock: codeBlock(highlights) } })
+  // An entry is drawn again only when the filter brings it back: the same entry, the same nodes.
+  const entryView = <M>(h: Html.H<M>, entry: Entry) =>
+    h.section
+      .class("entry")
+      .attr("id", entry.name)
+      .children(
+        h.h3.children(
+          h.a.attr("href", `#${entry.name}`).children(entry.name),
+          h.span.class(`kind ${entry.kind}`).children(entry.kind),
+        ),
+        prose(h, entry.doc),
+        Code(h, highlights, entry.signature, "ts", "code signature"),
+      )
+
+  return Html.component({
+    name: "ReferencePage",
+    model: Schema.Struct({ filter: Schema.String }),
+    message: ReferenceMessage,
+  }).make({
+    init: () => ({ filter: "" }),
+    update: ($, message) =>
+      ReferenceMessage.match(message, { TypedFilter: ({ value }) => ({ ...$.model, filter: value }) }),
+    head: () => [
       Head.title(`${current.name} API`),
       Seo.description(description),
       ...Seo.card(
@@ -54,115 +134,133 @@ export const ReferencePage = Html.component({
         `Clac, corte's clapperboard, on a stage beside “${current.name}”, a module of corte's API`,
       ),
       Seo.reference({ name: current.name, description, path: moduleHref(current.slug) }),
-    ]
-  },
-  view: (h, model) => {
-    const current = referenceModules.find((entry) => entry.slug === model.module)
-    const query = model.filter.trim().toLowerCase()
-    // The categories with what the filter leaves of them: an export stays by its name or its kind.
-    const shown = (current?.categories ?? [])
-      .map(({ name, entries }) => ({
-        name,
-        entries: entries.filter(
-          (entry) => query === "" || entry.name.toLowerCase().includes(query) || entry.kind === query,
-        ),
-      }))
-      .filter(({ entries }) => entries.length > 0)
-    const count = (categories: ReadonlyArray<{ readonly entries: ReadonlyArray<unknown> }>) =>
-      categories.reduce((sum, { entries }) => sum + entries.length, 0)
-    return h.div.class("docs with-rail").children(
-      h.nav
-        .class("sidebar")
-        .attr("aria-label", "API reference")
-        .children(
-          ...groups.map(({ title, group }) =>
-            h.div.children(
-              h.p.class("sidebar-title").children(title),
-              h.ol.children(
-                ...referenceModules
-                  .filter((entry) => entry.group === group)
-                  .map((entry) =>
-                    h.li.children(
-                      h.a
-                        .class(entry.slug === model.module ? "active" : "")
-                        .attr("href", moduleHref(entry.slug))
-                        .children(entry.name, h.small.children(String(count(entry.categories)))),
-                    ),
-                  ),
-              ),
-            ),
+    ],
+    view: (h, model) => {
+      const query = model.filter.trim().toLowerCase()
+      // The categories with what the filter leaves of them: an export stays by its name or its kind.
+      const shown = current.categories
+        .map(({ name, entries }) => ({
+          name,
+          entries: entries.filter(
+            (entry) => query === "" || entry.name.toLowerCase().includes(query) || entry.kind === query,
           ),
-        ),
-      current === undefined
-        ? h.article.class("prose").children(h.h1.children("No such module"))
-        : h.article.class("prose reference").children(
-            h.p.class("eyebrow").children("API reference"),
-            h.h1.children(h.code.children(current.name)),
-            h.div.class("summary").children(prose(h, current.summary)),
-            h.dl
-              .class("module-slate")
-              .children(
-                h.div.children(
-                  h.dt.children("Import"),
-                  h.dd.children(...CodeSpans(h, `import { ${current.name} } from "corte"`, "ts")),
-                ),
-                h.div.children(h.dt.children("Or"), h.dd.children(...CodeSpans(h, `"corte/${current.name}"`, "ts"))),
-                h.div.children(
-                  h.dt.children("Exports"),
-                  h.dd.class("number").children(String(count(current.categories))),
-                ),
-              ),
-            h.input
-              .class("filter")
-              .attrs({
-                type: "search",
-                placeholder: `Filter ${current.name}'s exports by name or kind`,
-                "aria-label": "Filter exports",
-              })
-              .value(model.filter)
-              .on("input", ({ value }) => ReferenceMessage.TypedFilter({ value })),
-            h.div.class("entries").children(
-              shown.length === 0
-                ? h.p.class("empty").children(`Nothing in ${current.name} matches “${model.filter}”.`)
-                : null,
-              // One category needs no heading: Skia's `layer` is all there is.
-              ...shown.flatMap(({ name, entries }) => [
-                current.categories.length === 1 ? null : h.h2.attr("id", name).children(heading(name)),
-                ...entries.map((entry) =>
-                  h.section
-                    .class("entry")
-                    .attr("id", entry.name)
-                    .children(
-                      h.h3.children(
-                        h.a.attr("href", `#${entry.name}`).children(entry.name),
-                        h.span.class(`kind ${entry.kind}`).children(entry.kind),
-                      ),
-                      prose(h, entry.doc),
-                      Code(h, entry.signature, "ts", "code signature"),
-                    ),
-                ),
-              ]),
-            ),
-          ),
-      current === undefined
-        ? null
-        : h.nav
-            .class("rail")
-            .attr("aria-label", "On this page")
-            .children(
-              ...shown.map(({ name, entries }) =>
-                h.div.children(
-                  h.p.class("sidebar-title").children(current.categories.length === 1 ? "On this page" : heading(name)),
-                  h.ol.children(
-                    ...entries.map((entry) =>
+        }))
+        .filter(({ entries }) => entries.length > 0)
+      const families = catalog?.families.filter((family) => familyMatches(family, query)) ?? []
+      return h.div.class("docs with-rail").children(
+        h.nav
+          .class("sidebar")
+          .attr("aria-label", "API reference")
+          .children(
+            ...groups.map(({ title, group }) =>
+              h.div.children(
+                h.p.class("sidebar-title").children(title),
+                h.ol.children(
+                  ...modules
+                    .filter((entry) => entry.group === group)
+                    .map((entry) =>
                       h.li.children(
-                        h.a.attr("href", `#${entry.name}`).children(h.i.children(glyphs[entry.kind]), entry.name),
+                        h.a
+                          .class(entry.slug === current.slug ? "active" : "")
+                          .attr("href", moduleHref(entry.slug))
+                          .children(entry.name, h.small.children(String(entry.count))),
                       ),
+                    ),
+                ),
+              ),
+            ),
+          ),
+        h.article.class("prose reference").children(
+          h.p.class("eyebrow").children("API reference"),
+          h.h1.children(h.code.children(current.name)),
+          h.div.class("summary").children(prose(h, current.summary)),
+          h.dl
+            .class("module-slate")
+            .children(
+              h.div.children(h.dt.children("Import"), h.dd.children(...CodeSpans(h, highlights, imports.named, "ts"))),
+              h.div.children(h.dt.children("Or"), h.dd.children(...CodeSpans(h, highlights, imports.path, "ts"))),
+              h.div.children(h.dt.children("Exports"), h.dd.class("number").children(String(total))),
+            ),
+          h.input
+            .class("filter")
+            .attrs({
+              type: "search",
+              placeholder: `Filter ${current.name}'s exports by name or kind`,
+              "aria-label": "Filter exports",
+            })
+            .value(model.filter)
+            .on("input", ({ value }) => ReferenceMessage.TypedFilter({ value })),
+          h.div.class("entries").children(
+            shown.length === 0 && families.length === 0
+              ? h.p.class("empty").children(`Nothing in ${current.name} matches “${model.filter}”.`)
+              : null,
+            // GoogleFonts' families: one table, one family's signature for them all.
+            ...(catalog === undefined || families.length === 0
+              ? []
+              : [
+                  headed ? h.h2.attr("id", catalog.category).children(heading(catalog.category)) : null,
+                  h.p
+                    .class("catalog-lead")
+                    .children(
+                      `A function for each of its ${catalog.families.length.toLocaleString("en")} families, typed with the weights the family has. ${catalog.example.name}'s:`,
+                    ),
+                  Code(h, highlights, catalog.example.signature, "ts", "code signature"),
+                  h.div
+                    .class("catalog")
+                    .children(
+                      h.table.children(
+                        h.thead.children(
+                          h.tr.children(
+                            h.th.attr("scope", "col").children("Family"),
+                            h.th.attr("scope", "col").children("Style"),
+                            h.th.attr("scope", "col").class("designers").children("Designers"),
+                            h.th.attr("scope", "col").class("weights").children("Weights"),
+                            h.th.attr("scope", "col").class("weights").children("Italic"),
+                          ),
+                        ),
+                        h.tbody.children(...families.map((family) => h.lazy(familyRow, family))),
+                      ),
+                    ),
+                ]),
+            ...shown.flatMap(({ name, entries }) => [
+              headed ? h.h2.attr("id", name).children(heading(name)) : null,
+              ...entries.map((entry) => h.lazy(entryView, entry)),
+            ]),
+          ),
+        ),
+        h.nav
+          .class("rail")
+          .attr("aria-label", "On this page")
+          .children(
+            catalog === undefined || families.length === 0
+              ? null
+              : h.div.children(
+                  h.p.class("sidebar-title").children(heading(catalog.category)),
+                  h.ol.class("letters").children(
+                    ...lettersOf(families).map(({ letter, name, count }) =>
+                      h.li.children(
+                        h.a
+                          .attr("href", `#${name}`)
+                          .attr("title", `${count} ${count === 1 ? "family" : "families"}, from ${name}`)
+                          .children(letter),
+                      ),
+                    ),
+                  ),
+                ),
+            ...shown.map(({ name, entries }) =>
+              h.div.children(
+                h.p.class("sidebar-title").children(headed ? heading(name) : "On this page"),
+                h.ol.children(
+                  ...entries.map((entry) =>
+                    h.li.children(
+                      h.a.attr("href", `#${entry.name}`).children(h.i.children(glyphs[entry.kind]), entry.name),
                     ),
                   ),
                 ),
               ),
             ),
-    )
-  },
-})
+          ),
+      )
+    },
+  })
+}

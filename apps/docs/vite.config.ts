@@ -1,9 +1,8 @@
 import { plugin as serverRender } from "effect/ui/html/HtmlServerVite"
-import { markdown } from "effect/ui/html/MarkdownVite"
 import { Config, Effect } from "effect"
 import { defineConfig } from "vite"
+import { content } from "./content.ts"
 import { crawlers } from "./crawlers.ts"
-import { GuideFrontmatter, GuideIslands } from "./src/markdown.ts"
 
 // Where the site is served, for canonical URLs, the sitemap and link cards: `SITE_URL` to build it
 // for another origin.
@@ -18,7 +17,7 @@ export default defineConfig({
   define: { "import.meta.env.SITE_URL": JSON.stringify(origin) },
   plugins: [
     serverRender({ entry: "/src/entry.server.ts" }),
-    markdown({ islands: GuideIslands, frontmatter: GuideFrontmatter }),
+    content({ content: "src/content", reference: "src/generated/api.json" }),
     crawlers({ origin, content: "src/content", reference: "src/generated/api.json" }),
   ],
 })

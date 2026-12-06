@@ -21,13 +21,6 @@
   font-weight: 100 800;
   font-display: swap;
 }
-/* The live demo draws its text as the renderer does, in Inter. */
-@font-face {
-  font-family: "Inter";
-  src: url("/fonts/Inter-SemiBold.otf") format("opentype");
-  font-weight: 400 700;
-  font-display: swap;
-}
 
 /* The page's scrollbar as a strip of film: the thumb a length of stock, its sprocket holes punched
    down the middle. Firefox, which draws no such parts, gets the colours. Only the page's: a box that
@@ -652,6 +645,10 @@ main {
 .reference .entry {
   padding: 26px 0 30px;
   border-top: 1px solid var(--rule);
+  /* An entry out of view isn't laid out or painted: a module of two thousand (GoogleFonts) opens
+     as fast as one of ten. Until it has been seen, it takes the space of a typical one. */
+  content-visibility: auto;
+  contain-intrinsic-size: auto 260px;
 }
 .reference .entry:target {
   border-top: 2px solid var(--fg);
@@ -709,6 +706,105 @@ main {
   border-color: var(--rule);
   color: var(--muted);
 }
+/* GoogleFonts' families: a slate of rows, ruled like the entries, the weights in figures. */
+.catalog-lead {
+  margin: 26px 0 14px;
+  max-width: 46em;
+}
+.catalog {
+  margin-top: 24px;
+  overflow-x: auto;
+}
+.catalog table {
+  margin: 0;
+  font-size: 14.5px;
+}
+.catalog thead th {
+  padding: 10px 16px 8px 0;
+}
+.catalog tbody th,
+.catalog td {
+  padding: 7px 16px 7px 0;
+  vertical-align: baseline;
+}
+/* A family's name is a function's, as it is written: not a column heading's capitals. */
+.catalog tbody th {
+  font: 400 13.5px var(--mono);
+  letter-spacing: normal;
+  text-transform: none;
+  color: var(--fg);
+  white-space: nowrap;
+  border-bottom: 1px solid var(--rule);
+}
+.catalog tbody th a {
+  text-decoration: none;
+}
+.catalog tbody th code {
+  word-break: normal;
+  overflow-wrap: normal;
+  font-size: 13.5px;
+  padding: 0;
+  border: 0;
+  background: none;
+}
+.catalog td {
+  color: var(--soft);
+}
+.catalog td.weights {
+  font-family: var(--mono);
+  font-size: 12.5px;
+  min-width: 7.5em;
+}
+.catalog .style {
+  white-space: nowrap;
+}
+.catalog tr > :last-child {
+  padding-right: 0;
+}
+.catalog tr:target {
+  background: var(--panel);
+}
+.catalog tr:target th {
+  box-shadow: inset 3px 0 var(--fg);
+  padding-left: 9px;
+}
+.rail ol.letters {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 2px;
+}
+.rail ol.letters a {
+  justify-content: center;
+  padding: 4px 0;
+  border: 1px solid var(--rule);
+}
+.rail ol.letters a:hover {
+  border-color: var(--fg);
+}
+/* On a phone the designers give way, and a long name breaks after its underscores, so the weights fit. */
+@media (max-width: 640px) {
+  .catalog .designers {
+    display: none;
+  }
+  .catalog tbody th,
+  .catalog .style {
+    white-space: normal;
+  }
+  .catalog thead th,
+  .catalog tbody th,
+  .catalog td {
+    padding-right: 10px;
+  }
+  .catalog td.weights {
+    min-width: 0;
+  }
+  .catalog table,
+  .catalog tbody th,
+  .catalog tbody th code {
+    font-size: 12.5px;
+  }
+}
+
 .signature {
   white-space: pre-wrap;
   word-break: break-word;
@@ -1088,6 +1184,13 @@ html:has(.home-rollo) {
   object-fit: cover;
   opacity: calc(1 - clamp(0, (var(--lights, 0) - 0.35) * 1.8, 1));
   pointer-events: none;
+}
+/* The hero's opening still, before the page knows how the window is held. */
+picture.hero-stage img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
 }
 .hero-copy {
   position: absolute;
