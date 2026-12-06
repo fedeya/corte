@@ -84,8 +84,8 @@ closest.
 1. **Preflight**: `bunx corte doctor --json` lists FFmpeg, the GPU (3D and shaders), each voice,
    the image generators that are ready, Blender and `uv`, and for each missing one the command
    that brings it. Don't plan what this machine can't build.
-2. **Copy the template**: `templates/film/` from this skill (in a project that ran
-   `corte install skill`, `.agents/skills/corte/templates/film/`) into the film's folder.
+2. **Copy the template**: `templates/film/` from this skill's folder, the one this SKILL.md was
+   loaded from (`.agents/skills/corte/` when it's installed in the project), into the film's folder.
    Its shots are placeholders tagged in magenta that show the mechanics (marks, the beat, a
    callback), not a look: none of them survive into the film. `references/project.md` says what
    each file holds.

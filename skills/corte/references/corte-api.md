@@ -764,7 +764,7 @@ Run it as `bunx corte <command>` in a project (`bun run corte <command>` inside 
 | `corte listen Film.ts [--scene Hook] [--json]` | Measure the mix: its loudness (LUFS) and true peak (dBTP), how far each voice line stands over what plays under it, and, after `corte install hearing`, the words a speech model hears in each line; with warnings for a buried or misheard line, a mix far from −14 LUFS, and a true peak over −1 |
 | `corte install speech [models]` | Download speech models once |
 | `corte install hearing` | Download the model `corte listen` hears the words of each line with |
-| `corte install skill` | Add this skill to a project, for coding agents |
+| `corte install skill [-s corte] [-a claude-code] [--global] [-y]` | Install corte's skills for coding agents: asks which skills, in this project or for every project, and for which agents (`npx skills`' names); without a terminal or with `-y`, both skills in the project for the agents found here |
 | `corte doctor [--json]` | What this machine can do: FFmpeg, the GPU (3D and shaders), voices, image generators, Blender, uv, and how to get what's missing |
 | `corte generate image "<prompt>" [--json]` | Make a picture with a generator on this machine (`tools.md`) |
 

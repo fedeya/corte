@@ -12,7 +12,7 @@ over the music.
 
 ```sh
 bun add corte
-corte install skill    # corte's skills, for the coding agent in this project
+corte install skill    # corte's skills, for your coding agents
 ```
 
 Then ask for a film ("use the corte skill to make a 30-second sketch about our launch"). The

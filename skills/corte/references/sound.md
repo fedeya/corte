@@ -154,8 +154,8 @@ end card's sting, let the last chord ring out rather than cutting it.
 YouTube turns louder uploads down to −14 but never turns quieter ones up, so a quiet film plays
 quiet. corte's own mix often comes out around −20 LUFS: normalize the finished file with this
 skill's `scripts/loudness.sh`, which copies the picture and fixes only the sound. The skill's
-folder is `.agents/skills/corte` in a project that ran `corte install skill` (`skills/corte` in
-the corte repository):
+folder is the one its SKILL.md was loaded from: `.agents/skills/corte` when it's installed in the
+project (`skills/corte` in the corte repository):
 
 ```sh
 .agents/skills/corte/scripts/loudness.sh out/film.mp4                     # measure
