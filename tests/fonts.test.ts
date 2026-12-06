@@ -1,5 +1,5 @@
 import { expect, it } from "@effect/vitest"
-import { Effect, FileSystem, Layer } from "effect"
+import { ConfigProvider, Effect, FileSystem, Layer } from "effect"
 import { existsSync } from "node:fs"
 import { fileURLToPath } from "node:url"
 import { inter } from "../examples/hello-video/settings.ts"
@@ -64,7 +64,7 @@ it.effect("names fonts by any key: the SVG names the face the file holds", () =>
     const twice = yield* Effect.flip(Assets.fonts({ fonts: [Assets.font("A", inter), Assets.font("B", inter)] }))
     expect(twice.reason).toMatchObject({ _tag: "SameFaceError", first: "A", second: "B" })
     expect(twice.message).toBe(
-      '"A" and "B" are the same face to the renderers (Inter 600 normal), which tell faces apart only by family, weight and style: declare one of them',
+      '"A" and "B" are the same face to corte (Inter 600 normal), which tells faces apart by family, weight and style alone, not by width or optical size: declare one of them',
     )
   }).pipe(Effect.provide(services)),
 )
@@ -379,6 +379,20 @@ it.effect("unwraps a WOFF2 and a WOFF into corte's cache once, and sets each as 
       expect((yield* (yield* resvg(options)).look(line("Web"))).inkColumns()).toEqual(ttfLine.inkColumns())
       expect((yield* (yield* resvg(old)).look(line("Web"))).inkColumns()).toEqual(ttfLine.inkColumns())
 
+      // A cache corte can't write to is said to be one, and not taken for a font it can't read.
+      yield* fs.writeFile(`${folder}/file`, new Uint8Array())
+      const unwritable = yield* Effect.flip(
+        Assets.fonts(old).pipe(
+          Effect.provideService(
+            ConfigProvider.ConfigProvider,
+            ConfigProvider.fromUnknown({ CORTE_CACHE: `${folder}/file/cache` }),
+          ),
+        ),
+      )
+      expect(unwritable.reason).toMatchObject({ _tag: "CacheUnwritableError", asset: "Web" })
+      expect(unwritable.message).toMatch(
+        /^corte couldn't write the font "Web" into its cache \(.+\/woff\/[0-9a-f]{64}\.ttf\): set CORTE_CACHE to a folder it can write to$/,
+      )
       yield* fs.writeFile(`${folder}/Broken.woff2`, new TextEncoder().encode("wOF2 and nothing a font holds"))
       const broken = yield* Effect.flip(Assets.fonts({ fonts: [Assets.font("Broken", `${folder}/Broken.woff2`)] }))
       expect(broken.reason).toMatchObject({ _tag: "NotAFontError", problem: "Malformed" })
@@ -427,6 +441,18 @@ it.effect("cuts the face `face` names out of a collection, under any name, and l
       expect(wrong.message).toBe(
         `"Code" asks for the face "Helvetica", which ${ttc} doesn't hold. Its faces, by full and PostScript name: ${faces}`,
       )
+      // The same face asked for in another case is the same font, declared once.
+      const twice = yield* Assets.fonts({
+        fonts: [
+          Assets.font("Code", ttc, { face: "JetBrains Mono Medium" }),
+          Assets.font("Code", ttc, { face: "jetbrains mono medium" }),
+        ],
+      })
+      expect(twice.files).toHaveLength(1)
+      // A face left to a value that may be missing reads as none.
+      const maybe: string | undefined = undefined
+      const none = yield* Effect.flip(Assets.fonts({ fonts: [Assets.font("Code", ttc, { face: maybe })] }))
+      expect(none.reason).toMatchObject({ _tag: "FaceNotFoundError" })
       // On a file of one face, `face` checks it.
       const single = yield* Effect.flip(
         Assets.fonts({ fonts: [Assets.font("Code", mono.path, { face: "JetBrains Mono Bold" })] }),

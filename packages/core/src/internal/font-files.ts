@@ -36,7 +36,7 @@ export const container = (bytes: Uint8Array): Container => {
 /** Why a font file couldn't be turned into one face: its bytes, or the cache it's kept in. */
 export type UnwrapFailure =
   | { readonly _tag: "Malformed"; readonly cause: unknown }
-  | { readonly _tag: "Unwritable"; readonly path: string; readonly cause: unknown }
+  | { readonly _tag: "Unwritable"; readonly path?: string; readonly cause: unknown }
 
 const malformed = (cause: unknown): UnwrapFailure => ({ _tag: "Malformed", cause })
 
@@ -73,22 +73,29 @@ const sfntOf = (
   return out
 }
 
-/** Each face of a collection, as an sfnt of its own. */
-export const faces = (bytes: Uint8Array) =>
+/** Where each face's table directory is in a collection, in the order the collection lists them. */
+export const directories = (bytes: Uint8Array) =>
   Effect.try({
     try: () => {
       const view = viewOf(bytes)
-      return Array.from({ length: view.getUint32(8) }, (_, face) => {
-        const at = view.getUint32(12 + face * 4)
-        const tables = Array.from({ length: view.getUint16(at + 4) }, (_, index) => {
-          const record = at + 12 + index * 16
-          const offset = view.getUint32(record + 8)
-          const data = bytes.subarray(offset, offset + view.getUint32(record + 12))
-          if (data.length !== view.getUint32(record + 12)) throw new RangeError("a table runs past the file")
-          return { tag: view.getUint32(record), checksum: view.getUint32(record + 4), data }
-        })
-        return sfntOf(view.getUint32(at), tables)
+      return Array.from({ length: view.getUint32(8) }, (_, face) => view.getUint32(12 + face * 4))
+    },
+    catch: malformed,
+  })
+
+/** The face of a collection whose table directory is at `directory`, as an sfnt of its own. */
+export const faceAt = (bytes: Uint8Array, directory: number) =>
+  Effect.try({
+    try: () => {
+      const view = viewOf(bytes)
+      const tables = Array.from({ length: view.getUint16(directory + 4) }, (_, index) => {
+        const record = directory + 12 + index * 16
+        const offset = view.getUint32(record + 8)
+        const data = bytes.subarray(offset, offset + view.getUint32(record + 12))
+        if (data.length !== view.getUint32(record + 12)) throw new RangeError("a table runs past the file")
+        return { tag: view.getUint32(record), checksum: view.getUint32(record + 4), data }
       })
+      return sfntOf(view.getUint32(directory), tables)
     },
     catch: malformed,
   })
@@ -156,9 +163,7 @@ export const hashOf = (bytes: Uint8Array) =>
 export const kept = Effect.fnUntraced(function* <E>(kind: string, key: string, make: Effect.Effect<Uint8Array, E>) {
   const fs = yield* FileSystem.FileSystem
   const path = yield* Path.Path
-  const root = yield* Cache.directory.pipe(
-    Effect.mapError((cause): UnwrapFailure => ({ _tag: "Unwritable", path: "corte's cache", cause })),
-  )
+  const root = yield* Cache.directory.pipe(Effect.mapError((cause): UnwrapFailure => ({ _tag: "Unwritable", cause })))
   const file = path.join(root, "fonts", kind, `${key}.ttf`)
   const cached = yield* fs.readFile(file).pipe(Effect.option)
   if (cached._tag === "Some") return { path: file, bytes: cached.value }

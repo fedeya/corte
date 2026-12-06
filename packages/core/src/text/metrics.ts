@@ -135,10 +135,12 @@ export const width = (fonts: Fonts, text: string, fontSize: number, family?: str
   return metrics === undefined ? 0 : measure(metrics, text, fontSize, letterSpacing)
 }
 
-const tables = (view: DataView) => {
+// The tables of the face whose directory is at `directory`: 0 in a font file, elsewhere in a
+// collection, whose tables' offsets count from the start of the file all the same.
+const tables = (view: DataView, directory = 0) => {
   const found = new Map<string, number>()
-  for (let index = 0; index < view.getUint16(4); index++) {
-    const at = 12 + index * 16
+  for (let index = 0; index < view.getUint16(directory + 4); index++) {
+    const at = directory + 12 + index * 16
     const tag = String.fromCharCode(
       view.getUint8(at),
       view.getUint8(at + 1),
@@ -288,14 +290,16 @@ const nameOf = (view: DataView, table: number, ids: ReadonlyArray<number>): stri
 
 /**
  * What a face is called: its family, its full name ("Helvetica Bold") and its PostScript name
- * ("Helvetica-Bold"), as its `name` table has them. Nothing for bytes that aren't a font.
+ * ("Helvetica-Bold"), as its `name` table has them; in a collection, of the face whose table
+ * directory is at `directory`, read in place. Nothing for bytes that aren't a font.
  */
 export const namesOf = (
   bytes: Uint8Array,
+  directory = 0,
 ): { readonly family?: string; readonly full?: string; readonly postscript?: string } | undefined => {
   try {
     const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
-    const name = tables(view).get("name")
+    const name = tables(view, directory).get("name")
     if (name === undefined) return undefined
     const family = nameOf(view, name, [16, 1])
     const full = nameOf(view, name, [4])
