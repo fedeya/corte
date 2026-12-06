@@ -485,7 +485,9 @@ const summedTogether = (parts: ReadonlyArray<Channels>): Channels => {
  * Parts that start on the same sample, back from what was made of their sum, `sum`, as `wet`, from
  * its sample `wetAt` on, `taken` the share of the sum it took in at each: each part keeps what it
  * gave, plus a share of what changed as large as its share of the loudness there, over the last
- * twentieth of a second. What changes nothing leaves every part as it was. Two channels each.
+ * twentieth of a second. What changes nothing leaves every part as it was. Before any part is heard,
+ * what changed is no part's: filters make nothing of silence but rounding, and so a part that's
+ * silent all along, or isn't there, changes no other's share. Two channels each.
  */
 const sharedOut = (
   parts: ReadonlyArray<Channels>,
@@ -497,7 +499,7 @@ const sharedOut = (
   const smoothing = Math.exp(-1 / (0.05 * sampleRate))
   const length = Math.max(longest(sum), wetAt + longest(wet))
   const energies = parts.map(() => 0)
-  let shares = parts.map(() => 1 / parts.length)
+  let shares = parts.map(() => 0)
   const outs = parts.map(() => [new Float32Array(length), new Float32Array(length)])
   for (let index = 0; index < length; index++) {
     for (const [which, part] of parts.entries()) {
@@ -803,12 +805,20 @@ export const reach = (options: {
       known === undefined ? span : { start: Math.min(known.start, span.start), end: Math.max(known.end, span.end) },
     )
   }
+  // What comes out of a voice or group, from what's summed on it, `span`: from the mix's start when it
+  // has filters of its own, which run from there, to where they ring; then each insert that takes any
+  // of it in gives back over its whole window, to where that ends and rings, whatever it took in.
   const outOf = (bus: Bus, span: Span) => {
-    const filters = [...(bus.strip.filters ?? []), ...bus.strip.inserts.flatMap((insert) => insert.filters)]
-    return {
-      start: (bus.strip.filters ?? []).length > 0 ? Math.min(span.start, 0) : span.start,
-      end: span.end + ringOf(filters),
-    }
+    const own = bus.strip.filters ?? []
+    const start = own.length > 0 ? Math.min(span.start, 0) : span.start
+    const end = bus.strip.inserts.reduce(
+      (end, insert) => {
+        const { from, to } = windowOf(insert)
+        return to > from && from < end && to > start ? Math.max(end, to + ringOf(insert.filters)) : end
+      },
+      span.end + ringOf(own),
+    )
+    return { start, end }
   }
   for (const shape of options.shapes) {
     if (shape.voice !== undefined) widen(`voice:${voiceKey(shape)}`, staged(shape))
@@ -820,11 +830,12 @@ export const reach = (options: {
       widen(`group:${shape.group.name}`, outOf(shape.voice, voiced))
     }
   }
-  const asked = new Map<string, Array<Span>>()
+  // What's asked of each group: what each role it goes out as needs, once for each role.
+  const asked = new Map<string, Set<Role | undefined>>()
   for (const shape of options.shapes) {
     if (shape.group === undefined) continue
     const key = `group:${shape.group.name}`
-    asked.set(key, [...(asked.get(key) ?? []), ...roleOf(shape)])
+    asked.set(key, (asked.get(key) ?? new Set()).add(shape.role))
   }
   // A bus that only turns and pans gives back what's asked of it; one with filters or inserts, all
   // it's given, if what comes out of it is heard, and none of it if not.
@@ -835,10 +846,17 @@ export const reach = (options: {
     const out = outOf(bus, extent)
     return within(wanted, out.start, out.end).length > 0 ? everything : []
   }
-  const ofGroup = (shape: Shape) =>
-    shape.group === undefined
-      ? roleOf(shape)
-      : neededOf(shape.group, `group:${shape.group.name}`, joined(asked.get(`group:${shape.group.name}`) ?? []))
+  const groups = new Map<string, ReadonlyArray<Span>>()
+  const ofGroup = (shape: Shape) => {
+    if (shape.group === undefined) return roleOf(shape)
+    const key = `group:${shape.group.name}`
+    const known = groups.get(key)
+    if (known !== undefined) return known
+    const wanted = joined([...(asked.get(key) ?? [])].flatMap((role) => roleOf({ ...shape, role })))
+    const needed = neededOf(shape.group, key, wanted)
+    groups.set(key, needed)
+    return needed
+  }
   return options.shapes.map((shape) => {
     const wanted =
       shape.voice === undefined ? ofGroup(shape) : neededOf(shape.voice, `voice:${voiceKey(shape)}`, ofGroup(shape))

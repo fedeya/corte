@@ -295,14 +295,19 @@ const soundtrackAt = (
       spans === undefined
         ? [{ start: 0, end: reading.length }]
         : spans.flatMap((span) => inputOf(reading, span, samplesAt))
-    readOf.set(name, [
-      ...(readOf.get(name) ?? []),
-      ...ranges.flatMap(({ start, end }) => reading.ages(start, end) ?? []),
-    ])
+    const read = readOf.get(name) ?? []
+    readOf.set(name, read)
+    for (const { start, end } of ranges) {
+      const ages = reading.ages(start, end)
+      if (ages !== undefined) read.push(ages)
+    }
   }
+  const mixed = new Map<string, ReadonlyArray<readonly [Role, ReadonlyArray<Soundtrack.Piece>]>>()
   const nested = placements.flatMap(({ index, name, nest, video, asSound, stem }, at) => {
-    const played = { timing: nest.timing, sounds, takes, nests }
-    const stems = stemsOf(played, video, depth + 1, readOf.get(name) ?? [])
+    const stems =
+      mixed.get(name) ??
+      stemsOf({ timing: nest.timing, sounds, takes, nests }, video, depth + 1, readOf.get(name) ?? [])
+    mixed.set(name, stems)
     return stems.flatMap(([role, pieces]): ReadonlyArray<readonly [Planned, number]> => {
       // Each stem as a recording of the nest, out as its role.
       const reading = readingOf(asSound(role), stem(pieces), timing.end, fps)
@@ -368,8 +373,9 @@ const inputOf = (reading: Reading, span: Soundtrack.Span, samplesAt: (frame: num
 
 /**
  * A clip made only where `spans` of the mix need it, a clip at the mix's rate for each, from the
- * sample it starts on, the same samples the whole clip gives the mix there. None when it's heard at
- * a rate whose parts aren't resampled exactly, made whole instead.
+ * sample it starts on, the same samples the whole clip gives the mix there: none when none of it is
+ * needed. None of them when it's heard at a rate whose parts aren't resampled exactly, and it's
+ * needed at all: it's made whole instead.
  */
 const partsOf = (
   { reading, clip }: Planned,
@@ -377,6 +383,7 @@ const partsOf = (
   samplesAt: (frame: number) => number,
   fps: Moment.FrameRate,
 ): ReadonlyArray<Clip> | undefined => {
+  if (spans.length === 0) return []
   if (!resamplesInParts(reading.rate, Soundtrack.sampleRate)) return undefined
   const at = samplesAt(reading.startFrame)
   return spans.flatMap((span) =>
