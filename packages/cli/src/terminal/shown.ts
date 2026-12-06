@@ -275,6 +275,8 @@ export const Rendered = Schema.TaggedStruct("Rendered", {
       cpuMs: Schema.Finite,
       rssMiB: Schema.Finite,
       parts: Schema.Array(Measure.Part),
+      /** Its picture's bitrate in the written file, in kilobits a second, when it could be read back. */
+      kbps: Schema.optional(Schema.Finite),
     }),
   ),
   /** The frames that took the most work, the costliest first. */

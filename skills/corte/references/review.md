@@ -194,6 +194,9 @@ second render to find its slow part:
   drawn in TypeScript holds the main thread, the other frames in flight wait, and their wait shows
   as scene or raster time they didn't spend: trust a shot's `fps` and its `parts` over one frame's
   split.
+- `bitrateKbps` and `bytes` on each scene: what its frames weigh in the written file, read back
+  with ffprobe. A shot of grain, noise, rain or fast detail takes many more bits than a still one;
+  when the file is too big, or a platform's bitrate cap would blur it, this names the shot to calm.
 - `slowestFrameAlone`: once the render is done, the slowest shot's slowest frame drawn again alone,
   warm, three times: its building, its drawing and its `parts`, the middle run's, without the wait
   of a render, its sources drawn on the main thread as `corte frame --measure` draws them. This is
