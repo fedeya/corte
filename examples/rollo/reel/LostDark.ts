@@ -1,6 +1,6 @@
 import { Composition, Film, Video } from "corte"
 import { keyAssets } from "../keys.ts"
-import { Dust, font, fps, Print, Printed, wide } from "../look.ts"
+import { Dust, font, fps, Print, Printed, Picture, wide } from "../look.ts"
 import { Crowned, cues, Flat, Stage } from "../stage.ts"
 
 // The lost page, once Clac is caught: the other face stays, chuckling to itself, shoulders going
@@ -24,7 +24,7 @@ const Caught = Video.view({
       h,
       wide,
       now,
-      h.group(
+      Picture(h).children(
         Stage(h, wide, false),
         h.group
           .geometry({ at: { x: 720, y: 1400 - 14 * chuckle } })

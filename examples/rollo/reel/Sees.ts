@@ -1,7 +1,7 @@
 import { Composition, Film, Foley, Video } from "corte"
 import { keyAssets } from "../keys.ts"
 import { opening, openingBox, showSize } from "./held.ts"
-import { color, Dust, font, type Format, fps, onTwos, per, Print, Printed, wide } from "../look.ts"
+import { color, Dust, font, type Format, fps, onTwos, per, Print, Printed, Picture, wide } from "../look.ts"
 import { foley, foleyAssets, key } from "../sounds.ts"
 import {
   Beret,
@@ -117,7 +117,11 @@ const Insert = (h: Video.H, f: Format, t: number, from: number, to: number) => {
   // The drawing placed so the frame's inside is in the middle of the picture.
   const x = f.width / 2 - (openingBox.x + openingBox.width / 2 - showSize.width / 2) * scale
   const ground = f.height * 0.46 + (showSize.height - (openingBox.y + openingBox.height / 2)) * scale
-  return h.group(Stage(h, f, false), Crowned(h, "clac-show", x, ground, tall), Evidence(h, x, ground, tall, 1))
+  return Picture(h).children(
+    Stage(h, f, false),
+    Crowned(h, "clac-show", x, ground, tall),
+    Evidence(h, x, ground, tall, 1),
+  )
 }
 
 const Stage3 = (h: Video.H, f: Format, at: Staging, t: number, frame: number) => {
@@ -171,7 +175,7 @@ const Stage3 = (h: Video.H, f: Format, at: Staging, t: number, frame: number) =>
   ]
   // Upstage of a machine in front, Clac is behind it; once it leaps, it's over it.
   const behind = at.machineInFront && !leaping && !snapping
-  return h.group(
+  return Picture(h).children(
     Stage(h, f, false),
     Boards(h, f, 1),
     Curtains(h, f, 1, 0),
@@ -200,7 +204,7 @@ export const sees = (f: Format) => {
       const now = h.reads.time
       const t = onTwos(now) / fps
       const scene = t < 9 ? Stage3(h, f, at, t, now.frame) : t < 12 ? Card(h, f, tells, 66) : Card(h, f, well, 86, true)
-      return Printed(h, f, now, h.group(scene, Dust(h, f, now.frame)))
+      return Printed(h, f, now, Picture(h).children(scene, Dust(h, f, now.frame)))
     },
   })
   return Film.composition({

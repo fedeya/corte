@@ -1,6 +1,6 @@
 import { Composition, Film, Foley, Video } from "corte"
 import { keyAssets, type KeyName } from "../keys.ts"
-import { color, Dust, font, type Format, fps, onTwos, per, Print, Printed, wide } from "../look.ts"
+import { color, Dust, font, type Format, fps, onTwos, per, Print, Printed, Picture, wide } from "../look.ts"
 import { foley, foleyAssets } from "../sounds.ts"
 import {
   Beret,
@@ -112,7 +112,7 @@ const Wide = (h: Video.H, f: Format, at: Staging, t: number, frame: number) => {
           true,
         ),
       ]
-  return h.group(
+  return Picture(h).children(
     Stage(h, f),
     ...(at.clacInFront ? [...megas, ...clacs] : [...clacs, ...megas]),
     ...(shouting ? Burst(h, at.shoutFrom.x, at.shoutFrom.y, 150, 230, 1 - ramp(t, shoutAt, clapAt) * 0.6) : []),
@@ -148,7 +148,7 @@ const Smile = (h: Video.H, f: Format, t: number, frame: number) => {
   const local = frame - Math.round(darkFrom * fps)
   const dark = local >= 0 && local < 4
   const breathe = Math.sin((t - 4) * Math.PI * 2)
-  return h.group(
+  return Picture(h).children(
     Stage(h, f, false),
     h.group
       .geometry({ at: { x: close.x, y: close.y + (dark ? 110 * close.size : 0) } })
@@ -171,7 +171,7 @@ const Takes = (h: Video.H, f: Format, at: Staging, t: number) => {
   const bending = during(t, 11.5, crowned)
   const worn = t >= crowned
   const pop = worn ? Math.exp(-(t - crowned) * 10) : 0
-  return h.group(
+  return Picture(h).children(
     Stage(h, f),
     Shadow(h, f, taker.x, 180 * taker.size, taker.ground + 4),
     ...(worn ? [] : [Shadow(h, f, beretX, 60, taker.ground + 4), Beret(h, beretX, taker.ground, 0, 130 * taker.size)]),
@@ -212,8 +212,8 @@ export const corten = (f: Format) => {
                     : Takes(h, f, at, t)
       // The cut: one frame of pure white, over the print, the moment the director goes.
       const flash = now.frame === Math.round(clapAt * fps) + 2
-      return h.group(
-        Printed(h, f, now, h.group(scene, Dust(h, f, now.frame))),
+      return Picture(h).children(
+        Printed(h, f, now, Picture(h).children(scene, Dust(h, f, now.frame))),
         ...(flash ? [Flat(h, f, "#FFFFFF")] : []),
       )
     },

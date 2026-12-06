@@ -1,6 +1,6 @@
 import { Composition, Film, Video } from "corte"
 import { keyAssets } from "../keys.ts"
-import { Dust, font, fps, Print, Printed, wide } from "../look.ts"
+import { Dust, font, fps, Print, Printed, Picture, wide } from "../look.ts"
 import { Crowned, cues, Flat, Stage } from "../stage.ts"
 
 // The lost page: Clac in close-up, as sweet as can be, sorry the page isn't there. Once a loop, for
@@ -24,7 +24,7 @@ const Sorry = Video.view({
       h,
       wide,
       now,
-      h.group(
+      Picture(h).children(
         Stage(h, wide, false),
         h.group
           .geometry({ at: { x: 720, y: dark ? 1400 : 1240 } })

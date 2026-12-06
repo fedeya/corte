@@ -1,6 +1,6 @@
 import type { Video } from "corte"
 import { Key } from "./keys.ts"
-import { color, type Format, per } from "./look.ts"
+import { color, type Format, per, Picture } from "./look.ts"
 import { ramp, seams, shakeOf, typeFont } from "./stage.ts"
 
 // The new director: a typewriter with no face and no eyes, and what it types. Every line of its
@@ -33,11 +33,9 @@ export const Typewriter = (
   lines: ReadonlyArray<Line>,
   tall = 420,
 ) =>
-  h.group
-    .geometry({
-      at: { x: typing(lines, t) ? shakeOf(frame, 2) : 0, y: typing(lines, t) ? -Math.abs(shakeOf(frame, 3)) : 0 },
-    })
-    .children(Key(h, "typewriter", x, ground, tall))
+  Key(h, "typewriter", x, ground, tall).style({
+    translate: { x: typing(lines, t) ? shakeOf(frame, 2) : 0, y: typing(lines, t) ? -Math.abs(shakeOf(frame, 3)) : 0 },
+  })
 
 /**
  * The sheet rising out of the carriage at (`x`, `top`), as wide as `sheet`, with what has been typed
@@ -60,20 +58,28 @@ export const Sheet = (
   const top = bottom - height * rise
   const last = shown.at(-1)
   const blink = Math.floor(t * 4) % 2 === 0
-  return h.group(
-    h.rect
-      .geometry({ at: { x: x - sheet / 2, y: top }, width: sheet, height: bottom - top })
-      .style({ fill: color.paper, stroke: { color: color.ink, width: 4 } }),
-    ...shown.map((line, index) => {
-      const count = Math.min(line.text.length, Math.floor((t - line.at) * pace))
-      const typed = line.text.slice(0, count)
-      const cursor = line === last && blink ? "_" : ""
-      return h.label
-        .geometry({ at: { x: x - sheet / 2 + 30, y: top + 30 + (index + 0.8) * rowHeight }, anchor: { y: "baseline" } })
-        .style({ font: typeFont, fontSize: size, fill: color.ink })
-        .children(typed + cursor)
-    }),
-  )
+  // The sheet stands on the carriage, as tall as it has risen; its lines run down from its top.
+  return h.group
+    .geometry({ at: { x, y: bottom }, anchor: { x: "center", y: "end" }, width: sheet, height: bottom - top })
+    .style({ fill: color.paper, stroke: { color: color.ink, width: 4 } })
+    .children(
+      // What hasn't risen out of the carriage yet doesn't show.
+      h.group
+        .geometry({ width: "fill", height: "fill" })
+        .column({ gap: rowHeight - size * 1.2, padding: { x: 30, top: 30 } })
+        .style({ clip: "box" })
+        .children(
+          ...shown.map((line) => {
+            const count = Math.min(line.text.length, Math.floor((t - line.at) * pace))
+            const typed = line.text.slice(0, count)
+            const cursor = line === last && blink ? "_" : ""
+            return h.label
+              .key(line.text)
+              .style({ font: typeFont, fontSize: size, fill: color.ink })
+              .children(typed + cursor)
+          }),
+        ),
+    )
 }
 
 /**
@@ -112,9 +118,9 @@ export const Curtains = (h: Video.H, f: Format, drop: number, bob: number) => {
 /** The boards, unrolled from the left by `reveal`. */
 export const Boards = (h: Video.H, f: Format, reveal: number) => {
   const { width, height, floor } = f
-  return h.group(
+  return Picture(h).children(
     h.rect
-      .geometry({ at: { x: 0, y: floor }, width: width * reveal, height: height - floor + 50 })
+      .geometry({ at: { x: 0, y: floor }, width: width * reveal, height: height - floor })
       .style({ fill: color.mid }),
     h.path.d(`M 0 ${floor} L ${width * reveal} ${floor}`).style({ stroke: { color: color.ink, width: 4 } }),
     ...seams(f).map((below) =>
@@ -126,15 +132,16 @@ export const Boards = (h: Video.H, f: Format, reveal: number) => {
 }
 
 /** The spotlight on (`x`, `floor`), `on` from 0 to 1: the rest of the stage goes dim. */
-export const Spotlight = (h: Video.H, f: Format, x: number, on: number, spread = 230, floor = f.floor) => {
-  const { width, height } = f
-  return h.group(
-    h.rect.geometry({ at: { x: 0, y: 0 }, width, height: height + 50 }).style({ fill: color.ink, opacity: 0.3 * on }),
-    h.path
-      .d(`M ${x - 60} -20 L ${x + 60} -20 L ${x + spread} ${floor + 30} L ${x - spread} ${floor + 30} Z`)
-      .style({ fill: color.paper, opacity: 0.32 * on }),
-    h.ellipse
-      .geometry({ at: { x: x, y: floor + 22 }, anchor: "center", width: 2 * spread, height: 68 })
-      .style({ fill: color.paper, opacity: 0.35 * on }),
-  )
-}
+export const Spotlight = (h: Video.H, f: Format, x: number, on: number, spread = 230, floor = f.floor) =>
+  // The beam comes from over the frame, and spreads past its sides on a deep stage.
+  Picture(h)
+    .style({ clip: "box" })
+    .children(
+      h.rect.geometry({ width: "fill", height: "fill" }).style({ fill: color.ink, opacity: 0.3 * on }),
+      h.path
+        .d(`M ${x - 60} -20 L ${x + 60} -20 L ${x + spread} ${floor + 30} L ${x - spread} ${floor + 30} Z`)
+        .style({ fill: color.paper, opacity: 0.32 * on }),
+      h.ellipse
+        .geometry({ at: { x: x, y: floor + 22 }, anchor: "center", width: 2 * spread, height: 68 })
+        .style({ fill: color.paper, opacity: 0.35 * on }),
+    )

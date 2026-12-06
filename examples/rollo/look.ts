@@ -113,11 +113,17 @@ fn shade(uv: vec2f) -> vec4f {
 }`,
 })
 
+/**
+ * A whole picture: a group as big as the frame, what it holds over each other. A scene is one, so
+ * its stage fills it however far its players stand, and so is what's laid over it, such as the dust.
+ */
+export const Picture = (h: Video.H) => h.group.geometry({ width: "fill", height: "fill" })
+
 /** The film's frame printed: `scene` drawn into the print's texture, through the shader. */
 export const Printed = (h: Video.H, f: Format, now: Video.Now, scene: Video.Content) =>
   h.pixels
     .source(Print.with({ frame: now.frame }))
-    .geometry({ at: { x: 0, y: 0 }, width: f.width, height: f.height })
+    .geometry({ width: "fill", height: "fill" })
     .children(h.texture.name("in").geometry({ width: f.width, height: f.height }).children(scene))
 
 /** Dust on the print: a few specks a drawing, dark and light, and now and then a hair. */
@@ -130,7 +136,7 @@ export const Dust = (h: Video.H, f: Format, frame: number) => {
     const size = 1.5 + random(1, index) ** 3 * 6
     return h.ellipse
       .geometry({
-        at: { x: random(2, index) * width, y: random(3, index) * height },
+        at: { x: `${100 * random(2, index)}%`, y: `${100 * random(3, index)}%` },
         anchor: "center",
         width: 2 * size,
         height: 2 * (size * (0.5 + random(4, index) * 0.5)),
@@ -145,5 +151,5 @@ export const Dust = (h: Video.H, f: Format, frame: number) => {
             .style({ stroke: { color: color.ink, width: 1.6, cap: "round" }, opacity: 0.7 }),
         ]
       : []
-  return h.group(...specks, ...hair)
+  return Picture(h).children(...specks, ...hair)
 }

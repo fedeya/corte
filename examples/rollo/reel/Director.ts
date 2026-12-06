@@ -1,6 +1,6 @@
 import { Composition, Film, Video } from "corte"
 import { keyAssets } from "../keys.ts"
-import { Dust, font, type Format, fps, onTwos, per, Print, Printed, wide } from "../look.ts"
+import { Dust, font, type Format, fps, onTwos, per, Print, Printed, Picture, wide } from "../look.ts"
 import { foley, foleyAssets, key } from "../sounds.ts"
 import {
   Card,
@@ -65,7 +65,7 @@ const Built = (h: Video.H, f: Format, at: Staging, t: number, frame: number, cla
   const light = t >= lineEnd(2) ? 1 : 0
   const waving = clac === "wave"
   const stands = waving ? at.wave : at.clac
-  return h.group(
+  return Picture(h).children(
     Stage(h, f, false),
     Boards(h, f, boards),
     Curtains(h, f, curtains, curtainBob),
@@ -73,7 +73,7 @@ const Built = (h: Video.H, f: Format, at: Staging, t: number, frame: number, cla
     Shadow(h, f, stands.x, 170 * stands.size, stands.ground + 4),
     // Waving: the whole drawing rocks from its feet, on twos, and the glove's arcs show the wave.
     waving
-      ? h.group(
+      ? Picture(h).children(
           h.group
             .geometry({ at: { x: stands.x, y: stands.ground } })
             .style({ transform: { origin: { x: 0, y: 0 }, rotation: (Math.floor(t * 6) % 2 === 0 ? -1 : 1) * 5 } })
@@ -135,7 +135,7 @@ export const director = (f: Format) => {
                   : t < 13
                     ? Card(h, f, blind, 78)
                     : t < 14.5
-                      ? h.group(
+                      ? Picture(h).children(
                           Stage(h, f, false),
                           h.group
                             .geometry({ at: { x: close.x, y: close.y } })
@@ -149,7 +149,7 @@ export const director = (f: Format) => {
                           Flat(h, f, "#000000").style({ opacity: 0.38 }),
                         )
                       : Card(h, f, ["I like that", "in a boss."], 86, true)
-      return Printed(h, f, now, h.group(scene, Dust(h, f, now.frame)))
+      return Printed(h, f, now, Picture(h).children(scene, Dust(h, f, now.frame)))
     },
   })
   return Film.composition({

@@ -1,7 +1,7 @@
 import { Composition, Film, Video } from "corte"
 import { Clac3D, Clac3DShot } from "../clac3d.ts"
 import { keyAssets } from "../keys.ts"
-import { color, Dust, font, type Format, fps, onTwos, per, Print, Printed, wide } from "../look.ts"
+import { color, Dust, font, type Format, fps, onTwos, per, Print, Printed, Picture, wide } from "../look.ts"
 import { foley, foleyAssets, key } from "../sounds.ts"
 import {
   Beret,
@@ -81,7 +81,7 @@ const OnStage = (
   ]
   // Whoever is downstage is drawn last, in front.
   const inFront = m.ground > c.ground
-  return h.group(
+  return Picture(h).children(
     Stage(h, f, false),
     Boards(h, f, 1),
     Curtains(h, f, 1, 0),
@@ -97,7 +97,7 @@ const Singing = (h: Video.H, f: Format, at: Staging, t: number) => {
   const { singer: s } = at
   const swell = ramp(t, sing, sing + 0.4)
   const shake = Math.sin(t * 60) * 3 * swell
-  return h.group(
+  return Picture(h).children(
     Stage(h, f, false),
     Boards(h, f, 1),
     Curtains(h, f, 1, 0),
@@ -123,15 +123,23 @@ const Mostly = (h: Video.H, f: Format, t: number) => {
   const fall = Math.min(1, ((t - 16.6) / 0.35) ** 2)
   const bounce = t >= 16.95 ? Math.abs(Math.sin((t - 16.95) * 14)) * Math.exp(-(t - 16.95) * 8) * 30 : 0
   // The one light card of the reel, so the beret shows on it.
-  return h.group(
-    h.rect.geometry({ at: { x: 0, y: 0 }, width, height }).style({ fill: color.paper }),
-    h.rect
-      .geometry({ at: { x: 70, y: 70 }, width: width - 140, height: height - 140 })
-      .style({ stroke: { color: color.ink, width: 5 }, radius: 6 }),
-    h.label
-      .geometry({ at: { x: width / 2, y: middle - 5 }, anchor: { x: "center", y: "baseline" } })
-      .style({ font: cardFont, fontSize: 96, fill: color.ink, textAlign: "center" })
-      .children("(Mostly.)"),
+  return Picture(h).children(
+    h.group
+      .geometry({ width: "fill", height: "fill" })
+      .overlap({ padding: 70 })
+      .style({ fill: color.paper })
+      .children(
+        h.group
+          .geometry({ width: "fill", height: "fill" })
+          .style({ stroke: { color: color.ink, width: 5 }, radius: 6 })
+          .children(
+            h.label
+              .geometry({ align: "center" })
+              .style({ font: cardFont, fontSize: 96, fill: color.ink })
+              .children("(Mostly.)"),
+          ),
+      ),
+    // It falls from over the frame onto the card's foot, and bounces.
     ...(t >= 16.6 ? [Beret(h, width / 2, -120 + (middle + 295 + 120) * fall - bounce, 0, 230)] : []),
   )
 }
@@ -140,7 +148,7 @@ const Mostly = (h: Video.H, f: Format, t: number) => {
 const Laughing = (h: Video.H, f: Format, t: number) => {
   const chuckle = Math.abs(Math.sin((t - laughAt) * Math.PI * 2.4))
   const close = per(f, { wide: { x: 720, y: 1380, size: 1 }, tall: { x: 540, y: 2200, size: 1.25 } })
-  return h.group(
+  return Picture(h).children(
     Stage(h, f, false),
     h.group
       .geometry({ at: { x: close.x, y: close.y - 14 * chuckle } })
@@ -175,7 +183,6 @@ export const cast = (f: Format) => {
                 1.2 * ramp(smooth, solid + 0.3, back - 0.4),
                 6,
                 Math.abs(Math.sin(Math.PI * smooth * 2)),
-                { width: f.width, height: f.height },
                 at.fov,
               )
             : t < sing
@@ -189,7 +196,7 @@ export const cast = (f: Format) => {
                     : t < laughAt
                       ? Mostly(h, f, t)
                       : Laughing(h, f, t)
-      return Printed(h, f, now, h.group(scene, Dust(h, f, now.frame)))
+      return Printed(h, f, now, Picture(h).children(scene, Dust(h, f, now.frame)))
     },
   })
   return Film.composition({
