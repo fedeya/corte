@@ -919,45 +919,53 @@ const delivered = (options: MixOptions, apart: boolean): Stems => {
     window === undefined
       ? options
       : { ...options, video: { ...video, durationInFrames: window.totalFrames }, window: undefined }
-  const at = (gain: number) => run(whole, false, 10 ** (gain / 20))
-  const loudnessOf = (stems: Stems) => Meter.integrated(stems.audio.map(Meter.kWeighted))
+  // Each pass mixes the whole film and keeps only how loud it came out and the peak the limiter heard,
+  // so no more than one film's mix is held at once.
+  const pass = (gain: number) => {
+    const stems = run(whole, false, 10 ** (gain / 20))
+    return { gain, measured: Meter.integrated(stems.audio.map(Meter.kWeighted)), peak: stems.peak, stems }
+  }
   // The most a mix turned by `gain` dB may be turned, by the peak the limiter heard in it: none further
   // up when it's squashed already.
-  const mostFor = (gain: number, stems: Stems) =>
-    stems.peak > 0 ? gain + ceilingDb + Meter.squashing - 20 * Math.log10(stems.peak) : Number.POSITIVE_INFINITY
-  let mixed = at(0)
-  let most = Math.max(0, mostFor(0, mixed))
-  // The gain the last mix was turned by, in dB, how loud it came out, and how far its loudness moves
-  // for a decibel of gain.
-  let [gain, measured, slope] = [0, loudnessOf(mixed), 1]
-  const tried = [{ gain, measured, mixed }]
-  for (let pass = 1; pass < passes; pass++) {
-    if (!Number.isFinite(measured)) break
+  const mostFor = (gain: number, peak: number) =>
+    peak > 0 ? gain + ceilingDb + Meter.squashing - 20 * Math.log10(peak) : Number.POSITIVE_INFINITY
+  let last = pass(0)
+  // Silence, or a mix too quiet for BS.1770 to measure at all, is delivered as it's mixed.
+  if (!Number.isFinite(last.measured)) {
+    return window === undefined && !apart ? last.stems : run(options, apart, 1)
+  }
+  let most = Math.max(0, mostFor(0, last.peak))
+  // How far its loudness moves for a decibel of gain, and what each pass came out as.
+  let slope = 1
+  const tried: Array<{ readonly gain: number; readonly measured: number }> = [
+    { gain: last.gain, measured: last.measured },
+  ]
+  for (let count = 1; count < passes; count++) {
+    const { gain, measured } = last
+    if (Math.abs(loudness - measured) < tolerance && gain <= most) break
     // Turned down, a mix gets quieter by as much as it's turned at most, and by less while the limiter
     // was holding it: turned down by how far it's over, it lands on its loudness or still over it, so
     // it never falls past it into silence. Turned up, by how far it moved for the last turn.
     const next = Math.min(most, gain + (loudness - measured) / (measured > loudness ? 1 : slope))
-    if (Math.abs(loudness - measured) < tolerance && gain <= most) break
     if (Math.abs(next - gain) < 0.01) break
-    mixed = at(next)
-    const heard = loudnessOf(mixed)
-    slope = Math.min(1, Math.max(0.25, (heard - measured) / (next - gain)))
-    most = Math.min(most, Math.max(0, mostFor(next, mixed)))
-    ;[gain, measured] = [next, heard]
-    tried.push({ gain, measured, mixed })
+    last = pass(next)
+    slope = Math.min(1, Math.max(0.25, (last.measured - measured) / (next - gain)))
+    most = Math.min(most, Math.max(0, mostFor(next, last.peak)))
+    tried.push({ gain: last.gain, measured: last.measured })
   }
-  // The mix nearest its loudness among those its peaks let be, or, if a later mix found them louder
-  // than any of those let them be, one turned to where they do.
-  const fits = tried.filter((each) => each.gain <= most + 0.01 && Number.isFinite(each.measured))
-  const best = fits.reduce<(typeof fits)[number] | undefined>(
-    (nearest, each) =>
-      nearest === undefined || Math.abs(loudness - each.measured) < Math.abs(loudness - nearest.measured)
-        ? each
-        : nearest,
-    undefined,
+  // The pass nearest its loudness among those its peaks let be: if a later pass found them louder than
+  // the one it would be, one more, turned only as far as they let it.
+  const fits = tried.filter(({ gain, measured }) => gain <= most + 0.01 && Number.isFinite(measured))
+  if (last.gain > most + 0.01) {
+    last = pass(most)
+    fits.push(last)
+  }
+  const best = fits.reduce((nearest, each) =>
+    Math.abs(loudness - each.measured) < Math.abs(loudness - nearest.measured) ? each : nearest,
   )
-  const chosen = best ?? { gain: most, mixed: at(most) }
-  return window === undefined && !apart ? chosen.mixed : run(options, apart, 10 ** (chosen.gain / 20))
+  return window === undefined && !apart && best.gain === last.gain
+    ? last.stems
+    : run(options, apart, 10 ** (best.gain / 20))
 }
 
 /**

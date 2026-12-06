@@ -160,6 +160,20 @@ it.effect("turns a mix held hard by the limiter down to its loudness, and not pa
   }).pipe(Effect.provide(services)),
 )
 
+it.effect("delivers silence, and a mix too quiet for BS.1770 to measure, as they're mixed", () =>
+  Effect.gen(function* () {
+    const silent = yield* prepare(movie(Sound.play(sine("nothing", 0))), undefined)
+    const nothing = yield* Movie.listen(silent, { loudness: -14 })
+    expect(nothing.loudness).toBe(Number.NEGATIVE_INFINITY)
+    expect(nothing.truePeak).toBe(Number.NEGATIVE_INFINITY)
+    // -100 dBFS, under the -70 LUFS gate: left where it is, not turned up to the limiter.
+    const faint = yield* prepare(movie(Sound.play(sine("faint", 0.00001))), undefined)
+    const heard = yield* Movie.listen(faint, { loudness: -14 })
+    expect(heard.loudness).toBe(Number.NEGATIVE_INFINITY)
+    expect(heard.truePeak).toBeCloseTo(-100, 0)
+  }).pipe(Effect.provide(services)),
+)
+
 it.effect("measures the whole film: a span gets the film's gain, and sounds as it does in the film", () =>
   Effect.gen(function* () {
     // Quiet for two seconds, then 20 dB louder for two: the quiet half is gated out of the whole.
