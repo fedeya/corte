@@ -218,16 +218,18 @@ const Mixed = {
   fadeOut: Schema.optionalKey(FadeSchema),
   /** Where its envelopes and its fade in count from, when not its start: a nest's sound heard from partway. */
   origin: Schema.optionalKey(Moment.Moment),
+  /** Stopped before it would end, where its fade out rings to past the stop: no further than it would have played. */
+  ringsTo: Schema.optionalKey(Moment.Moment),
 }
 
 /**
  * A nest's clip that a sound or a line is heard through, as the film's time places it: its fades,
  * then its filters, gain and pan, after the sound's own. `start` is where its envelopes and fade in
- * count from, and `end` where it fades out by, from `stopped` when it was stopped before then.
+ * count from, and `end`, or `ringsTo` when it was stopped sooner, where its fade out ends.
  *
  * @category models
  */
-export const Through = Schema.Struct({ ...Span, ...Mixed, stopped: Schema.optionalKey(Moment.Moment) })
+export const Through = Schema.Struct({ ...Span, ...Mixed })
 export type Through = typeof Through.Type
 
 /**
@@ -413,7 +415,26 @@ export type Timing = typeof Timing.Type
 // The recording.
 // ---------------------------------------------------------------------------
 
-type Open<T extends { readonly end: Moment.Moment }> = Omit<T, "end"> & { end: Moment.Moment | undefined }
+type Open<T extends { readonly end: Moment.Moment }> = Omit<T, "end" | "ringsTo"> & {
+  end: Moment.Moment | undefined
+  ringsTo?: Moment.Moment
+}
+
+/**
+ * Where a placement stopped `at` rings to with its fade out: its fade's length past the stop, no
+ * further than `planned`, where it would have ended (none for a loop). Nothing rings when it has no
+ * fade out, or when it was stopped at or before its start, or at or past where it would have ended.
+ */
+export const ringsTo = (
+  { start, fadeOut }: { readonly start: Moment.Moment; readonly fadeOut?: ResolvedFade | undefined },
+  at: Moment.Moment,
+  planned: Moment.Moment | undefined,
+): Moment.Moment | undefined => {
+  if (fadeOut === undefined || !Moment.isGreaterThan(at, start)) return undefined
+  if (planned !== undefined && !Moment.isLessThan(at, planned)) return undefined
+  const rung = Moment.add(at, fadeOut.over)
+  return planned === undefined ? rung : Moment.min(planned, rung)
+}
 
 export interface OpenShot {
   readonly key: string
@@ -619,10 +640,8 @@ export const placedSounds = (recorder: Recorder) => {
     const seconds = (moment: Moment.Moment) => moment.flicks / Moment.flicksPerSecond
     // Stopped before its end, a clip fading out rings past the stop for as long as its fade, or as
     // long as it had left to play.
-    const heardEnd =
-      placement.stopped !== undefined && placement.fadeOut !== undefined
-        ? Moment.min(placement.ends, Moment.add(placement.stopped, placement.fadeOut.over))
-        : placement.end
+    const rung = placement.stopped === undefined ? undefined : ringsTo(placement, placement.stopped, placement.ends)
+    const heardEnd = rung ?? placement.end
     const shown = (Math.max(0, heardEnd.flicks - placement.start.flicks) / Moment.flicksPerSecond) * placement.rate
     const until = placement.from + shown
     // In the film, the moment the nest's second `time` plays at, and a moment of the nest's there.
@@ -660,7 +679,7 @@ export const placedSounds = (recorder: Recorder) => {
       filters: placement.filters,
       ...(placement.fadeIn === undefined ? {} : { fadeIn: placement.fadeIn }),
       ...(placement.fadeOut === undefined ? {} : { fadeOut: placement.fadeOut }),
-      ...(placement.stopped === undefined ? {} : { stopped: placement.stopped }),
+      ...(rung === undefined ? {} : { ringsTo: rung }),
     }
     // A sound's or a line's own place in the mix, and the clips it was heard through in the nest, as
     // the film's time places them; then this one.
@@ -671,6 +690,7 @@ export const placedSounds = (recorder: Recorder) => {
       readonly fadeIn?: ResolvedFade
       readonly fadeOut?: ResolvedFade
       readonly origin?: Moment.Moment
+      readonly ringsTo?: Moment.Moment
       readonly through?: ReadonlyArray<Through>
     }) => {
       const by = 1 / placement.rate
@@ -683,7 +703,7 @@ export const placedSounds = (recorder: Recorder) => {
         ...(outer.fadeIn === undefined ? {} : { fadeIn: shorter(outer.fadeIn) }),
         ...(outer.fadeOut === undefined ? {} : { fadeOut: shorter(outer.fadeOut) }),
         ...(outer.origin === undefined ? {} : { origin: mapped(outer.origin) }),
-        ...(outer.stopped === undefined ? {} : { stopped: mapped(outer.stopped) }),
+        ...(outer.ringsTo === undefined ? {} : { ringsTo: mapped(outer.ringsTo) }),
       }))
       return {
         gain: scaled(heard.gain, by),
@@ -691,6 +711,8 @@ export const placedSounds = (recorder: Recorder) => {
         ...(heard.fadeIn === undefined ? {} : { fadeIn: shorter(heard.fadeIn) }),
         ...(heard.fadeOut === undefined ? {} : { fadeOut: shorter(heard.fadeOut) }),
         origin: mapped(heard.origin ?? heard.start),
+        // No further than this clip plays it.
+        ...(heard.ringsTo === undefined ? {} : { ringsTo: Moment.min(mapped(heard.ringsTo), heardEnd) }),
         through: [...inner, clip],
       }
     }

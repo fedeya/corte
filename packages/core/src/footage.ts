@@ -292,7 +292,10 @@ const playVideo = Effect.fnUntraced(function* (video: Assets.VideoFile, options:
     recorder.sounds.push(record)
   }
   return yield* playing(video.name, start, end, from, rate, (at) => {
-    if (record !== undefined) record.end = at
+    if (record === undefined) return
+    record.end = at
+    const rung = Timeline.ringsTo(record, at, end)
+    if (rung !== undefined) record.ringsTo = rung
   })
 })
 

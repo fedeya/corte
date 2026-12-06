@@ -582,7 +582,11 @@ const playSound = Effect.fnUntraced(function* <P extends string>(sound: Sound<P>
     at,
     stop: Effect.gen(function* () {
       const here = yield* Timeline.now
-      if (record.end === undefined || Moment.isLessThan(here, record.end)) record.end = Moment.max(start, here)
+      if (record.end === undefined || Moment.isLessThan(here, record.end)) {
+        record.end = Moment.max(start, here)
+        const rung = Timeline.ringsTo(record, here, end)
+        if (rung !== undefined) record.ringsTo = rung
+      }
       yield* Deferred.succeed(stopped, undefined)
     }),
     ended: Effect.map(untilOrStopped(end), endsAt),
@@ -676,7 +680,10 @@ const loopSound = Effect.fnUntraced(function* (sound: Sound, options: LoopOption
   }
   recorder.sounds.push(record)
   const stop = Effect.map(Timeline.now, (stopped) => {
-    if (record.end === undefined) record.end = stopped
+    if (record.end !== undefined) return
+    record.end = stopped
+    const rung = Timeline.ringsTo(record, stopped, undefined)
+    if (rung !== undefined) record.ringsTo = rung
   })
   yield* Effect.addFinalizer(() => stop.pipe(Effect.provideService(Timeline.Timeline, recorder)))
   const looping: Looping = { start, stop }

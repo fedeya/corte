@@ -11,6 +11,7 @@ import {
   placementOf,
   type PlacementOptions,
   registerCast,
+  ringsTo,
   refuse,
   registerVoice,
   Timeline,
@@ -217,7 +218,11 @@ export const Voice =
       const stopped = yield* Deferred.make<void>()
       const cut = Effect.gen(function* () {
         const here = yield* now
-        if (record.end === undefined || Moment.isLessThan(here, record.end)) record.end = Moment.max(start, here)
+        if (record.end === undefined || Moment.isLessThan(here, record.end)) {
+          record.end = Moment.max(start, here)
+          const rung = ringsTo(record, here, end)
+          if (rung !== undefined) record.ringsTo = rung
+        }
         yield* Deferred.succeed(stopped, undefined)
       })
       const ended = Effect.map(Effect.raceFirst(until(end), Deferred.await(stopped)), () => record.end ?? end)

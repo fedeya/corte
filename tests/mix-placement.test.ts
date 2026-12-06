@@ -133,6 +133,19 @@ describe("a sound's place in the mix", () => {
     }),
   )
 
+  it.effect("plays nothing when stopped before it starts, whatever its fade out", () =>
+    Effect.gen(function* () {
+      const { at, timing } = yield* heard(
+        Effect.gen(function* () {
+          const track = yield* Sound.play(steady("later"), { offset: "1 second", fadeOut: "0.4 seconds" })
+          yield* track.stop
+        }),
+      )
+      expect(timing.sounds[0]?.ringsTo).toBeUndefined()
+      for (const second of [1, 1.2, 1.39]) expect(at(second)).toEqual([0, 0])
+    }),
+  )
+
   it.effect("fades a loop out where its Scope closes, ringing past it", () =>
     Effect.gen(function* () {
       const { at } = yield* heard(

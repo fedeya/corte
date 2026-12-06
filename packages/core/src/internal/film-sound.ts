@@ -89,23 +89,10 @@ const fadesOf = (
   return (at) => coming(at - from) * going(out - at)
 }
 
-/**
- * Where a placement's fade out ends, in seconds of the film: at its end, or, stopped before its
- * `natural` end, its fade's length after the stop, ringing past it, as far as it had left to play.
- */
-const outOf = (end: Moment.Moment, natural: number, fadeOut: ResolvedFade | undefined): number => {
-  const stopped = seconds(end)
-  if (fadeOut === undefined || stopped >= natural - 1e-9) return stopped
-  return Math.min(natural, stopped + Duration.toSeconds(fadeOut.over))
-}
-
 /** A nest's clip a sound or a line is heard through, as a stage of its way into the mix. */
 const stageOf = (outer: Through): Stage => {
   const origin = outer.origin ?? outer.start
-  const out =
-    outer.stopped !== undefined && outer.fadeOut !== undefined
-      ? seconds(outer.stopped) + Duration.toSeconds(outer.fadeOut.over)
-      : seconds(outer.end)
+  const out = seconds(outer.ringsTo ?? outer.end)
   return {
     fade: fadesOf(outer.fadeIn, outer.fadeOut, origin, out),
     filters: outer.filters,
@@ -208,10 +195,8 @@ const samplesOf = (
   const perSample = Moment.flicksPerSecond / rate
   // How far into its samples it starts, at their own rate.
   const into = Duration.toSeconds(placed.from) * own
-  // Where it would end if nothing stopped it, and where its fade out ends: stopped sooner, it rings
-  // past the stop as long as its fade.
-  const natural = placed.loop ? Number.POSITIVE_INFINITY : seconds(placed.start) + (length - into) / speed
-  const out = outOf(placed.end, natural, placed.fadeOut)
+  // Where its fade out ends: its end, or past a stop as far as it rings.
+  const out = seconds(placed.ringsTo ?? placed.end)
   const edges = fadesOf(placed.fadeIn, placed.fadeOut, placed.origin ?? placed.start, out)
   // What's heard of it: from the film's start, or its own, to the film's end, or its own.
   const first = Math.max(0, Math.ceil(placed.start.flicks / perSample))
@@ -295,9 +280,8 @@ const heardOf = (
   // Written at `rate`, each output sample is one of the take's: what's left of it is as many.
   const available = Math.floor((left * rate) / (own * speed))
   const first = Math.max(0, Math.ceil(line.start.flicks / perSample))
-  // Where it's heard to: its end, or in the mix, stopped sooner, its fade out's after it.
-  const natural = seconds(line.start) + available / rate
-  const out = ringing ? outOf(line.end, natural, line.fadeOut) : seconds(line.end)
+  // Where it's heard to: its end, or in the mix, stopped sooner, as far as its fade out rings.
+  const out = seconds((ringing ? line.ringsTo : undefined) ?? line.end)
   const last = Math.min(
     Math.ceil(Math.min(out * Moment.flicksPerSecond, filmEnd.flicks) / perSample),
     first + available,
