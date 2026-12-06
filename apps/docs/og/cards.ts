@@ -67,12 +67,10 @@ const program = Effect.gen(function* () {
     (card, index) =>
       Effect.gen(function* () {
         const input = path.join(scratch, `${index}.json`)
-        const png = path.join(scratch, `${index}.png`)
         const jpg = path.join(docs, "public", card.path)
         yield* fs.writeFileString(input, JSON.stringify(card.props))
-        yield* run("bun", [cli, "frame", composition, "--input", input, "--at", "0", "--output", png])
         yield* fs.makeDirectory(path.dirname(jpg), { recursive: true })
-        yield* run("ffmpeg", ["-loglevel", "error", "-y", "-i", png, "-q:v", "3", jpg])
+        yield* run("bun", [cli, "frame", composition, "--input", input, "--at", "0", "--output", jpg])
         yield* Console.log(card.path)
       }),
     { concurrency: 4, discard: true },
