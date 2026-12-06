@@ -13,6 +13,7 @@ import {
 } from "../rollo/cinema.ts"
 import { cards, darks, end, silences, slows } from "../rollo/marks.ts"
 import { parts } from "../rollo/reel.ts"
+import { told } from "../rollo/told.ts"
 import { SiteRoute } from "../routes.ts"
 
 // The home as the Clac cartoon. It opens on the stage before the show, Clac waiting in the light
@@ -34,22 +35,32 @@ const pixelOf = (second: number) => track.pixelAt(0, second)
 const lengthOf = (chapter: (typeof chapters)[number]) => pixelOf(chapter.to) - pixelOf(chapter.from)
 const startOf = (part: number) => parts.slice(0, part).reduce((sum, film) => sum + film.seconds, 0)
 
-/** Whether the window is held upright, a phone's, as it turns: the hero is staged for it then. */
-const Turning = Mount.makeStream("HomeTurning", {}, (_node: HTMLElement) =>
-  Stream.callback<boolean>((queue) =>
+/**
+ * How the window is, as it changes: held upright, a phone's, when the hero is staged for it; and
+ * whether the reader asked for less motion, when the hero's loop holds still on its first frame.
+ */
+const Watching = Mount.makeStream("HomeWatching", {}, (_node: HTMLElement) =>
+  Stream.callback<{ readonly upright: boolean; readonly still: boolean }>((queue) =>
     Effect.gen(function* () {
-      const query = window.matchMedia(upright)
-      const changed = () => Queue.offerUnsafe(queue, query.matches)
+      const queries = {
+        upright: window.matchMedia(upright),
+        still: window.matchMedia("(prefers-reduced-motion: reduce)"),
+      }
+      const changed = () => Queue.offerUnsafe(queue, { upright: queries.upright.matches, still: queries.still.matches })
       changed()
-      query.addEventListener("change", changed)
-      yield* Effect.addFinalizer(() => Effect.sync(() => query.removeEventListener("change", changed)))
+      for (const query of Object.values(queries)) query.addEventListener("change", changed)
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          for (const query of Object.values(queries)) query.removeEventListener("change", changed)
+        }),
+      )
     }),
   ),
 )
 
 const HomeMessage = UiSchema.TaggedEnum({
   Opened: { sound: Schema.Boolean, cut: Schema.Boolean },
-  Turned: { upright: Schema.Boolean },
+  Watched: { upright: Schema.Boolean, still: Schema.Boolean },
   Showed: { part: Schema.Finite, end: Schema.Boolean, turned: Schema.Boolean, heard: Schema.Boolean },
   ClickedSound: {},
 })
@@ -217,17 +228,28 @@ export const Home = Html.component({
      * until the page is open: the hero waits for it, so a phone never loads the wide one first.
      */
     upright: Schema.NullOr(Schema.Boolean),
+    /** Whether the reader asked for less motion: then the hero's loop doesn't play. */
+    still: Schema.Boolean,
   }),
   message: HomeMessage,
 }).make({
-  init: () => ({ part: 0, end: false, turned: false, sound: false, heard: false, cut: false, upright: null }),
+  init: () => ({
+    part: 0,
+    end: false,
+    turned: false,
+    sound: false,
+    heard: false,
+    cut: false,
+    upright: null,
+    still: false,
+  }),
   update: {
     Opened: ($, { sound, cut }) => $.evolve({ sound, cut }),
-    Turned: ($, { upright }) => $.evolve({ upright }),
+    Watched: ($, { upright, still }) => $.evolve({ upright, still }),
     Showed: ($, showing) => $.evolve({ ...showing, cut: $.model.cut || showing.end }),
     ClickedSound: ($) => $.evolve({ sound: !$.model.sound }),
   },
-  view: (h, { end: atEnd, sound, heard, cut, upright: tall }) => {
+  view: (h, { end: atEnd, sound, heard, cut, upright: tall, still }) => {
     const start = SiteRoute.print(SiteRoute.Guide({ params: { slug: "getting-started" } }))
     /** A chapter of the cartoon: a dark theatre the length of its scroll, its screen held in view. */
     const Chapter = (index: number) => {
@@ -251,7 +273,7 @@ export const Home = Html.component({
                       .attrs({
                         src: `/rollo/hero/${cut ? "known" : "stage"}${tall ? "-tall" : ""}.mp4`,
                         poster: `/rollo/hero/${cut ? "known" : "stage"}${tall ? "-tall" : ""}.jpg`,
-                        autoplay: "",
+                        ...(still ? {} : { autoplay: "" }),
                         loop: "",
                         muted: "",
                         playsinline: "",
@@ -335,8 +357,19 @@ export const Home = Html.component({
       .onMount(Projection({ sound }).pipe(Mount.map((showing) => HomeMessage.Showed(showing))))
       .children(
         h.div.onMount(ReadPage().pipe(Mount.map((opened) => HomeMessage.Opened(opened)))).children(),
-        h.div.onMount(Turning().pipe(Mount.map((matches) => HomeMessage.Turned({ upright: matches })))).children(),
+        h.div.onMount(Watching().pipe(Mount.map((window) => HomeMessage.Watched(window)))).children(),
         Chapter(0),
+        // The cartoon in words, for a screen reader: the canvas says nothing.
+        h.section
+          .class("visually-hidden")
+          .children(
+            h.h2.children("The cartoon, told"),
+            h.ol.children(
+              ...told.map((beat) =>
+                "card" in beat ? h.li.children(h.q.children(beat.card)) : h.li.children(beat.happens),
+              ),
+            ),
+          ),
       )
   },
 })

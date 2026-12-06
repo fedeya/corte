@@ -19,6 +19,12 @@ export const LostFace = Mount.makeStream("LostFace", {}, (node: HTMLElement) =>
       const video = node.querySelector<HTMLVideoElement>(".lost-sorry")
       const caught = node.querySelector<HTMLVideoElement>(".lost-caught")
       if (video === null || caught === null) return
+      // Asked for less motion, the reader gets Clac still, sweet, and no flash of the other face.
+      if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+        video.pause()
+        video.currentTime = 0
+        return
+      }
       let handle = 0
       const watch = (_now: number, frame: VideoFrameCallbackMetadata) => {
         if (frame.mediaTime >= dark.from && frame.mediaTime < dark.to) {
