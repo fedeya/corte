@@ -190,6 +190,15 @@ describe("corte find", () => {
         })
         expect(beyond.answer).toHaveProperty("changes.length", 1)
         yield* fs.writeFileString(`${folder}/Film.ts`, film)
+        // A recording in a transport stream, `.mts` as a TypeScript file can be named, is a recording:
+        // only --footage makes a file a film. A film without it, or a recording with it, says so.
+        yield* ffmpeg(folder, ["-i", "screen.mp4", "-c", "copy", "-f", "mpegts", "screen.mts"])
+        const stream = yield* corte(folder, ["find", "screen.mts", "--changes"])
+        expect(stream.answer).toMatchObject({ ok: true, changes: [{ box: first }, { box: second }] })
+        const unsaid = yield* corte(folder, ["find", "Film.ts", "--changes"])
+        expect(unsaid.answer).toMatchObject({ ok: false, message: expect.stringContaining("--footage Screen") })
+        const notFilm = yield* corte(folder, ["find", "screen.mp4", "--footage", "Recording", "--changes"])
+        expect(notFilm.answer).toMatchObject({ ok: false, message: expect.stringContaining("give the film") })
         // A video the film doesn't declare, by the names it does.
         const unknown = yield* corte(folder, ["find", "Film.ts", "--footage", "Screen", "--changes"])
         expect(unknown.code).not.toBe(0)

@@ -64,6 +64,8 @@ export class StillHasNoChangesError extends Schema.TaggedError<StillHasNoChanges
   }
 }
 
+// A film is a TypeScript file; `.ts` and `.mts` are also a transport stream's, a recording's, so
+// only `--footage` says a file is a film, and the name only words what went wrong.
 const isFilm = (file: string) => /\.(?:[cm]?tsx?)$/i.test(file)
 
 /** What the file holds that was asked for: its changes, where the text shows. */
@@ -156,8 +158,19 @@ export const find = Command.make(
     function* ({ file: target, input, nest, footage, text, reader, changes: wantChanges, region, scene, range }) {
       const path = yield* Path.Path
       const shownFile = yield* near(target)
-      if (!isFilm(target)) {
-        const media = yield* Media.probe(target)
+      if (Option.isNone(footage)) {
+        const media = yield* Media.probe(target).pipe(
+          Effect.catchTag("MediaError", (error) =>
+            Effect.fail(
+              isFilm(target)
+                ? new Media.MediaError({
+                    file: shownFile,
+                    reason: `${error.reason}. If it's a film, say which of its videos to look in, --footage Screen`,
+                  })
+                : error,
+            ),
+          ),
+        )
         if (wantChanges && media.kind === "image") return yield* new StillHasNoChangesError({ file: shownFile })
         const looked = yield* regionIn(media, region)
         const found = yield* look(media, looked, {
@@ -216,10 +229,10 @@ export const find = Command.make(
         )
       }
       // Through a film: where it draws the footage, frame by frame, and the video's frame it shows.
-      if (Option.isNone(footage)) {
+      if (!isFilm(target)) {
         return yield* new Media.MediaError({
           file: shownFile,
-          reason: "it's a film: say which of its videos to look in, --footage Screen",
+          reason: "--footage looks in the videos a film draws: give the film, Film.ts, or leave --footage out",
         })
       }
       const name = footage.value
