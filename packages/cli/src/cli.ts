@@ -385,16 +385,18 @@ const filmAudio = (timing: Film.Timing, video: Composition.Spec): ReadonlyArray<
   })
   // Between two frames, one that ends as it starts would still span the frame it's in; one at no gain
   // is placed, and plays nothing.
-  const heardAt = (placed: Pick<Film.Timing["sounds"][number], "start" | "end" | "gain" | "through">) =>
-    !FilmSound.unheard(placed) && Moment.isGreaterThan(placed.end, placed.start)
+  // Heard to its end, or past a stop as far as its fade out rings.
+  const heardTo = (placed: Pick<Film.Timing["sounds"][number], "end" | "ringsTo">) => placed.ringsTo ?? placed.end
+  const heardAt = (placed: Pick<Film.Timing["sounds"][number], "start" | "end" | "ringsTo" | "gain" | "through">) =>
+    !FilmSound.unheard(placed) && Moment.isGreaterThan(heardTo(placed), placed.start)
   const heard: ReadonlyArray<Heard> = [
     ...timing.sounds
       .filter(heardAt)
-      .map((sound) => ({ ...span(sound.start, sound.end), role: sound.role, source: sound.sound })),
+      .map((sound) => ({ ...span(sound.start, heardTo(sound)), role: sound.role, source: sound.sound })),
     ...timing.lines
       .filter(heardAt)
       .map((line) => ({
-        ...span(line.start, line.end),
+        ...span(line.start, heardTo(line)),
         role: "dialogue" as const,
         ...(line.speaker === undefined ? {} : { speaker: line.speaker }),
         caption: line.caption ?? line.text,

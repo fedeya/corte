@@ -343,17 +343,22 @@ const line = yield* Narrator.say("And the payoff.")         // { start, end }: a
   from its chorus. **A sound isn't cut at its shot's end**: a whoosh across a cut, a sound that
   leads the next shot in (a J-cut) or trails one out (an L-cut), a reverb tail, a riser into the
   next shot need nothing but the moment they start.
-- **`Sound.loop(sound, { role, gain, pan, fadeIn, fadeOut, filters })`** repeats until its Scope
+- **`Sound.loop(sound, { role, rate, gain, pan, fadeIn, fadeOut, filters })`** repeats until its Scope
   closes: its shot's, or the film's when it starts outside every shot, as a score's bed does.
 - **A placement's place in the mix**, the same on `Sound.play`, `Sound.loop`, `Footage.play` and
   `say`: `gain` (1 as it is, 0 none), `pan` (-1 left, 1 right, 0 the middle), `fadeIn` and
   `fadeOut` (`"0.5 seconds"` or `{ over, easing }`, before its filters, so a tail rings out), and
-  `filters`. `gain` and `pan` may be **envelopes**, points counted from where it starts, held
-  before the first and after the last, a gain moving in decibels: a car going by is
-  `pan: [["0 seconds", -1], ["2 seconds", 1, "easeInOut"]]`. A sound stopped early, or a loop
-  whose Scope closes, fades out from the stop over `fadeOut`, ringing past it. `rate` plays a
-  sound faster or slower, pitch following; `trimStart` and its points count in its own time.
-  `role` sends it out as another role than its own.
+  `filters`. `gain` and `pan` may be **envelopes**, points `[at, value, easing?]` counted from
+  where it starts, held before the first and after the last, a gain moving in decibels. Put a
+  point **at a point by name** rather than a Duration when it belongs to the sound: `"start"`,
+  `"end"`, or one the sound names, as a whoosh's `"peak"`; a line's and a clip's `"start"` and
+  `"end"`. Then a longer sound, another `rate` or a line's new take keeps it on the sound: a car
+  going by is `pan: [["start", -1], ["end", 1, "easeInOut"]]`. A Duration is words,
+  `"1 second"`: a bare number doesn't compile. A sound stopped early, or a loop whose Scope
+  closes, fades out from the stop over `fadeOut`, ringing past it; a fade out ends by the film's
+  end at the latest, so a score playing to the end is heard fading. `rate` plays a sound faster or
+  slower, pitch following; `trimStart` and its points count in its own time. `role` sends it out
+  as another role than its own.
 - **`Foley`, corte's catalog of sound effects**, synthesized, nothing to license, each a function
   of its options: the hits and clicks `Foley.impact()`, `chop`, `clack`, `click`, `snip`, `pop`,
   `shing`, `zap`, `powerDown`, each with a `rate`, as a tape's (2 an octave up and half as long), and

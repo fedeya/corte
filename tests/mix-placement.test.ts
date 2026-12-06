@@ -1,7 +1,8 @@
 import { describe, expect, it } from "@effect/vitest"
-import { Duration, Effect, Schema } from "effect"
+import { Duration, Effect, Layer, Schema } from "effect"
 import { Composition, Film, Footage, Moment, Sound, Speech, Video } from "corte"
 import { soundtrack } from "../packages/core/src/internal/film-sound.ts"
+import { GainSchema, PanSchema } from "../packages/core/src/internal/level.ts"
 import { mix, sampleRate } from "../packages/core/src/render/soundtrack.ts"
 import { services } from "./support.ts"
 import { stereoPcm16 } from "./fixtures/wav.ts"
@@ -172,6 +173,98 @@ describe("a sound's place in the mix", () => {
     }),
   )
 
+  it.effect("puts a point on one of the sound's own by name, where it plays at its rate and trim", () =>
+    Effect.gen(function* () {
+      // Its hit, a second in, trimmed by half a second and played twice as fast: a quarter second in.
+      const { at, timing } = yield* heard(
+        Sound.play(steady("fast"), {
+          rate: 2,
+          trimStart: "0.5 seconds",
+          pan: [
+            ["start", -1],
+            ["hit", 1],
+          ],
+        }),
+      )
+      const pan = timing.sounds[0]?.pan
+      expect(typeof pan === "number" ? pan : pan?.map(([time, value]) => [Duration.toSeconds(time), value])).toEqual([
+        [0, -1],
+        [0.25, 1],
+      ])
+      expect(at(0.5)[0]).toBeCloseTo(0, 6)
+      expect(at(0.5)[1]).toBeCloseTo(level, 6)
+      // Its end follows its length: a longer sound's end is later.
+      const long = yield* heard(
+        Sound.play(steady("long", 3), {
+          gain: [
+            ["start", 1],
+            ["end", 0.5],
+          ],
+        }),
+        3,
+      )
+      const gain = long.timing.sounds[0]?.gain
+      expect(typeof gain === "number" ? gain : gain?.map(([time]) => Duration.toSeconds(time))).toEqual([0, 3])
+    }),
+  )
+
+  it.effect("fades out by the film's end a loop that plays to it", () =>
+    Effect.gen(function* () {
+      // The shot, and the film, end two seconds in, where the loop's Scope closes.
+      const { at } = yield* heard(
+        Effect.scoped(
+          Effect.andThen(Sound.loop(short("bed", 0.3), { fadeOut: "1 second" }), Effect.sleep("2 seconds")),
+        ),
+        0,
+      )
+      expect(at(0.9)[0]).toBeCloseTo(middle, 6)
+      expect(at(1.5)[0]).toBeCloseTo(middle * 10 ** (-30 / 20), 6)
+    }),
+  )
+
+  it.effect("loops at a rate", () =>
+    Effect.gen(function* () {
+      const { timing } = yield* heard(Effect.scoped(Sound.loop(short("bed", 0.3), { rate: 2 })))
+      expect(timing.sounds[0]).toMatchObject({ loop: true, rate: 2 })
+    }),
+  )
+
+  it("keeps in the timing a gain from 0 up and a pan from -1 to 1, their points in order", () => {
+    expect(Schema.is(GainSchema)(-1)).toBe(false)
+    expect(Schema.is(PanSchema)(1.5)).toBe(false)
+    expect(
+      Schema.is(GainSchema)([
+        [Duration.seconds(1), 1],
+        [Duration.seconds(0.5), 0],
+      ]),
+    ).toBe(false)
+    expect(
+      Schema.is(PanSchema)([
+        [Duration.zero, -1],
+        [Duration.seconds(1), 1, "easeIn"],
+      ]),
+    ).toBe(true)
+  })
+
+  it("takes a Duration in words, not a bare number, and eases the way to a point, not to the first", () => {
+    const options: ReadonlyArray<Sound.PlayOptions<"hit">> = [
+      // @ts-expect-error: a bare number is milliseconds
+      { pan: [[0, -1]] },
+      // @ts-expect-error: a bare number is milliseconds
+      { fadeIn: 2 },
+      // @ts-expect-error: nothing comes before the first point to ease from
+      { gain: [["start", 0, "easeIn"]] },
+      {
+        pan: [
+          ["start", -1],
+          ["1 second", 1, "easeOut"],
+        ],
+        fadeOut: { over: "0.5 seconds", easing: "easeIn" },
+      },
+    ]
+    expect(options).toHaveLength(4)
+  })
+
   it.effect("goes out as the role it's given, over its own", () =>
     Effect.gen(function* () {
       const { timing } = yield* heard(Sound.play(steady("sting"), { role: "music" }))
@@ -188,8 +281,7 @@ describe("a sound's place in the mix", () => {
           ["0.5 seconds", 0],
         ] as const,
       },
-      detail:
-        '"bad" plays at a gain with a point at 500ms after one at 1s: points go in order: a gain is a number from 0 up',
+      detail: '"bad" plays at a gain with a point at 500ms after one at 1s: points go in order',
     },
     {
       options: { gain: [["0 seconds", -1]] as const },
@@ -197,7 +289,26 @@ describe("a sound's place in the mix", () => {
     },
     {
       options: { fadeIn: Duration.infinity },
-      detail: '"bad" plays with a fade in over Infinity: a fade takes a finite Duration from 0 up',
+      detail: '"bad" plays with a fade in over Infinity: a fade takes a finite Duration from 0 up, as "1 second"',
+    },
+    {
+      options: { trimStart: "1.5 seconds", pan: [["hit", 1]] },
+      detail: '"bad" plays at a pan with a point at "hit", 1s into it, which its trimStart of 1s 500ms cuts',
+    },
+    {
+      options: {
+        pan: [
+          ["end", -1],
+          ["hit", 1],
+        ],
+      },
+      detail: '"bad" plays at a pan with a point at "hit" (1s) after one at "end" (2s): points go in order',
+    },
+    {
+      // @ts-expect-error: "peek" isn't one of its points
+      options: { pan: [["peek", 1]] },
+      detail:
+        '"bad" plays at a pan with a point at "peek": a point\'s time is a Duration from 0 up, as "1 second", or a point by name: "start", "end", "hit"',
     },
   ])("refuses $detail", ({ options, detail }) =>
     Effect.gen(function* () {
@@ -241,6 +352,25 @@ describe("a line's place in the mix", () => {
       expect(at(0.75)[0]).toBeCloseTo(0, 6)
       expect(at(0.75)[1]).toBeCloseTo(8192 / 32_767, 3)
       expect(at(0.25)[1]).toBeCloseTo((8192 / 32_767) * 10 ** (-30 / 20), 3)
+    }),
+  )
+
+  it.effect("puts a point at a line's end, which follows its take", () =>
+    Effect.gen(function* () {
+      const layout = yield* Film.layout(
+        Film.shot(
+          Black,
+          Caller.say("Are you there?", {
+            pan: [
+              ["start", -1],
+              ["end", 1],
+            ],
+          }),
+        ),
+      ).pipe(Effect.provide(Layer.merge(Caller.toLayer(steadyVoice), services)))
+      const pan = layout.timing.lines[0]?.pan
+      // Its take lasts a second.
+      expect(typeof pan === "number" ? pan : pan?.map(([time]) => Duration.toSeconds(time))).toEqual([0, 1])
     }),
   )
 })
@@ -309,6 +439,8 @@ describe("a nest's clip in the mix", () => {
                   return { clip: played }
                 }),
               )
+              // The film goes on past the clip, so its end ends no fade.
+              yield* Film.shot(Black, Effect.sleep("1 second"))
             }),
         }),
         undefined,
@@ -344,6 +476,21 @@ describe("a nest's clip in the mix", () => {
       // Halfway through its fade, 30 dB down, and silent past it.
       expect(at(0.0)[0]).toBeCloseTo(middle * 10 ** (-30 / 20), 4)
       expect(at(0.3)[0]).toBe(0)
+    }),
+  )
+
+  it.effect("puts a point at a clip's end", () =>
+    Effect.gen(function* () {
+      // A clip of the first second of the nest, its pan from the left at its start to the right at
+      // its end: the middle halfway.
+      const at = yield* nested(Sound.play(steady("hum")), {
+        to: "1 second",
+        pan: [
+          ["start", -1],
+          ["end", 1],
+        ],
+      })
+      expect(at(0.5)[0]).toBeCloseTo(at(0.5)[1] ?? 0, 6)
     }),
   )
 

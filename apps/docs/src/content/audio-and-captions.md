@@ -153,9 +153,11 @@ Where a sound, a clip of footage or a line sits in the mix is said where it's pl
 
 - `gain`: how loud, 1 as it is and 0 for none.
 - `pan`: from -1, the left, to 1, the right; the middle by default.
-- `fadeIn` and `fadeOut`: how long it takes to come in from silence and go back to it, `"0.5 seconds"`, or `{ over: "2 seconds", easing: "easeOut" }`. A sound stopped before its end, or a loop whose Scope closes, fades out from there, ringing past the stop.
+- `fadeIn` and `fadeOut`: how long it takes to come in from silence and go back to it, `"0.5 seconds"`, or `{ over: "2 seconds", easing: "easeOut" }`. A sound stopped before its end, or a loop whose Scope closes, fades out from there, ringing past the stop. A fade out ends by the film's end at the latest, so a score that plays to the end is heard fading.
 
 `gain` and `pan` can move: give points `[at, value]` or `[at, value, easing]` instead of a number, counted from where the sound starts, as an animation's keyframes are. Before the first point the value is the first's, and after the last it stays at the last's. A gain moves in decibels, so a fade sounds even.
+
+A point's `at` is a Duration, `"1 second"`, or a point by name: a sound's `"start"`, its `"end"` and the points it names, as a whoosh's `"peak"`; a line's or a clip's `"start"` and `"end"`. A point by name stays on the sound when it's revised: a longer whoosh, another `rate`, a line's new take. Durations are words, since a bare number would be milliseconds.
 
 ```ts
 import { Effect } from "effect"
@@ -166,10 +168,10 @@ const Road = Video.view({ name: "Road", view: (h) => h.group() })
 export const timeline = Film.shot(
   Road,
   Effect.gen(function* () {
-    // A car going by: in from the left, loudest in the middle, out to the right.
+    // A car going by: in from the left, loudest at its peak, out to the right by its end.
     yield* Sound.play(Foley.whoosh({ length: "2 seconds" }), {
-      pan: [["0 seconds", -1], ["2 seconds", 1, "easeInOut"]],
-      gain: [["0 seconds", 0.3], ["1 second", 1], ["2 seconds", 0.3]],
+      pan: [["start", -1], ["end", 1, "easeInOut"]],
+      gain: [["start", 0.3], ["peak", 1], ["end", 0.3]],
     })
     yield* Effect.sleep("2 seconds")
   }),

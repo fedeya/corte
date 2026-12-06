@@ -404,22 +404,25 @@ export interface Playing<P extends string> {
  * Where a sound is placed: which of its points lines up with now, `sync`, how far off, `offset`, how
  * much of its start isn't heard, `trimStart`, how fast it plays, `rate`, the role it goes out as,
  * `role`, and its place in the mix: `gain`, `pan`, `fadeIn`, `fadeOut` and `filters`. Its `gain` and
- * its `pan` may move, as points counted from its start: a car going by is
- * `pan: [["0 seconds", -1], ["2 seconds", 1]]`.
+ * its `pan` may move, as points counted from where it's heard from, each at a Duration or at one of
+ * its points by name, `"start"`, `"end"` or one it names, so a longer sound or another rate keeps
+ * them on it: a car going by is `pan: [["start", -1], ["end", 1]]`.
  *
  * ```ts
  * import { Foley, Sound } from "corte"
  *
- * export const by = Sound.play(Foley.whoosh(), {
- *   pan: [["0 seconds", -1], ["1 second", 1, "easeInOut"]],
- *   gain: [["0 seconds", 0.2], ["0.5 seconds", 1], ["1 second", 0.2]],
+ * // Its peak on now, coming from the left, loudest there, gone right by its end.
+ * export const by = Sound.play(Foley.whoosh({ length: "1.5 seconds" }), {
+ *   sync: "peak",
+ *   pan: [["start", -1], ["end", 1, "easeInOut"]],
+ *   gain: [["start", 0.2], ["peak", 1], ["end", 0.2]],
  *   fadeOut: "0.2 seconds",
  * })
  * ```
  *
  * @category models
  */
-export interface PlayOptions<P extends string> extends Timeline.PlacementOptions {
+export interface PlayOptions<P extends string> extends Timeline.PlacementOptions<Point<P>> {
   /** The point that plays now: the sound's start by default, its end, or one it names. */
   readonly sync?: Point<P> | undefined
   /** From now; negative is before, as a sound that leads into a cut. */
@@ -432,7 +435,7 @@ export interface PlayOptions<P extends string> extends Timeline.PlacementOptions
   /**
    * How many of its seconds it plays a film second, from 0.1 to 10: 2 twice as fast and an octave
    * higher, as a tape's. `trimStart` and its points count in its own time, its envelopes and fades
-   * in the film's.
+   * in the film's; an envelope's point at one of its points by name is where that point plays.
    */
   readonly rate?: number | undefined
   /** The role it goes out as, instead of its own: a chime that is music in this scene. */
@@ -539,11 +542,25 @@ const playSound = Effect.fnUntraced(function* <P extends string>(sound: Sound<P>
   }
   const offset = options.offset === undefined ? Duration.zero : yield* offsetFrom(sound, options.offset)
   const rate = yield* rateOf(sound, options.rate)
-  const placement = yield* Timeline.placementOf(`"${sound.name}" plays`, `"${sound.name}"`, options)
-  Timeline.registerSound(recorder, sound)
-  const here = yield* Timeline.now
   // Its own time in the film's: played faster, each of its seconds takes less of the film.
   const inFilm = (duration: Duration.Duration) => Duration.seconds(Duration.toSeconds(duration) / rate)
+  // Its points, where an envelope may name them: in the film, from where it's heard.
+  const named = new Map<string, Duration.Duration | string>([
+    ["start", Duration.zero],
+    ["end", inFilm(Duration.subtract(length, trim))],
+  ])
+  for (const [point, at] of sound.points) {
+    const into = Duration.min(at, length)
+    named.set(
+      point,
+      Duration.isLessThan(into, trim)
+        ? `${Duration.format(into)} into it, which its trimStart of ${Duration.format(trim)} cuts`
+        : inFilm(Duration.subtract(into, trim)),
+    )
+  }
+  const placement = yield* Timeline.placementOf(`"${sound.name}" plays`, `"${sound.name}"`, options, named)
+  Timeline.registerSound(recorder, sound)
+  const here = yield* Timeline.now
   // Where the sound's own start falls, heard or not.
   const zero = Moment.subtract(Moment.add(here, offset), inFilm(synced))
   const start = Moment.add(zero, inFilm(trim))
@@ -614,7 +631,8 @@ export interface Looping {
 
 /**
  * A loop's place in the mix: `gain`, `pan`, `fadeIn`, `fadeOut`, which starts where its Scope closes
- * or it's stopped and rings past it, and `filters`; and the role it goes out as, `role`.
+ * or it's stopped and rings past it, by the film's end at the latest, and `filters`; the role it goes
+ * out as, `role`; and how fast it plays, `rate`. Its envelopes' points are Durations from its start.
  *
  * ```ts
  * import { Effect } from "effect"
@@ -635,6 +653,8 @@ export interface Looping {
  * @category models
  */
 export interface LoopOptions extends Timeline.PlacementOptions {
+  /** How many of its seconds it plays a film second, from 0.1 to 10, as `play`'s `rate`. */
+  readonly rate?: number | undefined
   /** The role it goes out as, instead of its own. */
   readonly role?: Timeline.Role | undefined
 }
@@ -666,6 +686,7 @@ export function loop(
 const loopSound = Effect.fnUntraced(function* (sound: Sound, options: LoopOptions) {
   const recorder = yield* Timeline.Timeline
   yield* lengthOf(sound)
+  const rate = yield* rateOf(sound, options.rate)
   const placement = yield* Timeline.placementOf(`"${sound.name}" loops`, `"${sound.name}"`, options)
   Timeline.registerSound(recorder, sound)
   const start = yield* Timeline.now
@@ -677,6 +698,7 @@ const loopSound = Effect.fnUntraced(function* (sound: Sound, options: LoopOption
     from: Duration.zero,
     ...placement,
     loop: true,
+    ...(rate === 1 ? {} : { rate }),
   }
   recorder.sounds.push(record)
   const stop = Effect.map(Timeline.now, (stopped) => {

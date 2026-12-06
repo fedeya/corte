@@ -16,8 +16,10 @@ import {
   FadeSchema,
   gainRange,
   isSilent,
+  GainSchema,
   type Level,
-  LevelSchema,
+  PanSchema,
+  type PointTimes,
   panRange,
   type Resolved,
   type ResolvedFade,
@@ -209,9 +211,9 @@ export type NestFade = typeof NestFade.Type
  * `origin`, where it starts unless it says; its fades, in and out, at its edges, before its filters.
  */
 const Mixed = {
-  gain: LevelSchema,
+  gain: GainSchema,
   /** From -1, left, to 1, right: the middle when it has none. */
-  pan: Schema.optionalKey(LevelSchema),
+  pan: Schema.optionalKey(PanSchema),
   filters: Schema.Array(Filter),
   fadeIn: Schema.optionalKey(FadeSchema),
   /** Over the last of it; stopped before its end, from where it's stopped, ringing past it. */
@@ -740,7 +742,8 @@ export const placedSounds = (recorder: Recorder) => {
       const start = inFilm(played.from)
       const end = inFilm(Math.max(played.from, Math.min(played.to, seconds(heard.end))))
       const rings = played.to > seconds(heard.end) ? inFilm(played.to) : undefined
-      const fades = heard.fadeOut === undefined ? undefined : mapped(heard.fadesBy ?? to)
+      // By the nest's end at the latest, as a fade out is by the film's.
+      const fades = heard.fadeOut === undefined ? undefined : mapped(Moment.min(heard.fadesBy ?? to, nest.timing.end))
       const out = rings ?? end
       return {
         played,
@@ -943,17 +946,39 @@ export const filtersOf = (
 }
 
 /**
- * Where something plays in the mix, as a film says it: its gain and pan, a number or points over
- * time from where it starts, its fades at its edges, and what it goes through.
+ * Where a sound, a clip or a line plays in the mix, said where it's placed: `gain`, from 0 up, and
+ * `pan`, from -1, left, to 1, right, each a number or an `Envelope` counted from where it starts,
+ * its points at a Duration from there or at a point of what it moves by name, `At`, as a sound's
+ * `"peak"` or its `"end"`, so they follow it when it's revised; `fadeIn` and `fadeOut` at its edges,
+ * before its filters, so a reverb's tail still rings out; and the `filters` it goes through.
+ *
+ * A gain moves in decibels, so a fade sounds even. Stopped before its end, or a loop whose Scope
+ * closes, it fades out over `fadeOut` from there, ringing past the stop. A fade out ends by the
+ * film's end at the latest: a score that plays to the end fades over its last `fadeOut`.
+ *
+ * ```ts
+ * import { Foley, Sound } from "corte"
+ *
+ * // A car going by: in from the left, loudest at its peak, out to the right by its end.
+ * export const by = Sound.play(Foley.whoosh({ length: "2 seconds" }), {
+ *   pan: [["start", -1], ["end", 1, "easeInOut"]],
+ *   gain: [["start", 0.3], ["peak", 1], ["end", 0.3]],
+ * })
+ * ```
+ *
+ * @category models
  */
-export interface PlacementOptions {
+export interface PlacementOptions<At extends string = never> {
   /** How loud: 1 as it is, 0 for none. A number, or points over time, which move in decibels. */
-  readonly gain?: Level | undefined
+  readonly gain?: Level<At> | undefined
   /** From -1, left, to 1, right: the middle by default. A number, or points over time. */
-  readonly pan?: Level | undefined
+  readonly pan?: Level<At> | undefined
   /** How long it takes to come in from silence at its start. */
   readonly fadeIn?: FadeInput | undefined
-  /** How long it takes to go to silence at its end, or from where it's stopped, ringing past it. */
+  /**
+   * How long it takes to go to silence at its end, or from where it's stopped, ringing past it; by
+   * the film's end at the latest.
+   */
   readonly fadeOut?: FadeInput | undefined
   /** What it goes through before it's mixed, in order: `Futz.radio()`, or filters of your own. */
   readonly filters?: ReadonlyArray<Filter> | undefined
@@ -973,11 +998,16 @@ export interface Placement {
  * `"film/Narrator" says "Hi."`, and `who` goes through its filters, as `"thud"` or `"Hi."`. A value no
  * mix keeps fails with what it is and what it may be.
  */
-export const placementOf = Effect.fnUntraced(function* (says: string, who: string, options: PlacementOptions) {
-  const gain = resolve(options.gain ?? 1, gainRange, "a gain")
-  if (typeof gain === "string") return yield* refuse("gain", `${says} at ${gain}: a gain is a number from 0 up`)
-  const pan = options.pan === undefined ? undefined : resolve(options.pan, panRange, "a pan")
-  if (typeof pan === "string") return yield* refuse("pan", `${says} at ${pan}: a pan is from -1, left, to 1, right`)
+export const placementOf = Effect.fnUntraced(function* (
+  says: string,
+  who: string,
+  options: PlacementOptions<string>,
+  named: PointTimes = new Map(),
+) {
+  const gain = resolve(options.gain ?? 1, gainRange, "a gain", named)
+  if (typeof gain === "string") return yield* refuse("gain", `${says} at ${gain}`)
+  const pan = options.pan === undefined ? undefined : resolve(options.pan, panRange, "a pan", named)
+  if (typeof pan === "string") return yield* refuse("pan", `${says} at ${pan}`)
   const fadeIn = options.fadeIn === undefined ? undefined : resolveFade(options.fadeIn, "a fade in")
   if (typeof fadeIn === "string") return yield* refuse("fade", `${says} with ${fadeIn}`)
   const fadeOut = options.fadeOut === undefined ? undefined : resolveFade(options.fadeOut, "a fade out")

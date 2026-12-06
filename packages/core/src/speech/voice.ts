@@ -82,6 +82,8 @@ export declare namespace Voice {
   /**
    * How a line is said: whether `say` waits for it, its pace, its caption, and its place in the mix:
    * `gain`, `pan`, `fadeIn`, `fadeOut` and `filters`, as a voice on the radio, a call from the left.
+   * Points of its `gain` and `pan` may name its `"start"` and its `"end"`, which follows its take:
+   * `pan: [["start", -1], ["end", 1]]` crosses the room however long the line comes out.
    *
    * ```ts
    * import { Effect } from "effect"
@@ -94,7 +96,7 @@ export declare namespace Voice {
    *
    * @category voices
    */
-  export interface SayOptions extends PlacementOptions {
+  export interface SayOptions extends PlacementOptions<"start" | "end"> {
     /** Whether `say` waits until the line is said: it does unless this is `false`. */
     readonly wait?: boolean | undefined
     /** 1 is the voice's own pace; above is faster. */
@@ -187,12 +189,21 @@ export const Voice =
       if (speed !== undefined && !(Number.isFinite(speed) && speed > 0)) {
         return yield* refuse("line", `"${key}" says "${text}" at a speed of ${speed}: a speed is a number above 0`)
       }
-      const placement = yield* placementOf(`"${key}" says "${text}"`, `"${text}"`, line)
-      const start = yield* now
       // A take is the voice, the line and its pace: a voice is cast once, so that's who says it.
       const take = JSON.stringify([key, text, speed ?? null])
       const known = recorder.takes.get(take)
       // A line this run has no take for yet lasts a guess; the layout asks for its take, and runs again.
+      const length = known?.length ?? guess(text, speed)
+      // Its envelopes may name its start and its end, which follows its take.
+      const placement = yield* placementOf(
+        `"${key}" says "${text}"`,
+        `"${text}"`,
+        line,
+        new Map([
+          ["start", Duration.zero],
+          ["end", length],
+        ]),
+      )
       if (known === undefined) {
         recorder.requests.set(take, {
           voice: key,
@@ -200,7 +211,8 @@ export const Voice =
           line: { text, ...(speed === undefined ? {} : { speed }) },
         })
       }
-      const end = Moment.add(start, known?.length ?? guess(text, speed))
+      const start = yield* now
+      const end = Moment.add(start, length)
       const caption = line.caption === false ? undefined : (line.caption ?? text)
       const record: OpenLine = {
         voice: key,

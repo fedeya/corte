@@ -1,36 +1,15 @@
 import * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
 import * as Option from "effect/Option"
-import { Filter, gainOf, now, type PlacementOptions, refuse, type Role, Timeline } from "./internal/timeline.ts"
+import { Filter, gainOf, now, refuse, type Role, Timeline } from "./internal/timeline.ts"
 
 // The mix over time: a role fades to a gain from now, as a DAW's automation lane; where a sound, a
 // clip or a line is placed in it, its gain and pan moving or not; and the filters it goes through
 // before it's mixed, as a channel strip's inserts. Chains of them made
 // for a voice, a radio or a hall, are in `Futz`.
 
-export { Filter, Role } from "./internal/timeline.ts"
+export { Filter, type PlacementOptions, Role } from "./internal/timeline.ts"
 export type { Envelope, Fade, Level, Point } from "./internal/level.ts"
-
-/**
- * Where a sound, a clip or a line plays in the mix, said where it's placed: `gain`, from 0 up, and
- * `pan`, from -1, left, to 1, right, each a number or an `Envelope` counted from where it starts;
- * `fadeIn` and `fadeOut` at its edges, before its filters, so a reverb's tail still rings out; and the
- * `filters` it goes through. A gain moves in decibels, so a fade sounds even. Stopped before its end,
- * or a loop whose Scope closes, it fades out over `fadeOut` from there, ringing past the stop.
- *
- * ```ts
- * import { Foley, Sound } from "corte"
- *
- * // A car going by: in from the left, loudest in the middle, out to the right.
- * export const by = Sound.play(Foley.whoosh(), {
- *   pan: [["0 seconds", -1], ["2 seconds", 1, "easeInOut"]],
- *   gain: [["0 seconds", 0.3], ["1 second", 1], ["2 seconds", 0.3]],
- * })
- * ```
- *
- * @category models
- */
-export type Placement = PlacementOptions
 
 // Built unchecked: the film checks every filter a sound or a line goes through, and fails with a
 // readable error naming it, where a Schema's `make` would throw.
@@ -142,6 +121,9 @@ export const tremolo = (options: { readonly frequency: number; readonly depth: n
  * Fades every sound of `role` to the gain `to`, from now, over `over`: at once without it. Inside
  * `Film.nest` it fades the nest's own sounds, in the nest's time, wherever the film plays it. A gain
  * below 0 or an `over` that isn't a finite Duration fails it with `Film.InvalidValueError`.
+ *
+ * Its gain moves in a straight line, where a placement's `gain` points and its fades move in
+ * decibels: halfway from 1 to 0 it's 0.5, about -6 dB, where a placement's is -30 dB.
  *
  * @category mixing
  */

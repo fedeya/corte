@@ -84,7 +84,7 @@ export type PlayOptions = {
   readonly rate?: number | undefined
   /** Its sound's place in the mix: effects by default. */
   readonly role?: Timeline.Role | undefined
-} & Timeline.PlacementOptions &
+} & Timeline.PlacementOptions<"start" | "end"> &
   PlayRange
 
 /**
@@ -108,7 +108,7 @@ export type NestPlayOptions = {
   readonly rate?: number | undefined
   /** None: each sound and line in the nest keeps its own role, so its dialogue is still dialogue. */
   readonly role?: undefined
-} & Timeline.PlacementOptions &
+} & Timeline.PlacementOptions<"start" | "end"> &
   PlayRange
 
 /**
@@ -233,7 +233,7 @@ const playNest = Effect.fnUntraced(function* (nest: Nest<unknown>, options: Play
     options.length === undefined
       ? yield* outPointOf(name, options.to, from, length)
       : yield* lengthOf(name, options.length, from, rate, length)
-  const mixed = yield* Timeline.placementOf(`${name} plays its sound`, name, options)
+  const mixed = yield* Timeline.placementOf(`${name} plays its sound`, name, options, edgesOf(from, to, rate))
   const start = yield* Timeline.now
   const end = Moment.add(start, Duration.seconds((to - from) / rate))
   const placement: Timeline.NestPlacement = {
@@ -258,6 +258,13 @@ const playNest = Effect.fnUntraced(function* (nest: Nest<unknown>, options: Play
   })
 })
 
+/** A clip's start and end, where its envelopes may name them: from its start, in the film. */
+const edgesOf = (from: number, to: number, rate: number): ReadonlyMap<string, Duration.Duration> =>
+  new Map([
+    ["start", Duration.zero],
+    ["end", Duration.seconds((to - from) / rate)],
+  ])
+
 const playVideo = Effect.fnUntraced(function* (video: Assets.VideoFile, options: PlayOptions) {
   const recorder = yield* Timeline.Timeline
   const decoded = yield* declared(video)
@@ -269,7 +276,7 @@ const playVideo = Effect.fnUntraced(function* (video: Assets.VideoFile, options:
     options.length === undefined
       ? yield* outPointOf(name, options.to, from, length)
       : yield* lengthOf(name, options.length, from, rate, length)
-  const placement = yield* Timeline.placementOf(`${name} plays its sound`, name, options)
+  const placement = yield* Timeline.placementOf(`${name} plays its sound`, name, options, edgesOf(from, to, rate))
   const start = yield* Timeline.now
   const end = Moment.add(start, Duration.seconds((to - from) / rate))
   // Its sound, when it has one: placed as a sound is, in the video's samples, at its rate.
