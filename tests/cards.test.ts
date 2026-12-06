@@ -154,6 +154,21 @@ const cards: ReadonlyArray<Cards.Shown> = [
     summary: "2 of 3 approved frames not as approved: 1 changed, 1 missing, 0 not comparable",
     picture: { png, width: 64, height: 36 },
   },
+  {
+    _tag: "Find",
+    file: "screen.mp4",
+    facts: "video, 2560×1440, 41.200 s, 1030 frames at 25 fps, unevenly",
+    rows: [
+      {
+        mark: "done",
+        text: '"Allow once" from 15.240 s to 18.000 s (frames 381–449) at [551, 1360, 779, 1400], 98% sure',
+      },
+      {
+        mark: "warn",
+        text: "Its frames didn't come evenly, as a screen recording's under load: a frame's time is its own, not its number over a rate",
+      },
+    ],
+  },
   { _tag: "Strip", file: "Film.ts", picture: { png, width: 64, height: 36 }, written, warnings: [] },
   {
     _tag: "Inspect",
@@ -379,6 +394,10 @@ describe("a command's card", () => {
         [listened, ["The mix is quiet", "Too quiet to hear."]],
         [timeline, ["Two sounds start on the same frame"]],
         [framedAsJpeg, ["which a JPEG can't be: it shows black there, as an MP4 does"]],
+        [
+          cards.find((card) => card._tag === "Find") ?? moved,
+          ["at [551, 1360, 779, 1400], 98% sure", "not its number over a rate"],
+        ],
         [
           cards.find((card) => card._tag === "Snapshot") ?? moved,
           ["Red is 5 frames now, and this was its frame 8", "diffs/Red@2.diff.png"],
