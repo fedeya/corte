@@ -48,7 +48,7 @@ export default Composition.entry(
 
 A source that needs to load something first, such as a model or a table of data, gives `prepare` instead of `draw`: an Effect that returns the `draw` function. It runs once, when the assets load, so a missing file fails the render before the first frame.
 
-A source draws only as many pixels as its box covers in the frame. `.style({ resolution, sampling: "pixelated" })` draws fewer and scales them up as squares. Inside a layer, a source draws at the layer's resolution, and the layer's filters apply to it: a 3D world in one bit is a source inside a dithered layer.
+A source draws only as many pixels as its box covers in the frame. `.style({ resolution, sampling: "pixelated" })` draws fewer and scales them up as squares. Inside a layer, a source draws at the layer's resolution, and the layer's filters apply to it: a 3D world in one bit is a source inside a dithered layer, its world with `antialias: false` so its edges step like the layer's pixels.
 
 ## Shaders
 
@@ -170,7 +170,7 @@ Things name their mesh by the source's keys, so a typo in `mesh` doesn't compile
 | `bloom` | What's brighter than a `threshold` glows |
 | `outline` | Lines where things end and surfaces turn, for a drawn look |
 | `rays` | Sunbeams through the gaps between things |
-| `samples` | Samples per pixel side, for smoother edges |
+| `antialias` | Smooth edges, on by default; `false` for hard, stepped ones |
 
 A group moves, turns and scales its things together. Groups nest, so an arm can swing from a shoulder that turns with a body:
 

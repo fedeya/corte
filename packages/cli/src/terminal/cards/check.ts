@@ -1,26 +1,10 @@
-import * as Schema from "effect/Schema"
 import * as Screen from "../screen.ts"
 import * as Tui from "../tui.ts"
 import { header } from "./parts.ts"
+import type { Check } from "../shown.ts"
 
 const { palette } = Screen
 const { done, wrong, warn } = Tui.marks
-
-/** `corte check`: what it found, by kind. */
-export const Check = Schema.TaggedStruct("Check", {
-  file: Schema.String,
-  frames: Schema.Int,
-  fps: Schema.Finite,
-  sections: Schema.Array(
-    Schema.Struct({
-      title: Schema.String,
-      findings: Schema.Array(
-        Schema.Struct({ frame: Schema.Int, severity: Schema.Literals(["error", "warning"]), text: Schema.String }),
-      ),
-    }),
-  ),
-})
-export type Check = typeof Check.Type
 
 export const check = <M>(h: Tui.H<M>, facts: Check, width: number) => {
   const all = facts.sections.flatMap(({ findings }) => findings)

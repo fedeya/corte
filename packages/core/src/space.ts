@@ -1009,8 +1009,11 @@ export const World = Schema.Struct({
   things: Schema.Array(Schema.Union([Thing, Group])),
   /** Paints what no thing covers; clear by default. */
   background: Schema.optionalKey(Color),
-  /** Draws each pixel from this many samples a side and averages them, for smooth edges: 1 by default. */
-  samples: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 4 }))),
+  /**
+   * Smooths the edges of things, with four samples a pixel: on by default. Turn it off for hard,
+   * stepped edges, as pixel art has.
+   */
+  antialias: Schema.optionalKey(Schema.Boolean),
   /**
    * Things fade into `color` with distance from the camera: not at all up to `near`, wholly past
    * `far`. Make the background the same color and the world goes on into a haze.
@@ -1082,10 +1085,17 @@ export type World<Names extends string = string> = Omit<typeof World.Type, "thin
 
 /**
  * A world seen at several moments, averaged into one picture: what moves blurs along its path.
+ * Its moments draw their edges alike: smooth in all of them, or hard in all.
  *
  * @category motion blur
  */
-export const Exposures = Schema.Struct({ exposures: Schema.NonEmptyArray(World) })
+export const Exposures = Schema.Struct({ exposures: Schema.NonEmptyArray(World) }).check(
+  Schema.makeFilter(
+    ({ exposures }) =>
+      new Set(exposures.map((world) => world.antialias ?? true)).size === 1 ||
+      "A shutter's worlds must all have the same antialias: its moments are averaged into one picture",
+  ),
+)
 /** A world for a source whose meshes are `Names`, seen at several moments. */
 export interface Exposures<Names extends string = string> {
   readonly exposures: readonly [World<Names>, ...Array<World<Names>>]

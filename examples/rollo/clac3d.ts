@@ -114,7 +114,6 @@ export const Clac3DShot = (
         },
         light: { direction: [-0.5, 0.9, 0.8], ambient: 0.45, shadow: { softness: 0.08 } },
         background: color.light,
-        samples: 2,
         outline: { color: ink, width: 3.2, depth: 0.02, normal: 0.5 },
         things: [
           { mesh: "floor", color: color.mid, material: { toon: 2 }, rotation: [-90, 0, 0], shadow: false },

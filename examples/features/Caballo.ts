@@ -243,6 +243,7 @@ const Caballo = Video.view({
               ChessSet.with({
                 camera,
                 background: white,
+                antialias: false,
                 light: { direction: [-0.5, 1.3, 0.9], ambient: 0.22 },
                 things: [
                   { mesh: "square", position: [0, -0.3, 0], scale: [8.5, 0.4, 8.5], color: "#1C1C1C" },

@@ -450,7 +450,7 @@ export const Corte: Part = (h, { frame }, ctx) => {
       .geometry({ at: { x: shake * Animation.noise(frame, 84), y: shake * Animation.noise(frame, 85) } })
       .children(
         h.pixels
-          .source(Stage.with({ camera, light: { direction: [-0.45, 0.8, 1.2], ambient: 0.5 }, samples: 2, things }))
+          .source(Stage.with({ camera, light: { direction: [-0.45, 0.8, 1.2], ambient: 0.5 }, things }))
           .geometry(full),
         ...dust,
       ),

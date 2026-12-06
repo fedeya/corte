@@ -627,13 +627,9 @@ export const shader = <
             ? Effect.fail(failed(new MissingInputError({ input: key })))
             : Effect.succeed(picture)
         })
-        const bytes = yield* draw(
-          canvas.width,
-          canvas.height,
-          pack(layout.fields, layout.floats, params),
-          pictures,
-        ).pipe(Effect.mapError((cause) => failed(new GpuFailedError({ cause }))))
-        canvas.rgba.set(bytes)
+        yield* draw(canvas, pack(layout.fields, layout.floats, params), pictures).pipe(
+          Effect.mapError((cause) => failed(new GpuFailedError({ cause }))),
+        )
       })
       const drawer: Drawer = { fill }
       return drawer

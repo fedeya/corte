@@ -110,7 +110,6 @@ const peakWorld = (
         intensity: 2 + 6 * kick,
         range: 14,
       })),
-      samples: 1,
     },
   )
 }

@@ -7,7 +7,7 @@
 
 use std::sync::Mutex;
 
-use napi::bindgen_prelude::{AsyncTask, Buffer, Float32Array, Result, Uint8Array};
+use napi::bindgen_prelude::{AsyncTask, Float32Array, Result, Uint8Array};
 use napi::{Env, Task};
 use napi_derive::napi;
 use wgpu::util::DeviceExt;
@@ -165,7 +165,7 @@ impl Compiled {
         })
     }
 
-    fn draw(&self, width: u32, height: u32, params: &[f32], inputs: &[(u32, u32, Vec<u8>)]) -> Result<Vec<u8>> {
+    fn draw(&self, width: u32, height: u32, params: &[f32], inputs: &[ShaderInput], into: &mut [u8]) -> Result<()> {
         let gpu = gpu()?;
         let device = &gpu.device;
         if inputs.len() != self.inputs as usize {
@@ -189,7 +189,7 @@ impl Compiled {
             contents: bytemuck::cast_slice(&[width as f32, height as f32, 0.0, 0.0]),
             usage: wgpu::BufferUsages::UNIFORM,
         });
-        let views: Vec<wgpu::TextureView> = inputs.iter().map(|(w, h, rgba)| input_texture(device, &gpu.queue, *w, *h, rgba)).collect();
+        let views: Vec<wgpu::TextureView> = inputs.iter().map(|input| input_texture(device, &gpu.queue, input.width, input.height, &input.rgba)).collect();
         let mut entries = vec![
             wgpu::BindGroupEntry { binding: 0, resource: params.as_entire_binding() },
             wgpu::BindGroupEntry { binding: 1, resource: canvas.as_entire_binding() },
@@ -226,17 +226,16 @@ impl Compiled {
         });
         device.poll(wgpu::PollType::wait_indefinitely()).map_err(failure)?;
         receiver.recv().map_err(failure)?.map_err(failure)?;
-        let mut pixels = vec![0u8; (width * height * 4) as usize];
         {
             let mapped = slice.get_mapped_range().map_err(failure)?;
             let row = (width * 4) as usize;
             for y in 0..height as usize {
                 let from = y * targets.row as usize;
-                pixels[y * row..(y + 1) * row].copy_from_slice(&mapped[from..from + row]);
+                into[y * row..(y + 1) * row].copy_from_slice(&mapped[from..from + row]);
             }
         }
         targets.readback.unmap();
-        Ok(pixels)
+        Ok(())
     }
 }
 
@@ -245,19 +244,23 @@ pub struct Draw {
     width: u32,
     height: u32,
     params: Vec<f32>,
-    inputs: Vec<(u32, u32, Vec<u8>)>,
+    inputs: Vec<ShaderInput>,
+    into: Uint8Array,
 }
 
 impl Task for Draw {
-    type Output = Vec<u8>;
-    type JsValue = Buffer;
+    type Output = ();
+    type JsValue = ();
 
-    fn compute(&mut self) -> Result<Vec<u8>> {
-        self.compiled.draw(self.width, self.height, &self.params, &self.inputs)
+    fn compute(&mut self) -> Result<()> {
+        // SAFETY: `into` is the canvas the frame is drawn for, which JavaScript leaves alone until
+        // this task settles; the task holds a reference to it, so it lives that long.
+        let into = unsafe { self.into.as_mut() };
+        self.compiled.draw(self.width, self.height, &self.params, &self.inputs, into)
     }
 
-    fn resolve(&mut self, _env: Env, output: Vec<u8>) -> Result<Buffer> {
-        Ok(output.into())
+    fn resolve(&mut self, _env: Env, _output: ()) -> Result<()> {
+        Ok(())
     }
 }
 
@@ -285,11 +288,14 @@ impl Shader {
     }
 
     /// Draws a frame `width` by `height` with `params`, the bytes of its uniform struct as floats,
-    /// and its `inputs` in the order it names them, into straight RGBA, off the main thread.
+    /// and its `inputs` in the order it names them, into straight RGBA in `into`, off the main thread.
     #[napi]
-    pub fn render(&self, width: u32, height: u32, params: Float32Array, inputs: Vec<ShaderInput>) -> Result<AsyncTask<Draw>> {
+    pub fn render(&self, width: u32, height: u32, params: Float32Array, inputs: Vec<ShaderInput>, into: Uint8Array) -> Result<AsyncTask<Draw>> {
         if width == 0 || height == 0 {
             return Err(failure("an empty picture"));
+        }
+        if into.len() != (width * height * 4) as usize {
+            return Err(failure(format!("a {width}×{height} picture can't be drawn into {} bytes", into.len())));
         }
         for input in &inputs {
             if input.width == 0 || input.height == 0 || input.rgba.len() != (input.width * input.height * 4) as usize {
@@ -301,7 +307,8 @@ impl Shader {
             width,
             height,
             params: params.to_vec(),
-            inputs: inputs.into_iter().map(|input| (input.width, input.height, input.rgba.to_vec())).collect(),
+            inputs,
+            into,
         }))
     }
 }

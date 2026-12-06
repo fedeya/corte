@@ -607,7 +607,7 @@ h.pixels
   `{ kind: "perspective", fov }` or `{ kind: "orthographic", height }`, `focus: { blur }`),
   `light` (`direction`, `color`, `ambient`, `sky`, `ground`, `shadow: { softness }`), `things`
   (each `{ mesh, position, rotation, scale, color, texture, material, animation: { clip, time }, shadow }`,
-  or a group with `things`), `lights` (`point`, `spot`), `sky`, `background`, `samples`, `fog`,
+  or a group with `things`), `lights` (`point`, `spot`), `sky`, `background`, `antialias`, `fog`,
   `occlusion`, `bloom`, `outline`, `rays`.
 - Materials: `{ roughness, metalness, emission, opacity, toon }`: chrome is
   `{ roughness: 0.15, metalness: 1 }`, glass `{ roughness: 0.05, opacity: 0.2 }`, neon
@@ -615,8 +615,9 @@ h.pixels
 - `Space.shutter({ samples, open }, (offset) => worldAt(frame + offset))` is motion blur.
 - `Space.project(camera, box, point)` gives where a 3D point lands in the picture, to pin sharp
   labels and captions to 3D things. It is `undefined` behind a perspective camera.
-- A 3D world inside `h.layer.resolution(1 / 3).pixelated().filters(Scene.Filter.Dither({ palette }))`
-  is a 1-bit or Game Boy world, with sharp text outside the layer.
+- A 3D world with `antialias: false` inside
+  `h.layer.resolution(1 / 3).pixelated().filters(Scene.Filter.Dither({ palette }))` is a 1-bit or
+  Game Boy world, with sharp text outside the layer: its edges step like the pixels around them.
 
 ## The moment and marks
 

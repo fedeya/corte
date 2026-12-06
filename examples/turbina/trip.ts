@@ -305,7 +305,6 @@ const night: Partial<Space.World<Mesh>> = {
   sky: { zenith: "#06020F", horizon: "#3A0B5A", ground: "#0A0410", sun: { size: 1.2, glow: 0.3 } },
   light: { direction: [0.3, 1, 0.4], color: "#F5E9FF", ambient: 0.35, shadow: { softness: 0.04 } },
   bloom: { strength: 1.1, threshold: 0.85, radius: 36 },
-  samples: 2,
 }
 
 type Lamp = NonNullable<Space.World["lights"]>[number]
