@@ -413,9 +413,40 @@ const timeline = <M>(h: Tui.H<M>, facts: Timeline, width: number) => {
 
 const isNode = Schema.is(Scene.Node)
 const isList = Schema.is(Schema.Array(Schema.Unknown))
-// The nodes a value is, or holds: a child, or a list of children or of a mask's nodes.
-const nodesIn = (item: unknown): ReadonlyArray<Scene.Node> =>
-  isNode(item) ? [item] : isList(item) ? item.filter(isNode) : []
+// What a source of pixels draws with: its own nodes, drawn first to pixels under a name.
+const isInput = Schema.is(
+  Schema.Struct({
+    name: Schema.String,
+    width: Schema.Finite,
+    height: Schema.Finite,
+    children: Schema.Array(Schema.Unknown),
+  }),
+)
+
+/** What a node holds: other nodes, and a source's inputs, each holding nodes of its own. */
+type Held =
+  | { readonly _tag: "Node"; readonly node: Scene.Node }
+  | {
+      readonly _tag: "Input"
+      readonly name: string
+      readonly width: number
+      readonly height: number
+      readonly held: ReadonlyArray<Held>
+    }
+
+// What a value holds: a child, or a list of children, of a mask's nodes or of a source's inputs.
+const heldIn = (item: unknown): ReadonlyArray<Held> => {
+  if (isNode(item)) return [{ _tag: "Node", node: item }]
+  if (!isList(item)) return []
+  return item.flatMap((each): ReadonlyArray<Held> => {
+    if (isNode(each)) return [{ _tag: "Node", node: each }]
+    if (isInput(each)) {
+      const { name, width, height } = each
+      return [{ _tag: "Input", name, width, height, held: each.children.flatMap(heldIn) }]
+    }
+    return []
+  })
+}
 
 const hexColor = /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i
 
@@ -438,19 +469,28 @@ const shortly = <M>(h: Tui.H<M>, key: string, item: unknown) => {
 /** A scene as a tree, each node with its own values, as `corte inspect` shows it. */
 const tree = <M>(h: Tui.H<M>, root: Scene.Node) => {
   const lines: Array<ReturnType<typeof Tui.line<M>>> = []
-  const walk = (node: Scene.Node, prefix: string, last: boolean, top: boolean) => {
-    const branch = top ? "" : last ? "└─ " : "├─ "
-    const own = Object.entries(node).flatMap(([key, item]: readonly [string, unknown]) =>
-      key === "_tag" || nodesIn(item).length > 0 ? [] : ["  ", ...shortly(h, key, item)],
-    )
-    lines.push(
-      Tui.line(h).children(Tui.fg(h, palette.faint, prefix + branch), Tui.strong(h, palette.cyan, node._tag), ...own),
-    )
-    const held = Object.values(node).flatMap((item: unknown) => nodesIn(item))
+  const walk = (held: Held, prefix: string, last: boolean, top: boolean) => {
+    const branch = Tui.fg(h, palette.faint, prefix + (top ? "" : last ? "└─ " : "├─ "))
     const inner = top ? "" : prefix + (last ? "   " : "│  ")
-    held.forEach((child, index) => walk(child, inner, index === held.length - 1, false))
+    const under = held._tag === "Input" ? held.held : Object.values(held.node).flatMap((item: unknown) => heldIn(item))
+    if (held._tag === "Input") {
+      lines.push(
+        Tui.line(h).children(
+          branch,
+          Tui.dim(h, "input "),
+          Tui.value(h, held.name),
+          Tui.dim(h, `  ${held.width}×${held.height}`),
+        ),
+      )
+    } else {
+      const own = Object.entries(held.node).flatMap(([key, item]: readonly [string, unknown]) =>
+        key === "_tag" || heldIn(item).length > 0 ? [] : ["  ", ...shortly(h, key, item)],
+      )
+      lines.push(Tui.line(h).children(branch, Tui.strong(h, palette.cyan, held.node._tag), ...own))
+    }
+    under.forEach((each, index) => walk(each, inner, index === under.length - 1, false))
   }
-  walk(root, "", true, true)
+  walk({ _tag: "Node", node: root }, "", true, true)
   return lines
 }
 

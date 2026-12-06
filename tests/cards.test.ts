@@ -229,6 +229,45 @@ describe("a command's card", () => {
     }),
   )
 
+  it.effect("draws a source's inputs in the tree, each with the nodes it draws", () =>
+    Effect.gen(function* () {
+      const text = (yield* drawn({
+        _tag: "Inspect",
+        file: "Film.ts",
+        frame: 0,
+        fps: 30,
+        width: 40,
+        height: 40,
+        version: 2,
+        root: {
+          _tag: "Group",
+          children: [
+            {
+              _tag: "Pixels",
+              source: "Flip",
+              x: 0,
+              y: 0,
+              width: 40,
+              height: 40,
+              inputs: [
+                {
+                  name: "picture",
+                  width: 40,
+                  height: 40,
+                  children: [{ _tag: "Rect", x: 0, y: 0, width: 40, height: 20, fill: "#FF0000" }],
+                },
+              ],
+            },
+          ],
+        },
+        unfit: [],
+      })).join("\n")
+      expect(text).toContain("└─ Pixels  source Flip")
+      expect(text).toContain("└─ input picture  40×40")
+      expect(text).toMatch(/└─ Rect {2}x 0 {2}y 0 {2}width 40 {2}height 20/)
+    }),
+  )
+
   it("crosses to the terminal's thread as it is", () => {
     const encode = Schema.encodeSync(Terminal.Request)
     const decode = Schema.decodeUnknownSync(Terminal.Request)
