@@ -46,8 +46,7 @@ const load = Effect.fn("Skia.load")(function* () {
       ),
     ),
   )
-  const outdated = (cause: unknown) =>
-    skiaError(new BackendLoadError({ platform, path, cause }))
+  const outdated = (cause: unknown) => skiaError(new BackendLoadError({ platform, path, cause }))
   const { CpuRasterizer } = yield* decodeBinding(exports).pipe(Effect.mapError(outdated))
   const methods = yield* decodeMethods(CpuRasterizer.prototype).pipe(Effect.mapError(outdated))
   return { CpuRasterizer, methods }
