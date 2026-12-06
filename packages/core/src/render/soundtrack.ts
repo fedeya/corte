@@ -130,6 +130,13 @@ export interface Clip extends Stage {
   /** The group it goes through, which goes out as `role`. */
   readonly group?: Bus | undefined
   readonly through?: ReadonlyArray<NestClip> | undefined
+  /**
+   * What `Mix.listen` tells it by, in the cut it's from: its placement in the timing's sounds, a
+   * line's voice by its key, and the placement of the cut's nest it's heard through.
+   */
+  readonly source?:
+    | { readonly sound?: number | undefined; readonly voice?: string | undefined; readonly nest?: number | undefined }
+    | undefined
 }
 
 /** Part of a film: `video.durationInFrames` of its `totalFrames`, from `startFrame`. */
@@ -723,39 +730,9 @@ const scaled = (channels: Channels, count: number, gain: number) => {
   }
 }
 
-const run = (
-  {
-    clips,
-    video,
-    window,
-    strips = {},
-  }: {
-    readonly clips: ReadonlyArray<Clip>
-    readonly video: Spec
-    readonly window?: Window | undefined
-    readonly strips?: Strips | undefined
-  },
-  apart: boolean,
-  delivery: number,
-  metered = false,
-): Stems => {
-  const { samplesAt, totalSamples } = extent(video, window)
-  // What's given back: the part of the film the window is, or all of it.
-  const from = window === undefined ? 0 : samplesAt(window.startFrame)
-  const length = window === undefined ? totalSamples : samplesAt(video.durationInFrames)
-  const output = () => (apart ? [new Float32Array(length), new Float32Array(length)] : [])
-  const audio = [new Float32Array(length), new Float32Array(length)]
-  const [voice, under] = [output(), output()]
-  // Copies `count` samples of `channels`, the film's from `at`, into what's given back.
-  const keep = (target: Channels, channels: Channels, at: number, count: number) => {
-    const first = Math.max(at, from)
-    const last = Math.min(at + count, from + length)
-    if (last <= first) return
-    for (const [channel, samples] of target.entries()) {
-      samples.set((channels[channel] ?? new Float32Array(0)).subarray(first - at, last - at), first - from)
-    }
-  }
-
+// Each role's clips as they're summed on it: each through its own way into the mix, then its voice's
+// strip and its group's, summed with the others on them, then the nests' clips it's heard through.
+const byRoleOf = (clips: ReadonlyArray<Clip>, samplesAt: (frame: number) => number) => {
   const byRole = new Map<Role, Array<Placed>>(roles.map((role) => [role, []]))
   const sounds: Array<Going> = []
   for (const clip of clips) {
@@ -789,16 +766,81 @@ const run = (
     // Never panned, one channel is heard as much in each ear, as the middle of the pan law has it.
     byRole.get(role)?.push({ at, channels: left === undefined ? [] : [left, right ?? left], gain })
   }
-  // What's summed on a role, from a sample of the film for so many.
-  const summedOn = (placed: ReadonlyArray<Placed>, start: number, count: number): Channels => {
-    const sum = [new Float32Array(count), new Float32Array(count)]
-    for (const clip of placed) {
-      if (clip.at < start + count && clip.at + (clip.channels[0]?.length ?? 0) > start) {
-        addInto(sum, clip.channels, clip.at, clip.gain, start, count)
-      }
+  return byRole
+}
+
+// What's summed on a role, from a sample of the film for so many.
+const summedOn = (placed: ReadonlyArray<Placed>, start: number, count: number): Channels => {
+  const sum = [new Float32Array(count), new Float32Array(count)]
+  for (const clip of placed) {
+    if (clip.at < start + count && clip.at + (clip.channels[0]?.length ?? 0) > start) {
+      addInto(sum, clip.channels, clip.at, clip.gain, start, count)
     }
-    return sum
   }
+  return sum
+}
+
+/**
+ * `clips` as they go into the mix, for the whole of `video`, as though they played alone: each role
+ * they go out as through its changes, `strips`, then summed, before the mix ducks the music under the
+ * voices and the master and its ceiling take the sum. What `Mix.listen` hears of a role, a voice or a
+ * placement.
+ */
+export const summed = (options: {
+  readonly clips: ReadonlyArray<Clip>
+  readonly video: Spec
+  readonly strips?: Strips | undefined
+}): Channels => {
+  const { samplesAt, totalSamples } = extent(options.video)
+  const strips = options.strips ?? {}
+  const sum = [new Float32Array(totalSamples), new Float32Array(totalSamples)]
+  for (const [role, placed] of byRoleOf(options.clips, samplesAt)) {
+    if (placed.length === 0) continue
+    const wets = wetsOf(strips[role], (start, count) => summedOn(placed, start, count))
+    for (let start = 0; start < totalSamples; start += block) {
+      const count = Math.min(block, totalSamples - start)
+      const part = summedOn(placed, start, count)
+      throughStrip(part, start, count, strips[role], wets)
+      addInto(sum, part, start, 1, 0, totalSamples)
+    }
+  }
+  return sum
+}
+
+const run = (
+  {
+    clips,
+    video,
+    window,
+    strips = {},
+  }: {
+    readonly clips: ReadonlyArray<Clip>
+    readonly video: Spec
+    readonly window?: Window | undefined
+    readonly strips?: Strips | undefined
+  },
+  apart: boolean,
+  delivery: number,
+  metered = false,
+): Stems => {
+  const { samplesAt, totalSamples } = extent(video, window)
+  // What's given back: the part of the film the window is, or all of it.
+  const from = window === undefined ? 0 : samplesAt(window.startFrame)
+  const length = window === undefined ? totalSamples : samplesAt(video.durationInFrames)
+  const output = () => (apart ? [new Float32Array(length), new Float32Array(length)] : [])
+  const audio = [new Float32Array(length), new Float32Array(length)]
+  const [voice, under] = [output(), output()]
+  // Copies `count` samples of `channels`, the film's from `at`, into what's given back.
+  const keep = (target: Channels, channels: Channels, at: number, count: number) => {
+    const first = Math.max(at, from)
+    const last = Math.min(at + count, from + length)
+    if (last <= first) return
+    for (const [channel, samples] of target.entries()) {
+      samples.set((channels[channel] ?? new Float32Array(0)).subarray(first - at, last - at), first - from)
+    }
+  }
+
+  const byRole = byRoleOf(clips, samplesAt)
   const wets = new Map(
     roles.map((role) => [role, wetsOf(strips[role], (start, count) => summedOn(byRole.get(role) ?? [], start, count))]),
   )

@@ -1377,6 +1377,7 @@ const settle = Effect.fnUntraced(function* (recorder: Recorder) {
     problems,
     ...fed,
     ...(strips.length === 0 ? {} : { strips }),
+    listenings: [...recorder.listenings.values()],
   }
   return timing
 })
@@ -2040,8 +2041,12 @@ const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C
   const laidOut = yield* withFootage(timed, footage).pipe(Effect.withSpan(Measure.preparing.footage))
   const { timing } = laidOut
   const video: Composition.Spec = Object.freeze({ ...format, durationInFrames: framesBefore(timing.end, fps) })
-  // Every nest's cut, by name, for `Cut.nested`: in the film's cut and in each nest's.
-  const nestCuts = Cut.fromLayout(laidOut, fps).nests
+  // Every nest's cut, by name, for `Cut.nested`: in the film's cut and in each nest's; and what the
+  // film and each nest heard of what they listened to.
+  const laidCut = yield* Effect.sync(() => Cut.fromLayout(laidOut, fps)).pipe(
+    Effect.withSpan(Measure.preparing.listening),
+  )
+  const nestCuts = laidCut.nests
   // A cut's picture, the film's or a nest's: its shots on the frames they're on, through their
   // transitions, and the overlays on at each frame over them, drawn at its size.
   const pictureOf = Effect.fnUntraced(function* (
@@ -2050,8 +2055,13 @@ const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C
     overlayDrawers: ReadonlyMap<string, Drawer>,
     viewport: Scene.Viewport,
     durationInFrames: number,
+    heard: Cut.Shape["heard"],
   ) {
-    const cut: Cut.Shape = { ...Cut.fromTiming(timing, fps), nests: nestCuts }
+    const cut: Cut.Shape = {
+      ...Cut.fromTiming(timing, fps),
+      nests: nestCuts,
+      ...(heard === undefined || Object.keys(heard).length === 0 ? {} : { heard }),
+    }
     const ordered = [...timing.shots].sort((a, b) => Moment.Order(a.start, b.start))
     // A shot is on screen from the frame its start falls in, so a cut shows on the frame it happens in,
     // and what starts with the shot is heard in that frame; the last shot runs to the film's last frame.
@@ -2219,7 +2229,7 @@ const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C
 
     return { cut, ordered, shots, entrances, overlays, drawShot, withOverlays }
   })
-  const film = yield* pictureOf(timing, drawers, overlayDrawers, format, video.durationInFrames)
+  const film = yield* pictureOf(timing, drawers, overlayDrawers, format, video.durationInFrames, laidCut.heard)
   const { cut, overlays } = film
 
   // Each nest's picture, at its own size, from its own zero.
@@ -2231,7 +2241,14 @@ const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C
   >()
   for (const [name, laid] of nests) {
     const frames = Math.max(1, framesBefore(laid.timing.end, fps))
-    const picture = yield* pictureOf(laid.timing, laid.drawers, laid.overlayDrawers, laid.size, frames)
+    const picture = yield* pictureOf(
+      laid.timing,
+      laid.drawers,
+      laid.overlayDrawers,
+      laid.size,
+      frames,
+      nestCuts[name]?.heard,
+    )
     nestPictures.set(name, { size: laid.size, end: laid.timing.end, frames, picture })
   }
   // A frame with each placement of a nest drawn in: the nest's frame its time falls in, as a video's

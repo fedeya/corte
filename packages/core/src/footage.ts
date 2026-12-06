@@ -255,10 +255,12 @@ const playNest = Effect.fnUntraced(function* (nest: Nest<unknown>, options: Play
   }
   recorder.placements.push(placement)
   recorder.placed.add(nest.name)
-  return yield* playing(nest.name, start, end, from, rate, (at) => {
+  const made = yield* playing(nest.name, start, end, from, rate, (at) => {
     placement.end = at
     placement.stopped = at
   })
+  Timeline.registerListenable(made, { _tag: "Nest", recorder, placement })
+  return made
 })
 
 /** A clip's start and end, where its envelopes may name them: from its start, in the film. */
@@ -303,12 +305,17 @@ const playVideo = Effect.fnUntraced(function* (video: Assets.VideoFile, options:
     Timeline.registerFootage(recorder, decoded)
     recorder.sounds.push(record)
   }
-  return yield* playing(video.name, start, end, from, rate, (at) => {
+  const made = yield* playing(video.name, start, end, from, rate, (at) => {
     if (record === undefined) return
     record.end = at
     const rung = Timeline.ringsTo(record, at, end)
     if (rung !== undefined) record.ringsTo = rung
   })
+  Timeline.registerListenable(
+    made,
+    record === undefined ? { _tag: "Silent", recorder, name: video.name } : { _tag: "Sound", recorder, record },
+  )
+  return made
 })
 
 // What plays from `start` to `end`, a video's clip or a nest's: how to stop it, which `cut` records,

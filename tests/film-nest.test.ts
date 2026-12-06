@@ -236,6 +236,7 @@ describe("Film.nest", () => {
         tempo: [],
         changes: [],
         problems: [],
+        listenings: [],
       },
       Moment.FrameRate.make(10),
     )
@@ -831,6 +832,7 @@ describe("Film.nest", () => {
           tempo: [],
           changes: [],
           problems: [],
+          listenings: [],
         },
         drawers: new Map(),
         overlayDrawers: new Map(),
@@ -880,6 +882,7 @@ describe("Film.nest", () => {
           tempo: [],
           changes: [fade(3, "master"), fade(3), fade(2, "effects")],
           problems: [],
+          listenings: [],
         },
         drawers: new Map(),
         overlayDrawers: new Map(),
