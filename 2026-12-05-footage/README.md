@@ -74,3 +74,11 @@ sat inside the repository, so opencode found the repository's `.claude/skills/co
 `corte install skill` ships: one corte session loaded it in each phase, and no Remotion session had
 a skill other than its `docs/`. Stopping a clip early, muting it, and drawing it a second time are
 covered by `tests/footage.test.ts` and `corte check`'s warnings (#130), not by this brief.
+
+## Checked again with a sharper source
+
+The sessions ran with a `demo.mp4` whose beeps were alike every second, so a film that took its
+sound from another second than its picture would have passed (#142's review). `demo.mp4` now beeps
+at its own place and for its own length each second, and a reference with its sound a second early
+fails every beep. The eight films, rendered again from the sources each session wrote with the new
+`demo.mp4`, all still pass: their sound comes from the same stretch as their picture.
