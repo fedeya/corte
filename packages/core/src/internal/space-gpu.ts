@@ -152,8 +152,7 @@ const flatten = (
     const opacity = material?.opacity ?? 1
     const clear = opacity < 1
     const shiny =
-      material !== undefined &&
-      (material.roughness !== undefined || material.metalness !== undefined || material.coat !== undefined || clear)
+      material !== undefined && (material.roughness !== undefined || material.metalness !== undefined || clear)
     const casts = thing.shadow ?? opacity >= 0.5
     const m = (index: number) => matrix[index] ?? 0
     const n = (index: number) => normal[index] ?? 0

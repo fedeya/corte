@@ -111,6 +111,12 @@ fn spotlit(layer: i32, world: vec3<f32>, normal: vec3<f32>, pixel: vec2<f32>) ->
   return lit / 12.0;
 }
 
+// Schlick's term, how much more a surface reflects the more glancing the angle whose cosine is
+// `cosine`. Clamped: a dot product of unit vectors can round past 1, where `pow` is undefined.
+fn glancing(cosine: f32) -> f32 {
+  return pow(1.0 - clamp(cosine, 0.0, 1.0), 5.0);
+}
+
 // Specular light, as microfacets reflect it: how much of `light` coming from `l` bounces to the eye.
 fn specular(n: vec3<f32>, v: vec3<f32>, l: vec3<f32>, roughness: f32, f0: vec3<f32>) -> vec3<f32> {
   let h = normalize(l + v);
@@ -123,7 +129,7 @@ fn specular(n: vec3<f32>, v: vec3<f32>, l: vec3<f32>, roughness: f32, f0: vec3<f
   let distribution = a2 / (3.14159265 * denominator * denominator);
   let k = (roughness + 1.0) * (roughness + 1.0) / 8.0;
   let geometry = (nv / (nv * (1.0 - k) + k)) * (nl / (nl * (1.0 - k) + k));
-  let fresnel = f0 + (vec3<f32>(1.0) - f0) * pow(1.0 - max(dot(h, v), 0.0), 5.0);
+  let fresnel = f0 + (vec3<f32>(1.0) - f0) * glancing(dot(h, v));
   return distribution * geometry * fresnel / (4.0 * nv) ;
 }
 
@@ -168,12 +174,13 @@ fn shade(in: Lit, front: bool) -> Shaded {
   let toward_eye = select(-frame.forward.xyz, normalize(frame.eye.xyz - in.world), frame.eye.w > 0.5);
   let diffuse = albedo * (1.0 - metalness);
   let f0 = mix(vec3<f32>(0.04), albedo, metalness);
-  // A clear coat on top, as lacquer: a dielectric layer with its own roughness, which reflects
-  // more at a glancing angle and lets through to what's under it what it doesn't reflect.
+  let glancing_eye = glancing(dot(normal, toward_eye));
+  // A clear coat on top, as lacquer: a layer of its own, as shiny as its roughness whatever is
+  // under it, which reflects more at a glancing angle and lets through what it doesn't reflect.
   let coat = in.coat.x;
+  let coated = coat > 0.0;
   let coat_roughness = clamp(in.coat.y, 0.02, 1.0);
-  let nv = max(dot(normal, toward_eye), 0.0);
-  let coat_fresnel = coat * (0.04 + 0.96 * pow(1.0 - nv, 5.0));
+  let coat_fresnel = coat * (0.04 + 0.96 * glancing_eye);
   let under = 1.0 - coat_fresnel;
   let ambient = frame.toward.w;
   let lambert = dot(normal, frame.toward.xyz);
@@ -185,15 +192,20 @@ fn shade(in: Lit, front: bool) -> Shaded {
   var light = ambient * surround(normal) + (1.0 - ambient) * frame.sun.rgb * sunshine;
   var glint = vec3<f32>(0.0);
   var coat_glint = vec3<f32>(0.0);
+  let sun_glinting = frame.sun.rgb * (1.0 - ambient) * 3.14159265;
   if (in.shiny > 0.5) {
     var sun_glint = specular(normal, toward_eye, frame.toward.xyz, roughness, f0) * sunshine;
-    var sun_coat = specular(normal, toward_eye, frame.toward.xyz, coat_roughness, vec3<f32>(0.04)) * coat * sunshine;
     if (bands >= 1.0) {
       sun_glint = vec3<f32>(step(0.5, max(sun_glint.r, max(sun_glint.g, sun_glint.b))));
-      sun_coat = vec3<f32>(step(0.5, sun_coat.r) * coat);
     }
-    glint += sun_glint * frame.sun.rgb * (1.0 - ambient) * 3.14159265;
-    coat_glint += sun_coat * frame.sun.rgb * (1.0 - ambient) * 3.14159265;
+    glint += sun_glint * sun_glinting;
+  }
+  if (coated) {
+    var sun_coat = specular(normal, toward_eye, frame.toward.xyz, coat_roughness, vec3<f32>(0.04)).r * sunshine;
+    if (bands >= 1.0) {
+      sun_coat = step(0.5, sun_coat);
+    }
+    coat_glint += sun_coat * coat * sun_glinting;
   }
   for (var index = 0u; index < u32(frame.counts.x); index++) {
     let lamp = lights[index];
@@ -213,26 +225,31 @@ fn shade(in: Lit, front: bool) -> Shaded {
       strength *= spotlit(i32(lamp.extra.y), in.world, normal, in.clip.xy);
     }
     light += lamp.color.rgb * banded(facing * strength, bands);
+    let lit = facing * strength * lamp.color.rgb * 3.14159265;
     if (in.shiny > 0.5) {
-      let lit = facing * strength * lamp.color.rgb * 3.14159265;
       glint += specular(normal, toward_eye, l, roughness, f0) * lit;
-      coat_glint += specular(normal, toward_eye, l, coat_roughness, vec3<f32>(0.04)) * coat * lit;
+    }
+    if (coated) {
+      coat_glint += specular(normal, toward_eye, l, coat_roughness, vec3<f32>(0.04)).r * coat * lit;
     }
   }
   var out: Shaded;
   out.normal = normal;
   out.fresnel = 0.0;
   out.reflected = vec3<f32>(0.0);
+  // What's around, reflected: sharp off something smooth, the sky's average off something rough;
+  // off the coat as smooth as the coat is, and off what's under it through the rest.
+  let reflection = reflect(-toward_eye, normal);
   if (in.shiny > 0.5) {
-    // What's around, reflected: sharp off something smooth, the sky's average off something rough;
-    // off the coat as smooth as the coat is, and what's under it seen through the rest.
-    let reflection = reflect(-toward_eye, normal);
     let around = mix(surround(reflection), surround(normal), roughness * roughness);
-    let fresnel = f0 + (max(vec3<f32>(1.0 - roughness), f0) - f0) * pow(1.0 - nv, 5.0);
+    let fresnel = f0 + (max(vec3<f32>(1.0 - roughness), f0) - f0) * glancing_eye;
+    out.reflected = around * fresnel * mix(1.0, 0.5, roughness) * under;
+    out.fresnel = glancing_eye * (1.0 - roughness);
+  }
+  if (coated) {
     let coat_around = mix(surround(reflection), surround(normal), coat_roughness * coat_roughness);
-    out.reflected =
-      around * fresnel * mix(1.0, 0.5, roughness) * under + coat_around * coat_fresnel * mix(1.0, 0.5, coat_roughness);
-    out.fresnel = max(pow(1.0 - nv, 5.0) * (1.0 - roughness), coat * pow(1.0 - nv, 5.0) * (1.0 - coat_roughness));
+    out.reflected += coat_around * coat_fresnel * mix(1.0, 0.5, coat_roughness);
+    out.fresnel = max(out.fresnel, coat * glancing_eye * (1.0 - coat_roughness));
   }
   out.color = (diffuse * light + glint) * under + coat_glint + out.reflected + albedo * in.material.z;
   return out;

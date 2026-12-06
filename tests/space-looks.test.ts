@@ -57,15 +57,21 @@ it.effect.skipIf(!spaceBuild)(
   "lacquers: a clear coat glints and reflects the sky over a rough color, more at its rim; none without strength",
   () =>
     Effect.gen(function* () {
-      const world = (material: Space.Material): Space.World => ({
+      const world = (material?: Space.Material): Space.World => ({
         camera: front,
         light: { direction: [0, 0, 1], ambient: 0.3 },
         sky: { zenith: "#0000FF", horizon: "#0000FF", ground: "#0000FF" },
-        things: [{ mesh: "ball", color: "#FF0000", scale: 2, material }],
+        things: [{ mesh: "ball", color: "#FF0000", scale: 2, ...(material === undefined ? {} : { material }) }],
       })
       const rough = yield* drawn(world({ roughness: 1 }))
       const coated = yield* drawn(world({ roughness: 1, coat: {} }))
       const none = yield* drawn(world({ roughness: 1, coat: { strength: 0 } }))
+      // A coat doesn't make what's under it shine: on matte, without strength, it's as if absent.
+      const matte = yield* drawn(world())
+      expect((yield* drawn(world({ coat: { strength: 0 } }))).canvas.rgba).toEqual(matte.canvas.rgba)
+      const [, , matteBlue = 0] = matte.at(50, 14)
+      const [, , varnishedBlue = 0] = (yield* drawn(world({ coat: {} }))).at(50, 14)
+      expect(varnishedBlue).toBeGreaterThan(matteBlue + 25)
       // At its middle, facing the sun, the coat's sharp glint is white over the red.
       const [, roughGreen = 0] = rough.at(50, 50)
       const [, coatedGreen = 0] = coated.at(50, 50)
