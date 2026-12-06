@@ -200,7 +200,24 @@ export const checks = Effect.gen(function* () {
       ),
     ),
   )
-  const found = yield* Effect.all([ffmpeg, gpu, skia, voices, hearing, openai, gemini, chatgpt, blender, uv], {
+  const readers = Effect.forEach(SpeechInstall.readers, (reader) => {
+    const use = `corte find --text${reader.recommended ? ", recommended" : ""}`
+    return SpeechInstall.readerInstalled(reader.name).pipe(
+      Effect.orElseSucceed(() => false),
+      Effect.flatMap((ok) =>
+        ok
+          ? runs(`reading:${reader.name}`, use, reader.title, reader.packages)
+          : Effect.succeed(
+              check(
+                `reading:${reader.name}`,
+                use,
+                `corte install reading ${reader.name}`,
+              )(false, `not installed (${Math.round(reader.size / 1e6)} MB)`),
+            ),
+      ),
+    )
+  })
+  const found = yield* Effect.all([ffmpeg, gpu, skia, voices, hearing, readers, openai, gemini, chatgpt, blender, uv], {
     concurrency: "unbounded",
   })
   const list: ReadonlyArray<Check> = found.flat()
@@ -225,6 +242,9 @@ export const doctor = Command.make(
         .filter((item) => item.ok && item.id.startsWith("voice:"))
         .map((item) => item.id.slice("voice:".length)),
       hear: ready("hearing"),
+      read: list
+        .filter((item) => item.ok && item.id.startsWith("reading:"))
+        .map((item) => item.id.slice("reading:".length)),
       blender: ready("blender"),
     }
     const width = Math.max(...list.map((item) => item.id.length))

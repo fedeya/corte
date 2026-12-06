@@ -700,6 +700,23 @@ describe("a nest's inserts, as the film's", () => {
     }),
   )
 
+  it.effect("ring on through the insert's window after the nest's sound ends, as the film's own do", () =>
+    Effect.gen(function* () {
+      // A 5 ms burst at 20 Hz through a 20 Hz low-pass that lasts a second: it rings on after the burst.
+      const burst = Sound.synth("burst", { length: "5 millis", render: (t) => Math.sin(2 * Math.PI * 20 * t) })
+      const short = Effect.gen(function* () {
+        yield* Effect.sleep("0.1 seconds")
+        yield* Effect.all([Sound.play(burst), Effect.sleep("0.9 seconds")], { concurrency: "unbounded" }).pipe(
+          Mix.insert("effects", [Mix.lowpass(20)]),
+        )
+      })
+      const inFilm = yield* mixed(short)
+      const inNest = yield* nestedIn(short)
+      expect(inFilm.level(0.15, 0.9)).toBeGreaterThan(1e-5)
+      expect(rms(inNest, 0.15, 0.9) / inFilm.level(0.15, 0.9)).toBeCloseTo(1, 2)
+    }),
+  )
+
   it.effect("swing from where the insert starts, not from where the nest's first sound does", () =>
     Effect.gen(function* () {
       const late = Effect.gen(function* () {

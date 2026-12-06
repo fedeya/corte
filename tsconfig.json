@@ -34,7 +34,9 @@
           "effect/net",
           "effect/process",
           "effect/ui",
-          "effect/reactivity"
+          "effect/reactivity",
+          "effect/rpc",
+          "effect/workers"
         ],
         "allowedExperimentalApis": ["@effect/ui-opentui"],
         "brandedSchemaClasses": ["Class", "TaggedClass", "Opaque"],

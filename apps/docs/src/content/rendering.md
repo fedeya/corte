@@ -16,12 +16,13 @@ order: 7
 | `corte inspect` | Prints the scene IR of one frame |
 | `corte snapshot` | `save` approves frames, kept by their shot and their frame in it; `check` draws only those and says which changed, with a picture of each change, and which are missing; `forget` drops a cut shot's |
 | `corte motion` | Follows `--view Ball` over a run of frames: its path, speed, entrances, exits and jumps, a cut told apart from a jump; `--output` draws the paths over a frame |
+| `corte find` | Finds what is where, and when, in a video or a picture: where `--text` shows and when a `--region` changes, at the frames' own times |
 | `corte check` | Builds every frame without drawing it, and reports what's wrong (see below) |
 | `corte captions` | Writes the captions as SRT or VTT |
 | `corte listen` | Measures the mix: loudness, how far each voice stands over the music, and what a speech recognizer hears |
 | `corte generate image` | Asks an image generator for a picture, cut to the size you need and credited |
 | `corte doctor` | Says what this machine can do with corte, and how to install what's missing |
-| `corte install` | Downloads speech models (`speech`), the speech recognizer (`hearing`), or adds corte's skill for coding agents (`skill`) |
+| `corte install` | Downloads speech models (`speech`), the speech recognizer (`hearing`), the text readers `corte find --text` uses (`reading`, the accurate one or the fast one), or adds corte's skill for coding agents (`skill`) |
 
 Every command takes `--json` and then prints one JSON object on stdout: `ok` and what it made, or `ok: false` with a `code`, a `message` and, when there is one, `next`, a command that fixes the problem. Progress goes to stderr. That's how an agent or a script reads corte's output.
 
@@ -41,7 +42,7 @@ It also warns of footage that's heard and never drawn, or drawn on after its sou
 
 `render` draws one frame per core at a time; `--concurrency` changes that. The output is the same either way.
 
-Views and pixel sources written in TypeScript run on one thread per process. When they're the bottleneck, `--processes 4` splits the frames among four processes and joins the parts without re-encoding. A GIF always renders in one process, since its palette comes from every frame.
+A pixel source given `draw` that takes a while is drawn on threads of its own, one for each frame drawn at once; `--json` counts its frames there in `sourcesOnThreads`. Views, and sources given `prepare`, run on one thread per process. When they're the bottleneck, `--processes 4` splits the frames among four processes and joins the parts without re-encoding. A GIF always renders in one process, since its palette comes from every frame.
 
 ```sh
 corte render Film.ts --output film.mp4 --backend skia-cpu --processes 4

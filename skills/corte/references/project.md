@@ -160,9 +160,9 @@ shot can call it and chain on what it returns.
 
 ## Rendering a long film
 
-`bunx corte render Film.ts --output out/film.mp4` renders frames in parallel, one per core. A film
-whose frames are costly to build in TypeScript (sources of pixels, 3D) renders faster in several
-processes, `--processes 4`, each its share of the frames, joined without encoding again.
+`bunx corte render Film.ts --output out/film.mp4` renders frames in parallel, one per core. A slow
+source of pixels given `draw` draws on every core on its own (`sourcesOnThreads` in `--json`). A film whose views are costly to build in
+TypeScript renders faster in several processes, `--processes 4`, each its share of the frames, joined without encoding again.
 
 The template's `render.sh` (`./render.sh out/film.mp4 4`) does the same scene by scene, several
 scenes at once, and keeps each scene, so after a change only the shots that changed render again;
