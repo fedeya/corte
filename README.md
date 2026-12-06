@@ -137,9 +137,11 @@ bun run docs:build     # the API reference and the prerendered site in apps/docs
 
 A change that users will notice gets a changeset (`bunx changeset`). On main, the
 [Release](.github/workflows/release.yml) workflow keeps a "Version packages" pull request open
-while changesets are pending; merging it publishes the three packages through npm's trusted
-publishing, from macOS ARM64, and tags the release on GitHub. From a Mac, `bun run release`
-publishes whatever npm doesn't have yet, asking for npm's second factor in the browser.
+while changesets are pending; merging it stages the packages on npm through trusted publishing
+and tags the release on GitHub. Nothing is public until a maintainer approves each staged package
+with 2FA (each package's Staged Packages tab on npmjs.com, or `npm stage approve`), the platform
+packages before `corte-video`. From a Mac, `bun run release` publishes whatever npm doesn't have
+yet, asking for npm's second factor in the browser.
 
 ## Examples
 
