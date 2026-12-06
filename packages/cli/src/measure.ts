@@ -5,6 +5,7 @@ import * as Schema from "effect/Schema"
 import * as Tracer from "effect/Tracer"
 import type * as Composition from "@corte/core/Composition"
 import * as Measure from "@corte/core/internal/measure"
+import * as SourceThreads from "@corte/core/internal/source-threads"
 import type * as Rasterizer from "@corte/core/Rasterizer"
 
 // What a command learns from the spans corte opens round the parts of its work that can be slow:
@@ -150,6 +151,8 @@ export const frameAlone = Effect.fnUntraced(function* <E>(
   }).pipe(
     Effect.withSpan(Measure.frame, { attributes: { frame } }),
     Effect.withTracer(measured.tracer),
+    // Its sources' own work, drawn here: a render's threads would add their pixels' travel.
+    Effect.provideService(SourceThreads.Here, true),
     Effect.map((took) => ({ ...took, parts: measured.take(frame) })),
   )
   const all = yield* Effect.forEach(Array.from({ length: runs }), () => once)

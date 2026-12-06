@@ -648,8 +648,9 @@ export const render = Command.make(
       // The render's CPU, taken with its end: what's done after to report on it isn't the render's.
       const cpu = { ms: (yield* Monitor.cpuTime) - cpuBefore, cores: yield* coresHere }
       const rss = yield* peakRssMiB
-      // Sources slow enough to draw on threads, and how many of their frames did.
-      const onThreads = yield* SourceThreads.Drawn
+      // Sources slow enough to draw on threads, and how many of their frames did: counted now, the
+      // render's, before anything is drawn again to report on it.
+      const onThreads = new Map(yield* SourceThreads.Drawn)
       const breakdown = Screen.breakdown(render)
       // A part of a render in processes leaves measuring to the render that joins the parts.
       const alone =

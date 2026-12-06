@@ -196,7 +196,8 @@ second render to find its slow part:
   split.
 - `slowestFrameAlone`: once the render is done, the slowest shot's slowest frame drawn again alone,
   warm, three times: its building, its drawing and its `parts`, the middle run's, without the wait
-  of a render. This is what the frame costs.
+  of a render, its sources drawn on the main thread as `corte frame --measure` draws them. This is
+  what the frame costs.
 - `findings`: what the measures show, each with a `code`, a `message` and, when there's one, the
   command to run `next`. `one_thread`: a shot that took a fifth of the drawing or more kept under
   1.5 cores busy, so it waits on one thread or on the GPU; `next` renders again in processes, which
