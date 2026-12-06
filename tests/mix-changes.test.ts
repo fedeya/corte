@@ -570,3 +570,41 @@ describe("a return under way, and a nest's pan", () => {
     }),
   )
 })
+
+describe("a nest's master insert after a role's", () => {
+  it.effect("keeps the tail the role's insert left", () =>
+    Effect.gen(function* () {
+      const blip = Sound.synth("blip", { length: "1 second", render: (t) => 0.1 * Math.sin(2 * Math.PI * 440 * t) })
+      const program = Effect.gen(function* () {
+        yield* Sound.play(blip)
+        yield* Mix.insertScoped("effects", Mix.echo({ delay: "0.5 seconds", decay: 0.5 }))
+        yield* Mix.insertScoped("master", Mix.width(1))
+      })
+      const prepared = yield* Composition.prepare(
+        Film.composition({
+          video,
+          timeline: () =>
+            Effect.gen(function* () {
+              const inner = yield* Film.nest(
+                "inner",
+                Film.shot(Black, Effect.andThen(program, Effect.sleep("4 seconds"))),
+                { size: { width: 20, height: 20 } },
+              )
+              yield* Film.shot(
+                Black,
+                Effect.gen(function* () {
+                  const clip = yield* Footage.play(inner)
+                  yield* Film.until(clip.end)
+                }),
+              )
+            }),
+        }),
+        undefined,
+      ).pipe(Effect.provide(services))
+      const layout = prepared.layout ?? (yield* Effect.die("no layout"))
+      const audio = mix({ ...soundtrack(layout, prepared.video.fps), video: prepared.video })
+      const echoed = (audio[0] ?? new Float32Array(0)).slice(Math.round(1.1 * sampleRate), Math.round(1.4 * sampleRate))
+      expect(echoed.reduce((peak, sample) => Math.max(peak, Math.abs(sample)), 0)).toBeGreaterThan(0.01)
+    }),
+  )
+})

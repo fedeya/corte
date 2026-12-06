@@ -502,20 +502,25 @@ const throughNests = (sounds: ReadonlyArray<Going>): ReadonlyArray<Placed & { re
       })
       // The master's inserts take in every role together; its gain and pan, and the clip, each.
       const inserts = summed[0]?.clip.masterStrip?.inserts ?? []
+      // Where the roles reach once through their changes, a tail an insert left on them included.
+      const [first, last] = summed.reduce(
+        ([from, to], part) => [Math.min(from, part.at), Math.max(to, part.at + longest(part.channels))],
+        [Number.POSITIVE_INFINITY, 0],
+      )
       const together =
         inserts.length === 0
           ? summed
           : insertedTogether(
               summed.map(({ channels, at: from }) => {
-                const placed = [new Float32Array(end - at), new Float32Array(end - at)]
-                addInto(placed, stereo(channels), from, 1, at, end - at)
+                const placed = [new Float32Array(last - first), new Float32Array(last - first)]
+                addInto(placed, stereo(channels), from, 1, first, last - first)
                 return placed
               }),
               inserts,
-              at,
+              first,
             ).flatMap((channels, index) => {
               const part = summed[index]
-              return part === undefined ? [] : [{ ...part, at, channels }]
+              return part === undefined ? [] : [{ ...part, at: first, channels }]
             })
       for (const { role, clip, rest, at: from, channels } of together) {
         const masterStrip = clip.masterStrip === undefined ? undefined : { ...clip.masterStrip, inserts: [] }
