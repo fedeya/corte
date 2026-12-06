@@ -46,12 +46,13 @@ const Title = Video.view({
   name: "Title",
   reads: { time: Video.Time },
   view: (h) => {
-    const { frame, fps } = h.reads.time
+    const now = h.reads.time
+    const pop = Animation.spring({ frame: now.frame, fps: now.fps, delay: 6, damping: 12 })
     return h.group(
       h.rect.geometry({ x: 0, y: 0, width: 1280, height: 720 }).style({ fill: "#141222" }),
-      h.label.geometry({ x: 640, y: 384 })
-        .style({ fontSize: 72 * Animation.spring({ frame, fps }), fill: "#FFFAED", anchor: "middle" })
-        .children("HELLO, WORLD."),
+      h.group.translateBy({ x: 640, y: 384 }).transform({ scale: pop }).children(
+        h.label.geometry({ x: 0, y: 0 }).style({ fontSize: 72, fill: "#FFFAED", anchor: "middle" }).children("HELLO, WORLD."),
+      ),
     )
   },
 })
@@ -59,7 +60,6 @@ const Title = Video.view({
 export default Composition.entry(
   Film.composition({
     video: { width: 1280, height: 720, fps: 30 },
-    assets: {},
     timeline: () => Film.shot(Title, Effect.void, { length: "3 seconds" }),
   }),
 )
