@@ -400,7 +400,8 @@ const line = yield* Narrator.say("And the payoff.")         // { start, end }: a
   there. The latest lasting change wins, and `to` is a value, not a share of what's in force; when it
   ends the value goes back over `release` (words, or `{ over, easing }`) to what's
   in force: a group's or a voice's own gain and pan, a role's 1 and the middle. Inserts stack and
-  ring on past their end. A change that changes nothing is a warning;
+  ring on past their end. A nest's groups and voices are its own: change a voice's lines in a nest
+  inside the nest. A change that changes nothing (nothing going through its group or voice, too) is a warning;
   `corte timeline` lists every change with its frames.
 - **Filters** on a sound or a line, in order: the primitives `Mix.highpass(hertz)`,
   `Mix.lowpass(hertz)`, `Mix.eq({ frequency, gain, width })`, `Mix.lowShelf({ frequency, gain })`,

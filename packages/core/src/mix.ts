@@ -360,20 +360,13 @@ export const group = <const R extends Role>(name: string, options: { readonly ro
 })
 
 /**
- * A strip the timeline changes: a group, or a voice's class, the sum of its lines.
- *
- * @category models
- */
-export type Strip = Group | VoiceStrip
-
-/**
  * What a change acts on: a role, everything that goes out as it, as `"music"`; `"master"`, every
  * role, before the film's limiter; a group, what goes through it; or a voice's class, every line it
  * says. Inside `Film.nest`, the nest's own, in the nest's time, wherever the film plays it.
  *
  * @category models
  */
-export type Target = Role | "master" | Strip
+export type Target = Role | "master" | Group | VoiceStrip
 
 /** A target as the timing keeps it, a group or a voice checked and noted under its name. */
 const targetOf = (target: Target): Effect.Effect<TimelineTarget, InvalidValueError, Timeline> =>

@@ -38,6 +38,7 @@ import {
   now as filmNow,
   describeTarget,
   describeTempo,
+  groupTarget,
   invalid,
   InvalidValueError,
   isTempo,
@@ -47,6 +48,7 @@ import {
   type OpenShot,
   type ShotLength,
   pickShot,
+  type Placed,
   placedSounds,
   type Recorder,
   registerKey,
@@ -58,6 +60,7 @@ import {
   type Take,
   targetKey,
   Timeline,
+  voiceTarget,
   type NestPlacement,
   type Problem,
   type Timing,
@@ -1317,6 +1320,13 @@ const settle = Effect.fnUntraced(function* (recorder: Recorder) {
           ? ("noFilter" as const)
           : ("setsWhatIsInForce" as const),
     })),
+    ...unheardChanges(changes, sounds, lines).map((change) => ({
+      _tag: "ChangeChangesNothing" as const,
+      target: change.target,
+      change: change._tag,
+      at: change.start,
+      because: "nothingGoesThrough" as const,
+    })),
     ...recorder.nestProblems,
     ...recorder.refused.flatMap(({ what, detail, at, shot }) =>
       at === undefined ? [] : [{ _tag: "Refused" as const, what, detail, at, ...(shot === undefined ? {} : { shot }) }],
@@ -1325,8 +1335,8 @@ const settle = Effect.fnUntraced(function* (recorder: Recorder) {
   // The strips its sounds and lines go through and its changes act on, here or in its nests.
   const used = new Set<string>()
   for (const placed of [...sounds, ...lines, ...nested.fed.sounds, ...nested.fed.lines]) {
-    if ("voice" in placed) used.add(targetKey({ voice: placed.voice }))
-    if (placed.group !== undefined) used.add(targetKey({ group: placed.group }))
+    if ("voice" in placed) used.add(targetKey(voiceTarget(placed.voice)))
+    if (placed.group !== undefined) used.add(targetKey(groupTarget(placed.group)))
     for (const change of (placed.through ?? []).flatMap((through) => through.changes ?? [])) {
       used.add(targetKey(change.target))
     }
@@ -1359,6 +1369,33 @@ const settle = Effect.fnUntraced(function* (recorder: Recorder) {
   }
   return timing
 })
+
+/**
+ * The changes to a group or a voice that nothing of their own timing goes through while they last,
+ * their release included: a sound or a line said in a nest goes through the nest's strips, not the
+ * film's. A change that already lasts no time is left to that warning.
+ */
+const unheardChanges = (
+  changes: ReadonlyArray<Change>,
+  sounds: ReadonlyArray<Placed>,
+  lines: ReadonlyArray<Spoken>,
+): ReadonlyArray<Change> => {
+  const own = [...sounds, ...lines].filter((placed) => placed.through === undefined || placed.through.length === 0)
+  return changes.filter((change) => {
+    const { target } = change
+    if (typeof target === "string" || !Moment.isGreaterThan(change.end, change.start)) return false
+    const until = change._tag === "Insert" ? change.end : Moment.add(change.end, change.release.over)
+    return !own.some((placed) => {
+      const through =
+        target._tag === "Group" ? placed.group === target.name : "voice" in placed && placed.voice === target.voice
+      return (
+        through &&
+        Moment.isLessThan(placed.start, until) &&
+        Moment.isGreaterThan(placed.ringsTo ?? placed.end, change.start)
+      )
+    })
+  })
+}
 
 // Past a moment by more than a microsecond: a beat or bar line is at its nearest flick, and a length
 // in bars lands within a flick of it, so a program that ends on the line is on time.
@@ -2312,7 +2349,9 @@ const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C
             ? "it lasts no time, as around an effect that takes none. Wrap it around the effect it's for, or end its Scope later"
             : problem.because === "noFilter"
               ? "it puts no filter. Give it the filters it's for, or leave it out"
-              : "it sets the value already in force. Give it another, or leave it out"
+              : problem.because === "nothingGoesThrough"
+                ? "nothing goes through it while it lasts. Play what it's for through it while it lasts; a line or a sound in a Film.nest goes through the nest's own, so change it inside the nest"
+                : "it sets the value already in force. Give it another, or leave it out"
         }`,
       }),
       NestNeverPlaced: (problem) => ({

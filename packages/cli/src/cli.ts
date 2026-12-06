@@ -365,7 +365,7 @@ interface Heard {
 
 // What a change acts on, as `corte timeline` lists it: a role, the master, a group or a voice.
 const targetLabel = (target: Film.Change["target"]) =>
-  typeof target === "string" ? target : "group" in target ? `group ${target.group}` : `voice ${target.voice}`
+  typeof target === "string" ? target : target._tag === "Group" ? `group ${target.name}` : `voice ${target.voice}`
 
 // A video's format as `--json` gives it: a rate that isn't whole also as the ratio FFmpeg writes,
 // `rate: "30000/1001"`, since its `fps` is a double.
@@ -520,6 +520,17 @@ const timeline = Command.make(
           does: describeChange(change),
           ...settingsOf(change),
         }))
+      // The column a change's target takes: as wide as the widest, a role's at least.
+      const targetWidth = changes.reduce((widest, change) => Math.max(widest, targetLabel(change.target).length), 8)
+      // The groups and voices its sounds and lines go through, each with its own place in the mix.
+      const strips = (timing?.strips ?? []).map((strip) => ({
+        kind: strip._tag === "Group" ? ("group" as const) : ("voice" as const),
+        name: strip._tag === "Group" ? strip.name : strip.voice,
+        ...(strip._tag === "Group" ? { role: strip.role } : {}),
+        gain: strip.gain,
+        pan: strip.pan,
+        filters: strip.filters.map(({ _tag }) => _tag.toLowerCase()),
+      }))
       // The nests it lays out, each a cut of its own that `--nest` works on.
       const nests = Scenes.nestsOf(prepared).map(([name, nested]) => ({
         name,
@@ -565,10 +576,16 @@ const timeline = Command.make(
             const through = clip.group === undefined ? "" : ` · through ${clip.group}`
             return `${range} ${interval(clip.startSeconds, clip.endSeconds)}  ${clip.role.padEnd(8)}  ${who}${clip.caption ?? clip.source}${through}`
           }),
+        ...(strips.length > 0 ? ["\nGroups and voices"] : []),
+        ...strips.map(
+          (strip) =>
+            `${`${strip.kind} ${strip.name}`}${"role" in strip ? ` · out as ${strip.role}` : ""} · gain ${strip.gain} · pan ${strip.pan}` +
+            (strip.filters.length === 0 ? "" : ` · ${strip.filters.join(", ")}`),
+        ),
         ...(changes.length > 0 ? ["\nChanges to the mix"] : []),
         ...changes.map(
           (change) =>
-            `${`[${change.startFrame}, ${change.endFrame})`.padEnd(12)} ${interval(change.startSeconds, change.endSeconds)}  ${targetLabel(change.target).padEnd(8)}  ${change.does}`,
+            `${`[${change.startFrame}, ${change.endFrame})`.padEnd(12)} ${interval(change.startSeconds, change.endSeconds)}  ${targetLabel(change.target).padEnd(targetWidth)}  ${change.does}`,
         ),
         ...(warnings.length > 0 ? ["\nWarnings"] : []),
         ...warnings.map(({ frame, message }) => `frame ${String(frame).padEnd(8)} ${message}`),
@@ -590,7 +607,7 @@ const timeline = Command.make(
             })),
         }))
       yield* answer(
-        { video: withRatio(video), scenes, overlays, nests, sounds, changes, warnings },
+        { video: withRatio(video), scenes, overlays, nests, sounds, strips, changes, warnings },
         lines,
         Effect.succeed<Cards.Shown>({
           _tag: "Timeline",

@@ -130,7 +130,7 @@ describe("a group", () => {
           yield* Effect.sleep("1 second").pipe(Mix.fade(Half, { to: 0 }))
         }),
       )
-      expect(timing.changes.map(({ target }) => target)).toEqual([{ group: "Half" }])
+      expect(timing.changes.map(({ target }) => target)).toEqual([{ _tag: "Group", name: "Half" }])
       expect(rms(audio[0], 0.1, 0.9)).toBeCloseTo(0, 6)
       const plain = yield* mixed(Sound.play(tone("a", 440)))
       expect(rms(audio[0], 1.5, 3.5) / rms(plain.audio[0], 1.5, 3.5)).toBeCloseTo(0.5, 3)
@@ -149,7 +149,7 @@ describe("a group", () => {
       expect(timing.problems).toContainEqual(
         expect.objectContaining({
           _tag: "ChangeChangesNothing",
-          target: { group: "Half" },
+          target: { _tag: "Group", name: "Half" },
           because: "setsWhatIsInForce",
         }),
       )
@@ -194,7 +194,7 @@ describe("a group", () => {
           Sound.play(tone("a", 440), { role: "music", through: Mix.group("Both", { role: "effects" }) }),
         ),
       )
-      expect(String(both)).toContain(`through the group "Both": it goes out as the group's role`)
+      expect(String(both)).toContain(`as music and through a group: it goes out as the group's role`)
     }),
   )
 })
@@ -205,11 +205,25 @@ describe("a voice as a strip", () => {
       const plain = yield* mixed(Narrator.say("Hi."))
       const quiet = yield* mixed(Quiet.say("Hi."))
       expect(rms(quiet.audio[0], 0.5, 2.5) / rms(plain.audio[0], 0.5, 2.5)).toBeCloseTo(0.5, 3)
-      // One channel, all to the left by the constant-power law: as loud there as the middle's two.
+      // All to the left by the stereo law its sum is panned by, as a role's and a group's: both ears' in one.
       const left = yield* mixed(Left.say("Hi."))
       expect(rms(left.audio[1], 0.5, 2.5)).toBeCloseTo(0, 6)
-      expect(rms(left.audio[0], 0.5, 2.5)).toBeCloseTo(Math.SQRT2 * rms(plain.audio[0], 0.5, 2.5), 3)
+      expect(rms(left.audio[0], 0.5, 2.5)).toBeCloseTo(2 * rms(plain.audio[0], 0.5, 2.5), 3)
       expect(quiet.timing.strips).toEqual([{ _tag: "Voice", voice: "strips/Quiet", gain: 0.5, pan: 0, filters: [] }])
+    }),
+  )
+
+  it.effect("keeps a line as it was when another line of its voice is panned on its own", () =>
+    Effect.gen(function* () {
+      const alone = yield* mixed(Left.say("One."))
+      const revised = yield* mixed(
+        Effect.gen(function* () {
+          yield* Left.say("One.", { wait: false })
+          yield* Effect.sleep("3.2 seconds")
+          yield* Left.say("Two.", { pan: 0.5, wait: false })
+        }),
+      )
+      expect(rms(revised.audio[0], 0.5, 2.5)).toBeCloseTo(rms(alone.audio[0], 0.5, 2.5), 6)
     }),
   )
 
@@ -221,7 +235,7 @@ describe("a voice as a strip", () => {
           yield* Effect.sleep("1 second").pipe(Mix.fade(Quiet, { to: 0 }))
         }),
       )
-      expect(timing.changes.map(({ target }) => target)).toEqual([{ voice: "strips/Quiet" }])
+      expect(timing.changes.map(({ target }) => target)).toEqual([{ _tag: "Voice", voice: "strips/Quiet" }])
       expect(rms(audio[0], 0.1, 0.9)).toBeCloseTo(0, 6)
       const plain = yield* mixed(Narrator.say("Hi."))
       expect(rms(audio[0], 1.2, 2.8) / rms(plain.audio[0], 1.2, 2.8)).toBeCloseTo(0.5, 3)
@@ -310,6 +324,66 @@ describe("a strip in a nest", () => {
       const audio = mix({ ...soundtrack(layout, prepared.video.fps), video: prepared.video })
       expect(rms(audio[0], 0.1, 0.9)).toBeCloseTo(0, 6)
       expect(rms(audio[0], 1.1, 1.9)).toBeGreaterThan(0.01)
+    }),
+  )
+})
+
+describe("a change nothing goes through", () => {
+  it.effect("is warned of on a group, and on a voice whose lines are said in a nest", () =>
+    Effect.gen(function* () {
+      const Hall = Mix.group("Hall", { role: "effects" })
+      const { timing, warnings } = yield* mixed(
+        Effect.gen(function* () {
+          yield* Sound.play(tone("a", 440))
+          yield* Effect.sleep("1 second").pipe(Mix.fade(Hall, { to: 0 }))
+          yield* Effect.sleep("1 second").pipe(Mix.fade(Narrator, { to: 0 }))
+        }),
+      )
+      expect(
+        timing.problems.flatMap((problem) =>
+          problem._tag === "ChangeChangesNothing" ? [[problem.target, problem.because]] : [],
+        ),
+      ).toEqual([
+        [{ _tag: "Group", name: "Hall" }, "nothingGoesThrough"],
+        [{ _tag: "Voice", voice: "strips/Narrator" }, "nothingGoesThrough"],
+      ])
+      expect(warnings.map(({ message }) => message).join("\n")).toContain("change it inside the nest")
+      const prepared = yield* Composition.prepare(
+        Film.composition({
+          video,
+          timeline: () =>
+            Effect.gen(function* () {
+              const inner = yield* Film.nest("inner", Film.shot(Black, Narrator.say("Inside.")), {
+                size: { width: 20, height: 20 },
+              })
+              yield* Film.shot(
+                Black,
+                Effect.gen(function* () {
+                  yield* Mix.fadeScoped(Narrator, { to: 0 })
+                  const clip = yield* Footage.play(inner)
+                  yield* Film.until(clip.end)
+                }),
+              )
+            }),
+        }).pipe(Composition.provide([Narrator.toLayer(saying())])),
+        undefined,
+      ).pipe(Effect.provide(services))
+      expect(prepared.layout?.timing.problems).toContainEqual(
+        expect.objectContaining({ _tag: "ChangeChangesNothing", because: "nothingGoesThrough" }),
+      )
+    }),
+  )
+
+  it.effect("isn't warned of while what goes through it plays", () =>
+    Effect.gen(function* () {
+      const Hall = Mix.group("Hall", { role: "effects" })
+      const { timing } = yield* mixed(
+        Effect.gen(function* () {
+          yield* Sound.play(tone("a", 440), { through: Hall })
+          yield* Effect.sleep("1 second").pipe(Mix.fade(Hall, { to: 0 }))
+        }),
+      )
+      expect(timing.problems).toEqual([])
     }),
   )
 })

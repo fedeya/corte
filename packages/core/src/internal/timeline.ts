@@ -144,21 +144,27 @@ export type Overlay = typeof Overlay.Type
 export const Target = Schema.Union([
   Role,
   Schema.Literal("master"),
-  Schema.Struct({ group: Schema.String }),
-  Schema.Struct({ voice: Schema.String }),
+  Schema.TaggedStruct("Group", { name: Schema.String }),
+  Schema.TaggedStruct("Voice", { voice: Schema.String }),
 ])
 export type Target = typeof Target.Type
 
+/** A group's target, by its name. */
+export const groupTarget = (name: string): Target => ({ _tag: "Group", name })
+
+/** A voice's target, by its key. */
+export const voiceTarget = (voice: string): Target => ({ _tag: "Voice", voice })
+
 /** A target as one string, which tells it from every other: `"music"`, `"group Church"`, `"voice film/Narrator"`. */
 export const targetKey = (target: Target): string =>
-  typeof target === "string" ? target : "group" in target ? `group ${target.group}` : `voice ${target.voice}`
+  typeof target === "string" ? target : target._tag === "Group" ? `group ${target.name}` : `voice ${target.voice}`
 
 /** A target as a message says it: `the music`, `the group "Church"`, `the voice "film/Narrator"`. */
 export const describeTarget = (target: Target): string =>
   typeof target === "string"
     ? `the ${target}`
-    : "group" in target
-      ? `the group "${target.group}"`
+    : target._tag === "Group"
+      ? `the group "${target.name}"`
       : `the voice "${target.voice}"`
 
 const PanNumber = Schema.Finite.check(Schema.isBetween({ minimum: -1, maximum: 1 }))
@@ -402,13 +408,14 @@ const Problems = [
   Schema.TaggedStruct("OverlayNeverSeen", { key: Schema.String, start: Moment.Moment }),
   /**
    * A change that changes nothing: one around an effect that took no time, one to the value in force
-   * where it starts, or an insert of no filter.
+   * where it starts, an insert of no filter, or one on a group or a voice nothing in its timing goes
+   * through while it lasts.
    */
   Schema.TaggedStruct("ChangeChangesNothing", {
     target: Target,
     change: Schema.Literals(["Fade", "Pan", "Insert"]),
     at: Moment.Moment,
-    because: Schema.Literals(["lastsNoTime", "setsWhatIsInForce", "noFilter"]),
+    because: Schema.Literals(["lastsNoTime", "setsWhatIsInForce", "noFilter", "nothingGoesThrough"]),
   }),
   Schema.TaggedStruct("Refused", {
     what: Refusable,
@@ -870,7 +877,7 @@ export const placedSounds = (recorder: Recorder) => {
       } = sound
       return {
         ...placed,
-        ...placeOf(sound, [...(sound.group === undefined ? [] : [{ group: sound.group }]), sound.role, "master"]),
+        ...placeOf(sound, [...(sound.group === undefined ? [] : [groupTarget(sound.group)]), sound.role, "master"]),
         nest: { name: placement.nest, start: placement.start, end: placement.end },
         ...cut.edges,
         from: Duration.sum(sound.from, Duration.seconds(cut.played.into * own)),
@@ -895,8 +902,8 @@ export const placedSounds = (recorder: Recorder) => {
       return {
         ...said,
         ...placeOf(line, [
-          { voice: line.voice },
-          ...(line.group === undefined ? [] : [{ group: line.group }]),
+          voiceTarget(line.voice),
+          ...(line.group === undefined ? [] : [groupTarget(line.group)]),
           "dialogue",
           "master",
         ]),
@@ -1124,7 +1131,7 @@ export const stripTarget = Effect.fnUntraced(function* (strip: Group | VoiceStri
   const recorder = yield* Timeline
   if (strip[StripTypeId] === "group") {
     remember(recorder, "group", recorder.groups, strip.name, strip)
-    const target = { group: strip.name }
+    const target = groupTarget(strip.name)
     const own = yield* ownOf(`The group "${strip.name}"`, strip)
     if (!Role.literals.includes(strip.role)) {
       return yield* refuse(
@@ -1136,7 +1143,7 @@ export const stripTarget = Effect.fnUntraced(function* (strip: Group | VoiceStri
     return target
   }
   registerVoice(recorder, strip.key, made(strip))
-  const target = { voice: strip.key }
+  const target = voiceTarget(strip.key)
   const own = yield* ownOf(`The voice "${strip.key}"`, strip)
   recorder.strips.set(targetKey(target), { _tag: "Voice", voice: strip.key, ...own })
   return target
@@ -1152,32 +1159,34 @@ export type Route =
   | {
       /** The role it goes out as, instead of its own: a chime that is music in this scene. */
       readonly role?: Role | undefined
-      readonly through?: undefined
+      readonly through?:
+        | Says<"a role or a group to go through, not both: the group goes out as its own role">
+        | undefined
     }
   | {
       /** The group it goes through, summed with what else does, and out as the group's role. */
-      readonly through: Group
+      readonly through: Group | undefined
       readonly role?: undefined
     }
+
+/** What a key that can't be given says, in the type error that giving it makes. */
+export type Says<Text extends string> = Text & { readonly "~corte/Says": never }
 
 /**
  * Where a sound goes out: through `through`, checked, as its role, or as `role`, its own unless it
  * says. Both said, it's refused: a group goes out as its own role.
  */
-export const routeOf = Effect.fnUntraced(function* (
-  says: string,
-  options: { readonly role?: Role | undefined; readonly through?: Group | undefined },
-  own: Role,
-) {
-  if (options.through === undefined) return { role: options.role ?? own }
-  if (options.role !== undefined) {
+export const routeOf = Effect.fnUntraced(function* (says: string, options: Route, own: Role) {
+  const { role, through } = options
+  if (through === undefined) return { role: role ?? own }
+  if (typeof through === "string" || role !== undefined) {
     return yield* refuse(
       "group",
-      `${says} as ${options.role} and through the group "${options.through.name}": it goes out as the group's role, so give one or the other`,
+      `${says} as ${String(role)} and through a group: it goes out as the group's role, so give one or the other`,
     )
   }
-  yield* stripTarget(options.through)
-  return { role: options.through.role, group: options.through.name }
+  yield* stripTarget(through)
+  return { role: through.role, group: through.name }
 })
 
 /** Notes who plays a voice; another for the same voice, cast again inside the film, is invalid. */

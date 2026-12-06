@@ -10,6 +10,7 @@ import { fadeAt, gainRange, isSilent, panRange, type Resolved, type ResolvedFade
 import { scaledFilter } from "./mix-filter.ts"
 import {
   type Change,
+  groupTarget,
   type Placed,
   type Role,
   type Spoken,
@@ -18,6 +19,7 @@ import {
   targetKey,
   type Through,
   type Timing,
+  voiceTarget,
 } from "./timeline.ts"
 import * as Synth from "./synth.ts"
 import { read } from "./wav.ts"
@@ -74,7 +76,7 @@ const stripOf = (changes: ReadonlyArray<Change>, target: Target, own?: OwnStrip,
 const ownStrips = (timing: Pick<Timing, "strips">): ReadonlyMap<string, OwnStrip> =>
   new Map(
     (timing.strips ?? []).map((strip) => [
-      targetKey(strip._tag === "Group" ? { group: strip.name } : { voice: strip.voice }),
+      targetKey(strip._tag === "Group" ? groupTarget(strip.name) : voiceTarget(strip.voice)),
       strip,
     ]),
   )
@@ -115,8 +117,8 @@ const busesFor = (timing: Pick<Timing, "changes" | "strips">) => {
       made.set(key, found)
       return found
     }
-    const voice = placed.voice === undefined ? undefined : bus({ voice: placed.voice }, false)
-    const group = placed.group === undefined ? undefined : bus({ group: placed.group }, true)
+    const voice = placed.voice === undefined ? undefined : bus(voiceTarget(placed.voice), false)
+    const group = placed.group === undefined ? undefined : bus(groupTarget(placed.group), true)
     return { ...(voice === undefined ? {} : { voice }), ...(group === undefined ? {} : { group }) }
   }
 }

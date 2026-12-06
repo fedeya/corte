@@ -437,19 +437,18 @@ interface Going extends Placed {
 }
 
 /**
- * `sounds` summed on `bus`, through its strip: one channel while they're all one and the bus isn't
- * two, as a voice's strip, which pans one by its law; two on a group's, as on a role's. With filters
- * of its own, from the start of its timing.
+ * `sounds` summed on `bus`, through its strip: two channels, as a role's, so its pan goes by one law
+ * whatever it's given, and a line panned on its own doesn't move its voice's others. With filters of
+ * its own, from the start of its timing.
  */
-const onBus = (sounds: ReadonlyArray<Going>, bus: Bus, twoChannels: boolean): Placed => {
+const onBus = (sounds: ReadonlyArray<Going>, bus: Bus): Placed => {
   const first = sounds.reduce((earliest, sound) => Math.min(earliest, sound.at), Number.POSITIVE_INFINITY)
   const own = (bus.strip.filters ?? []).length > 0
   const at = own ? Math.min(first, Math.round(bus.zero * sampleRate)) : first
   const end = sounds.reduce((last, sound) => Math.max(last, sound.at + longest(sound.channels)), at)
-  const one = !twoChannels && sounds.every((sound) => sound.channels.length === 1)
-  const sum: Channels = one ? [new Float32Array(end - at)] : [new Float32Array(end - at), new Float32Array(end - at)]
+  const sum: Channels = [new Float32Array(end - at), new Float32Array(end - at)]
   for (const sound of sounds) {
-    addInto(sum, one ? sound.channels : stereo(sound.channels), sound.at, sound.gain, at, end - at)
+    addInto(sum, stereo(sound.channels), sound.at, sound.gain, at, end - at)
   }
   return { at, channels: stripped(sum, bus.strip, at), gain: 1 }
 }
@@ -465,7 +464,6 @@ const throughBuses = (sounds: ReadonlyArray<Going>): ReadonlyArray<Going> => {
     going: ReadonlyArray<Going>,
     busOf: (sound: Going) => Bus | undefined,
     keyOf: (sound: Going, bus: Bus) => string,
-    twoChannels: boolean,
   ) => {
     const out: Array<Going> = []
     const onEach = new Map<string, { readonly bus: Bus; readonly sounds: Array<Going> }>()
@@ -482,7 +480,7 @@ const throughBuses = (sounds: ReadonlyArray<Going>): ReadonlyArray<Going> => {
     }
     for (const { bus, sounds: on } of onEach.values()) {
       const [first] = on
-      if (first !== undefined) out.push({ ...first, ...onBus(on, bus, twoChannels), voice: undefined })
+      if (first !== undefined) out.push({ ...first, ...onBus(on, bus), voice: undefined })
     }
     return out
   }
@@ -490,13 +488,11 @@ const throughBuses = (sounds: ReadonlyArray<Going>): ReadonlyArray<Going> => {
     sounds,
     (sound) => sound.voice,
     (sound, bus) => `${chainOf(sound)}|${bus.name}|${sound.group?.name ?? ""}`,
-    false,
   )
   return summed(
     voiced,
     (sound) => sound.group,
     (sound, bus) => `${chainOf(sound)}|${bus.name}`,
-    true,
   ).map((sound) => ({ ...sound, group: undefined }))
 }
 
