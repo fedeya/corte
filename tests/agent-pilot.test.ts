@@ -17,6 +17,10 @@ describe("the agent pilot's checker", () => {
       { colour: "green", from: 6.4 },
     ])
     expect(dialogue.duration).toBe(10.1)
+    const retake = specOf("dialogue", "retake")
+    expect(retake.duration).toBe(10.7)
+    expect(retake.shots.at(-1)).toEqual({ colour: "green", from: 7 })
+    expect(retake.sounds).toContainEqual({ file: "c.wav", at: 7.2 })
     const beat = specOf("beat", "revision")
     expect(beat.shots.map(({ colour, from }) => [colour, from])).toEqual([
       ["red", 0],

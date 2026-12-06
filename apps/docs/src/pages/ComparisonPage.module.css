@@ -123,7 +123,7 @@
 
 .results {
   width: 100%;
-  min-width: 730px;
+  min-width: 520px;
   border-collapse: collapse;
   font-size: 14px;
 }
@@ -140,6 +140,33 @@
   padding: 10px 14px;
   border-top: 1px solid var(--rule);
   text-align: left;
+}
+
+.history {
+  margin-top: 18px;
+  padding: 12px 16px;
+  border: 1px solid var(--rule);
+}
+
+.history summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.frames {
+  max-width: 968px;
+  margin: 20px 0;
+}
+
+.frames img {
+  display: block;
+  width: 100%;
+  height: auto;
+  margin-bottom: 6px;
+}
+
+.case {
+  margin-top: clamp(28px, 4vw, 42px);
 }
 
 .results td {

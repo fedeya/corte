@@ -101,7 +101,11 @@ EOF
     if [ ! -x "$scaffold/bin/cargo-fframes" ]; then
       cargo install --locked --version "$fframes_version" --root "$scaffold" cargo-fframes >&2
     fi
-    PATH="$scaffold/bin:$PATH" cargo fframes new film --dir "$run" --format landscape --fps 30 --yes >&2
+    options=(--dir "$run" --format landscape --fps 30 --yes)
+    if [ -n "${FFRAMES_BACKEND:-}" ]; then
+      options+=(--backend "$FFRAMES_BACKEND")
+    fi
+    PATH="$scaffold/bin:$PATH" cargo fframes new film "${options[@]}" >&2
     (cd "$run" && cargo build --release >&2)
     fetch_docs "https://raw.githubusercontent.com/dmtrKovalenko/fframes/$fframes_repo" \
       skills/fframes-video/SKILL.md \

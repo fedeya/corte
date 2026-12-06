@@ -13,6 +13,7 @@ sounds the brief supplies, which an agent has to read rather than be told.
 | [`fixtures.ts`](fixtures.ts) | Writes a brief's sounds and `footage`'s `demo.mp4`, and a reference film made with ffmpeg alone |
 | [`setup.sh`](setup.sh) | Makes a fresh project for one run of one arm: the tool, its official docs, the brief, `./render` |
 | [`revise.sh`](revise.sh) | Turns a delivered film into the start of its revision: new takes, `REVISION.md` |
+| [`replay.sh`](replay.sh) | Rebuilds an audited delivery in a new directory and checks it; for dialogue, `retake` swaps only the WAV |
 | [`prompt.md`](prompt.md) | The task text every session gets, the same for every arm |
 | [`score.ts`](score.ts) | Scores a directory of runs: the checker, renders, usage, what the revision changed |
 | [`bench` branch](https://github.com/fedeya/corte/tree/bench) | Each run's data and what it found, one folder a run, kept apart from the code |
@@ -35,6 +36,7 @@ benchmarks/agents/setup.sh corte dialogue "$RUNS/corte-dialogue-1"
 benchmarks/agents/revise.sh dialogue "$RUNS/corte-dialogue-1"
 # another fresh session, given the revision prompt
 bun benchmarks/agents/score.ts "$RUNS" usage.json planned.json > results.json
+bash benchmarks/agents/replay.sh dialogue revision "$RUNS/corte-dialogue-1" "$RUNS/rebuilt-corte"
 ```
 
 The arms are `corte`, `fframes`, `hyperframes`, `remotion`, `revideo` and `general`.
@@ -45,6 +47,9 @@ Start timing the agent after setup. For `fframes`, setup builds the generated Ru
 release mode; its later `./render` calls include any rebuild needed for changes to the film.
 For `hyperframes`, setup installs the pinned CLI and gets its browser ready. Keep the generated
 dependency locks with the run so the initial setup can be identified.
+On macOS, use `FFRAMES_BACKEND=cpu` at setup if the agent's sandbox cannot open a Metal context,
+and report that choice with the results. Before replay, inspect the delivery script and source;
+replay runs the recorded script with the installed tools but no earlier outputs.
 
 Name runs `<arm>-<brief>-<session>`: `score.ts` reads the arm and the brief from the name. It follows
 the planned list, including a failing row for each project that is missing. For older runs without

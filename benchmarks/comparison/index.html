@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Signal</title>
+  <style>
+    body { margin: 0; }
+    #signal { width: 1920px; height: 1080px; }
+  </style>
+</head>
+<body>
+  <div id="signal" data-composition-id="signal" data-no-timeline
+       data-start="0" data-duration="12" data-width="1920" data-height="1080">
+    <svg id="picture" width="1920" height="1080" viewBox="0 0 1920 1080"></svg>
+  </div>
+  <script type="module">
+    import { rectangles, video } from "./graphics.js";
+
+    const picture = document.querySelector("#picture");
+    const nodes = Array.from({ length: 13 }, () => document.createElementNS("http://www.w3.org/2000/svg", "rect"));
+    picture.append(...nodes);
+    const renderAt = (time) => {
+      const scene = rectangles(Math.min(video.frames - 1, Math.round(time * video.fps)), "#EF8354");
+      nodes.forEach((node, index) => {
+        const shape = scene[index];
+        if (shape === undefined) {
+          node.setAttribute("display", "none");
+          return;
+        }
+        node.removeAttribute("display");
+        const [x, y, width, height, fill] = shape;
+        node.setAttribute("x", x);
+        node.setAttribute("y", y);
+        node.setAttribute("width", width);
+        node.setAttribute("height", height);
+        node.setAttribute("fill", fill);
+      });
+    };
+    window.addEventListener("hf-seek", (event) => renderAt(event.detail.time));
+    renderAt(0);
+  </script>
+</body>
+</html>
