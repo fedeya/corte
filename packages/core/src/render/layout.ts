@@ -1138,8 +1138,7 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
       // Its size: its placed children's biggest, and as far as what's pinned by `at` reaches from
       // its top-left, as an SVG `<g>`'s drawings and a path's outline do. What's pinned by `align`
       // is placed by its size, so it doesn't size it, as SwiftUI's `overlay` doesn't.
-      const reached = [...laid].flatMap(([index, sized]) => {
-        const child = node.children[index] ?? node
+      const reachOf = (child: Scene.Node, sized: Sized) => {
         const { at } = child
         if (at === undefined) return positioned(child) ? [] : [{ right: sized.width, bottom: sized.height }]
         const corner = pin(child, sized, 0, 0)
@@ -1149,15 +1148,31 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
             bottom: typeof at.y === "number" ? Math.max(0, corner.y - pad.top + sized.height) : 0,
           },
         ]
+      }
+      const reached = [...laid].flatMap(([index, sized]) => reachOf(node.children[index] ?? node, sized))
+      // What waits to fill an axis has a size of its own along the other, which sizes the group
+      // too: measured by its content where it fills, it reaches along the axes it doesn't.
+      const waiting = [...flowing, ...atPinned].filter(({ child }) => waits(child))
+      const partly = waiting.flatMap(({ child, index }) => {
+        const make = child.at === undefined ? flowRoom : atRoom
+        const measured = byContent(child, ["width", "height"])
+        const sized = measure(() => lay(measured, make(measured, innerW, innerH), childAt(child, index)))
+        return reachOf(child, sized).map(({ right, bottom }) => ({
+          right: fills(child, "width") ? 0 : right,
+          bottom: fills(child, "height") ? 0 : bottom,
+        }))
       })
-      inW = settle("width", innerW, Math.max(0, ...reached.map(({ right }) => right)), padX)
-      inH = settle("height", innerH, Math.max(0, ...reached.map(({ bottom }) => bottom)), padY)
-      // Whether it has a size along an axis to fill: its own, what it holds, or its least.
+      const all = [...reached, ...partly]
+      inW = settle("width", innerW, Math.max(0, ...all.map(({ right }) => right)), padX)
+      inH = settle("height", innerH, Math.max(0, ...all.map(({ bottom }) => bottom)), padY)
+      // Whether it has a size along an axis to fill: its own, what it holds, one that doesn't fill
+      // it, or its least.
       const roomAlong = (axis: Axis) =>
         (axis === "width" ? innerW : innerH) !== undefined ||
         reached.length > 0 ||
+        waiting.some(({ child }) => !fills(child, axis)) ||
         (axis === "width" ? node.minWidth : node.minHeight) !== undefined
-      for (const { child, index } of [...flowing, ...atPinned].filter(({ child }) => waits(child))) {
+      for (const { child, index } of waiting) {
         if ((fills(child, "width") && !roomAlong("width")) || (fills(child, "height") && !roomAlong("height"))) {
           fail(
             childAt(child, index),

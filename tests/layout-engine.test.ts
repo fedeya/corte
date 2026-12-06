@@ -611,3 +611,14 @@ it.effect("keeps a padding a spring overshoots below zero when another layout ca
     })
   }).pipe(Effect.provide(services)),
 )
+
+it.effect("sizes a group by what fills it along one axis, along the other", () =>
+  Effect.gen(function* () {
+    const band = rect({ width: "fill", height: 50 })
+    const card = Scene.Group({ minWidth: 100, children: [band] })
+    const { box, laid } = yield* laidWith([card])
+    expect(laid.errors).toEqual([])
+    expect(box(card)).toEqual({ x: 0, y: 0, width: 100, height: 50 })
+    expect(box(band)).toEqual({ x: 0, y: 0, width: 100, height: 50 })
+  }).pipe(Effect.provide(services)),
+)
