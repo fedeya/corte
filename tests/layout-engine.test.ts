@@ -550,3 +550,14 @@ it.effect("centers a line its room or its least makes wider than it, as its grou
     expect(yield* drawnOf(least, undefined)).toEqual({ x: 200, anchor: "middle" })
   }).pipe(Effect.provide(services)),
 )
+
+it.effect("makes a row by baseline as high as what it places, what has no baseline at its top", () =>
+  Effect.gen(function* () {
+    const label = Scene.Text({ text: "Hi", fontSize: 10, fill: "#FFFFFF" })
+    const block = rect({ width: 20, height: 20 })
+    const row = Scene.Group({ layout: { direction: "row", align: "baseline" }, children: [label, block] })
+    const { box } = yield* laidWith([row])
+    expect(box(block)?.y).toBe(0)
+    expect(box(row)?.height).toBe(20)
+  }).pipe(Effect.provide(services)),
+)

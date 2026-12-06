@@ -1533,10 +1533,12 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
         )
       }
       // By baseline, a line reaches from its highest ascent to its lowest descent, as Flutter's rows do.
+      // What has no baseline sits at the top, so its height counts as any child's, not as a descent.
       const byBaseline = (line: ReadonlyArray<{ child: Scene.Node; index: number }>) => {
-        const held = line.flatMap(({ child, index }) =>
-          crossAlign(child) === "baseline" ? [laid.get(index) ?? nothing] : [],
-        )
+        const held = line.flatMap(({ child, index }) => {
+          const sized = laid.get(index)
+          return crossAlign(child) === "baseline" && sized?.baseline !== undefined ? [sized] : []
+        })
         const above = Math.max(0, ...held.map((sized) => sized.baseline ?? 0))
         return above + Math.max(0, ...held.map((sized) => sized.height - (sized.baseline ?? 0)))
       }
