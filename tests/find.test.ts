@@ -267,6 +267,14 @@ describe("corte find", () => {
       { frame: 1, box: box(40, 40, 50, 50), video: elsewhere },
       { frame: 1, box: box(5, 5, 6, 6), video: at(5) },
     ])
+    // Black over all on 1, white again on 3 at its right edge only, in a film that shows its left:
+    // the first is still a candidate, for the frames as drawn to say what of it shows.
+    const all = at(1, box(0, 0, 100, 100))
+    const left = { ...placement, shows: box(0, 0, 80, 100) }
+    const leftOnly = skipping.map((drawn) => ({ ...drawn, placement: left }))
+    expect(Find.filmChanges([all, at(3, box(90, 0, 100, 100))], leftOnly, size, [])).toEqual([
+      { frame: 1, box: box(0, 0, 80, 100), video: all },
+    ])
     // Drawn twice at once, at two places: an occurrence each, over every frame, not one a frame.
     const beside = { ...placement, box: box(100, 0, 200, 100), shows: box(100, 0, 200, 100) }
     const twice: ReadonlyArray<Find.Shown> = [0, 1, 2].flatMap((frame) => [

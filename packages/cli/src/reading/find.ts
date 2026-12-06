@@ -520,10 +520,9 @@ export const filmOccurrences = (
     }))
   })
 
-/** Whether two boxes share any of their area. */
-const overlap = (one: Box, other: Box) =>
-  Math.min(one.right, other.right) > Math.max(one.left, other.left) &&
-  Math.min(one.bottom, other.bottom) > Math.max(one.top, other.top)
+/** Whether `outer` holds all of `inner`. */
+const holds = (outer: Box, inner: Box) =>
+  outer.left <= inner.left && outer.top <= inner.top && outer.right >= inner.right && outer.bottom >= inner.bottom
 
 /** The drawings of the video by the film frame they're on. */
 export const byFrame = (shown: ReadonlyArray<Shown>): ReadonlyMap<number, ReadonlyArray<Shown>> => {
@@ -602,10 +601,11 @@ export const changeCandidates = (
     return inOrder.flatMap((at) => {
       if (at.source < first || at.source > (reach.get(playing.get(at) ?? 0) ?? last)) return []
       if (before(first, at, frames) === undefined) return []
-      // A later change at its place, before the frame this shows, is what the film shows there: the
-      // film skips from before both to after, and this one, a flash or one undone, it never shows.
+      // A later change over all its place, before the frame this shows, is what the film shows there:
+      // the film skips from before both to after, and this one, a flash or one undone, it never shows
+      // apart. One over part of it leaves it its own, and the frames as drawn say what of each shows.
       const superseded = changes.some(
-        (other) => other.frames[0] > first && other.frames[0] <= at.source && overlap(other.box, change.box),
+        (other) => other.frames[0] > first && other.frames[0] <= at.source && holds(other.box, change.box),
       )
       if (superseded) return []
       const changed = sofar[Math.min(at.source, last) - first] ?? change.box
