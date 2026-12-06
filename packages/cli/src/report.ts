@@ -1,6 +1,7 @@
 import * as Cause from "effect/Cause"
 import * as Console from "effect/Console"
 import * as Effect from "effect/Effect"
+import * as Fiber from "effect/Fiber"
 import * as Predicate from "effect/Predicate"
 import * as Schema from "effect/Schema"
 import * as CliError from "effect/cli/CliError"
@@ -88,16 +89,38 @@ export const problemOf = (error: unknown): Problem => {
   }
 }
 
+// When a film hands Effect a value that isn't an Effect, the run loop dies with this message and
+// empties the stack of the fiber it ran on, so no handler on that fiber hears of it.
+const notAnEffect = "Fiber.runLoop: Not a valid effect: "
+
+const problemOfCause = (error: unknown): Problem => {
+  if (Predicate.isString(error) && error.startsWith(notAnEffect)) {
+    const value = error.slice(notAnEffect.length)
+    return {
+      code: "not_an_effect",
+      message:
+        `The film passed ${value} where an Effect goes. corte runs a film without type-checking it: ` +
+        `the type checker names the line. A schema default written as a thunk is a common cause: ` +
+        `Schema.withDecodingDefaultKey and Schema.withDecodingDefault take an Effect, as Effect.succeed("Hi")`,
+      next: "bunx tsc --noEmit",
+    }
+  }
+  return problemOf(error)
+}
+
 /**
  * A command's errors, answered: under --json, the problem as one object on stdout; either way, a
  * CLI error for the exit code that says the message and what to do next to a person.
+ *
+ * The command's work runs on a fiber of its own and is joined, so a defect that empties that
+ * fiber's stack (a non-Effect where an Effect goes) still reaches this handler as a value.
  */
 export const answering = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-  Effect.catchCause(effect, (cause) =>
+  Effect.catchCause(Effect.flatMap(Effect.forkChild(effect), Fiber.join), (cause) =>
     Effect.gen(function* () {
       if (Cause.hasInterruptsOnly(cause)) return yield* Effect.interrupt
       const error = Cause.squash(cause)
-      const problem = problemOf(error)
+      const problem = problemOfCause(error)
       // An error whose report is out already adds nothing to stdout.
       const reported = Predicate.hasProperty(error, "reported") && error.reported === true
       if ((yield* Json) && !reported) yield* Console.log(JSON.stringify({ ok: false, ...problem }, replacer))

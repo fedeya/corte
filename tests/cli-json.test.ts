@@ -669,6 +669,56 @@ describe("the CLI answers in JSON", () => {
   )
 
   it.effect(
+    "a film that hands Effect a non-Effect is answered, not exited in silence",
+    () =>
+      Effect.gen(function* () {
+        const root = fileURLToPath(new URL("..", import.meta.url))
+        const fs = yield* FileSystem.FileSystem
+        yield* fs.makeDirectory(`${root}/out`, { recursive: true })
+        // Inside the repo, so the film finds corte. The type checker refuses the thunk, and the
+        // CLI runs a film without type-checking it.
+        const folder = yield* fs.makeTempDirectoryScoped({ directory: `${root}/out` })
+        yield* fs.writeFileString(
+          `${folder}/Film.ts`,
+          [
+            'import { Effect, Schema } from "effect"',
+            'import { Composition, Film, Video } from "corte"',
+            'const Props = Schema.Struct({ title: Schema.String.pipe(Schema.withDecodingDefaultKey(() => "Hi")) })',
+            "const Title = Video.view({",
+            '  name: "Title",',
+            "  props: Props,",
+            "  view: (h, { title }) => h.label.geometry({ x: 0, y: 0 }).children(title),",
+            "})",
+            "export default Composition.entry(",
+            "  Film.composition({",
+            "    video: { width: 40, height: 20, fps: 10 },",
+            "    props: Props,",
+            '    timeline: (props) => Film.shot(Title, Effect.succeed(props), { length: "1 second" }),',
+            "  }),",
+            ")",
+          ].join("\n"),
+        )
+        const { answer, code } = yield* corte(folder, [
+          "frame",
+          "Film.ts",
+          "--at",
+          "0",
+          "--output",
+          "never.png",
+          "--json",
+        ])
+        expect(code).not.toBe(0)
+        expect(answer).toMatchObject({
+          ok: false,
+          code: "not_an_effect",
+          message: expect.stringContaining("withDecodingDefaultKey"),
+          next: "bunx tsc --noEmit",
+        })
+      }).pipe(Effect.scoped, Effect.provide(services)),
+    60_000,
+  )
+
+  it.effect(
     "doctor: what this machine has, and how to get what's missing",
     () =>
       Effect.gen(function* () {
