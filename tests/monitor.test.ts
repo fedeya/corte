@@ -1,3 +1,4 @@
+import { stripVTControlCharacters } from "node:util"
 import { OpenTuiTest } from "@effect/ui-opentui/testing"
 import { describe, expect, it } from "@effect/vitest"
 import { ConfigProvider, Console, Effect, Sink, Stdio, Stream } from "effect"
@@ -127,6 +128,19 @@ describe("the render monitor", () => {
     expect(Screen.timecode(0, 30)).toBe("00:00:00:00")
     expect(Screen.timecode(3 * 3600 * 30 + 61 * 30 + 29, 30)).toBe("03:01:01:29")
     expect(Screen.timecode(48, 24)).toBe("00:00:02:00")
+  })
+})
+
+describe("what a command logs above the footer", () => {
+  it("is written as the console writes it, whatever it is", () => {
+    const plain = (args: ReadonlyArray<unknown>) => stripVTControlCharacters(Terminal.said(args))
+    const circular = new Map<string, unknown>()
+    circular.set("self", circular)
+    expect(plain([1n])).toBe("1n")
+    expect(plain([{ big: 2n }])).toContain("2n")
+    expect(plain([circular])).toContain("Circular")
+    expect(plain(["%s frames", 12])).toBe("12 frames")
+    expect(plain([new Error("broken")])).toContain("Error: broken")
   })
 })
 

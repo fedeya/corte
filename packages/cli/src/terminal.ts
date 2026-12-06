@@ -1,3 +1,4 @@
+import * as Util from "node:util"
 import { Worker } from "node:worker_threads"
 import * as Console from "effect/Console"
 import * as Context from "effect/Context"
@@ -191,7 +192,7 @@ export const session = <A, E, R>(
         (write: (...args: ReadonlyArray<unknown>) => void, stdout = false) =>
         (...args: ReadonlyArray<unknown>) => {
           if (opened === undefined || (stdout && !stdoutIsTerminal)) write(...args)
-          else opened.send({ _tag: "Say", text: args.map(text).join(" ") })
+          else opened.send({ _tag: "Say", text: said(args) })
         }
       const routed: Console.Console = {
         assert: (condition: boolean, ...args: ReadonlyArray<unknown>) => base.assert(condition, ...args),
@@ -221,5 +222,8 @@ export const session = <A, E, R>(
     }),
   )
 
-const text = (value: unknown) =>
-  typeof value === "string" ? value : value instanceof Error ? (value.stack ?? value.message) : JSON.stringify(value)
+/**
+ * What's logged, as the console writes it: format strings, errors' stacks, and any value, bigints
+ * and circular objects included, in colour, since it's going to a terminal.
+ */
+export const said = (args: ReadonlyArray<unknown>) => Util.formatWithOptions({ colors: true }, ...args)
