@@ -1,0 +1,201 @@
+/* The For agents page (AgentsPage.ts), over the Features page's styles (FeaturesPage.module.css):
+   its loop, a storyboard in three steps, and the printouts beside what they're of. A printout here
+   wraps its lines, as an agent reads them, and is as tall as what it printed: the code or the
+   picture beside it takes that height. */
+
+/* The loop: three steps in a row, numbered as a storyboard's panels are; each picture over what
+   was printed of it. On a narrow screen they go down the page. */
+.loop {
+  list-style: none;
+  counter-reset: step;
+  margin: 56px 0 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 20px;
+}
+.loop > li {
+  counter-increment: step;
+  min-width: 0;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+}
+.loop .beat {
+  flex: 1;
+  min-height: 0;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto 1fr;
+}
+.loop .fix {
+  flex: 1;
+}
+.loop .fix pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.step {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  margin: 0 0 12px;
+  font-family: "Limelight", serif;
+  font-size: 19px;
+}
+.step::before {
+  content: counter(step);
+  display: inline-grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  background: var(--chalk);
+  color: var(--ink);
+  font-family: var(--mono);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+/* A picture or the code, and what a command printed of it. */
+.beat {
+  min-height: 280px;
+}
+.beats {
+  display: grid;
+  gap: 24px;
+}
+.printout {
+  background: var(--ink);
+}
+/* As tall as its lines, not a picture's shape as the Features page's `.output > .terminal` makes it:
+   none is cut. The class twice outweighs that rule, which is another module's. */
+.printout.printout > pre {
+  aspect-ratio: auto;
+}
+.printout > pre {
+  flex: 1;
+  font-size: 13px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* The fix, a diff of one line, in chalk, as the code beside every film is. */
+.fix {
+  --tok-text: #ede7d7;
+  --tok-punctuation: #a9a498;
+  --tok-keyword: #ffffff;
+  --tok-comment: #8f8a7f;
+  --tok-function: #ede7d7;
+  --tok-type: #ddd7c9;
+  --tok-string: #cbc5b6;
+  --tok-number: #ede7d7;
+  --tok-property: #ede7d7;
+  --tok-parameter: #ede7d7;
+  margin: 0;
+  overflow: hidden;
+  border: 3px solid var(--ink);
+  border-radius: 14px / 12px;
+  background: var(--ink);
+  box-shadow: 0 0 0 1px rgb(237 231 215 / 0.18);
+}
+.fix figcaption {
+  padding: 9px 14px;
+  border-bottom: 1px solid #2e2c28;
+  font-family: var(--mono);
+  font-size: 11.5px;
+  color: #9c978b;
+}
+.fix pre {
+  margin: 0;
+  padding: 16px 18px;
+  overflow: auto;
+  border: 0;
+  background: transparent;
+  font-size: 14px;
+  line-height: 1.8;
+  color: var(--tok-text);
+}
+.was {
+  opacity: 0.45;
+  text-decoration: line-through;
+}
+.is {
+  font-weight: 600;
+}
+
+/* A beat with nothing beside it: what was printed, or a picture, the width of the page. */
+.solo {
+  overflow: hidden;
+  border: 3px solid var(--ink);
+  background: var(--ink);
+}
+.solo > figure {
+  height: 100%;
+}
+
+/* A change beside what a command said of it: the diff stands at the top of its half. */
+.changed {
+  min-width: 0;
+  padding: 18px;
+  border-right: 1px solid var(--rule);
+  background: var(--ink);
+}
+
+/* The contents: each section's title and what it runs, to jump to. */
+.contents {
+  margin: 72px 0 0;
+}
+.contents ol {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+.contents a {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 14px 16px;
+  border: 1px solid var(--rule);
+  border-radius: 10px;
+  color: inherit;
+  text-decoration: none;
+}
+.contents a:hover,
+.contents a:focus-visible {
+  border-color: var(--chalk);
+}
+.contents span {
+  font-family: "Limelight", serif;
+  font-size: 18px;
+}
+.contents code {
+  font-family: var(--mono);
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+/* Narrower screens, last, so they win over what's above. */
+@media (max-width: 980px) {
+  .loop {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .contents ol {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 520px) {
+  .contents ol {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 680px) {
+  .beat {
+    min-height: 0;
+  }
+}

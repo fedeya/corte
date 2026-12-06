@@ -8,6 +8,7 @@ import shellscript from "shiki/langs/shellscript.mjs"
 import typescript from "shiki/langs/typescript.mjs"
 import type { Plugin } from "vite"
 import { type Highlights, highlightKey, languageOf, type TokenKind, tokenKinds } from "./src/highlights.ts"
+import { films as agentFilms, changes } from "./src/agents.ts"
 import { hero, install, tabs } from "./src/features.ts"
 import { GuideFrontmatter, GuideIslands } from "./src/markdown.ts"
 import { type FontCatalog, FontFamily, importsOf, Module, plainText, ReferenceJson } from "./src/reference.ts"
@@ -23,9 +24,10 @@ import { snippets } from "./src/snippets.ts"
 // - `virtual:corte-docs/reference/<slug>`: a module, as `scripts/api.ts` wrote it, and its tokens;
 //   GoogleFonts' families as a table (`FontCatalog`), not as an entry each;
 // - `virtual:corte-docs/snippets`: the tokens of `src/snippets.ts`;
-// - `virtual:corte-docs/features`: the code the Features page shows (`src/features.ts`): of the film
-//   its hero opens on and of each tab's, the lines between `// #region show` and `// #endregion`,
-//   read from `features/`, and the tokens of all of it.
+// - `virtual:corte-docs/features`: the code the Features page shows (`src/features.ts`) and the For
+//   agents page (`src/agents.ts`): of the film the Features page opens on and of each tab's, by its
+//   file's name, and of each the For agents page shows, by its path under `features/`, the lines
+//   between `// #region show` and `// #endregion`, read from `features/`, and the tokens of all of it.
 
 /** Shiki tokenized some code into lines that don't spell it. */
 export class HighlightError extends Data.TaggedError("HighlightError")<{
@@ -51,19 +53,19 @@ interface Options {
   readonly content: string
   /** The API reference `scripts/api.ts` writes, from the project's root. */
   readonly reference: string
-  /** The Features page's films, from the project's root: its hero's, and each example's in `examples/`. */
+  /** The Features and For agents pages' films, from the project's root: Hello.ts, `examples/` and `agents/`. */
   readonly features: string
 }
 
 /** A film the Features page shows has no `// #region show` … `// #endregion` to show. */
 export class RegionError extends Data.TaggedError("RegionError")<{ readonly file: string }> {
   override get message() {
-    return `${this.file} has no lines between "// #region show" and "// #endregion" for the Features page to show`
+    return `${this.file} has no lines between "// #region show" and "// #endregion" for its page to show`
   }
 }
 
 /** The lines of a film between its `// #region show` and `// #endregion`, without their common indent. */
-const shownOf = (file: string, code: string) => {
+export const shownOf = (file: string, code: string) => {
   const lines = code.split("\n")
   const from = lines.findIndex((line) => line.trim() === "// #region show")
   const to = lines.findIndex((line, index) => index > from && line.trim() === "// #endregion")
@@ -315,6 +317,8 @@ export const content = (options: Options): Plugin => {
       const files = [
         { name: hero.file, file: path.join(folder, hero.file) },
         ...tabs.map((tab) => ({ name: tab.file, file: path.join(folder, "examples", tab.file) })),
+        // The For agents page's, by their path under features/.
+        ...agentFilms.map((film) => ({ name: film.path, file: path.join(folder, film.path) })),
       ]
       const sources = yield* Effect.forEach(files, ({ name, file }) =>
         Effect.flatMap(fs.readFileString(file), (code) => {
@@ -325,6 +329,8 @@ export const content = (options: Options): Plugin => {
       const highlights = yield* highlight([
         ...sources.map(([, code]) => ({ code, language: "ts" })),
         { code: install, language: "sh" },
+        // The lines the For agents page shows changed, before and after.
+        ...changes.map((code) => ({ code, language: "ts" })),
       ])
       return exportDefault({ sources: Object.fromEntries(sources), highlights })
     }

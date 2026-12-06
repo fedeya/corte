@@ -18,5 +18,8 @@
     "crawlers.ts",
     "inline-styles.ts",
     "vite.config.ts"
-  ]
+  ],
+  // Films with a mistake each, for the For agents page: they'd fail the site's check, and
+  // features/agents/agents.sh checks them on their own (features/agents/wrong/tsconfig.json).
+  "exclude": ["features/agents/wrong"]
 }

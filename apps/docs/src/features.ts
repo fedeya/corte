@@ -12,14 +12,33 @@ export interface Picture {
   readonly alt: string
 }
 
+/** One of the cartoon's cast, in public/features/cast, at the side of a heading. */
+export interface Cameo {
+  readonly pose:
+    | "clac-show"
+    | "clac-sign"
+    | "mega-wind"
+    | "clac-scheme"
+    | "clac-looks"
+    | "clac-hears"
+    | "clac-hop"
+    | "clac-photos"
+    | "clac-stopwatch"
+    | "mega-script"
+    | "mega-teach"
+  readonly side: "left" | "right"
+}
+
 /** What a command printed, as it printed it. */
 export interface Terminal {
   readonly _tag: "Terminal"
   readonly text: string
 }
 
-const picture = (still: string, alt: string): Picture => ({ _tag: "Picture", still, alt })
-const terminal = (...lines: ReadonlyArray<string>): Terminal => ({ _tag: "Terminal", text: lines.join("\n") })
+/** A picture in public/, and what it shows. */
+export const picture = (still: string, alt: string): Picture => ({ _tag: "Picture", still, alt })
+/** What a command printed, a line each. */
+export const terminal = (...lines: ReadonlyArray<string>): Terminal => ({ _tag: "Terminal", text: lines.join("\n") })
 
 export const page = {
   title: "Features",
@@ -333,6 +352,8 @@ export interface Department {
   readonly name: string
   /** The slug of the guide that covers it. */
   readonly guide: string
+  /** A page of its own under the Features page, which its name links to over its guide. */
+  readonly page?: string
   readonly modules: ReadonlyArray<string>
   readonly features: ReadonlyArray<Feature>
 }
@@ -463,6 +484,7 @@ export const departments: ReadonlyArray<Department> = [
   {
     name: "For coding agents",
     guide: "getting-started",
+    page: "/features/agents",
     modules: [],
     features: [
       { title: "Skills", text: "`corte` builds and checks a film; `corte-director` takes an idea to one." },

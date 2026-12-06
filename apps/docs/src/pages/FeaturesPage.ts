@@ -1,121 +1,42 @@
-import { Component, Head, Mount, UiSchema } from "effect/ui"
+import { Head, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
-import { Effect, Schema } from "effect"
+import { Schema } from "effect"
 import { featuresCard } from "../cards.ts"
-import { Code, CodeSpans } from "../code.ts"
-import {
-  type Card,
-  cards,
-  checks,
-  departments,
-  hero,
-  install,
-  page,
-  type Picture,
-  type Tab,
-  tabs,
-  type Terminal,
-} from "../features.ts"
-import { Highlights } from "../highlights.ts"
+import { CodeSpans } from "../code.ts"
+import { type Card, cards, checks, departments, hero, install, page, type Tab, tabs } from "../features.ts"
 import { SiteRoute } from "../routes.ts"
 import * as Seo from "../seo.ts"
+import {
+  CodeWindow,
+  FeaturesData,
+  GetStarted,
+  guideHref,
+  Inline,
+  moduleHref,
+  PictureView,
+  Play,
+  SectionHead,
+  TerminalView,
+} from "./featureParts.ts"
 import styles from "./FeaturesPage.module.css"
 
 // The Features page, from `features.ts`: a hero with its film's code beside the film playing; a grid
 // of cards, each a picture of something corte does; tabs of examples, each code beside what it
 // makes; the commands that check a film, with what they printed; and everything else, listed.
 // Code always sits beside something its own height: it scrolls inside its window, never pushes.
-// It's the home page's picture palace with the house lights down: only what's projected is lit,
-// the headings are a silent film's intertitles with the cartoon's cast standing in them, and the
-// way in is a ticket.
-
-/** What `virtual:corte-docs/features` holds: each film's shown lines, by its file's name, and their tokens. */
-const FeaturesData = Schema.Struct({ sources: Schema.Record(Schema.String, Schema.String), highlights: Highlights })
+// It's the home page's picture palace with the house lights down (featureParts.ts).
 
 const FeaturesMessage = UiSchema.TaggedEnum({ Selected: { tab: Schema.Int } })
 type FeaturesMessage = typeof FeaturesMessage.Type
-
-/** Plays the hero's film, unless the reader asked for less motion: then its first frame stays. */
-const Play = Mount.make("FeaturesPlay", {}, (video: HTMLVideoElement) =>
-  Effect.sync(() => {
-    if (!globalThis.matchMedia("(prefers-reduced-motion: reduce)").matches) void video.play().catch(() => {})
-  }).pipe(Effect.as(Component.noop)),
-)
-
-const guideHref = (slug: string) => SiteRoute.print(SiteRoute.Guide({ params: { slug } }))
-const moduleHref = (name: string) => SiteRoute.print(SiteRoute.Reference({ params: { module: name.toLowerCase() } }))
-
-/** Text whose spans in backticks are code. */
-const Inline = <M>(h: Html.H<M>, text: string) =>
-  text.split(/`([^`]+)`/).map((part, index) => (index % 2 === 1 ? h.code.children(part) : part))
-
-/** What a command printed, line by line, the command itself set apart. */
-const TerminalView = <M>(h: Html.H<M>, { text }: Terminal) =>
-  h.pre
-    .class(styles.terminal)
-    .children(
-      ...text
-        .split("\n")
-        .map((line) =>
-          line.startsWith("$ ") ? h.span.class(styles.prompt).children(`${line}\n`) : h.span.children(`${line}\n`),
-        ),
-    )
-
-const PictureView = <M>(h: Html.H<M>, { still, alt }: Picture, width: number, height: number) =>
-  h.img.attrs({ src: still, alt, width: String(width), height: String(height), loading: "lazy", decoding: "async" })
-
-/**
- * A section's heading: a small line over a large one on an intertitle, banner-wide, one of the cast
- * standing in it if it has one; then a sentence or two under it.
- */
-const SectionHead = <M>(h: Html.H<M>, eyebrow: string, title: string, lede?: string, cameo?: Cameo) =>
-  h.header
-    .class(styles.head)
-    .children(
-      h.div
-        .class(styles.titleCard)
-        .children(
-          h.p.class(styles.eyebrow).children(eyebrow),
-          h.h2.children(title),
-          cameo === undefined
-            ? null
-            : h.img
-                .class(`${styles.cameo} ${cameo.side === "left" ? styles.cameoLeft : styles.cameoRight}`)
-                .attrs({ src: `/features/cast/${cameo.pose}.png`, alt: "", loading: "lazy", decoding: "async" }),
-        ),
-      lede === undefined ? null : h.p.class(styles.headLede).children(...Inline(h, lede)),
-    )
-
-/** One of the cartoon's cast at the side of a heading, breaking its frame: a pose, and which side. */
-interface Cameo {
-  readonly pose: "clac-show" | "clac-sign" | "mega-wind" | "clac-scheme"
-  readonly side: "left" | "right"
-}
 
 /**
  * The Features page, from its module's data: the App loads it, with this module, when the page is
  * first shown.
  */
 export const featuresPage = (data: unknown) => {
-  const { sources, highlights } = Schema.decodeUnknownSync(FeaturesData)(data)
+  const films = Schema.decodeUnknownSync(FeaturesData)(data)
+  const { highlights } = films
   const path = SiteRoute.print(SiteRoute.Features())
-  const started = guideHref("getting-started")
-
-  /** The way in, as the home page sells it: a ticket, admit one. */
-  const GetStarted = <M>(h: Html.H<M>) =>
-    h.a
-      .class(styles.ticket)
-      .attr("href", started)
-      .children(h.small.children("Admit one"), h.span.children("Get started"))
-
-  /** A film's code in a window whose bar names its file: it scrolls inside, so its neighbour sets the height. */
-  const CodeWindow = <M>(h: Html.H<M>, file: string) =>
-    h.div
-      .class(styles.window)
-      .children(
-        h.div.class(styles.bar).children(h.span.children(file)),
-        h.div.class(styles.scroll).children(Code(h, highlights, sources[file] ?? "", "ts")),
-      )
 
   const Hero = <M>(h: Html.H<M>) =>
     h.section.class(styles.hero).children(
@@ -133,7 +54,7 @@ export const featuresPage = (data: unknown) => {
         ),
       ),
       h.div.class(`${styles.pair} ${styles.heroPair}`).children(
-        CodeWindow(h, hero.file),
+        CodeWindow(h, films, hero.file),
         h.figure.class(styles.film).children(
           h.video
             .attrs({
@@ -195,7 +116,7 @@ export const featuresPage = (data: unknown) => {
         h.div
           .class(styles.pair)
           .children(
-            CodeWindow(h, tab.file),
+            CodeWindow(h, films, tab.file),
             h.figure
               .class(styles.output)
               .children(
@@ -265,6 +186,12 @@ export const featuresPage = (data: unknown) => {
               ),
             ),
           ),
+        h.div
+          .class(styles.panelText)
+          .children(
+            h.p.children("Every check an agent can run, with real output."),
+            h.a.class(styles.more).attr("href", SiteRoute.print(SiteRoute.Agents())).children("For agents →"),
+          ),
       )
 
   const Everything = <M>(h: Html.H<M>) =>
@@ -277,7 +204,9 @@ export const featuresPage = (data: unknown) => {
           .children(
             ...departments.map((department) =>
               h.div.children(
-                h.h3.children(h.a.attr("href", guideHref(department.guide)).children(department.name)),
+                h.h3.children(
+                  h.a.attr("href", department.page ?? guideHref(department.guide)).children(department.name),
+                ),
                 h.ul.children(...department.features.map((feature) => h.li.children(feature.title))),
                 department.modules.length === 0
                   ? null

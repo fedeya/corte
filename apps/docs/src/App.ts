@@ -3,7 +3,7 @@ import { Command, Head, Router, UiSchema } from "effect/ui"
 import { Html, HtmlHead } from "effect/ui/html"
 import { Schema } from "effect"
 import { Home } from "./pages/Home.ts"
-import { featuresPage, guidePages, referencePages } from "./pages/lazy.ts"
+import { agentsPage, featuresPage, guidePages, referencePages } from "./pages/lazy.ts"
 import docs from "./pages/docs.module.css"
 import { Lost } from "./pages/Lost.ts"
 import { SiteRoute } from "./routes.ts"
@@ -14,6 +14,7 @@ export const AppMessage = UiSchema.TaggedEnum({ ChangedRoute: { route: SiteRoute
 
 const home = SiteRoute.print(SiteRoute.Home())
 const features = SiteRoute.print(SiteRoute.Features())
+const agents = SiteRoute.print(SiteRoute.Agents())
 const guides = SiteRoute.print(SiteRoute.Guide({ params: { slug: "getting-started" } }))
 const api = SiteRoute.print(SiteRoute.Reference({ params: { module: "composition" } }))
 
@@ -42,6 +43,7 @@ export const App = Html.component({
     Router.prefetch(SiteRoute, {
       Home: () => [],
       Features: () => [Router.page(featuresPage)],
+      Agents: () => [Router.page(agentsPage)],
       Guide: ({ params }) => {
         const page = guidePages.get(params.slug)
         return page === undefined ? [] : [Router.page(page)]
@@ -85,7 +87,7 @@ export const App = Html.component({
           ),
         h.nav.class(styles.links).children(
           h.a
-            .class(section === "Features" ? styles.active : "")
+            .class(section === "Features" || section === "Agents" ? styles.active : "")
             .attr("href", features)
             .children("Features"),
           h.a
@@ -102,6 +104,7 @@ export const App = Html.component({
         SiteRoute.match(route, {
           Home: () => Home(h, { key: "home" }),
           Features: () => featuresPage(h, { key: features, fallback: () => Loading(h) }),
+          Agents: () => agentsPage(h, { key: agents, fallback: () => Loading(h) }),
           Guide: (route) => {
             const page = guidePages.get(route.params.slug)
             return page === undefined

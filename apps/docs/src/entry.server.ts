@@ -11,6 +11,7 @@ export default layerHttp(App, { routes: SiteRoute, document, base: import.meta.e
 export const prerender = [
   SiteRoute.print(SiteRoute.Home()),
   SiteRoute.print(SiteRoute.Features()),
+  SiteRoute.print(SiteRoute.Agents()),
   ...guides.map(({ slug }) => SiteRoute.print(SiteRoute.Guide({ params: { slug } }))),
   ...modules.map(({ slug }) => SiteRoute.print(SiteRoute.Reference({ params: { module: slug } }))),
   "/404",
