@@ -811,11 +811,16 @@ export const render = Command.make(
       // A part of a render in processes leaves measuring a frame alone and weighing the file to the
       // render that joins the parts.
       const part = (yield* Monitor.detect).mode === "part"
-      // A part tells its parent what it reused, and leaves pruning the cache to it.
+      // A part marks what it read as just used, so the parent's pruning drops it last, tells its
+      // parent what it reused, and leaves pruning the cache to it.
       const reusing = Option.isNone(cache)
         ? undefined
         : part
-          ? yield* Effect.as(Console.error(Monitor.reusedPart(yield* cache.value.stats)), undefined)
+          ? yield* cache.value.touch.pipe(
+              Effect.andThen(cache.value.stats),
+              Effect.flatMap((stats) => Console.error(Monitor.reusedPart(stats))),
+              Effect.as(undefined),
+            )
           : reusedOf(yield* cache.value.stats, yield* cache.value.prune, count, segmented)
       const alone = part
         ? undefined

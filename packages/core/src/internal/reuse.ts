@@ -10,11 +10,13 @@ import * as Option from "effect/Option"
 import * as Path from "effect/Path"
 import * as Ref from "effect/Ref"
 import * as Schema from "effect/Schema"
+import * as Semaphore from "effect/Semaphore"
 import * as Digest from "effect/crypto/Digest"
 import * as Scene from "../scene.ts"
 import type { Loaded } from "../render/assets.ts"
 import { type Canvas, type DrawError, Rasterizer } from "../render/rasterizer.ts"
 import * as Cache from "./cache.ts"
+import { defaultConcurrency } from "./movie.ts"
 
 // Frames rasterized once and reused across renders: a render that asks for it looks each frame up by
 // a key made of everything its pixels depend on, after its Scene IR is built and before it's drawn.
@@ -174,6 +176,9 @@ const Call = Schema.Union([
   Schema.TaggedStruct("Video", { asset: Schema.String, time: Schema.Finite, digest: Schema.String }),
 ])
 type Call = typeof Call.Type
+
+/** A source call's params, kept as JSON. */
+const decodeParams = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown))
 
 const Trace = Schema.fromJsonString(Schema.Array(Call))
 const encodeTrace = Schema.encodeSync(Trace)
@@ -468,6 +473,11 @@ export interface Reuse {
   }
   /** What it did so far, once the frames being written are written. */
   readonly stats: Effect.Effect<Stats>
+  /**
+   * Marks the entries read so far as just used, so pruning drops them last: what a part of a render
+   * in processes does before it ends, leaving pruning to the render that joins the parts.
+   */
+  readonly touch: Effect.Effect<void>
   /** Drops the least recently used entries until frames and segments are each under their limit. */
   readonly prune: Effect.Effect<{ readonly frames: Kept; readonly segments: Kept }>
 }
@@ -479,6 +489,11 @@ export interface Options {
   readonly limit?: number | undefined
   /** How many bytes of segments are kept: `defaultSegmentLimit` by default. */
   readonly segmentLimit?: number | undefined
+  /**
+   * How many sources and videos are asked again at once, each with a canvas of its own, and how
+   * many frames wait at most to be written: one per core by default.
+   */
+  readonly concurrency?: number | undefined
 }
 
 /** Where frames and segments are kept. */
@@ -549,6 +564,15 @@ export const make = Effect.fnUntraced(function* (options: Options = {}) {
   const scratch = yield* fs.makeTempDirectoryScoped({ directory: scratchRoot })
   // Frames being written, which what reports on the cache waits for.
   const storing = yield* FiberSet.make<void, never>()
+  const workers = options.concurrency ?? (yield* defaultConcurrency)
+  // Sources and videos asked again, by every frame and segment at once: each holds a canvas.
+  const asking = yield* Semaphore.make(workers)
+  // Entries waiting to be written, each a copy of its frame or its movie: one more waits for a
+  // place, so a slow disk holds back the render rather than its frames piling up in memory.
+  const writing = yield* Semaphore.make(2 * workers)
+  /** Writes in the background, once there's room for one more. */
+  const inBackground = (write: Effect.Effect<void>) =>
+    Effect.andThen(writing.take(1), FiberSet.run(storing, Effect.ensuring(write, writing.release(1))))
   // WebCrypto's SHA-256, which every runtime corte runs on has: made once, for every key.
   const digest = yield* Effect.provide(Effect.service(Digest.Digest), Digest.layerWebCrypto)
   const code = yield* codeIdentity.pipe(Effect.provideService(Digest.Digest, digest))
@@ -640,12 +664,13 @@ export const make = Effect.fnUntraced(function* (options: Options = {}) {
           }
           const source = assets.sources.get(call.name)
           if (source === undefined) return false
+          // Params as they were kept, which a damaged entry may not hold: then it isn't used.
+          const params = yield* decodeParams(call.params)
           const canvas = clear(call.width, call.height)
-          const params: unknown = JSON.parse(call.params)
           // Only frames whose sources drew from no inputs are kept, so none are given again.
           yield* source.fill(canvas, params, new Map())
           return (yield* hash(canvas.rgba)) === call.digest
-        }),
+        }).pipe(asking.withPermits(1)),
       { concurrency: "unbounded" },
     ).pipe(
       Effect.map((each) => each.every(Boolean)),
@@ -777,15 +802,14 @@ export const make = Effect.fnUntraced(function* (options: Options = {}) {
                 // Kept while the frame goes on to the encoder, from a copy of its own: whoever takes
                 // the frame may write on its pixels. Until it's kept, a frame like it waits for this one.
                 const kept = rgba.slice()
-                yield* FiberSet.run(
-                  storing,
+                yield* inBackground(
                   Effect.gen(function* () {
                     const started = yield* Clock.currentTimeMillis
                     yield* store(key, frame, recording.calls, kept)
                     const storeMs = yield* since(started)
                     yield* count((s) => ({ ...s, storeMs: s.storeMs + storeMs }))
                   }).pipe(Effect.ensuring(Effect.sync(() => inFlight.delete(key)))),
-                )
+                ).pipe(Effect.onInterrupt(() => Effect.sync(() => inFlight.delete(key))))
                 return rgba
               }),
           }
@@ -853,8 +877,7 @@ export const make = Effect.fnUntraced(function* (options: Options = {}) {
         view.setUint32(8, meta.length)
         entry.set(meta, segmentHeaderLength)
         entry.set(movie.value, segmentHeaderLength + meta.length)
-        yield* FiberSet.run(
-          storing,
+        yield* inBackground(
           place(segmentFileOf(key), entry).pipe(
             Effect.exit,
             Effect.flatMap((exit) =>
@@ -879,6 +902,7 @@ export const make = Effect.fnUntraced(function* (options: Options = {}) {
     keys,
     segments,
     stats: Effect.andThen(FiberSet.awaitEmpty(storing), Ref.get(stats)),
+    touch: Effect.andThen(FiberSet.awaitEmpty(storing), touched),
     prune: FiberSet.awaitEmpty(storing).pipe(
       Effect.andThen(touched),
       Effect.andThen(

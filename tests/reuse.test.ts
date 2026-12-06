@@ -258,6 +258,156 @@ it.live("draws again a frame whose entry is corrupt, cut short or gone, and neve
   }).pipe(Effect.scoped, Effect.provide(services)),
 )
 
+it.live("draws again a frame whose entry keeps its source's params damaged", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    const path = yield* Path.Path
+    const directory = yield* temporary
+    const { drawn, rasterizer } = counting()
+    const loaded = yield* loadedWith()
+    const frame = frameOf(Scene.Pixels({ source: "fill", params: { phase: 1 }, width: 8, height: 8 }))
+    const first = yield* through(directory, rasterizer, loaded)
+    yield* first.canvas.rgba(frame)
+    yield* first.cache.stats
+    const frames = path.join(directory, "frames", "v2")
+    const [shard] = (yield* fs.readDirectory(frames)).filter((name) => !name.startsWith("."))
+    const [name] = yield* fs.readDirectory(path.join(frames, shard!))
+    const file = path.join(frames, shard!, name!)
+    // The params `{"phase":1}` become `{"phase":1x`: the trace is still JSON, the params aren't.
+    const entry = Buffer.from(yield* fs.readFile(file))
+    const at = entry.indexOf(String.raw`\"phase\":1}`) + String.raw`\"phase\":1`.length
+    expect(at).toBeGreaterThan(20)
+    entry[at] = "x".charCodeAt(0)
+    yield* fs.writeFile(file, entry)
+    const again = yield* through(directory, rasterizer, loaded)
+    yield* again.canvas.rgba(frame)
+    expect(yield* again.cache.stats).toMatchObject({ hits: 0, misses: 1, changed: 1 })
+    expect(drawn.count).toBe(2)
+  }).pipe(Effect.scoped, Effect.provide(services)),
+)
+
+/** A source that takes a while to fill, counting how many fill at once. */
+const slowSource = () => {
+  const filling = { now: 0, most: 0 }
+  const sources = new Map<string, Pixels.Drawer>([
+    [
+      "fill",
+      {
+        fill: (canvas) =>
+          Effect.gen(function* () {
+            filling.now++
+            filling.most = Math.max(filling.most, filling.now)
+            yield* Effect.sleep(Duration.millis(10))
+            canvas.rgba.fill(1)
+            filling.now--
+          }),
+      },
+    ],
+  ])
+  return { filling, drawn: { ...drawers(1, 1), sources } }
+}
+
+it.live("asks sources again at most as many at once as it's allowed, for frames and segments alike", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    const path = yield* Path.Path
+    const directory = yield* temporary
+    const { rasterizer } = counting()
+    const { filling, drawn } = slowSource()
+    const loaded = yield* loadedWith([], drawn)
+    const frames = Array.from({ length: 8 }, (_, phase) =>
+      frameOf(Scene.Pixels({ source: "fill", params: { phase }, width: 8, height: 8 })),
+    )
+    const first = yield* through(directory, rasterizer, loaded)
+    const keyOf = yield* first.cache.keys(loaded, rasterizer.backend)
+    const keys = yield* Effect.forEach(frames, (frame) => keyOf(frame, undefined))
+    yield* Effect.forEach(frames, (frame) => first.canvas.rgba(frame), { concurrency: "unbounded" })
+    const movie = path.join(directory, "segment.mp4")
+    yield* fs.writeFile(movie, new Uint8Array([1]))
+    const key = yield* first.cache.segments.keyOf("encoder", keys)
+    yield* first.cache.segments.keep(
+      key,
+      keys,
+      movie,
+      Array.from(keys, () => 0),
+    )
+    yield* first.cache.stats
+
+    // Read back, every frame at once and the segment that holds them all: two sources at a time.
+    filling.most = 0
+    const again = yield* through(directory, rasterizer, loaded, { concurrency: 2 })
+    yield* Effect.forEach(frames, (frame) => again.canvas.rgba(frame), { concurrency: "unbounded" })
+    const found = yield* again.cache.segments.read(key, loaded, path.join(directory, "read.mp4"), frames.length)
+    expect(found._tag).toBe("Reused")
+    expect(yield* again.cache.stats).toMatchObject({ hits: 8, misses: 0 })
+    expect(filling.most).toBe(2)
+  }).pipe(Effect.scoped, Effect.provide(services)),
+)
+
+it.live("holds back drawing while the frames waiting to be written fill their room", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    const directory = yield* temporary
+    const { rasterizer } = counting()
+    const loaded = yield* loadedWith()
+    // A slow disk: each write takes a while, and the most waiting at once is counted.
+    const writes = { now: 0, most: 0 }
+    const slow = FileSystem.FileSystem.of({
+      ...fs,
+      writeFile: (file, data, options) =>
+        Effect.gen(function* () {
+          writes.now++
+          writes.most = Math.max(writes.most, writes.now)
+          yield* Effect.sleep(Duration.millis(20))
+          yield* fs.writeFile(file, data, options)
+          writes.now--
+        }),
+    })
+    const cache = yield* Reuse.make({ directory, concurrency: 1 }).pipe(
+      Effect.provideService(FileSystem.FileSystem, slow),
+    )
+    const canvas = yield* cache.through(rasterizer).prepare(loaded)
+    const colours = Array.from({ length: 12 }, (_, index) => `#${index.toString(16).padStart(2, "0")}0000`)
+    yield* Effect.forEach(colours, (colour) => canvas.rgba(frameOf(rect(colour))), { concurrency: "unbounded" })
+    expect(yield* cache.stats).toMatchObject({ misses: 12, stored: 12 })
+    // Room for two at one frame drawn at once.
+    expect(writes.most).toBe(2)
+  }).pipe(Effect.scoped, Effect.provide(services)),
+)
+
+it.live("keeps the entries a part of a render read, when the parent prunes after it", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    const path = yield* Path.Path
+    const directory = yield* temporary
+    const { rasterizer } = counting()
+    const loaded = yield* loadedWith()
+    const red = frameOf(rect("#FF0000"))
+    const green = frameOf(rect("#00FF00"))
+    const first = yield* through(directory, rasterizer, loaded)
+    yield* first.canvas.rgba(red)
+    yield* first.canvas.rgba(green)
+    yield* first.cache.stats
+    // Both written long ago, the red one first: pruned without being marked, it would go.
+    const keyOf = yield* first.cache.keys(loaded, rasterizer.backend)
+    const fileOf = (key: string) => path.join(directory, "frames", "v2", key.slice(0, 2), key)
+    const redFile = fileOf(yield* keyOf(red, undefined))
+    const greenFile = fileOf(yield* keyOf(green, undefined))
+    yield* fs.utimes(redFile, new Date(0), new Date(0))
+    yield* fs.utimes(greenFile, new Date(1000), new Date(1000))
+    // A part reads the red frame and marks it used, leaving pruning to its parent.
+    const part = yield* through(directory, rasterizer, loaded)
+    yield* part.canvas.rgba(red)
+    yield* part.cache.touch
+    const all = yield* Reuse.prune({ directory })
+    const kept = yield* Reuse.prune({ directory, limit: Math.ceil(all.frames.bytes / 2) })
+    expect(kept.frames).toMatchObject({ entries: 1, evicted: 1 })
+    const after = yield* through(directory, rasterizer, loaded)
+    yield* after.canvas.rgba(red)
+    expect(yield* after.cache.stats).toMatchObject({ hits: 1, misses: 0 })
+  }).pipe(Effect.scoped, Effect.provide(services)),
+)
+
 it.live("draws a frame once when frames like it are asked for at the same time", () =>
   Effect.gen(function* () {
     const directory = yield* temporary
