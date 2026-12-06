@@ -83,7 +83,7 @@ export const App = Html.component({
   head: ({ model: { route } }) => {
     // The route already has enough information to title the page while its chunk loads.
     const title = SiteRoute.match(route, {
-      Home: () => "Video library for coding agents",
+      Home: () => "TypeScript video library for coding agents",
       Features: () => featuresTitle,
       Agents: () => agentsTitle,
       Guide: ({ params }) => findGuide(params.slug)?.title,
