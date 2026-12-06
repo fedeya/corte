@@ -78,6 +78,28 @@ it.effect(
     }).pipe(Effect.provide(services)),
 )
 
+it.effect("draws a layer's own box and its children's zIndex into its pixels", () =>
+  Effect.gen(function* () {
+    const { look } = yield* resvg()
+    const red = "#FF0000"
+    const card = (children: ReadonlyArray<Scene.Node>) =>
+      layer({ resolution: 1 / 4, sampling: "pixelated" }, children, { width: 120, height: 80, fill: red })
+    // Its box is painted behind what it holds, in its pixels.
+    const boxed = yield* look(frame(card([])))
+    expect(boxed.at(60, 40)).toEqual([255, 0, 0])
+    // The first child, raised by its zIndex, is drawn over the second.
+    const raised = yield* look(
+      frame(
+        card([
+          Scene.Rect({ width: 120, height: 80, fill: white, zIndex: 1 }),
+          Scene.Rect({ width: 120, height: 80, fill: "#0000FF" }),
+        ]),
+      ),
+    )
+    expect(raised.at(60, 40)).toEqual([255, 255, 255])
+  }).pipe(Effect.provide(services)),
+)
+
 it.effect("draws a full-resolution layer as the group would be drawn, transparency included", () =>
   Effect.gen(function* () {
     const { canvas } = yield* resvg()

@@ -2086,12 +2086,19 @@ const planLayer = (
   }
   const columns = Math.min(width, cells.columns)
   const rows = Math.min(height, cells.rows)
-  const { children } = node
+  // Its pixels hold what the group draws: its box behind its children, in their zIndex order.
+  const { backdrop, children, order } = node
   return {
     frame: Drawn.Frame({
       width,
       height,
-      root: Drawn.Group({ translate: { x: -cells.x, y: -cells.y }, transform: { scale: resolution }, children }),
+      root: Drawn.Group({
+        translate: { x: -cells.x, y: -cells.y },
+        transform: { scale: resolution },
+        ...(backdrop === undefined ? {} : { backdrop }),
+        ...(order === undefined ? {} : { order }),
+        children,
+      }),
     }),
     columns,
     rows,
