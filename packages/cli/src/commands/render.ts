@@ -24,6 +24,7 @@ import * as Position from "../reading/position.ts"
 import type * as Screen from "../terminal/screen.ts"
 import { backend, namedScene, range, sourceArgs } from "../flags.ts"
 import { prepare, rasterizer } from "../film.ts"
+import * as SourceThreads from "../sources/threads.ts"
 
 const moviePath = Flag.File("output").pipe(
   Flag.withSchema(Schema.String.check(Schema.isPattern(/\.(mp4|mov|webm|gif)$/i))),
@@ -391,6 +392,8 @@ export const render = Command.make(
       )
       const wallMs = Duration.toMillis(wallTime)
       const rss = yield* peakRssMiB
+      // Sources slow enough to draw on threads, and how many of their frames did.
+      const onThreads = yield* SourceThreads.Drawn
       yield* answer(
         {
           output,
@@ -399,6 +402,7 @@ export const render = Command.make(
           sceneSeconds: render.sceneMs / 1000,
           rasterSeconds: render.rasterMs / 1000,
           ...(encoder === undefined ? {} : { ffmpeg: encoder }),
+          ...(onThreads.size === 0 ? {} : { sourcesOnThreads: Object.fromEntries(onThreads) }),
           peakRssMiB: rss,
         },
         [
@@ -408,6 +412,11 @@ export const render = Command.make(
             ? []
             : [
                 `FFmpeg ${encoder.cpuSeconds.toFixed(3)}s CPU · ${encoder.wallSeconds.toFixed(3)}s wall (includes input wait)`,
+              ]),
+          ...(onThreads.size === 0
+            ? []
+            : [
+                `Drawn on threads: ${Array.from(onThreads, ([source, frames]) => `${source} ${frames} frames`).join(", ")}`,
               ]),
           `Bun peak RSS: ${rss.toFixed(1)} MiB`,
         ],
@@ -423,8 +432,16 @@ export const render = Command.make(
         }),
       )
     },
-    (effect, { backend }) =>
-      effect.pipe(Effect.provide([rasterizer(backend), Movie.Encoder.layer]), Effect.scoped, answering),
+    (effect, { backend, composition, concurrency }) =>
+      effect.pipe(
+        Effect.provide([
+          rasterizer(backend),
+          Movie.Encoder.layer,
+          SourceThreads.layer(composition, Option.getOrUndefined(concurrency)),
+        ]),
+        Effect.scoped,
+        answering,
+      ),
   ),
 ).pipe(
   Command.withDescription("Export a composition to MP4, MOV, WebM or GIF with FFmpeg"),

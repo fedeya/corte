@@ -157,6 +157,13 @@ export const Snapshot = Schema.TaggedStruct("Snapshot", {
   written: Schema.optional(Written),
 })
 
+/** `corte find`: what the file is, then each change or place a text shows, and what to know. */
+export const Find = Schema.TaggedStruct("Find", {
+  file: Schema.String,
+  facts: Schema.String,
+  rows: Schema.Array(Schema.Struct({ mark: Schema.Literals(["done", "warn"]), text: Schema.String })),
+})
+
 /** `corte listen`: the mix's loudness, each voice's margin over what plays under it, what was heard. */
 export const Listen = Schema.TaggedStruct("Listen", {
   file: Schema.String,
@@ -254,6 +261,7 @@ export const Shown = Schema.Union([
   Inspect,
   Motion,
   Snapshot,
+  Find,
   Listen,
   Check,
   Captions,
