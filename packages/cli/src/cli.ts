@@ -403,6 +403,75 @@ const filmAudio = (timing: Film.Timing, video: Composition.Spec): ReadonlyArray<
   return heard.filter(({ startFrame, endFrame }) => startFrame < endFrame)
 }
 
+// A line as a silence names it: what's said, and who says it.
+interface Said {
+  readonly speaker?: string
+  readonly caption: string
+}
+
+// A silence between two lines: the frames no line plays on, the seconds between the one before
+// ending and the next starting, and what plays under it, if anything.
+interface Silence {
+  readonly startFrame: number
+  readonly endFrame: number
+  readonly startSeconds: number
+  readonly endSeconds: number
+  readonly frames: number
+  readonly seconds: number
+  readonly after: Said
+  readonly before: Said
+  readonly under: ReadonlyArray<{ readonly role: Mix.Role; readonly source: string }>
+}
+
+const said = (line: Heard): Said => ({
+  ...(line.speaker === undefined ? {} : { speaker: line.speaker }),
+  caption: line.caption ?? line.source,
+})
+
+// The silences between a film's lines, held on at least one frame: lines that overlap are one stretch
+// of talk, and what's before the first line or after the last isn't between lines.
+const silencesOf = (heard: ReadonlyArray<Heard>): ReadonlyArray<Silence> => {
+  const lines = heard
+    .filter(({ role }) => role === "dialogue")
+    .sort((a, b) => a.startSeconds - b.startSeconds || a.endSeconds - b.endSeconds)
+  const others = heard.filter(({ role }) => role !== "dialogue")
+  const silences: Array<Silence> = []
+  let [talking] = lines
+  for (const line of lines.slice(1)) {
+    if (talking === undefined) break
+    if (line.startFrame > talking.endFrame) {
+      const start = talking.endSeconds
+      const end = line.startSeconds
+      silences.push({
+        startFrame: talking.endFrame,
+        endFrame: line.startFrame,
+        startSeconds: start,
+        endSeconds: end,
+        frames: line.startFrame - talking.endFrame,
+        seconds: Number((end - start).toFixed(6)),
+        after: said(talking),
+        before: said(line),
+        under: [
+          ...new Map(
+            others.flatMap(({ role, source, startSeconds, endSeconds }) =>
+              startSeconds < end && endSeconds > start ? [[`${role} ${source}`, { role, source }] as const] : [],
+            ),
+          ).values(),
+        ],
+      })
+    }
+    // The line that ends last is the one the next silence starts after.
+    if (line.endSeconds >= talking.endSeconds) talking = line
+  }
+  return silences
+}
+
+const describeSilence = (silence: Silence) =>
+  `${silence.frames} ${silence.frames === 1 ? "frame" : "frames"} without a line` +
+  (silence.under.length === 0
+    ? ", nothing plays"
+    : `, under ${silence.under.map(({ role, source }) => `${role} ${source}`).join(", ")}`)
+
 // The length a shot was given, in seconds; how far past it a shot of at least that length ran; and
 // how much short of it a shot was cut, by a race or a timeout.
 interface GivenLength {
@@ -462,6 +531,8 @@ const timeline = Command.make(
       })
       // Every sound and line where it plays, lines at the length they were said: the frames to cut on.
       const sounds = timing === undefined ? [] : filmAudio(timing, video)
+      // The silences between lines, the beats a scene holds, and what plays under each.
+      const silences = silencesOf(sounds)
       // The nests it lays out, each a cut of its own that `--nest` works on.
       const nests = Scenes.nestsOf(prepared).map(([name, nested]) => ({
         name,
@@ -499,13 +570,19 @@ const timeline = Command.make(
             `${nest.name} · ${nest.width}×${nest.height} · ${nest.durationInFrames} frames · ${nest.seconds.toFixed(3)} s · ${nest.scenes.join(", ")}`,
         ),
         ...(sounds.length > 0 ? ["\nSounds and lines"] : []),
-        ...[...sounds]
-          .sort((a, b) => a.startFrame - b.startFrame)
-          .map((clip) => {
-            const range = `[${clip.startFrame}, ${clip.endFrame})`.padEnd(12)
+        // A silence after the clips that start on its frame: it starts as the line before it ends.
+        ...[
+          ...sounds.map((clip) => {
             const who = clip.speaker === undefined ? "" : `${clip.speaker}: `
-            return `${range} ${interval(clip.startSeconds, clip.endSeconds)}  ${clip.role.padEnd(8)}  ${who}${clip.caption ?? clip.source}`
+            return { ...clip, kind: clip.role, text: `${who}${clip.caption ?? clip.source}` }
           }),
+          ...silences.map((silence) => ({ ...silence, kind: "silence", text: describeSilence(silence) })),
+        ]
+          .sort((a, b) => a.startFrame - b.startFrame)
+          .map(
+            (row) =>
+              `${`[${row.startFrame}, ${row.endFrame})`.padEnd(12)} ${interval(row.startSeconds, row.endSeconds)}  ${row.kind.padEnd(8)}  ${row.text}`,
+          ),
         ...(warnings.length > 0 ? ["\nWarnings"] : []),
         ...warnings.map(({ frame, message }) => `frame ${String(frame).padEnd(8)} ${message}`),
       ]
@@ -526,7 +603,7 @@ const timeline = Command.make(
             })),
         }))
       yield* answer(
-        { video: withRatio(video), scenes, overlays, nests, sounds, warnings },
+        { video: withRatio(video), scenes, overlays, nests, sounds, silences, warnings },
         lines,
         Effect.succeed<Cards.Shown>({
           _tag: "Timeline",
@@ -544,6 +621,11 @@ const timeline = Command.make(
             label: overlay.key,
           })),
           tracks,
+          silences: silences.map((silence) => ({
+            startFrame: silence.startFrame,
+            endFrame: silence.endFrame,
+            label: `${silence.seconds.toFixed(2)}s`,
+          })),
           nests: nests.map((nested) => nested.name),
           warnings,
         }),
@@ -554,7 +636,7 @@ const timeline = Command.make(
   ),
 ).pipe(
   Command.withDescription(
-    "List a composition's scenes, and a film's overlays, sounds and lines, with the frames and seconds each spans, and what looks wrong",
+    "List a composition's scenes, and a film's overlays, sounds and lines, with the frames and seconds each spans, the silences between lines, and what looks wrong",
   ),
 )
 

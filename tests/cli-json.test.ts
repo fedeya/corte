@@ -668,7 +668,47 @@ describe("the CLI answers in JSON", () => {
           sounds: [
             { startFrame: 10, endFrame: 11, startSeconds: 1.05, endSeconds: 1.1, role: "effects", source: "tick" },
           ],
+          silences: [],
           warnings: [{ frame: 13, message: expect.stringContaining("isn't heard") }],
+        })
+      }).pipe(Effect.scoped, Effect.provide(services)),
+    60_000,
+  )
+
+  it.effect(
+    "timeline: the silences between lines, to the frame and to the second, and what plays under each",
+    () =>
+      Effect.gen(function* () {
+        const root = fileURLToPath(new URL("..", import.meta.url))
+        const { answer, code } = yield* corte(root, ["timeline", "tests/fixtures/beats.ts", "--json"])
+        expect(code).toBe(0)
+        // Two lines said over each other are one stretch of talk; a pause that holds no frame isn't a
+        // silence; nothing before the first line or after the last is between lines.
+        expect(answer).toMatchObject({
+          silences: [
+            {
+              startFrame: 1,
+              endFrame: 6,
+              startSeconds: 0.1,
+              endSeconds: 0.6,
+              frames: 5,
+              seconds: 0.5,
+              after: { speaker: "ANA", caption: "One." },
+              before: { speaker: "ANA", caption: "Two." },
+              under: [],
+            },
+            {
+              startFrame: 8,
+              endFrame: 12,
+              startSeconds: 0.75,
+              endSeconds: 1.2,
+              frames: 4,
+              seconds: 0.45,
+              after: { speaker: "BETO", caption: "Over." },
+              before: { speaker: "ANA", caption: "Three." },
+              under: [{ role: "music", source: "bed" }],
+            },
+          ],
         })
       }).pipe(Effect.scoped, Effect.provide(services)),
     60_000,
