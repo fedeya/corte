@@ -149,6 +149,12 @@ interface Where {
   readonly node: string
 }
 
+/** Nodes laid out in a box of their own: each at its index, and the order they're painted in when it isn't theirs. */
+interface Inside {
+  readonly children: ReadonlyArray<Drawn.Node>
+  readonly order?: ReadonlyArray<number>
+}
+
 type Axis = "width" | "height"
 type Point = Scene.Point
 
@@ -389,6 +395,38 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
     return scale === Number.POSITIVE_INFINITY ? undefined : { width: scale * aspect, height: scale }
   }
 
+  /**
+   * A size that keeps `aspect` from the side given, or as big as its room and its most let it be,
+   * held to its least and most: held off its aspect by them, it says so when the aspect is its own.
+   */
+  const aspectKept = (
+    node: Scene.Node,
+    aspect: number,
+    width: number | undefined,
+    height: number | undefined,
+    room: Room,
+    where: Where,
+  ) => {
+    const kept = keepAspect(aspect, width, height, {
+      ...room,
+      width: least(room.width, node.maxWidth),
+      height: least(room.height, node.maxHeight),
+    })
+    if (kept === undefined) return undefined
+    const held = { width: bound(node, "width", kept.width), height: bound(node, "height", kept.height) }
+    if (
+      node.aspect !== undefined &&
+      (Math.abs(held.width - kept.width) > 0.5 || Math.abs(held.height - kept.height) > 0.5)
+    ) {
+      warn(
+        where,
+        "aspectLost",
+        `its aspect ${aspect} is lost: its least and most hold it to ${round(held.width)} by ${round(held.height)}`,
+      )
+    }
+    return held
+  }
+
   /** Its `aspect` kept or lost: lost to a tight room on both axes, or to sizes given both ways. */
   const aspectSized = (
     node: Scene.Node,
@@ -409,7 +447,7 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
       }
       return { width, height }
     }
-    const kept = keepAspect(aspect, width, height, room)
+    const kept = aspectKept(node, aspect, width, height, room, where)
     if (kept === undefined) {
       fail(where, "AspectWithoutSize", "nothing gives it a width or a height to keep its aspect from: give it one")
       return { width: 0, height: 0 }
@@ -579,9 +617,9 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
             height = natural.height * scale
           }
         } else {
-          const kept = keepAspect(aspect ?? 1, givenW, givenH, room)
-          width = givenW ?? (aspect === undefined ? bound(node, "width", natural.width) : (kept?.width ?? 0))
-          height = givenH ?? (aspect === undefined ? bound(node, "height", natural.height) : (kept?.height ?? 0))
+          const kept = aspect === undefined ? undefined : aspectKept(node, aspect, givenW, givenH, room, where)
+          width = kept?.width ?? givenW ?? bound(node, "width", natural.width)
+          height = kept?.height ?? givenH ?? bound(node, "height", natural.height)
         }
         return {
           width,
@@ -642,17 +680,20 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
         let width: number
         let height: number
         if (givenW === undefined && givenH === undefined && natural.width > 0 && natural.height > 0) {
-          // Its natural size, scaled down into the room and its most, keeping its aspect.
+          // Its natural width, at the aspect it's given or its own, scaled down into the room and its
+          // most, keeping that aspect.
+          const base =
+            node.aspect === undefined ? natural : { width: natural.width, height: natural.width / node.aspect }
           const scale = Math.min(
             1,
-            (least(room.width, node.maxWidth) ?? Number.POSITIVE_INFINITY) / natural.width,
-            (least(room.height, node.maxHeight) ?? Number.POSITIVE_INFINITY) / natural.height,
+            (least(room.width, node.maxWidth) ?? Number.POSITIVE_INFINITY) / base.width,
+            (least(room.height, node.maxHeight) ?? Number.POSITIVE_INFINITY) / base.height,
           )
-          width = Math.max(node.minWidth ?? 0, natural.width * scale)
-          height = Math.max(node.minHeight ?? 0, natural.height * scale)
+          width = Math.max(node.minWidth ?? 0, base.width * scale)
+          height = Math.max(node.minHeight ?? 0, base.height * scale)
         } else {
           const aspect = node.aspect ?? (natural.height > 0 ? natural.width / natural.height : 1)
-          const kept = keepAspect(aspect, givenW, givenH, room)
+          const kept = aspectKept(node, aspect, givenW, givenH, room, where)
           width = kept?.width ?? 0
           height = kept?.height ?? 0
         }
@@ -739,8 +780,9 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
           name: input.name,
           width: input.width,
           height: input.height,
-          // A texture is its contents' frame: what it holds is laid out there as a frame's root is.
-          children: layInside(
+          // A texture is its contents' frame: what it holds is laid out there as a frame's root is,
+          // and painted in the order of their `zIndex`.
+          ...layInside(
             input.children,
             input.width,
             input.height,
@@ -766,7 +808,10 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
     }
   }
 
-  /** Nodes laid out in a box of their own, `width` by `height`, tight, as a frame's root is. */
+  /**
+   * Nodes laid out in a box of their own, `width` by `height`, tight, as a frame's root is: each laid
+   * node at its index, and the order they're painted in when their `zIndex` changes it.
+   */
   const layInside = (
     children: ReadonlyArray<Scene.Node>,
     width: number,
@@ -774,11 +819,12 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
     where: Where,
     sign = ".",
     layout?: Scene.Overlap,
-  ): ReadonlyArray<Drawn.Node> => {
+  ): Inside => {
     const inside: Scene.Group = { _tag: "Group", width, height, children, ...(layout === undefined ? {} : { layout }) }
     const laid = layGroup(inside, tightRoom(width, height), where, sign)
     const drawn = laid.emit(0, 0)
-    return drawn._tag === "Group" ? drawn.children : [drawn]
+    if (drawn._tag !== "Group") return { children: [drawn] }
+    return drawn.order === undefined ? { children: drawn.children } : { children: drawn.children, order: drawn.order }
   }
 
   // --- Text --------------------------------------------------------------------------------------
@@ -877,7 +923,8 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
         `its ${lines.length} lines at ${round(node.fontSize * scale)} px are ${round(measured)} high, past the ${round(height)} it has: shorten it, give it more room, or ${node.minFontSize === undefined ? "a minFontSize" : "a smaller minFontSize"}`,
       )
     }
-    const boxHeight = node.height !== undefined ? (givenH ?? 0) : bound(node, "height", measured)
+    // Held to a height, by its own or a tight room, its box is that height; else its lines'.
+    const boxHeight = givenH ?? bound(node, "height", measured)
     const firstBaseline = (lines[0]?.baseline ?? 0) - top
     const lastBaseline = (lines.at(-1)?.baseline ?? 0) - top
     // A line alone in a box as wide as it has nowhere to move, and keeps its ink on its box.
@@ -967,10 +1014,24 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
     const padY = pad.top + pad.bottom
     let ownW = own(node, "width", room, here)
     let ownH = own(node, "height", room, here)
-    if (node.aspect !== undefined && (ownW === undefined) !== (ownH === undefined)) {
-      const kept = keepAspect(node.aspect, ownW, ownH, room)
-      ownW = kept?.width
-      ownH = kept?.height
+    const { aspect } = node
+    if (aspect !== undefined) {
+      // Sized by what it holds, it's the least box of its aspect around that, as wide as its room
+      // and its most let it be: a group keeps its aspect as a leaf does.
+      const content =
+        ownW === undefined && ownH === undefined
+          ? measure(() => layGroup({ ...node, aspect: undefined }, room, here, sign, whereOf))
+          : undefined
+      const wide =
+        content === undefined
+          ? ownW
+          : Math.min(
+              Math.max(content.width, content.height * aspect),
+              least(room.width, node.maxWidth) ?? Number.POSITIVE_INFINITY,
+            )
+      const kept = aspectSized(node, wide, content === undefined ? ownH : undefined, room, here)
+      ownW = kept.width
+      ownH = kept.height
     }
     const inside = (outer: number | undefined, padding: number) =>
       outer === undefined ? undefined : Math.max(0, outer - padding)
@@ -1402,12 +1463,30 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
           room = room === undefined ? undefined : Math.max(0, room - sum(stubborn.map(({ size }) => size)))
           pending = pending.filter(({ index }) => !stubborn.some((taken) => taken.index === index))
         }
-        const leftover = Math.max(0, (innerMain ?? 0) - gaps - fixedSum - autoSum)
-        const weights = sum(flexing.map(({ child }) => weight(child)))
-        for (const { child, index } of flexing) {
-          // Weights that add up to less than 1 take only that share of what's left, as CSS's flex-grow.
-          const part = weights === 0 ? 0 : weights < 1 ? weight(child) : weight(child) / weights
-          along.set(index, { size: leftover * part, tight: true, capped: false })
+        // What grows shares what's left by weight. One its least or most holds is held there, and the
+        // rest share what that leaves, as CSS's flexbox resolves flexible lengths: all held to their
+        // most when they'd take too much in all, to their least when too little.
+        let leftover = Math.max(0, (innerMain ?? 0) - gaps - fixedSum - autoSum)
+        let open = flexing
+        while (open.length > 0) {
+          const weights = sum(open.map(({ child }) => weight(child)))
+          const shares = open.map(({ child, index }) => {
+            // Weights that add up to less than 1 take only that share of what's left, as CSS's flex-grow.
+            const part = weights === 0 ? 0 : weights < 1 ? weight(child) : weight(child) / weights
+            const want = leftover * part
+            return { index, want, size: bound(child, main, want) }
+          })
+          const off = sum(shares.map(({ want, size }) => size - want))
+          const held = shares.filter(({ want, size }) =>
+            Math.abs(off) < 1e-6 ? Math.abs(size - want) > 1e-6 : off > 0 ? size > want + 1e-6 : size < want - 1e-6,
+          )
+          if (held.length === 0) {
+            for (const { index, size } of shares) along.set(index, { size, tight: true, capped: false })
+            break
+          }
+          for (const { index, size } of held) along.set(index, { size, tight: true, capped: false })
+          leftover = Math.max(0, leftover - sum(held.map(({ size }) => size)))
+          open = open.filter(({ index }) => !held.some((one) => one.index === index))
         }
       }
 
@@ -1560,10 +1639,11 @@ const layFrame = (frame: Scene.Frame, fonts: Metrics.Fonts, sizes: Sizes): Laid 
           const entry = byIndex.get(index)
           return entry === undefined ? Drawn.Group({ children: [] }) : entry.sized.emit(entry.x, entry.y)
         })
+        // A mask lets through the alpha it paints, the same in any order.
         const mask =
           node.mask === undefined
             ? undefined
-            : layInside(node.mask, width, height, { at: `${here.at} › mask`, node: here.node }, "~")
+            : layInside(node.mask, width, height, { at: `${here.at} › mask`, node: here.node }, "~").children
         return Drawn.Group({
           ...effectsOf(node, { width, height }, x, y),
           ...(mask === undefined ? {} : { mask }),
@@ -1655,9 +1735,12 @@ const sameStyle = (one: Scene.Run, other: Scene.Run) => {
   return JSON.stringify(a) === JSON.stringify(b)
 }
 
-/** The words of runs, each with the run it's in and the spaces before it. */
+/**
+ * The words of runs, each with the run it's in and the spaces before it; the spaces that end a run
+ * are a word of their own, so the next run's first word keeps them.
+ */
 const wordsOf = (runs: ReadonlyArray<Scene.Run>) =>
-  runs.flatMap((run) => (run.text.match(/\s*\S+/g) ?? []).map((text) => ({ run, text })))
+  runs.flatMap((run) => (run.text.match(/\s*\S+|\s+$/g) ?? []).map((text) => ({ run, text })))
 
 const sizesByAssets = new WeakMap<object, Sizes>()
 

@@ -2,6 +2,7 @@ import { expect, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
 import { Pixels, Scene, Video, VideoUI } from "corte"
 import * as Layout from "../packages/core/src/render/layout.ts"
+import * as Svg from "../packages/core/src/render/svg.ts"
 import { resvg, services } from "./support.ts"
 
 const rect = (more: Partial<Scene.Rect> = {}) => Scene.Rect({ fill: "#FFFFFF", ...more })
@@ -335,5 +336,132 @@ it.effect("fails what contradicts itself, naming the node and what to change", (
         row(Scene.Group({ layout: { direction: "grid", columns: 2 }, children: [rect({ height: 10 })] })),
       )).problems,
     ).toEqual([["GridWithoutWidth", "r.0.0"]])
+  }).pipe(Effect.provide(services)),
+)
+
+/** A frame 400 by 200 whose root holds `children`, laid out with pictures of `sizes`. */
+const laidWith = Effect.fnUntraced(function* (
+  children: ReadonlyArray<Scene.Node>,
+  sizes: ReadonlyMap<string, Scene.Viewport> = new Map(),
+) {
+  const { loaded } = yield* resvg()
+  const frame = Scene.Frame({ width: 400, height: 200, root: Scene.Group({ children }) })
+  const laid = Layout.lay(frame, loaded.fonts, sizes)
+  return { laid, box: (node: Scene.Node) => laid.boxes.get(node), found: laid.findings.map(({ kind }) => kind) }
+})
+
+it.effect("holds a side its aspect derives to its least and most, and says the aspect is lost", () =>
+  Effect.gen(function* () {
+    const square = rect({ width: 200, aspect: 1, maxHeight: 50 })
+    const { box, found } = yield* laidWith([square])
+    expect(box(square)).toEqual({ x: 0, y: 0, width: 200, height: 50 })
+    expect(found).toContain("aspectLost")
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect("keeps a group's aspect when what it holds sizes it", () =>
+  Effect.gen(function* () {
+    const card = Scene.Group({ aspect: 2, children: [rect({ width: 100, height: 100 })] })
+    const { box } = yield* laidWith([card])
+    expect(box(card)).toEqual({ x: 0, y: 0, width: 200, height: 100 })
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect("gives what a grower its most holds leaves to the others that grow", () =>
+  Effect.gen(function* () {
+    const [one, two] = [rect({ grow: 1, maxWidth: 50 }), rect({ grow: 1 })]
+    const row = Scene.Group({ width: 300, height: 50, layout: { direction: "row" }, children: [one, two] })
+    const { box } = yield* laidWith([row])
+    expect(box(one)?.width).toBe(50)
+    expect(box(two)?.width).toBe(250)
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect("keeps the zIndex order of a texture's contents", () =>
+  Effect.gen(function* () {
+    const pixels = Scene.Pixels({
+      source: "Print",
+      width: 100,
+      height: 100,
+      inputs: [
+        {
+          name: "in",
+          width: 100,
+          height: 100,
+          children: [rect({ fill: "#FF0000", zIndex: 1 }), rect({ fill: "#0000FF" })],
+        },
+      ],
+    })
+    const { laid } = yield* laidWith([pixels])
+    const [drawn] = laid.frame.root.children
+    if (drawn?._tag !== "Pixels") return expect.fail("the texture is drawn as pixels")
+    expect(drawn.inputs?.[0]?.order).toEqual([1, 0])
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect("keeps the space between runs when maxLines cuts the text", () =>
+  Effect.gen(function* () {
+    const text = Scene.Text({
+      text: "Hello world again",
+      runs: [{ text: "Hello " }, { text: "world again", fill: "#FF0000" }],
+      fontSize: 10,
+      fill: "#FFFFFF",
+      width: 65,
+      maxLines: 1,
+    })
+    const { laid } = yield* laidWith([text])
+    const [drawn] = laid.frame.root.children
+    if (drawn?._tag !== "Text") return expect.fail("the text is drawn as text")
+    expect(drawn.text).toBe("Hello world…")
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect("sizes a picture at its natural width by the aspect it's given", () =>
+  Effect.gen(function* () {
+    const image = Scene.Image({ asset: Scene.AssetId.make("a"), aspect: 2 })
+    const { box } = yield* laidWith([image], new Map([["a", { width: 100, height: 100 }]]))
+    expect(box(image)).toEqual({ x: 0, y: 0, width: 100, height: 50 })
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect("gives text the height a tight room holds it to", () =>
+  Effect.gen(function* () {
+    const label = Scene.Text({ text: "Hi", fontSize: 10, fill: "#FFFFFF" })
+    const box = Scene.Group({
+      width: 100,
+      height: 100,
+      layout: { direction: "overlap", fit: "expand" },
+      children: [label],
+    })
+    const laid = yield* laidWith([box])
+    expect(laid.box(label)?.height).toBe(100)
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect("places a leaf with effects where layout put it, in its group's coordinates", () =>
+  Effect.gen(function* () {
+    const { loaded } = yield* resvg()
+    const plain = rect({ at: { x: 50, y: 20 }, width: 10, height: 10 })
+    const blurred = rect({ at: { x: 50, y: 20 }, width: 10, height: 10, blur: 1 })
+    const places = [plain, blurred].map((node) => {
+      const frame = Scene.Frame({ width: 400, height: 200, root: Scene.Group({ children: [node] }) })
+      return Svg.layout(frame, loaded.fonts, new Map()).find((entry) => entry.node === "r.0")?.place
+    })
+    expect(places[1]).toEqual(places[0])
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect("clips to a box with corners of two radii", () =>
+  Effect.gen(function* () {
+    const { look } = yield* resvg()
+    const card = Scene.Group({
+      width: 100,
+      height: 100,
+      radius: { x: 50, y: 5 },
+      clip: "box",
+      children: [rect({ width: "fill", height: "fill" })],
+    })
+    const seen = yield* look(Scene.Frame({ width: 100, height: 100, root: Scene.Group({ children: [card] }) }))
+    expect(seen.at(5, 10)).toEqual([255, 255, 255])
   }).pipe(Effect.provide(services)),
 )

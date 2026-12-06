@@ -51,6 +51,8 @@ export interface ClipRect {
   readonly width: number
   readonly height: number
   readonly radius?: number | undefined
+  /** Its corners' vertical radius, when it isn't `radius`. */
+  readonly radiusY?: number | undefined
 }
 
 export interface ClipPath {
@@ -156,6 +158,8 @@ export interface PixelsInput<Child = Node> {
   readonly width: number
   readonly height: number
   readonly children: ReadonlyArray<Child>
+  /** The order its children are painted in, by index, when it isn't theirs: by `zIndex`. */
+  readonly order?: ReadonlyArray<number> | undefined
 }
 
 export interface Pixels extends Box {

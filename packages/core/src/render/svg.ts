@@ -1172,7 +1172,7 @@ const drawGroup = Effect.fnUntraced(function* (
     const reference = define(defs, "c", (id) =>
       isClipPath(clip)
         ? `<clipPath id="${id}"><path d="${escapeXml(clip.d)}"${framing}/></clipPath>`
-        : `<clipPath id="${id}"><rect x="${clip.x}" y="${clip.y}" width="${clip.width}" height="${clip.height}" rx="${clip.radius ?? 0}"${framing}/></clipPath>`,
+        : `<clipPath id="${id}"><rect x="${clip.x}" y="${clip.y}" width="${clip.width}" height="${clip.height}" rx="${clip.radius ?? clip.radiusY ?? 0}"${clip.radiusY === undefined ? "" : ` ry="${clip.radiusY}"`}${framing}/></clipPath>`,
     )
     inner = `<g clip-path="${reference}">${inner}</g>`
   }
@@ -1795,6 +1795,9 @@ export const layout = (scene: Scene.Frame, fonts: Metrics.Fonts, sizes: Layout.S
     // The blurs and shadows of the groups around it, outermost first, each in its group's
     // coordinates: they spread what it paints.
     filters: ReadonlyArray<Filter>,
+    // Its group's coordinates, in the frame's, where layout placed it: outside the group that's its
+    // own effects, which `outside` has gone through.
+    group: Affine = outside,
   ): void => {
     if (fadedOut(node)) return
     // A group that's its child's effects is that child, at its path: what it moves, the child shows.
@@ -1809,7 +1812,7 @@ export const layout = (scene: Scene.Frame, fonts: Metrics.Fonts, sizes: Layout.S
         sight.region !== undefined || blur > 0 || shadow !== undefined
           ? [...filters, { inside, region: sight.region, blur, shadow }]
           : filters
-      visit(only, path, inside, sight.children, texture, within)
+      visit(only, path, inside, sight.children, texture, within, group)
       return
     }
     const source = laid.sources.get(node)
@@ -1828,7 +1831,7 @@ export const layout = (scene: Scene.Frame, fonts: Metrics.Fonts, sizes: Layout.S
         ? undefined
         : through(
             { left: placed.x, top: placed.y, right: placed.x + placed.width, bottom: placed.y + placed.height },
-            outside,
+            group,
           )
     // The view instances that start here, and what they paint.
     const starts = source === undefined ? [] : DrawnBy.of(source)
@@ -2238,7 +2241,10 @@ const resolveWith = <A, E>(scene: Drawn.Frame, fonts: Metrics.Fonts, resolver: R
             const scene = Drawn.Frame({
               width: input.width,
               height: input.height,
-              root: Drawn.Group({ children: input.children }),
+              root: Drawn.Group({
+                children: input.children,
+                ...(input.order === undefined ? {} : { order: input.order }),
+              }),
             })
             inputs.push({ input, drawn: yield* inPlace(scene, inputWithin(placement, index)) })
           }

@@ -884,3 +884,63 @@ describe("Film.nest", () => {
     }),
   )
 })
+
+// Two colors side by side, so a nest cropped instead of fitted shows the wrong one.
+const Halves = Video.view({
+  name: "Halves",
+  view: (h) =>
+    h.group(
+      h.rect.geometry({ at: { x: 0, y: 0 }, width: 10, height: 20 }).style({ fill: green }),
+      h.rect.geometry({ at: { x: 10, y: 0 }, width: 10, height: 20 }).style({ fill: blue }),
+    ),
+})
+const Placed = (name: string, width: number, height: number) =>
+  Video.view({
+    name,
+    props: Schema.Struct({ clip: Footage.Clip }),
+    reads: { time: Video.Time },
+    view: (h, { clip }) => h.group(h.video.clip(clip, h.reads.time).geometry({ at: { x: 0, y: 0 }, width, height })),
+  })
+const Inset = Placed("Inset", 10, 10)
+const Whole = Placed("Whole", 40, 20)
+
+it.effect("fits a nest inside a nest into the box its frame lays it out in", () =>
+  Effect.gen(function* () {
+    const film = Film.composition({
+      video: { width: 40, height: 20, fps: 10 },
+      assets,
+      timeline: () =>
+        Effect.gen(function* () {
+          const outer = yield* Film.nest(
+            "outer",
+            Effect.gen(function* () {
+              const inner = yield* Film.nest("inner", Film.shot(Halves, Effect.sleep("1 second")), {
+                size: { width: 20, height: 20 },
+              })
+              yield* Film.shot(
+                Inset,
+                Effect.gen(function* () {
+                  const clip = yield* Footage.play(inner, { gain: 0 })
+                  yield* Film.until(clip.end)
+                  return { clip }
+                }),
+              )
+            }),
+            { size: { width: 40, height: 20 } },
+          )
+          yield* Film.shot(
+            Whole,
+            Effect.gen(function* () {
+              const clip = yield* Footage.play(outer, { gain: 0 })
+              yield* Film.until(clip.end)
+              return { clip }
+            }),
+          )
+        }),
+    })
+    const prepared = yield* Composition.prepare(film, undefined)
+    const { look } = resvgOver(prepared.assets)
+    const pixels = yield* look(yield* prepared.sceneAt(Composition.FrameIndex.make(2)))
+    expect(pixels.at(7, 2)).toEqual([0, 0, 255])
+  }).pipe(Effect.provide(services)),
+)

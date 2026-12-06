@@ -2147,19 +2147,24 @@ const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C
   const withNests = (picture: Scene.Frame): Effect.Effect<Scene.Frame, PictureError> => {
     if (nestPictures.size === 0) return Effect.succeed(picture)
     let checked = Decoded.has(picture)
-    // Where each video goes is layout's to say: laid out once, its box is the nest's.
-    const { boxes } = Laying.lay(picture, assets.fonts, sizes)
-    const node = (given: Scene.Node, depth: number): Effect.Effect<Scene.Node, PictureError> => {
+    // Where each video goes is layout's to say: each frame laid out once, a placement's box in it is
+    // the nest's, and a nest's own frame says where the nests it places go.
+    const boxesOf = (frame: Scene.Frame) => Laying.lay(frame, assets.fonts, sizes).boxes
+    const node = (
+      given: Scene.Node,
+      depth: number,
+      boxes: Laying.Laid["boxes"],
+    ): Effect.Effect<Scene.Node, PictureError> => {
       switch (given._tag) {
         case "Group":
-          return group(given, depth)
+          return group(given, depth, boxes)
         case "Pixels":
           return given.inputs === undefined
             ? Effect.succeed(given)
             : Effect.map(
                 Effect.forEach(given.inputs, (input) =>
                   Effect.map(
-                    Effect.forEach(input.children, (child) => node(child, depth)),
+                    Effect.forEach(input.children, (child) => node(child, depth, boxes)),
                     (children) => ({ ...input, children }),
                   ),
                 ),
@@ -2173,7 +2178,7 @@ const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C
           return nested.picture.withOverlays(Composition.FrameIndex.make(index)).pipe(
             Effect.flatMap((drawn) => {
               checked &&= Decoded.has(drawn)
-              return group(drawn.root, depth + 1)
+              return group(drawn.root, depth + 1, boxesOf(drawn))
             }),
             // The view that drew the video draws the nest in its place.
             Effect.map((root) =>
@@ -2188,15 +2193,22 @@ const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C
           return Effect.succeed(given)
       }
     }
-    const group = (given: Scene.Group, depth: number): Effect.Effect<Scene.Group, PictureError> =>
+    const group = (
+      given: Scene.Group,
+      depth: number,
+      boxes: Laying.Laid["boxes"],
+    ): Effect.Effect<Scene.Group, PictureError> =>
       Effect.map(
         Effect.all({
-          children: Effect.forEach(given.children, (child) => node(child, depth)),
-          mask: given.mask === undefined ? Effect.undefined : Effect.forEach(given.mask, (child) => node(child, depth)),
+          children: Effect.forEach(given.children, (child) => node(child, depth, boxes)),
+          mask:
+            given.mask === undefined
+              ? Effect.undefined
+              : Effect.forEach(given.mask, (child) => node(child, depth, boxes)),
         }),
         ({ children, mask }) => DrawnBy.carry(given, { ...given, children, ...(mask === undefined ? {} : { mask }) }),
       )
-    return Effect.map(group(picture.root, 0), (root) => {
+    return Effect.map(group(picture.root, 0, boxesOf(picture)), (root) => {
       const drawn = Scene.Frame({ width: picture.width, height: picture.height, root })
       return checked ? Decoded.mark(drawn) : drawn
     })
