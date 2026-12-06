@@ -24,6 +24,9 @@ const longest = (channels: Channels) => channels.reduce((length, samples) => Mat
 const late = 0.015
 const sway = 0.005
 
+/** How many samples longer a chorus gives a sound back than it took it: its latest copy's room. */
+export const chorusTail = (sampleRate: number): number => Math.ceil((late + sway) * sampleRate) + 2
+
 /**
  * `samples` read `delay` samples back from `index`, between samples by a cubic through the four
  * around it, Catmull-Rom's, smooth enough that a sweeping delay doesn't buzz.
@@ -49,7 +52,7 @@ export const chorus = (
 ): Channels => {
   const [left, right = left] = channels
   if (left === undefined || right === undefined) return []
-  const length = longest(channels) + Math.ceil((late + sway) * sampleRate) + 2
+  const length = longest(channels) + chorusTail(sampleRate)
   const phase = phases(length, frequency, sampleRate)
   const [depthAt, wetAt] = [paramAt(depth), paramAt(wet)]
   const [toLeft, toRight] = [new Float32Array(length), new Float32Array(length)]
