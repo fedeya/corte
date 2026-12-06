@@ -66,24 +66,41 @@ it.live("writes the soundtrack at the loudness it's delivered at", () =>
   }).pipe(Effect.provide(services)),
 )
 
-it.effect("holds the peaks under the ceiling, and says when the mix can't get as loud as it's delivered", () =>
+it.effect("turns a mix up no further than 3 dB of limiting, and says how far short it stays", () =>
   Effect.gen(function* () {
-    // Brought to -1 LUFS, a sine would peak at -1 dBFS, over the limiter's ceiling: it's held under it.
-    const prepared = yield* prepare(movie(Sound.play(sine("sine", 0.1))), undefined)
-    const heard = yield* Movie.listen(prepared, { loudness: -1 })
+    // A hum at -30 LUFS, and a hit 5 ms long peaking at -6 dBFS: brought to -14, the hit would be
+    // squashed by over 10 dB, so the mix goes up only as far as 3 dB of limiting takes.
+    const hit = tone(1000, 0.5, 0.005)
+    const prepared = yield* prepare(
+      movie(
+        Effect.gen(function* () {
+          yield* Sound.play(sine("hum", 0.03))
+          yield* at(2)
+          yield* Sound.play(Sound.fromSamples("hit", { sampleRate: 48_000, channels: [hit, hit] }))
+        }),
+      ),
+      undefined,
+    )
+    const mixed = yield* Movie.listen(prepared)
+    const heard = yield* Movie.listen(prepared, { loudness: -14 })
+    // 7 dB up: the hit, with the hum under it, from -5.5 to 1.5 dBFS at the limiter, which holds it at -1.5.
+    expect(mixed.loudness).toBeLessThan(-28)
+    expect(heard.loudness - mixed.loudness).toBeGreaterThan(6)
+    expect(heard.loudness - mixed.loudness).toBeLessThan(7.1)
     expect(heard.truePeak).toBeLessThan(-1)
-    expect(heard.loudness).toBeLessThan(-1.5)
+    // As far as it's turned up, the limiter takes 3 dB, which isn't worth a word.
+    expect(heard.warnings.map(({ message }) => message).filter((message) => message.includes("squashed"))).toEqual([])
     expect(heard.warnings.map(({ message }) => message)).toContainEqual(
       expect.stringMatching(
-        /^Delivered at -1 LUFS, the mix reaches only -\d+\.\d: the limiter holds its peaks down\. Turn the loudest sounds down, or deliver it quieter$/,
+        /^Delivered at -14 LUFS, the mix reaches only -2\d\.\d: any louder and the limiter would pull its peaks down more than 3 dB\. Turn the loudest sounds down$/,
       ),
     )
   }).pipe(Effect.provide(services)),
 )
 
-it.effect("measures what's rendered: a span is brought to the loudness on its own", () =>
+it.effect("measures the whole film: a span gets the film's gain, and sounds as it does in the film", () =>
   Effect.gen(function* () {
-    // Quiet for two seconds, ten times louder for two.
+    // Quiet for two seconds, then 20 dB louder for two: the quiet half is gated out of the whole.
     const prepared = yield* prepare(
       movie(
         Effect.gen(function* () {
@@ -94,10 +111,17 @@ it.effect("measures what's rendered: a span is brought to the loudness on its ow
       ),
       undefined,
     )
+    const whole = yield* Movie.listen(prepared, { loudness: -14 })
     const quiet = yield* Movie.listen(prepared, { span: { startFrame: 0, durationInFrames: 18 }, loudness: -14 })
     const loud = yield* Movie.listen(prepared, { span: { startFrame: 22, durationInFrames: 18 }, loudness: -14 })
-    expect(quiet.loudness).toBeCloseTo(-14, 1)
-    expect(loud.loudness).toBeCloseTo(-14, 1)
+    expect(whole.loudness).toBeCloseTo(-14, 1)
+    // The loud half is the whole, give or take the blocks over the change; the quiet one 20 dB under it.
+    expect(loud.loudness).toBeCloseTo(-14, 0)
+    expect(quiet.loudness - loud.loudness).toBeCloseTo(-20, 1)
+    // Only the whole is held to where it's delivered.
+    expect(quiet.warnings.map(({ message }) => message).filter((message) => message.startsWith("Delivered"))).toEqual(
+      [],
+    )
   }).pipe(Effect.provide(services)),
 )
 

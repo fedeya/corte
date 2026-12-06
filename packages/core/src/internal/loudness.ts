@@ -35,6 +35,15 @@ const power = (channels: ReadonlyArray<Float32Array>, from: number, to: number) 
   return to > from ? sum / (to - from) : 0
 }
 
+/** The loudness a mix is brought to, or a sound: from -70 LUFS, under which BS.1770 hears silence, to 0. */
+export const range = { minimum: -70, maximum: 0 } as const
+
+/**
+ * How far a limiter may pull a mix's peaks down, in dB, before it sounds squashed: `Movie.listen`
+ * warns past it, and a mix delivered at a loudness is turned no further up than that takes.
+ */
+export const squashing = 3
+
 /** Power as loudness: LUFS, with silence as -Infinity. */
 export const lufs = (power: number) => (power > 0 ? -0.691 + 10 * Math.log10(power) : Number.NEGATIVE_INFINITY)
 

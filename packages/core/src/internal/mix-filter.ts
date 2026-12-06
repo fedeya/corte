@@ -1,6 +1,7 @@
 import * as Duration from "effect/Duration"
 import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
+import * as Meter from "./loudness.ts"
 import {
   inRange,
   type Level,
@@ -61,7 +62,7 @@ const says = {
   Compress: "a compression's amount is from 0 to 1",
   Gate: "a gate's threshold is from -80 to 0 dB and its release from 5 milliseconds to 2 seconds",
   Limit: "a limit's ceiling is from -24 to 0 dB",
-  Loudness: "a loudness is from -60 to 0 LUFS",
+  Loudness: `a loudness is from ${Meter.range.minimum} to ${Meter.range.maximum} LUFS`,
   Chorus: "a chorus's depth and wet are from 0 to 1 and its frequency from 0.05 to 10 Hz",
   Phaser: "a phaser's depth is from 0 to 1 and its frequency from 0.05 to 10 Hz",
   Width: "a width is from 0, one channel, to 2, twice as wide",
@@ -134,7 +135,7 @@ const lengthSchema = (length: Length, says: string) => {
 const Delay = lengthSchema(lengths.delay, says.Echo)
 const Tail = lengthSchema(lengths.tail, says.Reverb)
 const Release = lengthSchema(lengths.release, says.Gate)
-const Lufs = Schema.Finite.check(Schema.isBetween({ minimum: -60, maximum: 0 }))
+const Lufs = Schema.Finite.check(Schema.isBetween(Meter.range))
 
 /**
  * What a sound or a line goes through before it's mixed, as the timing keeps it, in order, as a

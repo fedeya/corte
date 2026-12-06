@@ -166,9 +166,12 @@ bunx corte listen Film.ts --loudness -14   # what that delivers: -14.0 LUFS, its
 
 In code it's `loudness` on `Movie.render`, `Movie.soundtrack` and `Movie.listen`. The whole mix is
 turned by one gain before its limiter, so the voices stand as far over the music as before and no
-peak passes −1.5 dBTP. It's measured over what's rendered: `--scene Hook` alone is brought to −14
-on its own. A mix whose peaks the limiter would have to hold down for good stays short of it, and
-`corte listen` says by how much: raise the quiet parts rather than everything.
+peak passes −1.5 dBTP. It's measured over the whole film: `--scene Hook` gets the film's gain and
+sounds as it does in the film. It's turned up no further than where the limiter would pull the
+peaks down more than 3 dB, so a mix with loud hits over quiet parts stays short, and `corte listen`
+says by how much: turn the loudest sounds down rather than everything up. Where it's delivered
+belongs on the command line, since one film goes out at −14 for the web and −23 for broadcast; a
+`Mix.loudness` on the master is the film's own level, which every delivery starts from.
 
 For a file corte didn't make, this skill's `scripts/loudness.sh` measures it and normalizes it,
 copying the picture. The skill's folder is the one its SKILL.md was loaded from:

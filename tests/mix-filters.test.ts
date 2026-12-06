@@ -363,7 +363,7 @@ describe("a filter the film can't keep", () => {
       detail:
         '"bad" goes through a gate at -40 dB, releasing over 10 seconds: a gate\'s threshold is from -80 to 0 dB and its release from 5 milliseconds to 2 seconds',
     },
-    { filter: Mix.loudness(6), detail: '"bad" goes through a loudness of 6 LUFS: a loudness is from -60 to 0 LUFS' },
+    { filter: Mix.loudness(6), detail: '"bad" goes through a loudness of 6 LUFS: a loudness is from -70 to 0 LUFS' },
   ])("refuses $detail", ({ filter, detail }) =>
     Effect.gen(function* () {
       const recorded = yield* Effect.flip(

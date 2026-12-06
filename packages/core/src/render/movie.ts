@@ -647,17 +647,27 @@ const mixInto = Effect.fnUntraced(function* <E>(
  *
  * @category rendering
  */
-export const Loudness = Schema.Finite.check(Schema.isBetween({ minimum: -70, maximum: 0 }))
+export const Loudness = Schema.Finite.check(
+  Schema.isBetween(Meter.range, {
+    message: `A loudness is from ${Meter.range.minimum} to ${Meter.range.maximum} LUFS, such as -14 as video platforms play it`,
+  }),
+)
 const decodeLoudness = (loudness: number | undefined) =>
   loudness === undefined ? Effect.undefined : Schema.decodeEffect(Loudness)(loudness)
 
 /**
- * How loud a film's sound is delivered: `loudness`, the integrated loudness in LUFS its mix is
- * brought to, as platforms measure it, over what's rendered (a scene's or a span's mix, or the
- * whole film's). The mix is turned as a whole after the master's own changes and before its
- * limiter, so no peak passes the limiter's ceiling, and `Movie.listen` with the same `loudness`
- * measures what's delivered. A mix whose peaks the limiter would have to hold down for good stays
- * short of it, and `Movie.listen` says so. Without it, the mix is delivered as it's mixed.
+ * How loud a film's sound is delivered: `loudness`, the integrated loudness in LUFS the whole film's
+ * mix is brought to, as platforms measure it. A scene or a span rendered alone gets the film's gain,
+ * so it sounds as it does in the film. The mix is turned by one gain after the master's own changes
+ * and before its limiter, so no peak passes the limiter's ceiling and the voices stand as far over
+ * the music, and `Movie.listen` with the same `loudness` measures what's delivered. It's turned up
+ * no further than where the limiter would pull its peaks down more than 3 dB: a mix with loud peaks
+ * over quiet parts stays short of its loudness, and `Movie.listen` says by how much. Without it,
+ * the mix is delivered as it's mixed.
+ *
+ * Where it's delivered is the render's to say: the same film goes out at −14 for the web and −23
+ * for broadcast. A `Mix.loudness` on the master instead is the film's own level, which every
+ * delivery starts from.
  *
  * @category rendering
  */
@@ -1080,7 +1090,7 @@ export const listen = Effect.fn("Movie.listen")(function* <E>(
   const { fps } = prepared.video
   const { video, window } = windowOf(prepared, segment)
   const offset = segment?.startFrame ?? 0
-  const { audio: mix, voice, under } = Soundtrack.mixApart({ clips, strips, video, window, loudness: delivery })
+  const { audio: mix, voice, under, peak } = Soundtrack.mixApart({ clips, strips, video, window, loudness: delivery })
   const weighted = {
     mix: mix.map(Meter.kWeighted),
     voice: voice.map(Meter.kWeighted),
@@ -1203,28 +1213,29 @@ export const listen = Effect.fn("Movie.listen")(function* <E>(
       message:
         `The mix is ${loudness.toFixed(1)} LUFS; platforms play videos at about ${platformLoudness}, ` +
         (loudness > platformLoudness ? "so they'll turn it down" : "so it will sound quiet next to others") +
-        `: render it with loudness ${platformLoudness} (corte render --loudness ${platformLoudness})`,
+        `: deliver it with loudness ${platformLoudness} (corte render --loudness ${platformLoudness}), and listen with it too`,
     })
   }
-  // Delivered louder than its peaks let it be, the limiter holds them down and the mix stays short.
-  if (delivery !== undefined && Number.isFinite(loudness) && delivery - loudness > 0.5) {
+  // Turned up no further than its peaks let it be, the mix stays short of where it's delivered. Over
+  // a scene or a span, the film's gain plays it as loud as it is in the film, so only the whole is held to it.
+  if (delivery !== undefined && segment === undefined && Number.isFinite(loudness) && delivery - loudness > 0.5) {
     warnings.push({
       frame: Composition.FrameIndex.make(0),
-      message: `Delivered at ${delivery} LUFS, the mix reaches only ${loudness.toFixed(1)}: the limiter holds its peaks down. Turn the loudest sounds down, or deliver it quieter`,
+      message: `Delivered at ${delivery} LUFS, the mix reaches only ${loudness.toFixed(1)}: any louder and the limiter would pull its peaks down more than ${Meter.squashing} dB. Turn the loudest sounds down`,
     })
   }
   const truePeak = Meter.truePeak(mix)
-  // The voices and the rest, before the limiter: how far it pulls the peaks down.
-  const unlimited = Meter.truePeak(
-    voice.map((channel, index) => {
-      const rest = under[index]
-      return rest === undefined ? channel : channel.map((sample, at) => sample + (rest[at] ?? 0))
-    }),
+  // How far the limiter pulls the loudest sample it's given down, to the 0.1 dB it's said in: as far
+  // as a delivery turns a mix up, and no further, isn't worth a word.
+  const loudest = mix.reduce(
+    (most, channel) => channel.reduce((top, sample) => Math.max(top, Math.abs(sample)), most),
+    0,
   )
-  if (unlimited - truePeak > 3) {
+  const pulled = loudest > 0 ? Math.round(200 * Math.log10(peak / loudest)) / 10 : 0
+  if (pulled > Meter.squashing) {
     warnings.push({
       frame: Composition.FrameIndex.make(0),
-      message: `The limiter pulls the mix's peaks down ${(unlimited - truePeak).toFixed(1)} dB: it may sound squashed. Turn the loudest sounds down`,
+      message: `The limiter pulls the mix's peaks down ${pulled.toFixed(1)} dB: it may sound squashed. Turn the loudest sounds down`,
     })
   }
   if (truePeak > -1) {

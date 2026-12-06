@@ -470,7 +470,7 @@ const line = yield* Narrator.say("And the payoff.")         // { start, end }: a
   `corte captions Film.ts --output film.srt` writes them as SRT or VTT.
 - `Movie.soundtrack(prepared, { output })` writes the mixed sound alone, as a WAV. `loudness: -14`,
   there and on `Movie.render` and `Movie.listen`, delivers it at that integrated loudness in LUFS,
-  measured over what's rendered, turned before the limiter.
+  measured over the whole film, turned before the limiter, and up no further than 3 dB of limiting.
 - A script that prepares a composition with `Space` or `Pixels.shader` in it provides
   `Pixels.Gpu.layer` beside `BunServices.layer` (the template's `soundtrack.ts` does); the `corte`
   command provides it already.
