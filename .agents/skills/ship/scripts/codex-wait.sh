@@ -79,7 +79,7 @@ threads=$(gh api graphql --paginate -F owner="$owner" -F name="$name" -F pr="$pr
     }
   }' --jq '.data.repository.pullRequest.reviewThreads.nodes[]
     | select(.isResolved | not)
-    | select(.comments.nodes[0].author.login | test("codex"))
+    | select((.comments.nodes[0].author.login // "") == "chatgpt-codex-connector")
     | .comments.nodes[0] as $c
     | "--- thread \(.id)\(if .isOutdated then " (outdated)" else "" end) \($c.path):\($c.line // $c.originalLine)\n\($c.body | gsub("<[^>]+>"; "") | gsub("!\\[(?<b>P[0-9]) Badge\\]\\([^)]*\\)"; "[\(.b)]")
       | gsub("Useful\\? React with[^\n]*"; "") | gsub("\n{3,}"; "\n\n") | rtrimstr("\n"))\n"')

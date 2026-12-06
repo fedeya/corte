@@ -12,7 +12,12 @@ set -euo pipefail
 base=${1:-origin/main}
 range="$base...HEAD"
 
-if [ -z "$(git diff --name-only "$range")" ]; then
+if ! git rev-parse --verify --quiet "$base^{commit}" > /dev/null; then
+  echo "No commit named $base: pass the branch this change is based on." >&2
+  exit 1
+fi
+changed=$(git diff --name-only "$range")
+if [ -z "$changed" ]; then
   echo "Nothing committed since $base."
   exit 0
 fi

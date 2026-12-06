@@ -10,7 +10,8 @@ set -euo pipefail
 thread=${1:?usage: resolve-thread.sh <thread-id> "<reply>"}
 reply=${2:?usage: resolve-thread.sh <thread-id> "<reply>"}
 
-gh api graphql -F thread="$thread" -F body="$reply" -f query='
+# -f, not -F: a reply such as "1234567" stays a string instead of becoming a number.
+gh api graphql -f thread="$thread" -f body="$reply" -f query='
   mutation($thread: ID!, $body: String!) {
     addPullRequestReviewThreadReply(input: { pullRequestReviewThreadId: $thread, body: $body }) {
       comment { url }

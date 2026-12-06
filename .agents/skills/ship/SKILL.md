@@ -106,10 +106,11 @@ The user's own comments on the pull request are not bounded: answer and fix ever
 ## 7. Merge
 
 Merge once the local checks pass, no P1 finding and no thread is open, the branch merges cleanly
-with its base, and every P2 left is filed:
+with its base, and every P2 left is filed. Name the commit that was checked and reviewed, so
+GitHub refuses the merge if anything was pushed since:
 
 ```sh
-gh pr merge <pr> --squash --delete-branch
+gh pr merge <pr> --squash --delete-branch --match-head-commit <sha>
 ```
 
 If `main` moved and the branch conflicts, rebase it on `origin/main`, run the checks again and
