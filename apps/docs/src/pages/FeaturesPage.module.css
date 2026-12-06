@@ -1,8 +1,8 @@
 /* The Features page (FeaturesPage.ts): a hero with its film's code beside the film, a grid of cards,
    tabs of examples, the commands that check a film, and everything else listed. It's the home
    page's picture palace with the house lights down: only what's projected is lit, the films' frames
-   and the code, as rounded screens edged with a hairline of light; the code is chalk on a
-   blackboard, whatever the highlighter colours it, so the only colour is in the films; the headings
+   and the code, as rounded screens edged with a hairline of light; the code is on a
+   blackboard, in the docs' colours, the only colour besides the films; the headings
    are a silent film's intertitles, the cartoon's cast standing in them; the way in is a ticket and
    the way out a lobby card. Code always sits beside something its own height: its window scrolls,
    and the picture beside it sets the height. */
@@ -60,23 +60,24 @@
   color: var(--muted);
 }
 
-/* Code and printouts are chalk on a blackboard, as Clac holds it in the cartoon. */
+/* Code and printouts are on a blackboard, as Clac holds it in the cartoon, in the docs' colours:
+   GitHub's dark ones, as global.css sets them, kept when the reader's scheme is light. */
 .install,
 .window,
 .terminal,
 .film figcaption,
 .output figcaption,
 .checks .bar {
-  --tok-text: #ede7d7;
-  --tok-punctuation: #a9a498;
-  --tok-keyword: #ffffff;
-  --tok-comment: #8f8a7f;
-  --tok-function: #ede7d7;
-  --tok-type: #ddd7c9;
-  --tok-string: #cbc5b6;
-  --tok-number: #ede7d7;
-  --tok-property: #ede7d7;
-  --tok-parameter: #ede7d7;
+  --tok-text: #e6edf3;
+  --tok-punctuation: #9aa3ad;
+  --tok-keyword: #ff7b72;
+  --tok-comment: #8b949e;
+  --tok-function: #d2a8ff;
+  --tok-type: #ffa657;
+  --tok-string: #a5d6ff;
+  --tok-number: #79c0ff;
+  --tok-property: #79c0ff;
+  --tok-parameter: #e6edf3;
   --muted: #9c978b;
   --rule: #2e2c28;
   --soft: #d8d2c4;
