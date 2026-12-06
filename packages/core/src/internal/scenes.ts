@@ -53,22 +53,32 @@ export const findNest = <E>(prepared: Prepared<E>, name: string): Effect.Effect<
 
 /**
  * A frame of `scene`, counted from its start, as a frame of the whole composition. One past the
- * scene's end fails, saying where the number falls counted from the film's start, among `scenes`.
+ * scene's end fails; when the number, counted from the composition's start, is in the scene, the
+ * error says which of its frames that is.
  */
-export const globalFrame = (scene: SceneSpan | undefined, frame: FrameIndex, scenes: ReadonlyArray<SceneSpan>) => {
+export const globalFrame = (scene: SceneSpan | undefined, frame: FrameIndex) => {
   if (scene === undefined) return Effect.succeed(frame)
   if (frame < scene.durationInFrames) return Effect.succeed(FrameIndex.make(scene.startFrame + frame))
-  const there = scenes.find((other) => frame >= other.startFrame && frame < other.startFrame + other.durationInFrames)
-  return Effect.fail(
-    new FrameError({
-      reason: new OutsideSceneError({
-        scene: scene.name,
-        frame,
-        durationInFrames: scene.durationInFrames,
-        ...(there === undefined ? {} : { film: { scene: there.name, frame: frame - there.startFrame } }),
-      }),
-    }),
-  )
+  return Effect.fail(new FrameError({ reason: outsideScene(scene, frame) }))
+}
+
+/**
+ * A frame `frame` outside `scene`, counted from its start, and the scene's frame it likely meant:
+ * the one it names counted from the composition's start, when that is in the scene.
+ */
+export const outsideScene = (
+  scene: { readonly name: string; readonly startFrame: number; readonly durationInFrames: number },
+  frame: number,
+) => {
+  const meant = frame - scene.startFrame
+  return new OutsideSceneError({
+    scene: scene.name,
+    frame,
+    durationInFrames: scene.durationInFrames,
+    ...(Number.isSafeInteger(frame) && meant >= 0 && meant < scene.durationInFrames
+      ? { meant: FrameIndex.make(meant) }
+      : {}),
+  })
 }
 
 /**
