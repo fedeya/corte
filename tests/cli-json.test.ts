@@ -6,6 +6,7 @@ import { Assets, Pixels } from "corte"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import * as Generate from "../packages/cli/src/generate.ts"
 import * as Make from "../packages/cli/src/make.ts"
+import * as Motion from "../packages/cli/src/motion.ts"
 import { problemOf } from "../packages/cli/src/report.ts"
 import * as Sheet from "../packages/cli/src/sheet.ts"
 import { services } from "./support.ts"
@@ -1065,6 +1066,104 @@ describe("the CLI answers in JSON", () => {
         })
       }).pipe(Effect.scoped, Effect.provide(services)),
     60_000,
+  )
+
+  it.effect(
+    "motion: where a view went, a jump told from a cut, and what a sparse look can't be sure of",
+    () =>
+      Effect.gen(function* () {
+        const root = fileURLToPath(new URL("..", import.meta.url))
+        const fs = yield* FileSystem.FileSystem
+        yield* fs.makeDirectory(`${root}/out`, { recursive: true })
+        const folder = yield* fs.makeTempDirectoryScoped({ directory: `${root}/out` })
+        const motion = (...more: ReadonlyArray<string>) =>
+          corte(root, ["motion", "tests/fixtures/motion.ts", ...more, "--json"])
+
+        const all = yield* motion("--view", "Ball,Post,Bird,Kite,Moon", "--output", `${folder}/paths.webp`)
+        expect(all.code).toBe(0)
+        expect(all.answer).toMatchObject({
+          ok: true,
+          fps: 10,
+          frames: { startFrame: 0, endFrame: 30, every: 1, sampled: 30 },
+          cuts: [{ frame: 20, from: "Field", to: "Again" }],
+          trail: { output: `${folder}/paths.webp`, format: "webp" },
+          warnings: [],
+        })
+        const { views } = yield* Schema.decodeUnknownEffect(Schema.Struct({ views: Schema.Array(Motion.Motion) }))(
+          all.answer,
+        )
+        const [ball, post, bird, kite, moon] = views
+        // The ball's skip at frame 12 is a jump; the cut at 20 ends its path, and starts another.
+        expect(ball?.paths.map(({ shot, startFrame, endFrame }) => [shot, startFrame, endFrame])).toEqual([
+          ["Field", 0, 19],
+          ["Again", 20, 29],
+        ])
+        expect(ball?.events).toEqual([
+          {
+            kind: "jump",
+            frame: 12,
+            path: 0,
+            from: { x: 130, y: 140 },
+            to: { x: 220, y: 140 },
+            pixels: 90,
+            around: 10,
+          },
+        ])
+        expect(ball?.paths[0]?.samples[1]).toEqual({
+          frame: 1,
+          seconds: 0.1,
+          box: { left: 20, top: 130, right: 40, bottom: 150 },
+          center: { x: 30, y: 140 },
+          onFrame: true,
+          speed: 100,
+        })
+        // The post stands still, through the first shot only.
+        expect(post).toMatchObject({ drawn: 20, paths: [{ travelled: 0, topSpeed: 0 }], events: [] })
+        // The bird is drawn from frame 5 to 14; the kite flies off the frame's right edge at 7.
+        expect(bird?.events).toEqual([
+          { kind: "enters", frame: 5, path: 0, from: "nowhere" },
+          { kind: "exits", frame: 15, path: 0, to: "nowhere" },
+        ])
+        expect(kite?.events).toEqual([{ kind: "exits", frame: 7, path: 0, to: "offFrame" }])
+        // Inside a group scaled twice: in the frame's pixels, twice where its view put it.
+        expect(moon?.paths[0]?.samples[0]?.center).toEqual({ x: 40, y: 40 })
+        expect(moon?.paths[0]?.travelled).toBe(38)
+        const written = yield* fs.readFile(`${folder}/paths.webp`)
+        expect(new TextDecoder().decode(written.subarray(8, 12))).toBe("WEBP")
+
+        // Every 4 frames: the bird's coming and going known to within 4 frames, and said so.
+        const sparse = yield* motion("--view", "Bird", "--every", "4")
+        expect(sparse.answer).toMatchObject({
+          frames: { every: 4, sampled: 8 },
+          views: [
+            {
+              events: [
+                { kind: "enters", frame: 8, within: [5, 8] },
+                { kind: "exits", frame: 16, within: [13, 16] },
+              ],
+            },
+          ],
+          warnings: [expect.stringContaining("every 4 frames")],
+        })
+
+        // One shot, and part of it.
+        const part = yield* motion("--view", "Ball", "--scene", "Field", "--range", "10:15")
+        expect(part.answer).toMatchObject({
+          frames: { startFrame: 10, endFrame: 15, sampled: 5 },
+          cuts: [],
+          views: [{ paths: [{ startFrame: 10, endFrame: 14 }], events: [{ kind: "jump", frame: 12 }] }],
+        })
+
+        // A name no frame draws: the views the run does draw.
+        const missing = yield* motion("--view", "Bal")
+        expect(missing.code).not.toBe(0)
+        expect(missing.answer).toMatchObject({
+          ok: false,
+          code: "motion_error",
+          message: expect.stringContaining("Field, Post, Ball, Kite, Moon, Bird, Again"),
+        })
+      }).pipe(Effect.scoped, Effect.provide(services)),
+    120_000,
   )
 
   it.effect(

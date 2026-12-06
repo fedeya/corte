@@ -87,12 +87,58 @@ const framedAsJpeg: Cards.Frame = {
   warnings: ["50.0% of the picture is transparent, which a JPEG can't be: it shows black there, as an MP4 does"],
 }
 
+const box = (x: number) => ({ left: x - 10, top: 130, right: x + 10, bottom: 150 })
+const moved: Cards.Motion = {
+  _tag: "Motion",
+  file: "Film.ts",
+  fps: 10,
+  frames: { startFrame: 0, endFrame: 30, every: 4, sampled: 8 },
+  cuts: [{ frame: 20, from: "Field", to: "Again" }],
+  views: [
+    {
+      view: "Ball",
+      drawn: 8,
+      instances: 1,
+      paths: [
+        {
+          shot: "Field",
+          startFrame: 0,
+          endFrame: 16,
+          travelled: 240,
+          topSpeed: 300,
+          samples: [
+            { frame: 0, seconds: 0, box: box(20), center: { x: 20, y: 140 }, onFrame: true },
+            { frame: 16, seconds: 1.6, box: box(260), center: { x: 260, y: 140 }, onFrame: true, speed: 300 },
+          ],
+        },
+      ],
+      events: [
+        {
+          kind: "jump",
+          frame: 12,
+          path: 0,
+          from: { x: 100, y: 140 },
+          to: { x: 220, y: 140 },
+          pixels: 120,
+          around: 10,
+          within: [9, 12],
+        },
+        { kind: "exits", frame: 16, path: 0, to: "offFrame", within: [13, 16] },
+      ],
+    },
+  ],
+  picture: { png, width: 64, height: 36 },
+  written: { ...written, shown: "out/paths.png" },
+  warnings: ["Looked at every 4 frames: a jump between two samples shows only when it outweighs the steps around it"],
+}
+
 // Every card a command can leave.
 const cards: ReadonlyArray<Cards.Shown> = [
   timeline,
   listened,
   checked,
   framedAsJpeg,
+  moved,
   { _tag: "Strip", file: "Film.ts", picture: { png, width: 64, height: 36 }, written, warnings: [] },
   {
     _tag: "Inspect",
@@ -223,6 +269,21 @@ describe("a command's card", () => {
     }),
   )
 
+  it.effect("follows a view: its cut, its path, and its jump marked, within the frames it's known to", () =>
+    Effect.gen(function* () {
+      const text = (yield* drawn(moved)).join("\n")
+      expect(text).toContain("frames 0–29 · every 4 · 8 looked at")
+      expect(text).toContain("cut Field → Again")
+      expect(text).toContain("path 0 in Field: frames 0–16, from (20, 140) to (260, 140), 240 px")
+      // Wrapped where a row ends: read as one line.
+      expect(text.replaceAll(/\s+/g, " ")).toMatch(
+        /▲ frame 12: path 0 jumps 120 px, \(100, 140\) to \(220, 140\).*somewhere in frames 9–12/,
+      )
+      expect(text).toContain("path 0 leaves the frame, somewhere in frames 13–16")
+      expect(text).toContain("out/paths.png")
+    }),
+  )
+
   it.effect("draws a scene as a tree of its nodes", () =>
     Effect.gen(function* () {
       const inspect = cards.find((card) => card._tag === "Inspect")
@@ -303,6 +364,10 @@ describe("a command's card", () => {
         [listened, ["The mix is quiet", "Too quiet to hear."]],
         [timeline, ["Two sounds start on the same frame"]],
         [framedAsJpeg, ["which a JPEG can't be: it shows black there, as an MP4 does"]],
+        [
+          moved,
+          ["where the steps around it go 10 px a frame, somewhere in frames 9–12", "outweighs the steps around it"],
+        ],
         [
           {
             _tag: "Captions",

@@ -27,8 +27,20 @@ export interface Placed {
 
 const tenth = (value: number) => Math.round(value * 10) / 10
 
+/**
+ * A view's instance on a frame, and what tells it apart from another of the same view: where it
+ * sits in the frame's tree, the same from one frame to the next while the tree around it is.
+ */
+export interface Instance extends Placed {
+  readonly instance: string
+}
+
 /** The views drawn on a frame, each instance in the order the frame draws them, with its box. */
-export const placed = (layout: ReadonlyArray<Svg.Laid>): ReadonlyArray<Placed> => {
+export const placed = (layout: ReadonlyArray<Svg.Laid>): ReadonlyArray<Placed> =>
+  instances(layout).map(({ view, node, box }) => ({ view, node, box }))
+
+/** The views drawn on a frame, each instance with what tells it apart, in the order the frame draws them. */
+export const instances = (layout: ReadonlyArray<Svg.Laid>): ReadonlyArray<Instance> => {
   const found = new Map<string, { view: string; node: string; box: Box }>()
   for (const { node, views, painted: covers, texture } of layout) {
     // What paints nothing, faded out or without fill or stroke, isn't there to see.
@@ -51,9 +63,10 @@ export const placed = (layout: ReadonlyArray<Svg.Laid>): ReadonlyArray<Placed> =
       )
     }
   }
-  return [...found.values()].map(({ view, node, box }) => ({
+  return [...found].map(([instance, { view, node, box }]) => ({
     view,
     node,
+    instance,
     box: { left: tenth(box.left), top: tenth(box.top), right: tenth(box.right), bottom: tenth(box.bottom) },
   }))
 }

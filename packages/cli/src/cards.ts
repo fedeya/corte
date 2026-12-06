@@ -1,6 +1,7 @@
 import * as Schema from "effect/Schema"
 import * as Scene from "@corte/core/Scene"
 import * as Footer from "./footer.ts"
+import * as Moving from "./motion.ts"
 import * as Screen from "./screen.ts"
 import * as Tui from "./tui.ts"
 
@@ -81,6 +82,19 @@ export const Inspect = Schema.TaggedStruct("Inspect", {
   root: Scene.Node,
   unfit: Schema.Array(Schema.String),
 })
+
+/** `corte motion`: the frames looked at, the cuts between them, and how each view asked about moved. */
+export const Motion = Schema.TaggedStruct("Motion", {
+  file: Schema.String,
+  fps: Schema.Finite,
+  frames: Moving.Coverage,
+  cuts: Schema.Array(Moving.Cut),
+  views: Schema.Array(Moving.Motion),
+  picture: Schema.optional(Png),
+  written: Schema.optional(Written),
+  warnings: Schema.Array(Schema.String),
+})
+export type Motion = typeof Motion.Type
 
 /** `corte listen`: the mix's loudness, each voice's margin over what plays under it, what was heard. */
 export const Listen = Schema.TaggedStruct("Listen", {
@@ -172,7 +186,19 @@ export const Rendered = Schema.TaggedStruct("Rendered", {
 })
 
 /** A command's card. */
-export const Shown = Schema.Union([Frame, Strip, Timeline, Inspect, Listen, Check, Captions, Doctor, Problem, Rendered])
+export const Shown = Schema.Union([
+  Frame,
+  Strip,
+  Timeline,
+  Inspect,
+  Motion,
+  Listen,
+  Check,
+  Captions,
+  Doctor,
+  Problem,
+  Rendered,
+])
 export type Shown = typeof Shown.Type
 
 /** What a card is given: which, and the terminal's size. */
@@ -197,6 +223,8 @@ export const Card = Tui.component({ name: "Card", props: Props, model: Schema.St
             return timeline(h, shown, width)
           case "Inspect":
             return inspect(h, shown, width)
+          case "Motion":
+            return motion(h, shown, width, rows)
           case "Listen":
             return listen(h, shown, width)
           case "Check":
@@ -534,6 +562,46 @@ const inspect = <M>(h: Tui.H<M>, facts: typeof Inspect.Type, width: number) => [
         ),
       ]),
 ]
+
+// --- Motion ------------------------------------------------------------------------------------
+
+/** How each view moved: its paths, a line each, and what happened on them, jumps marked. */
+const motion = <M>(h: Tui.H<M>, facts: Motion, width: number, rows: number) => {
+  const { startFrame, endFrame, every, sampled } = facts.frames
+  const meta = `frames ${startFrame}–${endFrame - 1}${every > 1 ? ` · every ${every}` : ""} · ${sampled} looked at`
+  const cuts = facts.cuts.map((cut) =>
+    Tui.line(h).children(
+      Tui.dim(h, `frame ${cut.frame}`.padEnd(11)),
+      Tui.fg(
+        h,
+        palette.white,
+        `cut${cut.from === undefined ? "" : ` ${cut.from}`}${cut.to === undefined ? "" : ` → ${cut.to}`}`,
+      ),
+    ),
+  )
+  return [
+    header(h, width, "motion", facts.file, meta),
+    ...(cuts.length === 0 ? [] : [Tui.blank(h), ...cuts]),
+    ...facts.views.flatMap((view) => {
+      const [title = "", ...rest] = Moving.describe(view)
+      return [
+        Tui.blank(h),
+        Tui.line(h).children(Tui.strong(h, palette.white, title)),
+        ...rest.flatMap((line) => {
+          const jump = / jumps /.test(line)
+          return Tui.wrapped(h, width, [jump ? warn(h) : " ", " "], 4, line.trim(), (row) =>
+            jump ? Tui.fg(h, palette.amber, row) : Tui.dim(h, row),
+          )
+        }),
+      ]
+    }),
+    ...(facts.picture === undefined
+      ? []
+      : [Tui.blank(h), framed(h, facts.picture, Math.min(width - 8, 120), Math.max(6, Math.floor(rows / 2)))]),
+    ...(facts.written === undefined ? [] : [Tui.blank(h), ...wrote(h, facts.written, width)]),
+    ...losses(h, facts.warnings, width),
+  ]
+}
 
 // --- The mix -----------------------------------------------------------------------------------
 
