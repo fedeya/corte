@@ -36,7 +36,8 @@ interface Pass {
   readonly channels: ReadonlyArray<Float32Array>
 }
 
-const passOf = (sound: Sound.Sound): Pass => {
+/** A sound's samples at their own rate: a synthesized one rendered. */
+export const passOf = (sound: Sound.Sound): Pass => {
   const { source } = sound
   if (source._tag === "Samples") return { rate: source.sampleRate, channels: source.channels }
   const seconds = Math.max(1 / Synth.sampleRate, Duration.toSeconds(sound.length))
@@ -257,10 +258,18 @@ export const soundtrack = (
   }
   const clips: Array<Clip> = []
   const buses = busesFor(timing)
-  const withBuses = (clip: Clip | undefined, placed: Placed | Spoken) => {
-    if (clip !== undefined) clips.push({ ...clip, ...buses(placed) })
+  const withBuses = (clip: Clip | undefined, placed: Placed | Spoken, sound?: number) => {
+    if (clip === undefined) return
+    const source = {
+      ...(sound === undefined ? {} : { sound }),
+      ...("voice" in placed ? { voice: placed.voice } : {}),
+      ...(placed.nest === undefined ? {} : { nest: placed.nest.placement }),
+    }
+    clips.push({ ...clip, ...buses(placed), source })
   }
-  for (const placed of timing.sounds) withBuses(place(placed, sounds, passFor, timing.end, fps), placed)
+  for (const [index, placed] of timing.sounds.entries()) {
+    withBuses(place(placed, sounds, passFor, timing.end, fps), placed, index)
+  }
   for (const line of timing.lines) withBuses(say(line, takes, timing.end, fps), line)
   // What the nests' clips start past, mixed in their nests before them, before the film's start too.
   for (const placed of timing.fed?.sounds ?? []) {

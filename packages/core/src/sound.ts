@@ -8,7 +8,10 @@ import * as Result from "effect/Result"
 import * as Schema from "effect/Schema"
 import type * as Scope from "effect/Scope"
 import type * as Types from "effect/Types"
+import { resample } from "./internal/dsp/resample.ts"
+import { passOf } from "./internal/film-sound.ts"
 import * as Clips from "./internal/footage-clip.ts"
+import * as Listening from "./internal/listening.ts"
 import * as Timeline from "./internal/timeline.ts"
 import * as Moment from "./moment.ts"
 import * as Assets from "./render/assets.ts"
@@ -398,6 +401,17 @@ export interface Playing<P extends string> {
    * returns at once.
    */
   readonly heard: (point: Point<P>) => Effect.Effect<Option.Option<Moment.Moment>, never, Timeline.Timeline>
+  /**
+   * Where the sound's own onsets are placed in the film, from where it's heard from on, heard or not,
+   * as `at` places its points: found in the sound itself, so a stop doesn't take one away and nothing
+   * else the film plays adds one. `hz` hears only those frequencies as the film plays them, at the
+   * placement's `rate`, as `Mix.listen`'s `hz` does: a kick is 30 to 150 Hz. They're found before
+   * its gain, fades and filters. A range out of 20 to 20,000 Hz, or whose `from` isn't below its
+   * `to`, fails with `Film.InvalidValueError`. Cut on them: `yield* Film.until(onsets[0])`.
+   */
+  readonly onsets: (options?: {
+    readonly hz?: Listening.Hz | undefined
+  }) => Effect.Effect<ReadonlyArray<Moment.Moment>, Timeline.InvalidValueError>
 }
 
 /**
@@ -617,8 +631,45 @@ const playSound = Effect.fnUntraced(function* <P extends string>(sound: Sound<P>
         Moment.isLessThan(moment, endsAt()) ? Option.some(moment) : Option.none(),
       )
     },
+    onsets: (options = {}) => onsetsPlaced(sound, options.hz, { zero, trim, rate, inFilm }),
   }
+  Timeline.registerListenable(playing, { _tag: "Sound", recorder, record })
   return playing
+})
+
+// Each sound's own onsets, in its seconds, by the range heard: a sound is analysed once however
+// often it's played.
+const ownOnsets = new WeakMap<Sound, Map<string, ReadonlyArray<number>>>()
+
+const onsetsPlaced = Effect.fnUntraced(function* (
+  sound: Sound,
+  hz: Listening.Hz | undefined,
+  placed: {
+    readonly zero: Moment.Moment
+    readonly trim: Duration.Duration
+    readonly rate: number
+    readonly inFilm: (duration: Duration.Duration) => Duration.Duration
+  },
+) {
+  const range = hz === undefined ? Listening.audible : yield* Timeline.hzOf("sound", hz)
+  const { rate } = placed
+  const key = `${rate} ${range.from}-${range.to}`
+  const known = ownOnsets.get(sound) ?? new Map<string, ReadonlyArray<number>>()
+  ownOnsets.set(sound, known)
+  let seconds = known.get(key)
+  if (seconds === undefined) {
+    // Heard as it plays, at its rate, so `hz` means what it does to `Mix.listen`; then in its own seconds.
+    const pass = passOf(sound)
+    const played = pass.rate * rate
+    const atRate =
+      played === Listening.sampleRate ? pass.channels : resample(pass.channels, played, Listening.sampleRate)
+    seconds = Listening.onsetsOf(Listening.bandOf(atRate, range), range).map((second) => second * rate)
+    known.set(key, seconds)
+  }
+  const from = Duration.toSeconds(placed.trim)
+  return seconds
+    .filter((second) => second >= from)
+    .map((second) => Moment.add(placed.zero, placed.inFilm(Duration.seconds(second))))
 })
 
 /**
@@ -718,5 +769,6 @@ const loopSound = Effect.fnUntraced(function* (sound: Sound, options: LoopOption
   })
   yield* Effect.addFinalizer(() => stop.pipe(Effect.provideService(Timeline.Timeline, recorder)))
   const looping: Looping = { start, stop }
+  Timeline.registerListenable(looping, { _tag: "Sound", recorder, record })
   return looping
 })

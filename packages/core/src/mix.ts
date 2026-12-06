@@ -1,19 +1,28 @@
+import * as Context from "effect/Context"
 import * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
+import * as Predicate from "effect/Predicate"
+import * as Schema from "effect/Schema"
 import type * as Scope from "effect/Scope"
 import type * as Animation from "./animation.ts"
+import type * as Footage from "./footage.ts"
 import { type Fade, type Level, resolveFade, type Time } from "./internal/level.ts"
+import * as Listening_ from "./internal/listening.ts"
 import type { Filter } from "./internal/mix-filter.ts"
 import {
   describeTarget,
   filtersOf,
   gainOf,
   type Group,
+  hzOf,
   type InvalidValueError,
+  isPlayed,
+  type Listened,
+  listenableOf,
   now,
   type OpenChange,
   refuse,
-  type Role,
+  Role,
   type StripOptions,
   StripTypeId,
   stripTarget,
@@ -22,6 +31,8 @@ import {
   type VoiceStrip,
 } from "./internal/timeline.ts"
 import type * as Moment from "./moment.ts"
+import type * as Sound from "./sound.ts"
+import type * as Speech from "./speech/speech.ts"
 
 // The mix: where a sound, a clip or a line is placed in it, its gain and pan moving or not; the
 // filters it goes through before it's mixed, as a channel strip's inserts, each knob a number or an
@@ -657,3 +668,156 @@ export const insertScoped = (
   target: Target,
   filters: Filter<"start"> | ReadonlyArray<Filter<"start">>,
 ): Effect.Effect<Lasting, InvalidValueError, Timeline | Scope.Scope> => scoped(insertOf(target, filters))
+
+/**
+ * A range of frequencies, in hertz, from 20 to 20,000, `from` below `to`: what `Mix.listen` and a
+ * sound's `onsets` hear of a sound, as a kick is `{ from: 30, to: 150 }`.
+ *
+ * @category listening
+ */
+export const Band = Listening_.Hz
+export type Band = Listening_.Hz
+
+/**
+ * What the film listens to, as `Mix.listen` gave it, for a view to read with `Cut.level`,
+ * `Cut.spectrum`, `Cut.waveform` and `Cut.onset`: a Schema, for the props of the view that reads it,
+ * as a `Footage.Clip` is. Its text says what it hears, as `corte listen` lists it.
+ *
+ * @category listening
+ */
+export const Listening = Schema.String.pipe(Schema.brand("corte/Mix/Listening"))
+export type Listening = typeof Listening.Type
+
+/**
+ * What `Mix.listen` can listen to: the whole mix, `"mix"`; a role; a voice's lines, by its class; one
+ * placement of a sound, as `Sound.play` or `Sound.loop` returned it; or one clip's sound, as
+ * `Footage.play` returned it.
+ *
+ * @category listening
+ */
+export type Listenable<P extends string = never> =
+  | "mix"
+  | Role
+  | Sound.Playing<P>
+  | Sound.Looping
+  | Footage.Playing
+  // A voice is invariant in its class and key, as Effect's `Context.Key<any, any>` is for any key.
+  // oxlint-disable-next-line typescript/no-explicit-any
+  | Speech.Voice<any, any>
+
+const isRole = Schema.is(Role)
+
+// A value as a refusal names it: a string as it's written, an object by its fields.
+const described = (value: unknown) =>
+  typeof value === "string"
+    ? `"${value}"`
+    : Predicate.isObject(value)
+      ? `an object with ${Object.keys(value).join(", ") || "no fields"}, which no play returned`
+      : String(value)
+
+// What a listening hears, and the text its id is.
+const listenedOf = Effect.fnUntraced(function* (of: unknown, recorder: Timeline["Service"]) {
+  if (of === "mix") return { of: { _tag: "Mix" as const }, says: "mix" }
+  if (isRole(of)) return { of: { _tag: "Role" as const, role: of }, says: of }
+  if (Context.isKey(of)) return { of: { _tag: "Voice" as const, voice: of.key }, says: `voice ${of.key}` }
+  const played = isPlayed(of) ? listenableOf(of) : undefined
+  if (played === undefined) {
+    return yield* refuse(
+      "listening",
+      `Mix.listen hears "mix", a role, a voice's class, or what Sound.play, Sound.loop or Footage.play returned: ${described(of)} isn't one`,
+    )
+  }
+  if (played.recorder !== recorder) {
+    return yield* refuse(
+      "listening",
+      "Mix.listen heard a sound played in another cut: listen to it in the film or the nest that played it",
+    )
+  }
+  switch (played._tag) {
+    case "Silent":
+      return yield* refuse("listening", `"${played.name}" has no sound to listen to`)
+    case "Nest": {
+      const { nest: name } = played.placement
+      const placement = recorder.placements.indexOf(played.placement)
+      return { of: { _tag: "Nest" as const, name, placement }, says: `${name} #${placement}` }
+    }
+    case "Sound": {
+      const index = recorder.sounds.indexOf(played.record)
+      return { of: { _tag: "Sound" as const, index }, says: `${played.record.sound} #${index}` }
+    }
+  }
+})
+
+/**
+ * Listens to what the film plays, for a view to read with `Cut.level`, `Cut.spectrum`,
+ * `Cut.waveform` and `Cut.onset`: return what it gives in the shot's props, as a `Footage.Clip` is.
+ *
+ * - `"mix"` hears the whole mix, sample for sample as the soundtrack has it: the music ducked under
+ *   the voices, the master's changes made, the sum held under its ceiling, before a render's
+ *   `loudness` turns it.
+ * - A role, `"music"`, hears every sound of that role; a voice's class, `Narrator`, every line it
+ *   says; what `Sound.play` or `Sound.loop` returned, that placement; what `Footage.play` returned, that clip's
+ *   sound, a nest's sounds and lines too. Each as it goes into the mix, as though it played alone:
+ *   through its gain, fades, filters and pan, its voice's and its group's strips, the nests it plays
+ *   in and its role's changes, before the mix ducks it and the master takes it: the music heard this
+ *   way doesn't dip under a line.
+ * - `hz` hears only those frequencies, four poles at each edge: a kick is `{ from: 30, to: 150 }`.
+ *
+ * The film analyses what it listens to once, when it's prepared, and only that: a film that listens
+ * to nothing pays nothing. Inside `Film.nest` it hears the nest's own sound, in the nest's time, and
+ * the nest's views read it from the nest's cut, its text led by the nest's name (`intro: music`): what
+ * the film listens to reads nothing in the nest's cut, nor the nest's in the film's. A clip with no sound, a value no play returned, one a
+ * nest played heard from outside it, or a range that isn't one fails with `Film.InvalidValueError`.
+ *
+ * ```ts
+ * import { Effect, Option, Schema } from "effect"
+ * import { Assets, Cut, Film, Mix, Sound, Video } from "corte"
+ *
+ * const Track = Assets.sound("Track", new URL("./track.mp3", import.meta.url), { role: "music" })
+ *
+ * // A ring that swells with the track's lows.
+ * export const Ring = Video.view({
+ *   name: "Ring",
+ *   props: Schema.Struct({ bass: Mix.Listening }),
+ *   reads: { time: Video.Time, cut: Cut.Cut },
+ *   view: (h, { bass }) => {
+ *     // 0 where the lows are quiet, 1 where they're loud, however loud the track is in the mix.
+ *     const swell = Option.getOrElse(Cut.level(h.reads.cut, bass, h.reads.time.at, { relative: true }), () => 0)
+ *     const r = 160 + 120 * swell
+ *     return h.ellipse.geometry({ width: 2 * r, height: 2 * r, align: "center" }).style({ fill: "#FFFFFF" })
+ *   },
+ * })
+ *
+ * export const timeline = Effect.gen(function* () {
+ *   const track = yield* Sound.play(Track)
+ *   const bass = yield* Mix.listen(track, { hz: { from: 30, to: 150 } })
+ *   yield* Film.shot(Ring, Effect.as(Film.until(track.end), { bass }))
+ * })
+ * ```
+ *
+ * @category listening
+ */
+export const listen: <P extends string = never>(
+  of: Listenable<P>,
+  options?: { readonly hz?: Band | undefined },
+) => Effect.Effect<Listening, InvalidValueError, Timeline> = Effect.fnUntraced(function* (
+  of: unknown,
+  options: { readonly hz?: Band | undefined } = {},
+) {
+  const recorder = yield* Timeline
+  const heard = yield* listenedOf(of, recorder)
+  const hz = options.hz === undefined ? undefined : yield* hzOf("listening", options.hz)
+  // The same thing over the same range is one listening; another that reads alike gets its own id.
+  const what = JSON.stringify({ of: heard.of, hz })
+  for (const known of recorder.listenings.values()) {
+    if (JSON.stringify({ of: known.of, hz: known.hz }) === what) return Listening.make(known.id)
+  }
+  const ranged = hz === undefined ? heard.says : `${heard.says} ${hz.from}–${hz.to} Hz`
+  // A nest's listenings carry its name, one in the film, so a cut never reads another's as its own.
+  const says = recorder.nest === undefined ? ranged : `${recorder.nest}: ${ranged}`
+  let id = says
+  for (let other = 2; recorder.listenings.has(id); other++) id = `${says} (${other})`
+  const listened: Listened = { id, of: heard.of, ...(hz === undefined ? {} : { hz }) }
+  recorder.listenings.set(id, listened)
+  return Listening.make(id)
+})

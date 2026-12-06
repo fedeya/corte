@@ -35,6 +35,7 @@ const preparing = new Map<string, string>([
   [Measure.preparing.timeline, "timeline"],
   [Measure.preparing.voices, "voices"],
   [Measure.preparing.footage, "footage"],
+  [Measure.preparing.listening, "listening"],
   [Measure.preparing.composition, "composition"],
 ])
 

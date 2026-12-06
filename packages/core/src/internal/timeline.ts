@@ -4,6 +4,7 @@ import * as Context from "effect/Context"
 import * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
 import * as Option from "effect/Option"
+import * as Predicate from "effect/Predicate"
 import * as Schema from "effect/Schema"
 import type * as Scope from "effect/Scope"
 import * as Animation from "../animation.ts"
@@ -12,6 +13,7 @@ import type * as Assets from "../render/assets.ts"
 import type * as Sound from "../sound.ts"
 import type * as Speech from "../speech/speech.ts"
 import type { Drawer } from "./film-render.ts"
+import { Hz } from "./listening.ts"
 import {
   type Fade as FadeInput,
   FadeSchema,
@@ -74,8 +76,11 @@ export type Transition = typeof Transition.Type
 
 const Span = { start: Moment.Moment, end: Moment.Moment }
 
-/** A nest's placement in a cut, as a sound or a line heard through it names it. */
-const NestPlaced = Schema.Struct({ name: Schema.String, ...Span })
+/**
+ * A nest's placement in a cut, as a sound or a line heard through it names it: the nest, where it
+ * plays, and which of the cut's placements it is, as two may play the same nest at once.
+ */
+const NestPlaced = Schema.Struct({ name: Schema.String, ...Span, placement: Schema.Int })
 
 /**
  * How long a shot was given to last: exactly some time, or at least some time and longer while its
@@ -377,6 +382,7 @@ const Refusable = Schema.Literals([
   "caption",
   "footage",
   "nest",
+  "listening",
 ])
 
 const Problems = [
@@ -438,6 +444,27 @@ export const Problem = Schema.Union([
 export type Problem = typeof Problem.Type
 
 /**
+ * What a cut listens to, as `Mix.listen` recorded it: its id, the one its `Mix.Listening` carries;
+ * what it hears, the whole mix, a role, a voice's lines by the voice's key, a placement by its index in
+ * the cut's sounds, or the sounds and lines a nest's clip plays, by the nest's name and the clip's
+ * index in the cut's placements; and the frequencies it hears, all of them when none are given.
+ *
+ * @category models
+ */
+export const Listened = Schema.Struct({
+  id: Schema.String,
+  of: Schema.TaggedUnion({
+    Mix: {},
+    Role: { role: Role },
+    Voice: { voice: Schema.String },
+    Sound: { index: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)) },
+    Nest: { name: Schema.String, placement: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)) },
+  }),
+  hz: Schema.optionalKey(Hz),
+})
+export type Listened = typeof Listened.Type
+
+/**
  * The film laid out: when every shot, sound and line starts and ends, the tempo and the changes to the
  * mix, at film moments. Frames, the mix, captions and `corte timeline` read it.
  *
@@ -465,6 +492,8 @@ export const Timing = Schema.Struct({
    * nests, each with its own place in the mix, in the order the film first met them. None without one.
    */
   strips: Schema.optionalKey(Schema.Array(Strip)),
+  /** What `Mix.listen` listened to, in the order it first did: what the film analyses for its pictures. */
+  listenings: Schema.Array(Listened),
 })
 export type Timing = typeof Timing.Type
 
@@ -611,6 +640,17 @@ export const refuse = (what: InvalidValueError["what"], detail: string): Effect.
     return yield* error
   })
 
+const decodeHz = Schema.decodeUnknownEffect(Hz)
+
+/** A range of frequencies a film hears, checked, or refused with what's wrong with it. */
+export const hzOf = (what: InvalidValueError["what"], hz: unknown): Effect.Effect<Hz, InvalidValueError> =>
+  Effect.catch(decodeHz(hz), (issue) =>
+    refuse(
+      what,
+      `${JSON.stringify(hz)} isn't a range a film hears: from and to in hertz, 20 to 20,000, from below to (${issue.message})`,
+    ),
+  )
+
 export interface Recorder {
   readonly shots: Array<OpenShot>
   readonly overlays: Array<OpenOverlay>
@@ -672,6 +712,8 @@ export interface Recorder {
   guessedInNests: boolean
   /** The nest this recording is, by name: none for the film's own. */
   readonly nest: string | undefined
+  /** What `Mix.listen` listened to, by id. */
+  readonly listenings: Map<string, Listened>
 }
 
 /**
@@ -707,6 +749,7 @@ export const placedSounds = (recorder: Recorder) => {
   for (const [index, placement] of recorder.placements.entries()) {
     const nest = recorder.nests.get(placement.nest)
     if (nest === undefined || isSilent(placement.gain)) continue
+    const heardThrough = { name: placement.nest, start: placement.start, end: placement.end, placement: index }
     const seconds = (moment: Moment.Moment) => moment.flicks / Moment.flicksPerSecond
     // Stopped before its end, a clip fading out rings past the stop for as long as its fade, or as
     // long as it had left to play.
@@ -878,7 +921,7 @@ export const placedSounds = (recorder: Recorder) => {
       return {
         ...placed,
         ...placeOf(sound, [...(sound.group === undefined ? [] : [groupTarget(sound.group)]), sound.role, "master"]),
-        nest: { name: placement.nest, start: placement.start, end: placement.end },
+        nest: heardThrough,
         ...cut.edges,
         from: Duration.sum(sound.from, Duration.seconds(cut.played.into * own)),
         ...(rate === 1 ? {} : { rate }),
@@ -907,7 +950,7 @@ export const placedSounds = (recorder: Recorder) => {
           "dialogue",
           "master",
         ]),
-        nest: { name: placement.nest, start: placement.start, end: placement.end },
+        nest: heardThrough,
         ...cut.edges,
         ...(Duration.isZero(from) ? {} : { from }),
         ...(rate === 1 ? {} : { rate }),
@@ -965,6 +1008,7 @@ export const makeRecorder = (scope: Scope.Scope, takes: ReadonlyMap<string, Take
   placed: new Set(),
   guessedInNests: false,
   nest: undefined,
+  listenings: new Map(),
 })
 
 /**
@@ -992,6 +1036,31 @@ export const makeNestRecorder = (
   placed: parent.placed,
   nest: name,
 })
+
+// What `Mix.listen` hears of what a play returned: a sound's placement or a nest's clip, in the
+// recording it was played in. Kept by the value returned, so the value is all a listener needs.
+type Listenable =
+  | { readonly _tag: "Sound"; readonly recorder: Recorder; readonly record: OpenSound }
+  | { readonly _tag: "Nest"; readonly recorder: Recorder; readonly placement: NestPlacement }
+  | { readonly _tag: "Silent"; readonly recorder: Recorder; readonly name: string }
+const listenables = new WeakMap<Played, Listenable>()
+
+/** A value a play returned, `Sound.play`'s or `Footage.play`'s: something placed, that can be stopped. */
+export interface Played {
+  readonly stop: Effect.Effect<void, never, Timeline>
+}
+
+/** Whether `value` may be what a play returned: an object with a `stop`, which `listenableOf` then checks. */
+export const isPlayed = (value: unknown): value is Played =>
+  Predicate.hasProperty(value, "stop") && Effect.isEffect(value.stop)
+
+/** Notes what `Mix.listen` hears of `played`, a value a play returned. */
+export const registerListenable = (played: Played, listenable: Listenable) => {
+  listenables.set(played, listenable)
+}
+
+/** What `Mix.listen` hears of a value a play returned; none for any other value. */
+export const listenableOf = (played: Played): Listenable | undefined => listenables.get(played)
 
 /** Notes a nest under its name, which no other nest, video or sound may have. */
 export const registerNest = (recorder: Recorder, nest: NestLayout) => {
