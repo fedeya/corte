@@ -200,7 +200,7 @@ second render to find its slow part:
 - `findings`: what the measures show, each with a `code`, a `message` and, when there's one, the
   command to run `next`. `one_thread`: a shot that took a fifth of the drawing or more kept under
   1.5 cores busy, so it waits on one thread or on the GPU; `next` renders again in processes, which
-  helps what draws in TypeScript (run it, and compare). `slow_frame`: what `slowestFrameAlone`
+  helps views and sources given `prepare`, drawn on one thread a process (run it, and compare). `slow_frame`: what `slowestFrameAlone`
   found, and the `corte frame … --measure` that measures it again. `memory_grows`: memory that
   kept growing over the second half of a process's frames, likely a cache in a source that keeps
   every frame. `preparing`: preparing took much of the render, and what most of it was.

@@ -166,7 +166,7 @@ const tooLongToMeasure = 10_000
 const aloneOf = <E>(prepared: Composition.Prepared<E>, breakdown: Screen.Breakdown) =>
   Effect.gen(function* () {
     const chosen = Findings.frameToMeasure(breakdown)
-    if (chosen === undefined || chosen.shot.waitMs / chosen.shot.frames > tooLongToMeasure) return undefined
+    if (chosen === undefined || chosen.ms > tooLongToMeasure) return undefined
     const canvas = yield* (yield* Rasterizer.Rasterizer).prepare(prepared.assets)
     const took = yield* CliMeasure.frameAlone(prepared, canvas, Composition.FrameIndex.make(chosen.frame))
     return { frame: chosen.frame, shot: chosen.shot.name, took }
@@ -392,6 +392,7 @@ const inProcesses = Effect.fnUntraced(function* ({
     composition: yield* near(composition),
     output: yield* near(output),
     again: againOf({ nest, scene, span, offset, count }),
+    nest,
     processes: shares,
     cores: yield* coresHere,
     milliseconds,
@@ -650,11 +651,16 @@ export const render = Command.make(
       // Sources slow enough to draw on threads, and how many of their frames did.
       const onThreads = yield* SourceThreads.Drawn
       const breakdown = Screen.breakdown(render)
-      const alone = yield* Monitor.spinning("measuring the slowest frame alone", aloneOf(prepared, breakdown))
+      // A part of a render in processes leaves measuring to the render that joins the parts.
+      const alone =
+        (yield* Monitor.detect).mode === "part"
+          ? undefined
+          : yield* Monitor.spinning("measuring the slowest frame alone", aloneOf(prepared, breakdown))
       const found = Findings.findings({
         composition: yield* near(composition),
         output: yield* near(output),
         again: againOf({ nest: Option.getOrUndefined(nest), scene: named, span, offset, count }),
+        nest: Option.getOrUndefined(nest),
         processes: 1,
         cores: yield* coresHere,
         milliseconds: prepMs + wallMs,

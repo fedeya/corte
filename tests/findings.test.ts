@@ -80,6 +80,26 @@ describe("what a render's measures show", () => {
     expect(chosen?.frame).toBeGreaterThanOrEqual(20)
   })
 
+  it("weighs measuring a frame again by what that frame took, not its shot's average", () => {
+    // One frame of a minute among cheap ones: the shot's average is small, that frame isn't.
+    const outlier = renderOf((index) =>
+      index === 50 ? { wait: 60_000, cpu: 60_000, rss: 800 } : { wait: 20, cpu: 20, rss: 800 },
+    )
+    outlier.spent.rasterMs[50] = 60_000
+    const chosen = Findings.frameToMeasure(Screen.breakdown(outlier))
+    expect(chosen?.frame).toBe(50)
+    expect(chosen?.ms).toBe(60_001)
+  })
+
+  it("measures a nest's frame again in that nest", () => {
+    const facts = factsOf(oneThread, {
+      nest: "replay",
+      alone: { frame: 61, shot: "Heavy", took: { sceneMs: 1, rasterMs: 590, parts: [], runs: 3 } },
+    })
+    const slow = Findings.findings(facts).find((each) => each.code === "slow_frame")
+    expect(slow?.next).toBe("corte frame Film.ts --nest replay --at 61 --output frame.png --measure")
+  })
+
   it("notices memory that grows frame after frame, and leaves alone memory that holds", () => {
     const growing = renderOf((index) => ({ wait: 50, cpu: 400, rss: 800 + index * 12 }))
     const found = Findings.findings(factsOf(growing)).find((each) => each.code === "memory_grows")

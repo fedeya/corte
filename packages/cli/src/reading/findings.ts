@@ -18,6 +18,8 @@ export interface Facts {
   readonly output: string
   /** What else the render was given that a command to run again repeats: `--scene title`, `--range 0:90`. */
   readonly again: ReadonlyArray<string>
+  /** The nest the render drew, whose frames a command to measure one counts in. */
+  readonly nest?: string | undefined
   readonly processes: number
   readonly cores: number
   readonly milliseconds: number
@@ -66,12 +68,17 @@ export const slowestShot = (breakdown: Screen.Breakdown) => {
     .sort((a, b) => a.frames / a.waitMs - b.frames / b.waitMs)[0]
 }
 
-/** The frame of the slowest shot to measure alone: its slowest, or its first. */
+/**
+ * The frame of the slowest shot to measure alone, its slowest or its first, and what building and
+ * drawing it took in the render: what measuring it again would cost each run, about.
+ */
 export const frameToMeasure = (breakdown: Screen.Breakdown) => {
   const shot = slowestShot(breakdown)
   if (shot === undefined) return undefined
-  const frame = breakdown.slowest.find((each) => each.shot === shot.name)?.frame ?? shot.startFrame
-  return { shot, frame }
+  const slow = breakdown.slowest.find((each) => each.shot === shot.name)
+  return slow === undefined
+    ? { shot, frame: shot.startFrame, ms: (shot.sceneMs + shot.rasterMs) / Math.max(1, shot.frames) }
+    : { shot, frame: slow.frame, ms: slow.sceneMs + slow.rasterMs }
 }
 
 /** What a render's measures show, the most telling first. */
@@ -101,7 +108,7 @@ export const findings = (facts: Facts): ReadonlyArray<Finding> => {
         message:
           `${shot.name} took ${percent(shot.waitMs / drawing)} of the drawing and kept ${busy.toFixed(1)} of ${facts.cores} cores busy` +
           `${top === undefined ? "" : `, most of it ${named(top)}`}: its frames wait on one thread, or on the GPU. ` +
-          `What draws in TypeScript, such as a source's draw, goes ${processes} at once in ${processes} processes`,
+          `Views, and sources given prepare, draw on one thread a process: in ${processes} processes, ${processes} at once`,
         next: again,
       })
     }
@@ -121,7 +128,14 @@ export const findings = (facts: Facts): ReadonlyArray<Finding> => {
         `Frame ${frame}, the slowest of ${shot}, takes ${Screen.perFrame(took.sceneMs + took.rasterMs, 1)} alone: ` +
         `building ${Screen.perFrame(took.sceneMs, 1)}, drawing ${Screen.perFrame(took.rasterMs, 1)}${said === "" ? "" : ` (${said})`}. ` +
         `Measure it again after a change`,
-      next: `corte frame ${facts.composition} --at ${frame} --output frame.png --measure`,
+      next: [
+        "corte frame",
+        facts.composition,
+        ...(facts.nest === undefined ? [] : ["--nest", facts.nest]),
+        "--at",
+        String(frame),
+        "--output frame.png --measure",
+      ].join(" "),
     })
   }
 
