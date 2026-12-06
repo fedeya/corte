@@ -674,11 +674,12 @@ export const render = Command.make(
       // render's, before anything is drawn again to report on it.
       const onThreads = new Map(yield* SourceThreads.Drawn)
       const breakdown = Screen.breakdown(render)
-      // A part of a render in processes leaves measuring to the render that joins the parts.
-      const alone =
-        (yield* Monitor.detect).mode === "part"
-          ? undefined
-          : yield* Monitor.spinning("measuring the slowest frame alone", aloneOf(prepared, breakdown))
+      // A part of a render in processes leaves measuring a frame alone and weighing the file to the
+      // render that joins the parts.
+      const part = (yield* Monitor.detect).mode === "part"
+      const alone = part
+        ? undefined
+        : yield* Monitor.spinning("measuring the slowest frame alone", aloneOf(prepared, breakdown))
       const found = Findings.findings({
         ...(yield* commandsOf(composition, yield* coresHere)),
         processes: 1,
@@ -696,7 +697,7 @@ export const render = Command.make(
         measured.prepared(),
         yield* contentsOf(prepared, breakdown),
         found,
-        yield* weightsOf(output, render),
+        part ? undefined : yield* weightsOf(output, render),
       )
       yield* answer(
         {
