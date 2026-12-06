@@ -403,7 +403,7 @@ const frameOf = (
   const skyDrawn = world.sky
   const sunSize = ((skyDrawn?.sun?.size ?? 1.5) * Math.PI) / 360
   const settings = {
-    samples: world.samples ?? 1,
+    antialias: world.antialias ?? true,
     viewProj: columns(multiply(projection, viewRows)),
     view: columns(viewRows),
     eye,
@@ -536,8 +536,6 @@ export const stage = Effect.fnUntraced(function* (
       try: () => worlds.map((world) => frameOf(world, canvas.width, canvas.height, staged, named)),
       catch: (cause) => new Pixels.SourceError({ source, reason: new Pixels.DrawFailedError({ cause }) }),
     })
-    canvas.rgba.set(
-      yield* staging.render(canvas.width, canvas.height, frames, frameTextures).pipe(Effect.mapError(failed)),
-    )
+    yield* staging.render(canvas, frames, frameTextures).pipe(Effect.mapError(failed))
   })
 })

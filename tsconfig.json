@@ -25,6 +25,7 @@
           "effect/Path",
           "effect/PlatformError",
           "effect/Stdio",
+          "effect/Terminal",
           "@effect/platform-node-shared",
           "effect/cli",
           "effect/crypto",

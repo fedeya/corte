@@ -24,30 +24,28 @@ const recording = (color: readonly [number, number, number, number]) => {
     meshes: 0,
     frames: [] as Array<ReadonlyArray<Pixels.WorldFrame>>,
   }
-  const fill = (width: number, height: number) => {
-    const pixels = new Uint8Array(width * height * 4)
-    for (let at = 0; at < pixels.length; at += 4) pixels.set(color, at)
-    return pixels
+  const fill = ({ rgba }: Pixels.Canvas) => {
+    for (let at = 0; at < rgba.length; at += 4) rgba.set(color, at)
   }
   const gpu = Pixels.Gpu.of({
     shader: (_label, wgsl) =>
       Effect.sync(() => {
         asked.wgsl.push(wgsl)
         return {
-          draw: (width, height, params) =>
+          draw: (canvas, params) =>
             Effect.sync(() => {
               asked.params.push(params)
-              return fill(width, height)
+              fill(canvas)
             }),
         }
       }),
     stage: Effect.sync(() => ({
       addMesh: () => Effect.sync(() => asked.meshes++),
       addTexture: () => Effect.succeed(0),
-      render: (width, height, frames) =>
+      render: (canvas, frames) =>
         Effect.sync(() => {
           asked.frames.push(frames)
-          return fill(width, height)
+          fill(canvas)
         }),
     })),
     solidText: () => Effect.fail(failing),

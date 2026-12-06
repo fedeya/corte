@@ -1,50 +1,170 @@
 ---
 name: corte
-description: Makes finished videos with corte, the TypeScript-to-MP4 library, from a one-line idea to a reviewed MP4. Use whenever the user wants a video, film, animation, motion graphic, sketch or skit, explainer, trailer, teaser, launch or product video, ad, music video, trip, data story, short, reel or story made with corte, or asks to write, storyboard, animate, voice, score, edit, review or render one, even if they don't name corte. Learns the person's taste, runs a writers' room that pitches and judges ideas on the rules of that kind of video, picks a look from style frames, writes a timed script and a score, builds every shot, checks it from its frames and a rhythm report, and delivers for each platform. Also use for any work on a corte composition (Video.view, Film.composition, corte preview or corte render).
+description: Writes, checks and renders videos in TypeScript with corte (Effect UI views drawn frame by frame, a timeline in film time, FFmpeg encoding). Use whenever the user wants a video, animation, motion graphic, explainer, launch or product video, ad, social clip, title card, music video, data story or any rendered MP4 made with corte, or asks to change, fix, check, speed up or render a corte film (Video.view, Film.composition, corte preview, corte render), even if they don't name corte. Covers starting a project from the film template, the API, design and motion that don't look generated, sound, voices, music, captions and 3D, and checking the result without watching or hearing it, in frames, contact sheets, motion paths, snapshots, loudness and a rhythm report. To develop an idea into a film first (pitches, a look chosen from style frames, the person's taste), pair it with the corte-director skill.
 license: MIT
 compatibility: Requires Bun, FFmpeg and the corte package. 3D (Space) draws on macOS with Apple silicon. Spoken lines need `corte install speech`.
 metadata:
   version: "0.1.0"
 ---
 
-# Making a film with corte
+# Making videos with corte
 
-You are the director. The user brings an idea, sometimes one line; you bring back a film worth
-watching: a story with a point, a look that comes from its subject, picture and sound cut to one
-clock, and frames you have looked at. Most weak videos are good motion around no story, so the
-story gets the most care, and nothing gets built until it holds up.
+corte renders video from TypeScript. A film is `Film.composition`: its size and frame rate, its
+assets, and a **timeline**, an Effect in film time where `yield*` is "then" and `Effect.sleep` a
+pause. The timeline puts shots on screen, `Film.shot(View, program)`, plays sounds and says lines;
+each shot is drawn by an Effect UI view (`h.group`, `h.rect`, `h.label`, …) and lasts as long as
+its program. The `corte` command previews, renders, and shows you what you made as files you can
+read: frames, contact sheets, motion paths, a timeline of every sound, the mix's loudness.
 
-## What corte is
+Run it as `bunx corte <command>` in a project, or `bun run corte <command>` inside the corte
+repository. Read `references/corte-api.md` while writing code, `references/design.md` and
+`references/motion.md` before designing, `references/sound.md` and `references/score.md` for
+sound, and `references/review.md` before saying anything looks right.
 
-- A film is `Film.composition`: its size and frame rate, its assets (fonts, images, clips, sound
-  files, sources of pixels such as 3D worlds), and its **timeline**, an Effect in film time where
-  `yield*` is "then" and `Effect.sleep` a pause. The timeline puts shots on screen,
-  `Film.shot(View, program)`, plays sounds and says lines; each shot lasts as long as its program
-  and is drawn by an Effect UI view (`h.group`, `h.rect`, `h.label`, …) from its own frame 0.
-- **Every frame is a pure function of its moment.** Frames render in any order, many at once.
-  Never read a clock, `Math.random()` or anything a previous frame left behind: use
-  `Animation.random(seed, ...keys)` and `Animation.noise(t, seed)`. An event is a **mark**, the
-  moment the timeline reached it, `Film.now`, which a shot's program returns as its view's props,
-  and the view counts from it.
-- Voices (`Narrator.say`, roles said on this machine), sound effects (`Sound.*`, synthesized), sound
-  files and music play where the timeline is. A line lasts as long as its take and what follows
-  waits for it, so the picture keeps time with the voice instead of with counted frames.
-- **You can see your work and you can't hear it.** `corte frame` renders one frame to PNG and
-  `corte strip` lays chosen frames on one sheet: read the PNGs. For sound, read `corte timeline`
-  and loudness numbers, and ask the user to listen.
+## Three rules before anything else
 
-Run the CLI as `bunx corte <command>` in a project, or `bun run corte <command>` inside the corte
-repository.
+### Plan before you write code
 
-## Gotchas
+Don't open the template and start animating. First:
+
+1. Pin down the brief, in `plan/brief.md` if the film will take more than one session: what it's
+   for and who watches, what they should do or feel after, the platform (it sets the format and
+   the length), the tone, and the assets that exist (logo, screenshots, footage, a voice, a
+   track, brand colors). Ask for what is missing and matters, all in one message, in the user's
+   language. **Never invent a fact** about a real product or person: names, numbers, quotes and
+   URLs come from the user.
+2. Defaults when not given: 1920×1080 at 30 fps, 1080×1920 for TikTok, Reels and Shorts; the
+   user's language; a narrator only if the film wants one.
+3. When the film is cut to music or to a voice, set the sound first: the tempo map or the lines
+   set the timing of everything else (`references/project.md`).
+4. Decide each shot's one idea, where its elements come from and how they change, and how it hands
+   over to the next. A film should not look like a slideshow.
+
+A film with a story, a trip or a world, anything over 45 seconds, or an idea the user wants
+developed rather than built, is planned with the **corte-director** skill when it is installed:
+it pitches, writes, picks a look with the user and hands this skill a script to build.
+
+### Defaults that make a film look generated
+
+Each of these is fine as a choice. As a default, each marks a film as made without one:
+
+- A fade up from black, a logo sting before anything happens, or a blank frame 0.
+- Everything entering at once, or everything one after another at the same interval.
+- Fade-and-slide-up on every element; linear easing; titles that keep drifting after they land.
+- The whole frame zooming, shaking or flashing on every beat: sync small things to the beat, and
+  change the whole frame only at a few cuts.
+- A crossfade between every pair of shots.
+- Centered white text on a flat dark background, shot after shot.
+- Near-black with one acid accent; cream with a serif and terracotta; purple gradients.
+- Vignette, grain or glow on everything, with no reason in the story.
+- Inter, or whatever face came first, because nothing was chosen.
+- All-caps labels over everything, rows of identical rounded cards, emoji as icons.
+- Generic copy: "Introducing", "Unleash", "Seamless", three-word taglines. Write on-screen text
+  the way a person would say it, and less of it.
+- A film about the tool that made it, or a tour of what the tool can do. corte is how the film
+  is made, never what it's about, unless the user asks for a film about corte.
+- Narration that describes what the picture already shows (unless that is the joke).
+- Music that never changes, or no sound at all.
+
+The subject is where distinctive choices come from: its era, its materials, its vernacular, its
+sounds. Before showing anything, look at a sheet and ask whether the film would still work for a
+different subject with only the text changed. If it would, change the idea, not the colors.
+
+### The film is its files
+
+A film is TypeScript and its `assets/`: what plays when, how a voice keeps time with its picture,
+the captions, the music and the mix. Keep it there, so a change to one shot moves everything
+after it. Don't cut, join, retime or grade the film with FFmpeg after `corte render`, beyond the
+delivery steps below (loudness, a smaller file for a platform's cap); measuring a file with
+`ffprobe` is fine. If corte can't express something the user asked for, say what, and what comes
+closest.
+
+## Start a project
+
+1. **Preflight**: `bunx corte doctor --json` lists FFmpeg, the GPU (3D and shaders), each voice,
+   the image generators that are ready, Blender and `uv`, and for each missing one the command
+   that brings it. Don't plan what this machine can't build.
+2. **Copy the template**: `templates/film/` from this skill's folder, the one this SKILL.md was
+   loaded from (`.agents/skills/corte/` when it's installed in the project), into the film's folder.
+   Its shots are placeholders tagged in magenta that show the mechanics (marks, the beat, a
+   callback), not a look: none of them survive into the film. `references/project.md` says what
+   each file holds.
+3. **Dependencies**, once per project: `bun add corte effect @effect/platform-bun` and
+   `bun add -d typescript @types/node`. The template's narrator is cast with a speech model:
+   `bunx corte install speech kokoro` and `bun add onnxruntime-node phonemizer` (Bun blocks
+   onnxruntime-node's postinstall, which corte doesn't need).
+4. `bunx corte strip Film.ts --samples 8 --output out/first.png`, and look at the sheet.
+
+A five-second title card needs no template: one `Video.view` and `Film.composition` with one shot
+(`references/corte-api.md`, A film from its timeline).
+
+## The loop
+
+After every edit:
+
+1. `bunx tsc`, with the template's `tsconfig.json`: the types say what's wrong before a render
+   does.
+2. `bunx corte timeline Film.ts` after any change to the timeline or the lines: every shot, sound
+   and line where it plays, at its real length, and warnings. Check structure and pacing here
+   before looking at pixels.
+3. `bunx corte check Film.ts --safe-area 0.05` (`0.15,0.18,0.35,0.11` at 9:16): every font,
+   image, video or source a frame draws that the assets don't declare, which a render would stop
+   at, text that doesn't fit its box or holds still past the frame, the safe area or its texture's
+   edge, characters its font lacks. Fix what it names and run it again until it's clean.
+4. `bunx corte strip Film.ts --scene <shot> --frames <key poses> --output out/<shot>.png`, with
+   the first frame, the anticipation, the hit, the settle and the last frame, and **read the
+   PNG**. A sheet you wrote and didn't look at checks nothing.
+
+Build the peak, or the riskiest shot, first, as a proof; then the rest in story order. Fix what a
+sheet shows before the next shot. Once the film runs, start `bunx corte preview Film.ts` in the
+background (it never exits) and give the user its URL. If they edit a file, keep their change and
+build on it.
+
+### Commands
+
+| Command | Use it to |
+|---|---|
+| `doctor` | See what this machine can do, and how to get what's missing |
+| `timeline` | List shots, transitions, sounds and lines with their frames, and warnings |
+| `check [--safe-area]` | Find, without drawing, what a render would stop at and what doesn't fit |
+| `strip --frames … \| --samples n` | A labeled contact sheet of up to 24 frames: the fastest review of motion |
+| `frame --at … [--focus View]` | One frame as PNG, or cropped round a view and scaled up, for joints, gaps and edges |
+| `motion --view Ball [--output paths.png]` | Where views move over a run of frames: paths, speeds, entrances, exits and jumps |
+| `inspect --at … --json` | One frame's scene as the renderer sees it: boxes, font sizes, what's off frame |
+| `snapshot save \| check \| forget` | Approve frames, then find what a revision changed, pixel by pixel |
+| `listen` | The mix's loudness and true peak, how far each line stands over the music, the words heard |
+| `preview` | A live page that redraws on save, for the user to watch and hear |
+| `render --output film.mp4 [--scene] [--processes n]` | Encode MP4, MOV or WebM (alpha), or GIF |
+| `captions --output film.srt` | Subtitles as SRT or VTT |
+| `install speech \| hearing \| skill` | Voices, the ears behind `listen`, or the skills, in this project |
+| `generate image "<prompt>"` | A picture from a generator on this machine (`references/tools.md`) |
+
+Positions (`--at`, `--frames`, `--range`) are frames or moments: `45`, `1.6s`, `00:00:01:18`;
+`--scene` makes them local to a shot, and `--nest <name>` works on one nest the film lays out.
+Every command takes `--json` and then answers with one object on stdout: `ok` and what it made,
+or `ok: false`, a `code`, and `next` (a command that fixes it) or `ask` (a question for the user,
+then `retry`). Read that instead of the text. The full table, with every flag, is in
+`references/corte-api.md`, The CLI.
+
+## Writing the film
+
+**Every frame is a pure function of its moment.** Frames render in any order, many at once. Never
+read a clock, `Math.random()` or anything a previous frame left behind: use
+`Animation.random(seed, ...keys)` and `Animation.noise(t, seed)`. An event is a **mark**, the
+moment the timeline reached it, `Film.now`, which a shot's program returns as its view's props;
+the view counts from it, `Video.since(now, mark)`, so when a line changes, its picture moves with
+it. Voices (`Narrator.say`), sound effects (`Sound.*`, synthesized), sound files and music play
+where the timeline is; a line lasts as long as its take and what follows waits for it.
+
+Gotchas:
 
 - Colors are `#RRGGBB` only. Transparency is `opacity`, on the node, group, stop or stroke.
 - Fonts are values declared in `assets.fonts`, one face each: `GoogleFonts.Inter({ weight: 700 })`
-  downloads once into corte's cache; `Assets.font("Brand", url)` is a **static** TTF, OTF, WOFF or WOFF2 file
-  of your own (a variable font draws differently in resvg and Skia: `references/tools.md`). Set
-  one with `.style({ font: Bold })`; the first declared is the default, and a film that declares
-  none is set in Google's Inter. corte never reads system fonts. Text `y` is the baseline, not
-  the top.
+  downloads once into corte's cache; `Assets.font("Brand", url)` is a **static** TTF, OTF, WOFF
+  or WOFF2 file of your own (a variable font draws differently in resvg and Skia:
+  `references/tools.md`). Set one with `.style({ font: Bold })`; the first declared is the
+  default, and a film that declares none is set in Google's Inter. corte never reads system
+  fonts. Text `y` is the baseline, not the top.
 - Models come in as OBJ, glTF or GLB, with base-color textures embedded as PNG or JPEG; Draco,
   KTX2, WebP textures and morph targets don't load. Sound files are anything FFmpeg reads,
   declared in `assets.sounds` with `Assets.sound`.
@@ -52,218 +172,86 @@ repository.
   the next shot only need the moment they start (`Sound.play(whoosh, { sync: "peak" })` at the
   start of the next shot peaks on the cut).
 - A transition, `enter: { kind, over }`, is centred on its cut, half over each shot, and the film
-  keeps its length: cuts stay on the grid. The incoming shot shows half of `over` before its program
-  starts; `corte timeline` prints the frames it blends over.
+  keeps its length: cuts stay on the grid. The incoming shot shows half of `over` before its
+  program starts; `corte timeline` prints the frames it blends over.
 - A shot is on screen from the frame its start falls in, and so is what starts with it: a sound
   on its first moment is heard on its first frame.
 - A film finds each view, sound and voice by its name: make each once, as a value.
-- Voices cast with `Speech.model` need the model on the machine (`bunx corte install speech kokoro`)
-  and its runtime in the project (`bun add onnxruntime-node phonemizer`; Bun blocks
-  onnxruntime-node's postinstall, which corte doesn't need). A film says every line
-  when it's laid out, before its first frame, so the first `strip` is slow; later ones read the
-  cache.
 - A shot's view gets what its program returns as props, encoded with its Schema: return moments
   and small data, not big arrays a frame could compute.
-- `corte preview` never exits: start it in the background and give the user its URL.
-- Every command takes `--json` and then answers with one object on stdout: `ok` and what it made,
-  or `ok: false`, a `code`, and `next` (a command that fixes it) or `ask` (a question for the user,
-  then `retry`). Read that instead of the text.
 - An animation longer than its shot is cut off mid-move at the cut. Check the last frames of
   every shot.
-- MP4 has no alpha; MOV and WebM keep it. GIF has no sound.
+- A film says every line when it's laid out, before its first frame, so the first `strip` is
+  slow; later ones read the cache.
 - Space (3D) needs the native renderer that ships for macOS on Apple silicon; elsewhere it fails
-  with a `SourceError` whose reason is `GpuFailedError`, before the first frame; `corte doctor` says what to install.
-- `corte strip --frames` takes at most 24 frames, local to `--scene` when one is given. Positions
-  (`--at`, `--frames`, `--range`) are frames or moments: `1.6s`, `00:00:01:18`.
+  with a `SourceError` whose reason is `GpuFailedError`, before the first frame.
+- MP4 has no alpha; MOV and WebM keep it. GIF has no sound.
 
-## The loop
+## Making it look good
 
-Copy this into your task list and keep it current. Each step writes a file the next one reads,
-so the user, or the next session, can pick the film up anywhere.
+The short version of `references/design.md` and `references/motion.md`:
 
-```text
-- [ ] 1. Brief          plan/brief.md, taste.md      preflight; the person's taste; ask once, only what can't be defaulted
-- [ ] 2. Room           plan/room.md                 loglines, a gate, pitches, a judge; three films offered, one a swing
-- [ ] 3. Script         plan/script.md, script.ts    beats, then the timed script; notes, punch-up, read aloud
-- [ ] 4. Look and sound plan/look.md, look.ts, timeline.ts, score.ts   two or three directions in style frames; motif and tempo map
-- [ ] 5. Animatic       plan/boards.md, out/animatic.mp4   one still per shot over the whole soundtrack
-- [ ] 6. Build          shot by shot                 the peak first; a sheet after each shot
-- [ ] 7. Review         plan/review.md               sheets, the rhythm report, fresh eyes, the taste pass
-- [ ] 8. Deliver        out/                         render, loudness, captions, credits, variants; ask what struck them
-- [ ] 9. Notes          plan/review.md, taste.md     reactions, diagnosis, one round of changes; update the taste file
-```
+- The look comes from the subject: write down three things its world looks like, then choose the
+  palette (four to six named colors with a role each) and the faces from them, into `look.ts`.
+- One focal point per moment; the hero of a shot fills 40 percent of the frame or more. Titles
+  inside 5 percent of every edge at 16:9; at 9:16, text and faces inside x 120 to 888, y 288 to
+  1248 clears every platform's interface.
+- At 1920×1080: headlines 96 px and up, body 44 to 56 px, nothing under 28 px; at most about six
+  words a line in motion. A text holds half a second plus a third of a second a word.
+- A small element enters over 9 to 12 frames, a large one over 12 to 18, and leaves in about 70
+  percent of that. Things that arrive ease out, things that leave ease in. Stagger related items
+  2 or 3 frames apart, a cascade under 20 frames. A title that landed holds still.
+- Hard cuts by default: a transition is a statement (a dissolve says time has passed, a push says
+  "next"). Cut on action, so a move started in one shot carries the eye into the next.
 
-**Gates.** Stop for the user after step 2 (one of three films), step 4 (one of two or three
-looks, and the voice), step 5 (the animatic) and step 8 (the film). If they said "just make it" or
-"surprise me", choose for them, write down why, and stop only at the end. Every choice they make
-goes in the taste file's verdict log.
+## Sound
 
-**Scale the loop to the job.** A five-second title card is a brief, a look and a build. A 15 to
-30 second social piece runs a short room and one look. Anything with a story, a trip or a world,
-or over 45 seconds, runs every step.
+You can't hear your work. Place sound from the timeline, read it in `corte timeline`, measure it
+with `corte listen`, and ask the user to listen in the preview with specific questions: is every
+line clear over the music, does the hit at 0:12 land, is anything too loud?
 
-### 1. Brief
+- Every visible hit has a sound on its frame, and every sound has something to see. corte's
+  built-in effects (`Foley.impact()`, `whoosh`, …) are glue; the sounds only the subject's world
+  makes are a few lines of `Sound.synth` (`references/sound.md`).
+- Music changes where the story changes and steps under the voices; a synthesized score starts
+  from a motif and a tempo map shared with the picture (`references/score.md`).
+- corte's mix lands near −20 LUFS; `scripts/loudness.sh` brings a render to −14 LUFS with a true
+  peak under −1.5 dBTP, without touching the picture.
 
-**Preflight** first, and write what the machine can do into `plan/brief.md`, so nobody pitches
-what can't be built: `corte doctor --json` lists FFmpeg, the GPU (3D and shaders), each voice,
-the image generators that are ready, Blender and `uv`, and for each missing one the command that
-brings it.
+## Finish
 
-**Taste**: read `taste.md` in the folder the films live in (`references/taste.md` says how it
-works); if there is none, create it from what the user says now. Ask for a film or two they love
-and one they don't, and why: references pin taste down where adjectives can't.
+1. **Review** (`references/review.md`): sheets of every shot and every cut, `corte motion` on what
+   moves, the rhythm report from `scripts/rhythm.py` (motion, cuts, loudness and intensity over
+   time, the part stills can't show), and the checklists. Notes are P0 (broken, wrong, illegible),
+   P1 (weak) or P2 (polish), each with its frame; fix every P0 and P1. Nothing from "Defaults that
+   make a film look generated" is left on any sheet.
+2. **Render** to a new file name: `bunx corte render Film.ts --output out/film.mp4`; a heavy film
+   renders faster with `--processes 4` or the template's `render.sh`.
+3. **Verify the file**: duration, codec, sound present, the first frame (it is the thumbnail):
+   `ffprobe -v error -show_entries format=duration:stream=codec_name,width,height -of compact out/film.mp4`.
+4. **Deliver**: `scripts/loudness.sh` to −14 LUFS, captions with `corte captions` (burned in for
+   feeds that autoplay muted), the platforms' variants (`references/design.md`), and every file
+   the film didn't make in `assets/CREDITS.md`. Give the user the path and the command to watch it.
 
-Then fill `plan/brief.md`, asking only for what you can't default, all in one message, in the
-user's language:
+## When something fails
 
-| Field | Default when not given |
-|---|---|
-| What it's for, who watches, what they should do or feel after | Ask: this one can't be guessed |
-| Kind of video | Infer, and let the room propose others and hybrids: sketch, explainer, launch, ad, data story, history, music video, trip, spectacle, tutorial, social short |
-| Platform and format | 1920×1080 at 30 fps; vertical platforms (TikTok, Reels, Shorts) get 1080×1920 |
-| Length | Set by the platform if it has a limit; otherwise each pitch proposes its own and the user picks |
-| Language and voice | The user's language; a narrator only if the film wants one |
-| Facts that must appear | Ask for names, numbers, URLs and claims; never invent a fact about a real product or person |
-| Assets they have | Logo, screenshots, footage, a voice recording, a music track, brand colors |
-
-### 2. Writers' room
-
-Don't write the first idea down and build it: a first idea is the one everyone would have, and
-model-written ideas cluster at the median. Pitch wide, cut hard, then let the person choose. Run
-the room in `references/writers-room.md` with the rubrics in `references/rubrics.md`:
-
-1. List the subject's world (its objects, jargon, people, history) and ban the five ideas anyone
-   would have.
-2. Writers in parallel, one angle each (a hybrid of kinds is an angle), pitch loglines with their
-   kind and natural length; remove duplicates.
-3. A fresh judge checks the gate items, quoting evidence before each answer: a hard "no" is out,
-   the five strongest go on, and the swing (the boldest) always goes on.
-4. The five become pitches of equal length, with their look, sound and escalation; a fresh judge
-   compares them in pairs, both orders, and predicts the person's pick from the taste file.
-5. Offer three different films, one of them the swing, with a mood frame each if you can, and
-   your pick. The judge diagnoses; you and the person decide.
-
-### 3. Script
-
-Break the chosen pitch into beats, then write `plan/script.md`: a table of shots with time,
-picture, voice, text on screen and sound, and put the lines in `script.ts`. Then:
-
-- Time it (`references/writing.md`): narration runs about 150 words a minute; text holds half a
-  second plus a third of a second a word. A film over a minute needs a shape: sequences, a train,
-  troughs before the peak, a peak in the final third, an ending written as carefully as the peak.
-- Notes from a fresh judge, one or two rounds; punch-up on every line that has to land.
-- Read it aloud for real: `bunx corte timeline` says every line at its real length.
-
-### 4. Look and sound
-
-Run the look room (`references/look-room.md`): art directors propose directions, each proven with
-two style frames rendered in corte (the hero shot and a contrasting one), and the user picks one
-of two or three. The pick becomes `look.ts`, an art bible in `plan/look.md` and a color script.
-A film that travels (eras, stages) gets a look per section and one invariant across them.
-
-Then the sound (`references/sound.md`, `references/score.md`): the motif, the instruments of the
-subject's world, the tempo map in `timeline.ts`, the sounds only this world makes, and the voices,
-auditioned for the user since you can't hear them.
-
-### 5. Animatic
-
-Copy `templates/film/` (its shots are placeholders with a magenta tag), set the shot list, the
-tempo map, the lines and a still for each shot, and run `./animatic.sh`: one still per shot over
-the whole soundtrack, in seconds, however heavy the film. Put a `corte strip` of the stills in
-`plan/boards.md` and show the user both. Changing a board costs a minute; an animated shot, an
-hour.
-
-### 6. Build
-
-Build the peak, or the riskiest shot, first, as a proof; then the rest in story order. Past a
-minute, split the shots by act and, if you can start subagents, give each act to a builder that
-shares `look.ts`, `timeline.ts` and the motif (`references/project.md`). After each shot:
-
-1. `bunx tsc` after each edit, with the template's `tsconfig.json` (once per project,
-   `bun add -d typescript @types/node`): the types say what's wrong before a render does.
-2. `bunx corte strip Film.ts --scene <shot> --frames <key poses> --output out/<shot>.png`, with
-   the first frame, the anticipation, the hit, the settle and the last frame, and look at it.
-3. Fix what the sheet shows before the next shot (`references/review.md`).
-4. After any script change, `bunx corte timeline` again, and read its warnings.
-5. Before a render, and before looking at frames, `bunx corte check Film.ts --safe-area 0.05`
-   (`0.15,0.18,0.35,0.11` at 9:16, for the platforms' interface): it names, in seconds, every
-   font, image, video or source a frame draws that the assets don't declare, which a render would
-   stop at, text that doesn't fit its box or holds still past the frame's edge, the safe area or
-   its texture's edge, characters its font lacks, and an SVG's text in a font the film doesn't
-   have. Fix what it names, run it again, then review
-   by eye.
-
-Once the film runs, start `bunx corte preview Film.ts` in the background and give the user its
-URL. If they edit a file, keep their change, build on it, and write the preference it shows into
-the taste file. Get assets with `references/tools.md` (Blender, image generation, open libraries,
-FFmpeg), and record each in `assets/CREDITS.md`.
-
-### 7. Review
-
-Render, then look at the film three ways (`references/review.md`): sheets of every shot and every
-cut; the rhythm report (`scripts/rhythm.py`: motion, cuts, loudness and intensity over time, the
-part stills can't show); and a fresh reviewer, a subagent if you can, with the checklists and the
-taste file. Notes are P0 (broken, wrong, illegible), P1 (weak, or short of the person's taste) or
-P2 (polish), each with its frame. Never score the film out of ten. Fix every P0 and P1.
-
-### 8. Deliver
-
-Verify the file: duration, codec, sound present, the first frame (it is the thumbnail). Bring the
-sound to −14 LUFS with `scripts/loudness.sh` (corte's mix lands near −20). Export captions with
-`corte captions`, make the platforms' variants (`references/design.md`), write the credits. Hand
-it over with the command to watch it, and ask: what struck you? Which film should it have felt
-more like? What do you never want again? Their answers go in the taste file.
-
-### 9. Notes
-
-When the person reacts, follow `references/notes.md`: their reactions first, verbatim; then a
-diagnosis for each note (symptom, cause, two fixes), fixed in order (story, timing, picture,
-sound, polish); one consolidated round; only the changed shots rendered again; a numbered version.
-
-This skill's scripts live in its folder: in a project that ran `corte install skill`,
-`.agents/skills/corte/scripts/` and `.agents/skills/corte/templates/`.
-
-## Defaults that make a film look generated
-
-Each of these is fine as a choice. As a default, each marks a film as made without one:
-
-- A fade up from black, a logo sting before anything happens, or a blank frame 0.
-- Everything entering at once, or everything one after another at the same interval.
-- Fade-and-slide-up on every element; linear easing; titles that keep drifting after they land.
-- A crossfade between every pair of shots.
-- Centered white text on a flat dark background, shot after shot.
-- Near-black with one acid accent; cream with a serif and terracotta; purple gradients.
-- Vignette, grain or glow on everything, with no reason in the story.
-- Inter, or whatever face came first, because nothing was chosen.
-- All-caps labels over everything, rows of identical rounded cards, emoji as icons.
-- A film about the tool that made it, or a tour of what the tool can do. corte is how the film
-  is made, never what it's about, unless the user asks for a film about corte; even then, it
-  lands better as a story about something else that only corte could tell.
-- Narration that describes what the picture already shows (unless the description is the joke:
-  deadpan contrast narration is a device, see `references/writing.md`).
-- Music that never changes, or no sound at all.
-
-The subject is where distinctive choices come from: its era, its materials, its vernacular, its
-sounds. Spend boldness in one place, or everywhere and escalating, but never nowhere.
+Every error says why in a `reason`, and under `--json` a `code` and, when something isn't
+installed, `next: "corte doctor"`. `references/corte-api.md`, Errors you will meet, says what each
+means and what to change. Run `bunx tsc` too: the type checker often names the cause before a
+render does.
 
 ## References
 
 | Read | When |
 |---|---|
-| `references/taste.md` | The taste file: what it holds, how judges use it, how it grows |
-| `references/writers-room.md` | Running the room: roles, prompts for writers and judges, rounds, and when to stop |
-| `references/rubrics.md` | The rules for each kind of video, trips and spectacle included, as checklists a judge answers |
-| `references/writing.md` | Hooks, structures, comedy, timing, films of one to three minutes, devices, endings |
-| `references/look-room.md` | Choosing the look: directions, style frames, the judge, locking it, a look per section |
+| `references/corte-api.md` | The API: views, films from a timeline, geometry and style, sound and voices, marks, 3D, the CLI, errors |
+| `references/project.md` | How a film's files are laid out, the beat grid, voice-led timing, rendering long films, credits |
 | `references/design.md` | Palette, faces, type sizes, composition, safe areas, formats and variants |
 | `references/motion.md` | Animation principles in corte code, durations in frames, staging, transitions |
 | `references/sound.md` | The sound plan, the world's own sounds, voices and casting, effects, the mix, loudness |
 | `references/score.md` | Writing the music: motif, spotting, tempo map, form, synthesis recipes, mixing |
-| `references/corte-api.md` | The API: views, films from a timeline, geometry and style, sound and voices, marks, 3D, the CLI, errors |
-| `references/project.md` | How a film's files are laid out, the beat grid, voice-led timing, rendering long films |
-| `references/tools.md` | Blender, image generation, asset libraries, transcription, FFmpeg recipes |
-| `references/review.md` | What to look for in sheets, the rhythm report, the taste pass, the reviewer's prompt, the file |
-| `references/notes.md` | After the person watches: reactions, diagnosis, the order of passes, vague notes translated |
+| `references/tools.md` | Blender, image generation, asset libraries, transcription, fonts, FFmpeg recipes |
+| `references/review.md` | Which frames to look at, the rhythm report, the checklists, verifying sound and the file |
 | `templates/film/` | A four-shot film from its timeline: tempo map, scripts that return marks, a motif-first score, animatic and render scripts |
 | `scripts/rhythm.py` | A rendered film's rhythm: motion, cuts, loudness, beats and intensity over time, and flags |
 | `scripts/loudness.sh` | Measures a film's loudness, and normalizes it to −14 LUFS without touching the picture |

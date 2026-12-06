@@ -2,15 +2,14 @@
 
 You can't watch a video, but every frame of a corte film is a function, so you can look at any
 of them, in any order, at any moment. This file says which frames to look at, what to look for,
-how to hand the looking to fresh eyes, and how to check the file you deliver.
+and how to check the file you deliver. Handing the looking to a fresh reviewer, and reading a film
+against a person's taste, belong to the `corte-director` skill.
 
 ## Contents
 
 - Which frames to look at
 - Seeing rhythm, motion and sound
 - The checklists
-- The taste pass
-- The reviewer
 - Verifying audio you can't hear
 - Verifying the rendered file
 
@@ -23,6 +22,8 @@ how to hand the looking to fresh eyes, and how to check the file you deliver.
 | The thumbnail | `corte frame Film.ts --at 0` | Frame 0, and the frame the platform will show as the cover |
 | A line on screen | `corte strip` | The frame the text lands, and the last frame it shows: did it hold long enough to read? |
 | Reading on a phone | `corte frame`, then shrink it: `sips -Z 640 f.png --out small.png` (macOS) or `ffmpeg -i f.png -vf scale=640:-1 small.png` | Read every word at the size a phone shows a 16:9 video in a feed (640 wide), or 360 wide for 9:16 |
+| What a revision broke | `corte snapshot save Film.ts --scene <shot> --frames ...` before an edit, `corte snapshot check Film.ts --json` after | Frames approved by their shot and their frame in it, drawn again and compared pixel by pixel: changed ones with the box of the change and a picture of it, and missing ones when a shot is gone or shorter. Approve what a note meant to change with `save` again |
+| Where a thing moves | `corte motion Film.ts --view Ball [--scene <shot>] --output out/paths.png` | Every frame of the run, read rather than drawn: each instance's path with its box, center and speed, where it enters or leaves the frame, every cut, and every jump, a step (or two in a row, as a thing gone for one frame and back) far longer than the steps either side; an ease, however fast, isn't one. A cut ends a path, so it's never a jump. `--output` draws the paths over the run's first frame; look at it. With `--every 4` it's quicker and says what it can't be sure of |
 | One part up close | `corte frame Film.ts --at <frame> --focus Hand --output out/hand.png` | The frame cropped round a view, wherever it moved, and scaled up: joints, gaps and edges you'd miss at full size. `--json`'s `views` gives each view's box, to measure a gap without guessing |
 | Positions and sizes | `corte inspect Film.ts --at <frame> --json` | Font sizes, positions against the safe margins, what's off frame; its `layout` gives each node's box in the frame, the size text is drawn at, and what doesn't fit its box |
 | Timing of sound | `corte timeline Film.ts` | Every shot, sound and line with its frames, and the warnings |
@@ -103,6 +104,8 @@ Read these against the sheets. Each failure becomes a note with its frame.
 **Sound** (from `corte timeline` and the script, since you can't hear it)
 - Every visible hit has an effect on its frame, and every effect has something to see.
 - No voices overlap unless the script means them to; no line is cut by its shot's end.
+- Every beat the script holds is as long as it meant, in `corte timeline`'s `silences`: half a
+  second before a new idea, a full second after a punchline or a reveal.
 - The music stands under the voices (a film ducks music and ambience under every line, and
   `corte listen` measures each line's margin), changes where the story changes, and
   stops or drops before the punchline.
@@ -116,47 +119,6 @@ Read these against the sheets. Each failure becomes a note with its frame.
 - The film is the length the brief asked for, and the format the platform wants.
 - Captions are burned in for silent autoplay, or exported, as the brief says.
 - `assets/CREDITS.md` covers every file the film didn't make, and synthetic voices are disclosed.
-
-## The taste pass
-
-The checklists catch what's broken; they don't catch a film that is correct and dull. Last, read
-the film against the taste file (`taste.md`), with the whole-film sheet and the rhythm report:
-
-- Where is this film being safe? Name the shot.
-- Does each section top the one before, or does it plateau?
-- Is there one image, or one sequence, the person would describe to a friend?
-- What would the person in the taste file say first?
-
-Its notes are P1 when the film falls short of what the taste file loves, or does what it dislikes.
-
-## The reviewer
-
-Fresh eyes catch what the maker can't. If you can start a subagent, give the review to one that
-didn't build the film, with this brief:
-
-```text
-You are reviewing a short film before it ships. You did not make it. Here is what it is for:
-<plan/brief.md>. Here is its script: <plan/script.md>. Its boards: <paths to board sheets>.
-Here are contact sheets of every shot and of every cut, labeled with shot, frame and time:
-<paths to the PNGs>, a sheet of the whole film, and its rhythm report (rhythm.md and
-rhythm.png): the shape of its motion, cuts and sound over time. Read every image and the report.
-The taste of the person it's for: <taste.md>. You can't watch or hear the film: judge motion
-and sound from the report, not from the stills alone.
-
-Review it as a first-time viewer, then as a craftsperson, against these checklists:
-<the checklists above>, and then as the person in the taste file.
-
-Report notes, most severe first, each as: severity (P0 broken, wrong or illegible; P1 weak,
-a viewer would notice; P2 polish), the shot and frame, what you see, and what would fix it.
-Do not score the film. Do not praise. If a shot has no problems, say nothing about it. End
-with the one change that would most improve the film.
-```
-
-Write the notes to `plan/review.md`, fix every P0 and P1, and run the review again on the shots
-you changed. Two rounds is usual; stop when a round finds no P0 or P1.
-
-Without subagents, do the same yourself in a separate pass: finish building, then read the
-sheets cold against the checklists, writing notes before fixing anything.
 
 ## Verifying audio you can't hear
 

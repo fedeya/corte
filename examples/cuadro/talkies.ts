@@ -198,7 +198,6 @@ export const Talkie: Part = (h, now, ctx) => {
           Stage.with({
             camera,
             light: { direction: [-0.8, 1.2, 1], ambient: 0.25 },
-            samples: 2,
             things: [
               { mesh: "stand", position: [0, 0, 0], color: "#6E6E6E" },
               {

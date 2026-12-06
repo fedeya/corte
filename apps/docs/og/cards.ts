@@ -6,9 +6,9 @@ import { guideCard, homeCard, moduleCard } from "../src/cards.ts"
 import { plainText, ReferenceJson } from "../src/reference.ts"
 
 // Renders every page's card with og/card.ts: the home's, one per guide and one per module of the API,
-// as JPEGs in public/ at the paths src/cards.ts gives. Run it after adding or retitling a guide or a
-// module: `bun run --cwd apps/docs og`. The build fails while a page points at a card that isn't
-// there.
+// as JPEGs in public/og at the paths src/cards.ts gives. The build runs it before Vite copies public/,
+// so the cards always match the pages and none is kept in git; `bun run --cwd apps/docs og` makes
+// them for `vite dev`. The build fails while a page points at a card that isn't there.
 
 /** A summary short enough for the card: its first sentences up to `limit`, else the first cut at a word. */
 const brief = (text: string, limit = 170) => {
@@ -67,12 +67,10 @@ const program = Effect.gen(function* () {
     (card, index) =>
       Effect.gen(function* () {
         const input = path.join(scratch, `${index}.json`)
-        const png = path.join(scratch, `${index}.png`)
         const jpg = path.join(docs, "public", card.path)
         yield* fs.writeFileString(input, JSON.stringify(card.props))
-        yield* run("bun", [cli, "frame", composition, "--input", input, "--at", "0", "--output", png])
         yield* fs.makeDirectory(path.dirname(jpg), { recursive: true })
-        yield* run("ffmpeg", ["-loglevel", "error", "-y", "-i", png, "-q:v", "3", jpg])
+        yield* run("bun", [cli, "frame", composition, "--input", input, "--at", "0", "--output", jpg])
         yield* Console.log(card.path)
       }),
     { concurrency: 4, discard: true },
