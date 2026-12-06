@@ -134,7 +134,7 @@ build on it.
 | `snapshot save \| check \| forget` | Approve frames, then find what a revision changed, pixel by pixel |
 | `listen` | The mix's loudness and true peak, how far each line stands over the music, the words heard |
 | `preview` | A live page that redraws on save, for the user to watch and hear |
-| `render --output film.mp4 [--scene] [--processes n] [--reuse]` | Encode MP4, MOV or WebM (alpha), or GIF; `--reuse` draws a revision's changed frames only |
+| `render --output film.mp4 [--scene] [--processes n] [--reuse]` | Encode MP4, MOV or WebM (alpha), or GIF; `--reuse` draws and encodes a revision's changed frames only |
 | `captions --output film.srt` | Subtitles as SRT or VTT |
 | `install speech \| hearing \| skill` | Voices, the ears behind `listen`, or the skills, in this project |
 | `generate image "<prompt>"` | A picture from a generator on this machine (`references/tools.md`) |

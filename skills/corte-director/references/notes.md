@@ -80,8 +80,8 @@ and let them pick. The pick goes in the taste file's verdict log.
   noise keyed to the film's frame, which moves when a shot before it does: key it to the shot's
   frame if it should hold still, or approve it again. Equal frames say those frames survived, not
   the whole shot, its transitions or its sound.
-- Render the revision with `corte render Film.ts --output out/film-v2.mp4 --reuse`: frames drawn
-  the same by an earlier `--reuse` render are read back, and only what the note changed is drawn,
-  whichever shots that reaches (`reuse.hits` and `misses` in `--json`). Compare the sheets of the
+- Render the revision with `corte render Film.ts --output out/film-v2.mp4 --reuse`: what an earlier
+  `--reuse` render drew the same is reused, and only what the note changed is drawn and encoded,
+  whichever shots that reaches (`reuse.rasterizationsAvoided` and `misses` in `--json`). Compare the sheets of the
   shots it touched before and after, so a fix doesn't break what worked.
 - Number the versions (`out/film-v2.mp4`) and keep a changelog at the end of `plan/review.md`.

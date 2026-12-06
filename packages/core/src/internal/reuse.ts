@@ -57,6 +57,19 @@ export const Stats = Schema.Struct({
   readMs: Schema.Finite,
   verifyMs: Schema.Finite,
   storeMs: Schema.Finite,
+  /**
+   * Segments of encoded movie: joined into the movie as they were kept, found and not joined because
+   * a source or video gave otherwise or the entry couldn't be read, kept for the next render, and not
+   * kept because a frame of theirs couldn't be, or writing failed.
+   */
+  segments: Schema.Struct({
+    reused: Schema.Int,
+    changed: Schema.Int,
+    rejected: Schema.Int,
+    stored: Schema.Int,
+    unkept: Schema.Int,
+    unstored: Schema.Int,
+  }),
 })
 export type Stats = typeof Stats.Type
 
@@ -73,9 +86,17 @@ export const add = (a: Stats, b: Stats): Stats => ({
   readMs: a.readMs + b.readMs,
   verifyMs: a.verifyMs + b.verifyMs,
   storeMs: a.storeMs + b.storeMs,
+  segments: {
+    reused: a.segments.reused + b.segments.reused,
+    changed: a.segments.changed + b.segments.changed,
+    rejected: a.segments.rejected + b.segments.rejected,
+    stored: a.segments.stored + b.segments.stored,
+    unkept: a.segments.unkept + b.segments.unkept,
+    unstored: a.segments.unstored + b.segments.unstored,
+  },
 })
 
-/** The cache after a render, pruned to its limit. */
+/** Frames' or segments' entries after a render, pruned to their limit. */
 export interface Kept {
   readonly directory: string
   readonly entries: number
@@ -97,6 +118,7 @@ export const empty: Stats = {
   readMs: 0,
   verifyMs: 0,
   storeMs: 0,
+  segments: { reused: 0, changed: 0, rejected: 0, stored: 0, unkept: 0, unstored: 0 },
 }
 
 // --- What a frame's pixels depend on --------------------------------------------------------------
@@ -338,32 +360,137 @@ const pixelsOf = (packed: Uint8Array, width: number, height: number) =>
     return new Uint8Array(rgba.buffer, rgba.byteOffset, rgba.byteLength)
   })
 
+// --- Segments -----------------------------------------------------------------------------------
+
+// Pieces of encoded movie, kept across renders as frames are: a render that reuses frames cuts its
+// movie where its frames' keys say, each piece starting on a keyframe none before it refers to, and
+// keeps each piece under a key made of its frames' keys in order and of how it was encoded. A piece
+// whose frames all have the keys of a kept one's, and whose sources and videos give what they gave,
+// is joined into the movie as it was kept, without drawing or encoding any of it.
+
+/** Bumped when a segment entry, or what its key is made of, changes. */
+const segmentFormat = 1
+
+/** What's kept of segments by default: 2 GiB, hours of film at 1080p. */
+export const defaultSegmentLimit = 2 * 1024 ** 3
+
+/** How long segments are, in frames: at least `min` and at most `max`, `min + every` on average. */
+export interface Lengths {
+  readonly min: number
+  readonly every: number
+  readonly max: number
+}
+
+/** Segments of one to six seconds, three on average: few enough keyframes, little encoded again. */
+export const lengthsAt = (fps: number): Lengths => ({
+  min: Math.max(1, Math.round(fps)),
+  every: Math.max(1, Math.round(2 * fps)),
+  max: Math.max(2, Math.round(6 * fps)),
+})
+
+/**
+ * The first frame of each segment a movie of frames with these keys is cut into, from 0: at each of
+ * `starts`, where its shots start, and where a frame's key says, `lengths` apart. The cuts follow
+ * the frames, not their numbers: after frames added or taken away, the cuts fall where they did
+ * among the frames that stayed, so the segments of those are found again.
+ */
+export const cutsOf = (keys: ReadonlyArray<string>, starts: ReadonlySet<number>, lengths: Lengths) => {
+  const cuts = [0]
+  let last = 0
+  for (const [index, key] of keys.entries()) {
+    if (index === 0) continue
+    const length = index - last
+    const chosen = length >= lengths.min && Number.parseInt(key.slice(0, 8), 16) % lengths.every === 0
+    if (starts.has(index) || chosen || length >= lengths.max) {
+      cuts.push(index)
+      last = index
+    }
+  }
+  return cuts
+}
+
+const SegmentMeta = Schema.fromJsonString(
+  Schema.Struct({
+    /** Each frame's average colour, for the render's barcode. */
+    colors: Schema.Array(Schema.Int),
+    /** What its frames asked their sources and videos for, each once. */
+    calls: Schema.Array(Call),
+    /** The SHA-256 of the movie, which reading checks. */
+    digest: Schema.String,
+  }),
+)
+const encodeSegmentMeta = Schema.encodeSync(SegmentMeta)
+const decodeSegmentMeta = Schema.decodeUnknownOption(SegmentMeta)
+
+// A segment entry: "CRTS", the format and the length of what's said of it, as JSON; then the movie.
+const segmentMagic = [0x43, 0x52, 0x54, 0x53]
+const segmentHeaderLength = 12
+
+/** What reading a segment came to. */
+export type SegmentRead =
+  | { readonly _tag: "Reused"; readonly colors: ReadonlyArray<number> }
+  | { readonly _tag: "Missing" }
+  | { readonly _tag: "Changed" }
+  | { readonly _tag: "Rejected" }
+
 // --- The cache ------------------------------------------------------------------------------------
 
-/** Frames reused across renders, and how a rasterizer draws through them. */
+/** Frames and segments reused across renders, and how a rasterizer draws through them. */
 export interface Reuse {
   /** `rasterizer` drawing through the cache: what it draws for a frame is looked up first. */
   readonly through: (rasterizer: Rasterizer["Service"]) => Rasterizer["Service"]
+  /**
+   * How a frame drawn from `assets` by `backend` is keyed, as `through` keys it: what cutting a
+   * movie into segments goes by, before any of it is drawn.
+   */
+  readonly keys: (
+    assets: Loaded,
+    backend: string,
+  ) => Effect.Effect<(frame: Scene.Frame, background: string | undefined) => Effect.Effect<string>>
+  readonly segments: {
+    /** The key of a segment: how it's encoded, and its frames' keys in order. */
+    readonly keyOf: (encoding: string, frames: ReadonlyArray<string>) => Effect.Effect<string>
+    /**
+     * Writes the kept segment `key` to `file` when it's there, whole, for `frames` frames, and each
+     * source and video its frames asked for gives what it gave.
+     */
+    readonly read: (key: string, assets: Loaded, file: string, frames: number) => Effect.Effect<SegmentRead>
+    /**
+     * Keeps the movie at `file` as segment `key`, made of the frames with these keys, which this
+     * render drew or read through the cache, and their colours; not if one of them couldn't be kept.
+     */
+    readonly keep: (
+      key: string,
+      frames: ReadonlyArray<string>,
+      file: string,
+      colors: ReadonlyArray<number>,
+    ) => Effect.Effect<void>
+  }
   /** What it did so far, once the frames being written are written. */
   readonly stats: Effect.Effect<Stats>
-  /** Drops the least recently used entries until the cache is under its limit. */
-  readonly prune: Effect.Effect<Kept>
+  /** Drops the least recently used entries until frames and segments are each under their limit. */
+  readonly prune: Effect.Effect<{ readonly frames: Kept; readonly segments: Kept }>
 }
 
 export interface Options {
-  /** Where entries are kept: `frames` in corte's cache by default. */
+  /** Where frames and segments are kept: corte's cache by default. */
   readonly directory?: string | undefined
-  /** How many bytes of entries are kept: `defaultLimit` by default. */
+  /** How many bytes of frames are kept: `defaultLimit` by default. */
   readonly limit?: number | undefined
+  /** How many bytes of segments are kept: `defaultSegmentLimit` by default. */
+  readonly segmentLimit?: number | undefined
 }
 
-/** Where entries are kept. */
-const directoryOf = (options: Options) =>
-  options.directory === undefined
-    ? Effect.flatMap(Path.Path, (path) =>
-        Effect.map(Cache.directory, (cache) => path.join(cache, "frames", `v${format}`)),
-      )
-    : Effect.succeed(options.directory)
+/** Where frames and segments are kept. */
+const directoriesOf = (options: Options) =>
+  Effect.gen(function* () {
+    const path = yield* Path.Path
+    const root = options.directory ?? (yield* Cache.directory)
+    return {
+      frames: path.join(root, "frames", `v${format}`),
+      segments: path.join(root, "segments", `v${segmentFormat}`),
+    }
+  })
 
 /** Drops the least recently used entries in `directory` until they're under `limit` bytes. */
 const pruned = Effect.fnUntraced(function* (
@@ -400,18 +527,23 @@ const pruned = Effect.fnUntraced(function* (
   return kept
 })
 
-/** Drops the least recently used entries until the cache is under its limit. */
+/** Drops the least recently used entries until frames and segments are each under their limit. */
 export const prune = Effect.fnUntraced(function* (options: Options = {}) {
   const fs = yield* FileSystem.FileSystem
   const path = yield* Path.Path
-  return yield* pruned(fs, path, yield* directoryOf(options), options.limit ?? defaultLimit)
+  const directories = yield* directoriesOf(options)
+  return {
+    frames: yield* pruned(fs, path, directories.frames, options.limit ?? defaultLimit),
+    segments: yield* pruned(fs, path, directories.segments, options.segmentLimit ?? defaultSegmentLimit),
+  }
 })
 
-/** A cache of frames, for the life of the scope, which keeps its scratch files. */
+/** A cache of frames and segments, for the life of the scope, which keeps its scratch files. */
 export const make = Effect.fnUntraced(function* (options: Options = {}) {
   const fs = yield* FileSystem.FileSystem
   const path = yield* Path.Path
-  const directory = yield* directoryOf(options)
+  const directories = yield* directoriesOf(options)
+  const directory = directories.frames
   const scratchRoot = path.join(directory, ".scratch")
   yield* fs.makeDirectory(scratchRoot, { recursive: true })
   const scratch = yield* fs.makeTempDirectoryScoped({ directory: scratchRoot })
@@ -424,12 +556,27 @@ export const make = Effect.fnUntraced(function* (options: Options = {}) {
   const written = yield* Ref.make(0)
   // Frames being drawn now, by key: a frame like one in flight waits for it rather than drawing too.
   const inFlight = new Map<string, Deferred.Deferred<Uint8Array, DrawError>>()
+  // What each frame drawn or read in this render asked its sources and videos for, by key: what its
+  // segment is kept with. `undefined` for one that drew from inputs, which can't be asked again.
+  const ledger = new Map<string, ReadonlyArray<Call> | undefined>()
   const count = (change: (stats: Stats) => Stats) => Ref.update(stats, change)
+  const countSegments = (change: (segments: Stats["segments"]) => Stats["segments"]) =>
+    Ref.update(stats, (s) => ({ ...s, segments: change(s.segments) }))
   const since = (start: number) => Effect.map(Clock.currentTimeMillis, (now) => now - start)
 
   const fileOf = (key: string) => path.join(directory, key.slice(0, 2), key)
+  const segmentFileOf = (key: string) => path.join(directories.segments, key.slice(0, 2), key)
 
   const hash = (bytes: Uint8Array) => sha256(bytes).pipe(Effect.provideService(Digest.Digest, digest))
+
+  /** Writes `entry` to `file` whole: a reader sees the entry or nothing. */
+  const place = (file: string, entry: Uint8Array) =>
+    Effect.gen(function* () {
+      const temporary = path.join(scratch, String(yield* Ref.getAndUpdate(written, (n) => n + 1)))
+      yield* fs.makeDirectory(path.dirname(file), { recursive: true })
+      yield* fs.writeFile(temporary, entry)
+      yield* fs.rename(temporary, file)
+    })
 
   /**
    * The assets a backend draws from, its sources of pixels and its videos recording what each gave
@@ -506,45 +653,44 @@ export const make = Effect.fnUntraced(function* (options: Options = {}) {
       Effect.orElseSucceed(() => false),
     )
 
+  /** `same`, timed as verifying. */
+  const unchanged = (assets: Loaded, calls: ReadonlyArray<Call>) =>
+    Effect.gen(function* () {
+      if (calls.length === 0) return true
+      const asking = yield* Clock.currentTimeMillis
+      const result = yield* same(assets, calls)
+      const verifyMs = yield* since(asking)
+      yield* count((s) => ({ ...s, verifyMs: s.verifyMs + verifyMs }))
+      return result
+    })
+
   // Entries read in this render, touched when it's pruned: the last to be dropped.
   const read: Set<string> = new Set()
   const lookUp = (key: string, frame: Scene.Frame, assets: Loaded) =>
     Effect.gen(function* () {
       const file = fileOf(key)
       const bytes = yield* fs.readFile(file).pipe(Effect.option)
-      if (Option.isNone(bytes)) return Option.none<Uint8Array>()
+      if (Option.isNone(bytes)) return Option.none<{ rgba: Uint8Array; calls: ReadonlyArray<Call> }>()
       const rejected = Effect.gen(function* () {
         yield* count((s) => ({ ...s, rejected: s.rejected + 1 }))
         yield* fs.remove(file).pipe(Effect.ignore)
-        return Option.none<Uint8Array>()
+        return Option.none<{ rgba: Uint8Array; calls: ReadonlyArray<Call> }>()
       })
       const parts = yield* partsOf(bytes.value, frame.width, frame.height).pipe(Effect.option)
       if (Option.isNone(parts)) return yield* rejected
-      if (parts.value.calls.length > 0) {
-        const asking = yield* Clock.currentTimeMillis
-        const unchanged = yield* same(assets, parts.value.calls)
-        const verifyMs = yield* since(asking)
-        yield* count((s) => ({ ...s, verifyMs: s.verifyMs + verifyMs }))
-        if (!unchanged) {
-          yield* count((s) => ({ ...s, changed: s.changed + 1 }))
-          return Option.none<Uint8Array>()
-        }
+      if (!(yield* unchanged(assets, parts.value.calls))) {
+        yield* count((s) => ({ ...s, changed: s.changed + 1 }))
+        return Option.none<{ rgba: Uint8Array; calls: ReadonlyArray<Call> }>()
       }
       const pixels = yield* pixelsOf(parts.value.packed, frame.width, frame.height).pipe(Effect.option)
       if (Option.isNone(pixels)) return yield* rejected
       read.add(file)
-      return pixels
+      return Option.some({ rgba: pixels.value, calls: parts.value.calls })
     })
 
   const store = (key: string, frame: Scene.Frame, calls: ReadonlyArray<Call>, rgba: Uint8Array) =>
     Effect.gen(function* () {
-      const entry = entryOf(frame.width, frame.height, calls, yield* compress(rgba))
-      const file = fileOf(key)
-      const temporary = path.join(scratch, String(yield* Ref.getAndUpdate(written, (n) => n + 1)))
-      yield* fs.makeDirectory(path.dirname(file), { recursive: true })
-      yield* fs.writeFile(temporary, entry)
-      // Moved into place whole: a reader sees the entry or nothing.
-      yield* fs.rename(temporary, file)
+      yield* place(fileOf(key), entryOf(frame.width, frame.height, calls, yield* compress(rgba)))
     }).pipe(
       Effect.exit,
       Effect.flatMap((exit) =>
@@ -552,35 +698,39 @@ export const make = Effect.fnUntraced(function* (options: Options = {}) {
       ),
     )
 
+  // Each film's assets digested once, for every frame's key.
+  const digested = new WeakMap<Loaded, Effect.Success<ReturnType<typeof assetDigests>>>()
+  const keys: Reuse["keys"] = (assets, backend) =>
+    Effect.gen(function* () {
+      const known = digested.get(assets)
+      const digests = known ?? (yield* assetDigests(assets).pipe(Effect.provideService(Digest.Digest, digest)))
+      digested.set(assets, digests)
+      return (frame, background) => {
+        const needs = needsOf(frame)
+        const ids = Array.from(needs.images).sort()
+        const images = ids.map((id) => [id, digests.images.get(id) ?? "missing"] as const)
+        const text = needs.text || ids.some((id) => digests.vectors.has(id))
+        return hash(
+          encoder.encode(
+            JSON.stringify([format, code, backend, background ?? null, text ? digests.fonts : null, images, frame]),
+          ),
+        )
+      }
+    })
+
   const through = (rasterizer: Rasterizer["Service"]): Rasterizer["Service"] =>
     Rasterizer.of({
       backend: rasterizer.backend,
       prepare: (assets: Loaded) =>
         Effect.gen(function* () {
           const canvas = yield* rasterizer.prepare(traced(assets))
-          const digests = yield* assetDigests(assets).pipe(Effect.provideService(Digest.Digest, digest))
+          const keyOf = yield* keys(assets, rasterizer.backend)
           const drawn: Canvas = {
             png: canvas.png,
             rgba: (frame, drawOptions) =>
               Effect.gen(function* () {
                 const started = yield* Clock.currentTimeMillis
-                const needs = needsOf(frame)
-                const ids = Array.from(needs.images).sort()
-                const images = ids.map((id) => [id, digests.images.get(id) ?? "missing"] as const)
-                const text = needs.text || ids.some((id) => digests.vectors.has(id))
-                const key = yield* hash(
-                  encoder.encode(
-                    JSON.stringify([
-                      format,
-                      code,
-                      rasterizer.backend,
-                      drawOptions?.background ?? null,
-                      text ? digests.fonts : null,
-                      images,
-                      frame,
-                    ]),
-                  ),
-                )
+                const key = yield* keyOf(frame, drawOptions?.background)
                 const keyed = yield* Clock.currentTimeMillis
                 yield* count((s) => ({ ...s, keyMs: s.keyMs + (keyed - started) }))
                 // A frame like one being read or drawn now waits for it, rather than drawing too.
@@ -599,12 +749,14 @@ export const make = Effect.fnUntraced(function* (options: Options = {}) {
                   yield* count((s) => ({ ...s, readMs: s.readMs + readMs }))
                   if (Option.isSome(found)) {
                     yield* count((s) => ({ ...s, hits: s.hits + 1 }))
-                    return { rgba: found.value, recording: undefined }
+                    ledger.set(key, found.value.calls)
+                    return { rgba: found.value.rgba, recording: undefined }
                   }
                   // Drawn, with what its sources and videos give recorded as they're asked for.
                   const recording: Recording["Service"] = { calls: [], fromInputs: false }
                   const rgba = yield* canvas.rgba(frame, drawOptions).pipe(Effect.provideService(Recording, recording))
                   yield* count((s) => ({ ...s, misses: s.misses + 1 }))
+                  ledger.set(key, recording.fromInputs ? undefined : recording.calls)
                   return { rgba, recording }
                 })
                 // Whatever comes of it, interrupted too, whoever waits on it is told.
@@ -641,6 +793,80 @@ export const make = Effect.fnUntraced(function* (options: Options = {}) {
         }),
     })
 
+  const segments: Reuse["segments"] = {
+    keyOf: (encoding, frames) => hash(encoder.encode(JSON.stringify([segmentFormat, code, encoding, frames]))),
+    read: (key, assets, file, frames) =>
+      Effect.gen(function* () {
+        const entryFile = segmentFileOf(key)
+        const bytes = yield* fs.readFile(entryFile).pipe(Effect.option)
+        if (Option.isNone(bytes)) return { _tag: "Missing" } as const
+        const entry = bytes.value
+        const rejected = Effect.gen(function* () {
+          yield* countSegments((s) => ({ ...s, rejected: s.rejected + 1 }))
+          yield* fs.remove(entryFile).pipe(Effect.ignore)
+          return { _tag: "Rejected" } as const
+        })
+        const view = new DataView(entry.buffer, entry.byteOffset, entry.byteLength)
+        if (
+          entry.length < segmentHeaderLength ||
+          segmentMagic.some((byte, index) => entry[index] !== byte) ||
+          view.getUint32(4) !== segmentFormat ||
+          segmentHeaderLength + view.getUint32(8) > entry.length
+        ) {
+          return yield* rejected
+        }
+        const end = segmentHeaderLength + view.getUint32(8)
+        const meta = decodeSegmentMeta(new TextDecoder().decode(entry.subarray(segmentHeaderLength, end)))
+        if (Option.isNone(meta) || meta.value.colors.length !== frames) return yield* rejected
+        const movie = entry.subarray(end)
+        if ((yield* hash(movie)) !== meta.value.digest) return yield* rejected
+        if (!(yield* unchanged(assets, meta.value.calls))) {
+          yield* countSegments((s) => ({ ...s, changed: s.changed + 1 }))
+          return { _tag: "Changed" } as const
+        }
+        const copied = yield* fs.writeFile(file, movie).pipe(Effect.option)
+        if (Option.isNone(copied)) return { _tag: "Missing" } as const
+        read.add(entryFile)
+        yield* countSegments((s) => ({ ...s, reused: s.reused + 1 }))
+        return { _tag: "Reused", colors: meta.value.colors } as const
+      }),
+    keep: (key, frames, file, colors) =>
+      Effect.gen(function* () {
+        // Each call once: frames that hold still ask for the same.
+        const calls = new Map<string, Call>()
+        for (const frame of frames) {
+          const asked = ledger.get(frame)
+          if (asked === undefined) {
+            return yield* countSegments((s) => ({ ...s, unkept: s.unkept + 1 }))
+          }
+          for (const call of asked) calls.set(JSON.stringify(call), call)
+        }
+        const movie = yield* fs.readFile(file).pipe(Effect.option)
+        if (Option.isNone(movie)) return yield* countSegments((s) => ({ ...s, unstored: s.unstored + 1 }))
+        const meta = encoder.encode(
+          encodeSegmentMeta({ colors, calls: Array.from(calls.values()), digest: yield* hash(movie.value) }),
+        )
+        const entry = new Uint8Array(segmentHeaderLength + meta.length + movie.value.length)
+        const view = new DataView(entry.buffer)
+        entry.set(segmentMagic)
+        view.setUint32(4, segmentFormat)
+        view.setUint32(8, meta.length)
+        entry.set(meta, segmentHeaderLength)
+        entry.set(movie.value, segmentHeaderLength + meta.length)
+        yield* FiberSet.run(
+          storing,
+          place(segmentFileOf(key), entry).pipe(
+            Effect.exit,
+            Effect.flatMap((exit) =>
+              countSegments((s) =>
+                Exit.isSuccess(exit) ? { ...s, stored: s.stored + 1 } : { ...s, unstored: s.unstored + 1 },
+              ),
+            ),
+          ),
+        )
+      }),
+  }
+
   const touched = Effect.gen(function* () {
     const now = new Date(yield* Clock.currentTimeMillis)
     yield* Effect.forEach(read, (file) => fs.utimes(file, now, now).pipe(Effect.ignore), {
@@ -650,10 +876,17 @@ export const make = Effect.fnUntraced(function* (options: Options = {}) {
   })
   const reuse: Reuse = {
     through,
+    keys,
+    segments,
     stats: Effect.andThen(FiberSet.awaitEmpty(storing), Ref.get(stats)),
     prune: FiberSet.awaitEmpty(storing).pipe(
       Effect.andThen(touched),
-      Effect.andThen(pruned(fs, path, directory, options.limit ?? defaultLimit)),
+      Effect.andThen(
+        Effect.all({
+          frames: pruned(fs, path, directories.frames, options.limit ?? defaultLimit),
+          segments: pruned(fs, path, directories.segments, options.segmentLimit ?? defaultSegmentLimit),
+        }),
+      ),
     ),
   }
   return reuse

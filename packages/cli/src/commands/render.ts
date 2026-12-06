@@ -33,6 +33,7 @@ import * as Screen from "../terminal/screen.ts"
 import { backend, namedScene, range, sourceArgs } from "../flags.ts"
 import { prepare, rasterizer } from "../film.ts"
 import * as SourceThreads from "../sources/threads.ts"
+import * as Segments from "../segments.ts"
 
 const moviePath = Flag.File("output").pipe(
   Flag.withSchema(Schema.String.check(Schema.isPattern(/\.(mp4|mov|webm|gif)$/i))),
@@ -57,9 +58,10 @@ const processes = Flag.Int("processes").pipe(
 
 const reuse = Flag.Boolean("reuse").pipe(
   Flag.withDescription(
-    "Reuse frames rasterized by earlier renders whose Scene IR, images, fonts, size and renderer are the same, " +
-      "and keep the frames drawn for the next render: for a revision of a film already rendered. " +
-      "Frames with sources of pixels or video are drawn every time",
+    "For a revision of a film rendered before: join the stretches of movie earlier --reuse renders encoded " +
+      "whose frames are the same, read back the frames they drew the same, and draw and encode only the rest. " +
+      "A frame is the same when its Scene IR, images, fonts, size and renderer are, and its sources of pixels " +
+      "and videos give what they gave. The sound is mixed again every time",
   ),
   Flag.withDefault(false),
 )
@@ -456,7 +458,7 @@ const inProcesses = Effect.fnUntraced(function* ({
   )
   const cpu = { ms: cpuMs, cores: yield* coresHere }
   // The parts kept what they drew; the cache is pruned once, after all of them.
-  const reusing = reuse ? reusedOf(yield* Ref.get(reused), yield* Reuse.prune(), count) : undefined
+  const reusing = reuse ? reusedOf(yield* Ref.get(reused), yield* Reuse.prune(), count, undefined) : undefined
   yield* answer(
     {
       output,
@@ -505,9 +507,26 @@ const cpuLine = (cpu: { readonly ms: number; readonly cores: number }, milliseco
   return `Bun CPU ${cpuSeconds}s · ${coresBusy} of ${cpu.cores} cores busy`
 }
 
-/** What reusing frames did, as `--json` gives it and as a line: the frames looked up and the cache kept. */
-const reusedOf = (stats: Reuse.Stats, kept: Reuse.Kept | undefined, count: number) => {
-  const mib = (bytes: number) => rounded(bytes / 1024 ** 2, 1)
+/** Frames' or segments' entries after a render, as `--json` gives them. */
+const keptJson = (kept: Reuse.Kept) => ({
+  directory: kept.directory,
+  entries: kept.entries,
+  MiB: rounded(kept.bytes / 1024 ** 2, 1),
+  limitMiB: rounded(kept.limit / 1024 ** 2, 1),
+  evicted: kept.evicted,
+})
+
+/**
+ * What reusing frames did, as `--json` gives it and as a line: the segments joined as they were kept,
+ * the frames looked up, and what the cache keeps.
+ */
+const reusedOf = (
+  stats: Reuse.Stats,
+  kept: { readonly frames: Reuse.Kept; readonly segments: Reuse.Kept } | undefined,
+  count: number,
+  segmented: Segments.Segmented | undefined,
+) => {
+  const framesReused = segmented?.framesReused ?? 0
   const json = {
     frames: count,
     hits: stats.hits,
@@ -515,31 +534,50 @@ const reusedOf = (stats: Reuse.Stats, kept: Reuse.Kept | undefined, count: numbe
     changed: stats.changed,
     rejected: stats.rejected,
     unkept: stats.unkept,
-    rasterizationsAvoided: stats.hits,
+    rasterizationsAvoided: stats.hits + framesReused,
     stored: stats.stored,
     ...(stats.unstored === 0 ? {} : { unstored: stats.unstored }),
+    ...(segmented === undefined
+      ? {}
+      : {
+          segments: {
+            count: segmented.segments,
+            reused: segmented.reused,
+            framesReused,
+            encoded: segmented.segments - segmented.reused,
+            changed: stats.segments.changed,
+            rejected: stats.segments.rejected,
+            stored: stats.segments.stored,
+            unkept: stats.segments.unkept,
+            ...(stats.segments.unstored === 0 ? {} : { unstored: stats.segments.unstored }),
+          },
+          planSeconds: rounded(segmented.planMs / 1000, 3),
+        }),
     keySeconds: rounded(stats.keyMs / 1000, 3),
     readSeconds: rounded(stats.readMs / 1000, 3),
     verifySeconds: rounded(stats.verifyMs / 1000, 3),
     storeSeconds: rounded(stats.storeMs / 1000, 3),
-    ...(kept === undefined
-      ? {}
-      : {
-          cache: {
-            directory: kept.directory,
-            entries: kept.entries,
-            MiB: mib(kept.bytes),
-            limitMiB: mib(kept.limit),
-            evicted: kept.evicted,
-          },
-        }),
+    ...(kept === undefined ? {} : { cache: { frames: keptJson(kept.frames), segments: keptJson(kept.segments) } }),
   }
+  const mib = (bytes: number) => rounded(bytes / 1024 ** 2, 1)
   const line = [
-    `Reused ${stats.hits} of ${count} frames · drew ${stats.misses}`,
-    ...(stats.changed === 0 ? [] : [`${stats.changed} whose sources or videos drew otherwise`]),
+    `Reused ${stats.hits + framesReused} of ${count} frames`,
+    ...(segmented === undefined
+      ? []
+      : [`${segmented.reused} of ${segmented.segments} segments joined as kept, ${framesReused} frames`]),
+    `read ${stats.hits} · drew ${stats.misses}`,
+    ...(stats.changed + stats.segments.changed === 0
+      ? []
+      : [`${stats.changed + stats.segments.changed} whose sources or videos drew otherwise`]),
     ...(stats.unkept === 0 ? [] : [`${stats.unkept} not kept, their sources drawing from inputs`]),
-    ...(stats.rejected === 0 ? [] : [`${stats.rejected} unreadable entries drawn again`]),
-    ...(kept === undefined ? [] : [`cache ${mib(kept.bytes)} MiB of ${mib(kept.limit)} MiB`]),
+    ...(stats.rejected + stats.segments.rejected === 0
+      ? []
+      : [`${stats.rejected + stats.segments.rejected} unreadable entries made again`]),
+    ...(kept === undefined
+      ? []
+      : [
+          `cache ${mib(kept.frames.bytes + kept.segments.bytes)} MiB of ${mib(kept.frames.limit + kept.segments.limit)} MiB`,
+        ]),
   ].join(" · ")
   return { json, line }
 }
@@ -697,15 +735,39 @@ export const render = Command.make(
       })
       const selection = { scene: named, span }
       const transparent = MovieInternal.transparent(MovieInternal.formatOf(output) ?? "mp4")
+      const drawing = Option.match(cache, { onNone: () => rasterizing, onSome: ({ through }) => through(rasterizing) })
       // Movie.render, with the monitor watching each frame on its way to FFmpeg.
       const {
-        result: [wallTime, encoder],
+        result: [wallTime, { encoder, segmented }],
         render,
       } = yield* Monitor.watch(plan, (monitor) =>
         Effect.gen(function* () {
           if (monitor.mode === "lines") {
             yield* Console.error(
               `Rendering ${named === undefined ? "" : `${named} · `}${count} frames · ${width}×${height} at ${Rate.format(fps)} · ${backend} · ${parallel} at once`,
+            )
+          }
+          // Reusing, a movie that can be joined from pieces is rendered in segments, kept encoded;
+          // a part of a render in processes leaves that to the render that joins the parts.
+          if (Option.isSome(cache) && MovieInternal.formatOf(output) !== "gif" && monitor.mode !== "part") {
+            return yield* Effect.timed(
+              Effect.gen(function* () {
+                yield* monitor.begin
+                const segmented = yield* Segments.render({
+                  prepared,
+                  cache: cache.value,
+                  rasterizer: drawing,
+                  span: { startFrame: offset, durationInFrames: count },
+                  scene: named,
+                  selection: span,
+                  output,
+                  silent,
+                  parallel,
+                  monitor,
+                  measured,
+                })
+                return { encoder: segmented.encoder, segmented }
+              }).pipe(Effect.withTracer(measured.tracer)),
             )
           }
           return yield* Effect.timed(
@@ -731,10 +793,8 @@ export const render = Command.make(
               Stream.run(Movie.sink(prepared, { ...selection, output, audio: !silent })),
               // The encoder takes as many threads as frames are in flight: this process's share of the cores.
               Effect.provideService(MovieInternal.FramesInFlight, parallel),
-              Effect.provideService(
-                Rasterizer.Rasterizer,
-                Option.match(cache, { onNone: () => rasterizing, onSome: ({ through }) => through(rasterizing) }),
-              ),
+              Effect.provideService(Rasterizer.Rasterizer, drawing),
+              Effect.map((encoder) => ({ encoder, segmented: undefined })),
               Effect.withTracer(measured.tracer),
             ),
           )
@@ -756,7 +816,7 @@ export const render = Command.make(
         ? undefined
         : part
           ? yield* Effect.as(Console.error(Monitor.reusedPart(yield* cache.value.stats)), undefined)
-          : reusedOf(yield* cache.value.stats, yield* cache.value.prune, count)
+          : reusedOf(yield* cache.value.stats, yield* cache.value.prune, count, segmented)
       const alone = part
         ? undefined
         : yield* Monitor.spinning("measuring the slowest frame alone", aloneOf(prepared, breakdown))

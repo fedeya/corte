@@ -235,9 +235,10 @@ it.live("draws again a frame whose entry is corrupt, cut short or gone, and neve
     const first = yield* through(directory, rasterizer, loaded)
     yield* first.canvas.rgba(frame)
     yield* first.cache.stats
-    const [shard] = (yield* fs.readDirectory(directory)).filter((name) => !name.startsWith("."))
-    const [name] = yield* fs.readDirectory(path.join(directory, shard!))
-    const file = path.join(directory, shard!, name!)
+    const frames = path.join(directory, "frames", "v2")
+    const [shard] = (yield* fs.readDirectory(frames)).filter((name) => !name.startsWith("."))
+    const [name] = yield* fs.readDirectory(path.join(frames, shard!))
+    const file = path.join(frames, shard!, name!)
     const entry = yield* fs.readFile(file)
 
     const damaged = Uint8Array.from(entry)
@@ -285,14 +286,14 @@ it.live("keeps the cache under its limit, dropping the entries read longest ago"
       yield* Effect.sleep(Duration.millis(10))
     }
     const all = yield* Reuse.prune({ directory })
-    expect(all).toMatchObject({ entries: 4, evicted: 0 })
-    const each = all.bytes / 4
+    expect(all.frames).toMatchObject({ entries: 4, evicted: 0 })
+    const each = all.frames.bytes / 4
 
     // The first colour read again, after the rest were written: the others are older.
     yield* Effect.sleep(Duration.millis(20))
     const second = yield* through(directory, rasterizer, loaded, { limit: Math.ceil(each * 2) })
     yield* second.canvas.rgba(frameOf(rect("#FF0000")))
-    expect(yield* second.cache.prune).toMatchObject({ entries: 2, evicted: 2 })
+    expect((yield* second.cache.prune).frames).toMatchObject({ entries: 2, evicted: 2 })
 
     const third = yield* through(directory, rasterizer, loaded)
     yield* third.canvas.rgba(frameOf(rect("#FF0000")))
@@ -369,5 +370,78 @@ it.live("draws a revised film as a clean render does, reusing the frames the rev
     expect(later.frames).toEqual((yield* framesOf(film(shifted))).frames)
     expect(later.frames.slice(5)).toEqual(clean.frames)
     expect(later.stats).toMatchObject({ hits: 20 + 4, misses: 1 })
+  }).pipe(Effect.scoped, Effect.provide(services)),
+)
+
+// Segments of encoded movie: cut where the frames say, kept with what their frames asked for.
+
+it("cuts a movie where its frames say, so the cuts after an insertion fall where they did", () => {
+  const keys = Array.from({ length: 400 }, (_, index) => `${(index * 2_654_435_761) % 4_294_967_296}`.padStart(8, "0"))
+  const hex = keys.map((key) => Number(key).toString(16).padStart(8, "0"))
+  const lengths = { min: 10, every: 20, max: 60 }
+  const cuts = Reuse.cutsOf(hex, new Set([150]), lengths)
+  expect(cuts[0]).toBe(0)
+  expect(cuts).toContain(150)
+  for (const [index, cut] of cuts.entries()) {
+    const next = cuts[index + 1] ?? hex.length
+    expect(next - cut).toBeLessThanOrEqual(lengths.max)
+    if (next !== 150 && cut !== 150 && index + 1 < cuts.length) expect(next - cut).toBeGreaterThanOrEqual(lengths.min)
+  }
+  // Seven frames put in front: past the first few segments, the cuts fall on the same frames.
+  const inserted = ["00000001", "00000002", "00000003", "00000004", "00000005", "00000006", "00000007"]
+  const later = Reuse.cutsOf([...inserted, ...hex], new Set([157]), lengths)
+  const after = cuts.filter((cut) => cut >= 200)
+  expect(later.filter((cut) => cut >= 207)).toEqual(after.map((cut) => cut + 7))
+})
+
+it.live("joins a kept segment while its frames' sources give what they gave, and keeps none that can't be", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    const path = yield* Path.Path
+    const directory = yield* temporary
+    const scratch = yield* temporary
+    const { rasterizer } = counting()
+    const pixels = frameOf(Scene.Pixels({ source: "fill", params: { phase: 1 }, width: 8, height: 8 }))
+    const plain = frameOf(rect("#FF0000"))
+    const movie = path.join(scratch, "segment.mp4")
+    yield* fs.writeFile(movie, new Uint8Array([1, 2, 3, 4, 5]))
+
+    // A render draws both frames, so its cache knows what each asked for, and keeps their segment.
+    const loaded = yield* loadedWith([], drawers(1, 1))
+    const first = yield* through(directory, rasterizer, loaded)
+    const keyOf = yield* first.cache.keys(loaded, rasterizer.backend)
+    const keys = [yield* keyOf(pixels, undefined), yield* keyOf(plain, undefined)]
+    yield* first.canvas.rgba(pixels)
+    yield* first.canvas.rgba(plain)
+    const key = yield* first.cache.segments.keyOf("encoder", keys)
+    yield* first.cache.segments.keep(key, keys, movie, [0x11_22_33, 0x44_55_66])
+    // One with a frame this render never drew isn't kept: nothing says what that frame asked for.
+    const unseen = yield* first.cache.segments.keyOf("encoder", ["unseen"])
+    yield* first.cache.segments.keep(unseen, ["unseen"], movie, [0])
+    expect((yield* first.cache.stats).segments).toMatchObject({ stored: 1, unkept: 1 })
+
+    let reads = 0
+    const read = Effect.fnUntraced(function* (shade: number) {
+      const loaded = yield* loadedWith([], drawers(shade, 1))
+      const cache = yield* Reuse.make({ directory })
+      const out = path.join(scratch, `read-${reads++}.mp4`)
+      const found = yield* cache.segments.read(key, loaded, out, 2)
+      return { found, written: yield* fs.exists(out), stats: (yield* cache.stats).segments, out }
+    })
+    const again = yield* read(1)
+    expect(again.found).toEqual({ _tag: "Reused", colors: [0x11_22_33, 0x44_55_66] })
+    expect(Buffer.from(yield* fs.readFile(again.out))).toEqual(Buffer.from([1, 2, 3, 4, 5]))
+    // The source now fills another shade: the segment isn't joined, and stays for when it gives the same.
+    expect(yield* read(2)).toMatchObject({ found: { _tag: "Changed" }, written: false, stats: { changed: 1 } })
+
+    // An entry whose movie doesn't match its digest isn't joined, and is dropped.
+    const segments = path.join(directory, "segments", "v1")
+    const file = path.join(segments, key.slice(0, 2), key)
+    const entry = Uint8Array.from(yield* fs.readFile(file))
+    entry[entry.length - 1] = 9
+    yield* fs.writeFile(file, entry)
+    expect(yield* read(1)).toMatchObject({ found: { _tag: "Rejected" }, written: false, stats: { rejected: 1 } })
+    expect(yield* fs.exists(file)).toBe(false)
+    expect((yield* read(1)).found).toEqual({ _tag: "Missing" })
   }).pipe(Effect.scoped, Effect.provide(services)),
 )

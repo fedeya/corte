@@ -24,6 +24,7 @@ import {
   defaultConcurrency,
   formatOf,
   FramesInFlight,
+  KeyframesAt,
   platformLoudness,
   select,
   transparent,
@@ -342,6 +343,16 @@ export const write = Effect.fn("Movie.write")(function* <E>({
             }
       const frameBytes = width * height * 4
       const threads = (yield* FramesInFlight) ?? (yield* defaultConcurrency)
+      // Keyframes where they're asked for, each starting a group of pictures none before it refer to.
+      const keyframes = (yield* KeyframesAt)?.filter((frame) => frame > 0 && frame < durationInFrames) ?? []
+      const cuts =
+        keyframes.length === 0 || format === "gif"
+          ? []
+          : [
+              "-force_key_frames",
+              `expr:${keyframes.map((frame) => `eq(n,${frame})`).join("+")}`,
+              ...(format === "mp4" ? ["-forced-idr", "1"] : []),
+            ]
       const toYuv = format === "mp4" ? yield* Yuv.toYuv420 : Option.none<Yuv.ToYuv420>()
       yield* Effect.annotateCurrentSpan({
         "corte.encoder.threads": threads,
@@ -424,6 +435,7 @@ export const write = Effect.fn("Movie.write")(function* <E>({
           "-threads",
           String(threads),
           ...videoArgs(format, Option.isSome(toYuv)),
+          ...cuts,
           temporary,
         ],
         { stdin, stdout: "ignore", forceKillAfter: "2 seconds" },
