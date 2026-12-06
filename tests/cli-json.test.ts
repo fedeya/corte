@@ -840,13 +840,14 @@ describe("the CLI answers in JSON", () => {
         const placed = yield* shot()
         expect(placed.answer).toMatchObject({
           views: [
-            { view: "Root", node: "r", box: { left: 10, top: 10, right: 520, bottom: 90 } },
+            { view: "Root", node: "r", box: { left: -50, top: 10, right: 520, bottom: 140 } },
             { view: "Stage", node: "r.0", box: { left: 10, top: 10, right: 30, bottom: 30 } },
             { view: "Shadow", node: "r.0", box: { left: 10, top: 10, right: 30, bottom: 30 } },
             { view: "Timed", node: "r.1", box: { left: 50, top: 10, right: 70, bottom: 30 } },
             { view: "Bar", node: "r.2.0", box: { left: 100, top: 10, right: 140, bottom: 20 } },
             { view: "Ring", node: "r.3", box: { left: 180, top: 30, right: 240, bottom: 90 } },
             { view: "Gone", node: "r.4", box: { left: 500, top: 50, right: 520, bottom: 70 } },
+            { view: "Caster", node: "r.6.0", box: { left: -50, top: 120, right: 70, bottom: 140 } },
           ],
         })
         const stage = yield* shot("--focus", "Stage")
@@ -858,8 +859,11 @@ describe("the CLI answers in JSON", () => {
         expect(gone.answer).toMatchObject({
           ok: false,
           code: "focus_error",
-          message: 'Frame 3 shows no "Gone". The views it shows: Root, Stage, Shadow, Timed, Bar, Ring',
+          message: 'Frame 3 shows no "Gone". The views it shows: Root, Stage, Shadow, Timed, Bar, Ring, Caster',
         })
+        // Off the frame itself, its shadow, cast by the group around it, is on it.
+        const caster = yield* shot("--focus", "Caster")
+        expect(caster.answer).toMatchObject({ focus: { crop: { left: 0, top: 111, right: 79, bottom: 149 } } })
         // A view that paints nothing, without fill or faded out, isn't on the frame at all.
         const ghost = yield* shot("--focus", "Ghost")
         expect(ghost.answer).toMatchObject({ ok: false, code: "focus_error" })

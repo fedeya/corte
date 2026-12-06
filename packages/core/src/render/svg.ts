@@ -2365,6 +2365,27 @@ const sightOf = (node: Scene.Group, inside: Affine, seen: Bounds | undefined, fo
  *
  * @category rendering
  */
+// A group's blur and shadow, and how its coordinates map to the frame's.
+interface Filter {
+  readonly inside: Affine
+  readonly blur: number
+  readonly shadow: Scene.Group["shadow"]
+}
+
+// What a box in the frame's pixels spreads to through the blurs and shadows around it, innermost
+// first, each in its group's coordinates, as `paintedOf` measures a group's own.
+const spread = (box: Bounds, filters: ReadonlyArray<Filter>): Bounds =>
+  filters.reduceRight((reach, { inside, blur, shadow }) => {
+    const back = invert(inside)
+    if (back === undefined) return reach
+    const blurred = grow(through(reach, back), 3 * Math.max(0, blur))
+    const filtered =
+      shadow === undefined
+        ? blurred
+        : hull(blurred, grow(shift(blurred, shadow.x, shadow.y), 3 * Math.max(0, shadow.blur)))
+    return through(filtered, inside)
+  }, box)
+
 export const layout = (scene: Scene.Frame, fonts: Metrics.Fonts): ReadonlyArray<Laid> => {
   const found: Array<Laid> = []
   // `seen`: where the groups above clip what they hold to, in the frame's pixels.
@@ -2374,6 +2395,9 @@ export const layout = (scene: Scene.Frame, fonts: Metrics.Fonts): ReadonlyArray<
     outside: Affine,
     seen: Bounds | undefined,
     texture: Laid["texture"],
+    // The blurs and shadows of the groups around it, outermost first, each in its group's
+    // coordinates: they spread what it paints.
+    filters: ReadonlyArray<Filter>,
     // The node it was laid out from, when it's a copy: a stack's stretches and fits.
     source: Scene.Node = node,
   ): void => {
@@ -2391,7 +2415,7 @@ export const layout = (scene: Scene.Frame, fonts: Metrics.Fonts): ReadonlyArray<
       instance: range === undefined ? path : `${parent} ${range}`,
     }))
     const paint = starts.length === 0 ? undefined : paintedOf(node, fonts)
-    const reach = paint === undefined ? undefined : through(paint, outside)
+    const reach = paint === undefined ? undefined : spread(through(paint, outside), filters)
     const painted = reach === undefined || seen === undefined ? reach : meet(reach, seen)
     const add = (entry: Laid) => {
       const viewed = views.length === 0 ? entry : { ...entry, views, ...(painted === undefined ? {} : { painted }) }
@@ -2459,7 +2483,7 @@ export const layout = (scene: Scene.Frame, fonts: Metrics.Fonts): ReadonlyArray<
           // As the frame's own, its boxes aren't cut at its edges, so what runs past them shows.
           const into = { node: path, name, width, height }
           children.forEach((child, index) =>
-            visit(child, childPath(inputPath(path, input), index), identity, undefined, into),
+            visit(child, childPath(inputPath(path, input), index), identity, undefined, into, []),
           )
         })
       }
@@ -2469,12 +2493,16 @@ export const layout = (scene: Scene.Frame, fonts: Metrics.Fonts): ReadonlyArray<
     const sight = sightOf(node, inside, seen, fonts)
     if (sight === undefined) return
     const { back, region, children: shownWithin } = sight
+    const { blur = 0, shadow } = node
+    const within = blur > 0 || shadow !== undefined ? [...filters, { inside, blur, shadow }] : filters
     // A mask is drawn in the group's coordinates, stack or not, cut by the clip, not by itself.
     const visitMask = () =>
-      node.mask?.forEach((child, index) => visit(child, maskPath(path, index), inside, sight.mask, texture))
+      node.mask?.forEach((child, index) => visit(child, maskPath(path, index), inside, sight.mask, texture, filters))
     if (node.stack === undefined) {
       add({ node: path, kind: node._tag, box })
-      node.children.forEach((child, index) => visit(child, childPath(path, index), inside, shownWithin, texture))
+      node.children.forEach((child, index) =>
+        visit(child, childPath(path, index), inside, shownWithin, texture, within),
+      )
       visitMask()
       return
     }
@@ -2538,12 +2566,13 @@ export const layout = (scene: Scene.Frame, fonts: Metrics.Fonts): ReadonlyArray<
         compose(inside, moved(offset.x, offset.y)),
         shownWithin,
         texture,
+        within,
         node.children[index] ?? child,
       ),
     )
     visitMask()
   }
-  visit(scene.root, rootPath, identity, undefined, undefined)
+  visit(scene.root, rootPath, identity, undefined, undefined, [])
   return found
 }
 
