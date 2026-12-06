@@ -457,13 +457,14 @@ const motion = Command.make(
           })),
         ),
       )
-      const motions = names.map((name) => Motion.analyze(name, frames, { width, height, fps }))
+      // Where each shot starts, from the film's shots rather than the samples: exact however sparse.
+      const cuts = Motion.cutsOf(prepared.scenes, startFrame, endFrame)
+      const motions = names.map((name) => Motion.analyze(name, frames, cuts, { width, height, fps }))
       const missing = motions.flatMap(({ view: name, drawn }) => (drawn === 0 ? [name] : []))
       if (missing.length > 0) {
         const drawn = [...new Set(frames.flatMap(({ instances }) => instances.map(({ view: name }) => name)))]
         return yield* new Motion.MotionError({ missing, startFrame, endFrame, drawn })
       }
-      const cuts = Motion.cutsOf(frames)
       const coverage = { startFrame, endFrame, every, sampled: frames.length }
       // The paths over the run's first frame, when asked for.
       const drawn = Option.isNone(output)

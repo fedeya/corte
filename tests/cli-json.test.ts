@@ -1146,6 +1146,10 @@ describe("the CLI answers in JSON", () => {
           warnings: [expect.stringContaining("every 4 frames")],
         })
 
+        // Every 6 frames: the cut is still at frame 20, where the shot starts, not at the sample after.
+        const sixth = yield* motion("--view", "Ball", "--every", "6")
+        expect(sixth.answer).toMatchObject({ cuts: [{ frame: 20, from: "Field", to: "Again" }] })
+
         // One shot, and part of it.
         const part = yield* motion("--view", "Ball", "--scene", "Field", "--range", "10:15")
         expect(part.answer).toMatchObject({

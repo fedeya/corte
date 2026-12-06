@@ -128,9 +128,11 @@ const jumpRatio = 6
 const rest = 1
 
 /**
- * The jumps along a path: a step of at least `floor` pixels, and `jumpRatio` times the longer of
- * the steps either side, or of rest. Steps are per frame, so samples further apart than a frame
- * compare; a step with none either side, a path of one step, is no jump: there's nothing to say so.
+ * The jumps along a path: one step, or two in a row, each of at least `floor` pixels and
+ * `jumpRatio` times the longer of the steps either side of them, or of rest. Two in a row is a
+ * thing that goes away for a frame and comes back, or pops in two frames; an ease grows its steps
+ * a little at a time, and is neither. Steps are per frame, so samples further apart than a frame
+ * compare; steps with none either side, a path of one step, are no jump: there's nothing to say so.
  */
 const jumpsOf = (path: Path, index: number, floor: number): ReadonlyArray<Event> => {
   const steps = path.samples.slice(1).map((sample, at) => {
@@ -138,11 +140,28 @@ const jumpsOf = (path: Path, index: number, floor: number): ReadonlyArray<Event>
     const pixels = distance(before.center, sample.center)
     return { before, sample, pixels, perFrame: pixels / Math.max(1, sample.frame - before.frame) }
   })
-  return steps.flatMap(({ before, sample, pixels, perFrame }, at): ReadonlyArray<Event> => {
-    const either = [steps[at - 1]?.perFrame, steps[at + 1]?.perFrame].filter((step) => step !== undefined)
-    if (pixels < floor || either.length === 0) return []
-    const around = Math.max(...either)
-    if (perFrame < jumpRatio * Math.max(rest, around)) return []
+  // The longest step either side of the steps from `first` to `last`, if there's one on a side.
+  const outside = (first: number, last: number) => {
+    const either = [steps[first - 1]?.perFrame, steps[last + 1]?.perFrame].filter((step) => step !== undefined)
+    return either.length === 0 ? undefined : Math.max(...either)
+  }
+  const sudden = (at: number, around: number | undefined) => {
+    const step = steps[at]
+    return (
+      step !== undefined &&
+      around !== undefined &&
+      step.pixels >= floor &&
+      step.perFrame >= jumpRatio * Math.max(rest, around)
+    )
+  }
+  return steps.flatMap(({ before, sample, pixels }, at): ReadonlyArray<Event> => {
+    // Alone, or with the step before or after it as a pair.
+    const around = [
+      sudden(at, outside(at, at)) ? outside(at, at) : undefined,
+      sudden(at - 1, outside(at - 1, at)) && sudden(at, outside(at - 1, at)) ? outside(at - 1, at) : undefined,
+      sudden(at, outside(at, at + 1)) && sudden(at + 1, outside(at, at + 1)) ? outside(at, at + 1) : undefined,
+    ].find((found) => found !== undefined)
+    if (around === undefined) return []
     const gap = sample.frame - before.frame
     return [
       {
@@ -159,37 +178,84 @@ const jumpsOf = (path: Path, index: number, floor: number): ReadonlyArray<Event>
   })
 }
 
-/** The cuts between the frames sampled. */
-export const cutsOf = (frames: ReadonlyArray<Frame>): ReadonlyArray<Cut> =>
-  frames.slice(1).flatMap((frame, index): ReadonlyArray<Cut> => {
-    const before = frames[index]
-    if (before === undefined || before.shot === frame.shot) return []
-    return [
-      {
-        frame: frame.frame,
-        ...(before.shot === undefined ? {} : { from: before.shot }),
-        ...(frame.shot === undefined ? {} : { to: frame.shot }),
-      },
-    ]
+/** A shot of the film: its name and its frames. */
+export interface Shot {
+  readonly name: string
+  readonly startFrame: number
+  readonly durationInFrames: number
+}
+
+/**
+ * The cuts from `startFrame` up to `endFrame`, where each shot starts, whether a sample falls on it
+ * or not: a shot shorter than the gap between samples is still a cut in and a cut out.
+ */
+export const cutsOf = (shots: ReadonlyArray<Shot>, startFrame: number, endFrame: number): ReadonlyArray<Cut> =>
+  [...shots]
+    .sort((a, b) => a.startFrame - b.startFrame)
+    .flatMap((shot): ReadonlyArray<Cut> => {
+      if (shot.startFrame <= startFrame || shot.startFrame >= endFrame) return []
+      const before = shots.find(
+        (other) =>
+          other !== shot &&
+          other.startFrame < shot.startFrame &&
+          shot.startFrame - 1 < other.startFrame + other.durationInFrames,
+      )
+      return [{ frame: shot.startFrame, ...(before === undefined ? {} : { from: before.name }), to: shot.name }]
+    })
+
+/**
+ * Pairs the instances drawn before with those drawn now, each list in the order the frame draws
+ * them, keeping that order and going as short a way as can be: the most pairs there can be, the
+ * shorter list whole. Returns, for each one now, the index of the one before it pairs with.
+ */
+const align = (before: ReadonlyArray<Point>, now: ReadonlyArray<Point>): ReadonlyArray<number | undefined> => {
+  const swapped = before.length > now.length
+  const short = swapped ? now : before
+  const long = swapped ? before : now
+  // cost[i][j]: the shortest way to pair the first i of `short` with i of the first j of `long`.
+  const cost = Array.from({ length: short.length + 1 }, (_, i) =>
+    Array.from({ length: long.length + 1 }, (_, j) => (i === 0 ? 0 : j < i ? Number.POSITIVE_INFINITY : 0)),
+  )
+  for (let i = 1; i <= short.length; i++) {
+    for (let j = i; j <= long.length; j++) {
+      const a = short[i - 1]
+      const b = long[j - 1]
+      const paired = (cost[i - 1]?.[j - 1] ?? 0) + (a === undefined || b === undefined ? 0 : distance(a, b))
+      const row = cost[i]
+      if (row !== undefined) row[j] = Math.min(paired, j > i ? (row[j - 1] ?? 0) : Number.POSITIVE_INFINITY)
+    }
+  }
+  const pairs: Array<readonly [short: number, long: number]> = []
+  for (let i = short.length, j = long.length; i > 0; j--) {
+    if (j > i && cost[i]?.[j] === cost[i]?.[j - 1]) continue
+    pairs.push([i - 1, j - 1])
+    i--
+  }
+  return now.map((_, at) => {
+    const pair = pairs.find(([s, l]) => (swapped ? s : l) === at)
+    return pair === undefined ? undefined : swapped ? pair[1] : pair[0]
   })
+}
 
 /**
  * How a view moved over the frames sampled, in order: its paths, each an instance seen sample after
- * sample, and where it entered, exited and jumped. A frame's tree can rename an instance that
- * didn't go anywhere, as when something is added before it: one instance gone and one come in its
- * place, in the same shot, is the same one going on.
+ * sample, and where it entered, exited and jumped. A cut ends every path. An instance is told
+ * apart by where it sits in the frame's tree, which shifts when something is drawn or no longer
+ * drawn before it: while the instances drawn are the same, each keeps its path; when they change,
+ * they're paired with those before in the order the frame draws them, the nearest way.
  */
 export const analyze = (
   view: string,
   frames: ReadonlyArray<Frame>,
+  cuts: ReadonlyArray<Cut>,
   { width, height, fps }: { readonly width: number; readonly height: number; readonly fps: number },
 ): Motion => {
   const onFrame = (box: typeof Box.Type) => box.right > 0 && box.bottom > 0 && box.left < width && box.top < height
   // A jump is at least a fiftieth of the frame's diagonal: smaller is a nudge, whatever its path does.
   const floor = Math.max(2, Math.hypot(width, height) / 50)
   const paths: Array<{ shot?: string; samples: Array<Sample> }> = []
-  // The path each instance drawn in the sample before is on, by the index of the path.
-  let open = new Map<string, number>()
+  // The path each instance drawn in the sample before is on, in the order it was drawn.
+  let open: ReadonlyArray<readonly [instance: string, path: number]> = []
   const events: Array<Event> = []
   let drawn = 0
   let most = 0
@@ -197,33 +263,32 @@ export const analyze = (
     const seen = frame.instances.filter((placed) => placed.view === view)
     if (seen.length > 0) drawn++
     most = Math.max(most, seen.length)
-    const cut = at > 0 && frames[at - 1]?.shot !== frame.shot
-    // Samples further apart than a frame say where something happened only to within the gap.
     const since = frames[at - 1]?.frame
+    const cut = since !== undefined && cuts.some((each) => each.frame > since && each.frame <= frame.frame)
+    // Samples further apart than a frame say where something happened only to within the gap.
     const gap = since !== undefined && frame.frame - since > 1 ? { within: [since + 1, frame.frame] as const } : {}
-    const kept = cut ? new Map<string, number>() : open
-    // One instance gone and one new, in the same shot: renamed, not replaced.
-    const gone = [...kept.keys()].filter((instance) => !seen.some((placed) => placed.instance === instance))
-    const fresh = seen.filter((placed) => !kept.has(placed.instance))
-    const [renamed] = gone
-    const [arrived] = fresh
-    if (gone.length === 1 && fresh.length === 1 && renamed !== undefined && arrived !== undefined) {
-      const path = kept.get(renamed)
-      kept.delete(renamed)
-      if (path !== undefined) kept.set(arrived.instance, path)
-    }
+    const kept = cut ? [] : open
+    const lastOf = (path: number) => paths[path]?.samples.at(-1)
+    const same =
+      kept.length === seen.length && kept.every(([instance]) => seen.some((placed) => placed.instance === instance))
+    const paired = same
+      ? seen.map((placed) => kept.find(([instance]) => instance === placed.instance)?.[1])
+      : align(
+          kept.map(([, path]) => lastOf(path)?.center ?? { x: 0, y: 0 }),
+          seen.map(({ box }) => centerOf(box)),
+        ).map((index) => (index === undefined ? undefined : kept[index]?.[1]))
     // What the sample before drew and this one doesn't is gone; a cut ends every path unsaid.
-    for (const [instance, path] of kept) {
-      if (seen.some((placed) => placed.instance === instance)) continue
-      if (paths[path]?.samples.at(-1)?.onFrame === true) {
+    for (const [, path] of kept) {
+      if (paired.includes(path)) continue
+      if (lastOf(path)?.onFrame === true) {
         events.push({ kind: "exits", frame: frame.frame, path, to: "nowhere", ...gap })
       }
     }
-    const next = new Map<string, number>()
-    for (const { instance, box } of seen) {
+    const next: Array<readonly [string, number]> = []
+    seen.forEach(({ instance, box }, order) => {
       const center = centerOf(box)
       const visible = onFrame(box)
-      const index = kept.get(instance)
+      const index = paired[order]
       const path = index === undefined ? undefined : paths[index]
       const before = path?.samples.at(-1)
       const speed =
@@ -238,14 +303,14 @@ export const analyze = (
       }
       if (index === undefined || path === undefined) {
         const started = paths.push({ ...(frame.shot === undefined ? {} : { shot: frame.shot }), samples: [sample] }) - 1
-        next.set(instance, started)
+        next.push([instance, started])
         // What's there from the first sample, or from a cut, didn't enter: it was there.
         if (visible && at > 0 && !cut) {
           events.push({ kind: "enters", frame: frame.frame, path: started, from: "nowhere", ...gap })
         }
       } else {
         path.samples.push(sample)
-        next.set(instance, index)
+        next.push([instance, index])
         if (visible && before?.onFrame === false) {
           events.push({ kind: "enters", frame: frame.frame, path: index, from: "offFrame", ...gap })
         }
@@ -253,7 +318,7 @@ export const analyze = (
           events.push({ kind: "exits", frame: frame.frame, path: index, to: "offFrame", ...gap })
         }
       }
-    }
+    })
     open = next
   })
   const finished: ReadonlyArray<Path> = paths.map(({ shot, samples }) => {
