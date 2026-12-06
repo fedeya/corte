@@ -168,6 +168,9 @@ The delivered audio is AAC-LC stereo at 48 kHz, which is what corte writes.
 
 - `bunx corte timeline Film.ts` gives every sound's and line's frames, and warnings about a voice
   over its own last line, or a sound before or past the film.
+- Its `silences` (a `silence` row in the text) are the beats between lines: the frames and seconds
+  no line plays, the lines on either side, and what plays `under` it. Check each held beat there,
+  not by subtracting frame ranges; an empty `under` is dead air, nothing at all plays.
 - Measure the mix second by second and as a whole (`review.md`, Verifying audio).
 - Check voice against music by measuring them apart: write the soundtrack once with the music's
   gain at 0 and once with every voice's gain at 0 (`bun soundtrack.ts out/voice.wav`), measure

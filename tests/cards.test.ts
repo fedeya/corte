@@ -39,6 +39,7 @@ const timeline: Cards.Timeline = {
       ],
     },
   ],
+  silences: [{ startFrame: 120, endFrame: 150, label: "1.00s" }],
   nests: ["phone"],
   warnings: [{ frame: 12, message: "Two sounds start on the same frame" }],
 }
@@ -176,7 +177,18 @@ describe("a command's card", () => {
     Effect.gen(function* () {
       const lines = yield* drawn(timeline, 200)
       const text = lines.join("\n")
-      for (const word of ["Title", "Falling", "pad", "kick", "thud", "music", "effects", "phone"]) {
+      for (const word of [
+        "Title",
+        "Falling",
+        "pad",
+        "kick",
+        "thud",
+        "music",
+        "effects",
+        "phone",
+        "silences",
+        "1.00s",
+      ]) {
         expect(text).toContain(word)
       }
       // Clips that overlap go on rows of their own.

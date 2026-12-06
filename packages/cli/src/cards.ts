@@ -53,7 +53,7 @@ export const Strip = Schema.TaggedStruct("Strip", {
   written: Written,
 })
 
-/** `corte timeline`: the shots, the overlays, and each role's sounds and lines, by frame. */
+/** `corte timeline`: the shots, the overlays, each role's sounds and lines, and the silences between lines, by frame. */
 export const Timeline = Schema.TaggedStruct("Timeline", {
   file: Schema.String,
   frames: Schema.Int,
@@ -61,6 +61,7 @@ export const Timeline = Schema.TaggedStruct("Timeline", {
   shots: Schema.Array(Span),
   overlays: Schema.Array(Span),
   tracks: Schema.Array(Schema.Struct({ role: Schema.String, clips: Schema.Array(Span) })),
+  silences: Schema.Array(Span),
   nests: Schema.Array(Schema.String),
   warnings: Schema.Array(Warning),
 })
@@ -395,6 +396,9 @@ const timeline = <M>(h: Tui.H<M>, facts: Timeline, width: number) => {
         ),
       ),
     ),
+    facts.silences.length === 0
+      ? null
+      : row("silences", ...track(h, facts.silences, facts.frames, across, () => palette.label)),
     ...(facts.nests.length === 0 ? [] : [Tui.blank(h), row("nests", Tui.value(h, facts.nests.join(" · ")))]),
     ...(facts.warnings.length === 0
       ? []
