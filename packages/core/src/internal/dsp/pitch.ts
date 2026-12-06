@@ -66,12 +66,9 @@ const stretch = (channels: Channels, length: number, sampleRate: number): Channe
     return out
   }
   const inputs = channels.map(padded)
-  // The seams are sought on the channels' sum, so every channel gets the same ones.
-  const mono = new Float32Array(source + 2 * margin)
-  for (const samples of inputs) {
-    for (let index = 0; index < mono.length; index++) mono[index] = (mono[index] ?? 0) + (samples[index] ?? 0)
-  }
-  const centres = seams(mono, { frames: Math.ceil(length / hop) + 1, hop, tolerance, spacing, margin })
+  // Every channel gets the same seams, sought on all of them at once: each channel's likeness summed,
+  // not the likeness of their sum, which a channel out of phase with another would cancel to silence.
+  const centres = seams(inputs, { frames: Math.ceil(length / hop) + 1, hop, tolerance, spacing, margin })
   // A periodic Hann window: two, half a window apart, sum to one, so a steady sound stays as loud.
   const window = Float64Array.from({ length: frame }, (_, index) => 0.5 - 0.5 * Math.cos((2 * Math.PI * index) / frame))
   return inputs.map((samples) => {
@@ -90,11 +87,11 @@ const stretch = (channels: Channels, length: number, sampleRate: number): Channe
 /**
  * Where in the input each window is centred, in input samples: the first at the start, each next
  * near where the stretch puts it, at the offset whose window looks most like the input that
- * naturally follows the last one. The offset is found first on every fourth sample, then to the
- * sample around it, which costs a fourteenth of a search at full rate.
+ * naturally follows the last one, across every channel. The offset is found first on every fourth
+ * sample, then to the sample around it, which costs a fourteenth of a search at full rate.
  */
 const seams = (
-  mono: Float32Array,
+  inputs: Channels,
   {
     frames,
     hop,
@@ -111,24 +108,31 @@ const seams = (
 ): Int32Array => {
   const frame = 2 * hop
   const short = frame / coarse
-  const reduced = new Float64Array(Math.floor(mono.length / coarse))
-  for (let index = 0; index < reduced.length; index++) {
-    let sum = 0
-    for (let step = 0; step < coarse; step++) sum += mono[index * coarse + step] ?? 0
-    reduced[index] = sum
-  }
-  const template = new Float64Array(short)
+  // Each channel with every four samples summed, for the coarse search.
+  const reduced = inputs.map((samples) => {
+    const out = new Float64Array(Math.floor(samples.length / coarse))
+    for (let index = 0; index < out.length; index++) {
+      let sum = 0
+      for (let step = 0; step < coarse; step++) sum += samples[index * coarse + step] ?? 0
+      out[index] = sum
+    }
+    return out
+  })
+  const templates = inputs.map(() => new Float64Array(short))
   const centres = new Int32Array(frames)
   for (let index = 1; index < frames; index++) {
     const nominal = Math.round(index * spacing)
     // Where the window that would follow the last one on starts, the input a seam would never show.
     const natural = margin + (centres[index - 1] ?? 0)
     let loudness = 0
-    for (let at = 0; at < short; at++) {
-      let sum = 0
-      for (let step = 0; step < coarse; step++) sum += mono[natural + at * coarse + step] ?? 0
-      template[at] = sum
-      loudness += sum * sum
+    for (const [channel, template] of templates.entries()) {
+      const samples = inputs[channel]
+      for (let at = 0; at < short; at++) {
+        let sum = 0
+        for (let step = 0; step < coarse; step++) sum += samples?.[natural + at * coarse + step] ?? 0
+        template[at] = sum
+        loudness += sum * sum
+      }
     }
     if (loudness < 1e-12) {
       centres[index] = nominal
@@ -138,27 +142,33 @@ const seams = (
     const first = Math.floor((margin + nominal - tolerance - hop) / coarse)
     const count = (2 * tolerance) / coarse + 1
     let energy = 0
-    for (let at = 0; at < short; at++) energy += (reduced[first + at] ?? 0) ** 2
+    for (const channel of reduced) for (let at = 0; at < short; at++) energy += (channel[first + at] ?? 0) ** 2
     let best = first
     let score = Number.NEGATIVE_INFINITY
     for (let candidate = 0; candidate < count; candidate++) {
       const start = first + candidate
-      let a = 0
-      let b = 0
-      let c = 0
-      let d = 0
-      for (let at = 0; at < short; at += 4) {
-        a += (template[at] ?? 0) * (reduced[start + at] ?? 0)
-        b += (template[at + 1] ?? 0) * (reduced[start + at + 1] ?? 0)
-        c += (template[at + 2] ?? 0) * (reduced[start + at + 2] ?? 0)
-        d += (template[at + 3] ?? 0) * (reduced[start + at + 3] ?? 0)
+      let product = 0
+      for (const [channel, template] of templates.entries()) {
+        const samples = reduced[channel]
+        if (samples === undefined) continue
+        let a = 0
+        let b = 0
+        let c = 0
+        let d = 0
+        for (let at = 0; at < short; at += 4) {
+          a += (template[at] ?? 0) * (samples[start + at] ?? 0)
+          b += (template[at + 1] ?? 0) * (samples[start + at + 1] ?? 0)
+          c += (template[at + 2] ?? 0) * (samples[start + at + 2] ?? 0)
+          d += (template[at + 3] ?? 0) * (samples[start + at + 3] ?? 0)
+        }
+        product += a + b + c + d
       }
-      const similarity = (a + b + c + d) / Math.sqrt(energy + 1e-12)
+      const similarity = product / Math.sqrt(energy + 1e-12)
       if (similarity > score) {
         score = similarity
         best = start
       }
-      energy += (reduced[start + short] ?? 0) ** 2 - (reduced[start] ?? 0) ** 2
+      for (const samples of reduced) energy += (samples[start + short] ?? 0) ** 2 - (samples[start] ?? 0) ** 2
     }
     // Then each sample within one coarse step of the best, at full rate.
     const roughly = best * coarse
@@ -167,10 +177,12 @@ const seams = (
     for (let start = roughly - coarse + 1; start < roughly + coarse; start++) {
       let product = 0
       let power = 0
-      for (let at = 0; at < frame; at++) {
-        const sample = mono[start + at] ?? 0
-        product += (mono[natural + at] ?? 0) * sample
-        power += sample * sample
+      for (const samples of inputs) {
+        for (let at = 0; at < frame; at++) {
+          const sample = samples[start + at] ?? 0
+          product += (samples[natural + at] ?? 0) * sample
+          power += sample * sample
+        }
       }
       const similarity = product / Math.sqrt(power + 1e-12)
       if (similarity > score) {

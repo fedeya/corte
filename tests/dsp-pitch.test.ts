@@ -128,4 +128,18 @@ describe("pitch", () => {
     )
     expect(left.every((sample, index) => sample / 2 === right[index])).toBe(true)
   })
+
+  it.each(shifts)(
+    "aligns a stereo sound whose channels are out of phase as well as one in phase, at %s semitones",
+    (semitones) => {
+      const input = sine(100, 2 * sampleRate)
+      const inPhase = pitch([input, input], semitones, sampleRate)
+      const outOfPhase = pitch([input, input.map((sample) => -sample)], semitones, sampleRate)
+      const length = input.length
+      // The same seams either way, so the same level: summed, the two channels would cancel and leave
+      // the seams unaligned, and a 100 Hz sine half as loud.
+      expect(rms(outOfPhase, length)).toBeCloseTo(rms(inPhase, length), 6)
+      expect(outOfPhase[1]?.every((sample, index) => sample === -(outOfPhase[0]?.[index] ?? 0))).toBe(true)
+    },
+  )
 })
