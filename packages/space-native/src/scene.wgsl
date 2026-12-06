@@ -118,8 +118,13 @@ fn glancing(cosine: f32) -> f32 {
 }
 
 // Specular light, as microfacets reflect it: how much of `light` coming from `l` bounces to the eye.
+// None when the light comes from right behind, opposite the eye, where there's no halfway direction.
 fn specular(n: vec3<f32>, v: vec3<f32>, l: vec3<f32>, roughness: f32, f0: vec3<f32>) -> vec3<f32> {
-  let h = normalize(l + v);
+  let halfway = l + v;
+  if (dot(halfway, halfway) < 1e-8) {
+    return vec3<f32>(0.0);
+  }
+  let h = normalize(halfway);
   let nl = max(dot(n, l), 0.0);
   let nv = max(dot(n, v), 1e-4);
   let nh = max(dot(n, h), 0.0);

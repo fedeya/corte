@@ -93,6 +93,19 @@ it.effect.skipIf(!spaceBuild)(
       const [glowRed = 0] = (yield* drawn(glowing({ emission: 1 }))).at(50, 14)
       const [coatedGlowRed = 0] = (yield* drawn(glowing({ emission: 1, coat: {} }))).at(50, 14)
       expect(coatedGlowRed).toBeLessThan(glowRed - 20)
+      // Lit from exactly behind, seen head on, there's no glint, coat or not, and the glow shows.
+      const behind = (material: Space.Material): Space.World => ({
+        ...glowing(material),
+        camera: { position: [0, 0, 5], target: [0, 0, 0], projection: { kind: "orthographic", height: 3 } },
+      })
+      for (const material of [
+        { emission: 1, coat: {} },
+        { emission: 1, roughness: 0.3, coat: {} },
+      ]) {
+        const [red = 0, green = 0] = (yield* drawn(behind(material))).at(50, 50)
+        expect(red).toBeGreaterThan(200)
+        expect(green).toBeLessThan(20)
+      }
     }).pipe(Effect.provide(withGpu)),
 )
 
