@@ -77,7 +77,7 @@ No browser, no Chromium: frames are drawn with resvg or Skia and streamed to FFm
 
 - **Drawing and layout**: shapes, text from the fonts' own metrics, text on a curve, masks, blur,
   shadows, blend modes, pixelated and dithered layers.
-- **3D**: meshes, OBJ/glTF/GLB models with skeletons, materials from chalk to glass, toon
+- **3D**: meshes, tubes swept along a path, OBJ/glTF/GLB models with skeletons, materials from chalk to glass, toon
   shading, shadows, fog and bloom, drawn on the GPU.
 - **Media**: images and video clips, and pixel sources drawn from code.
 - **Animation**: easing, tracks, springs, typewriter text, seeded noise.

@@ -145,8 +145,9 @@ export * as Speech from "./speech/speech.ts"
  */
 export * as Sound from "./sound.ts"
 /**
- * 3D as a source of pixels: meshes made in code or read from OBJ and glTF files, textures, and a
- * world of them each frame, drawn on the GPU by a camera, with lights, shadows and motion blur.
+ * 3D as a source of pixels: meshes made in code, swept along paths, or read from OBJ and glTF
+ * files, textures, and a world of them each frame, drawn on the GPU by a camera, with lights,
+ * shadows and motion blur.
  *
  * @category authoring
  */

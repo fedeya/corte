@@ -669,9 +669,19 @@ h.pixels
 - `Space.source(name, { meshes, textures })` is a 3D world drawn on the GPU (native addon,
   macOS on Apple silicon today). Meshes: `Space.box({ width, height, depth, radius })`,
   `plane({ width, height, repeat })`, `sphere`, `cylinder`, `lathe({ profile })`,
-  `extrude({ shape, depth })`, `combine(parts)`, `text(text, { font, depth })`,
+  `extrude({ shape, depth })`, `tube({ points, radius, segments, up, closed, caps, repeat })`,
+  `sweep({ points, shape, scale, ... })`, `combine(parts)`, `text(text, { font, depth })`,
   `file(url, { size })` for OBJ, glTF and GLB (skins and animation clips included);
   `Space.read(file)` reads one into a `Mesh` for your own code, sized as the source sizes it.
+- `Space.tube` is one mesh along any path of 3D points, with no joints: rails, cables, rope, a
+  horn (`radius: (along) => 0.3 * (1 - along)` tapers it, `along` 0 to 1 by length, so the taper
+  holds however many points the path has), a neck; `closed: true` for a loop of track. It sits
+  where its points are; give a curve many points, since three make an elbow. Frames go by
+  parallel transport, so it never flips; the texture's u runs round it and v along it.
+  `Space.tube({ points: Array.from({ length: 181 }, (_, i) => [Math.cos(i * Math.PI / 30), i / 120, Math.sin(i * Math.PI / 30)]), radius: 0.05 })`
+  is three turns of a spring. `Space.sweep` carries any polygon the same way, sharp where it
+  turns more than 30°, as `extrude` is, and smooth elsewhere (repeat a point to make any corner
+  sharp): an I-section rail, a beam.
   Textures: RGBA from code, or `Space.image(url, { sampling })`. A thing's `mesh` is one of the
   source's keys, checked by the compiler; a world or a thing built in a helper is typed
   `Space.World<Space.MeshName<typeof Stage>>`, or by only the names it uses,
