@@ -897,7 +897,7 @@ export const sweep = ({
 export interface Part {
   readonly mesh: Mesh
   readonly position?: Vec3
-  /** Turns in degrees around x, then y, then z. */
+  /** Turns in degrees round x, then y, then z, as a thing's `rotation` turns. */
   readonly rotation?: Vec3
   readonly scale?: number | Vec3
   /** Its color, which its own colors are tinted by: white by default. */
@@ -1263,10 +1263,33 @@ export type Light = typeof Light.Type
 
 const placed = {
   position: Schema.optionalKey(Vector),
-  /** Turns in degrees around x, then y, then z. */
+  /**
+   * Turns in degrees: first round x, then round y, then round z, each round the axes of the world
+   * or of the group it's in, not its own turned ones. A positive turn is counterclockwise seen
+   * from the axis's positive end, by the right hand: round x it carries +y toward +z, nodding a
+   * thing's front down; round y +z toward +x, turning its front to the right of a camera on +z;
+   * round z +x toward +y. Space is right-handed with +y up, and a mesh's front is its +z, so a
+   * camera on +z looking at the origin sees things face it, +x to its right. `Space.along` and
+   * `Space.between` work these out from directions and points. With a `target`, it turns it in
+   * its own axes before it's faced there: `[90, 0, 0]` makes its +y the side that faces.
+   */
   rotation: Schema.optionalKey(Vector),
   /** One factor for every axis, or one each. */
   scale: Schema.optionalKey(Schema.Union([Schema.Finite, Vector])),
+  /**
+   * A point of the world, not of its group, that its front, its +z, faces, as a camera's target
+   * is: wherever its group moves and turns it, it looks there. Its `rotation` turns it in its own
+   * axes first, and it keeps its group's size. A head that follows a fly, an arrow at its mark, a
+   * car's nose along its track.
+   */
+  target: Schema.optionalKey(Vector),
+  /**
+   * With a `target`, which way its top, its +y, leans, as a direction of the world: +y by
+   * default. Turn it to roll the thing round the way it faces: a car banking into a turn. Where it
+   * lies along the way it faces, the thing turns the least it can from facing +z: facing straight
+   * up, it lies on its back, its top to -z; straight down, on its face, its top to +z.
+   */
+  up: Schema.optionalKey(Vector),
 }
 
 /**
@@ -1315,6 +1338,40 @@ export type Material = typeof Material.Type
 /**
  * One thing in the world: a mesh by name, placed, turned, sized and colored.
  *
+ * Its mesh is sized by `scale` first, then turned by `rotation`, then moved to `position`. The
+ * turns are degrees round x, then y, then z, each round the axes of the world or its group, and
+ * each counterclockwise seen from the axis's positive end: round x, +y goes toward +z; round y, +z
+ * toward +x; round z, +x toward +y. The world is right-handed, +y up; a mesh's front is its +z and
+ * its top its +y, so a camera on +z looking at the origin sees an unturned thing face it, +x to
+ * the camera's right, and `rotation: [0, 90, 0]` turns it to face +x.
+ *
+ * To face a point, give it a `target`, a point of the world, and it looks there wherever its group
+ * carries it, its top toward `up`; `rotation` then turns it in its own axes first. To animate where
+ * it looks, move the target. `Space.along(direction)` stands +y along a direction, and
+ * `Space.between(a, b, width)` places a rod from `a` to `b`.
+ *
+ * ```ts
+ * import { Space } from "corte"
+ *
+ * // A head on a body that turns as it walks: it follows the fly all the same.
+ * export const walker = (heading: number, fly: Space.Vec3): Space.Group<"body" | "head"> => ({
+ *   rotation: [0, heading, 0],
+ *   things: [
+ *     { mesh: "body", color: "#3C6E71" },
+ *     { mesh: "head", position: [0, 1.6, 0], target: fly, color: "#F2C9A0" },
+ *   ],
+ * })
+ *
+ * // A cone, its tip along +y, pointing its tip at a mark: turned so its +y is its front, then faced.
+ * export const pointer = (base: Space.Vec3, mark: Space.Vec3): Space.Thing<"cone"> => ({
+ *   mesh: "cone",
+ *   position: base,
+ *   rotation: [90, 0, 0],
+ *   target: mark,
+ *   color: "#E8574A",
+ * })
+ * ```
+ *
  * @category worlds
  */
 export const Thing = Schema.Struct({
@@ -1344,15 +1401,21 @@ export type Thing<Names extends string = string> = Omit<typeof Thing.Type, "mesh
 /**
  * Things placed together: moved, turned and sized as one, each inside it placed relative to it.
  * A character whose arms swing from its shoulders is a group of a body and two arms, each arm a
- * group turned at the shoulder.
+ * group turned at the shoulder. A group faces a `target` as a thing does: a head with its eyes,
+ * following a fly.
  *
  * @category worlds
  */
 export interface Group<Names extends string = string> {
   readonly things: ReadonlyArray<Thing<Names> | Group<Names>>
   readonly position?: Vec3
+  /** Turns in degrees round x, then y, then z, as a thing's `rotation` turns. */
   readonly rotation?: Vec3
   readonly scale?: number | Vec3
+  /** A point of the world its +z faces, as a thing's `target` does. */
+  readonly target?: Vec3
+  /** With a `target`, which way its +y leans, as a thing's `up` does. */
+  readonly up?: Vec3
 }
 
 export const Group: Schema.Codec<Group> = Schema.Struct({
@@ -1555,9 +1618,13 @@ export const shutter = <Names extends string = string>(
  */
 export interface Placement {
   readonly position?: Vec3
-  /** Turns in degrees around x, then y, then z. */
+  /** Turns in degrees round x, then y, then z, as a thing's `rotation` turns. */
   readonly rotation?: Vec3
   readonly scale?: number | Vec3
+  /** A point of the world it faces, as a thing's `target` is. */
+  readonly target?: Vec3
+  /** With a `target`, which way its top leans, as a thing's `up` does. */
+  readonly up?: Vec3
 }
 
 /**
@@ -1581,13 +1648,85 @@ export interface Placement {
  * @category projection
  */
 export const placement = (placements: ReadonlyArray<Placement>): ((point: Vec3) => Vec3) => {
-  const matrix = placements.reduce<M.Affine>((outer, inner) => M.compose(outer, M.affine(inner)), M.identity)
+  const matrix = placements.reduce<M.Affine>((outer, inner) => M.placeIn(outer, inner), M.identity)
   const m = (index: number) => matrix[index] ?? 0
   return ([x, y, z]) => [
     m(0) * x + m(1) * y + m(2) * z + m(3),
     m(4) * x + m(5) * y + m(6) * z + m(7),
     m(8) * x + m(9) * y + m(10) * z + m(11),
   ]
+}
+
+// Turns from directions, in a group's own axes: what a thing's `rotation` takes to stand along a
+// line or span two points, so nobody guesses at degrees. To face a point, a thing has `target`.
+
+/**
+ * The `rotation` that stands a thing's +y along `direction`, in its group's axes: the axis
+ * `Space.cylinder` and `Space.lathe` are made round, so a rod, a cone, a column or a beam lies
+ * along a line. It tips the thing over the least it can, round a level line, without spinning it
+ * round its own length; straight down, it's half a turn round x. A `direction` of no length leaves
+ * it unturned, and one that isn't a number makes a `rotation` that isn't one, which the world
+ * refuses. To point a thing's +y at a point of the world wherever its group carries it, give it a
+ * `target` and `rotation: [90, 0, 0]`, which turns its +y to its front first.
+ *
+ * ```ts
+ * import { Space } from "corte"
+ *
+ * export const cone = (base: Space.Vec3): Space.Thing<"cone"> => ({
+ *   mesh: "cone",
+ *   position: base,
+ *   rotation: Space.along([1, 1, 0]),
+ *   color: "#E8574A",
+ * })
+ * ```
+ *
+ * @category worlds
+ */
+export const along = (direction: Vec3): Vec3 => {
+  if (!direction.every(Number.isFinite)) return [Number.NaN, Number.NaN, Number.NaN]
+  const y = normalize(direction)
+  if (y[0] === 0 && y[1] === 0 && y[2] === 0) return [0, 0, 0]
+  return M.turnsOf(M.swing([0, 1, 0], y, [1, 0, 0]))
+}
+
+/**
+ * Where a rod that spans two points goes, as `Space.between` places it: a placement with all three
+ * parts, to spread into a thing.
+ *
+ * @category models
+ */
+export interface Span extends Placement {
+  readonly position: Vec3
+  readonly rotation: Vec3
+  readonly scale: Vec3
+}
+
+/**
+ * Where a rod from `a` to `b`, `width` thick, is placed, `a` and `b` in its group's coordinates:
+ * halfway, its +y stood along from `a` to `b` as `Space.along` stands it, and scaled `width` across
+ * and the distance between them along. Spread into a thing whose mesh is centered on its origin
+ * and one unit long and wide, as `Space.cylinder()` and `Space.box()` are, it reaches from one to
+ * the other: rails, struts, bones, the rods of a molecule.
+ *
+ * ```ts
+ * import { Space } from "corte"
+ *
+ * export const rod = (a: Space.Vec3, b: Space.Vec3): Space.Thing<"rod"> => ({
+ *   mesh: "rod",
+ *   ...Space.between(a, b, 0.1),
+ *   color: "#D9DDE3",
+ * })
+ * ```
+ *
+ * @category worlds
+ */
+export const between = (a: Vec3, b: Vec3, width: number): Span => {
+  const span = subtract(b, a)
+  return {
+    position: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2],
+    rotation: along(span),
+    scale: [width, Math.hypot(span[0], span[1], span[2]), width],
+  }
 }
 
 /**

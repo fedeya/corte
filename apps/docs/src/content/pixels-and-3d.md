@@ -245,7 +245,7 @@ It's carried from point to point by parallel transport, the least turn that keep
 |---|---|
 | `camera` | `position`, the `target` it looks at, `up`, and a `projection`: `orthographic` with the `height` it shows, or `perspective` with a `fov`. Optional `focus` for depth of field |
 | `light` | The sun: its `direction`, `color`, `ambient` share, the `sky` and `ground` colors that tint ambient light, and `shadow` |
-| `things` | Each a `mesh` with `position`, `rotation` (degrees), `scale`, `color`, and optionally `texture`, `material`, `animation`, `shadow`. A thing with `things` instead of a `mesh` is a group |
+| `things` | Each a `mesh` with `position`, `rotation` (degrees, see Turning and aiming), `scale`, `color`, and optionally a `target` to face with its `up`, `texture`, `material`, `animation`, `shadow`. A thing with `things` instead of a `mesh` is a group |
 | `lights` | Lamps besides the sun: `point` and `spot` lights |
 | `sky` | A sky drawn behind everything, which also lights the world and shows in reflections |
 | `background` | The color behind everything; clear without it |
@@ -276,6 +276,67 @@ export const walker = (x: number, heading: number, swing: number): Space.Group<"
 ```
 
 A thing or group built outside of `with` names its meshes in its type, as `Space.Group<"body" | "arm">` does here, so the source can check them.
+
+### Turning and aiming
+
+The world is right-handed, with +y up, and a mesh's front is its +z: a plane faces +z, text reads from +z, and glTF models face +z by their format's rule. A camera on +z looking at the origin sees an unturned thing face it, +x to the right of the picture.
+
+A thing is sized by its `scale`, then turned by its `rotation`, then moved to its `position`. The `rotation` is three turns in degrees: round x first, then round y, then round z, each round the axes of the world, or of the group it's in, not the thing's own turned ones. Each turn is counterclockwise seen from the positive end of its axis, by the right hand:
+
+| `rotation` | Turns | A thing facing a camera on +z |
+|---|---|---|
+| `[90, 0, 0]` | round x, +y toward +z | nods its front down to the floor, its top toward the camera |
+| `[0, 90, 0]` | round y, +z toward +x | turns to face the right of the picture |
+| `[0, 0, 90]` | round z, +x toward +y | spins counterclockwise in the picture |
+
+Degrees worked out by hand are guesswork once things follow a track or look at each other. To face a point, a thing or a group takes a `target`, as the camera does: a point of the world, not of its group, that its front faces wherever its group moves and turns it. `up`, a direction of the world, +y by default, is where its top leans; turn it to roll the thing, as a car banks into a turn. Its own `rotation` turns it first, in its own axes, so `[90, 0, 0]` makes its +y, the tip of a cone, the side that faces. To animate where it looks, move the target: the turn follows by itself and never spins the long way round.
+
+```ts
+import { Space } from "corte"
+
+// A head on a body that turns as it walks: it follows the fly all the same.
+export const walker = (heading: number, fly: Space.Vec3): Space.Group<"body" | "head"> => ({
+  rotation: [0, heading, 0],
+  things: [
+    { mesh: "body", color: "#3C6E71" },
+    { mesh: "head", position: [0, 1.6, 0], target: fly, color: "#F2C9A0" },
+  ],
+})
+
+// A car on a track: its nose at the next point, its top along the track's up.
+export const car = (here: Space.Vec3, next: Space.Vec3, normal: Space.Vec3): Space.Thing<"car"> => ({
+  mesh: "car",
+  position: here,
+  target: next,
+  up: normal,
+  color: "#C8312B",
+})
+
+// A cone pointing its tip, +y, at a mark.
+export const pointer = (base: Space.Vec3, mark: Space.Vec3): Space.Thing<"cone"> => ({
+  mesh: "cone",
+  position: base,
+  rotation: [90, 0, 0],
+  target: mark,
+  color: "#E8574A",
+})
+
+// A rod from one point to another, 0.1 thick: a cylinder one unit tall and wide, placed and sized.
+export const rod = (a: Space.Vec3, b: Space.Vec3): Space.Thing<"rod"> => ({
+  mesh: "rod",
+  ...Space.between(a, b, 0.1),
+  color: "#D9DDE3",
+})
+```
+
+| Field or helper | Says |
+|---|---|
+| `target` | A point of the world the front, +z, faces, inside any group; the thing keeps its group's size. Facing straight up or down along `up`, it turns the least it can from facing +z: on its back facing up, on its face facing down |
+| `up` | With a `target`, the world direction the top, +y, leans toward: +y by default |
+| `Space.along(direction)` | The `rotation` that stands +y along `direction` in its group's axes, tipping it over round a level line without spinning it round its length; straight down, half a turn round x |
+| `Space.between(a, b, width)` | The `position`, `rotation` and `scale` of a rod from `a` to `b` in its group's coordinates, `width` thick, for a mesh centered on its origin and one unit long and wide, as `Space.cylinder()` and `Space.box()` are: spread it into the thing |
+
+`Space.placement` places things as the renderer does, `target` included, so `Space.placement([group, thing])([0, 0, 1])` is where a thing's front ends up in the world.
 
 ### Materials
 

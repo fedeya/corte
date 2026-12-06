@@ -112,7 +112,7 @@ const flatten = (
   frame: Frame,
 ) => {
   for (const thing of things) {
-    const placement = M.compose(parent, M.affine(thing))
+    const placement = M.placeIn(parent, thing)
     if ("things" in thing) {
       flatten(thing.things, placement, meshes, textures, frame)
       continue
