@@ -23,6 +23,7 @@
     "benchmark": "bun examples/hello-video/benchmark.ts",
     "benchmark:raster": "bun benchmarks/raster.ts",
     "benchmark:mix": "bun benchmarks/mix.ts",
+    "benchmark:nest-mix": "bun benchmarks/nest-mix.ts",
     "version": "changeset version && bun install",
     "release": "bun run build && bun run pack:check && bun scripts/publish.ts",
     "docs": "bun run --cwd apps/docs dev",

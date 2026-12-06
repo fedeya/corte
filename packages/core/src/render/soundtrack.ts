@@ -17,7 +17,7 @@ import {
 } from "../internal/dsp/filters.ts"
 import { limiter, limiting } from "../internal/dsp/limiter.ts"
 import * as Meter from "../internal/loudness.ts"
-import { chorus, phaser } from "../internal/dsp/modulation.ts"
+import { chorus, chorusTail, phaser } from "../internal/dsp/modulation.ts"
 import { panned, panSample } from "../internal/dsp/pan.ts"
 import { pitch } from "../internal/dsp/pitch.ts"
 import { resample } from "../internal/dsp/resample.ts"
@@ -31,7 +31,8 @@ import { Filter, type Role } from "../internal/timeline.ts"
 // to the mix's rate, through its filters, turned by its gain and set left to right by its pan; a
 // line summed with its voice's others through the voice's strip, and what goes through a group
 // summed with the group's others through the group's, out as the group's role; a nest's stems, mixed
-// apart, are clips too; placed on the sample it starts on; summed by role, each role through the changes made to it,
+// apart and only where they're played, are clips too; placed on the sample it starts on; summed by
+// role, each role through the changes made to it,
 // its inserts, its gain and its pan; the music and the ambience ducked under the dialogue; all of it
 // through the master's changes, and held under a ceiling between samples too. The roles go through
 // the film a block at a time, so the mix holds the clips and what it gives back, and not a role of
@@ -451,7 +452,10 @@ const throughBuses = (sounds: ReadonlyArray<Going>): ReadonlyArray<Going> => {
       if (known === undefined) onEach.set(key, { bus, sounds: [sound] })
       else known.sounds.push(sound)
     }
-    for (const { bus, sounds: on } of onEach.values()) {
+    // In the order of their names, so what's summed after them is summed in the same order whatever
+    // of a nest's mix is made.
+    const ordered = [...onEach.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    for (const [, { bus, sounds: on }] of ordered) {
       const [first] = on
       if (first !== undefined) out.push({ ...first, ...onBus(on, bus), voice: undefined })
     }
@@ -468,21 +472,6 @@ const throughBuses = (sounds: ReadonlyArray<Going>): ReadonlyArray<Going> => {
     (_, bus) => bus.name,
   ).map((sound) => ({ ...sound, group: undefined }))
 }
-
-/**
- * Inserts on what several roles give out together, as a nest's master takes them in: their sum goes
- * through each insert, and each role keeps what it gave, plus a share of what the insert changed of
- * the sum as large as its share of the loudness there, over the last twentieth of a second: an insert
- * that changes nothing leaves every role as it was. Two channels each.
- */
-const insertedTogether = (parts: ReadonlyArray<Channels>, inserts: ReadonlyArray<Insert>, at: number) =>
-  inserts.reduce<ReadonlyArray<Channels>>((current, insert) => {
-    const sum = summedTogether(current)
-    const wet = wetOf(sum, insert, at)
-    if (wet === undefined) return current
-    const { share } = windowOf(insert)
-    return sharedOut(current, sum, stereo(wet.channels), wet.at - at, (index) => share(at + index))
-  }, parts)
 
 // Parts that start on the same sample, summed: two channels, as long as the longest.
 const summedTogether = (parts: ReadonlyArray<Channels>): Channels => {
@@ -711,44 +700,248 @@ export const summed = (options: {
   return sum
 }
 
+/** Samples of the mix from `start` to `end`, counted from the start of what's mixed. */
+export interface Span {
+  readonly start: number
+  readonly end: number
+}
+
+/** Spans in order, those that overlap or touch joined into one, none empty. */
+export const joined = (spans: Iterable<Span>): ReadonlyArray<Span> => {
+  const out: Array<Span> = []
+  const sorted = [...spans].filter((span) => span.end > span.start).sort((a, b) => a.start - b.start)
+  for (const span of sorted) {
+    const last = out.at(-1)
+    if (last !== undefined && span.start <= last.end) {
+      out[out.length - 1] = { ...last, end: Math.max(last.end, span.end) }
+    } else out.push(span)
+  }
+  return out
+}
+
+/** What of `spans` falls from `start` to `end`. */
+export const within = (spans: ReadonlyArray<Span>, start: number, end: number): ReadonlyArray<Span> =>
+  spans.flatMap((span) => {
+    const [from, to] = [Math.max(span.start, start), Math.min(span.end, end)]
+    return to > from ? [{ start: from, end: to }] : []
+  })
+
+const everything: ReadonlyArray<Span> = [{ start: Number.NEGATIVE_INFINITY, end: Number.POSITIVE_INFINITY }]
+
 /**
- * `clips` mixed alone, for the whole of `video`, a stem for each role they go out as, as a nest's own
- * mix gives them to the film that places it: each role summed through its changes, `strips`; then
- * every role through the master's inserts together, each keeping what it gave and its share of what
- * they changed, and through the master's gain and pan. What the film does to its roles, its ducking
- * and its ceiling, it does to the stems.
+ * How many samples longer `filters` give a sound back than they take it, at most: a reverb's tail, an
+ * echo's repeats, a chorus's latest copy. The others give back as many as they take.
+ */
+const ringOf = (filters: ReadonlyArray<Filter>): number =>
+  filters.reduce((ring, filter) => {
+    if (filter._tag === "Reverb") return ring + Math.ceil(Duration.toSeconds(filter.tail) * sampleRate) + 1
+    if (filter._tag === "Echo") return ring + 4 * (Math.ceil(Duration.toSeconds(filter.delay) * sampleRate) + 1)
+    if (filter._tag === "Chorus") return ring + chorusTail(sampleRate)
+    return ring
+  }, 0)
+
+/**
+ * What of a strip's sum its inserts need, for `heard` of what comes out of it, and which of them do:
+ * an insert whose filters ring into what's heard takes in what's summed over its whole window, as its
+ * filters run from its start. `shared`, as a nest's master shares what it changed out among the
+ * roles, by their loudness since it came in: from its start to as far as it's heard too.
+ */
+const throughInserts = (heard: ReadonlyArray<Span>, inserts: ReadonlyArray<Insert>, shared: boolean) => {
+  let spans = heard
+  const needed: Array<Insert> = []
+  for (const insert of [...inserts].reverse()) {
+    const { from, to } = windowOf(insert)
+    if (to <= from) continue
+    const last = within(spans, from, to + ringOf(insert.filters)).at(-1)
+    if (last === undefined) continue
+    needed.unshift(insert)
+    spans = joined([...spans, { start: from, end: shared ? Math.max(to, last.end) : to }])
+  }
+  return { spans, needed }
+}
+
+/**
+ * A clip as the mix plans it before it's made: from sample `at` of the mix, `length` long at the
+ * mix's rate, what it goes through and the role it goes out as; none for a nest's, which goes out as
+ * each of the nest's roles.
+ */
+export interface Shape extends Pick<Clip, "filters" | "voice" | "group"> {
+  readonly at: number
+  readonly length: number
+  readonly role?: Role | undefined
+}
+
+/**
+ * What of each clip `stems` needs to give `spans` of a nest's mix back exactly, as it would make them
+ * from every clip whole: what a clip whose way into the mix only turns and pans it plays there, and
+ * any clip whole whose filters, or whose voice's or group's, ring into what's needed, as they run from
+ * its start, and every clip on such a voice or group; and what each insert that rings into it takes
+ * in, on its role or the master. None of a clip nothing of which is needed.
+ */
+export const reach = (options: {
+  readonly shapes: ReadonlyArray<Shape>
+  readonly strips?: Strips | undefined
+  readonly spans: ReadonlyArray<Span>
+  readonly total: number
+}): ReadonlyArray<ReadonlyArray<Span>> => {
+  const strips = options.strips ?? {}
+  const heard = within(joined(options.spans), 0, options.total)
+  const beforeMaster = within(throughInserts(heard, strips.master?.inserts ?? [], true).spans, 0, options.total)
+  const byRole = new Map(
+    roles.map((role) => [role, throughInserts(beforeMaster, strips[role]?.inserts ?? [], false).spans]),
+  )
+  const anyRole = joined(roles.flatMap((role) => byRole.get(role) ?? []))
+  const roleOf = (shape: Shape) => (shape.role === undefined ? anyRole : (byRole.get(shape.role) ?? []))
+  const staged = (shape: Shape) => ({ start: shape.at, end: shape.at + shape.length + ringOf(shape.filters) })
+  // Where what comes out of each voice and group can be heard, and what's needed of those it goes out as.
+  const voiceKey = (shape: Shape) => `${shape.voice?.name ?? ""}|${shape.group?.name ?? ""}`
+  const extents = new Map<string, Span>()
+  const widen = (key: string, span: Span) => {
+    const known = extents.get(key)
+    extents.set(
+      key,
+      known === undefined ? span : { start: Math.min(known.start, span.start), end: Math.max(known.end, span.end) },
+    )
+  }
+  const outOf = (bus: Bus, span: Span) => {
+    const filters = [...(bus.strip.filters ?? []), ...bus.strip.inserts.flatMap((insert) => insert.filters)]
+    return {
+      start: (bus.strip.filters ?? []).length > 0 ? Math.min(span.start, 0) : span.start,
+      end: span.end + ringOf(filters),
+    }
+  }
+  for (const shape of options.shapes) {
+    if (shape.voice !== undefined) widen(`voice:${voiceKey(shape)}`, staged(shape))
+    else if (shape.group !== undefined) widen(`group:${shape.group.name}`, staged(shape))
+  }
+  for (const shape of options.shapes) {
+    const voiced = extents.get(`voice:${voiceKey(shape)}`)
+    if (shape.voice !== undefined && shape.group !== undefined && voiced !== undefined) {
+      widen(`group:${shape.group.name}`, outOf(shape.voice, voiced))
+    }
+  }
+  const asked = new Map<string, Array<Span>>()
+  for (const shape of options.shapes) {
+    if (shape.group === undefined) continue
+    const key = `group:${shape.group.name}`
+    asked.set(key, [...(asked.get(key) ?? []), ...roleOf(shape)])
+  }
+  // A bus that only turns and pans gives back what's asked of it; one with filters or inserts, all
+  // it's given, if what comes out of it is heard, and none of it if not.
+  const neededOf = (bus: Bus, key: string, wanted: ReadonlyArray<Span>): ReadonlyArray<Span> => {
+    if ((bus.strip.filters ?? []).length === 0 && bus.strip.inserts.length === 0) return wanted
+    const extent = extents.get(key)
+    if (extent === undefined) return []
+    const out = outOf(bus, extent)
+    return within(wanted, out.start, out.end).length > 0 ? everything : []
+  }
+  const ofGroup = (shape: Shape) =>
+    shape.group === undefined
+      ? roleOf(shape)
+      : neededOf(shape.group, `group:${shape.group.name}`, joined(asked.get(`group:${shape.group.name}`) ?? []))
+  return options.shapes.map((shape) => {
+    const wanted =
+      shape.voice === undefined ? ofGroup(shape) : neededOf(shape.voice, `voice:${voiceKey(shape)}`, ofGroup(shape))
+    const { start, end } = staged(shape)
+    if (shape.filters.length > 0) {
+      return within(wanted, start, end).length > 0 ? [{ start: shape.at, end: shape.at + shape.length }] : []
+    }
+    return within(wanted, shape.at, shape.at + shape.length)
+  })
+}
+
+/** Part of a stem: its samples from sample `at` of the nest's mix. */
+export interface Piece {
+  readonly at: number
+  readonly channels: Channels
+}
+
+/**
+ * `clips` mixed alone, a stem for each role they go out as, as a nest's own mix gives them to the
+ * film that places it: each role summed through its changes, `strips`; then every role through the
+ * master's inserts together, each keeping what it gave and its share of what they changed, by its
+ * share of their loudness since the insert came in, and through the master's gain and pan. What the
+ * film does to its roles, its ducking and its ceiling, it does to the stems.
+ *
+ * Only `spans` of `video` are given back, the whole of it unless they're given: a piece of each stem
+ * for each span, the same samples as the whole stem has there, from what `reach` says each clip is
+ * needed for. Each insert that rings into a span is run over its window, and nothing else outside
+ * them is mixed.
  */
 export const stems = (options: {
   readonly clips: ReadonlyArray<Clip>
   readonly video: Spec
   readonly strips?: Strips | undefined
-}): ReadonlyArray<readonly [Role, Channels]> => {
+  readonly spans?: ReadonlyArray<Span> | undefined
+}): ReadonlyArray<readonly [Role, ReadonlyArray<Piece>]> => {
   const { samplesAt, totalSamples } = extent(options.video)
   const strips = options.strips ?? {}
-  const byRole: Array<readonly [Role, Channels]> = []
+  const heard = within(joined(options.spans ?? [{ start: 0, end: totalSamples }]), 0, totalSamples)
+  const master = throughInserts(heard, strips.master?.inserts ?? [], true)
+  const beforeMaster = within(master.spans, 0, totalSamples)
+  const byRole: Array<readonly [Role, ReadonlyArray<Piece>]> = []
   for (const [role, placed] of byRoleOf(options.clips, samplesAt)) {
     if (placed.length === 0) continue
-    const wets = wetsOf(strips[role], (start, count) => summedOn(placed, start, count))
-    const sum = summedOn(placed, 0, totalSamples)
-    throughStrip(sum, 0, totalSamples, strips[role], wets)
-    byRole.push([role, sum])
+    const strip = strips[role]
+    const { needed } = throughInserts(beforeMaster, strip?.inserts ?? [], false)
+    const wets = wetsOf(strip === undefined ? undefined : { ...strip, inserts: needed }, (start, count) =>
+      summedOn(placed, start, count),
+    )
+    const pieces = beforeMaster.map(({ start, end }) => {
+      const sum = summedOn(placed, start, end - start)
+      throughStrip(sum, start, end - start, strip, wets)
+      return { at: start, channels: sum }
+    })
+    byRole.push([role, pieces])
   }
-  const master = strips.master
-  if (master === undefined || byRole.length === 0) return byRole
-  const inserted =
-    master.inserts.length === 0
-      ? byRole.map(([, sum]) => sum)
-      : insertedTogether(
-          byRole.map(([, sum]) => sum),
-          master.inserts,
-          0,
-        ).map((channels) => channels.map((samples) => samples.subarray(0, totalSamples)))
-  return byRole.map(([role], index) => {
-    const sum = inserted[index] ?? []
-    throughStrip(sum, 0, totalSamples, { ...master, inserts: [] }, [])
-    return [role, sum] as const
+  if (strips.master === undefined || byRole.length === 0) {
+    return byRole.map(([role, pieces]) => [role, cut(pieces, heard)])
+  }
+  for (const insert of master.needed) sharedThrough(byRole, beforeMaster, insert)
+  const bare = { ...strips.master, inserts: [] }
+  return byRole.map(([role, pieces]) => {
+    for (const { at, channels } of pieces) throughStrip(channels, at, longest(channels), bare, [])
+    return [role, cut(pieces, heard)] as const
   })
 }
+
+// The roles' pieces through an insert on the master, in place: their sum through its filters over
+// its window, each role keeping what it gave, plus a share of what the insert changed of the sum as
+// large as its share of their loudness since the insert came in, over the last twentieth of a second.
+const sharedThrough = (
+  byRole: ReadonlyArray<readonly [Role, ReadonlyArray<Piece>]>,
+  spans: ReadonlyArray<Span>,
+  insert: Insert,
+) => {
+  const { from, share } = windowOf(insert)
+  const span = spans.find(({ start, end }) => start <= from && from < end)
+  if (span === undefined) return
+  // Each role's piece from where the insert starts, as views, so what's shared out lands in it.
+  const parts = byRole.map(([, pieces]) => {
+    const piece = pieces.find(({ at }) => at === span.start)
+    return (piece?.channels ?? []).map((samples) => samples.subarray(from - span.start))
+  })
+  const sum = summedTogether(parts)
+  const wet = wetOf(sum, insert, from)
+  if (wet === undefined) return
+  const length = Math.min(span.end - from, wet.at - from + longest(wet.channels))
+  const head = (channels: Channels) => channels.map((samples) => samples.subarray(0, length))
+  const out = sharedOut(parts.map(head), head(sum), head(stereo(wet.channels)), wet.at - from, (index) =>
+    share(from + index),
+  )
+  for (const [which, part] of parts.entries()) {
+    for (const [channel, samples] of part.entries()) samples.set((out[which]?.[channel] ?? []).slice(0, length))
+  }
+}
+
+// What of `pieces` each of `spans` holds: each span inside one piece.
+const cut = (pieces: ReadonlyArray<Piece>, spans: ReadonlyArray<Span>): ReadonlyArray<Piece> =>
+  spans.flatMap(({ start, end }) => {
+    const piece = pieces.find(({ at, channels }) => at <= start && end <= at + longest(channels))
+    if (piece === undefined) return []
+    if (piece.at === start && longest(piece.channels) === end - start) return [piece]
+    return [{ at: start, channels: piece.channels.map((samples) => samples.slice(start - piece.at, end - piece.at)) }]
+  })
 
 const run = (
   {

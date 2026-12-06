@@ -96,23 +96,73 @@ const drawnTable = (phases: number, taps: number, fine: Float64Array): Float64Ar
  */
 export const resample = (channels: Channels, from: number, to: number): Channels => {
   if (from === to) return channels.map((samples) => samples.slice())
-  const cutoff = Math.min(1, to / from)
-  // Taps a side, a multiple of four so the dot product runs eight at a time.
-  const reach = 4 * Math.ceil(crossings / cutoff / 4)
-  const taps = 2 * reach
   const size = (samples: Float32Array) => Math.round((samples.length * to) / from)
-  const divisor = Number.isInteger(from) && Number.isInteger(to) ? gcd(from, to) : 0
-  const phases = divisor > 0 ? to / divisor : Number.POSITIVE_INFINITY
+  const { taps, cutoff, phases, step } = designOf(from, to)
   if (phases <= finePhases) {
     const weights = table(phases, taps, cutoff)
-    return channels.map((samples) => exact(samples, weights, taps, phases, from / divisor, size(samples), cutoff === 1))
+    return channels.map((samples) =>
+      exact(samples, weights, { taps, phases, step, upward: cutoff === 1 }, { start: 0, count: size(samples), at: 0 }),
+    )
   }
   const fine = fineTable(taps, cutoff)
   if (phases * taps <= mostWeights) {
     const weights = drawnTable(phases, taps, fine)
-    return channels.map((samples) => exact(samples, weights, taps, phases, from / divisor, size(samples), cutoff === 1))
+    return channels.map((samples) =>
+      exact(samples, weights, { taps, phases, step, upward: cutoff === 1 }, { start: 0, count: size(samples), at: 0 }),
+    )
   }
   return channels.map((samples) => interpolated(samples, fine, taps, from / to, size(samples)))
+}
+
+/** The taps a side an output sample weighs, at most: what a part of the output reads past its ends. */
+export const reachOf = (from: number, to: number): number => designOf(from, to).taps / 2
+
+/** Whether `resamplePart` makes part of a ratio's output: one of whole rates, counted exactly. */
+export const resamplesInParts = (from: number, to: number): boolean => {
+  if (from === to) return true
+  const { taps, phases } = designOf(from, to)
+  return phases <= finePhases || phases * taps <= mostWeights
+}
+
+/**
+ * Samples `start` to `start + count` of what `resample` makes of a whole input, from only part of it:
+ * `channels`, the input's samples from its sample `at`, which must hold every one of them that
+ * `reachOf` samples around those outputs reach, as far as the input goes. The same samples, bit for
+ * bit, as each is weighed from the same row and the same inputs. `undefined` for a ratio whose
+ * instants aren't counted exactly, whose part is made only from the whole.
+ */
+export const resamplePart = (
+  channels: Channels,
+  from: number,
+  to: number,
+  part: { readonly at: number; readonly start: number; readonly count: number },
+): Channels | undefined => {
+  if (from === to) {
+    return channels.map((samples) => samples.slice(part.start - part.at, part.start - part.at + part.count))
+  }
+  const { taps, cutoff, phases, step } = designOf(from, to)
+  const weights =
+    phases <= finePhases
+      ? table(phases, taps, cutoff)
+      : phases * taps <= mostWeights
+        ? drawnTable(phases, taps, fineTable(taps, cutoff))
+        : undefined
+  if (weights === undefined) return undefined
+  return channels.map((samples) => exact(samples, weights, { taps, phases, step, upward: cutoff === 1 }, part))
+}
+
+/** How a ratio is resampled: its taps, cut off where, and, for whole rates, its phases and step. */
+const designOf = (from: number, to: number) => {
+  const cutoff = Math.min(1, to / from)
+  // Taps a side, a multiple of four so the dot product runs eight at a time.
+  const reach = 4 * Math.ceil(crossings / cutoff / 4)
+  const divisor = Number.isInteger(from) && Number.isInteger(to) ? gcd(from, to) : 0
+  return {
+    taps: 2 * reach,
+    cutoff,
+    phases: divisor > 0 ? to / divisor : Number.POSITIVE_INFINITY,
+    step: divisor > 0 ? from / divisor : Number.NaN,
+  }
 }
 
 /** The samples with `taps / 2` zeros before and one more after, so a dot product never runs off them. */
@@ -126,24 +176,28 @@ const padded = (samples: Float32Array, taps: number): Float64Array => {
  * A whole ratio: output sample `k` is at input sample `k × step / phases`, so its phase is `k × step`
  * modulo `phases`, counted exactly. On the way up, phase zero falls on an input sample, which it
  * keeps as it is. The dot product, where the time goes, runs eight sums at once so none waits on
- * another.
+ * another. Outputs `start` to `start + count`, from `samples`, the input's from its sample `at`:
+ * output `k`'s phase and input sample are counted from `k`, so a part is the whole's, sample for
+ * sample.
  */
 const exact = (
   samples: Float32Array,
   weights: Float64Array,
-  taps: number,
-  phases: number,
-  step: number,
-  size: number,
-  upward: boolean,
+  {
+    taps,
+    phases,
+    step,
+    upward,
+  }: { readonly taps: number; readonly phases: number; readonly step: number; readonly upward: boolean },
+  { at, start, count }: { readonly at: number; readonly start: number; readonly count: number },
 ): Float32Array => {
   const input = padded(samples, taps)
-  const out = new Float32Array(size)
+  const out = new Float32Array(count)
   const whole = Math.floor(step / phases)
   const rest = step % phases
-  let base = 0
-  let phase = 0
-  for (let index = 0; index < size; index++) {
+  let phase = (start * step) % phases
+  let base = (start * step - phase) / phases - at
+  for (let index = 0; index < count; index++) {
     if (upward && phase === 0) out[index] = input[base + taps / 2] ?? 0
     else {
       const at = phase * taps
