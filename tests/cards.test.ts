@@ -222,8 +222,18 @@ const cards: ReadonlyArray<Cards.Shown> = [
     ffmpeg: { cpuSeconds: 11.4, wallSeconds: 24 },
     processes: 1,
     memory: 3037,
+    cpu: { ms: 107_600, cores: 16 },
     spent: [
-      { name: "Title", startFrame: 0, frames: 100, waitMs: 4000, sceneMs: 500, rasterMs: 1500 },
+      {
+        name: "Title",
+        startFrame: 0,
+        frames: 100,
+        waitMs: 4000,
+        sceneMs: 500,
+        rasterMs: 1500,
+        cpuMs: 4400,
+        rssMiB: 900,
+      },
       {
         name: "Falling with a name too long for a narrow card",
         startFrame: 100,
@@ -231,6 +241,8 @@ const cards: ReadonlyArray<Cards.Shown> = [
         waitMs: 20_000,
         sceneMs: 1820,
         rasterMs: 19_500,
+        cpuMs: 20_000,
+        rssMiB: 3037,
       },
     ],
     slowest: [
@@ -335,8 +347,10 @@ describe("a command's card", () => {
       if (rendered === undefined) return expect.unreachable()
       const text = (yield* drawn(rendered, 120)).join("\n")
       // 100 frames in 4 s, each 20 ms of work; 140 in 20 s, each about 152 ms.
-      expect(text).toMatch(/shots +Title +█+ +25 fps +20ms a frame/)
-      expect(text).toMatch(/Falling.* +7\.0 fps +152ms a frame/)
+      expect(text).toMatch(/shots +Title +█+ +25 fps +20ms a frame +1\.1 cores/)
+      expect(text).toMatch(/Falling.* +7\.0 fps +152ms a frame +1\.0 cores/)
+      // The CPU all of it took: 107.6 s in 26.9 s keeps four cores busy.
+      expect(text).toMatch(/cpu +1m 47s · 4\.0 of 16 cores busy/)
       expect(text).toMatch(/slowest +233 +Falling.*14ms scene \+ 312ms raster/)
       expect(text).toMatch(/ +101 +Falling.*9\.0ms scene \+ 290ms raster/)
     }),

@@ -74,6 +74,16 @@ export const rendered = <M>(h: Tui.H<M>, facts: Rendered, width: number) => {
         ),
     ...shotRows(h, facts, across),
     ...slowestRows(h, facts, across),
+    facts.cpu === undefined
+      ? null
+      : Tui.line(h).children(
+          Tui.dim(h, "cpu     "),
+          Tui.value(h, Screen.clock(facts.cpu.ms)),
+          Tui.dim(
+            h,
+            ` · ${(facts.cpu.ms / Math.max(1, facts.milliseconds)).toFixed(1)} of ${facts.cpu.cores} cores busy`,
+          ),
+        ),
     facts.ffmpeg === undefined
       ? null
       : Tui.line(h).children(
@@ -83,7 +93,11 @@ export const rendered = <M>(h: Tui.H<M>, facts: Rendered, width: number) => {
         ),
     facts.memory === undefined
       ? null
-      : Tui.line(h).children(Tui.dim(h, "memory  "), Tui.value(h, Screen.mebibytes(facts.memory)), Tui.dim(h, " peak")),
+      : Tui.line(h).children(
+          Tui.dim(h, "memory  "),
+          Tui.value(h, Screen.mebibytes(facts.memory)),
+          Tui.dim(h, facts.processes > 1 ? " peak, the processes' added" : " peak"),
+        ),
   ]
 }
 
@@ -106,9 +120,10 @@ const shotRows = <M>(h: Tui.H<M>, facts: Rendered, across: number) => {
     Math.max(...shots.map((shot) => Screen.characters(shot.name).length)),
     Math.max(6, Math.min(24, Math.floor((across - 8) / 3))),
   )
-  // ` 12.3 fps  320ms a frame` after the bar, ` a frame` where there's room.
+  // ` 12.3 fps  320ms a frame  1.0 cores` after the bar, ` a frame` and the cores where there's room.
   const said = across >= 72 ? " a frame" : ""
-  const tail = 16 + said.length
+  const busy = across >= 100
+  const tail = 16 + said.length + (busy ? 12 : 0)
   const span = Math.min(32, across - 8 - named - 2 - tail)
   const rows = shots.slice(0, shownShots).map((shot, index) => {
     const fps = shot.waitMs > 0 ? (shot.frames / shot.waitMs) * 1000 : 0
@@ -129,6 +144,9 @@ const shotRows = <M>(h: Tui.H<M>, facts: Rendered, across: number) => {
       Tui.dim(h, " fps "),
       Tui.value(h, work(each(shot)).padStart(6)),
       Tui.dim(h, said),
+      ...(busy
+        ? [Tui.value(h, (shot.waitMs > 0 ? shot.cpuMs / shot.waitMs : 0).toFixed(1).padStart(6)), Tui.dim(h, " cores")]
+        : []),
     )
   })
   const more = shots.length - shownShots

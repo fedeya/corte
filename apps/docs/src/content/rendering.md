@@ -42,18 +42,22 @@ It also warns of footage that's heard and never drawn, or drawn on after its sou
 
 `render` draws one frame per core at a time; `--concurrency` changes that. The output is the same either way.
 
-Each render says where its time went. At a terminal, its card has a row for each shot, with how fast its frames came and a bar of what one cost to build (magenta) and to rasterize (cyan), then the slowest frames. Under `--json`, `scenes` gives each shot's `frames`, `fps`, `sceneMsPerFrame` and `rasterMsPerFrame`, and `slowestFrames` the costliest frames, each with its `frame` and `scene`, for `corte frame --at` to look at:
+Each render says where its time went. At a terminal, its card has a row for each shot, with how fast its frames came, a bar of what one cost to build (magenta) and to rasterize (cyan) and how many cores it kept busy, then the slowest frames, the CPU and the memory. Under `--json`, `scenes` gives each shot's `frames`, `fps`, `sceneMsPerFrame` and `rasterMsPerFrame`, `coresBusy` and `rssMiB`, and `slowestFrames` the costliest frames, each with its `frame` and `scene`, for `corte frame --at` to look at; `cpuSeconds`, `coresBusy` of `cores` and `peakRssMiB` describe the whole render:
 
 ```json
 {
+  "cpuSeconds": 73.398,
+  "cores": 18,
+  "coresBusy": 1.1,
+  "peakRssMiB": 1797.5,
   "scenes": [
-    { "name": "Title", "startFrame": 0, "frames": 150, "seconds": 2.254, "fps": 66.55, "sceneSeconds": 0.163, "rasterSeconds": 2.086, "sceneMsPerFrame": 1.1, "rasterMsPerFrame": 13.9 }
+    { "name": "Fractal", "startFrame": 2733, "frames": 90, "seconds": 61.419, "fps": 1.47, "sceneSeconds": 0.116, "rasterSeconds": 188.084, "sceneMsPerFrame": 1.3, "rasterMsPerFrame": 2089.8, "cpuSeconds": 67.389, "coresBusy": 1.1, "rssMiB": 1765 }
   ],
-  "slowestFrames": [{ "frame": 11, "scene": "Title", "sceneMs": 0.8, "rasterMs": 131.1 }]
+  "slowestFrames": [{ "frame": 2812, "scene": "Fractal", "sceneMs": 1.2, "rasterMs": 3894.1 }]
 }
 ```
 
-A frame's costs are how long each part took it, waiting included while other frames are in flight, so they add up to more than the render took; compare them with each other. With `--processes`, a shot's `fps` is how fast one process drew it.
+A frame's costs are how long each part took it, waiting included while other frames are in flight, so they add up to more than the render took; compare them with each other. A slow shot with about one core busy waits on one thread, such as a pixel source drawn in TypeScript, which `--processes` speeds up. With `--processes`, a shot's `fps` and `coresBusy` are one process's, and the totals are the processes' added up.
 
 A pixel source given `draw` that takes a while is drawn on threads of its own, one for each frame drawn at once; `--json` counts its frames there in `sourcesOnThreads`. Views, and sources given `prepare`, run on one thread per process. When they're the bottleneck, `--processes 4` splits the frames among four processes and joins the parts without re-encoding. A GIF always renders in one process, since its palette comes from every frame.
 

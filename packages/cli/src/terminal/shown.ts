@@ -251,6 +251,8 @@ export const Rendered = Schema.TaggedStruct("Rendered", {
   ffmpeg: Schema.optional(Schema.Struct({ cpuSeconds: Schema.Finite, wallSeconds: Schema.Finite })),
   processes: Schema.Int,
   memory: Schema.optional(Schema.Finite),
+  /** The CPU the render's processes used, every thread's, and the machine's cores. */
+  cpu: Schema.optional(Schema.Struct({ ms: Schema.Finite, cores: Schema.Int })),
   /** Each shot's frames: how many, the wait for them, and their work, in the order they play. */
   spent: Schema.Array(
     Schema.Struct({
@@ -260,6 +262,8 @@ export const Rendered = Schema.TaggedStruct("Rendered", {
       waitMs: Schema.Finite,
       sceneMs: Schema.Finite,
       rasterMs: Schema.Finite,
+      cpuMs: Schema.Finite,
+      rssMiB: Schema.Finite,
     }),
   ),
   /** The frames that took the most work, the costliest first. */

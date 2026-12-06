@@ -228,17 +228,22 @@ export interface Lane {
   picture: Picture | undefined
   /** When it last gave a frame, or started: what the next frame's wait is counted from. */
   lastAt: number
+  /** The CPU its process had used then, in milliseconds: what the next frame's CPU is counted from. */
+  lastCpuMs: number
 }
 
 /**
  * What each frame drawn cost, by its place among them: building its scene and rasterizing it, on
  * the thread that did, and the wait for it in its process, which with frames in flight is what it
- * added to the render. `-1` until it's drawn.
+ * added to the render; the CPU its process used in that wait, every thread's, and how much memory
+ * the process held when it came. `-1` until it's drawn.
  */
 export interface Spent {
   readonly sceneMs: Float64Array
   readonly rasterMs: Float64Array
   readonly waitMs: Float64Array
+  readonly cpuMs: Float64Array
+  readonly rssMiB: Float64Array
 }
 
 /** Everything the monitor shows, as it stands. */
@@ -275,6 +280,8 @@ export const unspent = (count: number): Spent => ({
   sceneMs: new Float64Array(count).fill(-1),
   rasterMs: new Float64Array(count).fill(-1),
   waitMs: new Float64Array(count).fill(-1),
+  cpuMs: new Float64Array(count).fill(-1),
+  rssMiB: new Float64Array(count).fill(-1),
 })
 
 /** What a shot's frames cost, summed: how many were drawn, the wait for them, and their work. */
@@ -286,6 +293,10 @@ export interface ShotSpent {
   readonly waitMs: number
   readonly sceneMs: number
   readonly rasterMs: number
+  /** The CPU its process used while its frames came, every thread's. */
+  readonly cpuMs: number
+  /** The most memory its process held as its frames came. */
+  readonly rssMiB: number
 }
 
 /** A frame that cost more than the others: where it is in the composition, in which shot, and its work. */
@@ -308,13 +319,15 @@ export interface Breakdown {
  * both.
  */
 export const breakdown = (render: Pick<Render, "offset" | "count" | "shots" | "spent">, slowest = 5): Breakdown => {
-  const { sceneMs, rasterMs, waitMs } = render.spent
+  const { sceneMs, rasterMs, waitMs, cpuMs, rssMiB } = render.spent
   const drawn = (index: number) => (waitMs[index] ?? -1) >= 0
   const shots = render.shots.map((shot) => {
     let frames = 0
     let wait = 0
     let scene = 0
     let raster = 0
+    let cpu = 0
+    let rss = 0
     let first = shot.to
     for (let index = shot.from; index < shot.to; index++) {
       if (!drawn(index)) continue
@@ -323,6 +336,8 @@ export const breakdown = (render: Pick<Render, "offset" | "count" | "shots" | "s
       wait += waitMs[index] ?? 0
       scene += sceneMs[index] ?? 0
       raster += rasterMs[index] ?? 0
+      cpu += cpuMs[index] ?? 0
+      rss = Math.max(rss, rssMiB[index] ?? 0)
     }
     const spent: ShotSpent = {
       name: shot.name,
@@ -331,6 +346,8 @@ export const breakdown = (render: Pick<Render, "offset" | "count" | "shots" | "s
       waitMs: wait,
       sceneMs: scene,
       rasterMs: raster,
+      cpuMs: cpu,
+      rssMiB: rss,
     }
     return spent
   })

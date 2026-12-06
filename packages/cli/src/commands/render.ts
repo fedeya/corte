@@ -69,6 +69,9 @@ const spentOf = (render: Screen.Render) => {
     rasterSeconds: rounded(shot.rasterMs / 1000, 3),
     sceneMsPerFrame: rounded(shot.sceneMs / shot.frames, 1),
     rasterMsPerFrame: rounded(shot.rasterMs / shot.frames, 1),
+    cpuSeconds: rounded(shot.cpuMs / 1000, 3),
+    coresBusy: rounded(shot.waitMs > 0 ? shot.cpuMs / shot.waitMs : 0, 2),
+    rssMiB: Math.round(shot.rssMiB),
   }))
   const slowestFrames = slowest.map((frame) => ({
     frame: frame.frame,
@@ -80,7 +83,7 @@ const spentOf = (render: Screen.Render) => {
   const lines = [
     ...scenes.map(
       (scene) =>
-        `${scene.name.padEnd(width)}  ${scene.frames} frames · ${scene.fps} fps · scene ${scene.sceneMsPerFrame}ms + raster ${scene.rasterMsPerFrame}ms a frame`,
+        `${scene.name.padEnd(width)}  ${scene.frames} frames · ${scene.fps} fps · scene ${scene.sceneMsPerFrame}ms + raster ${scene.rasterMsPerFrame}ms a frame · ${scene.coresBusy} cores busy · ${scene.rssMiB} MiB`,
     ),
     ...(slowestFrames.length === 0
       ? []
@@ -96,6 +99,8 @@ const spentOf = (render: Screen.Render) => {
   return { json: { scenes, slowestFrames }, lines, card: { spent: shots, slowest } }
 }
 const peakRssMiB = Effect.sync(() => process.resourceUsage().maxRSS / 1024)
+/** The machine's cores, for how many of them a render kept busy. */
+const coresHere = Effect.sync(() => Math.max(1, globalThis.navigator?.hardwareConcurrency ?? 1))
 
 /**
  * A render split among `processes` children of this command, each its share of the frames, without
@@ -223,6 +228,8 @@ const inProcesses = Effect.fnUntraced(function* ({
                   sceneMs: read.sceneMs,
                   rasterMs: read.rasterMs,
                   waitMs: read.waitMs,
+                  cpuMs: read.cpuMs,
+                  rssMiB: read.rssMiB,
                 })
               }
               if (read._tag === "Picture") return monitor.picture(index, read.picture)
@@ -250,6 +257,16 @@ const inProcesses = Effect.fnUntraced(function* ({
   const finished = yield* Effect.clockWith((clock) => clock.currentTimeMillis)
   const milliseconds = finished - started + prepareMs
   const spent = spentOf(render)
+  // This process's CPU and memory, and its parts': the CPU each used drawing, and the most memory
+  // each held, added up as if they peaked at once.
+  const cpuMs = (yield* Monitor.cpuTime) + render.spent.cpuMs.reduce((sum, each) => sum + Math.max(0, each), 0)
+  const partsMiB = render.lanes.reduce((sum, lane) => {
+    let most = 0
+    for (let index = lane.from; index < lane.to; index++) most = Math.max(most, render.spent.rssMiB[index] ?? 0)
+    return sum + most
+  }, 0)
+  const memory = (yield* peakRssMiB) + partsMiB
+  const cpu = { ms: cpuMs, cores: yield* coresHere }
   yield* answer(
     {
       output,
@@ -257,12 +274,16 @@ const inProcesses = Effect.fnUntraced(function* ({
       prepareSeconds: prepareMs / 1000,
       sceneSeconds: render.sceneMs / 1000,
       rasterSeconds: render.rasterMs / 1000,
+      ...cpuJson(cpu, milliseconds),
+      peakRssMiB: memory,
       processes: shares,
       ...spent.json,
     },
     [
       `Wrote ${output} · ${seconds(finished - started)} in ${shares} processes`,
       `Prepare ${seconds(prepareMs)} · scene ${seconds(render.sceneMs)} · raster ${seconds(render.rasterMs)}`,
+      cpuLine(cpu, milliseconds),
+      `Peak RSS, the parts' added: ${memory.toFixed(1)} MiB`,
       ...spent.lines,
     ],
     renderedOf(render, spent.card, {
@@ -273,10 +294,23 @@ const inProcesses = Effect.fnUntraced(function* ({
       rasterMs: render.rasterMs,
       ffmpeg: undefined,
       processes: shares,
-      memory: undefined,
+      memory,
+      cpu,
     }),
   )
 })
+
+/** The CPU a render used, every thread's of its processes, and how many of the cores that kept busy. */
+const cpuJson = (cpu: { readonly ms: number; readonly cores: number }, milliseconds: number) => ({
+  cpuSeconds: rounded(cpu.ms / 1000, 3),
+  cores: cpu.cores,
+  coresBusy: rounded(cpu.ms / Math.max(1, milliseconds), 2),
+})
+
+const cpuLine = (cpu: { readonly ms: number; readonly cores: number }, milliseconds: number) => {
+  const { cpuSeconds, coresBusy } = cpuJson(cpu, milliseconds)
+  return `Bun CPU ${cpuSeconds}s · ${coresBusy} of ${cpu.cores} cores busy`
+}
 
 /** What the monitor needs to know of a render before it starts. */
 const planOf = Effect.fnUntraced(function* ({
@@ -332,6 +366,7 @@ const renderedOf = Effect.fnUntraced(function* (
     readonly ffmpeg: { readonly cpuSeconds: number; readonly wallSeconds: number } | undefined
     readonly processes: number
     readonly memory: number | undefined
+    readonly cpu: Shown.Rendered["cpu"]
   },
 ) {
   const card: Cards.Shown = {
@@ -350,6 +385,7 @@ const renderedOf = Effect.fnUntraced(function* (
     ...(facts.ffmpeg === undefined ? {} : { ffmpeg: facts.ffmpeg }),
     processes: facts.processes,
     ...(facts.memory === undefined ? {} : { memory: facts.memory }),
+    ...(facts.cpu === undefined ? {} : { cpu: facts.cpu }),
     ...spent,
   }
   return card
@@ -458,6 +494,7 @@ export const render = Command.make(
       // Sources slow enough to draw on threads, and how many of their frames did.
       const onThreads = yield* SourceThreads.Drawn
       const spent = spentOf(render)
+      const cpu = { ms: yield* Monitor.cpuTime, cores: yield* coresHere }
       yield* answer(
         {
           output,
@@ -465,6 +502,7 @@ export const render = Command.make(
           prepareSeconds: prepMs / 1000,
           sceneSeconds: render.sceneMs / 1000,
           rasterSeconds: render.rasterMs / 1000,
+          ...cpuJson(cpu, prepMs + wallMs),
           ...(encoder === undefined ? {} : { ffmpeg: encoder }),
           ...(onThreads.size === 0 ? {} : { sourcesOnThreads: Object.fromEntries(onThreads) }),
           peakRssMiB: rss,
@@ -483,6 +521,7 @@ export const render = Command.make(
             : [
                 `Drawn on threads: ${Array.from(onThreads, ([source, frames]) => `${source} ${frames} frames`).join(", ")}`,
               ]),
+          cpuLine(cpu, prepMs + wallMs),
           `Bun peak RSS: ${rss.toFixed(1)} MiB`,
           ...spent.lines,
         ],
@@ -495,6 +534,7 @@ export const render = Command.make(
           ffmpeg: encoder,
           processes: 1,
           memory: rss,
+          cpu,
         }),
       )
     },

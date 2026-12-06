@@ -147,7 +147,7 @@ describe("what a command logs above the footer", () => {
 
 describe("a render's parts", () => {
   it("tell their parent each frame and a picture of it, and anything else passes through", () => {
-    const sent = { index: 12, color: 0x33_66_99, sceneMs: 1.5, rasterMs: 40, waitMs: 12.5 }
+    const sent = { index: 12, color: 0x33_66_99, sceneMs: 1.5, rasterMs: 40, waitMs: 12.5, cpuMs: 30, rssMiB: 812 }
     const frame = Monitor.readPart(Monitor.framePart(sent))
     expect(frame).toEqual({ _tag: "Frame", ...sent })
     const shown = picture()
@@ -252,6 +252,9 @@ describe("where a render's time went", () => {
       spent.sceneMs[index] = scene
       spent.rasterMs[index] = raster
       spent.waitMs[index] = wait
+      // Two cores busy, and memory growing by a mebibyte a frame.
+      spent.cpuMs[index] = 2 * wait
+      spent.rssMiB[index] = 100 + index
     })
     return spent
   }
@@ -269,9 +272,9 @@ describe("where a render's time went", () => {
     ])
     const { shots, slowest } = Screen.breakdown({ ...film, spent }, 3)
     expect(shots).toEqual([
-      { name: "Open", startFrame: 2, frames: 4, waitMs: 160, sceneMs: 6, rasterMs: 110 },
-      { name: "Swap", startFrame: 4, frames: 4, waitMs: 140, sceneMs: 6, rasterMs: 100 },
-      { name: "End", startFrame: 8, frames: 2, waitMs: 45, sceneMs: 31, rasterMs: 2 },
+      { name: "Open", startFrame: 2, frames: 4, waitMs: 160, sceneMs: 6, rasterMs: 110, cpuMs: 320, rssMiB: 103 },
+      { name: "Swap", startFrame: 4, frames: 4, waitMs: 140, sceneMs: 6, rasterMs: 100, cpuMs: 280, rssMiB: 105 },
+      { name: "End", startFrame: 8, frames: 2, waitMs: 45, sceneMs: 31, rasterMs: 2, cpuMs: 90, rssMiB: 107 },
     ])
     // By the work, scene and raster, in the film's frames; in a transition, the shot coming in.
     expect(slowest).toEqual([
@@ -299,7 +302,15 @@ describe("where a render's time went", () => {
         Monitor.watch(plan, (monitor) =>
           Effect.gen(function* () {
             yield* drawAll(monitor)
-            yield* monitor.drawn({ lane: 0, index: 7, sceneMs: 3, rasterMs: 400, waitMs: 1234 })
+            yield* monitor.drawn({
+              lane: 0,
+              index: 7,
+              sceneMs: 3,
+              rasterMs: 400,
+              waitMs: 1234,
+              cpuMs: 99,
+              rssMiB: 4321,
+            })
           }),
         ),
         false,
@@ -309,6 +320,11 @@ describe("where a render's time went", () => {
         expect.objectContaining({ name: "Only", startFrame: 0, frames: 95, sceneMs: 95 + 2, rasterMs: 2 * 94 + 400 }),
       ])
       expect(render.spent.waitMs[7]).toBe(1234)
+      expect(render.spent.cpuMs[7]).toBe(99)
+      expect(shots[0]?.rssMiB).toBe(4321)
+      // Measured here for the frames no part measured: the CPU used, and the memory held.
+      expect(render.spent.cpuMs[0]).toBeGreaterThanOrEqual(0)
+      expect(render.spent.rssMiB[0]).toBeGreaterThan(0)
       expect(slowest[0]).toEqual({ frame: 7, shot: "Only", sceneMs: 3, rasterMs: 400 })
     }),
   )
