@@ -6,9 +6,18 @@ import { stereoPcm16 } from "./wav.ts"
 // A film for the CLI's tests: a cut between two frames, a fade centred on it, a sound on it, the
 // length each shot was given, and a badge over the second shot.
 
-const Red = Video.view({ name: "Red", view: (h) => h.rect.geometry({ x: 0, y: 0, width: 40, height: 20 }) })
-const Blue = Video.view({ name: "Blue", view: (h) => h.rect.geometry({ x: 0, y: 0, width: 40, height: 20 }) })
-const Badge = Video.view({ name: "Badge", view: (h) => h.rect.geometry({ x: 0, y: 0, width: 4, height: 4 }) })
+const Red = Video.view({
+  name: "Red",
+  view: (h) => h.rect.geometry({ x: 0, y: 0, width: 40, height: 20 }).style({ fill: "#E05050" }),
+})
+const Blue = Video.view({
+  name: "Blue",
+  view: (h) => h.rect.geometry({ x: 0, y: 0, width: 40, height: 20 }).style({ fill: "#3070E0" }),
+})
+const Badge = Video.view({
+  name: "Badge",
+  view: (h) => h.rect.geometry({ x: 0, y: 0, width: 4, height: 4 }).style({ fill: "#FFFFFF" }),
+})
 const tick = Sound.synth("tick", { length: "50 millis", render: () => 0.5 })
 
 // A voice whose every take is a tenth of a second at 24 kHz.

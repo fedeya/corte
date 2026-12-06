@@ -3,7 +3,7 @@ import { Composition, Film, Video } from "corte"
 
 // A film for the CLI's tests whose views are where a view's root element doesn't name them: one
 // that returns another view, one that returns a window of time, one a stack stretches, one whose
-// stroke paints past its shape, and one wholly off the frame.
+// stroke paints past its shape, one wholly off the frame, and one that paints nothing.
 
 const Shadow = Video.view({
   name: "Shadow",
@@ -33,6 +33,15 @@ const Gone = Video.view({
   view: (h) => h.rect.geometry({ x: 500, y: 50, width: 20, height: 20 }).style({ fill: "#FFFFFF" }),
 })
 
+const Ghost = Video.view({
+  name: "Ghost",
+  view: (h) =>
+    h.group.children(
+      h.rect.geometry({ x: 260, y: 10, width: 20, height: 20 }),
+      h.group.opacity(0).children(h.rect.geometry({ x: 290, y: 10, width: 20, height: 20 }).style({ fill: "#FFFFFF" })),
+    ),
+})
+
 const Root = Video.view({
   name: "Root",
   view: (h) =>
@@ -42,6 +51,7 @@ const Root = Video.view({
       h.stack.translateBy({ x: 100, y: 10 }).size({ width: 40, height: 60 }).align("stretch").children(Bar(h, {})),
       Ring(h, {}),
       Gone(h, {}),
+      Ghost(h, {}),
     ),
 })
 

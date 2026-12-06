@@ -30,8 +30,8 @@ const tenth = (value: number) => Math.round(value * 10) / 10
 /** The views drawn on a frame, each instance in the order the frame draws them, with its box. */
 export const placed = (layout: ReadonlyArray<Svg.Laid>): ReadonlyArray<Placed> => {
   const found = new Map<string, { view: string; node: string; box: Box }>()
-  for (const { node, views, painted, box, texture } of layout) {
-    const covers = painted ?? box
+  for (const { node, views, painted: covers, texture } of layout) {
+    // What paints nothing, faded out or without fill or stroke, isn't there to see.
     if (views === undefined || covers === undefined || texture !== undefined) continue
     for (const { name, instance } of views) {
       const known = found.get(instance)

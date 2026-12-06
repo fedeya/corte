@@ -817,7 +817,7 @@ describe("the CLI answers in JSON", () => {
   )
 
   it.effect(
-    "frame: views a root element doesn't name, what strokes paint, what's off the frame, and a nest's",
+    "frame: views a root element doesn't name, what strokes paint, what's off the frame or paints nothing, and nests'",
     () =>
       Effect.gen(function* () {
         const root = fileURLToPath(new URL("..", import.meta.url))
@@ -859,6 +859,20 @@ describe("the CLI answers in JSON", () => {
           ok: false,
           code: "focus_error",
           message: 'Frame 3 shows no "Gone". The views it shows: Root, Stage, Shadow, Timed, Bar, Ring',
+        })
+        // A view that paints nothing, without fill or faded out, isn't on the frame at all.
+        const ghost = yield* shot("--focus", "Ghost")
+        expect(ghost.answer).toMatchObject({ ok: false, code: "focus_error" })
+        // One nest played twice: each copy of a view in it where that copy is.
+        const twice = yield* corte(root, ["inspect", "tests/fixtures/views-nest.ts", "--at", "2", "--json"])
+        expect(twice.answer).toMatchObject({
+          views: [
+            { view: "Wall", node: "r", box: { left: 0, right: 60 } },
+            { view: "Card", node: "r.0.0.0.0.0", box: { left: 0, right: 20 } },
+            { view: "Face", node: "r.0.0.0.0.0", box: { left: 0, right: 20 } },
+            { view: "Card", node: "r.1.0.0.0.0", box: { left: 40, right: 60 } },
+            { view: "Face", node: "r.1.0.0.0.0", box: { left: 40, right: 60 } },
+          ],
         })
         // The view that plays a nest holds what the nest draws, in its place.
         const nest = yield* corte(root, ["inspect", "tests/fixtures/nest.ts", "--at", "2", "--json"])

@@ -4,8 +4,14 @@ import { assets } from "../../examples/hello-video/settings.ts"
 
 // A film for the CLI's tests that lays out a nest of two shots, 20 by 20, and plays it at half speed.
 
-const Red = Video.view({ name: "Red", view: (h) => h.rect.geometry({ x: 0, y: 0, width: 20, height: 20 }) })
-const Blue = Video.view({ name: "Blue", view: (h) => h.rect.geometry({ x: 0, y: 0, width: 20, height: 20 }) })
+const Red = Video.view({
+  name: "Red",
+  view: (h) => h.rect.geometry({ x: 0, y: 0, width: 20, height: 20 }).style({ fill: "#E05050" }),
+})
+const Blue = Video.view({
+  name: "Blue",
+  view: (h) => h.rect.geometry({ x: 0, y: 0, width: 20, height: 20 }).style({ fill: "#3070E0" }),
+})
 const Screen = Video.view({
   name: "Screen",
   props: Schema.Struct({ playing: Footage.Clip }),

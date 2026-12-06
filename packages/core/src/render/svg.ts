@@ -2301,9 +2301,9 @@ export interface Laid {
   readonly texture?: { readonly node: string; readonly name: string; readonly width: number; readonly height: number }
   /**
    * The view instances it starts, outermost first: each view's name, and what tells its instance
-   * apart from another of the same view, the path of the range Effect UI wraps it in, or this
-   * node's. An instance of several nodes is each of them. Nothing for what a frame built by hand
-   * holds.
+   * apart from another of the same view, the path of the range Effect UI wraps it in where its
+   * nodes sit, or this node's. An instance of several nodes is each of them. Nothing for what a
+   * frame built by hand holds.
    */
   readonly views?: ReadonlyArray<{ readonly name: string; readonly instance: string }>
   /**
@@ -2383,7 +2383,13 @@ export const layout = (scene: Scene.Frame, fonts: Metrics.Fonts): ReadonlyArray<
     const box = drawn === undefined || seen === undefined ? drawn : meet(drawn, seen)
     // The view instances that start here, and what they paint.
     const starts = DrawnBy.of(source)
-    const views = starts.map(({ view, range }) => ({ name: view, instance: range ?? path }))
+    // A range is shared by the nodes at its top, siblings, and by every copy of it a film places,
+    // as a nest played twice: where its nodes sit in this frame tells the copies apart.
+    const parent = path.replace(/[.~][^.~]*$/, "")
+    const views = starts.map(({ view, range }) => ({
+      name: view,
+      instance: range === undefined ? path : `${parent} ${range}`,
+    }))
     const paint = starts.length === 0 ? undefined : paintedOf(node, fonts)
     const reach = paint === undefined ? undefined : through(paint, outside)
     const painted = reach === undefined || seen === undefined ? reach : meet(reach, seen)
