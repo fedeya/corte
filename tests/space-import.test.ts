@@ -1,5 +1,6 @@
 import { expect, it } from "@effect/vitest"
 import { Effect, FileSystem, Path } from "effect"
+import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { Assets, Resvg, Scene, Space } from "corte"
 import { fonts, services, spaceBuild, withGpu } from "./support.ts"
 import * as MeshFiles from "../packages/core/src/internal/mesh-files.ts"
@@ -390,4 +391,379 @@ it.effect("keeps a glTF's base color texture as it's encoded, for its source to 
     expect([...(mesh.image ?? [])]).toEqual([...picture])
     expect([...(mesh.uvs ?? [])]).toEqual([...coordinates])
   }),
+)
+
+// The picture a rusty material's metal and roughness are in.
+const rust = new Uint8Array([137, 80, 78, 71, 1, 2, 3, 4])
+
+// Six primitives of one mesh, each the quad again: two of a lacquered plastic, one unlit, one with
+// no material, or rusty too when `rustTwice`, one whose metal and roughness a texture holds, by
+// `texCoord`, and one whose coat a texture holds.
+const surfaced = (options: { readonly rustTwice?: boolean; readonly texCoord?: number } = {}) => {
+  const positions = new Float32Array([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0])
+  const indices = new Uint16Array([0, 1, 2, 0, 2, 3])
+  const coordinates = new Float32Array([0.25, 0.5, 0.25, 0.5, 0.25, 0.5, 0.25, 0.5])
+  const parts = [positions, indices, coordinates, rust]
+  const offsets = [0]
+  for (const [index, part] of parts.entries()) offsets.push((offsets[index] ?? 0) + Math.ceil(part.byteLength / 4) * 4)
+  const binary = new Uint8Array(offsets[parts.length] ?? 0)
+  parts.forEach((part, index) =>
+    binary.set(new Uint8Array(part.buffer, part.byteOffset, part.byteLength), offsets[index] ?? 0),
+  )
+  const primitive = (material?: number) => ({
+    attributes: { POSITION: 0, ...(material === 2 ? { TEXCOORD_0: 2 } : {}) },
+    indices: 1,
+    ...(material === undefined ? {} : { material }),
+  })
+  const document = {
+    asset: { version: "2.0" },
+    meshes: [
+      {
+        primitives: [
+          primitive(0),
+          primitive(0),
+          primitive(1),
+          primitive(options.rustTwice === true ? 2 : undefined),
+          primitive(2),
+          primitive(3),
+        ],
+      },
+    ],
+    materials: [
+      {
+        name: "Lacquer",
+        pbrMetallicRoughness: { metallicFactor: 0, roughnessFactor: 0.4 },
+        extensions: { KHR_materials_clearcoat: { clearcoatFactor: 0.8, clearcoatRoughnessFactor: 0.1 } },
+      },
+      { name: "Screen", extensions: { KHR_materials_unlit: {} } },
+      {
+        name: "Rust",
+        pbrMetallicRoughness: {
+          roughnessFactor: 0.5,
+          metallicRoughnessTexture: {
+            index: 0,
+            ...(options.texCoord === undefined ? {} : { texCoord: options.texCoord }),
+          },
+        },
+      },
+      {
+        pbrMetallicRoughness: { metallicFactor: 0, roughnessFactor: 0.7 },
+        extensions: {
+          KHR_materials_clearcoat: {
+            clearcoatFactor: 1,
+            clearcoatTexture: { index: 0 },
+            clearcoatRoughnessFactor: 0.2,
+          },
+        },
+      },
+    ],
+    textures: [{ source: 0 }],
+    images: [{ bufferView: 3, mimeType: "image/png" }],
+    accessors: [
+      { bufferView: 0, componentType: 5126, count: 4, type: "VEC3" },
+      { bufferView: 1, componentType: 5123, count: 6, type: "SCALAR" },
+      { bufferView: 2, componentType: 5126, count: 4, type: "VEC2" },
+    ],
+    bufferViews: parts.map((part, index) => ({
+      buffer: 0,
+      byteOffset: offsets[index] ?? 0,
+      byteLength: part.byteLength,
+    })),
+    buffers: [{ byteLength: binary.byteLength }],
+  }
+  return glbOf(JSON.stringify(document), binary)
+}
+
+it.effect("reads what a glTF's surfaces are made of: metal, roughness, clear coat and unlit", () =>
+  Effect.gen(function* () {
+    const mesh = yield* MeshFiles.glb(surfaced())
+    const lacquer = { roughness: 0.4, metalness: 0, coat: { strength: 0.8, roughness: 0.1 } }
+    expect(mesh.surfaces).toEqual([
+      // A surface a primitive, even two of one material, so each is sorted by where it is.
+      { triangles: 2, name: "Lacquer", material: lacquer },
+      { triangles: 2, name: "Lacquer", material: lacquer },
+      { triangles: 2, name: "Screen", material: { unlit: true } },
+      { triangles: 2 },
+      // Metal and roughness from a texture are its finish, read pixel by pixel, times the factors,
+      // glTF's 1 where unsaid.
+      { triangles: 2, name: "Rust", material: { roughness: 0.5, metalness: 1 }, finish: rust },
+      // A coat from a texture varies across a surface, which a material can't say: unsaid rather
+      // than guessed from the factor the texture scales.
+      { triangles: 2, material: { roughness: 0.7, metalness: 0 } },
+    ])
+    // One picture, however many surfaces use it.
+    const twice = yield* MeshFiles.glb(surfaced({ rustTwice: true }))
+    expect(twice.surfaces?.[4]?.finish).toBe(twice.surfaces?.[3]?.finish)
+    // A texture read by other texture coordinates can't be painted: matte, not a dull metal.
+    const other = yield* MeshFiles.glb(surfaced({ texCoord: 1 }))
+    expect(other.surfaces?.[4]).toEqual({ triangles: 2, name: "Rust" })
+    // Sized, a model keeps them.
+    expect(MeshFiles.fit(mesh, { size: 2 }).surfaces).toEqual(mesh.surfaces)
+    // A material that says nothing is glTF's default: all metal, all rough.
+    const { binary, document } = quad()
+    expect((yield* MeshFiles.glb(glbOf(JSON.stringify(document()), binary))).surfaces).toEqual([
+      { triangles: 2, material: { roughness: 1, metalness: 1 } },
+    ])
+  }),
+)
+
+it.effect("combines meshes keeping what each one's surfaces are made of, each part's material over them", () =>
+  Effect.gen(function* () {
+    const lacquered = yield* MeshFiles.glb(surfaced())
+    const box = Space.box()
+    const combined = Space.combine([
+      { mesh: box },
+      { mesh: lacquered, material: { metalness: 1 } },
+      { mesh: box, material: { emission: 2 } },
+    ])
+    const metal = { roughness: 0.4, metalness: 1, coat: { strength: 0.8, roughness: 0.1 } }
+    expect(combined.surfaces).toEqual([
+      { triangles: 12 },
+      // Each its own, even beside one alike: a thing may make them glass, sorted one by one.
+      { triangles: 2, name: "Lacquer", material: metal },
+      { triangles: 2, name: "Lacquer", material: metal },
+      { triangles: 2, name: "Screen", material: { unlit: true, metalness: 1 } },
+      { triangles: 2, material: { metalness: 1 } },
+      { triangles: 2, name: "Rust", material: { roughness: 0.5, metalness: 1 }, finish: rust },
+      { triangles: 2, material: { roughness: 0.7, metalness: 1 } },
+      { triangles: 12, material: { emission: 2 } },
+    ])
+    // A part's coat goes over a surface's field by field, as the rest of a material does.
+    expect(
+      Space.combine([{ mesh: lacquered, material: { coat: { strength: 0.2 } } }]).surfaces?.[0]?.material?.coat,
+    ).toEqual({ strength: 0.2, roughness: 0.1 })
+    expect(Space.combine([{ mesh: box }, { mesh: box }]).surfaces).toBeUndefined()
+    // A part whose surfaces don't fit it, which drawing it would refuse, counts as one surface:
+    // none of its material moves onto the next part.
+    for (const triangles of [Number.NaN, -1, 1.5, 13]) {
+      expect(
+        Space.combine([
+          { mesh: { ...box, surfaces: [{ triangles, material: { metalness: 1 } }] } },
+          { mesh: box, material: { emission: 2 } },
+        ]).surfaces,
+      ).toEqual([{ triangles: 12 }, { triangles: 12, material: { emission: 2 } }])
+    }
+  }),
+)
+
+it.effect.skipIf(!spaceBuild)(
+  "draws each surface of a mesh as its own material, a thing's over it, exactly as one mesh would be",
+  () =>
+    Effect.gen(function* () {
+      const ball = Space.sphere({ radius: 1, segments: 24, rings: 12 })
+      const shiny: Space.Material = { roughness: 0.2, metalness: 0.6, coat: { strength: 0.5 } }
+      // Split at uneven places, every surface of one material: the same picture as no surfaces.
+      const split: Space.Mesh = {
+        ...ball,
+        surfaces: [
+          { triangles: 37, material: shiny },
+          { triangles: 100, material: shiny },
+          { triangles: ball.triangles.length / 3 - 137, material: shiny },
+        ],
+      }
+      const strip = yield* MeshFiles.glb(bending())
+      const skinned: Space.Mesh = {
+        ...strip,
+        surfaces: [
+          { triangles: 1, material: shiny },
+          { triangles: 3, material: shiny },
+        ],
+      }
+      const glowing = Space.combine([
+        { mesh: Space.box(), position: [-1, 0, 0], material: { emission: 1 } },
+        { mesh: Space.box(), position: [1, 0, 0] },
+      ])
+      const pane = Space.plane({ width: 2, height: 2 })
+      const panes = Space.combine([
+        { mesh: pane, position: [0, 0, 0.5], color: "#FF0000", material: { opacity: 0.6 } },
+        { mesh: pane, position: [0, 0, -0.5], color: "#0000FF", material: { opacity: 0.6 } },
+      ])
+      // Alike and opaque, until a thing makes them glass.
+      const sheets = Space.combine([
+        { mesh: pane, position: [0, 0, 0.5], color: "#FF0000", material: { roughness: 0.5 } },
+        { mesh: pane, position: [0, 0, -0.5], color: "#0000FF", material: { roughness: 0.5 } },
+      ])
+      const World = Space.source("World", { meshes: { ball, split, strip, skinned, glowing, panes, sheets } })
+      const drawer = yield* World.prepare
+      const draw = (things: ReadonlyArray<Space.Thing>) =>
+        Effect.gen(function* () {
+          const canvas = { width: 80, height: 80, rgba: new Uint8Array(80 * 80 * 4) }
+          yield* drawer.fill(canvas, {
+            camera: { position: [0, 1, 6], target: [0, 0.5, 0], projection: { kind: "perspective", fov: 40 } },
+            light: { direction: [-1, 1, 1], ambient: 0.2 },
+            sky: { zenith: "#3060FF", horizon: "#FFFFFF", ground: "#202020" },
+            things,
+          })
+          return canvas
+        })
+      const whole = yield* draw([{ mesh: "ball", color: "#C04020", material: shiny }])
+      expect((yield* draw([{ mesh: "split", color: "#C04020" }])).rgba).toEqual(whole.rgba)
+      const bent = { color: "#C04020", animation: { clip: "bend", time: 0.6 } } as const
+      expect((yield* draw([{ mesh: "skinned", ...bent }])).rgba).toEqual(
+        (yield* draw([{ mesh: "strip", ...bent, material: shiny }])).rgba,
+      )
+      // The left box glows of its own and the right one doesn't, until a thing's material says so.
+      const dark = { direction: [0, 0, -1], ambient: 0 } as const
+      const lit = (material?: Space.Material) =>
+        Effect.gen(function* () {
+          const canvas = { width: 80, height: 40, rgba: new Uint8Array(80 * 40 * 4) }
+          yield* drawer.fill(canvas, {
+            camera: { position: [0, 0, 6], projection: { kind: "orthographic", height: 4 } },
+            light: dark,
+            things: [{ mesh: "glowing", color: "#FF0000", ...(material === undefined ? {} : { material }) }],
+          })
+          return (x: number) => canvas.rgba[(20 * 80 + x) * 4] ?? 0
+        })
+      // Each box a unit across, ten pixels a unit: the left one at x 30, the right one at 50.
+      const own = yield* lit()
+      expect(own(30)).toBe(255)
+      expect(own(50)).toBe(0)
+      const over = yield* lit({ emission: 0.5 })
+      expect(over(30)).toBeGreaterThan(100)
+      expect(over(30)).toBeLessThan(160)
+      expect(over(50)).toBe(over(30))
+
+      // Two panes of glass in one mesh, blended back to front by where each is, from either side.
+      const seen = (z: number, thing: Space.Thing) =>
+        Effect.gen(function* () {
+          const canvas = { width: 20, height: 20, rgba: new Uint8Array(20 * 20 * 4) }
+          yield* drawer.fill(canvas, {
+            camera: { position: [0, 0, z], target: [0, 0, 0], projection: { kind: "orthographic", height: 4 } },
+            light: { direction: [0, 0, Math.sign(z)], ambient: 1 },
+            background: "#000000",
+            things: [thing],
+          })
+          const [red = 0, , blue = 0] = canvas.rgba.subarray((10 * 20 + 10) * 4)
+          return { red, blue }
+        })
+      const glass = [
+        { mesh: "panes", color: "#FFFFFF" },
+        { mesh: "sheets", color: "#FFFFFF", material: { opacity: 0.6 } },
+      ] as const
+      for (const thing of glass) {
+        const front = yield* seen(6, thing)
+        expect(front.red).toBeGreaterThan(front.blue + 30)
+        const back = yield* seen(-6, thing)
+        expect(back.blue).toBeGreaterThan(back.red + 30)
+      }
+
+      // Surfaces that count more triangles than the mesh has say so, and so does a material that
+      // isn't one, which no type checker saw.
+      const refused = (surfaces: ReadonlyArray<Space.Surface>) =>
+        Effect.flip(Space.source("Broken", { meshes: { ball: { ...ball, surfaces } } }).prepare)
+      const broken = yield* refused([{ triangles: 10_000 }])
+      expect(broken.reason).toMatchObject({ _tag: "PartUnreadableError", part: "ball" })
+      expect(broken.message).toContain(`Cannot load "ball": Its surfaces count 10000 triangles`)
+      const wrong = yield* refused([{ triangles: 1, material: JSON.parse(`{ "roughness": 2 }`) }])
+      expect(wrong.message).toContain(`Surface 0's material is wrong`)
+      expect(wrong.message).toContain(`roughness`)
+    }).pipe(Effect.provide(withGpu)),
+)
+
+it.effect.skipIf(!spaceBuild)(
+  "reads a surface's finish pixel by pixel, and a thing's materials by its surfaces' names",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const path = yield* Path.Path
+      const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
+      const directory = yield* fs.makeTempDirectoryScoped()
+      // A PNG of `colors` side by side, each two pixels wide and one high.
+      const picture = Effect.fnUntraced(function* (name: string, ...colors: ReadonlyArray<string>) {
+        const file = path.join(directory, `${name}.png`)
+        const inputs = colors.flatMap((color) => ["-f", "lavfi", "-i", `color=c=${color}:s=2x1`])
+        const joined = colors.length > 1 ? ["-filter_complex", `hstack=inputs=${colors.length}`] : []
+        yield* spawner.exitCode(
+          ChildProcess.make("ffmpeg", ["-v", "error", ...inputs, ...joined, "-frames:v", "1", file]),
+        )
+        return yield* fs.readFile(file)
+      })
+      // Green the roughness, blue the metalness: half as rough, all metal, and on the right no metal.
+      const even = yield* picture("even", "0x0080FF")
+      const split = yield* picture("split", "0x0080FF", "0x008000")
+      const card = Space.plane({ width: 2, height: 2 })
+      const made: Space.Material = { roughness: 0.8, metalness: 0.5 }
+      // Named by their parts, however many triangles each takes: a rounded body has hundreds.
+      const car = Space.combine([
+        { mesh: Space.box({ radius: 0.2 }), position: [-1, 0, 0], name: "Paint" },
+        { mesh: Space.box(), position: [1, 0, 0], name: "Tires" },
+      ])
+      expect(car.surfaces?.map(({ triangles, name }) => [triangles > 12, name])).toEqual([
+        [true, "Paint"],
+        [false, "Tires"],
+      ])
+      const World = Space.source("Finished", {
+        meshes: {
+          card,
+          even: { ...card, surfaces: [{ triangles: 2, material: made, finish: even }] },
+          split: { ...card, surfaces: [{ triangles: 2, material: made, finish: split }] },
+          car,
+        },
+      })
+      const drawer = yield* World.prepare
+      // The card ten pixels a unit, across x from 30 to 50, row 20.
+      const draw = (thing: Space.Thing) =>
+        Effect.gen(function* () {
+          const canvas = { width: 80, height: 40, rgba: new Uint8Array(80 * 40 * 4) }
+          yield* drawer.fill(canvas, {
+            camera: { position: [0, 0, 6], projection: { kind: "orthographic", height: 4 } },
+            light: { direction: [0, 0.3, 1], ambient: 0.3 },
+            sky: { zenith: "#3060FF", horizon: "#FFFFFF", ground: "#202020" },
+            things: [thing],
+          })
+          return (x: number) => [...canvas.rgba.subarray((20 * 80 + x) * 4, (20 * 80 + x) * 4 + 3)]
+        })
+      const near = (a: ReadonlyArray<number>, b: ReadonlyArray<number>) =>
+        a.every((value, index) => Math.abs(value - (b[index] ?? 0)) <= 1)
+      // An even finish draws as its values times the material's would, said whole.
+      const finished = yield* draw({ mesh: "even", color: "#C04020" })
+      const said = yield* draw({
+        mesh: "card",
+        color: "#C04020",
+        material: { roughness: (0.8 * 0x80) / 255, metalness: 0.5 },
+      })
+      expect(near(finished(40), said(40))).toBe(true)
+      expect(near(finished(40), (yield* draw({ mesh: "card", color: "#C04020", material: made }))(40))).toBe(false)
+      // A finish varies across: metal on the left, none on the right, unless the thing says.
+      const varied = yield* draw({ mesh: "split", color: "#C04020" })
+      expect(near(varied(33), varied(46))).toBe(false)
+      const plain = yield* draw({ mesh: "split", color: "#C04020", material: { metalness: 0 } })
+      expect(near(plain(33), plain(46))).toBe(true)
+
+      // A thing's materials by name: the tires glow and the paint doesn't, the thing's material
+      // under both.
+      const dark = (thing: Omit<Space.Thing, "mesh" | "color">) =>
+        Effect.gen(function* () {
+          const canvas = { width: 80, height: 40, rgba: new Uint8Array(80 * 40 * 4) }
+          yield* drawer.fill(canvas, {
+            camera: { position: [0, 0, 6], projection: { kind: "orthographic", height: 4 } },
+            light: { direction: [0, 0, -1], ambient: 0 },
+            things: [{ mesh: "car", color: "#FF0000", ...thing }],
+          })
+          return (x: number) => canvas.rgba[(20 * 80 + x) * 4] ?? 0
+        })
+      const tires = yield* dark({ materials: { Tires: { emission: 1 } } })
+      expect([tires(30), tires(50)]).toEqual([0, 255])
+      const both = yield* dark({ material: { emission: 0.5 }, materials: { Tires: { emission: 1 } } })
+      expect(both(30)).toBeGreaterThan(100)
+      expect(both(30)).toBeLessThan(160)
+      expect(both(50)).toBe(255)
+      const unknown = yield* Effect.flip(dark({ materials: { Tyres: { emission: 1 } } }))
+      expect(unknown.message).toContain(
+        `The mesh "car" has no surface named "Tyres"; its surfaces are named Paint, Tires`,
+      )
+      // A coat all over reaches the tires unless they take it off, as the guide's car does.
+      const bare = yield* draw({ mesh: "car", color: "#303030", material: { roughness: 0.6 } })
+      const coated = (tires: Space.Material) =>
+        draw({
+          mesh: "car",
+          color: "#303030",
+          material: { roughness: 0.6, coat: { strength: 1 } },
+          materials: { Tires: tires },
+        })
+      expect(near((yield* coated({}))(50), bare(50))).toBe(false)
+      expect(near((yield* coated({ coat: { strength: 0 } }))(50), bare(50))).toBe(true)
+      const nameless = yield* Effect.flip(draw({ mesh: "card", color: "#FFFFFF", materials: { Tires: {} } }))
+      expect(nameless.message).toContain(`none of its surfaces has a name`)
+    }).pipe(Effect.provide(withGpu)),
 )

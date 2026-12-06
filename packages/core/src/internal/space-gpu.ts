@@ -1,9 +1,12 @@
 import * as Effect from "effect/Effect"
 import * as Pixels from "../pixels.ts"
-import type { Exposures, Group, Mesh, Texture, Thing, World } from "../space.ts"
+import * as Result from "effect/Result"
+import type { Exposures, Group, Material, Mesh, Texture, Thing, World } from "../space.ts"
 import { Gpu, type GpuError } from "./gpu.ts"
+import { InvalidSurfacesError, SpaceError } from "./space-errors.ts"
 import * as M from "./space-math.ts"
 import { pose } from "./space-skin.ts"
+import { materialOver, pieceOf, runsOf } from "./space-surfaces.ts"
 
 // The adapter between Space and the GPU it draws on (`gpu.ts`). TypeScript places the things,
 // nested groups and all, poses their skeletons, works out the camera's matrices and the boxes the
@@ -78,10 +81,24 @@ const boundsOf = (mesh: Mesh) => {
   return { low, high }
 }
 
-interface Staged {
+/**
+ * A surface of a mesh, staged as a mesh of its own: its name, what it's made of, whether a finish
+ * is read for it pixel by pixel, and its box's corners.
+ */
+interface Piece {
   readonly index: number
-  readonly mesh: Mesh
+  readonly name?: string
+  readonly material?: Material
+  readonly finished: boolean
   readonly corners: ReadonlyArray<M.Vec>
+}
+
+interface Staged {
+  readonly mesh: Mesh
+  /** Its surfaces, each staged as a mesh of its own, with what it's made of. */
+  readonly pieces: ReadonlyArray<Piece>
+  /** Its surfaces' names, as a thing's `materials` name them. */
+  readonly names: ReadonlySet<string>
   /** The texture of its own, from its file, that it's painted with when a thing names none. */
   readonly texture: number
 }
@@ -90,6 +107,10 @@ interface Staged {
 const CASTS_SHADOW = 1
 const MIRRORED = 2
 const CLEAR = 4
+
+// What a surface's finish scales, in a thing's row.
+const FINISH_ROUGHNESS = 1
+const FINISH_METALNESS = 2
 
 interface Placed {
   readonly corners: ReadonlyArray<M.Vec>
@@ -148,73 +169,94 @@ const flatten = (
       throw new Error(`The mesh "${thing.mesh}" has no skin to play "${thing.animation.clip}" on`)
     }
     const { normal, mirrored } = M.normalsOf(matrix)
-    const material = thing.material
-    const opacity = material?.opacity ?? 1
-    const clear = opacity < 1
-    const shiny =
-      material !== undefined && (material.roughness !== undefined || material.metalness !== undefined || clear)
-    const casts = thing.shadow ?? opacity >= 0.5
     const m = (index: number) => matrix[index] ?? 0
     const n = (index: number) => normal[index] ?? 0
     const [r, g, b] = M.channels(thing.color)
-    const corners = staged.corners.map(([x, y, z]): M.Vec => [
-      m(0) * x + m(1) * y + m(2) * z + m(3),
-      m(4) * x + m(5) * y + m(6) * z + m(7),
-      m(8) * x + m(9) * y + m(10) * z + m(11),
-    ])
-    const center = corners.reduce<M.Vec>(
-      (sum, [x, y, z]) => [sum[0] + x / 8, sum[1] + y / 8, sum[2] + z / 8],
-      [0, 0, 0],
-    )
-    frame.placed.push({
-      row: [
-        staged.index,
-        texture,
-        (casts ? CASTS_SHADOW : 0) | (mirrored ? MIRRORED : 0) | (clear ? CLEAR : 0),
-        0,
-        m(0),
-        m(1),
-        m(2),
-        m(3),
-        m(4),
-        m(5),
-        m(6),
-        m(7),
-        m(8),
-        m(9),
-        m(10),
-        m(11),
-        // The normal matrix's rows, their fourth floats free for the clear coat.
-        n(0),
-        n(1),
-        n(2),
-        material?.coat === undefined ? 0 : (material.coat.strength ?? 1),
-        n(3),
-        n(4),
-        n(5),
-        material?.coat?.roughness ?? 0.03,
-        n(6),
-        n(7),
-        n(8),
-        0,
-        r,
-        g,
-        b,
-        opacity,
-        shiny ? (material.roughness ?? 0.5) : 1,
-        material?.metalness ?? 0,
-        material?.emission ?? 0,
-        material?.toon ?? 0,
-        skinBase,
-        mesh.skin === undefined ? 0 : 1,
-        shiny ? 1 : 0,
-        material?.unlit === true ? 1 : 0,
-      ],
-      corners,
-      casts,
-      clear,
-      center,
-    })
+    const named = thing.materials ?? {}
+    for (const key of Object.keys(named)) {
+      if (staged.names.has(key)) continue
+      const names = [...staged.names]
+      throw new Error(
+        `The mesh "${thing.mesh}" has no surface named "${key}"; ${names.length === 0 ? "none of its surfaces has a name" : `its surfaces are named ${names.join(", ")}`}`,
+      )
+    }
+    // Each of its surfaces drawn as a thing of its own, where its own box is, the thing's material
+    // over the surface's, and its material for the surface's name over both.
+    for (const piece of staged.pieces) {
+      const corners = piece.corners.map(([x, y, z]): M.Vec => [
+        m(0) * x + m(1) * y + m(2) * z + m(3),
+        m(4) * x + m(5) * y + m(6) * z + m(7),
+        m(8) * x + m(9) * y + m(10) * z + m(11),
+      ])
+      const center = corners.reduce<M.Vec>(
+        (sum, [x, y, z]) => [sum[0] + x / 8, sum[1] + y / 8, sum[2] + z / 8],
+        [0, 0, 0],
+      )
+      const outer = materialOver(piece.name === undefined ? undefined : named[piece.name], thing.material)
+      const material = materialOver(outer, piece.material)
+      // A finish is read for what the thing doesn't say itself, times the surface's own, 1 unsaid.
+      const reads = !piece.finished
+        ? 0
+        : (outer?.roughness === undefined ? FINISH_ROUGHNESS : 0) |
+          (outer?.metalness === undefined ? FINISH_METALNESS : 0)
+      const opacity = material?.opacity ?? 1
+      const clear = opacity < 1
+      const shiny =
+        reads !== 0 ||
+        (material !== undefined && (material.roughness !== undefined || material.metalness !== undefined || clear))
+      const roughness = reads & FINISH_ROUGHNESS ? (material?.roughness ?? 1) : shiny ? (material?.roughness ?? 0.5) : 1
+      const metalness = reads & FINISH_METALNESS ? (material?.metalness ?? 1) : (material?.metalness ?? 0)
+      const casts = thing.shadow ?? opacity >= 0.5
+      frame.placed.push({
+        row: [
+          piece.index,
+          texture,
+          (casts ? CASTS_SHADOW : 0) | (mirrored ? MIRRORED : 0) | (clear ? CLEAR : 0),
+          0,
+          m(0),
+          m(1),
+          m(2),
+          m(3),
+          m(4),
+          m(5),
+          m(6),
+          m(7),
+          m(8),
+          m(9),
+          m(10),
+          m(11),
+          // The normal matrix's rows, their fourth floats the clear coat and what the finish scales.
+          n(0),
+          n(1),
+          n(2),
+          material?.coat === undefined ? 0 : (material.coat.strength ?? 1),
+          n(3),
+          n(4),
+          n(5),
+          material?.coat?.roughness ?? 0.03,
+          n(6),
+          n(7),
+          n(8),
+          reads,
+          r,
+          g,
+          b,
+          opacity,
+          roughness,
+          metalness,
+          material?.emission ?? 0,
+          material?.toon ?? 0,
+          skinBase,
+          mesh.skin === undefined ? 0 : 1,
+          shiny ? 1 : 0,
+          material?.unlit === true ? 1 : 0,
+        ],
+        corners,
+        casts,
+        clear,
+        center,
+      })
+    }
   }
 }
 
@@ -489,12 +531,14 @@ const frameOf = (
 /**
  * Gets a source's meshes and textures onto the GPU, and returns how it draws a world, or the
  * average of its exposures, into a canvas, with the frame's own textures, its inputs, by name.
+ * `own` are the pictures meshes hold, by mesh, and `finishes` their surfaces' finishes, decoded.
  */
 export const stage = Effect.fnUntraced(function* (
   source: string,
   meshes: Readonly<Record<string, Mesh>>,
   textures: Readonly<Record<string, Texture>>,
   own: Readonly<Record<string, Texture>>,
+  finishes: ReadonlyMap<Uint8Array, Texture>,
 ) {
   const failed = failedSource(source)
   const gpu = yield* Gpu
@@ -511,19 +555,52 @@ export const stage = Effect.fnUntraced(function* (
     )
   const pictures = new Map<string, number>()
   for (const [name, texture] of Object.entries(textures)) pictures.set(name, yield* add(texture))
+  // Each finish once, however many surfaces read it.
+  const finished = new Map<Uint8Array, number>()
   const staged = new Map<string, Staged>()
   for (const [name, mesh] of Object.entries(meshes)) {
-    const index = yield* staging
-      .addMesh(interleave(mesh), mesh.triangles, mesh.doubleSided === true)
-      .pipe(Effect.mapError(failed))
-    const { low, high } = boundsOf(mesh)
-    const corners = [0, 1, 2, 3, 4, 5, 6, 7].map((bits): M.Vec => [
-      (bits & 1 ? high[0] : low[0]) ?? 0,
-      (bits & 2 ? high[1] : low[1]) ?? 0,
-      (bits & 4 ? high[2] : low[2]) ?? 0,
-    ])
+    const runs = runsOf(mesh)
+    if (Result.isFailure(runs)) {
+      const cause = new SpaceError({ reason: new InvalidSurfacesError({ issue: runs.failure }) })
+      return yield* new Pixels.SourceError({ source, reason: new Pixels.PartUnreadableError({ part: name, cause }) })
+    }
+    const cornersOf = (part: Mesh) => {
+      const { low, high } = boundsOf(part)
+      return [0, 1, 2, 3, 4, 5, 6, 7].map((bits): M.Vec => [
+        (bits & 1 ? high[0] : low[0]) ?? 0,
+        (bits & 2 ? high[1] : low[1]) ?? 0,
+        (bits & 4 ? high[2] : low[2]) ?? 0,
+      ])
+    }
+    // A skinned surface can be bent anywhere its skeleton reaches: it keeps the whole mesh's box.
+    const whole = cornersOf(mesh)
+    const pieces: Array<Piece> = []
+    const names = new Set<string>()
+    for (const run of runs.success) {
+      const piece = pieceOf(mesh, run)
+      // A finish needs texture coordinates to be painted by; without them it goes unread.
+      let finish = -1
+      const bytes = mesh.uvs === undefined ? undefined : run.finish
+      const decoded = bytes === undefined ? undefined : finishes.get(bytes)
+      if (bytes !== undefined && decoded !== undefined) {
+        finish = finished.get(bytes) ?? (yield* add(decoded))
+        finished.set(bytes, finish)
+      }
+      const index = yield* staging
+        .addMesh(interleave(piece), piece.triangles, mesh.doubleSided === true, finish)
+        .pipe(Effect.mapError(failed))
+      const corners = mesh.skin === undefined ? cornersOf(piece) : whole
+      if (run.name !== undefined) names.add(run.name)
+      pieces.push({
+        index,
+        corners,
+        finished: finish >= 0,
+        ...(run.name === undefined ? {} : { name: run.name }),
+        ...(run.material === undefined ? {} : { material: run.material }),
+      })
+    }
     const picture = own[name]
-    staged.set(name, { index, mesh, corners, texture: picture === undefined ? -1 : yield* add(picture) })
+    staged.set(name, { mesh, pieces, names, texture: picture === undefined ? -1 : yield* add(picture) })
   }
   return Effect.fnUntraced(function* (canvas: Pixels.Canvas, shot: World | Exposures, inputs: Pixels.Inputs) {
     const worlds = "exposures" in shot ? shot.exposures : [shot]

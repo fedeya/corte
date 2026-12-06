@@ -2,12 +2,14 @@ import * as Effect from "effect/Effect"
 import * as FileSystem from "effect/FileSystem"
 import * as Path from "effect/Path"
 import * as Predicate from "effect/Predicate"
+import * as Result from "effect/Result"
 import * as Schema from "effect/Schema"
 import * as Stream from "effect/Stream"
 import * as ChildProcess from "effect/process/ChildProcess"
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner"
 import { FfmpegUnavailableError } from "./internal/ffmpeg.ts"
 import {
+  InvalidSurfacesError,
   MeshUnreadableError,
   SpaceError,
   TextureDecodeError,
@@ -17,6 +19,7 @@ import {
 import { load } from "./internal/mesh-files.ts"
 import * as Gpu from "./internal/space-gpu.ts"
 import * as M from "./internal/space-math.ts"
+import { materialOver, type Run, runsOf, surfaceOf } from "./internal/space-surfaces.ts"
 import * as Pixels from "./pixels.ts"
 import { Color } from "./scene.ts"
 
@@ -49,6 +52,13 @@ export interface Mesh {
    * either way or leave holes to look through. Imported meshes are, and so are planes.
    */
   readonly doubleSided?: boolean
+  /**
+   * What its triangles are made of, run by run: the first surface is its first `triangles`
+   * triangles, the next the ones after them, and so on; triangles past the last surface have
+   * nothing of their own. A glTF file's are read from its materials, a car's lacquered body apart
+   * from its rubber tires, and `combine` keeps each part's.
+   */
+  readonly surfaces?: ReadonlyArray<Surface>
   /** A skeleton its vertices follow, as a model's character walks: read from glTF files. */
   readonly skin?: Skin
   /**
@@ -61,6 +71,29 @@ export interface Mesh {
    * fits a skinned mesh without moving the vertices its skeleton expects.
    */
   readonly placed?: ReadonlyArray<number>
+}
+
+/**
+ * A run of a mesh's triangles and what they're made of, as a glTF model's parts are: its body,
+ * its tires, its glass. A thing's `material` goes over every surface's, field by field, and its
+ * `materials` over the surfaces of one `name`.
+ *
+ * @category meshes
+ */
+export interface Surface {
+  /** How many triangles it takes, after the ones the surfaces before it took. */
+  readonly triangles: number
+  /** What its file calls what it's made of, as `materials` names it: `"Tires"`, `"Paint"`. */
+  readonly name?: string
+  readonly material?: Material
+  /**
+   * Its roughness and metalness pixel by pixel, as a glTF material's metallic-roughness texture
+   * holds them: a picture encoded as a PNG or a JPEG, painted by the mesh's texture coordinates,
+   * whose green is the roughness and blue the metalness, times the material's own when it says
+   * them. Rust on a bumper, worn paint. A thing whose `material` or `materials` say a roughness or
+   * a metalness sets that one all over, and the picture's goes unread.
+   */
+  readonly finish?: Uint8Array
 }
 
 /**
@@ -902,12 +935,21 @@ export interface Part {
   readonly scale?: number | Vec3
   /** Its color, which its own colors are tinted by: white by default. */
   readonly color?: string
+  /** What it's made of, over what its mesh's surfaces are made of, field by field. */
+  readonly material?: Material
+  /**
+   * The name of every surface it brings, over the names they had, as a thing's `materials` reach
+   * it: `"Tires"`. However its mesh changes, the name stays on its triangles.
+   */
+  readonly name?: string
 }
 
 /**
- * Meshes put together into one, each part placed and colored: a character built from boxes, a
- * tree from a trunk and a crown. One mesh draws as one thing, so a crowd of a thousand built from
- * one costs a thousand things, not a thousand times its parts. Texture coordinates come along.
+ * Meshes put together into one, each part placed, colored and made of its own material: a
+ * character built from boxes, a tree from a trunk and a crown, a car's lacquered body on rubber
+ * wheels. One mesh draws as one thing, so a crowd of a thousand built from one costs a thousand
+ * things, not a thousand times its parts, though a part of its own material is drawn apart.
+ * Texture coordinates and its meshes' surfaces come along.
  *
  * @category meshes
  */
@@ -917,8 +959,25 @@ export const combine = (parts: ReadonlyArray<Part>): Mesh => {
   const colors: Array<number> = []
   const uvs: Array<number> = []
   const triangles: Array<number> = []
+  const surfaces: Array<Surface> = []
   let doubleSided = false
   for (const part of parts) {
+    // Its mesh's surfaces, each under the part's own material; surfaces that don't fit their mesh,
+    // which drawing it would refuse, count as none, so nothing moves onto another part.
+    const runs = runsOf(part.mesh)
+    const own: ReadonlyArray<Run> = Result.isSuccess(runs)
+      ? runs.success
+      : [{ from: 0, to: part.mesh.triangles.length / 3 }]
+    for (const { material: inner, ...run } of own) {
+      const material = materialOver(part.material, inner)
+      surfaces.push(
+        surfaceOf({
+          ...run,
+          ...(part.name === undefined ? {} : { name: part.name }),
+          ...(material === undefined ? {} : { material }),
+        }),
+      )
+    }
     const matrix = M.affine(part)
     const { normal, mirrored } = M.normalsOf(matrix)
     const m = (index: number) => matrix[index] ?? 0
@@ -966,6 +1025,7 @@ export const combine = (parts: ReadonlyArray<Part>): Mesh => {
     uvs: Float32Array.from(uvs),
     triangles: Uint32Array.from(triangles),
     ...(doubleSided ? { doubleSided } : {}),
+    ...(surfaces.some((surface) => Object.keys(surface).length > 1) ? { surfaces } : {}),
   }
 }
 
@@ -974,6 +1034,7 @@ export const combine = (parts: ReadonlyArray<Part>): Mesh => {
 export {
   InvalidGltfError,
   InvalidObjError,
+  InvalidSurfacesError,
   MeshUnreadableError,
   SpaceError,
   TextureDecodeError,
@@ -984,6 +1045,18 @@ export {
 export { FfmpegUnavailableError } from "./internal/ffmpeg.ts"
 
 const spaceError = (reason: SpaceError["reason"]) => new SpaceError({ reason })
+
+/** What's wrong with a mesh's surfaces, if anything: their count, or a material that isn't one. */
+const surfacesIssue = (mesh: Mesh): string | undefined => {
+  const runs = runsOf(mesh)
+  if (Result.isFailure(runs)) return runs.failure
+  for (const [index, { material }] of (mesh.surfaces ?? []).entries()) {
+    if (material === undefined) continue
+    const decoded = Schema.decodeResult(Material)(material)
+    if (Result.isFailure(decoded)) return `Surface ${index}'s material is wrong: ${decoded.failure.message}`
+  }
+  return undefined
+}
 
 /**
  * A mesh in a file, read when its source gets ready: OBJ, glTF or GLB, by its extension.
@@ -1293,9 +1366,10 @@ const placed = {
 }
 
 /**
- * What a thing is made of. Without a material it's matte, as chalk or clay. Given `roughness` or
- * `metalness`, or below full `opacity`, it shines, and reflects the sky around it, sharp when
- * smooth and soft when rough; without them it stays matte under its glow, toon bands or coat.
+ * What a thing is made of. Without one, it's matte, as chalk or clay, unless its mesh's surfaces
+ * say otherwise, as a glTF model's do. Given `roughness` or `metalness`, or below full `opacity`,
+ * it shines, and reflects the sky around it, sharp when smooth and soft when rough; without them
+ * it stays matte under its glow, toon bands or coat.
  *
  * @category worlds
  */
@@ -1385,7 +1459,20 @@ export const Thing = Schema.Struct({
   texture: Schema.optionalKey(Schema.NonEmptyString),
   /** Whether it casts a shadow when the lights cast them: true by default. A floor needn't. */
   shadow: Schema.optionalKey(Schema.Boolean),
+  /**
+   * What it's made of. A mesh whose surfaces say what they're made of, as a glTF model's do, is
+   * drawn as they say; this goes over each of them, field by field: `{ metalness: 1 }` makes the
+   * whole model metal and keeps each surface's roughness and coat.
+   */
   material: Schema.optionalKey(Material),
+  /**
+   * What the surfaces of each name are made of, over what they say and over `material`, field by
+   * field: `{ Tires: { roughness: 1 } }` makes a car's tires rubber and leaves its paint alone.
+   * What `material` says reaches them too unless this says it again: under a coat all over, the
+   * tires' `coat: { strength: 0 }` takes it off. A name its mesh's surfaces don't have fails,
+   * saying which they have. A glTF's names are its materials'; `combine` names a part's.
+   */
+  materials: Schema.optionalKey(Schema.Record(Schema.String, Material)),
   /**
    * For a mesh with a skin: the clip its skeleton plays, by name, and how far into it, in
    * seconds; it loops. Without it the mesh stands as it was bound.
@@ -1841,33 +1928,46 @@ export const source = <const Names extends string>(
               )
             : texture
       }
-      // A mesh's own picture, from its file, decoded as images are.
-      const own: Record<string, Texture> = {}
-      for (const [key, mesh] of Object.entries(loaded)) {
-        if (mesh.image === undefined) continue
-        const bytes = mesh.image
-        own[key] = yield* Effect.scoped(
+      // A picture a mesh holds, encoded as its file held it, decoded as images are.
+      const decodeHeld = (part: string, bytes: Uint8Array) =>
+        Effect.scoped(
           Effect.gen(function* () {
             const fs = yield* FileSystem.FileSystem
             const path = yield* Path.Path
             const file = yield* fs.makeTempDirectoryScoped({ prefix: "corte-texture-" }).pipe(
               Effect.map((directory) => path.join(directory, "image")),
               Effect.tap((file) => fs.writeFile(file, bytes)),
-              Effect.mapError((cause) => spaceError(new TextureUnreadableError({ path: `${key}'s texture`, cause }))),
+              Effect.mapError((cause) => spaceError(new TextureUnreadableError({ path: part, cause }))),
             )
             return yield* decodeImage({ kind: "image", path: file })
           }),
         ).pipe(
           Effect.mapError(
             (cause) =>
-              new Pixels.SourceError({
-                source: name,
-                reason: new Pixels.PartUnreadableError({ part: `${key}'s texture`, cause }),
-              }),
+              new Pixels.SourceError({ source: name, reason: new Pixels.PartUnreadableError({ part, cause }) }),
           ),
         )
+      const own: Record<string, Texture> = {}
+      const finishes = new Map<Uint8Array, Texture>()
+      for (const [key, mesh] of Object.entries(loaded)) {
+        const issue = surfacesIssue(mesh)
+        if (issue !== undefined) {
+          return yield* new Pixels.SourceError({
+            source: name,
+            reason: new Pixels.PartUnreadableError({
+              part: key,
+              cause: spaceError(new InvalidSurfacesError({ issue })),
+            }),
+          })
+        }
+        if (mesh.image !== undefined) own[key] = yield* decodeHeld(`${key}'s texture`, mesh.image)
+        for (const { finish } of mesh.surfaces ?? []) {
+          if (finish !== undefined && !finishes.has(finish)) {
+            finishes.set(finish, yield* decodeHeld(`${key}'s finish`, finish))
+          }
+        }
       }
-      const draw = yield* Gpu.stage(name, loaded, pictures, own)
+      const draw = yield* Gpu.stage(name, loaded, pictures, own, finishes)
       return {
         fill: (canvas, input, inputs = new Map()) =>
           decode(input).pipe(

@@ -441,7 +441,8 @@ impl Gpu {
         ];
         let scene_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("scene"),
-            bind_group_layouts: &[Some(&frame_layout), Some(&material_layout)],
+            // The thing's picture, then its mesh's finish: roughness and metalness pixel by pixel.
+            bind_group_layouts: &[Some(&frame_layout), Some(&material_layout), Some(&material_layout)],
             immediate_size: 0,
         });
         let premultiplied = wgpu::BlendState {
@@ -497,7 +498,8 @@ impl Gpu {
         let clear = set(true);
         let shadow_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("shadow"),
-            bind_group_layouts: &[Some(&cast_layout), Some(&material_layout)],
+            // The finish goes unread, but is bound all the same, as the scene binds it.
+            bind_group_layouts: &[Some(&cast_layout), Some(&material_layout), Some(&material_layout)],
             immediate_size: 0,
         });
         let shadow = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -822,6 +824,8 @@ struct Mesh {
     indices: wgpu::Buffer,
     count: u32,
     double_sided: bool,
+    /// The texture its roughness (green) and metalness (blue) are read from, pixel by pixel, or -1.
+    finish: i32,
 }
 
 struct Stage {
@@ -1005,6 +1009,7 @@ impl Stage {
                     pass.set_pipeline(pipeline);
                 }
                 pass.set_bind_group(1, material_of(batch.texture)?, &[]);
+                pass.set_bind_group(2, material_of(mesh.finish)?, &[]);
                 pass.set_vertex_buffer(0, mesh.vertices.slice(..));
                 pass.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
                 pass.draw_indexed(0..mesh.count, 0, batch.first..batch.first + batch.count);
@@ -1354,12 +1359,18 @@ impl Renderer {
     }
 
     /// A mesh: twenty floats a vertex (position, normal, texture coordinates, color, a pad, four
-    /// joints and four weights) and three indices a triangle. Its number is the order it was added in.
+    /// joints and four weights) and three indices a triangle, and the texture added before it that
+    /// its roughness (green) and metalness (blue) are read from, or -1. Its number is the order it
+    /// was added in.
     #[napi]
-    pub fn add_mesh(&self, vertices: Float32Array, indices: Uint32Array, double_sided: bool) -> Result<u32> {
+    pub fn add_mesh(&self, vertices: Float32Array, indices: Uint32Array, double_sided: bool, finish: i32) -> Result<u32> {
         let gpu = gpu()?;
         if vertices.len() % VERTEX_FLOATS != 0 || indices.len() % 3 != 0 {
             return Err(failure("a mesh needs twenty floats a vertex and three indices a triangle"));
+        }
+        let textures = self.stage.materials.read().map_err(|_| failure("the textures are unusable after a panic"))?.len();
+        if finish < -1 || finish >= textures as i32 {
+            return Err(failure(format!("no texture {finish} to read a mesh's finish from; there are {textures}")));
         }
         let vertices = gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("vertices"),
@@ -1373,7 +1384,7 @@ impl Renderer {
             usage: wgpu::BufferUsages::INDEX,
         });
         let mut meshes = self.stage.meshes.write().map_err(|_| failure("the meshes are unusable after a panic"))?;
-        meshes.push(Mesh { vertices, indices, count, double_sided });
+        meshes.push(Mesh { vertices, indices, count, double_sided, finish });
         Ok(meshes.len() as u32 - 1)
     }
 
