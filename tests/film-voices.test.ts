@@ -3,7 +3,7 @@ import { ConfigProvider, Duration, Effect, FileSystem, Layer } from "effect"
 import { stereoPcm16 } from "./fixtures/wav.ts"
 import { assets } from "../examples/hello-video/settings.ts"
 import { Composition, Film, Mix, Moment, Speech, Video } from "corte"
-import { clipsOf } from "./fixtures/mix.ts"
+import { clipsOf, stripsOf } from "./fixtures/mix.ts"
 import { services } from "./support.ts"
 
 // A film's voices: roles cast by Layers, lines said in film time, their takes asked for between
@@ -308,9 +308,10 @@ describe("A film's voices in the mix", () => {
               Effect.gen(function* () {
                 yield* Effect.sleep("0.25 seconds")
                 yield* Narrator.say("Hello.", { caption: false })
-                yield* Mix.fade("dialogue", { to: 0.5, over: "0 seconds" })
-                yield* Fox.say("Hola, vaca.", { caption: "Hi, cow." })
-                yield* Effect.sleep("0.5 seconds")
+                yield* Effect.andThen(
+                  Fox.say("Hola, vaca.", { caption: "Hi, cow." }),
+                  Effect.sleep("0.5 seconds"),
+                ).pipe(Mix.fade("dialogue", { to: 0.5, over: "0 seconds" }))
               }),
             ),
         }).pipe(Composition.provide([Narrator.toLayer(fake([], "en")), Fox.toLayer(fake([], "es"))]))
@@ -335,15 +336,15 @@ describe("A film's voices in the mix", () => {
           { text: "Hola, vaca.", language: "es", speaker: "FOX", caption: "Hi, cow." },
         ])
         // The narrator starts half a frame into its frame, 1,200 samples of silence at 24 kHz; the fox
-        // starts half a frame in too, at half the gain from the fade, in its gain after its filters.
+        // starts half a frame in too, under the fade, which halves the dialogue's sum after its filters.
         const [first, second] = clips
         if (first === undefined || second === undefined) return yield* Effect.die("no clips")
         const level = (bytes: Uint8Array, sample: number) =>
           new DataView(bytes.buffer, bytes.byteOffset).getInt16(44 + sample * 2, true)
         expect([level(first.wav, 1199), level(first.wav, 1200)]).toEqual([0, 8000])
         expect(level(second.wav, 1200 + 10)).toBe(8000)
-        const gain = second.gain
-        if (typeof gain !== "function") return expect.fail("the dialogue's fade moves its gain")
+        const gain = stripsOf(prepared).dialogue?.gain
+        if (gain === undefined) return expect.fail("the dialogue's fade moves its gain")
         expect(gain(Moment.toSeconds(prepared.layout?.timing.lines[1]?.start ?? Moment.zero))).toBe(0.5)
         expect(prepared.captions).toEqual([{ text: "Hi, cow.", speaker: "FOX", startFrame: 8, endFrame: 23 }])
         expect(prepared.warnings).toEqual([])

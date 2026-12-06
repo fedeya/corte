@@ -1,10 +1,10 @@
 import { Effect } from "effect"
-import { Composition, Film, Sound, Speech, Video } from "corte"
+import { Composition, Film, Mix, Sound, Speech, Video } from "corte"
 import { assets } from "../../examples/hello-video/settings.ts"
 import { stereoPcm16 } from "./wav.ts"
 
 // A film for the CLI's tests: a cut between two frames, a fade centred on it, a sound on it, the
-// length each shot was given, and a badge over the second shot.
+// length each shot was given, a badge over the second shot, and the music faded under it.
 
 const Red = Video.view({
   name: "Red",
@@ -45,7 +45,8 @@ const film = Film.composition({
           yield* Narrator.say("Shh.", { gain: 0, wait: false })
           // Wholly past the film's end: warned of, and not heard.
           yield* Sound.play(tick, { offset: "2 seconds" })
-          yield* Effect.sleep("0.3 seconds")
+          // The music down for the rest of the shot, though none plays.
+          yield* Effect.sleep("0.3 seconds").pipe(Mix.fade("music", { to: 0.5, over: "0.1 seconds" }))
         }),
         { enter: { kind: "fade", over: "0.4 seconds" }, length: "0.3 seconds" },
       )

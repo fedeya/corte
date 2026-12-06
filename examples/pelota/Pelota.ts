@@ -115,10 +115,9 @@ const timeline = Effect.gen(function* () {
       yield* Effect.forkScoped(Effect.forever(Effect.andThen(Sound.play(kick, { gain: 0.8 }), Tempo.next("beat"))))
       // Said over the kicks, which go on, quieter while it's said; the shot then ends on the second
       // bar line after it.
-      const line = yield* Narrator.say("A ball, on the beat.", { wait: false, gain: 2 })
-      yield* Mix.fade("effects", { to: 0.4, over: "0.2 seconds" })
-      yield* Film.until(line.end)
-      yield* Mix.fade("effects", { to: 1, over: "0.3 seconds" })
+      yield* Narrator.say("A ball, on the beat.", { gain: 2 }).pipe(
+        Mix.fade("effects", { to: 0.4, over: "0.2 seconds", release: "0.3 seconds" }),
+      )
       yield* Tempo.next("bar")
       yield* Tempo.next("bar")
       return { text: "Una pelota" }

@@ -1,7 +1,7 @@
 import { expect, it } from "@effect/vitest"
 import { Duration, Effect, Layer } from "effect"
 import { assets } from "../examples/hello-video/settings.ts"
-import { Composition, Film, Moment, Movie, Sound, Speech, Video } from "corte"
+import { Composition, Film, Mix, Moment, Movie, Sound, Speech, Video } from "corte"
 import { clearMargin } from "../packages/core/src/internal/movie.ts"
 import { prepare } from "corte/Composition"
 import * as Loudness from "../packages/core/src/internal/loudness.ts"
@@ -325,6 +325,23 @@ it.effect("tells a recording's silence from its own samples, whatever its gain o
     expect(heard.warnings.map(({ message }) => message)).toContain(
       'The recording "whisper" is too quiet in the mix to be heard: turn it up',
     )
+  }).pipe(Effect.provide(services)),
+)
+
+it.effect("hears a line as the master turns it, and says so when the master takes it away", () =>
+  Effect.gen(function* () {
+    const film = movie(
+      Effect.gen(function* () {
+        yield* Sound.play(
+          Sound.fromSamples("voice", { sampleRate: 48_000, channels: [tone(300, 0.3, 1)], role: "dialogue" }),
+        )
+        yield* at(2).pipe(Mix.fade("master", { to: 0 }))
+      }),
+    )
+    const heard = yield* Movie.listen(yield* prepare(film, undefined))
+    const messages = heard.warnings.map(({ message }) => message)
+    expect(messages).toContain('The recording "voice" is too quiet in the mix to be heard: turn it up')
+    expect(messages.some((message) => message.includes("Infinity") || message.includes("NaN"))).toBe(false)
   }).pipe(Effect.provide(services)),
 )
 

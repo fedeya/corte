@@ -581,7 +581,7 @@ describe("the CLI answers in JSON", () => {
         expect(code).toBe(0)
         // Blue starts at 1.05 s, so it's on screen from frame 10, and its fade is centred on 1 s. Of its
         // four ticks and its line, only the first tick is heard: the one stopped as it starts, the one
-        // past the end, and the muted tick and line aren't.
+        // past the end, and the muted tick and line aren't. The music is faded for the rest of Blue.
         expect(answer).toEqual({
           ok: true,
           video: { width: 40, height: 20, fps: 10, durationInFrames: 14 },
@@ -618,6 +618,20 @@ describe("the CLI answers in JSON", () => {
           nests: [],
           sounds: [
             { startFrame: 10, endFrame: 11, startSeconds: 1.05, endSeconds: 1.1, role: "effects", source: "tick" },
+          ],
+          changes: [
+            {
+              target: "music",
+              change: "Fade",
+              startFrame: 10,
+              endFrame: 14,
+              startSeconds: 1.05,
+              endSeconds: 1.35,
+              does: "fade to 0.5 over 0.1 s",
+              to: 0.5,
+              overSeconds: 0.1,
+              releaseSeconds: 0,
+            },
           ],
           warnings: [{ frame: 13, message: expect.stringContaining("isn't heard") }],
         })

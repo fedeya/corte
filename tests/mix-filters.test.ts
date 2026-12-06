@@ -316,7 +316,7 @@ const heard = <E>(program: Effect.Effect<unknown, E, Film.Timeline>, seconds = 2
     )
     const layout = prepared.layout
     if (layout === undefined) return yield* Effect.die("no layout")
-    const audio = mix({ clips: soundtrack(layout, prepared.video.fps), video: prepared.video })
+    const audio = mix({ ...soundtrack(layout, prepared.video.fps), video: prepared.video })
     return (second: number) => {
       const index = Math.round(second * sampleRate)
       return [audio[0]?.[index] ?? 0, audio[1]?.[index] ?? 0] as const
@@ -475,9 +475,9 @@ describe("a filter the film can't keep", () => {
         Effect.gen(function* () {
           yield* Sound.play(tone, { filters: [Mix.loudness(-20)] })
           yield* Effect.sleep("2 seconds")
-          yield* Mix.fade("effects", { to: 0.1 })
+          yield* Effect.sleep("2 seconds").pipe(Mix.fade("effects", { to: 0.1 }))
         }),
-        2,
+        0,
       )
       // Before the fade, as loud as without it, to the sample; after it, a tenth.
       for (const second of [0.5, 1.2, 1.9]) expect(faded(second)[0]).toBe(plain(second)[0])

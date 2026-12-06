@@ -136,7 +136,7 @@ end card's sting, let the last chord ring out rather than cutting it.
   and `ambience` sound under every line with a compressor: about 10 dB under a normal voice, less
   under a quiet one, such as a recording played as dialogue. Start from a music `gain` of 0.3 to
   0.5 under narration and 0.6 to 0.9 where nothing is said, bring a role down around a line with
-  `Mix.fade(role, { to, over })`, and measure with `corte listen`, which gives every line's margin,
+  `effect.pipe(Mix.fade(role, { to, over, release }))`, and measure with `corte listen`, which gives every line's margin,
   a recording's too. Dense synthesized loops are louder than they look: they often end near 0.1.
 - Effects sit under the voice too; an impact louder than the line it lands on hides the line.
 - corte's mix ends in a limiter that holds its true peak, between samples too, under −1.5 dBTP,
