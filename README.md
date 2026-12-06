@@ -59,7 +59,6 @@ const Title = Video.view({
 export default Composition.entry(
   Film.composition({
     video: { width: 1280, height: 720, fps: 30 },
-    assets: {},
     timeline: () => Film.shot(Title, Effect.void, { length: "3 seconds" }),
   }),
 )
