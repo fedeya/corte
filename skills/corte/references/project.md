@@ -27,7 +27,7 @@ The structure every corte film so far has converged on, and what `templates/film
   render.sh      renders scenes in parallel and joins them, for long or heavy films
   animatic.sh    one still per shot over the whole soundtrack: the timing, in seconds
   assets/
-    fonts/       TTF or OTF faces not on Google Fonts, each with its license (OFL.txt)
+    fonts/       TTF, OTF or WOFF2 faces not on Google Fonts, each with its license (OFL.txt)
     images/ models/ video/
     CREDITS.md   where every asset came from, and its license
   plan/          brief, room, script, boards, review: see below

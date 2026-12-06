@@ -21,6 +21,7 @@ import * as Rate from "../internal/rate.ts"
 import * as Fonts from "../internal/fonts.ts"
 import { FontDownloadError, isFontFile, type FontFile } from "../internal/fonts.ts"
 import * as Vector from "../internal/vector.ts"
+import * as Woff from "../internal/woff.ts"
 import type * as Timeline from "../internal/timeline.ts"
 import type * as Pixels from "../pixels.ts"
 import type * as Sound from "../sound.ts"
@@ -310,10 +311,12 @@ export class AssetError extends Schema.TaggedError<AssetError>("corte/Assets/Ass
 type Source = string | URL
 
 /**
- * A font file, TTF or OTF, for a composition to set text in: one face, under a name. Make it once,
+ * A font file, TTF, OTF or WOFF2, for a composition to set text in: one face, under a name. Make it once,
  * as a value, declare it in the composition's `assets.fonts`, and set text in it with
  * `.style({ font: Brand })`. The name is what an imported SVG's text names it by: an SVG asking for
  * `font-family="Arial"` is set in the face named `Arial`. Google Fonts' faces come from `GoogleFonts`.
+ * A WOFF2, a web page's own font, is unwrapped into corte's cache when the assets load; a WOFF of the
+ * first version fails with `NotAFontError`, saying to use the TTF or OTF it was made from.
  *
  * ```ts
  * import { Assets, GoogleFonts } from "corte"
@@ -549,7 +552,8 @@ export interface Options<Sources extends Pixels.Any = Pixels.Source<never>> {
 }
 
 /**
- * A declared font, loaded: its name, the face renderers know it by, and its file.
+ * A declared font, loaded: its name, the face renderers know it by, and its file, which for a WOFF2
+ * is the TrueType or OpenType file unwrapped from it in corte's cache.
  *
  * @category models
  */
@@ -782,13 +786,22 @@ export const fonts = Effect.fn("Assets.fonts")(function* (options: Pick<Options,
         origin._tag === "File"
           ? yield* pathOf(origin.file).pipe(Effect.mapError(unreadable(String(origin.file))))
           : yield* Fonts.google(name, origin).pipe(Effect.mapError((reason) => new AssetError({ reason })))
-      const bytes = yield* fs.readFile(file).pipe(Effect.mapError(unreadable(file)))
-      const metrics = yield* Metrics.parse(bytes, name).pipe(
-        Effect.mapError(
-          ({ problem }) => new AssetError({ reason: new NotAFontError({ asset: name, path: file, problem }) }),
-        ),
-      )
-      return { name, face: metrics.face, path: file, bytes, metrics }
+      const read = yield* fs.readFile(file).pipe(Effect.mapError(unreadable(file)))
+      const notAFont = (problem: Metrics.Problem) =>
+        new AssetError({ reason: new NotAFontError({ asset: name, path: file, problem }) })
+      // A web font's tables, unwrapped: renderers read a WOFF2 from the TrueType file it holds.
+      const kind = Woff.container(read)
+      if (kind === "woff") return yield* notAFont("Woff")
+      const { path, bytes } =
+        kind === "woff2"
+          ? yield* Woff.unwrapWoff2(read).pipe(
+              Effect.mapError((failure) =>
+                failure._tag === "Malformed" ? notAFont("Malformed") : unreadable(failure.path)(failure.cause),
+              ),
+            )
+          : { path: file, bytes: read }
+      const metrics = yield* Metrics.parse(bytes, name).pipe(Effect.mapError(({ problem }) => notAFont(problem)))
+      return { name, face: metrics.face, path, bytes, metrics }
     }),
   )
   const seen = new Map<string, string>()

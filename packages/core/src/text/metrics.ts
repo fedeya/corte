@@ -41,7 +41,14 @@ export const Fonts = Schema.Struct({
 export type Fonts = typeof Fonts.Type
 
 /** Why font bytes can't be measured. */
-export const Problem = Schema.Literals(["Malformed", "MissingTables", "NoFamilyName", "NoCharacterMap", "NoCharacters"])
+export const Problem = Schema.Literals([
+  "Malformed",
+  "MissingTables",
+  "NoFamilyName",
+  "NoCharacterMap",
+  "NoCharacters",
+  "Woff",
+])
 export type Problem = typeof Problem.Type
 
 export const describeProblem = (problem: Problem): string => {
@@ -56,6 +63,8 @@ export const describeProblem = (problem: Problem): string => {
       return "it has no Unicode character map"
     case "NoCharacters":
       return "it maps none of the characters text is measured with"
+    case "Woff":
+      return "it's WOFF, which corte doesn't unwrap: use the TTF or OTF it was made from, or a WOFF2"
   }
 }
 

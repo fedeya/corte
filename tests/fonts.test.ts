@@ -241,6 +241,37 @@ it.effect("draws a film without text with no font offline, and names the text an
   ).pipe(Effect.scoped, Effect.provide(services)),
 )
 
+it.effect(
+  "unwraps a WOFF2 into corte's cache once, and sets it as the font it holds; refuses a WOFF, saying what to use",
+  () =>
+    withCache(
+      Effect.gen(function* () {
+        const woff2 = new URL("./fixtures/JetBrainsMono-Medium.woff2", import.meta.url)
+        const options = { fonts: [Assets.font("Inter", inter), Assets.font("Web", woff2)] }
+        const first = yield* Assets.fonts(options)
+        expect(first.files[1]?.face).toEqual({ family: "JetBrains Mono", weight: 500, style: "normal" })
+        expect(first.files[1]?.path).toMatch(/fonts\/woff2\/[0-9a-f]{64}\.ttf$/)
+        // Read from the cache the second time: the same file.
+        const again = yield* Assets.fonts(options)
+        expect(again.files[1]?.path).toBe(first.files[1]?.path)
+        // Set as the TrueType it was made from is.
+        const web = yield* resvg(options)
+        const ttf = yield* resvg({ fonts: [Assets.font("Inter", inter), Assets.font("Web", mono.path)] })
+        expect((yield* web.look(line("Web"))).inkColumns()).toEqual((yield* ttf.look(line("Web"))).inkColumns())
+
+        const fs = yield* FileSystem.FileSystem
+        const folder = yield* fs.makeTempDirectoryScoped()
+        yield* fs.writeFile(`${folder}/Old.woff`, new TextEncoder().encode("wOFF\u0000\u0001\u0000\u0000"))
+        const old = yield* Effect.flip(Assets.fonts({ fonts: [Assets.font("Old", `${folder}/Old.woff`)] }))
+        expect(old.reason).toMatchObject({ _tag: "NotAFontError", problem: "Woff" })
+        expect(old.message).toContain("it's WOFF, which corte doesn't unwrap: use the TTF or OTF it was made from")
+        yield* fs.writeFile(`${folder}/Broken.woff2`, new TextEncoder().encode("wOF2 and nothing a font holds"))
+        const broken = yield* Effect.flip(Assets.fonts({ fonts: [Assets.font("Broken", `${folder}/Broken.woff2`)] }))
+        expect(broken.reason).toMatchObject({ _tag: "NotAFontError", problem: "Malformed" })
+      }),
+    ).pipe(Effect.scoped, Effect.provide(services)),
+)
+
 it.effect("sets text in Google's Inter when a film declares no font, downloaded once into corte's cache", () =>
   withCache(
     Effect.gen(function* () {

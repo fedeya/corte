@@ -274,7 +274,7 @@ Blend modes: `multiply`, `screen`, `overlay`, `darken`, `lighten`, `color-dodge`
   family, named as next/font names them (`Inter`, `Press_Start_2P`), typed with its weights and
   italics: `GoogleFonts.Lora({ weight: 500, style: "italic" })`; a weight it lacks doesn't
   compile. It downloads once into corte's cache and loads offline after. `Assets.font("Brand",
-  url)` is a static TTF or OTF file of your own. One value is one face, so bold is a value of its
+  url)` is a static TTF, OTF or WOFF2 file of your own. One value is one face, so bold is a value of its
   own, and a span's face replaces its label's. The first declared face is the default; a film
   that declares none is set in Google's Inter. corte never reads system fonts.
 - `anchor: "start" | "middle" | "end"` aligns each line to `x`; centering needs no measuring.
