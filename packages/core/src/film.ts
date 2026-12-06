@@ -36,6 +36,7 @@ import { idleChanges } from "./internal/changes.ts"
 import {
   type Change,
   now as filmNow,
+  describeTarget,
   describeTempo,
   invalid,
   InvalidValueError,
@@ -55,6 +56,7 @@ import {
   type Request,
   Spoken,
   type Take,
+  targetKey,
   Timeline,
   type NestPlacement,
   type Problem,
@@ -86,6 +88,7 @@ export {
   TempoChange,
   Change,
   Target,
+  Strip,
   Problem,
   InvalidValueError,
 } from "./internal/timeline.ts"
@@ -692,7 +695,7 @@ export class DuplicateShotError extends Schema.TaggedError<DuplicateShotError>("
  */
 export class DuplicateNameError extends Schema.TaggedError<DuplicateNameError>("corte/Film/DuplicateNameError")(
   "DuplicateNameError",
-  { kind: Schema.Literals(["view", "key", "sound", "voice", "footage", "nest"]), named: Schema.String },
+  { kind: Schema.Literals(["view", "key", "sound", "voice", "group", "footage", "nest"]), named: Schema.String },
 ) {
   override get message(): string {
     if (this.kind === "nest") {
@@ -1303,7 +1306,7 @@ const settle = Effect.fnUntraced(function* (recorder: Recorder) {
           recorder.placed.has(name) ? [] : [{ _tag: "NestNeverPlaced" as const, nest: name, at }],
         )
       : []),
-    ...idleChanges(changes).map((change) => ({
+    ...idleChanges(changes, (target) => recorder.strips.get(targetKey(target))).map((change) => ({
       _tag: "ChangeChangesNothing" as const,
       target: change.target,
       change: change._tag,
@@ -1319,6 +1322,17 @@ const settle = Effect.fnUntraced(function* (recorder: Recorder) {
       at === undefined ? [] : [{ _tag: "Refused" as const, what, detail, at, ...(shot === undefined ? {} : { shot }) }],
     ),
   ]
+  // The strips its sounds and lines go through and its changes act on, here or in its nests.
+  const used = new Set<string>()
+  for (const placed of [...sounds, ...lines, ...nested.fed.sounds, ...nested.fed.lines]) {
+    if ("voice" in placed) used.add(targetKey({ voice: placed.voice }))
+    if (placed.group !== undefined) used.add(targetKey({ group: placed.group }))
+    for (const change of (placed.through ?? []).flatMap((through) => through.changes ?? [])) {
+      used.add(targetKey(change.target))
+    }
+  }
+  for (const change of changes) used.add(targetKey(change.target))
+  const strips = [...recorder.strips].flatMap(([key, strip]) => (used.has(key) ? [strip] : []))
   const timing: Timing = {
     end,
     shots: shots.map(({ key, view, start, end, value, enter, length }) => {
@@ -1341,6 +1355,7 @@ const settle = Effect.fnUntraced(function* (recorder: Recorder) {
     changes,
     problems,
     ...fed,
+    ...(strips.length === 0 ? {} : { strips }),
   }
   return timing
 })
@@ -2292,7 +2307,7 @@ const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C
       }),
       ChangeChangesNothing: (problem) => ({
         frame: frameOf(problem.at),
-        message: `${problem.change === "Fade" ? "Mix.fade" : problem.change === "Pan" ? "Mix.pan" : "Mix.insert"} on ${problem.target === "master" ? "the master" : `the ${problem.target}`} at ${secondsAt(problem.at)} changes nothing: ${
+        message: `${problem.change === "Fade" ? "Mix.fade" : problem.change === "Pan" ? "Mix.pan" : "Mix.insert"} on ${describeTarget(problem.target)} at ${secondsAt(problem.at)} changes nothing: ${
           problem.because === "lastsNoTime"
             ? "it lasts no time, as around an effect that takes none. Wrap it around the effect it's for, or end its Scope later"
             : problem.because === "noFilter"

@@ -5,6 +5,7 @@ import * as Effect from "effect/Effect"
 import * as Layer from "effect/Layer"
 import type * as Scope from "effect/Scope"
 import {
+  type Group,
   type InvalidValueError,
   now,
   type OpenLine,
@@ -13,9 +14,12 @@ import {
   registerCast,
   ringsTo,
   refuse,
-  registerVoice,
+  type StripOptions,
+  StripTypeId,
+  stripTarget,
   Timeline,
   until,
+  type VoiceStrip,
 } from "../internal/timeline.ts"
 import { placeable } from "../internal/level.ts"
 import { levelsOf } from "../internal/mix-filter.ts"
@@ -32,11 +36,9 @@ import type { Line as SpeechLine, SpeechError } from "./synthesizer.ts"
  *
  * @category voices
  */
-export interface Voice<in out Self, in out Key extends string> extends Context.ServiceClass<
-  Self,
-  Key,
-  Voice.Implementation
-> {
+export interface Voice<in out Self, in out Key extends string>
+  extends Context.ServiceClass<Self, Key, Voice.Implementation>, VoiceStrip {
+  readonly key: Key
   /** Who says its lines, as captions name them. */
   readonly speaker: string | undefined
   /**
@@ -99,6 +101,11 @@ export declare namespace Voice {
    * @category voices
    */
   export interface SayOptions extends PlacementOptions<"start" | "end"> {
+    /**
+     * The group its voice's strip goes through for this line, instead of the voice's own: a dialogue
+     * group, so it's still dialogue.
+     */
+    readonly through?: Group<"dialogue"> | undefined
     /** Whether `say` waits until the line is said: it does unless this is `false`. */
     readonly wait?: boolean | undefined
     /** 1 is the voice's own pace; above is faster. */
@@ -139,7 +146,10 @@ export declare namespace Voice {
 /**
  * Makes a voice's class, as `Context.Service` makes a service's, and `Command.Service` a
  * Command's. A film's timeline says its lines with `say`, and `toLayer` casts it. The key names it
- * in the film, so each voice has its own: two classes with one key fail the layout.
+ * in the film, so each voice has its own: two classes with one key fail the layout. The class is a
+ * strip of the mix: its lines are summed on it, through its own `filters`, `gain` and `pan`, and go
+ * out through the dialogue group it goes `through`, or as dialogue; `Mix.fade(Narrator, { to })`
+ * and the other changes act on it.
  *
  * ```ts
  * import { Film, Speech, Video } from "corte"
@@ -178,14 +188,25 @@ export const Voice =
     options: {
       /** Who says its lines, as captions name them. */
       readonly speaker?: string | undefined
-    } = {},
+      /** The dialogue group its lines go through, unless a line says another. */
+      readonly through?: Group<"dialogue"> | undefined
+    } & StripOptions = {},
   ): Voice<Self, Key> => {
     const Base = Context.Service<Self, Voice.Implementation>()(key)
-    const say = Effect.fnUntraced(function* (text: string, line: Voice.SayOptions = {}) {
+    const say: Voice<Self, Key>["say"] = Effect.fnUntraced(function* (text: string, line: Voice.SayOptions = {}) {
       const implementation = yield* Base
       const recorder = yield* Timeline
-      registerVoice(recorder, key, Base)
+      yield* stripTarget(voice)
       yield* registerCast(recorder, key, implementation)
+      // Its strip goes through the line's group, or its own: a dialogue group, so its lines stay dialogue.
+      const through = line.through ?? voice.through
+      if (through !== undefined && through.role !== "dialogue") {
+        return yield* refuse(
+          "group",
+          `"${key}" says "${text}" through the group "${through.name}", which goes out as ${String(through.role)}: a voice's lines are dialogue, so give them a group of role "dialogue"`,
+        )
+      }
+      if (through !== undefined) yield* stripTarget(through)
       const speed = line.speed
       if (text.trim().length === 0) return yield* refuse("line", `"${key}" says an empty line: a line has words`)
       if (speed !== undefined && !(Number.isFinite(speed) && speed > 0)) {
@@ -227,6 +248,7 @@ export const Voice =
         end,
         take,
         ...placement,
+        ...(through === undefined ? {} : { group: through.name }),
       }
       recorder.lines.push(record)
       // Cut now, if it's still being said, waking what waits for its end.
@@ -253,7 +275,17 @@ export const Voice =
       build: Voice.Implementation | Effect.Effect<Voice.Implementation, E, R>,
     ): Layer.Layer<Self, E, Exclude<R, Scope.Scope>> =>
       Effect.isEffect(build) ? Layer.effect(Base, build) : Layer.succeed(Base, build)
-    return Object.assign(Base, { speaker: options.speaker, say, toLayer })
+    const voice = Object.assign(Base, {
+      [StripTypeId]: "voice" as const,
+      speaker: options.speaker,
+      gain: options.gain ?? 1,
+      pan: options.pan ?? 0,
+      filters: options.filters ?? [],
+      through: options.through,
+      say,
+      toLayer,
+    })
+    return voice
   }
 
 /** How long a line lasts before its take is said: about two and a half words a second. */

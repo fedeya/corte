@@ -24,10 +24,12 @@ import { reverb } from "../internal/dsp/reverb.ts"
 import { type Resolved, valueAt } from "../internal/level.ts"
 import { type Knob, keptRange, knobs } from "../internal/mix-filter.ts"
 import * as Rate from "../internal/rate.ts"
-import { Filter, type Role, type Target } from "../internal/timeline.ts"
+import { Filter, type Role } from "../internal/timeline.ts"
 
 // The film's sound, mixed: each sound and line as a clip, rendered ahead with its fades in it, taken
-// to the mix's rate, through its filters, turned by its gain and set left to right by its pan, then
+// to the mix's rate, through its filters, turned by its gain and set left to right by its pan; a
+// line summed with its voice's others through the voice's strip, and what goes through a group
+// summed with the group's others through the group's, out as the group's role; then
 // through the clips of the nests it plays in, each the same way, the nest's own changes before each,
 // with the sounds of its role heard through the same clip summed, as the nest's own mix gives them
 // out; placed on the sample it starts on; summed by role, each role through the changes made to it,
@@ -50,8 +52,13 @@ export interface Insert {
   readonly end: number
 }
 
-/** The changes made to a strip, as the mix plays them: its inserts in the order they were made, then its gain and its pan. */
+/**
+ * A strip, as the mix plays it: its own filters, a group's or a voice's, then the inserts changes put
+ * on it in the order they were made, then its gain and its pan, its own moved by the changes.
+ */
 export interface Strip {
+  /** Its own, which keep still: a group's or a voice's. */
+  readonly filters?: ReadonlyArray<Filter> | undefined
   readonly inserts: ReadonlyArray<Insert>
   readonly gain?: Curve | undefined
   readonly pan?: Curve | undefined
@@ -92,9 +99,23 @@ export interface NestClip extends Stage {
 }
 
 /**
+ * A strip a clip is summed on before its role, in the timing it's placed in: a voice's or a group's.
+ * `name` tells it from the others of that timing.
+ */
+export interface Bus {
+  readonly name: string
+  readonly strip: Strip
+  /**
+   * The second of the film the timing it's in starts at, its own filters' time: with filters of its
+   * own, what's summed on it goes through them from there, so a tremolo swings where it would have.
+   */
+  readonly zero: number
+}
+
+/**
  * One placement of a sound or a line, as the mix plays it: its samples at their own rate, from the
- * frame it starts on, its fades in them; its role, what it goes through, its gain and its pan; and
- * the nests' clips it's heard through, innermost first.
+ * frame it starts on, its fades in them; its role, what it goes through, its gain and its pan; its
+ * voice's strip and its group's; and the nests' clips it's heard through, innermost first.
  */
 export interface Clip extends Stage {
   readonly channels: Channels
@@ -103,6 +124,10 @@ export interface Clip extends Stage {
   readonly name: string
   readonly startFrame: number
   readonly role: Role
+  /** Its voice's strip, a line's, when it changes what it's given. */
+  readonly voice?: Bus | undefined
+  /** The group it goes through, which goes out as `role`. */
+  readonly group?: Bus | undefined
   readonly through?: ReadonlyArray<NestClip> | undefined
 }
 
@@ -206,9 +231,10 @@ const inserted = (channels: Channels, insert: Insert, at: number): Channels => {
   })
 }
 
-// A clip through a strip's changes, as one of a nest's sounds goes out through the nest's.
-const stripped = (channels: Channels, { inserts, gain, pan }: Strip, at: number): Channels => {
-  const filtered = inserts.reduce((sound, insert) => inserted(sound, insert, at), channels)
+// A clip through a strip: its own filters, which keep still, then its changes.
+const stripped = (channels: Channels, { filters = [], inserts, gain, pan }: Strip, at: number): Channels => {
+  const own = filters.reduce((sound, filter) => through(sound, filter, at, 0), channels)
+  const filtered = inserts.reduce((sound, insert) => inserted(sound, insert, at), own)
   return pannedAt(gain === undefined ? filtered : turned(filtered, gain, at), pan, at)
 }
 
@@ -384,7 +410,7 @@ const addInto = (bus: Channels, channels: Channels, at: number, gain: number, st
 const roles: ReadonlyArray<Role> = ["dialogue", "music", "effects", "ambience"]
 
 /** The changes made to each role and to the master, by what they're made to: none where none was. */
-export type Strips = { readonly [T in Target]?: Strip | undefined }
+export type Strips = { readonly [T in Role | "master"]?: Strip | undefined }
 
 /** What a film gives the mix: the clips it sums, and the changes made to each role and to the master. */
 export interface Mixing {
@@ -399,10 +425,79 @@ interface Placed {
   readonly gain: number
 }
 
-/** A sound on its way into the mix, and the nests' clips it still goes out through, innermost first. */
+/**
+ * A sound on its way into the mix: its voice's strip and its group's, when it still goes through
+ * them, and the nests' clips it still goes out through, innermost first.
+ */
 interface Going extends Placed {
   readonly role: Role
+  readonly voice?: Bus | undefined
+  readonly group?: Bus | undefined
   readonly rest: ReadonlyArray<NestClip>
+}
+
+/**
+ * `sounds` summed on `bus`, through its strip: one channel while they're all one and the bus isn't
+ * two, as a voice's strip, which pans one by its law; two on a group's, as on a role's. With filters
+ * of its own, from the start of its timing.
+ */
+const onBus = (sounds: ReadonlyArray<Going>, bus: Bus, twoChannels: boolean): Placed => {
+  const first = sounds.reduce((earliest, sound) => Math.min(earliest, sound.at), Number.POSITIVE_INFINITY)
+  const own = (bus.strip.filters ?? []).length > 0
+  const at = own ? Math.min(first, Math.round(bus.zero * sampleRate)) : first
+  const end = sounds.reduce((last, sound) => Math.max(last, sound.at + longest(sound.channels)), at)
+  const one = !twoChannels && sounds.every((sound) => sound.channels.length === 1)
+  const sum: Channels = one ? [new Float32Array(end - at)] : [new Float32Array(end - at), new Float32Array(end - at)]
+  for (const sound of sounds) {
+    addInto(sum, one ? sound.channels : stereo(sound.channels), sound.at, sound.gain, at, end - at)
+  }
+  return { at, channels: stripped(sum, bus.strip, at), gain: 1 }
+}
+
+/**
+ * Sounds through their voices' strips and their groups', each in the timing it was placed in: a
+ * voice's lines through one group summed on its strip, then what goes through a group summed on its
+ * own, which goes out as its role.
+ */
+const throughBuses = (sounds: ReadonlyArray<Going>): ReadonlyArray<Going> => {
+  const chainOf = (sound: Going) => sound.rest.map(({ placement }) => placement).join(" ")
+  const summed = (
+    going: ReadonlyArray<Going>,
+    busOf: (sound: Going) => Bus | undefined,
+    keyOf: (sound: Going, bus: Bus) => string,
+    twoChannels: boolean,
+  ) => {
+    const out: Array<Going> = []
+    const onEach = new Map<string, { readonly bus: Bus; readonly sounds: Array<Going> }>()
+    for (const sound of going) {
+      const bus = busOf(sound)
+      if (bus === undefined) {
+        out.push(sound)
+        continue
+      }
+      const key = keyOf(sound, bus)
+      const known = onEach.get(key)
+      if (known === undefined) onEach.set(key, { bus, sounds: [sound] })
+      else known.sounds.push(sound)
+    }
+    for (const { bus, sounds: on } of onEach.values()) {
+      const [first] = on
+      if (first !== undefined) out.push({ ...first, ...onBus(on, bus, twoChannels), voice: undefined })
+    }
+    return out
+  }
+  const voiced = summed(
+    sounds,
+    (sound) => sound.voice,
+    (sound, bus) => `${chainOf(sound)}|${bus.name}|${sound.group?.name ?? ""}`,
+    false,
+  )
+  return summed(
+    voiced,
+    (sound) => sound.group,
+    (sound, bus) => `${chainOf(sound)}|${bus.name}`,
+    true,
+  ).map((sound) => ({ ...sound, group: undefined }))
 }
 
 /**
@@ -657,14 +752,22 @@ const run = (
       at,
       at,
     )
-    sounds.push({ at, channels: own, gain: steady, role: clip.role, rest: clip.through ?? [] })
+    sounds.push({
+      at,
+      channels: own,
+      gain: steady,
+      role: clip.role,
+      voice: clip.voice,
+      group: clip.group,
+      rest: clip.through ?? [],
+    })
   }
   for (const {
     at,
     channels: [left, right],
     gain,
     role,
-  } of throughNests(sounds)) {
+  } of throughNests(throughBuses(sounds))) {
     // Never panned, one channel is heard as much in each ear, as the middle of the pan law has it.
     byRole.get(role)?.push({ at, channels: left === undefined ? [] : [left, right ?? left], gain })
   }

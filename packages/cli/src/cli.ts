@@ -356,10 +356,16 @@ interface Heard {
   readonly startSeconds: number
   readonly endSeconds: number
   readonly role: Mix.Role
+  /** The group it goes through, by name, which it goes out as the role of. */
+  readonly group?: string
   readonly speaker?: string
   readonly caption?: string
   readonly source: string
 }
+
+// What a change acts on, as `corte timeline` lists it: a role, the master, a group or a voice.
+const targetLabel = (target: Film.Change["target"]) =>
+  typeof target === "string" ? target : "group" in target ? `group ${target.group}` : `voice ${target.voice}`
 
 // A video's format as `--json` gives it: a rate that isn't whole also as the ratio FFmpeg writes,
 // `rate: "30000/1001"`, since its `fps` is a double.
@@ -392,12 +398,18 @@ const filmAudio = (timing: Film.Timing, video: Composition.Spec): ReadonlyArray<
   const heard: ReadonlyArray<Heard> = [
     ...timing.sounds
       .filter(heardAt)
-      .map((sound) => ({ ...span(sound.start, heardTo(sound)), role: sound.role, source: sound.sound })),
+      .map((sound) => ({
+        ...span(sound.start, heardTo(sound)),
+        role: sound.role,
+        ...(sound.group === undefined ? {} : { group: sound.group }),
+        source: sound.sound,
+      })),
     ...timing.lines
       .filter(heardAt)
       .map((line) => ({
         ...span(line.start, heardTo(line)),
         role: "dialogue" as const,
+        ...(line.group === undefined ? {} : { group: line.group }),
         ...(line.speaker === undefined ? {} : { speaker: line.speaker }),
         caption: line.caption ?? line.text,
         source: line.voice,
@@ -550,12 +562,13 @@ const timeline = Command.make(
           .map((clip) => {
             const range = `[${clip.startFrame}, ${clip.endFrame})`.padEnd(12)
             const who = clip.speaker === undefined ? "" : `${clip.speaker}: `
-            return `${range} ${interval(clip.startSeconds, clip.endSeconds)}  ${clip.role.padEnd(8)}  ${who}${clip.caption ?? clip.source}`
+            const through = clip.group === undefined ? "" : ` · through ${clip.group}`
+            return `${range} ${interval(clip.startSeconds, clip.endSeconds)}  ${clip.role.padEnd(8)}  ${who}${clip.caption ?? clip.source}${through}`
           }),
         ...(changes.length > 0 ? ["\nChanges to the mix"] : []),
         ...changes.map(
           (change) =>
-            `${`[${change.startFrame}, ${change.endFrame})`.padEnd(12)} ${interval(change.startSeconds, change.endSeconds)}  ${change.target.padEnd(8)}  ${change.does}`,
+            `${`[${change.startFrame}, ${change.endFrame})`.padEnd(12)} ${interval(change.startSeconds, change.endSeconds)}  ${targetLabel(change.target).padEnd(8)}  ${change.does}`,
         ),
         ...(warnings.length > 0 ? ["\nWarnings"] : []),
         ...warnings.map(({ frame, message }) => `frame ${String(frame).padEnd(8)} ${message}`),

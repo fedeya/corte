@@ -334,7 +334,7 @@ yield* Sound.loop(rain, { gain: 0.3 })                      // until its shot en
 const line = yield* Narrator.say("And the payoff.")         // { start, end }: a mark for the picture
 ```
 
-- **`Sound.play(sound, { sync, offset, trimStart, rate, role, gain, pan, fadeIn, fadeOut, filters })`** starts a sound where the
+- **`Sound.play(sound, { sync, offset, trimStart, rate, role or through, gain, pan, fadeIn, fadeOut, filters })`** starts a sound where the
   timeline is and goes on at once; it returns `{ start, end, at(point), stop, ended, heard(point) }`. `sync` is the
   point that plays now: its `start` by default, its `end`, or one it names (`Foley.whoosh`'s
   `"peak"`), so a whoosh played at the start of a shot with `sync: "peak"` peaks on the cut: it's
@@ -343,7 +343,7 @@ const line = yield* Narrator.say("And the payoff.")         // { start, end }: a
   from its chorus. **A sound isn't cut at its shot's end**: a whoosh across a cut, a sound that
   leads the next shot in (a J-cut) or trails one out (an L-cut), a reverb tail, a riser into the
   next shot need nothing but the moment they start.
-- **`Sound.loop(sound, { role, rate, gain, pan, fadeIn, fadeOut, filters })`** repeats until its Scope
+- **`Sound.loop(sound, { role or through, rate, gain, pan, fadeIn, fadeOut, filters })`** repeats until its Scope
   closes: its shot's, or the film's when it starts outside every shot, as a score's bed does.
 - **A placement's place in the mix**, the same on `Sound.play`, `Sound.loop`, `Footage.play` and
   `say`: `gain` (1 as it is, 0 none), `pan` (-1 left, 1 right, 0 the middle), `fadeIn` and
@@ -358,7 +358,7 @@ const line = yield* Narrator.say("And the payoff.")         // { start, end }: a
   closes, fades out from the stop over `fadeOut`, ringing past it; a fade out ends by the film's
   end at the latest, so a score playing to the end is heard fading. `rate` plays a sound faster or
   slower, pitch following; `trimStart` and its points count in its own time. `role` sends it out
-  as another role than its own.
+  as another role than its own; `through` sends it through a group instead, one or the other.
 - **`Foley`, corte's catalog of sound effects**, synthesized, nothing to license, each a function
   of its options: the hits and clicks `Foley.impact()`, `chop`, `clack`, `click`, `snip`, `pop`,
   `shing`, `zap`, `powerDown`, each with a `rate`, as a tape's (2 an octave up and half as long), and
@@ -384,7 +384,13 @@ const line = yield* Narrator.say("And the payoff.")         // { start, end }: a
   `yield* clip.ended` when it may be stopped. See "Footage" below.
 - **Roles:** `effects` (the default), `music`, `ambience` and `dialogue`. Music and ambience duck
   under dialogue, and every role sums on the `"master"`.
-- **Changes** to a role or the master, as a fader's automation: `Mix.fade(target, { to, over?,
+- **Groups:** `const Church = Mix.group("Church", { role: "music", gain?, pan?, filters? })`, made
+  once, as a value: a sound, a clip, a voice or a line goes `through: Church`, is summed there with
+  the rest, through its filters, gain and pan, and goes out as the group's role. One reverb on a
+  group is one room for all of it; a `"dialogue"` group makes what goes through it dialogue. A
+  strip's own gain, pan and filters are numbers (a filter whose knob moves is refused: move it with
+  `Mix.insert`). Two groups of one name fail the layout.
+- **Changes** to a role, a group, a voice's class or the master, as a fader's automation: `Mix.fade(target, { to, over?,
   easing?, release? })` sets its gain, `Mix.pan(target, { to, … })` its pan, `Mix.insert(target,
   filters)` puts filters on its sum. Each lasts while the effect piped into it runs:
   `Narrator.say("…").pipe(Mix.fade("effects", { to: 0.4, over: "0.2 seconds", release: "0.3 seconds" }))`.
@@ -393,7 +399,8 @@ const line = yield* Narrator.say("And the payoff.")         // { start, end }: a
   a later shot, make it in `Scope.fork(yield* Effect.scope)` given with `Scope.provide` and close it
   there. The latest lasting change wins, and `to` is a value, not a share of what's in force; when it
   ends the value goes back over `release` (words, or `{ over, easing }`) to what's
-  in force. Inserts stack and ring on past their end. A change that changes nothing is a warning;
+  in force: a group's or a voice's own gain and pan, a role's 1 and the middle. Inserts stack and
+  ring on past their end. A change that changes nothing is a warning;
   `corte timeline` lists every change with its frames.
 - **Filters** on a sound or a line, in order: the primitives `Mix.highpass(hertz)`,
   `Mix.lowpass(hertz)`, `Mix.eq({ frequency, gain, width })`, `Mix.lowShelf({ frequency, gain })`,
@@ -417,8 +424,10 @@ const line = yield* Narrator.say("And the payoff.")         // { start, end }: a
   `class Narrator extends Speech.Voice<Narrator>()("film/Narrator", { speaker: "NARRATOR" }) {}`.
   The film casts each once, in `Composition.provide`:
   `Narrator.toLayer(Speech.model("kokoro", { voice: "bm_george", speed: 0.95 }))`. A voice that
-  isn't cast stays in the film's type, and `Composition.entry` doesn't compile.
-  `Narrator.say(text, { wait, speed, caption, gain, pan, fadeIn, fadeOut, filters })` waits until the line is said and
+  isn't cast stays in the film's type, and `Composition.entry` doesn't compile. A voice's class is
+  a strip: `Speech.Voice<Pilot>()("film/Pilot", { gain, pan, filters, through: Radio })` sets every
+  line it says, `through` a `"dialogue"` group only, and `Mix.fade(Pilot, { to })` changes it.
+  `Narrator.say(text, { wait, speed, caption, gain, pan, fadeIn, fadeOut, filters, through })` waits until the line is said and
   returns `{ start, end, stop, ended }`; with `wait: false` it goes on at once. Keep `{ start, end }` for
   a view's props (a Schema of two `Moment.Moment`s): `stop` isn't data.
 - **Placed, and where it ended.** A line's or a sound's `start`, `end` and points are where it was

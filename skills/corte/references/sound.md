@@ -139,6 +139,9 @@ end card's sting, let the last chord ring out rather than cutting it.
   `effect.pipe(Mix.fade(role, { to, over, release }))`, and measure with `corte listen`, which gives every line's margin,
   a recording's too. Dense synthesized loops are louder than they look: they often end near 0.1.
 - Effects sit under the voice too; an impact louder than the line it lands on hides the line.
+- Sounds that share a space share a group: `Mix.group("Hall", { role, filters: [Mix.reverb(…)] })`
+  and `through: Hall` on each, so they ring in one room rather than each in its own. A voice's
+  level, side and color belong on its class (`{ gain, pan, filters, through }`), not on every line.
 - corte's mix ends in a limiter that holds its true peak, between samples too, under −1.5 dBTP,
   so an encoder doesn't clip it; `corte listen` prints the true peak. A mix pushed into the
   limiter sounds squashed: raise the quiet parts rather than everything.

@@ -5,24 +5,39 @@ import type * as Animation from "./animation.ts"
 import { type Fade, type Level, resolveFade, type Time } from "./internal/level.ts"
 import type { Filter } from "./internal/mix-filter.ts"
 import {
+  describeTarget,
   filtersOf,
   gainOf,
+  type Group,
   type InvalidValueError,
   now,
   type OpenChange,
   refuse,
+  type Role,
+  type StripOptions,
+  StripTypeId,
+  stripTarget,
   type Target as TimelineTarget,
   Timeline,
+  type VoiceStrip,
 } from "./internal/timeline.ts"
 import type * as Moment from "./moment.ts"
 
 // The mix: where a sound, a clip or a line is placed in it, its gain and pan moving or not; the
 // filters it goes through before it's mixed, as a channel strip's inserts, each knob a number or an
-// envelope as a gain is; and the changes the timeline makes to a role or to the master, lasting as
-// long as an effect runs or a Scope is open, as a DAW's automation does. Chains of filters made for a
-// voice, a radio or a hall, are in `Futz`.
+// envelope as a gain is; the groups what's placed may go through; and the changes the timeline makes
+// to a strip, a group, a voice, a role or the master, lasting as long as an effect runs or a Scope is
+// open, as a DAW's automation does. Chains of filters made for a voice, a radio or a hall, are in
+// `Futz`.
 
-export { type PlacementOptions, Role } from "./internal/timeline.ts"
+export {
+  type Group,
+  type PlacementOptions,
+  Role,
+  type Route,
+  type StripOptions,
+  type VoiceStrip,
+} from "./internal/timeline.ts"
 export type { Envelope, Fade, Level, Point } from "./internal/level.ts"
 export type { Filter } from "./internal/mix-filter.ts"
 
@@ -305,13 +320,64 @@ export const tremolo = <At extends string = never>(options: {
 })
 
 /**
- * What a change acts on: a role, everything that goes out as it, as `"music"`; or `"master"`, every
- * role, before the film's limiter. Inside `Film.nest`, the nest's own, in the nest's time, wherever
- * the film plays it.
+ * Makes a group: a strip that what goes `through` it is summed on, then through its `filters`, `gain`
+ * and `pan`, and out as its `role`, whatever its own: one church's reverb on the choir and the organ,
+ * so they sound in one room. A sound, a clip, a voice or a line goes through it with `through`, and
+ * the changes act on it as on a role: `Mix.fade(Church, { to: 0.5 })`. Its own gain, pan and filters
+ * are numbers, which changes move from; one it can't keep fails what goes through it with
+ * `Film.InvalidValueError`. The film finds it by `name`: two groups of one name fail the layout with
+ * `Film.DuplicateNameError`, so make each once, as a value.
+ *
+ * ```ts
+ * import { Effect } from "effect"
+ * import { Film, Foley, Mix, Sound, Video } from "corte"
+ *
+ * const Black = Video.view({ name: "Black", view: (h) => h.group() })
+ *
+ * // One hall for both: the bell and the steps ring in the same room.
+ * const Hall = Mix.group("Hall", { role: "effects", filters: [Mix.reverb({ tail: "2.5 seconds", wet: 0.4 })] })
+ *
+ * export const nave = Film.shot(
+ *   Black,
+ *   Effect.gen(function* () {
+ *     yield* Sound.play(Foley.chime(), { through: Hall })
+ *     yield* Effect.sleep("1 second")
+ *     yield* Sound.play(Foley.clack(), { through: Hall, gain: 0.5 })
+ *     yield* Effect.sleep("3 seconds")
+ *   }),
+ * )
+ * ```
+ *
+ * @category constructors
+ */
+export const group = <const R extends Role>(name: string, options: { readonly role: R } & StripOptions): Group<R> => ({
+  [StripTypeId]: "group",
+  name,
+  role: options.role,
+  gain: options.gain ?? 1,
+  pan: options.pan ?? 0,
+  filters: options.filters ?? [],
+})
+
+/**
+ * A strip the timeline changes: a group, or a voice's class, the sum of its lines.
  *
  * @category models
  */
-export type Target = TimelineTarget
+export type Strip = Group | VoiceStrip
+
+/**
+ * What a change acts on: a role, everything that goes out as it, as `"music"`; `"master"`, every
+ * role, before the film's limiter; a group, what goes through it; or a voice's class, every line it
+ * says. Inside `Film.nest`, the nest's own, in the nest's time, wherever the film plays it.
+ *
+ * @category models
+ */
+export type Target = Role | "master" | Strip
+
+/** A target as the timing keeps it, a group or a voice checked and noted under its name. */
+const targetOf = (target: Target): Effect.Effect<TimelineTarget, InvalidValueError, Timeline> =>
+  typeof target === "string" ? Effect.succeed(target) : stripTarget(target)
 
 /**
  * What a fade or a pan sets, `to`, and how it gets there and back: `over` a length of time, eased by
@@ -371,9 +437,6 @@ export interface Changing<Given> {
     given: Given,
   ): Effect.Effect<A, E | InvalidValueError, R | Timeline>
 }
-
-/** What a target is called in a message: "the music", "the master". */
-const named = (target: Target) => `the ${target}`
 
 /** A change's ramps, checked: lengths of time from 0 up, and an easing by its name. */
 const rampsOf = Effect.fnUntraced(function* (
@@ -445,17 +508,19 @@ const changing = <Given>(
   return changes
 }
 
-const fadeOf = (target: Target, options: ChangeOptions) =>
+const fadeOf = (given: Target, options: ChangeOptions) =>
   Effect.gen(function* () {
-    const what = `A fade of ${named(target)}`
+    const target = yield* targetOf(given)
+    const what = `A fade of ${describeTarget(target)}`
     const to = yield* gainOf(options.to, `${what} to ${options.to}: a gain is a number from 0 up`)
     const ramps = yield* rampsOf("fade", what, options)
     return yield* begin((start) => ({ _tag: "Fade", target, start, end: undefined, to, ...ramps }))
   })
 
-const panOf = (target: Target, options: ChangeOptions) =>
+const panOf = (given: Target, options: ChangeOptions) =>
   Effect.gen(function* () {
-    const what = `A pan of ${named(target)}`
+    const target = yield* targetOf(given)
+    const what = `A pan of ${describeTarget(target)}`
     if (!(Number.isFinite(options.to) && options.to >= -1 && options.to <= 1)) {
       return yield* refuse("pan", `${what} to ${options.to}: a pan is from -1, left, to 1, right`)
     }
@@ -463,10 +528,11 @@ const panOf = (target: Target, options: ChangeOptions) =>
     return yield* begin((start) => ({ _tag: "Pan", target, start, end: undefined, to: options.to, ...ramps }))
   })
 
-const insertOf = (target: Target, filters: Filter<"start"> | ReadonlyArray<Filter<"start">>) =>
+const insertOf = (given: Target, filters: Filter<"start"> | ReadonlyArray<Filter<"start">>) =>
   Effect.gen(function* () {
+    const target = yield* targetOf(given)
     const list: ReadonlyArray<Filter<"start">> = "_tag" in filters ? [filters] : filters
-    const resolved = yield* filtersOf(named(target), list, new Map([["start", Duration.zero]]))
+    const resolved = yield* filtersOf(describeTarget(target), list, new Map([["start", Duration.zero]]))
     return yield* begin((start) => ({ _tag: "Insert", target, start, end: undefined, filters: resolved }))
   })
 

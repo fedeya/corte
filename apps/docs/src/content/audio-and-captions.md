@@ -128,7 +128,31 @@ For a video's own sound, use `Footage.play` instead, which keeps the picture and
 
 Every sound has a **role**: `dialogue`, `music`, `effects` (the default) or `ambience`. The mix sums each role, dips the music and the ambience under the dialogue, then sums the roles on the **master**, which holds the film's peaks under -1.5 dB.
 
-The timeline changes a role or the master while it plays, as a fader's automation does. `Mix.fade(target, { to })` sets a gain, `Mix.pan(target, { to })` a place left to right, and `Mix.insert(target, filters)` puts filters on it. Each lasts as long as the effect you pipe into it:
+Before its role, a sound can go `through` a **group**, made with `Mix.group(name, { role, gain, pan, filters })`: what goes through it is summed, through its filters, gain and pan, and goes out as the group's role, whatever its own. One reverb on a group puts the choir and the organ in the same church; a group of role `"dialogue"` makes what goes through it dialogue, so the music dips under it. A voice is a strip too: `Speech.Voice<Self>()(key, { gain, pan, filters, through })` sums its lines and sets them in the mix, so a narrator is quieter, to the left or on the radio in every line, and a line can go `through` another dialogue group than its voice's. A strip's own gain, pan and filters are numbers; the changes below move them.
+
+```ts
+import { Effect } from "effect"
+import { Film, Foley, Mix, Sound, Speech, Video } from "corte"
+
+const Church = Mix.group("Church", { role: "music", filters: [Mix.reverb({ tail: "3 seconds", wet: 0.5 })] })
+const Radio = Mix.group("Radio", { role: "dialogue", filters: [Mix.highpass(500), Mix.lowpass(3000)] })
+
+class Pilot extends Speech.Voice<Pilot>()("film/Pilot", { through: Radio, pan: -0.3 }) {}
+
+const Black = Video.view({ name: "Black", view: (h) => h.group() })
+
+export const timeline = Film.shot(
+  Black,
+  Effect.gen(function* () {
+    // The bells and the chime ring in the same church, as music.
+    yield* Sound.play(Foley.chime(), { through: Church })
+    yield* Sound.play(Foley.chime({ notes: [48, 55] }), { through: Church, gain: 0.6 })
+    yield* Pilot.say("Tower, we have the church in sight.")
+  }),
+)
+```
+
+The timeline changes a role, a group, a voice or the master while it plays, as a fader's automation does. `Mix.fade(target, { to })` sets a gain, `Mix.pan(target, { to })` a place left to right, and `Mix.insert(target, filters)` puts filters on it. Each lasts as long as the effect you pipe into it:
 
 ```ts
 import { Effect } from "effect"
@@ -177,7 +201,7 @@ export const dropOut = Effect.gen(function* () {
 })
 ```
 
-`"master"` changes every role, the dialogue too: `yield* Mix.insertScoped("master", Mix.lowShelf({ frequency: 120, gain: 2 }))` warms the whole film. An insert on a role filters the role's sum, not each sound, so `Mix.insert("music", Mix.compress(0.5))` compresses the music as one. Inside `Film.nest`, a change acts on the nest's own roles, in its time, wherever the film plays it; each role of a nest goes out through its clip summed, so a filter on `Footage.play(nest, { filters })` takes the nest's music as one too; an insert on the nest's master takes in all its roles together, as the film's does; and its roles stay apart for the film's. A nest played from partway is mixed from its start, so an echo or a reverb rings on into the clip with what came before it. A change that changes nothing, around an effect that takes no time or to the value already in force, is a warning in `corte timeline`, which lists every change with the frames it lasts.
+A group or a voice is changed as a role is, `Mix.fade(Church, { to: 0 })` or `Narrator.say("…").pipe(Mix.insert(Pilot, Futz.radio()))`, and returns to its own gain and pan, not to 1 and the middle. `"master"` changes every role, the dialogue too: `yield* Mix.insertScoped("master", Mix.lowShelf({ frequency: 120, gain: 2 }))` warms the whole film. An insert on a role filters the role's sum, not each sound, so `Mix.insert("music", Mix.compress(0.5))` compresses the music as one. Inside `Film.nest`, a change acts on the nest's own strips, its groups, voices and roles, in its time, wherever the film plays it; each role of a nest goes out through its clip summed, so a filter on `Footage.play(nest, { filters })` takes the nest's music as one too; an insert on the nest's master takes in all its roles together, as the film's does; and its roles stay apart for the film's. A nest played from partway is mixed from its start, so an echo or a reverb rings on into the clip with what came before it. A change that changes nothing, around an effect that takes no time or to the value already in force, is a warning in `corte timeline`, which lists every change with the frames it lasts.
 
 ### Placing a sound in the mix
 
@@ -290,6 +314,7 @@ export default Film.composition({
 - `say` waits until the line is said, so the shot lasts as long as the take, however long it turns out. With `wait: false` it goes on at once.
 - `say` returns the line's `start` and `end`, which a shot can pass to its view, `stop` to cut it short, and `ended` to wait for wherever it actually ends.
 - `speed` and `caption` change how a line is said, and `gain`, `pan`, `fadeIn`, `fadeOut` and `filters` where it sits in the mix, as a sound's do.
+- A voice's class takes its own `gain`, `pan`, `filters` and the dialogue group it goes `through`, for every line it says (see [The mix](#the-mix)).
 - A voice that isn't cast is a compile error at `Composition.entry`, naming the voice.
 
 Each take is cached by its text, voice and speed, so a line is synthesized once until you change it.

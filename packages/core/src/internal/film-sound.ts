@@ -3,11 +3,22 @@ import type * as Captions from "../captions.ts"
 import type * as Film from "../film.ts"
 import * as Moment from "../moment.ts"
 import * as Rate from "./rate.ts"
-import type { Clip, Curve, Mixing, NestClip, Stage, Strip, Strips } from "../render/soundtrack.ts"
+import type { Bus, Clip, Curve, Mixing, NestClip, Stage, Strip, Strips } from "../render/soundtrack.ts"
 import type * as Sound from "../sound.ts"
-import { changesTo, curveOf, gainScale, panScale, rampOf } from "./changes.ts"
+import { changesTo, curveOf, rampOf, scalesOf } from "./changes.ts"
 import { fadeAt, gainRange, isSilent, panRange, type Resolved, type ResolvedFade, valueAt } from "./level.ts"
-import type { Change, Placed, Role, Spoken, Target, Through, Timing } from "./timeline.ts"
+import { scaledFilter } from "./mix-filter.ts"
+import {
+  type Change,
+  type Placed,
+  type Role,
+  type Spoken,
+  type Strip as OwnStrip,
+  type Target,
+  targetKey,
+  type Through,
+  type Timing,
+} from "./timeline.ts"
 import * as Synth from "./synth.ts"
 import { read } from "./wav.ts"
 
@@ -30,17 +41,84 @@ const passOf = (sound: Sound.Sound): Pass => {
   return { rate: Synth.sampleRate, channels: [Synth.samples(seconds, source.render, source.seed)] }
 }
 
-/** The changes made to `target`, as the mix makes them: none when none was made, or none changes anything. */
-const stripOf = (changes: ReadonlyArray<Change>, target: Target): Strip | undefined => {
-  const gain = curveOf(changesTo(changes, target, "Fade").map(rampOf), gainScale).curve
-  const pan = curveOf(changesTo(changes, target, "Pan").map(rampOf), panScale).curve
+/**
+ * `target` as the mix makes it: its own place, a group's or a voice's, its filters as fast as its
+ * timing plays, `rate`, and the changes made to it. None when it has none of its own and none was
+ * made, or none changes anything.
+ */
+const stripOf = (changes: ReadonlyArray<Change>, target: Target, own?: OwnStrip, rate = 1): Strip | undefined => {
+  const scales = scalesOf(own)
+  const steady = (value: number, neutral: number) => (value === neutral ? undefined : () => value)
+  const gain =
+    curveOf(changesTo(changes, target, "Fade").map(rampOf), scales.Fade).curve ??
+    (own === undefined ? undefined : steady(own.gain, 1))
+  const pan =
+    curveOf(changesTo(changes, target, "Pan").map(rampOf), scales.Pan).curve ??
+    (own === undefined ? undefined : steady(own.pan, 0))
   const inserts = changesTo(changes, target, "Insert").flatMap((insert) =>
     insert.filters.length === 0 || !Moment.isGreaterThan(insert.end, insert.start)
       ? []
       : [{ filters: insert.filters, start: seconds(insert.start), end: seconds(insert.end) }],
   )
-  if (gain === undefined && pan === undefined && inserts.length === 0) return undefined
-  return { inserts, ...(gain === undefined ? {} : { gain }), ...(pan === undefined ? {} : { pan }) }
+  const filters = (own?.filters ?? []).map((filter) => (rate === 1 ? filter : scaledFilter(filter, rate)))
+  if (gain === undefined && pan === undefined && inserts.length === 0 && filters.length === 0) return undefined
+  return {
+    ...(filters.length === 0 ? {} : { filters }),
+    inserts,
+    ...(gain === undefined ? {} : { gain }),
+    ...(pan === undefined ? {} : { pan }),
+  }
+}
+
+/** A timing's groups and voices, each with its own place in the mix, by `targetKey`. */
+const ownStrips = (timing: Pick<Timing, "strips">): ReadonlyMap<string, OwnStrip> =>
+  new Map(
+    (timing.strips ?? []).map((strip) => [
+      targetKey(strip._tag === "Group" ? { group: strip.name } : { voice: strip.voice }),
+      strip,
+    ]),
+  )
+
+/**
+ * The timing a placement was placed in, as the film's time has it: its changes, how fast it plays,
+ * and the second of the film it starts at. The film's own, or the innermost nest's it's heard through.
+ */
+const timingOf = (timing: Pick<Timing, "changes">, through: ReadonlyArray<Through> | undefined) => {
+  const nest = through?.[0]
+  if (nest === undefined) return { changes: timing.changes, rate: 1, zero: 0 }
+  const rate = nest.rate ?? 1
+  const from = nest.from === undefined ? 0 : Duration.toSeconds(nest.from)
+  return { changes: nest.changes ?? [], rate, zero: seconds(nest.start) - from / rate }
+}
+
+/**
+ * What finds a placement's voice's strip and its group's, in the timing it was placed in: a voice's
+ * only when it changes what it's given, a group's always, as what goes through it is summed there.
+ */
+const busesFor = (timing: Pick<Timing, "changes" | "strips">) => {
+  const own = ownStrips(timing)
+  const made = new Map<string, Bus | undefined>()
+  return (placed: {
+    readonly voice?: string | undefined
+    readonly group?: string | undefined
+    readonly through?: ReadonlyArray<Through> | undefined
+  }): Pick<Clip, "voice" | "group"> => {
+    const chain = (placed.through ?? []).map(({ placement }) => placement).join(" ")
+    const bus = (target: Target, always: boolean) => {
+      const name = targetKey(target)
+      const key = `${chain}|${name}`
+      if (made.has(key)) return made.get(key)
+      const level = timingOf(timing, placed.through)
+      const strip = stripOf(level.changes, target, own.get(name), level.rate)
+      const found =
+        strip === undefined && !always ? undefined : { name, strip: strip ?? { inserts: [] }, zero: level.zero }
+      made.set(key, found)
+      return found
+    }
+    const voice = placed.voice === undefined ? undefined : bus({ voice: placed.voice }, false)
+    const group = placed.group === undefined ? undefined : bus({ group: placed.group }, true)
+    return { ...(voice === undefined ? {} : { voice }), ...(group === undefined ? {} : { group }) }
+  }
 }
 
 /** The changes made in a timing to each role and to the master, as the mix makes them. */
@@ -55,7 +133,7 @@ export const stripsOf = (timing: Pick<Timing, "changes">): Strips =>
 /** A nest's changes a sound goes out through inside it, as the mix makes them: its role's, and its master's. */
 const nestStrips = (changes: ReadonlyArray<Change> | undefined): Pick<Stage, "roleStrip" | "masterStrip"> => {
   if (changes === undefined || changes.length === 0) return {}
-  const role = changes.find((change) => change.target !== "master")?.target
+  const role = changes.flatMap(({ target }) => (typeof target === "string" && target !== "master" ? [target] : []))[0]
   const [own, master] = [role === undefined ? undefined : stripOf(changes, role), stripOf(changes, "master")]
   return { ...(own === undefined ? {} : { roleStrip: own }), ...(master === undefined ? {} : { masterStrip: master }) }
 }
@@ -123,16 +201,19 @@ const at = (level: number | Curve, second: number) => (typeof level === "number"
  * role and their master, times the changes made in the film to its role and to the master.
  */
 export const gainOf = (
-  timing: Pick<Timing, "changes">,
+  timing: Pick<Timing, "changes" | "strips">,
   placed: Pick<Placed, "start" | "gain"> & {
     readonly role?: Role
+    readonly voice?: string
+    readonly group?: string
     readonly origin?: Moment.Moment
     readonly through?: ReadonlyArray<Through>
   },
 ): ((flicks: number) => number) => {
   const role = placed.role ?? "dialogue"
-  const gains = [stripOf(timing.changes, role), stripOf(timing.changes, "master")].flatMap((strip) =>
-    strip?.gain === undefined ? [] : [strip.gain],
+  const { voice, group } = busesFor(timing)(placed)
+  const gains = [voice?.strip, group?.strip, stripOf(timing.changes, role), stripOf(timing.changes, "master")].flatMap(
+    (strip) => (strip?.gain === undefined ? [] : [strip.gain]),
   )
   const own = levelOf(placed.gain, placed.origin ?? placed.start, true)
   const outer = (placed.through ?? []).flatMap((through) => [
@@ -173,23 +254,17 @@ export const soundtrack = (
     return pass
   }
   const clips: Array<Clip> = []
-  for (const placed of timing.sounds) {
-    const clip = place(placed, sounds, passFor, timing.end, fps)
-    if (clip !== undefined) clips.push(clip)
+  const buses = busesFor(timing)
+  const withBuses = (clip: Clip | undefined, placed: Placed | Spoken) => {
+    if (clip !== undefined) clips.push({ ...clip, ...buses(placed) })
   }
-  for (const line of timing.lines) {
-    const clip = say(line, takes, timing.end, fps)
-    if (clip !== undefined) clips.push(clip)
-  }
+  for (const placed of timing.sounds) withBuses(place(placed, sounds, passFor, timing.end, fps), placed)
+  for (const line of timing.lines) withBuses(say(line, takes, timing.end, fps), line)
   // What the nests' clips start past, mixed in their nests before them, before the film's start too.
   for (const placed of timing.fed?.sounds ?? []) {
-    const clip = place(placed, sounds, passFor, timing.end, fps, true)
-    if (clip !== undefined) clips.push(clip)
+    withBuses(place(placed, sounds, passFor, timing.end, fps, true), placed)
   }
-  for (const line of timing.fed?.lines ?? []) {
-    const clip = say(line, takes, timing.end, fps, true)
-    if (clip !== undefined) clips.push(clip)
-  }
+  for (const line of timing.fed?.lines ?? []) withBuses(say(line, takes, timing.end, fps, true), line)
   return { clips, strips: stripsOf(timing) }
 }
 

@@ -2,7 +2,7 @@ import * as Duration from "effect/Duration"
 import * as Animation from "../animation.ts"
 import * as Moment from "../moment.ts"
 import { decibels, fromDecibels } from "./level.ts"
-import type { Change, Target } from "./timeline.ts"
+import { type Change, type Strip, type Target, targetKey } from "./timeline.ts"
 
 // What the changes made to a strip leave of its gain or its pan at each moment, as a fader's
 // automation does: a change sets its value, ramping `over` its length with its easing from the value
@@ -10,7 +10,8 @@ import type { Change, Target } from "./timeline.ts"
 // wins; and when it ends, the value returns over its `release` to what's in force then: the strip's
 // own, or an earlier change still lasting, wherever that one has got to. A change that ends where
 // another starts hands over to it without returning first. A gain moves in decibels, as a
-// placement's does, so a fade sounds even; a pan as it is.
+// placement's does, so a fade sounds even; a pan as it is. A strip's own gain and pan are its group's
+// or its voice's, said where it's made: a role's and the master's are 1 and the middle.
 
 /** A change of a gain or a pan, in seconds of the timing it's in. */
 export interface Ramp {
@@ -189,25 +190,35 @@ export const changesTo = <K extends Change["_tag"]>(
   changes: ReadonlyArray<Change>,
   target: Target,
   kind: K,
-): ReadonlyArray<Extract<Change, { readonly _tag: K }>> =>
-  changes.filter(
-    (change): change is Extract<Change, { readonly _tag: K }> => change._tag === kind && change.target === target,
+): ReadonlyArray<Extract<Change, { readonly _tag: K }>> => {
+  const key = targetKey(target)
+  return changes.filter(
+    (change): change is Extract<Change, { readonly _tag: K }> =>
+      change._tag === kind && targetKey(change.target) === key,
   )
+}
+
+/** The scales a strip's gain and pan move on, from its own: `own` is a group's or a voice's, none for a role or the master. */
+export const scalesOf = (own: Pick<Strip, "gain" | "pan"> | undefined) => ({
+  Fade: own === undefined ? gainScale : { ...gainScale, base: own.gain },
+  Pan: own === undefined ? panScale : { ...panScale, base: own.pan },
+})
 
 /**
  * The changes that change nothing: around an effect that took no time, to the value in force where
  * they start, or inserting no filter.
  */
-export const idleChanges = (changes: ReadonlyArray<Change>): ReadonlyArray<Change> => {
+export const idleChanges = (
+  changes: ReadonlyArray<Change>,
+  ownOf: (target: Target) => Strip | undefined,
+): ReadonlyArray<Change> => {
   const idle = new Set<Change>()
-  const targets = new Set(changes.map((change) => change.target))
-  for (const target of targets) {
-    for (const [kind, scale] of [
-      ["Fade", gainScale],
-      ["Pan", panScale],
-    ] as const) {
+  const targets = new Map(changes.map((change) => [targetKey(change.target), change.target]))
+  for (const target of targets.values()) {
+    const scales = scalesOf(ownOf(target))
+    for (const kind of ["Fade", "Pan"] as const) {
       const made = changesTo(changes, target, kind)
-      const { idle: none } = curveOf(made.map(rampOf), scale)
+      const { idle: none } = curveOf(made.map(rampOf), scales[kind])
       for (const index of none) {
         const change = made[index]
         if (change !== undefined) idle.add(change)

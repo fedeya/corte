@@ -65,7 +65,7 @@ export type Span = Exclude<Duration.Input, number | bigint>
 
 /**
  * Which part of a video plays and how: from its time `from` to its time `to`, or for `length` of
- * the film, at `rate`, and its sound's place in the mix: `role`, `gain`, `pan`, `fadeIn`, `fadeOut`
+ * the film, at `rate`, and its sound's place in the mix: `role` or `through`, `gain`, `pan`, `fadeIn`, `fadeOut`
  * and `filters`, as a sound's.
  *
  * @category models
@@ -82,9 +82,8 @@ export type PlayOptions = {
    * octave higher at 2.
    */
   readonly rate?: number | undefined
-  /** Its sound's place in the mix: effects by default. */
-  readonly role?: Timeline.Role | undefined
 } & Timeline.PlacementOptions<"start" | "end"> &
+  Timeline.Route &
   PlayRange
 
 /**
@@ -108,6 +107,8 @@ export type NestPlayOptions = {
   readonly rate?: number | undefined
   /** None: each sound and line in the nest keeps its own role, so its dialogue is still dialogue. */
   readonly role?: undefined
+  /** None: the nest goes out as the roles inside it, through its own groups there. */
+  readonly through?: undefined
 } & Timeline.PlacementOptions<"start" | "end"> &
   PlayRange
 
@@ -277,6 +278,8 @@ const playVideo = Effect.fnUntraced(function* (video: Assets.VideoFile, options:
       ? yield* outPointOf(name, options.to, from, length)
       : yield* lengthOf(name, options.length, from, rate, length)
   const placement = yield* Timeline.placementOf(`${name} plays its sound`, name, options, edgesOf(from, to, rate))
+  // Its sound goes out as effects unless it says.
+  const route = yield* Timeline.routeOf(`${name} plays its sound`, options, "effects")
   const start = yield* Timeline.now
   const end = Moment.add(start, Duration.seconds((to - from) / rate))
   // Its sound, when it has one: placed as a sound is, in the video's samples, at its rate.
@@ -285,7 +288,7 @@ const playVideo = Effect.fnUntraced(function* (video: Assets.VideoFile, options:
       ? undefined
       : {
           sound: video.name,
-          role: options.role ?? "effects",
+          ...route,
           start,
           end,
           from: Duration.seconds(from),

@@ -28,7 +28,7 @@ import {
   resolveFade,
   scaled,
 } from "./level.ts"
-import { Kept as Filter, resolveFilter, scaledFilter, type Filter as WrittenFilter } from "./mix-filter.ts"
+import { Kept as Filter, levelsOf, resolveFilter, scaledFilter, type Filter as WrittenFilter } from "./mix-filter.ts"
 
 // What `Film`, `Sound`, `Tempo` and `Mix` share: the laid-out film as data, and the recording a layout
 // makes while its timeline runs in film time. Every placement is written when it starts and closed
@@ -135,13 +135,33 @@ export const Overlay = Schema.Struct({
 export type Overlay = typeof Overlay.Type
 
 /**
- * What a change acts on: a role, the sum of what goes out as it, or `"master"`, the sum of every role,
- * which the film's limiter holds. Inside a nest, the nest's own.
+ * What a change acts on: a role, the sum of what goes out as it; `"master"`, the sum of every role,
+ * which the film's limiter holds; a group, by its name, the sum of what goes through it; or a voice, by
+ * its class's key, the sum of its lines. Inside a nest, the nest's own.
  *
  * @category models
  */
-export const Target = Schema.Union([Role, Schema.Literal("master")])
+export const Target = Schema.Union([
+  Role,
+  Schema.Literal("master"),
+  Schema.Struct({ group: Schema.String }),
+  Schema.Struct({ voice: Schema.String }),
+])
 export type Target = typeof Target.Type
+
+/** A target as one string, which tells it from every other: `"music"`, `"group Church"`, `"voice film/Narrator"`. */
+export const targetKey = (target: Target): string =>
+  typeof target === "string" ? target : "group" in target ? `group ${target.group}` : `voice ${target.voice}`
+
+/** A target as a message says it: `the music`, `the group "Church"`, `the voice "film/Narrator"`. */
+export const describeTarget = (target: Target): string =>
+  typeof target === "string"
+    ? `the ${target}`
+    : "group" in target
+      ? `the group "${target.group}"`
+      : `the voice "${target.voice}"`
+
+const PanNumber = Schema.Finite.check(Schema.isBetween({ minimum: -1, maximum: 1 }))
 
 const Lasts = {
   target: Target,
@@ -165,14 +185,32 @@ const Ramps = {
  */
 export const Change = Schema.Union([
   Schema.TaggedStruct("Fade", { ...Lasts, to: NonNegative, ...Ramps }),
-  Schema.TaggedStruct("Pan", {
-    ...Lasts,
-    to: Schema.Finite.check(Schema.isBetween({ minimum: -1, maximum: 1 })),
-    ...Ramps,
-  }),
+  Schema.TaggedStruct("Pan", { ...Lasts, to: PanNumber, ...Ramps }),
   Schema.TaggedStruct("Insert", { ...Lasts, filters: Schema.Array(Filter) }),
 ])
 export type Change = typeof Change.Type
+
+const Own = {
+  gain: NonNegative,
+  /** From -1, left, to 1, right. */
+  pan: PanNumber,
+  /** Played in order on what's summed on it, before the inserts changes put on it. */
+  filters: Schema.Array(Filter),
+}
+
+/**
+ * A strip a timing's sounds and lines go through, with its own place in the mix, said where it's
+ * made: a `Group`, which goes out as its role, or a `Voice`, the sum of a voice's lines, which goes
+ * out through its group or as dialogue. Changes made to it move its gain and its pan from these, and
+ * put their inserts after its filters.
+ *
+ * @category models
+ */
+export const Strip = Schema.Union([
+  Schema.TaggedStruct("Group", { name: Schema.String, role: Role, ...Own }),
+  Schema.TaggedStruct("Voice", { voice: Schema.String, ...Own }),
+])
+export type Strip = typeof Strip.Type
 
 /**
  * A placement's place in the mix, as the timing keeps it: its gain and pan, a number or points from
@@ -211,8 +249,15 @@ export const Through = Schema.Struct({
   /** Which of the timing's placements of a nest this clip is, counted from 0 in the order they were made. */
   placement: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
   ...Span,
+  /** The nest's time where the clip starts, when not its start. */
+  from: Schema.optionalKey(Schema.Duration),
+  /** How many of the nest's seconds play a film second, when it isn't 1, the clips it's in counted. */
+  rate: Schema.optionalKey(Positive),
   ...Mixed,
-  /** The nest's changes to the sound's role, then to its master, as the film's time places them. */
+  /**
+   * The nest's changes to the strips the sound goes out through in it, as the film's time places
+   * them: its voice's, its group's, its role's, then its master's.
+   */
   changes: Schema.optionalKey(Schema.Array(Change)),
 })
 export type Through = typeof Through.Type
@@ -241,6 +286,11 @@ export const Placed = Schema.Struct({
    * clip heard through the nest, which is in the nest's own timing.
    */
   footage: Schema.optionalKey(Schema.Literal(true)),
+  /**
+   * The group it goes through, by name, in the timing it was placed in: a nest's, when it's heard
+   * through one. Its `role` is the group's.
+   */
+  group: Schema.optionalKey(Schema.String),
   /** The clips of the nests it plays in, innermost first, each with its own place in the mix. */
   through: Schema.optionalKey(Schema.Array(Through)),
   /**
@@ -277,6 +327,11 @@ export const Spoken = Schema.Struct({
   from: Schema.optionalKey(Schema.Duration),
   /** How many of its take's seconds it plays a film second, when it isn't 1: a nest played slower or faster. */
   rate: Schema.optionalKey(Positive),
+  /**
+   * The group its voice's strip goes through for it, by name, in the timing it was said in: the
+   * line's own, or its voice's.
+   */
+  group: Schema.optionalKey(Schema.String),
   /** The clips of the nests it plays in, innermost first, each with its own place in the mix. */
   through: Schema.optionalKey(Schema.Array(Through)),
   /**
@@ -310,6 +365,7 @@ const Refusable = Schema.Literals([
   "tempo",
   "line",
   "voice",
+  "group",
   "sound",
   "filter",
   "caption",
@@ -397,6 +453,11 @@ export const Timing = Schema.Struct({
    * before the clip, so what the nest's inserts and their own filters leave of them rings on into it.
    */
   fed: Schema.optionalKey(Schema.Struct({ sounds: Schema.Array(Placed), lines: Schema.Array(Spoken) })),
+  /**
+   * The groups and voices its sounds and lines go through and its changes act on, in it or in its
+   * nests, each with its own place in the mix, in the order the film first met them. None without one.
+   */
+  strips: Schema.optionalKey(Schema.Array(Strip)),
 })
 export type Timing = typeof Timing.Type
 
@@ -473,7 +534,7 @@ export interface Request {
 }
 
 /** What has a name in a layout: the renderer and the mix find each by it, so one name is one thing. */
-export type Named = "view" | "key" | "sound" | "voice" | "footage" | "nest"
+export type Named = "view" | "key" | "sound" | "voice" | "group" | "footage" | "nest"
 
 /**
  * A nest laid out: its name, the size its shots are drawn at, its own timing from its own zero, and
@@ -571,6 +632,10 @@ export interface Recorder {
   readonly footage: Map<string, Assets.DecodedVideo>
   /** Each voice's class, by its key. */
   readonly voices: Map<string, unknown>
+  /** Each group, by its name. */
+  readonly groups: Map<string, unknown>
+  /** The groups and voices met so far, at every depth, each with its own place in the mix, by `targetKey`. */
+  readonly strips: Map<string, Strip>
   /** Who plays each voice, by its key: one for each, all film long. */
   readonly casts: Map<string, Speech.Voice.Implementation>
   /** What draws each shot, by its key, made where the view's and the key's types are known. */
@@ -674,19 +739,22 @@ export const placedSounds = (recorder: Recorder) => {
             over: shorten(change.over),
             release: { ...change.release, over: shorten(change.release.over) },
           }
-    // The nest's changes a sound of `role` goes out through: its role's, then its master's.
-    const changesOf = (role: Role) => {
-      const own = [
-        ...nest.timing.changes.filter((change) => change.target === role),
-        ...nest.timing.changes.filter((change) => change.target === "master"),
-      ].map(changeInFilm)
+    // The nest's changes a sound goes out through: its voice's and its group's, when it's the nest's
+    // own, then its role's, then its master's.
+    const changesOf = (targets: ReadonlyArray<Target>) => {
+      const own = targets
+        .flatMap((target) => nest.timing.changes.filter((change) => targetKey(change.target) === targetKey(target)))
+        .map(changeInFilm)
       return own.length === 0 ? {} : { changes: own }
     }
-    // This placement's clip, as what's heard through it takes it, the nest's changes to `role` before it.
-    const clipOf = (role: Role): Through => ({ ...clip, ...changesOf(role) })
+    // This placement's clip, as what's heard through it takes it, the nest's changes to what it goes
+    // out through in the nest before it.
+    const clipOf = (targets: ReadonlyArray<Target>): Through => ({ ...clip, ...changesOf(targets) })
     const clip: Through = {
       placement: index,
       start: placement.start,
+      ...(placement.from === 0 ? {} : { from: Duration.seconds(placement.from) }),
+      ...(placement.rate === 1 ? {} : { rate: placement.rate }),
       end: placement.end,
       gain: placement.gain,
       ...(placement.pan === undefined ? {} : { pan: placement.pan }),
@@ -708,12 +776,13 @@ export const placedSounds = (recorder: Recorder) => {
         readonly filters: ReadonlyArray<Filter>
         readonly through?: ReadonlyArray<Through>
       },
-      role: Role,
+      targets: ReadonlyArray<Target>,
     ) => {
       const by = 1 / placement.rate
-      const inner = (heard.through ?? []).map((outer): Through => ({
+      const inner = (heard.through ?? []).map(({ rate: own, ...outer }): Through => ({
         ...outer,
         ...(outer.changes === undefined ? {} : { changes: outer.changes.map(changeInFilm) }),
+        ...((own ?? 1) * placement.rate === 1 ? {} : { rate: (own ?? 1) * placement.rate }),
         start: mapped(outer.start),
         end: mapped(outer.end),
         gain: scaled(outer.gain, by),
@@ -735,7 +804,11 @@ export const placedSounds = (recorder: Recorder) => {
         ...(heard.fadeIn === undefined ? {} : { fadeIn: shorter(heard.fadeIn) }),
         ...(heard.fadeOut === undefined ? {} : { fadeOut: shorter(heard.fadeOut) }),
         origin: mapped(heard.origin ?? heard.start),
-        through: [...inner, clipOf(role)],
+        // Out of the nest as its roles: a sound of one of its own nests went through its strips there.
+        through: [
+          ...inner,
+          clipOf(heard.through === undefined || heard.through.length === 0 ? targets : targets.slice(-2)),
+        ],
       }
     }
     // What of a sound from `start` to `end` falls between two seconds of the nest: by default those
@@ -797,7 +870,7 @@ export const placedSounds = (recorder: Recorder) => {
       } = sound
       return {
         ...placed,
-        ...placeOf(sound, sound.role),
+        ...placeOf(sound, [...(sound.group === undefined ? [] : [{ group: sound.group }]), sound.role, "master"]),
         nest: { name: placement.nest, start: placement.start, end: placement.end },
         ...cut.edges,
         from: Duration.sum(sound.from, Duration.seconds(cut.played.into * own)),
@@ -821,7 +894,12 @@ export const placedSounds = (recorder: Recorder) => {
       const from = Duration.sum(line.from ?? Duration.zero, Duration.seconds(cut.played.into * own))
       return {
         ...said,
-        ...placeOf(line, "dialogue"),
+        ...placeOf(line, [
+          { voice: line.voice },
+          ...(line.group === undefined ? [] : [{ group: line.group }]),
+          "dialogue",
+          "master",
+        ]),
         nest: { name: placement.nest, start: placement.start, end: placement.end },
         ...cut.edges,
         ...(Duration.isZero(from) ? {} : { from }),
@@ -865,6 +943,8 @@ export const makeRecorder = (scope: Scope.Scope, takes: ReadonlyMap<string, Take
   soundsByName: new Map(),
   footage: new Map(),
   voices: new Map(),
+  groups: new Map(),
+  strips: new Map(),
   casts: new Map(),
   drawers: new Map(),
   overlayDrawers: new Map(),
@@ -898,6 +978,8 @@ export const makeNestRecorder = (
   soundsByName: parent.soundsByName,
   footage: parent.footage,
   voices: parent.voices,
+  groups: parent.groups,
+  strips: parent.strips,
   casts: parent.casts,
   nests: parent.nests,
   placed: parent.placed,
@@ -943,6 +1025,160 @@ export const registerFootage = (recorder: Recorder, decoded: Assets.DecodedVideo
 }
 export const registerVoice = (recorder: Recorder, key: string, voice: unknown) =>
   remember(recorder, "voice", recorder.voices, key, voice)
+
+/**
+ * What a strip is, on a value that is one: `Mix.group` makes a group, `Speech.Voice` a voice's
+ * class.
+ */
+export const StripTypeId = "~corte/Mix/Strip" as const
+
+/**
+ * A strip's own place in the mix, said where it's made, a group's or a voice's: numbers, which
+ * changes move from and return to.
+ *
+ * @category models
+ */
+export interface StripOptions {
+  /** How loud: 1 as it is, 0 for none. */
+  readonly gain?: number | undefined
+  /** From -1, left, to 1, right: the middle by default. */
+  readonly pan?: number | undefined
+  /** Played in order on what's summed on it, before what `Mix.insert` puts on it. Their knobs are numbers. */
+  readonly filters?: ReadonlyArray<WrittenFilter> | undefined
+}
+
+/**
+ * A group: a strip what goes through it is summed on, through its filters, gain and pan, and out as
+ * its role: a church's reverb on the choir and the organ, a record's crackle on the band.
+ *
+ * @category models
+ */
+export interface Group<R extends Role = Role> {
+  readonly [StripTypeId]: "group"
+  /** What finds it in the film: one group a name. */
+  readonly name: string
+  /** What it goes out as: what goes through it goes out as this, whatever its own. */
+  readonly role: R
+  readonly gain: number
+  readonly pan: number
+  readonly filters: ReadonlyArray<WrittenFilter>
+}
+
+/**
+ * A voice's class as a strip: the sum of its lines, through its filters, gain and pan, and out
+ * through its group or as dialogue. `Speech.Voice` makes one.
+ *
+ * @category models
+ */
+export interface VoiceStrip {
+  readonly [StripTypeId]: "voice"
+  /** The voice's key, which names it in the film. */
+  readonly key: string
+  readonly gain: number
+  readonly pan: number
+  readonly filters: ReadonlyArray<WrittenFilter>
+  /** The group its lines go through, unless a line says another. */
+  readonly through: Group<"dialogue"> | undefined
+}
+
+/**
+ * A strip's own place in the mix, checked: a gain and a pan a mix keeps, and filters whose knobs keep
+ * still, as a strip's own are; changes move them.
+ */
+const ownOf = Effect.fnUntraced(function* (who: string, strip: Group | VoiceStrip) {
+  if (!isGain(strip.gain)) {
+    return yield* refuse("gain", `${who} at a gain of ${strip.gain}: a gain is a number from 0 up`)
+  }
+  if (!(Number.isFinite(strip.pan) && strip.pan >= -1 && strip.pan <= 1)) {
+    return yield* refuse("pan", `${who} at a pan of ${strip.pan}: a pan is from -1, left, to 1, right`)
+  }
+  if (levelsOf(strip.filters).some((level) => typeof level !== "number")) {
+    return yield* refuse(
+      "filter",
+      `${who} has a filter whose knob moves: a strip's own filters keep still. Move it with Mix.insert, whose points count from where it starts`,
+    )
+  }
+  const filters = yield* filtersOf(who, strip.filters)
+  return { gain: strip.gain, pan: strip.pan, filters }
+})
+
+/**
+ * The voice's class `Speech.Voice` made, which a class extending it inherits from: one voice, however
+ * it's named in the film's code.
+ */
+const made = (strip: VoiceStrip): VoiceStrip => {
+  if (Object.hasOwn(strip, StripTypeId)) return strip
+  const up: unknown = Object.getPrototypeOf(strip)
+  return isVoiceStrip(up) ? made(up) : strip
+}
+
+const isVoiceStrip = (value: unknown): value is VoiceStrip =>
+  typeof value === "function" && StripTypeId in value && value[StripTypeId] === "voice"
+
+/**
+ * A group or a voice as the timing keeps what a change acts on, and what it plays through, checked
+ * and noted under its name: another group of one name is a clash, and a gain, a pan or a filter a
+ * mix doesn't keep fails, naming it.
+ */
+export const stripTarget = Effect.fnUntraced(function* (strip: Group | VoiceStrip) {
+  const recorder = yield* Timeline
+  if (strip[StripTypeId] === "group") {
+    remember(recorder, "group", recorder.groups, strip.name, strip)
+    const target = { group: strip.name }
+    const own = yield* ownOf(`The group "${strip.name}"`, strip)
+    if (!Role.literals.includes(strip.role)) {
+      return yield* refuse(
+        "group",
+        `The group "${strip.name}" goes out as "${String(strip.role)}": a role is ${Role.literals.join(", ")}`,
+      )
+    }
+    recorder.strips.set(targetKey(target), { _tag: "Group", name: strip.name, role: strip.role, ...own })
+    return target
+  }
+  registerVoice(recorder, strip.key, made(strip))
+  const target = { voice: strip.key }
+  const own = yield* ownOf(`The voice "${strip.key}"`, strip)
+  recorder.strips.set(targetKey(target), { _tag: "Voice", voice: strip.key, ...own })
+  return target
+})
+
+/**
+ * Where a sound or a clip goes out: as `role`, instead of its own, or `through` a group, as the
+ * group's role; one or the other.
+ *
+ * @category models
+ */
+export type Route =
+  | {
+      /** The role it goes out as, instead of its own: a chime that is music in this scene. */
+      readonly role?: Role | undefined
+      readonly through?: undefined
+    }
+  | {
+      /** The group it goes through, summed with what else does, and out as the group's role. */
+      readonly through: Group
+      readonly role?: undefined
+    }
+
+/**
+ * Where a sound goes out: through `through`, checked, as its role, or as `role`, its own unless it
+ * says. Both said, it's refused: a group goes out as its own role.
+ */
+export const routeOf = Effect.fnUntraced(function* (
+  says: string,
+  options: { readonly role?: Role | undefined; readonly through?: Group | undefined },
+  own: Role,
+) {
+  if (options.through === undefined) return { role: options.role ?? own }
+  if (options.role !== undefined) {
+    return yield* refuse(
+      "group",
+      `${says} as ${options.role} and through the group "${options.through.name}": it goes out as the group's role, so give one or the other`,
+    )
+  }
+  yield* stripTarget(options.through)
+  return { role: options.through.role, group: options.through.name }
+})
 
 /** Notes who plays a voice; another for the same voice, cast again inside the film, is invalid. */
 export const registerCast = Effect.fnUntraced(function* (

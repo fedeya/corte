@@ -76,8 +76,9 @@ export * as GoogleFonts from "./google-fonts.ts"
 /**
  * The mix and what goes into it: a placement's gain and pan, a number or an `Envelope` moving over
  * time; the filters a sound or a line goes through, `Mix.lowpass(900)` or `Mix.reverb({ tail: "2
- * seconds" })`; and the changes the timeline makes to a role or the master while an effect runs or a
- * Scope is open, `Mix.fade`, `Mix.pan` and `Mix.insert`.
+ * seconds" })`; the groups it may go through, `Mix.group`; and the changes the timeline makes to a
+ * role, a group, a voice or the master while an effect runs or a Scope is open, `Mix.fade`,
+ * `Mix.pan` and `Mix.insert`.
  *
  * @category authoring
  */

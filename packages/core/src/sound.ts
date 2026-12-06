@@ -403,7 +403,7 @@ export interface Playing<P extends string> {
 /**
  * Where a sound is placed: which of its points lines up with now, `sync`, how far off, `offset`, how
  * much of its start isn't heard, `trimStart`, how fast it plays, `rate`, the role it goes out as,
- * `role`, and its place in the mix: `gain`, `pan`, `fadeIn`, `fadeOut` and `filters`. Its `gain` and
+ * `role`, or the group it goes `through`, and its place in the mix: `gain`, `pan`, `fadeIn`, `fadeOut` and `filters`. Its `gain` and
  * its `pan` may move, as points counted from where it's heard from, each at a Duration or at one of
  * its points by name, `"start"`, `"end"` or one it names, so a longer sound or another rate keeps
  * them on it: a car going by is `pan: [["start", -1], ["end", 1]]`.
@@ -422,7 +422,10 @@ export interface Playing<P extends string> {
  *
  * @category models
  */
-export interface PlayOptions<P extends string> extends Timeline.PlacementOptions<Point<P>> {
+export type PlayOptions<P extends string> = Timeline.PlacementOptions<Point<P>> & Timeline.Route & PlayPlace<P>
+
+/** Where a sound plays and how fast: `PlayOptions` past its place in the mix. */
+interface PlayPlace<P extends string> {
   /** The point that plays now: the sound's start by default, its end, or one it names. */
   readonly sync?: Point<P> | undefined
   /** From now; negative is before, as a sound that leads into a cut. */
@@ -438,8 +441,6 @@ export interface PlayOptions<P extends string> extends Timeline.PlacementOptions
    * in the film's; an envelope's point at one of its points by name is where that point plays.
    */
   readonly rate?: number | undefined
-  /** The role it goes out as, instead of its own: a chime that is music in this scene. */
-  readonly role?: Timeline.Role | undefined
 }
 
 // Each decoded file's sound, made once: a film finds one sound under its name however often it's
@@ -559,6 +560,7 @@ const playSound = Effect.fnUntraced(function* <P extends string>(sound: Sound<P>
     )
   }
   const placement = yield* Timeline.placementOf(`"${sound.name}" plays`, `"${sound.name}"`, options, named)
+  const route = yield* Timeline.routeOf(`"${sound.name}" plays`, options, sound.role)
   Timeline.registerSound(recorder, sound)
   const here = yield* Timeline.now
   // Where the sound's own start falls, heard or not.
@@ -567,7 +569,7 @@ const playSound = Effect.fnUntraced(function* <P extends string>(sound: Sound<P>
   const end = Moment.add(zero, inFilm(length))
   const record: Timeline.OpenSound = {
     sound: sound.name,
-    role: options.role ?? sound.role,
+    ...route,
     start,
     end,
     from: trim,
@@ -632,7 +634,7 @@ export interface Looping {
 /**
  * A loop's place in the mix: `gain`, `pan`, `fadeIn`, `fadeOut`, which starts where its Scope closes
  * or it's stopped and rings past it, by the film's end at the latest, and `filters`; the role it goes
- * out as, `role`; and how fast it plays, `rate`. Its envelopes' points are Durations from its start,
+ * out as, `role`, or the group it goes `through`; and how fast it plays, `rate`. Its envelopes' points are Durations from its start,
  * or its `"start"`: its own points repeat, and its end comes when its Scope closes.
  *
  * ```ts
@@ -653,12 +655,11 @@ export interface Looping {
  *
  * @category models
  */
-export interface LoopOptions extends Timeline.PlacementOptions<"start"> {
-  /** How many of its seconds it plays a film second, from 0.1 to 10, as `play`'s `rate`. */
-  readonly rate?: number | undefined
-  /** The role it goes out as, instead of its own. */
-  readonly role?: Timeline.Role | undefined
-}
+export type LoopOptions = Timeline.PlacementOptions<"start"> &
+  Timeline.Route & {
+    /** How many of its seconds it plays a film second, from 0.1 to 10, as `play`'s `rate`. */
+    readonly rate?: number | undefined
+  }
 
 /**
  * Starts a sound that repeats, and goes on at once. It plays until the Scope it was started in
@@ -695,11 +696,12 @@ const loopSound = Effect.fnUntraced(function* (sound: Sound, options: LoopOption
     options,
     new Map([["start", Duration.zero]]),
   )
+  const route = yield* Timeline.routeOf(`"${sound.name}" loops`, options, sound.role)
   Timeline.registerSound(recorder, sound)
   const start = yield* Timeline.now
   const record: Timeline.OpenSound = {
     sound: sound.name,
-    role: options.role ?? sound.role,
+    ...route,
     start,
     end: undefined,
     from: Duration.zero,
