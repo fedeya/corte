@@ -21,6 +21,7 @@ import type { SceneTreeError } from "./effect-ui/renderer.ts"
 import type { Provided } from "./effect-ui/shared.ts"
 import * as Internal from "./internal/composition.ts"
 import * as Decoded from "./internal/decoded.ts"
+import * as DrawnBy from "./internal/drawn-by.ts"
 import { type Nest, NestTypeId } from "./internal/nest.ts"
 import { type Draw, type Drawer, drawerOf } from "./internal/film-render.ts"
 import { nestFrame } from "./internal/footage-clip.ts"
@@ -2136,7 +2137,7 @@ const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C
                     (children) => ({ ...input, children }),
                   ),
                 ),
-                (inputs) => ({ ...given, inputs }),
+                (inputs) => DrawnBy.carry(given, { ...given, inputs }),
               )
         case "Video": {
           const nested = nestPictures.get(given.asset)
@@ -2148,7 +2149,8 @@ const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C
               checked &&= Decoded.has(drawn)
               return group(drawn.root, depth + 1)
             }),
-            Effect.map((root) => placement(given, nested.size, root)),
+            // The view that drew the video draws the nest in its place.
+            Effect.map((root) => DrawnBy.carry(given, placement(given, nested.size, root))),
           )
         }
         default:
@@ -2161,7 +2163,7 @@ const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C
           children: Effect.forEach(given.children, (child) => node(child, depth)),
           mask: given.mask === undefined ? Effect.undefined : Effect.forEach(given.mask, (child) => node(child, depth)),
         }),
-        ({ children, mask }) => ({ ...given, children, ...(mask === undefined ? {} : { mask }) }),
+        ({ children, mask }) => DrawnBy.carry(given, { ...given, children, ...(mask === undefined ? {} : { mask }) }),
       )
     return Effect.map(group(picture.root, 0), (root) => {
       const drawn = Scene.Frame({ width: picture.width, height: picture.height, root })

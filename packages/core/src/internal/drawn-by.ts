@@ -1,0 +1,76 @@
+// The view instances each node of a decoded frame starts, by the node itself: a film composes its
+// frames from the nodes its views drew, and where it copies one (a nest placed, a group rebuilt) it
+// carries what the node started along, so what drew a node holds through shots, transitions,
+// overlays and nests. A WeakMap keeps it off the scene IR, which knows nothing of views.
+import * as Predicate from "effect/Predicate"
+import type * as Scene from "../scene.ts"
+
+/**
+ * One instance of a view a node starts: the view's name, and, for an instance Effect UI wraps in a
+ * range (one whose view returns another view, or several nodes), the range's path, which its other
+ * nodes share. An instance without one is the node alone, told apart by where the node is.
+ */
+export interface Instance {
+  readonly view: string
+  readonly range?: string
+}
+
+const started = new WeakMap<object, ReadonlyArray<Instance>>()
+
+// The names `Video.view` gave the views it made: a range of one of them is an instance of a view,
+// where a range of another component is corte's own, such as what provides a film's time.
+const views = new Set<string>()
+
+/** Takes `name` as a view's, for a range of it to count as an instance. */
+export const register = (name: string): void => {
+  views.add(name)
+}
+
+/** A view instance's name, from its path: `/Frame/TimeProvider[]/Title[]` is "Title". */
+export const viewName = (path: string) => {
+  const last = path.split("/").at(-1) ?? ""
+  const bracket = last.indexOf("[")
+  return bracket === -1 ? last : last.slice(0, bracket)
+}
+
+/** The instances of views among the ranges at `paths`, outermost first. */
+export const ranges = (paths: ReadonlyArray<string>): ReadonlyArray<Instance> =>
+  paths.flatMap((range) => (views.has(viewName(range)) ? [{ view: viewName(range), range }] : []))
+
+/**
+ * Remembers, for each node of `decoded`, the instances `startedBy` says the node at its place in
+ * `raw` starts: `raw` is the tree it was decoded from, of the same shape.
+ */
+export const remember = (
+  raw: unknown,
+  decoded: Scene.Node,
+  startedBy: (raw: unknown) => ReadonlyArray<Instance> | undefined,
+): void => {
+  const instances = startedBy(raw)
+  if (instances !== undefined && instances.length > 0) started.set(decoded, instances)
+  const each = (rawList: unknown, list: ReadonlyArray<Scene.Node> | undefined) => {
+    if (!Array.isArray(rawList) || list === undefined) return
+    list.forEach((node, index) => remember(rawList[index], node, startedBy))
+  }
+  if (decoded._tag === "Group") {
+    if (Predicate.hasProperty(raw, "children")) each(raw.children, decoded.children)
+    if (Predicate.hasProperty(raw, "mask")) each(raw.mask, decoded.mask)
+  }
+  if (decoded._tag === "Pixels" && Predicate.hasProperty(raw, "inputs") && Array.isArray(raw.inputs)) {
+    const inputs: ReadonlyArray<unknown> = raw.inputs
+    decoded.inputs?.forEach((input, index) => {
+      const rawInput = inputs[index]
+      if (Predicate.hasProperty(rawInput, "children")) each(rawInput.children, input.children)
+    })
+  }
+}
+
+/** Carries what `from` starts over to `to`, a copy of it or what takes its place. */
+export const carry = <A extends Scene.Node>(from: Scene.Node, to: A): A => {
+  const instances = started.get(from)
+  if (instances !== undefined) started.set(to, [...(started.get(to) ?? []), ...instances])
+  return to
+}
+
+/** The view instances `node` starts, outermost first. */
+export const of = (node: Scene.Node): ReadonlyArray<Instance> => started.get(node) ?? []

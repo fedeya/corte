@@ -2,6 +2,7 @@ import type * as Component from "effect/ui/Component"
 import * as View from "effect/ui/View"
 import * as Schema from "effect/Schema"
 import type * as Assets from "../render/assets.ts"
+import * as DrawnBy from "../internal/drawn-by.ts"
 import * as Metrics from "../text/metrics.ts"
 import { component, countingTextures, type Drawn, type Elements, type H, viewProp } from "./elements.ts"
 import type { Fonts, Provided } from "./shared.ts"
@@ -95,6 +96,7 @@ export const view = <
   Elements
 > => {
   const { view: draw, ...definition } = options
+  DrawnBy.register(options.name)
   // As Effect UI's own `withElements`: `define` can't infer `reads` again from a generic, so the
   // signature above checks it and the call forwards it.
   // oxlint-disable-next-line typescript/no-explicit-any, typescript/no-unsafe-type-assertion, typescript/no-unsafe-call, typescript/no-unsafe-member-access, typescript/no-unsafe-return
