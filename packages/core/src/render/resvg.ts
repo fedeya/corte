@@ -19,7 +19,7 @@ const failed = (operation: RasterOperation) => (cause: unknown) =>
   new RasterError({ backend: "resvg", reason: new RasterFailedError({ operation, cause }) })
 
 // resvg's pixels are premultiplied by their alpha. A layer's pixels are straight, as a PNG's are,
-// so its partly transparent edges are divided back out.
+// and so are a canvas's, as Skia reads them: partly transparent edges are divided back out.
 const unpremultiply = (pixels: Uint8Array): Uint8Array => {
   for (let index = 0; index < pixels.length; index += 4) {
     const alpha = pixels[index + 3] ?? 0
@@ -115,7 +115,13 @@ export const prepare = (assets: Loaded): Canvas => {
   return {
     rgba: (scene, options): Effect.Effect<Uint8Array, DrawError> =>
       draw(scene, options?.background).pipe(
-        Effect.flatMap((image) => Effect.try({ try: (): Uint8Array => image.pixels, catch: failed("readPixels") })),
+        Effect.flatMap((image) =>
+          Effect.try({
+            // Over a background every pixel is opaque, and there's nothing to divide out.
+            try: (): Uint8Array => (options?.background === undefined ? unpremultiply(image.pixels) : image.pixels),
+            catch: failed("readPixels"),
+          }),
+        ),
       ),
     png: (scene): Effect.Effect<Uint8Array, DrawError> =>
       draw(scene).pipe(
