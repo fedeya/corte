@@ -18,7 +18,7 @@ import * as Movie from "@corte/core/Movie"
 import * as Rasterizer from "@corte/core/Rasterizer"
 import { answer, near, written } from "../terminal/answer.ts"
 import type * as Cards from "../terminal/cards/index.ts"
-import { answering } from "../terminal/report.ts"
+import { again, answering, flagValue } from "../terminal/report.ts"
 import type * as Shown from "../terminal/shown.ts"
 import * as Monitor from "../terminal/monitor.ts"
 import * as Contents from "../reading/contents.ts"
@@ -176,23 +176,23 @@ const aloneOf = <E>(prepared: Composition.Prepared<E>, breakdown: Screen.Breakdo
   )
 
 /**
- * What a render was given that a command to run it again repeats: its nest, and its frames, as the
- * scene it was given or, for a range, the film's frames it drew.
+ * What a command needs to look again at the film a render drew: the render again, as typed, in the
+ * processes suggested for this machine, and `corte frame` for the same film.
  */
-const againOf = (selection: {
-  readonly nest: string | undefined
-  readonly scene: string | undefined
-  readonly span: Movie.Span | undefined
-  readonly offset: number
-  readonly count: number
-}) => [
-  ...(selection.nest === undefined ? [] : ["--nest", selection.nest]),
-  ...(selection.span !== undefined
-    ? ["--range", `${selection.offset}:${selection.offset + selection.count}`]
-    : selection.scene === undefined
-      ? []
-      : ["--scene", selection.scene]),
-]
+const commandsOf = Effect.fnUntraced(function* (composition: string, cores: number) {
+  const input = yield* flagValue("--input")
+  const nest = yield* flagValue("--nest")
+  return {
+    again: yield* again({ "--processes": String(Findings.processesFor(cores)) }),
+    frame: [
+      "corte",
+      "frame",
+      yield* near(composition),
+      ...(input === undefined ? [] : ["--input", input]),
+      ...(nest === undefined ? [] : ["--nest", nest]),
+    ],
+  }
+})
 
 /** The frame measured alone, as `--json` gives it. */
 const aloneJson = (alone: Findings.Facts["alone"]) =>
@@ -389,10 +389,7 @@ const inProcesses = Effect.fnUntraced(function* ({
   const breakdown = Screen.breakdown(render)
   const alone = yield* aloneOf(prepared, breakdown)
   const found = Findings.findings({
-    composition: yield* near(composition),
-    output: yield* near(output),
-    again: againOf({ nest, scene, span, offset, count }),
-    nest,
+    ...(yield* commandsOf(composition, yield* coresHere)),
     processes: shares,
     cores: yield* coresHere,
     milliseconds,
@@ -657,10 +654,7 @@ export const render = Command.make(
           ? undefined
           : yield* Monitor.spinning("measuring the slowest frame alone", aloneOf(prepared, breakdown))
       const found = Findings.findings({
-        composition: yield* near(composition),
-        output: yield* near(output),
-        again: againOf({ nest: Option.getOrUndefined(nest), scene: named, span, offset, count }),
-        nest: Option.getOrUndefined(nest),
+        ...(yield* commandsOf(composition, yield* coresHere)),
         processes: 1,
         cores: yield* coresHere,
         milliseconds: prepMs + wallMs,

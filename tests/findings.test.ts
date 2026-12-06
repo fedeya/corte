@@ -1,5 +1,7 @@
+import { Effect, Stdio } from "effect"
 import { describe, expect, it } from "vitest"
 import * as Findings from "../packages/cli/src/reading/findings.ts"
+import * as Report from "../packages/cli/src/terminal/report.ts"
 import * as Screen from "../packages/cli/src/terminal/screen.ts"
 
 // A render of 100 frames in two shots, `Light` then `Heavy`, in one process: each frame's wait, CPU
@@ -24,9 +26,8 @@ const renderOf = (costs: (index: number) => { readonly wait: number; readonly cp
 }
 
 const factsOf = (render: ReturnType<typeof renderOf>, more: Partial<Findings.Facts> = {}): Findings.Facts => ({
-  composition: "Film.ts",
-  output: "out/film.mp4",
-  again: ["--range", "0:100"],
+  again: "corte render Film.ts --range 0:100 --output out/film.mp4 --processes 8",
+  frame: ["corte", "frame", "Film.ts"],
   processes: 1,
   cores: 16,
   milliseconds: 60_000,
@@ -91,14 +92,30 @@ describe("what a render's measures show", () => {
     expect(chosen?.ms).toBe(60_001)
   })
 
-  it("measures a nest's frame again in that nest", () => {
+  it("measures the frame again for the same film, its input and nest, each word quoted", () => {
     const facts = factsOf(oneThread, {
-      nest: "replay",
+      frame: ["corte", "frame", "films/My Film.ts", "--input", "props.json", "--nest", "replay"],
       alone: { frame: 61, shot: "Heavy", took: { sceneMs: 1, rasterMs: 590, parts: [], runs: 3 } },
     })
     const slow = Findings.findings(facts).find((each) => each.code === "slow_frame")
-    expect(slow?.next).toBe("corte frame Film.ts --nest replay --at 61 --output frame.png --measure")
+    expect(slow?.next).toBe(
+      "corte frame 'films/My Film.ts' --input props.json --nest replay --at 61 --output frame.png --measure",
+    )
   })
+
+  it("renders again as the render was typed, in processes, quoted", () =>
+    Effect.gen(function* () {
+      const typed = ["render", "films/My Film.ts", "--input", "props.json", "--output", "out/a b.mp4", "--json"]
+      const said = (values: Readonly<Record<string, string>>, args: ReadonlyArray<string>) =>
+        Report.again(values).pipe(Effect.provide(Stdio.layerTest({ args: Effect.succeed(args) })))
+      expect(yield* said({ "--processes": "8" }, typed)).toBe(
+        "corte render 'films/My Film.ts' --input props.json --output 'out/a b.mp4' --json --processes 8",
+      )
+      // Given already, in its place.
+      expect(yield* said({ "--processes": "8" }, [...typed.slice(0, 2), "--processes=2"])).toBe(
+        "corte render 'films/My Film.ts' --processes 8",
+      )
+    }).pipe(Effect.runPromise))
 
   it("notices memory that grows frame after frame, and leaves alone memory that holds", () => {
     const growing = renderOf((index) => ({ wait: 50, cpu: 400, rss: 800 + index * 12 }))

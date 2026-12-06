@@ -49,20 +49,26 @@ export const flagValue = (flag: string) =>
     }),
   )
 
-/** This command again, as it was typed, with the flags named given these values instead. */
+/**
+ * This command again, as it was typed, with the flags named given these values instead: in their
+ * place, or after the rest when it wasn't given them.
+ */
 export const again = (values: Readonly<Record<string, string>>) =>
   Stdio.Stdio.use(({ args }) => args).pipe(
     Effect.map((words) => {
       const out: Array<string> = []
+      const given = new Set<string>()
       for (let index = 0; index < words.length; index++) {
         const word = words[index] ?? ""
         const flag = Object.keys(values).find((name) => word === name || word.startsWith(`${name}=`))
         if (flag === undefined) out.push(word)
         else {
+          given.add(flag)
           out.push(flag, values[flag] ?? "")
           if (word === flag) index++
         }
       }
+      for (const [flag, value] of Object.entries(values)) if (!given.has(flag)) out.push(flag, value)
       return `corte ${out.map(quoted).join(" ")}`
     }),
   )

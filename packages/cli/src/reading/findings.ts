@@ -1,4 +1,5 @@
 import type * as Measure from "../measure.ts"
+import { quoted } from "../terminal/report.ts"
 import * as Screen from "../terminal/screen.ts"
 
 // What a render's measures say to do: where it's held back, and the command that tries the fix or
@@ -14,12 +15,13 @@ export interface Finding {
 
 /** What a render measured, as the findings read it. */
 export interface Facts {
-  readonly composition: string
-  readonly output: string
-  /** What else the render was given that a command to run again repeats: `--scene title`, `--range 0:90`. */
-  readonly again: ReadonlyArray<string>
-  /** The nest the render drew, whose frames a command to measure one counts in. */
-  readonly nest?: string | undefined
+  /** The render again, as it was typed, in `processesFor(cores)` processes. */
+  readonly again: string
+  /**
+   * `corte frame` for the film the render drew, before where: its composition, and the input and
+   * nest it was given, `corte frame Film.ts --input props.json`.
+   */
+  readonly frame: ReadonlyArray<string>
   readonly processes: number
   readonly cores: number
   readonly milliseconds: number
@@ -81,21 +83,15 @@ export const frameToMeasure = (breakdown: Screen.Breakdown) => {
     : { shot, frame: slow.frame, ms: slow.sceneMs + slow.rasterMs }
 }
 
+/** How many processes to suggest a render on `cores` cores: half of them, from two to eight. */
+export const processesFor = (cores: number) => Math.min(8, Math.max(2, Math.floor(cores / 2)))
+
 /** What a render's measures show, the most telling first. */
 export const findings = (facts: Facts): ReadonlyArray<Finding> => {
   const { shots } = facts.breakdown
   const drawing = shots.reduce((sum, shot) => sum + shot.waitMs, 0)
   const found: Array<Finding> = []
-  const processes = Math.min(8, Math.max(2, Math.floor(facts.cores / 2)))
-  const again = [
-    "corte render",
-    facts.composition,
-    ...facts.again,
-    "--output",
-    facts.output,
-    "--processes",
-    String(processes),
-  ].join(" ")
+  const processes = processesFor(facts.cores)
 
   // A shot whose frames keep about one core busy waits on one thread, or on the GPU.
   if (facts.processes === 1 && facts.cores >= 4 && drawing > 0) {
@@ -109,7 +105,7 @@ export const findings = (facts: Facts): ReadonlyArray<Finding> => {
           `${shot.name} took ${percent(shot.waitMs / drawing)} of the drawing and kept ${busy.toFixed(1)} of ${facts.cores} cores busy` +
           `${top === undefined ? "" : `, most of it ${named(top)}`}: its frames wait on one thread, or on the GPU. ` +
           `Views, and sources given prepare, draw on one thread a process: in ${processes} processes, ${processes} at once`,
-        next: again,
+        next: facts.again,
       })
     }
   }
@@ -128,14 +124,7 @@ export const findings = (facts: Facts): ReadonlyArray<Finding> => {
         `Frame ${frame}, the slowest of ${shot}, takes ${Screen.perFrame(took.sceneMs + took.rasterMs, 1)} alone: ` +
         `building ${Screen.perFrame(took.sceneMs, 1)}, drawing ${Screen.perFrame(took.rasterMs, 1)}${said === "" ? "" : ` (${said})`}. ` +
         `Measure it again after a change`,
-      next: [
-        "corte frame",
-        facts.composition,
-        ...(facts.nest === undefined ? [] : ["--nest", facts.nest]),
-        "--at",
-        String(frame),
-        "--output frame.png --measure",
-      ].join(" "),
+      next: [...facts.frame, "--at", String(frame), "--output", "frame.png", "--measure"].map(quoted).join(" "),
     })
   }
 
