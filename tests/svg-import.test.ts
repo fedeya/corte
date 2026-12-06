@@ -241,6 +241,47 @@ describe("SVG images", () => {
     }).pipe(Effect.scoped, Effect.provide(services)),
   )
 
+  it.effect.skipIf(!skiaBuild)("convolves an SVG on Skia as on resvg, with a bias and an off-centre target", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const path = yield* Path.Path
+      const directory = yield* fs.makeTempDirectoryScoped()
+      const convolved = (attributes: string) =>
+        `<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><filter id="k" x="0" y="0" width="1" height="1">` +
+        `<feConvolveMatrix ${attributes}/></filter>` +
+        `<g filter="url(#k)"><rect width="10" height="10" fill="#000000"/><rect x="4" width="1" height="10" fill="#FFFFFF"/></g></svg>`
+      const files = {
+        // A bias of half a channel: half grey in linearRGB. (Without preserveAlpha resvg adds it
+        // times the alpha before that's clamped, 1.5 here, where Skia and the spec use 1.)
+        Biased: convolved(`order="3" kernelMatrix="0 0 0 0 1 0 0 0 0" bias="0.5" preserveAlpha="true"`),
+        // The kernel's first entry weighs the pixel two to the right of its target, as SVG reads it.
+        Offset: convolved(`order="3" kernelMatrix="1 0 0 0 0 0 0 0 0" targetX="0" targetY="0"`),
+      }
+      const images = []
+      for (const [name, svg] of Object.entries(files)) {
+        const file = path.join(directory, `${name}.svg`)
+        yield* fs.writeFileString(file, svg)
+        images.push(Assets.image(name, file))
+      }
+      const { canvas: resvgCanvas, loaded } = yield* resvg({ fonts: [Assets.font("Inter", inter)], images })
+      const skia = yield* (yield* Rasterizer.Rasterizer.pipe(Effect.provide(Skia.layer))).prepare(loaded)
+      for (const name of Object.keys(files)) {
+        const frame = Scene.Frame({
+          width: 10,
+          height: 10,
+          root: Scene.Group({
+            children: [
+              Scene.Rect({ x: 0, y: 0, width: 10, height: 10, fill: "#000000" }),
+              Scene.Image({ asset: Scene.AssetId.make(name), x: 0, y: 0, width: 10, height: 10 }),
+            ],
+          }),
+        })
+        const row = (pixels: Uint8Array) => Array.from({ length: 10 }, (_, x) => pixels[(5 * 10 + x) * 4] ?? 0)
+        expect(row(yield* skia.rgba(frame)), name).toEqual(row(yield* resvgCanvas.rgba(frame)))
+      }
+    }).pipe(Effect.scoped, Effect.provide(services)),
+  )
+
   it.effect("reads a gzipped SVG, and fits its viewBox in its size as the file does", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem

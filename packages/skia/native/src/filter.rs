@@ -127,7 +127,8 @@ fn one(filter: &fe::Filter, source: Option<ImageFilter>, context: &Context) -> I
                     ISize::new(data.columns() as i32, data.rows() as i32),
                     &kernel,
                     1.0 / convolve.divisor().get(),
-                    convolve.bias(),
+                    // SVG's bias is a fraction of a channel; Skia's is in a byte's levels.
+                    convolve.bias() * 255.0,
                     (data.target_x() as i32, data.target_y() as i32),
                     match convolve.edge_mode() {
                         fe::EdgeMode::None => TileMode::Decal,
