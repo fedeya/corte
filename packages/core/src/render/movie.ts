@@ -18,6 +18,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner"
 import { linesHeard, recordingsHeard, soundtrack as clipsOf } from "../internal/film-sound.ts"
 import { FfmpegUnavailableError } from "../internal/ffmpeg.ts"
 import * as Loudness from "../internal/loudness.ts"
+import * as Measure from "../internal/measure.ts"
 import {
   clearMargin,
   defaultConcurrency,
@@ -782,8 +783,11 @@ export const frames = <E>(
         }
         return drawn
       })
+      // Each frame in a span of its own, which what draws it reports to.
+      const traced = (index: number) =>
+        draw(index).pipe(Effect.withSpan(Measure.frame, { attributes: { frame: startFrame + index } }))
       // Ordered concurrency keeps at most `parallel` frames in flight, behind whoever pulls them.
-      return Stream.range(0, count - 1, 1).pipe(Stream.mapEffect(draw, { concurrency: parallel }))
+      return Stream.range(0, count - 1, 1).pipe(Stream.mapEffect(traced, { concurrency: parallel }))
     }),
   ).pipe(Stream.withSpan("Movie.frames"))
 

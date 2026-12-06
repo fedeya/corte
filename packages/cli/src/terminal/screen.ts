@@ -2,6 +2,8 @@
 // it stands and the measures written about it. Pure, for the views in `footer.ts` and `cards/`
 // to lay out.
 
+import * as Measure from "../measure.ts"
+
 /** A colour as `0xRRGGBB`. */
 export type Rgb = number
 
@@ -244,6 +246,8 @@ export interface Spent {
   readonly waitMs: Float64Array
   readonly cpuMs: Float64Array
   readonly rssMiB: Float64Array
+  /** What drawing it was made of: its sources, filters, footage, SVG and raster, each its own time. */
+  readonly parts: Array<ReadonlyArray<Measure.Part> | undefined>
 }
 
 /** Everything the monitor shows, as it stands. */
@@ -282,6 +286,7 @@ export const unspent = (count: number): Spent => ({
   waitMs: new Float64Array(count).fill(-1),
   cpuMs: new Float64Array(count).fill(-1),
   rssMiB: new Float64Array(count).fill(-1),
+  parts: Array.from({ length: count }, () => undefined),
 })
 
 /** What a shot's frames cost, summed: how many were drawn, the wait for them, and their work. */
@@ -297,6 +302,8 @@ export interface ShotSpent {
   readonly cpuMs: number
   /** The most memory its process held as its frames came. */
   readonly rssMiB: number
+  /** What drawing its frames was made of, added up, the longest first. */
+  readonly parts: ReadonlyArray<Measure.Part>
 }
 
 /** A frame that cost more than the others: where it is in the composition, in which shot, and its work. */
@@ -305,21 +312,25 @@ export interface SlowFrame {
   readonly shot?: string | undefined
   readonly sceneMs: number
   readonly rasterMs: number
+  /** What drawing it was made of, the longest first. */
+  readonly parts: ReadonlyArray<Measure.Part>
 }
 
 /** Where a render's time went: each shot's frames, and the costliest frames. */
 export interface Breakdown {
   readonly shots: ReadonlyArray<ShotSpent>
   readonly slowest: ReadonlyArray<SlowFrame>
+  /** What drawing every frame was made of, each frame counted once, in a shot or not. */
+  readonly parts: ReadonlyArray<Measure.Part>
 }
 
 /**
  * Where a render's time went: each shot's frames, in the order they play, and the `slowest` frames
  * by the work they took, the costliest first. A frame two shots share, in a transition, counts in
- * both.
+ * both shots, and once in the render's `parts`.
  */
 export const breakdown = (render: Pick<Render, "offset" | "count" | "shots" | "spent">, slowest = 5): Breakdown => {
-  const { sceneMs, rasterMs, waitMs, cpuMs, rssMiB } = render.spent
+  const { sceneMs, rasterMs, waitMs, cpuMs, rssMiB, parts } = render.spent
   const drawn = (index: number) => (waitMs[index] ?? -1) >= 0
   const shots = render.shots.map((shot) => {
     let frames = 0
@@ -328,6 +339,7 @@ export const breakdown = (render: Pick<Render, "offset" | "count" | "shots" | "s
     let raster = 0
     let cpu = 0
     let rss = 0
+    const made: Array<Measure.Part> = []
     let first = shot.to
     for (let index = shot.from; index < shot.to; index++) {
       if (!drawn(index)) continue
@@ -338,6 +350,7 @@ export const breakdown = (render: Pick<Render, "offset" | "count" | "shots" | "s
       raster += rasterMs[index] ?? 0
       cpu += cpuMs[index] ?? 0
       rss = Math.max(rss, rssMiB[index] ?? 0)
+      made.push(...(parts[index] ?? []))
     }
     const spent: ShotSpent = {
       name: shot.name,
@@ -348,13 +361,16 @@ export const breakdown = (render: Pick<Render, "offset" | "count" | "shots" | "s
       rasterMs: raster,
       cpuMs: cpu,
       rssMiB: rss,
+      parts: Measure.added(made),
     }
     return spent
   })
   const work = (index: number) => (sceneMs[index] ?? 0) + (rasterMs[index] ?? 0)
   const costliest: Array<number> = []
+  const made: Array<Measure.Part> = []
   for (let index = 0; index < render.count; index++) {
     if (!drawn(index)) continue
+    made.push(...(parts[index] ?? []))
     // The few costliest so far, kept in order: a long film's frames aren't all sorted for five.
     let at = costliest.length
     while (at > 0 && work(costliest[at - 1] ?? 0) < work(index)) at--
@@ -365,6 +381,7 @@ export const breakdown = (render: Pick<Render, "offset" | "count" | "shots" | "s
   }
   return {
     shots,
+    parts: Measure.added(made),
     slowest: costliest.map((index) => {
       // In a transition, the shot coming in.
       const shot = render.shots.filter((each) => each.from <= index && index < each.to).at(-1)
@@ -373,6 +390,7 @@ export const breakdown = (render: Pick<Render, "offset" | "count" | "shots" | "s
         ...(shot === undefined ? {} : { shot: shot.name }),
         sceneMs: sceneMs[index] ?? 0,
         rasterMs: rasterMs[index] ?? 0,
+        parts: parts[index] ?? [],
       }
       return frame
     }),

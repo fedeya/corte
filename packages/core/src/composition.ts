@@ -16,6 +16,7 @@ import type * as Captions from "./captions.ts"
 import type * as Film from "./film.ts"
 import * as Internal from "./internal/composition.ts"
 import * as Decoded from "./internal/decoded.ts"
+import * as Measure from "./internal/measure.ts"
 import type { Gpu } from "./internal/gpu.ts"
 import type * as Pixels from "./pixels.ts"
 import { FrameRate } from "./internal/rate.ts"
@@ -716,7 +717,9 @@ const run = Effect.fnUntraced(function* <Props, E, P, R, Sources extends Pixels.
   // Silent: what `sounds` holds is only the message that says so.
   const { sounds: _silent, ...declared } = definition.assets ?? {}
   const assets = yield* Assets.load(declared, video)
-  const render = yield* definition.prepare(props).pipe(Effect.provideService(Assets.Assets, assets))
+  const render = yield* definition
+    .prepare(props)
+    .pipe(Effect.provideService(Assets.Assets, assets), Effect.withSpan(Measure.preparing.composition))
 
   const sceneAt = Effect.fnUntraced(function* (frame: FrameIndex) {
     if (frame >= video.durationInFrames) {

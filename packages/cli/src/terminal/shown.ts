@@ -1,5 +1,6 @@
 import * as Schema from "effect/Schema"
 import * as Scene from "@corte/core/Scene"
+import * as Measure from "../measure.ts"
 import * as Moving from "../reading/motion.ts"
 
 // What a command shows, as data: the card it leaves and what the footer shows while it works.
@@ -264,6 +265,7 @@ export const Rendered = Schema.TaggedStruct("Rendered", {
       rasterMs: Schema.Finite,
       cpuMs: Schema.Finite,
       rssMiB: Schema.Finite,
+      parts: Schema.Array(Measure.Part),
     }),
   ),
   /** The frames that took the most work, the costliest first. */
@@ -273,8 +275,12 @@ export const Rendered = Schema.TaggedStruct("Rendered", {
       shot: Schema.optional(Schema.String),
       sceneMs: Schema.Finite,
       rasterMs: Schema.Finite,
+      parts: Schema.Array(Measure.Part),
     }),
   ),
+  /** What drawing the frames was made of, and preparing, added up, the longest first. */
+  parts: Schema.Array(Measure.Part),
+  prepareParts: Schema.Array(Measure.Part),
 })
 
 export type Rendered = typeof Rendered.Type

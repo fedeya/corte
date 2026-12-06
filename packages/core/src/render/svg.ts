@@ -2,6 +2,7 @@ import * as Effect from "effect/Effect"
 import * as Schema from "effect/Schema"
 import * as DrawnBy from "../internal/drawn-by.ts"
 import * as Filters from "../internal/filters.ts"
+import * as Measure from "../internal/measure.ts"
 import * as Vector from "../internal/vector.ts"
 import { FrameIndex } from "../internal/frame.ts"
 import * as SvgPath from "../internal/path-data.ts"
@@ -2918,8 +2919,11 @@ export const resolveLayers = <E>({
         )
       }
       const rgba = crop(pixels, width, plan.columns, plan.rows)
-      if (layer.filters !== undefined) {
-        Filters.apply({ rgba, width: plan.columns, height: plan.rows, ...plan.corner }, layer.filters)
+      const { filters } = layer
+      if (filters !== undefined) {
+        yield* Effect.sync(() =>
+          Filters.apply({ rgba, width: plan.columns, height: plan.rows, ...plan.corner }, filters),
+        ).pipe(Effect.withSpan(Measure.drawing.filters))
       }
       return yield* register({ width: plan.columns, height: plan.rows, rgba })
     }),
@@ -2930,7 +2934,9 @@ export const resolveLayers = <E>({
       const canvases = new Map(
         inputs.map(({ input: { name, width, height }, drawn }) => [name, { width, height, rgba: drawn }] as const),
       )
-      yield* source.fill(canvas, node.params ?? {}, canvases)
+      yield* source
+        .fill(canvas, node.params ?? {}, canvases)
+        .pipe(Effect.withSpan(Measure.drawing.source, { attributes: { [Measure.name]: node.source } }))
       return yield* register(canvas)
     }),
   })

@@ -72,6 +72,8 @@ export const rendered = <M>(h: Tui.H<M>, facts: Rendered, width: number) => {
           " ",
           Tui.value(h, Screen.perFrame(facts.rasterMs, facts.count)),
         ),
+    partsRow(h, "parts   ", facts.parts, facts.count, across, " a frame"),
+    partsRow(h, "prepare ", facts.prepareParts, 1, across, ""),
     ...shotRows(h, facts, across),
     ...slowestRows(h, facts, across),
     facts.cpu === undefined
@@ -176,4 +178,31 @@ const slowestRows = <M>(h: Tui.H<M>, facts: Rendered, across: number) => {
       Tui.dim(h, " raster"),
     )
   })
+}
+
+/**
+ * The parts the work was made of, the longest first, as many as fit: `source Pampa 150ms · raster
+ * 110ms`, each a frame's share when `count` is the frames.
+ */
+const partsRow = <M>(
+  h: Tui.H<M>,
+  label: string,
+  parts: Rendered["parts"],
+  count: number,
+  across: number,
+  each: string,
+) => {
+  const said = parts
+    .filter((part) => part.ms / count >= 0.1)
+    .map((part) => `${part.kind}${part.name === undefined ? "" : ` ${part.name}`} ${Screen.perFrame(part.ms, count)}`)
+  const shown: Array<string> = []
+  let used = label.length + each.length
+  for (const part of said) {
+    const length = Screen.characters(part).length + (shown.length === 0 ? 0 : 3)
+    if (used + length > across) break
+    shown.push(part)
+    used += length
+  }
+  if (shown.length === 0) return null
+  return Tui.line(h).children(Tui.dim(h, label), Tui.value(h, shown.join(" · ")), Tui.dim(h, each))
 }

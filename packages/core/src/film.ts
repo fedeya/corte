@@ -22,6 +22,7 @@ import type { Provided } from "./effect-ui/shared.ts"
 import * as Internal from "./internal/composition.ts"
 import * as Decoded from "./internal/decoded.ts"
 import * as DrawnBy from "./internal/drawn-by.ts"
+import * as Measure from "./internal/measure.ts"
 import { type Nest, NestTypeId } from "./internal/nest.ts"
 import { type Draw, type Drawer, drawerOf } from "./internal/film-render.ts"
 import { nestFrame } from "./internal/footage-clip.ts"
@@ -1915,12 +1916,14 @@ const prepare = Effect.fnUntraced(function* <E, R, Sources extends Pixels.Any, C
     footage,
     nests,
     placements,
-  } = yield* run(timeline.pipe(Effect.provideService(Assets.Assets, assets)))
+  } = yield* run(timeline.pipe(Effect.provideService(Assets.Assets, assets))).pipe(
+    Effect.withSpan(Measure.preparing.timeline),
+  )
   // A nest is drawn where a picture names it, so no video the film declares may have its name.
   for (const { id } of assets.videos.values()) {
     if (nests.has(id)) return yield* fail(new DuplicateNameError({ kind: "nest", named: id }))
   }
-  const laidOut = yield* withFootage(timed, footage)
+  const laidOut = yield* withFootage(timed, footage).pipe(Effect.withSpan(Measure.preparing.footage))
   const { timing } = laidOut
   const video: Composition.Spec = Object.freeze({ ...format, durationInFrames: framesBefore(timing.end, fps) })
   // Every nest's cut, by name, for `Cut.nested`: in the film's cut and in each nest's.

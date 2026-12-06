@@ -148,7 +148,16 @@ describe("what a command logs above the footer", () => {
 
 describe("a render's parts", () => {
   it("tell their parent each frame and a picture of it, and anything else passes through", () => {
-    const sent = { index: 12, color: 0x33_66_99, sceneMs: 1.5, rasterMs: 40, waitMs: 12.5, cpuMs: 30, rssMiB: 812 }
+    const sent = {
+      index: 12,
+      color: 0x33_66_99,
+      sceneMs: 1.5,
+      rasterMs: 40,
+      waitMs: 12.5,
+      cpuMs: 30,
+      rssMiB: 812,
+      parts: [{ kind: "source", name: "Rain", ms: 9 }],
+    }
     const frame = Monitor.readPart(Monitor.framePart(sent))
     expect(frame).toEqual({ _tag: "Frame", ...sent })
     const shown = picture()
@@ -273,16 +282,62 @@ describe("where a render's time went", () => {
     ])
     const { shots, slowest } = Screen.breakdown({ ...film, spent }, 3)
     expect(shots).toEqual([
-      { name: "Open", startFrame: 2, frames: 4, waitMs: 160, sceneMs: 6, rasterMs: 110, cpuMs: 320, rssMiB: 103 },
-      { name: "Swap", startFrame: 4, frames: 4, waitMs: 140, sceneMs: 6, rasterMs: 100, cpuMs: 280, rssMiB: 105 },
-      { name: "End", startFrame: 8, frames: 2, waitMs: 45, sceneMs: 31, rasterMs: 2, cpuMs: 90, rssMiB: 107 },
+      {
+        name: "Open",
+        startFrame: 2,
+        frames: 4,
+        waitMs: 160,
+        sceneMs: 6,
+        rasterMs: 110,
+        cpuMs: 320,
+        rssMiB: 103,
+        parts: [],
+      },
+      {
+        name: "Swap",
+        startFrame: 4,
+        frames: 4,
+        waitMs: 140,
+        sceneMs: 6,
+        rasterMs: 100,
+        cpuMs: 280,
+        rssMiB: 105,
+        parts: [],
+      },
+      {
+        name: "End",
+        startFrame: 8,
+        frames: 2,
+        waitMs: 45,
+        sceneMs: 31,
+        rasterMs: 2,
+        cpuMs: 90,
+        rssMiB: 107,
+        parts: [],
+      },
     ])
     // By the work, scene and raster, in the film's frames; in a transition, the shot coming in.
     expect(slowest).toEqual([
-      { frame: 4, shot: "Swap", sceneMs: 2, rasterMs: 50 },
-      { frame: 5, shot: "Swap", sceneMs: 2, rasterMs: 40 },
-      { frame: 8, shot: "End", sceneMs: 30, rasterMs: 1 },
+      { frame: 4, shot: "Swap", sceneMs: 2, rasterMs: 50, parts: [] },
+      { frame: 5, shot: "Swap", sceneMs: 2, rasterMs: 40, parts: [] },
+      { frame: 8, shot: "End", sceneMs: 30, rasterMs: 1, parts: [] },
     ])
+  })
+
+  it("adds up what drawing was made of once a frame, a transition's included, and with no shots", () => {
+    const spent = Screen.unspent(3)
+    for (let index = 0; index < 3; index++) {
+      spent.waitMs[index] = 10
+      spent.parts[index] = [{ kind: "raster", ms: 10 }]
+    }
+    const overlapping = [
+      { name: "A", from: 0, to: 2 },
+      { name: "B", from: 1, to: 3 },
+    ]
+    expect(Screen.breakdown({ offset: 0, count: 3, shots: overlapping, spent }).parts).toEqual([
+      { kind: "raster", ms: 30 },
+    ])
+    expect(Screen.breakdown({ offset: 0, count: 3, shots: [], spent }).parts).toEqual([{ kind: "raster", ms: 30 }])
   })
 
   it("leaves out the frames not drawn", () => {
@@ -346,7 +401,7 @@ describe("where a render's time went", () => {
       // Measured here for the frames no part measured: the CPU used, and the memory held.
       expect(render.spent.cpuMs[0]).toBeGreaterThanOrEqual(0)
       expect(render.spent.rssMiB[0]).toBeGreaterThan(0)
-      expect(slowest[0]).toEqual({ frame: 7, shot: "Only", sceneMs: 3, rasterMs: 400 })
+      expect(slowest[0]).toEqual({ frame: 7, shot: "Only", sceneMs: 3, rasterMs: 400, parts: [] })
     }),
   )
 })
